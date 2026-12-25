@@ -6,7 +6,7 @@ use super::face_resolution::effective_faces;
 use super::loop_index::LoopIndex;
 use super::topology_cache::TopologyQueryCache;
 use crate::history_records::{AsmDeltaState, AsmHistoricalTopology, AsmHistory};
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 fn state_chain_transitions<'a>(
     history: &'a AsmHistory,
@@ -45,6 +45,54 @@ pub(super) fn face_changes_across_state_chain(
     Some(changed)
 }
 
+/// Whether the transitions from the preceding state to `state` change faces of
+/// `topology`, the preceding state, but neither `face` nor its surface nor one
+/// of its boundary edges. `false` where the transitions form no complete chain.
+pub(super) fn leaves_face_unchanged<'a>(
+    (history, state, previous_state_id): (&AsmHistory, &AsmDeltaState, i64),
+    topology: &'a AsmHistoricalTopology,
+    topology_queries: &mut TopologyQueryCache<'a>,
+    face: i64,
+) -> bool {
+    let changed = face_changes_across_state_chain(history, state, previous_state_id);
+    if changed.is_none_or(|changed| changed.is_empty() || changed.contains(&face)) {
+        return false;
+    }
+    let surfaces = topology
+        .face_surfaces
+        .iter()
+        .filter(|binding| binding.entity == face)
+        .map(|binding| binding.carrier)
+        .collect::<HashSet<_>>();
+    let edges = topology_queries
+        .boundaries
+        .get(
+            topology,
+            crate::history_records::face_points::FaceBoundaries::new,
+        )
+        .stated_edges(face)
+        .collect::<HashSet<_>>();
+    state_chain_transitions(history, state, previous_state_id).is_some_and(|slice| {
+        slice
+            .iter()
+            .filter_map(|&index| history.states()[index].transition.as_ref())
+            .all(|transition| {
+                [
+                    (&transition.topology.surfaces, &surfaces),
+                    (&transition.topology.edges, &edges),
+                ]
+                .into_iter()
+                .all(|(delta, held)| {
+                    delta
+                        .deleted
+                        .iter()
+                        .chain(&delta.updated)
+                        .all(|slot| !held.contains(slot))
+                })
+            })
+    })
+}
+
 /// The faces that the transitions from the preceding state to `state` delete
 /// and that `state` does not hold again.
 pub(super) fn face_deletions_across_state_chain(
@@ -64,6 +112,29 @@ pub(super) fn face_deletions_across_state_chain(
         }
     }
     Some(deleted)
+}
+
+/// The face slots that the transitions of an interval delete and insert.
+pub(super) struct FaceTurnover {
+    pub(super) deleted: BTreeSet<i64>,
+    pub(super) inserted: BTreeSet<i64>,
+}
+
+/// Each face that a transition from the preceding state to `state` deletes or
+/// inserts. A face can be in both sets.
+pub(super) fn face_turnover_across_state_chain(
+    history: &AsmHistory,
+    state: &AsmDeltaState,
+    previous_state_id: i64,
+) -> Option<FaceTurnover> {
+    let mut deleted = BTreeSet::new();
+    let mut inserted = BTreeSet::new();
+    for &index in state_chain_transitions(history, state, previous_state_id)? {
+        let faces = &history.states()[index].transition.as_ref()?.topology.faces;
+        deleted.extend(faces.deleted.iter().copied());
+        inserted.extend(faces.inserted.iter().copied());
+    }
+    Some(FaceTurnover { deleted, inserted })
 }
 
 #[derive(Debug, PartialEq)]
@@ -115,12 +186,13 @@ pub(super) fn face_boundary_edges<'a>(
     topology: &'a AsmHistoricalTopology,
     topology_queries: &mut TopologyQueryCache<'a>,
 ) -> Vec<i64> {
-    let boundaries = topology_queries
-        .boundaries
-        .get(topology, super::topology_cache::FaceBoundaries::new);
+    let boundaries = topology_queries.boundaries.get(
+        topology,
+        crate::history_records::face_points::FaceBoundaries::new,
+    );
     let mut edges = Vec::new();
     for face in faces.iter().filter_map(|face| stable_ref(face.as_str())) {
-        boundaries.extend(topology, face, &mut edges);
+        edges.extend(boundaries.stated_edges(face));
     }
     edges.sort_unstable_by(Ord::cmp);
     edges.dedup();
@@ -506,97 +578,5 @@ pub(super) fn edge_recipe_reference_context_by<'a, S: std::hash::BuildHasher>(
         shared_edge_slots,
         changed_shared_edge_slots,
         changed_reference_edge_slots,
-    }
-}
-
-/// The one candidate edge that every face set named by the first side of a
-/// standard edge recipe bounds, with no incidence fallback.
-pub(super) fn side_one_common_edge(
-    structure: Option<&crate::records::topology::edge_recipe::DesignEdgeRecipeStructure>,
-    reference_contexts: &[crate::records::topology::historical_context::DesignEdgeRecipeReferenceContext],
-    candidate_edges: &[i64],
-) -> Option<i64> {
-    let side = structure.and_then(|structure| structure.sides.first())?;
-    let mut ordinals = Vec::new();
-    for value in std::iter::once(side.header_value)
-        .chain(side.scalars.iter().copied())
-        .filter(|value| *value != 0)
-    {
-        ordinals.push(usize::try_from(value).ok()?.checked_sub(1)?);
-    }
-    ordinals.sort_unstable_by(Ord::cmp);
-    ordinals.dedup();
-    if ordinals.len() < 2 {
-        return None;
-    }
-    let mut candidates: Option<Vec<i64>> = None;
-    for ordinal in ordinals {
-        let context = reference_contexts.get(ordinal)?;
-        if Some(context.reference_ordinal) != u32::try_from(ordinal).ok() {
-            return None;
-        }
-        let edges = &context.shared_edge_slots;
-        match &mut candidates {
-            None => candidates = Some(edges.clone()),
-            Some(candidates) => candidates.retain(|edge| edges.contains(edge)),
-        }
-    }
-    let mut candidates = candidates?;
-    candidates.retain(|edge| candidate_edges.contains(edge));
-    candidates.sort_unstable_by(Ord::cmp);
-    candidates.dedup();
-    match candidates.as_slice() {
-        [edge] => Some(*edge),
-        _ => None,
-    }
-}
-
-/// Resolve the unique candidate edge shared by the non-null face references
-/// in the first side of a standard edge recipe.
-pub(super) fn side_one_recipe_edge(
-    structure: Option<&crate::records::topology::edge_recipe::DesignEdgeRecipeStructure>,
-    reference_contexts: &[crate::records::topology::historical_context::DesignEdgeRecipeReferenceContext],
-    selectors: &[crate::records::topology::edge_recipe::DesignEdgeRecipeSelectorContext],
-    candidate_edges: &[i64],
-) -> Option<i64> {
-    let side = structure.and_then(|structure| structure.sides.first())?;
-    let mut ordinals = Vec::new();
-    for value in std::iter::once(side.header_value)
-        .chain(side.scalars.iter().copied())
-        .filter(|value| *value != 0)
-    {
-        let ordinal = usize::try_from(value)
-            .ok()
-            .and_then(|value| value.checked_sub(1))?;
-
-        ordinals.push(ordinal);
-    }
-    ordinals.sort_unstable_by(Ord::cmp);
-    ordinals.dedup();
-    let mut edge_sets = Vec::new();
-    for ordinal in ordinals {
-        let context = reference_contexts.get(ordinal)?;
-        if Some(context.reference_ordinal) != u32::try_from(ordinal).ok() {
-            return None;
-        }
-
-        edge_sets.push(context.shared_edge_slots.as_slice());
-    }
-    if edge_sets.iter().any(|edges| edges.is_empty()) {
-        return None;
-    }
-    let first = edge_sets.first()?;
-    let mut candidates = first.to_vec();
-    for edges in edge_sets.iter().skip(1) {
-        candidates.retain(|candidate| edges.contains(candidate));
-    }
-    candidates.retain(|candidate| candidate_edges.contains(candidate));
-    candidates.sort_unstable_by(Ord::cmp);
-    candidates.dedup();
-    match candidates.as_slice() {
-        [edge] => Some(*edge),
-        _ => {
-            crate::design::edge_resolve::resolved_edge_candidate_intersection(selectors, edge_sets)
-        }
     }
 }

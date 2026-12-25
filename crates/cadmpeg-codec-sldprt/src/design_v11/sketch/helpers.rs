@@ -14,7 +14,7 @@ use cadmpeg_ir::design::ops::sketch::{
     EntityDefinition, EntityForm, Planar, PlanarCurve, SketchConstraint, SketchEntity,
     SketchRelation,
 };
-use cadmpeg_ir::design::selection::{Members, PickTarget, Picks};
+use cadmpeg_ir::design::selection::{Members, PickTarget, Picked, Picks};
 use cadmpeg_ir::document::Design;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::units::FinitePoint2;
@@ -515,13 +515,13 @@ pub(in crate::design_v11) fn leave_out(design: &mut Design, helpers: &Helpers) -
         .sketch_entities
         .iter()
         .filter(|entity| records.contains(&entity.id) && !gone.contains(entity.id.as_str()))
-        .filter(|entity| is_point(entity))
+        .filter(|entity| point_of(entity).is_some())
         .map(|entity| entity.id.clone())
         .collect();
     left.folded = design
         .sketch_entities
         .iter()
-        .filter(|entity| gone.contains(entity.id.as_str()) && is_point(entity))
+        .filter(|entity| gone.contains(entity.id.as_str()) && point_of(entity).is_some())
         .filter(|entity| {
             entity
                 .roles
@@ -539,7 +539,7 @@ pub(in crate::design_v11) fn leave_out(design: &mut Design, helpers: &Helpers) -
     left.restated = design
         .sketch_entities
         .iter()
-        .filter(|entity| gone.contains(entity.id.as_str()) && is_point(entity))
+        .filter(|entity| gone.contains(entity.id.as_str()) && point_of(entity).is_some())
         .filter(|entity| places(entity).iter().any(|at| stated.contains(at)))
         .map(|entity| entity.id.clone())
         .collect();
@@ -606,16 +606,28 @@ fn places(entity: &SketchEntity<Planar>) -> Vec<(String, u64, u64)> {
     }
 }
 
-/// Whether `entity` is a point of its sketch.
-fn is_point(entity: &SketchEntity<Planar>) -> bool {
-    matches!(
-        &entity.definition,
-        EntityDefinition::Free(PlanarCurve::Point(_))
-            | EntityDefinition::Defined {
-                solved: Some(PlanarCurve::Point(_)),
-                ..
-            }
-    )
+/// The point of its sketch that `entity` is.
+pub(super) fn point_of(entity: &SketchEntity<Planar>) -> Option<FinitePoint2> {
+    match entity.definition.solved_curve()? {
+        PlanarCurve::Point(point) => Some(*point),
+        _ => None,
+    }
+}
+
+/// The point entities of `sketch` that are no construction points, each with
+/// its place. A hole that picks the sketch as a whole has its positions there,
+/// other than at the helper points.
+pub(in crate::design_v11) fn drawn_points<'e>(
+    entities: &'e [SketchEntity<Planar>],
+    sketch: &'e SketchId,
+) -> impl Iterator<Item = (&'e SketchEntity<Planar>, [f64; 2])> {
+    entities
+        .iter()
+        .filter(move |entity| &entity.sketch == sketch && entity.construction != Some(true))
+        .filter_map(|entity| {
+            let point = point_of(entity)?.get();
+            Some((entity, [point.u, point.v]))
+        })
 }
 
 /// What [`name_hole_positions`] reports for holes that pick a whole sketch.
@@ -711,20 +723,7 @@ fn name_positions(
     let PickTarget::Sketch(sketch) = &only.target else {
         return (false, false);
     };
-    let points_of_sketch = || {
-        entities.iter().filter(|entity| {
-            &entity.sketch == sketch
-                && entity.construction != Some(true)
-                && matches!(
-                    &entity.definition,
-                    EntityDefinition::Free(PlanarCurve::Point(_))
-                        | EntityDefinition::Defined {
-                            solved: Some(PlanarCurve::Point(_)),
-                            ..
-                        }
-                )
-        })
-    };
+    let points_of_sketch = || drawn_points(entities, sketch).map(|(entity, _)| entity);
     let lost = lost_sketches.contains(sketch);
     let helper_stays = points_of_sketch().any(|entity| helper_points.contains_key(&entity.id));
     if !helper_stays && !lost {
@@ -740,7 +739,7 @@ fn name_positions(
     }
     let named = points_of_sketch()
         .filter(|entity| !helper_points.contains_key(&entity.id))
-        .map(|entity| super::pick(PickTarget::SketchEntity(entity.id.clone())))
+        .map(|entity| Picked::new(PickTarget::SketchEntity(entity.id.clone())))
         .collect::<Vec<_>>();
     *centers = None;
     points.picks = if named.is_empty() {
@@ -848,7 +847,7 @@ mod tests {
     };
     use cadmpeg_ir::design::ops::swept::Rib;
     use cadmpeg_ir::design::options::NativeOptions;
-    use cadmpeg_ir::design::selection::{Anchor, Members, PickTarget, Picks, Selection};
+    use cadmpeg_ir::design::selection::{Anchor, Members, PickTarget, Picked, Picks, Selection};
     use cadmpeg_ir::document::Design;
     use cadmpeg_ir::math::Point2;
     use cadmpeg_ir::scalar::{Angle, Length};
@@ -1365,10 +1364,7 @@ mod tests {
                 points: Selection {
                     at: Anchor::Input,
                     picks: Picks::Named(
-                        Members::new(vec![crate::design_v11::sketch::pick(PickTarget::Sketch(
-                            sketch,
-                        ))])
-                        .unwrap(),
+                        Members::new(vec![Picked::new(PickTarget::Sketch(sketch))]).unwrap(),
                     ),
                     native: None,
                 },
@@ -1741,10 +1737,7 @@ mod tests {
         let profile = Selection {
             at: Anchor::Input,
             picks: Picks::Named(
-                Members::new(vec![crate::design_v11::sketch::pick(PickTarget::Sketch(
-                    sketch,
-                ))])
-                .unwrap(),
+                Members::new(vec![Picked::new(PickTarget::Sketch(sketch))]).unwrap(),
             ),
             native: None,
         };

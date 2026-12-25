@@ -5,6 +5,7 @@
 //! decode and owner tests own the assertions.
 
 pub(crate) mod general_tolerance;
+pub(crate) mod legacy_assembly;
 pub(crate) mod test_design;
 
 use crate::container::ContainerScan;
@@ -548,6 +549,20 @@ pub(crate) fn axis_line_section_definition() -> FeatureDefinition {
         }),
         ..blank_definition(40, Some(40))
     }
+}
+
+/// The volume that the face senses of the one body of `ir` enclose, where its
+/// loops agree with them.
+pub(crate) fn face_sense_volume(ir: &cadmpeg_ir::document::CadIr) -> f64 {
+    let report = cadmpeg_measure::test_support::round_trip::measured("solid", ir)
+        .expect("measure the solid");
+    let [body] = report.bodies().as_slice() else {
+        panic!("one body row");
+    };
+    let volume = body.volume().as_ref().expect("a solid has a volume");
+    let measured = volume.measured();
+    let measured = measured.unwrap_or_else(|| panic!("no agreed volume: {volume:?}"));
+    measured.value().value.get()
 }
 
 /// The placement, revolve operation and extent of feature 40.

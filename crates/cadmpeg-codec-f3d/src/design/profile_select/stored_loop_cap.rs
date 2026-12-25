@@ -6,6 +6,7 @@ use super::{
     ScopedExtrudeProfileResolution,
 };
 use crate::design::extrude_travel::ExtrudeTravel;
+use crate::design::geometry::ring_assumptions::RingAssumptions;
 use crate::design::profiles::{PlanarProfileRef, SketchProfileRegion};
 use crate::design::sketches::Sketch;
 use crate::ids::native_stream;
@@ -178,44 +179,12 @@ pub(super) fn resolve_stale(
     else {
         return Ok(None);
     };
-    if initial.regions.len() != 1
-        || !initial.identity_unique
-        || initial.assumptions.coincident
-        || initial.assumptions.island_absence
+    if !initial.identity_unique
+        || initial.assumptions != RingAssumptions::NONE
         || work.assumed_flags().into_iter().any(|assumed| assumed)
+        || !super::region_outline::rings_are_boundaries(&stored.region, &rings, &initial.regions)
     {
         return Ok(None);
-    }
-    let SketchProfileRegion::Trimmed {
-        outer_boundary,
-        hole_boundaries,
-    } = &initial.regions[0]
-    else {
-        return Ok(None);
-    };
-    for (ring, members) in stored.region.iter().zip(&rings) {
-        let boundaries = if ring.outer {
-            std::slice::from_ref(outer_boundary)
-        } else {
-            hole_boundaries.as_slice()
-        };
-        if boundaries
-            .iter()
-            .filter(|boundary| {
-                boundary.len() == members.len()
-                    && members.iter().all(|member| {
-                        boundary
-                            .iter()
-                            .filter(|use_| use_.entity == member.entity)
-                            .count()
-                            == 1
-                    })
-            })
-            .count()
-            != 1
-        {
-            return Ok(None);
-        }
     }
     let curves = named
         .into_iter()
@@ -229,7 +198,7 @@ pub(super) fn resolve_stale(
     let PlanarProfileRef::SketchRegions { regions, .. } = &candidate else {
         return Ok(None);
     };
-    if !super::compact_members::boundaries_agree(&initial.regions, regions) {
+    if !super::region_outline::boundaries_agree(&initial.regions, regions) {
         return Ok(None);
     }
     losses.push(F3dLossCode::FeatureProfileRegionIdentitiesStale);
@@ -290,23 +259,17 @@ fn stored_entry_losses(
             .filter_map(|curve| scoped.entities.iter().find(|entity| entity.id() == curve))
             .collect::<Vec<_>>();
         let overlaps = entities.iter().any(|entity| {
-            regions.iter().any(|region| match region {
-                SketchProfileRegion::Trimmed {
-                    outer_boundary,
-                    hole_boundaries,
-                } => outer_boundary
-                    .iter()
-                    .chain(hole_boundaries.iter().flatten())
-                    .any(|use_| {
-                        crate::design::geometry::curve_overlaps_boundary_use(
-                            entity,
-                            use_,
-                            scoped.entities,
-                            scoped.linear_tolerance,
-                        )
-                    }),
-                SketchProfileRegion::Loops { .. } => false,
-            })
+            regions
+                .iter()
+                .flat_map(SketchProfileRegion::trimmed_uses)
+                .any(|use_| {
+                    crate::design::geometry::curve_overlaps_boundary_use(
+                        entity,
+                        use_,
+                        scoped.entities,
+                        scoped.linear_tolerance,
+                    )
+                })
         });
         if overlaps {
             coincident_boundary = true;
@@ -343,16 +306,10 @@ fn stored_entry_losses(
 
 /// Whether `curve` has a use in the exterior or a hole ring of a region.
 fn bounds_region(regions: &[SketchProfileRegion], curve: &SketchEntityId) -> bool {
-    regions.iter().any(|region| match region {
-        SketchProfileRegion::Trimmed {
-            outer_boundary,
-            hole_boundaries,
-        } => outer_boundary
-            .iter()
-            .chain(hole_boundaries.iter().flat_map(|ring| ring.iter()))
-            .any(|use_| use_.entity == *curve),
-        SketchProfileRegion::Loops { .. } => false,
-    })
+    regions
+        .iter()
+        .flat_map(SketchProfileRegion::trimmed_uses)
+        .any(|use_| use_.entity == *curve)
 }
 
 #[cfg(test)]

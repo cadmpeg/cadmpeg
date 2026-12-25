@@ -59,8 +59,37 @@ pub(crate) fn fixture_with_curve_region_operands(
 ) {
     fixture_with_nested_records(count, flags, &|bytes, record| {
         if let Some(loops) = loops {
-            region_selection(bytes, record, loops, operands);
+            let curves = loops
+                .iter()
+                .map(|&(primary, secondary, _)| [(primary, secondary)])
+                .collect::<Vec<_>>();
+            let rings = curves
+                .iter()
+                .zip(loops)
+                .map(|(ring, &(_, _, outer))| (ring.as_slice(), outer))
+                .collect::<Vec<_>>();
+            region_selection(bytes, record, &rings, operands);
         }
+    })
+}
+
+/// One sketch-profile operand whose region selection holds one exterior ring
+/// of the curves `primaries`, each with the incidence words `operands`.
+pub(crate) fn fixture_with_member_ring(
+    primaries: &[u64],
+    operands: [u32; 3],
+) -> (
+    Vec<u8>,
+    DesignParameterScope,
+    Vec<DesignRecordHeader>,
+    Vec<DesignEntityHeader>,
+) {
+    let ring = primaries
+        .iter()
+        .map(|primary| (*primary, 0))
+        .collect::<Vec<_>>();
+    fixture_with_nested_records(1, Some(([0, 0], 93)), &|bytes, record| {
+        region_selection(bytes, record, &[(ring.as_slice(), true)], operands);
     })
 }
 
@@ -168,7 +197,7 @@ pub(crate) fn fixture_with_nested_records(
         })
         .unwrap();
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    let options = crate::zip_write::file_options(zip::CompressionMethod::Stored);
+    let options = cadmpeg_container::member_options(zip::CompressionMethod::Stored);
     crate::test_support::manifest_fixture::write_synthetic_manifests(&mut zip, options);
     zip.start_file("FusionAssetName[Active]/Design1/BulkStream.dat", options)
         .unwrap();
@@ -176,10 +205,24 @@ pub(crate) fn fixture_with_nested_records(
     (zip.finish().unwrap().into_inner(), scope, headers, entities)
 }
 
-fn region_selection(
+/// The records of the region selection of operand `record` with one member of
+/// kind 0 that has `member_len` bytes.
+pub(crate) fn kind_zero_selection(bytes: &mut Vec<u8>, record: u32, member_len: usize) {
+    region_selection(bytes, record, &[(&[(5, 0)], true)], [0, 1, 1]);
+    // The member, its exterior byte, the count of the atomic regions and the
+    // companion header end the records.
+    let member = bytes.len() - 11 - 4 - 1 - 40;
+    assert_eq!(bytes[member], 3);
+    bytes[member] = 0;
+    bytes.drain(member + member_len..member + 40);
+}
+
+/// The records of the region selection of operand `record`: one region with a
+/// loop of one curve for each of `loops`.
+pub(crate) fn region_selection(
     bytes: &mut Vec<u8>,
     record: u32,
-    loops: &[(u64, u64, bool)],
+    loops: &[(&[(u64, u64)], bool)],
     operands: [u32; 3],
 ) {
     indexed_header(bytes, *b"308", record + 1);
@@ -197,15 +240,17 @@ fn region_selection(
     bytes.extend_from_slice(&[0; 6]);
     bytes.extend_from_slice(&1u32.to_le_bytes());
     bytes.extend_from_slice(&u32::try_from(loops.len()).unwrap().to_le_bytes());
-    for &(primary, secondary, outer) in loops {
-        bytes.extend_from_slice(&1u32.to_le_bytes());
-        bytes.extend_from_slice(&3u32.to_le_bytes());
-        bytes.extend_from_slice(&primary.to_le_bytes());
-        bytes.extend_from_slice(&secondary.to_le_bytes());
-        for value in operands {
-            bytes.extend_from_slice(&value.to_le_bytes());
+    for &(curves, outer) in loops {
+        bytes.extend_from_slice(&u32::try_from(curves.len()).unwrap().to_le_bytes());
+        for (primary, secondary) in curves {
+            bytes.extend_from_slice(&3u32.to_le_bytes());
+            bytes.extend_from_slice(&primary.to_le_bytes());
+            bytes.extend_from_slice(&secondary.to_le_bytes());
+            for value in operands {
+                bytes.extend_from_slice(&value.to_le_bytes());
+            }
+            bytes.extend_from_slice(&[0; 8]);
         }
-        bytes.extend_from_slice(&[0; 8]);
         bytes.push(u8::from(outer));
     }
     bytes.extend_from_slice(&0u32.to_le_bytes());

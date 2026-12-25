@@ -366,7 +366,7 @@ fn mirror_combine(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
     scope: &DesignParameterScope,
-    stream_types: &HashMap<u64, (&str, u32)>,
+    stream_types: &crate::design::decode::meta::StreamTypes<'_>,
 ) -> Option<Located<bool>> {
     let construction = scope.mirror_construction()?;
     let start = usize::try_from(scope.byte_offset()).ok()?;
@@ -377,7 +377,7 @@ fn mirror_combine(
         _ => return None,
     };
     let record = marked_record_reference(bytes, reference_at)?;
-    if stream_types.get(&u64::from(record)) != Some(&MIRROR_SETTINGS_TYPE) {
+    if stream_types.get(u64::from(record)) != Some(MIRROR_SETTINGS_TYPE) {
         return None;
     }
     let at = *records.offsets(record).first()?;

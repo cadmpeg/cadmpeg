@@ -119,8 +119,9 @@ fn bound_under(
             faces: &[],
             bodies: &[],
             sketches: &[sketch],
+            spatial_sketches: &[],
             entities,
-            arrangements: &Arrangements::default(),
+            trimmed: &TrimmedRegions::within(1.0e-6),
             linear_tolerance: 1.0e-6,
         };
         let targets = target.map(|face| {
@@ -173,6 +174,32 @@ fn a_group_holds_the_faces_that_its_operand_selects_in_the_input_state() {
     let id = DesignSelectedProfile::Sketch(sketch(1).id);
     assert_eq!(limited.profile, Some(id));
     assert_eq!(bound(whole, None, sketch(1), &[]).group, None);
+}
+
+#[test]
+fn a_dropped_group_states_no_faces() {
+    for drops in [true, false] {
+        let role = DesignConstructionOperandRole::ExtrudeFaces {
+            encoding: DesignExtrudeFaceEncoding::Faces,
+            usage: DesignExtrudeFaceRole::Termination,
+        };
+        let mut groups = [group(80, 90, &[91], role)];
+        let faces = DesignGroupSelection {
+            entity: DesignGroupEntity::Face,
+            state_id: 4,
+            member_slots: vec![Some(7)],
+            slots: vec![7],
+            inferred: false,
+            member_evidence: Vec::new(),
+        };
+        let mut selected = Selected {
+            groups: HashMap::from([(GROUP.to_owned(), faces)]),
+            ..Selected::default()
+        };
+        selected.drop_faces(|group| drops && group == GROUP);
+        selected.state(&mut [], &mut groups);
+        assert_eq!(groups[0].selected.is_none(), drops);
+    }
 }
 
 /// The assumption of a profile is not an assumption of the limits.
@@ -509,4 +536,74 @@ fn leaf_loop_sketch_profiles_resolve_without_exterior_flags_while_enclosing_loop
         profiles: vec![0].try_into().unwrap(),
     };
     assert_eq!(bound(enclosing, None, sk, &entities).profile, None);
+}
+
+#[test]
+fn the_curves_of_one_spatial_profile_are_the_profile_of_an_extrusion() {
+    use crate::design::sketches::{SpatialSketchEntityUse, SpatialSketchProfile};
+    use cadmpeg_ir::design::ids::{SpatialSketchEntityId, SpatialSketchId};
+
+    let curve = |name: usize| {
+        SpatialSketchEntityId::mint(format!("f3d:model:spatial-sketch-entity#{name}")).unwrap()
+    };
+    let profile = |names: &[usize]| {
+        SpatialSketchProfile::new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            names
+                .iter()
+                .map(|name| SpatialSketchEntityUse {
+                    entity: curve(*name),
+                    reversed: false,
+                })
+                .collect(),
+        )
+        .unwrap()
+    };
+    let id = SpatialSketchId::mint("f3d:model:spatial-sketch#1").unwrap();
+    let spatial_sketches = [SpatialSketch {
+        id: id.clone(),
+        name: None,
+        visible: None,
+        native_ref: None,
+        profiles: vec![profile(&[1, 2, 3]), profile(&[4])],
+    }];
+    let selected = |selected: ProfileRef| {
+        let mut scopes = [scope()];
+        let read = {
+            let extrusion = new_body(&scopes[0], selected);
+            read(
+                (&[extrusion], &HashMap::new()),
+                &[],
+                &Sources {
+                    scopes: &scopes,
+                    groups: &[],
+                    faces: &[],
+                    bodies: &[],
+                    sketches: &[],
+                    spatial_sketches: &spatial_sketches,
+                    entities: &[],
+                    trimmed: &TrimmedRegions::within(1.0e-6),
+                    linear_tolerance: 1.0e-6,
+                },
+            )
+        };
+        read.state(&mut scopes, &mut []);
+        let [scope] = scopes;
+        scope.swept_selection.and_then(|swept| swept.profile)
+    };
+    let profiles =
+        |indices: Vec<u32>| ProfileRef::spatial_sketch_profiles(id.clone(), indices).unwrap();
+    assert_eq!(
+        selected(profiles(vec![0])),
+        Some(DesignSelectedProfile::SpatialEntities(vec![
+            curve(1),
+            curve(2),
+            curve(3)
+        ]))
+    );
+    assert_eq!(selected(profiles(vec![0, 1])), None);
+    let unresolved = ProfileRef::spatial_sketch_selection(id.clone(), vec![SCOPE.to_owned()]);
+    assert_eq!(selected(unresolved.unwrap()), None);
 }

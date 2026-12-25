@@ -170,32 +170,45 @@ pub fn findings(
 /// Both orientation findings ([`findings`]) and declared-measure findings
 /// ([`crate::declared_findings`]) in a single measurement pass over `ir`.
 ///
-/// Bodies referenced by `ir.model.declared_measures` are measured once with
-/// full body-row quantities and reused for orientation checks instead of
-/// running two separate passes.
+/// A body that `ir.model.declared_measures` references is measured once, for
+/// the comparison and for the orientation checks. The pass of the other bodies
+/// measures the edges and faces that its own pass did not finish, so that a
+/// declared measure never hides a check.
 pub fn check_findings(
     ctx: &DecodeContext<'_>,
     ir: &CadIr,
     options: MeasureOptions,
 ) -> Result<Vec<cadmpeg_ir::report::check::Finding>, CodecError> {
-    if ir.model.declared_measures.is_empty() {
-        return findings(ctx, ir, options);
-    }
+    check_findings_inner(ctx, ir, None, options)
+}
+
+/// [`check_findings`] reusing a prebuilt [`cadmpeg_ir::index::ModelIndex`]
+/// for `ir` instead of constructing a second index.
+pub fn check_findings_with_index<'ir>(
+    ctx: &DecodeContext<'_>,
+    ir: &'ir CadIr,
+    index: &cadmpeg_ir::index::ModelIndex<'ir>,
+    options: MeasureOptions,
+) -> Result<Vec<cadmpeg_ir::report::check::Finding>, CodecError> {
+    check_findings_inner(ctx, ir, Some(index), options)
+}
+
+fn check_findings_inner<'ir>(
+    ctx: &DecodeContext<'_>,
+    ir: &'ir CadIr,
+    index: Option<&cadmpeg_ir::index::ModelIndex<'ir>>,
+    options: MeasureOptions,
+) -> Result<Vec<cadmpeg_ir::report::check::Finding>, CodecError> {
     let resolved = crate::declared::resolve_declared(ir);
     let input = MeasureInput {
         ir,
         fidelity: None,
         geometry_transferred: true,
     };
-    let measurer = Measurer::new(input, options);
-    if resolved.scope.is_empty() {
-        let mut all = measurer
-            .orientation_findings(ctx)
-            .map_err(CodecError::ResourceLimit)?;
-        let empty = std::collections::BTreeMap::new();
-        all.extend(crate::declared::findings_from_rows(ir, resolved, &empty));
-        return Ok(all);
-    }
+    let measurer = match index {
+        Some(index) => MeasureSession::with_index(input, options, index),
+        None => MeasureSession::new(input, options),
+    };
     let (mut all, body_rows) = measurer
         .combined_findings_and_rows(ctx, &resolved.scope)
         .map_err(CodecError::ResourceLimit)?;
@@ -246,10 +259,12 @@ pub fn body_boxes(ir: &CadIr) -> Result<Vec<BodyBox>, MeasureError> {
 }
 
 /// Measures the bodies, faces and edges of one document.
-pub struct Measurer<'ir> {
+pub struct Measurer<'ir>(MeasureSession<'ir, 'ir>);
+
+pub(crate) struct MeasureSession<'a, 'ir> {
     input: MeasureInput<'ir>,
     options: MeasureOptions,
-    owners: Owners<'ir>,
+    owners: Owners<'a, 'ir>,
 }
 
 struct ResolvedRows<'ir> {
@@ -269,11 +284,7 @@ impl<'ir> Measurer<'ir> {
     /// A measurer over one document.
     #[must_use]
     pub fn new(input: MeasureInput<'ir>, options: MeasureOptions) -> Self {
-        Self {
-            input,
-            options,
-            owners: Owners::new(input.ir),
-        }
+        Self(MeasureSession::new(input, options))
     }
 
     /// Measure the selection. Item work runs in slices of one pass allowance;
@@ -284,10 +295,57 @@ impl<'ir> Measurer<'ir> {
         ctx: &DecodeContext<'_>,
         selection: &Selection,
     ) -> Result<MeasureReport, MeasureError> {
-        self.measure_reading(ctx, selection, None)
+        self.0.measure_reading(ctx, selection, None)
     }
 
     /// [`Self::measure`] for a reader of body rows that reads only `reads`
+    /// of each body it names: the faces of such a body are measured in ID
+    /// order up to the last one those quantities read. The other values of
+    /// its row are not those of a full pass.
+    #[cfg(test)]
+    pub(crate) fn measure_reading(
+        &self,
+        ctx: &DecodeContext<'_>,
+        selection: &Selection,
+        reads: Option<&BTreeMap<&str, BodyReads>>,
+    ) -> Result<MeasureReport, MeasureError> {
+        self.0.measure_reading(ctx, selection, reads)
+    }
+
+    pub(super) fn orientation_findings(
+        &self,
+        ctx: &DecodeContext<'_>,
+    ) -> Result<Vec<cadmpeg_ir::report::check::Finding>, ResourceLimit> {
+        self.0.orientation_findings(ctx)
+    }
+
+    pub(super) fn boxes(&self, ctx: &DecodeContext<'_>) -> Result<Vec<BodyBox>, ResourceLimit> {
+        self.0.boxes(ctx)
+    }
+}
+
+impl<'a, 'ir> MeasureSession<'a, 'ir> {
+    pub(crate) fn new(input: MeasureInput<'ir>, options: MeasureOptions) -> Self {
+        Self {
+            input,
+            options,
+            owners: Owners::new(input.ir),
+        }
+    }
+
+    pub(crate) fn with_index(
+        input: MeasureInput<'ir>,
+        options: MeasureOptions,
+        index: &'a cadmpeg_ir::index::ModelIndex<'ir>,
+    ) -> Self {
+        Self {
+            input,
+            options,
+            owners: Owners::with_index(input.ir, index),
+        }
+    }
+
+    /// [`Measurer::measure`] for a reader of body rows that reads only `reads`
     /// of each body it names: the faces of such a body are measured in ID
     /// order up to the last one those quantities read. The other values of
     /// its row are not those of a full pass.
@@ -331,7 +389,7 @@ impl<'ir> Measurer<'ir> {
             return self.measure_rows(ctx, selection, rows, reads);
         }
         let owners = self.owners.with_samples(&sampled);
-        let prepared = Measurer {
+        let prepared = MeasureSession {
             input: self.input,
             options: self.options.clone(),
             owners,
@@ -1010,7 +1068,7 @@ impl<'ir> Measurer<'ir> {
         }
 
         let owners = &self.owners;
-        let index = &self.owners.index;
+        let index: &cadmpeg_ir::index::ModelIndex<'ir> = &self.owners.index;
         let needed_edges: Vec<(&'ir str, &'ir Edge)> = needed_edges
             .into_iter()
             .filter_map(|edge_id| owners.edge(edge_id).map(|edge| (edge_id, edge)))
@@ -1745,7 +1803,7 @@ fn total_volume(bodies: &[BodyMeasures]) -> Quantity<Scalar> {
 
 /// The curve poles of a face's coedges that have no pcurve and must invert
 /// onto its NURBS surface. Zero for a face on an analytic carrier.
-fn inverted_boundary_poles(owners: &Owners<'_>, face: &cadmpeg_ir::topology::Face) -> usize {
+fn inverted_boundary_poles(owners: &Owners<'_, '_>, face: &cadmpeg_ir::topology::Face) -> usize {
     let on_nurbs = owners
         .surface(face.surface.as_str())
         .is_some_and(|surface| {
@@ -1775,7 +1833,7 @@ fn inverted_boundary_poles(owners: &Owners<'_>, face: &cadmpeg_ir::topology::Fac
 /// The order faces draw their slices: fewest inverted boundary poles first,
 /// so that the costliest boundaries cannot take the allowance of the others.
 fn faces_by_inverted_boundary<'ir>(
-    owners: &Owners<'ir>,
+    owners: &Owners<'_, 'ir>,
     faces: &BTreeSet<&'ir str>,
 ) -> Vec<&'ir str> {
     let mut order: Vec<&'ir str> = faces.iter().copied().collect();
@@ -1826,11 +1884,11 @@ pub(super) fn measured_faces_in_order<'i, I: Sync, T: Send>(
 }
 
 /// O(1) carrier-cost weight for ordering faces within guaranteed-safe waves.
-pub(super) fn face_weight(owners: &Owners<'_>, face: &Face) -> u64 {
+pub(super) fn face_weight(owners: &Owners<'_, '_>, face: &Face) -> u64 {
     try_face_weight(owners, face).unwrap_or(1)
 }
 
-fn try_face_weight(owners: &Owners<'_>, face: &Face) -> Option<u64> {
+fn try_face_weight(owners: &Owners<'_, '_>, face: &Face) -> Option<u64> {
     use cadmpeg_ir::geometry::nurbs::NurbsPoleGrid;
     use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
     use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
@@ -1868,16 +1926,7 @@ fn try_face_weight(owners: &Owners<'_>, face: &Face) -> Option<u64> {
                         {
                             Some(SurfaceGeometry::Procedural { .. }) => true,
                             Some(SurfaceGeometry::Solved(solved)) => {
-                                let mut s = solved;
-                                let mut depth = 0_usize;
-                                while let SolvedSurfaceGeometry::Transformed(placed) = s {
-                                    depth += 1;
-                                    if depth > 64 {
-                                        break;
-                                    }
-                                    s = placed.basis();
-                                }
-                                matches!(s, SolvedSurfaceGeometry::Nurbs(_))
+                                matches!(solved.unplaced(), SolvedSurfaceGeometry::Nurbs(_))
                             }
                             None => false,
                         };
@@ -1895,34 +1944,23 @@ fn try_face_weight(owners: &Owners<'_>, face: &Face) -> Option<u64> {
             };
             base.checked_add(loop_coedge_count)?.checked_mul(inv_factor)
         }
-        SurfaceGeometry::Solved(solved) => {
-            let mut solved: &SolvedSurfaceGeometry = solved;
-            let mut depth = 0_usize;
-            while let SolvedSurfaceGeometry::Transformed(placed) = solved {
-                depth += 1;
-                if depth > 64 {
-                    return Some(1);
-                }
-                solved = placed.basis();
+        SurfaceGeometry::Solved(solved) => match solved.unplaced() {
+            SolvedSurfaceGeometry::Nurbs(nurbs) => {
+                let poles = u64::try_from(nurbs.u_count())
+                    .ok()?
+                    .checked_mul(u64::try_from(nurbs.v_count()).ok()?)?;
+                let base = 10_000_u64
+                    .checked_add(poles)?
+                    .checked_add(loop_coedge_count)?;
+                let carrier = if matches!(nurbs.pole_grid(), NurbsPoleGrid::Rational { .. }) {
+                    base.checked_mul(8)?
+                } else {
+                    base
+                };
+                carrier.checked_mul(inv_factor)
             }
-            match solved {
-                SolvedSurfaceGeometry::Nurbs(nurbs) => {
-                    let poles = u64::try_from(nurbs.u_count())
-                        .ok()?
-                        .checked_mul(u64::try_from(nurbs.v_count()).ok()?)?;
-                    let base = 10_000_u64
-                        .checked_add(poles)?
-                        .checked_add(loop_coedge_count)?;
-                    let carrier = if matches!(nurbs.pole_grid(), NurbsPoleGrid::Rational { .. }) {
-                        base.checked_mul(8)?
-                    } else {
-                        base
-                    };
-                    carrier.checked_mul(inv_factor)
-                }
-                _ => Some(1),
-            }
-        }
+            _ => Some(1),
+        },
     }
 }
 
@@ -1962,11 +2000,11 @@ mod tests {
 
     #[test]
     fn selected_ruled_faces_need_their_whole_shell() {
-        use super::{MeasureInput, MeasureOptions, Measurer};
+        use super::{MeasureInput, MeasureOptions, MeasureSession};
         use crate::select::Selection;
 
         let ir = crate::integration_tests::procedural::ruled_cube();
-        let measurer = Measurer::new(
+        let measurer = MeasureSession::new(
             MeasureInput {
                 ir: &ir,
                 fidelity: None,
@@ -1994,7 +2032,7 @@ mod tests {
 
     #[test]
     fn procedural_carriers_follow_selected_rows() {
-        use super::{MeasureInput, MeasureOptions, Measurer};
+        use super::{MeasureInput, MeasureOptions, MeasureSession};
         use crate::select::Selection;
 
         let mut ir = crate::integration_tests::procedural::ruled_cube();
@@ -2007,7 +2045,7 @@ mod tests {
         let analytic = &ir.geometry.faces[1];
         let edge = &ir.geometry.edges[0];
         assert!(edge.carrier.curve().is_some());
-        let measurer = Measurer::new(
+        let measurer = MeasureSession::new(
             MeasureInput {
                 ir: &ir,
                 fidelity: None,

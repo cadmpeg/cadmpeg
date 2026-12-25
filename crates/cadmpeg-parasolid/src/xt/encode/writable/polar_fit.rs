@@ -26,6 +26,7 @@ use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::eval::finite_or_refusal;
 use cadmpeg_ir::geometry::nurbs::KnotVector;
 use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs, PcurveNurbsPoles};
+use cadmpeg_ir::math::period::nearest_turn;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::units::FinitePoint2;
 
@@ -200,7 +201,7 @@ fn fit_span(
             return Ok(SpanFit::NoValue);
         };
         let uv = uv.get();
-        let u = angle.map_or(uv.u, |reference| lift(uv.u, reference));
+        let u = angle.map_or(uv.u, |reference| nearest_turn(uv.u, reference, TAU));
         angle = Some(u);
         values.push((fraction, [u, uv.v]));
     }
@@ -257,11 +258,6 @@ fn fit_span(
     } else {
         SpanFit::Missed
     })
-}
-
-/// The value congruent to `angle` modulo `2π` nearest `reference`.
-fn lift(angle: f64, reference: f64) -> f64 {
-    angle + TAU * ((reference - angle) / TAU).round()
 }
 
 /// The interior Chebyshev–Lobatto nodes of one span, as span fractions.

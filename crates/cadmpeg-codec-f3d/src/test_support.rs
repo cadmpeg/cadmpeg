@@ -33,6 +33,7 @@ pub(crate) mod canvas;
 pub(crate) mod configuration_table;
 pub(crate) mod cut_paste;
 pub(crate) mod design_facts;
+pub(crate) mod direction_frame;
 pub(crate) mod flange_height_fixture;
 pub(crate) mod fold_fixture;
 pub(crate) mod hem_fixture;
@@ -44,16 +45,19 @@ pub(crate) mod origin_types;
 pub(crate) mod own_path_fixture;
 pub(crate) mod parameter_machinery;
 pub(crate) mod path_carrier;
+pub(crate) mod placed_carriers;
 pub(crate) mod procedural_support;
 pub(crate) mod producers;
 pub(crate) mod record_archive;
 pub(crate) mod region_selection;
 pub(crate) mod reverse_normal;
+pub(crate) mod seam_fixture;
 pub(crate) mod sheet_metal_fixture;
 pub(crate) mod sheet_metal_rule;
 pub(crate) mod sketch_relations;
 pub(crate) mod sketch_text;
 pub(crate) mod split_face;
+pub(crate) mod two_clause_edge_recipe;
 pub(crate) mod verification;
 
 /// External reference `ordinal` to `part.f3d`, placed by the carrier record
@@ -404,6 +408,20 @@ pub(crate) fn lp_ascii(out: &mut Vec<u8>, value: &str) {
     out.extend_from_slice(value.as_bytes());
 }
 
+/// `record` with one more property, which no record section names, in the
+/// property block whose count is at `count_at`.
+pub(crate) fn with_another_property(record: &[u8], count_at: usize) -> Vec<u8> {
+    let first = count_at + 4;
+    let count = u32::from_le_bytes(record[count_at..first].try_into().unwrap());
+    let mut extended = record[..count_at].to_vec();
+    extended.extend_from_slice(&(count + 1).to_le_bytes());
+    lp_ascii(&mut extended, "SelfGated");
+    lp_ascii(&mut extended, "IntrinsicMetaTypebool");
+    extended.push(0);
+    extended.extend_from_slice(&record[first..]);
+    extended
+}
+
 /// Write a same-document reference to a `u64` target: the presence byte, the
 /// target, then the two zero bytes that close the reference.
 pub(crate) fn push_reference_u64(out: &mut Vec<u8>, target: u64) {
@@ -679,6 +697,7 @@ pub(crate) mod manifest_fixture;
 pub(crate) mod appearance_fixture;
 pub(crate) mod body_display_fixture;
 pub(crate) mod occurrence_appearance_fixture;
+pub(crate) mod occurrence_pin;
 pub(crate) mod protein_fixture;
 
 pub(crate) mod empty_attribute_occurrences;

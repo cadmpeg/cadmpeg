@@ -165,6 +165,27 @@ fn model_name_withholds_conflicting_root_identities() {
 }
 
 #[test]
+fn model_name_reads_the_basic_data_root_and_not_a_dependency() {
+    let data = b"@P_object 1 0\n@depend 2 0\n@model_name 3 10\n0 1 ->\n1 2 ->\n2 3 CLAMP\n\
+@Sld_BasicData 4 0\n0 4 ->\n1 3 FRAME\n";
+    let persistence = crate::test_support::legacy_persistence(data);
+
+    assert_eq!(
+        persistence.model_name().map(|(name, _)| name),
+        Some("FRAME".to_string())
+    );
+}
+
+#[test]
+fn a_dependency_name_never_names_the_model() {
+    let data = b"@P_object 1 0\n@depend 2 0\n@model_name 3 10\n0 1 ->\n1 2 ->\n2 3 CLAMP\n";
+    let persistence = crate::test_support::legacy_persistence(data);
+
+    assert_eq!(persistence.model_name(), None);
+    assert_eq!(persistence.first_source_model_name(), None);
+}
+
+#[test]
 fn first_source_model_name_selects_root_row_for_scoped_sections() {
     let data = b"@model_name 1 10\n0 1 ROOT\n\
 @model_name 2 10\n0 2 DEPENDENT\n";
@@ -1431,10 +1452,9 @@ fn value_index_retains_only_uniqueness_for_repeated_fields() {
     let persistence = crate::test_support::legacy_persistence(data);
     let record = &persistence.integer_values.rows[0];
     let parent = record.parent.expect("value belongs to Solid");
-    let mut index = std::collections::BTreeMap::new();
-    super::value_index([record], &mut index);
+    let index = super::value_index([record]);
     assert_eq!(index.get(&(parent, "value")), Some(&Some(record)));
-    super::value_index(std::iter::repeat_n(record, 10_000), &mut index);
+    let index = super::value_index(std::iter::repeat_n(record, 10_000));
     assert_eq!(index.len(), 1);
     assert_eq!(index.get(&(parent, "value")), Some(&None));
 }

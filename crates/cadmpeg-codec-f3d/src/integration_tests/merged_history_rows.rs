@@ -54,7 +54,11 @@ fn assert_operands_valid(part: &[u8]) {
     });
     let invalid = findings
         .iter()
-        .filter(|finding| MESSAGES.contains(&finding.message.as_str()))
+        .filter(|finding| {
+            MESSAGES
+                .iter()
+                .any(|message| finding.message.starts_with(message))
+        })
         .collect::<Vec<_>>();
     assert!(invalid.is_empty(), "{invalid:#?}");
 }

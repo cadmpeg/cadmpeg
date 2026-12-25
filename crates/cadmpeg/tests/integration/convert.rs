@@ -38,6 +38,9 @@ use crate::support::geometryless_creo;
 use crate::support::invalid_cube;
 use crate::support::{cube_fixture, fixture};
 
+#[cfg(all(feature = "sldprt", feature = "step"))]
+mod extruded_sheet;
+
 #[cfg(any(feature = "rhino", feature = "iges"))]
 /// Writes a document of one point, `cadir:model:point#KEY`, to
 /// `point.cadir.json` under `dir`.
@@ -124,6 +127,104 @@ fn usd_joint_conversion_matches_through_cadir_json() {
             "{name}"
         );
     }
+}
+
+/// The decode and the write report the files that a layer names as the layer
+/// names them, and no report states the folder that holds them.
+#[cfg(feature = "usd")]
+#[test]
+fn usd_reports_state_no_folder_of_the_user() {
+    let dir = tempdir().unwrap();
+    let folder = dir.path().file_name().unwrap().to_str().unwrap().to_owned();
+    let part = |looks: &str, references: &str| {
+        format!(
+            r#"#usda 1.0
+(
+    defaultPrim = "Part"
+)
+def Xform "Part" (
+    prepend references = [{references}]
+)
+{{
+    def Mesh "{looks}Quad" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {{
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2, 3]
+        point3f[] points = [(0, 0, 0), (1, 0, 0), (1, 1, 0), (0, 1, 0)]
+        texCoord2f[] primvars:st = [(0, 0), (1, 0), (1, 1), (0, 1)] (
+            interpolation = "vertex"
+        )
+        uniform token subdivisionScheme = "none"
+        rel material:binding = </Part/{looks}Wood>
+    }}
+    def Material "{looks}Wood"
+    {{
+        token outputs:surface.connect = </Part/{looks}Wood/Surface.outputs:surface>
+        def Shader "Surface"
+        {{
+            uniform token info:id = "UsdPreviewSurface"
+            color3f inputs:diffuseColor.connect = </Part/{looks}Wood/Image.outputs:rgb>
+            token outputs:surface
+        }}
+        def Shader "Image"
+        {{
+            uniform token info:id = "UsdUVTexture"
+            asset inputs:file = @./wood.png@
+            float3 outputs:rgb
+        }}
+    }}
+}}
+"#
+        )
+    };
+    fs::create_dir(dir.path().join("lib")).unwrap();
+    fs::write(
+        dir.path().join("root.usda"),
+        part(
+            "Root",
+            "@./lib/part.usda@, @./absent.usda@, @./broken.usda@",
+        ),
+    )
+    .unwrap();
+    fs::write(dir.path().join("lib/part.usda"), part("Library", "")).unwrap();
+    fs::write(
+        dir.path().join("broken.usda"),
+        "#usda 1.0\ndef Mesh \"Open\" {",
+    )
+    .unwrap();
+    fs::write(dir.path().join("wood.png"), "").unwrap();
+    fs::write(dir.path().join("lib/wood.png"), "").unwrap();
+
+    cadmpeg()
+        .current_dir(dir.path())
+        .args(["dump", "root.usda", "-o", "root.cadir.json"])
+        .assert()
+        .success();
+    let saved: serde_json::Value = read_json(dir.path().join("root.cadir.json"));
+    let ids: Vec<&str> = saved["model"]["assets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|asset| asset["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        ids,
+        ["usd:stage:asset#./wood.png", "usd:stage:asset#./wood.png:1"]
+    );
+
+    cadmpeg()
+        .current_dir(dir.path())
+        .args(["convert", "root.usda", "-o", "root.usdz"])
+        .args(["--report", "report.json"])
+        .assert()
+        .success();
+    let report = fs::read_to_string(dir.path().join("report.json")).unwrap();
+    for named in ["./absent.usda (", "./broken.usda (", "./wood.png (empty)"] {
+        assert!(report.contains(named), "{named}: {report}");
+    }
+    assert!(!report.contains(&folder), "{report}");
 }
 
 #[cfg(all(feature = "catia", feature = "step"))]
@@ -310,6 +411,77 @@ fn curveless_faces_keep_their_source_vertices_as_points() {
         assert!(points.iter().any(|point| point["position"]["x"] == extent));
         assert!(points.iter().any(|point| point["position"]["y"] == extent));
         assert!(decoded["geometry"]["faces"].as_array().unwrap().is_empty());
+    }
+}
+
+/// The formats below have no offset curve. An edge on the offset of a spline
+/// reaches them as the solved spline of the offset, and its body stays whole.
+/// The offset of a spline with a corner has no solved spline. The formats with
+/// a record for an edge without a curve keep that body too.
+#[cfg(all(
+    feature = "f3d",
+    feature = "sldprt",
+    feature = "step",
+    feature = "usd",
+    feature = "xt"
+))]
+#[test]
+fn an_edge_on_the_offset_of_a_spline_keeps_its_body_in_every_format() {
+    let sheet = include_str!("../../../cadmpeg-codec-step/tests/fixtures/ap214_sheet.p21");
+    let offset = "#16=OFFSET_CURVE_3D('',#70,-2.,.F.,#9);
+#70=B_SPLINE_CURVE_WITH_KNOTS('',3,(#71,#72,#73,#74,#75),.UNSPECIFIED.,.F.,.F.,(4,1,4),(0.,0.5,1.),.UNSPECIFIED.);
+#71=CARTESIAN_POINT('',(0.,2.,0.));
+#72=CARTESIAN_POINT('',(3.,2.,0.));
+#73=CARTESIAN_POINT('',(5.,3.,0.));
+#74=CARTESIAN_POINT('',(7.,2.,0.));
+#75=CARTESIAN_POINT('',(10.,2.,0.));
+";
+    let trim =
+        "#57=TRIMMED_CURVE('',#16,(PARAMETER_VALUE(0.)),(PARAMETER_VALUE(1.)),.T.,.PARAMETER.);
+";
+    let sheet = sheet
+        .replace("#16=LINE('',#3,#13);\n", offset)
+        .replace("#56=PCURVE('',#28,#55);\n", "");
+    let edge_curve = "#57=SURFACE_CURVE('',#16,(#56),.PCURVE_S1.);\n";
+    let smooth = "'',3,(#71,#72,#73,#74,#75),.UNSPECIFIED.,.F.,.F.,(4,1,4),(0.,0.5,1.)";
+    let corner =
+        "'',1,(#71,#72,#73,#74,#75),.UNSPECIFIED.,.F.,.F.,(2,1,1,1,2),(0.,0.25,0.5,0.75,1.)";
+    assert!(sheet.contains(smooth));
+    let dir = tempdir().unwrap();
+    let count =
+        |ir: &serde_json::Value, arena: &str| ir["geometry"][arena].as_array().unwrap().len();
+    let offset = sheet
+        .replace(edge_curve, "")
+        .replace("#6,#7,#57,", "#6,#7,#16,");
+    let every = ["x_b", "sldprt", "f3d", "usda"].as_slice();
+    for (name, source, extensions) in [
+        (
+            "corner",
+            offset.replace(smooth, corner),
+            ["x_b", "sldprt"].as_slice(),
+        ),
+        ("offset", offset, every),
+        ("trimmed", sheet.replace(edge_curve, trim), every),
+    ] {
+        let input = dir.path().join(format!("{name}.step"));
+        fs::write(&input, source).unwrap();
+        for extension in extensions {
+            let output = dir.path().join(format!("{name}.{extension}"));
+            let read = dir.path().join(format!("{name}.{extension}.cadir.json"));
+            for (command, from, to) in [("convert", &input, &output), ("dump", &output, &read)] {
+                cadmpeg()
+                    .arg(command)
+                    .arg(from)
+                    .arg("-o")
+                    .arg(to)
+                    .assert()
+                    .success();
+            }
+            let read: serde_json::Value = read_json(read);
+            assert_eq!(count(&read, "bodies"), 1, "{name} to {extension}");
+            assert_eq!(count(&read, "faces"), 1, "{name} to {extension}");
+            assert_eq!(count(&read, "edges"), 3, "{name} to {extension}");
+        }
     }
 }
 
@@ -581,7 +753,7 @@ fn reject_lossy_judges_the_design_history_a_geometry_decode_skips() {
             .any(|loss| loss["message"]
                 .as_str()
                 .unwrap()
-                .contains("parametric/design record(s) were not represented in STEP")),
+                .contains("design feature(s) were not represented in STEP")),
         "{report:#}"
     );
 }

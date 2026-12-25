@@ -4,10 +4,10 @@
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::unknown::part::Cause;
 
+use super::expansion::{omitted_anchor_named, BoundedExpansions, ExpansionOmissions};
 use super::{
-    AnchorEntry, BTreeMap, BTreeSet, BoundedExpansions, DataRecords, DecodeContext,
-    ExpansionOmissions, GiveUpCause, GivenUpStatement, ParseDiagnostic, ParseDiagnosticKind,
-    ParseError, Parser, Range, RawRecord, RecordTable, Value,
+    AnchorEntry, BTreeMap, BTreeSet, DataRecords, DecodeContext, GiveUpCause, GivenUpStatement,
+    ParseDiagnostic, ParseDiagnosticKind, ParseError, Parser, Range, RawRecord, RecordTable, Value,
 };
 
 impl Parser<'_, '_, '_> {
@@ -151,7 +151,7 @@ impl Parser<'_, '_, '_> {
             Ok(record) => Ok(Some(record)),
             Err(cause) => {
                 self.diagnostics.truncate(diagnostic_start);
-                let end = statement_end(self.lexer.input(), start, self.lexer.is_draft())?;
+                let end = self.lexer.statement_end(start)?;
                 self.give_up_statement(
                     "header_record",
                     start..end,
@@ -179,7 +179,7 @@ impl Parser<'_, '_, '_> {
             Ok(record) => record,
             Err(cause) => {
                 self.diagnostics.truncate(diagnostic_start);
-                let end = statement_end(self.lexer.input(), start, self.lexer.is_draft())?;
+                let end = self.lexer.statement_end(start)?;
                 let part = self.give_up_statement(
                     "data_record",
                     start..end,
@@ -282,8 +282,7 @@ impl Parser<'_, '_, '_> {
 
     /// The given-up statement of the omitted anchor that `bound` names.
     fn anchor_part(&self, bound: &str) -> Option<usize> {
-        super::omitted_anchor_named(bound)
-            .and_then(|anchor| self.given_up_anchors.get(anchor).copied())
+        omitted_anchor_named(bound).and_then(|anchor| self.given_up_anchors.get(anchor).copied())
     }
 
     pub(super) fn omit_unresolved_records(
@@ -599,112 +598,6 @@ fn unordered_attribute(entity: &str, index: usize, simple: bool) -> bool {
     table
         .binary_search_by(|&(name, _)| name.cmp(entity))
         .is_ok_and(|at| table[at].1 == index)
-}
-
-/// A semicolon outside a literal or comment bounds a defective statement.
-/// An unterminated literal or comment supplies no continuation boundary.
-fn statement_end(input: &[u8], start: usize, draft: bool) -> Result<usize, ParseError> {
-    let mut at = start;
-    while let Some(&byte) = input.get(at) {
-        if at > start && matches!(byte, b'#' | b'@') {
-            let mut next = at + 1;
-            let mut digits = false;
-            while let Some(&byte) = input.get(next) {
-                if !byte.is_ascii_digit() && !byte.is_ascii_control() {
-                    break;
-                }
-                digits |= byte.is_ascii_digit();
-                next += 1;
-            }
-            while input
-                .get(next)
-                .is_some_and(|byte| byte.is_ascii_control() || *byte == b' ')
-            {
-                next += 1;
-            }
-            if digits && input.get(next) == Some(&b'=') {
-                return Ok(at);
-            }
-        }
-        if at > start
-            && byte.eq_ignore_ascii_case(&b'E')
-            && input[..at]
-                .iter()
-                .rev()
-                .find(|byte| !byte.is_ascii_control())
-                .is_some_and(|byte| {
-                    !byte.is_ascii_alphanumeric() && !matches!(byte, b'_' | b'!' | b'-')
-                })
-        {
-            if let Some(mut end) = crate::lex::match_ignoring_controls(input, at, b"ENDSEC") {
-                while input.get(end).is_some_and(u8::is_ascii_control) {
-                    end += 1;
-                }
-
-                if input
-                    .get(end)
-                    .is_some_and(|byte| matches!(byte, b' ' | b';'))
-                {
-                    return Ok(at);
-                }
-            }
-        }
-        if byte == b';' {
-            return Ok(at + 1);
-        }
-        let close = match input.get(at..at + 2) {
-            Some(b"/*") => Some(b"*/"),
-            Some(b"!*") if draft => Some(b"*!"),
-            _ => None,
-        };
-        if let Some(close) = close {
-            at += 2;
-            while input.get(at..at + 2) != Some(close) {
-                if at >= input.len() {
-                    return Parser::err_at(
-                        start,
-                        "statement recovery cannot establish a boundary: unterminated comment",
-                    );
-                }
-                at += 1;
-            }
-            at += 2;
-            continue;
-        }
-        let delimiter = match byte {
-            b'\'' | b'"' => Some(byte),
-            b'<' => Some(b'>'),
-            _ => None,
-        };
-        if let Some(delimiter) = delimiter {
-            at += 1;
-            loop {
-                let Some(&byte) = input.get(at) else {
-                    return Parser::err_at(
-                        start,
-                        "statement recovery cannot establish a boundary: unterminated literal",
-                    );
-                };
-                if byte == delimiter {
-                    if delimiter == b'\'' {
-                        if let Some(end) =
-                            crate::lex::match_exact_ignoring_controls(input, at, b"''")
-                        {
-                            at = end;
-                            continue;
-                        }
-                    }
-                    at += 1;
-                    break;
-                }
-                at += 1;
-            }
-        } else {
-            at += 1;
-        }
-    }
-    // EOF is a known boundary for an incomplete record without an open literal.
-    Ok(at)
 }
 
 #[cfg(test)]

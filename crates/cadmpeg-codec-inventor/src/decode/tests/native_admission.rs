@@ -10,11 +10,11 @@ use cadmpeg_ir::codec::{Codec, DecodeOptions, Decoded};
 use crate::container::InventorContainer;
 use crate::decode::rse_native_projection;
 use crate::decode::{
-    admit_assembly_placement, admit_kernel_annotation, decode_container, project_preview_asset,
-    project_property_set_issue, project_protein_records, project_protein_state,
-    project_root_product, project_ufrx_embedded_reference, project_ufrx_external_reference,
-    project_ufrx_model_state, project_ufrx_occurrence, project_ufrx_representation,
-    project_ufrx_state, property_set_name, structural_issue, AnnotationStreams, Rejections,
+    admit_assembly_placement, decode_container, project_preview_asset, project_property_set_issue,
+    project_protein_records, project_protein_state, project_root_product,
+    project_ufrx_embedded_reference, project_ufrx_external_reference, project_ufrx_model_state,
+    project_ufrx_occurrence, project_ufrx_representation, project_ufrx_state, property_set_name,
+    structural_issue, Rejections,
 };
 
 use crate::assembly::{AssemblyInventory, AssemblyOccurrence, AssemblyPlacement};
@@ -37,6 +37,7 @@ use crate::rse::{DocumentKind, RecordFrameState, SegmentBulkState, SegmentKind, 
 use crate::test_support::test_fixtures::{fixture_with_ufrx, primary_envelope_fixture};
 use crate::test_support::test_fixtures::{push_u16, push_u32, push_utf16};
 use crate::InventorCodec;
+use cadmpeg_container::property_set::value::Value;
 
 #[test]
 fn property_set_name_is_absent_without_property_255() {
@@ -50,7 +51,11 @@ fn property_set_name_is_absent_without_property_255() {
         properties: vec![Property {
             id: 1,
             name: None,
-            value: PropertyValue::Empty { type_code: 0 },
+            value: PropertyValue::Typed {
+                type_code: 0,
+                value: Value::Empty,
+            },
+            scalar: None,
             raw: View::over_retained(&bytes),
         }],
     };
@@ -234,40 +239,6 @@ fn root_product_has_the_root_identity() {
     )
     .expect("admitted root product");
     assert_eq!(product.id.as_str(), "inventor:document:product#root");
-}
-
-#[test]
-fn kernel_annotation_is_admitted() {
-    let record = cadmpeg_asm::brep::annotations::AnnotationRecord {
-        id: cadmpeg_ir::ids::Identity::new("inventor:asm:body#one").expect("identity grammar"),
-        stream: "carrier".into(),
-        offset: 7,
-        tag: cadmpeg_asm::brep::annotations::AnnotationTag::ProceduralSurface,
-        derived_fields: vec!["definition.surface"],
-    };
-    admit_kernel_annotation(
-        &mut cadmpeg_ir::annotations::AnnotationBuilder::new(),
-        &mut AnnotationStreams::default(),
-        &record,
-    )
-    .expect("admitted annotation");
-}
-
-#[test]
-fn annotations_of_one_kernel_stream_share_its_stream_name() {
-    let mut streams = AnnotationStreams::default();
-    let names = ["a", "a", "b", "a"].map(|stream| {
-        streams
-            .handle(stream)
-            .expect("stream name")
-            .name()
-            .as_str()
-            .to_owned()
-    });
-    assert_eq!(
-        names,
-        ["inventor:a", "inventor:a", "inventor:b", "inventor:a"]
-    );
 }
 
 #[test]

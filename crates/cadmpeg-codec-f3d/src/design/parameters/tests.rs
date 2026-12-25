@@ -44,6 +44,32 @@ fn parameter_of_kind(
 }
 
 #[test]
+fn a_dimension_frame_names_the_sketch_of_an_owner_without_a_scope() {
+    use crate::design::test_support::typed_dimension_frame::{
+        annotation_of, owner, unscoped_owner, STREAM,
+    };
+    const SKETCH: u32 = 201;
+    const OTHER_SKETCH: u32 = 203;
+    let stream = crate::ids::native_scope(STREAM);
+    let owners = [
+        unscoped_owner(70, 500, 71, 72),
+        unscoped_owner(80, 700, 81, 82),
+        unscoped_owner(90, 900, 91, 92),
+        owner(100, 1100, 101, 102),
+    ];
+    let frames = [
+        annotation_of(400, 70, SKETCH),
+        annotation_of(600, 80, SKETCH),
+        annotation_of(660, 80, OTHER_SKETCH),
+        annotation_of(1000, 100, SKETCH),
+    ];
+    assert_eq!(
+        super::sketch_owners(&owners, &frames),
+        HashMap::from([((stream.as_str(), 70), SKETCH)])
+    );
+}
+
+#[test]
 fn fusion_arithmetic_binds_only_unambiguous_same_stream_names_before_ordering() {
     let records = [
         parameter(1, "d1", "2 mm", None),
@@ -56,8 +82,7 @@ fn fusion_arithmetic_binds_only_unambiguous_same_stream_names_before_ordering() 
             ..Inputs::default()
         },
         &mut vec![],
-    )
-    .unwrap();
+    );
     for (index, parameter) in parameters[..2].iter_mut().enumerate() {
         parameter.owner =
             Owner::Feature(FeatureId::mint(format!("f3d:model:feature#sketch:{index}")).unwrap());
@@ -83,7 +108,7 @@ fn a_parameter_whose_owner_is_not_read_gives_the_document_no_name() {
         parameters: &parameters,
         ..Inputs::default()
     };
-    let stated = read(&inputs, &mut Vec::new()).unwrap();
+    let stated = read(&inputs, &mut Vec::new());
     let dependencies = |name: &str| {
         let parameter = stated.iter().find(|parameter| parameter.name == name);
         parameter.unwrap().dependencies.clone()
@@ -155,7 +180,7 @@ fn a_listed_datum_envelope_owns_parameters_of_its_joint_origin_feature() {
         ..Inputs::default()
     };
     assert_eq!(
-        read(&inputs, &mut vec![]).unwrap()[0].owner,
+        read(&inputs, &mut vec![])[0].owner,
         super::Owner::Feature(crate::record_ids::neutral_feature_id(&scopes[1]))
     );
 
@@ -164,7 +189,7 @@ fn a_listed_datum_envelope_owns_parameters_of_its_joint_origin_feature() {
         ..inputs
     };
     assert_eq!(
-        read(&unlisted, &mut vec![]).unwrap()[0].owner,
+        read(&unlisted, &mut vec![])[0].owner,
         super::Owner::Unresolved(30)
     );
 }
@@ -242,7 +267,7 @@ fn a_parameter_of_the_thread_of_a_hole_records_the_hole() {
             ordinals: crate::design::features::ordinals(scopes, &timelines),
             ..Inputs::default()
         };
-        let stated = read(&inputs, &mut vec![]).unwrap();
+        let stated = read(&inputs, &mut vec![]);
         ["d5", "d6", "d7"].map(|name| {
             let parameter = stated.iter().find(|parameter| parameter.name == name);
             parameter.and_then(|parameter| parameter.host.clone())
@@ -367,6 +392,101 @@ mod joint_origins {
         .unwrap()
     }
 
+    fn host(joint: &DesignParameterScope, created_together: bool) -> Host {
+        Host::Joint {
+            feature: neutral_feature_id(joint),
+            created_together,
+        }
+    }
+
+    /// The host of the first parameter of the joint origin 20 of joint 10,
+    /// where the owner records of `created` have the scopes and the creation
+    /// times that it states.
+    fn host_of_created(created: &[(u32, Option<u64>)]) -> Option<Host> {
+        let mut scopes = [joint("Design", 10, [20, 30]), origin(20)];
+        let mut parameters = Vec::new();
+        let mut owners = Vec::new();
+        let mut companions = Vec::new();
+        for (record, &(scope, time)) in (101..).step_by(10).zip(created) {
+            let name = format!("d{record}");
+            let kind = if scope == 20 {
+                "OffsetX"
+            } else {
+                "alignOffsetX"
+            };
+            let owner_index = Some(record + 1);
+            parameters.push(super::parameter_of_kind(
+                kind,
+                record,
+                &name,
+                "2",
+                owner_index,
+            ));
+            owners.push(owner(record + 1, scope, 0));
+            companions.extend(time.map(|time| {
+                crate::records::parameters::DesignParameterCompanion::unbound(
+                    format!("f3d:Design/BulkStream.dat:design-parameter-companion#{record}"),
+                    0,
+                    "303".to_owned().try_into().unwrap(),
+                    record + 2,
+                    record + 1,
+                    std::num::NonZeroU64::new(time).unwrap(),
+                    42,
+                )
+            }));
+        }
+        let listed = owners
+            .iter()
+            .filter(|owner| owner.scope_record_index() == 20)
+            .map(DesignParameterOwner::record_index)
+            .collect::<Vec<_>>();
+        name_scope_references(&mut scopes[1], listed);
+        let timelines = synthetic_feature_timelines(&scopes[..1]);
+        let stated = read(
+            &Inputs {
+                parameters: &parameters,
+                owners: &owners,
+                companions: &companions,
+                scopes: &scopes,
+                ordinals: crate::design::features::ordinals(&scopes, &timelines),
+                ..Inputs::default()
+            },
+            &mut Vec::new(),
+        );
+        stated
+            .into_iter()
+            .find(|parameter| parameter.role.as_deref() == Some("OffsetX"))
+            .unwrap()
+            .host
+    }
+
+    /// One operation creates a joint and its joint origin where no other
+    /// parameter has a creation time among theirs.
+    #[test]
+    fn the_creation_times_show_a_joint_that_is_created_with_its_joint_origin() {
+        let joint = joint("Design", 10, [20, 30]);
+        for (created, together) in [
+            (&[(10, Some(5)), (20, Some(6))][..], true),
+            (&[(20, Some(5)), (10, Some(6)), (20, Some(7))], true),
+            (&[(10, Some(5)), (20, Some(5))], true),
+            (
+                &[(40, Some(4)), (10, Some(5)), (20, Some(6)), (40, Some(7))],
+                true,
+            ),
+            (&[(10, Some(5)), (40, Some(6)), (20, Some(7))], false),
+            (&[(10, Some(5)), (20, Some(6)), (40, Some(6))], false),
+            (&[(10, Some(5)), (20, None)], false),
+            (&[(10, None), (20, Some(5))], false),
+            (&[(20, Some(5))], false),
+        ] {
+            assert_eq!(
+                host_of_created(created),
+                Some(host(&joint, together)),
+                "{created:?}"
+            );
+        }
+    }
+
     /// The parameters of `owned`, each a source kind, a name, an expression,
     /// and the scope that lists its owner record at `local_ordinal`, where the
     /// timeline holds `listed`.
@@ -420,7 +540,6 @@ mod joint_origins {
             },
             &mut Vec::new(),
         )
-        .unwrap()
     }
 
     fn owned_by(
@@ -438,7 +557,7 @@ mod joint_origins {
         let joint_10 = joint("Design", 10, [20, 30]);
         let hosted = (
             Owner::Feature(neutral_feature_id(&origin(20))),
-            Some(Host::Joint(neutral_feature_id(&joint_10))),
+            Some(host(&joint_10, false)),
         );
         let unresolved = (Owner::Unresolved(102), None);
         for (scopes, expected) in [
@@ -530,7 +649,7 @@ mod joint_origins {
             let payload = DesignScopePayload::Assemble(undecoded);
             let undecoded = DesignParameterScope::empty(&id("Design", 11), payload, 11);
             let scopes = [joint("Design", 10, [20, 30]), undecoded, origin(20)];
-            let host = Host::Joint(neutral_feature_id(&scopes[0]));
+            let host = host(&scopes[0], false);
             assert_eq!(owned_by(&scopes, &scopes[..2]).1, Some(host));
         }
     }
@@ -559,7 +678,7 @@ mod joint_origins {
         assert_eq!(
             owners.collect::<Vec<_>>(),
             [
-                Owner::Unresolved(102),
+                Owner::Document,
                 Owner::Feature(neutral_feature_id(&scopes[1])),
             ]
         );
@@ -682,8 +801,6 @@ mod joint_origins {
         }
     }
 
-    /// The parameters of a joint operand and the parameters of the document
-    /// are ordered apart, and the latter keep their order.
     #[test]
     fn the_document_parameters_keep_their_order_beside_the_parameters_of_a_joint_operand() {
         let mut scopes = [joint("Design", 10, [20, 30]), origin(20)];
@@ -706,7 +823,7 @@ mod joint_origins {
         };
         let (hosted, ids, names) = order(&scopes[..1]);
         assert!(hosted);
-        assert_eq!(names, ["Depth", "Height", "Width"]);
+        assert_eq!(names, ["Width", "Depth", "Height"]);
         assert_eq!(order(&[]), (false, ids, names));
     }
 

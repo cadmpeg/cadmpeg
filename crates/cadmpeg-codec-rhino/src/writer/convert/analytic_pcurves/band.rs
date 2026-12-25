@@ -7,17 +7,19 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::eval::decode::surface_point;
 use cadmpeg_ir::geometry::analytic::LineCurve;
+use cadmpeg_ir::geometry::revolved::RevolvedForm;
 use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry, SurfaceGeometry};
 use cadmpeg_ir::ids::{CoedgeId, CurveId, EdgeId, LoopId, VertexId};
 use cadmpeg_ir::index::{ModelIndex, StandardIndex};
-use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::topology::band_seam::BandSeam;
 use cadmpeg_ir::topology::{
-    Coedge, Edge, EdgeCarrier, EdgeEnds, Face, FaceLoops, LoopBoundary, LoopRing, Sense,
+    Coedge, Edge, EdgeCarrier, EdgeEnds, Face, FaceLoops, LoopBoundary, Sense,
 };
 
 use super::{
-    chained, coedge_trace, evaluated, is_bare_ring, joint_tolerance, position, Line, Revolved,
-    Trace, SAMPLES,
+    chained, coedge_trace, evaluated, is_bare_ring, joint_tolerance, parameter_line, position,
+    Line, Trace, SAMPLES,
 };
 
 /// A seam edge that the writer adds to a band face: the face, the edge, and
@@ -36,10 +38,8 @@ pub(super) struct Band {
     kept: LoopId,
     merged: LoopId,
     moved: CoedgeId,
-    ring: LoopRing,
     curve: Curve,
-    edge: Edge,
-    coedges: [Coedge; 2],
+    seam: BandSeam,
     vertices: [VertexId; 2],
 }
 
@@ -49,12 +49,12 @@ impl Band {
         let geometry = &mut ir.geometry;
         let seam = Seam {
             face: self.face.clone(),
-            edge: self.edge.id.as_str().to_owned(),
+            edge: self.seam.edge.id.as_str().to_owned(),
             vertices: self.vertices.map(|vertex| vertex.as_str().to_owned()),
         };
         geometry.curves.push(self.curve);
-        geometry.edges.push(self.edge);
-        geometry.coedges.extend(self.coedges);
+        geometry.edges.push(self.seam.edge);
+        geometry.coedges.extend(self.seam.coedges);
         if let Some(coedge) = geometry
             .coedges
             .iter_mut()
@@ -67,7 +67,7 @@ impl Band {
             .iter_mut()
             .find(|loop_| loop_.id == self.kept)
         {
-            loop_.boundary = LoopBoundary::Ring(self.ring);
+            loop_.boundary = LoopBoundary::Ring(self.seam.ring);
         }
         geometry.loops.retain(|loop_| loop_.id != self.merged);
         if let Some(face) = geometry
@@ -101,7 +101,7 @@ pub(super) fn seam(
     index: &ModelIndex<'_>,
     face: &Face,
     surface: &SurfaceGeometry,
-    form: &Revolved,
+    form: &RevolvedForm,
     face_loops: &[Vec<&Coedge>],
 ) -> Result<Option<(Vec<Trace>, Band)>, ResourceLimit> {
     let [first, second] = face_loops else {
@@ -126,9 +126,6 @@ pub(super) fn seam(
         return Ok(None);
     };
     let (Some(from), Some(to)) = (position(index, &vertex_a), position(index, &vertex_b)) else {
-        return Ok(None);
-    };
-    let Some(at_a) = form.parameters(from) else {
         return Ok(None);
     };
     let tolerance = joint_tolerance(index.ir());
@@ -165,13 +162,17 @@ pub(super) fn seam(
     ) else {
         return Ok(None);
     };
+    let carried = SolvedCurveGeometry::Line(line);
+    let Some((start, rate)) = parameter_line(form, &carried, [0.0, length]) else {
+        return Ok(None);
+    };
     let seam_trace = |coedge: &CoedgeId, sense: Sense| Line {
         coedge: coedge.clone(),
         sense,
         from: 0.0,
         to: length,
-        start: at_a,
-        rate: Point2::new(0.0, direction.dot(form.z)),
+        start,
+        rate,
     };
     let outward = seam_trace(&forward, Sense::Forward);
     for fraction in SAMPLES {
@@ -209,30 +210,15 @@ pub(super) fn seam(
     let Some(chain) = chained(index.ir(), form, traced) else {
         return Ok(None);
     };
-    let Ok(ring) = LoopRing::new(
-        vec![
-            ring_a.id.clone(),
-            forward.clone(),
-            ring_b.id.clone(),
-            reversed.clone(),
-        ],
-        Vec::new(),
-    ) else {
+    let edge = Edge {
+        id: edge_id,
+        carrier,
+        ends: Some(EdgeEnds::new(vertex_a.clone(), vertex_b.clone())),
+        tolerance: None,
+    };
+    let Ok(seam) = BandSeam::new(kept, [&ring_a.id, &ring_b.id], edge, [forward, reversed]) else {
         return Ok(None);
     };
-    let coedge = |id: &CoedgeId, partner: &CoedgeId, sense: Sense| Coedge {
-        id: id.clone(),
-        owner_loop: (*kept).clone(),
-        edge: edge_id.clone(),
-        radial_next: partner.clone(),
-        sense,
-        pcurves: Vec::new(),
-        use_curve: None,
-    };
-    let coedges = [
-        coedge(&forward, &reversed, Sense::Forward),
-        coedge(&reversed, &forward, Sense::Reversed),
-    ];
     Ok(Some((
         chain,
         Band {
@@ -240,20 +226,13 @@ pub(super) fn seam(
             kept: (*kept).clone(),
             merged: (*merged).clone(),
             moved: ring_b.id.clone(),
-            ring,
             curve: Curve {
                 id: curve_id,
-                geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(line)),
+                geometry: CurveGeometry::Solved(carried),
                 parameter_range: None,
                 source_object: None,
             },
-            edge: Edge {
-                id: edge_id,
-                carrier,
-                ends: Some(EdgeEnds::new(vertex_a.clone(), vertex_b.clone())),
-                tolerance: None,
-            },
-            coedges,
+            seam,
             vertices: [vertex_a, vertex_b],
         },
     )))

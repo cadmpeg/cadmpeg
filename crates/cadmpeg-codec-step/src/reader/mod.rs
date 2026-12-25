@@ -44,13 +44,16 @@ pub(crate) mod geometry;
 mod groups;
 mod header;
 mod index;
+mod management;
 mod ownership;
+mod placement2;
 mod plant_dimensions;
 pub(crate) mod pmi;
 pub(crate) mod presentation;
 pub(crate) mod product;
 mod reference;
 mod representation;
+mod source_entities;
 pub(crate) mod tessellation;
 pub(crate) mod topology;
 mod torus_sheet;
@@ -218,7 +221,8 @@ impl<'ctx, 'arena> StepDecodeSession<'ctx, 'arena> {
             body.losses.push(loss);
         }
 
-        let typed_records = header::add_protocol_attributes(exchange, &mut attributes);
+        let typed_records =
+            header::add_protocol_attributes(exchange, &mut attributes, &mut body.losses);
         Self {
             ir,
             matched: primary,
@@ -524,6 +528,14 @@ fn decode_exchange_mode(
         &mut session.ir,
         session.ctx,
     )?;
+    session.charge_pending_ir_entities("step_management_decode")?;
+    let management = management::decode(
+        exchange,
+        &product.value,
+        &mut session.ir,
+        session.ctx,
+        &mut session.admitted_ir_entities,
+    )?;
     if !session.ir.geometry.points.is_empty()
         || !session.ir.geometry.curves.is_empty()
         || !session.ir.geometry.surfaces.is_empty()
@@ -548,6 +560,7 @@ fn decode_exchange_mode(
     session.absorb(&mut pmi);
     session.absorb(&mut validation);
     session.absorb(&mut user_attributes);
+    session.typed_records.append(management);
 
     session.charge_pending_ir_entities("step_drawing_decode")?;
     let mut drawing = drawing::decode(
@@ -617,6 +630,7 @@ fn decode_exchange_mode(
         }
         unread_carrier_ids.insert(carrier.to_owned());
     }
+    claim_styled_representations(exchange, &mut session.typed_records);
     let (instances, instance_losses) = give_up_instances(
         input,
         exchange,
@@ -807,10 +821,13 @@ fn decode_exchange_mode(
             opaque,
             session.ctx,
         )?;
-        for part in given_up.into_iter().chain(instances) {
-            // discarded-value: each part's loss is reported when it is given up.
-            let _ = part.commit(session.ctx, &mut session.ir, &mut source_fidelity)?;
-        }
+        // discarded-value: each part's loss is reported when it is given up.
+        let _ = GivenUpPart::commit_all(
+            given_up.into_iter().chain(instances),
+            session.ctx,
+            &mut session.ir,
+            &mut source_fidelity,
+        )?;
         for id in untyped_ids {
             source_fidelity.mark_untyped(id.as_str(), [ArenaClass::Model])?;
         }
@@ -854,6 +871,34 @@ fn decode_exchange_mode(
     }
     session.charge_pending_ir_entities("step_admit_ir_entities")?;
     Ok(session.into_result(source_fidelity, opaque_offsets))
+}
+
+/// Claims each `MECHANICAL_DESIGN_GEOMETRIC_PRESENTATION_REPRESENTATION` that
+/// states only the set of its styled items: its name is blank, and the decode
+/// reads its context and every item.
+fn claim_styled_representations(exchange: &Exchange, claims: &mut Claims) {
+    const NAME: &str = "MECHANICAL_DESIGN_GEOMETRIC_PRESENTATION_REPRESENTATION";
+    for (id, record) in exchange.entities(NAME) {
+        let [name, items, context] = record.parameters() else {
+            continue;
+        };
+        let blank = matches!(string_text(exchange, name, id, "representation name"),
+            Ok(Some(name)) if name.trim().is_empty());
+        let claimed = |value: &Value| {
+            value
+                .reference()
+                .is_some_and(|member| claims.contains(member))
+        };
+        if record.simple_name() == Some(NAME)
+            && blank
+            && claimed(context)
+            && items
+                .list()
+                .is_some_and(|items| !items.is_empty() && items.iter().all(claimed))
+        {
+            claims.insert(id);
+        }
+    }
 }
 
 /// Gives up each statement the parser could not read or keep as one part,
@@ -1739,10 +1784,10 @@ fn byte_accounting(
             format_args!("file signature at byte {}", signature.start),
         )?;
     }
-    let mut lexer = crate::lex::Lexer::new(input, ctx);
+    let mut lexer = crate::parse::exchange_lexer(input, ctx);
     // The exchange already owns typed admission. This pass accounts the exact
     // spans of bounded source literals, including unreadable metadata.
-    lexer.set_literal_admission(crate::lex::LiteralAdmission::Metadata);
+    lexer.set_literal_admission(cadmpeg_ir::part21::lex::LiteralAdmission::Metadata);
     let draft = lexer.is_draft();
     let mut omitted = exchange
         .retained_statement_spans()
@@ -1872,7 +1917,7 @@ fn claim_trivia(
             )?;
             at += 1;
         } else if let Some(after_print_control) = (byte == b'\\')
-            .then(|| crate::lex::print_control_end(input, at))
+            .then(|| cadmpeg_ir::part21::lex::print_control_end(input, at))
             .flatten()
         {
             if after_print_control > end {
@@ -2101,7 +2146,8 @@ fn inherited_attribute<'a, T>(
 }
 
 /// The pcurves a surface curve lists. `complex_list` finds the list in the
-/// surface curve partial of a complex instance.
+/// surface curve partial of a complex instance, which states it second and
+/// holds no other list.
 fn listed_pcurves<'a>(
     record: &'a RawRecord,
     complex_list: impl FnOnce(&'a PartialRecord) -> Option<&'a Value>,

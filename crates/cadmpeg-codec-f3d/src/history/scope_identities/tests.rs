@@ -16,14 +16,15 @@ fn history_of(name: &str, states: &[&[i64]]) -> AsmHistory {
             let mut found =
                 crate::test_support::history::linked_state(state, (state > 1).then_some(state - 1));
             found.1 = Some(AsmHistoricalTopology {
-                faces: vec![5],
+                faces: vec![5].into(),
                 persistent_subentity_tags: vec![AsmHistoricalPersistentSubentityTag {
                     entity_kind: AsmHistoricalEntityKind::Face,
                     entity_ref: 5,
                     selector: 1,
                     token: "tag".into(),
                     token_integer: 0,
-                    design_references: identities.to_vec(),
+                    discriminator: 0,
+                    design_references: identities.to_vec().into(),
                     ordinal: 0,
                 }]
                 .into(),

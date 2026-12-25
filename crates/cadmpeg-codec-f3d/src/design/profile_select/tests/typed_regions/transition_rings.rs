@@ -17,6 +17,7 @@ use crate::records::topology::entity_selection::DesignProfileRegionGroup;
 use crate::records::topology::extrude_selection::{
     DesignExtrudeSelectionGroupWire, DesignExtrudeSelectionMemberDraft,
 };
+use crate::test_support::history::plane_faces;
 use cadmpeg_core::json;
 use cadmpeg_core::serde_erase::json;
 
@@ -75,6 +76,8 @@ const SQUARE: [Segment; 4] = [
 enum Form {
     /// The counted regions of the sketch-profile operand.
     Counted,
+    /// The same regions with members of kind 0.
+    CountedKindZero,
     /// A profile group with one curve selection.
     Group,
 }
@@ -87,6 +90,11 @@ enum After {
     Cap,
     /// The same cap, which the transition from an empty state inserts.
     InsertedCap,
+    /// The same, with a face over the other part of the rectangle that lies
+    /// beyond the length of the Extrude.
+    InsertedCapBelowAFace,
+    /// The cap alone, beyond the length of the Extrude.
+    InsertedCapBeyondTheLength,
 }
 
 /// The stored loops of a selection, each with its region and whether it is a
@@ -196,6 +204,7 @@ fn bind_with_work(
             })
             .collect(),
     }];
+    let kind = if form == Form::CountedKindZero { 0 } else { 3 };
     let regions = stored
         .iter()
         .map(|(region, hole, members)| {
@@ -204,7 +213,7 @@ fn bind_with_work(
                 .iter()
                 .map(|(id, [piece, pieces])| {
                     json!({
-                        "kind": 3, "kind_offset": 0, "curve_primary_id": id,
+                        "kind": kind, "kind_offset": 0, "curve_primary_id": id,
                         "curve_primary_id_offset": 4,
                         "incidence_words": [0, secondary(*id), 0, direction, piece, pieces, 0, 0],
                         "incidence_words_offset": 8,
@@ -232,7 +241,7 @@ fn bind_with_work(
     let mut scope = DesignParameterScope::empty(
         "stream:scope#7",
         DesignScopePayload::Extrude(Some(DesignExtrudeScope {
-            extrude_profile: (form == Form::Counted).then_some(operand),
+            extrude_profile: (form != Form::Group).then_some(operand),
             ..Default::default()
         })),
         7,
@@ -255,9 +264,19 @@ fn bind_with_work(
                 draft.previous_history_state_id_offset = Some(78);
             })
             .unwrap();
-        let mut topology = AsmHistoricalTopology::default();
-        rectangle_cap(&mut topology, 100, 0.0, 2.0);
-        let inserted = after == After::InsertedCap;
+        let part = |left, right| vec![vec![(left, 0.0), (right, 0.0), (right, 3.0), (left, 3.0)]];
+        let topology = match after {
+            After::InsertedCapBelowAFace => {
+                plane_faces(&[(1, 1.0, part(0.0, 2.0)), (2, 5.0, part(2.0, 4.0))])
+            }
+            After::InsertedCapBeyondTheLength => plane_faces(&[(1, 5.0, part(0.0, 2.0))]),
+            After::Nothing | After::Cap | After::InsertedCap => {
+                let mut topology = AsmHistoricalTopology::default();
+                rectangle_cap(&mut topology, 100, 0.0, 2.0);
+                topology
+            }
+        };
+        let inserted = after != After::Cap;
         let mut state = crate::test_support::history::linked_state(2, inserted.then_some(1));
         state.1 = Some(topology);
         let mut states = vec![state];
@@ -558,10 +577,10 @@ fn a_ring_that_contradicts_the_transition_takes_no_cap() {
 }
 
 /// The transition shows the picked part, and one of its lines is too short for
-/// a neutral region. The cap states the same part, so its two losses name the
-/// source of the profile.
+/// a neutral region. The cap states the same part, so the profile stays a
+/// native pick, and its loss names that cause in place of an assumption.
 #[test]
-fn a_cap_in_place_of_transition_regions_replaces_their_loss() {
+fn a_part_without_a_neutral_region_records_no_assumed_source() {
     const SHORT: u64 = 124;
     let bend = (0.0, 5.0e-6);
     let segments = [
@@ -588,9 +607,10 @@ fn a_cap_in_place_of_transition_regions_replaces_their_loss() {
     ));
     assert!(bound.inferred);
     for (code, held) in [
-        (F3dLossCode::FeatureProfileArrangementRegionAssumed, true),
-        (F3dLossCode::FeatureProfileAfterStateCapAssumed, true),
+        (F3dLossCode::FeatureProfileArrangementRegionAssumed, false),
+        (F3dLossCode::FeatureProfileAfterStateCapAssumed, false),
         (F3dLossCode::FeatureProfileTransitionRegionAssumed, false),
+        (F3dLossCode::FeatureProfileRegionUnresolved, true),
     ] {
         assert_eq!(bound.holds(code), held, "{:?}", bound.losses);
     }
@@ -606,6 +626,36 @@ fn a_cap_in_place_of_transition_regions_replaces_their_loss() {
     );
     assert!(bound.holds(F3dLossCode::FeatureProfileTransitionRegionAssumed));
     assert!(!bound.holds(F3dLossCode::FeatureProfileAfterStateCapAssumed));
+    assert!(!bound.holds(F3dLossCode::FeatureProfileRegionUnresolved));
+}
+
+/// A Boolean can insert a face of a target body beyond the end of the Extrude.
+/// The cap at the end shows the picked part, not the face farther away. A cap
+/// alone shows it at each height: the Sketch can have moved since.
+#[test]
+fn a_face_beyond_the_length_of_the_extrude_is_no_cap_beside_one_within_it() {
+    let mut members = LEFT_PART.to_vec();
+    members.push((301, [1, 1]));
+    let regions = [
+        After::InsertedCap,
+        After::InsertedCapBelowAFace,
+        After::InsertedCapBeyondTheLength,
+    ]
+    .map(|after| {
+        let bound = bind_with_work(
+            &ProfileGeometryWork::new(),
+            Form::Counted,
+            &CAPPED_PART,
+            &[&CAPPED_PART[..4]],
+            &[(0, false, &members)],
+            (Some(&[]), after),
+        );
+        assert!(bound.holds(F3dLossCode::FeatureProfileTransitionRegionAssumed));
+        bound.regions().to_vec()
+    });
+    let [near, below, beyond] = regions;
+    assert_eq!(near, below);
+    assert_eq!(near, beyond);
 }
 
 /// The Sketch lost the divider, and the loop holds every other stored curve.
@@ -704,6 +754,33 @@ fn a_whole_loop_on_the_other_side_of_the_stored_curves_stays_native() {
                 bound.losses
             );
         }
+    }
+}
+
+/// One ring without a secondary identity is compared with the transition when
+/// its members have kind 0.
+#[test]
+fn an_open_ring_of_kind_zero_is_compared_with_the_transition() {
+    for (form, assumed) in [(Form::CountedKindZero, true), (Form::Counted, false)] {
+        let bound = bind_form(
+            form,
+            &RECTANGLE,
+            &[&RECTANGLE],
+            &[(0, false, &LEFT_PART[..3])],
+            &[],
+        );
+        assert_eq!(
+            bound.holds(F3dLossCode::FeatureProfileTransitionRegionAssumed),
+            assumed,
+            "{:?}",
+            bound.losses
+        );
+        assert_eq!(
+            bound.holds(F3dLossCode::FeatureProfileRegionUnresolved),
+            !assumed,
+            "{:?}",
+            bound.losses
+        );
     }
 }
 

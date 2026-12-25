@@ -20,7 +20,8 @@ use crate::layout::{
     pm_dc_box_group_body as group_body_layout,
 };
 use crate::loss::InventorLossCode;
-use crate::pmdc::{content_header, Cursor, PmDcReference};
+use crate::pmdc::{content_header, PmDcReference};
+use crate::reader::Cursor;
 
 /// The record type of a box frame.
 const FRAME_TYPE: [u8; 16] = [
@@ -128,7 +129,7 @@ pub(super) fn admit(
     version: u8,
 ) -> Result<BoxMember, CodecError> {
     if version != VERSION {
-        return Err(CodecError::malformed(format_args!(
+        return Err(CodecError::NotImplemented(format!(
             "Inventor PmDc box member has unsupported segment version {version}"
         )));
     }

@@ -9,7 +9,7 @@
 //! fallback selection that shares no boundary vertex with the faces of one
 //! such operand is withdrawn.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use cadmpeg_ir::report::loss::LossNote;
 
@@ -18,6 +18,7 @@ use super::topology_cache::{endpoint_index, TopologyQueryCache, VertexBoundaryIn
 use super::vertex_recipes::boundary_vertices_for_faces;
 use crate::history_records::AsmHistoricalTopology;
 use crate::loss::F3dLossCode;
+use crate::records::topology::edge_recipe::DesignTopologyRecipeSide;
 use crate::records::topology::face::{
     prefix_operand_count, prefix_operand_ordinals, DesignFaceOperand,
 };
@@ -160,9 +161,7 @@ fn node_ordinals(operand: &DesignFaceOperand, operand_count: usize) -> Option<Ha
             .flat_map(|node| {
                 [node.root, node.prelude[0]]
                     .into_iter()
-                    .chain(node.sides.iter().flat_map(|side| {
-                        std::iter::once(side.header_value).chain(side.scalars.iter().copied())
-                    }))
+                    .chain(node.sides.iter().flat_map(DesignTopologyRecipeSide::values))
             })
             .filter_map(|ordinal| usize::try_from(ordinal).ok())
             .collect(),
@@ -176,6 +175,12 @@ pub(super) struct Withdrawals {
     pub(super) faces: HashMap<String, Vec<i64>>,
     /// The faces that the recipes of operands name, not charged yet.
     pub(super) own_names: Vec<super::face_operand_history::OwnNameFace>,
+    /// `DeleteFace` operands whose recipe names a face, or by its own-face names
+    /// several faces, that the operation keeps.
+    pub(super) kept_readings: HashSet<String>,
+    /// By `DeleteFace` operand without a selection, its candidate faces that
+    /// the operation deletes.
+    pub(super) deleted_candidates: HashMap<String, BTreeSet<i64>>,
 }
 
 impl Withdrawals {

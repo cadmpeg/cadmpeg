@@ -4,7 +4,7 @@
 use super::face_sources::indexed_operand_headers;
 use crate::bytes::{is_guid_relaxed, lp_ascii_filtered_view, lp_utf16_bounded};
 use crate::container::ContainerScan;
-use crate::design::decode::text::design_record_id;
+use crate::design::decode::text::{design_record_id, unbraced_guid};
 use crate::ids::native_stream;
 use crate::layout::{
     coil_compact_face_selection_prefix as coil_face_sel,
@@ -15,11 +15,10 @@ use crate::layout::{
     work_point_sketch_point_compact_identity as compact_identity,
     work_point_sketch_point_identity as sketch_point_identity,
 };
-use crate::metastream::next_indexed_record_offset;
+use crate::metastream::{indexed_record_header_at, next_indexed_record_offset};
 use crate::records::decal::DesignRecordHeader;
-use crate::records::feature::scope::DesignParameterScope;
+use crate::records::feature::scope::{DesignParameterScope, DesignWorkPlaneInputSelection};
 use crate::records::feature::work_geometry::DesignWorkPointSketchPointIdentityForm;
-use crate::records::sketch_geometry::SketchCurveIdentity;
 use crate::records::topology::construction::{
     DesignConstructionOperandGroup, DesignConstructionOperandIdentity,
 };
@@ -214,20 +213,6 @@ pub(in crate::design::decode) struct EntitySelectionPrefix {
     pub(super) after_context_id: usize,
 }
 
-/// The UUID of `text`, whose UTF-16 code units start at `units_at`, without
-/// the enclosing braces of the 38-code-unit spelling, and the byte offset of
-/// its first UUID code unit.
-fn unbraced_guid(text: String, units_at: usize) -> Option<(String, usize)> {
-    match text
-        .strip_prefix('{')
-        .and_then(|rest| rest.strip_suffix('}'))
-    {
-        Some(inner) if inner.len() == 36 => Some((inner.to_owned(), units_at.checked_add(2)?)),
-        Some(_) => None,
-        None => Some((text, units_at)),
-    }
-}
-
 pub(in crate::design::decode) fn parse_entity_selection_prefix(
     bytes: &[u8],
     start: usize,
@@ -335,20 +320,6 @@ fn typed_nested_selection_asset_start(
         return None;
     }
     after_type_guid.checked_add(6)
-}
-
-/// Match the selected curve identity carried by a nested entity-selection frame.
-pub(in crate::design) fn entity_selection_matches_curve(
-    operand: &DesignEntitySelectionOperand,
-    curve: &SketchCurveIdentity,
-) -> bool {
-    operand.sketch_point().is_none()
-        && operand.secondary().is_some_and(|secondary| {
-            curve.primary_id.get() == secondary.identity.value
-                && secondary
-                    .curve_identity
-                    .is_none_or(|identity| curve.secondary_id == identity.value)
-        })
 }
 
 /// Direct sketch-point identity carried by a `WorkPoint` input.
@@ -490,6 +461,31 @@ pub(in crate::design::decode) fn parse_entity_selection_frame(
     class_tag: &str,
 ) -> Option<EntitySelectionFrame> {
     parse_entity_selection_frame_with(bytes, record_index, byte_offset, class_tag, false)
+}
+
+/// The entity selection at `record_index`, whose primary header is at `start`,
+/// when it stores one persistent identity alone.
+pub(in crate::design::decode) fn sole_identity_selection(
+    bytes: &[u8],
+    record_index: u32,
+    start: usize,
+) -> Option<DesignWorkPlaneInputSelection> {
+    let header = indexed_record_header_at(bytes, start)
+        .filter(|header| header.record_index == record_index)?;
+    let frame = parse_entity_selection_frame(
+        bytes,
+        record_index,
+        u64::try_from(start).ok()?,
+        header.class_tag.as_str(),
+    )?;
+    frame
+        .secondary
+        .is_none()
+        .then_some(DesignWorkPlaneInputSelection {
+            record_index,
+            primary_identity: frame.primary_identity,
+            primary_identity_offset: frame.primary_identity_offset,
+        })
 }
 
 /// `parse_entity_selection_frame`; `sketch_point` also admits the compact

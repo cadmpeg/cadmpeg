@@ -71,6 +71,9 @@ pub(crate) enum SldprtLossCode {
     /// Configuration-property carrier stores its properties in a form the
     /// decoder does not read.
     MetadataConfigurationPropertyCarrierUnsupported,
+    /// A configuration-property name states several identifiers or an
+    /// identifier that several records have.
+    MetadataConfigurationPropertyAliasAmbiguous,
     /// Configuration-property record has no supported literal scalar fact.
     MetadataConfigurationPropertyValueUnsupported,
 
@@ -122,6 +125,10 @@ pub(crate) enum SldprtLossCode {
     PmiSwiftImplicitNominalUnresolved,
     /// A SWIFT geometric tolerance has no magnitude of at least 0.
     PmiSwiftToleranceMagnitudeUnread,
+    /// A SWIFT geometric tolerance names a datum that does not transfer.
+    PmiSwiftDatumSystemUnresolved,
+    /// A SWIFT dimension stores a lower deviation above its upper deviation; the two are exchanged.
+    PmiSwiftReversedDeviationsAssumed,
     /// A SWIFT position retains a source `ShapeAspect` when its target is unresolved.
     PmiSwiftPositionTargetUnresolved,
     /// Counted spherical-diameter text selects a second sphere by equal radius.
@@ -541,6 +548,8 @@ pub(crate) enum SldprtLossCode {
     GeometryIntersectionTerminatorAbsent,
     /// A Parasolid attribute row or field does not resolve.
     MetadataAttributeUnresolved,
+    /// A source attribute leaves out the control characters that its text holds.
+    HeaderControlsOmitted,
     /// Current face records carry conflicting or incoherent color bindings.
     AppearanceFaceColorUnresolved,
     /// Appearance assignments have no unambiguous `DisplayLists` target.
@@ -689,6 +698,10 @@ pub(crate) enum SldprtLossCode {
     WriterConfigurationIdentityAssigned,
     /// Export omits the named bodies.
     WriterBodiesOmitted,
+    /// Export omits the named faces, whose surface has no record.
+    WriterFacesOmitted,
+    /// Export writes the named edges without their curve, which has no record.
+    WriterEdgeCurvesOmitted,
     /// Export writes the named faces without their name.
     WriterFaceNamesOmitted,
     /// Export writes the named bodies without their name.
@@ -894,8 +907,8 @@ pub(crate) enum SldprtLossCode {
     /// whose name is neither `Depth` nor `D1`.
     DesignExtrudeDepthAssumed,
     /// Extrudes whose Boolean operation is the subtraction that form code 1
-    /// of their `moICE_c` object states on most objects; objects that add
-    /// material also store that code.
+    /// or 5 of their `moICE_c` object states on most objects; objects that
+    /// add material can also store those codes.
     DesignExtrudeOperationAssumed,
     /// Extrudes that start on their profile plane where no start object of
     /// their feature-input object has its written form.
@@ -934,12 +947,30 @@ pub(crate) enum SldprtLossCode {
     /// Features whose object names their bodies and stores feature-local body
     /// identifiers or body paths beside them, read as naming the same bodies.
     DesignBodySelectionAssumed,
+    /// Holes whose object names the bodies that they cut and stores further
+    /// feature-local body identifiers after them. The identifiers stay native
+    /// text: what they name beside those bodies is unread.
+    DesignHoleBodyIdentifiersNative,
+    /// Sweeps whose section is taken to follow the path without a twist, as no
+    /// field that states the law is known.
+    DesignSweepLawAssumed,
+    /// Body deletions without a compact mode field that are taken to delete
+    /// their selected bodies, as no other field states whether they keep them.
+    DesignBodyRetentionAssumed,
     /// Extrudes of two directions whose second direction is blind and has no
     /// dimension, read as ending on the start plane.
     DesignExtrudeSecondDepthAssumed,
     /// Extrudes whose depth dimension stores a first-direction travel that
     /// states the side opposite to their reversal flag.
     DesignExtrudeReversalTravelDiffers,
+    /// An extrusion names a direction and the profile normal does not give the
+    /// side: it is read along the vector of the reference, or against it
+    /// where its reversal word is `1`.
+    DesignExtrudeDirectionSideAssumed,
+    /// Extrudes along a named direction that start at a plane whose offset is
+    /// stored along the profile normal: it is stated as the offset along the
+    /// direction.
+    DesignExtrudeStartOffsetNormal,
     /// Extrude end limits that no end condition, depth or compact end spec
     /// states.
     DesignExtrudeTerminationUnread,
@@ -1006,7 +1037,9 @@ pub(crate) enum SldprtLossCode {
     /// every point of that sketch supplies the start.
     DesignHoleStartPointFace,
     /// Hole positions at which the stored solid shows no face of the hole.
-    /// Every point of the position sketch stays a position.
+    /// Where the faces of the hole pass through each point that no curve of
+    /// the position sketch uses, and through no other point, those points are
+    /// the positions. Otherwise every point of the sketch stays a position.
     DesignHolePositionsWitnessed,
     /// Holes whose position sketch holds a point record of selector 0 and
     /// point type 0 that the design leaves out, read as no position of the
@@ -1133,6 +1166,9 @@ pub(crate) enum SldprtLossCode {
     /// surfaces, and the axis states the line of the profile sketch that lies
     /// on it (open item DI-136).
     DesignRevolveAxisDerived,
+    /// Revolves whose objects refer to different sketch lines, of which the
+    /// first is read as the axis (open item DI-86).
+    DesignRevolveAxisFirstLineAssumed,
     /// Typed revolves whose `Sketch` pick's closed regions differ from the
     /// profile loops read from the stored records.
     DesignRevolveProfileDiffers,
@@ -1144,6 +1180,8 @@ pub(crate) enum SldprtLossCode {
     /// direction their record stores, reversed where their record's reverse
     /// byte is `1`.
     DesignRevolveSenseAssumed,
+    /// Revolves with a second angle and no end condition that are taken to turn both ways.
+    DesignRevolveSecondAngleAssumed,
     /// Typed reference planes whose frame comes from their mid-plane
     /// constraint: their origin and x axis are a frame the decoder
     /// constructs on the plane.
@@ -1201,6 +1239,8 @@ impl SldprtLossCode {
             Self::PmiSwiftFeatureWalkCapped => "pmi.swift-feature-walk-capped",
             Self::PmiSwiftImplicitNominalUnresolved => "pmi.swift-implicit-nominal-unresolved",
             Self::PmiSwiftToleranceMagnitudeUnread => "pmi.swift-tolerance-magnitude-unread",
+            Self::PmiSwiftDatumSystemUnresolved => "pmi.swift-datum-system-unresolved",
+            Self::PmiSwiftReversedDeviationsAssumed => "pmi.swift-reversed-deviations-assumed",
             Self::PmiSwiftPositionTargetUnresolved => "pmi.swift-position-target-unresolved",
             Self::PmiSwiftSphericalDiameterTargetCountTextEqualRadiusAssumed => {
                 "pmi.swift-spherical-diameter-count-text-equal-radius-assumed"
@@ -1363,6 +1403,7 @@ impl SldprtLossCode {
             Self::GeometryCarrierApproximated => "geometry.carrier-approximated",
             Self::GeometryIntersectionTerminatorAbsent => "geometry.intersection-terminator-absent",
             Self::MetadataAttributeUnresolved => "metadata.attribute-unresolved",
+            Self::HeaderControlsOmitted => "metadata.header-controls-omitted",
             Self::AppearanceFaceColorUnresolved => "appearance.face-color-unresolved",
             Self::AppearanceAssignmentUnresolved => "appearance.assignment-unresolved",
             Self::NativeAppearanceScopeUnresolved => "appearance.native-scope-unresolved",
@@ -1427,6 +1468,8 @@ impl SldprtLossCode {
             }
             Self::WriterConfigurationIdentityAssigned => "writer.configuration-identity-assigned",
             Self::WriterBodiesOmitted => "writer.bodies-omitted",
+            Self::WriterFacesOmitted => "writer.faces-omitted",
+            Self::WriterEdgeCurvesOmitted => "writer.edge-curves-omitted",
             Self::WriterFaceNamesOmitted => "writer.face-names-omitted",
             Self::WriterBodyNamesOmitted => "writer.body-names-omitted",
             Self::WriterAppearanceFieldsOmitted => "writer.appearance-fields-omitted",
@@ -1460,6 +1503,9 @@ impl SldprtLossCode {
             }
             Self::MetadataConfigurationPropertyCarrierUnsupported => {
                 "metadata.configuration-property-carrier-unsupported"
+            }
+            Self::MetadataConfigurationPropertyAliasAmbiguous => {
+                "metadata.configuration-property-alias-ambiguous"
             }
             Self::MetadataConfigurationPropertyValueUnsupported => {
                 "metadata.configuration-property-value-unsupported"
@@ -1535,8 +1581,13 @@ impl SldprtLossCode {
             Self::DesignExtrudeDraftSenseUnread => "design.extrude-draft-sense-unread",
             Self::DesignExtrudeOffsetSenseUnread => "design.extrude-offset-sense-unread",
             Self::DesignBodySelectionAssumed => "design.body-selection-assumed",
+            Self::DesignHoleBodyIdentifiersNative => "design.hole-body-identifiers-native",
+            Self::DesignSweepLawAssumed => "design.sweep-law-assumed",
+            Self::DesignBodyRetentionAssumed => "design.body-retention-assumed",
             Self::DesignExtrudeSecondDepthAssumed => "design.extrude-second-depth-assumed",
             Self::DesignExtrudeReversalTravelDiffers => "design.extrude-reversal-travel-differs",
+            Self::DesignExtrudeDirectionSideAssumed => "design.extrude-direction-side-assumed",
+            Self::DesignExtrudeStartOffsetNormal => "design.extrude-start-offset-normal",
             Self::DesignExtrudeTerminationUnread => "design.extrude-termination-unread",
             Self::DesignOperandUnread => "design.operand-unread",
             Self::DesignPatternSeedsUnread => "design.pattern-seeds-unread",
@@ -1572,9 +1623,11 @@ impl SldprtLossCode {
             Self::DesignRevolveAxisLineInferred => "design.revolve-axis-line-inferred",
             Self::DesignRevolveAxisLineIndexDisagrees => "design.revolve-axis-line-index-disagrees",
             Self::DesignRevolveAxisDerived => "design.revolve-axis-derived",
+            Self::DesignRevolveAxisFirstLineAssumed => "design.revolve-axis-first-line-assumed",
             Self::DesignRevolveProfileDiffers => "design.revolve-profile-differs",
             Self::DesignRevolveProfileUnchecked => "design.revolve-profile-unchecked",
             Self::DesignRevolveSenseAssumed => "design.revolve-sense-assumed",
+            Self::DesignRevolveSecondAngleAssumed => "design.revolve-second-angle-assumed",
             Self::DesignDatumPlaneAxisConstructed => "design.datum-plane-axis-constructed",
             Self::DesignDatumPlaneAxisAngled => "design.datum-plane-axis-angled",
             Self::DesignDatumSupportAssumed => "design.datum-support-assumed",
@@ -1628,6 +1681,8 @@ impl SldprtLossCode {
             Self::WriterNativeSketchOriginRelationAdded => Severity::Warning,
             Self::WriterConfigurationIdentityAssigned => Severity::Warning,
             Self::WriterBodiesOmitted => Severity::Warning,
+            Self::WriterFacesOmitted => Severity::Warning,
+            Self::WriterEdgeCurvesOmitted => Severity::Warning,
             Self::WriterFaceNamesOmitted => Severity::Warning,
             Self::WriterBodyNamesOmitted => Severity::Warning,
             Self::WriterAppearanceFieldsOmitted => Severity::Warning,
@@ -1684,6 +1739,8 @@ impl SldprtLossCode {
             | Self::PmiSwiftFeatureWalkCapped
             | Self::PmiSwiftImplicitNominalUnresolved
             | Self::PmiSwiftToleranceMagnitudeUnread
+            | Self::PmiSwiftDatumSystemUnresolved
+            | Self::PmiSwiftReversedDeviationsAssumed
             | Self::PmiSwiftPositionTargetUnresolved
             | Self::PmiSwiftSphericalDiameterTargetCountTextEqualRadiusAssumed
             | Self::PmiSwiftSphericalDiameterTargetUnresolved
@@ -1824,6 +1881,7 @@ impl SldprtLossCode {
             | Self::GeometryCarrierApproximated
             | Self::GeometryIntersectionTerminatorAbsent
             | Self::MetadataAttributeUnresolved
+            | Self::HeaderControlsOmitted
             | Self::AppearanceFaceColorUnresolved
             | Self::AppearanceAssignmentUnresolved
             | Self::NativeAppearanceScopeUnresolved
@@ -1862,6 +1920,7 @@ impl SldprtLossCode {
             | Self::MetadataDefaultAliasAmbiguous
             | Self::MetadataConfigurationPropertyOwnerAmbiguous
             | Self::MetadataConfigurationPropertyCarrierUnsupported
+            | Self::MetadataConfigurationPropertyAliasAmbiguous
             | Self::MetadataConfigurationPropertyValueUnsupported
             | Self::MetadataDefaultValueUnsupported => Severity::Warning,
             Self::MetadataMassPropertiesNotCompared => Severity::Warning,
@@ -1906,8 +1965,13 @@ impl SldprtLossCode {
             | Self::DesignExtrudeDraftSenseUnread
             | Self::DesignExtrudeOffsetSenseUnread
             | Self::DesignBodySelectionAssumed
+            | Self::DesignHoleBodyIdentifiersNative
+            | Self::DesignSweepLawAssumed
+            | Self::DesignBodyRetentionAssumed
             | Self::DesignExtrudeSecondDepthAssumed
             | Self::DesignExtrudeReversalTravelDiffers
+            | Self::DesignExtrudeDirectionSideAssumed
+            | Self::DesignExtrudeStartOffsetNormal
             | Self::DesignExtrudeTerminationUnread
             | Self::DesignOperandUnread
             | Self::DesignPatternSeedsUnread
@@ -1958,9 +2022,11 @@ impl SldprtLossCode {
             | Self::DesignSketchEntityNative
             | Self::DesignSketchDimensionUnbound
             | Self::DesignRevolveAxisDerived
+            | Self::DesignRevolveAxisFirstLineAssumed
             | Self::DesignRevolveAxisLineIndexDisagrees
             | Self::DesignRevolveProfileDiffers
             | Self::DesignRevolveSenseAssumed
+            | Self::DesignRevolveSecondAngleAssumed
             | Self::DesignDatumPlaneAxisConstructed
             | Self::DesignDatumPlaneAxisAngled
             | Self::DesignDatumSupportAssumed
@@ -2010,6 +2076,7 @@ impl SldprtLossCode {
             Self::CamStockSideOrderAssumed => LossTaxonomy::DecodeDiagnostic,
             Self::CamMachineSelectionAssumed => LossTaxonomy::DecodeDiagnostic,
             Self::MetadataAttributeUnresolved => LossTaxonomy::AttributesNotTransferred,
+            Self::HeaderControlsOmitted => LossTaxonomy::MetadataNotTransferred,
             Self::WriterTessellationMetadataOmitted => LossTaxonomy::AttributesNotTransferred,
             Self::WriterPmiMeshOmitted => LossTaxonomy::TessellationOmitted,
             Self::BodyResolutionInvalid => LossTaxonomy::SourceTopologyInvalid,
@@ -2026,6 +2093,8 @@ impl SldprtLossCode {
             Self::WriterNativeSketchOriginRelationAdded => LossTaxonomy::ParametricRecordOmitted,
             Self::WriterConfigurationIdentityAssigned => LossTaxonomy::MetadataNotTransferred,
             Self::WriterBodiesOmitted => LossTaxonomy::GeometryNotTransferred,
+            Self::WriterFacesOmitted => LossTaxonomy::GeometryNotTransferred,
+            Self::WriterEdgeCurvesOmitted => LossTaxonomy::GeometryNotTransferred,
             Self::WriterFaceNamesOmitted => LossTaxonomy::AttributesNotTransferred,
             Self::WriterBodyNamesOmitted => LossTaxonomy::AttributesNotTransferred,
             Self::WriterAppearanceFieldsOmitted => LossTaxonomy::AppearanceReduced,
@@ -2063,6 +2132,7 @@ impl SldprtLossCode {
             | Self::MetadataDefaultAliasAmbiguous
             | Self::MetadataConfigurationPropertyOwnerAmbiguous
             | Self::MetadataConfigurationPropertyCarrierUnsupported
+            | Self::MetadataConfigurationPropertyAliasAmbiguous
             | Self::MetadataConfigurationPropertyValueUnsupported
             | Self::MetadataDefaultValueUnsupported => LossTaxonomy::AttributesNotTransferred,
             Self::MetadataMassPropertiesNotCompared => LossTaxonomy::AttributesNotTransferred,
@@ -2131,8 +2201,13 @@ impl SldprtLossCode {
             | Self::DesignExtrudeDraftSenseUnread
             | Self::DesignExtrudeOffsetSenseUnread
             | Self::DesignBodySelectionAssumed
+            | Self::DesignHoleBodyIdentifiersNative
+            | Self::DesignSweepLawAssumed
+            | Self::DesignBodyRetentionAssumed
             | Self::DesignExtrudeSecondDepthAssumed
             | Self::DesignExtrudeReversalTravelDiffers
+            | Self::DesignExtrudeDirectionSideAssumed
+            | Self::DesignExtrudeStartOffsetNormal
             | Self::DesignExtrudeTerminationUnread
             | Self::DesignOperandUnread
             | Self::DesignPatternSeedsUnread
@@ -2183,9 +2258,11 @@ impl SldprtLossCode {
             | Self::DesignRevolveAxisLineInferred
             | Self::DesignRevolveAxisLineIndexDisagrees
             | Self::DesignRevolveAxisDerived
+            | Self::DesignRevolveAxisFirstLineAssumed
             | Self::DesignRevolveProfileDiffers
             | Self::DesignRevolveProfileUnchecked
             | Self::DesignRevolveSenseAssumed
+            | Self::DesignRevolveSecondAngleAssumed
             | Self::DesignDatumPlaneAxisConstructed
             | Self::DesignDatumPlaneAxisAngled
             | Self::DesignDatumSupportAssumed
@@ -2248,6 +2325,8 @@ impl SldprtLossCode {
             Self::MaterialMetadataNotTransferred => LossTaxonomy::MaterialNotTransferred,
             Self::PmiSwiftImplicitNominalUnresolved
             | Self::PmiSwiftToleranceMagnitudeUnread
+            | Self::PmiSwiftDatumSystemUnresolved
+            | Self::PmiSwiftReversedDeviationsAssumed
             | Self::PmiSwiftPositionTargetUnresolved
             | Self::PmiSwiftSphericalDiameterTargetCountTextEqualRadiusAssumed
             | Self::PmiSwiftSphericalDiameterTargetUnresolved
@@ -2563,6 +2642,7 @@ mod tests {
                 "metadata.mass-properties-not-compared",
                 "metadata.configuration-property-owner-ambiguous",
                 "metadata.configuration-property-carrier-unsupported",
+                "metadata.configuration-property-alias-ambiguous",
                 "metadata.configuration-property-value-unsupported",
                 "config.active-identity-unresolved",
                 "config.active-partition-mismatch",
@@ -2585,6 +2665,8 @@ mod tests {
                 "pmi.swift-feature-walk-capped",
                 "pmi.swift-implicit-nominal-unresolved",
                 "pmi.swift-tolerance-magnitude-unread",
+                "pmi.swift-datum-system-unresolved",
+                "pmi.swift-reversed-deviations-assumed",
                 "pmi.swift-position-target-unresolved",
                 "pmi.swift-spherical-diameter-count-text-equal-radius-assumed",
                 "pmi.swift-spherical-diameter-target-unresolved",
@@ -2733,6 +2815,7 @@ mod tests {
                 "geometry.carrier-approximated",
                 "geometry.intersection-terminator-absent",
                 "metadata.attribute-unresolved",
+                "metadata.header-controls-omitted",
                 "appearance.face-color-unresolved",
                 "appearance.assignment-unresolved",
                 "appearance.native-scope-unresolved",
@@ -2791,6 +2874,8 @@ mod tests {
                 "writer.native-sketch-origin-relation-added",
                 "writer.configuration-identity-assigned",
                 "writer.bodies-omitted",
+                "writer.faces-omitted",
+                "writer.edge-curves-omitted",
                 "writer.face-names-omitted",
                 "writer.body-names-omitted",
                 "writer.appearance-fields-omitted",
@@ -2873,8 +2958,13 @@ mod tests {
                 "design.extrude-draft-sense-unread",
                 "design.extrude-offset-sense-unread",
                 "design.body-selection-assumed",
+                "design.hole-body-identifiers-native",
+                "design.sweep-law-assumed",
+                "design.body-retention-assumed",
                 "design.extrude-second-depth-assumed",
                 "design.extrude-reversal-travel-differs",
+                "design.extrude-direction-side-assumed",
+                "design.extrude-start-offset-normal",
                 "design.extrude-termination-unread",
                 "design.operand-unread",
                 "design.pattern-seeds-unread",
@@ -2925,9 +3015,11 @@ mod tests {
                 "design.revolve-axis-line-inferred",
                 "design.revolve-axis-line-index-disagrees",
                 "design.revolve-axis-derived",
+                "design.revolve-axis-first-line-assumed",
                 "design.revolve-profile-differs",
                 "design.revolve-profile-unchecked",
                 "design.revolve-sense-assumed",
+                "design.revolve-second-angle-assumed",
                 "design.datum-plane-axis-constructed",
                 "design.datum-plane-axis-angled",
                 "design.datum-support-assumed",

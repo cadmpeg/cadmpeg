@@ -884,6 +884,16 @@ fn genesis_lane_point(
     lanes: &[usize],
     entity_genesis: Option<u64>,
 ) -> SketchPoint {
+    point_with_curves(scope, record_index, lanes, entity_genesis, Vec::new())
+}
+
+fn point_with_curves(
+    scope: &str,
+    record_index: u32,
+    lanes: &[usize],
+    entity_genesis: Option<u64>,
+    incident_curves: Vec<u32>,
+) -> SketchPoint {
     let mut record_form = SketchPointRecordForm::version11(
         u64::from(record_index),
         SketchPointClosure::Selector2State1,
@@ -903,9 +913,7 @@ fn genesis_lane_point(
         class_tag: DesignClassTag::try_from("256".to_owned()).unwrap(),
         byte_offset: u64::from(record_index),
         coordinate_offset: 141,
-        companion: SketchPointCompanion {
-            incident_curves: Vec::new(),
-        },
+        companion: SketchPointCompanion { incident_curves },
         record_form,
         paired_reference: 0,
         coordinates: Point2::new(f64::from(record_index), 1.0),
@@ -949,7 +957,7 @@ fn a_fixed_point_that_projects_states_a_fixed_relation_and_its_assumed_loss() {
         fixed.definition
     );
     assert_eq!(fixed.native_ref.as_deref(), Some(points[0].id.as_str()));
-    let losses = fixed_point_losses(&points, &entities, &[]);
+    let losses = fixed_point_losses(&points, &[], &entities, &[]);
     let [assumed] = losses.as_slice() else {
         panic!("one loss: {losses:#?}");
     };
@@ -966,7 +974,7 @@ fn a_fixed_point_that_projects_to_no_entity_keeps_its_unprojected_loss() {
     let entities = [point_entity("generated:test:entity#other", 0.0)
         .with_native_ref(Some(format!("{scope}:sketch-point#21")))];
     assert!(fixed_relations(&points, &entities).is_empty());
-    let losses = fixed_point_losses(&points, &entities, &[]);
+    let losses = fixed_point_losses(&points, &[], &entities, &[]);
     let [unprojected] = losses.as_slice() else {
         panic!("one loss: {losses:#?}");
     };
@@ -982,7 +990,7 @@ fn a_point_that_sets_lane_three_outside_the_fixed_form_keeps_its_unassigned_loss
     let points = [fixed_lane_point(&scope, 20, true, None)];
     let entities = points.each_ref().map(projected_point_entity);
     assert!(fixed_relations(&points, &entities).is_empty());
-    let losses = fixed_point_losses(&points, &entities, &[]);
+    let losses = fixed_point_losses(&points, &[], &entities, &[]);
     let [unassigned] = losses.as_slice() else {
         panic!("one loss: {losses:#?}");
     };
@@ -990,6 +998,54 @@ fn a_point_that_sets_lane_three_outside_the_fixed_form_keeps_its_unassigned_loss
         unassigned.code,
         F3dLossCode::SketchFixedLaneUnassigned.kind()
     );
+}
+
+/// A point outside the fixed form takes lane 3 from its curves when each of
+/// them is a fixed curve of its stream.
+#[test]
+fn a_lane_three_point_that_ends_only_fixed_curves_has_no_unassigned_loss() {
+    let scope = crate::ids::native_scope("FusionAssetName[Active]/Design1/BulkStream.dat");
+    let other = crate::ids::native_scope("FusionAssetName[Active]/Design2/BulkStream.dat");
+    let curve = |scope: &str, record_index: u32, fixed: Option<bool>| {
+        crate::records::sketch_geometry::SketchCurveIdentity {
+            fixed,
+            ..crate::test_support::sketch_curve_identity(
+                format!("{scope}:sketch-curve-identity#{record_index}"),
+                record_index,
+                42,
+                "375",
+                u64::from(record_index),
+                0,
+            )
+        }
+    };
+    let curves = [
+        curve(&scope, 30, Some(true)),
+        curve(&scope, 31, Some(true)),
+        curve(&scope, 32, Some(false)),
+        curve(&scope, 33, None),
+        curve(&other, 34, Some(true)),
+    ];
+    for (incident, charged) in [
+        (vec![30], false),
+        (vec![30, 31], false),
+        (vec![], true),
+        (vec![30, 32], true),
+        (vec![30, 33], true),
+        (vec![34], true),
+        (vec![35], true),
+    ] {
+        let point = point_with_curves(&scope, 20, &[3], None, incident.clone());
+        let losses = fixed_point_losses(&[point], &curves, &[], &[]);
+        assert_eq!(
+            losses.len(),
+            usize::from(charged),
+            "{incident:?}: {losses:#?}"
+        );
+        assert!(losses
+            .iter()
+            .all(|loss| loss.code == F3dLossCode::SketchFixedLaneUnassigned.kind()));
+    }
 }
 
 fn spatial_point(point: &SketchPoint) -> crate::design::sketches::SpatialSketchEntity {
@@ -1056,7 +1112,7 @@ fn a_fixed_point_of_a_spatial_sketch_states_a_fixed_relation_and_its_assumed_los
         relation.definition
     );
     assert_eq!(relation.native_ref.as_deref(), Some(points[0].id.as_str()));
-    let losses = fixed_point_losses(&points, &[], &fixed);
+    let losses = fixed_point_losses(&points, &[], &[], &fixed);
     let [assumed] = losses.as_slice() else {
         panic!("one loss: {losses:#?}");
     };
@@ -1072,7 +1128,7 @@ fn a_spatial_fixed_point_that_sets_another_flag_lane_keeps_its_unprojected_loss(
     let entities = points.each_ref().map(spatial_point);
     let fixed = spatial_fixed_point_constraints(&points, &[], &entities, &[]);
     assert!(fixed.is_empty(), "{fixed:#?}");
-    let losses = fixed_point_losses(&points, &[], &fixed);
+    let losses = fixed_point_losses(&points, &[], &[], &fixed);
     let [unprojected] = losses.as_slice() else {
         panic!("one loss: {losses:#?}");
     };
@@ -1117,7 +1173,7 @@ fn a_spatial_fixed_point_that_a_relation_uses_keeps_its_unprojected_loss() {
     });
     let fixed = spatial_fixed_point_constraints(&points, &[], &entities, &[native]);
     assert!(fixed.is_empty(), "{fixed:#?}");
-    let losses = fixed_point_losses(&points, &[], &fixed);
+    let losses = fixed_point_losses(&points, &[], &[], &fixed);
     let [unprojected] = losses.as_slice() else {
         panic!("one loss: {losses:#?}");
     };
@@ -1155,7 +1211,7 @@ fn a_spatial_fixed_point_that_a_relation_names_keeps_its_unprojected_loss() {
     let entities = points.each_ref().map(spatial_point);
     let fixed = spatial_fixed_point_constraints(&points, &[relation], &entities, &[]);
     assert!(fixed.is_empty(), "{fixed:#?}");
-    let losses = fixed_point_losses(&points, &[], &fixed);
+    let losses = fixed_point_losses(&points, &[], &[], &fixed);
     let [unprojected] = losses.as_slice() else {
         panic!("one loss: {losses:#?}");
     };

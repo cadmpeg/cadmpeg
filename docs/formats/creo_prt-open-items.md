@@ -1262,13 +1262,15 @@ owned `dim_array` row of `dim_type` `209` stores a positive wall thickness in
 `dim_dat_ptr.value`. The row's `feat_id` binds the dimension to the feature.
 The feature's `geoms_affected` roster names the removed surfaces. A shell
 class-210 result surface can link directly to a preceding materialized
-surface. When all links join planar surfaces with opposite face senses,
-the oriented carrier frames and stored face senses define the preceding
-outward normals. Their common signed separation establishes
+surface. When a link joins planar surfaces with opposite face senses,
+the oriented carrier frame and stored face sense define the preceding
+outward normal. The common signed separation of the planar links establishes
 the wall side and its magnitude agrees with the wall dimension. The decoder
-records `feature.shell-direction-inferred` for this direction. A missing,
-conflicting, or nonplanar link leaves direction unread while the positive
-wall dimension remains typed.
+records `feature.shell-direction-inferred` for this direction. Links to
+curved surfaces and to surfaces without a placed carrier give no separation.
+A shell without a planar link, a link without a unique preceding or result
+surface, and a conflict between planar links leave direction unread while the
+positive wall dimension remains typed.
 
 **Need.** Save the same shell with each wall side while the positive wall
 thickness and removed-face references stay equal. Compare the class-928
@@ -1327,6 +1329,11 @@ emits `feature.extrude-direction-unresolved` when a decoded extrusion leaves
 `direction` unset and `feature.extrude-start-unresolved` when it leaves
 `origin` unset. The source feature records remain native for the missing
 operand.
+
+When both caps lie on one side of the section plane, the start is unstated
+(`creo_prt.md` §6). The decoder then states a travel away from the section
+plane, and states no extent when the order of the class-204 and the class-203
+cap gives the opposite travel.
 
 **Need.** Save one extruded feature on a fixed sketch plane with direction
 reversed, then symmetric, then with a non-zero start offset, and compare the
@@ -2164,20 +2171,24 @@ part.
 
 **Need.** A row with another type transfers with an unresolved prototype.
 
-### AS-4065. Assembly component table outside `NeuAsmSld`
+### AS-06. Component `ConfigName` attribute and owner type
 
-**Question.** Which section and record grammar store component occurrences in a
-`#UGC:2 ASSEMBLY` container that contains no `NeuAsmSld` section?
+**Question.** Does a component-owned `ConfigName` attribute always name a
+family-table configuration of the referenced model, and which component owner
+types can carry it?
 
-**Known.** `crates/cadmpeg-codec-creo/src/decode/assembly.rs:40-46` searches
-only `NeuAsmSld` sections for the `members` component table. Early
-`#UGC:2 ASSEMBLY` containers carrying `#P_OBJECT`, `#END_OF_P_OBJECT`, and
-`#END_OF_UGC` contain no `NeuAsmSld` section, emit
-`assembly.member-table-unread`, and transfer zero component occurrences.
+**Known.** `creo_prt.md` ?9 defines the `ConfigName` row syntax and treats a
+row with `ref_type = 0x027b` as component-owned: the transfer records its
+text as the occurrence's named configuration, leaves the component name as the
+occurrence name, and charges `assembly.configuration-name-assumed`. A
+controlled save that changes only the selected configuration has not settled
+whether the text always selects a family-table configuration or whether other
+`ref_type` values can name a component.
 
-**Need.** Save a minimal two-part assembly in an early release without
-`NeuAsmSld` and move one component by a known translation to identify the
-section and record holding member names and transforms.
+**Need.** Save one assembly with a component switched between two known
+family-table configurations and one attribute named `ConfigName` owned by a
+non-component object; compare the attribute rows, `ref_id`, `ref_type`, and the
+resolved component, then switch the component back and save again.
 
 ### AS-4065A. Assembly component placement constraint records
 
@@ -2187,11 +2198,35 @@ containers, and how do their references name parent and child geometry?
 
 **Known.** The `NeuAsmSld.members` table transfers only each component's rigid
 frame (`e1`, `e2`, `e3`, `origin`); placement constraints are not decoded
-(`assembly.constraints-not-transferred`).
+(`assembly.constraints-not-transferred`). A legacy ASCII component feature
+stores its constraints in the object array `place_rec_ptr.place_instruction_ptrs`.
+Each element holds an integer `type`, a real `offset`, an integer `dim_id`, and
+the references `geometry1_id` and `geometry2_id`. `geometry1_id` identifies a
+surface of the assembly. A component can hold three elements that reference
+three assembly planes: the normal of each plane is parallel to one axis of the
+placed component, and the component origin lies on the three planes. The values
+of `type` have no defined meaning.
 
 **Need.** Save a two-part assembly with one mate changed at a time (coincident,
 distance with a known offset, angle with a known value, and fixed) and compare
 the assembly sections outside `NeuAsmSld.members`.
+
+### AS-4895. Legacy components that are not placed
+
+**Question.** What does a legacy ASCII component feature with
+`dat_ptr(comp_data).placed_flag = 0` state about its position and its use in the
+assembly?
+
+**Known.** `creo_prt.md` §9.2 defines a component with `placed_flag = 1`. A
+component with `placed_flag = 0` can store an identity `place_rec_ptr.local_sys`,
+one placement instruction of `type` 4050 with `geometry2_id = -1`, a nonnull
+`model_ptr.simpl_rep`, and an `alumni_info.moved_comp` object. The `bom_count`
+of its model in `P_object.depend` does not include it.
+
+**Need.** Save one assembly with a component that has no placement constraints,
+then move that component by a known translation and save again. Repeat with a
+component that a manufacturing step adds. Compare `placed_flag`, `local_sys`,
+the placement instructions, `moved_comp`, and `bom_count`.
 
 ### DE-41. Round edges that a later feature consumes
 

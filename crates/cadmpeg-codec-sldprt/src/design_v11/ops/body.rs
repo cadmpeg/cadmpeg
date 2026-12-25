@@ -13,16 +13,16 @@ use cadmpeg_ir::design::ops::body::{
     TransformMode, TransformStep, Transformation,
 };
 use cadmpeg_ir::design::ops::shared::Locus;
-use cadmpeg_ir::design::options::{NativeOptions, ProjectionDirection};
+use cadmpeg_ir::design::options::{BooleanOp, NativeOptions, ProjectionDirection};
 use cadmpeg_ir::design::selection::{
-    MemberOrder, Members, NativeOwner, PickTarget, Picks, PrincipalEntity, Selection, SetSelection,
+    MemberOrder, Members, NativeOwner, PickTarget, Picked, Picks, PrincipalEntity, Selection,
+    SetSelection,
 };
 use cadmpeg_ir::scalar::{Angle, Length, NonZeroReal};
 use cadmpeg_ir::units::UnitVector3;
 
 use super::super::names::body_copies;
 use super::super::operation::principal;
-use super::super::sketch::pick;
 use super::picks::{coincident, named, text};
 use super::sizes::{ANGLE, LENGTH};
 use super::Reader;
@@ -52,7 +52,7 @@ impl Reader<'_> {
                         self.context.name(dependency, &self.feature.id);
                     }
                 }
-                let mut picked = pick(PickTarget::Entity(TopoName::Generated {
+                let mut picked = Picked::new(PickTarget::Entity(TopoName::Generated {
                     kind: NameKind::Body,
                     feature: producer,
                     role: None,
@@ -74,7 +74,7 @@ impl Reader<'_> {
 
     /// `bodies`, which the object of the record names, with the text `stored`
     /// of the bodies that the record also stores as its native text.
-    fn beside<O: MemberOrder>(
+    pub(super) fn beside<O: MemberOrder>(
         &mut self,
         mut bodies: Selection<O>,
         stored: Option<String>,
@@ -109,20 +109,14 @@ impl Reader<'_> {
                 .local_body_ids
                 .iter()
                 .map(|id| {
-                    let mut picked = pick(PickTarget::Native { within: None });
+                    let mut picked = Picked::new(PickTarget::Native { within: None });
                     picked.native = Some(super::super::names::native(&[*id]));
                     picked
                 })
                 .collect()
         });
         if let Some(bodies) = self.walked_bodies() {
-            let ids = selection.map(|selection| {
-                let ids = selection.local_body_ids.iter().map(u32::to_string);
-                format!(
-                    "sldprt:feature-input:local-body-ids:{}",
-                    ids.collect::<Vec<_>>().join(",")
-                )
-            });
+            let ids = selection.map(|selection| local_ids(&selection.local_body_ids));
             return self.beside(bodies, ids);
         }
         match picks.map(Members::new) {
@@ -130,6 +124,12 @@ impl Reader<'_> {
             _ => self.unread_picks("the bodies"),
         }
     }
+}
+
+/// The text of the feature-local body identifiers `ids`.
+pub(super) fn local_ids(ids: &[u32]) -> String {
+    let ids = ids.iter().map(u32::to_string).collect::<Vec<_>>();
+    format!("sldprt:feature-input:local-body-ids:{}", ids.join(","))
 }
 
 pub(super) fn combine(mut reader: Reader<'_>) -> FeatureOperation {
@@ -154,7 +154,12 @@ pub(super) fn combine(mut reader: Reader<'_>) -> FeatureOperation {
         .unwrap_or_else(|| reader.unread_picks("the tool bodies of a combine"));
     let op = match super::swept::source_boolean(reader.record) {
         Some(super::swept::SourceBoolean::Apply(op)) => Some(op),
-        _ => None,
+        Some(super::swept::SourceBoolean::NewBody) => None,
+        None => match reader.context.read.combine_word(reader.record) {
+            Some(0) => Some(BooleanOp::Join),
+            Some(1) => Some(BooleanOp::Cut),
+            _ => None,
+        },
     };
     if op.is_none() {
         reader.unread("the combination of a combine");
@@ -327,19 +332,25 @@ pub(super) fn split(mut reader: Reader<'_>) -> FeatureOperation {
 pub(super) fn delete_bodies(mut reader: Reader<'_>) -> FeatureOperation {
     let stored = reader.body_selection().cloned();
     let mode = match body_retention_mode(reader.record) {
-        None | Some(BodyRetention::Unresolved) => stored.as_ref().and_then(|stored| stored.mode),
+        None | Some(BodyRetention::Unresolved) => reader.context.read.body_retention(reader.record),
         stated => stated,
     };
+    let bodies = reader.bodies(stored.as_ref());
     let retain = match mode {
         Some(BodyRetention::DeleteSelected) => Some(Retention::DeleteSelected),
         Some(BodyRetention::KeepSelected) => Some(Retention::KeepSelected),
+        None if bodies.picks != Picks::Unread => {
+            reader.inferred("definition.operation.value.retain");
+            reader.out.body_deletions.push(reader.feature.id.clone());
+            Some(Retention::DeleteSelected)
+        }
         Some(BodyRetention::Unresolved) | None => {
             reader.unread("which bodies a body deletion keeps");
             None
         }
     };
     FeatureOperation::DeleteBodies(Box::new(DeleteBodies {
-        bodies: reader.bodies(stored.as_ref()),
+        bodies,
         retain,
         native_options: NativeOptions::new(),
         source_settings: NativeOptions::new(),

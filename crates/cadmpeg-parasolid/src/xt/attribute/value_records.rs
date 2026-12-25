@@ -139,6 +139,23 @@ fn value_record_header_at(bytes: &[u8], offset: usize, tag: u8) -> Option<ValueR
     })
 }
 
+/// The identity, the values and the end of the type-83 record of `N` values
+/// at `offset`.
+pub fn real_values_at<const N: usize>(
+    bytes: &[u8],
+    offset: usize,
+) -> Option<(NonNullXmt, [f64; N], usize)> {
+    let header = value_record_header_at(bytes, offset, 0x53)?;
+    (header.count == N).then_some(())?;
+    let mut at = header.payload_offset;
+    let mut values = [0.0; N];
+    for value in &mut values {
+        *value = View::f64_be_at(bytes, at)?;
+        at += 8;
+    }
+    Some((header.xmt, values, at))
+}
+
 enum ValuePayload<'a> {
     Integers(BorrowedValues<'a, u32>),
     Doubles(BorrowedValues<'a, f64>),
@@ -179,6 +196,14 @@ fn value_record_frame_at(bytes: &[u8], offset: usize) -> Option<ValueRecordFrame
         xmt: header.xmt,
         payload,
     })
+}
+
+/// The tag and the value bytes of the value record at `offset`.
+pub(super) fn stored_value(bytes: &[u8], offset: usize) -> Option<(u8, &[u8])> {
+    let tag = *bytes.get(offset.checked_add(1)?)?;
+    let header = value_record_header_at(bytes, offset, tag)?;
+    let end = value_record_frame_at(bytes, offset)?.end;
+    Some((tag, bytes.get(header.payload_offset..end)?))
 }
 
 /// Source bytes of one value of a value-record family.

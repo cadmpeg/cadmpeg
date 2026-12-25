@@ -23,10 +23,7 @@ use cadmpeg_ir::design::ids::{ContainerId, FeatureId};
 use cadmpeg_ir::design::ops::assembly::{AssemblyContext, ContextEffect};
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::refs::Member;
-use cadmpeg_ir::design::selection::{
-    Anchor, Members, OccurrencePath, PathStep, PickContext, PickTarget, Picked, Picks,
-    SetSelection, StepRef,
-};
+use cadmpeg_ir::design::selection::{Anchor, Picked, SetSelection};
 use cadmpeg_ir::ids::{Identity, IdentityKey, OccurrenceId};
 use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::report::decode::Coverage;
@@ -251,25 +248,9 @@ fn feature(joined: &Joined, participants: Vec<OccurrenceId>) -> Result<Feature, 
     .map_err(CodecError::malformed)?;
     let picks = participants
         .into_iter()
-        .map(|occurrence| Picked {
-            target: PickTarget::Component,
-            context: Some(PickContext::Occurrence(OccurrencePath(vec![PathStep {
-                occurrence: StepRef::Occurrence(occurrence),
-                configuration: None,
-            }]))),
-            native: None,
-            domain: None,
-            witness: None,
-            resolved: None,
-            resolution: None,
-        })
+        .map(|occurrence| Picked::component(std::iter::once(occurrence).collect()))
         .collect::<Vec<_>>();
-    let members = Members::new(picks).map_err(CodecError::malformed)?;
-    let selection = SetSelection {
-        at: Anchor::Current,
-        picks: Picks::Named(members),
-        native: None,
-    };
+    let selection = SetSelection::named(Anchor::Current, picks).map_err(CodecError::malformed)?;
     let mut context = BTreeMap::new();
     context.insert(Some(ContextEffect::Instances), selection);
     let family = match joined.kind {
@@ -322,6 +303,7 @@ fn feature(joined: &Joined, participants: Vec<OccurrenceId>) -> Result<Feature, 
 mod tests {
     use super::*;
     use cadmpeg_core::decode::{DecodeArena, DecodePolicy};
+    use cadmpeg_ir::design::selection::{PathStep, PickContext, PickTarget, Picks, StepRef};
     use cadmpeg_test_support::design::design_errors;
 
     use crate::record_identity::{RecordIdentity, RecordTypeId};

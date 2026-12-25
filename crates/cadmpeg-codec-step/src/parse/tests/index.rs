@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-use super::super::{AnchorResolver, BTreeMap, Value, EXPANDED_PAYLOAD_BASE};
+use super::super::expansion::{AnchorResolver, NameExpansion, EXPANDED_PAYLOAD_BASE};
+use super::super::{BTreeMap, Value};
 
 #[test]
 fn entity_index_is_not_part_of_exchange_equality() {
@@ -88,14 +89,14 @@ fn anchor_node_limit_counts_only_resource_expansion() {
     crate::test_support::with_service_context(b"", |_, ctx| {
         let anchors = BTreeMap::new();
         let mut resolver = AnchorResolver::new(&anchors, EXPANDED_PAYLOAD_BASE, ctx);
-        resolver.remaining_nodes = 0;
+        resolver.limits.remaining_nodes = 0;
 
         let ordinary = Value::List((0..1024).map(Value::Integer).collect());
         assert_eq!(
-            resolver.resolve_root(&ordinary).expect("ordinary value"),
+            resolver.resolve_value(&ordinary).expect("ordinary value"),
             ordinary
         );
-        assert_eq!(resolver.remaining_nodes, 0);
+        assert_eq!(resolver.limits.remaining_nodes, 0);
     });
 }
 
@@ -107,10 +108,10 @@ fn anchor_node_limit_bounds_resource_expansion() {
             Value::List(vec![Value::Integer(1), Value::Integer(2)].into()),
         )]);
         let mut resolver = AnchorResolver::new(&anchors, EXPANDED_PAYLOAD_BASE, ctx);
-        resolver.remaining_nodes = 2;
+        resolver.limits.remaining_nodes = 2;
 
         assert!(resolver
-            .resolve_root(&Value::Resource("#a".to_string().into()))
+            .resolve_value(&Value::Resource("#a".to_string().into()))
             .is_err());
     });
 }

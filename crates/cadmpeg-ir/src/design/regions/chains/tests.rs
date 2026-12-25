@@ -1,0 +1,129 @@
+// SPDX-License-Identifier: Apache-2.0
+use super::{begun_by_least, bounds_area, chains, loops, Chain, Link};
+
+/// Links by position, negative and less one for a reversed curve.
+fn signed(links: &[Link]) -> Vec<i32> {
+    links
+        .iter()
+        .map(|link| {
+            let curve = i32::try_from(link.curve).expect("a small position");
+            if link.reversed {
+                -curve - 1
+            } else {
+                curve
+            }
+        })
+        .collect()
+}
+
+fn walked(chain: &Chain) -> (&'static str, Vec<i32>) {
+    match chain {
+        Chain::Closed(links) => ("closed", signed(links)),
+        Chain::Open(links) => ("open", signed(links)),
+        Chain::Branched(curves) => (
+            "branched",
+            curves
+                .iter()
+                .map(|curve| i32::try_from(*curve).expect("a small position"))
+                .collect(),
+        ),
+    }
+}
+
+fn parts(ends: &[[&str; 2]]) -> Vec<(&'static str, Vec<i32>)> {
+    chains(ends).iter().map(walked).collect()
+}
+
+#[test]
+fn a_loop_starts_forward_with_its_first_curve() {
+    // Curve 1 is apart and open; the others are one square, drawn at random.
+    let square = [["c", "b"], ["x", "y"], ["c", "d"], ["a", "b"], ["a", "d"]];
+    assert_eq!(
+        parts(&square),
+        [("closed", vec![0, -4, 4, -3]), ("open", vec![1])]
+    );
+}
+
+#[test]
+fn a_loop_can_start_with_the_curve_of_the_least_key() {
+    let Some(Chain::Closed(links)) = chains(&[["a", "b"], ["c", "b"], ["c", "a"]]).pop() else {
+        panic!("a triangle");
+    };
+    assert_eq!(signed(&links), [0, -2, 2]);
+    let begun = |least: usize| signed(&begun_by_least(links.clone(), |curve| curve != least));
+    assert_eq!(begun(0), [0, -2, 2]);
+    assert_eq!(begun(1), [1, -1, -3]);
+    assert_eq!(begun(2), [2, 0, -2]);
+}
+
+#[test]
+fn an_open_chain_runs_from_its_lesser_free_joint() {
+    assert_eq!(
+        parts(&[["d", "c"], ["a", "b"], ["c", "b"]]),
+        [("open", vec![1, -3, -1])]
+    );
+}
+
+#[test]
+fn a_curve_can_close_alone_and_two_curves_can_close_together() {
+    assert_eq!(
+        parts(&[["a", "a"], ["b", "c"], ["b", "c"]]),
+        [("closed", vec![0]), ("closed", vec![1, -3])]
+    );
+}
+
+#[test]
+fn a_joint_of_more_than_two_ends_branches_its_part() {
+    let hanging = [["a", "b"], ["b", "c"], ["c", "a"], ["a", "x"], ["x", "y"]];
+    assert_eq!(parts(&hanging), [("branched", vec![0, 1, 2, 3, 4])]);
+    let found = loops(&hanging);
+    assert_eq!(
+        found
+            .closed
+            .iter()
+            .map(|links| signed(links))
+            .collect::<Vec<_>>(),
+        [[0, 1, 2]]
+    );
+    assert_eq!(found.loose, [3, 4]);
+    assert!(found.branched.is_empty());
+    // A curve that closes at a joint of another loop.
+    assert_eq!(
+        parts(&[["a", "b"], ["b", "a"], ["a", "a"]]),
+        [("branched", vec![0, 1, 2])]
+    );
+}
+
+#[test]
+fn a_curve_between_two_loops_or_across_one_has_no_free_end() {
+    let across = [["a", "b"], ["b", "c"], ["c", "d"], ["d", "a"], ["a", "c"]];
+    let found = loops(&across);
+    assert_eq!(found.branched, [[0, 1, 2, 3, 4]]);
+    assert!(found.closed.is_empty() && found.loose.is_empty());
+}
+
+#[test]
+fn many_curves_at_one_joint_are_one_part() {
+    let ends = (1..1 << 14).map(|tip| [0, tip]).collect::<Vec<_>>();
+    assert_eq!(chains(&ends), [Chain::Branched((0..ends.len()).collect())]);
+    assert_eq!(loops(&ends).loose.len(), ends.len());
+}
+
+#[test]
+fn two_lines_bound_no_area_and_an_arc_with_its_chord_does() {
+    let pair = |curves: &[usize]| {
+        curves
+            .iter()
+            .map(|curve| Link {
+                curve: *curve,
+                reversed: false,
+            })
+            .collect::<Vec<_>>()
+    };
+    let is_line = |curve: usize| curve < 3;
+    assert!(!bounds_area(&pair(&[0]), is_line));
+    assert!(!bounds_area(&pair(&[0, 1]), is_line));
+    assert!(bounds_area(&pair(&[0, 3]), is_line));
+    assert!(bounds_area(&pair(&[3]), is_line));
+    assert!(bounds_area(&pair(&[0, 1, 2]), is_line));
+}

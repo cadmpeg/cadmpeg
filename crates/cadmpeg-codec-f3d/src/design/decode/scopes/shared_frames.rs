@@ -2,8 +2,8 @@
 //! Small record-reference, transform, fixed-scalar and operation-code readers shared by several
 //! scope families.
 
-use crate::bytes::f64s_at;
 use crate::bytes::lp_ascii_filtered_view;
+use crate::bytes::matrix_rows_at;
 use crate::bytes::take_reference;
 use crate::design::decode::text::fixed_relaxed_guid_text;
 use crate::layout::typed_fixed_extrude_scalar_frame as typed_extrude_scalar;
@@ -31,16 +31,31 @@ pub(super) fn exact_same_segment_record_reference(bytes: &[u8], at: usize) -> Op
     (cursor == at.checked_add(11)?).then_some((target, u64::try_from(at.checked_add(1)?).ok()?))
 }
 
+/// The start and the paired header of the one record `record_index` that has
+/// `class_tag`, spans `frame_length` bytes and ends at a header with
+/// `paired_class_tag`.
+pub(super) fn exact_record_frame(
+    bytes: &[u8],
+    records: &IndexedRecordOffsets,
+    record_index: u32,
+    [class_tag, paired_class_tag]: [&str; 2],
+    frame_length: usize,
+) -> Option<(usize, usize)> {
+    let mut candidates = records.frames(record_index).filter(|(start, paired_at)| {
+        Some(*paired_at) == start.checked_add(frame_length)
+            && exact_indexed_header_at(bytes, *start, record_index).as_deref() == Some(class_tag)
+            && exact_indexed_header_at(bytes, *paired_at, record_index).as_deref()
+                == Some(paired_class_tag)
+    });
+    let candidate = candidates.next()?;
+    candidates.next().is_none().then_some(candidate)
+}
+
 pub(in crate::design::decode) fn rigid_transform_at(
     bytes: &[u8],
     at: usize,
 ) -> Option<crate::records::sketch_placement::SketchPlacementMatrix> {
-    let values = f64s_at::<16>(bytes, at)?;
-    let mut transform = [[0.0; 4]; 4];
-    for (ordinal, value) in values.into_iter().enumerate() {
-        transform[ordinal / 4][ordinal % 4] = value;
-    }
-    transform.try_into().ok()
+    matrix_rows_at(bytes, at)?.try_into().ok()
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -171,6 +186,69 @@ pub(in crate::design::decode) fn marked_record_reference(bytes: &[u8], at: usize
         return None;
     }
     View::u32_le_at(bytes, at + 1)
+}
+
+/// Width of a field that the writer of a set leaves unset.
+pub(super) const UNSET_LEN: usize = 4;
+
+/// A nullable reference of a treatment set frame.
+#[derive(Clone, Copy)]
+pub(super) enum Nullable {
+    Absent,
+    Record(u32),
+}
+
+impl Nullable {
+    pub(super) fn record(self) -> Option<u32> {
+        match self {
+            Self::Absent => None,
+            Self::Record(record) => Some(record),
+        }
+    }
+}
+
+/// Reads the members of a treatment set frame in stored order.
+pub(super) struct Members<'a>(pub(super) View<'a>);
+
+impl Members<'_> {
+    pub(super) fn zeros(&mut self, len: usize) -> Option<()> {
+        zeros(&mut self.0, len)
+    }
+
+    /// A byte that is zero or one.
+    pub(super) fn flag(&mut self) -> Option<bool> {
+        match self.0.u8()? {
+            0 => Some(false),
+            1 => Some(true),
+            _ => None,
+        }
+    }
+
+    /// A marked reference, or the zero byte of an absent one.
+    pub(super) fn reference(&mut self) -> Option<Nullable> {
+        match self.0.u8()? {
+            0 => return Some(Nullable::Absent),
+            1 => {}
+            _ => return None,
+        }
+        let target = self.0.u32_le()?;
+        self.zeros(MARKED_REFERENCE_LEN - 5)?;
+        Some(Nullable::Record(target))
+    }
+
+    pub(super) fn run(&mut self) -> Option<Vec<u32>> {
+        let stored = self.0.u32_le()?;
+        let count = self
+            .0
+            .counted(u64::from(stored), MARKED_REFERENCE_LEN)?
+            .get();
+        (0..count).map(|_| self.reference()?.record()).collect()
+    }
+
+    /// Passes a field that the writer leaves unset.
+    pub(super) fn unset(&mut self) -> Option<()> {
+        self.0.take(UNSET_LEN).map(|_| ())
+    }
 }
 
 pub(in crate::design) fn extrude_operation_at(

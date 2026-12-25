@@ -235,6 +235,7 @@ fn a_boolean_operator_with_an_undecided_operand_decides_no_suppression() {
         "true or false",
         "not false",
         "true != false",
+        "true == (1[mm] < 2[mm])",
         "if(true, true, $0)",
     ] {
         assert!(reports_stateless(&suppressed_by_text(text)), "{text}");
@@ -243,6 +244,7 @@ fn a_boolean_operator_with_an_undecided_operand_decides_no_suppression() {
         "true and false",
         "false or false",
         "not (true or false)",
+        "2 * 3 > 1[in] / 1[mm]",
         "if(true, false, $0)",
         "if(false, true, false)",
     ] {
@@ -357,6 +359,33 @@ fn a_state_chain_past_the_ceiling_refuses_the_session_and_is_no_finding() {
     assert!(findings.is_empty(), "{findings:#?}");
     let text = json::to_string(&ir).unwrap();
     assert!(read::from_str::<CadIr>(&text, &policy.limits).is_ok());
+}
+
+#[test]
+fn a_state_chain_past_the_ceiling_that_ends_in_a_cycle_refuses_the_session() {
+    let mut policy = DecodePolicy::default();
+    policy.limits.max_state_chain_depth = 8;
+    let returning = |count| {
+        let mut ir = state_chain(count);
+        let first = id("evaluation", "e0");
+        for evaluation in &mut ir.design.evaluations {
+            if evaluation.id == first {
+                evaluation.content = Some(stored(StateBase::Evaluation(id("evaluation", "e2"))));
+            }
+        }
+        ir
+    };
+    assert!(matches!(
+        findings_under(&returning(9), &policy, Check::Design),
+        Err(CodecError::ResourceLimit(_))
+    ));
+    let findings = findings_under(&returning(8), &policy, Check::Design).unwrap();
+    assert!(
+        findings
+            .iter()
+            .any(|finding| finding.message.contains("its own ancestor")),
+        "{findings:#?}"
+    );
 }
 
 #[test]

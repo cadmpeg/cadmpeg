@@ -7,6 +7,7 @@ mod copy;
 mod curve;
 mod datum;
 mod dressup;
+mod edge_sizes;
 mod extrude;
 mod helical_sweep;
 mod hole;
@@ -17,6 +18,7 @@ mod primitive;
 mod revolve;
 mod shape_copy;
 mod sheet_metal;
+mod sheet_relief;
 mod surface;
 
 use std::cell::Cell;
@@ -24,7 +26,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::construction::{
-    kinds, AxisValue, Construction, ConstructionInput, FrameValue, InputReference,
+    kinds, AxisValue, Construction, ConstructionInput, FrameValue, InputReference, InputRole,
+    PlaneValue, PostStep, Relation, Subject,
 };
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::expr::{Expression, Neutral, Node};
@@ -38,37 +41,67 @@ use cadmpeg_ir::design::ops::swept::{
     Extrude, ExtrudeDirection, ExtrudeDraft, ExtrudeOrigin, HelixTaper, HoleDraft, Revolve,
 };
 use cadmpeg_ir::design::options::{
-    BodyForm, Boolean, BooleanOp, LimitOffset, LoopNesting, NativeOption, NativeOptions,
+    BodyForm, Boolean, BooleanOp, Hand, LimitOffset, LoopNesting, NativeOption, NativeOptions,
     SolidOutput, SymmetricMeasure, Targets,
 };
 use cadmpeg_ir::design::parameter::{
     DesignParameter, ParameterDefinition, ParameterOwner, ParameterValue,
 };
-use cadmpeg_ir::design::refs::EntityRef;
+use cadmpeg_ir::design::refs::{EntityRef, Member, Position};
 use cadmpeg_ir::design::selection::{
     Anchor, DatumPart, MemberOrder, Members, NativeOwner, OrderedSelection, PickTarget, Picked,
     Picks, PrincipalEntity, RuleTerm, Selection, SelectionRule,
 };
 use cadmpeg_ir::document::Topology;
-use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, Length};
 use cadmpeg_ir::transform::Transform;
+use cadmpeg_ir::units::reference::ReferenceRule;
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::UnitVector3;
 
+use super::bindings;
 use super::sketches::{
     attachment, is_attached, is_outside_current, leading_offset, own_result, pick, Attached,
 };
 use crate::design::datum::ReadElement;
 use crate::design::feature::ReadFeature;
 use crate::design::operand::{
-    ReadBoolean, ReadLink, ReadPath, ReadProfile, ReadSelection, ReadTarget,
+    ReadBoolean, ReadLinePick, ReadLink, ReadPath, ReadProfile, ReadSelection, ReadTarget,
 };
 use crate::design::operation::ReadOperation;
+use crate::design::stored::StoredParameter;
 use crate::loss::FreecadLossCode;
 
+const ASSUMED_PULL: &str =
+    "a selected line is read as the pull direction in the way a pattern reads it as its axis";
 const PROFILE_NORMAL_PARALLEL_TOLERANCE: f64 = 1e-9;
+
+/// States `relation` between a construction and the line that `selection`
+/// selects. An axis coincident with that line is the `AxisOf` a circle edge
+/// that selects it. `false` where the selection selects no line.
+fn along_line(
+    input: &mut ConstructionInput,
+    selection: &ReadSelection,
+    relation: Relation,
+) -> bool {
+    let [Some(ReadLink { line, .. })] = selection.links.as_slice() else {
+        return false;
+    };
+    let (relation, opposite) = match (line, relation) {
+        (ReadLinePick::Circle { opposite }, Relation::Coincident) => (Relation::AxisOf, *opposite),
+        (ReadLinePick::Read { opposite, .. } | ReadLinePick::Circle { opposite }, relation) => {
+            (relation, *opposite)
+        }
+        (ReadLinePick::None | ReadLinePick::Unread, _) => return false,
+    };
+    input.role = Some(InputRole {
+        subject: Subject::Whole,
+        relation,
+    });
+    input.reversed = opposite.then_some(true);
+    true
+}
 
 fn face_maker_loops(class: &str) -> Option<LoopNesting> {
     match class {
@@ -144,16 +177,40 @@ fn picked(
 }
 
 pub(super) type Parameters<'a> = BTreeMap<(&'a FeatureId, &'a str), Vec<&'a DesignParameter>>;
-pub(super) fn index(parameters: &[DesignParameter]) -> Parameters<'_> {
+
+/// The parameters of each feature by name. A stage of a multi-transform is no
+/// feature: `stored` gives the object and the property that each of its
+/// parameters is read from, and the parameter is indexed under those too.
+pub(super) fn index<'a>(
+    parameters: &'a [DesignParameter],
+    stored: &'a [StoredParameter],
+) -> Parameters<'a> {
     let mut result = Parameters::new();
+    let mut owned = BTreeMap::new();
     for p in parameters {
-        if let (Some(ParameterOwner::Feature(owner)), Some(name)) = (&p.owner, &p.name) {
-            result.entry((owner, name.as_str())).or_default().push(p);
+        if let Some(ParameterOwner::Feature(owner)) = &p.owner {
+            owned.insert(&p.id, (p, owner));
+            if let Some(name) = &p.name {
+                result.entry((owner, name.as_str())).or_default().push(p);
+            }
+        }
+    }
+    for read in stored {
+        let Some(object) = &read.owner else {
+            continue;
+        };
+        if let Some((parameter, owner)) = owned.get(&read.id).copied() {
+            if owner != object {
+                result
+                    .entry((object, read.name.as_str()))
+                    .or_default()
+                    .push(parameter);
+            }
         }
     }
     result
 }
-fn dimension<T>(
+pub(super) fn dimension<T>(
     feature: &FeatureId,
     parameters: &Parameters<'_>,
     name: &str,
@@ -208,6 +265,7 @@ pub(super) struct Context<'a> {
     pub(super) bodies: &'a BTreeMap<FeatureId, ContainerId>,
     pub(super) scope: &'a super::sketches::Scope<'a>,
     pub(super) targets: &'a super::sketches::Targets,
+    pub(super) texts: &'a super::text_outlines::TextOutlines,
     /// The current geometry, which holds the body that a feature stores.
     pub(super) geometry: &'a Topology,
 }
@@ -235,13 +293,15 @@ pub(super) fn project(
     let stating = &Stating {
         feature: &feature.id,
         object: &feature.object,
-        anchor: if ordered {
-            Anchor::Input
-        } else {
-            Anchor::Current
+        anchor: match feature.operation.unfolded() {
+            Some(folded) => Anchor::Pinned(Position::After(Member::Feature(folded.clone()))),
+            None if ordered => Anchor::Input,
+            None => Anchor::Current,
         },
         context,
         named_only: Cell::new(false),
+        assumed_pull: Cell::new(false),
+        unread_line: Cell::new(false),
     };
     let stated = match &feature.operation {
         ReadOperation::Native(_)
@@ -254,6 +314,9 @@ pub(super) fn project(
         ReadOperation::Refine(source) => copy::refine(source, stating, losses),
         ReadOperation::Reverse(source) => copy::reverse(source, stating, losses),
         ReadOperation::Binder(read) => copy::binder(read, feature, stating, losses),
+        ReadOperation::Clone(read) => {
+            copy::clone(read.copy.as_ref().ok()?, feature, stating, losses)
+        }
         ReadOperation::Datum(read) => datum::state(read, stating, losses),
         ReadOperation::Extrude(read) => extrude::state(read, stating, losses),
         ReadOperation::Revolve(read) => revolve::state(read, stating, losses),
@@ -265,6 +328,8 @@ pub(super) fn project(
         ReadOperation::Hole(read) => hole::state(read, stating, losses),
         ReadOperation::Fillet(read) => dressup::fillet(read, stating, losses),
         ReadOperation::Chamfer(read) => dressup::chamfer(read, stating, losses),
+        ReadOperation::SizedFillet(read) => edge_sizes::fillet(read, stating, losses),
+        ReadOperation::SizedChamfer(read) => edge_sizes::chamfer(read, stating, losses),
         ReadOperation::Thickness(read) => dressup::thickness(read, stating, losses),
         ReadOperation::Draft(read) => dressup::draft(read, stating, losses),
         ReadOperation::Combine(read) => combine::combine(read, stating, losses),
@@ -282,11 +347,54 @@ pub(super) fn project(
         ReadOperation::BendWall(read) => bend_wall::wall(read.wall.as_ref().ok()?, stating, losses),
         ReadOperation::BaseWall(read) => sheet_metal::base_wall(read, stating, losses)?,
         ReadOperation::Fold(read) => sheet_metal::fold(read, stating, losses)?,
+        ReadOperation::CornerRelief(read) => {
+            sheet_relief::corner_relief(read.cut.as_ref().ok()?, stating, losses)
+        }
+        ReadOperation::Unfold(read) => {
+            sheet_relief::flat_pattern(read.flat.as_ref().ok()?, stating, losses)
+        }
     };
     if stating.named_only.get() {
         stating.note(&["operand that no state holds"], losses);
     }
+    if stating.unread_line.get() {
+        stating.note(&["axis line selection"], losses);
+    }
+    if stating.assumed_pull.get() {
+        losses.push(
+            FreecadLossCode::FeatureAxisLineAssumed
+                .note(format!("{}: {ASSUMED_PULL}", stating.feature)),
+        );
+    }
     Some(stated)
+}
+
+/// The unfold that follows `feature`, a wall whose object stores its unfolded
+/// shape. No object stores that step.
+pub(super) fn unfold(
+    feature: &ReadFeature,
+    context: &Context<'_>,
+    losses: &mut Vec<LossNote>,
+) -> Option<FeatureOperation> {
+    let ReadOperation::BendWall(read) = &feature.operation else {
+        return None;
+    };
+    let wall = read.wall.as_ref().ok()?;
+    let stating = Stating {
+        feature: &feature.id,
+        object: &feature.object,
+        anchor: Anchor::Input,
+        context,
+        named_only: Cell::new(false),
+        assumed_pull: Cell::new(false),
+        unread_line: Cell::new(false),
+    };
+    Some(bend_wall::unfold(
+        wall,
+        wall.flat.as_ref()?,
+        &stating,
+        losses,
+    ))
 }
 
 /// The feature a statement is for: what its dimensions bind to, and the
@@ -298,6 +406,10 @@ struct Stating<'a> {
     context: &'a Context<'a>,
     /// A pick names an object that the state it is anchored in does not hold.
     named_only: Cell<bool>,
+    /// A draft takes its pull direction from a selected line.
+    assumed_pull: Cell<bool>,
+    /// An axis is on no line that its selection can name.
+    unread_line: Cell<bool>,
 }
 
 impl Stating<'_> {
@@ -312,6 +424,16 @@ impl Stating<'_> {
             .get(&(self.feature, name))?
             .first()
             .copied()
+    }
+
+    /// Whether an expression drives the property `name`.
+    fn is_driven(&self, name: &str) -> bool {
+        self.parameter(name).is_some_and(|parameter| {
+            !matches!(
+                parameter.definition,
+                ParameterDefinition::Expression(Expression::Neutral(Neutral(Node::Number { .. })))
+            )
+        })
     }
 
     /// The placement that the object stores. The identity where it stores
@@ -361,9 +483,44 @@ impl Stating<'_> {
         flag(self.feature, self.context.parameters, name, value)
     }
 
+    /// The Boolean `stated`, which is the property `name` or its complement.
+    fn sense(&self, name: &str, stated: bool) -> Dimension<bool> {
+        match self.flag(name, stated) {
+            Dimension::Literal(_) => match self.flag(name, !stated) {
+                Dimension::Parameter(complement) => Dimension::Negated(complement),
+                _ => Dimension::Literal(stated),
+            },
+            bound => bound,
+        }
+    }
+
+    /// The `Flip` step of [`Stating::sense`]. A literal false has no step.
+    fn flips(&self, name: &str, stated: bool) -> Vec<PostStep> {
+        match self.sense(name, stated) {
+            Dimension::Literal(false) => Vec::new(),
+            sense => vec![PostStep::Flip(sense)],
+        }
+    }
+
+    /// The hand of a helix whose `LeftHanded` property stores `left`.
+    fn hand(&self, left: bool) -> Dimension<Hand> {
+        if let Dimension::Parameter(flag) = self.flag(bindings::LEFT_HANDED, left) {
+            if let Some(hand) = bindings::hand(&flag) {
+                return Dimension::Parameter(hand);
+            }
+        }
+        Dimension::Literal(if left { Hand::Left } else { Hand::Right })
+    }
+
     /// The picks of a profile link, and whether the design holds no sketch
     /// the link names.
     fn profile(&self, profile: &ReadProfile) -> (OrderedSelection, bool) {
+        if let Some(regions) = self.context.texts.profile(self.feature) {
+            let picks = regions.iter().map(|region| pick(region.clone(), None));
+            let mut selection = unread(None, &self.anchor);
+            selection.picks = Picks::Named(Members::new(picks.collect()).unwrap_or_default());
+            return (selection, false);
+        }
         match profile {
             ReadProfile::Sketch(id) if self.context.sketches.contains_key(id.as_str()) => {
                 (picked(PickTarget::Sketch(id.clone()), &self.anchor), false)
@@ -527,6 +684,91 @@ impl Stating<'_> {
         true
     }
 
+    /// The plane that an end at `selection` states, where it picks one whole
+    /// plane: of a datum, of a datum frame, or of an origin. `None` where the
+    /// end is at other geometry.
+    fn end_plane(&self, selection: &ReadSelection) -> Option<Construction<kinds::Plane>> {
+        let picks = self.ordered_selection(selection);
+        let Picks::Named(members) = &picks.picks else {
+            return None;
+        };
+        let [picked] = members.as_slice() else {
+            return None;
+        };
+        let frame_plane = matches!(
+            picked.target,
+            PickTarget::Datum {
+                part: Some(DatumPart::Principal(
+                    PrincipalEntity::XyPlane | PrincipalEntity::XzPlane | PrincipalEntity::YzPlane
+                )),
+                ..
+            }
+        );
+        if !frame_plane && !self.context.targets.is_plane(&picked.target) {
+            return None;
+        }
+        let resolved = self.end_plane_value(&picked.target, selection);
+        Some(Construction {
+            inputs: vec![ConstructionInput {
+                role: Some(InputRole {
+                    subject: Subject::Whole,
+                    relation: Relation::Coincident,
+                }),
+                reference: Some(InputReference::Picks(picks)),
+                value: None,
+                reversed: None,
+            }],
+            after: Vec::new(),
+            solution: None,
+            mode: None,
+            resolved,
+            resolved_in: BTreeMap::new(),
+        })
+    }
+
+    /// Where the plane `target`, the one pick of `selection`, lies: by the
+    /// stored placement of its datum or of its origin plane. `None` for another
+    /// plane of a frame, whose normal the decoder does not take from the frame.
+    fn end_plane_value(
+        &self,
+        target: &PickTarget,
+        selection: &ReadSelection,
+    ) -> Option<PlaneValue> {
+        match target {
+            PickTarget::Datum {
+                feature,
+                part: None | Some(DatumPart::Principal(PrincipalEntity::XyPlane)),
+            } => {
+                let ReadOperation::Datum(datum) = &self.context.features.get(feature)?.operation
+                else {
+                    return None;
+                };
+                Some(PlaneValue {
+                    origin: FinitePoint3::new(datum.origin)?,
+                    normal: UnitVector3::normalized(datum.z_axis)?,
+                    x_axis: UnitVector3::normalized(datum.x_axis)?,
+                })
+            }
+            PickTarget::Principal { .. } => {
+                let [Some(link)] = selection.links.as_slice() else {
+                    return None;
+                };
+                let frame = self
+                    .context
+                    .source
+                    .property(&link.object, "Placement")
+                    .and_then(crate::placement::placement_matrix_unreported)
+                    .and_then(super::frame_value)?;
+                Some(PlaneValue {
+                    origin: frame.origin,
+                    normal: frame.z_axis,
+                    x_axis: frame.x_axis,
+                })
+            }
+            _ => None,
+        }
+    }
+
     /// The path that `read` names.
     fn path(&self, read: &ReadPath) -> OrderedSelection {
         let picks = self.curves(&read.selection).and_then(|mut picks| {
@@ -578,17 +820,36 @@ impl Stating<'_> {
                 feature: feature.clone(),
                 part: None,
             },
-            ReadTarget::Feature(_) => result,
+            ReadTarget::Feature(feature) => self
+                .context
+                .texts
+                .sketch(feature)
+                .map_or(result, |sketch| PickTarget::Sketch(sketch.clone())),
         })
     }
 
     /// A sub-element pick on `target`, typing sketch frame axes and datum frame
     /// parts where `FreeCAD` names them explicitly.
     fn subelement_pick(&self, link: &ReadLink, target: &ReadTarget, name: &str) -> Option<Picked> {
-        match target {
-            ReadTarget::Sketch { sketch, .. }
-                if self.context.sketches.contains_key(sketch.as_str()) =>
-            {
+        let sketch = match target {
+            ReadTarget::Sketch { sketch, .. } => Some(sketch),
+            ReadTarget::Feature(feature) => self.context.texts.sketch(feature),
+            ReadTarget::Datum(_) => None,
+        }
+        .filter(|sketch| self.context.sketches.contains_key(sketch.as_str()));
+        match (sketch, target) {
+            (Some(sketch), _) => {
+                if let ReadLinePick::Read {
+                    entity: Some(entity),
+                    ..
+                } = &link.line
+                {
+                    let native = NativeName {
+                        codec: cadmpeg_ir::codec_id!("fcstd"),
+                        value: NativeNameValue::Text(NonBlankString::new(name.to_owned())?),
+                    };
+                    return Some(pick(PickTarget::SketchEntity(entity.clone()), Some(native)));
+                }
                 let entity = match name {
                     "H_Axis" => Some(PrincipalEntity::XAxis),
                     "V_Axis" => Some(PrincipalEntity::YAxis),
@@ -605,7 +866,7 @@ impl Stating<'_> {
                     ));
                 }
             }
-            ReadTarget::Datum(feature) if self.context.is_frame(feature) => {
+            (None, ReadTarget::Datum(feature)) if self.context.is_frame(feature) => {
                 let entity = match name {
                     "X_Axis" | "XAxis" | "X" => Some(PrincipalEntity::XAxis),
                     "Y_Axis" | "YAxis" | "Y" => Some(PrincipalEntity::YAxis),
@@ -644,6 +905,14 @@ impl Stating<'_> {
     /// The selection of `read` when every linked target depend-orders before
     /// `self.anchor`, else unread.
     fn ordered_selection<O: MemberOrder>(&self, read: &ReadSelection) -> Selection<O> {
+        if read
+            .links
+            .iter()
+            .flatten()
+            .any(|link| link.line == ReadLinePick::Unread)
+        {
+            self.unread_line.set(true);
+        }
         let valid = !read.links.is_empty()
             && read.links.iter().all(|link| {
                 link.as_ref().is_some_and(|link| match &link.target {
@@ -675,6 +944,51 @@ impl Stating<'_> {
         selection
     }
 
+    /// The mirror plane `resolved` that `selection` picks. A sketch, picked
+    /// whole or by its normal, and a whole coordinate system mirror across
+    /// their own XY plane.
+    fn mirror_plane(
+        &self,
+        mut selection: OrderedSelection,
+        resolved: Option<PlaneValue>,
+    ) -> Construction<kinds::Plane> {
+        if let Picks::Named(picks) = &selection.picks {
+            let [only] = picks.as_slice() else {
+                let input = ConstructionInput {
+                    role: None,
+                    reference: Some(InputReference::Picks(selection)),
+                    value: None,
+                    reversed: None,
+                };
+                return Construction::new(vec![input], resolved);
+            };
+            let target = match &only.target {
+                PickTarget::Sketch(sketch)
+                | PickTarget::SketchFrame {
+                    sketch,
+                    entity: PrincipalEntity::ZAxis,
+                } => Some(PickTarget::SketchFrame {
+                    sketch: sketch.clone(),
+                    entity: PrincipalEntity::XyPlane,
+                }),
+                PickTarget::Datum {
+                    feature,
+                    part: None,
+                } if self.context.is_frame(feature) => Some(PickTarget::Datum {
+                    feature: feature.clone(),
+                    part: Some(DatumPart::Principal(PrincipalEntity::XyPlane)),
+                }),
+                _ => None,
+            };
+            if let Some(target) = target {
+                let native = only.native.clone();
+                selection.picks =
+                    Picks::Named(Members::new(vec![pick(target, native)]).unwrap_or_default());
+            }
+        }
+        Construction::new(vec![ConstructionInput::coincident(selection)], resolved)
+    }
+
     /// One loss per operand the design does not state as it is stored.
     fn note(&self, dropped: &[&str], losses: &mut Vec<LossNote>) {
         for operand in dropped {
@@ -695,13 +1009,8 @@ fn sloped<Q>(
     number: f64,
     taper: impl Fn(Dimension<Q>) -> HelixTaper,
 ) -> Option<HelixTaper> {
-    let driven = stating.parameter(name).is_some_and(|parameter| {
-        !matches!(
-            parameter.definition,
-            ParameterDefinition::Expression(Expression::Neutral(Neutral(Node::Number { .. })))
-        )
-    });
-    (number != 0.0 || driven).then(|| taper(stating.dimension(name, value, number)))
+    (number != 0.0 || stating.is_driven(name))
+        .then(|| taper(stating.dimension(name, value, number)))
 }
 
 /// An operation of `family` whose operands are its options.
@@ -713,26 +1022,17 @@ fn unresolved(family: OperationFamily, native_options: NativeOptions) -> Feature
     }
 }
 
-/// A direction across `normal`, the same for each call with one normal.
-pub(super) fn across(normal: UnitVector3) -> Option<UnitVector3> {
-    let n = normal.as_raw();
-    let basis = if n.x.abs() <= n.y.abs() && n.x.abs() <= n.z.abs() {
-        Vector3::new(1.0, 0.0, 0.0)
-    } else if n.y.abs() <= n.z.abs() {
-        Vector3::new(0.0, 1.0, 0.0)
-    } else {
-        Vector3::new(0.0, 0.0, 1.0)
-    };
-    UnitVector3::normalized(n.cross(basis))
+/// The mirror plane or neutral plane through `origin`, whose x axis has no
+/// meaning.
+pub(super) fn plane(origin: FinitePoint3, normal: UnitVector3) -> PlaneValue {
+    PlaneValue {
+        origin,
+        normal,
+        x_axis: ReferenceRule::FREECAD_AXIS.direction(normal),
+    }
 }
 
 /// A frame at `origin` whose z axis is `axis`, where the x axis has no meaning.
 fn axis_frame(origin: FinitePoint3, axis: UnitVector3) -> Option<FrameValue> {
-    let x_axis = across(axis)?;
-    Some(FrameValue {
-        origin,
-        x_axis,
-        y_axis: UnitVector3::normalized(axis.as_raw().cross(*x_axis.as_raw()))?,
-        z_axis: axis,
-    })
+    FrameValue::from_axes(origin, axis, ReferenceRule::FREECAD_AXIS.direction(axis))
 }

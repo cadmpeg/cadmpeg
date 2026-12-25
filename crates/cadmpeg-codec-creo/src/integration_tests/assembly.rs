@@ -3,6 +3,7 @@
 use std::io::Cursor;
 
 use cadmpeg_ir::codec::{Codec, DecodeFailure, DecodeOptions};
+use cadmpeg_ir::design::refs::ConfigurationRef;
 use cadmpeg_ir::products::Storage;
 use cadmpeg_ir::report::loss::LossKind;
 use cadmpeg_ir::unknown::part::{record_undecoded_kind, record_unreadable_kind};
@@ -14,7 +15,7 @@ use crate::test_support::{
 };
 use crate::CreoCodec;
 
-fn decode(bytes: Vec<u8>) -> EditableDecodeResult {
+pub(super) fn decode(bytes: Vec<u8>) -> EditableDecodeResult {
     EditableDecodeResult::from(
         CreoCodec
             .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
@@ -33,7 +34,7 @@ fn unreadable_records(result: &EditableDecodeResult) -> Vec<String> {
         .collect()
 }
 
-fn loss_messages(result: &EditableDecodeResult, code: CreoLossCode) -> Vec<String> {
+pub(super) fn loss_messages(result: &EditableDecodeResult, code: CreoLossCode) -> Vec<String> {
     cadmpeg_test_support::losses::charged_kind(&result.report().losses, &code.kind())
         .into_iter()
         .map(str::to_owned)
@@ -131,6 +132,47 @@ fn component_rows_place_external_children_under_the_root() {
         1
     );
     assert!(loss_messages(&result, CreoLossCode::AssemblyMemberTableIncomplete).is_empty());
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
+    assert!(validation.is_ok(), "{validation:#?}");
+}
+
+#[test]
+fn config_names_record_occurrence_configurations_without_renaming_components() {
+    let mut table = members_table();
+    table.extend_from_slice(
+        b"\xe3ConfigName\0\xe2\x33CONFIG_A\0\x2a\x82\x7b\xe1\xe1\x00\xe3ConfigName\0\xe2\x33STALE\0\x2a\x02\xe1\xe1\x00\xe3ConfigName\0\xe2\x33CONFIG_B\0\x8a\x10\x82\x7b\xe1\xe1\x00",
+    );
+    let result = decode(build_asm_with(table));
+    let occurrence = result
+        .ir()
+        .model
+        .occurrences
+        .iter()
+        .find(|occurrence| occurrence.id.as_str().ends_with("member-42"))
+        .expect("subassembly occurrence");
+    assert_eq!(occurrence.name.as_deref(), Some("SUBASM"));
+    let scope = result
+        .ir()
+        .design
+        .scopes
+        .iter()
+        .find(|scope| scope.occurrences.len() == 2)
+        .expect("assembly scope with configurations");
+    let mut configurations = scope
+        .occurrences
+        .values()
+        .filter_map(|design| match design.configuration.as_ref() {
+            Some(ConfigurationRef::Named(name)) => Some(name.as_str()),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    configurations.sort_unstable();
+    assert_eq!(configurations, ["CONFIG_A", "CONFIG_B"]);
+    assert_eq!(
+        loss_messages(&result, CreoLossCode::AssemblyConfigurationNameAssumed),
+        ["2 component occurrence(s) carry a ConfigName attribute; \
+             it is read as the prototype's family-table configuration name"]
+    );
     let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{validation:#?}");
 }
