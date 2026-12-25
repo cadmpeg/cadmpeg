@@ -1174,6 +1174,36 @@ fn a_split_face_tool_group_has_the_property_block_prefix_for_either_tool_role() 
 }
 
 #[test]
+fn a_contour_flange_body_role_group_is_the_profile_of_its_current_frame() {
+    use crate::records::feature::scope::{DesignFeatureKind::ContourFlange, DesignScopePayload};
+    use crate::records::topology::extrude_selection::DesignOperandRole as Role;
+    let payload = |profile_group: u32| {
+        let operation = json::from_value(cadmpeg_core::json!({
+            "operation": {"value": 4, "offset": 0},
+            "current": {
+                "extent": "one_side",
+                "side": "side_one",
+                "profile_group": {"value": profile_group, "offset": 0},
+                "bend_radius_override": false,
+            },
+        }));
+        Some(DesignScopePayload::ContourFlange(Some(operation.unwrap())))
+    };
+    for (role, profile_group, findings) in [
+        (Role::BODIES_A, 100, 0),
+        (Role::BODIES_A, 300, 1),
+        (Role::PROFILE, 100, 0),
+        (Role::BODIES_B, 100, 1),
+    ] {
+        assert_eq!(
+            scoped_group_findings(ContourFlange, role, 21, payload(profile_group)),
+            findings,
+            "{role:?} {profile_group}"
+        );
+    }
+}
+
+#[test]
 fn a_thicken_body_group_is_the_target_of_its_stored_boolean() {
     use crate::records::feature::direct_face::{
         DesignThickenBoolean, DesignThickenBooleanOperation, DesignThickenOperation,

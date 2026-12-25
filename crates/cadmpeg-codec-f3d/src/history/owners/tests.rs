@@ -410,7 +410,7 @@ fn a_feature_of_a_component_without_a_naming_space_does_not_take_the_bound_one()
             StoredOwner::Unbound(31),
             true,
             Some(&record),
-            Some(F3dLossCode::ScopeOwnerKindAssumed),
+            None,
         ),
         (
             DesignFeatureKind::Extrude,
@@ -473,28 +473,14 @@ fn a_feature_of_a_component_without_a_definition_takes_the_group_of_its_outputs(
     let grouped = |id: String| ProductDefinitionId::mint(id).unwrap();
     let stream = grouped("f3d:Design/BulkStream.dat:product-definition#stored-frame".into());
     let component = grouped(format!("{bound}/stored-frame"));
-    let unresolved = F3dLossCode::ScopeOwnerUnresolved;
-    let settled = vec![unresolved.kind()];
-    let open = vec![unresolved.kind(), F3dLossCode::ScopeOwnerKindAssumed.kind()];
-    for (kind, group, holders, owner, codes) in [
-        (DesignFeatureKind::Extrude, &stream, [1, 1], true, &settled),
-        (
-            DesignFeatureKind::Extrude,
-            &component,
-            [1, 1],
-            true,
-            &settled,
-        ),
-        (DesignFeatureKind::Web, &stream, [1, 1], true, &open),
-        (DesignFeatureKind::Extrude, &stream, [0, 0], false, &settled),
-        (DesignFeatureKind::Extrude, &stream, [0, 1], false, &settled),
-        (
-            DesignFeatureKind::Assemble,
-            &stream,
-            [1, 1],
-            false,
-            &settled,
-        ),
+    let unresolved = F3dLossCode::ScopeOwnerUnresolved.kind();
+    for (kind, group, holders, owner) in [
+        (DesignFeatureKind::Extrude, &stream, [1, 1], true),
+        (DesignFeatureKind::Extrude, &component, [1, 1], true),
+        (DesignFeatureKind::Web, &stream, [1, 1], true),
+        (DesignFeatureKind::Extrude, &stream, [0, 0], false),
+        (DesignFeatureKind::Extrude, &stream, [0, 1], false),
+        (DesignFeatureKind::Assemble, &stream, [1, 1], false),
     ] {
         let mut document = partly_bound(kind.clone());
         for id in [&bound, group] {
@@ -516,7 +502,11 @@ fn a_feature_of_a_component_without_a_definition_takes_the_group_of_its_outputs(
         let case = format!("{kind:?} {group} {holders:?}");
         assert_eq!(owned[0].owner.as_ref(), owner.then_some(group), "{case}");
         assert_eq!(owned[0].outputs, outputs, "{case}");
-        assert_eq!(crate::test_support::loss_codes(&losses), *codes, "{case}");
+        assert_eq!(
+            crate::test_support::loss_codes(&losses),
+            std::slice::from_ref(&unresolved),
+            "{case}"
+        );
         assert_eq!(
             losses[0].message.contains("is assumed to own its feature"),
             owner,
@@ -670,6 +660,8 @@ fn a_feature_belongs_to_the_component_of_its_owner_collection() {
         DesignFeatureKind::Sketch,
         DesignFeatureKind::BaseFeature,
         DesignFeatureKind::JointOrigin,
+        DesignFeatureKind::try_from("Position".to_owned()).expect("a native kind"),
+        DesignFeatureKind::Web,
     ] {
         for (component, owner) in [(10, 0), (30, 1)] {
             let mut document = Document::new([(5, kind.clone()), (40, kind.clone())]);
@@ -682,25 +674,6 @@ fn a_feature_belongs_to_the_component_of_its_owner_collection() {
             }
             assert!(document.read().1.is_empty());
         }
-    }
-}
-
-/// A kind without a settled owner keeps the stored owner and charges a loss
-/// where the position names another component.
-#[test]
-fn the_stored_owner_of_an_unsettled_kind_is_charged() {
-    for (component, charged) in [(10, 1), (30, 0)] {
-        let mut document = Document::new([(40, DesignFeatureKind::Web)]);
-        let id = document.scope(40).id.clone();
-        document
-            .components
-            .insert(id, StoredOwner::Component(component));
-        assert_eq!(document.owner(40), Some(usize::from(component == 30)));
-        let (_, losses) = document.read();
-        assert_eq!(losses.len(), charged);
-        assert!(losses
-            .iter()
-            .all(|loss| loss.code == F3dLossCode::ScopeOwnerKindAssumed.kind()));
     }
 }
 
@@ -1506,16 +1479,14 @@ fn a_feature_that_changes_a_consumed_body_does_not_follow_its_consumer() {
 }
 
 /// The owner that a scope names outranks the owner of the history that the
-/// feature changes. A kind without a settled owner is charged where they differ.
+/// feature changes, for every kind.
 #[test]
 fn a_stated_owner_outranks_the_owner_of_a_changed_history() {
-    let assumed = F3dLossCode::ScopeOwnerKindAssumed.kind();
-    for (kind, holder, output, codes) in [
-        (DesignFeatureKind::Extrude, 1, false, vec![]),
-        (DesignFeatureKind::Web, 1, false, vec![assumed]),
-        (DesignFeatureKind::Web, 0, false, vec![]),
-        // The outputs of a feature decide where it has some.
-        (DesignFeatureKind::Web, 1, true, vec![]),
+    for (kind, holder, output) in [
+        (DesignFeatureKind::Extrude, 1, false),
+        (DesignFeatureKind::Web, 1, false),
+        (DesignFeatureKind::Web, 0, false),
+        (DesignFeatureKind::Web, 1, true),
     ] {
         let mut document = Document::new([(20, kind.clone())]);
         if output {
@@ -1531,8 +1502,7 @@ fn a_stated_owner_outranks_the_owner_of_a_changed_history() {
         };
         document.changed.insert(id, holder);
         assert_eq!(document.owner(20), Some(0), "{kind:?}");
-        let losses = document.read().1;
-        assert_eq!(crate::test_support::loss_codes(&losses), codes, "{kind:?}");
+        assert!(document.read().1.is_empty(), "{kind:?}");
     }
 }
 

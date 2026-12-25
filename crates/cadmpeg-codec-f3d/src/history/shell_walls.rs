@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Removed faces of a `Shell` feature, from the faces that its transition walls.
 
-use super::surface_rows::{Carrier, StateRows};
+use crate::history_records::surface_rows::{Carrier, StateRows};
 use crate::history_records::{AsmHistoricalTopology, AsmHistoricalTransition, AsmHistory};
 use crate::ids::native_stream;
 use crate::loss::F3dLossCode;
