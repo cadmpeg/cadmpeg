@@ -5063,6 +5063,30 @@ sha256 = "8850a061e5f592d3373a7ab148669419549b17157079bbcb335ee28ac5aad555"
 notes = "CC0 Fusion API save. A 40 x 30 x 10 mm block Extrude1 from z 0 to z 10, then a one-sided Cut Extrude2 of a 10 mm square on a Sketch on the top face (z 10, normal +Z) to the bottom face (z 0) as its target object, offset 0. The Cut removes the square over z 0 to z 10."
 
 [[file]]
+filename = "f3d/extrude_cut_three_components.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-24"
+license = "CC0-1.0"
+sha256 = "1982e67412bc3c22eb54f568bcfd5f9096adaf1d28105524d4d9fd8ac54568fe"
+notes = "CC0 Fusion API save. One box in each of three components, the second component turned by 90 degrees about z, then one Cut of a sketch in the root through the three boxes, stored as three linked scopes."
+
+[[file]]
+filename = "f3d/fillet_two_components.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-24"
+license = "CC0-1.0"
+sha256 = "eab5db347bb11919c15bc734830dadea41f33ba10009c09ddb49fcf7c640643a"
+notes = "CC0 Fusion API save. One box in each of two components, the second component turned by 90 degrees about z, then one 2 mm Fillet on a vertical edge of each box, stored as two linked scopes."
+
+[[file]]
 filename = "f3d/extrude_to_plane_above_reversed.f3d"
 format = "f3d"
 dialect = "f3d:manifest-3-2-0-0"
