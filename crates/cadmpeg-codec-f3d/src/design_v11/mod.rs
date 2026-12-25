@@ -1238,7 +1238,10 @@ impl<'a> StateTailsIndex<'a> {
 
     /// The tail of each scope and derive context, keyed by its stream and
     /// record index. `history_of` gives the ASM history that a scope id binds.
-    pub(crate) fn tails(&self, history_of: impl Fn(&str) -> Option<&'a str>) -> states::Tails<'a> {
+    pub(crate) fn tails<'h: 'a>(
+        &self,
+        history_of: impl Fn(&str) -> Option<&'h str>,
+    ) -> states::Tails<'a> {
         let mut out = self.contexts.clone();
         out.reserve(self.entries.len());
         for &(stream, record_index, scope) in &self.entries {
