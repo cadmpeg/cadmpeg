@@ -452,6 +452,31 @@ fn a_blind_extrude_is_a_positive_distance_on_its_side() {
     }
 }
 
+/// A fixed direction is the normal of the sketch or its reverse where the two
+/// are parallel.
+#[test]
+fn a_fixed_direction_along_the_sketch_normal_is_a_side_of_the_sketch() {
+    use cadmpeg_ir::design::construction::Construction;
+    use cadmpeg_ir::design::ops::swept::ExtrudeDirection;
+    use cadmpeg_ir::units::UnitVector3;
+
+    let along = |direction| {
+        let mut ir = plate();
+        plate_extrude(&mut ir).direction = Some(ExtrudeDirection::Along {
+            direction: Box::new(Construction::new(Vec::new(), Some(direction))),
+            lengths_along_normal: None,
+        });
+        ir
+    };
+    for (direction, side) in [
+        (UnitVector3::Z_AXIS, "positive"),
+        (UnitVector3::Z_AXIS.negated(), "negative"),
+    ] {
+        let ir = along(direction);
+        assert_eq!(generate(&ir)["features"][1]["extent"]["direction"], side);
+    }
+}
+
 #[test]
 fn an_extrude_reports_the_source_options_and_the_result_form_it_does_not_store() {
     use cadmpeg_ir::codec::write::{EncodeInput, Encoder};

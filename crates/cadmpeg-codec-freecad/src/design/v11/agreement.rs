@@ -2,9 +2,8 @@
 //! The value of each bound expression against the value its property stores.
 
 use std::collections::{HashMap, HashSet};
-use std::f64::consts::TAU;
 
-use cadmpeg_ir::design::dimension::{ParameterRef, RefTarget};
+use cadmpeg_ir::design::dimension::ParameterRef;
 use cadmpeg_ir::design::edit::{cache_value, evaluate, EvalError, Value};
 use cadmpeg_ir::design::expr::{Expression, ExpressionDialect, ExpressionToken, Neutral, Node};
 use cadmpeg_ir::design::parameter::{DesignParameter, ParameterDefinition};
@@ -14,10 +13,6 @@ use cadmpeg_ir::units::Tolerances;
 
 use crate::design::stored::StoredParameter;
 use crate::loss::FreecadLossCode;
-
-/// The tolerance of a value that is neither a length nor an angle: relative
-/// for a magnitude above 1, and absolute below it.
-const RELATIVE: f64 = 1e-9;
 
 /// The components of a rotation that the decoder computes from the stored
 /// axis and angle, where other values can state the same rotation.
@@ -61,7 +56,7 @@ pub(super) fn check(
             let tree = tree(parameter)?;
             let held = held(parameter)?;
             let evaluated = match values.evaluate(tree) {
-                Ok(evaluated) if agree(&evaluated, &held, source.name == TURN, tolerances) => {
+                Ok(evaluated) if evaluated.agrees(&held, tolerances, source.name == TURN) => {
                     return None;
                 }
                 Ok(evaluated) => spelling(&evaluated),
@@ -102,26 +97,12 @@ fn held(parameter: &DesignParameter) -> Option<Value> {
 /// The distinct references of `tree`, in order of first use.
 fn references(tree: &Node<ParameterRef>) -> Vec<ParameterRef> {
     let mut found = Vec::new();
-    let mut pending = vec![tree];
-    while let Some(node) = pending.pop() {
-        if let Node::Reference(reference) = node {
-            if !found.contains(reference) {
-                found.push(reference.clone());
-            }
+    for reference in tree.references() {
+        if !found.contains(reference) {
+            found.push(reference.clone());
         }
-        let first = pending.len();
-        pending.extend(node.operands());
-        pending[first..].reverse();
     }
     found
-}
-
-/// The parameter of this document that `reference` names.
-fn target(reference: &ParameterRef) -> Option<&str> {
-    match (&reference.target, &reference.through) {
-        (RefTarget::Parameter(id), None) => Some(id.as_str()),
-        _ => None,
-    }
 }
 
 /// The value of each parameter: the stored one, or for a parameter that stores
@@ -182,57 +163,15 @@ impl Values {
 
     fn evaluate(&self, tree: &Node<ParameterRef>) -> Result<Value, EvalError> {
         evaluate(tree, &mut |reference| {
-            self.known.get(target(reference)?)?.clone()
+            self.known.get(reference.local()?.as_str())?.clone()
         })
     }
 }
 
-/// The parameters that `tree` reads.
+/// The parameters of this document that `tree` reads.
 fn reads(tree: &Node<ParameterRef>) -> impl Iterator<Item = &str> {
-    let mut pending = vec![tree];
-    std::iter::from_fn(move || {
-        while let Some(node) = pending.pop() {
-            pending.extend(node.operands());
-            if let Node::Reference(reference) = node {
-                if let Some(target) = target(reference) {
-                    return Some(target);
-                }
-            }
-        }
-        None
-    })
-}
-
-/// Whether `evaluated` is `held`: a length and an angle within the document's
-/// tolerance, the angle modulo whole turns where `turn`, another number within
-/// a relative tolerance, and a Boolean or a text exactly.
-fn agree(evaluated: &Value, held: &Value, turn: bool, tolerances: &Tolerances) -> bool {
-    let (
-        Value::Number {
-            value: a,
-            quantity: left,
-        },
-        Value::Number {
-            value: b,
-            quantity: right,
-        },
-    ) = (evaluated, held)
-    else {
-        return evaluated == held;
-    };
-    let (a, b) = (a.get(), b.get());
-    let difference = if turn {
-        let turned = (a - b).rem_euclid(TAU);
-        turned.min(TAU - turned)
-    } else {
-        (a - b).abs()
-    };
-    let allowed = match *left {
-        Quantity::LENGTH => tolerances.linear.get(),
-        Quantity::ANGLE => tolerances.angular.get(),
-        _ => RELATIVE * a.abs().max(b.abs()).max(1.0),
-    };
-    left == right && difference <= allowed
+    let references = tree.references().into_iter();
+    references.filter_map(|reference| Some(reference.local()?.as_str()))
 }
 
 /// A value for a loss: a number in the canonical unit of its quantity.

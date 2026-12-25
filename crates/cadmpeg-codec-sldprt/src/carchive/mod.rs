@@ -82,6 +82,8 @@ pub(crate) struct Walk {
     pub(crate) entities: Vec<(usize, Option<reader::WalkedEntity>)>,
     /// What the components of each object list of a fillet name, by the tag position of the list.
     pub(crate) fillet_lists: Vec<reader::WalkedList>,
+    /// The radii of single edges of fillets, in stream order.
+    pub(crate) edge_radii: Vec<reader::WalkedRadius>,
     /// The edge references whose every entry has a list, by the place of their marker.
     pub(crate) edge_refs: Vec<(usize, Vec<Vec<u32>>)>,
     /// Every `moEndSpec_c` object read, in stream order.
@@ -118,6 +120,8 @@ pub(crate) struct Walk {
     pub(crate) feature_children: Vec<(u32, Vec<u32>)>,
     /// The surface extensions read, in stream order.
     pub(crate) extensions: Vec<reader::WalkedExtension>,
+    /// The curves of the contacts of fill surfaces, in stream order.
+    pub(crate) curve_contacts: Vec<reader::WalkedCurveContact>,
     /// The body mirrors whose plane names one entity, in stream order.
     pub(crate) mirrors: Vec<reader::WalkedMirror>,
     /// Every `moFromEndSpec_c` object read that starts at a named entity, in stream order.
@@ -503,6 +507,7 @@ fn read<'b>(
         entities: r.entity_reads,
         contexts: r.contexts,
         fillet_lists: r.fillet_lists,
+        edge_radii: r.edge_radii,
         threads: r.threads,
         flat_faces: r.flat_faces,
         lines: r.lines,
@@ -517,6 +522,7 @@ fn read<'b>(
         displayed: r.displayed,
         feature_children: r.feature_children,
         extensions: r.extensions,
+        curve_contacts: r.curve_contacts,
         mirrors: r.mirrors,
         starts: r.starts,
         start_types: r.start_types,

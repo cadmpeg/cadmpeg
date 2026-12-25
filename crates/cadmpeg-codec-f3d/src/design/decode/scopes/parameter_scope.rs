@@ -24,7 +24,7 @@ use super::chamfer_specification::chamfer_specification;
 use super::coil::bind_coil_extent_from_parameters;
 use super::coil::exact_coil_discriminators;
 use super::coil::exact_coil_placement;
-use super::coil::exact_long_coil_transform;
+use super::coil::exact_scope_coil_transform;
 use super::combine::{exact_combine_operation, ListForm};
 use super::component_constructions::bind_component_pattern_occurrences;
 use super::component_constructions::component_insert_construction;
@@ -1046,7 +1046,7 @@ fn decode_header_chunk(
                 *slot = construction;
             }
         }
-        if let Some(operation) = exact_modify_operation(bytes, records, &scope) {
+        if let Some(operation) = exact_modify_operation(bytes, records, &scope, class_types) {
             losses.extend(marked_move_transform_loss(
                 bytes,
                 records,
@@ -2986,7 +2986,7 @@ pub(super) fn parse_registered_parameter_scope(
             None
         };
         let coil_transform = if family == Some(DesignFeatureFamily::Coil) {
-            exact_long_coil_transform(bytes, start, paired_at, &kind, reference_members)
+            exact_scope_coil_transform(bytes, start, paired_at, &kind, reference_members)
         } else {
             None
         };

@@ -20,7 +20,7 @@ use cadmpeg_parasolid::xt::identity::{
     ParasolidAnnotationProfile, XtIdScope, XtIdentityKind, XtIdentityProfile, XtProfiles,
     XtScopeRole,
 };
-use cadmpeg_parasolid::xt::issue::{completion_bound_facts, intersection_rejection_message};
+use cadmpeg_parasolid::xt::issue::{completion_losses, XtCompletionLoss};
 use cadmpeg_parasolid::xt::layout_profile::ParasolidFixedLayout;
 use cadmpeg_parasolid::xt::policy::{
     EmittedProjectionHost, IdentityCandidate, ParasolidProjectionPolicy, XtExactness, XtKeySources,
@@ -204,12 +204,13 @@ fn transmit(
             .filter(|fact| fact.states_loss())
             .map(ToString::to_string),
     );
-    let facts = completion_bound_facts(&decoded.ir, &decoded.stats);
-    losses.extend(facts.bounded_message());
-    losses.extend(facts.unresolved_message());
-    losses.extend(intersection_rejection_message(
-        decoded.stats.counts.intersection_rejections,
-    ));
+    losses.extend(
+        completion_losses(&decoded.ir, &decoded.stats).map(|loss| match loss {
+            XtCompletionLoss::PhasesBounded(text)
+            | XtCompletionLoss::LanesUnresolved(text)
+            | XtCompletionLoss::IntersectionsRejected(text) => text,
+        }),
+    );
     losses.extend(completion_messages(completion));
     let partial = losses
         .into_iter()

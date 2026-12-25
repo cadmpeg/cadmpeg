@@ -31,6 +31,11 @@ const MAX_PCURVE_CANDIDATES: usize = 256;
 const MAX_CHART_ENDPOINT_SLACK: f64 = 0.00001;
 const EDGE_DEGREE: usize = 5;
 const EDGE_HOLDOUT_STEPS: usize = 20;
+/// Fine fit tolerance of the profile of a swept surface.
+pub(in crate::families) const PROFILE_FIT_TOLERANCE_MM: f64 = 0.00015;
+/// Fit tolerance of a profile that misses its fine tolerance.
+const PROFILE_FALLBACK_TOLERANCE_MM: f64 = 0.001;
+const PROFILE_CHECK_STEPS: u8 = 64;
 // resource-cap: MAX_EDGE_ERROR_MM = N
 const MAX_EDGE_ERROR_MM: f64 = 0.001;
 // resource-cap: MAX_EDGE_SPLIT_DEPTH = 4
@@ -281,6 +286,37 @@ pub(crate) fn fit_refusable_edge<E>(
         tolerance,
     );
     refusal.into_inner().map_or(Ok(curve), Err)
+}
+
+/// Fit the curve that a swept surface moves, with `tolerance` or else with
+/// [`PROFILE_FALLBACK_TOLERANCE_MM`]. The second value is the largest distance
+/// between the fit and `evaluate` at the check stations.
+pub(in crate::families) fn fit_profile<E>(
+    range: [f64; 2],
+    evaluate: impl Fn(f64) -> Result<Option<[f64; 3]>, E>,
+    tolerance: f64,
+) -> Result<Option<(NurbsCurve, f64)>, E> {
+    let fine = fit_refusable_edge(range, &[], &evaluate, tolerance)?;
+    let Some(curve) = (match fine {
+        Some(curve) => Some(curve),
+        None => fit_refusable_edge(range, &[], &evaluate, PROFILE_FALLBACK_TOLERANCE_MM)?,
+    }) else {
+        return Ok(None);
+    };
+    let mut largest = 0.0_f64;
+    for step in 0..=PROFILE_CHECK_STEPS {
+        let t = interval_parameter(range, f64::from(step) / f64::from(PROFILE_CHECK_STEPS));
+        let Some(target) = evaluate(t)? else {
+            return Ok(None);
+        };
+        let Ok(point) =
+            eval::decode::nurbs_curve_point_at(EvaluationAdmission::Standard, &curve, t)
+        else {
+            return Ok(None);
+        };
+        largest = largest.max(point.get().distance(target.into()));
+    }
+    Ok(Some((curve, largest)))
 }
 
 pub(super) fn fit_edge_with_error_seeded(
@@ -544,50 +580,19 @@ pub(super) struct FittedRectangularPatch {
     pub(super) lower_curve: NurbsCurve,
 }
 
-fn bspline_basis(knots: &[f64], degree: usize, mut t: f64, i: usize) -> f64 {
-    if let Some(&last) = knots.last() {
-        if t >= last {
-            let Some(bits) = last.to_bits().checked_sub(1) else {
-                return 0.0;
-            };
-            t = f64::from_bits(bits);
-        }
-    }
-    let Some(n) = knots.len().checked_sub(degree + 2) else {
-        return 0.0;
-    };
-    if i > n {
-        return 0.0;
-    }
-    let mut values = Vec::with_capacity(n + degree + 1);
-    for j in 0..=(n + degree) {
-        let active = if knots[j] <= t && t < knots[j + 1] {
-            1.0
-        } else {
-            0.0
-        };
-        values.push(active);
-    }
-    for p in 1..=degree {
-        let Some(next_len) = values.len().checked_sub(1) else {
-            break;
-        };
-        let mut next = Vec::with_capacity(next_len);
-        for j in 0..next_len {
-            let mut val = 0.0;
-            let d1 = knots[j + p] - knots[j];
-            if d1 > 0.0 {
-                val += (t - knots[j]) / d1 * values[j];
-            }
-            let d2 = knots[j + p + 1] - knots[j + 1];
-            if d2 > 0.0 {
-                val += (knots[j + p + 1] - t) / d2 * values[j + 1];
-            }
-            next.push(val);
-        }
-        values = next;
-    }
-    values.get(i).copied().unwrap_or(0.0)
+/// The value at `t` of each of the `count` B-splines over `knots`.
+fn basis_row(knots: &[f64], count: usize, t: f64) -> Option<Vec<f64>> {
+    let basis = eval::SpanBasis::at(knots, count, t)?;
+    let mut values = basis.values().peekable();
+    Some(
+        (0..count)
+            .map(|index| {
+                values
+                    .next_if(|value| value.0 == index)
+                    .map_or(0.0, |value| value.1)
+            })
+            .collect(),
+    )
 }
 
 fn knot_vector(low: f64, high: f64, spans: usize) -> Option<Vec<f64>> {
@@ -652,22 +657,14 @@ fn fit_patch_with_knots(
         let sum: f64 = kv[j + 1..=j + 5].iter().sum();
         gv.push(sum / 5.0);
     }
-    let mut bu = Vec::with_capacity(u_poles);
-    for u in &gu {
-        let mut row = Vec::with_capacity(u_poles);
-        for j in 0..u_poles {
-            row.push(bspline_basis(&ku, RECTANGULAR_U_DEGREE, *u, j));
-        }
-        bu.push(row);
-    }
-    let mut bv = Vec::with_capacity(RECTANGULAR_V_POLES);
-    for v in &gv {
-        let mut row = Vec::with_capacity(RECTANGULAR_V_POLES);
-        for j in 0..RECTANGULAR_V_POLES {
-            row.push(bspline_basis(&kv, RECTANGULAR_V_DEGREE, *v, j));
-        }
-        bv.push(row);
-    }
+    let rows = |knots: &[f64], sites: &[f64]| {
+        sites
+            .iter()
+            .map(|site| basis_row(knots, sites.len(), *site))
+            .collect::<Option<Vec<_>>>()
+    };
+    let bu = rows(&ku, &gu)?;
+    let bv = rows(&kv, &gv)?;
     let mut samples = (0..u_poles)
         .map(|_| [[0.0; 3]; RECTANGULAR_V_POLES])
         .collect::<Vec<_>>();
@@ -700,19 +697,13 @@ fn fit_patch_with_knots(
     let holdout_v = (0..=RECTANGULAR_HOLDOUT_V)
         .map(|j| {
             let v = f64_from_index(j)? / f64_from_index(RECTANGULAR_HOLDOUT_V)?;
-            let weights = (0..RECTANGULAR_V_POLES)
-                .map(|k| bspline_basis(&kv, RECTANGULAR_V_DEGREE, v, k))
-                .collect::<Vec<_>>();
-            Some((v, weights))
+            Some((v, basis_row(&kv, RECTANGULAR_V_POLES, v)?))
         })
         .collect::<Option<Vec<_>>>()?;
     for i in 0..=RECTANGULAR_HOLDOUT_U {
         let u = u_min
             + (u_max - u_min) * (f64_from_index(i)?) / (f64_from_index(RECTANGULAR_HOLDOUT_U)?);
-        let mut u_weights = Vec::with_capacity(u_poles);
-        for k in 0..u_poles {
-            u_weights.push(bspline_basis(&ku, RECTANGULAR_U_DEGREE, u, k));
-        }
+        let u_weights = basis_row(&ku, u_poles, u)?;
         for (v, v_weights) in &holdout_v {
             let v = *v;
             let actual = eval_at(u, v)?;
@@ -836,6 +827,53 @@ mod tests {
         )
         .is_none());
         assert!(solve_columns(&matrix, &[vec![1.0], vec![2.0, 3.0], vec![4.0]]).is_none());
+    }
+
+    #[test]
+    fn rectangular_patch_fits_a_range_that_ends_at_or_below_zero() {
+        use cadmpeg_ir::geometry::blends::{
+            RollingBallJetDerivative, RollingBallJetSite, RollingBallJetStation,
+            RollingBallJetStations,
+        };
+        use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
+        use cadmpeg_ir::scalar::FiniteReal;
+        use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
+
+        let finite = |value| FiniteReal::new(value).expect("finite");
+        let point = |x, y, z| FinitePoint3::new(Point3::new(x, y, z)).expect("finite");
+        let derivative = |x| {
+            let along = FiniteVector3::from_components(finite(x), finite(0.0), finite(0.0));
+            RollingBallJetDerivative {
+                first_limit: along,
+                second_limit: along,
+                center: along,
+                angle: finite(0.0),
+            }
+        };
+        for range in [[-1.0, 0.0], [-2.0, -1.0], [1.0, 2.0]] {
+            let stations = range
+                .map(|u| RollingBallJetStation {
+                    knot: finite(u),
+                    multiplicity: 6,
+                    site: RollingBallJetSite {
+                        first_limit: point(u, 1.0, 0.0),
+                        second_limit: point(u, 0.0, 1.0),
+                        center: point(u, 0.0, 0.0),
+                        angle: finite(std::f64::consts::FRAC_PI_2),
+                        first_derivative: derivative(1.0),
+                        second_derivative: derivative(0.0),
+                    },
+                })
+                .to_vec();
+            let jet = RollingBallJetStations::from_parts(5, stations).expect("jet");
+            let patch = super::fit_rectangular_patch(
+                &ProceduralSurfaceDefinition::RollingBallJet(jet),
+                range,
+            )
+            .expect("a straight quarter pipe fits");
+            let end = patch.max_curve.control_points()[0];
+            assert!(end.distance(Point3::new(range[1], 1.0, 0.0)) < 1.0e-9);
+        }
     }
 
     #[test]

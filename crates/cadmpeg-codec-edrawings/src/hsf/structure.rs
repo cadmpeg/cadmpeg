@@ -7,11 +7,12 @@
 //! visibility record, and display-state reference that the stream carries is
 //! read under one set of rules.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_core::convert::f32_from_f64;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::codec::taken_names::TakenNames;
 use cadmpeg_ir::design::units::UnitSymbol;
 
 use super::shape::MILLIMETRES_PER_METRE;
@@ -28,30 +29,6 @@ const MAX_DUPLICATE_BODY_LIST: usize = 5;
 const RETAIN_STRUCTURE: &str = "edrawings_structure";
 /// Amortized overhead charged per interned path segment, edge, or key map entry.
 const MAP_ENTRY_OVERHEAD: usize = 48;
-
-/// Assigns unique keys in insertion order in amortized linear total time
-/// while skipping keys already used explicitly (such as `disp0-2`).
-#[derive(Default)]
-struct UniqueKeyTable {
-    used: HashSet<String>,
-    next_suffix: HashMap<String, usize>,
-}
-
-impl UniqueKeyTable {
-    fn assign(&mut self, base: &str) -> (String, bool) {
-        if self.used.insert(base.to_owned()) {
-            return (base.to_owned(), false);
-        }
-        let next = self.next_suffix.entry(base.to_owned()).or_insert(2);
-        loop {
-            let candidate = format!("{base}-{next}");
-            *next += 1;
-            if self.used.insert(candidate.clone()) {
-                return (candidate, true);
-            }
-        }
-    }
-}
 
 /// Prefix trie storing `/`-separated path segments once so deep hierarchies
 /// never duplicate ancestor strings per node, library body, or include.
@@ -586,7 +563,7 @@ impl Structure {
             path_stack: Vec::new(),
             node_id_stack: Vec::new(),
             body_index: BTreeMap::new(),
-            state_keys: UniqueKeyTable::default(),
+            state_keys: TakenNames::default(),
             roles: vec![Role::Other; tree.segments.len()],
             structure: Self {
                 configurations: selected.configurations,
@@ -709,7 +686,7 @@ fn select_configurations(
         return Ok(SelectedConfigurations::default());
     };
     let mut entries: Vec<(SegmentId, bool, ConfigInfo)> = Vec::new();
-    let mut config_keys = UniqueKeyTable::default();
+    let mut config_keys = TakenNames::default();
     let mut duplicate_config_keys = 0_usize;
     for &child in &root_seg.children {
         let Some(seg) = tree.segment(child) else {
@@ -767,8 +744,8 @@ fn select_configurations(
                 display_states += sub_seg.children.len();
             }
         }
-        let (key, collided) = config_keys.assign(&seg.name);
-        duplicate_config_keys += usize::from(collided);
+        let key = config_keys.unique(&seg.name, "-", 2);
+        duplicate_config_keys += usize::from(key != seg.name);
         let retained = std::mem::size_of::<ConfigInfo>()
             + key.len()
             + name.as_ref().map_or(0, String::len)
@@ -927,7 +904,7 @@ struct Extractor<'a, 't, 'c> {
     path_stack: Vec<&'t str>,
     node_id_stack: Vec<usize>,
     body_index: BTreeMap<u32, usize>,
-    state_keys: UniqueKeyTable,
+    state_keys: TakenNames,
     roles: Vec<Role>,
     structure: Structure,
 }
@@ -1042,7 +1019,7 @@ impl Extractor<'_, '_, '_> {
         {
             Ok(Role::DisplayStates)
         } else if parent_role == Role::DisplayStates {
-            let (key, _) = self.state_keys.assign(name);
+            let key = self.state_keys.unique(name, "-", 2);
             let index = self.structure.states.len();
             self.ctx.retain_bytes(
                 u64_from_index(
