@@ -92,8 +92,6 @@ fn history_body(key: &str, ordinal: u32, consumed: bool, slot: u32) -> HeldBody 
     }
 }
 
-/// A part whose current geometry holds body slot 7, with `features` in its
-/// timeline.
 struct Fixture {
     ir: CadIr,
     nodes: Vec<Node>,
@@ -130,7 +128,6 @@ fn part(features: Vec<FeatureRead>) -> Fixture {
     }
 }
 
-/// A decoded state that holds `bodies`.
 fn state(bodies: Vec<Body>) -> StateRecords {
     StateRecords {
         geometry: Topology {
@@ -141,7 +138,6 @@ fn state(bodies: Vec<Body>) -> StateRecords {
     }
 }
 
-/// State 0 holds body slot 9 in place of the current body.
 fn states() -> BTreeMap<u32, StateRecords> {
     BTreeMap::from([(0, state(vec![body(9)]))])
 }
@@ -176,8 +172,6 @@ fn project_part(
     project_retaining(ir, bodies, states).0
 }
 
-/// Project `ir` and return the losses and the undecoded records that the
-/// stated states reference.
 fn project_retaining(
     ir: &mut Fixture,
     bodies: &[HeldBody],
@@ -186,9 +180,6 @@ fn project_retaining(
     project_over(ir, bodies, states, Vec::new())
 }
 
-/// Project `ir` into a document that already holds the undecoded records
-/// `document`, and return the losses and the undecoded records that the
-/// stated states reference.
 fn project_over(
     ir: &mut Fixture,
     bodies: &[HeldBody],
@@ -207,7 +198,6 @@ fn project_over(
     )
 }
 
-/// The evidence of a part whose active state is the state at ordinal 0.
 fn evidence_at_first_state<'a>(
     bodies: &'a [HeldBody],
     features: &'a [FeatureHistoryState],
@@ -271,7 +261,6 @@ fn project_with_evidence(
     (losses, retained)
 }
 
-/// The document that a CADIR write of `ir` reads back.
 fn write(ir: &CadIr) -> CadIr {
     let plan = CadirEncoder
         .plan(EncodeInput::new(ir, None))
@@ -281,8 +270,6 @@ fn write(ir: &CadIr) -> CadIr {
     CadIr::from_json(std::str::from_utf8(&bytes).expect("utf-8")).expect("read back")
 }
 
-/// Whether the design feature `key` is a stored operation whose result is
-/// body slot `slot`.
 fn stores(ir: &CadIr, key: &str, slot: u32) -> bool {
     ir.design.features.iter().any(|feature| {
         feature.id.as_str() == format!("inventor:design:feature#{key}")
@@ -292,8 +279,6 @@ fn stores(ir: &CadIr, key: &str, slot: u32) -> bool {
     })
 }
 
-/// The id of the evaluation of history state `ordinal`, and of the native
-/// record of the state.
 fn ids(ordinal: u32) -> (String, String) {
     (
         format!("inventor:design:evaluation#{ordinal}"),
@@ -301,9 +286,6 @@ fn ids(ordinal: u32) -> (String, String) {
     )
 }
 
-/// The state entering a Split is the state after the nearest earlier feature
-/// with a state, based on the current state. The evaluation names the
-/// native record of the history state, and a CADIR write keeps it.
 #[test]
 fn the_state_before_a_split_is_an_evaluation() {
     let bodies = [history_body("s", 0, true, 9)];
@@ -358,9 +340,6 @@ fn the_state_before_a_split_is_an_evaluation() {
     assert_eq!(read.design.evaluations, ir.design.evaluations);
 }
 
-/// The state after the last feature is the current state, so it has no
-/// evaluation. Where the decoded state differs from the current geometry,
-/// the decode charges its history body.
 #[test]
 fn a_current_state_that_differs_from_the_current_geometry_is_charged() {
     let bodies = [history_body("base", 0, false, 9)];
@@ -387,7 +366,6 @@ fn a_current_state_that_differs_from_the_current_geometry_is_charged() {
     );
 }
 
-/// The native history-state record that the current state names.
 fn current_state_record(ir: &CadIr) -> Option<&str> {
     ir.design.scopes[0].current[0]
         .native_ref
@@ -395,7 +373,6 @@ fn current_state_record(ir: &CadIr) -> Option<&str> {
         .map(cadmpeg_ir::ids::Identity::as_str)
 }
 
-/// The ordinals of the native history-state records of `ir`.
 fn history_states(ir: &CadIr) -> Vec<String> {
     ir.native
         .namespace_any("inventor")
@@ -406,9 +383,6 @@ fn history_states(ir: &CadIr) -> Vec<String> {
         .collect()
 }
 
-/// A Base feature whose state is the current geometry record for record
-/// holds the current state: the current state names the native record of
-/// the history state, and a CADIR write keeps that name.
 #[test]
 fn a_base_state_the_current_geometry_holds_is_the_current_state() {
     let bodies = [history_body("base", 0, false, 7)];
@@ -428,8 +402,6 @@ fn a_base_state_the_current_geometry_holds_is_the_current_state() {
     assert_eq!(read.design.scopes, ir.design.scopes);
 }
 
-/// A Split rolled back to the end of part enters the current state, so the
-/// current state holds its history body as it holds a Base's.
 #[test]
 fn a_rolled_back_split_enters_the_current_state() {
     let mut split = split("s", 1);
@@ -454,9 +426,6 @@ fn a_rolled_back_split_enters_the_current_state() {
     assert_eq!(current_state_record(&ir), Some(ids(0).1.as_str()));
 }
 
-/// A Base feature followed only by sketches holds the current state, so
-/// its state has no evaluation and the feature names its history body as its
-/// result.
 #[test]
 fn a_base_followed_only_by_sketches_holds_the_current_state() {
     let bodies = [history_body("base", 0, false, 7)];
@@ -472,8 +441,6 @@ fn a_base_followed_only_by_sketches_holds_the_current_state() {
     assert!(stores(&ir, "base", 7));
 }
 
-/// A Base that holds the current state names its result body only where the
-/// active state is the state of its history body.
 #[test]
 fn a_base_whose_state_is_not_the_active_state_names_no_result() {
     for active in [
@@ -504,8 +471,6 @@ fn a_base_whose_state_is_not_the_active_state_names_no_result() {
     }
 }
 
-/// The one loss of `losses` states the history body in part because of
-/// `cut`.
 fn assert_unnamed(losses: &[LossNote], cut: &str) {
     let [loss] = losses else {
         panic!("one loss: {losses:?}");
@@ -522,8 +487,6 @@ fn assert_unnamed(losses: &[LossNote], cut: &str) {
     );
 }
 
-/// An evaluation states the body of an operation that cannot name it, so the
-/// decode charges the feature's link to the body.
 #[test]
 fn a_body_that_its_operation_cannot_name_is_charged() {
     for (consumed, features, cut) in [
@@ -546,9 +509,6 @@ fn a_body_that_its_operation_cannot_name_is_charged() {
     }
 }
 
-/// A Split at the current position whose state is not the active state
-/// leaves the identifier of the state in no record, unless the history state
-/// of a feature holds it.
 #[test]
 fn a_held_split_without_an_active_state_is_charged_its_identifier() {
     let mut rolled_back = split("s", 1);
@@ -573,7 +533,6 @@ fn a_held_split_without_an_active_state_is_charged_its_identifier() {
     assert!(losses.is_empty(), "{losses:?}");
 }
 
-/// A decoded state whose surface names spline record 20.
 fn spline_state() -> StateRecords {
     let mut state = state(vec![body(9)]);
     state.geometry.surfaces = vec![json::from_value(cadmpeg_core::json!({
@@ -667,8 +626,6 @@ fn a_state_reports_an_unavailable_byte_image_without_claiming_a_difference() {
         .contains("inventor:brep:spline#20 cannot be compared without both byte images"));
 }
 
-/// The findings of a validation of `ir` that a resolved state references a
-/// record that it does not hold.
 fn unclosed(ir: &CadIr) -> Vec<String> {
     cadmpeg_ir::validate::validate_neutral(ir)
         .expect("validation")
@@ -679,9 +636,6 @@ fn unclosed(ir: &CadIr) -> Vec<String> {
         .collect()
 }
 
-/// A decoded state whose surface names an undecoded record of the state
-/// closes once the document holds that record: the decode states the
-/// evaluation and retains the record.
 #[test]
 fn a_state_closes_through_its_undecoded_records() {
     let bodies = [history_body("s", 0, true, 9)];
@@ -721,9 +675,6 @@ fn a_state_closes_through_its_undecoded_records() {
     assert!(unclosed(&ir).is_empty(), "{:?}", unclosed(&ir));
 }
 
-/// Two states that name one undecoded record with other bytes cannot both
-/// close through the one record the document holds: the later state is
-/// stated, and the earlier one is charged.
 #[test]
 fn an_undecoded_record_that_a_later_state_holds_with_other_bytes_is_charged() {
     let mut later = spline_state();
@@ -757,10 +708,6 @@ fn an_undecoded_record_that_a_later_state_holds_with_other_bytes_is_charged() {
     );
 }
 
-/// A state whose own undecoded record differs from the document's record
-/// of that id cannot read its own record, so the decode charges its
-/// history body, names the state and the record, and keeps the document's
-/// record.
 #[test]
 fn a_state_record_that_differs_from_the_document_record_of_its_id_is_charged() {
     let bodies = [history_body("s", 0, true, 9)];
@@ -788,8 +735,6 @@ fn a_state_record_that_differs_from_the_document_record_of_its_id_is_charged() {
     );
 }
 
-/// A state whose own undecoded record holds the bytes of the document's
-/// record of that id shares the document's record.
 #[test]
 fn a_state_record_equal_to_the_document_record_of_its_id_is_shared() {
     let bodies = [history_body("s", 0, true, 9)];
@@ -808,9 +753,6 @@ fn a_state_record_equal_to_the_document_record_of_its_id_is_shared() {
     assert!(unclosed(&ir).is_empty(), "{:?}", unclosed(&ir));
 }
 
-/// A decoded state whose surface names a record that neither the state nor
-/// the document holds does not close, so the decode charges its history
-/// body in place of an evaluation.
 #[test]
 fn a_state_that_names_a_record_it_does_not_hold_is_charged() {
     let bodies = [history_body("s", 0, true, 9)];
@@ -829,8 +771,6 @@ fn a_state_that_names_a_record_it_does_not_hold_is_charged() {
     );
 }
 
-/// Two states chain back: the earlier is based on the later, and the later
-/// on the current state.
 #[test]
 fn earlier_states_are_based_on_later_ones() {
     let bodies = [
@@ -858,8 +798,6 @@ fn earlier_states_are_based_on_later_ones() {
     assert!(stores(&ir, "a", 9) && stores(&ir, "b", 11));
 }
 
-/// Two positions whose states are one history state take two evaluations
-/// with distinct ids that name the one native record of the state.
 #[test]
 fn two_evaluations_of_one_history_state_take_distinct_ids() {
     let mut consumed = history_body("c", 0, true, 9);

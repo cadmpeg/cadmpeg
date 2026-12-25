@@ -28,7 +28,6 @@ fn a_converted_plate_passes_the_check_and_states_its_rule_and_fixed_face() {
     let second = picks(&sheet["source_settings"]["f3d:convert_second_face"]["value"]);
     assert_eq!((fixed.len(), second.len()), (1, 1), "{sheet}");
     assert_ne!(fixed[0], second[0]);
-    // The conversion keeps the top face of the plate in place.
     let plane = &fixed[0]["witness"]["surface"];
     assert_eq!(plane["kind"], "plane", "{sheet}");
     let height = plane["origin"]["z"].as_f64().expect("origin z");

@@ -71,7 +71,6 @@ pub(super) fn encode_smbh(
     encode_face_topology_smbh(target, native, attributes, &topology, &owners)
 }
 
-/// The position of each id in `ids`. A repeated id keeps its first position.
 fn first_positions<'a, K: Eq + Hash + 'a>(
     ids: impl Iterator<Item = &'a K>,
 ) -> HashMap<&'a K, usize> {
@@ -186,8 +185,6 @@ impl<'a> NativeRecordPlan<'a> {
     }
 }
 
-/// Whether the use of each pcurve runs down its parameter, for the pcurves
-/// whose use states an interval.
 fn descending_uses(
     geometry: &cadmpeg_ir::document::Topology,
 ) -> HashMap<&cadmpeg_ir::ids::PcurveId, bool> {
@@ -201,12 +198,6 @@ fn descending_uses(
     descending
 }
 
-/// The native form the writer gives `pcurve`. A general pcurve without an
-/// inline wrapper is a reference whose companion record `companion_ref`
-/// allocates.
-///
-/// A native pcurve runs with its coedge. `reversed` states whether the use runs
-/// down the parameter of `pcurve`; without it the stored wrapper stands.
 fn native_pcurve_form(
     pcurve: &cadmpeg_ir::geometry::pcurve::Pcurve,
     reversed: Option<bool>,
@@ -244,8 +235,6 @@ fn native_pcurve_form(
     })
 }
 
-/// Each pcurve the writer cannot encode, with the reason: no support surface,
-/// no native form for its family, or a coedge that holds more than one.
 pub(super) fn unwritable_pcurves(
     geometry: &cadmpeg_ir::document::Topology,
 ) -> Vec<(cadmpeg_ir::ids::PcurveId, CodecError)> {
@@ -669,9 +658,6 @@ fn retained_sense(
         .map_or(Sense::Forward, |metadata| metadata.sense)
 }
 
-/// Whether the B-rep stream has no form for `surface`: the carriers the face
-/// encoder's surface loop refuses. An error encoding a cacheless construction
-/// is the encoder's to report, not a missing form.
 pub(super) fn surface_has_no_form(
     target: &CadIr,
     owners: &ProceduralOwners<'_>,
@@ -698,9 +684,6 @@ pub(super) fn surface_has_no_form(
     }
 }
 
-/// Whether the B-rep stream has no form for `curve`: the carriers
-/// [`encode_source_less_curves`] refuses, with the error rule of
-/// [`surface_has_no_form`].
 pub(super) fn curve_has_no_form(
     owners: &ProceduralOwners<'_>,
     curve: &cadmpeg_ir::geometry::Curve,
@@ -1613,7 +1596,6 @@ struct SourceLessRecordStarts {
     attribute: i64,
 }
 
-/// The native owner record of each written edge and free vertex.
 #[derive(Clone, Copy)]
 struct SourceLessOwners<'o> {
     edges: &'o BTreeMap<cadmpeg_ir::ids::EdgeId, i64>,
@@ -1884,10 +1866,6 @@ fn native_face_sidedness(
     }
 }
 
-/// The native sense of `face` on the carrier the writer writes. The writer
-/// writes every carrier with its outward normal except a negative-minor torus.
-/// A torus with a reversed parameter frame is written in the standard frame,
-/// which reverses its normal once more.
 fn native_face_sense(face: &cadmpeg_ir::topology::Face, surface: &SurfaceGeometry) -> Sense {
     let carrier_flipped = matches!(
         surface.solved(),
@@ -1931,13 +1909,9 @@ fn native_tolerant_vertex_tail(
     vertex: &cadmpeg_ir::topology::Vertex,
 ) {
     let stored = topology.tolerant_vertices.get(vertex.id.as_str()).copied();
-    // The unset evaluated slot has no neutral tolerance; the native tail
-    // carries the fact and the sentinel is written back.
     let tolerance = match (vertex.tolerance, stored.map(|tail| tail.evaluated_slot)) {
         (Some(tolerance), _) => Some(tolerance.get()),
         (None, Some(EvaluatedToleranceSlot::Unset { .. })) => Some(-1.0),
-        // The source record ended before the evaluated slot; only the
-        // leading slots are written back.
         (
             None,
             Some(EvaluatedToleranceSlot::Absent {} | EvaluatedToleranceSlot::Evaluated { .. }),
@@ -1998,8 +1972,6 @@ fn native_tolerant_edge_tail(
     }
 }
 
-/// The native sense and continuity token of `edge`. An edge on a curve that a
-/// forward edge also uses runs forward on that curve.
 fn edge_record_metadata<'a>(
     topology: &NativeGenerationIndex<'a>,
     edge: &cadmpeg_ir::topology::Edge,
@@ -2123,9 +2095,6 @@ mod tests {
         }
     }
 
-    /// A torus with a reversed parameter frame is written in the standard
-    /// frame, whose normal opposes the stated one, so its native sense turns
-    /// once more than on the standard-frame torus of the same radii.
     #[test]
     fn source_less_face_on_a_reversed_frame_torus_writes_the_native_sense() {
         use super::native_face_sense;
@@ -2169,8 +2138,6 @@ mod tests {
         }
     }
 
-    /// The writer writes each carrier with its outward normal, so a face whose
-    /// source carrier was reversed reads back with the sense of the neutral face.
     #[test]
     fn a_face_from_a_reversed_source_carrier_reads_back_with_its_sense() {
         use crate::test_support::native_fixture::f3d_native_mut;

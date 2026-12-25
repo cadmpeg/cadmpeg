@@ -65,7 +65,6 @@ fn a_plain_region_string_selects_the_regions_the_typed_query_selects() {
     }
 }
 
-/// The report's loss codes, sorted; the plain and the typed query charge the same ones.
 fn loss_codes(result: &cadmpeg_ir::codec::DecodeResult) -> Vec<String> {
     let mut codes: Vec<_> = result
         .report()

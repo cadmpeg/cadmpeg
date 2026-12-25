@@ -15,19 +15,12 @@ use super::{
 };
 use crate::layout;
 
-/// The ancestor type of the aggregate's paired header.
 const AGGREGATE_BASE: &str = "42054630-20A0-40E1-B969-CFE9E742F5C9";
-/// The physical-material library of the aggregate and the body references.
 pub(super) const MATERIAL_LIBRARY: &str = "C1EEA57C-3F56-45FC-B8CB-A9EC46A9994C";
-/// The physical material of the aggregate and the body references.
 pub(super) const MATERIAL: &str = "PrismMaterial-022";
-/// The component colour: one value of the 0.01 grid Fusion's components use.
 const COLOUR: [f32; 4] = [1.0, 0.69, 0.7, 1.0];
-/// The ACT instance root.
 pub(super) const ACT_INSTANCE_ROOT: u32 = 6;
 
-/// The instance GUIDs of the Protein package's physical material and
-/// appearance, and the package's basename.
 pub(super) struct Assets {
     pub(super) material: String,
     pub(super) appearance: String,
@@ -128,9 +121,6 @@ pub(super) fn write(ctx: &Context<'_>, out: &mut DesignRecords) -> Result<(), Co
     Ok(())
 }
 
-/// The component aggregate with no property group: the prefix through the
-/// code-unit count of the component name, the name, a zero byte and the
-/// root instance.
 fn aggregate(
     ctx: &Context<'_>,
     out: &mut DesignRecords,
@@ -221,8 +211,6 @@ fn aggregate(
     Ok(())
 }
 
-/// The origin point, the axes `X`, `Y`, `Z` and the planes `XY`, `XZ`,
-/// `YZ`, at the origin.
 fn origin(ctx: &Context<'_>, out: &mut DesignRecords) -> Result<(), CodecError> {
     let zero = [0.0; 3];
     ctx.templated(

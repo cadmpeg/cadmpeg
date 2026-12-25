@@ -89,8 +89,6 @@ fn an_attribute_resolves_a_design_configuration_and_parameter() {
     );
 }
 
-/// The "references missing" messages of an attribute on the face of a body
-/// that only a stored state holds, targeted with `state` or without it.
 fn missing_state_face(stated: bool) -> Vec<String> {
     use crate::design::evaluation::{
         Evaluation, EvaluationStatus, StateBase, StateContent, StateDelta,

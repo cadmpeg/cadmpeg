@@ -17,7 +17,6 @@ fn vertex_id(name: &str) -> VertexId {
     VertexId::mint(format!("test:model:vertex#{name}")).expect("identity grammar")
 }
 
-/// The line through the origin along x.
 pub(crate) fn x_axis_line() -> SolvedCurveGeometry {
     SolvedCurveGeometry::Line(
         cadmpeg_ir::geometry::analytic::LineCurve::try_new(
@@ -45,7 +44,6 @@ pub(crate) fn add_point(ir: &mut CadIr, name: &str, position: Point3) {
     ));
 }
 
-/// Adds the vertex `name` at the point `point`.
 pub(crate) fn add_vertex(ir: &mut CadIr, name: &str, point: &str) {
     ir.geometry.vertices.push(Vertex {
         id: vertex_id(name),
@@ -54,8 +52,6 @@ pub(crate) fn add_vertex(ir: &mut CadIr, name: &str, point: &str) {
     });
 }
 
-/// Adds the edge `name` over `range` of `curve`, from vertex `ends[0]` to vertex
-/// `ends[1]`.
 pub(crate) fn add_edge(
     ir: &mut CadIr,
     name: &str,

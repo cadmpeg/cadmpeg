@@ -12,7 +12,6 @@ pub(crate) fn push_optional_value_quartet(surface: &mut Vec<u8>) {
 }
 
 pub(crate) fn push_revision_cl_scale(surface: &mut Vec<u8>, with_path: bool) {
-    // One member: type, curve, endpoints, support, pcurve, flags, subdata.
     t_long(surface, 1);
     t_long(surface, 1);
     surface.extend_from_slice(&generated_curve_block());
@@ -24,8 +23,6 @@ pub(crate) fn push_revision_cl_scale(surface: &mut Vec<u8>, with_path: bool) {
     t_ident(surface, "nullbs");
     surface.push(0x0b);
     t_long(surface, -1);
-    // Subdata type 213 with one row and one column: leading pair plus
-    // `column_count + 1` trailing pairs in the revision encoding.
     t_long(surface, 213);
     t_long(surface, 1);
     t_long(surface, 1);

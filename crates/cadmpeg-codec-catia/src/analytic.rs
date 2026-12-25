@@ -20,14 +20,11 @@ use cadmpeg_ir::units::{OrthonormalFrame3, UnitVector3};
 
 use crate::wire::cursor::Cursor;
 
-/// The sign of a stored azimuth about the axis of `frame`. The azimuth runs
-/// from the reference direction to `direction_y`, which can be on either side.
 pub(crate) fn azimuth_sense(frame: &OrthonormalFrame3, direction_y: Vector3) -> f64 {
     let normal = frame.reference().as_raw().cross(direction_y);
     normal.dot(*frame.axis().as_raw()).signum()
 }
 
-/// Validate an active angular interval and its centered full-turn chart domain.
 pub(crate) fn periodic_angular_range_is_valid(range: [f64; 2], domain: [f64; 2]) -> bool {
     const TOLERANCE: f64 = 1.0e-12;
     let range_midpoint = (range[0] + range[1]) * 0.5;
@@ -41,8 +38,6 @@ pub(crate) fn periodic_angular_range_is_valid(range: [f64; 2], domain: [f64; 2])
         && (range_midpoint - domain_midpoint).abs() <= TOLERANCE
 }
 
-/// Whether `range` is an increasing angular interval inside the full-turn
-/// `domain`.
 pub(crate) fn angular_range_is_in_turn(range: [f64; 2], domain: [f64; 2]) -> bool {
     periodic_angular_range_is_valid(range, domain)
         || periodic_angular_range_is_valid(domain, domain)
@@ -51,9 +46,6 @@ pub(crate) fn angular_range_is_in_turn(range: [f64; 2], domain: [f64; 2]) -> boo
             && range[1] <= domain[1]
 }
 
-/// The radius of a cone at the slant coordinate `slant` from the circle of
-/// `reference_radius`, on rulings at `radial_angle` from the radial plane.
-/// `None` beyond the apex.
 pub(crate) fn cone_radius_at(
     reference_radius: f64,
     radial_angle: Angle,
@@ -67,8 +59,6 @@ pub(crate) fn cone_radius_at(
     NonNegativeLength::new(radius)
 }
 
-/// Validate an active tube-angle interval of a torus and its chart domain. A
-/// tube that crosses the axis has the arc outside the axis as its domain.
 pub(crate) fn torus_tube_range_is_valid(
     [major_radius, minor_radius]: [f64; 2],
     range: [f64; 2],
@@ -86,7 +76,6 @@ pub(crate) fn torus_tube_range_is_valid(
         && (domain[1] - limit).abs() <= TOLERANCE
 }
 
-/// Validate the active azimuth and latitude intervals of a sphere chart.
 pub(crate) fn sphere_angular_ranges_are_valid(
     azimuth_range: [f64; 2],
     latitude_range: [f64; 2],

@@ -13,34 +13,22 @@ use super::compression::{expand, Size};
 use super::integers::{self, Width};
 use crate::layout::{usdc_bootstrap as bootstrap, usdc_path_item, usdc_section};
 
-/// A crate version: major, minor, and patch.
 pub(super) type Version = [u8; 3];
 
-/// The version that compresses the structural sections.
 const COMPRESSED_STRUCTURE: Version = [0, 4, 0];
-/// The version whose path items and specs have no leading padding.
 const UNPADDED_RECORDS: Version = [0, 1, 0];
-/// The terminator of a field run in FIELDSETS.
 pub(super) const FIELD_RUN_END: u32 = u32::MAX;
-/// Bit of a path item header: the next item is the first child.
 const HAS_CHILD: u8 = 1;
-/// Bit of a path item header: a sibling follows the subtree.
 const HAS_SIBLING: u8 = 1 << 1;
-/// Bit of a path item header: the element is a property name.
 const IS_PROPERTY: u8 = 1 << 2;
 
-/// One path of the PATHS section: its parent, and its last element.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct PathNode {
-    /// The parent path index; `None` for the absolute root.
     pub(super) parent: Option<usize>,
-    /// The token index of the last element; unused for the root.
     pub(super) element: usize,
-    /// The element is a property name.
     pub(super) property: bool,
 }
 
-/// One spec of the SPECS section.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct Spec {
     pub(super) path: usize,
@@ -48,24 +36,19 @@ pub(super) struct Spec {
     pub(super) kind: u32,
 }
 
-/// One field: its name token and its value representation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct Field {
     pub(super) token: usize,
     pub(super) rep: u64,
 }
 
-/// The decoded structural sections of a layer.
 #[derive(Debug)]
 pub(super) struct Structure<'a> {
     pub(super) version: Version,
-    /// The whole layer, for values at file offsets.
     pub(super) file: View<'a>,
     pub(super) tokens: Vec<String>,
-    /// The token index of each string.
     pub(super) strings: Vec<usize>,
     pub(super) fields: Vec<Field>,
-    /// Field indices in runs, each run ended by [`FIELD_RUN_END`].
     pub(super) field_sets: Vec<u32>,
     pub(super) paths: Vec<Option<PathNode>>,
     pub(super) specs: Vec<Spec>,
@@ -75,7 +58,6 @@ fn malformed(what: &str) -> CodecError {
     CodecError::malformed(format_args!("corrupt USDC layer: {what}"))
 }
 
-/// The position in `file`'s space of the layer offset `offset`.
 pub(super) fn absolute(file: View<'_>, offset: usize) -> Result<usize, CodecError> {
     file.start()
         .checked_add(offset)
@@ -86,8 +68,6 @@ fn index(value: u64, what: &str) -> Result<usize, CodecError> {
     usize::try_from(value).map_err(|_| malformed(what))
 }
 
-/// A count read as `u64` and proven to fit the unread bytes at
-/// `min_element_size` bytes an element.
 fn count(view: &mut View<'_>, min_element_size: usize, what: &str) -> Result<usize, CodecError> {
     let value = view.req_u64_le()?;
     view.counted(value, min_element_size)
@@ -95,7 +75,6 @@ fn count(view: &mut View<'_>, min_element_size: usize, what: &str) -> Result<usi
         .ok_or_else(|| malformed(what))
 }
 
-/// The table of contents: each section's name, start, and size.
 fn table_of_contents(file: View<'_>) -> Result<Vec<(String, View<'_>)>, CodecError> {
     let offset = View::i64_le_at(file.window(), bootstrap::TOC_OFFSET)
         .ok_or_else(|| malformed("the bootstrap header is truncated"))?;
@@ -153,7 +132,6 @@ fn tokens<'a>(
         let compressed = view.req_take_child(compressed)?;
         expand(ctx, compressed, Size::Exact(uncompressed))?
     };
-    // Each token is at least its terminating zero byte.
     let declared = chars
         .counted(declared, 1)
         .ok_or_else(|| malformed("the token count exceeds the token bytes"))?;
@@ -175,7 +153,6 @@ fn tokens<'a>(
     Ok(out)
 }
 
-/// A `u64`-counted vector of `u32` values.
 fn u32_vector(
     ctx: &DecodeContext<'_>,
     view: &mut View<'_>,
@@ -189,7 +166,6 @@ fn u32_vector(
     Ok(out)
 }
 
-/// A compressed sequence of `u32` values after its `u64` count.
 fn compressed_u32<'a>(
     ctx: &DecodeContext<'a>,
     view: &mut View<'a>,
@@ -203,7 +179,6 @@ fn compressed_u32<'a>(
         .collect()
 }
 
-/// A compressed sequence of `i32` values.
 fn compressed_i32<'a>(
     ctx: &DecodeContext<'a>,
     view: &mut View<'a>,
@@ -212,8 +187,6 @@ fn compressed_i32<'a>(
     integers::read(ctx, view, count, Width::Bits32)
 }
 
-/// A count of compressed integers: at least two bits each in the coded
-/// bytes, which the compressed bytes expand to at most 255 times.
 fn compressed_count(view: &mut View<'_>, what: &str) -> Result<usize, CodecError> {
     let value = view.req_u64_le()?;
     let reach = view.remaining().checked_mul(255 * 4);
@@ -319,8 +292,6 @@ fn specs<'a>(
     Ok(out)
 }
 
-/// Sets path `index` to `node`, refusing an index outside the table or a
-/// path stated twice.
 fn place(
     paths: &mut [Option<PathNode>],
     index_value: usize,
@@ -336,9 +307,6 @@ fn place(
     Ok(())
 }
 
-/// The path items of versions before 0.4.0: a tree in depth-first order,
-/// each item a header, followed by the offset of its sibling when it has
-/// both a child and a sibling.
 fn uncompressed_paths(
     file: View<'_>,
     version: Version,
@@ -348,7 +316,6 @@ fn uncompressed_paths(
 ) -> Result<(), CodecError> {
     let padded = version < UNPADDED_RECORDS;
     let mut view = section;
-    // Pending items: the reader position and the parent path.
     let mut stack: Vec<(usize, Option<usize>)> = vec![(view.position(), None)];
     let mut visited = 0_usize;
     while let Some((position, parent)) = stack.pop() {
@@ -414,8 +381,6 @@ fn uncompressed_paths(
     Ok(())
 }
 
-/// The compressed path table of 0.4.0 and later: path indices, element
-/// token indices (negative for a property), and jumps.
 fn compressed_paths<'a>(
     ctx: &DecodeContext<'a>,
     section: View<'a>,
@@ -427,7 +392,6 @@ fn compressed_paths<'a>(
     let indices = compressed_u32(ctx, &mut view, encoded)?;
     let elements = compressed_i32(ctx, &mut view, encoded)?;
     let jumps = compressed_i32(ctx, &mut view, encoded)?;
-    // Pending runs: the item index and the parent path.
     let mut stack: Vec<(usize, Option<usize>)> = vec![(0, None)];
     let mut visited = 0_usize;
     while let Some((start, parent)) = stack.pop() {
@@ -501,8 +465,6 @@ fn paths<'a>(
     tokens: usize,
 ) -> Result<Vec<Option<PathNode>>, CodecError> {
     let mut view = section;
-    // Each path is at least one coded integer of each of the three
-    // sequences, or one item header.
     let total = if version < COMPRESSED_STRUCTURE {
         count(
             &mut view,
@@ -524,8 +486,6 @@ fn paths<'a>(
     Ok(out)
 }
 
-/// Reads the bootstrap header, the table of contents, and the structural
-/// sections of the USDC layer `file`.
 pub(super) fn read<'a>(
     ctx: &DecodeContext<'a>,
     file: View<'a>,

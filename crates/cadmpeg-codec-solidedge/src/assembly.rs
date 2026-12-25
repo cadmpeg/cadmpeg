@@ -59,11 +59,8 @@ use crate::psm::{Cluster, ClusterMapError, TypeTable};
 
 mod relations;
 
-/// The class of the object that lists the occurrences.
 const COLLECTION_CLASS: &str = "References Collection Object";
-/// The class of an occurrence.
 pub(crate) const REFERENCE_CLASSES: [&str; 2] = ["CLSID_JAsmReference", "JAsmReference"];
-/// The class of a referenced document's site.
 pub(crate) const SITE_CLASSES: [&str; 2] = ["CLSID_JSite", "JSite"];
 /// The up-level counts of the absolute and the relative moniker (§9.3).
 const ABSOLUTE_UP_LEVEL: u16 = 0;
@@ -93,9 +90,7 @@ const STATE_GROUNDED: u32 = 2;
 /// The state words of an occurrence that is not grounded (§9.2).
 const STATES_FREE: [u32; 2] = [1, 4];
 
-/// Largest [`Transform::rigid_deviation`] of a stored rotation.
 const EPS_ORTHO: f64 = 1e-6;
-/// Largest deviation of the stored trailing word from `1`.
 const EPS_UNIT: f64 = 1e-9;
 
 pub(crate) fn occurrence_id(object: u32) -> OccurrenceId {
@@ -131,8 +126,6 @@ pub(crate) fn site_document<'a>(
     Ok(external_document(site, link.map(|link| link.path)))
 }
 
-/// The definition of the document at `path` that site object `site` names. A
-/// path that is not known marks the definition.
 fn external_document(site: u32, path: Option<NonBlankString>) -> ProductDefinition {
     let unstated = path.is_none().then_some(Unstated::Members);
     let mut definition = ProductDefinition::new(
@@ -146,8 +139,6 @@ fn external_document(site: u32, path: Option<NonBlankString>) -> ProductDefiniti
     definition
 }
 
-/// The listing of the first references collection of `cluster`, or `None`
-/// where the cluster holds none.
 fn listing<'a>(cluster: &Cluster<'a>, types: &TypeTable) -> Option<collection::Listing<'a>> {
     cluster
         .objects()
@@ -155,8 +146,6 @@ fn listing<'a>(cluster: &Cluster<'a>, types: &TypeTable) -> Option<collection::L
         .map(|object| collection::listing(object.bytes))
 }
 
-/// The occurrence name that the entry text `text` of `object` states. A text
-/// that is not ASCII has no known code page and adds a loss.
 fn occurrence_name(object: u32, text: &[u8], losses: &mut Vec<LossNote>) -> Option<String> {
     if !text.is_ascii() {
         losses.push(
@@ -170,7 +159,6 @@ fn occurrence_name(object: u32, text: &[u8], losses: &mut Vec<LossNote>) -> Opti
     NonBlankString::new(String::from_utf8_lossy(text)).map(|name| name.as_str().to_owned())
 }
 
-/// One occurrence as stored.
 struct Stored {
     site: u32,
     shifted_tail: bool,
@@ -180,8 +168,6 @@ struct Stored {
     transform: Result<Transform, String>,
 }
 
-/// The matrix whose rotation, translation in metres and unit value are at the
-/// given offsets of `bytes`. Its linear part is as stored.
 fn stored_matrix(
     bytes: &[u8],
     rotation: usize,
@@ -203,13 +189,10 @@ fn stored_matrix(
     Transform::affine(rows).ok_or_else(|| "the placement is not finite".into())
 }
 
-/// The rigid placement that a stored matrix states.
 pub(super) fn rigid(stored: Transform) -> Option<Transform> {
     stored.nearest_rigid(EPS_ORTHO).map(Transform::from)
 }
 
-/// The placement whose rotation, translation in metres and unit value are at
-/// the given offsets of `bytes`.
 pub(crate) fn placement(
     bytes: &[u8],
     rotation: usize,
@@ -439,9 +422,6 @@ fn unicode_path(bytes: &[u8], at: usize) -> Option<(NonBlankString, usize)> {
     Some((path, end))
 }
 
-/// The document path of a site's link stream: the first moniker's path, or
-/// the second's where the first does not read. The second moniker is the next
-/// occurrence of the moniker CLSID after the first one's end.
 fn link_path(bytes: &[u8]) -> Option<LinkPath> {
     let from = match moniker(bytes, link_stream_header::LEN, false) {
         Some(found) => {
@@ -463,12 +443,8 @@ fn link_path(bytes: &[u8]) -> Option<LinkPath> {
     })
 }
 
-/// A structure item that states one object: the flags of a leaf entry, or
-/// `None` for a node, which states no flags.
 type StructureItem = (u32, Option<u32>);
 
-/// The end of the property list at `at`: a `u32` count `p` and `p` pairs of
-/// `u32`.
 fn property_list_end(bytes: &[u8], at: usize) -> Option<usize> {
     let count = usize::try_from(View::u32_le_at(bytes, at)?).ok()?;
     let body = count.checked_mul(occurrence_structure_property::LEN)?;
@@ -534,7 +510,6 @@ fn structure_item(
     let Some(mut next) = next.checked_add(4) else {
         return Ok(None);
     };
-    // A member takes at least the 12 bytes of a node head.
     let room = bytes
         .len()
         .checked_sub(next)
@@ -542,8 +517,6 @@ fn structure_item(
     if room.is_none_or(|room| members > room) {
         return Ok(None);
     }
-    // The members are objects of the referenced document, not of this one: a
-    // nested item states none of this document's occurrences.
     let mut nested = Vec::new();
     for _ in 0..members {
         match structure_item(ctx, bytes, next, &mut nested)? {
@@ -581,7 +554,6 @@ fn structure_flags(
             return Ok(None);
         };
         at = end;
-        // The first object is the item's own; the rest are nested members.
         let Some(&(object, entry)) = item.first() else {
             return Ok(None);
         };
@@ -592,8 +564,6 @@ fn structure_flags(
     Ok((at == bytes.len()).then_some(flags))
 }
 
-/// The object identifiers of the hidden occurrences, or `None` where the
-/// visibility stream is absent or does not read.
 fn hidden_occurrences<'a>(
     ctx: &DecodeContext<'a>,
     snapshot: &DocStreams<'_, 'a>,
@@ -618,7 +588,6 @@ fn hidden_occurrences<'a>(
     Ok(Some(visibility.hidden))
 }
 
-/// Charge the occurrences of an assembly whose cluster does not open.
 pub(crate) fn cluster_unread(
     snapshot: &DocStreams<'_, '_>,
     reason: &str,
@@ -632,7 +601,6 @@ pub(crate) fn cluster_unread(
     }
 }
 
-/// State the occurrences of an assembly on the root definition.
 pub(crate) fn project(
     ctx: &DecodeContext<'_>,
     token: NativeToken,

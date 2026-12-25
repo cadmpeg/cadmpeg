@@ -119,7 +119,6 @@ fn ring(base: i64, face: i64, next: i64, partner: i64) -> [Record; 6] {
     ]
 }
 
-/// Face 10 gains inner loops 30 and 60, partnered with hole-wall faces 50 and 80.
 fn holed_fixture() -> BTreeMap<i64, Record> {
     let mut records = fixture();
     set_ref(&mut records, 12, 3, 30);
@@ -274,7 +273,6 @@ fn incremental_change(change: impl FnOnce(&mut BTreeMap<i64, Record>) -> Slots) 
 fn face_insertion() {
     let mut a = fixture();
     let b = a.clone();
-    // The older state inserts a face that is absent in the newer state.
     for slot in 20..28 {
         a.remove(&slot);
     }
@@ -849,7 +847,6 @@ fn container_with_incomplete_saved_edge_walk_falls_back() {
 fn inherited_attribute_insertion_updates_its_owner_unit() {
     incremental_change(|b| {
         b.insert(40, refs(40, "color-attrib", &[(4, 20)]));
-        // A current attribute has an integer marker after the reserved ref.
         b.get_mut(&40).unwrap().tokens.with_mut(|tokens| {
             tokens[1] = Token::Long(0);
         });
@@ -860,7 +857,6 @@ fn inherited_attribute_insertion_updates_its_owner_unit() {
 #[test]
 fn orphan_container_falls_back() {
     let mut a = fixture();
-    // This live shell is not owned by any body closure.
     a.insert(4, refs(4, "shell", &[(5, 10)]));
     let mut b = a.clone();
     set_ref(&mut b, 13, 5, -1);
@@ -883,7 +879,6 @@ fn touched_saved_container_falls_back() {
     let mut a = fixture();
     a.insert(30, refs(30, "edge", &[(3, 15), (5, 15), (8, 17)]));
     let mut b = a.clone();
-    // Editing the saved free edge re-adds it and falls back to a full re-decode.
     set_ref(&mut b, 30, 5, 25);
     let stats = compare_step(&a, &b, &Slots::from([30]), Some(40));
     assert_eq!(stats.fallbacks.get("saved-free-containers"), Some(&1));
@@ -1097,7 +1092,6 @@ fn source_definition_table_with_topology_change_matches_full_decode() {
 
 #[test]
 fn source_definition_table_rejects_deep_subtype_reference_and_invalid_ref() {
-    // Deep / cyclic subtype reference on a changed record must still fail admission.
     let mut a = fixture();
     let mut b = a.clone();
     let mut chain = Vec::new();
@@ -1153,7 +1147,6 @@ fn source_definition_table_rejects_deep_subtype_reference_and_invalid_ref() {
         "unexpected error: {err}"
     );
 
-    // Invalid forward reference in a changed record must fail planning cleanly.
     set_ref(&mut a, 11, 0, -1);
     let mut bad = a.clone();
     set_ref(&mut bad, 11, 0, 9999);
@@ -1468,7 +1461,6 @@ fn historical_curve_cache_uses_source_definition_indices() {
         .iter()
         .find(|sample| sample.edge == 10)
         .unwrap();
-    // The quadratic poles (0,0), (10,20), (20,0) give C(1/2) = (10,10).
     assert_eq!(sample.interior, cadmpeg_ir::math::Point3::new(10., 10., 0.));
 }
 
@@ -1486,7 +1478,6 @@ fn dense_slot_interner_handles_sparse_and_negative_slots() {
         .collect();
     let work = WorkBudget::new(MAX_HISTORY_BINDING_WORK);
     let mut binder = Binder::new(&archive, None, &work);
-    // Sparse max_slot triggers overflow interning with direct_cap == 0.
     let ids = binder
         .intern_slots([neg_slot, 20, 10, sparse_face])
         .unwrap();
@@ -1515,7 +1506,6 @@ fn dense_slot_interner_handles_sparse_and_negative_slots() {
         ordered.iter().map(|r| r.index).collect::<Vec<_>>(),
         vec![10, 20]
     );
-    // Negative slot can be interned repeatedly to the same dense id.
     let neg_a = binder.interner.intern(neg_slot).unwrap();
     let neg_b = binder.interner.intern(neg_slot).unwrap();
     assert_eq!(neg_a, neg_b);
@@ -1546,7 +1536,6 @@ fn mark_set_handles_generation_wraparound() {
 fn part_slab_reuses_freed_ids_across_rebuilds() {
     let a = holed_fixture();
     let mut b = a.clone();
-    // Dropping loop 30 forces face 10's split unit to drop parts for loops 30 and 60.
     set_ref(&mut b, 30, 3, -1);
     let mut archive: HistoricalRecordArchive = a.iter().map(|(&s, r)| (s, r.clone())).collect();
     archive.insert(1030, b[&30].clone());
@@ -1567,13 +1556,11 @@ fn part_slab_reuses_freed_ids_across_rebuilds() {
         .prepare_incremental(&Slots::from([30]), &versions_b)
         .unwrap();
     assert!(prepared.reason.is_none());
-    // Freed part slots from the dropped loops are returned to the free list after expansion.
     assert!(!binder.units.free_parts.is_empty());
     assert!(binder.units.pending_free_parts.is_empty());
     let slab_after_drop = binder.units.slab.len();
     assert_eq!(slab_after_drop, initial_slab_len);
 
-    // Restoring loop 30 reuses freed PartIds instead of growing the slab.
     let prepared_back = binder
         .prepare_incremental(&Slots::from([30]), &versions_a)
         .unwrap();
@@ -1585,14 +1572,12 @@ fn part_slab_reuses_freed_ids_across_rebuilds() {
 fn container_unit_merge_diff_and_single_body_borrow() {
     let a = fixture();
     let mut b = a.clone();
-    // Face 10 attribute edit reuses container membership via single-body borrow fast path.
     set_ref(&mut b, 10, 0, 40);
     b.insert(40, refs(40, "color-attrib", &[(4, 10)]));
     b.get_mut(&40).unwrap().tokens.with_mut(|tokens| {
         tokens[1] = Token::Long(0);
     });
 
-    // Step 2 adds a new shell slot 4 into body 1's closure, exercising container merge-diff.
     let mut c = b.clone();
     c.insert(4, refs(4, "shell", &[(7, 2)]));
     set_ref(&mut c, 3, 3, 4);
@@ -1640,7 +1625,6 @@ fn container_unit_merge_diff_and_single_body_borrow() {
 
 #[test]
 fn global_dependency_predicates_match_oracle() {
-    // Exercise non-attrib ref_at(0) owner (Predicate 4a) and free-vertex target (Predicate 3).
     let mut a = fixture();
     a.insert(40, refs(40, "unused-tag", &[(0, 11)]));
     a.insert(41, refs(41, "vertex", &[(4, 16)]));
@@ -1649,7 +1633,6 @@ fn global_dependency_predicates_match_oracle() {
     let stats = compare_step(&a, &b, &Slots::from([13]), None);
     assert_eq!(stats.fallbacks.get("global-dependency"), Some(&1));
 
-    // Free edge pointing to an attribute owned by face 10: covered by Predicate 4, not Predicate 2.
     let mut a2 = fixture();
     set_ref(&mut a2, 10, 0, 50);
     a2.insert(50, refs(50, "color-attrib", &[(4, 10)]));
@@ -1738,7 +1721,6 @@ fn over_budget_and_parallel_refusal_parity() {
     };
     assert!(total_work >= records.len());
 
-    // Exact work budget fits; one less trips OverBudget early cutoff and exhausts budget.
     let exact_work = WorkBudget::new(total_work);
     let exact_env = super::ParallelBindEnv {
         work: &exact_work,
@@ -1813,7 +1795,6 @@ fn binder_update_ids_btreemap_maintains_sorted_definition_slots_and_counts() {
         Slots::from([11])
     );
 
-    // Removing slot 11 definitions shrinks global definition count and invalidates ref offsets.
     let mut next_versions = versions;
     let mut stripped_archive = archive;
     stripped_archive.insert(111, refs(11, "edge", &[]));

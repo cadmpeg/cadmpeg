@@ -15,10 +15,6 @@ use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::topology::IncreasingParameterInterval;
 use cadmpeg_ir::CadIr;
 
-/// `ir` with each curve that states no interval, is no directrix of an
-/// extrusion or a revolution, and whose solved geometry is its subset
-/// construction's local cache of the subset's source given the interval
-/// `[0, b - a]` of the subset's parameter range `[a, b]`.
 pub(super) fn bound_subset_carriers(ir: &CadIr) -> Cow<'_, CadIr> {
     let geometry = &ir.geometry;
     let curves = geometry

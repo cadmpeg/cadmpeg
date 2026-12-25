@@ -39,7 +39,6 @@ pub fn appearance_catalog<'r, K>(
     mut identity: impl FnMut(K, &DecodedRecord) -> Result<AppearanceId, CodecError>,
 ) -> Result<AppearanceCatalog, CodecError> {
     let mut catalog = AppearanceCatalog::default();
-    // An ambiguous GUID holds no texture.
     let mut textures = HashMap::<&str, Option<TextureAsset>>::new();
     for (_, record) in records.clone() {
         let texture = match texture_asset(record)? {
@@ -134,8 +133,6 @@ pub fn base_color_property(record: &DecodedRecord) -> Option<&'static str> {
         "PrismMetalSchema" => "metal_f0",
         "PrismOpaqueSchema" => "opaque_albedo",
         "PrismTransparentSchema" => "transparent_color",
-        // `PrismCommonSchema` supplies the common fallback used by derived
-        // families that do not define one primary constant-colour member.
         _ if record.properties.contains_key("surface_albedo") => "surface_albedo",
         _ => return None,
     })
@@ -152,10 +149,8 @@ fn color(record: &DecodedRecord, id: &str) -> Option<Color> {
     Color::new(r.get(), g.get(), b.get(), a.get())
 }
 
-/// A transparency that is not a scalar in the unit interval.
 struct InvalidTransparency;
 
-/// The opacity that a generic asset states beside its colour.
 fn opacity(record: &DecodedRecord) -> Result<Option<f64>, InvalidTransparency> {
     if record.schema != "GenericSchema" {
         return Ok(None);
@@ -172,7 +167,6 @@ fn opacity(record: &DecodedRecord) -> Result<Option<f64>, InvalidTransparency> {
         .ok_or(InvalidTransparency)
 }
 
-/// A decoded texture awaiting its appearance-property slot.
 #[derive(PartialEq)]
 struct TextureAsset {
     asset_guid: String,
@@ -184,7 +178,6 @@ struct TextureAsset {
 }
 
 impl TextureAsset {
-    /// Bind this texture to an appearance property.
     fn to_ref(&self, slot: &str) -> Result<TextureRef, CodecError> {
         let asset_guid = NonBlankString::new(self.asset_guid.clone()).ok_or_else(|| {
             CodecError::malformed(format_args!(
@@ -231,7 +224,6 @@ pub fn mark_mappings_inferred(
     Ok(())
 }
 
-/// Result of projecting one record as a texture asset.
 enum TextureAssetResult {
     /// The record describes another asset type.
     NotTexture,
@@ -244,8 +236,6 @@ enum TextureAssetResult {
     },
 }
 
-/// Project a bitmap or bump asset without constructing a scale from an unknown unit.
-/// A stated float or distance that is not finite refuses the asset.
 fn texture_asset(record: &DecodedRecord) -> Result<TextureAssetResult, CodecError> {
     if !is_texture_schema(&record.schema) {
         return Ok(TextureAssetResult::NotTexture);
@@ -309,7 +299,6 @@ fn texture_asset(record: &DecodedRecord) -> Result<TextureAssetResult, CodecErro
         v_offset: finite_float_property(record, "VOffset"),
         u_scale: finite_float_property(record, "UScale"),
         v_scale: finite_float_property(record, "VScale"),
-        // A finite angle in degrees is finite in radians: the factor is below one.
         rotation: finite_float_property(record, "WAngle")
             .map(|degrees| {
                 Angle::new(degrees.get().to_radians()).ok_or_else(|| {
@@ -358,7 +347,6 @@ fn property_with_suffix<'a>(record: &'a DecodedRecord, suffix: &str) -> Option<&
         .and_then(|(_, property)| property.value())
 }
 
-/// Map Protein property names to the neutral material vocabulary.
 fn neutral_property_name(id: &str) -> &str {
     match id {
         "generic_reflectivity_at_0deg" => "reflectivity_at_0deg",
@@ -383,7 +371,6 @@ fn integer_property(record: &DecodedRecord, suffix: &str) -> Option<u32> {
     }
 }
 
-/// The float property the record states under `suffix`, admitted finite.
 fn finite_float_property(record: &DecodedRecord, suffix: &str) -> Option<FiniteReal> {
     property_with_suffix(record, suffix).and_then(PropertyValue::float_value)
 }

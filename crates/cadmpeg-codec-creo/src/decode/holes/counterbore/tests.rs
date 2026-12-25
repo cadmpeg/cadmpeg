@@ -14,7 +14,6 @@ use std::collections::BTreeMap;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::math::{Point3, Vector3};
 
-/// The one circular boundary of a source cylinder, or `None` for none or several.
 fn single_boundary_circle(
     scan: &crate::container::ContainerScan,
     ir: &cadmpeg_ir::document::CadIr,
@@ -73,7 +72,6 @@ fn model_surface_geometry_lookup_rejects_duplicate_native_ids() {
     assert!(super::unique_model_surface_geometries(&ir, &SourceUnitCarriers::default()).is_none());
 }
 
-/// Feature 42's radius 1 boundary circle on cylinder 2.
 #[track_caller]
 fn boundary_circle_of_cylinder_two(
     scan: &crate::container::ContainerScan<'_>,
@@ -657,8 +655,6 @@ fn patches_meeting_different_planes_give_no_circles() {
     assert_eq!(circles_of(&scan, &ir, &[2, 4], 1.0), None);
 }
 
-/// A counterbore whose cylinders each meet the shoulder plane and one end
-/// plane. The entry plane is at height 10, the shoulder at 7, the exit at 0.
 fn two_circle_counterbore() -> (
     crate::container::ContainerScan<'static>,
     cadmpeg_ir::document::CadIr,

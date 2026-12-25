@@ -118,7 +118,6 @@ fn edge_item_reads_its_edge_id_source_indexes() {
 #[test]
 fn selector_source_reads_the_header_source_index() {
     for version in [15, 22, 23, 25, 28, 30, 31] {
-        // The selector body follows the header; the source reader stops at it.
         let mut bytes = content_at(202, version, &[]);
         bytes.extend_from_slice(&(-1i32).to_le_bytes());
         bytes.extend_from_slice(&[1, 5]);

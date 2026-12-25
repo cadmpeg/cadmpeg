@@ -16,8 +16,6 @@ use cadmpeg_ir::CadIr;
 use super::{close, joint_feature, joints, LAYER};
 use crate::test_support::{decode, encode};
 
-/// A side whose pick is an element of a component, and whose frame is the
-/// resolved one, is written on that component.
 #[test]
 fn a_joint_side_on_an_element_is_written_at_its_resolved_frame() {
     let (mut ir, _, _) = decode(LAYER).into_parts();
@@ -51,8 +49,6 @@ fn a_joint_side_on_an_element_is_written_at_its_resolved_frame() {
     assert!(close(origin[0], 10.0) && close(origin[1], 20.0) && close(origin[2], 30.0));
 }
 
-/// The two frames of a USD joint coincide, so the z axes of an opposed pair
-/// agree in the layer.
 #[test]
 fn the_second_frame_of_an_opposed_joint_is_turned_over() {
     let axis = |ir: &cadmpeg_ir::CadIr| {
@@ -87,7 +83,6 @@ fn transform(rows: Rows) -> Transform {
     Transform::affine(rows).unwrap()
 }
 
-/// The half turns that carry a frame onto itself: about no axis, x, y and z.
 const HALF_TURNS: [[f64; 3]; 4] = [
     [1.0, 1.0, 1.0],
     [1.0, -1.0, -1.0],
@@ -99,7 +94,6 @@ fn half_turn([x, y, z]: [f64; 3]) -> Transform {
     transform([[x, 0.0, 0.0, 0.0], [0.0, y, 0.0, 0.0], [0.0, 0.0, z, 0.0]])
 }
 
-/// The transform of an occurrence of `ir`, the identity where it states none.
 fn placement(ir: &CadIr) -> impl Fn(&OccurrenceId) -> Option<Transform> + '_ {
     |id| {
         let mut occurrences = ir.model.occurrences.iter();
@@ -108,8 +102,6 @@ fn placement(ir: &CadIr) -> impl Fn(&OccurrenceId) -> Option<Transform> + '_ {
     }
 }
 
-/// The model of [`LAYER`] with one joint of `motion`, `offset` and
-/// `alignment`, whose second frame lies at `apart` in the first.
 fn displaced(
     motion: JointMotion,
     offset: JointOffset,
@@ -148,7 +140,6 @@ fn displaced(
     ir
 }
 
-/// The frames of the one joint of `text` in the world.
 fn written_frames(text: &str) -> [Transform; 2] {
     let again = decode(text);
     let ir = again.ir();
@@ -158,9 +149,6 @@ fn written_frames(text: &str) -> [Transform; 2] {
     joint.placed_frames(placement(ir)).unwrap()
 }
 
-/// The frames of a USD joint coincide where its coordinates are zero, so a
-/// displacement that the joint locks is part of the written frames and the
-/// placed parts stay where they are.
 #[test]
 fn the_written_frames_of_a_displaced_joint_meet() {
     let length = |value| Some(Dimension::Literal(Length::new(value).unwrap()));
@@ -213,8 +201,6 @@ fn the_written_frames_of_a_displaced_joint_meet() {
     }
 }
 
-/// The turn of a slider lies on its second frame, because the slider moves
-/// along an axis of the first.
 #[test]
 fn a_turned_slider_moves_along_the_axis_of_its_first_frame() {
     let quarter = transform([
@@ -240,14 +226,11 @@ fn a_turned_slider_moves_along_the_axis_of_its_first_frame() {
         first.agrees_with(second, 1e-4, 1e-5),
         "{first:?} {second:?}"
     );
-    // A written slider moves along z.
     for (found, expected) in along(first, 2).into_iter().zip(along(axis, 0)) {
         assert!(close(found, expected), "{first:?}");
     }
 }
 
-/// The placed frames give the sense of a joint that states none, so its
-/// parts are not turned over.
 #[test]
 fn a_rigid_joint_without_a_stated_sense_keeps_the_placed_turn() {
     let none = || JointOffset {
@@ -268,7 +251,6 @@ fn a_rigid_joint_without_a_stated_sense_keeps_the_placed_turn() {
     }
 }
 
-/// A frame cannot state a displacement that a parameter holds.
 #[test]
 fn a_joint_displaced_by_a_parameter_is_written_only_where_the_motion_is_free() {
     let offset = JointOffset {

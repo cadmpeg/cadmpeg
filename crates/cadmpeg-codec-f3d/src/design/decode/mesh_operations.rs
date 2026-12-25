@@ -30,7 +30,6 @@ pub(crate) fn scope_bytes<'a>(
     Some((entry, bytes))
 }
 
-/// Native evidence for the mesh operations of the timeline.
 #[derive(Default)]
 pub(crate) struct Read {
     pub(crate) tessellations: Vec<(String, DesignMeshTessellation)>,
@@ -53,7 +52,6 @@ impl Read {
     }
 }
 
-/// Read mesh tessellation and source records once per Design stream.
 pub(crate) fn read(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan<'_>,
@@ -93,8 +91,6 @@ pub(crate) fn read(
                     Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
                     Err(_) => None,
                 };
-                // A stream whose record index does not read has no record that
-                // an operation can name.
                 let frames = match super::meta::scan_cached_primary_frames(scan, entry.key()) {
                     Ok(frames) => frames.unwrap_or_default(),
                     Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
@@ -493,7 +489,6 @@ pub(crate) fn read(
 
 const FACE_GROUPS_KIND: &str = "GenerateFaceGroups";
 
-/// One record reference slot of a mesh operation scope.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum MeshReference<'a> {
     Null,
@@ -503,7 +498,6 @@ pub(crate) enum MeshReference<'a> {
 }
 
 impl MeshReference<'_> {
-    /// The record of the stream that the reference names.
     fn local(self) -> Option<u32> {
         match self {
             Self::Local(target) | Self::TypedLocal { target, .. } => Some(target),
@@ -512,7 +506,6 @@ impl MeshReference<'_> {
     }
 }
 
-/// Read the reference slot at the position of `view` and advance past it.
 fn read_reference_slot<'a>(
     view: &mut View<'a>,
     field: &'static str,
@@ -614,7 +607,6 @@ pub(crate) enum MeshOperationFields {
     Remove,
 }
 
-/// The settings of the operations whose scope the design layer states.
 fn stated_settings(fields: MeshOperationFields) -> Option<DesignMeshSettings> {
     let owner = |record: u32| (record != 0).then_some(record);
     Some(match fields {
@@ -699,8 +691,6 @@ impl std::fmt::Display for MeshOperationFraming {
     }
 }
 
-/// The two selection words after the body reference of a source member: a
-/// reference, the first word, two GUID texts, and the second word.
 fn selection_words(cursor: &mut Cursor<'_>) -> Option<[u32; 2]> {
     cursor.reference("source member selection reference").ok()?;
     let first = cursor.u32("source member selection word").ok()?;
@@ -712,7 +702,6 @@ fn selection_words(cursor: &mut Cursor<'_>) -> Option<[u32; 2]> {
     Some([first, cursor.u32("source member selection word").ok()?])
 }
 
-/// The records that lead from a mesh operation to the mesh bodies it takes.
 #[derive(Clone, Copy)]
 enum SourceRecord {
     Group,
@@ -720,8 +709,6 @@ enum SourceRecord {
     Body,
 }
 
-/// A cursor over the scope of one operation whose reader keeps each field that
-/// it reads before the framing breaks.
 struct ScopeCursor<'a>(View<'a>);
 
 impl ScopeCursor<'_> {
@@ -923,7 +910,6 @@ pub(crate) fn read_scope(
     })
 }
 
-/// The records of one Design stream that a mesh operation can name.
 pub(crate) struct MeshOperationRecords<'a> {
     bytes: View<'a>,
     meta: std::sync::Arc<crate::metastream::MetaStream>,
@@ -935,8 +921,6 @@ pub(crate) struct MeshOperationRecords<'a> {
 }
 
 impl<'a> MeshOperationRecords<'a> {
-    /// `frames` are the primary frames of the stream, each with a header that
-    /// selects a row that registers its entity.
     pub(crate) fn index(
         bytes: View<'a>,
         meta: std::sync::Arc<crate::metastream::MetaStream>,
@@ -1061,7 +1045,6 @@ impl<'a> MeshOperationRecords<'a> {
         self.record(record_index, field, guid, base, module, version)
     }
 
-    /// The bytes of a group or member record that starts with its zero run.
     fn source_list_record(
         &self,
         record_index: u32,

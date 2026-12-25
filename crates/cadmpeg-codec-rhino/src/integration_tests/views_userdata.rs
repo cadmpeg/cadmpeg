@@ -243,7 +243,6 @@ fn document_with_views(archive: ArchiveVersion, views: Vec<u8>) -> Vec<u8> {
     )
 }
 
-/// Only the second view of the list is decoded.
 #[track_caller]
 fn assert_only_second_view(result: &EditableDecodeResult, case: &str) {
     let views = &result.ir().native.namespace_any("rhino").unwrap().arenas()["views"];
@@ -257,8 +256,6 @@ fn assert_only_second_view(result: &EditableDecodeResult, case: &str) {
     );
 }
 
-/// The one loss that gives up `view` of `document` after a child fails, located
-/// at the view.
 #[track_caller]
 fn dropped_view_loss<'a>(
     result: &'a EditableDecodeResult,
@@ -293,7 +290,6 @@ fn dropped_view_loss<'a>(
     dropped[0]
 }
 
-/// Some retained record holds the bytes of `record`.
 #[track_caller]
 fn assert_record_retained(result: &EditableDecodeResult, record: &[u8]) {
     assert!(result
@@ -440,9 +436,6 @@ fn complete_decode_propagates_nested_view_file_reference_crc_loss() {
     assert_valid(&invalid_result);
 }
 
-/// Decodes a list of `malformed` and a valid view. The decode gives up the
-/// malformed view with its charge as the one loss, so no loss has the tag
-/// `reference_tag`.
 #[track_caller]
 fn assert_malformed_view_given_up(malformed: Vec<u8>, reference_tag: &str) {
     let archive = ArchiveVersion::V8;
@@ -534,7 +527,6 @@ fn later_view_recovery_gives_up_a_view_whose_following_child_fails_with_one_loss
 
     assert_only_second_view(&result, "");
 
-    // The given-up view record has one loss: its charge.
     for tag in ["VIEW/TRACE_IMAGE/FILE_REFERENCE", "VIEW/TARGET"] {
         assert!(
             !has_tagged_loss(&result, tag),
@@ -593,7 +585,6 @@ fn later_view_recovery_gives_up_a_view_with_a_bad_end_marker_with_one_loss() {
         let case = format!("invalid_end={has_invalid_end_marker}");
         assert_only_second_view(&result, &case);
 
-        // The given-up view record has one loss: its charge.
         assert!(
             !has_tagged_loss(&result, "VIEW/VIEWPORT"),
             "{case}: {:#?}",
@@ -786,7 +777,6 @@ fn active_view_recovery_gives_up_the_view_with_one_loss_and_keeps_exact_source()
     }
 }
 
-/// Whether the report holds a loss whose provenance tag is `tag`.
 fn has_tagged_loss(result: &super::EditableDecodeResult, tag: &str) -> bool {
     result.report().losses.iter().any(|loss| {
         loss.provenance

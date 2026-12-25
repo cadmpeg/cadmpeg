@@ -256,7 +256,6 @@ fn add_existing(
         .expect("geometry exactness");
 }
 
-/// Attach the owner pcurves of `data` to `ir` once under a service context.
 fn attach_source(
     ir: &mut CadIr,
     annotations: &mut AnnotationBuilder<impl cadmpeg_ir::annotations::AnnotationStorage>,

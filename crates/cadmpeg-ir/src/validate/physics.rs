@@ -11,7 +11,6 @@ use crate::report::Severity;
 
 use super::record_finding;
 
-/// The identities of the arenas that physical records name.
 struct Arenas<'ir> {
     bodies: BorrowedIdentities<'ir, ()>,
     occurrences: BorrowedIdentities<'ir, ()>,
@@ -80,7 +79,6 @@ impl<'ir> Arenas<'ir> {
         }
     }
 
-    /// The kind and identity of `target` when it names no record.
     fn missing(&self, target: &PhysicsTarget) -> Option<(&'static str, String)> {
         let (kind, id, present) = match target {
             PhysicsTarget::Body { body } => ("body", body.as_str(), &self.bodies),
@@ -130,8 +128,6 @@ fn missing(findings: &mut Vec<Finding>, owner: &str, (kind, target): (&'static s
     );
 }
 
-/// The defect of a primitive collider shape: a capsule axis with no
-/// length, or a box placement that is not a proper rigid motion.
 fn primitive_defect(shape: &ColliderShape) -> Option<&'static str> {
     match shape {
         ColliderShape::Capsule { start, end, .. } if start.get() == end.get() => {
@@ -144,8 +140,6 @@ fn primitive_defect(shape: &ColliderShape) -> Option<&'static str> {
     }
 }
 
-/// Each physical record names records of the model, and each primitive
-/// collider shape is usable.
 pub(super) fn check_physics(ir: &CadIr, findings: &mut Vec<Finding>) {
     let model = &ir.model;
     let arenas = Arenas::new(ir);

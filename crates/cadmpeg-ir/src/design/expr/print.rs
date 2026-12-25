@@ -163,7 +163,6 @@ const fn binary_mark(op: BinaryOp) -> &'static str {
     }
 }
 
-/// What is left to print, taken from the end of the printer's work stack.
 enum Step<'a, N> {
     /// Prints a node where its context binds at the precedence, in
     /// parentheses if it binds looser.
@@ -254,8 +253,6 @@ impl<R: PartialEq + Clone> Printer<R> {
         self.text.push(' ');
     }
 
-    /// Writes a leaf, or the text a node writes before its first operand and
-    /// the steps that print the rest.
     fn raw<'a>(
         &mut self,
         node: &'a Node<R>,
@@ -390,9 +387,6 @@ impl<R: PartialEq + Clone> Printer<R> {
     }
 }
 
-/// Pushes the steps that print a run of one left-associative level: its
-/// first operand, then `operations`, given last first, each operator before
-/// its operand.
 fn chain<'a, N>(
     at: u8,
     first: &'a N,
@@ -403,8 +397,6 @@ fn chain<'a, N>(
     work.push(Step::Show(first, at));
 }
 
-/// Pushes the steps that print `args`, separated by commas, and the closing
-/// parenthesis.
 fn arguments<'a, R>(args: &'a [Node<R>], work: &mut Vec<Step<'a, Node<R>>>) {
     work.push(Step::Text(")"));
     for (i, arg) in args.iter().enumerate().rev() {
