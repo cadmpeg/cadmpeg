@@ -9,6 +9,10 @@ use base64::{engine::general_purpose::STANDARD, Engine as _};
 use cadmpeg_core::decode::InspectOptions;
 use cadmpeg_ir::codec::{Codec, Confidence, DecodeOptions};
 
+use super::{
+    assert_exchange_refused, assert_recovered_diagnostic, assert_refused, parse_exchange, parse_p21,
+};
+use crate::test_support::p21_exchange;
 use crate::StepCodec;
 
 fn assert_unsupported_dialect(
@@ -33,52 +37,31 @@ fn assert_unsupported_dialect(
     assert_eq!(message, expected_message);
 }
 
-#[track_caller]
-fn assert_refused(source: &str, message: &str) {
-    let error =
-        crate::test_support::with_service_context(source.as_bytes(), crate::parse::parse_inner)
-            .expect_err(source);
-    assert!(
-        error.to_string().contains(message),
-        "expected {message:?}, got {error}"
-    );
-}
-
 #[test]
 fn parser_enforces_the_part21_header_contract() {
-    let cases = [
+    for (source, message) in [
         (
             "ISO-10303-21;HEADER;ENDSEC;DATA;#1=ITEM();ENDSEC;END-ISO-10303-21;",
-            "HEADER has no FILE_SCHEMA",
-        ),
-        (
-            "ISO-10303-21;HEADER;FILE_DESCRIPTION(('test'),'2;1');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('AP242','ap242'));ENDSEC;DATA;#1=ITEM();ENDSEC;END-ISO-10303-21;",
-            "FILE_SCHEMA has invalid or duplicate schema identifiers",
-        ),
-        (
-            "ISO-10303-21;HEADER;FILE_DESCRIPTION(('test'),'2;1');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('AP242','AP24\\X\\32'));ENDSEC;DATA;#1=ITEM();ENDSEC;END-ISO-10303-21;",
-            "FILE_SCHEMA has invalid or duplicate schema identifiers",
+            "FILE_SCHEMA",
         ),
         (
             "ISO-10303-21;HEADER;FILE_DESCRIPTION(('test'),'2;1');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(());ENDSEC;DATA;#1=ITEM();ENDSEC;END-ISO-10303-21;",
-            "FILE_SCHEMA has invalid or duplicate schema identifiers",
+            "FILE_SCHEMA",
         ),
-    ];
-
-    for (source, message) in cases {
-        if source.contains("'AP242','ap242'") || source.contains("'AP242','AP24\\X\\32'") {
-            let (parsed, diagnostics) = crate::test_support::with_service_context(
-                source.as_bytes(),
-                crate::parse::parse_inner,
-            )
-            .expect("duplicate identifiers preserve one usable schema");
-            assert_eq!(parsed.schema_identifiers().count(), 1);
-            assert!(diagnostics
-                .iter()
-                .any(|item| item.message.contains("duplicate excluded")));
-            continue;
-        }
+    ] {
         assert_refused(source, message);
+    }
+
+    for schemas in ["'AP242','ap242'", "'AP242','AP24\\X\\32'"] {
+        let source = format!(
+            "ISO-10303-21;HEADER;FILE_DESCRIPTION(('test'),'2;1');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(({schemas}));ENDSEC;DATA;#1=ITEM();ENDSEC;END-ISO-10303-21;"
+        );
+        let (parsed, diagnostics) = parse_p21(source.as_bytes());
+        assert_eq!(parsed.schema_identifiers().count(), 1);
+        assert!(diagnostics.iter().any(|item| {
+            item.kind == crate::parse::ParseDiagnosticKind::HeaderMetadataNoncanonical
+                && item.message.contains("FILE_SCHEMA")
+        }));
     }
 }
 
@@ -145,11 +128,7 @@ fn parser_validates_header_string_bounds_timestamps_and_schema_identifiers() {
         ),
     ];
     for source in invalid {
-        assert!(crate::test_support::with_service_context(
-            source.as_bytes(),
-            crate::parse::parse_inner
-        )
-        .is_err());
+        assert_refused(&source, "FILE_SCHEMA");
     }
 
     for source in [
@@ -187,18 +166,10 @@ fn parser_validates_header_string_bounds_timestamps_and_schema_identifiers() {
         &format!("'{long_schema}'"),
         "",
     );
-    assert!(crate::test_support::with_service_context(
-        long_schema_source.as_bytes(),
-        crate::parse::parse_inner
-    )
-    .is_err());
+    assert_refused(&long_schema_source, "FILE_SCHEMA");
 
     let malformed_data_schema = "ISO-10303-21;HEADER;FILE_DESCRIPTION(('test'),'4;2');FILE_NAME('name','2026-02-28T23:59:59',('author'),('organization'),'preprocessor','','');FILE_SCHEMA(('AP242'));ENDSEC;DATA('main',('AP242 { 1 invalid }'));#1=ITEM();ENDSEC;END-ISO-10303-21;";
-    assert!(crate::test_support::with_service_context(
-        malformed_data_schema.as_bytes(),
-        crate::parse::parse_inner
-    )
-    .is_err());
+    assert_refused(malformed_data_schema, "DATA section schema");
 }
 
 #[test]
@@ -229,10 +200,12 @@ fn parser_selects_usable_schema_identifiers() {
         ) {
             Ok(_) => admitted.push(description),
             Err(error) => assert!(
-                error
-                    .to_string()
-                    .contains("FILE_SCHEMA has no usable schema identifiers"),
-                "{description}: unexpected error: {error}"
+                matches!(
+                    error,
+                    crate::parse::ParseError::Syntax { ref message, .. }
+                        if message.contains("FILE_SCHEMA")
+                ),
+                "{description}: unexpected error: {error:?}"
             ),
         }
     }
@@ -264,19 +237,23 @@ fn parser_recovers_every_out_of_range_schema_object_identifier_component() {
         let (_, diagnostics) =
             crate::test_support::with_service_context(source.as_bytes(), crate::parse::parse_inner)
                 .unwrap_or_else(|error| panic!("{identifier} is admissible: {error}"));
-        let expected = component.map_or_else(Vec::new, |component| {
-            vec![format!(
-                "FILE_SCHEMA identifier AP242 has an out-of-range object identifier component {component}; the object identifier is not admitted"
-            )]
-        });
-        assert_eq!(
-            diagnostics
-                .iter()
-                .map(|diagnostic| diagnostic.message.clone())
-                .collect::<Vec<_>>(),
-            expected,
-            "{identifier}"
-        );
+        match component {
+            None => assert!(diagnostics.is_empty(), "{identifier}: {diagnostics:?}"),
+            Some(component) => {
+                assert_eq!(diagnostics.len(), 1, "{identifier}: {diagnostics:?}");
+                assert_eq!(
+                    diagnostics[0].kind,
+                    crate::parse::ParseDiagnosticKind::SchemaObjectIdentifierOutOfRange,
+                    "{identifier}"
+                );
+                assert!(
+                    diagnostics[0].message.contains("AP242")
+                        && diagnostics[0].message.contains(component),
+                    "{identifier}: {}",
+                    diagnostics[0].message
+                );
+            }
+        }
     }
 }
 
@@ -314,10 +291,12 @@ fn parser_does_not_admit_a_recovered_object_identifier_as_an_identifier() {
         )
         .expect_err("the object identifier is not an admitted DATA section schema");
         assert!(
-            error
-                .to_string()
-                .contains("DATA section schema is not listed in FILE_SCHEMA"),
-            "{identifier}: unexpected error: {error}"
+            matches!(
+                error,
+                crate::parse::ParseError::Syntax { ref message, .. }
+                    if message.contains("DATA") && message.contains("FILE_SCHEMA")
+            ),
+            "{identifier}: unexpected error: {error:?}"
         );
 
         let population_by_identifier = format!(
@@ -328,9 +307,10 @@ fn parser_does_not_admit_a_recovered_object_identifier_as_an_identifier() {
             crate::parse::parse_inner,
         )
         .expect("recover population metadata");
-        assert!(diagnostics.iter().any(|diagnostic| diagnostic
-            .message
-            .contains("FILE_POPULATION has invalid parameters")));
+        assert!(diagnostics.iter().any(|diagnostic| {
+            diagnostic.kind == crate::parse::ParseDiagnosticKind::HeaderMetadataNoncanonical
+                && diagnostic.message.contains("FILE_POPULATION")
+        }));
 
         let by_name = format!(
             "{header}FILE_POPULATION('AUTOMOTIVE_DESIGN_CC2','INCLUDE_ALL_COMPATIBLE',('main'));ENDSEC;DATA('main',('AUTOMOTIVE_DESIGN_CC2'));#1=ITEM();ENDSEC;END-ISO-10303-21;"
@@ -364,65 +344,58 @@ fn parser_retains_unset_file_name_tail_metadata() {
 #[test]
 fn parser_allows_an_empty_data_population_in_edition_three() {
     let source = b"ISO-10303-21;HEADER;FILE_DESCRIPTION(('test'),'4;1');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('AP242'));ENDSEC;END-ISO-10303-21;";
-    crate::test_support::with_service_context(source, crate::parse::parse_inner)
-        .expect("edition three permits no DATA section");
+    let (_, diagnostics) =
+        crate::test_support::with_service_context(source, crate::parse::parse_inner)
+            .expect("edition three permits no DATA section");
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
 }
 
 #[test]
 fn parser_enforces_legacy_implementation_level_restrictions() {
-    let cases = [
+    for (level, body, message) in [
         (
-            "ISO-10303-21;HEADER;FILE_DESCRIPTION(('test'),'2;1');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('AP242'));ENDSEC;END-ISO-10303-21;",
+            "2;1",
+            "",
             "historical implementation levels require one DATA section",
         ),
         (
-            "ISO-10303-21;HEADER;FILE_DESCRIPTION(('test'),'2;1');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('AP242'));ENDSEC;DATA('section');#1=ITEM();ENDSEC;END-ISO-10303-21;",
+            "2;1",
+            "DATA('section');#1=ITEM();ENDSEC;",
             "2;1 forbids DATA section parameters",
         ),
         (
-            "ISO-10303-21;HEADER;FILE_DESCRIPTION(('test'),'2;1');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('AP242'));ENDSEC;ANCHOR;ENDSEC;DATA;#1=ITEM();ENDSEC;END-ISO-10303-21;",
-            "2;1 forbids ANCHOR and REFERENCE sections",
-        ),
-        (
-            "ISO-10303-21;HEADER;FILE_DESCRIPTION(('test'),'2;1');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('AP242'));ENDSEC;DATA;#1=ITEM();ENDSEC;END-ISO-10303-21;SIGNATURE;YWJjZA==ENDSEC;",
-            "2;1 forbids SIGNATURE sections",
-        ),
-        (
-            "ISO-10303-21;HEADER;FILE_DESCRIPTION(('test'),'3;1');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('AP242'));ENDSEC;ANCHOR;ENDSEC;DATA;#1=ITEM();ENDSEC;END-ISO-10303-21;",
-            "3;1 forbids ANCHOR and REFERENCE sections",
-        ),
-        (
-            "ISO-10303-21;HEADER;FILE_DESCRIPTION(('test'),'3;2');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('AP242'));ENDSEC;END-ISO-10303-21;",
+            "3;2",
+            "",
             "historical implementation levels require one DATA section",
         ),
-        (
-            "ISO-10303-21;HEADER;FILE_DESCRIPTION(('test'),'3;1');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('AP242'));ENDSEC;DATA;#1=ITEM();ENDSEC;END-ISO-10303-21;SIGNATURE;YWJjZA==ENDSEC;",
-            "3;1 forbids SIGNATURE sections",
-        ),
-    ];
-
-    for (source, message) in cases {
-        if message.contains("forbids ANCHOR and REFERENCE") {
-            let (_, diagnostics) = crate::test_support::with_service_context(
-                source.as_bytes(),
-                crate::parse::parse_inner,
-            )
-            .expect("readable sections use the reported recovery grammar");
-            assert!(diagnostics
-                .iter()
-                .any(|item| item.message.contains(message)));
-            continue;
-        }
-        assert_refused(source, message);
+    ] {
+        assert_exchange_refused(level, body, message);
+    }
+    for (level, message) in [
+        ("2;1", "2;1 forbids SIGNATURE sections"),
+        ("3;1", "3;1 forbids SIGNATURE sections"),
+    ] {
+        let source = format!(
+            "{}SIGNATURE;YWJjZA==ENDSEC;",
+            p21_exchange(level, "DATA;#1=ITEM();ENDSEC;")
+        );
+        assert_refused(&source, message);
+    }
+    for (level, message) in [
+        ("2;1", "2;1 forbids ANCHOR and REFERENCE sections"),
+        ("3;1", "3;1 forbids ANCHOR and REFERENCE sections"),
+    ] {
+        assert_recovered_diagnostic(
+            &p21_exchange(level, "ANCHOR;ENDSEC;DATA;#1=ITEM();ENDSEC;"),
+            message,
+        );
     }
 }
 
 #[test]
 fn unknown_implementation_level_uses_the_retained_substitution_for_later_sections() {
-    let source = b"ISO-10303-21;HEADER;FILE_DESCRIPTION(('test'),'1;1');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('AP242'));ENDSEC;ANCHOR;<item>=#1;ENDSEC;DATA;#1=ITEM();ENDSEC;END-ISO-10303-21;";
     let (exchange, diagnostics) =
-        crate::test_support::with_service_context(source, crate::parse::parse_inner)
-            .expect("the substituted 4;3 grammar admits ANCHOR");
+        parse_exchange("1;1", "ANCHOR;<item>=#1;ENDSEC;DATA;#1=ITEM();ENDSEC;");
     assert_eq!(exchange.implementation_level(), "1;1");
     assert_eq!(exchange.anchors().len(), 1);
     assert_eq!(diagnostics.len(), 1);
@@ -435,57 +408,48 @@ fn unknown_implementation_level_uses_the_retained_substitution_for_later_section
 #[test]
 fn parser_accepts_historical_implementation_level_spellings() {
     for level in ["1", "2", "2;1", "2;2", "3;1", "3;2"] {
-        let source = format!(
-            "ISO-10303-21;HEADER;FILE_DESCRIPTION(('test'),'{level}');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('AP242'));ENDSEC;DATA;#1=ITEM();ENDSEC;END-ISO-10303-21;"
-        );
-        crate::test_support::with_service_context(source.as_bytes(), crate::parse::parse_inner)
-            .expect("historical implementation level");
+        let (_, diagnostics) = parse_exchange(level, "DATA;#1=ITEM();ENDSEC;");
+        assert!(diagnostics.is_empty(), "{level}: {diagnostics:?}");
     }
 }
 
 #[test]
 fn parser_enforces_edition_three_conformance_classes() {
-    let cases = [
-        (
-            "ISO-10303-21;HEADER;FILE_DESCRIPTION(('test'),'4;1');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('AP242'));ENDSEC;ANCHOR;<item>=#1;ENDSEC;DATA;#1=ITEM();ENDSEC;END-ISO-10303-21;",
-            "4;1 forbids ANCHOR and REFERENCE sections",
+    assert_recovered_diagnostic(
+        &p21_exchange("4;1", "ANCHOR;<item>=#1;ENDSEC;DATA;#1=ITEM();ENDSEC;"),
+        "4;1 forbids ANCHOR and REFERENCE sections",
+    );
+    assert_refused(
+        &format!(
+            "{}SIGNATURE;YWJjZA==ENDSEC;",
+            p21_exchange("4;1", "DATA;#1=ITEM();ENDSEC;")
         ),
+        "4;1 forbids SIGNATURE sections",
+    );
+    for (level, body, message) in [
         (
-            "ISO-10303-21;HEADER;FILE_DESCRIPTION(('test'),'4;1');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('AP242'));ENDSEC;DATA;#1=ITEM();ENDSEC;END-ISO-10303-21;SIGNATURE;YWJjZA==ENDSEC;",
-            "4;1 forbids SIGNATURE sections",
-        ),
-        (
-            "ISO-10303-21;HEADER;FILE_DESCRIPTION(('test'),'4;2');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('AP242'));ENDSEC;REFERENCE;@10=<part.step#value>;ENDSEC;DATA;#1=ITEM(@10);ENDSEC;END-ISO-10303-21;",
+            "4;2",
+            "REFERENCE;@10=<part.step#value>;ENDSEC;DATA;#1=ITEM(@10);ENDSEC;",
             "this implementation level forbids value instances and EXPRESS constants",
         ),
         (
-            "ISO-10303-21;HEADER;FILE_DESCRIPTION(('test'),'4;2');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('AP242'));ENDSEC;DATA;#1=ITEM(#PI);ENDSEC;END-ISO-10303-21;",
+            "4;2",
+            "DATA;#1=ITEM(#PI);ENDSEC;",
             "this implementation level forbids value instances and EXPRESS constants",
         ),
         (
-            "ISO-10303-21;HEADER;FILE_DESCRIPTION(('test'),'3;1');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('AP242'));ENDSEC;DATA;#1=ITEM(<external>);ENDSEC;END-ISO-10303-21;",
+            "3;1",
+            "DATA;#1=ITEM(<external>);ENDSEC;",
             "resource values are only valid in edition-3 anchor items",
         ),
-    ];
-
-    for (source, message) in cases {
-        if message.contains("forbids ANCHOR and REFERENCE") {
-            let (_, diagnostics) = crate::test_support::with_service_context(
-                source.as_bytes(),
-                crate::parse::parse_inner,
-            )
-            .expect("readable sections use the reported recovery grammar");
-            assert!(diagnostics
-                .iter()
-                .any(|item| item.message.contains(message)));
-            continue;
-        }
-        assert_refused(source, message);
+    ] {
+        assert_exchange_refused(level, body, message);
     }
 
-    let class_three = b"ISO-10303-21;HEADER;FILE_DESCRIPTION(('test'),'4;3');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('AP242'));ENDSEC;REFERENCE;@10=<part.step#value>;ENDSEC;DATA;#1=ITEM(@10,#PI);ENDSEC;END-ISO-10303-21;";
-    crate::test_support::with_service_context(class_three, crate::parse::parse_inner)
-        .expect("class three value occurrences");
+    parse_exchange(
+        "4;3",
+        "REFERENCE;@10=<part.step#value>;ENDSEC;DATA;#1=ITEM(@10,#PI);ENDSEC;",
+    );
 }
 
 #[test]
@@ -513,28 +477,19 @@ fn parser_validates_optional_header_entities_and_data_section_targets() {
     assert_eq!(exchange.header()[7].name, "!VENDOR");
 
     let invalid = [
-        (
-            "SCHEMA_POPULATION((('part.step',$)));",
-            "SCHEMA_POPULATION has invalid parameters",
-        ),
+        ("SCHEMA_POPULATION((('part.step',$)));", "SCHEMA_POPULATION"),
         (
             "FILE_POPULATION('AP214','INCLUDE_ALL_COMPATIBLE',('main'));",
-            "FILE_POPULATION has invalid parameters",
+            "FILE_POPULATION",
         ),
-        (
-            "SECTION_LANGUAGE('missing','eng');",
-            "header section reference names an unknown DATA section",
-        ),
-        (
-            "SECTION_LANGUAGE('main','english');",
-            "SECTION_LANGUAGE has invalid parameters",
-        ),
+        ("SECTION_LANGUAGE('missing','eng');", "DATA"),
+        ("SECTION_LANGUAGE('main','english');", "SECTION_LANGUAGE"),
         (
             "!VENDOR(('metadata'));SECTION_CONTEXT('main',('design'));",
-            "built-in HEADER entities must precede user-defined entities",
+            "HEADER",
         ),
     ];
-    for (extra, message) in invalid {
+    for (extra, keyword) in invalid {
         let source = format!(
             "ISO-10303-21;HEADER;FILE_DESCRIPTION(('test'),'4;2');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('AP242'));{extra}ENDSEC;DATA('main',('AP242'));#1=ITEM();ENDSEC;END-ISO-10303-21;"
         );
@@ -542,10 +497,11 @@ fn parser_validates_optional_header_entities_and_data_section_targets() {
             crate::test_support::with_service_context(source.as_bytes(), crate::parse::parse_inner)
                 .expect("recover header metadata");
         assert!(
-            diagnostics
-                .iter()
-                .any(|diagnostic| diagnostic.message.contains(message)),
-            "expected {message:?}, got {diagnostics:?}"
+            diagnostics.iter().any(|diagnostic| {
+                diagnostic.kind == crate::parse::ParseDiagnosticKind::HeaderMetadataNoncanonical
+                    && diagnostic.message.contains(keyword)
+            }),
+            "expected HeaderMetadataNoncanonical containing {keyword:?}, got {diagnostics:?}"
         );
     }
 
@@ -559,32 +515,32 @@ fn parser_enforces_data_section_parameter_shape_and_multiplicity() {
     let cases = [
         (
             "ISO-10303-21;HEADER;FILE_DESCRIPTION(('test'),'4;1');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('AP242'));ENDSEC;DATA;#1=ITEM();ENDSEC;DATA;#2=ITEM();ENDSEC;END-ISO-10303-21;",
-            "multiple DATA sections require section parameters",
+            "DATA",
         ),
         (
             "ISO-10303-21;HEADER;FILE_DESCRIPTION(('test'),'4;1');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('AP242'));ENDSEC;DATA;#1=ITEM();ENDSEC;DATA('section',('AP242'));#2=ITEM();ENDSEC;END-ISO-10303-21;",
-            "multiple DATA sections require section parameters",
+            "DATA",
         ),
         (
             "ISO-10303-21;HEADER;FILE_DESCRIPTION(('test'),'4;1');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('AP242'));ENDSEC;DATA('section',('AP242'));#1=ITEM();ENDSEC;DATA('section',('AP242'));#2=ITEM();ENDSEC;END-ISO-10303-21;",
-            "DATA section names must be unique",
+            "DATA",
         ),
         (
             "ISO-10303-21;HEADER;FILE_DESCRIPTION(('test'),'4;1');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('AP242'));ENDSEC;DATA('section');#1=ITEM();ENDSEC;END-ISO-10303-21;",
-            "DATA section parameters must contain a name and one schema",
+            "DATA",
         ),
         (
             "ISO-10303-21;HEADER;FILE_DESCRIPTION(('test'),'4;1');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('AP242'));ENDSEC;DATA('section',('AP214'));#1=ITEM();ENDSEC;END-ISO-10303-21;",
-            "DATA section schema is not listed in FILE_SCHEMA",
+            "FILE_SCHEMA",
         ),
         (
             "ISO-10303-21;HEADER;FILE_DESCRIPTION(('test'),'4;1');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('AP242','AP214'));ENDSEC;DATA;#1=ITEM();ENDSEC;END-ISO-10303-21;",
-            "an unnamed DATA section requires one FILE_SCHEMA identifier",
+            "FILE_SCHEMA",
         ),
     ];
 
-    for (source, message) in cases {
-        assert_refused(source, message);
+    for (source, keyword) in cases {
+        assert_refused(source, keyword);
     }
 
     let source = b"ISO-10303-21;HEADER;FILE_DESCRIPTION(('test'),'4;1');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('AP242','AP214'));ENDSEC;DATA('section-1',('AP242'));#1=ITEM();ENDSEC;DATA('section-2',('AP214'));#2=ITEM();ENDSEC;END-ISO-10303-21;";

@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Resolve stored profile rings as the area that their own curves enclose.
 
+use super::stored_rings::{member_selections, operand_loops, rings, Ring, StoredRegion};
 use super::{
-    native_stream, profile_curve_selection_curves, sketch_profile_member_entity, DesignOperandRole,
+    native_stream, profile_curve_selection_curves, sketch_profile_entity, DesignOperandRole,
     DesignParameterScope, EntitySelectionPathResolution, ScopedExtrudeProfileResolution,
     SketchCurveSelectionResolution,
 };
@@ -10,10 +11,12 @@ use crate::design::geometry::counted_incidence::named_pieces;
 use crate::design::geometry::ring_assumptions::RingAssumptions;
 use crate::design::geometry::ProfileGeometryWork;
 use crate::design::profiles::{PlanarProfileRef, SketchProfileBoundaryUse, SketchProfileRegion};
-use crate::design::sketches::{Sketch, SketchEntity, SketchEntityUse};
+use crate::design::sketch_curves::CurveName;
+use crate::design::sketches::{Sketch, SketchEntity};
 use crate::records::sketch_geometry::SketchCurveIdentity;
 use crate::records::sketch_placement::DesignSketchPlacement;
 use crate::records::topology::construction::DesignConstructionOperandGroup;
+use crate::records::topology::entity_selection::DesignProfileCurveSelection;
 use crate::records::topology::sketch_profile::{
     DesignSketchProfileOperand, DesignSketchProfileRegion,
 };
@@ -22,8 +25,6 @@ use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use std::collections::{BTreeSet, HashSet};
 use std::ops::Deref;
-
-pub(super) type Ring = Vec<(SketchEntityUse, [u32; 2])>;
 
 #[derive(Clone, Copy)]
 pub(super) enum Coincident {
@@ -133,29 +134,10 @@ pub(super) fn operand_region(
     curves: &[SketchCurveIdentity],
     entities: &[SketchEntity],
 ) -> Option<Vec<Ring>> {
-    let mut exterior = None;
-    let mut rings = Vec::new();
-    for stored_loop in loops {
-        let mut ring = Ring::new();
-        for member in &stored_loop.members {
-            let entity =
-                sketch_profile_member_entity(stream, owner, member, sketch, curves, entities)?;
-            ring.push((
-                SketchEntityUse {
-                    entity: entity.clone(),
-                    reversed: member.incidence_flag,
-                },
-                member.incidence_values.map(u32::from),
-            ));
-        }
-        if stored_loop.hole {
-            rings.push(ring);
-        } else if exterior.replace(ring).is_some() {
-            return None;
-        }
-    }
-    rings.insert(0, exterior?);
-    Some(rings)
+    rings(&operand_loops(loops), |entry| {
+        let name = CurveName::of_entry(stream, owner, entry.primary_id, entry.secondary_id);
+        sketch_profile_entity(name, sketch, curves, entities).cloned()
+    })
 }
 
 pub(super) fn resolve_group(
@@ -173,76 +155,52 @@ pub(super) fn resolve_group(
     let Some(sketch) = path.sketches.iter().find(|source| source.id == sketch) else {
         return Ok(None);
     };
+    let Some(regions) = group_regions(group, path.profile_curves, named) else {
+        return Ok(None);
+    };
+    resolve(&regions, sketch, resolution, coincident)
+}
+
+/// The rings of each region that the profile curve selections of `group`
+/// store. `named` has the curve of each entry in stored order. `None` when a
+/// region has no reading or two exteriors, or its further regions leave out a
+/// curve of it.
+pub(super) fn group_regions(
+    group: &DesignConstructionOperandGroup,
+    selections: &[DesignProfileCurveSelection],
+    named: Vec<SketchEntityId>,
+) -> Option<Vec<Vec<Ring>>> {
     let mut named = named.into_iter();
     let mut regions = Vec::new();
-    for (ordinal, member) in group.members().iter().enumerate() {
-        let Some(selection) = path.profile_curves.iter().find(|selection| {
-            native_stream(&selection.id) == Some(stream)
-                && selection.scope_record_index == group.scope_record_index
-                && selection.group_record_index == group.record_index
-                && usize::try_from(selection.group_member_ordinal).ok() == Some(ordinal)
-                && selection.record_index == member.value
-        }) else {
-            return Ok(None);
-        };
-        for stored in &selection.groups {
-            let start = regions.len();
-            let mut composed = HashSet::new();
-            for (position, loops) in std::iter::once(&stored.region)
-                .chain(&stored.further)
-                .enumerate()
-            {
-                let mut exterior = None;
-                let mut holes = Vec::new();
-                for stored_loop in loops {
-                    let mut ring = Ring::new();
-                    for entry in &stored_loop.entries {
-                        let ([direction @ (0 | 1), ordinal, count], Some(entity)) =
-                            (entry.entry_fields, named.next())
-                        else {
-                            return Ok(None);
-                        };
-                        ring.push((
-                            SketchEntityUse {
-                                entity,
-                                reversed: direction == 1,
-                            },
-                            [ordinal, count],
-                        ));
-                    }
-                    if !stored_loop.outer {
-                        holes.push(ring);
-                    } else if exterior.replace(ring).is_some() {
-                        return Ok(None);
-                    }
-                }
-                if position == 0 && !stored.further.is_empty() {
-                    composed = exterior
-                        .iter()
-                        .chain(&holes)
-                        .flatten()
-                        .map(|(use_, _)| use_.entity.clone())
-                        .collect();
-                    continue;
-                }
-                let Some(exterior) = exterior else {
-                    return Ok(None);
-                };
-                holes.insert(0, exterior);
-                regions.push(holes);
+    for selection in member_selections(group, selections) {
+        for stored in &selection?.groups {
+            let region = StoredRegion::of_selection(stored)?;
+            if region.further.is_empty() {
+                regions.push(rings(&region.first, |_| named.next())?);
+                continue;
             }
-            for (use_, _) in regions.iter().skip(start).flatten().flatten() {
-                composed.remove(&use_.entity);
+            if region.first.iter().filter(|stored| stored.outer).count() > 1 {
+                return None;
+            }
+            let mut composed = region
+                .first
+                .iter()
+                .flat_map(|stored| &stored.entries)
+                .map(|_| named.next())
+                .collect::<Option<HashSet<_>>>()?;
+            for loops in &region.further {
+                let part = rings(loops, |_| named.next())?;
+                for (use_, _) in part.iter().flatten() {
+                    composed.remove(&use_.entity);
+                }
+                regions.push(part);
             }
             if !composed.is_empty() {
-                return Ok(None);
+                return None;
             }
         }
     }
-    if named.next().is_some() {
-        return Ok(None);
-    }
-    resolve(&regions, sketch, resolution, coincident)
+    named.next().is_none().then_some(regions)
 }
 
 fn resolve(

@@ -26,6 +26,7 @@
 //! the tables. A parameter cell caches the value of its expression in
 //! the configuration of its row (f3d.md §1.2).
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_core::text::NonBlankString;
@@ -34,11 +35,11 @@ use cadmpeg_ir::design::configuration::{
     DefinitionOverride, DesignConfiguration, FeatureStateOverride, Overrides, ParameterOverride,
     PartNumber,
 };
-use cadmpeg_ir::design::dimension::{ParameterRef, RefTarget};
-use cadmpeg_ir::design::edit::{cache_value, evaluate, kind_value};
+use cadmpeg_ir::design::edit::Formulas;
 use cadmpeg_ir::design::expr::{Expression, Neutral};
 use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId, ParameterId};
 use cadmpeg_ir::design::parameter::{DesignParameter, ParameterValue};
+use cadmpeg_ir::design::program::ParameterProgram;
 use cadmpeg_ir::design::units::Unit;
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::native::native_record_id;
@@ -61,6 +62,8 @@ use crate::loss::F3dLossCode;
 
 pub(super) mod occurrences;
 pub(crate) mod rebase;
+#[cfg(test)]
+mod tests;
 
 pub(crate) struct Configurations {
     pub(crate) records: Vec<DesignConfiguration>,
@@ -442,6 +445,7 @@ struct Scoped<'a> {
     scope: &'a ProductDefinitionId,
     features: &'a BTreeSet<&'a str>,
     parameters: &'a [DesignParameter],
+    programs: &'a [ParameterProgram],
     own: &'a BTreeMap<ParameterId, OwnParameter>,
     history: &'a BTreeMap<FeatureId, OwnFeature>,
     active: &'a BTreeSet<&'a ConfigurationId>,
@@ -552,6 +556,7 @@ pub(crate) fn restate(
         scope,
         features: &features,
         parameters: &design.parameters,
+        programs: &design.programs,
         own,
         history,
         active: &active,
@@ -729,7 +734,15 @@ fn resolved(chain: &[&DesignConfiguration]) -> Overrides {
     let mut out = Overrides::default();
     for link in chain.iter().rev() {
         let stated = &link.overrides;
-        out.parameters.extend(stated.parameters.clone());
+        for (id, state) in &stated.parameters {
+            let expression = state.expression.clone().or_else(|| {
+                let inherited = out.parameters.get(id)?;
+                inherited.expression.clone()
+            });
+            let value = state.value.clone();
+            out.parameters
+                .insert(id.clone(), ParameterOverride { expression, value });
+        }
         out.occurrences.extend(stated.occurrences.clone());
         for (id, state) in &stated.features {
             let held = out
@@ -821,8 +834,9 @@ fn overlay(
         .values()
         .filter_map(|parameter| Some((&parameter.id, parameter.name.as_ref()?.as_str())))
         .collect::<HashMap<_, _>>();
-    let mut values = Values::new(&resolved.parameters, &scoped);
-    let mut before = Values::new(&projected.parameters, &scoped);
+    let evaluations = |overrides| evaluations(overrides, &scoped, input.parameters, input.programs);
+    let evaluated = evaluations(&resolved);
+    let before = evaluations(&projected);
     for (id, stated) in &resolved.parameters {
         let field = path(&format!("overrides.parameters[{id}]"));
         let Some(parameter) = scoped.get(id) else {
@@ -831,12 +845,13 @@ fn overlay(
                 .push(format!("{field}: the scope holds no such parameter"));
             continue;
         };
-        let typed = |value: Option<ParameterValue>| {
-            value.and_then(|value| CellValue::stated(&value, parameter.kind.as_ref()))
+        let typed = |values: &HashMap<_, _>| {
+            let value = values.get(id)?;
+            CellValue::stated(value, parameter.kind.as_ref())
         };
-        let evaluation = typed(values.evaluation(id));
+        let evaluation = typed(&evaluated);
         if projected.parameters.get(id) == Some(stated) {
-            let moved = match (&evaluation, typed(before.evaluation(id))) {
+            let moved = match (&evaluation, typed(&before)) {
                 (Some(now), Some(then)) => !agree(now, &then, input.tolerances),
                 _ => false,
             };
@@ -1041,74 +1056,52 @@ fn overlay(
     }
 }
 
-const REFERENCE_DEPTH: usize = 64;
-
-/// The values of a scope's parameters in a configuration that resolves
-/// `overrides` (cadir-v11.md §5.11, Resolution).
-struct Values<'a> {
-    overrides: &'a BTreeMap<ParameterId, ParameterOverride>,
-    scoped: &'a HashMap<&'a ParameterId, &'a DesignParameter>,
-    evaluated: HashMap<ParameterId, Option<ParameterValue>>,
-    open: Vec<ParameterId>,
+/// The value of the expression of each parameter of `scoped` that has one in
+/// a configuration that resolves `overrides` (cadir-v11.md §5.11,
+/// Resolution): its override's expression, else its own. Each reference
+/// takes the value of the referenced parameter's expression, else the
+/// parameter's cache in the configuration.
+fn evaluations<'a>(
+    overrides: &'a Overrides,
+    scoped: &HashMap<&'a ParameterId, &'a DesignParameter>,
+    parameters: &'a [DesignParameter],
+    programs: &'a [ParameterProgram],
+) -> HashMap<&'a ParameterId, ParameterValue> {
+    let [evaluated, _] = evaluated_and_held(overrides, scoped, parameters, programs);
+    evaluated
 }
 
-impl<'a> Values<'a> {
-    fn new(
-        overrides: &'a BTreeMap<ParameterId, ParameterOverride>,
-        scoped: &'a HashMap<&'a ParameterId, &'a DesignParameter>,
-    ) -> Self {
-        Self {
-            overrides,
-            scoped,
-            evaluated: HashMap::new(),
-            open: Vec::new(),
+/// [`evaluations`], and the value of each parameter of `scoped` that has one:
+/// its expression's, else its cache in the configuration.
+fn evaluated_and_held<'a>(
+    overrides: &'a Overrides,
+    scoped: &HashMap<&'a ParameterId, &'a DesignParameter>,
+    parameters: &'a [DesignParameter],
+    programs: &'a [ParameterProgram],
+) -> [HashMap<&'a ParameterId, ParameterValue>; 2] {
+    let caches = overrides.parameter_caches(parameters, programs);
+    let parameters: Vec<_> = scoped.values().copied().collect();
+    let formulas = Formulas::new(parameters.iter().copied(), |parameter, _| {
+        let stated = overrides
+            .parameters
+            .get(&parameter.id)
+            .and_then(|stated| stated.expression.as_ref());
+        match stated.or_else(|| parameter.definition.expression())? {
+            Expression::Neutral(Neutral(node)) => Some(Cow::Borrowed(node)),
+            Expression::Source { .. } => None,
         }
-    }
-
-    fn evaluation(&mut self, id: &ParameterId) -> Option<ParameterValue> {
-        if let Some(value) = self.evaluated.get(id) {
-            return value.clone();
+    });
+    let mut found = HashMap::new();
+    let held = formulas.settle(|place, evaluated| {
+        let id = &parameters[place].id;
+        if let Some(value) = &evaluated {
+            found.insert(id, value.clone());
         }
-        if self.open.contains(id) || self.open.len() >= REFERENCE_DEPTH {
-            return None;
-        }
-        let (overrides, scoped) = (self.overrides, self.scoped);
-        let parameter = *scoped.get(id)?;
-        let expression = match overrides
-            .get(id)
-            .and_then(|stated| stated.expression.as_ref())
-        {
-            Some(expression) => Some(expression),
-            None => parameter.definition.expression(),
-        };
-        let value = match expression {
-            Some(Expression::Neutral(Neutral(node))) => {
-                self.open.push(id.clone());
-                let value = evaluate(node, &mut |reference: &ParameterRef| {
-                    let (RefTarget::Parameter(target), None) =
-                        (&reference.target, &reference.through)
-                    else {
-                        return None;
-                    };
-                    let kind = scoped.get(target)?.kind.as_ref()?;
-                    cache_value(kind, &self.value(target)?)
-                });
-                self.open.pop();
-                value
-                    .ok()
-                    .and_then(|value| kind_value(parameter.kind.as_ref()?, value).ok())
-            }
-            _ => None,
-        };
-        self.evaluated.insert(id.clone(), value.clone());
-        value
-    }
-
-    fn value(&mut self, id: &ParameterId) -> Option<ParameterValue> {
-        self.evaluation(id)
-            .or_else(|| self.overrides.get(id)?.value.clone())
-            .or_else(|| self.scoped.get(id)?.value.clone())
-    }
+        evaluated.or_else(|| caches.get(id).copied().cloned())
+    });
+    let held = parameters.iter().zip(held);
+    let held = held.filter_map(|(parameter, value)| Some((&parameter.id, value?)));
+    [found, held.collect()]
 }
 
 pub(crate) fn agree(left: &CellValue, right: &CellValue, tolerances: &Tolerances) -> bool {

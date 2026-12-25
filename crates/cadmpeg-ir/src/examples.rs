@@ -287,14 +287,7 @@ pub fn add_document_root(ir: &mut CadIr) {
         .model
         .product_definitions
         .iter()
-        .flat_map(|definition| {
-            definition.bodies.iter().chain(
-                definition
-                    .instance_bodies
-                    .iter()
-                    .flat_map(|entry| &entry.bodies),
-            )
-        })
+        .flat_map(ProductDefinition::listed_bodies)
         .collect();
     let mut root = ProductDefinition::root(
         crate::ids::ProductDefinitionId::compose(

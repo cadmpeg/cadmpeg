@@ -451,15 +451,6 @@ pub(super) fn is_stateless(
     Some(definition.operation.cannot_change_state())
 }
 
-fn listed_bodies(definition: &ProductDefinition) -> impl Iterator<Item = &crate::ids::BodyId> {
-    definition.bodies.iter().chain(
-        definition
-            .instance_bodies
-            .iter()
-            .flat_map(|entry| &entry.bodies),
-    )
-}
-
 pub(super) fn check_current_geometry(index: &DesignRecords<'_>, findings: &mut Vec<Finding>) {
     let ir = index.ir;
     let moved = index.moved_occurrences();
@@ -480,7 +471,7 @@ pub(super) fn check_current_geometry(index: &DesignRecords<'_>, findings: &mut V
             .collect();
         let owned: BTreeSet<&str> = spanned
             .iter()
-            .flat_map(|definition| listed_bodies(definition))
+            .flat_map(|definition| definition.listed_bodies())
             .map(crate::ids::BodyId::as_str)
             .collect();
         // §5.1 stops the span at a definition stored as a file.
@@ -489,7 +480,7 @@ pub(super) fn check_current_geometry(index: &DesignRecords<'_>, findings: &mut V
             .filter(|definition| {
                 definition.id.as_str() == entity || matches!(definition.storage, Storage::Embedded)
             })
-            .flat_map(|definition| listed_bodies(definition))
+            .flat_map(|definition| definition.listed_bodies())
             .map(crate::ids::BodyId::as_str)
             .collect();
         let mut posed: BTreeMap<&OccurrencePath, usize> = BTreeMap::new();

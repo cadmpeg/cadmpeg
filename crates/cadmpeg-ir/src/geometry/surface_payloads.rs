@@ -1315,7 +1315,7 @@ impl SumSurfaceConstruction {
     pub fn second(&self) -> &CurveId {
         &self.second
     }
-    /// Return the basepoint.
+    /// Return the basepoint `b` of `S(u, v) = first(u) + second(v) - b`.
     pub fn basepoint(&self) -> &FiniteVector3 {
         &self.basepoint
     }

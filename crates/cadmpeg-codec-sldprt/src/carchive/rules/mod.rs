@@ -14,6 +14,7 @@ mod dispatch;
 pub(crate) mod endspec;
 pub(crate) mod favhandle;
 pub(crate) mod feature;
+pub(crate) mod frame;
 pub(crate) mod idrep;
 pub(crate) mod macrofeature;
 pub(crate) mod refdim;

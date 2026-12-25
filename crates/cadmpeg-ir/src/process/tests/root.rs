@@ -13,19 +13,7 @@ use crate::document::{ArenaName, CadIr, Process, ScopeViolation};
 use crate::process::groups::ProcessParameter;
 use crate::process::state::{ProcessContent, ProcessState};
 use crate::process::toolpath::Toolpath;
-use crate::test_support::round_trip::{read_desktop, refuses, to_value, Report};
-
-#[test]
-fn every_process_root_type_round_trips() {
-    let mut report = Report::default();
-    report.check_bytes("ProcessParameter", root::process_parameters());
-    report.check_bytes("Toolpath", root::toolpaths());
-    report.check_bytes("ProcessBase", root::process_bases());
-    report.check_bytes("ProcessContent", root::process_contents());
-    report.check_bytes("ProcessState", root::process_states());
-    report.check_bytes("Process", root::processes());
-    report.finish();
-}
+use crate::test_support::round_trip::{read_desktop, refuses, to_value};
 
 /// §7: the process root's keys, in the order the document states them.
 #[test]

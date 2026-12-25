@@ -367,6 +367,15 @@ fn distance_and_angle_chamfer() {
     }
 }
 
+#[test]
+fn a_thread_with_exchanged_diameters_is_unread() {
+    let mut stored = props(3, 0.005);
+    stored.thread = Some((6.0, 4.917, "M6x1"));
+    let result = hole_with(stored, 16.0, 1.0, &[[0.0, 0.0]], &[]);
+    assert_eq!(hole(&result).thread, None);
+    assert!(codes(&result).contains(&"feature.thread-unread".to_owned()));
+}
+
 fn thinwall_with(kind: f64, thickness: Slot, faces: Dress) -> DecodeResult {
     decode(dressup_document(
         THINWALL,

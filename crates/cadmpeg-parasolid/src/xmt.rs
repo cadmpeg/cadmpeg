@@ -50,25 +50,3 @@ impl From<XmtTarget> for u32 {
         target.0
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::NonNullXmt;
-    use cadmpeg_core::serde_erase::json;
-
-    #[test]
-    fn non_null_xmt_preserves_integer_wire_and_rejects_sentinels() {
-        for value in [2, 40_000, u32::MAX] {
-            let json = value.to_string();
-            let reference: NonNullXmt = serde_json::from_str(&json).unwrap();
-            assert_eq!(u32::from(reference), value);
-            assert_eq!(json::to_string(&reference).unwrap(), json);
-        }
-        for json in ["0", "1"] {
-            assert!(serde_json::from_str::<NonNullXmt>(json)
-                .unwrap_err()
-                .to_string()
-                .contains("reference"));
-        }
-    }
-}

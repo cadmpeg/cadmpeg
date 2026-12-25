@@ -15,6 +15,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 
+use cadmpeg_core::text::NamedCount;
 use cadmpeg_ir::design::configuration::FeatureStateOverride;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::Feature;
@@ -24,7 +25,7 @@ use cadmpeg_ir::report::loss::LossNote;
 use super::Configurations;
 use crate::design_read::configurations::Configuration;
 use crate::history::configuration::configuration_lane_assignments;
-use crate::loss::{NamedCount, SldprtLossCode};
+use crate::loss::SldprtLossCode;
 use crate::records::{FeatureHistory, FeatureInputLane};
 use crate::resolved_features::suppression::{flags, Flag, WalkedFields};
 
@@ -149,11 +150,11 @@ impl Suppression {
         let tree = record.is_some_and(|record| record.suppressed);
         match (flag, tree) {
             (Flag::Unread, _) => {
-                self.unread.push(&named());
+                self.unread.push(named());
                 None
             }
             (Flag::Built, true) => {
-                self.disagreeing.push(&named());
+                self.disagreeing.push(named());
                 None
             }
             (Flag::Suppressed, true) => None,

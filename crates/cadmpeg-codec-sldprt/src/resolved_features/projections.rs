@@ -21,6 +21,7 @@ use crate::records::{
 };
 use cadmpeg_core::convert::f64_from_index;
 use cadmpeg_core::decode::u64_from_index;
+use cadmpeg_core::text::NamedCount;
 use cadmpeg_ir::design::feature::FeatureOperation as DesignOperation;
 use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::ops::dressup::FilletSet;
@@ -1436,15 +1437,9 @@ fn summarize_generator_reasons(reasons: &[String]) -> String {
     for reason in reasons {
         *counts.entry(reason.as_str()).or_insert(0usize) += 1;
     }
-    let mut items = counts
-        .iter()
-        .take(8)
-        .map(|(reason, count)| {
-            format!("{} ({count})", reason.chars().take(160).collect::<String>())
-        })
-        .collect::<Vec<_>>();
-    if counts.len() > 8 {
-        items.push(format!("{} more reason kinds", counts.len() - 8));
-    }
-    items.join("; ")
+    NamedCount::of(counts.iter().map(|(reason, count)| {
+        format!("{} ({count})", reason.chars().take(160).collect::<String>())
+    }))
+    .separated("; ")
+    .to_string()
 }

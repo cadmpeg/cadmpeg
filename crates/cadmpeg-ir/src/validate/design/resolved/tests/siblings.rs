@@ -43,15 +43,15 @@ fn a_state_reads_none_of_the_changes_of_a_state_on_the_same_base() {
         findings
             .iter()
             .filter(|finding| finding.entity.as_deref() == Some(evaluation.as_str()))
-            .map(|finding| finding.message.as_str())
+            .map(|finding| finding.rule.as_str())
             .collect()
     };
     let first = of("step-0");
-    for fragment in ["which the state does not hold", "name entry names"] {
-        assert!(
-            first.iter().any(|message| message.contains(fragment)),
-            "{fragment}: {first:#?}"
-        );
+    for rule in [
+        "design.record-resolved-state-references-state-does",
+        "design.name-entry-names-no-record-resolved",
+    ] {
+        assert!(first.contains(&rule), "{rule}: {first:#?}");
     }
     assert_eq!(of("step-1"), Vec::<&str>::new());
 }

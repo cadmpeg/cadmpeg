@@ -641,19 +641,19 @@ the local-system-suffix form, and the placement-complete positional
 torus/sphere form all reject?
 
 **Known.** `creo_prt.md` §3.3 places a type-26 positional row through the
-inline-carrier form, the local-system-suffix form, and the placement-complete
-positional torus/sphere form (`decode_positional_torus_frame`,
-`crates/cadmpeg-codec-creo/src/surface.rs:6644-6679`). A row whose
+inline-carrier form, the placement-complete positional torus/sphere form, and
+the local-system-suffix fallback (`decode_positional_torus_frame`,
+`crates/cadmpeg-codec-creo/src/surface.rs`). A row whose
 envelope-closing `e3` is followed by the general orthonormal rotation matrix of
 §3.3 and the two radius slots is admitted when the matrix columns form a
 right-handed unit frame and the radius slots consume the body. The
 placement-complete form matches a unique envelope-closing `e3` followed by a
-twelve-slot local system (first-coordinate lane before positional row lane, with `41 <tail7>`
-reconstructing `bf <tail7>`) and two terminal radius slots in the type-26
-radius-slot lane (`0d` for `0.25`, `2d <tail7>` for `40 <tail7>`,
-`crates/cadmpeg-codec-creo/src/scalar.rs:1005-1015`). It accepts
+twelve-slot local system (positive DICT prefixes `4b..59`, `19`/`32`/`41`
+sub-unit forms, surface-row tiny literals, first-coordinate lane, then
+positional row lane) and two terminal radius slots in the type-26 radius-slot
+lane (`0d` for `0.25`, `2d <tail7>` for `40 <tail7>`). It accepts
 `major_radius >= 0.0` (sphere when `0`, torus when positive) and
-`minor_radius > 0.0`.
+`minor_radius > 0.0`, and takes precedence over the unverified suffix fallback.
 
 **Need.** Type-26 positional rows that all three forms reject, with
 independently known center, axis, and radii.
@@ -717,8 +717,11 @@ domain bounds, and boundary-curve records.
 **Question.** Which stored fields bind a hole boundary curve to an owned
 plane/sample pair or ordered circle parameter interval?
 
-**Known.** Hole curve rows can retain an unresolved owned plane/sample pair or
-ordered circle interval (`geometry.hole-circle-interval-unresolved`), and hole
+**Known.** Class-911 `type = 0` hole curves between a plane and a same-feature
+cylinder or circular cone resolve their oriented circle parameter interval from
+complete paired two-chart samples (`creo_prt.md` §5). Other hole curve rows
+without an owned plane/cylinder or plane/cone sample pair or ordered circle
+interval remain native (`geometry.hole-circle-interval-unresolved`), and hole
 generators without a complete carrier record remain unresolved
 (`geometry.hole-generator-unresolved`).
 
@@ -1530,7 +1533,12 @@ components to the same body identity and model scope?
 
 **Known.** Connected face components are not material-body identities. A
 solid-root `next_geom_ptr` chain can cross disconnected shell components.
-Legacy `frst_geom_ptr` is separate from the quilt discriminator. Modern
+Legacy `frst_geom_ptr` is separate from the quilt discriminator; when
+`Sld_GeomDepend.frst_geom_ptr` is positive and its complete `next_geom_ptr`
+chain closes over unique visible `srf_array` rows, that chain assigns the
+solid body and active `Sld_VisGeom.active_geom.qlt_array` chains outside it
+remain native as quilt-owned faces. Quilt-only legacy files with
+`frst_geom_ptr = 0` and modern `body_array` multibody rosters remain open. Modern
 `body_array` rows distinguish `body_id` from their first material-geometry
 reference. In ND layouts, the `srf_array` row owner (`list_id`, `list_type`)
 assigns each visible face to its body (`creo_prt.md` §3 and §5); grouping

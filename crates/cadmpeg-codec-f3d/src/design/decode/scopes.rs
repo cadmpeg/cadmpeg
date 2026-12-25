@@ -34,6 +34,7 @@ pub(crate) mod extrude;
 pub(crate) mod fillet_set;
 mod fixed_parameters;
 mod fold;
+mod full_round;
 mod geometric_relationship;
 pub(super) mod hole;
 mod item_name;

@@ -3,10 +3,8 @@
 
 use crate::history::scope_histories::bind_scope_histories;
 use crate::history_records::{AsmDeltaState, AsmHistoricalTopology, AsmHistory};
-use crate::records::entity_header::{DesignFeatureTimeline, DesignTimelineFrame};
+use crate::records::entity_header::DesignFeatureTimeline;
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
-use crate::records::identity::Located;
-use crate::records::references::DesignClassTag;
 
 const STREAM: &str = "f3d:Design/BulkStream.dat";
 
@@ -59,24 +57,8 @@ fn scope(record: u32, previous: i64, state: i64) -> DesignParameterScope {
 }
 
 fn timeline(records: &[u32]) -> DesignFeatureTimeline {
-    DesignFeatureTimeline::try_new(
-        crate::ids::native_design_feature_timeline_id_in_stream(STREAM, 5),
-        DesignTimelineFrame::test_items(
-            5,
-            records
-                .iter()
-                .map(|&record| Located {
-                    value: u64::from(record),
-                    offset: 0,
-                })
-                .collect(),
-        ),
-        DesignClassTag::try_from("256".to_owned()).unwrap(),
-        std::num::NonZeroU64::new(4).unwrap(),
-        0,
-        std::num::NonZeroU64::new(3).unwrap(),
-    )
-    .unwrap()
+    let items: Vec<u64> = records.iter().map(|&record| u64::from(record)).collect();
+    crate::design::test_support::timeline_with(STREAM, 5, 4, 0, 3, &items)
 }
 
 fn bind(

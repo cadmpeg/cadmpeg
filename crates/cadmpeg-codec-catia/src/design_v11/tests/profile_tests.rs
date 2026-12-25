@@ -219,15 +219,16 @@ fn extrudes(result: &EditableDecodeResult) -> Vec<(&str, &Extrude)> {
 
 fn assert_takes_whole_sketch(result: &EditableDecodeResult) {
     let sketch = result.ir().design.sketches[0].id.clone();
-    let (object_ref, extrude) = extrudes(result)[0];
+    let (_, extrude) = extrudes(result)[0];
     assert_eq!(
         extrude.profile,
         selections::named(Anchor::Input, vec![Picked::new(PickTarget::Sketch(sketch))]).unwrap()
     );
-    assert!(has_loss(
+    assert!(!has_loss(result, CatiaLossCode::DesignProfileUnread, ""));
+    assert!(!has_loss(
         result,
-        CatiaLossCode::DesignProfileContoursAssumed,
-        object_ref
+        CatiaLossCode::DesignProfileIdentityMismatch,
+        ""
     ));
     assert_design_survives_cadir(result.ir());
 }
@@ -236,10 +237,6 @@ fn assert_profiles_unread(result: &EditableDecodeResult, case: &str, expect_loss
     for (_, extrude) in extrudes(result) {
         assert_eq!(extrude.profile, selections::unread(Anchor::Input), "{case}");
     }
-    assert!(
-        !has_loss(result, CatiaLossCode::DesignProfileContoursAssumed, ""),
-        "{case}"
-    );
     assert_eq!(
         has_loss(result, CatiaLossCode::DesignProfileUnread, ""),
         expect_loss,
@@ -278,14 +275,10 @@ fn a_sketch_that_two_features_select_gives_both_the_profile() {
         vec![Picked::new(PickTarget::Sketch(sketch.id.clone()))],
     )
     .unwrap();
-    for (object_ref, extrude) in extrudes {
+    for (_, extrude) in extrudes {
         assert_eq!(extrude.profile, expected);
-        assert!(has_loss(
-            &result,
-            CatiaLossCode::DesignProfileContoursAssumed,
-            object_ref
-        ));
     }
+    assert!(!has_loss(&result, CatiaLossCode::DesignProfileUnread, ""));
 }
 
 #[test]
@@ -375,7 +368,7 @@ fn a_profile_that_is_not_one_profile_record_with_one_sketch_is_unread() {
     let non_sketch = profile_part(&[9, 5], PAD, &[0xfe], profile_of_five(PAD, &[4]));
     assert!(!has_loss(
         &non_sketch,
-        CatiaLossCode::DesignProfileContoursAssumed,
+        CatiaLossCode::DesignProfileUnread,
         ""
     ));
     let other_owner = profile_part(&[9, 5], PAD, &[0xfe], vec![pad(&[11]), profile(11, 3)]);
@@ -427,11 +420,6 @@ fn a_profile_member_of_another_identity_takes_no_sketch() {
         &result,
         CatiaLossCode::DesignProfileIdentityMismatch,
         &format!("member {other}, body {}", listed_identity(9))
-    ));
-    assert!(!has_loss(
-        &result,
-        CatiaLossCode::DesignProfileContoursAssumed,
-        ""
     ));
     assert!(!has_loss(&result, CatiaLossCode::DesignProfileUnread, ""));
     assert_design_survives_cadir(result.ir());

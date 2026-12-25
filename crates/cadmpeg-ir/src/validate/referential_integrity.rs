@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Registry-driven validation of every typed entity reference.
 
-use super::record_finding;
+use super::{message_names, record_finding};
 use crate::document::CadIr;
 use crate::index::identities::IdentitySet;
 use crate::report::{
@@ -48,7 +48,7 @@ impl OwnerFindings {
         self.by_owner.get(owner).is_some_and(|positions| {
             positions
                 .iter()
-                .any(|&position| findings[position].message.contains(target))
+                .any(|&position| message_names(&findings[position].message, target))
         })
     }
 }
@@ -144,6 +144,7 @@ fn check_typed_references_impl<'s, 'a: 's>(
     > = std::collections::HashMap::default();
     if !state_targets.is_empty() {
         let states = states();
+        states.check_read()?;
         let mut evaluations = std::collections::HashMap::new();
         for evaluation in ir
             .design
@@ -316,7 +317,7 @@ fn check_arena_threshold<T: EntitySchema + Sync>(
     if chunks.len() < 2 {
         return check_entity_slice(ctx, entities, targets, owned, findings);
     }
-    let forks = ctx.fork_each(workers, &chunks, |fork_ctx, &chunk| {
+    let checked = ctx.fork_prefix(workers, &chunks, |fork_ctx, &chunk| {
         let mut local_owned = OwnerFindings::default();
         let mut local_findings = Vec::new();
         let mut chunk_entries: Vec<(Option<String>, Finding)> = Vec::new();
@@ -376,29 +377,14 @@ fn check_arena_threshold<T: EntitySchema + Sync>(
         }
         Some(chunk_entries)
     });
-    if forks.is_empty() {
-        return check_entity_slice(ctx, entities, targets, owned, findings);
-    }
-    let mut committed = 0;
-    for forked in forks {
-        if !ctx.commit_fork(&forked) {
-            return check_entity_slice(
-                ctx,
-                &entities[committed * chunk_size..],
-                targets,
-                owned,
-                findings,
-            );
-        }
-        committed += 1;
-        for (target, finding) in forked.value {
-            if let (Some(target), Some(owner)) = (&target, &finding.entity) {
-                if owned.names(findings, owner, target) {
-                    continue;
-                }
+    let committed = checked.len();
+    for (target, finding) in checked.into_iter().flatten() {
+        if let (Some(target), Some(owner)) = (&target, &finding.entity) {
+            if owned.names(findings, owner, target) {
+                continue;
             }
-            findings.push(finding);
         }
+        findings.push(finding);
     }
     if committed < chunks.len() {
         return check_entity_slice(
@@ -562,10 +548,11 @@ mod tests {
             .records = crate::document::Topology::default();
         findings.clear();
         check_typed_references(&ctx, &ir, &ModelIndex::build(&ir), &mut findings).unwrap();
-        assert!(findings
-            .iter()
-            .any(|finding| finding.entity.as_deref() == Some(owner.as_str())
-                && finding.message.contains(body.as_str())));
+        assert!(findings.iter().any(|finding| {
+            finding.rule.as_str() == "referential_integrity.unresolved-typed-reference"
+                && finding.entity.as_deref() == Some(owner.as_str())
+                && finding.message.contains(body.as_str())
+        }));
 
         let target = InstanceTarget {
             entity: PmiTarget::Body { body: body.clone() },
@@ -585,7 +572,8 @@ mod tests {
             findings
                 .iter()
                 .filter(|finding| {
-                    finding.entity.as_deref() == Some(annotation_id.as_str())
+                    finding.rule.as_str() == "referential_integrity.unresolved-typed-reference"
+                        && finding.entity.as_deref() == Some(annotation_id.as_str())
                         && finding.message.contains(body.as_str())
                 })
                 .count(),
@@ -634,6 +622,52 @@ mod tests {
                 && finding.entity.as_deref() == Some(owner.as_str())
                 && finding.message == format!("unresolved typed reference {missing}")
         }));
+    }
+
+    #[test]
+    fn a_missing_target_whose_identity_begins_or_ends_another_one_is_reported() {
+        let mut ir = crate::CadIr::empty();
+        let listed = [
+            "atest:model:shell#1",
+            "test:model:shell#1.5",
+            "test:model:shell#10",
+            "test:model:shell#1",
+        ];
+        ir.geometry.regions.push(crate::topology::Region::new(
+            "test:model:region#owner".try_into().unwrap(),
+            "test:model:body#owner".try_into().unwrap(),
+            listed.iter().map(|id| (*id).try_into().unwrap()).collect(),
+        ));
+        let identities = crate::index::identities::BorrowedIdentities::<()>::new();
+        let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+        let mut findings = Vec::new();
+        check_typed_references(&ctx, &ir, &identities, &mut findings).unwrap();
+        for target in listed {
+            assert!(
+                findings
+                    .iter()
+                    .any(|finding| finding.message.ends_with(&format!(" {target}"))),
+                "{target}: {findings:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_message_names_an_identity_between_punctuation() {
+        use crate::validate::message_names;
+        let id = "test:model:face#1";
+        for named in [
+            id.to_owned(),
+            format!("face `{id}`"),
+            format!("missing coedge-pcurves reference '{id}'"),
+            format!("two faces ({id}), {id}."),
+            format!("{id}'s loops"),
+        ] {
+            assert!(message_names(&named, id), "{named}");
+        }
+        for other in [format!("{id}0"), format!("{id}.5"), format!("a{id}")] {
+            assert!(!message_names(&other, id), "{other}");
+        }
     }
 
     #[test]
