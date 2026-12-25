@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The frame of a solved direction with two components.
 
-use crate::records::feature::direction_frame::{DesignDirectionFrame, DesignDirectionLocator};
 use crate::test_support::{indexed_header, push_reference_u64};
+use cadmpeg_f3d_native::records::feature::direction_frame::{
+    DesignDirectionFrame, DesignDirectionLocator,
+};
 
 const ABOUT_X: [[f64; 4]; 3] = [
     [1.0, 0.0, 0.0, 5.0],

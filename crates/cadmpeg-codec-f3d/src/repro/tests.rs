@@ -28,7 +28,8 @@ fn repro_xref_stream_keeps_occurrence_and_member_joins() {
         "entity_suffix":7, "entity_suffix_offset":24,
         "blob_name":"BREP.PLANTED_FILE.smb", "blob_name_offset":32
     });
-    let _: crate::records::bodies::DesignBodyBinding = json::from_value(original.clone()).unwrap();
+    let _: cadmpeg_f3d_native::records::bodies::DesignBodyBinding =
+        json::from_value(original.clone()).unwrap();
     let replacements = binding_redactions(&original);
     original["stream"] = cadmpeg_core::json!(replacements["PLANTED_SOURCE/Design1/BulkStream.dat"]);
     original["id"] = cadmpeg_core::json!(format!(
@@ -36,7 +37,8 @@ fn repro_xref_stream_keeps_occurrence_and_member_joins() {
         replacements["f3d:PLANTED_CONTEXT/occurrence-7@PLANTED_SOURCE/Design1/BulkStream.dat"]
     ));
     original["blob_name"] = cadmpeg_core::json!(replacements["BREP.PLANTED_FILE.smb"]);
-    let _: crate::records::bodies::DesignBodyBinding = json::from_value(original.clone()).unwrap();
+    let _: cadmpeg_f3d_native::records::bodies::DesignBodyBinding =
+        json::from_value(original.clone()).unwrap();
     assert!(original["id"].as_str().unwrap().contains("/occurrence-7@"));
     assert!(!original.to_string().contains("PLANTED"));
 }

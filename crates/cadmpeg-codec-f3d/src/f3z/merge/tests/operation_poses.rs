@@ -9,10 +9,10 @@ use cadmpeg_ir::transform::Transform;
 use cadmpeg_test_support::assembly::translation;
 
 use crate::loss::F3dLossCode;
-use crate::records::feature::assembly_features::{
+use crate::xref::operation_pose::OperationPose;
+use cadmpeg_f3d_native::records::feature::assembly_features::{
     DesignComponentOccurrence, DesignComponentOccurrenceDraft, DesignComponentOccurrencePlacement,
 };
-use crate::xref::operation_pose::OperationPose;
 
 const CARRIER: &str = "f3d:Design1/BulkStream.dat:design-component-occurrence#10";
 

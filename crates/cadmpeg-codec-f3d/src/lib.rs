@@ -81,7 +81,6 @@
 
 mod act;
 mod brep;
-mod bytes;
 mod cam;
 mod clock;
 mod container;
@@ -92,22 +91,17 @@ mod dialect;
 mod f3z;
 mod f3z_observer;
 mod geometry_admission;
-mod scoped;
 pub use f3z::{F3zDecodedMember, F3zMember, F3zMemberKind, F3zSession};
 pub use f3z_observer::{observe_f3z_members, F3zMemberObserver, F3zPhase};
 mod history;
-mod history_records;
-mod ids;
 /// Byte-offset constants generated from `docs/layouts/f3d.toml`.
 mod layout;
 mod loss;
 mod manifest;
 mod materials;
 mod metastream;
-mod native;
 mod paramesh;
 mod record_ids;
-mod records;
 mod report;
 mod repro;
 mod scan;

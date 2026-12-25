@@ -3,9 +3,9 @@
 
 use super::face_boundaries::face_deletions_across_state_chain;
 use super::face_operand_history::FaceOperandTransition;
-use crate::history_records::AsmHistoricalTopology;
-use crate::records::feature::full_round::DesignFullRoundFace;
-use crate::records::topology::face::DesignFaceOperand;
+use cadmpeg_f3d_native::history_records::AsmHistoricalTopology;
+use cadmpeg_f3d_native::records::feature::full_round::DesignFullRoundFace;
+use cadmpeg_f3d_native::records::topology::face::DesignFaceOperand;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::report::loss::LossNote;
 use std::collections::HashSet;
@@ -121,7 +121,7 @@ fn bounds_hold(topology: &AsmHistoricalTopology, face: i64, point: Point3) -> bo
 #[cfg(test)]
 mod tests {
     use super::deleted_face_at;
-    use crate::history_records::{
+    use cadmpeg_f3d_native::history_records::{
         AsmHistoricalCarrierBinding, AsmHistoricalCylinder, AsmHistoricalEnvelope,
         AsmHistoricalPlane, AsmHistoricalTopology,
     };

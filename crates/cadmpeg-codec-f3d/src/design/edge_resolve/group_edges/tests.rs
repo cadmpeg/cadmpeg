@@ -18,7 +18,7 @@ fn a_member_gives_up_the_edge_that_a_later_member_needs() {
 #[test]
 fn only_a_blend_proven_group_assumes_member_order_and_charges_a_loss() {
     use super::{bind, BindInputs, GroupEdges};
-    use crate::records::topology::construction::DesignConstructionOperandGroup;
+    use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
     let group: DesignConstructionOperandGroup = json::from_value(cadmpeg_core::json!({
         "id": "f3d:test:group-2",
         "scope_record_index": 1, "scope_reference_ordinal": 0,

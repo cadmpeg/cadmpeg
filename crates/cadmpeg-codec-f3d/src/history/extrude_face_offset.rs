@@ -7,7 +7,7 @@
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::Length;
 
-use crate::history_records::AsmHistoricalTopology;
+use cadmpeg_f3d_native::history_records::AsmHistoricalTopology;
 
 pub(crate) fn along_travel(
     stored: Length,

@@ -61,7 +61,7 @@ fn record_header_primary_index_overrides_a_header_shaped_payload() {
         let _ctx = cadmpeg_core::decode::test_support::service_decode_context();
         let headers = crate::design::decode::sketch::decode_related_record_headers(
             scan,
-            &[(crate::ids::native_scope(bulk_name), 7)],
+            &[(cadmpeg_f3d_native::ids::native_scope(bulk_name), 7)],
         )
         .unwrap();
         assert_eq!(headers.len(), 1);
