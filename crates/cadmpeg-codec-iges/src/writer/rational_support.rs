@@ -1002,10 +1002,9 @@ fn restated_support(
     };
     let u_arc = turn_arc([u_start, u_end])?;
     match form.profile {
-        RevolvedProfile::Ruled { radius, .. } => {
-            let tolerance = ANGULAR_TOLERANCE * radius.max(1.0);
-            let ends = [v_start, v_end].map(|v| form.radius_at(v));
-            if ends.iter().any(|end| *end < -tolerance) || ends.iter().all(|end| *end <= 0.0) {
+        RevolvedProfile::Ruled { .. } => {
+            let ends = [v_start, v_end].map(|v| form.end_radius(v));
+            if ends.iter().any(|end| *end < 0.0) || ends.iter().all(|end| *end <= 0.0) {
                 return None;
             }
         }

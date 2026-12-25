@@ -123,7 +123,8 @@ impl RevolvedForm {
     /// parameters.
     ///
     /// A ruled profile that passes the apex of a cone gives a surface that
-    /// passes it too. `turn_periodic` states the periodic flag of `u`, and
+    /// passes it too, and one that ends there ([`Self::end_radius`]) gives a row
+    /// of equal poles. `turn_periodic` states the periodic flag of `u`, and
     /// `normal_reversed` the flag of the surface.
     ///
     /// # Errors
@@ -149,7 +150,7 @@ impl RevolvedForm {
         // The signed radius, the height and the weight of each profile pole.
         let (profile, ratio, along) = match self.profile {
             RevolvedProfile::Ruled { ratio, .. } => {
-                let along = v.map(|v| (self.radius_at(v), self.height_at(v), NonZeroReal::ONE));
+                let along = v.map(|v| (self.end_radius(v), self.height_at(v), NonZeroReal::ONE));
                 (None, ratio, along.to_vec())
             }
             RevolvedProfile::Circular { offset, radius } => {
@@ -192,6 +193,10 @@ impl RevolvedForm {
     }
 }
 
+/// Largest signed radius, per unit of the radius at the origin and at least per
+/// millimetre, at which the end of a ruled profile is the apex of its cone.
+const EPS_APEX: f64 = std::f64::consts::TAU * 1.0e-12;
+
 /// Largest signed radius, per unit of the lengths that make it up and at least
 /// per millimetre, at which a section of a [`RevolvedForm`] counts as a point.
 /// The latitude of a point near a pole of a sphere is known to about the square
@@ -199,6 +204,22 @@ impl RevolvedForm {
 const EPS_POLE: f64 = 1.0e-7;
 
 impl RevolvedForm {
+    /// The signed radius at `v` where a patch ends there: [`Self::radius_at`],
+    /// and zero at the apex of a cone, whose parameter is known to rounding
+    /// only. The residue there would turn the tip over.
+    #[must_use]
+    pub fn end_radius(&self, v: f64) -> f64 {
+        let end = self.radius_at(v);
+        match self.profile {
+            RevolvedProfile::Ruled { radius, slope, .. }
+                if slope != 0.0 && end.abs() <= EPS_APEX * radius.abs().max(1.0) =>
+            {
+                0.0
+            }
+            RevolvedProfile::Ruled { .. } | RevolvedProfile::Circular { .. } => end,
+        }
+    }
+
     /// Whether the section at the second parameter `v` is a point on the axis:
     /// a pole of a sphere or a torus, or the apex of a cone. The angle has no
     /// value there.
@@ -300,6 +321,27 @@ mod tests {
         let horn = TorusSurface::try_new(origin, axis, reference, 2.0, 2.0).expect("torus");
         assert!(RevolvedForm::from(&horn).is_pole(PI));
     }
+
+    #[test]
+    fn a_patch_that_ends_at_the_apex_has_one_point_there() {
+        let origin = Point3::new(1.0, -2.0, 0.5);
+        let axis = Vector3::new(0.0, 0.0, 1.0);
+        let reference = Vector3::new(1.0, 0.0, 0.0);
+        let cone = ConeSurface::try_new(origin, axis, reference, 3.0, 1.0, 0.7).expect("cone");
+        let form = RevolvedForm::from(&cone);
+        let apex = -3.0 / 0.7_f64.tan();
+        // The rounded parameter of the apex lies past it.
+        assert!(form.radius_at(apex) < 0.0);
+        let turn = RationalArc::circular([0.0, PI], [0.0, PI]).expect("turn");
+        for v in [apex, apex - 1.0e-12] {
+            let patch = form.patch(turn, false, [v, 1.0], false).expect("patch");
+            let tip = Point3::new(origin.x, origin.y, origin.z + v);
+            let poles = patch.surface.poles();
+            assert!(poles.iter().step_by(2).all(|pole| pole.get() == tip));
+        }
+        assert!(form.end_radius(apex - 1.0e-3) < 0.0);
+    }
+
     #[test]
     fn a_patch_equals_its_surface_over_the_box() {
         let origin = Point3::new(1.0, -2.0, 0.5);
