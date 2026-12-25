@@ -1154,6 +1154,7 @@ fn payload_bearing_dimension_companion_uses_the_governing_dimension_frame() {
                 )
                 .unwrap(),
             },
+            driving: None,
             native_ref: Some(frame),
         });
     assert_eq!(count(&typed, &sketches), 0);
