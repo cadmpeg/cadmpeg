@@ -721,6 +721,89 @@ impl Incidence {
     }
 }
 
+enum SketchTask<'a> {
+    Spatial {
+        feature_idx: usize,
+        owner: FeatureId,
+        id: SpatialSketchId,
+        held: &'a SpatialRecords<'a>,
+        anchor: Anchor,
+    },
+    Planar {
+        feature_idx: usize,
+        owner: FeatureId,
+        id: SketchId,
+        held: &'a PlanarRecords<'a>,
+        anchor: Anchor,
+    },
+}
+
+fn run_sketch_task(
+    task: &SketchTask<'_>,
+    scope: &Scope<'_>,
+) -> Result<(Sketches, Vec<LossNote>), ResourceLimit> {
+    let mut local_out = Sketches::default();
+    let mut local_losses = Vec::new();
+    match task {
+        SketchTask::Spatial {
+            owner,
+            held,
+            anchor,
+            ..
+        } => {
+            spatial::restate(
+                owner,
+                held,
+                scope,
+                anchor,
+                &mut local_out,
+                &mut local_losses,
+            );
+        }
+        SketchTask::Planar {
+            owner,
+            held,
+            anchor,
+            ..
+        } => {
+            restate(
+                owner,
+                held,
+                scope,
+                anchor.clone(),
+                &mut local_out,
+                &mut local_losses,
+            )?;
+        }
+    }
+    Ok((local_out, local_losses))
+}
+
+fn apply_sketch_task(
+    features: &mut [Feature],
+    task: &SketchTask<'_>,
+    local_out: Sketches,
+    local_losses: Vec<LossNote>,
+    out: &mut Sketches,
+    losses: &mut Vec<LossNote>,
+) {
+    out.append(local_out);
+    losses.extend(local_losses);
+    match task {
+        SketchTask::Spatial {
+            feature_idx, id, ..
+        } => {
+            features[*feature_idx].definition.operation =
+                FeatureOperation::SpatialSketch(id.clone());
+        }
+        SketchTask::Planar {
+            feature_idx, id, ..
+        } => {
+            features[*feature_idx].definition.operation = FeatureOperation::Sketch(id.clone());
+        }
+    }
+}
+
 pub(super) fn project(
     scope: &Scope<'_>,
     features: &mut [Feature],
@@ -729,7 +812,8 @@ pub(super) fn project(
 ) -> Result<(), ResourceLimit> {
     let mut restated = BTreeSet::new();
     let mut spatial = BTreeSet::new();
-    for feature in features {
+    let mut tasks = Vec::new();
+    for (feature_idx, feature) in features.iter().enumerate() {
         let (planar, space) = match &feature.definition.operation {
             FeatureOperation::Sketch(id) => (Some(id), None),
             FeatureOperation::SpatialSketch(id) => (None, Some(id)),
@@ -753,10 +837,15 @@ pub(super) fn project(
             .filter(|id| !spatial.contains(*id))
             .and_then(|id| scope.records.spatial.get(id))
         {
-            let id = &held.sketch.id;
+            let id = held.sketch.id.clone();
             spatial.insert(id.clone());
-            spatial::restate(&feature.id, held, scope, &anchor, out, losses);
-            feature.definition.operation = FeatureOperation::SpatialSketch(id.clone());
+            tasks.push(SketchTask::Spatial {
+                feature_idx,
+                owner: feature.id.clone(),
+                id,
+                held,
+                anchor,
+            });
             continue;
         }
         let Some(held) = planar
@@ -765,10 +854,76 @@ pub(super) fn project(
         else {
             continue;
         };
-        let id = &held.sketch.id;
+        let id = held.sketch.id.clone();
         restated.insert(id.clone());
-        restate(&feature.id, held, scope, anchor, out, losses)?;
-        feature.definition.operation = FeatureOperation::Sketch(id.clone());
+        tasks.push(SketchTask::Planar {
+            feature_idx,
+            owner: feature.id.clone(),
+            id,
+            held,
+            anchor,
+        });
+    }
+    let workers = cadmpeg_core::parallelism();
+    if workers > 1 && tasks.len() >= 64 {
+        let chunk_size = tasks.len().div_ceil(workers).max(16);
+        let chunks: Vec<&[SketchTask<'_>]> = tasks.chunks(chunk_size).collect();
+        let Scope {
+            placed,
+            ctx,
+            records,
+            incidence,
+            linear,
+            definition,
+            unordered,
+            parameters,
+        } = *scope;
+        let forks = ctx.fork_each(workers, &chunks, |local, chunk| {
+            let local_scope = Scope {
+                placed,
+                ctx: local,
+                records,
+                incidence,
+                linear,
+                definition,
+                unordered,
+                parameters,
+            };
+            let mut batch = Vec::with_capacity(chunk.len());
+            for (offset, task) in chunk.iter().enumerate() {
+                let (local_out, local_losses) = run_sketch_task(task, &local_scope).ok()?;
+                batch.push((offset, local_out, local_losses));
+            }
+            Some(batch)
+        });
+        let mut committed_chunks = 0;
+        for (chunk, fork) in chunks.iter().zip(forks) {
+            if !scope.ctx.commit_fork(&fork) {
+                break;
+            }
+            for (offset, local_out, local_losses) in fork.value {
+                apply_sketch_task(
+                    features,
+                    &chunk[offset],
+                    local_out,
+                    local_losses,
+                    out,
+                    losses,
+                );
+            }
+            committed_chunks += 1;
+        }
+        for chunk in &chunks[committed_chunks..] {
+            for task in *chunk {
+                let (local_out, local_losses) = run_sketch_task(task, scope)?;
+                apply_sketch_task(features, task, local_out, local_losses, out, losses);
+            }
+        }
+        return Ok(());
+    }
+    for task in &tasks {
+        let (local_out, local_losses) = run_sketch_task(task, scope)?;
+        apply_sketch_task(features, task, local_out, local_losses, out, losses);
     }
     Ok(())
 }
@@ -1174,3 +1329,127 @@ fn mint(
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod parallel_project_tests {
+    use super::*;
+    use cadmpeg_core::decode::{DecodeArena, DecodePolicy};
+    use cadmpeg_ir::design::feature::FeatureDefinition;
+
+    #[test]
+    fn parallel_project_matches_serial_and_deduplicates_sketches() {
+        let count = 64_usize;
+        let planar_records: Vec<sketches::Sketch> = (0..count)
+            .map(|idx| sketches::Sketch {
+                id: SketchId::mint(format!("f3d:model:sketch#{idx}")).unwrap(),
+                name: Some(format!("Sketch{idx}")),
+                visible: None,
+                frame: crate::design::test_support::sketch_frame(),
+                origin: None,
+                profiles: Vec::new(),
+                native_ref: None,
+            })
+            .collect();
+        let stored_sketches = sketches::Sketches {
+            planar: planar_records,
+            ..Default::default()
+        };
+        let records = Records::new(&stored_sketches, &[]);
+        let placed = Placed::new();
+        let incidence = Incidence::default();
+        let def_id = ProductDefinitionId::mint("f3d:model:component#root").unwrap();
+        let unordered = BTreeSet::new();
+        let make_features = || -> Vec<Feature> {
+            let feature = |id: String, sketch: String| Feature {
+                id: FeatureId::mint(id).unwrap(),
+                name: None,
+                suppressed: None,
+                definition: FeatureDefinition {
+                    operation: FeatureOperation::Sketch(SketchId::mint(sketch).unwrap()),
+                    assembly: None,
+                    refine: None,
+                    fuzzy_tolerance: None,
+                },
+                placement: None,
+                component: None,
+                driven_by: None,
+                unstated: None,
+                native_ref: None,
+            };
+            let mut features: Vec<Feature> = (0..count)
+                .map(|idx| {
+                    feature(
+                        format!("f3d:model:feature#sketch:{idx}"),
+                        format!("f3d:model:sketch#{idx}"),
+                    )
+                })
+                .collect();
+            features.push(feature(
+                "f3d:model:feature#sketch:dup".to_owned(),
+                "f3d:model:sketch#0".to_owned(),
+            ));
+            features
+        };
+
+        let arena_p = DecodeArena::new();
+        let (ctx_p, _) =
+            DecodeContext::from_root_bytes(b"p", &arena_p, &DecodePolicy::desktop()).unwrap();
+        let scope_p = Scope {
+            placed: &placed,
+            ctx: &ctx_p,
+            records: &records,
+            incidence: &incidence,
+            linear: 1e-6,
+            definition: &def_id,
+            unordered: &unordered,
+            parameters: &[],
+        };
+        let mut features_p = make_features();
+        let mut out_p = Sketches::default();
+        let mut losses_p = Vec::new();
+        project(&scope_p, &mut features_p, &mut out_p, &mut losses_p).unwrap();
+
+        let arena_s = DecodeArena::new();
+        let (ctx_s, _) =
+            DecodeContext::from_root_bytes(b"s", &arena_s, &DecodePolicy::desktop()).unwrap();
+        let scope_s = Scope {
+            placed: &placed,
+            ctx: &ctx_s,
+            records: &records,
+            incidence: &incidence,
+            linear: 1e-6,
+            definition: &def_id,
+            unordered: &unordered,
+            parameters: &[],
+        };
+        let features_s = make_features();
+        let mut out_s = Sketches::default();
+        let mut losses_s = Vec::new();
+        let mut seen = BTreeSet::new();
+        for (idx, feature) in features_s.iter().enumerate() {
+            let FeatureOperation::Sketch(id) = &feature.definition.operation else {
+                continue;
+            };
+            if !seen.insert(id.clone()) {
+                continue;
+            }
+            let held = scope_s.records.planar.get(id).unwrap();
+            let task = SketchTask::Planar {
+                feature_idx: idx,
+                owner: feature.id.clone(),
+                id: id.clone(),
+                held,
+                anchor: Anchor::Input,
+            };
+            let (local_out, local_losses) = run_sketch_task(&task, &scope_s).unwrap();
+            out_s.append(local_out);
+            losses_s.extend(local_losses);
+        }
+
+        assert_eq!(out_p.records.len(), count);
+        assert_eq!(out_p.records, out_s.records);
+        assert_eq!(out_p.entities, out_s.entities);
+        assert_eq!(out_p.constraints, out_s.constraints);
+        assert_eq!(losses_p, losses_s);
+    }
+}

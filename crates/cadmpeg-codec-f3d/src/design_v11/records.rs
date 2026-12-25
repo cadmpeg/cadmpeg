@@ -226,6 +226,7 @@ impl BodySlotIndex {
                 }
             }
         }
+        let mut needed_topologies: BTreeSet<(usize, usize)> = BTreeSet::new();
         for scope in scopes {
             let Some(state_id) = scope.history_state_id() else {
                 continue;
@@ -273,7 +274,7 @@ impl BodySlotIndex {
             if !may_query_tails {
                 continue;
             }
-            for (h_idx, indexed_history) in out.histories.iter_mut().enumerate() {
+            for (h_idx, indexed_history) in out.histories.iter().enumerate() {
                 let links = &indexed_history.links;
                 let previous = scope
                     .previous_history_state_id()
@@ -284,25 +285,51 @@ impl BodySlotIndex {
                     continue;
                 };
                 if indexed_history.states[prev_idx].bodies.is_none() {
-                    let history = &histories[h_idx];
-                    indexed_history.states[prev_idx].bodies = history
-                        .topology(&history.states()[prev_idx])
-                        .map(|topology| topology.bodies.to_vec());
+                    needed_topologies.insert((h_idx, prev_idx));
                 }
             }
         }
         if !creator_state_ids.is_empty() {
-            for (h_idx, indexed_history) in out.histories.iter_mut().enumerate() {
+            for (h_idx, indexed_history) in out.histories.iter().enumerate() {
                 for &state_id in &creator_state_ids {
                     let Some(state_idx) = indexed_history.links.state(state_id) else {
                         continue;
                     };
                     if indexed_history.states[state_idx].bodies.is_none() {
-                        let history = &histories[h_idx];
-                        indexed_history.states[state_idx].bodies = history
+                        needed_topologies.insert((h_idx, state_idx));
+                    }
+                }
+            }
+        }
+        if !needed_topologies.is_empty() {
+            let total_tasks = needed_topologies.len();
+            let mut by_history: std::collections::BTreeMap<usize, Vec<usize>> =
+                std::collections::BTreeMap::new();
+            for (h_idx, state_idx) in needed_topologies {
+                by_history.entry(h_idx).or_default().push(state_idx);
+            }
+            let groups: Vec<(usize, Vec<usize>)> = by_history.into_iter().collect();
+            let workers = cadmpeg_core::parallelism();
+            let resolve_group = |(h_idx, states): &(usize, Vec<usize>)| {
+                let history = &histories[*h_idx];
+                states
+                    .iter()
+                    .map(|&state_idx| {
+                        let bodies = history
                             .topology(&history.states()[state_idx])
                             .map(|topology| topology.bodies.to_vec());
-                    }
+                        (state_idx, bodies)
+                    })
+                    .collect::<Vec<_>>()
+            };
+            let resolved = if workers > 1 && groups.len() >= 2 && total_tasks >= 16 {
+                Schedule::at_once(workers).map(groups.len(), |idx| resolve_group(&groups[idx]))
+            } else {
+                groups.iter().map(resolve_group).collect()
+            };
+            for ((h_idx, _), entries) in groups.into_iter().zip(resolved) {
+                for (state_idx, bodies) in entries {
+                    out.histories[h_idx].states[state_idx].bodies = bodies;
                 }
             }
         }

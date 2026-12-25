@@ -3,6 +3,7 @@
 
 use std::cell::Cell;
 use std::io::SeekFrom;
+use std::sync::Arc;
 
 use crate::{CodecError, ReadSeek};
 
@@ -32,6 +33,7 @@ pub struct DecodeContext<'a> {
     pub(super) derived_spaces: Cell<usize>,
     pub(super) companions: Option<&'a dyn super::companion::Companions>,
     pub(super) spool: Option<&'a dyn super::spool::Spool>,
+    pub(super) root_bytes: Option<Arc<[u8]>>,
 }
 
 impl<'a> DecodeContext<'a> {
@@ -48,6 +50,27 @@ impl<'a> DecodeContext<'a> {
             derived_spaces: Cell::new(0),
             companions: None,
             spool: None,
+            root_bytes: None,
+        }
+    }
+
+    /// Attaches the caller's owned root image buffer so decoders can retain a
+    /// shared reference without copying the input bytes.
+    #[must_use]
+    pub fn with_root_arc(mut self, bytes: Arc<[u8]>) -> Self {
+        self.root_bytes = Some(bytes);
+        self
+    }
+
+    /// Returns a clone of the attached root `Arc<[u8]>` when `slice` matches
+    /// its exact span, or copies `slice` into a new `Arc<[u8]>` otherwise.
+    #[must_use]
+    pub fn retain_root_arc(&self, slice: &[u8]) -> Arc<[u8]> {
+        match &self.root_bytes {
+            Some(arc) if std::ptr::eq(arc.as_ptr(), slice.as_ptr()) && arc.len() == slice.len() => {
+                Arc::clone(arc)
+            }
+            _ => Arc::from(slice),
         }
     }
 
@@ -145,6 +168,7 @@ impl<'a> DecodeContext<'a> {
             derived_spaces: Cell::new(0),
             companions: None,
             spool: None,
+            root_bytes: None,
         };
         Ok((ctx, View::over_space(bytes, SpaceId::ROOT)))
     }
@@ -802,5 +826,34 @@ mod tests {
             .expect_err("space IDs are exhausted");
         assert!(matches!(error, crate::CodecError::NotImplemented(_)));
         assert!(ctx.register_slice(root, range).is_err());
+    }
+
+    #[test]
+    fn retain_root_arc_reuses_matching_span_and_copies_mismatch() {
+        use std::sync::Arc;
+        let arena = DecodeArena::new();
+        let bytes: Arc<[u8]> = Arc::from(&b"hello-world"[..]);
+        let (ctx, _) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
+            .expect("test input fits the policy");
+        let ctx = ctx.with_root_arc(Arc::clone(&bytes));
+
+        let reused = ctx.retain_root_arc(&bytes);
+        assert!(Arc::ptr_eq(&bytes, &reused));
+
+        let subslice = ctx.retain_root_arc(&bytes[..5]);
+        assert!(!Arc::ptr_eq(&bytes, &subslice));
+        assert_eq!(&*subslice, b"hello");
+
+        let other_bytes = b"hello-world".to_vec();
+        let copied = ctx.retain_root_arc(&other_bytes);
+        assert!(!Arc::ptr_eq(&bytes, &copied));
+        assert_eq!(&*copied, b"hello-world");
+
+        let (plain_ctx, _) =
+            DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
+                .expect("test input fits the policy");
+        let fallback = plain_ctx.retain_root_arc(&bytes);
+        assert!(!Arc::ptr_eq(&bytes, &fallback));
+        assert_eq!(&*fallback, &*bytes);
     }
 }

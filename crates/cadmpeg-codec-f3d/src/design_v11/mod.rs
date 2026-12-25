@@ -638,7 +638,6 @@ pub(crate) fn project_with_states(
     } else if !root_body_tails.is_empty() {
         index.body_tails = root_body_tails.to_vec();
     }
-    let body_tails = index.body_tails.clone();
     let inserted = merged_document.then(|| combine_tools::Inserted {
         references: &records.xref_references,
         visibilities: &records.body_visibilities,
@@ -826,6 +825,24 @@ pub(crate) fn project_with_states(
             ));
         }
     }
+    let body_tails = std::mem::take(&mut index.body_tails);
+    drop(index);
+    drop(inserted);
+    drop(sketch_records);
+    drop(incidence);
+    drop(placed);
+    drop(component_places);
+    drop(joints);
+    drop(owners);
+    drop(placers);
+    drop(hosted_prefixes);
+    drop(listing);
+    drop(restated);
+    drop(listed);
+    drop(unstated);
+    drop(spans);
+    drop(places);
+    drop(configuration_rows);
     place::names(
         &mut projected_features,
         &ir.model.occurrences,
@@ -931,6 +948,9 @@ pub(crate) fn project_with_states(
             losses,
         );
     }
+    drop(definitions);
+    drop(diameter_parameters);
+    drop(stored);
     let mut carried = Vec::new();
     let mut projected_ends = 0;
     let mut states_omitted = false;
@@ -1062,6 +1082,7 @@ fn drop_pre_state_records(records: &mut Records) {
         cadmpeg_f3d_native::records::dimension_locus_arenas::DesignDimensionNullLocusPairs::default(
         );
     records.design_configurations = Vec::new();
+    records.component_paths = Vec::new();
 }
 
 pub(crate) fn mark_incomplete_scopes(ir: &mut CadIr, losses: &mut Vec<LossNote>) {
@@ -1104,8 +1125,14 @@ pub(crate) fn mark_incomplete_scopes(ir: &mut CadIr, losses: &mut Vec<LossNote>)
 /// of the first scope of a derive operation of several scopes is that of the
 /// last of them (§3.1), where both scopes bind one ASM history.
 pub(crate) struct StateTailsIndex<'a> {
-    derived: HashMap<(&'a str, u32), &'a DesignParameterScope>,
-    thread_results: HashMap<(&'a str, u32), &'a DesignParameterScope>,
+    derived: cadmpeg_f3d_native::history_records::fast_map::FastMap<
+        (&'a str, u32),
+        &'a DesignParameterScope,
+    >,
+    thread_results: cadmpeg_f3d_native::history_records::fast_map::FastMap<
+        (&'a str, u32),
+        &'a DesignParameterScope,
+    >,
     entries: Vec<(&'a str, u32, &'a DesignParameterScope)>,
     timelines: &'a [DesignFeatureTimeline],
     contexts: states::Tails<'a>,
@@ -1134,13 +1161,18 @@ fn unlinked_derive_tails(
 
 impl<'a> StateTailsIndex<'a> {
     pub(crate) fn new(records: &'a Records) -> Self {
-        let derived = derived_base_result_scopes(
-            &records.design_parameter_scopes,
-            &records.design_feature_timelines,
-        );
+        let derived: cadmpeg_f3d_native::history_records::fast_map::FastMap<_, _> =
+            derived_base_result_scopes(
+                &records.design_parameter_scopes,
+                &records.design_feature_timelines,
+            )
+            .into_iter()
+            .collect();
         let mut entries = Vec::with_capacity(records.design_parameter_scopes.len());
-        let mut threads_by_hole: HashMap<(&'a str, u32), Option<&'a DesignParameterScope>> =
-            HashMap::new();
+        let mut threads_by_hole: cadmpeg_f3d_native::history_records::fast_map::FastMap<
+            (&'a str, u32),
+            Option<&'a DesignParameterScope>,
+        > = cadmpeg_f3d_native::history_records::fast_map::FastMap::default();
         for scope in &records.design_parameter_scopes {
             if let Some(stream) = cadmpeg_f3d_native::ids::native_stream(&scope.id) {
                 entries.push((stream, scope.record_index, scope));
@@ -1156,7 +1188,7 @@ impl<'a> StateTailsIndex<'a> {
                 }
             }
         }
-        let mut thread_results = HashMap::new();
+        let mut thread_results = cadmpeg_f3d_native::history_records::fast_map::FastMap::default();
         for &(stream, record_index, scope) in &entries {
             if scope.kind() != cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Hole
             {

@@ -337,6 +337,7 @@ pub(crate) struct ContainerScan<'a> {
     working_bytes: Option<u64>,
     deferred_members: BTreeMap<String, DecodeCheckpoint>,
     deferred_breps: BTreeMap<String, DecodeCheckpoint>,
+    retained_breps: BTreeMap<String, RetainedHistorySlot>,
     scope_entry_indices: std::collections::HashMap<String, Vec<usize>>,
     metastream_cache: std::sync::Mutex<
         std::collections::HashMap<String, std::sync::Arc<crate::metastream::MetaStream>>,
@@ -388,6 +389,7 @@ impl<'a> ContainerScan<'a> {
             working_bytes: self.working_bytes,
             deferred_members: self.deferred_members.clone(),
             deferred_breps: self.deferred_breps.clone(),
+            retained_breps: self.retained_breps.clone(),
             scope_entry_indices: self.scope_entry_indices.clone(),
             metastream_cache: std::sync::Mutex::new(std::collections::HashMap::new()),
             record_offsets_cache: std::sync::Mutex::new(std::collections::HashMap::new()),
@@ -586,6 +588,12 @@ impl<'a> ContainerScan<'a> {
     ) -> Result<Option<R>, CodecError> {
         if let Some(view) = self.entry_view(name) {
             return f(view.window()).map(Some);
+        }
+        if let Some(slot) = self.retained_breps.get(name) {
+            let held = slot.lock().ok().and_then(|guard| guard.clone());
+            if let Some(bytes) = held {
+                return f(&bytes).map(Some);
+            }
         }
         if let Some(checkpoint) = self.deferred_breps.get(name) {
             let arena = DecodeArena::new();
@@ -923,6 +931,22 @@ impl<'h> BrepSource<'h> {
             retained: retained.map(|bytes| Arc::new(std::sync::Mutex::new(Some(bytes)))),
         }))
     }
+
+    pub(crate) fn deferred_retained_slot(
+        archive: Arc<ArchiveSnapshot<'h>>,
+        name: String,
+        checkpoint: DecodeCheckpoint,
+        len: usize,
+        retained: RetainedHistorySlot,
+    ) -> Self {
+        Self::Deferred(Box::new(DeferredBrep {
+            archive,
+            name,
+            checkpoint,
+            len,
+            retained: Some(retained),
+        }))
+    }
 }
 
 impl BrepSource<'_> {
@@ -1165,6 +1189,7 @@ fn scan_in_with_arena<'a, 'h: 'a>(
         && archive.entry("DesignDescription.json").is_some();
     let mut deferred_members = BTreeMap::new();
     let mut deferred_breps = BTreeMap::new();
+    let mut retained_breps: BTreeMap<String, RetainedHistorySlot> = BTreeMap::new();
 
     let mut entries = Vec::new();
     let mut breps = Vec::new();
@@ -1431,14 +1456,17 @@ fn scan_in_with_arena<'a, 'h: 'a>(
                                 bytes: Arc::clone(&full),
                                 len: solved_len,
                             });
+                            let slot: RetainedHistorySlot =
+                                Arc::new(std::sync::Mutex::new(Some(full)));
+                            retained_breps.insert(name.clone(), Arc::clone(&slot));
                             buffers.breps.insert(
                                 name.clone(),
-                                BrepSource::deferred_retained(
+                                BrepSource::deferred_retained_slot(
                                     Arc::clone(&archive),
                                     name.clone(),
                                     checkpoint.clone(),
                                     len,
-                                    Some(full),
+                                    slot,
                                 ),
                             );
                         } else {
@@ -1542,14 +1570,17 @@ fn scan_in_with_arena<'a, 'h: 'a>(
                                             bytes: Arc::clone(&full),
                                             len: solved_len,
                                         });
+                                        let slot: RetainedHistorySlot =
+                                            Arc::new(std::sync::Mutex::new(Some(full)));
+                                        retained_breps.insert(name.clone(), Arc::clone(&slot));
                                         buffers.breps.insert(
                                             name.clone(),
-                                            BrepSource::deferred_retained(
+                                            BrepSource::deferred_retained_slot(
                                                 Arc::clone(&archive),
                                                 name.clone(),
                                                 checkpoint.clone(),
                                                 len,
-                                                Some(full),
+                                                slot,
                                             ),
                                         );
                                     } else {
@@ -1900,6 +1931,7 @@ fn scan_in_with_arena<'a, 'h: 'a>(
         working_bytes,
         deferred_members,
         deferred_breps,
+        retained_breps,
         scope_entry_indices,
         metastream_cache: std::sync::Mutex::new(std::collections::HashMap::new()),
         record_offsets_cache: std::sync::Mutex::new(std::collections::HashMap::new()),
@@ -2240,12 +2272,26 @@ mod tests {
                     let via_scan = scan
                         .with_entry_bytes(&brep.name, |b| Ok(b.to_vec()))
                         .unwrap();
+                    assert!(
+                        scan.retained_breps
+                            .get(&brep.name)
+                            .and_then(|slot| slot.lock().ok().and_then(|g| g.clone()))
+                            .is_some(),
+                        "scan read must not consume shared retained history slot"
+                    );
                     let via_buf = buffers
                         .breps
                         .get(&brep.name)
                         .unwrap()
                         .with_bytes(|b| Ok(b.to_vec()))
                         .unwrap();
+                    assert!(
+                        scan.retained_breps
+                            .get(&brep.name)
+                            .and_then(|slot| slot.lock().ok().and_then(|g| g.clone()))
+                            .is_none(),
+                        "BrepSource::with_bytes must release shared retained history slot"
+                    );
                     assert_eq!(via_scan, via_buf);
                     assert_eq!(via_scan, stream);
                     Ok((retained, via_scan, buffers.solved.get(&brep.name).cloned()))
