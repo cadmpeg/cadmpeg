@@ -628,28 +628,26 @@ fn the_stored_rings_select_the_profiles_before_a_selection_group() {
 fn a_profile_off_the_sketch_plane_binds_as_one_on_it() {
     use crate::design::profiles::ProfileRef;
     let sketch = fixture().0.id;
-    let square = vec![vec![vec![(1, 0), (2, 0), (3, 0), (4, 0)]]];
+    let square = vec![vec![(1, 0), (2, 0), (3, 0), (4, 0)]];
+    let circle = vec![vec![(5, 0)]];
     for height in [0.0, 12.0, -12.0] {
-        let end = crate::test_support::extrusion::distance(1.0);
-        let (profile, _, losses) = bound_at(&square, UP, height, TravelSides::One(end));
-        assert_eq!(
-            profile,
-            ProfileRef::spatial_sketch_profiles(sketch.clone(), vec![0]).unwrap()
-        );
-        let codes: Vec<_> = losses.iter().map(|loss| loss.code.clone()).collect();
-        assert_eq!(
-            codes,
-            [crate::loss::F3dLossCode::FeatureSpatialProfileTransitionAssumed.kind()],
-            "{height}"
-        );
-        let mut several = square;
-        several.push(vec![vec![(5, 0)]]);
-        let (_, _, losses) = bound_at(&several, UP, height, sides.clone());
-        assert_eq!(
-            losses.iter().filter(|loss| loss.code == code).count(),
-            usize::from(assumed),
-            "several profiles, {height} {sides:?}"
-        );
+        for (regions, expected) in [
+            (vec![square.clone()], vec![0]),
+            (vec![square.clone(), circle.clone()], vec![0, 1]),
+        ] {
+            let end = crate::test_support::extrusion::distance(1.0);
+            let (profile, _, losses) = bound_at(&regions, UP, height, TravelSides::One(end));
+            assert_eq!(
+                profile,
+                ProfileRef::spatial_sketch_profiles(sketch.clone(), expected).unwrap()
+            );
+            let codes: Vec<_> = losses.iter().map(|loss| loss.code.clone()).collect();
+            assert_eq!(
+                codes,
+                [crate::loss::F3dLossCode::FeatureSpatialProfileTransitionAssumed.kind()],
+                "{height} {regions:?}"
+            );
+        }
     }
 }
 
