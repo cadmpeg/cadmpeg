@@ -42,14 +42,6 @@ fn brep_component_topology_preserves_service_incidence() {
     let topology = topology_result(true);
     assert_eq!(topology.component_face_curves, BTreeSet::from([10]));
     assert_eq!(topology.wire_curves, BTreeSet::from([11]));
-    assert_eq!(
-        topology.face_adjacency[&5.into()],
-        BTreeSet::from([6.into()])
-    );
-    assert_eq!(
-        topology.face_adjacency[&6.into()],
-        BTreeSet::from([5.into()])
-    );
     assert_eq!(topology.face_vertices[&5.into()], BTreeSet::from([1, 2]));
     assert_eq!(topology.face_vertices[&6.into()], BTreeSet::from([1, 2]));
 }
@@ -83,12 +75,9 @@ fn disconnected_regions_of_one_source_face_remain_separate_shells() {
     ]);
     let topology =
         BrepComponentTopology::from_component(&curves, &curves, &keys, &eligible, &vertices);
-    assert!(topology.face_adjacency[&keys[0]].is_empty());
-    assert!(topology.face_adjacency[&keys[1]].is_empty());
     let shells = split_neutral_component_shells(
         &keys,
         &topology.wire_curves,
-        &topology.face_adjacency,
         &topology.face_vertices,
         &vertices,
     );

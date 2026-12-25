@@ -9,10 +9,9 @@ use super::super::holes::drilled::{
     is_counterbore_hole, simple_drilled_hole_axis_placement, simple_drilled_hole_dimensions,
     simple_drilled_hole_envelope_spans, simple_drilled_hole_placement, simple_drilled_hole_recipe,
 };
-use super::super::holes::placement::hole_placement;
 use super::super::holes::sweep::{
     circular_sweep_geometry, circular_sweep_operation, compact_simple_hole_cylinder_id,
-    compact_simple_hole_geometry, extrusion_extent, simple_hole_geometry,
+    compact_simple_hole_geometry, extrusion_extent, hole_travel, simple_hole_geometry,
 };
 use super::super::sketch::equations_coordinate::approximately_equal;
 use super::super::sketch_ids::{feature_sketch_record_id_in_scan, model_sketch_id};
@@ -371,7 +370,11 @@ pub(in super::super) fn schema_operation(
                 simple_drilled_hole_placement(scan, recipe.table, diameter, depth)
             },
         );
-        let placement = feature_outline_planes(scan, feature_id).and_then(hole_placement);
+        let placement = feature_outline_planes(scan, feature_id).and_then(|planes| {
+            let [entry, end] = <[_; 2]>::try_from(planes).ok()?;
+            let (direction, extent) = hole_travel(entry, end)?;
+            Some((entry.0, direction, extent))
+        });
         let compact_cylinder_id = compact_simple_hole_cylinder_id(
             feature_id,
             &scan.features.entity_tables,
