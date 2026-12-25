@@ -91,11 +91,12 @@ fn the_version_of_a_joint_record_is_that_of_its_own_stream() {
     };
     let joint = JOINT_TYPE_GUID;
     let scope = |record| {
-        crate::records::feature::scope::DesignParameterScope::empty(
+        crate::records::feature::scope::DesignParameterScope::try_empty(
             "f3d:Design1/BulkStream.dat:design-parameter-scope#100",
             crate::records::feature::scope::DesignFeatureKind::AsBuilt,
             record,
         )
+        .unwrap()
     };
     let types = [
         row("Design2", joint, 4),
@@ -201,21 +202,23 @@ fn malformed_rest_lanes_keep_limits() {
         );
         let mut scopes = Vec::new();
         for index in [1, 2] {
-            let mut scope = DesignParameterScope::empty(
+            let mut scope = DesignParameterScope::try_empty(
                 &format!("f3d:Design/BulkStream.dat:design-parameter-scope#{index}"),
                 DesignFeatureKind::JointOrigin,
                 index,
-            );
+            )
+            .unwrap();
             scope.with_joint_origin_transform(
                 crate::records::sketch_placement::SketchPlacementMatrix::IDENTITY,
             );
             scopes.push(scope);
         }
-        let mut scope = DesignParameterScope::empty(
+        let mut scope = DesignParameterScope::try_empty(
             "f3d:Design/BulkStream.dat:design-parameter-scope#11",
             DesignFeatureKind::Assemble,
             11,
-        );
+        )
+        .unwrap();
         scope.try_edit(|draft| {
             draft.payload = DesignScopePayload::Assemble(Some(
                 DesignAssemblyAlignment::try_new(0.0, [0.0; 3], Vec::new(), Some(
@@ -259,7 +262,7 @@ fn malformed_rest_lanes_keep_limits() {
             );
             assert_eq!(projection.joints.len(), 1);
             assert!(matches!(
-                (code, &projection.joints[0].motion().kind),
+                (code, &projection.joints[0].motion().unwrap().kind),
                 (2, JointMotion::Revolute { .. }) | (8, JointMotion::Slider { .. })
             ));
             assert_eq!(
@@ -373,11 +376,12 @@ fn the_assumed_motion_loss_names_the_scopes_that_project_a_joint() {
     use crate::records::feature::scope_joint::{Operand, ScopeJoint};
     let stream = "f3d:Design/BulkStream.dat";
     let scope = |record_index: u32| {
-        let mut scope = DesignParameterScope::empty(
+        let mut scope = DesignParameterScope::try_empty(
             &format!("{stream}:design-parameter-scope#{record_index}"),
             DesignFeatureKind::Assemble,
             record_index,
-        );
+        )
+        .unwrap();
         scope
             .try_edit(|draft| {
                 draft.payload = DesignScopePayload::Assemble(Some(
@@ -389,11 +393,12 @@ fn the_assumed_motion_loss_names_the_scopes_that_project_a_joint() {
     };
     let scopes = [scope(3), scope(5)];
     let projected = |scope: &DesignParameterScope| {
-        ScopeJoint::fixed(
+        ScopeJoint::try_fixed(
             "f3d:model:joint#a",
             &scope.id,
             ["origin", "pin"].map(|object| Operand::root(object.to_owned(), Vec::new())),
         )
+        .unwrap()
     };
     let unbound = [super::SkippedMotion {
         stream: stream.to_owned(),

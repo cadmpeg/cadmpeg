@@ -132,26 +132,86 @@ fn color_name_placekeeper_is_4_0_only() {
 }
 
 #[test]
-fn color_definition_requires_definition_directory_fields() {
-    let result = decode(owned_test_file(&[OwnedTestEntity::new(
-        314,
-        0,
-        "COLOR",
-        "00010200",
-        "314,20,40,60,6Hcustom;",
-    )]));
+fn color_definition_with_noncanonical_status_retains_color_with_warning() {
+    for status in ["00010200", "00000000", "00010001"] {
+        let result = decode(owned_test_file_with_directory_fields(
+            &[
+                OwnedTestEntity::new(314, 0, "COLOR", status, "314,20,40,60,6Hcustom;"),
+                OwnedTestEntity::new(116, 0, "POINT", "00000000", "116,1,2,3,0;"),
+            ],
+            &[(3, -1)],
+            &[],
+            &[],
+            &[],
+            &[],
+        ));
 
-    assert!(reports_text(
-        result.report(),
-        IgesLossCode::DisplayDataNotProjected,
-        "color definition Directory fields"
+        assert!(
+            reports_text(
+                result.report(),
+                IgesLossCode::DirectoryMetadataNoncanonical,
+                "Type 314 status is not independent definition"
+            ),
+            "status {status}: {:#?}",
+            result.report().losses
+        );
+        assert!(
+            !result
+                .report()
+                .losses
+                .iter()
+                .any(|loss| loss.code == IgesLossCode::DisplayDataNotProjected.kind()),
+            "status {status}: {:#?}",
+            result.report().losses
+        );
+        assert!(
+            result
+                .ir()
+                .model
+                .appearances
+                .iter()
+                .any(|appearance| appearance.id.as_str() == "iges:appearance:color#D1"),
+            "status {status}"
+        );
+    }
+}
+
+#[test]
+fn line_weight_numbers_within_valid_gradations_do_not_report_out_of_range_when_width_is_invalid() {
+    let global_zero_width = b"1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,32,38,6,308,15,0H,1.0,2,2HMM,3,0.0,15H20260714.000000,0.001,1000.0,6Hauthor,3Horg,11,0,0H,0H;";
+    let result = decode(owned_test_file_with_global_and_line_weights(
+        &[
+            OwnedTestEntity::new(116, 0, "OK", "00000000", "116,1,2,3,0;"),
+            OwnedTestEntity::new(116, 0, "HIGH", "00000000", "116,4,5,6,0;"),
+        ],
+        global_zero_width,
+        &[(1, 2), (3, 4)],
     ));
-    assert!(!result
-        .ir()
-        .model
-        .appearances
+
+    assert!(result
+        .report()
+        .losses
         .iter()
-        .any(|appearance| appearance.id.as_str() == "iges:appearance:color#D1"));
+        .any(|loss| loss.code == IgesLossCode::LineWeightScaleUnavailable.kind()));
+    let out_of_range = result
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| {
+            loss.code == IgesLossCode::DisplayDataNotProjected.kind()
+                && loss
+                    .message
+                    .contains("line-weight number is outside the Global gradation range")
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(out_of_range.len(), 1, "{out_of_range:#?}");
+    assert_eq!(
+        out_of_range[0]
+            .provenance
+            .as_ref()
+            .and_then(|provenance| provenance.tag.as_deref()),
+        Some("directory_entry:D3")
+    );
 }
 
 #[track_caller]

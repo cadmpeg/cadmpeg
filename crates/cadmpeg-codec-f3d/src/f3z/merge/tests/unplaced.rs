@@ -14,7 +14,7 @@ fn an_omitted_nested_placement_keeps_an_unbound_joint_native() {
         Some(Transform::identity()),
     );
     let joint = |key: &str, residual: Vec<String>| {
-        ScopeJoint::fixed(
+        ScopeJoint::try_fixed(
             &format!("f3d:model:joint#{key}"),
             &format!("f3d:scope#{key}"),
             [
@@ -22,6 +22,7 @@ fn an_omitted_nested_placement_keeps_an_unbound_joint_native() {
                 Operand::root("root".to_owned(), Vec::new()),
             ],
         )
+        .unwrap()
     };
     let omitted = joint("omitted", vec!["omitted-child-key".to_owned()]);
     let bound = joint("bound", Vec::new());
@@ -77,7 +78,7 @@ fn an_omitted_nested_placement_keeps_an_unbound_joint_native() {
 fn a_joint_whose_scope_lost_its_first_joint_is_refused() {
     let member = OccurrenceId::mint("f3d:model:occurrence#member").unwrap();
     let joint = |key: &str, scope: &str, residual: &[&str]| {
-        ScopeJoint::fixed(
+        ScopeJoint::try_fixed(
             &format!("f3d:model:joint#{key}"),
             &format!("f3d:scope#{scope}"),
             [
@@ -89,6 +90,7 @@ fn a_joint_whose_scope_lost_its_first_joint_is_refused() {
                 Operand::root("root".to_owned(), Vec::new()),
             ],
         )
+        .unwrap()
     };
     let mut joints = vec![
         joint("group", "group", &["omitted-child-key"]),
