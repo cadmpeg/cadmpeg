@@ -196,14 +196,15 @@ fn bind_with_work(
         }
     }))
     .unwrap();
-    let mut scope = DesignParameterScope::empty(
+    let mut scope = DesignParameterScope::try_empty(
         "stream:scope#7",
         DesignScopePayload::Extrude(Some(DesignExtrudeScope {
             extrude_profile: (form != Form::Group).then_some(operand),
             ..Default::default()
         })),
         7,
-    );
+    )
+    .unwrap();
     let (groups, selections) = if form == Form::Group {
         let (group, selection) = profile_group(stored);
         (vec![group], vec![selection])

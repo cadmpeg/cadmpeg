@@ -119,13 +119,14 @@ pub(crate) fn fixture_with_pieces(
         }
     }))
     .unwrap();
-    let scope = DesignParameterScope::empty(
+    let scope = DesignParameterScope::try_empty(
         "f3d:Design/BulkStream.dat:scope#10",
         DesignScopePayload::Extrude(Some(DesignExtrudeScope {
             extrude_profile: Some(operand),
             ..DesignExtrudeScope::default()
         })),
         10,
-    );
+    )
+    .unwrap();
     (sketch, entities, curves, scope)
 }

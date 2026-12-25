@@ -13,7 +13,8 @@ const FRAME_FINDING: &str = "Fusion Design face operand has an invalid scope or 
 
 fn fixture_scope(kind: DesignFeatureKind) -> DesignParameterScope {
     let mut scope =
-        DesignParameterScope::empty(&format!("{STREAM}:design-parameter-scope#50"), kind, 50);
+        DesignParameterScope::try_empty(&format!("{STREAM}:design-parameter-scope#50"), kind, 50)
+            .unwrap();
     scope
         .try_edit(|draft| {
             draft.reference_members = ReferenceRun::unlocated(vec![100]);

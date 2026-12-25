@@ -30,7 +30,9 @@ fn operand() -> DesignFaceOperand {
 }
 
 fn bind(group: &DesignConstructionOperandGroup, operand: &DesignFaceOperand) -> FaceSelection {
-    let scope = DesignParameterScope::empty("f3d:test:scope#10", DesignFeatureKind::Extrude, 10);
+    let scope =
+        DesignParameterScope::try_empty("f3d:test:scope#10", DesignFeatureKind::Extrude, 10)
+            .unwrap();
     let mut selection = FaceSelection::Native(group.id.clone());
     bind_face_selection(
         &mut selection,
@@ -243,11 +245,12 @@ fn parallel_body_recipe_and_edge_identity_match_serial() {
         ));
 
         let scope_idx = 10 + index * 20;
-        let mut r_scope = DesignParameterScope::empty(
+        let mut r_scope = DesignParameterScope::try_empty(
             &format!("f3d:Design/BulkStream.dat:design-parameter-scope#{scope_idx}"),
             DesignFeatureKind::Extrude,
             scope_idx,
-        );
+        )
+        .unwrap();
         r_scope
             .try_edit(|draft| {
                 draft.history_state_id = Some(curr_id);
@@ -305,27 +308,28 @@ fn parallel_body_recipe_and_edge_identity_match_serial() {
         );
 
         let fillet_idx = 100 + index * 20;
-        let fillet_scope: DesignParameterScope = json_wire::from_value(cadmpeg_core::json!({
-            "id": format!("f3d:Design/BulkStream.dat:scope#{fillet_idx}"),
-            "byte_offset": 0,
-            "class_tag": "300",
-            "record_index": fillet_idx,
-            "frame_length": 200,
-            "kind": "Fillet",
-            "kind_offset": 32,
-            "feature_ordinal": index + 1,
-            "feature_ordinal_offset": 128,
-            "history_state_id": curr_id,
-            "history_state_id_offset": 24,
-            "previous_history_state_id": prev_id,
-            "previous_history_state_id_offset": 158,
-            "reference_count_offset": 9,
-            "reference_members": [fillet_idx + 1],
-            "reference_member_offsets": [14],
-            "paired_class_tag": "261",
-            "paired_byte_offset": 200
-        }))
-        .expect("Fillet scope");
+        let fillet_scope: DesignParameterScope =
+            crate::native::parameter_scope_from_json_value(cadmpeg_core::json!({
+                "id": format!("f3d:Design/BulkStream.dat:scope#{fillet_idx}"),
+                "byte_offset": 0,
+                "class_tag": "300",
+                "record_index": fillet_idx,
+                "frame_length": 200,
+                "kind": "Fillet",
+                "kind_offset": 32,
+                "feature_ordinal": index + 1,
+                "feature_ordinal_offset": 128,
+                "history_state_id": curr_id,
+                "history_state_id_offset": 24,
+                "previous_history_state_id": prev_id,
+                "previous_history_state_id_offset": 158,
+                "reference_count_offset": 9,
+                "reference_members": [fillet_idx + 1],
+                "reference_member_offsets": [14],
+                "paired_class_tag": "261",
+                "paired_byte_offset": 200
+            }))
+            .expect("Fillet scope");
         scope_histories.insert(fillet_scope.id.clone(), hist_id.clone());
         edge_scopes.push(fillet_scope);
 

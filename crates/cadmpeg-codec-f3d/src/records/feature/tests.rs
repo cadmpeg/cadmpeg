@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::test_support::assert_wire_preserved;
+use crate::bytes::test_support::assert_wire_preserved;
 use cadmpeg_core::serde_erase::json as json_wire;
 
 use super::scope::{DesignFeatureKind, DesignParameterScope};
 
 fn empty_scope(kind: DesignFeatureKind) -> serde_json::Value {
-    json_wire::to_value(DesignParameterScope::empty("scope", kind, 1)).expect("serialize scope")
+    json_wire::to_value(DesignParameterScope::try_empty("scope", kind, 1).unwrap())
+        .expect("serialize scope")
 }
 
 #[test]
@@ -21,7 +22,7 @@ fn absent_flattened_scope_payloads_preserve_the_wire() {
         DesignFeatureKind::JointOrigin,
         DesignFeatureKind::Sketch,
     ] {
-        let scope = DesignParameterScope::empty("scope", kind, 1);
+        let scope = DesignParameterScope::try_empty("scope", kind, 1).unwrap();
         let wire = json_wire::to_string(&scope).expect("serialize scope");
         assert_wire_preserved::<DesignParameterScope>(&wire);
     }

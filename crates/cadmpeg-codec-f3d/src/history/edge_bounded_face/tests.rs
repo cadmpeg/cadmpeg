@@ -171,7 +171,8 @@ fn bound_start(
         ],
     );
     let mut scope =
-        DesignParameterScope::empty("f3d:test:scope#10", DesignFeatureKind::Extrude, 10);
+        DesignParameterScope::try_empty("f3d:test:scope#10", DesignFeatureKind::Extrude, 10)
+            .unwrap();
     scope
         .try_edit(|draft| {
             draft.history_state_id = Some(47);

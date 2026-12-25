@@ -29,7 +29,8 @@ fn localized_edge_treatment_group_retention_is_language_independent() {
     use crate::records::feature::scope::DesignFeatureKind as Kind;
 
     let scope = |kind: Kind, stored: Option<&str>| {
-        let mut scope = DesignParameterScope::empty("f3d:Design/BulkStream.dat:scope#1", kind, 1);
+        let mut scope =
+            DesignParameterScope::try_empty("f3d:Design/BulkStream.dat:scope#1", kind, 1).unwrap();
         scope.source_kind = stored.map(str::to_owned);
         scope
     };
@@ -618,11 +619,12 @@ fn construction_operand_groups_have_exact_counted_and_direct_frames() {
         })
         .unwrap();
 
-    let mut first_plane = DesignParameterScope::empty(
+    let mut first_plane = DesignParameterScope::try_empty(
         "f3d:Design/BulkStream.dat:scope#601",
         crate::records::feature::scope::DesignFeatureKind::WorkPlane,
         601,
-    );
+    )
+    .unwrap();
     first_plane.feature_ordinal = std::num::NonZeroU32::new(1).expect("nonzero ordinal");
     first_plane.with_work_plane_transform(
         [
@@ -634,11 +636,12 @@ fn construction_operand_groups_have_exact_counted_and_direct_frames() {
         .try_into()
         .unwrap(),
     );
-    let mut second_plane = DesignParameterScope::empty(
+    let mut second_plane = DesignParameterScope::try_empty(
         "f3d:Design/BulkStream.dat:scope#701",
         crate::records::feature::scope::DesignFeatureKind::WorkPlane,
         701,
-    );
+    )
+    .unwrap();
     second_plane.feature_ordinal = std::num::NonZeroU32::new(2).expect("nonzero ordinal");
     second_plane.with_work_plane_transform(
         [
@@ -1195,11 +1198,12 @@ fn legacy_move_body_groups_accept_a_set_closing_flag() {
             group_record_index,
         );
 
-        let mut scope = DesignParameterScope::empty(
+        let mut scope = DesignParameterScope::try_empty(
             &format!("f3d:test:legacy-body-group#{scope_record_index}"),
             scope_kind,
             scope_record_index,
-        );
+        )
+        .unwrap();
         scope
             .try_edit(|draft| {
                 draft.reference_members =
@@ -1335,7 +1339,8 @@ fn every_operand_group_accepts_a_separate_tail_marker() {
         ),
     ] {
         let label = format!("{kind:?} {role:?}");
-        let scope = DesignParameterScope::empty("f3d:Design/BulkStream.dat:scope#0", kind, 12);
+        let scope =
+            DesignParameterScope::try_empty("f3d:Design/BulkStream.dat:scope#0", kind, 12).unwrap();
         let header = RecordFrame {
             record_index: 100,
             byte_offset: 0,

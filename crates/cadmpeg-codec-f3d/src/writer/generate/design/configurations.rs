@@ -41,7 +41,7 @@ impl Source {
             return Ok(Self::default());
         };
         let documents: Vec<DesignConfiguration> =
-            namespace.arena_as_for_decode(ctx, "design_configurations")?;
+            crate::native::load_design_configurations(ctx, namespace)?;
         let translated = target
             .design
             .parameters
@@ -76,16 +76,16 @@ impl Source {
             }
         }
         let mut native = F3dNative {
-            design_parameters: namespace.arena_as_for_decode(ctx, "design_parameters")?,
+            design_parameters: crate::native::load_design_parameters(ctx, namespace)?,
             design_parameter_owners: if owned.is_empty() {
                 Vec::new()
             } else {
-                namespace.arena_as_for_decode(ctx, "design_parameter_owners")?
+                crate::native::load_design_parameter_owners(ctx, namespace)?
             },
             design_parameter_scopes: if scopes.is_empty() {
                 Vec::new()
             } else {
-                namespace.arena_as_for_decode(ctx, "design_parameter_scopes")?
+                crate::native::load_design_parameter_scopes(ctx, namespace)?
             },
             ..Default::default()
         };
