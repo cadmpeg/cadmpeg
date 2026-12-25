@@ -969,6 +969,7 @@ mod tests {
     };
     use crate::decode::section::{SectionEntity, SectionGeometry};
     use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
+    use cadmpeg_test_support::ids::mint;
 
     #[test]
     fn native_section_geometry_wraps_the_kind() {
@@ -1010,7 +1011,7 @@ mod tests {
 
     #[test]
     fn section_entity_row_is_appended() {
-        let id = SketchEntityId::mint("creo:featdefs:sketch_entity#5:7").expect("valid entity ID");
+        let id = mint::<SketchEntityId>("creo:featdefs:sketch_entity#5:7");
         let geometry = SectionGeometry::Native {
             native_kind: cadmpeg_core::text::NonBlankString::new("line").expect("valid kind"),
         };
@@ -1035,7 +1036,7 @@ mod tests {
 
     #[test]
     fn endpoint_references_name_the_sketch_points() {
-        let sketch = SketchId::mint("creo:model:sketch#5").expect("valid sketch ID");
+        let sketch = mint::<SketchId>("creo:model:sketch#5");
         let expected = "creo:featdefs:sketch#5:point#7";
         assert_eq!(admitted_endpoint_refs(&sketch, [7]), [expected]);
     }

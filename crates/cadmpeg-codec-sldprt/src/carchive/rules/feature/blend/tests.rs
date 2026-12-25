@@ -2,6 +2,7 @@ use super::{options, read};
 use crate::carchive::reader::{Stop, V};
 use crate::test_support::carchive::read_with_classes;
 use crate::test_support::carchive::{named_feature_object, AFTER_NAMED_OBJECT};
+use cadmpeg_test_support::bytes::push_fields;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -32,37 +33,20 @@ const FIXED_BYTES: [usize; 14] = [
 
 fn body_head(groups: u32) -> Vec<u8> {
     let mut bytes = vec![0; 6];
-    bytes.extend(1_u16.to_le_bytes());
-    bytes.extend([0, 0]);
-    bytes.extend(0_u16.to_le_bytes());
-    bytes.extend(0_u32.to_le_bytes());
-    bytes.extend([0, 0]);
-    bytes.extend(0_u32.to_le_bytes());
-    bytes.extend(0_u32.to_le_bytes());
+    push_fields(&mut bytes, "u16:1 00 00 u16:0 u32:0 00 00 u32:0 u32:0");
     bytes.extend(groups.to_le_bytes());
     if groups != 0 {
         bytes.extend(0_u16.to_le_bytes());
         return bytes;
     }
-    bytes.extend(7_u32.to_le_bytes());
-    bytes.extend(0_u16.to_le_bytes());
-    bytes.extend([1, 0]);
-    bytes.extend([0; 18]);
-    bytes.extend([1, 0, 0, 0]);
+    push_fields(&mut bytes, "u32:7 u16:0 01 00 00*18 01 00 00 00");
     bytes
 }
 
 fn mark_record() -> Vec<u8> {
     let mut bytes = (0x8000 | MARK_CLASS).to_le_bytes().to_vec();
     bytes.extend(MARK.to_le_bytes());
-    bytes.extend(0_u32.to_le_bytes());
-    bytes.extend([0; 12]);
-    bytes.extend([0; 16]);
-    bytes.extend([0; 4]);
-    bytes.extend(3_u32.to_le_bytes());
-    bytes.extend(0_u32.to_le_bytes());
-    bytes.extend(0_u32.to_le_bytes());
-    bytes.extend([0; 14]);
+    push_fields(&mut bytes, "u32:0 00*12 00*16 00*4 u32:3 u32:0 u32:0 00*14");
     bytes
 }
 

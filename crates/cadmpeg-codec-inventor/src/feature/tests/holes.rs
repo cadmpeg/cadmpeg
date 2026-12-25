@@ -25,6 +25,7 @@ use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::{Angle, Length};
+use cadmpeg_test_support::bytes::push_fields;
 
 const EPS_COORDINATE: f64 = 1e-12;
 const POINT_TYPE: [u8; 16] = [
@@ -191,9 +192,7 @@ impl HoleFixture {
                     bytes.extend(x.to_le_bytes());
                 }
                 for _ in 0..2 {
-                    bytes.extend(2_u16.to_le_bytes());
-                    bytes.extend(0x3000_u16.to_le_bytes());
-                    bytes.extend(0_u32.to_le_bytes());
+                    push_fields(&mut bytes, "u16:2 u16:0x3000 u32:0");
                 }
                 let parsed = with_record(
                     POINT_TYPE,

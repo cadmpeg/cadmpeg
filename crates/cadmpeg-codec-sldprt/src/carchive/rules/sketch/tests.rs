@@ -12,6 +12,7 @@ use crate::test_support::carchive::read_with;
 use crate::test_support::carchive::read_with_classes;
 use crate::test_support::carchive::{inline_declaration, put_f64s, put_u32};
 use crate::test_support::cstring;
+use cadmpeg_test_support::bytes::push_fields;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -196,9 +197,7 @@ fn context_frame_tail(values: usize, kind: u32, end: &[u8]) -> (Vec<u8>, usize) 
     bytes.extend(1.0_f64.to_le_bytes());
     bytes.extend([0; 3]);
     bytes.extend(kind.to_le_bytes());
-    bytes.extend((-1_i32).to_le_bytes());
-    bytes.extend([0; 4]);
-    bytes.extend(77_u32.to_le_bytes());
+    push_fields(&mut bytes, "i32:-1 00*4 u32:77");
     bytes.extend(end);
     let next = bytes.len();
     bytes.extend(declaration("moCompFace_c"));
@@ -234,10 +233,7 @@ fn an_in_context_box_plane_tail_ends_after_its_second_frame_and_trailer() {
 #[test]
 fn a_plane_flag_value_tail_can_hold_u32_one_among_its_zero_bytes() {
     let mut bytes = vec![1, 0, 0];
-    bytes.extend(0.0454_f64.to_le_bytes());
-    bytes.extend([0; 48]);
-    bytes.extend(1_u32.to_le_bytes());
-    bytes.extend([0; 8]);
+    push_fields(&mut bytes, "f64:0.0454 00*48 u32:1 00*8");
     let end = bytes.len();
     bytes.extend(declaration("moFromEndSpec_c"));
     with_reader(&bytes, |r| {
@@ -414,9 +410,7 @@ fn a_profile_valued_handle_form_ends_after_ten_values() {
 
 fn named_handle_tail(version: u32) -> Vec<u8> {
     let mut bytes = vec![0; 4];
-    bytes.extend_from_slice(&[0, 0]);
-    bytes.extend_from_slice(&[0, 0]);
-    bytes.extend_from_slice(&[0; 20]);
+    push_fields(&mut bytes, "00 00 00 00 00*20");
     bytes.extend_from_slice(&M12345[..8]);
     bytes.extend_from_slice(&[0; 4]);
     bytes.extend_from_slice(&version.to_le_bytes());
@@ -506,9 +500,7 @@ fn a_handle_tail_with_a_string_holds_a_version_from_3000_below_9000() {
 
 fn handle_tail_before_data(version: u32, zeros: usize) -> Vec<u8> {
     let mut bytes = vec![0; 4];
-    bytes.extend_from_slice(&[0, 0]);
-    bytes.extend_from_slice(&[0, 0]);
-    bytes.extend_from_slice(&[0; 20]);
+    push_fields(&mut bytes, "00 00 00 00 00*20");
     bytes.extend_from_slice(&M12345[..8]);
     bytes.extend_from_slice(&[0; 4]);
     bytes.extend_from_slice(&version.to_le_bytes());
@@ -546,10 +538,7 @@ fn relation_bytes(zeros: usize, flag: &[u8]) -> Vec<u8> {
     bytes.extend_from_slice(&[0xff; 4]);
     bytes.extend(std::iter::repeat_n(0, zeros));
     bytes.extend_from_slice(flag);
-    bytes.extend_from_slice(&17_u32.to_le_bytes());
-    bytes.extend_from_slice(&2_u32.to_le_bytes());
-    bytes.extend_from_slice(&[0, 0]);
-    bytes.extend_from_slice(&0xfffe_u32.to_le_bytes());
+    push_fields(&mut bytes, "u32:17 u32:2 00 00 u32:0xfffe");
     bytes
 }
 
@@ -557,10 +546,7 @@ fn relation_bytes(zeros: usize, flag: &[u8]) -> Vec<u8> {
 /// fourteen zero bytes, the relation type, a u32, a u32 and u32 `0xfffe`.
 fn relation_bytes_before_10000(third: u32) -> Vec<u8> {
     let mut bytes = vec![0; 8];
-    bytes.extend_from_slice(&[0xff; 4]);
-    bytes.extend_from_slice(&[0; 14]);
-    bytes.extend_from_slice(&17_u32.to_le_bytes());
-    bytes.extend_from_slice(&2_u32.to_le_bytes());
+    push_fields(&mut bytes, "ff*4 00*14 u32:17 u32:2");
     bytes.extend_from_slice(&third.to_le_bytes());
     bytes.extend_from_slice(&0xfffe_u32.to_le_bytes());
     bytes
@@ -646,26 +632,15 @@ fn attribute_record() -> Vec<u8> {
 
 fn line_bytes(zeros: usize, indices: [u16; 2]) -> Vec<u8> {
     let mut bytes = attribute_record();
-    bytes.extend_from_slice(&2_u32.to_le_bytes());
-    bytes.extend_from_slice(&[0, 0]);
-    bytes.extend_from_slice(&[0xff, 0xff, 0xff, 0xff]);
-    bytes.extend_from_slice(&1_u16.to_le_bytes());
-    bytes.extend_from_slice(&1_u16.to_le_bytes());
-    bytes.extend_from_slice(&[0x00, 0x00, 0x80, 0xbf]);
-    bytes.extend_from_slice(&[0, 0]);
-    bytes.extend_from_slice(&4_u16.to_le_bytes());
-    bytes.extend_from_slice(&[0; 9]);
-    bytes.extend_from_slice(&1.0_f64.to_le_bytes());
+    push_fields(
+        &mut bytes,
+        "u32:2 00 00 ff ff ff ff u16:1 u16:1 00 00 80 bf 00 00 u16:4 00*9 f64:1.0",
+    );
     bytes.extend(std::iter::repeat_n(0, zeros));
     for index in indices {
         bytes.extend_from_slice(&index.to_le_bytes());
     }
-    bytes.extend_from_slice(&1_u32.to_le_bytes());
-    bytes.extend_from_slice(&(-1.0_f64).to_le_bytes());
-    bytes.extend_from_slice(&[0, 0]);
-    bytes.extend_from_slice(&[0, 0]);
-    bytes.extend_from_slice(&0_u32.to_le_bytes());
-    bytes.extend_from_slice(&9_u32.to_le_bytes());
+    push_fields(&mut bytes, "u32:1 f64:-1.0 00 00 00 00 u32:0 u32:9");
     bytes
 }
 
@@ -722,17 +697,9 @@ fn an_open_selector_line_preserves_endpoint_cells_without_resolving_them() {
 
 fn projected_head() -> Vec<u8> {
     let mut bytes = attribute_record();
-    bytes.extend_from_slice(&1_u32.to_le_bytes());
-    bytes.extend_from_slice(&[0, 0]);
-    bytes.extend_from_slice(&[0xff; 4]);
-    bytes.extend_from_slice(&1_u16.to_le_bytes());
-    bytes.extend_from_slice(&1_u16.to_le_bytes());
-    bytes.extend_from_slice(&[0x00, 0x00, 0x80, 0xbf]);
+    push_fields(&mut bytes, "u32:1 00 00 ff*4 u16:1 u16:1 00 00 80 bf");
     bytes.extend_from_slice(b"\xff\xff\x01\x00\x0a\x00sgExtEnt_c");
-    bytes.extend_from_slice(&[0, 0]);
-    bytes.extend_from_slice(&4_u16.to_le_bytes());
-    bytes.extend_from_slice(&[0; 9]);
-    bytes.extend_from_slice(&1.0_f64.to_le_bytes());
+    push_fields(&mut bytes, "00 00 u16:4 00*9 f64:1.0");
     bytes
 }
 
@@ -760,11 +727,7 @@ fn a_projected_record_with_a_coordinate_mask_is_a_point_among_the_curves() {
 #[test]
 fn a_projected_record_with_endpoint_indices_and_f64_minus_one_is_a_curve() {
     let mut bytes = projected_head();
-    bytes.extend_from_slice(&[0; 8]);
-    bytes.extend_from_slice(&0x001e_u16.to_le_bytes());
-    bytes.extend_from_slice(&3_u16.to_le_bytes());
-    bytes.extend_from_slice(&1_u32.to_le_bytes());
-    bytes.extend_from_slice(&(-1.0_f64).to_le_bytes());
+    push_fields(&mut bytes, "00*8 u16:0x001e u16:3 u32:1 f64:-1.0");
     assert_eq!(probe_listed_point(&bytes), (Ok(false), 0));
 }
 
@@ -780,9 +743,7 @@ const NEXT_DECLARATION: &[u8] = b"\xff\xff\x01\x00\x08\x00sgSketch";
 /// the two counts, a 16-byte GUID, a u32, `zeros` zero bytes and a class declaration.
 fn block_definition_trailer(zeros: usize) -> Vec<u8> {
     let mut bytes = vec![0, 0, 0, 4, 0, 0, 0];
-    bytes.extend_from_slice(&[0; 12]);
-    bytes.extend_from_slice(&[0; 4]);
-    bytes.extend_from_slice(&[0; 4]);
+    push_fields(&mut bytes, "00*12 00*4 00*4");
     bytes.extend((1_u8..=16).map(|byte| byte.wrapping_mul(7)));
     bytes.extend_from_slice(&0x0012_0034_u32.to_le_bytes());
     bytes.resize(bytes.len() + zeros, 0);
@@ -800,9 +761,7 @@ fn read_plane_trailer(bytes: &[u8]) -> (Result<(), Stop>, usize) {
 
 fn short_plane_trailer(word: u32, rest: &[u8]) -> Vec<u8> {
     let mut bytes = vec![0, 0, 0, 4, 0, 0, 0];
-    bytes.extend_from_slice(&(-5_i32).to_le_bytes());
-    bytes.extend_from_slice(&0_u32.to_le_bytes());
-    bytes.extend_from_slice(&0x7b_u32.to_le_bytes());
+    push_fields(&mut bytes, "i32:-5 u32:0 u32:0x7b");
     bytes.extend_from_slice(&word.to_le_bytes());
     bytes.extend_from_slice(rest);
     bytes
@@ -863,11 +822,7 @@ fn a_plane_trailer_holds_a_block_definition_identity_before_six_or_eight_zero_by
 
 fn long_trailer_ending(hops: &[u16], end: &[u8]) -> Vec<u8> {
     let mut bytes = vec![0, 0, 0];
-    bytes.extend_from_slice(&3_u32.to_le_bytes());
-    bytes.extend_from_slice(&(-1_i32).to_le_bytes());
-    bytes.extend_from_slice(&0_u32.to_le_bytes());
-    bytes.extend_from_slice(&101_u32.to_le_bytes());
-    bytes.extend_from_slice(&0_u32.to_le_bytes());
+    push_fields(&mut bytes, "u32:3 i32:-1 u32:0 u32:101 u32:0");
     bytes.extend_from_slice(&u16::try_from(hops.len()).expect("hop count").to_le_bytes());
     for hop in hops {
         bytes.extend_from_slice(&hop.to_le_bytes());
@@ -1206,11 +1161,7 @@ fn a_zero_word_behind_the_reader_needs_four_zero_bytes_there() {
 
 fn temp_axis(block: &[u8], scalar_zeros: usize) -> Vec<u8> {
     let mut bytes = vec![0, 0];
-    bytes.extend_from_slice(&[0, 0, 1, 0]);
-    bytes.extend_from_slice(&[0, 0]);
-    bytes.extend_from_slice(&[0; 4]);
-    bytes.extend_from_slice(&0x2a_u32.to_le_bytes());
-    bytes.extend_from_slice(&[0; 12]);
+    push_fields(&mut bytes, "00 00 01 00 00 00 00*4 u32:0x2a 00*12");
     bytes.extend_from_slice(block);
     for value in [0.25_f64, 0.5, 0.75, 1.5, 0.0, 0.0, 1.0] {
         bytes.extend_from_slice(&value.to_le_bytes());
@@ -1436,14 +1387,9 @@ fn a_plane_trailer_with_a_chooser_and_no_object_or_zero_bytes_after_its_hops_sto
 
 fn point_handle_tail() -> Vec<u8> {
     let mut bytes = vec![0; 4];
-    bytes.extend_from_slice(&[1, 0]);
-    bytes.extend_from_slice(&[0, 0]);
-    bytes.extend_from_slice(&[0; 20]);
+    push_fields(&mut bytes, "01 00 00 00 00*20");
     bytes.extend_from_slice(&M12345);
-    bytes.extend_from_slice(&[0; 4]);
-    bytes.extend_from_slice(&18000_u32.to_le_bytes());
-    bytes.extend_from_slice(&[0; 12]);
-    bytes.extend_from_slice(&[0xff; 4]);
+    push_fields(&mut bytes, "00*4 u32:18000 00*12 ff*4");
     put_f64s(&mut bytes, &[0.015, 0.015, -0.022]);
     bytes
 }
@@ -1581,9 +1527,7 @@ fn a_handle_tail_context_component_with_a_named_pointer_is_not_a_point() {
         bytes.extend(crate::test_support::carchive::declaration(
             "moGlobalVarRefWrapper_c",
         ));
-        bytes.extend_from_slice(&[0; 12]);
-        bytes.extend_from_slice(&[0xff; 4]);
-        bytes.extend_from_slice(&[0, 0]);
+        push_fields(&mut bytes, "00*12 ff*4 00 00");
         bytes.extend_from_slice(&pointer);
         bytes.extend_from_slice(&[0; 6]);
         bytes.extend_from_slice(&[0xff, 0xfe, 0xff, 5]);
@@ -1695,10 +1639,7 @@ fn a_point_handle_in_a_framed_block_ends_at_its_point() {
 
 fn comp_profile(ending: &[u8]) -> Vec<u8> {
     let mut bytes = declaration("moUnitComponent_c");
-    bytes.extend_from_slice(&[2, 0, 0, 0]);
-    bytes.extend_from_slice(&[0; 39]);
-    bytes.extend_from_slice(&[0xff; 16]);
-    bytes.extend_from_slice(&[0; 20]);
+    push_fields(&mut bytes, "02 00 00 00 00*39 ff*16 00*20");
     put_u32(&mut bytes, 0x12c5);
     put_u32(&mut bytes, 0x8d25_8fe3);
     bytes.extend_from_slice(&M12345);
@@ -1777,18 +1718,13 @@ fn a_cylinder_record_follows_a_backed_up_cylinder() {
 
 fn cylinder_record(cylinder: [f64; 7]) -> Vec<u8> {
     let mut bytes = attribute_record();
-    bytes.extend_from_slice(&2_u32.to_le_bytes());
-    bytes.extend_from_slice(&[0, 0]);
-    bytes.extend_from_slice(&[0xff, 0xff, 0xff, 0xff]);
-    bytes.extend_from_slice(&1_u16.to_le_bytes());
-    bytes.extend_from_slice(&1_u16.to_le_bytes());
-    bytes.extend_from_slice(&[0x00, 0x00, 0x80, 0xbf]);
+    push_fields(
+        &mut bytes,
+        "u32:2 00 00 ff ff ff ff u16:1 u16:1 00 00 80 bf",
+    );
     bytes.extend(declaration("mo3DCylinderBackedUpData_c"));
     put_f64s(&mut bytes, &cylinder);
-    bytes.extend_from_slice(&4_u16.to_le_bytes());
-    bytes.extend_from_slice(&[0; 9]);
-    bytes.extend_from_slice(&1.0_f64.to_le_bytes());
-    bytes.extend_from_slice(&[0; 8]);
+    push_fields(&mut bytes, "u16:4 00*9 f64:1.0 00*8");
     put_f64s(&mut bytes, &cylinder);
     put_u32(&mut bytes, 0);
     bytes

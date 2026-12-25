@@ -11,6 +11,7 @@ use crate::test_support::plane_records::{
     principal_record_bytes, Second, QUARTER_TURN, TOP_TURNED,
 };
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_test_support::bytes::push_fields;
 use std::collections::HashMap;
 
 fn principal_table(first: u32) -> HashMap<u32, SketchPlaneFrame> {
@@ -29,16 +30,11 @@ fn compact_reference_plane_source_requires_the_complete_trailer() {
     let mut payload = b"moCompRefPlane_c".to_vec();
     payload.extend([0; 12]);
     let start = payload.len();
-    payload.extend(2u32.to_le_bytes());
-    payload.extend(0x6554_f1b8_u32.to_le_bytes());
-    payload.extend([0, 0, 3, 0]);
-    payload.extend([0; 27]);
-    payload.extend(1.0f64.to_le_bytes());
-    payload.extend([
-        0x00, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00, 0xf9, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00,
-        0x65,
-    ]);
-    payload.extend([0; 4]);
+    push_fields(
+        &mut payload,
+        "u32:2 u32:0x6554f1b8 00 00 03 00 00*27 f64:1.0 00 00 00 04 00 00 00 f9 ff ff ff 00 \
+             00 00 00 65 00*4",
+    );
     assert_eq!(
         compact_reference_plane_source(&payload),
         Some(PlaneSource::Feature(2))
@@ -71,13 +67,10 @@ fn padded_declared_record_names_its_plane_by_the_selector() {
         payload.extend(first.to_le_bytes());
         payload.extend([0; 6]);
         payload.extend(selector.to_le_bytes());
-        payload.extend([0; 27]);
-        payload.extend(1.0f64.to_le_bytes());
-        payload.extend([
-            0x00, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00, 0xf9, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00,
-            0x00, 0x68,
-        ]);
-        payload.extend([0; 4]);
+        push_fields(
+            &mut payload,
+            "00*27 f64:1.0 00 00 00 04 00 00 00 f9 ff ff ff 00 00 00 00 68 00*4",
+        );
         payload
     };
     let stamp = 0x4f96_6817;
@@ -140,13 +133,10 @@ fn padded_and_unpadded_records_of_one_plane_agree() {
     let record = |first: u32, identity: u32| {
         let mut bytes = first.to_le_bytes().to_vec();
         bytes.extend(identity.to_le_bytes());
-        bytes.extend([0, 0, 3, 0]);
-        bytes.extend([0; 27]);
-        bytes.extend(1.0f64.to_le_bytes());
-        bytes.extend([
-            0x00, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00, 0xf9, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00,
-            0x00, 0x68,
-        ]);
+        push_fields(
+            &mut bytes,
+            "00 00 03 00 00*27 f64:1.0 00 00 00 04 00 00 00 f9 ff ff ff 00 00 00 00 68",
+        );
         bytes
     };
     for before in [2u32, 0] {
@@ -176,17 +166,11 @@ fn padded_and_unpadded_records_of_one_plane_agree() {
 #[test]
 fn compact_profile_uses_a_unique_lane_scoped_reference_plane() {
     let mut payload = b"moCompRefPlane_c".to_vec();
-    payload.extend([0; 11]);
-    payload.extend(2u32.to_le_bytes());
-    payload.extend(19u32.to_le_bytes());
-    payload.extend([0, 0, 3, 0]);
-    payload.extend([0; 27]);
-    payload.extend(1.0f64.to_le_bytes());
-    payload.extend([
-        0x00, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00, 0xf9, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00,
-        0x65,
-    ]);
-    payload.extend([0; 80]);
+    push_fields(
+        &mut payload,
+        "00*11 u32:2 u32:19 00 00 03 00 00*27 f64:1.0 00 00 00 04 00 00 00 f9 ff ff ff 00 00 \
+             00 00 65 00*80",
+    );
     let component_start = payload.len();
     let mut component = [0u8; 138];
     component[..4].copy_from_slice(&549u32.to_le_bytes());
@@ -346,9 +330,7 @@ fn a_rotated_second_frame_can_translate_within_the_sketch_plane() {
             payload.extend(f64::to_le_bytes(value));
         }
         payload.push(0);
-        payload.extend(4u32.to_le_bytes());
-        payload.extend([0xff; 4]);
-        payload.extend([0; 8]);
+        push_fields(&mut payload, "u32:4 ff*4 00*8");
         payload
     };
     let half_turn = |translation: [f64; 3]| {
@@ -405,9 +387,7 @@ fn each_profile_reads_the_inward_mark_of_its_own_frame_record() {
             payload.extend(f64::to_le_bytes(value));
         }
         payload.push(0);
-        payload.extend(4u32.to_le_bytes());
-        payload.extend([0xff; 4]);
-        payload.extend([0; 8]);
+        push_fields(&mut payload, "u32:4 ff*4 00*8");
         payload
     };
     let inward = record([-1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, -1.0, 0.0, 0.0, 0.0]);
@@ -431,11 +411,10 @@ fn compact_offset_front_record_places_a_front_parallel_sketch_plane() {
         for value in [0.0, 0.0, 0.012, 1.0] {
             payload.extend(f64::to_le_bytes(value));
         }
-        payload.extend([
-            0x00, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00,
-            0x00, 0x67,
-        ]);
-        payload.extend([0; 4]);
+        push_fields(
+            &mut payload,
+            "00 00 00 04 00 00 00 ff ff ff ff 00 00 00 00 67 00*4",
+        );
         let index = CompactReferencePlaneIndex::new(&payload);
         assert_eq!(
             index.profile_source([0, 0, payload.len()], &HashMap::new()),
@@ -740,15 +719,11 @@ fn own_declared_record_after_the_lane_class_name_is_the_profile_source() {
     let declared = |source: u32| {
         let mut record = Vec::new();
         record.extend(source.to_le_bytes());
-        record.extend(19u32.to_le_bytes());
-        record.extend([0, 0, 3, 0]);
-        record.extend([0; 27]);
-        record.extend(1.0f64.to_le_bytes());
-        record.extend([
-            0x00, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00, 0xf9, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00,
-            0x00, 0x65,
-        ]);
-        record.extend([0; 4]);
+        push_fields(
+            &mut record,
+            "u32:19 00 00 03 00 00*27 f64:1.0 00 00 00 04 00 00 00 f9 ff ff ff 00 00 00 00 65 \
+                 00*4",
+        );
         record
     };
     let mut payload = b"moCompRefPlane_c".to_vec();

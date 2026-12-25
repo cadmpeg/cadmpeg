@@ -10,6 +10,7 @@ use crate::decode::sketch_transfer::skamp_constraints::section_skamp_constraints
 use crate::feature::definitions::test_support::{append_points, with_points};
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::design::stated_relation::SketchLocus;
+use cadmpeg_test_support::ids::mint;
 use std::collections::BTreeMap;
 
 #[test]
@@ -179,12 +180,9 @@ fn section_solver_projected_arc_and_mixed_constraints() {
         }];
     synchronize_skamp_count(&mut projected_copy);
     assert_eq!(
-        section_skamp_constraints(
-            &projected_copy,
-            &SketchId::mint("creo:model:sketch#917").expect("valid test fixture")
-        )[0]
-        .0
-        .kind,
+        section_skamp_constraints(&projected_copy, &mint::<SketchId>("creo:model:sketch#917"))[0]
+            .0
+            .kind,
         SectionRelationKind::ProjectedCopy {
             source: SketchEntityId::mint("creo:featdefs:sketch_entity#917:12".to_string())
                 .expect("valid test fixture"),
@@ -214,7 +212,7 @@ fn section_solver_projected_arc_and_mixed_constraints() {
         &crate::decode::with_service_context(|ctx| section_skamp_constraints_for_geometry(
             ctx,
             &projected_copy,
-            &SketchId::mint("creo:model:sketch#917").expect("valid test fixture"),
+            &mint::<SketchId>("creo:model:sketch#917"),
             Some(&mismatched_projected_geometry),
         ))
         .expect("test section solve")[0]
@@ -233,12 +231,9 @@ fn section_solver_projected_arc_and_mixed_constraints() {
         .items
         .swap(0, 1);
     assert!(matches!(
-        &section_skamp_constraints(
-            &projected_copy,
-            &SketchId::mint("creo:model:sketch#917").expect("valid test fixture")
-        )[0]
-        .0
-        .kind,
+        &section_skamp_constraints(&projected_copy, &mint::<SketchId>("creo:model:sketch#917"))[0]
+            .0
+            .kind,
         SectionRelationKind::Native { .. }
     ));
     for (kind, angle) in [
@@ -261,12 +256,9 @@ fn section_solver_projected_arc_and_mixed_constraints() {
             }];
         synchronize_skamp_count(&mut fixed_arc);
         assert_eq!(
-            section_skamp_constraints(
-                &fixed_arc,
-                &SketchId::mint("creo:model:sketch#917").expect("valid test fixture")
-            )[0]
-            .0
-            .kind,
+            section_skamp_constraints(&fixed_arc, &mint::<SketchId>("creo:model:sketch#917"))[0]
+                .0
+                .kind,
             SectionRelationKind::ArcAngle {
                 entity: SketchEntityId::mint("creo:featdefs:sketch_entity#917:13".to_string())
                     .expect("valid test fixture"),
@@ -284,12 +276,9 @@ fn section_solver_projected_arc_and_mixed_constraints() {
             .rows_mut()[0]
             .status = 34;
         assert!(matches!(
-            &section_skamp_constraints(
-                &fixed_arc,
-                &SketchId::mint("creo:model:sketch#917").expect("valid test fixture")
-            )[0]
-            .0
-            .kind,
+            &section_skamp_constraints(&fixed_arc, &mint::<SketchId>("creo:model:sketch#917"))[0]
+                .0
+                .kind,
             SectionRelationKind::ArcAngle { .. }
         ));
         fixed_arc
@@ -305,12 +294,9 @@ fn section_solver_projected_arc_and_mixed_constraints() {
             sense: 0,
         };
         assert!(matches!(
-            &section_skamp_constraints(
-                &fixed_arc,
-                &SketchId::mint("creo:model:sketch#917").expect("valid test fixture")
-            )[0]
-            .0
-            .kind,
+            &section_skamp_constraints(&fixed_arc, &mint::<SketchId>("creo:model:sketch#917"))[0]
+                .0
+                .kind,
             SectionRelationKind::Native { .. }
         ));
         fixed_arc
@@ -326,12 +312,9 @@ fn section_solver_projected_arc_and_mixed_constraints() {
             sense: 2,
         };
         assert!(matches!(
-            &section_skamp_constraints(
-                &fixed_arc,
-                &SketchId::mint("creo:model:sketch#917").expect("valid test fixture")
-            )[0]
-            .0
-            .kind,
+            &section_skamp_constraints(&fixed_arc, &mint::<SketchId>("creo:model:sketch#917"))[0]
+                .0
+                .kind,
             SectionRelationKind::Native { .. }
         ));
     }
@@ -368,12 +351,9 @@ fn section_solver_projected_arc_and_mixed_constraints() {
             .expect("valid test fixture"),
         };
         assert_eq!(
-            section_skamp_constraints(
-                &oriented_arc,
-                &SketchId::mint("creo:model:sketch#917").expect("valid test fixture")
-            )[0]
-            .0
-            .kind,
+            section_skamp_constraints(&oriented_arc, &mint::<SketchId>("creo:model:sketch#917"))[0]
+                .0
+                .kind,
             expected
         );
         oriented_arc
@@ -386,10 +366,8 @@ fn section_solver_projected_arc_and_mixed_constraints() {
             .rows_mut()[0]
             .status = 34;
         assert!(matches!(
-            &section_skamp_constraints(
-                &oriented_arc,
-                &SketchId::mint("creo:model:sketch#917").expect("valid test fixture")
-            )[0]
+            &section_skamp_constraints(&oriented_arc, &mint::<SketchId>("creo:model:sketch#917"))
+                [0]
             .0
             .kind,
             SectionRelationKind::SameCoordinate { .. }
@@ -407,10 +385,8 @@ fn section_solver_projected_arc_and_mixed_constraints() {
             sense: 0,
         };
         assert!(matches!(
-            &section_skamp_constraints(
-                &oriented_arc,
-                &SketchId::mint("creo:model:sketch#917").expect("valid test fixture")
-            )[0]
+            &section_skamp_constraints(&oriented_arc, &mint::<SketchId>("creo:model:sketch#917"))
+                [0]
             .0
             .kind,
             SectionRelationKind::Native { .. }
@@ -428,10 +404,8 @@ fn section_solver_projected_arc_and_mixed_constraints() {
             sense: 2,
         };
         assert!(matches!(
-            &section_skamp_constraints(
-                &oriented_arc,
-                &SketchId::mint("creo:model:sketch#917").expect("valid test fixture")
-            )[0]
+            &section_skamp_constraints(&oriented_arc, &mint::<SketchId>("creo:model:sketch#917"))
+                [0]
             .0
             .kind,
             SectionRelationKind::Native { .. }
@@ -481,7 +455,7 @@ fn section_solver_projected_arc_and_mixed_constraints() {
     synchronize_skamp_count(&mut type_33_bounded_curve);
     let type_33_constraints = section_skamp_constraints(
         &type_33_bounded_curve,
-        &SketchId::mint("creo:model:sketch#917").expect("valid test fixture"),
+        &mint::<SketchId>("creo:model:sketch#917"),
     );
     assert!(matches!(
         &type_33_constraints[0].0.kind,
@@ -502,7 +476,7 @@ fn section_solver_projected_arc_and_mixed_constraints() {
         .status = 34;
     let inactive_type_33 = section_skamp_constraints(
         &type_33_bounded_curve,
-        &SketchId::mint("creo:model:sketch#917").expect("valid test fixture"),
+        &mint::<SketchId>("creo:model:sketch#917"),
     );
     assert!(matches!(
         &inactive_type_33[0].0.kind,
@@ -521,7 +495,7 @@ fn section_solver_projected_arc_and_mixed_constraints() {
     assert!(matches!(
         &section_skamp_constraints(
             &type_33_bounded_curve,
-            &SketchId::mint("creo:model:sketch#917").expect("valid test fixture"),
+            &mint::<SketchId>("creo:model:sketch#917"),
         )[0]
         .0
         .kind,
@@ -549,7 +523,7 @@ fn section_solver_projected_arc_and_mixed_constraints() {
     assert!(matches!(
         &section_skamp_constraints(
             &type_33_bounded_curve,
-            &SketchId::mint("creo:model:sketch#917").expect("valid test fixture"),
+            &mint::<SketchId>("creo:model:sketch#917"),
         )[0]
         .0
         .kind,
@@ -575,7 +549,7 @@ fn section_solver_projected_arc_and_mixed_constraints() {
     assert!(matches!(
         &section_skamp_constraints(
             &missing_bounded_curve,
-            &SketchId::mint("creo:model:sketch#917").expect("valid test fixture"),
+            &mint::<SketchId>("creo:model:sketch#917"),
         )[0]
         .0
         .kind,
@@ -593,7 +567,7 @@ fn section_solver_projected_arc_and_mixed_constraints() {
         section_skamp_constraints_for_geometry(
             ctx,
             &type_33_bounded_curve,
-            &SketchId::mint("creo:model:sketch#917").expect("valid test fixture"),
+            &mint::<SketchId>("creo:model:sketch#917"),
             Some(&emitted_type_33_geometry),
         )
     })
@@ -621,12 +595,9 @@ fn section_solver_projected_arc_and_mixed_constraints() {
         }];
     synchronize_skamp_count(&mut type_33_line);
     assert!(matches!(
-        &section_skamp_constraints(
-            &type_33_line,
-            &SketchId::mint("creo:model:sketch#917").expect("valid test fixture"),
-        )[0]
-        .0
-        .kind,
+        &section_skamp_constraints(&type_33_line, &mint::<SketchId>("creo:model:sketch#917"),)[0]
+            .0
+            .kind,
         SectionRelationKind::Native { .. }
     ));
 
@@ -640,12 +611,9 @@ fn section_solver_projected_arc_and_mixed_constraints() {
         .rows_mut()[0]
         .flags = 0;
     assert!(matches!(
-        &section_skamp_constraints(
-            &type_33_line,
-            &SketchId::mint("creo:model:sketch#917").expect("valid test fixture"),
-        )[0]
-        .0
-        .kind,
+        &section_skamp_constraints(&type_33_line, &mint::<SketchId>("creo:model:sketch#917"),)[0]
+            .0
+            .kind,
         SectionRelationKind::Native { .. }
     ));
     let mut mixed_tangent = definition.clone();
@@ -676,12 +644,9 @@ fn section_solver_projected_arc_and_mixed_constraints() {
         .expect("skamp header")
         .declared_count = 1;
     assert_eq!(
-        section_skamp_constraints(
-            &mixed_tangent,
-            &SketchId::mint("creo:model:sketch#917").expect("valid test fixture")
-        )[0]
-        .0
-        .kind,
+        section_skamp_constraints(&mixed_tangent, &mint::<SketchId>("creo:model:sketch#917"))[0]
+            .0
+            .kind,
         SectionRelationKind::TangentLoci {
             first: SketchLocus::End(
                 SketchEntityId::mint("creo:featdefs:sketch_entity#917:13".to_string())
@@ -704,12 +669,9 @@ fn section_solver_projected_arc_and_mixed_constraints() {
         .items
         .reverse();
     assert_eq!(
-        section_skamp_constraints(
-            &mixed_tangent,
-            &SketchId::mint("creo:model:sketch#917").expect("valid test fixture")
-        )[0]
-        .0
-        .kind,
+        section_skamp_constraints(&mixed_tangent, &mint::<SketchId>("creo:model:sketch#917"))[0]
+            .0
+            .kind,
         SectionRelationKind::TangentLoci {
             first: SketchLocus::End(
                 SketchEntityId::mint("creo:featdefs:sketch_entity#917:12".to_string())
@@ -734,12 +696,9 @@ fn section_solver_projected_arc_and_mixed_constraints() {
         sense: 2,
     };
     assert!(matches!(
-        &section_skamp_constraints(
-            &mixed_tangent,
-            &SketchId::mint("creo:model:sketch#917").expect("valid test fixture")
-        )[0]
-        .0
-        .kind,
+        &section_skamp_constraints(&mixed_tangent, &mint::<SketchId>("creo:model:sketch#917"))[0]
+            .0
+            .kind,
         SectionRelationKind::Native { .. }
     ));
     let mut mixed_perpendicular = definition.clone();
@@ -770,7 +729,7 @@ fn section_solver_projected_arc_and_mixed_constraints() {
     assert_eq!(
         section_skamp_constraints(
             &mixed_perpendicular,
-            &SketchId::mint("creo:model:sketch#917").expect("valid test fixture")
+            &mint::<SketchId>("creo:model:sketch#917")
         )[0]
         .0
         .kind,
@@ -794,7 +753,7 @@ fn section_solver_projected_arc_and_mixed_constraints() {
     assert!(matches!(
         &section_skamp_constraints(
             &mixed_perpendicular,
-            &SketchId::mint("creo:model:sketch#917").expect("valid test fixture")
+            &mint::<SketchId>("creo:model:sketch#917")
         )[0]
         .0
         .kind,
@@ -846,7 +805,7 @@ fn section_solver_projected_arc_and_mixed_constraints() {
     assert_eq!(
         section_skamp_constraints(
             &mixed_perpendicular,
-            &SketchId::mint("creo:model:sketch#917").expect("valid test fixture")
+            &mint::<SketchId>("creo:model:sketch#917")
         )[1]
         .0
         .kind,

@@ -66,6 +66,7 @@ mod tests {
     use super::{lists, ReferenceList};
     use crate::carchive::reader::{Trace, WalkedEntity};
     use crate::test_support::carchive::{declaration, read_with};
+    use cadmpeg_test_support::bytes::push_fields;
 
     fn listed(objects: &[(u16, &str)]) -> Vec<(usize, Option<usize>)> {
         let bytes: Vec<u8> = objects
@@ -129,17 +130,12 @@ mod tests {
         ] {
             bytes.extend(declaration(class));
         }
-        bytes.extend([2, 0, 0, 0]);
-        bytes.extend([0; 39]);
-        bytes.extend([0xff; 16]);
-        bytes.extend([0; 20]);
-        bytes.extend([7, 0, 0, 0, 1, 2, 3, 4]);
+        push_fields(
+            &mut bytes,
+            "02 00 00 00 00*39 ff*16 00*20 07 00 00 00 01 02 03 04",
+        );
         bytes.extend([0xc7, 0xcf, 0xff, 0xff].repeat(3));
-        bytes.extend([0; 4]);
-        bytes.extend(19000_u32.to_le_bytes());
-        bytes.extend([0; 12]);
-        bytes.extend([0xff; 4]);
-        bytes.extend(7_u32.to_le_bytes());
+        push_fields(&mut bytes, "00*4 u32:19000 00*12 ff*4 u32:7");
         bytes.extend(declaration("moCompEdge_c"));
         let read = read_with(&bytes, Some(19000), |reader| {
             reader.p = 2;

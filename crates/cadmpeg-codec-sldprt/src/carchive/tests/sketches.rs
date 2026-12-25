@@ -7,20 +7,17 @@ use crate::test_support::carchive::{inline_declaration, put_empty_cstring, put_f
 use crate::test_support::carchive::{read_whole, read_with, reader_over};
 use crate::test_support::put_cstring;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+use cadmpeg_test_support::bytes::push_fields;
 use std::collections::HashMap;
 
 fn plane3d_record(kind: u32, point: bool) -> Vec<u8> {
     let mut bytes = Vec::new();
-    bytes.extend_from_slice(&[
-        0xff, 0xff, 0x1f, 0, 0x03, 0xff, 0xff, 0xff, 0xff, 0x02, 0, 0xff, 0xff, 0, 0, 0x80, 0xbf,
-    ]);
+    push_fields(
+        &mut bytes,
+        "ff ff 1f 00 03 ff ff ff ff 02 00 ff ff 00 00 80 bf",
+    );
     bytes.extend_from_slice(&kind.to_le_bytes());
-    bytes.extend_from_slice(&[0, 0]);
-    bytes.extend_from_slice(&4_u16.to_le_bytes());
-    bytes.extend_from_slice(&2_u16.to_le_bytes());
-    bytes.extend_from_slice(&1_u16.to_le_bytes());
-    bytes.extend_from_slice(&0_u16.to_le_bytes());
-    bytes.extend_from_slice(&[0, 0, 0x80, 0xbf]);
+    push_fields(&mut bytes, "00 00 u16:4 u16:2 u16:1 u16:0 00 00 80 bf");
     bytes.extend_from_slice(&[0xff, 0xff, 0, 0]);
     bytes.extend_from_slice(&u16::try_from("sgExtEnt_c".len()).unwrap().to_le_bytes());
     bytes.extend_from_slice(b"sgExtEnt_c");
@@ -34,9 +31,7 @@ fn plane3d_record(kind: u32, point: bool) -> Vec<u8> {
     for _ in 0..9 {
         bytes.extend_from_slice(&0.0_f64.to_le_bytes());
     }
-    bytes.extend_from_slice(&4_u32.to_le_bytes());
-    bytes.extend_from_slice(&[0; 7]);
-    bytes.extend_from_slice(&1.0_f64.to_le_bytes());
+    push_fields(&mut bytes, "u32:4 00*7 f64:1.0");
     for _ in 0..18 {
         bytes.extend_from_slice(&0.0_f64.to_le_bytes());
     }
@@ -491,11 +486,7 @@ fn sketch_tail() -> (Vec<u8>, usize) {
         tag,
         8,
     ));
-    bytes.extend_from_slice(&[0; 4]);
-    bytes.extend_from_slice(&0_u16.to_le_bytes());
-    bytes.extend_from_slice(&[0; 4]);
-    bytes.extend_from_slice(&100_000_u32.to_le_bytes());
-    bytes.extend_from_slice(&[0; 6]);
+    push_fields(&mut bytes, "00*4 u16:0 00*4 u32:100000 00*6");
     (bytes, stream)
 }
 
@@ -779,9 +770,7 @@ fn polygon_entry(word: u32, from_7000: bool) -> Vec<u8> {
     let mut bytes = Vec::new();
     put_u32(&mut bytes, 3);
     put_u32(&mut bytes, 4);
-    bytes.extend_from_slice(&[0; 10]);
-    bytes.extend_from_slice(&4_u16.to_le_bytes());
-    bytes.extend_from_slice(&4_u16.to_le_bytes());
+    push_fields(&mut bytes, "00*10 u16:4 u16:4");
     put_f64s(&mut bytes, &[0.0; 3]);
     for index in 0..4 {
         bytes.extend(placeholder_handle());

@@ -3,6 +3,7 @@
 use crate::test_support::carchive::declaration;
 use crate::test_support::carchive::read_with;
 use crate::test_support::{cstring, put_cstring};
+use cadmpeg_test_support::bytes::push_fields;
 
 use super::super::super::reader::{ComponentPath, V};
 use crate::test_support::carchive::{
@@ -125,9 +126,7 @@ fn ext_feature_bytes(byte_and_string: bool, last: u32) -> Vec<u8> {
     }
     bytes.extend_from_slice(&[0xff; 4]);
     bytes.push(0);
-    bytes.extend_from_slice(&24_u32.to_le_bytes());
-    bytes.extend_from_slice(&[0, 0]);
-    bytes.extend_from_slice(&[0, 0]);
+    push_fields(&mut bytes, "u32:24 00 00 00 00");
     bytes.extend_from_slice(&last.to_le_bytes());
     bytes
 }
@@ -356,10 +355,10 @@ fn edge_reference() -> Vec<u8> {
     for value in [1, 0, 0, 0x200, 7] {
         put_u32(&mut bytes, value);
     }
-    bytes.extend_from_slice(&[
-        0x7d, 0xc3, 0x94, 0x25, 0xad, 0x49, 0xb2, 0x54, 0x7d, 0xc3, 0x94, 0x25, 0xad, 0x49, 0xb2,
-        0x54,
-    ]);
+    push_fields(
+        &mut bytes,
+        "7d c3 94 25 ad 49 b2 54 7d c3 94 25 ad 49 b2 54",
+    );
     bytes.extend_from_slice(&[0; 2 + 8]);
     bytes
 }
@@ -460,17 +459,13 @@ fn context_component(chain: &[u8], own: bool) -> Vec<u8> {
     }
     if own {
         for _ in 0..2 {
-            bytes.extend([1, 0, 0]);
-            bytes.extend([0; 24]);
-            bytes.extend(1.0_f64.to_le_bytes());
+            push_fields(&mut bytes, "01 00 00 00*24 f64:1.0");
             bytes.push(0);
         }
         bytes.extend([0; 24]);
     } else {
         put_u32(&mut bytes, 157);
-        bytes.extend([0; 28]);
-        bytes.extend([0xff; 16]);
-        bytes.extend([0; 20]);
+        push_fields(&mut bytes, "00*28 ff*16 00*20");
     }
     bytes
 }

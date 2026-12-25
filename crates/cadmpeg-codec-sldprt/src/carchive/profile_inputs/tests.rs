@@ -7,15 +7,14 @@ use crate::test_support::carchive::read_with_classes;
 use crate::test_support::put_cstring;
 use crate::test_support::recursion_depth_policy;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+use cadmpeg_test_support::bytes::push_fields;
 use std::collections::HashMap;
 
 fn feature_input(reference: u16) -> Vec<u8> {
     let mut bytes = Vec::new();
     bytes.extend(0x8001_u16.to_le_bytes());
     put_cstring(&mut bytes, "Revolve1");
-    bytes.extend([0; 8]);
-    bytes.extend(34_u32.to_le_bytes());
-    bytes.extend([0; 4]);
+    push_fields(&mut bytes, "00*8 u32:34 00*4");
     put_cstring(&mut bytes, "");
     bytes.extend([0; 6]);
     bytes.extend(1_u16.to_le_bytes());

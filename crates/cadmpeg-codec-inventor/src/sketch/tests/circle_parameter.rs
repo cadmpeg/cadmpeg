@@ -4,6 +4,7 @@
 use super::super::{circle_parameter, curve, CIRCLE_PARAMETER_TYPE};
 use super::projection;
 use crate::test_support::located;
+use cadmpeg_test_support::bytes::push_fields;
 
 use super::*;
 const SKETCH_ORDINAL: u32 = 2;
@@ -138,12 +139,7 @@ fn a_circle_parameter_with_a_constraint_map_keeps_the_sketch_open() {
     let mut bytes = content(PARAMETER_ORDINAL);
     bytes.extend_from_slice(&(-1i32).to_le_bytes());
     bytes.extend_from_slice(&0x8000_000cu32.to_le_bytes());
-    bytes.extend_from_slice(&6u16.to_le_bytes());
-    bytes.extend_from_slice(&0x3000u16.to_le_bytes());
-    bytes.extend_from_slice(&1u32.to_le_bytes());
-    bytes.extend_from_slice(&[0; 8]);
-    bytes.extend_from_slice(&8u32.to_le_bytes());
-    bytes.extend_from_slice(&1.0f64.to_le_bytes());
+    push_fields(&mut bytes, "u16:6 u16:0x3000 u32:1 00*8 u32:8 f64:1.0");
     bytes.extend(list(6, &[]));
     bytes.extend_from_slice(&0x8000_0020u32.to_le_bytes());
     bytes.extend_from_slice(&0u32.to_le_bytes());

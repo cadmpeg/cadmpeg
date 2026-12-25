@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Synthetic `moCompRefPlane_c` plane records (`sldprt.md` §2).
 
+use cadmpeg_test_support::bytes::push_fields;
+
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Second {
     /// No second frame: the trailer follows the scale.
@@ -39,9 +41,7 @@ pub(crate) fn principal_record_bytes(selector: u32, matrix: [f64; 9], second: Se
             record.push(0);
         }
     }
-    record.extend(4u32.to_le_bytes());
-    record.extend([0xff; 4]);
-    record.extend([0; 8]);
+    push_fields(&mut record, "u32:4 ff*4 00*8");
     record
 }
 

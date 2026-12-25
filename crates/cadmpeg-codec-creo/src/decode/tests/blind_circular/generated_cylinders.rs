@@ -19,6 +19,7 @@ use cadmpeg_ir::ids::SurfaceId;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::NonZeroLength;
 use cadmpeg_ir::scalar::PositiveLength;
+use cadmpeg_test_support::ids::mint;
 use std::collections::BTreeSet;
 
 #[test]
@@ -460,9 +461,7 @@ fn bounded_generated_cylinders_define_a_blind_extrusion() {
         let model_surfaces = std::mem::take(&mut ir.geometry.surfaces);
         ir.geometry.surfaces = model_surfaces
             .iter()
-            .filter(|surface| {
-                surface.id == SurfaceId::mint("creo:visibgeom:surface#33").expect("valid identity")
-            })
+            .filter(|surface| surface.id == mint::<SurfaceId>("creo:visibgeom:surface#33"))
             .cloned()
             .collect();
         assert_eq!(

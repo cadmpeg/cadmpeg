@@ -34,6 +34,7 @@ use crate::surface::SurfacePrototypeFamily;
 use crate::surface::SurfaceRow;
 use crate::surface::TabulatedCylinderFrame;
 use crate::test_support::surface_row;
+use cadmpeg_test_support::bytes::push_fields;
 
 #[test]
 fn unknown_prototype_family_keeps_its_name() {
@@ -1135,10 +1136,10 @@ fn counted_parameters_require_exact_zero_run_cardinality() {
 #[test]
 fn tabulated_cylinder_frame_owns_compound_close_bytes_inside_scalars() {
     let mut body = vec![0x00, 0x0c, 0x9a];
-    body.extend_from_slice(&[0x4a, 0x13, 0x21, 0xe3, 0xe3, 0x00, 0x00]);
-    body.extend_from_slice(&[0xe4, 0x0f]);
-    body.extend_from_slice(&[0x4a, 0x13, 0x1f, 0x1c, 0x0b, 0x00, 0x00]);
-    body.extend_from_slice(&[0xe4, 0x0f, 0xf7, 0x23, 0xe3]);
+    push_fields(
+        &mut body,
+        "4a 13 21 e3 e3 00 00 e4 0f 4a 13 1f 1c 0b 00 00 e4 0f f7 23 e3",
+    );
 
     let (frame, frame_end) =
         decode_tabulated_cylinder_frame(&body, &scalar::ScalarCache::default())

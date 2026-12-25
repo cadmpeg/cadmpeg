@@ -9,14 +9,13 @@ use crate::feature::definitions::test_support::replace_points;
 use crate::feature::definitions::{ScalarLane, VariableType};
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::design::stated_relation::SketchLocus;
+use cadmpeg_test_support::ids::mint;
 
 #[test]
 fn section_solver_same_coordinates_and_point_coincidence_preserve_semantics() {
     let definition = base_definition();
-    let constraints = section_skamp_constraints(
-        &definition,
-        &SketchId::mint("creo:model:sketch#917").expect("valid test fixture"),
-    );
+    let constraints =
+        section_skamp_constraints(&definition, &mint::<SketchId>("creo:model:sketch#917"));
     let mut fixed_y_coordinate = definition.clone();
     fixed_y_coordinate
         .relations
@@ -39,7 +38,7 @@ fn section_solver_same_coordinates_and_point_coincidence_preserve_semantics() {
     assert_eq!(
         section_skamp_constraints(
             &fixed_y_coordinate,
-            &SketchId::mint("creo:model:sketch#917").expect("valid test fixture")
+            &mint::<SketchId>("creo:model:sketch#917")
         )[14]
             .0
             .kind,
@@ -75,7 +74,7 @@ fn section_solver_same_coordinates_and_point_coincidence_preserve_semantics() {
     assert_eq!(
         section_skamp_constraints(
             &unsolved_same_coordinate,
-            &SketchId::mint("creo:model:sketch#917").expect("valid test fixture")
+            &mint::<SketchId>("creo:model:sketch#917")
         )[14]
             .0
             .kind,
@@ -102,7 +101,7 @@ fn section_solver_same_coordinates_and_point_coincidence_preserve_semantics() {
     assert_eq!(
         section_skamp_constraints(
             &unsolved_same_coordinate,
-            &SketchId::mint("creo:model:sketch#917").expect("valid test fixture")
+            &mint::<SketchId>("creo:model:sketch#917")
         )[14]
             .0
             .kind,
@@ -142,7 +141,7 @@ fn section_solver_same_coordinates_and_point_coincidence_preserve_semantics() {
     assert!(matches!(
         &section_skamp_constraints(
             &unsolved_same_coordinate,
-            &SketchId::mint("creo:model:sketch#917").expect("valid test fixture")
+            &mint::<SketchId>("creo:model:sketch#917")
         )[14]
             .0
             .kind,
@@ -161,7 +160,7 @@ fn section_solver_same_coordinates_and_point_coincidence_preserve_semantics() {
     assert!(matches!(
         &section_skamp_constraints(
             &conflicting_same_coordinate,
-            &SketchId::mint("creo:model:sketch#917").expect("valid test fixture")
+            &mint::<SketchId>("creo:model:sketch#917")
         )[14]
             .0
             .kind,

@@ -139,64 +139,168 @@ fn decode_reads_native_axis_helix() {
     assert!(findings.is_empty(), "{findings:#?}");
 }
 
-#[test]
-fn decode_reads_wrap() {
-    use cadmpeg_ir::design::feature::FeatureOperation;
-    let base_bytes = sldprt_with_body(&triangle_body());
-    let base = decode_bytes(base_bytes.clone());
-    let face = base.ir().geometry.faces[0].id.as_str().to_owned();
-    let xml = format!(
-        r#"<Keywords><Wrap Name="Mark" Type="Wrap" id="31" Profile="{face}" Face="{face}" Mode="Emboss" Method="Spline"><Dimension Name="Depth">2mm</Dimension></Wrap></Keywords>"#
-    );
-    let mut source = base_bytes;
-    source.extend(make_block(0x42, "swXmlContents/KeyWords", xml.as_bytes()));
-    let decoded = decode_bytes(source);
-    assert!(matches!(
-        operation(decoded.ir(), "Mark"),
-        FeatureOperation::Emboss(_)
-    ));
-    assert_native(
-        decoded.ir(),
-        "Mark",
-        &[
-            ("Profile", &face),
-            ("Face", &face),
-            ("Mode", "Emboss"),
-            ("Method", "Spline"),
-        ],
-        &[("Depth", "2mm")],
-    );
+/// One `KeyWords` feature written over the triangle body. `{body}`, `{face}`,
+/// `{edge}` and `{edge1}` in `xml` and `properties` stand for the ids that the
+/// body decodes to.
+struct BodyKeywordCase {
+    name: &'static str,
+    xml: &'static str,
+    feature: &'static str,
+    typed: fn(&cadmpeg_ir::design::feature::FeatureOperation) -> bool,
+    properties: &'static [(&'static str, &'static str)],
+    dimensions: &'static [(&'static str, &'static str)],
 }
 
 #[test]
-fn decode_reads_move_copy_body() {
-    use cadmpeg_ir::design::feature::FeatureOperation;
-    let base_bytes = sldprt_with_body(&triangle_body());
-    let base = decode_bytes(base_bytes.clone());
-    let body = base.ir().geometry.bodies[0].id.as_str().to_owned();
-    let xml = format!(
-        r#"<Keywords><MoveBody Name="Copy" Type="MoveCopyBody" id="32" Bodies="{body}" Translation="1mm,2mm,3mm" RotationOrigin="4mm,5mm,6mm" RotationAxis="0,0,1" Copies="2" Frame="model"><Dimension Name="Rotation">90deg</Dimension></MoveBody></Keywords>"#
-    );
-    let mut source = base_bytes;
-    source.extend(make_block(0x42, "swXmlContents/KeyWords", xml.as_bytes()));
-    let decoded = decode_bytes(source);
-    assert!(matches!(
-        operation(decoded.ir(), "Copy"),
-        FeatureOperation::TransformBodies(_)
-    ));
-    assert_native(
-        decoded.ir(),
-        "Copy",
-        &[
-            ("Bodies", &body),
-            ("Translation", "1mm,2mm,3mm"),
-            ("RotationOrigin", "4mm,5mm,6mm"),
-            ("RotationAxis", "0,0,1"),
-            ("Copies", "2"),
-            ("Frame", "model"),
-        ],
-        &[("Rotation", "90deg")],
-    );
+fn decode_reads_features_that_select_body_topology() {
+    use cadmpeg_ir::design::{feature::FeatureOperation, ops::surface::CurveDefinition};
+    let cases = [
+        BodyKeywordCase {
+            name: "decode_reads_wrap",
+            xml: r#"<Wrap Name="Mark" Type="Wrap" id="31" Profile="{face}" Face="{face}" Mode="Emboss" Method="Spline"><Dimension Name="Depth">2mm</Dimension></Wrap>"#,
+            feature: "Mark",
+            typed: |operation| matches!(operation, FeatureOperation::Emboss(_)),
+            properties: &[
+                ("Profile", "{face}"),
+                ("Face", "{face}"),
+                ("Mode", "Emboss"),
+                ("Method", "Spline"),
+            ],
+            dimensions: &[("Depth", "2mm")],
+        },
+        BodyKeywordCase {
+            name: "decode_reads_move_copy_body",
+            xml: r#"<MoveBody Name="Copy" Type="MoveCopyBody" id="32" Bodies="{body}" Translation="1mm,2mm,3mm" RotationOrigin="4mm,5mm,6mm" RotationAxis="0,0,1" Copies="2" Frame="model"><Dimension Name="Rotation">90deg</Dimension></MoveBody>"#,
+            feature: "Copy",
+            typed: |operation| matches!(operation, FeatureOperation::TransformBodies(_)),
+            properties: &[
+                ("Bodies", "{body}"),
+                ("Translation", "1mm,2mm,3mm"),
+                ("RotationOrigin", "4mm,5mm,6mm"),
+                ("RotationAxis", "0,0,1"),
+                ("Copies", "2"),
+                ("Frame", "model"),
+            ],
+            dimensions: &[("Rotation", "90deg")],
+        },
+        BodyKeywordCase {
+            name: "decode_reads_knit_surface",
+            xml: r#"<KnitSurface Name="Knit" Type="Knit" id="34" Faces="{face}" MergeEntities="false" CreateSolid="false" CheckGeometry="true"><Dimension Name="GapTolerance">0.01mm</Dimension></KnitSurface>"#,
+            feature: "Knit",
+            typed: |operation| matches!(operation, FeatureOperation::Knit(_)),
+            properties: &[
+                ("Faces", "{face}"),
+                ("MergeEntities", "false"),
+                ("CreateSolid", "false"),
+                ("CheckGeometry", "true"),
+            ],
+            dimensions: &[("GapTolerance", "0.01mm")],
+        },
+        BodyKeywordCase {
+            name: "decode_reads_cut_with_surface",
+            xml: r#"<CutWithSurface Name="Cut" Type="SurfaceCut" id="35" Targets="{body}" Tools="{face}" Reverse="false" ConsumeTool="false"/>"#,
+            feature: "Cut",
+            typed: |operation| matches!(operation, FeatureOperation::Split(_)),
+            properties: &[
+                ("Targets", "{body}"),
+                ("Tools", "{face}"),
+                ("Reverse", "false"),
+                ("ConsumeTool", "false"),
+            ],
+            dimensions: &[],
+        },
+        BodyKeywordCase {
+            name: "decode_reads_trim_surface",
+            xml: r#"<TrimSurface Name="Trim" Type="SurfaceTrim" id="37" Faces="{face}" Tool="{edge}" Keep="Inside" Split="false"/>"#,
+            feature: "Trim",
+            typed: |operation| matches!(operation, FeatureOperation::Split(_)),
+            properties: &[
+                ("Faces", "{face}"),
+                ("Tool", "{edge}"),
+                ("Keep", "Inside"),
+                ("Split", "false"),
+            ],
+            dimensions: &[],
+        },
+        BodyKeywordCase {
+            name: "decode_reads_extend_surface",
+            xml: r#"<ExtendSurface Name="Extend" Type="SurfaceExtend" id="38" Faces="{face}" Method="Natural" CornerMode="Merge"><Dimension Name="Distance">2mm</Dimension></ExtendSurface>"#,
+            feature: "Extend",
+            typed: |operation| matches!(operation, FeatureOperation::Extend(_)),
+            properties: &[
+                ("Faces", "{face}"),
+                ("Method", "Natural"),
+                ("CornerMode", "Merge"),
+            ],
+            dimensions: &[("Distance", "2mm")],
+        },
+        BodyKeywordCase {
+            name: "decode_reads_all_ruled_surface_modes",
+            xml: r#"<RuledSurface Name="Ruled" Type="SurfaceRuled" id="39" Edges="{edge}" SupportFaces="{face}" Mode="Direction" Direction="0,0,1" Trim="true"><Dimension Name="Distance">2mm</Dimension></RuledSurface>"#,
+            feature: "Ruled",
+            typed: |operation| matches!(operation, FeatureOperation::ImplicitSweep(_)),
+            properties: &[
+                ("Edges", "{edge}"),
+                ("SupportFaces", "{face}"),
+                ("Mode", "Direction"),
+                ("Direction", "0,0,1"),
+                ("Trim", "true"),
+            ],
+            dimensions: &[("Distance", "2mm")],
+        },
+        BodyKeywordCase {
+            name: "decode_reads_projected_curve",
+            xml: r#"<ProjectedCurve Name="Projection" Type="ProjectionCurve" id="40" Source="{edge}" TargetFaces="{face}" Direction="0,0,1" Bidirectional="false" Simplify="true"/>"#,
+            feature: "Projection",
+            typed: |operation| matches!(operation, FeatureOperation::Curve(curve) if matches!(curve.definition, CurveDefinition::Projection { .. })),
+            properties: &[
+                ("Source", "{edge}"),
+                ("TargetFaces", "{face}"),
+                ("Direction", "0,0,1"),
+                ("Bidirectional", "false"),
+                ("Simplify", "true"),
+            ],
+            dimensions: &[],
+        },
+        BodyKeywordCase {
+            name: "decode_reads_ordered_composite_curve",
+            xml: r#"<CompositeCurve Name="Chain" Type="CompositeCurve" id="41" Segments="{edge};{edge1}" Closed="false" Simplify="true"/>"#,
+            feature: "Chain",
+            typed: |operation| matches!(operation, FeatureOperation::Curve(curve) if matches!(&curve.definition, CurveDefinition::Native(kind) if kind.as_str() == "sldprt:composite-curve")),
+            properties: &[
+                ("Segments", "{edge};{edge1}"),
+                ("Closed", "false"),
+                ("Simplify", "true"),
+            ],
+            dimensions: &[],
+        },
+    ];
+    for case in cases {
+        eprintln!("case {}", case.name);
+        let mut source = sldprt_with_body(&triangle_body());
+        let base = decode_bytes(source.clone());
+        let geometry = &base.ir().geometry;
+        let ids = |text: &str| {
+            text.replace("{body}", geometry.bodies[0].id.as_str())
+                .replace("{face}", geometry.faces[0].id.as_str())
+                .replace("{edge}", geometry.edges[0].id.as_str())
+                .replace("{edge1}", geometry.edges[1].id.as_str())
+        };
+        let xml = format!("<Keywords>{}</Keywords>", ids(case.xml));
+        source.extend(make_block(0x42, "swXmlContents/KeyWords", xml.as_bytes()));
+        let decoded = decode_bytes(source);
+        assert!((case.typed)(operation(decoded.ir(), case.feature)));
+        let properties: Vec<_> = case
+            .properties
+            .iter()
+            .map(|(name, value)| (*name, ids(value)))
+            .collect();
+        let properties: Vec<_> = properties
+            .iter()
+            .map(|(name, value)| (*name, value.as_str()))
+            .collect();
+        assert_native(decoded.ir(), case.feature, &properties, case.dimensions);
+    }
 }
 
 #[test]
@@ -235,65 +339,6 @@ fn decode_reads_offset_surface() {
         "Offset",
         &[("Faces", &face), ("Knit", "true")],
         &[("Distance", "2mm")],
-    );
-}
-
-#[test]
-fn decode_reads_knit_surface() {
-    use cadmpeg_ir::design::feature::FeatureOperation;
-    let base_bytes = sldprt_with_body(&triangle_body());
-    let base = decode_bytes(base_bytes.clone());
-    let face = base.ir().geometry.faces[0].id.as_str().to_owned();
-    let xml = format!(
-        r#"<Keywords><KnitSurface Name="Knit" Type="Knit" id="34" Faces="{face}" MergeEntities="false" CreateSolid="false" CheckGeometry="true"><Dimension Name="GapTolerance">0.01mm</Dimension></KnitSurface></Keywords>"#
-    );
-    let mut source = base_bytes;
-    source.extend(make_block(0x42, "swXmlContents/KeyWords", xml.as_bytes()));
-    let decoded = decode_bytes(source);
-    assert!(matches!(
-        operation(decoded.ir(), "Knit"),
-        FeatureOperation::Knit(_)
-    ));
-    assert_native(
-        decoded.ir(),
-        "Knit",
-        &[
-            ("Faces", &face),
-            ("MergeEntities", "false"),
-            ("CreateSolid", "false"),
-            ("CheckGeometry", "true"),
-        ],
-        &[("GapTolerance", "0.01mm")],
-    );
-}
-
-#[test]
-fn decode_reads_cut_with_surface() {
-    use cadmpeg_ir::design::feature::FeatureOperation;
-    let base_bytes = sldprt_with_body(&triangle_body());
-    let base = decode_bytes(base_bytes.clone());
-    let body = base.ir().geometry.bodies[0].id.as_str().to_owned();
-    let face = base.ir().geometry.faces[0].id.as_str().to_owned();
-    let xml = format!(
-        r#"<Keywords><CutWithSurface Name="Cut" Type="SurfaceCut" id="35" Targets="{body}" Tools="{face}" Reverse="false" ConsumeTool="false"/></Keywords>"#
-    );
-    let mut source = base_bytes;
-    source.extend(make_block(0x42, "swXmlContents/KeyWords", xml.as_bytes()));
-    let decoded = decode_bytes(source);
-    assert!(matches!(
-        operation(decoded.ir(), "Cut"),
-        FeatureOperation::Split(_)
-    ));
-    assert_native(
-        decoded.ir(),
-        "Cut",
-        &[
-            ("Targets", &body),
-            ("Tools", &face),
-            ("Reverse", "false"),
-            ("ConsumeTool", "false"),
-        ],
-        &[],
     );
 }
 
@@ -391,154 +436,6 @@ fn semantic_writer_preserves_filled_surface_source_on_rename() {
             ("Continuity", "Tangent"),
             ("MergeResult", "false"),
             ("Optimize", "true"),
-        ],
-        &[],
-    );
-}
-
-#[test]
-fn decode_reads_trim_surface() {
-    use cadmpeg_ir::design::feature::FeatureOperation;
-    let base_bytes = sldprt_with_body(&triangle_body());
-    let base = decode_bytes(base_bytes.clone());
-    let edge = base.ir().geometry.edges[0].id.as_str().to_owned();
-    let face = base.ir().geometry.faces[0].id.as_str().to_owned();
-    let xml = format!(
-        r#"<Keywords><TrimSurface Name="Trim" Type="SurfaceTrim" id="37" Faces="{face}" Tool="{edge}" Keep="Inside" Split="false"/></Keywords>"#
-    );
-    let mut source = base_bytes;
-    source.extend(make_block(0x42, "swXmlContents/KeyWords", xml.as_bytes()));
-    let decoded = decode_bytes(source);
-    assert!(matches!(
-        operation(decoded.ir(), "Trim"),
-        FeatureOperation::Split(_)
-    ));
-    assert_native(
-        decoded.ir(),
-        "Trim",
-        &[
-            ("Faces", &face),
-            ("Tool", &edge),
-            ("Keep", "Inside"),
-            ("Split", "false"),
-        ],
-        &[],
-    );
-}
-
-#[test]
-fn decode_reads_extend_surface() {
-    use cadmpeg_ir::design::feature::FeatureOperation;
-    let base_bytes = sldprt_with_body(&triangle_body());
-    let base = decode_bytes(base_bytes.clone());
-    let face = base.ir().geometry.faces[0].id.as_str().to_owned();
-    let xml = format!(
-        r#"<Keywords><ExtendSurface Name="Extend" Type="SurfaceExtend" id="38" Faces="{face}" Method="Natural" CornerMode="Merge"><Dimension Name="Distance">2mm</Dimension></ExtendSurface></Keywords>"#
-    );
-    let mut source = base_bytes;
-    source.extend(make_block(0x42, "swXmlContents/KeyWords", xml.as_bytes()));
-    let decoded = decode_bytes(source);
-    assert!(matches!(
-        operation(decoded.ir(), "Extend"),
-        FeatureOperation::Extend(_)
-    ));
-    assert_native(
-        decoded.ir(),
-        "Extend",
-        &[
-            ("Faces", &face),
-            ("Method", "Natural"),
-            ("CornerMode", "Merge"),
-        ],
-        &[("Distance", "2mm")],
-    );
-}
-
-#[test]
-fn decode_reads_all_ruled_surface_modes() {
-    use cadmpeg_ir::design::feature::FeatureOperation;
-    let base_bytes = sldprt_with_body(&triangle_body());
-    let base = decode_bytes(base_bytes.clone());
-    let edge = base.ir().geometry.edges[0].id.as_str().to_owned();
-    let face = base.ir().geometry.faces[0].id.as_str().to_owned();
-    let xml = format!(
-        r#"<Keywords><RuledSurface Name="Ruled" Type="SurfaceRuled" id="39" Edges="{edge}" SupportFaces="{face}" Mode="Direction" Direction="0,0,1" Trim="true"><Dimension Name="Distance">2mm</Dimension></RuledSurface></Keywords>"#
-    );
-    let mut source = base_bytes;
-    source.extend(make_block(0x42, "swXmlContents/KeyWords", xml.as_bytes()));
-    let decoded = decode_bytes(source);
-    assert!(matches!(
-        operation(decoded.ir(), "Ruled"),
-        FeatureOperation::ImplicitSweep(_)
-    ));
-    assert_native(
-        decoded.ir(),
-        "Ruled",
-        &[
-            ("Edges", &edge),
-            ("SupportFaces", &face),
-            ("Mode", "Direction"),
-            ("Direction", "0,0,1"),
-            ("Trim", "true"),
-        ],
-        &[("Distance", "2mm")],
-    );
-}
-
-#[test]
-fn decode_reads_projected_curve() {
-    use cadmpeg_ir::design::ops::surface::CurveDefinition;
-    let base_bytes = sldprt_with_body(&triangle_body());
-    let base = decode_bytes(base_bytes.clone());
-    let edge = base.ir().geometry.edges[0].id.as_str().to_owned();
-    let face = base.ir().geometry.faces[0].id.as_str().to_owned();
-    let xml = format!(
-        r#"<Keywords><ProjectedCurve Name="Projection" Type="ProjectionCurve" id="40" Source="{edge}" TargetFaces="{face}" Direction="0,0,1" Bidirectional="false" Simplify="true"/></Keywords>"#
-    );
-    let mut source = base_bytes;
-    source.extend(make_block(0x42, "swXmlContents/KeyWords", xml.as_bytes()));
-    let decoded = decode_bytes(source);
-    assert!(matches!(
-        curve(decoded.ir(), "Projection"),
-        CurveDefinition::Projection { .. }
-    ));
-    assert_native(
-        decoded.ir(),
-        "Projection",
-        &[
-            ("Source", &edge),
-            ("TargetFaces", &face),
-            ("Direction", "0,0,1"),
-            ("Bidirectional", "false"),
-            ("Simplify", "true"),
-        ],
-        &[],
-    );
-}
-
-#[test]
-fn decode_reads_ordered_composite_curve() {
-    use cadmpeg_ir::design::ops::surface::CurveDefinition;
-    let base_bytes = sldprt_with_body(&triangle_body());
-    let base = decode_bytes(base_bytes.clone());
-    let first = base.ir().geometry.edges[0].id.as_str().to_owned();
-    let second = base.ir().geometry.edges[1].id.as_str().to_owned();
-    let xml = format!(
-        r#"<Keywords><CompositeCurve Name="Chain" Type="CompositeCurve" id="41" Segments="{first};{second}" Closed="false" Simplify="true"/></Keywords>"#
-    );
-    let mut source = base_bytes;
-    source.extend(make_block(0x42, "swXmlContents/KeyWords", xml.as_bytes()));
-    let decoded = decode_bytes(source);
-    assert!(
-        matches!(curve(decoded.ir(), "Chain"), CurveDefinition::Native(kind) if kind.as_str() == "sldprt:composite-curve")
-    );
-    assert_native(
-        decoded.ir(),
-        "Chain",
-        &[
-            ("Segments", &format!("{first};{second}")),
-            ("Closed", "false"),
-            ("Simplify", "true"),
         ],
         &[],
     );

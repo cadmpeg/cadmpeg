@@ -105,8 +105,6 @@ fn zero_payload_mesh_surface_is_typed_as_a_native_sentinel() {
 
 #[test]
 fn nurbs_surface_block_decodes_to_carrier() {
-    use cadmpeg_asm::nurbs::core::decode_surface_cache;
-
     let mut b = Vec::new();
     b.extend_from_slice(b"\x0d\x04nubs");
     push_tagged_i64(&mut b, 0x04, 1);
@@ -136,7 +134,12 @@ fn nurbs_surface_block_decodes_to_carrier() {
         }
     }
 
-    let s = decode_surface_cache(&b).expect("surface block decodes");
+    let s = cadmpeg_asm::nurbs::core::solved_surface_patch_layout(
+        &b,
+        cadmpeg_asm::kernel_header::RefWidth::Eight,
+    )
+    .expect("surface block decodes")
+    .surface;
     assert_eq!((s.u_degree(), s.v_degree()), (1, 1));
     assert_eq!((s.u_count(), s.v_count()), (2, 2));
     assert_eq!(s.u_knots().as_slice(), [0.0, 0.0, 1.0, 1.0]);

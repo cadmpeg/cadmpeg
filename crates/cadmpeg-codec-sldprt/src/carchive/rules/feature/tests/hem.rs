@@ -2,6 +2,7 @@ use super::name_and_id;
 use crate::carchive::reader::Stop;
 use crate::carchive::rules::feature::hem;
 use crate::test_support::carchive::read_with_classes;
+use cadmpeg_test_support::bytes::push_fields;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -31,14 +32,10 @@ fn known() -> HashMap<u32, Arc<str>> {
 
 fn head(count: u16) -> Vec<u8> {
     let mut bytes = vec![0x01, 0x80, 0xff, 0xfe, 0xff, 0x01, b'A', 0x00];
-    bytes.extend([0; 4]);
-    bytes.extend([0; 2]);
-    bytes.extend([0, 0x40]);
-    bytes.extend(77_u32.to_le_bytes());
-    bytes.extend([0; 4]);
-    bytes.extend([0xff, 0xfe, 0xff, 0x00]);
-    bytes.extend([0; 4]);
-    bytes.extend([0; 2]);
+    push_fields(
+        &mut bytes,
+        "00*4 00*2 00 40 u32:77 00*4 ff fe ff 00 00*4 00*2",
+    );
     bytes.extend(count.to_le_bytes());
     bytes
 }

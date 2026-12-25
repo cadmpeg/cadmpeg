@@ -27,15 +27,16 @@ use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::Length;
 use cadmpeg_ir::topology::{Point as BrepPoint, Vertex};
+use cadmpeg_test_support::ids::mint;
 use std::collections::BTreeMap;
 
 const EPS_COORD: f64 = 1.0e-9;
 const EPS_SAME_POINT: f64 = 1.0e-6;
 
 fn fixture(coordinates_m: [f64; 2]) -> (Node, Vec<SketchEntity>, FeatureInputLane, String) {
-    let sketch = SketchId::mint("synthetic:test:id#sketch").unwrap();
+    let sketch = mint::<SketchId>("synthetic:test:id#sketch");
     let feature = Node {
-        id: FeatureId::mint("synthetic:test:id#feature").unwrap(),
+        id: mint::<FeatureId>("synthetic:test:id#feature"),
         name: None,
         suppressed: false,
         native_ref: "feature-native".into(),
@@ -71,7 +72,7 @@ fn fixture(coordinates_m: [f64; 2]) -> (Node, Vec<SketchEntity>, FeatureInputLan
     markers.push(point_marker);
     entities.push(
         SketchEntity::new(
-            SketchEntityId::mint("synthetic:test:id#dimension-carrier").unwrap(),
+            mint::<SketchEntityId>("synthetic:test:id#dimension-carrier"),
             sketch.clone(),
             SketchGeometry::try_from(SketchGeometryDefinition::Circle {
                 center: Point2::new(5.0, 6.0),
@@ -193,7 +194,7 @@ fn a_configuration_pass_charges_a_subnormal_marker_the_model_pass_does_not_reach
     let mut unbound = bound.clone();
     unbound.role = Role::Sketch(None);
     let configuration = ReadConfiguration {
-        id: ConfigurationId::mint("synthetic:test:id#configuration").unwrap(),
+        id: mint::<ConfigurationId>("synthetic:test:id#configuration"),
         ordinal: 0,
         active: false,
         source_index: Some(0),
@@ -709,11 +710,11 @@ fn second_lane_passes(held: bool) -> (Vec<SketchEntity>, RelationPointNotes, Str
     let (second_lane, second_marker) = lane("second-lane", "second-");
     let sketches = [
         framed_sketch(
-            SketchId::mint("synthetic:test:id#first-sketch").unwrap(),
+            mint::<SketchId>("synthetic:test:id#first-sketch"),
             Some("first-lane"),
         ),
         framed_sketch(
-            SketchId::mint("synthetic:test:id#second-sketch").unwrap(),
+            mint::<SketchId>("synthetic:test:id#second-sketch"),
             Some("second-lane"),
         ),
     ];
@@ -735,7 +736,7 @@ fn second_lane_passes(held: bool) -> (Vec<SketchEntity>, RelationPointNotes, Str
     if held {
         entities.push(
             SketchEntity::new(
-                SketchEntityId::mint("synthetic:test:id#second-lane-point").unwrap(),
+                mint::<SketchEntityId>("synthetic:test:id#second-lane-point"),
                 sketches[1].id.clone(),
                 SketchGeometry::try_from(SketchGeometryDefinition::Point { position: FRAMED })
                     .unwrap(),

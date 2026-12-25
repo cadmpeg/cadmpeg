@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_test_support::bytes::push_fields;
 use cadmpeg_test_support::{wire, EditableDecodeResult};
 
 use crate::test_support::build_prt;
@@ -275,11 +276,10 @@ fn absent_pcurve_faces_remain_zero_in_native_records() {
 fn scan_decodes_pcurve_endpoints_in_both_face_frames() {
     let mut payload = visibgeom_payload(0, 1);
     payload.extend_from_slice(b"topol_ref_data\0\x07\x00\x04\x01\xf6");
-    payload.extend_from_slice(&[0x0f, 0xe4]);
-    payload.extend_from_slice(&[0x46, 0x08, 0, 0, 0, 0, 0, 0]);
-    payload.extend_from_slice(&[0x0f, 0xe4, 0x0f]);
-    payload.extend_from_slice(&[0x46, 0x08, 0, 0, 0, 0, 0, 0]);
-    payload.push(0xe4);
+    push_fields(
+        &mut payload,
+        "0f e4 46 08 00 00 00 00 00 00 0f e4 0f 46 08 00 00 00 00 00 00 e4",
+    );
     payload.extend_from_slice(b"\x0a\x0b\x07\x07\0\0\xe3\xe1\xe3");
     let data = build_prt("c", &[("VisibGeom", payload)]);
     let scan = container::scan_bytes_ok(data.clone());
@@ -318,10 +318,10 @@ fn positional_row_payload(row: &[u8]) -> Vec<u8> {
 }
 
 fn push_quarter_turn_slots(payload: &mut Vec<u8>) {
-    payload.extend_from_slice(&[0x12, 0xe4]);
-    payload.extend_from_slice(&[0x46, 0x08, 0, 0, 0, 0, 0, 0]);
-    payload.extend_from_slice(&[0x12, 0xe4, 0x12]);
-    payload.extend_from_slice(&[0x46, 0x08, 0, 0, 0, 0, 0, 0]);
+    push_fields(
+        payload,
+        "12 e4 46 08 00 00 00 00 00 00 12 e4 12 46 08 00 00 00 00 00 00",
+    );
 }
 
 fn scan_labeled_prototype_points(label: &[u8], tail: &[u8]) -> container::ContainerScan<'static> {
@@ -338,11 +338,10 @@ fn scan_labeled_prototype_points(label: &[u8], tail: &[u8]) -> container::Contai
 #[test]
 fn scan_decodes_positive_dict_pcurve_slots() {
     let mut row = b"\x07\x00\x04\x01\xf6".to_vec();
-    row.extend_from_slice(&[0x0f, 0xe4]);
-    row.extend_from_slice(&[0x98, 1, 2, 3, 4, 5, 6]);
-    row.extend_from_slice(&[0x0f, 0xe4, 0x2f, 0x43, 0]);
-    row.extend_from_slice(&[0x98, 1, 2, 3, 4, 5, 6]);
-    row.extend_from_slice(&[0x2f, 0x43, 0]);
+    push_fields(
+        &mut row,
+        "0f e4 98 01 02 03 04 05 06 0f e4 2f 43 00 98 01 02 03 04 05 06 2f 43 00",
+    );
 
     let scan = scan_visibgeom(positional_row_payload(&row));
     let expected = f64::from_be_bytes([0x40, 0x0d, 1, 2, 3, 4, 5, 6]);
@@ -592,11 +591,10 @@ fn scan_decodes_and_binds_labeled_prototype_topology() {
     payload.extend_from_slice(b"crv_hdr_geom_ptr[0]\0\x0a crv_hdr_geom_ptr[1]\0\x0b");
     payload.extend_from_slice(b"next_crv_hdr_ptr[0]\0\x2c next_crv_hdr_ptr[1]\0\x2c");
     payload.extend_from_slice(b"crv_pnt_arr\0\xf9\x02\x04");
-    payload.extend_from_slice(&[0x0f, 0xe4]);
-    payload.extend_from_slice(&[0x46, 0x08, 0, 0, 0, 0, 0, 0]);
-    payload.extend_from_slice(&[0x0f, 0xe4, 0x0f]);
-    payload.extend_from_slice(&[0x46, 0x08, 0, 0, 0, 0, 0, 0]);
-    payload.push(0xe4);
+    push_fields(
+        &mut payload,
+        "0f e4 46 08 00 00 00 00 00 00 0f e4 0f 46 08 00 00 00 00 00 00 e4",
+    );
     payload.extend_from_slice(b"topol_ref_data\0");
     let data = build_prt("c", &[("VisibGeom", payload)]);
     let scan = container::scan_bytes_ok(data.clone());

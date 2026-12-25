@@ -48,6 +48,7 @@ use cadmpeg_ir::design::stated_relation::SketchLocus;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::{Angle, Length};
 use cadmpeg_ir::AnnotationBuilder;
+use cadmpeg_test_support::ids::mint;
 use std::collections::{BTreeMap, HashMap};
 
 const EPS_MARKER_FRAME: f64 = 1.0e-8;
@@ -120,7 +121,7 @@ fn circle_dimension_driver_supplies_the_center_operand() {
 
 #[test]
 fn point_distance_preserves_stored_operands_when_geometry_is_inconsistent() {
-    let sketch = SketchId::mint("synthetic:test:id#sketch").unwrap();
+    let sketch = mint::<SketchId>("synthetic:test:id#sketch");
     let point = |id: &str, u: f64| {
         point_entity(id, &sketch, Point2::new(u, 0.0)).with_native_ref(Some(id.into()))
     };
@@ -135,15 +136,15 @@ fn point_distance_preserves_stored_operands_when_geometry_is_inconsistent() {
     let mut loci = HashMap::from([
         (
             hint_a.id().to_string(),
-            vec![SketchLocus::Entity(
-                SketchEntityId::mint("synthetic:test:id#hint-a").unwrap(),
-            )],
+            vec![SketchLocus::Entity(mint::<SketchEntityId>(
+                "synthetic:test:id#hint-a",
+            ))],
         ),
         (
             hint_b.id().to_string(),
-            vec![SketchLocus::Entity(
-                SketchEntityId::mint("synthetic:test:id#hint-b").unwrap(),
-            )],
+            vec![SketchLocus::Entity(mint::<SketchEntityId>(
+                "synthetic:test:id#hint-b",
+            ))],
         ),
     ]);
     let relation = FeatureInputRelationInstance {
@@ -192,8 +193,8 @@ fn point_distance_preserves_stored_operands_when_geometry_is_inconsistent() {
             first: SketchLocus::Entity(first),
             second: SketchLocus::Entity(second),
             ..
-        }) if [&first, &second].contains(&&SketchEntityId::mint("synthetic:test:id#hint-a").unwrap())
-            && [&first, &second].contains(&&SketchEntityId::mint("synthetic:test:id#hint-b").unwrap())
+        }) if [&first, &second].contains(&&mint::<SketchEntityId>("synthetic:test:id#hint-a"))
+            && [&first, &second].contains(&&mint::<SketchEntityId>("synthetic:test:id#hint-b"))
     ));
 
     let mut horizontal_relation = relation.clone();
@@ -211,8 +212,8 @@ fn point_distance_preserves_stored_operands_when_geometry_is_inconsistent() {
             first: SketchLocus::Entity(first),
             second: SketchLocus::Entity(second),
             ..
-        }) if [&first, &second].contains(&&SketchEntityId::mint("synthetic:test:id#hint-a").unwrap())
-            && [&first, &second].contains(&&SketchEntityId::mint("synthetic:test:id#hint-b").unwrap())
+        }) if [&first, &second].contains(&&mint::<SketchEntityId>("synthetic:test:id#hint-a"))
+            && [&first, &second].contains(&&mint::<SketchEntityId>("synthetic:test:id#hint-b"))
     ));
 
     let mut directional_entities = vec![
@@ -225,15 +226,15 @@ fn point_distance_preserves_stored_operands_when_geometry_is_inconsistent() {
     }
     loci.insert(
         super::qualified_point_marker_key(hint_a.id()),
-        vec![SketchLocus::Entity(
-            SketchEntityId::mint("synthetic:test:id#hint-a").unwrap(),
-        )],
+        vec![SketchLocus::Entity(mint::<SketchEntityId>(
+            "synthetic:test:id#hint-a",
+        ))],
     );
     loci.insert(
         super::qualified_point_marker_key(hint_b.id()),
-        vec![SketchLocus::Entity(
-            SketchEntityId::mint("synthetic:test:id#hint-b").unwrap(),
-        )],
+        vec![SketchLocus::Entity(mint::<SketchEntityId>(
+            "synthetic:test:id#hint-b",
+        ))],
     );
     directional_entities[1].geometry = SketchGeometry::try_from(SketchGeometryDefinition::Point {
         position: Point2::new(1.0, 0.05),
@@ -328,7 +329,7 @@ fn point_distance_preserves_stored_operands_when_geometry_is_inconsistent() {
 fn display_scalar_name_resolves_one_unclaimed_owner_parameter() {
     let feature = super::sketch_node(None, "native-feature");
     let parameter = Parameter {
-        id: ParameterId::mint("synthetic:test:id#parameter").expect("identity grammar"),
+        id: mint::<ParameterId>("synthetic:test:id#parameter"),
         owner: Some(feature.id.clone()),
         name: "D1".into(),
         ordinal: 0,
@@ -456,7 +457,7 @@ fn display_scalar_name_resolves_one_unclaimed_owner_parameter() {
         .expect("nested display-only relation parameter");
     assert_eq!(
         nested.id,
-        ParameterId::mint("sldprt:model:parameter#reference:lane:10").expect("identity grammar")
+        mint::<ParameterId>("sldprt:model:parameter#reference:lane:10")
     );
     assert_eq!(
         owned_relation_parameters(
@@ -530,8 +531,7 @@ fn display_scalar_name_resolves_one_unclaimed_owner_parameter() {
         ..relation.clone()
     };
     let driving_parameter = Parameter {
-        id: ParameterId::mint("synthetic:test:id#driving-by-name-parameter")
-            .expect("identity grammar"),
+        id: mint::<ParameterId>("synthetic:test:id#driving-by-name-parameter"),
         name: "D".into(),
         native_ref: None,
         ..parameter.clone()
@@ -631,7 +631,7 @@ fn display_scalar_name_resolves_one_unclaimed_owner_parameter() {
 #[test]
 fn axis_aligned_sketch_frame_projects_native_plane_coordinates() {
     let sketch = Sketch {
-        id: SketchId::mint("synthetic:test:id#sketch").unwrap(),
+        id: mint::<SketchId>("synthetic:test:id#sketch"),
         name: None,
         configuration: None,
         placement: crate::design_read::sketches::SketchPlacement::try_resolved(
@@ -685,7 +685,7 @@ fn axis_aligned_sketch_frame_projects_native_plane_coordinates() {
 fn sketch_frame_translation_requires_representable_grid_cells() {
     const QUANTUM: f64 = 1.0e-8;
     let sketch = |origin_x, u_axis| Sketch {
-        id: SketchId::mint("synthetic:test:id#sketch").expect("valid sketch identity"),
+        id: mint::<SketchId>("synthetic:test:id#sketch"),
         name: None,
         configuration: None,
         placement: SketchPlacement::try_resolved(
@@ -766,7 +766,7 @@ fn marker_transform_reports_the_profile_axis_for_each_native_axis() {
 fn rotated_sketch_frame_projects_native_plane_coordinates() {
     let diagonal = std::f64::consts::FRAC_1_SQRT_2;
     let sketch = Sketch {
-        id: SketchId::mint("synthetic:test:id#sketch").unwrap(),
+        id: mint::<SketchId>("synthetic:test:id#sketch"),
         name: None,
         configuration: None,
         placement: crate::design_read::sketches::SketchPlacement::try_resolved(
@@ -800,7 +800,7 @@ struct DimensionedCircleFixture {
 }
 
 fn dimensioned_circle_fixture() -> DimensionedCircleFixture {
-    let sketch = SketchId::mint("synthetic:test:id#sketch").unwrap();
+    let sketch = mint::<SketchId>("synthetic:test:id#sketch");
     let feature = super::sketch_node(Some(sketch.clone()), "feature-native");
     let entities = vec![
         line_entity(
@@ -857,8 +857,8 @@ fn dimensioned_circle_fixture() -> DimensionedCircleFixture {
         ..feature_lane("lane", native_payload)
     };
     let parameter = Parameter {
-        id: ParameterId::mint("synthetic:test:id#diameter").expect("identity grammar"),
-        owner: Some(FeatureId::mint("synthetic:test:id#feature").expect("identity grammar")),
+        id: mint::<ParameterId>("synthetic:test:id#diameter"),
+        owner: Some(mint::<FeatureId>("synthetic:test:id#feature")),
         name: "D1".into(),
         ordinal: 0,
         expression: String::new(),
@@ -1098,13 +1098,13 @@ fn declared_entity_handle_uses_one_linked_center_radial_pair() {
 
 #[test]
 fn nested_profile_must_contain_its_declared_entity_handle_circular_carrier() {
-    let sketch_id = SketchId::mint("synthetic:test:id#nested").unwrap();
+    let sketch_id = mint::<SketchId>("synthetic:test:id#nested");
     let sketch = Sketch {
         native_ref: Some("lane".into()),
         ..front_sketch(sketch_id.clone())
     };
     let circle = SketchEntity::new(
-        SketchEntityId::mint("synthetic:test:id#circle").unwrap(),
+        mint::<SketchEntityId>("synthetic:test:id#circle"),
         sketch_id,
         SketchGeometry::try_from(SketchGeometryDefinition::Circle {
             center: Point2::new(10.0, 20.0),
@@ -1163,7 +1163,7 @@ fn declared_entity_handle_circular_carrier_replaces_nested_support_geometry() {
     };
     let history = history(vec![native_feature]);
     let mut features = vec![Node {
-        id: FeatureId::mint("synthetic:test:id#feature").expect("identity grammar"),
+        id: mint::<FeatureId>("synthetic:test:id#feature"),
         name: None,
         suppressed: false,
         native_ref: "feature-native".into(),
@@ -1172,7 +1172,7 @@ fn declared_entity_handle_circular_carrier_replaces_nested_support_geometry() {
         repeats: None,
     }];
     let parameter = Parameter {
-        id: ParameterId::mint("synthetic:test:id#diameter").expect("identity grammar"),
+        id: mint::<ParameterId>("synthetic:test:id#diameter"),
         owner: Some(features[0].id.clone()),
         ordinal: 0,
         name: "diameter".into(),
@@ -1234,9 +1234,9 @@ fn declared_entity_handle_circular_carrier_replaces_nested_support_geometry() {
         sketch_entities: vec![center, radial],
         ..bare_lane("lane")
     };
-    let sketch_id = SketchId::mint("synthetic:test:id#support-sketch").unwrap();
-    let entity_id = SketchEntityId::mint("synthetic:test:id#support-entity").unwrap();
-    let constraint_id = SketchConstraintId::mint("synthetic:test:id#support-constraint").unwrap();
+    let sketch_id = mint::<SketchId>("synthetic:test:id#support-sketch");
+    let entity_id = mint::<SketchEntityId>("synthetic:test:id#support-entity");
+    let constraint_id = mint::<SketchConstraintId>("synthetic:test:id#support-constraint");
     let mut sketches = vec![Sketch {
         native_ref: Some("lane".into()),
         ..front_sketch(sketch_id.clone())
@@ -1332,7 +1332,7 @@ fn out_of_range_grid_points_cannot_be_transformed_as_saturated_cells() {
 fn numerical_ranges_sketch_matrix_refuses_unrepresentable_axes() {
     for (scale, accepted) in [(1.0, true), (1e8, false)] {
         let sketch = Sketch {
-            id: SketchId::mint("synthetic:test:sketch#scaled-frame").unwrap(),
+            id: mint::<SketchId>("synthetic:test:sketch#scaled-frame"),
             name: None,
             configuration: None,
             placement: SketchPlacement::try_resolved(
@@ -1377,7 +1377,7 @@ fn direct_marker_votes_do_not_build_unused_fallback_matches() {
         mut lane, feature, ..
     } = dimensioned_circle_fixture();
     lane.sketch_entities.truncate(2);
-    let sketch = SketchId::mint("synthetic:test:id#sketch").unwrap();
+    let sketch = mint::<SketchId>("synthetic:test:id#sketch");
     let mut entities = Vec::new();
     for (i, marker) in lane.sketch_entities.iter_mut().enumerate() {
         marker.reclassify(SketchInputKind::Point);
@@ -1434,7 +1434,7 @@ fn front_rectangle_coordinates_and_blind_travel_match_model_axes() {
     )] {
         let (origin, decoded_normal, u_axis) = principal_sketch_frame(plane);
         let sketch = Sketch {
-            id: SketchId::mint("synthetic:test:id#principal-rectangle").unwrap(),
+            id: mint::<SketchId>("synthetic:test:id#principal-rectangle"),
             name: None,
             configuration: None,
             placement: SketchPlacement::try_resolved(origin, decoded_normal, u_axis).unwrap(),

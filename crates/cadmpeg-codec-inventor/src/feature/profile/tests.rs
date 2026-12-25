@@ -1,5 +1,6 @@
 use crate::test_support::read_entity;
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_test_support::ids::mint;
 use std::collections::HashMap;
 
 use crate::feature::maps::{BoundaryPiece, ProfileRead, RegionRead};
@@ -104,7 +105,7 @@ fn custom_edge_name_requires_its_family_version_and_exact_integer_layout() {
 }
 
 fn sketch_id() -> SketchId {
-    SketchId::mint("inventor:design:sketch#segment-2").expect("sketch id")
+    mint::<SketchId>("inventor:design:sketch#segment-2")
 }
 
 fn point(u: f64, v: f64) -> FinitePoint2 {
@@ -168,8 +169,7 @@ fn square_with_hole() -> (ReadSketch, Vec<ReadEntity>) {
     .expect("placement");
     let sketch = ReadSketch {
         id: sketch_id(),
-        owner: cadmpeg_ir::design::ids::FeatureId::mint("inventor:design:feature#sketch-owner")
-            .expect("owner"),
+        owner: mint::<cadmpeg_ir::design::ids::FeatureId>("inventor:design:feature#sketch-owner"),
         name: None,
         frame: cadmpeg_ir::design::construction::FrameValue::from_normal_and_u_axis(
             axes.origin,
@@ -1360,7 +1360,7 @@ fn an_entity_link_selects_only_the_single_closed_curve_of_its_sketch() {
         .regions("segment", SKETCH_ORDINAL, &sketch, &[61])
         .is_none());
     let mut other = sketch.clone();
-    other.id = SketchId::mint("test:design:sketch#other").expect("sketch");
+    other.id = mint::<SketchId>("test:design:sketch#other");
     assert!(index
         .regions("segment", SKETCH_ORDINAL, &other, &[60])
         .is_none());

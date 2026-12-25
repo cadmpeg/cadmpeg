@@ -9,6 +9,7 @@ use crate::feature::PmDcFeatureEnumFamily;
 use crate::record_identity::RecordTypeId;
 use crate::test_support::property_by_reference;
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length};
+use cadmpeg_test_support::ids::mint;
 
 struct Fixture {
     source: PmDcFeature,
@@ -548,8 +549,7 @@ fn only_a_surface_loft_with_a_native_section_counts_as_unresolved() {
         sections: vec![
             first,
             ProfileRead::Entities {
-                sketch: cadmpeg_ir::design::ids::SketchId::mint("test:model:sketch#section")
-                    .expect("sketch"),
+                sketch: mint::<cadmpeg_ir::design::ids::SketchId>("test:model:sketch#section"),
                 entities: Vec::new(),
             },
         ],
@@ -557,7 +557,7 @@ fn only_a_surface_loft_with_a_native_section_counts_as_unresolved() {
         solid,
     };
     let resolved = ProfileRead::Entities {
-        sketch: cadmpeg_ir::design::ids::SketchId::mint("test:model:sketch#first").expect("sketch"),
+        sketch: mint::<cadmpeg_ir::design::ids::SketchId>("test:model:sketch#first"),
         entities: Vec::new(),
     };
     assert!(!loft(resolved, false).has_native_section());

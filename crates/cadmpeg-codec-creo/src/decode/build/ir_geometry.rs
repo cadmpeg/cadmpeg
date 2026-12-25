@@ -962,6 +962,7 @@ fn transfer_periodic_twin_surfaces(
 mod tests {
     use crate::test_support::{cylinder_geometry, model_surface, surface_row};
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+    use cadmpeg_test_support::ids::mint;
 
     use cadmpeg_ir::document::CadIr;
     use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry};
@@ -977,7 +978,7 @@ mod tests {
 
     #[test]
     fn derived_curve_id_copy_appends_missing_ids() {
-        let id = CurveId::mint("creo:visibgeom:curve#12").expect("identity grammar");
+        let id = mint::<CurveId>("creo:visibgeom:curve#12");
         let mut copied = BTreeSet::new();
         append_borrowed_curve_ids(&mut copied, std::slice::from_ref(&id));
         assert_eq!(copied, BTreeSet::from([id]));

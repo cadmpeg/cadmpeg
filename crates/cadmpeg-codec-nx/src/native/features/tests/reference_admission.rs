@@ -38,6 +38,7 @@ use crate::native::features::surface_allocation::feature_surface_construction_pa
 use crate::test_support::test_bytes::FIXED_LANE_BYTES;
 use crate::test_support::type_definitions;
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_test_support::bytes::push_fields;
 
 fn reference_container(
     label: &'static str,
@@ -70,10 +71,10 @@ fn point_lane_container() -> crate::container::Container<'static> {
     preceding.extend_from_slice(&encoded[..3]);
     store[7309] = preceding;
     let mut target = encoded[3..].to_vec();
-    target.extend_from_slice(&[
-        0x00, 0x25, 0x25, 0x41, 0x00, 0x04, 0x01, 0x07, 0x01, 0xc0, 0x45, 0x10, 0x00, 0x80, 0x86,
-        0x02, 0x00, 0x01, 0x00, 0xcc,
-    ]);
+    push_fields(
+        &mut target,
+        "00 25 25 41 00 04 01 07 01 c0 45 10 00 80 86 02 00 01 00 cc",
+    );
     store[7310] = target;
     let blocks = store.iter().map(Vec::as_slice).collect::<Vec<_>>();
     let payload = b"\x72\x00\x00\x01\x00\x00\x00\xf1\x1c\x8f\x00\xff\xff\xff\xff\xff\xff\xff\xff\xff\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x0d\x01\x02\x01\x00\x00\x00\x89\x02\x01\x01\x01\x00\xa5\x57\x95\x01\x00\x00\xff\x02\xc0\x1f\xff\xfd\x01\x00\x00\x01\x01\x01\x03\x02\x01\x01\x01\x00\x00\x00\x00\x00\xaa".to_vec();
@@ -89,9 +90,7 @@ fn swp104_container() -> crate::container::Container<'static> {
     for _ in 0..4 {
         payload.extend([47, 164, 122, 225, 71, 174, 20, 123]);
     }
-    payload.extend([35, 1, 2, 240, 255]);
-    payload.extend([0; 5]);
-    payload.extend([255, 1, 2, 241, 1, 0, 0]);
+    push_fields(&mut payload, "23 01 02 f0 ff 00*5 ff 01 02 f1 01 00 00");
     reference_container("SWP104", payload)
 }
 
@@ -115,9 +114,7 @@ fn block_reference_admits_fixture() {
     for value in 1..=18u8 {
         payload.extend([0xf0, value]);
     }
-    payload.extend([0x01, 0xf1, 0x01, 0x00]);
-    payload.extend([0xff; 11]);
-    payload.extend([0; 4]);
+    push_fields(&mut payload, "01 f1 01 00 ff*11 00*4");
     let container = reference_container("BLOCK", payload);
     let decode = || feature_block_construction_references(&container);
     assert_eq!(decode().expect("admitted block references").len(), 19);
@@ -239,9 +236,7 @@ fn swp104_branch_names_its_parameter_class_by_operation() {
     for _ in 0..4 {
         payload.extend([47, 164, 122, 225, 71, 174, 20, 123]);
     }
-    payload.extend([4, 1, 2, 240, 255]);
-    payload.extend([0; 5]);
-    payload.extend([255, 1, 2, 241, 1, 0, 0]);
+    push_fields(&mut payload, "04 01 02 f0 ff 00*5 ff 01 02 f1 01 00 00");
     let container = reference_container("SWP104", payload.clone());
     let labels = feature_operation_labels(&container).expect("SWP104 labels");
     let sweep = labels

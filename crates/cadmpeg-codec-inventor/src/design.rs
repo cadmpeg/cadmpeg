@@ -2136,6 +2136,7 @@ mod tests {
     use cadmpeg_core::serde_erase::json;
     use cadmpeg_core::CodecError;
     use cadmpeg_ir::scalar::{FiniteReal, Length};
+    use cadmpeg_test_support::bytes::{push_fields, set_fields};
     use std::collections::HashMap;
 
     fn reference(index: u32, qualified: bool) -> PmDcReference {
@@ -2384,13 +2385,9 @@ mod tests {
     #[test]
     fn pmdc_unit_reference_arrays_are_admitted() {
         let mut numerator = [0_u8; 35];
-        numerator[6..10].copy_from_slice(&[3, 0, 0, 0x30]);
-        numerator[10..14].copy_from_slice(&1_u32.to_le_bytes());
-        numerator[22..26].copy_from_slice(&[3, 0, 0, 0x30]);
+        set_fields(&mut numerator, "@6 03 00 00 30 u32:1 @22 03 00 00 30");
         let mut denominator = [0_u8; 35];
-        denominator[6..10].copy_from_slice(&[3, 0, 0, 0x30]);
-        denominator[14..18].copy_from_slice(&[3, 0, 0, 0x30]);
-        denominator[18..22].copy_from_slice(&1_u32.to_le_bytes());
+        set_fields(&mut denominator, "@6 03 00 00 30 @14 03 00 00 30 u32:1");
         for payload in [&numerator, &denominator] {
             assert_eq!(
                 inventory_with_record(UNIT_TYPE, payload, DecodePolicy::service())
@@ -2534,23 +2531,17 @@ mod tests {
     #[test]
     fn parses_generated_parameter_record() {
         let mut bytes = Vec::new();
-        bytes.extend_from_slice(&0u32.to_le_bytes());
-        bytes.extend_from_slice(&42u16.to_le_bytes());
-        bytes.extend_from_slice(&0x8000_0002u32.to_le_bytes());
-        bytes.extend_from_slice(&0x0603_4200u32.to_le_bytes());
-        bytes.extend_from_slice(&0x8000_0000u32.to_le_bytes());
-        bytes.extend_from_slice(&13u32.to_le_bytes());
-        bytes.extend_from_slice(&6u32.to_le_bytes());
+        push_fields(
+            &mut bytes,
+            "u32:0 u16:42 u32:0x80000002 u32:0x06034200 u32:0x80000000 u32:13 u32:6",
+        );
         for unit in "length".encode_utf16() {
             bytes.extend_from_slice(&unit.to_le_bytes());
         }
-        bytes.extend_from_slice(&0u32.to_le_bytes());
-        bytes.extend_from_slice(&3u32.to_le_bytes());
-        bytes.extend_from_slice(&4u32.to_le_bytes());
-        bytes.extend_from_slice(&60.96f64.to_le_bytes());
-        bytes.extend_from_slice(&60.96f64.to_le_bytes());
-        bytes.extend_from_slice(&0u16.to_le_bytes());
-        bytes.extend_from_slice(&(-1i16).to_le_bytes());
+        push_fields(
+            &mut bytes,
+            "u32:0 u32:3 u32:4 f64:60.96 f64:60.96 u16:0 i16:-1",
+        );
         let arena = DecodeArena::new();
         let (ctx, source) =
             DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
@@ -2564,22 +2555,14 @@ mod tests {
     #[test]
     fn class_offset_versions_read_parameters_and_literals_without_absent_fields() {
         let mut parameter = Vec::new();
-        parameter.extend_from_slice(&0u32.to_le_bytes());
-        parameter.extend_from_slice(&42u16.to_le_bytes());
-        parameter.extend_from_slice(&0u32.to_le_bytes());
-        parameter.extend_from_slice(&0x0302_0000u32.to_le_bytes());
-        parameter.extend_from_slice(&0x8000_0003u32.to_le_bytes());
-        parameter.extend_from_slice(&17u32.to_le_bytes());
-        parameter.extend_from_slice(&2u32.to_le_bytes());
+        push_fields(
+            &mut parameter,
+            "u32:0 u16:42 u32:0 u32:0x03020000 u32:0x80000003 u32:17 u32:2",
+        );
         for unit in "d0".encode_utf16() {
             parameter.extend_from_slice(&unit.to_le_bytes());
         }
-        parameter.extend_from_slice(&5u32.to_le_bytes());
-        parameter.extend_from_slice(&6u32.to_le_bytes());
-        parameter.extend_from_slice(&2.5f64.to_le_bytes());
-        parameter.extend_from_slice(&2.5f64.to_le_bytes());
-        parameter.extend_from_slice(&0u16.to_le_bytes());
-        parameter.extend_from_slice(&(-1i16).to_le_bytes());
+        push_fields(&mut parameter, "u32:5 u32:6 f64:2.5 f64:2.5 u16:0 i16:-1");
         let arena = DecodeArena::new();
         let (ctx, source) =
             DecodeContext::from_root_bytes(&parameter, &arena, &DecodePolicy::default())
@@ -2595,11 +2578,7 @@ mod tests {
         assert!(parse_parameter(&ctx, source, 15).is_err());
 
         let mut literal = Vec::new();
-        literal.extend_from_slice(&0u32.to_le_bytes());
-        literal.extend_from_slice(&9u16.to_le_bytes());
-        literal.extend_from_slice(&3u32.to_le_bytes());
-        literal.extend_from_slice(&1.5f64.to_le_bytes());
-        literal.extend_from_slice(&0u16.to_le_bytes());
+        push_fields(&mut literal, "u32:0 u16:9 u32:3 f64:1.5 u16:0");
         let (_, source) =
             DecodeContext::from_root_bytes(&literal, &arena, &DecodePolicy::default())
                 .expect("literal view");
@@ -2624,9 +2603,7 @@ mod tests {
         }
         let arena = DecodeArena::new();
         let mut literal = header(3);
-        literal.extend_from_slice(&25.4f64.to_le_bytes());
-        literal.extend_from_slice(&2u16.to_le_bytes());
-        literal.extend_from_slice(&0u32.to_le_bytes());
+        push_fields(&mut literal, "f64:25.4 u16:2 u32:0");
         let (_, source) =
             DecodeContext::from_root_bytes(&literal, &arena, &DecodePolicy::default())
                 .expect("literal view");
@@ -2689,16 +2666,10 @@ mod tests {
     #[test]
     fn parses_generated_unit_definition() {
         let mut bytes = Vec::new();
-        bytes.extend_from_slice(&0u32.to_le_bytes());
-        bytes.extend_from_slice(&11u16.to_le_bytes());
-        bytes.extend_from_slice(&3u16.to_le_bytes());
-        bytes.extend_from_slice(&0x3000u16.to_le_bytes());
-        bytes.extend_from_slice(&1u32.to_le_bytes());
-        bytes.extend_from_slice(&[0u8; 4]);
-        bytes.extend_from_slice(&0x8000_0007u32.to_le_bytes());
-        bytes.extend_from_slice(&3u16.to_le_bytes());
-        bytes.extend_from_slice(&0x3000u16.to_le_bytes());
-        bytes.extend_from_slice(&0u32.to_le_bytes());
+        push_fields(
+            &mut bytes,
+            "u32:0 u16:11 u16:3 u16:0x3000 u32:1 00*4 u32:0x80000007 u16:3 u16:0x3000 u32:0",
+        );
         bytes.push(1);
         bytes.extend_from_slice(&0u32.to_le_bytes());
         let arena = DecodeArena::new();
@@ -3063,10 +3034,7 @@ mod tests {
 
     fn unscaled_base_unit_payload() -> Vec<u8> {
         let mut payload = Vec::new();
-        payload.extend_from_slice(&0_u32.to_le_bytes());
-        payload.extend_from_slice(&0_u16.to_le_bytes());
-        payload.extend_from_slice(&1.0_f64.to_le_bytes());
-        payload.extend_from_slice(&1.0_f64.to_le_bytes());
+        push_fields(&mut payload, "u32:0 u16:0 f64:1.0 f64:1.0");
         payload
     }
 
@@ -3366,16 +3334,10 @@ mod tests {
     #[test]
     fn parses_generated_function_expression() {
         let mut bytes = Vec::new();
-        bytes.extend_from_slice(&0u32.to_le_bytes());
-        bytes.extend_from_slice(&0x0597u16.to_le_bytes());
-        bytes.extend_from_slice(&0x376u32.to_le_bytes());
-        bytes.extend_from_slice(&2u16.to_le_bytes());
-        bytes.extend_from_slice(&0x3000u16.to_le_bytes());
-        bytes.extend_from_slice(&1u32.to_le_bytes());
-        bytes.extend_from_slice(&1u32.to_le_bytes());
-        bytes.extend_from_slice(&0u32.to_le_bytes());
-        bytes.extend_from_slice(&0x377u32.to_le_bytes());
-        bytes.extend_from_slice(&1u32.to_le_bytes());
+        push_fields(
+            &mut bytes,
+            "u32:0 u16:0x0597 u32:0x376 u16:2 u16:0x3000 u32:1 u32:1 u32:0 u32:0x377 u32:1",
+        );
         assert_eq!(bytes.len(), 34);
         let arena = DecodeArena::new();
         let (_, source) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())

@@ -6,6 +6,7 @@ use crate::om::tests::with_payload;
 use crate::om::tests::{operation_labels, operation_records_with_labels_and_ordinals};
 use crate::test_support::test_bytes::with_byte;
 use cadmpeg_core::bytes::find;
+use cadmpeg_test_support::bytes::push_fields;
 fn data_block_object_frames(bytes: &[u8]) -> Vec<crate::om::compact::LocatedCompactIndex> {
     crate::om::data_block_object_frames(bytes)
 }
@@ -347,9 +348,10 @@ fn datum_csys_fixed_pair_requires_its_exact_branch_discriminator() {
         0x0b, 0x02, 0x03, 0x01, 0x03, 0x01, 0xc0, 0x45, 0x04, 0x00, 0x80, 0x86, 0x02, 0x00, 0x03,
         0x30,
     ];
-    bytes.extend_from_slice(&[0x40, 0, 0, 0, 0, 0, 0]);
-    bytes.extend_from_slice(&[0x00, 0x30]);
-    bytes.extend_from_slice(&[0xc0, 0, 0, 0, 0, 0, 0]);
+    push_fields(
+        &mut bytes,
+        "40 00 00 00 00 00 00 00 30 c0 00 00 00 00 00 00",
+    );
     let pairs = datum_csys_payload_fixed_pairs(&bytes);
     assert_eq!(pairs.len(), 1);
     assert_eq!(
@@ -371,10 +373,10 @@ fn datum_csys_fixed_pair_accepts_the_continuation_branch() {
         0xdf, 0x02, 0x01, 0x02,
     ];
     let mut bytes = discriminator.to_vec();
-    bytes.push(0x30);
-    bytes.extend_from_slice(&[0x40, 0, 0, 0, 0, 0, 0]);
-    bytes.extend_from_slice(&[0x00, 0x30]);
-    bytes.extend_from_slice(&[0xc0, 0, 0, 0, 0, 0, 0]);
+    push_fields(
+        &mut bytes,
+        "30 40 00 00 00 00 00 00 00 30 c0 00 00 00 00 00 00",
+    );
 
     let pairs = datum_csys_payload_fixed_pairs(&bytes);
     assert_eq!(pairs.len(), 1);

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::curve::topology_rows_with_face_ids;
+use cadmpeg_test_support::bytes::push_fields;
 use std::collections::BTreeSet;
 use std::num::NonZeroU32;
 
@@ -8,10 +9,10 @@ fn aliased_seam_row(body: &[u8]) -> Vec<u8> {
     let mut payload = b"topol_ref_data\0\xe1\xe3".to_vec();
     payload.extend_from_slice(&[0x81, 0x2b, 0x01, 0x28, 0x01, 0xf6]);
     payload.extend_from_slice(body);
-    payload.extend_from_slice(&[
-        0x81, 0x2a, 0x81, 0x28, 0x81, 0x27, 0x81, 0x24, 0x00, 0x00, 0xe3, 0x80, 0xa2, 0xe1, 0xf5,
-        0x05, 0xf6, 0xe3,
-    ]);
+    push_fields(
+        &mut payload,
+        "81 2a 81 28 81 27 81 24 00 00 e3 80 a2 e1 f5 05 f6 e3",
+    );
     payload
 }
 

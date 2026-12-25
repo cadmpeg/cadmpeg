@@ -8,6 +8,7 @@ use cadmpeg_ir::design::expr::{print, ExpressionToken, NeutralWire};
 use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::units::Unit;
 use cadmpeg_ir::scalar::{FiniteReal, Length};
+use cadmpeg_test_support::ids::mint;
 
 fn parameter(name: &str, neutral: &str, number: Option<f64>) -> ReadParameter {
     ReadParameter {
@@ -74,10 +75,9 @@ fn parameter_reference_and_feature_owner_keep_identity() {
     let width = parameter("width", "10[mm]", Some(10.0));
     let mut half = parameter("half", "", Some(5.0));
     half.formula = formula("$0 / 2", &[&width.id]);
-    half.owner = Some(
-        cadmpeg_ir::design::ids::FeatureId::mint("inventor:design:feature#sketch")
-            .expect("feature"),
-    );
+    half.owner = Some(mint::<cadmpeg_ir::design::ids::FeatureId>(
+        "inventor:design:feature#sketch",
+    ));
     let ir = project_parameters(&[width.clone(), half.clone()]);
     let p = &ir.design.parameters[0];
     assert_eq!(p.id, half.id);

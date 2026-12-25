@@ -2,6 +2,7 @@ use super::feature_bytes;
 use crate::carchive::reader::{Ptr, Res, Stop, V};
 use crate::test_support::carchive::AFTER_NAMED_OBJECT;
 use crate::test_support::carchive::{read_with, read_with_classes};
+use cadmpeg_test_support::bytes::push_fields;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -234,12 +235,7 @@ fn trailer_after_zeros(zeros: usize) -> Vec<u8> {
     let mut bytes = vec![0; zeros];
     bytes.extend(1.0_f64.to_le_bytes());
     bytes.push(0);
-    bytes.extend([0xff; 8]);
-    bytes.extend(1_u32.to_le_bytes());
-    bytes.extend(1_u32.to_le_bytes());
-    bytes.extend([0; 26]);
-    bytes.extend(1_u32.to_le_bytes());
-    bytes.extend([0xff; 12]);
+    push_fields(&mut bytes, "ff*8 u32:1 u32:1 00*26 u32:1 ff*12");
     bytes
 }
 

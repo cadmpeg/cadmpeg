@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::{layout_type_ids, retained_ranges, stores_class_offsets, type_id};
+use cadmpeg_test_support::bytes::push_fields;
 
 const EXTENT: &str = "297d6392d1113cb9000831bd0663dc09";
 const FEATURE: &str = "914d8790d011f8d10008cabc0663dc09";
@@ -21,14 +22,10 @@ fn assert_strips_to(class: [u8; 16], version: u8, marked: &[u8], plain: &[u8]) {
 /// and `value:u16`.
 fn enumeration_v15() -> Vec<u8> {
     let mut bytes = Vec::new();
-    bytes.extend_from_slice(&0_u32.to_le_bytes());
-    bytes.extend_from_slice(&0x0123_u16.to_le_bytes());
-    bytes.extend_from_slice(&0_u32.to_le_bytes());
-    bytes.extend_from_slice(&0x0002_0200_u32.to_le_bytes());
-    bytes.extend_from_slice(&0x8000_0003_u32.to_le_bytes());
-    bytes.extend_from_slice(&0x55_u32.to_le_bytes());
-    bytes.extend_from_slice(&11_i16.to_le_bytes());
-    bytes.extend_from_slice(&1_u16.to_le_bytes());
+    push_fields(
+        &mut bytes,
+        "u32:0 u16:0x0123 u32:0 u32:0x00020200 u32:0x80000003 u32:0x55 i16:11 u16:1",
+    );
     bytes
 }
 
@@ -107,15 +104,10 @@ fn other_versions_and_unlisted_types_keep_the_stored_bytes() {
 #[test]
 fn a_feature_record_drops_the_word_before_its_final_value() {
     let mut body = Vec::new();
-    body.extend_from_slice(&40_i32.to_le_bytes());
-    body.extend_from_slice(&0_u32.to_le_bytes());
-    body.extend_from_slice(&2_u16.to_le_bytes());
-    body.extend_from_slice(&0x3000_u16.to_le_bytes());
-    body.extend_from_slice(&2_u32.to_le_bytes());
-    body.extend_from_slice(&2_u32.to_le_bytes());
-    body.extend_from_slice(&0_u32.to_le_bytes());
-    body.extend_from_slice(&0x8000_0010_u32.to_le_bytes());
-    body.extend_from_slice(&0x8000_0011_u32.to_le_bytes());
+    push_fields(
+        &mut body,
+        "i32:40 u32:0 u16:2 u16:0x3000 u32:2 u32:2 u32:0 u32:0x80000010 u32:0x80000011",
+    );
     let header = &enumeration_v15()[..22];
     let mut plain = header.to_vec();
     plain.extend_from_slice(&body);
@@ -159,12 +151,10 @@ fn a_parameter_record_drops_the_word_after_its_name() {
     for unit in "abc".encode_utf16() {
         plain.extend_from_slice(&unit.to_le_bytes());
     }
-    plain.extend_from_slice(&0x8000_0007_u32.to_le_bytes());
-    plain.extend_from_slice(&0x8000_0008_u32.to_le_bytes());
-    plain.extend_from_slice(&1.25_f64.to_le_bytes());
-    plain.extend_from_slice(&1.25_f64.to_le_bytes());
-    plain.extend_from_slice(&0_u16.to_le_bytes());
-    plain.extend_from_slice(&(-1_i16).to_le_bytes());
+    push_fields(
+        &mut plain,
+        "u32:0x80000007 u32:0x80000008 f64:1.25 f64:1.25 u16:0 i16:-1",
+    );
     let after_name = 22 + 4 + 6 + 20;
     let marked = mark(&plain, &[6, 18, 30, 34, 38, after_name]);
     assert_eq!(marked.len() - after_name, 32);
@@ -232,10 +222,7 @@ fn a_direction_drops_the_word_before_its_vector() {
 /// u32 values.
 fn sketch_v15(members: &[u32]) -> Vec<u8> {
     let mut plain = enumeration_v15()[..22].to_vec();
-    plain.extend_from_slice(&2_i32.to_le_bytes());
-    plain.extend_from_slice(&7_u32.to_le_bytes());
-    plain.extend_from_slice(&8_u16.to_le_bytes());
-    plain.extend_from_slice(&0x3000_u16.to_le_bytes());
+    push_fields(&mut plain, "i32:2 u32:7 u16:8 u16:0x3000");
     plain.extend_from_slice(&u32::try_from(members.len()).expect("small").to_le_bytes());
     plain.extend_from_slice(&0_u32.to_le_bytes());
     for member in members {
@@ -271,10 +258,7 @@ fn a_planar_sketch_drops_the_word_before_its_transform() {
 #[test]
 fn a_line_drops_the_word_before_its_carrier() {
     let mut plain = enumeration_v15()[..22].to_vec();
-    plain.extend_from_slice(&0_u32.to_le_bytes());
-    plain.extend_from_slice(&0x8000_0016_u32.to_le_bytes());
-    plain.extend_from_slice(&2_u16.to_le_bytes());
-    plain.extend_from_slice(&0x3000_u16.to_le_bytes());
+    push_fields(&mut plain, "u32:0 u32:0x80000016 u16:2 u16:0x3000");
     for value in [2_u32, 2, 0, 0x8000_001f, 0x8000_0020] {
         plain.extend_from_slice(&value.to_le_bytes());
     }
@@ -312,15 +296,10 @@ fn a_profile_selection_drops_the_word_before_its_value() {
 #[test]
 fn the_model_root_words_differ_between_versions_10_and_13() {
     let mut plain = Vec::new();
-    plain.extend_from_slice(&0_u32.to_le_bytes());
-    plain.extend_from_slice(&2_u16.to_le_bytes());
-    plain.extend_from_slice(&0x8000_0002_u32.to_le_bytes());
-    plain.extend_from_slice(&0x40_u32.to_le_bytes());
-    plain.extend_from_slice(&[0x11; 16]);
-    plain.extend_from_slice(&0_u32.to_le_bytes());
-    plain.extend_from_slice(&2_u16.to_le_bytes());
-    plain.extend_from_slice(&0x3000_u16.to_le_bytes());
-    plain.extend_from_slice(&0_u32.to_le_bytes());
+    push_fields(
+        &mut plain,
+        "u32:0 u16:2 u32:0x80000002 u32:0x40 11*16 u32:0 u16:2 u16:0x3000 u32:0",
+    );
     for _ in 0..11 {
         plain.extend_from_slice(&0_u32.to_le_bytes());
     }
@@ -348,12 +327,7 @@ fn the_model_root_words_differ_between_versions_10_and_13() {
 #[test]
 fn a_segment_major_10_sketch_without_its_words_stores_a_u16_count_value() {
     let mut plain = enumeration_v15()[..22].to_vec();
-    plain.extend_from_slice(&0_i32.to_le_bytes());
-    plain.extend_from_slice(&12_u16.to_le_bytes());
-    plain.extend_from_slice(&8_u16.to_le_bytes());
-    plain.extend_from_slice(&0x3000_u16.to_le_bytes());
-    plain.extend_from_slice(&2_u32.to_le_bytes());
-    plain.extend_from_slice(&0_u32.to_le_bytes());
+    push_fields(&mut plain, "i32:0 u16:12 u16:8 u16:0x3000 u32:2 u32:0");
     for value in [0x8000_0042_u32, 0x8000_0043, 0x8000_0015, 0x8000_0017, 0, 7] {
         plain.extend_from_slice(&value.to_le_bytes());
     }
@@ -454,10 +428,7 @@ fn a_record_issue_of_a_class_offset_version_is_removed_and_counted() {
 #[test]
 fn segment_major_10_dimensionless_and_unitless_base_units_drop_their_words() {
     let mut plain = Vec::new();
-    plain.extend_from_slice(&0_u32.to_le_bytes());
-    plain.extend_from_slice(&0x0123_u16.to_le_bytes());
-    plain.extend_from_slice(&1.0_f64.to_le_bytes());
-    plain.extend_from_slice(&1.0_f64.to_le_bytes());
+    push_fields(&mut plain, "u32:0 u16:0x0123 f64:1.0 f64:1.0");
     let dimensionless = type_id("23009d5fd2118e09c0005a9a2378d04f");
     let marked = mark(&plain, &[6, 10, 30, 34]);
     assert_eq!(marked.len(), 38);
@@ -498,12 +469,10 @@ fn a_fillet_edge_set_and_a_feature_dimension_drop_their_words_in_both_versions()
         );
     }
     let mut plain = Vec::new();
-    plain.extend_from_slice(&0_u32.to_le_bytes());
-    plain.extend_from_slice(&0x0025_u16.to_le_bytes());
-    plain.extend_from_slice(&0x3000_0002_u32.to_le_bytes());
-    plain.extend_from_slice(&0_u32.to_le_bytes());
-    plain.extend_from_slice(&[0, 0, 0, 0, 0]);
-    plain.extend_from_slice(&0x8000_0043_u32.to_le_bytes());
+    push_fields(
+        &mut plain,
+        "u32:0 u16:0x0025 u32:0x30000002 u32:0 00 00 00 00 00 u32:0x80000043",
+    );
     let marked = mark(&plain, &[6]);
     for version in [10, 12, 13] {
         assert_strips_to(

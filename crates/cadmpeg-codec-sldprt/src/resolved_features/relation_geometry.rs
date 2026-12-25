@@ -3366,6 +3366,7 @@ mod relation_geometry_tests {
     use cadmpeg_ir::design::ids::SketchEntityId;
     use cadmpeg_ir::math::Point2;
     use cadmpeg_ir::math::Point3;
+    use cadmpeg_test_support::ids::mint;
     use std::collections::HashMap;
 
     const TEST_LINE_GEOMETRY_QUANTUM: f64 = 1.0 / 100_000_000.0;
@@ -3411,9 +3412,9 @@ mod relation_geometry_tests {
         )
         .unwrap();
 
-        let sketch = cadmpeg_ir::design::ids::SketchId::mint("synthetic:test:id#sketch").unwrap();
+        let sketch = mint::<cadmpeg_ir::design::ids::SketchId>("synthetic:test:id#sketch");
         let feature = crate::design_read::nodes::Node {
-            id: FeatureId::mint("synthetic:test:id#feature").expect("identity grammar"),
+            id: mint::<FeatureId>("synthetic:test:id#feature"),
             name: None,
             suppressed: false,
             native_ref: "feature-native".into(),
@@ -3504,7 +3505,7 @@ mod relation_geometry_tests {
             ],
         };
         let parameter = crate::design_read::parameters::Parameter {
-            id: ParameterId::mint("synthetic:test:id#distance").expect("identity grammar"),
+            id: mint::<ParameterId>("synthetic:test:id#distance"),
             owner: Some(feature.id.clone()),
             ordinal: 0,
             name: "distance".into(),
@@ -3575,9 +3576,9 @@ mod relation_geometry_tests {
             constraint.definition.kind(),
             SketchConstraintDefinitionInput::DistanceLoci { first, second, .. }
                 if first == &SketchLocus::Entity(
-                    SketchEntityId::mint("sldprt:model:sketch-entity#solver-point:test:30:0").unwrap()
+                    mint::<SketchEntityId>("sldprt:model:sketch-entity#solver-point:test:30:0")
                 ) && second == &SketchLocus::Entity(
-                    SketchEntityId::mint("sldprt:model:sketch-entity#solver-point:test:30:1").unwrap()
+                    mint::<SketchEntityId>("sldprt:model:sketch-entity#solver-point:test:30:1")
                 )
         ));
     }
@@ -3594,9 +3595,9 @@ mod relation_geometry_tests {
         const FEATURE: &str = "feature-native";
         const LANE: &str = "lane#test";
 
-        let sketch_id = SketchId::mint("synthetic:test:id#sketch").unwrap();
+        let sketch_id = mint::<SketchId>("synthetic:test:id#sketch");
         let feature = crate::design_read::nodes::Node {
-            id: FeatureId::mint("synthetic:test:id#feature").expect("identity grammar"),
+            id: mint::<FeatureId>("synthetic:test:id#feature"),
             name: None,
             suppressed: false,
             native_ref: FEATURE.into(),
@@ -3722,7 +3723,7 @@ mod relation_geometry_tests {
             ],
         };
         let parameter = crate::design_read::parameters::Parameter {
-            id: ParameterId::mint("synthetic:test:id#distance").expect("identity grammar"),
+            id: mint::<ParameterId>("synthetic:test:id#distance"),
             owner: Some(feature.id.clone()),
             ordinal: 0,
             name: "distance".into(),
@@ -3794,7 +3795,7 @@ mod relation_geometry_tests {
             }
         }
         let fallback_parameter = crate::design_read::parameters::Parameter {
-            id: ParameterId::mint("synthetic:test:id#fallback-distance").expect("identity grammar"),
+            id: mint::<ParameterId>("synthetic:test:id#fallback-distance"),
             native_ref: Some("fallback-scalar".into()),
             ..parameter.clone()
         };
@@ -3873,7 +3874,7 @@ mod relation_geometry_tests {
 
     #[test]
     fn dynamic_line_pair_fallback_preserves_the_existing_solver_slot() {
-        let sketch = cadmpeg_ir::design::ids::SketchId::mint("synthetic:test:id#sketch").unwrap();
+        let sketch = mint::<cadmpeg_ir::design::ids::SketchId>("synthetic:test:id#sketch");
         let line = |id: &str, start: Point2, end: Point2| {
             SketchEntity::new(
                 SketchEntityId::mint(id).unwrap(),
@@ -4046,7 +4047,7 @@ mod relation_geometry_tests {
             sketch_entities: vec![source, first, second],
         };
         let sketch = SpatialSketch {
-            id: SpatialSketchId::mint("synthetic:test:id#spatial-sketch").unwrap(),
+            id: mint::<SpatialSketchId>("synthetic:test:id#spatial-sketch"),
             name: None,
             configuration: None,
             native_ref: Some(LANE.into()),
@@ -4061,7 +4062,7 @@ mod relation_geometry_tests {
             repeats: None,
         };
         let parameter = crate::design_read::parameters::Parameter {
-            id: ParameterId::mint("synthetic:test:id#parameter").expect("identity grammar"),
+            id: mint::<ParameterId>("synthetic:test:id#parameter"),
             owner: Some(feature.id.clone()),
             ordinal: 0,
             name: "distance".into(),
@@ -4098,7 +4099,7 @@ mod relation_geometry_tests {
         };
         assert_eq!(
             parameter,
-            &ParameterId::mint("synthetic:test:id#parameter").expect("identity grammar")
+            &mint::<ParameterId>("synthetic:test:id#parameter")
         );
         let point_entity = entities
             .iter()
@@ -4126,6 +4127,7 @@ mod relation_geometry_tests {
 
 #[cfg(test)]
 mod constraint_ownership_tests {
+    use cadmpeg_test_support::ids::mint;
     use std::collections::HashMap;
 
     use crate::design_read::relations::SketchConstraintDefinitionInput;
@@ -4136,14 +4138,14 @@ mod constraint_ownership_tests {
 
     #[test]
     fn a_typed_constraint_naming_another_sketch_s_entities_is_not_its_sketch_s() {
-        let stream = SketchId::mint("synthetic:test:id#stream").unwrap();
-        let marker = SketchId::mint("synthetic:test:id#marker").unwrap();
+        let stream = mint::<SketchId>("synthetic:test:id#stream");
+        let marker = mint::<SketchId>("synthetic:test:id#marker");
         let [own, other] = ["own", "other"]
             .map(|name| SketchEntityId::mint(format!("synthetic:test:id#{name}")).unwrap());
         let owners = HashMap::from([(own.as_str(), &stream), (other.as_str(), &marker)]);
         let distance = |entities: Vec<SketchEntityId>| SketchConstraintDefinitionInput::Distance {
             entities,
-            parameter: ParameterId::mint("synthetic:test:id#length").unwrap(),
+            parameter: mint::<ParameterId>("synthetic:test:id#length"),
         };
         assert!(names_only_own_entities(
             &distance(vec![own.clone()]),

@@ -311,6 +311,7 @@ mod tests {
     };
     use crate::test_support::history::history;
     use crate::test_support::records::history_feature;
+    use cadmpeg_test_support::bytes::set_fields;
 
     use cadmpeg_core::decode::u64_from_index;
     use cadmpeg_ir::math::Vector3;
@@ -349,9 +350,7 @@ mod tests {
         let (mut histories, mut lane) = move_body_enrichment_input();
         let selection_offset = 64;
         let payload = &mut lane.native_payload;
-        payload[selection_offset..selection_offset + 4].copy_from_slice(&2u32.to_le_bytes());
-        payload[selection_offset + 4..selection_offset + 8].copy_from_slice(&17u32.to_le_bytes());
-        payload[selection_offset + 8..selection_offset + 12].copy_from_slice(&23u32.to_le_bytes());
+        set_fields(&mut payload[selection_offset..], "u32:2 u32:17 u32:23");
         payload[selection_offset + 12..selection_offset + 16]
             .copy_from_slice(&u32::MAX.to_le_bytes());
         let matrix_offset = selection_offset + 24;
@@ -388,9 +387,10 @@ mod tests {
         let mut native_payload = vec![0; 640];
         for (index, direction) in directions.iter().enumerate() {
             let handle = 160 + index * 160;
-            native_payload[handle..handle + 8]
-                .copy_from_slice(&[0xc7, 0xcf, 0xff, 0xff, 0xc7, 0xcf, 0xff, 0xff]);
-            native_payload[handle + 32..handle + 40].copy_from_slice(&0.01_f64.to_le_bytes());
+            set_fields(
+                &mut native_payload[handle..],
+                "c7 cf ff ff c7 cf ff ff @32 f64:0.01",
+            );
             for (component, value) in [direction.x, direction.y, direction.z]
                 .into_iter()
                 .enumerate()
@@ -510,9 +510,7 @@ mod tests {
     fn move_body_translation_requires_fixed_identity_and_non_copy_trailer() {
         let selection_offset = 64;
         let mut payload = vec![0; 384];
-        payload[selection_offset..selection_offset + 4].copy_from_slice(&2u32.to_le_bytes());
-        payload[selection_offset + 4..selection_offset + 8].copy_from_slice(&17u32.to_le_bytes());
-        payload[selection_offset + 8..selection_offset + 12].copy_from_slice(&23u32.to_le_bytes());
+        set_fields(&mut payload[selection_offset..], "u32:2 u32:17 u32:23");
         payload[selection_offset + 12..selection_offset + 16]
             .copy_from_slice(&u32::MAX.to_le_bytes());
         let matrix_offset = selection_offset + 24;

@@ -11,11 +11,12 @@ use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::math::{Point2, Vector3};
 use cadmpeg_ir::scalar::{Angle, PositiveLength};
 use cadmpeg_ir::units::FinitePoint2;
+use cadmpeg_test_support::ids::mint;
 
 use super::*;
 
 fn sketch_id() -> cadmpeg_ir::design::ids::SketchId {
-    cadmpeg_ir::design::ids::SketchId::mint("test:model:sketch#islands").expect("sketch id")
+    mint::<cadmpeg_ir::design::ids::SketchId>("test:model:sketch#islands")
 }
 
 fn point(value: (f64, f64)) -> FinitePoint2 {

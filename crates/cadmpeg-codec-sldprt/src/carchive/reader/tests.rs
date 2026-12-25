@@ -3,6 +3,7 @@
 use super::*;
 use crate::test_support::recursion_depth_policy;
 use cadmpeg_core::decode::test_support::service_decode_context;
+use cadmpeg_test_support::bytes::push_fields;
 
 #[test]
 fn pattern_seed_entries_keep_references_resolve_objects_and_keep_empty_slots() {
@@ -387,11 +388,7 @@ fn held_line(values: [f64; 7]) -> Vec<u8> {
     for _ in 0..3 {
         bytes.extend_from_slice(&(-12345_i32).to_le_bytes());
     }
-    bytes.extend_from_slice(&[0; 4]);
-    bytes.extend_from_slice(&17000_u32.to_le_bytes());
-    bytes.extend_from_slice(&[0; 12]);
-    bytes.extend_from_slice(&[0xff; 4]);
-    bytes.extend_from_slice(&[0; 8]);
+    push_fields(&mut bytes, "00*4 u32:17000 00*12 ff*4 00*8");
     for value in values {
         bytes.extend_from_slice(&value.to_le_bytes());
     }

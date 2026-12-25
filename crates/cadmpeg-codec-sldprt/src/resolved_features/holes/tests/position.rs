@@ -10,6 +10,7 @@ use crate::resolved_features::holes::{
     HolePositionSketches,
 };
 use crate::resolved_features::parameters::enrich_history_parameters;
+use cadmpeg_test_support::bytes::set_fields;
 use std::collections::BTreeMap;
 
 #[test]
@@ -53,9 +54,10 @@ fn an_absent_object_name_trailer_sources_no_hole_position() {
         object_id: ObjectId::from_value(6),
     });
     let child_trailer = child_offset + 6 + "Position".encode_utf16().count() * 2;
-    lane.native_payload[child_trailer..child_trailer + 8]
-        .copy_from_slice(&[0, 0, 0, 0, 0, 0, 0, 0x40]);
-    lane.native_payload[child_trailer + 8..child_trailer + 12].copy_from_slice(&6u32.to_le_bytes());
+    set_fields(
+        &mut lane.native_payload[child_trailer..],
+        "00 00 00 00 00 00 00 40 u32:6",
+    );
 
     assert_eq!(
         hole_position_sketch_source(&history.features[0], &lane),
@@ -84,9 +86,10 @@ fn embedded_position_sketch_name_resolves_its_typed_source() {
         object_id: ObjectId::from_value(7),
     });
     let hole_trailer = 6 + "Hole".encode_utf16().count() * 2;
-    lane.native_payload[hole_trailer..hole_trailer + 8]
-        .copy_from_slice(&[0, 0, 0, 0, 0, 0, 0, 0x40]);
-    lane.native_payload[hole_trailer + 8..hole_trailer + 12].copy_from_slice(&7u32.to_le_bytes());
+    set_fields(
+        &mut lane.native_payload[hole_trailer..],
+        "00 00 00 00 00 00 00 40 u32:7",
+    );
 
     let child_offset = hole_trailer + 32;
     lane.names.push(FeatureInputName {
@@ -98,9 +101,10 @@ fn embedded_position_sketch_name_resolves_its_typed_source() {
         object_id: ObjectId::from_value(6),
     });
     let child_trailer = child_offset + 6 + "Position".encode_utf16().count() * 2;
-    lane.native_payload[child_trailer..child_trailer + 8]
-        .copy_from_slice(&[0, 0, 0, 0, 0, 0, 0, 0x40]);
-    lane.native_payload[child_trailer + 8..child_trailer + 12].copy_from_slice(&6u32.to_le_bytes());
+    set_fields(
+        &mut lane.native_payload[child_trailer..],
+        "00 00 00 00 00 00 00 40 u32:6",
+    );
 
     assert_eq!(
         hole_position_sketch_source(&history.features[0], &lane),

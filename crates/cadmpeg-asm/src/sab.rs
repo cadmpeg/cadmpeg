@@ -61,29 +61,26 @@ pub(crate) enum Boundary {
 }
 
 impl Boundary {
-    pub(crate) fn of(parts: &[&str]) -> Option<Self> {
-        match parts {
-            ["delta_state", ..]
-            | ["Begin-of-ACIS-History-Data" | "Begin-of-ASM-History-Data"]
-            | ["Begin", "of", "ACIS" | "ASM", "History", "Data"] => Some(Self::History),
-            ["End-of-ACIS-data" | "End-of-ASM-data"] | ["End", "of", "ACIS" | "ASM", "data"] => {
-                Some(Self::End)
-            }
-            _ => None,
-        }
-    }
-
-    pub(crate) fn of_bytes(parts: &[&[u8]]) -> Option<Self> {
-        match parts {
-            [b"delta_state", ..]
-            | [b"Begin-of-ACIS-History-Data" | b"Begin-of-ASM-History-Data"]
-            | [b"Begin", b"of", b"ACIS" | b"ASM", b"History", b"Data"] => Some(Self::History),
-            [b"End-of-ACIS-data" | b"End-of-ASM-data"]
-            | [b"End", b"of", b"ACIS" | b"ASM", b"data"] => Some(Self::End),
-            _ => None,
+    pub(crate) fn of<W: AsRef<[u8]>>(parts: &[W]) -> Option<Self> {
+        let named = |name: &&[u8]| match parts {
+            [whole] => whole.as_ref() == *name,
+            words => words
+                .iter()
+                .map(AsRef::as_ref)
+                .eq(name.split(|byte| *byte == b'-')),
+        };
+        if parts.first()?.as_ref() == b"delta_state" || HISTORY_PREAMBLES.iter().any(named) {
+            Some(Self::History)
+        } else {
+            DATA_ENDS.iter().any(named).then_some(Self::End)
         }
     }
 }
+
+/// The names of the record that starts the construction history.
+const HISTORY_PREAMBLES: [&[u8]; 2] = [b"Begin-of-ACIS-History-Data", b"Begin-of-ASM-History-Data"];
+/// The names of the record that ends the stream.
+const DATA_ENDS: [&[u8]; 2] = [b"End-of-ACIS-data", b"End-of-ASM-data"];
 
 const BOUNDARY_WORDS: usize = 5;
 
@@ -190,7 +187,7 @@ pub(crate) fn scan_history_boundary(
                     if last_word {
                         name_done = true;
                         let chain = words.get(..word_count).unwrap_or_default();
-                        if Boundary::of_bytes(chain) == Some(Boundary::History) {
+                        if Boundary::of(chain) == Some(Boundary::History) {
                             return Some(rec_start);
                         }
                     }
@@ -1344,17 +1341,18 @@ pub struct ExtendedBaseRemoval {
 }
 
 impl ExtendedBaseRemoval {
-    /// Whether the normalization removed nothing.
+    /// What the source stored in the removed integers and the decode does not
+    /// state, or `None` where each one holds the constant of its position.
     #[must_use]
-    pub const fn is_empty(&self) -> bool {
-        self.base_integers == 0 && self.body_integers == 0
-    }
-
-    /// Whether a removed integer has another value than the constant of its
-    /// position.
-    #[must_use]
-    pub const fn deviates(&self) -> bool {
-        self.base_deviations != 0 || self.body_deviations != 0
+    pub fn loss_text(&self) -> Option<String> {
+        (self.base_deviations != 0 || self.body_deviations != 0).then(|| {
+            format!(
+                "the extended entity base stores an integer other than {EXTENDED_BASE_INTEGER} in \
+                 {} record(s), and a body record stores one other than {EXTENDED_BODY_INTEGER} in \
+                 {}; the source states neither, and the decoder drops them",
+                self.base_deviations, self.body_deviations
+            )
+        })
     }
 }
 
@@ -4022,8 +4020,7 @@ mod tests {
                 body_deviations: 1,
             }
         );
-        assert!(!removed.is_empty());
-        assert!(removed.deviates());
+        assert!(removed.loss_text().is_some());
         assert_eq!(
             *records[0].tokens,
             [reference(-1), Token::Long(5), reference(-1), reference(2)]
@@ -4048,7 +4045,10 @@ mod tests {
             Token::Ref(-1),
         ];
         let mut records = [record(0, "lump", tokens.clone())];
-        assert!(super::normalize_extended_base(&mut records).is_empty());
+        assert_eq!(
+            super::normalize_extended_base(&mut records),
+            super::ExtendedBaseRemoval::default()
+        );
         assert_eq!(*records[0].tokens, tokens);
     }
 
@@ -4081,8 +4081,7 @@ mod tests {
         let removed = super::normalize_extended_base(&mut records);
         assert_eq!(removed.base_integers, 2);
         assert_eq!(removed.body_integers, 1);
-        assert!(!removed.is_empty());
-        assert!(!removed.deviates());
+        assert_eq!(removed.loss_text(), None);
         assert_eq!(records[0].tokens.len(), 4);
         assert_eq!(records[1].tokens.len(), 3);
     }
@@ -4251,7 +4250,11 @@ mod tests {
         bytes.push(0x11);
         for save_format in [700, 10_000] {
             let framed = solved(save_format, &bytes).unwrap();
-            assert!(framed.removed.is_empty(), "{save_format}");
+            assert_eq!(
+                framed.removed,
+                super::ExtendedBaseRemoval::default(),
+                "{save_format}"
+            );
             assert_eq!(framed.records[0].tokens.len(), 4);
         }
     }
