@@ -3,9 +3,7 @@
 
 use super::topology_rows::plane_of_face;
 use crate::history_records::states::{histories_of_scope, scope_state_pair};
-use crate::history_records::{
-    AsmHistoricalPlane, AsmHistoricalTopology, AsmHistory, HistoricalFaceSurface,
-};
+use crate::history_records::{AsmHistoricalTopology, AsmHistory, HistoricalFaceSurface};
 use crate::records::feature::scope::{
     DesignParameterScope, DesignScopePayload, DesignScopePayloadMut,
 };

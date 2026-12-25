@@ -4,7 +4,7 @@
 
 use std::collections::HashMap;
 
-use cadmpeg_core::decode::{u64_from_index, View};
+use cadmpeg_core::decode::View;
 
 use crate::bytes::{lp_utf16_bounded_view_no_control, take_reference, Reference};
 use crate::design::decode::parameters::PARAMETER_OWNER_TYPE_GUID;

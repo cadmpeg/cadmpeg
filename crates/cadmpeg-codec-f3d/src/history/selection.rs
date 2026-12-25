@@ -17,8 +17,7 @@ use crate::history_records::{
         effective_scope_previous_history_state_id, histories_of_scope, history_state_reaches,
         scope_state_pair,
     },
-    AsmHistoricalCoedge, AsmHistoricalPlane, AsmHistoricalTopology, AsmHistory, AsmTopologyScope,
-    FamilySlots,
+    AsmHistoricalCoedge, AsmHistoricalTopology, AsmHistory, AsmTopologyScope, FamilySlots,
 };
 use crate::records::{
     bodies::DesignBodyBinding,
