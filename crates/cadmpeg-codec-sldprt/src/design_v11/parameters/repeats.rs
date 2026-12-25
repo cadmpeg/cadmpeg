@@ -2,17 +2,21 @@
 //! Dimensions that a history record repeats from another record.
 //!
 //! The history shows the dimensions of a sketch again on a sketch alias
-//! `<base><n>` and on the feature that consumes the sketch. The scalar of
-//! such a dimension is the one the sketch holds.
+//! `<base><n>` and on the feature that consumes the sketch, such as the one
+//! whose object holds the sketch. It can also show the dimensions of the plane
+//! of that sketch. The scalar of such a dimension is the one the sketch or the
+//! plane holds.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use cadmpeg_core::text::NonBlankString;
 
 use super::Decoded;
 use crate::history::bind::{repeats_sketch_record, sketch_alias_base_name};
-use crate::records::{Feature, FeatureHistory};
+use crate::records::{Feature, FeatureHistory, FeatureInputLane};
 use crate::resolved_features::edge_flanges::EdgeFlange;
+use crate::resolved_features::profiles::ExactProfiles;
+use crate::resolved_features::scalars::FeatureObjects;
 
 const SKETCH_TAG: &str = "Sketch";
 
@@ -62,11 +66,52 @@ const TRANSFORM_FOLDER_CLASS: &str = "moFoldUpDownSketchFolder_c";
 const DETACHED_CLASSES: [&str; 2] = ["moPLine_c", "moPlanarSurface_c"];
 const DETACHED_DIMENSIONS: usize = 2;
 
+/// The records whose dimensions a record can show again.
+#[derive(Debug, Default)]
+pub(in crate::design_v11) struct Shown<'a> {
+    pub(in crate::design_v11) records: HashMap<&'a str, Vec<&'a str>>,
+    /// The pairs of a record and a sketch or a plane that its object holds. Only the name and the
+    /// text of a dimension tell that the record shows it.
+    pub(in crate::design_v11) assumed: HashSet<(&'a str, &'a str)>,
+}
+
+impl<'a> Shown<'a> {
+    /// The records that `record` leads to, and whether the way there is assumed. Those with a
+    /// known way stand first.
+    pub(in crate::design_v11) fn reached(&self, record: &str) -> Vec<(&'a str, bool)> {
+        let mut reached = Vec::<(&'a str, bool)>::new();
+        for assumed in [false, true] {
+            let mut next = None;
+            loop {
+                let from = match next {
+                    None => record,
+                    Some(place) => match reached.get(place) {
+                        Some((from, _)) => *from,
+                        None => break,
+                    },
+                };
+                next = Some(next.map_or(0, |place| place + 1));
+                for &source in self.records.get(from).into_iter().flatten() {
+                    let known = assumed || !self.assumed.contains(&(from, source));
+                    let new = source != record && reached.iter().all(|(held, _)| *held != source);
+                    if known && new {
+                        reached.push((source, assumed));
+                    }
+                }
+            }
+        }
+        reached
+    }
+}
+
 pub(in crate::design_v11) fn shown_records<'a>(
     histories: &'a [FeatureHistory],
     flanges: &'a [EdgeFlange],
-) -> HashMap<&'a str, Vec<&'a str>> {
+    lanes: &[FeatureInputLane],
+    exact: &ExactProfiles,
+) -> Shown<'a> {
     let mut shown = HashMap::<_, Vec<_>>::new();
+    let mut assumed = HashSet::new();
     for history in histories {
         let mut records = history.features.iter().collect::<Vec<_>>();
         records.sort_by_key(|record| record.ordinal);
@@ -91,7 +136,63 @@ pub(in crate::design_v11) fn shown_records<'a>(
                 .push(flange.feature.as_str());
         }
     }
-    shown
+    let numbered = numbered(histories);
+    for lane in lanes {
+        let mut held = Vec::new();
+        for (number, &record) in &numbered {
+            let children = exact.children(&lane.id, *number).iter();
+            let sketches = children.filter(|child| {
+                let child = numbered.get(child);
+                child.is_some_and(|child| is_sketch(child))
+            });
+            held.extend(sketches.map(|child| (record, *child)));
+        }
+        let objects = FeatureObjects::new(histories, lane);
+        for pointer in exact.planes(&lane.id) {
+            let sketch = objects.before(pointer.site).last();
+            let sketch = sketch.map(|(_, sketch)| *sketch);
+            let sketch = sketch.filter(|sketch| {
+                let span = objects.span(sketch);
+                is_sketch(sketch) && span.is_some_and(|span| span.contains(&pointer.site))
+            });
+            let plane = pointer.plane.and_then(|plane| plane.feature);
+            held.extend(sketch.zip(plane));
+        }
+        for (record, source) in held {
+            let Some(source) = numbered.get(&source) else {
+                continue;
+            };
+            let sources = shown.entry(record.id.as_str()).or_default();
+            if source.id != record.id && !sources.contains(&source.id.as_str()) {
+                sources.push(source.id.as_str());
+                assumed.insert((record.id.as_str(), source.id.as_str()));
+            }
+        }
+    }
+    Shown {
+        records: shown,
+        assumed,
+    }
+}
+
+fn is_sketch(record: &Feature) -> bool {
+    [SKETCH_TAG, "3DSketch"].contains(&record.xml_tag.as_str())
+}
+
+/// The records by their numbers, without the numbers that more than one record has.
+fn numbered(histories: &[FeatureHistory]) -> BTreeMap<u32, &Feature> {
+    let records = histories.iter().flat_map(|history| &history.features);
+    let mut numbered = BTreeMap::new();
+    for record in records {
+        if let Some(number) = record.source_value() {
+            let one = numbered.entry(number).or_insert(Some(record));
+            *one = one.filter(|one| one.id == record.id);
+        }
+    }
+    let numbered = numbered.into_iter();
+    numbered
+        .filter_map(|(number, record)| Some((number, record?)))
+        .collect()
 }
 
 fn consumed<'a>(record: &Feature, earlier: &[&'a Feature]) -> Option<&'a Feature> {
@@ -234,6 +335,7 @@ mod tests {
             numbered: std::collections::HashSet::new(),
             shown: std::collections::HashSet::new(),
             loose: std::collections::HashSet::new(),
+            by_name: HashMap::new(),
         };
         decoded.repeat_dimensions(&histories);
         ["D1", "D2"]
@@ -296,8 +398,13 @@ mod tests {
             configurations: Vec::new(),
             features: records,
         }];
-        let shown = super::shown_records(&histories, flanges);
-        let sources = shown.get(last.as_str()).cloned().unwrap_or_default();
+        let shown =
+            super::shown_records(&histories, flanges, &[], &super::ExactProfiles::default());
+        let sources = shown
+            .records
+            .get(last.as_str())
+            .cloned()
+            .unwrap_or_default();
         sources.into_iter().map(str::to_owned).collect()
     }
 

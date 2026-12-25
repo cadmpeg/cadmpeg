@@ -397,7 +397,16 @@ pub(crate) fn project(
     losses.extend(entries.outside(&read.parameters));
     let mut decoded = parameters::Decoded::new(&read.parameters, lanes, configuration_maps);
     decoded.hold_companion_dimensions(histories, lanes);
+    decoded.hold_dimensions_after_nested(histories, lanes, witnessed.exact_profiles);
+    entries.own = decoded.own_dimensions(histories, length, length_places);
     decoded.repeat_dimensions(histories);
+    entries.shown = parameters::repeats::shown_records(
+        histories,
+        &edge_flanges,
+        lanes,
+        witnessed.exact_profiles,
+    );
+    decoded.hold_dimensions_by_name(histories, lanes, &entries.shown);
     decoded.hold_displayed_dimensions(histories, lanes, witnessed.exact_profiles);
     decoded.hold_loose_parameters(histories, witnessed.exact_profiles);
     let mut readings = parameters::Readings::new(
@@ -408,7 +417,6 @@ pub(crate) fn project(
             entries.owned(feature, name).cloned()
         }),
     );
-    entries.shown = parameters::repeats::shown_records(histories, &edge_flanges);
     let templates = crate::resolved_features::template_dimensions::read(histories, lanes);
     readings.exact = sheet_metal::exact_lengths(histories, &templates, &timeline, &entries);
     entries.mark_configuration_only(

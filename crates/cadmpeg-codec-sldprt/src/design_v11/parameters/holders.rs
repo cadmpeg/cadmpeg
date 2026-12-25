@@ -12,9 +12,11 @@ use std::collections::{HashMap, HashSet};
 
 use cadmpeg_ir::scalar::FiniteReal;
 
-use super::{Decoded, NamedScalar};
+use super::repeats::Shown;
+use super::{one_text, Decoded, NamedScalar};
 use crate::records::{
     ArchiveParameterClass, Feature, FeatureHistory, FeatureInputLane, FeatureInputScalarRole,
+    HistoryFeatures,
 };
 use crate::resolved_features::assembly::is_supplemental_config_lane;
 use crate::resolved_features::parameter_classes::{StatedParameter, Statement};
@@ -114,6 +116,57 @@ impl<'a> Decoded<'a> {
         }
     }
 
+    /// Notes, for a dimension with a name of its own that its feature holds no scalar under, the
+    /// scalars of that name. They count only where nothing else gives a value. A number, as in `D1`, is no such name. A dimension that one of the
+    /// records in `shown` states too takes the value of that one instead.
+    pub(in crate::design_v11) fn hold_dimensions_by_name(
+        &mut self,
+        histories: &'a [FeatureHistory],
+        lanes: &[FeatureInputLane],
+        shown: &Shown<'_>,
+    ) {
+        let records = HistoryFeatures::new(histories);
+        let mut missing = HashMap::<_, Vec<_>>::new();
+        for record in histories.iter().flat_map(|history| &history.features) {
+            let dimensions = record.parameters.iter();
+            for (key, text) in dimensions.filter(|(key, _)| !is_numbered(key.as_str())) {
+                let dimension = (record.id.as_str(), key.as_str());
+                let sources = shown.records.get(record.id.as_str()).into_iter().flatten();
+                let mut sources = sources.filter_map(|source| records.get(source));
+                let repeated = sources.any(|source| {
+                    let shown = source.parameters.get(key);
+                    shown.is_some_and(|shown| one_text(shown, text))
+                });
+                if !repeated && !self.named.contains_key(&dimension) {
+                    missing.entry(key.as_str()).or_default().push(dimension);
+                }
+            }
+        }
+        let mut held = HashMap::<_, Vec<_>>::new();
+        for lane in lanes {
+            let names = lane.names.iter();
+            let names = names.map(|name| (name.id.as_str(), name.value.as_str()));
+            let names = names.collect::<HashMap<_, _>>();
+            for scalar in &lane.scalars {
+                let name = names.get(scalar.name.as_str());
+                let Some((&name, _)) = name.and_then(|name| missing.get_key_value(name)) else {
+                    continue;
+                };
+                held.entry(name).or_default().push(NamedScalar {
+                    stated: self.stated.get(scalar.id.as_str()).copied(),
+                    driving: false,
+                    value: scalar.value.map(FiniteReal::get),
+                    class: scalar.archive_class,
+                });
+            }
+        }
+        for (name, scalars) in held {
+            for &dimension in missing.get(name).into_iter().flatten() {
+                self.by_name.insert(dimension, scalars.clone());
+            }
+        }
+    }
+
     pub(in crate::design_v11) fn hold_displayed_dimensions(
         &mut self,
         histories: &'a [FeatureHistory],
@@ -153,6 +206,65 @@ impl<'a> Decoded<'a> {
             }
         }
     }
+
+    /// Gives a feature the dimensions that its object writes after the object of a feature that
+    /// stands in place in it. Such a dimension follows the name of the inner feature.
+    pub(in crate::design_v11) fn hold_dimensions_after_nested(
+        &mut self,
+        histories: &'a [FeatureHistory],
+        lanes: &'a [FeatureInputLane],
+        exact: &ExactProfiles,
+    ) {
+        let mut held = HashMap::<_, Vec<_>>::new();
+        for lane in lanes {
+            let objects = FeatureObjects::new(histories, lane);
+            let names = lane.names.iter();
+            let names = names.map(|name| (name.id.as_str(), name.value.as_str()));
+            let names = names.collect::<HashMap<_, _>>();
+            for scalar in &lane.scalars {
+                let (Some(&name), Ok(at)) = (
+                    names.get(scalar.name.as_str()),
+                    usize::try_from(scalar.offset),
+                ) else {
+                    continue;
+                };
+                let Some(&(start, last)) = objects.before(at).last() else {
+                    continue;
+                };
+                let record = if let Some(holder) = exact.holder_after_nested(&lane.id, start, at) {
+                    let mut earlier = objects.before(start).iter().rev();
+                    earlier.find(|(_, record)| record.source_value() == Some(holder))
+                } else {
+                    // The history can lack the inner feature.
+                    let own = last.source_value();
+                    own.filter(|own| exact.nests_before(&lane.id, *own, start..at))
+                        .and_then(|_| objects.before(at).last())
+                };
+                let Some((_, record)) = record else {
+                    continue;
+                };
+                held.entry((record.id.as_str(), name))
+                    .or_default()
+                    .push(NamedScalar {
+                        stated: self.stated.get(scalar.id.as_str()).copied(),
+                        driving: scalar.role == FeatureInputScalarRole::Driving,
+                        value: scalar.value.map(FiniteReal::get),
+                        class: scalar.archive_class,
+                    });
+            }
+        }
+        for (dimension, scalars) in held {
+            self.named.entry(dimension).or_insert(scalars);
+        }
+    }
+}
+
+/// Whether `name` is the letter `D` and a number, which the application gives to dimensions.
+fn is_numbered(name: &str) -> bool {
+    let number = name.strip_prefix('D');
+    number.is_some_and(|number| {
+        !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit())
+    })
 }
 
 fn borne_once(numbers: impl Iterator<Item = u32>) -> HashSet<u32> {
