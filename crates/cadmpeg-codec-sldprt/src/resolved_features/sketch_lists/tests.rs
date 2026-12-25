@@ -257,3 +257,58 @@ fn a_projected_record_among_the_curves_opens_no_list() {
     };
     assert_eq!(sketch.point(2), Some(points[2]));
 }
+
+/// Three spatial point records and a spline of degree 2 through them, whose
+/// middle control point has the height `height`.
+fn spatial_spline_sample(height: f64) -> (Vec<u8>, [usize; 3], usize) {
+    let mut payload = vec![0; 7];
+    header(&mut payload, 3);
+    let places = [[0.0, 0.0, 0.01], [0.01, 0.01, 0.03], [0.02, 0.0, 0.01]];
+    let mut points = [0; 3];
+    for (index, place) in places.into_iter().enumerate() {
+        points[index] = payload.len();
+        sketch_record_head(&mut payload);
+        payload.extend(0x0e_u16.to_le_bytes());
+        payload.extend(place.iter().flat_map(|value: &f64| value.to_le_bytes()));
+        if index < 2 {
+            payload.extend(u32::try_from(index + 2).unwrap().to_le_bytes());
+        }
+    }
+    payload.extend(1u32.to_le_bytes());
+    payload.extend([0; 2]);
+    payload.extend(24u32.to_le_bytes());
+    payload.extend(5u32.to_le_bytes());
+    let poles = [[0.0, 0.0, 0.01], [0.01, 0.02, height], [0.02, 0.0, 0.01]];
+    let knots = [0.0, 0.0, 0.0, 1.0, 1.0, 1.0];
+    let record = spline_record(&mut payload, &[0, 1, 2], &knots, &poles, 0);
+    (payload, points, record)
+}
+
+#[test]
+fn a_spline_record_of_a_spatial_sketch_is_a_space_curve() {
+    let (payload, points, record) = spatial_spline_sample(0.05);
+    let lists = SketchRecordLists::new(&payload);
+    let read = spatial_spline(&payload, &lists, record, None);
+    let (curve, ends) = read.expect("a spatial spline").expect("the spline reads");
+    assert_eq!(ends, [points[0], points[2]]);
+    assert_eq!(curve.degree(), 2);
+    assert_eq!(spline_failure(&payload, &lists, record, None), None);
+    // The curve then misses its middle fit point.
+    let (payload, _, record) = spatial_spline_sample(0.01);
+    let lists = SketchRecordLists::new(&payload);
+    let reason = spline_failure(&payload, &lists, record, None);
+    assert_eq!(reason, Some("the curve passes off a fit point record"));
+}
+
+#[test]
+fn a_spatial_spline_with_the_curve_type_of_an_arc_is_a_spline() {
+    let (mut payload, points, record) = spatial_spline_sample(0.05);
+    payload[record + 80..record + 84].copy_from_slice(&[1, 0, 0, 0]);
+    payload[record + 84..record + 86].copy_from_slice(&[0xff, 0xff]);
+    let lists = SketchRecordLists::new(&payload);
+    let Some(SpatialForm::Spline(Ok((_, ends)))) = spatial_form(&payload, &lists, record) else {
+        panic!("a spline")
+    };
+    assert_eq!(ends, [points[0], points[2]]);
+    assert!(spatial_arc(&payload, record).is_some());
+}
