@@ -196,51 +196,7 @@ fn polygon_triangle_check_accepts_edges_on_the_outer_boundary() {
 fn single_planar_polygon_yields_a_planar_trim() {
     let mut ir = super::model_with_body();
     let face_id = super::add_square_face(&mut ir, "budget", 0.);
-    let loops = ir
-        .geometry
-        .loops
-        .iter()
-        .map(|entry| (&entry.id, entry))
-        .collect();
-    let coedges = ir
-        .geometry
-        .coedges
-        .iter()
-        .map(|entry| (&entry.id, entry))
-        .collect();
-    let edges = ir
-        .geometry
-        .edges
-        .iter()
-        .map(|entry| (&entry.id, entry))
-        .collect();
-    let vertices = ir
-        .geometry
-        .vertices
-        .iter()
-        .map(|entry| (&entry.id, entry))
-        .collect();
-    let points = ir
-        .geometry
-        .points
-        .iter()
-        .map(|entry| (&entry.id, entry.position().get()))
-        .collect();
-    let curves = ir
-        .geometry
-        .curves
-        .iter()
-        .map(|entry| (&entry.id, &entry.geometry))
-        .collect();
-    let topology = super::super::TrimTopology {
-        loops: &loops,
-        coedges: &coedges,
-        edges: &edges,
-        vertices: &vertices,
-        points: &points,
-        curves: &curves,
-        coordinate_scale: super::super::trim_coordinate_scale(&points),
-    };
+    let topology = super::super::TrimTopology::new(&ir.geometry);
     let face = ir
         .geometry
         .faces

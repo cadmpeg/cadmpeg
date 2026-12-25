@@ -13,6 +13,7 @@ use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ops::sheet_metal::{BendPosition, HeightDatum};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
+use cadmpeg_ir::index::records::TopologyRecords;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::{Angle, FiniteReal, NonNegativeLength, PositiveLength};
 use cadmpeg_ir::topology::Sense;
@@ -534,11 +535,7 @@ pub(super) struct StoredShapes<'a> {
     vertices: HashMap<&'a str, Vec<Point3>>,
     /// The faces of the shape a property stores.
     pub(super) shape_faces: HashMap<&'a str, Vec<&'a str>>,
-    points: HashMap<&'a str, Point3>,
-    edges: HashMap<&'a str, &'a cadmpeg_ir::topology::Edge>,
-    faces: HashMap<&'a str, &'a cadmpeg_ir::topology::Face>,
-    surfaces: HashMap<&'a str, &'a cadmpeg_ir::geometry::Surface>,
-    curves: HashMap<&'a str, &'a cadmpeg_ir::geometry::Curve>,
+    records: TopologyRecords<'a>,
     /// The edges that bound a face.
     pub(super) face_edges: HashMap<&'a str, Vec<&'a str>>,
     /// The faces that an edge bounds.
@@ -706,6 +703,13 @@ fn agrees(
     true
 }
 
+/// The position of vertex `id`, in the coordinates of its body.
+fn position(records: &TopologyRecords<'_>, id: &str) -> Option<Point3> {
+    let vertex = records.vertices(id)?;
+    let point = records.points(vertex.point.as_str())?;
+    Some(point.position().get())
+}
+
 impl<'a> StoredShapes<'a> {
     fn new(
         ir: &'a CadIr,
@@ -713,16 +717,7 @@ impl<'a> StoredShapes<'a> {
         occurrences: &'a [TopologyOccurrence],
     ) -> Self {
         let topology = &ir.geometry;
-        let positions = topology
-            .points
-            .iter()
-            .map(|point| (point.id.as_str(), point.position().get()))
-            .collect::<HashMap<_, _>>();
-        let points = topology
-            .vertices
-            .iter()
-            .filter_map(|vertex| Some((vertex.id.as_str(), *positions.get(vertex.point.as_str())?)))
-            .collect::<HashMap<_, _>>();
+        let records = TopologyRecords::new(topology);
         let mut vertices = HashMap::<_, Vec<_>>::new();
         let mut shape_faces = HashMap::<_, Vec<_>>::new();
         for occurrence in occurrences {
@@ -733,11 +728,11 @@ impl<'a> StoredShapes<'a> {
                     .push(occurrence.topology_id.as_str());
             }
             if occurrence.indexed_name == "Vertex" {
-                if let Some(point) = points.get(occurrence.topology_id.as_str()) {
+                if let Some(point) = position(&records, occurrence.topology_id.as_str()) {
                     vertices
                         .entry(occurrence.property.as_str())
                         .or_default()
-                        .push(*point);
+                        .push(point);
                 }
             }
         }
@@ -765,27 +760,7 @@ impl<'a> StoredShapes<'a> {
             occurrences: super::resolve::index_occurrences(occurrences),
             vertices,
             shape_faces,
-            points,
-            edges: topology
-                .edges
-                .iter()
-                .map(|edge| (edge.id.as_str(), edge))
-                .collect(),
-            faces: topology
-                .faces
-                .iter()
-                .map(|face| (face.id.as_str(), face))
-                .collect(),
-            surfaces: topology
-                .surfaces
-                .iter()
-                .map(|surface| (surface.id.as_str(), surface))
-                .collect(),
-            curves: topology
-                .curves
-                .iter()
-                .map(|curve| (curve.id.as_str(), curve))
-                .collect(),
+            records,
             face_edges,
             edge_faces,
         }
@@ -808,29 +783,29 @@ impl<'a> StoredShapes<'a> {
 
     /// The start and the end of edge `id`.
     pub(super) fn ends(&self, id: &str) -> Option<[Point3; 2]> {
-        let ends = self.edges.get(id)?.ends.as_ref()?;
+        let ends = self.records.edges(id)?.ends.as_ref()?;
         Some([
-            *self.points.get(ends.start.as_str())?,
-            *self.points.get(ends.end.as_str())?,
+            position(&self.records, ends.start.as_str())?,
+            position(&self.records, ends.end.as_str())?,
         ])
     }
 
-    /// The curve of edge `id`, in model coordinates.
+    /// The curve of edge `id`, in the coordinates of its body.
     pub(super) fn curve(&self, id: &str) -> Option<Cow<'a, SolvedCurveGeometry>> {
-        let edge = self.edges.get(id)?;
-        let curve = self.curves.get(edge.curve()?.as_str())?;
+        let edge = self.records.edges(id)?;
+        let curve = self.records.curves(edge.curve()?.as_str())?;
         curve.geometry.solved()?.flattened()
     }
 
     /// The parameters of the curve at the start and the end of edge `id`.
     pub(super) fn range(&self, id: &str) -> Option<[f64; 2]> {
-        Some(self.edges.get(id)?.param_range()?.get())
+        Some(self.records.edges(id)?.param_range()?.get())
     }
 
-    /// The surface of face `id`, in model coordinates.
+    /// The surface of face `id`, in the coordinates of its body.
     pub(super) fn surface(&self, id: &str) -> Option<Cow<'a, SolvedSurfaceGeometry>> {
-        let face = self.faces.get(id)?;
-        let surface = self.surfaces.get(face.surface.as_str())?;
+        let face = self.records.faces(id)?;
+        let surface = self.records.surfaces(face.surface.as_str())?;
         surface.geometry.solved()?.flattened()
     }
 
@@ -1082,7 +1057,7 @@ impl<'a> StoredShapes<'a> {
 
     /// The normal of planar face `id`, out of its body.
     fn outward_normal(&self, id: &str) -> Option<Vector3> {
-        let face = self.faces.get(id)?;
+        let face = self.records.faces(id)?;
         let shown = self.surface(id)?;
         let SolvedSurfaceGeometry::Plane(plane) = shown.as_ref() else {
             return None;

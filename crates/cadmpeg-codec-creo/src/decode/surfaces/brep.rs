@@ -629,7 +629,7 @@ pub(in super::super) struct NativeBrepTransferSummary {
     pub(in super::super) diagnostics: BrepTransferDiagnostics,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 struct FaceRegionKey {
     source: u32,
     outer: Option<HalfEdgeId>,
@@ -1338,28 +1338,17 @@ fn split_neutral_component_shells(
     face_vertices: &BTreeMap<FaceRegionKey, BTreeSet<u32>>,
     edge_vertices: &BTreeMap<u32, [u32; 2]>,
 ) -> Vec<NeutralShellSpec> {
-    let mut remaining_faces = BTreeSet::new();
-    for face_id in faces {
-        remaining_faces.insert(*face_id);
-    }
+    let faces: Vec<_> = (faces.iter().copied().collect::<BTreeSet<_>>())
+        .into_iter()
+        .collect();
+    let joins = faces.iter().enumerate().flat_map(|(item, face)| {
+        let neighbours = face_adjacency.get(face).into_iter().flatten();
+        neighbours.map(move |neighbour| (item, (face.min(neighbour), face.max(neighbour))))
+    });
     let mut shell_specs = Vec::new();
-    while let Some(start) = remaining_faces.pop_first() {
-        let mut group = BTreeSet::new();
-        group.insert(start);
-        let mut pending = Vec::new();
-        pending.push(start);
-        while let Some(face_id) = pending.pop() {
-            for neighbour in face_adjacency.get(&face_id).into_iter().flatten().copied() {
-                if remaining_faces.remove(&neighbour) {
-                    group.insert(neighbour);
-                    pending.push(neighbour);
-                }
-            }
-        }
-        let mut group_faces = Vec::new();
-        group_faces.extend(group);
+    for group in groups(&labels(faces.len(), joins)) {
         shell_specs.push(NeutralShellSpec {
-            faces: group_faces,
+            faces: group.into_iter().map(|item| faces[item]).collect(),
             wire_curves: BTreeSet::new(),
         });
     }

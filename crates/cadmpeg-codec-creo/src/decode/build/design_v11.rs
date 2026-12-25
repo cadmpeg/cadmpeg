@@ -429,15 +429,8 @@ fn active_features(
     use cadmpeg_ir::design::names::NameKind;
 
     ir.geometry
-        .faces
-        .iter()
+        .faces_of_bodies(|body| bodies.contains(body))
         .filter_map(|face| {
-            let shell = exactly_one(ir.geometry.shells.iter().filter(|s| s.id == face.shell))?;
-            let region = exactly_one(ir.geometry.regions.iter().filter(|r| r.id == shell.region))?;
-            if !bodies.contains(&region.body) {
-                return None;
-            }
-            exactly_one(ir.geometry.bodies.iter().filter(|b| b.id == region.body))?;
             let surface =
                 crate::identity::numbered_identity(face.surface.as_str(), names::SURFACE)?;
             let producer = names.producer(NameKind::Surface, surface)?;
