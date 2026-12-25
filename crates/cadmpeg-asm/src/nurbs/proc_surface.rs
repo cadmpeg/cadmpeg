@@ -8,9 +8,10 @@ use crate::nurbs::blend::{
 use crate::nurbs::core::{curve_block, surface_block};
 use crate::nurbs::pcurve::pcurve_block_with_end;
 use crate::nurbs::proc_curve::{
-    bounded_base_curve, embedded_base_curve_resolving_refs, embedded_cacheless_helix,
-    embedded_support, embedded_surface, embedded_surface_with_ranges,
-    optional_embedded_surface_with_bounds, optional_helix_revision, EmbeddedSupport, SupportSlot,
+    bounded_base_curve, bounded_sensed_base_curve, embedded_base_curve_resolving_refs,
+    embedded_cacheless_helix, embedded_support, embedded_surface, embedded_surface_with_ranges,
+    line_over, optional_embedded_surface_with_bounds, optional_helix_revision, EmbeddedSupport,
+    SupportSlot,
 };
 use crate::nurbs::reader::{millimetres, normalized, Nullable, LEN_TO_MM};
 use crate::nurbs::toks::{self, Cur, SubtypeTable};
@@ -4066,6 +4067,87 @@ fn rot_spl_sur(
             },
         ));
     }
+    if matches!(
+        cur.peek(),
+        Some(Token::Ident(kind))
+            if matches!(
+                kind.as_str(),
+                "straight" | "ellipse" | "intcurve" | "degenerate_curve"
+            )
+    ) {
+        let table = resolver?;
+        let (profile, profile_endpoints, _) = bounded_sensed_base_curve(&mut cur, table)?;
+        let origin = cur.take_position()?;
+        let axis = cur.take_vector3()?;
+        let (cache_fit_tolerance, u_tail, v_tail) = match cur.take_enum()? {
+            0 => {
+                let (cache, cache_end) = surface_block(span, cur.pos())?;
+                cur.set_pos(cache_end);
+                let tol = cur.take_f64()? * LEN_TO_MM;
+                for _ in 0..6 {
+                    cur.take_float_array()?;
+                }
+                (
+                    Some(tol),
+                    [
+                        Some(*cache.u_knots().first()?),
+                        Some(*cache.u_knots().last()?),
+                    ],
+                    [
+                        Some(*cache.v_knots().first()?),
+                        Some(*cache.v_knots().last()?),
+                    ],
+                )
+            }
+            2 => {
+                let u_tail = [
+                    cur.take_optional_range_value()?.value(),
+                    cur.take_optional_range_value()?.value(),
+                ];
+                let v_tail = [
+                    cur.take_optional_range_value()?.value(),
+                    cur.take_optional_range_value()?.value(),
+                ];
+                for _ in 0..4 {
+                    cur.take_enum()?;
+                }
+                for _ in 0..6 {
+                    cur.take_float_array()?;
+                }
+                (None, u_tail, v_tail)
+            }
+            _ => return None,
+        };
+        cur.at_scope_end().then_some(())?;
+        let angular_interval = [v_tail[0]?, v_tail[1]?];
+        let domain = match &profile {
+            CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(profile)) => {
+                [*profile.knots().first()?, *profile.knots().last()?]
+            }
+            _ => [0.0, std::f64::consts::TAU],
+        };
+        let parameter_interval = [
+            profile_endpoints[0].or(u_tail[0]).unwrap_or(domain[0]),
+            profile_endpoints[1].or(u_tail[1]).unwrap_or(domain[1]),
+        ];
+        return Some(DecodedProceduralSurface::legacy(
+            DecodedProceduralSurfaceDefinition::Revolution {
+                directrix: profile,
+                axis_origin: Point3::new(
+                    origin[0] * LEN_TO_MM,
+                    origin[1] * LEN_TO_MM,
+                    origin[2] * LEN_TO_MM,
+                ),
+                axis_direction: UnitVector3::normalized_nonzero(
+                    cadmpeg_ir::units::FiniteVector3::new(Vector3::from(axis))?,
+                )?,
+                angular_interval,
+                parameter_interval,
+                revision_form: None,
+            },
+            cache_fit_tolerance,
+        ));
+    }
     let (directrix, directrix_end) = curve_block(span, cur.pos())?;
     cur.set_pos(directrix_end);
     let parameter_interval = [*directrix.knots().first()?, *directrix.knots().last()?];
@@ -4138,6 +4220,95 @@ fn sum_spl_sur(
                     trailing_flags: Vec::new(),
                 }),
             },
+        ));
+    }
+    if matches!(
+        cur.peek(),
+        Some(Token::Ident(kind))
+            if matches!(
+                kind.as_str(),
+                "straight" | "ellipse" | "intcurve" | "degenerate_curve"
+            )
+    ) {
+        let table = resolver?;
+        let (mut first, first_bounds, first_straight) = bounded_sensed_base_curve(&mut cur, table)?;
+        let (mut second, second_bounds, second_straight) =
+            bounded_sensed_base_curve(&mut cur, table)?;
+        let origin = cur.take_position()?;
+        let basepoint = Vector3::new(
+            origin[0] * LEN_TO_MM,
+            origin[1] * LEN_TO_MM,
+            origin[2] * LEN_TO_MM,
+        );
+        let (cache_fit_tolerance, tail_ranges) = match cur.peek() {
+            Some(Token::Enum(0)) => {
+                cur.take_enum()?;
+                let (_, cache_end) = surface_block(span, cur.pos())?;
+                cur.set_pos(cache_end);
+                let tol = cur.take_f64()? * LEN_TO_MM;
+                for _ in 0..6 {
+                    cur.take_float_array()?;
+                }
+                (Some(tol), [[None, None], [None, None]])
+            }
+            Some(Token::Enum(2)) => {
+                cur.take_enum()?;
+                let u_range = [
+                    cur.take_optional_range_value()?.value(),
+                    cur.take_optional_range_value()?.value(),
+                ];
+                let v_range = [
+                    cur.take_optional_range_value()?.value(),
+                    cur.take_optional_range_value()?.value(),
+                ];
+                for _ in 0..4 {
+                    cur.take_enum()?;
+                }
+                for _ in 0..6 {
+                    cur.take_float_array()?;
+                }
+                (None, [u_range, v_range])
+            }
+            Some(Token::True | Token::False) => {
+                let u_range = [
+                    cur.take_optional_range_value()?.value(),
+                    cur.take_optional_range_value()?.value(),
+                ];
+                let v_range = [
+                    cur.take_optional_range_value()?.value(),
+                    cur.take_optional_range_value()?.value(),
+                ];
+                (None, [u_range, v_range])
+            }
+            _ => return None,
+        };
+        cur.at_scope_end().then_some(())?;
+        let restate_line = |curve: &mut CurveGeometry,
+                            is_straight: bool,
+                            curve_bounds: [Option<f64>; 2],
+                            tail_range: [Option<f64>; 2]| {
+            if is_straight && curve_bounds == [None, None] {
+                if let [Some(low), Some(high)] = tail_range {
+                    if low < high {
+                        if let CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(unit)) = curve {
+                            if let Some(restated) = line_over(unit, [low, high]) {
+                                *unit = restated;
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        restate_line(&mut first, first_straight, first_bounds, tail_ranges[0]);
+        restate_line(&mut second, second_straight, second_bounds, tail_ranges[1]);
+        return Some(DecodedProceduralSurface::legacy(
+            DecodedProceduralSurfaceDefinition::Sum {
+                first,
+                second,
+                basepoint,
+                revision_form: None,
+            },
+            cache_fit_tolerance,
         ));
     }
     let (first, first_end) = curve_block(span, cur.pos())?;
@@ -4240,9 +4411,67 @@ fn exact_spl_sur(toks: &[Token]) -> Option<DecodedProceduralSurface> {
             },
         ));
     }
-    let (_, cache_end) = surface_block(span, cur.pos())?;
+    if matches!(cur.peek(), Some(Token::Enum(0))) {
+        cur.take_enum()?;
+        let (surface, cache_end) = surface_block(span, cur.pos())?;
+        cur.set_pos(cache_end);
+        let cache_fit_tolerance = Some(cur.take_f64()? * LEN_TO_MM);
+        for _ in 0..6 {
+            cur.take_float_array()?;
+        }
+        let u_opt = [
+            cur.take_optional_range_value()?.value(),
+            cur.take_optional_range_value()?.value(),
+        ];
+        let v_opt = [
+            cur.take_optional_range_value()?.value(),
+            cur.take_optional_range_value()?.value(),
+        ];
+        cur.at_scope_end().then_some(())?;
+        let ordered_or = |opt: [Option<f64>; 2], fallback: [f64; 2]| match opt {
+            [Some(lo), Some(hi)] if lo <= hi => [lo, hi],
+            _ => fallback,
+        };
+        let parameter_ranges = [
+            ordered_or(
+                u_opt,
+                [*surface.u_knots().first()?, *surface.u_knots().last()?],
+            ),
+            ordered_or(
+                v_opt,
+                [*surface.v_knots().first()?, *surface.v_knots().last()?],
+            ),
+        ];
+        return Some(DecodedProceduralSurface::legacy(
+            DecodedProceduralSurfaceDefinition::Exact {
+                parameter_ranges: Some(parameter_ranges),
+                asm: cadmpeg_ir::geometry::procedural_surfaces::ExactSpline::Legacy {
+                    extension: 0,
+                    cache: None,
+                },
+            },
+            cache_fit_tolerance,
+        ));
+    }
+    let (surface, cache_end) = surface_block(span, cur.pos())?;
     cur.set_pos(cache_end);
     let cache_fit_tolerance = Some(cur.take_f64()? * LEN_TO_MM);
+    if cur.at_scope_end() {
+        let parameter_ranges = [
+            [*surface.u_knots().first()?, *surface.u_knots().last()?],
+            [*surface.v_knots().first()?, *surface.v_knots().last()?],
+        ];
+        return Some(DecodedProceduralSurface::legacy(
+            DecodedProceduralSurfaceDefinition::Exact {
+                parameter_ranges: Some(parameter_ranges),
+                asm: cadmpeg_ir::geometry::procedural_surfaces::ExactSpline::Legacy {
+                    extension: 0,
+                    cache: None,
+                },
+            },
+            cache_fit_tolerance,
+        ));
+    }
     let parameter_ranges = [
         [cur.take_range_value()?, cur.take_range_value()?],
         [cur.take_range_value()?, cur.take_range_value()?],

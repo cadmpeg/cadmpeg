@@ -474,19 +474,19 @@ projection.
 
 ### TE-4065. Save-format 2200–2500 text-stream framing extensions
 
-**Question.** What do the leading integer before `full` and the singularity word `low` in a save-format 2500 `exactsur` block, the trailing logical on a save-format 2200 `body` record, and the text header extension string `T @52 <token>` encode?
+**Question.** What do the leading integer before `full` in a save-format 2500 `exactsur` block, the trailing logical on a save-format 2200 `body` record, and the text header extension string `T @52 <token>` encode?
 
-**Known.** `asm.md` §7.2 states only `none` for singularity slots and omits a leading integer before `full` in `exactsur`. Save-format 2500 streams store a header extension line `T @<len> <token>` with a 52-byte alphanumeric token (shorter than the 77-byte binary token of `BE-01`) and `exactsur` blocks of the form `{ exactsur 0 full nurbs 2 2 both open open low none ... }`. Save-format 2200 `body` records append a trailing logical (`F`) after the transform and attribute fields (`body <lump> -1 -1 $-1 <transform> $-1 $-1 F #`).
+**Known.** `asm.md` §7.2 gives the singularity slot vocabulary (`none`, `low`, `high`, `both`) and omits a leading integer before `full` in `exactsur`. Save-format 2500 streams store a header extension line `T @<len> <token>` with a 52-byte alphanumeric token (shorter than the 77-byte binary token of `BE-01`) and `exactsur` blocks of the form `{ exactsur 0 full nurbs 2 2 both open open low none ... }`. Save-format 2200 `body` records append a trailing logical (`F`) after the transform and attribute fields (`body <lump> -1 -1 $-1 <transform> $-1 $-1 F #`).
 
-**Need.** Save models in save formats 2200 and 2500 with open, closed, low-singular, high-singular, and doubly singular surfaces, and with the header extension toggled. Compare the `exactsur` header tokens, singularity vocabulary, `body` trailing logical, and header extension string.
+**Need.** Save models in save formats 2200 and 2500 with the header extension toggled and compare the `exactsur` leading integer, `body` trailing logical, and header extension string.
 
-### TE-4065A. Legacy save-format 106–500 spline-surface subtype layouts
+### TE-4065A. Legacy save-format 106–600 spline-surface subtype projections
 
-**Question.** What field layouts do legacy `pipesur`, `sumsur`, `skinsur`, `rbblnsur`, `netsur`, and `srfsrfblndsur` subtypes use in save-format 106–500 text streams?
+**Question.** How do legacy unstamped `pipesur`, `skinsur`, `rbblnsur`, `netsur`, `sweepsur`, and `srfsrfblndsur` constructions map to neutral surface definitions when no solved cache is present or when construction parameters differ from the modern layouts?
 
-**Known.** `asm.md` §6.3 and §6.6 describe the modern and revision-gated layouts of these families. Legacy text streams store shorter or differently ordered layouts: save-format 106 `pipesur` opens with a signed radius double followed by `intcurve`; save-format 106 `sumsur` opens directly with `intcurve`; save-format 400 `skinsur` opens with `FALSE ISO SKIN 5 -1 -1 -1 -1 0` before the first curve; save-format 500 `netsur` opens with an integer `2` and `0` before `intcurve`; save-format 400–500 `rbblnsur` and `srfsrfblndsur` open each side with a byte-counted label (`11 blendsupsur`) and omit the serializer revision integer. The decoder retains these faces as untyped procedural surfaces (`sat/geometry.procedural-surface-untyped`).
+**Known.** `asm.md` §6.3, §6.6, and §7.5 describe the modern, revision-gated, and unstamped text layouts, including full projection of unstamped `exactsur`, `sumsur`, and `rotsur`. Legacy text streams also store unstamped `pipesur` (signed radius, spine curve, optional U bounds, and `none` surface tail), `skinsur` (starting with `FALSE ISO SKIN 5 -1 -1 -1 -1 0` before the first curve), `netsur` (starting with curve counts `nu` and `nv` before embedded curves), `sweepsur` (mode, profile, path, frame, law, and `full` surface tail), and `rbblnsur`/`srfsrfblndsur` (byte-counted `11 blendsupsur` sides without a serializer revision integer). Solved `full` caches on `netsur` and `sweepsur` transfer as NURBS surfaces while leaving their constructions untyped; cacheless `pipesur` and `summary`-tailed `rbblnsur` remain undecoded (`sat/geometry.procedural-surface-untyped`).
 
-**Need.** Save each surface family in save formats 106 through 500 with its construction curves and supports, and compare each subtype's fields against the modern layout in `asm.md` §6.3 and §6.6.
+**Need.** Establish neutral representations or verified mappings for cacheless `pipesur`, unstamped `summary`-tailed `rbblnsur`, and legacy `skinsur`/`netsur`/`sweepsur`/`srfsrfblndsur` constructions.
 
 ## 5. Law formulas
 
@@ -521,7 +521,7 @@ projection.
 
 **Question.** What native record layout does each recovered SAT source extent carry, and which stream owns each rebased reference?
 
-**Known.** `asm.md` §2.3 "SpaceClaim SAB envelopes use" states that the byte layouts in §§5–6 cover the named ACIS bands. A SAT text-grammar section is still missing. The SAT decoder recovers independently headed concatenated streams with rebased entity tables, retains record extensions and legacy spline contexts natively, and withholds a later stream with an unreadable or different native layout. These behaviours carry the loss codes `SourceConcatenatedStreamsRecovered`, `SourceRecordExtensionsUnprojected`, and `SourceStreamLayoutUnprojected`. The SAT goldens are code-built streams with no source stream file, so they test that the decoder follows these rules on synthetic streams.
+**Known.** `asm.md` §7 documents the SAT text encoding. The SAT decoder recovers independently headed concatenated streams with rebased entity tables, retains record extensions and untyped legacy cache-tail fallbacks natively, and withholds a later stream with an unreadable or different native layout. These behaviours carry the loss codes `SourceConcatenatedStreamsRecovered`, `SourceRecordExtensionsUnprojected`, and `SourceStreamLayoutUnprojected`. The SAT goldens are code-built streams with no source stream file, so they test that the decoder follows these rules on synthetic streams.
 
 **Need.** Native SAT specimens with concatenated streams, record extensions, legacy contexts, and divergent later-stream layouts must settle each recovered extent's grammar and reference ownership. Until then the recovered extents stay unprojected.
 
