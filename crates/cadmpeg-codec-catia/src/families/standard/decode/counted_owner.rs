@@ -166,7 +166,7 @@ pub(super) fn bind_counted_owner_surfaces(
         }
         face_domains.push(domain);
     }
-    let Some(bindings) = invariant_face_carrier_bindings(ctx, &face_domains, owners.len(), budget)?
+    let Some(bindings) = invariant_face_carrier_bindings(&face_domains, owners.len(), budget)
     else {
         return Ok(0);
     };

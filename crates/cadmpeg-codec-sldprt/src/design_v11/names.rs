@@ -65,6 +65,9 @@ pub(in crate::design_v11) mod class {
     pub(in crate::design_v11) const END_FACE_3INT: u32 = 81;
     /// `moFilletSurfIdRep_c`: a fillet or chamfer face, by its ordinal.
     pub(in crate::design_v11) const FILLET: u32 = 72;
+    /// `moThinOffsetSurfIdRep_c`: the face of a thin wall offset from that of a
+    /// sketch entity, whose one field is the entity's id.
+    pub(in crate::design_v11) const THIN_OFFSET: u32 = 78;
     /// `moSurfaceIdRep_c`: the four-word set of a feature's faces.
     pub(super) const SURFACE: u32 = 36;
     /// `moWzdHoleSurfIdRep_c`: a face that a Hole Wizard operation makes.
@@ -491,8 +494,10 @@ impl<'a> Names<'a> {
             let of = Box::new(self.hop(inner, depends)?);
             // `MIRROR_PATTERN_2` is a copy of a mirror about two planes. The `Mirror`
             // layout has one plane and one instance, so no instance names that copy.
-            if let (code::DERIVED | code::SPLIT_LINE | code::MIRROR_PATTERN_2, &[index]) =
-                (code, words)
+            if let (
+                code::DERIVED | code::DERIVED_2 | code::SPLIT_LINE | code::MIRROR_PATTERN_2,
+                &[index],
+            ) = (code, words)
             {
                 return Some(TopoName::Generated {
                     kind: NameKind::Face,
@@ -791,6 +796,35 @@ mod tests {
                 from: BTreeSet::from([expected(2), names.face(&end, |_| true).unwrap()]),
             })
         );
+    }
+
+    /// A face that a feature derives from another one is named by that feature,
+    /// the code of its hop and the name of the other face.
+    #[test]
+    fn a_derived_face_is_named_by_the_face_that_it_derives() {
+        let feature = FeatureId::mint("synthetic:test:feature#boss").unwrap();
+        let deriver = FeatureId::mint("synthetic:test:feature#deriver").unwrap();
+        let of = [74, 45, 3, 0, 5];
+        let mut names = names(&feature, Vec::new());
+        names
+            .producers
+            .insert(46, Producer::Feature(deriver.clone()));
+        for code in [55, 62, 109] {
+            let list = [&[code, 46, 7, 0, 3][..], &of].concat();
+            let Some(TopoName::Generated {
+                feature,
+                role: Some(GenerationRole::Other(role)),
+                generator: Some(Generator::Entity(from)),
+                index: Some(3),
+                ..
+            }) = names.face(&list, |_| true)
+            else {
+                panic!("a derived face of the code {code}")
+            };
+            assert_eq!(feature, deriver);
+            assert_eq!(role.as_str(), format!("sldprt:{code}"));
+            assert_eq!(Some(*from), names.face(&of, |_| true));
+        }
     }
 
     #[test]

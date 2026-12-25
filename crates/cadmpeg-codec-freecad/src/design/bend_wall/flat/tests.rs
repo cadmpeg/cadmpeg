@@ -70,3 +70,62 @@ fn an_edge_across_the_bend_meets_both_of_its_limits() {
     }
     assert!(state.crossings([point(57.0), point(50.0)]).is_empty());
 }
+
+/// A circle of 5 mm on the face at 2 mm, about a point at `y` across the sheet.
+fn circle(y: f64) -> CircleCurve {
+    CircleCurve::try_new(
+        Point3::new(50.0, y, 2.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+        5.0,
+    )
+    .expect("circle")
+}
+
+fn assert_same_points(found: &[Point3], expected: &[Point3]) {
+    assert_eq!(found.len(), expected.len(), "{found:?}");
+    for point in expected {
+        assert!(
+            found.iter().any(|found| found.distance(*point) < EPS),
+            "{point:?} is not in {found:?}"
+        );
+    }
+}
+
+#[test]
+fn a_round_hole_across_the_bend_meets_each_limit_twice() {
+    let state = state();
+    let end = state.developed;
+    let half = (25.0 - end * end).sqrt();
+    assert_same_points(
+        &state.arc_crossings(&circle(57.0), [0.25, 0.25 + TAU]),
+        &[
+            Point3::new(45.0, 57.0, 2.0),
+            Point3::new(55.0, 57.0, 2.0),
+            Point3::new(50.0 - half, 57.0 + end, 2.0),
+            Point3::new(50.0 + half, 57.0 + end, 2.0),
+        ],
+    );
+}
+
+#[test]
+fn an_arc_meets_a_limit_only_within_its_own_angles() {
+    let state = state();
+    let end = state.developed;
+    let half = (25.0 - end * end).sqrt();
+    let expected = [
+        Point3::new(45.0, 57.0, 2.0),
+        Point3::new(50.0 - half, 57.0 + end, 2.0),
+    ];
+    let range = [FRAC_PI_2, 3.0 * FRAC_PI_2];
+    assert_same_points(&state.arc_crossings(&circle(57.0), range), &expected);
+    let turned = range.map(|angle| angle - TAU);
+    assert_same_points(&state.arc_crossings(&circle(57.0), turned), &expected);
+}
+
+#[test]
+fn a_circle_that_touches_the_bend_or_is_clear_of_it_meets_no_limit() {
+    for y in [52.0, 40.0] {
+        assert_same_points(&state().arc_crossings(&circle(y), [0.0, TAU]), &[]);
+    }
+}

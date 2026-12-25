@@ -2,6 +2,8 @@
 //! Length-framed A8 and B5 records of an object stream
 //! (`docs/formats/catia.md` §6.6 and §6.7).
 
+use std::collections::HashMap;
+use std::hash::BuildHasher;
 use std::ops::Range;
 
 use cadmpeg_core::decode::{index_from_u32, View};
@@ -64,6 +66,26 @@ impl ObjectFrame {
 
     pub(crate) fn payload<'a>(&self, bytes: &'a [u8]) -> Option<&'a [u8]> {
         bytes.get(self.payload_start()..self.end)
+    }
+
+    /// Whether both frames store one record. A record can have several header
+    /// forms.
+    fn stores_record_of(&self, other: &Self, bytes: &[u8]) -> bool {
+        (self.object_id, self.family, self.class) == (other.object_id, other.family, other.class)
+            && self.payload(bytes) == other.payload(bytes)
+    }
+}
+
+/// Keeps the first frame of an id while each frame of that id stores the same
+/// record. An id with two different records has `None`.
+pub(in crate::families) fn insert_frame<S: BuildHasher>(
+    frames: &mut HashMap<u32, Option<ObjectFrame>, S>,
+    bytes: &[u8],
+    frame: ObjectFrame,
+) {
+    let held = frames.entry(frame.object_id).or_insert(Some(frame));
+    if held.is_some_and(|held| !held.stores_record_of(&frame, bytes)) {
+        *held = None;
     }
 }
 
