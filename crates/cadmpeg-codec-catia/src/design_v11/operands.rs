@@ -37,7 +37,7 @@ use crate::operation::{
     Operands, Operation, OwnedScalar, PatternOperands, RadiusAt, Recess, RoundFaces, ScalarKind,
     Selected, SketchPick, Slope, Target,
 };
-use crate::sketch::record::SketchRecord;
+use crate::sketch::record::{ProfileMarks, SketchRecord};
 
 mod shapes;
 mod sheet_metal;
@@ -135,12 +135,13 @@ pub(super) struct Open {
     surface_readings: Vec<String>,
     unread_profiles: Vec<String>,
     profile_identities: Vec<String>,
+    profile_marks: Vec<String>,
     sheet_readings: Vec<String>,
     external: BTreeSet<String>,
 }
 
 impl Open {
-    fn marks(&self) -> [usize; 17] {
+    fn marks(&self) -> [usize; 18] {
         let Self {
             unread,
             limits,
@@ -159,6 +160,7 @@ impl Open {
             unread_profiles,
             sheet_readings,
             profile_identities,
+            profile_marks,
             external: _,
         } = self;
         [
@@ -179,10 +181,11 @@ impl Open {
             unread_profiles.len(),
             sheet_readings.len(),
             profile_identities.len(),
+            profile_marks.len(),
         ]
     }
 
-    fn truncate(&mut self, marks: [usize; 17]) {
+    fn truncate(&mut self, marks: [usize; 18]) {
         let Self {
             unread,
             limits,
@@ -201,6 +204,7 @@ impl Open {
             unread_profiles,
             sheet_readings,
             profile_identities,
+            profile_marks,
             external: _,
         } = self;
         unread.truncate(marks[0]);
@@ -220,6 +224,7 @@ impl Open {
         unread_profiles.truncate(marks[14]);
         sheet_readings.truncate(marks[15]);
         profile_identities.truncate(marks[16]);
+        profile_marks.truncate(marks[17]);
     }
 
     pub(super) fn push_to(self, losses: &mut Vec<LossNote>) {
@@ -303,6 +308,11 @@ impl Open {
                 self.profile_identities,
                 CatiaLossCode::DesignProfileIdentityMismatch,
                 "feature(s) name their Profile record and take no sketch: the persistent identity of the ProfileList member differs from the one the body lists for that sketch",
+            ),
+            (
+                self.profile_marks,
+                CatiaLossCode::DesignProfileMarksUnread,
+                "feature(s) take a whole profile sketch that holds a curve with an unread mark",
             ),
             (
                 self.sheet_readings,
@@ -951,7 +961,16 @@ impl<'r, 'a> Reader<'r, 'a> {
         name: &str,
     ) -> Result<Option<Drawn>, CodecError> {
         let drawn = match self.listed(record, name)? {
-            Some(Listed::Element(listed)) => self.drawn(listed)?,
+            Some(Listed::Element(listed)) => {
+                if !self.is_external(listed.entity.entity_id)
+                    && self
+                        .sketch(listed)?
+                        .is_some_and(|sketch| sketch.profile_marks == ProfileMarks::Unread)
+                {
+                    self.open.profile_marks.push(record.object.id.clone());
+                }
+                self.drawn(listed)?
+            }
             Some(Listed::Mismatch {
                 profile,
                 member,
