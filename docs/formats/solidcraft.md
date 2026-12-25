@@ -194,7 +194,12 @@ Its `extent` has a `distance`, a `direction` (`positive`, `negative`, or
 `through_all`, `to`, and `from`. A symmetric distance is the travel to
 each side under the `legacy_per_side` convention, and the total travel
 under `total_distance`. A negative distance reverses the side. The
-`start_offset` is along the sketch normal, whatever the `direction`.
+`start_offset` is along the sketch normal, whatever the `direction`. A `taper` slopes the sides from the plane
+of the start offset, where the section equals the profile. A positive angle
+widens the outer loop and narrows the holes away from that plane. A symmetric
+extrude tapers both halves. With `distance2`, `taper` slopes the first side
+and `taper2` the second, which takes `taper` where `taper2` is absent. An
+optional `corner` names the rule for a sharp corner that the taper opens.
 
 A `revolve` turns the profiles of its `sketch` about its `axis` (a
 `sketch_axis` `x` or `y`, a `world` axis, a `sketch_line`, a model edge, or

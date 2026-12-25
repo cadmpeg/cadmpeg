@@ -185,3 +185,72 @@ fn a_start_offset_is_along_the_sketch_normal_for_either_direction() {
         );
     }
 }
+
+#[test]
+fn a_taper_is_the_draft_of_the_extrude_and_survives_a_write() {
+    let params = json!([{"name": "lean", "expr": "4 deg", "unit": "deg", "model": false}]);
+    let draft = |end: Value, start: Option<Value>| {
+        let mut draft = json!({"end": end, "neutral": "origin", "holes": {"kind": "with_region"}});
+        if let Some(start) = start {
+            draft["start"] = start;
+        }
+        draft
+    };
+    for (extent, expected) in [
+        // A positive stored taper widens the profile, a neutral one narrows it.
+        (
+            json!({"distance": "5 mm", "taper": "-0.1 rad"}),
+            draft(literal(0.1), None),
+        ),
+        (
+            json!({"distance": "5 mm", "direction": "negative", "taper": "0.1 rad"}),
+            draft(literal(-0.1), None),
+        ),
+        (
+            json!({"distance": "5 mm", "taper": "lean"}),
+            draft(negated("lean"), None),
+        ),
+        (
+            json!({"distance": "5 mm", "taper": "-lean"}),
+            draft(bound("lean"), None),
+        ),
+        (
+            json!({"distance": "5 mm", "direction": "symmetric", "convention": "total_distance",
+                "taper": "lean"}),
+            draft(negated("lean"), None),
+        ),
+        (
+            json!({"distance": "5 mm", "distance2": "3 mm", "taper": "lean", "taper2": "0.2 rad"}),
+            draft(negated("lean"), Some(literal(-0.2))),
+        ),
+        // The second side takes the first taper where it states none.
+        (
+            json!({"distance": "5 mm", "distance2": "3 mm", "taper": "lean"}),
+            draft(negated("lean"), Some(negated("lean"))),
+        ),
+    ] {
+        let source = extrude(&params, &extent);
+        let read = operations(&source)[1]["value"].clone();
+        assert_eq!(read["draft"], expected, "{extent}");
+        assert_eq!(read["output"]["body"], "solid", "{extent}");
+        let mut ir = design_ir(&source);
+        ir.source = None;
+        let written = generate(&ir);
+        assert_eq!(
+            operations(&written)[1]["value"]["draft"],
+            expected,
+            "{extent}"
+        );
+    }
+    for taper in ["0", "0 deg"] {
+        let extent = json!({"distance": "5 mm", "taper": taper});
+        let read = operations(&extrude(&params, &extent))[1]["value"].clone();
+        assert!(read["draft"].is_null(), "{extent}");
+    }
+    let extent = json!({"distance": "5 mm", "taper": "4 deg", "corner": "round"});
+    let read = operations(&extrude(&params, &extent))[1]["value"].clone();
+    assert_eq!(
+        read["native_options"]["solidcraft:corner"]["value"],
+        literal("round")
+    );
+}

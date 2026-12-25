@@ -43,7 +43,8 @@ use cadmpeg_ir::design::ops::sketch::{
     SketchPlane, SketchSolve,
 };
 use cadmpeg_ir::design::ops::swept::{
-    Extrude, ExtrudeDirection, ExtrudeOrigin, Primitive, PrimitiveShape, Revolve,
+    DraftNeutral, Extrude, ExtrudeDirection, ExtrudeDraft, ExtrudeOrigin, HoleDraft, Primitive,
+    PrimitiveShape, Revolve,
 };
 use cadmpeg_ir::design::options::{NativeOptions, SymmetricMeasure};
 use cadmpeg_ir::design::parameter::{
@@ -57,7 +58,7 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::{FiniteReal, Length};
+use cadmpeg_ir::scalar::{Angle, FiniteReal, Length};
 use cadmpeg_ir::units::reference::ReferenceRule;
 use cadmpeg_ir::units::UnitVector3;
 use cadmpeg_ir::Exactness;
@@ -1140,6 +1141,7 @@ fn extrude(
     } else {
         Span::one_side(termination()?)
     };
+    let (draft, native_options) = extrude_draft(extent, scope, &span)?;
     Some(FeatureOperation::Extrude(Box::new(Extrude {
         profile: operations::profile(record, sketch)?,
         loops: operations::loop_nesting(record),
@@ -1148,14 +1150,65 @@ fn extrude(
         }),
         origin: Some(start(record, scope, reversed)?),
         span: Some(span),
-        draft: None,
+        draft,
         fit: None,
         outside: None,
         sheet_cut: None,
         output: make::output(record, bodies),
-        native_options: NativeOptions::new(),
+        native_options,
         source_settings: NativeOptions::new(),
     })))
+}
+
+/// The draft of an extrude, and the options of it that have no neutral form.
+/// A stored taper that is positive widens the profile, and a neutral one
+/// narrows it. The second side takes the first taper where it states none. A
+/// taper of zero is no draft.
+fn extrude_draft(
+    extent: &Value,
+    scope: &Scope,
+    span: &Span<Length>,
+) -> Option<(Option<ExtrudeDraft>, NativeOptions)> {
+    let taper = |field: &str| match extent.get(field).filter(|taper| !taper.is_null()) {
+        Some(taper) => Some(Some(
+            bind::signed_angle(scope, taper)?.opposite(Angle::negated),
+        )),
+        None => Some(None),
+    };
+    let mut options = NativeOptions::new();
+    let mut keep = |field: &str| {
+        if let Some((name, option)) =
+            make::codec_name(field).zip(extent.get(field).and_then(make::option))
+        {
+            options.insert(name, option);
+        }
+    };
+    let end = taper("taper")?;
+    let two_sided =
+        matches!(span, Span::Between { start, .. } if !matches!(**start, Limit::AtOrigin));
+    let start = if two_sided {
+        taper("taper2")?.or_else(|| end.clone())
+    } else {
+        keep("taper2");
+        None
+    };
+    let drafted = [&end, &start]
+        .into_iter()
+        .flatten()
+        .any(|angle| !matches!(angle, Dimension::Literal(angle) if angle.get() == 0.0));
+    if !drafted {
+        return Some((None, options));
+    }
+    keep("corner");
+    Some((
+        Some(ExtrudeDraft {
+            end,
+            start,
+            neutral: Some(DraftNeutral::Origin),
+            holes: Some(HoleDraft::WithRegion),
+        }),
+        options,
+    ))
 }
 
 /// The start of an extrude: its profile plane, or that plane at its start
