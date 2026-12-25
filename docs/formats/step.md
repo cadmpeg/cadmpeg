@@ -3086,16 +3086,34 @@ founded items. The `style_context` reference is the branch discriminator;
 direct membership in a representation does not select a context-qualified
 style branch. Distinct contexts have no format-defined precedence.
 
-CADIR decision: the STEP decoder has no requested presentation context. It
-retains context-qualified style branches and their owning styled items as
-named opaque source data, and the styled item gives up with
-`record.undecoded`. The give-up names each context-qualified style and its
-context. The decoder emits no neutral
-appearance for an unavailable or unselected context and does not infer a
-selection from direct membership. An unscoped sibling style may transfer
-independently. An `ANNOTATION_PLANE` owns each
-referenced surface carrier. A native presentation carrier without a neutral
-geometry arena retains its carrier identity as the style target.
+CADIR decision: an `OVER_RIDING_STYLED_ITEM` suppresses its `over_ridden_style`
+only when it transfers and its context applies wherever the overridden style
+applies. An override that does not transfer, or that restricts an unscoped style
+to a placed occurrence, keeps the overridden style in place.
+
+When `PRESENTATION_STYLE_BY_CONTEXT.style_context` is a
+`CONTEXT_DEPENDENT_SHAPE_REPRESENTATION` whose `PRODUCT_DEFINITION_SHAPE` names
+an admitted occurrence (`NEXT_ASSEMBLY_USAGE_OCCURRENCE`,
+`SPECIFIED_HIGHER_USAGE_OCCURRENCE`, or `MULTI_LEVEL_REFERENCE_DESIGNATOR`), no
+presentation context choice is required because the neutral `InstanceTarget`
+states the occurrence path directly. For nested components, the path starts at
+the definition that holds the occurrence and descends to the target's owning
+definition when the context names an enclosing subassembly. Bindings on bodies
+and tessellations with an occurrence path carry `Nearest` precedence so a face
+colour keeps precedence under an occurrence colour.
+
+The STEP decoder has no requested presentation context for the remaining members
+of `style_context_select` (`GROUP`, `PRESENTATION_LAYER_ASSIGNMENT`,
+`PRESENTATION_SET`, `REPRESENTATION`, `REPRESENTATION_ITEM`, and
+`REPRESENTATION_RELATIONSHIP`) or for an unresolved occurrence context. It
+retains those context-qualified style branches and their owning styled items as
+named opaque source data, and the styled item gives up with `record.undecoded`.
+The give-up names each unsupported context-qualified style and its context. The
+decoder emits no neutral appearance for an unavailable or unselected context and
+does not infer a selection from direct membership. An unscoped sibling style may
+transfer independently. An `ANNOTATION_PLANE` owns each referenced surface
+carrier. A native presentation carrier without a neutral geometry arena retains
+its carrier identity as the style target.
 
 ### Shape aspects, datums, and semantic PMI
 

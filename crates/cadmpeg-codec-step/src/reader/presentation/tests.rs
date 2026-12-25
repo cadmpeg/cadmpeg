@@ -10,6 +10,7 @@ use std::collections::BTreeSet;
 mod cache_storage;
 mod depth_limits;
 mod layers;
+mod occurrence_styles;
 mod shared_walks;
 mod surface_styles;
 
