@@ -9,6 +9,7 @@
 //! hole crosses.
 
 use cadmpeg_ir::compare::floats_agree;
+use cadmpeg_ir::geometry::periods::{ring_band, RingBand};
 use cadmpeg_ir::math::period::whole_periods;
 use cadmpeg_ir::math::planar::encloses;
 use cadmpeg_ir::math::Point3;
@@ -19,6 +20,8 @@ use crate::plane::{cross, length, signed_area, sub, Uv};
 /// Ratio to a period, or to the extent of a loop, below which a closure
 /// displacement is zero.
 const CLOSURE_RATIO: f64 = 1e-6;
+/// Ratio to a period within which two rings lie at one height.
+const ONE_HEIGHT_RATIO: f64 = 1e-9;
 /// Ratio to a period cell's area within which a ring encloses the whole
 /// cell.
 const CELL_RATIO: f64 = 1e-6;
@@ -434,6 +437,22 @@ fn strips(
         );
         let mean = nodes.iter().map(|node| node.uv[1]).sum::<f64>() / count;
         entries.push((mean, rising, nodes));
+    }
+    // Two rings at one height bound the whole period, which the order of
+    // their heights does not show.
+    if let (Some(cross), [first, second]) = (frame.periods[1 - axis], entries.as_mut_slice()) {
+        if let RingBand::Above { lower, turns } = ring_band(
+            [first.0, second.0],
+            [Some(first.1), Some(second.1)],
+            cross,
+            ONE_HEIGHT_RATIO * cross,
+        ) {
+            let upper = if lower == 0 { second } else { first };
+            upper.0 += turns * cross;
+            for node in &mut upper.2 {
+                node.uv[1] += turns * cross;
+            }
+        }
     }
     entries.sort_by(|a, b| a.0.total_cmp(&b.0));
     // Across a periodic parameter, a falling ring with nothing below it

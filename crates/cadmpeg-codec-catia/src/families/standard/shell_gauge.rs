@@ -631,6 +631,7 @@ mod tests {
     use super::{
         attach_loop_mesh, orient_shells, reverse_loop, Places, DISPLAY_VERTEX_TOLERANCE_MM,
     };
+    use crate::test_support::test_geometry::line_pcurve;
     use cadmpeg_ir::document::CadIr;
     use cadmpeg_ir::eval::admission::EvaluationAdmission;
     use cadmpeg_ir::examples::unit_cube;
@@ -682,7 +683,7 @@ mod tests {
 
     #[test]
     fn a_reversed_loop_traverses_each_pcurve_backwards() {
-        use cadmpeg_ir::geometry::pcurve::{LinePcurve, Pcurve, PcurveGeometry, PcurveMetadata};
+        use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveMetadata};
         use cadmpeg_ir::ids::PcurveId;
         use cadmpeg_ir::math::Point2;
         use cadmpeg_ir::topology::PcurveUse;
@@ -698,9 +699,7 @@ mod tests {
         let id = PcurveId::mint("catia:test:pcurve#0").expect("pcurve id");
         ir.geometry.pcurves.push(Pcurve {
             id: id.clone(),
-            geometry: PcurveGeometry::Line(
-                LinePcurve::try_new(Point2::new(0.0, 0.0), Point2::new(1.0, 0.0)).expect("line"),
-            ),
+            geometry: line_pcurve(Point2::new(0.0, 0.0), Point2::new(1.0, 0.0)),
             metadata: PcurveMetadata::general(
                 None,
                 cadmpeg_ir::units::FiniteVector::new([0.25, 0.75]),
