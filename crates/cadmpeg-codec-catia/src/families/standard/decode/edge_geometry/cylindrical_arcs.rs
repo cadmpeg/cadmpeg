@@ -23,7 +23,7 @@ use super::{
     ordered_range, rational_pcurve_arc, standard_circle_axis_from_carrier, unwrap_angle,
     witness_arc_end, CadIr, CurveGeometry, CurveId, DecodeContext, HashMap, Point3,
     SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry, SurfaceId,
-    ANALYTIC_CURVE_ENDPOINT_TOLERANCE, CYLINDER_PLANE_CONIC_TOLERANCE,
+    ANALYTIC_CURVE_ENDPOINT_TOLERANCE, CYLINDER_PLANE_CONIC_TOLERANCE, EDGE_TOLERANCE_LIMIT_MM,
     EPS_STANDARD_DECODE_GEOMETRY,
 };
 use crate::families::standard::decode::face_carriers::standard_ordinal;
@@ -1147,13 +1147,13 @@ fn incident_bounds(
 }
 
 /// The two intervals of a circle or an ellipse from `ends[0]` to `ends[1]`: the
-/// increasing one and the decreasing one. `None` where an end is not on the
-/// curve or both ends have one angle.
+/// increasing one and the decreasing one. `None` where an end misses the curve
+/// by more than [`EDGE_TOLERANCE_LIMIT_MM`] or both ends have one angle.
 pub(super) fn conic_arcs(
     conic: &SolvedCurveGeometry,
     ends: [Point3; 2],
 ) -> Option<([f64; 2], [f64; 2])> {
-    let angle = |point| conic_angle_within(conic, point, ANALYTIC_CURVE_ENDPOINT_TOLERANCE);
+    let angle = |point| conic_angle_within(conic, point, EDGE_TOLERANCE_LIMIT_MM);
     let [first, last] = [angle(ends[0])?, angle(ends[1])?];
     let forward = (last - first).rem_euclid(std::f64::consts::TAU);
     let backward = (first - last).rem_euclid(std::f64::consts::TAU);
@@ -1813,6 +1813,96 @@ mod tests {
         assert!((range[1] - PI).abs() < 1.0e-12);
         let gap = excess.expect("excess above standard allowance must be reported");
         assert!((gap - 0.1).abs() < 1.0e-6);
+    }
+
+    #[test]
+    fn box_circle_branch_admits_endpoint_within_edge_tolerance_limit() {
+        use cadmpeg_ir::scalar::{FiniteReal, NonNegativeLength};
+
+        let radius = 2.117_f64;
+        let end_angle = 0.871_574_f64;
+        let offset = 0.0035;
+        let center = Point3::new(0.0, 0.0, 0.0);
+        let axis = Vector3::new(0.0, 0.0, -1.0);
+        let reference = Vector3::new(1.0, 0.0, 0.0);
+        let circle = CircleCurve::try_new(center, axis, reference, radius).expect("circle");
+        let v0 = Point3::new(radius, 0.0, 0.0);
+        let v1 = Point3::new(
+            (radius + offset) * end_angle.cos(),
+            -(radius + offset) * end_angle.sin(),
+            0.0,
+        );
+        let ends = [v0, v1];
+        let max_x = 2.119_804;
+        let min_z = -0.11;
+        let bounds = StandardFaceBounds {
+            aabb_center: [
+                FiniteReal::new(0.5 * (v1.x + max_x)).unwrap(),
+                FiniteReal::new(0.5 * v1.y).unwrap(),
+                FiniteReal::new(0.5 * min_z).unwrap(),
+            ],
+            aabb_half_extents: [
+                NonNegativeLength::new(0.5 * (max_x - v1.x)).unwrap(),
+                NonNegativeLength::new(-0.5 * v1.y).unwrap(),
+                NonNegativeLength::new(-0.5 * min_z).unwrap(),
+            ],
+            sphere_center: [
+                FiniteReal::new(0.5 * (v1.x + max_x)).unwrap(),
+                FiniteReal::new(0.5 * v1.y).unwrap(),
+                FiniteReal::new(0.5 * min_z).unwrap(),
+            ],
+            sphere_radius: NonNegativeLength::new(2.0).unwrap(),
+        };
+        let (range, excess) =
+            unambiguous_box_circle_range(&circle, ends, &[bounds]).expect("short circle branch");
+        assert!(range[0].abs() < 1.0e-12);
+        assert!((range[1] - end_angle).abs() < 1.0e-12);
+        let gap = excess.expect("excess above standard allowance must be reported");
+        let expected_gap = offset * end_angle.cos();
+        assert!((gap - expected_gap).abs() < 1.0e-12);
+    }
+
+    #[test]
+    fn conic_arcs_rejects_endpoint_beyond_edge_tolerance_limit() {
+        let beyond = EDGE_TOLERANCE_LIMIT_MM + 1.0e-3;
+        let radius = 2.117_f64;
+        let end_angle = 0.871_574_f64;
+        let circle = CircleCurve::try_new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, -1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            radius,
+        )
+        .expect("circle");
+        let circle_ends = [
+            Point3::new(radius, 0.0, 0.0),
+            Point3::new(
+                (radius + beyond) * end_angle.cos(),
+                -(radius + beyond) * end_angle.sin(),
+                0.0,
+            ),
+        ];
+        assert_eq!(
+            conic_arcs(&SolvedCurveGeometry::Circle(circle), circle_ends),
+            None
+        );
+
+        let ellipse = EllipseCurve::try_new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            4.0,
+            2.0,
+        )
+        .expect("ellipse");
+        let ellipse_ends = [
+            Point3::new(4.0, 0.0, 0.0),
+            Point3::new(0.0, 2.0 + beyond, 0.0),
+        ];
+        assert_eq!(
+            conic_arcs(&SolvedCurveGeometry::Ellipse(ellipse), ellipse_ends),
+            None
+        );
     }
 
     #[test]
