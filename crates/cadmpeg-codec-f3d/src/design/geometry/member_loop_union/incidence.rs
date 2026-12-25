@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Validate line and arc fragment ordinals against the participating curve graph.
 
-use super::super::counted_incidence::{
-    coincident_interval_overlap, unit_interval_covered, COVERAGE_GAP_TOLERANCE,
-};
+use super::super::counted_incidence::{coincident_interval_overlap, COVERAGE_GAP_TOLERANCE};
 use super::super::curve_pieces::{circle_angles, circle_pieces, numbered, CurvePieces};
 use super::super::{
     point_distance, sketch_entity_endpoints, sketch_geometry_point, ArrangementCurveKind,
@@ -12,7 +10,7 @@ use super::super::{
 use crate::design::profiles::SketchProfileBoundaryUse;
 use crate::design::sketches::{SketchEntity, SketchEntityUse, SketchGeometry};
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
-use cadmpeg_ir::math::planar::segment::PlanarSegment;
+use cadmpeg_ir::math::planar::segment::{spans_cover, PlanarSegment};
 use cadmpeg_ir::math::point_grid::PointGrid;
 
 use std::collections::HashSet;
@@ -124,98 +122,7 @@ pub(super) fn lie_on_boundary(
     };
     Ok(pieces
         .iter()
-        .all(|piece| piece_is_covered(piece, &edges, tolerance)))
-}
-
-/// Whether the edges on the carrier of `piece` cover its extent.
-fn piece_is_covered(piece: &PlanarSegment, edges: &[PlanarSegment], tolerance: f64) -> bool {
-    let (length, spans) = match piece {
-        PlanarSegment::Line { start: a, end: b } => {
-            let length = point_distance(*a, *b);
-            if length <= tolerance {
-                return false;
-            }
-            let (du, dv) = ((b.u - a.u) / length, (b.v - a.v) / length);
-            let along = |point: Point2| (point.u - a.u) * du + (point.v - a.v) * dv;
-            let across = |point: Point2| ((point.u - a.u) * dv - (point.v - a.v) * du).abs();
-            let spans = edges
-                .iter()
-                .filter_map(|edge| {
-                    let PlanarSegment::Line { start: c, end: d } = edge else {
-                        return None;
-                    };
-                    (across(*c) <= tolerance && across(*d) <= tolerance).then(|| {
-                        let (from, to) = (along(*c), along(*d));
-                        [from.min(to), from.max(to)]
-                    })
-                })
-                .collect::<Vec<_>>();
-            (length, spans)
-        }
-        PlanarSegment::Arc {
-            center,
-            radius,
-            start_angle,
-            end_angle,
-        } => {
-            let sweep = end_angle - start_angle;
-            let length = sweep.abs();
-            if length * radius.get() <= tolerance {
-                return false;
-            }
-            let direction = sweep.signum();
-            let along =
-                |angle: f64| ((angle - start_angle) * direction).rem_euclid(std::f64::consts::TAU);
-            let mut spans = Vec::new();
-            for edge in edges {
-                let PlanarSegment::Arc {
-                    center: other,
-                    radius: other_radius,
-                    start_angle: from,
-                    end_angle: to,
-                } = edge
-                else {
-                    continue;
-                };
-                if point_distance(*center, *other) > tolerance
-                    || (radius.get() - other_radius.get()).abs() > tolerance
-                {
-                    continue;
-                }
-                let first = if direction > 0.0 {
-                    from.min(*to)
-                } else {
-                    from.max(*to)
-                };
-                let lo = along(first);
-                let extent = (to - from).abs();
-                for shift in [0.0, -std::f64::consts::TAU] {
-                    spans.push([lo + shift, lo + extent + shift]);
-                }
-            }
-            return spans_cover(length, spans, tolerance / radius.get());
-        }
-    };
-    spans_cover(length, spans, tolerance)
-}
-
-/// Whether the spans, clipped to `[0, length]`, cover it without a gap above
-/// `tolerance`.
-fn spans_cover(length: f64, spans: Vec<[f64; 2]>, tolerance: f64) -> bool {
-    let mut spans: Vec<[f64; 2]> = spans
-        .into_iter()
-        .map(|[from, to]| [from.max(0.0), to.min(length)])
-        .filter(|[from, to]| to - from > tolerance)
-        .collect();
-    spans.sort_by(|left, right| left[0].total_cmp(&right[0]));
-    let mut reach = 0.0_f64;
-    for [from, to] in spans {
-        if from > reach + tolerance {
-            return false;
-        }
-        reach = reach.max(to);
-    }
-    reach >= length - tolerance
+        .all(|piece| piece.covered_by(&edges, tolerance)))
 }
 
 fn boundary_edges(
@@ -438,9 +345,9 @@ pub(super) fn validate_twin_circle_coincident(
         }
     }
     let covered = frag_covered
-        .iter()
-        .chain(&piece_covered)
-        .all(|spans| unit_interval_covered(spans, COVERAGE_GAP_TOLERANCE));
+        .iter_mut()
+        .chain(&mut piece_covered)
+        .all(|spans| spans_cover(spans, [0.0, 1.0], COVERAGE_GAP_TOLERANCE));
     Ok(covered.then_some(PieceReading::CoincidentCircleAssumed))
 }
 

@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Read a stored profile that names curves its Sketch no longer holds.
 
-use super::own_rings::{self, sole_region, Coincident, Ring};
+use super::own_rings::{self, sole_region, Coincident};
+use super::stored_rings::{member_selections, rings, Entry, Loop, StoredRegion};
 use super::{
     native_stream, DesignOperandRole, DesignParameterScope, ScopedExtrudeProfileResolution,
     SketchCurveSelectionResolution,
@@ -18,95 +19,42 @@ use crate::loss::F3dLossCode;
 use crate::records::sketch_geometry::SketchCurveIdentity;
 use crate::records::sketch_placement::DesignSketchPlacement;
 use crate::records::topology::construction::DesignConstructionOperandGroup;
-use crate::records::topology::entity_selection::{
-    DesignProfileCurveLoop, DesignProfileCurveSelection,
-};
-use crate::records::topology::sketch_profile::DesignSketchProfileRegion;
+use crate::records::topology::entity_selection::DesignProfileCurveSelection;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::{FeatureId, SketchEntityId};
 use cadmpeg_ir::report::loss::LossNote;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
-/// One curve of a stored loop. A zero secondary identity names none.
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct Entry {
-    primary_id: u64,
-    secondary_id: u64,
-    reversed: bool,
-    /// The piece ordinal and piece count of a stored curve.
-    piece: [u32; 2],
-}
-
-impl Entry {
-    fn identity(&self) -> (u64, u64) {
-        (self.primary_id, self.secondary_id)
+/// Whether each curve that the first region of `region` does not name lies
+/// between further regions: they list it in both directions, and an absent curve
+/// piece by piece.
+fn leaves_out_inner_curves(region: &StoredRegion, held: &HeldCurves<'_>) -> bool {
+    let outline = region
+        .first
+        .iter()
+        .flat_map(|stored| &stored.entries)
+        .map(Entry::identity)
+        .collect::<HashSet<_>>();
+    let mut inner = BTreeMap::<_, [Vec<[u32; 2]>; 2]>::new();
+    for entry in region
+        .further
+        .iter()
+        .flatten()
+        .flat_map(|stored| &stored.entries)
+        .filter(|entry| !outline.contains(&entry.identity()))
+    {
+        inner.entry(entry.identity()).or_default()[usize::from(entry.reversed)].push(entry.piece);
     }
-}
-
-#[derive(Debug, Clone)]
-struct Loop {
-    entries: Vec<Entry>,
-    outer: bool,
-}
-
-/// A selected region and the further regions that compose it.
-struct StoredRegion {
-    first: Vec<Loop>,
-    further: Vec<Vec<Loop>>,
-}
-
-impl StoredRegion {
-    /// Whether the further regions, if there are any, name every curve of the
-    /// first region.
-    fn is_composed(&self) -> bool {
-        if self.further.is_empty() {
-            return true;
-        }
-        let further = self
-            .further
-            .iter()
-            .flatten()
-            .flat_map(|stored| &stored.entries)
-            .map(Entry::identity)
-            .collect::<HashSet<_>>();
-        self.first
-            .iter()
-            .flat_map(|stored| &stored.entries)
-            .all(|entry| further.contains(&entry.identity()))
-    }
-
-    /// Whether each curve that the first region does not name lies between
-    /// further regions: they list it in both directions, and an absent curve
-    /// piece by piece.
-    fn leaves_out_inner_curves(&self, held: &HeldCurves<'_>) -> bool {
-        let outline = self
-            .first
-            .iter()
-            .flat_map(|stored| &stored.entries)
-            .map(Entry::identity)
-            .collect::<HashSet<_>>();
-        let mut inner = BTreeMap::<_, [Vec<[u32; 2]>; 2]>::new();
-        for entry in self
-            .further
-            .iter()
-            .flatten()
-            .flat_map(|stored| &stored.entries)
-            .filter(|entry| !outline.contains(&entry.identity()))
-        {
-            inner.entry(entry.identity()).or_default()[usize::from(entry.reversed)]
-                .push(entry.piece);
-        }
-        inner
-            .into_iter()
-            .all(|((primary, _), [mut along, mut against])| {
-                if held.holds(primary) {
-                    return !along.is_empty() && !against.is_empty();
-                }
-                along.sort_unstable();
-                against.sort_unstable();
-                along == against
-            })
-    }
+    inner
+        .into_iter()
+        .all(|((primary, _), [mut along, mut against])| {
+            if held.holds(primary) {
+                return !along.is_empty() && !against.is_empty();
+            }
+            along.sort_unstable();
+            against.sort_unstable();
+            along == against
+        })
 }
 
 /// The profile that an Extrude scope stores.
@@ -118,46 +66,6 @@ struct StoredProfile<'a> {
     /// states them otherwise.
     counted: bool,
     regions: Vec<StoredRegion>,
-}
-
-fn operand_loops(loops: &[&DesignSketchProfileRegion]) -> Vec<Loop> {
-    loops
-        .iter()
-        .map(|stored| Loop {
-            entries: stored
-                .members
-                .iter()
-                .map(|member| Entry {
-                    primary_id: u64::from(member.curve_primary_id.get()),
-                    secondary_id: member
-                        .curve_secondary_id
-                        .map_or(0, |secondary| u64::from(secondary.get())),
-                    reversed: member.incidence_flag,
-                    piece: member.incidence_values.map(u32::from),
-                })
-                .collect(),
-            outer: !stored.hole,
-        })
-        .collect()
-}
-
-fn selection_loops(loops: &[DesignProfileCurveLoop]) -> Vec<Loop> {
-    loops
-        .iter()
-        .map(|stored| Loop {
-            entries: stored
-                .entries
-                .iter()
-                .map(|entry| Entry {
-                    primary_id: entry.primary_id,
-                    secondary_id: entry.secondary_id,
-                    reversed: entry.entry_fields[0] == 1,
-                    piece: [entry.entry_fields[1], entry.entry_fields[2]],
-                })
-                .collect(),
-            outer: stored.outer,
-        })
-        .collect()
 }
 
 impl<'a> StoredProfile<'a> {
@@ -178,14 +86,7 @@ impl<'a> StoredProfile<'a> {
                 regions: selection
                     .selected_regions()
                     .iter()
-                    .map(|region| StoredRegion {
-                        first: operand_loops(&region.own),
-                        further: region
-                            .atomic
-                            .iter()
-                            .map(|loops| operand_loops(loops))
-                            .collect(),
-                    })
+                    .map(StoredRegion::of_operand)
                     .collect(),
             });
         }
@@ -197,35 +98,16 @@ impl<'a> StoredProfile<'a> {
         let group = groups.next().filter(|_| groups.next().is_none())?;
         let mut owner = None;
         let mut regions = Vec::new();
-        for (ordinal, member) in group.members().iter().enumerate() {
-            let selection = profile_curves.iter().find(|selection| {
-                native_stream(&selection.id) == Some(stream)
-                    && selection.scope_record_index == group.scope_record_index
-                    && selection.group_record_index == group.record_index
-                    && usize::try_from(selection.group_member_ordinal).ok() == Some(ordinal)
-                    && selection.record_index == member.value
-            })?;
+        for selection in member_selections(group, profile_curves) {
+            let selection = selection?;
             let named = selection.owner_text.parse::<u32>().ok()?;
-            if owner.is_some_and(|owner| owner != named)
-                || selection
-                    .regions()
-                    .flatten()
-                    .flat_map(|loops| &loops.entries)
-                    .any(|entry| entry.entry_fields[0] > 1)
-            {
+            if owner.is_some_and(|owner| owner != named) {
                 return None;
             }
             owner = Some(named);
-            regions.extend(selection.groups.iter().map(|group| {
-                StoredRegion {
-                    first: selection_loops(&group.region),
-                    further: group
-                        .further
-                        .iter()
-                        .map(|loops| selection_loops(loops))
-                        .collect(),
-                }
-            }));
+            for group in &selection.groups {
+                regions.push(StoredRegion::of_selection(group)?);
+            }
         }
         Some(Self {
             stream,
@@ -345,35 +227,6 @@ impl<'a> HeldCurves<'a> {
             .curves
             .sole(self.name(entry.primary_id, entry.secondary_id))?;
         Some(self.curves.entity_id(&self.sketch.id, curve))
-    }
-}
-
-impl HeldCurves<'_> {
-    /// The stored rings of `loops`, the exterior one first. `None` when the
-    /// Sketch lacks a curve of a loop.
-    fn rings(&self, loops: &[Loop]) -> Option<Vec<Ring>> {
-        let mut exterior = None;
-        let mut rings = Vec::new();
-        for stored in loops {
-            let ring = stored
-                .entries
-                .iter()
-                .map(|entry| {
-                    let use_ = SketchEntityUse {
-                        entity: self.entity(entry)?,
-                        reversed: entry.reversed,
-                    };
-                    Some((use_, entry.piece))
-                })
-                .collect::<Option<Ring>>()?;
-            if !stored.outer {
-                rings.push(ring);
-            } else if exterior.replace(ring).is_some() {
-                return None;
-            }
-        }
-        rings.insert(0, exterior?);
-        Some(rings)
     }
 }
 
@@ -737,7 +590,7 @@ pub(super) fn from_outlines(
     let Some(held) = HeldCurves::of(&stored, selection) else {
         return Ok(None);
     };
-    let area = |loops: &[Loop]| match held.rings(loops) {
+    let area = |loops: &[Loop]| match rings(loops, |entry| held.entity(entry)) {
         Some(rings) => own_rings::region(&rings, held.sketch, resolution, coincident),
         None => Ok(None),
     };
@@ -763,7 +616,7 @@ pub(super) fn from_outlines(
             // assumptions.
             resolution.profile_work.set_assumed_flags(assumed);
             outlined |= !region.further.is_empty();
-            let outline = if region.leaves_out_inner_curves(&held) {
+            let outline = if leaves_out_inner_curves(region, &held) {
                 area(&region.first)?
             } else {
                 None

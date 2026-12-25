@@ -401,3 +401,81 @@ fn two_segments_have_the_same_points_in_either_direction() {
     let mirrored = |a: Point2, b: Point2| within(Point2::new(a.u, 8.0 - a.v), b);
     assert!(arc(0.0, PI).same_points(&arc(PI, TAU), mirrored));
 }
+
+/// The slack of the cover tests.
+const EPS_COVER: f64 = 1.0e-7;
+
+fn arc_of(center: (f64, f64), radius: f64, start_angle: f64, end_angle: f64) -> PlanarSegment {
+    PlanarSegment::Arc {
+        center: Point2::new(center.0, center.1),
+        radius: positive_radius(radius),
+        start_angle,
+        end_angle,
+    }
+}
+
+fn line_of(start: (f64, f64), end: (f64, f64)) -> PlanarSegment {
+    PlanarSegment::Line {
+        start: Point2::new(start.0, start.1),
+        end: Point2::new(end.0, end.1),
+    }
+}
+
+#[test]
+fn arcs_on_its_circle_cover_an_arc() {
+    let arc = |start, end| arc_of((1.0, 2.0), 3.0, start, end);
+    let quarter = arc(FRAC_PI_2, PI);
+    // Two arcs that meet cover it, in either direction.
+    assert!(quarter.covered_by(&[arc(FRAC_PI_2, 2.0), arc(PI, 2.0)], EPS_COVER));
+    assert!(!quarter.covered_by(&[arc(FRAC_PI_2, 2.0), arc(2.5, PI)], EPS_COVER));
+    // An arc that passes the angle origin, and a whole circle from another seam.
+    assert!(arc(-1.0, 1.0).covered_by(&[arc(TAU - 2.0, TAU + 2.0)], EPS_COVER));
+    assert!(arc(0.0, TAU).covered_by(&[arc(1.0, 1.0 - TAU)], EPS_COVER));
+    for other in [
+        arc_of((1.0, 2.0), 4.0, FRAC_PI_2, PI),
+        arc_of((1.5, 2.0), 3.0, FRAC_PI_2, PI),
+        line_of((1.0, 5.0), (-2.0, 2.0)),
+    ] {
+        assert!(!quarter.covered_by(&[other], EPS_COVER));
+    }
+}
+
+#[test]
+fn collinear_lines_cover_a_line() {
+    let line = line_of((0.0, 0.0), (4.0, 0.0));
+    assert!(line.covered_by(
+        &[
+            line_of((3.0, 0.0), (1.0, 0.0)),
+            line_of((-1.0, 0.0), (1.5, 0.0)),
+            line_of((2.0, 0.0), (5.0, 0.0)),
+        ],
+        EPS_COVER
+    ));
+    assert!(!line.covered_by(
+        &[
+            line_of((0.0, 0.0), (1.0, 0.0)),
+            line_of((2.0, 0.0), (4.0, 0.0)),
+        ],
+        EPS_COVER
+    ));
+    assert!(!line.covered_by(&[line_of((0.0, 1.0), (4.0, 1.0))], EPS_COVER));
+}
+
+#[test]
+fn short_segments_cover_and_are_not_covered() {
+    // A chain of lines that are each shorter than the slack covers their sum.
+    let slack = 0.25;
+    let chain: Vec<_> = (0..10)
+        .map(|index| f64::from(index) * 0.2)
+        .map(|at| line_of((at, 0.0), (at + 0.2, 0.0)))
+        .collect();
+    assert!(line_of((0.0, 0.0), (2.0, 0.0)).covered_by(&chain, slack));
+    // A segment not longer than the slack is not covered, not even by itself.
+    let short = [
+        line_of((0.0, 0.0), (0.2, 0.0)),
+        arc_of((0.0, 0.0), 2.0, 0.0, 0.1),
+    ];
+    for segment in &short {
+        assert!(!segment.covered_by([segment], slack));
+    }
+}

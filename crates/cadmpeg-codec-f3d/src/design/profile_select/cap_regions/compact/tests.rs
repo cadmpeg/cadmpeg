@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{bounded_lateral_cylinder_cap, bounded_lateral_ellipse, Piece, PlaneFrame};
+use super::{bounded_lateral_cylinder_cap, bounded_lateral_ellipse, PlanarSegment, PlaneFrame};
 use crate::design::extrude_travel::{ExtrudeTravel, TravelEnd, TravelSides, TravelStart};
 use crate::design::profiles::{PlanarProfileRef, SketchProfileRegion};
 use crate::history_records::{
@@ -71,7 +71,10 @@ fn lateral_ellipse_certificate_bounds_the_complete_carrier_and_its_projection() 
             .collect(),
         ..AsmHistoricalTopology::default()
     };
-    let outline = [Piece::Line(Point2::new(-2.0, 0.0), Point2::new(2.0, 0.0))];
+    let outline = [PlanarSegment::Line {
+        start: Point2::new(-2.0, 0.0),
+        end: Point2::new(2.0, 0.0),
+    }];
     assert!(bounded_lateral_ellipse(
         &topology,
         1,
@@ -90,7 +93,10 @@ fn lateral_ellipse_certificate_bounds_the_complete_carrier_and_its_projection() 
         (-2.5, 0.0),
         TOLERANCE
     ));
-    let narrow = [Piece::Line(Point2::new(-0.5, 0.0), Point2::new(0.5, 0.0))];
+    let narrow = [PlanarSegment::Line {
+        start: Point2::new(-0.5, 0.0),
+        end: Point2::new(0.5, 0.0),
+    }];
     assert!(!bounded_lateral_ellipse(
         &topology,
         1,
@@ -399,7 +405,10 @@ fn lateral_face_beyond_the_sweep_continues_a_deleted_face_on_its_carrier() {
     };
     // Face 2 of the prism lies on the plane y = 0 from height 0 to height 2.
     let after = prism_topology();
-    let outline = [Piece::Line(Point2::new(0.0, 0.0), Point2::new(1.0, 0.0))];
+    let outline = [PlanarSegment::Line {
+        start: Point2::new(0.0, 0.0),
+        end: Point2::new(1.0, 0.0),
+    }];
     let agrees = |before: &AsmHistoricalTopology, far: f64| {
         let deleted = super::deleted_sides(before, &[2], &frame);
         super::inserted_sides_agree(
@@ -437,7 +446,10 @@ fn two_sided_lateral_bounds_require_continuations_at_both_ends() {
         v: Vector3::new(0.0, 1.0, 0.0),
     };
     let after = prism_moved(Vector3::new(0.0, 0.0, -1.0));
-    let outline = [Piece::Line(Point2::new(0.0, 0.0), Point2::new(1.0, 0.0))];
+    let outline = [PlanarSegment::Line {
+        start: Point2::new(0.0, 0.0),
+        end: Point2::new(1.0, 0.0),
+    }];
     let plane = crate::history_records::AsmHistoricalPlane {
         surface: 1,
         origin: Point3::new(0.0, 0.0, 0.0),

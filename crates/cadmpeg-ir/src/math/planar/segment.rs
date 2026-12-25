@@ -113,6 +113,74 @@ impl PlanarSegment {
             || close(start, other_end) && close(end, other_start)
     }
 
+    /// Whether the segments of `others` that lie on the line or the circle of
+    /// this segment cover it together, without a gap above `tolerance`. A
+    /// segment not longer than `tolerance` has no extent to cover.
+    pub fn covered_by<'a>(
+        &self,
+        others: impl IntoIterator<Item = &'a Self>,
+        tolerance: f64,
+    ) -> bool {
+        match *self {
+            Self::Line { start, end } => {
+                let length = gap(start, end);
+                if length <= tolerance {
+                    return false;
+                }
+                let (du, dv) = ((end.u - start.u) / length, (end.v - start.v) / length);
+                let along = |point: Point2| (point.u - start.u) * du + (point.v - start.v) * dv;
+                let across =
+                    |point: Point2| ((point.u - start.u) * dv - (point.v - start.v) * du).abs();
+                let mut spans: Vec<_> = others
+                    .into_iter()
+                    .filter_map(|other| match *other {
+                        Self::Line { start: a, end: b }
+                            if across(a) <= tolerance && across(b) <= tolerance =>
+                        {
+                            let (a, b) = (along(a), along(b));
+                            Some([a.min(b), a.max(b)])
+                        }
+                        _ => None,
+                    })
+                    .collect();
+                spans_cover(&mut spans, [0.0, length], tolerance)
+            }
+            Self::Arc {
+                center,
+                radius,
+                start_angle,
+                end_angle,
+            } => {
+                let low = start_angle.min(end_angle);
+                let length = (end_angle - start_angle).abs();
+                if length * radius.get() <= tolerance {
+                    return false;
+                }
+                let mut spans = Vec::new();
+                for other in others {
+                    let Self::Arc {
+                        center: other_center,
+                        radius: other_radius,
+                        start_angle: from,
+                        end_angle: to,
+                    } = *other
+                    else {
+                        continue;
+                    };
+                    if gap(center, other_center) <= tolerance
+                        && (radius.get() - other_radius.get()).abs() <= tolerance
+                    {
+                        let offset = (from.min(to) - low).rem_euclid(TAU);
+                        let extent = (to - from).abs();
+                        spans.push([offset, offset + extent]);
+                        spans.push([offset - TAU, offset - TAU + extent]);
+                    }
+                }
+                spans_cover(&mut spans, [0.0, length], tolerance / radius.get())
+            }
+        }
+    }
+
     /// The low and the high corner of a box that holds the segment.
     pub fn bounds(&self) -> [Point2; 2] {
         let (first, last) = self.ends();
@@ -153,13 +221,12 @@ impl PlanarSegment {
                 start_angle,
                 end_angle,
             } => {
-                let (first, last) = self.ends();
-                let to_end = gap(point, first).min(gap(point, last));
                 let angle = (point.v - center.v).portable_atan2(point.u - center.u);
                 if passes_angle(angle, *start_angle, *end_angle) {
-                    to_end.min((gap(point, *center) - radius.get()).abs())
+                    (gap(point, *center) - radius.get()).abs()
                 } else {
-                    to_end
+                    let (first, last) = self.ends();
+                    gap(point, first).min(gap(point, last))
                 }
             }
         }
@@ -391,6 +458,23 @@ pub fn directed_angle_parameter(angle: f64, start: f64, end: f64) -> Option<f64>
         -(start - angle).rem_euclid(TAU)
     };
     (displacement.abs() <= sweep.abs()).then_some(displacement / sweep)
+}
+
+/// Whether `spans`, each from its low to its high end, reach from `from` to
+/// `to` without a gap above `slack`. The call sorts them.
+pub fn spans_cover(spans: &mut [[f64; 2]], [from, to]: [f64; 2], slack: f64) -> bool {
+    spans.sort_by(|a, b| a[0].total_cmp(&b[0]));
+    let mut reach = from;
+    for [low, high] in spans {
+        if reach >= to - slack {
+            break;
+        }
+        if *low > reach + slack {
+            return false;
+        }
+        reach = reach.max(*high);
+    }
+    reach >= to - slack
 }
 
 fn is_full_turn(sweep: f64) -> bool {
