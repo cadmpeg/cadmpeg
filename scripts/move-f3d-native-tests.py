@@ -150,6 +150,10 @@ def run(root: Path, check: bool) -> list[str]:
                     "super::PERSISTENT_GUID",
                     "crate::records::feature::path_features::pipe::PERSISTENT_GUID",
                 )
+                .replace(
+                    '"design_parameter_scopes" => json::to_value(&native.design_parameter_scopes).unwrap(),',
+                    '"design_parameter_scopes" => {\n            crate::native::parameter_scopes_to_json_value(&native.design_parameter_scopes).unwrap()\n        }',
+                )
             )
             pipe_new.parent.mkdir(parents=True, exist_ok=True)
             pipe_new.write_text(body)
@@ -237,6 +241,9 @@ def run(root: Path, check: bool) -> list[str]:
             fn_src = scope_text[rescope_span[0]:rescope_span[1]].strip()
             fn_src = fn_src.replace("super::", "crate::records::feature::scope::")
             fn_src = fn_src.replace(
+                "crate::bytes::test_support::reals([4.0, 3.0, 0.0])",
+                "crate::test_support::reals([4.0, 3.0, 0.0])",
+            ).replace(
                 "let stored = json::to_value(&scope).unwrap();",
                 "let stored = crate::native::parameter_scope_to_json_value(&scope).unwrap();",
             ).replace(

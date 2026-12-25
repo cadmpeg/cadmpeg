@@ -70,7 +70,7 @@ fn a_stored_scope_renames_its_nested_identities_and_keeps_its_tokens() {
         *slot = Some(DesignWorkPointConstruction {
             point_record_index: 21,
             point_record_byte_offset: 0,
-            position: crate::bytes::test_support::reals([4.0, 3.0, 0.0]),
+            position: crate::test_support::reals([4.0, 3.0, 0.0]),
             position_offset: 0,
             rule,
             reference_type_offset: 0,

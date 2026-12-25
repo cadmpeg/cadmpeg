@@ -80,7 +80,9 @@ fn reject_mutation_of(config: Config, arena: &str, mutate: impl FnOnce(&mut serd
     let mut namespace = cadmpeg_ir::NativeNamespace::default();
     native.store(&ctx, &mut namespace).unwrap();
     let mut values = match arena {
-        "design_parameter_scopes" => json::to_value(&native.design_parameter_scopes).unwrap(),
+        "design_parameter_scopes" => {
+            crate::native::parameter_scopes_to_json_value(&native.design_parameter_scopes).unwrap()
+        }
         "design_parameter_owners" => json::to_value(&native.design_parameter_owners).unwrap(),
         "design_construction_operand_groups" => {
             json::to_value(&native.design_construction_operand_groups).unwrap()

@@ -3433,6 +3433,23 @@ pub(crate) fn native_from_json_value(
 }
 
 #[cfg(test)]
+pub(crate) fn native_to_json_string(native: &F3dNative) -> Result<String, serde_json::Error> {
+    cadmpeg_core::serde_erase::json::to_string(native)
+}
+
+#[cfg(test)]
+pub(crate) fn native_from_json_str(json: &str) -> Result<F3dNative, serde_json::Error> {
+    serde_json::from_str(json)
+}
+
+#[cfg(test)]
+pub(crate) fn parameter_scopes_to_json_value(
+    scopes: &[DesignParameterScope],
+) -> Result<serde_json::Value, serde_json::Error> {
+    cadmpeg_core::serde_erase::json::to_value(scopes)
+}
+
+#[cfg(test)]
 pub(crate) fn parameter_scope_to_json_value(
     scope: &DesignParameterScope,
 ) -> Result<serde_json::Value, serde_json::Error> {

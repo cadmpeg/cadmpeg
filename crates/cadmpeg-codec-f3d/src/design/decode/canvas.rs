@@ -348,7 +348,7 @@ pub(crate) mod tests {
             bytes[at..at + 2].copy_from_slice(&unit.to_le_bytes());
         }
         reference(&mut bytes, 305, 10);
-        let scope = json::from_value(cadmpeg_core::json!({
+        let scope = crate::native::parameter_scope_from_json_value(cadmpeg_core::json!({
             "id": "f3d:Design/BulkStream.dat:scope#30",
             "byte_offset": 284,
             "class_tag": "303",
