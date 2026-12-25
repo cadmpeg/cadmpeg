@@ -36,7 +36,7 @@ use crate::loss::F3dLossCode;
 use crate::records::dimensions::names_nothing;
 use crate::records::feature::extrude::DesignExtrudeOperation;
 use crate::records::feature::hole::{
-    DesignHoleConstruction, DesignHoleScope, POINT_DATA_EDGE_CENTER,
+    DesignHoleConstruction, DesignHoleScope, StartFaceEvidence, POINT_DATA_EDGE_CENTER,
 };
 use crate::records::feature::work_geometry::DesignWorkPointInputCarrier;
 use crate::records::recipes::ConstructionRecipeKind;
@@ -429,15 +429,17 @@ fn start(point: Option<&DesignHoleConstruction>, source: &mut Source<'_>) -> Opt
     let record = face.or_else(|| Some(point?.face_selection.as_ref()?.record_index));
     match record {
         Some(record) => {
-            if source
+            let evidence = source
                 .read
                 .hole_start_face(source.scope, record)
-                .is_some_and(|(_, assumed)| assumed)
-            {
-                source.assume(
-                    F3dLossCode::HoleStartFaceAssumed,
-                    "its start face is the one plane face of its input state that holds its positions and faces against its drilling direction; its face selection has no resolved historical face, and its transition does not state the face",
-                );
+                .map(|(_, evidence)| evidence);
+            let note = match evidence {
+                None | Some(StartFaceEvidence::Stated) => None,
+                Some(StartFaceEvidence::Placement) => Some("its start face is the one plane face of its input state that holds its positions and faces against its drilling direction; its face selection has no resolved historical face, and its transition does not state the face"),
+                Some(StartFaceEvidence::ReplacedFace) => Some("its start face is the one plane face of its input state that holds its positions, faces against its drilling direction, and is replaced by its transition with a face on the same surface; its face selection has no resolved historical face"),
+            };
+            if let Some(note) = note {
+                source.assume(F3dLossCode::HoleStartFaceAssumed, note);
             }
             Some(source.records([record], "the start face"))
         }

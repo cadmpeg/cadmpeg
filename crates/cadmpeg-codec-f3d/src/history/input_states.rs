@@ -29,7 +29,7 @@ use crate::history_records::states::{
 };
 use crate::history_records::{AsmHistoricalEdgeSample, AsmHistoricalFaceSample, AsmHistory};
 use crate::ids::native_stream;
-use crate::records::feature::hole::DesignPlacementFace;
+use crate::records::feature::hole::{DesignPlacementFace, StartFaceEvidence};
 use crate::records::feature::input_state::{DesignInputEntity, DesignInputState};
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use crate::records::topology::construction::{DesignConstructionOperandGroup, DesignGroupEntity};
@@ -591,6 +591,7 @@ pub(super) fn visit_placement_plane_job(
     Some(DesignPlacementFace {
         slot,
         drilled: is_drilled,
+        replaced: !updated,
     })
 }
 
@@ -717,6 +718,7 @@ fn placement_plane(
                     &topology,
                 )
             }),
+        replaced: !updated,
     })
 }
 
@@ -873,7 +875,7 @@ fn direct_placement_face(
 pub(crate) fn hole_start_face(
     scope: &DesignParameterScope,
     scope_histories: &HashMap<String, String>,
-) -> Option<(i64, bool)> {
+) -> Option<(i64, StartFaceEvidence)> {
     let selection = scope.hole_construction()?.face_selection.as_ref()?;
     selection.input_face_slot(
         scope_histories.get(&scope.id).map(String::as_str),

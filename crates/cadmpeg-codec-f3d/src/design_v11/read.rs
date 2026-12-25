@@ -60,7 +60,7 @@ use crate::records::feature::derived_base::{
 };
 use crate::records::feature::extrude::limit_face::DesignExtrudeLimitFace;
 use crate::records::feature::extrude::profile_places::DesignProfilePlaces;
-use crate::records::feature::hole::DesignHoleFaceSelection;
+use crate::records::feature::hole::{DesignHoleFaceSelection, StartFaceEvidence};
 use crate::records::feature::input_state::DesignInputEntity;
 use crate::records::feature::owner::DesignScopeOwner;
 use crate::records::feature::scope::{
@@ -2597,7 +2597,7 @@ impl<'a> Read<'a> {
         &self,
         scope: &DesignParameterScope,
         record: u32,
-    ) -> Option<(i64, bool)> {
+    ) -> Option<(i64, StartFaceEvidence)> {
         if scope
             .hole_construction()?
             .face_selection
@@ -2611,7 +2611,7 @@ impl<'a> Read<'a> {
         }
         let (selected, placed) =
             crate::history::input_states::direct_hole_start_face(scope, self.index.face_operands)?;
-        (selected == record).then_some((placed.slot, !placed.drilled))
+        (selected == record).then_some((placed.slot, placed.evidence()))
     }
 
     pub(super) fn face_plane(

@@ -65,6 +65,7 @@ use crate::history::brep_source::{entity_brep_source, historical_brep_source};
 use crate::ids::native_stream;
 use crate::loss::F3dLossCode;
 use crate::records::feature::datum_input::{DesignDatumEntity, DesignDatumEntityKind};
+use crate::records::feature::hole::StartFaceEvidence;
 use crate::records::topology::construction::{
     DesignConstructionOperandGroup, DesignGroupEntity, DesignMemberEvidence,
     DesignUnresolvedMember, DesignUnresolvedMemberReason,
@@ -1536,12 +1537,12 @@ impl<'a> OperandSlots<'a> {
             ) else {
                 continue;
             };
-            if let Some((slot, assumed)) =
+            if let Some((slot, evidence)) =
                 crate::history::input_states::hole_start_face(scope, scope_histories)
             {
                 faces
                     .entry((stream, scope.record_index, selection.record_index))
-                    .or_insert(Some((vec![slot], assumed)));
+                    .or_insert(Some((vec![slot], evidence != StartFaceEvidence::Stated)));
             }
         }
 
@@ -1555,7 +1556,10 @@ impl<'a> OperandSlots<'a> {
             ) {
                 faces
                     .entry((stream, scope.record_index, record))
-                    .or_insert(Some((vec![placed.slot], !placed.drilled)));
+                    .or_insert(Some((
+                        vec![placed.slot],
+                        placed.evidence() != StartFaceEvidence::Stated,
+                    )));
             }
         }
 
