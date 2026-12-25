@@ -29,8 +29,8 @@ fn record() -> Vec<u8> {
 #[test]
 fn state_header_members_values_and_bounds_exhaust_the_spatial_record() {
     let bytes = record();
-    let parsed = with_source(&bytes, |ctx, source| {
-        parse(ctx, source, 31).expect("spatial sketch")
+    let parsed = with_source(&bytes, |_, source| {
+        parse(source, 31).expect("spatial sketch")
     });
     assert_eq!(parsed.save_version_major, 31);
     assert_eq!(parsed.state, -7);
@@ -50,7 +50,7 @@ fn state_header_members_values_and_bounds_exhaust_the_spatial_record() {
     assert_eq!(parsed.lower.map(FiniteReal::get), [-1.0, -2.0, -3.0]);
     assert_eq!(parsed.upper.map(FiniteReal::get), [4.0, 5.0, 6.0]);
     assert_exact_frame(&bytes, |bytes| {
-        with_source(bytes, |ctx, source| parse(ctx, source, 31).is_err())
+        with_source(bytes, |_, source| parse(source, 31).is_err())
     });
 }
 
@@ -283,7 +283,7 @@ fn spline_reads_the_curve_block_and_retains_the_tail() {
         assert_eq!(curve.pole_tolerance.get(), 1e-12);
         assert_eq!(curve.values, [1, 1]);
         assert_eq!(curve.interval.map(FiniteReal::get), [0.0, 1.0]);
-        assert_eq!(parsed.terminal_value.get(), 0.5);
+        assert_eq!(curve.terminal_value.get(), 0.5);
         assert_eq!(parsed.tail_len, 12);
         assert_eq!(
             parsed.tail_sha256,
