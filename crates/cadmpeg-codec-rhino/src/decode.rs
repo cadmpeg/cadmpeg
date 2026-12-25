@@ -1461,10 +1461,8 @@ impl<'a> DecodeContext<'a> {
     ) -> std::option::Option<cadmpeg_ir::ids::IdentityKey> {
         let value = if let Some(selected) = &self.instance_selection {
             selected.key.as_str().to_owned()
-        } else if let Some((_, key)) = identity.source_id.rsplit_once('#') {
-            key.to_owned()
         } else {
-            format!("{source_order}")
+            identity.key.clone()
         };
         match IdentityKey::try_new(value) {
             Ok(key) => Some(key),
@@ -1476,26 +1474,6 @@ impl<'a> DecodeContext<'a> {
                 );
                 None
             }
-        }
-    }
-
-    fn reference_segment(
-        &self,
-        source_order: usize,
-        identity: &crate::objects::SourceIdentity,
-    ) -> Result<String, cadmpeg_core::CodecError> {
-        if !identity.object_id.is_nil()
-            && self.resolve_object(identity.object_id) == ObjectReference::Resolved(source_order)
-        {
-            Ok(format!("{}", identity.object_id))
-        } else {
-            let object = self.scan.objects.get(source_order).ok_or_else(|| {
-                cadmpeg_core::CodecError::malformed("Rhino reference object is missing")
-            })?;
-            Ok(format!(
-                "record-{source_order:06}-offset-{}",
-                object.range().start
-            ))
         }
     }
 
@@ -1786,7 +1764,7 @@ impl<'a> DecodeContext<'a> {
 
         stack.push(definition_id);
 
-        path.push(self.reference_segment(source_order, identity)?);
+        path.push(identity.key.clone());
         let previous_display = self.instance_display;
         self.instance_display = Some(InstanceDisplay {
             color: identity
@@ -2828,7 +2806,7 @@ impl<'a> DecodeContext<'a> {
                 } = cloud;
                 self.report
                     .phase_warnings
-                    .append_prefixed(warnings, format_args!("{}", identity.source_id));
+                    .append_prefixed(warnings, format_args!("{}", identity.record_id()));
                 let Some(entity_count) = points
                     .len()
                     .checked_mul(2)
@@ -2922,7 +2900,7 @@ impl<'a> DecodeContext<'a> {
                     self.expand.ctx(),
                     &mut self.report.phase_warnings,
                     &curve,
-                    &identity.source_id,
+                    &identity.record_id(),
                 )?;
                 let session = self.expand.ctx();
                 let parent_id = match self.validate_candidate_fallible(|candidate, annotations| {
@@ -2987,7 +2965,7 @@ impl<'a> DecodeContext<'a> {
                             self.expand.ctx(),
                             &mut self.report.phase_warnings,
                             child,
-                            &identity.source_id,
+                            &identity.record_id(),
                         )?;
                     }
                     return self.commit_procedural_surface(
@@ -3304,12 +3282,12 @@ impl<'a> DecodeContext<'a> {
             return Ok(false);
         }
         for mut loss in mesh.losses {
-            loss.message = format!("{}: {}", identity.source_id, loss.message);
+            loss.message = format!("{}: {}", identity.record_id(), loss.message);
             self.report.phase_losses.push(loss);
         }
         self.report
             .phase_warnings
-            .append_prefixed(mesh.warnings, format_args!("{}", identity.source_id));
+            .append_prefixed(mesh.warnings, format_args!("{}", identity.record_id()));
         let id = mesh.tessellation.id.to_string();
         let key = cadmpeg_ir::annotations::AnnotationKey::from(&mesh.tessellation.id);
         let mut tessellation = mesh.tessellation;

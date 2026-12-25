@@ -1062,7 +1062,8 @@ pub(crate) fn set_identity(
         panic!("test object is framed");
     };
     object.identity = crate::objects::SourceIdentity {
-        source_id: format!("rhino:object:record#{source_key}"),
+        source_order,
+        key: source_key.to_owned(),
         object_id: Uuid::from_wire(object_id),
         class_uuid: object.class_uuid,
         name: String::new(),

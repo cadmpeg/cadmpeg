@@ -597,24 +597,13 @@ fn decode_v2_annotation_arrow(
     Ok((tail, head))
 }
 
-fn source_key(identity: &crate::objects::SourceIdentity, source_order: usize) -> String {
-    let Some((_, key)) = identity.source_id.rsplit_once('#') else {
-        return format!("record-{source_order:06}");
-    };
-    key.to_owned()
-}
-
-fn record_identity(
-    identity: &crate::objects::SourceIdentity,
-    source_order: usize,
-    admitted_key: Option<String>,
-) -> (Vec<String>, String, String) {
-    let key = match admitted_key {
-        Some(key) => key,
-        None => source_key(identity, source_order),
-    };
-    let links = vec![format!("rhino:object:record#{source_order:06}")];
-    (links, key, format!("{}", identity.object_id))
+/// The links, the key, and the object UUID of the record of an annotation.
+fn record_identity(identity: &crate::objects::SourceIdentity) -> (Vec<String>, &str, String) {
+    (
+        vec![identity.record_id().to_string()],
+        &identity.key,
+        format!("{}", identity.object_id),
+    )
 }
 
 /// Gives up the annotation object `object` at `source_order` for `error`.
@@ -626,7 +615,7 @@ fn annotation_record_dropped(
     cause: Cause,
     error: impl std::fmt::Display,
 ) -> Result<GivenUpPart, CodecError> {
-    let source_id = &object.identity.source_id;
+    let record = object.identity.record_id();
     let class_uuid = object.class_uuid;
     let source_offset = object.range.start;
     crate::container::give_up_object_record(
@@ -636,7 +625,7 @@ fn annotation_record_dropped(
         object.range.clone(),
         cause,
         format_args!(
-            "annotation object {source_id} at offset {source_offset} (class {class_uuid}) could not be transferred: {error}"
+            "annotation object {record} at offset {source_offset} (class {class_uuid}) could not be transferred: {error}"
         ),
     )
 }
@@ -689,11 +678,6 @@ pub(crate) fn install(
                 format_args!("no physical millimetre binding ({})", binding.label()),
             )?);
             continue;
-        };
-        let mut v2_key = if matches!(&class, AnnotationClass::V2) {
-            Some(source_key(identity, source_order))
-        } else {
-            None
         };
         let mut v5_text_extra = None;
         if matches!(
@@ -749,8 +733,7 @@ pub(crate) fn install(
                     }
                 };
 
-                let (links, key, source_uuid) =
-                    record_identity(identity, source_order, v2_key.take());
+                let (links, key, source_uuid) = record_identity(identity);
                 let record = AnnotationRecord {
                     id: format!("rhino:document:annotation#{key}"),
                     source_offset: cadmpeg_core::decode::u64_from_index(object.range.start),
@@ -823,8 +806,7 @@ pub(crate) fn install(
                         .map(cadmpeg_ir::units::FiniteVector::finite_components),
                 );
 
-                let (links, key, source_uuid) =
-                    record_identity(identity, source_order, v2_key.take());
+                let (links, key, source_uuid) = record_identity(identity);
                 let record = AnnotationRecord {
                     id: format!("rhino:document:annotation#{key}"),
                     source_offset: cadmpeg_core::decode::u64_from_index(object.range.start),
@@ -916,8 +898,7 @@ pub(crate) fn install(
                     Vec::new()
                 };
 
-                let (links, key, source_uuid) =
-                    record_identity(identity, source_order, v2_key.take());
+                let (links, key, source_uuid) = record_identity(identity);
                 let record = AnnotationRecord {
                     id: format!("rhino:document:annotation#{key}"),
                     source_offset: cadmpeg_core::decode::u64_from_index(object.range.start),
@@ -977,8 +958,7 @@ pub(crate) fn install(
                     }
                 };
 
-                let (links, key, source_uuid) =
-                    record_identity(identity, source_order, v2_key.take());
+                let (links, key, source_uuid) = record_identity(identity);
                 let record = TextDotRecord {
                     id: format!("rhino:document:text_dot#{key}"),
                     source_offset: cadmpeg_core::decode::u64_from_index(object.range.start),
@@ -1009,8 +989,7 @@ pub(crate) fn install(
                     }
                 };
 
-                let (links, key, source_uuid) =
-                    record_identity(identity, source_order, v2_key.take());
+                let (links, key, source_uuid) = record_identity(identity);
                 arrows.push(AnnotationArrowRecord {
                     id: format!("rhino:document:annotation_arrow#{key}"),
                     source_offset: cadmpeg_core::decode::u64_from_index(object.range.start),
@@ -1364,7 +1343,7 @@ mod tests {
                         "rhino:object:record#000000",
                         cadmpeg_ir::unknown::part::Cause::Undecoded,
                     );
-                    assert!(loss.message.contains(&source.identity.source_id));
+                    assert!(loss.message.contains(source.identity.record_id().as_str()));
                     assert!(loss
                         .message
                         .contains(&format!("no physical millimetre binding ({binding_label})")));
@@ -1616,11 +1595,6 @@ mod tests {
             &[],
         )]);
         let source_offset = scan.objects[0].range().start;
-        let source_id = scan.objects[0]
-            .identity()
-            .expect("test object identity")
-            .source_id
-            .clone();
         let mut ir = CadIr::empty();
         let installed = install(
             &cadmpeg_core::decode::test_support::service_decode_context(),
@@ -1640,7 +1614,9 @@ mod tests {
             cadmpeg_ir::unknown::part::record_unreadable_kind()
         );
         assert!(loss.message.contains(&format!("offset {source_offset}")));
-        assert!(loss.message.contains(&source_id));
+        assert!(loss
+            .message
+            .contains("annotation object rhino:object:record#000000 at"));
         assert!(loss
             .message
             .contains("(class 5de6b210-486b-11d4-8014-0010830122f0)"));

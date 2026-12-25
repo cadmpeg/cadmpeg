@@ -2806,6 +2806,12 @@ advanced texture preview from it.
 
 ## 9. Object attributes
 
+CADIR decision: the object UUID names the entities, the presentation, the
+annotation, and the product occurrence of an object. Where the UUID is nil, or
+an earlier object of the file holds the same one, the name is
+`record-<position>-offset-<offset>` instead, from the position in the object
+table and the byte offset of the object record.
+
 ### 9.1 V3 and V4 fixed attributes
 
 The payload begins with packed version `1.minor`:
