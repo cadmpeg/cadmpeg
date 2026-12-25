@@ -484,8 +484,8 @@ pub(crate) fn extract_legacy_streams<'a>(
 }
 
 /// Inflate the text-wrapped transmit sections of a legacy part payload
-/// (spec §2.4): after the end-of-header line, an optional `+` and one zlib
-/// member. The search resumes after each inflated member.
+/// (spec §2.4): after the end-of-header line, which only `*` fills, an
+/// optional `+` and one zlib member. The search resumes after each inflated member.
 fn append_text_wrapped_streams<'a>(
     ctx: &DecodeContext<'a>,
     part: View<'a>,
@@ -493,8 +493,11 @@ fn append_text_wrapped_streams<'a>(
 ) -> Result<(), CodecError> {
     let bytes = part.window();
     let mut search = 0;
-    while let Some(length) = bytes.get(search..).and_then(file::after_header) {
+    while let Some((length, filling)) = bytes.get(search..).and_then(file::after_header) {
         search += length;
+        if filling.iter().any(|byte| *byte != b'*') {
+            continue;
+        }
         let mut start = search;
         if bytes.get(start) == Some(&b'+') {
             start += 1;

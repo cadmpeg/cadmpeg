@@ -475,39 +475,6 @@ fn history_body_caps_report_the_skipped_body() {
 }
 
 #[test]
-fn the_output_blob_disambiguates_equal_state_identifiers() {
-    let histories = ["a", "b"].map(|source| {
-        AsmHistory::new(
-            format!("f3d:Breps.BlobParts/BREP.{source}:asm-history#0"),
-            0,
-            None,
-            false,
-            Vec::new(),
-        )
-    });
-    assert_eq!(
-        output_history(["f3d:brep/a/entity#1"].into_iter(), &histories, None),
-        Some(histories[0].id.as_str())
-    );
-    assert_eq!(
-        output_history(
-            ["f3d:brep:entity#1"].into_iter(),
-            &histories,
-            Some("Breps.BlobParts/BREP.b")
-        ),
-        Some(histories[1].id.as_str())
-    );
-    assert_eq!(
-        output_history(
-            ["f3d:brep/a/entity#1", "f3d:brep/b/entity#2"].into_iter(),
-            &histories,
-            None
-        ),
-        None
-    );
-}
-
-#[test]
 fn subtype_references_follow_archive_byte_order_across_revisions() {
     use cadmpeg_asm::sab::{Record, Token};
     fn definition(index: usize, offset: usize, z: f64) -> Record {

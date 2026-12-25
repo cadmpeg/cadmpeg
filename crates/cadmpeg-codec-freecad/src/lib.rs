@@ -1019,7 +1019,7 @@ impl CodecBackend for FcstdCodec {
                     .objects
                     .iter()
                     .any(|object| design::is_design_object(&object.type_name))
-                    || !design::clone::clones(&graph.objects, &graph.properties).is_empty());
+                    || !design::draft::features(&graph.objects, &graph.properties).is_empty());
             let mut element_maps_given_up = Vec::new();
             let (string_tables, mut element_maps) =
                 if keeps_native || ctx.wants(Product::ModelingHistory) {

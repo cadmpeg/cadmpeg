@@ -33,14 +33,14 @@ use crate::design::ids::{
 use crate::design::names::{InstanceIndex, NativeName};
 use crate::design::options::{NativeOptions, ProjectionDirection};
 use crate::design::selection::{BoundaryUse, OrderedSelection, PrincipalEntity, SetSelection};
+use crate::geometry::analytic::LineCurve;
 use crate::geometry::pcurve::PcurveNurbs;
 use crate::geometry::InlineCurve;
 use crate::ids::Identity;
 use crate::scalar::{Angle, FiniteReal, Length, PositiveLength, PositiveReal};
 use crate::topology::IncreasingParameterInterval;
 use crate::transform::Transform2;
-use crate::units::FinitePoint3;
-use crate::units::{FinitePoint2, UnitVector2, UnitVector3};
+use crate::units::{FinitePoint2, FinitePoint3, FiniteVector3, UnitVector2, UnitVector3};
 
 mod planar;
 
@@ -697,6 +697,20 @@ pub struct BoundedCurve {
         deserialize_with = "deserialize_range"
     )]
     pub range: Option<IncreasingParameterInterval>,
+}
+
+impl BoundedCurve {
+    /// The line from `start` to `end`, with the length from `start` as its
+    /// parameter. `None` where the two points have no distance.
+    #[must_use]
+    pub fn segment(start: FinitePoint3, end: FinitePoint3) -> Option<Self> {
+        let along = end.get().vector_from(start.get());
+        let direction = UnitVector3::normalized_nonzero(FiniteVector3::new(along)?)?;
+        Some(Self {
+            carrier: InlineCurve::Line(LineCurve::new(start, direction)),
+            range: Some(IncreasingParameterInterval::new([0.0, along.norm()])?),
+        })
+    }
 }
 
 /// A spline through its fit points, the point entities with `Fit(0)` to
@@ -1810,3 +1824,6 @@ cadmpeg_core::named_optional_field!(deserialize_tracking<T>, T, "tracking");
 cadmpeg_core::named_optional_field!(deserialize_vertical<T>, T, "vertical");
 cadmpeg_core::named_optional_field!(deserialize_vertical_box<T>, T, "vertical_box");
 cadmpeg_core::named_optional_field!(deserialize_width_factor<T>, T, "width_factor");
+
+#[cfg(test)]
+mod tests;

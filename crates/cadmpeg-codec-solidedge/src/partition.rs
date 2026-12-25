@@ -30,7 +30,7 @@ pub(crate) fn payload(mut stream: View<'_>) -> Result<View<'_>, PartitionError> 
     if stream.window().starts_with(b"PS") {
         return Ok(stream);
     }
-    let start = file::after_header(stream.window()).ok_or_else(|| {
+    let (start, _) = file::after_header(stream.window()).ok_or_else(|| {
         PartitionError(CodecError::Malformed(
             "Parasolid text header is incomplete".into(),
         ))
@@ -778,9 +778,13 @@ mod tests {
 
     #[test]
     fn header_length_follows_its_terminal_line() {
-        for prefix in [b"**PART1;\n".as_slice(), b"**PART1;\nKEY=STREAM12;\n"] {
-            let mut bytes = prefix.to_vec();
-            bytes.extend_from_slice(b"**END_OF_HEADER****\nPS\0\0");
+        for header in [
+            b"**PART1;\n**END_OF_HEADER****\n".as_slice(),
+            b"**PART1;\nKEY=STREAM12;\n**END_OF_HEADER****\n",
+            b"**PART1;\n**END_OF_HEADER ** \n",
+        ] {
+            let mut bytes = header.to_vec();
+            bytes.extend_from_slice(b"PS\0\0");
             let root = View::over_retained(&bytes);
             let inner = payload(root).expect("complete transmit header");
             assert_eq!(inner.window(), b"PS\0\0");

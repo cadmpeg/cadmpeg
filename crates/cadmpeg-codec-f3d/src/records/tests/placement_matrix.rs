@@ -98,6 +98,7 @@ fn placement_record_serde_routes_reject_unchecked_matrices() {
     );
     rejects_transform::<DesignTorusPrimitive>(
         cadmpeg_core::json!({
+            "placement_record_index":3, "position":"on_center",
             "transform_offset":40, "major_diameter":2.0, "major_diameter_record_index":1,
             "major_diameter_offset":200, "minor_diameter":1.0, "minor_diameter_record_index":2,
             "minor_diameter_offset":208, "operation":"join", "operation_offset":220,

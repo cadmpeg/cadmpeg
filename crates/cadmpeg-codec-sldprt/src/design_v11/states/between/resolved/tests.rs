@@ -462,6 +462,44 @@ fn the_faces_at_its_ends_tell_an_edge_from_the_others_between_its_faces() {
     assert_eq!(edge(&[2, 4]), None);
 }
 
+/// A fillet that selects edge 4 of the cube and the edges of its top.
+#[test]
+fn an_edge_that_a_fillet_selects_beside_a_face_resolves() {
+    let named = |locals: &[u32]| picks(locals)["picks"]["value"].clone();
+    let terms = json!([
+        {"rule": {"kind": "explicit"}, "seeds": named(&[3, 2, 4, 6])},
+        {"rule": {"kind": "of", "value": {"kind": "edge"}}, "seeds": named(&[2])},
+    ]);
+    let fillet = operation(
+        "fillet",
+        json!({
+            "sets": [{
+                "kind": "edges",
+                "edges": {
+                    "at": {"kind": "input"},
+                    "picks": {"kind": "rule", "value": {"terms": terms, "excluded": []}}
+                },
+                "section": {},
+                "hold": [null, null]
+            }],
+            "controls": controls()
+        }),
+    );
+    let (fillet, derived) = resolved(&fillet, &cube(&FACES)).unwrap();
+    let value = json::to_value(fillet).unwrap();
+    let terms = &value["value"]["sets"][0]["edges"]["picks"]["value"]["terms"];
+    let edge = &terms[0]["seeds"][0];
+    assert_eq!(edge["resolved"][0]["kind"], "edge");
+    assert!(edge["resolved"][0]["value"]
+        .as_str()
+        .unwrap()
+        .ends_with("#4"));
+    assert!(edge.get("witness").is_some());
+    assert!(terms[1]["seeds"][0].get("resolved").is_none());
+    let path = "definition.operation.value.sets.0.edges.picks.value.terms.0.seeds.0.resolved";
+    assert_eq!(derived, [FieldName::try_from(path.to_owned()).unwrap()]);
+}
+
 /// A fillet of edge 4 of the cube, from corner 4 at the left to corner 5 at
 /// the right, whose radii start at the vertex that `start` picks.
 fn variable_fillet(start: &Value) -> FeatureOperation {

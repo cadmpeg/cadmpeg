@@ -67,6 +67,7 @@ mod surface_ruled;
 mod surfaces;
 mod thicken_shell;
 mod thread;
+mod torus;
 mod unstitch;
 mod work_axes;
 mod work_geometry;

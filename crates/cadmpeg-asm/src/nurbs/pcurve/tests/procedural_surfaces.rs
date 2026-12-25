@@ -1238,7 +1238,7 @@ fn intersection_selector_keeps_pcurve_for_cacheless_surface_support_in_both_form
             assert!(matches!(
                 context.surfaces,
                 [
-                    crate::nurbs::proc_curve::SupportSlot::DeclaredOnly,
+                    crate::nurbs::proc_curve::SupportSlot::HelixLine(_),
                     crate::nurbs::proc_curve::SupportSlot::Absent
                 ]
             ));

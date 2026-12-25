@@ -4,10 +4,11 @@
 #[cfg(test)]
 use super::binding_histories::{visit_histories_with_topology, BindingHistories};
 use super::body_closures::stable_ref;
+use super::brep_source::historical_brep_source;
 use super::face_operand_history::bind_historical_recipe_reference_candidates;
-use super::face_resolution::historical_brep_source;
 use super::recipe_index::RecipeTopologyCache;
 use super::topology_cache::{endpoint_index, BoundaryEdges, EdgeEndpoints};
+use super::topology_rows::{plane_of_surface, surface_of_face};
 use super::vertex_recipes::unique_historical_vertex_position;
 use crate::design::decode::operands::datum_inputs::{
     DatumInputName, DatumInputPick, DatumLocus, DatumRecipe,
@@ -21,6 +22,7 @@ use crate::records::feature::datum_input::{
     DesignDatumEntity, DesignDatumEntityKind, DesignDatumInput,
 };
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use crate::records::feature::scope_layout::sole;
 use crate::records::recipes::ConstructionRecipeKind;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::geometry::parallel;
@@ -431,20 +433,10 @@ impl<'a> Surroundings<'a> {
     }
 
     fn face_agrees(&self, face: i64, locus: DatumLocus) -> bool {
-        let Some(surface) = self
-            .topology
-            .face_surfaces
-            .iter()
-            .find(|binding| binding.entity == face)
-            .map(|binding| binding.carrier)
-        else {
+        let Some(surface) = surface_of_face(self.topology, face) else {
             return false;
         };
-        let plane = self
-            .topology
-            .surface_planes
-            .iter()
-            .find(|plane| plane.surface == surface)
+        let plane = plane_of_surface(self.topology, surface)
             .and_then(|plane| Some((plane.origin, plane.normal.unit()?)));
         let holds = |point: Point3| {
             plane.is_some_and(|(origin, normal)| {
@@ -461,14 +453,13 @@ impl<'a> Surroundings<'a> {
         let normal_to = |point, direction| holds(point) && along(direction, 1.0);
         let on_line = |point, direction| {
             holds(point) && along(direction, 0.0)
-                || self
-                    .topology
-                    .surface_axes
-                    .iter()
-                    .find(|axis| axis.surface == surface)
-                    .is_some_and(|axis| {
-                        same_line((axis.origin, axis.direction), (point, direction))
-                    })
+                || sole(
+                    self.topology
+                        .surface_axes
+                        .iter()
+                        .filter(|axis| axis.surface == surface),
+                )
+                .is_some_and(|axis| same_line((axis.origin, axis.direction), (point, direction)))
         };
         match locus {
             DatumLocus::Point(point) => holds(point),

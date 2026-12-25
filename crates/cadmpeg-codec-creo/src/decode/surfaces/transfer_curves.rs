@@ -307,7 +307,8 @@ struct MappedFacePaths {
 
 /// The first and the last chart point of each stored path of `row`, mapped to
 /// model space through the placed chart of its face. `admits` selects the face
-/// charts and the chart paths.
+/// charts and the chart paths. The endpoints of a path that stores samples
+/// between them state no chord, so only its samples count.
 fn mapped_face_paths(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan,
@@ -317,6 +318,7 @@ fn mapped_face_paths(
     admits: impl Fn(&SolvedSurfaceGeometry, &[[f64; 2]]) -> bool,
 ) -> Result<MappedFacePaths, CodecError> {
     let curves = &scan.curves;
+    let sampled = curves.stores_interior_samples(row.id);
     let endpoint_records = curves
         .pcurves
         .iter()
@@ -338,7 +340,7 @@ fn mapped_face_paths(
         }));
     let mut chart_paths = Vec::<(std::num::NonZeroU32, Vec<[f64; 2]>)>::new();
     for (_, faces, face_0_endpoints, face_1_endpoints) in
-        endpoint_records.filter(|(curve_id, ..)| *curve_id == row.id)
+        endpoint_records.filter(|(curve_id, ..)| *curve_id == row.id && !sampled)
     {
         let endpoint_sets =
             canonicalized_pcurve_endpoints(scan, faces, face_0_endpoints, face_1_endpoints);
@@ -939,6 +941,59 @@ mod tests {
         assert!(super::coplanar_face_edge_line(offset, points, &[points]).is_none());
         let crossing = [faces[0], plane([1.0, 0.0, 0.0], [1.0, 0.0, 0.0])];
         assert!(super::coplanar_face_edge_line(crossing, points, &[points]).is_none());
+    }
+
+    #[test]
+    fn a_sampled_edge_states_no_planar_chord() {
+        let mut scan = crate::test_support::empty_container_scan();
+        scan.curves.pcurves = vec![curve::PcurveEndpoints {
+            curve_id: 10,
+            faces: [1, 2].map(std::num::NonZeroU32::new),
+            face_0_endpoints: [[0.0, 0.0], [2.0, 0.0]],
+            face_1_endpoints: [[0.0, 0.0], [2.0, 0.0]],
+            offset: 0,
+        }];
+        let row = curve::CurveTopologyRow {
+            id: 10,
+            type_byte: 1,
+            feature_id: 0,
+            directions: [0x01, 0xf6],
+            faces: [1, 2].map(std::num::NonZeroU32::new),
+            next_edges: [10, 10],
+            offset: 0,
+        };
+        let surfaces = [1, 2].map(|id| {
+            model_surface(
+                id,
+                crate::test_support::plane_geometry(
+                    [0.0, 0.0, 0.0],
+                    [0.0, 0.0, 1.0],
+                    [1.0, 0.0, 0.0],
+                ),
+            )
+        });
+        let paths = |scan: &crate::container::ContainerScan<'_>| {
+            crate::decode::with_service_context(|ctx| {
+                super::mapped_face_paths(
+                    ctx,
+                    scan,
+                    &ModelSurfaceIndex::new(&surfaces),
+                    &SourceUnitCarriers::default(),
+                    &row,
+                    super::is_straight_plane_path,
+                )
+            })
+            .expect("bounded chart evaluation")
+            .paths
+        };
+        assert_eq!(paths(&scan).len(), 2);
+        scan.curves.two_chart_pcurves = vec![curve::TwoChartPcurveSamples {
+            curve_id: 10,
+            faces: [1, 2],
+            samples: vec![[[0.0, 0.0]; 2], [[1.0, 1.0]; 2], [[2.0, 0.0]; 2]],
+            offset: 0,
+        }];
+        assert!(paths(&scan).is_empty());
     }
 
     #[test]
