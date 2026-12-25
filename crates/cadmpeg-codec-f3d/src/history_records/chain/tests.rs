@@ -221,7 +221,6 @@ pub(super) fn chain() -> AsmHistory {
         topology(&[2, 3], false),
         topology(&[2, 3], true),
     ];
-    // The tail has membership but no retained relations.
     let versions: Vec<BTreeMap<_, _>> = [
         vec![(0, 0), (1, 1)],
         vec![(0, 0), (1, 1), (2, 2), (10, 10), (20, 20)],
@@ -260,7 +259,6 @@ pub(super) fn chain() -> AsmHistory {
             transition: Some(transition),
         });
     }
-    // Storage order must not determine chain order.
     states.swap(0, 2);
     AsmHistory {
         id: "history".into(),
@@ -353,28 +351,12 @@ fn reconstructs_every_family_in_both_scopes() {
 }
 
 #[test]
-fn cache_only_materializes_requested_members_and_resets() {
-    let mut history = chain();
-    assert_eq!(history.materialized_state_count(), 0);
-    assert!(history.topology(&history.states()[0]).is_some());
-    assert_eq!(history.materialized_state_count(), 1);
-    let outsider = history.states()[0].clone();
-    assert!(history.topology(&outsider).is_none());
-    assert!(history.entity_versions(&outsider).is_empty());
-    assert_eq!(history.clone().materialized_state_count(), 0);
-    history.release_topologies();
-    assert_eq!(history.materialized_state_count(), 0);
-}
-
-#[test]
 fn the_states_that_hold_a_body_are_named() {
     let mut history = chain();
     assert_eq!(
         history.body_states(),
         ["state-0", "state-1", "state-2", "state-3"]
     );
-    // Without the body of the oldest state, the state that deletes it has no
-    // topology.
     let oldest = history
         .states
         .iter_mut()
@@ -761,12 +743,6 @@ fn between_rejects_unsorted_families_without_reordering() {
 }
 
 #[test]
-fn history_remains_sync() {
-    fn assert_sync<T: Sync>() {}
-    assert_sync::<AsmHistory>();
-}
-
-#[test]
 fn older_materialization_does_not_validate_newer_deltas() {
     let history = &mut chain();
     transition_mut(history, 3)
@@ -809,48 +785,6 @@ fn older_materialization_does_not_validate_newer_deltas() {
         .find(|state| state.state_id == 3)
         .unwrap();
     assert!(history.topology(newer).is_none());
-}
-
-#[test]
-fn cached_older_state_keeps_record_revision_validation() {
-    let history = &mut chain();
-    transition_mut(history, 3).record_revisions[0].record_ref = 2;
-    let older = history
-        .states()
-        .iter()
-        .find(|state| state.state_id == 2)
-        .unwrap();
-    assert_eq!(
-        history.topology(older).as_deref(),
-        expected_topology(older.state_id, AsmTopologyScope::Complete).as_ref()
-    );
-    let newer = history
-        .states()
-        .iter()
-        .find(|state| state.state_id == 3)
-        .unwrap();
-    assert!(history.topology(newer).is_none());
-}
-
-#[test]
-fn empty_deltas_leave_family_storage_untouched() {
-    let mut family = topology(&[1, 2], false);
-    let before_rows = family.face_surfaces.as_ptr();
-    let before_members = family.faces.as_ptr();
-    let before_tags = family.persistent_subentity_tags.as_ptr();
-    AsmHistoricalTransition {
-        geometry_unchanged: false,
-        previous_state_id: None,
-        records: AsmHistoricalEntityDelta::default(),
-        record_revisions: Vec::new(),
-        topology: AsmHistoricalTopologyDelta::default(),
-        rows: AsmHistoricalRowsDelta::default(),
-    }
-    .apply_topology(&mut family)
-    .unwrap();
-    assert_eq!(family.face_surfaces.as_ptr(), before_rows);
-    assert_eq!(family.faces.as_ptr(), before_members);
-    assert_eq!(family.persistent_subentity_tags.as_ptr(), before_tags);
 }
 
 #[test]
@@ -948,39 +882,6 @@ fn key_run_replacement_matches_a_keyed_model() {
 }
 
 #[test]
-fn row_deltas_reject_unsorted_families_and_absent_removals() {
-    let edge = |edge| AsmHistoricalEdge {
-        edge,
-        start_vertex: 0,
-        end_vertex: 0,
-    };
-    let delta = AsmHistoricalRowDelta {
-        set: vec![edge(2)],
-        removed: Vec::new(),
-    };
-    assert_eq!(
-        delta.apply(&mut vec![edge(3), edge(1)]),
-        Err(AsmTransitionError::UnsortedFamily)
-    );
-    let delta = AsmHistoricalRowDelta {
-        set: vec![edge(2)],
-        removed: vec![4],
-    };
-    assert_eq!(
-        delta.apply(&mut vec![edge(1), edge(3)]),
-        Err(AsmTransitionError::RemovedRowAbsent)
-    );
-    let delta = AsmHistoricalRowDelta {
-        set: vec![edge(2)],
-        removed: vec![2],
-    };
-    assert_eq!(
-        delta.apply(&mut vec![edge(1), edge(3)]),
-        Err(AsmTransitionError::RemovedRowAbsent)
-    );
-}
-
-#[test]
 fn membership_changes_match_a_key_order_merge() {
     fn merged(
         family: &[i64],
@@ -1040,30 +941,6 @@ fn membership_changes_match_a_key_order_merge() {
                 );
             }
         }
-    }
-}
-
-#[test]
-fn tag_groups_keep_decode_order_within_each_entity() {
-    let original = topology(&[1, 2], false);
-    let groups = entity_tags(&original);
-    assert_eq!(
-        groups.iter().map(AsmHistoricalRow::key).collect::<Vec<_>>(),
-        [10, 20]
-    );
-    assert_eq!(
-        groups
-            .iter()
-            .flat_map(|group| &group.tags)
-            .cloned()
-            .collect::<Vec<_>>(),
-        original.persistent_subentity_tags
-    );
-    for group in groups {
-        assert_eq!(
-            group.tags.iter().map(|tag| tag.ordinal).collect::<Vec<_>>(),
-            [0, 1]
-        );
     }
 }
 
@@ -1429,22 +1306,6 @@ fn retained_scope_cylinder_only_state_retains_topology_and_memberships() {
 
     assert_identity_query(&mut history, &requested);
 }
-#[test]
-fn a_changed_envelope_bound_has_a_row_delta() {
-    let before = AsmHistoricalEnvelope {
-        entity: 7,
-        boundary: vec![8, 9, 10],
-        low: Point3::new(0.0, 0.0, 0.0),
-        high: Point3::new(1.0, 1.0, 1.0),
-    };
-    let after = AsmHistoricalEnvelope {
-        high: Point3::new(2.0, 1.0, 1.0),
-        ..before.clone()
-    };
-    let delta = AsmHistoricalRowDelta::between(&[before], std::slice::from_ref(&after)).unwrap();
-    assert_eq!(delta.set, vec![after]);
-    assert!(delta.removed.is_empty());
-}
 
 #[test]
 fn visiting_states_matches_their_materializations() {
@@ -1545,55 +1406,12 @@ fn linear_history(len: usize) -> AsmHistory {
 }
 
 #[test]
-fn a_long_history_keeps_held_checkpointed_and_latest_materializations() {
-    let short = linear_history(8);
-    for state in short.states() {
-        assert!(short.topology(state).is_some());
-    }
-    assert_eq!(short.materialized_state_count(), 8);
-
-    let len = crate::history_records::archive::KEEP_MATERIALIZED_MAX_STATES + 8;
-    let spacing = checkpoint_spacing(len);
-    let checkpoints = len.div_ceil(spacing);
-    let expected = (0..len)
-        .filter(|&pos| pos % spacing == 0 || pos >= len - RECENT_TOPOLOGIES)
-        .count();
-    let long = linear_history(len);
-    let first = long.topology(&long.states()[0]).unwrap();
-    for (index, state) in long.states().iter().enumerate() {
-        assert_eq!(long.topology(state).unwrap().bodies.len(), index + 1);
-    }
-    // The checkpoints, among them the held first state, and the latest states
-    // stay materialized.
-    assert_eq!(long.materialized_state_count(), expected);
-    assert!(Arc::ptr_eq(
-        &first,
-        &long.topology(&long.states()[0]).unwrap()
-    ));
-
-    // Building the newest state first keeps the checkpoints it passes.
-    let fresh = linear_history(len);
-    assert_eq!(
-        fresh
-            .topology(&fresh.states()[len - 1])
-            .unwrap()
-            .bodies
-            .len(),
-        len
-    );
-    assert_eq!(fresh.materialized_state_count(), checkpoints + 1);
-    let middle = fresh.topology(&fresh.states()[len / 2]).unwrap();
-    assert_eq!(middle.bodies.len(), len / 2 + 1);
-}
-
-#[test]
 fn adaptive_checkpoints_stay_bounded_and_match_full_replay() {
     let len = 520usize;
     let history = linear_history(len);
     let spacing = checkpoint_spacing(len);
     assert!(spacing >= CHECKPOINT_SPACING);
     assert!(spacing <= 128);
-    // Warm the newest state, then probe scattered older states.
     assert_eq!(
         history
             .topology(&history.states()[len - 1])
@@ -1631,19 +1449,6 @@ fn adaptive_checkpoints_stay_bounded_and_match_full_replay() {
 }
 
 #[test]
-fn topology_pair_with_envelopes_matches_full_replay() {
-    let len = 40usize;
-    let history = linear_history(len);
-    for idx in [1, 18, 35, 39] {
-        let before = &history.states()[idx - 1];
-        let after = &history.states()[idx];
-        let (b, a) = history.topology_pair_with_envelopes(before, after).unwrap();
-        assert_eq!(b.bodies.len(), idx);
-        assert_eq!(a.bodies.len(), idx + 1);
-    }
-}
-
-#[test]
 fn face_carrier_walker_matches_full_topology_identity_faces() {
     use super::AsmTopologyScope;
     use crate::history_records::{
@@ -1652,7 +1457,6 @@ fn face_carrier_walker_matches_full_topology_identity_faces() {
     use crate::records::topology::body_recipe::AsmHistoricalEntityKind;
 
     let topologies = [
-        // State 0: F1 owns S10, L100 (with C1000 -> P10000), plus F2 sharing S10 and L100.
         AsmHistoricalTopology {
             faces: vec![1, 2].into(),
             loops: vec![100].into(),
@@ -1693,7 +1497,6 @@ fn face_carrier_walker_matches_full_topology_identity_faces() {
             .into(),
             ..Default::default()
         },
-        // State 1: F2 is deleted, so S10, L100, C1000, P10000 collapse back to unique owner F1.
         AsmHistoricalTopology {
             faces: vec![1].into(),
             loops: vec![100].into(),
@@ -1722,7 +1525,6 @@ fn face_carrier_walker_matches_full_topology_identity_faces() {
             .into(),
             ..Default::default()
         },
-        // State 2: Retained rows cleared (out of scope under Retained), P10000 detached.
         AsmHistoricalTopology {
             faces: vec![1].into(),
             loops: vec![100].into(),

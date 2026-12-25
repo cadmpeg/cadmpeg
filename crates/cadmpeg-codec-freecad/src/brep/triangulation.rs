@@ -16,10 +16,8 @@ impl<T> PerNode<T> {
     }
 }
 
-/// One indexed display triangulation with aligned optional node attributes.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct TextTriangulation {
-    /// Chordal deflection.
     pub(crate) deflection: NonNegativeReal,
     nodes: Vec<FinitePoint3>,
     uv_nodes: Option<PerNode<FinitePoint2>>,
@@ -28,7 +26,6 @@ pub(crate) struct TextTriangulation {
 }
 
 impl TextTriangulation {
-    /// Admits attributes with exactly one value per node.
     pub(super) fn try_new(
         deflection: FiniteReal,
         nodes: Vec<FinitePoint3>,
@@ -69,23 +66,19 @@ impl TextTriangulation {
         Ok(triangles)
     }
 
-    /// Returns ordered model-space vertices.
     pub(crate) fn nodes(&self) -> &[FinitePoint3] {
         &self.nodes
     }
 
-    /// Returns zero-based triangle indices.
     pub(crate) fn triangles(&self) -> &[[u32; 3]] {
         &self.triangles
     }
 
     #[cfg(test)]
-    /// Returns optional UV coordinates in node order.
     pub(super) fn uv_nodes(&self) -> Option<&[FinitePoint2]> {
         self.uv_nodes.as_ref().map(|values| values.0.as_slice())
     }
 
-    /// Returns optional normals in node order.
     pub(crate) fn normals(&self) -> Option<&[FiniteVector3]> {
         self.normals.as_ref().map(|values| values.0.as_slice())
     }

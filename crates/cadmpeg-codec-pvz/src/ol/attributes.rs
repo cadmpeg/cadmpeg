@@ -30,8 +30,6 @@ pub(crate) struct AppearanceValues {
     pub(crate) opacity: f32,
 }
 
-/// One defined appearance: its values and the name of its defining
-/// reference.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Appearance {
     pub(crate) name: String,
@@ -41,15 +39,11 @@ pub(crate) struct Appearance {
 /// The appearance table of one member (§5.3).
 #[derive(Debug, Default)]
 pub(crate) struct AppearanceTable {
-    /// `base_index` of each tag-7 record, in stored order.
     entries: Vec<u32>,
-    /// The appearance defined for each `base_index`.
     pub(crate) defined: BTreeMap<u32, Appearance>,
 }
 
 impl AppearanceTable {
-    /// The `base_index` whose appearance table entry `index` names, when the
-    /// entry exists and its appearance is defined.
     pub(crate) fn resolve(&self, index: u32) -> Option<u32> {
         self.entries
             .get(index_from_u32(index))
@@ -58,7 +52,6 @@ impl AppearanceTable {
     }
 }
 
-/// Reads the attribute stream.
 pub(crate) fn read(
     mut stream: View<'_>,
     stream_id: u32,

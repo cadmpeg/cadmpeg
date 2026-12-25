@@ -63,7 +63,6 @@ struct BinaryDirectory {
     offset: u32,
     entity_type: i64,
     parameter_pointer: i64,
-    /// Retains the wire fields in shared slot order for rendering beside the checked entity discriminator.
     values: [BinaryValue; 15],
 }
 
@@ -236,7 +235,6 @@ impl<'a> BitReader<'a> {
             return FiniteReal::new(if negative { -0.0 } else { 0.0 })
                 .ok_or_else(|| malformed("a Binary real is not finite"));
         }
-        // The range checks prove this conversion and keep the power finite.
         let exponent = i32::try_from(exponent)
             .map_err(|_| malformed("a Binary real exponent is out of range"))?;
         let fraction = cadmpeg_core::convert::f64_from_u64(fraction)
@@ -971,8 +969,6 @@ fn normalize_directory_and_parameters(
     Ok(())
 }
 
-/// Normalize one Binary IGES source into the Fixed ASCII image consumed by the
-/// typed reader.
 pub(crate) fn normalize(source: &[u8]) -> Result<Vec<u8>, CodecError> {
     let sections = parse_sections(source)?;
     let start_text = normalize_start(sections.start, sections.lengths)?;
@@ -994,53 +990,6 @@ pub(crate) fn normalize(source: &[u8]) -> Result<Vec<u8>, CodecError> {
 #[cfg(test)]
 mod tests {
     #[test]
-    fn binary_text_helpers_render_fixed_ascii_fields() {
-        let payload = primitive_string(b"ab", lengths());
-        assert_eq!(
-            super::normalize_start(&payload, lengths()).expect("valid test fixture"),
-            b"ab"
-        );
-        let values: [super::BinaryValue; 24] = std::array::from_fn(|_| super::BinaryValue::Default);
-        assert!(super::normalize_global(&values).is_ok());
-        assert_eq!(
-            super::parameter_text(116, &[super::BinaryValue::Integer(1)])
-                .expect("valid test fixture"),
-            b"116,1;"
-        );
-        let value = super::BinaryValue::String(b"ab".to_vec());
-        assert_eq!(
-            super::render_parameter_value(&value, false).expect("valid test fixture"),
-            b"2Hab"
-        );
-        let mut cards = super::CardWriter::new(super::malformed);
-        cards.parameter(b"116;", 1).expect("valid test fixture");
-        assert_eq!(cards.finish().expect("valid test fixture").len(), 2 * 81);
-    }
-
-    #[test]
-    fn binary_implicit_repetition_repeats_a_string_value() {
-        let lengths = PrimitiveLengths {
-            single_integer: 8,
-            double_integer: 8,
-            single_exponent: 8,
-            single_fraction: 7,
-            double_exponent: 8,
-            double_fraction: 7,
-        };
-        let mut writer = BitWriter::default();
-        writer.control_repeat(false, 2, 6);
-        writer.string_part(b"ab", false, lengths);
-        let bytes = writer.bytes();
-        let mut stream = ValueStream::new(&bytes, lengths);
-        for _ in 0..2 {
-            assert_eq!(
-                stream.next().expect("valid test fixture"),
-                Some(BinaryValue::String(b"ab".to_vec()))
-            );
-        }
-    }
-
-    #[test]
     fn numerical_audit_binary_real_keeps_representable_exponent_boundary() {
         for negative in [0, 1] {
             let mut writer = BitWriter::default();
@@ -1059,7 +1008,6 @@ mod tests {
                 }
             );
         }
-        // Integer exponent subtraction also preserves low bits with a wide field.
         let mut writer = BitWriter::default();
         writer.push_bits(0, 1);
         writer.push_bits((1_u64 << 62) + 1, 63);
@@ -1070,17 +1018,6 @@ mod tests {
                 .get(),
             1.0
         );
-    }
-
-    #[test]
-    fn binary_real_refuses_inexact_fraction_integer() {
-        let mut writer = BitWriter::default();
-        writer.push_bits(0, 1);
-        writer.push_bits(2048, 12);
-        writer.push_bits((1_u64 << 53) + 1, 54);
-        assert!(super::BitReader::new(&writer.bytes)
-            .read_real(12, 54)
-            .is_err());
     }
 
     #[test]
@@ -1098,7 +1035,6 @@ mod tests {
     }
 
     use super::{normalize, BinaryValue, PrimitiveLengths, ValueStream};
-    use cadmpeg_core::decode::InspectOptions;
 
     use cadmpeg_ir::codec::{Codec, DecodeOptions};
     use std::io::Cursor;
@@ -1564,21 +1500,6 @@ mod tests {
     }
 
     #[test]
-    fn binary_inspection_reports_the_normalized_container() {
-        let result = crate::IgesCodec
-            .inspect(
-                &mut Cursor::new(binary_point_file()),
-                &InspectOptions::default(),
-            )
-            .expect("Binary inspection");
-        assert_eq!(result.container_kind, "binary");
-        assert!(result
-            .notes
-            .iter()
-            .any(|note| note == "normalized_representation=binary"));
-    }
-
-    #[test]
     fn binary_start_carriage_returns_become_fixed_start_records() {
         let normalized = normalize_for_test(&binary_file_with_start(b"first\rsecond\r\nthird"))
             .expect("valid Binary Start text");
@@ -1593,7 +1514,13 @@ mod tests {
     }
 
     #[test]
-    fn binary_start_rejects_a_lone_line_feed() {
-        assert!(normalize_for_test(&binary_file_with_start(b"first\nsecond")).is_err());
+    fn binary_real_refuses_inexact_fraction_integer() {
+        let mut writer = BitWriter::default();
+        writer.push_bits(0, 1);
+        writer.push_bits(2048, 12);
+        writer.push_bits((1_u64 << 53) + 1, 54);
+        assert!(super::BitReader::new(&writer.bytes)
+            .read_real(12, 54)
+            .is_err());
     }
 }

@@ -18,12 +18,10 @@ use cadmpeg_ir::units::FinitePoint3;
 
 use crate::RhinoArchiveVersion;
 
-/// `ON_SubD` class UUID in wire byte order.
 pub(super) const SUBD_CLASS: [u8; 16] = [
     0xd9, 0xa4, 0x9b, 0xf0, 0x5b, 0x45, 0xc3, 0x42, 0xba, 0x3b, 0xe6, 0xcc, 0xac, 0xef, 0x85, 0x3b,
 ];
 
-/// `ON::object_type::subd_object`.
 pub(super) const SUBD_OBJECT_TYPE: i64 = 0x40000;
 
 const ANONYMOUS: u32 = 0x4000_8000;
@@ -31,31 +29,23 @@ const ANONYMOUS: u32 = 0x4000_8000;
 const CLASS_USERDATA: u32 = 0x0002_7ffd;
 const CLASS_USERDATA_HEADER: u32 = 0x0002_fff9;
 
-/// Class-userdata wrapper version 2.2, as `major << 4 | minor`.
 const CLASS_USERDATA_VERSION: u8 = 0x22;
 
-/// `ON_Symmetry::ReflectId`.
 const REFLECT_ID: crate::wire::Uuid = crate::wire::Uuid::from_canonical([
     0x3c, 0x6c, 0x7a, 0xbd, 0xf3, 0xd5, 0x41, 0xc2, 0x96, 0xc9, 0xdb, 0x9a, 0xea, 0xf0, 0x6e, 0x90,
 ]);
 
-/// The empty bounding box `ON_BoundingBox::EmptyBoundingBox`.
 const EMPTY_BOX: [f64; 6] = [1.0, 0.0, 0.0, -1.0, 0.0, 0.0];
 
-/// How a 3DM archive holds a cage.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum CageForm {
-    /// An `ON_SubD` object.
     Subd,
     /// An `ON_Mesh` of the control net that carries the cage as
     /// `ON_SubDMeshProxyUserData` (§7.2.6).
     MeshProxy,
-    /// An `ON_Mesh` of the control net only.
     ControlMesh,
 }
 
-/// How `version` holds `cage` of `scheme`. Archive version 50 holds no
-/// `ON_SubD` object, and holds the cage as a mesh of its control net.
 pub(super) fn cage_form(
     scheme: SubdScheme,
     cage: &SubdCage,
@@ -76,16 +66,12 @@ pub(super) fn cage_form(
     }
 }
 
-/// A cage's control net as mesh rows: its vertices, and its faces as four
-/// vertex indices. A face of three sides repeats its third corner; a face of
-/// more than four sides is a fan of triangles from its first corner.
 pub(super) struct ControlMesh {
     pub(super) vertices: Vec<FinitePoint3>,
     pub(super) faces: Vec<[u32; 4]>,
     pub(super) fanned: bool,
 }
 
-/// The control net of `cage` as mesh rows.
 pub(super) fn control_mesh(cage: &SubdCage) -> Result<ControlMesh, CodecError> {
     let edges = cage.edges();
     let mut faces = Vec::new();
@@ -148,8 +134,6 @@ pub(super) struct CageOwner<'ir> {
     pub(super) shared: bool,
 }
 
-/// The owner of each cage that a shell of cages only, which no face names,
-/// lists, by cage id.
 pub(super) fn cage_owners(ir: &CadIr) -> HashMap<&str, CageOwner<'_>> {
     use cadmpeg_ir::topology::ShellMember;
 
@@ -219,8 +203,6 @@ pub(super) fn cage_owners(ir: &CadIr) -> HashMap<&str, CageOwner<'_>> {
     owners
 }
 
-/// Cage content that an `ON_SubD` of the written archive version does not
-/// hold.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Unheld {
     Symmetries,
@@ -231,7 +213,6 @@ pub(super) enum Unheld {
 }
 
 impl Unheld {
-    /// What the writer does with the content, as a loss states it.
     pub(super) const fn reason(self) -> &'static str {
         match self {
             Self::Symmetries => {
@@ -256,11 +237,6 @@ impl Unheld {
     }
 }
 
-/// The unit plane equation `[x, y, z, d]`, with `x X + y Y + z Z + d = 0`, of
-/// the reflection symmetry that an `ON_SubD` of `version` holds for `cage`
-/// placed by `transform`: the first symmetry of the cage, where it is a
-/// reflection, the archive version is 70 or later, and the placement is a
-/// rigid motion.
 pub(super) fn reflection(
     cage: &SubdCage,
     transform: Option<Transform>,
@@ -291,10 +267,6 @@ pub(super) fn reflection(
         .then_some([normal.x, normal.y, normal.z, offset])
 }
 
-/// The content of `cage` of `scheme` that an `ON_SubD` of `version` does not
-/// hold, where `reflected` states that it holds the reflection symmetry of
-/// [`reflection`]. The knot intervals of a T-spline cage belong to its
-/// reduction to a Catmull-Clark cage.
 pub(super) fn unheld(
     cage: &SubdCage,
     scheme: SubdScheme,
@@ -421,16 +393,11 @@ pub(super) fn mesh_proxy(subd: &SubdPayload, mesh: &ControlMesh) -> Result<Vec<u
     super::crc_chunk_with_direct(CLASS_USERDATA, &body, &[CLASS_USERDATA_VERSION])
 }
 
-/// A cage's `ON_SubD` class data, and the bytes its class-data checksum
-/// covers.
 pub(super) struct SubdPayload {
     pub(super) body: Vec<u8>,
     pub(super) direct: Vec<u8>,
 }
 
-/// The `ON_SubD` class data of `cage` for `version`, with the reflection
-/// symmetry of the plane equation `reflection`, which needs archive version
-/// 70 or later.
 pub(super) fn payload(
     cage: &SubdCage,
     reflection: Option<[f64; 4]>,
@@ -603,8 +570,6 @@ pub(super) fn payload(
     })
 }
 
-/// The `ON_MappingTag` 1.1 of no texture mapping: the nil mapping id, a zero
-/// checksum, the identity transform, and the unset mapping type.
 fn identity_mapping_tag() -> Result<Vec<u8>, CodecError> {
     let mut tag = 1_i32.to_le_bytes().to_vec();
     tag.extend(1_i32.to_le_bytes());
@@ -618,9 +583,6 @@ fn identity_mapping_tag() -> Result<Vec<u8>, CodecError> {
     super::crc_chunk(ANONYMOUS, &tag)
 }
 
-/// The `ON_Symmetry` 1.2 of the reflection across the plane of the unit
-/// plane equation `plane`, in object coordinates. Its checksum covers the
-/// bytes outside the plane child chunk.
 fn reflect_symmetry(plane: [f64; 4]) -> Result<Vec<u8>, CodecError> {
     let mut inner = 1_i32.to_le_bytes().to_vec();
     inner.extend(3_i32.to_le_bytes());
@@ -640,7 +602,6 @@ fn reflect_symmetry(plane: [f64; 4]) -> Result<Vec<u8>, CodecError> {
     super::crc_chunk_with_direct(ANONYMOUS, &symmetry, &direct)
 }
 
-/// `cage` placed by `transform`, the placement of the body that holds it.
 pub(super) fn placed(
     cage: &SubdCage,
     transform: Option<Transform>,
@@ -653,8 +614,6 @@ pub(super) fn placed(
         .map_err(|error| CodecError::NotImplemented(error.to_string()))
 }
 
-/// The control-net bounding box as `ON_BoundingBox` writes it: the minimum
-/// corner, then the maximum corner, or the empty box for a cage of no vertex.
 fn control_box(cage: &SubdCage) -> [f64; 6] {
     let mut points = cage.vertices().iter().map(|vertex| vertex.point().get());
     let Some(first) = points.next() else {
@@ -675,7 +634,6 @@ fn pointer(bytes: &mut Vec<u8>, archive_id: u32, flag: bool) {
     bytes.push(u8::from(flag));
 }
 
-/// The incidence list of the component at cage index `index`.
 fn slot<'list, T>(
     lists: &'list mut [Vec<T>],
     index: u32,
@@ -694,8 +652,6 @@ fn position(index: u32) -> Result<usize, CodecError> {
     usize::try_from(index).map_err(|_| too_many("components"))
 }
 
-/// The archive id of the component at `index` of the partition that starts
-/// at `first`.
 fn component_id(first: u32, index: usize) -> Result<u32, CodecError> {
     count_u32(index)?
         .checked_add(first)

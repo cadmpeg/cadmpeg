@@ -48,12 +48,8 @@ pub trait RewriteIdentities: Sized {
     ) -> Result<Self, CodecError>;
 }
 
-/// The caller's identity mapping. A trait object, so that all callers share
-/// one instance of the typed rewrite walk.
 type MapFn<'ctx> = dyn FnMut(&str) -> Result<String, CodecError> + 'ctx;
 
-/// A validated prefix insertion that is injective on identities starting with
-/// `format_prefix`.
 struct BijectivePrefix {
     format_prefix: String,
     target_prefix: String,
@@ -102,12 +98,8 @@ impl BijectivePrefix {
     }
 }
 
-/// A mapping whose form makes it injective, so that it needs no collision
-/// tables.
 enum Bijection {
-    /// Inserts text after the format of each identity of one format.
     Prefix(BijectivePrefix),
-    /// Appends one tail to the key of every identity.
     KeyTail(crate::ids::IdentityKeyTail),
 }
 
@@ -493,8 +485,6 @@ impl<T: RewriteIdentities> RewriteIdentities for Vec<T> {
         }
         let _depth = ctx.enter_nested("identity rewrite sequence")?;
 
-        // The consuming, same-type map keeps Vec's allocation through the
-        // standard library's in-place collection path, including fallible walks.
         self.into_iter()
             .map(|value| value.rewrite_identities(ctx, map))
             .collect()

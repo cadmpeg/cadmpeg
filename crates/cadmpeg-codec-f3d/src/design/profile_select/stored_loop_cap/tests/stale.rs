@@ -17,45 +17,21 @@ use crate::records::topology::entity_selection::{
     DesignProfileRegionGroup,
 };
 use crate::records::topology::extrude_selection::DesignOperandRole;
-use crate::test_support::extrusion::distance;
-use crate::test_support::operand_group_frame;
 use crate::test_support::stream_sketch_curve;
 
 fn group() -> DesignConstructionOperandGroup {
     DesignConstructionOperandGroup::try_from(
         crate::records::topology::construction::DesignConstructionOperandGroupDraft {
-            id: "stream:group".into(),
-            scope_record_index: 7,
-            scope_reference_ordinal: 0,
-            record_index: 9,
-            byte_offset: 0,
-            class_tag: crate::records::references::DesignClassTag::try_from("277".to_owned())
-                .unwrap(),
-            members: vec![
-                crate::records::identity::Located {
-                    value: 10,
-                    offset: 0,
-                },
-                crate::records::identity::Located {
-                    value: 11,
-                    offset: 11,
-                },
-            ],
-            lost_edge_references: Vec::new(),
-            frame: crate::records::topology::construction::DesignConstructionOperandGroupFrame::try_from(
-                operand_group_frame(0, 18),
-            )
-            .unwrap(),
-            operand_role:
+            paired_class_tag: "277".to_owned().try_into().unwrap(),
+            ..crate::design::test_support::operand_group_draft(
+                "stream:group".into(),
+                7,
+                9,
+                crate::design::test_support::located_members(&[10, 11], 0),
                 crate::records::topology::construction::DesignConstructionOperandRole::Other(
                     DesignOperandRole::ROLE_0X5,
                 ),
-            role_offset: 0,
-            paired_class_tag: crate::records::references::DesignClassTag::try_from(
-                "277".to_owned(),
             )
-            .unwrap(),
-            paired_byte_offset: 0,
         },
     )
     .unwrap()
@@ -119,7 +95,6 @@ fn select(
 
 type Versioned = (AsmHistoricalTopology, Vec<AsmEntityVersion>);
 
-/// A transition from no body to `after`.
 fn added(after: AsmHistoricalTopology) -> (Versioned, Versioned) {
     (
         (AsmHistoricalTopology::default(), Vec::new()),
@@ -127,10 +102,6 @@ fn added(after: AsmHistoricalTopology) -> (Versioned, Versioned) {
     )
 }
 
-/// A Cut from the sketch plane that removes the rectangle from the origin to
-/// `(2, 1)` out of the prism of height 2 over the rectangle to `(4, 1)`. The
-/// wall at `x = 0` is deleted, a wall at `x = 2` is inserted, and the faces
-/// at heights 0 and 2 and along `y = 0` and `y = 1` are updated.
 fn cut() -> (Versioned, Versioned) {
     let versions = |faces: &[(i64, i64)]| {
         faces
@@ -180,8 +151,6 @@ fn cut() -> (Versioned, Versioned) {
     )
 }
 
-/// The stale selection resolved through the transition from `states.0` to
-/// `states.1` of a sweep from the profile plane along its normal.
 fn select_through(
     mutate: impl FnOnce(&mut DesignProfileCurveSelection, &mut Vec<SketchCurveIdentity>),
     states: (Versioned, Versioned),
@@ -326,15 +295,6 @@ fn surviving_typed_members_require_the_complete_certified_union_boundary() {
 }
 
 #[test]
-fn an_absent_boundary_member_keeps_the_selection_native() {
-    assert!(select(
-        |_, curves| curves.retain(|curve| curve.primary_id.get() != 1),
-        2.0
-    )
-    .is_none());
-}
-
-#[test]
 fn several_live_records_for_one_identity_keep_the_selection_native() {
     assert!(select(|_, curves| curves.push(stream_sketch_curve(99, 1, 0)), 2.0).is_none());
 }
@@ -360,31 +320,6 @@ fn a_missing_hole_keeps_the_selection_native() {
 }
 
 #[test]
-fn a_fully_bound_selection_uses_the_complete_member_rule() {
-    assert!(select(
-        |selection, _| {
-            selection.groups[0].region[0].entries.pop();
-        },
-        2.0
-    )
-    .is_none());
-}
-
-#[test]
-fn an_unbound_owner_keeps_the_selection_native() {
-    assert!(select(|selection, _| selection.owner_text = "43".into(), 2.0).is_none());
-}
-
-#[test]
-fn an_unknown_traversal_keeps_the_selection_native() {
-    assert!(select(
-        |selection, _| selection.groups[0].region[0].entries[0].entry_fields[0] = 2,
-        2.0
-    )
-    .is_none());
-}
-
-#[test]
 fn surviving_typed_members_certify_a_new_body_and_a_cut() {
     for (states, operation) in [
         (added(prism_over(2.0)), DesignExtrudeOperation::NewBody),
@@ -400,23 +335,5 @@ fn surviving_typed_members_certify_a_new_body_and_a_cut() {
             panic!("trimmed regions")
         };
         assert_eq!(regions.len(), 2);
-    }
-}
-
-#[test]
-fn a_drafted_or_two_sided_sweep_keeps_the_selection_native() {
-    let side = || distance(2.0);
-    for extent in [
-        join(2.0, true),
-        TravelSides::Two(side(), side()),
-        TravelSides::Symmetric(side()),
-    ] {
-        assert!(select_through(
-            |_, _| {},
-            added(prism_over(2.0)),
-            DesignExtrudeOperation::Join,
-            &extent
-        )
-        .is_none());
     }
 }

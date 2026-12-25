@@ -29,7 +29,8 @@ use super::Reader;
 use crate::classification::{classify, FeatureClass};
 use crate::design_v11::sketch::{model_point, off_plane};
 use crate::history::literals::{
-    parse_length_mm, parse_point3_mm, parse_vector3, strip_diameter_modifier, valid_direction,
+    parse_point3_mm, parse_positive_length_mm, parse_vector3, strip_diameter_modifier,
+    valid_direction, DimensionText, DisplayNumber,
 };
 use crate::records;
 use crate::resolved_features::hole_profile::{
@@ -42,7 +43,6 @@ use crate::resolved_features::holes::{
 use crate::resolved_features::transforms::Frame;
 use crate::sole::sole;
 
-/// The sizes of a hole that the dimensions of the sketch of `owner` hold.
 struct Sizes<'r, 'a> {
     reader: &'r mut Reader<'a>,
     owner: &'r FeatureId,
@@ -56,7 +56,6 @@ impl<'r, 'a> Sizes<'r, 'a> {
 }
 
 impl Sizes<'_, '_> {
-    /// The operand that the dimension of `shown` holds.
     fn operand<L, Q: From<L>>(&mut self, kind: &ValueKind, shown: Shown<'_, L>) -> Dimension<Q> {
         let entries = self.reader.context.entries;
         let parameter = shown.name.and_then(|name| entries.owned(self.owner, name));
@@ -93,7 +92,6 @@ impl Sizes<'_, '_> {
         }
     }
 
-    /// The bore that `hole` states.
     fn bore(&mut self, hole: &DrawnHole<'_>) -> Bore {
         let mut near_chamfer = None;
         let head = match hole.head {
@@ -143,8 +141,6 @@ impl Sizes<'_, '_> {
 }
 
 impl<'a> Reader<'a> {
-    /// The sketch of the positions and the sketch of the profile of the hole
-    /// `hole`, each where one is established.
     fn hole_sketches(&self, hole: &records::Feature) -> [Option<&'a records::Feature>; 2] {
         let read = self.context.read;
         let children = read.children(hole);
@@ -164,8 +160,6 @@ impl<'a> Reader<'a> {
                 .filter(|child| drawn(child));
             profile = drawn.next().copied().filter(|_| drawn.next().is_none());
         }
-        // A position reference that names the one sketch carrying the
-        // diameters of the hole names its generated profile.
         let named = position
             .filter(|named| drawn(named) && profile.is_none_or(|profile| profile.id == named.id))
             .filter(|named| {
@@ -192,9 +186,6 @@ impl<'a> Reader<'a> {
         [position, profile]
     }
 
-    /// The position sketch, unless an indexed point marker of it names more
-    /// than one of its points. A marker that names none does not leave the
-    /// positions unread.
     fn planar_hole_sketch(
         &self,
         position: &records::Feature,
@@ -240,12 +231,6 @@ impl<'a> Reader<'a> {
         self.sketch(&position.id)
     }
 
-    /// What the stored solid shows of the point entities of the planar
-    /// position sketch of `position`, where it drills some but not all of
-    /// them. A point is drilled where the axis of a hole face of the solid
-    /// lies along the sketch normal through it. The hole faces are those
-    /// that the operation made, else the concave cylinders. The test runs
-    /// only when the sketch is of the configuration of the stored solid.
     fn drilled_points(&self, position: &records::Feature) -> Option<Drilled> {
         use crate::design_v11::sketch::{cylinder_through, model_point};
         use cadmpeg_ir::topology::Sense;
@@ -282,7 +267,6 @@ impl<'a> Reader<'a> {
             .filter_map(|face| surfaces.get(&face.surface).copied())
             .collect::<Vec<_>>();
         let (mut points, mut drilled) = (0usize, 0usize);
-        // The points that no curve uses, and whether they are the drilled ones.
         let (mut free, mut only_free) = (Vec::new(), true);
         for (entity, point) in context.position_points(&sketch) {
             points += 1;
@@ -314,9 +298,6 @@ impl<'a> Reader<'a> {
         )
     }
 
-    /// The explicitly owned points of a spatial position sketch, other than
-    /// the points of its records that are no position
-    /// ([`crate::design_read::sketches::Helper::no_position`]).
     fn spatial_hole_points(
         &self,
         position: &records::Feature,
@@ -400,8 +381,6 @@ impl<'a> ProfileEvidence<'a> {
     }
 }
 
-/// The hole that the dimensions of the sketch `profile` and what it draws
-/// state, together with the evidence used to recognize it.
 pub(super) fn hole_profile<'a>(
     context: &Context<'a>,
     profile: &'a records::Feature,
@@ -414,16 +393,12 @@ pub(super) fn hole_profile<'a>(
         match held {
             Some((kind, Some(value))) if *kind == LENGTH => PositiveLength::new(*value),
             Some((kind, _)) if *kind != LENGTH && !matches!(kind, ValueKind::Native(_)) => None,
-            _ => crate::history::literals::parse_length_mm(
-                strip_diameter_modifier(text).unwrap_or(text),
-            )
-            .and_then(|value| PositiveLength::try_from(value).ok())
-            .or_else(|| {
+            _ => parse_positive_length_mm(DimensionText::of(text).number).or_else(|| {
                 let (factor, quantity) = context.entries.length_unit?.canonical();
                 if quantity != cadmpeg_ir::design::units::Quantity::LENGTH {
                     return None;
                 }
-                PositiveLength::new(super::super::parameters::bare_display_number(text)? * factor)
+                PositiveLength::new(DisplayNumber::of(text)?.number * factor)
             }),
         }
     };
@@ -521,12 +496,6 @@ fn sketch_hole_start(
     }
 }
 
-/// Whether the face that the first hop list of `hops` names holds the
-/// placement of `position`: a plane is a plane of that sketch, and any other
-/// surface holds every point the sketch states. `None` where the decoder cannot
-/// measure the face: a hop list that names no face of the part or more than
-/// one, the surface of a face the part does not hold, a surface it does not
-/// solve a distance for, an unread frame, and a sketch with no point.
 fn on_placement(
     reader: &Reader<'_>,
     position: &records::Feature,
@@ -574,8 +543,6 @@ fn on_placement(
     }
 }
 
-/// Whether the plane of `surface` is the plane of the sketch frame `frame`: the
-/// normals are parallel, either way, and the origin of the frame lies on it.
 fn on_sketch_plane(surface: &cadmpeg_ir::geometry::Surface, frame: Frame) -> bool {
     if off_plane(surface, frame) {
         return false;
@@ -588,14 +555,12 @@ fn on_sketch_plane(surface: &cadmpeg_ir::geometry::Surface, frame: Frame) -> boo
         .is_some_and(|geometry| holds(geometry, at))
 }
 
-/// Whether the surface of `geometry` holds the point `at`.
 fn holds(geometry: &SolvedSurfaceGeometry, at: [f64; 3]) -> bool {
     geometry
         .signed_distance(Point3::from(at))
         .is_some_and(|distance| distance.abs() <= LINEAR_RESOLUTION_MM)
 }
 
-/// The stored `FACE_ID_2001` list of `face`, which names it as a pick.
 fn face_list(context: &Context<'_>, face: &cadmpeg_ir::ids::FaceId) -> Option<Vec<u32>> {
     let names = context.names;
     names
@@ -606,9 +571,6 @@ fn face_list(context: &Context<'_>, face: &cadmpeg_ir::ids::FaceId) -> Option<Ve
         .map(|identity| identity.values.clone())
 }
 
-/// A hole start that names `face` through its stored `FACE_ID_2001` list, and
-/// resolves to that face: the face the reading stands on is the entity the
-/// pick stands for.
 fn named_face_start(
     reader: &mut Reader<'_>,
     face: &cadmpeg_ir::ids::FaceId,
@@ -668,9 +630,6 @@ fn plane_start(
     named_face_start(reader, &id)
 }
 
-/// Whether the stored `FACE_ID_2001` list of `face` names a feature that
-/// precedes `hole`. The reading stamps no pick of its own, so the comparison
-/// states no name relation.
 fn made_before(context: &Context<'_>, face: &cadmpeg_ir::ids::FaceId, hole: &FeatureId) -> bool {
     let Some(producer) = face_list(context, face).and_then(|list| list.get(1).copied()) else {
         return false;
@@ -968,8 +927,6 @@ pub(super) fn hole(mut reader: Reader<'_>) -> FeatureOperation {
                     }
                     face.hops.first().cloned()
                 }
-                // Several stored faces are not themselves the start. The sketch's
-                // plane-face marker can still name one.
                 _ => None,
             };
             let start = context
@@ -1022,8 +979,6 @@ pub(super) fn hole(mut reader: Reader<'_>) -> FeatureOperation {
     let named = context.read.objects.hole_targets.get(&reader.record.id);
     let named = named.and_then(|named| reader.body_picks(&named.iter().collect::<Vec<_>>()));
     let targets = if let Some(bodies) = named {
-        // The identifiers are more than the bodies that the hole names, so they do not
-        // name the same selection.
         let mut bodies = bodies;
         let ids = ids.filter(|ids| !ids.is_empty());
         let ids = ids.map(|ids| vec![super::body::local_ids(ids)]);
@@ -1063,11 +1018,6 @@ pub(super) fn hole(mut reader: Reader<'_>) -> FeatureOperation {
     }))
 }
 
-/// The bodies that a hole cuts, from the records `makers` of the features that
-/// made its body identifiers. Each feature gives the body that it changes an
-/// identifier of its own, so the identifiers of one body run back from the last
-/// feature that changes it to the one that makes it. `None` where a feature
-/// before that one states no Boolean, and where the last one is a cut.
 fn chained_bodies<O: MemberOrder>(reader: &Reader<'_>, makers: &[String]) -> Option<Picks<O>> {
     use super::swept::{source_boolean, SourceBoolean};
     use cadmpeg_ir::design::names::{NameKind, TopoName};
@@ -1077,7 +1027,6 @@ fn chained_bodies<O: MemberOrder>(reader: &Reader<'_>, makers: &[String]) -> Opt
     let mut bodies = Vec::new();
     for (index, maker) in makers.iter().enumerate() {
         if makers[..index].contains(maker) {
-            // A feature gives one body one identifier.
             return None;
         }
         let last = index + 1 == makers.len();
@@ -1094,7 +1043,6 @@ fn chained_bodies<O: MemberOrder>(reader: &Reader<'_>, makers: &[String]) -> Opt
         let stored = context.read.objects.operations.get(maker).cloned();
         let makes = match source_boolean(record).or(stored.map(SourceBoolean::Apply)) {
             Some(SourceBoolean::NewBody) => true,
-            // A cut makes no body, so the feature that made it is missing.
             Some(SourceBoolean::Apply(BooleanOp::Cut | BooleanOp::Intersect)) if last => {
                 return None;
             }
@@ -1115,29 +1063,18 @@ fn chained_bodies<O: MemberOrder>(reader: &Reader<'_>, makers: &[String]) -> Opt
     super::picks::named(bodies.into_iter())
 }
 
-/// What the stored solid shows of the points of a position sketch that it
-/// drills in part. Every point stays a position of the hole, except as
-/// [`Self::Free`] states.
 enum Drilled {
-    /// The solid is the result of the hole, and no face that the hole made
-    /// passes through some points.
     Undrilled,
-    /// The faces that the hole made pass through every point that no curve
-    /// uses, and through no other point: those points are its positions.
     Free(Picks<cadmpeg_ir::design::selection::Ordered>),
-    /// A bore passes through some points, but the faces of the hole or the
-    /// result of the hole are not stored.
     Unsure,
 }
 
-/// The depth that the record's `Depth` dimension states.
 fn named_depth(reader: &mut Reader<'_>) -> Option<Dimension<cadmpeg_ir::scalar::Length>> {
     reader.named_size("Depth", &LENGTH, |value| {
         PositiveLength::new(value).map(cadmpeg_ir::scalar::Length::from)
     })
 }
 
-/// The recess of a hole of `family`, its sizes unread.
 fn head(family: Family) -> HoleHead {
     match family {
         Family::Drilled | Family::Tapped | Family::Slot => HoleHead::Plain,
@@ -1153,9 +1090,6 @@ fn head(family: Family) -> HoleHead {
     }
 }
 
-/// The bodies a hole's feature scope lists, each by the identifier it stores.
-/// The identifier names the body of the hole's input state, which the current
-/// partition can hold under another one.
 fn scope_bodies<O: MemberOrder>(ids: &[u32]) -> Option<Picks<O>> {
     if ids.is_empty() {
         return None;
@@ -1204,8 +1138,6 @@ fn holes_on_path<'a>(context: &Context<'a>, faces: &[Stored<'a>]) -> Vec<&'a rec
     holes
 }
 
-/// The length that the dimension `name` of `record` states, as the parameter
-/// of that record where the lane states one.
 fn other_length(
     reader: &mut Reader<'_>,
     record: &records::Feature,
@@ -1228,10 +1160,7 @@ fn other_length(
             _ => {}
         }
     }
-    let text = strip_diameter_modifier(text).unwrap_or(text);
-    if let Some(value) =
-        parse_length_mm(text).and_then(|value| PositiveLength::try_from(value).ok())
-    {
+    if let Some(value) = parse_positive_length_mm(DimensionText::of(text).number) {
         return Some(Dimension::Literal(value));
     }
     let factor = match reader.context.entries.length_unit {
@@ -1241,7 +1170,7 @@ fn other_length(
         }
         None => 1.0,
     };
-    let number = super::super::parameters::bare_display_number(text)?;
+    let number = DisplayNumber::of(text)?.number;
     PositiveLength::new(number * factor).map(Dimension::Literal)
 }
 
@@ -1296,7 +1225,6 @@ fn attached_thread(reader: &mut Reader<'_>, hole: &str) -> Option<ThreadSpec> {
                 traversed.push(record.id.clone());
             }
         }
-        // A hole at several positions has a thread for each: they state one size.
         let alike = |threads: &[String]| {
             let sizes = |thread: &String| Some(&context.read.record_of_id(thread)?.parameters);
             let first = threads.first().and_then(sizes);
@@ -1312,7 +1240,6 @@ fn attached_thread(reader: &mut Reader<'_>, hole: &str) -> Option<ThreadSpec> {
     let record = context.read.record_of_id(&thread)?;
     let (diameter, blind) = thread_dimensions(record);
     let major_diameter = other_length(reader, record, diameter?)?;
-    // A thread that states no other length dimension is a through thread.
     let length = match blind {
         None => Some(ThreadLength::Full),
         Some(name) => other_length(reader, record, name).map(ThreadLength::Blind),
@@ -1328,10 +1255,6 @@ fn attached_thread(reader: &mut Reader<'_>, hole: &str) -> Option<ThreadSpec> {
     })
 }
 
-/// A cosmetic thread: its diameter is the dimension shown as one, else the
-/// major diameter that the holes on the path of its face agree on, a value
-/// where several dimensions show it; its length is its other dimension, else
-/// that of its face.
 pub(super) fn thread(mut reader: Reader<'_>) -> FeatureOperation {
     let (diameter, blind) = thread_dimensions(reader.record);
     let mut major_diameter =

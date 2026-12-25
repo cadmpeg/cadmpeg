@@ -101,8 +101,6 @@ pub(crate) struct DesignEdgeRecipeReferenceContext {
 }
 
 impl DesignEdgeRecipeReferenceContext {
-    /// The context of the prefix reference `ordinal`, where `contexts` holds it
-    /// at its own position.
     pub(crate) fn at(contexts: &[Self], ordinal: usize) -> Option<&Self> {
         contexts
             .get(ordinal)
@@ -128,8 +126,6 @@ pub(crate) struct AsmFaceBoundary {
 }
 
 impl AsmFaceBoundary {
-    /// The record identity of `face_slot` in the delta state `state_id`
-    /// located at `state_byte_offset`.
     pub(crate) fn identity(
         state_id: &str,
         state_byte_offset: u64,
@@ -141,7 +137,6 @@ impl AsmFaceBoundary {
         ))
     }
 
-    /// The record named `id` in an arena sorted by identity.
     pub(crate) fn find<'a>(arena: &'a [Self], id: &str) -> Option<&'a Self> {
         arena
             .binary_search_by(|boundary| boundary.id.as_str().cmp(id))
@@ -183,7 +178,6 @@ impl Clone for DesignHistoricalFaceLoopContext {
     }
 }
 
-/// Complete runs of the available loop member bindings.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum DesignHistoricalLoopBoundary {
     Coedges(Vec<DesignHistoricalLoopCoedge>),

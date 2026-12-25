@@ -10,18 +10,11 @@ use crate::records::feature::scope::{
 };
 use crate::records::placement_construction::DesignPlacementConstruction;
 
-/// Placement `refType` of a plane offset from its parent plane.
 pub(crate) const OFFSET_REF_TYPE: u32 = 2;
-/// Placement `refType` of a plane at an angle to a plane about a line.
 pub(crate) const ANGLE_REF_TYPE: u32 = 3;
-/// Placement `refType` of a plane at an angle about a line, with no stored
-/// reference plane.
 pub(crate) const LINE_ANGLE_REF_TYPE: u32 = 4;
-/// Placement `refType` of a plane tangent to a face at a point.
 pub(crate) const TANGENT_REF_TYPE: u32 = 11;
-/// Placement `refType` of a plane through three points.
 pub(crate) const THREE_POINT_REF_TYPE: u32 = 12;
-/// Placement `refType` of a plane normal to a path at a fraction of its length.
 pub(crate) const PATH_REF_TYPE: u32 = 13;
 
 pub(crate) fn has_operand(
@@ -55,9 +48,6 @@ pub(crate) fn unique_placement<'a>(
     candidates.next().is_none().then_some(placement)
 }
 
-/// Placement `refType` of a `WorkPlane` whose sketches measure their
-/// coordinates from the foot of the perpendicular from the design origin to the
-/// plane instead of from the plane entity's origin.
 const FOOT_ORIGIN_REF_TYPE: u32 = 5;
 
 /// The ids of the sketch placements whose coordinates are measured from the
@@ -72,7 +62,6 @@ pub(crate) fn foot_origin_placements(
     placements: &[DesignPlacementConstruction],
 ) -> std::collections::BTreeSet<String> {
     use crate::records::sketch_placement::DesignSketchFrameForm;
-    /// Largest coefficient difference at which two placement matrices are equal.
     const EPS_FRAME_MATCH: f64 = 1.0e-9;
     let frames: Vec<(&str, u32, [[f64; 4]; 4])> = scopes
         .iter()
@@ -127,7 +116,6 @@ pub(crate) fn solved_frame(
     })
 }
 
-/// Whether `bound` is `frame` with only a three-point construction added.
 fn same_frame(bound: &DesignWorkPlaneTransform, frame: &DesignWorkPlaneTransform) -> bool {
     &DesignWorkPlaneTransform {
         work_plane_construction: None,
@@ -215,12 +203,8 @@ pub(crate) fn class_pair_inferred_axis_losses(
 const WORK_PLANE_FEATURE_NAME_TYPE_GUID: &str = "8D424E29-DE23-4B1F-A3AD-84C52A497D1A";
 const WORK_PLANE_FEATURE_NAME_BASE_TYPE_GUID: &str = "1E5F6CE7-7544-4DE1-8C7B-6BACF6DC8E40";
 const WORK_PLANE_FEATURE_NAME_VERSION: u32 = 1;
-/// The plane entity version that stores no Design entity ID.
 const PLANE_ENTITY_VERSION_WITHOUT_ID: u32 = 0;
 
-/// Whether `entity`, the record of a constructed plane entity, stands directly
-/// before `scope` and `registrations` lists it only under the type and one of
-/// the versions of a constructed plane entity.
 pub(crate) fn is_entity_before_scope(
     registrations: &crate::design::decode::operands::work_constructions::Registrations<'_>,
     entity: u32,
@@ -234,8 +218,6 @@ pub(crate) fn is_entity_before_scope(
         )
 }
 
-/// The `WorkPlane` scope reference that follows the ordinal at `cursor` and
-/// five zero bytes.
 fn take_scope_reference(bytes: &[u8], cursor: &mut usize) -> Option<u32> {
     cadmpeg_core::decode::View::u32_le_at(bytes, *cursor)?;
     let zeros = cursor.checked_add(4)?;
@@ -249,8 +231,6 @@ fn take_scope_reference(bytes: &[u8], cursor: &mut usize) -> Option<u32> {
     }
 }
 
-/// The `WorkPlane` scope that a constructed plane entity of `version`
-/// references, and its display name where the version is one whose name is read.
 fn constructed_plane_scope(
     framed_bytes: &[u8],
     entity_id: u64,
@@ -312,7 +292,6 @@ pub(crate) enum WorkPlaneFeatureName {
     Conflict,
 }
 
-/// A constructed plane entity that references a `WorkPlane` scope.
 struct ConstructedPlaneEntity {
     entry_name: String,
     entity_id: u64,
@@ -401,8 +380,6 @@ fn feature_names(
     out
 }
 
-/// Give each `WorkPlane` frame the constructed plane entity that stands
-/// directly before its scope and references the scope.
 fn bind_plane_entities(
     entities: &[ConstructedPlaneEntity],
     scopes: &mut [DesignParameterScope],
@@ -440,8 +417,6 @@ fn bind_plane_entities(
     }
 }
 
-/// Bind the constructed plane entities of the design to their `WorkPlane`
-/// scopes: the entity record and the display name.
 pub(crate) fn bind_constructed_planes(
     scan: &crate::container::ContainerScan,
     scopes: &mut [DesignParameterScope],

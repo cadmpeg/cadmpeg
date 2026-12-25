@@ -16,17 +16,12 @@ use crate::history_records::states::StateLookup;
 use crate::history_records::AsmHistory;
 use crate::records::feature::scope::DesignParameterScope;
 
-/// The states of one history in chain order, oldest first.
 struct Ages {
-    /// The place of each state id in the chain.
     states: FastMap<i64, usize>,
-    /// The place of the oldest state whose tags store each identity.
     identities: FastMap<u64, usize>,
 }
 
 impl Ages {
-    /// `None` where the chain of `history` or the rows of one of its states
-    /// are not read.
     fn of(history: &AsmHistory) -> Option<Self> {
         let mut out = Self {
             states: FastMap::default(),
@@ -53,8 +48,6 @@ impl Ages {
         Some(out)
     }
 
-    /// Whether one of `identities` first occurs after the state `previous`
-    /// and not after the state `state`.
     fn commits(&self, identities: &[u64], previous: i64, state: i64) -> bool {
         let (Some(previous), Some(state)) = (self.states.get(&previous), self.states.get(&state))
         else {
@@ -67,14 +60,6 @@ impl Ages {
     }
 }
 
-/// Give each of `scopes` whose state several of `histories` store the one of
-/// them that its persistent identities select. `identities` holds the scope of
-/// each identity, by Design stream.
-///
-/// A body that a later feature copies into another history takes its tags
-/// along, so the identities of a scope can select several histories. A
-/// history whose state another scope of the document selects alone is then no
-/// history of this scope.
 pub(crate) fn bind(
     scopes: &mut [DesignParameterScope],
     identities: &HashMap<String, PersistentIdentities>,
@@ -94,7 +79,6 @@ pub(crate) fn bind(
     }
     let lookup = StateLookup::new(histories);
     let mut ages = histories.iter().map(|_| None).collect::<Vec<_>>();
-    // The scope, its state and the histories that its identities select.
     let mut open = Vec::<(usize, i64, Vec<usize>)>::new();
     for (index, scope) in scopes.iter().enumerate() {
         let (Some(stream), Some(state)) = (
@@ -159,8 +143,6 @@ pub(crate) fn bind(
     }
 }
 
-/// The one of `histories` of the document of `scope` that its persistent
-/// identities select.
 pub(crate) fn history<'h>(
     scope: &DesignParameterScope,
     histories: impl IntoIterator<Item = &'h AsmHistory>,

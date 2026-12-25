@@ -8,6 +8,7 @@ use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs};
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::ids::SurfaceId;
 use cadmpeg_ir::index::ModelIndex;
+use cadmpeg_ir::math::minimum::{sampled, Minimum};
 use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::units::FinitePoint2;
 use cadmpeg_ir::units::FinitePoint3;
@@ -19,47 +20,25 @@ use crate::geometry::{self, Nodes};
 
 const MM_PER_METRE: f64 = cadmpeg_ir::scalar::Magnification::MILLIMETERS_PER_METER.get();
 
-/// Largest distance, millimetres, between the sampled polyline and the
-/// evaluated curve at a segment midpoint, when the document states a looser
-/// linear tolerance than the sampling needs. The caller's target is the
-/// smaller of this and half the document tolerance. Tolerant edges also
-/// admit this distance between an endpoint and the sampled curve.
 pub(crate) const FIT_TOLERANCE_MM: f64 = 1.0e-4;
 
-/// Segments sampled per knot span before midpoint refinement.
 const SEED_SEGMENTS_PER_SPAN: usize = 4;
 
-/// Midpoint bisections applied to one seed segment. A segment still
-/// outside the fit tolerance at this depth is kept, and the sampled fit
-/// tolerance states its midpoint departure.
 // resource-cap: MAX_DEPTH = 4
 const MAX_DEPTH: u32 = 12;
 
-/// Points one sampled polyline may hold. A segment still outside the fit
-/// tolerance at the limit is kept, and the sampled fit tolerance states its
-/// midpoint departure. A seeding that alone needs more points leaves the edge
-/// without a sampled carrier.
 // resource-cap: MAX_SAMPLE_POINTS = 4
 const MAX_SAMPLE_POINTS: usize = 16_384;
 
-/// The fewest seed segments.
 const MIN_SEED_SEGMENTS: usize = 8;
 
-/// The model-space polyline of a tolerant edge's `SP_CURVE`.
 pub(crate) struct Sampled {
     pub(crate) curve: NurbsCurve,
-    /// Largest distance, millimetres, from an edge endpoint to the sampled
-    /// curve that the trim admits.
     pub(crate) fit_tolerance: f64,
-    /// Largest midpoint departure of the polyline from the evaluated curve,
-    /// millimetres.
     pub(crate) departure: f64,
-    /// Whether the support is a construction that the model evaluates.
     pub(crate) through_construction: bool,
 }
 
-/// The `SP_CURVE` node a tolerant edge's fins state, the index of the node
-/// that states it, and the parameter range its trimmed curve restricts it to.
 pub(crate) fn locate<'a>(
     nodes: &Nodes<'a>,
     first_fin: Node<'a>,
@@ -86,7 +65,6 @@ pub(crate) fn locate<'a>(
         })
 }
 
-/// Sample the carrier named by an EDGE, including its trim wrapper.
 pub(crate) fn edge_sample(
     ctx: &DecodeContext<'_>,
     nodes: &Nodes<'_>,
@@ -116,8 +94,6 @@ pub(crate) fn edge_sample(
     sample(ctx, nodes, basis, range, target, model)
 }
 
-/// A support's stored parameters as the IR's: planes state metres on both
-/// axes, cylinders and cones an angle and a distance in metres.
 fn ir_parameters(surface: &SolvedSurfaceGeometry, uv: Point2) -> Option<FinitePoint2> {
     let point = match surface {
         SolvedSurfaceGeometry::Plane(_) => Point2::new(uv.u * MM_PER_METRE, uv.v * MM_PER_METRE),
@@ -132,9 +108,6 @@ fn ir_parameters(surface: &SolvedSurfaceGeometry, uv: Point2) -> Option<FinitePo
     FinitePoint2::new(point)
 }
 
-/// The model-space polyline of the `SP_CURVE` node `sp`, restricted to
-/// `range` of its parameter when stated. Absent when the support or the
-/// parameter-space curve does not resolve.
 pub(crate) fn sample(
     ctx: &DecodeContext<'_>,
     nodes: &Nodes<'_>,
@@ -199,20 +172,10 @@ pub(crate) fn sample(
 /// (`docs/formats/solidedge.md` §12).
 const SPINE_PARAMETER_DEPARTURE: f64 = 0.03;
 
-/// Coarse stations of the search for the spine parameter of one edge end.
 const STATION_SEEDS: u32 = 16;
 
-/// Interval reductions of the search for the spine parameter of one edge end.
 const STATION_REDUCTIONS: u32 = 64;
 
-/// The model-space polyline of the `SP_CURVE` node `sp` on a blend whose spine
-/// is a chart, between the model-space `ends` of its edge. The stored spine
-/// parameter departs from the parameter of the chart. Each end takes the spine
-/// parameter whose blend point is nearest to it, and the departure varies
-/// linearly between the ends. The section parameter runs from either support,
-/// and the direction that reaches both ends closest is read. Absent when the
-/// support is not such a blend, the stored curve is rational, or an evaluation
-/// fails.
 pub(crate) fn sample_on_chart_blend(
     ctx: &DecodeContext<'_>,
     nodes: &Nodes<'_>,
@@ -280,12 +243,12 @@ pub(crate) fn sample_on_chart_blend(
             for ((departure, uv), vertex) in departures.iter_mut().zip(stated).zip(vertices) {
                 let v = if reversed { 1.0 - uv.v } else { uv.v };
                 let reach = SPINE_PARAMETER_DEPARTURE * (uv.u - base).abs();
-                let (u, distance) = nearest_station(uv.u, reach, |u| {
+                let nearest = nearest_station(uv.u, reach, |u| {
                     Ok(surface_point(Point2::new(u, v))?
                         .map_or(f64::INFINITY, |point| point.distance(vertex)))
                 })?;
-                *departure = u - uv.u;
-                miss = miss.max(distance);
+                *departure = nearest.parameter - uv.u;
+                miss = miss.max(nearest.value);
             }
             if miss.is_finite() && best.is_none_or(|(known, _, _)| miss < known) {
                 best = Some((miss, departures, reversed));
@@ -301,51 +264,32 @@ pub(crate) fn sample_on_chart_blend(
     sample_polyline(ctx, &pcurve, range, target, true, surface_point)
 }
 
-/// The parameter within `reach` of `centre` where `distance` is least, with
-/// that distance.
+/// The least `distance` within `reach` of `centre`, which is preferred among
+/// equals.
 fn nearest_station(
     centre: f64,
     reach: f64,
     distance: impl Fn(f64) -> Result<f64, CodecError>,
-) -> Result<(f64, f64), CodecError> {
-    let mut best = (centre, distance(centre)?);
+) -> Result<Minimum, CodecError> {
+    let centre = Minimum {
+        parameter: centre,
+        value: distance(centre)?,
+    };
     if reach.is_nan() || reach <= 0.0 {
-        return Ok(best);
+        return Ok(centre);
     }
-    let step = 2.0 * reach / f64::from(STATION_SEEDS);
-    for seed in 0..=STATION_SEEDS {
-        let at = centre - reach + step * f64::from(seed);
-        let found = distance(at)?;
-        if found < best.1 {
-            best = (at, found);
-        }
-    }
-    let [mut low, mut high] = [
-        (best.0 - step).max(centre - reach),
-        (best.0 + step).min(centre + reach),
-    ];
-    for _ in 0..STATION_REDUCTIONS {
-        let third = (high - low) / 3.0;
-        let [left, right] = [low + third, high - third];
-        let [at_left, at_right] = [distance(left)?, distance(right)?];
-        for found in [(left, at_left), (right, at_right)] {
-            if found.1 < best.1 {
-                best = found;
-            }
-        }
-        if at_left <= at_right {
-            high = right;
-        } else {
-            low = left;
-        }
-    }
-    Ok(best)
+    let least = sampled(
+        [centre.parameter - reach, centre.parameter + reach],
+        STATION_SEEDS,
+        STATION_REDUCTIONS,
+        f64::NEG_INFINITY,
+        distance,
+    )?;
+    Ok(least
+        .filter(|least| least.value < centre.value)
+        .unwrap_or(centre))
 }
 
-/// The polynomial `curve` with its first coordinate moved by a departure that
-/// varies linearly over `range`, and its second coordinate `v` read as `1 - v`
-/// when `reversed`. A spline reproduces a linear function from its values at
-/// the knot averages of its poles.
 fn departed_lane(
     curve: &PcurveNurbs,
     [low, high]: [f64; 2],
@@ -369,7 +313,6 @@ fn departed_lane(
     Some(departed)
 }
 
-/// The knot domain of `pcurve` restricted to `range`.
 fn active_range(pcurve: &PcurveNurbs, range: Option<[f64; 2]>) -> Option<[f64; 2]> {
     let knots = pcurve.knots();
     let degree = usize::try_from(pcurve.degree()).ok()?;
@@ -379,9 +322,6 @@ fn active_range(pcurve: &PcurveNurbs, range: Option<[f64; 2]>) -> Option<[f64; 2
     (low.is_finite() && high.is_finite() && low < high).then_some([low, high])
 }
 
-/// Samples `pcurve`, in the IR's parameters of `support`, over `range` (its
-/// knot domain when absent) and bisects every segment whose midpoint departs
-/// from its chord by more than `target`.
 fn polyline(
     ctx: &DecodeContext<'_>,
     support: &SolvedSurfaceGeometry,
@@ -459,8 +399,6 @@ fn sample_polyline(
     let mut refined_parameters = vec![parameters[0]];
     let mut refined_points = vec![points[0]];
     for index in 1..parameters.len() {
-        // Every segment still to seed and every pending segment keeps at
-        // least its end point.
         let reserved = parameters.len() - 1 - index;
         let mut pending = vec![(
             parameters[index - 1],
@@ -494,8 +432,6 @@ fn sample_polyline(
                     {
                         Some(point)
                     } else {
-                        // A segment at the bisection cap is kept; the stated
-                        // tolerance covers its departure.
                         fit_tolerance = fit_tolerance.max(distance);
                         departure = departure.max(distance);
                         None
@@ -557,10 +493,9 @@ mod tests {
     #[test]
     fn a_station_search_stays_within_its_reach() {
         for (least, expected) in [(1.032, 1.03), (0.968, 0.97), (1.011, 1.011)] {
-            let (station, distance) =
-                nearest_station(1.0, 0.03, |at| Ok((at - least).abs())).unwrap();
-            assert!((station - expected).abs() < EPS_POINT);
-            assert!((distance - (least - expected).abs()).abs() < EPS_POINT);
+            let nearest = nearest_station(1.0, 0.03, |at| Ok((at - least).abs())).unwrap();
+            assert!((nearest.parameter - expected).abs() < EPS_POINT);
+            assert!((nearest.value - (least - expected).abs()).abs() < EPS_POINT);
         }
     }
 

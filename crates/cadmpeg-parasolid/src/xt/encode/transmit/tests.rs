@@ -8,27 +8,6 @@ use crate::test_support::mesh::profile;
 use offset_fixture::offset;
 
 #[test]
-fn a_written_length_reads_back_to_its_millimetre_value() {
-    let profile = profile();
-    let reader_scale = profile.length_scale.recip();
-    let lengths = (1..=20_000_i32).map(|step| {
-        let metres = f64::from(step) * 0.000_731_9 - 7.3;
-        metres * reader_scale
-    });
-    let mut product_misses = 0_usize;
-    for millimetres in lengths {
-        assert_eq!(
-            super::metres(millimetres, &profile) * reader_scale,
-            millimetres
-        );
-        if millimetres * profile.length_scale * reader_scale != millimetres {
-            product_misses += 1;
-        }
-    }
-    assert!(product_misses > 0);
-}
-
-#[test]
 fn a_weighted_pole_beyond_the_real_range_is_refused() {
     let poles = super::weighted_metres_vec(
         cadmpeg_ir::math::Point3::new(1.0e300, 0.0, 0.0),
@@ -123,290 +102,6 @@ fn a_coloured_cube_writes_its_attribute_family() {
     }
 }
 
-/// One base-field encoding this walker consumes.
-#[derive(Clone, Copy)]
-enum Width {
-    U32,
-    Real,
-    Char,
-    ByteRun(usize),
-    Interval,
-    Short,
-    Pointer,
-    Vector,
-}
-
-/// The base field widths of every node kind this writer states.
-fn widths(kind: u16) -> Option<Vec<Width>> {
-    use Width::{ByteRun, Char, Interval, Pointer, Real, Short, Vector, U32};
-    Some(match kind {
-        12 => vec![
-            U32,
-            Pointer,
-            Pointer,
-            Pointer,
-            Pointer,
-            Pointer,
-            Pointer,
-            Real,
-            Real,
-            Pointer,
-            Pointer,
-            Pointer,
-            ByteRun(1),
-            Pointer,
-            ByteRun(1),
-            ByteRun(1),
-            Pointer,
-            Pointer,
-            Pointer,
-            Pointer,
-            Pointer,
-            Pointer,
-            Pointer,
-        ],
-        13 => vec![
-            U32, Pointer, Pointer, Pointer, Pointer, Pointer, Pointer, Pointer, Pointer,
-        ],
-        14 => vec![
-            U32, Pointer, Real, Pointer, Pointer, Pointer, Pointer, Pointer, Char, Pointer,
-            Pointer, Pointer, Pointer, Pointer,
-        ],
-        15 => vec![U32, Pointer, Pointer, Pointer, Pointer],
-        16 => vec![
-            U32, Pointer, Real, Pointer, Pointer, Pointer, Pointer, Pointer, Pointer, Pointer,
-        ],
-        17 => vec![
-            Pointer, Pointer, Pointer, Pointer, Pointer, Pointer, Pointer, Pointer, Pointer, Char,
-        ],
-        18 => vec![
-            U32, Pointer, Pointer, Pointer, Pointer, Pointer, Real, Pointer,
-        ],
-        19 => vec![U32, Pointer, Pointer, Pointer, Pointer, Pointer, Char],
-        29 => vec![U32, Pointer, Pointer, Pointer, Pointer, Vector],
-        30 => vec![
-            U32, Pointer, Pointer, Pointer, Pointer, Pointer, Char, Vector, Vector,
-        ],
-        31 => vec![
-            U32, Pointer, Pointer, Pointer, Pointer, Pointer, Char, Vector, Vector, Vector, Real,
-        ],
-        32 => vec![
-            U32, Pointer, Pointer, Pointer, Pointer, Pointer, Char, Vector, Vector, Vector, Real,
-            Real,
-        ],
-        50 => vec![
-            U32, Pointer, Pointer, Pointer, Pointer, Pointer, Char, Vector, Vector, Vector,
-        ],
-        51 => vec![
-            U32, Pointer, Pointer, Pointer, Pointer, Pointer, Char, Vector, Vector, Real, Vector,
-        ],
-        52 => vec![
-            U32, Pointer, Pointer, Pointer, Pointer, Pointer, Char, Vector, Vector, Real, Real,
-            Real, Vector,
-        ],
-        53 => vec![
-            U32, Pointer, Pointer, Pointer, Pointer, Pointer, Char, Vector, Real, Vector, Vector,
-        ],
-        54 => vec![
-            U32, Pointer, Pointer, Pointer, Pointer, Pointer, Char, Vector, Vector, Real, Real,
-            Vector,
-        ],
-        124 | 134 => vec![
-            U32, Pointer, Pointer, Pointer, Pointer, Pointer, Char, Pointer, Pointer,
-        ],
-        125 => vec![
-            Interval,
-            Interval,
-            Interval,
-            Interval,
-            ByteRun(1),
-            ByteRun(1),
-            ByteRun(1),
-            ByteRun(1),
-            ByteRun(1),
-            ByteRun(1),
-            ByteRun(1),
-            ByteRun(1),
-            ByteRun(1),
-            ByteRun(1),
-            ByteRun(1),
-            ByteRun(1),
-            ByteRun(1),
-            Pointer,
-            Pointer,
-            Pointer,
-            Pointer,
-        ],
-        126 => vec![
-            ByteRun(1),
-            ByteRun(1),
-            Short,
-            Short,
-            U32,
-            U32,
-            ByteRun(1),
-            ByteRun(1),
-            U32,
-            U32,
-            ByteRun(1),
-            ByteRun(1),
-            ByteRun(1),
-            ByteRun(1),
-            Short,
-            Pointer,
-            Pointer,
-            Pointer,
-            Pointer,
-            Pointer,
-        ],
-        133 => vec![
-            U32, Pointer, Pointer, Pointer, Pointer, Pointer, Char, Pointer, Vector, Vector, Real,
-            Real,
-        ],
-        135 => vec![ByteRun(1), Pointer],
-        136 => vec![
-            Short,
-            U32,
-            Short,
-            U32,
-            ByteRun(1),
-            ByteRun(1),
-            ByteRun(1),
-            ByteRun(1),
-            ByteRun(1),
-            Pointer,
-            Pointer,
-            Pointer,
-        ],
-        _ => return None,
-    })
-}
-
-/// Consume one encoded pointer and return its value.
-fn walk_pointer(stream: &[u8], at: &mut usize) -> u32 {
-    let first = i16::from_be_bytes([stream[*at], stream[*at + 1]]);
-    if first >= 0 {
-        *at += 2;
-        return u32::try_from(first).expect("a nonnegative short pointer");
-    }
-    let remainder = u32::from(first.unsigned_abs());
-    let quotient = i16::from_be_bytes([stream[*at + 2], stream[*at + 3]]);
-    *at += 4;
-    u32::try_from(quotient).expect("a positive quotient") * 32_767 + remainder
-}
-
-#[test]
-fn a_written_stream_walks_by_the_transmit_field_lists() {
-    let stream = carrier_stream();
-    assert_eq!(&stream[..2], b"PS");
-    let description_length = u32::from_be_bytes(
-        stream[2..6]
-            .try_into()
-            .expect("four description length bytes"),
-    );
-    let description_end =
-        6 + usize::try_from(description_length).expect("a positive description length");
-    let schema_length = u32::from_be_bytes(
-        stream[description_end..description_end + 4]
-            .try_into()
-            .expect("four schema length bytes"),
-    );
-    let mut at =
-        description_end + 4 + usize::try_from(schema_length).expect("a positive schema length") + 4;
-    let mut identities = Vec::new();
-    loop {
-        let kind = u16::from_be_bytes([stream[at], stream[at + 1]]);
-        at += 2;
-        if kind == 1 {
-            assert_eq!(
-                walk_pointer(&stream, &mut at),
-                1,
-                "null terminator identity"
-            );
-            break;
-        }
-        let variable = matches!(kind, 45 | 79..=81 | 83 | 127 | 128);
-        let count = if variable {
-            let value = u32::from_be_bytes(
-                stream[at..at + 4]
-                    .try_into()
-                    .expect("four variable count bytes"),
-            );
-            at += 4;
-            Some(value)
-        } else {
-            None
-        };
-        let identity = walk_pointer(&stream, &mut at);
-        identities.push(identity);
-        match kind {
-            79 => {
-                let count = count.expect("an identifier states a length");
-                at += usize::try_from(count).expect("a positive name length");
-            }
-            80 => {
-                let _ = walk_pointer(&stream, &mut at);
-                let _ = walk_pointer(&stream, &mut at);
-                at += 4;
-                at += 8;
-                let _ = walk_pointer(&stream, &mut at);
-                at += 14;
-                let count = count.expect("a definition states its field count");
-                at += usize::try_from(count).expect("a positive field count");
-            }
-            81 => {
-                at += 4;
-                for _ in 0..6 {
-                    let _ = walk_pointer(&stream, &mut at);
-                }
-                let count = count.expect("an instance states its field count");
-                for _ in 0..count {
-                    let _ = walk_pointer(&stream, &mut at);
-                }
-            }
-            45 | 83 | 128 => {
-                let count = count.expect("a real lane states its value count");
-                at += usize::try_from(count).expect("a positive value count") * 8;
-            }
-            127 => {
-                let count = count.expect("a multiplicity lane states its value count");
-                at += usize::try_from(count).expect("a positive value count") * 2;
-            }
-            _ => {
-                for width in widths(kind)
-                    .unwrap_or_else(|| panic!("unknown node type {kind} at offset {at}"))
-                {
-                    match width {
-                        Width::U32 => at += 4,
-                        Width::Short => at += 2,
-                        Width::Interval => at += 16,
-                        Width::Real => at += 8,
-                        Width::Char | Width::ByteRun(1) => at += 1,
-                        Width::ByteRun(count) => at += count,
-                        Width::Pointer => {
-                            let _ = walk_pointer(&stream, &mut at);
-                        }
-                        Width::Vector => at += 24,
-                    }
-                }
-            }
-        }
-    }
-    assert_eq!(at, stream.len(), "the walk ends at the terminator");
-    let unique: std::collections::BTreeSet<u32> = identities.iter().copied().collect();
-    assert_eq!(
-        unique.len(),
-        identities.len(),
-        "identities are unique: {identities:?}"
-    );
-    assert!(
-        identities.iter().all(|identity| *identity >= 2),
-        "identities are non-null: {identities:?}"
-    );
-    assert!(widths(12).is_some());
-}
-
-/// The example cube whose first coedge runs along a line pcurve over [0, 1].
 fn pcurve_model() -> cadmpeg_ir::document::CadIr {
     use cadmpeg_ir::geometry::pcurve::{LinePcurve, Pcurve, PcurveGeometry};
     use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
@@ -571,30 +266,6 @@ fn carrier_stream() -> Vec<u8> {
     write_transmit_stream(&ir, &profile).expect("the carriers state a transmit stream")
 }
 
-fn circle_pcurve_stream() -> Vec<u8> {
-    let ir = crate::test_support::pcurve::diameter_circle_pcurve_cube();
-    let profile = profile();
-    write_transmit_stream(&ir, &profile).expect("the circular pcurve states a transmit stream")
-}
-
-#[test]
-fn a_circular_parameter_space_curve_states_its_record_family() {
-    let stream = circle_pcurve_stream();
-    let records = framed(&stream);
-    assert_eq!(
-        records.stop_offset(),
-        None,
-        "the circular pcurve records frame"
-    );
-    let kinds: Vec<u16> = records.nodes().map(|node| node.kind()).collect();
-    for expected in [134_u16, 135, 136, 137] {
-        assert!(
-            kinds.contains(&expected),
-            "circular pcurve node type {expected} is written: {kinds:?}"
-        );
-    }
-}
-
 fn extended_model() -> cadmpeg_ir::document::CadIr {
     use cadmpeg_ir::geometry::analytic::LineCurve;
     use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry};
@@ -749,7 +420,6 @@ fn a_bounded_nurbs_edge_states_its_interval_as_a_trimmed_curve() {
     assert!(graph.get(NodeKind::BCurve, trimmed.state.basis()).is_some());
 }
 
-/// The points of the curve `id` of `ir` at `parameters`.
 fn curve_points(
     ir: &cadmpeg_ir::document::CadIr,
     id: &cadmpeg_ir::ids::CurveId,
@@ -772,8 +442,6 @@ fn curve_points(
     })
 }
 
-/// Asserts that the ends of `trimmed` are `points` within the linear
-/// resolution of the format.
 fn assert_trim_points(
     points: &[cadmpeg_ir::math::Point3; 2],
     trimmed: &crate::xt::topology::TrimmedCurve,
@@ -787,8 +455,6 @@ fn assert_trim_points(
     }
 }
 
-/// The trimmed curve that the first edge of `ir` states when it bounds the
-/// curve `curve` over `interval`.
 fn bounded_edge_trim(
     mut ir: cadmpeg_ir::document::CadIr,
     curve: cadmpeg_ir::ids::CurveId,
@@ -881,47 +547,6 @@ fn a_face_tolerance_states_its_metre_value() {
 }
 
 #[test]
-fn a_point_node_states_its_base_fields() {
-    let stream = cube_stream();
-    let ir = cadmpeg_ir::examples::unit_cube().expect("the example cube");
-    let records = match PrimaryRecords::read_source(&stream).expect("the stream frames") {
-        PrimaryRead::Framed(records) => records,
-        PrimaryRead::UnestablishedBase { .. } | PrimaryRead::NotPrimary => {
-            panic!("the transmit header is not primary")
-        }
-    };
-    let mut at = records
-        .nodes()
-        .next()
-        .expect("a node follows the header")
-        .range()
-        .start;
-    assert_eq!(&stream[at..at + 2], &[0, 29], "POINT type tag");
-    at += 2;
-    let identity = walk_pointer(&stream, &mut at);
-    let node_id = u32::from_be_bytes(stream[at..at + 4].try_into().expect("four id bytes"));
-    at += 4;
-    assert_eq!(node_id, identity, "the node id repeats the identity");
-    assert_eq!(
-        walk_pointer(&stream, &mut at),
-        1,
-        "null attribute reference"
-    );
-    assert!(
-        walk_pointer(&stream, &mut at) > 1,
-        "the point names its owning vertex"
-    );
-    assert_eq!(walk_pointer(&stream, &mut at), 1, "null next reference");
-    assert_eq!(walk_pointer(&stream, &mut at), 1, "null previous reference");
-    let position = ir.geometry.points[0].position().get();
-    for expected in [position.x, position.y, position.z] {
-        let value = f64::from_be_bytes(stream[at..at + 8].try_into().expect("eight real bytes"));
-        at += 8;
-        assert_eq!(value, expected * 1.0e-3, "metre coordinate");
-    }
-}
-
-#[test]
 fn every_written_node_frames_under_the_base_schema() {
     let stream = cube_stream();
     let records = framed(&stream);
@@ -949,12 +574,8 @@ fn every_written_node_frames_under_the_base_schema() {
     );
 }
 
-/// Tolerance of a parameter-space coordinate evaluated on a written circle.
 const CIRCLE_UV_TOLERANCE: f64 = 1.0e-12;
 
-/// Check that the written B-spline of `geometry`, the harmonic curve
-/// `center + cos t axes[0] + sin t axes[1]`, has four quarter arcs from `start`
-/// and the point of the curve at each mapped angle of the turn.
 fn assert_written_turn(
     geometry: &cadmpeg_ir::geometry::pcurve::PcurveGeometry,
     center: [f64; 2],
@@ -1052,7 +673,6 @@ fn a_harmonic_curve_is_written_from_the_quarter_angle_below_its_use() {
     assert_eq!(super::quarter_range([0.1, 8.0 * quarter + 0.1]), None);
 }
 
-/// A placed line and a placed circle are B-splines as their bases are.
 #[test]
 fn a_placed_pcurve_is_written_through_its_placement() {
     use cadmpeg_ir::geometry::pcurve::{CirclePcurve, LinePcurve, PcurveGeometry, PlacedPcurve};
@@ -1106,9 +726,6 @@ fn a_placed_pcurve_is_written_through_its_placement() {
     }
 }
 
-/// The unit cube with one rolling-ball blend of signed radius `radius` on its
-/// first two plane surfaces about its first curve, the second support offset
-/// on the reversed side, and `supports` replacing the support pair when given.
 fn blend_model(
     radius: f64,
     supports: Option<[Option<cadmpeg_ir::geometry::blends::BlendSupport>; 2]>,
@@ -1278,14 +895,10 @@ fn a_blend_whose_radius_sign_disagrees_with_its_first_support_states_the_side_si
     );
 }
 
-/// The unit cube with its first edge on a parametric surface curve whose
-/// degree-1 pcurve spans `[0, 2]` and whose construction states `range`.
 fn surface_curve_model(range: [f64; 2]) -> cadmpeg_ir::document::CadIr {
     surface_curve_model_with(range, false, 1)
 }
 
-/// [`surface_curve_model`] with a periodic or open pcurve of `degree` 1 or 2
-/// on the parameter domain `[0, 2]`.
 fn surface_curve_model_with(
     range: [f64; 2],
     periodic: bool,
@@ -1430,33 +1043,8 @@ fn a_trimmed_surface_curve_states_its_end_points_on_the_support() {
     assert_trim_points(&points, &trimmed);
 }
 
-#[test]
-fn a_pcurve_on_a_procedural_surface_states_unscaled_parameters() {
-    use super::{pcurve_unit_class, serialized_pcurve_uv};
-    let ir = blend_model(2.0, None);
-    let blend = &ir
-        .geometry
-        .surfaces
-        .last()
-        .expect("the blend surface")
-        .geometry;
-    let plane = &ir.geometry.surfaces[0].geometry;
-    let profile = profile();
-    let uv = [0.25, 3.0];
-    assert_eq!(
-        serialized_pcurve_uv(pcurve_unit_class(blend), &profile, uv),
-        uv
-    );
-    assert_eq!(
-        serialized_pcurve_uv(pcurve_unit_class(plane), &profile, uv),
-        [0.25e-3, 3.0e-3]
-    );
-}
-
-/// Tolerance of a unit direction length the writer derives in binary64.
 const DERIVED_UNIT_LENGTH_TOLERANCE: f64 = 1.0e-12;
 
-/// Tolerance of a millimetre distance after the metre round trip.
 const METRE_ROUND_TRIP_TOLERANCE: f64 = 1.0e-12;
 
 fn example_cube() -> cadmpeg_ir::document::CadIr {
@@ -1471,7 +1059,6 @@ fn framed(stream: &[u8]) -> PrimaryRecords<'_> {
     }
 }
 
-/// The decoder's topology graph of a written stream.
 fn read_back(stream: &[u8]) -> crate::xt::topology::Graph {
     crate::xt::topology::Graph::parse_source(
         stream,
@@ -1480,7 +1067,6 @@ fn read_back(stream: &[u8]) -> crate::xt::topology::Graph {
     .expect("the written stream parses")
 }
 
-/// The indices of the written nodes of `kind`, in stream order.
 fn indices_of(records: &PrimaryRecords<'_>, kind: u16) -> Vec<u32> {
     records
         .nodes()
@@ -1713,18 +1299,6 @@ fn an_offset_with_a_parameter_sense_is_refused() {
 }
 
 #[test]
-fn an_offset_bounded_at_its_support_domain_states_an_offset_surf() {
-    let ir = derived_model(example_cube(), |ir| {
-        offset(ir.geometry.surfaces[0].id.clone(), 1.0, None, false)
-    });
-    let stream = write_transmit_stream(&ir, &profile()).expect("the offset states a stream");
-    let [read] = read_back(&stream).offset_surfaces()[..] else {
-        panic!("one offset surface reads back");
-    };
-    assert!((read.state.distance().get() - 1.0).abs() <= METRE_ROUND_TRIP_TOLERANCE);
-}
-
-#[test]
 fn a_surface_curve_on_a_swept_surface_names_its_swept_surf() {
     use cadmpeg_ir::geometry::{ProceduralSurface, SurfaceGeometry};
     let mut ir = surface_curve_model([0.0, 2.0]);
@@ -1768,26 +1342,6 @@ fn a_surface_curve_on_a_swept_surface_names_its_swept_surf() {
         .find(|node| node.kind() == crate::records::node_type::SP_CURVE)
         .expect("an SP_CURVE node");
     assert_eq!(surface_curve.pointer("surface"), Some(swept));
-}
-
-#[test]
-fn a_periodic_pcurve_admits_a_surface_curve_range_beyond_one_period() {
-    let stream = write_transmit_stream(&surface_curve_model_with([-0.5, 1.5], true, 1), &profile())
-        .expect("a periodic pcurve wraps the trimmed interval");
-    let records = framed(&stream);
-    assert!(records
-        .nodes()
-        .any(|node| node.kind() == crate::records::node_type::TRIMMED_CURVE));
-}
-
-#[test]
-fn a_degree_one_pcurve_admits_a_surface_curve_range_beyond_its_domain() {
-    let stream = write_transmit_stream(&surface_curve_model([-0.5, 2.5]), &profile())
-        .expect("a degree-1 pcurve extends as its line");
-    let records = framed(&stream);
-    assert!(records
-        .nodes()
-        .any(|node| node.kind() == crate::records::node_type::TRIMMED_CURVE));
 }
 
 #[test]

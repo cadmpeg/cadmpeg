@@ -112,7 +112,6 @@ use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 use std::collections::{HashMap, HashSet};
 
-/// Which prerequisites product depth needs from Design streams and `.smbh` headers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(crate) enum PrereqMode {
     GeometryOnly,
@@ -121,7 +120,6 @@ pub(crate) enum PrereqMode {
     FullDesign,
 }
 
-/// Design records that parameter-scope decoding reads.
 #[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct ParameterScopeSources<'a> {
     pub(crate) entities: &'a [crate::records::entity_header::DesignEntityHeader],
@@ -144,8 +142,6 @@ pub(crate) struct DecodedParameterScopes {
 }
 
 #[cfg(test)]
-/// Decode every canonical sketch or construction-operation scope, including
-/// scopes that own no parameters and therefore have no owner-frame backlink.
 pub(crate) fn decode_parameter_scopes(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan,
@@ -154,8 +150,6 @@ pub(crate) fn decode_parameter_scopes(
     decode_parameter_scopes_with_mode(ctx, scan, sources, PrereqMode::FullDesign)
 }
 
-/// Decode parameter scopes according to `mode`, parallelizing both across streams
-/// and across candidate header chunks inside each stream.
 pub(crate) fn decode_parameter_scopes_with_mode(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan,
@@ -275,8 +269,6 @@ struct HeaderChunkOutput {
     losses: Vec<cadmpeg_ir::report::loss::LossNote>,
     work_plane_inferred_axes: HashMap<String, (u64, [u8; 2])>,
     direct_joint_origin_offsets: HashSet<u64>,
-    /// The frames of identity carriers by scope offset, for
-    /// `fill_identity_joint_origins`.
     identity_joint_origins: HashMap<u64, scope::DesignJointOriginTransform>,
 }
 
@@ -634,9 +626,6 @@ fn decode_header_chunk(
             &scope,
             stream_types,
         ));
-        // Alignment and component-pattern scopes prove their occurrence
-        // paths with parameter-owner backlinks. Read those headers only
-        // when the model has carriers that can use them.
         let parameter_owners = if mode == PrereqMode::GeometryOnly
             && !component_occurrences.is_empty()
             && matches!(
@@ -1655,8 +1644,6 @@ fn first_marked_reference_offsets(frame: &[u8]) -> HashMap<u32, usize> {
     first_at
 }
 
-/// Byte offsets of the primary record frames that each Design stream's
-/// `MetaStream` record index names, keyed by native stream scope.
 pub(crate) fn design_primary_frame_offsets(
     scan: &crate::container::ContainerScan,
 ) -> Result<std::collections::HashSet<(String, u64)>, CodecError> {
@@ -1677,8 +1664,6 @@ pub(crate) fn design_primary_frame_offsets(
     Ok(out)
 }
 
-/// Whether any stream holds more than one candidate envelope for the same
-/// parameter-scope record index.
 pub(crate) fn has_duplicate_scope_keys(scopes: &[DesignParameterScope]) -> bool {
     let mut seen = HashSet::with_capacity(scopes.len());
     scopes.iter().any(|scope| {
@@ -1687,25 +1672,6 @@ pub(crate) fn has_duplicate_scope_keys(scopes: &[DesignParameterScope]) -> bool 
     })
 }
 
-/// Admit one envelope for every logical scope identity.
-///
-/// Some Design streams retain more than one complete envelope for one record
-/// index. An envelope is history-bound when it resolves to one ASM state pair
-/// through the history header links. Binding output is not read, so selection
-/// does not depend on whether history binding ran. Exactly one history-bound
-/// envelope is authoritative. Several envelopes bound to one ASM state pair,
-/// with no primary-indexed envelope, are selected as unbound envelopes.
-/// Otherwise, with none history-bound, the later
-/// envelope is authoritative when the envelopes are equivalent or differ only
-/// in their tail state bytes or Thread companion suppression flags; else the
-/// primary-indexed envelope; else the later envelope when the envelopes differ
-/// only in their tail flags. Where that later envelope stores no flags and no
-/// companion suppression flag, it takes the flags of the latest earlier
-/// envelope that stores them before its own start. Groups are resolved in record order,
-/// so their notes and the first unresolved group are the same on every decode.
-/// An unresolved group remains an error. Position envelopes without ordered
-/// references take no part in a group that has other envelopes, and an
-/// unresolved group of them alone is not decoded.
 pub(crate) fn admit_history_bound_scope_variants(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     scopes: &mut Vec<DesignParameterScope>,
@@ -1781,8 +1747,6 @@ pub(crate) fn admit_history_bound_scope_variants(
                 bound.push((*index, (state_id, previous_state_id)));
             }
         }
-        // Without a history binding, the envelope that the stream's primary
-        // record index names is the live one when it is unique in the group.
         let mut primary = indices.iter().copied().filter(|index| {
             let scope = &scopes[*index];
             native_stream(&scope.id).is_some_and(|stream| {
@@ -1797,8 +1761,6 @@ pub(crate) fn admit_history_bound_scope_variants(
         let (history_bound, multiple_history_bounds) = match bound.as_slice() {
             [] => (None, false),
             [(index, _)] => (Some(*index), false),
-            // Envelopes bound to the same ASM transition are copies of one
-            // record state, so the binding does not choose between them.
             _ if one_transition && primary_indexed.is_none() => (None, false),
             [(index, _), ..] => (Some(*index), true),
         };
@@ -1839,8 +1801,6 @@ pub(crate) fn admit_history_bound_scope_variants(
                     .push(flags_only_group(scopes, indices, later).1);
                 later
             }
-            // Several envelopes resolve to ASM transitions, so two copies of
-            // one payload can be bound to different transitions.
             (Some(_), true, Some(keep), _) => {
                 superseded.primary_indexed = superseded
                     .primary_indexed
@@ -1900,9 +1860,6 @@ pub(crate) fn admit_history_bound_scope_variants(
     Ok(superseded)
 }
 
-/// The flags that the `keep` envelope of a group that differs only in its tail
-/// state takes from the latest earlier envelope that stores them before the
-/// start of `keep`, where `keep` stores none, and the loss note of the group.
 fn flags_only_group(
     scopes: &[DesignParameterScope],
     indices: &[usize],
@@ -1989,16 +1946,9 @@ fn flags_only_group(
     (carried.map(|(_, flags)| flags), note)
 }
 
-/// Duplicate scope envelopes that admission did not decode.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub(crate) struct SupersededScopeEnvelopes {
-    /// Envelopes not decoded because the primary-indexed envelope of their
-    /// record was, and that differ from it in payload, including their tail
-    /// state, or, where several are history-bound, in their current or
-    /// effective preceding history state.
     pub(crate) primary_indexed: usize,
-    /// One note for each record whose envelopes differ only in their tail
-    /// state bytes or lane flags, or whose Position envelopes were not decoded.
     pub(crate) tail_flags: Vec<String>,
 }
 
@@ -2017,23 +1967,14 @@ impl SupersededScopeEnvelopes {
     }
 }
 
-/// How two same-index scope envelopes compare, from closest to farthest.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum EnvelopeComparison {
-    /// One serialization of the same logical scope.
     Equivalent,
-    /// The envelopes differ only in their tail state bytes or in the
-    /// suppression flag of their Thread companion tail.
     StateBytes,
-    /// The envelopes differ only in their tail state bytes and lane flags,
-    /// or only some of them store tail state.
     TailFlags,
     Different,
 }
 
-/// The envelopes of `indices`, other than `keep`, that differ from `keep` in
-/// payload or, with `histories`, in their current or effective preceding
-/// history state.
 fn envelopes_differing_from(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     scopes: &[DesignParameterScope],
@@ -2065,10 +2006,6 @@ fn envelopes_differing_from(
     Ok(differing)
 }
 
-/// Compare two same-index scope envelopes after removing source-location,
-/// dynamic-class and history-state fields. Source locations are the
-/// `*_offset` and `*_offsets` fields, every integer `offset`, and the byte
-/// positions `prefix_end` and `start_frame_end`.
 fn compare_scope_variant_payloads(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     left: &DesignParameterScope,
@@ -2123,10 +2060,6 @@ fn strip_scope_variant_provenance(
             }
         }
         serde_json::Value::Object(fields) => {
-            // An integer `offset` is a byte location: the `offset` of a
-            // located value (`Located`, `RecordedValue`) and of a Hole's
-            // standard-name block. A float `offset` (an alignment vector) is
-            // geometry and stays compared.
             let located = fields.get("offset").is_some_and(serde_json::Value::is_u64);
             fields.retain(|key, _| {
                 if key.ends_with("_offset")
@@ -2163,9 +2096,6 @@ fn strip_scope_variant_provenance(
     Ok(())
 }
 
-/// Skip the payload prologue at `at`: a leading-block presence byte and the
-/// property block. The leading-block byte belongs to classes that write one,
-/// so this reader only steps over it.
 pub(in crate::design::decode) fn payload_prologue(
     bytes: &[u8],
     at: usize,
@@ -2174,9 +2104,6 @@ pub(in crate::design::decode) fn payload_prologue(
     Some(PropertyBlock::read(bytes.get(..end)?, at.checked_add(1)?)?.end())
 }
 
-/// Every indexed-record header that can open a parameter scope: a scope is
-/// delimited by two headers carrying its record index, so the last header of an
-/// index opens nothing.
 pub(super) fn parameter_scope_candidate_headers(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
@@ -2258,8 +2185,6 @@ enum ScopeTailForm {
     TypedExtended,
 }
 
-/// The tail length and the frame end of a rigid-group record whose frame
-/// matches the ordinary layout up to an unadmitted tail.
 fn unparsed_rigid_group_frame(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
@@ -2384,12 +2309,9 @@ fn unparsed_rigid_group_frame(
     Some((paired.checked_sub(kind_end)?, paired))
 }
 
-/// The tail offsets of the timeline state of a feature item tail.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct TailStateAt {
-    /// Tail offset of the three state bytes.
     pub(super) state: usize,
-    /// Tail offset of the no-result flag; the rolled-back flag follows it.
     pub(super) flags: usize,
 }
 
@@ -2440,9 +2362,6 @@ fn typed_scope_tail(
     })
 }
 
-/// The bytes before the paired header in which the feature-family name of a
-/// scope starts: the longest typed tail, a label of 256 UTF-16 code units, and
-/// an LP-UTF16 name of 256 code units.
 const SCOPE_NAME_SCAN_LEN: usize =
     typed_tail::LEN + crate::bytes::TYPED_LOCAL_REFERENCE_LEN + 2 * 256 + 4 + 2 * 256;
 
@@ -2476,8 +2395,6 @@ pub(in crate::design::decode) fn parse_parameter_scope_with_type_guid(
     )
 }
 
-/// Parse a scope with the type GUID of its class and the version of the
-/// operation base type.
 pub(super) fn parse_registered_parameter_scope(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
@@ -2537,7 +2454,6 @@ pub(super) fn parse_registered_parameter_scope(
             };
             let kind = kind_view.to_owned_string();
             let selected = scope_feature_kind(&kind, type_family.as_ref());
-            // The null GUID of a Position suffix is not the scope's kind.
             if kind == super::position::NULL_GUID
                 && selected
                     .as_ref()
@@ -2621,9 +2537,6 @@ pub(super) fn parse_registered_parameter_scope(
                         record_index,
                     )
                     .is_some()));
-            // An unlabeled tail can carry associated references and a closing
-            // reference too (a joint whose second connector is its component's
-            // origin); no fixed length describes it.
             let named_tail = named_tail
                 || (kind == "Assemble"
                     && label_units == 0
@@ -2655,7 +2568,6 @@ pub(super) fn parse_registered_parameter_scope(
         if confirmed_kind_end != kind_end {
             return None;
         }
-        // The prefix must end at the scope's own one-member reference table.
         let type_family = type_family.filter(|_| {
             paste_table_at.is_none_or(|table_at| table_at.checked_add(4 + 11 + 4) == Some(kind_at))
         });
@@ -2683,8 +2595,6 @@ pub(super) fn parse_registered_parameter_scope(
             u32::MAX => None,
             state_id => Some(i64::from(state_id)),
         };
-        // Every reference in one scope frame uses one spelling; the typed
-        // tail selects the 51-byte typed reference-table entries.
         let typed_canvas =
             kind == scope::DesignFeatureKind::Canvas && tail_length == typed_canvas_tail::LEN;
         let typed_references = matches!(
@@ -2943,14 +2853,7 @@ pub(super) fn parse_registered_parameter_scope(
             None
         };
         let family = design_feature_family(&kind);
-        // A `Sketch` scope carries either the single entity-suffix reference form
-        // or, when the stream's sketch entity headers use the `EntityGenesis`
-        // form, the generic ordered reference table. Both parse here; the entity
-        // binding in `decode_parameter_scopes` requires a unique suffix match.
         let extrude_prologue = if family == Some(DesignFeatureFamily::Extrude) {
-            // The generic scope envelope is independently self-delimiting. An
-            // unrecognized Extrude prologue therefore withholds only the typed
-            // fields, not the scope and its ordered reference table.
             if typed_references {
                 exact_typed_extrude_prologue(bytes, start, *reference_count_at, reference_members)
             } else {
@@ -3110,7 +3013,6 @@ pub(super) fn parse_registered_parameter_scope(
             });
         } else if reciprocal_hole_history.is_some() {
             let [(first_at, first), (second_at, second)] = reciprocal_hole_flags(bytes, &scope)?;
-            // With a Thread member the second flag belongs to the Thread.
             let threaded = scope.reciprocal_hole_member_count() == Some(2);
             scope.companion_suppressed = Some(crate::records::identity::Located {
                 value: first == 1 || (!threaded && second == 1),
@@ -3188,8 +3090,6 @@ pub(super) fn parse_registered_parameter_scope(
     .transpose()
 }
 
-/// The preceding-history offset of a Hole tail that lists the Hole, and the
-/// Thread that owns it when one does, before its companion chain.
 fn reciprocal_hole_tail(tail: &[u8], hole: u32) -> Option<usize> {
     if View::u32_le_at(tail, hole_tail::FEATURE_ORDINAL)? == 0
         || tail.get(hole_tail::ZERO_PREFIX..hole_tail::MEMBER_COUNT)? != [0; 8]
@@ -3218,11 +3118,8 @@ fn reciprocal_hole_members(
     count_at: usize,
     suppression_padding: usize,
 ) -> Option<usize> {
-    /// Length of one marked record reference.
     const REFERENCE: usize = 11;
-    /// The zero byte, suppression flag, and zero byte after the members.
     const FLAG_RUN: usize = 3;
-    /// The preceding history state, two epochs, and the duration.
     const HISTORY_RUN: usize = 20;
     let reference = |at| super::shared_frames::marked_record_reference(tail, at);
     let flag = |at| tail.get(at).is_some_and(|byte| *byte <= 1);
@@ -3293,8 +3190,6 @@ fn reciprocal_hole_suppression_loss(
 ) -> Option<cadmpeg_ir::report::loss::LossNote> {
     let [(first_at, first), (second_at, second)] = reciprocal_hole_flags(bytes, scope)?;
     let threaded = scope.reciprocal_hole_member_count() == Some(2);
-    // A Thread stored with a live Hole is its own suppression state; a live
-    // Thread under a suppressed Hole is the conflict.
     (if threaded { first == 1 && second == 0 } else { first != second }).then(|| {
         let thread = if threaded {
             " The Thread member keeps its own suppression state."
@@ -3308,9 +3203,6 @@ fn reciprocal_hole_suppression_loss(
     })
 }
 
-/// Gives each Thread member of a reciprocal Hole tail the Thread flag of that
-/// tail when the Thread scope stores no suppression of its own, and notes a
-/// Thread flag that disagrees with the Thread scope or names no Thread scope.
 fn bind_reciprocal_hole_thread_suppression(
     bytes: &[u8],
     scopes: &mut [DesignParameterScope],
@@ -3333,8 +3225,6 @@ fn bind_reciprocal_hole_thread_suppression(
             ))
         })
         .collect::<Vec<_>>();
-    // The Hole, marker and Thread flag of each Thread member, when every
-    // reciprocal Hole tail that names it agrees.
     let mut forms = std::collections::HashMap::<u32, Option<(u32, bool, bool)>>::new();
     for (_, thread, _, _, form) in &members {
         forms
@@ -3523,9 +3413,6 @@ fn named_scope_reference(bytes: &[u8], cursor: &mut usize) -> Option<NamedScopeR
     }
 }
 
-/// The custom label of a scope tail: after a nonzero ordinal and a zero
-/// word, an LP-UTF16 string of 1 to 256 code units without control
-/// characters. Returns the label and the tail-relative end of its text.
 pub(in crate::design::decode) fn tail_label(
     bytes: &[u8],
     kind_end: usize,
@@ -3546,18 +3433,12 @@ pub(in crate::design::decode) fn tail_label(
     (!label.chars().any(char::is_control)).then_some((label, end.checked_sub(kind_end)?))
 }
 
-/// A parameter-scope tail in the plain reference spelling.
 struct PlainScopeTail {
     references: scope::DesignNamedScopeReferences,
-    /// Tail offset of the preceding history-state identity.
     previous_history_state_id: usize,
-    /// The timeline state offsets.
     state: TailStateAt,
 }
 
-/// `assemble` is the record index of an `Assemble` scope of the registered
-/// assembly type, whose short tail can also store two associated references,
-/// the first naming the scope, and a closing reference to the scope.
 fn plain_scope_tail(
     bytes: &[u8],
     kind_end: usize,
@@ -3613,9 +3494,7 @@ fn plain_scope_tail(
     )
 }
 
-/// The fields of a plain scope tail before the reference slot.
 struct PlainScopeTailHead<'a> {
-    /// The tail stores a custom label.
     labeled: bool,
     associated: Vec<crate::records::identity::Located<u32>>,
     state_at: usize,
@@ -3623,9 +3502,6 @@ struct PlainScopeTailHead<'a> {
     slot_at: usize,
 }
 
-/// The rest of a plain scope tail after the first tail reference, read with
-/// the reference slot form `slot`, and with a second evaluation epoch where
-/// `second_epoch` holds.
 fn plain_scope_tail_after_slot(
     bytes: &[u8],
     kind_end: usize,
@@ -3782,8 +3658,6 @@ pub(super) fn end_anchored_scope_tail(
         })
 }
 
-/// Type a scope from its class type GUID when that GUID is listed. A
-/// `PathPattern` scope is selected only by its class GUID.
 pub(in crate::design) fn scope_feature_kind(
     stored: &str,
     type_family: Option<&scope::DesignFeatureKind>,
@@ -3809,7 +3683,6 @@ pub(crate) fn parameter_scope_payload_length(scope: &DesignParameterScope) -> Op
         .checked_sub(parameter_scope_label_bytes(scope)?)
 }
 
-/// Byte length of the text of the custom label in the tail of `scope`.
 pub(super) fn parameter_scope_label_bytes(scope: &DesignParameterScope) -> Option<u64> {
     let units = scope
         .label

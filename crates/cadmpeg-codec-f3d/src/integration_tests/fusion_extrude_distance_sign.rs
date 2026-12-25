@@ -18,17 +18,13 @@ use crate::test_support::design_facts::{
 use crate::test_support::native_fixture::f3d_native;
 use crate::F3dCodec;
 
-/// Allowance on a volume that the source states to three decimals, in mm³.
 const SOURCE_VOLUME_TOLERANCE: f64 = 1e-3;
 
-/// Allowance on a decoded length, in mm.
 const LENGTH_TOLERANCE: f64 = 1e-9;
 
 const CUT_VOLUME: f64 = 3830.354;
 const BOX_VOLUME: f64 = 4000.0;
 
-/// The z interval that Extrude2 sweeps, and the measured volume of the one
-/// body.
 fn cut(bytes: &[u8]) -> ((f64, f64), f64) {
     let result = F3dCodec
         .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
@@ -160,8 +156,6 @@ fn a_negative_distance_from_the_bottom_plane_misses_the_box() {
     );
 }
 
-/// The Sketch had the normal +Z when its profile was picked, and has -Z since
-/// it was redefined. The rod follows the Sketch, and its caps show it.
 #[test]
 fn a_positive_distance_follows_the_normal_of_a_redefined_sketch() {
     let bytes = include_bytes!("../../../../corpus/f3d/extrude_sketch_redefined.f3d");

@@ -45,50 +45,19 @@ use crate::manifest::TOP_LEVEL_MANIFEST_VERSION;
 pub(crate) mod registry_ids;
 use self::registry_ids::{F3D_F3Z_MULTI_DOCUMENT, F3D_MANIFEST_3_2_0_0, F3D_UNKNOWN, FORMAT};
 
-/// The one dialect this writer synthesizes.
-///
-/// `manifest::write` pins the top-level manifest version to
-/// `TOP_LEVEL_MANIFEST_VERSION`, so a generated archive can be no other row.
-/// The multi-document F3Z row is reachable only by replaying a retained
-/// archive, which is preservation, not synthesis.
 pub(crate) const TARGETS: &[TargetDescriptor] = &[TargetDescriptor {
     id: F3dDialect::Manifest3200.id(),
     aliases: &["3-2-0-0"],
 }];
 
-/// The dialects this writer reaches only by replaying a retained archive of
-/// that dialect. An explicit request for one is written as [`TARGETS`]' row.
 pub(crate) const REPLAY_ROWS: &[DialectId] = &[F3D_F3Z_MULTI_DOCUMENT];
 
-/// Key of the top-level `Manifest.dat` version field in
-/// [`DialectMatch::declared`], recorded as the manifest cursor read it.
-///
-/// The value is the length-prefixed ASCII field at the head of the manifest.
-/// `crate::manifest::parse_top_level` reads it and parses on regardless, so the
-/// recorded value is whatever the document declared. It is the discriminant
-/// between the identity row and the recovery row, and it is what names the
-/// generation the bytes came from.
 const DECLARED_TOP_LEVEL_MANIFEST_VERSION: &str = "top_level_manifest_version";
 
-/// Key of the root-level `*.f3d` member names in [`DialectMatch::declared`],
-/// comma-separated and sorted by archive path.
-///
-/// An F3Z archive declares no version anywhere: the branch that identifies it
-/// tests for the absence of `Manifest.dat` and the presence of `Manifest.json`,
-/// `DesignDescription.json`, and at least one root-level `*.f3d`. The first
-/// three are constants and carry no information about the document. The
-/// root-level member names are the one part of that discriminant the source
-/// authored, and each is recorded verbatim as the archive spells it.
 const DECLARED_ROOT_DOCUMENT_MEMBERS: &str = "root_document_members";
 
-/// Key of the containing F3Z member path in an attached member layer.
-///
-/// Absent for a standalone F3D document. Unlike [`DialectMatch::instance`],
-/// this is presentation provenance rather than a uniqueness key.
 pub(crate) const DECLARED_ARCHIVE_MEMBER: &str = "archive_member";
 
-/// Separator between root-level member names in
-/// [`DECLARED_ROOT_DOCUMENT_MEMBERS`].
 const MEMBER_SEPARATOR: &str = ",";
 
 /// One row of `crates/cadmpeg-registry/docs/dialects.toml` under the `f3d` namespace.
@@ -98,28 +67,15 @@ const MEMBER_SEPARATOR: &str = ",";
 /// twenty-two.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum F3dDialect {
-    /// Root `Manifest.dat` whose version, kind, and extension fields equal
-    /// `3-2-0-0`, `FusionDocType`, and `.f3d`.
     Manifest3200,
-    /// No root `Manifest.dat`; the F3Z manifest set plus a root-level `*.f3d`.
     F3zMultiDocument,
-    /// Mandatory totality row: a top-level manifest that declares a version
-    /// this codec does not know, and that the `3-2-0-0` layout parsed anyway.
-    ///
-    /// The document is read, so the row carries a match. The strategy applied
-    /// to it is the one [`Self::Manifest3200`] declares, which the document's
-    /// own declaration does not name, so the admission is
-    /// [`Admission::Unverified`] and [`dialect_loss`] charges the
-    /// recovery.
     Unknown,
 }
 
 impl F3dDialect {
-    /// Every dialect identity this enum can name.
     #[cfg(test)]
     const ALL: [Self; 3] = [Self::Manifest3200, Self::F3zMultiDocument, Self::Unknown];
 
-    /// The registry-generated id for this variant.
     const fn id(self) -> DialectId {
         match self {
             Self::Manifest3200 => F3D_MANIFEST_3_2_0_0,
@@ -128,13 +84,6 @@ impl F3dDialect {
         }
     }
 
-    /// Classifies a document archive from the version its top-level manifest
-    /// declared.
-    ///
-    /// `version` is the field `crate::manifest::parse_top_level` read, not the
-    /// constant it compared against. Reaching here means the `3-2-0-0` layout
-    /// parsed the whole manifest, so the version decides only which row names
-    /// that reading: its own, or the recovery row.
     pub(crate) fn classify_document(version: Option<&str>) -> DialectMatch {
         let mut declared = BTreeMap::new();
         let key = cadmpeg_core::nonblank_const!(DECLARED_TOP_LEVEL_MANIFEST_VERSION);
@@ -149,12 +98,6 @@ impl F3dDialect {
         dialect.matched(declared)
     }
 
-    /// Classifies a multi-document F3Z archive from its root-level `*.f3d`
-    /// member names, sorted by archive path.
-    ///
-    /// The row declares a filename-presence discriminant and no version, so a
-    /// document that reaches here was read with exactly the strategy its row
-    /// declares: [`Admission::Admitted`].
     pub(crate) fn classify_f3z(root_document_members: &[&str]) -> DialectMatch {
         let mut declared = BTreeMap::new();
         let key = cadmpeg_core::nonblank_const!(DECLARED_ROOT_DOCUMENT_MEMBERS);
@@ -162,8 +105,6 @@ impl F3dDialect {
         Self::F3zMultiDocument.matched(declared)
     }
 
-    /// The one [`DialectMatch`] construction path in this codec, so a
-    /// classification bug and the report can never disagree.
     fn matched(
         self,
         declared: BTreeMap<cadmpeg_core::text::NonBlankString, String>,
@@ -178,7 +119,6 @@ impl F3dDialect {
     }
 }
 
-/// Dialect-derived losses implied by a report's final classified layers.
 pub(crate) fn dialect_losses(layers: &DialectLayers) -> Vec<LossNote> {
     let mut losses = Vec::new();
     for matched in layers.iter().filter(|matched| matched.format() == FORMAT) {
@@ -234,11 +174,6 @@ impl fmt::Display for ManifestRecovery<'_> {
     }
 }
 
-/// The dialect-unverified loss for a classified layer.
-///
-/// Returns a loss exactly for an unverified or residual admission. This reads
-/// the admission rather than reclassifying, so the note and reported state
-/// come from one value.
 fn dialect_loss(matched: &DialectMatch) -> Option<LossNote> {
     if matches!(
         matched.admission(),
@@ -250,7 +185,6 @@ fn dialect_loss(matched: &DialectMatch) -> Option<LossNote> {
     Some(F3dLossCode::SourceDialectUnverified.note(message))
 }
 
-/// The recovery loss a kernel layer charges, if it recovered.
 fn kernel_dialect_loss(matched: &DialectMatch) -> Option<LossNote> {
     let carrier = matched
         .declared()

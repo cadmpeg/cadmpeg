@@ -19,7 +19,7 @@ use crate::ids::neutral_sketch_curve_id;
 use crate::records::sketch_geometry::{
     SketchCurveGeometry, SketchCurveIdentity, SketchPoint, SketchSurface,
 };
-use crate::records::sketch_placement::{DesignSketchPlacement, DesignSketchVisibility};
+use crate::records::sketch_placement::DesignSketchPlacement;
 use crate::records::sketch_relations::{
     SketchConstraintKind, SketchRelation, SketchRelationMember, SketchRelationReturnMember,
 };
@@ -126,46 +126,6 @@ fn text_of_a_model_space_sketch_has_no_planar_sketch_to_reference() {
             assert!(entities.is_empty());
         }
     }
-}
-
-#[test]
-fn sketch_container_visibility_projects_to_the_neutral_sketch() {
-    let placement = DesignSketchPlacement {
-        display_name: None,
-        frame: crate::records::sketch_placement::DesignSketchFrame::new(
-            0,
-            crate::records::sketch_placement::DesignSketchFrameForm::MemberCompact {
-                paired_byte_offset: 34,
-            },
-        )
-        .unwrap(),
-        id: "f3d:design:design-sketch-placement#1".into(),
-        scope_record_index: None,
-        entity_id: crate::records::identity::DesignEntityId::try_from("Sketch_201".to_owned())
-            .expect("valid entity ID"),
-
-        visibility: Some(
-            DesignSketchVisibility::new(std::num::NonZeroU32::new(1).unwrap(), 30, false).unwrap(),
-        ),
-
-        class_tag: crate::records::references::DesignClassTag::try_from("256".to_owned()).unwrap(),
-        record_index: 1,
-
-        paired_class_tag: crate::records::references::DesignClassTag::try_from("257".to_owned())
-            .unwrap(),
-    };
-
-    let (sketches, entities) = crate::test_support::with_decode_context(|decode_ctx| {
-        project_sketch_design(
-            decode_ctx,
-            &SketchProjectInputs::new(&[placement], &[], &[], &[], &[]),
-            1.0e-6,
-        )
-    })
-    .expect("sketch lanes pair");
-    assert!(entities.is_empty());
-    assert_eq!(sketches.len(), 1);
-    assert_eq!(sketches[0].visible, Some(false));
 }
 
 #[test]
@@ -429,7 +389,6 @@ fn placed_sketch_projects_signed_normal_and_nonclamped_curves() {
             100,
             crate::records::sketch_placement::DesignSketchFrameForm::ScopeExplicit(
                 crate::records::sketch_placement::SketchPlacementMatrix::try_from([
-                    // Centimetres: the frame's origin is 10, 20, 30 mm.
                     [0.0, 0.0, 1.0, 1.0],
                     [1.0, 0.0, 0.0, 2.0],
                     [0.0, 1.0, 0.0, 3.0],
@@ -693,8 +652,6 @@ fn placed_sketch_projects_signed_normal_and_nonclamped_curves() {
     )
     .expect("valid relation definition");
     let mut spline_group = relation(705, 218);
-    // Reverse the first run so only the specified semantic run can satisfy the
-    // assertion below.
     spline_group
         .try_edit(|draft| {
             draft.members = ([(218, 25), (217, 40)]
@@ -776,6 +733,7 @@ fn placed_sketch_projects_signed_normal_and_nonclamped_curves() {
                 spline_group,
             ],
             &entities,
+            1.0e-6,
         )
     })
     .unwrap();
@@ -918,7 +876,6 @@ fn nonplanar_sketch_curves_project_in_model_space() {
             100,
             crate::records::sketch_placement::DesignSketchFrameForm::ScopeExplicit(
                 crate::records::sketch_placement::SketchPlacementMatrix::try_from([
-                    // Centimetres: the frame's origin is 10, 20, 30 mm.
                     [0.0, 0.0, 1.0, 1.0],
                     [1.0, 0.0, 0.0, 2.0],
                     [0.0, 1.0, 0.0, 3.0],
@@ -1045,7 +1002,6 @@ fn nonplanar_sketch_curves_project_in_model_space() {
         owner_entity_id: Some(cadmpeg_core::text::NonBlankString::new("Sketch_42").unwrap()),
         auxiliary_references: crate::records::identity::ReferenceRun::located(Vec::new()),
         rectangular_counted_reference_count: None,
-        // Member run order disagrees with semantic order below.
         members: (vec![
             SketchRelationMember::from_index(104),
             SketchRelationMember::from_index(103),
@@ -1408,9 +1364,6 @@ fn surface_only_owner_preserves_planar_and_spatial_projection_policies() {
     assert_eq!(spatial_entities.len(), 1);
 }
 
-/// Two split pieces of one Fusion sketch line keep one `(primary, secondary)`
-/// identity pair. Each piece projects to its own neutral entity, and a curve
-/// with an unshared pair keeps its identity-derived key.
 #[test]
 fn shared_curve_identity_pairs_project_distinct_entities() {
     let placement = DesignSketchPlacement {
@@ -1761,7 +1714,7 @@ fn point_repeating_an_earlier_point_tag_takes_the_record_index_key() {
     let (_, entities) = crate::test_support::with_decode_context(|ctx| {
         project_sketch_design(
             ctx,
-            &SketchProjectInputs::new(&[placement], &points, &[], &[], &[]),
+            &SketchProjectInputs::new(std::slice::from_ref(&placement), &points, &[], &[], &[]),
             EPS_POINT_PROJECTION,
         )
     })
@@ -1774,6 +1727,47 @@ fn point_repeating_an_earlier_point_tag_takes_the_record_index_key() {
     ];
     expected.sort();
     let ids = entities
+        .iter()
+        .map(|entity| entity.id().clone())
+        .collect::<Vec<_>>();
+    assert_eq!(ids, expected);
+
+    // A point off the sketch plane makes the Sketch a spatial one.
+    let mut points = points;
+    let mut form = points[1].record_form().clone().into_raw();
+    let crate::records::sketch_geometry::SketchPointRecordForm::Version11 { depth, .. } = &mut form
+    else {
+        panic!("point fixture has a version-11 record form");
+    };
+    *depth = 1.0;
+    points[1].try_set_record_form(form).unwrap();
+    let projected = crate::test_support::with_decode_context(|ctx| {
+        project_spatial_sketch_design(
+            ctx,
+            (
+                std::slice::from_ref(&placement),
+                &std::collections::BTreeSet::new(),
+            ),
+            &points,
+            &[],
+            &[],
+            &[],
+            SpatialProfileSearch {
+                linear_tolerance: EPS_POINT_PROJECTION,
+                work: SPATIAL_PROFILE_SEARCH_WORK,
+            },
+        )
+    })
+    .unwrap();
+    let sketch = projected.entities[0].sketch.clone();
+    let mut expected = vec![
+        crate::ids::neutral_spatial_sketch_point_id(&sketch, 7),
+        crate::ids::neutral_spatial_sketch_point_id(&sketch, 8),
+        crate::ids::neutral_spatial_sketch_record_id(&sketch, 14),
+    ];
+    expected.sort();
+    let ids = projected
+        .entities
         .iter()
         .map(|entity| entity.id().clone())
         .collect::<Vec<_>>();

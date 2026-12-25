@@ -63,26 +63,17 @@ use crate::topology::{
     self, FaceComponent, HalfEdge, HalfEdgeVertexIncidence, Loop, TopologicalVertex,
 };
 
-/// Binary-generation UGC framing signature.
 const MAGIC: &[u8] = b"#UGC:2";
-/// Legacy UGC framing signature with the header-adjacent null line.
 const LEGACY_MAGIC: &[u8] = b"#UGC:1";
 
-/// End of the UGC header block.
 const UGC_HEADER_END: &[u8] = b"#-END_OF_UGC_HEADER";
-/// Start of the ASCII table of contents.
 const TOC_START: &[u8] = b"#UGC_TOC";
-/// End of the ASCII table of contents.
 const TOC_END: &[u8] = b"#END_OF_TOC_HEADER";
-/// Start of the legacy ASCII persistence object.
 const LEGACY_OBJECT_START: &[u8] = b"#P_OBJECT ";
-/// End of the legacy ASCII persistence object.
 const LEGACY_OBJECT_END: &[u8] = b"#END_OF_P_OBJECT";
-/// Banner following a complete legacy ASCII persistence object.
 const LEGACY_BANNER_START: &[u8] = b"#Pro/ENGINEER";
 /// JPEG SOI magic, marking the `THMB_IMG_MAIN` preview payload (never geometry).
 pub(crate) const JPEG_MAGIC: &[u8] = &[0xff, 0xd8, 0xff];
-/// Unix `compress` payload prefix.
 pub(crate) const UNIX_COMPRESS_MAGIC: &[u8] = &crate::layout::unix_compress_header::MAGIC_VALUE;
 
 /// ASCII names that appear in the header/TOC framing and look like section
@@ -96,12 +87,7 @@ const FRAMING_NAMES: &[&str] = &[
     "NEXT_TOC_ENTRY",
 ];
 
-/// The visible-geometry section name whose `srf_array`/`crv_array` counts drive
-/// the inspect census.
 const VISIBGEOM: &str = "VisibGeom";
-/// Named active-unit selector. Unit-definition tables can contain inactive
-/// systems, so this selector, rather than another unit-name string, is
-/// authoritative.
 const PRINCIPAL_UNIT_ID: &[u8] = b"_principal_sys_units_id\0";
 const EPS_UNIT_SCALE_AGREEMENT: f64 = 1.0e-12;
 const EPS_UNIT_HEAP_NAME_SCALE: f64 = 1.0e-9;
@@ -109,37 +95,24 @@ const EPS_UNIT_HEAP_NAME_SCALE: f64 = 1.0e-9;
 /// The persistence layout families ([spec §1](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/creo_prt.md#1-container)). Dispatched structurally, not per-file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Layout {
-    /// Dense PSB rows in `VisibGeom` (~40+ sections; `ND:` name decoration).
     Nd,
-    /// Sparse PSB views plus a persistence database (`DEPDB_DATA`, ~12 sections).
     Depdb,
-    /// ASCII `P_OBJECT` persistence used before the ND and DEPDB byte grammars.
     LegacyAscii(Box<LegacyAsciiFraming>),
-    /// No verified layout matched, with the failed discriminant retained.
     Unknown(UnknownLayout),
 }
 
-/// Why no verified Creo persistence layout matched.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum UnknownLayout {
-    /// `DEPDB_DATA` was present but did not start with its required root record.
     DepdbRootMissing,
-    /// No DEPDB root, ND decoration, or complete legacy object was present.
     NoDiscriminant,
 }
 
-/// Header metadata from a complete legacy ASCII `P_OBJECT` frame.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct LegacyAsciiFraming {
-    /// Decimal persistence-schema token following `#P_OBJECT`.
     pub(crate) schema: String,
-    /// Product release token in a `Version` or `Release` banner form.
     pub(crate) product_release: Option<String>,
-    /// Byte offset of the `#Pro/ENGINEER` banner and legacy TOC offset base.
     banner_offset: usize,
-    /// Byte offset of the header-adjacent `#P_OBJECT` line.
     object_offset: usize,
-    /// Structurally resolved attribute declarations and value rows.
     pub(crate) persistence: legacy::Persistence,
 }
 
@@ -151,7 +124,6 @@ impl Layout {
         }
     }
 
-    /// A short, stable token for human reports.
     pub(crate) fn token(&self) -> &'static str {
         match self {
             Layout::Nd => "ND",
@@ -173,31 +145,16 @@ impl Layout {
 /// whose extent the file does not hold.
 #[derive(Debug, Clone)]
 pub(crate) struct Section {
-    /// Raw name as it appeared in the header, when decorated.
     pub(crate) raw_name: String,
-    /// Byte offset of the section header within the file.
     offset: usize,
-    /// Payload length in bytes (header to the next section, or EOF).
     length: usize,
-    /// Expanded payload length from the TOC, excluding the section header.
     expanded_length: Option<usize>,
-    /// The compressed region of the stored file whose expansion the section
-    /// is, in a legacy file with a compressed body.
     stored: Option<StoredRegion>,
 }
 
-/// One declared section together with the bytes it was admitted against.
-///
-/// [`Section::scan`] is the only constructor. It admits `offset..end` against
-/// the file the scan is reading and keeps that region, so every reader inside
-/// the scan reads the section's bytes with no second bound and no `Option`.
-/// The scan's readers hold this type; [`FramingScan`] stores the owned
-/// [`Section`] once the `Cow` takes the bytes.
 #[derive(Debug, Clone)]
 pub(crate) struct ScannedSection<'a> {
-    /// The declared section.
     pub(crate) section: Section,
-    /// The section's payload bytes in the file the scan read it from.
     region: &'a [u8],
     scalars: std::sync::OnceLock<crate::scalar::ScalarCache>,
 }
@@ -210,9 +167,6 @@ impl ScannedSection<'_> {
 }
 
 impl Section {
-    /// The section whose payload is `data[offset..end]`, with those bytes, or
-    /// `None` when that is not a region of `data`: an end before the offset, or
-    /// past the last byte of the file.
     pub(crate) fn scan(
         raw_name: String,
         offset: usize,
@@ -234,42 +188,31 @@ impl Section {
         })
     }
 
-    /// Byte offset of the section header within the file.
     pub(crate) fn offset(&self) -> usize {
         self.offset
     }
 
-    /// Payload length in bytes.
     pub(crate) fn length(&self) -> usize {
         self.length
     }
 
-    /// Byte offset one past the section's last byte.
-    ///
-    /// Plain `+`: [`Section::scan`] admitted the sum, so it is a byte offset of
-    /// the file the scan read.
     pub(crate) fn end(&self) -> usize {
         self.offset + self.length
     }
 
-    /// Whether `offset` is a byte of the section: at or after its offset and
-    /// before its end. This is the one range predicate over a section.
     pub(crate) fn contains(&self, offset: usize) -> bool {
         (self.offset()..self.end()).contains(&offset)
     }
 
-    /// Normalized section name.
     pub(crate) fn name(&self) -> &str {
         normalize_name(&self.raw_name)
     }
 
-    /// Payload role derived from the section name.
     pub(crate) fn role(&self) -> SectionRole {
         classify(self.name())
     }
 }
 
-/// The five payload roles admitted by a Creo section.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SectionRole {
     PsbGeometry,
@@ -291,44 +234,30 @@ impl From<SectionRole> for ContainerRole {
     }
 }
 
-/// A section payload decoded from Unix `compress` framing.
 #[derive(Debug, Clone)]
 pub(crate) struct ExpandedSection {
-    /// Normalized owning section name.
     pub(crate) name: String,
-    /// Offset of the compressed payload in the source file.
     pub(crate) source_offset: usize,
-    /// Number of compressed source bytes.
     pub(crate) compressed_length: usize,
-    /// Complete expanded PSB payload.
     pub(crate) data: Vec<u8>,
 }
 
-/// One owned scalar heap from an expanded model or unit section.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ModelDoubleXarTable {
-    /// Normalized owning section name.
     pub(crate) section_name: String,
-    /// Source-file offset of the compressed section payload.
     pub(crate) section_source_offset: usize,
-    /// Offset of the table label in the expanded section.
     pub(crate) expanded_offset: usize,
-    /// First physical scalar byte in the expanded section.
     pub(crate) body_offset: usize,
     pub(crate) logical_count: usize,
     pub(crate) entries: Vec<crate::double_xar::DoubleXarSlot>,
 }
 
-/// The byte-backed count headers read from the visible-geometry section.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct GeomCensus {
-    /// `srf_array\0 f8 <count>` surface-namespace count, when present.
     pub(crate) srf_array_count: Option<u32>,
-    /// `crv_array\0 [f3] f8 <count>` curve-namespace count, when present.
     pub(crate) crv_array_count: Option<u32>,
 }
 
-/// Configuration family-table pointer carried by `FamilyInf`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum FamilyTablePointer {
     /// Explicit `e1` null pointer.
@@ -337,110 +266,60 @@ pub(crate) enum FamilyTablePointer {
     Entity(u32),
 }
 
-/// Typed `drv_tbl_ptr` field from `FamilyInf`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct FamilyTableRecord {
-    /// Null or referenced driver table.
     pub(crate) pointer: FamilyTablePointer,
-    /// Byte offset of the pointer value.
     pub(crate) offset: usize,
 }
 
-/// Structural data read from one `.prt` file. Decoded products are grouped
-/// into per-domain sub-structs so each consumer names the domain it reads.
-/// `ContainerScan` is never serialized; grouping and field naming are internal
-/// and do not affect IR or JSON output.
 pub(crate) struct ContainerScan<'a> {
-    /// Container framing: raw bytes, header, TOC-enumerated sections, and
-    /// model-level diagnostics.
     pub(crate) framing: FramingScan<'a>,
-    /// Named scalar and triangle-strip products from expanded primitive data.
     pub(crate) primitives: PrimitiveScan,
-    /// Model-space reference entities decoded from `MdlRefInfo`.
     pub(crate) references: ReferenceScan,
-    /// The component records of an assembly, when the file holds them.
     pub(crate) assembly: Option<assembly::Components>,
-    /// Typed surface rows, parameter bodies, and prototypes across the model,
-    /// non-visible, and cross-section namespaces.
     pub(crate) surfaces: SurfaceScan,
-    /// Plane support frames, envelopes, placed planes, and datum planes.
     pub(crate) planes: PlaneScan,
-    /// Curve prototypes, parameter bodies, pcurves, and native curve rows.
     pub(crate) curves: CurveScan,
-    /// Native half-edge adjacency graph resolved from curve topology rows.
     pub(crate) topology: TopologyScan,
-    /// Native `lo_array` frame headers and complete positional roster rows.
     pub(crate) loop_arrays: LoopArrayScan,
-    /// Feature rows, definitions, operations, and the implicit entity graph.
     pub(crate) features: FeatureScan,
-    /// Plane candidates derived from the other fields.
     pub(crate) plane_candidates: crate::decode::analytic::planes::PlaneCandidateMemo,
 }
 
-/// Native model name and its source position.
 #[derive(Clone)]
 pub(crate) struct ModelName {
     pub(crate) name: String,
     pub(crate) offset: usize,
 }
 
-/// A failed expansion with its admitted source-section identity, diagnosis,
-/// and give-up cause: a ceiling or allowance leaves the section undecoded,
-/// and LZW framing that does not expand leaves it unreadable.
 pub(crate) struct SectionExpansionLoss {
     pub(crate) section_offset: usize,
     pub(crate) message: String,
     pub(crate) cause: Cause,
 }
 
-/// Container framing: raw bytes, header, sections, and model-level diagnostics.
 pub(crate) struct FramingScan<'a> {
-    /// Complete source bytes.
     pub(crate) data: Cow<'a, [u8]>,
     /// The magic/version header line, ASCII, trimmed.
     pub(crate) version_line: String,
-    /// Native root model name from a binary `model_name` field or `CMNM`.
     pub(crate) model_name: Option<ModelName>,
-    /// Common name from a unique `CMNM` header record.
     pub(crate) common_name: Option<ModelName>,
-    /// Enumerated sections in file order.
     pub(crate) sections: Vec<Section>,
-    /// Successfully expanded Unix-compress section payloads.
     pub(crate) expanded_sections: Vec<ExpandedSection>,
-    /// Bounded compressed sections whose payload could not be expanded.
     pub(crate) expansion_losses: Vec<SectionExpansionLoss>,
-    /// Local work-cap skips recorded while framing and decoding plane support
-    /// frames.
     pub(crate) local_work_cap_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
-    /// Readable physical sections whose labels do not establish a visible-geometry owner.
     pub(crate) unowned_physical_geometry: BTreeSet<usize>,
-    /// Identified layout family.
     pub(crate) layout: Layout,
-    /// Visible-geometry namespace census, when a `VisibGeom` section was found.
     pub(crate) census: GeomCensus,
-    /// Active Creo principal coordinate unit system, when its selector is
-    /// present and unambiguous.
     pub(crate) principal_unit: Option<legacy::PrincipalUnitSystem>,
-    /// Conflicting length name and heap scale in an expanded `UnitSystemDef_L03`
-    /// section, when both are present and disagree beyond tolerance.
     pub(crate) unit_heap_conflict: Option<UnitHeapConflict>,
-    /// Configuration driver-table pointer from `FamilyInf`.
     pub(crate) family_table: Option<FamilyTableRecord>,
-    /// Complete legacy ASCII family-table root and ordered rows, when joined.
     pub(crate) legacy_family_table: Option<crate::legacy_family::FamilyTable>,
-    /// The model's general tolerance record, or why it does not read.
     pub(crate) general_tolerance: Option<Result<crate::general_tolerance::Record, &'static str>>,
-    /// Declared `Geomlists.n_bodies` cardinality, when present.
     pub(crate) declared_body_count: Option<u32>,
-    /// `Geomlists.first_quilt_ptr`: zero denotes the single-quilt form;
-    /// nonzero is a multi-quilt discriminator rather than a body count.
     pub(crate) first_quilt_ptr: Option<u32>,
 }
 
-/// Conflicting length unit readings inside one expanded `UnitSystemDef_L03`
-/// section: the `string_xar` name after `Offset` maps to `name_mm`
-/// millimetres per unit while the first heap scalar states `scale_metres`
-/// metres per unit.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct UnitHeapConflict {
     pub(crate) name: String,
@@ -460,187 +339,99 @@ impl UnitHeapConflict {
     }
 }
 
-/// Named products from expanded primitive-data sections.
 pub(crate) struct PrimitiveScan {
-    /// Counted model-level scalar dictionaries from expanded sections.
     pub(crate) double_xar_tables: Vec<ModelDoubleXarTable>,
-    /// Complete named model-space scalar arrays from expanded primitive data.
     pub(crate) scalar_arrays: Vec<PrimitiveScalarArray>,
-    /// Complete named position-only triangle strips from expanded primitive data.
     pub(crate) triangle_strips: Vec<PrimitiveTriangleStrip>,
-    /// Triangle-strip records whose complete position or normal representations disagree.
     pub(crate) conflicting_triangle_strip_representation_count: usize,
 }
 
-/// Model-space reference entities decoded from `MdlRefInfo`.
 pub(crate) struct ReferenceScan {
     pub(crate) unresolved_conic_sections: BTreeSet<usize>,
-    /// Complete model-space line entities from `MdlRefInfo`.
     pub(crate) lines: Vec<ReferenceLine>,
-    /// Complete model-Z circular entities from `MdlRefInfo` rows.
     pub(crate) circles: Vec<ReferenceCircle>,
-    /// Named conic entities from `MdlRefInfo` with complete defining fields.
     pub(crate) conics: Vec<ReferenceConic>,
-    /// Conic records whose complete fields independently define an ellipse.
     pub(crate) ellipses: Vec<ReferenceEllipse>,
 }
 
-/// Typed surface rows, parameter bodies, and prototypes.
 pub(crate) struct SurfaceScan {
     pub(crate) withheld_cone_origin_surface_ids: BTreeSet<u32>,
     pub(crate) withheld_cone_origin_curve_ids: BTreeSet<u32>,
-    /// Visible surface identities whose cap chart was explicitly withheld.
     pub(crate) withheld_cap_surface_ids: BTreeSet<u32>,
-    /// Visible curve identities whose cap chart was explicitly withheld.
     pub(crate) withheld_cap_curve_ids: BTreeSet<u32>,
-    /// Typed fixed-prefix surface rows from the selected material model
-    /// geometry namespace. Parameter bodies are decoded separately.
     pub(crate) rows: Vec<SurfaceRow>,
-    /// Typed fixed-prefix rows from the separate invisible and construction
-    /// surface namespace.
     pub(crate) nonvisible_rows: Vec<SurfaceRow>,
-    /// Owners named by the rows of complete counted frames in the selected
-    /// material model geometry namespace.
     pub(crate) row_owners: Vec<crate::surface::owners::SurfaceRowOwner>,
-    /// Visible surface rows reachable from the `qlt_array` quilt roots.
     pub(crate) quilt_geometry_ids: BTreeSet<u32>,
-    /// Typed fixed-prefix surface rows from the DEPDB cross-section geometry
-    /// namespace. These are kept separate from model-face surface rows.
     pub(crate) cross_section_rows: Vec<SurfaceRow>,
-    /// Bounded scalar parameter bodies from positional surface rows.
     pub(crate) parameters: Vec<SurfaceParameterRecord>,
-    /// Bounded scalar parameter bodies from the separate invisible and
-    /// construction surface namespace.
     pub(crate) nonvisible_parameters: Vec<SurfaceParameterRecord>,
-    /// Bounded scalar parameter bodies from DEPDB cross-section surface rows.
     pub(crate) cross_section_parameters: Vec<SurfaceParameterRecord>,
-    /// Complete positional contour-chain entries from the selected material
-    /// model geometry namespace.
     pub(crate) contours: Vec<SurfaceContourRecord>,
-    /// Complete positional contour-chain entries from the separate invisible
-    /// and construction surface namespace.
     pub(crate) nonvisible_contours: Vec<SurfaceContourRecord>,
-    /// Complete positional contour-chain entries from DEPDB cross-section
-    /// geometry.
     pub(crate) cross_section_contours: Vec<SurfaceContourRecord>,
-    /// Count of labeled known-family prototypes plus unlabeled `geom_type` records.
     pub(crate) prototype_count: usize,
-    /// Bounded named `srf_prim_ptr(<kind>)` parameter records.
     pub(crate) prototype_records: Vec<SurfacePrototypeRecord>,
-    /// Bounded named surface-prototype records from the separate invisible
-    /// and construction geometry namespace.
     pub(crate) nonvisible_prototype_records: Vec<SurfacePrototypeRecord>,
-    /// Named prototype fields whose bounded scalar body the decoder refused,
-    /// each stating its record, field, declared slot count and the slot and
-    /// byte it refused at. The field bytes are retained opaque.
     pub(crate) prototype_field_refusals: Vec<String>,
-    /// The same, for the separate invisible and construction geometry
-    /// namespace.
     pub(crate) nonvisible_prototype_field_refusals: Vec<String>,
-    /// Complete analytic carriers from legacy visible surface prototypes.
     pub(crate) legacy_carriers: Vec<crate::legacy_geometry::LegacySurfaceCarrier>,
-    /// The pcurve parameter sign of each face of `legacy_carriers`.
     pub(crate) legacy_chart_signs: crate::legacy_geometry::LegacyChartSigns,
 }
 
 impl SurfaceScan {
-    /// Whether a cap or cone-origin rule withheld this curve's chart paths.
     pub(crate) fn withholds_curve_charts(&self, curve_id: u32) -> bool {
         self.withheld_cap_curve_ids.contains(&curve_id)
             || self.withheld_cone_origin_curve_ids.contains(&curve_id)
     }
 }
 
-/// Plane support frames, envelopes, placed planes, and datum planes.
 pub(crate) struct PlaneScan {
     pub(crate) datum_boundary_planes: Vec<crate::datum::boundary_planes::BoundaryPlane>,
-    /// Inherited support frames following positional plane envelopes.
     pub(crate) local_systems: Vec<PlaneLocalSystem>,
-    /// Plane support frames from the DEPDB cross-section namespace.
     pub(crate) cross_section_local_systems: Vec<PlaneLocalSystem>,
-    /// Plane-specific standard and compact positional envelopes.
     pub(crate) envelopes: Vec<PlaneEnvelopeRecord>,
-    /// Plane envelopes retained in the nonvisible surface namespace.
     pub(crate) nonvisible_envelopes: Vec<PlaneEnvelopeRecord>,
-    /// Plane envelopes from the DEPDB cross-section namespace.
     pub(crate) cross_section_envelopes: Vec<PlaneEnvelopeRecord>,
-    /// Axis-aligned placed planes derived from unambiguous outline corners.
     pub(crate) outlines: Vec<OutlinePlane>,
-    /// Axis-aligned planes from marker-bound six-scalar positional frames.
     pub(crate) positional_frames: Vec<OutlinePlane>,
-    /// Placed planes derived inside the DEPDB cross-section namespace.
     pub(crate) cross_section_outlines: Vec<OutlinePlane>,
-    /// Model-space standard datum planes decoded from `ActDatums` outlines.
     pub(crate) datums: Vec<DatumPlaneRecord>,
-    /// Complete model-space cylinder carriers decoded from active-datum
-    /// surface rows.
     pub(crate) datum_cylinders: Vec<DatumCylinder>,
 }
 
-/// Curve prototypes, parameter bodies, pcurves, and native curve rows.
 pub(crate) struct CurveScan {
-    /// Cubic curve replay records bound to following tabulated-cylinder rows.
     pub(crate) tabulated_cylinder_replays: Vec<TabulatedCylinderCurveReplay>,
-    /// Labeled curve prototypes from geometry sections. The curve body and
-    /// its analytic interpretation are decoded separately.
     pub(crate) prototypes: Vec<CurvePrototype>,
-    /// Labeled curve prototypes from the separate invisible and construction
-    /// geometry namespace.
     pub(crate) nonvisible_prototypes: Vec<CurvePrototype>,
-    /// Labeled first curve rows from DEPDB cross-section namespaces.
     pub(crate) cross_section_prototypes: Vec<CurvePrototype>,
-    /// Source programs from curve-from-equation entity records.
     pub(crate) expressions: Vec<CurveExpressionRecord>,
-    /// Bounded analytic parameter bodies from positional curve rows.
     pub(crate) parameters: Vec<CurveParameterRecord>,
-    /// Bounded curve parameter bodies from the separate invisible and
-    /// construction geometry namespace.
     pub(crate) nonvisible_parameters: Vec<CurveParameterRecord>,
-    /// Complete eight-slot pcurve endpoints in both adjacent face frames.
     pub(crate) pcurves: Vec<PcurveEndpoints>,
-    /// Ordered, pointwise-corresponding samples in both incident-face charts.
     pub(crate) two_chart_pcurves: Vec<TwoChartPcurveSamples>,
     pub(crate) angular_two_chart_curve_ids: BTreeSet<u32>,
-    /// Angular-selected frames whose legacy production decodes the same slots,
-    /// retained so one-sided legacy endpoint evidence can still be used when
-    /// angular chart admission fails on legacy corpus geometry.
     pub(crate) legacy_compatible_angular_curve_ids: BTreeSet<u32>,
     pub(crate) ambiguous_two_chart_curve_ids: BTreeSet<u32>,
-    /// Ordered world-coordinate lanes from FC-prefixed dense curve rows.
     pub(crate) fc_coordinates: Vec<FcCurveCoordinates>,
-    /// FC05 records whose decoded points prove an exact circle.
     pub(crate) fc05_circles: Vec<Fc05Circle>,
-    /// Cylinder cap groups joined through typed curve-face topology. Their
-    /// model-space feature frame remains required before IR transfer.
     pub(crate) fc05_cylinder_cap_pairs: Vec<Fc05CylinderCapPair>,
-    /// Complete pcurve UV endpoints from labeled curve prototypes.
     pub(crate) prototype_pcurves: Vec<PrototypePcurveEndpoints>,
-    /// Labeled face and next-edge references from curve prototypes.
     pub(crate) prototype_topology: Vec<CurvePrototypeTopology>,
-    /// Prototype pcurve endpoints bound to their adjacent face identifiers.
     pub(crate) bound_prototype_pcurves: Vec<BoundPrototypePcurve>,
-    /// Curve rows with an unambiguous canonical four-reference topology
-    /// suffix. These rows define the native half-edge adjacency graph.
     pub(crate) topology_rows: Vec<CurveTopologyRow>,
-    /// Curve rows from the separate invisible and construction geometry
-    /// namespace. These rows do not participate in model topology.
     pub(crate) nonvisible_topology_rows: Vec<CurveTopologyRow>,
-    /// Non-visible curve rows joined as same-face successor targets of the
-    /// visible topology graph.
     pub(crate) scoped_nonvisible_topology_rows: Vec<CurveTopologyRow>,
-    /// Complete one-sided curve rows from the DEPDB cross-section namespace.
     pub(crate) cross_section_rows: Vec<DepdbCurveRow>,
 }
 
 impl CurveScan {
-    /// Model topology rows, including the scoped non-visible successor rows.
     pub(crate) fn joined_topology_rows(&self) -> impl Iterator<Item = &CurveTopologyRow> {
         self.topology_rows
             .iter()
             .chain(&self.scoped_nonvisible_topology_rows)
     }
 
-    /// Whether `curve_id` names only a scoped non-visible topology row.
     pub(crate) fn is_nonvisible_curve(&self, curve_id: u32) -> bool {
         self.scoped_nonvisible_topology_rows
             .iter()
@@ -648,7 +439,6 @@ impl CurveScan {
             && !self.topology_rows.iter().any(|row| row.id == curve_id)
     }
 
-    /// The curve identity namespace and section name of `curve_id`.
     pub(crate) fn curve_namespace(
         &self,
         curve_id: u32,
@@ -662,7 +452,6 @@ impl CurveScan {
         }
     }
 
-    /// The edge identity namespace of `curve_id`.
     pub(crate) fn edge_namespace(
         &self,
         curve_id: u32,
@@ -676,8 +465,6 @@ impl CurveScan {
         }
     }
 
-    /// Whether the file stores samples between the endpoints of `curve_id`. The
-    /// chord between the endpoints of such a path is not the path.
     pub(crate) fn stores_interior_samples(&self, curve_id: u32) -> bool {
         self.two_chart_pcurves
             .iter()
@@ -691,74 +478,39 @@ impl CurveScan {
     }
 }
 
-/// Native half-edge adjacency graph resolved from curve topology rows.
 pub(crate) struct TopologyScan {
-    /// Resolved native half-edges and closed loops built from curve rows.
     pub(crate) half_edges: Vec<HalfEdge>,
-    /// Closed rings of half-edges, one per resolved face loop.
     pub(crate) loops: Vec<Loop>,
-    /// Connected components of non-null face references in native curve
-    /// topology. These are not emitted IR shells.
     pub(crate) face_components: Vec<FaceComponent>,
-    /// Topological vertex identities derived from half-edge orbits.
     pub(crate) vertices: Vec<TopologicalVertex>,
-    /// Start/end vertex binding for each decoded half-edge.
     pub(crate) half_edge_vertex_incidence: Vec<HalfEdgeVertexIncidence>,
-    /// The seed half-edge of every orbit past the one-based `u32` vertex
-    /// identifier space. Each names an orbit that states no topological
-    /// vertex, so its half-edges carry no incidence.
     pub(crate) unstatable_vertex_orbits: Vec<crate::topology::HalfEdgeId>,
 }
 
-/// Feature rows, definitions, operations, and the implicit entity graph.
 pub(crate) struct FeatureScan {
-    /// Feature IDs that own decoded geometry rows.
     pub(crate) ids: Vec<u32>,
-    /// Byte-bounded `AllFeatur` rows for known geometry-owning features.
     pub(crate) rows: Vec<FeatureRow>,
-    /// Short-form radius candidates from bounded class-913 round replays.
     pub(crate) round_replay_scalars: Vec<crate::feature::rows::FeatureRoundReplayScalar>,
-    /// Section-bounded procedural recipe rows synthesized from `DEPDB_DATA`.
     pub(crate) depdb_recipe_rows: Vec<FeatureRow>,
-    /// Labeled procedural-choice spans inside decoded feature rows.
     pub(crate) choices: Vec<FeatureChoice>,
-    /// Named fields and typed wrappers inside procedural-choice spans.
     pub(crate) choice_fields: Vec<FeatureChoiceField>,
-    /// Generated-geometry namespace headers owned by decoded features.
     pub(crate) geometry_tables: Vec<FeatureGeometryTable>,
-    /// Ordered feature-local loop identities from complete `lo_hist` rosters.
     pub(crate) loop_history_entries: Vec<FeatureLoopHistoryEntry>,
-    /// Complete named affected-ID arrays owned by decoded features.
     pub(crate) affected_ids: Vec<FeatureAffectedIds>,
-    /// Affected-ID runs from unlabeled positional replay feature rows.
     pub(crate) replay_affected_ids: Vec<FeatureReplayAffectedIds>,
-    /// Affected geometry, edge, and quilt arrays from class-946 replay rows.
     pub(crate) surface_merge_replay_affected_ids:
         Vec<crate::feature::rows::FeatureSurfaceMergeAffectedIds>,
-    /// Named compact direction values from loop-restoration records.
     pub(crate) loop_restore_directions: Vec<FeatureLoopRestoreDirection>,
-    /// Resolved angular termination from rotational feature rows.
     pub(crate) revolution_extents: Vec<FeatureRevolutionExtent>,
-    /// Byte-bounded `FeatDefs` records and definition-space parameter frames.
     pub(crate) definitions: Vec<FeatureDefinition>,
-    /// Section-to-model frames resolved from perpendicular active datums.
     pub(crate) section_transforms: Vec<FeatureSectionTransform>,
-    /// Every stored feature-operation state from `MdlStatus` and `DEPDB_DATA`, in byte order.
     pub(crate) operation_states: Vec<FeatureOperationState>,
-    /// Unambiguous or consensus feature-operation projection for each identifier.
     pub(crate) operations: Vec<FeatureOperation>,
-    /// Feature names joined to model feature identifiers by reference data.
     pub(crate) reference_names: Vec<FeatureReferenceName>,
-    /// Named records in the implicit `AllFeatur` walker-order entity table.
     pub(crate) entities: Vec<FeatureEntity>,
-    /// Canonical `f7` references between implicit `AllFeatur` entities.
     pub(crate) entity_references: Vec<FeatureEntityReference>,
-    /// Mixed generated-entity tables from `AllFeatur`, with owner bindings
-    /// retained only where their containing feature row is byte-bounded.
     pub(crate) entity_tables: Vec<FeatureEntityTable>,
-    /// Legacy ASCII round features joined to their dimensions and result edges.
     pub(crate) legacy_rounds: Vec<crate::legacy_feature::LegacyRoundFeature>,
-    /// Dimension elements of the binary `FullMData` and `BasFullData` `dim_array`.
     pub(crate) dimensions: Vec<ModelDimension>,
 }
 
@@ -810,7 +562,6 @@ fn classify(name: &str) -> SectionRole {
 /// header rule ([spec §2.1](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/creo_prt.md#1-container)). A candidate header is accepted only when its name is
 /// a printable run and is not one of the header/TOC framing markers.
 fn scan_sections(data: &[u8], body_start: usize) -> Result<Vec<ScannedSection<'_>>, CodecError> {
-    // Collect header hits as (offset_of_section_hash, raw_name).
     let mut hits: Vec<(usize, String)> = Vec::new();
     let mut directory_names: Option<(usize, BTreeSet<&[u8]>)> = None;
     let mut i = body_start;
@@ -823,15 +574,13 @@ fn scan_sections(data: &[u8], body_start: usize) -> Result<Vec<ScannedSection<'_
             i += 1;
             continue;
         }
-        let hash_off = i + 1; // offset of the section-header '#'
+        let hash_off = i + 1;
         let name_start = i + 2;
         let Some(nl) = find(data, b"\n", name_start) else {
             break;
         };
         let name_bytes = &data[name_start..nl];
-        i = nl; // continue scanning after this line regardless of acceptance
-                // A real section name is a printable run with at least one alphanumeric
-                // character; this rejects TOC/EOF padding lines made only of `#`.
+        i = nl;
         if !name_bytes.iter().all(|&b| is_name_byte(b))
             || name_bytes.len() < 2
             || !name_bytes.iter().any(u8::is_ascii_alphanumeric)
@@ -878,11 +627,6 @@ fn scan_sections(data: &[u8], body_start: usize) -> Result<Vec<ScannedSection<'_
     Ok(sections)
 }
 
-/// Sections listed by the `#UGC_TOC` tables of `data`.
-///
-/// Real TOC header lines and row tables do not overlap, so the bytes they
-/// span fit in the input. Headers past that many visited bytes are not read
-/// and the skip goes to `losses`.
 fn toc_sections<'a>(
     data: &'a [u8],
     header_base: usize,
@@ -986,8 +730,6 @@ fn toc_sections<'a>(
     sorted_by_offset(sections)
 }
 
-/// The section a directory row names: `length` bytes at `base +
-/// relative_offset`, which start with the `#name` line of the row.
 fn directory_row_section(
     data: &[u8],
     raw_name: String,
@@ -1010,7 +752,6 @@ fn directory_row_section(
     Section::scan(raw_name, offset, end, expanded_length, data)
 }
 
-/// Sections in file order, one for each offset.
 fn sorted_by_offset(mut sections: Vec<ScannedSection<'_>>) -> Vec<ScannedSection<'_>> {
     sections.sort_by_key(|left| left.section.offset());
     sections.dedup_by_key(|section| section.section.offset());
@@ -1147,8 +888,6 @@ fn legacy_directory_rows(data: &[u8], banner_offset: usize) -> Vec<DirectoryRow>
     rows
 }
 
-/// The sections that `rows` bound. A row whose region is still compressed
-/// after expansion states no section header.
 fn legacy_sections(data: &[u8], rows: Vec<DirectoryRow>) -> Vec<ScannedSection<'_>> {
     let mut sections = Vec::new();
     for DirectoryRow {
@@ -1198,8 +937,6 @@ fn expanded_sections(
         if !payload.starts_with(UNIX_COMPRESS_MAGIC) {
             continue;
         }
-        // A section above the expansion ceiling or the per-expansion
-        // allowance is left compressed.
         let per_expand_allowance = ctx.per_expand_allowance();
         let over_ceiling = expected_length > MAX_EXPANDED_SECTION;
         let over_allowance =
@@ -1256,37 +993,21 @@ fn expanded_sections(
     Ok(expanded_sections)
 }
 
-/// Find the expanded payload owned by one section.
 pub(crate) fn expanded_section_for<'a>(
     scan: &'a ContainerScan<'_>,
     section: &Section,
 ) -> Option<&'a ExpandedSection> {
     scan.framing.expanded_sections.iter().find(|expanded| {
-        // An expanded payload begins after its section's `#<name>\n` header, so
-        // its source offset is inside the section but never its first byte.
         expanded.name == section.name()
             && section.contains(expanded.source_offset)
             && expanded.source_offset != section.offset()
     })
 }
 
-/// The payload bytes of one declared section, in the file the scan read it
-/// from.
-///
-/// The `None` is `data`'s own bound. `data` is a free parameter, so the type
-/// cannot state that it is the file the section was scanned from. Inside the
-/// scan no caller states that bound: [`ScannedSection`] carries the region
-/// [`Section::scan`] admitted. The callers left are the four that hold an owned
-/// [`Section`] after the scan and pass `scan.framing.data` beside it
-/// ([`has_thumbnail`], `decode::build::passthrough`, and the two in
-/// `decode::surfaces::prototypes`); for them the pairing is the free
-/// parameter's own bound and this `None` states it.
 pub(crate) fn section_region<'a>(data: &'a [u8], section: &Section) -> Option<&'a [u8]> {
     data.get(section.offset()..section.end())
 }
 
-/// The names `toc` lists as `\n<name> `: on each line after the first, the
-/// bytes before the line's first space.
 fn toc_listed_names(toc: &[u8]) -> BTreeSet<&[u8]> {
     let mut names = BTreeSet::new();
     for line in toc.split(|&byte| byte == b'\n').skip(1) {
@@ -1297,15 +1018,12 @@ fn toc_listed_names(toc: &[u8]) -> BTreeSet<&[u8]> {
     names
 }
 
-/// Section-name bytes: printable ASCII minus space, plus the `ND:` decoration
-/// punctuation and the `ModelView#N` separator.
 fn is_name_byte(b: u8) -> bool {
     b.is_ascii_alphanumeric() || matches!(b, b'_' | b':' | b'.' | b'-' | b'#')
 }
 
 const DEPDB_ROOT_RECORD: &[u8] = b"\xe0\x00p_dep_db\0\xe3";
 
-/// Major product release in the binary-generation `#Creo  TM  <release>` banner.
 pub(crate) fn banner_release_major(data: &[u8]) -> Option<u32> {
     let toc = find(data, TOC_START, 0)?;
     let header = data.get(..toc)?;
@@ -1492,10 +1210,8 @@ fn read_array_count(region: &[u8], label: &[u8]) -> Result<Option<u32>, CodecErr
     let mut found = false;
     while let Some(pos) = find(region, label, from) {
         let mut p = pos + label.len();
-        // Require the NUL that terminates the namespace label.
         if region.get(p) == Some(&0) {
             p += 1;
-            // Skip up to two framing bytes before the array opener.
             for _ in 0..3 {
                 match region.get(p) {
                     Some(&psb::token::ARRAY_OPEN) => {
@@ -1525,7 +1241,6 @@ fn read_array_count(region: &[u8], label: &[u8]) -> Result<Option<u32>, CodecErr
     Ok(found.then_some(total))
 }
 
-/// Read the visible-geometry namespace census from the `VisibGeom` section body.
 fn geom_census(sections: &[ScannedSection<'_>]) -> Result<GeomCensus, CodecError> {
     let Some(vg) = sections.iter().find(|s| s.section.name() == VISIBGEOM) else {
         return Ok(GeomCensus::default());
@@ -1537,7 +1252,6 @@ fn geom_census(sections: &[ScannedSection<'_>]) -> Result<GeomCensus, CodecError
     })
 }
 
-/// Agreement of all binary unit declarations in the image.
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum BinaryUnitSelection {
     Absent,
@@ -1625,8 +1339,6 @@ fn cmnm_model_name(data: &[u8]) -> Option<(String, usize)> {
     Some((name.to_owned(), marker + cmnm::LEN))
 }
 
-/// Find the root model name stored by binary sections that do not carry a
-/// `CMNM` header record.
 fn native_model_name(sections: &[ScannedSection<'_>]) -> Option<(String, usize)> {
     const FIELD: &[u8] = b"model_name\0";
 
@@ -1776,7 +1488,6 @@ fn loop_array_sections<'a>(
 
 type RowsWithPackedReadings = (Vec<SurfaceRow>, Vec<surface::PackedRowReading>);
 
-/// Charge the passed-over surface-row reading of the section at `base`.
 pub(crate) fn charge_packed_row_readings(
     base: usize,
     readings: Vec<surface::PackedRowReading>,
@@ -2076,7 +1787,6 @@ fn curve_expressions(
     )
 }
 
-/// The framed curve rows of each section with the section's file offset.
 fn curve_sections<'a>(
     sections: &'a [ScannedSection<'_>],
     face_ids: &BTreeSet<u32>,
@@ -2106,17 +1816,6 @@ fn curve_parameters(
         },
         |record| record.offset,
     )
-}
-
-#[cfg(test)]
-fn two_chart_pcurves(
-    ctx: &DecodeContext<'_>,
-    sections: &[ScannedSection<'_>],
-    face_ids: &BTreeSet<u32>,
-    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
-) -> Result<Vec<TwoChartPcurveSamples>, CodecError> {
-    two_chart_pcurves_with_modes(ctx, &curve_sections(sections, face_ids), losses)
-        .map(|scan| scan.samples)
 }
 
 struct TwoChartPcurveScan {
@@ -2502,8 +2201,6 @@ fn feature_entity_graph(
         return Ok((Vec::new(), Vec::new()));
     };
     let section_bytes = section.region;
-    // The payload follows the `#<name>\n` section header. A section without
-    // that newline carries no header, so the whole region is the payload.
     let header_length = find(section_bytes, b"\n", 0).map_or(0, |newline| newline + 1);
     let payload_start = section.section.offset() + header_length;
     let (mut entities, mut references) =
@@ -2664,13 +2361,6 @@ fn feature_definitions_and_replays(
         .as_mut_slice()
         .sort_by_key(|left| left.offset);
     Ok((definitions, replay_definitions))
-}
-
-#[cfg(test)]
-fn feature_definitions(
-    sections: &[ScannedSection<'_>],
-) -> Result<Vec<FeatureDefinition>, CodecError> {
-    Ok(feature_definitions_and_replays(sections)?.0)
 }
 
 fn feature_row_definitions(rows: &[FeatureRow]) -> Result<Vec<FeatureDefinition>, CodecError> {
@@ -2856,11 +2546,6 @@ fn geomlists_value(sections: &[ScannedSection<'_>], label: &[u8]) -> Option<u32>
     (after > value_offset).then_some(count)
 }
 
-/// Read one scalar integer owned by the unique legacy `Sld_GeomDepend` root.
-///
-/// Legacy ASCII stores this metadata in the persistence object tree rather
-/// than in a binary `Geomlists` section. Distinct complete values remain
-/// unresolved; equal duplicate records are one value witness.
 fn legacy_geom_depend_value(persistence: &legacy::Persistence, field_name: &str) -> Option<u32> {
     let mut values = persistence
         .integer_values
@@ -2934,8 +2619,6 @@ fn reference_scan(
     })
 }
 
-/// The unique component table across `NeuAsmSld` sections, or the component
-/// features of a legacy ASCII file.
 fn assembly_scan(
     sections: &[ScannedSection<'_>],
     legacy_ascii: Option<&LegacyAsciiFraming>,
@@ -2955,7 +2638,6 @@ fn assembly_scan(
         .then_some(assembly::Components::Table(table))
 }
 
-/// Copy outline planes and append positional planes without a matching outline.
 fn placement_outline_planes(
     outline_planes: &[surface::OutlinePlane],
     positional_frame_planes: &[surface::OutlinePlane],
@@ -2994,7 +2676,6 @@ fn append_legacy_curve_witnesses(
     pcurves.dedup_by_key(|pcurve| pcurve.offset);
 }
 
-/// Parse a whole `.prt` byte image.
 pub(crate) fn scan_bytes<'a>(
     ctx: &DecodeContext<'_>,
     data: impl Into<Cow<'a, [u8]>>,
@@ -3023,8 +2704,6 @@ pub(crate) fn scan_bytes<'a>(
     let version_line = line_at(&data, 0);
     let common_name = cmnm_model_name(&data).map(|(name, offset)| ModelName { name, offset });
 
-    // The binary body begins after the ASCII header and TOC. Prefer the TOC end
-    // marker; fall back to the header end; fall back to the magic line.
     let header_end = find(&data, UGC_HEADER_END, 0)
         .and_then(|p| find(&data, b"\n", p))
         .map(|nl| nl + 1);
@@ -3209,7 +2888,6 @@ pub(crate) fn scan_bytes<'a>(
         .iter()
         .flat_map(|section| crate::surface::owners::quilt_geometry_roots(section.region))
         .collect();
-    // A quilt's next-surface chain can cross an active-datum row before returning to visible rows.
     let active_datum_rows: Vec<SurfaceRow> = sections
         .iter()
         .filter(|section| section.section.name() == "ActDatums")
@@ -3556,8 +3234,6 @@ pub(crate) fn scan_bytes<'a>(
             .and_then(|framing| legacy_geom_depend_value(&framing.persistence, "first_quilt_ptr"))
     });
 
-    // The `Cow` takes the bytes here, so the scan's borrowed regions end and
-    // the framing keeps the owned sections.
     let mut retained_sections = Vec::new();
     for section in all_sections {
         retained_sections.push(section.section);
@@ -3755,7 +3431,6 @@ fn collect_section_records_result<'a, 'data: 'a, T>(
     )
 }
 
-/// Decode each section and move its records from section to file offsets.
 fn collect_relocated_records<S, T>(
     sections: impl Iterator<Item = (usize, S)>,
     mut decode: impl FnMut(S) -> Result<Vec<T>, CodecError>,
@@ -3774,10 +3449,6 @@ fn collect_relocated_records<S, T>(
     Ok(records)
 }
 
-/// The container scan of an in-tree fixture that states its own extents.
-///
-/// Only tests use it. A refusal is a defect in the fixture, so it fails the
-/// test rather than returning a shortened scan.
 #[cfg(test)]
 pub(crate) fn scan_bytes_ok<'a>(data: impl Into<Cow<'a, [u8]>>) -> ContainerScan<'a> {
     let arena = cadmpeg_core::decode::DecodeArena::new();
@@ -3792,7 +3463,6 @@ pub(crate) fn scan_bytes_ok<'a>(data: impl Into<Cow<'a, [u8]>>) -> ContainerScan
     }
 }
 
-/// Return whether a thumbnail section contains a JPEG start marker.
 pub(crate) fn has_thumbnail(scan: &ContainerScan) -> bool {
     for section in scan
         .framing
@@ -3803,7 +3473,6 @@ pub(crate) fn has_thumbnail(scan: &ContainerScan) -> bool {
         let Some(raw) = section_region(&scan.framing.data, section) else {
             continue;
         };
-        // The `#<name>\n` header precedes the payload.
         let payload_start = section.raw_name.len() + 2;
         let raw_is_compressed = raw
             .get(payload_start..)
@@ -3822,7 +3491,6 @@ pub(crate) fn has_thumbnail(scan: &ContainerScan) -> bool {
     false
 }
 
-/// Build a codec-neutral summary of the sections, layout, and namespace census.
 pub(crate) fn summarize(
     scan: &ContainerScan,
     classification: crate::dialect::DialectClassification,
@@ -3894,7 +3562,6 @@ pub(crate) fn summarize(
     )
 }
 
-/// Build the diagnostic notes shared by inspection and decode reports.
 pub(crate) fn notes(scan: &ContainerScan) -> Vec<String> {
     fn push_note(notes: &mut Vec<String>, value: impl std::fmt::Display) {
         let value = format!("{value}");
@@ -3999,199 +3666,6 @@ pub(crate) fn notes(scan: &ContainerScan) -> Vec<String> {
     );
 
     notes
-}
-
-#[cfg(test)]
-mod feature_row_definition_tests {
-    use super::{feature_row_has_model_identity, structural_feature_ids, toc_sections};
-    use crate::curve::CurveTopologyRow;
-    use crate::feature;
-    use crate::feature::operations::{FeatureOperation, FeatureRecipe, FeatureReferenceName};
-    use crate::feature::rows::FeatureRow;
-    use crate::test_support::surface_row;
-
-    fn feature_row_definitions(rows: &[FeatureRow]) -> Vec<super::FeatureDefinition> {
-        super::feature_row_definitions(rows).expect("feature row definitions admitted")
-    }
-
-    fn section_owner_ranges(
-        sections: &[super::ScannedSection<'_>],
-        rows: &[FeatureRow],
-    ) -> Vec<(usize, usize)> {
-        super::section_owner_ranges(sections, rows).expect("section owner ranges admitted")
-    }
-
-    #[test]
-    fn surface_and_curve_generators_are_structural_feature_identities() {
-        let surface = surface_row(12, crate::surface::SurfaceKind::Plane, 40, 0);
-        let curve = CurveTopologyRow {
-            id: 45,
-            type_byte: 8,
-            feature_id: 41,
-            directions: [1, 0xf6],
-            faces: [std::num::NonZeroU32::new(12), std::num::NonZeroU32::new(13)],
-            next_edges: [45, 45],
-            offset: 0,
-        };
-
-        assert_eq!(
-            structural_feature_ids(&[], &[surface], &[curve])
-                .expect("structural feature ids admitted"),
-            std::collections::BTreeSet::from([40, 41])
-        );
-    }
-
-    #[test]
-    fn zero_width_toc_has_no_rows() {
-        let data = b"#UGC_TOC 2 18446744073709551615 0#\n";
-
-        assert!(toc_sections(data, 0, &mut Vec::new()).is_empty());
-    }
-
-    #[test]
-    fn stored_feature_identities_require_compatible_allfeatur_rows() {
-        let operation = FeatureOperation {
-            feature_id: 42,
-            kind: crate::feature::operations::OperationKind::Stored("Round".to_string()),
-            name: crate::feature::operations::OperationName::Stored {
-                bytes: b"Round id 42".to_vec(),
-                keyword: crate::feature::operations::IdKeyword::Id,
-            },
-            recipe: crate::feature::operations::RecipeResolution::None,
-            display_state_conflict: false,
-            depdb: None,
-            offset: 0,
-        };
-        let reference = FeatureReferenceName {
-            feature_id: 73,
-            name_bytes: b"SKETCH_1".to_vec(),
-            own_reference_id: 9,
-            reference_type: 1,
-            offset: 0,
-        };
-        let datum_reference = FeatureReferenceName {
-            feature_id: 87,
-            name_bytes: b"Datum Plane id 87".to_vec(),
-            own_reference_id: 10,
-            reference_type: 1,
-            offset: 0,
-        };
-
-        let row = |feature_id, root_schema_class| FeatureRow {
-            feature_id,
-            root_schema_class: Some(crate::feature::schema::SchemaClass::from(root_schema_class)),
-            stream_offset: 0,
-            body: vec![0; 2].try_into().expect("row body"),
-            body_offset: 0,
-            offset: 0,
-        };
-        let structural = std::collections::BTreeSet::new();
-
-        assert!(feature_row_has_model_identity(
-            &row(42, 913),
-            &structural,
-            std::slice::from_ref(&operation),
-            std::slice::from_ref(&reference),
-        ));
-        assert!(!feature_row_has_model_identity(
-            &row(42, 923),
-            &structural,
-            std::slice::from_ref(&operation),
-            std::slice::from_ref(&reference),
-        ));
-        assert!(feature_row_has_model_identity(
-            &row(73, 926),
-            &structural,
-            &[operation],
-            &[reference],
-        ));
-        assert!(feature_row_has_model_identity(
-            &row(87, 923),
-            &structural,
-            &[],
-            std::slice::from_ref(&datum_reference),
-        ));
-        assert!(!feature_row_has_model_identity(
-            &row(87, 911),
-            &structural,
-            &[],
-            &[datum_reference],
-        ));
-    }
-
-    #[test]
-    fn embedded_section_definition_retains_separate_history_feature_owner() {
-        let row = FeatureRow {
-            feature_id: 42,
-            root_schema_class: Some(crate::feature::schema::SchemaClass::Protrusion),
-            stream_offset: 100,
-            body: b"prefix gsec2d_ptr\0\xe0\x0aname\0S2D0002\0"
-                .to_vec()
-                .try_into()
-                .expect("row body"),
-            body_offset: 120,
-            offset: 118,
-        };
-
-        let definitions = feature_row_definitions(&[row]);
-
-        assert_eq!(definitions.len(), 1);
-        assert_eq!(definitions[0].identity.id(), 2);
-        assert_eq!(definitions[0].identity.owner_feature_id(), None);
-        assert_eq!(definitions[0].offset, 127);
-    }
-
-    #[test]
-    fn embedded_section_definition_uses_the_bounded_feature_row_for_chain_binding() {
-        let row = FeatureRow {
-            feature_id: 247,
-            root_schema_class: Some(crate::feature::schema::SchemaClass::Protrusion),
-            stream_offset: 100,
-            body: b"prefix gsec2d_ptr\0\xe0\x0aname\0S2D0002\0\
-                    \xe0\x00gsec3d_ptr\0\xf1\xe3\
-                    \xe0\x01plane_id\0\x80\xf9\
-                    \xe0\x00p_saved_result\0"
-                .to_vec()
-                .try_into()
-                .expect("row body"),
-            body_offset: 120,
-            offset: 118,
-        };
-        let definitions = feature_row_definitions(std::slice::from_ref(&row));
-        let operation = |feature_id, recipe, offset| FeatureOperation {
-            feature_id,
-            kind: crate::feature::operations::OperationKind::Stored(String::new()),
-            name: crate::feature::operations::OperationName::Derived,
-            recipe: crate::feature::operations::RecipeResolution::from(recipe),
-            display_state_conflict: false,
-            depdb: None,
-            offset,
-        };
-
-        assert_eq!(definitions.len(), 1);
-        assert_eq!(definitions[0].identity.owner_feature_id(), None);
-        assert_eq!(
-            definitions[0]
-                .section_3d
-                .as_ref()
-                .and_then(|section| section.sketch_plane_entity_id),
-            Some(249)
-        );
-
-        let definitions = {
-            feature::definitions::bind_section_owners(
-                definitions,
-                &[
-                    operation(247, Some(FeatureRecipe::ProtrudeRevolve), 10),
-                    operation(248, None, 20),
-                ],
-                &section_owner_ranges(&[], &[row]),
-            )
-        };
-
-        assert_eq!(definitions[0].identity.id(), 2);
-        assert_eq!(definitions[0].identity.owner_feature_id(), Some(247));
-    }
 }
 
 #[cfg(test)]

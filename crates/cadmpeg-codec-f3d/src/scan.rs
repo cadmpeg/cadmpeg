@@ -40,7 +40,6 @@ fn admit_parser(
 struct Meta<'a> {
     kinds: HashMap<u64, Vec<&'a str>>,
     timelines: BTreeMap<u64, String>,
-    /// Timeline entities whose registration the decoder reports as unread.
     unregistered: bool,
 }
 
@@ -55,8 +54,6 @@ fn metadata<'a>(
         budget.check()?;
         let guid = registration.type_guid.as_str();
         let is_timeline = guid.eq_ignore_ascii_case(FEATURE_TIMELINE_TYPE_GUID);
-        // The decoder reports a timeline of an unsupported version, an incompatible
-        // registration or an unrepresentable class tag as unread and reads the rest.
         let readable = !is_timeline
             || (FEATURE_TIMELINE_TYPE_VERSIONS.contains(&registration.version)
                 && is_supported_feature_timeline_type(registration));
@@ -99,7 +96,6 @@ fn timeline(
         0,
         &meta.kinds,
     ) else {
-        // The decoder reports a record that misses its exact frame as unread.
         return Ok(false);
     };
     budget.check()?;
@@ -183,7 +179,6 @@ fn document(
             budget.depth(nested_depth)?;
             scan.declared_size(budget, &entry.name, entry.declared_size)?;
             let bytes = archive.open(entry.ordinal)?;
-            // The decoder reports a member without a readable timeline and continues.
             if document(
                 budget.view(&bytes)?,
                 budget,
@@ -248,7 +243,6 @@ fn document(
                 continue;
             };
             if ids.get(&id) != Some(&1) {
-                // No unique primary record-index entry: unread in the decoder.
                 *unread = true;
                 continue;
             }
@@ -294,7 +288,6 @@ impl crate::F3dCodec {
         let mut unread = false;
         let result = document(input, budget, &mut scan, 1, true, &mut unread).and_then(|found| {
             if unread {
-                // Readable rows stay listed; the listing is not claimed complete.
                 Err(malformed("Fusion timeline records are unread"))
             } else if found {
                 scan.complete();

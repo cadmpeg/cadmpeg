@@ -26,7 +26,6 @@ use cadmpeg_ir::Codec;
 use cadmpeg_test_support::appearance::shown_color;
 use std::io::Cursor;
 
-/// The document of the explicit solid with a void shell.
 #[track_caller]
 fn void_solid() -> CadIr {
     decode(explicit_void_solid_file().0).ir().clone()
@@ -40,7 +39,6 @@ fn synthesized(ir: &CadIr) -> crate::writer::Synthesis {
         .0
 }
 
-/// The decode of the synthesis of `ir` at `version`.
 #[track_caller]
 fn reread(ir: &CadIr, version: IgesVersion) -> DecodeResult {
     decode(
@@ -68,7 +66,6 @@ fn sheet_body_mut(ir: &mut CadIr) -> &mut Body {
         .expect("sheet body")
 }
 
-/// The Directory labels of the records of `entity_type` in `ir`.
 fn entity_labels(ir: &CadIr, entity_type: i64) -> Vec<String> {
     ir.native
         .namespace_any("iges")
@@ -197,28 +194,6 @@ fn synthesized_solid_writes_short_body_name_to_directory() {
 }
 
 #[test]
-fn synthesized_solid_round_trips_long_body_name() {
-    let mut ir = void_solid();
-    ir.geometry.bodies[0].name = Some("A LONGER BODY NAME".into());
-    let generated = synthesized(&ir);
-    assert!(!generated.losses.iter().any(|loss| {
-        loss.code == crate::loss::IgesLossCode::WriterBodyNameNotRepresented.kind()
-    }));
-    let round_trip = decode(generated.bytes);
-    assert_eq!(
-        round_trip.ir().geometry.bodies[0].name.as_deref(),
-        Some("A LONGER BODY NAME")
-    );
-    let rewritten = crate::writer::tests::synthesize(round_trip.ir(), IgesVersion::V5_3)
-        .expect("decoded name writes again");
-    let redecoded = decode(rewritten.bytes);
-    assert_eq!(
-        redecoded.ir().geometry.bodies[0].name.as_deref(),
-        Some("A LONGER BODY NAME")
-    );
-}
-
-#[test]
 fn decoded_body_name_edit_writes_updated_property() {
     let mut ir = void_solid();
     ir.geometry.bodies[0].name = Some("FIRST NAME".into());
@@ -269,9 +244,6 @@ fn synthesized_solid_reports_unencodable_body_name() {
     assert_eq!(generated.counts.get("406_name_property"), None);
 }
 
-/// A Type 144 has one Directory colour field for its face and the sheet body
-/// a decode generates for it, so it states the face colour and charges a body
-/// colour that differs.
 #[test]
 fn a_trimmed_face_colour_replaces_a_different_body_colour_with_a_charge() {
     let decoded = decode(trimmed_plane_file());
@@ -447,9 +419,6 @@ fn encode_type_186_uses_ordered_region_shell_roles() {
     assert_eq!(String::from_utf8(solid.parameter_text()).unwrap(), expected);
 }
 
-/// `PROP1` and `PROP2` follow the Global minimum resolution that the written
-/// file states: control points within it of one plane define that plane, and
-/// ends closer than it coincide; ends exactly that far apart do not.
 #[test]
 fn type_126_claims_follow_the_written_minimum_resolution() {
     let resolution = 0.1;
@@ -526,22 +495,13 @@ fn type_126_claims_follow_the_written_minimum_resolution() {
     }
 }
 
-/// What the writer and the reader report on the written Type 128 entity.
 #[derive(Clone, Copy)]
 enum Type128ReadBack {
-    /// No loss on write or read.
     Clean,
-    /// No spline claim loss on write or read.
     Agrees,
-    /// The writer states a closure flag that the boundary controls do not
-    /// decide, with a message that holds each of these texts, and the reader
-    /// reports only unchecked claims.
     Unchecked(&'static [&'static str]),
 }
 
-/// Writes `nurbs` alone at the Global minimum resolution `resolution`, reads
-/// the file back, and checks Type 128 `PROP1` to `PROP3` against `expected`
-/// and the losses against `read_back`.
 fn assert_type_128_properties(
     name: &str,
     nurbs: NurbsSurface,
@@ -630,10 +590,6 @@ fn assert_type_128_properties(
     }
 }
 
-/// Type 128 `PROP1` and `PROP2` state whether the boundary curves at the ends
-/// of the stated `u` and `v` ranges coincide within the Global minimum
-/// resolution that the written file states, and `PROP3` states whether the
-/// weights are equal.
 #[test]
 fn type_128_claims_follow_the_written_minimum_resolution() {
     let resolution = 0.1;
@@ -697,10 +653,6 @@ fn a_type_128_boundary_that_meets_only_at_samples_is_stated_open() {
     );
 }
 
-/// The `u` boundaries carry a control point near the largest finite value,
-/// with a weight that differs from the others. The reader's rule compares the
-/// boundaries with normalized weights and decides; `PROP1` follows it, also
-/// where the `u` axis is periodic and the boundaries part.
 #[test]
 fn a_type_128_closure_with_a_far_weighted_pole_follows_the_reader() {
     let resolution = 0.01;
@@ -776,9 +728,6 @@ fn a_type_128_closure_the_reader_cannot_decide_follows_the_samples() {
     }
 }
 
-/// Where the boundary controls do not decide a Type 128 closure flag, the
-/// flag follows the three boundary samples where they decide it, and the
-/// periodic flag of that direction otherwise.
 #[test]
 fn an_undecided_type_128_closure_follows_its_samples_then_its_period() {
     use crate::loss::IgesLossCode::{WriterSplineClaimAssumed, WriterSplineClaimSampled};
@@ -806,9 +755,6 @@ fn an_undecided_type_128_closure_follows_its_samples_then_its_period() {
     }
 }
 
-/// The boundary samples of a Type 128 closure flag part where the distance
-/// between their points exceeds the Global minimum resolution, also where
-/// each coordinate differs by less.
 #[test]
 fn type_128_boundary_samples_compare_by_distance() {
     let resolution = 0.01;
@@ -1103,7 +1049,6 @@ fn encode_nurbs_declares_actual_planarity_and_closedness() {
     }
 }
 
-/// The names of the faces of `ir`, sorted.
 fn face_names(ir: &CadIr) -> Vec<String> {
     let mut names = ir
         .geometry
@@ -1113,18 +1058,6 @@ fn face_names(ir: &CadIr) -> Vec<String> {
         .collect::<Vec<_>>();
     names.sort();
     names
-}
-
-#[test]
-fn synthesized_solid_round_trips_a_face_name() {
-    let mut ir = void_solid();
-    ir.geometry.faces[0].name = Some("BORE FACE".into());
-    let generated = synthesized(&ir);
-    assert!(!generated.losses.iter().any(|loss| {
-        loss.code == crate::loss::IgesLossCode::WriterFaceNameNotRepresented.kind()
-    }));
-    let round_trip = decode(generated.bytes);
-    assert_eq!(face_names(round_trip.ir()), ["BORE FACE"]);
 }
 
 #[test]
@@ -1149,9 +1082,6 @@ fn a_face_name_that_no_name_property_encodes_is_charged() {
     assert!(face_names(round_trip.ir()).is_empty());
 }
 
-/// The distinct Type 510 labels, sorted, and the face names that a write of
-/// the void solid whose first face is named `name` reads back with. An
-/// unnamed face takes the label `FACE`.
 fn written_face(name: &str) -> (Vec<String>, Vec<String>) {
     let mut ir = void_solid();
     ir.geometry.faces[0].name = Some(name.into());

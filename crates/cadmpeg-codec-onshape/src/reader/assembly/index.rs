@@ -23,7 +23,6 @@ pub(super) struct Index<'a> {
     pub names: BTreeMap<(String, String, String), usize>,
     pub studios: BTreeMap<StudioKey, usize>,
     pub native_features: BTreeMap<(String, String), &'a Value>,
-    /// The `external` entries of each Part Studio.
     external: BTreeMap<StudioKey, Vec<Reference<'a>>>,
     pinned: String,
     document: String,
@@ -251,9 +250,6 @@ impl<'a> Index<'a> {
         Ok(index)
     }
 
-    /// The stated document microversion. An empty value is an omitted one;
-    /// an omitted value is the one of the external reference entries, except
-    /// those of another version.
     pub(super) fn microversion<'b>(&'b self, row: &'b Value) -> Option<&'b str> {
         let wanted = Reference::of(row);
         wanted.microversion.or_else(|| {
@@ -266,10 +262,6 @@ impl<'a> Index<'a> {
             )
         })
     }
-    /// The state of another document that a source row names: its
-    /// microversion, or its version where no microversion is known. A row of
-    /// the bundle's own document that omits its microversion names the pinned
-    /// one.
     pub(super) fn state<'b>(&'b self, row: &'b Value) -> Option<&'b str> {
         self.microversion(row).or_else(|| {
             Reference::of(row)
@@ -277,8 +269,6 @@ impl<'a> Index<'a> {
                 .filter(|_| !self.local_document(row))
         })
     }
-    /// The Part Studio of a source row. An omitted or empty `documentId`
-    /// names the bundle's own document.
     pub(super) fn studio_key(&self, row: &Value) -> StudioKey {
         (
             nonempty(row, "documentId")
@@ -287,15 +277,9 @@ impl<'a> Index<'a> {
             string(row, "elementId"),
         )
     }
-    /// Whether a source row names the bundle's own document.
     pub(super) fn local_document(&self, row: &Value) -> bool {
         nonempty(row, "documentId").is_none_or(|document| document == self.document)
     }
-    /// The identity key of a source row, with the [`Self::state`] of its
-    /// document. The pinned document microversion,
-    /// an omitted and an empty one share one key component, as do an
-    /// omitted, empty and `default` configuration and an omitted and the
-    /// bundle's own `documentId`.
     pub(super) fn reference(&self, row: &Value) -> ReferenceKey {
         let (document, element) = self.studio_key(row);
         let configuration = string(row, "configuration");
@@ -318,11 +302,9 @@ impl<'a> Index<'a> {
         let [document, element, _, state, configuration] = self.reference(row);
         [document, element, state, configuration]
     }
-    /// The part record of `instance`, whose own key is `reference`.
     pub(super) fn part(&self, instance: &Value, reference: ReferenceKey) -> Option<&'a Value> {
         self.recorded(&self.parts, instance, reference, 3)
     }
-    /// The subassembly definition of `instance` with its position.
     pub(super) fn subassembly(&self, instance: &Value) -> Option<(usize, &'a Value)> {
         self.recorded(
             &self.subassemblies,
@@ -331,11 +313,6 @@ impl<'a> Index<'a> {
             2,
         )
     }
-    /// The record in `records` of `instance`, whose own key is `key` with the
-    /// state of its document at `state`. A record that names no document
-    /// state is the record of each version. An instance of another document
-    /// that names no state has the one record that differs in the state
-    /// alone.
     fn recorded<const N: usize, T: Copy>(
         &self,
         records: &BTreeMap<[String; N], T>,
@@ -362,7 +339,6 @@ impl<'a> Index<'a> {
     }
 }
 
-/// The identity fields as the row states them.
 pub(super) fn description(row: &Value) -> String {
     let stated = |field: &str| {
         row.get(field).map_or_else(
@@ -386,8 +362,6 @@ pub(super) fn description(row: &Value) -> String {
     )
 }
 
-/// Whether two records with one identity key state the same content: every
-/// field but the identity fields, whose spellings the key folds.
 fn same_content(first: &Value, second: &Value) -> bool {
     const IDENTITY: [&str; 6] = [
         "documentId",
@@ -416,10 +390,6 @@ fn nonempty<'a>(row: &'a Value, field: &str) -> Option<&'a str> {
 fn string(row: &Value, field: &str) -> String {
     row.get(field).and_then(Value::as_str).unwrap_or("").into()
 }
-/// The rows of `field` of `row`. Where `row` is a record of the definition
-/// at the source address `source` and `field` holds no array, the decode
-/// gives up the field's record. Where `field` holds the values of an index
-/// alone, or exceeds the row limit, a note states the loss.
 fn source_rows<'a>(
     row: &'a Value,
     field: &str,

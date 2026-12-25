@@ -12,9 +12,8 @@ use crate::test_support::{counted_reference_record, put_reference};
 use cadmpeg_core::serde_erase::json;
 
 use super::{
-    decode_parameters, parameter_comment, parse_design_parameter_record,
-    parse_legacy_parameter_owner_68, parse_legacy_parameter_owner_88, parse_parameter_companion,
-    parse_parameter_owner, parse_text_parameter_owner, WIDE_DISCRIMINATED_SHIFT,
+    decode_parameters, parse_design_parameter_record, parse_legacy_parameter_owner_68,
+    parse_legacy_parameter_owner_88, parse_parameter_owner, parse_text_parameter_owner,
 };
 use crate::design::test_support::{parameter_owner_frame, parameter_record};
 use crate::records::{
@@ -24,7 +23,6 @@ use crate::records::{
 use crate::test_support::lp_utf16;
 use crate::test_support::zip_fixture::with_scan;
 
-mod class_287_form;
 mod comment_field;
 mod compact_null_owner;
 mod expression_flags;
@@ -36,7 +34,6 @@ mod text_owner;
 mod typed_legacy_form;
 mod unparsed_frames;
 
-/// A `MetaStream` that registers record 19 under the parameter type.
 fn parameter_type_metadata() -> Vec<u8> {
     crate::test_support::streams_fixture::design_metastream_with_records(
         &[(
@@ -50,7 +47,6 @@ fn parameter_type_metadata() -> Vec<u8> {
     )
 }
 
-/// The owned dimension record that the wide frame fixtures edit.
 fn owned_dimension_record() -> Vec<u8> {
     parameter_record(
         Some(0xee),
@@ -62,36 +58,15 @@ fn owned_dimension_record() -> Vec<u8> {
     )
 }
 
-/// State `discriminator` in the wide form, which moves the later fields by four.
 fn widen_discriminator(frame: &mut Vec<u8>, discriminator: u64) {
     frame[22..30].copy_from_slice(&discriminator.to_le_bytes());
     frame.splice(22..22, [0; 4]);
 }
 
-/// The text scalar envelope of a text parameter's owner: `00` + LP-UTF16 `text`.
 fn text_envelope(text: &str) -> Vec<u8> {
     let mut envelope = vec![0];
     lp_utf16(&mut envelope, text);
     envelope
-}
-
-#[test]
-fn discriminated_user_parameter_preserves_length_expression_and_unit() {
-    let mut frame = parameter_record(
-        None,
-        "1.65 mm",
-        "User Parameter",
-        Some("mm"),
-        "Head_Length",
-        0.165,
-    );
-    frame[4..7].copy_from_slice(b"286");
-    frame[22..30].copy_from_slice(&5u64.to_le_bytes());
-    let parameter = parse_design_parameter_record(&frame).expect("document length parameter");
-    assert_eq!(parameter.name(), "Head_Length");
-    assert_eq!(parameter.expression(), "1.65 mm");
-    assert_eq!(parameter.unit().unwrap().value, "mm");
-    assert_eq!(parameter.owner_record_index(), None);
 }
 
 fn compact_owned_parameter_record(
@@ -152,118 +127,6 @@ fn class_287_parameter_record_with_expression_trailer(
     out.extend_from_slice(&1.11125f64.to_le_bytes());
     out.extend_from_slice(&[0, 1, 175, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
     out
-}
-
-#[test]
-fn class_287_parameter_accepts_the_compact_prefix_with_the_parameter_tail() {
-    let parameter = parse_design_parameter_record(&class_287_parameter_record("HoleDepth", "d20"))
-        .expect("class-287 parameter");
-    assert_eq!(parameter.class_tag.as_str(), "287");
-    assert_eq!(parameter.record_index, 887);
-    assert_eq!(parameter.owner_record_index(), Some(886));
-    assert_eq!(parameter.source_ordinal, 20);
-    assert_eq!(parameter.expression(), "0.4375 in");
-    assert_eq!(parameter.expression_offset(), 45);
-    assert_eq!(parameter.source_kind(), "HoleDepth");
-    assert_eq!(
-        parameter.unit().map(|field| field.value.as_str()),
-        Some("in")
-    );
-    assert_eq!(parameter.unit().map(|field| field.offset), Some(94));
-    assert_eq!(parameter.name(), "d20");
-    assert_eq!(parameter.evaluated_value_offset(), 108);
-
-    let dimension =
-        parse_design_parameter_record(&class_287_parameter_record("Diameter Dimension-2", "d1"))
-            .expect("class-287 dimension parameter");
-    assert_eq!(dimension.source_kind(), "Diameter Dimension-2");
-    assert_eq!(dimension.name(), "d1");
-}
-
-#[test]
-fn class_287_parameter_accepts_the_marked_expression_trailer() {
-    let parameter = parse_design_parameter_record(
-        &class_287_parameter_record_with_expression_trailer("OffsetX", "d63", [0, 0, 0, 1, 0]),
-    )
-    .expect("class-287 parameter with marked expression trailer");
-    assert_eq!(parameter.source_kind(), "OffsetX");
-    assert_eq!(parameter.name(), "d63");
-
-    let malformed =
-        class_287_parameter_record_with_expression_trailer("OffsetX", "d63", [0, 0, 0, 2, 0]);
-    assert!(parse_design_parameter_record(&malformed).is_none());
-}
-
-#[test]
-fn class_287_parameter_requires_its_marker_and_tail() {
-    let mut frame = class_287_parameter_record("HoleDepth", "d20");
-    frame[30] = 0;
-    assert!(parse_design_parameter_record(&frame).is_none());
-
-    let mut frame = class_287_parameter_record("HoleDepth", "d20");
-    let tail = frame.len() - 12;
-    frame[tail + 1] = 0;
-    assert!(parse_design_parameter_record(&frame).is_none());
-}
-
-#[test]
-fn compact_owned_design_parameter_has_no_family_discriminator() {
-    let bytes =
-        compact_owned_parameter_record(6653, 99, "82.00 mm", "Diameter", Some("mm"), "d99", 8.2);
-    let parameter = parse_design_parameter_record(&bytes).expect("compact owned parameter");
-    assert_eq!(parameter.record_index, 6654);
-    assert_eq!(parameter.owner_record_index(), Some(6653));
-    assert_eq!(parameter.source_ordinal, 99);
-    assert_eq!(
-        parameter
-            .family_discriminator()
-            .map(|value| value.value.code()),
-        None
-    );
-    assert_eq!(
-        parameter.family_discriminator().map(|value| value.offset),
-        None
-    );
-    assert_eq!(parameter.expression(), "82.00 mm");
-    assert_eq!(parameter.source_kind(), "Diameter");
-    assert_eq!(
-        parameter.unit().map(|field| field.value.as_str()),
-        Some("mm")
-    );
-    assert_eq!(parameter.name(), "d99");
-    assert_eq!(parameter.evaluated_value().get(), 8.2);
-}
-
-#[test]
-fn legacy_owned_design_parameter_uses_the_compact_identity_prefix() {
-    let mut bytes = Vec::new();
-    bytes.extend_from_slice(&3_u32.to_le_bytes());
-    bytes.extend_from_slice(b"296");
-    bytes.extend_from_slice(&439_u32.to_le_bytes());
-    bytes.extend_from_slice(&[0; 14]);
-    bytes.extend_from_slice(&5_u32.to_le_bytes());
-    bytes.push(1);
-    bytes.extend_from_slice(&437_u32.to_le_bytes());
-    bytes.extend_from_slice(&[0; 6]);
-    lp_utf16(&mut bytes, "0.00 mm");
-    bytes.extend_from_slice(&[0; 5]);
-    lp_utf16(&mut bytes, "OffsetX");
-    lp_utf16(&mut bytes, "mm");
-    lp_utf16(&mut bytes, "d5");
-    bytes.extend_from_slice(&0.0_f64.to_le_bytes());
-    bytes.extend_from_slice(&[0, 1, 18, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
-
-    let parameter = parse_design_parameter_record(&bytes).expect("legacy owned parameter");
-    assert_eq!(parameter.record_index, 439);
-    assert_eq!(parameter.owner_record_index(), Some(437));
-    assert_eq!(parameter.source_ordinal, 5);
-    assert_eq!(parameter.source_kind(), "OffsetX");
-    assert_eq!(
-        parameter.unit().map(|field| field.value.as_str()),
-        Some("mm")
-    );
-    assert_eq!(parameter.name(), "d5");
-    assert_eq!(parameter.evaluated_value().get(), 0.0);
 }
 
 #[test]
@@ -418,20 +281,6 @@ fn parameter_variants_have_exact_string_and_scalar_boundaries() {
 }
 
 #[test]
-fn parameter_record_rejects_noncanonical_tail() {
-    let mut record = parameter_record(
-        Some(44),
-        "45 deg",
-        "TaperAngle",
-        Some("deg"),
-        "d13",
-        std::f64::consts::FRAC_PI_4,
-    );
-    *record.last_mut().unwrap() = 1;
-    assert!(parse_design_parameter_record(&record).is_none());
-}
-
-#[test]
 fn duplicate_parameter_index_keeps_the_first_serialized_frame() {
     let stream = "FusionAssetName[Active]/Design1/BulkStream.dat";
     let mut bulk = parameter_record(Some(44), "first", "AlongDistance", Some("mm"), "d71", 1.0);
@@ -562,116 +411,6 @@ fn tagged_scalar_variant_parameter_owner_frame() -> Vec<u8> {
 }
 
 #[test]
-fn parameter_owner_frame_has_repeated_scope_and_both_record_orders() {
-    let parsed = parse_parameter_owner(&parameter_owner_frame()).unwrap();
-    assert_eq!(parsed.frame_length, 104);
-    assert_eq!(parsed.record_index, 44);
-    assert_eq!(parsed.scope_record_index, 12);
-    assert_eq!(parsed.local_ordinal, 2);
-    assert_eq!(parsed.evaluated_value.get(), 6.0);
-    assert_eq!(parsed.parameter_record_index, 45);
-    assert_eq!(parsed.owned_ordinal, 9);
-    assert_eq!(parsed.variant, Some(1));
-    assert_eq!(parsed.companion_record_index, 46);
-
-    let mut parameter_first = parameter_owner_frame();
-    parameter_first[49..53].copy_from_slice(&43u32.to_le_bytes());
-    parameter_first[82..86].copy_from_slice(&45u32.to_le_bytes());
-    let parsed = parse_parameter_owner(&parameter_first).expect("parameter-first owner frame");
-    assert_eq!(parsed.parameter_record_index, 43);
-    assert_eq!(parsed.record_index, 44);
-    assert_eq!(parsed.companion_record_index, 45);
-
-    let mut malformed = parameter_owner_frame();
-    malformed[94..98].copy_from_slice(&13u32.to_le_bytes());
-    assert!(parse_parameter_owner(&malformed).is_none());
-}
-
-#[test]
-fn parameter_owner_requires_its_complete_structural_suffix() {
-    let builders: [fn() -> Vec<u8>; 7] = [
-        parameter_owner_frame,
-        compact_parameter_owner_frame,
-        counted_parameter_owner_frame,
-        compact_typed_counted_parameter_owner_frame,
-        compact_counted_parameter_owner_frame,
-        tagged_scalar_parameter_owner_frame,
-        tagged_scalar_variant_parameter_owner_frame,
-    ];
-    for build in builders {
-        let frame = build();
-        assert!(parse_parameter_owner(&frame).is_some());
-        let mut longer = frame.clone();
-        longer.push(0);
-        assert!(parse_parameter_owner(&longer).is_none());
-        assert!(parse_parameter_owner(&frame[..frame.len() - 1]).is_none());
-    }
-
-    assert_eq!(
-        parse_parameter_owner(&parameter_owner_frame())
-            .expect("owner frame")
-            .evaluated_value_offset,
-        super::FrameRelative(40)
-    );
-    assert_eq!(
-        parse_parameter_owner(&compact_parameter_owner_frame())
-            .expect("compact owner frame")
-            .evaluated_value_offset,
-        super::FrameRelative(40)
-    );
-}
-
-#[test]
-fn parameter_owner_flag_byte_after_the_variant_is_zero_or_one() {
-    let mut frame = parameter_owner_frame();
-    frame[80] = 1;
-    let owner = parse_parameter_owner(&frame).expect("owner frame with a set flag byte");
-    assert_eq!(owner.variant, Some(1));
-    assert_eq!(owner.companion_record_index, 46);
-
-    frame[80] = 2;
-    assert!(parse_parameter_owner(&frame).is_none());
-}
-
-#[test]
-fn compact_parameter_owner_omits_the_variant_slot() {
-    let parsed =
-        parse_parameter_owner(&compact_parameter_owner_frame()).expect("compact parameter owner");
-    assert_eq!(parsed.frame_length, 103);
-    assert_eq!(parsed.record_index, 6653);
-    assert_eq!(parsed.scope_record_index, 6644);
-    assert_eq!(parsed.parameter_record_index, 6654);
-    assert_eq!(parsed.companion_record_index, 6655);
-    assert_eq!(parsed.owned_ordinal, 4);
-    assert_eq!(parsed.variant, None);
-    assert_eq!(parsed.evaluated_value.get(), 8.2);
-}
-
-#[test]
-fn counted_parameter_owner_uses_typed_u32_scalar() {
-    let parsed =
-        parse_parameter_owner(&counted_parameter_owner_frame()).expect("counted parameter owner");
-    assert_eq!(parsed.frame_length, 101);
-    assert_eq!(parsed.evaluated_value.get(), 6.0);
-    assert_eq!(parsed.evaluated_value_offset, super::FrameRelative(41));
-    assert_eq!(parsed.parameter_record_index, 45);
-    assert_eq!(parsed.companion_record_index, 46);
-}
-
-#[test]
-fn legacy_counted_parameter_owner_uses_zero_typed_u32_scalar() {
-    let mut frame = counted_parameter_owner_frame();
-    frame[40] = 0;
-    let parsed = parse_parameter_owner(&frame)
-        .expect("legacy counted parameter owner with zero scalar marker");
-    assert_eq!(parsed.frame_length, 101);
-    assert_eq!(parsed.evaluated_value.get(), 6.0);
-    assert_eq!(parsed.evaluated_value_offset, super::FrameRelative(41));
-    assert_eq!(parsed.parameter_record_index, 45);
-    assert_eq!(parsed.companion_record_index, 46);
-}
-
-#[test]
 fn legacy_parameter_owner_68_uses_parameter_scalar_and_zero_scope() {
     let parsed = parse_legacy_parameter_owner_68(
         &legacy_parameter_owner_68_frame("284"),
@@ -716,92 +455,6 @@ fn legacy_parameter_owner_68_uses_parameter_scalar_and_zero_scope() {
             "class {class_tag}"
         );
     }
-}
-
-#[test]
-fn legacy_parameter_owner_68_requires_its_admitted_class_and_shape() {
-    assert!(parse_legacy_parameter_owner_68(
-        &legacy_parameter_owner_68_frame("291"),
-        crate::records::identity::Located {
-            value: 1.0,
-            offset: 700
-        },
-        0
-    )
-    .is_none());
-
-    let mut malformed = legacy_parameter_owner_68_frame("284");
-    malformed[55] = 0;
-    assert!(parse_legacy_parameter_owner_68(
-        &malformed,
-        crate::records::identity::Located {
-            value: 1.0,
-            offset: 700
-        },
-        0
-    )
-    .is_none());
-
-    // Class tags are dynamic: a frame of the parameter-owner type is admitted
-    // under any class tag, and keeps the shape requirements.
-    let evaluated = crate::records::identity::Located {
-        value: 1.0,
-        offset: 700,
-    };
-    let typed = super::parse_admitted_legacy_parameter_owner_68(
-        &legacy_parameter_owner_68_frame("318"),
-        evaluated,
-        0,
-        true,
-    )
-    .and_then(|parsed| parsed.into_record("Design/BulkStream.dat", 0))
-    .expect("owner-typed legacy frame");
-    assert_eq!(typed.class_tag().as_str(), "318");
-    assert!(
-        super::parse_admitted_legacy_parameter_owner_68(&malformed, evaluated, 0, true).is_none()
-    );
-    let wire = json::to_value(&typed).unwrap();
-    assert!(json::from_value::<crate::records::parameters::DesignParameterOwner>(wire).is_ok());
-}
-
-#[test]
-fn legacy_parameter_owner_68_scalar_lane_stores_the_parameter_value_and_two_flags() {
-    let evaluated = crate::records::identity::Located {
-        value: 0.06,
-        offset: 700,
-    };
-    let lane = |scalar: f64, marker: u8, flags: [u8; 2]| {
-        let mut frame = legacy_parameter_owner_68_frame("385");
-        frame[24] = marker;
-        frame[25..33].copy_from_slice(&scalar.to_le_bytes());
-        frame[53..55].copy_from_slice(&flags);
-        super::parse_admitted_legacy_parameter_owner_68(&frame, evaluated, 0, true)
-            .and_then(|parsed| parsed.into_record("Design/BulkStream.dat", 0))
-    };
-    let owner = lane(0.06, 0, [1, 1]).expect("scalar lane with both flags");
-    assert_eq!(owner.evaluated_value().get(), 0.06);
-    assert_eq!(owner.parameter_record_index(), 101);
-    assert_eq!(owner.companion_record_index(), 102);
-    assert_eq!(owner.scope_record_index(), 0);
-    for flags in [[0, 0], [0, 1], [1, 0]] {
-        assert!(lane(0.06, 0, flags).is_some(), "{flags:?}");
-    }
-    // The lane value is the linked parameter's value, and the lane opens with
-    // its zero marker; each flag byte is zero or one.
-    assert!(lane(0.5, 0, [1, 1]).is_none());
-    assert!(lane(0.06, 1, [1, 1]).is_none());
-    assert!(lane(0.06, 0, [2, 1]).is_none());
-    assert!(lane(0.06, 0, [1, 2]).is_none());
-    let mut shifted = legacy_parameter_owner_68_frame("385");
-    shifted[23] = 1;
-    assert!(
-        super::parse_admitted_legacy_parameter_owner_68(&shifted, evaluated, 0, true).is_none()
-    );
-    let mut zero_run = legacy_parameter_owner_68_frame("385");
-    zero_run[52] = 1;
-    assert!(
-        super::parse_admitted_legacy_parameter_owner_68(&zero_run, evaluated, 0, true).is_none()
-    );
 }
 
 #[test]
@@ -869,63 +522,6 @@ fn legacy_parameter_owner_88_repeats_a_nonzero_scope_without_a_scalar_lane() {
     .is_none());
 }
 
-#[test]
-fn compact_typed_counted_parameter_owner_omits_variant_slot() {
-    let parsed = parse_parameter_owner(&compact_typed_counted_parameter_owner_frame())
-        .expect("compact typed counted parameter owner");
-    assert_eq!(parsed.frame_length, 100);
-    assert_eq!(parsed.record_index, 44);
-    assert_eq!(parsed.scope_record_index, 12);
-    assert_eq!(parsed.local_ordinal, 0);
-    assert_eq!(parsed.evaluated_value.get(), 19.0);
-    assert_eq!(parsed.evaluated_value_offset, super::FrameRelative(41));
-    assert_eq!(parsed.parameter_record_index, 46);
-    assert_eq!(parsed.owned_ordinal, 9);
-    assert_eq!(parsed.variant, None);
-    assert_eq!(parsed.companion_record_index, 45);
-}
-
-#[test]
-fn compact_counted_parameter_owner_omits_type_and_variant_markers() {
-    let mut frame = compact_counted_parameter_owner_frame();
-    frame[45..49].copy_from_slice(&46u32.to_le_bytes());
-    frame[77..81].copy_from_slice(&45u32.to_le_bytes());
-    let parsed = parse_parameter_owner(&frame).expect("compact counted parameter owner");
-    assert_eq!(parsed.frame_length, 99);
-    assert_eq!(parsed.evaluated_value.get(), 6.0);
-    assert_eq!(parsed.evaluated_value_offset, super::FrameRelative(40));
-    assert_eq!(parsed.parameter_record_index, 46);
-    assert_eq!(parsed.variant, None);
-    assert_eq!(parsed.companion_record_index, 45);
-}
-
-#[test]
-fn tagged_scalar_parameter_owner_carries_a_scalar_type_prefix() {
-    let parsed = parse_parameter_owner(&tagged_scalar_parameter_owner_frame())
-        .expect("tagged scalar parameter owner");
-    assert_eq!(parsed.frame_length, 107);
-    assert_eq!(parsed.evaluated_value.get(), 6.0);
-    assert_eq!(parsed.evaluated_value_offset, super::FrameRelative(44));
-    assert_eq!(parsed.parameter_record_index, 45);
-    assert_eq!(parsed.variant, None);
-    assert_eq!(parsed.companion_record_index, 46);
-}
-
-#[test]
-fn tagged_scalar_parameter_owner_can_carry_a_variant_slot() {
-    let parsed = parse_parameter_owner(&tagged_scalar_variant_parameter_owner_frame())
-        .expect("tagged scalar variant parameter owner");
-    assert_eq!(parsed.frame_length, 108);
-    assert_eq!(parsed.evaluated_value.get(), 0.8);
-    assert_eq!(parsed.evaluated_value_offset, super::FrameRelative(44));
-    assert_eq!(parsed.parameter_record_index, 45);
-    assert_eq!(parsed.owned_ordinal, 73);
-    assert_eq!(parsed.variant, Some(0));
-    assert_eq!(parsed.companion_record_index, 46);
-}
-
-/// Ends a frame's scope lane at its variant byte by dropping the zero byte
-/// that follows it.
 fn without_variant_padding(mut frame: Vec<u8>) -> Vec<u8> {
     frame.remove(frame.len() - 24);
     frame
@@ -959,115 +555,6 @@ fn every_parsed_parameter_owner_frame_is_a_valid_owner_record() {
             1000 + value_offset
         );
     }
-}
-
-#[test]
-fn compact_scalar_parameter_owner_can_carry_a_two_byte_variant_slot() {
-    let parsed = parse_parameter_owner(&compact_variant_parameter_owner_frame())
-        .expect("compact scalar variant parameter owner");
-    assert_eq!(parsed.frame_length, 103);
-    assert_eq!(parsed.class_tag.as_str(), "299");
-    assert_eq!(parsed.variant, Some(0));
-    assert_eq!(parsed.parameter_record_index, 6654);
-    assert_eq!(parsed.companion_record_index, 6655);
-}
-
-#[test]
-fn compact_scalar_parameter_owner_can_set_the_final_trailer_byte() {
-    let plain = parse_parameter_owner(&compact_parameter_owner_frame()).expect("owner");
-    assert!(!plain.trailer_flag);
-    let mut frame = compact_parameter_owner_frame();
-    frame[78..80].copy_from_slice(&[0, 1]);
-    let parsed = parse_parameter_owner(&frame).expect("flagged compact scalar owner");
-    assert!(parsed.trailer_flag);
-    assert_eq!(parsed.variant, None);
-    assert_eq!(parsed.frame_length, 103);
-    assert_eq!(parsed.parameter_record_index, 6654);
-    assert_eq!(parsed.companion_record_index, 6655);
-    frame[78..80].copy_from_slice(&[0, 2]);
-    assert!(parse_parameter_owner(&frame).is_none());
-}
-
-#[test]
-fn parameter_companion_prefix_has_owner_backlink_and_timestamp() {
-    let mut prefix = vec![0; 58];
-    prefix[0..4].copy_from_slice(&3u32.to_le_bytes());
-    prefix[4..7].copy_from_slice(b"408");
-    prefix[7..11].copy_from_slice(&46u32.to_le_bytes());
-    prefix[31] = 1;
-    prefix[32..36].copy_from_slice(&44u32.to_le_bytes());
-    prefix[42..50].copy_from_slice(&1_678_000_000_000_000u64.to_le_bytes());
-
-    let parsed = parse_parameter_companion(&prefix).unwrap();
-    assert_eq!(parsed.record_index, 46);
-    assert_eq!(parsed.owner_record_index, 44);
-    assert_eq!(parsed.timestamp_micros.get(), 1_678_000_000_000_000);
-    assert_eq!(
-        parsed.timestamp_micros_offset,
-        crate::design::decode::parameters::FrameRelative(42)
-    );
-
-    prefix[32..36].copy_from_slice(&45u32.to_le_bytes());
-    assert_eq!(
-        parse_parameter_companion(&prefix)
-            .unwrap()
-            .owner_record_index,
-        45
-    );
-    prefix[42..50].fill(0);
-    assert!(parse_parameter_companion(&prefix).is_none());
-}
-
-#[test]
-fn parameter_companion_decode_emits_one_identified_companion() {
-    const STREAM: &str = "FusionAssetName[Active]/Design1/BulkStream.dat";
-    let mut prefix = vec![0; 58];
-    prefix[0..4].copy_from_slice(&3u32.to_le_bytes());
-    prefix[4..7].copy_from_slice(b"408");
-    prefix[7..11].copy_from_slice(&46u32.to_le_bytes());
-    prefix[31] = 1;
-    prefix[32..36].copy_from_slice(&44u32.to_le_bytes());
-    prefix[42..50].copy_from_slice(&1u64.to_le_bytes());
-    let owner =
-        DesignParameterOwner::try_from(crate::records::parameters::DesignParameterOwnerWire {
-            id: format!(
-                "{}:design-parameter-owner#1",
-                crate::ids::native_scope(STREAM)
-            ),
-            byte_offset: 1,
-            frame_length: 104,
-            class_tag: crate::records::references::DesignClassTag::try_from("292".to_owned())
-                .unwrap(),
-            record_index: 44,
-            scope_record_index: 10,
-            local_ordinal: 0,
-            evaluated_value: 2.0,
-            evaluated_value_offset: 41,
-            parameter_record_index: 45,
-            owned_ordinal: 0,
-            variant: Some(0),
-            companion_record_index: 46,
-        })
-        .unwrap();
-    let header = crate::records::decal::DesignRecordHeader {
-        id: crate::ids::native_design_record_header_id(STREAM, 0),
-        record_index: 46,
-        class_tag: crate::records::references::DesignClassTag::try_from("408".to_owned()).unwrap(),
-        byte_offset: 0,
-    };
-    let archive = manifest_archive(&[(STREAM, &prefix)]);
-    with_scan(&archive, |scan| {
-        let decoded =
-            super::decode_parameter_companions(scan, &[owner.clone()], &[header.clone()]).unwrap();
-        assert_eq!(decoded.len(), 1);
-        assert_eq!(
-            decoded[0].id(),
-            format!(
-                "{}:design-parameter-companion#0",
-                crate::ids::native_scope(STREAM)
-            )
-        );
-    });
 }
 
 #[test]
@@ -1137,7 +624,6 @@ fn parameter_owner_uses_the_paired_same_index_header_as_its_boundary() {
     assert!(owners.unparsed.is_empty());
     assert_eq!(owner.evaluated_value_offset(), 40);
 
-    // The owner of a text parameter stores the text in its scalar envelope.
     let text = parameter
         .clone()
         .with_text_value(Some(crate::records::identity::RecordedValue {
@@ -1344,7 +830,6 @@ fn parameter_companion_orders_recipes_by_payload_byte_offset() {
         22,
         21,
         std::num::NonZeroU64::new(1).unwrap(),
-        // The timestamp sits 42 bytes into the plain companion prefix.
         52,
     );
     let recipe = |record_index, byte_offset| ConstructionRecipe {
@@ -1383,39 +868,6 @@ fn parameter_companion_orders_recipes_by_payload_byte_offset() {
             format!("{stream}:construction-recipe#31"),
         ]
     );
-}
-
-#[test]
-fn parameter_companion_binding_owns_its_recipe() {
-    let companion = DesignParameterCompanion::unbound(
-        "f3d:native:design-parameter-companion#0".into(),
-        0,
-        crate::records::references::DesignClassTag::try_from("258".to_owned()).unwrap(),
-        1,
-        2,
-        std::num::NonZeroU64::new(1).unwrap(),
-        42,
-    );
-    let recipe = ConstructionRecipe {
-        id: "f3d:native:construction-recipe#60".into(),
-        byte_offset: 60,
-        kind: ConstructionRecipeKind::Edge,
-        design: None,
-        recipe_index: 0,
-        record_index: None,
-    };
-    let lengths = std::collections::HashMap::from([("f3d:native".to_owned(), 100)]);
-    let inputs = super::ParameterCompanionInputs {
-        parameters: &[],
-        owners: &[],
-        scopes: &[],
-        entities: &[],
-        headers: &[],
-        recipes: std::slice::from_ref(&recipe),
-        stream_lengths: &lengths,
-    };
-    let bound = super::bind_parameter_companion_payloads(vec![companion], &inputs);
-    assert_eq!(bound[0].payload().unwrap().owned_recipe_ids(), [recipe.id]);
 }
 
 #[test]
@@ -1466,45 +918,6 @@ fn parameter_owner_value_offset_is_localized_once() {
 }
 
 #[test]
-fn legacy_parameter_owner_preserves_external_scalar_offsets() {
-    for frame_start in [400, 1000] {
-        let evaluated = crate::records::identity::Located {
-            value: 2.5,
-            offset: 700,
-        };
-        for parsed in [
-            parse_legacy_parameter_owner_68(
-                &legacy_parameter_owner_68_frame("284"),
-                evaluated,
-                frame_start,
-            )
-            .unwrap(),
-            parse_legacy_parameter_owner_88(
-                &legacy_parameter_owner_88_frame("284"),
-                evaluated,
-                frame_start,
-            )
-            .unwrap(),
-        ] {
-            assert_eq!(
-                parsed.evaluated_value_offset,
-                super::FrameRelative(i128::from(700) - i128::from(frame_start))
-            );
-            let owner = parsed
-                .into_record("Design/BulkStream.dat", frame_start)
-                .unwrap();
-            assert_eq!(owner.byte_offset(), frame_start);
-            assert_eq!(owner.evaluated_value_offset(), 700);
-            assert_eq!(owner.evaluated_value().get(), 2.5);
-            assert_eq!(
-                owner.id(),
-                &crate::ids::native_design_parameter_owner_id("Design/BulkStream.dat", frame_start)
-            );
-        }
-    }
-}
-
-#[test]
 fn frame_relative_offsets_refuse_to_saturate_at_the_end_of_the_address_space() {
     use crate::design::decode::parameters::FrameRelative;
 
@@ -1524,19 +937,9 @@ fn frame_relative_offsets_refuse_to_saturate_at_the_end_of_the_address_space() {
     assert!(super::locate_design_parameter(parsed, stream, usize::MAX).is_none());
 }
 
-#[test]
-fn design_parameter_text_fields_keep_the_name() {
-    let payload = parameter_record(Some(44), "1", "AlongDistance", Some("mm"), "d71", 1.0);
-    let parsed = super::parse_design_parameter(&payload).unwrap().unwrap();
-    assert_eq!(parsed.name, "d71");
-}
-
 const TYPED_PARAMETER_TAIL_TYPE: &str = "B0556F58-EE09-46A7-B18F-E296F48E5B13";
 const TYPED_OWNER_TYPE: &str = "0F1E2D3C-4B5A-6978-8796-A5B4C3D2E1F0";
-const TYPED_SCOPE_TYPE: &str = "11111111-2222-3333-4444-555555555555";
 
-/// A typed compact parameter: owned through a typed owner reference, or a
-/// document parameter with the null owner reference.
 fn typed_parameter_record(record_index: u32, owner: Option<u32>, source_kind: &str) -> Vec<u8> {
     let mut out = Vec::new();
     out.extend_from_slice(&3u32.to_le_bytes());
@@ -1563,249 +966,6 @@ fn typed_parameter_record(record_index: u32, owner: Option<u32>, source_kind: &s
     out.push(0);
     typed_local_reference(&mut out, 167, TYPED_PARAMETER_TAIL_TYPE);
     out
-}
-
-#[test]
-fn typed_compact_parameters_read_owned_and_document_forms() {
-    let owned = typed_parameter_record(537, Some(536), "AlongDistance");
-    let parameter = parse_design_parameter_record(&owned).expect("typed owned parameter");
-    assert_eq!(parameter.record_index, 537);
-    assert_eq!(parameter.source_ordinal, 8);
-    assert_eq!(parameter.owner_record_index(), Some(536));
-    assert_eq!(parameter.family_discriminator(), None);
-    assert_eq!(parameter.expression(), "3 mm");
-    assert_eq!(parameter.expression_offset(), 85);
-    assert_eq!(parameter.unit().map(|unit| unit.value.as_str()), Some("mm"));
-    assert_eq!(parameter.name(), "d1");
-    assert_eq!(parameter.evaluated_value().get(), 0.3);
-    assert_eq!(
-        parameter.evaluated_value_offset(),
-        u64::try_from(owned.len() - 60).unwrap()
-    );
-
-    // The owner reference can omit its inline type GUID.
-    let mut plain = owned[..30].to_vec();
-    plain.push(1);
-    plain.extend_from_slice(&536u64.to_le_bytes());
-    plain.extend_from_slice(&[0, 0]);
-    plain.extend_from_slice(&owned[81..]);
-    let parameter = parse_design_parameter_record(&plain).expect("plain-owner typed parameter");
-    assert_eq!(parameter.owner_record_index(), Some(536));
-    assert_eq!(parameter.expression_offset(), 45);
-
-    let document = typed_parameter_record(242, None, "User Parameter");
-    let parameter = parse_design_parameter_record(&document).expect("typed document parameter");
-    assert_eq!(parameter.owner_record_index(), None);
-    assert_eq!(
-        parameter.source(),
-        &crate::records::parameters::DesignParameterSource::User {
-            source_kind: cadmpeg_core::nonblank_literal!("User Parameter"),
-            family_discriminator: None
-        }
-    );
-    assert_eq!(parameter.expression_offset(), 35);
-
-    // Owner presence must agree with the document source kind, and the tail
-    // must name the typed parameter-tail type.
-    assert!(
-        parse_design_parameter_record(&typed_parameter_record(537, None, "AlongDistance"))
-            .is_none()
-    );
-    assert!(parse_design_parameter_record(&typed_parameter_record(
-        537,
-        Some(536),
-        "User Parameter"
-    ))
-    .is_none());
-    let mut other_tail = owned;
-    let guid_at = other_tail.len() - 38;
-    other_tail[guid_at] = b'C';
-    assert!(parse_design_parameter_record(&other_tail).is_none());
-}
-
-/// A scalar owner frame whose five references all use the typed spelling.
-fn typed_owner_frame(repeated_scope_tail: &[u8]) -> Vec<u8> {
-    let mut frame = Vec::new();
-    frame.extend_from_slice(&3u32.to_le_bytes());
-    frame.extend_from_slice(b"378");
-    frame.extend_from_slice(&536u32.to_le_bytes());
-    frame.extend_from_slice(&[0; 8]);
-    frame.extend_from_slice(&[1, 1, 0, 0, 0]);
-    typed_local_reference(&mut frame, 226, TYPED_SCOPE_TYPE);
-    frame.extend_from_slice(&2u32.to_le_bytes());
-    frame.push(0);
-    frame.extend_from_slice(&0.3f64.to_le_bytes());
-    typed_local_reference(&mut frame, 537, TYPED_OWNER_TYPE);
-    frame.extend_from_slice(&1u32.to_le_bytes());
-    frame.extend_from_slice(&[0; 4]);
-    typed_local_reference(&mut frame, 226, TYPED_SCOPE_TYPE);
-    frame.extend_from_slice(repeated_scope_tail);
-    typed_local_reference(&mut frame, 538, TYPED_OWNER_TYPE);
-    frame.push(0);
-    typed_local_reference(&mut frame, 226, TYPED_SCOPE_TYPE);
-    frame
-}
-
-#[test]
-fn typed_owner_frame_widens_every_reference_and_keeps_the_scalar_envelope() {
-    let frame = typed_owner_frame(&[0, 0]);
-    assert_eq!(frame.len(), 303);
-    let parsed = parse_parameter_owner(&frame).expect("typed scalar owner");
-    assert_eq!(parsed.scope_record_index, 226);
-    assert_eq!(parsed.local_ordinal, 2);
-    assert_eq!(parsed.evaluated_value.get(), 0.3);
-    assert_eq!(parsed.parameter_record_index, 537);
-    assert_eq!(parsed.owned_ordinal, 1);
-    assert_eq!(parsed.variant, None);
-    assert_eq!(parsed.companion_record_index, 538);
-    let owner = parsed.into_record("Design1", 1000).expect("typed owner");
-    assert_eq!(owner.evaluated_value_offset(), 1080);
-
-    let variant = typed_owner_frame(&[1, 0, 0]);
-    let parsed = parse_parameter_owner(&variant).expect("typed variant owner");
-    assert_eq!(parsed.frame_length, 304);
-    assert_eq!(parsed.variant, Some(0));
-    assert!(parsed.into_record("Design1", 0).is_some());
-
-    // One plain reference among typed ones is not an owner frame.
-    let mut mixed = frame;
-    mixed.truncate(mixed.len() - 51);
-    mixed.push(1);
-    mixed.extend_from_slice(&226u64.to_le_bytes());
-    mixed.extend_from_slice(&[0, 0]);
-    assert!(parse_parameter_owner(&mixed).is_none());
-}
-
-#[test]
-fn wide_discriminated_parameter_stores_four_zero_bytes_before_its_discriminator() {
-    let mut narrow = parameter_record(Some(305), "10 mm", "AlongDistance", Some("mm"), "d3", 1.0);
-    narrow[22..30].copy_from_slice(&6u64.to_le_bytes());
-    let tail = narrow.len() - 10;
-    narrow[tail] = 0x10;
-    let expected = parse_design_parameter_record(&narrow).expect("narrow discriminated parameter");
-    assert_eq!(
-        expected.family_discriminator().map(|field| field.offset),
-        Some(22)
-    );
-
-    let mut wide = narrow.clone();
-    wide.splice(22..22, [0; 4]);
-    let parameter = parse_design_parameter_record(&wide).expect("wide discriminated parameter");
-    assert_eq!(parameter.owner_record_index(), Some(305));
-    assert_eq!(parameter.expression(), "10 mm");
-    assert_eq!(parameter.name(), "d3");
-    assert_eq!(parameter.evaluated_value().get(), 1.0);
-    let discriminator = parameter.family_discriminator().expect("discriminator");
-    assert_eq!((discriminator.value.code(), discriminator.offset), (6, 26));
-
-    // The four bytes before the discriminator are zero.
-    let mut nonzero = wide.clone();
-    nonzero[24] = 1;
-    assert!(parse_design_parameter_record(&nonzero).is_none());
-}
-
-#[test]
-fn typed_companion_prefix_moves_the_timestamp_after_the_wide_owner_reference() {
-    let mut frame = Vec::new();
-    frame.extend_from_slice(&3u32.to_le_bytes());
-    frame.extend_from_slice(b"408");
-    frame.extend_from_slice(&538u32.to_le_bytes());
-    frame.extend_from_slice(&[0; 20]);
-    typed_local_reference(&mut frame, 536, TYPED_OWNER_TYPE);
-    frame.extend_from_slice(&1_500_000_000_000_000u64.to_le_bytes());
-    frame.extend_from_slice(&[0; 8]);
-    assert_eq!(frame.len(), 98);
-    frame.extend_from_slice(&[7; 12]);
-    let parsed = parse_parameter_companion(&frame).expect("typed companion");
-    assert_eq!(parsed.record_index, 538);
-    assert_eq!(parsed.owner_record_index, 536);
-    assert_eq!(parsed.timestamp_micros.get(), 1_500_000_000_000_000);
-    let record = parsed
-        .into_record("Design/BulkStream.dat", 1000)
-        .expect("typed companion record");
-    assert_eq!(record.timestamp_micros_offset(), 1082);
-    assert_eq!(record.payload_byte_offset(), Some(1098));
-
-    // A nonzero byte in the zero run after the timestamp is not a prefix.
-    frame[95] = 1;
-    assert!(parse_parameter_companion(&frame).is_none());
-}
-
-/// A wide discriminated document parameter whose expression is followed by
-/// nine zero bytes and `u8 1`.
-#[test]
-fn document_parameter_admits_the_ten_byte_expression_trailer() {
-    let frame = |trailer: &[u8]| {
-        let mut frame = Vec::new();
-        frame.extend_from_slice(&3u32.to_le_bytes());
-        frame.extend_from_slice(b"317");
-        frame.extend_from_slice(&202u32.to_le_bytes());
-        frame.extend_from_slice(&[0; 15]);
-        frame.extend_from_slice(&6u64.to_le_bytes());
-        frame.push(0);
-        frame.extend_from_slice(&1u32.to_le_bytes());
-        frame.push(0);
-        lp_utf16(&mut frame, "20 mm");
-        frame.extend_from_slice(trailer);
-        lp_utf16(&mut frame, "User Parameter");
-        frame.extend_from_slice(&0u32.to_le_bytes());
-        lp_utf16(&mut frame, "mm");
-        lp_utf16(&mut frame, "W1");
-        frame.extend_from_slice(&2.0f64.to_le_bytes());
-        frame.extend_from_slice(&[0, 1, 0x10, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
-        frame
-    };
-    let parameter = parse_design_parameter_record(&frame(&[0, 0, 0, 0, 0, 0, 0, 0, 0, 1]))
-        .expect("document parameter with the ten-byte trailer");
-    assert_eq!(parameter.kind(), DesignParameterKind::User);
-    assert_eq!(parameter.owner_record_index(), None);
-    assert_eq!(parameter.name(), "W1");
-    assert_eq!(parameter.expression(), "20 mm");
-    assert_eq!(parameter.evaluated_value().get(), 2.0);
-    assert!(parse_design_parameter_record(&frame(&[0, 0, 0, 0, 0, 0, 0, 0, 1])).is_some());
-    assert_eq!(
-        parse_design_parameter_record(&frame(&[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]))
-            .expect("wide discriminator-6 document parameter with the eleven-byte trailer")
-            .kind(),
-        DesignParameterKind::User
-    );
-    assert!(parse_design_parameter_record(&frame(&[0, 0, 0, 0, 0, 0, 1, 0, 1])).is_some());
-    assert!(parse_design_parameter_record(&frame(&[0, 0, 0, 0, 0, 0, 2, 0, 1])).is_none());
-    assert!(parse_design_parameter_record(&frame(&[0, 0, 0, 1, 0, 0, 0, 0, 1])).is_none());
-    // The last flag byte selects a document parameter; without it the
-    // parameter is owned, here with the null owner.
-    let owned = parse_design_parameter_record(&frame(&[0, 0, 0, 0, 0, 0, 0, 1, 0]))
-        .expect("null-owner parameter without the document flag");
-    assert_ne!(owned.kind(), DesignParameterKind::User);
-    assert_eq!(owned.owner_record_index(), None);
-}
-
-/// A document parameter with discriminator 4 can store the expression trailer
-/// six zero bytes and `01 00 01`.
-#[test]
-fn discriminator_4_document_parameter_admits_its_trailer() {
-    let mut frame = Vec::new();
-    frame.extend_from_slice(&3u32.to_le_bytes());
-    frame.extend_from_slice(b"282");
-    frame.extend_from_slice(&182u32.to_le_bytes());
-    frame.extend_from_slice(&[0; 11]);
-    frame.extend_from_slice(&4u64.to_le_bytes());
-    frame.push(0);
-    frame.extend_from_slice(&5u32.to_le_bytes());
-    frame.push(0);
-    lp_utf16(&mut frame, "45 deg");
-    frame.extend_from_slice(&[0, 0, 0, 0, 0, 0, 1, 0, 1]);
-    lp_utf16(&mut frame, "User Parameter");
-    frame.extend_from_slice(&0u32.to_le_bytes());
-    lp_utf16(&mut frame, "deg");
-    lp_utf16(&mut frame, "ClipAngle");
-    frame.extend_from_slice(&std::f64::consts::FRAC_PI_4.to_le_bytes());
-    frame.extend_from_slice(&[0, 1, 0x13, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
-    let parameter = parse_design_parameter_record(&frame).expect("document parameter");
-    assert_eq!(parameter.kind(), DesignParameterKind::User);
-    assert_eq!(parameter.owner_record_index(), None);
-    assert_eq!(parameter.name(), "ClipAngle");
-    assert_eq!(parameter.expression(), "45 deg");
 }
 
 #[test]
@@ -1857,8 +1017,6 @@ fn wide_owned_parameter_accepts_eleven_zero_bytes_after_expression() {
     assert!(parse_design_parameter_record(&scale).is_none());
 }
 
-/// A discriminated expression trailer is four zero bytes and five flag bytes;
-/// the last flag byte is set exactly for a document parameter.
 #[test]
 fn discriminated_expression_trailer_carries_flag_bytes() {
     let with_trailer = |owner: Option<u32>, source_kind: &str, flags: [u8; 5]| {

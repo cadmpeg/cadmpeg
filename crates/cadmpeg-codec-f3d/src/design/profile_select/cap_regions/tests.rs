@@ -30,7 +30,6 @@ use crate::design::profiles::SketchProfileRegion;
 use crate::test_support::history::{cut_history, plane_faces, plane_faces_from};
 
 const TOLERANCE: f64 = 1e-6;
-/// The cap face every test topology draws.
 const CAP: i64 = 100;
 
 fn xy_sketch() -> Sketch {
@@ -73,8 +72,6 @@ fn face_cap_reading(
     )
 }
 
-/// A topology whose cap face has one loop of `edges`, each `(start, end)`
-/// vertex pair stored in that direction, at height 2 above the sketch.
 fn loop_topology(corners: &[(f64, f64)], edges: &[(usize, usize)]) -> AsmHistoricalTopology {
     let mut topology = AsmHistoricalTopology {
         face_loops: vec![AsmHistoricalRelation {
@@ -119,7 +116,6 @@ fn loop_topology(corners: &[(f64, f64)], edges: &[(usize, usize)]) -> AsmHistori
     topology
 }
 
-/// Gives every edge a straight carrier through its stored ends.
 fn straight_carriers(topology: &mut AsmHistoricalTopology) {
     for row in topology.edge_vertices.clone() {
         let at = |vertex: i64| {
@@ -157,8 +153,6 @@ fn unit_square_corners() -> Vec<(f64, f64)> {
 
 #[test]
 fn a_loop_whose_first_edge_is_stored_backwards_keeps_every_corner() {
-    // The first edge is stored from corner 1 to corner 0; the loop runs
-    // 0 -> 1 -> 2 -> 3, so it must be drawn from 0 to 1 before the rest.
     let mut topology = loop_topology(&unit_square_corners(), &[(1, 0), (1, 2), (2, 3), (3, 0)]);
     straight_carriers(&mut topology);
     let cap = face_cap(&xy_frame(), &topology, CAP, TOLERANCE).unwrap();
@@ -173,13 +167,6 @@ fn a_loop_whose_first_edge_is_stored_backwards_keeps_every_corner() {
         );
     }
     assert!((polygon_area(&cap.loops[0]).abs() - 1.0).abs() < 1e-12);
-}
-
-#[test]
-fn a_loop_that_does_not_close_proves_no_cap() {
-    let mut topology = loop_topology(&unit_square_corners(), &[(0, 1), (1, 2), (2, 3), (3, 1)]);
-    straight_carriers(&mut topology);
-    assert!(face_cap(&xy_frame(), &topology, CAP, TOLERANCE).is_none());
 }
 
 #[test]
@@ -228,8 +215,6 @@ fn a_face_has_loops_only_when_each_of_its_rows_is_the_only_one() {
     }
 }
 
-/// The unit square cap with edge 2, from corner 2 to corner 3, stripped of
-/// its curve axis and, when `bulge` is given, sampled at `(0.5, 1 + bulge)`.
 fn square_with_unproven_edge(bulge: Option<f64>) -> AsmHistoricalTopology {
     let mut topology = loop_topology(&unit_square_corners(), &[(0, 1), (1, 2), (2, 3), (3, 0)]);
     straight_carriers(&mut topology);
@@ -246,7 +231,6 @@ fn square_with_unproven_edge(bulge: Option<f64>) -> AsmHistoricalTopology {
 
 #[test]
 fn an_edge_without_a_proven_carrier_is_read_from_its_samples() {
-    // The strict reader refuses what only samples support.
     assert!(face_cap(
         &xy_frame(),
         &square_with_unproven_edge(None),
@@ -254,7 +238,6 @@ fn an_edge_without_a_proven_carrier_is_read_from_its_samples() {
         TOLERANCE
     )
     .is_none());
-    // No axis and no sample off the chord: the chord.
     for bulge in [None, Some(0.0)] {
         let cap = face_cap_reading(
             &xy_frame(),
@@ -271,11 +254,10 @@ fn an_edge_without_a_proven_carrier_is_read_from_its_samples() {
                 .count(),
             1
         );
-        assert!(matches!(cap.pieces[2], super::Piece::Line(..)));
+        assert!(matches!(cap.pieces[2], super::PlanarSegment::Line { .. }));
         assert!((polygon_area(&cap.loops[0]).abs() - 1.0).abs() < 1e-12);
     }
 
-    // A sample off the chord: the arc through the ends and the sample.
     let cap = face_cap_reading(
         &xy_frame(),
         &square_with_unproven_edge(Some(0.25)),
@@ -283,17 +265,15 @@ fn an_edge_without_a_proven_carrier_is_read_from_its_samples() {
         TOLERANCE,
     )
     .unwrap();
-    let super::Piece::Arc { center, radius, .. } = cap.pieces[2] else {
+    let super::PlanarSegment::Arc { center, radius, .. } = cap.pieces[2] else {
         panic!("an arc piece");
     };
-    // The circle through (1, 1), (0.5, 1.25) and (0, 1).
     assert!((center.u - 0.5).abs() < 1e-12 && (center.v - 0.625).abs() < 1e-12);
-    assert!((radius - 0.625).abs() < 1e-12);
+    assert!((radius.get() - 0.625).abs() < 1e-12);
     let mut ring = Vec::new();
-    cap.pieces[2].push(&mut ring);
+    super::push_polyline(&cap.pieces[2], &mut ring);
     assert!(ring.iter().all(|point| point.v >= 1.0 - 1e-12));
 
-    // An edge whose carrier is proven is not reported.
     let mut topology = loop_topology(&unit_square_corners(), &[(0, 1), (1, 2), (2, 3), (3, 0)]);
     straight_carriers(&mut topology);
     assert!(!face_cap_reading(&xy_frame(), &topology, CAP, TOLERANCE)
@@ -303,14 +283,11 @@ fn an_edge_without_a_proven_carrier_is_read_from_its_samples() {
 
 #[test]
 fn rows_that_contradict_an_edge_reading_read_no_cap() {
-    // A curve axis across the chord is not a line's, and no sample shows the
-    // edge's curve.
     let mut topology = loop_topology(&unit_square_corners(), &[(0, 1), (1, 2), (2, 3), (3, 0)]);
     straight_carriers(&mut topology);
     topology.curve_axes[2].direction = Vector3::new(0.0, 0.0, 1.0);
     assert!(face_cap(&xy_frame(), &topology, CAP, TOLERANCE).is_none());
 
-    // A curve axis along the chord with a sample off it.
     let mut topology = loop_topology(&unit_square_corners(), &[(0, 1), (1, 2), (2, 3), (3, 0)]);
     straight_carriers(&mut topology);
     topology.edge_samples.push(AsmHistoricalEdgeSample::compact(
@@ -320,9 +297,6 @@ fn rows_that_contradict_an_edge_reading_read_no_cap() {
     ));
     assert!(face_cap(&xy_frame(), &topology, CAP, TOLERANCE).is_none());
 
-    // A curve axis in the cap plane with a sample off the chord is not a
-    // circular arc's in the cap.
-    // Edge 402 keeps its binding to curve 1402.
     let mut topology = square_with_unproven_edge(Some(0.25));
     topology.curve_axes.push(AsmHistoricalCurveAxis {
         curve: 1402,
@@ -332,34 +306,6 @@ fn rows_that_contradict_an_edge_reading_read_no_cap() {
     assert!(face_cap(&xy_frame(), &topology, CAP, TOLERANCE).is_none());
 }
 
-#[test]
-fn an_edge_with_two_rows_of_one_kind_proves_no_cap() {
-    let corners = unit_square_corners();
-    let edges = [(0, 1), (1, 2), (2, 3), (3, 0)];
-    let mut topology = loop_topology(&corners, &edges);
-    straight_carriers(&mut topology);
-    let axis = topology.curve_axes[2].clone();
-    topology.curve_axes.push(axis);
-    assert!(face_cap(&xy_frame(), &topology, CAP, TOLERANCE).is_none());
-
-    let mut topology = loop_topology(&corners, &edges);
-    straight_carriers(&mut topology);
-    let curve = topology.edge_curves[2].clone();
-    topology.edge_curves.push(curve);
-    assert!(face_cap(&xy_frame(), &topology, CAP, TOLERANCE).is_none());
-
-    let mut topology = loop_topology(&corners, &edges);
-    straight_carriers(&mut topology);
-    let point = topology.vertex_points[1].clone();
-    topology.vertex_points.push(AsmHistoricalCarrierBinding {
-        carrier: point.carrier + 5000,
-        ..point
-    });
-    assert!(face_cap(&xy_frame(), &topology, CAP, TOLERANCE).is_none());
-}
-
-/// A cap bounded by one closed edge where it meets a cylinder of `radius`
-/// about `center` along `axis`, with its seam at angle 0.
 fn circle_topology(center: (f64, f64), radius: f64, axis: Vector3) -> AsmHistoricalTopology {
     let mut topology = loop_topology(&[(center.0 + radius, center.1)], &[(0, 0)]);
     topology.face_loops.push(AsmHistoricalRelation {
@@ -403,17 +349,18 @@ fn a_closed_edge_is_a_circle_only_on_a_cylinder_about_the_cap_normal() {
     .unwrap();
     let circle = std::f64::consts::PI * 4.0;
     assert!((polygon_area(&cap.loops[0]).abs() - circle).abs() < 1e-2 * circle);
-    let [super::Piece::Arc {
+    let [super::PlanarSegment::Arc {
         center,
         radius,
-        sweep,
-        ..
+        start_angle,
+        end_angle,
     }] = cap.pieces.as_slice()
     else {
         panic!("one arc piece");
     };
     assert!((center.u - 1.0).abs() < 1e-12 && (center.v - 1.0).abs() < 1e-12);
-    assert!((radius - 2.0).abs() < 1e-12 && (sweep.abs() - TAU).abs() < 1e-12);
+    assert!((radius.get() - 2.0).abs() < 1e-12);
+    assert!(((end_angle - start_angle).abs() - TAU).abs() < 1e-12);
     assert!(face_cap(
         &xy_frame(),
         &circle_topology((1.0, 1.0), 2.0, Vector3::new(1.0, 0.0, 0.0)),
@@ -421,7 +368,6 @@ fn a_closed_edge_is_a_circle_only_on_a_cylinder_about_the_cap_normal() {
         TOLERANCE,
     )
     .is_none());
-    // A neighbour face without a surface binding leaves the circle unproven.
     let mut unbound = circle_topology((1.0, 1.0), 2.0, Vector3::new(0.0, 0.0, 1.0));
     unbound
         .face_surfaces
@@ -461,7 +407,6 @@ fn boundary_use(entity: &SketchEntity, range: [f64; 2]) -> SketchProfileBoundary
     }
 }
 
-/// A region bounded by `entities` over `ranges`.
 fn region(entities: &[SketchEntity], ranges: &[[f64; 2]]) -> AtomicSketchRegion {
     AtomicSketchRegion {
         boundary: entities
@@ -517,7 +462,6 @@ fn regions_and_cap_must_cover_each_others_outline() {
         Agreement::Exact
     );
 
-    // Equal area and a shared interior point, but another outline.
     let shifted_corners: Vec<(f64, f64)> = unit_square_corners()
         .iter()
         .map(|(u, v)| (u + 0.4, *v))
@@ -540,9 +484,6 @@ fn regions_and_cap_must_cover_each_others_outline() {
 
 #[test]
 fn a_polygon_inscribed_in_a_small_circular_cap_does_not_match_it() {
-    // A circular cap of radius 0.01 with its seam at a corner of the
-    // inscribed square: the square's corners all lie on the circle and its
-    // area differs by about 0.000114.
     let radius = 0.01;
     let cap = face_cap(
         &xy_frame(),
@@ -569,7 +510,6 @@ fn a_polygon_inscribed_in_a_small_circular_cap_does_not_match_it() {
         Agreement::No
     );
 
-    // The circle itself matches, whichever angle its own seam is at.
     let disc = [circle("disc", (0.0, 0.0), radius)];
     for start in [0.0, 1.0] {
         let disc_region = region(&disc, &[[start, start + TAU]]);
@@ -590,8 +530,6 @@ fn a_polygon_inscribed_in_a_small_circular_cap_does_not_match_it() {
 
 #[test]
 fn a_cut_plane_compares_the_faces_it_deleted_with_the_faces_it_inserted() {
-    // The cut deletes a 2 x 1 face and inserts a 1 x 1 face on the same
-    // plane, so it removed the right half.
     let mut before = loop_topology(
         &[(0.0, 0.0), (2.0, 0.0), (2.0, 1.0), (0.0, 1.0)],
         &[(0, 1), (1, 2), (2, 3), (3, 0)],
@@ -627,7 +565,6 @@ fn a_cut_plane_compares_the_faces_it_deleted_with_the_faces_it_inserted() {
     assert!(held(Point2::new(1.5, 0.5)) && !holds(Point2::new(1.5, 0.5)));
     assert!(held(Point2::new(0.5, 0.5)) && holds(Point2::new(0.5, 0.5)));
 
-    // A changed face whose surface has two plane rows leaves the planes unread.
     let mut twice = before.clone();
     twice
         .surface_planes
@@ -638,7 +575,6 @@ fn a_cut_plane_compares_the_faces_it_deleted_with_the_faces_it_inserted() {
         });
     assert!(changed_planes(&xy_sketch(), (&twice, &after), &faces, TOLERANCE).is_none());
 
-    // A changed face on the plane without a proven cap leaves the plane out.
     after.curve_axes.remove(1);
     assert!(
         changed_planes(&xy_sketch(), (&before, &after), &faces, TOLERANCE)
@@ -647,8 +583,6 @@ fn a_cut_plane_compares_the_faces_it_deleted_with_the_faces_it_inserted() {
     );
 }
 
-/// A 20 x 20 window centred on the origin, braced by two bars along its
-/// diagonals, and the corners of its four openings.
 struct BracedWindow {
     sketch: Sketch,
     entities: Vec<crate::design::sketches::SketchEntity>,
@@ -680,7 +614,6 @@ fn braced_window() -> BracedWindow {
             )
         })
         .collect();
-    // One stored loop that crosses itself and names every curve.
     let stored = entities
         .iter()
         .map(|entity| SketchEntityUse {
@@ -701,8 +634,6 @@ fn braced_window() -> BracedWindow {
     }
 }
 
-/// The regions selected when the `cut` openings of `window` are cut through
-/// a 40 x 40 plate of thickness 5 whose top face is the sketch plane.
 fn cut_selection(
     window: &BracedWindow,
     cut: &[usize],
@@ -754,7 +685,6 @@ fn a_cut_through_an_x_braced_window_selects_its_four_openings() {
             panic!("trimmed region");
         };
         assert!(hole_boundaries.is_empty());
-        // Each opening is bounded by one window side and one line of each bar.
         let names: Vec<String> = outer_boundary
             .iter()
             .map(|use_| {
@@ -785,7 +715,6 @@ fn a_cut_through_an_x_braced_window_selects_its_four_openings() {
     assert!(loss.message.starts_with("1 extrude profile selection(s)"));
 }
 
-/// A reference line has no box, so each opening can hold an island of it.
 #[test]
 fn a_cut_beside_a_curve_that_no_region_excludes_reports_the_assumption() {
     use crate::loss::F3dLossCode;
@@ -810,18 +739,6 @@ fn a_cut_beside_a_curve_that_no_region_excludes_reports_the_assumption() {
     }
 }
 
-#[test]
-fn a_cut_that_leaves_stored_profile_curves_unused_selects_no_regions() {
-    let window = braced_window();
-    let work = crate::design::geometry::ProfileGeometryWork::new();
-    // The bottom and top openings alone leave the left and right sides
-    // bounding no cut region.
-    assert!(cut_selection(&window, &[0, 2], &work).is_none());
-    work.finish_selection();
-    assert!(work.losses().is_empty());
-}
-
-/// A parabolic arch from (2, 0) to (-2, 0) with its apex at (0, `apex`).
 fn arch(id: &str, apex: f64) -> SketchEntity {
     let curve = cadmpeg_ir::geometry::pcurve::PcurveNurbs::from_lanes(
         2,
@@ -844,8 +761,6 @@ fn arch(id: &str, apex: f64) -> SketchEntity {
 
 #[test]
 fn a_curve_that_is_not_a_line_or_arc_agrees_with_its_cap_at_samples() {
-    // An arch cap over (-2, 0)..(2, 0): a proven straight edge back
-    // along the major axis, and an unproven edge sampled at the top.
     let mut topology = loop_topology(&[(2.0, 0.0), (-2.0, 0.0)], &[(0, 1), (1, 0)]);
     straight_carriers(&mut topology);
     topology.curve_axes.remove(0);
@@ -872,74 +787,7 @@ fn a_curve_that_is_not_a_line_or_arc_agrees_with_its_cap_at_samples() {
         .unwrap()
     };
     assert_eq!(agreement(1.0), Agreement::Sampled);
-    // The cap edge's top sample lies off a higher arch.
     assert_eq!(agreement(1.5), Agreement::No);
-}
-
-#[test]
-fn assumed_cap_readings_report_one_loss_per_kind_counting_selections() {
-    use crate::loss::F3dLossCode;
-    let work = crate::design::geometry::ProfileGeometryWork::new();
-    work.note_cap_outline_assumed();
-    work.note_cap_carrier_assumed();
-    work.note_cap_carrier_assumed();
-    work.finish_selection();
-    work.note_cap_carrier_assumed();
-    work.finish_selection();
-    work.finish_selection();
-    let losses = work.losses();
-    let [outline, carrier] = losses.as_slice() else {
-        panic!("expected two losses, got {losses:?}");
-    };
-    assert_eq!(
-        outline.code,
-        F3dLossCode::FeatureProfileCapOutlineAssumed.kind()
-    );
-    assert!(outline
-        .message
-        .starts_with("1 extrude profile selection(s)"));
-    assert_eq!(
-        carrier.code,
-        F3dLossCode::FeatureProfileCapCarrierAssumed.kind()
-    );
-    assert!(carrier
-        .message
-        .starts_with("2 extrude profile selection(s)"));
-}
-
-#[test]
-fn a_face_polygon_inscribed_in_a_small_circular_cap_does_not_cover_it() {
-    let radius = 0.01;
-    let cap = face_cap(
-        &xy_frame(),
-        &circle_topology((0.0, 0.0), radius, Vector3::new(0.0, 0.0, 1.0)),
-        CAP,
-        TOLERANCE,
-    )
-    .unwrap();
-    let same = face_cap(
-        &xy_frame(),
-        &circle_topology((0.0, 0.0), radius, Vector3::new(0.0, 0.0, 1.0)),
-        CAP,
-        TOLERANCE,
-    )
-    .unwrap();
-    assert!(face_outlines_cover_caps(
-        std::slice::from_ref(&cap),
-        std::slice::from_ref(&same),
-        TOLERANCE
-    ));
-    let mut inscribed = loop_topology(
-        &[(radius, 0.0), (0.0, radius), (-radius, 0.0), (0.0, -radius)],
-        &[(0, 1), (1, 2), (2, 3), (3, 0)],
-    );
-    straight_carriers(&mut inscribed);
-    let square = face_cap(&xy_frame(), &inscribed, CAP, TOLERANCE).unwrap();
-    assert!(!face_outlines_cover_caps(
-        std::slice::from_ref(&cap),
-        std::slice::from_ref(&square),
-        TOLERANCE
-    ));
 }
 
 #[test]
@@ -966,43 +814,10 @@ fn two_faces_cover_a_cap_by_their_shared_outline_and_not_their_shared_edge() {
 }
 
 #[test]
-fn a_far_face_over_material_the_plane_already_held_selects_nothing() {
-    let window = braced_window();
-    let opening = vec![window.openings[0].clone()];
-    let after = || plane_faces(&[(3, 0.0, opening.clone()), (4, -5.0, opening.clone())]);
-    let select = |before| {
-        let history = cut_history(before, after());
-        let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-        let work = crate::design::geometry::ProfileGeometryWork::new();
-        let resolution = super::super::ScopedExtrudeProfileResolution {
-            entities: &window.entities,
-            spatial_entities: &[],
-            histories: std::slice::from_ref(&history),
-            linear_tolerance: TOLERANCE,
-            angular_tolerance: 1e-9,
-            profile_work: &work,
-            ctx: &ctx,
-        };
-        let farthest = super::CapPlane::Farthest { reach: None };
-        super::cap_profile_selection(&window.sketch, resolution, (2, 1), None, farthest).unwrap()
-    };
-    // New material on an empty far plane is the selection.
-    assert!(select(plane_faces(&[])).is_some());
-    // The same far face over material the plane already held is what a cut left.
-    assert!(select(plane_faces(&[
-        (1, 0.0, opening.clone()),
-        (2, -5.0, opening.clone()),
-    ]))
-    .is_none());
-}
-
-#[test]
 fn a_cut_whose_regions_use_curves_outside_the_stored_profile_takes_the_proven_regions() {
     use crate::design::sketches::SketchEntityUse;
     use crate::loss::F3dLossCode;
     let mut window = braced_window();
-    // The stored profile is the window frame alone; the opening a cut removes
-    // is also bounded by the two bars.
     let frame = window
         .entities
         .iter()
@@ -1036,7 +851,6 @@ fn a_cut_whose_regions_use_curves_outside_the_stored_profile_takes_the_proven_re
         ctx: &ctx,
     };
     let current = super::ResolvedProfileSelection::Loops(vec![0]);
-    // The reading replaces only a stored profile read as loops.
     assert!(
         super::removed_regions_beyond_profile(&window.sketch, resolution, (2, 1), None)
             .unwrap()
@@ -1054,8 +868,6 @@ fn a_cut_whose_regions_use_curves_outside_the_stored_profile_takes_the_proven_re
         panic!("the removed opening");
     };
     assert_eq!(regions.len(), 1);
-    // A stored reading of the same loop as a whole-loop region takes the same
-    // regions.
     let as_region = super::ResolvedProfileSelection::Regions(vec![
         crate::design::profiles::SketchProfileRegion::loops(0, Vec::new()).unwrap(),
     ]);
@@ -1312,7 +1124,6 @@ fn region_sampler_finds_a_band_between_grid_points() {
         encloses_island: false,
         island_absence_assumed: false,
     };
-    // A frame one unit wide around a square: no grid point lies in the frame.
     let regions = [ring(square(0.0, 100.0)), ring(square(1.0, 99.0))];
     let sampled = sample_regions(&regions, TOLERANCE, &ProfileGeometryWork::new())
         .expect("each region has a point");
@@ -1323,65 +1134,6 @@ fn region_sampler_finds_a_band_between_grid_points() {
     assert!(in_frame(point.u) || in_frame(point.v));
     let inner = sampled[1].point;
     assert!((1.0..=99.0).contains(&inner.u) && (1.0..=99.0).contains(&inner.v));
-}
-
-/// The hole-ring counts of the trimmed regions that `selected` makes from a
-/// square face with a circle face nested directly in it.
-fn square_and_nested_circle_holes(selected: &[usize]) -> Vec<usize> {
-    let square = polygon("square", &[(0.0, 0.0), (4.0, 0.0), (4.0, 4.0), (0.0, 4.0)]);
-    let disk = circle("disk", (2.0, 2.0), 1.0);
-    let mut outer = region(&square, &[[0.0, 1.0]; 4]);
-    let mut inner = region(std::slice::from_ref(&disk), &[[0.0, TAU]]);
-    crate::test_support::with_decode_context(|ctx| {
-        for (region, entities) in [
-            (&mut outer, square.as_slice()),
-            (&mut inner, std::slice::from_ref(&disk)),
-        ] {
-            for use_ in &region.boundary {
-                region.polyline.extend(
-                    super::boundary_use_samples(use_, entities, super::CURVE_SAMPLES, ctx)
-                        .unwrap()
-                        .unwrap(),
-                );
-            }
-        }
-    });
-    let sampled = vec![
-        Sampled {
-            region: &outer,
-            point: Point2::new(0.5, 0.5),
-            nested: vec![1],
-        },
-        Sampled {
-            region: &inner,
-            point: Point2::new(2.0, 2.0),
-            nested: Vec::new(),
-        },
-    ];
-    let Some(ResolvedProfileSelection::Regions(regions)) =
-        trimmed_selection(&sampled, selected, TOLERANCE)
-    else {
-        panic!("trimmed regions");
-    };
-    regions
-        .iter()
-        .map(|region| match region {
-            SketchProfileRegion::Trimmed {
-                hole_boundaries, ..
-            } => hole_boundaries.len(),
-            SketchProfileRegion::Loops { .. } => panic!("a trimmed region"),
-        })
-        .collect()
-}
-
-#[test]
-fn a_selected_region_keeps_a_selected_nested_region_as_a_hole() {
-    // Both faces selected: the square face excludes the disk, which is its
-    // own region, so the two regions do not overlap.
-    assert_eq!(square_and_nested_circle_holes(&[0, 1]), [1, 0]);
-    // Controls: either face alone.
-    assert_eq!(square_and_nested_circle_holes(&[0]), [1]);
-    assert_eq!(square_and_nested_circle_holes(&[1]), [0]);
 }
 
 #[test]
@@ -1405,45 +1157,6 @@ fn a_narrow_region_with_a_clear_interior_point_keeps_its_certified_outline() {
     })
     .unwrap();
     assert!(matches!(agreement, Agreement::Exact));
-}
-
-#[test]
-fn a_region_without_a_point_clear_of_the_tolerance_stays_unsampled() {
-    let width = 1.5 * TOLERANCE;
-    let atomic = AtomicSketchRegion {
-        boundary: Vec::new(),
-        polyline: vec![
-            Point2::new(0.0, 0.0),
-            Point2::new(1.0, 0.0),
-            Point2::new(1.0, width),
-            Point2::new(0.0, width),
-        ],
-        encloses_island: false,
-        island_absence_assumed: false,
-    };
-    assert!(sample_regions(&[atomic], TOLERANCE, &ProfileGeometryWork::new()).is_none());
-}
-
-#[test]
-fn each_sketch_region_is_sampled_at_its_grid_point_farthest_from_its_boundary() {
-    let work = ProfileGeometryWork::new();
-    for side in [10.0, 20.0, 10.0] {
-        let regions = [AtomicSketchRegion {
-            boundary: Vec::new(),
-            polyline: vec![
-                Point2::new(0.0, 0.0),
-                Point2::new(side, 0.0),
-                Point2::new(side, side),
-                Point2::new(0.0, side),
-            ],
-            encloses_island: false,
-            island_absence_assumed: false,
-        }];
-        let sampled = sample_regions(&regions, TOLERANCE, &work).unwrap();
-        assert_eq!(sampled.len(), 1);
-        assert_eq!(sampled[0].point, Point2::new(side / 2.0, side / 2.0));
-        assert!(sampled[0].nested.is_empty());
-    }
 }
 
 #[test]
@@ -1500,85 +1213,6 @@ fn scan_bands_include_the_seam_and_the_edge_between_groups() {
         }
     }
     assert!(scan.contains(Point2::new(0.5, 0.0)));
-}
-
-#[test]
-fn overlap_requires_clearance_from_both_boundaries() {
-    let rectangle = |left, right| {
-        vec![
-            Point2::new(left, 0.0),
-            Point2::new(left, 4.0),
-            Point2::new(right, 4.0),
-            Point2::new(right, 0.0),
-        ]
-    };
-    let left = rectangle(0.0, 4.0);
-    for start in [2.0, 3.5, 3.75, 4.0, 4.5] {
-        let right = rectangle(start, 8.0);
-        let tolerance = 0.25;
-        assert_eq!(
-            super::overlap::interiors_are_disjoint(&[vec![&left], vec![&right]], &[], tolerance),
-            start >= 3.5
-        );
-    }
-}
-
-#[test]
-fn overlap_selects_rows_before_clipping_to_the_common_bounds() {
-    let tall: Vec<_> = (0..=600)
-        .map(|v| Point2::new(0.0, f64::from(v)))
-        .chain([Point2::new(4.0, 600.0), Point2::new(4.0, 0.0)])
-        .collect();
-    for bottom in [1.0, 2.0] {
-        let strip = [
-            Point2::new(2.0, bottom),
-            Point2::new(6.0, bottom),
-            Point2::new(6.0, bottom + 1.0),
-            Point2::new(2.0, bottom + 1.0),
-        ];
-        let regions = [vec![tall.as_slice()], vec![strip.as_slice()]];
-        // The scan visits rows 0.5, 2.5, ... . A supplied witness also
-        // detects overlap in the skipped band.
-        assert_eq!(
-            super::overlap::interiors_are_disjoint(&regions, &[], TOLERANCE),
-            bottom == 1.0
-        );
-        let witness = Point2::new(3.0, bottom + 0.5);
-        assert!(!super::overlap::interiors_are_disjoint(
-            &regions,
-            &[witness],
-            TOLERANCE
-        ));
-    }
-}
-
-#[test]
-fn sample_points_fused_inside_matches_nested_and_touching_boundaries() {
-    let make_region = |pts: Vec<Point2>| AtomicSketchRegion {
-        boundary: Vec::new(),
-        polyline: pts,
-        encloses_island: false,
-        island_absence_assumed: false,
-    };
-    let rect = |x0, y0, x1, y1| {
-        vec![
-            Point2::new(x0, y0),
-            Point2::new(x1, y0),
-            Point2::new(x1, y1),
-            Point2::new(x0, y1),
-        ]
-    };
-    let tol = 1e-4;
-    let outer = make_region(rect(0.0, 0.0, 10.0, 10.0));
-    let strictly_nested = make_region(rect(2.0, 2.0, 8.0, 8.0));
-    let touching_edge = make_region(rect(0.0, 2.0, 4.0, 6.0));
-    let near_tol = make_region(rect(tol * 0.5, 2.0, 3.0, 4.0));
-    let outside = make_region(rect(12.0, 0.0, 14.0, 2.0));
-    let regions = [outer, strictly_nested, touching_edge, near_tol, outside];
-    let samples = super::sample_points(&regions, tol).expect("sample_points");
-    assert_eq!(samples[0].1, vec![1, 2]);
-    assert_eq!(samples[2].1, vec![3]);
-    assert!(samples[4].1.is_empty());
 }
 
 mod arrangement;

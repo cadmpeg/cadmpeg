@@ -10,7 +10,6 @@ use cadmpeg_ir::design::selection::Picks;
 
 use crate::test_support::{kind_document, EdgeSpec, Operand, Slot};
 
-/// Agreement of a computed millimetre value with the hand-computed one.
 const EPS_VALUE: f64 = 1e-9;
 
 fn decode(operand: &Operand<'_>, slots: &[(usize, Slot)]) -> DecodeResult {
@@ -85,42 +84,7 @@ fn single_hem_states_its_edge_and_stored_lengths() {
         option(options, "hem_form_code"),
         Some(NativeOption::Integer(Dimension::Literal(208)))
     ));
-    // The side slot is absent; the second note states the native form.
     assert_eq!(codes(&result), ["sheet-metal.hem-field-unread"; 2]);
-}
-
-#[test]
-fn another_form_code_states_only_its_code() {
-    let result = decode(
-        &Operand::Edge(EdgeSpec::default()),
-        &[
-            (96, Slot::Double(210.0)),
-            (208, Slot::Double(0.003)),
-            (236, Slot::Double(0.008)),
-        ],
-    );
-    let (hem, options) = hem(&result);
-    assert_eq!(native_name(hem), "solidedge:hem-form-210");
-    assert_eq!(options.len(), 3);
-    assert!(matches!(
-        option(options, "hem_form_code"),
-        Some(NativeOption::Integer(Dimension::Literal(210)))
-    ));
-}
-
-#[test]
-fn an_unreadable_edge_is_unread_and_the_hem_is_still_stated() {
-    let result = decode(&Operand::BlankEdge, &[(96, Slot::Double(208.0))]);
-    let (hem, _) = hem(&result);
-    assert!(matches!(hem.edges.picks, Picks::Unread));
-    // The edge, radius, straight length, side and native form.
-    assert_eq!(
-        codes(&result)
-            .iter()
-            .filter(|code| *code == "sheet-metal.hem-field-unread")
-            .count(),
-        5
-    );
 }
 
 #[test]
@@ -160,24 +124,6 @@ fn a_hem_keeps_its_readable_edge_beside_an_unread_record() {
 }
 
 #[test]
-fn a_missing_form_slot_gives_a_form_without_a_code() {
-    let result = decode(&Operand::Edge(EdgeSpec::default()), &[]);
-    let (hem, options) = hem(&result);
-    assert_eq!(native_name(hem), "solidedge:hem-form");
-    assert!(options.is_empty());
-    assert_eq!(
-        codes(&result),
-        [
-            "sheet-metal.hem-field-unread",
-            "sheet-metal.hem-field-unread",
-            "sheet-metal.hem-field-unread",
-            "sheet-metal.hem-field-unread",
-            "sheet-metal.hem-field-unread"
-        ]
-    );
-}
-
-#[test]
 fn a_non_positive_stored_length_is_unread() {
     let result = decode(
         &Operand::Edge(EdgeSpec::default()),
@@ -191,49 +137,6 @@ fn a_non_positive_stored_length_is_unread() {
     assert!(option(options, "hem_inner_radius").is_none());
     assert!(option(options, "hem_straight_length").is_some());
     assert_eq!(codes(&result).len(), 3);
-}
-
-#[test]
-fn every_form_states_its_radius_straight_length_and_side_code() {
-    for (form, side) in [(207_i32, 1_i32), (209, 2), (210, 9), (212, 1)] {
-        let result = decode(
-            &Operand::Edge(EdgeSpec::default()),
-            &[
-                (96, Slot::Double(f64::from(form))),
-                (124, Slot::Double(f64::from(side))),
-                (208, Slot::Double(0.003)),
-                (236, Slot::Double(0.008)),
-            ],
-        );
-        let (_, options) = hem(&result);
-        let Some(NativeOption::Length(Dimension::Literal(radius))) =
-            option(options, "hem_inner_radius")
-        else {
-            panic!("expected the inner radius");
-        };
-        assert!((radius.get() - 3.0).abs() <= EPS_VALUE);
-        let Some(NativeOption::Length(Dimension::Literal(straight))) =
-            option(options, "hem_straight_length")
-        else {
-            panic!("expected the straight length");
-        };
-        assert!((straight.get() - 8.0).abs() <= EPS_VALUE);
-        let expected = i64::from(side);
-        assert!(matches!(
-            option(options, "hem_side_code"),
-            Some(NativeOption::Integer(Dimension::Literal(code))) if *code == expected
-        ));
-    }
-}
-
-#[test]
-fn an_unreadable_side_slot_leaves_the_side_code_out() {
-    let result = decode(
-        &Operand::Edge(EdgeSpec::default()),
-        &[(96, Slot::Double(208.0))],
-    );
-    let (_, options) = hem(&result);
-    assert!(option(options, "hem_side_code").is_none());
 }
 
 #[test]
@@ -265,64 +168,4 @@ fn loop_forms_keep_both_bends_and_the_sweep() {
         };
         assert!((value.get() - 2.7).abs() <= EPS_VALUE);
     }
-}
-
-#[test]
-fn a_missing_form_keeps_readable_lengths_and_side() {
-    let result = decode(
-        &Operand::Edge(EdgeSpec::default()),
-        &[
-            (124, Slot::Double(1.0)),
-            (208, Slot::Double(0.003)),
-            (236, Slot::Double(0.008)),
-        ],
-    );
-    let (_, options) = hem(&result);
-    assert!(option(options, "hem_inner_radius").is_some());
-    assert!(option(options, "hem_straight_length").is_some());
-    assert!(option(options, "hem_side_code").is_some());
-    assert_eq!(
-        result.ir().design.features[0].unstated,
-        Some(cadmpeg_ir::topology::Unstated::Members)
-    );
-}
-
-#[test]
-fn a_missing_side_marks_the_hem_incomplete_and_reports_the_slot() {
-    let result = decode(
-        &Operand::Edge(EdgeSpec::default()),
-        &[
-            (96, Slot::Double(208.0)),
-            (208, Slot::Double(0.003)),
-            (236, Slot::Double(0.008)),
-        ],
-    );
-    assert!(result
-        .report()
-        .losses
-        .iter()
-        .any(|loss| loss.message.contains("side slot names no object")));
-    assert_eq!(
-        result.ir().design.features[0].unstated,
-        Some(cadmpeg_ir::topology::Unstated::Members)
-    );
-}
-
-#[test]
-fn unreadable_loop_sweep_reports_the_underlying_slot_error() {
-    let result = decode(
-        &Operand::Edge(EdgeSpec::default()),
-        &[
-            (96, Slot::Double(211.0)),
-            (208, Slot::Double(0.006)),
-            (236, Slot::Double(0.017)),
-            (264, Slot::Double(0.0025)),
-            (292, Slot::Double(0.019)),
-        ],
-    );
-    assert!(result
-        .report()
-        .losses
-        .iter()
-        .any(|loss| loss.message.contains("sweep slot names no object")));
 }

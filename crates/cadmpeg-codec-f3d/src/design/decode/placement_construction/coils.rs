@@ -37,8 +37,6 @@ fn admits_inferred_axes(placement: &DesignPlacementConstruction) -> bool {
     placement.type_version == 4 || !has_inferred_axis(placement)
 }
 
-/// The assumption of a Coil scope that takes the frame of `support`, where that
-/// placement stores a nonzero inferred-axis byte.
 fn inferred_axis_loss(
     scope: &DesignParameterScope,
     support: &DesignPlacementConstruction,
@@ -51,8 +49,6 @@ fn inferred_axis_loss(
     })
 }
 
-/// The placement that a Coil scope without one binds, and the placement
-/// construction that supplies its frame.
 fn resolved_placement<'a>(
     bytes: &[u8],
     scope: &DesignParameterScope,
@@ -66,8 +62,6 @@ fn resolved_placement<'a>(
         return None;
     }
     let references = scope.reference_members().len();
-    // Each candidate is the ordinal of the support selection, the ordinal of
-    // the placement construction, and the type version of that construction.
     let candidates: &[(usize, usize, u32)] = if scope.coil_has_short_compact_prologue() {
         &[(2, 3, 9), (0, 1, 16)]
     } else if matches!(scope.frame_length(), 426 | 1186) && references == 8 {
@@ -166,10 +160,6 @@ fn resolved_placement<'a>(
     Some((bound, placement))
 }
 
-/// The frame of a long Coil whose stored matrix lies in the
-/// frame of a registered placement construction, and that construction: the one
-/// at ordinal 3, or at ordinal 1 where the target group follows the other
-/// references.
 fn supported_long_frame<'a>(
     scope: &DesignParameterScope,
     placements: &'a [DesignPlacementConstruction],
@@ -207,10 +197,6 @@ fn supported_long_frame<'a>(
     Some((SketchPlacementMatrix::try_from(rows).ok()?, placement))
 }
 
-/// Compose the matrix that a Coil scope stores with the frame of its support
-/// placement. A scope that stores a matrix and an extent word loses the matrix
-/// where that frame does not read: the matrix alone does not place the Coil.
-/// Returns the support placement whose frame the Coil takes.
 fn place_stored_matrix<'a>(
     scope: &mut DesignParameterScope,
     placements: &'a [DesignPlacementConstruction],

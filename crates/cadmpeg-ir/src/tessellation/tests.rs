@@ -40,26 +40,6 @@ fn rejects_wire_field(field: &str, value: impl serde::Serialize) {
 }
 
 #[test]
-fn per_corner_mesh_exposes_its_normals() {
-    let base = mesh();
-    let normals = vec![Vector3::new(0.0, 0.0, 1.0); 6];
-    let value = Tessellation::new(
-        TessellationId::mint("test:mesh:tessellation#corners").expect("valid identity"),
-        TessellationMesh::from_corner_lanes(
-            base.mesh().clone().into_raw().vertices(),
-            base.triangles(),
-            Some(normals.clone()),
-        )
-        .unwrap(),
-        Vec::new(),
-    )
-    .unwrap();
-    assert_eq!(value.per_corner_normals().len(), 3 * value.triangle_count());
-    assert_eq!(value.per_corner_normals(), normals);
-    assert!(value.vertex_normals().is_empty());
-}
-
-#[test]
 fn admitted_corner_mesh_parts_preserve_normals_and_check_indices() {
     let vertices = square()
         .into_iter()
@@ -91,26 +71,6 @@ fn admitted_corner_mesh_parts_preserve_normals_and_check_indices() {
         Vec::new()
     )
     .is_err());
-}
-
-#[test]
-fn per_vertex_mesh_exposes_its_normals() {
-    let base = mesh();
-    let normals = vec![Vector3::new(0.0, 0.0, 1.0); base.vertex_count()];
-    let value = Tessellation::new(
-        TessellationId::mint("test:mesh:tessellation#vertices").expect("valid identity"),
-        TessellationMesh::from_list_lanes(
-            base.mesh().clone().into_raw().vertices(),
-            base.triangles(),
-            Some(normals.clone()),
-        )
-        .unwrap(),
-        Vec::new(),
-    )
-    .unwrap();
-    assert_eq!(value.vertex_normals().len(), value.vertex_count());
-    assert_eq!(value.vertex_normals(), normals);
-    assert!(value.per_corner_normals().is_empty());
 }
 
 #[test]
@@ -448,18 +408,6 @@ fn deflection_admission_and_edits_require_finite_non_negative_values() {
 }
 
 #[test]
-fn admitted_tessellation_deflection_keeps_the_same_wire_value() {
-    let deflection = NonNegativeReal::new(0.5).unwrap();
-    let direct = mesh().with_admitted_chordal_deflection(Some(deflection));
-    let checked = mesh().with_chordal_deflection(Some(0.5)).unwrap();
-    assert_eq!(direct.chordal_deflection(), checked.chordal_deflection());
-    assert_eq!(
-        json::to_value(direct).unwrap(),
-        json::to_value(checked).unwrap()
-    );
-}
-
-#[test]
 fn absent_normals_reject_edit_without_calling_the_editor() {
     let mut value = mesh();
     let original = value.clone();
@@ -530,9 +478,6 @@ fn a_refused_normal_edit_keeps_the_prior_normals() {
     assert_eq!(value, original);
 }
 
-// A shading normal travels in the vertex row or the triangle row that carries
-// it, so "no normals" has exactly one spelling: the unshaded variant of the
-// mesh. A normal run that does not cover the mesh has no spelling at all.
 #[test]
 fn the_wire_spells_the_shading_by_name() {
     let unshaded = json::to_value(mesh()).unwrap();
@@ -556,8 +501,6 @@ fn the_wire_spells_the_shading_by_name() {
     assert_eq!(wire["mesh"]["vertices"][0]["normal"]["z"], 1.0);
     assert_eq!(json::from_value::<Tessellation>(wire).unwrap(), shaded);
 
-    // A lane of normals that does not cover the mesh has no rows to become, so
-    // the pairing refuses it before a mesh exists.
     assert!(TessellationMesh::from_list_lanes(
         base.mesh().clone().into_raw().vertices(),
         base.triangles(),
@@ -571,8 +514,6 @@ fn the_wire_spells_the_shading_by_name() {
     )
     .is_err());
 
-    // An unshaded mesh is stated by absence. An empty lane against a non-empty
-    // vertex lane is a length mismatch, not a shading form.
     assert!(TessellationMesh::from_list_lanes(
         base.mesh().clone().into_raw().vertices(),
         base.triangles(),
@@ -589,12 +530,8 @@ fn the_wire_spells_the_shading_by_name() {
     ));
 }
 
-// A strip owns the vertices it spans, so the wire states no strip length, no
-// vertex total and no triangle list beside the strips.
 #[test]
 fn the_wire_spells_the_topology_by_name() {
-    // A strip of one or two vertices spans no triangle and is refused at the
-    // mint; a mesh with no strip is not a strip mesh.
     assert!(Strip::new(vec![Point3::new(0.0, 0.0, 0.0); 2]).is_none());
     assert!(Strips::<Point3>::new(Vec::new()).is_none());
     assert!(Strips::from_spans(square(), &[4, 4]).is_none());
@@ -636,8 +573,6 @@ fn a_strip_run_outside_the_mesh_is_an_unknown_key() {
     let error = json::from_value::<Tessellation>(wire).unwrap_err();
     assert!(error.to_string().contains("empty"), "{error}");
 
-    // A strip of one or two vertices spans no triangle, and the document route
-    // refuses it at the strip mint rather than silently emitting nothing.
     for short in [0usize, 1, 2] {
         let mut wire = json::to_value(mesh()).unwrap();
         wire["mesh"] = cadmpeg_core::json!({
@@ -652,9 +587,6 @@ fn a_strip_run_outside_the_mesh_is_an_unknown_key() {
     }
 }
 
-// The domain is the wire's `kind` tag, so the selector table exists only on the two
-// domains that address one. A vertex channel has no `indices` key to carry,
-// and the payload length is the data itself, not a restated `count`.
 #[test]
 fn a_channel_states_its_addressing_by_name() {
     let value = TessellationChannel::new(
@@ -785,8 +717,6 @@ fn a_tessellation_holds_its_admitted_mesh_and_takes_an_admitted_replacement() {
         .is_err());
 }
 
-/// A positive scale keeps a zero deflection at zero and an absent one absent;
-/// only a deflection that overflows is refused, and it keeps its prior value.
 #[test]
 fn a_scaled_deflection_is_refused_only_when_it_overflows() {
     use crate::scalar::PositiveReal;

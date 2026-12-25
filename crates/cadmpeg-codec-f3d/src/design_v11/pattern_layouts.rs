@@ -18,7 +18,7 @@ use cadmpeg_ir::design::ops::shared::{
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions, PathRef, SymmetricMeasure};
 use cadmpeg_ir::design::parameter::ParameterValue;
-use cadmpeg_ir::design::selection::{PickTarget, Picked, Picks, PrincipalEntity, Witness};
+use cadmpeg_ir::design::selection::{PickTarget, Picks, PrincipalEntity, Witness};
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::geometry::InlineSurface;
 use cadmpeg_ir::math::{Point3, Vector3};
@@ -27,8 +27,9 @@ use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 
 use super::body::{input, Source, MM_PER_CM};
-use super::pattern::state_compute_option;
+use super::pattern::{insert_compute_option, seed_kind, state_compute_option};
 use super::read;
+use crate::design::feature_project::pattern_seeds::seed_kind_conflicts;
 use crate::history_records::same_axis_line_within;
 use crate::loss::F3dLossCode;
 use crate::records::feature::mirror::DesignMirrorConstruction;
@@ -37,7 +38,7 @@ use crate::records::feature::patterns::{
     DesignPathPatternSettings, DesignPlane, AXIS_ALONG_LINEAR_EDGE, AXIS_ALONG_SKETCH_LINE,
     AXIS_ENTITY, AXIS_OF_CIRCULAR_EDGE, AXIS_OF_CIRCULAR_SKETCH_CURVE, AXIS_OF_FACE,
 };
-use crate::records::feature::scope::DesignFeatureKind;
+use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use crate::records::identity::Located;
 use crate::records::recipes::ConstructionRecipeKind;
 use crate::records::topology::construction::DesignConstructionOperandGroup;
@@ -47,7 +48,6 @@ const SEEDS: &str = "the seeds";
 const MIRROR_PLANE: &str = "the mirror plane";
 const STITCH_TOLERANCE: &str = "the stitch tolerance";
 const COMBINE: &str = "whether each mirrored body merges with its seed";
-/// Largest deviation in radians of an angle that closes a full turn.
 const EPS_FULL_TURN: f64 = 1e-9;
 
 pub(super) fn pattern(
@@ -65,8 +65,6 @@ pub(super) fn pattern(
     }))
 }
 
-/// The seeds of a rectangular pattern, a circular pattern or a mirror: the one group of a body role,
-/// else the one face seed group.
 pub(super) fn seeds(source: &mut Source<'_>) -> PatternSeeds {
     let groups = source.read.groups(source.scope);
     let sole = |roles: &[DesignOperandRole]| {
@@ -132,9 +130,8 @@ fn group_seeds(
         .clone()
         .filter_map(|member| {
             let identity = source.read.entity(scope, member)?.compact_identity()?;
-            let seed = source.read.scope(scope, u32::try_from(identity).ok()?)?;
-            (seed.record_index != scope.record_index && seed.history_state_id().is_some())
-                .then_some(seed)
+            seed_scope(u32::try_from(identity).ok()?, source)
+                .filter(|seed| seed.history_state_id().is_some())
         })
         .collect::<Vec<_>>();
     let features = named
@@ -173,7 +170,6 @@ fn group_seeds(
     }
 }
 
-/// A rectangular pattern whose construction is not read.
 pub(super) fn unread(source: &mut Source<'_>) -> Option<FeatureOperation> {
     let layout = PatternLayout::Native(cadmpeg_core::nonblank_literal!("f3d:rectangular"));
     if source.scope.component_pattern.is_some() {
@@ -186,7 +182,6 @@ pub(super) fn unread(source: &mut Source<'_>) -> Option<FeatureOperation> {
     Some(pattern(seeds, layout, Vec::new(), NativeOptions::new()))
 }
 
-/// The seeds of a pattern whose construction is not read, where it stores any.
 fn read_seeds(source: &mut Source<'_>) -> Option<PatternSeeds> {
     source
         .read
@@ -204,16 +199,46 @@ pub(super) fn circular(
         return Some(circular_components(stored, run, source));
     }
     let mut instances = Vec::new();
+    let mut native_options = NativeOptions::new();
+    let mut source_settings = NativeOptions::new();
     let (seeds, layout) = match stored {
-        Some(stored) => (seeds(source), circle(stored, &[], &mut instances, source)),
+        Some(stored) => {
+            let mut seeds = seeds(source);
+            let conflicts = stored
+                .seed_kind
+                .map(|stored| seed_kind_conflicts(stored, Some(seed_kind(&seeds))))
+                .filter(|conflicts| !conflicts.is_empty());
+            if let Some(conflicts) = conflicts {
+                source.assume(
+                    F3dLossCode::FeaturePatternPayloadSeedUnconfirmed,
+                    format_args!(
+                        "the seeds are those of the operand groups, and the pattern payload {}",
+                        conflicts.join(", and ")
+                    ),
+                );
+            }
+            if let Some(option) = stored.compute_option {
+                state_compute_option(
+                    option.value,
+                    &mut seeds,
+                    [&mut native_options, &mut source_settings],
+                    source,
+                );
+            }
+            (seeds, circle(stored, &[], &mut instances, source))
+        }
         None => (read_seeds(source)?, unread_circle(source)),
     };
-    Some(pattern(
+    let mut operation = pattern(
         seeds,
         PatternLayout::Circular(layout),
         instances,
-        NativeOptions::new(),
-    ))
+        native_options,
+    );
+    if let FeatureOperation::Pattern(pattern) = &mut operation {
+        pattern.source_settings = source_settings;
+    }
+    Some(operation)
 }
 
 fn unread_circle(source: &mut Source<'_>) -> CircularLayout {
@@ -233,7 +258,6 @@ fn unread_circle(source: &mut Source<'_>) -> CircularLayout {
     }
 }
 
-/// A circular pattern of the component occurrences of `run`.
 fn circular_components(
     stored: Option<&DesignCircularPatternConstruction>,
     run: &DesignComponentPatternRun,
@@ -254,17 +278,20 @@ fn circular_components(
     let symmetric = stored
         .and_then(|stored| stored.symmetric.as_ref())
         .is_some_and(|symmetric| symmetric.value);
-    // The layout charges the same assumption for a skipped instance.
     if symmetric && skipped.is_empty() && !instances.is_empty() {
         source.assume(
             F3dLossCode::FeatureCircularPatternControlsAssumed,
             "the keys of the instances are assumed to alternate between the two sides of the seed (DR-925)",
         );
     }
+    let mut native_options = NativeOptions::new();
+    if let Some(option) = stored.and_then(|stored| stored.compute_option) {
+        insert_compute_option(&mut native_options, option.value);
+    }
     super::place::pattern(
         PatternLayout::Circular(layout),
         instances,
-        NativeOptions::new(),
+        native_options,
         source,
     )
 }
@@ -273,10 +300,9 @@ pub(super) fn mirror(
     stored: Option<&DesignMirrorConstruction>,
     source: &mut Source<'_>,
 ) -> Option<FeatureOperation> {
-    let scope = source.scope;
     let feature = stored
         .and_then(|stored| stored.seed_feature_scope_record_index.as_ref())
-        .and_then(|reference| source.read.scope(scope, reference.value))
+        .and_then(|reference| seed_scope(reference.value, source))
         .and_then(|seed| source.read.feature(seed));
     let mut seeds = match (feature, stored) {
         (Some(feature), _) => PatternSeeds::Features {
@@ -287,7 +313,7 @@ pub(super) fn mirror(
             if stored.seed_feature_scope_record_index.is_some() {
                 source.assume(
                     F3dLossCode::FeaturePatternFeatureSeedSubstituted,
-                    "the seeds are those of the seed group, because the scope that the mirror names as its seed is no feature of the design",
+                    "the seeds are those of the seed group, because the scope that the mirror names as its seed is no earlier feature of the design",
                 );
             }
             seeds(source)
@@ -347,10 +373,6 @@ fn open_sense(stored: &DesignCircularPatternConstruction) -> Option<&'static str
     (!settled).then_some("the axis of this record form")
 }
 
-/// Whether the reversed sense of travel places other instances. It places the
-/// same ones where no instance is suppressed, the instances close a full turn or
-/// lie evenly on both sides of the seed, and it moves none of `occurrences`,
-/// which the pattern tells apart.
 fn sense_decides(
     stored: &DesignCircularPatternConstruction,
     angle: f64,
@@ -371,7 +393,6 @@ fn sense_decides(
         return true;
     }
     let count = f64::from(stored.count.get());
-    // One further step after the last instance leads back to the seed.
     let closed =
         (angle * count - std::f64::consts::TAU * (count - 1.0)).abs() <= EPS_FULL_TURN * count;
     let balanced = stored
@@ -383,8 +404,6 @@ fn sense_decides(
     !(full || closed || balanced || seed_alone)
 }
 
-/// Whether the reversed sense of travel moves the instance at `index`. The seed
-/// and an instance half a turn from it keep their places.
 fn moves_with_sense(
     stored: &DesignCircularPatternConstruction,
     angle: f64,
@@ -399,14 +418,12 @@ fn moves_with_sense(
     };
     let step = angle / gaps;
     index.0.iter().any(|steps| {
-        // The angle between the places of the instance in the two senses.
         let between = 2.0 * step * f64::from(*steps);
         let turns = (between / std::f64::consts::TAU).round();
         (between - std::f64::consts::TAU * turns).abs() > EPS_FULL_TURN * count
     })
 }
 
-/// Whether a symmetric pattern has a negative total angle.
 fn sides_exchanged(stored: &DesignCircularPatternConstruction) -> bool {
     stored.angle.get() < 0.0
         && stored
@@ -415,9 +432,6 @@ fn sides_exchanged(stored: &DesignCircularPatternConstruction) -> bool {
             .is_some_and(|symmetric| symmetric.value)
 }
 
-/// Whether the read payload settles equal spacing: a one-sided run or a
-/// symmetric partial turn of a positive angle whose placements do not depend on
-/// the axis separator byte. An angle above a full turn is neither.
 fn equal_spacing_stated(
     stored: &DesignCircularPatternConstruction,
     angle: f64,
@@ -452,11 +466,6 @@ fn travelled(stored: &DesignCircularPatternConstruction, full: bool, key: u32) -
     })
 }
 
-/// The input that gives a pattern the axis `line` of its axis record: the
-/// entity that the selection operand names, or else the operand itself. An
-/// origin axis, a face or an edge whose own axis is another line is not
-/// selected. A work axis or a sketch curve is selected by its identity alone.
-/// `decides` states whether the sense of the axis decides a placement.
 fn axis_input(
     stored: &DesignCircularPatternConstruction,
     line: Option<&AxisValue>,
@@ -531,7 +540,6 @@ fn axis_input(
     }
 }
 
-/// The line of an origin axis.
 fn principal_axis(target: &PickTarget) -> Option<AxisValue> {
     let PickTarget::Principal { entity, .. } = target else {
         return None;
@@ -548,7 +556,6 @@ fn principal_axis(target: &PickTarget) -> Option<AxisValue> {
     })
 }
 
-/// The axis of a face of revolution.
 fn face_axis(surface: &InlineSurface) -> Option<AxisValue> {
     let (origin, direction) = match surface {
         InlineSurface::Cylinder(surface) => (surface.origin(), *surface.frame().axis()),
@@ -559,15 +566,10 @@ fn face_axis(surface: &InlineSurface) -> Option<AxisValue> {
     Some(AxisValue { origin, direction })
 }
 
-/// Whether the angle closes a full turn.
 fn full_turn(stored: &DesignCircularPatternConstruction) -> bool {
     (stored.angle.abs().get() - std::f64::consts::TAU).abs() <= EPS_FULL_TURN
 }
 
-/// Whether the axis of the layout points against the direction of travel. A
-/// symmetric partial turn of an even count has one more instance against its
-/// direction of travel, and a run with `SymmetricMeasure::Total` has it along
-/// its axis.
 fn against_travel(stored: &DesignCircularPatternConstruction) -> bool {
     stored
         .symmetric
@@ -577,7 +579,6 @@ fn against_travel(stored: &DesignCircularPatternConstruction) -> bool {
         && stored.count.get().is_multiple_of(2)
 }
 
-/// The instance of the layout that the stored `key` names.
 fn keyed_step(stored: &DesignCircularPatternConstruction, key: u32) -> Option<InstanceIndex> {
     let step = travelled(stored, full_turn(stored), key)?;
     Some(InstanceIndex(vec![if against_travel(stored) {
@@ -587,8 +588,6 @@ fn keyed_step(stored: &DesignCircularPatternConstruction, key: u32) -> Option<In
     }]))
 }
 
-/// The layout of `stored`, which places the component instances `occurrences`.
-/// The suppressed instances go to `instances`.
 fn circle(
     stored: &DesignCircularPatternConstruction,
     occurrences: &[ComponentInstance],
@@ -841,11 +840,10 @@ fn reflection(stored: &DesignMirrorConstruction, source: &mut Source<'_>) -> Mir
     }
 }
 
-/// The earlier feature whose scope has the record index `identity`.
-fn seed_feature(identity: i64, source: &Source<'_>) -> Option<Picked> {
-    let seed = source
-        .read
-        .scope(source.scope, u32::try_from(identity).ok()?)?;
+/// The scope with the record index `identity`, where it can hold a seed of the
+/// pattern: it is another feature, and no later one.
+fn seed_scope<'a>(identity: u32, source: &Source<'a>) -> Option<&'a DesignParameterScope> {
+    let seed = source.read.scope(source.scope, identity)?;
     let holder = crate::record_ids::neutral_feature_id(source.scope);
     let feature = crate::record_ids::neutral_feature_id(seed);
     (feature != holder
@@ -854,15 +852,12 @@ fn seed_feature(identity: i64, source: &Source<'_>) -> Option<Picked> {
             .order
             .as_ref()
             .is_none_or(|order| order.precedes(&feature, &holder)))
-    .then(|| source.read.feature(seed))?
+    .then_some(seed)
 }
 
-/// The lines and circular arcs of one planar sketch that a path picks.
 struct PickedPath {
     length: f64,
-    /// The path is one line.
     line: bool,
-    /// An end of a curve meets no other end.
     open: bool,
 }
 
@@ -907,7 +902,6 @@ fn picked_path(path: &PathRef, read: &read::Read<'_>) -> Option<PickedPath> {
     })
 }
 
-/// The stored run of a path pattern with a start point, in millimetres.
 struct StartRun {
     count: f64,
     distance: f64,
@@ -918,18 +912,13 @@ struct StartRun {
     symmetric: bool,
 }
 
-/// What the picked path settles about the instances from a start point.
 #[derive(Clone, Copy, Default)]
 struct StartPlacement {
-    /// The step and its side place the instances.
     placed: bool,
-    /// The step reading is settled for this form.
     settled: bool,
 }
 
 impl StartRun {
-    /// The picked curves are the whole path where the stored distances and the
-    /// start fraction give their length.
     fn placement(&self, path: &PickedPath, tolerance: f64) -> StartPlacement {
         let steps = match (self.total, self.symmetric) {
             (false, _) => 1.0,
@@ -958,8 +947,6 @@ impl StartRun {
     }
 }
 
-/// The plane group of the mirror, where it names the component of the mirror and
-/// the component that holds the plane.
 fn plane_group_elsewhere<'a>(
     stored: &DesignMirrorConstruction,
     source: &Source<'a>,
@@ -970,8 +957,6 @@ fn plane_group_elsewhere<'a>(
         .filter(|group| group.frame.auxiliary_records.len() == 2)
 }
 
-/// The placement, in millimetres, of the component that holds the mirror plane
-/// in the component of the mirror.
 fn plane_placement(group: &DesignConstructionOperandGroup) -> Option<Transform> {
     match (
         group.frame.trailing_transforms(),
@@ -984,7 +969,6 @@ fn plane_placement(group: &DesignConstructionOperandGroup) -> Option<Transform> 
     }
 }
 
-/// `plane` moved by `placement`.
 fn placed(plane: PlaneValue, placement: Option<Transform>) -> Option<PlaneValue> {
     let Some(placement) = placement.filter(|placement| *placement != Transform::identity()) else {
         return Some(plane);
@@ -996,9 +980,6 @@ fn placed(plane: PlaneValue, placement: Option<Transform>) -> Option<PlaneValue>
     })
 }
 
-/// The plane that history solved for a pick. A mirror does not use an x axis,
-/// so it is the model axis that follows the largest component of the normal,
-/// projected into the plane. An origin plane then gets its stored u axis.
 fn solved_plane(plane: DesignPlane) -> Option<PlaneValue> {
     let normal = plane.normal();
     let n = Vector3::from(normal);
@@ -1017,9 +998,6 @@ fn solved_plane(plane: DesignPlane) -> Option<PlaneValue> {
     })
 }
 
-/// A path pattern stores its path in its group of role 0x5 and its seeds in
-/// its other group. Its count and its distance are the parameters of roles
-/// `countU` and `PathPatternDelta`.
 pub(super) fn path(
     stored: Option<&DesignPathPatternSettings>,
     source: &mut Source<'_>,
@@ -1060,7 +1038,6 @@ pub(super) fn path(
         .and_then(|stored| stored.start_fraction.as_ref())
         .map(|fraction| fraction.value);
     let displaced = start_fraction.map_or(total.is_some(), |fraction| fraction != FiniteReal::ZERO);
-    // The signed distance from each instance to the next in the run direction.
     let step = stored
         .filter(|_| start_fraction.is_some() && displaced)
         .and_then(|stored| stored.first_distance.as_ref())
@@ -1222,7 +1199,6 @@ pub(super) fn path(
         run: PatternRun::new(spacing, sides),
         orientation,
     };
-    // Whether a member of a role 0x4 group selects a feature here is assumed.
     let identities = seeds
         .members()
         .iter()
@@ -1241,9 +1217,13 @@ pub(super) fn path(
             let picks = identities
                 .into_iter()
                 .map(|identity| {
-                    seed_feature(identity, source).unwrap_or_else(|| {
-                        read::named(PickTarget::Native { within: None }, identity)
-                    })
+                    u32::try_from(identity)
+                        .ok()
+                        .and_then(|identity| seed_scope(identity, source))
+                        .and_then(|seed| source.read.feature(seed))
+                        .unwrap_or_else(|| {
+                            read::named(PickTarget::Native { within: None }, identity)
+                        })
                 })
                 .collect();
             PatternSeeds::Features {

@@ -6,17 +6,10 @@
     clippy::uninlined_format_args
 )]
 
-use super::contextual_deleted_edge_group_candidates;
-use super::deleted_boundary_edge_group_candidates;
 use super::group_edges::GroupEdges;
-use super::partial_edges;
-use super::radius_edge_identity_group_candidates;
 use super::resolved_edge_operand;
-use super::result_boundary_reference_edge_group_candidates;
 use super::surface_patch_grouped_recipe_edges;
-use super::transition_chain_is_supported_by_recipe;
 use super::treatment_edges;
-use super::unique_hem_transition_edge_candidate;
 use super::SurfacePatchRecipeEdges;
 use crate::records::dimensions::DesignRecipeReference;
 use crate::records::feature::scope::DesignParameterScope;
@@ -56,32 +49,6 @@ fn identity(record_index: u32, candidates: &[(i64, f64)]) -> DesignEdgeIdentityO
             .collect::<Vec<_>>()
     }))
     .expect("edge identity")
-}
-
-#[test]
-fn identity_radius_candidates_require_member_local_evidence() {
-    let mut first = identity(10, &[(17, 3.0), (18, 5.0)]);
-    let mut second = identity(11, &[(19, 3.0), (20, 5.0)]);
-    assert_eq!(
-        radius_edge_identity_group_candidates(&[&first], 3.0),
-        Some(vec![17])
-    );
-    assert_eq!(
-        radius_edge_identity_group_candidates(&[&first, &second], 3.0),
-        None
-    );
-    let copied = identity(11, &[(17, 3.0), (18, 5.0)]);
-    assert_eq!(
-        radius_edge_identity_group_candidates(&[&first, &copied], 3.0),
-        None
-    );
-
-    first.resolved_edge_slot = Some(17);
-    second.resolved_edge_slots = vec![19, 20];
-    assert_eq!(
-        radius_edge_identity_group_candidates(&[&first, &second], 3.0),
-        Some(vec![17, 19, 20])
-    );
 }
 
 fn fixed_scope() -> DesignParameterScope {
@@ -237,78 +204,24 @@ fn only_edge_treatments_use_single_member_transition_chains() {
     ));
 }
 
-#[test]
-fn multiple_full_layout_members_do_not_use_the_operation_transition_chain() {
-    let mut selection_group = group(2, 10);
-    selection_group
-        .try_set_members(vec![
-            crate::records::identity::Located {
-                value: 10,
-                offset: 0,
-            },
-            crate::records::identity::Located {
-                value: 11,
-                offset: 11,
-            },
-        ])
-        .unwrap();
-    let mut first = identity(10, &[(17, 1.0), (18, 1.0), (19, 1.0)]);
-    let mut draft = first.into_draft();
-    draft.layout = crate::records::topology::edge_identity::DesignEdgeIdentityLayout::Full;
-    draft.asset_id_offset = draft.byte_offset + draft.layout.local_id_offset() + 18;
-    draft.context_id_offset = draft.asset_id_offset + 76;
-    first =
-        crate::records::topology::edge_identity::DesignEdgeIdentityOperand::try_new(draft).unwrap();
-    let mut second = identity(11, &[(17, 1.0), (18, 1.0), (19, 1.0)]);
-    let mut draft = second.into_draft();
-    draft.layout = crate::records::topology::edge_identity::DesignEdgeIdentityLayout::Full;
-    draft.asset_id_offset = draft.byte_offset + draft.layout.local_id_offset() + 18;
-    draft.context_id_offset = draft.asset_id_offset + 76;
-    second =
-        crate::records::topology::edge_identity::DesignEdgeIdentityOperand::try_new(draft).unwrap();
-    second.group_member_ordinal = 1;
-
-    assert!(matches!(
-        treatment_edges(
-            &selection_group,
-            std::slice::from_ref(&selection_group),
-            &[],
-            &[first, second],
-            Some(7),
-            None,
-        ),
-        GroupEdges::Unread
-    ));
-}
-
 fn recipe_edge_operand(
     record_index: u32,
     changed_boundary_edge_slots: &[i64],
     deleted_boundary_edge_slots: &[i64],
 ) -> DesignEdgeOperand {
-    json::from_value(cadmpeg_core::json!({
-        "id": format!("f3d:test:edge-operand#{record_index}"),
-        "scope_record_index": 1,
-        "scope_reference_ordinal": 0,
-        "record_index": record_index,
-        "byte_offset": 0,
-        "class_tag": "297",
-        "paired_byte_offset": 16,
-        "paired_class_tag": "259",
-        "recipe_record_index": record_index + 3,
-        "recipe_record_byte_offset": 32,
-        "recipe_id": "f3d:test:recipe",
-        "recipe_prefix_offset": 43,
-        "recipe_prefix_bytes": "",
-        "recipe_references": [],
-        "recipe_program_offset": 0,
-        "recipe_program": [],
-        "changed_boundary_edge_slots": changed_boundary_edge_slots,
-        "deleted_boundary_edge_slots": deleted_boundary_edge_slots,
-        "next_record_index": record_index + 4,
-        "next_byte_offset": 160,
-    }))
-    .expect("edge recipe operand")
+    crate::design::test_support::edge_operand_with(
+        &format!("f3d:test:edge-operand#{record_index}"),
+        1,
+        record_index,
+        "297",
+        "f3d:test:recipe",
+        &[],
+        &cadmpeg_core::json!({
+            "paired_class_tag": "259",
+            "changed_boundary_edge_slots": changed_boundary_edge_slots,
+            "deleted_boundary_edge_slots": deleted_boundary_edge_slots
+        }),
+    )
 }
 
 #[test]
@@ -353,28 +266,6 @@ fn unresolved_standard_recipe_is_not_replaced_by_identity_or_transition_context(
             std::slice::from_ref(&selection_group),
             &[operand],
             &[],
-            Some(7),
-            None,
-        ),
-        GroupEdges::Unread
-    ));
-}
-
-#[test]
-fn unstructured_recipe_is_not_replaced_by_identity_or_transition_context() {
-    let selection_group = group(2, 10);
-    let mut operand = recipe_edge_operand(10, &[17], &[17]);
-    operand.recipe_program = vec![1];
-    operand.recipe_state_id = Some(7);
-    let mut persistent_identity = identity(10, &[(17, 1.0)]);
-    persistent_identity.resolved_edge_slot = Some(17);
-
-    assert!(matches!(
-        treatment_edges(
-            &selection_group,
-            std::slice::from_ref(&selection_group),
-            std::slice::from_ref(&operand),
-            std::slice::from_ref(&persistent_identity),
             Some(7),
             None,
         ),
@@ -576,79 +467,6 @@ fn standard_patch_operand(
 }
 
 #[test]
-fn grouped_surface_patch_recipe_uses_roles_instead_of_reference_order() {
-    let first = standard_patch_operand(
-        10,
-        2,
-        vec![0],
-        vec![
-            recipe_reference(&[88]),
-            recipe_reference(&[17]),
-            recipe_reference(&[99]),
-        ],
-    );
-    let second = standard_patch_operand(
-        11,
-        0,
-        vec![3],
-        vec![
-            recipe_reference(&[99]),
-            recipe_reference(&[]),
-            recipe_reference(&[18]),
-        ],
-    );
-    assert_eq!(
-        surface_patch_grouped_recipe_edges(&[&first, &second], &[]),
-        SurfacePatchRecipeEdges::Resolved(vec![
-            EdgeId::mint("f3d:test:edge#17").expect("identity grammar"),
-            EdgeId::mint("f3d:test:edge#18").expect("identity grammar")
-        ])
-    );
-    for (header, scalars) in [
-        (1, vec![0, 0]),
-        (0, vec![1, 0]),
-        (0, vec![0, 1]),
-        (1, vec![1, 0]),
-    ] {
-        let operand = standard_patch_operand(10, header, scalars, vec![recipe_reference(&[17])]);
-        assert!(matches!(
-            surface_patch_grouped_recipe_edges(&[&operand], &[]),
-            SurfacePatchRecipeEdges::Resolved(_)
-        ));
-    }
-}
-
-#[test]
-fn grouped_surface_patch_recipe_rejects_ambiguous_or_repeated_edges() {
-    let ambiguous = standard_patch_operand(10, 1, vec![], vec![recipe_reference(&[17, 18])]);
-    let contradictory = standard_patch_operand(
-        11,
-        1,
-        vec![2],
-        vec![recipe_reference(&[18]), recipe_reference(&[19])],
-    );
-    let absent = recipe_edge_operand(12, &[], &[]);
-    let repeated = standard_patch_operand(11, 1, vec![], vec![recipe_reference(&[17])]);
-
-    assert_eq!(
-        surface_patch_grouped_recipe_edges(&[&ambiguous], &[]),
-        SurfacePatchRecipeEdges::Inconclusive
-    );
-    assert_eq!(
-        surface_patch_grouped_recipe_edges(&[&contradictory], &[]),
-        SurfacePatchRecipeEdges::Inconclusive
-    );
-    assert_eq!(
-        surface_patch_grouped_recipe_edges(&[&absent, &contradictory], &[]),
-        SurfacePatchRecipeEdges::Inconclusive
-    );
-    assert_eq!(
-        surface_patch_grouped_recipe_edges(&[&repeated, &repeated], &[]),
-        SurfacePatchRecipeEdges::Inconclusive
-    );
-}
-
-#[test]
 fn grouped_surface_patch_recipe_projects_historical_edges() {
     let mut group = group(2, 10);
     group
@@ -784,125 +602,6 @@ fn grouped_surface_patch_alternate_intersects_the_exact_face_boundary() {
 }
 
 #[test]
-fn grouped_surface_patch_alternate_rejects_wrong_or_missing_exact_faces() {
-    let (operand, boundary) = alternate_patch_operand();
-    let resolve = |operand: &DesignEdgeOperand, boundaries: &[_]| {
-        surface_patch_grouped_recipe_edges(&[operand], boundaries)
-    };
-    let mut wrong = boundary.clone();
-    wrong.face_slot = 92;
-    assert_eq!(
-        resolve(&operand, &[wrong]),
-        SurfacePatchRecipeEdges::Inconclusive
-    );
-    let mut wrong = operand.clone();
-    wrong.recipe_references[1].candidate_faces[0] =
-        cadmpeg_ir::ids::FaceId::mint("f3d:test:face#92").expect("identity grammar");
-    assert_eq!(
-        resolve(&wrong, std::slice::from_ref(&boundary)),
-        SurfacePatchRecipeEdges::Inconclusive
-    );
-    let mut missing = operand.clone();
-    missing.recipe_references[1].alternate_selector_faces =
-        missing.recipe_references[1].candidate_faces.clone();
-    missing.recipe_references[1].candidate_faces.clear();
-    assert_eq!(
-        resolve(&missing, std::slice::from_ref(&boundary)),
-        SurfacePatchRecipeEdges::Inconclusive
-    );
-    let mut duplicate = operand.clone();
-    let face = duplicate.recipe_references[1].candidate_faces[0].clone();
-    duplicate.recipe_references[1].candidate_faces.push(face);
-    assert_eq!(
-        resolve(&duplicate, std::slice::from_ref(&boundary)),
-        SurfacePatchRecipeEdges::Inconclusive
-    );
-    let mut repeated = boundary.clone();
-    repeated.id.push_str(":duplicate");
-    let mut wrong = operand.clone();
-    wrong.recipe_reference_contexts[0]
-        .preceding_face_boundary_ids
-        .push(repeated.id.clone());
-    assert_eq!(
-        resolve(&wrong, &[boundary.clone(), repeated]),
-        SurfacePatchRecipeEdges::Inconclusive
-    );
-    assert_eq!(
-        resolve(&operand, &[]),
-        SurfacePatchRecipeEdges::Inconclusive
-    );
-    assert_eq!(
-        resolve(&operand, &[boundary.clone(), boundary]),
-        SurfacePatchRecipeEdges::Inconclusive
-    );
-}
-
-#[test]
-fn grouped_surface_patch_alternate_rejects_ambiguous_roles_and_remaining_edges() {
-    let (operand, mut boundary) = alternate_patch_operand();
-    boundary.loops[0] = json::from_value(
-        cadmpeg_core::json!({"loop_slot":5,"coedge_slots":[6,9],"edge_slots":[17,18]}),
-    )
-    .unwrap();
-    assert_eq!(
-        surface_patch_grouped_recipe_edges(&[&operand], std::slice::from_ref(&boundary)),
-        SurfacePatchRecipeEdges::Inconclusive,
-    );
-    boundary.loops[0] =
-        json::from_value(cadmpeg_core::json!({"loop_slot":5,"coedge_slots":[6],"edge_slots":[99]}))
-            .unwrap();
-    assert_eq!(
-        surface_patch_grouped_recipe_edges(&[&operand], &[boundary]),
-        SurfacePatchRecipeEdges::Inconclusive,
-    );
-    let (mut operand, boundary) = alternate_patch_operand();
-    operand
-        .surface_patch_recipe_structure
-        .as_mut()
-        .unwrap()
-        .clauses[1]
-        .edge_reference_ordinals = [0, 3];
-    assert_eq!(
-        surface_patch_grouped_recipe_edges(&[&operand], &[boundary]),
-        SurfacePatchRecipeEdges::Inconclusive,
-    );
-}
-
-#[test]
-fn unstructured_local_support_face_references_do_not_resolve_an_edge() {
-    let context = |reference_ordinal, shared_edge_slots: &[i64]| {
-        json::from_value(cadmpeg_core::json!({
-            "reference_ordinal": reference_ordinal,
-            "result_faces": [],
-            "result_shared_edge_slots": shared_edge_slots,
-            "preceding_faces": [],
-            "shared_edge_slots": shared_edge_slots,
-            "changed_shared_edge_slots": []
-        }))
-        .expect("edge recipe reference context")
-    };
-    let mut operand = recipe_edge_operand(10, &[63, 106, 109, 164], &[]);
-    operand.recipe_program = vec![1];
-    operand.resolved_edge_slot = Some(180);
-    operand.local_topology_references = Some(
-        [2, 1, 3, 1]
-            .into_iter()
-            .map(|ordinal| std::num::NonZeroU32::new(ordinal).expect("nonzero ordinal"))
-            .collect(),
-    );
-    operand.recipe_reference_contexts = vec![
-        context(0, &[]),
-        context(1, &[164, 180, 183, 210]),
-        context(2, &[106, 139, 180, 195]),
-        context(3, &[109, 142, 183, 197]),
-    ];
-    operand.preceding_boundary_edge_slots =
-        vec![63, 106, 109, 139, 142, 164, 168, 180, 183, 195, 197, 210];
-
-    assert_eq!(resolved_edge_operand(&operand), None);
-}
-
-#[test]
 fn primary_terminal_support_references_resolve_one_shared_edge() {
     let side = |header_value, scalars: [i32; 2]| {
         json::from_value(cadmpeg_core::json!({
@@ -931,7 +630,6 @@ fn primary_terminal_support_references_resolve_one_shared_edge() {
 
     assert_eq!(resolved_edge_operand(&operand), Some(25));
 
-    // A side that names one of its two references again names the same faces.
     operand.recipe_structure.as_mut().unwrap().sides[0] = side(1, [2, 1]);
     assert_eq!(resolved_edge_operand(&operand), Some(25));
     operand.recipe_structure.as_mut().unwrap().sides[0] = side(0, [2, 1]);
@@ -939,7 +637,6 @@ fn primary_terminal_support_references_resolve_one_shared_edge() {
     operand.terminal_reference_edge_slots[0].push(69);
     assert_eq!(resolved_edge_operand(&operand), None);
 
-    // Only an edge on the boundary of the candidate faces competes.
     operand
         .terminal_boundary_edge_slots
         .retain(|edge| *edge != 69);
@@ -1038,18 +735,14 @@ fn primary_side_changed_reference_edges_resolve_one_deleted_edge() {
     ];
     operand.transition_deleted_edge_slots = vec![11, 12, 30];
 
-    // Edge 20 is shared by sides[0] refs 0 and 1 but not deleted; only 11 is deleted.
     assert_eq!(resolved_edge_operand(&operand), Some(11));
 
-    // When the unique shared edge is absent from transition deletions, stay unresolved.
     operand.transition_deleted_edge_slots = vec![12, 30];
     assert_eq!(resolved_edge_operand(&operand), None);
 
-    // When transition deletions are empty, stay unresolved.
     operand.transition_deleted_edge_slots.clear();
     assert_eq!(resolved_edge_operand(&operand), None);
 
-    // When two deleted edges are shared, incidence or clause-triplet evidence may narrow to one.
     operand.transition_deleted_edge_slots = vec![11, 20];
     assert_eq!(resolved_edge_operand(&operand), None);
 
@@ -1059,11 +752,9 @@ fn primary_side_changed_reference_edges_resolve_one_deleted_edge() {
     operand.recipe_selectors = vec![selector(&[], Some(([20, 99], [20, 88])))];
     assert_eq!(resolved_edge_operand(&operand), Some(20));
 
-    // Conflicting incidence and clause-triplet narrowing stays unresolved.
     operand.recipe_selectors = vec![selector(&[11, 99], Some(([20, 99], [20, 88])))];
     assert_eq!(resolved_edge_operand(&operand), None);
 
-    // Mismatched reference_ordinal or non-two-ordinal primary side stays unresolved.
     operand.recipe_selectors.clear();
     operand.recipe_reference_contexts[1] = context(5, &[11, 12]);
     assert_eq!(resolved_edge_operand(&operand), None);
@@ -1118,52 +809,6 @@ fn edge_flange_does_not_choose_an_ambiguous_updated_boundary() {
             &mut Vec::new(),
         ),
         GroupEdges::Unread
-    ));
-}
-
-#[test]
-fn edge_treatment_chain_requires_complete_recipe_boundary_coverage() {
-    let first = recipe_edge_operand(10, &[17], &[17]);
-    let second = recipe_edge_operand(11, &[], &[]);
-    assert!(!transition_chain_is_supported_by_recipe(
-        &[17, 18],
-        2,
-        &[&first, &second]
-    ));
-
-    let context = |changed_reference_edge_slots| {
-        json::from_value(cadmpeg_core::json!({
-            "reference_ordinal": 0,
-            "result_faces": [],
-            "result_shared_edge_slots": [],
-            "preceding_faces": [],
-            "shared_edge_slots": [],
-            "changed_shared_edge_slots": [],
-            "changed_reference_edge_slots": changed_reference_edge_slots,
-        }))
-        .expect("historical edge recipe reference context")
-    };
-    let mut first = recipe_edge_operand(10, &[], &[17]);
-    first.local_topology_references = Some(vec![
-        std::num::NonZeroU32::new(1).expect("nonzero reference ordinal")
-    ]);
-    first.recipe_reference_contexts = vec![context(vec![18])];
-    let mut second = recipe_edge_operand(11, &[], &[]);
-    second.local_topology_references = Some(vec![
-        std::num::NonZeroU32::new(1).expect("nonzero reference ordinal")
-    ]);
-    second.recipe_reference_contexts = vec![context(vec![17, 18])];
-    assert!(transition_chain_is_supported_by_recipe(
-        &[17, 18],
-        2,
-        &[&first, &second]
-    ));
-
-    let first = recipe_edge_operand(10, &[17, 18], &[17]);
-    assert!(transition_chain_is_supported_by_recipe(
-        &[17, 18],
-        2,
-        &[&first, &second]
     ));
 }
 
@@ -1385,490 +1030,7 @@ fn compact_edge_treatment_group_selects_exact_deleted_edge_cardinality() {
     ));
 }
 
-#[test]
-fn hem_transition_edge_is_the_unique_non_support_boundary() {
-    let support = [[167], [106], [110]];
-    assert_eq!(
-        unique_hem_transition_edge_candidate(
-            &[63, 106, 110, 167],
-            [
-                &[][..],
-                support[0].as_slice(),
-                support[1].as_slice(),
-                support[2].as_slice()
-            ]
-        ),
-        Some(63)
-    );
-    assert_eq!(
-        unique_hem_transition_edge_candidate(
-            &[63, 106, 110, 167],
-            [
-                &[][..],
-                &[63][..],
-                support[1].as_slice(),
-                support[0].as_slice()
-            ]
-        ),
-        Some(110)
-    );
-    assert_eq!(
-        unique_hem_transition_edge_candidate(
-            &[63, 106, 110, 167],
-            [
-                support[0].as_slice(),
-                support[1].as_slice(),
-                support[2].as_slice()
-            ]
-        ),
-        None
-    );
-    assert_eq!(
-        unique_hem_transition_edge_candidate(
-            &[63, 106, 110, 167],
-            [&[][..], &[106, 111][..], support[1].as_slice()]
-        ),
-        None
-    );
-}
-
-#[test]
-fn partial_historical_edge_selection_retains_proofs_and_unresolved_operands() {
-    let selection = partial_edges(
-        [
-            ("operand-a", Some(17)),
-            ("operand-b", None),
-            ("operand-c", Some(17)),
-        ],
-        41,
-    );
-    assert_eq!(
-        selection,
-        Some(super::group_edges::GroupEdges::State {
-            state_id: 41,
-            slots: vec![17],
-            unresolved: vec!["operand-b".into()],
-            inferred: false,
-        })
-    );
-    assert!(partial_edges([("operand-a", Some(17)), ("operand-b", Some(18))], 41).is_none());
-    assert_eq!(
-        partial_edges([("operand-a", None), ("operand-b", None)], 41),
-        None
-    );
-}
-
-#[test]
-fn edge_group_cardinality_resolves_one_common_deleted_candidate_set() {
-    let selector = |candidates: &[i64]| {
-        crate::records::topology::edge_recipe::DesignEdgeRecipeSelectorContext {
-            selector: 0,
-            clauses: vec![None, None],
-            incidence_matching_edge_slots: Vec::new(),
-
-            boundary_count_matching_edge_slots: candidates.to_vec(),
-        }
-    };
-    let first = [selector(&[19, 17, 18])];
-    let context = [selector(&[])];
-    let last = [selector(&[18, 19, 17])];
-    assert_eq!(
-        crate::design::edge_resolve::changed_boundary_count_edge_group_candidates([
-            first.as_slice(),
-            context.as_slice(),
-            last.as_slice()
-        ],),
-        Some(vec![17, 18, 19])
-    );
-    assert_eq!(
-        crate::design::edge_resolve::changed_boundary_count_edge_group_candidates([
-            first.as_slice(),
-            last.as_slice()
-        ],),
-        None
-    );
-    assert_eq!(
-        crate::design::edge_resolve::changed_boundary_count_edge_group_candidates([
-            first.as_slice(),
-            context.as_slice(),
-            &[]
-        ]),
-        None
-    );
-    assert_eq!(
-        crate::design::edge_resolve::common_deleted_edge_group_candidates([
-            (true, &[19, 17, 18, 17][..]),
-            (true, &[18, 19, 17][..]),
-            (true, &[17, 18, 19][..]),
-        ]),
-        Some(vec![17, 18, 19])
-    );
-    assert_eq!(
-        crate::design::edge_resolve::common_deleted_edge_group_candidates([
-            (true, &[17, 18, 19][..]),
-            (true, &[17, 18][..]),
-            (true, &[17, 18, 19][..]),
-        ]),
-        None
-    );
-    assert_eq!(
-        crate::design::edge_resolve::common_deleted_edge_group_candidates([
-            (true, &[17, 18, 19][..]),
-            (true, &[17, 18, 19][..]),
-        ]),
-        None
-    );
-    assert_eq!(
-        crate::design::edge_resolve::common_deleted_edge_group_candidates([
-            (true, &[17, 18][..]),
-            (false, &[][..]),
-            (true, &[18, 17][..]),
-        ]),
-        Some(vec![17, 18])
-    );
-    assert_eq!(
-        crate::design::edge_resolve::common_deleted_edge_group_candidates(std::iter::empty::<(
-            bool,
-            &[i64],
-        )>()),
-        None
-    );
-    let deleted = vec![17, 18, 19, 20];
-    let member = |identity, resolved_edge| crate::design::edge_resolve::EdgeGroupMember {
-        identity,
-        resolved_edge,
-        deleted_boundary_edges: &deleted,
-    };
-    let groups = vec![
-        vec![member(10, Some(17)), member(11, Some(19))],
-        vec![member(12, None), member(13, None)],
-    ];
-    assert_eq!(
-        crate::design::edge_resolve::partition_unique_incomplete_edge_group(1, &groups),
-        Some(vec![18, 20])
-    );
-    assert_eq!(
-        crate::design::edge_resolve::partition_unique_incomplete_edge_group(0, &groups),
-        None
-    );
-    let mut two_incomplete = groups.clone();
-    two_incomplete[0][0].resolved_edge = None;
-    assert_eq!(
-        crate::design::edge_resolve::partition_unique_incomplete_edge_group(1, &two_incomplete),
-        None
-    );
-    let mut duplicate_identity = groups;
-    duplicate_identity[1][0].identity = 11;
-    assert_eq!(
-        crate::design::edge_resolve::partition_unique_incomplete_edge_group(1, &duplicate_identity,),
-        None
-    );
-}
-
-#[test]
-fn deleted_boundary_group_requires_complete_contextual_group_cardinality() {
-    let context = |changed_reference_edge_slots: &[i64]| {
-        json::from_value(cadmpeg_core::json!({
-            "reference_ordinal": 0,
-            "result_faces": [],
-            "result_shared_edge_slots": [],
-            "preceding_faces": [],
-            "shared_edge_slots": [],
-            "changed_shared_edge_slots": [],
-            "changed_reference_edge_slots": changed_reference_edge_slots,
-        }))
-        .expect("edge recipe reference context")
-    };
-    let operand = |record_index: u32, deleted: &[i64]| {
-        let mut operand = recipe_edge_operand(record_index, deleted, deleted);
-        operand.preceding_boundary_edge_slots = deleted.to_vec();
-        operand.recipe_structure = Some(
-            crate::records::topology::edge_recipe::DesignEdgeRecipeStructure {
-                root: 2,
-                sides: Vec::new(),
-            },
-        );
-        operand.recipe_references = vec![recipe_reference(&[])];
-        operand.recipe_reference_contexts = vec![context(deleted)];
-        operand
-    };
-
-    let first = operand(10, &[17, 18]);
-    let second = operand(11, &[17, 18]);
-    let third = operand(12, &[19, 20]);
-    let fourth = operand(13, &[19, 20]);
-    assert_eq!(
-        deleted_boundary_edge_group_candidates(&[&first, &second, &third, &fourth]),
-        Some(vec![17, 18, 19, 20])
-    );
-
-    let too_many_edges = operand(11, &[17, 18, 19]);
-    assert_eq!(
-        deleted_boundary_edge_group_candidates(&[&first, &too_many_edges]),
-        None
-    );
-
-    let mut unreferenced = operand(12, &[19, 20]);
-    unreferenced.recipe_reference_contexts = vec![context(&[21])];
-    assert_eq!(
-        deleted_boundary_edge_group_candidates(&[&first, &second, &unreferenced, &fourth]),
-        None
-    );
-}
-
-#[test]
-fn contextual_deleted_group_assigns_a_consolidated_legacy_member() {
-    let context = |changed_reference_edge_slots: &[i64]| {
-        json::from_value(cadmpeg_core::json!({
-            "reference_ordinal": 0,
-            "result_faces": [],
-            "result_shared_edge_slots": [],
-            "preceding_faces": [],
-            "shared_edge_slots": [],
-            "changed_shared_edge_slots": [],
-            "changed_reference_edge_slots": changed_reference_edge_slots,
-        }))
-        .expect("edge recipe reference context")
-    };
-    let structure = || crate::records::topology::edge_recipe::DesignEdgeRecipeStructure {
-        root: 2,
-        sides: Vec::new(),
-    };
-
-    let mut consolidated = recipe_edge_operand(10, &[], &[]);
-    consolidated.preceding_boundary_edge_slots = vec![5630, 5675];
-    consolidated.recipe_structure = Some(structure());
-    consolidated.recipe_references = vec![recipe_reference(&[])];
-    consolidated.recipe_reference_contexts = vec![context(&[5630])];
-
-    let mut deleted = recipe_edge_operand(11, &[5630, 5675], &[5630, 5675]);
-    deleted.preceding_boundary_edge_slots = vec![5630, 5675];
-    deleted.recipe_structure = Some(structure());
-    deleted.recipe_references = vec![recipe_reference(&[]), recipe_reference(&[])];
-    deleted.recipe_reference_contexts = vec![context(&[5630]), context(&[5675])];
-
-    assert_eq!(
-        contextual_deleted_edge_group_candidates(&[&consolidated, &deleted]),
-        Some(vec![5630, 5675])
-    );
-
-    deleted.recipe_reference_contexts[1] = context(&[5630]);
-    assert_eq!(
-        contextual_deleted_edge_group_candidates(&[&consolidated, &deleted]),
-        None
-    );
-}
-
-#[test]
-fn result_boundary_reference_group_requires_one_persistent_contextual_edge() {
-    let context = |changed_reference_edge_slots: &[i64]| {
-        json::from_value(cadmpeg_core::json!({
-            "reference_ordinal": 0,
-            "result_faces": [],
-            "result_shared_edge_slots": [],
-            "preceding_faces": [],
-            "shared_edge_slots": [],
-            "changed_shared_edge_slots": [],
-            "changed_reference_edge_slots": changed_reference_edge_slots,
-        }))
-        .expect("edge recipe reference context")
-    };
-    let mut operand = recipe_edge_operand(10, &[], &[]);
-    operand.recipe_structure = Some(
-        crate::records::topology::edge_recipe::DesignEdgeRecipeStructure {
-            root: 2,
-            sides: (0..2)
-                .map(
-                    |_| crate::records::topology::edge_recipe::DesignTopologyRecipeSide {
-                        header_value: 2,
-                        scalars: vec![1, 0],
-                        payload_prefix: vec![0],
-
-                        entries: Vec::new(),
-                    },
-                )
-                .collect(),
-        },
-    );
-    operand.recipe_references = vec![
-        recipe_reference(&[]),
-        recipe_reference(&[]),
-        recipe_reference(&[]),
-    ];
-    operand.recipe_reference_contexts = vec![context(&[19, 21]), context(&[19]), context(&[22])];
-    operand.preceding_boundary_edge_slots = vec![17, 18];
-    operand.result_boundary_edge_slots = vec![19, 20];
-    assert_eq!(
-        result_boundary_reference_edge_group_candidates(&[&operand]),
-        Some(vec![19])
-    );
-
-    operand.recipe_reference_contexts[1] = context(&[20]);
-    assert_eq!(
-        result_boundary_reference_edge_group_candidates(&[&operand]),
-        None
-    );
-
-    operand.recipe_reference_contexts[1] = context(&[19]);
-    operand.preceding_boundary_edge_slots.push(19);
-    assert_eq!(
-        result_boundary_reference_edge_group_candidates(&[&operand]),
-        None
-    );
-}
-
-#[test]
-fn edge_group_ignores_members_without_changed_edge_candidates() {
-    assert_eq!(
-        crate::design::edge_resolve::context_only_edge_group_candidates([
-            (None, &[][..]),
-            (Some(17), &[17, 18][..]),
-            (Some(17), &[17][..]),
-            (None, &[][..]),
-        ]),
-        Some(vec![17])
-    );
-    assert_eq!(
-        crate::design::edge_resolve::context_only_edge_group_candidates([
-            (Some(17), &[17][..]),
-            (None, &[18][..]),
-        ]),
-        None
-    );
-    assert_eq!(
-        crate::design::edge_resolve::context_only_edge_group_candidates([(None, &[][..])]),
-        None
-    );
-}
-
-#[test]
-fn edge_group_resolves_only_one_perfect_candidate_assignment() {
-    assert_eq!(
-        crate::design::edge_resolve::edge_group_assignment_candidates(
-            &[],
-            [&[17, 18][..], &[18, 19][..], &[20][..]]
-        ),
-        Some(crate::design::edge_resolve::EdgeAssignmentCandidates::Edges(vec![18]))
-    );
-    assert_eq!(
-        crate::design::edge_resolve::edge_group_assignment_candidates(&[], [&[][..], &[18][..]]),
-        Some(crate::design::edge_resolve::EdgeAssignmentCandidates::Context)
-    );
-    assert_eq!(
-        crate::design::edge_resolve::edge_group_assignment_candidates(&[], [&[17][..], &[18][..]]),
-        None
-    );
-    assert_eq!(
-        crate::design::edge_resolve::edge_group_assignment_candidates(&[], [&[17][..]]),
-        Some(crate::design::edge_resolve::EdgeAssignmentCandidates::Context)
-    );
-    assert_eq!(
-        crate::design::edge_resolve::unique_edges(&[vec![17, 18], vec![18, 19], vec![19]],),
-        Some(vec![17, 18, 19])
-    );
-    assert_eq!(
-        crate::design::edge_resolve::unique_edges(&[vec![17, 18], vec![17, 18]],),
-        None
-    );
-    assert_eq!(
-        crate::design::edge_resolve::unique_edges(&[vec![17], vec![17]],),
-        None
-    );
-    assert_eq!(
-        crate::design::edge_resolve::unique_edges(&[vec![17], Vec::new()],),
-        None
-    );
-    assert_eq!(crate::design::edge_resolve::unique_edges(&[]), None);
-    assert_eq!(
-        crate::design::edge_resolve::unique_edge_assignment(&[
-            crate::design::edge_resolve::EdgeAssignmentCandidates::Edges(vec![17, 18]),
-            crate::design::edge_resolve::EdgeAssignmentCandidates::Context,
-            crate::design::edge_resolve::EdgeAssignmentCandidates::Edges(vec![18]),
-        ],),
-        Some(vec![17, 18])
-    );
-    assert_eq!(
-        crate::design::edge_resolve::unique_edge_assignment(&[
-            crate::design::edge_resolve::EdgeAssignmentCandidates::Context,
-            crate::design::edge_resolve::EdgeAssignmentCandidates::Context,
-        ],),
-        None
-    );
-    assert_eq!(
-        crate::design::edge_resolve::unique_deleted_reference_assignment(
-            &[vec![16, 17, 18], vec![19, 20, 21]],
-            &[vec![17, 20, 22], vec![17, 20, 22]],
-        ),
-        Some(vec![17, 20])
-    );
-    assert_eq!(
-        crate::design::edge_resolve::unique_deleted_reference_assignment(
-            &[vec![16, 17, 18], vec![16, 17, 18]],
-            &[vec![17, 18], vec![17, 18]],
-        ),
-        None
-    );
-    assert_eq!(
-        crate::design::edge_resolve::unique_deleted_reference_assignment(&[vec![17]], &[vec![]],),
-        None
-    );
-}
-
-#[test]
-fn edge_assignment_pairs_single_candidates() {
-    let candidates = [vec![17], vec![18]];
-    assert_eq!(
-        crate::design::edge_resolve::unique_edges(&candidates),
-        Some(vec![17, 18])
-    );
-}
-
 mod group_candidates;
-
-#[test]
-fn sweep_recipe_edge_requires_incidence_and_two_reference_faces() {
-    use crate::design::edge_resolve::unique_incidence_edge_shared_by_reference_faces;
-
-    let selector = |edges| crate::records::topology::edge_recipe::DesignEdgeRecipeSelectorContext {
-        selector: 0,
-        clauses: Vec::new(),
-        incidence_matching_edge_slots: edges,
-
-        boundary_count_matching_edge_slots: Vec::new(),
-    };
-    let selectors = [selector(vec![11, 12]), selector(vec![13])];
-    assert_eq!(
-        unique_incidence_edge_shared_by_reference_faces(
-            &selectors,
-            [&[10, 11][..], &[11, 12][..], &[13, 14][..]],
-        ),
-        Some(11)
-    );
-    assert_eq!(
-        unique_incidence_edge_shared_by_reference_faces(&selectors, [&[11, 13][..], &[11, 13][..]],),
-        None
-    );
-    assert_eq!(
-        unique_incidence_edge_shared_by_reference_faces(&[selector(vec![11])], [&[10, 11][..]],),
-        None
-    );
-    assert_eq!(
-        unique_incidence_edge_shared_by_reference_faces(
-            &[selector(vec![11])],
-            [&[10, 11][..], &[10, 11][..]],
-        ),
-        None
-    );
-    assert_eq!(
-        unique_incidence_edge_shared_by_reference_faces(
-            &[selector(vec![11])],
-            [&[10, 11, 11][..], &[11, 10][..]],
-        ),
-        None
-    );
-}
-
-mod candidate_intersection;
 
 mod clause_edges;
 

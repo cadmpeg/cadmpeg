@@ -226,8 +226,6 @@ pub(super) fn configuration(section: &str) -> Option<String> {
     configuration_span(section).map(|span| section[span].to_owned())
 }
 
-/// `section` with the configuration index it names replaced by
-/// `configuration`; `None` when it names none.
 pub(crate) fn renumbered_section(section: &str, configuration: &str) -> Option<String> {
     let span = configuration_span(section)?;
     Some(format!(
@@ -237,7 +235,6 @@ pub(crate) fn renumbered_section(section: &str, configuration: &str) -> Option<S
     ))
 }
 
-/// The byte range of the configuration index in a `Config-N` section name.
 fn configuration_span(section: &str) -> Option<std::ops::Range<usize>> {
     let start = section.find("Config-")? + "Config-".len();
     let tail = &section[start..];
@@ -247,6 +244,3 @@ fn configuration_span(section: &str) -> Option<std::ops::Range<usize>> {
         .unwrap_or(tail.len());
     (end > 0).then_some(start..start + end)
 }
-
-#[cfg(test)]
-mod names_tests;

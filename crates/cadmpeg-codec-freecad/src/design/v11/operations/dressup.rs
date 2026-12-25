@@ -26,7 +26,6 @@ use super::{
     NativeOption, Picked, Picks, RuleTerm, Selection, SelectionRule, Stating,
 };
 
-/// The design fillet of `read`, and whether a stored operand is not in it.
 pub(super) fn fillet(
     read: &ReadFillet,
     stating: &Stating<'_>,
@@ -57,7 +56,6 @@ pub(super) fn fillet(
     (operation, false)
 }
 
-/// The design chamfer of `read`, and whether a stored operand is not in it.
 pub(super) fn chamfer(
     read: &ReadChamfer,
     stating: &Stating<'_>,
@@ -101,10 +99,6 @@ pub(super) fn chamfer(
     (operation, false)
 }
 
-/// The sets of a chamfer of `size` on the edges of `read`: one set, or, where
-/// its two sizes differ, one for each direction that the first face goes along
-/// its edges in. `flip` exchanges the two faces. The set states no side where
-/// `against`, the direction at each edge, is not known.
 pub(super) fn chamfer_sets(
     read: &ReadEdges,
     against: Option<&[bool]>,
@@ -138,9 +132,6 @@ pub(super) fn chamfer_sets(
         .collect()
 }
 
-/// The design shell of `read`, and whether a stored operand is not in it. A
-/// `PartDesign` thickness shells its base feature. A Part thickness shells the
-/// object its faces are in.
 pub(super) fn thickness(
     read: &ReadThickness,
     stating: &Stating<'_>,
@@ -155,7 +146,6 @@ pub(super) fn thickness(
             .map(|picks| stating.selection(Some(picks), selection)),
         _ => None,
     };
-    // A positive length is not bound to the negation of a parameter.
     let value = read.wall().map(|wall| {
         if read.value.get() > 0.0 {
             stating.dimension("Value", wall, wall.get())
@@ -185,8 +175,6 @@ pub(super) fn thickness(
     (operation, false)
 }
 
-/// The corner law of an offset. Open CASCADE runs a tangent join on to the
-/// intersection of the neighbours.
 pub(super) fn offset_join(join: ReadOffsetJoin) -> OffsetJoin {
     match join {
         ReadOffsetJoin::Arc => OffsetJoin::Round,
@@ -202,7 +190,6 @@ pub(super) fn face_meeting(intersection: bool) -> FaceMeeting {
     }
 }
 
-/// The settings of an offset that its modeler stores and never reads.
 pub(super) fn offset_settings(
     mode: Option<ReadOffsetMode>,
     self_intersection: Option<bool>,
@@ -228,7 +215,6 @@ pub(super) fn offset_settings(
     mode.into_iter().chain(self_intersection).collect()
 }
 
-/// The design draft of `read`, and whether a stored operand is not in it.
 pub(super) fn draft(
     read: &ReadDraft,
     stating: &Stating<'_>,
@@ -292,8 +278,6 @@ pub(super) fn draft(
     (operation, false)
 }
 
-/// The faces a selection names. A link that names an object and no face of it
-/// selects no face, so the selection is unread.
 fn faces(read: &ReadFaces, stating: &Stating<'_>, dropped: &mut Vec<&'static str>) -> SetSelection {
     let selection = &read.selection;
     let whole = selection
@@ -369,7 +353,6 @@ pub(super) fn edges<O: MemberOrder>(
     }
 }
 
-/// Every edge of the one object `base` links.
 fn all_edges<O: MemberOrder>(base: &ReadSelection, stating: &Stating<'_>) -> Option<Picks<O>> {
     let [Some(link)] = base.links.as_slice() else {
         return None;
@@ -394,8 +377,6 @@ fn all_edges<O: MemberOrder>(base: &ReadSelection, stating: &Stating<'_>) -> Opt
     })
 }
 
-/// The edges that the sub-elements of `base` name, or that `numbers` counts
-/// on the object it links.
 fn named_edges(
     base: &ReadSelection,
     numbers: Option<&[i32]>,

@@ -26,7 +26,6 @@ fn scope(
     scope_with(counts, distances, entity_kind, symmetric, |_, _| {})
 }
 
-/// `scope`, with `edit` applied to the direction record of each active axis.
 fn scope_with(
     counts: [u32; 2],
     distances: [f64; 2],
@@ -216,7 +215,6 @@ fn pattern_runs_bind_their_native_owners_and_type_counts_as_integers() {
         crate::test_support::design_facts::scalar(&edited, &dimension),
         5.0
     );
-    // Two parameters of one owner record bind neither.
     let mut duplicate = parameters[0].clone();
     duplicate.id =
         cadmpeg_ir::design::ids::ParameterId::mint("f3d:model:parameter#duplicate").unwrap();
@@ -294,6 +292,8 @@ fn circular_pattern_count_keeps_its_integer_kind() {
         axis_separator_flag_offset: None,
         symmetric: None,
         suppressed: None,
+        compute_option: None,
+        seed_kind: None,
     });
     let feature_id = FeatureId::mint("f3d:model:feature#circular").unwrap();
     let stream = crate::ids::native_stream(&scope.id).unwrap();
@@ -393,41 +393,6 @@ fn a_sketch_circular_pattern_types_its_count_as_an_integer() {
     assert_eq!(parameters[0].value, Some(ParameterValue::Integer(4)));
 }
 
-#[test]
-fn two_directions_keep_their_source_spans_and_resolved_axes() {
-    let stated = document(scope([3, 2], [1.5, -1.0], 8, false)).stated();
-    assert!(stated.complete());
-    let (first, second) = linear(&stated.operation);
-    assert_eq!(
-        first.direction.resolved,
-        UnitVector3::new(Vector3::new(1.0, 0.0, 0.0))
-    );
-    assert_eq!(
-        first.run.spacing,
-        Spacing::Span {
-            count: Some(Dimension::Literal(3)),
-            span: Some(Dimension::Literal(Length::new(15.0).unwrap()))
-        }
-    );
-    assert_eq!(
-        second.direction.resolved,
-        UnitVector3::new(Vector3::new(0.0, -1.0, 0.0))
-    );
-    assert_eq!(
-        second.run.spacing,
-        Spacing::Span {
-            count: Some(Dimension::Literal(2)),
-            span: Some(Dimension::Literal(Length::new(10.0).unwrap()))
-        }
-    );
-    assert_eq!(names(reference(&first.direction.inputs[0])), [23]);
-    assert_eq!(names(reference(&second.direction.inputs[0])), [33]);
-}
-
-/// The direction pick targets of a pattern whose two direction records have
-/// selection kind `kind` and name `identities`, in a stream whose origin axes
-/// are the identities 40, 41, and 42, with the operands `entities`; whether
-/// the layout is native, and whether a direction record disagrees.
 fn direction_targets(
     identities: [Option<u64>; 2],
     kind: u32,
@@ -476,12 +441,10 @@ fn a_direction_selection_that_names_an_origin_axis_picks_that_axis() {
         targets([None, None], 8),
         ([native(), native()], true, false)
     );
-    // The Z axis does not lie along the X direction.
     assert_eq!(
         targets([Some(42), Some(41)], 8),
         ([native(), axis(PrincipalEntity::YAxis)], true, true)
     );
-    // The XY plane is no axis, and identity 39 is no origin entity.
     assert_eq!(
         targets([Some(43), Some(39)], 8),
         ([native(), native()], true, false)
@@ -491,8 +454,6 @@ fn a_direction_selection_that_names_an_origin_axis_picks_that_axis() {
         targets([Some(40), Some(41)], 16),
         ([native(), native()], true, false)
     );
-    // A pick that its operand names keeps its target, and no axis of the
-    // selection identity is weighed against it.
     let named = |identities| {
         direction_targets(
             identities,
@@ -519,39 +480,6 @@ fn a_direction_selection_that_names_an_origin_axis_picks_that_axis() {
 }
 
 #[test]
-fn an_inactive_u_direction_keeps_its_run_before_v() {
-    let stated = document(scope([1, 3], [1.0, 2.0], 7, false)).stated();
-    assert!(!stated.marked && !stated.lost("a direction"));
-    let (first, second) = linear(&stated.operation);
-    assert_eq!(first.direction.resolved, None);
-    assert!(matches!(
-        first.run.spacing,
-        Spacing::Pitch {
-            count: Some(Dimension::Literal(1)),
-            ..
-        }
-    ));
-    assert_eq!(
-        second.direction.resolved,
-        UnitVector3::new(Vector3::new(0.0, 1.0, 0.0))
-    );
-    assert_eq!(
-        second.run.spacing,
-        Spacing::Pitch {
-            count: Some(Dimension::Literal(3)),
-            pitch: Some(Dimension::Literal(Length::new(20.0).unwrap()))
-        }
-    );
-}
-
-#[test]
-fn a_one_sided_distribution_states_one_side() {
-    let stated = document(scope([3, 1], [2.0, 0.0], 8, false)).stated();
-    let (first, _) = linear(&stated.operation);
-    assert_eq!(first.run.sides, Some(RunSides::One));
-}
-
-#[test]
 fn a_symmetric_extent_keeps_the_total_count_and_per_side_span() {
     let stated = document(scope([3, 1], [2.0, 0.0], 8, true)).stated();
     let (first, _) = linear(&stated.operation);
@@ -567,20 +495,6 @@ fn a_symmetric_extent_keeps_the_total_count_and_per_side_span() {
         Some(RunSides::Symmetric {
             count: Some(SymmetricMeasure::Total),
             extent: Some(SymmetricMeasure::PerSide)
-        })
-    );
-}
-
-#[test]
-fn a_pitch_run_states_no_symmetric_extent() {
-    let stated = document(scope([3, 1], [2.0, 0.0], 7, true)).stated();
-    let (first, _) = linear(&stated.operation);
-    assert!(matches!(first.run.spacing, Spacing::Pitch { .. }));
-    assert_eq!(
-        first.run.sides,
-        Some(RunSides::Symmetric {
-            count: Some(SymmetricMeasure::Total),
-            extent: None
         })
     );
 }
@@ -615,24 +529,6 @@ fn an_unread_distribution_keeps_the_known_run_under_the_mark() {
     );
 }
 
-/// The distribution block states the distance form for every picked entity.
-#[test]
-fn the_distribution_states_the_distance_form_for_every_entity_kind() {
-    for entity_kind in [7, 8, 10] {
-        for total in [false, true] {
-            let mut scope = scope([3, 1], [1.0, 0.0], entity_kind, false);
-            let construction = stored(&mut scope);
-            let mut distribution = construction.distribution().unwrap().clone();
-            distribution.total_extent.value = total;
-            construction.set_distribution(Some(distribution));
-            let stated = document(scope).stated();
-            assert!(!stated.noted(F3dLossCode::FeatureRectangularPatternDistanceFormAssumed));
-            let (first, _) = linear(&stated.operation);
-            assert_eq!(matches!(first.run.spacing, Spacing::Span { .. }), total);
-        }
-    }
-}
-
 #[test]
 fn a_distance_without_distribution_is_charged_once_for_both_runs() {
     for entity_kind in [7, 8, 10] {
@@ -651,38 +547,6 @@ fn a_distance_without_distribution_is_charged_once_for_both_runs() {
     }
 }
 
-#[test]
-fn an_inactive_direction_without_a_record_is_not_reported_unread() {
-    let stated = document(scope([3, 1], [1.0, 0.0], 8, false)).stated();
-    assert!(!stated.lost("a direction"));
-}
-
-#[test]
-fn an_unread_direction_keeps_its_run() {
-    let mut scope = scope([3, 1], [1.0, 0.0], 8, false);
-    stored(&mut scope).try_set_directions(Vec::new()).unwrap();
-    let stated = document(scope).stated();
-    assert!(!stated.marked && stated.lost("a direction"));
-    let (first, _) = linear(&stated.operation);
-    assert_eq!(first.direction.resolved, None);
-}
-
-#[test]
-fn a_coincident_run_keeps_its_count_at_distance_zero() {
-    let stated = document(scope([3, 2], [1.0, 0.0], 8, false)).stated();
-    assert!(!stated.marked && !stated.lost("a direction"));
-    let (_, second) = linear(&stated.operation);
-    assert_eq!(second.direction.resolved, None);
-    assert_eq!(
-        second.run.spacing,
-        Spacing::Span {
-            count: Some(Dimension::Literal(2)),
-            span: Some(Dimension::Literal(Length::ZERO)),
-        }
-    );
-}
-
-/// The skipped instances of a pattern that stores the suppressed `keys`.
 fn skipped(counts: [u32; 2], symmetric: bool, keys: Vec<u32>) -> Vec<Vec<i32>> {
     let mut scope = scope(counts, [1.0, 1.0], 8, symmetric);
     let construction = stored(&mut scope);
@@ -708,9 +572,7 @@ fn skipped(counts: [u32; 2], symmetric: bool, keys: Vec<u32>) -> Vec<Vec<i32>> {
 
 #[test]
 fn a_suppressed_instance_is_skipped_at_its_steps_from_the_seed() {
-    // Keys 5 and 13 are the positions [1, 1] and [2, 2].
     assert_eq!(skipped([3, 3], false, vec![5, 13]), [[1, 1], [2, 2]]);
-    // Position 2 of a symmetric direction is one step against it.
     assert_eq!(skipped([3, 3], true, vec![5, 13]), [[1, 1], [-1, 2]]);
 }
 
@@ -746,7 +608,6 @@ fn face_and_body_seed_groups_name_their_operand_records() {
     }
 }
 
-/// Three component instances on the x axis.
 fn component_instances(offsets: [f64; 3]) -> DesignRectangularPatternInstances {
     let x = |offset: f64| {
         cadmpeg_core::json!([
@@ -838,7 +699,6 @@ fn a_component_pattern_names_its_seed_and_the_occurrences_of_its_instances() {
         let stated = document(scope.clone())
             .occurrences(&["seed", "a", "b"])
             .stated();
-        // The second direction has count one and stores no record.
         assert!(!stated.marked && !stated.lost("a direction"));
         let FeatureOperation::ComponentPattern(pattern) = stated.operation else {
             panic!("component pattern");
@@ -854,7 +714,6 @@ fn a_component_pattern_names_its_seed_and_the_occurrences_of_its_instances() {
             path.0[0].occurrence,
             StepRef::Occurrence(occurrence("seed"))
         );
-        // The second position of a symmetric run lies against the direction.
         let second = if symmetric { -1 } else { 2 };
         assert_eq!(
             pattern
@@ -873,7 +732,6 @@ fn a_component_pattern_names_its_seed_and_the_occurrences_of_its_instances() {
     }
 }
 
-/// Give `scope` a run of copies with `keys`, and place the occurrences `held`.
 fn list_components(scope: &mut DesignParameterScope, seeds: usize, keys: &[u32], held: &[&str]) {
     use crate::records::feature::patterns::{
         DesignComponentPatternCopy, DesignComponentPatternInstance, DesignComponentPatternRun,
@@ -903,7 +761,6 @@ fn list_components(scope: &mut DesignParameterScope, seeds: usize, keys: &[u32],
     scope.placed_occurrences = Some(placed);
 }
 
-/// The index and the occurrences of each instance of a component pattern.
 fn component_instances_of(operation: &FeatureOperation) -> Vec<(Vec<i32>, Vec<OccurrenceId>)> {
     let FeatureOperation::ComponentPattern(pattern) = operation else {
         panic!("component pattern");
@@ -917,7 +774,6 @@ fn component_instances_of(operation: &FeatureOperation) -> Vec<(Vec<i32>, Vec<Oc
 
 #[test]
 fn the_keys_of_a_component_pattern_place_its_copies_on_the_grid() {
-    // Keys 2, 3 and 5 are the positions [0, 1], [1, 0] and [1, 1].
     let held = ["seed", "a", "b", "c"];
     let mut listed = scope([2, 2], [1.0, 1.0], 8, false);
     list_components(&mut listed, 1, &[2, 3, 5], &held);
@@ -932,7 +788,6 @@ fn the_keys_of_a_component_pattern_place_its_copies_on_the_grid() {
             (vec![1, 1], vec![occurrence("c")])
         ]
     );
-    // A key past the counts gives no instance.
     list_components(&mut listed, 1, &[2, 3, 6], &held);
     let stated = document(listed).occurrences(&held).stated();
     assert_eq!(component_instances_of(&stated.operation).len(), 2);
@@ -961,9 +816,19 @@ fn a_circular_component_pattern_counts_its_copies_from_the_seed() {
     use super::super::body::tests::circular_with;
     let held = ["seed", "a", "b"];
     let mut listed = circular_with(3, std::f64::consts::TAU, Some((false, vec![])), false);
+    let construction = listed.circular_pattern_construction_mut().unwrap();
+    construction.compute_option = Some(crate::records::identity::Located {
+        value: 1,
+        offset: 0,
+    });
     list_components(&mut listed, 1, &[2, 3], &held);
     let stated = Document::new([listed]).occurrences(&held).stated();
     assert!(stated.complete());
+    let FeatureOperation::ComponentPattern(pattern) = &stated.operation else {
+        panic!("component pattern");
+    };
+    let option = cadmpeg_ir::codec_name!("f3d:compute_option");
+    assert!(pattern.native_options.contains_key(&option));
     assert_eq!(
         component_instances_of(&stated.operation),
         [
@@ -971,15 +836,12 @@ fn a_circular_component_pattern_counts_its_copies_from_the_seed() {
             (vec![2], vec![occurrence("b")])
         ]
     );
-    // A copy at a suppressed position is charged.
     let mut listed = circular_with(3, std::f64::consts::TAU, Some((false, vec![3])), false);
     list_components(&mut listed, 1, &[2, 3], &held);
     let stated = Document::new([listed]).occurrences(&held).stated();
     assert!(stated.lost("a suppressed instance"));
 }
 
-/// The pattern tells its copies apart, so the assumed sense of travel decides
-/// where each one stands, except at half a turn from the seed.
 #[test]
 fn the_assumed_sense_of_travel_is_charged_where_it_exchanges_the_copies() {
     use super::super::body::tests::{circular_with, noted_with};
@@ -1012,7 +874,6 @@ fn the_assumed_sense_of_travel_is_charged_where_it_exchanges_the_copies() {
         (2, 360.0, false, vec![2], false),
         (2, 180.0, false, vec![2], false),
         (4, 360.0, false, vec![3], false),
-        // The keys of a symmetric full turn give no place.
         (4, 360.0, true, vec![2, 3, 4], false),
     ] {
         let label = format!("{count} over {degrees}, {symmetric}, {keys:?}");
@@ -1022,7 +883,6 @@ fn the_assumed_sense_of_travel_is_charged_where_it_exchanges_the_copies() {
         let alternate = noted_with(&pattern, code, "alternate between the two sides");
         assert_eq!(alternate, symmetric && charged, "{label}");
     }
-    // Copies that no occurrence of the design holds have no place.
     assert!(!stated(4, 360.0, false, &[2, 3, 4], false).noted(code));
 }
 

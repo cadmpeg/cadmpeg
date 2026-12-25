@@ -19,11 +19,8 @@ use std::collections::HashMap;
 
 const RESOLVED_FEATURES_SUFFIX: &str = "-resolvedfeatures";
 
-/// The `Config-N` class map each `ResolvedFeatures` lane continues, by lane id.
 pub(crate) type ConfigurationMaps = HashMap<String, ConfigurationMap>;
 
-/// The lanes of a part, their exact sketch profiles, the mark-record owners
-/// and spans, the `Config-N` class maps, and the walked feature patterns.
 pub(crate) type AssembledLanes = (
     Vec<FeatureInputLane>,
     super::profiles::ExactProfiles,
@@ -35,11 +32,6 @@ pub(crate) type AssembledLanes = (
     Vec<(String, [u8; 5])>,
 );
 
-/// A lane's walked mark records, its `Config-N` class map, its walked
-/// feature patterns, its imported base bodies, its sheet allowances, its
-/// detail cabinet tails, the tag of a chamfer the walk stopped in after
-/// a short-form fillet end, when it did, and whether the walk reached the end
-/// of its stream without moving over bytes it did not read.
 type ArchiveReadings = (
     Vec<crate::carchive::reader::MarkOwner>,
     Option<ConfigurationMap>,
@@ -51,7 +43,6 @@ type ArchiveReadings = (
     bool,
 );
 
-/// The detail cabinet tails and the scale factors a lane's archive walk read.
 #[derive(Default)]
 struct ArchiveTails {
     cabinets: Vec<crate::carchive::reader::CabinetTail>,
@@ -62,14 +53,8 @@ pub(crate) fn is_supplemental_config_lane(lane: &FeatureInputLane) -> bool {
     lane.id.contains(":config-objects#")
 }
 
-/// The stream extents of the `moPMarkRecord_c` records the archive walk of
-/// each lane read, by lane id: each record's body start and end.
 pub(crate) type MarkSpans = HashMap<String, Vec<(u64, u64)>>;
 
-/// Extents of the mark records that decide which edge vectors are operands.
-/// `stopped_in` is the chamfer open at a stop that follows a short-form fillet
-/// end. That chamfer's records stay rollback marks and its edge vectors stay
-/// operands. `None` keeps every record, including a record with no holder.
 fn edge_mark_spans(
     marks: &[crate::carchive::reader::MarkOwner],
     stopped_in: Option<usize>,
@@ -81,8 +66,6 @@ fn edge_mark_spans(
         .collect()
 }
 
-/// The loss for a chamfer whose mark span `stopped_in` drops. The note names
-/// that chamfer. A stop that drops no span charges no loss.
 fn stopped_chamfer_operand_loss(
     marks: &[crate::carchive::reader::MarkOwner],
     stopped_in: Option<usize>,
@@ -101,8 +84,6 @@ fn stopped_chamfer_operand_loss(
     )
 }
 
-/// The loss for each chamfer surface-identity tail a walk read: the tail's counts stand where the
-/// chamfer's edge lead does, and the decoder reads the tail there.
 fn chamfer_identity_tail_losses(tails: Vec<(u32, u16)>) -> Vec<LossNote> {
     tails
         .into_iter()
@@ -132,9 +113,6 @@ fn fillet_zero_block_losses(blocks: Vec<(usize, u32)>) -> Vec<LossNote> {
         .collect()
 }
 
-/// Mark the compact edge-selection vectors of `lanes` that lie inside a
-/// `moPMarkRecord_c`: they are the record's edge references, not operands of
-/// the feature that holds it.
 pub(crate) fn tag_mark_references(lanes: &mut [FeatureInputLane], spans: &MarkSpans) {
     for lane in lanes {
         let Some(spans) = spans.get(&lane.id) else {
@@ -148,10 +126,6 @@ pub(crate) fn tag_mark_references(lanes: &mut [FeatureInputLane], spans: &MarkSp
     }
 }
 
-/// The feature-input lanes of a part, the exact sketch profiles of each lane,
-/// the archive walk's `moPMarkRecord_c` holders of each configuration, the
-/// extents of the records, and the `Config-N` class map each lane continues,
-/// by lane id.
 pub(crate) fn lanes(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan,
@@ -319,14 +293,6 @@ pub(crate) fn lanes(
     ))
 }
 
-/// Give each scalar of a `Config-N-ResolvedFeatures` lane the class and the
-/// object identifier of the parameter object whose value it is, from the
-/// exact walk of the stream. Scalars the walk did not reach keep neither, and
-/// a walk that stopped gives no class. Returns the walk's
-/// `moPMarkRecord_c` records with the features that hold them, and the
-/// classes of the `Config-N` map the lane continues, where a walk of
-/// `Config-N` reconciles with the stream's map count, and the feature
-/// patterns the walk read before it ended or stopped.
 fn type_scalars_from_archive(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan,
@@ -499,7 +465,6 @@ fn type_scalars_from_archive(
                  is not kept, so its scalars keep no class from the walk{TOKEN_CLASSES}"
             )));
         }
-        // The lane keeps no class map, so its tokens take assumed classes.
         return Ok((
             Vec::new(),
             None,
@@ -591,6 +556,7 @@ fn type_scalars_from_archive(
     exact.insert_children(&lane.id, std::mem::take(&mut walk.feature_children));
     exact.insert_extensions(&lane.id, std::mem::take(&mut walk.extensions));
     exact.insert_curve_contacts(&lane.id, std::mem::take(&mut walk.curve_contacts));
+    exact.insert_loft_merges(&lane.id, std::mem::take(&mut walk.loft_merges));
     exact.insert_mirrors(&lane.id, std::mem::take(&mut walk.mirrors));
     exact.insert_combine_words(&lane.id, std::mem::take(&mut walk.combine_words));
     exact.insert_lines(&lane.id, std::mem::take(&mut walk.lines));
@@ -654,22 +620,11 @@ fn keep_settled_marks(walk: &mut crate::carchive::Walk) {
 /// What confirms the opening count of a compound-file lane (§2.2).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum CompoundBasis {
-    /// A class tag at `tag_at` pins the count, and the class-index scan of
-    /// `Config-N` reconciles with it ([`reconciled_map`]).
-    Reconciled {
-        /// The offset of the tag that pins the count.
-        tag_at: usize,
-    },
-    /// A class tag pins the count, and the class-index scans of `Config-N`
-    /// do not reconcile with it.
+    Reconciled { tag_at: usize },
     Pinned,
-    /// No class tag pins a count; the count is where the class-index scan of
-    /// `Config-N` ends without a bound.
     Scanned,
 }
 
-/// A compound-file lane's class map, the map count it opens at, and what
-/// gives that count.
 struct CompoundMap {
     classes: std::collections::BTreeMap<u32, String>,
     count: u32,
@@ -746,7 +701,6 @@ fn compound_map(
     }))
 }
 
-/// The end of a note on a lane whose scalars keep no class from the walk.
 const TOKEN_CLASSES: &str = "; a class assumed from the stream's class tokens is charged as \
                              design.parameter-class-assumed";
 
@@ -760,16 +714,12 @@ fn version_unstated(section: &str, compound: bool) -> LossNote {
     ))
 }
 
-/// Empty the extents of the mark records read at or after `stopped_at`, the
-/// object a walk stopped in: the walk did not finish that object, so its mark
-/// records state no edge references.
 fn empty_unfinished_marks(marks: &mut [crate::carchive::reader::MarkOwner], stopped_at: usize) {
     for mark in marks.iter_mut().filter(|mark| mark.at >= stopped_at) {
         mark.end = mark.at;
     }
 }
 
-/// The `Config-N` name a `Config-N-ResolvedFeatures` section belongs to.
 fn configuration_name(section: &str) -> Option<String> {
     let normalized = section.replace('\\', "/");
     normalized
@@ -782,9 +732,6 @@ fn configuration_name(section: &str) -> Option<String> {
         .map(|length| normalized[..length].to_owned())
 }
 
-/// The object identifier of each parameter the walk read, by value offset.
-/// A parameter read before a stop was read by its class's rule, so it keeps
-/// its identifier.
 fn scalar_archive_object_ids(walk: &crate::carchive::Walk) -> HashMap<u64, u32> {
     walk.parameters
         .iter()
@@ -796,7 +743,6 @@ fn scalar_archive_object_ids(walk: &crate::carchive::Walk) -> HashMap<u64, u32> 
         .collect()
 }
 
-/// The archive parameter class of each scalar value offset.
 fn scalar_archive_classes(walk: &crate::carchive::Walk) -> HashMap<u64, ArchiveParameterClass> {
     walk.parameters
         .iter()
@@ -809,8 +755,6 @@ fn scalar_archive_classes(walk: &crate::carchive::Walk) -> HashMap<u64, ArchiveP
         .collect()
 }
 
-/// The class of each object that a `Config-N` stream declares under a name, by object identifier.
-/// An identifier that two streams give different classes has none.
 pub(crate) fn configuration_object_classes(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan,

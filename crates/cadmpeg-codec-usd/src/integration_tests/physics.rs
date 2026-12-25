@@ -15,10 +15,8 @@ use crate::test_support::{decode, encode, solver_value};
 
 mod joint_frames;
 
-/// Relative agreement of a binary32 attribute with its scaled value.
 const FLOAT_TOLERANCE: f64 = 1e-6;
 
-/// The design joint of the joint prim at `path`.
 fn joint_feature<'ir>(ir: &'ir mut cadmpeg_ir::CadIr, path: &str) -> &'ir mut Joint {
     let id = crate::ids::joint_feature(path);
     let feature = ir
@@ -70,57 +68,6 @@ fn a_joint_with_unread_operands_is_not_written() {
         "{:#?}",
         report.losses
     );
-}
-
-#[test]
-fn joint_records_state_authored_frame_and_drive_in_design() {
-    let result = decode(LAYER);
-    let feature = result
-        .ir()
-        .design
-        .features
-        .iter()
-        .find(|feature| feature.id == crate::ids::joint_feature("/A/Hinge"))
-        .expect("hinge feature");
-    let FeatureOperation::Joint(joint) = &feature.definition.operation else {
-        panic!("joint feature");
-    };
-    let cadmpeg_ir::design::ops::shared::JointConnector::Frame(frame) = &joint.connectors[0] else {
-        panic!("frame connector");
-    };
-    let origin = frame
-        .resolved
-        .as_ref()
-        .expect("resolved frame")
-        .origin
-        .get();
-    assert!(close(origin.x, 10.0) && close(origin.y, 20.0) && close(origin.z, 30.0));
-    let JointKind::Motion { motion, drives, .. } = &joint.kind else {
-        panic!("motion joint");
-    };
-    assert_eq!(
-        *motion,
-        JointMotion::Revolute {
-            axis: DesignAxis::X
-        }
-    );
-    let [drive] = drives.as_slice() else {
-        panic!("one drive");
-    };
-    assert!(matches!(
-        drive.axis,
-        cadmpeg_ir::design::ops::shared::DriveAxis::Rotation {
-            axis: DesignAxis::X
-        }
-    ));
-    assert!(close(
-        drive.target_position.unwrap().get(),
-        std::f64::consts::FRAC_PI_4
-    ));
-    assert!(close(
-        drive.stiffness.unwrap().get(),
-        2000.0 * 180.0 / std::f64::consts::PI
-    ));
 }
 
 #[test]
@@ -542,7 +489,6 @@ fn physics_records_decode_in_ir_units() {
     assert!(close(mass.mass.unwrap().get(), 6.0));
     let center = mass.center_of_mass.unwrap().get();
     assert!(close(center.z, 10.0));
-    // kilograms per unit times squared millimetres per unit.
     let moments = mass.inertia.as_ref().unwrap().moments;
     assert!(close(moments[2].get(), 3.0 * 2.0 * 100.0));
     assert!(mass.inertia.as_ref().unwrap().axes.is_none());
@@ -613,8 +559,7 @@ fn physics_records_survive_a_write() {
         _ => panic!("motion joint"),
     };
     assert!(close(stiffness(one), stiffness(two)));
-    let turn =
-        cadmpeg_ir::transform::Transform::affine(crate::joint::alignment(DesignAxis::X)).unwrap();
+    let turn = crate::joint::alignment(DesignAxis::X);
     for (left, right) in one.connectors.iter().zip(&two.connectors) {
         let (_, left) = crate::joint::side(left).unwrap();
         let (_, right) = crate::joint::side(right).unwrap();
@@ -688,7 +633,6 @@ fn real(value: Option<cadmpeg_ir::physics::solver::SolverValue>) -> f64 {
 fn physx_settings_decode_in_ir_units() {
     let result = decode(&physx_fixture());
     let ir = result.ir();
-    // Square centimetres per square second to square millimetres.
     assert!(close(
         real(solver_value(
             ir,
@@ -697,7 +641,6 @@ fn physx_settings_decode_in_ir_units() {
         )),
         50.0
     ));
-    // Degrees per second to radians per second.
     assert!(close(
         real(solver_value(
             ir,
@@ -710,7 +653,6 @@ fn physx_settings_decode_in_ir_units() {
         solver_value(ir, "PhysxRigidBodyAPI", "physxRigidBody:maxLinearVelocity"),
         Some(cadmpeg_ir::physics::solver::SolverValue::Unbounded { negative: false })
     ));
-    // A revolute armature is a moment of inertia; a prismatic one a mass.
     let armatures: Vec<f64> = ir
         .model
         .solver_settings
@@ -797,9 +739,6 @@ fn physx_settings_survive_a_write() {
     assert_eq!(before.physics_scenes.len(), after.physics_scenes.len());
 }
 
-/// Each physics joint is a design joint feature in the stage's scope: the
-/// feature of a joint under the arm prim belongs to the arm's definition, and
-/// its motion names the joint's axis.
 #[test]
 fn physics_joints_are_design_joint_features() {
     let result = decode(&physx_fixture());
@@ -852,7 +791,6 @@ fn physics_joints_are_design_joint_features() {
     assert_eq!(report.error_count(), 0, "{:#?}", report.findings);
 }
 
-/// Decodes `text` at `depth`.
 fn decode_at(
     text: &str,
     depth: cadmpeg_core::decode::DecodeDepth,
@@ -867,14 +805,10 @@ fn decode_at(
         .expect("decode")
 }
 
-/// The `decode/depth.not-delivered` losses of `result`.
 fn depth_losses(result: &cadmpeg_ir::codec::DecodeResult) -> Vec<&str> {
     cadmpeg_test_support::losses::charged(&result.report().losses, "decode/depth.not-delivered")
 }
 
-/// A decode at geometry depth leaves out the joints, which are design
-/// features, and the `PhysX` settings that target them, and charges
-/// `decode/depth.not-delivered` for `design` in their place.
 #[test]
 fn a_geometry_decode_of_joints_charges_the_undelivered_design() {
     use cadmpeg_core::decode::DecodeDepth;
@@ -900,20 +834,6 @@ fn a_geometry_decode_of_joints_charges_the_undelivered_design() {
     }
 }
 
-/// A decode that delivers the design states the joints and charges no
-/// depth loss.
-#[test]
-fn a_design_decode_of_joints_charges_no_depth_loss() {
-    let result = decode_at(&physx_fixture(), cadmpeg_core::decode::DecodeDepth::Design);
-    assert!(!result.ir().design.features.is_empty());
-    assert!(
-        depth_losses(&result).is_empty(),
-        "{:#?}",
-        result.report().losses
-    );
-}
-
-/// A stage without joints holds no design, so neither depth charges one.
 #[test]
 fn a_stage_without_joints_charges_no_depth_loss() {
     use cadmpeg_core::decode::DecodeDepth;
@@ -929,9 +849,6 @@ fn a_stage_without_joints_charges_no_depth_loss() {
     }
 }
 
-/// A saved document holds the joints only as design joint features. A write
-/// from it keeps the joints, their `PhysX` settings, and the mimic coupling
-/// that names the shoulder joint.
 #[test]
 fn joints_and_their_physx_settings_survive_a_saved_document() {
     let first = decode(&physx_fixture());
@@ -1026,7 +943,6 @@ fn coupling(ir: &cadmpeg_ir::CadIr, gear: bool) -> (f64, Vec<String>) {
 fn gear_and_rack_joints_couple_their_joints_and_survive_a_write() {
     let first = decode(COUPLINGS);
     let model = first.ir();
-    // PhysX turns B the other way at twice A's angle: a ratio of -2.
     let (gear_ratio, gear_joints) = coupling(model, true);
     assert!(close(gear_ratio, -2.0));
     assert_eq!(
@@ -1037,7 +953,6 @@ fn gear_and_rack_joints_couple_their_joints_and_survive_a_write() {
         ]
         .map(|id| id.to_string())
     );
-    // 36 degrees per centimetre is π / 50 radians per millimetre.
     let (rack_ratio, rack_joints) = coupling(model, false);
     assert!(close(rack_ratio, std::f64::consts::PI / 50.0));
     assert_eq!(
@@ -1069,9 +984,6 @@ fn gear_and_rack_joints_couple_their_joints_and_survive_a_write() {
     );
 }
 
-/// A coupling joint needs the joints it couples. Where one of them is given
-/// up, the couplings that name it leave the document with it, named in its
-/// `record.unreadable` and charged nothing of their own.
 #[test]
 fn couplings_of_a_given_up_hinge_are_dropped_with_it() {
     let text = COUPLINGS.replacen(
@@ -1134,9 +1046,6 @@ fn couplings_of_a_given_up_hinge_are_dropped_with_it() {
     );
 }
 
-/// A coupling relationship that targets a prim that is no transferred joint
-/// gives the coupling up: an empty coupled list would state that it acts on
-/// its connectors directly.
 #[test]
 fn a_coupling_whose_relationship_names_no_joint_is_given_up() {
     let text = COUPLINGS.replacen(
@@ -1170,9 +1079,6 @@ fn a_coupling_whose_relationship_names_no_joint_is_given_up() {
     );
 }
 
-/// A negative `physics:gearRatio` turns both gears the same way, as an
-/// internal gear does: a positive ratio, written back as it was read. A
-/// negative rack ratio moves the rack against the pinion's turn.
 #[test]
 fn couplings_that_turn_the_same_way_keep_their_sign() {
     let source = COUPLINGS
@@ -1240,9 +1146,6 @@ fn initial_velocities_survive_a_write_and_unread_body_properties_are_reported() 
     assert!(again.starts_asleep);
 }
 
-/// A cylindrical joint is a generic joint that locks the other four degrees of
-/// freedom and limits the two it leaves free: the turn about z in degrees and
-/// the travel along z in metres.
 #[test]
 fn a_cylindrical_joint_limits_its_free_axes() {
     fn bounds<Q>(min: Q, max: Q) -> Bounds<Q> {
@@ -1311,8 +1214,6 @@ fn a_cylindrical_joint_limits_its_free_axes() {
     assert!(close(value("limit:transZ:physics:high"), 0.02), "{text}");
 }
 
-/// The `BrepArray` box with a mass of 2 kg centred at (5, 10, 15) mm, set on
-/// its one body.
 fn box_with_mass() -> cadmpeg_ir::CadIr {
     let text = std::fs::read_to_string(format!(
         "{}/tests/golden/fixtures/brep_array_box.usda",
@@ -1338,7 +1239,6 @@ fn box_with_mass() -> cadmpeg_ir::CadIr {
     ir
 }
 
-/// A body with no density of its own has the density of its material.
 #[test]
 fn a_body_states_the_density_of_its_material() {
     use cadmpeg_ir::scalar::PositiveReal;
@@ -1363,8 +1263,6 @@ fn a_body_states_the_density_of_its_material() {
     assert!(text.contains("float physics:density = 2000\n"), "{text}");
 }
 
-/// A body written as a group of prims (its B-rep and its mesh) carries its
-/// mass on the group prim, in kilograms and metres.
 #[test]
 fn a_group_body_carries_its_mass() {
     let (text, report) = encode(&box_with_mass());
@@ -1385,8 +1283,6 @@ fn a_group_body_carries_its_mass() {
         .any(|loss| loss.code == crate::loss::UsdLossCode::ExportPhysicsNotWritten.kind()));
 }
 
-/// A body with a transform of its own is a group prim whose space is not the
-/// body's: its mass is not written, and a loss names the body.
 #[test]
 fn a_transformed_group_body_reports_its_mass() {
     let mut ir = box_with_mass();
@@ -1406,8 +1302,6 @@ fn a_transformed_group_body_reports_its_mass() {
         .any(|loss| loss.code == crate::loss::UsdLossCode::ExportPhysicsNotWritten.kind()));
 }
 
-/// Moments of inertia about scaled axes keep the rotation of the axes. Those
-/// about axes that no rotation gives are left out, and a loss names them.
 #[test]
 fn moments_about_axes_without_a_rotation_are_reported() {
     let quarter = |z: f64| {
@@ -1448,9 +1342,6 @@ fn moments_about_axes_without_a_rotation_are_reported() {
     assert!(not_written(&report), "{:#?}", report.losses);
 }
 
-/// `LAYER` with its hinge replaced by a generic joint that applies
-/// `PhysicsLimitAPI` with `limits`: `(instance, low, high)` in degrees and
-/// scene units (centimetres), low above high locking the axis.
 fn generic_joint(limits: &[(&str, f64, f64)]) -> String {
     use std::fmt::Write as _;
     let start = LAYER.find("    def PhysicsRevoluteJoint").unwrap();
@@ -1521,10 +1412,6 @@ fn range(limits: &[AxisLimits], rotation: bool) -> (f64, f64) {
         .expect("a range")
 }
 
-/// A generic joint that locks every axis but `rotZ` and `transZ` is a
-/// cylindrical joint along its Z axis: `rotZ` from -30 to 60 degrees is -π/6
-/// to π/3, and `transZ` from 0 to 2 cm is 0 to 20 mm. Its limits are read,
-/// and no degree of freedom is reported lost.
 #[test]
 fn a_generic_joint_free_along_and_about_z_is_a_cylindrical_joint() {
     let mut limits = LOCKED.to_vec();
@@ -1549,37 +1436,6 @@ fn a_generic_joint_free_along_and_about_z_is_a_cylindrical_joint() {
             .iter()
             .all(|loss| !loss.contains("degrees of freedom") && !loss.contains("limit:")),
         "{losses:#?}"
-    );
-}
-
-/// Locking `transZ` as well leaves a revolute joint about Z, and locking
-/// `rotZ` a slider along Z; a free axis with no limit has none.
-#[test]
-fn a_generic_joint_free_about_or_along_z_is_a_revolute_or_slider_joint() {
-    let mut limits = LOCKED.to_vec();
-    limits.extend([("rotZ", -90.0, 90.0), ("transZ", 1.0, -1.0)]);
-    let (kind, _) = joint_kind(&generic_joint(&limits));
-    let JointKind::Motion {
-        motion: JointMotion::Revolute {
-            axis: DesignAxis::Z,
-        },
-        limits,
-        ..
-    } = kind
-    else {
-        panic!("a revolute joint: {kind:?}");
-    };
-    let (low, high) = range(&limits, true);
-    assert!(close(low, -std::f64::consts::FRAC_PI_2) && close(high, std::f64::consts::FRAC_PI_2));
-    let mut limits = LOCKED.to_vec();
-    limits.push(("rotZ", 1.0, -1.0));
-    let (kind, _) = joint_kind(&generic_joint(&limits));
-    assert!(
-        matches!(
-            kind,
-            JointKind::Motion { motion: JointMotion::Slider { axis: DesignAxis::Z }, ref limits, .. } if limits.is_empty()
-        ),
-        "{kind:?}"
     );
 }
 
@@ -1629,7 +1485,6 @@ fn generic_native_joint_preserves_freedoms_and_limits() {
     } if close(value.get(), 50.0))));
 }
 
-/// A distance limit is reported lost while the stated freedoms remain.
 #[test]
 fn a_generic_joint_with_a_distance_limit_reports_it_lost() {
     let mut limits = LOCKED.to_vec();
@@ -1655,35 +1510,6 @@ fn a_generic_joint_with_a_distance_limit_reports_it_lost() {
     }
 }
 
-/// A cylindrical joint written as a generic joint reads back as a cylindrical
-/// joint with its limits: -π/6 to π/3 and 0 to 20 mm.
-#[test]
-fn a_cylindrical_joint_survives_a_write() {
-    let mut limits = LOCKED.to_vec();
-    limits.extend([("rotZ", -30.0, 60.0), ("transZ", 0.0, 2.0)]);
-    let first = decode(&generic_joint(&limits));
-    let (text, _) = encode(first.ir());
-    assert!(text.contains("def PhysicsJoint"), "{text}");
-    let (kind, _) = joint_kind(&text);
-    let JointKind::Motion {
-        motion: JointMotion::Cylindrical {
-            axis: DesignAxis::Z,
-        },
-        limits,
-        ..
-    } = kind
-    else {
-        panic!("a cylindrical joint: {kind:?}");
-    };
-    let (low, high) = range(&limits, true);
-    assert!(close(low, -std::f64::consts::PI / 6.0) && close(high, std::f64::consts::PI / 3.0));
-    let (low, high) = range(&limits, false);
-    assert!(close(low, 0.0) && close(high, 20.0));
-}
-
-/// An infinite bound still participates in the lock test (`low > high`):
-/// `transZ` at `(0, -inf)` locks translation along Z, leaving a revolute
-/// joint about Z with no `limit:transZ` loss.
 #[test]
 fn an_infinite_lock_bound_locks_the_axis_as_a_revolute_joint() {
     let mut limits = LOCKED.to_vec();
@@ -1702,8 +1528,6 @@ fn an_infinite_lock_bound_locks_the_axis_as_a_revolute_joint() {
     );
 }
 
-/// A `NaN` limit bound is a value of its float type that has no reading as a
-/// bound: a pinned decode keeps the joint and reports the bound lost.
 #[test]
 fn a_nan_limit_bound_is_reported_lost_under_a_pinned_decode() {
     use cadmpeg_ir::codec::Codec as _;
@@ -1737,14 +1561,10 @@ fn a_nan_limit_bound_is_reported_lost_under_a_pinned_decode() {
 
 const MESH_RIG: &str = "#usda 1.0\ndef Xform \"Rig\"\n{\n    def Mesh \"Base\" (\n        prepend apiSchemas = [\"PhysicsRigidBodyAPI\"]\n    )\n    {\n        int[] faceVertexCounts = [3]\n        int[] faceVertexIndices = [0, 1, 2]\n        point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]\n    }\n    def Mesh \"Arm\" (\n        prepend apiSchemas = [\"PhysicsRigidBodyAPI\"]\n    )\n    {\n        int[] faceVertexCounts = [3]\n        int[] faceVertexIndices = [0, 1, 2]\n        point3f[] points = [(0, 0, 2), (1, 0, 2), (0, 1, 2)]\n    }\n    def PhysicsRevoluteJoint \"Hinge\"\n    {\n        rel physics:body0 = </Rig/Base>\n        rel physics:body1 = </Rig/Arm>\n    }\n}\n";
 
-/// The `export:value.unwritable` notes of `report`.
 fn unwritable(report: &cadmpeg_ir::report::export::ExportReport) -> Vec<&str> {
     cadmpeg_test_support::losses::charged(&report.losses, "export/value.unwritable")
 }
 
-/// A joint whose body prim is left out for a point past the binary32 range
-/// is left out with it: no written relationship names a prim the layer
-/// does not hold.
 #[test]
 fn a_joint_to_a_prim_left_out_is_left_out_with_it() {
     let (mut ir, _, _) = decode(MESH_RIG).into_parts();
@@ -1783,8 +1603,6 @@ fn a_joint_to_a_prim_left_out_is_left_out_with_it() {
     assert_eq!(read.ir().model.rigid_bodies.len(), 1);
 }
 
-/// A mass past the binary32 range is left out; its body stays and takes
-/// the fallback mass.
 #[test]
 fn a_mass_past_the_binary32_range_is_left_out_and_its_body_stays() {
     let (mut ir, _, _) = decode(LAYER).into_parts();

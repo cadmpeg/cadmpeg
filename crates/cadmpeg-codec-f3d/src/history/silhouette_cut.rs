@@ -14,18 +14,12 @@ use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::units::UnitVector3;
 use std::collections::{BTreeSet, HashMap};
 
-/// Largest distance, in millimetres, between the planes of the new faces.
 const EPS_SILHOUETTE_CUT_MM: f64 = 1.0e-6;
 
-/// Largest sine of the angle between the normals of these planes.
 const EPS_SILHOUETTE_CUT_SINE: f64 = 1.0e-9;
 
-/// Largest distance, in millimetres, of the centre of a divided surface from
-/// the plane that holds its outline.
 const EPS_SILHOUETTE_OUTLINE_MM: f64 = 1.0e-5;
 
-/// Largest sine of the angle between the normal of the new faces and that of
-/// the plane that holds the outline of a divided surface.
 const EPS_SILHOUETTE_OUTLINE_SINE: f64 = 1.0e-6;
 
 pub(super) struct SilhouetteCutJob {
@@ -109,7 +103,6 @@ pub(super) fn finish_silhouette_cuts(
     }
 }
 
-/// The names of the faces of `topology`: the token and one Design reference.
 fn face_names(topology: &AsmHistoricalTopology) -> BTreeSet<(i64, &str, i64)> {
     topology
         .persistent_subentity_tags
@@ -123,9 +116,6 @@ fn face_names(topology: &AsmHistoricalTopology) -> BTreeSet<(i64, &str, i64)> {
         .collect()
 }
 
-/// Whether the transition from `before` to `after` adds a body, every face
-/// that carries no name of a face of `before` lies in one plane, and this plane
-/// holds the outline along the unit vector `direction`.
 fn is_planar_cut(
     before: &AsmHistoricalTopology,
     after: &AsmHistoricalTopology,
@@ -169,9 +159,6 @@ fn is_planar_cut(
     }) && holds_outline(after, &caps, plane, direction)
 }
 
-/// Whether the plane of the faces `caps` holds the outline along `direction` of
-/// every face that meets one of them at an edge and has an outline. At least
-/// one of these faces must have an outline that fixes the plane.
 fn holds_outline(
     topology: &AsmHistoricalTopology,
     caps: &BTreeSet<i64>,
@@ -225,20 +212,14 @@ fn holds_outline(
     fixed
 }
 
-/// Where the normal of a surface is perpendicular to a direction.
 #[derive(Debug, PartialEq)]
 enum Outline {
-    /// At every point.
     Everywhere,
-    /// At no point.
     Nowhere,
-    /// On one plane, given by a point and its unit normal.
     Plane { through: Point3, along: UnitVector3 },
-    /// On curves that are not read as one plane.
     Unread,
 }
 
-/// The outline of `surface` along the unit vector `direction`.
 fn outline(surface: &HistoricalFaceSurface, direction: Vector3) -> Outline {
     let across = |axis: Vector3, factor: f64| direction - axis.scale(factor * direction.dot(axis));
     let (through, along) = match surface {
@@ -257,8 +238,6 @@ fn outline(surface: &HistoricalFaceSurface, direction: Vector3) -> Outline {
             }
             (cylinder.origin().get(), along)
         }
-        // The normal at `x` from the apex is parallel to
-        // `x - (1 + slope^2) (x . axis) axis`, which is a symmetric map of `x`.
         HistoricalFaceSurface::Cone(cone) if cone.ratio().get() == 1.0 => {
             let axis = Vector3::from(*cone.frame().axis());
             let slope = cone.half_angle().get().tan();
@@ -272,8 +251,6 @@ fn outline(surface: &HistoricalFaceSurface, direction: Vector3) -> Outline {
             (apex, across(axis, slope.mul_add(slope, 1.0)))
         }
         HistoricalFaceSurface::Sphere(sphere) => (sphere.center().get(), direction),
-        // Along the axis the outline is the two equators. Along another
-        // direction the outline of a whole ring lies in no one plane.
         HistoricalFaceSurface::Torus(torus) => {
             let axis = Vector3::from(*torus.frame().axis());
             if direction.cross(axis).norm() > EPS_SILHOUETTE_OUTLINE_SINE {

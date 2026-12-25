@@ -29,18 +29,12 @@ use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::units::UnitVector3;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-/// Largest distance, in millimetres, between the stored geometry of a datum
-/// and an entity that one of its inputs selects.
 const EPS_DATUM_INPUT_MM: f64 = 1.0e-6;
 
-/// Largest deviation of the cosine between the direction of a datum and that
-/// of an entity that one of its inputs selects from its exact value.
 const EPS_DATUM_INPUT_AXIS: f64 = 1.0e-9;
 
-/// The sine of the angle whose cosine is `1 - EPS_DATUM_INPUT_AXIS`.
 const DATUM_INPUT_LINE_SINE: f64 = 4.472_135_953_881_546e-5;
 
-/// The entity that a recipe selects, by history.
 pub(super) struct Found {
     pick: usize,
     history: usize,
@@ -160,9 +154,6 @@ pub(super) fn finish_datum_inputs(
     Ok(())
 }
 
-/// State what each of `picks` selects on its scope. A pick selects an entity
-/// where the input state of one history alone holds one that agrees. The
-/// inputs of a coordinate frame are stated whether or not they select one.
 #[cfg(test)]
 pub(crate) fn bind(
     scopes: &mut [DesignParameterScope],
@@ -192,7 +183,6 @@ pub(crate) fn bind(
     finish_datum_inputs(picks, batches.into_iter().flatten(), scopes)
 }
 
-/// The incidence of the faces, edges and vertices of one state.
 struct Surroundings<'a> {
     topology: &'a AsmHistoricalTopology,
     boundaries: BoundaryEdges,
@@ -224,14 +214,6 @@ impl<'a> Surroundings<'a> {
         }
     }
 
-    /// The one entity that `recipe` names and that agrees with its locus, and
-    /// whether others agree or cannot be compared with the locus.
-    ///
-    /// A face carries a name of the first prefix operand. Every face at an edge
-    /// carries a name, and each operand that names a face of the state names a
-    /// face at a vertex. Of several that agree, the one with the most operands
-    /// that name a face around it is selected. The first operand of a face
-    /// recipe names the pieces of the face itself and does not count.
     fn select(
         &self,
         recipe: &DatumRecipe,
@@ -309,7 +291,6 @@ impl<'a> Surroundings<'a> {
             .map(|slot| (kind, slot, true)))
     }
 
-    /// The edges whose every face carries a name of `lanes`.
     fn edges(&self, lanes: &[BTreeSet<i64>]) -> BTreeSet<i64> {
         let named = lanes.iter().flatten().copied().collect::<BTreeSet<_>>();
         named
@@ -325,8 +306,6 @@ impl<'a> Surroundings<'a> {
             .collect()
     }
 
-    /// The vertices at which each of `lanes` that names a face of the state
-    /// names one of the faces.
     fn vertices(&self, lanes: &[BTreeSet<i64>]) -> BTreeSet<i64> {
         let lanes = lanes
             .iter()
@@ -342,7 +321,6 @@ impl<'a> Surroundings<'a> {
             .collect()
     }
 
-    /// The faces next to a face or a vertex, or at an edge and its ends.
     fn around(&self, kind: DesignDatumEntityKind, slot: i64) -> BTreeSet<i64> {
         let at_edge = |edge: &i64| self.edge_faces.get(edge).into_iter().flatten().copied();
         let at_vertex = |vertex: i64| {
@@ -438,15 +416,12 @@ impl<'a> Surroundings<'a> {
         }
     }
 
-    /// Whether `edge` can hold the point of `locus` on a curve that
-    /// [`Self::edge_agrees`] does not evaluate.
     fn edge_is_unchecked(&self, edge: i64, locus: DatumLocus) -> bool {
         matches!(locus, DatumLocus::Point(_))
             && self.straight_edge(edge).is_none()
             && !self.edge_agrees(edge, locus)
     }
 
-    /// The start of a straight edge and its direction.
     fn straight_edge(&self, edge: i64) -> Option<(Point3, Vector3)> {
         let [start, end] = self
             .ends
@@ -465,7 +440,6 @@ impl<'a> Surroundings<'a> {
         line_holds(start, direction, interior).then_some((start, direction))
     }
 
-    /// The centre of the circle or ellipse of an edge, or a point of its line.
     fn center(&self, edge: i64) -> Option<Point3> {
         let curve = self
             .topology
@@ -481,7 +455,6 @@ impl<'a> Surroundings<'a> {
     }
 }
 
-/// Whether the line through `origin` along the unit `direction` holds `point`.
 fn line_holds(origin: Point3, direction: Vector3, point: Point3) -> bool {
     point.vector_from(origin).cross(direction).norm() <= EPS_DATUM_INPUT_MM
 }

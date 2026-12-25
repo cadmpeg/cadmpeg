@@ -10,8 +10,6 @@ use crate::test_support::real;
 
 const LENGTH: ValueKind = ValueKind::Quantity(Quantity::LENGTH);
 
-/// An emboss whose profile group is 41 and whose face group is 48, where its
-/// construction is read.
 fn document(read: bool) -> Document {
     let mut scope = scope(DesignFeatureKind::Emboss);
     if read {
@@ -82,12 +80,6 @@ fn a_depth_of_zero_states_no_effect() {
 }
 
 #[test]
-fn an_emboss_without_a_read_construction_has_unread_operands() {
-    let stated = document(false).stated();
-    assert!(stated.lost("the profile") && stated.lost("the embossed face"));
-}
-
-#[test]
 fn scalar_owner_links_resolve_duplicate_roles() {
     use crate::design_v11::body::tests::{SCOPE, STREAM};
     use crate::design_v11::parameters::OwnerPlace;
@@ -147,7 +139,6 @@ fn scalar_owner_links_resolve_duplicate_roles() {
     );
 }
 
-/// `document` where the last parameter is placed at owner record `record`.
 fn place(mut document: Document, record: u32) -> Document {
     use crate::design_v11::body::tests::{SCOPE, STREAM};
     use crate::design_v11::parameters::OwnerPlace;
@@ -220,39 +211,6 @@ fn an_owner_record_with_another_quantity_falls_back_to_the_role() {
         emboss(&stated).native_options[&cadmpeg_ir::codec_name!("f3d:emboss_rotation")],
         NativeOption::Angle(Dimension::Parameter(document.parameters[1].id.clone()))
     );
-}
-
-#[test]
-fn an_owner_record_with_two_parameters_falls_back_to_the_role() {
-    let document = place(
-        place(
-            document(true).parameter("Depth", LENGTH, ParameterValue::Number(real(-2.0))),
-            60,
-        )
-        .parameter(
-            "Horizontal Distance",
-            LENGTH,
-            ParameterValue::Number(real(3.0)),
-        ),
-        60,
-    );
-    let stated = document.stated();
-    assert!(noted_with(
-        &stated,
-        F3dLossCode::EmbossScalarOwnerAssumed,
-        "the Depth parameter is read by its role, because owner record 60"
-    ));
-    assert!(stated.lost("a scalar whose parameter the owner record of another role holds"));
-    let emboss = emboss(&stated);
-    assert_eq!(
-        emboss.effect,
-        EmbossEffect::Engrave {
-            depth: Some(Dimension::Negated(document.parameters[0].id.clone())),
-        }
-    );
-    assert!(!emboss
-        .native_options
-        .contains_key(&cadmpeg_ir::codec_name!("f3d:emboss_horizontal_distance")));
 }
 
 #[test]

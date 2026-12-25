@@ -81,7 +81,6 @@ impl Serialize for DesignEdgeRecipeSelectorContext {
     }
 }
 
-/// One selector entry and the historical edge slots selected by its triplets.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct DesignEdgeRecipeSelectorClause {
     pub(crate) entry: DesignTopologyRecipeEntry,
@@ -198,7 +197,6 @@ pub(crate) struct DesignEdgeRecipeStructure {
 }
 
 impl DesignEdgeRecipeStructure {
-    /// The sides of a recipe that has root 2 and two sides.
     pub(crate) fn two_sides(&self) -> Option<[&DesignTopologyRecipeSide; 2]> {
         match (self.root, self.sides.as_slice()) {
             (2, [first, second]) => Some([first, second]),
@@ -206,8 +204,6 @@ impl DesignEdgeRecipeStructure {
         }
     }
 
-    /// The sides of a two-sided recipe that hold three reference values each
-    /// and no topology entry.
     pub(crate) fn two_bare_sides(&self) -> Option<[&DesignTopologyRecipeSide; 2]> {
         self.two_sides().filter(|sides| {
             sides.iter().all(|side| {
@@ -398,14 +394,10 @@ pub(crate) struct DesignTopologyRecipeSide {
 }
 
 impl DesignTopologyRecipeSide {
-    /// The header value and the scalars, in stored order.
     pub(crate) fn values(&self) -> impl Iterator<Item = i32> + '_ {
         std::iter::once(self.header_value).chain(self.scalars.iter().copied())
     }
 
-    /// The zero-based ordinals of the references that the side names, ascending
-    /// and once each. A value is one more than its ordinal, and zero names no
-    /// reference. `None` when a value is negative.
     pub(crate) fn reference_ordinals(&self) -> Option<Vec<usize>> {
         let mut ordinals = self
             .values()
@@ -547,7 +539,6 @@ struct DesignTopologyRecipeEntryWire {
 }
 
 impl DesignTopologyRecipeEntry {
-    /// Return the incident edge ordinal shared by both triplets.
     pub(crate) fn common_incident_edge_ordinal(&self) -> Option<u32> {
         self.topology_triplets[0]
             .incident
@@ -630,7 +621,6 @@ struct DesignTopologyRecipeTripletWire {
 }
 
 impl DesignTopologyRecipeTriplet {
-    /// Return the zero-based vertex ordinal encoded by the outer word.
     pub(crate) fn vertex_ordinal(&self) -> u32 {
         self.outer.get() - 1
     }
@@ -669,7 +659,6 @@ impl From<DesignTopologyRecipeTriplet> for DesignTopologyRecipeTripletWire {
     }
 }
 
-/// One incident boundary edge and its side at the selected vertex.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct DesignTopologyIncident {
     pub(crate) ordinal: u32,

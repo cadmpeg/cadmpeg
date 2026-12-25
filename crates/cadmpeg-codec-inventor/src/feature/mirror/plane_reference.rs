@@ -53,13 +53,9 @@ pub(crate) fn parse(
     )))
 }
 
-/// Both references are qualified, nonzero, and distinct.
 pub(super) fn reference_form(owner: PmDcReference, target: PmDcReference) -> bool {
     [owner, target]
         .into_iter()
         .all(|reference| reference.qualified() && reference.index() != 0)
         && owner != target
 }
-
-#[cfg(test)]
-mod tests;

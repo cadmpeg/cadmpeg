@@ -211,7 +211,6 @@ impl PlanarCurve {
         }
     }
 
-    /// The end `index` of [`Self::ends`].
     fn end(&self, index: usize) -> Option<FinitePoint2> {
         let parameter = match self {
             Self::Line { start, end } => return Some([*start, *end][index]),
@@ -244,7 +243,6 @@ impl PcurveNurbs {
     }
 }
 
-/// The point of `spline` at an end of its knot domain.
 fn evaluated_end(
     ctx: &DecodeContext<'_>,
     spline: &PcurveNurbs,

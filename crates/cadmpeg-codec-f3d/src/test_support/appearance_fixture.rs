@@ -14,20 +14,16 @@ use crate::records::presentation::{
     BODY_PRESENTATION_TYPE_VERSION, PHYSICAL_MATERIAL_LIBRARY_ID,
 };
 
-/// The generated body and the browser-node GUID that names it.
 const BODY: u64 = 985;
 const NODE_GUID: &str = "ABCD0000-1111-8222-A333-444444444444";
-/// The visual token of the generated body-presentation record.
 pub(crate) const BODY_VISUAL: &str = "11111111-2222-3333-4444-555555555555";
 pub(crate) const FACE_GUID: &str = "9a771b97-502c-4105-8693-54105a75c1dc";
 
 const APPEARANCE_RECORD: u64 = 1985;
 const MATERIAL_RECORD: u64 = 1986;
 
-/// The visual token and the colour of an appearance of an archive.
 pub(crate) type Asset<'a> = (&'a str, [f64; 4]);
 
-/// The type registration of an appearance record.
 #[derive(Clone, Copy)]
 pub(crate) struct RecordType {
     pub(crate) guid: &'static str,
@@ -35,21 +31,12 @@ pub(crate) struct RecordType {
     pub(crate) version: u32,
 }
 
-/// An earlier version of the body-presentation record.
 pub(crate) const EARLIER_BODY_PRESENTATION: RecordType = RecordType {
     guid: BODY_PRESENTATION_TYPE_GUID,
     base: BODY_PRESENTATION_BASE_TYPE_GUID,
     version: BODY_PRESENTATION_TYPE_VERSION - 1,
 };
 
-/// The record that sets an appearance on a feature.
-pub(crate) const FEATURE_APPEARANCE: RecordType = RecordType {
-    guid: "BFB592FE-03DD-4DAA-A4AC-14D02ABB672A",
-    base: "5662F619-2281-4AD9-93DC-1FCFDA1062E7",
-    version: 0,
-};
-
-/// Type GUID, base type GUID, version, module, and entities.
 type TypeRow = (
     &'static str,
     &'static str,
@@ -58,7 +45,6 @@ type TypeRow = (
     &'static [u64],
 );
 
-/// A generated Design stream with its type rows and primary record index.
 struct Design {
     bulk: Vec<u8>,
     records: Vec<(u64, u64)>,
@@ -75,7 +61,6 @@ impl Design {
         }
     }
 
-    /// Insert `bytes` at `at`, and move the records that start there or later.
     fn insert(&mut self, at: usize, bytes: &[u8]) {
         self.bulk.splice(at..at, bytes.iter().copied());
         let added = u64::try_from(bytes.len()).expect("inserted length");
@@ -86,7 +71,6 @@ impl Design {
         }
     }
 
-    /// Register `entity` as a record of `of`, and return its indexed header.
     fn register(&mut self, of: RecordType, entity: u64, entities: &'static [u64]) -> Vec<u8> {
         let mut header = Vec::new();
         lp_ascii(&mut header, &(256 + self.types.len()).to_string());
@@ -96,7 +80,6 @@ impl Design {
         header
     }
 
-    /// Give the body-presentation records the type version `version`.
     fn set_body_version(&mut self, version: u32) {
         for row in &mut self.types {
             if row.0 == BODY_PRESENTATION_TYPE_GUID {
@@ -105,7 +88,6 @@ impl Design {
         }
     }
 
-    /// Replace the first string `from` of the body record by `to`.
     fn replace_in_body(&mut self, from: &str, to: &str) {
         let (ordinal, start) = self.body_record();
         let end = usize::try_from(self.records[ordinal + 1].1).expect("record offset");
@@ -156,25 +138,20 @@ impl Design {
     }
 }
 
-/// One face entry of a body-presentation record.
 #[derive(Clone, Copy)]
 pub(crate) struct FaceEntry {
     pub(crate) face_guid: &'static str,
     pub(crate) color: [f32; 3],
-    /// The inline type GUID of the reference to record `target`.
     pub(crate) type_guid: Option<&'static str>,
     pub(crate) target: u64,
     pub(crate) form: u8,
     pub(crate) visual: &'static str,
     pub(crate) library: &'static str,
     pub(crate) selector: &'static str,
-    /// The two values after the selector.
     pub(crate) end: [f32; 2],
 }
 
 impl FaceEntry {
-    /// An entry without an inline type GUID, which names `visual` and stores
-    /// the default colour.
     pub(crate) const fn new(visual: &'static str) -> Self {
         Self {
             face_guid: FACE_GUID,
@@ -212,20 +189,14 @@ impl FaceEntry {
     }
 }
 
-/// An archive whose body-presentation record of type version `version` holds
-/// `entry`. A material record with the browser-node GUID of the body
-/// precedes the body record, as in a design with one component.
 pub(crate) fn f3d_with_painted_face(smbh: &[u8], entry: &FaceEntry, version: u32) -> Vec<u8> {
     f3d_with_face_entries(smbh, std::slice::from_ref(entry), version)
 }
 
-/// As [`f3d_with_painted_face`], with several entries.
 pub(crate) fn f3d_with_face_entries(smbh: &[u8], faces: &[FaceEntry], version: u32) -> Vec<u8> {
     f3d_with_face_entries_of_two_bodies(smbh, faces, &[], version)
 }
 
-/// As [`f3d_with_face_entries`], with a body-presentation record of another
-/// body that stores the entries `others`.
 pub(crate) fn f3d_with_face_entries_of_two_bodies(
     smbh: &[u8],
     faces: &[FaceEntry],
@@ -296,34 +267,6 @@ pub(crate) fn f3d_with_face_entries_of_two_bodies(
     design.archive(smbh, &visuals)
 }
 
-/// How the body-presentation record of an earlier type version states the
-/// appearance of the material of its body.
-#[derive(Clone, Copy)]
-pub(crate) struct MaterialAppearance {
-    /// Whether the browser-node GUID of the record names its body.
-    pub(crate) names_body: bool,
-    /// Whether the archive holds the appearance.
-    pub(crate) asset: bool,
-    /// The type version of the record.
-    pub(crate) version: u32,
-}
-
-/// An archive whose body-presentation record has an earlier type version and
-/// stores the physical-material library id after its visual token.
-pub(crate) fn f3d_with_material_appearance(smbh: &[u8], stated: MaterialAppearance) -> Vec<u8> {
-    let mut design = Design::generated();
-    design.replace_in_body(APPEARANCE_LIBRARY_ID, PHYSICAL_MATERIAL_LIBRARY_ID);
-    if !stated.names_body {
-        design.replace_in_body(NODE_GUID, "BCDE0000-1111-8222-A333-444444444444");
-    }
-    design.set_body_version(stated.version);
-    let visuals: &[&str] = if stated.asset { &[BODY_VISUAL] } else { &[] };
-    design.archive(smbh, visuals)
-}
-
-/// An archive whose body-presentation record of type version `version` ends
-/// with the appearance entry of its body, which stores the default colour and
-/// `library`, and the bytes `tail`.
 pub(crate) fn f3d_with_body_entry(
     smbh: &[u8],
     version: u32,
@@ -356,30 +299,10 @@ pub(crate) fn f3d_with_body_entry(
     design.archive(smbh, &[BODY_VISUAL])
 }
 
-/// An archive whose body-presentation record stores `physical` as the library
-/// id and the token of the physical material, and `visual` as the library id
-/// of the visual token.
-pub(crate) fn f3d_with_body_libraries(
-    smbh: &[u8],
-    physical: (&str, &str),
-    visual: &str,
-) -> Vec<u8> {
-    let mut design = Design::generated();
-    let (physical, token) = physical;
-    design.replace_in_body("PrismMaterial-018", token);
-    design.replace_in_body(PHYSICAL_MATERIAL_LIBRARY_ID, physical);
-    design.replace_in_body(APPEARANCE_LIBRARY_ID, visual);
-    design.archive(smbh, &[BODY_VISUAL])
-}
-
-/// An archive whose body-presentation record stores the visual token `visual`
-/// before the library id `library`.
 pub(crate) fn f3d_with_body_visual(smbh: &[u8], visual: &str, library: &str) -> Vec<u8> {
     f3d_with_body_visual_and_assets(smbh, visual, library, &[(visual, GENERATED_COLOR)])
 }
 
-/// As [`f3d_with_body_visual`], with the appearances `assets`, all of one
-/// preset.
 pub(crate) fn f3d_with_body_visual_and_assets(
     smbh: &[u8],
     visual: &str,
@@ -392,14 +315,11 @@ pub(crate) fn f3d_with_body_visual_and_assets(
     design.archive_with_assets(smbh, assets)
 }
 
-/// An archive with a further record of type `of`, which stores `visual` after
-/// the browser-node GUID of the body.
 pub(crate) fn f3d_with_appearance_record(smbh: &[u8], of: RecordType, visual: &str) -> Vec<u8> {
     let assets = [(BODY_VISUAL, GENERATED_COLOR), (visual, GENERATED_COLOR)];
     f3d_with_appearance_record_and_assets(smbh, of, visual, &assets)
 }
 
-/// As [`f3d_with_appearance_record`], with the appearances `assets`.
 pub(crate) fn f3d_with_appearance_record_and_assets(
     smbh: &[u8],
     of: RecordType,

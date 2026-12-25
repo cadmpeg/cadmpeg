@@ -20,20 +20,13 @@ use crate::records::feature::path_features::pipe::{is_persistent, is_recipe};
 use crate::records::feature::scope::DesignWorkPlaneInput;
 use crate::records::placement_construction::DesignPlacementConstruction;
 
-/// Placement `refType` of a plane tangent to a face at an angle.
 const TANGENT_ANGLE_REF_TYPE: u32 = 10;
 
-/// What one `refType` states about its selection.
 struct Form {
-    /// Whether the selection has a type that this form reads.
     admits: fn(&SegmentTypeData) -> bool,
-    /// Why another type is refused.
     refused: &'static str,
-    /// The name of the selection.
     operand: &'static str,
-    /// The relation of the plane to the selection.
     relation: Relation,
-    /// What the reader takes without a check.
     unchecked: &'static str,
 }
 
@@ -57,22 +50,15 @@ fn form(ref_type: u32) -> Option<Form> {
     }
 }
 
-/// The line that the selection of a `refType` 4 plane names.
 enum Line {
-    /// An origin axis, a construction axis, or a planar sketch line that the
-    /// solved plane holds.
     Held(Box<Picked>),
-    /// A line that does not lie in the solved plane.
     Apart,
-    /// The selection names no such line.
     Unresolved,
 }
 
 const LINE_HELD: &str = "the plane takes its angle relation from placement refType 4 and its RotateAngle owner; its solved frame holds the line that its entity selection names, but its table stores no reference plane, so the reference of the angle remains unread and the angle is not checked against the solved frame";
 const LINE_APART: &str = "the plane takes its angle relation from placement refType 4 and its RotateAngle owner; the line that its entity selection names does not lie in its solved frame, so the selection stays native, and the reference of the angle remains unread";
 
-/// The pick and two points of the origin axis or construction axis whose
-/// entity identity is `identity`, for the selection `record`.
 fn entity_line(source: &Source<'_>, record: u32, identity: u64) -> Option<(Picked, [Point3; 2])> {
     if let Some(entity) = source.read.origin_entity(source.scope, identity) {
         let OriginEntity::Axis(axis) = entity else {
@@ -98,8 +84,6 @@ fn entity_line(source: &Source<'_>, record: u32, identity: u64) -> Option<(Picke
     Some((read::named(target, record), [start, end]))
 }
 
-/// The line that the plane's frame records for the selection `record`, checked
-/// against the solved plane within the document tolerances.
 fn line(source: &Source<'_>, record: u32) -> Line {
     let named = || {
         let mut recorded = source
@@ -155,14 +139,6 @@ fn line(source: &Source<'_>, record: u32) -> Line {
     }
 }
 
-/// The inputs of a work plane whose placement has `refType` 4 or 10 and whose
-/// reference table holds the `RotateAngle` owner, the placement and one
-/// selection: the selection with the relation of the `refType`, then an angle
-/// with an unread reference. The placement and the selection follow the owner
-/// in either order, and for `refType` 4 an `ExtraOffset` owner can end the
-/// table and the selection is the line that `line` resolves, where it does.
-/// `None` for another `refType` or no unique placement; otherwise why the
-/// inputs are not stated.
 pub(super) fn rule(source: &mut Source<'_>) -> Option<Result<RuleReading, &'static str>> {
     let placement = unique_placement(source.scope, source.read.index.placements)?;
     let ref_type = placement.fields.ref_type.value;
@@ -243,11 +219,6 @@ pub(super) fn rule(source: &mut Source<'_>) -> Option<Result<RuleReading, &'stat
     })())
 }
 
-/// Why the placement or the owners of the table do not have the rule's form:
-/// the placement in its checked solved form with no plane or edge reference,
-/// a frame with no reference record, every `ExtraOffset` parameter an
-/// evaluated zero, one value that names `owner`, and an `extraOffset` that is
-/// absent, null, or names `extra`.
 fn checked_table(
     source: &Source<'_>,
     placement: &DesignPlacementConstruction,

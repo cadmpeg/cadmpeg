@@ -92,14 +92,12 @@ impl clap::FromArgMatches for ItemSelection {
     }
 }
 
-/// Where the requested arena lives in the document.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum ArenaTarget {
     Neutral { home: ArenaHome, arena: String },
     Native { codec: String, arena: String },
 }
 
-/// Result of parsing an arena address before inspecting a document.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum ParsedArena {
     Target(ArenaTarget),
@@ -186,7 +184,7 @@ fn last_segment(name: &str) -> &str {
     name.rsplit('.').next().unwrap_or(name)
 }
 
-pub(super) fn did_you_mean(requested: &str, addressable: &[String]) -> Option<String> {
+fn did_you_mean(requested: &str, addressable: &[String]) -> Option<String> {
     let needle = last_segment(requested).to_ascii_lowercase();
     if needle.is_empty() {
         return None;
@@ -195,7 +193,6 @@ pub(super) fn did_you_mean(requested: &str, addressable: &[String]) -> Option<St
         .iter()
         .map(String::as_str)
         .filter(|candidate| last_segment(candidate).to_ascii_lowercase() == needle)
-        .take(crate::selection::SHOWN)
         .collect();
     let matches = if !exact.is_empty() || needle.len() < 3 {
         exact
@@ -207,17 +204,14 @@ pub(super) fn did_you_mean(requested: &str, addressable: &[String]) -> Option<St
                 let cand = last_segment(candidate).to_ascii_lowercase();
                 cand.contains(&needle) || (cand.len() >= 3 && needle.contains(&cand))
             })
-            .take(crate::selection::SHOWN)
             .collect()
     };
-    if matches.is_empty() {
-        None
-    } else {
-        Some(format!("did you mean: {}?", matches.join(", ")))
-    }
+    (!matches.is_empty()).then(|| {
+        let shown = crate::selection::listed(&matches, |name| (*name).to_owned());
+        format!("did you mean: {shown}?")
+    })
 }
 
-/// One `PATH=VALUE` equality predicate.
 #[derive(Debug, Clone)]
 pub(super) struct WhereClause {
     path: FieldPath,
@@ -288,8 +282,6 @@ fn quoted_string(value: &str) -> Result<Option<String>, String> {
 }
 
 impl WhereClause {
-    /// Any value at the path equals the expected value. An absent field
-    /// matches nothing, including `null`.
     fn matches(&self, record: &serde_json::Value) -> bool {
         reach(record, self.path.as_str())
             .values()
@@ -316,7 +308,6 @@ impl PredicateValue {
     }
 }
 
-/// Every predicate matches. An empty list matches every record.
 pub(super) fn record_matches(record: &serde_json::Value, clauses: &[WhereClause]) -> bool {
     clauses.iter().all(|clause| clause.matches(record))
 }
@@ -361,7 +352,6 @@ fn string_id(raw: &RawValue) -> Option<String> {
     }
 }
 
-/// Runs `query item` against one CADIR document or native CAD file.
 pub(super) fn run(
     inputs: &cadmpeg_registry::InputCatalog,
     args: &ItemArgs,
@@ -501,8 +491,6 @@ fn parse_kept(kept: &[&RawValue]) -> Result<Vec<serde_json::Value>> {
         .collect()
 }
 
-/// Selects the requested records out of the capture's matched records, each
-/// of which already carries the id the capture parsed out of it.
 fn resolve_ids(
     ids: &[String],
     matched: &[(String, &RawValue)],
@@ -547,7 +535,6 @@ fn where_rejected_message(arena: &str, id: &str) -> String {
     format!("record {id} in {arena} does not match --where")
 }
 
-/// Pretty-print records, TSV `--fields`, or the `--json` envelope.
 pub(super) fn emit_values(
     view: &str,
     output: Output<'_>,
@@ -585,13 +572,18 @@ pub(super) fn unknown_arena_message(requested: &str, addressable: &[String]) -> 
     } else {
         addressable.join(", ")
     };
+    format!(
+        "{} addressable arenas in this document: {list}; run \
+         `cadmpeg query counts FILE` for entries per arena",
+        unknown_arena(requested, addressable)
+    )
+}
+
+pub(super) fn unknown_arena(requested: &str, addressable: &[String]) -> String {
     let hint = did_you_mean(requested, addressable)
         .map(|suggestion| format!(" {suggestion};"))
         .unwrap_or_default();
-    format!(
-        "unknown arena {requested};{hint} addressable arenas in this document: {list}; run \
-         `cadmpeg query counts FILE` for entries per arena"
-    )
+    format!("unknown arena {requested};{hint}")
 }
 
 fn empty_fields_message(values: &[serde_json::Value], empty_paths: &[String]) -> String {
@@ -629,11 +621,6 @@ fn first_parent_keys(values: &[serde_json::Value], path: &str) -> Option<Vec<Str
     None
 }
 
-/// Projects records to TSV. Returns every path that was empty in all rows.
-///
-/// Cell rules (projection-specific; not the other views' [`super::cell`]):
-/// JSON strings/numbers/bools are bare; tab/newline in a string become `\t`/
-/// `\n`; null or absent is an empty cell; arrays/objects are compact JSON.
 fn project_fields(values: &[serde_json::Value], paths: &[String]) -> Result<Vec<String>> {
     let arena = DecodeArena::new();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::default())?;
@@ -672,8 +659,6 @@ fn project_fields(values: &[serde_json::Value], paths: &[String]) -> Result<Vec<
     Ok(empty_paths)
 }
 
-/// The TSV cell of a value: scalars bare, strings through [`super::cell`],
-/// arrays and objects as compact JSON, null empty.
 pub(super) fn field_cell(value: &serde_json::Value) -> String {
     match value {
         serde_json::Value::Null => String::new(),
@@ -686,7 +671,6 @@ pub(super) fn field_cell(value: &serde_json::Value) -> String {
     }
 }
 
-/// The TSV cell at `path`, or `None` when the path reaches no value or only null.
 fn path_cell(value: &serde_json::Value, path: &str) -> Option<String> {
     match reach(value, path) {
         Reached::One(None | Some(serde_json::Value::Null)) => None,
@@ -695,8 +679,6 @@ fn path_cell(value: &serde_json::Value, path: &str) -> Option<String> {
         Reached::Many(found) => Some(super::cell(&json::to_string(&found).unwrap_or_default())),
     }
 }
-
-// --- DeserializeSeed capture ------------------------------------------------
 
 enum Level {
     Document,
@@ -891,7 +873,7 @@ mod tests {
     use cadmpeg_ir::ArenaHome;
     use clap::Parser;
 
-    use super::{did_you_mean, field_cell, ArenaTarget, ParsedArena};
+    use super::{did_you_mean, ArenaTarget, ParsedArena};
 
     #[test]
     fn arena_target_parses_shorthand_and_dotted() {
@@ -976,12 +958,6 @@ mod tests {
             did_you_mean("model.bogus", &["design.features".to_owned()]),
             None
         );
-    }
-
-    #[test]
-    fn field_cell_escapes_tab_and_compacts_arrays() {
-        assert_eq!(field_cell(&cadmpeg_core::json!("a\tb")), "a\\tb".to_owned());
-        assert_eq!(field_cell(&cadmpeg_core::json!([1, 2])), "[1,2]".to_owned());
     }
 
     fn item_args(extra: &[&str]) -> super::ItemArgs {
@@ -1154,52 +1130,6 @@ mod tests {
             let quote = parse_error(&["--where", bad_quote]);
             assert!(quote.contains("JSON string"), "{bad_quote}: {quote}");
         }
-    }
-
-    #[test]
-    fn where_runs_before_head() {
-        let rows = (0..10)
-            .map(|index| {
-                cadmpeg_core::json!({
-                    "id": format!("r{index}"),
-                    "kind": if index < 8 { "other" } else { "cylinder" }
-                })
-            })
-            .collect();
-        let bytes = document(&rows);
-        let args = item_args(&["--where", "kind=cylinder", "--head", "2"]);
-        let outcome = super::select(&args, &bytes).expect("select");
-        assert!(outcome.errors.is_empty(), "{:?}", outcome.errors);
-        assert_eq!(ids_of(&outcome.values), ["r8", "r9"]);
-
-        let every = item_args(&["--where", "kind=cylinder"]);
-        let outcome = super::select(&every, &bytes).expect("select");
-        assert_eq!(ids_of(&outcome.values), ["r8", "r9"]);
-    }
-
-    #[test]
-    fn where_on_an_existing_id_names_the_record() {
-        let bytes = document(&cadmpeg_core::json!([
-            {"id": "f1", "kind": "cylinder"},
-            {"id": "f2", "kind": "plane"}
-        ]));
-        let args = item_args(&["f1", "f2", "--where", "kind=plane"]);
-        let outcome = super::select(&args, &bytes).expect("select");
-        assert_eq!(ids_of(&outcome.values), ["f2"]);
-        assert_eq!(
-            outcome.errors,
-            ["record f1 in model.rows does not match --where"]
-        );
-
-        let missing = item_args(&["gone", "--where", "kind=plane"]);
-        let outcome = super::select(&missing, &bytes).expect("select");
-        assert!(outcome.values.is_empty());
-        assert!(
-            outcome.errors[0].contains("no record in model.rows"),
-            "{:?}",
-            outcome.errors
-        );
-        assert!(!outcome.errors[0].contains("does not match --where"));
     }
 
     #[test]

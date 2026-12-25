@@ -158,8 +158,6 @@ pub(super) fn resolve(
     Ok(())
 }
 
-/// 5-arena indexed view of a resolved evaluation state (`bodies`, `regions`,
-/// `shells`, `faces`, `surfaces`).
 struct FaceState<'a> {
     bodies: FastMap<&'a str, &'a Body>,
     regions: FastMap<&'a str, &'a Region>,
@@ -360,7 +358,6 @@ impl<'a> FaceStates<'a> {
         for id in face_order {
             if let Some(face) = faces.get(id).copied() {
                 let val = (!face_dups.contains(id)).then_some(face);
-                // A face that a state removes and adds again stands in the order twice.
                 if face_unique.insert(id, val).is_none() {
                     ordered_faces.push(face);
                 }

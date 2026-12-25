@@ -22,41 +22,28 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::units::UnitVector3;
 use std::collections::HashSet;
 
-/// A plane by a point and the normal.
 type Plane = (Point3, UnitVector3);
 
-/// The stored offset of a limit does not settle the plane of the limit.
 struct Unsettled;
 
-/// Where the stored offset of a limit moves the plane of its face.
 #[derive(Clone, Copy)]
 enum Offset {
-    /// The limit lies in the plane of the face.
     None,
-    /// Along the outward normal of the face.
     Outward(f64),
-    /// From the face of an end. It runs along the outward normal of a face
-    /// parallel to the profile plane. For another face the records do not
-    /// settle whether it runs along that normal or along the travel.
     End {
         distance: f64,
         profile_normal: Option<UnitVector3>,
         travel: Option<Vector3>,
     },
-    /// The offset is not read.
     Unread,
 }
 
-/// A direction of an [`Offset::End`] from a face that is not parallel to the
-/// profile plane.
 #[derive(Clone, Copy)]
 enum Along {
     Outward,
     Travel,
 }
 
-/// A face whose boundary the nodes of a limit recipe bind, and that an operand
-/// keeps although the recipe names another face as its own.
 pub(crate) struct BoundFace {
     operand: String,
     bound: i64,
@@ -64,7 +51,6 @@ pub(crate) struct BoundFace {
 }
 
 impl BoundFace {
-    /// The losses of the faces of `held` that `operands` still select.
     pub(crate) fn charge(held: &[Self], operands: &[DesignFaceOperand]) -> Vec<LossNote> {
         held.iter()
             .filter(|face| {
@@ -82,30 +68,22 @@ impl BoundFace {
     }
 }
 
-/// A limit of an extrusion.
 struct Limit<'a> {
     group: &'a str,
     offset: Offset,
-    /// For the end of the one side of an extrusion, the start point and the
-    /// travel direction, where the records state both.
     travel: Option<(Point3, Vector3)>,
     start: bool,
 }
 
-/// The faces that the state change of an extrusion touches.
 struct StateChange<'a> {
     before: &'a AsmHistoricalTopology,
-    /// The faces that the transitions update or delete.
     changed: HashSet<i64>,
-    /// The planes of the faces that the transitions insert or update.
     caps: Vec<Plane>,
     linear_tolerance: f64,
     angular_tolerance: f64,
 }
 
 impl StateChange<'_> {
-    /// The plane at which `face` limits the extrusion, or `None` for a face
-    /// without a plane and without an offset.
     fn limit_plane(
         &self,
         face: i64,
@@ -140,7 +118,6 @@ impl StateChange<'_> {
         Ok(Some((origin.translated(direction, distance), normal)))
     }
 
-    /// Whether a stored cap lies in `plane`.
     fn has_cap(&self, plane: Plane) -> bool {
         self.caps
             .iter()
@@ -148,8 +125,6 @@ impl StateChange<'_> {
             .any(|(_, distance)| distance.abs() <= self.linear_tolerance)
     }
 
-    /// Whether each direction that the offset of `limit` can have lets the
-    /// states support `face` as its face and not support `other`.
     fn supports_alone(&self, limit: &Limit<'_>, face: i64, other: i64) -> bool {
         [Along::Outward, Along::Travel]
             .into_iter()
@@ -157,7 +132,6 @@ impl StateChange<'_> {
     }
 
     fn supports_alone_along(&self, limit: &Limit<'_>, along: Along, face: i64, other: i64) -> bool {
-        // The caps are planes, so they show nothing about a curved other face.
         let (Ok(Some(other_plane)), Ok(plane)) = (
             self.limit_plane(other, limit.offset, along),
             self.limit_plane(face, limit.offset, along),
@@ -167,9 +141,6 @@ impl StateChange<'_> {
         if self.changed.contains(&other) || self.has_cap(other_plane) {
             return false;
         }
-        // Neither the cap at the start of an extrusion nor a side wall supports
-        // its end. The travel goes to a parallel plane on either side of the
-        // start plane, whatever its stored direction.
         let off_start = |(origin, normal): Plane| {
             limit.start
                 || limit.travel.is_some_and(|(start, direction)| {
@@ -182,11 +153,6 @@ impl StateChange<'_> {
     }
 }
 
-/// Select the own face of each limit recipe of `extrusions` whose nodes bind
-/// another face, where the stored states support the own face alone. The
-/// selection is charged with the other own faces. The result holds each bound
-/// face that stays and that the states do not support alone. The caller charges
-/// them after the last rule that can replace them.
 pub(crate) fn bind(
     extrusions: &[Extrusion<'_>],
     sketches: &[Sketch],
@@ -201,7 +167,6 @@ pub(crate) fn bind(
     kept
 }
 
-/// The limits of `extrusion` that groups of faces state.
 fn limits<'a>(extrusion: &'a Extrusion<'_>, sketches: &[Sketch]) -> Vec<Limit<'a>> {
     let travel = &extrusion.travel;
     let mut limits = Vec::new();
@@ -349,7 +314,6 @@ fn bind_limit(
     }
 }
 
-/// Whether the references of `operand` name more than one face.
 fn names_several_faces(operand: &DesignFaceOperand) -> bool {
     operand
         .recipe_references

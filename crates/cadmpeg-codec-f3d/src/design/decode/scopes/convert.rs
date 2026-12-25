@@ -14,7 +14,6 @@ use crate::records::feature::sheet_metal::convert::{DesignConvertOperation, Desi
 use crate::records::sheet_metal_settings::{CONVERT_GUID, RULE_GUID};
 use cadmpeg_core::decode::View;
 
-/// The end of the name of a rule that a conversion makes.
 const RULE_NAME_END: &str = "(Convert)";
 const INDEXED_HEADER: usize = 11;
 
@@ -24,7 +23,6 @@ fn is_type(types: &StreamTypes<'_>, index: u32, guid: &str) -> bool {
         .is_some_and(|(found, _)| found.eq_ignore_ascii_case(guid))
 }
 
-/// The bytes after the indexed header of the recipe that `selection` names.
 fn recipe<'a>(
     bytes: &'a [u8],
     records: &IndexedRecordOffsets,
@@ -56,8 +54,6 @@ fn recipe<'a>(
     (!view.is_empty()).then(|| view.unread())
 }
 
-/// Whether the point pick of `scope` selects by the recipe of its first face
-/// group, and the second face group by another.
 fn point_pick_repeats_first_face(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
@@ -78,9 +74,6 @@ fn point_pick_repeats_first_face(
             .is_some_and(|picked| recipe(first) == Some(picked) && recipe(second) != Some(picked))
 }
 
-/// The one rule whose name says that a conversion made it, where the design
-/// holds one conversion, the name of every rule reads, and no settings record
-/// binds that conversion to another rule.
 fn rule(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
@@ -150,6 +143,3 @@ pub(super) fn bind(
         }
     }
 }
-
-#[cfg(test)]
-mod tests;

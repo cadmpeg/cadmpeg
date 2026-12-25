@@ -2,20 +2,17 @@
 //! Sequential `0x93`-tagged moniker header framing for `CLSID_JMTopologyProxy`
 //! objects (`docs/formats/solidedge.md` §7.6).
 
+use std::ops::Range;
+
 use cadmpeg_core::decode::{bounded_len, View};
+use cadmpeg_core::text::{guid_bytes, swap_guid_fields};
 
 use crate::layout::{object_frame, topology_proxy};
 
-/// Bit in the PSM object-frame flags word indicating an extra `u32` before
-/// the payload length.
 const FRAME_EXTENDED_FLAG: u32 = 0x8000_0000;
-/// Offset of the flags word inside a PSM object frame.
 const FRAME_FLAGS_OFFSET: usize = 8;
-/// Bytes of one `u32`.
 const WORD: usize = 4;
-/// Bytes of one binary GUID.
 pub(crate) const GUID_BYTES: usize = 16;
-/// Bytes of one `(guid_index, face_index)` pair.
 const PAIR_BYTES: usize = 8;
 /// Bytes of the fixed footer between the moniker payload and the first
 /// geometry class identifier: `0xFF`, 16-byte GUID, `u32 1`, `u32 count`,
@@ -24,7 +21,6 @@ const FOOTER_BYTES: usize = 30;
 /// Maximum nesting depth for recursive `0x93` wrapper and list records.
 // resource-cap: MAX_DEPTH = 2
 const MAX_DEPTH: usize = 32;
-/// Moniker tag byte marking a structured moniker node.
 const TAG_MONIKER: u8 = 0x93;
 /// Version byte of `0x01`/`0x02` moniker records.
 const MONIKER_VERSION: u8 = 0x02;
@@ -61,7 +57,6 @@ pub(crate) struct ParsedFaceMoniker {
     pub(crate) pairs: Vec<(u32, u32)>,
 }
 
-/// Selector name wrapping each start edge of a smooth (G1-tangent) edge chain.
 const SMOOTH_EDGE_SEQ_NAME: &[u8] = b"SEGetSmoothEdgeSeq\0";
 /// Flag pair stored on `0x07 93 20 00` selector wrapper nodes.
 const SELECTOR_WRAPPER_FLAGS: [u8; 2] = [0x01, 0x01];
@@ -74,7 +69,6 @@ struct FramedLeaf<'a> {
     selector: Option<&'a [u8]>,
 }
 
-/// One leaf record yielded by walking a proxy header sequentially.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Leaf<'a> {
     Edge42(&'a [u8]),
@@ -83,6 +77,24 @@ enum Leaf<'a> {
     Face42(&'a [u8]),
     Face46,
     Other,
+}
+
+impl<'a> Leaf<'a> {
+    /// The bytes of a `0x02 93 42 02` record.
+    fn edge(self) -> Option<&'a [u8]> {
+        match self {
+            Self::Edge42(raw) => Some(raw),
+            _ => None,
+        }
+    }
+
+    /// The bytes of a `0x01 93 42 02` record.
+    fn face(self) -> Option<&'a [u8]> {
+        match self {
+            Self::Face42(raw) => Some(raw),
+            _ => None,
+        }
+    }
 }
 
 /// The byte offset of the `0xC8` root marker right after the PSM object frame.
@@ -100,8 +112,13 @@ fn header_start(bytes: &[u8]) -> Option<usize> {
     (bytes.get(start) == Some(&topology_proxy::MARKER_VALUE)).then_some(start)
 }
 
-/// Read one counted list of `(guid_index, face_index)` pairs bounded by
-/// `limit`. Every `guid_index` must lie strictly below `guid_count`.
+fn counted_span(bytes: &[u8], pos: usize, limit: usize, width: usize) -> Option<Range<usize>> {
+    let count = u64::from(View::u32_le_at(bytes, pos)?);
+    let start = pos.checked_add(WORD)?;
+    let count = bounded_len(count, width, limit.checked_sub(start)?)?;
+    Some(start..start.checked_add(count.checked_mul(width)?)?)
+}
+
 fn read_pair_list(
     bytes: &[u8],
     pos: usize,
@@ -109,16 +126,13 @@ fn read_pair_list(
     guid_count: usize,
     require_nonempty: bool,
 ) -> Option<(Vec<(u32, u32)>, usize)> {
-    let count = usize::try_from(View::u32_le_at(bytes, pos)?).ok()?;
-    if require_nonempty && count == 0 {
+    let span = counted_span(bytes, pos, limit, PAIR_BYTES)?;
+    if require_nonempty && span.is_empty() {
         return None;
     }
-    let start = pos.checked_add(WORD)?;
-    let avail = limit.checked_sub(start)?;
-    let count = bounded_len(u64::try_from(count).ok()?, PAIR_BYTES, avail)?;
-    let end = start.checked_add(count.checked_mul(PAIR_BYTES)?)?;
-    let mut pairs = Vec::with_capacity(count);
-    for pair_at in (start..end).step_by(PAIR_BYTES) {
+    let end = span.end;
+    let mut pairs = Vec::with_capacity(span.len() / PAIR_BYTES);
+    for pair_at in span.step_by(PAIR_BYTES) {
         let guid_index = View::u32_le_at(bytes, pair_at)?;
         let face_index = View::u32_le_at(bytes, pair_at.checked_add(WORD)?)?;
         if usize::try_from(guid_index).ok()? >= guid_count {
@@ -132,26 +146,14 @@ fn read_pair_list(
 /// Read the GUID count and GUID array after the 13-byte `0x01`/`0x02` prefix,
 /// returning `(guids, next_offset)`.
 fn read_guids(bytes: &[u8], pos: usize, limit: usize) -> Option<(Vec<[u8; GUID_BYTES]>, usize)> {
-    let count = usize::try_from(View::u32_le_at(bytes, pos)?).ok()?;
-    if count == 0 {
+    let span = counted_span(bytes, pos, limit, GUID_BYTES)?;
+    let end = span.end;
+    let (guids, []) = bytes.get(span)?.as_chunks() else {
         return None;
-    }
-    let start = pos.checked_add(WORD)?;
-    let avail = limit.checked_sub(start)?;
-    let count = bounded_len(u64::try_from(count).ok()?, GUID_BYTES, avail)?;
-    let end = start.checked_add(count.checked_mul(GUID_BYTES)?)?;
-    let mut guids = Vec::with_capacity(count);
-    for guid_at in (start..end).step_by(GUID_BYTES) {
-        let guid: [u8; GUID_BYTES] = bytes
-            .get(guid_at..guid_at.checked_add(GUID_BYTES)?)?
-            .try_into()
-            .ok()?;
-        guids.push(guid);
-    }
-    Some((guids, end))
+    };
+    (!guids.is_empty()).then(|| (guids.to_vec(), end))
 }
 
-/// Skip `count` `(guid_index, face_index)` pair lists starting at `pos`.
 fn skip_pair_lists(
     bytes: &[u8],
     mut pos: usize,
@@ -341,8 +343,6 @@ fn walk_node<'a>(
     }
 }
 
-/// Walk the moniker header of `bytes` up to `first_class_at` and verify its
-/// 30-byte footer matches `stated`.
 fn walk_header(bytes: &[u8], first_class_at: usize, stated: usize) -> Option<Vec<FramedLeaf<'_>>> {
     let start = header_start(bytes)?;
     if start >= first_class_at || first_class_at > bytes.len() {
@@ -374,14 +374,10 @@ pub(crate) fn edge_monikers(
     stated: usize,
 ) -> Option<Vec<&[u8]>> {
     let leaves = walk_header(bytes, first_class_at, stated)?;
-    let mut out = Vec::with_capacity(leaves.len());
-    for entry in leaves {
-        let Leaf::Edge42(raw) = entry.leaf else {
-            return None;
-        };
-        out.push(raw);
+    if leaves.is_empty() || leaves.len() != stated {
+        return None;
     }
-    (out.len() == stated && !out.is_empty()).then_some(out)
+    leaves.into_iter().map(|entry| entry.leaf.edge()).collect()
 }
 
 /// The `0x02 93 42 02` start-edge monikers of a framed `SEGetSmoothEdgeSeq`
@@ -395,17 +391,13 @@ pub(crate) fn smooth_edge_seq_monikers(
     if leaves.is_empty() || leaves.len() == stated {
         return None;
     }
-    let mut out = Vec::with_capacity(leaves.len());
-    for entry in leaves {
-        let Leaf::Edge42(raw) = entry.leaf else {
-            return None;
-        };
-        if entry.selector != Some(SMOOTH_EDGE_SEQ_NAME) {
-            return None;
-        }
-        out.push(raw);
-    }
-    Some(out)
+    leaves
+        .into_iter()
+        .map(|entry| {
+            let raw = entry.leaf.edge()?;
+            (entry.selector == Some(SMOOTH_EDGE_SEQ_NAME)).then_some(raw)
+        })
+        .collect()
 }
 
 /// The `0x01 93 42 02` face moniker records in a sequentially framed proxy
@@ -417,14 +409,10 @@ pub(crate) fn face_monikers(
     stated: usize,
 ) -> Option<Vec<&[u8]>> {
     let leaves = walk_header(bytes, first_class_at, stated)?;
-    let mut out = Vec::with_capacity(leaves.len());
-    for entry in leaves {
-        let Leaf::Face42(raw) = entry.leaf else {
-            return None;
-        };
-        out.push(raw);
+    if leaves.is_empty() || leaves.len() != stated {
+        return None;
     }
-    (out.len() == stated && !out.is_empty()).then_some(out)
+    leaves.into_iter().map(|entry| entry.leaf.face()).collect()
 }
 
 /// Validate a `0x42` moniker record prefix and read its GUID array.
@@ -464,22 +452,5 @@ pub(crate) fn parse_guid_ascii(raw: &[u8]) -> Option<[u8; GUID_BYTES]> {
     let text = std::str::from_utf8(raw)
         .ok()?
         .trim_matches(|ch: char| ch == '\0' || ch == '{' || ch == '}' || ch.is_ascii_whitespace());
-    let parts: Vec<&str> = text.split('-').collect();
-    let [p0, p1, p2, p3, p4] = parts.as_slice() else {
-        return None;
-    };
-    if p0.len() != 8 || p1.len() != 4 || p2.len() != 4 || p3.len() != 4 || p4.len() != 12 {
-        return None;
-    }
-    let mut out = [0_u8; GUID_BYTES];
-    out[0..4].copy_from_slice(&u32::from_str_radix(p0, 16).ok()?.to_le_bytes());
-    out[4..6].copy_from_slice(&u16::from_str_radix(p1, 16).ok()?.to_le_bytes());
-    out[6..8].copy_from_slice(&u16::from_str_radix(p2, 16).ok()?.to_le_bytes());
-    for (slot, chunk) in (8..10).zip(p3.as_bytes().chunks_exact(2)) {
-        out[slot] = u8::from_str_radix(std::str::from_utf8(chunk).ok()?, 16).ok()?;
-    }
-    for (slot, chunk) in (10..16).zip(p4.as_bytes().chunks_exact(2)) {
-        out[slot] = u8::from_str_radix(std::str::from_utf8(chunk).ok()?, 16).ok()?;
-    }
-    Some(out)
+    guid_bytes(text).map(swap_guid_fields)
 }

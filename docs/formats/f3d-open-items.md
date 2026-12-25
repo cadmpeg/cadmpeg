@@ -2074,11 +2074,11 @@ A Form scope that fails a condition keeps the membership that the other cage rul
 
 ### SM-02. Unfold controls and Refold association
 
-**Question.** Which authored controls establish the Unfold selection slots, all-bends flag, settings-reference layout and Refold source association?
+**Question.** Which values of the Unfold control beside `0` exist, and does `1` unfold all bends? Which authored controls establish the settings-reference layout and the Refold source association?
 
-**Known.** The Unfold prefix contains a control byte and four ordered references. Both construction groups use role `0x10`. The projection reads the first group as bend faces, the fourth as the stationary face, and control zero/one as selected/all bends. `feature.unfold-all-bends-flag-assumed` identifies the flag reading. A settings primary can contain present input references before the rule. The rule index of the decoded settings record, whose owner reference names this Unfold, supplies the rule link. A unique registered rule target inside the bounded settings frame, whose closing local owner reference names this Unfold, supplies the rule link with `feature.unfold-settings-rule-reference-assumed` when no decoded settings record exists. The K factor of the owning settings rule supplies the neutral-axis factor; in a version-0 rule it carries `feature.unfold-material-scalar-factor-assumed`. The unique preceding typed Unfold in the same ordered GroupMode supplies the Refold source. A resolved source must be emitted earlier in the same stream. Missing or ambiguous source links, rule factors, prefixes, selections and control values retain neutral partial constructions with their specific unresolved or native-selection losses.
+**Known.** `f3d.md` §3.1 "The first group of an `Unfold` selects its bends" defines the two groups and control `0`. The projection reads control `1` as all bends with `feature.unfold-all-bends-flag-assumed`, and keeps another value as the native option `f3d:unfold_all_bends` with `feature.design-operand-omitted`. A settings primary can contain present input references before the rule. The rule index of the decoded settings record, whose owner reference names this Unfold, supplies the rule link. A unique registered rule target inside the bounded settings frame, whose closing local owner reference names this Unfold, supplies the rule link with `feature.unfold-settings-rule-reference-assumed` when no decoded settings record exists. The K factor of the owning settings rule supplies the neutral-axis factor; in a version-0 rule it carries `feature.unfold-material-scalar-factor-assumed`. The unique preceding typed Unfold in the same ordered GroupMode supplies the Refold source. A resolved source must be emitted earlier in the same stream. Missing or ambiguous source links, rule factors, prefixes, selections and control values retain neutral partial constructions with their specific unresolved or native-selection losses.
 
-**Need.** Controlled edits of each selection, the all-bends setting and settings input presence, plus a group containing several Unfold operations, must establish these associations.
+**Need.** Controlled edits of the all-bends setting and settings input presence, plus a group containing several Unfold operations, must establish these associations.
 
 ### SM-01. Bend stationary role and bend-line control bytes
 
@@ -4243,15 +4243,27 @@ The selected historical slots of an extent group can have zero or several model 
 
 A compact Sketch-point termination of an Extrude is tracked in DR-480.
 
-### DR-4719. Context of an Extrude profile whose component did not move
+### DR-4719. Context of a profile whose component did not move
 
-**Question.** Which context does a profile pick state when its Sketch lies in another component than the `Extrude` and both components stand as at the pick?
+**Question.** Which context does a profile pick of an `Extrude`, or a profile or axis pick of a `Revolve`, state when its Sketch lies in another component than the feature and both components stand as at the pick?
 
-**Known.** `f3d.md` §3.1 "**Extrude profiles in another component.**" gives the locators of both components. The decoder states no context and no loss for such a pick.
+**Known.** `f3d.md` §3.1 "**Extrude profiles in another component.**" and "**Operands of a Revolve in another component.**" give the locators of both components. The decoder states no context and no loss for such a pick.
 
 **Need.** The context of the component of the Sketch in each such pick, together with readers that take a profile pick with a context.
 
-**Conflict.** `cadir-v11.md` §5.8 resolves a pick without a context in the component of the feature. The locators place the Sketch in its own component, which can stand away from the component of the `Extrude`.
+**Conflict.** `cadir-v11.md` §5.8 resolves a pick without a context in the component of the feature. The locators place the Sketch in its own component, which can stand away from the component of the feature.
+
+**Note.** None.
+
+### DR-4719A. Operands of a Sweep, a Loft or a sheet-metal feature in another component
+
+**Question.** Do the locators in the operand groups of a `Sweep`, a `Loft`, a `BaseFlange` and a `ContourFlange` place the profile, the sections, the path and the rails at the pick, and can the groups of one feature name different components?
+
+**Known.** `f3d.md` §3.1 "**Operands of a Revolve in another component.**" gives the locators of a `Revolve`. The decoder reads the same two locators in the operand groups of these features and keeps them on the native scope. A component that does not stand as its locators store it reports `feature.design-operand-omitted`.
+
+**Need.** A `Sweep`, a `Loft`, a `BaseFlange` and a `ContourFlange` in one component that take their operands from Sketches of the root component, saved after a captured position moves the component. A `Sweep` whose profile and path lie in Sketches of two components.
+
+**Conflict.** None.
 
 **Note.** None.
 

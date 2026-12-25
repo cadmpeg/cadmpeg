@@ -30,9 +30,6 @@ use crate::records::scene::{DisplayPose, SceneBinding};
 pub(crate) mod operand_keys;
 use operand_keys::{carrier_key, insert_key, reference_key, KeyedChildren, Named};
 
-/// The root definition of a decoded file where no one root component record
-/// stands for it: the root component whose record is not read, or the
-/// document that holds the root components of several Design streams.
 pub(crate) fn file_root_id() -> ProductDefinitionId {
     ProductDefinitionId::compose(
         &cadmpeg_ir::identity_namespace!("f3d", "model", "product-definition"),
@@ -69,8 +66,6 @@ pub(crate) fn state_root_definition(
             .find(|definition| definition.id == root_id)
             .ok_or_else(|| CodecError::malformed("F3D root definition was not stated"))?;
         if let (Some(identity), Storage::File { document, .. }) = (document, &mut root.storage) {
-            // The manifest terminal supplies only the lineage; the version
-            // always comes from design ordinal zero.
             if let (Some(kept), Some(other)) = (&document.document_id, &identity.document_id) {
                 if kept != other {
                     losses.push(F3dLossCode::XrefLineageDisagrees.note(format!(
@@ -87,7 +82,6 @@ pub(crate) fn state_root_definition(
     Ok(losses)
 }
 
-/// Makes the mesh bodies of `from` the mesh bodies of `to`.
 pub(crate) fn retarget_meshes(
     model: &mut Model,
     from: &ProductDefinitionId,
@@ -105,7 +99,6 @@ pub(crate) fn retarget_meshes(
     }
 }
 
-/// The file's root definition in `model`, added when it is absent.
 pub(crate) fn file_root(model: &mut Model) -> &mut ProductDefinition {
     let id = file_root_id();
     let position = match model
@@ -124,8 +117,6 @@ pub(crate) fn file_root(model: &mut Model) -> &mut ProductDefinition {
     &mut model.product_definitions[position]
 }
 
-/// Places `occurrence` at the top level of the file, after the occurrences
-/// already there.
 pub(crate) fn place_top_level(model: &mut Model, occurrence: OccurrenceId) {
     let root = file_root(model);
     if !root.occurrences.contains(&occurrence) {
@@ -133,7 +124,6 @@ pub(crate) fn place_top_level(model: &mut Model, occurrence: OccurrenceId) {
     }
 }
 
-/// Lists `occurrence` among the occurrences of the definition `owner`.
 pub(crate) fn place_in(model: &mut Model, owner: &ProductDefinitionId, occurrence: OccurrenceId) {
     if let Some(definition) = model
         .product_definitions
@@ -146,8 +136,6 @@ pub(crate) fn place_in(model: &mut Model, owner: &ProductDefinitionId, occurrenc
     }
 }
 
-/// Lists `child` inside `parent`: among the occurrences of the definition
-/// `parent` places, or at the top level when `parent` is `None`.
 pub(crate) fn place_under(model: &mut Model, parent: Option<&OccurrenceId>, child: OccurrenceId) {
     let owner = parent.and_then(|parent| {
         model
@@ -162,20 +150,12 @@ pub(crate) fn place_under(model: &mut Model, parent: Option<&OccurrenceId>, chil
     }
 }
 
-/// Projected product structure: definitions, occurrences, and each
-/// occurrence with the occurrence it sits in, `None` at the top level, in
-/// their order among their siblings.
 pub(crate) struct Projected {
     pub(crate) definitions: Vec<ProductDefinition>,
     pub(crate) occurrences: Vec<Occurrence>,
     pub(crate) placements: Vec<(OccurrenceId, Option<OccurrenceId>)>,
 }
 
-/// Adds the local and external product structure to `model`, each
-/// occurrence listed by the definition its parent places, and returns the
-/// external projection's losses. The external placements at the top level
-/// come first, as the source numbers them; the others sit in local
-/// occurrences.
 pub(crate) fn assemble(
     model: &mut Model,
     local: Projected,
@@ -213,8 +193,6 @@ pub(crate) fn assemble(
     losses
 }
 
-/// Whether `occurrence` sits at the top level: the file's root definition,
-/// or no definition, lists it.
 pub(crate) fn is_top_level(definitions: &[ProductDefinition], occurrence: &OccurrenceId) -> bool {
     cadmpeg_ir::products::owner(definitions, occurrence).is_none_or(ProductDefinition::is_root)
 }
@@ -229,10 +207,6 @@ fn owners(definitions: &[ProductDefinition]) -> HashMap<&OccurrenceId, &ProductD
     owners
 }
 
-/// The placement among `candidates` that `child` sits in. Where the definition
-/// that owns `child` has several placements, it is the one with the longest
-/// identity that the identity of `child` extends, or else the only one in the
-/// archive member instance (`instance_scopes`) of `child`.
 fn placement_of(
     child: &OccurrenceId,
     candidates: &[usize],
@@ -266,19 +240,11 @@ fn placement_of(
     }
 }
 
-/// The occurrence that holds each occurrence of a model, by position.
-///
-/// A tree stays valid while the occurrences keep their order, so a pass that
-/// only moves occurrences reads one tree from start to end.
 pub(crate) struct InstanceTree {
     parents: Vec<Option<usize>>,
 }
 
 impl InstanceTree {
-    /// `instance_scopes` maps each occurrence that places an archive member
-    /// instance to the identity scope of that instance, which names the
-    /// placement of a member's own occurrences below a definition several
-    /// occurrences place.
     pub(crate) fn new(
         definitions: &[ProductDefinition],
         occurrences: &[Occurrence],
@@ -309,7 +275,6 @@ impl InstanceTree {
         Self { parents }
     }
 
-    /// The occurrence each nested occurrence of `occurrences` sits in.
     pub(crate) fn parent_ids(
         &self,
         occurrences: &[Occurrence],
@@ -330,16 +295,11 @@ impl InstanceTree {
         self.parents.get(position).copied().flatten()
     }
 
-    /// The occurrences that hold `position`, innermost first. Owners that form
-    /// a cycle repeat up to the number of occurrences.
     pub(crate) fn owners(&self, position: usize) -> impl Iterator<Item = usize> + '_ {
         std::iter::successors(self.parent(position), |&owner| self.parent(owner))
             .take(self.parents.len())
     }
 
-    /// The records of the owners of `position` below its owner `outer`, or below
-    /// the root of the document. The list ends at the first owner to which
-    /// `record` gives none.
     pub(crate) fn owner_records<T>(
         &self,
         occurrences: &[Occurrence],
@@ -358,15 +318,12 @@ impl InstanceTree {
             };
             match record(owner) {
                 Some(record) => records.push(record),
-                // The root occurrence has no record.
                 None => break owner.native_ref.is_none() && owners.next().is_none(),
             }
         };
         OwnerRecords { records, complete }
     }
 
-    /// The pose of the frame that `position` is placed in, relative to the frame
-    /// of its owner `outer`, or to the root of the document.
     pub(crate) fn owner_world(
         &self,
         occurrences: &[Occurrence],
@@ -392,16 +349,12 @@ impl InstanceTree {
     }
 }
 
-/// The records of the occurrences that hold an instance.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct OwnerRecords<T> {
-    /// The records, innermost first.
     pub(crate) records: Vec<T>,
-    /// Whether every owner below the root occurrence has a record.
     pub(crate) complete: bool,
 }
 
-/// Why an occurrence has no pose in the frame of its owner.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum OwnerPoseError {
     Cycle,
@@ -419,7 +372,6 @@ impl From<OwnerPoseError> for CodecError {
     }
 }
 
-/// The product of the placements of nested frames, given innermost first.
 pub(crate) fn world_pose(chain: &[Transform]) -> Result<Transform, OwnerPoseError> {
     chain
         .iter()
@@ -428,7 +380,6 @@ pub(crate) fn world_pose(chain: &[Transform]) -> Result<Transform, OwnerPoseErro
         .map_err(|_| OwnerPoseError::NotFinite)
 }
 
-/// The placement below `owner` that gives `pose`, where both stand in one frame.
 pub(crate) fn pose_below(owner: Transform, pose: Transform) -> Result<Transform, OwnerPoseError> {
     owner
         .try_inverse_affine()
@@ -439,7 +390,6 @@ pub(crate) fn pose_below(owner: Transform, pose: Transform) -> Result<Transform,
         })
 }
 
-/// The occurrence each nested occurrence sits in.
 pub(crate) fn parent_ids(
     definitions: &[ProductDefinition],
     occurrences: &[Occurrence],
@@ -447,8 +397,6 @@ pub(crate) fn parent_ids(
     InstanceTree::new(definitions, occurrences, &BTreeMap::new()).parent_ids(occurrences)
 }
 
-/// The final segment of an occurrence identity: the element that names the
-/// occurrence in an operand `occurrence_path`.
 pub(crate) fn identity_segment(identity: &OccurrenceId) -> &str {
     identity
         .as_str()
@@ -457,7 +405,6 @@ pub(crate) fn identity_segment(identity: &OccurrenceId) -> &str {
         .unwrap_or_default()
 }
 
-/// Whether the identity of `child` extends that of `parent`.
 fn extends(child: &OccurrenceId, parent: &OccurrenceId) -> bool {
     child
         .as_str()
@@ -473,16 +420,11 @@ fn belongs_to_placement<T: PartialEq + Copy>(
     assigned.or(first).is_none_or(|parent| parent == placement)
 }
 
-/// The archive member instance scope of an identity rescoped into it
-/// (`f3d:<scope>` of `f3d:<scope>@<identity>`), or `None` outside an archive
-/// member.
 fn instance_scope(id: &str) -> Option<&str> {
     let key = crate::ids::member_key(id)?;
     Some(&id[..crate::ids::SCHEME_PREFIX.len() + key.len()])
 }
 
-/// Whether `occurrence` is the identity occurrence the component projection
-/// gives a Design stream's root component.
 pub(crate) fn is_root_component_occurrence(occurrence: &Occurrence) -> bool {
     let Some((_, key)) = occurrence.id.as_str().split_once('#') else {
         return false;
@@ -498,54 +440,25 @@ pub(crate) fn is_root_component_occurrence(occurrence: &Occurrence) -> bool {
             .is_none_or(|transform| transform.rows() == Transform::identity().rows())
 }
 
-/// One placed instance of the expanded tree.
 struct Node {
-    /// The expanded occurrence the node is.
     occurrence: usize,
     parent: Option<usize>,
-    /// The definition whose child the occurrence is.
     owner: usize,
-    /// The node of the occurrence it is an instance of once the definition
-    /// owns its children once; itself for that occurrence's first instance.
     canonical: usize,
-    /// A root component's identity occurrence, folded into the definition
-    /// that places it.
     transparent: bool,
 }
 
-/// What [`own_once`] states beside the products.
 pub(crate) struct Owned {
     pub(crate) losses: Vec<LossNote>,
-    /// The id that states each definition folded into another, by the id
-    /// that no definition has afterwards.
     pub(crate) folded: HashMap<String, String>,
 }
 
-/// What [`own_once`] could not state exactly.
 #[derive(Default)]
 struct OwnLosses {
-    /// Children that only some placements of their definition hold.
     partial: usize,
-    /// References to one instance of an occurrence that its definition's
-    /// placements share.
     shared_references: usize,
 }
 
-/// States the expanded instance tree as CADIR's products do (§8.1):
-///
-/// - The root component of the file, and of each archive member, is the
-///   definition its file holds at its top: the definition that places it
-///   only through its identity occurrence is folded into it, so it takes
-///   that definition's storage, label, bodies, and other occurrences.
-/// - A definition owns its child occurrences once. The first placement of a
-///   definition, in instance order, gives each child its base values; a
-///   placement whose instance differs states the difference as a nested
-///   override on the top-level occurrence of its path. A nested occurrence
-///   keeps the identity of its own carrier.
-///
-/// `instance_scopes` maps each occurrence that places an archive member
-/// instance to that instance's identity scope. Every reference to an
-/// expanded occurrence names its occurrence afterwards.
 pub(crate) fn own_once(
     ctx: &DecodeContext<'_>,
     token: NativeToken,
@@ -602,8 +515,6 @@ pub(crate) fn own_once(
         .copied()
         .collect::<BTreeSet<_>>();
 
-    // The placement each child of a definition with several placements
-    // belongs to.
     let mut assigned =
         std::collections::HashMap::<usize, usize, cadmpeg_ir::index::FastBuildHasher>::default();
     for (definition, row) in definitions.iter().enumerate() {
@@ -705,7 +616,6 @@ pub(crate) fn own_once(
         }
     }
 
-    // Each canonical node's instances.
     let mut instances = BTreeMap::<usize, Vec<usize>>::new();
     for (index, node) in nodes.iter().enumerate() {
         instances.entry(node.canonical).or_default().push(index);
@@ -759,7 +669,6 @@ pub(crate) fn own_once(
         stated.push(occurrence);
     }
 
-    // Each instance that differs from its occurrence's base values.
     let mut overrides = BTreeMap::<usize, Vec<NestedOverride>>::new();
     for (index, node) in nodes.iter().enumerate() {
         if node.transparent {
@@ -825,7 +734,6 @@ pub(crate) fn own_once(
         }
     }
 
-    // The occurrences of each definition the tree reaches.
     let listed = |owner: usize| -> Vec<OccurrenceId> {
         let mut out = Vec::new();
         let mut pending = canonical_children
@@ -1085,8 +993,6 @@ pub(crate) fn own_once(
     let mut old = std::mem::take(&mut ir.model);
     old.product_definitions.clear();
     old.occurrences.clear();
-    // The path of a binding names one instance, so a shared occurrence in it
-    // loses nothing.
     let mut placed_bindings = Vec::new();
     for (position, binding) in std::mem::take(&mut old.appearance_bindings)
         .into_iter()
@@ -1160,7 +1066,6 @@ pub(crate) fn own_once(
     })
 }
 
-/// The namespace and key of an occurrence identity.
 fn identity_parts(id: &OccurrenceId) -> Result<(&str, &str), CodecError> {
     id.as_str()
         .split_once('#')
@@ -1171,7 +1076,6 @@ fn mint(id: String) -> Result<OccurrenceId, CodecError> {
     OccurrenceId::mint(id).map_err(|error| CodecError::malformed(error.to_string()))
 }
 
-/// The value every instance states, or `None` where they differ.
 fn common<T: PartialEq>(mut values: impl Iterator<Item = Option<T>>) -> Option<T> {
     let first = values.next().flatten()?;
     values
@@ -1179,8 +1083,6 @@ fn common<T: PartialEq>(mut values: impl Iterator<Item = Option<T>>) -> Option<T
         .then_some(first)
 }
 
-/// A placement that moves less than this many millimetres, with a linear
-/// block within [`EPS_SAME_LINEAR`], is the same placement.
 const EPS_SAME_SHIFT_MM: f64 = 1.0e-4;
 const EPS_SAME_LINEAR: f64 = 1.0e-6;
 
@@ -1188,8 +1090,6 @@ fn same_placement(base: Option<Transform>, other: Transform) -> bool {
     base.is_some_and(|base| base.agrees_with(other, EPS_SAME_SHIFT_MM, EPS_SAME_LINEAR))
 }
 
-/// The definitions that place a root component only through its identity
-/// occurrence, each with the component it folds into and those occurrences.
 fn folds(
     definitions: &[ProductDefinition],
     occurrences: &[Occurrence],
@@ -1237,8 +1137,6 @@ fn folds(
     out
 }
 
-/// The identity of `occurrence` relative to the placement it sits in, the
-/// same for its instance under every placement of its definition.
 fn relative_key(occurrence: &Occurrence, placement: Option<&Occurrence>) -> String {
     let id = occurrence.id.as_str();
     if let Some(tail) = placement
@@ -1253,8 +1151,6 @@ fn relative_key(occurrence: &Occurrence, placement: Option<&Occurrence>) -> Stri
     }
 }
 
-/// The identity of an occurrence once its definition owns it once: the
-/// identity of its own carrier, without the path of the placement it sits in.
 fn own_identity(
     occurrence: &Occurrence,
     placement: Option<&Occurrence>,
@@ -1270,8 +1166,6 @@ fn own_identity(
     own.map_or_else(|| Ok(occurrence.id.clone()), mint)
 }
 
-/// Renames the expanded occurrences a model references, counting the
-/// references to an instance of an occurrence that several placements share.
 struct SharedIdentities<'a, 'c> {
     ctx: &'a DecodeContext<'c>,
     map: &'a HashMap<String, String>,
@@ -1299,28 +1193,19 @@ impl EntityRewrite for SharedIdentities<'_, '_> {
     }
 }
 
-/// The instance tree of a model whose definitions own their children once,
-/// expanded as the decoder builds it: each placed instance is an occurrence
-/// whose identity extends that of the instance it sits in.
 pub(crate) struct Expanded {
     pub(crate) definitions: Vec<ProductDefinition>,
     pub(crate) occurrences: Vec<Occurrence>,
-    /// The occurrence each expanded instance is an instance of.
     pub(crate) occurrence_of: BTreeMap<OccurrenceId, OccurrenceId>,
     pub(crate) parents: BTreeMap<OccurrenceId, OccurrenceId>,
 }
 
-/// Expands the instance tree of `definitions` and `occurrences` as
-/// [`own_once`] found it, each instance at the values its top-level
-/// occurrence's overrides give it. The decode policy bounds the instance count.
 pub(crate) fn expand(
     limits: &cadmpeg_core::decode::ResourceLimits,
     definitions: &[ProductDefinition],
     occurrences: &[Occurrence],
     instance_scopes: &BTreeMap<OccurrenceId, String>,
 ) -> Result<Expanded, CodecError> {
-    /// One instance to expand: its occurrence, the instance it sits in, and
-    /// its path below its top-level occurrence.
     struct Pending<'a> {
         occurrence: &'a OccurrenceId,
         parent: Option<OccurrenceId>,
@@ -1458,7 +1343,6 @@ pub(crate) fn expand(
     Ok(expanded)
 }
 
-/// The products a decode states from projected local and external structure.
 #[cfg(test)]
 pub(crate) fn stated(
     local: Projected,
@@ -1481,8 +1365,6 @@ pub(crate) fn stated(
     ir.model
 }
 
-/// The world placement of each placed instance of `model`, by the identity
-/// [`expand`] gives it.
 #[cfg(test)]
 pub(crate) fn world_poses(model: &Model) -> BTreeMap<OccurrenceId, Transform> {
     let expanded = expand(
@@ -1512,10 +1394,6 @@ pub(crate) fn world_poses(model: &Model) -> BTreeMap<OccurrenceId, Transform> {
         .collect()
 }
 
-/// The definitions that state `parents` (the position of the occurrence each
-/// occurrence sits in, `None` at the top level) as the decoder builds the
-/// expanded tree: each occurrence places a definition of its own, which
-/// lists the occurrences that sit in it.
 #[cfg(test)]
 pub(crate) fn owned_by(
     occurrences: &mut [Occurrence],
@@ -1538,10 +1416,6 @@ pub(crate) fn owned_by(
     model.product_definitions
 }
 
-/// The occurrences the definition `owner` lists.
-/// Renames the occurrence each bound display pose names by `renamed`. A
-/// pose's row keeps its full path, so a pose of one instance of a shared
-/// occurrence names that occurrence.
 pub(crate) fn rename_bound<S: std::hash::BuildHasher>(
     ctx: &DecodeContext<'_>,
     token: NativeToken,
@@ -1580,7 +1454,6 @@ pub(crate) fn listed<'m>(model: &'m Model, owner: &ProductDefinitionId) -> Vec<&
         .unwrap_or_default()
 }
 
-/// The definition that lists `occurrence`.
 #[cfg(test)]
 pub(crate) fn owner_of<'m>(
     model: &'m Model,

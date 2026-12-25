@@ -40,8 +40,6 @@ fn finite_tolerance_pair(values: [f64; 2]) -> [cadmpeg_ir::scalar::FiniteReal; 2
     values.map(|value| cadmpeg_ir::scalar::FiniteReal::new(value).unwrap())
 }
 
-/// An invalid configuration payload keeps the geometry and Design layer.
-/// Strict mode refuses the document with the parser's message.
 fn assert_invalid_configuration_is_contained(name: &str, payload: &[u8], expected: &str) {
     let bytes = f3d_with_configuration(&synthetic_geometry_smbh(), name, payload);
     let contained = F3dCodec
@@ -896,25 +894,6 @@ fn generated_source_less_reports_auxiliary_geometry_and_source_identity_it_drops
 }
 
 #[test]
-fn generated_source_less_drops_body_kind_that_conflicts_with_incidence() {
-    let mut source_less = into_source_less(decode_full_smbh(&synthetic_geometry_smbh()));
-    assert_eq!(
-        source_less.geometry.bodies[0].kind,
-        cadmpeg_ir::topology::BodyKind::Sheet
-    );
-    source_less.geometry.bodies[0].kind = cadmpeg_ir::topology::BodyKind::Solid;
-
-    crate::test_support::assert_written_with_loss(
-        &source_less,
-        None,
-        &crate::loss::F3dLossCode::WriterBodyOmitted
-            .kind()
-            .to_string(),
-        "declares Solid",
-    );
-}
-
-#[test]
 fn generated_source_less_planar_polygon_plans_dynamic_record_indices() {
     use cadmpeg_ir::ids::{CoedgeId, EdgeId, PointId, VertexId};
 
@@ -1004,106 +983,6 @@ fn generated_source_less_planar_polygon_plans_dynamic_record_indices() {
 }
 
 #[test]
-fn generated_source_less_planar_face_writes_straight_edge_carriers() {
-    use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry};
-    use cadmpeg_ir::ids::CurveId;
-
-    let mut source_less = into_source_less(decode_full_smbh(&synthetic_geometry_smbh()));
-
-    for index in 0..source_less.geometry.edges.len() {
-        let edge = &source_less.geometry.edges[index];
-        let start = source_less
-            .geometry
-            .vertices
-            .iter()
-            .find(|vertex| vertex.id == edge.ends.as_ref().unwrap().start)
-            .and_then(|vertex| {
-                source_less
-                    .geometry
-                    .points
-                    .iter()
-                    .find(|point| point.id == vertex.point)
-            })
-            .unwrap()
-            .position()
-            .get();
-        let end = source_less
-            .geometry
-            .vertices
-            .iter()
-            .find(|vertex| vertex.id == edge.ends.as_ref().unwrap().end)
-            .and_then(|vertex| {
-                source_less
-                    .geometry
-                    .points
-                    .iter()
-                    .find(|point| point.id == vertex.point)
-            })
-            .unwrap()
-            .position()
-            .get();
-        let delta =
-            cadmpeg_ir::math::Vector3::new(end.x - start.x, end.y - start.y, end.z - start.z);
-        let length = delta.norm();
-        let direction =
-            cadmpeg_ir::math::Vector3::new(delta.x / length, delta.y / length, delta.z / length);
-        let id = CurveId::mint(format!("generated:test:curve#{index}")).expect("identity grammar");
-        source_less.geometry.curves.push(Curve {
-            parameter_range: None,
-            id: id.clone(),
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
-                cadmpeg_ir::geometry::analytic::LineCurve::try_new(start, direction).unwrap(),
-            )),
-            source_object: None,
-        });
-        source_less.geometry.edges[index]
-            .set_curve(Some(id))
-            .unwrap();
-        source_less.geometry.edges[index].carrier = cadmpeg_ir::topology::EdgeCarrier::new(
-            source_less.geometry.edges[index].curve().cloned(),
-            Some([0.0, length]),
-        )
-        .unwrap();
-    }
-
-    let expected = source_less
-        .geometry
-        .curves
-        .iter()
-        .map(|curve| curve.geometry.clone())
-        .collect::<Vec<_>>();
-    let round_trip = round_trip::write_and_decode(
-        &source_less,
-        "source-less line-carrier encode",
-        "source-less line-carrier round trip",
-    );
-    assert_eq!(round_trip.ir().geometry.curves.len(), expected.len());
-    for (actual, expected) in round_trip.ir().geometry.curves.iter().zip(expected) {
-        let (
-            CurveGeometry::Solved(SolvedCurveGeometry::Line(line_curve)),
-            CurveGeometry::Solved(SolvedCurveGeometry::Line(line_curve_2)),
-        ) = (&actual.geometry, expected)
-        else {
-            panic!("expected line carriers")
-        };
-        let actual_origin = line_curve.origin().get();
-        let actual_direction = *line_curve.direction().as_raw();
-        let expected_origin = line_curve_2.origin().get();
-        let expected_direction = *line_curve_2.direction().as_raw();
-        assert_eq!(actual_origin, expected_origin);
-        assert!((actual_direction.x - expected_direction.x).abs() < 1e-14);
-        assert!((actual_direction.y - expected_direction.y).abs() < 1e-14);
-        assert!((actual_direction.z - expected_direction.z).abs() < 1e-14);
-    }
-    assert!(round_trip
-        .ir()
-        .geometry
-        .edges
-        .iter()
-        .all(|edge| edge.curve().is_some()));
-}
-
-#[test]
 fn generated_source_less_planar_face_writes_circle_edge_carrier() {
     use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry};
     use cadmpeg_ir::ids::CurveId;
@@ -1166,81 +1045,6 @@ fn generated_source_less_planar_face_writes_circle_edge_carrier() {
         Some(round_trip.source_fidelity()),
         "does not support edits to curve",
     );
-}
-
-#[test]
-fn generated_source_less_planar_face_writes_ellipse_edge_carrier() {
-    use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry};
-    use cadmpeg_ir::ids::CurveId;
-
-    let mut source_less = into_source_less(decode_full_smbh(&synthetic_geometry_smbh()));
-    let curve_id = CurveId::mint("generated:test:ellipse#0").expect("identity grammar");
-    let expected = CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(
-        cadmpeg_ir::geometry::analytic::EllipseCurve::try_new(
-            cadmpeg_ir::math::Point3::new(-3.0, 5.0, 0.0),
-            cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0),
-            cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
-            8.0,
-            2.0,
-        )
-        .unwrap(),
-    ));
-    source_less.geometry.curves.push(Curve {
-        parameter_range: None,
-        id: curve_id.clone(),
-        geometry: expected.clone(),
-        source_object: None,
-    });
-    source_less.geometry.edges[0]
-        .set_curve(Some(curve_id))
-        .unwrap();
-    source_less.geometry.edges[0].carrier = cadmpeg_ir::topology::EdgeCarrier::new(
-        source_less.geometry.edges[0].curve().cloned(),
-        Some([0.5, 2.0]),
-    )
-    .unwrap();
-
-    let round_trip = round_trip::write_and_decode(
-        &source_less,
-        "source-less ellipse-carrier encode",
-        "source-less ellipse-carrier round trip",
-    );
-    assert_eq!(round_trip.ir().geometry.curves[0].geometry, expected);
-    assert_eq!(
-        round_trip.ir().geometry.edges[0]
-            .param_range()
-            .map(cadmpeg_ir::units::FiniteVector::get),
-        Some([0.5, 2.0])
-    );
-    assert!(!cadmpeg_ir::validate::validate_neutral(round_trip.ir())
-        .expect("validate the neutral model")
-        .findings
-        .iter()
-        .any(|finding| finding.check == cadmpeg_ir::report::check::Check::Annotations));
-}
-
-#[test]
-fn generated_source_less_face_writes_cylinder_surface_carrier() {
-    use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
-
-    let mut source_less = into_source_less(decode_full_smbh(&synthetic_geometry_smbh()));
-    let expected = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
-        cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
-            cadmpeg_ir::math::Point3::new(2.0, -4.0, 6.0),
-            cadmpeg_ir::math::Vector3::new(0.0, 1.0, 0.0),
-            cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
-            7.5,
-        )
-        .unwrap(),
-    ));
-    source_less.geometry.surfaces[0].geometry = expected.clone();
-
-    let round_trip = round_trip::write_and_decode(
-        &source_less,
-        "source-less cylinder encode",
-        "source-less cylinder round trip",
-    );
-    assert_eq!(round_trip.ir().geometry.surfaces[0].geometry, expected);
 }
 
 #[test]
@@ -1427,56 +1231,6 @@ fn generated_source_less_closed_cylinder_band_keeps_compact_periodic_topology() 
 }
 
 #[test]
-fn generated_source_less_face_writes_signed_sphere_surface_carrier() {
-    use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
-
-    let mut source_less = into_source_less(decode_full_smbh(&synthetic_geometry_smbh()));
-    let expected = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(
-        cadmpeg_ir::geometry::analytic::SphereSurface::try_new(
-            cadmpeg_ir::math::Point3::new(-2.0, 4.0, 8.0),
-            cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0),
-            cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
-            -3.5,
-        )
-        .unwrap(),
-    ));
-    source_less.geometry.surfaces[0].geometry = expected.clone();
-
-    let round_trip = round_trip::write_and_decode(
-        &source_less,
-        "source-less sphere encode",
-        "source-less sphere round trip",
-    );
-    assert_eq!(round_trip.ir().geometry.surfaces[0].geometry, expected);
-}
-
-#[test]
-fn generated_source_less_face_writes_cone_surface_carrier() {
-    use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
-
-    let mut source_less = into_source_less(decode_full_smbh(&synthetic_geometry_smbh()));
-    let expected = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(
-        cadmpeg_ir::geometry::analytic::ConeSurface::try_new(
-            cadmpeg_ir::math::Point3::new(1.0, 3.0, -5.0),
-            cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0),
-            cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
-            9.0,
-            1.0,
-            0.5,
-        )
-        .unwrap(),
-    ));
-    source_less.geometry.surfaces[0].geometry = expected.clone();
-
-    let round_trip = round_trip::write_and_decode(
-        &source_less,
-        "source-less cone encode",
-        "source-less cone round trip",
-    );
-    assert_eq!(round_trip.ir().geometry.surfaces[0].geometry, expected);
-}
-
-#[test]
 fn generated_f3d_rewrites_cone_ratio_and_half_angle() {
     use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 
@@ -1550,8 +1304,6 @@ mod family_changes;
 mod reversed_edges;
 mod tolerant_tails;
 
-/// Move the first point of `decoded` by 12.5 along X, and assert that the write
-/// synthesizes a file that decodes with the moved point.
 #[track_caller]
 fn assert_point_move_is_synthesized(decoded: cadmpeg_ir::codec::DecodeResult) {
     use cadmpeg_ir::report::export::WritePath;

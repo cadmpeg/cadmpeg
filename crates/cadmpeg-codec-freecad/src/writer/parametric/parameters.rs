@@ -28,14 +28,11 @@ use crate::writer::synthesis::value;
 pub(super) struct LengthValue {
     pub(super) mm: f64,
     pub(super) expression: Option<String>,
-    /// Geometry determines the length, as a reference dimension measures it.
     pub(super) driven: bool,
 }
 
-/// The parameters of a scope as the cells of one sheet.
 pub(super) struct Parameters {
     cells: BTreeMap<ParameterId, Cell>,
-    /// Why the sheet does not hold each other parameter.
     omitted: BTreeMap<ParameterId, String>,
 }
 
@@ -49,25 +46,16 @@ struct Cell {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum CellSource {
-    /// The expression of the parameter.
     Formula,
-    /// The stored value in place of the expression.
     Stored,
-    /// The stored value of a reference dimension.
     Driven,
 }
 
-/// Why a cell does not hold the expression of its parameter.
 enum Unstated {
-    /// `FreeCAD` has no form for the expression.
     NoForm(String),
-    /// The expression has no value of the quantity of the parameter, so its
-    /// stored value is no value of it either.
     NoValue(String),
 }
 
-/// The formula content of a stored value: a number in the canonical units of
-/// its quantity.
 fn literal(value: FiniteReal, quantity: Quantity) -> String {
     let number = value.get();
     match unit_factors(quantity, "rad").as_slice() {
@@ -77,8 +65,6 @@ fn literal(value: FiniteReal, quantity: Quantity) -> String {
     }
 }
 
-/// The `FreeCAD` function of the same value, for each function that has one.
-/// `FreeCAD` has no sign function.
 const fn function_name(function: Function) -> Option<&'static str> {
     Some(match function {
         Function::Sin => "sin",
@@ -104,9 +90,6 @@ const fn function_name(function: Function) -> Option<&'static str> {
     })
 }
 
-/// A Boolean expression as the condition of a `FreeCAD` conditional, which
-/// takes a number other than zero as true. Conjunctions are conditionals:
-/// `FreeCAD` has had `and`, `or`, and `not` only since 1.0.
 fn condition(
     node: &Node<ParameterRef>,
     row: &dyn Fn(&ParameterId) -> Option<usize>,
@@ -237,8 +220,6 @@ fn render(
     })
 }
 
-/// The formula of `expression` and the tree it states, or the reason where
-/// `FreeCAD` has no form for it. `row` gives the sheet row of a parameter.
 fn formula_of<'a>(
     expression: &'a Expression,
     row: &dyn Fn(&ParameterId) -> Option<usize>,
@@ -254,8 +235,6 @@ fn formula_of<'a>(
     Ok((text, node))
 }
 
-/// What a sheet cannot hold of the scope and the presentation of `parameter`,
-/// and a reference to no parameter.
 fn check(
     parameter: &DesignParameter,
     scope: &ProductDefinitionId,
@@ -321,7 +300,6 @@ impl Parameters {
             .iter()
             .map(|parameter| (&parameter.id, parameter.definition.expression()))
             .collect::<Vec<_>>();
-        // A formula supplies its evaluated value, never its input cache.
         let table = parameter_table(
             &expressions,
             |index, expression| {
@@ -432,17 +410,14 @@ impl Parameters {
         Ok(Self { cells, omitted })
     }
 
-    /// The sheet holds no parameter.
     pub(super) fn is_empty(&self) -> bool {
         self.cells.is_empty()
     }
 
-    /// The sheet holds parameter `id`.
     pub(super) fn holds(&self, id: &ParameterId) -> bool {
         self.cells.contains_key(id)
     }
 
-    /// The cell of parameter `id` holds the stored value of the parameter.
     pub(super) fn holds_stored_value(&self, id: &ParameterId) -> bool {
         self.cells
             .get(id)

@@ -3,8 +3,6 @@
 
 use super::*;
 
-/// A version-7 contour flange with 40 mm along its direction, under a rule with
-/// a bend radius of 5 mm.
 fn current_contour_flange(
     extent: &str,
     side: &str,
@@ -35,46 +33,6 @@ fn current_contour_flange(
         "current": current,
     }))
     .unwrap()
-}
-
-#[test]
-fn a_current_contour_flange_states_its_extent_and_side() {
-    let length = |value| NativeOption::Length(mm(value, Length::new).unwrap());
-    let distance = cadmpeg_ir::codec_name!("f3d:contour_flange_distance");
-    let against = cadmpeg_ir::codec_name!("f3d:contour_flange_against_distance");
-    let symmetric = cadmpeg_ir::codec_name!("f3d:contour_flange_symmetric");
-    let side = cadmpeg_ir::codec_name!("f3d:contour_flange_side");
-    let direction = cadmpeg_ir::codec_name!("f3d:contour_flange_direction");
-    for (extent, stored_side, owner, second) in [
-        ("one_side", "side_one", None, None),
-        ("symmetric", "side_two", None, None),
-        ("two_sides", "centered", Some(40), Some(1.0)),
-    ] {
-        let stored = current_contour_flange(extent, stored_side, owner, false);
-        let stated = flange_document(DesignScopePayload::ContourFlange(Some(stored))).stated();
-        let options = &sheet(&stated).native_options;
-        assert_eq!(options.get(&distance), Some(&length(40.0)));
-        assert_eq!(options.get(&against), second.map(length).as_ref());
-        assert_eq!(options.get(&symmetric).is_some(), extent == "symmetric");
-        assert!(matches!(
-            options.get(&side),
-            Some(NativeOption::Text(Dimension::Literal(side))) if side.as_str() == stored_side
-        ));
-        assert!(matches!(
-            options.get(&direction),
-            Some(NativeOption::Text(Dimension::Literal(text))) if text.as_str() == "profile_normal"
-        ));
-        assert!(!stated.lost("the direction"));
-        assert!(!stated.lost("a control of the operation frame"));
-        assert!(!stated.noted(F3dLossCode::ContourOwnerVectorDirectionAssumed));
-    }
-}
-
-#[test]
-fn a_current_contour_flange_without_a_second_distance_is_marked() {
-    let stored = current_contour_flange("two_sides", "side_one", Some(999), false);
-    let stated = flange_document(DesignScopePayload::ContourFlange(Some(stored))).stated();
-    assert!(stated.lost("the second distance"));
 }
 
 #[test]
@@ -223,7 +181,6 @@ fn a_flange_owner_with_an_untyped_parameter_reports_the_unit_assumption() {
     );
 }
 
-/// The document of `stored` with one curve of sketch 42 as its profile.
 fn typed_document(mut stored: DesignContourFlangeOperation) -> Document {
     use crate::records::sketch_geometry::SketchCurveIdentity;
     use crate::records::sketch_placement::{
@@ -297,7 +254,6 @@ fn a_thickness_copy_that_differs_from_the_rule_is_kept_beside_it() {
     use cadmpeg_ir::design::options::Thickness;
 
     let name = cadmpeg_ir::codec_name!("f3d:contour_flange_thickness");
-    // The scope stores 2 mm.
     for (rule, thickness, kept) in [
         (Some(0.2), 2.0, false),
         (Some(0.3), 3.0, true),

@@ -7,10 +7,12 @@
 //! walk down an evaluation's chain of bases, so no state is materialized.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use cadmpeg_core::parallelism::Schedule;
+use cadmpeg_core::CodecError;
 
+use crate::design::edit::{EditError, ExtentIndex};
 use crate::design::evaluation::{CurrentState, Evaluation, StateBase, StateDelta};
 use crate::design::names::NameEntry;
 use crate::design::refs::EntityRef;
@@ -18,7 +20,6 @@ use crate::design::selection::OccurrencePath;
 use crate::document::{CadIr, Topology};
 use crate::ids::{BodyId, ProductDefinitionId};
 use crate::index::FastBuildHasher;
-use crate::topology::EdgeCarrier;
 
 use super::records::PositionKey;
 use super::resolved::{records, Arena};
@@ -26,13 +27,11 @@ use super::resolved::{records, Arena};
 type FastMap<K, V> = HashMap<K, V, FastBuildHasher>;
 type FastSet<T> = HashSet<T, FastBuildHasher>;
 
-/// The records of one `Topology`, by id.
 fn entities(topology: &Topology) -> FastMap<&str, (Arena, Option<usize>)> {
     let topology_records = records(topology);
     let mut map =
         FastMap::with_capacity_and_hasher(topology_records.len(), FastBuildHasher::default());
     for (arena, id, offset) in topology_records {
-        // Preserve first-match scans for ambiguous IDs during validation.
         map.entry(id)
             .and_modify(|entry| *entry = (arena, None))
             .or_insert((arena, Some(offset)));
@@ -40,35 +39,28 @@ fn entities(topology: &Topology) -> FastMap<&str, (Arena, Option<usize>)> {
     map
 }
 
-/// One evaluation's own records and removals.
 struct Layer<'a> {
     evaluation: &'a Evaluation,
     entities: FastMap<&'a str, (Arena, Option<usize>)>,
     removed: FastSet<&'a str>,
 }
 
-/// The extent of one current state: the records its bodies reach.
 pub(super) struct Extent<'a> {
     pub(super) scope: &'a str,
     pub(super) state: &'a CurrentState,
     pub(super) records: FastSet<&'a str>,
 }
 
-/// The records one `instance_bodies` entry of the current geometry reaches.
 pub(super) struct Instance<'a> {
     pub(super) path: &'a OccurrencePath,
     pub(super) records: HashSet<&'a str>,
 }
 
-/// What the bodies of one scope or one product definition reach.
 enum Reached<'a> {
-    /// The records of the unproduced bodies and the extent of each current
-    /// state.
     Scope(FastSet<&'a str>, Vec<Arc<Extent<'a>>>),
     Definition(Vec<Instance<'a>>),
 }
 
-/// The resolved states of a document's evaluations and current states.
 pub(in crate::validate) struct States<'a> {
     ir: &'a CadIr,
     geometry: FastMap<&'a str, (Arena, Option<usize>)>,
@@ -77,19 +69,16 @@ pub(in crate::validate) struct States<'a> {
     extents_by_scope: FastMap<&'a str, Vec<usize>>,
     extent_by_scope_position: FastMap<(&'a str, PositionKey<'a>), usize>,
     pub(super) instances: Vec<Instance<'a>>,
-    /// The records the unproduced bodies of each scope reach.
     unproduced: FastMap<&'a str, FastSet<&'a str>>,
+    /// Why the records that some bodies reach could not be read.
+    refused: Option<EditError>,
 }
 
-/// A stored evaluation's chain of deltas, from its own down.
 pub(super) struct Chain<'s, 'a> {
-    /// Each delta's records and the records it removes from its base.
     pub(super) layers: Vec<(&'a Topology, &'s FastSet<&'a str>)>,
-    /// The current state's extent the chain ends on, where it ends on one.
     pub(super) bottom: Option<&'s Extent<'a>>,
 }
 
-/// Where a lookup in an evaluation's chain stops.
 enum Bottom<'s, 'a> {
     Empty,
     Current(&'s Extent<'a>),
@@ -138,8 +127,20 @@ impl<'a> States<'a> {
         let mut instances: Vec<Instance<'a>> = Vec::new();
         let mut unproduced: FastMap<&'a str, FastSet<&'a str>> =
             FastMap::with_capacity_and_hasher(ir.design.scopes.len(), FastBuildHasher::default());
-        if has_extents {
-            let reach = Reach::new(&ir.geometry);
+        let mut refused = None;
+        let index = has_extents.then(|| ExtentIndex::new(&ir.geometry));
+        let index = index.transpose().unwrap_or_else(|error| {
+            refused = Some(error);
+            None
+        });
+        if let Some(index) = index {
+            let refusal = OnceLock::new();
+            let reached_from = |bodies: &mut dyn Iterator<Item = &'a BodyId>| {
+                index.ids(bodies).unwrap_or_else(|error| {
+                    refusal.get_or_init(|| error);
+                    Vec::new()
+                })
+            };
             let scopes = &ir.design.scopes;
             let definitions = &ir.model.product_definitions;
             let reached = workers.when(scopes.len() + definitions.len() >= 4).map(
@@ -148,7 +149,9 @@ impl<'a> States<'a> {
                     None => {
                         let scope = &scopes[at];
                         Reached::Scope(
-                            reach.reached_from(&scope.unproduced),
+                            reached_from(&mut scope.unproduced.iter())
+                                .into_iter()
+                                .collect(),
                             scope
                                 .current
                                 .iter()
@@ -156,7 +159,9 @@ impl<'a> States<'a> {
                                     Arc::new(Extent {
                                         scope: scope.definition.as_str(),
                                         state,
-                                        records: reach.reached_from(&state.bodies),
+                                        records: reached_from(&mut state.bodies.iter())
+                                            .into_iter()
+                                            .collect(),
                                     })
                                 })
                                 .collect(),
@@ -168,7 +173,9 @@ impl<'a> States<'a> {
                             .iter()
                             .map(|entry| Instance {
                                 path: &entry.occurrence,
-                                records: reach.reached_from(&entry.bodies).into_iter().collect(),
+                                records: reached_from(&mut entry.bodies.iter())
+                                    .into_iter()
+                                    .collect(),
                             })
                             .collect(),
                     ),
@@ -186,6 +193,7 @@ impl<'a> States<'a> {
                     Reached::Definition(found) => instances.extend(found),
                 }
             }
+            refused = refusal.into_inner();
         }
         let mut extents_by_scope: FastMap<&'a str, Vec<usize>> =
             FastMap::with_capacity_and_hasher(ir.design.scopes.len(), FastBuildHasher::default());
@@ -206,10 +214,21 @@ impl<'a> States<'a> {
             extent_by_scope_position,
             instances,
             unproduced,
+            refused,
         }
     }
 
-    /// Whether `entity` is a record the unproduced bodies of `scope` reach.
+    /// Checks that the records of each current state could be read.
+    ///
+    /// # Errors
+    ///
+    /// Returns the refusal of the reference walk.
+    pub(in crate::validate) fn check_read(&self) -> Result<(), CodecError> {
+        self.refused
+            .as_ref()
+            .map_or(Ok(()), |refused| Err(CodecError::malformed(refused)))
+    }
+
     pub(super) fn unproduced_holds(&self, scope: &str, entity: &EntityRef) -> bool {
         self.geometry_holds(entity)
             && self
@@ -218,21 +237,18 @@ impl<'a> States<'a> {
                 .is_some_and(|records| records.contains(entity.id()))
     }
 
-    /// The extent of `scope`'s current state at `at`.
     fn extent_ref(&self, scope: &str, at: PositionKey<'_>) -> Option<&Extent<'a>> {
         self.extent_by_scope_position
             .get(&(scope, at))
             .map(|&i| self.extents[i].as_ref())
     }
 
-    /// The extent of `scope`'s current state at `at`.
     pub(super) fn extent(&self, scope: &str, at: PositionKey<'_>) -> Option<Arc<Extent<'a>>> {
         self.extent_by_scope_position
             .get(&(scope, at))
             .map(|&i| self.extents[i].clone())
     }
 
-    /// Every current-state extent of `scope`, in arena order.
     pub(super) fn extents_for_scope(&self, scope: &str) -> Vec<Arc<Extent<'a>>> {
         self.extents_by_scope
             .get(scope)
@@ -241,8 +257,6 @@ impl<'a> States<'a> {
             })
     }
 
-    /// Every entity of the current geometry within `extents` that
-    /// `Design.names` names, with its entry.
     pub(super) fn extent_table(
         &self,
         extents: &[Arc<Extent<'a>>],
@@ -260,13 +274,10 @@ impl<'a> States<'a> {
             .collect()
     }
 
-    /// Whether the geometry holds the entity in its arena.
     pub(super) fn geometry_holds(&self, entity: &EntityRef) -> bool {
         self.geometry.get(entity.id()).map(|entry| entry.0) == Some(Arena::of_entity(entity).0)
     }
 
-    /// Whether the resolved state of a stored evaluation holds the entity in
-    /// its arena. `None` where the chain of bases does not resolve.
     pub(super) fn holds(&self, evaluation: &str, entity: &EntityRef) -> Option<bool> {
         self.holds_id(evaluation, Arena::of_entity(entity).0.label(), entity.id())
     }
@@ -357,8 +368,6 @@ impl<'a> States<'a> {
         None
     }
 
-    /// Every entity the resolved state of a stored evaluation names, with its
-    /// entry. `None` where the chain of bases does not resolve.
     pub(super) fn table(&self, evaluation: &str) -> Option<BTreeMap<&'a EntityRef, &'a NameEntry>> {
         let mut seen: BTreeMap<&'a EntityRef, Option<&'a NameEntry>> = BTreeMap::new();
         let mut at = self.layers.get(evaluation)?;
@@ -389,15 +398,10 @@ impl<'a> States<'a> {
         )
     }
 
-    /// The current geometry.
     pub(super) const fn geometry(&self) -> &'a Topology {
         &self.ir.geometry
     }
 
-    /// The deltas of a stored evaluation's chain of bases, its own first, each
-    /// with the records it removes from its base, and the extent the chain
-    /// ends on where it ends on a current state. `None` where the chain does
-    /// not resolve.
     pub(super) fn chain(&self, evaluation: &str) -> Option<Chain<'_, 'a>> {
         let mut chain = Chain {
             layers: Vec::new(),
@@ -422,8 +426,6 @@ impl<'a> States<'a> {
         None
     }
 
-    /// The instance paths with bodies in the resolved state of a stored
-    /// evaluation, down to the first base outside the evaluations.
     pub(super) fn instance_paths(&self, evaluation: &str) -> Vec<&'a OccurrencePath> {
         let (paths, _) = self.merged(evaluation, |delta| &delta.instance_bodies);
         paths
@@ -432,8 +434,6 @@ impl<'a> States<'a> {
             .collect()
     }
 
-    /// The owner of each occurrence that the resolved state of a stored
-    /// evaluation restates in `members`.
     pub(super) fn members(&self, evaluation: &str) -> BTreeMap<&'a str, &'a ProductDefinitionId> {
         let (members, _) = self.merged(evaluation, |delta| &delta.members);
         members
@@ -442,8 +442,6 @@ impl<'a> States<'a> {
             .collect()
     }
 
-    /// The paths with a pose in the resolved state of a stored evaluation,
-    /// the poses of the current state its chain ends on included.
     pub(super) fn pose_paths(&self, evaluation: &str) -> Vec<&'a OccurrencePath> {
         let (mut poses, bottom) = self.merged(evaluation, |delta| &delta.poses);
         if let Some(extent) = bottom {
@@ -457,9 +455,6 @@ impl<'a> States<'a> {
             .collect()
     }
 
-    /// Each key of one delta map in a stored evaluation's chain, with its
-    /// entry in the topmost delta that states it (`None` removes it), and the
-    /// current state's extent the chain ends on, where it ends on one.
     fn merged<K: Ord, V>(
         &self,
         evaluation: &str,
@@ -497,64 +492,5 @@ impl<'a> States<'a> {
     }
 }
 
-/// The child records of each record of one `Topology`, through the parent
-/// pointers and the edges, vertices, and carriers they use.
-struct Reach<'a> {
-    children: FastMap<&'a str, Vec<&'a str>>,
-}
-
-impl<'a> Reach<'a> {
-    fn new(topology: &'a Topology) -> Self {
-        let cap = topology.regions.len()
-            + topology.shells.len()
-            + topology.faces.len()
-            + topology.loops.len()
-            + topology.coedges.len()
-            + topology.edges.len();
-        let mut children: FastMap<&'a str, Vec<&'a str>> =
-            FastMap::with_capacity_and_hasher(cap, FastBuildHasher::default());
-        let mut add =
-            |parent: &'a str, child: &'a str| children.entry(parent).or_default().push(child);
-        for region in &topology.regions {
-            add(region.body.as_str(), region.id.as_str());
-        }
-        for shell in &topology.shells {
-            add(shell.region.as_str(), shell.id.as_str());
-            for member in &shell.members {
-                add(shell.id.as_str(), member.as_str());
-            }
-        }
-        for face in &topology.faces {
-            add(face.shell.as_str(), face.id.as_str());
-            add(face.id.as_str(), face.surface.as_str());
-        }
-        for record in &topology.loops {
-            add(record.face.as_str(), record.id.as_str());
-        }
-        for coedge in &topology.coedges {
-            add(coedge.owner_loop.as_str(), coedge.id.as_str());
-            add(coedge.id.as_str(), coedge.edge.as_str());
-        }
-        for edge in &topology.edges {
-            if let Some(ends) = &edge.ends {
-                add(edge.id.as_str(), ends.start.as_str());
-                add(edge.id.as_str(), ends.end.as_str());
-            }
-            if let EdgeCarrier::Curve(curve) | EdgeCarrier::Bounded(curve, _) = &edge.carrier {
-                add(edge.id.as_str(), curve.as_str());
-            }
-        }
-        Self { children }
-    }
-
-    fn reached_from(&self, bodies: impl IntoIterator<Item = &'a BodyId>) -> FastSet<&'a str> {
-        let mut found = FastSet::with_hasher(FastBuildHasher::default());
-        let mut stack: Vec<&'a str> = bodies.into_iter().map(BodyId::as_str).collect();
-        while let Some(record) = stack.pop() {
-            if found.insert(record) {
-                stack.extend(self.children.get(record).into_iter().flatten().copied());
-            }
-        }
-        found
-    }
-}
+#[cfg(test)]
+mod tests;

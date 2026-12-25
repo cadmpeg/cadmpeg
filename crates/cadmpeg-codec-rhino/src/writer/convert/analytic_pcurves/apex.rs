@@ -5,6 +5,7 @@
 use std::f64::consts::TAU;
 
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
+use cadmpeg_ir::codec::write::parameter_line::ParameterLine;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::revolved::{RevolvedForm, RevolvedProfile};
 use cadmpeg_ir::geometry::SurfaceGeometry;
@@ -19,17 +20,12 @@ use cadmpeg_ir::topology::{
 use super::{chained, coedge_trace, is_bare_ring, joint_tolerance, position, Line, Trace};
 use crate::writer::EPS_WRITE_DEGENERATE;
 
-/// A singular trim that the writer adds to a cone face at its apex: the
-/// face, the singular edge, and the apex vertex.
 pub(in crate::writer) struct ApexTrim {
     pub(in crate::writer) face: String,
     pub(in crate::writer) edge: String,
     pub(in crate::writer) vertex: String,
 }
 
-/// The records that close a cone face at its apex: a singular edge at the
-/// apex vertex, its one coedge, and the face's loop with that coedge between
-/// the two generator lines that meet at the apex.
 pub(super) struct Apex {
     face: String,
     loop_: LoopId,
@@ -40,8 +36,6 @@ pub(super) struct Apex {
 }
 
 impl Apex {
-    /// Adds the singular edge and its coedge to `ir`, and puts the coedge in
-    /// the face's loop.
     pub(super) fn add_to(self, ir: &mut CadIr) -> ApexTrim {
         let geometry = &mut ir.geometry;
         let trim = ApexTrim {
@@ -62,21 +56,6 @@ impl Apex {
     }
 }
 
-/// The apex trim of a cone face and the traces of its loop. The face lies
-/// on a cone, states one loop with no stated vertex use, and every
-/// coedge's trace is the parameter line of a line along a generator or a
-/// circle about the axis. One coedge ends and the next starts at a vertex
-/// within the joint tolerance of the cone's apex, which only lines along
-/// generators reach, at exactly one place in the loop. The singular edge
-/// takes the vertex's distance from the apex as its tolerance. The traces
-/// of the loop run a net angle of more than zero and less than one turn,
-/// so that the two lines lie on two generators, and no trace passes the
-/// apex height in `v`, so that the apex trim lies on a side of the written
-/// patch. The apex coedge follows the line that ends at the apex and runs
-/// at the apex height through the opposite of that net angle, so that the
-/// loop closes. The face has no apex trim where an identity of the apex
-/// edge, of its coedge or of a pcurve of the loop is taken, or where the
-/// loop with the apex coedge does not close in the parameters.
 pub(super) fn trim(
     ctx: &DecodeContext<'_>,
     index: &ModelIndex<'_>,
@@ -207,10 +186,12 @@ pub(super) fn trim(
         Trace::Line(Line {
             coedge: coedge_id.clone(),
             sense: Sense::Forward,
-            from: 0.0,
-            to: travel.abs(),
-            start: Point2::new(arrival.u, height),
-            rate: Point2::new(-travel.signum(), 0.0),
+            image: ParameterLine::new(
+                [0.0, travel.abs()],
+                0.0,
+                Point2::new(arrival.u, height),
+                Point2::new(-travel.signum(), 0.0),
+            ),
         }),
     );
     let Some(chain) = chained(index.ir(), form, traced) else {

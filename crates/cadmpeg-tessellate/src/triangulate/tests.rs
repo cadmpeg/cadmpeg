@@ -62,10 +62,6 @@ fn a_concave_ring_keeps_its_notch() {
     assert!((area(&points, &triangles) - signed_area(&points) / 2.0).abs() < 1e-12);
 }
 
-/// The parameter-plane rings of a planar face of the STEP Tools st203-bapl
-/// sample: an outer ring and 25 holes in aligned rows, where bridges pass
-/// through other holes' corners and several meet at one vertex. The first
-/// line is the outer ring; each ring lists `u v` pairs separated by `;`.
 const PLATE_WITH_HOLES: &str = include_str!("plate_with_holes.txt");
 
 #[test]
@@ -104,8 +100,6 @@ fn holes_bridged_to_one_vertex_leave_their_area_uncovered() {
     );
 }
 
-/// Ear clipping that checks every corner from the start of the ring each
-/// time it clips.
 fn clip_rescanning(points: &[Uv], mut ring: Vec<usize>) -> Vec<[usize; 3]> {
     let mut triangles = Vec::new();
     while ring.len() > 3 {
@@ -178,7 +172,6 @@ fn star(
         .collect()
 }
 
-/// Numbers in `[0, 1)`, the same in each run.
 fn random_numbers() -> impl FnMut() -> f64 {
     let mut state = 0x9e37_79b9_7f4a_7c15_u64;
     move || {
@@ -195,8 +188,6 @@ fn remembered_blockers_clip_the_ears_a_full_rescan_clips() {
     let mut clipped = 0;
     for case in 0..400_u32 {
         let mut points = Vec::new();
-        // Coarse grids repeat and align vertices; fine ones keep the ring
-        // simple.
         let step = [1e-9, 0.05, 0.25][usize::try_from(case % 3).unwrap()];
         let count = 4 + case % 60;
         let outer = star(
@@ -217,7 +208,6 @@ fn remembered_blockers_clip_the_ears_a_full_rescan_clips() {
             })
             .collect();
         let rings = if case % 5 == 4 {
-            // A ring through arbitrary vertices crosses itself.
             vec![(0..count)
                 .map(|_| {
                     points.push([(8.0 * random()).round(), (8.0 * random()).round()]);
@@ -238,14 +228,12 @@ fn remembered_blockers_clip_the_ears_a_full_rescan_clips() {
     assert!(clipped > 5_000, "{clipped}");
 }
 
-/// The triangles of `ring`, whose limit is its own length.
 fn cut(ring: &[Point3]) -> Vec<[usize; 3]> {
     let mut triangles = Vec::new();
     assert!(polygon(ring, ring.len(), &mut triangles));
     triangles
 }
 
-/// Twice the area vector of each triangle of `ring`.
 fn turns(ring: &[Point3], triangles: &[[usize; 3]]) -> Vec<Vector3> {
     triangles
         .iter()
@@ -258,7 +246,6 @@ fn a_polygon_that_fans_from_its_first_vertex_keeps_the_fan() {
     let notch = [[2.0, 1.0], [4.0, 4.0], [0.0, 4.0], [0.0, 0.0], [4.0, 0.0]];
     let ring = notch.map(|[x, y]| Point3::new(x, 7.0, y));
     assert_eq!(cut(&ring), [[0, 1, 2], [0, 2, 3], [0, 3, 4]]);
-    // A vertex on a side gives a triangle with no area.
     let split = [[0.0, 0.0], [1.0, 0.0], [2.0, 0.0], [2.0, 2.0]];
     let ring = split.map(|[x, y]| Point3::new(x, y, 0.0));
     assert_eq!(cut(&ring), [[0, 1, 2], [0, 2, 3]]);
@@ -285,8 +272,6 @@ fn a_concave_polygon_is_cut_inside_its_sides_in_each_plane_and_direction() {
             let whole = turns.iter().fold(Vector3::new(0.0, 0.0, 0.0), |sum, turn| {
                 Vector3::new(sum.x + turn.x, sum.y + turn.y, sum.z + turn.z)
             });
-            // Triangles that all turn one way and add up to the area of the
-            // ring, 10 in its own plane coordinates, lie inside it.
             assert!(turns.iter().all(|turn| dot(*turn, whole) > 0.0));
             let largest = [whole.x, whole.y, whole.z]
                 .into_iter()
@@ -296,8 +281,6 @@ fn a_concave_polygon_is_cut_inside_its_sides_in_each_plane_and_direction() {
     }
 }
 
-/// `ring` is cut into `n - 2` triangles that have each side of it once and
-/// whose areas, each taken positive, add up to the area of the ring.
 #[track_caller]
 fn assert_covers(ring: &[Uv]) {
     let raised: Vec<Point3> = ring
@@ -347,7 +330,6 @@ fn the_triangles_of_a_polygon_add_up_to_its_area() {
     let mut random = random_numbers();
     for case in 0..600_u32 {
         let mut points = Vec::new();
-        // The grid keeps the products exact and the ring simple.
         let step = 1.0 / 1024.0;
         star(
             &mut random,

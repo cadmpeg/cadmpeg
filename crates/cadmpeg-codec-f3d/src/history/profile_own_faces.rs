@@ -30,21 +30,14 @@ use crate::records::topology::face::DesignFaceOperand;
 pub(crate) struct Inputs<'a> {
     pub(crate) groups: &'a [DesignConstructionOperandGroup],
     pub(crate) operands: &'a mut [DesignFaceOperand],
-    /// The faces that the recipes of operands name, not charged yet.
     pub(crate) own_names: &'a mut Vec<OwnNameFace>,
     pub(crate) histories: &'a [AsmHistory],
     pub(crate) scope_histories: &'a HashMap<String, String>,
-    /// The groups whose transition states a face set, though they stay native.
     pub(crate) contradicted: &'a HashSet<String>,
     pub(crate) linear_tolerance: f64,
     pub(crate) angular_tolerance: f64,
 }
 
-/// Give each member without a face, of an Extrude profile group that every
-/// other rule leaves native, the planar face that the first prefix operand of
-/// its recipe names. A group whose members then each have a face of their own
-/// is the profile. `losses` then drops the notes that keep it native, and
-/// restates the one of a transition that states another face set.
 pub(crate) fn bind(
     ctx: &DecodeContext<'_>,
     extrusions: &mut [Extrusion<'_>],
@@ -85,8 +78,6 @@ pub(crate) fn bind(
         let Some(topology) = history.topology(previous) else {
             continue;
         };
-        // A Join or a Cut from the profile plane replaces its profile face.
-        // Another Extrude can keep the profile face and delete another piece.
         let replaces_profile = matches!(
             extrusion.travel.operation,
             DesignExtrudeOperation::Join | DesignExtrudeOperation::Cut
@@ -127,10 +118,6 @@ pub(crate) fn bind(
     Ok(())
 }
 
-/// Select the named face of each of `members` that has none. `deleted` holds the
-/// faces that an operation deletes when it replaces its profile faces, else none.
-/// Whether a member takes a face: a face that another member has or names
-/// selects nothing, and faces of several planes select none.
 fn name_faces(
     members: &[usize],
     input: &mut Inputs<'_>,
@@ -172,7 +159,6 @@ fn name_faces(
                 continue;
             }
         };
-        // A profile face is planar and borders the faces of each prefix operand.
         if super::topology_rows::plane_of_face(topology, face).is_some()
             && OperandLanes::of(operand, topology, &mut queries)
                 .is_some_and(|lanes| lanes.fit(&[face], topology, &mut queries) == LaneFit::Touches)
@@ -199,7 +185,6 @@ fn name_faces(
     true
 }
 
-/// The one face of each of `members`, where no two have the same one.
 fn member_faces(members: &[usize], operands: &[DesignFaceOperand]) -> Option<Vec<i64>> {
     let mut seen = HashSet::new();
     members

@@ -15,7 +15,7 @@ use crate::entities::structure::{
     array_base_type, flow_join_target_valid, placement_affine, signal_string_geometry_target,
     PlacementRejection,
 };
-use crate::global::{RealPrecision, ResolvedGlobal};
+use crate::global::{MatrixContext, ResolvedGlobal};
 use crate::graph::expectation::{ExpectationLabel, ReferenceExpectation};
 use crate::graph::{ParameterResolver, ReferenceEdge, ReferenceKind};
 use crate::parameter::{
@@ -76,7 +76,6 @@ impl Serialize for CardId {
 
 impl Serialize for NativeCard<'_> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        // Members follow canonical record order, `id` and then ascending keys.
         #[derive(Serialize)]
         struct Wire<'a> {
             id: CardId,
@@ -1146,17 +1145,10 @@ struct NativeUnitsData {
     owners: Vec<String>,
 }
 
-/// The product-occurrence record and the one route that builds it.
-///
-/// The fields are private to this module, so `role` and `instance_path` cannot
-/// be set independently: [`NativeProductOccurrence::new`] derives both from the
-/// instance path and the optional member, and the id from the same path.
 mod occurrence {
     use cadmpeg_core::text::write_separated;
     use serde::{Serialize, Serializer};
 
-    /// What one product occurrence record is: the assembly root, a nested
-    /// occurrence, or one member of an occurrence's definition.
     #[derive(Debug, Clone, PartialEq, Eq)]
     enum OccurrenceRole {
         Root,
@@ -1200,10 +1192,6 @@ mod occurrence {
     }
 
     impl NativeProductOccurrence {
-        /// The occurrence reached by `path`, or one member of its definition.
-        ///
-        /// The assembly root is the occurrence at the head of the path that
-        /// names no member; every other record is nested or a member.
         pub(super) fn new(
             path: &[u32],
             member: Option<u32>,
@@ -1375,8 +1363,6 @@ fn attribute_table_rows<'a>(
     }))
 }
 
-/// Collects at most one overdeclared-count verdict per Directory Entry. The
-/// first verdict a record earns is the one its loss reports.
 #[derive(Default)]
 struct OverdeclaredCounts(BTreeMap<u32, OverdeclaredCount>);
 
@@ -1725,8 +1711,6 @@ struct NativeEntity<'a> {
 
 impl Serialize for NativeEntity<'_> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        // Members follow canonical record order, `id` and then ascending keys,
-        // so the canonical writer stores the text without reordering it.
         #[derive(Serialize)]
         struct Wire<'a> {
             id: &'a str,
@@ -1832,8 +1816,7 @@ struct OccurrenceExpansion<'a, 'ctx> {
     records: &'a BTreeMap<u32, &'a ParameterRecord>,
     definitions: &'a BTreeMap<u32, OccurrenceDefinition>,
     neutral_links: &'a BTreeMap<u32, Vec<String>>,
-    length_factor: f64,
-    precision: RealPrecision,
+    matrices: MatrixContext,
     output_limit: usize,
     depth_limit: usize,
     ctx: &'a DecodeContext<'ctx>,
@@ -1874,8 +1857,7 @@ impl OccurrenceExpansion<'_, '_> {
             record,
             self.entries,
             self.records,
-            self.length_factor,
-            self.precision,
+            self.matrices,
             self.ctx,
         ) {
             Ok(placement) => placement,
@@ -1938,8 +1920,7 @@ impl OccurrenceExpansion<'_, '_> {
                 member_entry,
                 self.entries,
                 self.records,
-                self.length_factor,
-                self.precision,
+                self.matrices,
                 self.ctx,
             ) {
                 Ok(transform) => transform,
@@ -1998,7 +1979,6 @@ impl std::fmt::Display for ColonsAsUnderscores<'_> {
     }
 }
 
-/// Most records one fork of the decode context serializes.
 const SERIALIZE_CHUNK: usize = 1024;
 
 fn collect_native_items<I, T>(
@@ -2015,18 +1995,10 @@ where
     Ok(values)
 }
 
-/// Whether the decode delivers the `native.iges` arenas. A geometry-depth
-/// decode delivers none: the outputs that request it read only the neutral
-/// model and the retained source image. The analyses that charge losses and
-/// add reference edges run at every depth.
 pub(crate) fn delivers_native_arenas(ctx: &DecodeContext<'_>) -> bool {
     ctx.depth() != cadmpeg_core::decode::DecodeDepth::Geometry
 }
 
-/// The card records of every physical line outside the Directory Entry and
-/// Parameter Data sections, numbered by position among all physical lines.
-/// Each entity record locates its Directory Entry and Parameter Data cards,
-/// and the retained source image holds their bytes.
 fn native_cards<'a>(scan: &'a CardScan<'_>) -> Vec<NativeCard<'a>> {
     scan.lines
         .iter()
@@ -2209,8 +2181,6 @@ pub(crate) fn store(
             parameters: record.tokens().get(1..).unwrap_or(&[]),
         });
     }
-    // The native reading boundary is the retained trailing-group boundary
-    // clamped to the entity's primary layout.
     let clamped_primary_end = |sequence: u32, record: &ParameterRecord| {
         trailing_pointer_analysis
             .get(&sequence)
@@ -2389,8 +2359,6 @@ pub(crate) fn store(
             parameter_record: parameters,
             association_links,
             property_links,
-            // Populate these once, after native resolution appends all
-            // edges. No consumer reads the partial reference graph.
             links: Vec::new(),
             references: Vec::new(),
         };
@@ -2592,11 +2560,6 @@ pub(crate) fn store(
                     scale: parameters.and_then(|record| record.number(4)),
                 }
             } else {
-                // A Form 2 line font states the visible/blank lengths before the
-                // final hexadecimal pattern token, so the length run ends one
-                // token earlier. A record with no primary token states no
-                // length run, so the run is empty. No source-stated value is
-                // floored here.
                 let pattern_end = parameters
                     .map(|record| clamped_primary_end(entry.sequence, record))
                     .filter(|end| *end > 0)
@@ -3077,10 +3040,6 @@ pub(crate) fn store(
                 shell: closed_shell(1),
                 shell_orientation: record.and_then(|record| record.integer(2)),
                 declared_void_count: record.and_then(|record| record.integer(3)),
-                // Struct fields evaluate in written order, so the outer shell
-                // records its reference edge before any void pair records its
-                // own, pinning the serialized edge order to ascending
-                // parameter index.
                 voids: (0..count)
                     .map(|index| NativeVoidShell {
                         shell: closed_shell(4 + index * 2),
@@ -4397,8 +4356,6 @@ pub(crate) fn store(
                     clamped_primary_end(entry.sequence, record),
                     definition,
                 ),
-                // The instance has no Parameter Data record at all, which the
-                // give-up of its quarantined Parameter Data already names.
                 None => Ok(None),
             };
             let rows = match grid {
@@ -4918,9 +4875,6 @@ pub(crate) fn store(
                 id: format!("iges:presentation:view-visibility#D{}", entry.sequence),
                 source_entity: format!("iges:entity:directory#{}", entry.sequence),
                 form: entry.form,
-                // Both counts sit at fixed Parameter indices 1 and 2 for every
-                // form, so retention is unconditional; only the entity list's
-                // start moves with the view count.
                 declared_view_count: record.and_then(|record| record.integer(1)),
                 displays: (0..view_count)
                     .map(|index| {
@@ -5090,11 +5044,6 @@ pub(crate) fn store(
             let (view_count, annotation_count) = counts;
             let annotation_count_index = 2 + view_count * width;
             let declared_view_count = record.and_then(|record| record.integer(1));
-            // The annotation count's slot is fixed by the DECLARED view count
-            // under the Type 404 table, not the admitted `view_count`: on the
-            // refusal path `view_count` is 0 and index 2 holds the first view
-            // pointer, so deriving from the admitted count would retain a view
-            // pointer as a count. When the chain succeeds the two coincide.
             let declared_annotation_count = declared_view_count
                 .and_then(|count| usize::try_from(count).ok())
                 .and_then(|count| count.checked_mul(width))
@@ -5205,11 +5154,9 @@ pub(crate) fn store(
         global.global_table(),
     )?;
     let fem_entities = fem::build(directory, &by_directory, &parameter_resolver)?;
-    // Scan every definition for root-inference diagnostics, then restrict the
-    // map consumed by expansion to definitions admitted by structure.
-    let occurrence_length_factor = global
+    let occurrence_matrices = global
         .length_context()
-        .map(|context| context.length_factor_mm());
+        .map(|context| context.matrix_context());
     let mut malformed_definition_sequences = Vec::new();
     let mut all_occurrence_definitions = BTreeMap::new();
     for entry in directory
@@ -5247,15 +5194,8 @@ pub(crate) fn store(
                 None => malformed = true,
             }
         }
-        let transform = if let Some(length_factor) = occurrence_length_factor {
-            match entry_transform(
-                entry,
-                &entries,
-                &by_directory,
-                length_factor,
-                global.real_precision(),
-                ctx,
-            ) {
+        let transform = if let Some(matrices) = occurrence_matrices {
+            match entry_transform(entry, &entries, &by_directory, matrices, ctx) {
                 Ok(transform) => transform,
                 Err(error) => {
                     error.non_resource()?;
@@ -5272,11 +5212,6 @@ pub(crate) fn store(
         all_occurrence_definitions
             .insert(entry.sequence, OccurrenceDefinition { members, transform });
     }
-    // Keep parseable member lists as containment evidence even when semantic
-    // structure admission rejects their definitions. A rejected definition is
-    // not traversed below, but one of its admitted child instances must not be
-    // promoted to a root. Container-only decode passes None and retains every
-    // parseable structure record for expansion.
     let mut contained_instances = BTreeSet::new();
     for sequence in all_occurrence_definitions
         .values()
@@ -5345,7 +5280,7 @@ pub(crate) fn store(
     let mut output_truncated_at = None;
     let mut depth_truncated_at = None;
     let mut malformed_placement_sequences = std::collections::BTreeSet::new();
-    if let Some(length_factor) = occurrence_length_factor {
+    if let Some(matrices) = occurrence_matrices {
         if let Some(admission) = structure_admitted {
             for sequence in admission.placement_rejections.iter().filter_map(
                 |(sequence, reason)| match reason {
@@ -5365,8 +5300,7 @@ pub(crate) fn store(
             records: &by_directory,
             definitions: &occurrence_definitions,
             neutral_links: &occurrence_neutral_links,
-            length_factor,
-            precision: global.real_precision(),
+            matrices,
             output_limit: limits.output,
             depth_limit: limits.depth,
             ctx,

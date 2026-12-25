@@ -60,24 +60,13 @@ use cadmpeg_parasolid::xt::emitted::replay_solves::ReplaySolves;
 
 #[derive(Default)]
 struct DecodedBrep {
-    /// Representative stream header whose body is common to every merged site.
-    /// This can be present for an unresolved merge without selecting a site.
     metadata_header: Option<StreamHeader>,
     brep: Brep,
     configuration_bodies: Vec<(usize, Vec<cadmpeg_ir::ids::BodyId>)>,
-    /// The configurations whose partition the decode gave up.
     given_up_partitions: BTreeSet<usize>,
-    /// The solves of the active site's decode, which the replay of the saved
-    /// states continues.
     solves: ReplaySolves,
 }
 
-/// Decode one seekable `.sldprt` or `.sldasm` stream into IR and diagnostics,
-/// without the codec digests of the patch path ([`record_digests`]).
-///
-/// The function reads and retains the complete source image. Container framing
-/// or I/O failures return [`CodecError`]; unsupported model records are reported
-/// through the decode body when a partial result can be represented.
 pub(crate) fn decode_without_digests(
     ctx: &DecodeContext<'_>,
     token: NativeToken,
@@ -98,7 +87,6 @@ pub(crate) fn record_digests(
     crate::codec_digests::move_to_sidecar(decoded)
 }
 
-/// The decode of a retained source, with what it read of the design.
 pub(crate) fn decode_retained(
     ctx: &DecodeContext<'_>,
     token: NativeToken,
@@ -147,11 +135,6 @@ fn decode_scanned(
     if let Some(assembly) = assembly {
         assembly.apply(ctx, token, &mut decoded)?;
     }
-    // The root is stated once, after the assembly projection has added its
-    // definitions, so an assembly states its own root and no bare part root.
-    // A scoped root lists only the bodies of its current states and its
-    // unproduced bodies.
-    // Local digests are stamped after the root is complete.
     let current = if !ctx.wants(Product::ModelingHistory) && part {
         decoded
             .ir
@@ -210,10 +193,6 @@ fn decode_scan(
     )
 }
 
-/// Decode the part content of one scanned document with at most `max_workers`
-/// threads. `placed_virtual` holds the site keys of the virtual component
-/// sections the assembly places; `part` states that the document is a part,
-/// whose design the decode states.
 fn decode_scan_with_workers(
     ctx: &DecodeContext<'_>,
     token: NativeToken,
@@ -234,8 +213,6 @@ fn decode_scan_with_workers(
         )
     });
     let classification = crate::dialect::classify_layers(&scan)?;
-    // Marker identities are admitted during scanning. Compound stream identities
-    // are admitted here before B-rep and IR construction.
     let container_entities = u64_from_index(scan.compound_streams.len());
     ctx.charge_entities(container_entities, "admit SLDPRT container entities")?;
     let mut admitted_entities = 0_u64;
@@ -376,8 +353,6 @@ fn decode_scan_with_workers(
     Ok((decoded, read))
 }
 
-/// IR, what the decode read of its design, annotations, retained records with
-/// their untyped marks, and losses that one decode route built.
 struct BuiltIr {
     ir: CadIr,
     read: DesignRead,
@@ -407,8 +382,6 @@ fn append_tessellation_losses(ir: &CadIr, report: &mut DecodeBody) {
     }
 }
 
-/// Reports native `SolidWorks` graphics-body or mesh-body feature records whose
-/// geometry did not transfer through Parasolid B-rep or Parasolid `MESH` records.
 fn append_mesh_body_losses(
     ir: &CadIr,
     native: &crate::native::SldprtNative,
@@ -526,7 +499,6 @@ fn append_mesh_body_losses(
     }
 }
 
-/// The root definition of a part file: the part it holds at its top.
 pub(crate) fn root_definition_id() -> ProductDefinitionId {
     ProductDefinitionId::compose(
         &cadmpeg_ir::identity_namespace!("sldprt", "model", "product-definition"),
@@ -988,8 +960,6 @@ fn design_losses(
     Ok(())
 }
 
-/// Whether the file flags the configuration of the `id` property `id`, the
-/// partition `source_index` and the place `ordinal` as needing a rebuild.
 pub(crate) fn configuration_source_needs_update(
     source: Option<&cadmpeg_ir::document::SourceMeta>,
     (id, ordinal): (Option<&str>, u32),
@@ -1008,7 +978,6 @@ pub(crate) fn configuration_source_needs_update(
         .is_some_and(|value| value.eq_ignore_ascii_case("yes"))
 }
 
-/// The first name record at each offset of a lane.
 fn names_by_offset(
     names: &[crate::records::FeatureInputName],
 ) -> HashMap<u64, &crate::records::FeatureInputName> {
@@ -1019,7 +988,6 @@ fn names_by_offset(
     by_offset
 }
 
-/// History features without an input class by source id, in history order.
 fn unclassed_features_by_source<'a>(
     features: impl IntoIterator<Item = &'a crate::records::Feature>,
 ) -> HashMap<u32, Vec<&'a crate::records::Feature>> {
@@ -1319,7 +1287,6 @@ fn assumed_face_target_message(assumed: &crate::appearance::AssumedFaceTarget) -
     )
 }
 
-/// Collect the available Parasolid body streams, excluding auxiliary sites.
 fn active_body_streams<'a>(scan: &'a ContainerScan<'_>) -> Vec<ActiveParasolidSite<'a>> {
     let mut streams = Vec::new();
     for section in scan.sections() {
@@ -1378,11 +1345,6 @@ pub(crate) fn is_local_bodies_section(name: &str) -> bool {
 /// chain length (4).
 const MIN_LOCAL_BODY_ENTRY_LEN: usize = 18;
 
-/// Parse the per-entry `in_partition` flags of a `Config-<N>-FeatureBodies/LocalBodies`
-/// section, keyed by each chained section's `chain_len` offset (`stream.offset`).
-///
-/// Returns `None` when the section does not follow the framed entry layout
-/// through `payload.len()` (spec §3.3).
 fn local_bodies_entry_flags(payload: &[u8]) -> Option<BTreeMap<usize, u32>> {
     let entry_count = usize::try_from(View::u32_le_at(payload, 0)?).ok()?;
     if entry_count > payload.len() / MIN_LOCAL_BODY_ENTRY_LEN {
@@ -1426,11 +1388,6 @@ fn local_body_streams<'a>(
     streams
 }
 
-/// Partition the `LocalBodies` streams of `configuration` for a partition that
-/// already holds geometry: entries with stored flag `0` are untouched bodies to
-/// merge; entries with flag `1` are inputs already represented in the partition;
-/// entries with any other flag or unmatched offset are counted as untaken.
-/// Sections that do not match the framed entry layout are skipped.
 fn untouched_local_body_streams<'a>(
     scan: &'a ContainerScan<'_>,
     configuration: usize,
@@ -1472,8 +1429,6 @@ fn untouched_local_body_streams<'a>(
     (untouched, unresolved)
 }
 
-/// Decode each imported-feature body stream in `streams` as its own qualified
-/// site and merge it into `decoded`.
 fn merge_local_stream_list(
     ctx: &DecodeContext<'_>,
     streams: &[(String, ActiveParasolidSite<'_>)],
@@ -1590,8 +1545,6 @@ fn merge_local_bodies(
     merge_local_stream_list(ctx, &streams, decoded, given_up)
 }
 
-/// The part an imported-feature body stream is: one stream of a
-/// `Config-N-FeatureBodies` section, decoded alone.
 const IMPORTED_BODY_PART: &str = "imported-body-stream";
 
 /// One loss for each configuration whose partition holds no body, or that
@@ -1647,8 +1600,6 @@ fn untaken_local_bodies_losses(
         .collect()
 }
 
-/// A site states content when it holds a face, a surface, a point, or a body
-/// whose faces were lost.
 fn states_content(decoded: &Brep) -> bool {
     !decoded.faces.is_empty()
         || !decoded.surfaces.is_empty()
@@ -1656,8 +1607,6 @@ fn states_content(decoded: &Brep) -> bool {
         || !decoded.bodies.is_empty()
 }
 
-/// Gives up the Parasolid site `part` whose entity records frame and state
-/// no content. A site that holds no entity record gives up nothing.
 fn give_up_unbuilt_site(
     ctx: &DecodeContext<'_>,
     part: Part<'_>,
@@ -1677,11 +1626,6 @@ fn give_up_unbuilt_site(
     Ok(())
 }
 
-/// Decode the available Parasolid body streams into one B-rep. Returns
-/// `Ok(None)` when the streams frame but yield neither geometry nor a valid
-/// empty partition/deltas model, so the caller falls back to metadata. A
-/// framed stream that fails semantic decoding returns its error to the caller;
-/// it must not be mistaken for a metadata-only document.
 fn try_decode_brep(
     ctx: &DecodeContext<'_>,
     scan: &ScannedPart<'_, '_>,
@@ -1764,8 +1708,6 @@ fn try_decode_brep(
     let resolved_active_site = active_site
         .as_ref()
         .and_then(|active| decoded_sites.iter().position(|(site, _, _)| site == active));
-    // Without a resolved active site, this is only a deterministic merge
-    // accumulator. All site identities are qualified below.
     let selected_site = resolved_active_site.unwrap_or(0);
     let has_local_bodies = !all_local_body_streams(scan).is_empty();
     // Imported bodies stand in for an empty partition/deltas model, and for an
@@ -1897,9 +1839,6 @@ fn try_decode_brep(
             }
             configuration_bodies.push((index, copy_body_ids(&alternate.bodies)));
         }
-        // Keep only the selected source's bridge sequence namespace. Alternate
-        // configuration sites are qualified into the model but do not own the
-        // active SWIFT CadIdentifier lane.
         merge_brep(&mut decoded, alternate)?;
     }
     decoded.losses.extend(untaken_local_bodies_losses(
@@ -1929,24 +1868,18 @@ fn try_decode_brep(
     )))
 }
 
-/// The part a Parasolid site is: its streams decoded together.
 const PARASOLID_SITE_PART: &str = "parasolid-site";
 
-/// The configuration index of `section` where it holds a configuration's
-/// Parasolid partition or configuration body stream.
 fn partition_configuration(scan: &ContainerScan<'_>, section: &str) -> Option<usize> {
     (container::is_partition_section(section) || scan.is_configuration_body(section))
         .then(|| container::configuration_index(section))
         .flatten()
 }
 
-/// Whether `parts` gives up a Parasolid site.
 fn parasolid_site_given_up(parts: &[GivenUpPart]) -> bool {
     parts.iter().any(|part| part.kind() == PARASOLID_SITE_PART)
 }
 
-/// The configurations whose partition section is a given-up part: a stream,
-/// a block, the Parasolid streams of an owner, or a Parasolid site.
 fn partitions_given_up(scan: &ContainerScan<'_>, parts: &[GivenUpPart]) -> BTreeSet<usize> {
     parts
         .iter()
@@ -1962,9 +1895,6 @@ fn partitions_given_up(scan: &ContainerScan<'_>, parts: &[GivenUpPart]) -> BTree
         .collect()
 }
 
-/// The native ids of the configurations whose partition was given up: by
-/// their manifest index where the scan read manifest rows, else by their
-/// source index.
 fn configurations_given_up(
     configurations: &[Configuration],
     scan: &ContainerScan<'_>,
@@ -1996,9 +1926,6 @@ fn configurations_given_up(
         .collect()
 }
 
-/// The note of a document whose active partition is not chosen because
-/// sections that choice needs were given up; `document` names a nested
-/// document.
 fn active_partition_unread(
     scan: &ContainerScan<'_>,
     document: Option<&str>,
@@ -2021,9 +1948,6 @@ fn active_partition_unread(
     )))
 }
 
-/// The Parasolid site whose body streams are `indices` of `streams`, as a
-/// part to give up. The part is the site's first stream; the site's other
-/// streams decode with it and are given up with it.
 fn site_part<'a>(streams: &[ActiveParasolidSite<'a>], indices: &[usize]) -> Part<'a> {
     let first = &streams[indices[0]];
     let mut part = Part::at(
@@ -2138,8 +2062,6 @@ fn copy_body_ids(bodies: &[cadmpeg_ir::topology::Body]) -> Vec<cadmpeg_ir::ids::
     bodies.iter().map(|body| body.id.clone()).collect()
 }
 
-/// Bind the site's opaque record identity to every untyped surface and curve,
-/// and link the parts the site's decode gave up to that record.
 fn bind_opaque_geometry(brep: &mut Brep, source: &UnknownId) {
     for surface in &mut brep.surfaces {
         if let Some(record @ None) = crate::brep::site::surface_opaque_record(&mut surface.geometry)
@@ -2181,8 +2103,6 @@ fn bind_opaque_geometry(brep: &mut Brep, source: &UnknownId) {
 }
 
 fn merge_brep(target: &mut Brep, mut source: Brep) -> Result<(), CodecError> {
-    // Sequence links are source-local and belong only to the selected SWIFT
-    // source. Alternate configuration sequences must not enter its namespace.
     target
         .annotations
         .append(source.annotations)
@@ -2440,8 +2360,6 @@ fn retain_unresolved_appearance(
     });
 }
 
-/// The source identity of the owner of `unresolved`. An owner that the file
-/// leaves unnamed is identified by its class and the offset of its record.
 fn unresolved_source_entity(unresolved: &crate::appearance::UnresolvedAppearanceBinding) -> String {
     if unresolved.identity.trim().is_empty() {
         format!("{}@{}", unresolved.owner_class, unresolved.source_offset)
@@ -2715,12 +2633,9 @@ fn push_display_meshes_with_schedule(
     })
 }
 
-/// What the decoded partitions state of their faces, edges and bodies beside
-/// the geometry arenas.
 struct Topology {
     identities: crate::swift::TopologyIdentityIndex,
     face_identities: Vec<(cadmpeg_ir::ids::FaceId, crate::brep::PersistentFaceIdentity)>,
-    /// The source id of the feature that modified each body.
     body_modifiers: Vec<(String, u32)>,
 }
 
@@ -2893,10 +2808,6 @@ fn build_overlapped_prefix(
     }
 }
 
-/// The document of a part or assembly decode. `decoded` is the decoded
-/// partitions, absent where the document holds no partition the decode
-/// builds: the build then states the metadata, the history, and the design
-/// records, and no topology.
 fn build_ir(
     ctx: &DecodeContext<'_>,
     token: NativeToken,
@@ -2940,8 +2851,6 @@ fn build_ir(
         || stats.unresolved_face_colors != 0
         || stats.unclaimed_faces != 0
     {
-        // The builder withheld model content that the retained Parasolid
-        // blocks still hold.
         for block in scan
             .blocks
             .iter()
@@ -2957,8 +2866,6 @@ fn build_ir(
     let mut overlapped = overlapped.unwrap_or_default();
     let mut overlapped_active = true;
     let mut pmi_losses = Vec::new();
-    // Only records named by the neutral model carry provenance into a
-    // decode that leaves the native namespace out.
     let mut referenced_annotations = Annotations::default();
     let native_annotations = if ctx.wants_native("sldprt") {
         &mut annotations
@@ -3151,8 +3058,6 @@ fn build_ir(
         ctx, &histories, &mut lanes, linear,
     )?);
     crate::resolved_features::assembly::tag_mark_references(&mut lanes, &mark_spans);
-    // `bind_unresolved_detached_sketch_objects` binds these lanes again and
-    // reports their loss notes.
     crate::resolved_features::bindings::bind_scalar_operands_beside(
         ctx,
         &histories,
@@ -3292,8 +3197,6 @@ fn build_ir(
             )?,
         );
     }
-    // Marker-backed sketches can originate in either lane family. Their
-    // geometry and constraints must use the same complete lane set.
     lanes.extend(supplemental_config_lanes);
     let all_lanes = lanes;
     crate::resolved_features::split_body::enrich(ctx, &mut histories, &all_lanes, &mut pmi_losses)?;
@@ -3628,8 +3531,6 @@ fn build_ir(
         });
         let qualified_site = site.map_or_else(String::new, |site| format!("@{site}"));
         let face_color = owned_face_color.value;
-        // The site qualifier is admitted once here and appended as a key tail,
-        // so the colour id and its binding below share one proof.
         let site = cadmpeg_ir::ids::IdentityKeyTail::try_new(qualified_site).map_err(|error| {
             CodecError::malformed(format_args!(
                 "SLDPRT colour site qualifier is not identity key text: {error}"
@@ -3912,7 +3813,6 @@ fn build_ir(
         crate::history::enrich_design_classes(&mut tree_histories, &design_classes);
         let wrapped = {
             let current = crate::design_v11::faces_of(&ir.geometry, &current_bodies)
-                .into_iter()
                 .collect::<std::collections::HashSet<_>>();
             crate::brep::attrib::wrapped_face_lists(&ir.model.attributes, &current)
         };
@@ -4135,7 +4035,6 @@ fn build_ir(
         )?;
     }
     retired_states::drop_unstated(
-        ctx,
         &mut ir,
         &mut read.configurations,
         &mut annotations,
@@ -4143,13 +4042,10 @@ fn build_ir(
         &stored_partitions,
         &mut pmi_losses,
     )?;
-    // A geometry decode and an assembly state none of the sketch records that
-    // the design read made.
     let sketch_records = read.sketch_record_ids();
     annotations.retain_records_of(&ir, |owner| !sketch_records.contains(owner));
     if !geometry_only {
         pmi_losses.extend(plane_bindings.note(&read.sketches));
-        // Sort arenas for the order-sensitive loss scans that follow.
         ir.finalize();
     }
     Ok(BuiltIr {
@@ -4164,10 +4060,6 @@ fn build_ir(
     })
 }
 
-/// A standalone profile can be the only reason a file states a part root.
-/// With no history or configuration to establish that root, check for a
-/// bounded planar face. A nested transmit alone may be a solid or a face
-/// whose entire boundary was given up.
 fn has_profile_input(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan<'_>,
@@ -4232,7 +4124,6 @@ fn has_profile_input(
     Ok(false)
 }
 
-/// Keep the records that back neutral references even on a foreign write.
 fn store_referenced(
     ctx: &DecodeContext<'_>,
     token: NativeToken,
@@ -4269,9 +4160,6 @@ fn store_referenced(
     Ok(())
 }
 
-/// Build the design of a part with the rollback position its stored marks
-/// give. A failed projection gives up the design as one part without changing
-/// the document.
 fn project_design(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
@@ -4279,6 +4167,7 @@ fn project_design(
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<crate::design_v11::Projection, CodecError> {
     let reported = losses.len();
+    let (values, samples) = (&part.read.values, part.configuration_samples);
     let result = ctx.run_part(|| {
         let stated = crate::design_v11::project(ctx, ir, part, losses)?;
         ctx.charge_entities(u64_from_index(stated.added), "admit SLDPRT design records")?;
@@ -4291,6 +4180,7 @@ fn project_design(
                 &cadmpeg_ir::codec_id!("sldprt"),
             );
             ir.design = std::mem::take(&mut projection.design);
+            crate::design_v11::state_samples(ir, values, samples);
             if let Some(root) = projection.root.take() {
                 ir.model.product_definitions.push(root);
             }
@@ -4344,9 +4234,6 @@ fn finish_design_projection(
     Ok(())
 }
 
-/// The bodies of the active configuration, and the bodies that only the
-/// partitions of other configurations hold. Where the active configuration's
-/// partition was given up, no decoded body is the active configuration's.
 fn configuration_body_roles(
     ir: &CadIr,
     configuration_bodies: &[(usize, Vec<cadmpeg_ir::ids::BodyId>)],
@@ -4365,8 +4252,6 @@ fn configuration_body_roles(
     )
 }
 
-/// The bodies of the active configuration: those of the active Parasolid
-/// partition where the decode holds several, else every decoded body.
 fn active_partition_bodies(
     ir: &CadIr,
     configuration_bodies: &[(usize, Vec<cadmpeg_ir::ids::BodyId>)],
@@ -4379,9 +4264,6 @@ fn active_partition_bodies(
     decoded.filter(|body| held.contains(body)).collect()
 }
 
-/// The bodies that only the partitions of configurations that are not active
-/// hold; none where the decode holds one partition or cannot tell the active
-/// one.
 fn stored_partition_bodies(
     ir: &CadIr,
     configuration_bodies: &[(usize, Vec<cadmpeg_ir::ids::BodyId>)],
@@ -4397,7 +4279,6 @@ fn stored_partition_bodies(
         .collect()
 }
 
-/// The partition of each body of `stored`: the first partition that holds it.
 fn stored_body_partitions(
     configuration_bodies: &[(usize, Vec<cadmpeg_ir::ids::BodyId>)],
     stored: &HashSet<cadmpeg_ir::ids::BodyId>,
@@ -4411,8 +4292,6 @@ fn stored_body_partitions(
     partitions
 }
 
-/// The index of the active Parasolid partition, where the decode holds
-/// several partitions and the active one among them.
 fn active_partition(
     ir: &CadIr,
     configuration_bodies: &[(usize, Vec<cadmpeg_ir::ids::BodyId>)],
@@ -4431,7 +4310,6 @@ fn active_partition(
         .filter(|index| partitions.contains(index))
 }
 
-/// The bodies of the partitions whose index `select` admits.
 fn partition_bodies(
     configuration_bodies: &[(usize, Vec<cadmpeg_ir::ids::BodyId>)],
     select: impl Fn(usize) -> bool,
@@ -4467,9 +4345,6 @@ fn assign_native_configuration_indices(
     }
 }
 
-/// The source metadata of a document: the outer version, the active Parasolid
-/// site, the schema and description that `header` states, the previews, and the
-/// metadata that the XML members of `scan` state.
 fn source_meta(
     scan: &ContainerScan,
     classification: &crate::dialect::LayerClassification,
@@ -4673,8 +4548,6 @@ fn build_geometry_report(
     })
 }
 
-/// The losses of a decoded Parasolid B-rep: its withheld and untyped content,
-/// then the losses the builder charged.
 pub(crate) fn brep_losses(decoded: &mut Brep) -> Vec<cadmpeg_ir::report::loss::LossNote> {
     let mut taken = decoded.take_losses();
     let s = &decoded.stats;
@@ -4686,8 +4559,27 @@ pub(crate) fn brep_losses(decoded: &mut Brep) -> Vec<cadmpeg_ir::report::loss::L
         .collect();
     let loops: std::collections::BTreeMap<_, _> =
         decoded.loops.iter().map(|lp| (&lp.id, &lp.face)).collect();
+    // An edge on a point, as at the pole of a sphere, bounds one face only.
+    let points: HashSet<_> = decoded
+        .curves
+        .iter()
+        .filter(|curve| {
+            let solved = curve.geometry.solved();
+            solved.is_some_and(|curve| curve.single_point().is_some())
+        })
+        .map(|curve| &curve.id)
+        .collect();
+    let point_edges: HashSet<_> = decoded
+        .edges
+        .iter()
+        .filter(|edge| edge.curve().is_some_and(|curve| points.contains(curve)))
+        .map(|edge| &edge.id)
+        .collect();
     let mut uses = std::collections::BTreeMap::new();
     for coedge in &decoded.coedges {
+        if point_edges.contains(&coedge.edge) {
+            continue;
+        }
         if let Some(shell) = loops
             .get(&coedge.owner_loop)
             .and_then(|face| faces.get(face))
@@ -4786,8 +4678,6 @@ pub(crate) fn brep_losses(decoded: &mut Brep) -> Vec<cadmpeg_ir::report::loss::L
     losses
 }
 
-/// The note of the derived body hierarchies, naming where their bodies take
-/// their kind.
 fn derived_note(kind: crate::brep::site::DerivedKind) -> String {
     let crate::brep::site::DerivedKind {
         agreed,
@@ -4831,8 +4721,6 @@ fn derived_note(kind: crate::brep::site::DerivedKind) -> String {
     )
 }
 
-/// Retains the body stream of the active Parasolid site of a decode that
-/// projects no Parasolid geometry.
 fn retain_undecoded_site(
     ctx: &DecodeContext<'_>,
     site: &container::ActiveParasolidSite<'_>,
@@ -4866,9 +4754,6 @@ fn retain_undecoded_site(
     Ok(())
 }
 
-/// The document of a container decode. Its scope holds no model, so it
-/// states the source metadata, the active Parasolid site, and the source
-/// image, and reads no model record.
 fn build_container_ir(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan,
@@ -4905,7 +4790,6 @@ struct DesignHistoryInput<'a> {
     walked_starts: &'a crate::resolved_features::extrusion_start::WalkedStartTags,
 }
 
-/// What the design reads of the history with the lanes.
 #[derive(Default)]
 struct DesignHistory {
     read: DesignRead,
@@ -5074,8 +4958,6 @@ fn parameter_identity_lanes(
     selected
 }
 
-/// Gives each configuration whose lane states values the value of each
-/// parameter that no other parameter drives.
 fn complete_resolved_configuration_parameter_snapshots(read: &mut DesignRead) {
     for values in read.values.values_mut() {
         for parameter in &read.parameters {
@@ -5104,11 +4986,6 @@ fn mark_active_configuration(
     }
 }
 
-/// The position of the active configuration among `configurations`, each
-/// given by its name and partition index, as the document's active
-/// configuration name, else its active Parasolid block, selects it. A lone
-/// configuration is active unless the active partition is unresolved; where
-/// the active block names no configuration, only a lone one without an index.
 pub(crate) fn active_configuration_position(
     source: Option<&cadmpeg_ir::document::SourceMeta>,
     configurations: &[(Option<&str>, Option<u32>)],
@@ -5206,8 +5083,6 @@ fn assign_configuration_bodies(
             continue;
         };
         if source_counts.get(&source_index) == Some(&1) {
-            // A native record without a decoded partition keeps its body
-            // membership unresolved instead of resolving to an empty set.
             if let Some(bodies) = partition_map.remove(&source_index) {
                 configuration.bodies =
                     Some(cadmpeg_ir::members::DistinctMembers::try_from(bodies)?);
@@ -5261,9 +5136,6 @@ fn assign_configuration_bodies(
     Ok(())
 }
 
-/// Bind the active partition to the configuration the document selects as
-/// active, by its name or as the lone configuration without an index, when
-/// no configuration holds that partition, without inferring body membership.
 fn bind_active_configuration_partition(
     configurations: &mut [Configuration],
     source: Option<&cadmpeg_ir::document::SourceMeta>,
@@ -5287,16 +5159,10 @@ fn bind_active_configuration_partition(
         return None;
     }
 
-    // The container's active block and the selected configuration establish
-    // the partition identity even when that block yielded no decoded body
-    // list. Body membership remains unresolved until a decoded partition
-    // supplies its body identities.
     configurations[position].source_index = Some(active_index);
     Some((active_index, position))
 }
 
-/// Record the B-rep partition, metadata object and PMI baselines the write
-/// path compares against; see [`brep_local_sha256`].
 pub(crate) fn stamp_local_digests(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
@@ -5369,21 +5235,10 @@ pub(crate) fn stamp_local_digests(
     Ok(())
 }
 
-/// The machine-local content digest recorded as the SLDPRT `brep_local_sha256`
-/// codec digest.
-///
-/// A bitwise digest over the decoded B-rep alone: geometry, topology, and face
-/// appearances, with names, colors, tessellations, history, and every native
-/// record excluded. [`crate::writer::retained_partition`] compares it to decide
-/// whether the retained Parasolid partition may be replayed verbatim while the
-/// rest of the document is written. It carries every limitation
-/// [`cadmpeg_ir::hash::document_local_sha256`] states.
 pub(crate) fn brep_local_sha256(ctx: &DecodeContext<'_>, ir: &CadIr) -> Result<String, CodecError> {
     brep_digest(ctx, ir.tolerances, &mut ir.geometry.clone(), &ir.model)
 }
 
-/// [`brep_local_sha256`] of a document whose `geometry` can be borrowed for the
-/// digest. `geometry` is the same afterwards, also where the digest fails.
 fn brep_digest(
     ctx: &DecodeContext<'_>,
     tolerances: cadmpeg_ir::units::Tolerances,
@@ -5427,8 +5282,6 @@ fn brep_digest(
     Ok(hash?)
 }
 
-/// Exchanges the arenas that the B-rep digest covers. The list names each one, so a new arena
-/// cannot change whether the retained partition is replayed.
 fn exchange_digest_arenas(
     left: &mut cadmpeg_ir::document::Topology,
     right: &mut cadmpeg_ir::document::Topology,
@@ -5463,11 +5316,12 @@ mod digest_tests {
     use cadmpeg_ir::document::CadIr;
     use cadmpeg_ir::ids::{AppearanceBindingId, AppearanceId, BodyId, FaceId};
     use cadmpeg_ir::topology::{Body, BodyKind};
+    use cadmpeg_test_support::ids::mint;
 
     fn named_body_document() -> CadIr {
         let mut ir = CadIr::empty();
         ir.geometry.bodies.push(Body {
-            id: BodyId::mint("synthetic:test:id#digest-body").unwrap(),
+            id: mint::<BodyId>("synthetic:test:id#digest-body"),
             kind: BodyKind::default(),
             transform: None,
             name: Some("digest body".to_owned()),
@@ -5513,7 +5367,7 @@ mod digest_tests {
             .push(appearance("synthetic:test:id#face-appearance"));
         ir.model.appearance_bindings.push(binding(
             "synthetic:test:id#face-binding",
-            AppearanceTarget::Face(FaceId::mint("synthetic:test:id#digest-face").unwrap()),
+            AppearanceTarget::Face(mint::<FaceId>("synthetic:test:id#digest-face")),
             "synthetic:test:id#face-appearance",
         ));
         let original = ir.clone();
@@ -5532,7 +5386,6 @@ mod digest_tests {
         );
     }
 
-    /// The digest covers the appearances of faces, and no body display.
     #[test]
     fn digest_covers_the_appearances_of_faces_only() {
         let arena = DecodeArena::new();
@@ -5545,7 +5398,7 @@ mod digest_tests {
             .push(appearance("synthetic:test:id#face-appearance"));
         faces.model.appearance_bindings.push(binding(
             "synthetic:test:id#face-binding",
-            AppearanceTarget::Face(FaceId::mint("synthetic:test:id#digest-face").unwrap()),
+            AppearanceTarget::Face(mint::<FaceId>("synthetic:test:id#digest-face")),
             "synthetic:test:id#face-appearance",
         ));
         let mut with_body = faces.clone();
@@ -5557,7 +5410,7 @@ mod digest_tests {
             0,
             binding(
                 "synthetic:test:id#body-binding",
-                AppearanceTarget::Body(BodyId::mint("synthetic:test:id#digest-body").unwrap()),
+                AppearanceTarget::Body(mint::<BodyId>("synthetic:test:id#digest-body")),
                 "synthetic:test:id#body-appearance",
             ),
         );
@@ -5594,8 +5447,6 @@ fn preserve_source_image(
     Ok(())
 }
 
-/// Builds the metadata-only report from the same classification the report
-/// carries, including recoverable layer-identity collisions.
 fn build_container_report(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan,
@@ -5617,8 +5468,6 @@ fn build_container_report(
             .count();
     let payload_sources = scan.blocks.len() + scan.compound_streams.len();
 
-    // A given-up Parasolid site, or a given-up section that the choice of
-    // the active partition needs, states the lost geometry in its give-up.
     let geometry_given_up =
         site_given_up || !container::unread_active_partition_sections(scan).is_empty();
     let mut losses = Vec::new();
@@ -5649,8 +5498,6 @@ fn build_container_report(
         )
     });
 
-    // A given-up part that holds or can hold a Parasolid stream carries its
-    // own loss; the container is not stated to lack one.
     if !parasolid_owner_unread && !container::has_parasolid_body_stream(scan) {
         losses.push(
             SldprtLossCode::ContainerNoParasolidStream.note(

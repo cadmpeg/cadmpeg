@@ -16,9 +16,6 @@ fn with_bodies(names: &[&str]) -> Topology {
     }
 }
 
-/// [`run`] of the history `BREP.x`, which stores `x_states` and reads `x`,
-/// beside the history `BREP.y`, whose states 1 and 2 hold the point `y` at the
-/// place of their state id. The items consume `x_consumed` of `BREP.x`.
 fn run_beside_y(
     design: &Design,
     kinds: Vec<Kind>,
@@ -53,18 +50,42 @@ fn run_beside_y(
     )
 }
 
+fn hidden_body_read(head: i64, steps: Vec<(Want, Result<StateRecords, String>)>) -> HistoryRead {
+    let mut x = read(head, with_bodies(&["1"]), steps);
+    x.read.head_unnamed = BTreeSet::from([body("hidden", None).id]);
+    x
+}
+
+#[track_caller]
+fn assert_single_loss(
+    case: &str,
+    losses: &[cadmpeg_ir::report::loss::LossNote],
+    code: F3dLossCode,
+    needles: &[&str],
+) {
+    let [loss] = losses else {
+        panic!("{case}: expected one loss, got {losses:#?}");
+    };
+    assert_eq!(loss.code, code.kind(), "{case}: loss code");
+    for needle in needles {
+        assert!(
+            loss.message.contains(needle),
+            "{case}: expected {needle:?} in {:?}",
+            loss.message
+        );
+    }
+}
+
 #[test]
 fn a_body_of_the_head_that_no_body_map_pair_names_is_in_each_state_that_holds_it() {
     let design = design(&["a", "b", "c", "d"], "d", vec![body("1", None)]);
-    let mut x = read(
+    let x = hidden_body_read(
         2,
-        with_bodies(&["1"]),
         vec![
             (want(2, &[]), Ok(records(with_bodies(&["1", "hidden"])))),
             (want(1, &[]), Ok(records(with_bodies(&["1"])))),
         ],
     );
-    x.read.head_unnamed = BTreeSet::from([body("hidden", None).id]);
     let outcome = run_beside_y(
         &design,
         vec![
@@ -80,23 +101,14 @@ fn a_body_of_the_head_that_no_body_map_pair_names_is_in_each_state_that_holds_it
     let [c, b, a] = evaluations_after(&outcome, ["c", "b", "a"]);
     assert_eq!(content(c).1.records.bodies, [body("hidden", None)]);
     assert!(content(b).1.records.bodies.is_empty());
-    assert!(!content(b)
-        .1
-        .removed
-        .contains(&RecordRef::Body(body("hidden", None).id)));
-    assert!(content(a)
-        .1
-        .removed
-        .contains(&RecordRef::Body(body("hidden", None).id)));
-    let [loss] = outcome.losses.as_slice() else {
-        panic!("one loss: {:#?}", outcome.losses);
-    };
-    assert_eq!(loss.code, F3dLossCode::HistoryStateOwnerAssumed.kind());
-    assert!(
-        loss.message.contains("f3d:brep:entity#hidden")
-            && loss.message.contains(design.scope.definition.as_str()),
-        "{}",
-        loss.message
+    let hidden = RecordRef::Body(body("hidden", None).id);
+    assert!(!content(b).1.removed.contains(&hidden));
+    assert!(content(a).1.removed.contains(&hidden));
+    assert_single_loss(
+        "a_body_of_the_head_that_no_body_map_pair_names_is_in_each_state_that_holds_it",
+        &outcome.losses,
+        F3dLossCode::HistoryStateOwnerAssumed,
+        &["f3d:brep:entity#hidden", design.scope.definition.as_str()],
     );
 }
 
@@ -235,9 +247,6 @@ fn a_working_body_charges_one_loss_with_and_without_an_owner() {
     }
 }
 
-/// Whether a null key can be that of a body of the Design in the histories
-/// `BREP.x` and `BREP.y`. The state of a Base Feature with the one body
-/// entity suffix 50 lies in `BREP.y`, whose body map holds `binding`.
 fn null_keys_beside_a_base_feature(binding: Option<(u64, bool)>) -> Vec<bool> {
     let mut design = design(&["a"], "a", Vec::new());
     let suffix = NativeOption::Integer(Dimension::Literal(50));
@@ -373,12 +382,8 @@ fn a_hidden_body_that_no_stated_state_holds_charges_a_loss() {
     );
 }
 
-/// The Design stream of the body map of [`consumed_pair`].
 const PAIR_STREAM: &str = "f3d:Design/BulkStream.dat";
 
-/// The scope records `consumers` select the body of a history-only pair, and
-/// the timeline holds the records 10 and 11. A body without a known owner is
-/// in no state.
 #[test]
 fn a_consumed_body_whose_scopes_no_item_owns_stays_in_the_states_and_charges_a_loss() {
     const REMOVAL: u64 = 40;
@@ -494,7 +499,6 @@ fn a_part_of_an_item_consumes_at_the_item_that_holds_it() {
     for (stream, _) in design.scope.items.values_mut() {
         PAIR_STREAM.clone_into(stream);
     }
-    // The item 11 holds the linked scope 40.
     let parts = std::collections::HashMap::from([((PAIR_STREAM, 40), 11)]);
     for (consumers, placed) in [
         (&[40][..], Some(1)),
@@ -511,15 +515,10 @@ fn a_part_of_an_item_consumes_at_the_item_that_holds_it() {
     }
 }
 
-/// [`consumed_pair_with`] of a timeline whose items have no parts.
 fn consumed_pair(design: &Design, consumers: &[u64], owned: bool) -> Consumed {
     consumed_pair_with(design, consumers, owned, &std::collections::HashMap::new())
 }
 
-/// The consumed bodies of the one history of `design`, whose body map has one
-/// history-only pair of key 7 that `consumers` select. The current bodies of
-/// the history have one owner where `owned`. `parts` gives the item that holds
-/// each linked scope.
 fn consumed_pair_with(
     design: &Design,
     consumers: &[u64],
@@ -598,12 +597,8 @@ fn consumed_pair_with(
 fn an_unread_plain_head_state_leaves_an_earlier_state_and_charges_a_loss_for_its_unnamed_bodies() {
     let design = design(&["a", "b", "c", "d"], "d", vec![body("1", None)]);
     let x = || {
-        let mut x = read(
+        hidden_body_read(
             2,
-            Topology {
-                bodies: vec![body("1", None)],
-                ..Topology::default()
-            },
             vec![
                 (
                     want(2, &[]),
@@ -611,9 +606,7 @@ fn an_unread_plain_head_state_leaves_an_earlier_state_and_charges_a_loss_for_its
                 ),
                 (want(1, &[]), Ok(records(Topology::default()))),
             ],
-        );
-        x.read.head_unnamed = BTreeSet::from([body("hidden", None).id]);
-        x
+        )
     };
     let outcome = run_beside_y(
         &design,
@@ -633,26 +626,21 @@ fn an_unread_plain_head_state_leaves_an_earlier_state_and_charges_a_loss_for_its
         .1
         .removed
         .contains(&RecordRef::Body(body("1", None).id)));
-    let [loss] = omitted(
+    let losses = omitted(
         &design.scope.definition,
         "BREP.x",
         &Consumed::default(),
         &x().read,
         Some(&design.scope.definition),
-    )
-    .try_into()
-    .expect("one loss");
-    assert_eq!(loss.code, F3dLossCode::HistoryStateBodyOmitted.kind());
-    assert!(
-        loss.message.contains("f3d:brep:entity#hidden")
-            && loss.message.contains("its records do not transfer: test"),
-        "{}",
-        loss.message
+    );
+    assert_single_loss(
+        "an_unread_plain_head_state_leaves_an_earlier_state_and_charges_a_loss_for_its_unnamed_bodies",
+        &losses,
+        F3dLossCode::HistoryStateBodyOmitted,
+        &["f3d:brep:entity#hidden", "its records do not transfer: test"],
     );
 }
 
-/// The result of `read` on a reader of `design` with `workers` workers, which
-/// has no tail, pair, binding or body state and adds its losses to `losses`.
 fn with_reader<T>(
     ctx: &DecodeContext<'_>,
     design: &Design,
@@ -683,8 +671,6 @@ fn with_reader<T>(
     })
 }
 
-/// The reads of the history `stored`, whose current bodies are `held`,
-/// where each of two items wants its head state.
 fn head_reads(
     design: &Design,
     stored: &Stored,
@@ -745,8 +731,6 @@ fn a_history_whose_items_all_want_its_head_is_read_where_its_current_bodies_have
     );
 }
 
-/// The head is read for the hidden bodies that no body-map pair names, also
-/// where a timeline item owns the scope that selects the consumed body.
 #[test]
 fn a_history_with_a_body_that_an_unlisted_scope_selects_is_read() {
     let design = design(&["a", "b", "c"], "c", vec![body("1", None)]);
@@ -774,12 +758,10 @@ fn a_history_with_a_body_that_an_unlisted_scope_selects_is_read() {
 #[test]
 fn a_hidden_body_of_a_history_whose_items_all_want_its_head_is_in_each_state() {
     let design = design(&["a", "b", "c"], "c", vec![body("1", None)]);
-    let mut x = read(
+    let x = hidden_body_read(
         1,
-        with_bodies(&["1"]),
         vec![(want(1, &[]), Ok(records(with_bodies(&["1", "hidden"]))))],
     );
-    x.read.head_unnamed = BTreeSet::from([body("hidden", None).id]);
     let outcome = run_beside_y(
         &design,
         vec![bound(0, 1, None), bound(1, 1, None), bound(1, 2, Some(1))],
@@ -793,15 +775,11 @@ fn a_hidden_body_of_a_history_whose_items_all_want_its_head_is_in_each_state() {
         .1
         .removed
         .contains(&RecordRef::Body(body("hidden", None).id)));
-    let [loss] = outcome.losses.as_slice() else {
-        panic!("one loss: {:#?}", outcome.losses);
-    };
-    assert_eq!(loss.code, F3dLossCode::HistoryStateOwnerAssumed.kind());
-    assert!(
-        loss.message.contains("f3d:brep:entity#hidden")
-            && loss.message.contains(design.scope.definition.as_str()),
-        "{}",
-        loss.message
+    assert_single_loss(
+        "a_hidden_body_of_a_history_whose_items_all_want_its_head_is_in_each_state",
+        &outcome.losses,
+        F3dLossCode::HistoryStateOwnerAssumed,
+        &["f3d:brep:entity#hidden", design.scope.definition.as_str()],
     );
 }
 
@@ -824,13 +802,53 @@ fn a_history_with_an_unconsumed_body_whose_read_fails_leaves_the_other_states() 
     assert_eq!(content(b).1.records.points, [point("y", 1.0)]);
 }
 
-#[test]
-fn parallel_walks_retry_the_same_history_at_the_entity_limit() {
+type WalkSummary = Vec<Result<(i64, usize, Option<usize>), String>>;
+
+fn run_parallel_history_reads(
+    policy: &DecodePolicy,
+    bytes: &[u8],
+    count: usize,
+    heads: &[Option<i64>],
+    wants: &[Vec<Option<Want>>],
+    workers: usize,
+) -> (WalkSummary, u64) {
     let design = design(&["a", "b"], "b", Vec::new());
     let current = design
         .ir
         .resolved_current_state(&design.scope.definition, &design.scope.at)
         .unwrap();
+    let histories = (0..count)
+        .map(|_| History {
+            blob: HistoryBlob {
+                stream: "BREP.x",
+                width: RefWidth::Eight,
+                namespace: None,
+                history_boundary: 0,
+                source: BlobSource::Bytes(bytes),
+            },
+            name: "BREP.x",
+            space: "f3d:brep:".to_owned(),
+            states: BTreeMap::new(),
+        })
+        .collect::<Vec<_>>();
+    let held = vec![BTreeSet::new(); count];
+    let consumed = (0..count).map(|_| Consumed::default()).collect::<Vec<_>>();
+    crate::test_support::with_decode_policy(policy, |ctx| {
+        let outcomes = with_reader(ctx, &design, workers, &mut Vec::new(), |reader| {
+            reader
+                .reads(&histories, &held, heads, &consumed, wants, &current)
+                .unwrap()
+                .into_iter()
+                .map(|walk| walk.map(|w| (w.read.head, w.steps.changes.len(), w.steps.stops_at)))
+                .collect::<Vec<_>>()
+        });
+        assert_eq!(ctx.resource_refusal(), None);
+        (outcomes, ctx.usage().entities)
+    })
+}
+
+#[test]
+fn parallel_walks_retry_the_same_history_at_the_entity_limit() {
     let bytes = crate::test_support::history_stream::DesignScale {
         states: 2,
         bodies: 2,
@@ -838,42 +856,12 @@ fn parallel_walks_retry_the_same_history_at_the_entity_limit() {
         updates_per_state: 1,
     }
     .history_smbh();
-    let histories = (0..19)
-        .map(|_| History {
-            blob: HistoryBlob {
-                stream: "BREP.x",
-                width: RefWidth::Eight,
-                namespace: None,
-                history_boundary: 0,
-                source: BlobSource::Bytes(&bytes),
-            },
-            name: "BREP.x",
-            space: "f3d:brep:".to_owned(),
-            states: BTreeMap::new(),
-        })
-        .collect::<Vec<_>>();
-    let count = histories.len();
-    let held = vec![BTreeSet::new(); count];
-    let consumed = (0..count).map(|_| Consumed::default()).collect::<Vec<_>>();
-    let heads = vec![Some(3); count];
-    let wants = vec![vec![Some(want(2, &[])); count], vec![None; count]];
+    let heads = vec![Some(3); 19];
+    let wants = vec![vec![Some(want(2, &[])); 19], vec![None; 19]];
     let run = |workers, limit| {
         let mut policy = DecodePolicy::desktop();
         policy.limits.max_entities = limit;
-        crate::test_support::with_decode_policy(&policy, |ctx| {
-            let outcomes = with_reader(ctx, &design, workers, &mut Vec::new(), |reader| {
-                reader
-                    .reads(&histories, &held, &heads, &consumed, &wants, &current)
-                    .unwrap()
-                    .into_iter()
-                    .map(|walk| {
-                        walk.map(|w| (w.read.head, w.steps.changes.len(), w.steps.stops_at))
-                    })
-                    .collect::<Vec<_>>()
-            });
-            assert_eq!(ctx.resource_refusal(), None);
-            (outcomes, ctx.usage().entities)
-        })
+        run_parallel_history_reads(&policy, &bytes, 19, &heads, &wants, workers)
     };
     let full = run(1, u64::MAX);
     assert!(full.1 > 0);
@@ -886,11 +874,6 @@ fn parallel_walks_retry_the_same_history_at_the_entity_limit() {
 
 #[test]
 fn parallel_walks_match_serial_when_reach_shrinks_mid_wave() {
-    let design = design(&["a", "b"], "b", Vec::new());
-    let current = design
-        .ir
-        .resolved_current_state(&design.scope.definition, &design.scope.at)
-        .unwrap();
     let bytes = crate::test_support::history_stream::DesignScale {
         states: 4,
         bodies: 4,
@@ -898,45 +881,11 @@ fn parallel_walks_match_serial_when_reach_shrinks_mid_wave() {
         updates_per_state: 1,
     }
     .history_smbh();
-    let histories = (0..12)
-        .map(|_| History {
-            blob: HistoryBlob {
-                stream: "BREP.x",
-                width: RefWidth::Eight,
-                namespace: None,
-                history_boundary: 0,
-                source: BlobSource::Bytes(&bytes),
-            },
-            name: "BREP.x",
-            space: "f3d:brep:".to_owned(),
-            states: BTreeMap::new(),
-        })
-        .collect::<Vec<_>>();
-    let count = histories.len();
-    let held = vec![BTreeSet::new(); count];
-    let consumed = (0..count).map(|_| Consumed::default()).collect::<Vec<_>>();
-    // History 1 stops at the first want (head mismatch), shrinking `reach` inside the wave.
-    let mut heads = vec![Some(5); count];
+    let mut heads = vec![Some(5); 12];
     heads[1] = Some(999);
-    let wants = vec![
-        vec![Some(want(4, &[])); count],
-        vec![Some(want(3, &[])); count],
-    ];
-    let run = |workers| {
-        let policy = DecodePolicy::desktop();
-        crate::test_support::with_decode_policy(&policy, |ctx| {
-            with_reader(ctx, &design, workers, &mut Vec::new(), |reader| {
-                reader
-                    .reads(&histories, &held, &heads, &consumed, &wants, &current)
-                    .unwrap()
-                    .into_iter()
-                    .map(|walk| {
-                        walk.map(|w| (w.read.head, w.steps.changes.len(), w.steps.stops_at))
-                    })
-                    .collect::<Vec<_>>()
-            })
-        })
-    };
+    let wants = vec![vec![Some(want(4, &[])); 12], vec![Some(want(3, &[])); 12]];
+    let policy = DecodePolicy::desktop();
+    let run = |workers| run_parallel_history_reads(&policy, &bytes, 12, &heads, &wants, workers).0;
     let serial = run(1);
     assert!(serial[0].is_ok());
     assert!(serial[1].is_err());

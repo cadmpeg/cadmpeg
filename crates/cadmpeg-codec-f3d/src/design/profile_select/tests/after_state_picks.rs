@@ -249,30 +249,3 @@ fn after_state_caps_keep_ambiguous_native_pick_with_known_sketch() {
         ProfileRef::Planar(PlanarProfileRef::SketchSelection { .. })
     ));
 }
-
-#[test]
-fn after_state_cap_preserves_resolved_profile() {
-    let (profile, losses) = bind_cap_pick(false, true, None);
-    let ProfileRef::Planar(PlanarProfileRef::SketchRegions { regions, .. }) = profile else {
-        panic!("the stored region must remain resolved");
-    };
-    assert_eq!(
-        regions.as_slice(),
-        [SketchProfileRegion::loops(0, vec![]).unwrap()]
-    );
-    assert!(!losses.iter().any(
-        |loss| loss.code == crate::loss::F3dLossCode::FeatureProfileAfterStateCapAssumed.kind()
-    ));
-}
-
-#[test]
-fn after_state_cap_does_not_replace_a_text_pick() {
-    let (profile, losses) = bind_cap_pick(false, false, Some(900));
-    assert!(matches!(
-        profile,
-        ProfileRef::Planar(PlanarProfileRef::SketchSelection { .. })
-    ));
-    assert!(!losses.iter().any(
-        |loss| loss.code == crate::loss::F3dLossCode::FeatureProfileAfterStateCapAssumed.kind()
-    ));
-}

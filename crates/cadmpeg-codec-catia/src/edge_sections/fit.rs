@@ -6,49 +6,36 @@
 //! are within the target distance.
 
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
+use cadmpeg_ir::eval::normal_pair::NormalPair;
 use cadmpeg_ir::geometry::nurbs::NurbsCurve;
+use cadmpeg_ir::geometry::pcurve::trace::{parameter_rate, TraceNode, TraceSpan};
 use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
 use cadmpeg_ir::geometry::periods::lifted;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 
-use super::support::{tangent_components, Foot, Support};
+use super::support::{Foot, Support};
 
-/// The distance, in millimetres, between a fitted curve and the section at
-/// which a span is not split.
 pub(super) const FIT_TARGET_MM: f64 = 5.0e-5;
-/// Splits of one span between two display points.
 const SPLIT_DEPTH: usize = 7;
-/// Nodes of one fitted curve beyond its display points.
 const ADDED_NODES: usize = 256;
-/// Newton steps onto the section.
 const SECTION_STEPS: usize = 16;
-/// Largest move, in millimetres, of a settled section point.
 const SECTION_SETTLED_MM: f64 = 1.0e-7;
-/// Largest move, in millimetres, of a settled point between surfaces that
-/// touch, which do not fix it across their contact curve.
 const CONTACT_SETTLED_MM: f64 = 1.0e-5;
-/// Sine of the angle between two surfaces below which they touch.
 const CONTACT_SINE: f64 = 2.0e-2;
-/// Turn between two nodes beyond which the arc length estimate stops.
 const LARGEST_TURN: f64 = 2.5;
 
-/// A point of the section with the foot on each side.
 #[derive(Clone)]
 pub(super) struct SectionPoint {
     pub(super) point: Point3,
     pub(super) feet: Vec<Foot>,
-    /// Whether the surfaces touch here, so that they do not fix the point
-    /// across the section.
     pub(super) contact: bool,
 }
 
 impl SectionPoint {
-    /// The feet from which the feet of a near point are searched.
     pub(super) fn starts(&self) -> Vec<Option<Foot>> {
         self.feet.iter().copied().map(Some).collect()
     }
 
-    /// The unit tangent of the section, along `heading`.
     fn tangent(&self, heading: Vector3) -> Option<Vector3> {
         let direction = match self.feet.as_slice() {
             [first, second] if !self.contact => {
@@ -66,14 +53,12 @@ impl SectionPoint {
     }
 }
 
-/// The surfaces beside an edge.
 pub(super) struct Sides<'a, 'ctx, 'index, 'ir> {
     pub(super) ctx: &'a DecodeContext<'ctx>,
     pub(super) supports: Vec<&'a Support<'index, 'ir>>,
 }
 
 impl Sides<'_, '_, '_, '_> {
-    /// The point on every side nearest to `seed`.
     pub(super) fn section_point(
         &self,
         seed: Point3,
@@ -116,11 +101,9 @@ impl Sides<'_, '_, '_, '_> {
                 return Ok(last);
             }
         }
-        // The gap of two surfaces that touch still moves the point along them.
         Ok(last.filter(|at| at.contact))
     }
 
-    /// The distance from `point` to the farthest side.
     pub(super) fn distance(
         &self,
         point: Point3,
@@ -139,29 +122,21 @@ impl Sides<'_, '_, '_, '_> {
     }
 }
 
-/// The least step onto the tangent planes of both feet. Where the surfaces
-/// touch, it goes to the middle of their gap.
 fn section_step(point: Point3, first: &Foot, second: &Foot) -> (Vector3, bool) {
     let to_first = first.point.vector_from(point);
     let to_second = second.point.vector_from(point);
-    let sine = first.normal.cross(second.normal).norm();
-    if sine < CONTACT_SINE {
-        return ((to_first + to_second).scale(0.5), true);
-    }
-    let cosine = first.normal.dot(second.normal);
     let along = [to_first.dot(first.normal), to_second.dot(second.normal)];
-    let squared = sine * sine;
-    let step = first.normal.scale((along[0] - cosine * along[1]) / squared)
-        + second
-            .normal
-            .scale((along[1] - cosine * along[0]) / squared);
-    (step, false)
+    NormalPair::new([first.normal, second.normal])
+        .least_step(along, CONTACT_SINE * CONTACT_SINE)
+        .map_or_else(
+            || ((to_first + to_second).scale(0.5), true),
+            |step| (step, false),
+        )
 }
 
 #[derive(Clone)]
 struct Node {
     at: SectionPoint,
-    /// The curve passes here, which is a vertex at the ends.
     point: Point3,
     tangent: Vector3,
 }
@@ -232,18 +207,14 @@ fn cubic_weights(fraction: f64) -> [f64; 4] {
     ]
 }
 
-/// A fitted section curve.
 pub(super) struct Fit {
     pub(super) curve: NurbsCurve,
     pub(super) range: [f64; 2],
-    /// The largest measured distance to the section and to each side.
     pub(super) distance: f64,
     spans: Vec<Span>,
     knots: Vec<f64>,
 }
 
-/// Fit the section through `track`, which starts and ends at `ends`. There is
-/// no fit when its distance exceeds `largest`.
 pub(super) fn fit(
     sides: &Sides<'_, '_, '_, '_>,
     track: &[SectionPoint],
@@ -339,7 +310,6 @@ pub(super) fn fit(
     )
 }
 
-/// The knot vector of a cubic with a continuous tangent.
 fn doubled(knots: &[f64]) -> Vec<f64> {
     let mut all = Vec::new();
     for (index, &knot) in knots.iter().enumerate() {
@@ -396,7 +366,6 @@ fn nodes(track: &[SectionPoint], ends: [Point3; 2]) -> Option<Vec<Node>> {
         .collect()
 }
 
-/// The end tangent of the arc over `chord` whose other tangent is `tangent`.
 fn mirrored(chord: Vector3, tangent: Vector3) -> Option<Vector3> {
     let tangent = tangent.unit()?;
     let mirrored = chord.scale(2.0 * chord.dot(tangent)) - tangent;
@@ -407,8 +376,6 @@ fn mirrored(chord: Vector3, tangent: Vector3) -> Option<Vector3> {
     })
 }
 
-/// The parameter curve of `fit` on side `side`, with the largest measured
-/// distance between its image and the fitted curve.
 pub(super) fn parameter_curve(
     sides: &Sides<'_, '_, '_, '_>,
     fit: &Fit,
@@ -421,33 +388,25 @@ pub(super) fn parameter_curve(
     for span in &fit.spans {
         let start = poles.last().copied().unwrap_or(span.from.at.feet[side].uv);
         let end = lifted(span.to.at.feet[side].uv, start, periods);
-        let mut inner = [start, end];
-        for ((node, pole), third) in [&span.from, &span.to]
-            .into_iter()
-            .zip(&mut inner)
-            .zip([span.length / 3.0, -span.length / 3.0])
-        {
-            let Some([du, dv]) = tangent_components(node.at.feet[side].partials, node.tangent)
-            else {
-                return Ok(None);
-            };
-            *pole = Point2::new(pole.u + third * du, pole.v + third * dv);
+        let node = |t: f64, uv: Point2, end: &Node| TraceNode {
+            t,
+            uv,
+            tangent: parameter_rate(end.at.feet[side].partials, end.tangent),
+        };
+        let nodes = [
+            node(0.0, start, &span.from),
+            node(span.length, end, &span.to),
+        ];
+        if nodes.iter().any(|node| node.tangent.is_none()) {
+            return Ok(None);
         }
+        let traced = TraceSpan::between(&nodes[0], &nodes[1]);
         if poles.is_empty() {
             poles.push(start);
         }
-        let row = [start, inner[0], inner[1], end];
-        poles.extend(&row[1..]);
+        poles.extend(&traced.poles[1..]);
         for fraction in [0.25, 0.5, 0.75] {
-            let weights = cubic_weights(fraction);
-            let at = |lane: fn(Point2) -> f64| {
-                row.iter()
-                    .zip(weights)
-                    .map(|(pole, weight)| lane(*pole) * weight)
-                    .sum::<f64>()
-            };
-            let uv = Point2::new(at(|pole| pole.u), at(|pole| pole.v));
-            let Some(image) = support.point(sides.ctx, uv)? else {
+            let Some(image) = support.point(sides.ctx, traced.point(fraction))? else {
                 return Ok(None);
             };
             distance = distance.max(image.distance(span.point(fraction)));

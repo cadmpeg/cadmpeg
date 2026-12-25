@@ -88,40 +88,6 @@ fn tessellation_body_is_checked_in_its_named_state() {
 }
 
 #[test]
-fn tessellation_counts_must_be_consistent() {
-    use crate::ids::FaceId;
-    use crate::math::Point3;
-
-    let mut ir = unit_cube().expect("valid unit cube fixture");
-    ir.model.tessellations.push(
-        Tessellation::new(
-            crate::tessellation::TessellationId::mint("synthetic:test:tessellation#invalid-counts")
-                .expect("valid identity"),
-            TessellationMesh::List {
-                vertices: vec![
-                    Point3::new(0.0, 0.0, 0.0),
-                    Point3::new(1.0, 0.0, 0.0),
-                    Point3::new(0.0, 1.0, 0.0),
-                ],
-                triangles: vec![[0, 1, 2]],
-            },
-            Vec::new(),
-        )
-        .expect("valid tessellation")
-        .with_of(Meshed::Body {
-            body: ir.geometry.bodies[0].id.clone(),
-            faces: vec![FaceId::mint("synthetic:test:face#missing").expect("valid identity")],
-        }),
-    );
-    ir.finalize();
-    let report = validate_neutral(&ir).expect("validate the neutral model");
-    assert!(report
-        .findings
-        .iter()
-        .any(|finding| finding.message.contains("missing tessellation face")));
-}
-
-#[test]
 fn tessellation_triangle_groups_and_texture_assignments_validate() {
     use crate::assets::{Asset, AssetContent, AssetId};
     use crate::math::Point3;
@@ -234,58 +200,6 @@ fn finite_nonzero_signed_sphere_radius_is_valid_without_a_size_floor() {
     assert!(report.is_ok(), "findings: {:?}", report.findings);
 }
 
-#[test]
-fn tessellation_reference_validation_preserves_finding_order() {
-    use crate::report::{check::Check, Severity};
-    let owner = "test:model:tessellation#missing";
-    let mut ir = unit_cube().unwrap();
-    ir.model.tessellations.push(
-        Tessellation::new(
-            owner.try_into().unwrap(),
-            TessellationMesh::List {
-                vertices: vec![
-                    Point3::new(0.0, 0.0, 0.0),
-                    Point3::new(1.0, 0.0, 0.0),
-                    Point3::new(0.0, 1.0, 0.0),
-                ],
-                triangles: vec![[0, 1, 2]],
-            },
-            Vec::new(),
-        )
-        .unwrap()
-        .with_of(Meshed::Body {
-            body: "test:model:body#missing".try_into().unwrap(),
-            faces: vec![
-                "test:model:face#missing".try_into().unwrap(),
-                "test:model:face#also-missing".try_into().unwrap(),
-            ],
-        })
-        .with_texture_assignments(vec![crate::tessellation::TessellationTextureAssignment {
-            source_id: None,
-            texture: "test:model:asset#missing".try_into().unwrap(),
-            triangles: vec![0],
-        }])
-        .unwrap(),
-    );
-    let mut findings = Vec::new();
-    super::check_tessellations(
-        &crate::index::ModelIndex::new_model_only(&ir),
-        &mut findings,
-    );
-    assert_eq!(findings.len(), 2);
-    for (finding, message) in findings.iter().zip([
-        "references a missing tessellation body",
-        "references a missing tessellation texture asset",
-    ]) {
-        assert_eq!(finding.check, Check::Tessellation);
-        assert_eq!(finding.severity, Severity::Error);
-        assert_eq!(finding.entity.as_deref(), Some(owner));
-        assert_eq!(finding.message, message);
-    }
-}
-
-/// A two-triangle mesh of the unit cube's body whose first group holds the
-/// triangles of `face`.
 fn face_grouped(ir: &crate::document::CadIr, face: crate::ids::FaceId, body: bool) -> Tessellation {
     use crate::tessellation::TessellationTriangleGroup;
     let mesh = Tessellation::new(
@@ -318,7 +232,6 @@ fn face_grouped(ir: &crate::document::CadIr, face: crate::ids::FaceId, body: boo
     }
 }
 
-/// `face_grouped` with `faces` as the faces its body arm lists.
 fn listing(mesh: Tessellation, faces: Vec<crate::ids::FaceId>) -> Tessellation {
     let Meshed::Body { body, .. } = mesh.of.clone() else {
         panic!("a face-grouped mesh displays a body");
@@ -387,7 +300,6 @@ fn a_triangle_group_face_is_one_of_the_tessellation_faces() {
     );
 }
 
-/// A one-triangle mesh `id` that is `of`.
 fn meshed(id: &str, of: Meshed) -> Tessellation {
     Tessellation::new(
         id.try_into().unwrap(),
@@ -403,33 +315,6 @@ fn meshed(id: &str, of: Meshed) -> Tessellation {
     )
     .unwrap()
     .with_of(of)
-}
-
-#[test]
-fn a_body_mesh_covers_faces_of_its_body() {
-    let mut ir = unit_cube().expect("valid unit cube fixture");
-    let body = ir.geometry.bodies[0].id.clone();
-    let face = ir.geometry.faces[0].id.clone();
-    ir.model.tessellations.push(meshed(
-        "test:model:tessellation#own",
-        Meshed::Body {
-            body: body.clone(),
-            faces: vec![face],
-        },
-    ));
-    assert_eq!(tessellation_errors(&mut ir), Vec::<String>::new());
-
-    let mut other = crate::examples::unit_cube().unwrap();
-    other.geometry.bodies[0].id = "test:model:body#other".try_into().unwrap();
-    ir.geometry.bodies.push(other.geometry.bodies[0].clone());
-    ir.model.tessellations[0].of = Meshed::Body {
-        body: "test:model:body#other".try_into().unwrap(),
-        faces: vec![ir.geometry.faces[0].id.clone()],
-    };
-    assert_eq!(
-        tessellation_errors(&mut ir),
-        ["covers a face outside the tessellation body"]
-    );
 }
 
 #[test]

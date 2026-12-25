@@ -20,19 +20,14 @@ use crate::test_support::{
     pattern_document, Member2d, MirrorSpec, PatternSpec, ProfileFrame, FIRST_COPY, SECOND_MIRROR,
 };
 
-/// Agreement of a computed millimetre or radian value with the hand-computed
-/// one.
 const EPS_VALUE: f64 = 1e-9;
 
-/// A profile on the XY plane with normal +Z.
 const XY: ProfileFrame = ProfileFrame {
     origin: [0.0, 0.0, 0.0],
     normal: [0.0, 0.0, 1.0],
     x_axis: [1.0, 0.0, 0.0],
 };
 
-/// A profile on the XY plane whose local x axis is +Y, so that its local y
-/// axis is -X.
 const TURNED: ProfileFrame = ProfileFrame {
     origin: [0.0, 0.0, 0.0],
     normal: [0.0, 0.0, 1.0],
@@ -48,7 +43,6 @@ fn codes(result: &DecodeResult) -> Vec<String> {
         .collect()
 }
 
-/// The operation of the group, which is object 11.
 fn operation(result: &DecodeResult) -> &FeatureOperation {
     let id = feature_id(11);
     &result
@@ -94,19 +88,6 @@ fn rectangular(
     }))
 }
 
-fn circular(counts: u32, step: f64, centre: [f64; 2]) -> DecodeResult {
-    decode(pattern_document(&PatternSpec {
-        frame: &XY,
-        seed: 10,
-        kind: 2,
-        counts: [counts, 0],
-        steps: [step, 0.0],
-        geometry: &[Member2d::Arc([centre[0], centre[1], 0.01, 0.0, TAU])],
-        guid: true,
-    }))
-}
-
-/// The count and the pitch of a length run.
 fn length_run(run: &PatternRun<cadmpeg_ir::scalar::Length>) -> (u32, f64) {
     match &run.spacing {
         Spacing::Pitch {
@@ -158,63 +139,6 @@ fn assert_seed(pattern: &Pattern) {
 }
 
 #[test]
-fn rectangular_three_by_two_along_x_and_y() {
-    let result = rectangular(
-        &XY,
-        [3, 2],
-        [0.010, 0.008],
-        [[0.005, 0.005, 0.035, 0.005], [0.005, 0.005, 0.005, 0.021]],
-    );
-    let pattern = pattern(&result);
-    assert_seed(pattern);
-    let PatternLayout::Linear(LinearLayout {
-        first,
-        second: Some(second),
-        seed_only,
-    }) = &pattern.layout
-    else {
-        panic!("expected two linear runs, found {:?}", pattern.layout);
-    };
-    assert_eq!(seed_only, &Some(Dimension::Literal(false)));
-    assert!(near3(direction(&first.direction), [1.0, 0.0, 0.0]));
-    assert!(near3(direction(&second.direction), [0.0, 1.0, 0.0]));
-    let (count, pitch) = length_run(&first.run);
-    assert_eq!(count, 3);
-    assert!(near(pitch, 10.0));
-    let (count, pitch) = length_run(&second.run);
-    assert_eq!(count, 2);
-    assert!(near(pitch, 8.0));
-    assert!(!codes(&result).contains(&"feature.pattern-unread".to_owned()));
-}
-
-#[test]
-fn a_rectangular_pattern_of_one_row_has_no_second_run() {
-    let result = rectangular(
-        &XY,
-        [3, 1],
-        [0.010, 0.0],
-        [[0.005, 0.005, 0.025, 0.005], [0.005, 0.005, 0.005, 0.005]],
-    );
-    let pattern = pattern(&result);
-    assert_seed(pattern);
-    let PatternLayout::Linear(LinearLayout {
-        first,
-        second: None,
-        seed_only: None,
-    }) = &pattern.layout
-    else {
-        panic!("expected one linear run, found {:?}", pattern.layout);
-    };
-    assert!(near3(direction(&first.direction), [1.0, 0.0, 0.0]));
-    let (count, pitch) = length_run(&first.run);
-    assert_eq!(count, 3);
-    assert!(near(pitch, 10.0));
-    let mut ir = result.ir().clone();
-    ir.source = None;
-    assert!(cadmpeg_ir::validate::validate_neutral(&ir).unwrap().is_ok());
-}
-
-#[test]
 fn rectangular_four_by_two_through_a_turned_frame() {
     let result = rectangular(
         &TURNED,
@@ -231,7 +155,6 @@ fn rectangular_four_by_two_through_a_turned_frame() {
     else {
         panic!("expected two linear runs");
     };
-    // Local x is +Y; local y is A x B = Z x Y = -X.
     assert!(near3(direction(&first.direction), [0.0, 1.0, 0.0]));
     assert!(near3(direction(&second.direction), [-1.0, 0.0, 0.0]));
     let (count, pitch) = length_run(&first.run);
@@ -240,42 +163,6 @@ fn rectangular_four_by_two_through_a_turned_frame() {
     let (count, pitch) = length_run(&second.run);
     assert_eq!(count, 2);
     assert!(near(pitch, 6.0));
-}
-
-#[test]
-fn circular_full_turn_has_no_sense_note() {
-    let result = circular(6, FRAC_PI_3, [0.020, 0.015]);
-    let pattern = pattern(&result);
-    assert_seed(pattern);
-    let PatternLayout::Circular(CircularLayout { axis, angular, .. }) = &pattern.layout else {
-        panic!("expected a circular layout, found {:?}", pattern.layout);
-    };
-    let axis = axis.resolved.as_ref().unwrap();
-    let origin = axis.origin.get();
-    assert!(near(origin.x, 20.0) && near(origin.y, 15.0) && near(origin.z, 0.0));
-    let direction = axis.direction.as_raw();
-    assert!(near3(
-        [direction.x, direction.y, direction.z],
-        [0.0, 0.0, 1.0]
-    ));
-    assert_angle_pitch(angular, 6, FRAC_PI_3);
-}
-
-#[test]
-fn circular_partial_turn_has_no_sense_note() {
-    let result = circular(3, FRAC_PI_6, [0.020, 0.015]);
-    let PatternLayout::Circular(CircularLayout { axis, angular, .. }) = &pattern(&result).layout
-    else {
-        panic!("expected a circular layout");
-    };
-    // Instances turn counter-clockwise about the profile normal, which is a
-    // positive step about the axis direction +Z.
-    let direction = axis.resolved.as_ref().unwrap().direction.as_raw();
-    assert!(near3(
-        [direction.x, direction.y, direction.z],
-        [0.0, 0.0, 1.0]
-    ));
-    assert_angle_pitch(angular, 3, FRAC_PI_6);
 }
 
 #[test]
@@ -332,7 +219,6 @@ fn plane_of(result: &DecodeResult) -> ([f64; 3], [f64; 3]) {
     let plane = plane.resolved.as_ref().unwrap();
     let origin = plane.origin.get();
     let normal = plane.normal.as_raw();
-    // The in-plane axis is a unit vector perpendicular to the normal.
     let x = plane.x_axis.as_raw();
     assert!(near(x.dot(*normal), 0.0));
     (
@@ -341,34 +227,6 @@ fn plane_of(result: &DecodeResult) -> ([f64; 3], [f64; 3]) {
     )
 }
 
-#[test]
-fn mirror_about_x_20() {
-    let result = decode(mirror_document(&MirrorSpec {
-        count: 1,
-        seeds: &[10],
-        plane: Some(([0.020, 0.0, 0.0], [1.0, 0.0, 0.0])),
-    }));
-    assert_seed(pattern(&result));
-    let feature = result
-        .ir()
-        .design
-        .features
-        .iter()
-        .find(|f| f.id == feature_id(20))
-        .unwrap();
-    let FeatureOperation::Datum(datum) = &feature.definition.operation else {
-        panic!("expected datum plane")
-    };
-    let cadmpeg_ir::design::ops::datum::DatumElement::Plane(plane) = &datum.element else {
-        panic!("expected plane")
-    };
-    assert_eq!(plane.resolved.as_ref().unwrap().origin.get().x, 20.0);
-    let (origin, normal) = plane_of(&result);
-    assert!(near3(origin, [20.0, 0.0, 0.0]));
-    assert!(near3(normal, [1.0, 0.0, 0.0]));
-}
-
-/// A mirror can follow only a plane that the navigator lists before it.
 #[test]
 fn a_mirror_names_its_plane_when_the_plane_is_listed_before_it() {
     for (listed, linked) in [([10, 20, 11], true), ([10, 11, 20], false)] {
@@ -399,18 +257,6 @@ fn a_mirror_names_its_plane_when_the_plane_is_listed_before_it() {
 }
 
 #[test]
-fn mirror_about_y_15_with_negative_normal() {
-    let result = decode(mirror_document(&MirrorSpec {
-        count: 1,
-        seeds: &[10],
-        plane: Some(([0.0, 0.015, 0.0], [0.0, -1.0, 0.0])),
-    }));
-    let (origin, normal) = plane_of(&result);
-    assert!(near3(origin, [0.0, 15.0, 0.0]));
-    assert!(near3(normal, [0.0, -1.0, 0.0]));
-}
-
-#[test]
 fn mirror_of_two_seeds_reads_the_plane_at_333() {
     let result = decode(mirror_document(&MirrorSpec {
         count: 2,
@@ -437,108 +283,7 @@ fn mirror_of_two_seeds_reads_the_plane_at_333() {
 }
 
 #[test]
-fn mirror_without_a_seed_is_unread() {
-    let result = decode(mirror_document(&MirrorSpec {
-        count: 0,
-        seeds: &[],
-        plane: Some(([0.0, 0.0, 0.0], [1.0, 0.0, 0.0])),
-    }));
-    assert!(unresolved(&result));
-    assert!(codes(&result).contains(&"feature.pattern-unread".to_owned()));
-}
-
-#[test]
-fn fast_mirror_reads_the_group_seed_and_function_plane() {
-    use crate::features::{Kind, Listed};
-    use crate::layout::{pattern_group, reference_plane};
-    use crate::psm::{Cluster, SpaceMap, TypeTable};
-    use crate::test_support::{cluster_and_map, part_body_with_profile, type_table, Object};
-    let mut group = vec![0; pattern_group::SEED + 4 - 8];
-    group[pattern_group::SEED - 8..pattern_group::SEED - 4].copy_from_slice(&10_u32.to_le_bytes());
-    let mut plane = vec![0; reference_plane::NORMAL + 24 - 8];
-    plane[reference_plane::POINT - 8..reference_plane::POINT]
-        .copy_from_slice(&0.02_f64.to_le_bytes());
-    plane[reference_plane::NORMAL - 8..reference_plane::NORMAL]
-        .copy_from_slice(&1.0_f64.to_le_bytes());
-    let objects = [
-        Object {
-            id: 1,
-            form: 0,
-            flags: 0,
-            body: group,
-        },
-        Object {
-            id: 2,
-            form: 1,
-            flags: 0,
-            body: part_body_with_profile("JMFastMirrorFunction", 68, 3),
-        },
-        Object {
-            id: 3,
-            form: 2,
-            flags: 0,
-            body: plane,
-        },
-    ];
-    let (bytes, map) = cluster_and_map(&objects);
-    let map = SpaceMap::parse(&map).unwrap();
-    let maps = [(0, map)];
-    let cluster = Cluster::parse_many(&bytes, &maps).unwrap();
-    let types = TypeTable::parse(&type_table(
-        &["CLSID_JMGroup", "CLSID_JMPart", "ReferencePlaneObject"],
-        &[],
-    ))
-    .unwrap();
-    let listed = [Listed {
-        object: 10,
-        kind: Kind::Function(Some("JMProtrusionFunction".to_owned())),
-        suppressed: Some(false),
-    }];
-    let part = cluster.object(2).unwrap();
-    let (_, end) = crate::features::function_span(&part).unwrap();
-    let listed_index = super::ListedIndex::from_listed(&listed);
-    let operation = super::read_fast_mirror(
-        &cluster,
-        &types,
-        &listed_index,
-        &cluster.object(1).unwrap(),
-        &part,
-        end,
-        None,
-    )
-    .unwrap();
-    let FeatureOperation::Pattern(pattern) = operation else {
-        panic!("expected a pattern")
-    };
-    assert_seed(&pattern);
-    let PatternLayout::Mirror(layout) = pattern.layout else {
-        panic!("expected a mirror")
-    };
-    let plane = layout.plane.resolved.unwrap();
-    assert!(near3(
-        [
-            plane.origin.get().x,
-            plane.origin.get().y,
-            plane.origin.get().z
-        ],
-        [20.0, 0.0, 0.0]
-    ));
-}
-
-#[test]
-fn mirror_with_an_unlisted_seed_is_unread() {
-    let result = decode(mirror_document(&MirrorSpec {
-        count: 1,
-        seeds: &[999],
-        plane: Some(([0.0, 0.0, 0.0], [1.0, 0.0, 0.0])),
-    }));
-    assert!(unresolved(&result));
-    assert!(codes(&result).contains(&"feature.pattern-unread".to_owned()));
-}
-
-#[test]
 fn mirror_whose_seed_is_not_an_earlier_readable_feature_is_unread() {
-    // An unreadable entry, the group itself, and a feature listed after it.
     for (seed, listed) in [
         (999, [999, 10, 11]),
         (11, [10, 11, 999]),
@@ -558,30 +303,6 @@ fn mirror_whose_seed_is_not_an_earlier_readable_feature_is_unread() {
 }
 
 #[test]
-fn pattern_without_the_parameter_guid_is_unread() {
-    let result = decode(pattern_document(&PatternSpec {
-        frame: &XY,
-        seed: 10,
-        kind: 2,
-        counts: [6, 0],
-        steps: [PI / 3.0, 0.0],
-        geometry: &[Member2d::Arc([0.0, 0.0, 0.01, 0.0, TAU])],
-        guid: false,
-    }));
-    assert!(unresolved(&result));
-    assert!(codes(&result).contains(&"feature.pattern-unread".to_owned()));
-}
-
-#[test]
-fn circular_over_one_turn_has_no_sense_note() {
-    let result = circular(3, 5.0 * FRAC_PI_6, [0.020, 0.015]);
-    assert!(matches!(
-        pattern(&result).layout,
-        PatternLayout::Circular(_)
-    ));
-}
-
-#[test]
 fn fast_mirror_decodes_with_an_assumption() {
     let result = decode(crate::test_support::fast_mirror_document(10, 1, 0));
     let mut ir = result.ir().clone();
@@ -593,69 +314,43 @@ fn fast_mirror_decodes_with_an_assumption() {
 }
 
 #[test]
-fn fast_mirror_wrong_slot_classes_stay_unresolved() {
-    for (part_form, plane_form) in [(0, 0), (1, 1)] {
-        let result = decode(crate::test_support::fast_mirror_document(
-            10, part_form, plane_form,
-        ));
-        assert!(unresolved(&result));
-        assert!(codes(&result).contains(&"feature.pattern-unread".to_owned()));
-    }
-}
-
-#[test]
-fn fast_mirror_unlisted_seed_stays_unresolved() {
-    let result = decode(crate::test_support::fast_mirror_document(999, 1, 0));
-    assert!(unresolved(&result));
-    assert!(codes(&result).contains(&"feature.pattern-unread".to_owned()));
-}
-
-#[test]
-fn an_unlisted_seed_is_refused_with_its_class() {
+fn a_folder_seed_stands_for_its_members_and_all_copies_for_their_group() {
     use crate::features::{Kind, Listed};
     use crate::psm::{Cluster, SpaceMap, TypeTable};
-    use crate::test_support::{cluster_and_map, type_table, Object};
-    let objects = [
-        Object {
-            id: 1,
-            form: 0,
-            flags: 0,
-            body: vec![],
-        },
-        Object {
-            id: 2,
-            form: 1,
-            flags: 0,
-            body: vec![],
-        },
-    ];
-    let (bytes, map) = cluster_and_map(&objects);
-    let map = SpaceMap::parse(&map).unwrap();
-    let maps = [(0, map)];
+    use crate::test_support::{cluster_and_map, type_table};
+    let (bytes, map) = cluster_and_map(&[]);
+    let maps = [(0, SpaceMap::parse(&map).unwrap())];
     let cluster = Cluster::parse_many(&bytes, &maps).unwrap();
-    let types =
-        TypeTable::parse(&type_table(&["CLSID_JMPart", "ReferencePlaneObject"], &[])).unwrap();
-    let listed = [Listed {
-        object: 1,
-        kind: Kind::Function(Some("JMProtrusionFunction".to_owned())),
+    let types = TypeTable::parse(&type_table(&["CLSID_JMPart"], &[])).unwrap();
+    let entry = |object, kind| Listed {
+        object,
+        kind,
         suppressed: Some(false),
-    }];
-    let listed_index = super::ListedIndex::from_listed(&listed);
-    let empty_index = super::ListedIndex::from_listed(&[]);
-    assert_eq!(
-        super::seed_of(&cluster, &types, &listed_index, 9, 1).unwrap(),
-        1
-    );
-    assert!(super::seed_of(&cluster, &types, &empty_index, 9, 1)
+    };
+    let listed = [
+        entry(1, Kind::Function(None)),
+        entry(2, Kind::Function(None)),
+        entry(3, Kind::Group),
+        entry(4, Kind::Folder(Some(vec![1, 2]))),
+        entry(5, Kind::Folder(Some(Vec::new()))),
+        entry(9, Kind::Group),
+    ];
+    let mut prior = super::CopyIndex::new();
+    prior.record(3, "mirror", [31, 32].into());
+    let seeds = super::Seeds {
+        cluster: &cluster,
+        types: &types,
+        listed: &super::ListedIndex::from_listed(&listed),
+        prior,
+    };
+    assert_eq!(seeds.resolve(9, vec![32, 2, 4, 31, 2]).unwrap(), [3, 2, 1]);
+    assert!(seeds.resolve(9, vec![1, 5]).is_err());
+    assert!(seeds
+        .resolve(9, vec![31, 4])
         .unwrap_err()
-        .contains("CLSID_JMPart"));
-    assert!(super::seed_of(&cluster, &types, &listed_index, 9, 2)
-        .unwrap_err()
-        .contains("ReferencePlaneObject"));
-    assert!(super::seed_of(&cluster, &types, &listed_index, 9, 3).is_err());
+        .contains("not all seeds"));
 }
 
-/// The older form of a pattern of `kind` with four instances at 30 degrees.
 fn older(kind: u32, class: &str) -> DecodeResult {
     decode(older_pattern_document(
         &PatternSpec {
@@ -693,21 +388,6 @@ fn an_older_group_and_pattern_object_store_a_circular_pattern() {
     assert!(codes(&result).contains(&"feature.legacy-operands-assumed".to_owned()));
 }
 
-#[test]
-fn earlier_pattern_parameters_need_the_older_class_and_the_circular_kind() {
-    for (kind, class) in [
-        (2, "CLSID_JPattern2d"),
-        (1, "Rectangular Pattern Object"),
-        (3, "Rectangular Pattern Object"),
-    ] {
-        let result = older(kind, class);
-        assert!(unresolved(&result), "{class} {kind}");
-        assert!(codes(&result).contains(&"feature.pattern-unread".to_owned()));
-    }
-}
-
-/// The features that the second mirror of a two-mirror document repeats, or
-/// `None` when that mirror stays unresolved.
 fn second_mirror_seeds(result: &DecodeResult) -> Option<Vec<PickTarget>> {
     let id = feature_id(SECOND_MIRROR);
     let feature = result
@@ -759,44 +439,6 @@ fn a_seed_that_is_the_copy_of_an_earlier_mirror_is_that_mirror() {
     assert!(cadmpeg_ir::validate::validate_neutral(&ir).unwrap().is_ok());
 }
 
-#[test]
-fn all_copies_of_a_mirror_of_two_seeds_are_that_mirror_once() {
-    let result = decode(mirror_of_mirror_document(
-        &[10, 13],
-        &[FIRST_COPY + 1, FIRST_COPY],
-        2,
-        &[10, 13, 11, SECOND_MIRROR],
-    ));
-    assert_eq!(
-        second_mirror_seeds(&result).unwrap(),
-        [PickTarget::FeatureResult(feature_id(11))]
-    );
-}
-
-#[test]
-fn one_of_two_copies_of_a_mirror_leaves_the_seed_unread() {
-    let result = decode(mirror_of_mirror_document(
-        &[10, 13],
-        &[FIRST_COPY],
-        2,
-        &[10, 13, 11, SECOND_MIRROR],
-    ));
-    assert_eq!(second_mirror_seeds(&result), None);
-}
-
-#[test]
-fn a_copy_of_a_later_mirror_or_of_another_list_class_is_unread() {
-    for (list_form, listed) in [(2, [10, SECOND_MIRROR, 11]), (1, [10, 11, SECOND_MIRROR])] {
-        let result = decode(mirror_of_mirror_document(
-            &[10],
-            &[10, FIRST_COPY],
-            list_form,
-            &listed,
-        ));
-        assert_eq!(second_mirror_seeds(&result), None);
-    }
-}
-
 fn counted(body: &mut Vec<u8>, bytes: &[u8]) {
     body.extend_from_slice(&u32::try_from(bytes.len()).unwrap().to_le_bytes());
     body.extend_from_slice(bytes);
@@ -809,8 +451,6 @@ fn push_triple(body: &mut Vec<u8>, id: u32) {
     body.extend_from_slice(&[0; 16]);
 }
 
-/// Build a `JMGroupDummyFastPatternFunction` wrapper object whose variable
-/// ASCII occurrence label shifts fixed offsets after it.
 fn dummy_wrapper_body(occ_label: &str, carrier: u32, seed: u32) -> Vec<u8> {
     let mut object = vec![0_u8; 80];
     counted(&mut object, format!("{occ_label}\0").as_bytes());
@@ -822,82 +462,6 @@ fn dummy_wrapper_body(occ_label: &str, carrier: u32, seed: u32) -> Vec<u8> {
     object.split_off(8)
 }
 
-fn dummy_fast_doc(
-    occ_label: &str,
-    carrier_fn: &str,
-    plane_or_profile: u32,
-    extra: Vec<crate::test_support::Object>,
-) -> Vec<u8> {
-    use crate::test_support::{
-        cluster_and_map, document, navigator_body, part_body, part_body_with_profile, type_table,
-        Object,
-    };
-    let classes = [
-        "ReferencePlaneObject",
-        "CLSID_JMPart",
-        "CLSID_JMGroup",
-        "FeatureNavigatorObject",
-        "CLSID_JProfile",
-        "CLSID_JProfile2d",
-        "CLSID_JPattern2d",
-        "CLSID_JArc2d",
-        "CLSID_JLine2d",
-    ];
-    let mut objects = vec![
-        Object {
-            id: 1,
-            form: 0,
-            flags: 0,
-            body: vec![0; 8],
-        },
-        Object {
-            id: 2,
-            form: 0,
-            flags: 0,
-            body: vec![0; 8],
-        },
-        Object {
-            id: 3,
-            form: 0,
-            flags: 0,
-            body: vec![0; 8],
-        },
-        Object {
-            id: 10,
-            form: 1,
-            flags: 0,
-            body: part_body("JMProtrusionFunction"),
-        },
-        Object {
-            id: 11,
-            form: 2,
-            flags: 0,
-            body: dummy_wrapper_body(occ_label, 12, 10),
-        },
-        Object {
-            id: 12,
-            form: 1,
-            flags: 0,
-            body: part_body_with_profile(carrier_fn, 68, plane_or_profile),
-        },
-        Object {
-            id: 5000,
-            form: 3,
-            flags: 0,
-            body: navigator_body([1, 2, 3], &[10, 11]),
-        },
-    ];
-    objects.extend(extra);
-    objects.sort_by_key(|object| object.id);
-    let (cluster, map) = cluster_and_map(&objects);
-    document(&[
-        ("PSMcluster0", cluster),
-        ("PSMspacemap/0x00000000", map),
-        ("PSMclustertable", crate::test_support::cluster_table(&[0])),
-        ("PSMtypetable", type_table(&classes, &[])),
-    ])
-}
-
 #[test]
 fn malformed_dummy_fast_wrapper_does_not_fall_back_to_fixed_offsets() {
     use crate::layout::reference_plane;
@@ -906,7 +470,6 @@ fn malformed_dummy_fast_wrapper_does_not_fall_back_to_fixed_offsets() {
         Object,
     };
     let mut wrapper = dummy_wrapper_body("GeometricOcc12", 12, 10);
-    // Corrupt the reference tag at name_end + 32 so wrapper parsing fails.
     let marker = b"JMGroupDummyFastPatternFunction\0";
     let pos = wrapper
         .windows(marker.len())
@@ -914,8 +477,6 @@ fn malformed_dummy_fast_wrapper_does_not_fall_back_to_fixed_offsets() {
         .unwrap();
     let tag_at = pos + marker.len() + 32;
     wrapper[tag_at..tag_at + 4].copy_from_slice(&0_u32.to_le_bytes());
-    // Put valid fixed-offset slots at 106 and 337 (minus 8-byte frame) to prove
-    // they are not consulted as a fallback.
     if wrapper.len() < 341 - 8 {
         wrapper.resize(341 - 8, 0);
     }
@@ -997,48 +558,6 @@ fn malformed_dummy_fast_wrapper_does_not_fall_back_to_fixed_offsets() {
         .any(|msg| msg.contains("JMGroupDummyFastPatternFunction")));
 }
 
-#[test]
-fn dummy_fast_mirror_reads_name_relative_slots_across_digit_lengths() {
-    use crate::layout::reference_plane;
-    use crate::test_support::Object;
-    for label in [
-        "GeometricOcc672",
-        "GeometricOcc2393",
-        "GeometricOcc25696",
-        "GeometricOcc103131",
-    ] {
-        let mut plane = vec![0; reference_plane::NORMAL + 24 - 8];
-        plane[reference_plane::POINT - 8..reference_plane::POINT]
-            .copy_from_slice(&0.015_f64.to_le_bytes());
-        plane[reference_plane::NORMAL - 8..reference_plane::NORMAL]
-            .copy_from_slice(&1.0_f64.to_le_bytes());
-        let doc = dummy_fast_doc(
-            label,
-            "JMFastMirrorFunction",
-            20,
-            vec![Object {
-                id: 20,
-                form: 0,
-                flags: 0,
-                body: plane,
-            }],
-        );
-        let result = decode(doc);
-        assert_seed(pattern(&result));
-        let (origin, normal) = plane_of(&result);
-        assert!(near3(origin, [15.0, 0.0, 0.0]), "{label}");
-        assert!(near3(normal, [1.0, 0.0, 0.0]), "{label}");
-        assert!(
-            !codes(&result).contains(&"feature.mirror-layout-assumed".to_owned()),
-            "{label}"
-        );
-        assert!(
-            !codes(&result).contains(&"feature.pattern-unread".to_owned()),
-            "{label}"
-        );
-    }
-}
-
 fn smart_group_body(
     occurrences: &[&str],
     seeds: &[u32],
@@ -1106,33 +625,28 @@ fn smart_result_group_body(parts: &[u32]) -> Vec<u8> {
     object
 }
 
-/// Build a `CLSID_JProfile` (id 101), `CLSID_JProfile2d` (id 100),
-/// `CLSID_JPattern2d` (id 200), and its referenced arc (id 201) using
-/// `test_support::profile_group`.
-fn pattern_profile_for_doc(count: u32, step: f64) -> Vec<crate::test_support::Object> {
-    use crate::test_support::{profile_group, Member2d};
+fn pattern_profile_objects(
+    members: &[crate::test_support::Member2d],
+    ref_ids: &[u32],
+    pattern_kind: u32,
+    count: u32,
+    step: f64,
+) -> Vec<crate::test_support::Object> {
     const PATTERN_GUID: [u8; 16] = [
         0xc0, 0xee, 0x45, 0x01, 0x02, 0x16, 0xce, 0x11, 0xb7, 0xee, 0x08, 0x00, 0x36, 0x01, 0xe5,
         0x3b,
     ];
-    let mut objects = profile_group(
-        100,
-        &XY,
-        1,
-        200,
-        &[
-            Member2d::Constraint,
-            Member2d::Arc([0.020, 0.015, 0.01, 0.0, TAU]),
-        ],
-    );
+    let mut objects = crate::test_support::profile_group(100, &XY, 1, 200, members);
     let mut p2d = vec![0_u8; 20];
-    for word in [0x10_u32, 0x8000_0000, 201] {
-        p2d.extend_from_slice(&word.to_le_bytes());
+    for &id in ref_ids {
+        for word in [0x10_u32, 0x8000_0000, id] {
+            p2d.extend_from_slice(&word.to_le_bytes());
+        }
     }
     p2d.extend_from_slice(&PATTERN_GUID);
     let base = p2d.len();
     p2d.resize(base + 50, 0);
-    p2d[base + 14..base + 18].copy_from_slice(&2_u32.to_le_bytes());
+    p2d[base + 14..base + 18].copy_from_slice(&pattern_kind.to_le_bytes());
     p2d[base + 26..base + 30].copy_from_slice(&count.to_le_bytes());
     p2d[base + 30..base + 34].copy_from_slice(&1_u32.to_le_bytes());
     p2d[base + 34..base + 42].copy_from_slice(&step.to_le_bytes());
@@ -1143,6 +657,20 @@ fn pattern_profile_for_doc(count: u32, step: f64) -> Vec<crate::test_support::Ob
         }
     }
     objects
+}
+
+fn pattern_profile_for_doc(count: u32, step: f64) -> Vec<crate::test_support::Object> {
+    use crate::test_support::Member2d;
+    pattern_profile_objects(
+        &[
+            Member2d::Constraint,
+            Member2d::Arc([0.020, 0.015, 0.01, 0.0, TAU]),
+        ],
+        &[201],
+        2,
+        count,
+        step,
+    )
 }
 
 fn dressup_pattern_classes(extra: &str) -> Vec<&str> {

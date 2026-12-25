@@ -27,36 +27,26 @@ use crate::resolved_features::component_paths::{adjacent_extrusion_profiles, ske
 use crate::resolved_features::datums::{Datums, OffsetReference, Plane as DatumPlane};
 use crate::resolved_features::terminations::sweep_reference_paths;
 
-/// A history record that states a feature.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Node {
     pub(crate) id: FeatureId,
     pub(crate) name: Option<String>,
     pub(crate) suppressed: bool,
-    /// The id of the record.
     pub(crate) native_ref: String,
     pub(crate) role: Role,
-    /// The features that the record's reference properties name.
     pub(crate) references: Vec<FeatureId>,
-    /// The sketch feature that binds a sketch, which a sketch feature that
-    /// binds none repeats.
     pub(crate) repeats: Option<FeatureId>,
 }
 
-/// What a node is to the sketch passes.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Role {
     Sketch(Option<SketchId>),
-    /// A sketch that repeats the profile of the sketch feature it names.
     Dissected(FeatureId),
     SpatialSketch(Option<SpatialSketchId>),
     Block(Option<SketchId>),
     Instance {
-        /// The block definition's source, with its feature.
         block: Option<(u32, FeatureId)>,
-        /// The profile feature that owns the instance.
         host: Option<FeatureId>,
-        /// The stored insertion origin in model coordinates.
         origin: Option<FinitePoint3>,
         placement: Option<Transform>,
     },
@@ -65,7 +55,6 @@ pub(crate) enum Role {
     Revolve(Profile),
     Sweep {
         profile: Profile,
-        /// Whether the record states its path.
         path: bool,
     },
     LinearPattern,
@@ -77,18 +66,15 @@ pub(crate) enum Plane {
     Principal(PrincipalPlane),
     Placed {
         frame: OrthogonalPlaneFrame,
-        /// Whether the decoder constructs the u axis of `frame`.
         constructed: bool,
     },
     Offset {
         reference: Option<PlaneReference>,
         distance: Length,
-        /// The normal and the u axis that the plane stores.
         stored: Option<(Vector3, Vector3)>,
     },
 }
 
-/// What an offset plane is offset from.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum PlaneReference {
     Feature(FeatureId),
@@ -96,18 +82,14 @@ pub(crate) enum PlaneReference {
     Face,
 }
 
-/// The profile of a swept feature.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Profile {
     Unread,
-    /// The record that the feature names.
     Record(String),
-    /// The sketch of the profile stream that the feature encloses.
     Sketch(SketchId),
 }
 
 impl Node {
-    /// The planar sketch that the sketch feature binds.
     pub(crate) fn sketch(&self) -> Option<&SketchId> {
         match &self.role {
             Role::Sketch(sketch) => sketch.as_ref(),
@@ -115,8 +97,6 @@ impl Node {
         }
     }
 
-    /// The planar sketch that the node owns, and whether the node is a block
-    /// definition.
     pub(crate) fn owned_sketch(&self) -> Option<(&SketchId, bool)> {
         match &self.role {
             Role::Sketch(sketch) => Some((sketch.as_ref()?, false)),
@@ -132,14 +112,11 @@ impl Node {
         }
     }
 
-    /// Whether the node is a sketch feature that binds no sketch.
     pub(crate) fn is_unbound_sketch(&self) -> bool {
         self.role == Role::Sketch(None)
     }
 }
 
-/// The nodes of `histories`, which the lanes enriched, with the `datums` that
-/// they state.
 pub(crate) fn read(
     histories: &[FeatureHistory],
     datums: &Datums,
@@ -211,7 +188,6 @@ pub(crate) fn read(
     Ok(nodes)
 }
 
-/// The records of one history, by the keys that a record names another by.
 struct Lookup<'a> {
     roles: HistoryRoles<'a>,
     history: &'a FeatureHistory,
@@ -350,7 +326,6 @@ impl Lookup<'_> {
         }
     }
 
-    /// The profile that `source` names, by its record where it is a feature's.
     fn record(&self, source: &str) -> Profile {
         Profile::Record(
             self.natives

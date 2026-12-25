@@ -29,7 +29,7 @@ use cadmpeg_ir::ids::IdentityKey;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, PositiveLength};
-use cadmpeg_ir::units::{FinitePoint2, FinitePoint3, FiniteVector3, UnitVector2};
+use cadmpeg_ir::units::{FinitePoint2, FinitePoint3, UnitVector2, UnitVector3};
 
 use crate::construction_features::EXTRUDE_FUNCTION;
 use crate::extents::MM_PER_M;
@@ -51,15 +51,11 @@ mod profile_sets;
 mod relations;
 pub(crate) use relations::constraint_id;
 
-/// The class of a feature stored as a part function.
 const PART_CLASS: &str = "CLSID_JMPart";
-/// The class of a sketch profile.
 const PROFILE_CLASS: &str = "CLSID_JProfile";
 /// The class of the profile of a pattern (§5.3).
 const PATTERN_PROFILE_CLASS: &str = "CLSID_JPatternProfile";
-/// The class of the member list of a profile.
 const PROFILE_2D_CLASS: &str = "CLSID_JProfile2d";
-/// The member classes that are curves, and the class that joins curves.
 const LINE_CLASS: &str = "CLSID_JLine2d";
 const CIRCLE_CLASS: &str = "CLSID_JCircle2d";
 const ARC_CLASS: &str = "CLSID_JArc2d";
@@ -81,11 +77,8 @@ pub(crate) const HOLE_2D_CLASS: &str = "CLSID_JHole2d";
 /// Bytes from the end of a function name to the profile identifier of the
 /// functions that consume a profile of a sketch (§5.3).
 pub(crate) const PROFILE_AFTER_NAME: usize = extent_slots::PROFILE;
-/// The same offset for a hole, a flange and a fast pattern.
 pub(crate) const PROFILE_AFTER_NAME_SHORT: usize = hole_slots::PROFILE;
 
-/// The profile identifiers of a swept protrusion: the trace curves, which are
-/// the path and then its guide curves, and the section profiles.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct SweepProfiles {
     pub(crate) traces: Vec<u32>,
@@ -93,8 +86,6 @@ pub(crate) struct SweepProfiles {
     pub(crate) end: usize,
 }
 
-/// The entries of the list whose header starts at `at`, and the offset after
-/// the list. `None` where the stored block is too short to hold the list.
 fn sweep_list(bytes: &[u8], at: usize) -> Option<(Vec<u32>, usize)> {
     let count = usize::try_from(View::u32_le_at(
         bytes,
@@ -136,13 +127,9 @@ pub(crate) const SWEEP_FUNCTION: &str = "JMMultiSweepProtrusionFunction";
 /// The function of a swept cutout, whose profiles follow the same layout (§5.3).
 pub(crate) const SWEEP_CUTOUT_FUNCTION: &str = "JMMultiSweepCutoutFunction";
 
-/// The function of a lofted protrusion.
 pub(crate) const LOFT_FUNCTION: &str = "JMLoftedProtrusionFunction";
-/// The function of a lofted cutout.
 pub(crate) const LOFT_CUTOUT_FUNCTION: &str = "JMLoftedCutoutFunction";
-/// The function of a helical protrusion.
 pub(crate) const HELIX_FUNCTION: &str = "JMHelixProtrusionFunction";
-/// The function of a helical cutout.
 pub(crate) const HELIX_CUTOUT_FUNCTION: &str = "JMHelixCutoutFunction";
 /// The functions of sheet-metal base tabs, tabs, and insert bends (§15.2).
 pub(crate) const BASE_TAB_FUNCTION: &str = "JMBaseTabFunction";
@@ -156,27 +143,20 @@ pub(crate) const LOFT_SECTION_STRIDE: usize = sweep_list_entry::LEN;
 /// `LOFT_GUIDE_COUNT_BASE + LOFT_SECTION_STRIDE * n` bytes after the name for
 /// `n` sections (§5.3).
 pub(crate) const LOFT_GUIDE_COUNT_BASE: usize = loft_slots::GUIDE_COUNT;
-/// Bytes from the guide count to the first guide profile identifier.
 const LOFT_GUIDE_FIRST: usize = sweep_list_header::LEN - sweep_list_header::COUNT;
 
-/// A stored frame axis has unit length within this distance.
 const EPS_AXIS_UNIT: f64 = 1e-6;
-/// The stored axes of a frame have a dot product within this bound.
 const EPS_AXIS_ORTHO: f64 = 1e-6;
-/// Bytes of one `f64`.
 const REAL: usize = 8;
 /// A member identifier that names no object (§5.1).
 const NO_MEMBER: u32 = 0xFFFF_FFFF;
 /// A member identifier that marks construction geometry in the first member
 /// table (§5.1).
 const CONSTRUCTION_SENTINEL: u32 = 0xFFFF_FFFD;
-/// Bytes of one member identifier.
 const WORD: usize = 4;
 /// Bytes from the last pole of a spline to its knot count (§5.2).
 const SPLINE_KNOT_COUNT: usize = 1;
 
-/// The offsets after a function name at which the profile identifiers of
-/// `function` are stored, empty for a function that stores no profile.
 fn profile_offsets(function: &str) -> &'static [usize] {
     match function {
         "JMRevolvedProtrusionFunction" | "JMRevolvedCutoutFunction" => &[PROFILE_AFTER_NAME],
@@ -198,8 +178,6 @@ pub(crate) struct TabProfiles {
     pub(crate) first_slot: usize,
 }
 
-/// Read the profile list or single profile slot of a `JMBaseTabFunction` or
-/// `JMTabFunction` whose function name ends at `end`.
 pub(crate) fn tab_profiles(
     object: &Object<'_>,
     end: usize,
@@ -257,8 +235,6 @@ pub(crate) fn tab_profiles(
     })
 }
 
-/// The profile identifiers of a protrusion or cutout, in stored order, up to
-/// the first entry that does not name a profile object.
 fn profile_run(
     cluster: &Cluster<'_>,
     types: &TypeTable,
@@ -310,8 +286,6 @@ pub(crate) fn sketch_profile_id(id: &SketchId) -> Option<u32> {
 const PROFILE_SET_OBJECT_KEY: &str = "profile-set-object";
 const PROFILE_SET_PROFILES_KEY: &str = "profile-set-profiles";
 
-/// The member profile identifiers recorded on `sketch` when it groups a
-/// `CLSID_JProfileSet`, in stored order.
 fn profile_set_profiles(sketch: &Sketch) -> Option<Vec<u32>> {
     let key = CodecName::new(
         &cadmpeg_ir::codec_id!("solidedge"),
@@ -329,14 +303,11 @@ fn profile_set_profiles(sketch: &Sketch) -> Option<Vec<u32>> {
         .collect()
 }
 
-/// All profile object identifiers represented by `sketch`.
 pub(crate) fn sketch_profile_ids(sketch: &Sketch) -> Vec<u32> {
     profile_set_profiles(sketch)
         .unwrap_or_else(|| sketch_profile_id(&sketch.id).into_iter().collect())
 }
 
-/// The stated sketch that holds `profile`, either as its primary profile or
-/// inside `solidedge:profile-set-profiles`.
 pub(crate) fn sketch_of_profile(ir: &CadIr, profile: u32) -> Option<&Sketch> {
     let direct = sketch_id(profile);
     ir.design.sketches.iter().find(|sketch| {
@@ -345,9 +316,6 @@ pub(crate) fn sketch_of_profile(ir: &CadIr, profile: u32) -> Option<&Sketch> {
     })
 }
 
-/// The sketch of profile object `profile`, which the feature `owner`, a
-/// standalone sketch feature, or a shared profile set holds. The error names
-/// `what` as the profile that is not a stated sketch.
 pub(crate) fn stated_sketch(
     ir: &CadIr,
     owner: &FeatureId,
@@ -370,9 +338,6 @@ pub(crate) fn stated_sketch(
     }
 }
 
-/// The entity identifiers in `sketch` originating from `profile` and
-/// `members`, matching `points_only` for hole selections or non-construction
-/// curves otherwise.
 fn profile_entity_ids(
     ir: &CadIr,
     sketch: &SketchId,
@@ -403,10 +368,6 @@ fn profile_entity_ids(
     found
 }
 
-/// Selection of `profiles` inside their stated sketches. Emits a whole-sketch
-/// pick when `profiles` covers every profile contributing matching entities to
-/// that sketch; otherwise emits entity picks for only the requested profiles so
-/// a shared profile-set sketch never pulls in unrequested sibling profiles.
 pub(crate) fn profiles_selection(
     ir: &CadIr,
     cluster: &Cluster<'_>,
@@ -475,13 +436,9 @@ pub(crate) fn profiles_selection(
     )
 }
 
-/// A curve that a stated sketch lists.
 struct ListedCurve {
-    /// The stated sketch that holds the curve.
     sketch: SketchId,
-    /// The profile object that listed the curve.
     profile: u32,
-    /// The member identifier of the curve.
     member: u32,
     /// Whether the profile is a pattern profile (§5.4).
     pattern: bool,
@@ -502,8 +459,6 @@ fn entity_id(profile: u32, member: u32, per_profile: bool) -> SketchEntityId {
     }
 }
 
-/// The entities of `curves`, and the curve object identifiers that several
-/// sketches list, pattern profiles aside.
 fn sketch_entities(curves: Vec<ListedCurve>) -> (Vec<SketchEntity<Planar>>, BTreeSet<u32>) {
     let mut seen = BTreeSet::new();
     let shared: BTreeSet<u32> = curves
@@ -533,8 +488,6 @@ fn sketch_entities(curves: Vec<ListedCurve>) -> (Vec<SketchEntity<Planar>>, BTre
     (entities, shared)
 }
 
-/// The curves of `members` that the sketch of `profile` states, in the order
-/// of their identities, which is the order of the document.
 pub(crate) fn written_members(
     ir: &CadIr,
     profile: u32,
@@ -547,8 +500,6 @@ pub(crate) fn written_members(
     written_in_sketch(ir, &sketch.id, &pairs)
 }
 
-/// The curve identifiers of `(profile, member)` pairs stated by `sketch`, in
-/// the document order of their entity identifiers.
 pub(crate) fn written_in_sketch(ir: &CadIr, sketch: &SketchId, pairs: &[(u32, u32)]) -> Vec<u32> {
     let keys = pairs
         .iter()
@@ -566,20 +517,15 @@ pub(crate) fn written_in_sketch(ir: &CadIr, sketch: &SketchId, pairs: &[(u32, u3
     written.into_values().copied().collect()
 }
 
-/// Three consecutive `f64` at `at`.
 fn vector(bytes: &[u8], at: usize) -> Option<Vector3> {
     let [x, y, z] = View::f64s_le_at(bytes, at)?;
     Some(Vector3::new(x, y, z))
 }
 
-/// The frame a profile object states.
 fn frame(bytes: &[u8]) -> Option<FrameValue> {
     frame_at(bytes, profile::ORIGIN)
 }
 
-/// The frame whose origin, normal and x axis start at `at`, in millimetres.
-/// `None` where a value is not finite, an axis is not a unit vector, or the
-/// axes are not orthogonal.
 fn frame_at(bytes: &[u8], at: usize) -> Option<FrameValue> {
     let origin = vector(bytes, at)?;
     let normal = vector(bytes, at.checked_add(profile::NORMAL - profile::ORIGIN)?)?;
@@ -588,18 +534,18 @@ fn frame_at(bytes: &[u8], at: usize) -> Option<FrameValue> {
     if !unit(normal) || !unit(x_axis) || normal.dot(x_axis).abs() > EPS_AXIS_ORTHO {
         return None;
     }
-    FrameValue::from_normal_and_u_axis(
+    let normal = UnitVector3::normalized(normal)?;
+    FrameValue::from_axes(
         FinitePoint3::new(Point3::new(
             origin.x * MM_PER_M,
             origin.y * MM_PER_M,
             origin.z * MM_PER_M,
         ))?,
-        FiniteVector3::new(normal)?,
-        FiniteVector3::new(x_axis)?,
+        normal,
+        normal.perpendicular_direction(x_axis)?,
     )
 }
 
-/// A profile point in millimetres.
 fn point(bytes: &[u8], at: usize) -> Option<FinitePoint2> {
     FinitePoint2::new(Point2 {
         u: View::f64_le_at(bytes, at)? * MM_PER_M,
@@ -695,7 +641,6 @@ fn elliptical_arc(bytes: &[u8]) -> Option<PlanarCurve> {
     })
 }
 
-/// The direction byte of the arc or elliptical arc `id`.
 fn curve_direction(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> Option<u8> {
     let object = cluster.object(id)?;
     match types.class_name(object.form, object.flags)? {
@@ -721,8 +666,6 @@ fn curve_flags(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> Option<u32>
         .flatten()
 }
 
-/// Whether an arc stores a direction that is neither clockwise nor
-/// counterclockwise.
 fn direction_assumed(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> bool {
     curve_direction(cluster, types, id)
         .is_some_and(|direction| !matches!(direction, CLOCKWISE | COUNTERCLOCKWISE))
@@ -783,16 +726,10 @@ fn spline(bytes: &[u8]) -> Option<PlanarCurve> {
         .map(PlanarCurve::Nurbs)
 }
 
-/// What a member of a profile states.
 enum Member {
-    /// A curve.
     Curve(PlanarCurve),
-    /// A keypoint, which states no coordinate.
     Keypoint,
-    /// A constraint, a dimension or another item that is not read.
     Other,
-    /// A curve member whose values do not read, or a member the cluster does
-    /// not hold.
     Unread,
 }
 
@@ -817,21 +754,13 @@ fn member(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> Member {
     read.map_or(Member::Unread, Member::Curve)
 }
 
-/// A profile read from the cluster.
 struct Profile {
     frame: FrameValue,
-    /// The curves with the identifier of their member.
     curves: Vec<(u32, PlanarCurve)>,
-    /// Members that are keypoints, constraints, dimensions or other items.
     relations: Vec<u32>,
-    /// Unmatched entries from the trailing third member list kept as unread.
     extra_unread: Vec<u32>,
-    /// Members that name a curve whose values do not read.
     unread: usize,
-    /// Entries that name a deleted object.
     deleted: usize,
-    /// First-table source curve identifiers paired with different current
-    /// curve members.
     source_curves: BTreeSet<u32>,
     /// Members that are curves marked as construction geometry (§5.1, §5.2).
     construction: BTreeSet<u32>,
@@ -839,15 +768,12 @@ struct Profile {
     centerline: BTreeSet<u32>,
     /// Lines paired with a sentinel first-table entry without a role word.
     current: BTreeSet<u32>,
-    /// Whether the second member table failed to read and table 1 was used.
     first_table_assumed: bool,
     polynomial_assumed: usize,
     elliptical_assumed: usize,
-    /// Arcs whose direction byte holds neither known value.
     direction_assumed: usize,
     extended_members: bool,
     plane_reference: Option<u32>,
-    /// For a pattern profile, the profiles that list a member of it.
     pattern_sources: Option<Vec<u32>>,
     /// Whether the profile header states a non-empty standalone sketch (§5.1).
     standalone_stated: bool,
@@ -896,7 +822,6 @@ fn profile_list<'a>(
     Err("its member list is not a profile-2d object".to_owned())
 }
 
-/// Read profile `id`. The error is the reason it does not read.
 fn read_profile(
     cluster: &Cluster<'_>,
     types: &TypeTable,
@@ -1103,8 +1028,6 @@ pub(crate) fn profile_side_curves(
     })
 }
 
-/// Whether profile `id` reads with no unread members, holds at least one
-/// non-point boundary curve, and has known endpoints on every boundary curve.
 pub(crate) fn profile_is_closed_complete(
     cluster: &Cluster<'_>,
     types: &TypeTable,
@@ -1132,8 +1055,6 @@ pub(crate) fn profile_is_closed_complete(
     has_curve
 }
 
-/// Read one counted list of `u32` identifiers whose count starts at `count_at`,
-/// returning the identifiers and the offset immediately after the list.
 pub(super) fn read_u32_list(bytes: &[u8], count_at: usize) -> Option<(Vec<u32>, usize)> {
     let raw_count = View::u32_le_at(bytes, count_at)?;
     let first = count_at.checked_add(WORD)?;
@@ -1148,12 +1069,10 @@ pub(super) fn read_u32_list(bytes: &[u8], count_at: usize) -> Option<(Vec<u32>, 
     Some((ids, end))
 }
 
-/// The member identifiers of a profile-2d object.
 fn member_ids(list: &Object<'_>) -> Option<Vec<u32>> {
     read_u32_list(list.bytes, profile_2d::MEMBER_COUNT).map(|(ids, _)| ids)
 }
 
-/// The object of profile `id`, which is a profile or a pattern profile.
 fn profile_object<'a>(cluster: &Cluster<'a>, types: &TypeTable, id: u32) -> Option<Object<'a>> {
     let object = cluster.object(id)?;
     matches!(
@@ -1163,8 +1082,6 @@ fn profile_object<'a>(cluster: &Cluster<'a>, types: &TypeTable, id: u32) -> Opti
     .then_some(object)
 }
 
-/// The member identifiers of profile `id`, in stored order. `None` where the
-/// profile or its member list does not read.
 pub(crate) fn profile_members(
     cluster: &Cluster<'_>,
     types: &TypeTable,
@@ -1186,7 +1103,6 @@ pub(crate) fn profile_members(
     Some(tables.members)
 }
 
-/// The frame of profile `id`, which is a profile or a pattern profile.
 pub(crate) fn profile_frame(
     cluster: &Cluster<'_>,
     types: &TypeTable,
@@ -1236,9 +1152,6 @@ pub(crate) fn loft_section_words(
     words
 }
 
-/// The profile identifiers a feature object stores, in offset order. An
-/// error stands for a stored block that is too short to hold one. Empty where
-/// the object's function stores no profile.
 fn profile_words(
     cluster: &Cluster<'_>,
     types: &TypeTable,
@@ -1272,7 +1185,6 @@ fn profile_words(
     }
     if matches!(function.as_str(), SWEEP_FUNCTION | SWEEP_CUTOUT_FUNCTION) {
         return match sweep_profiles(object, end) {
-            // A trace can be a curve of the model in place of a profile.
             Some(lists) => lists
                 .traces
                 .into_iter()
@@ -1362,8 +1274,6 @@ struct EmitState<'a> {
     shared_owners: Vec<SharedSketchOwner>,
 }
 
-/// Emit one stated sketch for the profiles in `group_profiles` (either one
-/// merged `CLSID_JProfileSet` sketch or one standalone profile).
 fn emit_sketch_group(
     ctx: &DecodeContext<'_>,
     cluster: &Cluster<'_>,
@@ -1687,8 +1597,6 @@ fn emit_sketch_group(
     Ok(())
 }
 
-/// Insert a `Sketch` owner feature for each merged profile set that no single
-/// feature claims in full, immediately before the first feature that uses it.
 fn insert_shared_sketch_features(ir: &mut CadIr, shared_owners: Vec<SharedSketchOwner>) {
     use cadmpeg_ir::design::container::Container;
     use cadmpeg_ir::design::feature::{Feature, FeatureDefinition};
@@ -1737,7 +1645,10 @@ fn insert_shared_sketch_features(ir: &mut CadIr, shared_owners: Vec<SharedSketch
         }
         for container in &mut ir.design.containers {
             if let Container::Ordered {
-                members, rollback, ..
+                members,
+                folders,
+                rollback,
+                ..
             } = container
             {
                 if let Some(at) = members
@@ -1753,6 +1664,9 @@ fn insert_shared_sketch_features(ir: &mut CadIr, shared_owners: Vec<SharedSketch
                         *rollback = Some(cadmpeg_ir::design::container::Rollback::Before(
                             Member::Feature(set_fid.clone()),
                         ));
+                    }
+                    for folder in folders {
+                        folder.insert_member(at);
                     }
                     members.insert(at, Member::Feature(set_fid));
                     break;
@@ -2045,13 +1959,6 @@ pub(crate) fn project(
     Ok(())
 }
 
-/// Name the sketches of each feature that no reader typed. A design sketch
-/// is owned by a feature that holds or names it, so a feature that stays
-/// `Unresolved` or `Native` states its sketches as whole-sketch selections in
-/// the native options `profile`, `profile_2`, and so on. An `Unresolved`
-/// feature keeps its family; a `Native` feature states its function as the
-/// native kind. A standalone sketch that the feature's profile slot names
-/// counts as its sketch. A feature that already names its sketch is left.
 pub(crate) fn name_untyped_profiles(
     cluster: &Cluster<'_>,
     types: &TypeTable,

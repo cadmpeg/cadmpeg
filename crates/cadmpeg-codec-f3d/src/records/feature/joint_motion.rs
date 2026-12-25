@@ -73,14 +73,10 @@ pub(crate) struct DesignJointMotion {
     pub(crate) activation: Option<DesignJointActivation>,
 }
 
-/// What one freedom code of a joint leaves free, in the stored connector
-/// frames.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum FreeAxis {
     Rotation(FrameAxis),
     Translation(FrameAxis),
-    /// The pitch, yaw, or roll of a ball joint. The motion record does not
-    /// state its direction.
     Ball,
 }
 
@@ -100,7 +96,6 @@ impl FreeAxis {
 }
 
 impl DesignJointMotion {
-    /// The kind of motion that the freedom codes state together.
     pub(crate) fn kind(&self) -> JointMotion {
         let codes = self
             .freedoms
@@ -194,7 +189,6 @@ pub(crate) struct DesignJointLimitLanes {
 }
 
 impl DesignJointLimitLanes {
-    /// Whether a limit flag or the rest flag is set.
     pub(crate) fn is_set(&self) -> bool {
         self.first_flag != 0
             || self.second_flag != 0
@@ -212,7 +206,6 @@ pub(crate) struct DesignJointRest {
     pub(crate) value: f64,
 }
 
-/// The word of a freedom entry that its expression drives to a value.
 const DRIVEN_WORD: u32 = 2;
 
 /// The u32 word before a freedom entry's code, with the f64 values around it.
@@ -246,8 +239,6 @@ pub(crate) struct DesignJointFreedomWord {
 }
 
 impl DesignJointFreedomWord {
-    /// The value that an expression drives the freedom to, in the freedom's
-    /// internal unit.
     pub(crate) fn driven_value(&self) -> Option<f64> {
         self.value.filter(|_| self.word == DRIVEN_WORD)
     }

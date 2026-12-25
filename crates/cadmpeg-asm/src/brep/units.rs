@@ -37,15 +37,12 @@ mod floats;
 /// The origin of a row that the last graph does not hold.
 pub const NEW: u32 = u32::MAX;
 
-/// No unit or record.
 const NONE: usize = usize::MAX;
 
 macro_rules! count {
     ($($arena:ident),*) => {
-        /// The number of row arenas of an [`AsmBrep`].
         const ARENAS: usize = [$(stringify!($arena)),*].len();
 
-        /// The number of rows of each arena of `graph`.
         fn lens(graph: &AsmBrep) -> [usize; ARENAS] {
             [$(graph.$arena.len()),*]
         }
@@ -66,8 +63,6 @@ pub enum TableDelta<'a> {
     },
 }
 
-/// A pass of the graph decode that emits rows, in the order the decode runs
-/// the passes.
 #[derive(Clone, Copy)]
 pub(crate) enum Pass {
     Faces,
@@ -115,12 +110,10 @@ impl Pass {
     }
 }
 
-/// The order of the rows that `pass` emits for the record `index`.
 fn key(pass: Pass, index: usize) -> u64 {
     (pass.ordinal() << 48) | (u64_from_index(index) & ((1 << 48) - 1))
 }
 
-/// The rows of one arena that one pass emits for one record of one unit.
 #[derive(Clone, Copy, Debug)]
 struct Run {
     key: u64,
@@ -132,14 +125,10 @@ struct Run {
 /// The pass and record that emitted each row of each arena of a graph.
 #[derive(Clone)]
 pub struct RowOrder {
-    /// The pass of the last mark.
     pass: Pass,
-    /// The order of the rows emitted since the last mark.
     key: u64,
-    /// The number of rows of each arena at the last mark.
     lens: [usize; ARENAS],
     runs: [Vec<Run>; ARENAS],
-    /// Whether an arena lost rows that an earlier mark counted.
     broken: bool,
 }
 
@@ -217,8 +206,6 @@ macro_rules! mark_arena {
 }
 
 impl AsmBrep {
-    /// Starts the rows that `pass` emits for the record `index`, where the
-    /// decode records the order of the rows.
     pub(crate) fn mark(&mut self, pass: Pass, index: usize) {
         let Some(order) = self.order.as_deref_mut() else {
             return;
@@ -429,24 +416,15 @@ pub struct Decoded {
     pub origins: Origins,
 }
 
-/// What the decode of one unit gave besides its rows.
 struct Unit {
-    /// The resource operations of its decode.
     trace: Rc<DecodeTrace>,
     stats: Stats,
-    /// Sorted record slot indices (`record.index`) of this unit's records.
     slots: Vec<usize>,
-    /// Bitmask of arenas (`0..ARENAS`) this unit emitted rows into.
     arenas_mask: u64,
-    /// Minimum run key per touched arena `(arena_idx, min_key)`.
     arena_min_keys: Box<[(u8, u64)]>,
-    /// Whether a record of the unit refers to a slot that its table does
-    /// not hold, which a later table may fill.
     open: bool,
 }
 
-/// One record revision of a record table: its slot, its token buffer and
-/// its byte extent in the stream.
 #[derive(Clone)]
 struct Held {
     index: usize,
@@ -465,8 +443,6 @@ impl Held {
         }
     }
 
-    /// Whether `record` is this revision. The held token slice stays
-    /// allocated, so no other revision shares its slab range.
     fn is(&self, record: &Record) -> bool {
         self.index == record.index
             && self.tokens.ptr_eq(&record.tokens)
@@ -475,7 +451,6 @@ impl Held {
     }
 }
 
-/// Persistent mapping from `record.index` slot to position in `records`.
 #[derive(Clone)]
 enum PersistentSlotIndex {
     Dense { table: Vec<u32>, max_slot: usize },
@@ -573,7 +548,6 @@ impl PersistentSlotIndex {
     }
 }
 
-/// Additive charge totals and depth-peak histogram across clean units.
 #[derive(Clone, Default)]
 struct TraceSummary {
     amounts: [u128; 3],
@@ -646,87 +620,26 @@ impl TraceSummary {
     }
 }
 
-/// One per-kind count map and the map of the same kind that changes it.
-type KindCounts<'a> = (&'a mut BTreeMap<String, usize>, &'a BTreeMap<String, usize>);
-
-/// The per-kind count maps of `dst`, each with the same map of `src`.
-fn kind_counts<'a>(dst: &'a mut Stats, src: &'a Stats) -> [KindCounts<'a>; 5] {
-    [
-        (
-            &mut dst.missing_face_surface_kinds,
-            &src.missing_face_surface_kinds,
-        ),
-        (&mut dst.unknown_surface_kinds, &src.unknown_surface_kinds),
-        (&mut dst.procedural_curve_kinds, &src.procedural_curve_kinds),
-        (&mut dst.undecoded_pcurve_kinds, &src.undecoded_pcurve_kinds),
-        (&mut dst.other_record_kinds, &src.other_record_kinds),
-    ]
-}
-
-fn stats_add(dst: &mut Stats, src: &Stats) {
-    dst.mesh_surface_faces += src.mesh_surface_faces;
-    dst.nurbs_surfaces += src.nurbs_surfaces;
-    dst.nurbs_curves += src.nurbs_curves;
-    dst.partial_procedural_supports += src.partial_procedural_supports;
-    dst.helix_axes_assumed += src.helix_axes_assumed;
-    for (target, source) in kind_counts(dst, src) {
-        for (kind, count) in source {
-            *target.entry(kind.clone()).or_default() += count;
-        }
-    }
-}
-
-fn stats_sub(dst: &mut Stats, src: &Stats) {
-    dst.mesh_surface_faces -= src.mesh_surface_faces;
-    dst.nurbs_surfaces -= src.nurbs_surfaces;
-    dst.nurbs_curves -= src.nurbs_curves;
-    dst.partial_procedural_supports -= src.partial_procedural_supports;
-    dst.helix_axes_assumed -= src.helix_axes_assumed;
-    for (target, source) in kind_counts(dst, src) {
-        for (kind, count) in source {
-            if let std::collections::btree_map::Entry::Occupied(mut entry) =
-                target.entry(kind.clone())
-            {
-                if *entry.get() <= *count {
-                    entry.remove();
-                } else {
-                    *entry.get_mut() -= count;
-                }
-            }
-        }
-    }
-}
-
 /// The units of the last record table of one stream that a decode by unit
 /// read, and the rows of its graph.
 pub struct StreamUnits {
-    /// The record revisions of the table, in slot order.
     records: Vec<Held>,
-    /// The unit of each of `records`.
     labels: Vec<usize>,
-    /// Persistent slot-to-position map over `records`.
     slot_to_pos: PersistentSlotIndex,
     units: Vec<Option<Unit>>,
-    /// The labels of `units` that hold no unit.
     free: Vec<usize>,
-    /// Unit labels whose `open` flag is true.
     open_units: Vec<usize>,
-    /// Epoch-stamped broken-unit marks (`broken_marks[label] == epoch`).
     broken_marks: Vec<u32>,
     epoch: u32,
-    /// Additive trace totals across live units with purely additive traces.
+    /// Epoch-stamped mapping from table position to DSU local index.
+    dirty_local: Vec<(u32, u32)>,
+    dirty_epoch: u32,
     clean_trace_totals: TraceSummary,
-    /// Live units whose trace cannot be summarized additively.
     complex_units: BTreeSet<usize>,
-    /// Sum of `Stats` across live units.
     clean_stats: Stats,
-    /// The rows of the table's graph, while the caller keeps it.
     graph: Option<AsmBrep>,
-    /// The runs of the rows of each arena of the graph, in order.
     runs: [Vec<Run>; ARENAS],
-    /// Reusable scratch storage for record-table splicing.
     scratch_records: Vec<Held>,
-    /// Reusable scratch storage for unit-label splicing.
     scratch_labels: Vec<usize>,
 }
 
@@ -741,6 +654,8 @@ impl Default for StreamUnits {
             open_units: Vec::new(),
             broken_marks: Vec::new(),
             epoch: 0,
+            dirty_local: Vec::new(),
+            dirty_epoch: 0,
             clean_trace_totals: TraceSummary::default(),
             complex_units: BTreeSet::new(),
             clean_stats: Stats::default(),
@@ -752,7 +667,6 @@ impl Default for StreamUnits {
     }
 }
 
-/// The slots that `record` refers to.
 fn references(record: &Record) -> impl Iterator<Item = usize> + '_ {
     let slice = if record.tokens.has_ref() {
         record.tokens.as_slice()
@@ -769,8 +683,6 @@ fn malformed(what: &'static str) -> CodecError {
     CodecError::malformed(what)
 }
 
-/// The rows of one arena of a graph, the row of the last graph that each
-/// is, and their runs.
 struct Merged<T> {
     rows: Vec<T>,
     origins: Vec<u32>,
@@ -791,8 +703,6 @@ fn order_error() -> CodecError {
     malformed("an ASM unit's rows do not follow the order of its decode")
 }
 
-/// One newly decoded run emitted into `segments[seg_idx]` at
-/// `seg_off..seg_off + run.len` and `out_rows[row_start..row_start + run.len]`.
 struct NewRun {
     seg_idx: usize,
     seg_off: usize,
@@ -800,16 +710,12 @@ struct NewRun {
     run: Run,
 }
 
-/// Result of splicing one dirty arena tail.
 struct TailSpliced<T> {
     segments: Vec<TailSegment>,
     new_runs: Vec<NewRun>,
     stale: Merged<T>,
 }
 
-/// Fused single-pass prune and merge for a tail slice `prefix_len..` of one
-/// arena: coalesces clean runs into [`TailSegment::Copy`] chunks without
-/// materializing flat `u32` origins for clean rows.
 fn prune_and_merge_tail<T>(
     out_rows: &mut Vec<T>,
     out_runs: &mut Vec<Run>,
@@ -1103,78 +1009,6 @@ fn prune_and_merge_tail<T>(
     })
 }
 
-/// Flattens [`TailSegment`]s back into per-row origin indices for `test` helpers.
-#[cfg(test)]
-fn flatten_segments(segments: &[TailSegment]) -> Vec<u32> {
-    let mut out = Vec::new();
-    for seg in segments {
-        match seg {
-            TailSegment::Copy { old_start, len } => {
-                out.extend(*old_start..*old_start + *len);
-            }
-            TailSegment::Rows(rows) => {
-                out.extend_from_slice(rows);
-            }
-        }
-    }
-    out
-}
-
-#[cfg(test)]
-fn prune_and_merge<T>(
-    last_rows: Vec<T>,
-    last_runs: Vec<Run>,
-    clean: &[bool],
-    decoded: Vec<(usize, Vec<T>, Vec<Run>)>,
-) -> Result<(Merged<T>, Merged<T>), CodecError> {
-    if decoded.is_empty()
-        && last_runs.iter().all(|run| {
-            clean
-                .get(index_from_u32(run.unit))
-                .copied()
-                .unwrap_or(false)
-        })
-        && last_runs
-            .iter()
-            .map(|run| index_from_u32(run.len))
-            .sum::<usize>()
-            == last_rows.len()
-    {
-        let total_u32 = u32::try_from(last_rows.len())
-            .map_err(|_| malformed("an ASM graph holds more rows than its origins count"))?;
-        return Ok((
-            Merged {
-                rows: last_rows,
-                origins: (0..total_u32).collect(),
-                runs: last_runs,
-            },
-            Merged::empty(),
-        ));
-    }
-    let mut out_rows = Vec::new();
-    let mut out_runs = Vec::new();
-    let spliced = prune_and_merge_tail(
-        &mut out_rows,
-        &mut out_runs,
-        last_rows,
-        last_runs,
-        0,
-        |unit| clean.get(unit).copied().unwrap_or(false),
-        decoded,
-    )?;
-    Ok((
-        Merged {
-            rows: out_rows,
-            origins: flatten_segments(&spliced.segments),
-            runs: out_runs,
-        },
-        spliced.stale,
-    ))
-}
-
-/// The rows of one arena of the last graph, `rows`, split into those that
-/// the units `clean` keep and those of the other units, each with the
-/// position of each row in the last graph and their runs.
 #[cfg(test)]
 fn prune<T>(rows: Vec<T>, runs: &[Run], clean: &[bool]) -> Result<[Merged<T>; 2], CodecError> {
     let mut counts = [0_usize; 2];
@@ -1308,7 +1142,6 @@ struct StaleSlice<'a, T> {
     runs: &'a [Run],
 }
 
-/// Reclaims equal stale rows ONLY on newly decoded dirty runs in `new_runs`.
 fn reclaim_segments<T>(
     rows: &[T],
     segments: &mut [TailSegment],
@@ -1368,9 +1201,6 @@ struct ShrunkTail {
     removed: Vec<u32>,
 }
 
-/// Attempts in-place tail shrink when an arena has broken runs but no new
-/// decoded units (`parts.is_empty()`). Returns `Ok(None)` when too many
-/// fragmented broken intervals exist (caller falls back to split/merge).
 fn try_shrink_clean_tail<T>(
     out_rows: &mut Vec<T>,
     out_runs: &mut Vec<Run>,
@@ -1529,9 +1359,6 @@ fn reclaim<T>(
     }
 }
 
-/// The rows of one arena of a graph: the rows `last` of the units that
-/// keep their rows, with the rows of each decoded unit, in the order of
-/// their runs.
 #[cfg(test)]
 fn merge<T>(
     last: Merged<T>,
@@ -1800,7 +1627,6 @@ impl StreamUnits {
                 .update_tail(&self.records, first_old, new_len);
         }
 
-        // Ensure dense capacity (or sparse fallback) once for all inserted slots before bulk tail write.
         if let Some(&last_np) = inserted.last() {
             let last_slot = records[last_np].as_ref().index;
             let pos_u32 = u32::try_from(last_np)
@@ -1983,7 +1809,6 @@ impl StreamUnits {
                     }
                 }
                 if fallback_full {
-                    // Reset broken marks and fall back to full table comparison.
                     self.next_epoch();
                     broken_units.clear();
                     updated.clear();
@@ -2078,7 +1903,6 @@ impl StreamUnits {
             dirty_positions.extend(0..records.len());
         }
 
-        // Subtract broken units from clean-unit summaries and replay remaining clean units.
         for &label in &broken_units {
             if let Some(unit) = &self.units[label] {
                 if let Some((amounts, peak)) = unit.trace.additive_charges() {
@@ -2086,7 +1910,7 @@ impl StreamUnits {
                 } else {
                     self.complex_units.remove(&label);
                 }
-                stats_sub(&mut self.clean_stats, &unit.stats);
+                self.clean_stats.remove(&unit.stats);
             }
         }
 
@@ -2115,8 +1939,26 @@ impl StreamUnits {
             }
         }
 
-        // Run DSU only over `dirty_positions` (which is sorted in ascending `pos` order).
         let is_full_dirty = dirty_positions.len() == records.len();
+        if !is_full_dirty {
+            self.dirty_epoch = match self.dirty_epoch.checked_add(1) {
+                Some(next) => next,
+                None => {
+                    self.dirty_local.fill((0, 0));
+                    1
+                }
+            };
+            if self.dirty_local.len() < records.len() {
+                self.dirty_local.resize(records.len(), (0, 0));
+            }
+            for (local_at, &at) in dirty_positions.iter().enumerate() {
+                let local_u32 = u32::try_from(local_at)
+                    .map_err(|_| malformed("ASM record count exceeds the u32 range"))?;
+                self.dirty_local[at] = (self.dirty_epoch, local_u32);
+            }
+        }
+        let dirty_epoch = self.dirty_epoch;
+        let dirty_local = &self.dirty_local;
         let mut parent: Vec<usize> = (0..dirty_positions.len()).collect();
         let mut dangling = Vec::new();
         for (local_at, &at) in dirty_positions.iter().enumerate() {
@@ -2127,11 +1969,12 @@ impl StreamUnits {
                     continue;
                 };
                 let local_target = if is_full_dirty {
-                    Ok(target_pos)
+                    Some(target_pos)
                 } else {
-                    dirty_positions.binary_search(&target_pos)
+                    let (stamp, idx) = dirty_local[target_pos];
+                    (stamp == dirty_epoch).then(|| index_from_u32(idx))
                 };
-                let Ok(local_target) = local_target else {
+                let Some(local_target) = local_target else {
                     return Err(malformed("an ASM record refers into a unit it is not in"));
                 };
                 disjoint_set::union_to_least(&mut parent, local_at, local_target);
@@ -2141,20 +1984,30 @@ impl StreamUnits {
             .into_iter()
             .map(|local_at| disjoint_set::root(&mut parent, local_at))
             .collect::<FastSet<_>>();
-        let mut members = BTreeMap::<usize, Vec<usize>>::new();
+        let mut root_pairs = Vec::with_capacity(dirty_positions.len());
         for (local_at, &at) in dirty_positions.iter().enumerate() {
-            members
-                .entry(disjoint_set::root(&mut parent, local_at))
-                .or_default()
-                .push(at);
+            root_pairs.push((disjoint_set::root(&mut parent, local_at), at));
+        }
+        root_pairs.sort_unstable_by_key(|&(root, at)| (root, at));
+        let mut members: Vec<(usize, Vec<usize>)> = Vec::new();
+        let mut pair_idx = 0_usize;
+        while pair_idx < root_pairs.len() {
+            let root = root_pairs[pair_idx].0;
+            let start = pair_idx;
+            while pair_idx < root_pairs.len() && root_pairs[pair_idx].0 == root {
+                pair_idx += 1;
+            }
+            let mut group = Vec::with_capacity(pair_idx - start);
+            for &(_, at) in &root_pairs[start..pair_idx] {
+                group.push(at);
+            }
+            members.push((root, group));
         }
 
-        // Each dirty unit decodes alone, under a label that no surviving unit holds.
         let mut next_label = self.units.len();
         let mut fresh = std::mem::take(&mut self.free);
         let mut decoded = Vec::with_capacity(members.len());
         let mut units = Vec::with_capacity(members.len());
-        let members = members.into_iter().collect::<Vec<_>>();
         let table = source.carriers.table();
         let decode = |local: &DecodeContext<'_>,
                       positions: &[usize],
@@ -2183,8 +2036,6 @@ impl StreamUnits {
         .max(1);
         let mut pending = Vec::new();
         if workers > 1 && members.len() >= 2 && dirty_positions.len() >= 512 {
-            // Bound the number of private subtype reach tables even when
-            // the stream holds many disconnected single-record units.
             let chunks = members
                 .chunks(members.len().div_ceil(2 * workers))
                 .collect::<Vec<_>>();
@@ -2271,7 +2122,6 @@ impl StreamUnits {
             ));
             decoded.push((label, graph, order.runs));
         }
-        // Check if any decoded unit emitted rows without runs (caught inside prune_and_merge_tail).
         for (_, unit, order) in &decoded {
             let lens = lens(unit);
             for (arena_idx, (&len, runs)) in lens.iter().zip(order.iter()).enumerate() {
@@ -2282,7 +2132,6 @@ impl StreamUnits {
             }
         }
 
-        // The rows of each arena, in the order of their decode, spliced in place on dirty tails.
         let mut graph = AsmBrep::default();
         let mut origins = Origins::default();
         let mut runs: [Vec<Run>; ARENAS] = std::array::from_fn(|_| Vec::new());
@@ -2382,7 +2231,6 @@ impl StreamUnits {
         asm_arenas!(merge_arenas);
         debug_assert_eq!(arena, ARENAS);
 
-        // Update `body_native_keys` ordinals before reclaim when `body_native_keys` was dirty.
         let mut body_arena_idx = 0_usize;
         let mut idx_counter = 0_usize;
         macro_rules! find_body_idx {
@@ -2403,7 +2251,18 @@ impl StreamUnits {
         }
 
         // Reclaim equal stale rows on dirty runs only and finalize `ArenaOrigins`.
-        let parallel_reclaim = workers > 1 && dirty_arenas_mask.count_ones() > 1;
+        let mut total_reclaim_rows = 0_usize;
+        let mut reclaim_arenas = 0_usize;
+        for i in 0..ARENAS {
+            if (dirty_arenas_mask & (1_u64 << i)) != 0
+                && !stale_runs[i].is_empty()
+                && !new_runs_arr[i].is_empty()
+            {
+                total_reclaim_rows += stale_origins[i].len();
+                reclaim_arenas += 1;
+            }
+        }
+        let parallel_reclaim = workers > 1 && reclaim_arenas > 1 && total_reclaim_rows >= 4096;
         arena = 0;
         let reclaim_err: Result<(), CodecError> = std::thread::scope(|scope| {
             let mut handles = Vec::new();
@@ -2418,6 +2277,160 @@ impl StreamUnits {
                         $stale_orig,
                         $stale_r,
                         $rec,
+                    );
+                };
+                (regions, $rows:expr, $seg:expr, $new_r:expr, $stale_rows:expr, $stale_orig:expr, $stale_r:expr, $rec:expr) => {
+                    reclaim_segments(
+                        $rows,
+                        $seg,
+                        $new_r,
+                        &StaleSlice {
+                            rows: $stale_rows,
+                            origins: $stale_orig,
+                            runs: $stale_r,
+                        },
+                        $rec,
+                        |row, old| row == old,
+                    );
+                };
+                (shells, $rows:expr, $seg:expr, $new_r:expr, $stale_rows:expr, $stale_orig:expr, $stale_r:expr, $rec:expr) => {
+                    reclaim_segments(
+                        $rows,
+                        $seg,
+                        $new_r,
+                        &StaleSlice {
+                            rows: $stale_rows,
+                            origins: $stale_orig,
+                            runs: $stale_r,
+                        },
+                        $rec,
+                        |row, old| row == old,
+                    );
+                };
+                (edge_continuities, $rows:expr, $seg:expr, $new_r:expr, $stale_rows:expr, $stale_orig:expr, $stale_r:expr, $rec:expr) => {
+                    reclaim_segments(
+                        $rows,
+                        $seg,
+                        $new_r,
+                        &StaleSlice {
+                            rows: $stale_rows,
+                            origins: $stale_orig,
+                            runs: $stale_r,
+                        },
+                        $rec,
+                        |row, old| row == old,
+                    );
+                };
+                (edge_ownerships, $rows:expr, $seg:expr, $new_r:expr, $stale_rows:expr, $stale_orig:expr, $stale_r:expr, $rec:expr) => {
+                    reclaim_segments(
+                        $rows,
+                        $seg,
+                        $new_r,
+                        &StaleSlice {
+                            rows: $stale_rows,
+                            origins: $stale_orig,
+                            runs: $stale_r,
+                        },
+                        $rec,
+                        |row, old| row == old,
+                    );
+                };
+                (vertex_ownerships, $rows:expr, $seg:expr, $new_r:expr, $stale_rows:expr, $stale_orig:expr, $stale_r:expr, $rec:expr) => {
+                    reclaim_segments(
+                        $rows,
+                        $seg,
+                        $new_r,
+                        &StaleSlice {
+                            rows: $stale_rows,
+                            origins: $stale_orig,
+                            runs: $stale_r,
+                        },
+                        $rec,
+                        |row, old| row == old,
+                    );
+                };
+                (face_sidedness, $rows:expr, $seg:expr, $new_r:expr, $stale_rows:expr, $stale_orig:expr, $stale_r:expr, $rec:expr) => {
+                    reclaim_segments(
+                        $rows,
+                        $seg,
+                        $new_r,
+                        &StaleSlice {
+                            rows: $stale_rows,
+                            origins: $stale_orig,
+                            runs: $stale_r,
+                        },
+                        $rec,
+                        |row, old| row == old,
+                    );
+                };
+                (face_native_keys, $rows:expr, $seg:expr, $new_r:expr, $stale_rows:expr, $stale_orig:expr, $stale_r:expr, $rec:expr) => {
+                    reclaim_segments(
+                        $rows,
+                        $seg,
+                        $new_r,
+                        &StaleSlice {
+                            rows: $stale_rows,
+                            origins: $stale_orig,
+                            runs: $stale_r,
+                        },
+                        $rec,
+                        |row, old| row == old,
+                    );
+                };
+                (tolerant_edge_tails, $rows:expr, $seg:expr, $new_r:expr, $stale_rows:expr, $stale_orig:expr, $stale_r:expr, $rec:expr) => {
+                    reclaim_segments(
+                        $rows,
+                        $seg,
+                        $new_r,
+                        &StaleSlice {
+                            rows: $stale_rows,
+                            origins: $stale_orig,
+                            runs: $stale_r,
+                        },
+                        $rec,
+                        |row, old| row == old,
+                    );
+                };
+                (mesh_surface_sentinels, $rows:expr, $seg:expr, $new_r:expr, $stale_rows:expr, $stale_orig:expr, $stale_r:expr, $rec:expr) => {
+                    reclaim_segments(
+                        $rows,
+                        $seg,
+                        $new_r,
+                        &StaleSlice {
+                            rows: $stale_rows,
+                            origins: $stale_orig,
+                            runs: $stale_r,
+                        },
+                        $rec,
+                        |row, old| row == old,
+                    );
+                };
+                (body_native_keys, $rows:expr, $seg:expr, $new_r:expr, $stale_rows:expr, $stale_orig:expr, $stale_r:expr, $rec:expr) => {
+                    reclaim_segments(
+                        $rows,
+                        $seg,
+                        $new_r,
+                        &StaleSlice {
+                            rows: $stale_rows,
+                            origins: $stale_orig,
+                            runs: $stale_r,
+                        },
+                        $rec,
+                        |row, old| row == old,
+                    );
+                };
+                (wire_topologies, $rows:expr, $seg:expr, $new_r:expr, $stale_rows:expr, $stale_orig:expr, $stale_r:expr, $rec:expr) => {
+                    reclaim_segments(
+                        $rows,
+                        $seg,
+                        $new_r,
+                        &StaleSlice {
+                            rows: $stale_rows,
+                            origins: $stale_orig,
+                            runs: $stale_r,
+                        },
+                        $rec,
+                        |row, old| row == old,
                     );
                 };
                 (unbounded_faces, $rows:expr, $seg:expr, $new_r:expr, $stale_rows:expr, $stale_orig:expr, $stale_r:expr, $rec:expr) => {
@@ -2510,6 +2523,8 @@ impl StreamUnits {
                         let prefix_len = prefix_lens[arena_idx];
                         let rows_ref = &graph.$name;
                         let out_origin = &mut origins.$name;
+                        let has_reclaim_work =
+                            direct_removed.is_none() && !stale_r.is_empty() && !new_r.is_empty();
                         let run = move || -> Result<(), CodecError> {
                             if let Some(removed_tail) = direct_removed {
                                 if removed_tail.is_empty()
@@ -2583,7 +2598,7 @@ impl StreamUnits {
                             }
                             Ok(())
                         };
-                        if parallel_reclaim {
+                        if parallel_reclaim && has_reclaim_work {
                             handles.push(scope.spawn(run));
                         } else {
                             run()?;
@@ -2602,7 +2617,6 @@ impl StreamUnits {
         reclaim_err?;
         debug_assert_eq!(arena, ARENAS);
 
-        // Update chain_order in O(|broken_slots| + |decoded|).
         let mut chain_order = std::mem::take(&mut last.chain_order);
         for &label in &broken_units {
             if let Some(unit) = &self.units[label] {
@@ -2624,8 +2638,6 @@ impl StreamUnits {
         }
         graph.chain_order = chain_order;
 
-        // Update `self.free`, `self.units`, `self.open_units`, `self.clean_trace_totals`,
-        // `self.complex_units`, and `self.clean_stats`.
         self.free = fresh;
         broken_units.sort_unstable();
         for label in broken_units {
@@ -2643,7 +2655,7 @@ impl StreamUnits {
             } else {
                 self.complex_units.insert(label);
             }
-            stats_add(&mut self.clean_stats, &unit.stats);
+            self.clean_stats.merge(&unit.stats);
             if unit.open {
                 self.open_units.push(label);
             }
@@ -2683,6 +2695,8 @@ impl Clone for StreamUnits {
             open_units: self.open_units.clone(),
             broken_marks: self.broken_marks.clone(),
             epoch: self.epoch,
+            dirty_local: Vec::new(),
+            dirty_epoch: 0,
             clean_trace_totals: self.clean_trace_totals.clone(),
             complex_units: self.complex_units.clone(),
             clean_stats: self.clean_stats.clone(),
@@ -2715,4 +2729,56 @@ pub fn clone_graph(graph: &AsmBrep) -> AsmBrep {
         (@ $arena:ident) => { graph.$arena.clone() };
     }
     asm_arenas!(copy)
+}
+
+#[cfg(test)]
+mod reclaim_parity_tests {
+    use super::floats;
+    use cadmpeg_ir::ids::{BodyId, RegionId, ShellId};
+    use cadmpeg_ir::topology::{Body, BodyKind, Color, Region, Shell};
+
+    #[test]
+    fn float_bearing_and_float_free_reclaim_predicates_match_bit_exactness() {
+        let mut scratch = Vec::new();
+        // Raw f64 fields still distinguish -0.0 from +0.0 via `floats::same_bits`
+        // and `to_bits()`.
+        assert!(!floats::same_bits(&0.0_f64, &-0.0_f64, &mut scratch));
+        assert_ne!(0.0_f64.to_bits(), (-0.0_f64).to_bits());
+
+        // `Body` remains on the `floats::same_bits` reclaim path; `Color`
+        // components normalize `-0.0` via `serialize_one_zero` on serialization.
+        let body_pos = Body {
+            id: BodyId::mint("f3d:brep:body#0").unwrap(),
+            kind: BodyKind::Solid,
+            transform: None,
+            name: None,
+            color: Color::new(0.0, 0.5, 1.0, 1.0),
+            visible: None,
+            unstated: None,
+        };
+        let body_neg = Body {
+            color: Color::new(-0.0, 0.5, 1.0, 1.0),
+            ..body_pos.clone()
+        };
+        assert_eq!(body_pos, body_neg);
+        assert!(floats::same_bits(&body_pos, &body_neg, &mut scratch));
+
+        // Float-free arenas (`regions`, `shells`) compare bit-exact with `==`.
+        let r1 = Region::new(
+            RegionId::mint("f3d:brep:region#0").unwrap(),
+            BodyId::mint("f3d:brep:body#0").unwrap(),
+            vec![ShellId::mint("f3d:brep:shell#0").unwrap()],
+        );
+        let r2 = r1.clone();
+        assert_eq!(r1, r2);
+        assert!(floats::same_bits(&r1, &r2, &mut scratch));
+
+        let s1 = Shell::new(
+            ShellId::mint("f3d:brep:shell#0").unwrap(),
+            RegionId::mint("f3d:brep:region#0").unwrap(),
+        );
+        let s2 = s1.clone();
+        assert_eq!(s1, s2);
+        assert!(floats::same_bits(&s1, &s2, &mut scratch));
+    }
 }

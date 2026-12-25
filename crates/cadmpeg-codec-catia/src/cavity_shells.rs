@@ -12,8 +12,6 @@ use cadmpeg_ir::Annotations;
 
 use crate::families::standard::shell_gauge::{face_triangle_map, Triangle};
 
-/// Part of a full turn that the triangles of a closed shell cover, seen from a
-/// point inside it. From a point outside it they cover nothing.
 const INSIDE_TURN: f64 = 0.5;
 
 struct ClosedShell<'a> {
@@ -24,12 +22,6 @@ struct ClosedShell<'a> {
     bounds: [[f64; 3]; 2],
 }
 
-/// Give each void shell to the region whose exterior encloses it.
-///
-/// A family that joins faces by their edges states one region for each closed
-/// shell. A shell of a solid whose display triangles enclose a negative volume
-/// bounds a void, and the smallest exterior around it is the boundary of its
-/// material.
 pub(crate) fn nest(ir: &mut CadIr, annotations: &mut Annotations) {
     let voids = nested_voids(ir);
     if voids.is_empty() {
@@ -51,8 +43,6 @@ pub(crate) fn nest(ir: &mut CadIr, annotations: &mut Annotations) {
     annotations.retain_entities(|id| !removed.contains(id));
 }
 
-/// The shell, its region, and the region of its exterior, for each void shell
-/// that is the only shell of its region.
 fn nested_voids(ir: &CadIr) -> Vec<(usize, usize, usize)> {
     let geometry = &ir.geometry;
     let mut regions = HashMap::<_, Vec<usize>>::new();
@@ -147,8 +137,6 @@ impl ClosedShell<'_> {
         self.groups.iter().copied().flatten()
     }
 
-    /// The middle of the largest triangle: a cavity can touch the exterior at
-    /// a corner or an edge.
     fn point(&self) -> Option<Point3> {
         self.triangles()
             .map(|triangle| {
@@ -204,7 +192,6 @@ mod tests {
         }
     }
 
-    /// One solid with one region for each shell, as a component walk states it.
     fn component_regions(shapes: &[ShellShape]) -> CadIr {
         let mut ir = solids_of_shells(&[shapes]).expect("solid");
         let body = ir.geometry.bodies[0].id.clone();
@@ -220,7 +207,6 @@ mod tests {
         ir
     }
 
-    /// The shells of each region after the pass, as their places in `shapes`.
     fn nested(ir: &mut CadIr) -> Vec<Vec<usize>> {
         super::nest(ir, &mut Annotations::default());
         let place = |id: &ShellId| {

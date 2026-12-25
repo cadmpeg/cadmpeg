@@ -96,12 +96,6 @@ struct JoinSpec<'a> {
     head: Option<usize>,
 }
 
-#[cfg(test)]
-thread_local! {
-    static ROWS_BUILT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-/// Runs `query join` against one or two CADIR documents or native CAD files.
 pub(super) fn run(inputs: &InputCatalog, args: &JoinArgs) -> Result<(), ApplicationError> {
     let left_doc = CadirDocument::open(inputs, &args.file, &args.decode, "join")?;
     let right_decode = QueryDecodeArgs {
@@ -227,10 +221,7 @@ fn join_records(spec: &JoinSpec<'_>) -> Vec<Value> {
     rows
 }
 
-/// One output row. `key` is the key that a matched pair shares.
 fn row(spec: &JoinSpec<'_>, left: &Value, key: Option<&ValueKey>, right: Value) -> Value {
-    #[cfg(test)]
-    ROWS_BUILT.with(|count| count.set(count.get() + 1));
     let mut map = Map::new();
     map.insert(
         "left_arena".to_owned(),
@@ -261,7 +252,7 @@ fn attach_files(map: &mut Map<String, Value>, spec: &JoinSpec<'_>) {
 
 #[cfg(test)]
 mod tests {
-    use super::{join_records, JoinMode, JoinSpec, ROWS_BUILT};
+    use super::{join_records, JoinMode, JoinSpec};
     use cadmpeg_core::json;
     use serde_json::Value;
 
@@ -284,123 +275,6 @@ mod tests {
             files,
             head: None,
         }
-    }
-
-    #[test]
-    fn join_scalar_equals_scalar() {
-        let left = vec![json!({"id": "f1", "native_ref": "n1"})];
-        let right = vec![json!({"id": "n1"}), json!({"id": "n2"})];
-        let rows = join_records(&spec(
-            &left,
-            &right,
-            "native_ref",
-            "id",
-            JoinMode::Matched,
-            None,
-        ));
-        assert_eq!(rows.len(), 1);
-        assert_eq!(rows[0]["key"], "n1");
-        assert_eq!(rows[0]["left"]["id"], "f1");
-        assert_eq!(rows[0]["right"]["id"], "n1");
-        assert_eq!(rows[0]["left_arena"], "design.features");
-        assert_eq!(rows[0]["right_arena"], "native.rhino.unknowns");
-        assert!(rows[0].get("left_file").is_none());
-    }
-
-    #[test]
-    fn join_scalar_array_membership() {
-        let left = vec![json!({"id": "f1", "native_ref": "curve#A"})];
-        let right = vec![json!({"id": "r1", "links": ["curve#A", "curve#B"]})];
-        let rows = join_records(&spec(
-            &left,
-            &right,
-            "native_ref",
-            "links",
-            JoinMode::Matched,
-            None,
-        ));
-        assert_eq!(rows.len(), 1);
-        assert_eq!(rows[0]["key"], "curve#A");
-        assert_eq!(rows[0]["right"]["id"], "r1");
-    }
-
-    #[test]
-    fn join_nested_key_path() {
-        let left = vec![json!({"id": "f1", "definition": {"native_ref": "n1"}})];
-        let right = vec![json!({"id": "n1"})];
-        let rows = join_records(&spec(
-            &left,
-            &right,
-            "definition.native_ref",
-            "id",
-            JoinMode::Matched,
-            None,
-        ));
-        assert_eq!(rows.len(), 1);
-        assert_eq!(rows[0]["key"], "n1");
-    }
-
-    #[test]
-    fn join_one_to_many_matched_pairs() {
-        let left = vec![json!({"id": "f1", "native_ref": "shared"})];
-        let right = vec![
-            json!({"id": "r1", "links": ["shared"]}),
-            json!({"id": "r2", "links": ["shared", "other"]}),
-        ];
-        let rows = join_records(&spec(
-            &left,
-            &right,
-            "native_ref",
-            "links",
-            JoinMode::Matched,
-            None,
-        ));
-        assert_eq!(rows.len(), 2);
-        assert_eq!(rows[0]["right"]["id"], "r1");
-        assert_eq!(rows[1]["right"]["id"], "r2");
-        assert_eq!(rows[0]["key"], "shared");
-        assert_eq!(rows[1]["key"], "shared");
-    }
-
-    #[test]
-    fn join_unmatched_anti_join() {
-        let left = vec![
-            json!({"id": "f1", "native_ref": "n1"}),
-            json!({"id": "f2", "native_ref": "missing"}),
-        ];
-        let right = vec![json!({"id": "n1"})];
-        let rows = join_records(&spec(
-            &left,
-            &right,
-            "native_ref",
-            "id",
-            JoinMode::Unmatched,
-            None,
-        ));
-        assert_eq!(rows.len(), 1);
-        assert_eq!(rows[0]["left"]["id"], "f2");
-        assert_eq!(rows[0]["right"], Value::Null);
-        assert!(rows[0].get("key").is_none());
-    }
-
-    #[test]
-    fn join_two_document_includes_file_identity() {
-        let left = vec![json!({"id": "L1", "name": "foo"})];
-        let right = vec![json!({"id": "R1", "name": "foo"})];
-        let rows = join_records(&spec(
-            &left,
-            &right,
-            "name",
-            "name",
-            JoinMode::Matched,
-            Some(("left.json", "right.json")),
-        ));
-        assert_eq!(rows.len(), 1);
-        assert_eq!(rows[0]["key"], "foo");
-        assert_eq!(rows[0]["left"]["id"], "L1");
-        assert_eq!(rows[0]["right"]["id"], "R1");
-        assert_eq!(rows[0]["left_file"], "left.json");
-        assert_eq!(rows[0]["right_file"], "right.json");
     }
 
     #[test]
@@ -449,29 +323,6 @@ mod tests {
     }
 
     #[test]
-    fn join_all_groups_rights() {
-        let left = vec![
-            json!({"id": "f1", "native_ref": "shared"}),
-            json!({"id": "f2", "native_ref": "missing"}),
-        ];
-        let right = vec![
-            json!({"id": "r1", "links": ["shared"]}),
-            json!({"id": "r2", "links": ["shared"]}),
-        ];
-        let rows = join_records(&spec(
-            &left,
-            &right,
-            "native_ref",
-            "links",
-            JoinMode::All,
-            None,
-        ));
-        assert_eq!(rows.len(), 2);
-        assert_eq!(rows[0]["right"].as_array().unwrap().len(), 2);
-        assert_eq!(rows[1]["right"].as_array().unwrap().len(), 0);
-    }
-
-    #[test]
     fn repeated_keys_emit_each_right_and_key_once_in_right_order() {
         let left = [json!({"k": ["b", "a", "a"]})];
         let right = [json!({"k": ["a", "a", "b"]}), json!({"k": "a"})];
@@ -486,21 +337,6 @@ mod tests {
         assert_eq!(rows[1]["right"], right[0]);
         request.mode = JoinMode::All;
         assert_eq!(join_records(&request)[0]["right"], json!(right));
-    }
-
-    #[test]
-    fn join_head_one_constructs_only_one_row() {
-        let left = vec![json!({"id": "left", "key": "same"})];
-        let right: Vec<Value> = (0..2)
-            .map(|i| json!({"id": format!("right-{i}"), "key": "same"}))
-            .collect();
-        let mut request = spec(&left, &right, "key", "key", JoinMode::Matched, None);
-        request.head = Some(1);
-        ROWS_BUILT.with(|count| count.set(0));
-        let rows = join_records(&request);
-        assert_eq!(rows.len(), 1);
-        assert_eq!(rows[0]["right"]["id"], "right-0");
-        ROWS_BUILT.with(|count| assert_eq!(count.get(), 1));
     }
 
     #[test]

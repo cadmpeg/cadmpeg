@@ -25,8 +25,6 @@ use crate::F3dCodec;
 const RULE_RADIUS_ASSUMED: &str = "feature.contour-rule-radius-assumed";
 const VECTOR_ASSUMED: &str = "feature.contour-owner-vector-direction-assumed";
 
-/// The native operation of `flange`, the options of its feature, and the codes
-/// of the losses.
 fn decode(
     version: u32,
     flange: ContourFlange,
@@ -108,7 +106,6 @@ fn a_current_contour_flange_reads_its_extent_and_side() {
     }
 }
 
-/// The distance of one end of an extent, in millimetres.
 fn end(ir: &Value, limit: &Value) -> f64 {
     match limit["kind"].as_str() {
         Some("at_origin") => 0.0,
@@ -117,7 +114,6 @@ fn end(ir: &Value, limit: &Value) -> f64 {
     }
 }
 
-/// The design of the corpus file `bytes` and the flange that it states.
 fn stated(bytes: &'static [u8]) -> (Arc<cadmpeg_ir::codec::DecodeResult>, Value, Value) {
     let result = super::corpus_decode(bytes);
     let validation = cadmpeg_ir::validate_neutral(result.ir()).unwrap();
@@ -128,8 +124,6 @@ fn stated(bytes: &'static [u8]) -> (Arc<cadmpeg_ir::codec::DecodeResult>, Value,
     (result, ir, sheet)
 }
 
-/// Both flanges take the lines from (0, 0) to (30, 0) and from (30, 0) to
-/// (30, -20) of their sketch.
 #[test]
 fn a_contour_flange_states_the_side_of_its_first_picked_curve() {
     for (bytes, side) in [
@@ -137,8 +131,6 @@ fn a_contour_flange_states_the_side_of_its_first_picked_curve() {
             &include_bytes!("../../../../corpus/f3d/contour_flange_side_two.f3d")[..],
             Some("left"),
         ),
-        // The second line is the first pick, and the first line, drawn from
-        // (30, 0) to (0, 0), joins it at its start.
         (
             &include_bytes!("../../../../corpus/f3d/contour_flange_second_curve_first.f3d")[..],
             None,
@@ -175,8 +167,6 @@ fn a_contour_flange_states_the_side_of_its_first_picked_curve() {
     }
 }
 
-/// The sketch of each flange has the normal -z. A box beside the flange spans
-/// z = 0 to 10 mm.
 #[test]
 fn a_contour_flange_travels_along_the_normal_of_its_sketch() {
     for (bytes, along, against, span) in [

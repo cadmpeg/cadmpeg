@@ -15,10 +15,7 @@ use cadmpeg_ir::transform::Turn;
 use cadmpeg_ir::units::UnitVector3;
 use std::collections::{BTreeSet, HashSet};
 
-/// Millimetres between a stored surface position and the position the motion
-/// states.
 const FACE_MOTION_POSITION_TOLERANCE: f64 = 1.0e-6;
-/// Sine of the angle between two directions that a motion leaves unchanged.
 const FACE_MOTION_DIRECTION_TOLERANCE: f64 = 1.0e-9;
 
 fn same_direction(left: Vector3, right: Vector3) -> Option<bool> {
@@ -30,9 +27,6 @@ fn same_direction(left: Vector3, right: Vector3) -> Option<bool> {
     Some(sense == Some(Sense::Forward))
 }
 
-/// Whether a surface row follows the motion. A row carries the rigid copy of
-/// its surface, so a translation moves the origin of a plane whose translation
-/// lies in the plane.
 fn row_follows(before: Carrier<'_>, after: Carrier<'_>, motion: &FaceMotion) -> bool {
     let close = |value: f64| value.abs() <= FACE_MOTION_POSITION_TOLERANCE;
     match (motion, before, after) {
@@ -142,8 +136,6 @@ fn row_follows(before: Carrier<'_>, after: Carrier<'_>, motion: &FaceMotion) -> 
     }
 }
 
-/// A rotation as the complete matrix that it states. Every other motion is
-/// its own statement.
 fn complete_motion(motion: &FaceMotion) -> Option<FaceMotion> {
     let FaceMotion::Rotate {
         axis_origin,
@@ -161,9 +153,6 @@ fn complete_motion(motion: &FaceMotion) -> Option<FaceMotion> {
     })
 }
 
-/// Whether a cylinder row is unchanged by a translation along its axis. The
-/// row states the whole surface, which a shift along the axis maps onto
-/// itself, so the row can belong to a moved face without following the shift.
 fn row_slides(before: Carrier<'_>, after: Carrier<'_>, motion: &FaceMotion) -> bool {
     let (
         FaceMotion::Translate { direction, .. },
@@ -183,11 +172,6 @@ fn row_slides(before: Carrier<'_>, after: Carrier<'_>, motion: &FaceMotion) -> b
         && direction.get().cross(axis).norm() <= FACE_MOTION_DIRECTION_TOLERANCE
 }
 
-/// Faces of the input state that the motion moves, sorted: the updated faces
-/// whose plane, cylinder or cone row follows the motion. `None` when an updated
-/// face has no such row in either state, the motion is an offset and a row is
-/// a cone, or the distance is zero. The
-/// list is empty when no updated row follows the motion.
 fn moved_faces(
     motion: &FaceMotion,
     updated: &BTreeSet<i64>,
@@ -197,21 +181,12 @@ fn moved_faces(
     moved_faces_and_blends(motion, updated, input, output).map(|rows| rows.moved)
 }
 
-/// The faces that a motion moves, and the faces that it may move.
 struct MovedFaces {
-    /// The faces whose rows follow the motion.
     moved: Vec<i64>,
-    /// The moved faces that lie on a cone. Such a face that follows
-    /// the motion is carried by the selected face that it adjoins, so it is
-    /// not a member of the group.
     blends: Vec<i64>,
-    /// The faces whose cylinder row a translation along its axis leaves
-    /// unchanged.
     slid: Vec<i64>,
 }
 
-/// The moved faces of `moved_faces` with the faces that lie on a cone and the
-/// faces whose rows a translation leaves unchanged.
 fn moved_faces_and_blends(
     motion: &FaceMotion,
     updated: &BTreeSet<i64>,
@@ -260,13 +235,6 @@ fn moved_faces_and_blends(
     })
 }
 
-/// Faces of the input state that a `MoveFace` or `OffsetFaces` feature selects,
-/// sorted.
-///
-/// The motion moves every selected face, and a face tangent to a selected face
-/// can move with it. When no face is deleted and every updated face has a plane
-/// or cylinder row, the moved faces therefore hold the whole selection, so a
-/// moved set with one face per distinct member is the selection.
 #[cfg(test)]
 fn moved_face_selection(
     members: &[u32],
@@ -284,7 +252,6 @@ fn moved_face_selection(
     )
 }
 
-/// Whether two rows state the same oriented surface.
 fn rows_equal(before: Carrier<'_>, after: Carrier<'_>) -> bool {
     before.same_surface(
         after,
@@ -293,10 +260,6 @@ fn rows_equal(before: Carrier<'_>, after: Carrier<'_>) -> bool {
     ) == Some(Sense::Forward)
 }
 
-/// The deleted input faces that the motion moves and the transitions insert
-/// again, and the deleted input faces that nothing replaces. A deleted face
-/// that an inserted face repeats unchanged is a rebuilt neighbour.
-/// `None` when a deleted face has no plane, cylinder or cone row.
 fn deleted_faces(
     motion: &FaceMotion,
     changes: &FaceChanges,
@@ -331,8 +294,6 @@ fn deleted_faces(
     Some((recreated, vanished))
 }
 
-/// The selection of a group from the faces that the transitions update,
-/// delete and insert.
 fn selection_among(
     members: &[u32],
     motion: &FaceMotion,
@@ -379,12 +340,6 @@ fn selection_among(
     (!moved.is_empty() && moved.len() == distinct_members).then_some(moved)
 }
 
-/// Faces of the input state that a one-member group selects when the motion
-/// moves several faces of one surface, sorted.
-///
-/// The faces of one surface move together. The moved set is the selection
-/// when every moved face lies on one input surface and one recipe reference of
-/// the member names exactly the moved faces.
 fn shared_surface_selection(
     members: &[u32],
     moved: &[i64],
@@ -426,13 +381,9 @@ fn shared_surface_selection(
         .then(|| moved.to_vec())
 }
 
-/// Faces that the transitions from the input state to the output state touch.
 struct FaceChanges {
-    /// Faces that keep their identity and change.
     updated: BTreeSet<i64>,
-    /// Input faces that the transitions delete.
     deleted: BTreeSet<i64>,
-    /// Output faces that the transitions insert.
     inserted: BTreeSet<i64>,
 }
 
@@ -446,8 +397,6 @@ impl FaceChanges {
     }
 }
 
-/// Faces that the transitions from `previous_state_id` to `state` update,
-/// delete and insert, or `None` when the transitions form no chain.
 fn face_changes(
     history: &AsmHistory,
     state: &AsmDeltaState,
@@ -463,8 +412,6 @@ fn face_changes(
     Some(changes)
 }
 
-/// Faces of the input state that the bounded-face recipes of a `MoveFace` or
-/// `OffsetFaces` group select, sorted: one distinct face per distinct member.
 fn recipe_face_selection(
     members: &[u32],
     operands: &[&DesignFaceOperand],
@@ -495,9 +442,6 @@ fn recipe_face_selection(
     (!faces.is_empty()).then(|| faces.into_iter().collect())
 }
 
-/// The selection of a group from its direct transition reading, its member
-/// recipes, and the shared-surface reading. The shared-surface reading is
-/// taken only when neither of the others states a selection.
 fn group_selection(
     direct: Option<Vec<i64>>,
     recipes: Option<Vec<i64>>,
@@ -511,8 +455,6 @@ fn group_selection(
     agreed_selection(moved, recipes)
 }
 
-/// The selection that the transitions and the member recipes state. Two
-/// different selections state none.
 fn agreed_selection(moved: Option<Vec<i64>>, recipes: Option<Vec<i64>>) -> Option<Vec<i64>> {
     match (moved, recipes) {
         (Some(moved), Some(recipes)) => (moved == recipes).then_some(moved),

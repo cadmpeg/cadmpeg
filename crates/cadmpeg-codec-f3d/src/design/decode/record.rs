@@ -10,16 +10,10 @@ use cadmpeg_ir::unknown::part::at_offset::PartsAtOffset;
 use cadmpeg_ir::unknown::part::{Cause, GivenUpPart, GivenUpRecord, Part};
 use cadmpeg_ir::{SourceProvenance, StreamName};
 
-/// Whether `error` ends the session rather than one record: an I/O error or a
-/// resource refusal.
 pub(crate) fn is_fatal(error: &CodecError) -> bool {
     matches!(error, CodecError::Io(_) | CodecError::ResourceLimit(_))
 }
 
-/// A Design record that a give-up names without its frame in hand: the
-/// record with record index `entity` in the archive stream `stream`, at its
-/// start offset in that stream where the caller holds it. Its id is
-/// `f3d:<stream>:design-entity#<entity>`.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct DesignRecord<'a> {
     stream: &'a str,
@@ -28,7 +22,6 @@ pub(crate) struct DesignRecord<'a> {
 }
 
 impl<'a> DesignRecord<'a> {
-    /// The record with record index `entity` in `stream`.
     pub(crate) fn entity(stream: &'a str, entity: impl Into<u64>) -> Self {
         Self {
             stream,
@@ -37,19 +30,15 @@ impl<'a> DesignRecord<'a> {
         }
     }
 
-    /// The record starts at byte `offset` of its stream.
     pub(crate) const fn at(mut self, offset: usize) -> Self {
         self.offset = Some(offset);
         self
     }
 
-    /// The record's id token.
     pub(crate) fn id(&self) -> String {
         crate::ids::native_scoped_id(self.stream, "design-entity", self.entity)
     }
 
-    /// The one loss of the record given up whole for `cause` with the text
-    /// `error`, at the record's position.
     pub(crate) fn given_up(
         &self,
         cause: Cause,
@@ -69,11 +58,8 @@ impl<'a> DesignRecord<'a> {
     }
 }
 
-/// The part kind of a Design record given up with its frame.
 pub(crate) const DESIGN_RECORD_PART: &str = "design-record";
 
-/// The frame of a Design record: bytes `start..end` of the archive stream
-/// `stream`.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct RecordFrame<'a> {
     stream: &'a str,
@@ -86,8 +72,6 @@ impl<'a> RecordFrame<'a> {
         Self { stream, start, end }
     }
 
-    /// Gives the record up whole for `cause` with the text `error`: the
-    /// frame goes to `frames` for the caller to give up as a part.
     pub(crate) fn give_up(
         self,
         cause: Cause,
@@ -104,8 +88,6 @@ impl<'a> RecordFrame<'a> {
     }
 }
 
-/// A Design record given up whole with its frame, which a decode pass that
-/// holds no decode context collects for its caller.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct GivenUpFrame {
     stream: String,
@@ -116,20 +98,16 @@ pub(crate) struct GivenUpFrame {
 }
 
 impl GivenUpFrame {
-    /// The byte range of the frame in its stream.
     #[cfg(test)]
     pub(crate) fn span(&self) -> (&str, std::ops::Range<usize>) {
         (&self.stream, self.start..self.end)
     }
 
-    /// The cause and the text the frame gives up with.
     #[cfg(test)]
     pub(crate) fn reason(&self) -> (Cause, &str) {
         (self.cause, &self.error)
     }
 
-    /// The frame as a `design-record` part that keeps its bytes. The inflated
-    /// stream bytes are retained in no other record.
     fn part<'s>(
         self,
         scan: &'s ContainerScan<'_>,
@@ -151,8 +129,6 @@ impl GivenUpFrame {
     }
 }
 
-/// Gives up each frame in `frames` as a part, the frames that start at one
-/// offset of one stream as one.
 pub(crate) fn give_up_frames(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan<'_>,
@@ -166,12 +142,6 @@ pub(crate) fn give_up_frames(
     parts.give_up(ctx)
 }
 
-/// Contains an error at one record the caller then gives up. An I/O error or
-/// a resource refusal is returned to the caller and ends the session. Every
-/// other error becomes the one loss of `record` given up for `cause`, as
-/// [`Cause::of`] refines it, whose text describes the record as `what`. The
-/// record stays in the source archive, and the caller then decodes the next
-/// record.
 pub(crate) fn recover<T>(
     result: Result<T, CodecError>,
     losses: &mut Vec<LossNote>,
@@ -185,8 +155,6 @@ pub(crate) fn recover<T>(
     })
 }
 
-/// Contains an error at one record whose frame the caller holds, as
-/// [`recover`] does, and gives the record up with [`RecordFrame::give_up`].
 pub(crate) fn recover_frame<T>(
     result: Result<T, CodecError>,
     frames: &mut Vec<GivenUpFrame>,
@@ -200,8 +168,6 @@ pub(crate) fn recover_frame<T>(
     })
 }
 
-/// Contains an error in a member of a record the caller keeps with less
-/// content, as [`recover`] does, charging `code`'s loss alone.
 pub(crate) fn recover_partial<T>(
     result: Result<T, CodecError>,
     losses: &mut Vec<LossNote>,
@@ -214,8 +180,6 @@ pub(crate) fn recover_partial<T>(
     })
 }
 
-/// Returns an error that ends the session, and gives any other error to
-/// `give_up`.
 fn contain<T>(
     result: Result<T, CodecError>,
     give_up: impl FnOnce(&CodecError) -> Result<(), CodecError>,
@@ -292,8 +256,6 @@ mod tests {
         assert_eq!(loss.provenance.as_ref().map(|at| at.offset), Some(100));
     }
 
-    /// A form the decoder has no reading for gives up as `record.undecoded`
-    /// whatever the site's cause for a malformed record.
     #[test]
     fn an_unimplemented_form_gives_up_as_undecoded() {
         let mut losses = Vec::new();
@@ -337,9 +299,6 @@ mod tests {
         assert!(text.contains("synthetic point failure"), "{text}");
     }
 
-    /// Two passes that give up one frame start mint one part id; the part
-    /// spans the longer frame, names both texts, and is unreadable when one
-    /// pass shows a format break.
     #[test]
     fn two_frames_at_one_start_give_up_one_part_naming_both_causes() {
         use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};

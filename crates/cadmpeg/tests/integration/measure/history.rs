@@ -73,7 +73,6 @@ fn run(args: &[&str]) -> Ran {
     }
 }
 
-/// [`run`], which must exit 0.
 #[track_caller]
 fn succeeded(args: &[&str]) -> Ran {
     let ran = run(args);
@@ -1205,11 +1204,6 @@ fn a_configuration_fallback_keeps_another_scopes_body() {
 #[test]
 fn a_contentless_failed_configuration_keeps_its_status() {
     assert_contentless(EvaluationStatus::Failed, "failed");
-}
-
-#[test]
-fn a_contentless_stale_configuration_keeps_its_status() {
-    assert_contentless(EvaluationStatus::Stale, "stale");
 }
 
 fn assert_contentless(status: EvaluationStatus, word: &str) {

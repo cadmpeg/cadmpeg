@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
-use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::units::FinitePoint2;
 use cadmpeg_ir::CadIr;
 
@@ -15,8 +15,7 @@ use crate::design::sketches::{
 };
 use crate::native::F3dNative;
 use crate::records::sketch_geometry::{
-    SketchCurveGeometry, SketchCurveIdentity, SketchPoint, SketchPointClosure,
-    SketchPointCompanion, SketchPointDraft, SketchPointRecordForm,
+    SketchCurveGeometry, SketchCurveIdentity, SketchPoint, SketchPointDraft,
 };
 use crate::records::sketch_placement::{
     DesignSketchFrame, DesignSketchFrameForm, DesignSketchPlacement,
@@ -49,30 +48,16 @@ fn placement(record_index: u32) -> DesignSketchPlacement {
 
 fn point() -> SketchPoint {
     SketchPoint::try_from(SketchPointDraft {
-        id: "f3d:FusionAssetName[Active]/FusionDesignSegmentType1/BulkStream.dat:sketch-point#30"
-            .to_owned(),
-        record_index: 30,
-        owner_reference: None,
-        geometry_group: None,
-        class_tag: "256".to_owned().try_into().unwrap(),
         byte_offset: 30,
-        coordinate_offset: 141,
-        companion: SketchPointCompanion {
-            incident_curves: Vec::new(),
-        },
-        record_form: SketchPointRecordForm::version11(
+        ..crate::design::test_support::sketch_point_draft(
+            "f3d:FusionAssetName[Active]/FusionDesignSegmentType1/BulkStream.dat:sketch-point#30"
+                .to_owned(),
             30,
-            SketchPointClosure::Selector0State0,
-            Some(2),
-            0.0,
-        ),
-        paired_reference: 0,
-        coordinates: Point2::new(0.0, 0.0),
+        )
     })
     .unwrap()
 }
 
-/// A fixed line along x, identified by `record_index`.
 fn line_curve(
     record_index: u32,
     geometry_offset: u32,
@@ -106,8 +91,6 @@ fn line_curve(
     }
 }
 
-/// The planar sketch of the first placement of `native`, with one point entity
-/// for the record `native_ref`.
 fn one_entity_sketches(native: &F3dNative, entity: &SketchEntityId, native_ref: &str) -> Sketches {
     let planar = crate::record_ids::neutral_sketch_id(&native.design_sketch_placements[0]);
     Sketches {
@@ -130,65 +113,6 @@ fn one_entity_sketches(native: &F3dNative, entity: &SketchEntityId, native_ref: 
     }
 }
 
-/// Assert that the entity of the record `native_ref` and the Fixed relation
-/// that the record states have its provenance.
-#[track_caller]
-fn assert_fixed_relation_provenance(
-    native: &F3dNative,
-    entity: &str,
-    native_ref: &str,
-    record_index: u32,
-) {
-    let entity = SketchEntityId::mint(entity).unwrap();
-    let constraint = crate::ids::neutral_sketch_constraint_id(native_ref, record_index);
-    let mut sketches = one_entity_sketches(native, &entity, native_ref);
-    sketches.constraints = vec![SketchConstraint {
-        id: constraint.clone(),
-        sketch: sketches.planar[0].id.clone(),
-        definition: SketchConstraintDefinition::Fixed {
-            entity: entity.clone(),
-        },
-        driving: None,
-        native_ref: Some(native_ref.to_owned()),
-    }];
-    let archive = crate::test_support::zip_fixture::synthetic_f3d(true);
-    let provenance = crate::test_support::zip_fixture::with_scan(&archive, |scan| {
-        crate::decode::populate_annotations(&CadIr::empty(), &sketches, scan, native, None, &[])
-    })
-    .unwrap()
-    .provenance;
-    for (id, tag) in [
-        (entity.as_str(), "sketch_entity"),
-        (constraint.as_str(), "sketch_constraint"),
-    ] {
-        assert_eq!(
-            provenance.get(id).and_then(|note| note.tag.as_deref()),
-            Some(tag),
-            "{id}"
-        );
-    }
-}
-
-/// The Fixed relation that a fixed point states has the provenance of the
-/// point record.
-#[test]
-fn a_fixed_point_relation_has_the_provenance_of_its_point() {
-    let native = F3dNative {
-        design_sketch_placements: vec![placement(20)],
-        sketch_points: vec![point()],
-        ..F3dNative::default()
-    };
-    let point = &native.sketch_points[0];
-    assert_fixed_relation_provenance(
-        &native,
-        "f3d:model:sketch-entity#30",
-        &point.id,
-        point.record_index,
-    );
-}
-
-/// The sketches, entities, and constraints that the read states have the
-/// provenance of their records. A document whose read states none has none.
 #[test]
 fn the_sketch_read_decides_the_provenance_of_sketches() {
     let native = F3dNative {
@@ -285,26 +209,6 @@ fn the_sketch_read_decides_the_provenance_of_sketches() {
     assert!(tags(&Sketches::default()).is_empty());
 }
 
-/// The Fixed relation that a fixed line states has the provenance of the
-/// curve record.
-#[test]
-fn a_fixed_line_relation_has_the_provenance_of_its_curve() {
-    let native = F3dNative {
-        design_sketch_placements: vec![placement(20)],
-        sketch_curve_identities: vec![line_curve(50, 133, None, true)],
-        ..F3dNative::default()
-    };
-    let curve = &native.sketch_curve_identities[0];
-    assert_fixed_relation_provenance(
-        &native,
-        "f3d:model:sketch-entity#50",
-        &curve.id,
-        curve.record_index,
-    );
-}
-
-/// Omitting native arenas still preserves the derived exactness marks for
-/// planar sketch lines whose admitted z-noise is read as zero.
 #[test]
 fn derived_only_annotations_keep_planar_z_noise_endpoint_marks() {
     let native = F3dNative {

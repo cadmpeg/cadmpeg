@@ -15,7 +15,6 @@ fn decode(source: Vec<u8>) -> DecodeResult {
         .unwrap()
 }
 
-/// The color bound to each current face, in arena order.
 fn face_colors(decoded: &DecodeResult) -> Vec<Option<Color>> {
     let model = &decoded.ir().model;
     decoded
@@ -51,8 +50,6 @@ fn assumed(decoded: &DecodeResult) -> Vec<&str> {
         .collect()
 }
 
-/// The same recipe stores the list on the Body in one version and only on the
-/// Tip in the other.
 #[test]
 fn a_tip_list_colors_the_same_faces_as_a_body_list() {
     let body_list = decode(recipe("0.21.2-F11b"));

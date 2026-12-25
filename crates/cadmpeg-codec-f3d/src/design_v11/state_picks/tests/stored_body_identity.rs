@@ -4,16 +4,11 @@ use super::*;
 use crate::design::decode::body_reference_tails::TailBodyNodes;
 use crate::records::feature::combine::DesignCombineBodyNode;
 
-/// The body-map pair of the target.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum TargetPair {
-    /// The pair names a current body.
     Current,
-    /// The pair is history-only, and the read history head holds its body.
     Consumed,
-    /// The pair is history-only, and no history head is read.
     Unread,
-    /// As `Unread`, and the only read history is of another blob.
     OtherBlob,
 }
 
@@ -21,8 +16,6 @@ fn fixture(ambiguous: bool, bound: bool, pair: TargetPair) -> (CadIr, Vec<LossNo
     fixture_with_body(ambiguous, bound, pair, 600)
 }
 
-/// The creator inserts the body in slot 6 beside the one in slot 9, and the pair
-/// names the body `slot`.
 fn fixture_with_body(
     ambiguous: bool,
     bound: bool,
@@ -33,8 +26,6 @@ fn fixture_with_body(
     (ir, losses, creator)
 }
 
-/// As [`fixture_with_body`], where the targets are the operands `targets`. Only
-/// operand 101 has a creator.
 fn targets_fixture(
     ambiguous: bool,
     bound: bool,
@@ -196,7 +187,6 @@ fn an_uncached_body_target_names_its_single_body_creator() {
 fn a_creator_that_inserts_the_body_of_the_pair_charges_no_assumption() {
     for (slot, pair, assumed) in [
         (6, TargetPair::Current, false),
-        // The body that the creator keeps.
         (9, TargetPair::Current, true),
         (600, TargetPair::Current, true),
         (6, TargetPair::Unread, true),

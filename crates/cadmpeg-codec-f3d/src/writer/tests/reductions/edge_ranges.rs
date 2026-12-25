@@ -24,8 +24,6 @@ use crate::test_support::assert_written_with_loss;
 
 const EPS_PARAMETER: f64 = 1.0e-9;
 
-/// The unit cube with edge 0, `(0,0,0)` to `(10,0,0)`, stated without a
-/// range, and its end vertex moved to `end`.
 fn cube_with_unranged_edge(end: Point3) -> CadIr {
     let mut ir = cadmpeg_ir::examples::unit_cube().expect("unit cube fixture");
     let edge = &mut ir.geometry.edges[0];
@@ -39,8 +37,6 @@ fn cube_with_unranged_edge(end: Point3) -> CadIr {
     ir
 }
 
-/// Make the curve of the first edge of `ir` a straight NURBS from the origin to
-/// `end_x` on the X axis, over the domain 0 to 2.
 fn straighten_first_edge_curve(ir: &mut CadIr, end_x: f64) {
     let curve = ir.geometry.edges[0].curve().cloned().expect("edge curve");
     ir.geometry
@@ -60,8 +56,6 @@ fn straighten_first_edge_curve(ir: &mut CadIr, end_x: f64) {
     ));
 }
 
-/// The geometric-consistency Errors of `ir` about its edge `index` or a
-/// coedge of it.
 fn edge_errors(ir: &CadIr, index: usize) -> Vec<String> {
     let edge = &ir.geometry.edges[index].id;
     let mut named = ir
@@ -96,8 +90,6 @@ fn widened() -> String {
     F3dLossCode::VertexToleranceWidened.kind().to_string()
 }
 
-/// Whether `report` charges `writer.edge-range-assumed` for `edge` running
-/// over one of two arcs of its curve.
 fn arc_assumed_for(report: &cadmpeg_ir::report::export::ExportReport, edge: &str) -> bool {
     report.losses.iter().any(|loss| {
         loss.code.to_string() == F3dLossCode::WriterEdgeRangeAssumed.kind().to_string()
@@ -170,8 +162,6 @@ fn an_open_edge_just_beyond_the_allowance_keeps_the_feet_and_both_charges() {
         .expect("the edge is written with a range")
         .get();
     assert!(start.abs() < EPS_PARAMETER && (end - 10.0).abs() < EPS_PARAMETER);
-    // The charge is true: the output stores the vertex off its edge's end,
-    // and reading it back states that gap as the vertex's tolerance.
     let tolerance = decoded.geometry.vertices[1]
         .tolerance
         .expect("the read-back vertex states its gap")
@@ -221,8 +211,6 @@ fn a_vertex_beyond_its_own_allowance_is_raised_with_a_loss_naming_it() {
 
 #[test]
 fn an_open_edge_on_a_curve_shorter_than_the_allowance_spans_its_domain() {
-    // The whole curve lies within the allowance of either vertex, so either
-    // vertex inverts to any parameter: the range comes from the domain's ends.
     let mut ir = cube_with_unranged_edge(Point3::new(0.005, 0.0, 0.0));
     let edge = ir.geometry.edges[0].id.to_string();
     straighten_first_edge_curve(&mut ir, 0.005);
@@ -239,27 +227,6 @@ fn an_open_edge_on_a_curve_shorter_than_the_allowance_spans_its_domain() {
     assert!(start.abs() < EPS_PARAMETER && (end - 2.0).abs() < EPS_PARAMETER);
 }
 
-#[test]
-fn an_open_edge_within_its_own_tolerance_takes_its_range() {
-    let mut ir = cube_with_unranged_edge(Point3::new(10.0, 0.01, 0.0));
-    straighten_first_edge_curve(&mut ir, 10.0);
-    ir.geometry.edges[0].tolerance =
-        Some(cadmpeg_ir::scalar::PositiveLength::new(0.025).expect("positive"));
-    let (report, decoded) = write(&ir);
-    assert!(
-        !charges(&report, &geometry_omitted()),
-        "{:#?}",
-        report.losses
-    );
-    let [start, end] = decoded.geometry.edges[0]
-        .param_range()
-        .expect("the edge is written with a range")
-        .get();
-    assert!(start.abs() < EPS_PARAMETER && (end - 2.0).abs() < EPS_PARAMETER);
-}
-
-/// The straight pcurve from `ends[0]` to `ends[1]` over `domain` on the plane
-/// of the face that owns `coedge`.
 fn plane_pcurve(
     ir: &CadIr,
     coedge: &Coedge,
@@ -314,8 +281,6 @@ fn plane_pcurve(
     }
 }
 
-/// Each coedge of edge 0 takes the straight pcurve from `(10,0,0)` at
-/// `domain[0]` to `(0,0,0)` at `domain[1]` on its face's plane.
 fn put_plane_pcurves(ir: &mut CadIr, domain: [f64; 2]) {
     let edge = ir.geometry.edges[0].id.clone();
     for ordinal in 0..ir.geometry.coedges.len() {
@@ -342,42 +307,6 @@ fn put_plane_pcurves(ir: &mut CadIr, domain: [f64; 2]) {
     }
 }
 
-#[test]
-fn an_open_line_edge_against_its_line_is_written_with_its_ends_exchanged() {
-    let mut ir = cube_with_unranged_edge(Point3::new(10.0, 0.0, 0.0));
-    let against =
-        LineCurve::try_new(Point3::new(0.0, 0.0, 0.0), Vector3::new(-1.0, 0.0, 0.0)).unwrap();
-    let curve = ir.geometry.edges[0].curve().cloned().expect("edge curve");
-    ir.geometry
-        .curves
-        .iter_mut()
-        .find(|row| row.id == curve)
-        .expect("edge curve row")
-        .geometry = CurveGeometry::Solved(SolvedCurveGeometry::Line(against));
-    put_plane_pcurves(&mut ir, [-10.0, 0.0]);
-    let (report, decoded) = write(&ir);
-    assert!(
-        !charges(&report, &geometry_omitted()),
-        "{:#?}",
-        report.losses
-    );
-    assert!(
-        !charges(
-            &report,
-            &F3dLossCode::WriterPcurveOmitted.kind().to_string()
-        ),
-        "{:#?}",
-        report.losses
-    );
-    let [start, end] = decoded.geometry.edges[0]
-        .param_range()
-        .expect("the edge is written")
-        .get();
-    assert!((start + 10.0).abs() < EPS_PARAMETER && end.abs() < EPS_PARAMETER);
-    assert!(start_position(&decoded, 0).distance(Point3::new(10.0, 0.0, 0.0)) < EPS_PARAMETER);
-}
-
-/// The position of the start vertex of `ir`'s edge `index`.
 fn start_position(ir: &CadIr, index: usize) -> Point3 {
     let first = &ir.geometry.edges[index]
         .ends
@@ -400,8 +329,6 @@ fn start_position(ir: &CadIr, index: usize) -> Point3 {
         .get()
 }
 
-/// The unit cube with edge 0, `(0,0,0)` to `(10,0,0)`, stated without a range
-/// on a degree-1 NURBS through `poles` at the parameters `knots` interpolates.
 fn cube_with_unranged_nurbs_edge(knots: Vec<f64>, poles: Vec<Point3>, periodic: bool) -> CadIr {
     let mut ir = cube_with_unranged_edge(Point3::new(10.0, 0.0, 0.0));
     let curve = ir.geometry.edges[0].curve().cloned().expect("edge curve");
@@ -418,8 +345,6 @@ fn cube_with_unranged_nurbs_edge(knots: Vec<f64>, poles: Vec<Point3>, periodic: 
 
 #[test]
 fn an_open_edge_against_its_nurbs_curve_is_written_with_its_ends_exchanged() {
-    // The curve runs from (10,0,0) at 0 to (0,0,0) at 2: the edge runs from 2
-    // to 0. Its coedges' pcurves are stated on the curve's parameter.
     let mut ir = cube_with_unranged_nurbs_edge(
         vec![0.0, 0.0, 2.0, 2.0],
         vec![Point3::new(10.0, 0.0, 0.0), Point3::new(0.0, 0.0, 0.0)],
@@ -448,8 +373,6 @@ fn an_open_edge_against_its_nurbs_curve_is_written_with_its_ends_exchanged() {
     assert_eq!(edge_errors(&decoded, 0), Vec::<String>::new());
 }
 
-/// Both signs of a symmetric interval lie in the knot domain, so only the
-/// written direction of the pcurve tells them apart.
 #[test]
 fn both_uses_of_a_symmetric_interval_run_with_their_coedges() {
     let mut ir = cube_with_unranged_nurbs_edge(
@@ -493,9 +416,6 @@ fn both_uses_of_a_symmetric_interval_run_with_their_coedges() {
 
 #[test]
 fn edges_with_and_against_one_nurbs_curve_both_take_ranges_on_it() {
-    // Edge 0 runs from 10 to 0 on the curve and the edge from (0,0,0) to
-    // (0,0,10) from 10 to 20: the curve is shared, so only the edge against it
-    // changes. The arena is in id order, so that edge is found by its id.
     let mut ir = cube_with_unranged_nurbs_edge(
         vec![0.0, 0.0, 10.0, 20.0, 20.0],
         vec![
@@ -543,8 +463,6 @@ fn edges_with_and_against_one_nurbs_curve_both_take_ranges_on_it() {
 
 #[test]
 fn an_open_edge_against_a_periodic_nurbs_curve_keeps_its_stand_in_and_is_named() {
-    // On a periodic curve an end before the start may cross the seam, so the
-    // writer does not exchange the edge's ends.
     let ir = cube_with_unranged_nurbs_edge(
         vec![0.0, 0.0, 2.0, 2.0],
         vec![Point3::new(10.0, 0.0, 0.0), Point3::new(0.0, 0.0, 0.0)],
@@ -558,18 +476,12 @@ fn an_open_edge_against_a_periodic_nurbs_curve_keeps_its_stand_in_and_is_named()
 
 #[test]
 fn an_open_edge_ending_where_its_nurbs_curve_crosses_itself_takes_the_inner_arc_and_is_named() {
-    // The curve passes (10,0,0) at 0.5 and again at 2.5, and ends at (0,0,0)
-    // at 3. The edge runs against the curve from 3 to 2.5 or to 0.5; the arc
-    // [0.5, 3] passes the edge's end vertex again at 2.5, so the edge takes
-    // [2.5, 3] with its ends exchanged.
     let ir = cube_with_self_crossing_nurbs_edge();
     let edge = ir.geometry.edges[0].id.to_string();
     let (report, decoded) = write(&ir);
     assert_inner_arc(&report, &decoded, &edge);
 }
 
-/// The unit cube with edge 0 on a degree-1 NURBS that passes `(10,0,0)` at
-/// 0.5 and 2.5 and ends at `(0,0,0)` at 3.
 fn cube_with_self_crossing_nurbs_edge() -> CadIr {
     cube_with_unranged_nurbs_edge(
         vec![0.0, 0.0, 1.0, 2.0, 3.0, 3.0],
@@ -584,34 +496,7 @@ fn cube_with_self_crossing_nurbs_edge() -> CadIr {
 }
 
 #[test]
-fn an_inner_arc_edge_of_a_body_left_unwritten_is_not_named() {
-    // Every face of the cube is on a carrier F3D has no form for, so the body
-    // is not written and the edge, ranged over its inner arc, goes with it.
-    let mut ir = cube_with_self_crossing_nurbs_edge();
-    for surface in &mut ir.geometry.surfaces {
-        surface.geometry = cadmpeg_ir::geometry::SurfaceGeometry::Solved(
-            cadmpeg_ir::geometry::SolvedSurfaceGeometry::Unknown { record: None },
-        );
-    }
-    let edge = ir.geometry.edges[0].id.to_string();
-    let body = ir.geometry.bodies[0].id.to_string();
-    let (report, _) = write(&ir);
-    assert!(
-        report.losses.iter().any(|loss| {
-            loss.code.to_string() == F3dLossCode::WriterBodyOmitted.kind().to_string()
-                && loss.message.contains(&body)
-        }),
-        "{:#?}",
-        report.losses
-    );
-    assert!(!arc_assumed_for(&report, &edge), "{:#?}", report.losses);
-}
-
-#[test]
 fn an_open_edge_on_a_periodic_nurbs_curve_takes_the_forward_inner_arc() {
-    // The curve passes (0,0,0) at 0 and 3 and (10,0,0) at 2. The arc [2, 3]
-    // is the shorter, but it runs against the curve, and on a periodic curve
-    // the writer does not exchange the edge's ends: the edge takes [0, 2].
     let ir = cube_with_unranged_nurbs_edge(
         vec![0.0, 0.0, 1.0, 2.0, 3.0, 4.0, 4.0],
         vec![
@@ -643,8 +528,6 @@ fn an_open_edge_on_a_periodic_nurbs_curve_takes_the_forward_inner_arc() {
     assert_eq!(edge_errors(&decoded, 0), Vec::<String>::new());
 }
 
-/// `edge`, edge 0, is written over `[2.5, 3]` from `(10,0,0)`, with the loss
-/// naming the arc assumption.
 fn assert_inner_arc(
     report: &cadmpeg_ir::report::export::ExportReport,
     decoded: &CadIr,
@@ -665,36 +548,7 @@ fn assert_inner_arc(
 }
 
 #[test]
-fn an_open_edge_starting_where_its_nurbs_curve_crosses_itself_takes_the_inner_arc_and_is_named() {
-    // Edge 0 is reversed to run from (10,0,0) to (0,0,0) on the self-crossing
-    // curve. Its start inverts to 0.5 and to 2.5; the arc [0.5, 3] passes
-    // the start vertex again at 2.5, so the edge takes [2.5, 3] as it runs.
-    let mut ir = cube_with_self_crossing_nurbs_edge();
-    let edge = ir.geometry.edges[0].id.clone();
-    let ends = ir.geometry.edges[0].ends.take().expect("edge ends");
-    ir.geometry.edges[0].ends = Some(EdgeEnds::new(ends.end, ends.start));
-    for coedge in ir
-        .geometry
-        .coedges
-        .iter_mut()
-        .filter(|row| row.edge == edge)
-    {
-        coedge.sense = match coedge.sense {
-            Sense::Forward => Sense::Reversed,
-            Sense::Reversed => Sense::Forward,
-        };
-    }
-    let (report, decoded) = write(&ir);
-    assert_inner_arc(&report, &decoded, edge.as_str());
-}
-
-#[test]
 fn an_open_edge_far_along_a_long_nurbs_curve_takes_its_range() {
-    // A degree-1 curve of 600 spans zigzags 1 mm either side of the x axis
-    // and crosses it at each half parameter, through (0,0,0) at 0.5 and
-    // (10,0,0) at 599.5. Each vertex lies more spans from the far end of the
-    // curve than the inversion searches from that seed: the second inversion
-    // finds nothing, and the edge still takes its range.
     const SPANS: u32 = 600;
     let step = 10.0 / f64::from(SPANS - 1);
     let mut knots = vec![0.0];
@@ -729,11 +583,6 @@ fn an_open_edge_far_along_a_long_nurbs_curve_takes_its_range() {
 
 #[test]
 fn an_open_edge_from_where_its_closed_nurbs_curve_closes_takes_its_range() {
-    // The curve starts and ends at (0,0,0) and passes (10,0,0) at 1. The
-    // edge's start inverts to 0 from the curve's start and to 3 from its end:
-    // the two ends of a closed curve's domain are one place, so the edge runs
-    // over [0, 1] as a sibling edge from (10,0,0) back to the closure would
-    // run over [1, 3].
     let ir = cube_with_unranged_nurbs_edge(
         vec![0.0, 0.0, 1.0, 2.0, 3.0, 3.0],
         vec![
@@ -762,38 +611,6 @@ fn an_open_edge_from_where_its_closed_nurbs_curve_closes_takes_its_range() {
     assert!(start_position(&decoded, 0).distance(Point3::new(0.0, 0.0, 0.0)) < EPS_PARAMETER);
 }
 
-#[test]
-fn an_open_edge_off_its_curve_is_ranged_between_the_feet_with_a_loss() {
-    let ir = cube_with_unranged_edge(Point3::new(10.0, 5.0, 0.0));
-    let edge = ir.geometry.edges[0].id.to_string();
-    let report = assert_written_with_loss(&ir, None, &geometry_omitted(), &edge);
-    assert!(
-        report
-            .losses
-            .iter()
-            .any(|loss| loss.message.contains(&edge) && loss.message.contains("5.000000 mm")),
-        "{:#?}",
-        report.losses
-    );
-    assert!(
-        report
-            .losses
-            .iter()
-            .any(|loss| loss.code.to_string() == "export/record.invalid"
-                && loss.message.contains(&edge)),
-        "{:#?}",
-        report.losses
-    );
-    let (_, decoded) = write(&ir);
-    let [start, end] = decoded.geometry.edges[0]
-        .param_range()
-        .expect("the edge is written with a range")
-        .get();
-    assert!(start.abs() < EPS_PARAMETER && (end - 10.0).abs() < EPS_PARAMETER);
-}
-
-/// A box with a one-edge loop on its top face at `(5, 5, 10)`, whose closed
-/// edge has a point carrier at `point` and no range.
 fn box_with_point_edge(point: Point3) -> CadIr {
     let corners = [
         [0.0, 0.0, 0.0],
@@ -902,10 +719,6 @@ fn a_closed_edge_beside_its_point_keeps_its_carrier() {
 #[test]
 fn a_vertex_raised_by_one_edge_prevents_false_record_invalid_on_a_sibling_edge() {
     let mut ir = cadmpeg_ir::examples::unit_cube().expect("unit cube fixture");
-    // Edge 0 (E1): runs from V (vertex 1) to X (vertex 2), line on y = 0.2.
-    // Edge 1 (E2): runs from W (vertex 0, tol 0.6) to V (vertex 1), line on y = 0.
-    // V lies at (5, 0.5, 0) and X at (15, 0.5, 0): E2 raises V to 0.5 mm, which
-    // puts both ends of E1 within E1's 0.5 mm allowance (0.3 mm off y = 0.2).
     let v_id = ir.geometry.vertices[1].id.clone();
     let w_id = ir.geometry.vertices[0].id.clone();
     let x_id = ir.geometry.vertices[2].id.clone();

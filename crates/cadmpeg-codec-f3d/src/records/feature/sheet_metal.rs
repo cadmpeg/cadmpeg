@@ -40,7 +40,6 @@ pub(crate) enum DesignFlangeSide {
 }
 
 impl DesignFlangeSide {
-    /// Decode the two stored Boolean bytes.
     #[must_use]
     pub(crate) fn from_bytes(side_two: u8, centered: u8) -> Option<Self> {
         match (side_two, centered) {
@@ -74,7 +73,6 @@ pub(crate) enum DesignBendPosition {
 }
 
 impl DesignBendPosition {
-    /// Decode the serialized bend-position discriminator without discarding unknown values.
     #[must_use]
     pub(crate) fn from_code(code: u32) -> Self {
         match code {
@@ -100,7 +98,6 @@ pub(crate) enum DesignSheetMetalHeightDatum {
 }
 
 impl DesignSheetMetalHeightDatum {
-    /// Decode the serialized height-datum discriminator without discarding unknown values.
     #[must_use]
     pub(crate) fn from_code(code: u32) -> Self {
         match code {
@@ -135,14 +132,12 @@ pub(crate) enum DesignEdgeWidthMode {
     TwoSidesPerEdge,
 }
 
-/// A selected flange edge and its width parameter owners.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct DesignFlangeEdgeWidth<T> {
     pub(crate) edge: DesignEdgeFlangeEdge,
     pub(crate) owners: T,
 }
 
-/// Flange extent, with width owners attached to the edges they describe.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum DesignEdgeFlangeShape {
     FullEdge {
@@ -377,9 +372,7 @@ impl From<DesignRecipeGroupIndex> for u32 {
     }
 }
 
-/// One selected flange edge and its aggregate operand.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-// Field names are the native record serialized keys.
 pub(crate) struct DesignEdgeFlangeEdge {
     pub(crate) wrapper: u32,
     pub(crate) group_record_index: DesignRecipeGroupIndex,
@@ -574,7 +567,6 @@ impl Serialize for DesignEdgeFlangeOperation {
     }
 }
 
-/// Flange edge shape paired with its aggregate operand group.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct DesignEdgeFlangeSelection {
     shape: DesignEdgeFlangeShape,
@@ -788,7 +780,6 @@ cadmpeg_core::named_optional_field!(deserialize_hem_radius, u32, "radius");
 cadmpeg_core::named_optional_field!(deserialize_hem_setback, u32, "setback");
 
 impl DesignHemParameterOwners {
-    /// The owners in the order of their slots.
     pub(crate) fn slots(&self) -> [Option<u32>; 5] {
         [self.angle, self.gap, self.length, self.radius, self.setback]
     }
@@ -841,7 +832,6 @@ impl DesignHemForm {
         }
     }
 
-    /// Whether the scope of a hem of this form names exactly `owners`.
     pub(crate) fn admits(self, owners: &DesignHemParameterOwners) -> bool {
         let present = owners.slots().map(|owner| owner.is_some());
         let gap_length = [false, true, true, false, false];
@@ -857,9 +847,6 @@ impl DesignHemForm {
         }
     }
 
-    /// Whether `owners` and the bends select the form, because the word names
-    /// none. The word of an assumed frame that disagrees with its owners is
-    /// [`Self::Unknown`].
     pub(crate) fn is_derived(self, owners: &DesignHemParameterOwners, frame_assumed: bool) -> bool {
         match self {
             Self::Unstated => true,
@@ -947,14 +934,11 @@ struct DesignHemOperationWire {
 }
 
 impl DesignHemOperation {
-    /// Whether the parameters and the bends of the hem select its form.
     pub(crate) fn form_is_derived(&self) -> bool {
         self.form
             .is_derived(&self.parameter_owners, self.frame.is_assumed())
     }
 
-    /// Whether the bends of the hem select its form: its word names none, and
-    /// it owns a gap and a length alone.
     pub(crate) fn takes_gap_form(&self) -> bool {
         self.form_is_derived() && DesignHemForm::Flat.admits(&self.parameter_owners)
     }

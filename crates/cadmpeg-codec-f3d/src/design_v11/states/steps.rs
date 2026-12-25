@@ -4,10 +4,10 @@
 //! records of its two states only; what the evaluations use of a state
 //! after its step outlives its records.
 
-use crate::history_records::fast_map::FastMap;
+use crate::history_records::fast_map::{FastMap, FastSet};
 use cadmpeg_ir::topology_arenas;
 use std::borrow::Cow;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashSet};
 
 use cadmpeg_ir::design::evaluation::StateDelta;
 use cadmpeg_ir::design::refs::RecordRef;
@@ -23,22 +23,14 @@ use crate::history::stored_states::{
     StepRevisions, Want,
 };
 
-/// What the evaluations use of one state of a history.
 #[derive(Default)]
 #[cfg_attr(test, derive(Debug, PartialEq))]
 pub(crate) struct Target {
-    /// The ids of its bodies, in record order.
     pub(super) bodies: Vec<BodyId>,
-    /// The ids of the named entities of the current state that it holds.
     pub(super) named: HashSet<String>,
-    /// What a stored state leaves undecoded; none for the head and the
-    /// empty state.
     pub(super) source: Option<Source>,
 }
 
-/// The native records that the records of a stored state leave undecoded,
-/// what their admission leaves unstated, and the helix axes its decode
-/// states.
 #[cfg_attr(test, derive(Debug, PartialEq))]
 pub(crate) struct Source {
     pub(super) projected_ends: usize,
@@ -49,19 +41,27 @@ pub(crate) struct Source {
 
 pub(crate) type CompactStepPayload = (Box<StateDelta>, Target);
 
-/// Immutable context shared across segment workers to compact consecutive state
-/// deltas in parallel.
 pub(crate) struct StepCompactor<'a> {
     head_sparse: &'a Topology,
     current_records: &'a Topology,
     versions: &'a Versions<'a>,
     names: &'a HashSet<&'a str>,
-    compactable: HashSet<(&'a Want, &'a Want)>,
+    compactable: FastSet<(&'a Want, &'a Want)>,
+    keep_records: FastSet<&'a Want>,
+    delta_bases: FastSet<&'a Want>,
 }
 
 impl WalkStepCompactor for StepCompactor<'_> {
     fn can_compact(&self, prev: &Want, curr: &Want) -> bool {
         self.compactable.contains(&(prev, curr))
+    }
+
+    fn must_keep_records(&self, want: &Want) -> bool {
+        self.keep_records.contains(want)
+    }
+
+    fn can_delta_base(&self, prev: &Want) -> bool {
+        self.delta_bases.contains(prev)
     }
 
     fn compact_step(
@@ -152,106 +152,63 @@ impl WalkStepCompactor for StepCompactor<'_> {
     }
 }
 
-/// The step of a history into one of its targets.
 #[cfg_attr(test, derive(Debug, PartialEq))]
 pub(crate) enum Change {
-    /// The change from the target before, and what the evaluations use of
-    /// the target.
     Stepped(Box<StateDelta>, Target),
-    /// Why the target is not read, or why the step into it fails.
     Failed(String),
 }
 
-/// The steps of one history along its targets.
 #[cfg_attr(test, derive(Debug, PartialEq))]
 pub(crate) struct Steps {
-    /// Its first target.
     pub(crate) first: Target,
-    /// The step into each later target, in order, up to the first that is
-    /// not read.
     pub(crate) changes: Vec<Change>,
-    /// Its first change steps from the head into the head state with the
-    /// unnamed bodies of the head.
     pub(crate) unnamed: bool,
-    /// The change at which the evaluations stop, where the walk shows it:
-    /// a step that fails or that the stop check stops at, or the first
-    /// target that is not read.
     pub(crate) stops_at: Option<usize>,
 }
 
-/// The records of a target that a step reads.
 enum Held {
     Empty,
     Head,
     State(Box<StateRecords>),
-    /// The records of a state with this sequence number, which the walk
-    /// took to build the records of the next target from them.
     Released(u64),
 }
 
-/// Whether the evaluations stop at or before the step that changes by
-/// `change` into a target whose state leaves `source`, from what the
-/// steps before it carry.
 pub(crate) trait StepStop {
     fn stops(&mut self, change: &StateDelta, source: &Source) -> bool;
 }
 
-/// What a stepper knows of where the evaluations stop.
 enum Stopping<'c> {
-    /// It checks no step.
     Unchecked,
-    /// It checks each step.
     Checked(Box<dyn StepStop + 'c>),
-    /// The evaluations stop at or before the last step.
     Stopped,
 }
 
-/// Steps one history along `targets` as the walk hands it the head and
-/// the wanted states.
 pub(crate) struct Stepper<'c, 'r> {
-    /// The targets, the first one first, with no target equal to the one
-    /// before it.
     targets: Vec<Option<Want>>,
-    /// The states keep the unnamed bodies of the head, so a target of the
-    /// head state that keeps no consumed body takes the records of the head
-    /// with them where they are read.
     unnamed: bool,
-    /// The wants of the head state are all taken.
     settled: bool,
     current: &'c Current<'r>,
-    /// The ids of the named entities of the current state.
     names: &'c HashSet<&'c str>,
-    /// The number of later targets that each wanted state is.
     uses: BTreeMap<Want, usize>,
-    /// Whether each target is a state that an earlier step goes into.
     repeated: Vec<bool>,
     revisions: BTreeMap<i64, Revisions>,
     revision_work: std::rc::Rc<cadmpeg_core::decode::WorkBudget>,
     head_records: Option<Topology>,
-    /// Records of the head that differ from their current-geometry version.
     head_sparse: Topology,
-    /// The sequence number of the head's records.
     head_sequence: u64,
     empty: Topology,
     versions: Versions<'r>,
-    /// The record ids of the head differ from those of `space` in the
-    /// current geometry.
     differs: bool,
     space: &'c str,
-    /// The target that the last step reaches, and its records.
     previous: (Option<Want>, Held),
-    /// Named entity ids present in the previous target, updated incrementally.
     previous_named: Option<HashSet<String>>,
-    /// The wanted states read and not yet stepped into.
     pending: BTreeMap<Want, Result<StateRecords, String>>,
-    /// The number of records of the states in `pending`.
     kept: usize,
     first: Target,
     changes: Vec<Change>,
     stop: Stopping<'c>,
     reach: Option<(&'c std::sync::atomic::AtomicUsize, &'c [usize])>,
     pub(super) cancelled: std::cell::Cell<bool>,
-    /// The records of the released target, for the step over all records.
     #[cfg(test)]
     released: Option<Topology>,
 }
@@ -383,8 +340,6 @@ impl Sink for Stepper<'_, '_> {
         }
     }
 
-    /// No later state is used: the evaluations stop at or before the last
-    /// step, or the last step reaches the last target.
     fn done(&self) -> bool {
         if let Some((reach, items)) = self.reach {
             use std::sync::atomic::Ordering::Relaxed;
@@ -403,8 +358,6 @@ impl Sink for Stepper<'_, '_> {
         self.stopped() || self.changes.len() + 1 >= self.targets.len()
     }
 
-    /// Takes the state `want`, or why it is not read, and steps into each
-    /// target that the states read so far reach.
     fn state(&mut self, want: &Want, records: Result<StateRecords, String>) {
         let head = self.targets.first().and_then(Option::as_ref);
         if head.map(|head| head.state) != Some(want.state) {
@@ -416,8 +369,6 @@ impl Sink for Stepper<'_, '_> {
         }
     }
 
-    /// Releases the records of the target that the last step reaches,
-    /// where `want` is the next target and no later target is that state.
     fn release(&mut self, want: &Want) -> Option<StateRecords> {
         if matches!(self.changes.last(), Some(Change::Failed(_)))
             || self.targets.first().and_then(Option::as_ref) == Some(want)
@@ -461,6 +412,23 @@ impl Sink for Stepper<'_, '_> {
         }
     }
 
+    fn supports_delta_patch(&self) -> bool {
+        true
+    }
+
+    fn peek_previous(&self, prev_want: &Want) -> Option<&StateRecords> {
+        match &self.previous {
+            (Some(prev), Held::State(records)) if prev == prev_want => Some(records),
+            _ => None,
+        }
+    }
+
+    fn peek_buffered(&self, prev_want: &Want) -> Option<&StateRecords> {
+        self.pending
+            .get(prev_want)
+            .and_then(|res| res.as_ref().ok())
+    }
+
     fn supports_compaction(&self) -> bool {
         !self.stopped() && !self.targets.is_empty()
     }
@@ -468,6 +436,14 @@ impl Sink for Stepper<'_, '_> {
     fn step_compactor<'a>(
         &'a self,
         walk_wants: &[&'a Want],
+    ) -> Option<Box<dyn WalkStepCompactor + 'a>> {
+        self.step_compactor_after(walk_wants, None)
+    }
+
+    fn step_compactor_after<'a>(
+        &'a self,
+        walk_wants: &[&'a Want],
+        prev_wave_want: Option<&'a Want>,
     ) -> Option<Box<dyn WalkStepCompactor + 'a>> {
         if self.stopped() || self.targets.is_empty() {
             return None;
@@ -488,30 +464,48 @@ impl Sink for Stepper<'_, '_> {
                     .flatten()
                     .any(|target| target == want)
         };
-        let mut compactable = HashSet::new();
+        let mut compactable = FastSet::default();
+        let mut keep_records = FastSet::default();
         // The walk position at which the steps reach the target before `t`;
-        // none where `walk_wants` and `taken` lack a target up to it.
-        let mut reached = Some(0_usize);
+        // `None` means `prev_wave_want` before the first item of this wave.
+        let mut reached: Option<usize> = None;
         for t in (self.changes.len() + 1)..self.targets.len() {
             let Some(curr) = &self.targets[t] else {
                 continue;
             };
             let position = walk_pos.get(curr).copied();
-            if let (Some(prev), Some(at), Some(reached)) = (&self.targets[t - 1], position, reached)
-            {
-                if Some(prev) != head_want
+            if let (Some(prev), Some(at)) = (&self.targets[t - 1], position) {
+                let prev_matches = match reached {
+                    Some(r) => walk_pos.get(prev) == Some(&r) && at == r + 1,
+                    None => prev_wave_want == Some(prev) && at == 0,
+                };
+                if prev_matches
+                    && Some(prev) != head_want
                     && Some(curr) != head_want
-                    && self.uses.get(prev) == Some(&1)
-                    && walk_pos.get(prev) == Some(&reached)
-                    && at == reached + 1
+                    && self.uses.get(prev).copied().unwrap_or(0) >= 1
                 {
                     compactable.insert((prev, curr));
+                    if self.uses.get(prev).copied().unwrap_or(0) >= 2 {
+                        keep_records.insert(prev);
+                    }
                 }
             }
-            reached = match position {
-                Some(at) => reached.map(|reached| reached.max(at)),
-                None => reached.filter(|_| taken(curr)),
-            };
+            if let Some(at) = position {
+                reached = Some(reached.map_or(at, |r| r.max(at)));
+            } else if !taken(curr) {
+                // `curr` belongs to a later wave; earlier targets cannot
+                // leapfrog it during commit, so stop scanning here.
+                break;
+            }
+        }
+        let mut delta_bases = FastSet::default();
+        for (want, &count) in &self.uses {
+            if count >= 2 {
+                keep_records.insert(want);
+            }
+            if count >= 1 && (Some(want) != head_want || self.head_records.is_none()) {
+                delta_bases.insert(want);
+            }
         }
         Some(Box::new(StepCompactor {
             head_sparse: &self.head_sparse,
@@ -519,6 +513,8 @@ impl Sink for Stepper<'_, '_> {
             versions: &self.versions,
             names: self.names,
             compactable,
+            keep_records,
+            delta_bases,
         }))
     }
 
@@ -582,8 +578,14 @@ impl Sink for Stepper<'_, '_> {
                 Some(records) => Held::State(records),
                 None => Held::Released(step.sequence),
             };
-            self.previous = (Some(want.clone()), held);
             let head_state = head.map(|head| head.state);
+            let (left, left_records) =
+                std::mem::replace(&mut self.previous, (Some(want.clone()), held));
+            if let (Some(prev_want), Held::State(records)) = (left, left_records) {
+                if self.uses.get(&prev_want).is_some_and(|uses| *uses > 0) {
+                    self.keep(prev_want, Ok(*records));
+                }
+            }
             let previous = self.previous.0.as_ref().map(|want| want.state);
             let uses = &self.uses;
             self.revisions.retain(|state, _| {
@@ -605,9 +607,6 @@ fn record_count(state: &Result<StateRecords, String>) -> usize {
 }
 
 impl<'c, 'r> Stepper<'c, 'r> {
-    /// A stepper along `targets` of a history whose states keep the
-    /// `unnamed` bodies of the head, and whose record ids begin with
-    /// `space`. The first target is the head of the history.
     pub(crate) fn new(
         targets: Vec<Option<Want>>,
         unnamed: bool,
@@ -660,7 +659,6 @@ impl<'c, 'r> Stepper<'c, 'r> {
         }
     }
 
-    /// The evaluations stop at or before the last step.
     fn stopped(&self) -> bool {
         matches!(self.stop, Stopping::Stopped)
             || matches!(self.changes.last(), Some(Change::Failed(_)))
@@ -674,13 +672,10 @@ impl<'c, 'r> Stepper<'c, 'r> {
         self.reach = Some((reach, items));
     }
 
-    /// Takes no step after one that `stop` says the evaluations stop at.
     pub(crate) fn set_stop(&mut self, stop: Box<dyn StepStop + 'c>) {
         self.stop = Stopping::Checked(stop);
     }
 
-    /// Whether the record ids of the head differ from those of the
-    /// history's space in the current geometry.
     pub(super) fn set_revision_budget(
         &mut self,
         budget: std::rc::Rc<cadmpeg_core::decode::WorkBudget>,
@@ -692,9 +687,6 @@ impl<'c, 'r> Stepper<'c, 'r> {
         self.differs
     }
 
-    /// The steps, once the walk has handed over every state it reads. The
-    /// walk hands over no state of a history whose only step leaves the head
-    /// for the empty state, so that step is taken here.
     pub(crate) fn finish(mut self) -> Steps {
         self.settled = true;
         self.advance();
@@ -714,7 +706,6 @@ impl<'c, 'r> Stepper<'c, 'r> {
         }
     }
 
-    /// Keeps the state `want` until a step goes into it.
     fn keep(&mut self, want: Want, records: Result<StateRecords, String>) {
         self.kept += record_count(&records);
         if let Some(replaced) = self.pending.insert(want, records) {
@@ -722,7 +713,6 @@ impl<'c, 'r> Stepper<'c, 'r> {
         }
     }
 
-    /// The kept state `want`, which the sink no longer keeps.
     fn take(&mut self, want: &Want) -> Option<Result<StateRecords, String>> {
         let records = self.pending.remove(want)?;
         self.kept -= record_count(&records);
@@ -809,7 +799,6 @@ impl<'c, 'r> Stepper<'c, 'r> {
                     let revisions_of =
                         |want: &Option<Want>| self.revisions.get(&want.as_ref()?.state);
                     let after = revisions_of(&target);
-                    // The decode of a state pays for the first comparison of its table.
                     let work = match after {
                         Some(after) if self.repeated[self.changes.len() + 1] => after.len(),
                         _ => 0,
@@ -951,7 +940,6 @@ impl<'c, 'r> Stepper<'c, 'r> {
         }
     }
 
-    /// The source of the state `want`, which takes one of its uses.
     fn source(&mut self, want: &Want, state: &StateRecords) -> Source {
         if let Some(uses) = self.uses.get_mut(want) {
             if let Some(left) = uses.checked_sub(1) {
@@ -966,7 +954,6 @@ impl<'c, 'r> Stepper<'c, 'r> {
         }
     }
 
-    /// The sequence number of the records of `held`.
     fn sequence(&self, held: &Held) -> Option<u64> {
         match held {
             Held::Empty => None,
@@ -976,9 +963,6 @@ impl<'c, 'r> Stepper<'c, 'r> {
         }
     }
 
-    /// The records of `before` and `after` that may differ, where one of
-    /// them was decoded right after the other: the candidates of `after`
-    /// first.
     fn dirty<'h>(&self, before: &'h Held, after: &'h Held) -> Option<Dirty<'h>> {
         if let Held::State(state) = after {
             if let Some(dirty) = &state.dirty {
@@ -1063,27 +1047,19 @@ fn target_from(names: &HashSet<&str>, records: &Topology, source: Option<Source>
     }
 }
 
-/// Match between a head record and its current-geometry record.
 #[derive(Clone, Copy)]
 struct HeadMatch {
     current: usize,
-    /// `usize::MAX` when the head record equals `current[current]`;
-    /// otherwise its index in the sparse head arena.
     diff: usize,
 }
 
 macro_rules! versions {
     ($($field:ident $arm:ident),*) => {
-        /// Of each id whose record the head and the current geometry both
-        /// hold, by arena, its position in the current geometry and its
-        /// sparse head override index.
         #[derive(Default)]
         pub(super) struct Versions<'c> {
             $($field: FastMap<&'c str, HeadMatch>,)*
         }
 
-        /// Of each id of each arena of the current geometry, the position
-        /// of its first record.
         #[derive(Default)]
         struct Firsts<'c> {
             $($field: FastMap<&'c str, usize>,)*
@@ -1125,7 +1101,6 @@ macro_rules! versions {
         }
 
         impl<'c> Current<'c> {
-            /// `records`, indexed.
             pub(crate) fn new(records: &'c Topology) -> Self {
                 let mut firsts = Firsts::default();
                 $(
@@ -1140,7 +1115,6 @@ macro_rules! versions {
                 }
             }
 
-            /// The ids of its records, sorted, each once.
             fn sorted(&self) -> &[&'c str] {
                 self.sorted.get_or_init(|| {
                     let mut ids = Vec::new();
@@ -1155,8 +1129,6 @@ macro_rules! versions {
 }
 topology_arenas!(versions);
 
-/// The current geometry of a scope, indexed once for the histories that
-/// step into it.
 pub(crate) struct Current<'c> {
     pub(super) records: &'c Topology,
     firsts: Firsts<'c>,
@@ -1164,7 +1136,6 @@ pub(crate) struct Current<'c> {
 }
 
 impl<'c> Current<'c> {
-    /// The ids of its records that start with `space`, sorted, each once.
     fn ids_in<'s>(&'s self, space: &'s str) -> impl Iterator<Item = &'c str> + 's {
         let sorted = self.sorted();
         sorted[sorted.partition_point(|id| *id < space)..]
@@ -1174,8 +1145,6 @@ impl<'c> Current<'c> {
     }
 }
 
-/// The version of `record` that a delta states: the current geometry's
-/// record where the head holds `record` as it is.
 fn version<'t, R: ArenaRecord + PartialEq>(
     record: &'t R,
     positions: &FastMap<&str, HeadMatch>,
@@ -1199,28 +1168,19 @@ fn version<'t, R: ArenaRecord + PartialEq>(
     }
 }
 
-/// The records of two states, one decoded right after the other, that may
-/// differ: each other record of either state has an equal record with its
-/// id in the other.
 #[derive(Clone, Copy)]
 pub(super) struct Dirty<'d> {
     pub(super) arenas: &'d DirtyArenas,
-    /// Whether the candidates `here` are those of the state stepped into.
     pub(super) after_here: bool,
-    /// Whether `arenas.*.here` already covers every live position matching
-    /// `revisions.changed()`.
     pub(super) revised_included: bool,
 }
 
-/// The geometry whose records a delta takes: the records of the history's
-/// head and those of the current geometry.
 #[derive(Clone, Copy)]
 pub(super) struct Geometry<'g> {
     pub(super) head: &'g Topology,
     pub(super) current: &'g Topology,
 }
 
-/// The records of `arena` at `at`, or all of them.
 fn at<'r, R>(arena: &'r [R], at: Option<&[usize]>) -> Vec<&'r R> {
     match at {
         Some(at) => at.iter().map(|&at| &arena[at]).collect(),
@@ -1228,8 +1188,6 @@ fn at<'r, R>(arena: &'r [R], at: Option<&[usize]>) -> Vec<&'r R> {
     }
 }
 
-/// The positions `candidates` of `arena`, together with the position of
-/// each record of `arena` whose slot is in `changed`, in order.
 fn revised<'p, R: ArenaRecord>(
     arena: &[R],
     candidates: &'p [usize],
@@ -1251,9 +1209,6 @@ fn revised<'p, R: ArenaRecord>(
     Cow::Owned(positions)
 }
 
-/// Sets the candidates `there` of `arenas` to each record of `prior`, the
-/// records of the state stepped from that the state stepped into does not
-/// take.
 fn rebase(arenas: &mut DirtyArenas, prior: &Topology) {
     macro_rules! rebase {
         ($($field:ident $arm:ident),*) => {$(
@@ -1263,7 +1218,6 @@ fn rebase(arenas: &mut DirtyArenas, prior: &Topology) {
     topology_arenas!(rebase);
 }
 
-/// The candidate positions of the states stepped from and into.
 fn sides(candidates: &Candidates, after_here: bool) -> (&[usize], &[usize]) {
     if after_here {
         (&candidates.there, &candidates.here)
@@ -1272,15 +1226,6 @@ fn sides(candidates: &Candidates, after_here: bool) -> (&[usize], &[usize]) {
     }
 }
 
-/// Adds to `delta` the change from the state `before` to the state `after`
-/// of one blob: each record of `after` that `before` does not hold as it is,
-/// and the removal of each record of `before` that `after` does not hold. A
-/// record that the blob's head holds as it is takes the current geometry's
-/// version. Where `dirty` names the records that may differ, only those and
-/// the records of `after` whose slot revision changed are compared: a record
-/// of `before` that is no candidate has an equal record with its id in
-/// `after`. The error names a procedural construction of the change whose
-/// owner `after` does not state.
 pub(super) fn step_with_revisions(
     before: &Topology,
     after: &Topology,
@@ -1307,22 +1252,30 @@ pub(super) fn step_with_revisions(
             };
             let before_records = at(&before.$field, from.as_deref());
             let after_records = at(&after.$field, into.as_deref());
-            let earlier = before_records.iter()
-                .map(|record| (record.record_identity(), *record))
-                .collect::<HashMap<_, _>>();
-            let mut kept = HashSet::new();
-            for record in after_records {
-                let id = record.record_identity();
-                kept.insert(id);
-                if earlier.get(id) == Some(&record) && !RevisionDiff::contains(revisions.changed(), id) {
-                    continue;
+            if before_records.is_empty() {
+                for record in after_records {
+                    let value = version(record, &versions.$field, &head.$field, &current.$field, revisions);
+                    delta.records.$field.push(value.clone());
                 }
-                let value = version(record, &versions.$field, &head.$field, &current.$field, revisions);
-                delta.records.$field.push(value.clone());
-            }
-            for record in before_records {
-                if !kept.contains(record.record_identity()) {
-                    delta.removed.push(RecordRef::$arm(record.id.clone()));
+            } else {
+                let earlier = before_records
+                    .iter()
+                    .map(|record| (record.record_identity(), *record))
+                    .collect::<FastMap<_, _>>();
+                let mut kept = FastSet::default();
+                for record in after_records {
+                    let id = record.record_identity();
+                    kept.insert(id);
+                    if earlier.get(id) == Some(&record) && !RevisionDiff::contains(revisions.changed(), id) {
+                        continue;
+                    }
+                    let value = version(record, &versions.$field, &head.$field, &current.$field, revisions);
+                    delta.records.$field.push(value.clone());
+                }
+                for record in before_records {
+                    if !kept.contains(record.record_identity()) {
+                        delta.removed.push(RecordRef::$arm(record.id.clone()));
+                    }
                 }
             }
         })*};
@@ -1331,9 +1284,6 @@ pub(super) fn step_with_revisions(
     carry_owners(after, geometry, versions, revisions, delta)
 }
 
-/// Adds to `delta` the owning surface or curve, from `after`, of each
-/// procedural construction that it holds without its owner: a record states
-/// its procedural construction together with its owner.
 fn carry_owners(
     after: &Topology,
     geometry: Geometry<'_>,
@@ -1405,9 +1355,6 @@ fn carry_owners(
     Ok(())
 }
 
-/// The owner in `after` of each of `procedurals` that no one of `held`
-/// owns alone, in order. The error names the first procedural record with
-/// no unique owner in `after`, or whose owner `held` holds by its id.
 fn owners_of<'t, P: ArenaRecord, R: ArenaRecord>(
     procedurals: &[P],
     held: &[R],
@@ -1418,7 +1365,7 @@ fn owners_of<'t, P: ArenaRecord, R: ArenaRecord>(
         return Ok(Vec::new());
     }
     let stated = {
-        let mut owners = HashMap::<&str, bool>::new();
+        let mut owners = FastMap::<&str, bool>::default();
         for record in held {
             if let Some(construction) = construction(record) {
                 owners
@@ -1435,7 +1382,7 @@ fn owners_of<'t, P: ArenaRecord, R: ArenaRecord>(
     {
         return Ok(Vec::new());
     }
-    let mut owners = HashMap::<&str, Option<&'t R>>::new();
+    let mut owners = FastMap::<&str, Option<&'t R>>::default();
     for record in after {
         if let Some(construction) = construction(record) {
             owners
@@ -1447,7 +1394,7 @@ fn owners_of<'t, P: ArenaRecord, R: ArenaRecord>(
     let ids = held
         .iter()
         .map(ArenaRecord::record_identity)
-        .collect::<HashSet<_>>();
+        .collect::<FastSet<_>>();
     let mut out = Vec::new();
     for procedural in procedurals {
         let id = procedural.record_identity();

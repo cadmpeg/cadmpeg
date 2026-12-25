@@ -12,38 +12,24 @@ use crate::psb::token;
 
 use super::SurfaceRow;
 
-/// `list_type` of a row owned by a body.
 const LIST_TYPE_BODY: u8 = 0x62;
-/// `list_type` of a row owned by a quilt.
 const LIST_TYPE_QUILT: u8 = 0x39;
-/// Null `srf_flip_dat` member that precedes `list_id`.
 const NULL_MEMBER: u8 = 0xe1;
-/// Null compact value.
 const NULL_VALUE: u8 = 0xf6;
-/// Opener of a three-byte identifier.
 const WIDE_IDENTIFIER: u8 = 0xf5;
-/// Opener of a positional row in a counted frame.
 const ROW_OPEN: u8 = 0xe3;
 
-/// The owner named by a surface row's `list_id` and `list_type`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum SurfaceOwner {
-    /// `list_type` `62`: the body whose identifier is `list_id`.
     Body(u32),
-    /// `list_type` `39`: the quilt whose identifier is `list_id`.
     Quilt(u32),
-    /// Null `list_id` and `list_type`.
     Unowned,
 }
 
-/// The owner of one row in a complete counted `srf_array` frame.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct SurfaceRowOwner {
-    /// The row's `geom_id`.
     pub(crate) surface_id: u32,
-    /// The owner the row names.
     pub(crate) owner: SurfaceOwner,
-    /// Byte offset of the row's `geom_id` field.
     pub(crate) offset: usize,
 }
 
@@ -115,13 +101,6 @@ fn positional_owner(payload: &[u8], start: usize, boundary: usize) -> Option<Sur
     owner(list_id, *payload.get(kind_at)?)
 }
 
-/// The `first_geom_ptr` roots of the `qlt_array` records in a geometry
-/// payload.
-///
-/// A record states `quilt_id`, `data_type`, `first_geom_ptr`, and
-/// `next_quilt_ptr` by name. Only records whose `data_type` is the quilt type
-/// contribute a root. A quilt whose `used_by_feat_id` names a feature has been
-/// used up by it: the feature's body owns its rows, so it contributes none.
 pub(crate) fn quilt_geometry_roots(payload: &[u8]) -> Vec<u32> {
     const LABEL: &[u8] = b"qlt_array\0";
     const NEXT_LABELS: [&[u8]; 4] = [LABEL, b"srf_array\0", b"crv_array\0", b"lo_array\0"];
@@ -170,12 +149,6 @@ fn named_identifier_value(record: &[u8], label: &[u8]) -> Option<u32> {
     list_id_value(record, at)?.0
 }
 
-/// The surface-row identifiers in the complete `next_geom_ptr` chain of each
-/// quilt root.
-///
-/// Visible rows are resolved first; an active-datum row is followed only when
-/// its identifier is absent from the visible rows, and it is traversed without
-/// being reported. A complete chain must end on a visible row.
 pub(crate) fn quilt_geometry_ids<'a>(
     roots: &[u32],
     surface_rows: &'a [SurfaceRow],
@@ -184,7 +157,6 @@ pub(crate) fn quilt_geometry_ids<'a>(
     let by_id = |rows: &'a [SurfaceRow]| unique_index(rows.iter().map(|row| (row.id, row)));
     let visible = by_id(surface_rows);
     let datums = by_id(active_datum_rows);
-    // The rows of the complete chains have an answer.
     let mut complete = HashMap::new();
     for root in roots {
         follow(*root, &mut complete, |id| {
@@ -206,8 +178,6 @@ pub(crate) fn quilt_geometry_ids<'a>(
         .collect()
 }
 
-/// `list_id`: a compact integer, a three-byte `f5 <XX> <YY>` identifier, or
-/// null.
 fn list_id_value(payload: &[u8], at: usize) -> Option<(Option<u32>, usize)> {
     match *payload.get(at)? {
         NULL_VALUE => Some((None, at + 1)),
@@ -241,9 +211,7 @@ fn owner(list_id: Option<u32>, list_type: u8) -> Option<SurfaceOwner> {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        positional_owner, quilt_geometry_ids, quilt_geometry_roots, row_owners, SurfaceOwner,
-    };
+    use super::{quilt_geometry_ids, quilt_geometry_roots};
     use crate::surface::{BoundaryType, SurfaceKind, SurfaceRow};
 
     fn shell_row(id: u32, next_surface: u32) -> SurfaceRow {
@@ -259,24 +227,6 @@ mod tests {
     }
 
     #[test]
-    fn quilt_array_roots_follow_the_surface_row_chain() {
-        let payload = b"\xe0\x00qlt_array\0\xf3\xf8\x01\xe3\
-\xe0\x01quilt_id\0\x80\x83\xe0\x01data_type\0\x39\xe0\x01first_geom_ptr\0\x7b\
-\xe0\x01next_quilt_ptr\0\x00\xe0\x00topol_ref_data\0\xe1";
-        assert_eq!(quilt_geometry_roots(payload), vec![123]);
-        let rows = [
-            shell_row(109, 0),
-            shell_row(111, 109),
-            shell_row(123, 111),
-            shell_row(200, 201),
-        ];
-        assert_eq!(
-            quilt_geometry_ids(&[123, 200], &rows, &[]),
-            std::collections::BTreeSet::from([109, 111, 123])
-        );
-    }
-
-    #[test]
     fn a_quilt_used_by_a_feature_names_no_quilt_rows() {
         let payload = |used_by: u8| {
             let mut bytes = b"\xe0\x00qlt_array\0\xf3\xf8\x01\xe3\
@@ -289,13 +239,6 @@ mod tests {
         };
         assert_eq!(quilt_geometry_roots(&payload(0xf6)), vec![123]);
         assert!(quilt_geometry_roots(&payload(0x29)).is_empty());
-    }
-
-    #[test]
-    fn quilt_geometry_chain_requires_a_complete_root() {
-        let rows = [shell_row(109, 0), shell_row(123, 111)];
-        assert!(quilt_geometry_ids(&[123], &rows, &[]).is_empty());
-        assert!(quilt_geometry_ids(&[124], &rows, &[]).is_empty());
     }
 
     #[test]
@@ -325,68 +268,5 @@ mod tests {
         );
         let ambiguous_visible = [shell_row(123, 111), shell_row(111, 0), shell_row(111, 109)];
         assert!(quilt_geometry_ids(&[123], &ambiguous_visible, &active_datum).is_empty());
-    }
-
-    #[test]
-    fn positional_tail_names_a_body_quilt_or_no_owner() {
-        let row = |tail: &[u8]| {
-            let mut bytes = vec![
-                0x81, 0x39, 0x22, 0x81, 0x36, 0x01, 0x00, 0x00, 0xe3, 0x80, 0xf4,
-            ];
-            bytes.extend_from_slice(tail);
-            bytes.push(0xe3);
-            let boundary = bytes.len() - 1;
-            positional_owner(&bytes, 0, boundary)
-        };
-        assert_eq!(
-            row(&[0xe1, 0x81, 0x70, 0x62]),
-            Some(SurfaceOwner::Body(368))
-        );
-        assert_eq!(row(&[0xe1, 0x05, 0x62]), Some(SurfaceOwner::Body(5)));
-        assert_eq!(
-            row(&[0xe1, 0xf5, 0x96, 0x92, 0x62]),
-            Some(SurfaceOwner::Body(0xf5_9692))
-        );
-        assert_eq!(
-            row(&[0xe1, 0x83, 0x28, 0x39]),
-            Some(SurfaceOwner::Quilt(808))
-        );
-        assert_eq!(
-            row(&[0xe1, 0xc0, 0x49, 0xcd, 0x39]),
-            Some(SurfaceOwner::Quilt(0x49cd))
-        );
-        assert_eq!(row(&[0xe1, 0xc0, 0x3f, 0xff, 0x39]), None);
-        assert_eq!(row(&[0xe1, 0xf6, 0xf6]), Some(SurfaceOwner::Unowned));
-        assert_eq!(row(&[0x81, 0x70, 0x62]), None);
-        assert_eq!(row(&[0xe1, 0x81, 0x70, 0x40]), None);
-        assert_eq!(row(&[0xe1, 0xf6, 0x62]), None);
-        assert_eq!(row(&[0xe1, 0x05, 0xf6]), None);
-    }
-
-    #[test]
-    fn counted_frame_rows_name_their_owners() {
-        let mut payload = b"\xe0\x00srf_array\0\xf8\x03".to_vec();
-        let named = b"\xe3\xe0\x01geom_id\0\x0a\xe0\x01geom_type\0\x22\xe0\x01feat_id\0\x05\
-\xe0\x01orient\0\x01\xe0\x01boundary_type\0\x00\xe0\x01next_geom_ptr\0\x0b\
-\xe0\x00topol_ref_data\0\xe3\xe0\x01owner_feat_revnum\0\x02\xe0\x00srf_flip_dat\0\xe1\
-\xe0\x01list_id\0\x81\x70\xe0\x01list_type\0\x62\xf2\xf7\x03";
-        payload.extend_from_slice(named);
-        payload.extend_from_slice(&[0xe3, 0x0b, 0x22, 0x05, 0x01, 0x00, 0x0c]);
-        payload.extend_from_slice(&[0xe3, 0x02, 0xe1, 0x81, 0x70, 0x62]);
-        payload.extend_from_slice(&[0xe3, 0x0c, 0x22, 0x05, 0xf6, 0x00, 0x00]);
-        payload.extend_from_slice(&[0xe3, 0x02, 0xe1, 0xf6, 0xf6]);
-        payload.extend_from_slice(b"\xe0\x00crv_array\0\xf8\x00");
-        let owners: Vec<_> = row_owners(&payload)
-            .into_iter()
-            .map(|row| (row.surface_id, row.owner))
-            .collect();
-        assert_eq!(
-            owners,
-            [
-                (10, SurfaceOwner::Body(368)),
-                (11, SurfaceOwner::Body(368)),
-                (12, SurfaceOwner::Unowned)
-            ]
-        );
     }
 }

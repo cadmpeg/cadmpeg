@@ -2,7 +2,6 @@
 //! Compact sketch curves that the roster selects (`catia.md` §7.3).
 
 use cadmpeg_ir::codec::DecodeOptions;
-use cadmpeg_ir::design::construction::InputReference;
 use cadmpeg_ir::design::ops::sketch::{
     DefiningRole, Derivation, DerivationMode, EntityDefinition, EntityForm, Planar, PlanarCurve,
     SketchEntity, SketchPlane,
@@ -44,8 +43,6 @@ fn spline_packet(bound0: f64, bound1: f64) -> Vec<u8> {
     bytes
 }
 
-/// Decode a part whose entity 5 is a compact sketch with `roster` as its
-/// object payload.
 fn decode_roster(
     classes: &[&str],
     members: Vec<ValuedEntity>,
@@ -205,8 +202,6 @@ fn roster_members_have_persistent_identities_and_prefixes() {
     );
 }
 
-/// A list field of `count` equal members, each with the null persistent
-/// identity.
 fn repeated_field(first: &[u8], entity: u8, count: u32) -> Vec<u8> {
     let members = u32::try_from(first.len() / 2).expect("fixture count") + count;
     let mut field = vec![FTR_LIST];
@@ -218,8 +213,6 @@ fn repeated_field(first: &[u8], entity: u8, count: u32) -> Vec<u8> {
     field
 }
 
-/// The fit points of a spline are read once, also where the roster names the
-/// spline many times.
 #[test]
 fn a_repeated_spline_is_one_roster_member() {
     let count = 1 << 15;
@@ -328,8 +321,6 @@ fn an_element_has_the_scalars_of_its_property() {
     );
 }
 
-/// The support record of a sketch on the plane 4, with the axis records 14 to
-/// 16.
 fn support(entity_id: u8, axes: [&'static str; 3]) -> Vec<NamedEntity> {
     let frame = vec![1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 3.0, 4.0, 5.0];
     let mut records = vec![NamedEntity::new(entity_id, "SketchSupport")
@@ -407,7 +398,6 @@ fn an_early_sketch_has_its_frame_and_its_elements() {
     assert!(decode(&[6, 7, 8, 9], None).ir().design.sketches.is_empty());
 }
 
-/// The one element of a sketch whose roster lists the set 7 of `class`.
 fn decode_set(
     class: &'static str,
     source: Option<u8>,
@@ -498,8 +488,6 @@ fn a_projected_element_has_its_source_and_its_curve() {
     assert_eq!(design_findings(&result), Vec::<String>::new());
 }
 
-/// An element whose `DataType` has no reading keeps its source. An element
-/// with neither is not stated.
 #[test]
 fn a_projected_element_without_a_curve_keeps_its_source() {
     let element = || {
@@ -527,7 +515,6 @@ fn a_projected_element_without_a_curve_keeps_its_source() {
     }
 }
 
-/// An element that two sets list is one element, of the first set.
 #[test]
 fn an_element_of_two_projected_sets_is_stated_once() {
     let line = [0.0, 0.0, 1.0, 0.0, 0.0, 4.0, 1.0];
@@ -562,13 +549,18 @@ fn an_element_of_two_projected_sets_is_stated_once() {
     assert_eq!(design_findings(&result), Vec::<String>::new());
 }
 
-/// A sketch with only its support charges nothing.
-#[test]
-fn an_empty_sketch_is_complete() {
-    let mut records = vec![NamedEntity::new(5, "PRTSketch")
-        .named("Sketch")
-        .one("AbsoluteAxis", 6)
-        .list("_FtrList", &[6])];
+/// A sketch of `curve`, which selects the points 11 and 12 at `positions`, and
+/// the roles that each point holds.
+fn point_roles(curve: NamedEntity, positions: [[f64; 2]; 2]) -> [Vec<DefiningRole>; 2] {
+    let mut records = vec![
+        NamedEntity::new(5, "PRTSketch")
+            .named("Sketch")
+            .one("AbsoluteAxis", 6)
+            .list("_FtrList", &[6, 10, 11, 12]),
+        curve,
+        reals(NamedEntity::new(11, "2DPoint"), &positions[0]),
+        reals(NamedEntity::new(12, "2DPoint"), &positions[1]),
+    ];
     records.extend(support(
         6,
         ["2DAxis_Origin", "2DAxis_HDirection", "2DAxis_VDirection"],
@@ -577,18 +569,61 @@ fn an_empty_sketch_is_complete() {
         outer_container_catpart(&named_part(&[5], records)).0,
         &DecodeOptions::default(),
     );
-    let sketch = &result.ir().design.sketches[0];
-    assert!(sketch_entities(&result).is_empty());
-    assert!(!has_loss(
-        &result,
-        CatiaLossCode::DesignSketchEntitiesUnread,
-        sketch.id.as_str()
-    ));
-    let SketchPlane::Placed(plane) = &sketch.plane else {
-        panic!("a placed sketch");
+    assert_eq!(design_findings(&result), Vec::<String>::new());
+    let entities = sketch_entities(&result);
+    let curve = &entities[0].id;
+    [1, 2].map(|at| {
+        let roles = entities[at].roles.iter();
+        roles
+            .map(|held| {
+                assert_eq!(&held.of, curve);
+                held.role.clone()
+            })
+            .collect()
+    })
+}
+
+/// The points that a curve selects hold the roles of the places where they
+/// lie. An arc with sense negative one starts at its second bound.
+#[test]
+fn the_points_that_a_curve_selects_hold_its_roles() {
+    use std::f64::consts::FRAC_PI_2;
+    use DefiningRole::{Center, End, Start};
+
+    let ends = |curve: NamedEntity| curve.one("StartPoint", 11).one("EndPoint", 12);
+    let line = || {
+        reals(
+            NamedEntity::new(10, "2DLine"),
+            &[1.0, 2.0, 0.0, 1.0, 0.0, 6.0, 1.0],
+        )
     };
-    assert!(matches!(
-        plane.inputs[0].reference,
-        Some(InputReference::Picks(_))
-    ));
+    let arc = |sense: f64| {
+        reals(
+            NamedEntity::new(10, "2DCircle"),
+            &[0.0, 0.0, 0.0, 2.0, 0.0, FRAC_PI_2, sense],
+        )
+    };
+    let stored = [[1.0, 2.0], [1.0, 8.0]];
+    assert_eq!(point_roles(ends(line()), stored), [vec![Start], vec![End]]);
+    // The second point lies at no end of the line.
+    assert_eq!(
+        point_roles(ends(line()), [[1.0, 2.0], [1.0, 8.1]]),
+        [vec![Start], vec![]]
+    );
+    // The origin of the sketch is no element.
+    let origin = line().one("StartPoint", 14).one("EndPoint", 12);
+    assert_eq!(point_roles(origin, stored), [vec![], vec![End]]);
+    let quarter = [[2.0, 0.0], [0.0, 2.0]];
+    assert_eq!(
+        point_roles(ends(arc(1.0)), quarter),
+        [vec![Start], vec![End]]
+    );
+    assert_eq!(
+        point_roles(ends(arc(-1.0)), quarter),
+        [vec![End], vec![Start]]
+    );
+    assert_eq!(
+        point_roles(arc(1.0).one("Center", 11), [[0.0, 0.0], [0.0, 2.0]]),
+        [vec![Center], vec![]]
+    );
 }

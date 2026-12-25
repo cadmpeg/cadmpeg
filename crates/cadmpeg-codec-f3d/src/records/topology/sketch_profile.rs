@@ -148,8 +148,6 @@ impl DesignSketchProfileOperand {
             u8::from(second),
         )))
     }
-    /// The loss of a region selection with a member whose kind is read by
-    /// assumption.
     pub(crate) fn member_kind_assumption_loss(&self) -> Option<cadmpeg_ir::report::loss::LossNote> {
         self.has_assumed_member_kind().then(|| {
             crate::loss::F3dLossCode::FeatureProfileEntryKindAssumed.note(format!(
@@ -158,8 +156,6 @@ impl DesignSketchProfileOperand {
             ))
         })
     }
-    /// Whether the region selection has a member whose kind is read by
-    /// assumption.
     pub(crate) fn has_assumed_member_kind(&self) -> bool {
         self.region_selection.as_ref().is_some_and(|selection| {
             selection
@@ -167,10 +163,6 @@ impl DesignSketchProfileOperand {
                 .any(|member| member.kind == ASSUMED_MEMBER_KIND)
         })
     }
-    /// The nested region selection of a planar Sketch frame. A member that
-    /// stores a nonzero secondary identity names the curve of the Sketch with
-    /// that primary and secondary identity pair, as in a spatial frame; one
-    /// that stores zero names the curve by its primary identity.
     pub(crate) fn planar_region_selection(&self) -> Option<&DesignSketchProfileRegionSelection> {
         self.region_selection.as_ref()
     }
@@ -231,37 +223,22 @@ impl Serialize for DesignSketchProfileOperand {
     }
 }
 
-/// Unadmitted `DesignSketchProfileOperand` fields.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct DesignSketchProfileOperandDraft {
-    /// Zero-based position in the scope's ordered reference table.
     pub(crate) scope_reference_ordinal: u32,
-    /// Primary indexed-record identity named by the scope table.
     pub(crate) record_index: u32,
-    /// Byte offset of the primary indexed-record header.
     pub(crate) byte_offset: u64,
-    /// Source per-file dynamic three-digit ASCII primary class tag.
     pub(crate) class_tag: DesignClassTag,
-    /// Asset UUID qualifying the selected Sketch reference.
     pub(crate) asset_id: DesignRelaxedGuidText,
-    /// Byte offset of the asset UUID's UTF-16LE code units.
     pub(crate) asset_id_offset: u64,
-    /// Full Design entity id of the selected Sketch.
     pub(crate) entity_id: DesignEntityId,
-    /// Byte offset of the suffix's UTF-16LE code units.
     pub(crate) entity_reference_offset: u64,
     pub(crate) compact_tail_flags: Option<[bool; 2]>,
-    /// Exact nested profile-region selection, when its complete frame closes.
     pub(crate) region_selection: Option<DesignSketchProfileRegionSelection>,
-    /// Record index of the Sketch text that a text selection names.
     pub(crate) text_record_index: Option<u32>,
-    /// Whether the selection record is neither of the two selections.
     pub(crate) selection_unread: bool,
-    /// Whether the stream registers no Sketch entity with the stored suffix.
     pub(crate) sketch_absent: bool,
-    /// Source per-file dynamic three-digit ASCII paired class tag.
     pub(crate) paired_class_tag: DesignClassTag,
-    /// Byte offset of the same-index paired header.
     pub(crate) paired_byte_offset: u64,
 }
 
@@ -420,7 +397,6 @@ pub(crate) struct DesignSketchProfileAtomicRegion {
     pub(crate) loops: Vec<DesignSketchProfileRegion>,
 }
 
-// Serde requires `skip_serializing_if` predicates to borrow the field.
 fn is_false<T: Copy + Into<bool>>(value: &T) -> bool {
     !(*value).into()
 }
@@ -430,7 +406,6 @@ fn is_zero<T: Copy + Into<u64>>(value: &T) -> bool {
 }
 
 impl DesignSketchProfileRegionSelection {
-    /// The selected regions in source order.
     pub(crate) fn selected_regions(&self) -> Vec<DesignSelectedRegion<'_>> {
         self.regions
             .chunk_by(|left, right| left.region_ordinal == right.region_ordinal)
@@ -446,8 +421,6 @@ impl DesignSketchProfileRegionSelection {
             .collect()
     }
 
-    /// The member rings that select regions, in source order. `None` when
-    /// atomic regions omit a curve of their selected region.
     pub(crate) fn resolution_regions(&self) -> Option<Vec<&DesignSketchProfileRegion>> {
         let mut rings = Vec::new();
         for selected in self.selected_regions() {
@@ -456,8 +429,6 @@ impl DesignSketchProfileRegionSelection {
         Some(rings)
     }
 
-    /// The exterior loops of each selected region that has atomic regions and
-    /// states more than one exterior loop, each loop once.
     pub(crate) fn exteriors_beside_atomic_regions(&self) -> Vec<&DesignSketchProfileRegion> {
         self.selected_regions()
             .into_iter()
@@ -479,7 +450,6 @@ impl DesignSketchProfileRegionSelection {
             .collect()
     }
 
-    /// The members of the selected and the atomic regions.
     fn members(&self) -> impl Iterator<Item = &DesignSketchProfileRegionMember> {
         self.regions
             .iter()
@@ -487,17 +457,11 @@ impl DesignSketchProfileRegionSelection {
             .flat_map(|region| &region.members)
     }
 
-    /// Whether a member names a curve with a nonzero secondary identity.
     pub(crate) fn has_secondary_identity(&self) -> bool {
         self.members()
             .any(|member| member.curve_secondary_id.is_some())
     }
 
-    /// Whether the selection holds more than one selected region, atomic
-    /// regions, or a hole loop before its last loop. Such a selection names a
-    /// union of arrangement faces, which the member rings of one face cannot
-    /// be compared with, so it does not veto the profile that the Extrude
-    /// selection group resolves.
     pub(crate) fn is_beyond_one_face_rings(&self) -> bool {
         !self.atomic_regions.is_empty()
             || self.regions.iter().any(|region| region.region_ordinal != 0)
@@ -512,18 +476,12 @@ impl DesignSketchProfileRegionSelection {
     }
 }
 
-/// The rings of one selected region.
 pub(crate) struct DesignSelectedRegion<'a> {
-    /// The region's own loops.
     pub(crate) own: Vec<&'a DesignSketchProfileRegion>,
-    /// The loops of each of its atomic regions.
     pub(crate) atomic: Vec<Vec<&'a DesignSketchProfileRegion>>,
 }
 
 impl<'a> DesignSelectedRegion<'a> {
-    /// The loops of each region that makes up the selected region: those of
-    /// its atomic regions when it has them, else its own. `None` when the
-    /// atomic regions omit a curve of the selected region.
     pub(crate) fn resolution(self) -> Option<Vec<Vec<&'a DesignSketchProfileRegion>>> {
         if self.atomic.is_empty() {
             return Some(vec![self.own]);
@@ -584,7 +542,6 @@ pub(crate) struct DesignSketchProfileRegionMember {
     pub(crate) incidence_words_offset: u64,
 }
 
-/// Nonzero region-incidence word retained from a boundary member.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct DesignRegionIncidence(std::num::NonZeroU32);
 
@@ -622,22 +579,17 @@ struct DesignSketchProfileRegionMemberWire {
     incidence_words_offset: u64,
 }
 
-/// The member kind that is read as the kind `2`, by assumption.
 const ASSUMED_MEMBER_KIND: u32 = 0;
 
-/// Native member-kind word admitted on a profile-region curve member.
 fn valid_member_kind(kind: u32) -> bool {
     matches!(kind, ASSUMED_MEMBER_KIND | 2 | 3)
 }
 
-/// The sizes of a profile-region curve member in bytes. All members of one
-/// selection have one size.
 pub(crate) const MEMBER_LENS: [usize; 2] = [
     crate::layout::sketch_profile_region_member::LEN,
     crate::layout::sketch_profile_short_region_member::LEN,
 ];
 
-/// Whether a profile-region curve member of `len` bytes can have `kind`.
 pub(crate) fn valid_member_form(kind: u32, len: usize) -> bool {
     if len == crate::layout::sketch_profile_short_region_member::LEN {
         kind == ASSUMED_MEMBER_KIND
@@ -707,7 +659,6 @@ impl From<DesignSketchProfileRegionMember> for DesignSketchProfileRegionMemberWi
     }
 }
 
-// Each optional key below names itself in whatever it refuses.
 cadmpeg_core::named_optional_field!(
     deserialize_region_selection,
     DesignSketchProfileRegionSelection,

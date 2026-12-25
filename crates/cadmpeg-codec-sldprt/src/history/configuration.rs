@@ -32,27 +32,12 @@ use crate::resolved_features::datums::{Datums, PlaneFrame};
 
 const EPS_CONFIGURATION_ALIGN_CONFIGURATION_PARAMETER_KINDS_E9: f64 = 1.0e-9;
 
-/// Which side of the codec drives the history-enrichment prefix.
-///
-/// The read (decode) path and the write-side reprojections run the same ordered
-/// choreography of native-lane enrichments, with one direction-specific step:
-/// the read path applies hole-construction enrichment, and the write and
-/// configuration-reprojection paths omit it. Any other divergence between the
-/// directions lives in the callers, around the shared calls below, not inside
-/// this prefix.
 #[derive(Clone, Copy)]
 pub(crate) enum HistoryEnrichment<'a> {
-    /// Decode path: includes `enrich_history_hole_constructions`, and reads
-    /// the start objects by the start class tags of the lane walks.
     Read(&'a crate::resolved_features::extrusion_start::WalkedStartTags),
-    /// Configuration reprojection: omits hole constructions, and reads the
-    /// start objects by the same walked start class tags as the decode path.
     Write(&'a crate::resolved_features::extrusion_start::WalkedStartTags),
 }
 
-/// Semantic-projection mode of `resolved_features::parameters::enrich_history_parameters`
-/// (the historical `true` argument): projects parameters together with their
-/// downstream semantic feature inputs.
 pub(crate) fn enrich_history_parameters_semantic(
     histories: &mut [FeatureHistory],
     lanes: &[crate::records::FeatureInputLane],
@@ -60,9 +45,6 @@ pub(crate) fn enrich_history_parameters_semantic(
     crate::resolved_features::parameters::enrich_history_parameters(histories, lanes, true);
 }
 
-/// Parameter-only mode of `resolved_features::parameters::enrich_history_parameters` (the
-/// historical `false` argument): projects parameter values without the semantic
-/// feature-input projection.
 pub(crate) fn enrich_history_parameters_values_only(
     histories: &mut [FeatureHistory],
     lanes: &[crate::records::FeatureInputLane],
@@ -70,15 +52,6 @@ pub(crate) fn enrich_history_parameters_values_only(
     crate::resolved_features::parameters::enrich_history_parameters(histories, lanes, false);
 }
 
-/// The shared native-lane enrichment prefix, declared once for both codec
-/// directions. Runs the ordered extrusion-termination, combine, sweep-path,
-/// sketch-block, split-line, parameter, reference-plane, reference-point,
-/// coordinate-system, PMI, evaluated-parameter, reference-axis, and
-/// revolution-input enrichments; the read path additionally applies
-/// hole-construction enrichment (selected by `mode`). `supplemental_lanes` are
-/// lanes the caller holds apart from `lanes`; only the sketch-block placement
-/// reader consults them. Returns the datums, and the loss notes of the
-/// enrichments.
 pub(crate) fn enrich_history_semantic(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     histories: &mut [FeatureHistory],
@@ -139,16 +112,10 @@ pub(crate) fn enrich_history_semantic(
     Ok((datums, losses))
 }
 
-/// Floor of the history records the configuration pass may copy and enrich
-/// in total. Each configuration charges one unit per history, history content
-/// item and feature; configurations left when it runs out keep empty states.
 const CONFIGURATION_PROJECTION_WORK: usize = 1 << 26;
 
-/// Work the configuration pass may spend per history record and
-/// configuration it walks, above [`CONFIGURATION_PROJECTION_WORK`].
 const CONFIGURATION_PROJECTION_WORK_PER_ROW: usize = 64;
 
-/// The configuration pass limit for `configurations` over `histories`.
 pub(crate) fn configuration_projection_work_limit(
     configurations: usize,
     histories: &[FeatureHistory],
@@ -158,7 +125,6 @@ pub(crate) fn configuration_projection_work_limit(
     )
 }
 
-/// The configuration pass limit over `rows`, where `None` means past `usize`.
 fn projection_work_limit(rows: Option<usize>) -> usize {
     rows.and_then(|rows| rows.checked_mul(CONFIGURATION_PROJECTION_WORK_PER_ROW))
         .map_or(CONFIGURATION_PROJECTION_WORK, |work| {
@@ -166,7 +132,6 @@ fn projection_work_limit(rows: Option<usize>) -> usize {
         })
 }
 
-/// The loss for configurations a pass of `work_limit` left unprojected.
 pub(crate) fn configuration_projection_capped_loss(
     unprojected: usize,
     work_limit: usize,
@@ -178,7 +143,6 @@ pub(crate) fn configuration_projection_capped_loss(
     ))
 }
 
-/// History records one configuration pass copies, or `None` past `usize`.
 fn configuration_history_units(histories: &[FeatureHistory]) -> Option<usize> {
     histories.iter().try_fold(0_usize, |units, history| {
         units
@@ -195,16 +159,11 @@ pub(crate) struct ConfigurationProjection {
     pub(crate) unprojected: usize,
     pub(crate) values: ConfigurationValues,
     pub(crate) observed: ConfigurationSamples,
-    /// The datums of each configuration that its own lane holds.
     pub(crate) datums: Vec<(ConfigurationId, Datums)>,
-    /// The nodes of each configuration that its own lane enriches.
     pub(crate) nodes: HashMap<ConfigurationId, Vec<Node>>,
     pub(crate) unmatched: crate::loss::NamedCount,
 }
 
-/// Read configuration-local parameter values and datums from native lanes.
-///
-/// Returns the lane observations and the work left at the projection cap.
 pub(crate) fn project_configuration_design_states(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     parameters: &[Parameter],
@@ -215,16 +174,13 @@ pub(crate) fn project_configuration_design_states(
     project_configuration_design_states_within(ctx, parameters, sources, work_limit)
 }
 
-/// What a part states of itself that the history enrichments read.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct PartStatement {
-    /// The length unit the part states, in which a bare display reads.
     pub(crate) length_unit: Option<cadmpeg_ir::design::units::UnitSymbol>,
     /// The version of the part (`sldprt.md` §8.2).
     pub(crate) version: Option<u32>,
 }
 
-/// The native records a configuration pass projects from.
 #[derive(Clone, Copy)]
 pub(crate) struct ConfigurationSources<'a> {
     pub(crate) configurations: &'a [Configuration],
@@ -232,9 +188,7 @@ pub(crate) struct ConfigurationSources<'a> {
     pub(crate) lanes: &'a [crate::records::FeatureInputLane],
     pub(crate) pmi_dimensions: &'a [crate::records::PmiDimension],
     pub(crate) part: PartStatement,
-    /// The nodes of the histories that every lane enriches.
     pub(crate) nodes: &'a [Node],
-    /// The start class tags the lane walks read.
     pub(crate) walked_starts: &'a crate::resolved_features::extrusion_start::WalkedStartTags,
 }
 
@@ -277,9 +231,6 @@ fn project_configuration_design_states_within(
         }
         let scoped_lanes = &lanes[lane_index..=lane_index];
         let mut projection = histories.to_vec();
-        // Seed PMI types before lane enrichment so dimension semantics reject
-        // incompatible native scalar candidates. Reapply afterward to add PMI
-        // parameters that the lane does not carry without replacing overrides.
         crate::pmi::enrich_history_parameters_with_nodes(&mut projection, pmi_dimensions, nodes);
         let mut observations = HashMap::<String, std::collections::BTreeSet<String>>::new();
         let mut observe = |feature: &str, name: &str| {
@@ -364,8 +315,6 @@ fn project_configuration_design_states_within(
     Ok(result)
 }
 
-/// The reference of each offset plane of the part, and the frame of the plane
-/// that it names.
 struct SharedPlanes<'a>(HashMap<&'a FeatureId, (&'a PlaneReference, Option<PlaneFrame>)>);
 
 impl<'a> SharedPlanes<'a> {
@@ -392,9 +341,6 @@ impl<'a> SharedPlanes<'a> {
         )
     }
 
-    /// Give each offset plane of a configuration the reference that the same
-    /// plane of the part names, where its own lane states none or states the
-    /// frame of that reference.
     fn inherit(&self, nodes: &mut [Node]) {
         for node in nodes {
             let Role::Plane(Plane::Offset { reference, .. }) = &mut node.role else {
@@ -419,8 +365,6 @@ impl<'a> SharedPlanes<'a> {
     }
 }
 
-/// Bind the spatial sketches of `nodes` that the configuration of `lane`
-/// shares with the part.
 fn bind_shared_spatial_sketches(
     nodes: &mut [Node],
     read: &DesignRead,
@@ -462,7 +406,6 @@ fn bind_shared_spatial_sketches(
     }
 }
 
-/// What the configuration sketch pass reads beside the lanes.
 pub(crate) struct ConfigurationSketchSources<'a> {
     pub(crate) read: &'a mut DesignRead,
     pub(crate) histories: &'a [FeatureHistory],
@@ -703,7 +646,6 @@ fn configuration_plane_frame_matches(left: PlaneFrame, right: PlaneFrame) -> boo
     .all(|(left, right)| same(left, right))
 }
 
-/// The vertices and edges of `bodies`, or of every body without them.
 fn configuration_solid(
     ir: &cadmpeg_ir::CadIr,
     bodies: Option<&[cadmpeg_ir::ids::BodyId]>,
@@ -718,16 +660,8 @@ fn configuration_solid(
         );
     };
     let bodies = body_ids.iter().collect::<HashSet<_>>();
-    let shells = geometry
-        .regions
-        .iter()
-        .filter(|region| bodies.contains(&region.body))
-        .flat_map(cadmpeg_ir::topology::Region::stated_shells)
-        .collect::<HashSet<_>>();
     let faces = geometry
-        .faces
-        .iter()
-        .filter(|face| shells.contains(&face.shell))
+        .faces_of_bodies(|body| bodies.contains(body))
         .map(|face| &face.id)
         .collect::<HashSet<_>>();
     let loops = geometry
@@ -772,7 +706,6 @@ fn configuration_surface_carriers(
     bodies: Option<&[cadmpeg_ir::ids::BodyId]>,
 ) -> Vec<cadmpeg_ir::geometry::Surface> {
     let Some(body_ids) = bodies else {
-        // Unresolved membership uses every neutral surface carrier.
         let mut surfaces = Vec::new();
         for surface in &ir.geometry.surfaces {
             surfaces.push(surface.clone());
@@ -783,20 +716,11 @@ fn configuration_surface_carriers(
     for id in body_ids {
         bodies.insert(id);
     }
-    let mut shells = HashSet::new();
-    for region in &ir.geometry.regions {
-        if bodies.contains(&region.body) {
-            for id in region.stated_shells() {
-                shells.insert(id);
-            }
-        }
-    }
-    let mut surface_ids = HashSet::new();
-    for face in &ir.geometry.faces {
-        if shells.contains(&face.shell) {
-            surface_ids.insert(&face.surface);
-        }
-    }
+    let surface_ids = ir
+        .geometry
+        .faces_of_bodies(|body| bodies.contains(body))
+        .map(|face| &face.surface)
+        .collect::<HashSet<_>>();
     let mut surfaces = Vec::new();
     for surface in &ir.geometry.surfaces {
         if surface_ids.contains(&surface.id) {
@@ -855,8 +779,6 @@ pub(crate) fn convert_refined_configuration_values(
     }
 }
 
-/// Give configuration-local numeric overrides the kind established by their
-/// neutral parameter definition and discard incompatible native candidates.
 pub(crate) fn align_configuration_parameter_kinds(read: &mut DesignRead) {
     let mut parameter_kinds = HashMap::new();
     for parameter in &read.parameters {
@@ -868,8 +790,6 @@ pub(crate) fn align_configuration_parameter_kinds(read: &mut DesignRead) {
         let Some(canonical) = parameter_kinds.get(parameter) else {
             continue;
         };
-        // The canonical parameter definition declares the kind of each
-        // override, and so the quantity family of an untyped real override.
         let aligned = match (&**canonical, &*value) {
             (ParameterValue::Length(_), ParameterValue::Integer(integer)) => {
                 exact_integer_f64(*integer)
@@ -899,8 +819,6 @@ pub(crate) fn align_configuration_parameter_kinds(read: &mut DesignRead) {
                         .then_some(ParameterValue::Integer(integer))
                 })
             }
-            // Configuration lanes can provisionally classify an untyped scalar
-            // as a length. The canonical integer wins only when the values agree.
             (ParameterValue::Integer(expected), ParameterValue::Length(candidate)) => {
                 let candidate = candidate.get();
 
@@ -928,15 +846,12 @@ pub(crate) fn align_configuration_parameter_kinds(read: &mut DesignRead) {
     }
 }
 
-/// The first configuration and whether another follows, for one slot key.
 #[derive(Clone, Copy)]
 struct SlotMatch {
     first: usize,
     unique: bool,
 }
 
-/// Configuration positions keyed by an explicit `id` property, and by ordinal
-/// for configurations without one.
 struct ConfigurationSlots {
     explicit: HashMap<u32, SlotMatch>,
     ordinal: HashMap<u32, SlotMatch>,
@@ -964,8 +879,6 @@ impl ConfigurationSlots {
         Self { explicit, ordinal }
     }
 
-    /// A slot names the one configuration whose `id` is the slot, or else the
-    /// one configuration without an `id` at that ordinal.
     fn index_for_slot(&self, slot_index: u32) -> Option<usize> {
         let found = self
             .explicit
@@ -975,9 +888,6 @@ impl ConfigurationSlots {
     }
 }
 
-/// The configuration and the lane of each slot that names one of each, as
-/// positions in `slots`, the `id` property and the ordinal of each
-/// configuration, and in `lanes`.
 pub(crate) fn configuration_lane_assignments<'a>(
     slots: impl IntoIterator<Item = (Option<&'a str>, u32)>,
     lanes: &[crate::records::FeatureInputLane],

@@ -52,21 +52,16 @@ use crate::native::operation::{
 mod body;
 mod hole;
 
-/// How much of an operation the decoder reads.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Operands {
     Read,
-    /// An input is a selection or a construction that states itself unread.
     InputUnread,
-    /// The operation holds operands that the design operation leaves out.
     PartlyRead,
 }
 
-/// The design operation of one NX operation.
 pub(super) struct Stated {
     pub(super) operation: FeatureOperation,
     pub(super) operands: Operands,
-    /// The uses that an operand of the design operation states.
     pub(super) bound: BTreeSet<String>,
 }
 
@@ -92,8 +87,6 @@ impl Stated {
     }
 }
 
-/// The design operation of `operation`. `lengths` are the parameters that
-/// state a length, and `tolerances` those of the document.
 pub(super) fn state(
     operation: &Operation,
     lengths: &BTreeSet<&ParameterId>,
@@ -426,8 +419,6 @@ fn input(role: Option<InputRole>, reference: InputReference) -> ConstructionInpu
     }
 }
 
-/// The construction that gives `resolved` from inputs the decoder does not
-/// read.
 pub(super) fn resolved_construction<K: ConstructionKind>(
     resolved: Option<K::Value>,
 ) -> Construction<K> {
@@ -438,7 +429,6 @@ fn unread_construction<K: ConstructionKind>() -> Construction<K> {
     resolved_construction(None)
 }
 
-/// The construction whose `subject` coincides with `with`.
 fn coincident<K: ConstructionKind>(subject: Subject, with: AnyConstruction) -> Construction<K> {
     Construction::new(
         vec![input(
@@ -452,7 +442,6 @@ fn coincident<K: ConstructionKind>(subject: Subject, with: AnyConstruction) -> C
     )
 }
 
-/// The codec's own name of a body or a face.
 pub(super) fn native_name(name: &str) -> Option<NativeName> {
     Some(NativeName {
         codec: cadmpeg_ir::codec_id!("nx"),
@@ -467,8 +456,6 @@ fn pick(name: &str) -> Option<Picked> {
     })
 }
 
-/// The selection that `native` names, with its picks where the decoder reads
-/// them.
 fn selected<O: MemberOrder>(native: &str, picks: Option<Vec<Picked>>) -> Selection<O> {
     Selection {
         at: Anchor::Input,
@@ -508,7 +495,6 @@ fn boolean(mode: Option<PrimitiveMode>) -> Option<Boolean> {
     })
 }
 
-/// A primitive of which the decoder reads the shape and the Boolean mode.
 fn primitive(shape: PrimitiveShape, mode: Option<PrimitiveMode>) -> Stated {
     Stated::partly_read(FeatureOperation::Primitive(Box::new(Primitive {
         shape,
@@ -577,7 +563,6 @@ fn block(
     }
 }
 
-/// The frame of a rigid transform.
 fn frame(transform: Transform) -> Option<FrameValue> {
     if !transform.is_proper_rigid() {
         return None;
@@ -664,8 +649,6 @@ fn thread(
     }))
 }
 
-/// A symbolic thread leaves the geometry as it is. The decoder does not read
-/// its start, hand, and length.
 fn symbolic_thread(value: &SymbolicThread) -> Stated {
     let mut options = NativeOptions::new();
     if let Some(mode) = &value.mode {
@@ -690,8 +673,6 @@ fn symbolic_thread(value: &SymbolicThread) -> Stated {
     ))
 }
 
-/// Geometry that the operation stores. Its bodies are unstated where the
-/// decoder relates none to it.
 fn stored(operation: &Operation, origin: StoredOrigin) -> Stated {
     let bodies = (!operation.outputs.is_empty()).then(|| operation.outputs.clone());
     let operands = if bodies.is_none() {
@@ -711,8 +692,6 @@ fn stored(operation: &Operation, origin: StoredOrigin) -> Stated {
     )
 }
 
-/// A WAVE link is a frozen copy of geometry in another part that keeps its
-/// link.
 fn linked_face(source: Option<&WaveSource>, operation: &Operation) -> Stated {
     stored(
         operation,

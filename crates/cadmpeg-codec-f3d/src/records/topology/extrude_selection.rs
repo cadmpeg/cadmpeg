@@ -15,7 +15,6 @@ use serde::Deserialize;
 use serde::Serialize;
 use std::num::NonZeroU32;
 
-/// Longest extended selection-member tail that a following record ends, in bytes.
 const EXTENDED_TAIL_MAX: u64 = 1024;
 
 /// Counted selection group owned by an Extrude or Emboss parameter scope.
@@ -284,9 +283,6 @@ impl From<DesignExtrudeSelectionGroup> for DesignExtrudeSelectionGroupWire {
 }
 
 impl DesignExtrudeSelectionGroup {
-    /// Field offsets of a group with `count` members. Each typed reference is
-    /// forty bytes wider: the scope reference before the count, every member,
-    /// and the three references after the opaque scalar lane.
     fn offsets(
         byte_offset: u64,
         count: usize,
@@ -296,9 +292,6 @@ impl DesignExtrudeSelectionGroup {
         if count == 0 {
             return Err("members must not be empty".into());
         }
-        // The tail runs from the opaque index to the paired header: u32 +
-        // f64 + u32, three references, and the separator bytes between them
-        // (four with the variant byte, three without it).
         let (count_at, stride) = if typed {
             (
                 typed_group::MEMBER_COUNT,
@@ -376,16 +369,10 @@ impl DesignExtrudeSelectionGroup {
     }
 }
 
-/// Semantic role of a counted Extrude operand group.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum DesignExtrudeOperandRole {
-    /// Existing bodies consumed by the Boolean operation.
     Bodies,
-    /// Sketch profile swept by the Extrude.
     Profile,
-    /// Faces used by profile-start or termination construction. The ordered
-    /// position inside the scope always resolves to one of the two uses, so
-    /// there is no unresolved face role.
     Faces(DesignExtrudeFaceRole),
 }
 
@@ -407,32 +394,18 @@ pub(crate) enum DesignExtrudeFaceRole {
     Termination,
 }
 
-/// Source u64 role code carried by a construction-operand group.
-///
-/// The admitted set is open: files carry codes outside the named list, and
-/// `extrude_operand_role` returns `None` for them, so this is a newtype with
-/// named codes rather than a closed enum. One spelling per value.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub(crate) struct DesignOperandRole(u64);
 
 impl DesignOperandRole {
-    /// Extrude body operand run A.
     pub(crate) const BODIES_A: Self = Self(0x0000_0004_0000_0000);
-    /// Extrude body operand run B.
     pub(crate) const BODIES_B: Self = Self(0x0000_0008_0000_0000);
-    /// Extrude profile operand run.
     pub(crate) const PROFILE: Self = Self(0x0000_0041_0000_0000);
-    /// Extrude face operand run.
     pub(crate) const FACES: Self = Self(0x0000_0011_0000_0000);
-    /// Pattern seed carried by occurrence paths instead of members.
     pub(crate) const PATH_SEED: Self = Self(0x0000_0100_0000_0000);
 
-    // These codes have scope-dependent meanings and no single semantic name.
-    /// Scope-dependent role code 0x5.
     pub(crate) const ROLE_0X5: Self = Self(0x0000_0005_0000_0000);
-    /// Scope-dependent role code 0x7.
     pub(crate) const ROLE_0X7: Self = Self(0x0000_0007_0000_0000);
-    /// Scope-dependent role code 0x9.
     pub(crate) const ROLE_0X9: Self = Self(0x0000_0009_0000_0000);
     /// Scope-dependent role code 0x10.
     pub(crate) const ROLE_0X10: Self = Self(0x0000_0010_0000_0000);
@@ -443,24 +416,18 @@ impl DesignOperandRole {
     /// Scope-dependent role code 0x43.
     pub(crate) const ROLE_0X43: Self = Self(0x0000_0043_0000_0000);
 
-    /// Wrap the stored u64 role code.
     pub(crate) const fn from_raw(raw: u64) -> Self {
         Self(raw)
     }
-    /// The stored u64 role code.
     pub(crate) const fn raw(self) -> u64 {
         self.0
     }
 }
 
-/// Source encoding of an Extrude face operand run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum DesignExtrudeFaceEncoding {
-    /// Standard face-group encoding.
     Faces,
-    /// Selected-face start encoding.
     SelectedStart,
-    /// Legacy termination-face encoding.
     LegacyTermination,
 }
 

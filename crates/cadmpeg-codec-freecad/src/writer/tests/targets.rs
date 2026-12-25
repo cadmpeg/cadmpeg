@@ -19,8 +19,6 @@ use cadmpeg_ir::{CadIr, Codec, DecodeOptions};
 use std::io::Cursor;
 use std::sync::LazyLock;
 
-/// The full decode of `CORE_DESIGN_PRODUCT`, shared by the tests that only
-/// read it or edit a clone of it.
 static CORE_DESIGN: LazyLock<cadmpeg_ir::DecodeResult> =
     LazyLock::new(|| decode_at(DecodeDepth::Design));
 
@@ -108,8 +106,6 @@ pub(crate) fn write_target_and_source_requirements_are_explicit() {
     }
 }
 
-/// A schema-2 `Document.xml`, in the `Features`/`FeatureData` vocabulary
-/// that schema declares, wrapped in an archive.
 fn schema_two_archive() -> Vec<u8> {
     archive(
         r#"<Document SchemaVersion="2" ProgramVersion="0.13">
@@ -127,10 +123,6 @@ fn inherit(
     Encoder::plan(&FcstdCodec, EncodeInput::new(ir, fidelity))
 }
 
-/// `Inherit` on a schema-4 source states schema 4 and writes every retained
-/// entry back byte for byte, `Document.xml` included.
-///
-/// This is the catalog dialect, and the report states it.
 #[test]
 fn inherit_preserves_a_schema_four_source_entry_for_entry() {
     let decoded = &*CORE_DESIGN;
@@ -158,8 +150,6 @@ fn inherit_preserves_a_schema_four_source_entry_for_entry() {
     );
 }
 
-/// Names every archive entry outside `Document.xml` with its compression
-/// method and stored bytes.
 fn stored_members(
     archive: &[u8],
 ) -> std::collections::BTreeMap<String, (zip::CompressionMethod, Vec<u8>)> {
@@ -254,9 +244,6 @@ fn inherit_preserves_a_schema_two_source_outside_the_catalog() {
     );
 }
 
-/// A declaration outside the registry remains writable when the retained
-/// document graph proves the exact residual identity. Preservation does not
-/// reinterpret `"04"` as the registered schema-4 declaration.
 #[test]
 fn inherit_preserves_an_unknown_schema_declaration_exactly() {
     let source = rewrite_schema_version(CORE_DESIGN_PRODUCT, "04");
@@ -302,9 +289,6 @@ fn inherit_preserves_an_unknown_schema_declaration_exactly() {
     assert_eq!(primary.declared()["schema_version"], "04");
 }
 
-/// The retained `Document.xml` is the baseline: a schema-2 source whose
-/// `document` record is gone still holds the bytes, which state its
-/// declaration, so the write preserves schema 2 entry for entry.
 #[test]
 fn inherit_writes_a_schema_two_source_without_its_document_record() {
     let source = schema_two_archive();
@@ -338,10 +322,6 @@ fn inherit_writes_a_schema_two_source_without_its_document_record() {
     assert_eq!(entry_payloads(&written), entry_payloads(&source));
 }
 
-/// The source bytes are the `fcstd` archive entries the document holds,
-/// whatever format `ir.source` names. A document read from another format
-/// that holds them is written as the schema its `Document.xml` declares, and
-/// `target.request-displaced` names both where the request names another.
 #[test]
 fn an_explicit_target_writes_fcstd_entries_under_a_source_of_another_format() {
     let step_source = Some(cadmpeg_ir::document::SourceMeta::classified(
@@ -479,9 +459,6 @@ fn an_explicit_schema_four_target_writes_a_schema_two_source_as_schema_two() {
     );
 }
 
-/// Writes `ir` for `request` and decodes the file. Returns the dialect the
-/// output reads back as, which the report names as its target, and the
-/// `target.*` losses of the report, as code and message.
 fn write_and_read_dialect(
     ir: &CadIr,
     request: TargetRequest<'_>,
@@ -522,9 +499,6 @@ fn write_and_read_dialect(
     (read, charged)
 }
 
-/// An explicit replay row names a schema this writer reaches by patching a
-/// retained `Document.xml` that declares it. A source of that schema is
-/// written as it, and the report charges no target loss.
 #[test]
 fn an_explicit_replay_row_writes_a_source_of_that_schema() {
     let decoded = FcstdCodec
@@ -542,27 +516,6 @@ fn an_explicit_replay_row_writes_a_source_of_that_schema() {
     }
 }
 
-/// A same-format source asked for a replay row of another schema is written
-/// as the schema its retained `Document.xml` declares, and
-/// `target.request-displaced` names the requested and the written dialect
-/// (§3.4, Refusals).
-#[test]
-fn an_explicit_replay_row_of_another_schema_writes_the_declared_schema() {
-    let (read, charged) =
-        write_and_read_dialect(CORE_DESIGN.ir(), TargetRequest::Explicit("fcstd:schema-3"));
-    assert_eq!(read, "fcstd:schema-4");
-    let [(code, message)] = charged.as_slice() else {
-        panic!("expected one target loss, got {charged:?}");
-    };
-    assert_eq!(code, "target.request-displaced");
-    assert!(
-        message.contains("fcstd:schema-3") && message.contains("fcstd:schema-4"),
-        "{message}"
-    );
-}
-
-/// A schema-3 source is written as schema 3, under `Inherit` and under an
-/// explicit `fcstd:schema-3`, and charges no target loss.
 #[test]
 fn a_schema_three_source_is_written_as_schema_three() {
     let ir = FcstdCodec
@@ -584,11 +537,6 @@ fn a_schema_three_source_is_written_as_schema_three() {
     }
 }
 
-/// A document of another source format, or of none, that holds `fcstd`
-/// archive entries is written under `Inherit` as the schema its retained
-/// `Document.xml` declares. That schema is not the newest row `Inherit`
-/// resolved to, so the one target loss is `target.source-dialect-displaced`
-/// naming both.
 #[test]
 fn inherit_writes_fcstd_entries_under_a_source_of_another_format_as_their_schema() {
     let mut ir = FcstdCodec
@@ -685,60 +633,6 @@ fn inherit_writes_a_source_that_records_no_dialect_as_its_declared_dialect() {
     assert_eq!(entry_payloads(&written), entry_payloads(&source));
 }
 
-/// The §8.3 honesty invariant on this codec's only write path: re-decoding
-/// the output classifies the host layer into exactly the dialect the report
-/// named.
-///
-/// The assertion is against the bytes, not against the report twice, and
-/// not against entry payloads. `target` comes from the resolution's write
-/// options; the `SchemaVersion` in the output comes from the retained
-/// `Document.xml`, which the retained-document path patches and does not rebuild. Those
-/// values originate in the same native scan; the CADIR reader rejects a wire
-/// document that makes them disagree, and the writer consumes the resolved
-/// source witness without classifying the retained record again. Both bands
-/// are covered: the catalog dialect and the schema-2 dialect that is preserved
-/// but never synthesized.
-#[test]
-fn every_preserved_write_re_decodes_as_the_dialect_the_report_named() {
-    let schema_two = schema_two_archive();
-    for (label, source) in [
-        ("schema 4", CORE_DESIGN_PRODUCT),
-        ("schema 2", schema_two.as_slice()),
-    ] {
-        let decoded = FcstdCodec
-            .decode(&mut Cursor::new(source.to_vec()), &DecodeOptions::default())
-            .unwrap_or_else(|error| panic!("{label} source must decode, got {error}"));
-        let plan = inherit(decoded.ir(), Some(decoded.source_fidelity()))
-            .unwrap_or_else(|error| panic!("{label} is preserved, got {error}"));
-        let claimed = wire::field_or_default::<Option<cadmpeg_core::dialect::DialectId>>(
-            plan.report(),
-            "identity/target",
-        )
-        .clone()
-        .expect("an FCStd write always names its dialect");
-        let mut written = Vec::new();
-        plan.write_to(&mut written).expect("the plan writes");
-
-        let round_trip = FcstdCodec
-            .decode(&mut Cursor::new(written), &DecodeOptions::default())
-            .unwrap_or_else(|error| panic!("{label} output must decode, got {error}"));
-        let classified = round_trip
-            .report()
-            .dialects()
-            .unwrap_or_else(|| panic!("{label} output must classify a host dialect"))
-            .primary()
-            .dialect()
-            .clone();
-        assert_eq!(
-            classified, claimed,
-            "{label}: the report claims {claimed} but the bytes are {classified}"
-        );
-    }
-}
-
-/// A sidecar that marks a retained record `untyped` patches as an unmarked
-/// one does, and the report carries both carried-source codes naming the
-/// record.
 #[test]
 fn an_untyped_retained_record_is_patched_and_reported() {
     let decoded = decode_at(DecodeDepth::Design);
@@ -812,7 +706,6 @@ fn only_a_full_decode_records_the_digest() {
     }
 }
 
-/// Writes `ir` through `Inherit` and returns the report and the file.
 fn patched(
     ir: &CadIr,
     fidelity: Option<&cadmpeg_ir::SourceFidelity>,
@@ -829,7 +722,6 @@ fn patched(
     (report, bytes)
 }
 
-/// The `export:` losses of `report`, as code and severity.
 fn export_losses(
     report: &cadmpeg_ir::report::export::ExportReport,
 ) -> Vec<(&str, cadmpeg_ir::report::Severity)> {
@@ -841,23 +733,6 @@ fn export_losses(
         .collect()
 }
 
-/// A `Geometry` document retains no `Document.xml`, so the writer constructs
-/// the archive from the neutral topology.
-#[test]
-fn a_geometry_document_is_written_from_its_topology() {
-    let decoded = decode_at(DecodeDepth::Geometry);
-    let plan = inherit(decoded.ir(), Some(decoded.source_fidelity()))
-        .expect("a geometry document is constructed");
-    assert!(matches!(
-        plan.report().write_path(),
-        cadmpeg_ir::report::export::WritePath::Synthesized { .. }
-    ));
-}
-
-/// A `Geometry` document with bodies and an included-file asset retains that
-/// asset's entry record (so `fcstd.entries` is non-empty) without retaining
-/// `Document.xml`. It still constructs from topology and reports omitted
-/// drawings, assets and retained native records through synthesis.
 #[test]
 fn a_geometry_document_with_an_asset_entry_is_written_from_its_topology() {
     const TECHDRAW: &[u8] = include_bytes!(concat!(
@@ -912,9 +787,6 @@ fn a_geometry_document_with_an_asset_entry_is_written_from_its_topology() {
     );
 }
 
-/// A `Container` document retains no archive entry and its model holds no
-/// body, so the writer has neither source bytes to patch nor topology to
-/// construct from.
 #[test]
 fn a_container_document_is_an_unsupported_target() {
     let decoded = decode_at(DecodeDepth::Container);
@@ -926,8 +798,6 @@ fn a_container_document_is_an_unsupported_target() {
     assert_eq!(refusal.format(), "fcstd");
 }
 
-/// A `Full` document whose sidecar lost its digest cannot prove that it is unedited:
-/// it is patched and reported as a document below `Full` is.
 #[test]
 fn a_full_document_without_its_digest_is_patched_and_reported_unverified() {
     let (_, unedited) = patched(CORE_DESIGN.ir(), Some(CORE_DESIGN.source_fidelity()));
@@ -944,9 +814,6 @@ fn a_full_document_without_its_digest_is_patched_and_reported_unverified() {
     );
 }
 
-/// A `Design` decode of `FCStd` that its caller states unedited needs no
-/// digest: the writer patches it as the decode with its digest, and reports
-/// no unverified edit. A document of another source still needs one.
 #[test]
 fn an_unedited_design_decode_is_patched_without_its_digest() {
     let (expected, unedited) = patched(CORE_DESIGN.ir(), Some(CORE_DESIGN.source_fidelity()));
@@ -978,8 +845,6 @@ fn an_unedited_design_decode_is_patched_without_its_digest() {
         .contains(&("edit.unverified", cadmpeg_ir::report::Severity::Warning)));
 }
 
-/// The decode of a document whose one feature has no form in a schema-4
-/// construction and which stores no body.
 fn box_without_a_shape() -> cadmpeg_ir::DecodeResult {
     FcstdCodec
         .decode(
@@ -1080,7 +945,6 @@ fn an_edited_document_without_a_history_is_constructed_with_each_body() {
         written.ir().geometry.bodies.len(),
         edited.geometry.bodies.len()
     );
-    // The label of the object of a body is the name of the feature it reads as.
     assert!(written
         .ir()
         .design

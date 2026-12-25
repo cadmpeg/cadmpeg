@@ -23,22 +23,14 @@ const RESULTS_TYPE_GUID: &str = "B7F34D7B-DAC4-41A5-B67D-D672537C3BFA";
 const COMPANION_TYPE_GUID: &str = "5FBE538E-139B-46D4-BCAF-CC796D1E1F78";
 const TIMESTAMPS_TYPE_GUID: &str = "6CCF41D5-40BE-48ED-A834-18F3EAED6C57";
 const LOCAL_REFERENCE_LEN: usize = 11;
-/// The preceding history state, the evaluation epoch and the duration.
 const ONE_EPOCH: usize = 4 + 4 + 8;
-/// The history-state identity between the ordered reference table and the kind.
 const STATE_LEN: usize = 4;
-/// The kind of the context of a derive.
 const CONTEXT_KIND: &str = "DerivedContext";
-/// The most code units of a kind.
 const KIND_UNITS: usize = 256;
-/// `ONE_EPOCH` and the second evaluation epoch.
 const TWO_EPOCHS: usize = ONE_EPOCH + 4;
 
-/// The part of a tail between its tracked-results and companion references.
 #[derive(Clone, Copy)]
 struct ResultsForm {
-    /// The length of the slot after the results: a null byte, a reference to
-    /// an owner record, or omitted.
     slot: usize,
     preceding_to_companion: usize,
 }
@@ -62,17 +54,13 @@ const RESULTS_FORMS: [ResultsForm; 4] = [
     },
 ];
 
-/// The item records of one Design stream.
 pub(super) struct ItemTails<'a> {
     bytes: &'a [u8],
     types: &'a HashMap<u64, Vec<&'a str>>,
-    /// The start and the member end of each primary record.
     frames: HashMap<u64, (usize, usize)>,
 }
 
 impl<'a> ItemTails<'a> {
-    /// The items of the stream `bytes` that `meta` indexes. An index whose
-    /// records have no extents gives no item a state.
     pub(super) fn new(
         meta: &MetaStream,
         bytes: &'a [u8],
@@ -89,8 +77,6 @@ impl<'a> ItemTails<'a> {
         }
     }
 
-    /// The stored state of each item of `timeline` whose record ends with an
-    /// item tail, in item order.
     pub(super) fn of(&self, timeline: &DesignFeatureTimeline) -> Vec<DesignTimelineItemTail> {
         timeline
             .frame()
@@ -110,10 +96,6 @@ impl<'a> ItemTails<'a> {
             .collect()
     }
 
-    /// Whether the associated-reference list before the state bytes at
-    /// `state` of the derive context `item` is empty: a null history-state
-    /// identity, the kind, the ordinal, the zero word, the label, and a zero
-    /// count.
     fn context_links_nothing(&self, item: u64, state: u64) -> bool {
         let Some(&(start, _)) = self.frames.get(&item) else {
             return false;
@@ -136,8 +118,6 @@ impl<'a> ItemTails<'a> {
                 })
     }
 
-    /// The offset of the associated count in the tail after the kind that
-    /// ends at `kind_end`.
     fn count_at(&self, kind_end: usize) -> Option<usize> {
         if let Some((_, label_end)) = tail_label(self.bytes, kind_end) {
             return kind_end.checked_add(label_end);
@@ -147,10 +127,6 @@ impl<'a> ItemTails<'a> {
             .then(|| kind_end.checked_add(tail::ASSOCIATED_COUNT))?
     }
 
-    /// The parameter owners that the ordered reference table of `item` names:
-    /// a u32 count and that many references, before a history-state identity
-    /// and an LP-UTF16 kind. A record with several tables that name an owner
-    /// states none.
     fn parameter_owners(&self, item: u64) -> Vec<u64> {
         let Some(record) = self
             .frames
@@ -174,9 +150,6 @@ impl<'a> ItemTails<'a> {
         }
     }
 
-    /// The state of the only tail form that fits the end of the record, and
-    /// the offset of its preceding history-state identity. A record that fits
-    /// two forms states nothing.
     fn flags(&self, item: u64) -> Option<(DesignScopeTailFlags, usize)> {
         let (start, end) = *self.frames.get(&item)?;
         let mut state = None;
@@ -199,8 +172,6 @@ impl<'a> ItemTails<'a> {
         state
     }
 
-    /// The offset of the no-result flag in a record of `item` that ends at
-    /// `end` with a last slot of `slot` bytes: null, or a reference to the item.
     fn lanes(&self, item: u64, end: usize, slot: usize) -> Option<usize> {
         let timestamps = end.checked_sub(1 + slot + LOCAL_REFERENCE_LEN)?;
         self.names(timestamps, TIMESTAMPS_TYPE_GUID)?;
@@ -213,8 +184,6 @@ impl<'a> ItemTails<'a> {
         timestamps.checked_sub(2)
     }
 
-    /// The offset of the companion reference before the flags at `lanes`. The
-    /// 78-byte tail stores a one between the two.
     fn companion(&self, lanes: usize) -> Option<usize> {
         [1, 0].into_iter().find_map(|one| {
             let companion = lanes.checked_sub(one + LOCAL_REFERENCE_LEN)?;
@@ -224,9 +193,6 @@ impl<'a> ItemTails<'a> {
         })
     }
 
-    /// The state of a tail of `form` with its companion reference at
-    /// `companion` and its no-result flag at `lanes`, and the offset of its
-    /// preceding history-state identity.
     fn state(
         &self,
         start: usize,
@@ -256,7 +222,6 @@ impl<'a> ItemTails<'a> {
         (at == end && self.registers(target, type_guid)).then_some(())
     }
 
-    /// Whether the type table registers `record` with `type_guid`.
     fn registers(&self, record: u64, type_guid: &str) -> bool {
         self.types.get(&record).is_some_and(|registered| {
             registered
@@ -266,9 +231,6 @@ impl<'a> ItemTails<'a> {
     }
 }
 
-/// The local references of the ordered reference table whose count is at
-/// `at`: a u32 count, that many references, a history-state identity, and an
-/// LP-UTF16 kind.
 fn reference_table(record: &[u8], at: usize) -> Option<Vec<u64>> {
     let count = usize::try_from(View::u32_le_at(record, at)?).ok()?;
     let mut cursor = at.checked_add(4)?;

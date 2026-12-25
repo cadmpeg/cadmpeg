@@ -19,20 +19,13 @@ use crate::parse::{Exchange, RawRecord, Value};
 
 use super::{decode_text, string_text, RecordExt, StageOutcome, ValueExt};
 
-/// The name of the general property that marks PMI semantic text, which the
-/// PMI reading owns.
 const SEMANTIC_TEXT: &str = "semantic text";
 
-/// The item of an attribute validation property that counts the attributes of
-/// the part.
 const PART_COUNT: &str = "part user attributes";
 
 const UNIT_NOT_CARRIED: &str =
     "its value is a measure with a unit, which an attribute value does not carry";
 
-/// The product definition that a property definition's definition names: a
-/// product definition record, or a product definition shape, that the product
-/// structure reads.
 struct Targets<'a> {
     by_shape: &'a BTreeMap<u64, ProductDefinitionId>,
     by_definition: &'a BTreeMap<u64, ProductDefinitionId>,
@@ -46,8 +39,6 @@ impl<'a> Targets<'a> {
     }
 }
 
-/// The user-defined attributes of the parts that `exchange` states, as
-/// source attributes of their product definitions.
 pub(super) fn decode(
     exchange: &Exchange,
     by_shape: &BTreeMap<u64, ProductDefinitionId>,
@@ -226,10 +217,6 @@ pub(super) fn decode(
     })
 }
 
-/// The value of the item `partial` in `record`: the parameter after the name
-/// of a simple instance of two parameters; in a complex instance, the item
-/// partial's one parameter, or the one parameter of the first `literals`
-/// partial that holds one.
 fn item_value<'a>(record: &'a RawRecord, partial: &str, literals: &[&str]) -> Option<&'a Value> {
     let own = record.partial(partial)?;
     if record.partials.len() == 1 {
@@ -253,7 +240,6 @@ const INTEGER_LITERALS: [&str; 2] = ["INT_LITERAL", "LITERAL_NUMBER"];
 const REAL_LITERALS: [&str; 2] = ["REAL_LITERAL", "LITERAL_NUMBER"];
 const BOOLEAN_LITERALS: [&str; 1] = ["BOOLEAN_LITERAL"];
 
-/// The value of an attribute item, or why it is not read.
 fn attribute_value(
     exchange: &Exchange,
     id: u64,
@@ -330,7 +316,6 @@ fn attribute_value(
     })
 }
 
-/// The integer that `value` states, also as a real with no fraction.
 fn integral(value: &Value) -> Option<i64> {
     value.integer().or_else(|| {
         let number = value.typed_number()?;
@@ -340,10 +325,6 @@ fn integral(value: &Value) -> Option<i64> {
     })
 }
 
-/// The number of user-defined attributes of each product definition that its
-/// `attribute validation property` states in a `part user attributes` item.
-/// A count that does not read, or two counts that differ, is reported and not
-/// compared.
 fn part_counts<'a>(
     exchange: &Exchange,
     targets: &Targets<'a>,

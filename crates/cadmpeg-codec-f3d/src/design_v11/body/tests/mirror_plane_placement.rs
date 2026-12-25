@@ -14,8 +14,6 @@ use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::products::Storage;
 use cadmpeg_ir::units::UnitVector3;
 
-/// The plane group of a Mirror at record 30 whose sole member is 31. With
-/// `placed`, it names the locators of two components.
 fn plane_group(
     placed: bool,
     transform: Option<[[f64; 4]; 4]>,
@@ -60,8 +58,6 @@ fn plane_group(
     group
 }
 
-/// The component of the plane, turned by a quarter about x and moved by
-/// (12, 0, 7) mm, in the component of the Mirror.
 const RELATIVE: [[f64; 4]; 4] = [
     [1.0, 0.0, 0.0, 1.2],
     [0.0, 0.0, -1.0, 0.0],
@@ -94,7 +90,6 @@ fn numbers(origin: FinitePoint3, normal: UnitVector3) -> ([f64; 3], [f64; 3]) {
     )
 }
 
-/// The origin and the normal of the mirror plane.
 fn mirror_plane(operation: &FeatureOperation) -> ([f64; 3], [f64; 3]) {
     let plane = mirror_layout(operation).plane.resolved.as_ref().unwrap();
     numbers(plane.origin, plane.normal)
@@ -112,14 +107,11 @@ fn mirror_pick(operation: &FeatureOperation) -> &Picked {
     &picks.as_slice()[0]
 }
 
-/// The point and the direction that witness the pick of the mirror plane.
 fn mirror_witness(operation: &FeatureOperation) -> ([f64; 3], [f64; 3]) {
     let witness = mirror_pick(operation).witness.as_ref().unwrap();
     numbers(witness.point.unwrap(), witness.direction.unwrap())
 }
 
-/// The construction of a Mirror whose plane is the work plane scope
-/// `work_plane`, or else the origin plane normal to y that record 31 selects.
 fn construction(
     work_plane: Option<u32>,
 ) -> crate::records::feature::mirror::DesignMirrorConstruction {
@@ -229,7 +221,6 @@ fn a_placed_origin_plane_of_another_component_is_no_assumption() {
 
 pub(in crate::design_v11) const ROOT_UUID: &str = "aaaaaaaa-bbbb-4ccc-8ddd-000000000001";
 pub(in crate::design_v11) const PART_UUID: &str = "aaaaaaaa-bbbb-4ccc-8ddd-000000000002";
-/// The XZ planes of the origins of the root component and of the part.
 pub(in crate::design_v11) const ROOT_XZ: u64 = 14;
 pub(in crate::design_v11) const PART_XZ: u64 = 64;
 
@@ -242,9 +233,6 @@ pub(in crate::design_v11) fn owner(uuid: &str) -> DesignScopeOwner {
     DesignScopeOwner::Component(id)
 }
 
-/// A Mirror of the part, where `in_part`, or of the root component, whose plane
-/// is a `WorkPlane` of the root component or else the origin plane `identity`.
-/// The root component places the part at each of `places`.
 fn two_components(in_part: bool, identity: Option<u64>, places: &[&str]) -> Document {
     let mut mirror = mirror_scope(construction(identity.is_none().then_some(41)));
     mirror.product_owner = Some(owner(if in_part { PART_UUID } else { ROOT_UUID }));
@@ -259,9 +247,6 @@ fn two_components(in_part: bool, identity: Option<u64>, places: &[&str]) -> Docu
     with_part(document, in_part, places)
 }
 
-/// `document` with the part, which the root component places at each of
-/// `places`, and the origins of both. Its first feature belongs to the part,
-/// where `in_part`, or to the root component.
 pub(in crate::design_v11) fn with_part(
     document: Document,
     in_part: bool,
@@ -347,7 +332,6 @@ fn the_pick_of_a_mirror_plane_states_the_component_that_holds_it() {
         assert_eq!(pick.target, target, "{identity:?}");
         assert_eq!(pick.context, context, "{identity:?} {places:?}");
         if context.is_some() {
-            // The resolved plane alone states the frame of the Mirror.
             assert_eq!(pick.witness, None);
             let (origin, normal) = mirror_plane(&stated.operation);
             let moved = if identity.is_some() {

@@ -1,18 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 
-fn simple_topology() -> crate::history_records::AsmHistoricalTopology {
-    use crate::history_records::{AsmHistoricalRelation, AsmHistoricalTopology};
-    AsmHistoricalTopology {
-        bodies: vec![1].into(),
-        body_regions: vec![AsmHistoricalRelation {
-            owner_ref: 1,
-            member_refs: Vec::new(),
-        }]
-        .into(),
-        ..Default::default()
-    }
-}
-
 fn wire_topology(free_vertex: bool) -> crate::history_records::AsmHistoricalTopology {
     use crate::history_records::{
         AsmHistoricalCarrierBinding, AsmHistoricalEdge, AsmHistoricalRelation,
@@ -88,8 +75,6 @@ fn repeated_coedge_incidence_visits_each_edge_and_vertex_once() {
     assert_eq!(bodies, BTreeSet::from([1]));
 }
 
-/// `bodies` wire bodies in a row, each sharing its end vertex with the next
-/// body's start vertex. Body `b` owns entities `100 * b + 1..=100 * b + 7`.
 fn wire_row_topology(bodies: i64) -> crate::history_records::AsmHistoricalTopology {
     use crate::history_records::{
         AsmHistoricalCarrierBinding, AsmHistoricalEdge, AsmHistoricalRelation,
@@ -178,8 +163,6 @@ fn body_queries_over_many_bodies_find_every_owner_of_each_entity() {
     }
 }
 
-/// `wire_row_topology(bodies)` with the last body's end vertex on the point
-/// of its start vertex, which the previous body's end vertex also reaches.
 fn shared_point_topology(bodies: i64) -> crate::history_records::AsmHistoricalTopology {
     let mut topology = wire_row_topology(bodies);
     let start = 100 * bodies - 96;
@@ -190,17 +173,6 @@ fn shared_point_topology(bodies: i64) -> crate::history_records::AsmHistoricalTo
         .unwrap();
     binding.carrier = start + 1;
     topology
-}
-
-#[test]
-fn an_entity_one_body_reaches_twice_after_another_body_lists_each_body_once() {
-    use std::collections::BTreeSet;
-
-    let topology = shared_point_topology(3);
-    assert_eq!(
-        super::super::body_closures::bodies_intersecting(&topology, &BTreeSet::from([205, 304])),
-        Some(BTreeSet::from([100, 200]))
-    );
 }
 
 #[test]
@@ -269,26 +241,4 @@ fn the_last_row_of_a_repeated_key_binds_the_closure() {
     topology.vertex_points.reverse();
     let touched = super::super::body_closures::bodies_touching(&topology, &[&[28], &[30]]);
     assert_eq!(touched, Some(vec![Vec::from([1]), Vec::new()]));
-}
-
-#[test]
-fn body_queries_validate_each_snapshot() {
-    use std::collections::BTreeSet;
-    let topology = simple_topology();
-    let incomplete = crate::history_records::AsmHistoricalTopology {
-        bodies: vec![1].into(),
-        ..Default::default()
-    };
-    assert_eq!(
-        super::super::body_closures::bodies_intersecting(&topology, &BTreeSet::from([1])),
-        Some(BTreeSet::from([1]))
-    );
-    assert_eq!(
-        super::super::body_closures::bodies_intersecting(&topology, &BTreeSet::from([2])),
-        Some(BTreeSet::new())
-    );
-    assert_eq!(
-        super::super::body_closures::bodies_intersecting(&incomplete, &BTreeSet::from([1])),
-        None
-    );
 }

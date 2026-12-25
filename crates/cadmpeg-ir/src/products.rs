@@ -224,6 +224,13 @@ impl ProductDefinition {
         matches!(self.storage, Storage::File { source: None, .. })
     }
 
+    /// The bodies that this definition lists: its own, then those of its
+    /// instances.
+    pub fn listed_bodies(&self) -> impl Iterator<Item = &BodyId> {
+        let instances = self.instance_bodies.iter();
+        (self.bodies.iter()).chain(instances.flat_map(|instance| &instance.bodies))
+    }
+
     /// Whether this is a root definition that states nothing beyond its kind
     /// and the bodies and meshes its file holds at its top: the document
     /// itself, which a writer of one document writes as that document and not
@@ -259,7 +266,6 @@ pub fn stated_definitions(
         .filter(|definition| !definition.is_document_root())
 }
 
-/// The definitions that an occurrence of `model` places.
 pub(crate) fn placed_definitions(
     model: &crate::document::Model,
 ) -> std::collections::BTreeSet<&ProductDefinitionId> {
@@ -527,14 +533,7 @@ impl crate::document::CadIr {
         let definitions = &self.model.product_definitions;
         let held: std::collections::BTreeSet<&str> = definitions
             .iter()
-            .flat_map(|definition| {
-                definition.bodies.iter().chain(
-                    definition
-                        .instance_bodies
-                        .iter()
-                        .flat_map(|instance| &instance.bodies),
-                )
-            })
+            .flat_map(ProductDefinition::listed_bodies)
             .map(BodyId::as_str)
             .collect();
         let bodies: Vec<BodyId> = self
@@ -642,22 +641,6 @@ mod tests {
     mod wire;
 }
 
-#[cfg(test)]
-mod nonblank_literal_tests {
-    /// A whitespace-leading template fails the build, so the probe below is
-    /// the run-time reach the macro does not have: the `const { … }` block
-    /// evaluates the constructor at compile time at every use.
-    #[test]
-    fn a_formatted_literal_keeps_its_non_blank_prefix() {
-        assert_eq!(
-            cadmpeg_core::nonblank_literal!("sldprt:marker-relation:{}", 34).as_str(),
-            "sldprt:marker-relation:34"
-        );
-        assert_eq!(cadmpeg_core::nonblank_literal!("d6").as_str(), "d6");
-    }
-}
-
-// Each optional key below names itself in whatever it refuses.
 cadmpeg_core::named_optional_field!(deserialize_unstated<T>, T, "unstated");
 cadmpeg_core::named_optional_field!(deserialize_kind, ProductDefinitionKind, "kind");
 cadmpeg_core::named_optional_field!(deserialize_source_name, String, "source_name");

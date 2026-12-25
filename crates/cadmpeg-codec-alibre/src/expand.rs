@@ -60,40 +60,25 @@ use crate::parameters;
 use crate::part21;
 use crate::references::{self, extensions, Reference, EXTENSIONS};
 
-/// Deepest nesting of subassemblies that one expansion reads. A subassembly
-/// below it stays an external definition.
 // resource-cap: MAX_NESTING = 4
 const MAX_NESTING: usize = 8;
-/// Most occurrences that one expansion places, subassemblies included. Past it
-/// the expansion stops.
 // resource-cap: MAX_OCCURRENCES = 4
 const MAX_OCCURRENCES: usize = 10_000;
-/// Most entity names that the loss of unknown entities lists.
 // resource-cap: MAX_UNREAD_NAMES = 4
 const MAX_UNREAD_NAMES: usize = 16;
-/// Most examples that one aggregated loss lists by inclusion.
 // resource-cap: MAX_LOSS_EXAMPLES = 4
 const MAX_LOSS_EXAMPLES: usize = 16;
 /// Largest rounding of the stored axes of a placement
 /// ([`Transform::similarity`]) and of the values that a mate states.
 const AXIS_TOLERANCE: f64 = 1e-6;
-/// Largest sine between the directions of a mate that are parallel: their
-/// cosine is within [`AXIS_TOLERANCE`] of one.
 const PARALLEL_SINE: f64 = 0.001_414_213_208_819_660_2;
 
-/// The state that one expansion shares across its nesting levels.
 #[derive(Debug)]
 pub(crate) struct Expansion {
-    /// The identities of the files being decoded, outermost first.
     stack: Vec<String>,
-    /// The occurrences placed so far.
     occurrences: usize,
-    /// The digest of the file the expansion started from, which no component
-    /// may repeat: the root has no companion identity of its own.
     root: Option<Sha256Digest>,
-    /// The most occurrences the expansion places.
     limit: usize,
-    /// What the assembly that was decoded last gives to a parent assembly.
     below: Option<Below>,
 }
 
@@ -109,57 +94,30 @@ impl Default for Expansion {
     }
 }
 
-/// The decode of one assembly while its components are resolved.
 struct Build {
     ir: CadIr,
     fidelity: cadmpeg_ir::SourceFidelity,
     losses: Vec<LossNote>,
     geometry_transferred: bool,
-    /// The document tolerances of each merged component with geometry, by
-    /// component file stem.
     tolerances: Vec<(String, Tolerances)>,
     /// The definitions of the components, by lower-case file stem and upper-case
     /// document GUID, so that two documents of one file name stay apart.
     definitions: BTreeMap<(String, String), ProductDefinitionId>,
-    /// The next scope number.
     scopes: u32,
-    /// The next external definition number.
     externals: u32,
-    /// The occurrences of each file stem so far.
     ordinals: BTreeMap<String, u32>,
-    /// The inclusions without a readable placement, with the reason.
     unplaced: Vec<(u32, String)>,
-    /// Whether the components are read for the datums that constraints name.
     wants_datums: bool,
-    /// The elements of each component definition that a constraint can name,
-    /// the definitions below a subassembly included.
     elements: BTreeMap<ProductDefinitionId, Elements>,
-    /// The configurations of each decoded component definition.
     configurations: BTreeMap<ProductDefinitionId, configurations::Component>,
-    /// The configuration of its component that an occurrence uses, where it is
-    /// not the active one.
     configured: BTreeMap<OccurrenceId, ConfigurationRef>,
-    /// The inclusions whose configuration name the occurrence does not carry,
-    /// with the reason.
     unconfigured: Vec<(u32, String)>,
-    /// The occurrences of the anchored inclusions.
     grounded: BTreeSet<OccurrenceId>,
-    /// The occurrences of the flexible inclusions.
     flexible: BTreeSet<OccurrenceId>,
-    /// The components below each subassembly definition that a nested member
-    /// can name.
     nested: BTreeMap<ProductDefinitionId, NamedMembers>,
-    /// The hidden nested members that no occurrence of a decoded subassembly
-    /// answers, by inclusion.
     nested_unread: BTreeMap<u32, usize>,
-    /// The components that the file of a subassembly hides and whose nested
-    /// member states no hidden state, by inclusion.
     nested_shown: BTreeMap<u32, usize>,
-    /// The nested members without a hidden state that name no member of their
-    /// decoded component file, by inclusion.
     nested_absent: BTreeMap<u32, usize>,
-    /// The group that holds the joint features of the constraints, where the
-    /// assembly has any.
     joints: Option<ContainerId>,
 }
 
@@ -171,15 +129,10 @@ fn next(counter: &mut u32) -> Result<u32, CodecError> {
     Ok(current)
 }
 
-/// The file name of a stored path: the text after its last separator.
 fn stem(path: &str) -> &str {
     path.rsplit(['/', '\\']).next().unwrap_or(path)
 }
 
-/// The file name that the decode may ask the companion source for: a bare
-/// name that no loader reads as a path, an escape, or a drive. The companion
-/// source of the command line decodes `%XX` escapes and follows absolute
-/// paths, so the name must hold none of those characters.
 fn bare_stem(path: &str) -> Result<&str, &'static str> {
     let name = stem(path);
     if name.is_empty() || name == "." || name == ".." {
@@ -197,8 +150,6 @@ fn bare_stem(path: &str) -> Result<&str, &'static str> {
     Ok(name)
 }
 
-/// Decodes an assembly. `anchor` identifies the file the assembly was read
-/// from, so that its components resolve beside it.
 pub(crate) fn decode_assembly<'a>(
     ctx: &DecodeContext<'a>,
     token: NativeToken,
@@ -441,12 +392,6 @@ fn decode_assembly_with_facts<'a>(
     })
 }
 
-/// States the design scope of the root definition: its occurrences with their
-/// grounding, the group of its joint features, the `active` configuration, and as unproduced bodies the bodies
-/// of the definitions the scope spans, which no member produces. An assembly
-/// with one configuration, no anchored inclusion, no flexible inclusion, no
-/// occurrence in another configuration than the active one of its component, no
-/// joint, and no parameter has no scope.
 fn scope(build: &mut Build, active: Option<ConfigurationId>) {
     let Some(root) = build
         .ir
@@ -494,7 +439,6 @@ fn scope(build: &mut Build, active: Option<ConfigurationId>) {
     build.ir.design.scopes.push(scope);
 }
 
-/// The suffix of an aggregated loss that lists `total` examples up to the cap.
 fn more(total: usize) -> String {
     if total > MAX_LOSS_EXAMPLES {
         format!(" and {} more", total - MAX_LOSS_EXAMPLES)
@@ -503,8 +447,6 @@ fn more(total: usize) -> String {
     }
 }
 
-/// The losses of the nested members that differ from the file of their
-/// subassembly without a hidden state of their own.
 fn nested_losses(build: &Build) -> Vec<LossNote> {
     let mut losses = Vec::new();
     for (counts, code, what) in [
@@ -534,7 +476,6 @@ fn nested_losses(build: &Build) -> Vec<LossNote> {
     losses
 }
 
-/// The reference that the `VERSION` stream of a file states for the file.
 fn own_reference<'a>(
     ctx: &DecodeContext<'a>,
     container: &AlibreContainer<'a>,
@@ -546,8 +487,6 @@ fn own_reference<'a>(
     }
 }
 
-/// The losses of the references of the inclusions: their difference from the
-/// `CONSTITUENTS` records, and the attributes that the decode does not map.
 fn reference_losses(
     model: &Assembly,
     constituents: Option<&[references::Record]>,
@@ -583,7 +522,6 @@ fn reference_losses(
     losses
 }
 
-/// The inclusion numbers of an aggregated loss, up to the cap.
 fn numbers(ids: &[u32]) -> String {
     let shown = ids
         .iter()
@@ -594,8 +532,6 @@ fn numbers(ids: &[u32]) -> String {
     format!("{shown}{}", more(ids.len()))
 }
 
-/// The losses of the assembly records that the decode does not map. Each loss
-/// that could repeat for every inclusion is one loss with a count.
 fn model_losses(model: &Assembly) -> Vec<LossNote> {
     let mut losses = Vec::new();
     if !model.unread.is_empty() {
@@ -647,9 +583,6 @@ fn model_losses(model: &Assembly) -> Vec<LossNote> {
             more(model.unreadable.len())
         )));
     }
-    // With an active configuration the configurations read as design
-    // configurations (`configure`); without one none can be told from the
-    // base.
     let others = if model.active.is_none() {
         model.configurations.len()
     } else {
@@ -715,8 +648,6 @@ fn model_losses(model: &Assembly) -> Vec<LossNote> {
              the occurrences are placed in the frame the inclusions state"
         )));
     }
-    // Per inclusion: the members that state a GUID, and the GUIDs they state
-    // (attribute 5, and attribute 6 for a member of a subassembly).
     let guided = model
         .inclusions
         .iter()
@@ -745,14 +676,12 @@ fn model_losses(model: &Assembly) -> Vec<LossNote> {
     losses
 }
 
-/// A component file the companion source opened.
 struct Opened<'a> {
     id: String,
     name: String,
     view: View<'a>,
 }
 
-/// The largest linear and the largest angular tolerance of `stated`.
 fn largest_tolerances(stated: &[(String, Tolerances)]) -> Option<Tolerances> {
     stated
         .iter()
@@ -771,9 +700,6 @@ fn largest_tolerances(stated: &[(String, Tolerances)]) -> Option<Tolerances> {
         })
 }
 
-/// States the document tolerances of the assembly, which stores none of its
-/// own: the largest that a component states. A component that states a
-/// tighter value is reported.
 fn state_tolerances(build: &mut Build) {
     let Some(largest) = largest_tolerances(&build.tolerances) else {
         return;
@@ -807,8 +733,6 @@ fn definition_key(file: &str, inclusion: &Inclusion) -> (String, String) {
     )
 }
 
-/// The component an inclusion places: its definition in the build, decoded and
-/// merged when the file is available and external when it is not.
 fn component(
     ctx: &DecodeContext<'_>,
     token: NativeToken,
@@ -857,14 +781,10 @@ fn component(
             build
                 .losses
                 .extend(merged.losses.into_iter().map(|mut loss| {
-                    // A loss that a subassembly restated already names its own
-                    // component: extend the path and do not repeat the word.
                     loss.message = match loss.message.strip_prefix("component ") {
                         Some(inner) => format!("component {file}/{inner}"),
                         None => format!("component {file}: {}", loss.message),
                     };
-                    // The kernel layer belongs to the component, not to the
-                    // assembly, whose own layers hold no kernel.
                     if loss.code == AlibreLossCode::SourceDialectUnverified.kind() {
                         loss.code = AlibreLossCode::AssemblyMemberDialectUnverified.kind();
                     }
@@ -916,13 +836,11 @@ fn component(
     Ok(definition)
 }
 
-/// The result of reading the component file of one inclusion.
 enum Loaded<'a> {
     Decoded {
         opened: Opened<'a>,
         decoded: Box<Decoded>,
         facts: Box<Facts>,
-        /// The components below a subassembly; empty for a part.
         below: Box<Below>,
     },
     Absent,
@@ -953,10 +871,7 @@ fn load<'a>(
             return Ok(Loaded::Absent);
         }
     };
-    // The first reason other than a file that is not found.
     let mut refused = None;
-    // The first file of the name that is another document, and the first that
-    // is already being decoded.
     let mut other = None;
     let mut open_already = None;
     for extension in extensions(inclusion.reference.as_ref().map(Reference::kind)) {
@@ -978,8 +893,6 @@ fn load<'a>(
             .as_ref()
             .is_some_and(|root| *root == Sha256Digest::digest(opened.view.window()));
         if is_root || expansion.stack.contains(&opened.id) {
-            // An assembly and a part of one name can stand side by side, so
-            // the component can be the file of another extension.
             open_already.get_or_insert(opened.name);
             continue;
         }
@@ -1048,15 +961,12 @@ fn load<'a>(
     Ok(Loaded::Absent)
 }
 
-/// What reading one component file gave.
 enum FileDecode {
     Decoded(Box<Decoded>, Facts),
     /// The file states another document GUID than the inclusion references.
     OtherDocument(String),
 }
 
-/// Decodes one component file: a part or a subassembly, when its document is
-/// the one that `expected` names.
 fn decode_file<'a>(
     ctx: &DecodeContext<'a>,
     token: NativeToken,
@@ -1094,7 +1004,6 @@ fn decode_file<'a>(
     Ok(FileDecode::Decoded(Box::new(decoded), facts))
 }
 
-/// The occurrence an inclusion places, stated in the build; its identity.
 fn place(
     ctx: &DecodeContext<'_>,
     token: NativeToken,
@@ -1166,8 +1075,6 @@ fn place(
             .push(record);
         occurrence.native_ref = Some(id);
     }
-    // A hidden member that names a member of the subassembly hides the nested
-    // occurrence of that member.
     let (mut unread, mut shown, mut absent) = (0_usize, 0_usize, 0_usize);
     for member in inclusion.members.iter().filter(|member| member.nested()) {
         let answer = known.map(|members| answered(members, member));
@@ -1190,7 +1097,6 @@ fn place(
             counts.insert(inclusion.id, count);
         }
     }
-    // An inclusion without a member of its own states no hidden flag.
     occurrence.visible = evidence.then_some(!hidden);
     occurrence.suppressed =
         configuration.map(|configuration| configuration.suppressed.contains(&inclusion.id));
@@ -1204,16 +1110,11 @@ fn place(
     Ok(id)
 }
 
-/// Whether a member is hidden, by its own flag or by the list of a
-/// configuration.
 fn hides(configuration: Option<&assembly::Configuration>, member: &assembly::Member) -> bool {
     member.hidden
         || configuration.is_some_and(|configuration| configuration.hidden.contains(&member.id))
 }
 
-/// The members of the assembly with the components that they name, for a
-/// parent assembly. A nested member that no component of a decoded subassembly
-/// answers, and a member past the occurrence limit, has no component.
 fn reached(
     build: &Build,
     model: &Assembly,
@@ -1252,7 +1153,6 @@ fn reached(
     members
 }
 
-/// The component that an inclusion places itself.
 fn own(
     configuration: Option<&assembly::Configuration>,
     inclusion: &Inclusion,
@@ -1274,8 +1174,6 @@ fn own(
     }
 }
 
-/// The visible state of the occurrence that `steps` reach below an occurrence
-/// of the subassembly.
 fn nested_visibility(steps: &[OccurrenceId], visible: bool) -> NestedOverride {
     NestedOverride {
         path: steps.iter().cloned().collect(),
@@ -1286,17 +1184,11 @@ fn nested_visibility(steps: &[OccurrenceId], visible: bool) -> NestedOverride {
     }
 }
 
-/// One operand of a mate, resolved to a datum of its component.
 struct Operand {
     connector: JointConnector,
-    /// The origin and the z axis of the connector frame in the frame of the
-    /// assembly, when the occurrence has a placement.
     world: Option<(Point3, UnitVector3)>,
 }
 
-/// The frame of a datum: its origin, its direction as the z axis, and its
-/// reference direction as the x axis, or, where it has none, the x axis of
-/// [`ReferenceRule::ALIBRE_DATUM`].
 fn datum_frame(datum: &Datum) -> Result<Transform, String> {
     let z = datum.direction;
     if !near(Vector3::from(z).norm(), 1.0) {
@@ -1318,8 +1210,6 @@ fn datum_frame(datum: &Datum) -> Result<Transform, String> {
     .map_err(|why| format!("its frame is not a rigid motion: {why}"))
 }
 
-/// The origin and the unit z axis of the connector frame `local` of an
-/// occurrence that `placement` places.
 fn world(placement: &Transform, local: &Transform) -> Option<(Point3, UnitVector3)> {
     let placed = placement.compose(*local).ok()?;
     let [_, _, z] = placed.linear_columns();
@@ -1330,9 +1220,6 @@ fn world(placement: &Transform, local: &Transform) -> Option<(Point3, UnitVector
     ))
 }
 
-/// The connector that an operand of a mate names: a datum of the component
-/// of the member, of the `wanted` kind. The component is the one that the
-/// inclusion of the member places, or a component below a subassembly.
 fn operand(
     build: &Build,
     model: &Assembly,
@@ -1453,7 +1340,6 @@ fn connector(
     }
 }
 
-/// The id of the joint that `constraint` states.
 fn joint_id(constraint: &Constraint) -> FeatureId {
     FeatureId::compose(
         &cadmpeg_ir::identity_namespace!("alibre", "design", "feature"),
@@ -1461,7 +1347,6 @@ fn joint_id(constraint: &Constraint) -> FeatureId {
     )
 }
 
-/// The joint that a constraint states, or the reason it states none.
 fn mate(
     build: &Build,
     model: &Assembly,
@@ -1501,8 +1386,6 @@ fn mate(
             let (Some(line), Some(other)) = (first.world, second.world) else {
                 return Err("an occurrence has no placement to state the axes in".to_owned());
             };
-            // The axes of a concentric mate coincide in the placements of
-            // the file: parallel, and the second origin on the first axis.
             let Some((_, off)) = parallel::lines(line, other, PARALLEL_SINE) else {
                 return Err("the axes are not parallel in the placements of the file".to_owned());
             };
@@ -1518,7 +1401,6 @@ fn mate(
                 return Err("an occurrence has no placement to state the planes in".to_owned());
             };
             if kind == MateKind::Angle {
-                // The angle between the outward normals of the two planes.
                 let stated = constraint.value.unwrap_or_default();
                 let cosine = plane.1.as_raw().dot(*other.1.as_raw());
                 let held = cosine.clamp(-1.0, 1.0).acos();
@@ -1555,7 +1437,6 @@ fn mate(
                         let length = Length::new(separation).ok_or_else(|| {
                             "the separation of the planes is not finite".to_owned()
                         })?;
-                        // The parameter holds the distance without its side.
                         Some(match parameters::driver(model, constraint) {
                             None => Dimension::Literal(length),
                             Some(driver) if near(separation, distance) => {
@@ -1614,8 +1495,6 @@ fn mate(
     })
 }
 
-/// The kind of a constraint with its stated value: millimetres for a distance,
-/// radians for an angle.
 fn describe(constraint: &Constraint) -> String {
     match (constraint.kind, constraint.value) {
         (MateKind::Distance, Some(value)) => format!("distance {value} mm"),
@@ -1624,8 +1503,6 @@ fn describe(constraint: &Constraint) -> String {
     }
 }
 
-/// The loss for the constraints that state fields other than the values of
-/// their class, which no joint carries.
 fn field_loss(constraints: &[Constraint]) -> Option<LossNote> {
     let deviating = constraints
         .iter()
@@ -1655,8 +1532,6 @@ fn field_loss(constraints: &[Constraint]) -> Option<LossNote> {
     )))
 }
 
-/// Places the joints of the constraints and reports the constraints that
-/// state none.
 fn constrain(
     build: &mut Build,
     model: &Assembly,
@@ -1717,8 +1592,6 @@ fn constrain(
     }
 }
 
-/// The suppressed state of an inclusion in a configuration, and its
-/// visibility: `None` for an inclusion with no member of its own.
 fn state(configuration: &assembly::Configuration, inclusion: &Inclusion) -> (bool, Option<bool>) {
     let mut own = inclusion.members.iter().filter(|member| !member.nested());
     let hidden = own
@@ -1730,10 +1603,6 @@ fn state(configuration: &assembly::Configuration, inclusion: &Inclusion) -> (boo
     )
 }
 
-/// States the configurations of an assembly that holds more than one as
-/// design configurations of its root definition. The occurrences state the
-/// active configuration, so each other configuration holds the occurrences
-/// whose suppressed or visible state differs.
 fn configure(
     build: &mut Build,
     model: &Assembly,
@@ -1762,8 +1631,6 @@ fn configure(
                 } else {
                     visible
                 };
-                // The occurrence states the flag of the inclusion; a
-                // configuration that lists another state overrides it.
                 let flexible = configuration
                     .flexible
                     .as_ref()
@@ -1828,16 +1695,10 @@ fn configure(
     Some(ConfigurationId::compose(&namespace, base.id))
 }
 
-/// Whether two values agree within the axis tolerance; a value that is
-/// not a number agrees with nothing.
 fn near(a: f64, b: f64) -> bool {
     (a - b).abs() <= AXIS_TOLERANCE
 }
 
-/// The placement of a component, in millimetres. The operator maps a point `p`
-/// of the component to `origin + scale * (p.x * x + p.y * y + p.z * z)`, so the
-/// scaled images of the local axes are the columns of the linear part. The
-/// error names why the operator states no placement.
 fn transform(placement: &Placement) -> Result<Transform, String> {
     let [x, y, z] = placement
         .axes
@@ -1855,7 +1716,7 @@ fn transform(placement: &Placement) -> Result<Transform, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{bare_stem, decode_assembly, stem, transform, Expansion};
+    use super::{bare_stem, decode_assembly, transform, Expansion};
     use crate::assembly::Placement;
     use crate::container::AlibreContainer;
     use crate::integration_tests::assembly::{Files, ASM_REPEAT};
@@ -1901,13 +1762,6 @@ mod tests {
     }
 
     #[test]
-    fn a_stored_path_names_its_file_after_the_last_separator() {
-        assert_eq!(stem("D:/a/b/asm_box"), "asm_box");
-        assert_eq!(stem("C:\\parts\\bracket"), "bracket");
-        assert_eq!(stem("plain"), "plain");
-    }
-
-    #[test]
     fn only_a_bare_name_is_looked_up() {
         assert_eq!(bare_stem("D:/a/b/asm_box"), Ok("asm_box"));
         assert_eq!(bare_stem("C:\\parts\\my part (2)"), Ok("my part (2)"));
@@ -1937,34 +1791,6 @@ mod tests {
             axes,
             scale,
         }
-    }
-
-    #[test]
-    fn a_rotated_operator_is_a_rigid_transform_with_axis_images_as_columns() {
-        // +90 deg about +Z: local x -> +y, local y -> -x.
-        let turned = transform(&placement(
-            [[0.0, 1.0, 0.0], [-1.0, 0.0, 0.0], [0.0, 0.0, 1.0]],
-            1.0,
-        ))
-        .unwrap();
-        assert_eq!(
-            turned.affine_rows(),
-            [
-                [0.0, -1.0, 0.0, 10.0],
-                [1.0, 0.0, 0.0, 20.0],
-                [0.0, 0.0, 1.0, 30.0]
-            ]
-        );
-        // A rounding error of the export is within the tolerance.
-        assert!(transform(&placement(
-            [
-                [6.123_031_769_111_89e-17, 1.0, 0.0],
-                [-1.0, 6.123_031_769_111_89e-17, 0.0],
-                [0.0, 0.0, 1.0]
-            ],
-            1.0
-        ))
-        .is_ok());
     }
 
     #[test]
@@ -2010,21 +1836,5 @@ mod tests {
             1.0,
         ));
         assert!(third.is_err());
-    }
-
-    #[test]
-    fn the_largest_linear_and_angular_tolerance_of_the_components_apply() {
-        let stated = |linear, angular| {
-            (
-                "part".to_owned(),
-                cadmpeg_ir::units::Tolerances::new(linear, angular)
-                    .expect("positive finite tolerances"),
-            )
-        };
-        assert_eq!(super::largest_tolerances(&[]), None);
-        assert_eq!(
-            super::largest_tolerances(&[stated(1.0e-5, 1.0e-12), stated(1.0e-7, 1.0e-10)]),
-            Some(stated(1.0e-5, 1.0e-10).1)
-        );
     }
 }

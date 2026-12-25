@@ -2,8 +2,7 @@
 
 use cadmpeg_ir::design::feature::FeatureOperation as Operation;
 use cadmpeg_ir::design::ids::SketchId;
-use cadmpeg_ir::design::ops::surface::{CurveDefinition, CurveFeature};
-use cadmpeg_ir::design::options::NativeOption;
+use cadmpeg_ir::design::ops::surface::{CombineOperand, CurveDefinition, CurveFeature};
 use cadmpeg_ir::design::selection::{PickTarget, Picks};
 
 use super::super::{objects, part_with_history, timeline_feature, typed_timeline_with_read};
@@ -13,13 +12,10 @@ use crate::design_read::sketches::{Sketch, SketchPlacement, SketchProfiles};
 use crate::loss::SldprtLossCode;
 use crate::resolved_features::profiles::ExactProfiles;
 
-/// The curve feature whose object names the features `children` and the entities `entities`,
-/// after a sheet with the number 7 and the sketches 8 and 9.
 fn projected(children: Vec<u32>, entities: Vec<WalkedEntity>) -> CurveFeature {
     projected_with_notes(children, entities).0
 }
 
-/// [`projected`], and whether a loss names an operand that is not read.
 fn projected_with_notes(children: Vec<u32>, entities: Vec<WalkedEntity>) -> (CurveFeature, bool) {
     let ir = part_with_history(
         br#"<Keywords Name="Part"><Feature Name="Sheet1" id="7"/><Sketch Name="Sketch1" id="8"/><Sketch Name="Sketch2" id="9"/><Feature Name="Curve1" id="10"/></Keywords>"#,
@@ -77,24 +73,30 @@ fn projected_with_notes(children: Vec<u32>, entities: Vec<WalkedEntity>) -> (Cur
 }
 
 #[test]
-fn a_projected_curve_of_two_sketches_keeps_them_in_stored_order() {
+fn a_projected_curve_of_two_sketches_is_where_their_extrusions_meet() {
     let curve = projected(vec![9, 8], Vec::new());
-    assert!(matches!(curve.definition, CurveDefinition::Native(_)));
-    let option = cadmpeg_ir::codec_name!("sldprt:projected_sketches");
-    let Some(NativeOption::OrderedSelection(sketches)) = curve.native_options.get(&option) else {
-        panic!("the sketches")
+    let CurveDefinition::Combined {
+        first,
+        second,
+        nearest: None,
+    } = &curve.definition
+    else {
+        panic!("a combined curve")
     };
-    let Picks::Named(picks) = &sketches.picks else {
-        panic!("named sketches")
+    let sketch = |operand: &CombineOperand| {
+        assert!(operand.direction.is_none());
+        match &operand.curve.picks {
+            Picks::Named(picks) => picks.as_slice()[0].target.clone(),
+            other => panic!("a named sketch, got {other:?}"),
+        }
     };
-    let sketch = |name| {
+    let named = |name| {
         let id = format!("sldprt:model:sketch#test:{name}");
         PickTarget::Sketch(SketchId::mint(id).unwrap())
     };
-    let targets = picks.as_slice().iter().map(|pick| pick.target.clone());
     assert_eq!(
-        targets.collect::<Vec<_>>(),
-        [sketch("Sketch2"), sketch("Sketch1")]
+        [first, second].map(sketch),
+        ["Sketch2", "Sketch1"].map(named)
     );
 }
 
@@ -112,14 +114,12 @@ fn a_projected_curve_of_one_sketch_lies_on_the_faces_that_its_object_names() {
     assert!(alone.native_options.is_empty());
 }
 
-/// An object that names another entity than a face beside its two sketches keeps the sketches, and
-/// the loss names the rest.
 #[test]
 fn a_projected_curve_of_two_sketches_reports_what_else_its_object_names() {
     let edge = WalkedEntity::Edge(vec![vec![74, 7, 1, 0, 1], vec![74, 7, 1, 0, 2]]);
     for (entities, reported) in [(Vec::new(), false), (vec![edge], true)] {
         let (curve, unread) = projected_with_notes(vec![9, 8], entities);
-        assert_eq!(curve.native_options.len(), 1);
+        assert!(matches!(curve.definition, CurveDefinition::Combined { .. }));
         assert_eq!(unread, reported);
     }
 }

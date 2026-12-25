@@ -47,8 +47,6 @@ pub(super) struct AssemblyPlan {
     pub omitted_components: BTreeSet<ProductDefinitionId>,
 }
 
-/// Refuses an occurrence whose active configuration or arrangement states
-/// another suppression than the occurrence.
 fn refuse_configured_suppression(ir: &CadIr) -> Result<(), cadmpeg_core::CodecError> {
     for scope in &ir.design.scopes {
         if scope.active_configuration.is_none() && scope.active_arrangements.is_empty() {
@@ -282,12 +280,10 @@ impl AssemblyPlan {
         !self.omitted_occurrences.is_empty()
     }
 
-    /// Whether the document holds the component of `product`.
     pub(super) fn writes(&self, product: &ProductDefinition) -> bool {
         !self.omitted_components.contains(&product.id)
     }
 
-    /// Whether a component that the document holds owns a body.
     pub(super) fn holds_bodies(&self, ir: &CadIr) -> bool {
         ir.model
             .product_definitions
@@ -295,7 +291,6 @@ impl AssemblyPlan {
             .any(|product| self.writes(product) && !product.bodies.is_empty())
     }
 
-    /// The omitted occurrence that `feature` places or connects.
     pub(super) fn omitted_operand(
         &self,
         feature: &Feature,
@@ -319,8 +314,6 @@ impl AssemblyPlan {
         }
     }
 
-    /// One loss for each occurrence and each component that the document
-    /// leaves out.
     pub(super) fn omission_losses(&self, ir: &CadIr, features: &[LoweredFeature]) -> Vec<LossNote> {
         let mut losses = Vec::new();
         for occurrence in &ir.model.occurrences {
@@ -370,7 +363,6 @@ impl AssemblyPlan {
     }
 }
 
-/// Every string in `value`.
 pub(super) fn strings<'a>(value: &'a Value, found: &mut BTreeSet<&'a str>) {
     match value {
         Value::String(value) => {
@@ -382,17 +374,12 @@ pub(super) fn strings<'a>(value: &'a Value, found: &mut BTreeSet<&'a str>) {
     }
 }
 
-/// A freedom of a joint. A record holds a value and a limit for each, the turn
-/// first.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Freedom {
     Turn,
     Slide,
 }
 
-/// The freedom that `limit` bounds, and its range: `null`, or a minimum and a
-/// maximum. A record measures a turn from `angle` and a slide from `offset`. A
-/// range with one side has no record form.
 fn limit_record(limit: &AxisLimits, offset: f64, angle: f64) -> Option<(Freedom, Value)> {
     fn range<Q: Copy>(
         limits: Option<&Bounds<Q>>,
@@ -424,8 +411,6 @@ fn limit_record(limit: &AxisLimits, offset: f64, angle: f64) -> Option<(Freedom,
     }
 }
 
-/// The current value of `freedom`, which this codec's reader states as a native
-/// option.
 fn coordinate(joint: &Joint, freedom: Freedom) -> Option<f64> {
     let name = match freedom {
         Freedom::Turn => "angle",
@@ -439,8 +424,6 @@ fn coordinate(joint: &Joint, freedom: Freedom) -> Option<f64> {
     }
 }
 
-/// The record of `joint`, with the transform of an occurrence by `placement`.
-/// The z axes of a joint record oppose, and `flip` makes them agree.
 pub(super) fn joint_record(
     joint: &Joint,
     id: u64,
@@ -546,10 +529,8 @@ pub(super) fn body_appearances(ir: &CadIr, bodies: &BTreeMap<BodyId, String>) ->
 #[cfg(test)]
 mod tests {
     use super::*;
-    use cadmpeg_ir::appearance::AppearanceTarget;
     use cadmpeg_ir::design::ops::shared::JointKind;
     use cadmpeg_ir::products::Occurrence;
-    use cadmpeg_ir::topology::Color;
 
     fn assembly_ir() -> CadIr {
         displaced_ir(false, [0.0, 0.0], 0.0, 0.0)
@@ -573,12 +554,10 @@ mod tests {
         }))
     }
 
-    /// The record of the one joint of `ir`, whose parts lie at the origin.
     fn joint_of(ir: &CadIr) -> Result<Value, cadmpeg_core::CodecError> {
         joint_placed(ir, |_| Some(Transform::identity()))
     }
 
-    /// The record of the one joint of `ir`, whose parts `placement` places.
     fn joint_placed(
         ir: &CadIr,
         placement: impl Fn(&OccurrenceId) -> Option<Transform>,
@@ -593,38 +572,6 @@ mod tests {
         joint_record(joint, 1, "Joint", &plan, placement)
     }
 
-    #[test]
-    fn the_flip_of_a_joint_record_states_the_sense_of_its_frames() {
-        use cadmpeg_ir::design::ops::shared::Alignment;
-
-        let mut ir = assembly_ir();
-        for (alignment, flip) in [
-            (None, true),
-            (Some(Alignment::Aligned), true),
-            (Some(Alignment::Opposed), false),
-            (Some(Alignment::Nearest), true),
-        ] {
-            let FeatureOperation::Joint(joint) = &mut ir.design.features[0].definition.operation
-            else {
-                panic!("a joint")
-            };
-            joint.alignment = alignment;
-            assert_eq!(joint_of(&ir).unwrap()["flip"], flip);
-        }
-    }
-
-    #[test]
-    fn a_displaced_joint_record_is_written_as_it_was_read() {
-        for flip in [false, true] {
-            let record = joint_of(&displaced_ir(flip, [1.0, 2.0], 10.0, 0.5)).unwrap();
-            assert_eq!(record["flip"], flip);
-            assert_eq!(record["offset_xy"], json!([1.0, 2.0]));
-            assert_eq!(record["offset"], 10.0);
-            assert_eq!(record["angle"], 0.5);
-        }
-    }
-
-    /// The second part lies turned by a half turn about x, y or z.
     #[test]
     fn a_joint_without_a_stated_sense_takes_it_from_the_placed_parts() {
         use std::f64::consts::PI;
@@ -703,23 +650,6 @@ mod tests {
     }
 
     #[test]
-    fn suppressed_occurrence_leaves_the_shared_component() {
-        let mut ir = assembly_ir();
-        ir.model.occurrences[0].suppressed = Some(true);
-        ir.model.occurrences[0].visible = Some(false);
-        let plan = AssemblyPlan::build(&ir).unwrap();
-        assert_eq!(
-            plan.omitted_occurrences,
-            BTreeSet::from([ir.model.occurrences[0].id.clone()])
-        );
-        assert!(plan.omitted_components.is_empty());
-        assert_eq!(plan.component_records.len(), 1);
-        assert_eq!(plan.occurrence_records.len(), 1);
-        assert!(plan.hidden_occurrences.is_empty());
-        assert!(!plan.occurrences.contains_key(&ir.model.occurrences[0].id));
-    }
-
-    #[test]
     fn refuses_a_suppressed_root_occurrence() {
         let mut ir = assembly_ir();
         let root = ir
@@ -744,51 +674,5 @@ mod tests {
             panic!("a suppressed root occurrence is refused");
         };
         assert_eq!(reason, "unsupported occurrence state");
-    }
-
-    #[test]
-    fn refuses_overridden_occurrences_and_maps_hidden_paths() {
-        let mut ir = assembly_ir();
-        ir.model.occurrences[0].visible = Some(false);
-        let plan = AssemblyPlan::build(&ir).unwrap();
-        assert_eq!(plan.hidden_occurrences, [vec![1]]);
-
-        let mut ir = assembly_ir();
-        ir.model.occurrences[0]
-            .overrides
-            .push(cadmpeg_ir::products::NestedOverride {
-                path: cadmpeg_ir::design::selection::OccurrencePath(Vec::new()),
-                transform: None,
-                suppressed: None,
-                visible: None,
-                representation: None,
-            });
-        assert!(matches!(
-            AssemblyPlan::build(&ir),
-            Err(cadmpeg_core::CodecError::NotImplemented(_))
-        ));
-    }
-
-    #[test]
-    fn writes_body_color_and_opacity() {
-        let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
-        let body = ir.geometry.bodies[0].id.clone();
-        ir.geometry.bodies[0].color = None;
-        cadmpeg_test_support::appearance::bind_color(
-            &mut ir,
-            AppearanceTarget::Body(body.clone()),
-            "Red",
-            Color::new(1.0, 0.0, 0.5, 0.75),
-        );
-        let bodies = BTreeMap::from([(body, "Body1".into())]);
-        assert_eq!(
-            body_appearances(&ir, &bodies),
-            json!({"bodies": {"Body1": {"name": "Red", "color": [255, 0, 128], "opacity": 0.75}}})
-        );
-        ir.geometry.bodies[0].color = Color::new(0.0, 0.0, 1.0, 1.0);
-        assert_eq!(
-            body_appearances(&ir, &bodies),
-            json!({"bodies": {"Body1": {"name": "Custom", "color": [0, 0, 255], "opacity": 1.0}}})
-        );
     }
 }

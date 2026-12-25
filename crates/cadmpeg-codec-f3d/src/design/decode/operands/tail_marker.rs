@@ -16,19 +16,12 @@ use crate::layout::{
 use crate::metastream::IndexedRecordOffsets;
 use cadmpeg_core::decode::View;
 
-/// Length of an untyped marked record reference.
 const REFERENCE_LEN: usize = 11;
 
-/// Distance from an operand record to its nested record when the status record
-/// is record `N + 2`.
 pub(super) const NESTED_AFTER_MARKER: u32 = 3;
 
-/// Distance from an operand record to its nested record when the status record
-/// is a separate record.
 pub(super) const NESTED_WITHOUT_MARKER: u32 = 2;
 
-/// Whether `record_index` names exactly one record at or after `after`, and
-/// that record has the status layout.
 pub(super) fn is_following_tail_marker(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
@@ -41,8 +34,6 @@ pub(super) fn is_following_tail_marker(
     target >= after && is_status_record(bytes, records, target).unwrap_or(false)
 }
 
-/// Whether the record at `start` is a prologue with an optional property
-/// block, a counted reference run, and a status word, and ends there.
 fn is_status_record(bytes: &[u8], records: &IndexedRecordOffsets, start: usize) -> Option<bool> {
     let body = start.checked_add(indexed_header::LEN)?;
     let frame = bytes.get(start..records.next_offset(body)?)?;
@@ -77,8 +68,6 @@ pub(super) fn nested_record_delta(
     }
 }
 
-/// The records of an operand from its same-index paired header to its nested
-/// record.
 #[derive(Clone, Copy)]
 pub(super) struct NestedRecord {
     pub(super) paired_at: usize,
@@ -88,12 +77,6 @@ pub(super) struct NestedRecord {
 }
 
 impl NestedRecord {
-    /// The recipe record of the face that the member at `start` selects.
-    ///
-    /// The nested record holds that recipe, or the first of the recipes of the
-    /// faces that adjoin the selected face. The recipe record of the selected
-    /// face then follows these records and lists them, and the member prefix
-    /// names it.
     pub(super) fn selected_face_recipe(
         self,
         bytes: &[u8],
@@ -127,12 +110,6 @@ impl NestedRecord {
         })
     }
 
-    /// Whether the recipe name at `recipe_at` lies in this nested record.
-    ///
-    /// A recipe prefix can hold header-shaped tokens. The next record header
-    /// has the following index, or the zero entity word and the empty name that
-    /// every record header stores. After an ordinary status record the readers
-    /// identify the members without a recipe by their own frames.
     pub(super) fn holds_recipe(
         self,
         bytes: &[u8],
@@ -159,7 +136,6 @@ impl NestedRecord {
     }
 }
 
-/// Follow the consecutive indexed headers of the operand record at `start`.
 pub(super) fn nested_record(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
@@ -215,8 +191,6 @@ fn names_separate_marker(
     }))
 }
 
-/// Distance from sketch-profile operand `record_index` at `start` to the
-/// selection record that its prefix names.
 pub(super) fn sketch_profile_selection_delta(
     bytes: &[u8],
     start: usize,

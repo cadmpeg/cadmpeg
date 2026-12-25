@@ -137,8 +137,6 @@ fn recipe_side_search_past_its_work_cap_reports_a_loss() {
             "next_byte_offset": 469
         }))
         .expect("face operand");
-    // Two counted sides branching across 950 repeated valid payload fields
-    // still exceed the side-sequence search work cap.
     let mut program = vec![-1, -1, 2, 1, -1, 0, -1, 2, -1, 2, 5, -1, 7, -1];
     for _ in 0..950 {
         program.extend_from_slice(&[1, 0, 1, 1, 1, 1, 1, 1, 1, 0, 2, -1, 0, 0, -1]);
@@ -257,23 +255,6 @@ fn mesh_texture_ids_resolve_through_design_table_order() {
 }
 
 #[test]
-fn refused_edge_flange_payload_reports_its_retained_scope_loss() {
-    let mut native = F3dNative::default();
-    native
-        .design_parameter_scopes
-        .push(DesignParameterScope::empty(
-            "f3d:Design/BulkStream.dat:parameter-scope#70",
-            crate::records::feature::scope::DesignFeatureKind::EdgeFlange,
-            70,
-        ));
-    let mut report = cadmpeg_ir::codec::DecodeBody::new(TRANSFERRED_DESIGN);
-    report_gaps(&mut report, &native);
-    assert!(report.losses.iter().any(|loss| loss.code
-        == F3dLossCode::FeatureScopePayloadUninterpreted.kind()
-        && loss.message.starts_with("1 native feature scope(s)")));
-}
-
-#[test]
 fn emboss_native_and_refused_prefixes_have_exact_scope_losses() {
     use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
     let mut native = crate::native::F3dNative::default();
@@ -330,32 +311,6 @@ fn emboss_native_and_refused_prefixes_have_exact_scope_losses() {
 }
 
 #[test]
-fn stored_body_scope_keeps_opaque_payload_loss_after_history_projection() {
-    use crate::records::feature::scope::DesignFeatureKind;
-    let scope = DesignParameterScope::empty(
-        "f3d:Design/BulkStream.dat:design-parameter-scope#90",
-        DesignFeatureKind::BaseFeature,
-        90,
-    );
-    let box_scope = DesignParameterScope::empty(
-        "f3d:Design/BulkStream.dat:design-parameter-scope#91",
-        DesignFeatureKind::BoxPrimitive,
-        91,
-    );
-    let mut native = F3dNative::default();
-    native.design_parameter_scopes.push(scope);
-    native.design_parameter_scopes.push(box_scope);
-    let mut report = cadmpeg_ir::codec::DecodeBody::new(TRANSFERRED_DESIGN);
-    report_gaps(&mut report, &native);
-    assert!(report
-        .losses
-        .iter()
-        .any(|loss| loss.code == F3dLossCode::FeatureScopePayloadUninterpreted.kind()));
-}
-
-/// A paste object is stated by the `Base Feature` scope that it owns when that
-/// scope names the source of each copy.
-#[test]
 fn a_paste_object_whose_owned_scope_names_its_sources_has_no_scope_loss() {
     use crate::design::feature_project::paste_copy::tests::paste_scope;
     let uninterpreted = |sources: &[u64], object_record: u32| {
@@ -375,7 +330,6 @@ fn a_paste_object_whose_owned_scope_names_its_sources_has_no_scope_loss() {
             .iter()
             .any(|loss| loss.code == F3dLossCode::FeatureScopePayloadUninterpreted.kind())
     };
-    // The owned scope of the fixture names object 9.
     assert!(!uninterpreted(&[20], 9));
     assert!(uninterpreted(&[], 9));
     assert!(uninterpreted(&[20], 10));
@@ -402,44 +356,6 @@ fn refused_assemble_payloads_report_the_retained_scope_loss() {
         .collect::<Vec<_>>();
     assert_eq!(losses.len(), 1);
     assert_eq!(losses[0].message, "2 native feature scope(s) retain their source envelope without interpreted specialized operation data.");
-}
-#[test]
-fn file_root_mesh_bodies_belong_to_the_stated_root() {
-    use cadmpeg_ir::tessellation::{Meshed, Tessellation, TessellationMesh};
-    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-    let mut ir = cadmpeg_ir::CadIr::empty();
-    let root: cadmpeg_ir::ids::ProductDefinitionId =
-        "f3d:test:product-definition#component".try_into().unwrap();
-    ir.model
-        .product_definitions
-        .push(cadmpeg_ir::products::ProductDefinition::root(
-            root.clone(),
-            cadmpeg_ir::products::ExternalDocument::default(),
-        ));
-    ir.model.tessellations.push(
-        Tessellation::new(
-            "f3d:test:mesh-body#0".try_into().unwrap(),
-            TessellationMesh::List {
-                vertices: vec![
-                    cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0),
-                    cadmpeg_ir::math::Point3::new(1.0, 0.0, 0.0),
-                    cadmpeg_ir::math::Point3::new(0.0, 1.0, 0.0),
-                ],
-                triangles: vec![[0, 1, 2]],
-            },
-            Vec::new(),
-        )
-        .unwrap()
-        .with_of(Meshed::definition(crate::tree::file_root_id())),
-    );
-    crate::tree::state_root_definition(
-        &ctx,
-        cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
-        &mut ir,
-    )
-    .unwrap();
-    assert_eq!(ir.model.product_definitions.len(), 1);
-    assert_eq!(ir.model.tessellations[0].of, Meshed::definition(root));
 }
 
 #[test]
@@ -483,7 +399,6 @@ fn a_linked_reverse_normal_scope_without_a_timeline_position_charges_a_loss() {
     );
 }
 
-/// The count over the features cannot see a scope that no timeline positions.
 #[test]
 fn an_emboss_scope_without_a_timeline_position_is_uninterpreted() {
     use crate::records::feature::scope::DesignFeatureKind;

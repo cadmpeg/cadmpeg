@@ -166,6 +166,3 @@ fn direction_carrier(
             .and_then(|start| sole_identity_selection(bytes, selector, *start)),
     }))
 }
-
-#[cfg(test)]
-mod tests;

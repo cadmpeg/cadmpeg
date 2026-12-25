@@ -24,6 +24,7 @@
 //! the tables. A parameter cell caches the value of its expression in
 //! the configuration of its row (f3d.md §1.2).
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_core::text::NonBlankString;
@@ -32,11 +33,11 @@ use cadmpeg_ir::design::configuration::{
     DefinitionOverride, DesignConfiguration, FeatureStateOverride, Overrides, ParameterOverride,
     PartNumber,
 };
-use cadmpeg_ir::design::dimension::{ParameterRef, RefTarget};
-use cadmpeg_ir::design::edit::{cache_value, evaluate, kind_value};
+use cadmpeg_ir::design::edit::Formulas;
 use cadmpeg_ir::design::expr::{Expression, Neutral};
 use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId, ParameterId};
 use cadmpeg_ir::design::parameter::{DesignParameter, ParameterValue};
+use cadmpeg_ir::design::program::ParameterProgram;
 use cadmpeg_ir::design::units::Unit;
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::native::native_record_id;
@@ -58,15 +59,14 @@ use crate::ids::document_prefix;
 use crate::loss::F3dLossCode;
 
 pub(crate) mod rebase;
+#[cfg(test)]
+mod tests;
 
-/// The configurations of the scopes keyed by document prefix in `scopes`,
-/// and each scope's active configuration.
 pub(crate) struct Configurations {
     pub(crate) records: Vec<DesignConfiguration>,
     pub(crate) active: BTreeMap<ProductDefinitionId, ConfigurationId>,
 }
 
-/// Read configuration rows and report records that cannot be bound to them.
 pub(crate) fn rows(
     records: &Records,
     parameters: &[Parameter],
@@ -126,9 +126,6 @@ pub(crate) fn rows(
     Ok(all)
 }
 
-/// The loss of the rows whose cell toggles a timeline item that has linked
-/// features (`linked`): the cell toggles these features too, and the row states
-/// it only for the item.
 pub(crate) fn linked_features_unstated(
     rows: &[Configuration],
     linked: &BTreeMap<FeatureId, BTreeSet<FeatureId>>,
@@ -153,11 +150,6 @@ pub(crate) fn linked_features_unstated(
     })
 }
 
-/// Each row takes its place in the one table that holds rows. A document in
-/// `hosted`, or one `scopes` does not key, has no scope of its own.
-/// `features` holds the ids of the scopes' features and `parameters`
-/// their parameters. `definitions` holds the definitions of the scopes. Each
-/// class of row or cell the design omits charges one loss to `losses`.
 pub(crate) fn project(
     rows: &[Configuration],
     scopes: &BTreeMap<String, ProductDefinitionId>,
@@ -257,10 +249,6 @@ pub(crate) fn project(
     out
 }
 
-/// The cells and properties of rows that the design omits: cells whose
-/// target it does not state, parameter cells whose cached value it does not
-/// state, and properties it does not state. Also the rows whose part number
-/// is assumed to be their name.
 #[derive(Default)]
 struct Omitted {
     unstated: Vec<String>,
@@ -269,10 +257,6 @@ struct Omitted {
     named: Vec<String>,
 }
 
-/// The overrides of `row` of `scope`: none for the active row, else those
-/// of its cells and identity properties. Names what the design omits in
-/// `omitted`, an identity property of the active row where `base`, the
-/// scope's definition, does not state it.
 fn projected(
     row: &Configuration,
     scope: &ProductDefinitionId,
@@ -317,10 +301,6 @@ fn projected(
     overrides
 }
 
-/// Whether `base` states the value that the configuration property `key` of
-/// the active row `row` sets to `text`: for an empty part number the row's
-/// name, and for an empty description none. A definition with no part number
-/// does not show that its stored description is empty.
 fn states_identity(base: &ProductDefinition, row: &Configuration, key: &str, text: &str) -> bool {
     match key {
         "property:Part Number" => {
@@ -339,8 +319,6 @@ fn states_identity(base: &ProductDefinition, row: &Configuration, key: &str, tex
     }
 }
 
-/// States in `overrides` the identity field of `scope`'s definition that the
-/// configuration property `key` sets to `text`; false where `key` sets none.
 fn identity(overrides: &mut Overrides, scope: &ProductDefinitionId, key: &str, text: &str) -> bool {
     let definition = overrides.definitions.entry(scope.clone());
     match key {
@@ -357,9 +335,6 @@ fn identity(overrides: &mut Overrides, scope: &ProductDefinitionId, key: &str, t
     true
 }
 
-/// The overrides of `row`'s cells; each cell that sets a parameter or feature
-/// the design does not state is named in `unstated`, and each parameter cell
-/// whose cached value the design does not state in `uncached`.
 fn overrides(
     row: &Configuration,
     scope: &ProductDefinitionId,
@@ -408,26 +383,18 @@ fn overrides(
     overrides
 }
 
-/// The rows that state a design's configurations, with what they cannot
-/// state.
 pub(crate) struct Restated {
     rows: RestatedRows,
     charges: Charges,
 }
 
-/// The rows of [`restate`].
 pub(crate) struct RestatedRows {
     pub(crate) rows: Vec<Configuration>,
-    /// The configurations whose rows are active.
     pub(crate) active: BTreeSet<ConfigurationId>,
-    /// The cells of active rows that the design configurations state.
     pub(crate) stated: StatedCells,
-    /// Distinct activity requests discarded on the retained path.
     pub(crate) kept: BTreeSet<Option<ConfigurationId>>,
 }
 
-/// The cells written into active rows from what their configurations
-/// resolve.
 #[derive(Default)]
 pub(crate) struct StatedCells {
     pub(crate) parameters: BTreeSet<(ConfigurationId, ParameterId)>,
@@ -436,32 +403,20 @@ pub(crate) struct StatedCells {
     pub(crate) expressions: BTreeMap<(ConfigurationId, ParameterId), Expression>,
 }
 
-/// Which rows [`restate`] makes active.
 #[derive(Clone, Copy)]
 pub(crate) enum ActiveRows {
-    /// The row of each scope's active configuration.
     Design,
-    /// The row the stored tables name active.
     Stored,
 }
 
-/// What restated rows cannot state.
 #[derive(Default)]
 struct Charges {
-    /// One `<path>: <why>` per field that no row states.
     unstated: Vec<String>,
-    /// One `<path>: <cache>` per parameter cell whose expression has no
-    /// value here, with the value the cell caches in its place.
     uncached: Vec<String>,
-    /// One `<path>` per parameter cell that caches its expression's value in
-    /// place of a value the configuration states.
     stale: Vec<String>,
 }
 
 impl Restated {
-    /// The rows; charges to `losses` each field that no row states, each
-    /// cell whose cached value is not its expression's value, and each value
-    /// a configuration states that a cell does not cache.
     pub(crate) fn into_rows(self, losses: &mut Vec<LossNote>) -> RestatedRows {
         losses.extend(edit_dropped(
             EntityKind::DesignConfiguration,
@@ -483,23 +438,16 @@ impl Restated {
     }
 }
 
-/// The inputs of one row's overlay.
 struct Scoped<'a> {
     scope: &'a ProductDefinitionId,
-    /// The ids of the design's features.
     features: &'a BTreeSet<&'a str>,
     parameters: &'a [DesignParameter],
-    /// The expression and the value of each parameter in a configuration
-    /// that overrides neither.
+    programs: &'a [ParameterProgram],
     own: &'a BTreeMap<ParameterId, OwnParameter>,
-    /// The features whose states the rows set.
     history: &'a BTreeMap<FeatureId, OwnFeature>,
     active: &'a BTreeSet<&'a ConfigurationId>,
-    /// The scopes whose active configuration differs from the stored
-    /// tables' active row.
     moved: &'a BTreeSet<&'a ProductDefinitionId>,
     records: &'a BTreeMap<&'a ConfigurationId, &'a DesignConfiguration>,
-    /// The rows the stored configuration tables project, by id.
     stored: &'a BTreeMap<&'a ConfigurationId, &'a Configuration>,
     definitions: &'a [ProductDefinition],
     tolerances: &'a Tolerances,
@@ -602,6 +550,7 @@ pub(crate) fn restate(
         scope,
         features: &features,
         parameters: &design.parameters,
+        programs: &design.programs,
         own,
         history,
         active: &active,
@@ -739,8 +688,6 @@ pub(crate) fn restate(
     out
 }
 
-/// Whether `record` states what the stored row `row` projects, and nothing
-/// a row cannot hold.
 fn states_row(record: &DesignConfiguration, row: &Configuration, input: &Scoped<'_>) -> bool {
     record.parent.is_none()
         && record.comment.is_none()
@@ -757,8 +704,6 @@ fn states_row(record: &DesignConfiguration, row: &Configuration, input: &Scoped<
         ) == record.overrides
 }
 
-/// `record` and the configurations of its scope that it inherits from, nearest
-/// first. A parent of another scope ends the chain.
 pub(crate) fn chain<'a>(
     record: &'a DesignConfiguration,
     records: &BTreeMap<&ConfigurationId, &'a DesignConfiguration>,
@@ -779,7 +724,15 @@ fn resolved(chain: &[&DesignConfiguration]) -> Overrides {
     let mut out = Overrides::default();
     for link in chain.iter().rev() {
         let stated = &link.overrides;
-        out.parameters.extend(stated.parameters.clone());
+        for (id, state) in &stated.parameters {
+            let expression = state.expression.clone().or_else(|| {
+                let inherited = out.parameters.get(id)?;
+                inherited.expression.clone()
+            });
+            let value = state.value.clone();
+            out.parameters
+                .insert(id.clone(), ParameterOverride { expression, value });
+        }
         out.occurrences.extend(stated.occurrences.clone());
         for (id, state) in &stated.features {
             let held = out
@@ -871,8 +824,9 @@ fn overlay(
         .values()
         .filter_map(|parameter| Some((&parameter.id, parameter.name.as_ref()?.as_str())))
         .collect::<HashMap<_, _>>();
-    let mut values = Values::new(&resolved.parameters, &scoped);
-    let mut before = Values::new(&projected.parameters, &scoped);
+    let evaluations = |overrides| evaluations(overrides, &scoped, input.parameters, input.programs);
+    let evaluated = evaluations(&resolved);
+    let before = evaluations(&projected);
     for (id, stated) in &resolved.parameters {
         let field = path(&format!("overrides.parameters[{id}]"));
         let Some(parameter) = scoped.get(id) else {
@@ -881,12 +835,13 @@ fn overlay(
                 .push(format!("{field}: the scope holds no such parameter"));
             continue;
         };
-        let typed = |value: Option<ParameterValue>| {
-            value.and_then(|value| CellValue::stated(&value, parameter.kind.as_ref()))
+        let typed = |values: &HashMap<_, _>| {
+            let value = values.get(id)?;
+            CellValue::stated(value, parameter.kind.as_ref())
         };
-        let evaluation = typed(values.evaluation(id));
+        let evaluation = typed(&evaluated);
         if projected.parameters.get(id) == Some(stated) {
-            let moved = match (&evaluation, typed(before.evaluation(id))) {
+            let moved = match (&evaluation, typed(&before)) {
                 (Some(now), Some(then)) => !agree(now, &then, input.tolerances),
                 _ => false,
             };
@@ -1091,87 +1046,54 @@ fn overlay(
     }
 }
 
-/// The deepest chain of references through which [`Values`] evaluates a
-/// parameter's value.
-const REFERENCE_DEPTH: usize = 64;
-
-/// The values of a scope's parameters in a configuration that resolves
-/// `overrides` (cadir-v11.md §5.11, Resolution).
-struct Values<'a> {
-    overrides: &'a BTreeMap<ParameterId, ParameterOverride>,
-    scoped: &'a HashMap<&'a ParameterId, &'a DesignParameter>,
-    evaluated: HashMap<ParameterId, Option<ParameterValue>>,
-    open: Vec<ParameterId>,
+/// The value of the expression of each parameter of `scoped` that has one in
+/// a configuration that resolves `overrides` (cadir-v11.md §5.11,
+/// Resolution): its override's expression, else its own. Each reference
+/// takes the value of the referenced parameter's expression, else the
+/// parameter's cache in the configuration.
+fn evaluations<'a>(
+    overrides: &'a Overrides,
+    scoped: &HashMap<&'a ParameterId, &'a DesignParameter>,
+    parameters: &'a [DesignParameter],
+    programs: &'a [ParameterProgram],
+) -> HashMap<&'a ParameterId, ParameterValue> {
+    let [evaluated, _] = evaluated_and_held(overrides, scoped, parameters, programs);
+    evaluated
 }
 
-impl<'a> Values<'a> {
-    fn new(
-        overrides: &'a BTreeMap<ParameterId, ParameterOverride>,
-        scoped: &'a HashMap<&'a ParameterId, &'a DesignParameter>,
-    ) -> Self {
-        Self {
-            overrides,
-            scoped,
-            evaluated: HashMap::new(),
-            open: Vec::new(),
+/// [`evaluations`], and the value of each parameter of `scoped` that has one:
+/// its expression's, else its cache in the configuration.
+fn evaluated_and_held<'a>(
+    overrides: &'a Overrides,
+    scoped: &HashMap<&'a ParameterId, &'a DesignParameter>,
+    parameters: &'a [DesignParameter],
+    programs: &'a [ParameterProgram],
+) -> [HashMap<&'a ParameterId, ParameterValue>; 2] {
+    let caches = overrides.parameter_caches(parameters, programs);
+    let parameters: Vec<_> = scoped.values().copied().collect();
+    let formulas = Formulas::new(parameters.iter().copied(), |parameter, _| {
+        let stated = overrides
+            .parameters
+            .get(&parameter.id)
+            .and_then(|stated| stated.expression.as_ref());
+        match stated.or_else(|| parameter.definition.expression())? {
+            Expression::Neutral(Neutral(node)) => Some(Cow::Borrowed(node)),
+            Expression::Source { .. } => None,
         }
-    }
-
-    /// The value of the expression of `id` in the configuration: its
-    /// override's expression, else its own, with each reference taking the
-    /// referenced parameter's [`Self::value`]. `None` where the expression is
-    /// not a neutral tree, has no value of the parameter's kind, or reaches
-    /// `id` again or deeper than [`REFERENCE_DEPTH`].
-    fn evaluation(&mut self, id: &ParameterId) -> Option<ParameterValue> {
-        if let Some(value) = self.evaluated.get(id) {
-            return value.clone();
+    });
+    let mut found = HashMap::new();
+    let held = formulas.settle(|place, evaluated| {
+        let id = &parameters[place].id;
+        if let Some(value) = &evaluated {
+            found.insert(id, value.clone());
         }
-        if self.open.contains(id) || self.open.len() >= REFERENCE_DEPTH {
-            return None;
-        }
-        let (overrides, scoped) = (self.overrides, self.scoped);
-        let parameter = *scoped.get(id)?;
-        let expression = match overrides
-            .get(id)
-            .and_then(|stated| stated.expression.as_ref())
-        {
-            Some(expression) => Some(expression),
-            None => parameter.definition.expression(),
-        };
-        let value = match expression {
-            Some(Expression::Neutral(Neutral(node))) => {
-                self.open.push(id.clone());
-                let value = evaluate(node, &mut |reference: &ParameterRef| {
-                    let (RefTarget::Parameter(target), None) =
-                        (&reference.target, &reference.through)
-                    else {
-                        return None;
-                    };
-                    let kind = scoped.get(target)?.kind.as_ref()?;
-                    cache_value(kind, &self.value(target)?)
-                });
-                self.open.pop();
-                value
-                    .ok()
-                    .and_then(|value| kind_value(parameter.kind.as_ref()?, value).ok())
-            }
-            _ => None,
-        };
-        self.evaluated.insert(id.clone(), value.clone());
-        value
-    }
-
-    /// The value of `id` in the configuration: its [`Self::evaluation`],
-    /// else the value its override states, else its own cache.
-    fn value(&mut self, id: &ParameterId) -> Option<ParameterValue> {
-        self.evaluation(id)
-            .or_else(|| self.overrides.get(id)?.value.clone())
-            .or_else(|| self.scoped.get(id)?.value.clone())
-    }
+        evaluated.or_else(|| caches.get(id).copied().cloned())
+    });
+    let held = parameters.iter().zip(held);
+    let held = held.filter_map(|(parameter, value)| Some((&parameter.id, value?)));
+    [found, held.collect()]
 }
 
-/// Whether the cache `left` agrees with `right`: a length, an angle or a real
-/// as a cache agrees with its expression (part 10), another value exactly.
 pub(crate) fn agree(left: &CellValue, right: &CellValue, tolerances: &Tolerances) -> bool {
     match (left.number(), right.number()) {
         (Some(left), Some(right)) => left.agrees(&right, tolerances, false),
@@ -1179,10 +1101,6 @@ pub(crate) fn agree(left: &CellValue, right: &CellValue, tolerances: &Tolerances
     }
 }
 
-/// Write into `row` the part number and description that `chain[0]`, whose
-/// chain of parents is the rest of `chain`, resolves (`resolved`) for the
-/// scope otherwise than `projected`, as the row's `Part Number` and
-/// `Description` property cells.
 fn identities(
     row: &mut Configuration,
     chain: &[&DesignConfiguration],
@@ -1309,7 +1227,6 @@ fn written_part_number(
     }))
 }
 
-/// Set the property `key` of `row` to `text`, or remove it.
 fn set_property(row: &mut Configuration, key: &str, text: Option<String>) {
     match (text, NonBlankString::new(key.to_owned())) {
         (Some(text), Some(key)) => {
@@ -1321,8 +1238,6 @@ fn set_property(row: &mut Configuration, key: &str, text: Option<String>) {
     }
 }
 
-/// The Fusion text of `expression`, with each reference spelled by its
-/// parameter's name in `names`; `None` where it has none.
 pub(crate) fn spelled(
     expression: &Expression,
     names: &HashMap<&ParameterId, &str>,
@@ -1330,7 +1245,6 @@ pub(crate) fn spelled(
     formula::print(expression, &|id| names.get(id).copied(), number)
 }
 
-/// The Fusion literal of `value` in `unit`.
 fn number(value: f64, unit: &Unit) -> Option<String> {
     match unit.0.as_slice() {
         [] => Some(format!("{value}")),

@@ -13,34 +13,20 @@ use cadmpeg_ir::products::{Absence, Occurrence, Presence, ProductDefinition, Sto
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::CadIr;
 
-/// The product definitions and occurrences to emit.
 #[derive(Clone)]
 pub(super) struct ProductGraph<'a> {
-    /// The document's definitions, then the definitions of split instances.
     pub(super) definitions: Vec<Cow<'a, ProductDefinition>>,
-    /// The document's occurrences, then the occurrences the split instances'
-    /// definitions own.
     pub(super) occurrences: Vec<Cow<'a, Occurrence>>,
-    /// For each definition of a split instance, the document definition whose
-    /// product it defines.
     pub(super) shared_products: HashMap<ProductDefinitionId, ProductDefinitionId>,
-    /// The paths of the split instances, from their owning definitions.
     pub(super) split: Vec<(ProductDefinitionId, String)>,
-    /// The instance paths that name no occurrence of the document.
     pub(super) unresolved: Vec<String>,
-    /// The document definitions that every instance of which was split, so
-    /// that nothing places them, each with its bodies that no emitted
-    /// definition shows. Neither the definitions nor the occurrences they own
-    /// are in the graph.
     pub(super) omitted: Vec<(ProductDefinitionId, Vec<BodyId>)>,
     pub(super) suppressed: Vec<OccurrenceId>,
-    /// The occurrences whose creating feature is after the rollback.
     pub(super) rolled_back: Vec<OccurrenceId>,
     pub(super) suppressed_definitions: HashSet<ProductDefinitionId>,
     pub(super) metadata: Vec<String>,
 }
 
-/// What the definition that owns a path states for the instance at it.
 #[derive(Default)]
 struct Instance {
     bodies: Option<Vec<BodyId>>,
@@ -58,9 +44,6 @@ impl Instance {
     }
 }
 
-/// Builds the graph. Each definition's instances are split after the
-/// definitions it places, so a split instance copies its prototype's own
-/// splits.
 pub(super) fn lower(ir: &CadIr) -> ProductGraph<'_> {
     let graph = ProductGraph {
         definitions: ir
@@ -216,9 +199,6 @@ pub(super) fn lower(ir: &CadIr) -> ProductGraph<'_> {
     graph
 }
 
-/// Removes the document definitions that only split instances placed, and
-/// the occurrences they own, so that no definition the source places once
-/// is written beside its split instance as a root of its own.
 fn prune(ir: &CadIr, graph: &mut ProductGraph<'_>) {
     let mut placed = ir
         .model
@@ -304,7 +284,6 @@ struct Lowering<'a> {
     graph: ProductGraph<'a>,
     definition_index: HashMap<ProductDefinitionId, usize>,
     occurrence_index: HashMap<OccurrenceId, usize>,
-    /// For each graph occurrence, the document occurrence it copies.
     origins: Vec<OccurrenceId>,
 }
 
@@ -323,8 +302,6 @@ impl Lowering<'_> {
             .get(step)
             .copied()
     }
-    /// Applies `instance` to the occurrence of the definition at `owner` that
-    /// copies document occurrence `step`.
     fn apply(&mut self, owner: usize, step: &OccurrenceId, instance: Instance, prefix: &str) {
         let path = format!("{prefix}/{}", step.as_str());
         let Some(target) = self.target(owner, step) else {
@@ -398,8 +375,6 @@ impl Lowering<'_> {
         }
     }
 
-    /// Adds a copy of `prototype` that owns copies of its occurrences and
-    /// shows `bodies` where they are stated.
     fn split(
         &mut self,
         prototype: &ProductDefinitionId,
@@ -468,7 +443,6 @@ where
         .collect()
 }
 
-/// The document's definitions, each after every definition it places.
 fn placement_order(ir: &CadIr) -> Vec<&ProductDefinition> {
     let definitions = ir
         .model
@@ -508,7 +482,6 @@ fn placement_order(ir: &CadIr) -> Vec<&ProductDefinition> {
     order
 }
 
-/// The document's definitions and occurrences by identity.
 struct Document<'a> {
     definitions: HashMap<&'a ProductDefinitionId, HashSet<&'a OccurrenceId>>,
     occurrences: HashMap<&'a OccurrenceId, &'a Occurrence>,
@@ -532,8 +505,6 @@ impl<'a> Document<'a> {
         }
     }
 
-    /// The occurrences of a nonempty path from `owner` whose every step
-    /// names an occurrence that the previous step's prototype owns.
     fn resolve(
         &self,
         owner: &'a ProductDefinitionId,

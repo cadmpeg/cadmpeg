@@ -11,7 +11,6 @@ use super::{assert_valid, decode};
 
 const EPS_MM: f64 = 1.0e-6;
 
-/// The occurrences of `prototype` with the translation of each.
 fn placed<'a>(ir: &'a CadIr, prototype: &ProductDefinitionId) -> Vec<(&'a Occurrence, [f64; 3])> {
     ir.model
         .occurrences
@@ -34,7 +33,6 @@ fn at<'a>(placed: &[(&'a Occurrence, [f64; 3])], position: [f64; 3]) -> &'a Occu
     found[0]
 }
 
-/// The occurrences a nested override hides, by the last step of its path.
 fn hidden_inside(occurrence: &Occurrence) -> Vec<&OccurrenceId> {
     occurrence
         .overrides
@@ -80,8 +78,6 @@ fn a_part_hidden_inside_one_linked_insertion_hides_only_that_part() {
     assert_eq!(subs.len(), 2);
     let first = at(&subs, [0.0; 3]);
     let second = at(&subs, [100.0, 0.0, 0.0]);
-    // b is hidden inside the first insertion only; neither insertion is
-    // hidden, and b's own base state is not.
     assert_ne!(first.visible, Some(false));
     assert_ne!(second.visible, Some(false));
     assert_ne!(b.visible, Some(false));
@@ -90,7 +86,6 @@ fn a_part_hidden_inside_one_linked_insertion_hides_only_that_part() {
     for name in ["a", "c"] {
         assert_ne!(named(name).visible, Some(false), "{name}");
     }
-    // The second insertion of the single-part design is hidden whole.
     let root = cadmpeg_ir::products::owner(&ir.model.product_definitions, &first.id)
         .expect("the root definition")
         .id
@@ -113,7 +108,6 @@ fn a_part_hidden_inside_one_linked_insertion_hides_only_that_part() {
     assert_eq!(at(&parts, [50.0, -60.0, 0.0]).visible, Some(false));
 }
 
-/// Each text of `value` that has the form of an identity.
 fn identity_texts<'a>(value: &'a serde_json::Value, found: &mut Vec<&'a str>) {
     match value {
         serde_json::Value::String(text) if text.starts_with("f3d:") => found.push(text),

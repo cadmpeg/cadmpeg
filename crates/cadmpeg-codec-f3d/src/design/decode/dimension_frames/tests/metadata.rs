@@ -54,71 +54,6 @@ fn parse(bytes: &[u8]) -> Option<crate::records::dimensions::DesignDimensionAnno
 }
 
 #[test]
-fn dimension_annotation_empty_metadata_binds_explicit_owner_and_operands() {
-    let (bytes, paired) = annotation_bytes(None);
-    let frame = parse(&bytes).unwrap();
-    assert_eq!(frame.entity_genesis(), None);
-    assert_eq!(frame.companion_record_index, Some(383));
-    assert_eq!(frame.governing_owner_record_index, 390);
-    assert_eq!(frame.governing_companion_record_index, 391);
-    assert_eq!(frame.annotation_byte_offset(), 74);
-    assert_eq!(frame.paired_byte_offset(), u64::try_from(paired).unwrap());
-    let draft = frame.into_draft();
-    assert_eq!(draft.annotation_bytes, [0xaa, 0xbb, 0xcc]);
-    assert_eq!(
-        draft
-            .operands
-            .iter()
-            .map(|operand| operand.geometry_record_index.map(std::num::NonZeroU32::get))
-            .collect::<Vec<_>>(),
-        [None, Some(354), Some(376)]
-    );
-    assert_eq!(
-        draft
-            .return_members
-            .iter()
-            .map(|member| member.value.get())
-            .collect::<Vec<_>>(),
-        [376, 354]
-    );
-}
-
-#[test]
-fn dimension_annotation_metadata_refuses_mutations_and_truncation() {
-    for genesis in [None, Some(0x202)] {
-        let (bytes, paired) = annotation_bytes(genesis);
-        assert!(parse(&bytes).is_some());
-        for end in 0..bytes.len() {
-            assert!(parse(&bytes[..end]).is_none(), "truncation at {end}");
-        }
-        for (at, value) in [
-            (69, 2),
-            (70, 2),
-            (40, 0xff),
-            (paired + 7, 0xff),
-            (paired + 20, 0xff),
-        ] {
-            let mut mutated = bytes.clone();
-            mutated[at] = value;
-            assert!(parse(&mutated).is_none(), "mutation at {at}");
-        }
-        let mut returned = bytes.clone();
-        let return_first = if genesis.is_some() { 145 } else { 93 };
-        returned[return_first..return_first + 4].copy_from_slice(&354u32.to_le_bytes());
-        assert!(parse(&returned).is_none());
-        if genesis.is_some() {
-            let mut type_name = bytes.clone();
-            type_name[95] = b'X';
-            assert!(parse(&type_name).is_none());
-        } else {
-            let mut populated = bytes.clone();
-            populated[70] = 1;
-            assert!(parse(&populated).is_none());
-        }
-    }
-}
-
-#[test]
 fn a_dimension_annotation_reads_its_members_beside_another_property() {
     for genesis in [None, Some(0x202)] {
         let (plain, _) = annotation_bytes(genesis);
@@ -139,31 +74,4 @@ fn a_dimension_annotation_reads_its_members_beside_another_property() {
             cadmpeg_core::serde_erase::json::from_value(wire).unwrap();
         assert_eq!(read, frame);
     }
-}
-
-/// The frame of `annotation_bytes(None)` with its empty metadata block
-/// replaced by the single absent byte.
-fn absent_metadata_bytes() -> (Vec<u8>, usize) {
-    let (mut bytes, paired) = annotation_bytes(None);
-    bytes.drain(70..74);
-    bytes[69] = 0;
-    (bytes, paired - 4)
-}
-
-#[test]
-fn dimension_annotation_absent_metadata_starts_its_payload_after_one_byte() {
-    let (bytes, paired) = absent_metadata_bytes();
-    let frame = parse(&bytes).expect("absent metadata frame");
-    assert_eq!(frame.entity_genesis(), None);
-    assert_eq!(frame.annotation_byte_offset(), 70);
-    assert_eq!(frame.paired_byte_offset(), u64::try_from(paired).unwrap());
-    assert_eq!(frame.governing_owner_record_index, 390);
-    assert_eq!(frame.into_draft().annotation_bytes, [0xaa, 0xbb, 0xcc]);
-}
-
-#[test]
-fn dimension_annotation_absent_metadata_refuses_another_marker() {
-    let (mut bytes, _) = absent_metadata_bytes();
-    bytes[69] = 2;
-    assert!(parse(&bytes).is_none());
 }

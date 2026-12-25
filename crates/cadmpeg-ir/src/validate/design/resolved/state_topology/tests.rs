@@ -15,8 +15,6 @@ use crate::validate::design::fixture::{
 };
 use crate::validate::design::records::DesignRecords;
 
-/// The records of the first evaluation's delta, which the baseline stores
-/// against the current state after the fillet.
 fn delta(ir: &mut CadIr) -> &mut Topology {
     &mut ir.design.evaluations[0]
         .content
@@ -53,8 +51,6 @@ fn messages(ir: &CadIr, fragment: &str) -> Vec<(Option<String>, String)> {
         .collect()
 }
 
-/// The first evaluation's delta restates the cube's corner at the origin,
-/// moved by `distance` along -z.
 fn move_origin_corner(ir: &mut CadIr, distance: f64) {
     let mut corner = ir
         .geometry
@@ -481,11 +477,6 @@ fn a_stale_state_keeps_its_breaches_of_the_topology_rules() {
     assert_finding(&ir, "miss the edge's vertex positions");
 }
 
-/// Each rule of `check_topology_rules`, with the references it follows from a
-/// record to the records it reads with it. A stored state's rules read the
-/// records its change reaches through references, so a rule that reads
-/// records no reference connects would report other findings there than on
-/// the whole state.
 const RULE_REFERENCES: &[(&str, &str)] = &[
     (
         "check_coedge_pairing",
@@ -583,29 +574,27 @@ fn compared_of_skips_base_when_now_is_clean_and_preserves_inherited_suppression(
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let doc = crate::native::view::NativeView::new(&ir, None);
     let empty = Topology::default();
-    let clean = Compared::of(&ctx, doc, (empty.clone(), empty.clone()), false, None).unwrap();
+    let clean = Compared::of(&ctx, doc, || empty.clone(), empty.clone(), false, None).unwrap();
     assert!(clean.inherited.is_empty());
     assert!(clean.found.is_empty());
     let mut out = Vec::new();
     clean.report("clean", &mut out);
     assert!(out.is_empty());
 
-    // Inherited breach present in both base and now is still suppressed.
     let mut broken = Topology::default();
     let mut ghost = ir.geometry.edges[0].clone();
     let ends = ghost.ends.clone().unwrap();
     ghost.ends = Some(EdgeEnds::new(id("vertex", "ghost"), ends.end));
     broken.edges.push(ghost);
     let suppressed =
-        Compared::of(&ctx, doc, (broken.clone(), broken.clone()), false, None).unwrap();
+        Compared::of(&ctx, doc, || broken.clone(), broken.clone(), false, None).unwrap();
     assert!(!suppressed.found.is_empty());
     assert_eq!(suppressed.inherited.len(), suppressed.found.len());
     let mut out = Vec::new();
     suppressed.report("suppressed", &mut out);
     assert!(out.is_empty());
 
-    // New breach absent from base is still reported.
-    let reported = Compared::of(&ctx, doc, (empty, broken), false, None).unwrap();
+    let reported = Compared::of(&ctx, doc, || empty, broken, false, None).unwrap();
     assert!(reported.inherited.is_empty());
     assert!(!reported.found.is_empty());
     let mut out = Vec::new();

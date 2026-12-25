@@ -29,7 +29,6 @@ const EPS_PARAMETER_SCALE: f64 = 1.0e-12;
 const EPS_AREA: f64 = 1.0e-12;
 const EPS_GEOMETRY_AGREEMENT: f64 = 1.0e-9;
 
-/// The ends of `geometry` in the direction of its use.
 fn oriented_endpoints(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     geometry: &SectionGeometry,
@@ -42,8 +41,6 @@ fn oriented_endpoints(
     Ok(ends)
 }
 
-/// Whether the last use of a profile ends where the first starts. `None` where
-/// a use does not end at the start of the next.
 fn uses_close(uses: impl Iterator<Item = [[f64; 2]; 2]> + Clone) -> Option<bool> {
     let scale = uses
         .clone()
@@ -65,8 +62,6 @@ fn uses_close(uses: impl Iterator<Item = [[f64; 2]; 2]> + Clone) -> Option<bool>
     Some(meets(previous?, first?))
 }
 
-/// The start and the end of `geometry`, both at the angle zero of a circle.
-/// `None` for a spline with a weight that is not positive.
 fn sketch_geometry_endpoints(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     geometry: &SectionGeometry,
@@ -137,8 +132,6 @@ pub(in super::super) fn connected_sketch_profile_vertices(
     Ok(profiles.into_iter())
 }
 
-/// The sign of the axis about which an arc of a section turns toward
-/// increasing angles, once it is `reversed` or not.
 pub(in super::super) const fn arc_axis_sign(reversed: bool) -> f64 {
     if reversed {
         -1.0
@@ -147,8 +140,6 @@ pub(in super::super) const fn arc_axis_sign(reversed: bool) -> f64 {
     }
 }
 
-/// The range of the arc from the angle `start` to the angle `end` about the
-/// axis with the sign [`arc_axis_sign`].
 pub(in super::super) fn oriented_arc_range(
     reversed: bool,
     start: f64,
@@ -249,9 +240,6 @@ pub(in super::super) fn extrusion_cap_pcurve(
             start_angle,
             end_angle,
         } => {
-            // The cap traces the forward sweep the profile area and the edge
-            // curves use: at most one turn from the start angle. An arc stored
-            // within one turn keeps its stored end angle.
             let start = start_angle.get();
             let sweep = forward_arc_sweep(start, end_angle.get());
             let end = if end_angle.get() - start == sweep {
@@ -463,7 +451,6 @@ impl ProfileEntity {
         }))
     }
 
-    /// The entity run from its end to its start.
     fn turned(self) -> Self {
         Self {
             reversed: !self.reversed,
@@ -480,7 +467,6 @@ impl ProfileEntity {
         self.reversed
     }
 
-    /// The arc of the entity, or the line between its ends.
     fn piece(&self) -> ProfilePiece {
         profile_arc(self).map_or_else(
             || ProfilePiece::Line([self.start(), self.end()]),
@@ -607,7 +593,6 @@ impl ValidatedProfile {
         Ok(extrusion_profile_signed_area(&entities).map(|area| Self { entities, area }))
     }
 
-    /// The profile run the other way round.
     fn turned(self) -> Self {
         Self {
             entities: self
@@ -932,12 +917,9 @@ fn nurbs_profile_point(
 // resource-cap: MAX_NURBS_PROFILE_POINTS = 4
 const MAX_NURBS_PROFILE_POINTS: usize = 262_145;
 
-/// Why a NURBS profile segment has no polyline.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ProfileSamplingStop {
-    /// The curve does not evaluate to a finite polyline.
     Unresolved,
-    /// Sampling reached a local cap.
     Capped { bound: &'static str, value: usize },
 }
 
@@ -956,7 +938,6 @@ fn append_nurbs_profile_point(
     points: &mut Vec<[f64; 2]>,
     point: [f64; 2],
 ) -> Result<(), ProfileSamplingStop> {
-    // A profile that needs more points than the ceiling is not sampled.
     if points.len() >= MAX_NURBS_PROFILE_POINTS {
         return Err(ProfileSamplingStop::Capped {
             bound: "MAX_NURBS_PROFILE_POINTS",
@@ -1034,7 +1015,6 @@ fn append_nurbs_profile_span_with_midpoint(
     if flatness <= span.tolerance {
         return Ok(append_nurbs_profile_point(points, span.end_point));
     }
-    // A span that is not flat at the subdivision ceiling is not sampled.
     if span.depth >= MAX_DEPTH {
         return Ok(Err(ProfileSamplingStop::Capped {
             bound: "MAX_DEPTH",
@@ -1178,9 +1158,6 @@ fn polylines_intersect(
     false
 }
 
-/// Whether two profile segments meet away from `contacts`, one segment pair
-/// at a time. [`ordered_extrusion_profiles`] answers the same question for
-/// every pair of a profile set at once.
 #[cfg(test)]
 pub(in super::super) fn profile_segments_intersect(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
@@ -1264,7 +1241,6 @@ pub(in super::super) fn profile_segments_intersect(
     })
 }
 
-/// An axis-aligned box. An empty box has inverted, infinite corners.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct PieceBounds {
     min: [f64; 2],
@@ -1310,7 +1286,6 @@ impl PieceBounds {
     }
 }
 
-/// A straight piece of a profile segment, or a whole arc segment.
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum ProfilePiece {
     Line([[f64; 2]; 2]),
@@ -1318,7 +1293,6 @@ enum ProfilePiece {
 }
 
 impl ProfilePiece {
-    /// The piece as a planar segment. `None` for an arc without a radius.
     fn segment(self) -> Option<PlanarSegment> {
         Some(match self {
             Self::Line([start, end]) => PlanarSegment::Line {
@@ -1334,7 +1308,6 @@ impl ProfilePiece {
         })
     }
 
-    /// Bounds of the piece; an arc is bounded by its whole circle.
     fn bounds(self) -> PieceBounds {
         let mut bounds = PieceBounds::EMPTY;
         match self {
@@ -1351,8 +1324,6 @@ impl ProfilePiece {
         bounds
     }
 
-    /// Whether the pieces of two distinct segments meet away from
-    /// `contacts`, with `self` from the segment earlier in profile order.
     fn intersects(self, other: Self, tolerance: f64, contacts: [Option<[f64; 2]>; 2]) -> bool {
         match (self, other) {
             (Self::Line(first), Self::Line(second)) => {
@@ -1368,8 +1339,6 @@ impl ProfilePiece {
     }
 }
 
-/// The boundary of one profile, with its bounds widened by the profile
-/// tolerance. The profile contains no point outside them.
 struct ContainmentShape {
     segments: Vec<PlanarSegment>,
     bounds: PieceBounds,
@@ -1471,15 +1440,9 @@ pub(in super::super) fn profile_strictly_contains_each<const N: usize>(
     }))
 }
 
-/// Work units one profile set's validation may spend per piece it compares.
 const PROFILE_VALIDATION_WORK_PER_PIECE: usize = 256;
-/// Work units any profile set's validation may spend.
 const PROFILE_VALIDATION_WORK_FLOOR: usize = 1 << 22;
 
-/// Local work of one profile set's validation: the piece pairs and point
-/// candidates its sweeps visit, the pieces its containment tests walk, and
-/// the NURBS self-intersection pairs. The first cap that stops validation
-/// is kept as the reason.
 struct ProfileValidationWork {
     budget: cadmpeg_core::decode::WorkBudget,
     limit: usize,
@@ -1487,8 +1450,6 @@ struct ProfileValidationWork {
 }
 
 impl ProfileValidationWork {
-    /// The work of a set with `pieces` pieces and a limit of at least
-    /// `floor` units, or `None` when its limit is not a `usize`.
     fn new(pieces: usize, floor: usize) -> Option<Self> {
         let limit = pieces
             .checked_mul(PROFILE_VALIDATION_WORK_PER_PIECE)?
@@ -1523,8 +1484,6 @@ impl ProfileValidationWork {
     }
 }
 
-/// One piece of a profile set with its segment's index in profile order and
-/// its bounds widened by the set tolerance.
 #[derive(Debug, Clone, Copy)]
 struct SourcedPiece {
     source: usize,
@@ -1542,12 +1501,6 @@ impl SourcedPiece {
     }
 }
 
-/// The pieces the intersection test compares for every segment of a profile
-/// set, sampling each NURBS segment once.
-///
-/// An unresolved NURBS segment meets every other segment that is not an arc,
-/// so it stops the set unless the other segments are arcs; then it has no
-/// pieces.
 type CachedProfilePolylines = Vec<Vec<Option<Vec<[f64; 2]>>>>;
 
 fn profile_set_pieces(
@@ -1602,8 +1555,6 @@ fn profile_set_pieces(
     Ok(Ok((pieces, cached_polylines)))
 }
 
-/// The endpoints two segments of a profile set may share: the joint of
-/// consecutive segments and the closing joint of a profile.
 fn segment_contacts(
     profiles: &[ExtrusionProfile],
     locations: &[(usize, usize)],
@@ -1623,12 +1574,6 @@ fn segment_contacts(
     ]
 }
 
-/// Whether two segments of the set meet away from their shared endpoints, or
-/// the work ran out.
-///
-/// The sweep visits only piece pairs whose widened x ranges overlap and tests
-/// only pairs whose widened bounds overlap; a pair that meets within the
-/// tolerance always has overlapping widened bounds.
 fn profile_set_intersects(
     profiles: &[ExtrusionProfile],
     pieces: &mut [SourcedPiece],
@@ -1666,8 +1611,6 @@ fn profile_set_intersects(
     false
 }
 
-/// The one profile that strictly contains the first point of every other
-/// profile, or `None` when there is not exactly one or the work ran out.
 fn sole_outer_profile(
     first_points: &[[f64; 2]],
     shapes: &[Option<ContainmentShape>],
@@ -1679,8 +1622,6 @@ fn sole_outer_profile(
     }
     let mut outer = None;
     for (candidate, shape) in shapes.iter().enumerate() {
-        // A shape's bounds hold its own first point, so a first point outside
-        // them belongs to another profile that the shape cannot contain.
         let Some(shape) = shape
             .as_ref()
             .filter(|shape| shape.bounds.covers(first_point_bounds))
@@ -1707,8 +1648,6 @@ fn sole_outer_profile(
     outer
 }
 
-/// Whether a profile other than `outer` strictly contains the first point of
-/// another such profile, or the work ran out.
 fn inner_profiles_nest(
     first_points: &[[f64; 2]],
     shapes: &[Option<ContainmentShape>],
@@ -1763,8 +1702,6 @@ pub(in super::super) fn ordered_extrusion_profiles(
     ordered_extrusion_profiles_within(ctx, profiles, PROFILE_VALIDATION_WORK_FLOOR, refusal)
 }
 
-/// [`ordered_extrusion_profiles`] with a validation work limit of at least
-/// `work_floor` units.
 fn ordered_extrusion_profiles_within(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     profiles: Vec<ExtrusionProfile>,

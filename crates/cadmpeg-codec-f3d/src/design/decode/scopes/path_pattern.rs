@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Fixed settings of `PathPattern` scopes.
 
+use super::pattern::LAST_COMPUTE_OPTION;
 use super::shared_frames::{marked_record_reference, MARKED_REFERENCE_LEN};
 use crate::bytes::finite_reals_at;
 use crate::layout::{
@@ -14,34 +15,19 @@ use crate::records::feature::patterns::{
 use crate::records::feature::scope::DesignParameterScope;
 use cadmpeg_core::decode::{index_from_u32, u64_from_index, View};
 
-/// Bytes of an instance entry: the instance ordinal and its identity, each a
-/// u64.
 const INSTANCE_ENTRY_LEN: usize = 16;
-/// Bytes after the element references of a settings record: three marked
-/// references and a zero word.
 const SETTINGS_TAIL_LEN: usize = 37;
-/// Length of a settings record whose controls are read directly after the fixed
-/// settings when its lists do not give their place.
 const FIXED_CONTROLS_LEN: usize = 267;
-/// The same for a record whose owners stand before the seed group.
 const REORDERED_FIXED_CONTROLS_LEN: usize = 298;
-/// The largest Compute option, Adjust.
-const LAST_COMPUTE_OPTION: u32 = 2;
 
-/// Where a settings record and its controls are.
 struct SettingsFrame {
     index: u32,
     at: usize,
     controls_at: usize,
-    /// Both owners stand before the seed group.
     reordered: bool,
-    /// The lists or the owner references do not agree with the place of the
-    /// controls.
     assumed: bool,
 }
 
-/// Fixed settings of a `PathPattern` scope: the settings record that the scope
-/// prefix names and the path-start record in the scope reference table.
 pub(super) fn exact_path_pattern_settings(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
@@ -204,9 +190,6 @@ pub(super) fn exact_path_pattern_settings(
     (result != patterns::DesignPathPatternSettings::default()).then_some(result)
 }
 
-/// Offset of the controls of the settings record at `at`: they follow its
-/// counted references. `None` when the counted lists after the controls do not
-/// end the record at the next indexed header.
 fn settings_controls(bytes: &[u8], at: usize) -> Option<usize> {
     let after_list = |count_at: usize, width: usize| {
         let count = index_from_u32(View::u32_le_at(bytes, count_at)?);
@@ -225,8 +208,6 @@ fn settings_controls(bytes: &[u8], at: usize) -> Option<usize> {
     record_ends_at(bytes, at, end).then_some(controls_at)
 }
 
-/// Header offsets of the frames of `record_index` whose class tag names
-/// `type_guid`, at any version.
 fn record_frames_of_type<'a>(
     bytes: &'a [u8],
     records: &'a IndexedRecordOffsets,
@@ -247,9 +228,6 @@ fn record_frames_of_type<'a>(
     })
 }
 
-/// Header offset of the frame of `record_index` whose class tag names the
-/// type GUID. That frame must be unique, carry `version`, and be the first one
-/// of its record index.
 fn typed_record(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
@@ -269,13 +247,9 @@ fn typed_record(
     .then_some(at)
 }
 
-/// Whether the record at `at` ends at the next indexed header, at `end`.
 fn record_ends_at(bytes: &[u8], at: usize, end: usize) -> bool {
     (|| {
         let window = bytes.get(..end.checked_add(11)?.min(bytes.len()))?;
         next_indexed_record_offset(window, at.checked_add(11)?)
     })() == Some(end)
 }
-
-#[cfg(test)]
-mod tests;

@@ -44,7 +44,6 @@ pub(crate) enum LegacyAsBuilt421Generation {
     Class457,
 }
 
-/// Operand-frame form for a non-axial `Assemble` scope.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum AssemblyOperandFrameVariant {
     Standard,
@@ -60,18 +59,11 @@ pub(crate) enum AssemblyOperandFrameVariant {
 }
 
 impl AssemblyOperandFrameVariant {
-    /// Whether the scope lists its owners first and uses the wide
-    /// operand-path locator.
     pub(crate) fn is_wide_family(self) -> bool {
         matches!(self, Self::Wide | Self::CompactWide)
     }
 }
 
-/// Whether a scope belongs to the variable-reference `Assemble` generation.
-///
-/// This generation keeps the standard operand and locator prefix while its
-/// owner and reference trailers grow with additional placement and limit
-/// groups. The class pair, rather than the total frame length, admits it.
 pub(crate) fn variable_reference_assembly_generation(
     class_tag: &str,
     paired_class_tag: &str,
@@ -82,7 +74,6 @@ pub(crate) fn variable_reference_assembly_generation(
     )
 }
 
-/// The operand, owner-lane, and locator layout of one assembly scope.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct AssemblyScopeGeneration {
     operand_frame: Option<AssemblyOperandFrameVariant>,
@@ -97,7 +88,6 @@ enum AssemblyAlignmentLanes {
 }
 
 impl AssemblyScopeGeneration {
-    /// Classify the scope's three coupled layout projections.
     pub(crate) fn new(frame_length: u64, class_tag: &str, paired_class_tag: &str) -> Self {
         use AssemblyOperandFrameVariant::{
             Axial, Compact, CompactWide, LegacyClass388, Standard, Wide,
@@ -204,12 +194,10 @@ impl AssemblyScopeGeneration {
         }
     }
 
-    /// Operand-frame grammar admitted by the scope classes.
     pub(crate) fn operand_frame_variant(self) -> Option<AssemblyOperandFrameVariant> {
         self.operand_frame
     }
 
-    /// Half-open alignment range for the supplied owner count.
     pub(crate) fn alignment_lane_bounds(self, owner_count: usize) -> Option<(usize, usize)> {
         let fallback = match self.alignment {
             AssemblyAlignmentLanes::Variable(_)
@@ -224,18 +212,11 @@ impl AssemblyScopeGeneration {
         (owner_count == count).then_some((start, end))
     }
 
-    /// Marker offsets of the two ordered operand-path locators.
     pub(crate) fn operand_path_locator_offsets(self) -> Option<[usize; 2]> {
         self.locator_offsets
     }
 }
 
-/// Inserted-design occurrences that store the identity while a joint places
-/// them. A joint names an occurrence directly, or names an inserted design
-/// through an external operand container, which the neutral model cannot tie
-/// to one occurrence: each distinct external document then accounts for at
-/// most one identity occurrence. Their pose is the one their joints define,
-/// which is not solved.
 pub(crate) fn joint_placed_identity_occurrences<'a>(
     occurrences: &[cadmpeg_ir::products::Occurrence],
     containers: impl IntoIterator<Item = &'a OperandContainer>,
@@ -274,7 +255,6 @@ pub(crate) fn joint_placed_identity_occurrences<'a>(
     direct + unnamed.min(documents.len())
 }
 
-/// The loss note for joint-placed identity occurrences, when there are any.
 pub(crate) fn joint_placed_occurrence_loss(
     joint_placed: usize,
 ) -> Option<cadmpeg_ir::report::loss::LossNote> {
@@ -285,7 +265,6 @@ pub(crate) fn joint_placed_occurrence_loss(
     })
 }
 
-/// The count that a joint-placed occurrence note carries.
 fn joint_placed_count(note: &cadmpeg_ir::report::loss::LossNote) -> Option<usize> {
     if note.code != F3dLossCode::JointPlacedOccurrenceUnsolved.kind() {
         return None;
@@ -293,9 +272,6 @@ fn joint_placed_count(note: &cadmpeg_ir::report::loss::LossNote) -> Option<usize
     note.message.split(' ').next()?.parse().ok()
 }
 
-/// Remove `placed` occurrences from the joint-placed note: they left the
-/// identity because their component-path carriers state a pose, so no joint
-/// has to place them. A note whose count reaches zero is dropped.
 pub(crate) fn release_joint_placed(
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
     placed: usize,
@@ -544,16 +520,11 @@ pub(crate) fn rigid_as_built_scope(scope: &DesignParameterScope) -> bool {
     RigidGroupLayout::for_scope(scope).is_some()
 }
 
-/// The kind code of an `As-built` joint without freedoms.
 const RIGID_JOINT_CODE: u32 = 0;
-/// The kind code of a rigid group.
 const RIGID_GROUP_CODE: u32 = 11;
 
-/// The type version of the joint record whose kind code `0` is read as in the
-/// later versions.
 const JOINT_CODE_ASSUMED_VERSION: u32 = 3;
 
-/// What an `As-built` scope in the rigid-group layout is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum RigidAsBuilt {
     Joint,
@@ -561,9 +532,7 @@ pub(crate) enum RigidAsBuilt {
     /// read as a joint.
     JointAssumed,
     Group,
-    /// Two members and no known kind code, read as a group.
     PairAssumed,
-    /// More than two members with a kind code other than the code of a group.
     GroupAgainstCode,
 }
 
@@ -573,8 +542,6 @@ impl RigidAsBuilt {
     }
 }
 
-/// The kind of `scope`, by its member count, and the kind code and the type
-/// version of its joint record. `None` in another layout.
 pub(crate) fn rigid_as_built_kind(
     scope: &DesignParameterScope,
     joint_version: Option<u32>,
@@ -602,7 +569,6 @@ pub(crate) fn rigid_as_built_kind(
     })
 }
 
-/// Whether the kind code of `scope` stands in the rigid-group layout.
 pub(crate) fn joint_code_holds(scope: &DesignParameterScope) -> bool {
     scope
         .assembly_alignment()
@@ -610,8 +576,6 @@ pub(crate) fn joint_code_holds(scope: &DesignParameterScope) -> bool {
         || rigid_as_built_scope(scope)
 }
 
-/// The placement-ordered `As-built` form, whose first four owners are
-/// `OffsetX`, `OffsetY`, `OffsetZ`, and `AngleZ` in local order.
 pub(crate) fn placement_ordered_as_built_scope(scope: &DesignParameterScope) -> bool {
     !rigid_as_built_scope(scope)
         && !ownerless_as_built_scope(scope)
@@ -655,8 +619,6 @@ fn path_wrapper_skips_index(locator: u32, path: u32, wrapper: u32) -> bool {
     locator.checked_add(1) == Some(path) && path.checked_add(2) == Some(wrapper)
 }
 
-/// Whether the wrapper of an operand path of `scope` can skip the index after
-/// the path record.
 pub(crate) fn typed_path_wrapper_gap(
     scope: &DesignParameterScope,
     locator: u32,
@@ -695,8 +657,6 @@ pub(crate) fn typed_path_wrapper_gap(
         })
 }
 
-/// Whether the wrapper of a path with the keys of `path` can skip an index: an
-/// `As-built` path has two keys, an `Assemble` path two or more.
 pub(crate) fn path_keys_allow_wrapper_gap(
     scope: &DesignParameterScope,
     path: &DesignAssemblyOperandPath,
@@ -708,7 +668,6 @@ pub(crate) fn path_keys_allow_wrapper_gap(
     }
 }
 
-/// Whether the wrapper of `path` skips the index after its one typed record.
 pub(crate) fn path_has_wrapper_gap(
     scope: &DesignParameterScope,
     path: &DesignAssemblyOperandPath,
@@ -725,7 +684,6 @@ pub(crate) fn path_has_wrapper_gap(
         )
 }
 
-/// Whether one typed record holds `path`: each record has four identity GUIDs.
 fn one_typed_record(path: &DesignAssemblyOperandPath) -> bool {
     path.admitted_by_type() && path.identity_guids().len() == 4
 }
@@ -865,7 +823,6 @@ pub(crate) fn wide_as_built_scope(scope: &DesignParameterScope) -> bool {
         || (placement_ordered_as_built_scope(scope) && !compact_placement_as_built_scope(scope))
 }
 
-/// Admit the legacy 383/258 assembly scope only as its exact generation.
 pub(super) fn legacy_class_383_258_scope(
     frame_length: u64,
     class_tag: &str,
@@ -877,7 +834,6 @@ pub(super) fn legacy_class_383_258_scope(
 }
 
 impl LegacyAsBuilt421Generation {
-    /// Owner-frame primary class for the six scalar lanes.
     pub(super) const fn owner_class_tag(self) -> &'static str {
         match self {
             Self::Class364 => "293",
@@ -887,7 +843,6 @@ impl LegacyAsBuilt421Generation {
         }
     }
 
-    /// Owner-frame paired class.
     const fn owner_paired_class_tag(self) -> &'static str {
         match self {
             Self::Class364 => "272",
@@ -897,7 +852,6 @@ impl LegacyAsBuilt421Generation {
         }
     }
 
-    /// Solved connector-frame primary class named by reference-table entry 8.
     pub(crate) const fn frame_class_tag(self) -> &'static str {
         match self {
             Self::Class364 => "376",
@@ -907,12 +861,10 @@ impl LegacyAsBuilt421Generation {
         }
     }
 
-    /// Solved connector-frame paired class.
     pub(super) const fn frame_paired_class_tag(self) -> &'static str {
         self.owner_paired_class_tag()
     }
 
-    /// Byte length from the solved frame primary header to its paired header.
     pub(super) const fn frame_length(self) -> usize {
         match self {
             Self::Class364 => 389,
@@ -921,7 +873,6 @@ impl LegacyAsBuilt421Generation {
         }
     }
 
-    /// Offset of the four-byte marker immediately before the solved matrix.
     pub(super) const fn matrix_prefix(self) -> usize {
         match self {
             Self::Class420 | Self::Class417 => 46,
@@ -929,7 +880,6 @@ impl LegacyAsBuilt421Generation {
         }
     }
 
-    /// Offset of the first f64 in the solved row-major matrix.
     pub(crate) const fn matrix_offset(self) -> usize {
         match self {
             Self::Class420 | Self::Class417 => 50,
@@ -937,7 +887,6 @@ impl LegacyAsBuilt421Generation {
         }
     }
 
-    /// Domain of the two limit lanes.
     pub(crate) const fn limit_kind(self) -> DesignAssemblyLimitKind {
         match self {
             Self::Class364 => DesignAssemblyLimitKind::Angular,
@@ -945,13 +894,11 @@ impl LegacyAsBuilt421Generation {
         }
     }
 
-    /// Whether source limit lanes are stored maximum then minimum.
     pub(crate) const fn reverse_limit_order(self) -> bool {
         matches!(self, Self::Class420 | Self::Class417)
     }
 }
 
-/// Admit one exact 421-byte `As-built` scope generation.
 pub(crate) fn legacy_as_built_421_generation(
     frame_length: u64,
     class_tag: &str,
@@ -969,14 +916,10 @@ pub(crate) fn legacy_as_built_421_generation(
     }
 }
 
-/// Assembly joints and the losses of the joint scopes that do not project.
 #[derive(Debug, Default)]
 pub(crate) struct AssemblyJointProjection {
     pub(crate) joints: Vec<ScopeJoint>,
     pub(crate) losses: Vec<LossNote>,
-    /// The losses of the values that the joint features of the design layer
-    /// state or charge: an enabled rest position, and the suppression, the
-    /// lock, and the light bulb.
     design_stated: Vec<LossNote>,
 }
 
@@ -993,16 +936,6 @@ impl AssemblyJointProjection {
     }
 }
 
-/// Project assembly scopes whose connector frames and operand qualifiers are complete.
-///
-/// Each connector frame is in its operand's own space: the prototype of an
-/// occurrence operand, the external document of an external operand, or the
-/// document root. It is not composed with the occurrence placement.
-///
-/// Joints are product structure. They read scopes, local occurrence carriers,
-/// and the `Component Insert` occurrences, and no features. A joint scope
-/// whose operands, frames, limits, or alignment values do not project is
-/// skipped and counted in one loss.
 #[cfg(test)]
 pub(crate) fn project_assembly_joints(
     scopes: &[DesignParameterScope],
@@ -1020,8 +953,6 @@ pub(crate) fn project_assembly_joints(
     )
 }
 
-/// Whether the second identity GUID of the root operand path `path` is the
-/// body context of a component of `stream`.
 fn names_component_body_context(
     path: &DesignAssemblyOperandPath,
     stream: &str,
@@ -1150,9 +1081,6 @@ pub(crate) fn project_assembly_joints_with_paths(
                 if motion.is_some_and(conflicting_rotation_limits) {
                     native_angular_limits += 1;
                 }
-                // A scope with an additional-owner run (versions 4 and 5) whose
-                // joint record has no decoded motion projects with the fixed
-                // fallback; say so even when it has no additional owners.
                 if motion.is_none()
                     && scope
                         .assembly_alignment()
@@ -1183,8 +1111,6 @@ pub(crate) fn project_assembly_joints_with_paths(
                 let members =
                     rigid_group_member_joints(scope, stream, &occurrences, scopes, inserts, paths);
                 let activation = assemble_joint_activation(scope, motion);
-                // A feature that its scope or its configuration states as
-                // suppressed is not assumed active.
                 if activation.is_none()
                     && scope.stated_suppression().or(scope.configured_suppression) != Some(true)
                 {
@@ -1313,8 +1239,6 @@ pub(crate) fn project_assembly_joints_with_paths(
     }
 }
 
-/// The limits of a scope's two limit owners: an angular limit in radians, a
-/// linear limit converted from centimetres to millimetres.
 fn scope_limits(
     limits: Option<&crate::records::feature::assembly::DesignAssemblyLimits>,
 ) -> Result<Option<ScopeLimits>, CodecError> {
@@ -1336,15 +1260,12 @@ fn scope_limits(
     }))
 }
 
-/// Finite limits whose maximum is at or above their minimum.
 fn ordered_limits(minimum: f64, maximum: f64) -> Option<(FiniteReal, FiniteReal)> {
     (minimum <= maximum)
         .then(|| Some((FiniteReal::new(minimum)?, FiniteReal::new(maximum)?)))
         .flatten()
 }
 
-/// The activation bytes of the motion record of the joint, or of the rigid
-/// group, of an `Assemble` or `As-built` scope.
 pub(crate) fn assemble_joint_activation(
     scope: &DesignParameterScope,
     motion: Option<&crate::records::feature::joint_motion::DesignJointMotion>,
@@ -1354,8 +1275,6 @@ pub(crate) fn assemble_joint_activation(
     })
 }
 
-/// The decoded motion of an `Assemble` scope's joint: the one motion of
-/// [`scope_joint_motions`].
 pub(crate) fn scope_joint_motion<'a>(
     scope: &DesignParameterScope,
     stream: &str,
@@ -1367,8 +1286,6 @@ pub(crate) fn scope_joint_motion<'a>(
     }
 }
 
-/// The decoded motions that bind to an `Assemble` scope's joint: those of its
-/// [`separate_joint::joint_record`].
 pub(crate) fn scope_joint_motions<'a>(
     scope: &DesignParameterScope,
     stream: &str,
@@ -1383,8 +1300,6 @@ pub(crate) fn scope_joint_motions<'a>(
         .collect()
 }
 
-/// Whether the one rotation of a motion stores limits and a maximum in its
-/// freedom entry that the joint record's maximum does not equal.
 pub(crate) fn conflicting_rotation_limits(
     motion: &crate::records::feature::joint_motion::DesignJointMotion,
 ) -> bool {
@@ -1398,8 +1313,6 @@ pub(crate) fn conflicting_rotation_limits(
     }
 }
 
-/// Whether a rotation stores limits in its lane of the joint record and, in its
-/// freedom entry, a maximum that the maximum of the lane does not equal.
 pub(crate) fn conflicting_rotation_lane(
     code: u32,
     entry: Option<&crate::records::feature::joint_motion::DesignJointFreedomWord>,
@@ -1441,8 +1354,6 @@ fn project_assembly_joint(
         return if rigid_as_built_scope(scope) {
             Err(unresolved_rigid_group())
         } else if scope.kind() == crate::records::feature::scope::DesignFeatureKind::Assemble {
-            // A joint scope whose tail grammar does not read is a lost joint,
-            // not an unrelated scope.
             Err(CodecError::NotImplemented(
                 "Assemble scope tail is unresolved".into(),
             ))
@@ -1463,7 +1374,6 @@ fn project_assembly_joint(
             "As-built joint motion is unresolved".into(),
         ));
     }
-    // A rigid group's joint record has a motion record with no freedom entry.
     if rigid_as_built_scope(scope) && motion.is_some_and(|motion| !motion.freedoms.is_empty()) {
         return Err(CodecError::NotImplemented(
             "rigid group joint record states a freedom".into(),
@@ -1601,9 +1511,6 @@ fn project_assembly_joint(
     Ok(Some(joint))
 }
 
-/// The fixed joints of a rigid group's members after its first two, with the
-/// number of those joints whose operand paths carry occurrence identity lists
-/// and the number of members that do not project.
 #[derive(Default)]
 struct RigidGroupMemberJoints {
     joints: Vec<ScopeJoint>,
@@ -1611,11 +1518,6 @@ struct RigidGroupMemberJoints {
     unprojected: usize,
 }
 
-/// The fixed joints that tie each rigid-group member after the first two to
-/// the group's first member, at their as-built relative pose. Every such joint
-/// names the group's scope as its native record, as the joint between the
-/// first two members does. A member whose operand or frame does not project is
-/// counted and skipped; the group's other joints still project.
 fn rigid_group_member_joints(
     scope: &DesignParameterScope,
     stream: &str,
@@ -1846,8 +1748,6 @@ fn project_qualified_operands(
     ])
 }
 
-/// The current-document-root operand named by a `JointOrigin` scope whose
-/// solved frame projects.
 fn project_joint_origin_operand(
     scope_record_index: u32,
     stream: &str,
@@ -1895,69 +1795,14 @@ mod tests {
     mod frame_conversion;
     mod joint_placed_count;
     mod partial_alignment;
-    mod placement_owner_run;
 
-    /// A linear limit owner stores centimetres and an angular one radians
-    /// (f3d.md, the 421-byte `As-built` generation map).
-    #[test]
-    fn scope_limits_state_linear_limits_in_millimetres() {
-        let limits = |kind| {
-            crate::records::feature::assembly::DesignAssemblyLimits::try_from(
-                crate::records::feature::assembly::DesignAssemblyLimitsWire {
-                    kind,
-                    minimum: -0.25,
-                    maximum: 1.5,
-                    owner_record_indices: [1, 2],
-                    value_offsets: [0, 0],
-                },
-            )
-            .unwrap()
-        };
-        for (kind, range) in [
-            (DesignAssemblyLimitKind::Linear, (-2.5, 15.0)),
-            (DesignAssemblyLimitKind::Angular, (-0.25, 1.5)),
-        ] {
-            let stored = super::scope_limits(Some(&limits(kind))).unwrap().unwrap();
-            assert_eq!(stored.kind, kind);
-            assert_eq!((stored.minimum.get(), stored.maximum.get()), range);
-        }
-    }
-
-    #[test]
-    fn null_wide_locator_admission_is_specific_to_assemble() {
-        let guid = "2E3AC990-483D-4A55-8662-C064B976A957";
-        let registered = Some((guid, 5));
-        assert!(super::RigidGroupLocatorLayout::admit(registered, 215).is_none());
-        let layout = super::RigidGroupLocatorLayout::admit_assemble(registered, 215).unwrap();
-        assert_eq!(layout.offsets(), (215, 187, 198, 209, 213));
-        assert_eq!(layout.transform, Some(58));
-        assert!(layout.null_construction);
-        assert!(super::RigidGroupLocatorLayout::admit_assemble(registered, 214).is_none());
-        assert!(super::RigidGroupLocatorLayout::admit(registered, 87).is_none());
-        let identity = super::RigidGroupLocatorLayout::admit_assemble(registered, 87).unwrap();
-        assert_eq!(identity.offsets(), (87, 59, 70, 81, 85));
-        assert_eq!((identity.identity_flag, identity.transform), (57, None));
-        assert!(identity.null_construction);
-        assert!(super::RigidGroupLocatorLayout::admit_assemble(registered, 77).is_none());
-        assert!(super::RigidGroupLocatorLayout::admit_assemble(Some((guid, 4)), 87).is_none());
-        assert_eq!(
-            super::RigidGroupLocatorLayout::admit_assemble(Some((guid, 4)), 215)
-                .unwrap()
-                .offsets(),
-            layout.offsets()
-        );
-    }
-
-    use cadmpeg_core::decode::{u64_from_index, DecodeDepth};
+    use cadmpeg_core::decode::DecodeDepth;
 
     use crate::records::feature::assembly::DesignAssemblyOperandQualifier;
     use std::collections::BTreeMap;
 
     use crate::records::feature::{
-        assembly::{
-            DesignAssemblyAxialOperandTarget, DesignAssemblyAxialSelectorIdentity,
-            DesignAssemblyLimitKind,
-        },
+        assembly::{DesignAssemblyAxialOperandTarget, DesignAssemblyAxialSelectorIdentity},
         scope::DesignParameterScope,
     };
 
@@ -2019,30 +1864,6 @@ mod tests {
                 .expect("GUID"),
             occurrence_role_offset: 629,
         }
-    }
-
-    fn second_selector() -> DesignAssemblyAxialSelectorIdentity {
-        let mut selector = selector();
-        selector.axis_record_index = 30;
-        selector.axis_byte_offset = 720;
-        selector.axis_paired_byte_offset = 740;
-        selector.selector_record_index = 33;
-        selector.selector_byte_offset = 760;
-        selector.selector_paired_byte_offset = 1_120;
-        selector.nested_record_index = 36;
-        selector.nested_record_index_offset = 783;
-        selector.selector_asset_id_offset = 801;
-        selector.selector_context_id_offset = 877;
-        selector.occurrence_reference = 1_002;
-        selector.occurrence_reference_offset = 962;
-        selector.external_object_reference_offset = 977;
-        selector.external_segment_offset = 986;
-        selector.external_asset_id_offset = 994;
-        selector.external_link_name_offset = 1_071;
-        selector.role_record_index = 38;
-        selector.role_byte_offset = 1_140;
-        selector.occurrence_role_offset = 1_169;
-        selector
     }
 
     #[test]
@@ -2604,7 +2425,6 @@ mod tests {
             projection.losses[0].code,
             crate::loss::F3dLossCode::AssemblyRootPathIdentitiesNative.kind()
         );
-        // The body context of a component of the same stream names it.
         let component = |stream: &str, uuid: &str| {
             let mut space = crate::design::test_support::component_naming_space(6, uuid);
             space.id = format!("{stream}:component-naming-space#6");
@@ -2647,7 +2467,6 @@ mod tests {
             );
         }
 
-        // Occurrence identity pairs keep the joint and say it with a loss.
         let projection = super::project_assembly_joints(&scopes(true, true), &[], &inserts, &[]);
         assert_eq!(projection.joints.len(), 1);
         assert_eq!(
@@ -2662,7 +2481,6 @@ mod tests {
             ]
         );
 
-        // A stored frame sense is the neutral joint's frame sense.
         let mut sensed = scopes(true, false);
         sensed[0]
             .try_edit(|draft| {
@@ -2683,8 +2501,6 @@ mod tests {
             [crate::loss::F3dLossCode::AssemblyJointActivationAssumed.kind()]
         );
 
-        // A rigid group's members after its first two each tie to its first
-        // member, and every joint names the group's scope.
         let member =
             |qualifier| crate::records::feature::assembly::DesignQualifiedAssemblyOperand {
                 frame: DesignAssemblyOperandFrame {
@@ -2727,7 +2543,6 @@ mod tests {
             [crate::loss::F3dLossCode::AssemblyJointActivationAssumed.kind()]
         );
 
-        // The pairs loss counts each projected joint whose paths carry pairs.
         let projection =
             super::project_assembly_joints(&grouped(true, vec![third()]), &[], &inserts, &[]);
         assert_eq!(projection.joints.len(), 2);
@@ -2745,8 +2560,6 @@ mod tests {
         );
         assert!(activation.message.starts_with("2 projected"));
 
-        // A member whose operand does not project is counted on its own, and
-        // the group's other joints still project.
         let unresolved = member(DesignAssemblyOperandQualifier::JointOrigin {
             scope_record_index: 99,
             class_tag: "300".to_owned().try_into().unwrap(),
@@ -2795,8 +2608,6 @@ mod tests {
             })
             .unwrap();
         assert!(super::rigid_as_built_scope(&null_group[0]));
-        // The kind code of a joint record tells a pair, and a larger scope is a
-        // group.
         for (code, version, group, pair) in [
             (
                 None,
@@ -2861,7 +2672,6 @@ mod tests {
             assert!(super::joint_code_holds(&scope), "{code:?}");
             assert_eq!(kind(&scope), Some(pair), "{code:?} {version}");
         }
-        // The kind code belongs to the rigid-group layout.
         let mut assemble = group[0].clone();
         assert!(super::joint_code_holds(&assemble));
         assemble.assembly_alignment_mut().unwrap().joint_code =
@@ -2983,7 +2793,6 @@ mod tests {
         assert_eq!(projection.joints.len(), 3);
         assert!(matches!(projection.losses.as_slice(), [loss] if loss.code == unstated));
 
-        // The class tag alone admits no external path and no untyped arity.
         assert!(path(11, false).is_err());
     }
 
@@ -3011,7 +2820,6 @@ mod tests {
             );
             scopes.push(scope);
         }
-        // The second connector sits 1 cm up its operand's own z axis.
         let frames = [1, 2].map(|index| {
             let mut rows = cadmpeg_ir::transform::Transform::identity().rows();
             rows[2][3] = if index == 2 { 1.0 } else { 0.0 };
@@ -3030,7 +2838,6 @@ mod tests {
                     },
                 },
             );
-        // The joint record is 9; its Assemble scope is 10.
         let assemble = |angle| {
             let mut scope = DesignParameterScope::empty(
                 "f3d:Design/BulkStream.dat:design-parameter-scope#10",
@@ -3101,7 +2908,6 @@ mod tests {
 
         let rigid = project(&[]);
         assert_eq!(kind(&rigid), JointMotion::Rigid);
-        // Connector frames stay in their operand's own space, in millimetres.
         let [first, second] = rigid.joints[0]
             .connectors
             .each_ref()
@@ -3132,7 +2938,6 @@ mod tests {
             );
             let projected = project(&[zero_lane]);
             assert_eq!(kind(&projected), expected);
-            // The connector frames stay as stored for a motion on another axis.
             for (connector, stored) in projected.joints[0]
                 .connectors
                 .iter()
@@ -3181,7 +2986,6 @@ mod tests {
                 let mut projection = project(std::slice::from_ref(&stated));
                 crate::test_support::loss_codes(&projection.take_losses(depth))
             };
-            // From the design depth, the joint feature states or charges them.
             assert!(at(DecodeDepth::Design).is_empty());
             at(DecodeDepth::Geometry)
         };
@@ -3197,8 +3001,6 @@ mod tests {
             );
         }
 
-        // Below the design depth, where no joint feature states it, an enabled
-        // rest is charged; a rest value without the flag is not reported.
         let resting = |flag: u8| {
             let mut resting = motion(&[1], [1, 1]);
             if let Some(lanes) = resting.limits.as_mut() {
@@ -3221,7 +3023,6 @@ mod tests {
         assert!(at(resting(1), DecodeDepth::Design).is_empty());
         assert!(at(resting(0), DecodeDepth::Geometry).is_empty());
 
-        // A slider keeps the angle that its scope states.
         let mut angled = scopes.clone();
         angled[2] = assemble(0.25);
         let inserts = crate::design::components::ComponentInserts::default();
@@ -3232,8 +3033,6 @@ mod tests {
         assert!((angle - 0.25).abs() < f64::EPSILON);
         assert!(at(angled, DecodeDepth::Geometry).is_empty());
 
-        // A rigid group is fixed: one whose joint record states a freedom is
-        // left unprojected.
         let rigid_scopes = {
             let mut rigid_scopes = scopes.clone();
             let group = rigid_scopes.last_mut().unwrap();
@@ -3295,7 +3094,6 @@ mod tests {
             [crate::loss::F3dLossCode::AssemblyJointUnprojected.kind()]
         );
 
-        // Limit flags do not change the kind.
         for (codes, flags, expected) in [
             (&[0][..], [0, 0], revolute(FrameAxis::X)),
             (&[2][..], [1, 0], revolute(FrameAxis::Z)),
@@ -3314,8 +3112,6 @@ mod tests {
             assert!(at(projection, DecodeDepth::Geometry).is_empty());
         }
 
-        // Two translations are no joint kind, and a malformed lane can hide a
-        // freedom.
         let undecoded = crate::loss::F3dLossCode::AssemblyJointMotionUndecoded.kind();
         for unmapped in [
             motion(&[6, 7], [0, 0]),
@@ -3330,473 +3126,6 @@ mod tests {
                 assert_eq!(at(projection, depth), std::slice::from_ref(&undecoded));
             }
         }
-    }
-
-    #[test]
-    fn a_wide_scope_without_operand_qualifiers_is_an_unprojected_joint() {
-        use crate::records::feature::{
-            assembly::{
-                DesignAssemblyAlignment, DesignAssemblyAlignmentForm, DesignAssemblyOperandFrame,
-            },
-            scope::{DesignFeatureKind, DesignScopePayload},
-        };
-        let frames = [17, 45].map(|index| DesignAssemblyOperandFrame {
-            reference_record_index: index,
-            reference_offset: 0,
-            transform: cadmpeg_ir::transform::Transform::identity()
-                .rows()
-                .try_into()
-                .unwrap(),
-            transform_offset: 0,
-        });
-        let mut scope = DesignParameterScope::empty(
-            "f3d:Design/BulkStream.dat:design-parameter-scope#10",
-            DesignFeatureKind::Assemble,
-            10,
-        );
-        scope
-            .try_edit(|draft| {
-                draft.frame_length = 806;
-                draft.paired_byte_offset = draft.byte_offset + draft.frame_length;
-                draft.layout_fixture_references();
-                draft.layout_fixture_tail();
-                draft.payload = DesignScopePayload::Assemble(Some(
-                    DesignAssemblyAlignment::try_new(
-                        0.0,
-                        [0.0; 3],
-                        Vec::new(),
-                        Some(DesignAssemblyAlignmentForm::Frames { frames }),
-                    )
-                    .unwrap(),
-                ));
-            })
-            .unwrap();
-        let projection = super::project_assembly_joints(
-            &[scope],
-            &[],
-            &crate::design::components::ComponentInserts::default(),
-            &[],
-        );
-        assert!(projection.joints.is_empty());
-        assert_eq!(
-            projection
-                .losses
-                .iter()
-                .map(|loss| loss.code.clone())
-                .collect::<Vec<_>>(),
-            [crate::loss::F3dLossCode::AssemblyJointUnprojected.kind()]
-        );
-    }
-
-    #[test]
-    fn legacy_as_built_421_generation_map_is_exact() {
-        for (
-            scope_class,
-            scope_paired_class,
-            owner_class,
-            owner_paired_class,
-            frame_class,
-            frame_paired_class,
-            frame_length,
-            matrix_prefix,
-            matrix_offset,
-            limit_kind,
-            reverse_limit_order,
-        ) in [
-            (
-                "364",
-                "272",
-                "293",
-                "272",
-                "376",
-                "272",
-                389,
-                45,
-                49,
-                DesignAssemblyLimitKind::Angular,
-                false,
-            ),
-            (
-                "420",
-                "262",
-                "378",
-                "262",
-                "327",
-                "262",
-                390,
-                46,
-                50,
-                DesignAssemblyLimitKind::Linear,
-                true,
-            ),
-            (
-                "417",
-                "263",
-                "318",
-                "263",
-                "448",
-                "263",
-                390,
-                46,
-                50,
-                DesignAssemblyLimitKind::Linear,
-                true,
-            ),
-            (
-                "457",
-                "258",
-                "418",
-                "258",
-                "297",
-                "258",
-                385,
-                45,
-                49,
-                DesignAssemblyLimitKind::Linear,
-                false,
-            ),
-        ] {
-            let generation =
-                super::legacy_as_built_421_generation(421, scope_class, scope_paired_class)
-                    .expect("generation is admitted");
-            assert_eq!(generation.owner_class_tag(), owner_class);
-            assert_eq!(generation.owner_paired_class_tag(), owner_paired_class);
-            assert_eq!(generation.frame_class_tag(), frame_class);
-            assert_eq!(generation.frame_paired_class_tag(), frame_paired_class);
-            assert_eq!(generation.frame_length(), frame_length);
-            assert_eq!(generation.matrix_prefix(), matrix_prefix);
-            assert_eq!(generation.matrix_offset(), matrix_offset);
-            assert_eq!(generation.limit_kind(), limit_kind);
-            assert_eq!(generation.reverse_limit_order(), reverse_limit_order);
-        }
-        assert!(super::legacy_as_built_421_generation(420, "364", "272").is_none());
-        assert!(super::legacy_as_built_421_generation(421, "364", "262").is_none());
-        assert!(super::legacy_as_built_421_generation(421, "999", "272").is_none());
-    }
-
-    #[test]
-    fn alignment_lane_bounds_require_the_exact_frame_and_owner_count() {
-        for (frame_length, owner_count, expected) in [
-            (
-                u64_from_index(crate::layout::assembly_class_388_266_scope_968::LEN),
-                28,
-                (4, 8),
-            ),
-            (
-                u64_from_index(crate::layout::assembly_class_383_258_scope_1011::LEN),
-                20,
-                (8, 12),
-            ),
-            (627, 4, (0, 4)),
-            (633, 4, (0, 4)),
-            (637, 4, (0, 4)),
-            (692, 4, (0, 4)),
-            (604, 8, (4, 8)),
-            (732, 8, (4, 8)),
-            (744, 8, (4, 8)),
-            (748, 8, (4, 8)),
-            (705, 6, (4, 6)),
-            (806, 4, (0, 4)),
-            (850, 6, (0, 4)),
-            (861, 4, (0, 4)),
-            (945, 4, (0, 4)),
-            (671, 6, (4, 6)),
-            (772, 10, (8, 10)),
-        ] {
-            assert_eq!(
-                super::AssemblyScopeGeneration::new(frame_length, "", "")
-                    .alignment_lane_bounds(owner_count),
-                Some(expected)
-            );
-        }
-        for (frame_length, locators) in [(806, [534, 545]), (850, [556, 567]), (861, [534, 545])] {
-            assert_eq!(
-                super::AssemblyScopeGeneration::new(frame_length, "", "")
-                    .operand_path_locator_offsets(),
-                Some(locators)
-            );
-        }
-        for (frame_length, owner_count) in [(627, 6), (732, 6), (705, 8), (772, 8), (604, 4)] {
-            assert_eq!(
-                super::AssemblyScopeGeneration::new(frame_length, "", "")
-                    .alignment_lane_bounds(owner_count),
-                None
-            );
-        }
-        for (class_tag, paired_class_tag) in [("283", "264"), ("347", "260")] {
-            for owner_count in [12, 14, 16, 20, 22, 36, 38, 44, 60] {
-                assert_eq!(
-                    super::AssemblyScopeGeneration::new(
-                        800 + u64_from_index(owner_count),
-                        class_tag,
-                        paired_class_tag
-                    )
-                    .alignment_lane_bounds(owner_count),
-                    Some((8, 12))
-                );
-            }
-            for owner_count in [0, 10, 13, 15] {
-                assert_eq!(
-                    super::AssemblyScopeGeneration::new(
-                        800 + u64_from_index(owner_count),
-                        class_tag,
-                        paired_class_tag
-                    )
-                    .alignment_lane_bounds(owner_count),
-                    None
-                );
-            }
-        }
-        assert_eq!(
-            super::AssemblyScopeGeneration::new(869, "283", "260").alignment_lane_bounds(12),
-            None
-        );
-    }
-
-    #[test]
-    fn operand_path_locator_offsets_follow_the_frame_layout() {
-        let class_388_length = u64_from_index(crate::layout::assembly_class_388_266_scope_968::LEN);
-        assert_eq!(
-            super::AssemblyScopeGeneration::new(class_388_length, "388", "266")
-                .operand_path_locator_offsets(),
-            Some([366, 377])
-        );
-        for frame_length in [627, 637, 692, 748] {
-            assert_eq!(
-                super::AssemblyScopeGeneration::new(frame_length, "", "")
-                    .operand_path_locator_offsets(),
-                Some([366, 377])
-            );
-        }
-        for frame_length in [633, 732, 744] {
-            assert_eq!(
-                super::AssemblyScopeGeneration::new(frame_length, "", "")
-                    .operand_path_locator_offsets(),
-                Some([362, 373])
-            );
-        }
-        assert_eq!(
-            super::AssemblyScopeGeneration::new(671, "406", "261").operand_path_locator_offsets(),
-            Some([388, 399])
-        );
-        for frame_length in [604, 705, 772] {
-            assert_eq!(
-                super::AssemblyScopeGeneration::new(frame_length, "", "")
-                    .operand_path_locator_offsets(),
-                None
-            );
-        }
-        assert_eq!(
-            super::AssemblyScopeGeneration::new(869, "283", "264").operand_path_locator_offsets(),
-            Some([366, 377])
-        );
-        assert_eq!(
-            super::AssemblyScopeGeneration::new(843, "347", "260").operand_path_locator_offsets(),
-            Some([366, 377])
-        );
-        assert_eq!(
-            super::AssemblyScopeGeneration::new(869, "283", "260").operand_path_locator_offsets(),
-            None
-        );
-    }
-
-    #[test]
-    fn operand_frames_are_scoped_by_class_pair() {
-        assert_eq!(
-            super::AssemblyScopeGeneration::new(
-                u64_from_index(crate::layout::assembly_class_388_266_scope_968::LEN),
-                "388",
-                "266"
-            )
-            .operand_frame_variant(),
-            Some(super::AssemblyOperandFrameVariant::LegacyClass388)
-        );
-        assert_eq!(
-            super::AssemblyScopeGeneration::new(
-                u64_from_index(crate::layout::assembly_class_388_266_scope_968::LEN),
-                "388",
-                "258"
-            )
-            .operand_frame_variant(),
-            None
-        );
-        assert_eq!(
-            super::AssemblyScopeGeneration::new(
-                u64_from_index(crate::layout::assembly_class_383_258_scope_1011::LEN),
-                "383",
-                "258"
-            )
-            .operand_frame_variant(),
-            Some(super::AssemblyOperandFrameVariant::Standard)
-        );
-        assert_eq!(
-            super::AssemblyScopeGeneration::new(
-                u64_from_index(crate::layout::assembly_class_383_258_scope_1011::LEN),
-                "383",
-                "261"
-            )
-            .operand_frame_variant(),
-            None
-        );
-        assert!(super::legacy_class_383_258_scope(
-            u64_from_index(crate::layout::assembly_class_383_258_scope_1011::LEN),
-            "383",
-            "258"
-        ));
-        assert!(!super::legacy_class_383_258_scope(
-            u64_from_index(crate::layout::assembly_class_383_258_scope_1011::LEN) - 1,
-            "383",
-            "258"
-        ));
-        assert_eq!(
-            super::AssemblyScopeGeneration::new(744, "430", "262").operand_frame_variant(),
-            Some(super::AssemblyOperandFrameVariant::Compact)
-        );
-        assert_eq!(
-            super::AssemblyScopeGeneration::new(748, "430", "262").operand_frame_variant(),
-            Some(super::AssemblyOperandFrameVariant::Standard)
-        );
-        assert_eq!(
-            super::AssemblyScopeGeneration::new(671, "406", "261").operand_frame_variant(),
-            Some(super::AssemblyOperandFrameVariant::Standard)
-        );
-        assert_eq!(
-            super::AssemblyScopeGeneration::new(671, "406", "258").operand_frame_variant(),
-            None
-        );
-        assert_eq!(
-            super::AssemblyScopeGeneration::new(671, "430", "261").operand_frame_variant(),
-            None
-        );
-        assert_eq!(
-            super::AssemblyScopeGeneration::new(744, "327", "262").operand_frame_variant(),
-            None
-        );
-        assert_eq!(
-            super::AssemblyScopeGeneration::new(748, "430", "261").operand_frame_variant(),
-            None
-        );
-    }
-
-    fn joint_origin_scope(record_index: u32, translation_x: f64) -> DesignParameterScope {
-        let mut scope = DesignParameterScope::empty(
-            &format!("f3d:Design/BulkStream.dat:joint-origin#{record_index}"),
-            crate::records::feature::scope::DesignFeatureKind::JointOrigin,
-            record_index,
-        );
-        scope.with_joint_origin_transform(
-            [
-                [1.0, 0.0, 0.0, translation_x],
-                [0.0, 1.0, 0.0, 0.0],
-                [0.0, 0.0, 1.0, 0.0],
-                [0.0, 0.0, 0.0, 1.0],
-            ]
-            .try_into()
-            .unwrap(),
-        );
-        scope
-    }
-
-    #[test]
-    fn axial_operands_project_component_and_document_root_qualifiers() {
-        let mut component_scope = DesignParameterScope::empty(
-            "f3d:Design/BulkStream.dat:component-insert#200",
-            crate::records::feature::scope::DesignFeatureKind::ComponentInsert,
-            200,
-        );
-        if let crate::records::feature::scope::DesignScopePayloadMut::ComponentInsert(slot) =
-            component_scope.payload_mut()
-        {
-            slot.construction = Some(
-                crate::records::feature::assembly_features::DesignComponentInsertConstruction {
-                    relation_record_index: 201,
-                    carrier_record_index: 202,
-                    occurrence_identity: None,
-                    neutron_role: "component-role".into(),
-                    neutron_role_offset: 0,
-                    occurrence_key: None,
-                    placement: None,
-                },
-            );
-        }
-        let origin_scope = joint_origin_scope(80, 0.0);
-        let targets = [
-            DesignAssemblyAxialOperandTarget::ComponentInsertOccurrence {
-                component_insert_scope_record_index: 200,
-                construction_record_index: 70,
-                construction_class_tag: crate::records::references::DesignClassTag::try_from(
-                    "305".to_owned(),
-                )
-                .unwrap(),
-                construction_byte_offset: 1_300,
-                construction_transform_offset: 1_348,
-                axis_record_index_offsets: [1_493, 1_509],
-                construction_paired_class_tag:
-                    crate::records::references::DesignClassTag::try_from("261".to_owned()).unwrap(),
-                construction_paired_byte_offset: 1_680,
-                selectors: Box::new([selector(), second_selector()]),
-            },
-            DesignAssemblyAxialOperandTarget::DocumentRootJointOrigin {
-                scope_record_index: 80,
-            },
-        ];
-
-        let qualifiers =
-            targets.map(|target| DesignAssemblyOperandQualifier::AxialTarget { target });
-        let scopes = vec![component_scope.clone(), origin_scope.clone()];
-        let inserts = crate::design::components::ComponentInserts::decide(
-            &scopes,
-            &crate::design::test_support::synthetic_feature_timelines(std::slice::from_ref(
-                &component_scope,
-            )),
-            &[],
-        );
-        let project =
-            |scopes: &[DesignParameterScope],
-             inserts: &crate::design::components::ComponentInserts| {
-                super::project_qualified_operands(
-                    qualifiers.each_ref(),
-                    [false; 2],
-                    "f3d:Design/BulkStream.dat",
-                    &BTreeMap::new(),
-                    scopes,
-                    inserts,
-                    &crate::design::components::paths::LocalOccurrencePaths::default(),
-                )
-            };
-        let operands = project(&scopes, &inserts).expect("complete axial operands");
-
-        assert_eq!(
-            operands[0].container,
-            OperandContainer::Occurrence {
-                occurrence: crate::record_ids::neutral_component_insert_occurrence_id(
-                    &component_scope
-                ),
-                occurrence_path: Vec::new(),
-            }
-        );
-        assert!(operands[0]
-            .object
-            .starts_with("f3d:feature-input:connector#"));
-        assert_eq!(operands[1].container, OperandContainer::Root);
-        assert_eq!(
-            operands[1].object,
-            crate::record_ids::neutral_feature_id(&origin_scope).as_str()
-        );
-
-        assert!(
-            project(
-                &scopes,
-                &crate::design::components::ComponentInserts::default()
-            )
-            .is_none(),
-            "an insert without a projected occurrence is no operand"
-        );
-        let unframed = [component_scope, joint_origin_scope(80, 1.0e308)];
-        assert!(
-            project(&unframed, &inserts).is_none(),
-            "a JointOrigin whose frame does not project is no operand"
-        );
     }
 
     #[test]

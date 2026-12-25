@@ -17,12 +17,9 @@ use super::WritePath;
 
 const NAMESPACE: LossNamespace<'static> = crate::loss_namespace!("export");
 
-/// A stable, machine-readable identifier for one wrapper-charged export loss.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ExportLossCode {
-    /// The write path does not represent a non-empty model arena.
     ArenaOmitted(EntityKind),
-    /// The writer does not represent a product the decode skipped.
     ProductOmitted,
     /// The output holds a record of this kind as the source file stores it,
     /// without the document's edit (§3.4, Paths item 4).
@@ -100,7 +97,6 @@ pub(crate) enum ExportLossCode {
 }
 
 impl ExportLossCode {
-    /// The stable string identifier. This is the gating contract.
     const fn code(self) -> &'static str {
         match self {
             Self::ArenaOmitted(_) => "arena.omitted",
@@ -168,7 +164,6 @@ impl ExportLossCode {
         }
     }
 
-    /// Shared category of the omitted arena's content.
     const fn shared_taxonomy(self) -> LossTaxonomy {
         let kind = match self {
             Self::ArenaOmitted(kind) | Self::EditDropped(kind) | Self::RecordInvalid(kind) => kind,
@@ -275,7 +270,6 @@ impl ExportLossCode {
         NamespacedLossKind::new(NAMESPACE, self.code(), self.shared_taxonomy()).into()
     }
 
-    /// Build a [`LossNote`] for this code with the given per-instance message.
     pub(crate) fn note(self, message: impl Into<String>) -> LossNote {
         LossNote::new(self.kind(), message).with_severity(self.severity())
     }
@@ -405,8 +399,6 @@ where
     ))
 }
 
-/// One note of `code` that lists every entry of `ids`, sorted, after their
-/// count.
 fn listed<I, S>(code: ExportLossCode, format: &str, reason: &str, ids: I) -> Option<LossNote>
 where
     I: IntoIterator<Item = S>,
@@ -675,7 +667,6 @@ pub(super) fn dropped_source_loss(fidelity: Option<&SourceFidelity>) -> Option<L
     )))
 }
 
-/// Each `untyped` retained record of `fidelity`, with the classes it can hold.
 fn untyped_records(fidelity: Option<&SourceFidelity>) -> Vec<String> {
     fidelity
         .into_iter()

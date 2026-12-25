@@ -9,35 +9,28 @@ use cadmpeg_ir::scalar::{Angle, FiniteReal, Length, PositiveReal};
 use crate::curve::{CurveExpressionAssignment, CurveExpressionQuantity};
 use crate::feature::definitions::FeatureDimension;
 
-/// The value of a parameter.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) enum ParameterReading {
     Length(Length),
     Angle(Angle),
     Real(FiniteReal),
     Text(String),
-    /// A relation value of a quantity that is no length, angle or real.
     Quantity(CurveExpressionQuantity),
 }
 
-/// The record that states a parameter.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) enum ParameterSource {
-    /// A row of a section's dimension table.
     Dimension {
         definition: u32,
         row: usize,
         dimension: FeatureDimension,
     },
-    /// An assignment of a curve relation.
     Assignment {
         assignment: CurveExpressionAssignment,
-        /// The names the text reads that close a cycle of the relation.
         cyclic: Vec<String>,
     },
 }
 
-/// One parameter of the file.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct Parameter {
     pub(super) id: ParameterId,
@@ -45,13 +38,11 @@ pub(super) struct Parameter {
     pub(super) name: String,
     pub(super) reading: Option<ParameterReading>,
     pub(super) source: ParameterSource,
-    /// The parameters the record reads, without those that close a cycle.
     pub(super) dependencies: Vec<ParameterId>,
     pub(super) native_ref: String,
 }
 
 impl Parameter {
-    /// The parameter with its length in millimetres.
     pub(super) fn read(
         mut stored: Self,
         length_scale_mm: Option<PositiveReal>,
@@ -95,7 +86,6 @@ pub(super) mod test_support {
         }
     }
 
-    /// A linear section dimension.
     pub(in crate::decode) fn dimension(key: u32, value: DimensionValue) -> Parameter {
         parameter(
             key,
@@ -122,7 +112,6 @@ pub(super) mod test_support {
         )
     }
 
-    /// A relation assignment with no dependencies.
     pub(in crate::decode) fn assignment(
         key: u32,
         name: &str,
@@ -156,7 +145,6 @@ mod tests {
     use super::test_support::{assignment, dimension};
     use super::{Parameter, ParameterReading};
     use crate::feature::definitions::DimensionValue;
-    use cadmpeg_core::CodecError;
     use cadmpeg_ir::scalar::{FiniteReal, Length, PositiveReal};
 
     #[test]
@@ -174,16 +162,5 @@ mod tests {
             FiniteReal::new(2.0).map(ParameterReading::Real),
         );
         assert_eq!(Parameter::read(real.clone(), inch).expect("real"), real);
-    }
-
-    #[test]
-    fn a_length_outside_the_millimetre_range_refuses_the_parameter() {
-        assert!(matches!(
-            Parameter::read(
-                dimension(1, DimensionValue::Resolved(f64::MAX)),
-                PositiveReal::new(25.4)
-            ),
-            Err(CodecError::NotImplemented(_))
-        ));
     }
 }

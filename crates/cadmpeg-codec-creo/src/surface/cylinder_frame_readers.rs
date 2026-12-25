@@ -113,13 +113,6 @@ pub(crate) fn bounded_rotation_cylinder_frame(
     Some(frame)
 }
 
-/// Index of the coordinate axis when `axis` is one `+-1` component and two
-/// zeros, each within the surface-agreement tolerance of the exact value:
-/// stored rotation components carry floating-point roundoff.
-///
-/// The position is the first component within tolerance of unit magnitude;
-/// the remaining components must all be within tolerance of zero. A tilted
-/// axis with two sizeable components matches no index.
 fn exact_coordinate_axis(axis: [f64; 3]) -> Option<usize> {
     let index = axis
         .iter()
@@ -1387,10 +1380,7 @@ fn decode_signed_axis_aligned_cylinder_frame(
         return None;
     };
     let corners = AxisAlignedCorners::new(corner_pair[0], corner_pair[1], Some(signed_length));
-    // The auxiliary lane stays under the extent in magnitude, so it raises no tolerance scale.
     (auxiliary.abs() < signed_length.abs()).then_some(())?;
-    // The lane states the axial extent, so this lane's axis is the one span that witnesses it and
-    // a second witness leaves the axis unstated.
     let mut witnesses = crate::axis::Axis::ALL
         .into_iter()
         .filter(|axis| corners.close(corners.spans[axis.index()], signed_length.abs()));
@@ -1848,9 +1838,6 @@ pub(super) fn decode_directrix_lane_axis_aligned_cylinder_frame(
     } else {
         return None;
     };
-    // The lane's first scalar is positive. The frame's axial length is the axial corner span over
-    // `values[1..7]`, which that scalar does not always equal, so the frame carries it nowhere and
-    // no later statement reads `values[0]`.
     (values[0] > 0.0).then_some(())?;
     axis_aligned_cylinder_from_corners(
         [values[1], values[2], values[3]],
@@ -1860,15 +1847,12 @@ pub(super) fn decode_directrix_lane_axis_aligned_cylinder_frame(
     )
 }
 
-/// The corner the cylinder axis runs from, out of the two corners a body states.
 #[derive(Clone, Copy)]
 enum AxisAlignedCornerOrientation {
     FirstToSecond,
     SecondToFirst,
 }
 
-/// The model axes of one corner-pair cylinder: the axis the cylinder runs along, the perpendicular
-/// axis whose corner span is the diameter, and the perpendicular axis whose span is the radius.
 #[derive(Clone, Copy)]
 struct AxisAlignedCylinderAxes {
     axis: usize,
@@ -1876,27 +1860,15 @@ struct AxisAlignedCylinderAxes {
     radius: usize,
 }
 
-/// Two axis-aligned corners of a cylinder body, with the corner spans and the magnitude scale that
-/// every step of the corner-to-cylinder derivation reads.
-///
-/// The derivation takes a corner pair to a cylinder in three steps: an axis whose perpendicular
-/// spans hold a diameter and a radius, an agreement tolerance that scales with the body's
-/// magnitudes, and a frame whose origin sits on the diameter midpoint and whose directions run
-/// from one corner to the other. A reader states which axis its lane selects and which extent the
-/// frame carries; the steps below are the same for every reader.
 #[derive(Clone, Copy)]
 struct AxisAlignedCorners {
     first: [f64; 3],
     second: [f64; 3],
-    /// Corner-to-corner extent per model axis.
     spans: [f64; 3],
-    /// The largest magnitude the body states, at least one. Every tolerance scales with it.
     scale: f64,
 }
 
 impl AxisAlignedCorners {
-    /// Takes the corner pair. `extent` is an axial extent the body states outside the corners; its
-    /// magnitude joins the scale.
     fn new(first: [f64; 3], second: [f64; 3], extent: Option<f64>) -> Self {
         Self {
             first,
@@ -1911,12 +1883,9 @@ impl AxisAlignedCorners {
                 .fold(1.0, f64::max),
         }
     }
-    /// States that two extents agree within the body's scaled agreement tolerance.
     fn close(&self, left: f64, right: f64) -> bool {
         (left - right).abs() <= EPS_SURFACE_AGREEMENT * self.scale
     }
-    /// Splits the two axes perpendicular to `axis` into the diameter axis and the radius axis,
-    /// which the corners state as one span twice the other.
     fn axes(&self, axis: crate::axis::Axis) -> Option<AxisAlignedCylinderAxes> {
         let [left, right] = axis.complement().map(crate::axis::Axis::index);
         let (diameter, radius) = match (
@@ -1933,8 +1902,6 @@ impl AxisAlignedCorners {
             radius,
         })
     }
-    /// Admits the cylinder the corners state on `axes`, running along the axis as `orientation`
-    /// states, with `length` as the frame's axial extent and the radius span as the radius.
     fn frame(
         &self,
         axes: AxisAlignedCylinderAxes,
@@ -1963,13 +1930,6 @@ impl AxisAlignedCorners {
     }
 }
 
-/// Admits the cylinder frame that two axis-aligned corners describe.
-///
-/// `stored_length` is a body's own axial extent, which the candidate filter uses as a witness of
-/// the axial span within `EPS_SURFACE_AGREEMENT`. Its type states the extent's sign and finiteness,
-/// so a caller reading one admits it once and this function states no refusal of its own. A body
-/// whose lane carries no extent, or carries one the frame does not witness, passes `None`. The
-/// frame carries the axial corner span, which the extent only witnesses.
 fn axis_aligned_cylinder_from_corners(
     first: [f64; 3],
     second: [f64; 3],

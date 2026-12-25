@@ -38,7 +38,6 @@ impl From<CodecError> for ReadError {
 
 type ReadResult<T> = Result<T, ReadError>;
 
-/// What was read, or none where the bytes have another form.
 fn of_form<T>(read: ReadResult<T>) -> Result<Option<T>, CodecError> {
     match read {
         Ok(value) => Ok(Some(value)),
@@ -214,8 +213,6 @@ fn read_construction(
     })
 }
 
-/// The offset of the marked prologue reference of a counted prefix: after ten
-/// zero bytes, or after nine zero bytes, the extension flag and four zero bytes.
 fn prologue_start(prefix: &[u8]) -> ReadResult<usize> {
     let zeros = prefix
         .get(header_layout::LEN..flagged_layout::EXTENSION_FLAG)
@@ -389,8 +386,6 @@ fn read_relation(
     Ok(Some(relation))
 }
 
-/// The relation of a `DerivedInstance` scope, whose no-result and rolled-back
-/// flags are clear.
 fn relation_frame(
     ctx: &DecodeContext<'_>,
     frame: &[u8],
@@ -405,17 +400,12 @@ fn relation_frame(
     }
 }
 
-/// One occurrence step.
 pub(in crate::design::decode) struct OccurrenceStep {
     pub(in crate::design::decode) relation: DesignDerivedInstanceRelation,
-    /// Whether the step stores the scope-member byte.
     pub(in crate::design::decode) member_byte: bool,
-    /// The no-result flag and the rolled-back flag.
     pub(in crate::design::decode) flags: [bool; 2],
 }
 
-/// The occurrence step `frame`, when it names the record `owner` of type
-/// `owner_type`.
 pub(in crate::design::decode) fn occurrence_step(
     ctx: &DecodeContext<'_>,
     frame: &[u8],
@@ -466,8 +456,6 @@ type StepTail = (
     DesignDerivedInstanceReference,
 );
 
-/// The flags and the last two references of the step `frame`, whose carrier
-/// reference ends at `at`.
 fn step_tail(
     ctx: &DecodeContext<'_>,
     frame: &[u8],

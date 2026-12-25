@@ -10,6 +10,7 @@ pub(crate) mod body;
 pub(crate) mod components;
 pub(crate) mod configurations;
 pub(crate) mod constraints;
+mod curve_offset;
 pub(crate) mod datum;
 pub(crate) mod decode;
 pub(crate) mod dimensions;
@@ -33,6 +34,7 @@ pub(crate) mod sketch_names;
 pub(crate) mod sketch_project;
 pub(crate) mod sketch_text_extrude;
 pub(crate) mod sketches;
+mod solved_relation;
 pub(crate) mod stored_results;
 #[cfg(test)]
 pub(crate) mod test_support;
@@ -90,7 +92,6 @@ pub(crate) enum DesignFeatureFamily {
     SheetMetalRefold,
 }
 
-/// Return the canonical operation family for a selected feature kind.
 pub(crate) fn design_feature_family(
     kind: &crate::records::feature::scope::DesignFeatureKind,
 ) -> Option<DesignFeatureFamily> {
@@ -180,7 +181,6 @@ pub(crate) fn design_feature_family(
     }
 }
 
-/// Whether a feature of `kind` makes a box, a cylinder, a sphere, or a torus.
 pub(crate) const fn is_solid_primitive(
     kind: &crate::records::feature::scope::DesignFeatureKind,
 ) -> bool {
@@ -211,10 +211,6 @@ pub(crate) fn is_pattern_face_seed_group(
         && group.role() == crate::records::topology::extrude_selection::DesignOperandRole::ROLE_0X10
 }
 
-/// Return whether a Fillet or Chamfer scope stores a localized family name.
-///
-/// Canonical Fillet and Chamfer scopes require every selection to use a
-/// counted construction-operand group. Localized ones do not.
 fn is_localized_edge_treatment(
     scope: &crate::records::feature::scope::DesignParameterScope,
 ) -> bool {

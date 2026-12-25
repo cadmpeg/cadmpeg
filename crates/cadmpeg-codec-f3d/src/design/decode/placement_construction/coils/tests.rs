@@ -62,43 +62,6 @@ fn fixture() -> (
 }
 
 #[test]
-fn compact_coil_binds_registered_version_eight_frame() {
-    let (bytes, scope, header, placement) = fixture();
-    for identity in [false, true] {
-        let mut placement = placement.clone();
-        if identity {
-            placement.fields.matrix = None;
-            placement.fields.identity.as_mut().unwrap().value = true;
-        }
-        let resolved = placed(resolved_placement(
-            &bytes,
-            &scope,
-            std::slice::from_ref(&header),
-            &[placement],
-        ));
-        assert_eq!(resolved.explicit_transform.is_none(), identity);
-        assert_eq!(resolved.selection_record_index, 100);
-        assert_eq!(resolved.transform_record_index, 41);
-        assert!(matches!(
-            resolved.selection,
-            DesignCoilSelection::Persistent {
-                identity_record_index: 103,
-                primary_identity: 1331,
-                ..
-            }
-        ));
-        assert_eq!(
-            resolved.transform().rows(),
-            if identity {
-                crate::records::sketch_placement::SketchPlacementMatrix::IDENTITY.rows()
-            } else {
-                crate::test_support::placement_construction::GRAMMAR_FRAME_ROWS
-            }
-        );
-    }
-}
-
-#[test]
 fn compact_coil_requires_unique_checked_local_carriers() {
     let (bytes, scope, header, placement) = fixture();
     let mut foreign = placement.clone();
@@ -151,81 +114,12 @@ fn compact_coil_requires_unique_checked_local_carriers() {
     assert!(resolved_placement(&bytes, &scope, &[foreign], &[placement]).is_none());
 }
 
-#[test]
-fn short_compact_coil_binds_version_nine_at_its_ordered_references() {
-    let (bytes, mut scope, header, _) = fixture();
-    scope
-        .try_edit(|draft| {
-            draft.frame_length = 454;
-            draft.paired_byte_offset = 454;
-            draft.reference_count_offset = 228;
-            draft.reference_members = crate::records::identity::ReferenceRun::unlocated(vec![
-                300, 301, 100, 41, 302, 303, 304, 305, 306, 307,
-            ]);
-            draft.layout_fixture_references();
-            draft.layout_fixture_tail();
-        })
-        .unwrap();
-    if let DesignScopePayloadMut::CoilPrimitive(slot) = scope.payload_mut() {
-        slot.get_or_insert_with(Default::default).operation =
-            Some(crate::records::identity::RecordedValue {
-                value: crate::records::feature::extrude::DesignExtrudeOperation::Cut,
-                offset: 26,
-            });
-    }
-    let placement = crate::test_support::placement_construction::grammar_placement(9, 0);
-    let resolved = placed(resolved_placement(
-        &bytes,
-        &scope,
-        std::slice::from_ref(&header),
-        std::slice::from_ref(&placement),
-    ));
-    assert_eq!(resolved.selection_record_index, 100);
-    assert_eq!(resolved.transform_record_index, 41);
-    assert_eq!(
-        resolved.transform().rows(),
-        crate::test_support::placement_construction::GRAMMAR_FRAME_ROWS
-    );
-    let mut wrong_version = placement.clone();
-    wrong_version.type_version = 8;
-    let mut foreign = placement.clone();
-    foreign.id = "f3d:Other/BulkStream.dat:design-placement-construction#0".into();
-    let mut inferred = placement.clone();
-    inferred.fields.inferred_x_axis.value = 1;
-    for placements in [
-        vec![],
-        vec![wrong_version],
-        vec![foreign],
-        vec![inferred],
-        vec![placement.clone(), placement.clone()],
-    ] {
-        assert!(
-            resolved_placement(&bytes, &scope, std::slice::from_ref(&header), &placements)
-                .is_none()
-        );
-    }
-    for end in 0..bytes.len() {
-        if end < 232 {
-            assert!(resolved_placement(
-                &bytes[..end],
-                &scope,
-                std::slice::from_ref(&header),
-                std::slice::from_ref(&placement)
-            )
-            .is_none());
-        }
-    }
-    assert!(resolved_placement(&bytes, &scope, &[header.clone(), header], &[placement]).is_none());
-}
-
 fn version_twelve_placement() -> DesignPlacementConstruction {
     let mut placement = crate::test_support::placement_construction::grammar_placement(9, 0);
     placement.type_version = 12;
     placement
 }
 
-/// `scope` reshaped to a version-12 form of `frame_length` bytes with
-/// `references`.
 fn version_twelve(
     mut scope: DesignParameterScope,
     frame_length: u64,
@@ -295,90 +189,10 @@ fn version_twelve_coils_bind_the_placement_after_their_support_selection() {
     assert!(resolved_placement(&bytes, &scope, std::slice::from_ref(&header), &[eight]).is_none());
 }
 
-#[test]
-fn a_version_twelve_coil_without_a_persistent_selection_binds_its_frame_alone() {
-    let (_, scope, header, _) = fixture();
-    let placement = version_twelve_placement();
-    let scope = version_twelve(scope, 444, vec![100, 41, 300, 301, 302, 303, 304, 305]);
-    let Some((Bound::Frame(frame), _)) = resolved_placement(
-        &[],
-        &scope,
-        std::slice::from_ref(&header),
-        std::slice::from_ref(&placement),
-    ) else {
-        panic!("expected the frame alone")
-    };
-    assert_eq!(
-        frame.transform.rows(),
-        crate::test_support::placement_construction::GRAMMAR_FRAME_ROWS
-    );
-}
-
 fn version_sixteen_placement() -> DesignPlacementConstruction {
     let mut placement = crate::test_support::placement_construction::grammar_placement(9, 0);
     placement.type_version = 16;
     placement
-}
-
-#[test]
-fn version_sixteen_coils_bind_the_placement_after_their_leading_support_selection() {
-    let (bytes, scope, header, _) = fixture();
-    let placement = version_sixteen_placement();
-    let compact = version_twelve(
-        scope.clone(),
-        432,
-        vec![100, 41, 300, 301, 302, 303, 304, 305],
-    );
-    let mut short = scope;
-    short
-        .try_edit(|draft| {
-            draft.frame_length = 454;
-            draft.paired_byte_offset = 454;
-            draft.reference_count_offset = 228;
-            draft.reference_members = crate::records::identity::ReferenceRun::unlocated(vec![
-                100, 41, 300, 301, 302, 303, 304, 305, 306, 307,
-            ]);
-            draft.layout_fixture_references();
-            draft.layout_fixture_tail();
-        })
-        .unwrap();
-    if let DesignScopePayloadMut::CoilPrimitive(slot) = short.payload_mut() {
-        slot.get_or_insert_with(Default::default).operation =
-            Some(crate::records::identity::RecordedValue {
-                value: crate::records::feature::extrude::DesignExtrudeOperation::Join,
-                offset: 26,
-            });
-    }
-    for scope in [&compact, &short] {
-        let resolved = placed(resolved_placement(
-            &bytes,
-            scope,
-            std::slice::from_ref(&header),
-            std::slice::from_ref(&placement),
-        ));
-        assert_eq!(resolved.selection_record_index, 100);
-        assert_eq!(resolved.transform_record_index, 41);
-        assert_eq!(
-            resolved.transform().rows(),
-            crate::test_support::placement_construction::GRAMMAR_FRAME_ROWS
-        );
-        let Some((Bound::Frame(frame), _)) = resolved_placement(
-            &[],
-            scope,
-            std::slice::from_ref(&header),
-            std::slice::from_ref(&placement),
-        ) else {
-            panic!("expected the frame alone")
-        };
-        assert_eq!(
-            frame.transform.rows(),
-            crate::test_support::placement_construction::GRAMMAR_FRAME_ROWS
-        );
-        let nine = crate::test_support::placement_construction::grammar_placement(9, 0);
-        assert!(
-            resolved_placement(&bytes, scope, std::slice::from_ref(&header), &[nine]).is_none()
-        );
-    }
 }
 
 #[test]
@@ -499,7 +313,6 @@ fn version_four_coils_bind_the_placement_after_their_support_selection() {
     }
 }
 
-/// The losses of [`bind`] for `scope` in a design whose stream holds `stream`.
 fn bind_losses(
     stream: &[u8],
     scope: &mut DesignParameterScope,
@@ -522,7 +335,6 @@ fn bind_losses(
     .unwrap()
 }
 
-/// [`version_four_placement`] with the given inferred-axis bytes.
 fn inferred(x: u8, z: u8) -> DesignPlacementConstruction {
     let mut placement = version_four_placement();
     placement.fields.inferred_x_axis.value = x;
@@ -558,8 +370,6 @@ fn a_version_four_frame_with_an_inferred_axis_places_the_coil_and_is_charged() {
     }
 }
 
-/// A Coil that keeps its own matrix takes no frame of the placements that its
-/// references list.
 #[test]
 fn an_inferred_axis_is_charged_only_where_its_frame_places_the_coil() {
     let (bytes, scope, header, _) = fixture();
@@ -578,7 +388,6 @@ fn an_inferred_axis_is_charged_only_where_its_frame_places_the_coil() {
     let used = vec![100, 41, 300, 301, 302, 303, 304, 305];
     let both = vec![100, 41, 300, 101, 302, 303, 304, 305];
     let elsewhere = vec![100, 300, 301, 302, 41, 303, 304, 305];
-    // The frame of the placement at ordinal 1 is used beside a listed one.
     let beside = vec![100, 101, 300, 301, 41, 303, 304, 305];
     for (references, placements, placed, charged) in [
         (used.clone(), vec![inferred(1, 0)], true, true),

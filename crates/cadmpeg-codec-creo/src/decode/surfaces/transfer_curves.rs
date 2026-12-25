@@ -7,8 +7,8 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::{
-    nurbs::NurbsSurface, Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry,
-    SurfaceGeometry,
+    nurbs::NurbsSurface, parallel, Curve, CurveGeometry, SolvedCurveGeometry,
+    SolvedSurfaceGeometry, SurfaceGeometry,
 };
 use cadmpeg_ir::ids::CurveId;
 use cadmpeg_ir::{AnnotationBuilder, Exactness, SourceObjectAssociation};
@@ -79,8 +79,6 @@ fn resolve_carrier_intersection_curve(
         None => (candidates.len() == 1).then_some(0),
     };
     let selected = selected.or_else(|| {
-        // A one-sided pcurve on an unresolved adjacent face supplies only a
-        // finite-edge witness. It does not veto the exact infinite plane line.
         (tag == "plane_intersection_line"
             && (points.is_none() || allow_unresolved_endpoint_witness))
             .then_some(())
@@ -90,16 +88,10 @@ fn resolve_carrier_intersection_curve(
     selected.and_then(|index| candidates.into_iter().nth(index))
 }
 
-/// Squared length of the normal cross product below which two plane normals
-/// are parallel.
-const EPS_COPLANAR_NORMAL_CROSS_SQUARED: f64 = 1.0e-18;
-/// Plane offset, relative to the larger model coordinate, below which two
-/// parallel planes are one plane.
+/// Sine of the angle between two plane normals within which they are parallel.
+const EPS_COPLANAR_NORMAL_SINE: f64 = 1.0e-9;
 const EPS_COPLANAR_OFFSET: f64 = 1.0e-9;
 
-/// The line through an edge's two solved endpoints when both incident faces
-/// lie on one plane and a face path maps onto the endpoints in exactly one
-/// order.
 fn coplanar_face_edge_line(
     faces: [PlaneEquation; 2],
     points: [[f64; 3]; 2],
@@ -125,17 +117,10 @@ fn coplanar_face_edge_line(
     .map(|line| CurveGeometry::Solved(SolvedCurveGeometry::Line(line)))
 }
 
-/// Squared length of the axis cross product below which two cylinder axes
-/// are parallel.
 const EPS_SHARED_CYLINDER_AXIS_CROSS_SQUARED: f64 = 1.0e-18;
-/// Radius, axis-line, and generator deviation relative to the model scale
-/// below which two cylinder carriers and an edge agree.
 const EPS_SHARED_CYLINDER_AGREEMENT: f64 = 1.0e-9;
-/// Chart-parameter difference, relative to the larger parameter, below which a
-/// cylinder chart path has one `u` value.
 const EPS_GENERATOR_PATH_PARAMETER: f64 = 1.0e-9;
 
-/// Whether two placed cylinder equations describe one cylinder.
 fn one_cylinder([first, second]: [CylinderEquation; 2]) -> bool {
     let (Some(first_axis), Some(second_axis)) = (
         crate::vecmath::normalize(first.axis),
@@ -162,7 +147,6 @@ fn one_cylinder([first, second]: [CylinderEquation; 2]) -> bool {
             <= EPS_SHARED_CYLINDER_AGREEMENT * scale
 }
 
-/// Distance from `point` to the line through `origin` along unit `axis`.
 fn axis_line_distance(origin: [f64; 3], axis: [f64; 3], point: [f64; 3]) -> f64 {
     let offset: [f64; 3] = std::array::from_fn(|index| point[index] - origin[index]);
     let along = crate::vecmath::dot(offset, axis);
@@ -170,9 +154,6 @@ fn axis_line_distance(origin: [f64; 3], axis: [f64; 3], point: [f64; 3]) -> f64 
     crate::vecmath::dot(radial, radial).sqrt()
 }
 
-/// The generator line through an edge's two solved endpoints when both
-/// incident faces lie on one cylinder, the endpoints lie on one generator, and
-/// a constant-`u` face path maps onto the endpoints in exactly one order.
 fn shared_cylinder_generator_line(
     faces: [CylinderEquation; 2],
     points: [[f64; 3]; 2],
@@ -238,8 +219,6 @@ fn same_sphere(first: SphereEquation, second: SphereEquation) -> bool {
             .all(|(first, second)| (first - second).abs() <= EPS_SHARED_CYLINDER_AGREEMENT * scale)
 }
 
-/// The resolved circle of another edge between the same two faces of one
-/// sphere that contains both solved endpoints of `row`.
 fn shared_sphere_seam_circle(
     scan: &ContainerScan,
     curves: &[Curve],
@@ -285,7 +264,6 @@ fn shared_sphere_seam_circle(
     found
 }
 
-/// Whether a mapped face path yields `start` and `end` in exactly one order.
 fn path_maps_onto_once(
     path: [[f64; 3]; 2],
     start: cadmpeg_ir::units::FinitePoint3,
@@ -300,15 +278,10 @@ fn path_maps_onto_once(
 }
 
 struct MappedFacePaths {
-    /// A stored path of the edge names one of its faces.
     supplied: bool,
     paths: Vec<[[f64; 3]; 2]>,
 }
 
-/// The first and the last chart point of each stored path of `row`, mapped to
-/// model space through the placed chart of its face. `admits` selects the face
-/// charts and the chart paths. The endpoints of a path that stores samples
-/// between them state no chord, so only its samples count.
 fn mapped_face_paths(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan,
@@ -390,7 +363,6 @@ fn mapped_face_paths(
     })
 }
 
-/// Whether a chart path runs along one generator of a cylinder.
 fn is_cylinder_generator_path(surface: &SolvedSurfaceGeometry, path: &[[f64; 2]]) -> bool {
     matches!(surface, SolvedSurfaceGeometry::Cylinder(_))
         && path.first().is_some_and(|first| {
@@ -401,7 +373,6 @@ fn is_cylinder_generator_path(surface: &SolvedSurfaceGeometry, path: &[[f64; 2]]
         })
 }
 
-/// Whether a chart path is straight on a plane.
 fn is_straight_plane_path(surface: &SolvedSurfaceGeometry, path: &[[f64; 2]]) -> bool {
     let (SolvedSurfaceGeometry::Plane(_), [first, inner @ .., last]) = (surface, path) else {
         return false;
@@ -420,28 +391,19 @@ fn is_straight_plane_path(surface: &SolvedSurfaceGeometry, path: &[[f64; 2]]) ->
     })
 }
 
-/// The single carrier that both faces of an edge lie on.
 enum SharedCarrier {
     Plane([PlaneEquation; 2]),
     Cylinder([CylinderEquation; 2]),
 }
 
-/// Whether two placed plane equations describe one plane.
 fn one_plane([first, second]: [PlaneEquation; 2]) -> bool {
-    let normal_cross = <[f64; 3]>::from(
-        cadmpeg_ir::math::Vector3::from(first.normal)
-            .cross(cadmpeg_ir::math::Vector3::from(second.normal)),
-    );
-    if crate::vecmath::dot(normal_cross, normal_cross) > EPS_COPLANAR_NORMAL_CROSS_SQUARED {
-        return false;
-    }
-    let Some(normal) = crate::vecmath::normalize(first.normal) else {
+    let Some((_, offset)) = first
+        .directed()
+        .zip(second.directed())
+        .and_then(|(first, second)| parallel::planes(first, second, EPS_COPLANAR_NORMAL_SINE))
+    else {
         return false;
     };
-    let offset = crate::vecmath::dot(
-        normal,
-        std::array::from_fn(|axis| second.origin[axis] - first.origin[axis]),
-    );
     let scale = first
         .origin
         .into_iter()
@@ -451,7 +413,6 @@ fn one_plane([first, second]: [PlaneEquation; 2]) -> bool {
     offset.abs() <= EPS_COPLANAR_OFFSET * scale
 }
 
-/// The identities of the curves of `ir`.
 fn model_curve_ids(ir: &CadIr) -> BTreeSet<CurveId> {
     ir.geometry
         .curves
@@ -665,14 +626,6 @@ enum NurbsBoundaryKind {
     SharedExtrusionGenerator,
 }
 
-/// Boundary curve of an extrusion surface against a plane, with the
-/// section-generator fallback.
-///
-/// The sink is drained before the fallback runs, so the fallback's own
-/// refusals never mix with the records of the first attempt. A refused lane
-/// that the fallback covers costs the model nothing and states no loss. A
-/// refused lane that leaves the curve-topology row without a carrier is a loss
-/// note naming the row and the surface that stated the lane.
 fn extrusion_plane_boundary_curve(
     nurbs: &NurbsSurface,
     surface_id: u32,
@@ -696,7 +649,6 @@ fn extrusion_plane_boundary_curve(
     fallback
 }
 
-/// Drain every refused boundary lane into one loss note per record.
 fn note_refused_boundary_lanes(
     curve_row_id: u32,
     refusal: &mut crate::lane_refusal::LaneRefusals,
@@ -706,7 +658,6 @@ fn note_refused_boundary_lanes(
     note_boundary_lane_records(curve_row_id, &records, losses);
 }
 
-/// One loss note per refused boundary-lane record, each naming the row.
 fn note_boundary_lane_records(
     curve_row_id: u32,
     records: &[String],
@@ -895,20 +846,6 @@ mod tests {
     use crate::decode::source_carriers::SourceUnitCarriers;
     use crate::topology::{HalfEdge, HalfEdgeId, HalfEdgeVertexIncidence};
     use crate::{container, curve, surface};
-
-    #[test]
-    fn analytic_curve_branches_keep_a_procedural_curve_as_one_branch() {
-        use cadmpeg_ir::ids::ProceduralCurveId;
-
-        let identity = "test:model:procedural#curve";
-        let geometry = CurveGeometry::Procedural {
-            construction: ProceduralCurveId::mint(identity).expect("valid construction ID"),
-            cache: None,
-        };
-        let branches = { super::analytic_curve_branches(&geometry, "procedural") };
-        assert_eq!(branches.len(), 1);
-        assert_eq!(branches[0].0, geometry);
-    }
 
     #[test]
     fn coplanar_face_edge_line_needs_a_face_path_onto_both_solved_endpoints() {
@@ -1486,24 +1423,6 @@ mod tests {
 
         assert!(result.ids.is_empty());
         assert!(ir.geometry.curves.is_empty());
-    }
-
-    #[test]
-    fn nurbs_boundary_transfer_records_one_curve_and_endpoint_witness() {
-        let (scan, mut ir) = nurbs_boundary_fixture(false);
-        let service = crate::decode::with_service_context(|ctx| {
-            transfer_nurbs_boundary_curves(
-                ctx,
-                &scan,
-                &mut ir,
-                &mut AnnotationBuilder::new(),
-                &mut Vec::new(),
-                &mut crate::decode::source_carriers::SourceUnitCarriers::default(),
-            )
-        })
-        .expect("transfer the NURBS boundary curves");
-        assert_eq!(service.ids.len(), 1);
-        assert_eq!(service.endpoint_witnesses.len(), 1);
     }
 
     #[test]

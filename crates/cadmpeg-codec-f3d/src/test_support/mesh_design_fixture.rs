@@ -17,13 +17,10 @@ const TEXTURES: u32 = 101;
 const COLLECTION_OWNER: u32 = 102;
 const BODY_OWNER: u32 = 103;
 const IMPORT_SCOPE: u32 = 104;
-/// A scope that the design does not store as a `Base Mesh Feature`.
 const OPERATION_SCOPE: u32 = 105;
-/// A `Mesh` scope and the mesh record that it stores.
 const INLINE_SCOPE_RECORD: u32 = 106;
 const INLINE_MESH_RECORD: u32 = 107;
 const TEXTURE_FILENAME_RECORD: u32 = 108;
-/// The body at list position `n` holds the records from `BODIES + 20 * n`.
 const BODIES: u32 = 200;
 const RECORDS_PER_BODY: u32 = 20;
 
@@ -48,8 +45,6 @@ const INLINE_SCOPE: usize = 17;
 const INLINE_MESH: usize = 18;
 const TEXTURE_FILENAME: usize = 19;
 
-/// Type GUID, base-type GUID, version and add-in of each record type, in the
-/// order of the indices above.
 const TYPES: [(&str, &str, u32, &str); 20] = [
     (
         "A1BAA3F6-4B67-4A0D-BACC-75F38A2230F3",
@@ -173,48 +168,31 @@ const TYPES: [(&str, &str, u32, &str); 20] = [
     ),
 ];
 
-/// The scope that a mesh body names.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum BodyScope {
-    /// The import scope, which lists the body.
     Import,
-    /// The scope of an operation that makes the body.
     Operation,
 }
 
-/// The Scene record that a mesh body names.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum BodyScene {
-    /// The Scene node, which names the Scene state.
     Node,
-    /// The Scene state itself.
     State,
 }
 
-/// One mesh body record and the geometry state that its GUID slot names. The
-/// mesh of a state is one triangle whose legs are `size` centimetres.
 #[derive(Clone, Copy)]
 pub(crate) struct MeshBodyCase {
     pub(crate) size: f32,
-    /// The leg of the state before the last operation, whose GUID and
-    /// entry-name records stay in the segment.
     pub(crate) earlier: Option<f32>,
-    /// Whether the collection lists the body.
     pub(crate) listed: bool,
     pub(crate) scope: BodyScope,
     pub(crate) scene: BodyScene,
-    /// Whether the wrapper that the body names is stored.
     pub(crate) wrapped: bool,
-    /// Whether a `GenerateFaceGroups` scope names the current state and then
-    /// the earlier one.
     pub(crate) face_groups: bool,
-    /// The leg of the state from which a `MeshReduce` scope made the earlier
-    /// one.
     pub(crate) reduced: Option<f32>,
 }
 
 impl MeshBodyCase {
-    /// An imported body that no operation changed.
     pub(crate) const fn imported(size: f32) -> Self {
         Self {
             size,
@@ -236,7 +214,6 @@ struct Stream {
 }
 
 impl Stream {
-    /// Append one record of type `kind`: its header, then `payload`.
     fn push(&mut self, kind: usize, index: u32, payload: &[u8]) {
         let mut record = Vec::new();
         indexed_header(&mut record, tag(kind), index);
@@ -244,7 +221,6 @@ impl Stream {
         self.push_record(kind, index, &record);
     }
 
-    /// Append the complete record `record` of type `kind`.
     fn push_record(&mut self, kind: usize, index: u32, record: &[u8]) {
         let offset = u64::try_from(self.bulk.len()).expect("record offset");
         self.records.push((u64::from(index), offset));
@@ -261,7 +237,6 @@ fn tag(kind: usize) -> [u8; 3] {
         .expect("three digits")
 }
 
-/// `count` zero bytes and one reference.
 fn reference_after(count: usize, target: u32) -> Vec<u8> {
     let mut out = vec![0; count];
     push_marked_reference(&mut out, target);
@@ -276,7 +251,6 @@ fn counted(out: &mut Vec<u8>, targets: &[u32]) {
     }
 }
 
-/// The Scene footer without bounds.
 fn unset_footer() -> Vec<u8> {
     let mut footer = vec![0xff; 50];
     footer[0] = 1;
@@ -290,7 +264,6 @@ fn unset_footer() -> Vec<u8> {
     footer
 }
 
-/// The GUID text of geometry state `ordinal`; the archive entry has it too.
 fn state_guid(ordinal: u32) -> String {
     format!("AAAAAAAA-BBBB-4CCC-8DDD-{ordinal:012}")
 }
@@ -326,7 +299,6 @@ fn chunk(kind: u32, body: &[u8]) -> Vec<u8> {
     out
 }
 
-/// A stream chunk in the stored mode: its bytes follow uncompressed.
 fn stored_stream(descriptor: &[u8], payload: &[u8]) -> Vec<u8> {
     let mut body = u16::try_from(descriptor.len())
         .expect("descriptor length")
@@ -340,12 +312,10 @@ fn stored_stream(descriptor: &[u8], payload: &[u8]) -> Vec<u8> {
     chunk(4, &body)
 }
 
-/// The container of the triangle (0, 0, 0), (size, 0, 0), (0, size, 0).
 fn container(ordinal: u32, size: f32) -> Vec<u8> {
     let mut property = field(1, b"fusion_uuid");
     property.extend(field(3, state_guid(ordinal).as_bytes()));
     let mut registry = field(8, &property);
-    // Field 9: no face groups.
     registry.extend_from_slice(&[9 << 3, 0]);
     registry.extend(field(12, b"f14c5fd0-4831-41dc-802d-145a4a5fb6bd"));
     registry.extend(field(21, b"v"));
@@ -379,7 +349,6 @@ fn container(ordinal: u32, size: f32) -> Vec<u8> {
     out
 }
 
-/// The records of the geometry state with GUID record `guid`.
 fn push_state(stream: &mut Stream, guid: u32) {
     let entry = guid + 1;
     let mut payload = reference_after(10, guid);
@@ -453,7 +422,6 @@ fn push_body(stream: &mut Stream, first: u32, case: MeshBodyCase) {
     stream.push(AUXILIARY, auxiliary, &[]);
 }
 
-/// The `Base Mesh Feature` scope that lists `bodies`.
 fn push_import_scope(stream: &mut Stream, bodies: &[u32]) {
     let mut payload = vec![0; 10];
     counted(&mut payload, bodies);
@@ -470,8 +438,6 @@ fn push_import_scope(stream: &mut Stream, bodies: &[u32]) {
     stream.push(SCOPE, IMPORT_SCOPE, &payload);
 }
 
-/// The `GenerateFaceGroups` scope `index`, whose first mesh reference names the
-/// GUID record `related` and whose second names `source`.
 fn push_face_groups(stream: &mut Stream, index: u32, related: u32, source: u32) {
     let mut payload = reference_after(10, BODY_OWNER);
     payload.extend(reference_after(1, BODY_OWNER));
@@ -482,8 +448,6 @@ fn push_face_groups(stream: &mut Stream, index: u32, related: u32, source: u32) 
     push_operation_scope(stream, FACE_GROUPS, "GenerateFaceGroups", index, payload);
 }
 
-/// The scope `index` of the operation `name`: its `prefix`, then the common
-/// scope payload.
 fn push_operation_scope(stream: &mut Stream, kind: usize, name: &str, index: u32, prefix: Vec<u8>) {
     let mut payload = prefix;
     push_marked_reference(&mut payload, BODY_OWNER);
@@ -502,19 +466,14 @@ fn push_operation_scope(stream: &mut Stream, kind: usize, name: &str, index: u32
     stream.push(kind, index, &payload);
 }
 
-/// An archive whose Design stores `cases` and the container of each state.
 pub(crate) fn f3d_with_mesh_bodies(cases: &[MeshBodyCase]) -> Vec<u8> {
     archive(cases, false, None)
 }
 
-/// [`f3d_with_mesh_bodies`] with a `Mesh` scope after the import scope. It
-/// stores the tetrahedron of the inline-mesh fixture in the Design stream.
 pub(crate) fn f3d_with_mesh_bodies_and_inline_mesh(cases: &[MeshBodyCase]) -> Vec<u8> {
     archive(cases, true, None)
 }
 
-/// An archive with one mesh body whose texture table names the file
-/// `filename`. The archive holds `image` as that file, where stated.
 pub(crate) fn f3d_with_textured_mesh(filename: &str, image: Option<&[u8]>) -> Vec<u8> {
     archive(
         &[MeshBodyCase::imported(1.0)],

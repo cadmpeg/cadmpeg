@@ -17,7 +17,6 @@ use cadmpeg_ir::math::point_grid::PointGrid;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::math::Vector3;
 
-/// The roles a group that a Loft section-list entry names can have.
 pub(crate) const LOFT_SECTION_ROLES: [DesignOperandRole; 4] = [
     DesignOperandRole::PROFILE,
     DesignOperandRole::ROLE_0X43,
@@ -25,23 +24,15 @@ pub(crate) const LOFT_SECTION_ROLES: [DesignOperandRole; 4] = [
     DesignOperandRole::ROLE_0X21,
 ];
 
-/// The roles of a group that a Loft rail-list entry or the centerline reference
-/// names.
 pub(crate) const LOFT_RAIL_ROLES: [DesignOperandRole; 2] =
     [DesignOperandRole::ROLE_0X5, DesignOperandRole::ROLE_0X7];
 
 pub(crate) struct LoftGroups<'a> {
     pub(crate) sections: Vec<&'a DesignConstructionOperandGroup>,
     pub(crate) rails: Vec<&'a DesignConstructionOperandGroup>,
-    /// The group that the marked reference before the scope body names.
     pub(crate) centerline: Option<&'a DesignConstructionOperandGroup>,
 }
 
-/// The groups that the section list, the rail list and the centerline
-/// reference of a Loft name. Each list entry names one group, and the groups
-/// that no entry names are the existing-body group of a Boolean operation. A
-/// record of `unclosed` is a group of the scope whose frame does not close. It
-/// can stand for any group, and the result omits it.
 pub(crate) fn loft_groups<'a>(
     construction: &crate::records::feature::path_features::DesignLoftConstruction,
     groups: &[&'a DesignConstructionOperandGroup],
@@ -110,7 +101,6 @@ pub(crate) fn loft_groups<'a>(
         .iter()
         .filter(|group| !named.contains(&group.record_index))
         .collect::<Vec<_>>();
-    // A Boolean operation on a state with no body has no body to name.
     if bodies.len() > usize::from(construction.operation != DesignExtrudeOperation::NewBody)
         || bodies.iter().any(|group| {
             !matches!(
@@ -130,7 +120,6 @@ pub(crate) fn loft_groups<'a>(
     })
 }
 
-/// The angles or the knot parameters of the ends of an arc, an elliptical arc, or an open spline.
 fn spatial_curve_range(geometry: &SpatialSketchGeometry) -> Option<[f64; 2]> {
     match geometry {
         SpatialSketchGeometry::Arc {
@@ -149,7 +138,6 @@ fn spatial_curve_range(geometry: &SpatialSketchGeometry) -> Option<[f64; 2]> {
     }
 }
 
-/// The point of an arc, an ellipse, or a spline at an angle or a knot parameter.
 fn spatial_curve_point(
     ctx: &DecodeContext<'_>,
     geometry: &SpatialSketchGeometry,
@@ -210,8 +198,6 @@ fn spatial_sketch_entity_endpoints(
     Ok(start.zip(end).map(|(start, end)| [start, end]))
 }
 
-/// Closed profiles of one spatial sketch, or `None` when the chain search
-/// exhausts `budget`.
 pub(in crate::design) fn closed_spatial_sketch_profiles(
     ctx: &DecodeContext<'_>,
     entities: &[&crate::design::sketches::SpatialSketchEntity],
@@ -277,7 +263,6 @@ pub(in crate::design) fn closed_spatial_sketch_profiles(
         for link in &uses {
             let (entity, ends) = &edges[link.curve];
             points.push(ends[usize::from(link.reversed)]);
-            // Two joints span no plane; the middle of an arc or a spline does.
             if uses.len() == 2 {
                 if let Some([start, end]) = spatial_curve_range(&entity.geometry) {
                     let middle = f64::midpoint(start, end);

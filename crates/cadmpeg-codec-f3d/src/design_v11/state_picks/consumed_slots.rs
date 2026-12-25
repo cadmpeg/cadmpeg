@@ -13,10 +13,7 @@ use cadmpeg_ir::Exactness;
 
 use super::{entity_matches_slot, EntityKind, FastMap, FastSet, LiveState, ScopeStates};
 
-/// The consumed bodies of the history heads, and the topology that gives the
-/// owner of a slot.
 pub(super) struct ConsumedSlots<'a> {
-    /// Indexes into the body pool of the states.
     bodies: Vec<usize>,
     topologies: Vec<&'a Topology>,
     owners: OnceLock<Owners<'a>>,
@@ -38,11 +35,6 @@ impl<'a> ConsumedSlots<'a> {
         }
     }
 
-    /// Whether `(kind, slot)`, which no state in `stored` holds, belongs to a
-    /// consumed body that they omit too. `Derived` when the stored topology
-    /// names one such body as its owner. `Inferred` when the topology gives no
-    /// single owner, and either one of the owners is such a body, or one such
-    /// body of the same BREP is in every state that holds the slot.
     pub(super) fn holds(
         &self,
         states: &ScopeStates<'_>,
@@ -109,7 +101,6 @@ impl<'a> ConsumedSlots<'a> {
     }
 }
 
-/// The part of an entity id before its slot.
 fn namespace(id: &str) -> Option<&str> {
     id.rsplit_once('#').map(|(space, _)| space)
 }
@@ -127,7 +118,6 @@ enum Level {
 
 type Record<'a> = (Level, &'a str);
 
-/// The records that own each topology record in one or more topologies.
 struct Owners<'a>(FastMap<Record<'a>, Vec<Record<'a>>>);
 
 impl<'a> Owners<'a> {
@@ -192,8 +182,6 @@ impl<'a> Owners<'a> {
         }
     }
 
-    /// The bodies that the ownership chains of the entity end at, or none
-    /// where a chain ends before a body.
     fn bodies(&self, kind: EntityKind, id: &'a str) -> Vec<&'a str> {
         let level = match kind {
             EntityKind::Body => Level::Body,

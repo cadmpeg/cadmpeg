@@ -2,7 +2,6 @@
 //! Hole, split, round, and positional cylinders and cones.
 
 use crate::decode::source_carriers::SurfaceRecord;
-use crate::feature::rows::agreed_feature_affected_ids;
 use crate::feature::schema::SchemaClass;
 use crate::vecmath::normalize;
 use crate::vecmath::unit_length;
@@ -16,13 +15,11 @@ use cadmpeg_ir::{AnnotationBuilder, Exactness};
 
 use crate::container::ContainerScan;
 
-use super::super::feature_history::dependencies::{
-    agreed_feature_replay_geometry_ids, has_feature_affected_ids,
-};
 use super::super::feature_history::draft::section_sweep_allows_linear_extrusion;
 use super::super::feature_history::round::{
     round_constant_radius, round_support_envelope_cylinder, slot_fillet_cylinder,
 };
+use super::super::feature_history::selections::agreed_feature_geometry_ids;
 use super::super::holes::counterbore::{
     counterbore_dimension_tuple_matches_radius, counterbore_dimensions,
     counterbore_patch_geometries,
@@ -38,9 +35,7 @@ use crate::decode::sketch_transfer::recipe::{
 };
 use crate::vecmath::dot;
 
-/// Positional residual tolerance for reconstructed cylinders.
 const EPS_CYLINDER_POSITION: f64 = 1.0e-8;
-/// General reconstructed cylinder geometry tolerance.
 const EPS_CYLINDER_GEOMETRY: f64 = 1.0e-9;
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -169,22 +164,12 @@ pub(in super::super) fn transfer_constrained_slot_fillet_cylinders(
     }
     let mut transferred = 0;
     for feature_id in round_feature_ids {
-        let named = agreed_feature_affected_ids(
+        let Some(affected) = agreed_feature_geometry_ids(
             &scan.features.affected_ids,
+            &scan.features.replay_affected_ids,
             feature_id,
-            crate::feature::rows::AffectedIdKind::Geometry,
-        );
-        let named_present = has_feature_affected_ids(
-            &scan.features.affected_ids,
-            feature_id,
-            crate::feature::rows::AffectedIdKind::Geometry,
-        );
-        let replay =
-            agreed_feature_replay_geometry_ids(&scan.features.replay_affected_ids, feature_id);
-        let affected = match (named, replay) {
-            (Some(ids), _) => ids,
-            (None, Some(ids)) if !named_present => ids,
-            _ => continue,
+        ) else {
+            continue;
         };
         let Some((cap_ids, support_ids)) = affected.split_at_checked(2) else {
             continue;
@@ -288,8 +273,6 @@ pub(in super::super) fn report_unresolved_round_carriers(
     }
 }
 
-/// Admit the cylinder that cap outlines give one visible-geometry row, unless
-/// the model already holds that surface.
 fn admit_cap_outline_cylinder(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     ir: &mut CadIr,
@@ -1066,13 +1049,6 @@ pub(in super::super) fn transfer_positional_cylinders(
                 }
             }
         }
-        // Section-cut rows can use the same type-24 selector and scalar-frame
-        // shape as a repeated-diameter round. The row body alone does not
-        // establish a cylinder carrier in that feature context; section
-        // geometry transfer owns the interpretation.
-        // The same type-24 shape is only a neutral cylinder for class 913
-        // when its complete generated set proves one constant radius or this
-        // row has an independent cap/support-envelope cylinder proof.
         let bounded_rotation = record
             .positional_cylinder_frame()
             .filter(|frame| frame.parameter_bounds().is_some());
@@ -1177,8 +1153,6 @@ pub(in super::super) fn transfer_positional_cylinders(
         {
             continue;
         }
-        // The repair arm below and the transfer arm after it state the same
-        // carrier from the same frame.
         let cylinder_surface = cadmpeg_ir::geometry::analytic::CylinderSurface::new(
             frame.frame().finite_origin(),
             frame.frame().orthonormal_frame(),

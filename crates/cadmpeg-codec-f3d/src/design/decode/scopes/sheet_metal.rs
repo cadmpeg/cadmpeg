@@ -27,9 +27,6 @@ use crate::records::feature::sheet_metal::DesignFlangeSide;
 use crate::records::feature::sheet_metal::DesignSheetMetalHeightDatum;
 use cadmpeg_core::decode::View;
 
-/// The references of a scope that no role has taken. Its table lists the
-/// records in record-index order, so each role comes from the slot that names
-/// it, and every table entry has one role.
 struct Unclaimed(Vec<u32>);
 
 impl Unclaimed {
@@ -39,19 +36,15 @@ impl Unclaimed {
         Some(index)
     }
 
-    /// The record that the marked reference at `at` in `bytes` names.
     fn marked(&mut self, bytes: &[u8], at: usize) -> Option<u32> {
         self.claim(marked_record_reference(bytes, at)?)
     }
 
-    /// The recipe-backed operand of `group`: the record three after it.
     fn operand(&mut self, group: u32) -> Option<u32> {
         self.claim(group.checked_add(3)?)
     }
 }
 
-/// Material side stored in the two Boolean bytes of a `Face` or `BaseFlange`
-/// scope frame, or `None` when the frame stores no admitted pair.
 pub(super) fn flange_side(
     bytes: &[u8],
     start: usize,
@@ -123,10 +116,6 @@ pub(super) fn exact_base_flange_operation(
 /// makes every marked slot name a record the ordered reference table lists.
 const SHEET_METAL_HEADER_SHIFTS: [usize; 2] = [0, 4];
 
-/// Largest width-distance parameter-owner count a sheet-metal edge-width mode adds.
-///
-/// The full-edge mode adds none, the symmetric mode one, and the two-sided mode
-/// two. A higher count belongs to a frame form this reader does not account for.
 // resource-cap: MAX_EDGE_WIDTH_DISTANCE_OWNERS = 1
 const MAX_EDGE_WIDTH_DISTANCE_OWNERS: usize = 2;
 
@@ -138,9 +127,6 @@ pub(super) fn exact_edge_flange_operation(
     paired_class_tag: &str,
     references: &[u32],
 ) -> Option<DesignEdgeFlangeOperation> {
-    // The legacy form is keyed by both class tags. The current form recovers
-    // its optional header shift by agreement, so a frame that reads under more
-    // than one candidate is refused as ambiguous.
     let mut resolved = None;
     let classed_candidates = match (class_tag, paired_class_tag) {
         ("325", "258") | ("334", "257") => [
@@ -437,7 +423,6 @@ const LEGACY_CLASS286_SINGLE_EDGE_FLANGE_LAYOUT: LegacyEdgeFlangeLayout = Legacy
     result_trailers: &[0],
 };
 
-/// Read one exact classed `EdgeFlange` form.
 fn legacy_edge_flange_operation_at(
     bytes: &[u8],
     start: usize,
@@ -478,7 +463,6 @@ fn legacy_edge_flange_operation_at(
     {
         return None;
     }
-    // Each static layout lists at most five result references.
     let mut result_record_indices = [None; 5];
     for (ordinal, expected_trailer) in layout.result_trailers.iter().enumerate() {
         let result_offset = layout
@@ -563,8 +547,6 @@ fn legacy_edge_flange_operation_at(
     })
 }
 
-/// The slots of one edge that the fixed operation sections of the distance form
-/// and the to-object form store at the same places.
 struct SingleEdgeSlots {
     bend_position: DesignBendPosition,
     edge_wrapper: u32,
@@ -578,7 +560,6 @@ struct SingleEdgeSlots {
 }
 
 impl SingleEdgeSlots {
-    /// Read the slots of the section at `common`, where it selects one edge.
     fn read(bytes: &[u8], common: usize, unclaimed: &mut Unclaimed) -> Option<Self> {
         let bend_position = DesignBendPosition::from_code(View::u32_le_at(bytes, common)?);
         if View::u32_le_at(bytes, common.checked_add(edge_flange::EDGE_COUNT)?)? != 1 {
@@ -614,8 +595,6 @@ impl SingleEdgeSlots {
         })
     }
 
-    /// The edge whose groups are `aggregate_group` and `edge_group`. Gives the
-    /// operands of both groups their roles.
     fn edge(
         &self,
         aggregate_group: u32,
@@ -647,8 +626,6 @@ impl SingleEdgeSlots {
     }
 }
 
-/// Read the `EdgeFlange` fixed operation section for one candidate header shift
-/// and refuse the candidate unless every slot agrees.
 fn edge_flange_operation_at(
     bytes: &[u8],
     start: usize,
@@ -670,13 +647,9 @@ fn edge_flange_operation_at(
         return None;
     }
     let common = start.checked_add(85)?.checked_add(header_shift)?;
-    // Every reference the fixed section names is removed from this pool, so the
-    // entries that remain at the end are exactly the unclaimed ones.
     let mut unclaimed = Unclaimed(references.to_vec());
     let slots = SingleEdgeSlots::read(bytes, common, &mut unclaimed)?;
     let result_count = usize::try_from(slots.result_count).ok()?;
-    // The aggregate-group and role-`0x08` group slots close the section after the
-    // result-record run, so they also confirm the recovered result count.
     let aggregate_slot = slots
         .thickness_copy_offset
         .checked_add(22)?
@@ -710,8 +683,6 @@ fn edge_flange_operation_at(
     slots.operation(DesignEdgeFlangeSelection::try_new(shape, aggregate_group).ok()?)
 }
 
-/// Read the single-edge `EdgeFlange` form whose height is measured from a
-/// selected construction entity.
 fn edge_flange_to_object_operation_at(
     bytes: &[u8],
     start: usize,
@@ -719,11 +690,6 @@ fn edge_flange_to_object_operation_at(
     references: &[u32],
     header_shift: usize,
 ) -> Option<DesignEdgeFlangeOperation> {
-    // This form has one target group and one target entity-selection operand in
-    // addition to the distance form's roles. The two marked references between
-    // the target group and the aggregate group are fixed-frame references, not
-    // entries in the scope's ordered reference table, and are retained as
-    // native references for rewrite.
     if references.len() != 11 {
         return None;
     }

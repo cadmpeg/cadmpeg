@@ -17,7 +17,6 @@ use crate::records::topology::extrude_selection::{
 };
 use std::collections::HashSet;
 
-/// The face groups that end the extent.
 fn terminations(extent: DesignExtrudeExtent) -> usize {
     match extent {
         DesignExtrudeExtent::OneSidedToFace
@@ -110,12 +109,6 @@ pub(in crate::design) fn assign_extrude_face_roles(
     }
 }
 
-/// Return the group that the seventh slot of a one-sided through-all Extrude
-/// names to the start faces, when one of its members selects a face and the
-/// scope has no other start group.
-///
-/// `selections` gives each face-recipe or entity-selection operand by its id,
-/// the record of its scope, and the record of its group.
 pub(crate) fn restore_extrude_start_groups<'a>(
     scopes: &[DesignParameterScope],
     groups: &mut [DesignConstructionOperandGroup],

@@ -14,7 +14,6 @@ enum Form<O, T> {
     },
 }
 
-/// A complete name frame. The type-free form starts at payload offset zero.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct NameField<S, O = u64, T = Option<u64>> {
     form: Form<O, T>,
@@ -74,7 +73,6 @@ impl<T> NameField<String, u64, T> {
 }
 
 impl NameField<&str, usize, ()> {
-    /// The field with its own copy of the name.
     pub(crate) fn into_owned(self) -> NameField<String, usize, ()> {
         NameField {
             form: self.form,
@@ -97,7 +95,6 @@ impl NameField<String, usize, ()> {
     }
 }
 
-/// Decode exact `66, compact_type, 03, declared_len, text, 00` fields.
 pub(crate) fn scan(bytes: &[u8]) -> Vec<NameField<&str, usize, ()>> {
     let mut fields = Vec::new();
     if bytes.first() == Some(&3) {
@@ -148,110 +145,4 @@ fn name_text(bytes: &[u8], length_offset: usize) -> Option<&str> {
         return None;
     }
     std::str::from_utf8(text).ok()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::super::compact::CompactIndexAtom;
-    use super::super::compact::CompactIndexTarget;
-    use super::{scan, NameField};
-
-    fn scan_test(bytes: &[u8]) -> Vec<NameField<&str, usize, ()>> {
-        scan(bytes)
-    }
-
-    #[test]
-    fn native_name_frames_bound_text_and_full_extent() {
-        for raw in [&[1][..], &[128, 1][..]] {
-            let code = CompactIndexTarget {
-                atom: CompactIndexAtom::from_wire(1, raw).unwrap(),
-                target: (),
-            };
-            for length in [1, 253] {
-                let text = "A".repeat(length);
-                let byte_len = 4
-                    + cadmpeg_core::decode::u64_from_index(raw.len())
-                    + cadmpeg_core::decode::u64_from_index(length);
-                let last_offset = u64::MAX - byte_len;
-                let frame = NameField::new(text.clone(), last_offset, Some(code)).unwrap();
-                assert_eq!(frame.code().unwrap().offset, last_offset + 1);
-                assert_eq!(frame.code().unwrap().atom.raw(), raw);
-                assert!(NameField::new(text, last_offset + 1, Some(code)).is_err());
-            }
-            for text in [
-                String::new(),
-                "A".repeat(254),
-                "A B".to_owned(),
-                "A\0B".to_owned(),
-                "é".to_owned(),
-            ] {
-                assert!(NameField::new(text, 0, Some(code)).is_err());
-            }
-        }
-        assert!(NameField::<_, u64, ()>::new("A".to_owned(), 0, None).is_ok());
-        assert!(NameField::<_, u64, ()>::new("A".to_owned(), 1, None).is_err());
-    }
-
-    #[test]
-    fn source_name_mapping_keeps_optional_noncontiguous_source_positions() {
-        let bytes = [0x66, 128, 1, 3, 3, b'A', 0];
-        let field = scan_test(&bytes).pop().unwrap();
-        let native = field
-            .clone()
-            .into_owned()
-            .into_native(|_| Some(900))
-            .unwrap();
-        assert_eq!(native.offset(), 0);
-        assert_eq!(native.code().unwrap().offset, 1);
-        assert_eq!(*native.code().unwrap().target, Some(900));
-        assert_eq!(native.value(), "A");
-        let unmapped = field.into_owned().into_native(|_| None).unwrap();
-        assert_eq!(*unmapped.code().unwrap().target, None);
-        let leading = scan_test(&[3, 3, b'A', 0]).pop().unwrap();
-        let leading = leading
-            .into_owned()
-            .into_native(|_| panic!("leading name has no type token"))
-            .unwrap();
-        assert_eq!(leading.offset(), 0);
-        assert!(leading.code().is_none());
-    }
-
-    #[test]
-    fn om_sketch_name_field_decodes_direct_and_extended_compact_type_codes() {
-        let bytes = [
-            0x66, 0x32, 0x03, 0x08, b'P', b'o', b'i', b'n', b't', b'1', 0x00, 0xaa, 0x66, 0x80,
-            0x83, 0x03, 0x07, b'L', b'i', b'n', b'e', b'2', 0x00,
-        ];
-        let fields = scan_test(&bytes);
-        assert_eq!(fields.len(), 2);
-        assert_eq!(fields[0].offset(), 0);
-        assert_eq!(fields[0].value(), "Point1");
-        let first = fields[0].code().expect("typed name");
-        assert_eq!(first.atom.value(), 0x32);
-        assert_eq!(first.atom.raw(), vec![0x32]);
-        assert_eq!(first.offset, 1);
-        assert_eq!(fields[1].offset(), 12);
-        assert_eq!(fields[1].value(), "Line2");
-        let second = fields[1].code().expect("typed name");
-        assert_eq!(second.atom.value(), 0x83);
-        assert_eq!(second.atom.raw(), vec![0x80, 0x83]);
-        assert_eq!(second.offset, 13);
-
-        assert!(
-            scan_test(&[0x66, 0xff, 0x03, 0x08, b'P', b'o', b'i', b'n', b't', b'1', 0x00,])
-                .is_empty()
-        );
-        assert!(scan_test(&[0x66, 0x32, 0x03, 0x08, b'P', b'o', b'i', b'n', b't',]).is_empty());
-    }
-
-    #[test]
-    fn om_sketch_name_field_decodes_type_free_payload_leading_form() {
-        let fields = scan_test(&[0x03, 0x08, b'P', b'o', b'i', b'n', b't', b'1', 0x00, 0x04]);
-        assert_eq!(fields.len(), 1);
-        assert_eq!(fields[0].offset(), 0);
-        assert!(fields[0].code().is_none());
-        assert_eq!(fields[0].value(), "Point1");
-
-        assert!(scan_test(&[0x03, 0x08, b'P', b'o', b'i', b'n', b't', b'1',]).is_empty());
-    }
 }

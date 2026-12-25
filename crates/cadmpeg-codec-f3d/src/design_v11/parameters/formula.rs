@@ -145,7 +145,6 @@ enum Paren {
     },
 }
 
-/// The tree of the Fusion arithmetic `source`, whose names are those of `placed`.
 fn arithmetic(source: &str, placed: &[(Range<usize>, ParameterRef)]) -> Option<Node<ParameterRef>> {
     let mut text = String::new();
     let mut names = placed.iter().enumerate().peekable();
@@ -206,7 +205,6 @@ fn arithmetic(source: &str, placed: &[(Range<usize>, ParameterRef)]) -> Option<N
                     multiple: false,
                 } = stack.pop()?
                 {
-                    // Fusion's one-argument min and max are identities.
                     text.replace_range(offset..offset + 3, "   ");
                 }
                 text.push(')');
@@ -239,7 +237,6 @@ fn arithmetic(source: &str, placed: &[(Range<usize>, ParameterRef)]) -> Option<N
     parse(&text, &references, &[]).ok()
 }
 
-/// Parameter records and configuration cells use the same Fusion grammar.
 pub(crate) fn print<'a>(
     expression: &Expression,
     name: &impl Fn(&ParameterId) -> Option<&'a str>,

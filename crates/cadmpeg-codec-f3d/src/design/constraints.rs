@@ -31,8 +31,6 @@ use std::collections::{HashMap, HashSet};
 const EPS_CONSTRAINTS_EXACT_RECTANGULAR_PATTERN_E9: f64 = 1.0e-9;
 const EPS_CONSTRAINTS_SCALAR_CLOSE_E9: f64 = 1.0e-9;
 
-/// Project each native relation as an exact atomic constraint or an explicitly
-/// native aggregate when its semantic members do not prove neutral loci.
 pub(crate) fn project_sketch_constraints(
     ctx: &DecodeContext<'_>,
     placements: &[DesignSketchPlacement],
@@ -40,23 +38,23 @@ pub(crate) fn project_sketch_constraints(
     (points, curves, texts): (&[SketchPoint], &[SketchCurveIdentity], &[SketchText]),
     relations: &[SketchRelation],
     entities: &[crate::design::sketches::SketchEntity],
+    linear_tolerance: f64,
 ) -> Result<Vec<crate::design::sketches::SketchConstraint>, CodecError> {
     use crate::design::sketches::SketchConstraintDefinition as Definition;
 
+    let with_entities = entities
+        .iter()
+        .map(|entity| &entity.sketch)
+        .collect::<HashSet<_>>();
     let mut sketches = HashMap::new();
     for placement in placements {
         let id = crate::record_ids::neutral_sketch_id(placement);
-        {}
-        if !entities.iter().any(|entity| entity.sketch == id) {
-            continue;
+        if let Some(owner) = placement
+            .owner_key()
+            .filter(|_| with_entities.contains(&id))
+        {
+            sketches.insert(owner, id);
         }
-        let (Some(scope), Ok(entity_id)) = (
-            native_stream(&placement.id),
-            u32::try_from(placement.entity_id.suffix()),
-        ) else {
-            continue;
-        };
-        sketches.insert((scope, entity_id), id);
     }
     let mut record_keys_by_native_ref = HashMap::new();
     for point in points {
@@ -183,7 +181,7 @@ pub(crate) fn project_sketch_constraints(
             let definition = if definition.is_some() {
                 definition
             } else {
-                exact_offset_constraint(relation, scope, &projected)
+                exact_offset_constraint(relation, scope, &projected, linear_tolerance)
             };
             let definition = match definition {
                 Some(definition) => Some(definition),
@@ -708,8 +706,6 @@ fn exact_circular_pattern(
     }) {
         return None;
     }
-    // Relation ordinals do not classify center/seed/generated; partition by
-    // geometry when the member and returned id sets match.
     let mut member_ids = HashSet::new();
     for entity in members {
         member_ids.insert(entity.id());
@@ -754,8 +750,6 @@ fn exact_circular_pattern(
             .then(|| f64::from(evaluated_count.get() - 1))
             .filter(|second| !scalar_close(first_divisor, *second));
         for divisor in [Some(first_divisor), second_divisor].into_iter().flatten() {
-            // The seed is the first chunk; it is not an instance, and the
-            // instances carry only their nonzero rotations.
             let mut instances = Vec::new();
             let mut valid = true;
             for (index, instance) in patterned.chunks_exact(arity).enumerate().skip(1) {
@@ -850,8 +844,6 @@ fn translated_sketch_geometry_matches(
     mapped_sketch_geometry_matches(source, result, point_matches, scalar_close)
 }
 
-/// Whether `result` is `source` under a map that `point_matches` and
-/// `angle_matches` recognize. Radii, NURBS knots and weights do not change.
 fn mapped_sketch_geometry_matches(
     source: &crate::design::sketches::SketchGeometry,
     result: &crate::design::sketches::SketchGeometry,
@@ -910,8 +902,6 @@ fn mapped_sketch_geometry_matches(
     }
 }
 
-/// Each point of `points` that has the form of a fixed point, with the planar
-/// sketch entity of `entities` that it projects to.
 fn fixed_points<'a>(
     points: &'a [SketchPoint],
     entities: &'a [crate::design::sketches::SketchEntity],
@@ -1003,6 +993,7 @@ pub(crate) fn spatial_fixed_point_constraints(
                     definition: Definition::Fixed {
                         entity: entity.id().clone(),
                     },
+                    driving: None,
                     native_ref: Some(point.id.clone()),
                 }
             })
@@ -1010,8 +1001,6 @@ pub(crate) fn spatial_fixed_point_constraints(
         .collect()
 }
 
-/// The entities of the spatial relation or dimension `definition` that can be
-/// points. The kinds left out name only curves or surfaces.
 fn point_operands(
     definition: &crate::design::sketches::SpatialSketchConstraintDefinition,
 ) -> Vec<&cadmpeg_ir::design::ids::SpatialSketchEntityId> {

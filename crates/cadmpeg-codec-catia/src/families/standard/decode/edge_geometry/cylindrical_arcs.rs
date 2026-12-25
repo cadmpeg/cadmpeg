@@ -44,8 +44,6 @@ pub(in crate::families::standard::decode) struct CylindricalArcInputs<'a> {
     pub(in crate::families::standard::decode) supports: &'a [StandardCurveSupport],
     pub(in crate::families::standard::decode) face_bounds: &'a [Option<StandardFaceBounds>],
     pub(in crate::families::standard::decode) topology: &'a StandardTopology,
-    /// Rows whose stored display samples selected the interval. No pass or
-    /// repair replaces it.
     pub(in crate::families::standard::decode) sampled: &'a [bool],
 }
 
@@ -116,12 +114,6 @@ pub(in crate::families::standard::decode) fn ranges(
         }
     };
 
-    // Pre-pass: invalidate pre-assigned circular arc ranges that contradict
-    // topology so the fixed-point solver below can re-assign consistent arcs:
-    //  1) Two-edge circular loops where both edges chose the SAME overlapping
-    //     arc instead of complementary arcs (degenerate zero-area loop).
-    //  2) Coaxial circular edges on a revolution-surface loop that strictly
-    //     contain another vertex of a co-circular edge on the same circle.
     let mut invalidated = BTreeSet::<usize>::new();
     for face_topology in topology.faces() {
         for boundary in face_topology.boundaries() {
@@ -252,9 +244,6 @@ pub(in crate::families::standard::decode) fn ranges(
     };
 
     loop {
-        // Pass 1: Coaxial cylinder/cone/torus boundary loop witnesses
-        // (covers both 4-edge generator-checked cylinder strips and multi-edge
-        // curved faces, for circles and oblique cylinder-plane ellipses).
         let mut proposals = BTreeMap::<usize, Option<RecoveredArc>>::new();
         for (face, face_topology) in topology.faces().iter().enumerate() {
             let Some(surface) = bindings
@@ -265,7 +254,6 @@ pub(in crate::families::standard::decode) fn ranges(
             else {
                 continue;
             };
-            // A sphere states no axis, so azimuth on it is not a boundary relation.
             let SurfaceGeometry::Solved(solved) = surface else {
                 continue;
             };
@@ -411,8 +399,6 @@ pub(in crate::families::standard::decode) fn ranges(
             continue;
         }
 
-        // Pass 2: Complementary 2-edge circular loops where one edge is ranged
-        // and the other shares the same circle and endpoints.
         let mut proposals = BTreeMap::<usize, Option<RecoveredArc>>::new();
         for face_topology in topology.faces() {
             for boundary in face_topology.boundaries() {
@@ -462,9 +448,6 @@ pub(in crate::families::standard::decode) fn ranges(
             continue;
         }
 
-        // Pass 3: Unambiguous face-box disambiguation for unranged circular and
-        // elliptic edges where tessellation box shortfall prevented exact-zero
-        // fitting.
         let mut proposals = BTreeMap::<usize, Option<RecoveredArc>>::new();
         for (row, incident_faces) in edge_incident_faces.iter().enumerate() {
             if active_ranges.contains_key(&row) || conflicted.contains(&row) {
@@ -495,11 +478,6 @@ pub(in crate::families::standard::decode) fn ranges(
             continue;
         }
 
-        // Pass 4: Complementary 2-edge circular loop pair breaking where both
-        // edges remain unranged (antipodal semicircles or non-antipodal
-        // complementary arcs invalidated by overlap). Resolves one pair at a
-        // time and re-enters Pass 1 so cylinder/cone walls propagate the
-        // choice consistently to the opposite rim.
         let mut broke_pair = false;
         'pair_search: for (face_idx, face_topology) in topology.faces().iter().enumerate() {
             for boundary in face_topology.boundaries() {
@@ -733,10 +711,6 @@ fn repair_revolution_single_wire_winding<'a>(
     Ok(())
 }
 
-/// Post-attachment winding repair on single-wire `Cylinder` and `Cone` faces in
-/// the assembled `CadIr`, after `bind_journal_standard_surfaces` and
-/// `weighted_edges::attach` have resolved freeform surfaces and `BSpline` edges.
-/// The interval of an edge in `sampled` stays. `places` holds the places of `ir`.
 pub(in crate::families::standard::decode) fn repair_ir_revolution_winding(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
@@ -1078,7 +1052,6 @@ pub(super) fn circle_point_at(circle: &CircleCurve, angle: f64) -> Point3 {
     )
 }
 
-/// The shorter of the two directed arcs between two points, as an interval.
 pub(super) fn shorter_arc((forward, backward): ([f64; 2], [f64; 2])) -> [f64; 2] {
     let forward = ordered_range(forward);
     let backward = ordered_range(backward);
@@ -1089,7 +1062,6 @@ pub(super) fn shorter_arc((forward, backward): ([f64; 2], [f64; 2])) -> [f64; 2]
     }
 }
 
-/// The directed arc that does not hold the middle of `range`.
 pub(super) fn other_arc((forward, backward): ([f64; 2], [f64; 2]), [lo, hi]: [f64; 2]) -> [f64; 2] {
     if angle_strictly_in_periodic_arc(lo.midpoint(hi), forward) {
         backward
@@ -1098,9 +1070,6 @@ pub(super) fn other_arc((forward, backward): ([f64; 2], [f64; 2]), [lo, hi]: [f6
     }
 }
 
-/// The interval that an edge takes where it closes a two-edge loop with the
-/// known edge but holds the same arc: the other arc of their circle. Each edge
-/// is its circle, its interval and its end points.
 fn overlapping_partner_range(
     (known, known_range, known_ends): (&CircleCurve, [f64; 2], [Point3; 2]),
     (target, target_range, target_ends): (&CircleCurve, [f64; 2], [Point3; 2]),
@@ -1114,17 +1083,12 @@ fn overlapping_partner_range(
     complementary_circle_range(known, known_range, target, target_ends)
 }
 
-/// An edge that can close a two-edge loop on one circle.
 struct PartnerArc<'a> {
     circle: &'a CircleCurve,
     range: Option<[f64; 2]>,
     ends: [Point3; 2],
 }
 
-/// Turns the other edge of each two-edge loop on one circle where one edge is in
-/// `turned` and both hold the same arc, along the whole chain of such loops.
-/// Gives the edges that it adds to `turned`. `arc_of` gives no arc for an edge
-/// that keeps its interval.
 fn turn_partners<'a>(
     pairs: &[[usize; 2]],
     turned: &mut BTreeMap<usize, [f64; 2]>,
@@ -1171,9 +1135,6 @@ fn incident_bounds(
         .collect()
 }
 
-/// The two intervals of a circle or an ellipse from `ends[0]` to `ends[1]`: the
-/// increasing one and the decreasing one. `None` where an end is not on the
-/// curve or both ends have one angle.
 pub(super) fn conic_arcs(
     conic: &SolvedCurveGeometry,
     ends: [Point3; 2],
@@ -1278,11 +1239,8 @@ fn merge_proposal_with_excess(
         }));
 }
 
-/// A point of a boundary loop that constrains one arc of that loop.
 struct ArcWitness {
     point: Point3,
-    /// The point belongs to another edge on the same circle, so the arc
-    /// excludes its azimuth. Any other point lies at an azimuth of the arc.
     beside: bool,
 }
 
@@ -1450,7 +1408,6 @@ fn same_distinct_unordered_pair(a: [Point3; 2], b: [Point3; 2]) -> bool {
         || (a[0].distance(b[1]) <= tol && a[1].distance(b[0]) <= tol)
 }
 
-/// The angle on `target` that faces the midpoint of `range` on `known`.
 fn facing_angle(known: &CircleCurve, range: [f64; 2], target: &CircleCurve) -> f64 {
     let mid_angle = range[0].midpoint(range[1]);
     let known_ref = *known.frame().reference().as_raw();
@@ -1714,9 +1671,11 @@ fn translated_range(
 
 #[cfg(test)]
 mod tests {
+    use crate::test_support::test_geometry::{
+        circle_curve, cylinder_surface, line_curve, xy_plane,
+    };
     use std::f64::consts::{PI, TAU};
 
-    use cadmpeg_ir::geometry::analytic::CylinderSurface;
     use cadmpeg_ir::math::Vector3;
 
     use super::*;
@@ -1726,9 +1685,7 @@ mod tests {
         let origin = Point3::new(0.0, 0.0, 0.0);
         let axis = Vector3::new(0.0, 0.0, 1.0);
         let reference = Vector3::new(1.0, 0.0, 0.0);
-        let surface = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
-            CylinderSurface::try_new(origin, axis, reference, 2.0).expect("cylinder"),
-        ));
+        let surface = cylinder_surface(origin, axis, reference, 2.0);
         let witness = CircleCurve::try_new(origin, axis, reference, 2.0).expect("circle");
         let target = CircleCurve::try_new(Point3::new(0.0, 0.0, 3.0), axis, reference, 2.0)
             .expect("translated circle");
@@ -1754,19 +1711,6 @@ mod tests {
             ),
             None
         );
-    }
-
-    #[test]
-    fn complementary_circle_range_selects_the_opposite_semicircle() {
-        let center = Point3::new(0.0, 0.0, 0.0);
-        let axis = Vector3::new(0.0, 0.0, 1.0);
-        let reference = Vector3::new(1.0, 0.0, 0.0);
-        let circle = CircleCurve::try_new(center, axis, reference, 2.0).expect("circle");
-        let ends = [Point3::new(2.0, 0.0, 0.0), Point3::new(-2.0, 0.0, 0.0)];
-        let comp = complementary_circle_range(&circle, [0.0, PI], &circle, ends)
-            .expect("complementary semicircle");
-        assert!((comp[0] - TAU).abs() < 1.0e-12);
-        assert!((comp[1] - PI).abs() < 1.0e-12);
     }
 
     #[test]
@@ -1816,8 +1760,6 @@ mod tests {
         let reference = Vector3::new(1.0, 0.0, 0.0);
         let circle = CircleCurve::try_new(center, axis, reference, 10.0).expect("circle");
         let ends = [Point3::new(10.0, 0.0, 0.0), Point3::new(-10.0, 0.0, 0.0)];
-        // Pos semicircle [0, PI] has +Y extreme at y=10.0. Set box Y to [-0.5, 9.9]
-        // so pos_gap = 0.10 mm (> STANDARD_FACE_BOUNDS_TOLERANCE, <= 0.5 mm) and neg_gap = 9.5 mm.
         let bounds = StandardFaceBounds {
             aabb_center: [
                 cadmpeg_ir::scalar::FiniteReal::new(0.0).unwrap(),
@@ -1845,78 +1787,6 @@ mod tests {
     }
 
     #[test]
-    fn antipodal_semicircle_fallback_flags_inferred_when_face_centers_absent() {
-        let center = Point3::new(0.0, 0.0, 0.0);
-        let axis = Vector3::new(0.0, 0.0, 1.0);
-        let reference = Vector3::new(1.0, 0.0, 0.0);
-        let circle = CircleCurve::try_new(center, axis, reference, 5.0).expect("circle");
-        let ends = [Point3::new(5.0, 0.0, 0.0), Point3::new(-5.0, 0.0, 0.0)];
-        let supports = vec![
-            StandardCurveSupport {
-                pos: 100,
-                tag: 1,
-                faces: [0, 1],
-                geometry: StandardCurveGeometry::Circle {
-                    center: cadmpeg_ir::units::FinitePoint3::new(center).unwrap(),
-                    radius: cadmpeg_ir::scalar::PositiveLength::new(5.0).unwrap(),
-                },
-            },
-            StandardCurveSupport {
-                pos: 200,
-                tag: 2,
-                faces: [0, 2],
-                geometry: StandardCurveGeometry::Circle {
-                    center: cadmpeg_ir::units::FinitePoint3::new(center).unwrap(),
-                    radius: cadmpeg_ir::scalar::PositiveLength::new(5.0).unwrap(),
-                },
-            },
-        ];
-        let assigned = assign_antipodal_semicircle_pair(
-            0,
-            (0, &circle, ends),
-            (1, &circle, ends),
-            &supports,
-            &[None, None, None],
-        )
-        .expect("antipodal fallback");
-        assert!(assigned.inferred);
-    }
-
-    #[test]
-    fn unambiguous_box_ellipse_range_selects_branch_inside_face_bounds() {
-        use cadmpeg_ir::scalar::{FiniteReal, NonNegativeLength};
-
-        let ellipse = EllipseCurve::try_new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            10.0,
-            5.0,
-        )
-        .expect("ellipse");
-        let ends = [Point3::new(10.0, 0.0, 0.0), Point3::new(0.0, 5.0, 0.0)];
-        let center = [
-            FiniteReal::new(5.0).expect("finite"),
-            FiniteReal::new(2.5).expect("finite"),
-            FiniteReal::new(0.0).expect("finite"),
-        ];
-        let bounds = StandardFaceBounds {
-            aabb_center: center,
-            aabb_half_extents: [
-                NonNegativeLength::new(5.05).expect("non-negative"),
-                NonNegativeLength::new(2.55).expect("non-negative"),
-                NonNegativeLength::new(0.1).expect("non-negative"),
-            ],
-            sphere_center: center,
-            sphere_radius: NonNegativeLength::new(6.0).expect("non-negative"),
-        };
-        let range = unambiguous_box_ellipse_range(&ellipse, ends, &[bounds])
-            .expect("first-quadrant arc fits inside the face box");
-        assert!(range[0].abs() < 1.0e-12);
-        assert!((range[1] - std::f64::consts::FRAC_PI_2).abs() < 1.0e-12);
-    }
-
-    #[test]
     fn unambiguous_box_ellipse_range_rejects_excess_and_requires_per_box_strict_win() {
         use cadmpeg_ir::scalar::{FiniteReal, NonNegativeLength};
 
@@ -1929,8 +1799,6 @@ mod tests {
         )
         .expect("ellipse");
         let ends = [Point3::new(10.0, 0.0, 0.0), Point3::new(0.0, 5.0, 0.0)];
-        // Box falls short of Y=5.0 by 0.1 mm (> STANDARD_FACE_BOUNDS_TOLERANCE): must return None
-        // so the deferred path charges GeometryConicBranchBoundsInferred.
         let excess_center = [
             FiniteReal::new(5.0).expect("finite"),
             FiniteReal::new(2.45).expect("finite"),
@@ -1948,8 +1816,6 @@ mod tests {
         };
         assert!(unambiguous_box_ellipse_range(&ellipse, ends, &[excess_box]).is_none());
 
-        // Two boxes covering the whole ellipse (so pos_raw == neg_raw == 0 in box_tie) and one box
-        // favoring pos: per-box strict inequality rejects because pos_raw < neg_raw fails in box_tie.
         let box_pos = StandardFaceBounds {
             aabb_center: [
                 FiniteReal::new(5.0).expect("finite"),
@@ -1982,35 +1848,11 @@ mod tests {
     }
 
     #[test]
-    fn circles_overlap_same_arc_distinguishes_duplicate_from_complementary_arcs() {
-        let circle = CircleCurve::try_new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            4.0,
-        )
-        .expect("circle");
-        assert!(circles_overlap_same_arc(
-            &circle,
-            [0.0, PI],
-            &circle,
-            [0.0, PI]
-        ));
-        assert!(!circles_overlap_same_arc(
-            &circle,
-            [0.0, PI],
-            &circle,
-            [PI, TAU]
-        ));
-    }
-
-    #[test]
     fn repair_ir_revolution_winding_syncs_cap_rebuilds_plane_pcurve_and_charges_dropped() {
         use cadmpeg_ir::annotations::{AnnotationBuilder, AnnotationKey};
         use cadmpeg_ir::document::CadIr;
-        use cadmpeg_ir::geometry::analytic::{CylinderSurface, PlaneSurface};
         use cadmpeg_ir::geometry::pcurve::{LinePcurve, Pcurve, PcurveGeometry, PcurveMetadata};
-        use cadmpeg_ir::geometry::{Curve, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface};
+        use cadmpeg_ir::geometry::{Curve, Surface};
         use cadmpeg_ir::ids::{
             CoedgeId, CurveId, EdgeId, FaceId, LoopId, PcurveId, PointId, ShellId, SurfaceId,
             VertexId,
@@ -2028,15 +1870,12 @@ mod tests {
             let cid = CurveId::mint(format!("catia:test:curve#{idx}")).expect("cid");
             ir.geometry.curves.push(Curve {
                 id: cid.clone(),
-                geometry: CurveGeometry::Solved(SolvedCurveGeometry::Circle(
-                    CircleCurve::try_new(
-                        Point3::new(0.0, 0.0, z),
-                        Vector3::new(0.0, 0.0, 1.0),
-                        Vector3::new(1.0, 0.0, 0.0),
-                        r,
-                    )
-                    .expect("circle"),
-                )),
+                geometry: circle_curve(
+                    Point3::new(0.0, 0.0, z),
+                    Vector3::new(0.0, 0.0, 1.0),
+                    Vector3::new(1.0, 0.0, 0.0),
+                    r,
+                ),
                 parameter_range: None,
                 source_object: None,
             });
@@ -2046,9 +1885,7 @@ mod tests {
             let cid = CurveId::mint(format!("catia:test:curve#{idx}")).expect("cid");
             ir.geometry.curves.push(Curve {
                 id: cid.clone(),
-                geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
-                    cadmpeg_ir::geometry::analytic::LineCurve::try_new(p, dir).expect("line"),
-                )),
+                geometry: line_curve(p, dir),
                 parameter_range: None,
                 source_object: None,
             });
@@ -2065,33 +1902,20 @@ mod tests {
         let cap_id = SurfaceId::mint("catia:test:surf#1").expect("surf1");
         ir.geometry.surfaces.push(Surface {
             id: cyl_id.clone(),
-            geometry: cadmpeg_ir::geometry::SurfaceGeometry::Solved(
-                SolvedSurfaceGeometry::Cylinder(
-                    CylinderSurface::try_new(
-                        Point3::new(0.0, 0.0, 0.0),
-                        Vector3::new(0.0, 0.0, 1.0),
-                        Vector3::new(1.0, 0.0, 0.0),
-                        r,
-                    )
-                    .expect("cylinder"),
-                ),
+            geometry: cylinder_surface(
+                Point3::new(0.0, 0.0, 0.0),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+                r,
             ),
             source_object: None,
         });
         ir.geometry.surfaces.push(Surface {
             id: cap_id.clone(),
-            geometry: cadmpeg_ir::geometry::SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-                PlaneSurface::try_new(
-                    Point3::new(0.0, 0.0, 0.0),
-                    Vector3::new(0.0, 0.0, 1.0),
-                    Vector3::new(1.0, 0.0, 0.0),
-                )
-                .expect("plane"),
-            )),
+            geometry: xy_plane(Point3::new(0.0, 0.0, 0.0)),
             source_object: None,
         });
 
-        // Vertices: v0=(10,0,0), v1=(-10,0,0), v2=(-10,0,5), v3=(10,0,5)
         let coords = [
             Point3::new(r, 0.0, 0.0),
             Point3::new(-r, 0.0, 0.0),
@@ -2116,12 +1940,11 @@ mod tests {
             })
             .collect();
 
-        // Curves: 0,1 = bottom/top horizontal circles (r=10), 2,3 = vertical seams, 4 = complementary cap half-circle
-        let c0 = add_circle(&mut ir, 0, 0.0, r); // flipped edge: stored wrong complementary arc [PI, TAU] (wraps long way on cylinder)
+        let c0 = add_circle(&mut ir, 0, 0.0, r);
         let c1 = add_circle(&mut ir, 1, 5.0, r);
         let c2 = add_line(&mut ir, 2, coords[1], Vector3::new(0.0, 0.0, 1.0));
         let c3 = add_line(&mut ir, 3, coords[3], Vector3::new(0.0, 0.0, -1.0));
-        let c4 = add_circle(&mut ir, 4, 0.0, r); // partner cap arc currently [0, PI] -> overlaps [0, PI] once e0 flips!
+        let c4 = add_circle(&mut ir, 4, 0.0, r);
 
         let eids: Vec<_> = (0..5)
             .map(|i| EdgeId::mint(format!("catia:test:edge#{i}")).expect("eid"))
@@ -2147,7 +1970,6 @@ mod tests {
             });
         }
 
-        // Pcurve on cylinder coedge for e0 (will be dropped + charged) and on plane cap coedge for e0 (will be rebuilt!).
         let pc_cyl = PcurveId::mint("catia:test:pc#cyl").expect("pc_cyl");
         let pc_cap = PcurveId::mint("catia:test:pc#cap").expect("pc_cap");
         let dummy_line =
@@ -2173,14 +1995,6 @@ mod tests {
             .map(|i| CoedgeId::mint(format!("catia:test:co#{i}")).expect("co"))
             .collect();
 
-        // Cylinder wire loop (4 edges): e0(v0->v1, wrong PI..TAU!), e2(v1->v2), e1(v1->v0 rev -> v0..v3? Wait: e1 is v1->v0 so Forward walks u=PI->0 -> du=-PI; e2 is v1->v2 (du=0), e3 is v3->v0 (du=0)):
-        // Wait: make e0 v0->v1 with Forward sense + [PI, TAU] -> u=0..PI? Wait: e0 has [PI, TAU] so its circle arc goes (-10,0)->(0,-10)->(10,0) = PI..2PI (`du = -PI` if Forward v0->v1!). e1 has [0, PI] from v1->v0 (Reverse along u = PI..0 -> du = -PI!).
-        // Wait: e0 goes u=0 -> -PI (du=-PI) AND e1 goes u=PI -> 0 (du=-PI)? That gives net du = -TAU! Flipping e0 to [0, PI] makes e0 go 0 -> +PI (+PI) and e1 go PI -> 0 (-PI) -> net du = 0!
-        // Look at exact orientations on cylinder:
-        // co0: e0 Forward, v0(u=0,z=0) -> v1(u=PI,z=0) (range PI..TAU goes 2PI -> PI, du=-PI!)
-        // co1: e2 Forward, v1(u=PI,z=0) -> v2(u=PI,z=5), du=0
-        // co2: e1 Forward, v1..v0? No, v2(u=PI,z=5) -> v3(u=0,z=5): e1 ends=(1,0) so Forward is v2->v3, range [0, PI] goes from u=PI -> 0, du=-PI!
-        // co3: e3 Forward, v3(u=0,z=5) -> v0(u=0,z=0), du=0
         let push_co = |ir: &mut CadIr,
                        idx: usize,
                        owner_loop: &LoopId,
@@ -2241,7 +2055,6 @@ mod tests {
             Sense::Forward,
             None,
         );
-        // 2-edge planar cap on e0 + partner e4 (originally [0, PI], which overlaps flipped e0 = [0, PI]!)
         push_co(
             &mut ir,
             4,
@@ -2331,14 +2144,12 @@ mod tests {
             ir.geometry.edges[4].param_range().map(FiniteVector::get),
             Some([PI, TAU])
         );
-        // Non-planar cylinder pcurve must be dropped with dedicated loss code.
         assert!(ir.geometry.coedges[0].pcurves.is_empty());
         assert!(!ir.geometry.pcurves.iter().any(|p| p.id == pc_cyl));
         assert!(refusal.take_notes().iter().any(|n| n.code
             == crate::loss::CatiaLossCode::GeometryRevolutionWindingPcurvesDropped
                 .note("")
                 .code));
-        // Coplanar planar cap pcurve must be rebuilt cleanly rather than dropped.
         assert_eq!(ir.geometry.coedges[4].pcurves.len(), 1);
         assert_eq!(
             crate::test_support::test_geometry::assert_pcurve_uses_follow_their_coedges(

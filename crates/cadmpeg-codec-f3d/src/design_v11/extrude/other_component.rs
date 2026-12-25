@@ -16,11 +16,6 @@ use crate::loss::F3dLossCode;
 pub(super) const POSE_TRANSLATION_MM: f64 = 1.0e-4;
 pub(super) const POSE_ROTATION: f64 = 1.0e-9;
 
-/// State in `target`, the pick of the member of `group`, the component of the
-/// face and the face in the frame of that component. Where the present
-/// placement of the component is not the stored one, the stored one is a
-/// native option of `side`. The stored one is relative to the stored component
-/// of the Extrude, so it is no option of an Extrude of another component.
 pub(super) fn state(
     group: &Group,
     side: usize,
@@ -85,13 +80,10 @@ pub(super) fn state(
         .push("the stored placement of the component of a target of the extent");
 }
 
-/// Whether the face of another occurrence that `group` selects has its place by
-/// its name alone: no stored cap confirms the face at the stored placements.
 pub(super) fn is_placed_by_name(group: &Group, source: &Source<'_>) -> bool {
     Read::limit_face(source.scope, group).is_some_and(|limit| limit.by_own_name)
 }
 
-/// The frame that `placement` moves the model frame to.
 pub(super) fn frame(placement: Transform) -> Option<FrameValue> {
     let axis = |x, y, z| UnitVector3::new(placement.apply_vector(Vector3::new(x, y, z))?.get());
     Some(FrameValue {

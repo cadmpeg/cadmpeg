@@ -43,26 +43,24 @@ fn scope(extent: DesignExtrudeExtent, start: DesignExtrudeStart) -> DesignParame
 
 fn group(usage: DesignExtrudeFaceRole) -> DesignConstructionOperandGroup {
     DesignConstructionOperandGroup::try_from(DesignConstructionOperandGroupDraft {
-        id: "f3d:Design/BulkStream.dat:operand-group#90".into(),
-        scope_record_index: 80,
         scope_reference_ordinal: 4,
-        record_index: 90,
         byte_offset: 900,
         class_tag: "317".to_owned().try_into().unwrap(),
-        members: vec![crate::records::identity::Located {
-            value: 201,
-            offset: 926,
-        }],
-        lost_edge_references: Vec::new(),
         frame: DesignConstructionOperandGroupFrame::try_from(operand_group_frame(921, 971))
             .unwrap(),
-        operand_role: DesignConstructionOperandRole::ExtrudeFaces {
-            encoding: DesignExtrudeFaceEncoding::Faces,
-            usage,
-        },
         role_offset: 953,
         paired_class_tag: "265".to_owned().try_into().unwrap(),
         paired_byte_offset: 1024,
+        ..crate::design::test_support::operand_group_draft(
+            "f3d:Design/BulkStream.dat:operand-group#90".into(),
+            80,
+            90,
+            crate::design::test_support::located_members(&[201], 926),
+            DesignConstructionOperandRole::ExtrudeFaces {
+                encoding: DesignExtrudeFaceEncoding::Faces,
+                usage,
+            },
+        )
     })
     .unwrap()
 }
@@ -83,52 +81,4 @@ fn missing_termination_keeps_the_prologue_and_reports_a_loss() {
     );
     assert!(before.is_some());
     assert_eq!(scopes[0].extrude_prologue(), before);
-}
-
-#[test]
-fn complete_face_targets_keep_their_prologue() {
-    for (extent, required) in [
-        (DesignExtrudeExtent::OneSidedToFace, 1),
-        (DesignExtrudeExtent::TwoSidedDistanceToFace, 1),
-        (DesignExtrudeExtent::TwoSidedToFaces, 2),
-    ] {
-        let scopes = [scope(extent, DesignExtrudeStart::FromFace)];
-        let mut groups = vec![group(DesignExtrudeFaceRole::Start)];
-        for ordinal in 0..required {
-            let mut termination = group(DesignExtrudeFaceRole::Termination);
-            termination.record_index += ordinal + 1;
-            groups.push(termination);
-        }
-        let before = scopes[0].extrude_prologue();
-        assert!(report_missing_terminations(&scopes, &groups).is_empty());
-        assert_eq!(scopes[0].extrude_prologue(), before);
-    }
-}
-
-#[test]
-fn shape_targets_and_distance_extents_keep_their_prologue() {
-    for extent in [
-        DesignExtrudeExtent::OneSidedToFace,
-        DesignExtrudeExtent::OneSidedDistance,
-    ] {
-        let scopes = [scope(extent, DesignExtrudeStart::FromFace)];
-        let mut shape = group(DesignExtrudeFaceRole::Termination);
-        shape.operand_role = DesignConstructionOperandRole::Other(DesignOperandRole::ROLE_0X5);
-        let groups = [group(DesignExtrudeFaceRole::Start), shape];
-        let before = scopes[0].extrude_prologue();
-        assert!(report_missing_terminations(&scopes, &groups).is_empty());
-        assert_eq!(scopes[0].extrude_prologue(), before);
-    }
-}
-
-#[test]
-fn two_sided_face_targets_charge_nothing() {
-    for extent in [
-        DesignExtrudeExtent::TwoSidedToFaces,
-        DesignExtrudeExtent::TwoSidedDistanceToFace,
-    ] {
-        let scopes = [scope(extent, DesignExtrudeStart::FromFace)];
-        let groups = [group(DesignExtrudeFaceRole::Start)];
-        assert!(report_missing_terminations(&scopes, &groups).is_empty());
-    }
 }

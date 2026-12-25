@@ -15,7 +15,6 @@ use crate::test_support::{indexed_header, lp_utf16, push_marked_reference};
 
 const HOLE_TYPE: &str = "1C037A07-4A15-43F6-ABFC-BBF61B9038D4";
 
-/// A scope whose payload ends at its reference table, which names `member`.
 fn bare_scope(bytes: &mut Vec<u8>, class: [u8; 3], record: u32, kind: &str, member: u32) {
     indexed_header(bytes, class, record);
     bytes.extend_from_slice(&[0; 10]);
@@ -30,8 +29,6 @@ fn bare_scope(bytes: &mut Vec<u8>, class: [u8; 3], record: u32, kind: &str, memb
     indexed_header(bytes, *b"299", record);
 }
 
-/// The scopes of a stream whose classes 256 onward have `types`, each with
-/// its version and the record that has it.
 fn decoded(bytes: &[u8], types: &[(&str, u32, u64)]) -> DecodedParameterScopes {
     let stored = cadmpeg_container::member_options(zip::CompressionMethod::Stored);
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
@@ -75,8 +72,6 @@ fn decoded(bytes: &[u8], types: &[(&str, u32, u64)]) -> DecodedParameterScopes {
     })
 }
 
-/// Asserts that `code` is charged one time and names scope 1, and that both
-/// scopes keep their references.
 fn assert_charged_beside_a_read_scope(read: &DecodedParameterScopes, code: F3dLossCode) {
     let scope = |record| {
         read.scopes

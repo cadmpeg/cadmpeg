@@ -30,15 +30,10 @@ use crate::records::identity::Located;
 use crate::records::mesh::DesignOccurrenceKey;
 use crate::records::parameters::DesignParameterOwner;
 
-/// The version of the joint record whose connector lists are read.
 pub(super) const JOINT_VERSION: u32 = 5;
 
-/// The joint records of a stream that joint scopes claim, each with its scope,
-/// or `None` where several scopes claim it.
 pub(in crate::design::decode::scopes) type JointClaims = HashMap<u32, Option<u32>>;
 
-/// The claims of a stream. An `Assemble` or `As-built` scope claims each joint
-/// record that it references and the joint record at the index before it.
 pub(in crate::design::decode::scopes) fn joint_claims(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
@@ -84,8 +79,6 @@ fn is_joint(types: &StreamTypes<'_>, record: u32) -> bool {
         .is_some_and(|(guid, _)| guid.eq_ignore_ascii_case(JOINT_TYPE_GUID))
 }
 
-/// The stream of a scope, with the parameter owners and the local occurrences
-/// of the design.
 pub(in crate::design::decode::scopes) struct Sources<'a> {
     pub(in crate::design::decode::scopes) bytes: &'a [u8],
     pub(in crate::design::decode::scopes) records: &'a IndexedRecordOffsets,
@@ -94,10 +87,6 @@ pub(in crate::design::decode::scopes) struct Sources<'a> {
     pub(in crate::design::decode::scopes) occurrences: &'a [DesignComponentOccurrence],
 }
 
-/// Qualify the connectors of `alignment` with the operand paths of `scope`,
-/// and state the joint record, where that record stands at another index than
-/// the one before the scope, names the occurrences of both paths, and is
-/// claimed by `scope` alone.
 pub(in crate::design::decode::scopes) fn bind<'c>(
     sources: &Sources<'_>,
     scope: &DesignParameterScope,
@@ -162,10 +151,6 @@ pub(in crate::design::decode::scopes) fn bind<'c>(
     Ok(())
 }
 
-/// Read the joint record `joint` as far as its two connectors, and hold when
-/// the occurrence list of each one is that of the operand path in its place:
-/// one occurrence for each key, in order, and none for a root path. At least
-/// one list names an occurrence.
 fn names_paths(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
@@ -194,7 +179,6 @@ fn names_paths(
     {
         return None;
     }
-    // The kind code and the ordinal.
     view.skip(2 * size_of::<u32>())?;
     if flag(&mut view)? || usize::try_from(view.u32_le()?).ok()? != paths.len() {
         return None;

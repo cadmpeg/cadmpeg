@@ -32,24 +32,13 @@ use crate::process::groups::ProcessDefinition;
 use crate::products::Storage;
 use crate::report::check::Finding;
 
-/// Where one expression occurs.
 #[derive(Clone, Copy)]
 pub(super) struct Site<'a> {
-    /// The record that holds the expression.
     pub(super) entity: &'a str,
-    /// The kind the root has, where the site states one.
     pub(super) kind: Option<&'a ValueKind>,
-    /// Whether the expression is a feature-owned parameter's, whose measures
-    /// may be anchored `Input`.
     pub(super) feature_owned: bool,
-    /// The variables in scope.
     pub(super) variables: ExpressionSite,
-    /// The definition whose design holds the expression, from which a
-    /// `through` path resolves; `None` where the holder states none.
     pub(super) scope: Option<&'a str>,
-    /// Whether the expression states a design parameter's value: its
-    /// definition, or a configuration's, an arrangement's, or an
-    /// occurrence's override of it.
     pub(super) parameter_value: bool,
 }
 
@@ -189,8 +178,6 @@ fn check_kindless(site: Site<'_>, expression: &Expression, findings: &mut Vec<Fi
     }
 }
 
-/// Every rule of part 10 on one expression: its references, its tokens, its
-/// type, and its measures.
 pub(super) fn check_expression(
     index: &DesignRecords<'_>,
     site: Site<'_>,
@@ -232,9 +219,6 @@ fn check_external_place(site: Site<'_>, root: &Node<ParameterRef>, findings: &mu
     }
 }
 
-/// `Source` tokens hold at least one `Text` token. An empty token list, a
-/// parameter whose value and text the decoder did not read, is left
-/// unchecked (interim, gap 20261119-X3-1).
 fn check_tokens<R>(entity: &str, tokens: &[ExpressionToken<R>], findings: &mut Vec<Finding>) {
     if !tokens.is_empty()
         && !tokens
@@ -252,8 +236,6 @@ fn check_tokens<R>(entity: &str, tokens: &[ExpressionToken<R>], findings: &mut V
     }
 }
 
-/// A reference whose place in the text is not read is stated once, and not
-/// beside a token that places it.
 fn check_unplaced<R: PartialEq>(
     entity: &str,
     tokens: &[ExpressionToken<R>],
@@ -279,8 +261,6 @@ fn check_unplaced<R: PartialEq>(
     }
 }
 
-/// The type of a design parameter reference: its parameter's kind, unknown
-/// where the parameter is not in the document.
 fn design_type(index: &DesignRecords<'_>, reference: &ParameterRef) -> Result<Type, String> {
     match &reference.target {
         RefTarget::Parameter(target) => match index.parameters.get(target.as_str()) {
@@ -300,8 +280,6 @@ fn design_type(index: &DesignRecords<'_>, reference: &ParameterRef) -> Result<Ty
     }
 }
 
-/// A design neutral tree type-checks, its root has the site's kind, and its
-/// measures are anchored and sized as their kinds take.
 fn check_tree(
     index: &DesignRecords<'_>,
     site: Site<'_>,
@@ -316,9 +294,6 @@ fn check_tree(
     );
 }
 
-/// A neutral tree type-checks with `type_of` giving each reference's type,
-/// its root has the site's kind (a number for a law), and its measures are
-/// anchored and sized as their kinds take.
 fn check_typed_tree<R>(
     site: Site<'_>,
     root: &Node<R>,
@@ -375,7 +350,6 @@ fn check_typed_tree<R>(
     }
 }
 
-/// The measures of a neutral tree, walked without recursion.
 pub(super) fn measures<R>(root: &Node<R>) -> Vec<&Measure> {
     root.picked(|node| match node {
         Node::Measure(measure) => Some(&**measure),
@@ -383,9 +357,6 @@ pub(super) fn measures<R>(root: &Node<R>) -> Vec<&Measure> {
     })
 }
 
-/// A measure's selection is anchored `Pinned`, `Current`, or, in a
-/// feature-owned parameter's expression, `Input`; `Distance` and `Angle`
-/// select two picks, the others one or more.
 fn check_measure(site: Site<'_>, measure: &Measure, findings: &mut Vec<Finding>) {
     let entity = site.entity;
     let two = matches!(measure.kind, MeasureKind::Distance | MeasureKind::Angle);
@@ -453,8 +424,6 @@ fn check_measure(site: Site<'_>, measure: &Measure, findings: &mut Vec<Finding>)
     }
 }
 
-/// A program's statements: each `Assign` value has its target's kind, and
-/// each condition is Boolean.
 fn check_statements(
     index: &DesignRecords<'_>,
     site: Site<'_>,
@@ -505,9 +474,6 @@ fn check_neutral(
     check_tree(index, site, root, findings);
 }
 
-/// A reference resolves: a `Parameter` exists, an `External` definition
-/// exists, and a `through` path names occurrences of the model and ends at a
-/// prototype that is the target's scope.
 pub(super) fn check_reference(
     index: &DesignRecords<'_>,
     site: Site<'_>,
@@ -571,8 +537,6 @@ pub(super) fn check_reference(
     }
 }
 
-/// Every expression a feature's operation holds: its laws, its bend
-/// allowances, and its pattern instances' seed expressions.
 fn check_feature_expressions(
     ctx: &DecodeContext<'_>,
     index: &DesignRecords<'_>,
@@ -619,8 +583,6 @@ fn check_feature_expressions(
     Ok(())
 }
 
-/// The kind of the value an expression's place takes: a law's quantity, and
-/// the quantity a bend equation's `yields` states (part 10).
 fn place_kind(place: ExpressionPlace<'_>) -> Option<ValueKind> {
     match place {
         ExpressionPlace::Law(quantity) | ExpressionPlace::BendAllowance(quantity) => {
@@ -630,10 +592,6 @@ fn place_kind(place: ExpressionPlace<'_>) -> Option<ValueKind> {
     }
 }
 
-/// A process parameter with no kind holds a `Number` and has a `Source`
-/// expression, no neutral tree references it, a stated value follows a stated
-/// kind, each reference of its expression resolves, and a neutral expression
-/// type-checks with a root of the stated kind.
 pub(super) fn check_process_parameters(index: &DesignRecords<'_>, findings: &mut Vec<Finding>) {
     let process = &index.ir.process;
     let kinds: BTreeMap<&str, Option<&ValueKind>> = process
@@ -798,8 +756,6 @@ fn check_external_kinds(index: &DesignRecords<'_>, findings: &mut Vec<Finding>) 
     }
 }
 
-/// Parameter reference cycles through the parameters' own expressions are
-/// Warnings (D6).
 fn check_cycles(index: &DesignRecords<'_>, findings: &mut Vec<Finding>) {
     let graph = index.parameters.iter().map(|(&id, parameter)| {
         let named = match &parameter.definition {

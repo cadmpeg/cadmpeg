@@ -155,11 +155,8 @@ pub(super) fn b5_edge_support_definition(
     }
 }
 
-/// Lifted endpoints keyed by surface, pcurve, and range bits.
 type LiftedEndpoints = HashMap<(u32, u32, [u64; 2]), Option<[[f64; 3]; 2]>>;
 
-/// Lifted support endpoints, evaluated once per support. A support whose
-/// range was reversed reads the reversed endpoints of its earlier lift.
 pub(super) struct SupportLifts<'a, 'ctx> {
     ctx: &'a cadmpeg_core::decode::DecodeContext<'ctx>,
     surfaces: &'a BTreeMap<u32, SurfacePlan>,
@@ -181,7 +178,6 @@ impl<'a, 'ctx> SupportLifts<'a, 'ctx> {
         }
     }
 
-    /// [`b5_support_endpoints`] of `support`.
     pub(super) fn endpoints(
         &self,
         support: &B5Support,
@@ -293,7 +289,6 @@ pub(super) fn b5_support_endpoints(
             else {
                 return Ok(None);
             };
-            // A non-finite support point is compared as a finite one is.
             let point = match cadmpeg_ir::eval::decode::outer_refusal(
                 cadmpeg_ir::eval::decode::surface_point(ctx, &surface.geometry, uv.u, uv.v),
             )? {
@@ -353,8 +348,6 @@ pub(super) fn b5_supports_follow_curve(
     Ok(true)
 }
 
-/// Emit the edges, their lifted 3D curves, and any procedural curve
-/// definitions, returning the map from native edge id to emitted [`EdgeId`].
 pub(super) fn emit_edges(
     ir: &mut CadIr,
     annotations: &mut AnnotationBuilder<impl cadmpeg_ir::annotations::AnnotationStorage>,
@@ -366,8 +359,6 @@ pub(super) fn emit_edges(
 ) -> Result<HashMap<u32, EdgeId>, cadmpeg_core::CodecError> {
     let mut edge_id_map = HashMap::new();
     let edge_ids = std::mem::take(&mut plan.edge_ids);
-    // This loop only appends curves and edges, so one index admits every
-    // procedural curve without rescanning the curve arena.
     let mut procedural_admission =
         cadmpeg_ir::document::procedural::ProceduralAdmission::new(&ir.geometry);
     for edge_id in edge_ids {
@@ -501,9 +492,8 @@ pub(super) fn emit_edges(
 mod endpoint_admission_tests {
     use super::b5_support_endpoints;
     use crate::families::b5::transfer::SurfacePlan;
-    use cadmpeg_ir::geometry::pcurve::{LinePcurve, PcurveGeometry};
-    use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
-    use cadmpeg_ir::math::{Point2, Point3, Vector3};
+    use crate::test_support::test_geometry::{line_pcurve, xy_plane};
+    use cadmpeg_ir::math::{Point2, Point3};
     use std::collections::BTreeMap;
 
     #[test]
@@ -511,14 +501,7 @@ mod endpoint_admission_tests {
         let surfaces = BTreeMap::from([(
             10,
             SurfacePlan {
-                geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-                    cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                        Point3::new(0.0, 0.0, 0.0),
-                        Vector3::new(0.0, 0.0, 1.0),
-                        Vector3::new(1.0, 0.0, 0.0),
-                    )
-                    .expect("plane"),
-                )),
+                geometry: xy_plane(Point3::new(0.0, 0.0, 0.0)),
                 procedure: None,
             },
         )]);
@@ -526,10 +509,7 @@ mod endpoint_admission_tests {
         let pcurves = BTreeMap::from([(
             20,
             (
-                PcurveGeometry::Line(
-                    LinePcurve::try_new(Point2::new(0.0, 0.0), Point2::new(1.0, 0.0))
-                        .expect("line"),
-                ),
+                line_pcurve(Point2::new(0.0, 0.0), Point2::new(1.0, 0.0)),
                 false,
                 range,
             ),

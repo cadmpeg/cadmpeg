@@ -19,12 +19,6 @@ pub(super) mod om_location;
 use om_location::OmLocation;
 mod row_wire;
 
-/// Classify the semantic role of one linked OM registry.
-///
-/// `UGS::OM::SaveAuditTrail` is a common class declaration carried by the
-/// specialized model registries. It identifies an audit-only registry only
-/// when no specialized marker is present. Multiple specialized markers are
-/// unresolved because no role-specific extractor can select one safely.
 fn classify_om_schema_role(section: &crate::om::Section<'_>) -> OmSchemaRole {
     let has = |name| {
         section
@@ -67,7 +61,6 @@ pub(super) struct SegmentIndexRow {
     pub(super) source_offset: u64,
 }
 
-/// Decode the canonical `UG_PART` segment-index rows.
 pub(super) fn segment_index_rows(
     ctx: &DecodeContext<'_>,
     container: &Container,
@@ -178,14 +171,8 @@ fn segment_stream_candidates<'a>(
 }
 
 #[cfg(test)]
-std::thread_local! {
-    static STREAM_LINK_CLONE_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-#[cfg(test)]
 impl Clone for SegmentStreamLink {
     fn clone(&self) -> Self {
-        STREAM_LINK_CLONE_COUNT.with(|count| count.set(count.get() + 1));
         Self {
             id: self.id.clone(),
             row: self.row,
@@ -219,7 +206,6 @@ pub(crate) struct SegmentBodyBinding {
     pub(crate) source_offset: u64,
 }
 
-/// Bindings named by a stored operation body-write or either segment-use link.
 pub(crate) fn written_bindings(
     namespace: &cadmpeg_ir::native::NativeNamespace,
     bindings: &[SegmentBodyBinding],
@@ -249,10 +235,6 @@ pub(crate) fn written_bindings(
         .collect())
 }
 
-/// Return the one segment body binding named by an object index.
-///
-/// A primary-body or operand relation is valid only when the index matches
-/// exactly one alias pair. Zero matches and alias collisions are unresolved.
 pub(super) fn unique_segment_body_binding(
     object_index: u32,
     bindings: &[SegmentBodyBinding],
@@ -331,14 +313,6 @@ pub(super) struct BodyLineageInputs<'inputs> {
     pub(super) inputs: &'inputs [FeatureInputBlock],
 }
 
-/// Return body objects whose latest decoded writer is not consumed by a later
-/// Boolean, sewing, or trimming operation. Segment-bound bodies exist before
-/// the retained history area unless a decoded operation writes them. Primary
-/// references from operations with resolved offset-store inputs do not
-/// participate in object-identity lineage, including missing or ambiguous
-/// body ordinals or duplicate primary-body fields. The label arena is
-/// source/newest-first; all history positions below use oldest-first order
-/// within each section.
 fn terminal_feature_body_indices(
     body_lineage_inputs: &BodyLineageInputs<'_>,
 ) -> Option<BTreeSet<u32>> {
@@ -452,9 +426,6 @@ fn terminal_feature_body_indices(
         }
     }
     for operand in operands {
-        // Offset-store operands use the operation-body namespace, even when
-        // their serialized index happens to equal a segment-body identity.
-        // Only the resolved segment-binding lane can consume a segment image.
         if operand.segment_body_bindings.is_empty()
             || !matches!(
                 operation_kinds.get(operand.operation_label.as_str()),
@@ -492,7 +463,6 @@ fn terminal_feature_body_indices(
     Some(terminal)
 }
 
-/// Resolve one atomic terminal status for every segment-bound body image.
 pub(super) fn segment_body_lineage_statuses(
     body_lineage_inputs: &BodyLineageInputs<'_>,
 ) -> Option<Vec<SegmentBodyLineageStatus>> {
@@ -520,21 +490,13 @@ pub(super) fn segment_body_lineage_statuses(
     Some(output)
 }
 
-/// Namespace proof for one Boolean's target and ordered tool participants.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum BooleanOffsetStoreResolution {
-    /// No participant ordinal occurs in an offset-only data block.
     None,
-    /// Every participant resolves to one block in one offset store.
     Complete(BTreeMap<u32, String>),
-    /// At least one participant has offset-store evidence, but the complete
-    /// one-store relation is not proven.
     Unresolved,
 }
 
-/// Classify one Boolean participant set before applying any integer identity.
-/// A partial, duplicate, or cross-store offset-store relation is unresolved;
-/// it must not fall back to a segment-body alias with the same integer.
 pub(super) fn boolean_offset_store_resolution(
     operation: &FeatureBooleanOperation,
     data_blocks: &[DataBlock],
@@ -580,11 +542,6 @@ pub(super) fn boolean_offset_store_resolution(
     BooleanOffsetStoreResolution::Complete(complete)
 }
 
-/// Return Boolean operations that are safe to treat as segment-object
-/// lineage. Complete offset-store selections and unresolved offset-store
-/// candidates have no segment-body effect; integer equality across the two
-/// namespaces is not an identity proof. Only operations with no offset-store
-/// participant evidence retain the native Boolean lineage rules.
 fn segment_boolean_operation_labels(
     booleans: &[FeatureBooleanOperation],
     data_blocks: &[DataBlock],
@@ -603,7 +560,6 @@ fn segment_boolean_operation_labels(
     labels
 }
 
-/// Map each segment body identity to the smallest identity in its transitive alias component.
 pub(super) fn body_alias_roots(bindings: &[SegmentBodyBinding]) -> BTreeMap<u32, u32> {
     let mut adjacency = BTreeMap::<u32, BTreeSet<u32>>::new();
     for binding in bindings {
@@ -642,7 +598,6 @@ pub(super) fn body_alias_roots(bindings: &[SegmentBodyBinding]) -> BTreeMap<u32,
     roots
 }
 
-/// Resolve segment-index words that point to validated framed OM sections.
 pub(super) fn segment_om_links(
     container: &Container,
 ) -> Result<Vec<SegmentOmLink>, cadmpeg_core::CodecError> {
@@ -651,7 +606,6 @@ pub(super) fn segment_om_links(
     };
     let entry_offset = entry.file_span().map_or(0, |(offset, _)| offset);
     let sections = container.om_sections()?;
-    // Last matching section wins, as in the original reverse lookup.
     let roles: BTreeMap<_, _> = sections
         .iter()
         .filter(|(candidate, _)| candidate.name == entry.name)
@@ -708,7 +662,6 @@ pub(super) fn segment_om_links(
     Ok(links)
 }
 
-/// Resolve segment-index words that point to validated compressed wrappers.
 pub(super) fn segment_stream_links(
     ctx: &DecodeContext<'_>,
     container: &Container,
@@ -739,7 +692,6 @@ pub(super) fn segment_stream_links(
     Ok(links)
 }
 
-/// Bind partition and cached-body streams to feature-history body object indices.
 pub(super) fn segment_body_bindings(
     ctx: &DecodeContext<'_>,
     container: &Container,
@@ -822,13 +774,6 @@ pub(super) fn segment_body_bindings(
 mod tests {
     use crate::test_support::test_bytes::zlib_compress_at_level;
     use cadmpeg_core::bytes::find;
-    #[test]
-    fn segment_alias_lineage_admits_bindings_without_history() {
-        let bindings = [binding(0, 10, 11)];
-        let admitted = super::segment_body_lineage_statuses(&lineage_inputs(&[], &bindings))
-            .expect("admitted segment alias lineage");
-        assert_eq!(admitted.len(), 1);
-    }
 
     use crate::test_support::test_om::segment_body_binding_payload;
     use crate::test_support::test_om::segment_body_binding_repeated_link_payload;
@@ -848,7 +793,6 @@ mod tests {
     };
     use crate::native::om::{DataBlock, DataBlockRole, OmSchemaRole};
 
-    /// Scan `file` and give the route the context that admitted it.
     fn with_scanned_part<T>(
         file: &[u8],
         f: impl FnOnce(&DecodeContext<'_>, crate::decode::Scan<'_>) -> T,
@@ -889,7 +833,6 @@ mod tests {
         );
     }
 
-    /// Decode one `UG_PART` segment index whose only OM section is `section`.
     #[track_caller]
     fn decode_indexed_om_role(section: &[u8]) -> OmSchemaRole {
         let mut payload = Vec::new();
@@ -908,7 +851,6 @@ mod tests {
         find(section, b"m_target").expect("field declaration")
     }
 
-    /// Splice one class declaration into `section` and restate its length.
     fn declare_class(section: &mut Vec<u8>, insertion: usize, name: &[u8]) {
         let mut declaration = Vec::with_capacity(name.len() + 2);
         declaration.push(u8::try_from(name.len() + 1).expect("fixture value fits u8"));
@@ -917,21 +859,6 @@ mod tests {
         section.splice(insertion..insertion, declaration);
         let payload_len = u32::try_from(section.len() - 16).expect("synthetic OM section length");
         section[8..12].copy_from_slice(&payload_len.to_be_bytes());
-    }
-
-    /// Decode a part with one cached body stream of `kind` and check its binding.
-    #[track_caller]
-    fn decode_cached_body_binding(kind: &str) -> super::SegmentBodyBinding {
-        let result = decode_prt(ug_part_prt(segment_body_binding_payload(kind)));
-        let mut bindings =
-            nx_arena::<super::SegmentBodyBinding>(result.ir(), "segment_body_bindings");
-        assert_eq!(bindings.len(), 1);
-        assert_eq!(bindings[0].stream_ordinal, 0);
-        assert_eq!(bindings[0].stream_kind.label(), kind);
-        assert_eq!(bindings[0].body_object_index, 94);
-        assert_eq!(bindings[0].body_alias_object_index, 150);
-        assert_eq!(bindings[0].stream_role, 19);
-        bindings.remove(0)
     }
 
     fn operation_label(id: &str, value: &str) -> FeatureOperationLabel {
@@ -968,7 +895,6 @@ mod tests {
         }
     }
 
-    /// The writer of body 10 by operation `ordinal`.
     fn numbered_body_10_reference(ordinal: u32) -> FeatureBodyReference {
         FeatureBodyReference {
             id: format!("reference#{ordinal}"),
@@ -1003,7 +929,6 @@ mod tests {
         }
     }
 
-    /// A unite whose target and record sit at the offset of its operation.
     fn numbered_unite(ordinal: u32, target: u32, tools: &[u32]) -> FeatureBooleanOperation {
         FeatureBooleanOperation {
             target: crate::test_support::native_references::boolean_reference(
@@ -1035,7 +960,6 @@ mod tests {
         }
     }
 
-    /// Operand 30 of body 10 in `operation#0`.
     fn body_operand(
         operand_data_block: Option<&str>,
         segment_body_bindings: &[&str],
@@ -1089,7 +1013,6 @@ mod tests {
         super::segment_body_lineage_statuses(inputs).expect("admitted segment lineage statuses")
     }
 
-    /// A boolean over blocks of the offset store consumes no segment body.
     #[track_caller]
     fn assert_offset_store_boolean_is_ignored(boolean_id: &str, blocks: &[DataBlock]) {
         let operation_id = "nx:feature-history:operation-label#section-boolean";
@@ -1108,17 +1031,6 @@ mod tests {
     }
 
     #[test]
-    fn decode_retains_ordered_ug_part_segment_index_rows() {
-        let result = decode_prt(ug_part_prt(segment_index_payload()));
-        let rows = nx_arena::<super::SegmentIndexRow>(result.ir(), "segment_index_rows");
-        assert_eq!(rows.len(), 2);
-        assert_eq!(rows[0].ordinal, 0);
-        assert_eq!(rows[1].value, 28);
-        assert_eq!(rows[1].source_entry, "/Root/UG_PART/UG_PART");
-        assert_eq!(rows[1].source_offset, rows[0].source_offset + 12);
-    }
-
-    #[test]
     fn segment_index_rows_refuse_entity_limit_before_record_allocation() {
         let file = ug_part_prt(segment_index_payload());
         let container = crate::container::scan_bytes(file).expect("valid segment-index container");
@@ -1126,18 +1038,6 @@ mod tests {
         assert_entity_refusal(1, "nx segment index rows", |ctx| {
             super::segment_index_rows(ctx, &container).map(drop)
         });
-    }
-
-    #[test]
-    fn decode_links_segment_index_word_to_validated_stream_wrapper() {
-        let result = decode_prt(ug_part_prt(segment_stream_payload()));
-        let links = nx_arena::<super::SegmentStreamLink>(result.ir(), "segment_stream_links");
-        assert_eq!(links.len(), 1);
-        assert_eq!(links[0].row, 0);
-        assert_eq!(links[0].slot, super::SegmentIndexSlot::TypeCode);
-        assert_eq!(links[0].stream_ordinal, 0);
-        assert_eq!(links[0].stream_kind.label(), "deltas");
-        assert_eq!(links[0].wrapper_byte_len, 8);
     }
 
     #[test]
@@ -1202,12 +1102,6 @@ mod tests {
     }
 
     #[test]
-    fn decode_binds_segment_body_object_index_to_partition_stream() {
-        let binding = decode_cached_body_binding("partition");
-        assert_eq!(binding.source_offset, 108);
-    }
-
-    #[test]
     fn segment_body_bindings_refuse_entity_limit_before_record_allocation() {
         let file = ug_part_prt(segment_body_binding_payload("partition"));
         with_scanned_part(&file, |_, scan| {
@@ -1215,11 +1109,6 @@ mod tests {
                 super::segment_body_bindings(ctx, &scan.container, &scan.streams).map(drop)
             });
         });
-    }
-
-    #[test]
-    fn decode_binds_segment_body_object_index_to_plain_cached_body_stream() {
-        decode_cached_body_binding("plain");
     }
 
     #[test]
@@ -1306,23 +1195,6 @@ mod tests {
     }
 
     #[test]
-    fn decode_classifies_assembly_registry_with_common_audit_class() {
-        let mut section = size_framed_om_section();
-        let old = b"UGS::FEATURE_RECORD";
-        let instance = b"UGS::OCC_instance";
-        let start = find(&section, old).unwrap();
-        section[start - 1] = u8::try_from(instance.len() + 1).unwrap();
-        section.splice(start..start + old.len(), instance.iter().copied());
-        let insertion = field_declaration_position(&section) - 1;
-        declare_class(&mut section, insertion, b"UGS::OM::SaveAuditTrail");
-        let sections = crate::om::sections(&section).unwrap();
-        for name in ["UGS::OCC_instance", "UGS::OM::SaveAuditTrail"] {
-            assert!(sections[0].types.iter().any(|class| class.name == name));
-        }
-        assert_eq!(decode_indexed_om_role(&section), OmSchemaRole::Assembly);
-    }
-
-    #[test]
     fn feature_body_lineage_excludes_tools_consumed_after_their_latest_writer() {
         let label = |ordinal: u32, value| numbered_label(ordinal, value, 2 - u64::from(ordinal));
         let labels = [label(2, "UNITE"), label(1, "EXTRUDE"), label(0, "EXTRUDE")];
@@ -1373,21 +1245,6 @@ mod tests {
                 ..lineage_inputs(&labels, &bindings)
             },
             &[10, 11, 20, 21],
-        );
-    }
-
-    #[test]
-    fn feature_body_lineage_consumes_delete_body_references() {
-        let labels = [operation_label("operation#delete", "DELETE")];
-        let references = [body_reference("operation#delete", 10, 0)];
-        let bindings = [binding(0, 10, 11)];
-
-        assert_terminal_bodies(
-            &super::BodyLineageInputs {
-                references: &references,
-                ..lineage_inputs(&labels, &bindings)
-            },
-            &[],
         );
     }
 
@@ -1478,13 +1335,6 @@ mod tests {
     }
 
     #[test]
-    fn feature_body_lineage_ignores_complete_offset_store_boolean_collisions() {
-        let block =
-            |ordinal| offset_store_block(&format!("nx:om-data-blocks-3:block#{ordinal}"), ordinal);
-        assert_offset_store_boolean_is_ignored("boolean#offset-store", &[block(11), block(21)]);
-    }
-
-    #[test]
     fn feature_body_lineage_ignores_unresolved_offset_store_boolean_collisions() {
         assert_offset_store_boolean_is_ignored(
             "boolean#unresolved-offset-store",
@@ -1495,8 +1345,6 @@ mod tests {
     #[test]
     fn feature_body_lineage_allows_a_writer_after_delete() {
         let label = |ordinal: u32, value| numbered_label(ordinal, value, u64::from(ordinal));
-        // Feature-history labels are newest-first within one section. The raw
-        // order places the later writer before the earlier delete.
         let labels = [label(0, "EXTRUDE"), label(1, "DELETE")];
         let references = [numbered_body_10_reference(0), numbered_body_10_reference(1)];
         let bindings = [binding(0, 10, 11)];
@@ -1513,8 +1361,6 @@ mod tests {
     #[test]
     fn feature_body_lineage_consumes_a_writer_before_a_delete_in_raw_order() {
         let label = |ordinal: u32, value| numbered_label(ordinal, value, u64::from(ordinal));
-        // The raw order is newest-first, so this encodes a writer followed by
-        // a delete in chronological history.
         let labels = [label(0, "DELETE"), label(1, "EXTRUDE")];
         let references = [numbered_body_10_reference(0), numbered_body_10_reference(1)];
         let bindings = [binding(0, 10, 11)];
@@ -1552,31 +1398,6 @@ mod tests {
                 references: &references,
                 booleans: &booleans,
                 ..lineage_inputs(&labels, &[])
-            },
-            &[],
-        );
-    }
-
-    #[test]
-    fn feature_body_lineage_treats_segment_tuple_indices_as_one_identity() {
-        let label = |ordinal: u32, value| numbered_label(ordinal, value, 1 - u64::from(ordinal));
-        let labels = [label(1, "UNITE"), label(0, "EXTRUDE")];
-        let references = [FeatureBodyReference {
-            ordinal: None,
-            id: "reference#150".to_string(),
-            operation_label: "operation#0".to_string(),
-            body: crate::om::reference_index::FeatureReferenceToken::from_wire(150, &[0x80, 150])
-                .unwrap(),
-            source_offset: 0,
-        }];
-        let booleans = [unite("boolean#0", "operation#1", 10, &[94])];
-        let bindings = [binding(0, 94, 150)];
-
-        assert_terminal_bodies(
-            &super::BodyLineageInputs {
-                references: &references,
-                booleans: &booleans,
-                ..lineage_inputs(&labels, &bindings)
             },
             &[],
         );

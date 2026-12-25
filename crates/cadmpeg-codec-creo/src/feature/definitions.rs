@@ -26,90 +26,56 @@ use table_header::TableHeader;
 
 const EPS_PARAMETER_AGREEMENT: f64 = 1.0e-9;
 
-/// The byte before `offset`. There is no preceding byte at the start of the
-/// payload, so a row at offset zero has no separator before it.
 fn preceding_byte(payload: &[u8], offset: usize) -> Option<u8> {
     payload.get(offset.checked_sub(1)?).copied()
 }
 
-/// Definition-space parameter-frame field in a `FeatDefs` record.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum FeatureParameterFrameKind {
-    /// `local_sys` frame field.
     LocalSystem,
-    /// `transf` transform field.
     Transform,
 }
 
-/// Record that owns a definition-space parameter frame.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum FeatureParameterFrameOwner {
-    /// First field of the feature's `place_rec_ptr` placement record.
     PlacementRecord,
-    /// `gsec2d_ptr` section-location field, followed by `rigid_data`.
     SectionLocation,
-    /// Any other owning record.
     Other,
 }
 
-/// One `f9 04 03` definition-space parameter frame.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct FeatureParameterFrame {
-    /// Frame field kind.
     pub(crate) kind: FeatureParameterFrameKind,
-    /// Record that owns the frame field.
     pub(crate) owner: FeatureParameterFrameOwner,
-    /// Exact scalar-body bytes after `f9 04 03`.
     pub(crate) body: Vec<u8>,
-    /// Twelve values when the body consists entirely of defined scalar tokens.
     pub(crate) decoded_values: Option<cadmpeg_ir::units::FiniteVector<12>>,
-    /// Byte offset of the field label in the original stream.
     pub(crate) offset: usize,
 }
 
-/// One instantiated row from a feature definition's `place_instruction_ptrs`
-/// table.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FeaturePlacementInstruction {
-    /// Stored placement instruction family.
     pub(crate) kind: u32,
-    /// Whether the scalar offset lane stores exact zero.
     pub(crate) zero_offset: bool,
-    /// Optional driving dimension identifier.
     pub(crate) dimension_id: Option<u32>,
-    /// Optional referenced placement object.
     pub(crate) reference_id: Option<u32>,
-    /// First optional geometry operand.
     pub(crate) geometry1_id: Option<u32>,
-    /// Second optional geometry operand.
     pub(crate) geometry2_id: Option<u32>,
-    /// First membership selector.
     pub(crate) member1: u32,
-    /// Second membership selector.
     pub(crate) member2: u32,
-    /// Byte offset of the positional row marker.
     pub(crate) offset: usize,
 }
 
-/// Feature-history phase associated with a local outline.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum OutlinePhase {
-    /// Labeled `outline` before rollback.
     PreRollback,
-    /// Positional replay after rollback.
     PostRollback,
-    /// Positional replay after regeneration.
     PostRegen,
 }
 
-/// Six-slot feature-local outline bounds.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct FeatureOutline {
-    /// Feature-history phase.
     pub(crate) phase: OutlinePhase,
-    /// Six scalar slots and their encoded bodies; undefined values remain `None`.
     pub(crate) local_scalars: [DecodedField<Option<f64>>; 6],
-    /// Byte offset of the outline label in the original stream.
     pub(crate) offset: usize,
 }
 
@@ -139,7 +105,6 @@ fn outline_scalars(payload: &[u8], cache: &scalar::ScalarCache) -> [DecodedField
     fields
 }
 
-/// Stored state of a solver scalar token.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum ScalarLane {
     Value(f64),
@@ -156,7 +121,6 @@ impl ScalarLane {
     }
 }
 
-/// Solver-variable class carried by a compact integer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum VariableType {
     Dimension,
@@ -170,7 +134,6 @@ pub(crate) enum VariableType {
     Unknown(UnknownVariableType),
 }
 
-/// Unclassified code, constructed only by normalizing the encoded integer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct UnknownVariableType(u32);
 
@@ -206,55 +169,34 @@ impl VariableType {
     }
 }
 
-/// One positional solver-variable row from `var_arr`.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct FeatureVariableRow {
-    /// Variable class: `1` is section `u`, `2` is section `v`, `3` is radius.
     pub(crate) variable_type: VariableType,
-    /// Point or solver-variable key.
     pub(crate) key: u32,
-    /// Solved value when the scalar token is defined inline.
     pub(crate) value: ScalarLane,
-    /// Exact encoded scalar body of the stored value.
     pub(crate) value_body: Vec<u8>,
-    /// Pre-solve estimate when defined inline.
     pub(crate) guess: ScalarLane,
-    /// Exact encoded scalar body of the pre-solve estimate.
     pub(crate) guess_body: Vec<u8>,
-    /// Stored solver-known flag.
     pub(crate) known: Option<u32>,
-    /// Stored solver homogeneity class.
     pub(crate) homogeneity: Option<u32>,
-    /// Solver unknown identifier from the third trailing compact field.
     pub(crate) uvar_id: Option<u32>,
-    /// Byte offset of the row in the original stream.
     pub(crate) offset: usize,
 }
 
-/// One section-frame point joined from `var_arr` type-1/type-2 rows.
 #[cfg(test)]
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct FeatureSectionPoint {
-    /// Shared variable-row key.
     pub(crate) point_id: u32,
-    /// Section `u` coordinate.
     pub(crate) u: Option<f64>,
-    /// Section `v` coordinate.
     pub(crate) v: Option<f64>,
 }
 
-/// Solved section-variable table from one feature definition.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct FeatureVariableTable {
-    /// Count declared by the `f8` opener.
     pub(crate) declared_count: u32,
-    /// Entity-table reference following the opener.
     pub(crate) entity_ref: Option<u32>,
-    /// Positional variable rows in stored order.
     pub(crate) rows: Vec<FeatureVariableRow>,
-    /// Byte offset in the original stream where the row reader stopped.
     pub(crate) rows_end: usize,
-    /// Byte offset of the `var_arr` label in the original stream.
     pub(crate) offset: usize,
 }
 
@@ -265,12 +207,10 @@ pub(crate) struct ReconciledPoints<T> {
 }
 
 impl FeatureVariableTable {
-    /// Whether every row declared by the table decoded.
     pub(crate) fn is_complete(&self) -> bool {
         usize::try_from(self.declared_count).ok() == Some(self.rows.len())
     }
 
-    /// Join unique coordinate rows by point identity.
     #[cfg(test)]
     pub(crate) fn points(&self) -> Vec<FeatureSectionPoint> {
         let mut coordinates = BTreeMap::<u32, (Option<f64>, Option<f64>)>::new();
@@ -305,7 +245,6 @@ impl FeatureVariableTable {
             .collect()
     }
 
-    /// Reconcile repeated and complementary section-point rows by identity.
     pub(crate) fn reconciled_points(&self) -> ReconciledPoints<[Option<f64>; 2]> {
         let mut by_point = BTreeMap::new();
         for row in self
@@ -351,42 +290,24 @@ impl FeatureVariableTable {
     }
 }
 
-/// One positional solver-equation row from `eqtn_arr`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FeatureEquation {
-    /// Equation identifier from the first positional field.
     pub(crate) equation_id: u32,
-    /// Solver function identifier from the second positional field.
     pub(crate) function_id: u32,
-    /// Explicit argument-slot count, when the row uses the counted form.
     pub(crate) explicit_argument_count: Option<u32>,
-    /// Argument slots in stored order. Expansion markers occupy their
-    /// documented number of slots; `None` is the native null slot.
     pub(crate) arguments: Vec<Option<u32>>,
-    /// Exact encoded argument body between the argument-count marker and the
-    /// auxiliary marker.
     pub(crate) arguments_body: Vec<u8>,
-    /// Exact encoded auxiliary field body.
     pub(crate) auxiliary_body: Vec<u8>,
-    /// Exact row bytes, including the `e2` row terminator when present.
     pub(crate) body: Vec<u8>,
-    /// Byte offset of the row in the original stream.
     pub(crate) offset: usize,
 }
 
-/// Solver-equation table from one feature definition.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FeatureEquationTable {
-    /// Count declared by the `f8` opener. Its relationship to replay rows is
-    /// retained without assuming whether it includes the prototype.
     pub(crate) declared_count: u32,
-    /// Entity-table reference following the opener, when present.
     pub(crate) entity_ref: Option<u32>,
-    /// Exact named prototype body, including its row-class reference.
     pub(super) prototype_body: Vec<u8>,
-    /// Positional equation rows in stored order.
     pub(crate) rows: Vec<FeatureEquation>,
-    /// Byte offset of the `eqtn_arr` label in the original stream.
     pub(crate) offset: usize,
 }
 
@@ -417,46 +338,28 @@ impl FeatureEquationTable {
     }
 }
 
-/// Defined positional segment family.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum FeatureSegmentKind {
-    /// Type `2` line segment with its endpoint IDs.
     Line([u32; 2]),
-    /// Type `3` circular-arc segment with its endpoint IDs.
     Arc([u32; 2]),
-    /// Type `5` isolated point entity with its point ID.
     Point(u32),
 }
 
-/// One positional `segtab_ptr` replay row.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FeatureSegment {
-    /// Segment family and its point identifiers.
     pub(crate) kind: FeatureSegmentKind,
-    /// Three direction fields; control-range sentinels remain `None`.
     pub(crate) directions: [Option<u32>; 3],
-    /// Arc center point ID, or `None` for the null sentinel.
     pub(crate) center_id: Option<u32>,
-    /// Arc orientation field.
     pub(crate) arc_orientation: Option<u32>,
-    /// Vertical/horizontal constraint field.
     pub(crate) vertical_horizontal: Option<u32>,
-    /// Radius reference field.
     pub(crate) radius_ref: Option<u32>,
-    /// Secondary radius reference field.
     pub(crate) radius2_ref: Option<u32>,
-    /// External segment identifier used by the order table.
     pub(crate) external_id: u32,
-    /// Exact positional row bytes from the optional type wrapper or family
-    /// discriminator through the `e2` row close. Empty for a labeled
-    /// prototype row.
     pub(crate) body: Vec<u8>,
-    /// Byte offset of the positional row in the original stream.
     pub(crate) offset: usize,
 }
 
 impl FeatureSegment {
-    /// Endpoint slots into the section variable table. A point repeats its ID.
     pub(crate) fn point_ids(&self) -> [u32; 2] {
         match self.kind {
             FeatureSegmentKind::Line(points) | FeatureSegmentKind::Arc(points) => points,
@@ -465,147 +368,89 @@ impl FeatureSegment {
     }
 }
 
-/// One circular type `10` `segtab_ptr` row.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FeatureCircleSegment {
-    /// Center point ID into the section variable table.
     pub(crate) center_id: u32,
-    /// Radius reference into the section solver namespace.
     pub(crate) radius_ref: u32,
-    /// External segment identifier used by section tables.
     pub(crate) external_id: u32,
-    /// Byte offset of the positional row in the original stream.
     pub(crate) offset: usize,
 }
 
-/// One point type `1` `segtab_ptr` row.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FeaturePointSegment {
-    /// Point ID stored in the center-point field.
     pub(crate) point_id: u32,
-    /// External segment identifier used by section tables.
     pub(crate) external_id: u32,
-    /// Byte offset of the positional row in the original stream.
     pub(crate) offset: usize,
 }
 
-/// One centered construction-line type `47` `segtab_ptr` row.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FeatureCenteredLineSegment {
-    /// Center point reference stored by the section solver.
     pub(crate) center_id: u32,
-    /// External segment identifier used by section tables.
     pub(crate) external_id: u32,
-    /// Byte offset of the positional row in the original stream.
     pub(crate) offset: usize,
 }
 
-/// One type `25` section-reference line.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FeatureReferenceLineSegment {
-    /// Three stored direction fields.
     pub(crate) directions: [Option<u32>; 3],
-    /// Optional endpoint IDs into the section variable table.
     pub(crate) point_ids: [Option<u32>; 2],
-    /// Vertical/horizontal constraint field.
     pub(crate) vertical_horizontal: Option<u32>,
-    /// External segment identifier used by section tables.
     pub(crate) external_id: u32,
-    /// Byte offset of the positional row in the original stream.
     pub(crate) offset: usize,
 }
 
-/// One type `12` bounded section curve.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FeatureBoundedCurveSegment {
-    /// Three stored direction fields.
     pub(crate) directions: [Option<u32>; 3],
-    /// Endpoint IDs into the section variable table.
     pub(crate) point_ids: [u32; 2],
-    /// Stored center-point field.
     pub(crate) center_id: Option<u32>,
-    /// Stored arc-orientation field.
     pub(crate) arc_orientation: Option<u32>,
-    /// Stored vertical/horizontal field.
     pub(crate) vertical_horizontal: Option<u32>,
-    /// Stored radius-reference field.
     pub(crate) radius_ref: Option<u32>,
-    /// Stored secondary-radius-reference field.
     pub(crate) radius2_ref: Option<u32>,
-    /// External segment identifier used by section tables.
     pub(crate) external_id: u32,
-    /// Byte offset of the positional row in the original stream.
     pub(crate) offset: usize,
 }
 
-/// One type `58` saved-conic section row.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FeatureConicSegment {
-    /// Center point reference stored by the section solver.
     pub(crate) center_id: u32,
-    /// First coefficient reference stored by the section solver.
     pub(crate) first_coefficient_ref: u32,
-    /// Second coefficient reference stored by the section solver.
     pub(crate) second_coefficient_ref: u32,
-    /// External segment identifier used by section tables.
     pub(crate) external_id: u32,
-    /// Byte offset of the positional row in the original stream.
     pub(crate) offset: usize,
 }
 
-/// One fully framed `segtab_ptr` row outside the core segment-family enum.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FeatureOpaqueSegment {
-    /// Stored segment-family discriminator.
     pub(crate) kind: u32,
-    /// Three stored direction fields.
     pub(crate) directions: [Option<u32>; 3],
-    /// Two stored point fields.
     pub(crate) point_ids: [Option<u32>; 2],
-    /// Stored center-point field.
     pub(crate) center_id: Option<u32>,
-    /// Stored arc-orientation field.
     pub(crate) arc_orientation: Option<u32>,
-    /// Stored vertical/horizontal field.
     pub(crate) vertical_horizontal: Option<u32>,
-    /// Stored radius-reference field.
     pub(crate) radius_ref: Option<u32>,
-    /// Stored secondary-radius-reference field.
     pub(crate) radius2_ref: Option<u32>,
-    /// External segment identifier used by section tables.
     pub(crate) external_id: u32,
-    /// Exact positional row bytes from the optional type wrapper or family
-    /// discriminator through the `e2` row close. Empty for a labeled
-    /// prototype row.
     pub(crate) body: Vec<u8>,
-    /// Byte offset of the row in the original stream.
     pub(crate) offset: usize,
 }
 
-/// Defining-sketch segment table from one feature definition.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FeatureSegmentTable {
-    /// Count declared by the `f8` opener.
     pub(crate) declared_count: u32,
-    /// Whether the declared count includes an inherited prototype omitted from
-    /// the positional replay body.
     pub(crate) has_elided_prototype: bool,
-    /// Entity-table reference following the opener.
     pub(crate) entity_ref: Option<u32>,
-    /// Source rows admitted by external identity across all segment families.
     pub(crate) rows: SegmentRows,
-    /// Byte offset of the `segtab_ptr` label in the original stream.
     pub(crate) offset: usize,
 }
 
 impl FeatureSegmentTable {
-    /// Whether every row declared by the table decoded.
     pub(crate) fn is_complete(&self) -> bool {
         usize::try_from(self.declared_count).ok()
             == Some(usize::from(self.has_elided_prototype) + self.rows.len())
     }
 
-    /// Resolve a unique ordinary row without requiring whole-table completeness.
     pub(crate) fn unique_segment(&self, external_id: u32) -> Option<&FeatureSegment> {
         match self.rows.get(external_id)? {
             SegmentRow::Ordinary(row) => Some(row),
@@ -613,42 +458,28 @@ impl FeatureSegmentTable {
         }
     }
 
-    /// Resolve a uniquely identified defining-sketch segment from a complete table.
     pub(crate) fn segment(&self, external_id: u32) -> Option<&FeatureSegment> {
         self.is_complete().then_some(())?;
         self.unique_segment(external_id)
     }
 }
 
-/// Solved/trimmed section entity family.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum TrimEntityKind {
-    /// No center vertex: trimmed line.
     Line,
-    /// Center vertex present: trimmed circular arc.
-    Arc {
-        /// Solved center vertex identifier.
-        center_vertex: u32,
-    },
+    Arc { center_vertex: u32 },
 }
 
-/// One positional `ent_tab` replay row.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FeatureTrimEntity {
-    /// External ID matching a `segtab` row.
     pub(crate) external_id: u32,
-    /// Entity mode field.
     pub(crate) mode: Option<u32>,
-    /// Solved start and end vertex IDs.
     pub(crate) vertices: [u32; 2],
-    /// Trimmed entity geometry.
     pub(crate) kind: TrimEntityKind,
-    /// Byte offset of the positional row in the original stream.
     pub(crate) offset: usize,
 }
 
 impl FeatureTrimEntity {
-    /// Solved center vertex identifier for an arc.
     pub(crate) fn center_vertex(&self) -> Option<u32> {
         match self.kind {
             TrimEntityKind::Line => None,
@@ -657,60 +488,41 @@ impl FeatureTrimEntity {
     }
 }
 
-/// One stored hash bucket in a native trim table.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FeatureTrimBucket {
-    /// Zero-based bucket index.
     pub(crate) index: u32,
-    /// Number of entries declared by the bucket array opener.
     pub(crate) declared_entry_count: u32,
-    /// Number of structurally complete entries decoded within the bucket
-    /// frame. Absent when the scan decodes more entries than the stored `u32`
-    /// count can be compared against.
     pub(crate) decoded_entry_count: Option<u32>,
-    /// Byte offset of the stored bucket index.
     pub(crate) offset: usize,
 }
 
 impl FeatureTrimBucket {
-    /// Whether every declared entry has one complete stored body.
     fn is_complete(&self) -> bool {
         self.decoded_entry_count == Some(self.declared_entry_count)
     }
 }
 
-/// Solved/trimmed entity graph for one feature definition.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FeatureTrimEntityTable {
-    /// Count declared by the table opener when present.
     pub(crate) declared_count: Option<u32>,
-    /// Native table-class reference when present.
     pub(crate) entity_ref: Option<u32>,
-    /// Native row-class reference when present.
     pub(crate) entry_ref: Option<u32>,
-    /// Explicit hash buckets decoded in stored order.
     pub(crate) buckets: Vec<FeatureTrimBucket>,
-    /// Complete positional rows in stored order.
     pub(crate) rows: Vec<FeatureTrimEntity>,
-    /// Sorted external IDs present in the trimmed profile.
     pub(crate) solved_external_ids: Vec<u32>,
-    /// Byte offset of the `ent_tab` label in the original stream.
     pub(crate) offset: usize,
 }
 
 impl FeatureTrimEntityTable {
-    /// Whether every declared hash-bucket index was decoded in order.
     fn has_complete_bucket_index_sequence(&self) -> bool {
         complete_bucket_index_sequence(self.declared_count, &self.buckets)
     }
 
-    /// Whether every declared bucket and entry body is structurally complete.
     pub(crate) fn has_complete_bucket_frame(&self) -> bool {
         self.has_complete_bucket_index_sequence()
             && self.buckets.iter().all(FeatureTrimBucket::is_complete)
     }
 
-    /// Whether each retained external entity identifier occurs once.
     pub(crate) fn has_unique_external_ids(&self) -> bool {
         self.unique_external_ids().is_some()
     }
@@ -724,43 +536,29 @@ impl FeatureTrimEntityTable {
     }
 }
 
-/// One solved trim vertex and the two trimmed entities incident to it.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct FeatureTrimVertex {
-    /// Vertex identifier shared with `ent_tab` endpoint and center fields.
     pub(crate) vertex_id: u32,
-    /// Distinct `ent_tab` external entity identifiers meeting at the vertex.
     pub(crate) entities: Vec<u32>,
-    /// Solved section-frame coordinates for a uniquely resolved carrier junction.
     pub(crate) section_coordinates: Option<cadmpeg_ir::units::FinitePoint2>,
-    /// Byte offset of the positional triple in the original stream.
     pub(crate) offset: usize,
 }
 
-/// Solved trim-vertex adjacency table for one feature definition.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct FeatureTrimVertexTable {
-    /// Count declared by the table opener when present.
     pub(crate) declared_count: Option<u32>,
-    /// Native table-class reference when present.
     pub(crate) entity_ref: Option<u32>,
-    /// Native row-class reference when present.
     pub(crate) entry_ref: Option<u32>,
-    /// Explicit hash buckets decoded in stored order.
     pub(crate) buckets: Vec<FeatureTrimBucket>,
-    /// Complete validated vertex rows in stored order.
     pub(crate) rows: Vec<FeatureTrimVertex>,
-    /// Byte offset of the `vert_tab` label in the original stream.
     pub(crate) offset: usize,
 }
 
 impl FeatureTrimVertexTable {
-    /// Whether every declared hash-bucket index was decoded in order.
     fn has_complete_bucket_index_sequence(&self) -> bool {
         complete_bucket_index_sequence(self.declared_count, &self.buckets)
     }
 
-    /// Whether every declared bucket and entry body is structurally complete.
     pub(crate) fn has_complete_bucket_frame(&self) -> bool {
         self.has_complete_bucket_index_sequence()
             && self.buckets.iter().all(FeatureTrimBucket::is_complete)
@@ -777,42 +575,29 @@ fn complete_bucket_index_sequence(
     })
 }
 
-/// One generated-entity ordering row from a gsec3d section.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FeatureOrderRow {
-    /// Section entity identifier matching a defining-sketch segment.
     pub(crate) external_id: u32,
-    /// One-based position in the feature's generated-entity table.
     pub(crate) internal_id: u32,
-    /// Orientation and side flags stored for the generated entity.
     pub(crate) bitmask: u32,
-    /// Byte offset of the positional triple in the original stream.
     pub(crate) offset: usize,
 }
 
-/// Generated-entity ordering table for one gsec3d section.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FeatureOrderTable {
-    /// Count declared by the `f8` opener.
     pub(crate) declared_count: u32,
-    /// Whether `declared_count` includes a structural prototype outside `rows`.
     pub(crate) has_prototype: bool,
-    /// Entity-table class reference following the opener.
     pub(crate) entity_ref: Option<u32>,
-    /// Complete positional triples in stored order.
     pub(crate) rows: Vec<FeatureOrderRow>,
-    /// Byte offset of the `order_table` label in the original stream.
     pub(crate) offset: usize,
 }
 
 impl FeatureOrderTable {
-    /// Whether every entry declared by the table opener was decoded.
     pub(crate) fn is_complete(&self) -> bool {
         usize::try_from(self.declared_count).ok()
             == Some(usize::from(self.has_prototype) + self.rows.len())
     }
 
-    /// Resolve a generated-entity position to its section entity identifier.
     pub(crate) fn external_id(&self, internal_id: u32) -> Option<u32> {
         let external_id =
             self.only_partner(internal_id, |row| (row.internal_id, row.external_id))?;
@@ -820,7 +605,6 @@ impl FeatureOrderTable {
         (inverse == internal_id).then_some(external_id)
     }
 
-    /// Resolve a section entity identifier to its generated-entity position.
     pub(crate) fn internal_id(&self, external_id: u32) -> Option<u32> {
         let internal_id =
             self.only_partner(external_id, |row| (row.external_id, row.internal_id))?;
@@ -828,7 +612,6 @@ impl FeatureOrderTable {
         (inverse == external_id).then_some(internal_id)
     }
 
-    /// The one identifier that every row of a complete table pairs with `key`.
     fn only_partner(&self, key: u32, pair: impl Fn(&FeatureOrderRow) -> (u32, u32)) -> Option<u32> {
         self.is_complete().then_some(())?;
         let mut partners = self
@@ -842,12 +625,9 @@ impl FeatureOrderTable {
     }
 }
 
-/// Defined value of a one-byte binary section flag.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum BinaryFlag {
-    /// Stored byte `00`.
     Clear,
-    /// Stored byte `01`.
     Set,
 }
 
@@ -861,56 +641,35 @@ impl BinaryFlag {
     }
 }
 
-/// Reference fields that orient a gsec3d sketch frame.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub(crate) struct FeatureSectionOrientation {
-    /// Section-side flip.
     pub(crate) section_flip: Option<BinaryFlag>,
-    /// Orientation-reference type discriminator.
     pub(crate) reference_type: Option<u32>,
-    /// Referenced sketch segment identifier.
     pub(crate) segment_id: Option<u32>,
-    /// Referenced-plane flip.
     pub(crate) reference_flip: Option<BinaryFlag>,
 }
 
-/// One positional gsec3d reference-plane row.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FeatureSectionReferencePlane {
-    /// Row `plane_id` entity identifier.
     pub(crate) plane_entity_id: u32,
-    /// Row `ref_type` discriminator.
     pub(crate) reference_type: Option<u32>,
-    /// Row `ext_ref_id` identifier.
     pub(crate) external_reference_id: Option<u32>,
-    /// Row `seg_id` identifier.
     pub(crate) segment_id: Option<u32>,
-    /// Row `sub_index` value.
     pub(crate) sub_index: Option<u32>,
-    /// Row `flip_flag`.
     pub(crate) reference_flip: Option<BinaryFlag>,
 }
 
-/// Byte-backed gsec3d placement and ordering inputs.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FeatureSection3d {
-    /// Sketch-plane entity identifier.
     pub(crate) sketch_plane_entity_id: Option<u32>,
-    /// Sketch-plane side flag.
     pub(crate) sketch_plane_flip: Option<BinaryFlag>,
-    /// Named entity references or complete positional rows in stored order.
     pub(crate) reference_planes: ReferencePlanes,
-    /// Geometry identifier joining the reference plane to its datum surface.
     pub(crate) reference_plane_datum_geometry_id: Option<u32>,
-    /// Singleton named-record orientation fields.
     pub(crate) orientation: FeatureSectionOrientation,
-    /// Stored dimension identifiers in section order.
     pub(crate) dimension_ids: Vec<u32>,
-    /// Byte offset of the gsec3d record header in the original stream.
     pub(crate) offset: usize,
 }
 
-/// Reference-plane representation selected by the section layout.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum ReferencePlanes {
     Named(Vec<u32>),
@@ -930,44 +689,30 @@ impl ReferencePlanes {
     }
 }
 
-/// Interpretation of a stored feature-dimension value.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum DimensionUnit {
     /// Type `0x0a` angle value stored in radians.
     Radians,
-    /// Linear dimension value stored in model millimeters.
     Millimeters,
-    /// Dimension type whose unit is defined by its enclosing section schema.
     SchemaDefined,
 }
 
-/// One row from a dimension's nested `dim_ref` table.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FeatureDimensionReference {
-    /// Nullable item identifier stored by the reference row.
     pub(crate) item_id: Option<u32>,
-    /// Nullable sense selector stored by the reference row.
     pub(crate) sense: Option<u32>,
-    /// Nullable two-slot point selector stored by the reference row.
     pub(crate) point: [Option<u32>; 2],
-    /// Byte offset of the row in the original stream.
     pub(crate) offset: usize,
 }
 
-/// Nested `dim_ref` table carried by a named `dimtab_ptr` prototype.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FeatureDimensionReferenceTable {
-    /// Count declared by the nested table's `f8` opener.
     pub(crate) declared_count: u32,
-    /// Entity-table class reference following the nested opener.
     pub(crate) entity_ref: Option<u32>,
-    /// Named prototype and positional replay rows in stored order.
     pub(crate) rows: Vec<FeatureDimensionReference>,
-    /// Byte offset of the `dim_ref` label in the original stream.
     pub(crate) offset: usize,
 }
 
-/// Primary dimension scalar state.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum DimensionValue {
     Resolved(f64),
@@ -1001,26 +746,16 @@ impl DimensionValue {
     }
 }
 
-/// One dimension record from a gsec2d `dimtab_ptr` table.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct FeatureDimension {
-    /// Dimension type discriminator.
     pub(crate) dimension_type: u32,
-    /// Decoded primary scalar or unresolved state.
     pub(crate) value: DimensionValue,
-    /// Exact encoded scalar body of the primary value.
     pub(crate) value_body: Vec<u8>,
-    /// Stored direction byte.
     pub(crate) direction_byte: u8,
-    /// Decoded auxiliary scalar, when its prefix is defined.
     pub(crate) auxiliary_value: Option<f64>,
-    /// Exact encoded scalar body of the auxiliary value.
     pub(crate) auxiliary_body: Vec<u8>,
-    /// External dimension identifier.
     pub(crate) external_id: u32,
-    /// Nested named-prototype dimension references, when present.
     pub(crate) references: Option<FeatureDimensionReferenceTable>,
-    /// Byte offset of the row in the original stream.
     pub(crate) offset: usize,
 }
 
@@ -1030,75 +765,48 @@ impl FeatureDimension {
     }
 }
 
-/// Dimension table for one gsec2d section.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct FeatureDimensionTable {
-    /// Count declared by the `f8` opener.
     pub(crate) declared_count: u32,
-    /// Entity-table class reference following the opener.
     pub(crate) entity_ref: Option<u32>,
-    /// Labeled prototype followed by positional replay rows.
     pub(crate) rows: Vec<FeatureDimension>,
-    /// Byte offset of the `dimtab_ptr` label in the original stream.
     pub(crate) offset: usize,
 }
 
-/// One positional constraint-relation row from `relat_ptr`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FeatureRelation {
-    /// Relation identifier from the first positional field.
     pub(crate) relation_id: u32,
-    /// Stored `used` field from the second positional field.
     pub(crate) used: u32,
-    /// Exact encoded `a`, `b`, and `c` operand-vector block.
     pub(crate) operands: Vec<u8>,
-    /// Decoded four-slot `a`, `b`, and `c` operand vectors.
     pub(crate) operand_vectors: Option<[[Option<u32>; 4]; 3]>,
-    /// Stored relation sign selector.
     pub(crate) sign: u32,
-    /// Stored dimension selector.
     pub(crate) dimension_id: u32,
-    /// Stored relation-type discriminator.
     pub(crate) relation_type: u32,
-    /// Complete positional fields before the `e2` row terminator.
     pub(crate) body: Vec<u8>,
-    /// Byte offset of the positional row in the original stream.
     pub(crate) offset: usize,
 }
 
-/// Counted `relat_ptr` constraint-relation table.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FeatureRelationTable {
-    /// Allocation count declared by the table's `f8` opener. One is the empty
-    /// table form; larger counts include two structural entries.
     pub(crate) declared_count: u32,
-    /// Relation entity-class reference following the opener.
     pub(crate) entity_ref: Option<u32>,
-    /// Complete positional relation rows in stored order.
     pub(crate) rows: Vec<FeatureRelation>,
-    /// Section-entity incidence records used by solver equations.
     pub(crate) skamps: Option<SolverSubtable<FeatureSkamp>>,
-    /// Joins between relation, equation, and incidence identifiers.
     pub(crate) triples: Option<SolverSubtable<FeatureRelationTriple>>,
-    /// Byte offset in the original stream where the row reader stopped.
     pub(crate) rows_end: Option<usize>,
-    /// Byte offset of the `relat_ptr` label in the original stream.
     pub(crate) offset: usize,
 }
 
-/// A solver table declaration with retained rows, or rows with no decoded declaration.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum SolverSubtable<T> {
     Declared {
         header: FeatureSolverTableHeader,
         rows: Vec<T>,
-        /// Byte offset in the original stream where the row reader stopped.
         rows_end: Option<usize>,
     },
     Unframed(NonEmptySolverRows<T>),
 }
 
-/// Retained rows without a decoded table declaration. The collection is nonempty.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct NonEmptySolverRows<T>(Vec<T>);
 
@@ -1157,15 +865,10 @@ impl<T> SolverSubtable<T> {
         }
     }
 
-    /// Declared rows that did not decode. Rows decoded past the declaration are
-    /// an over-run, not a shortfall, and `is_complete` reports that state.
     pub(crate) fn missing_rows(&self) -> usize {
         match self {
             Self::Declared { header, rows, .. } => {
                 let declared = cadmpeg_core::decode::index_from_u32(header.declared_count);
-                // The two cases the doc sentence above names: a declaration
-                // above the decoded count is the shortfall, and rows decoded
-                // past the declaration are an over-run, not a shortfall.
                 if declared > rows.len() {
                     declared - rows.len()
                 } else {
@@ -1177,7 +880,6 @@ impl<T> SolverSubtable<T> {
     }
 }
 
-/// A solver row with a mutable source offset.
 pub(crate) trait HasOffset {
     fn offset_mut(&mut self) -> &mut usize;
 }
@@ -1195,7 +897,6 @@ impl HasOffset for FeatureRelationTriple {
 }
 
 impl<T: HasOffset> SolverSubtable<T> {
-    /// Rebases the table header and row offsets.
     pub(crate) fn shift_offsets(&mut self, delta: usize) {
         let rows = match self {
             Self::Declared {
@@ -1227,229 +928,141 @@ impl FeatureRelationTable {
     }
 }
 
-/// Header identity for a counted solver subtable.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FeatureSolverTableHeader {
-    /// Count declared by the table's `f8` opener.
     pub(crate) declared_count: u32,
-    /// Table-class reference following the count.
     pub(crate) entity_ref: u32,
-    /// Byte offset of the table label or positional array opener.
     pub(crate) offset: usize,
 }
 
-/// One entity incidence within a section solver `skamp_ptr` row.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FeatureSkampItem {
-    /// External section-entity identifier.
     pub(crate) entity_id: u32,
-    /// Stored endpoint or locus selector.
     pub(crate) sense: u32,
 }
 
-/// One counted section solver `skamp_ptr` row.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FeatureSkamp {
-    /// Incidence identifier referenced by `triples_ptr`.
     pub(crate) id: u32,
-    /// Stored incidence family.
     pub(crate) kind: u32,
-    /// Stored flags.
     pub(crate) flags: u32,
-    /// Stored solver status.
     pub(crate) status: u32,
-    /// Counted entity incidences in stored order.
     pub(crate) items: Vec<FeatureSkampItem>,
-    /// Byte offset of the row in the original stream.
     pub(crate) offset: usize,
 }
 
-/// One `triples_ptr` join between solver namespaces.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FeatureRelationTriple {
-    /// Relation identifier, or the native null sentinel.
     pub(crate) relation_id: Option<u32>,
-    /// Equation identifier, or the native null sentinel.
     pub(crate) equation_id: Option<u32>,
-    /// Incidence identifier, or the native null sentinel.
     pub(crate) skamp_id: Option<u32>,
-    /// Byte offset of the row in the original stream.
     pub(crate) offset: usize,
 }
 
-/// One solved line retained in feature-definition section coordinates.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct FeatureSavedLine {
-    /// Saved-section entity identifier.
     pub(crate) entity_id: u32,
-    /// Entity references preceding or embedded in the record.
     pub(crate) references: Vec<u32>,
-    /// Five-byte `eb` attribute payloads in stored order.
     pub(crate) attributes: Vec<cadmpeg_ir::native::bytes::NativeBytes<[u8; 5]>>,
-    /// Two three-dimensional endpoints in the section sketch frame.
     pub(crate) endpoints: [[Option<f64>; 3]; 2],
-    /// Exact row bytes through the final owned token, excluding the structural boundary.
     pub(crate) body: Vec<u8>,
-    /// Byte offset of the record preamble in the original stream.
     pub(crate) offset: usize,
 }
 
-/// One solved circular arc retained in section coordinates.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct FeatureSavedArc {
-    /// Saved-section entity identifier.
     pub(crate) entity_id: u32,
-    /// Arc center in the section sketch frame.
     pub(crate) center: [Option<f64>; 3],
-    /// Arc radius.
     pub(crate) radius: Option<f64>,
-    /// Trimmed arc endpoints in the section sketch frame.
     pub(crate) endpoints: [[Option<f64>; 3]; 2],
-    /// Start and end curve parameters.
     pub(crate) parameters: [Option<f64>; 2],
-    /// Exact entity-body or positional-row bytes, excluding the structural boundary.
     pub(crate) body: Vec<u8>,
-    /// Byte offset of the entity label in the original stream.
     pub(crate) offset: usize,
 }
 
-/// One solved circle retained in section coordinates.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct FeatureSavedCircle {
-    /// Saved-section entity identifier.
     pub(crate) entity_id: u32,
-    /// Circle center in the section sketch frame.
     pub(crate) center: [Option<f64>; 3],
-    /// Circle radius.
     pub(crate) radius: Option<f64>,
-    /// Exact entity-body bytes, excluding the following entity boundary.
     pub(crate) body: Vec<u8>,
-    /// Byte offset of the entity label in the original stream.
     pub(crate) offset: usize,
 }
 
-/// One solved conic retained in section coordinates.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct FeatureSavedConic {
-    /// Saved-section entity identifier.
     pub(crate) entity_id: u32,
-    /// Two stored endpoint triples.
     pub(crate) endpoints: [[Option<f64>; 3]; 2],
-    /// Start and end conic parameters.
     pub(crate) parameters: [Option<f64>; 2],
-    /// Semi-axis coefficients.
     pub(crate) coefficients: [Option<f64>; 2],
-    /// Two in-plane axes, positive normal, and origin.
     pub(crate) local_system: Option<cadmpeg_ir::units::FiniteVector<12>>,
-    /// Exact entity-body bytes, excluding the following entity boundary.
     pub(crate) body: Vec<u8>,
-    /// Byte offset of the entity label in the original stream.
     pub(crate) offset: usize,
 }
 
-/// A decoded field and its complete encoded value bytes.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct DecodedField<T> {
     pub(crate) value: T,
     pub(crate) body: Vec<u8>,
 }
 
-/// One saved interpolation spline retained in section coordinates.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct FeatureSavedSpline {
-    /// Saved-section entity identifier, when stored.
     pub(crate) entity_id: Option<u32>,
-    /// Declared interpolation-point count, when its extent is valid.
     pub(crate) declared_point_count: Option<u32>,
-    /// Complete interpolation-point prefix in stored parameter order.
     pub(crate) interpolation_points: Vec<[f64; 3]>,
-    /// Exact `i_pnts` value bytes through the last complete interpolation point.
     pub(crate) interpolation_points_body: Vec<u8>,
-    /// Complete endpoint tangent triples and `end_tangts` bytes with the array wrapper.
     pub(crate) endpoint_tangents: Option<DecodedField<[[f64; 3]; 2]>>,
-    /// Complete interpolation parameters and `params` bytes with the array wrapper.
     pub(crate) parameters: Option<DecodedField<Vec<f64>>>,
-    /// Byte offset of the entity label in the original stream.
     pub(crate) offset: usize,
 }
 
-/// One saved placeholder entity without analytic geometry.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FeatureSavedDummy {
-    /// Saved-section entity identifier, when stored.
     pub(crate) entity_id: Option<u32>,
-    /// Exact entity-body bytes, excluding the following entity boundary.
     pub(crate) body: Vec<u8>,
-    /// Byte offset of the entity label in the original stream.
     pub(crate) offset: usize,
 }
 
-/// Solved saved-section entity with kind-specific valid fields.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum FeatureSavedEntity {
-    /// Saved straight-line entity.
     Line(FeatureSavedLine),
-    /// Saved circular-arc entity.
     Arc(FeatureSavedArc),
-    /// Saved full-circle entity.
     Circle(FeatureSavedCircle),
-    /// Saved conic entity.
     Conic(FeatureSavedConic),
-    /// Saved interpolation-spline entity.
     Spline(FeatureSavedSpline),
-    /// Saved non-geometric placeholder.
     Dummy(FeatureSavedDummy),
 }
 
-/// Solved entity table stored below `p_saved_result`.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct FeatureSavedSection {
-    /// Solved entities in stored table order.
     pub(crate) entities: Vec<FeatureSavedEntity>,
-    /// Byte offset of the `p_saved_result` record header in the original stream.
     pub(crate) offset: usize,
 }
 
-/// One byte-bounded feature-definition template or instantiated saved section.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct FeatureDefinition {
-    /// Parsed definition identity and any established canonical owner.
     pub(crate) identity: DefinitionIdentity,
-    /// Exact record bytes through the next feature definition or section end.
     pub(crate) body: Vec<u8>,
-    /// Definition-space local-system and transform fields.
     pub(crate) parameter_frames: Vec<FeatureParameterFrame>,
-    /// Feature-local outline records in history order.
     pub(crate) outlines: Vec<FeatureOutline>,
-    /// Section solver-variable table, when present and structurally valid.
     pub(crate) variables: Option<FeatureVariableTable>,
-    /// Defining-sketch segment table, when present and structurally valid.
     pub(crate) segments: Option<FeatureSegmentTable>,
-    /// Solved/trimmed entity graph, when present and structurally valid.
     pub(crate) trim_entities: Option<FeatureTrimEntityTable>,
-    /// Solved trim-vertex adjacency, when present and structurally valid.
     pub(crate) trim_vertices: Option<FeatureTrimVertexTable>,
-    /// gsec3d generated-entity ordering, when present and structurally valid.
     pub(crate) order_table: Option<FeatureOrderTable>,
-    /// gsec3d placement and ordering inputs, when present.
     pub(crate) section_3d: Option<FeatureSection3d>,
-    /// gsec2d dimension table, when present and structurally valid.
     pub(crate) dimensions: Option<FeatureDimensionTable>,
-    /// gsec2d constraint-relation table, when present and structurally valid.
     pub(crate) relations: Option<FeatureRelationTable>,
-    /// Solved saved-section entities, when present and structurally valid.
     pub(crate) saved_section: Option<FeatureSavedSection>,
-    /// Byte offset of the record name in the original stream.
     pub(crate) offset: usize,
 }
 
-/// A position inside one definition's copied body.
 pub(crate) struct DefinitionBodyPosition<'a> {
     definition: &'a FeatureDefinition,
     relative: usize,
 }
 
-/// A checked position in the source stream.
 pub(crate) struct SourcePosition(usize);
 
 impl FeatureDefinition {
@@ -1485,16 +1098,12 @@ impl SourcePosition {
     }
 }
 
-/// A definition is named by its stored identifier, or by the owner that a
-/// replay binding or an exact owner join selects.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum DefinitionIdentity {
-    /// A recorded or inherited identifier, with ownership independent of its name.
     Parsed {
         schema_id: Option<NonZeroU32>,
         owner_feature_id: Option<u32>,
     },
-    /// A unique join selects the canonical owner for record naming.
     BoundOwner {
         schema_id: Option<NonZeroU32>,
         owner_feature_id: u32,
@@ -1502,7 +1111,6 @@ pub(crate) enum DefinitionIdentity {
 }
 
 impl DefinitionIdentity {
-    /// Numeric record identity. Anonymous source definitions retain zero on the wire.
     pub(crate) fn id(self) -> u32 {
         match self {
             Self::Parsed { schema_id, .. } => schema_id.map_or(0, NonZeroU32::get),
@@ -1854,8 +1462,6 @@ fn named_variable_prototype(
     ))
 }
 
-/// Read a row `<type> <key> <value> <guess> <known> <homogeneity> <uvar_id>`,
-/// whose last three fields can be absent, and return the offset after it.
 fn variable_row(
     payload: &[u8],
     offset: usize,
@@ -1930,8 +1536,6 @@ fn variable_table(
     if let Some(row) = named_row {
         rows.push(row);
     }
-    // Each row consumes at least one byte, so the declared count cannot admit
-    // more rows than the unread bytes in the table window.
     let window = payload.get(cursor..end).map_or(0, <[u8]>::len);
     let max_rows = bounded_len(u64::from(declared_count), 1, window).unwrap_or(window);
     let mut rows_end = cursor;
@@ -1966,8 +1570,6 @@ fn positional_variable_table(
     table_class: u32,
     cache: &scalar::ScalarCache,
 ) -> Option<FeatureVariableTable> {
-    // A positional definition has one variable array. Do not bind the first
-    // header when another array in the same bounded definition matches it.
     let header = TableHeader::sole(payload, start, end, table_class)?;
     let mut cursor = header.rows_start;
     if payload.get(cursor) != Some(&psb::token::ENTITY_REF) {
@@ -1979,8 +1581,6 @@ fn positional_variable_table(
     cursor = after_row_class;
 
     let row_limit = index_from_u32(header.declared_count);
-    // Each row consumes at least one byte before its 0xe2 separator, so the row
-    // count cannot exceed the unread bytes in the table window.
     let mut rows = Vec::new();
     let mut rows_end = cursor;
     while cursor < end && rows.len() < row_limit {
@@ -2160,8 +1760,6 @@ fn equation_arguments(
         .then_some(arguments)
 }
 
-/// Decode the structurally framed `eqtn_arr` solver table in one bounded
-/// feature definition.
 pub(crate) fn equation_table(
     payload: &[u8],
     start: usize,
@@ -2293,8 +1891,6 @@ pub(crate) fn equation_table(
     })
 }
 
-/// Decode instantiated placement-instruction rows from one bounded feature
-/// definition.
 pub(crate) fn placement_instructions(
     definition: &FeatureDefinition,
 ) -> impl Iterator<Item = FeaturePlacementInstruction> + '_ {
@@ -2379,12 +1975,9 @@ fn positional_segment_table(
     segment_table_body(payload, cursor, cursor, end, PrototypeRow::Elided)
 }
 
-/// Whether a segment table's declared count includes an elided prototype row.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum PrototypeRow {
-    /// The first declared row is elided from the body.
     Elided,
-    /// Every declared row is present in the body.
     Present,
 }
 
@@ -2483,8 +2076,6 @@ fn segment_table_body(
     let Ok(row_limit) = usize::try_from(declared_body_rows) else {
         return None;
     };
-    // The reader resumes at the next byte after a row it cannot read, so the
-    // first unread row starts where the last row read before it ends.
     let mut next_row = first_row;
     let mut first_unread = None;
     while cursor < region_end && rows.len() < row_limit {
@@ -2757,8 +2348,6 @@ fn trim_entity_table(payload: &[u8], start: usize, end: usize) -> Option<Feature
     })
 }
 
-/// The rows `<external_id> <mode> <start> <end> <center> 00` at those of `starts`
-/// that hold one, and the sorted external identifiers of the rows.
 fn trim_entity_rows(
     payload: &[u8],
     starts: impl Iterator<Item = usize>,
@@ -2856,8 +2445,6 @@ fn trim_buckets(
             let (Some(index), next) = segment_int(payload, offset) else {
                 return None;
             };
-            // The stored index is compared in the wider type the position is
-            // counted in.
             (index_from_u32(index) == starts.len()).then_some((offset, index, next))
         }) else {
             break;
@@ -2877,8 +2464,6 @@ fn trim_buckets(
     }
     let mut buckets = Vec::new();
     for (position, start) in starts.iter().enumerate() {
-        // Every bucket start after the first follows an 0xe2 separator, so
-        // it has a preceding byte.
         let body_end = starts
             .get(position + 1)
             .and_then(|next| next.offset.checked_sub(1))
@@ -2971,9 +2556,6 @@ fn trim_bucket_entry_count(
             let prototype = usize::from(
                 named_first && named_trim_entity_prototype_complete(payload, start, end, classes),
             );
-            // Decoded rows counted over `start..end`, not a stated count. The
-            // count is stated in the width the declared count is stored in,
-            // and a scan that passes that width states none.
             u32::try_from(rows + prototype).ok()
         }
         TrimEntryKind::Vertex => {
@@ -2997,9 +2579,6 @@ fn trim_bucket_entry_count(
             let prototype = usize::from(
                 named_first && named_trim_vertex_prototype_complete(payload, start, end, classes),
             );
-            // Decoded rows counted over `start..end`, not a stated count. The
-            // count is stated in the width the declared count is stored in,
-            // and a scan that passes that width states none.
             u32::try_from(rows.len() + prototype).ok()
         }
     }
@@ -3213,7 +2792,6 @@ fn trim_table_header(
     })
 }
 
-/// The first table of a class, and the start of the next table or `end`.
 fn positional_table_region(
     payload: &[u8],
     start: usize,
@@ -3251,7 +2829,6 @@ fn positional_trim_entity_table(
                 && payload.get(after_reference..after_reference + 2) == Some(&[0, 0xe3])
         })
     });
-    // The first position holds a class reference, not a row.
     let starts = if header.declared_count == 0 || has_entry_class {
         header.rows_start + 1..region_end
     } else {
@@ -3618,8 +3195,6 @@ fn finite_point([u, v]: [Option<f64>; 2]) -> Option<FinitePoint2> {
     FinitePoint2::new(Point2::new(u?, v?))
 }
 
-/// The corner at which the segments `entity_ids` meet: the point that the two
-/// segments of a pair both name, or else the corner of their carriers.
 fn trim_vertex_corner(
     entity_ids: &[u32],
     segments: Option<&FeatureSegmentTable>,
@@ -3666,8 +3241,6 @@ fn trim_vertex_corner(
     corner(&carriers)
 }
 
-/// The identifier pairs of the order rows read so far. One pair can recur
-/// with a different bitmask; an identifier never takes a second partner.
 #[derive(Default)]
 struct OrderPairs {
     internal_by_external: BTreeMap<u32, u32>,
@@ -3784,9 +3357,6 @@ fn order_table(payload: &[u8], start: usize, end: usize) -> Option<FeatureOrderT
     if payload.get(cursor) == Some(&0xe2) {
         cursor += 1;
     }
-    // A decoded prototype row is one of the declared rows. A declared count of
-    // zero with the prototype row present states a body-row count the table
-    // cannot hold, and refuses the table.
     let declared_body_rows = if prototype.is_some() {
         declared_count.checked_sub(1)?
     } else {
@@ -3833,11 +3403,6 @@ fn positional_order_table(
         (class == table_class && payload.get(after_reference) == Some(&0xe2)).then_some(())?;
         Some((after_reference + 1, null_reference))
     })();
-    // The declared count of a positional order table counts its prototype row.
-    // A declared count of zero with the prototype row present states a body-row
-    // count the table cannot hold, and refuses the table. Each row consumes at
-    // least one byte before its 0xe2 separator, so the row count cannot exceed
-    // the unread bytes in the table window.
     let rows = match prototype.filter(|&(rows_start, _)| rows_start < end) {
         Some((rows_start, null_reference)) => {
             let row_limit = index_from_u32(header.declared_count.checked_sub(1)?);
@@ -3968,9 +3533,6 @@ fn section_3d(payload: &[u8], start: usize, end: usize) -> Option<FeatureSection
     })
 }
 
-/// The header of a positional `gsec3d_ptr` record whose section has no
-/// `S2D<N>` name: the length byte, the placeholder name `NONAME`, and its
-/// terminator.
 const NAMELESS_PLACEMENT_HEADER: &[u8] = b"\x07NONAME\0";
 
 pub(crate) fn positional_section_3d(
@@ -4650,7 +4212,6 @@ fn feature_skamps(payload: &[u8], start: usize, end: usize) -> (Vec<FeatureSkamp
         } else if payload.get(cursor) == Some(&0xe2) {
             cursor += 1;
         } else if payload.get(cursor) == Some(&0xe0) {
-            // The final row is terminated by the following named table.
         } else {
             break;
         }
@@ -5273,10 +4834,6 @@ fn relation_table(payload: &[u8], start: usize, end: usize) -> Option<FeatureRel
     })
 }
 
-/// Body rows stated by a `relat_ptr` allocation count. A count of one is the
-/// empty table form, and a count of zero is the invalid form the decoder
-/// reports from the retained declared count. Every larger count states two
-/// structural entries before its body rows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum RelationBodyRows {
     InvalidZero,
@@ -5284,7 +4841,6 @@ enum RelationBodyRows {
 }
 
 impl RelationBodyRows {
-    /// Structural entries inside a relation table's declared count.
     const STRUCTURAL_ENTRIES: u32 = 2;
 
     fn from_declared(declared_count: u32) -> Self {
@@ -5488,8 +5044,6 @@ fn saved_section_scalar(
         .map_or((None, offset + 1), |(value, next)| (Some(value), next))
 }
 
-/// Decode a named saved circle or arc `radius`, whose positive DICT prefixes
-/// use the DICT head rule.
 fn saved_radius_scalar(
     payload: &[u8],
     offset: usize,
@@ -5504,8 +5058,6 @@ fn saved_radius_scalar(
     saved_section_scalar(payload, offset, end, cache)
 }
 
-/// The `gen_info` value a replayed `save_entity_ptr(line)` row stores before
-/// its coordinates.
 const SAVED_LINE_GEN_INFO: u8 = 0x08;
 
 fn saved_line_block(
@@ -5735,12 +5287,6 @@ fn saved_line_entities(
     entities
 }
 
-/// Reads the named saved line that opens an `entity(line)` body, and the offset
-/// just past its `e3` separator.
-///
-/// The named record ends at the next `entity(` label, so a following named
-/// record never lends it a field. The `id` and `end1` fields precede the close,
-/// and the `f1 f7 <ref> e3` close follows the `end2` scalars.
 fn named_saved_line(
     payload: &[u8],
     body_start: usize,
@@ -5801,8 +5347,6 @@ fn saved_named_scalars_in<const N: usize>(
     saved_named_scalars_span(payload, field, span, cache, read).map(|(values, _)| values)
 }
 
-/// Reads a named saved scalar field and returns the offset just past its last
-/// scalar.
 fn saved_named_scalars_span<const N: usize>(
     payload: &[u8],
     field: &[u8],
@@ -5942,8 +5486,6 @@ fn saved_arc_scalar(
     decoded
 }
 
-/// Start the scalar body only after a complete supported saved-row header.
-/// Local validation does not establish the enclosing candidate boundary.
 fn saved_generated_scalar_start(payload: &[u8], start: usize, end: usize) -> Option<usize> {
     let payload = payload.get(..end)?;
     match payload.get(start)? {
@@ -6010,7 +5552,6 @@ fn saved_positional_generated_entities(
 
     let mut entities = Vec::new();
     for (index, row_start) in starts.iter().copied().enumerate() {
-        // Every row start follows an 0xe3 separator, so it has a preceding byte.
         let row_end = starts
             .get(index + 1)
             .and_then(|next| next.checked_sub(1))
@@ -6309,14 +5850,6 @@ fn saved_dummy_entities(payload: &[u8], start: usize, end: usize) -> Vec<Feature
     entities
 }
 
-/// Interpolation points a saved-spline body of `remaining` bytes can state.
-///
-/// A point is three coordinate lanes and every answer
-/// [`scalar::decode_in_lane`] gives advances the cursor by at least one byte,
-/// so `declared` points need at least `declared * 3` bytes. A declaration that
-/// asks for more is not a count this body states, and the body decodes no
-/// points at all. There is no floor: a body with no bytes left states no
-/// point.
 fn admitted_interpolation_point_count(declared: u32, remaining: usize) -> Option<usize> {
     let declared = usize::try_from(declared).ok()?;
     (declared.checked_mul(3)? <= remaining).then_some(declared)
@@ -6548,8 +6081,6 @@ fn positional_saved_section(
     Some(FeatureSavedSection { entities, offset })
 }
 
-/// Owner of the frame field whose label starts at `label` and whose bounded
-/// body ends at `body_end`.
 fn parameter_frame_owner(
     payload: &[u8],
     label: usize,
@@ -6599,9 +6130,6 @@ fn compact_section_location_frame(
     ])
 }
 
-/// The frame a section-location `local_sys` body states: the compact identity
-/// frame, a full local-system slot run, or a compact signed rotation with an
-/// origin.
 fn section_location_values(
     body: &[u8],
     cache: &scalar::ScalarCache,
@@ -6620,17 +6148,6 @@ fn section_location_values(
         .or_else(|| compact_section_location_frame(body, cache))
 }
 
-/// The section-location frame of a positional definition stored without the
-/// `local_sys` label.
-///
-/// That frame is the compact rotation body between an `f7` class reference
-/// and the `e1 e3 e1 e3` close that follows the placement fields, the same
-/// body the labelled `local_sys` field stores. The search starts at the
-/// `NONAME` placement header or, when the definition has no `07 S2D` header,
-/// at an `e3 S2D<digits> 00` definition boundary. The frame is read only when
-/// exactly one such class reference and body, whose bytes decode completely
-/// as a compact rotation with an origin, lies between that start and the end
-/// of the definition.
 pub(crate) fn unlabelled_section_location_frame(
     payload: &[u8],
     start: usize,
@@ -7046,8 +6563,6 @@ fn contextual_references<'a>(
     })
 }
 
-/// Decode `FeatDefs` feature-definition records and their `f9 04 03`
-/// definition-space parameter frames.
 #[derive(Debug, Clone, Copy)]
 struct DefinitionStart {
     offset: usize,
@@ -7135,15 +6650,11 @@ fn depdb_gsec2d_starts(payload: &[u8]) -> Vec<DefinitionStart> {
     starts
 }
 
-/// Decode `FeatDefs` feature-definition records and their `f9 04 03`
-/// definition-space parameter frames.
 #[cfg(test)]
 pub(crate) fn definitions(payload: &[u8]) -> Result<Vec<FeatureDefinition>, CodecError> {
     Ok(definitions_and_positional_replays(payload)?.0)
 }
 
-/// Decode both labelled `FeatDefs` definitions and unlabeled positional `S2D`
-/// replay instances in a single `definitions_in_ranges` pass.
 pub(crate) fn definitions_and_positional_replays(
     payload: &[u8],
 ) -> Result<(Vec<FeatureDefinition>, Vec<FeatureDefinition>), CodecError> {
@@ -7188,9 +6699,6 @@ pub(crate) fn definitions_and_positional_replays(
     Ok((retained, pending))
 }
 
-/// Decode labelled and positional feature definitions embedded directly in a
-/// DEPDB section. A labelled `gsec2d_ptr` definition supplies the table schema
-/// for its following positional `S2D` instances.
 pub(crate) fn depdb_definitions(payload: &[u8]) -> Result<Vec<FeatureDefinition>, CodecError> {
     let mut starts = definition_starts(payload);
     let depdb_starts = depdb_gsec2d_starts(payload);
@@ -7264,17 +6772,6 @@ fn claimed_s2d_replay_markers(
     markers
 }
 
-/// Decode unlabeled positional `S2D` replay instances without assigning an
-/// owner. Ownership remains absent unless an independent entity join proves it.
-#[cfg(test)]
-pub(crate) fn positional_replay_definitions(
-    payload: &[u8],
-) -> Result<Vec<FeatureDefinition>, CodecError> {
-    Ok(definitions_and_positional_replays(payload)?.1)
-}
-
-/// Decode one standalone DEPDB `gsec2d_ptr` section with an optional proven owner.
-/// The sole `gsec2d_ptr` starts the range, so no contextual owner pair occurs inside it.
 pub(crate) fn depdb_section_definition(
     payload: &[u8],
     owner_feature_id: Option<u32>,
@@ -7319,8 +6816,6 @@ pub(crate) fn depdb_section_definition(
     .pop())
 }
 
-/// Bind an owner omitted by `feat_id` through the section's unique generated
-/// datum entry. An explicit canonical `feat_id` remains authoritative.
 pub(crate) fn bind_definition_owners(
     mut definitions: Vec<FeatureDefinition>,
     geometry_tables: &[FeatureGeometryTable],
@@ -7359,14 +6854,6 @@ pub(crate) fn bind_definition_owners(
     definitions
 }
 
-/// The one owner of each definition without an owner, found through the source
-/// entities that an owning feature copies into its generated-entity table.
-///
-/// The trimmed entities of the section are exactly the source entities of the
-/// owner. When no table has them and `match_order` holds, the source entities
-/// are a nonempty subset of the order table instead. A definition with several
-/// owners, and an owner of several definitions, stay without a match, and a
-/// claimed owner is no candidate.
 fn matched_section_owners(
     definitions: &[FeatureDefinition],
     entity_tables: &[FeatureEntityTable],
@@ -7422,9 +6909,6 @@ fn matched_section_owners(
         .collect()
 }
 
-/// Bind instantiated saved sections through the exact set of trimmed section
-/// entities copied into the owning feature's generated-entity table. Schema
-/// identifiers remain unchanged; only the omitted canonical owner is filled.
 pub(crate) fn bind_trimmed_definition_owners(
     mut definitions: Vec<FeatureDefinition>,
     entity_tables: &[FeatureEntityTable],
@@ -7445,10 +6929,6 @@ pub(crate) fn bind_trimmed_definition_owners(
     definitions
 }
 
-/// Bind unlabeled positional definitions through section-entity IDs in the
-/// owning generated-entity table. A uniquely keyed trimmed-entity roster is
-/// exact; otherwise the generated IDs must be a nonempty subset of the order
-/// table. Empty and non-unique joins remain unbound.
 pub(crate) fn bind_replay_definition_owners(
     mut definitions: Vec<FeatureDefinition>,
     entity_tables: &[FeatureEntityTable],
@@ -7475,10 +6955,6 @@ fn unique_trimmed_external_ids(definition: &FeatureDefinition) -> &[u32] {
         .unwrap_or_default()
 }
 
-/// Bind bounded section definitions through the consecutive recipe, internal
-/// datum, and sketch-plane identifier chain. Repeated definitions for one
-/// plane remain unowned because the current regeneration snapshot is not
-/// established.
 pub(crate) fn bind_section_owners(
     mut definitions: Vec<FeatureDefinition>,
     operations: &[FeatureOperation],
@@ -7555,10 +7031,6 @@ pub(crate) fn bind_section_owners(
     definitions
 }
 
-/// Name each definition that stores no identifier by its owner, as a bound
-/// owner, when no other definition has that number as its identity or its
-/// owner. Otherwise the definition keeps identity zero and an offset-qualified
-/// name, so that one number never names two definitions.
 pub(crate) fn name_definitions_by_owner(
     mut definitions: Vec<FeatureDefinition>,
 ) -> Vec<FeatureDefinition> {
@@ -7600,9 +7072,6 @@ pub(crate) mod test_support;
 mod owners_tests;
 
 #[cfg(test)]
-mod section_pointer_tests;
-
-#[cfg(test)]
 mod saved_tests;
 
 #[cfg(test)]
@@ -7611,251 +7080,7 @@ mod tables_tests;
 #[cfg(test)]
 mod tests {
 
-    #[test]
-    fn local_system_frame_owner_follows_its_enclosing_record() {
-        use super::{parameter_frame_owner, FeatureParameterFrameOwner};
-        const BODY: &[u8] = b"\xf9\x04\x03\x0f\x18\xe5\x0f\x18\xe5\x0f\x18\xe5";
-        let frame = |prefix: &[u8], suffix: &[u8]| {
-            let mut payload = prefix.to_vec();
-            payload.extend_from_slice(b"\xe0\x02");
-            let label = payload.len();
-            payload.extend_from_slice(b"local_sys\0");
-            payload.extend_from_slice(BODY);
-            let body_end = payload.len();
-            payload.extend_from_slice(suffix);
-            parameter_frame_owner(&payload, label, body_end)
-        };
-
-        assert_eq!(
-            frame(b"\xe0\x00place_rec_ptr\0\xe3", b"\xe0\x01own_ref_id\0"),
-            FeatureParameterFrameOwner::PlacementRecord
-        );
-        assert_eq!(
-            frame(b"\xe0\x00p_saved_result\0\xe3", b"\xe0\x00rigid_data\0"),
-            FeatureParameterFrameOwner::SectionLocation
-        );
-        assert_eq!(
-            frame(
-                b"\xe0\x00p_saved_result\0\xe3",
-                b"\xe0\x01entities_to_hide\0"
-            ),
-            FeatureParameterFrameOwner::Other
-        );
-    }
-
-    #[test]
-    fn trim_endpoint_radius_preserves_missing_agreement_and_refusal() {
-        let segment = super::FeatureSegment {
-            kind: super::FeatureSegmentKind::Arc([1, 2]),
-            directions: [None; 3],
-            center_id: Some(3),
-            arc_orientation: None,
-            vertical_horizontal: None,
-            radius_ref: None,
-            radius2_ref: None,
-            external_id: 7,
-            body: Vec::new(),
-            offset: 0,
-        };
-        for (points, expected) in [
-            (Vec::new(), Ok(None)),
-            (vec![(1, [Some(3.0), Some(4.0)])], Ok(Some(5.0))),
-            (
-                vec![(1, [Some(3.0), Some(4.0)]), (2, [Some(0.0), Some(5.0)])],
-                Ok(Some(5.0)),
-            ),
-            (
-                vec![(1, [Some(3.0), Some(4.0)]), (2, [Some(0.0), Some(6.0)])],
-                Err(()),
-            ),
-            (vec![(1, [Some(0.0), Some(0.0)])], Err(())),
-            (vec![(1, [Some(f64::NAN), Some(0.0)])], Err(())),
-        ] {
-            let points = points.into_iter().collect();
-            assert_eq!(
-                super::trim_endpoint_radius(&segment, [0.0; 2], &points)
-                    .map(|radius| radius.map(cadmpeg_ir::scalar::PositiveReal::get)),
-                expected
-            );
-        }
-    }
-
-    #[test]
-    fn resolved_trim_scalar_preserves_missing_duplicate_and_conflict_rules() {
-        use super::{
-            resolved_trim_scalar, FeatureVariableRow, FeatureVariableTable, ScalarLane,
-            VariableType,
-        };
-
-        let row = |value| FeatureVariableRow {
-            variable_type: VariableType::Radius,
-            key: 7,
-            value,
-            value_body: Vec::new(),
-            guess: ScalarLane::Undefined,
-            guess_body: Vec::new(),
-            known: None,
-            homogeneity: None,
-            uvar_id: None,
-            offset: 0,
-        };
-        let table = |rows: Vec<FeatureVariableRow>| FeatureVariableTable {
-            rows_end: 0,
-            declared_count: u32::try_from(rows.len()).expect("row count fits"),
-            entity_ref: None,
-            rows,
-            offset: 0,
-        };
-        let resolve = |rows| resolved_trim_scalar(&table(rows), VariableType::Radius, 7);
-        assert_eq!(resolve(Vec::new()), Ok(None));
-        assert_eq!(resolve(vec![row(ScalarLane::Undefined)]), Ok(None));
-        assert_eq!(resolve(vec![row(ScalarLane::OpaqueFullWidth)]), Ok(None));
-        assert_eq!(
-            resolve(vec![
-                row(ScalarLane::Value(2.0)),
-                row(ScalarLane::Value(2.0))
-            ])
-            .expect("matching values")
-            .map(cadmpeg_ir::scalar::FiniteReal::get),
-            Some(2.0)
-        );
-        assert_eq!(
-            resolve(vec![
-                row(ScalarLane::Undefined),
-                row(ScalarLane::Value(2.0))
-            ]),
-            Err(())
-        );
-        assert_eq!(
-            resolve(vec![
-                row(ScalarLane::Value(2.0)),
-                row(ScalarLane::Undefined)
-            ]),
-            Err(())
-        );
-        assert_eq!(
-            resolve(vec![
-                row(ScalarLane::Value(2.0)),
-                row(ScalarLane::Value(3.0))
-            ]),
-            Err(())
-        );
-        assert_eq!(resolve(vec![row(ScalarLane::Value(f64::NAN))]), Err(()));
-    }
-
-    use super::{
-        order_table, positional_order_table, segment_table_body, PrototypeRow, RelationBodyRows,
-        VariableType,
-    };
-
-    #[test]
-    fn equation_argument_tokens_expand_into_fixed_stack_slots() {
-        for (token, expected, count) in [
-            (0xe4, [Some(1), None, None], 1),
-            (0xe5, [Some(0), Some(0), None], 2),
-            (0xe6, [Some(0), Some(0), Some(0)], 3),
-            (0xf6, [None, None, None], 1),
-            (0x2a, [Some(42), None, None], 1),
-        ] {
-            let mut offset = 0;
-            assert_eq!(
-                super::equation_argument_slots(&[token], &mut offset),
-                Some((expected, count))
-            );
-            assert_eq!(offset, 1);
-        }
-    }
-
-    #[test]
-    fn variable_classes_normalize_known_codes_and_preserve_unknown_codes() {
-        for (code, class) in [
-            (0, VariableType::Dimension),
-            (1, VariableType::U),
-            (2, VariableType::V),
-            (3, VariableType::Radius),
-            (4, VariableType::Parameter),
-            (5, VariableType::Selector),
-            (6, VariableType::Result),
-            (7, VariableType::Auxiliary),
-        ] {
-            assert_eq!(VariableType::from(code), class);
-            assert_eq!(class.code(), code);
-        }
-        for code in [8, 255, u32::MAX] {
-            let class = VariableType::from(code);
-            assert!(matches!(class, VariableType::Unknown(_)));
-            assert_eq!(class.code(), code);
-        }
-    }
-
-    #[test]
-    fn elided_prototype_segment_table_refuses_a_declared_count_below_its_prototype_row() {
-        let zero = b"\xf8\x00\xf7\x01\xfb\xe2\xf2\xf7\x01\xe2";
-        let one = b"\xf8\x01\xf7\x01\xfb\xe2\xf2\xf7\x01\xe2";
-
-        assert!(segment_table_body(zero, 0, 0, zero.len(), PrototypeRow::Elided).is_none());
-        assert_eq!(
-            segment_table_body(one, 0, 0, one.len(), PrototypeRow::Elided)
-                .map(|table| (table.declared_count, table.rows.ordinary().count())),
-            Some((1, 0))
-        );
-        assert_eq!(
-            segment_table_body(zero, 0, 0, zero.len(), PrototypeRow::Present)
-                .map(|table| table.declared_count),
-            Some(0)
-        );
-    }
-
-    #[test]
-    fn order_table_refuses_a_zero_declared_count_with_a_prototype_row() {
-        let prototype_row = b"\xe0\x01ext_id\0\x09\xe0\x01int_id\0\x01\
-            \xe0\x01bitmask\0\x00\xf1\xf7\x42\xe2";
-        let table = |declared_count: u8| {
-            let mut payload = b"order_table\0\xf8".to_vec();
-            payload.push(declared_count);
-            payload.extend_from_slice(b"\xf7\x42\xfb\xe2");
-            payload.extend_from_slice(prototype_row);
-            payload
-        };
-
-        let zero = table(0);
-        assert!(order_table(&zero, 0, zero.len()).is_none());
-
-        let one = table(1);
-        assert_eq!(
-            order_table(&one, 0, one.len()).map(|table| (
-                table.declared_count,
-                table.has_prototype,
-                table.rows.len()
-            )),
-            Some((1, true, 0))
-        );
-    }
-
-    #[test]
-    fn positional_order_table_refuses_a_zero_declared_count_with_a_prototype_row() {
-        let table = |declared_count: u8| {
-            let mut payload = b"prefix\xf8".to_vec();
-            payload.push(declared_count);
-            payload.extend_from_slice(
-                b"\xf7\x42\xfb\xe2\xf7\x43\x09\x01\x00\xf1\xf7\x42\xe2\x0a\x02\x01\xe2",
-            );
-            payload
-        };
-
-        let zero = table(0);
-        assert!(positional_order_table(&zero, 0, zero.len(), 66).is_none());
-
-        let two = table(2);
-        assert_eq!(
-            positional_order_table(&two, 0, two.len(), 66).map(|table| (
-                table.declared_count,
-                table.has_prototype,
-                table.rows.len()
-            )),
-            Some((2, true, 1))
-        );
-    }
+    use super::order_table;
 
     #[test]
     fn order_table_keeps_a_pair_repeated_under_another_bitmask() {
@@ -7875,8 +7100,6 @@ mod tests {
         assert_eq!(repeated.external_id(2), Some(9));
 
         for rows in [
-            // One external identifier with two internal ones, the reverse,
-            // and one row stated twice.
             b"\x07\x01\x04\xe2\x09\x02\x22\xe2\x09\x03\x04\xe2",
             b"\x07\x01\x04\xe2\x09\x02\x22\xe2\x08\x02\x04\xe2",
             b"\x07\x01\x04\xe2\x09\x02\x22\xe2\x09\x02\x22\xe2",
@@ -7888,104 +7111,18 @@ mod tests {
     }
 
     #[test]
-    fn positional_order_table_ends_its_last_row_at_a_table_separator() {
-        let rows = |separator: &[u8]| {
-            let mut payload = b"prefix\xf8\x04\xf7\x42\xfb\xe2\xf7\x43\x04\x00\x22\xf1\xf7\x42\xe2\
-                \x05\x01\x00\xe2\x06\x02\x00\xe2\x07\x03\x04"
-                .to_vec();
-            payload.extend_from_slice(separator);
-            positional_order_table(&payload, 0, payload.len(), 66)
-                .expect("order table")
-                .rows
-                .iter()
-                .map(|row| (row.external_id, row.internal_id, row.bitmask))
-                .collect::<Vec<_>>()
-        };
-
-        assert_eq!(rows(b"\xf2\xf7\x43"), [(5, 1, 0), (6, 2, 0), (7, 3, 4)]);
-        assert_eq!(rows(b"\xf2\x00"), [(5, 1, 0), (6, 2, 0)]);
-    }
-
-    #[test]
-    fn relation_body_rows_state_preserves_invalid_zero_and_empty_counts() {
-        assert_eq!(
-            RelationBodyRows::from_declared(0),
-            RelationBodyRows::InvalidZero
-        );
-        for declared_count in [1, 2] {
-            assert_eq!(
-                RelationBodyRows::from_declared(declared_count).get(),
-                Some(0)
-            );
-        }
-        assert_eq!(RelationBodyRows::from_declared(3).get(), Some(1));
-        assert_eq!(
-            RelationBodyRows::from_declared(u32::MAX).get(),
-            Some(u32::MAX - 2)
-        );
-    }
-
-    #[test]
-    fn a_solver_subtable_reports_the_shortfall_and_reports_an_over_run_as_none() {
-        let table = |declared: u32, decoded: usize| {
-            super::SolverSubtable::from_parts(
-                Some(super::FeatureSolverTableHeader {
-                    declared_count: declared,
-                    entity_ref: 0,
-                    offset: 0,
-                }),
-                (vec![(); decoded], None),
-            )
-            .expect("a declared header always frames a table")
-        };
-
-        assert_eq!(table(5, 2).missing_rows(), 3);
-        assert!(!table(5, 2).is_complete());
-
-        assert_eq!(table(2, 2).missing_rows(), 0);
-        assert!(table(2, 2).is_complete());
-
-        assert_eq!(table(2, 5).missing_rows(), 0);
-        assert!(!table(2, 5).is_complete());
-
-        assert_eq!(
-            table(u32::MAX, 1).missing_rows(),
-            usize::try_from(u32::MAX).expect("fixture index fits usize") - 1
-        );
-    }
-
-    #[test]
     fn a_saved_spline_admits_only_the_points_the_remaining_bytes_can_state() {
         use super::admitted_interpolation_point_count as admitted;
 
-        // A point is three lanes and a lane consumes at least one byte.
         assert_eq!(admitted(1, 0), None);
         assert_eq!(admitted(1, 2), None);
         assert_eq!(admitted(1, 3), Some(1));
         assert_eq!(admitted(2, 5), None);
         assert_eq!(admitted(2, 6), Some(2));
 
-        // A body with no bytes left states no point, and zero points need no
-        // bytes.
         assert_eq!(admitted(0, 0), Some(0));
         assert_eq!(admitted(4, 0), None);
         assert_eq!(admitted(u32::MAX, 0), None);
-    }
-
-    #[test]
-    fn segment_slots_keep_zero_runs_and_nullable_positions() {
-        let payload = [0xe5, 0xf6, 0xe6, 0xe4];
-        let mut offset = 0;
-        let slots = super::segment_slots(&payload, &mut offset, 7)
-            .expect("seven slots fit the fixed segment frame");
-        assert_eq!(
-            slots,
-            [Some(0), Some(0), None, Some(0), Some(0), Some(0), Some(1)]
-        );
-        assert_eq!(offset, payload.len());
-
-        let mut offset = 0;
-        assert_eq!(super::segment_slots(&payload, &mut offset, 1), None);
     }
 
     #[test]

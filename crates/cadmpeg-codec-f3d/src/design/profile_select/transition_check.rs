@@ -2,7 +2,8 @@
 //! Compare the regions that a stored transition shows with the rings of the
 //! stored profile.
 
-use super::own_rings::{self, Coincident, Ring};
+use super::own_rings::{self, Coincident};
+use super::stored_rings::{member_selections, Ring};
 use super::{
     native_stream, profile_curve_selection_candidates, DesignOperandRole, DesignParameterScope,
     ScopedExtrudeProfileResolution, SketchCurveSelectionResolution,
@@ -28,67 +29,35 @@ use cadmpeg_ir::math::Point2;
 use std::collections::{HashMap, HashSet};
 use std::hash::Hash;
 
-/// The chords that stand for one boundary use when a point is tested.
 const CHORDS_PER_USE: u32 = 32;
 
-/// What the stored rings say about the regions of a transition.
 pub(super) enum Checked {
-    /// The regions are parts of the Sketch that cover the area of the rings.
     Agrees,
-    /// Nothing contradicts these regions, and not every ring closes.
     Assumed(PlanarProfileRef),
-    /// Every ring closes, and the rings state these regions.
     Stored(PlanarProfileRef),
-    /// The regions contradict the rings or cannot be compared with them, and
-    /// not every ring closes.
     Refused,
-    /// The reading of the rings reached a work cap.
     Unread,
 }
 
-/// What the rings of a stored profile state.
 struct Stored {
-    /// The curves of the first region of each region group.
     outline: HashSet<SketchEntityId>,
-    /// The curves of every ring.
     named: HashSet<SketchEntityId>,
-    /// The curves of the hole rings of the first regions.
     holes: HashSet<SketchEntityId>,
-    /// The held curves of each exterior ring.
     exteriors: Vec<HashSet<SketchEntityId>>,
-    /// The held curves of each hole ring around another selected region.
     picked_holes: Vec<HashSet<SketchEntityId>>,
-    /// The held curves of the exterior ring of each first region that has a
-    /// hole ring of which the Sketch holds no curve, and that is around no
-    /// other selected region.
     hole_lost: Vec<HashSet<SketchEntityId>>,
-    /// The held curves of the exterior rings of the first regions: whether a
-    /// ring runs in the direction of the curve, and whether one runs against it.
     sides: HashMap<SketchEntityId, [bool; 2]>,
-    /// The regions whose rings close with their stored pieces.
     closed: Vec<SketchProfileRegion>,
-    /// The regions whose rings close only with an edge of several curves or
-    /// against the traversal flags of some lines.
     assumed: Vec<SketchProfileRegion>,
-    /// Whether `closed` is the whole profile.
     complete: bool,
-    /// Whether the rings leave out a curve around the profile: a ring names a
-    /// curve that [`current_curves`] leaves out, or another member adds to it.
     absent: bool,
 }
 
-/// One ring of a selected region.
 struct StoredRing<Id> {
-    /// The stored identities of its curves.
     names: HashSet<Id>,
-    /// Its curves that the profile of the Sketch holds.
     held: HashSet<SketchEntityId>,
 }
 
-/// The curves of a stored `ring` that the profile of the Sketch still holds,
-/// and whether these are all. `None` stands for a curve that the Sketch lacks.
-/// Construction geometry bounds no profile. When the Sketch holds the whole
-/// ring, a curve that meets none of the others was moved away from it.
 fn current_curves<'a>(
     ring: impl Iterator<Item = Option<&'a SketchEntityId>>,
     resolution: ScopedExtrudeProfileResolution<'_>,
@@ -127,20 +96,16 @@ fn current_curves<'a>(
     (held, whole)
 }
 
-/// The rings of the first region of one selected region.
 struct StoredRegion<Id> {
     exteriors: Vec<StoredRing<Id>>,
     holes: Vec<StoredRing<Id>>,
 }
 
 impl Stored {
-    /// Take the direction in which an exterior ring holds `curve`.
     fn take_side(&mut self, curve: &SketchEntityId, reversed: bool) {
         self.sides.entry(curve.clone()).or_default()[usize::from(reversed)] = true;
     }
 
-    /// Take the region that `rings` enclose. `false` when they do not close
-    /// without an assumption.
     fn take_region(
         &mut self,
         rings: &[Ring],
@@ -162,9 +127,6 @@ impl Stored {
         Ok(false)
     }
 
-    /// Take the hole rings of the selected `regions`. A region that shares a
-    /// curve with a hole ring of another region lies inside that hole. It is
-    /// the whole hole unless its exterior ring holds another curve.
     fn take_holes<Id: Eq + Hash>(&mut self, regions: &[StoredRegion<Id>]) {
         for (index, region) in regions.iter().enumerate() {
             let mut lost = false;
@@ -192,9 +154,6 @@ impl Stored {
     }
 }
 
-/// Compare the regions `shown` by the transition of `scope` with its stored
-/// profile. `operand` is the operand whose region selection no other reading
-/// resolves. The stored rings are read with a work budget of their own.
 pub(super) fn of_extrude(
     shown: &PlanarProfileRef,
     operand: Option<&DesignSketchProfileOperand>,
@@ -222,7 +181,6 @@ pub(super) fn of_extrude(
     }
 }
 
-/// The profile groups of `scope`.
 fn profile_groups<'a>(
     scope: &'a DesignParameterScope,
     selection: &SketchCurveSelectionResolution<'a>,
@@ -234,7 +192,6 @@ fn profile_groups<'a>(
     })
 }
 
-/// Whether a profile group of `scope` selects curves.
 fn names_curves(
     scope: &DesignParameterScope,
     selection: &SketchCurveSelectionResolution<'_>,
@@ -359,7 +316,6 @@ fn of_operand(
     Ok(Some(stored))
 }
 
-/// The stored rings of a profile group.
 fn of_group(
     scope: &DesignParameterScope,
     sketch: &Sketch,
@@ -415,8 +371,6 @@ fn of_group(
     Ok(Some(stored))
 }
 
-/// The curves of a profile group whose rings do not all close, and the regions
-/// whose rings do.
 fn of_open_group(
     scope: &DesignParameterScope,
     sketch: &Sketch,
@@ -449,14 +403,8 @@ fn of_open_group(
         absent: false,
     };
     let mut selected_rings = Vec::new();
-    for (ordinal, member) in group.members().iter().enumerate() {
-        let Some(member) = selection.profile_curves.iter().find(|curves| {
-            native_stream(&curves.id) == stream
-                && curves.scope_record_index == group.scope_record_index
-                && curves.group_record_index == group.record_index
-                && usize::try_from(curves.group_member_ordinal).ok() == Some(ordinal)
-                && curves.record_index == member.value
-        }) else {
+    for member in member_selections(group, selection.profile_curves) {
+        let Some(member) = member else {
             return Ok(None);
         };
         for group in &member.groups {
@@ -531,7 +479,6 @@ fn of_open_group(
                 if first {
                     selected_rings.push(rings);
                 }
-                // The further regions compose the first one.
                 let composed = first && !group.further.is_empty();
                 if composed || !held || exterior.len() != 1 {
                     continue;
@@ -563,7 +510,6 @@ fn compare(
         let Ok(closed) = PlanarProfileRef::sketch_regions(sketch.id.clone(), stored.closed) else {
             return Ok(Checked::Refused);
         };
-        // The index of a loop states no hole, and its regions do.
         let loops = agreeing
             .and_then(|loops| PlanarProfileRef::sketch_regions(sketch.id.clone(), loops).ok())
             .filter(|loops| own_rings::states_loops(&closed, loops, std::slice::from_ref(sketch)));
@@ -580,14 +526,12 @@ fn compare(
             None => return Ok(Checked::Refused),
         }
     }
-    // A region inside a stored part that the regions lack divides that part.
     for region in &regions {
         if covers(&lacking, region, sketch, resolution)? == Some(true) {
             return Ok(Checked::Refused);
         }
     }
     regions.extend(lacking);
-    // The rings of these parts state an area too, which the profile must hold.
     for region in &stored.assumed {
         if covers(&regions, region, sketch, resolution)? != Some(true) {
             return Ok(Checked::Refused);
@@ -603,9 +547,6 @@ fn compare(
         .map_or(Checked::Refused, Checked::Assumed))
 }
 
-/// Whether `regions` cover the area of the `stored` rings, which all close.
-/// The same curves are around both, every stored region lies in a shown one,
-/// and both areas are equal. `false` when this cannot be measured.
 fn agrees(
     regions: &[SketchProfileRegion],
     stored: &Stored,
@@ -626,23 +567,14 @@ fn agrees(
     Ok(true)
 }
 
-/// What a loop or a region inside a shown region is in the profile.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Inner {
-    /// The region around it leaves it out.
     Hole,
-    /// The region around it leaves it out, and it is a region of its own or
-    /// holds one.
     HoleAndRegion,
-    /// It only divides the region around it.
     Part,
-    /// It is a region of its own, and the region around it has no such hole.
     Region,
 }
 
-/// Decide what a loop inside a shown region is: from whether a stored exterior
-/// ring names it, whether a stored hole ring names it, whether the stored
-/// region around it lost a whole hole ring, and whether it is shown too.
 fn inner([exterior, hole, hole_lost, shown]: [bool; 4]) -> Inner {
     match (exterior, hole) {
         (true, true) => Inner::HoleAndRegion,
@@ -653,8 +585,6 @@ fn inner([exterior, hole, hole_lost, shown]: [bool; 4]) -> Inner {
     }
 }
 
-/// Decide what the loop of `curves` inside the region with the exterior
-/// `around` is.
 fn inner_of(
     curves: &HashSet<&SketchEntityId>,
     around: &HashSet<&SketchEntityId>,
@@ -664,7 +594,6 @@ fn inner_of(
     let meets = |ring: &HashSet<SketchEntityId>, curves: &HashSet<&SketchEntityId>| {
         ring.iter().any(|curve| curves.contains(curve))
     };
-    // The exterior ring of a part between both loops has curves of both.
     let exterior = stored
         .exteriors
         .iter()
@@ -679,9 +608,6 @@ fn inner_of(
     inner([exterior, meets(&stored.holes, curves), hole_lost, shown])
 }
 
-/// The regions of `shown`, as the `stored` rings read a loop that lies inside
-/// one of them. Regions that state their own boundaries stay as they are when
-/// every stored ring closes.
 fn shown_regions(
     shown: &PlanarProfileRef,
     stored: &Stored,
@@ -731,8 +657,6 @@ fn shown_regions(
     own_regions(regions, bounded, stored, sketch, resolution).map(Some)
 }
 
-/// The holes of `region` that are whole loops of the Sketch and selected
-/// regions of their own, and that no one of `regions` stands for.
 fn picked_loops(
     region: &SketchProfileRegion,
     regions: &[SketchProfileRegion],
@@ -772,7 +696,6 @@ fn picked_loops(
         .collect()
 }
 
-/// `region` with the loops directly inside it that are holes.
 fn with_stored_holes(
     region: &SketchProfileRegion,
     shown: &[SketchProfileRegion],
@@ -799,12 +722,6 @@ fn with_stored_holes(
     SketchProfileRegion::loops(loops.outer(), holes).ok()
 }
 
-/// `regions` without each one that is a hole of the region around it, or that
-/// this region covers and no stored exterior ring names. `bounded` holds the
-/// first of `regions` as they are shown, when they state their own boundaries. A
-/// lost hole ring does not stand for a region that the nearest `bounded` region
-/// that stays around it leaves out, unless a stored part that closes covers that
-/// region and not the one around it.
 fn own_regions(
     regions: Vec<SketchProfileRegion>,
     bounded: &[SketchProfileRegion],
@@ -874,7 +791,6 @@ fn own_regions(
             }
         }
     };
-    // The regions around a region are larger, so they are decided before it.
     let mut largest_first = (0..regions.len()).collect::<Vec<_>>();
     largest_first.sort_by(|a, b| size(&rings[*b]).total_cmp(&size(&rings[*a])));
     let mut own = vec![false; regions.len()];
@@ -888,7 +804,6 @@ fn own_regions(
         .collect())
 }
 
-/// Whether every held curve of the first stored regions is around `regions`.
 fn holds_outline(
     regions: &[SketchProfileRegion],
     stored: &Stored,
@@ -908,7 +823,6 @@ fn holds_outline(
     })
 }
 
-/// Whether the stored rings name every curve around `regions`.
 fn adds_no_outline(
     regions: &[SketchProfileRegion],
     stored: &Stored,
@@ -922,9 +836,6 @@ fn adds_no_outline(
     })
 }
 
-/// Whether `regions` have a held exterior curve around them, and each one has
-/// the area on the side that its stored ring leaves out. The area is left of an
-/// exterior ring. `false` when a region with such a curve cannot be measured.
 fn lies_on_other_sides(
     regions: &[SketchProfileRegion],
     stored: &Stored,
@@ -963,7 +874,6 @@ fn lies_on_other_sides(
     Ok(other)
 }
 
-/// The curves around `region`.
 fn region_curves<'a>(
     region: &'a SketchProfileRegion,
     sketch: &'a Sketch,
@@ -972,7 +882,6 @@ fn region_curves<'a>(
     Some(rings.flat_map(RegionRing::curves).collect())
 }
 
-/// The curves of the exterior ring of `region`.
 fn exterior_curves<'a>(
     region: &'a SketchProfileRegion,
     sketch: &'a Sketch,
@@ -980,7 +889,6 @@ fn exterior_curves<'a>(
     Some(region.rings(sketch)?.first()?.curves().collect())
 }
 
-/// The rings of a region whose curves the Sketch holds.
 fn region_rings(
     region: &SketchProfileRegion,
     sketch: &Sketch,
@@ -998,8 +906,6 @@ fn region_rings(
     })
 }
 
-/// The curves that are around exactly one of `regions`. A curve between two
-/// of them only divides their area.
 fn outline_curves<'a>(
     regions: &'a [SketchProfileRegion],
     sketch: &'a Sketch,
@@ -1018,7 +924,6 @@ fn outline_curves<'a>(
     )
 }
 
-/// Whether `curve` is one of `others` or lies on the line or circle of one.
 fn lies_on<'a>(
     curve: &SketchEntityId,
     others: impl Iterator<Item = &'a SketchEntityId> + Clone,
@@ -1036,8 +941,6 @@ fn lies_on<'a>(
         .any(|other| entities_share_carrier(&[curve, other], resolution.linear_tolerance))
 }
 
-/// Whether a point inside `region` lies in one of `regions`. `None` when a
-/// boundary cannot be evaluated.
 fn covers(
     regions: &[SketchProfileRegion],
     region: &SketchProfileRegion,
@@ -1067,8 +970,6 @@ fn contains(
     Ok(polygons(region, sketch, resolution)?.map(|rings| in_rings(point, &rings)))
 }
 
-/// The exterior ring of `region` and then its hole rings. `None` when a loop
-/// has a curve without a parameter range.
 fn boundary_rings(
     region: &SketchProfileRegion,
     sketch: &Sketch,
@@ -1111,7 +1012,6 @@ fn boundary_rings(
     }
 }
 
-/// The rings of `region` as polygons.
 fn polygons(
     region: &SketchProfileRegion,
     sketch: &Sketch,
@@ -1137,7 +1037,6 @@ fn polygons(
             if use_.reversed {
                 points.reverse();
             }
-            // The next use starts at the last point.
             points.pop();
             polygon.extend(points);
         }
@@ -1170,7 +1069,6 @@ fn same_area(
     (left - right).abs() <= resolution.linear_tolerance * (around_left + around_right)
 }
 
-/// The area of `region` and the length of its boundary.
 fn area_and_length(
     region: &SketchProfileRegion,
     sketch: &Sketch,
@@ -1205,7 +1103,6 @@ fn area_and_length(
     Some((area, length))
 }
 
-/// Whether `point` is inside an odd number of `rings`.
 fn in_rings(point: Point2, rings: &[Vec<Point2>]) -> bool {
     rings
         .iter()
@@ -1215,8 +1112,6 @@ fn in_rings(point: Point2, rings: &[Vec<Point2>]) -> bool {
         == 1
 }
 
-/// A point inside `rings`: the middle of the widest stretch of the line that
-/// halves the largest gap between the heights of their corners.
 fn inner_point(rings: &[Vec<Point2>]) -> Option<Point2> {
     let mut heights = rings
         .iter()

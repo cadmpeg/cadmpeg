@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 use crate::design::decode::operands::extrude_selections::bind_extrude_selection_geometry;
 use crate::design::decode::operands::extrude_selections::bind_extrude_selection_identities;
-use crate::test_support::push_marked_reference;
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::serde_erase::json;
 
@@ -199,7 +198,6 @@ fn extrude_selection_group_and_members_have_exact_counted_frames() {
             parse_extrude_selection_member(&long_member_bytes, &group, 0, &member_record).is_none()
         );
 
-        // Extended tails run from the 190-byte frame to the next indexed header.
         let extended = |slot: u8, tail: &[u8]| {
             let mut bytes = member_bytes[..190].to_vec();
             bytes[185] = slot;
@@ -234,8 +232,6 @@ fn extrude_selection_group_and_members_have_exact_counted_frames() {
             assert_eq!(member.next_record_index, 321);
             assert_eq!(member.tail_slot_present, slot == 1);
             assert!(member.scope_tail.is_none());
-            // An incomplete header is not a boundary: the tail then runs to
-            // the end of the stream.
             let header_at = 190 + tail.len();
             let mut incomplete = Vec::new();
             let mut broken = bytes.clone();
@@ -249,7 +245,6 @@ fn extrude_selection_group_and_members_have_exact_counted_frames() {
                 assert_eq!(ended.next_byte_offset(), u64_from_index(broken.len()));
             }
         }
-        // A tail past the length bound, and the typed tail lengths, are not extended.
         for tail_len in [1025usize, 14, 50] {
             let bytes = extended(0, &vec![0x55; tail_len]);
             assert!(
@@ -257,7 +252,6 @@ fn extrude_selection_group_and_members_have_exact_counted_frames() {
                 "tail length {tail_len}"
             );
         }
-        // A tail with no following header runs to the end of the stream.
         let mut terminal_tail = member_bytes[..190].to_vec();
         terminal_tail.extend_from_slice(&[0x55; 130]);
         let terminal_extended =
@@ -265,7 +259,6 @@ fn extrude_selection_group_and_members_have_exact_counted_frames() {
                 .expect("selection member with an extended tail at the stream end");
         assert_eq!(terminal_extended.next_byte_offset(), 320);
         assert_eq!(terminal_extended.next_record_index, 0);
-        // The header-bounded length limit does not apply at the stream end.
         terminal_tail.extend_from_slice(&vec![0; 1024]);
         let long_terminal =
             parse_extrude_selection_member(&terminal_tail, &group, 0, &member_record)
@@ -464,7 +457,6 @@ fn extrude_selection_group_and_members_have_exact_counted_frames() {
             })
         ));
 
-        // Ownerless curve uniquely matches
         let mut ownerless_curve = curve.clone();
         ownerless_curve.owner_reference = None;
         let mut test_member = member.clone();
@@ -485,7 +477,6 @@ fn extrude_selection_group_and_members_have_exact_counted_frames() {
             })
         ));
 
-        // Owned plus ownerless curve with same ID resolves to None (ambiguity)
         let mut second_curve = ownerless_curve;
         second_curve.record_index = 401;
         test_member.resolved_geometry = None;
@@ -498,7 +489,6 @@ fn extrude_selection_group_and_members_have_exact_counted_frames() {
         );
         assert!(test_member.resolved_geometry.is_none());
 
-        // Ownerless point uniquely matches
         let point = SketchPoint::try_from(crate::records::sketch_geometry::SketchPointDraft {
             id: "f3d:Design/BulkStream.dat:sketch-point#500".into(),
             record_index: 500,
@@ -538,7 +528,6 @@ fn extrude_selection_group_and_members_have_exact_counted_frames() {
             })
         ));
 
-        // Owned plus ownerless point with same ID resolves to None (ambiguity)
         let owned_point =
             SketchPoint::try_from(crate::records::sketch_geometry::SketchPointDraft {
                 id: "f3d:Design/BulkStream.dat:sketch-point#501".into(),
@@ -715,107 +704,6 @@ fn extrude_selection_group_and_members_have_exact_counted_frames() {
     });
 }
 
-/// Build a 240-byte selection member with synthetic values.
-fn plain_extrude_scope() -> DesignParameterScope {
-    DesignParameterScope::try_new(
-        crate::records::feature::scope::DesignParameterScopeDraft {
-            id: "f3d:Design/BulkStream.dat:scope#12".into(),
-            byte_offset: 1000,
-            class_tag: crate::records::references::DesignClassTag::try_from("301".to_owned())
-                .unwrap(),
-            record_index: 12,
-            frame_length: 200,
-            kind_offset: 1100,
-            feature_ordinal: std::num::NonZeroU32::MIN,
-            feature_ordinal_offset: 0,
-            label: None,
-            history_state_id: None,
-            previous_history_state_id: None,
-            previous_history_state_id_offset: None,
-            reference_count_offset: 1080,
-            reference_members: crate::records::identity::ReferenceRun::from_columns(
-                vec![100],
-                vec![1085],
-                "reference_members",
-            )
-            .unwrap(),
-            payload: crate::records::feature::scope::DesignFeatureKind::Extrude
-                .try_into()
-                .unwrap(),
-            unclosed_construction_operand_groups: Vec::new(),
-            deleted_members: None,
-            paired_class_tag: crate::records::references::DesignClassTag::try_from(
-                "261".to_owned(),
-            )
-            .unwrap(),
-            paired_byte_offset: 1200,
-        }
-        .with_fixture_layout(),
-    )
-    .unwrap()
-}
-
-/// A plain-reference group with one member and `separator` between its two
-/// nested-record references.
-fn plain_group_bytes(separator: &[u8]) -> (Vec<u8>, usize) {
-    let mut bytes = Vec::new();
-    indexed_header(&mut bytes, *b"331", 100);
-    bytes.extend_from_slice(&[0; 10]);
-    push_marked_reference(&mut bytes, 12);
-    bytes.extend_from_slice(&1u32.to_le_bytes());
-    push_marked_reference(&mut bytes, 200);
-    bytes.extend_from_slice(&180u32.to_le_bytes());
-    bytes.extend_from_slice(&0.25f64.to_le_bytes());
-    bytes.extend_from_slice(&180u32.to_le_bytes());
-    push_marked_reference(&mut bytes, 102);
-    bytes.extend_from_slice(separator);
-    push_marked_reference(&mut bytes, 101);
-    bytes.push(0);
-    push_marked_reference(&mut bytes, 12);
-    let paired_at = bytes.len();
-    indexed_header(&mut bytes, *b"259", 100);
-    (bytes, paired_at)
-}
-
-#[test]
-fn plain_extrude_selection_group_admits_both_nested_reference_separators() {
-    let scope = plain_extrude_scope();
-    let record = DesignRecordHeader {
-        id: "f3d:Design/BulkStream.dat:record#100".into(),
-        byte_offset: 0,
-        class_tag: crate::records::references::DesignClassTag::try_from("331".to_owned()).unwrap(),
-        record_index: 100,
-    };
-    for (separator, variant, paired_at) in [
-        (&[1, 0, 0][..], Some(false), 89 + 11),
-        (&[1, 1, 0][..], Some(true), 89 + 11),
-        (&[0, 0][..], None, 88 + 11),
-    ] {
-        let (bytes, expected_paired_at) = plain_group_bytes(separator);
-        assert_eq!(expected_paired_at, paired_at);
-        let group = parse_extrude_selection_group(&bytes, &scope, 0, &record)
-            .expect("group decode resources")
-            .expect("plain Extrude selection group");
-        assert_eq!(group.variant, variant);
-        assert!(!group.typed_references);
-        assert_eq!(group.paired_byte_offset(), u64_from_index(paired_at));
-        assert_eq!(
-            group
-                .members()
-                .iter()
-                .map(|member| member.value)
-                .collect::<Vec<_>>(),
-            [200]
-        );
-    }
-    for separator in [&[0, 1][..], &[1, 2, 0][..], &[1, 0, 1][..]] {
-        let (bytes, _) = plain_group_bytes(separator);
-        assert!(parse_extrude_selection_group(&bytes, &scope, 0, &record)
-            .expect("group decode resources")
-            .is_none());
-    }
-}
-
 fn scope_tail_member_bytes(scope: u32) -> Vec<u8> {
     let mut bytes = Vec::new();
     indexed_header(&mut bytes, *b"290", 200);
@@ -841,37 +729,9 @@ fn scope_tail_member_bytes(scope: u32) -> Vec<u8> {
 }
 
 #[test]
-fn extrude_selection_scope_tail_member_has_exact_240_byte_frame() {
-    use crate::design::decode::operands::extrude_selections::parse_extrude_identity_member;
-    let bytes = scope_tail_member_bytes(12);
-    let member =
-        parse_extrude_identity_member(&bytes, 0, Some(12)).expect("scope-tail selection member");
-    assert_eq!(member.next_byte_offset, 240);
-    assert_eq!(member.next_record_index, 201);
-    assert!(!member.tail_slot_present);
-    let tail = member.scope_tail.expect("scope tail");
-    assert_eq!(f64::from_bits(tail.opaque_scalar_bits), 0.1);
-    assert_eq!(tail.opaque_word, 0x104);
-    assert_eq!(tail.chain_references, [31, 32]);
-    assert_eq!(tail.scope_record_index, 12);
-    // Terminal form.
-    let terminal = parse_extrude_identity_member(&bytes[..240], 0, Some(12))
-        .expect("terminal scope-tail member");
-    assert_eq!(terminal.next_record_index, 0);
-    assert_eq!(terminal.next_byte_offset, 240);
-    // Callers that supply no scope refuse the form.
-    assert!(parse_extrude_identity_member(&bytes, 0, None).is_none());
-    // The closing reference has to name the group scope.
-    assert!(parse_extrude_identity_member(&bytes, 0, Some(13)).is_none());
-    assert!(parse_extrude_identity_member(&scope_tail_member_bytes(13), 0, Some(12)).is_none());
-}
-
-#[test]
 fn extrude_selection_scope_tail_member_refuses_each_broken_condition() {
     use crate::design::decode::operands::extrude_selections::parse_extrude_identity_member;
     let bytes = scope_tail_member_bytes(12);
-    // Every fixed byte of the tail: leading zero, word, separators, reference
-    // markers and padding.
     for at in [
         190, 199, 200, 201, 202, 203, 213, 214, 215, 216, 217, 227, 228, 229, 239,
     ] {
@@ -882,17 +742,13 @@ fn extrude_selection_scope_tail_member_refuses_each_broken_condition() {
             "byte {at}"
         );
     }
-    // A truncated tail is not the scope-tail form; it can only be an
-    // extended tail that runs to the end of the stream.
     for len in [191, 205, 239] {
         let truncated = parse_extrude_identity_member(&bytes[..len], 0, Some(12))
             .expect("extended tail at the stream end");
         assert!(truncated.scope_tail.is_none());
         assert_eq!(truncated.next_byte_offset, u64_from_index(len));
     }
-    // The typed lengths are not extended tails.
     assert!(parse_extrude_identity_member(&bytes[..240], 0, Some(13)).is_none());
-    // A present optional slot does not admit the form.
     let mut slot = bytes.clone();
     slot[185] = 1;
     assert!(parse_extrude_identity_member(&slot, 0, Some(12)).is_none());

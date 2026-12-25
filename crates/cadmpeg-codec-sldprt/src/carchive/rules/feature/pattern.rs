@@ -14,16 +14,10 @@ use crate::carchive::reader::{
 };
 use cadmpeg_core::decode::View;
 
-/// The most bytes before a pattern's matrix index helper.
 const PATTERN_HELPER_LEAD: usize = 21;
-/// The zero bytes (the list's count and those after it) of the empty list after a pattern's matrix
-/// index helper.
 const PATTERN_HELPER_LIST_ZEROS: [usize; 2] = [12, 13];
-/// The most bytes between a pattern's matrix index helper and its list.
 const PATTERN_TAIL_REACH: usize = 512;
 
-/// The most zero bytes between a circular pattern's axis and the next object
-/// when the pattern ends with its axis.
 const PATTERN_END_GAP: usize = 32;
 
 /// The zero bytes after a pattern's last `suObList` at `q` (with an empty
@@ -41,12 +35,8 @@ fn pattern_list_at(r: &Reader<'_>, q: usize) -> Option<usize> {
 /// in the short form.
 const PATTERN_SHORT_RUN: usize = 4;
 
-/// The zero bytes before the flag byte `1` that can follow a pattern's last
-/// `suObList`.
 const PATTERN_FLAG_ZEROS: usize = 11;
 
-/// The most bytes past a pattern's fixed block that its flagged
-/// `suObList` starts.
 const PATTERN_FLAG_REACH: usize = 8;
 
 /// Whether an empty `suObList` at `q` is followed by eleven zero bytes, the
@@ -59,16 +49,12 @@ fn flagged_pattern_list_at(r: &Reader<'_>, q: usize) -> bool {
         && (objat(r, at + 1) || (r.zeros(at + 1, 2) && objat(r, at + 3)))
 }
 
-/// The most bytes between a pattern's third `suObList` and the first object of
-/// the pattern's own fields.
 const PATTERN_FIELDS_REACH: usize = 512;
 
 /// The first `swVersion` whose feature pattern writes a fourth `suObList` and
 /// the fixed block that precedes it.
 const PATTERN_FOURTH_LIST_VERSION: u32 = 10000;
 
-/// Whether an object stands at `q` that opens a pattern's own fields: a display
-/// object, or the plane of a mirror pattern.
 fn pattern_field_object_at(r: &Reader<'_>, q: usize, class: &str) -> bool {
     isclass(r, q, DISPLAY).unwrap_or(false)
         || (class == "moMirrorPattern_c"
@@ -106,21 +92,14 @@ const LPATTERN_FLAGS_LEAD: usize = 13;
 /// The most zero bytes before a linear pattern's two u32 `1`.
 const LPATTERN_FLAGS_REACH: usize = 32;
 
-/// The fixed block of a feature pattern, between its third and fourth
-/// `suObList`.
 pub(super) struct PatternBlock {
-    /// Its length in bytes.
     pub(super) length: usize,
     /// Whether the pattern writes the later form: a block of 197 bytes for a
     /// mirror pattern (192 in the earlier form), 233 for a circular pattern
     /// (228) and 233 for a linear pattern (192), and a flag byte `01` after the
     /// eleven zero bytes that follow the fourth `suObList`.
     pub(super) flagged: bool,
-    /// The body identifiers its two rosters state, when both agree and count
-    /// the bodies of the pattern's framed body list.
     pub(super) body_ids: Option<Vec<V>>,
-    /// The byte after the matrix index helper of the block that writes body
-    /// identifiers.
     pub(super) helper_byte: Option<u8>,
 }
 
@@ -151,8 +130,6 @@ pub(super) fn pattern_block(reader: &Reader<'_>, class: &str) -> PatternBlock {
     }
 }
 
-/// The number of whole bodies a pattern's framed body list holds, `None` when
-/// an entry names anything else.
 pub(super) fn pattern_body_count(list: &Ptr) -> Option<usize> {
     let V::List(entries) = list.value()? else {
         return None;
@@ -202,9 +179,6 @@ pub(super) fn cirpattern_axis_lead(reader: &Reader<'_>) -> usize {
     }
 }
 
-/// The block of a circular pattern that writes its body identifiers: two
-/// rosters around a matrix index helper, then the pattern's fixed block.
-/// `None` when the bytes do not take that form.
 pub(super) fn pattern_body_block(
     reader: &mut Reader<'_>,
     body_count: usize,
@@ -235,9 +209,6 @@ pub(super) fn pattern_body_block(
     Ok(block.ok())
 }
 
-/// A circular pattern's counted end: the map of the pattern's body
-/// identifiers, then those identifiers and a named object. `None` when the
-/// rows or the roster state other identifiers.
 pub(super) fn pattern_body_end(
     reader: &mut Reader<'_>,
     expected_ids: &[V],
@@ -303,11 +274,8 @@ pub(super) fn pattern_body_end(
     Ok(end.ok())
 }
 
-/// The most body identifiers of a counted end row.
 const PATTERN_BODY_ID_LIMIT: u32 = 64;
-/// The most rows a circular pattern's counted end states.
 const PATTERN_BODY_ROW_LIMIT: u32 = 4096;
-/// The bytes of a counted end row before its values: its key and its width.
 const PATTERN_BODY_ROW_LEN: usize = 8;
 
 /// `moLPattern_c`, `moCirPattern_c`, `moMirrorPattern_c`, with the parameter
@@ -346,7 +314,6 @@ pub(crate) fn featpattern(reader: &mut Reader<'_>) -> Res<V> {
     }
 }
 
-/// The body of [`featpattern`].
 fn featpattern_body(reader: &mut Reader<'_>) -> Res<V> {
     let class = reader.last_class().ok_or(Stop::End(reader.p))?;
     let class = &*class;
@@ -449,8 +416,6 @@ fn featpattern_body(reader: &mut Reader<'_>) -> Res<V> {
         later = true;
         reader.skip(length);
     } else if let Some(at) = pattern_field_start(reader, class) {
-        // No fourth list and no fixed block stand behind the third list: the
-        // pattern's own fields open at the first object behind that list.
         reader.p = at;
         reader.layout_assumptions.push(
             "feature pattern: assume the pattern's own fields stand behind the first object \
@@ -499,9 +464,6 @@ fn pattern_list_end(reader: &mut Reader<'_>, class: &str) -> Res<()> {
     Ok(())
 }
 
-/// The fields a pattern writes behind its lists: the display objects, the
-/// reverse flags and direction references of a linear pattern, the axis and
-/// instance block of a circular pattern, or the plane of a mirror pattern.
 fn pattern_fields(
     reader: &mut Reader<'_>,
     class: &str,
@@ -593,7 +555,6 @@ fn pattern_fields(
         }
         let held_axis = z < PATTERN_END_GAP && objat(reader, reader.p + z);
         if held_axis {
-            // A temporary axis holds the axis values itself.
             if let Some(V::List(read)) = ax.value() {
                 if let [_, values @ V::List(_)] = read.as_slice() {
                     reader.note_pattern_axis(values, 0, false);
@@ -604,17 +565,14 @@ fn pattern_fields(
             }
             reader.skip(z);
             if !isclass(reader, reader.p, DISPLAY)? {
-                // The pattern ends with its axis.
                 return Ok(count);
             }
-            // The pattern's display objects and its end block follow the axis.
             display_objects(reader)?;
             while reader.byte(reader.p)? <= 1 && isclass(reader, reader.p + 1, DISPLAY)? {
                 reader.skip(1);
                 display_objects(reader)?;
             }
         }
-        // The axis reference can end with its values, the end block following it at once.
         if !held_axis && !cirpattern_end_at(reader, reader.p)? {
             let tail = axistail(reader)?;
             let flag = reader.u8()?;
@@ -691,7 +649,6 @@ fn pattern_fields(
     if class == "moMirrorPattern_c" {
         reader.st.sk.set_mirror(true);
         let site = reader.p;
-        // The mirror plane: a reference plane, or a planar face.
         let pl = reader.ptr(Some(&["moCompRefPlane_c", "moCompFace_c"]));
         reader.st.sk.set_mirror(false);
         let pl = pl?;
@@ -719,9 +676,7 @@ fn pattern_fields(
     Err(bad("pattern form not read (EV-17)"))
 }
 
-/// How far a mirror pattern's face plane handle block can stand after the face.
 const MIRROR_FACE_HANDLE_REACH: usize = 128;
-/// How far the next named object can stand after that handle block.
 const MIRROR_FACE_VALUES_REACH: usize = 512;
 
 /// The reverse-flags record of a linear pattern, whose start can stand four
@@ -754,7 +709,6 @@ pub(super) fn linear_pattern_reverse(reader: &mut Reader<'_>) -> Res<u32> {
     Ok(word)
 }
 
-/// `while isclass(r, r.p, DISPLAY): objs.append(r.ptr()[1])`.
 fn display_objects(r: &mut Reader<'_>) -> Res<()> {
     while isclass(r, r.p, DISPLAY)? {
         let p = r.ptr(None)?;
@@ -769,15 +723,9 @@ fn cirpattern_end_at(r: &Reader<'_>, at: usize) -> Res<bool> {
     Ok(at + 8 <= r.len() && r.pu32(at)? <= 1 && r.byte(at + 4)? <= 1 && r.eq(at + 5, &[1, 0, 0]))
 }
 
-/// The bytes of a circular pattern's end block that its last display object's tail can read.
 const CIRPATTERN_END_OVERLAP: usize = 3;
 
-/// The fewest flag bytes a circular pattern's short end writes before its
-/// six closing f64.
 const CIRPATTERN_FLAGS_MIN: usize = 8;
-/// The most flag bytes a circular pattern's short end writes before its six
-/// closing f64.
 const CIRPATTERN_FLAGS_MAX: usize = 16;
 
-/// The bytes of a circular pattern's six closing f64.
 const CIRPATTERN_VALUES: usize = 48;

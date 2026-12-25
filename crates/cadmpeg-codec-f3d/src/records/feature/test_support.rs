@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use cadmpeg_core::decode::u64_from_index;
-use cadmpeg_core::serde_erase::json;
-use serde::de::DeserializeOwned;
 
 use super::scope::{DesignFeatureKind, DesignParameterScopeDraft};
 use crate::records::identity::{Located, ReferenceRun};
@@ -13,16 +11,12 @@ impl DesignParameterScopeDraft {
         self
     }
 
-    /// Places the paired header at the end of the frame, then lays out the
-    /// reference table and the fixed tail.
     pub(crate) fn layout_fixture_in_frame(&mut self) {
         self.paired_byte_offset = self.byte_offset + self.frame_length;
         self.layout_fixture_references();
         self.layout_fixture_tail();
     }
 
-    /// Lays out the reference table and the fixed tail, extending the frame to
-    /// hold both.
     pub(crate) fn layout_fixture_frame(&mut self) {
         self.layout_fixture_references();
         self.paired_byte_offset = self.paired_byte_offset.max(self.kind_offset + 96);
@@ -60,16 +54,4 @@ impl DesignParameterScopeDraft {
             self.feature_ordinal_offset + previous_delta
         });
     }
-}
-
-/// Refuses `P` from each of `keys` stored alone as null, then reads it from a
-/// wire with none of them.
-#[track_caller]
-pub(super) fn absent_after_refusing_null_keys<P: DeserializeOwned>(keys: &[&str]) -> P {
-    for &key in keys {
-        let mut wire = cadmpeg_core::json!({});
-        wire[key] = serde_json::Value::Null;
-        assert!(json::from_value::<P>(wire.clone()).is_err(), "{wire}");
-    }
-    json::from_value(cadmpeg_core::json!({})).unwrap()
 }

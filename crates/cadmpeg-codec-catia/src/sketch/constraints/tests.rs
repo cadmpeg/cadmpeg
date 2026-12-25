@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
+use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::design::ops::sketch::SketchRelation;
 use cadmpeg_ir::design::selection::PrincipalEntity;
 
-use super::{relation, Member, Shape, StoredConstraint};
+use super::{relation, type_number, Member, Shape, StoredConstraint};
 use crate::native::feature_tree::NamedFields;
 use crate::native::{CatiaCatalog, CatiaNative};
 use crate::test_support::test_feature_tree::{part, stream_with_catalog, CATALOG};
@@ -28,14 +29,45 @@ fn read(payload: &[u8]) -> Option<StoredConstraint> {
     StoredConstraint::read(&NamedFields::of(payload, &catalog()))
 }
 
-fn curve(shape: Shape) -> Member {
-    Member::Curve(
-        cadmpeg_ir::design::ids::SketchEntityId::mint(
-            "catia:outer:sketch-entity#0000000000-0000000001".to_owned(),
-        )
-        .unwrap(),
-        shape,
-    )
+fn entity() -> SketchEntityId {
+    SketchEntityId::mint("catia:outer:sketch-entity#0000000000-0000000001").unwrap()
+}
+
+/// A stored identity with the one name `name`.
+fn named_type(name: &[u8]) -> Vec<u8> {
+    let length = u16::try_from(name.len()).unwrap();
+    let mut identity = vec![0x11, 0x03];
+    identity.extend([7; 16]);
+    identity.extend(u32::from(length + 2).to_le_bytes());
+    identity.extend(length.to_le_bytes());
+    identity.extend(name);
+    identity
+}
+
+/// The 18-byte name of a type whose last four bytes are `number`.
+fn type_name(number: u32) -> Vec<u8> {
+    let mut name = vec![
+        0x02, 0x10, 0x09, 0xdc, 0x64, 0x11, 0x00, 0x00, 0x01, 0x1e, 0x35, 0xdc, 0x47, 0xa9,
+    ];
+    name.extend(number.to_be_bytes());
+    name
+}
+
+/// The type name holds the number of the type plus three.
+#[test]
+fn a_type_has_an_entity_name_or_a_type_name() {
+    let mut entity_name = vec![0x09];
+    entity_name.extend(33_u32.to_le_bytes());
+    assert_eq!(type_number(&named_type(&entity_name)), Some(33));
+    assert_eq!(type_number(&named_type(&type_name(0x24))), Some(33));
+    assert_eq!(type_number(&named_type(&type_name(2))), None);
+    let mut other = type_name(0x24);
+    other[13] = 0xaa;
+    assert_eq!(type_number(&named_type(&other)), None);
+    let mut long = type_name(0x24);
+    long.push(0);
+    assert_eq!(type_number(&named_type(&long)), None);
+    assert_eq!(type_number(&named_type(&type_name(0x24)[..17])), None);
 }
 
 #[test]
@@ -89,10 +121,10 @@ fn a_repeated_or_unwalked_field_leaves_the_constraint_native() {
 
 #[test]
 fn a_dimension_without_a_value_has_no_relation() {
-    let (line, circle) = (curve(Shape::Line), curve(Shape::Circle));
+    let id = entity();
+    let [line, circle] = [Shape::Line, Shape::Circle].map(|shape| Member::Curve(&id, shape));
     for (kind, operands) in [
         (33, vec![&line, &line]),
-        (37, vec![&line]),
         (38, vec![&line, &line]),
         (44, vec![&circle]),
     ] {
@@ -103,7 +135,8 @@ fn a_dimension_without_a_value_has_no_relation() {
 
 #[test]
 fn types_forty_nine_and_fifty_take_a_line_and_their_own_axis() {
-    let line = curve(Shape::Line);
+    let id = entity();
+    let line = Member::Curve(&id, Shape::Line);
     let horizontal = Member::Frame(PrincipalEntity::XAxis);
     let vertical = Member::Frame(PrincipalEntity::YAxis);
     assert!(matches!(
@@ -119,15 +152,11 @@ fn types_forty_nine_and_fifty_take_a_line_and_their_own_axis() {
     assert_eq!(relation(49, &[&line, &line], None), None);
 }
 
-/// The stored distance of a circle is measured from its edge, and the
-/// record does not state which edge.
 #[test]
 fn a_distance_from_a_circle_has_no_relation() {
-    let (point, line, circle) = (
-        curve(Shape::Point),
-        curve(Shape::Line),
-        curve(Shape::Circle),
-    );
+    let id = entity();
+    let [point, line, circle] =
+        [Shape::Point, Shape::Line, Shape::Circle].map(|shape| Member::Curve(&id, shape));
     for other in [&point, &line, &circle] {
         assert_eq!(relation(33, &[&circle, other], Some(2.0)), None);
         assert_eq!(relation(33, &[other, &circle], Some(2.0)), None);

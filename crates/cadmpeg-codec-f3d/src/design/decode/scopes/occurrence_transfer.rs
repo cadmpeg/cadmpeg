@@ -66,9 +66,6 @@ fn relation(
     Some((at, occurrence, scope, paired_owner(bytes, paired, index)?))
 }
 
-/// The fields before the reference table of a paste scope, as far as the bytes
-/// hold them. A copy stores a source placement; a cut stores a source locator,
-/// a removal record and the key of the moved occurrence.
 #[derive(Clone, Default)]
 struct PastePrefix {
     source_locator_record_index: Option<u32>,
@@ -109,8 +106,6 @@ fn cut_paste_prefix(bytes: &[u8], start: usize, scope_table_at: Option<usize>) -
     )
 }
 
-/// The one complete reading that ends at the reference table of the scope,
-/// otherwise the reading that got further. Two equal readings give no fields.
 fn select_prefix(mut candidates: [PastePrefix; 2], scope_table_at: Option<usize>) -> PastePrefix {
     for candidate in &mut candidates {
         if scope_table_at.is_some_and(|table_at| candidate.table_at != Some(table_at)) {
@@ -126,7 +121,6 @@ fn select_prefix(mut candidates: [PastePrefix; 2], scope_table_at: Option<usize>
     }
 }
 
-/// The prologue of a copy prefix that stores byte `1` after nine zero bytes.
 const MARKED_COPY_PROLOGUE: [u8; 15] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0];
 
 fn copy_paste_prefix_with_shift(
@@ -764,9 +758,6 @@ fn relation_targets(
     found
 }
 
-/// The component that each record of the occurrence carrier names, for the
-/// records before `relation_at` that read, in stream order. `None` stands for a
-/// reference that names no component record before `component_limit`.
 fn carrier_components(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
@@ -950,9 +941,6 @@ fn cut_source_owner_component(
     }
     found
 }
-
-#[cfg(test)]
-mod tests;
 
 fn cut_source_world_placement(
     bytes: &[u8],

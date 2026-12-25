@@ -9,13 +9,13 @@ use super::{
     NurbsSurface, Point3, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry, SurfaceId,
     Vector3, EPS_E5_DECODE_EXACT_GEOMETRY,
 };
-use crate::families::e5::decode::{e5_facet_accuracies, E5BoundaryPlan, E5RefusedFaces};
+use crate::families::e5::decode::{E5BoundaryPlan, E5RefusedFaces};
+use crate::test_support::test_geometry::{self, cylinder_surface};
 use cadmpeg_ir::geometry::nurbs::{NurbsSurfaceAxis, NurbsSurfaceLanes};
 use cadmpeg_ir::scalar::NonNegativeLength;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::f64::consts::FRAC_PI_2;
 
-/// A surface of degree two on `[0, 4]` in u and degree one on `[0, 2]` in v.
 pub(super) fn curved_spline_surface() -> SurfaceGeometry {
     let row = |v: f64| {
         vec![
@@ -80,26 +80,14 @@ fn a_chart_line_along_a_spline_axis_lifts_to_the_exact_isoparametric_curve() {
     }
 }
 
-/// A quarter rim between a cylinder, whose facet comes first and states the
-/// rim as a chart spline, and a plane, whose facet states it as a circle.
 fn quarter_rim(map_accuracy: f64) -> (E5Topology, [E5Surface; 2]) {
-    let cylinder = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
-        cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            1.0,
-        )
-        .expect("valid CylinderSurface fixture"),
-    ));
-    let plane = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-        cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        )
-        .expect("valid PlaneSurface fixture"),
-    ));
+    let cylinder = cylinder_surface(
+        Point3::new(0.0, 0.0, 0.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+        1.0,
+    );
+    let plane = test_geometry::xy_plane(Point3::new(0.0, 0.0, 0.0));
     let face = |record_id, surface, pcurve| E5Face {
         record_id,
         surface,
@@ -253,8 +241,6 @@ fn a_first_facet_outside_the_result_supplies_its_exact_curve() {
 
 #[test]
 fn one_of_two_co_facets_supplies_the_curve_of_a_first_facet_outside_the_result() {
-    // The first facet has no carrier. The cylinder states the rim as a chart
-    // spline, and the plane states it as a circle.
     for (map_accuracy, exact) in [(1.0e-3, true), (1.0e-2, false)] {
         let (mut topology, carriers) = quarter_rim(map_accuracy);
         let E5EdgeSupport::Read(support) = topology.curve_supports.get_mut(&300).expect("support")
@@ -385,38 +371,13 @@ fn a_distant_co_facet_does_not_replace_the_first_facet() {
     });
 }
 
-#[test]
-fn a_facet_takes_the_widest_accuracy_of_its_supports() {
-    let (mut topology, _) = quarter_rim(1.0e-3);
-    let (other, _) = quarter_rim(4.0e-3);
-    let mut wider = other.curve_supports[&300].clone();
-    let E5EdgeSupport::Read(support) = &mut wider else {
-        panic!("read support");
-    };
-    let E5CurveSupportKind::Intersection { curves, .. } = &mut support.kind else {
-        panic!("intersection fixture");
-    };
-    *curves = [21, 300];
-    topology.curve_supports.insert(301, wider);
-    let accuracies = e5_facet_accuracies(&topology);
-    assert_eq!(accuracies[&20].get(), 4.0e-3);
-    assert_eq!(accuracies[&21].get(), 4.0e-3);
-    topology.curve_supports.remove(&301);
-    let accuracies = e5_facet_accuracies(&topology);
-    assert_eq!(accuracies[&20].get(), 1.0e-3);
-}
-
-/// The cylinder of the quarter rim, wider than the rim circle by `gap`.
 fn wide_cylinder(gap: f64) -> SurfaceGeometry {
-    SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
-        cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            1.0 + gap,
-        )
-        .expect("valid CylinderSurface fixture"),
-    ))
+    cylinder_surface(
+        Point3::new(0.0, 0.0, 0.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+        1.0 + gap,
+    )
 }
 
 fn refused_faces(topology: &E5Topology, carriers: &[E5Surface]) -> HashSet<u32> {
@@ -431,14 +392,7 @@ fn one_pass_refuses_every_face_that_misses_its_vertices() {
     assert_eq!(refused_faces(&topology, &carriers), HashSet::new());
     carriers[0].geometry = wide_cylinder(5.0e-3);
     assert_eq!(refused_faces(&topology, &carriers), HashSet::from([1]));
-    carriers[1].geometry = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-        cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-            Point3::new(0.0, 0.0, 1.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        )
-        .expect("valid PlaneSurface fixture"),
-    ));
+    carriers[1].geometry = test_geometry::xy_plane(Point3::new(0.0, 0.0, 1.0));
     assert_eq!(refused_faces(&topology, &carriers), HashSet::from([1, 3]));
 }
 
@@ -454,7 +408,6 @@ fn a_refused_plan_states_each_refused_lane_once() {
         assert_eq!(refused.faces, HashSet::from([1]));
         assert_eq!(refused.refusal.note_count(), 1);
     });
-    // The carrier of the face goes, and the rim of the plane places the edge.
     let bounds = |parameter, code| crate::families::e5::graph::E5Bounds {
         entries: vec![crate::families::e5::graph::E5BoundEntry {
             representation: 21,

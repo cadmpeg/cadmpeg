@@ -15,8 +15,6 @@ use cadmpeg_ir::report::loss::LossNote;
 
 use crate::loss::F3dLossCode;
 
-/// State each parameter that such a feature owns as an option of its operation,
-/// where no option states it. A loss names each that no option can state.
 pub(super) fn project(
     features: &mut [Feature],
     parameters: &[DesignParameter],
@@ -69,7 +67,6 @@ pub(super) fn project(
     }
 }
 
-/// Whether a layout states no count and no extent.
 fn unread(layout: &PatternLayout) -> bool {
     match layout {
         PatternLayout::Native(_) => true,

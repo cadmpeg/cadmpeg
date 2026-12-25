@@ -25,7 +25,6 @@ use crate::records::feature::assembly::DesignAssemblyOperandPath;
 use crate::records::feature::assembly::DesignAssemblyOperandPathLink;
 use crate::records::feature::assembly::TYPED_OCCURRENCE_PATH_TYPE_GUID;
 
-/// Type GUID of the operand-path locator of the 945-byte `Assemble` scope.
 pub(super) const WIDE_PATH_LOCATOR_TYPE_GUID: &str = "2E3AC990-483D-4A55-8662-C064B976A957";
 use crate::records::feature::scope::DesignParameterScope;
 use cadmpeg_core::decode::View;
@@ -83,16 +82,12 @@ pub(super) fn exact_assembly_operand_paths(
     .transpose()
 }
 
-/// The offset after the paired header of `scope`, where the envelopes of its
-/// operand paths can start.
 pub(super) fn envelope_search_start(scope: &DesignParameterScope) -> Option<usize> {
     usize::try_from(scope.paired_byte_offset())
         .ok()?
         .checked_add(crate::layout::indexed_design_record_header::LEN)
 }
 
-/// The path of the one record `record_index` at or after `start` that `parse`
-/// reads as a path envelope.
 pub(super) fn unique_envelope(
     records: &IndexedRecordOffsets,
     record_index: u32,
@@ -113,8 +108,6 @@ pub(super) fn unique_envelope(
     Ok(found)
 }
 
-/// Whether the paths have distinct locator records and no two of their
-/// envelopes, each from its locator to the end of its wrapper, overlap.
 pub(super) fn separate_envelopes<'p>(
     bytes: &[u8],
     paths: impl IntoIterator<Item = &'p DesignAssemblyOperandPath>,
@@ -143,8 +136,6 @@ pub(super) fn separate_envelopes<'p>(
     true
 }
 
-/// The path that the locator reference at `reference_at` of an assembly scope
-/// names.
 fn referenced_operand_path(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
@@ -172,10 +163,6 @@ fn referenced_operand_path(
     })
 }
 
-/// The operand paths of a rigid group's members after its first two, in
-/// locator order. Each member's locator reference follows the previous one;
-/// every locator is a distinct record whose envelope overlaps no other
-/// member's.
 pub(super) fn exact_rigid_group_member_paths(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
@@ -530,8 +517,6 @@ fn exact_assembly_operand_path_envelope(
         let (wrapper_record_index, wrapper_reference_offset) =
             local_record_reference(bytes, locator_at.checked_add(wrapper_reference)?, typed)?;
         let path_record_index = locator_record_index.checked_add(1)?;
-        // A variable-reference or wide locator's path can continue over
-        // further path records before its wrapper.
         let counted_wrapper = variable_reference || wide || group_layout.is_some();
         let discriminator = View::u32_le_at(bytes, locator_at.checked_add(constant_two)?)?;
         let earlier_identity = matches!(
@@ -710,8 +695,6 @@ fn exact_assembly_operand_path_envelope(
     .transpose()
 }
 
-/// Read one path record. `type_guid` is the record's type GUID when it is the
-/// identity-qualified counted path type, which admits it whatever its class.
 fn exact_assembly_operand_path(
     bytes: &[u8],
     start: usize,
@@ -911,9 +894,6 @@ fn exact_assembly_operand_path(
                                 });
                             }
                         }
-                        // After its pair word, a typed path can store a list count
-                        // and per list a key count and that many occurrence
-                        // identities; a zero tail has no lists.
                         if !bytes.get(position..limit)?.iter().all(|byte| *byte == 0) {
                             if type_guid.is_none() || View::u32_le_at(bytes, position)? > 1 {
                                 return None;

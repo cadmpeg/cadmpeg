@@ -55,9 +55,15 @@ pub(crate) const SUM_SURFACE: Uuid = Uuid::from_canonical([
     0xc4, 0xcd, 0x53, 0x59, 0x44, 0x6d, 0x46, 0x90, 0x9f, 0xf5, 0x29, 0x05, 0x97, 0x32, 0x47, 0x2b,
 ]);
 
-/// Returns whether a class is one of the native procedural surfaces.
+pub(crate) const SUM_SURFACE_LEGACY: Uuid = Uuid::from_canonical([
+    0x66, 0x5f, 0x63, 0x31, 0x2a, 0x66, 0x4c, 0xce, 0x81, 0xd0, 0xb5, 0xee, 0xbd, 0x9b, 0x54, 0x17,
+]);
+
 pub(crate) fn is_procedural_class(uuid: Uuid) -> bool {
-    matches!(uuid, REV_SURFACE | REV_SURFACE_LEGACY | SUM_SURFACE)
+    matches!(
+        uuid,
+        REV_SURFACE | REV_SURFACE_LEGACY | SUM_SURFACE | SUM_SURFACE_LEGACY
+    )
 }
 
 #[derive(Debug, Clone)]
@@ -91,24 +97,16 @@ impl TypedSurface {
 
 #[derive(Debug, Clone)]
 pub(crate) enum DecodedSurface {
-    /// A typed surface and its conversion state.
     Typed {
-        /// Decoded surface geometry.
         geometry: TypedSurface,
-        /// Whether native coordinates were scaled or reconstructed.
         derived: bool,
     },
-    /// A solved native procedural surface and its ordered child trees.
     Procedural {
-        /// Exact solved NURBS carrier.
         geometry: NurbsSurface,
-        /// Native construction fields.
         definition: DecodedProceduralSurface,
     },
 }
 
-/// Affine map from a plane surface's source parameter domain to its physical
-/// plane extents.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct PlaneParameterization {
     u_domain: [f64; 2],
@@ -118,7 +116,6 @@ pub(crate) struct PlaneParameterization {
 }
 
 impl PlaneParameterization {
-    /// Each axis, its parameter domain, and its extents in file units.
     pub(crate) fn axes(&self) -> [(&'static str, [f64; 2], [f64; 2]); 2] {
         [
             ("u", self.u_domain, self.u_extents),
@@ -134,32 +131,22 @@ impl PlaneParameterization {
     }
 }
 
-/// Native procedural fields and their fixed-cardinality child curves.
 #[derive(Debug, Clone)]
 pub(crate) enum DecodedProceduralSurface {
-    /// Revolution of the first child.
     Revolution {
         children: Box<[DecodedCurve; 1]>,
-        /// Scaled axis origin.
         axis_origin: FinitePoint3,
-        /// Unit axis direction.
         axis_direction: UnitVector3,
-        /// The native angular interval over the native revolution parameter
-        /// interval.
         turn: RationalArc,
-        /// Source parameter-direction transpose flag.
         transposed: bool,
     },
-    /// Sum of the first and second children.
     Sum {
         children: Box<[DecodedCurve; 2]>,
-        /// Scaled basepoint vector.
         basepoint: Vector3,
     },
 }
 
 impl DecodedProceduralSurface {
-    /// The curves that the construction moves.
     pub(crate) fn children(&self) -> &[DecodedCurve] {
         match self {
             Self::Revolution { children, .. } => &**children,
@@ -167,8 +154,6 @@ impl DecodedProceduralSurface {
         }
     }
 
-    /// The arcs along the parameters of the construction. The parameter of a
-    /// revolution stays in proportion to its angle.
     pub(crate) fn chart(&self) -> ArcChart {
         let turn = CoordinateArcs::default();
         match self {
@@ -220,8 +205,6 @@ impl DecodedProceduralSurface {
                         angles,
                         (parameters != angles).then_some(parameters),
                         None,
-                        // The source turns along the first parameter unless it
-                        // is transposed, and the construction along the second.
                         !transposed,
                         None,
                     )
@@ -246,11 +229,6 @@ impl DecodedProceduralSurface {
     }
 }
 
-/// The parameters of `point` on the plane through `origin` with `normal` and
-/// `u_axis`: its offsets along `u_axis` and along `normal × u_axis`. The
-/// decoder states extrusion cap pcurves and the writer projects planar trims
-/// with this one computation, so the writer's projection reproduces a decoded
-/// cap pcurve exactly.
 pub(crate) fn plane_parameters(
     point: Point3,
     origin: Point3,
@@ -289,7 +267,7 @@ pub(crate) fn decode(
         read_clipping_plane_surface(data, &mut reader, scale, archive)?
     } else if matches!(class, REV_SURFACE | REV_SURFACE_LEGACY) {
         read_revolution(ctx, data, &mut reader, scale, archive, depth)?
-    } else if class == SUM_SURFACE {
+    } else if matches!(class, SUM_SURFACE | SUM_SURFACE_LEGACY) {
         read_sum(ctx, data, &mut reader, scale, archive, depth)?
     } else {
         return Err(GeometryError::unsupported(
@@ -551,8 +529,6 @@ fn read_revolution(
     })
 }
 
-/// The exact NURBS form of a construction child. The child keeps the warnings
-/// of the joins.
 fn child_nurbs(child: &mut DecodedCurve, offset: usize) -> Result<NurbsCurve, GeometryError> {
     let mut exact = exact_nurbs(child, offset)?;
     child.warnings_mut().append(&mut exact.warnings);
@@ -608,8 +584,6 @@ fn read_sum(
     })
 }
 
-/// The carrier of a revolution: the revolution parameter is `u` unless the
-/// source states the surface `transposed`.
 fn revolution_nurbs(
     profile: &NurbsCurve,
     axis_origin: Point3,
@@ -695,7 +669,6 @@ fn copy_rows<T: Copy>(values: &[T], row_len: usize) -> Result<Vec<Vec<T>>, Geome
     Ok(values.chunks(row_len).map(<[T]>::to_vec).collect())
 }
 
-/// Constructs the exact degree-one tensor interpolation between two profile curves.
 pub(crate) fn extrusion_nurbs(
     start: &NurbsCurve,
     end: &NurbsCurve,
@@ -782,7 +755,6 @@ pub(crate) fn read_nurbs_curve(
     read_nurbs_curve_inner(reader, scale, None)
 }
 
-/// Reads a Rhino NURBS curve whose poles are two-dimensional UV values.
 pub(crate) fn read_nurbs_curve_2d(
     reader: &mut BoundedReader<'_>,
 ) -> Result<NurbsCurve, GeometryError> {
@@ -845,8 +817,6 @@ fn read_nurbs_curve_inner(
     nurbs_curve(order, &knots, poles, reader.position())
 }
 
-/// The curve of `order` over `poles` and over `knots`, which are stored without
-/// their two ends.
 pub(crate) fn nurbs_curve(
     order: usize,
     knots: &[FiniteReal],
@@ -876,7 +846,6 @@ pub(crate) fn read_nurbs_surface(
     Ok(surface)
 }
 
-/// Reads one NURBS surface without consuming bytes after its final pole.
 pub(crate) fn read_nurbs_surface_prefix(
     reader: &mut BoundedReader<'_>,
     scale: MillimeterScale,
@@ -947,8 +916,6 @@ pub(crate) fn read_nurbs_surface_prefix(
     )
 }
 
-/// The surface of `orders` over a lattice of `poles`, V fastest, and over
-/// `knots`, which are stored without their two ends.
 pub(crate) fn nurbs_surface(
     [u_order, v_order]: [usize; 2],
     [u_count, v_count]: [usize; 2],
@@ -1081,11 +1048,8 @@ fn read_knots(
     Ok(knots)
 }
 
-/// The poles of a NURBS carrier in millimetres, with their weights.
 type Poles = (Vec<FinitePoint3>, Option<Vec<NonZeroReal>>);
 
-/// The poles that `values` state as `dimension` coordinates, weighted and
-/// followed by their weight where the carrier is `rational`.
 pub(crate) fn stored_poles(
     values: &[Vec<FiniteReal>],
     dimension: i32,
@@ -1125,8 +1089,6 @@ pub(crate) fn stored_poles(
     Ok((points, weights))
 }
 
-/// The point in millimetres of a pole whose stored coordinates are multiplied
-/// by its `weight`.
 fn unweighted_pole(
     pole: [FiniteReal; 3],
     weight: Option<NonZeroReal>,
@@ -1179,7 +1141,6 @@ fn read_poles(
     Ok((points, weights))
 }
 
-/// Reconstruct the omitted endpoints. The indexes below are zero-based.
 pub(crate) fn reconstruct_knots(
     knots: &[f64],
     order: usize,

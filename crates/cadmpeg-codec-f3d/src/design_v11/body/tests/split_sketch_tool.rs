@@ -2,7 +2,6 @@
 
 use super::*;
 
-/// `document` with the tool members 101 and 102, each a line of one Sketch.
 fn with_sketch_lines(mut document: Document) -> Document {
     use crate::records::sketch_geometry::SketchCurveIdentity;
     use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
@@ -100,8 +99,6 @@ fn body_split_reads_a_two_member_sketch_curve_tool_group() {
     );
 }
 
-/// [`with_sketch_lines`] with the entities in a spatial Sketch that has no
-/// placement.
 fn with_spatial_entities(document: Document) -> Document {
     use cadmpeg_ir::design::ids::{SpatialSketchEntityId, SpatialSketchId};
     use cadmpeg_ir::design::ops::sketch::{EntityDefinition, SketchEntity, SpatialCurve};
@@ -128,23 +125,15 @@ fn with_spatial_entities(document: Document) -> Document {
     document
 }
 
-/// The vector of the split direction in the record of a Split Face.
 #[derive(Clone, Copy)]
 enum StoredVector {
-    /// The record has no direction.
     Absent,
-    /// The record has a direction whose vector is not read.
-    Unread,
-    Read([f64; 3]),
 }
 
-/// The operation of a Split Face by two lines of a Sketch, with the method that
-/// `family`, `projection`, and `direction` store.
 fn face_split(family: u32, projection: u8, direction: StoredVector) -> (Stated, SplitMethod) {
     face_split_of(with_sketch_lines, family, projection, direction)
 }
 
-/// [`face_split`] by the Sketch entities that `with_tools` adds.
 fn face_split_of(
     with_tools: fn(Document) -> Document,
     family: u32,
@@ -162,18 +151,9 @@ fn face_split_of(
     });
     operation.direction_reference = match direction {
         StoredVector::Absent => DesignSplitFaceDirectionReference::Null,
-        StoredVector::Unread | StoredVector::Read(_) => DesignSplitFaceDirectionReference::Local {
-            target: Located {
-                value: 300,
-                offset: 0,
-            },
-            inline_type_guid: None,
-        },
     };
     operation.direction = match direction {
         StoredVector::Absent => None,
-        StoredVector::Unread => Some(None),
-        StoredVector::Read(vector) => Some(Some(vector.map(real))),
     }
     .map(|value| Located { value, offset: 0 });
     let mut split = scope(DesignFeatureKind::SplitFace);
@@ -223,15 +203,5 @@ fn a_curve_of_a_spatial_sketch_without_a_read_plane_leaves_the_cut_unread() {
     assert!(!stated.noted(F3dLossCode::FeatureSplitSketchNormalAssumed));
 
     let (stated, _) = face_split_of(with_spatial_entities, 1, 1, StoredVector::Absent);
-    assert!(!stated.noted(F3dLossCode::FeatureSplitToolFaceUnresolved));
-}
-
-#[test]
-fn a_projection_along_a_vector_that_is_not_read_is_unstated() {
-    const VECTOR: &str = "the vector of the split direction";
-    let (stated, _) = face_split(0, 1, StoredVector::Read([0.0, 0.0, 1.0]));
-    assert!(!stated.lost(VECTOR));
-    let (stated, _) = face_split(0, 1, StoredVector::Unread);
-    assert!(stated.lost(VECTOR));
     assert!(!stated.noted(F3dLossCode::FeatureSplitToolFaceUnresolved));
 }

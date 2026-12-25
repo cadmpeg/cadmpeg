@@ -27,11 +27,8 @@ use cadmpeg_ir::CadIr;
 use crate::container::ContainerScan;
 use crate::native::F3dNative;
 
-/// The source archive that the fidelity of a document keeps. A write scans it
-/// and decodes it at most once.
 pub(crate) struct KeptArchive<'a> {
     bytes: &'a [u8],
-    /// What the scan and the decode allocate.
     arena: &'a DecodeArena,
     scan: ReadOnce<ContainerScan<'a>>,
     decoded: ReadOnce<DecodeResult>,
@@ -75,7 +72,6 @@ impl<'a> KeptArchive<'a> {
     }
 }
 
-/// Reads the archive that a write made with `read`, in a session of its own.
 pub(in crate::writer) fn read_written<T>(
     archive: &[u8],
     policy: &DecodePolicy,
@@ -88,8 +84,6 @@ pub(in crate::writer) fn read_written<T>(
     read_back(archive, policy.limits, read)
 }
 
-/// [`read_written`] with the document that the decode of the archive returns,
-/// and its native records.
 pub(in crate::writer) fn read_written_document<T>(
     archive: &[u8],
     policy: &DecodePolicy,
@@ -104,7 +98,6 @@ pub(in crate::writer) fn read_written_document<T>(
     })
 }
 
-/// The document that the decode of the archive of `scan` returns.
 fn decoded(
     ctx: &DecodeContext<'_>,
     token: NativeToken,

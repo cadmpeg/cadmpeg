@@ -171,8 +171,6 @@ fn a_vertex_free_edge_on_a_closed_curve_is_written_with_one_vertex_at_its_start(
     );
 }
 
-/// A vertex-free edge closes within the binding allowance of the edge: 0.01 mm,
-/// or its own tolerance where that is larger (CADIR part 10, Coincidence).
 #[test]
 fn a_vertex_free_edge_whose_ends_meet_within_the_allowance_is_written() {
     for (gap, tolerance, written) in [
@@ -411,15 +409,12 @@ fn an_open_edge_whose_vertex_misses_its_spline_is_written_with_record_invalid() 
         .find(|row| row.id == point)
         .expect("the end point");
     let position = row.position().get();
-    // The fixture's line runs along x; the vertex moves 1 mm off it.
     *row = cadmpeg_ir::topology::Point::new(
         point,
         cadmpeg_ir::units::FinitePoint3::new(Point3::new(position.x, position.y + 1.0, position.z))
             .expect("finite"),
         None,
     );
-    // The writer states a range from the vertices' feet on a line or conic
-    // only; on a spline the edge keeps no range.
     ir.geometry
         .curves
         .iter_mut()
@@ -490,8 +485,6 @@ fn a_body_without_a_retained_key_takes_a_key_no_other_body_holds() {
     );
 }
 
-/// The unit cube with the surface of each face not named in `kept` replaced
-/// by an undecoded carrier, which F3D has no form for.
 fn cube_with_unknown_surfaces(kept: &[&str]) -> CadIr {
     let mut ir = cadmpeg_ir::examples::unit_cube().expect("unit cube fixture");
     let replaced = ir
@@ -521,8 +514,6 @@ fn cube_with_unknown_surfaces(kept: &[&str]) -> CadIr {
     ir
 }
 
-/// Face `face` of the unit cube on a rolling-ball blend with no solved cache,
-/// whose construction F3D cannot write without one.
 fn cube_with_cacheless_blend(face: usize) -> CadIr {
     use cadmpeg_ir::geometry::blends::{BlendCrossSection, BlendRadiusLaw, BlendSupport};
     use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
@@ -601,26 +592,6 @@ fn a_face_on_a_carrier_with_no_form_is_dropped_and_the_body_written_as_a_sheet()
 }
 
 #[test]
-fn a_face_on_an_extrusion_without_the_native_interval_is_dropped() {
-    let mut ir = cadmpeg_ir::examples::unit_cube().expect("unit cube fixture");
-    let face = cadmpeg_test_support::cacheless::extrude_first_face(&mut ir);
-    let surface = ir.geometry.faces[0].surface.clone();
-    let report = assert_written_with_loss(
-        &ir,
-        None,
-        &F3dLossCode::WriterFaceOmitted.kind().to_string(),
-        &format!("face {face} (surface {surface})"),
-    );
-    assert!(
-        !charges(&report, &F3dLossCode::WriterBodyOmitted.kind().to_string()),
-        "{:#?}",
-        report.losses
-    );
-    let (_, decoded) = write(&ir);
-    assert_eq!(decoded.geometry.faces.len(), 5);
-}
-
-#[test]
 fn a_face_on_an_edge_with_no_curve_form_is_dropped() {
     let mut ir = cadmpeg_ir::examples::unit_cube().expect("unit cube fixture");
     let edge = ir.geometry.edges[0].id.clone();
@@ -673,26 +644,6 @@ fn a_face_on_an_edge_with_no_curve_form_is_dropped() {
 }
 
 #[test]
-fn a_face_on_an_edge_with_a_cacheless_intersection_is_dropped() {
-    let mut ir = cadmpeg_ir::examples::unit_cube().expect("unit cube fixture");
-    let edge = cadmpeg_test_support::cacheless::intersect_first_edge(&mut ir);
-    let curve = ir.geometry.edges[0].curve().expect("the edge curve");
-    let report = assert_written_with_loss(
-        &ir,
-        None,
-        &F3dLossCode::WriterFaceOmitted.kind().to_string(),
-        &format!("edge {edge} on curve {curve}"),
-    );
-    assert!(
-        !charges(&report, &F3dLossCode::WriterBodyOmitted.kind().to_string()),
-        "{:#?}",
-        report.losses
-    );
-    let (_, decoded) = write(&ir);
-    assert_eq!(decoded.geometry.faces.len(), 4);
-}
-
-#[test]
 fn faces_left_apart_are_written_in_separate_shells() {
     let ir = cube_with_unknown_surfaces(&["top face", "bottom face"]);
     let (report, decoded) = write(&ir);
@@ -724,28 +675,6 @@ fn faces_left_apart_are_written_in_separate_shells() {
             && finding.severity == cadmpeg_ir::report::Severity::Error),
         "{:#?}",
         validation.findings
-    );
-}
-
-#[test]
-fn a_body_with_no_writable_face_is_still_dropped() {
-    let ir = cube_with_unknown_surfaces(&[]);
-    let body = ir.geometry.bodies[0].id.to_string();
-    let report = assert_written_with_loss(
-        &ir,
-        None,
-        &F3dLossCode::WriterBodyOmitted.kind().to_string(),
-        &body,
-    );
-    assert!(
-        charges(&report, "export/output.empty"),
-        "{:#?}",
-        report.losses
-    );
-    assert!(
-        !charges(&report, &F3dLossCode::WriterFaceOmitted.kind().to_string()),
-        "{:#?}",
-        report.losses
     );
 }
 

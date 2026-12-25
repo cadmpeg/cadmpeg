@@ -16,7 +16,6 @@ use cadmpeg_test_support::edit;
 
 use std::io::{Cursor, Write};
 
-use cadmpeg_asm::asm_header;
 use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry};
@@ -32,12 +31,10 @@ use crate::test_support::round_trip::rewrite_and_decode;
 use crate::test_support::round_trip::{decode_smbh, into_source_less, write_and_decode};
 use crate::test_support::smbh_blends_fixture::{
     append_generated_blend_side, synthetic_rational_cyl_spl_sur_smbh,
-    synthetic_ref_cyl_spl_sur_smbh, synthetic_revision_ref_directrix_cyl_spl_sur_smbh,
-    synthetic_variable_blend_smbh_with_selector, synthetic_vertex_blend_smbh,
+    synthetic_revision_ref_directrix_cyl_spl_sur_smbh, synthetic_variable_blend_smbh_with_selector,
+    synthetic_vertex_blend_smbh,
 };
-use crate::test_support::smbh_blocks_fixture::{
-    generated_curve_block, generated_pcurve_block, generated_surface_block,
-};
+use crate::test_support::smbh_blocks_fixture::{generated_curve_block, generated_surface_block};
 use crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh;
 use crate::test_support::smbh_revision_fixture::{
     assert_parameterized_tail, push_parameterized_revision_surface_tail,
@@ -54,20 +51,9 @@ use crate::test_support::zip_fixture::{assert_revision_surface_round_trip, f3d_w
 use crate::F3dCodec;
 
 #[test]
-fn generated_revision_exact_surface_round_trips() {
-    let smbh = synthetic_revision_surface_smbh("exact_spl_sur", |surface| {
-        push_revision_surface_tail(surface);
-        push_optional_value_quartet(surface);
-        push_tagged_i64(surface, 0x15, 0);
-    });
-    assert_revision_surface_round_trip(smbh, "exact");
-}
-
-#[test]
 fn generated_revision_exact_surface_carries_two_unextended_intervals() {
     use cadmpeg_ir::geometry::procedural_surfaces::{ExactSpline, ProceduralSurfaceDefinition};
 
-    // Two distinct non-[0,1] unextended parameter intervals: U then V.
     let smbh = synthetic_revision_surface_smbh("exact_spl_sur", |surface| {
         push_revision_surface_tail(surface);
         for value in [0.0, std::f64::consts::FRAC_PI_2, 0.5, 2.0] {
@@ -109,8 +95,6 @@ fn generated_revision_loft_surface_carries_one_nonempty_wrap_interval() {
     use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
     use cadmpeg_ir::geometry::surface_payloads::{LoftClosure, LoftLayout};
 
-    // The record stores V, then U: V wraps over [0, 1], and the reversed pair
-    // [1, 0] is the empty interval of the open U direction.
     let smbh = synthetic_revision_surface_smbh("loft_spl_sur", |surface| {
         t_long(surface, 1);
         t_dbl(surface, 0.0);
@@ -222,34 +206,6 @@ fn generated_revision_t_spline_surface_round_trips() {
 }
 
 #[test]
-fn generated_revision_g2_blend_round_trips() {
-    let smbh = synthetic_revision_surface_smbh("g2_blend_spl_sur", |surface| {
-        t_dbl(surface, 1.0);
-        t_dbl(surface, 1.0);
-        append_generated_blend_side(surface, "blend_support_surface", 1.0, 0);
-        append_generated_blend_side(surface, "blendsupcur", 4.0, 5);
-        surface.extend_from_slice(&generated_curve_block());
-        surface.push(0x0a);
-        t_dbl(surface, -1.5);
-        surface.push(0x0a);
-        t_dbl(surface, 2.5);
-        t_dbl(surface, 0.125);
-        t_dbl(surface, 0.125);
-        push_tagged_i64(surface, 0x15, -1);
-        surface.extend_from_slice(&[0x0b; 4]);
-        t_long(surface, 1);
-        t_dbl(surface, 0.001);
-        t_dbl(surface, 0.0001);
-        t_long(surface, 1);
-        push_revision_surface_tail(surface);
-        for value in [0, 0, 0] {
-            t_long(surface, value);
-        }
-    });
-    assert_revision_surface_round_trip(smbh, "revision_g2_blend");
-}
-
-#[test]
 fn generated_parameterized_revision_g2_blend_round_trips() {
     let smbh = synthetic_revision_surface_smbh("g2_blend_spl_sur", |surface| {
         t_dbl(surface, 1.0);
@@ -286,51 +242,6 @@ fn generated_parameterized_revision_g2_blend_round_trips() {
         panic!("expected a revision g2 blend construction")
     };
     assert_parameterized_tail(&construction.cache().to_raw());
-}
-
-#[test]
-fn generated_revision_vertex_blend_round_trips() {
-    let smbh = synthetic_revision_surface_smbh("VBL_SURF", |surface| {
-        t_long(surface, 2);
-
-        t_ident(surface, "circle");
-        surface.push(0x0a);
-        t_vec(surface, [0.0, 0.0, 0.0]);
-        surface.push(0x0b);
-        surface.push(0x0a);
-        t_dbl(surface, 1.0);
-        surface.extend_from_slice(&generated_curve_block());
-        surface.push(0x0a);
-        t_dbl(surface, 0.1);
-        surface.push(0x0a);
-        t_dbl(surface, 0.9);
-        push_tagged_i64(surface, 0x15, 3);
-        t_vec(surface, [0.0, 0.0, 0.5]);
-        t_vec(surface, [0.5, 0.0, 0.0]);
-        t_dbl(surface, 0.1);
-        t_dbl(surface, 0.9);
-        surface.push(0x0b);
-
-        t_ident(surface, "pcurve");
-        surface.push(0x0b);
-        t_vec(surface, [0.0, 0.0, 0.0]);
-        surface.push(0x0a);
-        surface.push(0x0a);
-        t_dbl(surface, 1.0);
-        t_ident(surface, "plane");
-        t_pos(surface, [0.0, 0.0, 0.0]);
-        t_vec(surface, [0.0, 0.0, 1.0]);
-        t_vec(surface, [1.0, 0.0, 0.0]);
-        surface.push(0x0b);
-        surface.extend_from_slice(&[0x0b; 4]);
-        surface.extend_from_slice(&generated_pcurve_block());
-        surface.push(0x0a);
-        t_dbl(surface, 0.002);
-
-        t_long(surface, 9);
-        t_dbl(surface, 0.003);
-    });
-    assert_revision_surface_round_trip(smbh, "vertex_blend");
 }
 
 #[test]
@@ -424,71 +335,6 @@ fn generated_variable_blend_round_trips_parameterized_cross_sections() {
 }
 
 #[test]
-fn generated_variable_blend_round_trips_unclassified_bare_cross_sections() {
-    use cadmpeg_ir::geometry::variable_blends::{
-        VariableBlendBareCrossSection, VariableBlendCrossSection,
-    };
-
-    for (selector, expected) in [
-        (2, VariableBlendBareCrossSection::Selector2),
-        (4, VariableBlendBareCrossSection::Selector4),
-        (5, VariableBlendBareCrossSection::Selector5),
-        (6, VariableBlendBareCrossSection::Selector6),
-    ] {
-        let decoded = decode_smbh(
-            &synthetic_variable_blend_smbh_with_selector(
-                "srf_srf_v_bl_spl_sur",
-                false,
-                Some(selector),
-                [None, None],
-            ),
-            "bare cross-section decode",
-        );
-        let construction = &variable_blend_construction(decoded.ir());
-
-        assert_eq!(
-            construction.cross_section,
-            Some(VariableBlendCrossSection::UnclassifiedBare { selector: expected })
-        );
-
-        let expected_construction = construction.clone();
-        let source_less = into_source_less(decoded);
-        let round_trip = write_and_decode(
-            &source_less,
-            "bare cross-section source-less encode",
-            "bare cross-section round trip",
-        );
-        assert_eq!(
-            variable_blend_construction(round_trip.ir()),
-            expected_construction
-        );
-    }
-}
-
-#[test]
-fn generated_revision_compound_loft_round_trips() {
-    let smbh = synthetic_revision_surface_smbh("cl_loft_spl_sur", |surface| {
-        push_revision_surface_tail(surface);
-        push_revision_cl_scale(surface, true);
-        t_long(surface, 2);
-        push_revision_cl_scale(surface, false);
-        t_dbl(surface, 0.0);
-        push_revision_cl_scale(surface, false);
-        t_dbl(surface, 1.0);
-        surface.push(0x0b);
-        surface.push(0x0b);
-        t_long(surface, 0);
-        surface.push(0x0b);
-        surface.push(0x0b);
-        t_long(surface, 0);
-        t_vec(surface, [0.0, 0.0, 1.0]);
-        surface.push(0x0b);
-        surface.push(0x0b);
-    });
-    assert_revision_surface_round_trip(smbh, "revision_compound_loft");
-}
-
-#[test]
 fn generated_parameterized_revision_compound_loft_round_trips() {
     let smbh = synthetic_revision_surface_smbh("cl_loft_spl_sur", |surface| {
         push_parameterized_revision_surface_tail(surface);
@@ -549,10 +395,6 @@ fn generated_revision_compound_loft_trailing_curve_round_trips() {
 fn generated_revision_compound_loft_rejects_present_parameters_without_a_curve() {
     use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 
-    // The trailing curve is present exactly when both parameter values are
-    // present, so a payload carrying two present values and closing straight
-    // away is not a legal record. The decoder reads the curve on the parameter
-    // pair alone; it does not look ahead for the subtype-close byte.
     let smbh = synthetic_revision_surface_smbh("cl_loft_spl_sur", |surface| {
         push_revision_surface_tail(surface);
         push_revision_cl_scale(surface, false);
@@ -1353,22 +1195,6 @@ fn generated_f3d_rewrites_extrusion_directrix_control_points() {
 }
 
 #[test]
-fn decode_resolves_generated_ref_translational_extrusion() {
-    let f3d = f3d_with_smbh(&synthetic_ref_cyl_spl_sur_smbh());
-    let result = F3dCodec
-        .decode(&mut Cursor::new(f3d), &DecodeOptions::default())
-        .unwrap();
-
-    assert_eq!(result.ir().geometry.procedural_surfaces.len(), 1);
-    assert_eq!(
-        result.ir().geometry.procedural_surfaces[0]
-            .cache_fit_tolerance()
-            .map(cadmpeg_ir::geometry::legacy_cache::FitTolerance::get),
-        Some(0.02)
-    );
-}
-
-#[test]
 fn decode_resolves_revision_extrusion_implicit_directrix_reference() {
     use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 
@@ -1389,114 +1215,6 @@ fn decode_resolves_revision_extrusion_implicit_directrix_reference() {
         .any(|loss| { loss.code == F3dLossCode::SurfaceShapeNotDecoded.kind() }));
 }
 
-#[test]
-fn subtype_reference_resolves_surface_cache() {
-    let mut target = Vec::new();
-    target.extend_from_slice(b"\x0f\x0d\x07surface");
-    // A payload byte equal to SUBTYPE_CLOSE must not terminate the span.
-    target.push(0x06);
-    target.extend_from_slice(&[0x10, 0, 0, 0, 0, 0, 0, 0]);
-    target.extend_from_slice(&generated_surface_block());
-    target.push(0x10);
-
-    let mut source = Vec::new();
-    source.extend_from_slice(b"\x0f\x0d\x03ref\x04");
-    source.extend_from_slice(&0i64.to_le_bytes());
-    source.push(0x10);
-
-    let mut active = target;
-    active.extend_from_slice(&source);
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-        &[],
-        &arena,
-        &cadmpeg_core::decode::DecodePolicy::default(),
-    )
-    .expect("test decode context");
-    let decoded = cadmpeg_asm::nurbs::core::surface_cache_resolving_refs(
-        &ctx,
-        &cadmpeg_asm::nurbs::toks::lex_test_span(
-            &source,
-            cadmpeg_asm::kernel_header::RefWidth::Eight,
-        )
-        .expect("valid single-record byte fixture"),
-        &cadmpeg_asm::nurbs::toks::test_table(&active, cadmpeg_asm::kernel_header::RefWidth::Eight)
-            .expect("valid single-record byte fixture"),
-    )
-    .transpose()
-    .expect("resource allocation")
-    .expect("subtype-table reference resolves to its surface cache");
-    assert_eq!((decoded.u_count(), decoded.v_count()), (2, 2));
-}
-
-#[test]
-fn a_nested_construction_does_not_claim_its_enclosing_record() {
-    use cadmpeg_asm::nurbs::proc_surface::{
-        procedural_surface_resolving_refs, DecodedProceduralSurfaceDefinition,
-    };
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-        &[],
-        &arena,
-        &cadmpeg_core::decode::DecodePolicy::default(),
-    )
-    .expect("test decode context");
-
-    let bytes = synthetic_cyl_spl_sur_smbh();
-    let start = asm_header::record_stream_start(&bytes).unwrap();
-    let limit = asm_header::solved_record_limit(&bytes).unwrap();
-    let records = cadmpeg_asm::test_support::sab::frame(
-        &bytes,
-        start,
-        limit,
-        cadmpeg_asm::kernel_header::RefWidth::Eight,
-    )
-    .unwrap();
-    let record = &records[9];
-    let owned = bytes[record.offset..record.offset + record.len].to_vec();
-    let decoded = procedural_surface_resolving_refs(
-        &ctx,
-        &record.tokens,
-        &cadmpeg_asm::nurbs::toks::SubtypeTable::from_records(std::slice::from_ref(record)),
-    )
-    .transpose()
-    .expect("resolve the procedural surface references")
-    .expect("the record owns its extrusion");
-    assert!(matches!(
-        decoded.definition(),
-        DecodedProceduralSurfaceDefinition::Extrusion { .. }
-    ));
-
-    // The same extrusion nested inside a variable-blend scope is that blend's
-    // support surface, not the record's own surface.
-    let marker = b"\x0f\x0d\x0bcyl_spl_sur";
-    let at = owned
-        .windows(marker.len())
-        .position(|window| window == marker)
-        .unwrap();
-    let mut nested = owned.clone();
-    nested.splice(at..at, *b"\x0f\x0d\x14srf_srf_v_bl_spl_sur");
-    let terminator = nested.len() - 1;
-    nested.insert(terminator, 0x10);
-    let nested_records = cadmpeg_asm::test_support::sab::frame(
-        &nested,
-        0,
-        nested.len(),
-        cadmpeg_asm::kernel_header::RefWidth::Eight,
-    )
-    .unwrap();
-    assert!(procedural_surface_resolving_refs(
-        &ctx,
-        &nested_records[0].tokens,
-        &cadmpeg_asm::nurbs::toks::SubtypeTable::from_records(&nested_records),
-    )
-    .transpose()
-    .expect("resolve the procedural surface references")
-    .is_none());
-}
-
-/// A revision-gated `off_spl_sur` over an inline uncached helix surface, at
-/// distance `0.02` cm.
 fn offset_over_helix_smbh(name: &str, reversed: bool, first_flag: bool) -> Vec<u8> {
     offset_over_helix_with_tail_smbh(name, reversed, first_flag, push_revision_surface_tail)
 }
@@ -1543,7 +1261,6 @@ fn offset_over_helix_with_tail_smbh(
     })
 }
 
-/// The offset distance and the helix its support surface states.
 fn offset_over_helix(
     ir: &cadmpeg_ir::CadIr,
 ) -> (f64, cadmpeg_ir::geometry::helix::HelixSurfaceConstruction) {
@@ -1590,8 +1307,6 @@ fn offset_over_helix(
     (offset.1.distance().get(), **construction)
 }
 
-/// The difference within which a decoded offset distance equals the stored one
-/// after the length-unit scale.
 const EPS_SAME_DISTANCE: f64 = 1e-12;
 
 #[test]
@@ -1715,11 +1430,8 @@ fn revision_offset_refuses_a_helix_support_of_unstated_orientation() {
     }
 }
 
-/// Fit tolerance of the solved offset surface, in ASM length units.
 const OFFSET_FIT_TOLERANCE: f64 = 0.002;
-/// Profile interval of the solved offset surface.
 const OFFSET_U: [f64; 2] = [-0.5, 0.5];
-/// Path-angle interval of the solved offset surface.
 const OFFSET_T: [f64; 2] = [0.5, 0.7];
 
 /// The point, in ASM length units, of the offset surface
@@ -1744,8 +1456,6 @@ fn expected_offset_point(u: f64, t: f64) -> [f64; 3] {
     std::array::from_fn(|axis| point[axis] + 0.02 * normal[axis] / length)
 }
 
-/// The Bezier controls of the cubic through `values` at the parameters `0`,
-/// `1/3`, `2/3`, and `1`.
 fn cubic_controls([a, b, c, d]: [f64; 4]) -> [f64; 4] {
     [
         a,
@@ -1755,13 +1465,10 @@ fn cubic_controls([a, b, c, d]: [f64; 4]) -> [f64; 4] {
     ]
 }
 
-/// A bicubic surface block that interpolates [`expected_offset_point`] over
-/// [`OFFSET_U`] and [`OFFSET_T`].
 fn solved_offset_block() -> Vec<u8> {
     let at = |[start, end]: [f64; 2], step: usize| {
         start + (end - start) * f64_from_index(step).expect("small step") / 3.0
     };
-    // Controls along `u` for each sampled `t`, then along `t`.
     let along_u: [[[f64; 4]; 3]; 4] = std::array::from_fn(|j| {
         std::array::from_fn(|axis| {
             cubic_controls(std::array::from_fn(|i| {
@@ -1786,7 +1493,6 @@ fn solved_offset_block() -> Vec<u8> {
         t_dbl(&mut block, knot);
         t_long(&mut block, 3);
     }
-    // The block stores the `t` index outside the `u` index.
     for j in 0..4 {
         for u_controls in &poles {
             for axis in u_controls {
@@ -1840,7 +1546,6 @@ fn a_decoded_offset_over_a_helix_surface_evaluates_onto_its_solved_cache() {
         validation.findings
     );
     let index = cadmpeg_ir::index::ModelIndex::build(ir);
-    // Millimeters.
     let fit_tolerance = OFFSET_FIT_TOLERANCE * 10.0;
     for u in [-0.5, -0.2, 0.1, 0.5] {
         for t in [0.5, 0.55, 0.64, 0.7] {

@@ -35,8 +35,6 @@ fn decode_fillet_radius_groups(
     )
 }
 
-/// A localized Fillet scope whose reference table names its two operand
-/// groups and the parameter owners `10, 20, ..., 150` of these tests.
 fn localized_fillet_scope() -> DesignParameterScope {
     let mut scope = localized_fillet_scope_without_owners();
     crate::design::test_support::name_scope_references(&mut scope, (10..=150).step_by(10));
@@ -217,7 +215,6 @@ fn fillet_with_owners_and_no_radius_assignment_keeps_its_set_list_native() {
         localized_fillet_owner(10, 11, 0),
         localized_fillet_owner(20, 21, 1),
     ];
-    // Two groups and a chord length pair no group with a law.
     let assignments =
         decode_fillet_radius_groups(std::slice::from_ref(&scope), &groups, &owners, &parameters);
     assert!(assignments.is_empty());
@@ -235,7 +232,6 @@ fn fillet_with_owners_and_no_radius_assignment_keeps_its_set_list_native() {
         crate::loss::F3dLossCode::FeatureFilletSetListNative.kind()
     );
     assert!(losses[0].message.contains(&scope.id), "{losses:?}");
-    // Without owned parameters nothing is retained for lack of a set list.
     assert!(!fillet_set_list_is_unadmitted(
         &scope,
         &groups,
@@ -273,7 +269,6 @@ fn detached_fillet_owner_supplies_no_radius() {
     );
 }
 
-/// The two-offset form also occurs without a `TangencyWeight` owner.
 #[test]
 fn two_offsets_pair_with_the_one_group_with_or_without_a_weight() {
     let scope = localized_fillet_scope();

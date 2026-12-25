@@ -377,7 +377,6 @@ impl View {
     }
 }
 
-/// The sine of the angle at which the directions of a view give no x axis.
 const EPS_PARALLEL_VIEW_AXES: f64 = 1.0e-9;
 
 /// How a view is derived from another. An arm with no `of` is a view whose
@@ -951,7 +950,6 @@ pub enum DrawingCurveGeometry {
 }
 
 const CURVE_RADIAL_RELATIVE_TOLERANCE: f64 = 1e-9;
-/// How far from a complete turn rounding can take a sweep, as a fraction of it.
 const TURN_RELATIVE_TOLERANCE: f64 = 1e-12;
 
 impl DrawingCurve {

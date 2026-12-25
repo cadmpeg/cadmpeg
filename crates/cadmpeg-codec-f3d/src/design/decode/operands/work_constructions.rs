@@ -33,7 +33,6 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::unknown::part::Cause;
 use std::collections::HashMap;
 
-/// Read-only decoded tables consulted while binding `WorkPoint` input carriers.
 #[derive(Clone, Copy)]
 pub(crate) struct WorkPointCarrierInputs<'a> {
     pub(crate) headers: &'a [DesignRecordHeader],
@@ -43,7 +42,6 @@ pub(crate) struct WorkPointCarrierInputs<'a> {
     pub(crate) types: &'a [crate::records::entity_header::SegmentType],
 }
 
-/// Bind each `WorkPoint` input to its exact edge, vertex, `WorkPlane`, or origin-plane carrier.
 pub(crate) fn bind_work_point_input_carriers(
     scan: &ContainerScan,
     scopes: &mut [DesignParameterScope],
@@ -266,14 +264,9 @@ pub(crate) fn bind_work_point_input_carriers(
     Ok(())
 }
 
-/// Type of the tracked identity record that follows a selection's three
-/// nested records.
 pub(crate) const TRACKED_ENTITY_IDENTITY_TYPE_GUID: &str = "90055C05-546C-4EE7-B3C9-3DD922AD0C9C";
-/// Type of the first nested record of a recipe-selection envelope.
 const RECIPE_SELECTION_FIRST_TYPE_GUID: &str = "6CCF41D5-40BE-48ED-A834-18F3EAED6C57";
-/// Type of the second nested record of a recipe-selection envelope.
 const RECIPE_SELECTION_SECOND_TYPE_GUID: &str = "5FBE538E-139B-46D4-BCAF-CC796D1E1F78";
-/// Type of the record of a recipe-selection envelope that holds its recipe.
 const RECIPE_RECORD_TYPE_GUID: &str = "7ACC2A03-0261-4879-A14A-A93D661A5BDC";
 
 /// Record, on the frame of each `WorkPlane` whose placement has `refType` 3,
@@ -498,11 +491,8 @@ pub(in crate::design::decode) fn work_plane_recipe_input(
         })
 }
 
-/// The type GUID and version of each registration, by entity.
 pub(crate) type Registrations<'a> = HashMap<u64, Vec<(&'a str, u32)>>;
 
-/// The type and version of each registration of each entity in the type table
-/// of the bulk stream `bulk_entry_name`.
 pub(crate) fn stream_registrations<'a>(
     types: &'a [crate::records::entity_header::SegmentType],
     bulk_entry_name: &str,
@@ -548,9 +538,6 @@ pub(crate) fn registered_input_selection(registrations: &Registrations<'_>, reco
     registered_selection(registrations, record, TRACKED_ENTITY_IDENTITY_TYPE_GUID)
 }
 
-/// The selection of the record that `header` opens, when
-/// `registered_input_selection` holds for it and its frame stores one
-/// identity and ends at the fifth record.
 pub(in crate::design::decode) fn work_plane_input_selection(
     bytes: &[u8],
     registrations: &Registrations<'_>,
@@ -580,8 +567,6 @@ pub(in crate::design::decode) fn work_plane_input_selection(
     )
 }
 
-/// Type of the sketch-curve identity record that follows a path selection's
-/// three nested records.
 const PATH_CURVE_IDENTITY_TYPE_GUID: &str = "E2CEFD18-D755-4E09-8E7F-953A2F6D43F8";
 
 /// Whether `registrations` lists `record` only as an entity selection of
@@ -593,9 +578,6 @@ pub(crate) fn registered_path_curve_selection(
     registered_selection(registrations, record, PATH_CURVE_IDENTITY_TYPE_GUID)
 }
 
-/// The line selection of a `refType` 4 plane at the record that `header`
-/// opens: the entity selection or the sketch-curve selection that the type of
-/// its fourth record states.
 pub(in crate::design::decode) fn work_plane_line_input(
     bytes: &[u8],
     registrations: &Registrations<'_>,
@@ -647,8 +629,6 @@ fn work_plane_path_curve_selection(
     )
 }
 
-/// Bind each vertex-rule input of a `Hole` location that is a direct
-/// sketch-point envelope to the sketch point it names.
 pub(crate) fn bind_hole_location_sketch_points(
     scan: &ContainerScan,
     scopes: &mut [DesignParameterScope],
@@ -746,9 +726,6 @@ pub(super) fn bind_hole_construction_sketch_points(
     Ok(())
 }
 
-/// The selection of the one decoded sketch point that a direct sketch-point
-/// envelope at input `record_index` names by its Sketch record and
-/// persistent id.
 pub(super) fn resolve_sketch_point_selection(
     frame: WorkPointSketchPointFrame,
     header: &DesignRecordHeader,
@@ -795,11 +772,6 @@ pub(super) fn resolve_sketch_point_selection(
     .map_err(CodecError::Malformed)
 }
 
-/// The construction reference of a `WorkPlane` whose frame comes from its
-/// placement construction: the local `extraOffset` target of the one placement
-/// construction that the scope names, when that placement is the scope's first
-/// reference, has the three-point `refType`, and names no plane, edge, or value
-/// reference.
 pub(crate) fn placement_reference(
     scope: &DesignParameterScope,
     placements: &[DesignPlacementConstruction],
@@ -826,9 +798,6 @@ pub(crate) fn placement_reference(
         .and_then(|target| u32::try_from(target).ok())
 }
 
-/// Give `scope`, whose frame comes from its placement construction, that
-/// solved frame with `construction`; else the loss of the withheld
-/// construction.
 pub(crate) fn bind_placement_three_point(
     scope: &mut DesignParameterScope,
     placements: &[DesignPlacementConstruction],
@@ -849,10 +818,6 @@ pub(crate) fn bind_placement_three_point(
     None
 }
 
-/// Bind the exact three-vertex construction carried by a `WorkPlane` scope. A
-/// scope whose frame comes from its placement construction takes that solved
-/// frame with the construction. Returns the losses of the constructions that
-/// no solved frame takes.
 pub(crate) fn bind_work_plane_constructions(
     scan: &ContainerScan,
     scopes: &mut [DesignParameterScope],
@@ -959,11 +924,8 @@ pub(crate) fn bind_work_plane_constructions(
     Ok(losses)
 }
 
-/// Type of a sketch-profile selection (`4BD53E5A` v0).
 pub(crate) const SKETCH_PROFILE_TYPE_GUID: &str = "4BD53E5A-0B3E-45E5-AE8B-02044306485A";
 
-/// Whether `registrations` lists `record` only as a `4BD53E5A` v0 sketch
-/// profile selection.
 pub(crate) fn registered_sketch_profile(registrations: &Registrations<'_>, record: u32) -> bool {
     matches!(
         registrations.get(&u64::from(record)).map(Vec::as_slice),

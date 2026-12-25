@@ -20,7 +20,6 @@ use crate::assembly::{Datum, DatumKind, Datums};
 use crate::autograph::Autograph;
 use crate::operands::{Elements, NoConnector, NoConnectors};
 
-/// The word for a surface that offers no connector.
 fn word(geometry: Option<&SolvedSurfaceGeometry>) -> &'static str {
     match geometry {
         Some(SolvedSurfaceGeometry::Cone(_)) => "cone",
@@ -31,11 +30,6 @@ fn word(geometry: Option<&SolvedSurfaceGeometry>) -> &'static str {
     }
 }
 
-/// The datum of each named face of `ir`, by the inline signature of its face
-/// record, in the frame of the part. A face whose record is not one of
-/// `autograph` has none. A face on a surface that is neither a plane nor a
-/// cylinder, and a face record that a later feature split, have no datum
-/// either, and the result states the reason.
 pub(crate) fn elements(ir: &CadIr, autograph: &Autograph) -> Elements {
     let split = crate::selections::split_records(ir);
     let surfaces: BTreeMap<_, _> = ir
@@ -75,7 +69,6 @@ pub(crate) fn elements(ir: &CadIr, autograph: &Autograph) -> Elements {
         let Some(face) = faces.get(id) else {
             continue;
         };
-        // Two faces that one signature names are named by neither.
         let signature = record.signature();
         if !stated.insert(signature.clone()) {
             repeated.insert(signature);

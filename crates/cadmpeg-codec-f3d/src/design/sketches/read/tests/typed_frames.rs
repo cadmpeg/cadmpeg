@@ -33,7 +33,6 @@ fn class_tag(tag: &str) -> DesignClassTag {
     DesignClassTag::try_from(tag.to_owned()).unwrap()
 }
 
-/// A 2 mm linear dimension `d4`.
 fn parameter() -> DesignParameter {
     DesignParameter::try_from(DesignParameterDraft {
         id: format!("{STREAM}:design-parameter#20"),
@@ -67,19 +66,9 @@ fn parameter() -> DesignParameter {
 
 fn owner() -> DesignParameterOwner {
     DesignParameterOwner::try_from(DesignParameterOwnerWire {
-        id: format!("{STREAM}:design-parameter-owner#21"),
-        byte_offset: 0,
-        frame_length: 104,
-        class_tag: class_tag("292"),
-        record_index: 21,
-        scope_record_index: 10,
-        local_ordinal: 0,
-        evaluated_value: 0.2,
-        evaluated_value_offset: 40,
         parameter_record_index: 20,
-        owned_ordinal: 0,
-        variant: Some(0),
         companion_record_index: COMPANION,
+        ..crate::design::test_support::parameter_owner_wire(STREAM, 10, 21)
     })
     .unwrap()
 }
@@ -117,7 +106,6 @@ fn recipe() -> DesignDimensionRecipeRecord {
     }
 }
 
-/// The horizontal line `record_index` of `length` mm at height `v`.
 fn horizontal(record_index: u32, v: f64, length: f64) -> SketchCurveIdentity {
     SketchCurveIdentity {
         geometry: Some(
@@ -133,8 +121,6 @@ fn horizontal(record_index: u32, v: f64, length: f64) -> SketchCurveIdentity {
     }
 }
 
-/// The dimension relations of `curves` and the dimension `d4` of the sketch
-/// `SKETCH_ENTITY`, beside the sketch `OTHER_SKETCH_ENTITY`.
 fn dimensions(
     curves: &[SketchCurveIdentity],
     frames: &[DesignDimensionAnnotationFrame],
@@ -144,8 +130,6 @@ fn dimensions(
     (sketches.constraints, losses)
 }
 
-/// The sketches `SKETCH_ENTITY`, which owns the dimension `d4`, and
-/// `OTHER_SKETCH_ENTITY`, with the typed-frame losses.
 fn sketches(
     curves: &[SketchCurveIdentity],
     surfaces: &[SketchSurface],
@@ -198,14 +182,10 @@ fn sketches(
     (sketches, losses)
 }
 
-/// The entity of the line `record_index`, whose secondary identity is
-/// `secondary`, in the sketch of `constraint`.
 fn line_id(constraint: &SketchConstraint, record_index: u64, secondary: u64) -> SketchEntityId {
     crate::ids::neutral_sketch_curve_id(&constraint.sketch, record_index, secondary)
 }
 
-/// Asserts that `frame` gives the one relation, between the lines 40 and 41,
-/// and that one loss names it and the constraint `repeated` over `members`.
 fn assert_replaces(
     frame: &DesignDimensionAnnotationFrame,
     repeated: &SketchConstraint,
@@ -284,8 +264,6 @@ fn a_typed_frame_of_two_lines_replaces_the_repeated_distance_of_a_recipe() {
     );
 }
 
-/// The lines 40 and 41 are the value of `d4` apart in another sketch than the
-/// container of the frame.
 #[test]
 fn a_typed_frame_of_lines_of_another_sketch_keeps_the_repeated_length() {
     let other = |record_index, v| SketchCurveIdentity {
@@ -318,8 +296,6 @@ fn a_typed_frame_of_lines_of_another_sketch_keeps_the_repeated_length() {
     );
 }
 
-/// A surface of the sketch gives it a spatial sketch, which takes the
-/// dimensions of the planar one.
 #[test]
 fn a_typed_frame_of_a_sketch_with_a_spatial_sketch_keeps_the_companion_relation() {
     let curves = [
@@ -365,7 +341,6 @@ fn a_typed_frame_of_a_sketch_with_a_spatial_sketch_keeps_the_companion_relation(
     );
 }
 
-/// The frame of `d4` that names line 40 only.
 fn one_line_frame() -> DesignDimensionAnnotationFrame {
     annotation_frame(&AnnotationFrameSpec {
         stream: STREAM,
@@ -378,8 +353,6 @@ fn one_line_frame() -> DesignDimensionAnnotationFrame {
     })
 }
 
-/// The two frames of `d4` give a distance of the lines 40 and 41, and the
-/// offset of line 40 that a search finds.
 #[test]
 fn a_typed_frame_of_two_lines_beside_a_searched_offset_keeps_the_repeated_length() {
     let mut curves = [
@@ -408,8 +381,6 @@ fn a_typed_frame_of_two_lines_beside_a_searched_offset_keeps_the_repeated_length
     }
 }
 
-/// The driven frame stores a measured value of 3 mm, which the distance of the
-/// lines 40 and 41 does not equal. Their offset equals the parameter value.
 #[test]
 fn an_offset_of_two_named_lines_replaces_the_repeated_length() {
     let mut curves = [horizontal(40, 0.0, 2.0), horizontal(41, 2.0, 2.0)];
@@ -438,8 +409,6 @@ fn an_offset_of_two_named_lines_replaces_the_repeated_length() {
     assert_eq!(loss.code, F3dLossCode::DimensionFrameRelationAssumed.kind());
 }
 
-/// The frame names line 40, whose length is the value of the dimension. A
-/// search for the offset of line 40 finds line 41.
 #[test]
 fn a_typed_frame_of_one_line_keeps_the_repeated_length() {
     let mut curves = [horizontal(40, 0.0, 2.0), horizontal(41, 2.0, 2.0)];

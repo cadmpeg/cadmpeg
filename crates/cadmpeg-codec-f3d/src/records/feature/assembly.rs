@@ -99,7 +99,6 @@ pub(crate) struct DesignAssemblySolvedFrame {
     pub(crate) transform_offset: u64,
 }
 
-/// A construction and its face selection in a legacy assembly operand.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct DesignAssemblyLegacyOperand<C> {
     pub(crate) construction_class_tag: DesignClassTag,
@@ -108,7 +107,6 @@ pub(crate) struct DesignAssemblyLegacyOperand<C> {
     pub(crate) reference_offset: u64,
 }
 
-/// The ordered point and hole constructions of a legacy 421-byte assembly.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct DesignAssemblyLegacyOperands {
     point: DesignAssemblyLegacyOperand<Box<DesignWorkPointConstruction>>,
@@ -116,8 +114,6 @@ pub(crate) struct DesignAssemblyLegacyOperands {
 }
 
 impl DesignAssemblyLegacyOperands {
-    /// Pair the point and hole operand carriers. Their solved positions are
-    /// finite reals.
     pub(crate) fn new(
         point: DesignAssemblyLegacyOperand<Box<DesignWorkPointConstruction>>,
         hole: DesignAssemblyLegacyOperand<Box<DesignHoleConstruction>>,
@@ -337,14 +333,12 @@ pub(crate) enum DesignJointFrameSense {
     Aligned,
 }
 
-/// One assembly operand frame and its source qualifier.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct DesignQualifiedAssemblyOperand {
     pub(crate) frame: DesignAssemblyOperandFrame,
     pub(crate) qualifier: DesignAssemblyOperandQualifier,
 }
 
-/// Native evidence retained by an assembly-alignment form.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum DesignAssemblyAlignmentForm {
     DatumEnvelope {
@@ -361,7 +355,6 @@ pub(crate) enum DesignAssemblyAlignmentForm {
         carriers: DesignAssemblyLegacyOperands,
         solved_frame: DesignAssemblySolvedFrame,
         limits: Option<DesignAssemblyLimits>,
-        /// Preserve omission of the redundant frame field in older native records.
         frames_field_present: bool,
     },
     Frames {
@@ -418,7 +411,6 @@ impl DesignAssemblyAlignment {
             additional_members: Vec::new(),
         })
     }
-    /// This alignment with the rigid-group members after its first two.
     pub(crate) fn with_additional_members(
         mut self,
         members: Vec<DesignQualifiedAssemblyOperand>,
@@ -431,7 +423,6 @@ impl DesignAssemblyAlignment {
         self.additional_members = members;
         Ok(self)
     }
-    /// This alignment with the mate sense its scope stores.
     pub(crate) fn with_frame_sense(mut self, sense: Option<DesignJointFrameSense>) -> Self {
         self.frame_sense = sense;
         self
@@ -479,14 +470,6 @@ impl DesignAssemblyAlignment {
         }
     }
 
-    /// Return both occurrence paths when every operand uses that qualifier form.
-    #[cfg(test)]
-    pub(crate) fn operand_paths(&self) -> Option<[DesignAssemblyOperandPath; 2]> {
-        self.operand_path_refs()
-            .map(|paths| paths.map(Clone::clone))
-    }
-
-    /// Borrow both occurrence paths when every operand uses that qualifier form.
     pub(crate) fn operand_path_refs(&self) -> Option<[&DesignAssemblyOperandPath; 2]> {
         match self.form.as_ref()? {
             DesignAssemblyAlignmentForm::Qualified(operands) => {
@@ -1303,7 +1286,6 @@ impl From<DesignAssemblyAxialSelectorIdentity> for DesignAssemblyAxialSelectorId
 }
 
 impl DesignAssemblyAxialSelectorIdentity {
-    /// Report whether two axis selectors carry the same persistent connector identity.
     pub(crate) fn selects_same_object(&self, other: &Self) -> bool {
         self.selector_asset_id
             .as_str()
@@ -1553,8 +1535,6 @@ impl DesignAssemblyOperandPath {
             identity_guids,
         )
     }
-    /// A path whose record `type_guid` admitted it, or `None` for a path
-    /// admitted by its class tag.
     pub(crate) fn try_new_typed(
         link: DesignAssemblyOperandPathLink,
         record_index: u32,
@@ -1642,7 +1622,6 @@ impl DesignAssemblyOperandPath {
     pub(crate) fn class_tag(&self) -> &DesignClassTag {
         &self.class_tag
     }
-    /// Whether the path record's type, not its class tag, admitted it.
     pub(crate) fn admitted_by_type(&self) -> bool {
         self.type_guid.is_some()
     }
@@ -1680,9 +1659,6 @@ impl DesignAssemblyOperandPath {
     pub(crate) fn identity_pair_words(&self) -> &[Located<u32>] {
         &self.identity_pair_words
     }
-    /// This path with the word after the u32 value 2 of each identity pair,
-    /// in source order. Only a typed path stores the words, each 0 or 1, at
-    /// most one per identity pair.
     pub(crate) fn with_identity_pair_words(
         mut self,
         words: Vec<Located<u32>>,
@@ -1705,8 +1681,6 @@ impl DesignAssemblyOperandPath {
         self.identity_pair_words = words;
         Ok(self)
     }
-    /// This path with the ordered occurrence lists after its identity GUIDs.
-    /// A continued path keeps each record's lists before the next record's lists.
     pub(crate) fn with_occurrence_lists(
         mut self,
         lists: Vec<Vec<Located<DesignOccurrenceKey>>>,
@@ -1729,8 +1703,6 @@ impl DesignAssemblyOperandPath {
         self.occurrence_lists = lists;
         Ok(self)
     }
-    /// This path continued by a further path record of its own form: two
-    /// class-330 records, or two records admitted by the typed path type.
     pub(crate) fn try_append(self, continuation: Self) -> Option<Self> {
         if self.is_root() || continuation.is_root() {
             return None;
@@ -1906,7 +1878,6 @@ pub(crate) enum DesignAssemblyOperandQualifier {
 }
 
 impl DesignAssemblyOperandQualifier {
-    /// Return the occurrence path when this qualifier carries one.
     pub(crate) fn occurrence_path(&self) -> Option<&DesignAssemblyOperandPath> {
         match self {
             Self::OccurrencePath { path } => Some(path),
@@ -1931,7 +1902,6 @@ pub(crate) struct DesignAssemblyOperandFrame {
 #[cfg(test)]
 mod tests;
 
-// Each optional key below names itself in whatever it refuses.
 cadmpeg_core::named_optional_field!(
     deserialize_path_type_guid,
     DesignRelaxedGuidText,

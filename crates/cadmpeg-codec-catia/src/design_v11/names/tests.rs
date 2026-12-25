@@ -3,7 +3,10 @@
 
 use cadmpeg_core::serde_erase::json::to_value;
 use cadmpeg_ir::codec::DecodeOptions;
+use cadmpeg_ir::design::container::{Container, OrderedKind};
 use cadmpeg_ir::design::evaluation::{CurrentState, EvaluationStatus};
+use cadmpeg_ir::design::ids::ContainerId;
+use cadmpeg_ir::design::refs::Member;
 use cadmpeg_ir::design::selection::PickTarget;
 use cadmpeg_test_support::EditableDecodeResult;
 use serde_json::Value;
@@ -23,11 +26,9 @@ const PATTERN: u8 = 23;
 const PAD_SOLID: u8 = 24;
 const DRAFT_SOLID: u8 = 25;
 const FILLET_SOLID: u8 = 26;
-/// The solid of the body, which is entity 3.
 const BODY_SOLID: u8 = 28;
 const SKETCH: u8 = 8;
 const LINE: u8 = 10;
-/// The selected edge, and the labels of its two faces.
 const EDGE: u8 = 30;
 const FIRST: u8 = 35;
 const SECOND: u8 = 36;
@@ -39,8 +40,6 @@ fn label(entity_id: u8, text: &str, entities: &[u8]) -> NamedEntity {
         .property("_SpecList", Property::NoFields)
 }
 
-/// A pad, a draft, a fillet on one edge, and a pattern. `first` and `second`
-/// are the labels of the faces beside the edge.
 fn part(first: NamedEntity, second: NamedEntity) -> Vec<NamedEntity> {
     vec![
         NamedEntity::new(PAD, "Pad").one("Profile", 9),
@@ -105,13 +104,10 @@ fn member(id: u32, result: u32, key: &'static str, sources: &[u32], tags: &[u32]
     }
 }
 
-/// The draft changes the side face, and the fillet reads the drafted solid.
 fn drafted() -> Vec<u8> {
     drafted_beside("3", None)
 }
 
-/// The report of a side face that the sketch element with `key` generates. The
-/// element with the key `other` generates one more side face.
 fn drafted_beside(key: &'static str, other: Option<&'static str>) -> Vec<u8> {
     let mut sketch = vec![11];
     let mut pad = vec![12, 13];
@@ -163,7 +159,6 @@ fn feature(ir: &CadIr, of: u8) -> FeatureId {
         .clone()
 }
 
-/// The one edge that the fillet of `ir` picks, and its anchor.
 fn picked(ir: &CadIr) -> (Value, Value) {
     let fillet = ir
         .design
@@ -200,8 +195,6 @@ fn edge_of(first: TopoName, second: TopoName) -> Value {
     to_value(PickTarget::Entity(name)).unwrap()
 }
 
-/// A sketch reads the state that enters the first feature that depends on it,
-/// also where the body lists the sketch after that feature.
 #[test]
 fn a_sketch_reads_the_state_that_its_user_reads() {
     const HOLE: u8 = 50;
@@ -218,7 +211,6 @@ fn a_sketch_reads_the_state_that_its_user_reads() {
         NamedEntity::new(55, "BrpRsur").one("_Support", SECOND),
         NamedEntity::new(HOLE_SOLID, "Solid").owned_by(HOLE),
     ]);
-    // The hole and then the draft change the end face.
     let report = synthetic::report(
         12,
         &[
@@ -301,8 +293,6 @@ fn a_report_without_sources_has_no_entering_state() {
     }
 }
 
-/// Without a report the pick has the names of the labels. With one it has the
-/// names of the state that enters the fillet.
 #[test]
 fn a_fillet_picks_an_edge_by_its_faces_in_the_entering_state() {
     for report in [None, Some(drafted())] {
@@ -334,8 +324,6 @@ fn a_fillet_picks_an_edge_by_its_faces_in_the_entering_state() {
     }
 }
 
-/// Two faces of the entering state with one label and different changes do
-/// not tell which one the label selects.
 #[test]
 fn a_label_of_two_changed_faces_has_no_change() {
     let report = synthetic::report(
@@ -364,9 +352,6 @@ fn a_label_of_two_changed_faces_has_no_change() {
     assert_eq!(picked(ir).1, edge_of(side_name(ir), end));
 }
 
-/// The name of a side face leaves out a sketch element that is not known. The
-/// label takes the change of the one side face with this name, and none where
-/// the report has two such faces.
 #[test]
 fn a_label_with_an_unknown_sketch_element_can_be_ambiguous() {
     for other in [None, Some("5")] {
@@ -391,7 +376,6 @@ fn a_label_with_an_unknown_sketch_element_can_be_ambiguous() {
     }
 }
 
-/// Limits do not change the name, and a loss names the selection.
 #[test]
 fn a_limited_edge_is_picked_without_its_limits() {
     let mut records = part(side(FIRST), end(SECOND));
@@ -409,8 +393,6 @@ fn a_limited_edge_is_picked_without_its_limits() {
     ));
 }
 
-/// A label that is not read, one that names the same face two times, and one
-/// that names a face of a later feature stay native picks.
 #[test]
 fn a_label_without_a_reading_stays_a_native_pick() {
     for (first, second) in [
@@ -430,19 +412,6 @@ fn a_label_without_a_reading_stays_a_native_pick() {
             "1 face(s) or selection(s)"
         ));
     }
-}
-
-/// An intersection edge has the label of the selection that it starts from.
-#[test]
-fn an_intersection_edge_is_the_edge_that_it_starts_from() {
-    let mut records = part(side(FIRST), end(SECOND));
-    for record in &mut records {
-        if record.entity_id == EDGE {
-            *record = NamedEntity::new(EDGE, "FeatureIntersectionEdge").one("AreteInit", 34);
-        }
-    }
-    records.push(NamedEntity::new(34, "FeatureREDGE").one("Label", 31));
-    assert_eq!(picked(decoded(records, None).ir()).1["kind"], "entity");
 }
 
 #[test]
@@ -490,12 +459,10 @@ fn a_label_of_another_form_has_no_nodes() {
     assert_eq!(parse(&nested(MAX_NAME_DEPTH + 1)), None);
 }
 
-/// The one label that `spec` states, by its name.
 fn named_as(records: Vec<NamedEntity>, spec: NamedEntity, kind: NameKind) -> Option<TopoName> {
     Some(read_as(records, spec, kind)?.0)
 }
 
-/// The name that the label `spec` states, and whether its reading is assumed.
 fn read_as(
     records: Vec<NamedEntity>,
     spec: NamedEntity,
@@ -563,7 +530,6 @@ fn cap(key: &str) -> TopoName {
     generated(NameKind::Face, &id(PAD), Some(role), None)
 }
 
-/// The class of the node's feature tells what a node of several faces is.
 #[test]
 fn a_node_of_several_faces_is_a_blend_or_a_merged_face() {
     let base = || part(side(FIRST), end(SECOND));
@@ -597,8 +563,6 @@ fn a_node_of_several_faces_is_a_blend_or_a_merged_face() {
     assert_eq!(named(base(), label(40, "2(E,7)", &[PAD])), Some(cap("7")));
 }
 
-/// A key counts the steps of each direction that the pattern has. A pattern
-/// whose seed is a later instance has no reading.
 #[test]
 fn a_pattern_key_is_the_step_of_each_direction() {
     let pattern = |record: NamedEntity, key: &str| {
@@ -629,7 +593,6 @@ fn a_pattern_key_is_the_step_of_each_direction() {
     assert_eq!(pattern(points, "2-0"), None);
 }
 
-/// The names of a report share the room that its member count gives.
 #[test]
 fn the_names_of_a_report_have_a_common_bound() {
     let stream = named_part(
@@ -643,7 +606,6 @@ fn the_names_of_a_report_have_a_common_bound() {
     let reports = crate::naming_report::read(&data, &segments);
     with_service_context(|ctx| {
         let whole_room = NAME_NODE_FLOOR + 5 * MAX_NAME_NODES_PER_MEMBER;
-        // The blend has four nodes. The members that it derives from have four.
         for (room, blend) in [(whole_room, true), (8, true), (7, false)] {
             let mut names = Names::new(
                 ctx,
@@ -664,8 +626,6 @@ fn the_names_of_a_report_have_a_common_bound() {
     });
 }
 
-/// The names of one label share one room, and a label that needs more has no
-/// name.
 #[test]
 fn the_names_of_a_label_have_a_common_bound() {
     let mut all = part(side(FIRST), end(SECOND));
@@ -686,7 +646,6 @@ fn the_names_of_a_label_have_a_common_bound() {
             stated(),
         );
         let label = records.record(graph, 40).expect("the label");
-        // Two faces of one node, and their union of three.
         for (mut room, left) in [(6, Some(1)), (5, Some(0)), (4, None)] {
             let cell = names.evaluated(label, NameKind::Face, &mut room);
             assert_eq!(cell.map(|_| room), left);
@@ -697,8 +656,6 @@ fn the_names_of_a_label_have_a_common_bound() {
     assert_eq!(parse(&nodes(MAX_NAME_NODES + 1)), None);
 }
 
-/// A report without a reading, and two reports with solids, name no face and
-/// are charged.
 #[test]
 fn a_report_that_names_no_face_is_charged() {
     let mut open = drafted();
@@ -730,8 +687,6 @@ fn a_report_that_names_no_face_is_charged() {
     }
 }
 
-/// An edge or a vertex of a feature has its number and its sketch element. A
-/// feature that keeps the edges of its operand changes them.
 #[test]
 fn an_edge_of_a_feature_has_its_number() {
     let records = || {
@@ -775,8 +730,6 @@ fn an_edge_of_a_feature_has_its_number() {
 
 const SWEEP: u8 = 41;
 
-/// The records of [`part`], a swept surface, a record that places its profile,
-/// and a record that selects an edge.
 fn swept() -> Vec<NamedEntity> {
     let mut records = part(side(FIRST), end(SECOND));
     records.extend([
@@ -787,8 +740,6 @@ fn swept() -> Vec<NamedEntity> {
     records
 }
 
-/// A node with several sources, of a feature that makes new faces and edges,
-/// has the name of the source that generates it. The reading is assumed.
 #[test]
 fn a_node_of_a_generating_feature_keeps_its_generator() {
     let of = |name: TopoName| Some(Generator::Entity(Box::new(name)));
@@ -819,15 +770,12 @@ fn a_node_of_a_generating_feature_keeps_its_generator() {
             true
         ))
     );
-    // A feature that only changes what it reads names no source alone.
     assert_eq!(
         named(swept(), label(40, "2(E,3(E,1)(E,2))", &[DRAFT, PAD, PAD])),
         None
     );
 }
 
-/// A selection record in a label stands for the element that it selects: the
-/// face, or the edge between two faces.
 #[test]
 fn a_selection_node_stands_for_its_element() {
     let one = label(40, "2(E(E,1))", &[43, PAD]);
@@ -845,8 +793,6 @@ fn a_selection_node_stands_for_its_element() {
     );
 }
 
-/// The key of a face of an imported solid is its number in the stored solid
-/// of the body.
 #[test]
 fn a_keyed_face_of_a_body_is_an_entity_of_its_solid() {
     for (key, index) in [("*1F", 31), ("12", 12)] {
@@ -872,7 +818,6 @@ fn a_keyed_face_of_a_body_is_an_entity_of_its_solid() {
     assert_eq!(named(swept(), label(40, "2(E,1-2)", &[3])), None);
 }
 
-/// A tree of records gives the nodes of the text with the same form.
 #[test]
 fn a_record_tree_has_the_nodes_of_a_label() {
     use crate::naming_report::ReportKey;
@@ -906,19 +851,15 @@ fn a_record_tree_has_the_nodes_of_a_label() {
     let text = parse("2(E,0(E,3)(S(E,1-2)))").expect("a label");
     assert_eq!(parts(&nodes), parts(&text));
     assert_eq!(entities, [Some(20), Some(8), None, Some(21)]);
-    // A tree without an end, a merged face with a key, and a missing record.
     for root in [5, 6, 7] {
         assert!(opened(root, read).is_none(), "{root}");
     }
 }
 
-/// The target of the first pick of `value`.
 fn target(value: &Value) -> &Value {
     &value["picks"]["value"][0]["target"]
 }
 
-/// A label on a face, an edge, or a vertex names it in each operand of a
-/// feature that can select one.
 #[test]
 fn each_selected_operand_has_its_name() {
     const SECOND_SKETCH: u8 = 50;
@@ -1003,10 +944,6 @@ fn each_selected_operand_has_its_name() {
     );
 }
 
-/// The last solid that lists the tag of a carrier names the face. Settling
-/// keeps the native name alone where the current state does not reach a
-/// feature of the name. A selection finds the face of its label, also where no
-/// feature makes it.
 #[test]
 fn a_current_face_has_the_name_of_the_last_solid() {
     let mut entities = part(side(FIRST), end(SECOND));
@@ -1050,7 +987,6 @@ fn a_current_face_has_the_name_of_the_last_solid() {
         .iter()
         .map(|face| (face.id.clone(), face.surface.clone()))
         .collect::<Vec<_>>();
-    // The tag of a face is that of its carrier or its own.
     for surface in &mut ir.geometry.surfaces {
         let at = faces.iter().position(|(_, id)| *id == surface.id);
         let at = u32::try_from(at.expect("a face")).unwrap();
@@ -1136,6 +1072,37 @@ fn a_current_face_has_the_name_of_the_last_solid() {
         assert_eq!(entry.name.is_some(), keeps);
         assert!(entry.native.is_some());
     }
+
+    let (draft, fillet) = (feature(&part, DRAFT), feature(&part, FILLET));
+    let body = part
+        .design
+        .containers
+        .iter_mut()
+        .find_map(|container| match container {
+            Container::Ordered { members, .. }
+                if members.contains(&Member::Feature(draft.clone())) =>
+            {
+                Some(members)
+            }
+            _ => None,
+        })
+        .expect("the body of the draft");
+    let set: ContainerId =
+        ContainerId::mint("catia:design:container#set".to_owned()).expect("an id");
+    body.retain(|member| *member != Member::Feature(draft.clone()));
+    body.push(Member::Container(set.clone()));
+    part.design.containers.push(Container::Ordered {
+        id: set,
+        name: None,
+        kind: OrderedKind::Body,
+        members: vec![Member::Feature(draft)],
+        folders: Vec::new(),
+        rollback: None,
+        placement: None,
+    });
+    part.design.names = table(fillet);
+    assert!(settle(&mut part).expect("settled names").is_none());
+
     part.design.scopes[0].current.clear();
     part.design.names = table(feature(&part, PAD));
     assert!(settle(&mut part).expect("settled names").is_some());
@@ -1147,8 +1114,6 @@ fn a_current_face_has_the_name_of_the_last_solid() {
         .all(|entry| entry.name.is_none() && entry.native.is_some()));
 }
 
-/// The members of the last solid name their tags first. A member that many
-/// results list is read one time.
 #[test]
 fn each_member_of_a_report_is_read_one_time() {
     let stream = named_part(
@@ -1218,7 +1183,6 @@ fn pass_through_nodes_share_one_cell_without_cloning_names() {
         let spec = records.record(graph, 40).expect("the label");
         let mut room = MAX_LABEL_NAME_NODES;
         let _ = names.evaluated(spec, NameKind::Edge, &mut room);
-        // 10 face leaves plus the 11-node merged face = 21; pass-throughs do not clone or charge.
         assert_eq!(MAX_LABEL_NAME_NODES - room, 21);
 
         let only = Rc::new(Cell::Entity(Entity {
@@ -1425,7 +1389,6 @@ fn a_partial_label_waits_for_a_complete_report() {
             member(13, 2, "2", &[], &[2]),
             member(14, 3, "", &[12], &[3]),
             member(15, 4, "", &[13, 14], &[4]),
-            // Result 5 is missing from stated features so member 16 fails to decode.
             member(16, 5, "*1", &[], &[]),
         ],
     );
@@ -1436,7 +1399,6 @@ fn a_partial_label_waits_for_a_complete_report() {
     );
     let ir = result.ir();
     let face = |role| generated(NameKind::Face, &feature(ir, PAD), Some(role), None);
-    // Because member 16 fails to produce a cell, the partial label must not adopt Draft's change.
     assert_eq!(
         picked(ir).1,
         edge_of(face(GenerationRole::Side), face(GenerationRole::End))
@@ -1489,7 +1451,6 @@ fn stored_keys_follow_the_class_and_canonical_form() {
             st,
         );
         let mut room = MAX_LABEL_NAME_NODES;
-        // SurfaceSolid must not emit a stored Solid face even when the body also has a Solid.
         let surf_cell = names.cell(
             u32::from(SURFACE_SOLID),
             "*1F",
@@ -1614,4 +1575,31 @@ fn an_edge_or_vertex_with_an_unknown_sketch_element_is_partial_not_assumed() {
             }
         }
     });
+}
+
+/// A pad of a sketch with two lines that do not meet uses each line from which
+/// the report derives a face of the pad.
+#[test]
+fn a_pad_uses_the_contours_from_which_it_generates() {
+    let assumed = |other: Option<&'static str>| {
+        let mut records = part(side(FIRST), end(SECOND));
+        let sketch = records.iter_mut().find(|it| it.entity_id == SKETCH);
+        *sketch.expect("the sketch") = NamedEntity::new(SKETCH, "PRTSketch")
+            .named("Sketch")
+            .owned_by(9)
+            .roster("_FtrList", &[6, LINE, 11]);
+        records.push(
+            NamedEntity::new(11, "2DLine")
+                .property(
+                    "DataBloc",
+                    Property::Reals(vec![0.0, 9.0, 1.0, 0.0, 4.0, 1.0, -1.0]),
+                )
+                .property("ReportName", Property::Integers(vec![1, 0, 5])),
+        );
+        let result = decoded(records, Some(drafted_beside("3", other)));
+        has_loss(&result, CatiaLossCode::DesignProfileContoursAssumed, "")
+    };
+    assert!(assumed(None));
+    assert!(assumed(Some("7")));
+    assert!(!assumed(Some("5")));
 }

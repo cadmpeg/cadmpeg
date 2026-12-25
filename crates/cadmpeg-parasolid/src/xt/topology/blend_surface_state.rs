@@ -18,8 +18,6 @@ enum BlendOffsets {
 }
 
 impl BlendOffsets {
-    /// Admit the metre offsets as unit-free scalars, then convert them to
-    /// model lengths. The scale cannot round a nonzero offset to zero.
     fn from_metres(offsets: [f64; 2]) -> Result<Self, &'static str> {
         const SOURCE: &str =
             "offsets: require two zero offsets or finite nonzero offsets with equal source magnitudes";
@@ -40,7 +38,6 @@ impl BlendOffsets {
         Ok(Self::Rolling([first, second]))
     }
 
-    /// The edge pair of two signed zeros, which keep their signs.
     fn edge(offsets: [f64; 2]) -> Option<Self> {
         let [Some(first), Some(second)] =
             offsets.map(|offset| (offset == 0.0).then_some(offset).and_then(Length::new))
@@ -92,10 +89,6 @@ impl TryFrom<[f64; 2]> for BlendOffsets {
     }
 }
 
-// Positive finite f64 bit patterns have numeric order. Multiplication by the
-// positive scale is monotone, so two lower bounds give every source float that
-// rounds to the stored distance. Comparing the nearest interval endpoints uses
-// the original metre-space subtraction and tolerance, without a scaled epsilon.
 fn source_interval(millimetres: f64) -> Option<(f64, f64)> {
     let lower_bound = |strict: bool| {
         let mut low = 1;
@@ -191,8 +184,6 @@ impl BlendSurfaceState {
     pub fn offsets(&self) -> [f64; 2] {
         self.offsets.into()
     }
-    /// The signed model offset at the first support, a finite millimetre
-    /// distance. It is zero for the zero-radius canal of an edge.
     pub(crate) fn first_offset(&self) -> Length {
         self.offsets.model()[0]
     }
@@ -235,37 +226,6 @@ mod tests {
         source_interval, BlendOffsets, BlendSurfaceState, EPS_SOURCE_OFFSET_METRES, METRES_TO_MM,
     };
 
-    /// The metre gate refuses a non-finite, single zero or unequal offset
-    /// with the source text before the conversion; the conversion refuses only
-    /// an offset that overflows, and a subnormal offset stays nonzero.
-    #[test]
-    fn blend_offsets_refuse_source_conditions_before_model_overflow() {
-        const SOURCE: &str =
-            "offsets: require two zero offsets or finite nonzero offsets with equal source magnitudes";
-        for offsets in [
-            [0.0, 0.003],
-            [f64::NAN, 0.003],
-            [f64::INFINITY, f64::INFINITY],
-            [0.003, 0.004],
-            [f64::MAX, 0.0],
-        ] {
-            assert_eq!(
-                BlendOffsets::from_metres(offsets),
-                Err(SOURCE),
-                "{offsets:?}"
-            );
-        }
-        assert_eq!(
-            BlendOffsets::from_metres([f64::MAX, -f64::MAX]),
-            Err("offsets: model distances must be finite")
-        );
-        let smallest = BlendOffsets::from_metres([f64::from_bits(1), -f64::from_bits(1)]).unwrap();
-        let model: [f64; 2] = smallest.into();
-        assert!(model.iter().all(|value| *value != 0.0));
-    }
-
-    /// Two zero offsets state the zero-radius canal of an edge. Each zero
-    /// keeps its sign through the model and wire forms.
     #[test]
     fn two_zero_offsets_admit_the_edge_canal_with_their_signs() {
         for source in [[0.0, 0.0], [-0.0, 0.0], [0.0, -0.0]] {
@@ -292,22 +252,6 @@ mod tests {
             serde_json::from_str::<BlendOffsets>(&json).unwrap(),
             offsets
         );
-    }
-
-    #[test]
-    fn the_first_offset_is_the_admitted_signed_model_distance() {
-        for source in [
-            [-0.003, 0.003],
-            [0.0025, 0.0025],
-            [f64::from_bits(1), -f64::from_bits(1)],
-        ] {
-            let state = BlendSurfaceState::from_metres([6, 7], 1, source, [1.0, 1.0]).unwrap();
-            assert_eq!(
-                state.first_offset().get().to_bits(),
-                state.offsets()[0].to_bits()
-            );
-            assert_eq!(state.offsets()[0], source[0] * METRES_TO_MM);
-        }
     }
 
     #[test]

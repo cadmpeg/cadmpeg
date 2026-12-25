@@ -14,16 +14,13 @@ use crate::wire::source_frame::compact;
 use crate::{entity_table, value_block};
 use serde::{Deserialize, Serialize};
 
-/// Inline or nested body of one `7C05` entity-table record.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum CatiaEntityRecordBody {
-    /// Complete alternate inline body, including its lead byte.
     Inline(Vec<u8>),
     /// Nested `7C06` definition and `7C07` value frames.
     Nested {
         /// Exact definition prefix before the `0xEA` identity delimiter.
         definition_prefix: Vec<u8>,
-        /// Exact definition bytes after the identity.
         definition_suffix: Vec<u8>,
         /// Exact nested `7C07` payload.
         value_payload: Vec<u8>,
@@ -32,8 +29,6 @@ pub(crate) enum CatiaEntityRecordBody {
     },
 }
 
-/// Cached tokenized value fields and packets populated once during native
-/// projection so reporting and wire serialization do not re-parse the payload.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct CachedValueViews(
     Option<(
@@ -101,7 +96,6 @@ impl CatiaEntityRecordBody {
 }
 
 impl CatiaEntityRecord {
-    /// Total framed byte length.
     pub(crate) fn byte_len(&self) -> u64 {
         match &self.body {
             CatiaEntityRecordBody::Inline(bytes) => 6 + u64_from_index(bytes.len()),
@@ -155,9 +149,6 @@ impl CatiaEntityRecord {
         }
     }
 
-    /// The class at the end of the definition and the keys that can stand
-    /// before it. Both forms of the key read where the last word of the longer
-    /// form ends as the shorter form does.
     pub(crate) fn definition_class_and_keys(&self) -> Option<(u32, [Option<u32>; 2])> {
         let CatiaEntityRecordBody::Nested {
             definition_suffix, ..
@@ -501,7 +492,6 @@ mod tests {
     }
 }
 
-// Each optional key below names itself in whatever it refuses.
 cadmpeg_core::named_optional_field!(
     deserialize_inline_body,
     cadmpeg_ir::native::bytes::NativeBytes<Vec<u8>>,

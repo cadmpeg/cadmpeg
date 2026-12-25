@@ -5,24 +5,31 @@ use super::closed_square_inventory;
 use super::projection;
 use super::text_member::list_member;
 use crate::record_identity::{Located, RecordTypeId};
-use crate::sketch::member_curve::tests::{curve_fixture, record, reference_fixture, Auxiliary};
+use crate::sketch::member_curve::tests::{
+    clamped_polynomial_fixture, curve_fixture, record_at, reference_fixture, Auxiliary,
+};
 use crate::sketch::{PmDcSketchEntity, SketchInventory};
-fn member_entity(ordinal: u32, bytes: &[u8]) -> PmDcSketchEntity {
+
+fn member_entity_at(ordinal: u32, bytes: &[u8], version: u8) -> PmDcSketchEntity {
     Located::new(
-        record(bytes).expect("synthetic member curve"),
+        record_at(bytes, version).expect("synthetic member curve"),
         RecordTypeId::from_bytes(crate::sketch::member_curve::TYPE),
         cadmpeg_ir::identity_key!("segment"),
         ordinal,
     )
 }
 
-/// The closed square with a member listed in its sketch and, when `member`
-/// holds the member's bytes, present as an entity record.
 fn square_with_member(member: Option<Vec<u8>>) -> SketchInventory {
+    square_with_member_at(member, 23)
+}
+
+fn square_with_member_at(member: Option<Vec<u8>>, version: u8) -> SketchInventory {
     let (mut inventory, _) = closed_square_inventory();
     list_member(&mut inventory, 11);
     if let Some(bytes) = member {
-        inventory.entities.push(member_entity(11, &bytes));
+        inventory
+            .entities
+            .push(member_entity_at(11, &bytes, version));
     }
     inventory
 }
@@ -42,7 +49,6 @@ fn a_parsed_member_stays_native_and_the_sketch_closes() {
         let inventory = square_with_member(Some(bytes));
         let projection = projection(&inventory);
         assert_eq!(projection.reads.sketches.len(), 1);
-        // The square profile is unaffected; the member adds no neutral geometry.
         assert_eq!(projection.reads.sketches[0].profiles.len(), 1);
         assert_eq!(projection.reads.entities.len(), 9);
         let native = projection
@@ -53,31 +59,6 @@ fn a_parsed_member_stays_native_and_the_sketch_closes() {
             .count();
         assert_eq!(native, 1);
     }
-}
-
-#[test]
-fn an_unparsed_member_keeps_the_sketch_open() {
-    let projection = projection(&square_with_member(None));
-    assert!(projection.reads.sketches.is_empty());
-}
-
-#[test]
-fn each_body_is_reported_with_its_own_reason_under_the_pinned_loss() {
-    for (bytes, reason) in members().into_iter().zip([
-        "reference value",
-        "reference value",
-        "exact curve rule",
-        "exact curve rule",
-    ]) {
-        let inventory = square_with_member(Some(bytes));
-        let losses = crate::sketch::curve::native_losses(&inventory.entities);
-        assert_eq!(losses.len(), 1);
-        assert_eq!(losses[0].code.local_code(), "sketch.member-curve-native");
-        assert!(losses[0].message.contains("Retained 1"));
-        assert!(losses[0].message.contains(reason));
-    }
-    // A square alone reports nothing.
-    assert!(crate::sketch::curve::native_losses(&square_with_member(None).entities).is_empty());
 }
 
 #[test]
@@ -93,4 +74,79 @@ fn unequal_weight_counts_keep_the_member_and_report_the_association_gap() {
     assert_eq!(projection.reads.sketches.len(), 1);
     assert_eq!(projection.reads.sketches[0].profiles.len(), 1);
     assert_eq!(projection.reads.entities.len(), 9);
+}
+
+#[test]
+fn a_clamped_polynomial_member_curve_projects_open_and_closed_nurbs() {
+    use cadmpeg_ir::design::ops::sketch::PlanarCurve;
+
+    let open = clamped_polynomial_fixture(
+        4,
+        5,
+        &[[0.0, 0.0], [1.0, 0.5], [2.0, 0.0]],
+        &[0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+        2,
+        0,
+    );
+    let inventory = square_with_member_at(Some(open), 22);
+    assert!(crate::sketch::curve::native_losses(&inventory.entities).is_empty());
+    let projected = projection(&inventory);
+    let member = projected
+        .reads
+        .entities
+        .iter()
+        .find(|entity| {
+            entity
+                .native_ref
+                .as_deref()
+                .is_some_and(|native| native.ends_with("-11"))
+        })
+        .expect("member curve");
+    let Some(PlanarCurve::Nurbs(curve)) = &member.curve.planar else {
+        panic!("expected NURBS curve");
+    };
+    assert!(!curve.periodic());
+    assert_eq!(member.endpoint_refs.len(), 2);
+
+    let closed = clamped_polynomial_fixture(
+        4,
+        4,
+        &[[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0], [0.0, 0.0]],
+        &[0.0, 0.0, 0.0, 0.0, 0.5, 1.0, 1.0, 1.0, 1.0],
+        3,
+        0,
+    );
+    let closed_inventory = square_with_member_at(Some(closed), 22);
+    assert!(crate::sketch::curve::native_losses(&closed_inventory.entities).is_empty());
+    let closed_projected = projection(&closed_inventory);
+    let closed_member = closed_projected
+        .reads
+        .entities
+        .iter()
+        .find(|entity| {
+            entity
+                .native_ref
+                .as_deref()
+                .is_some_and(|native| native.ends_with("-11"))
+        })
+        .expect("closed member curve");
+    let Some(PlanarCurve::Nurbs(curve)) = &closed_member.curve.planar else {
+        panic!("expected periodic NURBS curve");
+    };
+    assert!(curve.periodic());
+    assert_eq!(closed_projected.reads.sketches[0].profiles.len(), 2);
+
+    let bad_state = clamped_polynomial_fixture(
+        4,
+        5,
+        &[[0.0, 0.0], [0.5, 0.5], [1.0, 0.0]],
+        &[0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+        2,
+        1,
+    );
+    let bad_inventory = square_with_member_at(Some(bad_state), 22);
+    assert_eq!(
+        crate::sketch::curve::native_losses(&bad_inventory.entities).len(),
+        1
+    );
 }

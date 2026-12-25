@@ -21,7 +21,9 @@ use cadmpeg_ir::design::dimension::Dimension as Value;
 use cadmpeg_ir::design::edit::state_view::CurrentResult;
 use cadmpeg_ir::design::edit::{ConfiguredFeature, EditError};
 use cadmpeg_ir::design::expr::{Expression, Node};
-use cadmpeg_ir::design::feature::{Feature as DesignFeature, FeatureDefinition, FeatureOperation};
+use cadmpeg_ir::design::feature::{
+    BesideOperation, Feature as DesignFeature, FeatureDefinition, FeatureOperation, FuzzyTolerance,
+};
 use cadmpeg_ir::design::ids::ContainerId;
 use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
@@ -51,40 +53,27 @@ mod sketch;
 #[cfg(test)]
 mod tests;
 
-/// Millimetres to metres.
 const METRES_PER_MILLIMETRE: f64 = 0.001;
 
-/// Why the tree writes nothing that a parameter with no value decides.
 const NO_VALUE: &str = "a parameter it needs has no value";
 
-/// The name of the written configuration of a design that names none.
 const DEFAULT_CONFIGURATION: &str = "Default";
 
-/// What the native tree writes of a design.
 pub(in crate::writer) struct Plan<'a> {
-    /// The user features in tree order.
     pub(in crate::writer) features: Vec<Feature>,
-    /// The name of the one configuration the part holds.
     pub(in crate::writer) configuration: String,
-    /// Whether the tree writes a feature whose state the design does not
-    /// state, so that the configuration takes the stale mark.
     pub(in crate::writer) stale: bool,
-    /// Each feature of the root scope, in its order.
     rows: Vec<Row<'a>>,
     losses: Losses<'a>,
 }
 
-/// What became of a feature of the design.
 struct Row<'a> {
     feature: &'a DesignFeature,
-    /// The name of the feature in the tree, where the tree writes it.
     name: Option<String>,
-    /// Whether the geometry of the design holds a result of the feature.
     held: bool,
 }
 
 impl<'a> Plan<'a> {
-    /// The plan of the root scope of `ir`.
     pub(in crate::writer) fn of(ir: &'a CadIr) -> Self {
         let Some(scope) = ir.root_scope() else {
             return Self::empty(ir, None);
@@ -114,7 +103,6 @@ impl<'a> Plan<'a> {
         plan
     }
 
-    /// The plan that writes no feature, because `reason`.
     pub(in crate::writer) fn none(ir: &'a CadIr, reason: &str) -> Self {
         let scope = ir.root_scope();
         let mut plan = Self::empty(ir, scope);
@@ -160,9 +148,6 @@ impl<'a> Plan<'a> {
         }
     }
 
-    /// Write the feature of `steps[at]` and return its name in the tree, or
-    /// say why the tree writes none of it. `sketches` holds the written
-    /// sketches.
     fn write(
         &mut self,
         ir: &'a CadIr,
@@ -178,18 +163,28 @@ impl<'a> Plan<'a> {
         if let Some(barred) = barred {
             return Err((*barred).to_owned());
         }
-        if feature.unstated.is_some() {
-            return Err("it has unread operands".into());
+        for beside in feature.beside_operation(definition) {
+            match beside {
+                BesideOperation::Unstated => return Err("it has unread operands".into()),
+                BesideOperation::Placement
+                | BesideOperation::Assembly
+                | BesideOperation::Refine(true)
+                | BesideOperation::FuzzyTolerance(
+                    FuzzyTolerance::Automatic | FuzzyTolerance::Explicit(_),
+                ) => {
+                    return Err(
+                        "it states a placement, an assembly context or a result cleanup".into(),
+                    )
+                }
+                // The first is named for the document, and the others are what
+                // a feature of the target does.
+                BesideOperation::DrivenBy
+                | BesideOperation::Refine(false)
+                | BesideOperation::FuzzyTolerance(FuzzyTolerance::KernelDefault) => {}
+            }
         }
         if step.suppressed(ir).ok_or(NO_VALUE)? {
             return Err("it is suppressed".into());
-        }
-        if feature.placement.is_some()
-            || definition.assembly.is_some()
-            || definition.fuzzy_tolerance.is_some()
-            || definition.refine == Some(true)
-        {
-            return Err("it states a placement, an assembly context or a result cleanup".into());
         }
         let id = super::ids::FIRST_USER
             .checked_add(
@@ -254,7 +249,6 @@ impl<'a> Plan<'a> {
         Ok(name)
     }
 
-    /// Charge what the tree does not hold of a written sketch.
     fn sketch(&mut self, ir: &'a CadIr, sketch: &'a DesignSketch, written: &sketch::Written<'a>) {
         let losses = &mut self.losses;
         losses.written.insert(sketch.id.as_str());
@@ -287,7 +281,6 @@ impl<'a> Plan<'a> {
         }
     }
 
-    /// Charge what the tree does not hold of a written extrusion.
     fn extrusion(
         &mut self,
         ir: &'a CadIr,
@@ -313,8 +306,6 @@ impl<'a> Plan<'a> {
         }
     }
 
-    /// Move a written sketch to the end of the tree, where the extrusion that
-    /// takes it stands directly after it.
     fn absorb(&mut self, sketch: &WrittenSketch<'_>) {
         let last = self.features.len() - 1;
         if let Some(at) = self.features[..last]
@@ -327,9 +318,6 @@ impl<'a> Plan<'a> {
         }
     }
 
-    /// What became of each feature of `ir` in a part whose tree holds the
-    /// current bodies as the features `stored`, each the result of every
-    /// feature that the tree does not write.
     pub(in crate::writer) fn lowering(
         &self,
         ir: &CadIr,
@@ -358,14 +346,11 @@ impl<'a> Plan<'a> {
         lowering_report(ir, rows, cut)
     }
 
-    /// The losses of the records of `ir` the plan does not write.
     pub(in crate::writer) fn losses(&self, ir: &CadIr) -> Vec<LossNote> {
         self.losses.notes(ir)
     }
 }
 
-/// A written sketch: its definition and object identifier, whether its normal opposes its
-/// plane's, and the arrangement of its curves where they are closed chains.
 struct WrittenSketch<'a> {
     definition: &'a DesignSketch,
     feature_id: u32,
@@ -381,7 +366,6 @@ fn active_configuration<'a>(ir: &'a CadIr, scope: &DesignScope) -> Option<&'a De
         .find(|configuration| &configuration.id == id)
 }
 
-/// The name of the active configuration of the root scope.
 pub(in crate::writer) fn configuration_name(ir: &CadIr) -> String {
     ir.root_scope()
         .and_then(|scope| active_configuration(ir, scope))
@@ -392,13 +376,11 @@ pub(in crate::writer) fn configuration_name(ir: &CadIr) -> String {
         )
 }
 
-/// What holds of each feature of `scope` in its active configuration.
 fn states_in_force(
     ir: &CadIr,
     scope: &DesignScope,
 ) -> Result<BTreeMap<FeatureId, ConfiguredFeature>, EditError> {
     match ir.configured_feature_states(&scope.definition, scope.active_configuration.as_ref()) {
-        // A marked scope with nothing in force over its base.
         Err(EditError::Unstated(_))
             if scope.active_configuration.is_none() && scope.active_arrangements.is_empty() =>
         {
@@ -408,21 +390,15 @@ fn states_in_force(
     }
 }
 
-/// A feature at its place in the scope's order.
 struct Step<'a> {
     feature: &'a DesignFeature,
-    /// What the active configuration states of the feature.
     state: ConfiguredFeature,
-    /// Whether the design states no place for the feature among the others.
     unordered: bool,
-    /// Whether the feature lies after a stated rollback.
     rolled_back: bool,
-    /// Why the tree writes no feature at the place.
     barred: Option<&'static str>,
 }
 
 impl<'a> Step<'a> {
-    /// The definition of the feature in the active configuration.
     fn definition(&self) -> &FeatureDefinition {
         self.state
             .definition
@@ -430,8 +406,6 @@ impl<'a> Step<'a> {
             .unwrap_or(&self.feature.definition)
     }
 
-    /// Whether the active configuration suppresses the feature: `None` where
-    /// a parameter with no value decides it.
     fn suppressed(&self, ir: &CadIr) -> Option<bool> {
         self.state.suppressed.or_else(|| {
             self.feature
@@ -441,7 +415,6 @@ impl<'a> Step<'a> {
         })
     }
 
-    /// What became of the feature, which the tree calls `name`.
     fn row(&self, ir: &CadIr, name: Option<String>) -> Row<'a> {
         Row {
             feature: self.feature,
@@ -450,14 +423,11 @@ impl<'a> Step<'a> {
         }
     }
 
-    /// Whether the feature changes no body there.
     fn is_stateless(&self, ir: &CadIr) -> bool {
         self.suppressed(ir) == Some(true) || self.definition().operation.cannot_change_state()
     }
 }
 
-/// The features of `scope`, each with its entry of `states`: those of its
-/// unordered roots, then those of each ordered root.
 fn steps<'a>(
     ir: &'a CadIr,
     scope: &'a DesignScope,
@@ -508,7 +478,6 @@ fn steps<'a>(
     steps.into_iter().map(|(_, step)| step).collect()
 }
 
-/// Why the tree writes no feature in the member `member` of `container`.
 fn bar(container: &Container, member: usize) -> Option<&'static str> {
     if matches!(container, Container::Unstated { .. }) {
         Some("the order of its container is not stated")
@@ -527,18 +496,12 @@ fn bar(container: &Container, member: usize) -> Option<&'static str> {
     }
 }
 
-/// What the design states of the state after an extrusion.
 #[derive(Clone, Copy)]
 enum State {
-    /// The current geometry is that state.
     Current,
-    /// No statement ties the current geometry to it.
     Unstated,
 }
 
-/// The sketch that the extrusion at `steps[at]` extrudes and the state after
-/// it, where the tree holds the extrusion: one blind one-sided extrusion of a
-/// whole written sketch that makes the part's one body.
 fn extrudable<'s, 'a>(
     ir: &CadIr,
     steps: &[Step<'_>],
@@ -622,8 +585,6 @@ fn extrudable<'s, 'a>(
     Ok((sketch, state))
 }
 
-/// The written sketch that `extrude` picks: its picks take the faces that a
-/// pick of the sketch takes.
 fn whole_sketch<'s, 'a>(
     ir: &CadIr,
     extrude: &Extrude,
@@ -658,8 +619,6 @@ fn whole_sketch<'s, 'a>(
     Ok(written)
 }
 
-/// The amount of a one-sided blind span, and whether it lies against the
-/// direction.
 fn blind(extrude: &Extrude) -> Result<(&Value<cadmpeg_ir::scalar::Length>, bool), String> {
     extrude
         .span
@@ -668,7 +627,6 @@ fn blind(extrude: &Extrude) -> Result<(&Value<cadmpeg_ir::scalar::Length>, bool)
         .ok_or_else(|| "its span is not blind and one-sided".into())
 }
 
-/// The signed depth of a blind extrusion, in millimetres.
 fn depth(ir: &CadIr, extrude: &Extrude) -> Result<f64, String> {
     let (amount, _) = blind(extrude)?;
     let depth = resolve(ir, Some(amount))?
@@ -680,8 +638,6 @@ fn depth(ir: &CadIr, extrude: &Extrude) -> Result<f64, String> {
     Ok(depth)
 }
 
-/// Whether a blind extrusion of positive depth runs against its sketch's
-/// normal, which the default plane of the written sketch fixes.
 fn against(ir: &CadIr, extrude: &Extrude, sketch: &DesignSketch) -> Result<bool, String> {
     let (_, against) = blind(extrude)?;
     let reversed = extrude
@@ -690,7 +646,6 @@ fn against(ir: &CadIr, extrude: &Extrude, sketch: &DesignSketch) -> Result<bool,
     Ok(against ^ resolve(ir, Some(&reversed))?.unwrap_or(false))
 }
 
-/// The value of a dimension: `None` for none, a refusal for one with no value.
 fn resolve<T: Clone + serde::de::DeserializeOwned>(
     ir: &CadIr,
     dimension: Option<&Value<T>>,
@@ -704,18 +659,12 @@ fn resolve<T: Clone + serde::de::DeserializeOwned>(
         .transpose()
 }
 
-/// What the plan leaves out.
 #[derive(Default)]
 struct Losses<'a> {
-    /// The design records the tree writes, or whose loss names them.
     written: BTreeSet<&'a str>,
-    /// The features the tree does not write, each with why.
     features: Vec<(&'a FeatureId, String)>,
-    /// The constraints written sketches leave out, each with why.
     constraints: Vec<String>,
-    /// The fields of written records the tree does not hold.
     fields: Vec<String>,
-    /// The written features whose state the design does not state.
     missing: Vec<&'a str>,
     flattened: BTreeSet<&'a str>,
     renamed: BTreeSet<String>,
@@ -734,7 +683,6 @@ impl<'a> Losses<'a> {
         }
     }
 
-    /// The tree's name for the feature `id` of object identifier `object`.
     fn name(&mut self, id: &FeatureId, stated: Option<&str>, object: u32) -> String {
         let stated = stated
             .filter(|name| !name.is_empty())
@@ -766,8 +714,6 @@ impl<'a> Losses<'a> {
         unique
     }
 
-    /// Charge what the tree does not hold of a parameter whose value it
-    /// writes: in a dimension parameter called `name`, or in no parameter.
     fn bind(&mut self, ir: &'a CadIr, id: &ParameterId, name: Option<&str>) {
         let Some(parameter) = ir
             .design
@@ -802,7 +748,6 @@ impl<'a> Losses<'a> {
         }
     }
 
-    /// Charge the parameter that drives a flag whose value the tree writes.
     fn bind_flag(&mut self, ir: &'a CadIr, flag: Option<&Value<bool>>) {
         if let Some(Value::Parameter(id) | Value::Negated(id)) = flag {
             self.bind(ir, id, None);
@@ -872,7 +817,6 @@ impl<'a> Losses<'a> {
     }
 }
 
-/// Whether `parameter` is defined by the value it states.
 fn is_literal(parameter: &DesignParameter) -> bool {
     match &parameter.definition {
         ParameterDefinition::Expression(Expression::Neutral(neutral)) => match &neutral.0 {
@@ -884,8 +828,6 @@ fn is_literal(parameter: &DesignParameter) -> bool {
     }
 }
 
-/// The losses of the design records of `ir` outside `named`, one for each arena
-/// that the tree has a form for.
 fn unwritten_records(ir: &CadIr, named: &BTreeSet<&str>) -> Vec<LossNote> {
     fn ids<'a, T: ArenaRecord>(records: &'a [T], named: &BTreeSet<&str>) -> Vec<&'a str> {
         records

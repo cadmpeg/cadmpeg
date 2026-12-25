@@ -32,13 +32,9 @@ cadmpeg_core::named_optional_field!(deserialize_opaque_index_offset, u64, "opaqu
 cadmpeg_core::named_optional_field!(deserialize_kind_mask, u64, "kind_mask");
 cadmpeg_core::named_optional_field!(deserialize_typed_paired_flag, u8, "typed_paired_flag");
 
-/// The length of the kind mask that ends an annotation payload.
 const KIND_MASK_LENGTH: usize = 8;
-/// The length of an eleven-byte `01 + u32 + six zero bytes` reference.
 const PLAIN_REFERENCE_LENGTH: usize = 11;
 
-/// The reference length of a dimension frame whose typed paired flag is
-/// `typed_paired_flag`.
 fn annotation_reference_length(typed_paired_flag: Option<u8>) -> u64 {
     cadmpeg_core::decode::u64_from_index(if typed_paired_flag.is_some() {
         crate::bytes::TYPED_LOCAL_REFERENCE_LEN
@@ -133,15 +129,10 @@ pub(crate) struct DesignRecipeReference {
     pub(crate) operand_offset: Option<u64>,
 }
 
-// The optional key names itself in whatever it refuses.
 cadmpeg_core::named_optional_field!(deserialize_operand_offset, u64, "operand_offset");
 
-/// Byte width of the u32 selector field of a recipe reference.
 const RECIPE_SELECTOR_FIELD_BYTES: u64 = 4;
 
-/// The prefix references grouped by prefix-reference ordinal: the names of
-/// one counted operand share one ordinal, and every other reference has its
-/// own.
 pub(crate) fn reference_lanes(
     references: &[DesignRecipeReference],
 ) -> Vec<&[DesignRecipeReference]> {
@@ -160,17 +151,12 @@ pub(crate) fn reference_lanes(
     lanes
 }
 
-/// Whether a name of the recipe prefix `references` stores a nonzero
-/// discriminator.
 pub(crate) fn stores_discriminator(references: &[DesignRecipeReference]) -> bool {
     references
         .iter()
         .any(|reference| reference.discriminator != 0)
 }
 
-/// Whether the recipe prefix `references` selects nothing: it holds no name,
-/// or it stores a nonzero discriminator and none of its names joins a face or
-/// an edge.
 pub(crate) fn names_nothing(references: &[DesignRecipeReference]) -> bool {
     references.is_empty()
         || stores_discriminator(references)
@@ -183,8 +169,6 @@ pub(crate) fn names_nothing(references: &[DesignRecipeReference]) -> bool {
 }
 
 impl DesignRecipeReference {
-    /// Whether the token bytes follow the u32 selector field without a length
-    /// prefix.
     pub(crate) fn has_packed_token(&self) -> bool {
         self.selector_offset
             .checked_add(RECIPE_SELECTOR_FIELD_BYTES)
@@ -256,40 +240,23 @@ enum DimensionFirstLocus {
     },
 }
 
-/// Unchecked dimension locus pair payload and frame offsets.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct DesignDimensionLocusPairDraft {
-    /// Globally unique deterministic identifier for this native record.
     pub(crate) id: String,
-    /// Companion record containing this frame.
     pub(crate) companion_record_index: u32,
-    /// Companion record owned by the following dimension parameter governed by
-    /// this frame.
     pub(crate) governing_companion_record_index: u32,
-    /// Byte offset of the primary indexed record header.
     pub(crate) byte_offset: u64,
-    /// Source per-file dynamic three-digit ASCII primary class tag.
     pub(crate) class_tag: DesignClassTag,
-    /// Shared logical record identity.
     pub(crate) record_index: u32,
-    /// Byte length from the primary header to the paired header.
     pub(crate) frame_length: u64,
-    /// Opaque u32 preceding the two locus references. Present exactly when the
-    /// first locus names sketch geometry.
     pub(crate) opaque_index: Option<Located<u32>>,
-    /// The two ordered loci. `loci[0].geometry_record_index` is `None` in the
-    /// null-locus form, where the frame stores a fixed zero record reference.
     pub(crate) loci: [DesignDimensionAnnotationOperand; 2],
-    /// Kind mask, absent where the frame ends in another form.
     pub(crate) kind_mask: Option<u64>,
-    /// Per-file dynamic class tag of the paired header.
     pub(crate) paired_class_tag: DesignClassTag,
-    /// Byte offset of the paired indexed record header.
     pub(crate) paired_byte_offset: u64,
 }
 
 impl DesignDimensionLocusPair {
-    /// Admit one of the two locus frame layouts with representable offsets.
     pub(crate) fn try_new(draft: DesignDimensionLocusPairDraft) -> Result<Self, String> {
         let first = match (
             draft.opaque_index.as_ref(),
@@ -357,27 +324,22 @@ impl DesignDimensionLocusPair {
         })
     }
 
-    /// Primary indexed header byte offset.
     pub(crate) fn byte_offset(&self) -> u64 {
         self.byte_offset
     }
 
-    /// Length from the primary header to the paired header.
     pub(crate) fn frame_length(&self) -> u64 {
         self.frame_length
     }
 
-    /// Paired indexed header byte offset.
     pub(crate) fn paired_byte_offset(&self) -> u64 {
         self.byte_offset + self.frame_length
     }
 
-    /// The kind of the dimension, where the frame states it.
     pub(crate) fn kind_mask(&self) -> Option<u64> {
         self.kind_mask
     }
 
-    /// Opaque index and its derived offset in the ordinary two-locus form.
     pub(super) fn opaque_index(&self) -> Option<Located<u32>> {
         match self.first {
             DimensionFirstLocus::Null => None,
@@ -388,7 +350,6 @@ impl DesignDimensionLocusPair {
         }
     }
 
-    /// Ordered loci and their derived geometry and role offsets.
     pub(crate) fn loci(&self) -> [DesignDimensionAnnotationOperand; 2] {
         let (first, prefix) = match self.first {
             DimensionFirstLocus::Null => (None, 25),
@@ -410,7 +371,6 @@ impl DesignDimensionLocusPair {
         ]
     }
 
-    /// Recover the payload with derived frame and locus offsets.
     #[cfg(test)]
     pub(crate) fn into_draft(self) -> DesignDimensionLocusPairDraft {
         let opaque_index = self.opaque_index();
@@ -614,7 +574,6 @@ pub(crate) struct DesignDimensionAnnotationOperand {
 }
 
 impl DesignDimensionAnnotationOperand {
-    /// The named sketch-geometry record, or the wire's zero for the null locus.
     pub(crate) fn geometry_index(&self) -> u32 {
         self.geometry_record_index.map_or(0, NonZeroU32::get)
     }
@@ -737,7 +696,6 @@ impl Clone for DesignDimensionAnnotationFrame {
     }
 }
 
-/// The length of a metadata block with no property but `EntityGenesis`.
 fn annotation_metadata_length(entity_genesis: Option<u64>, metadata_absent: bool) -> u64 {
     if metadata_absent {
         u64_from_index(annotation_absent_metadata::LEN)
@@ -748,68 +706,42 @@ fn annotation_metadata_length(entity_genesis: Option<u64>, metadata_absent: bool
     }
 }
 
-/// Nullable annotation geometry and its dimension role.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct DesignDimensionAnnotationLocus {
-    /// Indexed sketch geometry record, absent for the null locus.
     pub(crate) geometry_record_index: Option<NonZeroU32>,
-    /// Source dimension-role code.
     pub(crate) role: u32,
 }
 
-/// Unchecked annotation frame payload and offsets.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct DesignDimensionAnnotationFrameDraft {
-    /// Globally unique deterministic identifier for this native record.
     pub(crate) id: String,
-    /// Companion record containing this frame, absent before the first companion in a scope.
     pub(crate) companion_record_index: Option<u32>,
-    /// Companion record of the dimension parameter governed by this frame.
     pub(crate) governing_companion_record_index: u32,
-    /// Byte offset of the primary indexed record header.
     pub(crate) byte_offset: u64,
-    /// Source per-file dynamic three-digit ASCII class tag.
     pub(crate) class_tag: DesignClassTag,
-    /// Source indexed-record identity.
     pub(crate) record_index: u32,
-    /// Byte length from the primary through the paired header boundary.
     pub(crate) frame_length: u64,
-    /// Ordered nullable locus operands.
     pub(crate) operands: Vec<DesignDimensionAnnotationOperand>,
-    /// `EntityGenesis` origin bitfield.
     pub(crate) entity_genesis: Option<u64>,
-    /// Whether the frame stores `u8 0` alone instead of a metadata block.
     pub(crate) metadata_absent: bool,
-    /// Opaque annotation bytes between the metadata block and governing owner.
     pub(crate) annotation_bytes: Vec<u8>,
-    /// Byte offset of `annotation_bytes`.
     pub(crate) annotation_byte_offset: u64,
-    /// Indexed parameter-owner record selecting the governed dimension.
     pub(crate) governing_owner_record_index: u32,
-    /// Byte offset of `governing_owner_record_index`.
     pub(crate) governing_owner_reference_offset: u64,
-    /// Ordered non-null return geometry records.
     pub(crate) return_members: Vec<Located<NonZeroU32>>,
-    /// Dynamic class tag of the paired indexed record.
     pub(crate) paired_class_tag: DesignClassTag,
-    /// Byte offset of the paired indexed record header.
     pub(crate) paired_byte_offset: u64,
-    /// Numeric design-entity suffix of the owning sketch.
     pub(crate) owner_reference: u32,
-    /// Byte offset of `owner_reference`.
     pub(crate) owner_reference_offset: u64,
 }
 
 impl DesignDimensionAnnotationFrame {
-    /// Admit an annotation frame whose offsets agree with its frame layout.
     pub(crate) fn try_new(
         draft: DesignDimensionAnnotationFrameDraft,
     ) -> Result<Self, cadmpeg_core::CodecError> {
         Self::try_new_inner(draft, None).map_err(cadmpeg_core::CodecError::malformed)
     }
 
-    /// Admit an annotation frame whose references are typed local references
-    /// and whose paired part stores `paired_flag` after its `f32 1.0`.
     pub(crate) fn try_new_typed(
         draft: DesignDimensionAnnotationFrameDraft,
         paired_flag: u8,
@@ -909,7 +841,6 @@ impl DesignDimensionAnnotationFrame {
                 return Err("return_member_offsets disagree with frame layout".into());
             }
         }
-        // The return members must be the operands' geometry indices as a multiset.
         let operand_members = draft
             .operands
             .iter()
@@ -969,48 +900,39 @@ impl DesignDimensionAnnotationFrame {
         })
     }
 
-    /// Retained byte offset.
     pub(crate) fn byte_offset(&self) -> u64 {
         self.byte_offset
     }
 
-    /// Retained operands.
     pub(crate) fn operands(&self) -> &[DesignDimensionAnnotationLocus] {
         &self.operands
     }
 
-    /// Retained metadata origin bitfield.
     pub(crate) fn entity_genesis(&self) -> Option<u64> {
         self.entity_genesis
     }
 
-    /// Opaque annotation bytes between the metadata block and governing owner.
     pub(crate) fn annotation_bytes(&self) -> &[u8] {
         self.annotation_bytes.as_ref()
     }
 
-    /// The kind of the dimension: the last word of the annotation bytes.
     pub(crate) fn kind_mask(&self) -> Option<u64> {
         let bytes = self.annotation_bytes();
         View::u64_le_at(bytes, bytes.len().checked_sub(KIND_MASK_LENGTH)?)
     }
 
-    /// The byte after the paired `f32 1.0` of a typed-reference frame.
     pub(crate) fn typed_paired_flag(&self) -> Option<u8> {
         self.typed_paired_flag
     }
 
-    /// The length of each reference of the frame.
     fn reference_length(&self) -> u64 {
         annotation_reference_length(self.typed_paired_flag)
     }
 
-    /// Derived byte offset of operand `ordinal`.
     fn operand_offset(&self, ordinal: usize) -> u64 {
         self.byte_offset + 24 + u64_from_index(ordinal) * (self.reference_length() + 4)
     }
 
-    /// Derived byte offset of return member `ordinal`.
     fn return_member_offset(&self, ordinal: usize) -> u64 {
         let reference = self.reference_length();
         self.governing_owner_reference_offset()
@@ -1019,29 +941,24 @@ impl DesignDimensionAnnotationFrame {
             + u64_from_index(ordinal) * reference
     }
 
-    /// Derived annotation byte offset.
     pub(crate) fn annotation_byte_offset(&self) -> u64 {
         self.operand_offset(self.operands.len())
             + annotation_metadata_length(self.entity_genesis, self.metadata_absent)
             + self.other_properties_length
     }
 
-    /// Derived governing owner reference offset.
     fn governing_owner_reference_offset(&self) -> u64 {
         self.annotation_byte_offset() + u64_from_index(self.annotation_bytes.len()) + 1
     }
 
-    /// Derived paired byte offset.
     pub(crate) fn paired_byte_offset(&self) -> u64 {
         self.byte_offset + self.frame_length
     }
 
-    /// Derived owner reference offset.
     fn owner_reference_offset(&self) -> u64 {
         self.paired_byte_offset() + 20
     }
 
-    /// Recover the payload with its derived offsets.
     #[cfg(test)]
     pub(crate) fn into_draft(self) -> DesignDimensionAnnotationFrameDraft {
         let annotation_byte_offset = self.annotation_byte_offset();
@@ -1371,18 +1288,12 @@ pub(crate) struct DesignDimensionPresentationFrame {
     pub(crate) governing_companion_record_index: u32,
 }
 
-/// One typed geometry locus and its dimension-role code.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct DesignDimensionLocus {
-    /// Return reference at the same position in the return run.
     pub(crate) returned: Located<u32>,
-    /// Indexed sketch-point or sketch-curve record.
     pub(crate) geometry_record_index: u32,
-    /// Byte offset of `geometry_record_index`.
     pub(crate) geometry_reference_offset: u64,
-    /// Source role code following the geometry reference.
     pub(crate) role: u32,
-    /// Byte offset of `role`.
     pub(crate) role_offset: u64,
 }
 
@@ -1515,7 +1426,6 @@ struct DesignDimensionLocusGroupWire {
 const SKETCH_CONSTRAINT_MASK_U32: u32 = 0xb000_3fff;
 
 impl DesignDimensionLocusGroup {
-    /// Constraint kinds selected by the owner mask.
     #[must_use]
     pub(crate) fn owner_kinds(&self) -> Vec<SketchConstraintKind> {
         constraint_kinds_from_state(u64::from(self.owner_role)).0
@@ -1651,7 +1561,6 @@ impl TryFrom<DesignDimensionLocusGroupWire> for DesignDimensionLocusGroup {
 
 #[cfg(test)]
 impl From<DesignDimensionLocusGroup> for DesignDimensionLocusGroupWire {
-    // Output cardinalities are bounded by already-materialized input vectors.
     #[allow(clippy::disallowed_methods)]
     fn from(value: DesignDimensionLocusGroup) -> Self {
         let constraint_kinds = constraint_kinds_from_state(u64::from(value.state)).0;

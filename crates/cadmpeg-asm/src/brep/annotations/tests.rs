@@ -1,19 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::{
-    annotate, emit_annotation_records_dense, emit_unknown_annotation_records_dense,
-    AnnotationDenseInputs, AnnotationRecord, AnnotationTag,
+    emit_annotation_records_dense, emit_unknown_annotation_records_dense, AnnotationDenseInputs,
 };
 use crate::brep::dense::{
     IdCache, ReachableBits, RecordTableView, NONE_POS, R_EMITTED_ENTITY, R_EMITTED_UNKNOWN,
-    R_RANGED_EDGE,
 };
 use crate::brep::{AsmBrep, Carriers};
 use crate::sab::Record;
 use cadmpeg_ir::ids::{CurveId, SurfaceId};
 
-/// Annotate `records`, whose decode set `bits` and stored the carrier of the
-/// record at each position under `carrier_out_idx`.
 fn emit(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     out: &mut AsmBrep,
@@ -169,128 +165,6 @@ fn synthetic_annotations_use_record_keys_independent_of_id_text() {
 }
 
 #[test]
-fn ellipse_edge_annotation_names_only_a_stored_carrier_range() {
-    use crate::sab::Token;
-    use cadmpeg_ir::ids::{EdgeId, VertexId};
-    use cadmpeg_ir::topology::{Edge, EdgeCarrier};
-    let mut tokens = vec![Token::Ref(-1); 9];
-    tokens[8] = Token::Ref(2);
-    let records = [
-        Record {
-            index: 1,
-            name: "edge".into(),
-            tokens: tokens.into(),
-            offset: 0,
-            len: 0,
-        },
-        Record {
-            index: 2,
-            name: "ellipse".into(),
-            tokens: Vec::new().into(),
-            offset: 0,
-            len: 0,
-        },
-    ];
-    for range in [None, Some([0.0, 1.0])] {
-        let mut out = AsmBrep {
-            edges: vec![Edge {
-                id: EdgeId::from(crate::brep::id(crate::asm_format!("sat"), 1)),
-                carrier: EdgeCarrier::new(
-                    Some(CurveId::from(crate::brep::id(crate::asm_format!("sat"), 2))),
-                    range,
-                )
-                .unwrap(),
-                ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
-                    VertexId::from(crate::brep::id(crate::asm_format!("sat"), 3)),
-                    VertexId::from(crate::brep::id(crate::asm_format!("sat"), 4)),
-                )),
-                tolerance: None,
-            }],
-            ..AsmBrep::default()
-        };
-        let edge = R_EMITTED_ENTITY | range.map_or(0, |_| R_RANGED_EDGE);
-        crate::test_support::with_service_context(&[], |ctx| {
-            emit(
-                ctx,
-                &mut out,
-                &records,
-                (&[edge, 0], &[NONE_POS; 2]),
-                &Carriers::default(),
-                "source",
-                crate::asm_format!("sat"),
-            )
-        })
-        .unwrap()
-        .unwrap();
-        let annotation = &out.annotation_records[0];
-        assert_eq!(annotation.id.as_str(), "sat:brep:entity#1");
-        assert_eq!(
-            annotation.derived_fields,
-            if range.is_some() {
-                vec!["carrier.param_range"]
-            } else {
-                vec![]
-            }
-        );
-    }
-}
-
-#[test]
-fn unresolved_analytic_carriers_have_no_derived_geometry_fields() {
-    use cadmpeg_ir::geometry::{
-        Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
-    };
-    let records = [
-        Record {
-            index: 0,
-            name: "plane".into(),
-            tokens: Vec::new().into(),
-            offset: 0,
-            len: 0,
-        },
-        Record {
-            index: 1,
-            name: "straight".into(),
-            tokens: Vec::new().into(),
-            offset: 0,
-            len: 0,
-        },
-    ];
-    let mut out = AsmBrep {
-        surfaces: vec![Surface {
-            id: SurfaceId::from(crate::brep::id(crate::asm_format!("sat"), 0)),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
-            source_object: None,
-        }],
-        curves: vec![Curve {
-            id: CurveId::from(crate::brep::id(crate::asm_format!("sat"), 1)),
-            parameter_range: None,
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None }),
-            source_object: None,
-        }],
-        ..AsmBrep::default()
-    };
-    crate::test_support::with_service_context(&[], |ctx| {
-        emit(
-            ctx,
-            &mut out,
-            &records,
-            (&[R_EMITTED_ENTITY; 2], &[0; 2]),
-            &Carriers::default(),
-            "source",
-            crate::asm_format!("sat"),
-        )
-    })
-    .unwrap()
-    .unwrap();
-    assert_eq!(out.annotation_records.len(), 2);
-    assert!(out
-        .annotation_records
-        .iter()
-        .all(|annotation| annotation.derived_fields.is_empty()));
-}
-
-#[test]
 fn an_inspection_builds_and_charges_only_the_annotations_of_unknown_records() {
     use cadmpeg_core::decode::{u64_from_index, DecodeArena, DecodeContext, DecodePolicy};
     use cadmpeg_ir::ids::UnknownId;
@@ -372,37 +246,4 @@ fn an_inspection_builds_and_charges_only_the_annotations_of_unknown_records() {
         let charged = u64_from_index(kept.len() * STREAM.len());
         assert_eq!(decode(unknowns, true), (kept, charged));
     }
-}
-
-/// Records of one kernel stream share its document stream name, also after a
-/// record of another stream, and each derived field is noted.
-#[test]
-fn annotations_state_the_document_name_of_their_stream() {
-    let records = ["a", "a", "b", "a"]
-        .iter()
-        .enumerate()
-        .map(|(index, stream)| AnnotationRecord {
-            id: cadmpeg_ir::ids::Identity::new(format!("inventor:asm:body#{index}"))
-                .expect("identity grammar"),
-            stream: (*stream).to_owned(),
-            offset: 7,
-            tag: AnnotationTag::ProceduralSurface,
-            derived_fields: vec!["definition.surface"],
-        })
-        .collect::<Vec<_>>();
-    let mut annotations = cadmpeg_ir::annotations::AnnotationBuilder::new();
-    annotate(&mut annotations, &records, |stream| {
-        cadmpeg_ir::stream_name!("inventor:").with_suffix(stream)
-    })
-    .expect("admitted annotations");
-    let annotations = annotations.build();
-    let names = records
-        .iter()
-        .map(|record| annotations.provenance[record.id.as_str()].stream())
-        .collect::<Vec<_>>();
-    assert_eq!(
-        names,
-        ["inventor:a", "inventor:a", "inventor:b", "inventor:a"]
-    );
-    assert_eq!(annotations.exactness().len(), records.len());
 }

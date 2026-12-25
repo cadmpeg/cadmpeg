@@ -143,9 +143,6 @@ fn attach_indexed_om_unknowns(
     let object_sections = scan.container.indexed_om_sections();
     for (section_index, (entry, section)) in object_sections.iter().enumerate() {
         let entry_offset = entry.file_span().map_or(0, |(offset, _)| offset);
-        // A section's records decode into typed records, except a control
-        // block with no admitted complete grammar; a container-only decode
-        // decodes none of them.
         let unclassified_control = section
             .as_offset_only()
             .is_some_and(|(control, _, records)| {
@@ -266,8 +263,6 @@ pub(super) fn attach(
     }
 }
 
-/// Gives up each arrangement table entry of a part whose table breaks the rule
-/// `why`.
 fn give_up_arrangements(
     ctx: &DecodeContext<'_>,
     container: &crate::container::Container,
@@ -297,9 +292,6 @@ fn give_up_arrangements(
     Ok(parts)
 }
 
-/// Geometry arenas moved out of a model while the rest is copied.
-///
-/// [`attach_records`] reads these arenas and writes only face colors.
 struct GeometryArenas {
     bodies: Vec<cadmpeg_ir::topology::Body>,
     regions: Vec<cadmpeg_ir::topology::Region>,
@@ -355,11 +347,6 @@ impl GeometryArenas {
     }
 }
 
-/// Every value [`attach_records`] can write, as it was before the call.
-///
-/// The document is copied without its geometry arenas, so a write to any
-/// other arena, the native namespaces or the source metadata is undone by
-/// replacement. Unknown records and losses are only appended to.
 struct AttachSnapshot {
     document: CadIr,
     face_colors: Vec<Option<Color>>,
@@ -387,8 +374,6 @@ impl AttachSnapshot {
         }
     }
 
-    /// The ids of the document, native and retained records that the
-    /// attachment added since the capture.
     fn attached_records(
         &self,
         token: NativeToken,
@@ -608,8 +593,6 @@ fn attach_part_attributes<'a>(
     Ok(())
 }
 
-/// The first relation of each configuration in `(configuration, relation)`
-/// pairs.
 fn first_configuration_attribute_uses<'a>(
     relations: impl IntoIterator<Item = (&'a str, &'a str)>,
 ) -> BTreeMap<&'a str, &'a str> {
@@ -709,8 +692,6 @@ fn attach_rm_appearances(
     Ok(())
 }
 
-/// States the material colour that a Display-JT shape path gives its mesh as
-/// an appearance bound to the mesh's tessellation.
 fn attach_display_jt_color(
     ir: &mut CadIr,
     annotations: &mut AnnotationBuilder,
@@ -814,7 +795,6 @@ fn ensure_rm_color_appearance(
     Ok(id)
 }
 
-/// One agreed palette definition and its earliest source occurrence.
 enum RmColorChoice<'a> {
     Unique {
         definition: &'a str,
@@ -877,7 +857,6 @@ fn resolve_rm_source_color_bindings(
     bindings
 }
 
-/// The last palette definition of each identity.
 fn last_color_definitions(
     definitions: &[super::om::PartColorDefinition],
 ) -> BTreeMap<&str, &super::om::PartColorDefinition> {
@@ -887,8 +866,6 @@ fn last_color_definitions(
         .collect()
 }
 
-/// The JPEG streams of one container family: the part preview, or the images
-/// of the saved model views.
 #[derive(Clone, Copy)]
 enum JpegFamily {
     Preview,
@@ -933,8 +910,6 @@ impl JpegFamily {
         }
     }
 
-    /// The asset name of the family's `ordinal`th image, stored at `path`. A
-    /// model view that repeats an earlier view's name takes its ordinal too.
     fn asset_name(
         self,
         ordinal: usize,
@@ -961,9 +936,6 @@ impl JpegFamily {
     }
 }
 
-/// Transfer each independently validated JPEG preview and model-view image with
-/// its exact bounded container bytes. Invalid entries remain absent from the
-/// neutral asset arena.
 fn attach_jpeg_preview_assets(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
@@ -1042,7 +1014,6 @@ fn attach_jpeg_family(
     Ok(())
 }
 
-/// Transfer the complete validated TIFF set atomically.
 fn attach_material_texture_assets(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
@@ -1113,9 +1084,6 @@ fn attach_material_texture_assets(
     Ok(())
 }
 
-/// The loss of a decode whose hole or block recognisers run, and so compare
-/// the evaluated geometry they reach at a floor coarser than the `document`
-/// tolerances.
 fn recognition_floor_loss(document: &Tolerances, recognisers_run: bool) -> Option<LossNote> {
     let recognition = recognition_tolerances(document);
     (recognisers_run && recognition != *document).then(|| {
@@ -2055,8 +2023,6 @@ fn attach_feature_operations(
             .then(|| booleans.get(label.id.as_str()))
             .flatten()
         {
-            // A Boolean target writes its selected body image even when the
-            // operation has no separate primary-body field.
             if !matches!(
                 boolean_offset_store_resolution.as_ref(),
                 Some(BooleanOffsetStoreResolution::Unresolved)
@@ -2136,9 +2102,6 @@ fn attach_feature_operations(
     Ok(())
 }
 
-/// Union independently distinct GROUP lists in stable write/member order.
-/// A repeated claim within one list remains invalid, including when another
-/// write already supplied that identity.
 fn append_distinct_result_members(
     _ctx: &DecodeContext<'_>,
     target: &mut Vec<cadmpeg_core::text::NonBlankString>,
@@ -2234,7 +2197,6 @@ fn feature_result_group_members(
     Ok(result)
 }
 
-/// The identity of the current FACE, EDGE, or VERTEX that `member` names.
 fn result_member_identity(
     member: &crate::native::parasolid::ParasolidGroupMember,
 ) -> Option<String> {
@@ -2252,11 +2214,6 @@ fn result_member_identity(
     ))
 }
 
-/// Return primary body fields that are proven to use the segment-object
-/// namespace. An offset-store field may enter that namespace only when the
-/// feature extractor has also retained one unique segment alias use for the
-/// same field. Missing or ambiguous relations remain offset-store-local. An
-/// operation with zero or multiple body fields has no primary-body selection.
 fn native_primary_body_references<'a>(
     references: &'a [crate::native::features::FeatureBodyReference],
     data_block_uses: &[crate::native::features::FeatureBodyDataBlockUse],
@@ -2666,7 +2623,6 @@ fn stream_prefix(ordinal: u32, body_marker: bool) -> Result<([u8; 20], usize), C
     Ok((prefix, prefix_len))
 }
 
-/// The operation record of `operation_label`, where exactly one names it.
 fn operation_record<'a>(
     operation_label: &str,
     records: &'a [crate::native::features::operation_record::FeatureOperationRecord],
@@ -2677,7 +2633,6 @@ fn operation_record<'a>(
     matching.next().filter(|_| matching.next().is_none())
 }
 
-/// The body, face and link tables of a `LINKED_FACE` payload.
 fn linked_face_tables(
     record: &crate::native::features::operation_record::FeatureOperationRecord,
 ) -> Option<crate::om::linked_face::CacheTables<'_>> {
@@ -2711,10 +2666,6 @@ fn block_size(dimensions: &crate::native::features::FeatureBlockDimensions) -> O
     })
 }
 
-/// Whether exactly one terminal frame belongs to the operation record `record`.
-/// The operations that a relation or a value lane names. Of an operation that
-/// is not among them the file stores its label, its record, and the terminal
-/// frame of its record.
 fn related_operations(features: &crate::native::model::FeatureRecords) -> BTreeSet<&str> {
     let mut related = BTreeSet::new();
     features.visit_operation_records(|label, _, _| {
@@ -2906,9 +2857,6 @@ enum DeleteBodyField<'a> {
     },
 }
 
-/// Project `DELETE` as body deletion only when its bounded operation record
-/// carries a primary-body field. Other `DELETE` payloads target a different
-/// object family and remain native until that family is decoded.
 fn delete_body_definition(
     field: DeleteBodyField<'_>,
     body_alias_roots: &BTreeMap<u32, u32>,
@@ -2934,12 +2882,9 @@ fn delete_body_definition(
             format!("nx:om-object-index#{object_index}"),
         ),
     };
-    // A typed DELETE primary-body field names one exact feature input. It
-    // needs no cross-selection alias proof when it has no segment binding.
     Definition::DeleteBody { bodies }
 }
 
-/// Project the exact source body of an `EXTRACT_BODY` operation.
 fn extract_body_definition(
     body_object_index: Option<u32>,
     offset_store_bodies: &[(u32, String)],
@@ -2970,8 +2915,6 @@ fn all_distinct<T: Ord>(items: impl IntoIterator<Item = T>) -> bool {
     items.into_iter().all(|item| seen.insert(item))
 }
 
-/// The data blocks of the operand bodies of a main body, when each operand has
-/// a block of its own in the offset store of the main body.
 fn operand_blocks_in_store<'a>(
     main_object_index: u32,
     main_block: &str,
@@ -2990,8 +2933,6 @@ fn operand_blocks_in_store<'a>(
     all_distinct(std::iter::once(main_block).chain(blocks.iter().copied())).then_some(blocks)
 }
 
-/// Project exact feature-local input-store identities for a trim target and
-/// every complete, distinct tool operand. Retained-side semantics stay unresolved.
 fn offset_store_trim_body_definition(
     offset_store_bodies: &[(u32, String)],
     operands: &[&crate::native::features::FeatureOperationBodyOperand],
@@ -3146,8 +3087,6 @@ fn feature_body_outputs(
     vec![body.clone()]
 }
 
-/// Accept the body that every candidate names for a write. A write whose
-/// candidates disagree has no output.
 fn merge_operation_body_outputs<'a>(
     outputs: &mut BTreeMap<&'a str, BodyId>,
     conflicts: &mut BTreeSet<&'a str>,
@@ -3171,7 +3110,6 @@ fn merge_operation_body_outputs<'a>(
     }
 }
 
-/// The body of the segment binding that each write names by its body identity.
 fn operation_body_identity_outputs<'a>(
     uses: &'a [crate::native::features::FeatureOperationBodyIdentitySegmentUse],
     bodies_by_segment_binding: &'a BTreeMap<&str, Vec<BodyId>>,

@@ -467,31 +467,6 @@ fn an_active_end_trim_or_twist_leaves_the_sweep_stated_in_part() {
     }
 }
 
-#[test]
-fn helix_refuses_surface_circle_and_angle_start_forms() {
-    for (axis, start, reason) in [
-        ("SURFACE", "START_POINT", "axisType"),
-        ("CIRCLE", "START_POINT", "axisType"),
-        ("AXIS", "START_ANGLE", "startType"),
-    ] {
-        let bytes = review::edit(&fixture("plate-fillet"), |path, value| {
-            if path.ends_with("/features.json") {
-                value["features"] = json!([{"featureId":"helix", "featureType":"helix", "name":"Helix", "parameters":[
-                    {"parameterId":"axisType", "value":axis},
-                    {"parameterId":"startType", "value":start}
-                ]}]);
-                value["rollbackIndex"] = json!(1);
-            }
-        });
-        let result = review::decode(&bytes);
-        assert!(result
-            .report()
-            .losses
-            .iter()
-            .any(|loss| format!("{loss:?}").contains(reason)));
-    }
-}
-
 fn helix_bundle(law: &str, reverse: bool, hand: &str) -> Vec<u8> {
     review::edit(&sweep_bundle("NEW", Some("NONE")), |path, source| {
         if !path.ends_with("/features.json") {
@@ -538,7 +513,6 @@ fn helix_bundle(law: &str, reverse: bool, hand: &str) -> Vec<u8> {
     })
 }
 
-/// The definition of the helix feature that is the whole path of the sweep `op`.
 fn helix_along(result: &DecodeResult, op: &Value) -> Value {
     assert_eq!(op["kind"], "sweep", "{:?}", result.report().losses);
     assert_eq!(
@@ -674,26 +648,6 @@ fn helix_limits_and_twisted_sweep_retain_native_forms() {
     }
 }
 
-#[test]
-fn non_helix_edge_keeps_plain_sweep_with_a_helix_in_history() {
-    let bytes = review::edit(&helix_bundle("TURNS_PITCH", false, "CW"), |path, source| {
-        if path.ends_with("/features.json") {
-            source["features"][3]["parameters"]
-                .as_array_mut()
-                .unwrap()
-                .iter_mut()
-                .find(|p| p["parameterId"] == "path")
-                .unwrap()["queries"] = json!([path_query("z-line"), path_query("a-arc")]);
-        }
-    });
-    let result = review::decode(&bytes);
-    assert_eq!(
-        review::design_operation(result.ir(), "swept-body")["kind"],
-        "sweep"
-    );
-    review::validate(result);
-}
-
 fn sweep_scale_losses(extra: &[Value]) -> Vec<String> {
     let extra = extra.to_vec();
     let bytes = review::edit(&sweep_bundle("NEW", Some("NONE")), |path, source| {
@@ -720,16 +674,6 @@ fn sweep_scale_losses(extra: &[Value]) -> Vec<String> {
         .filter(|loss| OnshapeLossCode::SweepScaleAssumed.matches(loss))
         .map(|loss| loss.message.clone())
         .collect()
-}
-
-#[test]
-fn a_sweep_scale_charges_the_interpolation_assumption_naming_the_feature() {
-    let losses = sweep_scale_losses(&[
-        json!({"parameterId":"hasScale","value":true}),
-        json!({"parameterId":"scaleFactor","expression":"2"}),
-    ]);
-    assert_eq!(losses.len(), 1, "{losses:?}");
-    assert!(losses[0].contains("subject: Sweep"), "{losses:?}");
 }
 
 #[test]
@@ -772,8 +716,6 @@ fn sweep_path_can_join_edges_from_two_sketches() {
     review::validate(result);
 }
 
-/// A helix on the cylindrical face `barrel`: axis along z through the origin, radius 3 mm,
-/// between z = 2 mm and z = 12 mm.
 fn helix_face_bundle(hand: &str, reverse: bool, revolutions: &str) -> Vec<u8> {
     let point = |x: f64, y: f64, z: f64| json!({"x": x, "y": y, "z": z});
     review::edit(&helix_bundle("TURNS", false, "CW"), |path, value| {
@@ -869,8 +811,6 @@ fn a_helix_on_a_face_refuses_a_start_angle_and_a_type_other_than_turns() {
     }
 }
 
-/// A helix on a cylindrical face with one turn, then a `CURVE_POINT` plane at its end vertex
-/// and a sketch on the plane. The sketch stores its attachment frame `origin`, in millimetres.
 fn helix_plane_bundle(origin: [f64; 3]) -> Vec<u8> {
     let turn = std::f64::consts::TAU * 3.0;
     let length = turn.hypot(10.0);

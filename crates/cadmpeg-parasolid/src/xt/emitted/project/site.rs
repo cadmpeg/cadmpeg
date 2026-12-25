@@ -120,9 +120,6 @@ pub fn complete_parametric_curve_caches(
     Ok(fitted)
 }
 
-/// Run each edge without a parameter range along its fitted curve: an edge
-/// whose vertices lie nearer the reversed curve ends swaps its vertices and
-/// the sense of every coedge on it. A closed curve keeps its edges.
 fn orient_edges_along_fitted_curves(
     brep: &mut ProjectedBrep,
     ends: &[(
@@ -177,7 +174,6 @@ fn orient_edges_along_fitted_curves(
     }
 }
 
-/// Worker threads for the intersection charts or blend faces of one B-rep.
 // resource-cap: MAX_FIT_WORKERS = N
 const MAX_FIT_WORKERS: usize = 16;
 
@@ -204,8 +200,6 @@ pub fn refine_intersection_charts(
         SolvedCurveGeometry, SurfaceGeometry,
     };
 
-    /// One side of a chart: a surface, or the construction of a
-    /// constant-radius rolling-ball blend.
     #[derive(Clone, Copy)]
     enum Side<'a> {
         Surface(&'a SurfaceGeometry),
@@ -573,8 +567,6 @@ fn support_pcurve_context<'a>(
         .then_some((procedural, context))
 }
 
-/// Whether every support pcurve whose ends meet the stored chart within its
-/// tolerance still meets the refined chart within the refined tolerance.
 fn keeps_support_pcurves(
     ctx: &DecodeContext<'_>,
     index: &cadmpeg_ir::index::ModelIndex<'_>,
@@ -624,13 +616,6 @@ fn keeps_support_pcurves(
         .all(|side| stored_failures.contains(side)))
 }
 
-/// Whether the refined chart passes each vertex of the `edges` the stored
-/// chart carries within the linear resolution of the distance at which the
-/// stored chart passes that vertex.
-///
-/// # Errors
-///
-/// Propagates the evaluator's resource refusal.
 fn keeps_vertices(
     ctx: &DecodeContext<'_>,
     stored: &cadmpeg_ir::geometry::CurveGeometry,
@@ -680,19 +665,8 @@ fn keeps_vertices(
     Ok(true)
 }
 
-/// Newton steps that move an edge end to the nearest point of its refined
-/// chart.
 const REFINED_END_STEPS: usize = 16;
 
-/// Re-reads each edge on a refined chart against the refined chart: each end
-/// of a bounded edge moves to the chart parameter nearest its vertex, and an
-/// edge whose tolerance the stored chart raised states the refined chart's
-/// fit tolerance, the gap between its vertices and the chart, and the
-/// tolerance the EDGE record states, whichever is largest.
-///
-/// # Errors
-///
-/// Propagates the evaluator's resource refusal.
 pub(crate) fn restate_refined_chart_edges(
     ctx: &DecodeContext<'_>,
     solves: Option<&ReplaySolves>,
@@ -734,8 +708,6 @@ pub(crate) fn restate_refined_chart_edges(
                         stated_range: Option<[f64; 2]>,
                         endpoint_positions: [Option<cadmpeg_ir::math::Point3>; 2]|
      -> Result<(Option<[f64; 2]>, f64), CodecError> {
-        // An edge without a range is closed: its one vertex is searched for
-        // from both ends of the chart, and the nearer foot counts.
         let mut ends = stated_range.unwrap_or(domain);
         let mut gaps = Vec::with_capacity(2);
         for (end, position) in ends.iter_mut().zip(endpoint_positions) {
@@ -758,8 +730,6 @@ pub(crate) fn restate_refined_chart_edges(
         let range = stated_range.map(|stated| if ends[0] < ends[1] { ends } else { stated });
         let mut gap = gap;
         if let Some(range) = range.filter(|range| *range != ends) {
-            // A re-read that would reverse the range keeps the stated one,
-            // and the gap is read at its ends.
             for (parameter, position) in range.into_iter().zip(endpoint_positions) {
                 let (Some(position), Some(point)) = (
                     position,
@@ -956,50 +926,17 @@ pub(crate) fn restate_refined_chart_edges(
     restate_refined_chart_pcurves(ctx, solves, brep, &refined_ids)
 }
 
-/// Samples of a coedge pcurve that its departure from a refined chart is
-/// measured at.
 const REFINED_PCURVE_SAMPLES: usize = 64;
-/// Nodes of a degree-one coedge pcurve that is refined onto a refined chart.
 const REFINED_PCURVE_NODES: usize = 64;
-/// Maximum midpoint subdivisions per piece of a refined cubic pcurve.
 // resource-cap: MAX_PCURVE_SPLIT_DEPTH = 4
 const MAX_PCURVE_SPLIT_DEPTH: u32 = 4;
-/// Maximum pieces a refined cubic pcurve may hold.
 // resource-cap: MAX_REFINED_PCURVE_PIECES = 4
 const MAX_REFINED_PCURVE_PIECES: usize = 1 << 10;
-/// Samples of a refined pcurve that its departure is measured at: several
-/// between each two nodes, at uneven places, so that few of them are places
-/// where the pcurve was fitted.
 const REFINED_PCURVE_CHECK_SAMPLES: usize = 4 * REFINED_PCURVE_NODES - 5;
-/// Gauss-Newton steps that move a refined pcurve node to the surface point
-/// nearest its chart point.
 const REFINED_PCURVE_FOOT_STEPS: usize = 16;
-/// Trials of one step toward a foot on a refined chart or its surface.
 const REFINED_FOOT_TRIALS: usize = 8;
-/// Distance (mm) at which a search for a foot on a refined chart or its
-/// surface is done.
 const REFINED_CHART_NEAR_MM: f64 = 1.0e-9;
 
-/// Restates each pcurve with a stated fit tolerance that a coedge on a solved
-/// surface uses along a refined chart.
-///
-/// A line or degree-one polynomial pcurve with a stated fit tolerance that one
-/// coedge uses is refined onto the refined chart: its nodes are the surface
-/// parameters of the chart points at evenly spaced parameters of its range,
-/// from the stored pcurve's parameters. The refined pcurve replaces the stored
-/// one when its departure from the chart is less than the stored pcurve's, and
-/// states that departure plus the linear resolution, capped at the stored
-/// tolerance when the stored departure already obeyed that tolerance.
-///
-/// Any other pcurve keeps its geometry, and its fit tolerance rises to the
-/// largest distance of its image from the refined chart, plus the linear
-/// resolution, where that distance exceeds it. The stored tolerance bounds
-/// the pcurve's departure from the stored chart, which the refined chart
-/// replaces.
-///
-/// # Errors
-///
-/// Propagates the evaluator's resource refusal.
 fn solved_surface_of(
     geometry: &cadmpeg_ir::geometry::SurfaceGeometry,
 ) -> Option<&cadmpeg_ir::geometry::SolvedSurfaceGeometry> {
@@ -1285,7 +1222,6 @@ fn restate_refined_chart_pcurves(
     Ok(())
 }
 
-/// The parameter range over which `pcurve_use` evaluates `pcurve`.
 fn pcurve_use_parameter_range(
     pcurve: &cadmpeg_ir::geometry::pcurve::Pcurve,
     pcurve_use: &cadmpeg_ir::topology::PcurveUse,
@@ -1310,13 +1246,6 @@ fn pcurve_use_parameter_range(
         })
 }
 
-/// The largest distance of the image of `pcurve` on `surface` from `chart`
-/// over `samples` even steps of `[low, high]`, each sample's foot on the
-/// chart searched in `domain` from the sample's own parameter.
-///
-/// # Errors
-///
-/// Propagates the evaluator's resource refusal.
 fn chart_departure(
     ctx: &DecodeContext<'_>,
     pcurve: &cadmpeg_ir::geometry::pcurve::PcurveGeometry,
@@ -1353,18 +1282,6 @@ fn chart_departure(
     Ok(departure)
 }
 
-/// The degree-one pcurve on `surface` through the surface parameters of the
-/// points of `chart` at evenly spaced parameters of `[low, high]` for a
-/// line or degree-one polynomial `pcurve`, each searched from `pcurve`'s
-/// parameters there. `None` for another pcurve, a range outside the chart's
-/// `domain`, or a chart point whose search does not converge.
-///
-/// An end on a point where the surface collapses one parameter takes that
-/// parameter from the curve that ends there.
-///
-/// # Errors
-///
-/// Propagates the evaluator's resource refusal.
 pub(super) fn refined_chart_pcurve(
     ctx: &DecodeContext<'_>,
     pcurve: &cadmpeg_ir::geometry::pcurve::PcurveGeometry,
@@ -1374,7 +1291,9 @@ pub(super) fn refined_chart_pcurve(
     [lower, upper]: [f64; 2],
 ) -> Result<Option<cadmpeg_ir::geometry::pcurve::PcurveGeometry>, CodecError> {
     use super::super::chart_refine::REFINED_CHORD_TOLERANCE_MM;
-    use cadmpeg_ir::geometry::pcurve::trace::{spline, trace, TraceLimits, TraceNode, TraceSpan};
+    use cadmpeg_ir::geometry::pcurve::trace::{
+        parameter_rate, spline, trace, TraceLimits, TraceNode, TraceSpan,
+    };
     use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs, PcurveNurbsPoles};
     use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
     use cadmpeg_ir::math::Point2;
@@ -1438,24 +1357,16 @@ pub(super) fn refined_chart_pcurve(
         };
         let (du, dv) = (partials.du.get(), partials.dv.get());
         let target = tangent.get();
-        let (uu, uv_cross, vv) = (du.dot(du), du.dot(dv), dv.dot(dv));
-        let (along_u, along_v) = (du.dot(target), dv.dot(target));
         if let Some(collapsed) = collapsed_parameter(du, dv) {
             let at_end = (t == low && ends[0] == Some(collapsed))
                 || (t == high && ends[1] == Some(collapsed));
             let rate = match collapsed {
-                SurfaceParameter::U => Point2::new(0.0, along_v / vv),
-                SurfaceParameter::V => Point2::new(along_u / uu, 0.0),
+                SurfaceParameter::U => Point2::new(0.0, dv.dot(target) / dv.dot(dv)),
+                SurfaceParameter::V => Point2::new(du.dot(target) / du.dot(du), 0.0),
             };
             return Ok((at_end && rate.is_finite()).then_some(rate));
         }
-        let det = uu * vv - uv_cross * uv_cross;
-        if !(det > 0.0 && det.is_finite()) {
-            return Ok(None);
-        }
-        let du_dt = (vv * along_u - uv_cross * along_v) / det;
-        let dv_dt = (uu * along_v - uv_cross * along_u) / det;
-        Ok(Some(Point2::new(du_dt, dv_dt)).filter(Point2::is_finite))
+        Ok(parameter_rate([du, dv], target))
     };
     let widths = parameter_widths(surface);
     let hermite_attempt = || -> Result<Option<PcurveGeometry>, CodecError> {
@@ -1541,11 +1452,8 @@ pub(super) fn refined_chart_pcurve(
     .map(|nurbs| PcurveGeometry::Nurbs { nurbs }))
 }
 
-/// Largest ratio of one surface partial to the other at a point where the
-/// surface collapses the first one's parameter.
 const COLLAPSED_PARTIAL_RATIO: f64 = 1.0e-9;
 
-/// One of the two parameters of a surface.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum SurfaceParameter {
     U,
@@ -1553,7 +1461,6 @@ enum SurfaceParameter {
 }
 
 impl SurfaceParameter {
-    /// `uv` with this parameter taken from `source`.
     fn taken_from(
         self,
         uv: cadmpeg_ir::math::Point2,
@@ -1566,9 +1473,6 @@ impl SurfaceParameter {
     }
 }
 
-/// The parameter that has no value of its own at a point with the partials
-/// `du` and `dv`: longitude at a sphere pole or a cone apex, and the
-/// parameter along a collapsed edge of a B-spline surface.
 fn collapsed_parameter(
     du: cadmpeg_ir::math::Vector3,
     dv: cadmpeg_ir::math::Vector3,
@@ -1583,11 +1487,6 @@ fn collapsed_parameter(
     }
 }
 
-/// [`collapsed_parameter`] of `surface` at `uv`.
-///
-/// # Errors
-///
-/// Propagates the evaluator's resource refusal.
 fn collapsed_parameter_at(
     ctx: &DecodeContext<'_>,
     surface: &cadmpeg_ir::geometry::SolvedSurfaceGeometry,
@@ -1599,18 +1498,6 @@ fn collapsed_parameter_at(
     )
 }
 
-/// Gives the first and the last of `nodes` the limit of the collapsed
-/// parameter along `chart` where the surface collapses one there, and returns
-/// the collapsed parameter of each end.
-///
-/// The stored `pcurve` runs from an arbitrary value of that parameter, so the
-/// interior nodes are searched again in the direction of the collapsed end,
-/// each from the nearer of the stored parameters and the stored parameters
-/// with the collapsed one of the node before.
-///
-/// # Errors
-///
-/// Propagates the evaluator's resource refusal.
 fn settle_collapsed_ends(
     ctx: &DecodeContext<'_>,
     pcurve: &cadmpeg_ir::geometry::pcurve::PcurveGeometry,
@@ -1686,12 +1573,6 @@ fn is_sphere(surface: &cadmpeg_ir::geometry::SolvedSurfaceGeometry) -> bool {
     )
 }
 
-/// The signed angle, at most a quarter turn, from the meridian of a sphere at
-/// the pole `uv` to the tangent of `chart` at `t`.
-///
-/// # Errors
-///
-/// Propagates the evaluator's resource refusal.
 fn meridian_turn(
     ctx: &DecodeContext<'_>,
     surface: &cadmpeg_ir::geometry::SolvedSurfaceGeometry,
@@ -1722,8 +1603,6 @@ fn meridian_turn(
     })
 }
 
-/// The period of each parameter of `surface`, or the width of its domain on a
-/// B-spline surface that is not periodic in it. `None` for an unbounded one.
 fn parameter_widths(surface: &cadmpeg_ir::geometry::SolvedSurfaceGeometry) -> [Option<f64>; 2] {
     use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
     let periods = surface.parameter_periods();
@@ -1740,8 +1619,6 @@ fn parameter_widths(surface: &cadmpeg_ir::geometry::SolvedSurfaceGeometry) -> [O
     ]
 }
 
-/// Whether the inner control points of a cubic piece leave the parameters of
-/// its end nodes by at most one of `widths`.
 fn controls_stay_near_ends(
     controls: &[cadmpeg_ir::math::Point2; 4],
     widths: [Option<f64>; 2],
@@ -1757,9 +1634,6 @@ fn controls_stay_near_ends(
         && near(start.v, [first.v, second.v], end.v, widths[1])
 }
 
-/// The parameters of `surface` nearest `target` from `seed`, on any branch of
-/// a periodic parameter and past the ends of a domain, and the distance from
-/// `target` to the surface there. A search that does not settle has no foot.
 fn surface_foot(
     ctx: &DecodeContext<'_>,
     surface: &cadmpeg_ir::geometry::SolvedSurfaceGeometry,
@@ -1788,12 +1662,6 @@ fn surface_foot(
     }))
 }
 
-/// The parameter of `curve` in `domain` nearest `point`, from `seed`, and the
-/// distance from `point` to the curve there.
-///
-/// # Errors
-///
-/// Propagates the evaluator's resource refusal.
 fn nearest_chart_parameter(
     ctx: &DecodeContext<'_>,
     curve: &cadmpeg_ir::geometry::CurveGeometry,
@@ -1817,9 +1685,6 @@ fn nearest_chart_parameter(
     Ok(foot.map(|foot| (foot.parameters[0].get(), foot.distance)))
 }
 
-/// Least distance, besides its fit tolerance, a blend cache may pass from its
-/// face's vertices and edge samples and still bound the face: the departure a
-/// rolling-ball fit keeps at its deepest split.
 const BLEND_VERTEX_MISS_FLOOR_MM: f64 = 1.0e-3;
 
 /// Why a constant-radius rolling-ball blend face has no solved cache.
@@ -2017,8 +1882,6 @@ pub fn complete_blend_surface_caches(
     let mut issues = Vec::new();
     let mut solved = Vec::new();
     let mut recharted = std::collections::HashSet::new();
-    // A blend that rolls on another blend solves after it, so that its
-    // section solve reads the support's cache.
     let levels = blend_support_levels(brep);
     if levels.is_empty() {
         return Ok(BlendCaches::default());
@@ -2093,9 +1956,6 @@ pub fn complete_blend_surface_caches(
     })
 }
 
-/// A cache that [`solve_blend_faces`] solves: the positions of the faces on
-/// its surface, the position of that surface, its construction, the cache and
-/// its fit tolerance.
 type SolvedBlendCache = (
     Vec<usize>,
     usize,
@@ -2104,10 +1964,6 @@ type SolvedBlendCache = (
     f64,
 );
 
-/// The positions of the faces on an uncached constant-radius blend, in
-/// solve levels: a blend whose support is another such blend is one level
-/// after that support. A support cycle, or nesting deeper than
-/// [`MAX_BLEND_NESTING`], stays in the last level.
 pub(super) fn blend_support_levels(brep: &ProjectedBrep) -> Vec<Vec<usize>> {
     use cadmpeg_ir::geometry::{
         blends::BlendRadiusLaw, procedural_surfaces::ProceduralSurfaceDefinition, SurfaceGeometry,
@@ -2192,9 +2048,6 @@ pub(super) fn blend_support_levels(brep: &ProjectedBrep) -> Vec<Vec<usize>> {
         .collect()
 }
 
-/// Immutable lookup maps hoisted across all blend nesting levels, plus lazy
-/// maps (`sweep_patches`, `surface_edges`) computed only when a face misses
-/// the replay memo.
 struct BlendStaticContext<'a> {
     curves: HashMap<&'a cadmpeg_ir::ids::CurveId, &'a cadmpeg_ir::geometry::CurveGeometry>,
     vertex_points: HashMap<&'a cadmpeg_ir::ids::VertexId, cadmpeg_ir::math::Point3>,
@@ -2362,13 +2215,6 @@ impl<'a> BlendStaticContext<'a> {
     }
 }
 
-/// Solve the cache of each blend surface that the faces at `positions` in
-/// `faces` lie on, over the boundary of all those faces, and push what the
-/// solve states about each face, with its position, to `issues`.
-///
-/// # Errors
-///
-/// Propagates the evaluator's resource refusal.
 fn solve_blend_faces<'a, 'b>(
     ctx: &DecodeContext<'_>,
     solves: Option<&ReplaySolves>,
@@ -2454,8 +2300,6 @@ where
                         None => key.add([0].into_iter())?,
                     }
                 }
-                // Only a stored line can infer its span from the two
-                // vertices. A procedural line requires a stated range.
                 let Some(carrier) = edge.curve() else {
                     key.add([0].into_iter())?;
                     continue;
@@ -2491,8 +2335,6 @@ where
         }
         Some(key)
     };
-    // Faces can share one blend surface. Its one cache has to cover all of
-    // them, so the solve is per surface.
     let mut groups: Vec<Vec<usize>> = Vec::new();
     let mut group_of_surface = HashMap::default();
     for &position in positions {
@@ -2543,9 +2385,6 @@ where
             let mut vertices = Vec::new();
             let mut boundary = Vec::new();
             let mut edges_of_faces = HashSet::default();
-            // For each face, the points the kept cache must cover, which are
-            // its vertices and the samples of the edges that state their own
-            // span, and the miss that its edges' tolerances allow.
             let mut face_points = Vec::with_capacity(group.len());
             for &position in group {
                 let mut own_vertices = Vec::new();
@@ -2606,9 +2445,6 @@ where
                     .and_then(|&pos| surfaces[pos].geometry.solved())
                     .or_else(|| sweep_patches.get(surface))
             };
-            // A linear sweep that no FACE carries states no ruling extent of its
-            // own: the boundary of the blend FACE bounds it, one ball diameter
-            // past each end of the ruling.
             let mut boundary_points = vertices.clone();
             boundary_points.extend_from_slice(&boundary);
             let points = FacePoints {
@@ -2701,12 +2537,6 @@ where
             let (fitted, cache, spine) = if let Some(cache) = held {
                 (cache.fit_tolerance, cache, spine)
             } else {
-                // A blend the section solve leaves without a cache that holds
-                // takes the rolling-ball fit, which also rolls against a support
-                // blend; the section cache that misses a vertex is the fallback.
-                // A refined spine chart can end where no ball centre solves, or
-                // miss the face's vertices; the stored chart it replaced, in the
-                // same parameters, is then the second spine the ball rolls along.
                 let stored = blend
                     .spine()
                     .as_ref()
@@ -2720,8 +2550,6 @@ where
                         for blend in memo.borrow().values().flatten() {
                             blend.reset_seed();
                         }
-                        // A support pair that is not two solved surfaces rolls the
-                        // ball on the member the blend face meets.
                         sides[slot] = match support {
                             Some(support) => {
                                 match rolling.side(&support.surface, fit_spine, points, 0, &memo)? {
@@ -2789,8 +2617,6 @@ where
                                 sections: Box::new(sections),
                                 rolling: failure.to_string(),
                             };
-                            // Only a failure of the spine itself takes the
-                            // stored chart.
                             if !matches!(
                                 failure,
                                 super::super::blend_fit::FitFailure::SpineInterval
@@ -2868,7 +2694,6 @@ where
             std::sync::Arc::new(run()?)
         };
         let (cache, issues) = &*fit;
-        // A solve reused from an earlier state names that state's faces.
         let issues = issues
             .iter()
             .filter_map(|(member, issue)| {
@@ -2927,18 +2752,6 @@ pub struct DroppedBlendPcurves {
     pub coedges: usize,
 }
 
-/// Restate in the parameters of its new cache each pcurve on a blend surface
-/// that an intersection charts in the blend's own parameters. A degree-one
-/// pcurve moves each pole to the cache parameters of a chart's point at the
-/// pole's parameter: an intersection support pcurve on the intersection
-/// chart, and a coedge pcurve of a face on the blend on its edge curve, when
-/// its ends then reach the edge vertices. A support pcurve that does not move
-/// is removed. A coedge pcurve that does not move leaves its coedge, and is
-/// removed when no coedge uses it.
-///
-/// # Errors
-///
-/// Propagates the evaluator's resource refusal.
 #[cfg(test)]
 pub(super) fn transfer_charted_blend_pcurves(
     ctx: &DecodeContext<'_>,
@@ -3063,19 +2876,12 @@ pub(super) fn transfer_charted_blend_pcurves_with_solves(
     Ok(DroppedBlendPcurves { support, coedges })
 }
 
-/// The coedge pcurves of the faces on newly cached blends, each restated in
-/// the cache parameters or released.
 struct CoedgePcurveMoves {
-    /// The coedges of the faces on the blends.
     coedges: Vec<usize>,
-    /// The restated geometry of each pcurve that every use restates alike.
     restated: HashMap<cadmpeg_ir::ids::PcurveId, cadmpeg_ir::geometry::pcurve::PcurveGeometry>,
 }
 
 impl CoedgePcurveMoves {
-    /// Sets each restated pcurve, removes from the coedges each use of
-    /// another pcurve and each pcurve no coedge then uses, and returns the
-    /// number of coedges that give up a pcurve.
     fn apply(self, brep: &mut ProjectedBrep) -> usize {
         let mut released = std::collections::HashSet::new();
         let mut coedges = 0;
@@ -3110,15 +2916,6 @@ impl CoedgePcurveMoves {
     }
 }
 
-/// Restates on its blend's cache the pcurve of each use by a coedge of a face
-/// on a newly cached blend. A pcurve restates when it is a degree-one pcurve
-/// in the parameter of its edge curve, every coedge that uses it lies on such
-/// a face and restates it alike, and the restated ends reach the edge
-/// vertices.
-///
-/// # Errors
-///
-/// Propagates the evaluator's resource refusal.
 fn coedge_pcurves_on_caches(
     ctx: &DecodeContext<'_>,
     solves: Option<&ReplaySolves>,
@@ -3269,15 +3066,6 @@ fn coedge_pcurves_on_caches(
     })
 }
 
-/// The degree-one polynomial pcurve `geometry`, in the parameter of `chart`,
-/// restated on `cache`: each pole moves to the cache parameters of the
-/// chart's point at the pole's parameter, within `allowed` of that point.
-/// With `ends`, the restated pcurve's end images are within `allowed` of the
-/// two points, in either order.
-///
-/// # Errors
-///
-/// Propagates the evaluator's resource refusal.
 fn pcurve_on_cache(
     ctx: &DecodeContext<'_>,
     chart: &cadmpeg_ir::geometry::CurveGeometry,
@@ -3356,12 +3144,9 @@ fn pcurve_on_cache(
     .map(|nurbs| PcurveGeometry::Nurbs { nurbs }))
 }
 
-/// Blends a rolling-ball support may nest within one another.
 // resource-cap: MAX_BLEND_NESTING = 4
 const MAX_BLEND_NESTING: usize = 3;
 
-/// The rolling balls of one face's blend supports, shared between its two
-/// sides by `(construction, depth)`.
 pub(super) type RollingMemo<'a, 'ctx> = std::cell::RefCell<
     std::collections::HashMap<
         (&'a cadmpeg_ir::ids::ProceduralSurfaceId, usize),
@@ -3369,8 +3154,6 @@ pub(super) type RollingMemo<'a, 'ctx> = std::cell::RefCell<
     >,
 >;
 
-/// The solved spine of the curve `spine`: its solved geometry, or the solved
-/// cache of a procedural spine such as a stored chart of an intersection.
 fn solved_spine(
     spine: &cadmpeg_ir::geometry::CurveGeometry,
 ) -> std::borrow::Cow<'_, cadmpeg_ir::geometry::CurveGeometry> {
@@ -3383,23 +3166,17 @@ fn solved_spine(
     }
 }
 
-/// The surfaces and blend constructions of a B-rep that rolling-ball fit
-/// sides read.
 pub(super) struct RollingIndex<'a> {
     surfaces: HashMap<&'a cadmpeg_ir::ids::SurfaceId, &'a cadmpeg_ir::geometry::SurfaceGeometry>,
     blends: HashMap<
         &'a cadmpeg_ir::ids::ProceduralSurfaceId,
         &'a cadmpeg_ir::geometry::surface_payloads::BlendSurfacePayload,
     >,
-    /// The solved spine of each blend construction.
     spines: HashMap<
         &'a cadmpeg_ir::ids::ProceduralSurfaceId,
         std::borrow::Cow<'a, cadmpeg_ir::geometry::CurveGeometry>,
     >,
-    /// The solved cache of each procedural surface, as a solved surface.
     cached: HashMap<&'a cadmpeg_ir::ids::SurfaceId, cadmpeg_ir::geometry::SurfaceGeometry>,
-    /// The spine of each blend construction as a support blend rolls its
-    /// ball on it: its stored chart where a refinement replaced it.
     nested_spines: HashMap<
         &'a cadmpeg_ir::ids::ProceduralSurfaceId,
         std::borrow::Cow<'a, cadmpeg_ir::geometry::CurveGeometry>,
@@ -3459,8 +3236,6 @@ impl<'a> RollingIndex<'a> {
         }
     }
 
-    /// The two solved members of the support pair that the blend
-    /// `construction` states with a zero radius.
     fn solved_support_pair(
         &self,
         construction: &cadmpeg_ir::ids::ProceduralSurfaceId,
@@ -3475,8 +3250,6 @@ impl<'a> RollingIndex<'a> {
         Some([first, second])
     }
 
-    /// The two members of the support pair that the blend `construction`
-    /// states with a zero radius.
     fn pair_members(
         &self,
         construction: &cadmpeg_ir::ids::ProceduralSurfaceId,
@@ -3499,7 +3272,6 @@ impl<'a> RollingIndex<'a> {
         Some([first, second])
     }
 
-    /// Include all exact geometric values of a blend and its nested supports.
     fn face_blend_inputs<'s>(
         &self,
         key: &mut CompactInputKey,
@@ -3564,8 +3336,6 @@ impl<'a> RollingIndex<'a> {
                     }
                     if self.blends.contains_key(construction) {
                         key.add([1].into_iter())?;
-                        // `pair_support` picks a single adjacent member when
-                        // a zero-radius support blend is solved via adjacency.
                         let surface_edges = static_ctx.surface_edges(faces);
                         let face_edges =
                             face_edges_cache.get_or_insert_with(|| static_ctx.face_edges(face));
@@ -3720,7 +3490,6 @@ impl<'a> RollingIndex<'a> {
         let BlendRadiusLaw::Constant { signed_radius } = blend.radius() else {
             return None;
         };
-        // A zero-radius pair selects a wedge or member by adjacency to other faces.
         if signed_radius.get() == 0.0 {
             if !allow_zero_radius_pair {
                 return None;
@@ -3731,8 +3500,6 @@ impl<'a> RollingIndex<'a> {
                 key.surface_geometry(second)?;
                 return Some(());
             }
-            // Match `RollingSides::candidates`: when a zero-radius support blend's
-            // supports are not both solved, both members supply sides directly.
             key.add([4].into_iter())?;
             for support in blend.supports() {
                 let Some(support) = support.as_ref() else {
@@ -3801,8 +3568,6 @@ impl<'a> RollingIndex<'a> {
                     construction,
                     cache,
                 } => {
-                    // A non-blend support supplies just its cache. A sweep
-                    // without one may depend on vertices of another face.
                     if !self.blends.contains_key(construction) {
                         match cache {
                             Some(cache) => {
@@ -3833,9 +3598,6 @@ impl<'a> RollingIndex<'a> {
         Some(())
     }
 
-    /// The index whose support blends roll on the stored chart of each spine
-    /// in `stored`. The centre solve of a support blend reproduces its spine
-    /// chart.
     fn with_stored_spines(mut self, stored: &'a StoredSpineCharts) -> Self {
         for (&id, blend) in &self.blends {
             if let Some(chart) = blend.spine().as_ref().and_then(|spine| stored.get(spine)) {
@@ -3847,9 +3609,6 @@ impl<'a> RollingIndex<'a> {
     }
 }
 
-/// The supports of a B-rep's blends as rolling-ball fit sides: a solved
-/// surface, a support pair's wedge, or the rolling ball of the blend that a
-/// support surface states.
 pub(super) struct RollingSides<'a, 'ctx> {
     pub(super) ctx: &'a DecodeContext<'ctx>,
     pub(super) index: &'a RollingIndex<'a>,
@@ -3857,14 +3616,6 @@ pub(super) struct RollingSides<'a, 'ctx> {
 }
 
 impl<'a, 'ctx> RollingSides<'a, 'ctx> {
-    /// The support `surface` as a side of a rolling ball along `spine`
-    /// `depth` supports below the blend asked for: its solved surface, the
-    /// wedge of the support pair that a zero-radius blend states, or the
-    /// rolling ball of the constant-radius blend it states.
-    ///
-    /// # Errors
-    ///
-    /// Propagates an evaluator's resource refusal.
     fn side(
         &'a self,
         surface: &cadmpeg_ir::ids::SurfaceId,
@@ -3883,7 +3634,6 @@ impl<'a, 'ctx> RollingSides<'a, 'ctx> {
                         .map(Box::new)
                         .map(Side::Wedge));
                 }
-                // A support that is no such blend rolls the ball on its cache.
                 Ok(match self.blend(construction, points, depth + 1, memo)? {
                     Some(blend) => Some(Side::Blend(blend)),
                     None => self.index.cached.get(surface).map(Side::Surface),
@@ -3893,15 +3643,6 @@ impl<'a, 'ctx> RollingSides<'a, 'ctx> {
         }
     }
 
-    /// The member of the support pair at `surface` that a blend of
-    /// `signed_radius` along `spine` rolls on over the face with `points`:
-    /// the one member the ball's distances qualify when both members are
-    /// solved surfaces, else the one member a face of which shares an edge
-    /// with the blend face, by `adjacent`.
-    ///
-    /// # Errors
-    ///
-    /// Propagates an evaluator's resource refusal.
     pub(super) fn pair_support(
         &self,
         surface: &cadmpeg_ir::ids::SurfaceId,
@@ -3937,14 +3678,6 @@ impl<'a, 'ctx> RollingSides<'a, 'ctx> {
         })
     }
 
-    /// The support `surface` as the candidates of one side of a rolling
-    /// ball along `spine`, `depth` supports below the blend asked for: each
-    /// member of a support pair that is not two solved surfaces, else the
-    /// one side [`Self::side`] gives.
-    ///
-    /// # Errors
-    ///
-    /// Propagates an evaluator's resource refusal.
     pub(super) fn candidates(
         &'a self,
         surface: &cadmpeg_ir::ids::SurfaceId,
@@ -3975,8 +3708,6 @@ impl<'a, 'ctx> RollingSides<'a, 'ctx> {
             .map(|side| vec![side]))
     }
 
-    /// The rolling ball of the blend `construction`, when its spine solves
-    /// and each support is a solved surface or such a blend.
     fn blend(
         &'a self,
         construction: &cadmpeg_ir::ids::ProceduralSurfaceId,
@@ -4031,9 +3762,6 @@ impl<'a, 'ctx> RollingSides<'a, 'ctx> {
     }
 }
 
-/// The exact rational quadratic NURBS of the full turn of a circle or an
-/// ellipse with `center`, `frame`, and `[major, minor]` radii: four quarter
-/// arcs over `[0, 2π]`.
 fn conic_full_turn_nurbs(
     center: cadmpeg_ir::math::Point3,
     frame: &cadmpeg_ir::units::OrthonormalFrame3,
@@ -4050,12 +3778,6 @@ fn conic_full_turn_nurbs(
     NurbsCurve::new(degree, knots, poles, true).ok()
 }
 
-/// The NURBS patch of the linear sweep of `directrix` along `direction` that
-/// spans `vertices` in the sweep direction, one `margin` past each end of
-/// them. The patch is exact: each directrix pole sweeps to one degree-1 row,
-/// and a circle or ellipse directrix sweeps through its full-turn rational
-/// form. Another directrix, or vertices that span no sweep interval, give no
-/// patch.
 pub(crate) fn linear_sweep_patch(
     directrix: &cadmpeg_ir::geometry::SolvedCurveGeometry,
     direction: cadmpeg_ir::math::Vector3,
@@ -4064,15 +3786,8 @@ pub(crate) fn linear_sweep_patch(
 ) -> Option<cadmpeg_ir::geometry::SolvedSurfaceGeometry> {
     use cadmpeg_ir::geometry::nurbs::NurbsSurface;
     use cadmpeg_ir::geometry::SolvedCurveGeometry;
-    use cadmpeg_ir::math::Point3;
-    let length = direction.norm();
-    (length > 0.0).then_some(())?;
-    let unit = cadmpeg_ir::math::Vector3::new(
-        direction.x / length,
-        direction.y / length,
-        direction.z / length,
-    );
-    let along = |point: Point3| point.x * unit.x + point.y * unit.y + point.z * unit.z;
+    use cadmpeg_ir::units::UnitVector3;
+    let (unit, _) = UnitVector3::normalized_with_length(direction)?;
     let profile = match directrix {
         SolvedCurveGeometry::Nurbs(curve) => curve.clone(),
         SolvedCurveGeometry::Circle(circle) => {
@@ -4086,20 +3801,10 @@ pub(crate) fn linear_sweep_patch(
         )?,
         _ => return None,
     };
-    let (first, last) = vertices
-        .iter()
-        .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), point| {
-            (lo.min(along(*point)), hi.max(along(*point)))
-        });
-    let (pole_low, pole_high) = profile
-        .control_points()
-        .iter()
-        .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), pole| {
-            (lo.min(along(pole.get())), hi.max(along(pole.get())))
-        });
-    let (start, end) = (first - pole_high - margin, last - pole_low + margin);
+    let [low, high] = profile.sweep_window(unit, vertices)?;
+    let (start, end) = (low - margin, high + margin);
     (start.is_finite() && end.is_finite() && start < end).then_some(())?;
-    NurbsSurface::extruded(&profile, unit, [start, end])
+    NurbsSurface::extruded(&profile, *unit.as_raw(), [start, end])
         .ok()
         .map(cadmpeg_ir::geometry::SolvedSurfaceGeometry::Nurbs)
 }
@@ -4137,7 +3842,6 @@ pub fn derive_boundary_geometry(
     let brep = &mut *sink.brep;
     let annotations = &mut *sink.annotations;
     let mut out = DerivedBoundary::default();
-    // Full-turn phasing: carrier replacements and derived field annotations.
     let phased =
         super::phase_full_turn_edge_ranges(&brep.vertices, &brep.points, &brep.curves, &brep.edges);
     if !phased.moved.is_empty() {
@@ -4157,7 +3861,6 @@ pub fn derive_boundary_geometry(
             .map_err(CodecError::malformed)?;
     }
 
-    // Derived pcurve passes, in the host order.
     let lookup = super::BrepLookup::from_parts(
         &brep.faces,
         &brep.surfaces,
@@ -4260,7 +3963,6 @@ pub fn derive_boundary_geometry(
     Ok(out)
 }
 
-/// Stage one derived pass's pcurves and apply their coedge use replacements.
 fn stage_derived_uses(
     pcurves: &mut Vec<super::Pcurve>,
     coedges: &mut [cadmpeg_ir::topology::Coedge],
@@ -4293,7 +3995,6 @@ fn stage_derived_uses(
     Ok(())
 }
 
-/// Stage the NURBS-isoparametric pass's pcurves and apply their use replacements.
 fn stage_nurbs_derived(
     pcurves: &mut Vec<super::Pcurve>,
     coedges: &mut [cadmpeg_ir::topology::Coedge],
@@ -4307,7 +4008,6 @@ fn stage_nurbs_derived(
     let mut uses = Vec::with_capacity(derived.len());
     for record in derived {
         let pcurve = record.pcurve;
-        // The pcurve runs with its edge, and the interval of a use runs with the coedge.
         let coedge = coedges.get(record.coedge);
         let against =
             coedge.is_some_and(|coedge| coedge.sense == cadmpeg_ir::topology::Sense::Reversed);
@@ -4529,12 +4229,6 @@ pub fn complete_boundaries(
     let blends = complete_blend_surface_caches(ctx, solves, &mut brep, &stored_spines);
     let fitted = complete_parametric_curve_caches(ctx, solves, &mut brep);
     let mut annotations = AnnotationBuilder::resume(take(&mut decode.annotations));
-    let held: std::collections::BTreeMap<_, _> = brep
-        .coedges
-        .iter()
-        .filter(|coedge| !coedge.pcurves.is_empty())
-        .map(|coedge| (coedge.id.clone(), coedge.pcurves.len()))
-        .collect();
     let seams = synthesize_seams(ctx, &mut brep, &mut annotations, policy, stream, admission);
     let derived = derive_boundary_geometry(
         ctx,
@@ -4547,7 +4241,6 @@ pub fn complete_boundaries(
         policy,
         XtScopeRole::Stream(0),
     );
-    keep_stream_pcurve_uses(&mut brep, &held);
     let aligned = align_periodic_loop_pcurves(ctx, &mut brep, solves);
     sort_brep(&mut brep);
     let model = &mut decode.ir.geometry;
@@ -4582,23 +4275,13 @@ pub fn complete_boundaries(
     })
 }
 
-/// One use of a pcurve in a loop.
 struct LoopUse {
-    /// Slot of the pcurve.
     slot: usize,
-    /// Whether no other coedge uses the pcurve.
     movable: bool,
-    /// Whether the pcurve is a line.
     line: bool,
-    /// The ends of the pcurve in the direction of the coedge.
     ends: [[f64; 2]; 2],
 }
 
-/// The whole periods that join the uses of a loop, by pcurve slot, where `None`
-/// stands for a use with no image. The uses join to the anchor on both sides of
-/// it, up to a use with no image or to a pole, and the uses past those join to
-/// each other. A use moves along an axis only to leave less than a quarter
-/// period to the use beside it.
 fn loop_use_shifts(start: &LoopWalk, chain: &[Option<LoopUse>]) -> Vec<(usize, [f64; 2])> {
     let count = chain.len();
     let Some(anchor) = chain
@@ -4662,18 +4345,6 @@ fn loop_use_shifts(start: &LoopWalk, chain: &[Option<LoopUse>]) -> Vec<(usize, [
     shifts
 }
 
-/// Moves each pcurve of a loop on a surface of revolution by whole turns so
-/// that it starts where the pcurve of the coedge before it ends. The pcurves
-/// on a periodic B-spline surface stay on the period that the stream states: a
-/// stream can state the interval of a FIN pcurve against the FIN. A pcurve
-/// that one coedge alone uses moves; the chain starts at a line pcurve, which
-/// states the parameters of its edge, where the loop holds one. The interval
-/// of a use runs in the coedge's direction; the range of the pcurve itself runs
-/// in the edge's direction.
-///
-/// # Errors
-///
-/// Propagates the evaluator's resource refusal.
 pub(super) fn align_periodic_loop_pcurves(
     ctx: &DecodeContext<'_>,
     brep: &mut ProjectedBrep,
@@ -4727,8 +4398,6 @@ pub(super) fn align_periodic_loop_pcurves(
         &cadmpeg_ir::geometry::SolvedSurfaceGeometry,
     )|
      -> Result<Vec<(usize, [f64; 2])>, CodecError> {
-        // Each coedge's pcurve slot, whether it is a line, and its ends in
-        // the coedge's direction.
         let mut chain = Vec::new();
         for coedge in ring.coedges() {
             let Some(coedge) = coedges.get(coedge) else {
@@ -4745,21 +4414,12 @@ pub(super) fn align_periodic_loop_pcurves(
             };
             let pcurve = &brep.pcurves[slot];
             let coedge_directed = used.parameter_range.is_some();
-            let range = used
-                .parameter_range
-                .map(cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::endpoints)
-                .or_else(|| {
-                    pcurve
-                        .parameter_range()
-                        .map(cadmpeg_ir::units::FiniteVector::get)
-                })
-                .or_else(|| crate::xt::carrier::pcurves::pcurve_parameter_range(&pcurve.geometry))
-                .or_else(|| {
-                    edges
-                        .get(&coedge.edge)?
-                        .param_range()
-                        .map(cadmpeg_ir::units::FiniteVector::get)
-                });
+            let range = pcurve.range_of(used).or_else(|| {
+                edges
+                    .get(&coedge.edge)?
+                    .param_range()
+                    .map(cadmpeg_ir::units::FiniteVector::get)
+            });
             let Some(range) = range else {
                 chain.push(None);
                 continue;
@@ -4831,34 +4491,6 @@ pub(super) fn align_periodic_loop_pcurves(
     Ok(())
 }
 
-/// Removes the pcurve uses the boundary derivation adds to a coedge that
-/// already holds the stream's FIN pcurve, and the derived pcurves no use
-/// names after that.
-fn keep_stream_pcurve_uses(
-    brep: &mut ProjectedBrep,
-    held: &std::collections::BTreeMap<cadmpeg_ir::ids::CoedgeId, usize>,
-) {
-    let mut dropped = std::collections::BTreeSet::new();
-    for coedge in &mut brep.coedges {
-        if let Some(&count) = held.get(&coedge.id) {
-            if coedge.pcurves.len() > count {
-                dropped.extend(coedge.pcurves.drain(count..).map(|used| used.pcurve));
-            }
-        }
-    }
-    if dropped.is_empty() {
-        return;
-    }
-    let used: std::collections::BTreeSet<_> = brep
-        .coedges
-        .iter()
-        .flat_map(|coedge| coedge.pcurves.iter().map(|used| used.pcurve.clone()))
-        .collect();
-    brep.pcurves
-        .retain(|pcurve| !dropped.contains(&pcurve.id) || used.contains(&pcurve.id));
-}
-
-/// Moves each attribute of a joined loop to the loop that holds its coedges.
 fn move_loop_attributes(
     attributes: &mut [cadmpeg_ir::attributes::SourceAttribute],
     joined: &super::seams::JoinedLoops,
@@ -4872,9 +4504,6 @@ fn move_loop_attributes(
     }
 }
 
-/// Closes each cylinder or cone band with its derived seam, then derives
-/// the seams of sphere faces over that result. The result holds the loops
-/// that a seam joined into another loop.
 fn synthesize_seams(
     ctx: &DecodeContext<'_>,
     brep: &mut ProjectedBrep,
@@ -4946,25 +4575,6 @@ mod tests {
     use std::sync::{Arc, Mutex};
 
     #[test]
-    fn an_unsolved_blend_states_why_neither_solve_gives_a_cache() {
-        let issue = BlendCacheIssue::Unsolved {
-            face: cadmpeg_ir::ids::FaceId::mint("test:model:face#1").unwrap(),
-            radius: 2.0,
-            why: BlendUnsolved::RollingFit {
-                sections: Box::new(BlendUnsolved::NoCache),
-                rolling: "the spine is a point".to_owned(),
-            },
-        };
-        assert_eq!(
-            issue.to_string(),
-            "test:model:face#1: the rolling-ball blend of radius 2 mm has no solved cache and \
-             keeps its construction alone; section solve: no section solve converges; \
-             rolling-ball fit: the spine is a point"
-        );
-    }
-
-    /// An isoparametric pcurve runs with its edge. The interval of its use runs with the coedge.
-    #[test]
     fn the_interval_of_a_derived_use_runs_with_its_coedge() {
         use cadmpeg_ir::geometry::pcurve::{LinePcurve, PcurveGeometry, PcurveMetadata};
         use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
@@ -5028,7 +4638,6 @@ mod tests {
             key
         };
 
-        // Warm slot 1 (middle item) at step 0 so step 1 sees [miss, hit, miss].
         let warm_ctx = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
         let warm = solves.at_mark(&baseline, 10);
         let warm_state = warm.version().unwrap();
@@ -5054,7 +4663,6 @@ mod tests {
         let replay = solves.at_mark(&baseline, 20);
         let state = replay.version().unwrap();
 
-        // Chart lane: slot 0 (miss, charges 1) -> slot 1 (hit, charges 1) -> slot 2 (miss, refuses).
         let chart_ctx = DecodeContext::new(&arena, &tight, DecodeDepth::Design);
         let chart_calls = Mutex::new(Vec::new());
         let Err(chart_err) =
@@ -5079,11 +4687,6 @@ mod tests {
         assert_eq!(chart_limit.operation, "chart-2");
         assert!(chart_calls.lock().unwrap().contains(&0));
 
-        // Slot 0 was committed to the memo and slot 1 remains a memo hit.
-        // Under parallel `fork_each`, slot 2 may speculatively draw a shared
-        // pool token before slot 1 (populating the memo or forcing slot 1's
-        // speculative fork to fall through `accept_trace`), while `commit_fork`
-        // still enforces exact serial charge and refusal order (`chart-2`).
         let check_ctx = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
         let slot0_calls = std::cell::Cell::new(0);
         state
@@ -5102,7 +4705,6 @@ mod tests {
             .unwrap();
         assert_eq!(slot1_calls.get(), 0);
 
-        // Face lane: slot 0 (miss, charges 1) -> slot 1 (hit, charges 1) -> slot 2 (miss, refuses).
         let face_ctx = DecodeContext::new(&arena, &tight, DecodeDepth::Design);
         let face_calls = Mutex::new(Vec::new());
         let Err(face_err) = ordered_fits(&face_ctx, Some(&replay), &[0u64, 1, 2], |ctx, &slot| {

@@ -15,28 +15,19 @@ use serde::Deserialize;
 use serde::Serialize;
 use std::num::NonZeroU32;
 
-/// A construction role classified in its owning scope.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum DesignConstructionOperandRole {
-    /// A source role without an Extrude classification.
     Other(DesignOperandRole),
-    /// Extrude body operand run A.
     ExtrudeBodiesA,
-    /// Extrude body operand run B.
     ExtrudeBodiesB,
-    /// Extrude profile operand run.
     ExtrudeProfile,
-    /// An ordered Extrude face operand run.
     ExtrudeFaces {
-        /// Source encoding admitted by the Extrude scope.
         encoding: DesignExtrudeFaceEncoding,
-        /// Use assigned by the face run's position in the scope.
         usage: DesignExtrudeFaceRole,
     },
 }
 
 impl DesignConstructionOperandRole {
-    /// The source role code.
     fn source(self) -> DesignOperandRole {
         match self {
             Self::Other(role) => role,
@@ -51,7 +42,6 @@ impl DesignConstructionOperandRole {
         }
     }
 
-    /// The Extrude role of a scope-classified source encoding.
     fn extrude(self) -> Option<DesignExtrudeOperandRole> {
         match self {
             Self::Other(_) => None,
@@ -258,7 +248,6 @@ impl Serialize for DesignConstructionOperandGroup {
     }
 }
 
-/// Unchecked construction-group input.
 pub(crate) struct DesignConstructionOperandGroupDraft {
     pub(crate) id: String,
     pub(crate) scope_record_index: u32,
@@ -314,34 +303,28 @@ impl DesignConstructionOperandGroup {
         Ok(())
     }
 
-    /// Ordered operand references with checked strides.
     pub(crate) fn members(&self) -> &[Located<u32>] {
         &self.members
     }
 
-    /// Whether `record` is the one member of the group.
     pub(crate) fn holds_only(&self, record: u32) -> bool {
         matches!(self.members.as_slice(), [member] if member.value == record)
     }
 
-    /// Checked replacement of the operand-reference run.
     pub(crate) fn try_set_members(&mut self, members: Vec<Located<u32>>) -> Result<(), String> {
         Self::check_members(&members)?;
         self.members = members;
         Ok(())
     }
 
-    /// Role offset derived from the opaque-index location.
     pub(crate) fn role_offset(&self) -> u64 {
         self.frame.role_offset()
     }
 
-    /// The source role code.
     pub(crate) fn role(&self) -> DesignOperandRole {
         self.operand_role.source()
     }
 
-    /// The Extrude role derived from the scope-classified source encoding.
     pub(crate) fn extrude_role(&self) -> Option<DesignExtrudeOperandRole> {
         self.operand_role.extrude()
     }
@@ -611,7 +594,6 @@ impl Serialize for DesignConstructionOperandGroupFrame {
     }
 }
 
-/// Construction-frame fields before aggregate validation.
 pub(crate) struct DesignConstructionOperandGroupFrameDraft<T = f64, I = u32> {
     pub(crate) member_count_offset: u64,
     pub(crate) auxiliary_records: Vec<Located<u32>>,
@@ -730,31 +712,24 @@ fn distinct_construction_records(
 }
 
 impl DesignConstructionOperandGroupFrame {
-    /// Role offset derived from the opaque-index location.
     fn role_offset(&self) -> u64 {
         self.opaque_index_offset - 18
     }
-    /// First opaque-index location.
     pub(crate) fn opaque_index_offset(&self) -> u64 {
         self.opaque_index_offset
     }
-    /// Scalar location following the opaque index.
     pub(crate) fn opaque_scalar_offset(&self) -> u64 {
         self.opaque_index_offset + 4
     }
-    /// Opaque scalar.
     pub(crate) fn opaque_scalar(&self) -> cadmpeg_ir::scalar::NonNegativeReal {
         self.opaque_scalar
     }
-    /// Zero or one trailing reference.
     pub(crate) fn trailing_records(&self) -> &[Located<u32>] {
         self.trailing_records.as_slice()
     }
-    /// Distinct auxiliary path records.
     pub(crate) fn auxiliary_paths(&self) -> &[DesignConstructionOperandPath] {
         &self.auxiliary_paths
     }
-    /// Checked replacement of auxiliary path records.
     pub(crate) fn try_set_auxiliary_paths(
         &mut self,
         records: Vec<DesignConstructionOperandPath>,
@@ -768,11 +743,9 @@ impl DesignConstructionOperandGroupFrame {
         self.auxiliary_paths = records;
         Ok(())
     }
-    /// Distinct trailing affine transforms.
     pub(crate) fn trailing_transforms(&self) -> &[DesignConstructionOperandTransform] {
         &self.trailing_transforms
     }
-    /// Checked replacement of trailing affine transforms.
     pub(crate) fn try_set_trailing_transforms(
         &mut self,
         records: Vec<DesignConstructionOperandTransform>,
@@ -786,11 +759,9 @@ impl DesignConstructionOperandGroupFrame {
         self.trailing_transforms = records;
         Ok(())
     }
-    /// Distinct trailing dual transforms.
     pub(crate) fn trailing_dual_transforms(&self) -> &[DesignConstructionOperandDualTransform] {
         &self.trailing_dual_transforms
     }
-    /// Checked replacement of trailing dual transforms.
     pub(crate) fn try_set_trailing_dual_transforms(
         &mut self,
         records: Vec<DesignConstructionOperandDualTransform>,
@@ -802,11 +773,9 @@ impl DesignConstructionOperandGroupFrame {
         self.trailing_dual_transforms = records;
         Ok(())
     }
-    /// Distinct trailing flag records.
     pub(crate) fn trailing_flags(&self) -> &[DesignConstructionOperandFlag] {
         &self.trailing_flags
     }
-    /// Checked replacement of trailing flag records.
     pub(crate) fn try_set_trailing_flags(
         &mut self,
         records: Vec<DesignConstructionOperandFlag>,
@@ -1147,10 +1116,8 @@ pub(crate) struct DesignConstructionOperandPath {
     extended_prefix: bool,
 }
 
-/// Entity-reference offset in the short path prefix.
 const SHORT_PATH_ENTITY_REFERENCE: u64 = 22;
 
-/// Entity-reference offset in the extended path prefix.
 const EXTENDED_PATH_ENTITY_REFERENCE: u64 = cadmpeg_core::decode::u64_from_index(
     crate::layout::construction_operand_extended_path_prefix::ENTITY_REFERENCE,
 );
@@ -1353,34 +1320,20 @@ impl DesignConstructionOperandPath {
     }
 }
 
-/// Unadmitted `DesignConstructionOperandPath` fields.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct DesignConstructionOperandPathDraft {
-    /// Indexed path-record identity.
     pub(crate) record_index: u32,
-    /// Path-record header byte offset.
     pub(crate) byte_offset: u64,
-    /// Per-file dynamic path-record class tag.
     pub(crate) class_tag: DesignClassTag,
-    /// Persistent entity identity carried by this path step.
     pub(crate) entity_ref: u64,
-    /// Byte offset of `entity_ref`.
     pub(crate) entity_ref_offset: u64,
-    /// Transform or compact selection-path layout.
     pub(crate) placement: DesignConstructionPathPlacement,
-    /// Owning feature-scope record.
     pub(crate) scope_record_index: u32,
-    /// Byte offset of the owning-scope reference.
     pub(crate) scope_record_index_offset: u64,
-    /// Nested record selected after the owning scope.
     pub(crate) nested_record_index: u32,
-    /// Byte offset of the nested-record reference.
     pub(crate) nested_record_index_offset: u64,
-    /// Indexed record immediately following this path frame.
     pub(crate) following_record_index: u32,
-    /// Following-record header byte offset.
     pub(crate) following_byte_offset: u64,
-    /// Per-file dynamic following-record class tag.
     pub(crate) following_class_tag: DesignClassTag,
 }
 
@@ -1664,28 +1617,18 @@ impl DesignConstructionOperandIdentity {
     }
 }
 
-/// Unadmitted `DesignConstructionOperandIdentity` fields.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct DesignConstructionOperandIdentityDraft {
-    /// Globally unique deterministic identifier.
     pub(crate) id: String,
-    /// Owning operand-group record.
     pub(crate) group_record_index: u32,
-    /// Ordered identity-wrapper indexed records.
     pub(crate) wrappers: Vec<DesignIdentityWrapper>,
-    /// Indexed identity of the record physically following the wrappers.
     pub(crate) following_record_index: u32,
-    /// Indexed-header byte offset of the record following the wrappers.
     pub(crate) following_byte_offset: u64,
-    /// Per-file dynamic class tag of the record following the wrappers.
     pub(crate) following_class_tag: DesignClassTag,
-    /// Entity-tracking path between the outer wrappers and persistent identity.
     pub(crate) tracking_path: Option<DesignConstructionTrackingPath>,
-    /// Fixed-width persistent identity, when the following record has that grammar.
     pub(crate) persistent_identity: Option<DesignConstructionPersistentIdentity>,
 }
 
-/// Identity and location of one indexed construction wrapper.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct DesignIdentityWrapper {
     pub(crate) record_index: u32,
@@ -1764,7 +1707,6 @@ impl TryFrom<DesignConstructionOperandIdentityWire> for DesignConstructionOperan
 
 #[cfg(test)]
 impl From<DesignConstructionOperandIdentity> for DesignConstructionOperandIdentityWire {
-    // Output cardinalities are bounded by already-materialized input vectors.
     #[allow(clippy::disallowed_methods)]
     fn from(identity: DesignConstructionOperandIdentity) -> Self {
         let identity = identity.into_draft();
@@ -2034,42 +1976,24 @@ impl DesignConstructionTrackingPath {
     }
 }
 
-/// Unadmitted `DesignConstructionTrackingPath` fields.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct DesignConstructionTrackingPathDraft {
-    /// Outer tracking-wrapper record identity.
     pub(crate) wrapper_record_index: u32,
-    /// Outer tracking-wrapper header byte offset.
     pub(crate) wrapper_byte_offset: u64,
-    /// Outer tracking-wrapper dynamic class tag.
     pub(crate) wrapper_class_tag: DesignClassTag,
-    /// Nested tracking-carrier record identity.
     pub(crate) carrier_record_index: u32,
-    /// Nested tracking-carrier header byte offset.
     pub(crate) carrier_byte_offset: u64,
-    /// Nested tracking-carrier dynamic class tag.
     pub(crate) carrier_class_tag: DesignClassTag,
-    /// Primary persistent identity stored by the carrier.
     pub(crate) primary_identity: u64,
-    /// Byte offset of `primary_identity`.
     pub(crate) primary_identity_offset: u64,
-    /// One-based fragment ordinal in the serialized primary curve direction.
     pub(crate) selector: i32,
-    /// Byte offset of `selector`.
     pub(crate) selector_offset: u64,
-    /// Positive fragment count defined by the serialized tracking graph.
     pub(crate) kind: u32,
-    /// Byte offset of `kind`.
     pub(crate) kind_offset: u64,
-    /// First optional related persistent identity.
     pub(crate) first_related_identity: Option<Located<u64>>,
-    /// Second optional related persistent identity.
     pub(crate) second_related_identity: Option<Located<u64>>,
-    /// Indexed record immediately following the carrier.
     pub(crate) following_record_index: u32,
-    /// Following-record header byte offset.
     pub(crate) following_byte_offset: u64,
-    /// Following-record dynamic class tag.
     pub(crate) following_class_tag: DesignClassTag,
 }
 

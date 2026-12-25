@@ -52,7 +52,6 @@ fn each_flexible_occurrence_is_reported_with_its_sub_assembly_placements_kept() 
     assert!(!codes(&projection).contains(&flexible));
 }
 
-/// Assert that the occurrence `id` has the placement `rows`, in millimetres.
 fn assert_placed(projection: &crate::assembly::AssemblyProjection, id: &str, rows: [[f64; 4]; 3]) {
     let actual = occurrence(projection, id)
         .transform
@@ -72,8 +71,6 @@ fn sub_instance(id: &str, name: &str, model: &str, flexible: &str, transform: &s
     )
 }
 
-/// Sub-assembly model 5 places `Pin-14` 3 mm along x and `Pin-15` at the
-/// origin.
 fn two_pins() -> String {
     format!(
         r#"<swModel id="5" swFileRef="6">{}{}</swModel>"#,
@@ -82,8 +79,6 @@ fn two_pins() -> String {
     )
 }
 
-/// A flexible instance `Sub-4`, turned about z, and a rigid instance `Sub-7`
-/// of model 5.
 fn one_flexible_tree() -> String {
     let references = [
         sub_instance("4", "Sub", "5", "YES", ROTATED),
@@ -93,8 +88,6 @@ fn one_flexible_tree() -> String {
     tree_with(&references, &two_pins())
 }
 
-/// `Sub-4` moved `Pin-14` to 5 mm along x, and turned `Pin-15` about x and
-/// moved it 7 mm along z. The records hold placements from the root.
 fn moved_records() -> [Vec<u8>; 3] {
     [
         display_record("Sub-4@Top", Some(TURN_Z), [0.0, 0.02, 0.0]),
@@ -248,8 +241,6 @@ fn a_flexible_instance_that_the_display_data_places_elsewhere_is_not_solved() {
     }
 }
 
-/// Model 20 places `Sub-21`, a flexible instance of model 5, and the root
-/// places it as `Hub-30` (rigid) and `Hub-31` (flexible).
 #[test]
 fn flexible_instances_in_sub_assemblies_are_solved_for_each_path() {
     let models = format!(

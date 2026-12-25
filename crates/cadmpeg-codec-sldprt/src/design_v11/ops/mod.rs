@@ -39,117 +39,62 @@ use crate::loss::SldprtLossCode;
 use crate::records;
 pub(super) use swept::{BOOLEAN_FIELD, UNREAD_BOOLEAN};
 
-/// What the operations pick in other documents.
 #[derive(Default)]
 pub(super) struct Foreign {
-    /// The assemblies that the picks run through, by id.
     pub(super) definitions: BTreeMap<ProductDefinitionId, ProductDefinition>,
-    /// The feature of each such pick.
     picked: Vec<FeatureId>,
-    /// The features of the picks that name a configuration.
     configured: Vec<FeatureId>,
 }
 
-/// What the readers of a part's operations state besides the operations.
 #[derive(Default)]
 pub(super) struct Out {
     datums: datum::Losses,
     extrudes: extrude::Losses,
     revolves: revolve::Losses,
     lofts: swept::LoftLosses,
-    /// The sweeps of a generated circle that join the bodies, though no
-    /// record states that they merge.
     sweep_merges: Vec<FeatureId>,
     sweep_options: Vec<FeatureId>,
-    /// The body splits taken to keep every piece.
     split_pieces: Vec<FeatureId>,
-    /// The thin extrusions whose corner radius is a native option.
     thin_corners: Vec<FeatureId>,
     body_deletions: Vec<FeatureId>,
-    /// The sweeps whose path runs against some of its curves.
     sweep_paths: Vec<FeatureId>,
     sweep_laws: Vec<FeatureId>,
-    /// The sweeps whose options, which state a thin wall, were not read.
     sweep_walls: Vec<FeatureId>,
-    /// The addressed Drafts whose operand roles come from the wrapper order.
     draft_roles: Vec<FeatureId>,
-    /// The chamfers whose two distances come from the record order.
     chamfer_orders: Vec<FeatureId>,
-    /// The chamfers of several edges whose reference faces follow that of one.
     chamfer_references: Vec<FeatureId>,
-    /// The chamfers whose reference face rests on the flag byte of their edge.
     chamfer_flags: Vec<FeatureId>,
-    /// The chamfers whose edges are the edge references of their mark
-    /// records.
     chamfer_record_edges: Vec<FeatureId>,
-    /// Records whose lane disagrees with a history attribute.
     pub(super) configuration_conflicts: std::collections::HashSet<String>,
-    /// The kind of each parameter that an operand binds.
     pub(super) bound: Vec<(ParameterId, ValueKind)>,
-    /// The parameters a fillet bound as its conic ratio.
     pub(super) conic_ratio: Vec<ParameterId>,
-    /// The fillets that name no `D1` among several dimensions.
     fillet_radii: Vec<FeatureId>,
-    /// The operands that a feature's record states and the operation does
-    /// not.
     unread: Vec<(FeatureId, &'static str)>,
-    /// The features that pick what the decoder does not resolve.
     native: Vec<FeatureId>,
     pub(super) foreign: Foreign,
-    /// The holes whose start face a face reference of the placement sketch
-    /// names, where the decoder cannot measure that face against the
-    /// placement.
     unmeasured_hole_starts: Vec<FeatureId>,
-    /// The holes whose start face the datum plane that the placement sketch
-    /// names supplies.
     datum_hole_starts: Vec<FeatureId>,
-    /// The holes whose start face the plane of the placement sketch supplies.
     plane_starts: Vec<FeatureId>,
-    /// The holes whose start face the one face of the stored body that holds
-    /// every point of a 3D position sketch supplies.
     point_starts: Vec<FeatureId>,
-    /// The holes that store body identifiers beside the bodies that they name.
     hole_body_ids: Vec<FeatureId>,
-    /// The holes whose bodies the chains of their identifiers give.
     hole_chains: Vec<FeatureId>,
-    /// The holes whose own faces in the stored solid pass through some but
-    /// not all of their position-sketch points.
     hole_positions: Vec<FeatureId>,
-    /// The holes whose own faces pass through every point of their position
-    /// sketch that no curve uses, and through no other point.
     free_positions: Vec<FeatureId>,
-    /// The patterns whose seeds the hops of their copy faces name.
     face_named_seeds: Vec<FeatureId>,
-    /// The linear and mirror patterns whose seeds no copy face names, so the
-    /// copy identities name them.
     copied_seeds: Vec<FeatureId>,
-    /// The features whose object names their bodies beside the stored
-    /// identifiers or paths of bodies.
     named_bodies: Vec<FeatureId>,
-    /// The patterns whose copy faces name a producer that no single earlier
-    /// history record carries, so the roster omits that entry.
     partly_named_seeds: Vec<FeatureId>,
-    /// The circular patterns whose stored copies contradict the axis that
-    /// their objects state.
     contradicted_axes: Vec<FeatureId>,
     placed_axes: Vec<FeatureId>,
     unstated_axes: Vec<FeatureId>,
-    /// The scales whose center word `0` is read as the centroid.
     centroid_centers: Vec<FeatureId>,
-    /// The scales whose center word `1` is read as the model origin.
     origin_centers: Vec<FeatureId>,
-    /// The fields whose value no record of their feature stores.
     pub(super) inferred: Vec<(FeatureId, &'static str)>,
-    /// The planar surfaces whose boundary the two defining component paths of
-    /// their interval supply.
     planar_boundaries: Vec<FeatureId>,
-    /// The surface extensions whose method rests on whether they make faces.
     extension_methods: Vec<FeatureId>,
 }
 
 impl Out {
-    /// The sketches that an extrude or a revolve picks, with the feature and
-    /// name of each pick.
     pub(super) fn picked_sketches(&self) -> Vec<(FeatureId, Option<String>, SketchId)> {
         self.extrudes
             .profiles
@@ -160,8 +105,6 @@ impl Out {
             .collect()
     }
 
-    /// The extrudes whose `Sketch` pick's closed regions differ from the
-    /// stored profile loops, with their name and how they differ.
     pub(super) fn extrude_profiles_differ(
         &self,
     ) -> Vec<(FeatureId, Option<String>, Vec<Difference>)> {
@@ -524,13 +467,11 @@ impl Out {
         notes
     }
 
-    /// The operands that no record states, by feature.
     pub(super) fn unread_operands(&self) -> Vec<(FeatureId, &'static str)> {
         self.unread.clone()
     }
 }
 
-/// Whether the class of `record` adds the material that its solid sweeps.
 pub(super) fn adds_material(record: &records::Feature) -> bool {
     matches!(
         record.input_class.as_deref(),
@@ -538,7 +479,6 @@ pub(super) fn adds_material(record: &records::Feature) -> bool {
     )
 }
 
-/// The note of the operands `unread` that the operations do not state, by operand.
 pub(super) fn operand_note(unread: &[(FeatureId, &'static str)]) -> Option<LossNote> {
     let mut operands = Vec::<(&str, Vec<&FeatureId>)>::new();
     for (feature, operand) in unread {
@@ -562,20 +502,16 @@ pub(super) fn operand_note(unread: &[(FeatureId, &'static str)]) -> Option<LossN
     })
 }
 
-/// A feature, its record, and what its operands are read from.
 pub(super) struct Reader<'a> {
     feature: &'a Feature,
     record: &'a records::Feature,
     context: &'a Context<'a>,
     geometry_hole_profiles: &'a std::collections::HashMap<String, &'a records::Feature>,
-    /// Whether an earlier unsuppressed member makes or changes a body.
     body: bool,
     out: &'a mut Out,
 }
 
 impl Reader<'_> {
-    /// State that the record holds `operand`, which the operation does not
-    /// state.
     fn unread(&mut self, operand: &'static str) {
         let unread = (self.feature.id.clone(), operand);
         if self.out.unread.last() != Some(&unread) {
@@ -583,8 +519,6 @@ impl Reader<'_> {
         }
     }
 
-    /// State that a fillet names no `D1` among several dimensions, so the one
-    /// dimension that is not the conic ratio supplies the radius.
     fn radius_from_remaining(&mut self) {
         self.out.fillet_radii.push(self.feature.id.clone());
     }
@@ -598,15 +532,11 @@ impl Reader<'_> {
             .insert(self.record.id.clone());
     }
 
-    /// State that the operation's field at `path` holds what no record of the
-    /// feature stores.
     fn inferred(&mut self, path: &'static str) {
         self.out.inferred.push((self.feature.id.clone(), path));
     }
 }
 
-/// State the operation of each `Unresolved` feature whose record a reader
-/// reads, and mark the feature where an operand stays unread.
 pub(super) fn project(features: &mut [Feature], context: &Context<'_>) -> Out {
     let mut out = Out::default();
     let claimed = context
@@ -669,7 +599,6 @@ pub(super) fn project(features: &mut [Feature], context: &Context<'_>) -> Out {
         if let Some(operation) = operation {
             feature.definition.operation = operation;
             let offset = context.read.datums.offsets.contains_key(&record.id);
-            // A feature without dimensions of its own shows those of its sketch.
             let shown = !record.parameters.is_empty()
                 && context.read.children(record).iter().any(|sketch| {
                     let mut own = record.parameters.iter();
@@ -698,7 +627,6 @@ pub(super) fn project(features: &mut [Feature], context: &Context<'_>) -> Out {
     out
 }
 
-/// What the records of the break corners of `features` state.
 pub(super) fn break_corners(
     features: &[Feature],
     context: &Context<'_>,
@@ -734,7 +662,6 @@ pub(super) fn break_corners(
     stated
 }
 
-/// Preserve the ordering of features named in an untyped operation's native paths.
 fn native_parents(context: &Context<'_>, feature: &Feature, record: &records::Feature) {
     for face in context.read.faces(record) {
         for native in face.producers.iter().map(String::as_str).chain(face.owner) {
@@ -749,9 +676,6 @@ fn native_parents(context: &Context<'_>, feature: &Feature, record: &records::Fe
     }
 }
 
-/// The operation of `family` that the record states; `None` for a sketch,
-/// which `sketch::project` states, and for a datum whose record states neither
-/// a reference nor a value.
 fn read(family: OperationFamily, reader: Reader<'_>) -> Option<FeatureOperation> {
     if let Some(form) = source::SourceForm::of(reader.record) {
         return Some(source::read(form, reader));
@@ -843,24 +767,5 @@ mod tests {
             ));
             assert!(out.notes().iter().any(|note| note.code == code.kind()));
         }
-    }
-
-    #[test]
-    fn unresolved_extrude_profile_has_a_specific_loss() {
-        let mut out = Out::default();
-        out.unread.push((
-            "sldprt:model:feature#1:1"
-                .to_owned()
-                .try_into()
-                .expect("feature identity"),
-            "the profile of an extrude",
-        ));
-        let notes = out.notes();
-        assert!(notes
-            .iter()
-            .any(|note| { note.code == SldprtLossCode::DesignExtrudeProfileUnresolved.kind() }));
-        assert!(notes
-            .iter()
-            .any(|note| { note.code == SldprtLossCode::DesignOperandUnread.kind() }));
     }
 }

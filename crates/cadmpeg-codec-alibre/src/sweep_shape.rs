@@ -21,39 +21,23 @@ use cadmpeg_ir::units::UnitVector3;
 use crate::history::{Curve, Frame, History, Operation, Sketch, SpatialCurve, Vec2};
 use crate::stored_body::{height, placed, StoredFace, Unproven};
 
-/// The equal parts of a profile curve, and of a piece of the path, whose ends
-/// are compared with a face. A grid of these points lies on one plane,
-/// cylinder, cone, sphere or torus only.
 const CURVE_PARTS: u32 = 8;
 const PATH_PARTS: u32 = 4;
-/// The greatest sine of the angle between two pieces of a path that meet
-/// without a corner.
 const SMOOTH_SINE: f64 = 1.0e-6;
 
-/// What the faces of a sweep show, where a section that keeps its angle to the
-/// path, with no twist and no scaling, gives every face.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct SweepShape {
-    /// Whether the path turns. A section that keeps its orientation gives the
-    /// same faces on a path that does not turn.
     pub(crate) turns: bool,
-    /// Whether a twist of the section would show. The turn of a circle or an
-    /// arc about its own axis stays on the same surface.
     pub(crate) twist_shows: bool,
-    /// The number of sharp corners of the path. The faces of the two pieces
-    /// beside each one meet with no further face.
     pub(crate) corners: usize,
 }
 
-/// One piece of a path.
 #[derive(Debug, Clone, Copy)]
 enum Piece {
     Line {
         start: Point3,
         end: Point3,
     },
-    /// The turn of `start` by `angle` about the line through `center` along
-    /// `axis`.
     Arc {
         start: Point3,
         end: Point3,
@@ -92,7 +76,6 @@ impl Piece {
         }
     }
 
-    /// The unit tangents at the start and at the end, along the piece.
     fn tangents(&self) -> Option<[Vector3; 2]> {
         match self {
             Self::Line { start, end } => {
@@ -117,8 +100,6 @@ impl Piece {
         }
     }
 
-    /// `point` of the section at the start of the piece, where the section is
-    /// at `share` of the piece.
     fn carry(&self, point: Point3, share: f64) -> Point3 {
         match self {
             Self::Line { start, end } => point + end.vector_from(*start).scale(share),
@@ -132,9 +113,6 @@ impl Piece {
     }
 }
 
-/// Compares the stored faces with the sweep of the sketch at `profile` along
-/// the sketches at `path`. Two lengths within `resolution` of each other are
-/// equal.
 pub(crate) fn prove(
     faces: &[StoredFace<'_>],
     history: &History,
@@ -147,8 +125,6 @@ pub(crate) fn prove(
     };
     let near = members(profile)?.concat().first().copied();
     let pieces = pieces(history, path, &profile.frame, near)?;
-    // One face holds one profile curve on one piece at most, so this bounds
-    // the work by the number of faces.
     let curves = profile
         .primitives
         .iter()
@@ -176,8 +152,6 @@ fn operation(history: &History, at: usize) -> Option<&Operation> {
     history.features.get(at).map(|feature| &feature.operation)
 }
 
-/// The curves of the path sketches in list order. A full circle starts where
-/// it meets the plane of the `profile`, on the side of `near`.
 fn pieces(
     history: &History,
     path: &[usize],
@@ -240,8 +214,6 @@ fn turn_of(center: Vec2, start: Vec2, end: Vec2) -> Option<f64> {
     Some(end.get() - start.get())
 }
 
-/// The full turn of a circle from the point where it meets the plane of the
-/// `profile`. Of the two such points, it is the one nearer to `near`.
 fn ring(
     frame: &Frame,
     center: Vec2,
@@ -253,7 +225,6 @@ fn ring(
         Unproven::Reason("a full circle of the path does not meet the plane of the profile");
     let normal = Vector3::from(profile.z);
     let middle = placed(frame, center);
-    // The height of the point at an angle is `rise + reach * cos(angle - top)`.
     let rise = height(profile, middle);
     let (along_x, along_y) = (
         radius * Vector3::from(frame.x).dot(normal),
@@ -278,17 +249,11 @@ fn ring(
     arc(frame, center, start, start)
 }
 
-/// The pieces of a path in the order that a sweep takes them.
 struct Route {
     pieces: Vec<Piece>,
-    /// Whether the last piece ends where the first one starts.
     closed: bool,
 }
 
-/// The path from each of its free ends that lies on the plane of the profile.
-/// A closed path starts at its joint on that plane that is nearest to `near`,
-/// in both directions. A path that branches or parts has no route. The route
-/// whose first piece comes first in the list is the first.
 fn routes(pieces: &[Piece], profile: &Frame, near: Option<Point3>, resolution: f64) -> Vec<Route> {
     let mut joints = PointGrid::<Point3, 3>::new(resolution);
     let ends = pieces
@@ -347,7 +312,6 @@ fn routes(pieces: &[Piece], profile: &Frame, near: Option<Point3>, resolution: f
         .collect()
 }
 
-/// The points of each curve of the profile.
 fn members(profile: &Sketch) -> Result<Vec<Vec<Point3>>, Unproven> {
     let shares = || (0..=CURVE_PARTS).map(|part| f64::from(part) / f64::from(CURVE_PARTS));
     let around = |center: Vec2, start: Vec2, turn: f64| {
@@ -397,9 +361,6 @@ fn members(profile: &Sketch) -> Result<Vec<Vec<Point3>>, Unproven> {
         .collect()
 }
 
-/// The turn of a section from the direction `before` a joint of the path to the
-/// one `after` it, about the line normal to both. `None` where the joint is no
-/// corner.
 fn corner(before: Vector3, after: Vector3) -> Result<Option<Turn>, Unproven> {
     let across = before.cross(after);
     let (sine, cosine) = (across.norm(), before.dot(after));
@@ -416,9 +377,6 @@ fn corner(before: Vector3, after: Vector3) -> Result<Option<Turn>, Unproven> {
 const BENT: Unproven =
     Unproven::Reason("a piece of the path has no direction, or turns straight back");
 
-/// Carries the profile along the path and gives each stored face to one curve
-/// of the profile on one piece, or to one end. A closed path has no end: the
-/// section comes back to its start.
 fn along(
     faces: &[StoredFace<'_>],
     profile: &Sketch,
@@ -449,8 +407,6 @@ fn along(
     let start = first.ends()[0];
     let [departs, _] = first.tangents().ok_or(BENT)?;
     let across = departs.dot(Vector3::from(profile.frame.z)).abs();
-    // Along the path, a circle at an angle to it is an ellipse, whose half axes
-    // are the radius and `across` times the radius.
     let twist_shows = !profile
         .primitives
         .iter()
@@ -534,7 +490,6 @@ fn along(
 }
 
 impl SweepShape {
-    /// What the faces show, as the end of the sentence of the loss.
     pub(crate) fn describe(&self) -> String {
         let orientation = if self.turns {
             "the section keeps its angle to the path"

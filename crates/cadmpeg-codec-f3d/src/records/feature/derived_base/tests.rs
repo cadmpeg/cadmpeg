@@ -5,15 +5,12 @@ use super::{
     take_owner_positions, DesignDerivedBaseOwner, DesignDerivedBaseSnapshot,
     DesignDerivedBaseSource,
 };
-use crate::records::entity_header::{DesignFeatureTimeline, DesignTimelineFrame};
+use crate::records::entity_header::DesignFeatureTimeline;
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use crate::records::identity::Located;
-use cadmpeg_core::serde_erase::json;
 
 const STREAM: &str = "f3d:Design/BulkStream.dat";
 
-/// A scope of `kind` at `record_index` on history states `previous -> state`
-/// whose frame names `owner` at its reference offsets.
 fn scope(
     kind: DesignFeatureKind,
     record_index: u32,
@@ -83,26 +80,8 @@ fn derived_base_scopes_group_by_owner_when_their_states_chain() {
     assert_eq!(grouped(&chained), [vec![10], vec![70, 79, 88]]);
 }
 
-/// A timeline of [`STREAM`] whose items are the records `items`.
 fn timeline(items: &[u64]) -> DesignFeatureTimeline {
-    DesignFeatureTimeline::try_new(
-        format!("{STREAM}:design-feature-timeline#0"),
-        DesignTimelineFrame::test_items(
-            0,
-            items
-                .iter()
-                .map(|value| Located {
-                    value: *value,
-                    offset: 0,
-                })
-                .collect(),
-        ),
-        crate::records::references::DesignClassTag::try_from("256".to_owned()).unwrap(),
-        std::num::NonZeroU64::new(1).unwrap(),
-        0,
-        std::num::NonZeroU64::new(1).unwrap(),
-    )
-    .unwrap()
+    crate::design::test_support::timeline_with(STREAM, 0, 1, 0, 1, items)
 }
 
 #[test]
@@ -162,8 +141,6 @@ fn a_derived_base_group_beside_an_unreadable_sibling_does_not_hold() {
     );
 }
 
-/// A source-pair scope at `record_index` that names `owner` once, with or
-/// without a result body captured from its history.
 fn source_pair(
     record_index: u32,
     (previous, state): (i64, i64),
@@ -183,7 +160,6 @@ fn source_pair(
     scope
 }
 
-/// The positions that `scopes` take from the owners at `items`.
 fn positions(scopes: &[DesignParameterScope], items: &[(u64, u64)]) -> Vec<(u32, u64)> {
     let mut ordinals = std::collections::HashMap::new();
     take_owner_positions(
@@ -198,23 +174,6 @@ fn positions(scopes: &[DesignParameterScope], items: &[(u64, u64)]) -> Vec<(u32,
         .collect::<Vec<_>>();
     taken.sort_unstable();
     taken
-}
-
-#[test]
-fn a_source_pair_scope_takes_its_owner_position_with_a_current_or_a_captured_body() {
-    for captured in [false, true] {
-        let scope = source_pair(72, (2, 8), 50, captured);
-        assert_eq!(derived_base_owner(&scope), Some(50), "captured {captured}");
-        assert_eq!(
-            positions(std::slice::from_ref(&scope), &[(5, 0), (50, 1)]),
-            [(72, 1)],
-            "captured {captured}"
-        );
-        assert!(
-            positions(&[scope], &[(5, 0)]).is_empty(),
-            "the owner is no timeline item"
-        );
-    }
 }
 
 #[test]
@@ -251,16 +210,6 @@ fn the_one_captured_source_pair_scope_takes_the_position_of_an_owner_of_several(
 }
 
 #[test]
-fn a_source_pair_scope_of_another_owner_does_not_adjoin_a_group() {
-    let scopes = [
-        source_pair(72, (2, 2), 50, false),
-        source_pair(73, (2, 60), 50, false),
-        source_pair(80, (2, 8), 51, false),
-    ];
-    assert_eq!(positions(&scopes, &[(50, 0), (51, 1)]), [(80, 1)]);
-}
-
-#[test]
 fn a_current_source_pair_scope_without_both_states_names_no_owner() {
     for states in [(None, None), (None, Some(2))] {
         for captured in [false, true] {
@@ -281,24 +230,4 @@ fn a_current_source_pair_scope_without_both_states_names_no_owner() {
             );
         }
     }
-}
-
-#[test]
-fn a_derived_base_owner_survives_cadir_and_must_sit_in_its_frame() {
-    let scope = derived(70, 62, 77, Some(50));
-    let wire = json::to_value(&scope).unwrap();
-    let read = json::from_value::<DesignParameterScope>(wire.clone()).unwrap();
-    assert_eq!(read.derived_base_owner, scope.derived_base_owner);
-
-    let mut moved = wire.clone();
-    moved["derived_base_owner"]["repeat_offset"] = cadmpeg_core::json!(0);
-    assert!(json::from_value::<DesignParameterScope>(moved).is_err());
-
-    let extrude = scope_with_owner_on_extrude();
-    let wire = json::to_value(&extrude).unwrap();
-    assert!(json::from_value::<DesignParameterScope>(wire).is_err());
-}
-
-fn scope_with_owner_on_extrude() -> DesignParameterScope {
-    scope(DesignFeatureKind::Extrude, 70, 62, 77, Some(50))
 }

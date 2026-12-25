@@ -66,7 +66,6 @@ mod relations;
 mod spatial;
 mod text;
 
-/// The restated sketches of a design.
 #[derive(Default)]
 pub(super) struct Sketches {
     pub(super) records: Vec<Sketch>,
@@ -75,12 +74,10 @@ pub(super) struct Sketches {
     pub(super) spatial: Vec<SpatialSketch>,
     pub(super) spatial_entities: Vec<SketchEntity<Spatial>>,
     pub(super) spatial_constraints: Vec<SketchConstraint<Spatial>>,
-    /// The `Driven` parameters minted for reference dimensions.
     pub(super) parameters: Vec<DesignParameter>,
 }
 
 impl Sketches {
-    /// Take the sketches of another design scope.
     pub(super) fn append(&mut self, mut scope: Self) {
         self.records.append(&mut scope.records);
         self.entities.append(&mut scope.entities);
@@ -93,13 +90,6 @@ impl Sketches {
     }
 }
 
-/// The members of a document that no item of a listing timeline lists, keyed
-/// by the document prefix of each: the owners of the planar and spatial
-/// sketches that no feature of `features` owns, and, in a document that is
-/// not `listing`, one of the prefixes of the documents whose streams list an
-/// item, its construction planes, axes, and points. A sketch's owner is the
-/// feature of `stored` that places the sketch, else a feature minted for it,
-/// and holds the sketch as its operation.
 pub(super) fn outside(
     sketches: &sketches::Sketches,
     stored: &[Stored<'_>],
@@ -171,7 +161,6 @@ pub(super) fn outside(
     out
 }
 
-/// The document prefix of the member that the record `native` was read from.
 fn prefix(native: Option<&str>) -> String {
     native
         .and_then(crate::ids::native_stream)
@@ -179,18 +168,13 @@ fn prefix(native: Option<&str>) -> String {
         .to_owned()
 }
 
-/// Whether `stored` is a construction plane, axis, point, or joint origin.
 pub(super) fn construction(stored: &Stored<'_>) -> bool {
     super::operation::family(&stored.scope.kind())
         == super::operation::Family::Typed(OperationFamily::Datum)
 }
 
-/// The timeline item whose result owner lists each sketch, by planar and
-/// spatial sketch id.
 pub(super) type Listed<'a> = HashMap<String, (&'a str, u64)>;
 
-/// The item of `scopes` whose result owner lists the sketch of each of
-/// `placements`.
 pub(super) fn listed<'a>(
     scopes: &'a [DesignParameterScope],
     placements: &[DesignSketchPlacement],
@@ -227,9 +211,6 @@ pub(super) fn listed<'a>(
     out
 }
 
-/// The feature of `features` that holds the sketch of each of `placements`, by
-/// the stream and the entity suffix of the sketch: the feature of `stored` that
-/// places the sketch, or the owner of an unlisted sketch.
 pub(super) fn owners<'a>(
     placements: &'a [DesignSketchPlacement],
     stored: &'a [Stored<'_>],
@@ -289,7 +270,9 @@ pub(super) fn hold(
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
     let items = &into.items;
-    if let Some(Container::Ordered { members, .. }) = into
+    if let Some(Container::Ordered {
+        members, folders, ..
+    }) = into
         .containers
         .iter_mut()
         .find(|container| matches!(container, Container::Ordered { .. }))
@@ -309,6 +292,13 @@ pub(super) fn hold(
                 .entry(index)
                 .or_default()
                 .push(Member::Feature(owner.id.clone()));
+        }
+        for (index, inserted) in before.iter().rev() {
+            for folder in folders.iter_mut() {
+                for _ in inserted {
+                    folder.insert_member(*index);
+                }
+            }
         }
         let mut ordered = Vec::with_capacity(members.len() + owners.len());
         for (index, member) in std::mem::take(members).into_iter().enumerate() {
@@ -335,9 +325,6 @@ pub(super) fn hold(
     Ok(())
 }
 
-/// The index of `members` that `owner` precedes, from the state that its
-/// scope tail stores in the history of a listed item: `None` where the tail
-/// names no state of a listed item.
 fn place(
     owner: &Feature,
     stored: &[Stored<'_>],
@@ -374,8 +361,6 @@ fn place(
     after
 }
 
-/// The index of the item of `members` whose result owner lists the sketch of
-/// `owner`.
 fn before_item(
     owner: &Feature,
     listed: &Listed<'_>,
@@ -396,8 +381,6 @@ fn before_item(
     })
 }
 
-/// The container of the sketches outside the timelines of the document at
-/// `prefix`.
 fn group_id(prefix: &str) -> ContainerId {
     let (namespace, _) = crate::ids::derived(
         &format!("f3d:{prefix}"),
@@ -409,8 +392,6 @@ fn group_id(prefix: &str) -> ContainerId {
     ))
 }
 
-/// The id of the feature minted to own the sketch `sketch`, its operation, in
-/// the scope of the archive member that the sketch was read from.
 fn minted(sketch: &str, operation: &FeatureOperation) -> FeatureId {
     let namespace = match operation {
         FeatureOperation::SpatialSketch(_) => {
@@ -427,11 +408,8 @@ fn minted(sketch: &str, operation: &FeatureOperation) -> FeatureId {
     )
 }
 
-/// The planar and the spatial sketch that each Sketch feature places, one of
-/// which the design states.
 pub(super) type Placed<'a> = HashMap<&'a FeatureId, &'a (SketchId, SpatialSketchId)>;
 
-/// A sketch and its records, in the order of their ids.
 pub(super) struct Held<'a, S, E, C> {
     sketch: &'a S,
     entities: Vec<&'a E>,
@@ -458,7 +436,6 @@ impl<'a, S, E, C> Held<'a, S, E, C> {
     }
 }
 
-/// The sketches of a document and the parameters that its records state.
 pub(super) struct Records<'a> {
     planar: HashMap<&'a SketchId, PlanarRecords<'a>>,
     spatial: HashMap<&'a SpatialSketchId, SpatialRecords<'a>>,
@@ -507,39 +484,27 @@ impl<'a> Records<'a> {
         }
     }
 
-    /// The quantity of the value that the record of `parameter` stores.
     fn stored_quantity(&self, parameter: &ParameterId) -> Option<Quantity> {
         Some(self.parameters.get(parameter)?.quantity()?.0)
     }
 
-    /// The value that the record of `parameter` stores, where it is one of
-    /// `quantity`.
     fn stored_value(&self, parameter: &ParameterId, quantity: Quantity) -> Option<FiniteReal> {
         let (of, value) = self.parameters.get(parameter)?.quantity()?;
         (of == quantity).then_some(value)
     }
 }
 
-/// What a sketch's relations read of its scope.
 pub(super) struct Scope<'a> {
     pub(super) placed: &'a Placed<'a>,
     pub(super) ctx: &'a DecodeContext<'a>,
     pub(super) records: &'a Records<'a>,
-    /// The point records each curve record names.
     pub(super) incidence: &'a Incidence,
-    /// The document's linear tolerance, in millimetres.
     pub(super) linear: f64,
-    /// The definition whose design holds the scope.
     pub(super) definition: &'a ProductDefinitionId,
-    /// The features that are members of an unordered container.
     pub(super) unordered: &'a BTreeSet<FeatureId>,
-    /// The design parameters of the scope.
     pub(super) parameters: &'a [&'a DesignParameter],
 }
 
-/// The curve records that each point record names as curves it stands on,
-/// read from the reverse incidence each point record stores, and the point
-/// records that store a sketch origin.
 #[derive(Default)]
 pub(super) struct Incidence {
     curves: HashMap<String, Vec<String>>,
@@ -552,7 +517,6 @@ pub(super) struct Incidence {
 /// The derivation record that made a point or curve record (§6.1).
 struct Derived {
     mode: DerivationMode,
-    /// The selection record of the picked model entities, or its resolved member record.
     source: u32,
     piece: Option<u32>,
 }
@@ -575,8 +539,6 @@ fn derivation_mode(derivation: &SketchDerivation) -> DerivationMode {
 }
 
 impl Incidence {
-    /// Record the derivation that made each result of `derivations`, among
-    /// the point and curve records `records` (identity and record index).
     pub(super) fn derive<'r>(
         &mut self,
         derivations: &[SketchDerivation],
@@ -633,8 +595,6 @@ impl Incidence {
         }
     }
 
-    /// The derivation of the entity whose record is `native_ref`, with its
-    /// source selected at `at`.
     fn derivation(&self, native_ref: Option<&str>, at: &Anchor) -> Option<Derivation> {
         let derived = self.derived.get(native_ref?)?;
         let mut source = super::read::record(derived.source);
@@ -651,9 +611,6 @@ impl Incidence {
         self.construction.get(native_ref?).copied()
     }
 
-    /// The incidence of the point records `points` (identity, the record
-    /// indexes of its incident curves, and whether it stores the sketch
-    /// origin) over the curve records `curves` (identity and record index).
     pub(super) fn new<'r>(
         curves: impl IntoIterator<Item = (&'r str, u32)>,
         points: impl IntoIterator<Item = (&'r str, &'r [u32], bool)>,
@@ -707,7 +664,6 @@ impl Incidence {
             .filter_map(|point| {
                 let flags = point.flags();
                 let stored = &flags[..point.stored_flags().len()];
-                // The version-11 curve point carries no override in the default free state.
                 if stored == [0; 8]
                     && incidence.curves.contains_key(&point.id)
                     && point.closure() == Some(SketchPointClosure::Selector0State1)
@@ -732,9 +688,6 @@ impl Incidence {
         options
     }
 
-    /// The standing of `point` as a point of `curve`: first where the
-    /// point's record names the curve's record, second where it names no
-    /// curve record, and none where it names other curve records only.
     fn standing(
         &self,
         curve: &sketches::SketchEntity,
@@ -764,9 +717,6 @@ impl Incidence {
     }
 }
 
-/// Restate the sketch of each feature of `features` that owns one: a feature
-/// whose operation is a sketch, or an unresolved Sketch feature that places a
-/// planar or a spatial sketch.
 pub(super) fn project(
     scope: &Scope<'_>,
     features: &mut [Feature],
@@ -819,8 +769,6 @@ pub(super) fn project(
     Ok(())
 }
 
-/// State `held` as the sketch of the feature `owner`, its plane an unread
-/// input and a selection of its records anchored at `anchor`.
 fn restate(
     owner: &FeatureId,
     held: &PlanarRecords<'_>,
@@ -991,7 +939,6 @@ fn restate(
     Ok(())
 }
 
-/// The derived entities of one sketch, for its losses.
 #[derive(Default)]
 struct DerivedEntities {
     entities: Vec<String>,
@@ -1022,8 +969,6 @@ impl DerivedEntities {
     }
 }
 
-/// Update or withdraw `design.sketch-derivation-source-native` notes after
-/// `state_picks::resolve` binds derivation sources to stored entering states.
 pub(crate) fn restate_derivation_sources(
     design: &cadmpeg_ir::document::Design,
     losses: &mut Vec<LossNote>,
@@ -1097,15 +1042,6 @@ pub(crate) fn restate_derivation_sources(
     *losses = updated;
 }
 
-/// The statement of `constraint` of the sketch of `owner`, which `stated`
-/// reads with its name, and whether it is a dimension that binds no design
-/// parameter of the scope.
-/// A native relation that names a parameter measures the quantity of that
-/// design parameter, else of the value its parameter record stores. A
-/// reference dimension whose parameter is no design parameter of the scope
-/// binds a `Driven` parameter minted for it, with the value its parameter
-/// record stores; one that cannot states no value. A native relation states
-/// an operand that names no entity in a selection anchored at `at`.
 fn relation(
     constraint: &sketches::SketchConstraint,
     (name, stated): (&str, &StatedRelation<'_, Planar>),
@@ -1148,22 +1084,13 @@ fn relation(
             .or_else(|| scope.records.stored_quantity(parameter)),
         _ => Some(stated.quantity().unwrap_or(Quantity::LENGTH)),
     });
-    let mut bound = parameter.is_none();
     let reference = constraint.driving == Some(false);
-    let value = parameter.zip(quantity).and_then(|(parameter, quantity)| {
-        bound = scope.parameters.iter().any(|candidate| {
-            &candidate.id == parameter && candidate.kind == Some(ValueKind::Quantity(quantity))
-        }) || out.parameters.iter().any(|minted| &minted.id == parameter)
-            || (reference && mint(parameter, quantity, owner, scope, out));
-        if bound {
-            ScalarDimension::bound(parameter.clone(), quantity)
-        } else if reference {
-            None
-        } else {
-            let stored = scope.records.stored_value(parameter, quantity)?;
-            ScalarDimension::literal(stored, quantity)
+    let (bound, value) = match (parameter, quantity) {
+        (Some(parameter), Some(quantity)) => {
+            dimension(parameter, quantity, reference, owner, scope, out)
         }
-    });
+        _ => (parameter.is_none(), None),
+    };
     let statement = stated
         .typed(points, value.as_ref(), reference)
         .or_else(|| relations::compound(kind, value.as_ref(), points))
@@ -1176,11 +1103,29 @@ fn relation(
     (statement, !bound)
 }
 
-/// Mint the `Driven` parameter `parameter` of `quantity` for a reference
-/// dimension of the sketch of `owner`, where no design parameter of the
-/// scope has its id. It has the name of its parameter record where no
-/// parameter of the scope has that name, and the value the record stores
-/// where it is one of `quantity`.
+fn dimension(
+    parameter: &ParameterId,
+    quantity: Quantity,
+    reference: bool,
+    owner: &FeatureId,
+    scope: &Scope<'_>,
+    out: &mut Sketches,
+) -> (bool, Option<ScalarDimension>) {
+    let bound = scope.parameters.iter().any(|candidate| {
+        &candidate.id == parameter && candidate.kind == Some(ValueKind::Quantity(quantity))
+    }) || out.parameters.iter().any(|minted| &minted.id == parameter)
+        || (reference && mint(parameter, quantity, owner, scope, out));
+    let value = if bound {
+        ScalarDimension::bound(parameter.clone(), quantity)
+    } else if reference {
+        None
+    } else {
+        let stored = scope.records.stored_value(parameter, quantity);
+        stored.and_then(|stored| ScalarDimension::literal(stored, quantity))
+    };
+    (bound, value)
+}
+
 fn mint(
     parameter: &ParameterId,
     quantity: Quantity,

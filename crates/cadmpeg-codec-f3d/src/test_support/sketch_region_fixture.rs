@@ -2,41 +2,34 @@
 //! Keyless BREP blobs that mix sketch-region and model bodies, and the snapshot
 //! Design body map that selects from them.
 
+use cadmpeg_asm::kernel_header::RefWidth;
 use cadmpeg_core::decode::u64_from_index;
 
+use super::smbh_geometry_fixture::{push_triangle_body, TriangleBodySpec};
 use super::smbh_header_fixture::smbh_header_prefix;
 use super::streams_fixture::design_metastream_with_records;
-use super::tokens_fixture::{
-    push_u8_string, t_dbl, t_end, t_ident, t_long, t_pos, t_ref, t_subident, t_vec,
-};
+use super::tokens_fixture::{push_u8_string, t_dbl, t_end, t_ident, t_long, t_ref, t_subident};
 use super::{indexed_header, lp_utf16};
 
-/// One triangular body. Body `i` of a stream lies at height `i` centimetres.
 #[derive(Clone, Copy)]
 pub(crate) struct TriangleBody {
-    /// Native body key; `-1` is the null key.
     pub(crate) key: i64,
-    /// Edges, of three, that store a `sketch_attrib_def` record.
     pub(crate) linked_edges: usize,
-    /// Whether the face stores an attribute.
     pub(crate) face_attribute: bool,
 }
 
-/// All edges linked and an unattributed face: a sketch region.
 pub(crate) const SKETCH_REGION: TriangleBody = TriangleBody {
     key: -1,
     linked_edges: 3,
     face_attribute: false,
 };
 
-/// No linked edge and an attributed face: an ordinary model body.
 pub(crate) const MODEL_BODY: TriangleBody = TriangleBody {
     key: -1,
     linked_edges: 0,
     face_attribute: true,
 };
 
-/// All edges linked and an attributed face: a surface made from a Sketch.
 pub(crate) const SKETCH_SURFACE: TriangleBody = TriangleBody {
     key: -1,
     linked_edges: 3,
@@ -45,12 +38,6 @@ pub(crate) const SKETCH_SURFACE: TriangleBody = TriangleBody {
 
 const RECORDS_PER_BODY: i64 = 18;
 
-fn null_prefix(r: &mut Vec<u8>) {
-    t_long(r, -1);
-    t_ref(r, -1);
-}
-
-/// A stream of the given bodies, each one face on its own plane.
 pub(crate) fn triangle_bodies_smbh(bodies: &[TriangleBody]) -> Vec<u8> {
     let mut r = Vec::new();
     t_ident(&mut r, "asmheader");
@@ -60,39 +47,9 @@ pub(crate) fn triangle_bodies_smbh(bodies: &[TriangleBody]) -> Vec<u8> {
     let mut attributes = Vec::new();
     for (ordinal, body) in bodies.iter().enumerate() {
         let ordinal = i64::try_from(ordinal).unwrap();
-        let at = |record: i64| ordinal * RECORDS_PER_BODY + record;
         let height = f64::from(u32::try_from(ordinal).unwrap());
-
-        t_ident(&mut r, "body");
-        t_ref(&mut r, -1);
-        t_long(&mut r, body.key);
-        t_ref(&mut r, -1);
-        t_ref(&mut r, at(2));
-        t_ref(&mut r, -1);
-        t_ref(&mut r, -1);
-        t_end(&mut r);
-
-        t_ident(&mut r, "region");
-        t_ref(&mut r, -1);
-        null_prefix(&mut r);
-        t_ref(&mut r, -1);
-        t_ref(&mut r, at(3));
-        t_ref(&mut r, at(1));
-        t_end(&mut r);
-
-        t_ident(&mut r, "shell");
-        t_ref(&mut r, -1);
-        null_prefix(&mut r);
-        t_ref(&mut r, -1);
-        t_ref(&mut r, -1);
-        t_ref(&mut r, at(4));
-        t_ref(&mut r, -1);
-        t_ref(&mut r, at(2));
-        t_end(&mut r);
-
-        t_ident(&mut r, "face");
-        if body.face_attribute {
-            t_ref(&mut r, next_attribute);
+        let face_attr = if body.face_attribute {
+            let attr = next_attribute;
             next_attribute += 1;
             let mut record = Vec::new();
             t_subident(&mut record, "ATTRIB_CUSTOM");
@@ -103,56 +60,14 @@ pub(crate) fn triangle_bodies_smbh(bodies: &[TriangleBody]) -> Vec<u8> {
             t_dbl(&mut record, 1_579_392_000_000_007.0);
             t_end(&mut record);
             attributes.push(record);
+            attr
         } else {
-            t_ref(&mut r, -1);
-        }
-        null_prefix(&mut r);
-        t_ref(&mut r, -1);
-        t_ref(&mut r, at(5));
-        t_ref(&mut r, at(3));
-        t_ref(&mut r, -1);
-        t_ref(&mut r, at(6));
-        r.push(0x0b);
-        r.push(0x0b);
-        t_end(&mut r);
-
-        t_ident(&mut r, "loop");
-        t_ref(&mut r, -1);
-        null_prefix(&mut r);
-        t_ref(&mut r, -1);
-        t_ref(&mut r, at(7));
-        t_ref(&mut r, at(4));
-        t_end(&mut r);
-
-        t_subident(&mut r, "plane");
-        t_ident(&mut r, "surface");
-        t_ref(&mut r, -1);
-        null_prefix(&mut r);
-        t_pos(&mut r, [0.0, 0.0, height]);
-        t_vec(&mut r, [0.0, 0.0, 1.0]);
-        t_vec(&mut r, [1.0, 0.0, 0.0]);
-        r.push(0x0b);
-        t_end(&mut r);
-
-        for (next, prev, edge) in [(8, 9, 10), (9, 7, 11), (7, 8, 12)] {
-            t_ident(&mut r, "coedge");
-            t_ref(&mut r, -1);
-            null_prefix(&mut r);
-            t_ref(&mut r, at(next));
-            t_ref(&mut r, at(prev));
-            t_ref(&mut r, -1);
-            t_ref(&mut r, at(edge));
-            r.push(0x0b);
-            t_ref(&mut r, at(5));
-            t_long(&mut r, 0);
-            t_ref(&mut r, -1);
-            t_end(&mut r);
-        }
-
-        for (edge, (start, end)) in [(13, 14), (14, 15), (15, 13)].into_iter().enumerate() {
-            t_ident(&mut r, "edge");
+            -1
+        };
+        let mut edge_attrs = [-1; 3];
+        for (edge, slot) in edge_attrs.iter_mut().enumerate() {
             if edge < body.linked_edges {
-                t_ref(&mut r, next_attribute);
+                *slot = next_attribute;
                 next_attribute += 1;
                 let mut record = Vec::new();
                 t_subident(&mut record, "ATTRIB_CUSTOM");
@@ -164,38 +79,20 @@ pub(crate) fn triangle_bodies_smbh(bodies: &[TriangleBody]) -> Vec<u8> {
                 }
                 t_end(&mut record);
                 attributes.push(record);
-            } else {
-                t_ref(&mut r, -1);
             }
-            null_prefix(&mut r);
-            t_ref(&mut r, at(start));
-            t_dbl(&mut r, 0.0);
-            t_ref(&mut r, at(end));
-            t_dbl(&mut r, 1.0);
-            t_ref(&mut r, -1);
-            t_ref(&mut r, -1);
-            r.push(0x0b);
-            push_u8_string(&mut r, "unknown");
-            t_end(&mut r);
         }
-
-        for (edge, index_flag, point) in [(10, 0, 16), (10, 1, 17), (12, 0, 18)] {
-            t_ident(&mut r, "vertex");
-            t_ref(&mut r, -1);
-            null_prefix(&mut r);
-            t_ref(&mut r, at(edge));
-            t_long(&mut r, index_flag);
-            t_ref(&mut r, at(point));
-            t_end(&mut r);
-        }
-
-        for [x, y] in [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]] {
-            t_ident(&mut r, "point");
-            t_ref(&mut r, -1);
-            null_prefix(&mut r);
-            t_pos(&mut r, [x, y, height]);
-            t_end(&mut r);
-        }
+        push_triangle_body(
+            &mut r,
+            ordinal * RECORDS_PER_BODY + 1,
+            RefWidth::Eight,
+            &TriangleBodySpec {
+                key: body.key,
+                face_attr,
+                points: [[0.0, 0.0, height], [1.0, 0.0, height], [0.0, 1.0, height]],
+                edge_attrs,
+                ..Default::default()
+            },
+        );
     }
     for record in attributes {
         r.extend_from_slice(&record);
@@ -206,8 +103,6 @@ pub(crate) fn triangle_bodies_smbh(bodies: &[TriangleBody]) -> Vec<u8> {
     out
 }
 
-/// A Design stream whose one snapshot body map names `blob` and holds `pairs`
-/// of `(selector, entity)`.
 pub(crate) fn snapshot_map_design(blob: &str, pairs: &[(u64, u64)]) -> (Vec<u8>, Vec<u8>) {
     const CARRIER: u64 = 900;
     const CONTAINER: u64 = 700;

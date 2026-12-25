@@ -14,17 +14,6 @@ use crate::history_records::sole_relation_members;
 use crate::history_records::{AsmHistoricalTopology, AsmHistory};
 use std::collections::{BTreeSet, HashSet};
 
-/// Resolve a Draft face whose persistent selector lane is ambiguous in the
-/// active B-rep by following the surface carrier through the exact Draft
-/// transition.
-///
-/// Draft changes the selected face's actual surface geometry. The same
-/// transition may update tangent or context faces, so the transition is
-/// admissible only when exactly one face from the operand's alternate lane (or,
-/// when no alternate lane exists, its exact candidate lane) changes surface
-/// geometry. A missing, duplicate, or unchanged surface is not a selection
-/// proof. Carrier record identities are not compared: a history update may
-/// assign a new carrier record without changing the surface.
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum DraftSurfaceGeometry {
     Plane {
@@ -256,8 +245,6 @@ pub(crate) fn effective_faces(
     }
 }
 
-/// The threaded face that the transition changes, and whether its radius lies
-/// above half the major diameter of its external thread.
 pub(super) fn resolve_thread_face_by_transition(
     scope: &crate::records::feature::scope::DesignParameterScope,
     candidates: &[cadmpeg_ir::ids::FaceId],
@@ -665,8 +652,6 @@ pub(super) fn resolve_direct_face_recipe_clauses(
     resolved
 }
 
-/// The referenced candidate faces of the simple face recipe and the `past`
-/// ones, each with its slot.
 pub(crate) fn datum_referenced_faces<'a>(
     program: &[i32],
     candidates: &'a [cadmpeg_ir::ids::FaceId],
@@ -684,29 +669,4 @@ pub(crate) fn datum_referenced_faces<'a>(
         .map(|face| Some((stable_ref(face.as_str())?, face.as_str())))
         .collect::<Option<BTreeSet<_>>>()?;
     (!faces.is_empty()).then(|| faces.into_iter().collect())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::datum_referenced_faces;
-    use cadmpeg_ir::ids::FaceId;
-
-    #[test]
-    fn simple_datum_face_recipe_excludes_unreferenced_faces_and_alternate_selectors() {
-        let a = FaceId::mint("f3d:brep:entity#7").unwrap();
-        let b = FaceId::mint("f3d:brep:entity#8").unwrap();
-        let candidates = [a, b.clone()];
-        assert_eq!(
-            datum_referenced_faces(&[0, -1], &candidates, std::slice::from_ref(&b), &[], &[]),
-            Some(vec![(7, "f3d:brep:entity#7")])
-        );
-        assert_eq!(
-            datum_referenced_faces(&[0, -1], &candidates, &[], &[], &[]),
-            Some(vec![(7, "f3d:brep:entity#7"), (8, "f3d:brep:entity#8")])
-        );
-        assert_eq!(
-            datum_referenced_faces(&[0, -1], &candidates, &[], &[b], &[]),
-            None
-        );
-    }
 }

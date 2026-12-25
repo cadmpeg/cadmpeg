@@ -62,18 +62,15 @@ pub(crate) struct Graph {
     pub(crate) providers: Vec<GuiViewProviderRecord>,
     pub(crate) properties: Vec<GuiPropertyRecord>,
     pub(crate) losses: Vec<LossNote>,
-    /// `GuiDocument.xml` given up whole, for the caller to commit.
     pub(crate) given_up: Option<GivenUpPart>,
 }
 
 pub(crate) struct GuiSources<'a, 'b> {
     pub(crate) entries: &'a BTreeMap<String, View<'b>>,
-    /// The entries of [`compared_shape_entries`] that `entries` does not hold.
     pub(crate) shapes: &'a BTreeMap<String, Vec<u8>>,
     pub(crate) objects: &'a [ObjectRecord],
     pub(crate) properties: &'a [PropertyRecord],
     pub(crate) payloads: &'a [ShapePayloadMeta],
-    /// Shape properties skipped with their stored states.
     pub(crate) discarded: &'a [&'a PropertyRecord],
     pub(crate) topology_occurrences: &'a [TopologyOccurrence],
     pub(crate) requires_alpha_conversion: bool,
@@ -85,8 +82,6 @@ pub(crate) fn transfer(
     bytes: &[u8],
     sources: &GuiSources<'_, '_>,
 ) -> Result<Graph, CodecError> {
-    // These errors arise before the transfer changes `ir`: the entry is not
-    // UTF-8 XML, or it passes a bound of the XML reader.
     match transfer_xml(ctx, ir, bytes, sources) {
         Err(error @ (CodecError::Malformed(_) | CodecError::Truncated { .. })) => {
             source_only_graph(ctx, bytes, None, Cause::Unreadable, error)
@@ -98,9 +93,6 @@ pub(crate) fn transfer(
     }
 }
 
-/// The graph of a `GuiDocument.xml` the decoder could not read: one
-/// document record with no state, and the entry given up as a part for
-/// `cause`.
 fn source_only_graph(
     ctx: &DecodeContext<'_>,
     bytes: &[u8],
@@ -341,7 +333,6 @@ fn transfer_schema_one(
             ];
             let side = |name: &str| entries.get(values.get(name)?.attribute("file")?).copied();
             let indexed = lists.iter().filter_map(|name| side(name)).any(|mut view| {
-                // A legacy material list can prefix the count with a negative version.
                 matches!(view.i32_le(), Some(n) if n > 1 || (n < 0 && view.u32_le().is_some_and(|count| count > 1)))
             });
             let primitive = [
@@ -636,7 +627,6 @@ fn transfer_schema_one(
     Ok((graph, plan))
 }
 
-/// The provenance of a stored view-provider property.
 fn property_record_provenance(property: &GuiPropertyRecord) -> SourceProvenance {
     SourceProvenance::in_stream(
         "fcstd",

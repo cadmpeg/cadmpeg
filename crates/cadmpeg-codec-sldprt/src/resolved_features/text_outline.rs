@@ -8,19 +8,10 @@ use cadmpeg_ir::units::FinitePoint2;
 
 use crate::carchive::reader::WalkedText;
 
-/// The segment kind of a line between two points.
 const LINE: u32 = 1;
 
-/// The segment kind of a natural cubic spline through its points.
 const SPLINE: u32 = 2;
 
-/// The curves of each closed loop of `text`'s outline, in stored order, its
-/// points moved to their character and mapped by `project`. `None` for a text
-/// that is not on a path, whose outline has no known placement, and where the
-/// record leaves a loop's owner, plane, closure or curve open. `walked` holds
-/// the texts of the same stream: a character format holds the glyphs of one
-/// content, so a format that texts of different content share states no
-/// outline for them.
 pub(super) fn curves(
     text: &WalkedText,
     walked: &[WalkedText],
@@ -81,8 +72,6 @@ pub(super) fn curves(
     loop_counts.next().is_none().then_some(loops)
 }
 
-/// The natural cubic spline through `points` over their chord lengths. `None`
-/// for two equal neighbors.
 fn natural_spline(points: &[Point2]) -> Option<PcurveNurbs> {
     let chords: Vec<_> = points
         .windows(2)

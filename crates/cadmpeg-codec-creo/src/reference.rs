@@ -11,13 +11,6 @@ use cadmpeg_ir::scalar::{FiniteReal, PositiveLength, PositiveReal};
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::UnitVector3;
 
-/// Bounds the stored lengths and the normalized dot product of a conic local system's two
-/// stored directions.
-///
-/// This is not the admission of [`cadmpeg_ir::units::OrthonormalFrame3::new`], which gates the
-/// same shape at the same value. That admission takes the dot product of the stored pair, where
-/// this site takes it of the normalized pair, so the two bounds differ by the product of the
-/// stored lengths.
 const EPS_ELLIPSE_FRAME_ORTHONORMAL: f64 = 1.0e-9;
 const EPS_ENDPOINT_AGREEMENT: f64 = 1.0e-9;
 const EPS_RADIUS_AGREEMENT: f64 = 1.0e-9;
@@ -28,30 +21,20 @@ const EPS_LINE_NONZERO: f64 = 1.0e-12;
 const EPS_CIRCLE_NORMAL_NONZERO: f64 = 1.0e-12;
 const EPS_DIAMETER_PLANAR: f64 = 1.0e-10;
 
-/// Stored reference-line family.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum ReferenceLineKind {
-    /// Planar `entity(line)` record.
     Line,
-    /// Spatial `line3d` record with a stored original length.
     Line3d {
-        /// Canonical entity identifier repeated across the row boundary.
         entity_id: u32,
-        /// Stored `orig_len` in source units, equal to the endpoint distance.
         original_length: PositiveReal,
     },
 }
 
-/// One finite model-space line entity.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ReferenceLine {
-    /// Native entity family.
     kind: ReferenceLineKind,
-    /// First endpoint in model coordinates.
     start: FinitePoint3,
-    /// Second endpoint in model coordinates.
     end: FinitePoint3,
-    /// Byte offset of the positional row in its section.
     pub(crate) offset: usize,
 }
 
@@ -95,7 +78,6 @@ impl ReferenceLine {
     }
 }
 
-/// Source form used to admit a circle center.
 #[derive(Clone, Copy)]
 pub(crate) enum ReferenceCircleCenter {
     Stored(FinitePoint3),
@@ -108,22 +90,14 @@ enum CircleCenter {
     EndpointMidpoint(FinitePoint3),
 }
 
-/// One circular reference entity reconstructed from a positional row.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ReferenceCircle {
-    /// Canonical entity identifier repeated across the row boundary.
     pub(crate) entity_id: u32,
-    /// Circle center in model coordinates.
     center: CircleCenter,
-    /// Circle radius.
     radius: PositiveLength,
-    /// Unit circle-plane normal.
     axis: UnitVector3,
-    /// First stored endpoint.
     start: FinitePoint3,
-    /// Second stored endpoint.
     end: FinitePoint3,
-    /// Byte offset of the positional row in its section.
     pub(crate) offset: usize,
 }
 
@@ -215,14 +189,12 @@ impl ReferenceCircle {
     }
 }
 
-/// Native conic discriminator, with the ellipse code classified explicitly.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ConicType {
     Ellipse,
     Other(OtherConicType),
 }
 
-/// A conic code other than the ellipse discriminator.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct OtherConicType(u32);
 
@@ -244,51 +216,30 @@ impl serde::Serialize for ConicType {
     }
 }
 
-/// One named model-reference conic record.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ReferenceConic {
-    /// Entity identifier in the conic list.
     pub(crate) entity_id: u32,
-    /// Stored conic type discriminator.
     pub(crate) type_id: ConicType,
-    /// Stored orientation selector.
     pub(crate) flip: u32,
-    /// First stored endpoint in model coordinates.
     pub(crate) start: FinitePoint3,
-    /// Second stored endpoint in model coordinates.
     pub(crate) end: FinitePoint3,
-    /// First stored conic parameter, when its scalar form is defined.
     pub(crate) parameter_start: Option<FiniteReal>,
-    /// Second stored conic parameter, when its scalar form is defined.
     pub(crate) parameter_end: Option<FiniteReal>,
-    /// First stored conic coefficient.
     pub(crate) coefficient_1: FiniteReal,
-    /// Second stored conic coefficient.
     pub(crate) coefficient_2: FiniteReal,
-    /// Twelve decoded local-system slots, when the body is complete.
     pub(crate) local_system: Option<cadmpeg_ir::units::FiniteVector<12>>,
-    /// Exact bytes from the `id` value through the local-system body.
     pub(crate) body: Vec<u8>,
-    /// Byte offset of the named conic list record.
     pub(crate) offset: usize,
 }
 
-/// Complete model-space ellipse derived from a conic record.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ReferenceEllipse {
-    /// Canonical identifier of the source conic entity.
     pub(crate) source_entity_id: u32,
-    /// Ellipse center.
     center: FinitePoint3,
-    /// Unit normal of the ellipse plane.
     axis: UnitVector3,
-    /// Unit direction of the semi-major axis.
     major_direction: UnitVector3,
-    /// Semi-major radius.
     major_radius: PositiveLength,
-    /// Semi-minor radius.
     minor_radius: PositiveLength,
-    /// Source conic byte offset.
     pub(crate) offset: usize,
 }
 
@@ -335,8 +286,6 @@ impl ReferenceEllipse {
     }
 }
 
-/// Derive every ellipse whose conic frame, radii, and endpoints independently
-/// satisfy one model-space equation.
 pub(crate) fn ellipse_carriers(conics: &[ReferenceConic]) -> Vec<ReferenceEllipse> {
     let mut result = Vec::new();
     for conic in conics {
@@ -586,9 +535,6 @@ fn conic_point_at(
     Some((FinitePoint3::new(values.into())?, cursor.pos()))
 }
 
-/// One decoded run of conic local-frame slots: the axis marker `18 e5` emits
-/// `[0, 1, 0]`, a bare `18` zero marker emits `[0]`, and a frame coordinate
-/// emits its single value.
 struct ConicFrameRun {
     slots: [f64; 3],
     len: usize,
@@ -611,16 +557,6 @@ impl ConicFrameRun {
     }
 }
 
-/// Decode one conic local-frame slot run at `offset`.
-///
-/// - `18 e5`: axis marker, emits `[0, 1, 0]` and consumes two bytes.
-/// - `18` at end of body: zero marker, emits `[0]` and consumes one byte.
-/// - `18` followed by a frame coordinate: zero marker, emits `[0]` and
-///   consumes only the `18` (the coordinate is left for the next run).
-/// - otherwise: a frame coordinate, emitting its value.
-///
-/// Returns `None` only when no arm applies, aborting the frame walk exactly as
-/// the original trailing `frame_coordinate(cursor)?` did.
 fn conic_frame_run(
     data: &[u8],
     offset: usize,
@@ -706,11 +642,6 @@ fn named_conic_local_system(
     }
 }
 
-/// Decode the named entity that establishes each `ent_list(conic)` schema.
-///
-/// The coefficients and parameter fields remain stored conic semantics; this
-/// function does not classify the record as an ellipse, parabola, or
-/// hyperbola.
 pub(crate) fn named_conics(payload: &[u8]) -> Vec<ReferenceConic> {
     const LIST: &[u8] = b"ent_list(conic)\0";
     const NEXT_LIST: &[u8] = b"\xe0\x00ent_list(";
@@ -986,7 +917,6 @@ fn positional_conic_body(
     }))
 }
 
-/// Decode complete positional rows following an `ent_list(conic)` schema.
 pub(crate) fn positional_conics(
     payload: &[u8],
     unresolved_flip_prefix: &mut bool,
@@ -1006,7 +936,6 @@ pub(crate) fn positional_conics(
     Ok(result)
 }
 
-/// Decode every complete positional `entity(line)` row.
 pub(crate) fn lines(payload: &[u8]) -> Vec<ReferenceLine> {
     const PROTOTYPE: &[u8] = b"ent_list(line)\0";
     const LIST: &[u8] = b"\xe0\x00ent_list(";
@@ -1037,7 +966,7 @@ pub(crate) fn lines(payload: &[u8]) -> Vec<ReferenceLine> {
             if starts.is_empty()
                 || match start.checked_sub(1) {
                     Some(before) => payload.get(before) == Some(&0xe3),
-                    None => false, // Position zero has no preceding row marker.
+                    None => false,
                 }
             {
                 starts.push(start);
@@ -1118,8 +1047,6 @@ struct EntityListRow<'a> {
     body: &'a [u8],
 }
 
-/// Positional rows of every entity list that `list` names, in payload order.
-/// Each body ends at the next row header or at the next entity list.
 fn entity_list_rows<'a>(payload: &'a [u8], list: &[u8]) -> Vec<EntityListRow<'a>> {
     const NEXT_LIST: &[u8] = b"\xe0\x00ent_list(";
     let mut rows = Vec::new();
@@ -1184,8 +1111,6 @@ fn matching_row_id(payload: &[u8], close: usize, id: u32) -> bool {
         })
 }
 
-/// Decode complete positional `line3d` rows whose endpoint distance equals
-/// their stored original length.
 pub(crate) fn line3d_lines(payload: &[u8]) -> Vec<ReferenceLine> {
     let cache = ScalarCache::from_section(payload);
     let mut result = Vec::new();
@@ -1299,9 +1224,6 @@ fn arc_z_fields(body: &[u8], cache: &ScalarCache, entity_id: u32) -> Option<Refe
     candidates.next().is_none().then_some(circle)
 }
 
-/// Decode complete positional `arc_z` rows whose stored center, radius, and
-/// endpoints satisfy the model-Z circle equation. Diameter-compressed rows
-/// derive the center from their endpoint midpoint.
 pub(crate) fn arc_z_circles(payload: &[u8]) -> Vec<ReferenceCircle> {
     let cache = ScalarCache::from_section(payload);
     let mut result = Vec::new();

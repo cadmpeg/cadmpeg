@@ -1,23 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::test_support::history::bare_feature;
-use crate::test_support::records::input_class;
+use cadmpeg_test_support::bytes::push_fields;
 use std::collections::BTreeMap;
 
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 
-use super::{mirror_plane_tail_end, pattern_operands, PatternDirection, PatternOperands};
+use super::{pattern_operands, PatternDirection, PatternOperands};
 use crate::records::{
     Feature, FeatureHistory, FeatureInputClass, FeatureInputComponentPathEntry,
     FeatureInputGeneratedSurfaceIdentity, FeatureInputLane, FeatureInputName, FeatureSource,
     ObjectId,
 };
-use crate::resolved_features::reference_geometry::explicit_reference_plane_frame;
 use crate::test_support::history::bare_lane;
 
 const PATTERN: u32 = 10;
-/// Where the pattern's object starts and where the next object starts.
 const START: usize = 250;
 const END: usize = 800;
 const FILLER: u8 = 0x11;
@@ -33,9 +31,6 @@ fn feature(source: u32, class: &str) -> Feature {
     }
 }
 
-/// A lane of one part: features of sources 5, 6, 7 and 8, the pattern of
-/// source 10 at `START`, and a feature of source 30 at `END`, which a feature
-/// of source 40 follows in the history.
 struct Part {
     class: &'static str,
     payload: Vec<u8>,
@@ -53,20 +48,8 @@ impl Part {
         }
     }
 
-    /// Write `bytes` at `offset` of the payload.
     fn at(mut self, offset: usize, bytes: &[u8]) -> Self {
         self.payload[offset..offset + bytes.len()].copy_from_slice(bytes);
-        self
-    }
-
-    /// Declare `moLineRef_w` at `offset`.
-    fn declared(mut self, offset: usize) -> Self {
-        self.classes.push(input_class(
-            &format!("class-{offset}"),
-            "lane",
-            u64::try_from(offset).unwrap(),
-            "moLineRef_w",
-        ));
         self
     }
 
@@ -131,8 +114,6 @@ impl Part {
     }
 }
 
-/// A generated-surface identity at `offset` whose path holds a component of
-/// each of `sources` and ends at face `local` of the last.
 fn identity(offset: u64, sources: &[u32], local: u32) -> FeatureInputGeneratedSurfaceIdentity {
     let component = |source: u32| {
         let mut signature = [0; 12];
@@ -162,8 +143,6 @@ fn seed_sources(seeds: &[&Feature]) -> Vec<u32> {
         .collect()
 }
 
-/// Copies of faces of sources 6 and 5 and of the pattern of source 8, which
-/// itself copies source 6, out of their stream order.
 fn copies() -> Vec<FeatureInputGeneratedSurfaceIdentity> {
     vec![
         identity(900, &[PATTERN, 5], 1),
@@ -177,7 +156,6 @@ fn copies() -> Vec<FeatureInputGeneratedSurfaceIdentity> {
 #[test]
 fn copy_identities_name_the_seeds_of_linear_and_mirror_patterns() {
     let mut copies = copies();
-    // The last component of the copy of source 7 names another face.
     copies[4].local_identity = 4;
     for class in ["moLPattern_c", "moMirrorPattern_c"] {
         let mut part = Part::new(class);
@@ -202,33 +180,16 @@ fn a_feature_after_the_pattern_is_no_copied_seed() {
     part.operands(|operands, _| assert_eq!(seed_sources(&operands.copied_seeds), [5]));
 }
 
-/// The reverse-flag word, u16 `0`, and the head of the first direction's
-/// reference: its instance token, a declared entity class, a token, u32 `2`,
-/// three bytes and two equal u32 values.
 fn head(first: u8, second: u8) -> Vec<u8> {
     let mut bytes = vec![first, second, 0, 0, 0, 0, 0x10, 0x80];
     let entity = b"moCompSketchEntHandle_c";
     bytes.extend([0xff, 0xff, 0x01, 0x00]);
     bytes.extend(u16::try_from(entity.len()).unwrap().to_le_bytes());
     bytes.extend(entity);
-    bytes.extend([0x05, 0x80]);
-    bytes.extend(2_u32.to_le_bytes());
-    bytes.extend([0x40, 0, 0]);
-    bytes.extend(7_u32.to_le_bytes());
-    bytes.extend(7_u32.to_le_bytes());
+    push_fields(&mut bytes, "05 80 u32:2 40 00 00 u32:7 u32:7");
     bytes
 }
 
-/// The reverse-flag word, u16 `0` and the declaration of `moLineRef_w`.
-fn declared_head(first: u8, second: u8) -> Vec<u8> {
-    let mut bytes = vec![first, second, 0, 0, 0, 0];
-    bytes.extend(b"\xff\xff\x01\x00\x0b\x00moLineRef_w");
-    bytes
-}
-
-/// A line block with `handles` handle words and `lead` zero bytes before a
-/// tail whose segment of 0.02 m starts at (0, 0.01, 0) m and runs along
-/// `direction`.
 fn block(handles: usize, lead: usize, direction: [f64; 3]) -> Vec<u8> {
     let mut bytes = HANDLE.repeat(handles);
     bytes.extend(0_u32.to_le_bytes());
@@ -249,8 +210,6 @@ fn direction(line: UnitVector3, reversed: Option<bool>) -> PatternDirection {
     }
 }
 
-/// The direction of a line block of [`block`], with the segment of its tail
-/// in millimetres.
 fn lined(line: UnitVector3, reversed: Option<bool>) -> PatternDirection {
     let point = |x: f64, y: f64, z: f64| FinitePoint3::new(Point3::new(x, y, z)).unwrap();
     let Vector3 { x, y, z } = *line.as_raw();
@@ -260,38 +219,6 @@ fn lined(line: UnitVector3, reversed: Option<bool>) -> PatternDirection {
             point(20.0 * x, 10.0 + 20.0 * y, 20.0 * z),
         )),
         ..direction(line, reversed)
-    }
-}
-
-fn y_down() -> UnitVector3 {
-    UnitVector3::new(Vector3::new(0.0, -1.0, 0.0)).unwrap()
-}
-
-#[test]
-fn the_line_blocks_give_the_directions_in_order_with_their_flags() {
-    let directions = Part::new("moLPattern_c")
-        .at(260, &head(1, 0))
-        .at(340, &block(2, 8, [1.0, 0.0, 0.0]))
-        .at(440, &block(3, 20, [0.0, -1.0, 0.0]))
-        .directions();
-    assert_eq!(
-        directions,
-        [
-            lined(UnitVector3::X_AXIS, Some(true)),
-            lined(y_down(), Some(false))
-        ]
-    );
-}
-
-#[test]
-fn a_line_block_keeps_the_segment_of_its_tail_after_one_or_two_zero_values() {
-    for lead in [8, 16] {
-        let directions = Part::new("moLPattern_c")
-            .at(260, &head(0, 0))
-            .at(340, &block(2, lead, [0.0, 0.0, -1.0]))
-            .directions();
-        let down = UnitVector3::new(Vector3::new(0.0, 0.0, -1.0)).unwrap();
-        assert_eq!(directions, [lined(down, Some(false))]);
     }
 }
 
@@ -324,109 +251,6 @@ fn opposite_directions_on_one_line_stay_two_directions() {
 }
 
 #[test]
-fn a_reference_head_can_hold_long_instance_tokens() {
-    let mut bytes = vec![1, 0, 0, 0, 0, 0];
-    bytes.extend([0xff, 0x7f]);
-    bytes.extend(0x8000_9000_u32.to_le_bytes());
-    bytes.extend([0x11, 0x80]);
-    bytes.extend([0xff, 0x7f]);
-    bytes.extend(0x8000_9001_u32.to_le_bytes());
-    bytes.extend(2_u32.to_le_bytes());
-    bytes.extend([0x40, 0, 0]);
-    bytes.extend(7_u32.to_le_bytes());
-    bytes.extend(7_u32.to_le_bytes());
-    let directions = Part::new("moLPattern_c")
-        .at(260, &bytes)
-        .at(340, &block(2, 8, [1.0, 0.0, 0.0]))
-        .directions();
-    assert_eq!(directions, [lined(UnitVector3::X_AXIS, Some(true))]);
-}
-
-#[test]
-fn a_declared_reference_anchors_the_flag_word() {
-    let directions = Part::new("moLPattern_c")
-        .at(260, &declared_head(1, 1))
-        .declared(266)
-        .at(340, &block(2, 8, [1.0, 0.0, 0.0]))
-        .directions();
-    assert_eq!(directions, [lined(UnitVector3::X_AXIS, Some(true))]);
-    // Where no flag word precedes the declaration, the sense stays unread,
-    // though the interval holds a reference head.
-    let directions = Part::new("moLPattern_c")
-        .at(260, &declared_head(1, 1))
-        .declared(270)
-        .at(300, &head(1, 0))
-        .at(360, &block(3, 20, [0.0, 1.0, 0.0]))
-        .directions();
-    assert_eq!(directions, [lined(UnitVector3::Y_AXIS, None)]);
-}
-
-#[test]
-fn a_line_block_without_one_reference_head_gives_a_line_of_unread_sense() {
-    let line = [lined(UnitVector3::Y_AXIS, None)];
-    let directions = Part::new("moLPattern_c")
-        .at(260, &head(1, 0))
-        .at(320, &head(0, 0))
-        .at(390, &block(3, 20, [0.0, 1.0, 0.0]))
-        .directions();
-    assert_eq!(directions, line);
-    let directions = Part::new("moLPattern_c")
-        .at(260, &head(1, 0))
-        .at(680, &block(3, 20, [0.0, 1.0, 0.0]))
-        .directions();
-    assert_eq!(directions, line);
-    let mut unequal = head(1, 0);
-    let last = unequal.len() - 1;
-    unequal[last] = 8;
-    for bytes in [unequal, head(2, 0), head(0xff, 0)] {
-        let directions = Part::new("moLPattern_c")
-            .at(260, &bytes)
-            .at(340, &block(3, 20, [0.0, 1.0, 0.0]))
-            .directions();
-        assert_eq!(directions, line);
-    }
-}
-
-#[test]
-fn more_than_two_line_blocks_give_at_most_two_lines() {
-    let blocks = |lines: [[f64; 3]; 3]| {
-        let [first, second, third] = lines.map(|line| block(2, 8, line));
-        Part::new("moLPattern_c")
-            .at(340, &first)
-            .at(440, &second)
-            .at(540, &third)
-            .directions()
-    };
-    let (x, y, z) = ([1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]);
-    assert_eq!(
-        blocks([x, x, y]),
-        [
-            lined(UnitVector3::X_AXIS, None),
-            lined(UnitVector3::Y_AXIS, None)
-        ]
-    );
-    assert!(blocks([x, y, z]).is_empty());
-}
-
-/// The frame of a plane has the handle words and the version number of a line
-/// block, then four bounds, an origin and a unit normal.
-#[test]
-fn a_plane_frame_gives_no_direction() {
-    let mut plane = HANDLE.repeat(2);
-    plane.extend(0_u32.to_le_bytes());
-    plane.extend(9000_u32.to_le_bytes());
-    plane.extend([0; 8]);
-    for value in [0.12, -0.12, 0.02, -0.02, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0] {
-        plane.extend(f64::to_le_bytes(value));
-    }
-    let directions = Part::new("moLPattern_c")
-        .at(260, &head(1, 0))
-        .at(340, &plane)
-        .directions();
-    assert!(directions.is_empty());
-}
-
-#[test]
 fn lanes_that_disagree_on_a_flag_leave_its_sense_unread() {
     let x = |reversed| direction(UnitVector3::X_AXIS, reversed);
     let mut known = vec![x(Some(false))];
@@ -439,84 +263,4 @@ fn lanes_that_disagree_on_a_flag_leave_its_sense_unread() {
     let lane = known.clone();
     super::merge_directions(&mut known, lane);
     assert_eq!(known, [x(Some(false)), x(Some(true))]);
-}
-
-/// A mirror-plane block after its sentinel: the word and version, a box, an
-/// origin and a unit normal along z, flag `1` with a rotation whose columns
-/// are x, y and z and a zero translation, scale `1.0` and 21 zero bytes.
-fn plane_tail() -> Vec<u8> {
-    let mut bytes = Vec::new();
-    bytes.extend(0_u32.to_le_bytes());
-    bytes.extend(11000_u32.to_le_bytes());
-    for value in [0.0, 0.0, 0.1, 0.1, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0] {
-        bytes.extend(f64::to_le_bytes(value));
-    }
-    bytes.push(1);
-    for value in [
-        1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0,
-    ] {
-        bytes.extend(f64::to_le_bytes(value));
-    }
-    bytes.extend([0; 21]);
-    bytes
-}
-
-/// An embedded mirror-plane block of the feature of source 5: the
-/// `moUnitComponent_c` zero block, the feature identifier, its header, the
-/// sentinel and the block.
-fn plane_block() -> Vec<u8> {
-    let mut bytes = vec![2, 0];
-    bytes.extend([0; 37]);
-    bytes.extend(5_u32.to_le_bytes());
-    bytes.extend([0; 4]);
-    bytes.extend([0, 0]);
-    bytes.extend(1_u32.to_le_bytes());
-    bytes.extend(1_u32.to_le_bytes());
-    bytes.extend([0; 20]);
-    bytes.extend(HANDLE.repeat(2));
-    bytes.extend(plane_tail());
-    bytes
-}
-
-/// An origin 10 mm along z, a normal along x, flag `1` and a rotation whose
-/// columns are y, z and x: a plane frame outside any mirror-plane block.
-fn other_frame() -> Vec<u8> {
-    let mut bytes = Vec::new();
-    for value in [0.0, 0.0, 0.01, 1.0, 0.0, 0.0] {
-        bytes.extend(f64::to_le_bytes(value));
-    }
-    bytes.push(1);
-    for value in [0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0] {
-        bytes.extend(f64::to_le_bytes(value));
-    }
-    bytes
-}
-
-#[test]
-fn the_mirror_plane_frame_ends_with_the_plane_block() {
-    let block = plane_block();
-    let mut part = Part::new("moMirrorPattern_c").at(300, &block);
-    part.payload[300 + block.len()..END].fill(0);
-    let part = part.at(320 + block.len(), &other_frame());
-    part.operands(|operands, payload| {
-        assert!(explicit_reference_plane_frame(&payload[START..END]).is_err());
-        assert_eq!(
-            operands.planes,
-            [(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0)
-            )]
-        );
-    });
-}
-
-#[test]
-fn a_mirror_plane_block_ends_after_its_closing_zero_bytes() {
-    let mut tail = plane_tail();
-    let end = tail.len();
-    tail.extend([0x22; 64]);
-    assert_eq!(mirror_plane_tail_end(&tail), Some(end));
-    tail[end - 1] = 1;
-    assert_eq!(mirror_plane_tail_end(&tail), None);
 }

@@ -38,11 +38,8 @@ struct NativeComparison {
     matches_plan: bool,
 }
 
-/// Final placement and the configuration facts requested at that placement.
 pub(in crate::writer) struct Destination<'a> {
     pub(in crate::writer) documents: Cow<'a, [DesignConfiguration]>,
-    /// The configuration of each written row, with the values that the row's
-    /// cells state, keyed by the configuration id the row reads back as.
     rows: BTreeMap<String, Configuration>,
     test_rows: Option<(usize, BTreeMap<String, TestRowTarget>)>,
     parameters: BTreeMap<ParameterId, ParameterPlacement>,
@@ -212,8 +209,6 @@ impl<'a> Destination<'a> {
         }
     }
 
-    /// Reports each part of the tables that the written `archive` does not
-    /// read back as the write states it.
     pub(in crate::writer) fn read_back(
         &self,
         token: NativeToken,
@@ -242,8 +237,6 @@ impl<'a> Destination<'a> {
         .unwrap_or_else(|error| vec![self.unread(&error)])
     }
 
-    /// Each part of the tables that the document `read` of the written archive
-    /// holds otherwise than the write states it.
     pub(in crate::writer) fn differences(
         &self,
         target: &CadIr,
@@ -261,7 +254,6 @@ impl<'a> Destination<'a> {
         losses
     }
 
-    /// The written archive does not read back.
     pub(in crate::writer) fn unread(&self, error: &CodecError) -> LossNote {
         let mut ids: Vec<_> = self.documents.iter().map(DesignConfiguration::id).collect();
         ids.sort_unstable();
@@ -272,8 +264,6 @@ impl<'a> Destination<'a> {
         ))
     }
 
-    /// Compare the Design record of each configured parameter the write
-    /// places with what the write states for it.
     fn compare_parameters(&self, target: &CadIr, read: &CadIr, losses: &mut Vec<LossNote>) {
         if read.design.scopes.is_empty() {
             return;

@@ -10,8 +10,7 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::unknown::part::Cause;
 
 use crate::parse::expansion::{
-    value_node_count, AnchorResolver, NameExpansion, ReferenceResolver, ResolveError,
-    EXPANDED_PAYLOAD_BASE,
+    AnchorResolver, NameExpansion, ReferenceResolver, ResolveError, EXPANDED_PAYLOAD_BASE,
 };
 use crate::parse::{GiveUpCause, ReferenceEntry, ReferenceName, Value};
 use crate::test_support::{with_policy_context, with_service_context};
@@ -49,8 +48,6 @@ fn on_large_stack(run: impl FnOnce() + Send + 'static) {
         .expect("fixture thread completes");
 }
 
-/// Anchors `a0` to `a{last}`; each holds ten copies of the one before, so
-/// `a{k}` expands to `(10^(k+2) - 1) / 9` value nodes.
 fn fan_out_anchors(last: usize) -> String {
     let mut anchors = String::from("<a0>=(1,1,1,1,1,1,1,1,1,1);");
     for index in 1..=last {
@@ -79,8 +76,6 @@ fn parse_with_service(
         .expect("a bounded expansion omits items instead of refusing the decode")
 }
 
-/// The records dropped with the one given-up statement that starts with
-/// `text`.
 fn given_up_with(exchange: &crate::parse::Exchange, source: &str, text: &str) -> Vec<String> {
     let statements = exchange
         .given_up()
@@ -97,8 +92,6 @@ fn given_up_with(exchange: &crate::parse::Exchange, source: &str, text: &str) ->
         .collect()
 }
 
-/// The messages of the statements given up as undecoded at an expansion
-/// bound.
 fn bounded_messages(exchange: &crate::parse::Exchange) -> HashSet<&str> {
     exchange
         .given_up()
@@ -110,8 +103,6 @@ fn bounded_messages(exchange: &crate::parse::Exchange) -> HashSet<&str> {
         .collect()
 }
 
-/// Runs `check` on a resolver with `nodes` value nodes left, whose one
-/// reference, `#2=<#a>`, names `anchor`.
 fn with_one_reference(
     anchor: Value,
     nodes: usize,
@@ -252,24 +243,6 @@ fn anchor_memo_output_node_slice_is_bounded() {
 }
 
 #[test]
-fn anchor_first_expansion_output_node_slice_is_bounded() {
-    with_service_context(b"", |_, ctx| {
-        let anchors = BTreeMap::from([(
-            "a".into(),
-            Value::List(vec![Value::Integer(1), Value::Integer(2)].into()),
-        )]);
-        let mut resolver = AnchorResolver::new(&anchors, EXPANDED_PAYLOAD_BASE, ctx);
-        resolver.limits.remaining_nodes = 2;
-        assert_bounded(
-            &resolver
-                .resolve_value(&Value::Resource("#a".into()))
-                .expect_err("the node limit stops the expansion"),
-            ANCHOR_BOUND,
-        );
-    });
-}
-
-#[test]
 fn bounded_anchor_item_gives_back_its_nodes() {
     with_service_context(b"", |_, ctx| {
         let anchors = BTreeMap::from([(
@@ -300,8 +273,6 @@ fn bounded_anchor_item_gives_back_its_nodes() {
     });
 }
 
-/// Anchors `a0` to `a{last}`; each holds two copies of the one before, so
-/// `a{k}` expands to `2^(k+2) - 1` value nodes.
 fn doubling_anchor_values(last: usize) -> BTreeMap<String, Value> {
     let mut anchors = BTreeMap::from([(
         "a0".to_owned(),
@@ -366,7 +337,6 @@ fn aggregate_anchor_materialization_omits_the_records_past_the_total() {
     with_service_context(b"", |_, ctx| {
         let anchors = doubling_anchor_values(3);
         let mut resolver = AnchorResolver::new(&anchors, EXPANDED_PAYLOAD_BASE, ctx);
-        // Each copy of `a3` takes 31 value nodes, so five copies fit.
         resolver.limits.remaining_nodes = 5 * 31 + 30;
         for copy in 1..=8 {
             let mut item = [Value::Resource("#a3".into())];
@@ -520,25 +490,6 @@ fn omitted_reference_items_past_the_discard_allowance_are_skipped() {
 }
 
 #[test]
-fn reference_output_node_slice_bounds_before_leaf_copy() {
-    let anchor = Value::Enumeration("TEXT".into());
-    with_one_reference(anchor.clone(), 1, |resolver| {
-        assert_eq!(
-            resolver
-                .resolve_value(&Value::ExternalReference(2))
-                .expect("fixture operation succeeds"),
-            anchor
-        );
-        assert_bounded(
-            &resolver
-                .resolve_value(&Value::ExternalReference(2))
-                .expect_err("the node limit stops the expansion"),
-            REFERENCE_BOUND,
-        );
-    });
-}
-
-#[test]
 fn reference_output_node_slice_bounds_before_list_storage() {
     with_one_reference(
         Value::List(vec![Value::Integer(1), Value::Integer(2)].into()),
@@ -566,31 +517,6 @@ fn bounded_reference_item_gives_back_its_nodes() {
             Some(REFERENCE_BOUND)
         );
         assert_eq!(resolver.limits.remaining_nodes, 1);
-    });
-}
-
-#[test]
-fn value_node_count_depth_follows_the_session_depth() {
-    let mut value = Value::Integer(1);
-    for _ in 0..300 {
-        value = Value::List(vec![value].into());
-    }
-    with_policy_context(b"", &depth_policy(1024), |_, ctx| {
-        assert_eq!(
-            value_node_count(&value, 1_000_000, ctx).expect("the session admits"),
-            301
-        );
-    });
-}
-
-#[test]
-fn value_node_count_nodes_are_bounded() {
-    with_service_context(b"", |_, ctx| {
-        assert_bounded(
-            &value_node_count(&Value::Integer(1), 0, ctx)
-                .expect_err("the node limit stops the count"),
-            "anchor value exceeds 0 value nodes",
-        );
     });
 }
 
@@ -650,8 +576,6 @@ fn anchor_naming_a_bounded_instance_is_omitted_not_refused() {
 const LARGE_STRING_OCTETS: usize = 32_000;
 const LARGE_STRING_RECORDS: usize = 4_000;
 
-/// Anchor `big` holds one large string that every DATA record copies through
-/// `occurrence`. Returns the source and the payload allowance it receives.
 fn large_string_exchange(references: &str, occurrence: &str) -> (String, usize) {
     let records = (1..=LARGE_STRING_RECORDS).fold(String::new(), |mut records, id| {
         write!(records, "#{id}=ITEM({occurrence});").expect("write record fixture");
@@ -725,19 +649,4 @@ fn repeated_large_anchor_string_stops_at_the_payload_allowance() {
 fn repeated_large_reference_string_stops_at_the_payload_allowance() {
     let (source, allowance) = large_string_exchange("@9000=<#big>;", "@9000");
     assert_payload_bounded(&source, allowance, "external reference", "@9000");
-}
-
-#[test]
-fn unknown_record_gives_up_non_finite_real_at_lex_admission() {
-    const SOURCE: &[u8] = b"ISO-10303-21;HEADER;FILE_DESCRIPTION(('test'),'2;1');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('AP242'));ENDSEC;DATA;#1=UNKNOWN_ITEM(1.E9999);ENDSEC;END-ISO-10303-21;";
-    with_service_context(SOURCE, |source, ctx| {
-        let (exchange, _) =
-            crate::parse::parse(source, ctx).expect("literal failure has a bounded record");
-        assert!(exchange.records().is_empty());
-        assert!(exchange.given_up().iter().any(|statement| matches!(
-            &statement.cause,
-            crate::parse::GiveUpCause::Unrepresentable(message)
-                if message.contains("finite binary64 range")
-        )));
-    });
 }

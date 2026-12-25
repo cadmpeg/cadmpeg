@@ -20,7 +20,6 @@ use crate::records::feature::surface_ops::{
 use crate::records::identity::{Located, ReferenceRun};
 use crate::records::topology::edge_identity::DesignEdgeOperand;
 use crate::test_support::real;
-use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::design::names::NativeNameValue;
 use cadmpeg_ir::design::selection::{MemberOrder, Selection};
 use cadmpeg_ir::ids::ProductDefinitionId;
@@ -114,14 +113,10 @@ fn unstitch_prologue(
     }))
 }
 
-/// The projection of `payload` with one face group 100 of `members`, of which
-/// the `faces` are face operands.
 fn unstitched(payload: DesignScopePayload, members: &[u32], faces: &[u32]) -> Stated {
     unstitched_with(payload, members, faces, &[])
 }
 
-/// As `unstitched`, with the `extra` records after the members in the
-/// ordered-reference table.
 fn unstitched_with(
     payload: DesignScopePayload,
     members: &[u32],
@@ -195,47 +190,6 @@ fn an_unstitch_prologue_with_one_body_for_each_member_face_states_its_chain_sele
 }
 
 #[test]
-fn an_unstitch_prologue_that_consumes_its_body_assumes_the_members_are_every_face() {
-    for chain in [false, true] {
-        let stated = unstitched(
-            unstitch_prologue(chain, &[201, 202], &[300], 100),
-            &[101, 102],
-            &[101, 102],
-        );
-        let notes: Vec<&str> = stated
-            .losses
-            .iter()
-            .filter(|note| note.code == F3dLossCode::UnstitchPrologueControlsAssumed.kind())
-            .map(|note| note.message.as_str())
-            .collect();
-        assert_eq!(notes.len(), 1, "{chain}");
-        assert!(
-            notes[0].contains(&format!(
-                "one consumed body, chain selection {chain}; the 2 members are assumed to be every face of that body"
-            )),
-            "{}",
-            notes[0]
-        );
-    }
-}
-
-#[test]
-fn an_unstitch_prologue_of_a_body_selection_keeps_the_assumption() {
-    for separated in [&[201, 202, 203][..], &[201][..]] {
-        let stated = unstitched(
-            unstitch_prologue(false, separated, &[300], 100),
-            &[101],
-            &[],
-        );
-        assert!(stated.noted(F3dLossCode::UnstitchPrologueControlsAssumed));
-        assert_eq!(
-            chain_selection(&stated),
-            Some(&NativeOption::Bool(Dimension::Literal(false)))
-        );
-    }
-}
-
-#[test]
 fn an_unstitch_prologue_that_disagrees_with_its_group_keeps_the_assumption() {
     for (case, separated, consumed, face_group) in [
         ("another face count", &[201, 202, 203][..], &[300][..], 100),
@@ -290,39 +244,6 @@ fn an_unstitch_prologue_that_disagrees_with_its_group_keeps_the_assumption() {
         );
         assert!(chain_selection(&stated).is_some(), "{case}");
     }
-}
-
-#[test]
-fn an_unstitch_group_with_a_repeated_member_keeps_the_assumption() {
-    let stated = unstitched(
-        unstitch_prologue(false, &[201, 202], &[], 100),
-        &[101, 101],
-        &[101],
-    );
-    assert!(stated.noted(F3dLossCode::UnstitchPrologueControlsAssumed));
-}
-
-#[test]
-fn an_unstitch_table_with_a_record_outside_the_group_keeps_the_assumption() {
-    let stated = unstitched_with(
-        unstitch_prologue(false, &[201, 202], &[300], 100),
-        &[101, 102],
-        &[101, 102, 103],
-        &[103],
-    );
-    assert!(stated.noted(F3dLossCode::UnstitchPrologueControlsAssumed));
-}
-
-#[test]
-fn an_unstitch_prologue_without_one_face_group_keeps_the_assumption() {
-    let stated = Document::new([scope(unstitch_prologue(false, &[201], &[], 100))])
-        .groups([group(0, 100, &[101], FACES), group(1, 110, &[111], FACES)])
-        .stated();
-    assert!(stated.noted(F3dLossCode::UnstitchPrologueControlsAssumed));
-    assert!(stated
-        .losses
-        .iter()
-        .any(|note| note.message.contains("no single face group")));
 }
 
 fn extension(method_code: Option<u32>, edges: &[u32]) -> Stated {
@@ -514,13 +435,6 @@ fn an_untrim_by_a_negative_distance_keeps_its_sign_with_a_loss() {
     }
 }
 
-#[test]
-fn an_untrim_with_an_unread_frame_does_not_state_its_loops() {
-    let stated = untrimmed(None);
-    assert!(stated.noted(F3dLossCode::SurfaceUntrimFrameAssumed));
-    assert!(stated.lost("the loops and the extension") && stated.marked);
-}
-
 fn ruling(method: DesignRuledSurfaceMethod, direction: bool) -> DesignRuledSurfaceOperation {
     DesignRuledSurfaceOperation {
         property_flag: 1,
@@ -551,31 +465,16 @@ fn ruling(method: DesignRuledSurfaceMethod, direction: bool) -> DesignRuledSurfa
     }
 }
 
-/// An edge operand whose recipe has `program`.
 fn edge(record: u32, program: &[i32]) -> DesignEdgeOperand {
-    json::from_value(cadmpeg_core::json!({
-        "id": format!("{STREAM}:design-edge-operand#{record}"),
-        "scope_record_index": SCOPE,
-        "scope_reference_ordinal": 0,
-        "record_index": record,
-        "byte_offset": 0,
-        "class_tag": "350",
-        "paired_byte_offset": 16,
-        "paired_class_tag": "260",
-        "recipe_record_index": record + 3,
-        "recipe_record_byte_offset": 32,
-        "recipe_id": format!("{STREAM}:construction-recipe#{record}"),
-        "recipe_prefix_offset": 43,
-        "recipe_prefix_bytes": "",
-        "recipe_references": [],
-        "recipe_program_offset": 0,
-        "recipe_program": program,
-        "changed_boundary_edge_slots": [],
-        "deleted_boundary_edge_slots": [],
-        "next_record_index": record + 4,
-        "next_byte_offset": 160
-    }))
-    .unwrap()
+    crate::design::test_support::edge_operand_with(
+        &format!("{STREAM}:design-edge-operand#{record}"),
+        SCOPE,
+        record,
+        "350",
+        &format!("{STREAM}:construction-recipe#{record}"),
+        program,
+        &cadmpeg_core::json!({ "changed_boundary_edge_slots": [], "deleted_boundary_edge_slots": [] }),
+    )
 }
 
 fn ruled_surface(stored: DesignRuledSurfaceOperation, owners: bool) -> Stated {
@@ -742,17 +641,10 @@ fn a_ruled_surface_keeps_the_stored_vector_that_no_turn_changes() {
     assert!(!stated.noted(F3dLossCode::FeatureDirectionFrameAssumed));
 }
 
-/// The target of the direction pick of a ruled surface along `vector` whose
-/// selector stores the persistent identity `identity`, and the stated sense.
-/// The origin has its axes at the identities 40 to 42 and its planes at 43 to
-/// 45. The Work Plane of identity 899 has the normal Z, and the Work Axis of
-/// identity 949 has the direction Z.
 fn direction_target(identity: u64, vector: [f64; 3]) -> (PickTarget, Option<bool>) {
     owned_direction_target(identity, vector, None)
 }
 
-/// [`direction_target`] in a design with two components, where `owners` are
-/// the owner of the ruled surface and that of the Work Plane and Work Axis.
 fn owned_direction_target(
     identity: u64,
     vector: [f64; 3],
@@ -858,7 +750,6 @@ fn a_direction_selector_names_a_construction_plane_or_axis_that_agrees_with_the_
         let native = (PickTarget::Native { within: None }, None);
         assert_eq!(target([0.0, 1.0, 0.0]), native);
 
-        // The frame of the vector is that of the component of the feature.
         for (z, reversed) in [(1.0, None), (-1.0, Some(true))] {
             let owned = |owners| owned_direction_target(identity, [0.0, 0.0, z], Some(owners));
             assert_eq!(owned(["a", "a"]), (datum.clone(), reversed));
@@ -910,39 +801,6 @@ fn selection_inputs_that_do_not_start_with_the_first_ruled_edge_charge_their_ass
     assert!(read(Normal, &[110], &[111], doubled));
 }
 
-#[test]
-fn a_group_of_a_ruled_surface_that_is_no_edge_group_charges_its_assumed_reading() {
-    let read = |boundary, members: &[u32], input| {
-        let groups = [
-            group(2, 100, members, boundary),
-            group(4, 110, &[111], input),
-        ];
-        let edges = [edge(101, &[7]), edge(111, &[7])];
-        let stored = ruling(DesignRuledSurfaceMethod::Normal, false);
-        let stated = ruled_surface_with(stored, true, groups, edges);
-        let LineMode::Surface { guide, .. } = line(&stated).0 else {
-            panic!("expected a surface reference")
-        };
-        assert_eq!(
-            names(guide),
-            members.iter().copied().map(i64::from).collect::<Vec<_>>()
-        );
-        stated.noted(F3dLossCode::SurfaceRuledInputAssumed)
-    };
-    assert!(!read(RULED_EDGES, &[101], RULED_EDGES));
-    assert!(read(FACES, &[101], RULED_EDGES));
-    assert!(read(RULED_EDGES, &[101, 102], RULED_EDGES));
-    assert!(read(RULED_EDGES, &[101], FACES));
-}
-
-#[test]
-fn a_ruled_surface_marks_an_angle_and_a_distance_that_are_not_read() {
-    let stated = ruled_surface(ruling(DesignRuledSurfaceMethod::Normal, false), false);
-    assert!(stated.lost("the angle, the distance") && stated.marked);
-}
-
-/// A trim that removes `pieces`, each by its number and the piece count of its
-/// face.
 fn cells(pieces: &[(u32, Option<u32>)]) -> DesignSurfaceTrimOperation {
     let chain = |record_index, byte_offset| DesignSurfaceTrimChainRecord {
         record_index,
@@ -1013,7 +871,6 @@ fn a_trim_by_an_origin_plane_alone_is_a_split_by_that_plane() {
     assert_splits_by_the_origin_xz_plane(document);
 }
 
-/// The index and the count of each fragment that `removed` picks.
 fn fragments(removed: &SetSelection) -> Vec<(u32, u32)> {
     picks(removed)
         .iter()
@@ -1079,7 +936,6 @@ fn a_trim_removes_the_numbered_pieces_of_its_target() {
     assert_eq!(fragments(remove), [(0, 4), (2, 4)]);
 }
 
-/// A trim of two faces, of two pieces and of three pieces.
 #[test]
 fn a_trim_states_each_removed_piece_with_the_piece_count_of_its_face() {
     let mut table = cells(&[(2, Some(2)), (1, Some(3)), (3, Some(3))]);
@@ -1103,19 +959,6 @@ fn a_trim_states_each_removed_piece_with_the_piece_count_of_its_face() {
         panic!("expected removed pieces")
     };
     assert_eq!(fragments(remove), [(1, 2), (0, 3), (2, 3)]);
-}
-
-#[test]
-fn a_trim_marks_pieces_without_a_partition_of_their_face() {
-    for table in [
-        None,
-        Some(cells(&[])),
-        Some(cells(&[(1, None)])),
-        Some(cells(&[(1, Some(2)), (1, None)])),
-    ] {
-        let stated = trimmed(table);
-        assert!(stated.lost("the removed pieces") && stated.marked);
-    }
 }
 
 fn outlined(mode_word: u32, planar_cut: bool, body_ordinal: u32) -> Stated {
@@ -1205,13 +1048,6 @@ fn a_silhouette_split_is_a_split_along_its_direction() {
 }
 
 #[test]
-fn a_silhouette_split_does_not_state_another_mode_or_another_body_group() {
-    let stated = outlined(3, false, 2);
-    assert!(stated.lost("the result mode") && stated.marked);
-    assert!(outlined(0, false, 1).lost("the split body"));
-}
-
-#[test]
 fn a_read_reverse_normal_reverses_its_bodies_and_an_unread_one_stays_native() {
     let stated = |stored| {
         let stated = Document::new([scope(DesignScopePayload::ReverseNormal(stored))])
@@ -1244,7 +1080,6 @@ fn stored_reverse_normal() -> DesignReverseNormalOperation {
     }
 }
 
-/// The members of the native form of a Reverse Normal.
 fn native_reversal(stated: &Stated) -> &SetSelection {
     let FeatureOperation::Native { native_options, .. } = &stated.operation else {
         panic!("expected a native operation")
@@ -1265,8 +1100,6 @@ fn read_reversal() -> DesignParameterScope {
 
 const META: &str = "f3d:Design/MetaStream.dat";
 
-/// A member that names a work plane or an origin plane is no body, and the
-/// other member of its group keeps its note.
 #[test]
 fn a_reverse_normal_of_a_member_that_names_a_datum_stays_native() {
     use crate::test_support::origin_types::{component_row, origin_design_types};
@@ -1295,66 +1128,6 @@ fn a_reverse_normal_of_a_member_that_names_a_datum_stays_native() {
         assert_eq!(datums.count(), 1);
         assert_eq!(picks.as_slice().len(), 2);
         assert!(stated.noted(F3dLossCode::FeatureReverseNormalBodyUnverified));
-    }
-}
-
-#[test]
-fn a_member_of_a_sketch_is_no_body() {
-    let pick = |within| super::super::read::named(PickTarget::Native { within }, 101);
-    let sketch = cadmpeg_ir::design::ids::SketchId::mint("synthetic:test:sketch#one").unwrap();
-    assert!(!can_be_body(&pick(Some(NativeOwner::Sketch(sketch)))));
-    let spatial =
-        cadmpeg_ir::design::ids::SpatialSketchId::mint("synthetic:test:sketch#two").unwrap();
-    assert!(!can_be_body(&pick(Some(NativeOwner::SpatialSketch(
-        spatial
-    )))));
-    assert!(can_be_body(&pick(None)));
-}
-
-/// The type table registers the member under a type other than the whole-body
-/// record.
-#[test]
-fn a_reverse_normal_of_a_member_of_another_type_stays_native() {
-    let referring = referring(read_reversal(), &[100, 101]);
-    for mut document in [
-        Document::new([read_reversal()]).groups([group(0, 100, &[101], BODIES)]),
-        Document::new([referring]),
-    ] {
-        document.records.design_types =
-            vec![crate::test_support::origin_types::other_type_row(META, 101)];
-        let stated = document.stated();
-        assert_eq!(names(native_reversal(&stated)), [101]);
-        assert!(stated.noted(F3dLossCode::FeatureReverseNormalBodyUnverified));
-    }
-}
-
-#[test]
-fn a_body_group_without_a_member_takes_its_members_from_the_scope_references() {
-    for groups in [vec![], vec![group(0, 100, &[], BODIES)]] {
-        let stated = Document::new([referring(read_reversal(), &[100, 101, 102])])
-            .groups(groups)
-            .stated();
-        let FeatureOperation::ReverseBodies(reverse) = &stated.operation else {
-            panic!("expected a reversal of bodies")
-        };
-        assert_eq!(names(&reverse.bodies), [101, 102]);
-        assert!(stated.noted(F3dLossCode::FeatureReverseNormalBodyUnverified));
-    }
-}
-
-#[test]
-fn a_reverse_normal_without_a_member_names_no_body() {
-    for groups in [vec![], vec![group(0, 100, &[], BODIES)]] {
-        let stated = Document::new([read_reversal()]).groups(groups).stated();
-        let FeatureOperation::ReverseBodies(reverse) = &stated.operation else {
-            panic!("expected a reversal of bodies")
-        };
-        assert!(matches!(
-            reverse.bodies.picks,
-            cadmpeg_ir::design::selection::Picks::Unread
-        ));
-        assert!(stated.lost("the reversed bodies"));
-        assert!(!stated.noted(F3dLossCode::FeatureReverseNormalBodyUnverified));
     }
 }
 

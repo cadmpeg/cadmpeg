@@ -36,7 +36,6 @@ use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope, De
 use crate::records::xref::XrefReference;
 use crate::tree::InstanceTree;
 
-/// A validated scalar parameter owned by a `GeometricRelationship` feature.
 #[derive(Clone)]
 pub(super) struct OwnedScalar {
     id: ParameterId,
@@ -44,12 +43,9 @@ pub(super) struct OwnedScalar {
     is_literal_zero: bool,
 }
 
-/// Decoded `GeometricRelationship` inputs indexed for design-v11 projection.
 #[derive(Default)]
 pub(in crate::design_v11) struct GeometricInputs<'a> {
     scopes: HashMap<&'a str, &'a DesignParameterScope>,
-    /// Keyed by `(stream, owner_record_index, owner_feature_id)`. `None` marks a
-    /// collision where two parameters claim the same owner record.
     scalars: HashMap<(String, u32, FeatureId), Option<OwnedScalar>>,
     /// Maps `(stream, path_record_indices)` from a `549FBB80` table header to
     /// its unique model occurrence, or `None` when ambiguous.
@@ -163,7 +159,6 @@ fn collect_occurrence_paths(
         let Some((stream, target)) = record(o) else {
             continue;
         };
-        // An owner of another stream holds the member that this path is in.
         let owners = tree.owner_records(&model.occurrences, position, None, |owner| {
             record(owner)
                 .filter(|(owner_stream, _)| *owner_stream == stream)
@@ -180,10 +175,6 @@ fn collect_occurrence_paths(
     paths
 }
 
-/// Project one `GeometricRelationship` timeline feature, returning `Ok(op)`
-/// for a single constraint whose operation is `FeatureOperation::Joint`, or
-/// mutating any decoded multi-constraint native metadata and returning
-/// `Err(reason)` when it must remain `Unresolved`.
 pub(super) fn project_feature(
     feature: &mut Feature,
     scope: &DesignParameterScope,

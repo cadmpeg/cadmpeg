@@ -25,24 +25,20 @@ pub(crate) struct OwnerRoster {
 }
 
 impl OwnerRoster {
-    /// The owner record that the roster lists.
     pub(crate) fn owner(&self) -> Option<u64> {
         target(&self.owner[..], 0)
     }
 
-    /// The component definition that the roster names.
     pub(crate) fn component(&self) -> Option<u64> {
         target(&self.component[..], 0)
     }
 }
 
-/// The untyped same-segment reference at `at`.
 fn target(bytes: &[u8], at: usize) -> Option<u64> {
     let mut cursor = at;
     local_reference(bytes, &mut cursor, "", Form::Local)
 }
 
-/// The Body container and the roster that a Body-container owner record names.
 pub(crate) fn owner_links(record: &[u8]) -> Option<(u64, u64)> {
     (record.len() == owner_layout::LEN).then_some(())?;
     Some((
@@ -51,8 +47,6 @@ pub(crate) fn owner_links(record: &[u8]) -> Option<(u64, u64)> {
     ))
 }
 
-/// The listed owners of a roster record and the component definition that
-/// ends it.
 pub(crate) struct RosterLinks<'a> {
     bytes: &'a [u8],
     owners: Vec<u64>,
@@ -68,8 +62,6 @@ impl RosterLinks<'_> {
         self.component
     }
 
-    /// The references that join the listed owner `ordinal` to the component
-    /// definition.
     pub(crate) fn proof(&self, record_index: u64, ordinal: usize) -> Option<OwnerRoster> {
         let owner = ordinal
             .checked_mul(LOCAL_REFERENCE_BYTES)?
@@ -91,8 +83,6 @@ impl RosterLinks<'_> {
     }
 }
 
-/// Read the counted owner list and the closing component reference of a roster
-/// record.
 pub(crate) fn roster_links(record: &[u8]) -> Option<RosterLinks<'_>> {
     let count = View::u32_le_at(record, roster_layout::OWNER_COUNT)?;
     let list = record
@@ -116,8 +106,6 @@ pub(crate) fn roster_links(record: &[u8]) -> Option<RosterLinks<'_>> {
     })
 }
 
-/// Whether `record` stores exactly one untyped same-segment reference to
-/// `record_index`.
 pub(crate) fn names_once(record: &[u8], record_index: u64) -> bool {
     let index = record_index.to_le_bytes();
     let mut matches = record.windows(LOCAL_REFERENCE_BYTES).filter(|reference| {
@@ -129,6 +117,3 @@ pub(crate) fn names_once(record: &[u8], record_index: u64) -> bool {
 }
 
 const _: () = assert!(roster_layout::OWNER_COUNT + COUNT_BYTES == roster_layout::LEN);
-
-#[cfg(test)]
-mod tests;

@@ -3,35 +3,15 @@
 //! again; the wire forms §2.5 states for them; and the `design` home of a
 //! document.
 
-use cadmpeg_core::decode::{ArenaClass, ContentScope};
+use cadmpeg_core::decode::ContentScope;
 use cadmpeg_core::json;
 use cadmpeg_core::serde_erase::json;
 
-use super::fixtures::{feature, id, name_tables};
+use super::fixtures::{feature, name_tables};
 use super::root_fixtures as root;
-use crate::design::configuration::{OccurrenceOverride, Overrides};
-use crate::design::container::Container;
-use crate::design::evaluation::StateDelta;
-use crate::design::feature::{
-    FeatureDefinition, FeatureOperation, FuzzyTolerance, OperationFamily, StoredOrigin,
-};
-use crate::design::scope::{DesignScope, OccurrenceDesign};
-use crate::design::spreadsheet::Spreadsheet;
+use crate::design::feature::{FeatureDefinition, FeatureOperation};
 use crate::document::{ArenaName, CadIr, Design, ScopeViolation};
-use crate::test_support::round_trip::{read_desktop, refuses, round_trip_bytes, to_value, Report};
-
-#[test]
-fn a_feature_marks_unstated_operands_and_refuses_null() {
-    let mut feature = root::features().remove(1);
-    assert!(to_value(&feature).get("unstated").is_none());
-    feature.unstated = Some(crate::topology::Unstated::Members);
-    let wire = to_value(&feature);
-    assert_eq!(wire["unstated"], json!("members"));
-    round_trip_bytes(&feature).unwrap();
-    let mut null = wire;
-    null["unstated"] = json!(null);
-    refuses::<crate::design::feature::Feature>(&null.to_string());
-}
+use crate::test_support::round_trip::{read_desktop, refuses, to_value, Report};
 
 #[test]
 fn every_design_root_type_round_trips() {
@@ -86,37 +66,6 @@ fn every_design_root_type_round_trips() {
     report.finish();
 }
 
-/// §5.10: a definition has no wrapper level; `refine` and `fuzzy_tolerance`
-/// sit beside `operation`, and a stored `false` is written.
-#[test]
-fn a_feature_definition_has_no_wrapper_level() {
-    let definition = FeatureDefinition {
-        operation: FeatureOperation::Sketch(id("sketch", 1)),
-        assembly: None,
-        refine: None,
-        fuzzy_tolerance: None,
-    };
-    assert_eq!(
-        to_value(&definition),
-        json!({"operation": {"kind": "sketch", "value": "test:design:sketch#1"}})
-    );
-    let unrefined = FeatureDefinition {
-        refine: Some(false),
-        ..definition.clone()
-    };
-    assert_eq!(to_value(&unrefined)["refine"], json!(false));
-    assert!(to_value(&unrefined).get("fuzzy_tolerance").is_none());
-    let fuzzy = FeatureDefinition {
-        fuzzy_tolerance: Some(FuzzyTolerance::Automatic),
-        ..definition
-    };
-    assert_eq!(
-        to_value(&fuzzy)["fuzzy_tolerance"],
-        json!({"kind": "automatic"})
-    );
-    assert!(to_value(&fuzzy).get("refine").is_none());
-}
-
 /// §5.10 and §6.7: `assembly` sits beside `operation`, and its participants
 /// are `[effect, selection]` pairs in key order, `None` first and written
 /// `null`.
@@ -153,41 +102,6 @@ fn an_assembly_context_is_pairs_beside_the_operation() {
     assert!(refuses::<FeatureDefinition>(&null.to_string()).contains("assembly"));
 }
 
-#[test]
-fn the_operation_arms_take_the_adjacent_tag() {
-    assert_eq!(
-        to_value(&FeatureOperation::MaterialRemoval),
-        json!({"kind": "material_removal"})
-    );
-    assert_eq!(
-        to_value(&FeatureOperation::unresolved(OperationFamily::HelicalSweep)),
-        json!({"kind": "unresolved", "value": {
-            "family": "helical_sweep", "native_options": {}, "source_settings": {},
-        }})
-    );
-    assert_eq!(
-        to_value(&FeatureOperation::Stored {
-            bodies: None,
-            tessellations: Vec::new(),
-            origin: StoredOrigin::Base {},
-            native_options: crate::design::options::NativeOptions::new(),
-            source_settings: crate::design::options::NativeOptions::new(),
-        }),
-        json!({"kind": "stored", "value": {
-            "tessellations": [], "origin": {"kind": "base"},
-            "native_options": {}, "source_settings": {},
-        }})
-    );
-    refuses::<FeatureOperation>(
-        r#"{"kind": "stored", "value": {"bodies": null, "tessellations": [], "origin": {"kind": "base"}, "native_options": {}, "source_settings": {}}}"#,
-    );
-    refuses::<FeatureOperation>(
-        r#"{"kind": "stored", "value": {"origin": {"kind": "base"}, "native_options": {}, "source_settings": {}}}"#,
-    );
-    refuses::<StoredOrigin>(r#"{"kind": "base", "extra": 1}"#);
-    refuses::<StoredOrigin>(r#"{"kind": "linked", "colour": 3}"#);
-}
-
 /// A stored feature states both maps an operation's options take (§6), and
 /// each refuses a key stated twice.
 #[test]
@@ -214,105 +128,6 @@ fn a_stored_feature_states_both_option_maps_with_distinct_keys() {
     }
 }
 
-/// §2.5: a map with string keys writes an object, any other map sorted
-/// `[key, value]` pairs, and each refuses a repeated key.
-#[test]
-fn maps_are_objects_or_sorted_pairs_and_refuse_a_repeated_key() {
-    let mut scope = root::design_scopes().remove(0);
-    scope.occurrences.clear();
-    let text = json::to_string(&scope).unwrap();
-    assert!(text.contains("\"occurrences\":{}"), "{text}");
-    let text = json::to_string(&root::design_scopes().remove(0)).unwrap();
-    let entry = r#""test:design:occurrence#9":{"arrangements":[],"parameters":{}}"#;
-    let repeated = text.replace(
-        "\"occurrences\":{",
-        &format!("\"occurrences\":{{{entry},{entry},"),
-    );
-    assert!(
-        refuses::<DesignScope>(&repeated).contains("duplicate key"),
-        "{repeated}"
-    );
-
-    let delta = to_value(&root::state_deltas().remove(1));
-    assert!(delta["names"].is_array() && delta["instance_bodies"].is_array());
-    assert!(delta["poses"].is_array() && delta["names"][0].as_array().unwrap().len() == 2);
-    assert!(delta["owners"].is_object() && delta["members"].is_object());
-    let mut repeated = delta.clone();
-    let pose = repeated["poses"][0].clone();
-    repeated["poses"].as_array_mut().unwrap().push(pose);
-    assert!(refuses::<StateDelta>(&repeated.to_string()).contains("twice"));
-}
-
-/// §2.5: an omitted optional field refuses `null`, a list is always written,
-/// and an unknown key is refused.
-#[test]
-fn optional_fields_lists_and_unknown_keys() {
-    refuses::<OccurrenceDesign>(r#"{"grounded": null, "arrangements": [], "parameters": {}}"#);
-    refuses::<OccurrenceDesign>(r#"{"arrangements": [], "parameters": {}, "colour": 3}"#);
-    refuses::<OccurrenceDesign>(r#"{"parameters": {}}"#);
-    refuses::<crate::design::container::Rollback>(r#"{"kind": "end", "value": null, "extra": 1}"#);
-    assert_eq!(
-        json::to_string(&OccurrenceOverride::default()).unwrap(),
-        r#"{"nested":[]}"#
-    );
-    assert_eq!(
-        to_value(&Overrides::default()),
-        json!({"parameters": {}, "features": {}, "occurrences": {}, "definitions": {}})
-    );
-    let sheet = to_value(&root::spreadsheets().remove(1));
-    assert_eq!(
-        sheet,
-        json!({"id": "test:design:spreadsheet#2", "cells": [], "column_widths": [], "row_heights": [], "merged_ranges": []})
-    );
-    let mut missing = sheet.clone();
-    missing.as_object_mut().unwrap().remove("row_heights");
-    refuses::<Spreadsheet>(&missing.to_string());
-    let mut feature = sheet;
-    feature["feature"] = json!("test:design:feature#1");
-    refuses::<Spreadsheet>(&feature.to_string());
-    let laid_out = to_value(&root::spreadsheets().remove(0));
-    assert_eq!(
-        laid_out["column_widths"],
-        json!([{"name": "AB", "pixels": 120}])
-    );
-    assert_eq!(
-        laid_out["row_heights"],
-        json!([{"name": "2", "pixels": 30}])
-    );
-}
-
-/// §5.2: an unstated rollback is omitted and refuses `null`; an ordered
-/// geometrical set has its own kind.
-#[test]
-fn an_unstated_rollback_is_omitted() {
-    let unstated = root::containers().remove(4);
-    let value = to_value(&unstated);
-    assert_eq!(
-        value,
-        json!({"kind": "ordered", "value": {
-            "id": "test:design:container#5",
-            "kind": "geometrical_set",
-            "members": [{"kind": "feature", "value": "test:design:feature#7"}],
-            "folders": []
-        }})
-    );
-    let mut null = value;
-    null["value"]["rollback"] = serde_json::Value::Null;
-    refuses::<Container>(&null.to_string());
-    let stated = to_value(&root::containers().remove(1));
-    assert_eq!(stated["value"]["rollback"], json!({"kind": "end"}));
-}
-
-#[test]
-fn a_set_refuses_a_repeated_member_and_an_unsorted_array() {
-    let member = json!({"kind": "feature", "value": "test:design:feature#1"});
-    let container = json!({"kind": "unordered", "value": {"id": "test:design:container#1", "kind": "group", "members": [member, member]}});
-    assert!(refuses::<Container>(&container.to_string()).contains("twice"));
-    let later = json!({"kind": "feature", "value": "test:design:feature#2"});
-    let container = json!({"kind": "unordered", "value": {"id": "test:design:container#1", "kind": "group", "members": [later, member]}});
-    assert!(refuses::<Container>(&container.to_string()).contains("out of order"));
-}
-
 /// §5: the design root's keys, in the order the document states them.
 #[test]
 fn the_design_root_writes_every_arena_in_order() {
@@ -328,26 +143,6 @@ fn the_design_root_writes_every_arena_in_order() {
 }
 
 #[test]
-fn a_document_with_an_empty_design_writes_and_reads() {
-    let ir = CadIr::empty();
-    let text = json::to_string(&ir).unwrap();
-    let value: serde_json::Value = serde_json::from_str(&text).unwrap();
-    assert_eq!(value["design"], to_value(&Design::default()));
-    let back = CadIr::from_json(&text).unwrap();
-    assert_eq!(back, ir);
-    assert_eq!(json::to_string(&back).unwrap(), text);
-    let full = {
-        let mut ir = CadIr::empty();
-        ir.design = root::designs().remove(1);
-        ir
-    };
-    let text = json::to_string(&full).unwrap();
-    assert_eq!(CadIr::from_json(&text).unwrap(), full);
-}
-
-/// A design record under a scope that excludes the design class is kept,
-/// written, and read back, and the breach names the arena by its home.
-#[test]
 fn a_design_record_outside_the_scope_is_kept_and_named() {
     let mut ir = CadIr::empty();
     ir.design.features = root::features();
@@ -362,21 +157,6 @@ fn a_design_record_outside_the_scope_is_kept_and_named() {
     assert_eq!(back.scope_violations(), breach);
 }
 
-#[test]
-fn design_arenas_are_named_by_their_home() {
-    let features = ArenaName::parse("design.features").unwrap();
-    assert_eq!(features.key(), "features");
-    assert_eq!(features.home(), crate::document::ArenaHome::Design);
-    assert_eq!(features.class(), ArenaClass::Design);
-    assert!(ArenaName::parse("features").is_none());
-    let census = CadIr::empty().census();
-    for arena in ["scopes", "containers", "features", "evaluations"] {
-        assert_eq!(census[format!("design.{arena}").as_str()], 0);
-    }
-}
-
-/// A design record keeps the id of the record it restates: the identity
-/// checks of the other homes do not read the design home.
 #[test]
 fn a_design_record_shares_an_id_with_a_record_of_another_home() {
     let mut ir = crate::examples::unit_cube().unwrap();

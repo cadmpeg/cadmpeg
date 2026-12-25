@@ -14,13 +14,9 @@ pub(crate) mod solidworks;
 use cadmpeg_test_support::zip_fixture::deflate_stored_block;
 use cadmpeg_test_support::zip_fixture::{archive, RawEntry, DEFLATE};
 
-/// The stream version of the re-saved files.
 pub(crate) const OBSERVED_VERSION: &str = "19.10";
-/// The stream version of the files that `SolidWorks` wrote.
 pub(crate) const SOLIDWORKS_VERSION: &str = "18.00";
-/// Bounds of the synthetic model: minimum corner, then maximum corner.
 pub(crate) const DEFAULT_BOUNDS: [f32; 6] = [-0.5, 0.0, -0.25, 0.5, 1.0, 0.25];
-/// Largest payload of one stored DEFLATE block.
 const STORED_BLOCK_MAX: usize = 65_535;
 /// Modulus of the Adler-32 sums.
 const ADLER_MODULUS: u32 = 65_521;
@@ -44,7 +40,6 @@ fn adler32(bytes: &[u8]) -> u32 {
     (high << 16) | low
 }
 
-/// `plain` as one zlib stream made of stored DEFLATE blocks.
 pub(crate) fn zlib_stored(plain: &[u8]) -> Vec<u8> {
     let mut stream = ZLIB_HEADER.to_vec();
     let mut blocks = plain.chunks(STORED_BLOCK_MAX).peekable();
@@ -62,14 +57,12 @@ pub(crate) fn zlib_stored(plain: &[u8]) -> Vec<u8> {
     stream
 }
 
-/// The `I` record of the observed files: the tag and the `u32` 4.
 pub(crate) fn info_record() -> Vec<u8> {
     let mut record = vec![b'I'];
     record.extend_from_slice(&4_u32.to_le_bytes());
     record
 }
 
-/// A `B` record: the tag, a zero flag byte, and `bounds` as six `f32`.
 pub(crate) fn bounds_record(bounds: [f32; 6]) -> Vec<u8> {
     let mut record = vec![b'B', 0];
     for value in bounds {
@@ -90,19 +83,16 @@ pub(crate) fn emodel_with(version: &str, records: &[u8], zlib: &[u8], tail: &[u8
     member
 }
 
-/// An `eModel` member in the observed layout whose model stream is `body`.
 pub(crate) fn emodel(body: &[u8]) -> Vec<u8> {
     emodel_of(OBSERVED_VERSION, body)
 }
 
-/// An `eModel` member that declares `version` and whose model stream is `body`.
 pub(crate) fn emodel_of(version: &str, body: &[u8]) -> Vec<u8> {
     let mut records = info_record();
     records.extend(bounds_record(DEFAULT_BOUNDS));
     emodel_with(version, &records, &zlib_stored(body), &[0])
 }
 
-/// The fixed 92-byte archive prefix that precedes some eDrawings ZIP packages.
 pub(crate) fn prefixed(archive: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(92 + archive.len());
     out.extend_from_slice(b"[\x01\x00\x00\x00\xbe\r2008+ archive");
@@ -112,13 +102,10 @@ pub(crate) fn prefixed(archive: &[u8]) -> Vec<u8> {
     out
 }
 
-/// A part package: `eModel` first, then the members of an `.eprt`.
 pub(crate) fn part_package(body: &[u8]) -> Vec<u8> {
     package_of(&emodel(body), &[])
 }
 
-/// An assembly package: the part members plus `materials.xml` and
-/// `FileProperties.xml`.
 pub(crate) fn assembly_package(body: &[u8]) -> Vec<u8> {
     package_of(
         &emodel(body),
@@ -129,7 +116,6 @@ pub(crate) fn assembly_package(body: &[u8]) -> Vec<u8> {
     )
 }
 
-/// An assembly package whose `eModel` member declares `version`.
 pub(crate) fn assembly_package_of(version: &str, body: &[u8]) -> Vec<u8> {
     package_of(
         &emodel_of(version, body),

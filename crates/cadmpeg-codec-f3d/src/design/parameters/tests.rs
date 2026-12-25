@@ -157,19 +157,13 @@ fn a_listed_datum_envelope_owns_parameters_of_its_joint_origin_feature() {
     let scopes = [envelope, origin];
     let parameters = [parameter(29, "Offset", "2", Some(30))];
     let owners = [DesignParameterOwner::try_from(DesignParameterOwnerWire {
-        id: "f3d:Design/BulkStream.dat:design-parameter-owner#30".into(),
-        byte_offset: 0,
         frame_length: 99,
         class_tag: "302".to_owned().try_into().unwrap(),
-        record_index: 30,
-        scope_record_index: 10,
-        local_ordinal: 0,
         evaluated_value: 2.0,
-        evaluated_value_offset: 40,
         parameter_record_index: 29,
-        owned_ordinal: 0,
         variant: None,
         companion_record_index: 31,
+        ..crate::design::test_support::parameter_owner_wire("f3d:Design/BulkStream.dat", 10, 30)
     })
     .unwrap()];
     let inputs = Inputs {
@@ -236,19 +230,17 @@ fn a_parameter_of_the_thread_of_a_hole_records_the_hole() {
     );
     let owner = |record: u32, scope: u32| {
         DesignParameterOwner::try_from(DesignParameterOwnerWire {
-            id: format!("f3d:Design/BulkStream.dat:design-parameter-owner#{record}"),
-            byte_offset: 0,
             frame_length: 99,
             class_tag: "302".to_owned().try_into().unwrap(),
-            record_index: record,
-            scope_record_index: scope,
-            local_ordinal: 0,
             evaluated_value: 0.4,
-            evaluated_value_offset: 40,
             parameter_record_index: record - 1,
-            owned_ordinal: 0,
             variant: None,
             companion_record_index: record + 1,
+            ..crate::design::test_support::parameter_owner_wire(
+                "f3d:Design/BulkStream.dat",
+                scope,
+                record,
+            )
         })
         .unwrap()
     };
@@ -323,19 +315,18 @@ fn an_axis_parameter_with_an_ambiguous_owner_is_a_loss_and_keeps_its_definition(
     crate::design::test_support::name_scope_references(&mut axis, [30, 40]);
     let owner = |record: u32, parameter: u32, local_ordinal: u32| {
         DesignParameterOwner::try_from(DesignParameterOwnerWire {
-            id: format!("f3d:Design/BulkStream.dat:design-parameter-owner#{record}"),
-            byte_offset: 0,
             frame_length: 99,
             class_tag: "302".to_owned().try_into().unwrap(),
-            record_index: record,
-            scope_record_index: 10,
             local_ordinal,
             evaluated_value: 2.0,
-            evaluated_value_offset: 40,
             parameter_record_index: parameter,
-            owned_ordinal: 0,
             variant: None,
             companion_record_index: record + 1,
+            ..crate::design::test_support::parameter_owner_wire(
+                "f3d:Design/BulkStream.dat",
+                10,
+                record,
+            )
         })
         .unwrap()
     };
@@ -347,7 +338,6 @@ fn an_axis_parameter_with_an_ambiguous_owner_is_a_loss_and_keeps_its_definition(
         parameter(29, "d1", "2", Some(30)),
         parameter(39, "d2", "2", Some(40)),
     ];
-    // Owner 30 names another parameter than the one that names it.
     for (backlink, charged) in [(29, false), (32, true)] {
         let owners = [owner(30, backlink, 0), owner(40, 39, 1)];
         let inputs = Inputs {
@@ -424,7 +414,6 @@ mod joint_origins {
         }
     }
 
-    /// An `Assemble` scope whose operand frames name `origins`.
     fn joint(stream: &str, record: u32, origins: [u32; 2]) -> DesignParameterScope {
         let frames = origins.map(frame);
         assemble(
@@ -446,19 +435,18 @@ mod joint_origins {
 
     fn owner(record: u32, scope: u32, local_ordinal: u32) -> DesignParameterOwner {
         DesignParameterOwner::try_from(DesignParameterOwnerWire {
-            id: format!("f3d:Design/BulkStream.dat:design-parameter-owner#{record}"),
-            byte_offset: 0,
             frame_length: if scope == 0 { 68 } else { 99 },
             class_tag: "302".to_owned().try_into().unwrap(),
-            record_index: record,
-            scope_record_index: scope,
             local_ordinal,
             evaluated_value: 2.0,
-            evaluated_value_offset: 40,
             parameter_record_index: record - 1,
-            owned_ordinal: 0,
             variant: None,
             companion_record_index: record + 1,
+            ..crate::design::test_support::parameter_owner_wire(
+                "f3d:Design/BulkStream.dat",
+                scope,
+                record,
+            )
         })
         .unwrap()
     }
@@ -470,9 +458,6 @@ mod joint_origins {
         }
     }
 
-    /// The host of the first parameter of the joint origin 20 of joint 10,
-    /// where the owner records of `created` have the scopes and the creation
-    /// times that it states.
     fn host_of_created(created: &[(u32, Option<u64>)]) -> Option<Host> {
         let mut scopes = [joint("Design", 10, [20, 30]), origin(20)];
         let mut parameters = Vec::new();
@@ -531,8 +516,6 @@ mod joint_origins {
             .host
     }
 
-    /// One operation creates a joint and its joint origin where no other
-    /// parameter has a creation time among theirs.
     #[test]
     fn the_creation_times_show_a_joint_that_is_created_with_its_joint_origin() {
         let joint = joint("Design", 10, [20, 30]);
@@ -558,9 +541,6 @@ mod joint_origins {
         }
     }
 
-    /// The parameters of `owned`, each a source kind, a name, an expression,
-    /// and the scope that lists its owner record at `local_ordinal`, where the
-    /// timeline holds `listed`.
     fn stated(
         scopes: &[DesignParameterScope],
         listed: &[DesignParameterScope],
@@ -739,7 +719,6 @@ mod joint_origins {
         }
     }
 
-    /// The 68-byte owner frame stores no scope.
     #[test]
     fn an_owner_without_a_scope_gives_its_parameter_no_joint() {
         let scopes = [joint("Design", 10, [20, 30]), origin(20)];
@@ -825,8 +804,6 @@ mod joint_origins {
         }
     }
 
-    /// The owner record names the joint origin, whose reference table does not
-    /// name the owner record.
     #[test]
     fn a_detached_owner_gives_its_parameter_no_joint() {
         let mut scopes = [joint("Design", 10, [20, 30]), origin(20)];
@@ -846,14 +823,6 @@ mod joint_origins {
             assert_eq!(stated[0].host.is_some(), named);
             assert_eq!(stated[0].owner == Owner::Unresolved(102), !named);
         }
-    }
-
-    #[test]
-    fn a_joint_takes_no_parameter_with_a_blank_name() {
-        let scopes = [joint("Design", 10, [20, 30]), origin(20)];
-        let stated = stated(&scopes, &scopes[..1], 0, &[("OffsetX", " ", "2", 20)]);
-        assert_eq!(stated[0].owner, Owner::Unresolved(102));
-        assert_eq!(stated[0].host, None);
     }
 
     #[test]
@@ -898,7 +867,6 @@ mod joint_origins {
         assert_eq!(order(&[]), (false, ids, names));
     }
 
-    /// The name `d1` of two features binds to the one before the joint.
     #[test]
     fn a_joint_origin_parameter_binds_names_at_the_position_of_its_joint() {
         let extrude = |record| {

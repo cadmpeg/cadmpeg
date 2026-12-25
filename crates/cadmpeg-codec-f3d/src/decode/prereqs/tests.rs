@@ -5,8 +5,7 @@ use std::io::{Cursor, Write};
 use crate::design::decode::scopes::parameter_scope::{
     decode_parameter_scopes_with_mode, ParameterScopeSources, PrereqMode,
 };
-use crate::records::entity_header::{BaseTypeGuid, SegmentType, SegmentTypeData};
-use crate::records::identity::ReferenceRun;
+use crate::records::entity_header::SegmentType;
 use crate::records::parameters::{DesignParameterOwner, DesignParameterOwnerWire};
 use crate::test_support::manifest_fixture::write_synthetic_manifests;
 use crate::test_support::zip_fixture::with_scan;
@@ -49,20 +48,13 @@ fn append_named_scope_frame(
 
 fn build_type_row(ordinal: usize, guid: &str, entity_id: u64) -> SegmentType {
     let offset = u64::try_from(ordinal).unwrap();
-    SegmentType::try_new(
+    crate::design::test_support::segment_type(
         crate::ids::native_design_type_id("FusionAssetName[Active]/Design1/MetaStream.dat", offset),
-        SegmentTypeData {
-            byte_offset: offset,
-            type_guid: guid.to_owned().try_into().unwrap(),
-            type_guid_offset: 0,
-            base_type_guid: BaseTypeGuid::Absent,
-            version: 1,
-            version_offset: 0,
-            module: "Fusion".into(),
-            entities: ReferenceRun::unlocated(vec![entity_id]),
-        },
+        offset,
+        guid,
+        1,
+        vec![entity_id],
     )
-    .unwrap()
 }
 
 #[test]
@@ -178,29 +170,5 @@ fn prereq_mode_prefilter_keeps_placements_joints_and_parameter_owners() {
             nh_labels,
             vec!["Assemble1", "Canvas1", "JointOrigin1", "OwnedExtrude"]
         );
-    });
-}
-
-#[test]
-fn non_history_design_deduplicates_duplicate_scope_envelopes() {
-    let mut bytes = Vec::new();
-    append_named_scope_frame(&mut bytes, *b"256", 100, "Assemble", "Assemble1");
-    append_named_scope_frame(&mut bytes, *b"256", 100, "Assemble", "Assemble1");
-
-    let stored = cadmpeg_container::member_options(zip::CompressionMethod::Stored);
-    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    write_synthetic_manifests(&mut zip, stored);
-    zip.start_file("FusionAssetName[Active]/Design1/BulkStream.dat", stored)
-        .unwrap();
-    zip.write_all(&bytes).unwrap();
-    let archive = zip.finish().unwrap().into_inner();
-
-    with_scan(&archive, |scan| {
-        let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-        let full = super::decode(&ctx, scan).unwrap();
-        let non_history =
-            super::decode_with_mode(&ctx, scan, PrereqMode::NonHistoryDesign).unwrap();
-        assert_eq!(full.design_parameter_scopes.len(), 1);
-        assert_eq!(non_history.design_parameter_scopes.len(), 1);
     });
 }

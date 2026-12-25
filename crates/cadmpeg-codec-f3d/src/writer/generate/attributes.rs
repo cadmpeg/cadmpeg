@@ -36,7 +36,6 @@ pub(super) enum LinkOwner {
 }
 
 impl LinkOwner {
-    /// The owner kind and entity id of `target`, where it can own a link.
     pub(super) fn of(target: &AttributeTarget) -> Option<(Self, &str)> {
         match target {
             AttributeTarget::Edge(id) => Some((Self::Edge, id.as_str())),
@@ -47,15 +46,10 @@ impl LinkOwner {
     }
 }
 
-/// The number of attribute records before each entity's own in the sections
-/// of the record table: the colors, the names, then the persistent groups and
-/// the sketch-curve links.
 struct RecordCounts<'a> {
-    /// The color records before each body's and each face's, by position.
     body_colors: Vec<usize>,
     face_colors: Vec<usize>,
     colors: usize,
-    /// The name records before the first body and the first face of each id.
     body_names: HashMap<&'a str, usize>,
     face_names: HashMap<&'a str, usize>,
     names: usize,
@@ -110,7 +104,6 @@ pub(super) struct AttributeIndex<'a> {
     body_group_ordinals: HashMap<String, usize>,
     face_group_ordinals: HashMap<String, usize>,
     edge_group_ordinals: HashMap<String, usize>,
-    /// The ordinal among the link records of the first link of each owner.
     sketch_ordinals: HashMap<(LinkOwner, &'a str), usize>,
     body_links: HashMap<&'a str, Vec<&'a PersistentDesignLink>>,
     face_tags: HashMap<&'a str, Vec<&'a PersistentSubentityTag>>,
@@ -124,19 +117,15 @@ pub(super) struct AttributeIndex<'a> {
     body_keys: HashMap<&'a str, i64>,
 }
 
-/// Record-table starts of the face and coedge sections, which only a solid
-/// body target writes.
 #[derive(Clone, Copy)]
 pub(super) struct SurfaceOwnerStarts {
     pub(super) face: i64,
     pub(super) coedge: i64,
 }
 
-/// Record-table starts used to write the owner field of generated attributes.
 #[derive(Clone, Copy)]
 pub(super) struct AttributeOwnerStarts {
     pub(super) body: i64,
-    /// Present only when the target has a face/coedge section.
     pub(super) surface: Option<SurfaceOwnerStarts>,
     pub(super) edge: i64,
     pub(super) vertex: i64,
@@ -180,7 +169,6 @@ impl<'a> AttributeIndex<'a> {
             }
         }
         for group in face_tags.values_mut().chain(edge_tags.values_mut()) {
-            // One written attribute holds the groups of all of them.
             group.sort_by_key(|tag| (tag.attribute_id(), tag.ordinal));
         }
         let mut body_timestamps = HashMap::new();
@@ -336,7 +324,6 @@ impl<'a> AttributeIndex<'a> {
         }
     }
 
-    /// The attribute records before the first body group.
     fn before_body_groups(&self) -> usize {
         self.counts.colors + self.counts.names
     }
@@ -398,10 +385,6 @@ pub(super) fn source_less_body_key(
         })
 }
 
-/// The distinct ASM body key each body is written with. A body keeps its
-/// retained key unless an earlier body holds it. Any other body takes its
-/// ordinal plus one where that is free, and otherwise the next key above every
-/// retained key and every ordinal.
 fn emitted_body_keys<'a>(target: &'a CadIr, native: &'a F3dNative) -> HashMap<&'a str, i64> {
     let mut retained = HashMap::new();
     for key in &native.body_native_keys {
@@ -550,7 +533,6 @@ fn body_name_attribute_ref(
     native_record_index(attribute_start, index.counts.colors + ordinal).map(Some)
 }
 
-/// A source-less attribute owner with a color/name/tag chain.
 #[derive(Clone, Copy)]
 pub(super) enum AttributeOwner<'a> {
     Body(&'a Body),
@@ -628,8 +610,6 @@ pub(super) fn edge_persistent_attribute_ref(
     native_record_index(attribute_start, index.before_edge_groups() + ordinal).map(Some)
 }
 
-/// The sketch-curve links of the entity `id` of kind `owner`, in the order of
-/// its attribute chain.
 fn sketch_links<'i, 'n>(
     index: &'i AttributeIndex<'n>,
     owner: LinkOwner,
@@ -642,8 +622,6 @@ fn sketch_links<'i, 'n>(
         .map_or(&[], Vec::as_slice)
 }
 
-/// The record of the `link`th sketch-curve link of the entity `id` of kind
-/// `owner`.
 fn sketch_link_ref(
     index: &AttributeIndex<'_>,
     owner: LinkOwner,
@@ -657,8 +635,6 @@ fn sketch_link_ref(
     )
 }
 
-/// The record of the last sketch-curve link of the entity `id` of kind
-/// `owner`, which the timestamp follows.
 fn last_sketch_link_ref(
     index: &AttributeIndex<'_>,
     owner: LinkOwner,
@@ -671,8 +647,6 @@ fn last_sketch_link_ref(
     }
 }
 
-/// The first record of the link chain of `entity`, an edge, coedge or
-/// vertex: its first sketch-curve link, else its timestamp, else `-1`.
 pub(super) fn link_chain_attribute_ref(
     index: &AttributeIndex<'_>,
     entity: &AttributeTarget,
@@ -1125,9 +1099,6 @@ pub(super) fn encode_source_less_attributes(
         )?;
         records.push(0x11);
     }
-    // The link records of the edges, then the coedges, then the vertices,
-    // as `AttributeIndex::sketch_ordinals` counts them. An edge's links
-    // follow its persistent group.
     let link_owners = geometry
         .edges
         .iter()

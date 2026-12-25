@@ -47,7 +47,6 @@ fn pitch_increment(pitch: f64, ratio: f64, turns: f64) -> f64 {
 /// list header (`0x8000_0010, 5, 0x8000_0000`) (§6.5).
 const THIN_WALL_HEADER: usize = 624;
 
-/// Whether the feature stores the 5-entry thin-wall list at `THIN_WALL_HEADER`.
 fn has_thin_wall_list(object: &Object<'_>, end: usize) -> bool {
     let Some(header) = end.checked_add(THIN_WALL_HEADER) else {
         return false;
@@ -85,19 +84,12 @@ const THIN_WALL_SLOTS: [(usize, &str); 5] = [
     (helix_options::THIN_WALL_SIDE, "thin_wall_side"),
 ];
 
-/// The values of the slot that names the end of the profile plane the helix
-/// runs from.
 const FROM_START: f64 = 29.0;
 const FROM_END: f64 = 30.0;
-/// The values of the hand slot.
 const HAND_LEFT: f64 = 1.0;
 const HAND_RIGHT: f64 = 2.0;
 
-/// The pitch times the revolutions equals the height within this fraction of
-/// the height.
 const EPS_LAW: f64 = 1e-6;
-/// The profile centre is off the axis when its distance from the axis exceeds
-/// this many millimetres.
 const EPS_OFF_AXIS: f64 = 1e-9;
 
 fn positive_length(metres: f64, what: &str) -> Result<Dimension<PositiveLength>, String> {
@@ -106,7 +98,6 @@ fn positive_length(metres: f64, what: &str) -> Result<Dimension<PositiveLength>,
         .ok_or_else(|| format!("the {what} {metres} is not a positive length"))
 }
 
-/// The arithmetic mean of the profile's sample points.
 fn centre(profile: &Profile) -> Option<Vector3> {
     let samples = profile.samples();
     let count = f64::from(u32::try_from(samples.len()).ok()?);
@@ -119,9 +110,6 @@ fn centre(profile: &Profile) -> Option<Vector3> {
     Some(Vector3::new(x / count, y / count, z / count))
 }
 
-/// The helix frame: its origin is the stored axis point, its z axis the
-/// direction the helix advances along and its x axis the direction from the
-/// axis to the centre of the profile.
 fn frame(
     axis: &cadmpeg_ir::design::construction::AxisValue,
     reversed: bool,
@@ -402,15 +390,10 @@ fn helix(
     Ok((operation, taper_side, hand_assumed, unread_thin_wall))
 }
 
-/// What the decoder did with the taper side of a helix that reads.
 enum TaperSide {
-    /// The field names no object.
     Absent,
-    /// The taper side is retained and resolved.
     Kept,
-    /// The taper side is a native option and the taper applies without it.
     Assumed,
-    /// The field names no `Double Value Object` with a finite value.
     Unread(String),
 }
 
@@ -472,9 +455,6 @@ fn insert(options: &mut NativeOptions, name: &str, value: NativeOption) {
     }
 }
 
-/// State the helical sweep of each helical protrusion whose profile is a
-/// stated sketch. A feature that does not read keeps its unresolved operation
-/// and adds `feature.extent-unread`.
 pub(crate) fn project(
     cluster: &Cluster<'_>,
     types: &TypeTable,

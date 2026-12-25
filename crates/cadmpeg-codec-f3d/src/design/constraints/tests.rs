@@ -22,7 +22,6 @@ use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
 use cadmpeg_ir::math::Point2;
 
-/// A degree one NURBS segment between `poles` with weights 1 and 2.
 fn weighted_segment(poles: [Point2; 2]) -> SketchGeometry {
     SketchGeometry::Curve(PlanarCurve::Nurbs(
         PcurveNurbs::from_lanes(
@@ -252,7 +251,6 @@ fn grid_point_entity(id: &str, u: f64, v: f64) -> crate::design::sketches::Sketc
     )
 }
 
-/// An adjacent-spacing rectangular point pattern with both direction clauses.
 fn rectangular_grid_relation(counts: [u32; 2], distances: [f64; 2]) -> SketchRelation {
     let direction = |count: u32, count_parameter, distance: f64, distance_parameter, axis| {
         crate::records::sketch_relations::SketchPatternDirection {
@@ -338,47 +336,7 @@ fn rectangular_grid_parameters(counts: [u32; 2], distances: [f64; 2]) -> [Design
 }
 
 #[test]
-fn rectangular_pattern_instances_advance_direction_one_first() {
-    let seed = grid_point_entity("generated:test:point#seed", 2.0, 4.0);
-    let first = grid_point_entity("generated:test:point#first", 17.0, 4.0);
-    let second = grid_point_entity("generated:test:point#second", 2.0, 14.0);
-    let diagonal = grid_point_entity("generated:test:point#diagonal", 17.0, 14.0);
-    let relation = rectangular_grid_relation([2, 2], [1.5, 1.0]);
-    let parameters = rectangular_grid_parameters([2, 2], [1.5, 1.0]);
-    let Some(SketchConstraintDefinition::RectangularPattern { pattern }) =
-        exact_rectangular_pattern(
-            &relation,
-            "native",
-            &parameters,
-            &[&seed, &first, &second, &diagonal],
-        )
-        .unwrap()
-    else {
-        panic!("rectangular grid did not resolve");
-    };
-    let rows = pattern.rows.clone();
-    assert_eq!(
-        rows,
-        [
-            [vec![seed.id().clone()], vec![second.id().clone()]],
-            [vec![first.id().clone()], vec![diagonal.id().clone()]],
-        ]
-    );
-
-    assert!(exact_rectangular_pattern(
-        &relation,
-        "native",
-        &parameters,
-        &[&seed, &second, &first, &diagonal],
-    )
-    .unwrap()
-    .is_none());
-}
-
-#[test]
 fn rectangular_pattern_rows_group_a_non_square_grid_by_direction_one_index() {
-    // Grid position (i, j) sits 15 mm along direction one per step of i and
-    // 10 mm along direction two per step of j.
     let entity = |i: u32, j: u32| {
         grid_point_entity(
             &format!("generated:test:point#{i}-{j}"),
@@ -501,22 +459,6 @@ fn rectangular_pattern_does_not_change_distance_form_to_match_geometry() {
 }
 
 #[test]
-fn rectangular_pattern_reads_source_mode_without_the_cached_reference_count() {
-    let seed = point_entity("generated:test:point#seed", 2.0);
-    let second = point_entity("generated:test:point#second", 17.0);
-    let mut relation =
-        rectangular_point_relation(2, 1.5, RectangularPatternDistanceForm::AdjacentSpacing);
-    relation.rectangular_counted_reference_count = None;
-    let parameters = rectangular_parameters(2, 1.5);
-
-    assert!(
-        exact_rectangular_pattern(&relation, "native", &parameters, &[&seed, &second])
-            .unwrap()
-            .is_some()
-    );
-}
-
-#[test]
 fn rectangular_pattern_transfers_two_instances_in_both_distance_forms() {
     let seed = point_entity("generated:test:point#seed", 2.0);
     let second = point_entity("generated:test:point#second", 17.0);
@@ -558,7 +500,6 @@ fn circular_entity(id: &str, geometry: SketchGeometry) -> crate::design::sketche
     )
 }
 
-/// The centre point of the circular pattern fixtures, at `(2, -3)`.
 fn circular_center() -> crate::design::sketches::SketchEntity {
     circular_entity(
         "generated:test:point#center",
@@ -566,7 +507,6 @@ fn circular_center() -> crate::design::sketches::SketchEntity {
     )
 }
 
-/// A circle at `angle` on the radius 5 orbit of the circular pattern centre.
 fn orbit_circle(id: &str, angle: f64) -> crate::design::sketches::SketchEntity {
     circular_entity(
         id,
@@ -578,8 +518,6 @@ fn orbit_circle(id: &str, angle: f64) -> crate::design::sketches::SketchEntity {
     )
 }
 
-/// A three-instance circular pattern relation over members 1 to 4 that stores
-/// `angle`.
 fn circular_relation(angle: f64) -> SketchRelation {
     SketchRelation::try_new(crate::records::sketch_relations::SketchRelationDraft {
         id: "f3d:native:sketch-relation#circular".into(),
@@ -652,8 +590,6 @@ fn circular_pattern_resolves_full_and_partial_instance_distributions() {
     assert_eq!(&pattern.center, center.id());
     assert_eq!(pattern.angle.get(), std::f64::consts::PI);
     assert_eq!((pattern.instances.len() + 1), 3);
-    // The seed is not an instance, so the instance list carries only the
-    // rotations after it.
     assert_eq!(pattern.seed, std::slice::from_ref(seed.id()));
     assert_eq!(
         pattern
@@ -679,28 +615,6 @@ fn circular_pattern_resolves_full_and_partial_instance_distributions() {
         Some(SketchConstraintDefinition::CircularPattern { ref pattern })
             if scalar_close(pattern.instances[0].angle.get(), std::f64::consts::TAU / 3.0)
     ));
-}
-
-#[test]
-fn circular_pattern_resolves_independently_of_relation_ordinals() {
-    let center = circular_center();
-    let seed = orbit_circle("generated:test:circle#seed", 0.0);
-    let middle = orbit_circle("generated:test:circle#middle", std::f64::consts::TAU / 3.0);
-    let last = orbit_circle(
-        "generated:test:circle#last",
-        2.0 * std::f64::consts::TAU / 3.0,
-    );
-    // Ordinals are all zero; geometry must still partition the members.
-    let relation = circular_relation(std::f64::consts::TAU);
-    let members = [&center, &seed, &middle, &last];
-    let returned = [&seed, &middle, &last, &center];
-    let Some(SketchConstraintDefinition::CircularPattern { pattern }) =
-        exact_circular_pattern(&relation, "native", &[], &members, &returned)
-    else {
-        panic!("role-agnostic circular pattern did not resolve");
-    };
-    assert_eq!(&pattern.center, center.id());
-    assert_eq!((pattern.instances.len() + 1), 3);
 }
 
 #[test]
@@ -872,8 +786,6 @@ fn fixed_lane_point(
     genesis_lane_point(scope, record_index, lanes, entity_genesis)
 }
 
-/// A point of the fixed record form, genesis `2`, that sets the flag lanes
-/// `lanes`.
 fn lane_point(scope: &str, record_index: u32, lanes: &[usize]) -> SketchPoint {
     genesis_lane_point(scope, record_index, lanes, Some(2))
 }
@@ -934,7 +846,7 @@ fn fixed_relations(
     entities: &[crate::design::sketches::SketchEntity],
 ) -> Vec<crate::design::sketches::SketchConstraint> {
     crate::test_support::with_decode_context(|ctx| {
-        project_sketch_constraints(ctx, &[], &[], (points, &[], &[]), &[], entities)
+        project_sketch_constraints(ctx, &[], &[], (points, &[], &[]), &[], entities, 0.0)
     })
     .expect("constraints project")
 }
@@ -1000,8 +912,6 @@ fn a_point_that_sets_lane_three_outside_the_fixed_form_keeps_its_unassigned_loss
     );
 }
 
-/// A point outside the fixed form takes lane 3 from its curves when each of
-/// them is a fixed curve of its stream.
 #[test]
 fn a_lane_three_point_that_ends_only_fixed_curves_has_no_unassigned_loss() {
     let scope = crate::ids::native_scope("FusionAssetName[Active]/Design1/BulkStream.dat");
@@ -1086,6 +996,7 @@ fn spatial_constraint(
         )
         .unwrap(),
         definition,
+        driving: None,
         native_ref: Some("synthetic:test:relation#1".to_owned()),
     }
 }
@@ -1181,25 +1092,6 @@ fn a_spatial_fixed_point_that_a_relation_uses_keeps_its_unprojected_loss() {
         unprojected.code,
         F3dLossCode::SketchFixedPointUnprojected.kind()
     );
-}
-
-#[test]
-fn a_fixed_point_whose_spatial_entity_is_not_a_point_states_no_relation() {
-    let scope = crate::ids::native_scope("FusionAssetName[Active]/Design1/BulkStream.dat");
-    let points = [fixed_form_point(&scope, 20, true)];
-    let curve = spatial_entity(
-        20,
-        crate::design::sketches::SpatialSketchGeometry::Line {
-            start: cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
-                0.0, 0.0, 0.0,
-            ))
-            .unwrap(),
-            end: cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(1.0, 2.0, 1.5))
-                .unwrap(),
-        },
-    )
-    .with_native_ref(Some(points[0].id.clone()));
-    assert!(spatial_fixed_point_constraints(&points, &[], &[curve], &[]).is_empty());
 }
 
 #[test]

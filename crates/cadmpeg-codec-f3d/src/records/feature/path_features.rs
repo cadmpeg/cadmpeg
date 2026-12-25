@@ -89,16 +89,12 @@ pub(crate) struct DesignRevolveConstruction {
 }
 
 impl DesignRevolveConstruction {
-    /// Whether the revolution makes one full turn, which no side directs.
     pub(crate) fn turns_full(&self) -> bool {
         self.second_side.is_none()
             && matches!(self.travel, DesignRevolveTravel::Angle(angle)
                 if angle == PositiveAngle::FULL_TURN)
     }
 
-    /// The side of the profile plane that the turn, or side one of a turn to
-    /// both sides, starts toward: whether it is the side of the negative
-    /// normal. The records state none for a turn between two targets.
     pub(crate) const fn starts_against(&self) -> Option<bool> {
         match self.travel {
             DesignRevolveTravel::ToTargets(targets) if targets.side_two.is_some() => None,
@@ -107,12 +103,9 @@ impl DesignRevolveConstruction {
     }
 }
 
-/// Travel of a `Revolve` scope.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum DesignRevolveTravel {
-    /// Positive angular travel in radians.
     Angle(PositiveAngle),
-    /// Travel that ends at selected target groups.
     ToTargets(DesignRevolveTargets),
 }
 
@@ -132,18 +125,13 @@ pub(crate) struct DesignRevolveTargets {
     pub(crate) side_two: Option<Located<u32>>,
 }
 
-/// Opposite-side travel of a Symmetric or Two Sides `Revolve` scope.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct DesignRevolveSecondSide {
-    /// Whether the scope mirrors the first side (Symmetric) rather than
-    /// storing an independent second angle (Two Sides).
     pub(crate) symmetric: bool,
     /// Angular travel opposite the revolution direction, in radians. A negative
     /// travel starts the revolution on the side of the first travel.
     pub(crate) angle: NonZeroAngle,
-    /// Referenced opposite-side angle owner record.
     pub(crate) angle_record_index: u32,
-    /// Byte offset of the opposite-side angular travel.
     pub(crate) angle_offset: u64,
 }
 
@@ -357,8 +345,6 @@ pub(crate) struct DesignLoftConstruction {
 }
 
 impl DesignLoftConstruction {
-    /// Whether the scope prefix has four flag bytes, in a scope that starts at
-    /// `scope`.
     pub(crate) fn has_four_flags(&self, scope: u64) -> bool {
         use crate::layout::{compact_loft_operation_prefix, standard_loft_operation_prefix};
         self.operation_offset
@@ -410,7 +396,6 @@ pub(crate) struct DesignStoredFlag {
 }
 
 impl DesignStoredFlag {
-    /// The setting that the stored byte names: `1` set and `0` clear.
     pub(crate) const fn set(self) -> Option<bool> {
         match self.value {
             0 => Some(false),
@@ -470,7 +455,6 @@ pub(crate) struct DesignSweepOrientation {
 }
 
 impl DesignSweepOrientation {
-    /// The orientation the stored value names.
     pub(crate) const fn kind(self) -> Option<DesignSweepOrientationKind> {
         DesignSweepOrientationKind::from_stored(self.value)
     }
@@ -510,7 +494,6 @@ cadmpeg_core::named_optional_field!(
 );
 
 impl DesignSweepOrientationKind {
-    /// The orientation a stored u32 names.
     pub(crate) const fn from_stored(value: u32) -> Option<Self> {
         match value {
             1 => Some(Self::Parallel),
@@ -521,28 +504,21 @@ impl DesignSweepOrientationKind {
         }
     }
 
-    /// Whether the orientation belongs to a Sweep with a guide rail.
     pub(crate) const fn follows_rail(self) -> bool {
         matches!(self, Self::RailToPathEnd | Self::RailFullExtent)
     }
 }
 
-/// A non-null guide reference is this many bytes longer than a null one.
 pub(crate) const GUIDE_REFERENCE_GROWTH: usize = 10;
 
-/// The form of the body of a `Sweep` scope after its result-operation u32.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum DesignSweepBodyForm {
-    /// Two scalar lanes.
     Two,
-    /// Six scalar lanes, with a u32 after the lead flag.
     Six,
-    /// Six scalar lanes, without that u32.
     ShortSix,
 }
 
 impl DesignSweepBodyForm {
-    /// The forms of a scope body with `lanes` scalar lanes.
     pub(crate) const fn of_lanes(lanes: usize) -> &'static [Self] {
         match lanes {
             2 => &[Self::Two],
@@ -551,7 +527,6 @@ impl DesignSweepBodyForm {
         }
     }
 
-    /// Bytes from the result-operation u32 to the solid flag.
     pub(crate) const fn solid_flag(self) -> Option<usize> {
         use crate::layout::{
             short_six_lane_sweep_controls as short, six_lane_sweep_controls as six,
@@ -563,8 +538,6 @@ impl DesignSweepBodyForm {
         }
     }
 
-    /// Bytes from the result-operation u32 to the orientation u32 that stores
-    /// `kind`.
     pub(crate) const fn orientation(self, kind: DesignSweepOrientationKind) -> Option<usize> {
         use crate::layout::{
             short_six_lane_sweep_controls as short, six_lane_sweep_controls as six,
@@ -628,7 +601,6 @@ pub(crate) struct DesignPipeSection {
 }
 
 impl DesignPipeSection {
-    /// The shape the stored value names.
     pub(crate) const fn shape(self) -> Option<DesignPipeSectionShape> {
         DesignPipeSectionShape::from_stored(self.shape_value)
     }
@@ -647,7 +619,6 @@ pub(crate) enum DesignPipeSectionShape {
 }
 
 impl DesignPipeSectionShape {
-    /// The shape a stored u32 names.
     pub(crate) const fn from_stored(value: u32) -> Option<Self> {
         match value {
             0 => Some(Self::Circular),
@@ -721,8 +692,6 @@ impl TryFrom<DesignPipeConstructionWire> for DesignPipeConstruction {
 }
 
 impl DesignPipeConstruction {
-    /// Whether the prefix fields sit at the compact or legacy offsets of a
-    /// scope starting at `start`, before its reference table at `table`.
     pub(super) fn scope_offsets_are_valid(&self, start: u64, table: u64) -> bool {
         use crate::layout::{
             fixed_pipe_operation_prefix as compact, legacy_pipe_operation_prefix as legacy,

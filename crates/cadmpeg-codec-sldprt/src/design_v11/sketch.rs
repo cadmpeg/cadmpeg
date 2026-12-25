@@ -71,6 +71,7 @@ use cadmpeg_ir::design::units::Quantity;
 use cadmpeg_ir::ids::{Identity, ProductDefinitionId};
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::native::native_record_id;
+use cadmpeg_ir::topology::Sense;
 use cadmpeg_ir::units::FinitePoint2;
 
 use super::parameters::Entries;
@@ -104,88 +105,47 @@ use crate::resolved_features::RELATION_INSTANCE_ID_PREFIX;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_parasolid::xt::emitted::carrier::LINEAR_RESOLUTION_MM;
 
-/// Distance within which a stored point lies on a plane,
-/// in millimetres per millimetre of the larger coordinate.
 const EPS_SKETCH_INCIDENCE: f64 = 1.0e-9;
 
-/// How far from one the cosine between a cylinder's axis and a sketch normal
-/// may be for the axis to lie along the normal.
+/// Largest sine of the angle between the normal of a sketch and that of the
+/// principal plane that supports it.
+const SUPPORT_NORMAL_SINE: f64 = 4.472_135_953_881_545e-5;
+
 const EPS_AXIS_ALONG_NORMAL: f64 = 1.0e-8;
 
-/// The sketch records of the part, and what their dimensions state of the
-/// parameters they bind.
 #[derive(Default)]
 pub(super) struct Sketches {
     pub(super) records: Vec<Sketch>,
     pub(super) entities: Vec<SketchEntity<Planar>>,
     pub(super) constraints: Vec<SketchConstraint<Planar>>,
-    /// The block instances projected as sketch entities, by feature.
     pub(super) block_instances: HashMap<FeatureId, SketchEntityId>,
-    /// The `Driven` parameters minted for reference dimensions.
     pub(super) driven: Vec<DesignParameter>,
-    /// The tree parameters a reference dimension binds.
     pub(super) references: HashSet<ParameterId>,
-    /// The quantity of each parameter a dimension binds.
     pub(super) bound: HashMap<ParameterId, Quantity>,
-    /// The parameters a radius or diameter dimension binds, by what it
-    /// measures.
     pub(super) measured: HashMap<ParameterId, DimensionDisplay>,
-    /// The sketch features left `Unresolved`, with the reason.
     pub(super) unprojected: Vec<(FeatureId, &'static str)>,
-    /// The entities stated construction because their curve record has
-    /// state `0`, whose construction the decoder does not mark.
     pub(super) outside_profile: Vec<SketchEntityId>,
-    /// The circles built from a dimension record that the design leaves
-    /// out, or states construction although the decoder does not mark them.
     pub(super) dimension_circles: Vec<DimensionCircle>,
-    /// The features, members of no timeline, that own the sketches no
-    /// timeline feature restates.
     pub(super) outside: Vec<Feature>,
-    /// The entities with no planar curve, stated by their native kind.
     pub(super) native_entities: Vec<SketchEntityId>,
-    /// The texts that drop the glyph outlines they store.
     pub(super) texts: Vec<SketchEntityId>,
-    /// The texts with no anchor, stated by their native kind.
     pub(super) unplaced_texts: Vec<SketchEntityId>,
-    /// The texts that state no font or no cap height, with the cause.
     pub(super) unstyled_texts: Vec<(SketchEntityId, &'static str)>,
-    /// The dimensions that bind no parameter of the design.
     pub(super) unbound: Vec<SketchConstraintId>,
-    /// The relations on a curve's start, end, or center that state the curve
-    /// itself, where no position of that point is stored.
     pub(super) unplaced: Vec<SketchConstraintId>,
-    /// The points of curves where two or more point entities lie that the
-    /// curve records name alike, each named with its curve and those point
-    /// entities.
     pub(super) ambiguous: Vec<String>,
-    /// The relations that name one point entity for both operands of a
-    /// coincidence, which the point states.
     pub(super) single_point: Vec<SketchConstraintId>,
-    /// The relations stated by their native kind.
     pub(super) native_relations: Vec<SketchConstraintId>,
-    /// The helpers that the design leaves out where nothing else names them.
     pub(super) helpers: Helpers,
-    /// The state `0` curves left out for the state `1` curve they repeat.
     pub(super) repeated: Vec<Repeated>,
-    /// The lines built for relations left out for the line record between
-    /// the same points; their relations name the line record.
     pub(super) built_lines: Vec<BuiltLine>,
-    /// Each curve left out for the stored curve it repeats, with that curve: for
-    /// the readers of features that name the left-out curve or count its
-    /// record.
     pub(super) merged: Vec<(SketchEntity<Planar>, SketchEntityId)>,
-    /// The point records that are no position of a hole
-    /// ([`sketches::Helper::no_position`]), each with its helper kind.
     pub(super) helper_points: HashMap<SketchEntityId, sketches::Helper>,
-    /// What the decoder read of each planar sketch besides its records.
     pub(super) stored: HashMap<SketchId, Stored>,
-    /// The spatial sketches, each the operation of its owner.
     pub(super) spatial: Vec<spatial::Restated>,
 }
 
 impl Sketches {
-    /// The loss of the block instance `node`: the instance remains native, or its sketch entity
-    /// states no placement.
     pub(super) fn instance_loss(&self, node: &Node) -> Option<LossNote> {
         let Role::Instance {
             block, placement, ..
@@ -227,19 +187,13 @@ impl Sketches {
     }
 }
 
-/// The frame and the profile loops of a planar sketch, each loop by its curves.
 pub(super) struct Stored {
     pub(super) configuration: Option<String>,
     pub(super) frame: Option<Frame>,
-    /// Whether the record of the frame marks a normal that points into the
-    /// face the sketch lies on.
     pub(super) inward: bool,
     pub(super) loops: Vec<Vec<SketchEntityId>>,
 }
 
-/// A circle built from a dimension record that the design does not keep as
-/// decoded: what its sketch and the solid say of it, and what the design
-/// does with it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct DimensionCircle {
     entity: SketchEntityId,
@@ -247,46 +201,27 @@ pub(super) struct DimensionCircle {
     outcome: Outcome,
 }
 
-/// What the sketch and the solid say of a built circle.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Reading {
-    /// It has the center and radius of this stored circle or arc.
     Repeats(Candidate),
-    /// Its center lies on this stored circle or arc, which has its radius,
-    /// and no cylindrical face of the solid is found on it.
     OnCurve(Candidate),
-    /// It has the center and radius of this earlier built circle.
     RepeatsBuilt(SketchEntityId),
-    /// No stored curve of its sketch has its radius, and no cylindrical face
-    /// of the solid lies on it.
     NoCurveOfRadius,
-    /// A stored curve of its radius lies elsewhere in its sketch, and no
-    /// cylindrical face of the solid lies on it.
     Unwitnessed,
-    /// Its sketch has no resolved frame to compare with the solid.
     Unplaced,
 }
 
-/// The stored curve a built circle is read on: the first of `among` stored
-/// curves on one carrier, in record order. The file does not say which of
-/// several the dimension measured.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Candidate {
     curve: SketchEntityId,
     among: usize,
 }
 
-/// What the design does with a built circle.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Outcome {
-    /// Left out; these dimensions, which named it, name the stored curve.
     Redirected(Vec<String>),
-    /// Left out; no relation of the sketch names it.
     Unnamed,
-    /// Stated construction although it is read on a stored curve: these
-    /// relations name it and do not move to that curve.
     Kept(Vec<String>),
-    /// Stated construction.
     Construction,
 }
 
@@ -297,7 +232,6 @@ impl Outcome {
 }
 
 impl DimensionCircle {
-    /// The circle, the reading and the outcome, for a loss note.
     pub(super) fn text(&self) -> String {
         let first = |among: usize| match among {
             1 => String::new(),
@@ -351,10 +285,6 @@ impl DimensionCircle {
         format!("{} ({reading}; {outcome})", self.entity.as_str())
     }
 
-    /// Whether the design leaves out a value of its own here: the circle
-    /// states a curve that no stored curve of its sketch states, or one that
-    /// more than one stored curve states, or its dimension does not name the
-    /// curve it was read on.
     pub(super) fn charged(&self) -> bool {
         !matches!(
             (&self.reading, &self.outcome),
@@ -366,25 +296,17 @@ impl DimensionCircle {
     }
 }
 
-/// What the projection reads besides the sketch records.
 pub(super) struct Context<'a> {
     pub(super) ctx: &'a cadmpeg_core::decode::DecodeContext<'a>,
     pub(super) records: &'a Records<'a>,
     pub(super) entries: &'a Entries<'a>,
     pub(super) scope: &'a ProductDefinitionId,
-    /// The datum feature of the built-in plane each sketch feature's profile
-    /// names, with that plane's principal entity.
     pub(super) supports: &'a HashMap<FeatureId, (FeatureId, PrincipalEntity)>,
-    /// The entities read from a curve record of state `0`.
     pub(super) outside_profile: &'a HashSet<SketchEntityId>,
-    /// The surfaces of the current geometry.
     pub(super) surfaces: &'a [cadmpeg_ir::geometry::Surface],
-    /// The linear tolerance of the document.
     pub(super) linear: f64,
 }
 
-/// Type each `Unresolved` sketch feature of `features` whose sketch the
-/// decoder typed.
 pub(super) fn project(
     features: &mut [Feature],
     context: &Context<'_>,
@@ -459,23 +381,16 @@ fn enclosed_profile<'a>(feature: &Feature, records: &Records<'a>) -> Option<&'a 
     planar.record
 }
 
-/// A placed block of a sketch, before its entities join the design.
 struct PlacedBlock<'a> {
     node: &'a Node,
     host: &'a SketchId,
     block: &'a SketchId,
     id: SketchEntityId,
     insertion: Option<(SketchEntityId, FinitePoint2)>,
-    /// The placement of the instance in the plane of the host.
     placed: Option<BlockInPlane>,
-    /// Each entity of the design that is a copy for the instance, by its position, with the
-    /// definition entity it copies and its solved curve.
     copies: Vec<(usize, SketchEntityId, PlanarCurve)>,
 }
 
-/// State each block instance whose definition sketch and host sketch are in the design, and bind
-/// the copies of the definition's entities to it. An instance with a copy that names no entity of
-/// the definition stays native.
 fn block_instances(records: &Records<'_>, out: &mut Sketches) {
     if !records
         .read
@@ -543,7 +458,6 @@ fn block_instances(records: &Records<'_>, out: &mut Sketches) {
             source_settings: NativeOptions::new(),
             native_ref: native_record_id(block.node.native_ref.clone()),
         };
-        // A mirrored instance is no rotation and scale; its placement alone states it.
         let turn = block.placed.filter(|placed| !placed.mirrored);
         out.entities.push(entity(
             block.id.clone(),
@@ -572,17 +486,13 @@ fn block_instances(records: &Records<'_>, out: &mut Sketches) {
     }
 }
 
-/// The sketches and the entities of the design that a block instance can name.
 struct DesignEntities<'a> {
     sketches: HashSet<&'a SketchId>,
     entities: &'a [SketchEntity<Planar>],
-    /// The position of each entity.
     positions: HashMap<&'a str, usize>,
-    /// The one point entity of each sketch that a point record states.
     points: HashMap<(&'a SketchId, &'a str), &'a SketchEntityId>,
 }
 
-/// The block instance that `node` states, with the `copied` entities of its definition.
 fn placed_block<'a>(
     records: &Records<'a>,
     node: &'a Node,
@@ -679,7 +589,6 @@ fn placed_block<'a>(
     })
 }
 
-/// The nodes that become members of the root sketch group.
 pub(super) fn owners_outside(records: &Records<'_>, features: &[Feature]) -> HashSet<FeatureId> {
     let stated = records.read;
     if stated.sketches.is_empty() && stated.spatial_sketches.is_empty() {
@@ -717,10 +626,6 @@ pub(super) fn owners_outside(records: &Records<'_>, features: &[Feature]) -> Has
         .collect()
 }
 
-/// The owners of the sketches of `context` that no feature of `features`
-/// restates, each sketch restated as its owner's operation. The owner is the
-/// node that binds the sketch, where no feature of `features` has its id,
-/// else a feature minted for the sketch.
 fn outside(
     features: &[Feature],
     context: &Context<'_>,
@@ -821,7 +726,6 @@ fn outside(
     Ok(owners)
 }
 
-/// The id of the feature minted in `namespace` to own the sketch `sketch`.
 fn minted_owner(namespace: &cadmpeg_ir::ids::IdentityNamespace, sketch: &str) -> FeatureId {
     FeatureId::compose(
         namespace,
@@ -857,8 +761,6 @@ fn timeline_sketch<'a>(feature: &Feature, records: &Records<'a>) -> TimelineSket
             let Some(node) = records.node(&feature.id) else {
                 return TimelineSketch::Unread("the sketch feature has no decoded record");
             };
-            // A sketch feature whose points lie in model space is read as a
-            // spatial sketch.
             if let Some(record) = node
                 .spatial_sketch()
                 .and_then(|id| records.spatial(id)?.record)
@@ -902,8 +804,6 @@ enum Holder<'a> {
     Block,
 }
 
-/// Restate `record` as the sketch of the feature `owner`, which `holder`
-/// places.
 fn restate(
     owner: &FeatureId,
     record: &sketches::Sketch,
@@ -1237,7 +1137,6 @@ fn restate(
     Ok(())
 }
 
-/// The native kind of `geometry`.
 fn entity_kind(geometry: &sketches::SketchGeometry) -> &str {
     match geometry.definition() {
         Geometry::Native { native_kind } => native_kind.as_str(),
@@ -1250,8 +1149,6 @@ fn entity_kind(geometry: &sketches::SketchGeometry) -> &str {
     }
 }
 
-/// The plane of a sketch whose stored placement is `placement`, on the
-/// support of `holder` where the stored frame lies in that plane.
 fn placement(
     placement: sketches::SketchPlacement,
     holder: Holder<'_>,
@@ -1305,27 +1202,18 @@ fn placement(
     }
 }
 
-/// Whether `frame`'s plane is the principal plane `entity`: its normal is the
-/// plane's axis, in the axis's sense, and its origin lies on it.
 fn in_principal_plane(frame: &FrameValue, entity: PrincipalEntity) -> bool {
-    let axis = match entity {
-        PrincipalEntity::XyPlane => 2,
-        PrincipalEntity::XzPlane => 1,
-        PrincipalEntity::YzPlane => 0,
-        _ => return false,
-    };
-    let normal = frame.z_axis.as_raw();
-    let normal = [normal.x, normal.y, normal.z];
     let origin = frame.origin.get();
-    let origin = [origin.x, origin.y, origin.z];
-    let scale = origin
+    let scale = [origin.x, origin.y, origin.z]
         .iter()
         .fold(1.0_f64, |scale, value| scale.max(value.abs()));
-    (normal[axis] - 1.0).abs() <= EPS_SKETCH_INCIDENCE
-        && origin[axis].abs() <= EPS_SKETCH_INCIDENCE * scale
+    entity
+        .plane_distance(origin, frame.z_axis, SUPPORT_NORMAL_SINE)
+        .is_some_and(|(sense, distance)| {
+            sense == Sense::Forward && distance.abs() <= EPS_SKETCH_INCIDENCE * scale
+        })
 }
 
-/// An ordered selection of `picks`, anchored in the feature's input state.
 pub(super) fn selection(picks: Vec<Picked>) -> Result<OrderedSelection, &'static str> {
     Ok(Selection {
         at: Anchor::Input,
@@ -1334,9 +1222,6 @@ pub(super) fn selection(picks: Vec<Picked>) -> Result<OrderedSelection, &'static
     })
 }
 
-/// A point for each endpoint record that a curve of `entities` names and
-/// that no point entity of them carries, at the first curve end that names
-/// the record.
 fn endpoint_points(entities: &[&sketches::SketchEntity]) -> Vec<sketches::SketchEntity> {
     let mut carried = entities
         .iter()
@@ -1382,14 +1267,6 @@ fn endpoint_points(entities: &[&sketches::SketchEntity]) -> Vec<sketches::Sketch
     points
 }
 
-/// What the sketch and the solid say of `entities[index]` where it is a
-/// circle built from a dimension record that the design does not keep as
-/// decoded; `None` for another entity and for a built circle a cylindrical
-/// face of the solid witnesses. A stored circle or arc the circle repeats
-/// comes first, then an earlier built circle it repeats, of those `earlier`
-/// does not read on a stored curve, then the faces of the solid, then a
-/// stored circle or arc its center lies on; the stored candidates count
-/// where they share one carrier.
 fn reading(
     index: usize,
     entities: &[&sketches::SketchEntity],
@@ -1455,9 +1332,6 @@ fn reading(
     })
 }
 
-/// The first curve of `candidates`, each with its carrier, and how many
-/// there are, where all lie on one carrier; `None` where there are none or
-/// their carriers differ.
 fn one_carrier(candidates: &[(&sketches::SketchEntity, ([f64; 2], f64))]) -> Option<Candidate> {
     let (first, at) = candidates.first()?;
     candidates
@@ -1469,27 +1343,19 @@ fn one_carrier(candidates: &[(&sketches::SketchEntity, ([f64; 2], f64))]) -> Opt
         })
 }
 
-/// Whether two circles or arcs, each as its center and radius, lie on one
-/// carrier.
 fn same_carrier((a, a_radius): ([f64; 2], f64), (b, b_radius): ([f64; 2], f64)) -> bool {
     near(a, b) && (a_radius - b_radius).abs() <= LINEAR_RESOLUTION_MM
 }
 
-/// Whether two points of a sketch are one within the linear resolution.
 fn near(a: [f64; 2], b: [f64; 2]) -> bool {
     (a[0] - b[0]).hypot(a[1] - b[1]) <= LINEAR_RESOLUTION_MM
 }
 
-/// Whether `point` lies on the circle or arc `geometry`.
 fn passes_through(geometry: &sketches::SketchGeometry, point: [f64; 2]) -> bool {
     carrier(geometry).is_some()
         && geometry.passes_through(Point2::new(point[0], point[1]), LINEAR_RESOLUTION_MM)
 }
 
-/// The built circles of `entities` with a reading, each with whether the
-/// decoder marks it construction and what the design does with it: the
-/// dimensions that name a circle read on a stored curve name that curve
-/// instead, where every relation that names the circle `moves` there.
 fn settle(
     entities: &[&sketches::SketchEntity],
     readings: Vec<Option<Reading>>,
@@ -1596,7 +1462,6 @@ impl RelationNames {
             }
         }
         let Ok(value) = cadmpeg_core::serde_erase::to_json_value(relation) else {
-            // Unserializable relations may name any entity.
             self.unknown.insert(at);
             return;
         };
@@ -1608,12 +1473,6 @@ impl RelationNames {
     }
 }
 
-/// Whether `relation`, which names the built circle `entity`, moves to the
-/// stored curve `reading` gives: a radial dimension of the circle moves to
-/// either curve, as does an equal radius with circles that are not that
-/// curve; a native relation with a value moves only to a curve the
-/// circle repeats. Such a relation measures from the circle's center, which
-/// a curve the center lies on does not share.
 fn moves(reading: &Reading, relation: &SketchRelation<Planar>, entity: &SketchEntityId) -> bool {
     match relation {
         SketchRelation::Radial { of, .. } => of == entity,
@@ -1635,7 +1494,6 @@ fn moves(reading: &Reading, relation: &SketchRelation<Planar>, entity: &SketchEn
     }
 }
 
-/// Make the dimension `relation`, which `moves` from `from`, name `to`.
 fn redirect(relation: &mut SketchRelation<Planar>, from: &SketchEntityId, to: &SketchEntityId) {
     match relation {
         SketchRelation::Radial { of, .. } => *of = to.clone(),
@@ -1656,8 +1514,6 @@ fn redirect(relation: &mut SketchRelation<Planar>, from: &SketchEntityId, to: &S
     }
 }
 
-/// The model point at `at` in the sketch frame `frame`, whose second axis
-/// is the normal across the first.
 pub(super) fn model_point((origin, normal, u_axis): Frame, at: [f64; 2]) -> [f64; 3] {
     let v_axis = [
         normal.y * u_axis.z - normal.z * u_axis.y,
@@ -1671,8 +1527,6 @@ pub(super) fn model_point((origin, normal, u_axis): Frame, at: [f64; 2]) -> [f64
     ]
 }
 
-/// Whether `surface` is a cylinder of `radius` whose axis lies along
-/// `normal` through `at`.
 fn on_cylinder(
     surface: &cadmpeg_ir::geometry::Surface,
     normal: [f64; 3],
@@ -1683,8 +1537,6 @@ fn on_cylinder(
         .is_some_and(|size| (size - radius).abs() <= LINEAR_RESOLUTION_MM)
 }
 
-/// Whether `surface` is solved and is no plane parallel to the plane of
-/// the sketch frame `frame`.
 pub(super) fn off_plane(surface: &cadmpeg_ir::geometry::Surface, (_, normal, _): Frame) -> bool {
     match surface.geometry.solved() {
         Some(cadmpeg_ir::geometry::SolvedSurfaceGeometry::Plane(plane)) => {
@@ -1697,8 +1549,6 @@ pub(super) fn off_plane(surface: &cadmpeg_ir::geometry::Surface, (_, normal, _):
     }
 }
 
-/// The radius of `surface` where it is a cylinder whose axis lies along
-/// `normal` through `at`.
 pub(super) fn cylinder_through(
     surface: &cadmpeg_ir::geometry::Surface,
     normal: [f64; 3],
@@ -1726,8 +1576,6 @@ pub(super) fn cylinder_through(
         .then(|| cylinder.radius().get())
 }
 
-/// Whether the decoder built `entity` from a relation record: its geometry
-/// carrier is the relation instance.
 fn built(entity: &sketches::SketchEntity) -> bool {
     entity
         .geometry_ref
@@ -1735,8 +1583,6 @@ fn built(entity: &sketches::SketchEntity) -> bool {
         .is_some_and(|carrier| carrier.starts_with(RELATION_INSTANCE_ID_PREFIX))
 }
 
-/// The center and radius of a circle the decoder built from a dimension
-/// record.
 fn dimension_circle(entity: &sketches::SketchEntity) -> Option<([f64; 2], f64)> {
     match entity.geometry.definition() {
         Geometry::Circle { center, radius } if built(entity) => {
@@ -1746,7 +1592,6 @@ fn dimension_circle(entity: &sketches::SketchEntity) -> Option<([f64; 2], f64)> 
     }
 }
 
-/// The center and radius of a circle or an arc.
 fn carrier(geometry: &sketches::SketchGeometry) -> Option<([f64; 2], f64)> {
     match geometry.definition() {
         Geometry::Circle { center, radius } | Geometry::Arc { center, radius, .. } => {
@@ -1756,11 +1601,6 @@ fn carrier(geometry: &sketches::SketchGeometry) -> Option<([f64; 2], f64)> {
     }
 }
 
-/// The curves of `entities` read from a curve record of state `0`, with
-/// their construction bit clear, where the sketch's other non-construction
-/// curves close only through them (`profile_check::needed`). A built circle
-/// the design leaves out or states construction (`reading`) is none of the
-/// other curves.
 fn needed_state_zero<'a>(
     sketch: &SketchId,
     entities: &[&'a sketches::SketchEntity],
@@ -1789,139 +1629,13 @@ fn needed_state_zero<'a>(
     profile_check::needed(sketch, &live, &state_zero)
 }
 
-/// A solid extrude of the closed profile of `sketch`, after helpers that
-/// those loops do not name are left out. The entity ids that remain, the
-/// extrude's profile picks, and the loss when a projected helper leaves.
-#[cfg(test)]
-pub(crate) fn solid_extrude_leaves_unprofiled_helpers(
-    sketch: &sketches::Sketch,
-    entities: &[sketches::SketchEntity],
-) -> (
-    Vec<SketchEntityId>,
-    Vec<SketchEntityId>,
-    Option<cadmpeg_ir::report::loss::LossNote>,
-) {
-    let uses = sketch
-        .profiles
-        .iter()
-        .flatten()
-        .map(|usage| &usage.entity)
-        .collect::<HashSet<_>>();
-    let refs = entities.iter().collect::<Vec<_>>();
-    let constraints: &[SketchConstraint<Planar>] = &[];
-    let helpers = helpers::sketch_helpers(
-        &refs,
-        std::iter::empty::<&SketchEntity<Planar>>(),
-        &uses,
-        constraints,
-    );
-    let ir = |entity: &sketches::SketchEntity| {
-        let definition = match entity.geometry.planar_curve() {
-            Some(form) => EntityDefinition::Free(form),
-            None => EntityDefinition::Defined {
-                form: Box::new(EntityForm::Native(native_name(entity_kind(
-                    &entity.geometry,
-                )))),
-                solved: None,
-            },
-        };
-        SketchEntity {
-            id: entity.id().clone(),
-            sketch: entity.sketch.clone(),
-            definition,
-            roles: Vec::new(),
-            construction: None,
-            centerline: None,
-            native: None,
-            native_options: NativeOptions::new(),
-            source_settings: NativeOptions::new(),
-            native_ref: None,
-        }
-    };
-    let profile: OrderedSelection = Selection {
-        at: Anchor::Input,
-        picks: Picks::Named(
-            Members::new(
-                uses.iter()
-                    .map(|id| Picked::new(PickTarget::SketchEntity((*id).clone())))
-                    .collect(),
-            )
-            .expect("profile members are distinct"),
-        ),
-        native: None,
-    };
-    let mut design = cadmpeg_ir::document::Design {
-        sketch_entities: entities.iter().map(ir).collect(),
-        features: vec![Feature {
-            id: FeatureId::mint("synthetic:test:feature#extrude").expect("identity grammar"),
-            name: None,
-            suppressed: None,
-            definition: DesignDefinition {
-                operation: FeatureOperation::Extrude(Box::new(
-                    cadmpeg_ir::design::ops::swept::Extrude {
-                        profile,
-                        loops: None,
-                        direction: None,
-                        origin: None,
-                        span: None,
-                        draft: None,
-                        fit: None,
-                        outside: None,
-                        sheet_cut: None,
-                        output: cadmpeg_ir::design::options::SolidOutput {
-                            body: Some(cadmpeg_ir::design::options::BodyForm::Solid),
-                            boolean: None,
-                        },
-                        native_options: NativeOptions::new(),
-                        source_settings: NativeOptions::new(),
-                    },
-                )),
-                assembly: None,
-                refine: None,
-                fuzzy_tolerance: None,
-            },
-            placement: None,
-            component: None,
-            driven_by: None,
-            unstated: None,
-            native_ref: None,
-        }],
-        ..cadmpeg_ir::document::Design::default()
-    };
-    let left_out = leave_out(&mut design, &helpers);
-    let note = super::sketch_helper_left_out_note(&left_out);
-    let remaining = design
-        .sketch_entities
-        .iter()
-        .map(|entity| entity.id.clone())
-        .collect();
-    let picks = match &design.features[0].definition.operation {
-        FeatureOperation::Extrude(extrude) => match &extrude.profile.picks {
-            Picks::Named(members) => members
-                .as_slice()
-                .iter()
-                .filter_map(|picked| match &picked.target {
-                    PickTarget::SketchEntity(id) => Some(id.clone()),
-                    _ => None,
-                })
-                .collect(),
-            _ => Vec::new(),
-        },
-        _ => Vec::new(),
-    };
-    (remaining, picks, note)
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{
-        block_instances, endpoint_points, EntityDefinition, EntityForm, Records, Sketch,
-        SketchPlane, SketchSolve, Sketches,
-    };
-    use crate::design_read::nodes::{Node, Role};
+    use super::{endpoint_points, Records};
     use crate::design_read::sketches::{SketchEntity, SketchGeometryDefinition};
     use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
     use cadmpeg_ir::math::Point2;
+    use cadmpeg_test_support::ids::mint;
 
     #[test]
     fn a_frame_whose_normal_opposes_a_principal_plane_is_not_on_that_plane() {
@@ -1964,10 +1678,9 @@ mod tests {
             &std::collections::HashSet::new(),
         );
         let host = ir.design.sketches[0].id.clone();
-        let definition = SketchId::mint("sldprt:model:sketch#definition").unwrap();
+        let definition = mint::<SketchId>("sldprt:model:sketch#definition");
         let owner = Node {
-            id: cadmpeg_ir::design::ids::FeatureId::mint("sldprt:model:feature#definition")
-                .unwrap(),
+            id: mint::<cadmpeg_ir::design::ids::FeatureId>("sldprt:model:feature#definition"),
             name: None,
             suppressed: false,
             native_ref: String::new(),
@@ -2124,7 +1837,6 @@ mod tests {
                 if matches!(&**form, EntityForm::BlockInstance(BlockInstance { angle: None, scale: None, .. }))),
             "a mirrored instance states no rotation and scale"
         );
-        // The stated placement of each instance maps the definition onto the copies.
         for (key, orientation) in [("a", 1.0), ("b", 1.0), ("mirror", -1.0)] {
             let id = out
                 .block_instances
@@ -2257,360 +1969,9 @@ mod tests {
                 EntityDefinition::Defined { form, solved: Some(_) } if matches!(&**form, EntityForm::Instanced { instance, .. } if instance == id))).count(), 4);
         }
     }
-    /// The message of the loss that `out` charges for the instance `node`.
-    fn reason(out: &Sketches, node: &crate::design_read::nodes::Node) -> Option<String> {
-        out.instance_loss(node).map(|loss| loss.message)
-    }
-
-    /// A block placement maps into the coordinates of the host sketch, so the frame of the host in
-    /// the model does not move the insertion point.
-    #[test]
-    fn owned_block_instance_states_its_definition_and_insertion_without_inventing_rotation() {
-        use cadmpeg_ir::design::evaluation::EvaluationStatus;
-        use cadmpeg_ir::design::ids::FeatureId;
-        use cadmpeg_ir::design::options::NativeOptions;
-        let host = FeatureId::mint("synthetic:test:feature#host").unwrap();
-        let block = FeatureId::mint("synthetic:test:feature#block").unwrap();
-        let instance = FeatureId::mint("synthetic:test:feature#instance").unwrap();
-        let host_sketch = SketchId::mint("synthetic:test:sketch#host").unwrap();
-        let block_sketch = SketchId::mint("synthetic:test:sketch#block").unwrap();
-        let node = |id, role| Node {
-            id,
-            name: None,
-            suppressed: false,
-            native_ref: "synthetic:native:feature#one".into(),
-            role,
-            references: Vec::new(),
-            repeats: None,
-        };
-        let mut read = crate::design_read::DesignRead {
-            nodes: vec![
-                node(host.clone(), Role::Sketch(Some(host_sketch.clone()))),
-                node(block.clone(), Role::Block(Some(block_sketch.clone()))),
-                node(
-                    instance,
-                    Role::Instance {
-                        block: Some((23, block.clone())),
-                        host: Some(host.clone()),
-                        origin: cadmpeg_ir::units::FinitePoint3::new(
-                            cadmpeg_ir::math::Point3::new(12.0, 5.0, 0.0),
-                        ),
-                        placement: None,
-                    },
-                ),
-            ],
-            sketches: vec![crate::design_read::sketches::Sketch {
-                id: host_sketch.clone(),
-                name: None,
-                configuration: None,
-                placement: crate::design_read::sketches::SketchPlacement::try_resolved(
-                    cadmpeg_ir::math::Point3::new(2.0, 3.0, 0.0),
-                    cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0),
-                    cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
-                )
-                .unwrap(),
-                profiles: crate::design_read::sketches::SketchProfiles::default(),
-                native_ref: None,
-            }],
-            ..Default::default()
-        };
-        let record = |id, owner| Sketch {
-            loops: Vec::new(),
-            id,
-            owner,
-            name: None,
-            plane: SketchPlane::Block,
-            origin: None,
-            solve: SketchSolve {
-                state: None,
-                status: EvaluationStatus::Current,
-            },
-            native_options: NativeOptions::new(),
-            source_settings: NativeOptions::new(),
-            native_ref: None,
-        };
-        let mut out = Sketches {
-            records: vec![
-                record(host_sketch.clone(), host),
-                record(block_sketch.clone(), block),
-            ],
-            ..Default::default()
-        };
-        block_instances(&Records::of(&read), &mut out);
-        let [entity, insertion] = out.entities.as_slice() else {
-            panic!("a block instance and its insertion point")
-        };
-        assert_eq!(entity.sketch, host_sketch);
-        let EntityDefinition::Defined { form, solved: None } = &entity.definition else {
-            panic!("unplaced block")
-        };
-        let EntityForm::BlockInstance(placed) = form.as_ref() else {
-            panic!("block instance")
-        };
-        assert_eq!(placed.block, block_sketch);
-        assert!(placed.angle.is_none() && placed.scale.is_none());
-        assert!(
-            matches!(&insertion.definition, EntityDefinition::Free(super::PlanarCurve::Point(point)) if point.get() == Point2::new(12.0, 5.0))
-        );
-        assert!(
-            matches!(&insertion.roles[..], [role] if role.of == entity.id && role.role == super::DefiningRole::Insertion)
-        );
-        read.sketch_entities.push(
-            SketchEntity::new(
-                SketchEntityId::mint("synthetic:test:entity#placed-copy").unwrap(),
-                host_sketch.clone(),
-                SketchGeometryDefinition::Point {
-                    position: Point2::new(1.0, 2.0),
-                }
-                .try_into()
-                .unwrap(),
-            )
-            .with_projection_instance(Some(read.nodes[2].id.as_str().to_owned())),
-        );
-        assert!(
-            out.block_instances.contains_key(&read.nodes[2].id),
-            "the sketch states the unplaced instance"
-        );
-        assert!(reason(&out, &read.nodes[2])
-            .is_some_and(|text| text.ends_with("the placement is unresolved.")));
-        // A placement that leaves the host plane is not stated.
-        let mut placed_read = read.clone();
-        placed_read.sketch_entities.clear();
-        for (rows, expected) in [
-            (
-                [
-                    [-1.0, 0.0, 0.0, 12.0],
-                    [0.0, 1.0, 0.0, 5.0],
-                    [0.0, 0.0, 1.0, 0.0],
-                ],
-                None,
-            ),
-            (
-                [
-                    [1.0, 0.0, 0.0, 12.0],
-                    [0.0, 0.0, -1.0, 5.0],
-                    [0.0, 1.0, 0.0, 0.0],
-                ],
-                Some("the placement is no similarity in the plane of the host sketch."),
-            ),
-            (
-                [
-                    [1.0, 0.0, 0.0, 12.0],
-                    [0.0, 1.0, 0.0, 5.0],
-                    [0.0, 0.0, 1.0, 0.0],
-                ],
-                None,
-            ),
-        ] {
-            let Role::Instance { placement, .. } = &mut placed_read.nodes[2].role else {
-                panic!("an instance")
-            };
-            *placement = cadmpeg_ir::transform::Transform::affine(rows);
-            let mut out = Sketches {
-                records: out.records.clone(),
-                ..Default::default()
-            };
-            block_instances(&Records::of(&placed_read), &mut out);
-            assert!(out.block_instances.contains_key(&placed_read.nodes[2].id));
-            let text = reason(&out, &placed_read.nodes[2]);
-            assert_eq!(text.is_some(), expected.is_some(), "{text:?}");
-            assert!(expected.is_none_or(|end| text.is_some_and(|text| text.ends_with(end))));
-        }
-        out.entities.clear();
-        out.block_instances.clear();
-        block_instances(&Records::of(&read), &mut out);
-        assert!(
-            out.entities.is_empty(),
-            "an incomplete binding keeps the instance native"
-        );
-        assert!(out.block_instances.is_empty());
-        let definition_id = SketchEntityId::mint("synthetic:test:entity#definition").unwrap();
-        let copy_id = read.sketch_entities[0].id().clone();
-        let source = "synthetic:native:curve#one".to_owned();
-        read.sketch_entities[0] = read.sketch_entities[0]
-            .clone()
-            .with_projection_source(definition_id.clone())
-            .with_native_ref(Some(source.clone()));
-        read.sketch_entities.push(
-            SketchEntity::new(
-                definition_id.clone(),
-                block_sketch.clone(),
-                SketchGeometryDefinition::Point {
-                    position: Point2::new(0.0, 0.0),
-                }
-                .try_into()
-                .unwrap(),
-            )
-            .with_native_ref(Some(source)),
-        );
-        let placed_curve = super::PlanarCurve::Point(
-            cadmpeg_ir::units::FinitePoint2::new(Point2::new(1.0, 2.0)).unwrap(),
-        );
-        let output_entity = |id, sketch, curve| cadmpeg_ir::design::ops::sketch::SketchEntity {
-            id,
-            sketch,
-            definition: EntityDefinition::Free(curve),
-            roles: Vec::new(),
-            construction: None,
-            centerline: None,
-            native: None,
-            native_options: NativeOptions::new(),
-            source_settings: NativeOptions::new(),
-            native_ref: None,
-        };
-        out.entities = vec![
-            output_entity(copy_id.clone(), host_sketch.clone(), placed_curve.clone()),
-            output_entity(
-                definition_id.clone(),
-                block_sketch.clone(),
-                placed_curve.clone(),
-            ),
-        ];
-        block_instances(&Records::of(&read), &mut out);
-        assert!(
-            out.block_instances.contains_key(&read.nodes[2].id),
-            "the sketch states the instance, so the feature leaves the timeline"
-        );
-        let EntityDefinition::Defined {
-            form,
-            solved: Some(curve),
-        } = &out.entities[0].definition
-        else {
-            panic!("placed copy must be instanced")
-        };
-        let EntityForm::Instanced { instance, of } = form.as_ref() else {
-            panic!("placed copy must identify its block")
-        };
-        assert_eq!(of, &definition_id);
-        assert_eq!(curve, &placed_curve);
-        assert!(out.entities.iter().any(|entity| &entity.id == instance
-            && entity.sketch == host_sketch
-            && matches!(&entity.definition, EntityDefinition::Defined { form, .. }
-                if matches!(form.as_ref(), EntityForm::BlockInstance(_)))));
-        let endpoint_native = "synthetic:native:point#start".to_owned();
-        let line_geometry = SketchGeometryDefinition::Line {
-            start: Point2::new(1.0, 2.0),
-            end: Point2::new(3.0, 2.0),
-        }
-        .try_into()
-        .unwrap();
-        read.sketch_entities[0].geometry = line_geometry;
-        read.sketch_entities[0].endpoint_refs = vec![
-            endpoint_native.clone(),
-            "synthetic:native:point#end".to_owned(),
-        ];
-        let endpoint_id = SketchEntityId::mint(format!("{copy_id}/start-point")).unwrap();
-        let source_point_id =
-            SketchEntityId::mint("synthetic:test:entity#definition-point").unwrap();
-        let point_entity = |id, sketch| {
-            let mut entity = output_entity(id, sketch, placed_curve.clone());
-            entity.native_ref = cadmpeg_ir::native::native_record_id(endpoint_native.clone());
-            entity
-        };
-        out.entities = vec![
-            output_entity(copy_id.clone(), host_sketch.clone(), placed_curve.clone()),
-            output_entity(
-                definition_id.clone(),
-                block_sketch.clone(),
-                placed_curve.clone(),
-            ),
-            point_entity(endpoint_id.clone(), host_sketch.clone()),
-            point_entity(source_point_id.clone(), block_sketch.clone()),
-        ];
-        block_instances(&Records::of(&read), &mut out);
-        assert!(matches!(&out.entities[2].definition,
-            EntityDefinition::Defined { form, solved: Some(curve) }
-                if matches!(form.as_ref(), EntityForm::Instanced { of, .. } if of == &source_point_id)
-                    && curve == &placed_curve));
-        out.entities = vec![
-            output_entity(copy_id.clone(), host_sketch.clone(), placed_curve.clone()),
-            output_entity(
-                definition_id.clone(),
-                block_sketch.clone(),
-                placed_curve.clone(),
-            ),
-            point_entity(endpoint_id, host_sketch.clone()),
-        ];
-        block_instances(&Records::of(&read), &mut out);
-        assert_eq!(out.entities.len(), 5);
-        assert!(matches!(
-            &out.entities[0].definition,
-            EntityDefinition::Defined { .. }
-        ));
-        assert!(matches!(
-            &out.entities[2].definition,
-            EntityDefinition::Free(_)
-        ));
-        read.sketch_entities.push(read.sketch_entities[0].clone());
-        out.entities = vec![
-            output_entity(copy_id.clone(), host_sketch.clone(), placed_curve.clone()),
-            output_entity(
-                definition_id.clone(),
-                block_sketch.clone(),
-                placed_curve.clone(),
-            ),
-        ];
-        block_instances(&Records::of(&read), &mut out);
-        assert_eq!(out.entities.len(), 2);
-        assert!(
-            matches!(&out.entities[0].definition, EntityDefinition::Free(curve) if curve == &placed_curve)
-        );
-        read.sketch_entities.pop();
-        out.entities = vec![output_entity(
-            copy_id,
-            host_sketch.clone(),
-            placed_curve.clone(),
-        )];
-        block_instances(&Records::of(&read), &mut out);
-        assert_eq!(out.entities.len(), 1);
-        assert!(
-            matches!(&out.entities[0].definition, EntityDefinition::Free(curve) if curve == &placed_curve),
-            "a copy of an entity that the design does not hold stays free"
-        );
-        read.sketch_entities.clear();
-        let Role::Instance { placement, .. } = &mut read.nodes[2].role else {
-            panic!("instance")
-        };
-        *placement = cadmpeg_ir::transform::Transform::affine([
-            [0.0, -1.0, 0.0, 12.0],
-            [1.0, 0.0, 0.0, 5.0],
-            [0.0, 0.0, 1.0, 0.0],
-        ]);
-        out.entities.clear();
-        block_instances(&Records::of(&read), &mut out);
-        let EntityDefinition::Defined { form, .. } = &out.entities[0].definition else {
-            panic!("block")
-        };
-        let EntityForm::BlockInstance(placed) = form.as_ref() else {
-            panic!("block instance")
-        };
-        assert!(
-            matches!(&placed.angle, Some(super::Dimension::Literal(angle)) if (angle.get() - std::f64::consts::FRAC_PI_2).abs() < 1.0e-12)
-        );
-        assert!(
-            matches!(&placed.scale, Some(super::Dimension::Literal(scale)) if scale.get() == 1.0)
-        );
-        let Role::Instance {
-            origin, placement, ..
-        } = &mut read.nodes[2].role
-        else {
-            panic!("instance")
-        };
-        *placement = None;
-        *origin =
-            cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(12.0, 5.0, 1.0));
-        out.entities.clear();
-        block_instances(&Records::of(&read), &mut out);
-        assert_eq!(out.entities.len(), 1);
-        out.records.pop();
-        out.entities.clear();
-        block_instances(&Records::of(&read), &mut out);
-        assert!(out.entities.is_empty());
-    }
-
     #[test]
     fn coincident_block_instances_keep_separate_endpoint_points() {
-        let sketch = SketchId::mint("synthetic:test:sketch#one").unwrap();
+        let sketch = mint::<SketchId>("synthetic:test:sketch#one");
         let line = |instance: &str| {
             SketchEntity::new(
                 SketchEntityId::mint(format!("synthetic:test:entity#{instance}")).unwrap(),

@@ -39,8 +39,6 @@ fn the_sweep_parameter_of_a_sweep_vector_of_another_length_scales_by_its_length(
         &profile(),
         [3.0, 5.0],
     );
-    // The sweep C(u) + v·(0, 0, 2) is C(u) + (2v)·(0, 0, 1); a line section
-    // states both parameters in metres.
     assert!(
         serialized
             .iter()

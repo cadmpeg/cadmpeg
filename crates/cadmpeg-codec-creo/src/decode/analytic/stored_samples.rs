@@ -7,11 +7,8 @@ use cadmpeg_ir::geometry::SurfaceGeometry;
 
 use crate::curve::TwoChartPcurveSamples;
 
-/// The relative precision of a stored sample.
 pub(in crate::decode) const EPS_STORED_SAMPLE: f64 = 1.0e-5;
 
-/// The model point at a stored chart parameter, or `None` where the surface
-/// has no finite point.
 pub(in crate::decode) fn chart_point(
     ctx: &DecodeContext<'_>,
     surface: &SurfaceGeometry,
@@ -21,8 +18,6 @@ pub(in crate::decode) fn chart_point(
     Ok(point.map(|point| point.get().into()))
 }
 
-/// The model points that the charts of the two faces of an edge give to one
-/// stored sample, or `None` where a chart has no finite point.
 pub(in crate::decode) fn paired_points(
     ctx: &DecodeContext<'_>,
     surfaces: [&SurfaceGeometry; 2],
@@ -35,9 +30,6 @@ pub(in crate::decode) fn paired_points(
     Ok(second.map(|second| [first, second]))
 }
 
-/// The model points of the stored samples of an edge, or `None` where a sample
-/// has no point. `reconciled` gives the one point for the points that the two
-/// charts give to the sample with this index.
 pub(in crate::decode) fn record_points(
     ctx: &DecodeContext<'_>,
     record: &TwoChartPcurveSamples,

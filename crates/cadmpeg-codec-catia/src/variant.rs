@@ -6,7 +6,6 @@
 //! [`Variant::Unknown`] represents layouts that satisfy no recognized
 //! structural pattern.
 
-/// Recognized `CATPart` storage families and fallback classifications.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Variant {
     /// Nested `V5_CFV2` with a complete standard FBB edge/vertex walk.
@@ -25,14 +24,11 @@ pub(crate) enum Variant {
     /// A nested `V5_CFV2` whose directory catalogues no BREP body. The freeform
     /// route decodes the contiguous inner body before the directory.
     InnerNoDirectory,
-    /// The outer stream declares its containers, and no stream holds geometry.
     NoGeometryStore,
-    /// None of the decodable families' invariants held.
     Unknown,
 }
 
 impl Variant {
-    /// A one-line human description for container notes.
     pub(crate) fn description(self) -> &'static str {
         match self {
             Variant::StandardNested => {

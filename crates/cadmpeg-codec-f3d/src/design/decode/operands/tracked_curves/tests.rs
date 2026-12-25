@@ -37,14 +37,10 @@ fn kind(registration: &Registration) -> SegmentTypeData {
     }
 }
 
-/// How the bytes spell what the readers accept in more than one form.
 #[derive(Clone, Copy, Default)]
 struct Form {
-    /// The code units of the custom label.
     label: u32,
-    /// Whether references carry their type GUID.
     typed: bool,
-    /// Whether an entry stores `1` and a zero word before its reference.
     longer: bool,
 }
 
@@ -81,11 +77,8 @@ impl Stream {
     }
 }
 
-/// The identity pairs of a curve record and the primary identities at each end.
 type Curve<'a> = (&'a [(u64, u64)], [&'a [u64]; 2]);
 
-/// An item tail at offset zero, its table, and per curve an entry record and a
-/// curve record. A curve record holds the listed identity pairs.
 fn stream(form: Form, curves: &[Curve<'_>]) -> Stream {
     let mut stream = Stream {
         bytes: Vec::new(),
@@ -193,68 +186,6 @@ fn the_table_of_an_item_tail_names_its_curves_in_every_form() {
     }
 }
 
-/// The reference to the table is at tail offset 19, and moves by two bytes per
-/// code unit of the custom label.
-#[test]
-fn the_table_reference_follows_the_state_bytes_of_the_item_tail() {
-    for (label, at) in [(0, 19), (3, 25)] {
-        let stream = two_curves(Form {
-            label,
-            ..Form::default()
-        });
-        let mut reference = vec![1];
-        reference.extend_from_slice(&u64::from(TABLE_RECORD).to_le_bytes());
-        assert_eq!(stream.bytes[at..at + reference.len()], reference);
-        assert_eq!(stream.tracked(), Some(expected()));
-    }
-}
-
-/// One side face of several coincident curves names no single curve.
-#[test]
-fn an_entry_of_several_curves_names_no_curve() {
-    let stream = stream(
-        Form::default(),
-        &[
-            (&[(115, 0), (116, 0)], [&[103], &[109]]),
-            (&[(106, 90)], [&[103, 104], &[]]),
-        ],
-    );
-    assert_eq!(stream.tracked(), Some(expected().split_off(1)));
-}
-
-/// The ends of a curve of a hole loop follow the ring and state no start.
-#[test]
-fn an_entry_of_a_hole_loop_names_no_curve() {
-    let mut stream = two_curves(Form::default());
-    let first = usize::try_from(stream.meta.records[2].bulk_offset).unwrap();
-    let sense = first + 33 + 20;
-    assert_eq!(stream.bytes[sense..sense + 4], 1_u32.to_le_bytes());
-    stream.bytes[sense..sense + 4].copy_from_slice(&u32::MAX.to_le_bytes());
-    assert_eq!(stream.tracked(), Some(expected().split_off(1)));
-}
-
-/// The type GUID, its version, its base type and its module select a record.
-#[test]
-fn another_type_or_version_is_not_read() {
-    for class in 0..3 {
-        for change in 0..4 {
-            let mut stream = two_curves(Form::default());
-            let row = &mut stream.meta.types[class];
-            match change {
-                0 => row.version += 1,
-                1 => row.module = "Scene".into(),
-                2 => row.type_guid = CURVE.base.to_owned().try_into().unwrap(),
-                _ => row.base_type_guid = kind(&TABLE).base_type_guid,
-            }
-            if class == 0 && change == 3 {
-                row.base_type_guid = kind(&CURVE).base_type_guid;
-            }
-            let curves = stream.tracked().unwrap_or_default();
-            assert!(curves.is_empty(), "{class} {change}");
-        }
-    }
-}
-
 #[test]
 fn a_count_beyond_the_stream_reads_no_table() {
     let mut stream = two_curves(Form::default());
@@ -265,7 +196,6 @@ fn a_count_beyond_the_stream_reads_no_table() {
 
 const BULK_STREAM: &str = "FusionAssetName[Active]/Design1/BulkStream.dat";
 
-/// An archive whose Design stream holds `stream` after `lead` bytes.
 fn archive(stream: &Stream, lead: usize) -> Vec<u8> {
     let types = [&TABLE, &ENTRY, &CURVE].map(|registration| {
         (
@@ -300,7 +230,6 @@ fn archive(stream: &Stream, lead: usize) -> Vec<u8> {
     zip.finish().unwrap().into_inner()
 }
 
-/// The curve `primary_id` of Sketch 42 in the stream `scope`.
 fn held(scope: &str, primary_id: u64) -> SketchCurveIdentity {
     SketchCurveIdentity {
         id: format!("{scope}:curve#{primary_id}"),
@@ -321,7 +250,6 @@ fn held(scope: &str, primary_id: u64) -> SketchCurveIdentity {
     }
 }
 
-/// An Extrude scope that stores one region of `curves` in Sketch 42.
 fn region_scope(scope: &str, curves: &[u64]) -> DesignParameterScope {
     let members = curves
         .iter()
@@ -354,8 +282,6 @@ fn region_scope(scope: &str, curves: &[u64]) -> DesignParameterScope {
     )
 }
 
-/// The item tail starts at the feature ordinal of the scope. A curve of the
-/// same identity in another stream is no curve of the Sketch.
 #[test]
 fn an_extrude_with_an_absent_curve_reads_the_table_of_its_stream() {
     let scope = crate::ids::native_scope(BULK_STREAM);

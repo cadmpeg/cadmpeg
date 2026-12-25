@@ -268,6 +268,18 @@ sha256 = "df6cc15513da380ac3101db0f4a9ceca371941fe63e63dbf83ca30e8283dc3ef"
 notes = "Original L-shaped plate and page border; one view at scale 2 with a cosmetic line, circle, and two arcs, and eleven center lines whose shift, rotation, extension, and flip are set independently. The generator compares each drawn center line with its stated position."
 
 [[file]]
+filename = "freecad_fcstd/fixtures/sheet-chains.FCStd"
+format = "fcstd"
+dialect = "fcstd:schema-4"
+author = "cadmpeg project contributors"
+authoring_app = "FreeCAD"
+authoring_app_version = "1.1.4"
+generator = "freecad_fcstd/author_sheet_chains_fixture.py"
+license = "CC0-1.0"
+sha256 = "2640f15701a56ab80cd8bc652ba7b87a5551137092628e7344ce9a1328262d28"
+notes = "Two original sheet-metal strips, 12 mm wide and 2 mm thick, each with two bends of 90 degrees in a row and a flat pattern. The second bend of one turns back, and that of the other turns on. The generator prints each length and volume next to its value by hand."
+
+[[file]]
 filename = "freecad_fcstd/fixtures/techdraw-distances.FCStd"
 format = "fcstd"
 dialect = "fcstd:schema-4"
@@ -1525,6 +1537,30 @@ acquisition_date = "2026-12-21"
 license = "CC0-1.0"
 sha256 = "5da5bcae184b18e97ebb606dd1bce868abd2b61b8c666b9b9a48627d4abb5297"
 notes = "CC0 Fusion API save. A 60 x 40 x 2 mm plate converted to sheet metal and ripped with a 1 mm gap between a point 5 mm along its left edge and the front end of its right edge; 2 bodies, 2031.11 mm3 and 2630.54 mm3."
+
+[[file]]
+filename = "f3d/unfold_one_bend.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-21"
+license = "CC0-1.0"
+sha256 = "49623aa873544ce59e882f7a990df04f528fb04f5d6af569af82a091a9951a86"
+notes = "CC0 Fusion API save. A 60 x 40 x 2 mm plate converted to sheet metal with a 20 mm edge flange along its left edge and another along its right edge, its right bend unfolded about the top of the plate; 1 body, 8098.90 mm3."
+
+[[file]]
+filename = "f3d/unfold_from_wall.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-21"
+license = "CC0-1.0"
+sha256 = "89ed13b2b0c9f8c1422cfa55b751c86b0a009f0dd8351aae549f6d5f38e067c1"
+notes = "CC0 Fusion API save. A 60 x 40 x 2 mm plate converted to sheet metal with a 20 mm edge flange along its left edge and another along its right edge, both bends unfolded about the inner face of the right wall; 1 body, 8083.82 mm3."
 
 [[file]]
 filename = "f3d/edge_flange_two_mitered.f3d"

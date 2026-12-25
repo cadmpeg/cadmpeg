@@ -54,7 +54,6 @@ pub struct EmitterProfile<'a> {
 }
 
 impl EmitterProfile<'_> {
-    /// The colour that the colour attribute of the face `id` states.
     pub(super) fn face_colour(&self, display: &DisplayIndex<'_>, id: &FaceId) -> Option<Color> {
         if self.inherited_face_colours {
             display.color(id)

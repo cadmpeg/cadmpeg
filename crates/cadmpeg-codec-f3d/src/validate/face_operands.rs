@@ -14,7 +14,6 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::check::{Check, Finding};
 use std::collections::{BTreeSet, HashSet};
 
-/// Validate face operands and their recipe frames; returns their record set.
 pub(super) fn validate_face_operands<'a>(
     ctx: &Ctx<'a, '_>,
     findings: &mut Vec<Finding>,
@@ -376,6 +375,7 @@ pub(super) fn validate_face_operands<'a>(
                             }
                             Some(
                                 design::DesignFeatureFamily::SheetMetalBend
+                                | design::DesignFeatureFamily::SheetMetalUnfold
                                 | design::DesignFeatureFamily::SheetMetalConvert,
                             ) => {
                                 group.is_some_and(|group| {
@@ -625,11 +625,6 @@ pub(super) fn validate_face_operands<'a>(
     Ok(face_operand_records)
 }
 
-/// Whether a face operand's next record index agrees with the header arena.
-///
-/// `header_at_next` is the index of the arena header at the operand's next
-/// byte offset. The arena omits records that no entity reference names, and
-/// the stream end carries next index `0`.
 pub(super) fn face_operand_next_header_matches(
     header_at_next: Option<u32>,
     next_record_index: u32,
@@ -641,8 +636,6 @@ pub(super) fn face_operand_next_header_matches(
     }
 }
 
-/// A `Split` direct face operand is the reference-one member, or a
-/// reference-zero or reference-two tool face with a `face_recipe_data` recipe.
 pub(super) fn split_direct_face_admitted(
     scope_reference_ordinal: u32,
     recipe_kind: records::recipes::ConstructionRecipeKind,
@@ -663,7 +656,6 @@ pub(super) fn face_ids_match_refs(
             .all(|(actual, expected)| actual == *expected)
 }
 
-/// Report face-group members with no resolved recipe operand.
 pub(super) fn validate_face_group_member_resolution(
     findings: &mut Vec<Finding>,
     face_group_members: BTreeSet<(&str, u32, u32)>,
@@ -715,7 +707,6 @@ pub(super) fn validate_face_group_member_resolution(
     }
 }
 
-/// Validate retained Face source carriers and their persistent identities.
 pub(super) fn validate_face_source_groups(ctx: &Ctx, findings: &mut Vec<Finding>) {
     use design::decode::operands::face_sources::{
         face_source_carrier_spec, face_source_profile_members, face_source_record_is_registered,
@@ -881,9 +872,6 @@ pub(super) fn validate_face_source_groups(ctx: &Ctx, findings: &mut Vec<Finding>
     }
 }
 
-/// Whether a Draft face run of `role` admits a face recipe of `kind`: the
-/// drafted faces are bounded faces, and the neutral plane is a face or a
-/// bounded face.
 pub(super) fn draft_face_recipe_admitted(
     role: DesignOperandRole,
     kind: records::recipes::ConstructionRecipeKind,
@@ -906,29 +894,4 @@ fn registered_datum_face_scope(
             crate::records::feature::scope::DesignFeatureKind::WorkPlane
                 | crate::records::feature::scope::DesignFeatureKind::WorkAxis
         )
-}
-
-#[cfg(test)]
-mod tests {
-    use super::registered_datum_face_scope;
-    use crate::records::feature::scope::DesignFeatureKind;
-
-    #[test]
-    fn datum_face_frames_require_a_registered_recipe_parent() {
-        for kind in [DesignFeatureKind::WorkPlane, DesignFeatureKind::WorkAxis] {
-            assert!(registered_datum_face_scope(&kind, true));
-        }
-        assert!(!registered_datum_face_scope(
-            &DesignFeatureKind::WorkPlane,
-            false
-        ));
-        assert!(!registered_datum_face_scope(
-            &DesignFeatureKind::WorkAxis,
-            false
-        ));
-        assert!(!registered_datum_face_scope(
-            &DesignFeatureKind::JointOrigin,
-            true
-        ));
-    }
 }

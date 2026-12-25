@@ -44,19 +44,13 @@ use build::try_decode_geometry;
 use cadmpeg_parasolid::xt::project::retain_live_annotations;
 use emit::{source_meta, unknown_stream};
 
-/// Parsed container data shared by inspection and entity decoding.
 pub(crate) struct Scan<'a> {
-    /// Parsed SPLMSSTR container.
     pub(crate) container: Container<'a>,
-    /// Located and inflated Parasolid or preview streams.
     pub(crate) streams: Vec<Stream>,
-    /// Records kept without decoding, with the arena classes their bytes can
-    /// hold, noted where each is retained.
     pub(crate) untyped: RefCell<Vec<(UnknownId, BTreeSet<ArenaClass>)>>,
 }
 
 impl Scan<'_> {
-    /// Notes that the record `id` is retained without decoding.
     pub(crate) fn note_untyped(
         &self,
         id: &UnknownId,
@@ -67,20 +61,15 @@ impl Scan<'_> {
             .push((id.clone(), classes.into_iter().collect()));
     }
 
-    /// Count streams with the requested classification.
     pub(super) fn count(&self, kind: StreamKind) -> usize {
         self.streams.iter().filter(|s| s.kind() == kind).count()
     }
 
-    /// Return whether the file contains an inline Parasolid stream.
-    ///
-    /// NX assemblies may contain only references to external child parts.
     pub(super) fn has_parasolid(&self) -> bool {
         self.streams.iter().any(|s| s.kind().is_parasolid())
     }
 }
 
-/// Parse the SPLMSSTR container and inflate streams in its canonical part entry.
 pub(crate) fn scan<'a>(ctx: &DecodeContext<'a>, root: View<'a>) -> Result<Scan<'a>, CodecError> {
     let (container, streams) = if container::looks_like_nx(root.window()) {
         let container = container::scan_bytes(root.window())?;
@@ -98,13 +87,6 @@ pub(crate) fn scan<'a>(ctx: &DecodeContext<'a>, root: View<'a>) -> Result<Scan<'
     })
 }
 
-/// Decode an NX `.prt` into IR and a loss report.
-///
-/// When [`DecodeContext::container_only`] is set, the returned IR contains source
-/// metadata and preserved streams but no typed entities. Otherwise the decoder
-/// emits supported geometry and resolvable topology. A valid container can
-/// decode successfully with no geometry, including an assembly whose geometry
-/// resides in external child parts.
 pub(crate) fn decode<'a>(
     ctx: &DecodeContext<'a>,
     token: NativeToken,
@@ -118,8 +100,6 @@ pub(crate) fn decode<'a>(
         .losses
         .extend(scan.container.deviation_losses());
     give_up_bounded_om_entries(ctx, &scan, &mut decoded)?;
-    // A record an attachment rolled back is not retained, and its note goes
-    // with it.
     for (id, classes) in scan.untyped.take() {
         if decoded
             .source_fidelity
@@ -227,7 +207,6 @@ fn decode_scan(
     )
 }
 
-/// What the decoder reads of a file before it states the design.
 struct Read {
     ir: CadIr,
     body: DecodeBody,
@@ -299,8 +278,6 @@ fn decoded(
     })
 }
 
-/// Gives up each container entry whose indexed object-model section search
-/// reached its work bound as an `om-entry` part.
 fn give_up_bounded_om_entries(
     ctx: &DecodeContext<'_>,
     scan: &Scan<'_>,
@@ -340,9 +317,6 @@ fn give_up_bounded_om_entries(
     Ok(())
 }
 
-/// `part`, whose bytes are `length` long, whole where the session's
-/// retained-byte ceiling leaves room for them, and as their length and digest
-/// otherwise.
 pub(crate) fn within_retained_ceiling<'a>(
     ctx: &DecodeContext<'_>,
     part: Part<'a>,
@@ -417,8 +391,6 @@ pub(super) fn offset_store_control_counts(container: &Container) -> (usize, usiz
     (total, classified)
 }
 
-/// The document of a decode that has no geometry, with the records and parts
-/// that its native model leaves out.
 struct MetadataIr {
     ir: CadIr,
     annotations: cadmpeg_ir::Annotations,
@@ -517,7 +489,6 @@ fn build_metadata_ir(
     })
 }
 
-/// Each Parasolid stream of a metadata decode as its given-up parts name it.
 fn metadata_part_streams(
     streams: &[cadmpeg_parasolid::xt::XtStream<'_>],
 ) -> Result<Vec<cadmpeg_parasolid::xt::give_up::PartStream>, CodecError> {

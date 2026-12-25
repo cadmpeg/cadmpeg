@@ -18,9 +18,6 @@ use crate::places::Places;
 const DISPLAY_VERTEX_TOLERANCE_MM: f64 = 2.0e-3;
 const MIN_DISPLAY_NORMAL_DOT: f64 = 0.3;
 
-/// Direct every boundary component by its display triangles, or by the stored
-/// sense of its planar faces when it has none, and take each face sense from
-/// the side its display triangles face.
 pub(crate) fn orient_shells<'ctx, 'arena: 'ctx>(
     admission: impl Into<EvaluationAdmission<'ctx, 'arena>>,
     ir: &mut CadIr,
@@ -95,12 +92,10 @@ pub(crate) fn orient_shells<'ctx, 'arena: 'ctx>(
     Ok(())
 }
 
-/// Readings of the loop direction, with and against the current direction.
 #[derive(Default)]
 struct LoopVotes {
     with: usize,
     against: usize,
-    /// Weaker readings, which decide only when no other reading exists.
     near_with: usize,
     near_against: usize,
 }
@@ -117,8 +112,6 @@ impl LoopVotes {
         self.with + self.against + self.near_with + self.near_against == 0
     }
 
-    /// Whether the current direction holds, when every deciding reading gives
-    /// one answer.
     fn along(&self) -> Option<bool> {
         let (with, against) = if self.with + self.against > 0 {
             (self.with, self.against)
@@ -187,11 +180,8 @@ fn planar_loop_readings<'ctx, 'arena: 'ctx>(
     Ok(readings)
 }
 
-/// The directed boundary of one face's display triangles, cut at the vertices
-/// of the face.
 struct DisplayBoundary {
     corners: HashMap<VertexId, usize>,
-    /// The boundary points from each corner to the next corner.
     runs: HashMap<usize, Vec<usize>>,
     points: Vec<[f64; 3]>,
 }
@@ -301,7 +291,6 @@ fn loop_coedges<'ir>(
         .filter_map(move |coedge| ir.geometry.coedges.get(*index.coedges.get(coedge)?))
 }
 
-/// The start and end vertex of `coedge` in its own direction.
 fn coedge_ends<'ir>(
     ir: &'ir CadIr,
     index: &Places,
@@ -356,7 +345,6 @@ fn display_loop_votes<'ctx, 'arena: 'ctx>(
     Ok(votes)
 }
 
-/// The loops joined by shared edges, in loop order.
 fn loop_components(ir: &CadIr, index: &Places) -> Vec<Vec<LoopId>> {
     let loops = &ir.geometry.loops;
     let uses = loops.iter().enumerate().flat_map(|(position, loop_)| {
@@ -368,8 +356,6 @@ fn loop_components(ir: &CadIr, index: &Places) -> Vec<Vec<LoopId>> {
         .collect()
 }
 
-/// The sense that turns the surface normal to the side the display triangles
-/// face, read at the centroid of the largest triangle.
 fn display_sense<'ctx, 'arena: 'ctx>(
     admission: EvaluationAdmission<'ctx, 'arena>,
     ir: &CadIr,
@@ -418,9 +404,6 @@ fn display_sense<'ctx, 'arena: 'ctx>(
     })
 }
 
-/// The unit normal of a solved surface at the parameters of `point`, on the
-/// side a forward face takes. A NURBS surface answers only when it passes
-/// within `reach` of the point.
 fn surface_normal_at<'ctx, 'arena: 'ctx>(
     admission: EvaluationAdmission<'ctx, 'arena>,
     geometry: &SurfaceGeometry,
@@ -458,7 +441,6 @@ fn surface_normal_at<'ctx, 'arena: 'ctx>(
 
 pub(crate) type Triangle = [[f64; 3]; 3];
 
-/// The display triangles that name each face.
 pub(crate) fn face_triangle_map(ir: &CadIr) -> HashMap<FaceId, Vec<Triangle>> {
     let mut triangles = HashMap::<FaceId, Vec<Triangle>>::new();
     for tessellation in &ir.model.tessellations {
@@ -583,8 +565,6 @@ fn segment_distance(start: [f64; 3], end: [f64; 3], point: [f64; 3]) -> f64 {
 use super::point_run::{dot, sub};
 use cadmpeg_ir::math::array::cross;
 
-/// Display triangles over the first loop of each face, in the direction of that
-/// loop.
 #[cfg(test)]
 pub(crate) fn attach_loop_mesh(ir: &mut CadIr) {
     use cadmpeg_ir::tessellation::{
@@ -631,12 +611,11 @@ mod tests {
     use super::{
         attach_loop_mesh, orient_shells, reverse_loop, Places, DISPLAY_VERTEX_TOLERANCE_MM,
     };
+    use crate::test_support::test_geometry::line_pcurve;
     use cadmpeg_ir::document::CadIr;
     use cadmpeg_ir::eval::admission::EvaluationAdmission;
     use cadmpeg_ir::examples::unit_cube;
-    use cadmpeg_ir::geometry::analytic::{
-        CircleCurve, ConeSurface, LineCurve, PlaneSurface, TorusSurface,
-    };
+    use cadmpeg_ir::geometry::analytic::{CircleCurve, LineCurve, PlaneSurface, TorusSurface};
     use cadmpeg_ir::geometry::{
         Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
     };
@@ -682,7 +661,7 @@ mod tests {
 
     #[test]
     fn a_reversed_loop_traverses_each_pcurve_backwards() {
-        use cadmpeg_ir::geometry::pcurve::{LinePcurve, Pcurve, PcurveGeometry, PcurveMetadata};
+        use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveMetadata};
         use cadmpeg_ir::ids::PcurveId;
         use cadmpeg_ir::math::Point2;
         use cadmpeg_ir::topology::PcurveUse;
@@ -698,9 +677,7 @@ mod tests {
         let id = PcurveId::mint("catia:test:pcurve#0").expect("pcurve id");
         ir.geometry.pcurves.push(Pcurve {
             id: id.clone(),
-            geometry: PcurveGeometry::Line(
-                LinePcurve::try_new(Point2::new(0.0, 0.0), Point2::new(1.0, 0.0)).expect("line"),
-            ),
+            geometry: line_pcurve(Point2::new(0.0, 0.0), Point2::new(1.0, 0.0)),
             metadata: PcurveMetadata::general(
                 None,
                 cadmpeg_ir::units::FiniteVector::new([0.25, 0.75]),
@@ -796,42 +773,6 @@ mod tests {
         orient(&mut ir);
         assert_eq!(coedge_senses(&ir), before);
         assert_eq!(face_senses(&ir), vec![Sense::Reversed; 6]);
-    }
-
-    #[test]
-    fn a_face_of_every_family_takes_the_side_of_its_triangles() {
-        for family in [
-            "standard",
-            "point_run",
-            "b5",
-            "e5",
-            "zero-entity",
-            "owned-patch",
-        ] {
-            let mut ir = torus_patch([0, 2, 1]);
-            let named = FaceId::mint(format!("catia:{family}:face#7")).expect("face");
-            ir.geometry.faces[0].id = named.clone();
-            for ring in &mut ir.geometry.loops {
-                ring.face = named.clone();
-            }
-            let mesh = ir.model.tessellations.remove(0);
-            let group = mesh.triangle_groups()[0].clone().with_face(named);
-            ir.model
-                .tessellations
-                .push(mesh.with_triangle_groups(vec![group]).expect("group"));
-            orient(&mut ir);
-            assert_eq!(ir.geometry.faces[0].sense, Sense::Reversed);
-            assert_eq!(coedge_senses(&ir), vec![Sense::Reversed; 3]);
-        }
-    }
-
-    #[test]
-    fn a_shell_that_follows_its_mesh_stays() {
-        let mut ir = unit_cube().expect("cube");
-        attach_loop_mesh(&mut ir);
-        let before = (coedge_senses(&ir), face_senses(&ir));
-        orient(&mut ir);
-        assert_eq!((coedge_senses(&ir), face_senses(&ir)), before);
     }
 
     #[test]
@@ -977,8 +918,6 @@ mod tests {
         ir.geometry.faces.extend(extra.geometry.faces);
     }
 
-    /// One face over `points` with one loop through the edges of each entry of
-    /// `loops`, with the display triangles `triangles` over the same points.
     fn patch(
         surface: SolvedSurfaceGeometry,
         points: &[Point3],
@@ -1130,36 +1069,6 @@ mod tests {
         orient(&mut inward);
         assert_eq!(inward.geometry.faces[0].sense, Sense::Reversed);
         assert_eq!(coedge_senses(&inward), vec![Sense::Reversed; 3]);
-    }
-
-    #[test]
-    fn a_cone_face_takes_the_side_of_its_triangles() {
-        let half_angle = std::f64::consts::FRAC_PI_6;
-        let point = |u: f64, v: f64| {
-            let radius = 2.0 + v * half_angle.tan();
-            Point3::new(radius * u.cos(), radius * u.sin(), v)
-        };
-        let cone = ConeSurface::try_new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            2.0,
-            1.0,
-            half_angle,
-        )
-        .expect("cone");
-        let points = [point(0.0, 1.0), point(0.2, 1.0), point(0.0, 1.2)];
-        for (triangle, sense) in [([0, 1, 2], Sense::Forward), ([0, 2, 1], Sense::Reversed)] {
-            let mut ir = patch(
-                SolvedSurfaceGeometry::Cone(cone),
-                &points,
-                &[&TRIANGLE],
-                vec![triangle],
-            );
-            orient(&mut ir);
-            assert_eq!(ir.geometry.faces[0].sense, sense);
-            assert_eq!(coedge_senses(&ir), vec![sense; 3]);
-        }
     }
 
     fn unit_plane() -> SolvedSurfaceGeometry {

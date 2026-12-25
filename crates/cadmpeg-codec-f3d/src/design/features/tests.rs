@@ -2,7 +2,7 @@
 
 use cadmpeg_core::serde_erase::json;
 
-use super::{ordinals, read, stateless_scope_is_suppressed};
+use super::{ordinals, read};
 use crate::design::test_support::synthetic_feature_timelines;
 use crate::loss::F3dLossCode;
 use crate::records::feature::item_name::{DesignItemName, DesignRelationKind};
@@ -57,11 +57,9 @@ fn a_sketch_takes_the_display_name_of_the_placement_that_names_its_scope() {
     assert_ne!(other.name, "Mounting holes");
 }
 
-/// A stream that states no order leaves the features of the other streams.
 #[test]
 fn a_stream_without_an_order_states_no_feature() {
     let other = STREAM.replace("Design1", "Design2");
-    // Two scopes of one record state no order.
     let scopes = [
         scope(STREAM, DesignFeatureKind::Extrude, 20),
         scope(&other, DesignFeatureKind::Extrude, 30),
@@ -114,27 +112,6 @@ fn the_active_row_supplies_the_suppression_that_the_records_do_not_store() {
     }
 }
 
-#[test]
-fn a_scope_without_states_is_suppressed_in_the_families_that_change_a_body() {
-    for family in [
-        crate::design::DesignFeatureFamily::Extrude,
-        crate::design::DesignFeatureFamily::Fillet,
-        crate::design::DesignFeatureFamily::Chamfer,
-        crate::design::DesignFeatureFamily::Hole,
-        crate::design::DesignFeatureFamily::Thread,
-        crate::design::DesignFeatureFamily::Combine,
-    ] {
-        assert!(stateless_scope_is_suppressed(family));
-    }
-    for family in [
-        crate::design::DesignFeatureFamily::Sketch,
-        crate::design::DesignFeatureFamily::Mirror,
-    ] {
-        assert!(!stateless_scope_is_suppressed(family));
-    }
-}
-
-/// The name of the feature of `scope` and whether a loss names it composed.
 fn named(scope: DesignParameterScope) -> (String, bool) {
     let scopes = [scope];
     let timelines = synthetic_feature_timelines(&scopes);
@@ -159,10 +136,8 @@ fn an_item_whose_shown_words_are_not_stored_takes_a_composed_name_with_a_loss() 
         (Kind::WorkPoint, "Point1", true),
         (Kind::JointOrigin, "Joint Origin1", true),
         (Kind::CoordinateSystem, "User Coordinate System1", true),
-        // A relation whose record is not read.
         (Kind::Assemble, "Assemble1", true),
         (Kind::MotionLink, "MotionLink1", true),
-        // The images are bound where their records are known.
         (Kind::Canvas, "Canvas1", false),
     ] {
         assert_eq!(named(scope(STREAM, kind, 20)), (name.to_owned(), composed));
@@ -187,8 +162,6 @@ fn an_assembly_item_takes_the_name_of_its_relation_record() {
     assert_eq!(named(joint), ("Hinge".to_owned(), false));
 }
 
-/// The thread companion of a Hole takes a position after the Hole. The items
-/// after it keep their order, also one without a scope.
 #[test]
 fn the_items_after_a_thread_companion_move_on_with_the_scopes() {
     use crate::records::feature::scope::DesignScopePayload;

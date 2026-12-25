@@ -16,9 +16,8 @@ pub(crate) fn summary_preview_segment() -> Vec<u8> {
           <BuildDate>03-10-2017.22.00/<BuildDate><HotFix>0/<HotFix>\0",
     );
     bytes.extend_from_slice(&[
-        0xff, 0xd8, // SOI
-        0xff, 0xc0, 0x00, 0x0b, 8, 0x01, 0x20, 0x02, 0x80, 1, 1, 0x11, 0, 0xff, 0xda, 0x00, 0x08,
-        1, 1, 0, 0, 0x3f, 0, 0x11, 0x22, 0xff, 0x00, 0x33, 0xff, 0xd9, // EOI
+        0xff, 0xd8, 0xff, 0xc0, 0x00, 0x0b, 8, 0x01, 0x20, 0x02, 0x80, 1, 1, 0x11, 0, 0xff, 0xda,
+        0x00, 0x08, 1, 1, 0, 0, 0x3f, 0, 0x11, 0x22, 0xff, 0x00, 0x33, 0xff, 0xd9,
     ]);
     bytes.extend_from_slice(b"summary-tail");
     bytes
@@ -56,7 +55,6 @@ pub(crate) fn document_identity_segment(target: &str) -> Vec<u8> {
     bytes
 }
 
-/// A storage-property name followed by a null-pointer atom, which names no document.
 pub(crate) fn null_pointer_storage_segment(target: &str) -> Vec<u8> {
     let mut bytes = external_reference_segment(target);
     bytes.push(0x00);
@@ -96,7 +94,6 @@ pub(crate) fn framed_container_declaration(
     record
 }
 
-/// A document-name segment that starts before the outer body.
 pub(crate) fn preamble_identity_catpart(target: &str) -> Vec<u8> {
     let segment = document_identity_segment(target);
     let directory_length = 16 + segment.len();
@@ -119,7 +116,6 @@ pub(crate) fn outer_body_catpart(body: &[u8]) -> Vec<u8> {
     outer_catpart(body, DIR_MAGIC)
 }
 
-/// The outer header, `body` and the `directory` the header locates.
 pub(crate) fn outer_catpart(body: &[u8], directory: &[u8]) -> Vec<u8> {
     let directory_offset = 16usize.checked_add(body.len()).expect("bounded outer body");
     let mut file = Vec::new();
@@ -151,16 +147,13 @@ pub(crate) fn fbb_only_quad_unmatched_edge_catpart() -> Vec<u8> {
 /// edge tables, and a counted table of three `05 08 01` vertex records.
 pub(crate) fn main_stream() -> Vec<u8> {
     let mut b = Vec::new();
-    // Non-planar positional packet for the first, cylindrical face.
     b.extend_from_slice(&[0x01, 0x41, 0x01, 0xff, 0x03, 0x00, 0x00, 0x00]);
     b.extend_from_slice(&[0, 0, 0, 1, 0, 2]);
-    // Planar packet for the second face, with a byte-stored +Z normal.
     b.extend_from_slice(&[0x01, 0x49, 0x01, 0xff, 0x03, 0x00, 0x00, 0x00]);
     for value in [0.0f32, 0.0, 1.0] {
         b.extend_from_slice(&le_f32(value));
     }
     b.extend_from_slice(&[0, 0, 0, 1, 0, 2]);
-    // Two stride-8 FBB rows (`30 04 04 ff` + 4 constant bytes).
     for _ in 0..2 {
         b.extend_from_slice(&[0x30, 0x04, 0x04, 0xff, 0xd2, 0xd2, 0xd2, 0xd2]);
     }
@@ -168,7 +161,6 @@ pub(crate) fn main_stream() -> Vec<u8> {
         b.extend_from_slice(&[0x01, kind, 0]);
         b.extend_from_slice(&[0x10, 0x24, 0x04, 0xff, 0xff, 0x00, 0x00, 0x00]);
     }
-    // Counted vertex table: three records (3×f32 LE, millimetres).
     b.extend_from_slice(&[0x01, 0x06, 3]);
     for xyz in [[0.0f32, 0.0, 0.0], [10.0, 0.0, 0.0], [0.0, 10.0, 0.0]] {
         b.extend_from_slice(&[0x05, 0x08, 0x01]);
@@ -179,22 +171,18 @@ pub(crate) fn main_stream() -> Vec<u8> {
     b
 }
 
-/// A `SurfacicReps` payload with complete cylinder and plane records followed
-/// by one circle-support row.
 pub(crate) fn surf_stream() -> Vec<u8> {
     let mut b = Vec::new();
-    b.extend_from_slice(&[0xAA, 0xBB, 0xCC]); // target u24
-    b.push(0x00); // sentinel
-    b.push(0x1a); // cylinder/cone prebyte
-    b.extend_from_slice(&[0x00, 0x33, 0x33]); // `00 33 KIND` (cylinder)
-                                              // BE f32: px py pz ax ay radius
+    b.extend_from_slice(&[0xAA, 0xBB, 0xCC]);
+    b.push(0x00);
+    b.push(0x1a);
+    b.extend_from_slice(&[0x00, 0x33, 0x33]);
     for v in [0.0f32, 0.0, 0.0, 0.0, 0.0, 5.0] {
         b.extend_from_slice(&be_f32(v));
     }
     b.resize(73, 0);
-    b[72] = 0x01; // cylinder face sense
+    b[72] = 0x01;
 
-    // The plane record stores bounds; its paired trim packet stores the normal.
     b.extend_from_slice(&[0x11, 0x22, 0x33]);
     b.push(0x00);
     b.push(0x02);
@@ -202,13 +190,13 @@ pub(crate) fn surf_stream() -> Vec<u8> {
     for v in [1.0f32, 2.0, 3.0, 0.0, 4.0, 0.0, 1.0, 2.0, 3.0, 4.0] {
         b.extend_from_slice(&le_f32(v));
     }
-    b.push(0xff); // plane face sense
+    b.push(0xff);
     b.extend_from_slice(&[0x60, 0x44, 0x55, 0x66]);
     b.extend_from_slice(&[0x00, 0x12, 0x00, 0x33, 0x37]);
     for v in [0.0f32, 0.0, 0.0, 5.0] {
         b.extend_from_slice(&be_f32(v));
     }
-    b.extend_from_slice(&[0, 1]); // adjacent face ordinals
+    b.extend_from_slice(&[0, 1]);
     b
 }
 
@@ -217,24 +205,22 @@ pub(crate) fn surf_stream() -> Vec<u8> {
 /// extent. `phys_off` is measured from the inner magic.
 pub(crate) fn descriptor(name: &str, phys_off: u32, phys_len: u32) -> Vec<u8> {
     let mut b = vec![0u8; 0x54];
-    b[0x0c..0x10].copy_from_slice(&be32(phys_len)); // logical_length == cum
+    b[0x0c..0x10].copy_from_slice(&be32(phys_len));
     let mut np = 0x10;
     for ch in name.chars() {
         b[np] = u8::try_from(ch).expect("fixture value fits u8");
         b[np + 1] = 0x00;
         np += 2;
     }
-    b[0x50..0x54].copy_from_slice(&be32(1)); // extent count k = 1
-    b.extend_from_slice(&be32(phys_off)); // phys_off
-    b.extend_from_slice(&be32(phys_len)); // phys_len
-    b.extend_from_slice(&be32(phys_len)); // log_len
-    b.extend_from_slice(&be32(0)); // log_off
-    b.extend_from_slice(&be32(0)); // flags
+    b[0x50..0x54].copy_from_slice(&be32(1));
+    b.extend_from_slice(&be32(phys_off));
+    b.extend_from_slice(&be32(phys_len));
+    b.extend_from_slice(&be32(phys_len));
+    b.extend_from_slice(&be32(0));
+    b.extend_from_slice(&be32(0));
     b
 }
 
-/// A nameless descriptor block with one extent for each row of physical
-/// offset, length, logical offset, and trailing word.
 pub(crate) fn extent_descriptor(logical_length: u32, extents: &[[u32; 4]]) -> Vec<u8> {
     let mut block = vec![0u8; 0x50];
     block[0x0c..0x10].copy_from_slice(&be32(logical_length));
@@ -248,8 +234,6 @@ pub(crate) fn extent_descriptor(logical_length: u32, extents: &[[u32; 4]]) -> Ve
     block
 }
 
-/// A standard-nested part whose `MainDataStream` has two extents. The second
-/// one starts at byte `cut` of `main`, after a gap in the file.
 pub(crate) fn split_main_catpart(main: &[u8], cut: usize, surf: &[u8]) -> Vec<u8> {
     const GAP: [u8; 7] = [0xfe; 7];
     let word = |value: usize| be32(u32::try_from(value).expect("fixture value fits u32"));
@@ -288,7 +272,6 @@ pub(crate) fn split_main_catpart(main: &[u8], cut: usize, surf: &[u8]) -> Vec<u8
     file
 }
 
-/// `file` with `bytes` between its outer header and its nested container.
 pub(crate) fn with_outer_preamble(mut file: Vec<u8>, bytes: &[u8]) -> Vec<u8> {
     file.splice(16..16, bytes.iter().copied());
     let directory = u32::from_be_bytes(file[8..12].try_into().expect("outer directory offset"))
@@ -297,10 +280,6 @@ pub(crate) fn with_outer_preamble(mut file: Vec<u8>, bytes: &[u8]) -> Vec<u8> {
     file
 }
 
-/// An outer directory that catalogues `parts` as the extents of one stream. The
-/// parts keep their order in the file, with two bytes between them, and the
-/// directory lists the last part first. Returns the file and the offset of each
-/// part.
 pub(crate) fn fragmented_catpart(parts: &[&[u8]]) -> (Vec<u8>, Vec<usize>) {
     let word = |value: usize| be32(u32::try_from(value).expect("fixture value fits u32"));
     let mut body = Vec::new();
@@ -332,22 +311,16 @@ pub(crate) fn fragmented_catpart(parts: &[&[u8]]) -> (Vec<u8>, Vec<usize>) {
     (file, extents.iter().map(|(start, _, _)| *start).collect())
 }
 
-/// Insert `body` after the outer header of `file` and state the new length in it.
 pub(crate) fn splice_outer_body(file: &mut Vec<u8>, body: impl IntoIterator<Item = u8>) {
     file.splice(16..16, body);
     let file_len = u32::try_from(file.len()).expect("outer fixture length");
     file[8..12].copy_from_slice(&be32(file_len));
 }
 
-/// Assemble a standard-nested `.CATPart`: a minimal outer header, then a nested
-/// `V5_CFV2` whose `CATIA_V5 CB0001` directory catalogues a `MainDataStream` and
-/// a `SurfacicReps`, with their physical bytes placed right after the inner
-/// header and the directory placed after them.
 pub(crate) fn standard_catpart() -> Vec<u8> {
     standard_catpart_from_streams(&main_stream(), &surf_stream())
 }
 
-/// [`standard_catpart`] with `body` spliced into its outer body.
 pub(crate) fn standard_catpart_with_outer_body(body: impl IntoIterator<Item = u8>) -> Vec<u8> {
     let mut file = standard_catpart();
     splice_outer_body(&mut file, body);
@@ -355,13 +328,9 @@ pub(crate) fn standard_catpart_with_outer_body(body: impl IntoIterator<Item = u8
 }
 
 pub(crate) fn standard_catpart_from_streams(main: &[u8], surf: &[u8]) -> Vec<u8> {
-    // Physical stream layout, relative to the inner magic:
-    //   [0..16]  inner header (magic, A, B)
-    //   [16..]   MainDataStream, then SurfacicReps
-    //   [A..A+B] directory
     let main_off = 16u32;
     let surf_off = main_off + u32::try_from(main.len()).expect("fixture value fits u32");
-    let dir_rel = surf_off + u32::try_from(surf.len()).expect("fixture value fits u32"); // == A
+    let dir_rel = surf_off + u32::try_from(surf.len()).expect("fixture value fits u32");
 
     let mut dir = Vec::new();
     dir.extend_from_slice(DIR_MAGIC);
@@ -380,17 +349,15 @@ pub(crate) fn standard_catpart_from_streams(main: &[u8], surf: &[u8]) -> Vec<u8>
 
     let mut inner = Vec::new();
     inner.extend_from_slice(OUTER_MAGIC);
-    inner.extend_from_slice(&be32(dir_rel)); // A
-    inner.extend_from_slice(&be32(b_len)); // B
+    inner.extend_from_slice(&be32(dir_rel));
+    inner.extend_from_slice(&be32(b_len));
     inner.extend_from_slice(main);
     inner.extend_from_slice(surf);
     inner.extend_from_slice(&dir);
 
-    // Outer header: magic + a big-endian directory offset/length pair whose sum
-    // is the file size (the directory here is the inner container's tail).
     let mut f = Vec::new();
     f.extend_from_slice(OUTER_MAGIC);
-    let outer_dir_off = 16u32 + u32::try_from(inner.len()).expect("fixture value fits u32"); // placed at EOF (zero-length)
+    let outer_dir_off = 16u32 + u32::try_from(inner.len()).expect("fixture value fits u32");
     f.extend_from_slice(&be32(outer_dir_off));
     f.extend_from_slice(&be32(0));
     f.extend_from_slice(&inner);
@@ -489,9 +456,6 @@ pub(crate) fn tetrahedron_topology_catpart() -> Vec<u8> {
     standard_catpart_from_streams(&main, &surf)
 }
 
-/// A visualization-point table that places every edge-row terminal handle and
-/// every trim corner handle of the four-face body on its stored vertex, and
-/// moves the entry of terminal handle 100 by `offset`.
 pub(crate) fn tetrahedron_point_table(offset: f32) -> Vec<u8> {
     let mut entries = [[9.0f32; 3]; 104];
     for (point, handles) in TETRAHEDRON_POINTS.into_iter().zip([
@@ -515,7 +479,6 @@ const TETRAHEDRON_POINTS: [[f32; 3]; 4] = [
     [-1.0, -1.0, 1.0],
 ];
 
-/// The `MainDataStream` and `SurfacicReps` streams of a four-face body.
 pub(crate) fn tetrahedron_topology_streams() -> (Vec<u8>, Vec<u8>) {
     let mut main = Vec::new();
     let boundaries: [[u16; 9]; 4] = [
@@ -622,7 +585,7 @@ pub(crate) fn fbb_only_catpart() -> Vec<u8> {
 pub(crate) fn zero_entity_catpart() -> Vec<u8> {
     let mut f = Vec::new();
     f.extend_from_slice(OUTER_MAGIC);
-    f.extend_from_slice(&be32(0)); // outer dir offset (unused here)
+    f.extend_from_slice(&be32(0));
     f.extend_from_slice(&be32(0));
     for _ in 0..5 {
         f.extend_from_slice(&[0xa9, 0x03, 0x10, 0x00, 0, 0, 0, 0, 0, 0, 0, 0]);
@@ -691,8 +654,6 @@ pub(crate) fn zero_entity_nurbs_catpart() -> Vec<u8> {
     f[..8].copy_from_slice(OUTER_MAGIC);
     let record = f.len();
     f.extend_from_slice(&[0xa9, 0x03, 0x34, 0xc8]);
-    // The nominal record is 212 bytes, but the fixed 7×7 pole grid extends
-    // past it and starts at logical offset +167.
     f.resize(record + 167 + 49 * 24, 0);
     let write_f64 = |f: &mut [u8], at: usize, value: f64| {
         f[record + at..record + at + 8].copy_from_slice(&le_f64(value));
@@ -756,17 +717,6 @@ pub(crate) fn grouped_surface_alias_stream(lead: u32, tag: u32, group_id: u32) -
     alias[..4].copy_from_slice(&lead.to_le_bytes());
     alias[8..12].copy_from_slice(&tag.to_le_bytes());
     bytes.extend(alias);
-    bytes
-}
-
-pub(crate) fn finjpl_stream() -> Vec<u8> {
-    let mut bytes = vec![0xaa, 0xbb];
-    bytes.extend_from_slice(b"FINJPL  ");
-    bytes.extend_from_slice(&0x0000_008eu32.to_be_bytes());
-    bytes.extend_from_slice(&[1, 2, 3]);
-    bytes.extend_from_slice(b"FINJPL  ");
-    bytes.extend_from_slice(&0x0101_0001u32.to_be_bytes());
-    bytes.extend_from_slice(&[4, 5]);
     bytes
 }
 

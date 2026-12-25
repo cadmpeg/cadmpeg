@@ -2,6 +2,7 @@
 //! STEP representation units, placements, and geometry carriers.
 
 use crate::ids::{key_word, kind};
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 
 use super::{
@@ -61,11 +62,7 @@ const EPS_GEOMETRY_READ_COARSE_GEOMETRY: f64 = 1.0e-6;
 const EPS_GEOMETRY_READ_GEOMETRY: f64 = 1.0e-9;
 const EPS_GEOMETRY_READ_EXACT_GEOMETRY: f64 = 1.0e-12;
 
-/// The evaluation work that the splines of all offset curves of a file may use, where the
-/// share of its records is less.
 const OFFSET_FIT_WORK: usize = 1 << 26;
-/// The share of one record in the work of [`OFFSET_FIT_WORK`]. A control point is a record, and
-/// adds one span to a spline and to each offset of it.
 const OFFSET_FIT_WORK_PER_RECORD: usize = 1 << 10;
 
 macro_rules! geometry_or_none {
@@ -77,7 +74,6 @@ macro_rules! geometry_or_none {
     };
 }
 
-/// A free carrier of the current geometry, by its position in its arena.
 #[derive(Clone, Copy)]
 enum FreeCarrier {
     Curve(usize),
@@ -85,8 +81,6 @@ enum FreeCarrier {
     Surface(usize),
 }
 
-/// Associates `carrier` with the STEP record `id` where it has no association
-/// yet, and states the record's name as the carrier's `name` attribute.
 fn attach_geometry_source(ir: &mut CadIr, carrier: FreeCarrier, id: u64, name: Option<&str>) {
     let (source, named) = match carrier {
         FreeCarrier::Curve(index) => {
@@ -120,15 +114,12 @@ fn attach_geometry_source(ir: &mut CadIr, carrier: FreeCarrier, id: u64, name: O
     }
 }
 
-/// A carrier that a source attribute can name.
 enum NamedCarrier {
     Curve(CurveId),
     Point(PointId),
     Surface(SurfaceId),
 }
 
-/// States a representation item's `name` as a `name` attribute of the
-/// carrier read from it.
 fn push_name_attribute(ir: &mut CadIr, carrier: NamedCarrier, name: String) {
     let (key, target) = match carrier {
         NamedCarrier::Curve(id) => (
@@ -161,20 +152,11 @@ pub(super) struct GeometryData {
     pub(super) units: UnitScales,
     pub(super) length_unit_record: crate::native::StepLengthUnitRecord,
     pub(super) uncertainties: ContextUncertainties,
-    /// The tessellated curve sets whose curves stay in the coordinates of the
-    /// set, because its containers give it no one placement.
     pub(super) unplaced_curve_sets: BTreeSet<u64>,
 }
 
-/// The linear uncertainties the representation contexts state, in
-/// millimetres.
 pub(super) struct ContextUncertainties {
-    /// The length candidates of each `GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT`,
-    /// sorted ascending, keyed by the context record.
     pub(super) by_context: BTreeMap<u64, Vec<PositiveLength>>,
-    /// The distinct candidates of all contexts, sorted ascending, and the
-    /// count of unresolved measures, when more than one candidate is
-    /// distinct.
     pub(super) disagreement: Option<(Vec<PositiveLength>, usize)>,
 }
 
@@ -206,7 +188,6 @@ pub(super) fn placement_transform(
     Transform::affine(rows)
 }
 
-/// Infer the carrier interval trimmed by each edge's endpoint vertices.
 pub(super) fn infer_edge_parameter_ranges(
     ir: &mut CadIr,
     ctx: &DecodeContext<'_>,
@@ -263,11 +244,6 @@ pub(super) fn infer_edge_parameter_ranges(
             continue;
         };
         let (start, end) = (start.position().get(), end.position().get());
-        // The parameter a conic inversion returns is exact for any vertex off
-        // the axis, so admit the offset the parameter cannot reduce rather than
-        // reject the parameter for carrying it. `None` leaves the document
-        // tolerance in force, which is every non-conic carrier and the axial
-        // degeneracy where no angle exists.
         let start_offset = conic_irreducible_offset(solved, start, tolerance);
         let end_offset = conic_irreducible_offset(solved, end, tolerance);
         let Some(range) = directed_curve_range(
@@ -283,17 +259,10 @@ pub(super) fn infer_edge_parameter_ranges(
         else {
             continue;
         };
-        // Report only what the document's own accuracy does not already cover:
-        // ordinary rounding is not a finding, and every accepted edge in a
-        // healthy file sits orders below this.
         let worst = start_offset
             .into_iter()
             .chain(end_offset)
             .fold(0.0f64, f64::max);
-        // The edge's curve and its vertex agree to the bound the inversion
-        // admitted them at, and to no less: that is what an edge tolerance
-        // states. Without it a consumer holds the edge to the document accuracy
-        // the inversion has already shown it misses, and refuses the body.
         let mut edge_tolerance = None;
         if worst > tolerance {
             edge_tolerance = cadmpeg_ir::scalar::PositiveLength::new(tolerance + worst);
@@ -319,8 +288,6 @@ pub(super) fn infer_edge_parameter_ranges(
             let curve = edge.curve().cloned();
             edge.carrier = cadmpeg_ir::topology::EdgeCarrier::new(curve, Some(range))
                 .map_err(CodecError::malformed)?;
-            // Only ever loosens: a tolerance the source stated stands if it is
-            // the wider of the two.
             if let Some(bound) = edge_tolerance {
                 edge.tolerance = Some(edge.tolerance.map_or(bound, |stated| {
                     if stated.get() >= bound.get() {
@@ -367,8 +334,6 @@ fn conic_irreducible_offset(
     };
     let frame = circle.frame();
     let radius = circle.radius().get();
-    // Mirrors the inversion's own frame: `transverse = axis x reference`, and
-    // the three components are raw dot products against them.
     let axis = *frame.axis().as_raw();
     let reference = *frame.reference().as_raw();
     let transverse = axis.cross(reference);
@@ -384,9 +349,6 @@ fn conic_irreducible_offset(
     offset.is_finite().then_some(offset)
 }
 
-/// The interval on `curve` that runs along its parameter from the first to the
-/// second of `ends`, each a point met within the distance next to it. `closed`
-/// where both ends are one vertex.
 pub(super) fn directed_curve_range(
     ctx: &DecodeContext<'_>,
     index: &cadmpeg_ir::index::ModelIndex<'_>,
@@ -404,9 +366,6 @@ pub(super) fn directed_curve_range(
     ))
 }
 
-/// The range of an edge between the `parameters` of its start and its end on a
-/// curve that repeats with `period`. A `closed` edge spans one period, and an
-/// open edge whose ends have one parameter has no range.
 fn edge_parameter_range(
     period: Option<IncreasingParameterInterval>,
     parameters: [f64; 2],
@@ -416,7 +375,6 @@ fn edge_parameter_range(
         return (parameters[1] > parameters[0]).then_some(parameters);
     };
     let [lower, upper] = period.endpoints();
-    // Half the bounds first: the difference of two finite bounds can overflow.
     let seam = (0.5 * upper - 0.5 * lower) * (2.0 * EPS_GEOMETRY_READ_GEOMETRY);
     let [start, end] = forward_range(parameters, period, seam)?;
     let turn = upper + (start - lower);
@@ -447,9 +405,7 @@ impl UnitScales {
     }
 }
 
-/// The conics whose parameter is an angle.
 const ANGLE_CURVES: [&str; 2] = ["CIRCLE", "ELLIPSE"];
-/// The curves whose parameter has no unit.
 const UNITLESS_CURVES: [&str; 7] = [
     "PARABOLA",
     "HYPERBOLA",
@@ -459,59 +415,86 @@ const UNITLESS_CURVES: [&str; 7] = [
     "QUASI_UNIFORM_CURVE",
     "BEZIER_CURVE",
 ];
-/// The curves that take the parameter of the curve that they name.
 const DERIVED_CURVES: [&str; 3] = ["CURVE_REPLICA", "TRIMMED_CURVE", "OFFSET_CURVE_3D"];
-/// The curves that take the parameter of their basis curve.
 const SURFACE_CURVES: [&str; 3] = ["SURFACE_CURVE", "SEAM_CURVE", "INTERSECTION_CURVE"];
 
-fn resolve_source_curve_parameter_scales(
-    exchange: &Exchange,
-    unit_scales: &UnitScales,
-) -> BTreeMap<u64, FiniteReal> {
-    // Each curve has at most one parent, so every curve of a walk shares the
-    // scale at its end. A curve holds no scale while its walk is open, which
-    // gives a cycle none.
-    let mut scales = BTreeMap::<u64, Option<FiniteReal>>::new();
-    let mut walk = Vec::new();
-    let curves = [
-        &["LINE"][..],
-        &ANGLE_CURVES,
-        &UNITLESS_CURVES,
-        &DERIVED_CURVES,
-        &SURFACE_CURVES,
-    ]
-    .concat();
-    for (start, _) in exchange.entities_any(&curves) {
-        let mut id = start;
-        let scale = loop {
-            if let Some(&scale) = scales.get(&id) {
-                break scale;
+#[derive(Default)]
+struct CurveParameterScales {
+    scales: BTreeMap<u64, CurveParameterScale>,
+    unresolved_lines: RefCell<BTreeSet<u64>>,
+}
+
+#[derive(Clone, Copy)]
+enum CurveParameterScale {
+    Stated(FiniteReal),
+    LengthUnit { line: u64, scale: PositiveReal },
+}
+
+impl CurveParameterScales {
+    fn resolve(exchange: &Exchange, unit_scales: &UnitScales) -> Self {
+        let mut scales = BTreeMap::<u64, Option<CurveParameterScale>>::new();
+        let mut walk = Vec::new();
+        let curves = [
+            &["LINE"][..],
+            &ANGLE_CURVES,
+            &UNITLESS_CURVES,
+            &DERIVED_CURVES,
+            &SURFACE_CURVES,
+        ]
+        .concat();
+        for (start, _) in exchange.entities_any(&curves) {
+            let mut id = start;
+            let scale = loop {
+                if let Some(&scale) = scales.get(&id) {
+                    break scale;
+                }
+                scales.insert(id, None);
+                walk.push(id);
+                match curve_parameter_step(id, exchange, unit_scales) {
+                    CurveParameterStep::Scale(scale) => break Some(scale),
+                    CurveParameterStep::Parent(parent) => id = parent,
+                    CurveParameterStep::Absent => break None,
+                }
+            };
+            for id in walk.drain(..) {
+                scales.insert(id, scale);
             }
-            scales.insert(id, None);
-            walk.push(id);
-            match source_curve_parameter_scale_value(id, exchange, unit_scales) {
-                CurveParameterStep::Scale(scale) => break Some(scale),
-                CurveParameterStep::Parent(parent) => id = parent,
-                CurveParameterStep::Absent => break None,
-            }
-        };
-        for id in walk.drain(..) {
-            scales.insert(id, scale);
+        }
+        Self {
+            scales: scales
+                .into_iter()
+                .filter_map(|(id, scale)| Some((id, scale?)))
+                .collect(),
+            unresolved_lines: RefCell::default(),
         }
     }
-    scales
-        .into_iter()
-        .filter_map(|(id, scale)| Some((id, scale?)))
-        .collect()
+
+    fn of(&self, curve: u64) -> Option<f64> {
+        Some(match *self.scales.get(&curve)? {
+            CurveParameterScale::Stated(scale) => scale.get(),
+            CurveParameterScale::LengthUnit { line, scale } => {
+                self.unresolved_lines.borrow_mut().insert(line);
+                scale.get()
+            }
+        })
+    }
+
+    fn into_losses(self) -> impl Iterator<Item = LossNote> {
+        self.unresolved_lines.into_inner().into_iter().map(|line| {
+            StepLossCode::LineParameterScaleUnresolved.note(format!(
+                "LINE #{line} parameter scale did not resolve; the document length scale was used"
+            ))
+        })
+    }
 }
 
 enum CurveParameterStep {
-    Scale(FiniteReal),
+    Scale(CurveParameterScale),
     Parent(u64),
     Absent,
 }
 
-fn source_curve_parameter_scale_value(
+fn curve_parameter_step(
     id: u64,
     exchange: &Exchange,
     unit_scales: &UnitScales,
@@ -521,25 +504,30 @@ fn source_curve_parameter_scale_value(
     };
     let is_any = |names: &[&str]| names.iter().any(|name| record.partial(name).is_some());
     if record.partial("LINE").is_some() {
-        let Some(magnitude) = named_parameter(record, "LINE", 2)
+        let unit = unit_scales.length([id]);
+        let stated = named_parameter(record, "LINE", 2)
             .and_then(Value::reference)
             .and_then(|vector| exchange.records().get(vector))
             .filter(|vector| vector.partial("VECTOR").is_some())
             .and_then(|vector| named_parameter(vector, "VECTOR", 2))
             .and_then(Value::number)
             .and_then(PositiveReal::new)
-        else {
-            return CurveParameterStep::Absent;
-        };
-        let scale = magnitude.get() * unit_scales.length([id]).get();
-        return FiniteReal::new(scale)
-            .map_or(CurveParameterStep::Absent, CurveParameterStep::Scale);
+            .and_then(|magnitude| FiniteReal::new(magnitude.get() * unit.get()));
+        return CurveParameterStep::Scale(stated.map_or(
+            CurveParameterScale::LengthUnit {
+                line: id,
+                scale: unit,
+            },
+            CurveParameterScale::Stated,
+        ));
     }
     if is_any(&ANGLE_CURVES) {
-        return CurveParameterStep::Scale(FiniteReal::from(unit_scales.angle([id])));
+        return CurveParameterStep::Scale(CurveParameterScale::Stated(FiniteReal::from(
+            unit_scales.angle([id]),
+        )));
     }
     if is_any(&UNITLESS_CURVES) {
-        return CurveParameterStep::Scale(FiniteReal::ONE);
+        return CurveParameterStep::Scale(CurveParameterScale::Stated(FiniteReal::ONE));
     }
     let parent = DERIVED_CURVES
         .into_iter()
@@ -564,7 +552,6 @@ pub(super) fn decode(
     ir: &mut CadIr,
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
 ) -> Result<(StageOutcome<GeometryData>, CarrierIndex), CodecError> {
-    // This scope appends carriers and preserves their identity and construction links.
     let mut procedural_admission =
         cadmpeg_ir::document::procedural::ProceduralAdmission::new(&ir.geometry);
 
@@ -580,7 +567,6 @@ pub(super) fn decode(
     let angle_scale = match plane_angle_scale(exchange, ctx)? {
         Some(scale) => scale,
         None => {
-            // An exchange with no instance states no angle to scale.
             if !exchange.records().is_empty() {
                 losses.push(StepLossCode::DocumentAngleUnitUnresolved.note(
                     "the document plane-angle unit did not resolve; angles are unscaled and reported as radians",
@@ -592,8 +578,7 @@ pub(super) fn decode(
     degree_factor_corrections(exchange, &mut losses, ctx)?;
     let unit_scales = resolve_unit_scales(exchange, scale, angle_scale, &mut losses, ctx)?;
     let angle_scale = angle_scale.get();
-    let source_curve_parameter_scales =
-        resolve_source_curve_parameter_scales(exchange, &unit_scales);
+    let source_curve_parameter_scales = CurveParameterScales::resolve(exchange, &unit_scales);
     let mut typed = Claims::default();
     let mut apll_point_names = BTreeMap::new();
     let mut vectors = BTreeMap::new();
@@ -626,8 +611,6 @@ pub(super) fn decode(
         disagreement,
     };
 
-    // The names arrive in ascending order, so each map is built in one pass
-    // from its sorted entries.
     let mut point_entries = Vec::new();
     let mut point2_entries = Vec::new();
     let mut direction_entries = Vec::new();
@@ -1003,8 +986,6 @@ pub(super) fn decode(
         }
     }
     let mut pcurve_geometries = BTreeMap::<u64, (PcurveGeometry, BTreeSet<u64>)>::new();
-    // Neither a parameter curve nor a curve a drawing view draws has a
-    // three-dimensional carrier.
     let mut plane_curve_records = super::drawing::curves::plane_curves(exchange);
     for (_, record) in exchange.entities("PCURVE") {
         if record.partial("PCURVE").is_none() {
@@ -1051,8 +1032,6 @@ pub(super) fn decode(
         }
     }
     let mut curve_parameter_offsets = BTreeMap::<u64, f64>::new();
-    // For an offset that is no curve of the kind of its basis, and a replica
-    // of one, the curve whose parameter it has.
     let mut curve_parameter_sources = BTreeMap::<u64, u64>::new();
     let offset_fit_work = WorkBudget::new(
         exchange
@@ -1224,9 +1203,6 @@ pub(super) fn decode(
         }
     }
 
-    // STEP geometry is a graph, not an ordered stream. Resolve all deferred
-    // curve constructors to a fixpoint so nested or forward references do not
-    // disappear merely because their source record has a larger instance id.
     let mut carrier_index = CarrierIndex::from_ir(ir);
     let mut deferred_ids = Vec::new();
     for (id, _) in exchange
@@ -1348,26 +1324,15 @@ pub(super) fn decode(
             let Some(parameter_geometry) = solved(parameter_step) else {
                 continue;
             };
-            let record_scale = unit_scales.length([id]);
-            let record_angle_scale = unit_scales.angle([id]).get();
             let parameter_offset = curve_parameter_offsets
                 .get(&basis_step)
                 .copied()
                 .unwrap_or(0.0);
-            let linear_parameter_scale = line_parameter_scale(
-                exchange,
-                basis_reference_step,
-                record_scale,
-                &mut losses,
-                ctx,
-            )?;
             let (start, end) = {
                 let mut trim_context = TrimParameterContext {
                     points: &points,
                     geometry,
-                    parameter_geometry,
-                    angle_scale: record_angle_scale,
-                    linear_parameter_scale: linear_parameter_scale.get(),
+                    parameter_scale: source_curve_parameter_scales.of(basis_step).unwrap_or(1.0),
                     parameter_offset,
                     tolerance: ir.tolerances.linear.get(),
                     master_representation,
@@ -1568,7 +1533,6 @@ pub(super) fn decode(
                 )));
             }
             match fit {
-                // Attaching the construction makes a solved carrier its cache.
                 Some(OffsetFit { curve, error }) => {
                     definition.set_legacy_cache(LegacyCache::new(error))?;
                     CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve))
@@ -1933,9 +1897,6 @@ pub(super) fn decode(
         }
     }
 
-    // Surface constructors form the same kind of dependency graph as curves.
-    // Resolve replicas in the same fixpoint as trims, bounded surfaces, and
-    // offsets so a forward or nested replica cannot become an opaque carrier.
     carrier_index.refresh_surfaces(ir);
     let mut deferred_surface_ids = Vec::new();
     for (id, _) in exchange.entities_any(&[
@@ -2418,11 +2379,6 @@ pub(super) fn decode(
             e.insert(surface_index);
         }
     }
-    // An invalid carrier that no edge or face retains as an unknown carrier
-    // leaves no record. It drops with a lost instance that it references, or
-    // its give-up carries why. A carrier on two-dimensional geometry outside
-    // a decoded pcurve lies in a two-dimensional context, which the reader
-    // holds no reading for.
     let planar = |reference: &u64| {
         points2.contains_key(reference)
             || directions2.contains_key(reference)
@@ -2546,9 +2502,6 @@ pub(super) fn decode(
         }
     }
 
-    // Curve-bounded surfaces resolve before the PCURVE pass because their 3D
-    // boundaries do not depend on parameter-space geometry. Remove candidate
-    // references whose pcurve carrier did not decode.
     let mut decoded_pcurve_steps = BTreeSet::new();
     for pcurve in &ir.geometry.pcurves {
         if let Some(id) = step_instance_id(pcurve.id.as_str()) {
@@ -2570,8 +2523,6 @@ pub(super) fn decode(
         });
     }
 
-    // The inner sheet of a self-intersecting torus, stated by a negative
-    // major radius smaller in magnitude than the minor radius.
     for (id, record) in exchange.entities("TOROIDAL_SURFACE") {
         if !reversed_torus_record(record)
             || !named_parameter(record, "TOROIDAL_SURFACE", 2)
@@ -2645,6 +2596,7 @@ pub(super) fn decode(
         }
     }
     typed.extend(units::redundant_exponents(exchange));
+    losses.extend(source_curve_parameter_scales.into_losses());
     Ok((
         StageOutcome {
             value: GeometryData {
@@ -2796,9 +2748,6 @@ fn decode_tessellated_curve_sets(
     Ok(unplaced)
 }
 
-/// What holds each tessellated item, the sets and the occurrences that draw it
-/// directly, and the placements that a `REPOSITIONED_TESSELLATED_ITEM` gives to
-/// what it contains.
 struct TessellatedContainers<'a> {
     exchange: &'a Exchange,
     placements: &'a BTreeMap<u64, (FinitePoint3, UnitVector3, UnitVector3)>,
@@ -2836,8 +2785,6 @@ impl<'a> TessellatedContainers<'a> {
         }
     }
 
-    /// At most two distinct placements of `id`, `None` for one that does not
-    /// resolve.
     fn placements(
         &mut self,
         id: u64,
@@ -2855,7 +2802,6 @@ impl<'a> TessellatedContainers<'a> {
             }
             _ => Some(Transform::identity()),
         };
-        // A container that contains itself places nothing.
         self.found.insert(id, Vec::new());
         let mut placements = Vec::new();
         for container in self.of.get(&id).cloned().unwrap_or_default() {
@@ -2956,11 +2902,6 @@ pub(super) fn associate_free_geometric_set_members(
     }
 }
 
-/// Associate carriers that are listed directly by a STEP representation but
-/// are not owned by committed topology. A representation item is an explicit
-/// source owner for free geometry; without this association the generic IR
-/// reachability check would misclassify a valid standalone carrier as an
-/// orphan.
 pub(super) fn associate_free_representation_members(
     exchange: &Exchange,
     ir: &mut CadIr,
@@ -2982,10 +2923,6 @@ pub(super) fn associate_free_representation_members(
     }
 }
 
-/// Associate geometry that is owned by presentation records rather than by a
-/// shape representation. A style is a source owner even when its style
-/// assignment has no surface colour, and an annotation plane owns each
-/// referenced surface used to construct that plane.
 pub(super) fn associate_free_presentation_carriers(
     exchange: &Exchange,
     ir: &mut CadIr,
@@ -3037,7 +2974,6 @@ fn associate_presentation_carrier(
     attach_unowned_carrier(ir, index, owned, (target, source_id), name.as_deref());
 }
 
-/// The non-empty name of the carrier record `target`.
 fn carrier_name(
     exchange: &Exchange,
     target: u64,
@@ -3061,8 +2997,6 @@ fn carrier_name(
         .filter(|name| !name.is_empty())
 }
 
-/// Makes `source_id` the source of each carrier of `target` that no topology
-/// owns.
 fn attach_unowned_carrier(
     ir: &mut CadIr,
     index: &CarrierIndex,
@@ -3128,7 +3062,6 @@ fn transformation_parameter<'a>(
     (index < attribute_count).then(|| &parameters[offset + index])
 }
 
-/// One leaf curve carrier entity dispatched by the STEP reader.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum LeafCurveEntity {
     Line,
@@ -3189,7 +3122,6 @@ impl LeafCurveEntity {
     }
 }
 
-/// One leaf surface carrier entity dispatched by the STEP reader.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum LeafSurfaceEntity {
     Plane,
@@ -3250,8 +3182,6 @@ impl LeafSurfaceEntity {
     }
 }
 
-/// The entity name of `record` where it is a direction, vector, placement,
-/// curve, or surface that the geometry stage reads.
 pub(super) fn non_point_geometry(record: &RawRecord) -> Option<&'static str> {
     entity_type(
         record,
@@ -3316,12 +3246,8 @@ enum TrimMasterRepresentation {
 
 struct TrimParameterContext<'a> {
     points: &'a BTreeMap<u64, FinitePoint3>,
-    /// The basis curve, where it has a solved form.
     geometry: Option<&'a SolvedCurveGeometry>,
-    /// The curve that gives the basis curve its parameter.
-    parameter_geometry: &'a SolvedCurveGeometry,
-    angle_scale: f64,
-    linear_parameter_scale: f64,
+    parameter_scale: f64,
     parameter_offset: f64,
     tolerance: f64,
     master_representation: TrimMasterRepresentation,
@@ -3489,10 +3415,6 @@ pub(super) fn associate_replica_bases(exchange: &Exchange, ir: &mut CadIr, index
     }
 }
 
-/// Associate surfaces referenced only as PCURVE supports with their STEP
-/// PCURVE records. The canonical pcurve stores its parameter-space geometry
-/// inline, so this source association preserves reachability of the separate
-/// support carrier.
 pub(super) fn associate_pcurve_supports(exchange: &Exchange, ir: &mut CadIr, index: &CarrierIndex) {
     let mut owned_pcurves = BTreeSet::new();
     for pcurve in ir
@@ -3548,15 +3470,6 @@ pub(super) fn associate_pcurve_supports(exchange: &Exchange, ir: &mut CadIr, ind
     }
 }
 
-/// Associate surfaces listed by retained `SURFACE_CURVE` records.
-///
-/// The associated-geometry list normally contains PCURVE records, but some
-/// producers write the surface carriers directly. The IR stores the 3D basis
-/// curve rather than the STEP wrapper, so this pass projects the wrapper's
-/// surface dependencies onto the retained IR surfaces. Only wrappers that
-/// participate in topology or an explicit free-geometry/presentation owner
-/// are considered; an unrelated record with the same basis curve is not an
-/// ownership proof.
 pub(super) fn associate_surface_curve_supports(
     exchange: &Exchange,
     ir: &mut CadIr,
@@ -3746,8 +3659,6 @@ fn resolve_unit_scales(
         contexts.insert(context_id, scales);
     }
     if !needs_length_scope && !needs_angle_scope {
-        // Every declared scale is already the document default. There is no
-        // scope-specific scale or conflict to propagate through geometry.
         return Ok(UnitScales {
             default_length,
             default_angle,
@@ -3804,15 +3715,12 @@ fn resolve_unit_scales(
     })
 }
 
-/// A missing key has no candidate; `None` marks a final scale conflict.
 fn add_unit_candidate(
     candidates: &mut BTreeMap<u64, Option<PositiveReal>>,
     id: u64,
     scale: PositiveReal,
 ) {
     if let Some(candidate) = candidates.get_mut(&id) {
-        // Every candidate is compared with the first stored scale.
-        // Conflict is final; later scales cannot make the set unambiguous.
         if candidate.is_some_and(|first| !same_scale(first, scale)) {
             *candidate = None;
         }
@@ -3896,7 +3804,6 @@ pub(super) fn representation_context(record: &RawRecord) -> Option<u64> {
         .find_map(Value::reference)
 }
 
-/// Millimetres per length unit and radians per plane-angle unit of a context.
 pub(super) fn context_unit_scales(
     id: u64,
     exchange: &Exchange,
@@ -3957,8 +3864,6 @@ fn collect_unit_scope_members(
             continue;
         }
         if let Some(mapped) = record.partial("MAPPED_ITEM") {
-            // The mapping source keeps the units of its mapped representation.
-            // Only the mapping target belongs to this context.
             if let Some(target) = mapped.parameters.last().and_then(Value::reference) {
                 pending.push(target);
             }
@@ -4043,9 +3948,6 @@ fn plane_angle_scale(
         return Ok(unique_scale(&context_scales));
     }
 
-    // STEP assigns units to representation contexts, not to the document.
-    // This branch is CADIR salvage for an unscoped dimension: accept only a
-    // scale to which every unit occurrence in the exchange resolves.
     let mut scales = Vec::new();
     for (&id, _) in exchange
         .records()
@@ -4060,7 +3962,6 @@ fn plane_angle_scale(
     Ok(unique_scale(&scales))
 }
 
-/// The radian measure of one degree.
 const DEGREE_RADIANS: f64 = std::f64::consts::PI / 180.0;
 
 /// A stated degree factor within this fraction of `π/180` agrees with it.
@@ -4070,7 +3971,6 @@ const DEGREE_RADIANS: f64 = std::f64::consts::PI / 180.0;
 /// approximation (about 7.4e-5).
 const DEGREE_FACTOR_RELATIVE_TOLERANCE: f64 = 0.5e-10 / DEGREE_RADIANS;
 
-/// Whether `record` is a plane-angle `CONVERSION_BASED_UNIT` named `degree`.
 fn is_degree_unit(record: &RawRecord, exchange: &Exchange) -> bool {
     if record.partial("PLANE_ANGLE_UNIT").is_none() {
         return false;
@@ -4086,8 +3986,6 @@ fn is_degree_unit(record: &RawRecord, exchange: &Exchange) -> bool {
         .is_ok_and(|name| name.trim().eq_ignore_ascii_case("degree"))
 }
 
-/// The radian factor a `CONVERSION_BASED_UNIT` states: its conversion
-/// factor's value times the resolved scale of the factor's unit.
 fn stated_conversion_radians(
     record: &RawRecord,
     exchange: &Exchange,
@@ -4112,9 +4010,6 @@ fn stated_conversion_radians(
     Ok(unit_scale_radians(base_id, exchange, active, ctx)?.map(|base| value * base.get()))
 }
 
-/// One loss for each plane-angle unit named `degree` whose stated radian
-/// factor differs from `π/180` by more than
-/// [`DEGREE_FACTOR_RELATIVE_TOLERANCE`]; the reader takes `π/180`.
 fn degree_factor_corrections(
     exchange: &Exchange,
     losses: &mut Vec<LossNote>,
@@ -4215,15 +4110,6 @@ pub(super) fn si_prefix(prefix: &str) -> Option<f64> {
     })
 }
 
-/// Resolve one `GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT` to the linear uncertainty
-/// candidates it contributes, in millimetres, and the number of its measures
-/// that did not resolve.
-///
-/// STEP scopes an uncertainty to its representation context, so each context
-/// contributes for itself. One `distance_accuracy_value` name makes that value
-/// the only contribution of the context. Every other context contributes each
-/// of its resolvable length measures. `linear_uncertainty` merges the equal
-/// contributions of all contexts and decides what a disagreement means.
 fn context_length_uncertainties(
     context: &RawRecord,
     exchange: &Exchange,
@@ -4258,8 +4144,6 @@ fn context_length_uncertainties(
                 unresolved += 1;
                 continue;
             };
-            // The CADIR convention applies to the name attribute, not
-            // the optional description attribute.
             let named_distance_accuracy = measure
                 .partial("UNCERTAINTY_MEASURE_WITH_UNIT")
                 .and_then(|partial| partial.parameters.get(2))
@@ -4284,14 +4168,11 @@ fn context_length_uncertainties(
     Ok((measures, unresolved))
 }
 
-/// The document projection of the per-context linear uncertainty candidates.
 enum LinearUncertainty {
-    /// One distinct candidate, in millimetres.
     Value(PositiveLength),
-    /// No candidate, with the number of measures that did not resolve.
-    Empty { unresolved: usize },
-    /// Several distinct candidates in millimetres, sorted and without
-    /// duplicates, with the number of measures that did not resolve.
+    Empty {
+        unresolved: usize,
+    },
     Ambiguous {
         first: PositiveLength,
         second: PositiveLength,
@@ -4300,7 +4181,6 @@ enum LinearUncertainty {
     },
 }
 
-/// The document projection and the sorted candidates of each context.
 fn linear_uncertainty(
     exchange: &Exchange,
     ctx: &DecodeContext<'_>,
@@ -4313,8 +4193,6 @@ fn linear_uncertainty(
             context_length_uncertainties(context, exchange, ctx)?;
         unresolved += context_unresolved;
         for &candidate in &context_candidates {
-            // Exact equality: the candidates come from one file, so equal
-            // declarations corroborate each other and are not a conflict.
             if !candidates.contains(&candidate) {
                 candidates.push(candidate);
             }
@@ -4356,13 +4234,10 @@ fn trim_parameter(
     context: &mut TrimParameterContext<'_>,
 ) -> Result<Option<f64>, CodecError> {
     let (parameter, cartesian) = trim_selectors(value);
-    // A point gives a parameter only on a solved curve.
     let cartesian = cartesian.filter(|_| context.geometry.is_some());
     select_trim_parameter(parameter, cartesian, context)
 }
 
-/// The parameter value and the point reference that one trim of a
-/// `TRIMMED_CURVE` states, alone or in a list.
 pub(super) fn trim_selectors(value: &Value) -> (Option<&Value>, Option<&Value>) {
     match value {
         Value::List(values) => (
@@ -4389,10 +4264,6 @@ fn trimmed_curve_parameter_range(
     directed_parameter_range(period, start, end, sense).0
 }
 
-/// Orders a directed STEP trim. A closed basis may cross its parameter seam, so
-/// the endpoint that follows the declared traversal moves onto the next branch
-/// of the periodic `domain` first. The flag is true when the trim follows
-/// increasing parameters.
 fn directed_parameter_range(
     domain: Option<[f64; 2]>,
     mut start: f64,
@@ -4426,12 +4297,7 @@ fn trim_parameter_value(
     context: &TrimParameterContext<'_>,
 ) -> Result<Option<f64>, CodecError> {
     let _depth = context.ctx.enter_nested("step_trim_parameter_value_walk")?;
-    let scale = parameter_scale(
-        context.parameter_geometry,
-        context.angle_scale,
-        context.linear_parameter_scale,
-        context.ctx,
-    )?;
+    let scale = context.parameter_scale;
     match value {
         Value::Integer(value) => Ok(cadmpeg_core::convert::f64_from_i64(*value)
             .map(|value| scale * value + context.parameter_offset)),
@@ -4508,110 +4374,6 @@ fn select_trim_parameter(
             }
         }
     }
-}
-
-fn parameter_scale(
-    geometry: &SolvedCurveGeometry,
-    angle_scale: f64,
-    linear_parameter_scale: f64,
-    ctx: &DecodeContext<'_>,
-) -> Result<f64, CodecError> {
-    let _depth = ctx.enter_nested("step_trim_parameter_scale_walk")?;
-    match geometry {
-        SolvedCurveGeometry::Circle(_) | SolvedCurveGeometry::Ellipse(_) => Ok(angle_scale),
-        SolvedCurveGeometry::Line(_) => Ok(linear_parameter_scale),
-        SolvedCurveGeometry::Transformed(placed) => {
-            parameter_scale(placed.basis(), angle_scale, linear_parameter_scale, ctx)
-        }
-        SolvedCurveGeometry::Parabola(_)
-        | SolvedCurveGeometry::Hyperbola(_)
-        | SolvedCurveGeometry::Nurbs(_)
-        | SolvedCurveGeometry::Polyline(_)
-        | SolvedCurveGeometry::Degenerate(_)
-        | SolvedCurveGeometry::Composite { .. }
-        | SolvedCurveGeometry::Unknown { .. } => Ok(1.0),
-    }
-}
-
-fn line_parameter_scale(
-    exchange: &Exchange,
-    curve: u64,
-    length_scale: PositiveReal,
-    losses: &mut Vec<LossNote>,
-    ctx: &DecodeContext<'_>,
-) -> Result<PositiveReal, CodecError> {
-    fn inherited_parent(record: &RawRecord) -> Option<u64> {
-        if record.partial("CURVE_REPLICA").is_some() {
-            return named_parameter(record, "CURVE_REPLICA", 1).and_then(ValueExt::reference);
-        }
-        if record.partial("TRIMMED_CURVE").is_some() {
-            return named_parameter(record, "TRIMMED_CURVE", 1).and_then(ValueExt::reference);
-        }
-        if record.partial("OFFSET_CURVE_3D").is_some() {
-            return named_parameter(record, "OFFSET_CURVE_3D", 1).and_then(ValueExt::reference);
-        }
-        if record.partials.iter().any(|partial| {
-            matches!(
-                partial.name.as_str(),
-                "SURFACE_CURVE" | "SEAM_CURVE" | "INTERSECTION_CURVE"
-            )
-        }) {
-            return surface_curve_basis(record);
-        }
-        None
-    }
-
-    fn resolve(
-        exchange: &Exchange,
-        curve: u64,
-        length_scale: PositiveReal,
-        losses: &mut Vec<LossNote>,
-        visiting: &mut BTreeSet<u64>,
-        ctx: &DecodeContext<'_>,
-    ) -> Result<PositiveReal, CodecError> {
-        if visiting.contains(&curve) {
-            return Ok(length_scale);
-        }
-        let _depth = ctx.enter_nested("step_line_parameter_scale_walk")?;
-        visiting.insert(curve);
-        let Some(record) = exchange.records().get(curve) else {
-            visiting.remove(&curve);
-            return Ok(length_scale);
-        };
-        let result = if record.partial("LINE").is_some() {
-            if let Some(scale) = named_parameter(record, "LINE", 2)
-                .and_then(ValueExt::reference)
-                .and_then(|vector| exchange.records().get(vector))
-                .filter(|record| record.partial("VECTOR").is_some())
-                .and_then(|record| named_parameter(record, "VECTOR", 2))
-                .and_then(ValueExt::number)
-                .and_then(PositiveReal::new)
-                .and_then(|magnitude| PositiveReal::new(magnitude.get() * length_scale.get()))
-            {
-                Ok(scale)
-            } else {
-                losses.push(StepLossCode::LineParameterScaleUnresolved.note(format!(
-                        "LINE #{curve} parameter scale did not resolve; the document length scale was used"
-                    )));
-                Ok(length_scale)
-            }
-        } else if let Some(parent) = inherited_parent(record) {
-            resolve(exchange, parent, length_scale, losses, visiting, ctx)
-        } else {
-            Ok(length_scale)
-        };
-        visiting.remove(&curve);
-        result
-    }
-
-    resolve(
-        exchange,
-        curve,
-        length_scale,
-        losses,
-        &mut BTreeSet::new(),
-        ctx,
-    )
 }
 
 fn orthogonal_reference(axis: UnitVector3, reference: UnitVector3) -> Option<UnitVector3> {
@@ -4925,8 +4687,6 @@ fn apll_point_coordinates(
     FinitePoint3::new(point)
 }
 
-/// The cause of giving up a point whose coordinates `value` the reader does
-/// not decode: a list of one to three numbers conforms to the point's form.
 fn coordinates_cause(value: Option<&Value>) -> Cause {
     match value.and_then(Value::list) {
         Some(values)
@@ -4947,7 +4707,6 @@ fn named_coordinates2(record: &RawRecord, name: &str, index: usize) -> Option<Po
     Some(Point2::new(values[0].number()?, values[1].number()?))
 }
 
-/// A list of exactly `N` numbers.
 fn fixed_numbers<const N: usize>(value: Option<&Value>) -> Option<[f64; N]> {
     let values = value?.list()?;
     if values.len() != N {
@@ -5487,10 +5246,6 @@ fn trimmed_pcurve_parameterization(
     directed_parameter_range(pcurve_periodic_domain(geometry), start, end, sense)
 }
 
-/// `trim`, stated on the parameter of the STEP record of `basis`, on the
-/// parameter that `basis` keeps. A `TRIMMED_CURVE` has a local parameter that
-/// starts at zero at its first trim, and a trimmed pcurve keeps the parameter
-/// of its own basis.
 fn kept_pcurve_trim(basis: &PcurveGeometry, trim: [f64; 2], sense: bool) -> ([f64; 2], bool) {
     match basis {
         PcurveGeometry::Offset(offset) => kept_pcurve_trim(offset.basis(), trim, sense),
@@ -5543,7 +5298,7 @@ fn surface_parameter_scales_for_step(
     geometry: &SurfaceGeometry,
     length_scale: f64,
     angle_scale: f64,
-    source_curve_parameter_scales: &BTreeMap<u64, FiniteReal>,
+    source_curve_parameter_scales: &CurveParameterScales,
     ctx: &DecodeContext<'_>,
 ) -> Result<Option<[f64; 2]>, CodecError> {
     procedural_surface_parameter_scales(
@@ -5565,8 +5320,6 @@ struct SurfaceScaleLookup<'a> {
     index: &'a mut SurfaceScaleIndex,
 }
 
-// Both arenas only grow during deferred decoding. Keep positions, not borrows,
-// and count owners independently so a later carrier can invalidate uniqueness.
 #[derive(Default)]
 struct SurfaceScaleIndex {
     surfaces: usize,
@@ -5620,7 +5373,7 @@ fn procedural_surface_parameter_scales(
     geometry: &SurfaceGeometry,
     length_scale: f64,
     angle_scale: f64,
-    source_curve_parameter_scales: &BTreeMap<u64, FiniteReal>,
+    source_curve_parameter_scales: &CurveParameterScales,
     ctx: &DecodeContext<'_>,
 ) -> Result<Option<[f64; 2]>, CodecError> {
     let _depth = ctx.enter_nested("step_surface_parameter_scale_walk")?;
@@ -5661,8 +5414,6 @@ fn procedural_surface_parameter_scales(
     }
 }
 
-/// The geometry a surface on `support` states before its construction is
-/// attached: that of its support, where the support states one.
 fn copied_surface(support: Option<&SolvedSurfaceGeometry>) -> SolvedSurfaceGeometry {
     support
         .cloned()
@@ -5680,7 +5431,7 @@ fn surface_geometry_parameter_scales<'a>(
     geometry: Option<&SolvedSurfaceGeometry>,
     length_scale: f64,
     angle_scale: f64,
-    source_curve_parameter_scales: &BTreeMap<u64, FiniteReal>,
+    source_curve_parameter_scales: &CurveParameterScales,
     ctx: &DecodeContext<'_>,
 ) -> Result<SurfaceScaleStep<'a>, CodecError> {
     let _depth = ctx.enter_nested("step_surface_geometry_scale_walk")?;
@@ -5738,7 +5489,7 @@ fn procedural_definition_parameter_scales(
     definition: &ProceduralSurfaceDefinition,
     length_scale: f64,
     angle_scale: f64,
-    source_curve_parameter_scales: &BTreeMap<u64, FiniteReal>,
+    source_curve_parameter_scales: &CurveParameterScales,
     ctx: &DecodeContext<'_>,
 ) -> Result<Option<[f64; 2]>, CodecError> {
     match definition {
@@ -5803,55 +5554,22 @@ fn directrix_parameter_scale(
     curve_id: &CurveId,
     length_scale: f64,
     angle_scale: f64,
-    source_curve_parameter_scales: &BTreeMap<u64, FiniteReal>,
+    source_curve_parameter_scales: &CurveParameterScales,
     ctx: &DecodeContext<'_>,
 ) -> Result<Option<f64>, CodecError> {
     if let Some(source_scale) =
-        step_instance_id(curve_id.as_str()).and_then(|id| source_curve_parameter_scales.get(&id))
+        step_instance_id(curve_id.as_str()).and_then(|id| source_curve_parameter_scales.of(id))
     {
-        return Ok(Some(source_scale.get()));
+        return Ok(Some(source_scale));
     }
-    directrix_parameter_scale_inner(
-        ir,
-        curve_id,
-        length_scale,
-        angle_scale,
-        &mut BTreeSet::new(),
-        ctx,
-    )
-}
-
-fn directrix_parameter_scale_inner(
-    ir: &CadIr,
-    curve_id: &CurveId,
-    length_scale: f64,
-    angle_scale: f64,
-    active: &mut BTreeSet<CurveId>,
-    ctx: &DecodeContext<'_>,
-) -> Result<Option<f64>, CodecError> {
-    if active.contains(curve_id) {
-        return Ok(None);
-    }
-    let _depth = ctx.enter_nested("step_directrix_scale_walk")?;
-    let key = curve_id.as_str().to_string();
-    let key = geometry_or_none!(CurveId::mint(key).ok());
-    active.insert(key);
-    let scale = if let Some(curve) = ir
-        .geometry
+    ir.geometry
         .curves
         .iter()
         .find(|curve| curve.id == *curve_id)
-    {
-        if let Some(solved) = curve.geometry.solved() {
+        .and_then(|curve| curve.geometry.solved())
+        .map_or(Ok(None), |solved| {
             directrix_geometry_parameter_scale(solved, length_scale, angle_scale, ctx)
-        } else {
-            Ok(None)
-        }
-    } else {
-        Ok(None)
-    };
-    active.remove(curve_id);
-    scale
+        })
 }
 
 fn directrix_geometry_parameter_scale(
@@ -5877,8 +5595,6 @@ fn directrix_geometry_parameter_scale(
     }
 }
 
-/// The control points of a `POLYLINE` record and the knots of its degree-one
-/// spline.
 fn polyline_lanes<P>(
     record: &RawRecord,
     point: impl Fn(u64) -> Option<P>,
@@ -6322,15 +6038,12 @@ fn base_axis_2d(
     }
 }
 
-/// The text that follows an invalid-geometry message: the reason the carrier
-/// constructor gave, where it gave one.
 fn rejection(reason: Option<String>) -> String {
     reason
         .map(|reason| format!(": {reason}"))
         .unwrap_or_default()
 }
 
-/// The instances that the parameters of `record` reference directly.
 fn direct_references(record: &RawRecord) -> Vec<u64> {
     record
         .partials
@@ -6354,8 +6067,6 @@ fn optional_direction(
 #[cfg(test)]
 pub(crate) mod tests;
 
-/// Whether a `TOROIDAL_SURFACE` record states a negative major radius, which
-/// names the torus of its magnitude with the opposite normal.
 pub(super) fn reversed_torus_record(record: &RawRecord) -> bool {
     record.partial("DEGENERATE_TOROIDAL_SURFACE").is_none()
         && named_parameter(record, "TOROIDAL_SURFACE", 2)

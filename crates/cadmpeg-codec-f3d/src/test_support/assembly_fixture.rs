@@ -16,7 +16,6 @@ use crate::test_support::smbh_header_fixture::synthetic_smbh;
 use crate::test_support::streams_fixture::design_metastream_with_records;
 use crate::test_support::zip_fixture::{manifest_archive, root_manifest_archive};
 
-/// The redirection stream of `root.f3d` with the reference rows `rows`.
 pub(crate) fn redirection_table(rows: &[serde_json::Value]) -> Vec<u8> {
     cadmpeg_core::serde_erase::json::to_vec(&cadmpeg_core::json!({
         "name": "RedirectionsStream", "schema-version": 0,
@@ -27,7 +26,6 @@ pub(crate) fn redirection_table(rows: &[serde_json::Value]) -> Vec<u8> {
     .unwrap()
 }
 
-/// A redirection-stream reference row from `root.f3d` to `target`.
 pub(crate) fn redirection_row(kind: &str, target: &str) -> serde_json::Value {
     cadmpeg_core::json!({
         "from": "root.f3d", "relativePath": target, "type": kind,
@@ -38,8 +36,6 @@ pub(crate) fn redirection_row(kind: &str, target: &str) -> serde_json::Value {
     })
 }
 
-/// A `RedirectionsStream.dat` body with one self design entry plus one design
-/// and one XREF reference per `(relative_path, role)` pair.
 pub(crate) fn redirections_json(own_name: &str, targets: &[(&str, &str)]) -> String {
     let mut designs = vec![format!(
         r#"{{"file-version":1,"targetFileName":"{own_name}","displayName":"root","lineageUrn":"urn:adsk.wipprod:dm.lineage:RootKey","versionUrn":"urn:adsk.wipprod:fs.file:vf.RootKey?version=1"}}"#
@@ -64,8 +60,6 @@ pub(crate) fn redirections_json(own_name: &str, targets: &[(&str, &str)]) -> Str
     )
 }
 
-/// A BREP-less `.f3d` with a docstruct `Properties.dat` and a redirections
-/// table referencing `targets`.
 pub(crate) fn f3d_without_brep(
     doc_type: &str,
     own_name: &str,
@@ -75,9 +69,6 @@ pub(crate) fn f3d_without_brep(
     f3d_with_redirections_json(doc_type, redirections.as_bytes())
 }
 
-/// A BREP-less `.f3d` with a complete XREF placement carrier for one target.
-/// The Design `MetaStream` selects the modern tagged tail, so the placement
-/// exercises the same binding route as a decoded document.
 pub(crate) fn f3d_without_brep_with_xref_placement(
     doc_type: &str,
     own_name: &str,
@@ -130,12 +121,6 @@ pub(crate) fn f3d_with_xref_placements(
     f3d_with_xref_placements_and_records(doc_type, own_name, placements, redirections, &[], &[])
 }
 
-/// [`f3d_with_xref_placements`] whose Design `BulkStream` continues with
-/// `trailing` after the placement carriers, which are records 10 onward and
-/// of class 256. Each `(type GUID, record index, offset in trailing)` of
-/// `trailing_records` registers one more type, of the next class tag from 257,
-/// and lists the record in the primary index, so each carrier's extent ends
-/// where the trailing records begin.
 pub(crate) fn f3d_with_xref_placements_and_records(
     doc_type: &str,
     own_name: &str,
@@ -207,7 +192,6 @@ pub(crate) fn f3d_with_xref_placements_and_records(
             .iter()
             .zip(&trailing_ids)
             .map(|((guid, _, _), ids)| {
-                // The component path is the only trailing type of another module.
                 let module = if *guid == crate::xref::COMPONENT_PATH_TYPE_GUID {
                     "CommonData"
                 } else {
@@ -224,8 +208,6 @@ pub(crate) fn f3d_with_xref_placements_and_records(
     zip.finish().unwrap().into_inner()
 }
 
-/// Build the complete modern Design occurrence-placement record used by the
-/// focused archive controls.
 fn xref_placement_record(role: &str, transform: [[f64; 4]; 4], index: u32) -> Vec<u8> {
     carrier_record(
         b"256",
@@ -236,13 +218,10 @@ fn xref_placement_record(role: &str, transform: [[f64; 4]; 4], index: u32) -> Ve
     )
 }
 
-/// Build an F3D with caller-supplied Redirections bytes for admission tests.
 pub(crate) fn f3d_with_redirections_json(doc_type: &str, redirections: &[u8]) -> Vec<u8> {
     f3d_with_reference_entries(doc_type, b"{}", redirections)
 }
 
-/// [`f3d_with_redirections_json`] with caller-supplied
-/// `ComponentReferenceData.json` bytes.
 pub(crate) fn f3d_with_reference_entries(
     doc_type: &str,
     component_references: &[u8],
@@ -260,22 +239,6 @@ pub(crate) fn f3d_with_reference_entries(
     ])
 }
 
-/// A BREP-less `.f3d` whose `Properties.dat` is the empty slot (u32 `0`) and
-/// whose redirections table references `targets`.
-pub(crate) fn f3d_with_empty_properties_slot(own_name: &str, targets: &[(&str, &str)]) -> Vec<u8> {
-    manifest_archive(&[
-        ("Properties.dat", &0_u32.to_le_bytes()),
-        ("ComponentReferenceData.json", b"{}"),
-        (
-            "RedirectionsStream.dat",
-            redirections_json(own_name, targets).as_bytes(),
-        ),
-    ])
-}
-
-/// A minimal ASM text stream: the three header lines, an `asmheader`, one `body`
-/// record, and the terminator. Written from the encoding's own structure so the
-/// fixture exercises classification without carrying a decodable payload.
 fn synthetic_asm_text_stream() -> Vec<u8> {
     let mut text = String::new();
     text.push_str("21800 0 1 12           \n");
@@ -287,14 +250,10 @@ fn synthetic_asm_text_stream() -> Vec<u8> {
     text.into_bytes()
 }
 
-/// A BREP-less `.f3d` whose `Breps.BlobParts` holds text-encoded ASM members
-/// only. This is the shape of an early-generation archive: the text streams
-/// are the document's geometry carriers.
 pub(crate) fn f3d_with_text_brep(members: &[&str]) -> Vec<u8> {
     f3d_with_text_brep_stream(members, &synthetic_asm_text_stream())
 }
 
-/// A BREP-less `.f3d` with the supplied text kernel stream under each member.
 pub(crate) fn f3d_with_text_brep_stream(members: &[&str], stream: &[u8]) -> Vec<u8> {
     let base = f3d_without_brep("part-design", "part.f3d", &[]);
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
@@ -315,7 +274,6 @@ pub(crate) fn f3d_with_text_brep_stream(members: &[&str], stream: &[u8]) -> Vec<
     zip.finish().unwrap().into_inner()
 }
 
-/// Wrap members into a `.f3z` archive with `Manifest.json` naming the root.
 pub(crate) fn f3z_archive(root_name: &str, members: &[(&str, &[u8])]) -> Vec<u8> {
     f3z_archive_with_design_description(
         root_name,
@@ -324,9 +282,6 @@ pub(crate) fn f3z_archive(root_name: &str, members: &[(&str, &[u8])]) -> Vec<u8>
     )
 }
 
-/// An archive whose root places two parents, `first.f3d` and `second.f3d`,
-/// that each place `component.f3d`. That member passes the archive scan and
-/// fails inside its decode: no body map names one of its B-rep entries.
 pub(crate) fn f3z_with_shared_failing_member() -> Vec<u8> {
     let geometry = synthetic_geometry_smbh();
     let model = ModelBlob {
@@ -372,15 +327,13 @@ pub(crate) fn f3z_archive_with_design_description(
 
 pub(crate) const XREF_ROLE: &str = "aaaabbbb-cccc-dddd-eeee-ffff00001111";
 
-/// Two BREP streams, no history partition to break the tie and no `Design1`
-/// pair to select the legacy complete set.
 pub(crate) fn synthetic_ambiguous_multi_brep_f3d() -> Vec<u8> {
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
     let stored = cadmpeg_container::member_options(CompressionMethod::Stored);
     write_synthetic_manifests(&mut zip, stored);
     for name in ["first", "second"] {
         let mut smb = synthetic_smbh();
-        smb[39..47].copy_from_slice(&2u64.to_le_bytes()); // no history partition
+        smb[39..47].copy_from_slice(&2u64.to_le_bytes());
         smb.truncate(60);
         zip.start_file(
             format!("FusionAssetName[Active]/Breps.BlobParts/BREP.{name}.smb"),

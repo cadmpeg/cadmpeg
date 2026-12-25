@@ -25,24 +25,15 @@ fn an_offset_work_plane_names_the_origin_plane_that_its_frame_lies_along() {
     const XY_PLANE: u64 = ORIGIN + 3;
     const XZ_PLANE: u64 = ORIGIN + 4;
     const YZ_PLANE: u64 = ORIGIN + 5;
-    /// The evaluated `AlongDistance` value in millimetres.
     const DISTANCE: f64 = 5.0;
-    /// The angular tolerance of the document, in radians.
     const ANGULAR: f64 = 1e-3;
 
-    /// The solved frame that a case's placement stores, relative to the
-    /// origin plane of the case.
     #[derive(Clone, Copy, PartialEq)]
     enum Stored {
-        /// The origin plane moved by the distance along its normal.
         Offset,
-        /// That plane with the opposite normal.
         Reversed,
-        /// That plane moved a further millimetre along its normal.
         Moved,
-        /// That plane with its normal turned by half the angular tolerance.
         TiltedWithin,
-        /// That plane with its normal turned by twice the angular tolerance.
         TiltedBeyond,
     }
     #[derive(Clone, Copy, PartialEq)]
@@ -184,7 +175,6 @@ fn an_offset_work_plane_names_the_origin_plane_that_its_frame_lies_along() {
             Alter::ExtraUnowned => None,
             _ => Some(local(EXTRA)),
         };
-        // The u direction, the v direction, and the normal of the origin plane.
         let (u, v, normal) = match case.plane {
             XY_PLANE => ([1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]),
             XZ_PLANE => ([0.0, 0.0, 1.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]),
@@ -195,7 +185,6 @@ fn an_offset_work_plane_names_the_origin_plane_that_its_frame_lies_along() {
         } else {
             DISTANCE
         };
-        // The matrix stores centimetres.
         let origin = normal.map(|component: f64| component * reach / 10.0);
         let tilt = match case.stored {
             Stored::TiltedWithin => ANGULAR / 2.0,
@@ -448,7 +437,7 @@ fn a_three_member_offset_work_plane_proves_its_origin_or_parent_work_plane() {
     const ORIGIN: u64 = 500;
     const XZ_PLANE: u64 = ORIGIN + 4;
     const DISTANCE: f64 = 5.0;
-    const PARENT_OFFSET: f64 = 2.0; // cm along +Y
+    const PARENT_OFFSET: f64 = 2.0;
 
     #[derive(Clone, Copy, PartialEq)]
     enum Mode {

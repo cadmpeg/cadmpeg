@@ -10,19 +10,14 @@ use cadmpeg_ir::design::parameter::{DesignParameter, ParameterDefinition};
 use cadmpeg_ir::document::{CadIr, Design};
 use cadmpeg_ir::schema::ArenaRecord;
 
-/// An edit of the design that the patch writes.
 #[derive(Debug, PartialEq)]
 pub(super) enum Edit<'a> {
-    /// The expression text of the parameter's record.
     ParameterExpression(&'a DesignParameter),
-    /// The cached value of the parameter's record.
     ParameterValue(&'a DesignParameter),
-    /// The rows, the cells and the active row of the configuration tables.
     Configurations,
 }
 
 impl<'a> Edit<'a> {
-    /// The parameter whose record the edit writes.
     pub(super) fn parameter(&self) -> Option<&'a DesignParameter> {
         match *self {
             Self::ParameterExpression(parameter) | Self::ParameterValue(parameter) => {
@@ -32,8 +27,6 @@ impl<'a> Edit<'a> {
         }
     }
 
-    /// Whether the record that the patch writes for this edit states `other`.
-    /// An expression without a cached value leaves none to state.
     fn states(&self, other: &DesignEdit) -> bool {
         let Some((arena, record)) = other.record() else {
             return false;
@@ -55,13 +48,8 @@ impl<'a> Edit<'a> {
     }
 }
 
-/// The arena of the parameters.
 const PARAMETERS: &str = "parameters";
 
-/// The edits of the design of `after` since `before`, the decode of its
-/// source archive, that the patch writes, and those that it leaves out: an
-/// expression that the design editor refuses, with why, and what no [`Edit`]
-/// states or derives.
 pub(super) fn edits<'a>(
     before: &CadIr,
     after: &'a CadIr,
@@ -112,13 +100,11 @@ pub(super) fn edits<'a>(
     Ok((edits, dropped))
 }
 
-/// Whether `dropped` holds the record of `parameter` as a whole.
 pub(super) fn leaves_out(dropped: &[DesignEdit], parameter: &ParameterId) -> bool {
     let whole = DesignEdit::refused(PARAMETERS, parameter.as_str(), "", "");
     dropped.iter().any(|edit| whole.is_part_of(edit))
 }
 
-/// The edits of the parameters of `after` since `before`.
 pub(super) fn parameter_edits<'a>(before: &Design, after: &'a Design) -> Vec<Edit<'a>> {
     let stored = by_id(&before.parameters);
     let mut edits = Vec::new();
@@ -143,7 +129,6 @@ fn by_id<T: ArenaRecord>(records: &[T]) -> BTreeMap<&str, &T> {
         .collect()
 }
 
-/// The active configuration of each scope.
 fn active(design: &Design) -> BTreeMap<&str, Option<&cadmpeg_ir::design::ids::ConfigurationId>> {
     design
         .scopes
