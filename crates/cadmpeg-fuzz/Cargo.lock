@@ -141,7 +141,6 @@ version = "0.7.15"
 dependencies = [
  "cadmpeg-container",
  "cadmpeg-core",
- "cadmpeg-derive",
  "cadmpeg-ir",
  "crc32fast",
  "flate2",

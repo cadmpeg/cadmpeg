@@ -14,8 +14,10 @@ use crate::design::sketches::{Sketch, SketchEntity, SketchEntityUse, SketchGeome
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
+use cadmpeg_ir::design::regions::chains::{chains, Chain};
 use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use cadmpeg_ir::math::planar::segment::PlanarSegment;
+use cadmpeg_ir::math::point_grid::PointGrid;
 use cadmpeg_ir::math::Point2;
 use std::f64::consts::TAU;
 
@@ -364,78 +366,58 @@ fn directed_loops(
     flags: Flags,
     tolerance: f64,
 ) -> Option<Vec<Vec<Edge<'_>>>> {
+    edges.reverse();
+    let mut nodes = PointGrid::<Point2, 2>::new(2.0 * tolerance);
+    // A node on a whole circle does not divide it, so its ends meet no other.
     let ends = edges
         .iter()
-        .filter(|edge| !edge.closed)
-        .flat_map(|edge| edge.ends)
+        .enumerate()
+        .map(|(index, edge)| {
+            if edge.closed {
+                [(true, index); 2]
+            } else {
+                edge.ends.map(|end| (false, nodes.weld(end)))
+            }
+        })
         .collect::<Vec<_>>();
-    if ends.iter().any(|end| {
-        ends.iter()
-            .filter(|other| near(*end, **other, tolerance))
-            .count()
-            != 2
-    }) {
-        return None;
-    }
-    let mut loops = Vec::new();
-    while let Some(first) = edges.pop() {
-        let [start, mut at] = first.ends;
-        let mut walk = vec![first];
-        while !near(at, start, tolerance) {
-            let next = edges.iter().position(|edge| {
-                !edge.closed && edge.ends.iter().any(|end| near(*end, at, tolerance))
-            })?;
-            let mut edge = edges.swap_remove(next);
-            if !near(edge.ends[0], at, tolerance) {
-                edge.turn();
-            }
-            at = edge.ends[1];
-            walk.push(edge);
-        }
-        let mut doubled = 0.0;
-        for edge in &walk {
-            doubled += doubled_area(&edge.segment()?, start);
-        }
-        if (doubled > 0.0) != exterior {
-            walk.reverse();
-            for edge in &mut walk {
-                edge.turn();
-            }
-        }
-        let mut against = 0_usize;
-        for edge in walk.iter().filter(|edge| !edge.entries[0]) {
-            if flags == Flags::WithLoop || !matches!(edge.segment()?, PlanarSegment::Line { .. }) {
+    let mut edges = edges.into_iter().map(Some).collect::<Vec<_>>();
+    chains(&ends)
+        .into_iter()
+        .map(|chain| {
+            let Chain::Closed(links) = chain else {
                 return None;
+            };
+            let mut walk = Vec::with_capacity(links.len());
+            for link in links {
+                let mut edge = edges[link.curve].take()?;
+                if link.reversed {
+                    edge.turn();
+                }
+                walk.push(edge);
             }
-            against += 1;
-        }
-        if against >= walk.len() - against {
-            return None;
-        }
-        loops.push(walk);
-    }
-    Some(loops)
-}
-
-/// Twice the signed area between `segment` and `about`.
-fn doubled_area(segment: &PlanarSegment, about: Point2) -> f64 {
-    match segment {
-        PlanarSegment::Line { start, end } => {
-            (start.u - about.u) * (end.v - about.v) - (end.u - about.u) * (start.v - about.v)
-        }
-        PlanarSegment::Arc {
-            center,
-            radius,
-            start_angle,
-            end_angle,
-        } => {
-            let radius = radius.get();
-            radius * radius * (end_angle - start_angle)
-                + radius
-                    * ((center.u - about.u) * (end_angle.sin() - start_angle.sin())
-                        - (center.v - about.v) * (end_angle.cos() - start_angle.cos()))
-        }
-    }
+            let about = walk.first()?.ends[0];
+            let mut doubled = 0.0;
+            for edge in &walk {
+                doubled += edge.segment()?.doubled_area(about);
+            }
+            if (doubled > 0.0) != exterior {
+                walk.reverse();
+                for edge in &mut walk {
+                    edge.turn();
+                }
+            }
+            let mut against = 0_usize;
+            for edge in walk.iter().filter(|edge| !edge.entries[0]) {
+                if flags == Flags::WithLoop
+                    || !matches!(edge.segment()?, PlanarSegment::Line { .. })
+                {
+                    return None;
+                }
+                against += 1;
+            }
+            (against < walk.len() - against).then_some(walk)
+        })
+        .collect()
 }
 
 /// `loops` as a region, the exterior loop first. `None` when a hole does not

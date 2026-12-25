@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Recursive BREP geometry nesting contracts.
 
+use super::super::geometry_records::{read_curve2d, read_surface};
 use super::{
     BinaryCursor, FinitePoint3, FiniteReal, FiniteVector3, TextCurve, TextCurve2d, TextLexer,
     TextSurface,
@@ -104,12 +105,12 @@ fn a_directrix_spends_the_same_budget_as_its_surface_on_both_routes() {
     let tokens: Vec<&str> = tokens.iter().map(String::as_str).collect();
     let text = tokens.join(" ");
     let mut cursor = TextLexer::new(&text);
-    super::super::parse_surface(&mut cursor, 0, 1).expect("the budget is admitted");
+    read_surface(&mut cursor, 0, 1).expect("the budget is admitted");
     assert!(cursor.is_empty());
 
     let tokens = text_extrusion_tokens(admitted + 1);
     let tokens: Vec<&str> = tokens.iter().map(String::as_str).collect();
-    let error = super::super::parse_surface(&mut TextLexer::new(&tokens.join(" ")), 0, 1)
+    let error = read_surface(&mut TextLexer::new(&tokens.join(" ")), 0, 1)
         .expect_err("one record past the budget is refused");
     assert!(
         error
@@ -120,11 +121,11 @@ fn a_directrix_spends_the_same_budget_as_its_surface_on_both_routes() {
 
     let bytes = binary_extrusion_bytes(admitted);
     let mut cursor = BinaryCursor::new(&bytes);
-    super::super::parse_binary_surface(&mut cursor, 0).expect("the budget is admitted");
+    read_surface(&mut cursor, 0, 1).expect("the budget is admitted");
     assert_eq!(cursor.remaining(), 0);
 
     let bytes = binary_extrusion_bytes(admitted + 1);
-    let error = super::super::parse_binary_surface(&mut BinaryCursor::new(&bytes), 0)
+    let error = read_surface(&mut BinaryCursor::new(&bytes), 0, 1)
         .expect_err("one record past the budget is refused");
     assert!(
         error
@@ -140,7 +141,7 @@ fn the_text_surface_parser_admits_the_budget_and_refuses_one_record_past_it() {
     let tokens: Vec<&str> = admitted.iter().map(String::as_str).collect();
     let text = tokens.join(" ");
     let mut cursor = TextLexer::new(&text);
-    let surface = super::super::parse_surface(&mut cursor, 0, 1).expect("the budget is admitted");
+    let surface = read_surface(&mut cursor, 0, 1).expect("the budget is admitted");
     assert_eq!(
         text_offset_surface_wrappers(&surface),
         super::super::MAX_GEOMETRY_NESTING_DEPTH
@@ -149,7 +150,7 @@ fn the_text_surface_parser_admits_the_budget_and_refuses_one_record_past_it() {
 
     let refused = text_offset_surface_tokens(super::super::MAX_GEOMETRY_NESTING_DEPTH + 1);
     let tokens: Vec<&str> = refused.iter().map(String::as_str).collect();
-    let error = super::super::parse_surface(&mut TextLexer::new(&tokens.join(" ")), 0, 1)
+    let error = read_surface(&mut TextLexer::new(&tokens.join(" ")), 0, 1)
         .expect_err("one record past the budget is refused");
     assert!(
         error
@@ -163,8 +164,7 @@ fn the_text_surface_parser_admits_the_budget_and_refuses_one_record_past_it() {
 fn the_binary_surface_parser_admits_the_budget_and_refuses_one_record_past_it() {
     let admitted = binary_offset_surface_bytes(super::super::MAX_GEOMETRY_NESTING_DEPTH);
     let mut cursor = BinaryCursor::new(&admitted);
-    let surface =
-        super::super::parse_binary_surface(&mut cursor, 0).expect("the budget is admitted");
+    let surface = read_surface(&mut cursor, 0, 1).expect("the budget is admitted");
     assert_eq!(
         text_offset_surface_wrappers(&surface),
         super::super::MAX_GEOMETRY_NESTING_DEPTH
@@ -172,7 +172,7 @@ fn the_binary_surface_parser_admits_the_budget_and_refuses_one_record_past_it() 
     assert_eq!(cursor.remaining(), 0);
 
     let refused = binary_offset_surface_bytes(super::super::MAX_GEOMETRY_NESTING_DEPTH + 1);
-    let error = super::super::parse_binary_surface(&mut BinaryCursor::new(&refused), 0)
+    let error = read_surface(&mut BinaryCursor::new(&refused), 0, 1)
         .expect_err("one record past the budget is refused");
     assert!(
         error
@@ -186,7 +186,7 @@ fn the_binary_surface_parser_admits_the_budget_and_refuses_one_record_past_it() 
 fn the_binary_parameter_curve_parser_admits_the_budget_and_refuses_one_record_past_it() {
     let admitted = binary_offset_curve2d_bytes(super::super::MAX_GEOMETRY_NESTING_DEPTH);
     let mut cursor = BinaryCursor::new(&admitted);
-    let curve = super::super::parse_binary_curve2d(&mut cursor, 0).expect("the budget is admitted");
+    let curve = read_curve2d(&mut cursor, 0, 1).expect("the budget is admitted");
     assert_eq!(
         binary_offset_curve2d_wrappers(&curve),
         super::super::MAX_GEOMETRY_NESTING_DEPTH
@@ -194,7 +194,7 @@ fn the_binary_parameter_curve_parser_admits_the_budget_and_refuses_one_record_pa
     assert_eq!(cursor.remaining(), 0);
 
     let refused = binary_offset_curve2d_bytes(super::super::MAX_GEOMETRY_NESTING_DEPTH + 1);
-    let error = super::super::parse_binary_curve2d(&mut BinaryCursor::new(&refused), 0)
+    let error = read_curve2d(&mut BinaryCursor::new(&refused), 0, 1)
         .expect_err("one record past the budget is refused");
     assert!(
         error
