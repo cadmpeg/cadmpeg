@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Conic branch selection from the stored display samples of an edge row.
 
-use cadmpeg_ir::eval::edge_range::sampled_arc_runs_forward;
+use cadmpeg_ir::eval::edge_range::{conic_angle_within, sampled_arc_runs_forward};
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
-use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::math::Point3;
 
-use super::{standard_analytic_curve_angle, ANALYTIC_CURVE_ENDPOINT_TOLERANCE};
+use super::{
+    standard_analytic_curve_angle, ANALYTIC_CURVE_ENDPOINT_TOLERANCE, EDGE_TOLERANCE_LIMIT_MM,
+};
 
 const SAMPLE_STEP_LIMIT_RAD: f64 = std::f64::consts::FRAC_PI_2;
 
@@ -20,35 +22,25 @@ pub(in crate::families::standard::decode) fn sampled_conic_branch(
     let CurveGeometry::Solved(solved) = conic else {
         return None;
     };
-    let (center, normal, least_radius): (Point3, Vector3, f64) = match solved {
-        SolvedCurveGeometry::Circle(circle) => (
-            circle.center().get(),
-            *circle.frame().axis().as_raw(),
-            circle.radius().get(),
-        ),
-        SolvedCurveGeometry::Ellipse(ellipse) => (
-            ellipse.center().get(),
-            *ellipse.frame().axis().as_raw(),
-            ellipse.minor_radius().get(),
-        ),
+    let least_radius = match solved {
+        SolvedCurveGeometry::Circle(circle) => circle.radius().get(),
+        SolvedCurveGeometry::Ellipse(ellipse) => ellipse.minor_radius().get(),
         _ => return None,
     };
     let slack = ANALYTIC_CURVE_ENDPOINT_TOLERANCE / least_radius;
     if !slack.is_finite() || slack >= SAMPLE_STEP_LIMIT_RAD {
         return None;
     }
-    let angle = |point: Point3| {
-        (point.vector_from(center).dot(normal).abs() <= ANALYTIC_CURVE_ENDPOINT_TOLERANCE)
-            .then(|| standard_analytic_curve_angle(conic, point))
-            .flatten()
-    };
-    let ends = [angle(endpoints[0])?, angle(endpoints[1])?];
+    let ends = [
+        conic_angle_within(solved, endpoints[0], EDGE_TOLERANCE_LIMIT_MM)?,
+        conic_angle_within(solved, endpoints[1], EDGE_TOLERANCE_LIMIT_MM)?,
+    ];
     if ends[0] == ends[1] {
         return None;
     }
     let angles = samples
         .iter()
-        .map(|&sample| angle(sample))
+        .map(|&sample| standard_analytic_curve_angle(conic, sample))
         .collect::<Option<Vec<_>>>()?;
     let mut oriented = solved.clone();
     let mut directed = ends;
