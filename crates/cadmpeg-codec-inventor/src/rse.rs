@@ -9,7 +9,7 @@ use cadmpeg_container::compound::{
     CompoundEntry, CompoundSnapshot, CompoundStreamEntry, CompoundStreamId,
 };
 use cadmpeg_container::compression::{inflate_zlib_exact, inflate_zstd_exact};
-use cadmpeg_core::decode::{ArenaClass, DecodeContext, View};
+use cadmpeg_core::decode::{ArenaClass, DecodeContext, ExpandSpec, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::ids::{Identity, IdentityKey};
 use cadmpeg_ir::unknown::part::outcome::PartOutcome;
@@ -1004,7 +1004,7 @@ fn expand_rse_body<'a>(
     method: u8,
 ) -> Result<View<'a>, CodecError> {
     match method {
-        1 => inflate_zlib_exact(ctx, source),
+        1 => inflate_zlib_exact(ctx, source, ExpandSpec::Unknown),
         2 => inflate_zstd_exact(ctx, source),
         _ => Err(CodecError::malformed(format_args!(
             "unsupported RSe compression method {method}"
