@@ -28,9 +28,13 @@ fn a_ring_edge_on_a_closed_b_curve_starts_at_its_first_knot() {
     )
     .expect("valid closed test curve");
     let geometry = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(triangle));
-    let (carrier, position) = with_decode_context(|ctx| whole_curve(ctx, &curve, &geometry))
-        .expect("evaluation stays within the limits")
-        .expect("the curve closes");
+    let whole = |limits| {
+        with_decode_context(|ctx| whole_curve(ctx, &curve, &geometry, limits))
+            .expect("evaluation stays within the limits")
+    };
+    assert!(whole(Some([3.0, 5.0])).is_none());
+    assert_eq!(whole(Some([6.0, 3.0])), whole(None));
+    let (carrier, position) = whole(None).expect("the curve closes");
     let range = carrier
         .param_range()
         .map(cadmpeg_ir::units::FiniteVector::get);

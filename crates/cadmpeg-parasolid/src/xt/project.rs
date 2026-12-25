@@ -3152,7 +3152,10 @@ fn ring_edge_refusal(
 /// A circle or ellipse can start its turn at any angle, and the ends of such a
 /// range are each rounded, so its sweep is compared with a full turn within
 /// [`EPS_CONIC_FULL_TURN_SWEEP`].
-fn traverses_closed_curve_once(solved: &SolvedCurveGeometry, range: [f64; 2]) -> Option<bool> {
+pub(crate) fn traverses_closed_curve_once(
+    solved: &SolvedCurveGeometry,
+    range: [f64; 2],
+) -> Option<bool> {
     let domain = solved.closed_traversal_range()?.endpoints();
     let [low, high] = [range[0].min(range[1]), range[0].max(range[1])];
     Some(match solved {

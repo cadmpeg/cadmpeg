@@ -23,9 +23,9 @@ use crate::xt::issue::XtLoss;
 use crate::xt::node_kind::NodeKind;
 use crate::xt::policy::EmittedProjectionHost;
 use crate::xt::project::{
-    closed_edge_curve_point, curve_sense, ends_along_curve, ordered_curve_candidates,
-    ordered_point_candidates, ring_bcurve_domain, synthesize_closed_edge_vertex, ClosedEdge,
-    CurvePointCache,
+    bound_trim_range, closed_edge_curve_point, curve_sense, ends_along_curve,
+    ordered_curve_candidates, ordered_point_candidates, ring_bcurve_domain,
+    synthesize_closed_edge_vertex, traverses_closed_curve_once, ClosedEdge, CurvePointCache,
 };
 use crate::xt::record::FixedLayout;
 use crate::xt::topology::{Graph, Node};
@@ -101,6 +101,26 @@ struct WireCurves {
     carriers: BTreeMap<u32, (CurveId, CurveGeometry)>,
     /// Curve records outside the graph whose sense is negative.
     reversed: BTreeSet<u32>,
+    /// The basis curve and the limits of each `TRIMMED_CURVE`.
+    trims: BTreeMap<u32, (u32, [f64; 2])>,
+}
+
+impl WireCurves {
+    /// The carrier that curve record `xmt` leads to, and the limits of the
+    /// first `TRIMMED_CURVE` on the way.
+    fn carrier(&self, mut xmt: u32) -> Option<(&CurveId, &CurveGeometry, Option<[f64; 2]>)> {
+        let mut limits = None;
+        let mut seen = BTreeSet::new();
+        while seen.insert(xmt) {
+            if let Some((curve, geometry)) = self.carriers.get(&xmt) {
+                return Some((curve, geometry, limits));
+            }
+            let (basis, trim) = self.trims.get(&xmt)?;
+            limits = limits.or(Some(*trim));
+            xmt = *basis;
+        }
+        None
+    }
 }
 
 /// The wire topology one transmit stream states.
@@ -141,7 +161,14 @@ pub(crate) fn stream_wire(
         )?;
         points.insert(node.xmt(), (id, position));
     }
-    let mut curves = WireCurves::default();
+    let mut curves = WireCurves {
+        trims: stream
+            .trimmed_curves
+            .iter()
+            .map(|trim| (trim.xmt, (trim.state.basis(), trim.state.parameters())))
+            .collect(),
+        ..WireCurves::default()
+    };
     for (ci, (geometry, node)) in ordered_curve_candidates(graph).into_iter().enumerate() {
         let id: CurveId = scope.id_from_display_kind(
             profiles.identity.kind(XtIdentityKind::Curve),
@@ -158,7 +185,7 @@ pub(crate) fn stream_wire(
                 .get(NodeKind::Edge, *edge_xmt)
                 .and_then(Node::edge_fields)
                 .and_then(|fields| fields.curve.map(u32::from))
-                .is_some_and(|curve| !curves.carriers.contains_key(&curve))
+                .is_some_and(|curve| curves.carrier(curve).is_none())
         });
     if needs_nurbs {
         let nurbs = parsed.parse_nurbs(index, layout);
@@ -304,17 +331,17 @@ fn resolve_wire_edge(
         return Ok(None);
     };
     let curve_xmt = fields.curve.map(u32::from).filter(|xmt| *xmt > 1);
-    let curve = curve_xmt.and_then(|xmt| curves.carriers.get(&xmt));
+    let curve = curve_xmt.and_then(|xmt| curves.carrier(xmt));
     let resolved = if graph.closed_null_fin_edge(fin_xmt) {
         match curve {
-            Some((curve, geometry)) => whole_curve(ctx, curve, geometry)?
+            Some((curve, geometry, limits)) => whole_curve(ctx, curve, geometry, limits)?
                 .map(|(carrier, start)| (carrier, WireEnds::Ring(start))),
             None => None,
         }
     } else {
         let sense = curve_xmt.and_then(|xmt| curve_sense(graph, &curves.reversed, xmt));
         stored_wire_ends(graph, scope, profiles, points, fin_xmt, sense).map(|ends| {
-            let curve = curve.map(|(curve, _)| curve.clone());
+            let curve = curve.map(|(curve, _, _)| curve.clone());
             (EdgeCarrier::unbounded(curve), WireEnds::Stored(ends))
         })
     };
@@ -332,7 +359,9 @@ fn resolve_wire_edge(
 }
 
 /// The carrier of a ring edge that is the whole of `curve`, and the start of
-/// that curve (`parasolid.md` §5.3). `None` for a curve that does not close.
+/// that curve (`parasolid.md` §5.3). `limits` are those of a `TRIMMED_CURVE`
+/// on `curve`. `None` for a curve that does not close, or for limits that do
+/// not run through it once.
 ///
 /// # Errors
 ///
@@ -341,13 +370,25 @@ fn whole_curve(
     ctx: &DecodeContext<'_>,
     curve: &CurveId,
     geometry: &CurveGeometry,
+    limits: Option<[f64; 2]>,
 ) -> Result<Option<(EdgeCarrier, FinitePoint3)>, CodecError> {
-    let range = match geometry.solved() {
-        Some(conic @ (SolvedCurveGeometry::Circle(_) | SolvedCurveGeometry::Ellipse(_))) => conic
+    let range = match (geometry.solved(), limits) {
+        (Some(solved), Some(limits)) => {
+            let once = bound_trim_range(geometry, limits)
+                .filter(|range| traverses_closed_curve_once(solved, *range) == Some(true));
+            match once {
+                Some([first, last]) => Some([first.min(last), first.max(last)]),
+                None => return Ok(None),
+            }
+        }
+        (
+            Some(conic @ (SolvedCurveGeometry::Circle(_) | SolvedCurveGeometry::Ellipse(_))),
+            None,
+        ) => conic
             .closed_traversal_range()
             .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints),
-        Some(SolvedCurveGeometry::Nurbs(_)) => ring_bcurve_domain(geometry),
-        Some(SolvedCurveGeometry::Polyline(_)) => None,
+        (Some(SolvedCurveGeometry::Nurbs(_)), None) => ring_bcurve_domain(geometry),
+        (Some(SolvedCurveGeometry::Polyline(_)), None) => None,
         _ => return Ok(None),
     };
     let start =
