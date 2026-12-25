@@ -6,16 +6,11 @@ use std::fmt;
 
 use roxmltree::Node;
 
-/// A stored enumeration.
 pub(crate) struct Enumeration<'a> {
-    /// The index of the selected entry.
     pub(crate) index: usize,
-    /// The selected entry of the stored list, where the file stores a list that
-    /// has the index.
     pub(crate) label: Option<&'a str>,
 }
 
-/// What is wrong with a stored enumeration.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum EnumerationFault {
     Root,
@@ -58,8 +53,6 @@ impl fmt::Display for EnumerationFault {
     }
 }
 
-/// The enumeration that the `Property` element `root` stores: one `Integer`,
-/// then the `CustomEnumList` that its `CustomEnum` marker announces.
 pub(crate) fn read<'a>(root: Node<'a, '_>) -> Result<Enumeration<'a>, EnumerationFault> {
     if !root.has_tag_name("Property") {
         return Err(EnumerationFault::Root);

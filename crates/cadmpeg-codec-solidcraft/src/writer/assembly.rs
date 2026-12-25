@@ -572,7 +572,6 @@ mod tests {
         joint_record(joint, 1, "Joint", &plan, placement)
     }
 
-    /// The second part lies turned by a half turn about x, y or z.
     #[test]
     fn a_joint_without_a_stated_sense_takes_it_from_the_placed_parts() {
         use std::f64::consts::PI;

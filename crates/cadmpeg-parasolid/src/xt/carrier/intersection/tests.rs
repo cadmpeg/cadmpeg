@@ -294,7 +294,6 @@ fn declared_intersection_read_by_the_graph_at_its_offset_is_one_record() {
     }
 }
 
-/// A declared intersection record 12 of eight bytes at `pos`.
 fn declared_construction(pos: usize) -> crate::xt::topology::CompositeCurve {
     crate::xt::topology::CompositeCurve {
         xmt: 12,

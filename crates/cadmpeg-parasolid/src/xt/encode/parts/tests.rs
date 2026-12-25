@@ -257,7 +257,6 @@ fn an_identity_root_with_one_identity_body_child_places_both_by_identity_transfo
     assert!(parts.assumed.is_empty());
 }
 
-/// The cube model with one more body that copies the cube body under `name`.
 fn with_body_copy(ir: &mut CadIr, name: &str) -> BodyId {
     let mut copy = ir.geometry.bodies[0].clone();
     copy.id = BodyId::mint(format!("test:model:entity#{name}")).expect("identity grammar");

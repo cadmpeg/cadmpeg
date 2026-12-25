@@ -8,7 +8,6 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::Topology;
 use cadmpeg_ir::topology::Shell;
 
-/// The position of each id in `ids`. A repeated id keeps its first position.
 pub(super) fn first_positions<'a, K: Eq + Hash + 'a>(
     ids: impl Iterator<Item = &'a K>,
 ) -> HashMap<&'a K, usize> {
@@ -19,49 +18,34 @@ pub(super) fn first_positions<'a, K: Eq + Hash + 'a>(
     positions
 }
 
-/// Number of wire records that `shell` takes: one for its edges and one for
-/// each free vertex.
 pub(super) fn source_less_wire_count(shell: &Shell) -> usize {
     usize::from(shell.wire_edges().next().is_some()) + shell.free_vertices().count()
 }
 
-/// The refusal of an owner that states only a part of its children.
 pub(super) fn partial_owner(id: &str) -> CodecError {
     CodecError::malformed(format_args!(
         "{id} does not state every child; F3D writes no partial body"
     ))
 }
 
-/// The links of one body, as positions in the arenas of the model.
 pub(super) struct BodyLinks {
     pub(super) first_region: usize,
-    /// The first shell of the body, over its regions in order, that has a
-    /// wire.
     pub(super) first_wire_shell: Option<usize>,
 }
 
-/// The links of one region, as positions in the arenas of the model.
 #[derive(Clone, Copy)]
 pub(super) struct RegionLinks {
     pub(super) body: usize,
-    /// The next region of the same body.
     pub(super) next: Option<usize>,
     pub(super) first_shell: usize,
 }
 
-/// The links of one shell, as positions in the arenas of the model.
 #[derive(Clone, Copy)]
 pub(super) struct ShellLinks {
     pub(super) region: usize,
-    /// The next shell of the same region.
     pub(super) next: Option<usize>,
 }
 
-/// The owner chain of a model, each part in the order of its arena.
-///
-/// [`OwnerLinks::new`] refuses a body or region without a child, a child that
-/// its owner does not name, and an owner that states only a part of its
-/// children.
 pub(super) struct OwnerLinks {
     pub(super) bodies: Vec<BodyLinks>,
     pub(super) regions: Vec<RegionLinks>,

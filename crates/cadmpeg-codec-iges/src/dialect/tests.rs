@@ -38,11 +38,6 @@ fn representation_version_products_and_registry_rows_are_closed_bidirectionally(
     Ok(())
 }
 
-/// Resolves the Global section of a Fixed ASCII file carrying `version_flag`.
-///
-/// The physical representation does not reach the Global resolver: Compressed
-/// ASCII and Binary are normalized to fixed cards before this point, so one
-/// resolved Global serves every representation in the matrix below.
 fn resolved_global(version_flag: &str) -> crate::global::GlobalRecord {
     let bytes = fixed_ascii_with_global(&global_with_version_flag(version_flag));
     let scan = crate::card::scan(&bytes).unwrap();
@@ -65,16 +60,11 @@ fn global_charges_dialect_unverified(global: &crate::global::GlobalRecord) -> bo
 struct Case {
     /// Field 23 as written on the card; empty means the field is omitted.
     declaration: &'static str,
-    /// The `version_flag` key the match must carry, after the specification
-    /// default stands in for an absent or unreadable field.
     declared_flag: &'static str,
     /// Whether field 23 failed to read as an integer.
     unreadable: bool,
-    /// Registry id for a Fixed ASCII document with this declaration.
     fixed_id: &'static str,
-    /// Registry id for a Compressed ASCII document with this declaration.
     compressed_id: &'static str,
-    /// Whether the declared version's Global table is one this codec verified.
     admitted: bool,
 }
 

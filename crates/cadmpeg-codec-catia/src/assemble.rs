@@ -80,11 +80,6 @@ pub(crate) fn annotate(
     )
 }
 
-/// Adds topology to a copy of the model, and keeps the copy when `transfer`
-/// completes and the result is admissible.
-///
-/// `None` leaves the model and its annotations as they were, so a route can
-/// read its source carriers for a simpler result.
 pub(crate) fn try_topology<T>(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     ir: &mut CadIr,
@@ -474,8 +469,6 @@ pub(crate) fn insert_unresolved_carrier_loss(ir: &CadIr, losses: &mut Vec<LossNo
     losses.insert(0, note);
 }
 
-/// A face's unclassified loops on `surface`: a face with no loop on a plane,
-/// cylinder, or cone has no extent to state, so it is stated partial.
 pub(crate) fn unspecified_loops_on(
     ir: &CadIr,
     surface: &cadmpeg_ir::ids::SurfaceId,
@@ -493,11 +486,6 @@ pub(crate) fn unspecified_loops_on(
     cadmpeg_ir::topology::FaceLoops::unspecified_on(loops, geometry).0
 }
 
-/// Charges `topology.face-boundary-unstated` for each face of the decoded
-/// model that states no loop on a plane, cylinder, or cone, and states such a
-/// face partial where a family has not already. Runs once, on the model a
-/// route returns, so every family's faces are covered and no face a family
-/// discards is charged.
 pub(crate) fn state_loopless_faces(ir: &mut CadIr, losses: &mut Vec<LossNote>) {
     let unbounded: HashMap<_, _> = ir
         .geometry
@@ -535,8 +523,6 @@ pub(crate) fn ordered_range(range: [f64; 2]) -> [f64; 2] {
     }
 }
 
-/// The distance from its circle within which an end or the middle of an arc
-/// lies on it.
 const CIRCLE_BRANCH_TOLERANCE: f64 = 2e-3;
 
 #[derive(Clone, Copy)]
@@ -855,9 +841,6 @@ pub(crate) fn build_metadata_fallback(
     Ok((ir, annotations.build(), unknowns, untyped))
 }
 
-/// Preserve the native payload for every partial decode.  Typed entities are
-/// additive views; unrecovered record families must remain byte-addressable.
-/// Returns the index of the preserved payload record in `unknowns`.
 pub(crate) fn preserve_raw_payload(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     unknowns: &mut Vec<UnknownRecord>,

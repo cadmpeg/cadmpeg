@@ -7,7 +7,6 @@ use crate::pmdc::{PmDcReference, PmDcReferenceList};
 use crate::record_identity::Located;
 use crate::sketch::text::TextMember;
 use crate::sketch::{SketchInventory, SKETCH_TYPE};
-/// Ordinal of the listed text record; the square uses ordinals below it.
 const TEXT_ORDINAL: u32 = 30;
 
 pub(super) fn list_member(inventory: &mut SketchInventory, ordinal: u32) {

@@ -1004,7 +1004,6 @@ fn a_bare_length_display_shows_its_scalar_at_the_part_length_precision() {
     }
 }
 
-/// The neutral expression `text` over `targets`, as a parameter definition.
 fn neutral_definition(
     text: &str,
     targets: &[&cadmpeg_ir::design::ids::ParameterId],

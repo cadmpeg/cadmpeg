@@ -126,8 +126,6 @@ fn a_flagged_collection_and_a_version_six_body_state_no_received_ordinal() {
     }
 }
 
-/// A component aggregate of a root component that names the collection 100.
-/// `group` adds one property group of one entry.
 fn aggregate(group: bool) -> Vec<u8> {
     let reference = |bytes: &mut Vec<u8>, count: u32| {
         for target in 0..count {

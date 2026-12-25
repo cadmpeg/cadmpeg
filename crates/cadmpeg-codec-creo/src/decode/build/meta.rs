@@ -25,8 +25,6 @@ fn insert_source_attribute(
     attributes.insert(key, value);
 }
 
-/// Puts text of the file into the source attributes, and charges the control
-/// characters that it leaves out.
 fn insert_source_text(
     attributes: &mut BTreeMap<String, String>,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
@@ -41,10 +39,6 @@ fn insert_source_text(
     }
 }
 
-/// Source metadata and coverage counts. Resolving every feature definition's
-/// section coordinates can skip a distance component at a work cap; its loss
-/// goes to `losses`, and this is the one place in either build mode that
-/// reports it.
 pub(super) fn source_meta(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     scan: &ContainerScan,

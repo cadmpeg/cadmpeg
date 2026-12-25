@@ -1019,7 +1019,6 @@ fn a_law_expression_states_its_kind_and_carries_only_its_own_keys() {
     assert!(error.contains("zz_bogus"), "{error}");
 }
 
-// Each optional key below names itself in whatever it refuses.
 cadmpeg_core::named_optional_field!(deserialize_v_lower, f64, "v_lower");
 mod nesting_bound;
 mod support_mapping;

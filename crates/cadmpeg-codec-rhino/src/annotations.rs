@@ -427,8 +427,6 @@ pub(crate) struct V2Text {
     pub(crate) text_height: FiniteReal,
 }
 
-/// The record `id` of an annotation of the V2 `class`, without the identity of
-/// its object.
 fn v2_record(
     id: String,
     source_offset: u64,
@@ -486,8 +484,6 @@ fn v2_record(
     }
 }
 
-/// The presentation of a text or a leader that the V1 record `id` states in the
-/// fields of the V2 `class`.
 pub(crate) fn v1_note(
     id: String,
     source_offset: u64,
@@ -672,7 +668,6 @@ fn decode_v2_annotation_arrow(
     Ok((tail, head))
 }
 
-/// The links, the key, and the object UUID of the record of an annotation.
 fn record_identity(identity: &crate::objects::SourceIdentity) -> (Vec<String>, &str, String) {
     (
         vec![identity.record_id().to_string()],

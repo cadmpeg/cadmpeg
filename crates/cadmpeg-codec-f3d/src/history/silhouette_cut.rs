@@ -214,13 +214,9 @@ fn holds_outline(
 
 #[derive(Debug, PartialEq)]
 enum Outline {
-    /// At every point.
     Everywhere,
-    /// At no point.
     Nowhere,
-    /// On one plane, given by a point and its unit normal.
     Plane { through: Point3, along: UnitVector3 },
-    /// On curves that are not read as one plane.
     Unread,
 }
 
@@ -242,8 +238,6 @@ fn outline(surface: &HistoricalFaceSurface, direction: Vector3) -> Outline {
             }
             (cylinder.origin().get(), along)
         }
-        // The normal at `x` from the apex is parallel to
-        // `x - (1 + slope^2) (x . axis) axis`, which is a symmetric map of `x`.
         HistoricalFaceSurface::Cone(cone) if cone.ratio().get() == 1.0 => {
             let axis = Vector3::from(*cone.frame().axis());
             let slope = cone.half_angle().get().tan();

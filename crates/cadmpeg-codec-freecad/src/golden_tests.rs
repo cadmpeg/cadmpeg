@@ -262,12 +262,6 @@ fn encode_from_cached(
     Ok((report, produced))
 }
 
-/// Lists an archive's entries in stored order with each decompressed payload's
-/// length and digest.
-///
-/// # Panics
-///
-/// Panics when the bytes are not a readable ZIP or an entry cannot be inflated.
 fn archive_entries(archive: &[u8]) -> serde_json::Value {
     let mut zip = zip::ZipArchive::new(Cursor::new(archive))
         .expect("the FCStd writer produced a readable ZIP");
@@ -347,10 +341,6 @@ fn check_determinism_partition<T: PartialEq>(
     }
 }
 
-/// Serializes what one fixture exports as, or the refusal the export reports.
-///
-/// Pins STEP output by content for this crate's fixtures. Export errors are
-/// frozen too.
 fn step_snapshot(bytes: &[u8]) -> String {
     let decoded = match crate::test_support::cached_full_decode(bytes) {
         Ok(decoded) => decoded,
@@ -368,11 +358,6 @@ fn step_snapshot(bytes: &[u8]) -> String {
     }
 }
 
-/// Compares two STEP texts, holding structure exact and numbers to a tolerance.
-///
-/// # Errors
-///
-/// Returns a description locating the first line that disagrees.
 fn step_texts_agree(expected: &str, actual: &str) -> Result<(), String> {
     let expected = expected.replace("\r\n", "\n");
     let actual = actual.replace("\r\n", "\n");
@@ -402,11 +387,6 @@ fn lines_agree(left: &str, right: &str) -> bool {
     texts_agree(left, right)
 }
 
-/// Compares every fixture's STEP export against `tests/golden/step/`.
-///
-/// Under `update` a golden this comparison rejects is rewritten; one it accepts
-/// keeps its committed text, because these exports carry numbers the comparison
-/// holds only to a tolerance and a verbatim rewrite moves their last place.
 fn check_step_branch(update: bool) -> Vec<String> {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/golden/step");
     let mut failures = Vec::new();
@@ -449,7 +429,6 @@ fn check_step_branch(update: bool) -> Vec<String> {
     failures
 }
 
-/// Every committed STEP golden still matches what the export produces.
 #[test]
 fn step_goldens_hold() {
     let failures = check_step_branch(std::env::var_os("UPDATE_GOLDEN").is_some());

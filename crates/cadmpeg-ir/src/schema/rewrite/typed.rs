@@ -99,9 +99,7 @@ impl BijectivePrefix {
 }
 
 enum Bijection {
-    /// Inserts text after the format of each identity of one format.
     Prefix(BijectivePrefix),
-    /// Appends one tail to the key of every identity.
     KeyTail(crate::ids::IdentityKeyTail),
 }
 

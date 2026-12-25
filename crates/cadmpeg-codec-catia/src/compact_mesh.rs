@@ -182,7 +182,6 @@ enum NodeEmit {
 
 struct CompactNodes {
     nodes: Vec<CompactNode>,
-    /// The marker at which the claimed vertices pass their limit.
     stopped: Option<usize>,
 }
 
@@ -450,7 +449,6 @@ fn emit_node(file: &[u8], node: &CompactNode, hi: usize, index: usize) -> NodeEm
         })
         .collect();
     let id = format!("catia:compact:tessellation#{index}");
-    // A slot before the first written row has the rank after the last row.
     let mut rows = node.points.clone();
     rows.push([0.0; 3]);
     let point = |rank| coordinate(&rows, rank);
@@ -862,15 +860,10 @@ fn bare_untagged(file: &[u8], at: usize, start: usize) -> bool {
 }
 
 struct ModelSurfaces<'a> {
-    /// The analytic surfaces, then the splines, then the constructions.
     carriers: Vec<FaceCarrier<'a>>,
-    /// The vertices of a model in which a face has no surface that a carrier
-    /// evaluates, or that leaves out a face of its source.
     partial: Option<Vec<Point3>>,
 }
 
-/// The place of the surface that held the last vertex of a mesh, and the
-/// parameters of that vertex.
 type LastHeld = Option<(usize, Option<Point2>)>;
 
 impl<'a> ModelSurfaces<'a> {
@@ -1337,7 +1330,6 @@ mod tests {
         }
     }
 
-    /// Each marker claims 1000 vertices of one block that stores none.
     #[test]
     fn markers_that_claim_one_block_again_end_the_search() {
         let marker = prefix_count_first(3000, 0x01);

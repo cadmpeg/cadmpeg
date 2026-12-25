@@ -208,8 +208,6 @@ fn a_trim_against_the_direction_of_its_basis_is_written_as_it_was_read() {
     assert!(written.contains(",(1.),(0.),.F.,.PARAMETER.)"), "{written}");
 }
 
-/// The parameter of a trim starts at its first select, also where the trim runs
-/// against its basis.
 #[test]
 fn a_trim_of_a_trim_is_written_as_it_was_read() {
     let sheet = String::from_utf8_lossy(include_bytes!("../../../tests/fixtures/ap214_sheet.p21"))

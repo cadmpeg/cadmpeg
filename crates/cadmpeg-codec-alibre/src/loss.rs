@@ -16,141 +16,75 @@ const NAMESPACE: LossNamespace<'static> = cadmpeg_ir::loss_namespace!("alibre");
 cadmpeg_ir::loss_codes! {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) enum AlibreLossCode {
-    /// The compound container uses an admitted noncanonical encoding.
     ContainerNoncanonical,
-    /// The ACIS stream framed but decoded no surfaces, points, or faces.
     GeometryFramedWithoutCarriers,
-    /// A face rests on a procedural surface construction without a decoded carrier.
     GeometryProceduralSurfaceUntyped,
-    /// A blend construction has native fields with no neutral projection.
     GeometryProceduralSurfaceFieldsUnprojected,
-    /// An edge rests on a procedural curve record without a decoded carrier.
     GeometryProceduralCurveUndecoded,
-    /// An edge carries a curve fitted to the intersection of its surfaces.
     GeometryProceduralCurveApproximated,
-    /// A coedge names a pcurve record with no decodable 2D carrier.
     GeometryPcurveUndecoded,
-    /// A tolerant-coedge use curve has decreasing carrier endpoints.
     GeometryUseCurveIntervalInvalid,
-    /// A helix curve record stores the zero vector as its axis; the axis is
-    /// stated as the unit normal of the radial plane.
     GeometryHelixAxisAssumed,
-    /// A native support pcurve has no surface in its construction chart.
     GeometrySupportChartUnresolved,
-    /// The header scale is not the centimetre the decoder reads lengths in.
     HeaderScaleUnverified,
-    /// A header tolerance cannot supply a positive finite document tolerance.
     HeaderToleranceUnresolved,
-    /// A tolerant vertex has no positive finite evaluated tolerance.
     VertexToleranceUnresolved,
-    /// Tolerant-edge tolerance cannot enter the positive neutral scalar.
     EdgeToleranceUnresolved,
-    /// A shell has no admissible member or owner.
     TopologyShellUnprojected,
-    /// A face states no loop on an unbounded surface, which no face covers whole.
     TopologyFaceBoundaryUnstated,
-    /// Faces state no surface record. They are not in the document.
     TopologyFacesNotEmitted,
-    /// A framed record has no leading source-name component.
     SourceRecordNameUnresolved,
-    /// Integers of the extended entity base have no neutral projection.
     SourceRecordExtensionsUnprojected,
-    /// The ACIS save format lies outside the verified Spatial ACIS bands.
     SourceDialectUnverified,
-    /// Streams of the container carry no decoded content in the IR.
     SourceStreamsUndecoded,
-    /// A history state holds an operation record that no feature of the history maps.
     HistoryOperationUnmapped,
-    /// A sketch constraint record has a kind or operands that the history does not map.
     HistoryConstraintUnmapped,
     HistoryHoleShapeAssumed,
-    /// A sketch primitive holds a geometry record that the history does not map.
     HistorySketchGeometryUnmapped,
     HistorySpatialGeometryUnmapped,
     HistorySpatialConstraintUnmapped,
-    /// A driving dimension holds annotation geometry that the history does not map.
     HistoryDimensionAnnotationUnmapped,
-    /// A feature selects edges by a topology signature that names no edge of the body.
     HistoryEdgeSelectionUnresolved,
-    /// A sketch lies on a face that a topology signature names, and the signature names no single face of the body: no face carries it in the plane of the sketch, or a later feature split it.
     HistoryFaceSelectionUnresolved,
-    /// A loft holds settings after its section list that the history does not map.
     HistoryLoftSettingsUnmapped,
-    /// Chamfer side and control fields remain native.
     HistoryChamferSettingsUnmapped,
-    /// A sweep holds attributes, or a path condition, that the history does not map.
     HistorySweepSettingsUnmapped,
     HistoryBodyFormUnresolved,
-    /// A sweep profile or path names a record without a decoded sketch state.
     HistorySweepSketchUnresolved,
-    /// An end condition holds a logical that the history reads as the reversal of the sketch normal.
     HistoryDirectionFlagAssumed,
-    /// A variable fillet takes its first radius at the start of its edge chain in the stored direction of the edge.
     HistoryVariableFilletDirectionAssumed,
-    /// The blend of a variable fillet does not prove how the radius runs between its two ends.
     HistoryVariableFilletLawUnproven,
-    /// A state of the list is unreadable and gives no feature.
     HistoryStateUnread,
-    /// A state stores an index that disagrees with its position in the state list.
     HistoryStateIndexMismatch,
-    /// A hole has a sketch with no point, so its positions are not read.
     HistoryHolePositionUnresolved,
-    /// The `STEP_DATA` stream holds no Alibre feature history.
     HistoryStreamUnread,
-    /// Statements of the `STEP_DATA` stream of a part do not read, and the history goes on without them.
     HistoryRecordUnread,
-    /// Records of the `STEP_DATA` stream refer to instance numbers that no statement that reads states.
     HistoryReferenceMissing,
-    /// The document profile pairs other than `subType`, and the presentation records of the stream, carry no decoded content in the IR.
     HistoryPresentationUnmapped,
-    /// A parameter states an equation that the history does not translate, and keeps its value.
     HistoryParameterEquationUnmapped,
-    /// A parameter states an equation beyond a name, or a name divided by a number, that the history reads as ordinary arithmetic, or states two texts of which the first is read.
     HistoryParameterEquationAssumed,
-    /// A `DOUBLEPARAMETER` holds a unit code other than the ones of a length and a unitless real, and is read as a length.
     HistoryParameterUnitAssumed,
-    /// Sheet-metal settings of the part that the rule does not state or maps only as a native option.
     HistorySheetMetalSettingsUnmapped,
-    /// A component file of an assembly is not available beside the assembly.
     AssemblyMemberUnavailable,
-    /// A component file of an assembly is available but does not decode.
     AssemblyMemberUndecoded,
-    /// A component file of an assembly contains the assembly that places it.
     AssemblyMemberCycle,
-    /// Nested assemblies or occurrences lie past an expansion limit.
     AssemblyExpansionTruncated,
-    /// The design records of a component file are not merged into the assembly.
     AssemblyMemberDesignUnmerged,
-    /// An inclusion has no readable placement.
     AssemblyPlacementUnreadable,
-    /// An inclusion states an attribute that the occurrence does not carry.
     AssemblyInclusionUnmapped,
-    /// An inclusion states the hidden state of a component below a subassembly.
     AssemblyNestedStateUnread,
-    /// The assembly feature model holds entity families that are not read.
     AssemblyEntitiesUnread,
-    /// An occurrence names a component configuration, or the assembly holds configurations and the active one is unknown, and the IR carries neither.
     AssemblyConfigurationUnmapped,
-    /// A component file declares an ACIS save format outside the verified bands.
     AssemblyMemberDialectUnverified,
-    /// The file beside the assembly is a different document than the one the inclusion references.
     AssemblyMemberDocumentMismatch,
-    /// The reference to a component file differs between the inclusion, the `CONSTITUENTS` stream, and the file, or states an attribute that the decode does not map.
     AssemblyReferenceMismatch,
-    /// An assembly record that the reader needs is missing or does not read, and the decode goes on without it,
-    /// or the flexible flag of an inclusion disagrees with the flexible list of the active configuration.
     AssemblyRecordUnreadable,
     /// An inclusion lists members that state a GUID (attribute 5 or 6) which the occurrence does not carry.
     AssemblyMemberGuidUnmapped,
-    /// The default units of the assembly are not the centimetre that the decoder reads lengths in, or are not stated.
     AssemblyUnitUnverified,
-    /// The origin datums of the assembly are missing or are not the standard frame at the origin.
     AssemblyDatumsUnread,
-    /// A component states a tighter document tolerance than the assembly, which states the largest of its components.
     AssemblyMemberToleranceUnmerged,
-    /// An assembly constraint states a joint that the decode cannot place: an operand names no frame that the decode establishes, or the solved placements do not hold the value of the mate.
     AssemblyConstraintUnresolved,
-    /// An assembly constraint states a field that differs from the value of its mate class, which its joint does not carry.
     AssemblyConstraintFieldUnmapped,
 }
 }

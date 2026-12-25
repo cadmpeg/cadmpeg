@@ -197,8 +197,6 @@ pub(crate) fn plan(
     // `subds` coverage charges the cage.
     let cageless = cadmpeg_ir::codec::write::without_cage_bodies(input.ir);
     let mut range_losses = Vec::new();
-    // The direction of every edge is free: a trim curve runs in the direction
-    // of its coedge.
     let ranged = state_edge_ranges(
         ctx,
         cageless.as_ref().unwrap_or(input.ir),
@@ -281,7 +279,6 @@ pub(crate) fn plan(
         .ok_or_else(|| CodecError::malformed("USD writer buffered fallback requested rewrite"))
 }
 
-/// The note text of a layer of `metres` metres per unit.
 pub(crate) fn units_note(metres: f64) -> String {
     if metres == 1.0 {
         "metre units".to_owned()
@@ -310,65 +307,40 @@ fn turned(turn: Option<f64>, vector: [f64; 3]) -> [f64; 3] {
 #[derive(Default)]
 struct Unwritten {
     tessellated_bodies: usize,
-    /// Bodies with a transform of their own and physics, written as a group of
-    /// prims: their physics was not written.
     body_physics: Vec<String>,
-    /// Bodies with faces and no `BrepArray` prim, with the reason.
     breps: Vec<String>,
-    /// Bodies whose `BrepArray` prim has no trim curves.
     untrimmed_breps: Vec<String>,
-    /// Bodies whose `BrepArray` prim leaves out poles that have no trim curve.
     pole_breps: Vec<String>,
     curves: usize,
-    /// Wire edges and free curves written over the whole of their NURBS curve,
-    /// past the range they run over.
     whole_curves: usize,
     channels: usize,
     reduced_appearances: BTreeSet<String>,
-    /// Images and MDL modules that the output names by a path but does not
-    /// hold.
     external_files: BTreeSet<String>,
-    /// Occurrences of an external definition with no path to reference.
     references: BTreeSet<String>,
     rounded_points: usize,
     free_carriers: usize,
-    /// Joints with no `UsdPhysics` form or with bodies that are not written
-    /// prims.
     joints: usize,
-    /// Joint drives on degrees of freedom the joint type does not name.
     joint_drives: usize,
-    /// Joint properties with no `UsdPhysics` or `PhysX` attribute.
     joint_properties: usize,
-    /// Solver properties with no prim, attribute, or target to write.
     solver_properties: usize,
-    /// Faces of bodies with no tessellation that do not mesh, with the
-    /// reason.
     unmeshed: Vec<String>,
-    /// Faces whose written mesh stopped short of its chord and angle limits.
     coarse: Vec<String>,
-    /// Triangle groups that name the face whose triangles they hold. No
-    /// `GeomSubset` property states the face.
     group_faces: usize,
     /// Prims left out because their geometry holds a point past the
     /// binary32 range.
     past_range_prims: Vec<String>,
     /// Attributes left out because their value is past the binary32 range.
     past_range_values: Vec<String>,
-    /// Link targets left out because they name a prim left out, and prims
-    /// left out because they need one.
     cut_links: Vec<String>,
 }
 
 #[derive(Debug, Clone)]
 struct Placement<'a> {
-    /// The angle in degrees of a turn about the X axis, applied after the
-    /// transform.
     turn: Option<f64>,
     transform: Option<&'a Transform>,
     scale: [f64; 3],
     hidden: bool,
     metadata: Vec<String>,
-    /// Property lines written after the transform ops.
     properties: Vec<String>,
 }
 
@@ -386,12 +358,8 @@ impl Default for Placement<'_> {
 }
 
 enum Geometry<'ir> {
-    /// The exact B-rep of a body.
     Brep(Box<brep_array::BrepPrim>),
-    /// Display data linked to an exact B-rep.
     Mesh(&'ir Tessellation),
-    /// The mesh of faces of a body, and the triangles
-    /// of each face.
     Meshed(
         Option<Box<Tessellation>>,
         cadmpeg_ir::tessellation::TessellationId,
@@ -432,7 +400,6 @@ struct WireCurve {
     weights: Vec<f64>,
     degree: u32,
     range: [f64; 2],
-    /// Whether the curve runs past the range of its edge or carrier.
     whole: bool,
 }
 
@@ -571,11 +538,9 @@ fn mesh_properties(out: &mut Emitter, units: f64, tessellation: &Tessellation) {
 
 enum LayerText {
     Held(String),
-    /// The digest of the text that the spool holds.
     Spooled(cadmpeg_ir::hash::digest::Sha256Digest),
 }
 
-/// Gives the text in `chunks` to `spool`.
 fn spool_text(
     spool: &dyn cadmpeg_core::decode::Spool,
     chunks: impl IntoIterator<Item = String>,
@@ -602,90 +567,51 @@ struct Writer<'ir, 'spool> {
     definitions: FastMap<&'ir ProductDefinitionId, &'ir ProductDefinition>,
     occurrences: FastMap<&'ir OccurrenceId, &'ir Occurrence>,
     occurrence_bindings: FastMap<&'ir OccurrenceId, &'ir cadmpeg_ir::appearance::AppearanceBinding>,
-    /// The colour and the visibility of the bodies, faces, and meshes.
     display: DisplayIndex<'ir>,
     ir: &'ir CadIr,
-    /// The carriers that no topology uses and that support no other carrier.
     loose: LooseCarriers<'ir>,
-    /// The number of carriers that no topology uses and that do not stand
-    /// alone.
     supports: usize,
-    /// The header version.
     version: &'static str,
     out: Emitter,
     stream: Option<text::StreamState<'spool>>,
     unwritten: Unwritten,
-    /// Material paths by appearance id.
     materials: BTreeMap<String, String>,
-    /// The first binding of each triangle group, by its [`group_key`].
     group_bindings: BTreeMap<String, &'ir cadmpeg_ir::appearance::AppearanceBinding>,
-    /// Faces whose bound material a written prim carries.
     face_bindings: BTreeSet<String>,
-    /// Faces whose colour, another than that of their body, a written prim
-    /// carries.
     colored_faces: BTreeSet<String>,
-    /// Body display meshes written as B-rep fallback data.
     written_display_meshes: BTreeSet<String>,
-    /// Body display meshes in arena order.
     body_tessellations: BTreeMap<&'ir BodyId, Vec<&'ir Tessellation>>,
-    /// Definitions placed more than once or, other than the root, by nothing,
-    /// with their prototype prim names.
     shared: BTreeMap<ProductDefinitionId, String>,
-    /// Bodies some definition owns.
     owned: BTreeSet<BodyId>,
-    /// Names of the prims that enclose the prim being written.
     stack: Vec<String>,
     occurrence_active: Vec<bool>,
-    /// Which instances stand in the current product.
     presence: Presence<'ir>,
     ambiguous_occurrences: BTreeSet<OccurrenceId>,
-    /// Occurrences written as a prim, whether or not their path is unique.
     written_occurrences: BTreeSet<OccurrenceId>,
-    /// The prim path of each written occurrence.
     paths: BTreeMap<cadmpeg_ir::ids::OccurrenceId, String>,
-    /// The prim path of each relationship-target placeholder.
     target_paths: BTreeMap<String, String>,
-    /// Physics schemas and properties of each occurrence and body.
     physics: physics::Plan,
-    /// Meshes the faces of bodies.
     tessellator: cadmpeg_tessellate::Tessellator<'ir>,
-    /// The display tessellation limits of each body, once computed.
     mesh_options: BTreeMap<BodyId, cadmpeg_tessellate::Options>,
-    /// The identity index of the model.
     index: ModelIndex<'ir>,
-    /// The edges that one coedge uses, counted at the first apex loop.
-    /// The arena position of each region, shell, face, and edge.
     positions: FastMap<&'ir str, u32>,
-    /// The mesh bodies of each definition that states product structure, in
-    /// arena order.
     definition_meshes: BTreeMap<&'ir ProductDefinitionId, Vec<&'ir Tessellation>>,
-    /// Preformatted mesh property blocks queued ahead of emission.
     preformatted_meshes: std::collections::HashMap<
         &'ir cadmpeg_ir::tessellation::TessellationId,
         text::Finished,
         cadmpeg_ir::index::FastBuildHasher,
     >,
-    /// Definitions that place a part, directly or through other definitions.
     above_parts: BTreeSet<ProductDefinitionId>,
-    /// The members a package holds beside the root layer, or `None` for a
-    /// layer that no package holds.
     package: Option<Vec<Member>>,
     asset_indices: FastMap<&'ir cadmpeg_ir::assets::AssetId, usize>,
     member_indices: FastMap<u64, Vec<usize>>,
     member_names: BTreeSet<String>,
     member_ordinals: BTreeMap<String, usize>,
-    /// The source of the files that external assets name.
     assets: Option<&'ir dyn cadmpeg_core::decode::Companions>,
-    /// Millimetres per scene unit.
     millimetres_per_unit: f64,
-    /// Metres per scene unit.
     metres_per_unit: f64,
-    /// The up axis of the layer.
     up_axis: &'static str,
-    /// The turn in degrees about the X axis from the up axis of the model
-    /// to that of the layer.
     turn: Option<f64>,
-    /// Whether bodies with faces get a `BrepArray` prim.
     exact_brep: bool,
     pub(super) materialx: bool,
 }
@@ -1224,7 +1150,6 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
         self.unwritten.cut_links = cut.links;
         self.unwritten.cut_links.extend(cut.needing.iter().cloned());
         let holds_prims = !text[initial.text.len()..].trim().is_empty();
-        // A missing or out-of-range root can change the default prim.
         let actual = default_prim.filter(|name| {
             let path = format!("/{name}");
             !finished.prims.contains(&path) && !cut.needing.contains(&path)
@@ -1240,7 +1165,6 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
         self.layer_done(finished, initial.values, holds_prims, text)
     }
 
-    /// Records what the finished layer leaves out.
     fn layer_done(
         &mut self,
         finished: text::Finished,

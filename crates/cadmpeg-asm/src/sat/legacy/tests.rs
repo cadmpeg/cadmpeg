@@ -19,9 +19,6 @@ fn decode_parsed(ctx: &DecodeContext<'_>, parsed: &TextStream, source: &[u8]) ->
     .unwrap()
 }
 
-/// A quarter band of the cone with base radius 2 about `+z`, sine 0.6 and
-/// cosine 0.8, between generator coordinates 0 and 1 and azimuths 0 and π/2.
-/// Saves before 400 store no U scale; save 400 stores the radius.
 fn legacy_cone_band_stream(version: u32) -> String {
     use std::fmt::Write as _;
     let header = if version < 200 {

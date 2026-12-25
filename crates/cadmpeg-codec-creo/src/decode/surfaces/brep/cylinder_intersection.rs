@@ -243,7 +243,6 @@ fn bounded_curve(
     .ok()
 }
 
-/// Two cylinders of one radius with crossing axes.
 struct EqualCylinders {
     crossing: CylinderCrossing,
     radius: f64,
@@ -591,15 +590,11 @@ fn general_cylinder_curve_on(
 
 struct ConeBranch {
     cylinder: CylinderFrame,
-    /// The displacement from the origin of the cone to the origin of the
-    /// cylinder, across the axis and along the axis of the cylinder.
     radial_offset: [f64; 3],
     axial_offset: f64,
-    /// Whether the axes run the same way.
     axis_sign: f64,
     radius: f64,
     slope: f64,
-    /// Smallest distance from the axis of the cone with a direction there.
     least_distance: f64,
     sign: f64,
 }
@@ -694,8 +689,6 @@ fn parallel_axis_cone_curve(
     })
 }
 
-/// The curve in which two cylinders meet, or a cylinder and a cone with a
-/// parallel axis, when it projects back onto both surfaces.
 pub(super) fn carrier(
     ctx: &DecodeContext<'_>,
     record: &TwoChartPcurveSamples,

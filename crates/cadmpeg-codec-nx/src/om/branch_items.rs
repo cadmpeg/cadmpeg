@@ -48,7 +48,6 @@ impl<T> BranchItems<T> {
 }
 
 impl BranchItems<PayloadIndexToken> {
-    /// Reads `01 count reference[count - 1]` at `at`, with the offset after it.
     pub(crate) fn read(payload: &[u8], at: usize) -> Option<(Self, usize)> {
         let (&count, rest) = payload.get(at..)?.strip_prefix(&[0x01])?.split_first()?;
         let mut unread = rest;
@@ -62,8 +61,6 @@ impl BranchItems<PayloadIndexToken> {
     }
 }
 
-/// Reads `ff 01 02 reference 00`, the end of a counted branch, at `at`, with
-/// the offset after it.
 pub(crate) fn read_terminal(payload: &[u8], at: usize) -> Option<(PayloadIndexToken, usize)> {
     let unread = payload.get(at..)?.strip_prefix(&[0xff, 0x01, 0x02])?;
     let terminal = PayloadIndexToken::read(unread)?;

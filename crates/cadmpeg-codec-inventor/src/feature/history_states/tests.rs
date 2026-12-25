@@ -67,15 +67,6 @@ fn a_tag_that_the_history_section_name_wraps_has_the_form_of_its_own_name() {
     assert_eq!(naming_tag(&wrapped(tagged(other, &longs(&values)))), None);
 }
 
-// A carrier stream of three states, built byte by byte.
-//
-// Live records, newest state: 0 asmheader, 1 body key 7, 2 naming tag for
-// source 5, 3 schema-44 tag for source 6. Archived revision 4 is a body with
-// key 9. State chain from the head: H (inserts entity 3), M (replaces entity 1
-// with revision 4 and inserts entity 2), L (inserts entity 1). From the oldest
-// state the models are: L {asmheader, body 9}; M {asmheader, body 7, tag 5};
-// H adds tag 6.
-
 const BINARY_FILE_8_LEN: usize = 47;
 const BINARY_FILE_4_LEN: usize = 31;
 
@@ -130,7 +121,6 @@ fn tag_6_tokens() -> Vec<Token> {
 struct Break {
     /// Drop the last change of the oldest state, which leaves slot 1 live.
     open_chain: bool,
-    /// Corrupt the tag of the first header integer of the middle state.
     bad_header: bool,
 }
 

@@ -62,7 +62,6 @@ fn local_system_frame(values: [f64; 12]) -> FeatureParameterFrame {
     }
 }
 
-/// A scan whose one definition, owned by the feature of the same schema id, holds these frames.
 fn local_system_scan(
     feature_id: u32,
     parameter_frames: Vec<FeatureParameterFrame>,

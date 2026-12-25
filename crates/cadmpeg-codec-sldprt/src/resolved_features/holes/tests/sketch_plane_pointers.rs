@@ -87,9 +87,6 @@ fn bind(
     .map(|support| (support.frame, support.binding))
 }
 
-/// A component frame record of the profile object without a feature number
-/// binds the profile over the preceding object's plane, and the plane object
-/// that the profile's pointer names decides over the record.
 #[test]
 fn plane_pointer_decides_over_an_own_component_frame() {
     let (mut payload, [front, datum, (start, _)]) = lane();

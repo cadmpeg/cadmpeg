@@ -220,13 +220,11 @@ fn curve(geometry: &record::SpatialSketchGeometry) -> Option<SpatialCurve> {
     }
 }
 
-/// The circle of `arc` with its start at the parameter zero.
 fn arc_curve(arc: &record::SpatialArc) -> Option<SpatialCurve> {
     let center = arc.center.get();
     let [first, last] = [arc.start, arc.end].map(|end| end.get().vector_from(center));
     let radius = first.norm();
     let normal = arc.normal;
-    // The start can depart from the plane of the normal by the tolerance of the arc.
     let along = first.dot(normal);
     let across = Vector3::new(
         first.x - along * normal.x,
@@ -247,8 +245,6 @@ fn arc_curve(arc: &record::SpatialArc) -> Option<SpatialCurve> {
     }))
 }
 
-/// The parameter that the dimension `kind` names and the quantity it
-/// measures: that of the value its record stores for a native dimension.
 fn dimension<'k>(kind: &'k Kind, records: &Records<'_>) -> Option<(&'k ParameterId, Quantity)> {
     match kind {
         Kind::PointLineDistance { parameter, .. } => Some((parameter, Quantity::LENGTH)),
@@ -290,7 +286,6 @@ mod tests {
 
     use super::{arc_curve, record};
 
-    /// The stored points of an arc can depart from one circle by a rounding.
     #[test]
     fn an_arc_with_rounded_points_has_a_circle() {
         const DEPARTURE: f64 = 5.0e-6;

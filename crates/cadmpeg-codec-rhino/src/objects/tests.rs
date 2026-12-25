@@ -92,8 +92,6 @@ fn object_attribute_booleans_use_writer_version_strictness() {
     }
 }
 
-/// A tagged numeric item is refused at the value's first byte, which follows
-/// the one-byte item tag.
 #[test]
 fn tagged_attributes_refuse_a_nonfinite_plot_weight_at_its_first_byte() {
     let bytes = tagged_attributes(&[(8, f64::NAN.to_le_bytes().to_vec())], 0);
@@ -624,8 +622,6 @@ fn report_attributes_aggregated_class_losses_to_first_object_record() {
         .any(|loss| { loss.message.contains("OBJECT_RECORD") || loss.message.contains("offset") }));
 }
 
-/// A null class wrapper holds only the nil class UUID child, in an object
-/// record as everywhere else.
 #[test]
 fn an_object_record_with_a_null_class_wrapper_is_an_empty_object() {
     let archive = ArchiveVersion::V8;

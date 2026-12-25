@@ -165,8 +165,6 @@ fn small_shears_are_not_similarities() {
     }
 }
 
-/// A vector of finite components whose length overflows keeps its
-/// orientation, where it became the zero `DIRECTION`.
 #[test]
 fn a_direction_whose_length_overflows_keeps_its_orientation() {
     const EPS_UNIT_COMPONENT: f64 = 1.0e-15;
@@ -203,8 +201,6 @@ fn assert_no_operator(rows: [[f64; 4]; 3]) {
     assert!(emitter.into_lines().is_empty());
 }
 
-/// A non-uniform scale has no operator, where it was written with the scale
-/// of its first column.
 #[test]
 fn a_non_uniform_scale_has_no_transformation_operator() {
     assert_no_operator([

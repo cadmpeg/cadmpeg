@@ -157,7 +157,6 @@ fn open_shells_form_a_sheet_body_beside_the_solid() {
     assert_eq!(ir.geometry.shells.len(), 2);
 }
 
-/// Line edges and line pcurves of a plane stream, written after its faces.
 #[derive(Default)]
 struct PlaneLoops {
     edges: Vec<([f64; 3], [f64; 3])>,

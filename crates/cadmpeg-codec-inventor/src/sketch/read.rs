@@ -70,7 +70,6 @@ impl ReadEntity {
         matches!(self.curve.planar, Some(PlanarCurve::Point(_)))
     }
 
-    /// The class of the entity, `None` where its record states none.
     pub(crate) fn class(&self) -> Option<EntityClass> {
         if let Some(planar) = &self.curve.planar {
             return Some(planar.into());
@@ -210,8 +209,6 @@ impl SketchReads {
     }
 }
 
-/// What one line record is. A degenerate line wins over a carrier conflict.
-/// The arena and the design both omit the line; neither stores a guessed segment.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum LineDecision {
     Project,
@@ -244,19 +241,14 @@ pub(crate) struct NativeOperand {
     pub(crate) record: Option<String>,
 }
 
-/// The relation decided from one constraint record.
 #[derive(Clone)]
 pub(crate) enum RelationDecision {
-    /// A relation that the record states in full.
     Typed(SketchRelation<Planar>),
-    /// An angle between two lines, whose sector the solved geometry decides.
     Angle {
         first: SketchEntityId,
         second: SketchEntityId,
         parameter: ParameterId,
-        /// The sector selector word of the record.
         flags: u16,
-        /// The native name of the selector word.
         sector: cadmpeg_core::text::NonBlankString,
     },
     Native {
@@ -411,8 +403,6 @@ fn relation_kind(
     cadmpeg_core::nonblank_literal!("inventor").qualify(native_kind.as_str())
 }
 
-/// The entity of this sketch that carries the record `native`, when exactly
-/// one does.
 fn recorded_entity(
     native: &str,
     entities: &[ReadEntity],

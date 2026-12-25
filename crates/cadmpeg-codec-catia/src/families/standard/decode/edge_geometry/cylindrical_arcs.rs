@@ -711,10 +711,6 @@ fn repair_revolution_single_wire_winding<'a>(
     Ok(())
 }
 
-/// Post-attachment winding repair on single-wire `Cylinder` and `Cone` faces in
-/// the assembled `CadIr`, after `bind_journal_standard_surfaces` and
-/// `weighted_edges::attach` have resolved freeform surfaces and `BSpline` edges.
-/// The interval of an edge in `sampled` stays. `places` holds the places of `ir`.
 pub(in crate::families::standard::decode) fn repair_ir_revolution_winding(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
@@ -1056,7 +1052,6 @@ pub(super) fn circle_point_at(circle: &CircleCurve, angle: f64) -> Point3 {
     )
 }
 
-/// The shorter of the two directed arcs between two points, as an interval.
 pub(super) fn shorter_arc((forward, backward): ([f64; 2], [f64; 2])) -> [f64; 2] {
     let forward = ordered_range(forward);
     let backward = ordered_range(backward);
@@ -1067,7 +1062,6 @@ pub(super) fn shorter_arc((forward, backward): ([f64; 2], [f64; 2])) -> [f64; 2]
     }
 }
 
-/// The directed arc that does not hold the middle of `range`.
 pub(super) fn other_arc((forward, backward): ([f64; 2], [f64; 2]), [lo, hi]: [f64; 2]) -> [f64; 2] {
     if angle_strictly_in_periodic_arc(lo.midpoint(hi), forward) {
         backward
@@ -1089,17 +1083,12 @@ fn overlapping_partner_range(
     complementary_circle_range(known, known_range, target, target_ends)
 }
 
-/// An edge that can close a two-edge loop on one circle.
 struct PartnerArc<'a> {
     circle: &'a CircleCurve,
     range: Option<[f64; 2]>,
     ends: [Point3; 2],
 }
 
-/// Turns the other edge of each two-edge loop on one circle where one edge is in
-/// `turned` and both hold the same arc, along the whole chain of such loops.
-/// Gives the edges that it adds to `turned`. `arc_of` gives no arc for an edge
-/// that keeps its interval.
 fn turn_partners<'a>(
     pairs: &[[usize; 2]],
     turned: &mut BTreeMap<usize, [f64; 2]>,
@@ -1146,9 +1135,6 @@ fn incident_bounds(
         .collect()
 }
 
-/// The two intervals of a circle or an ellipse from `ends[0]` to `ends[1]`: the
-/// increasing one and the decreasing one. `None` where an end is not on the
-/// curve or both ends have one angle.
 pub(super) fn conic_arcs(
     conic: &SolvedCurveGeometry,
     ends: [Point3; 2],
@@ -1255,8 +1241,6 @@ fn merge_proposal_with_excess(
 
 struct ArcWitness {
     point: Point3,
-    /// The point belongs to another edge on the same circle, so the arc
-    /// excludes its azimuth. Any other point lies at an azimuth of the arc.
     beside: bool,
 }
 

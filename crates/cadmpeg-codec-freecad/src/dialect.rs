@@ -86,12 +86,6 @@ impl FcstdDialect {
         }
     }
 
-    /// The row whose discriminant `declared` satisfies, or [`Self::Unknown`]
-    /// where the registry declares no such row.
-    ///
-    /// Keyed on the declared string rather than on a parsed integer, because
-    /// the registry's discriminants are strings and a row matches only when its
-    /// own discriminant matches.
     pub(crate) fn from_schema_version(declared: &str) -> Self {
         match declared {
             "2" => Self::Schema2,
@@ -105,16 +99,6 @@ impl FcstdDialect {
     /// reporting. Numeric grammar selection belongs to `persistence::Vocabulary`.
     const NEAREST_VERIFIED: Self = Self::Schema4;
 
-    /// Classifies one document. The single construction path for a
-    /// [`DialectMatch`] in this codec, so a classification bug and the report
-    /// can never disagree.
-    ///
-    /// Reached only after [`crate::container::parse_document`] has accepted the
-    /// document element, so `SchemaVersion` is present and reads as an
-    /// unsigned integer. `Admission::Refused` is unreachable here: every
-    /// decode path, container-only or full, and every inspect reads an
-    /// undeclared schema with the `Objects` vocabulary rather than refusing on
-    /// the discriminant.
     pub(crate) fn classify(document: &DocumentFacts, schema_version: &str) -> DialectMatch {
         let dialect = Self::from_schema_version(schema_version);
         let mut declared = BTreeMap::new();

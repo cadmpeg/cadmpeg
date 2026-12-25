@@ -938,9 +938,6 @@ fn a_field_typed_by_a_concrete_projection_is_unread() {
     );
 }
 
-/// A fixture whose `crates/cadmpeg-ir/src/features/<module>.rs` holds
-/// `source`: the module in which the repository declares the shim the
-/// fixture reads through.
 fn feature_module(name: &str, module: &str, source: &str) -> Fixture {
     let path = format!("crates/cadmpeg-ir/src/features/{module}.rs");
     let parent = format!("mod {module};");

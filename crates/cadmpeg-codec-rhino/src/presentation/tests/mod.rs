@@ -252,8 +252,6 @@ fn dimension_style_with_attributes(mut body: Vec<u8>, minor: i32, override_bits:
     anonymous(minor, &body)
 }
 
-/// The PostScript name only comes from the description when the stamp says
-/// the writer is newer than 2018-02-23. An unstamped archive drops it.
 #[test]
 fn unstamped_legacy_text_style_charges_the_font_name_stamp_loss() {
     let bytes = legacy_text_style_bytes();

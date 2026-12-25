@@ -20,9 +20,6 @@ impl RseSchema {
         Self(value)
     }
 
-    /// The schema whose database, registry, and storage rules apply to this
-    /// declared schema. Schemas 26, 29, 30, and 31 use their own rules. Another
-    /// schema has no specified rules, and the schema-31 rules apply to it.
     pub(crate) const fn grammar(self) -> Self {
         if self.0 == Self::SCHEMA_26.0 || self.0 == Self::SCHEMA_29.0 || self.0 == Self::SCHEMA_30.0
         {
@@ -183,27 +180,12 @@ pub(crate) struct RevisionTable {
     pub(crate) entries: Vec<RevisionEntry>,
 }
 
-/// The outcome of reading an `RSeDb` stream far enough to know its schema.
-///
-/// The schema is a version declaration, so it survives its own rejection: a
-/// stream whose body the schema-31 grammar could not frame still tells the
-/// dialect classifier what it declared. Folding that case into an error would
-/// leave the declaration readable only by re-parsing the bytes at the report
-/// boundary, which is exactly the drift this split exists to prevent.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum DatabaseHeader {
-    /// The body parsed under the schema-31 grammar. `schema` is what the stream
-    /// declared, which is not always 31: a foreign schema whose body obeys the
-    /// grammar is read, and the declaration it carries is what makes the
-    /// document dialect-unverified.
     Supported(RseDatabase),
-    /// A body the schema-31 grammar did not frame.
     Unframed {
-        /// The schema the stream declared.
         schema: RseSchema,
-        /// The give-up cause under the declared grammar.
         cause: Cause,
-        /// Where the selected grammar stopped.
         detail: String,
     },
 }
@@ -406,8 +388,6 @@ fn registry_body(
             node_count = Some(object.node_count);
             objects.push(object);
         }
-        // The last object stores the node count plus one; zero, like an
-        // entry without objects, stores no nodes.
         let node_count = match node_count {
             None | Some(0) => 0,
             Some(count) => count
@@ -472,9 +452,6 @@ fn registry_body(
 
 pub(crate) fn parse_revisions(bytes: &[u8]) -> Result<RevisionTable, CodecError> {
     let mut cursor = Cursor::scoped("RSe revision table", View::over_retained(bytes));
-    // The version word is evidence, kept on the table, and not a gate: the
-    // version-3 grammar is attempted at any declared version, and a table that
-    // does not obey it fails structurally at the cursor.
     let version = cursor.u32("version")?;
     let count = cursor.count("revision count", 1_000_000)?;
     let mut entries = Vec::new();
@@ -604,8 +581,6 @@ mod tests {
         });
     }
 
-    /// A foreign schema is read with the schema-31 grammar, and the declaration
-    /// survives so the dialect classifier reads what the stream said.
     #[test]
     fn a_foreign_schema_is_read_with_the_schema_31_grammar() {
         let mut bytes = database_fixture();

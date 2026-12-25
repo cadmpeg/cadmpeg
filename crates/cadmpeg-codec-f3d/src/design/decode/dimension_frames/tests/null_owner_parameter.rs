@@ -20,8 +20,6 @@ const GROUP_LENGTH: usize = 101;
 const COLLINEAR: u32 = 2;
 const RELATION_TYPE_GUID: &str = "60403D47-0C49-49B0-BDE8-1679608164A2";
 
-/// The same parameter in a discriminated form with `trailer`, whose prefix
-/// has `shift` further bytes.
 fn discriminated(shift: usize, trailer: &[u8]) -> Vec<u8> {
     const EXPRESSION: &str = "6.35 mm";
     let mut out = parameter_record(
@@ -110,15 +108,10 @@ fn relation(bytes: &[u8], start: usize, record_index: u32) -> SketchRelation {
 
 #[derive(Debug, PartialEq, Eq)]
 struct Reading {
-    /// The companion of each locus group.
     group_companions: Vec<u32>,
-    /// The generic sketch relations that no locus group replaces.
     generic_relations: usize,
-    /// The containing and the governing companion of each annotation frame.
     frame_companions: Vec<(Option<u32>, u32)>,
-    /// The payload length of the radial companion.
     payload_length: usize,
-    /// The number of companions with an assumed payload.
     assumed_payloads: usize,
 }
 

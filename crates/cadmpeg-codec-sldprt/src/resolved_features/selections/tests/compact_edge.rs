@@ -40,7 +40,6 @@ fn compact_edge_selection_rejects_unbounded_counts_and_short_headers() {
     assert_eq!(compact_surface_selection_at(&payload, 0), None);
 }
 
-/// An extrusion and a chamfer whose lane holds one compact edge vector of one entry.
 fn chamfer_after_extrusion() -> (FeatureHistory, FeatureInputLane) {
     let native_feature =
         |id: &str, name: &str, source_id: Option<u32>, ordinal: u32, input_class: &str| Feature {

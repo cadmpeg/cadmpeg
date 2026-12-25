@@ -89,8 +89,6 @@ impl DimensionKind {
 
 #[derive(Clone, Debug, PartialEq)]
 pub(in crate::writer::generate::design) enum Measure {
-    /// The dimension-line ends `P0` and `P1`, the anchors `A1` and `A2`,
-    /// the value `|P0 P1|` and the text position.
     Linear {
         p0: [f64; 2],
         p1: [f64; 2],
@@ -99,8 +97,6 @@ pub(in crate::writer::generate::design) enum Measure {
         value: f64,
         text: [f64; 2],
     },
-    /// The measured curve, its centre, the attach point on it, its radius
-    /// and the text position.
     Radial {
         curve: usize,
         centre: [f64; 2],
@@ -108,9 +104,6 @@ pub(in crate::writer::generate::design) enum Measure {
         radius: f64,
         text: [f64; 2],
     },
-    /// Each line's end and start point positions, the intersection of the
-    /// two carriers, the arc radius, the angle `θ` between `P0 - P1` and
-    /// `P2 - P3`, and the quadrant: `0` measures `θ`, `1` its supplement.
     Angle {
         points: [[f64; 2]; 4],
         vertex: [f64; 2],
@@ -194,7 +187,6 @@ impl PlannedDimension {
 #[derive(Clone, Debug, PartialEq)]
 enum Binding<'a> {
     Parameter(&'a ParameterId),
-    /// A literal in canonical units: mm or rad.
     Literal(f64),
 }
 

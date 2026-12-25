@@ -340,9 +340,7 @@ fn a_foot_is_found_on_the_right_turn_of_a_long_surface() {
 
 #[derive(Clone, Copy)]
 struct Border {
-    /// At the end of its parameter.
     last: bool,
-    /// Along the second parameter.
     along_v: bool,
 }
 
@@ -921,8 +919,6 @@ fn line_pcurve(origin: Point2, direction: Point2) -> PcurveGeometry {
     test_geometry::line_pcurve(origin, direction)
 }
 
-/// The curve of the edge takes its own interval, and the stored parameter
-/// curve keeps its interval.
 #[test]
 fn a_parameter_curve_against_the_edge_keeps_its_interval() {
     let ends = [0.0_f64, 2.0].map(|angle| Point3::new(3.0 * angle.cos(), 3.0 * angle.sin(), 0.0));
@@ -945,7 +941,6 @@ fn a_parameter_curve_against_the_edge_keeps_its_interval() {
     assert_eq!(stated.endpoints(), [0.0, 1.0]);
 }
 
-/// The parabola `z = x (2 - x)` swept along the y axis, cut across.
 #[test]
 fn a_plane_along_an_isoline_takes_the_isoline() {
     let row = |x: f64, z: f64| vec![Point3::new(x, 0.0, z), Point3::new(x, 4.0, z)];

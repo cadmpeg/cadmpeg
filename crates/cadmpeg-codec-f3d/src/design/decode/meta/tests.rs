@@ -195,7 +195,6 @@ fn unread_primary_headers_are_given_up_once_for_the_design_stream() {
     });
 }
 
-/// A timeline record whose item run is `items`, where `None` is a null item.
 fn timeline_with_items(items: &[Option<u64>]) -> Vec<u8> {
     let mut bulk = Vec::new();
     lp_ascii(&mut bulk, "256");

@@ -270,7 +270,6 @@ fn local_sys_value(values: Vec<Option<f64>>) -> crate::surface::SurfaceNamedValu
     crate::surface::SurfaceNamedValue::ScalarArray(array)
 }
 
-/// A legacy ASCII part whose one surface row is described by `body`.
 fn legacy_surface_part(body: &str) -> String {
     format!(
         r"#UGC:2 PART 1
@@ -559,9 +558,6 @@ ${}
     );
 }
 
-/// A legacy ASCII part whose one spline carrier states an `n` by `n`
-/// interpolation grid with unit-spaced parameters. The `x` coordinates are
-/// `x_step` apart, and `x_tangent` is their derivative at the `u` boundaries.
 fn legacy_spline_grid_part(n: u32, x_step: f64, x_tangent: f64) -> Vec<u8> {
     let real_array = |values: &[f64]| {
         values

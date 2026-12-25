@@ -35,7 +35,6 @@ const ANONYMOUS: u32 = 0x4000_8000;
 const MODEL_ATTRIBUTES: u32 = 0x4000_8002;
 // resource-cap: MAX_MEMBERS = 2
 const MAX_MEMBERS: usize = 1 << 20;
-/// The `ON::LengthUnitSystem` code of the meter.
 const METERS: u32 = 4;
 const UNSET_POSITIVE_VALUE: f64 = 1.234_321_012_343_21e308;
 
@@ -84,8 +83,6 @@ impl UnitDetail {
         })
     }
 
-    /// The units of a definition that stores no unit detail. A custom unit
-    /// without a usable scale is the meter, and an unknown unit is none.
     fn from_legacy(unit: u32, meters_per_unit: f64) -> Self {
         let unit = if unit == 11 {
             if let Ok(custom) = Self::new(unit, meters_per_unit, String::new()) {
@@ -156,16 +153,12 @@ pub(crate) struct FileReference {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum LinkSource {
-    /// No linked path or structured file reference.
     None,
-    /// Legacy full path without a relative-path alternative.
     LegacyFull(NonBlankString),
-    /// Preferred legacy relative path, with an optional full-path alternative.
     LegacyRelative {
         relative_path: NonBlankString,
         full_path: Option<NonBlankString>,
     },
-    /// Structured `ON_FileReference` payload.
     Structured(FileReference),
 }
 
@@ -186,7 +179,6 @@ impl LinkSource {
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct InstanceDefinition {
     pub(crate) source_range: Range<usize>,
-    /// Definition UUID.
     id: Uuid,
     pub(crate) members: Vec<Uuid>,
     pub(crate) index: Option<i32>,
@@ -224,9 +216,7 @@ impl InstanceDefinition {
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct InstanceReference {
-    /// Referenced definition UUID.
     definition_id: Uuid,
-    /// Affine transform in source length units.
     transform: Transform,
 }
 
@@ -242,13 +232,9 @@ impl InstanceReference {
 
 #[derive(Debug, Clone, Default)]
 pub(crate) struct DefinitionScan {
-    /// Valid definitions in source order.
     definitions: Vec<InstanceDefinition>,
-    /// Definition UUIDs that were duplicated and are therefore ambiguous.
     ambiguous_ids: HashSet<Uuid>,
-    /// Union of member UUIDs from every safely parseable definition prefix.
     member_object_ids: HashSet<Uuid>,
-    /// Recoverable per-record diagnostics.
     diagnostics: Vec<DefinitionDiagnostic>,
 }
 
@@ -279,7 +265,6 @@ pub(crate) struct DefinitionParse {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct DefinitionDiagnostic {
     pub(crate) diagnostic: RhinoDiagnostic,
-    /// Complete table-record range.
     source_range: Range<usize>,
     pub(crate) given_up: Option<(Record, cadmpeg_ir::unknown::part::Cause)>,
 }
@@ -1084,13 +1069,10 @@ fn insert_opaque_index(indices: &mut BTreeSet<usize>, index: usize) {
     indices.insert(index);
 }
 
-/// Whether the class payload is the packed form. Archives through 50 store it;
-/// archive 60 stores it before the anonymous form.
 fn packed_definition(archive: ArchiveVersion, first: u8) -> bool {
     archive.value() <= 50 || (archive == ArchiveVersion::V6 && first != 0x00)
 }
 
-/// Parses all instance-definition records without losing framing after a bad record.
 pub(crate) fn parse_definitions(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     data: &[u8],

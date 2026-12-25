@@ -37,8 +37,6 @@ use crate::writer::generate::pcurve_supports::PcurveSupports;
 use crate::writer::primitives::normalized_face_sense_to_native;
 use cadmpeg_asm::nurbs::reader::LEN_TO_MM;
 
-/// Puts the value of `before` back at the location that `rest` states, where
-/// both sides store the field.
 fn restore_value<T: Clone>(rest: Option<&mut RecordedValue<T>>, before: Option<&RecordedValue<T>>) {
     if let (Some(rest), Some(before)) = (rest, before) {
         rest.value.clone_from(&before.value);
@@ -84,10 +82,6 @@ fn paired_by_id<'a, T, K: Ord, V>(
         .map(|((id, before), after)| (id, before, after)))
 }
 
-/// The records that the edit changed, each with its key and its baseline
-/// record. `restore` puts the baseline's value back into each field that the
-/// patch writes; an edit of another field is refused with
-/// `changed_elsewhere`.
 pub(super) fn edited<'a, T: Clone + PartialEq, K: Ord + Display>(
     [baseline, target]: [&'a [T]; 2],
     key: impl Fn(&'a T) -> K,
@@ -566,7 +560,6 @@ pub(super) struct NurbsCurveEdit {
 
 pub(super) enum PcurveEdit {
     Inline {
-        /// The surface of the faces that use the pcurve.
         support: String,
         native_geometry: PcurveNurbs,
         periodic: Option<bool>,
@@ -577,7 +570,6 @@ pub(super) enum PcurveEdit {
         fit_tolerance: Option<f64>,
     },
     Ref {
-        /// The surface of the faces that use the pcurve.
         support: String,
         native_geometry: PcurveNurbs,
         periodic: Option<bool>,
@@ -2279,7 +2271,6 @@ pub(super) fn validate_coedge_sense_edits(
     Ok(edits)
 }
 
-/// The points that the edit moved.
 pub(super) fn edited_points<'a>(
     baseline: &'a [Point],
     target: &'a [Point],
@@ -2296,7 +2287,6 @@ pub(super) fn edited_points<'a>(
     )
 }
 
-/// The curves whose solved geometry the edit changed.
 pub(super) fn validate_curve_edits<'a>(
     baseline: &'a [Curve],
     target: &'a [Curve],
@@ -2316,8 +2306,6 @@ pub(super) fn validate_curve_edits<'a>(
     )?;
     for (id, before, after) in &edits {
         let [before, after] = [before, after].map(|curve| curve.geometry.solved());
-        // A curve-kind change is refused here, once, so the arms below decide
-        // the edit on their own bodies and carry no policy in their order.
         if before.map(std::mem::discriminant) != after.map(std::mem::discriminant) {
             return Err(CodecError::NotImplemented(
                 if matches!(after, Some(SolvedCurveGeometry::Nurbs(_))) {
@@ -2358,7 +2346,6 @@ pub(super) fn validate_curve_edits<'a>(
     Ok(edits)
 }
 
-/// Puts back the metadata that the patch writes, where both records store it.
 fn restore_pcurve_metadata(rest: &mut PcurveMetadata, before: &PcurveMetadata) {
     fn restore<T: Copy>(rest: &mut Option<T>, before: Option<T>) {
         if rest.is_some() && before.is_some() {
@@ -2396,8 +2383,6 @@ pub(super) fn validate_pcurve_edits(
             Ok(())
         },
     )?;
-    // An edit of the support surface moves the native curve of a pcurve that
-    // is itself unchanged.
     let pairs = paired_by_id(
         &baseline_geometry.pcurves,
         &target_geometry.pcurves,
@@ -2478,7 +2463,6 @@ pub(super) fn validate_pcurve_edits(
     Ok(edits)
 }
 
-/// The surfaces whose solved geometry the edit changed.
 pub(super) fn validate_surface_edits<'a>(
     baseline: &'a [Surface],
     target: &'a [Surface],
@@ -2498,8 +2482,6 @@ pub(super) fn validate_surface_edits<'a>(
     )?;
     for (id, before, after) in &edits {
         let [before, after] = [before, after].map(|surface| surface.geometry.solved());
-        // A surface-kind change is refused here, once, so the arms below decide
-        // the edit on their own bodies and carry no policy in their order.
         if before.map(std::mem::discriminant) != after.map(std::mem::discriminant) {
             return Err(CodecError::NotImplemented(
                 if matches!(after, Some(SolvedSurfaceGeometry::Nurbs(_))) {
@@ -2520,17 +2502,6 @@ pub(super) fn validate_surface_edits<'a>(
                 ),
             ) => {}
             (_, Some(SolvedSurfaceGeometry::Cone(cone_surface))) => {
-                // `NonNegativeLength` admits zero and `Angle` admits every
-                // finite angle, so the cone carrier states neither condition.
-                // The record holds the reference direction scaled by the
-                // radius, which a zero radius erases. The record states the
-                // half angle as a sine and a cosine whose signs carry the axis
-                // and normal senses, and the ASM surface reader rebuilds the
-                // angle as `sine.abs().atan2(cosine.abs())`, whose range is
-                // [0, pi/2]. The patcher writes the sine and the cosine of the
-                // half angle, and `atan2(1.0, cos(pi/2))` is exactly `pi/2`, so
-                // the closed endpoint survives the round trip. A negative half
-                // angle and one above pi/2 are shapes no f3d document holds.
                 if cone_surface.radius().get() == 0.0 {
                     return Err(CodecError::malformed(format_args!(
                         "edited F3D cone surface {id} has a zero cross-section radius"

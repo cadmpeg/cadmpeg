@@ -89,8 +89,6 @@ fn a8_class21_rejects_count_without_frame_extent() {
     assert_eq!(a8_class21_pcurve(&payload), None);
 }
 
-/// The closed-triangle stream without its trailing vertex rows, so that more
-/// object records can follow it in one run.
 fn open_ended_triangle_stream() -> Vec<u8> {
     let mut bytes = crate::test_support::test_b5::b5_closed_triangle_stream();
     bytes.truncate(object_stream_frames(&bytes).last().expect("record").end);

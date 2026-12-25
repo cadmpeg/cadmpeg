@@ -371,7 +371,6 @@ fn a_distant_co_facet_does_not_replace_the_first_facet() {
     });
 }
 
-/// The cylinder of the quarter rim, wider than the rim circle by `gap`.
 fn wide_cylinder(gap: f64) -> SurfaceGeometry {
     cylinder_surface(
         Point3::new(0.0, 0.0, 0.0),

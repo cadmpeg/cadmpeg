@@ -11,15 +11,10 @@ use super::syntax::{Number, Numbers, Packed, Value};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Component {
     Bool,
-    /// An integer with its inclusive range.
-    Integer {
-        min: i128,
-        max: i128,
-    },
+    Integer { min: i128, max: i128 },
     Half,
     Float,
     Double,
-    /// A string or token.
     Text,
     Asset,
 }
@@ -30,7 +25,6 @@ pub(crate) enum Shape {
     Vector(usize),
     /// A quaternion `(real, i, j, k)`.
     Quaternion,
-    /// A square matrix of `n` rows.
     Matrix(usize),
 }
 
@@ -165,11 +159,8 @@ pub(crate) struct Typed {
 pub(crate) enum TypeError {
     /// The declared type name is not a type of §7.2.
     UnknownType(String),
-    /// The value syntax does not match the declared shape.
     Shape(&'static str),
-    /// A number is outside the range of an integer type.
     Range,
-    /// A component value does not have the component type.
     Component(&'static str),
 }
 

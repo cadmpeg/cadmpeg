@@ -1621,12 +1621,8 @@ fn give_up_object_stream(
 /// The part an object stream is (`catia.md`, Partial decode).
 const OBJECT_STREAM_PART: &str = "object-stream";
 
-/// The part of a period or a domain by which the range of a wire can differ
-/// from one closed traversal of its curve.
 const EPS_CLOSED_WIRE_RANGE: f64 = 1.0e-9;
 
-/// Whether `range` traverses the whole of a curve that can close: one turn
-/// from any phase, or the domain of a curve without a period.
 fn is_closed_traversal(geometry: &CurveGeometry, [start, end]: [f64; 2]) -> bool {
     let Some(solved) = geometry.solved() else {
         return false;
@@ -2908,18 +2904,12 @@ enum ConsolidatedCarrierChart<'a> {
     Torus {
         torus: &'a crate::families::b2::records::B2Torus,
     },
-    /// A rolling-ball section whose stored V is an arc length.
     RollingBall {
-        /// Stored V at the second rail.
         arc_length: f64,
     },
-    /// The angle of a revolution over the stored V.
     Revolution(RationalArc),
-    /// Plane isometry carrying a stored chart onto a target plane's chart.
     Rigid {
-        /// Row-major linear part.
         linear: [[f64; 2]; 2],
-        /// Translation applied to positions only.
         offset: [f64; 2],
     },
 }
@@ -3010,13 +3000,9 @@ fn consolidated_jet_pcurve(
 
 #[derive(Clone, Copy)]
 struct FreeformSurfacePool<'a> {
-    /// Decoded freeform surfaces in emission order.
     surfaces: &'a [crate::families::a5a8::records::FreeformSurface],
-    /// Ids the surfaces were emitted under, index-aligned with `surfaces`.
     surface_ids: &'a [SurfaceId],
-    /// Support alias tags that resolve a record's support onto the pool.
     surface_alias_tags: &'a HashMap<u32, Option<u32>>,
-    /// The decode's edge-block resolution.
     edge_blocks: &'a crate::families::consolidated::records::EdgeBlockCache,
 }
 
@@ -5252,10 +5238,6 @@ mod tests {
     mod rechart_cases;
     mod standalone_wires;
 
-    /// A work-bounded object stream is a given-up part: its stub, not a
-    /// token that no record carries, is the record the charge names, and the
-    /// part keeps only the digest of the payload that the retained payload
-    /// record keeps whole.
     #[test]
     fn an_exhausted_object_stream_is_given_up_as_a_part_of_the_retained_payload() {
         let bytes = crate::test_support::test_container::standard_catpart();

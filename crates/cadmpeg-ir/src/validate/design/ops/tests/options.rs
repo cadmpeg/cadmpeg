@@ -4,8 +4,6 @@
 use super::*;
 use crate::design::feature::StoredOrigin;
 
-/// The rules on an operation's two maps hold on the maps of a stored
-/// feature: no key is in both, and a value binds a parameter of the design.
 #[test]
 fn the_rules_on_an_operations_options_hold_on_a_stored_feature() {
     let key = crate::codec_name!("fcstd:Fuse");

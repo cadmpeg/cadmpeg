@@ -144,14 +144,10 @@ pub(crate) fn f3d_with_empty_model_maps_and_parameters(
     empty_model_maps_archive(snapshot, targets, Some(&[1, 1, 0]))
 }
 
-/// [`f3d_with_empty_model_maps_and_parameters`] whose parameter owner sets the
-/// final byte of its compact trailer.
 pub(crate) fn f3d_with_a_flagged_parameter_owner(snapshot: &[u8]) -> Vec<u8> {
     empty_model_maps_archive(snapshot, &[], Some(&[0, 1]))
 }
 
-/// `owner_trailer` holds the bytes between the scope and companion references
-/// of the owner of the one parameter, or is `None` for no parameter.
 fn empty_model_maps_archive(
     snapshot: &[u8],
     targets: &[(&str, &str)],
@@ -208,7 +204,6 @@ fn empty_model_maps_archive(
     ];
     let mut records = vec![(10, 0), (20, snapshot_offset)];
     if let Some(owner_trailer) = owner_trailer {
-        // Type-table rows 4 to 7 give the class tags 260 to 263.
         let scope_record = 1_100_u32;
         super::streams_fixture::append_parameter_scope(
             &mut bulk,

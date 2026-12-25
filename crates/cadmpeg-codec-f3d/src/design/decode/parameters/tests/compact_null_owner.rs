@@ -58,8 +58,6 @@ fn compact_null_owner_parameter_has_no_owner_binding() {
     }
 }
 
-/// A compact document parameter frame: the null owner, the document
-/// expression trailer, record index 901, and the tail naming collection 19.
 fn compact_document_parameter_record(class_tag: &[u8; 3], source_kind: &str) -> Vec<u8> {
     let mut out = Vec::new();
     out.extend_from_slice(&3u32.to_le_bytes());

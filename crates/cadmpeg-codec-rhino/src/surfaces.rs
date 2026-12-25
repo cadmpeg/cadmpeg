@@ -97,18 +97,12 @@ impl TypedSurface {
 
 #[derive(Debug, Clone)]
 pub(crate) enum DecodedSurface {
-    /// A typed surface and its conversion state.
     Typed {
-        /// Decoded surface geometry.
         geometry: TypedSurface,
-        /// Whether native coordinates were scaled or reconstructed.
         derived: bool,
     },
-    /// A solved native procedural surface and its ordered child trees.
     Procedural {
-        /// Exact solved NURBS carrier.
         geometry: NurbsSurface,
-        /// Native construction fields.
         definition: DecodedProceduralSurface,
     },
 }
@@ -139,29 +133,20 @@ impl PlaneParameterization {
 
 #[derive(Debug, Clone)]
 pub(crate) enum DecodedProceduralSurface {
-    /// Revolution of the first child.
     Revolution {
         children: Box<[DecodedCurve; 1]>,
-        /// Scaled axis origin.
         axis_origin: FinitePoint3,
-        /// Unit axis direction.
         axis_direction: UnitVector3,
-        /// The native angular interval over the native revolution parameter
-        /// interval.
         turn: RationalArc,
-        /// Source parameter-direction transpose flag.
         transposed: bool,
     },
-    /// Sum of the first and second children.
     Sum {
         children: Box<[DecodedCurve; 2]>,
-        /// Scaled basepoint vector.
         basepoint: Vector3,
     },
 }
 
 impl DecodedProceduralSurface {
-    /// The curves that the construction moves.
     pub(crate) fn children(&self) -> &[DecodedCurve] {
         match self {
             Self::Revolution { children, .. } => &**children,
@@ -169,8 +154,6 @@ impl DecodedProceduralSurface {
         }
     }
 
-    /// The arcs along the parameters of the construction. The parameter of a
-    /// revolution stays in proportion to its angle.
     pub(crate) fn chart(&self) -> ArcChart {
         let turn = CoordinateArcs::default();
         match self {
@@ -546,8 +529,6 @@ fn read_revolution(
     })
 }
 
-/// The exact NURBS form of a construction child. The child keeps the warnings
-/// of the joins.
 fn child_nurbs(child: &mut DecodedCurve, offset: usize) -> Result<NurbsCurve, GeometryError> {
     let mut exact = exact_nurbs(child, offset)?;
     child.warnings_mut().append(&mut exact.warnings);
@@ -836,8 +817,6 @@ fn read_nurbs_curve_inner(
     nurbs_curve(order, &knots, poles, reader.position())
 }
 
-/// The curve of `order` over `poles` and over `knots`, which are stored without
-/// their two ends.
 pub(crate) fn nurbs_curve(
     order: usize,
     knots: &[FiniteReal],
@@ -937,8 +916,6 @@ pub(crate) fn read_nurbs_surface_prefix(
     )
 }
 
-/// The surface of `orders` over a lattice of `poles`, V fastest, and over
-/// `knots`, which are stored without their two ends.
 pub(crate) fn nurbs_surface(
     [u_order, v_order]: [usize; 2],
     [u_count, v_count]: [usize; 2],
@@ -1071,11 +1048,8 @@ fn read_knots(
     Ok(knots)
 }
 
-/// The poles of a NURBS carrier in millimetres, with their weights.
 type Poles = (Vec<FinitePoint3>, Option<Vec<NonZeroReal>>);
 
-/// The poles that `values` state as `dimension` coordinates, weighted and
-/// followed by their weight where the carrier is `rational`.
 pub(crate) fn stored_poles(
     values: &[Vec<FiniteReal>],
     dimension: i32,
@@ -1115,8 +1089,6 @@ pub(crate) fn stored_poles(
     Ok((points, weights))
 }
 
-/// The point in millimetres of a pole whose stored coordinates are multiplied
-/// by its `weight`.
 fn unweighted_pole(
     pole: [FiniteReal; 3],
     weight: Option<NonZeroReal>,

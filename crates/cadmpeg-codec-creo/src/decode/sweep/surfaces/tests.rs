@@ -229,7 +229,6 @@ fn different_ends_at_one_angle_bound_no_arc() {
         ];
         super::orient_sampled_circle(&circle, &samples, [samples[0], last])
     };
-    // On the circle within its tolerance, but another point than the start.
     assert!(around([3. + 1.0e-7, 0., 0.]).is_none());
     let (_, range) = around([3., 0., 0.]).expect("a whole turn");
     assert_eq!(range, [0., std::f64::consts::TAU]);

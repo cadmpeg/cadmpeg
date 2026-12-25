@@ -53,7 +53,6 @@ pub(crate) fn property_parser(type_id: [u8; 16]) -> Option<PropertyParser> {
     }
 }
 
-/// The ten slots of a split with the usual feature record type.
 fn slots(source: &PmDcFeature) -> Option<&[PmDcReference; 10]> {
     if source.properties.marker() != 2
         || source.identity.type_id != RecordTypeId::from_bytes(FEATURE_TYPE)
@@ -63,7 +62,6 @@ fn slots(source: &PmDcFeature) -> Option<&[PmDcReference; 10]> {
     source.properties.references().try_into().ok()
 }
 
-/// The operand records of a split, read through qualified references.
 struct Operands<R>(R);
 
 impl<'a, R: Fn(u32) -> Option<&'a PmDcFeatureProperty>> Operands<R> {
@@ -122,7 +120,6 @@ impl<'a, R: Fn(u32) -> Option<&'a PmDcFeatureProperty>> Operands<R> {
         }
     }
 
-    /// The one entry of the body selection in the target slot.
     fn target(&self, inputs: PmDcReference) -> Option<PmDcReference> {
         match self.references(
             inputs,
@@ -134,7 +131,6 @@ impl<'a, R: Fn(u32) -> Option<&'a PmDcFeatureProperty>> Operands<R> {
         }
     }
 
-    /// The id of a surface-body wrapper that names a body without a qualifier.
     fn body(&self, reference: PmDcReference) -> Option<String> {
         let property = self.record(reference, SURFACE_BODY_TYPE)?;
         match property.kind {
@@ -617,7 +613,6 @@ fn checked_enumeration(
 
 #[cfg(test)]
 pub(crate) mod tests {
-    /// The record that the one-based `index` names among `properties`.
     pub(super) fn property_by_index<'a>(
         properties: &'a [crate::feature::PmDcFeatureProperty],
     ) -> impl Fn(u32) -> Option<&'a crate::feature::PmDcFeatureProperty> {

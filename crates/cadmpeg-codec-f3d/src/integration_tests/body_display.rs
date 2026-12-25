@@ -91,9 +91,6 @@ fn the_opacity_of_a_body_multiplies_its_display_colours() {
     assert_eq!(opacity_losses(&translucent), 0);
 }
 
-/// Decode the design of `display`, set the visibility of its body to `edited`,
-/// and write it. Returns the decoded written file and the number of charged
-/// assumptions on the display flag.
 fn write_visibility(display: Display, edited: bool) -> (EditableDecodeResult, usize) {
     let bytes = f3d_with_body_display(&synthetic_geometry_smbh(), display);
     let result = F3dCodec
@@ -125,8 +122,6 @@ fn stored_flags(result: &EditableDecodeResult) -> (bool, Option<bool>) {
     (visibility.visible, shown)
 }
 
-/// The meaning of the display flag of another record version is assumed, so an
-/// edit writes the browser node with it and charges the assumption.
 #[test]
 fn a_visibility_edit_of_another_record_version_writes_the_browser_node_and_charges() {
     for version in [13, 18, 20] {

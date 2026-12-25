@@ -161,7 +161,6 @@ fn transaction_source_record_bytes_refuse_retained_limit() {
     .is_ok()));
 }
 
-/// A point at the origin whose source object is `object_id`.
 fn associated_point(id: &str, object_id: &str) -> Point {
     Point::new(
         id.try_into().expect("valid id"),
@@ -236,7 +235,6 @@ fn hatch_plane_places_and_scales_plane_space_loops_once() {
     assert_eq!(curve.control_points()[1], Point3::new(100.0, 220.0, 300.0));
 }
 
-/// The region fixture resolved the way validation resolves it.
 fn region_resolved(raw: &crate::brep::RawBrep) -> crate::brep::ResolvedBrep {
     crate::brep::ResolvedBrep {
         faces: vec![crate::brep::ResolvedFace {
@@ -338,7 +336,6 @@ fn child(
     })
 }
 
-/// The archive object in slot `index`.
 fn object_at(
     slots: &[Option<crate::brep::RawBrepCarrier>],
     index: usize,
@@ -465,7 +462,6 @@ fn source_shaped_plane_brep() -> (Vec<u8>, crate::brep::RawBrep) {
     )
 }
 
-/// The shell grouping of one face with the sides `face_sides`.
 fn group_region_shells(
     face_sides: Vec<crate::brep::RawBrepFaceSide>,
     regions: Vec<crate::brep::RawBrepRegion>,

@@ -35,20 +35,14 @@ fn enum_and_registry_rows_are_closed_bidirectionally() -> Result<(), Box<dyn std
     Ok(())
 }
 
-/// A PSB file whose only section carries the `ND:` raw-name decoration.
 fn nd_bytes() -> Vec<u8> {
     build_prt("c", &[("ND:0:VisibGeom", b"payload".to_vec())])
 }
 
-/// A PSB file with a `DEPDB_DATA` section; `build_prt` prefixes the root record.
 fn depdb_bytes() -> Vec<u8> {
     build_prt("c", &[("DEPDB_DATA", b"payload".to_vec())])
 }
 
-/// A PSB file with a `DEPDB_DATA` section whose payload is not the root record.
-///
-/// The hard-unknown cause: the DEPDB test is exclusive, so this does not fall
-/// through to the ND or legacy ASCII tests.
 fn depdb_without_root_bytes() -> Vec<u8> {
     build_prt_raw("c", &[("DEPDB_DATA", b"not the root record".to_vec())])
 }
@@ -63,7 +57,6 @@ fn depdb_without_root_and_nd_bytes() -> Vec<u8> {
     )
 }
 
-/// A PSB file matching none of the three signatures.
 fn unknown_bytes() -> Vec<u8> {
     build_prt("c", &[("VisibGeom", b"payload".to_vec())])
 }
@@ -81,19 +74,12 @@ fn legacy_ascii_without_release_bytes() -> Vec<u8> {
 }
 
 struct Case {
-    /// What the bytes are, for failure messages.
     label: &'static str,
-    /// Builder for the container bytes.
     bytes: fn() -> Vec<u8>,
-    /// The layout `identify_layout` must reach.
     layout: Layout,
-    /// The registry id the match must carry.
     id: &'static str,
-    /// Whether the layout named a dialect whose own strategy was applied.
     admitted: bool,
-    /// The `legacy_ascii_schema` declaration, when the frame declares one.
     legacy_schema: Option<&'static str>,
-    /// The `legacy_ascii_product_release` declaration, when the banner has one.
     legacy_release: Option<&'static str>,
 }
 

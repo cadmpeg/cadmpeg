@@ -130,8 +130,6 @@ fn a_planar_surface_whose_record_states_edges_takes_them_as_its_boundary() {
     );
 }
 
-/// The picks of the boundary of a planar surface whose object holds `entities` and names the
-/// features `children`.
 fn walked_boundary(
     children: Vec<u32>,
     entities: Vec<Option<WalkedEntity>>,
@@ -195,7 +193,6 @@ fn walked_boundary(
     Some(picks.map(|pick| pick.target.clone()).collect())
 }
 
-/// The object names its sketch as a child. A child of another kind is no sketch.
 #[test]
 fn a_planar_surface_takes_the_sketch_that_its_object_names() {
     let picks = walked_boundary(vec![9, 8], Vec::new());
@@ -205,7 +202,6 @@ fn a_planar_surface_takes_the_sketch_that_its_object_names() {
     }
 }
 
-/// An edge that the walk does not name leaves the whole boundary unread.
 #[test]
 fn a_planar_surface_takes_the_edges_that_its_object_names() {
     let side = |local: u32| vec![74, 7, 1, 0, local];
@@ -214,7 +210,6 @@ fn a_planar_surface_takes_the_edges_that_its_object_names() {
     assert_eq!(picks.map(|picks| picks.len()), Some(2));
     assert_eq!(walked_boundary(Vec::new(), vec![edge(1), None]), None);
 
-    // An identity can be that of an edge or that of a face, which bounds nothing by itself.
     let identity = |class: &str| {
         let hop = crate::carchive::reader::WalkedFaceHop {
             class: class.to_owned(),
@@ -231,8 +226,6 @@ fn a_planar_surface_takes_the_edges_that_its_object_names() {
     assert_eq!(walked_boundary(Vec::new(), vec![face]), None);
 }
 
-/// The faces of an edge have a list where its class has a code. A hop that ends with a word that
-/// its list does not hold has none, and the edge keeps its name by the class of the hop.
 #[test]
 fn an_edge_beside_a_derived_face_is_named_with_and_without_a_list() {
     use crate::carchive::reader::WalkedFaceHop;
@@ -265,8 +258,6 @@ fn an_edge_beside_a_derived_face_is_named_with_and_without_a_list() {
     }
 }
 
-/// The history record of a feature without dimensions of its own lists those of its sketch. A
-/// dimension that differs is the feature's.
 #[test]
 fn a_feature_shows_the_dimensions_of_its_sketch() {
     for (shown, free) in [("5mm", false), ("6mm", true)] {
