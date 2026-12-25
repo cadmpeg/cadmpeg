@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::decode::source_carriers::SourceUnitCarriers;
 use crate::test_support::circle_curve;
 use crate::test_support::curve_topology_row;
 use crate::test_support::dimension_table;
@@ -17,7 +18,7 @@ use cadmpeg_ir::math::{Point3, Vector3};
 fn single_boundary_circle(
     scan: &crate::container::ContainerScan,
     ir: &cadmpeg_ir::document::CadIr,
-    carriers: &crate::decode::source_carriers::SourceUnitCarriers,
+    carriers: &SourceUnitCarriers,
     feature_id: u32,
     cylinder_ids: &[u32],
     radius: f64,
@@ -66,10 +67,10 @@ fn model_plane(origin: [f64; 3]) -> cadmpeg_ir::geometry::Surface {
 fn model_surface_geometry_lookup_rejects_duplicate_native_ids() {
     let mut ir = cadmpeg_ir::document::CadIr::empty();
     ir.geometry.surfaces.push(model_plane([0.0, 0.0, 0.0]));
-    assert!(super::unique_model_surface_geometries(&ir).is_some());
+    assert!(super::unique_model_surface_geometries(&ir, &SourceUnitCarriers::default()).is_some());
 
     ir.geometry.surfaces.push(model_plane([0.0, 0.0, 0.5]));
-    assert!(super::unique_model_surface_geometries(&ir).is_none());
+    assert!(super::unique_model_surface_geometries(&ir, &SourceUnitCarriers::default()).is_none());
 }
 
 /// Feature 42's radius 1 boundary circle on cylinder 2.
@@ -78,15 +79,8 @@ fn boundary_circle_of_cylinder_two(
     scan: &crate::container::ContainerScan<'_>,
     ir: &cadmpeg_ir::document::CadIr,
 ) -> Option<(u32, Point3, [f64; 3])> {
-    single_boundary_circle(
-        scan,
-        ir,
-        &crate::decode::source_carriers::SourceUnitCarriers::default(),
-        42,
-        &[2],
-        1.0,
-    )
-    .expect("boundary circle admitted")
+    single_boundary_circle(scan, ir, &SourceUnitCarriers::default(), 42, &[2], 1.0)
+        .expect("boundary circle admitted")
 }
 
 #[test]
@@ -294,8 +288,9 @@ fn counterbore_source_corner_envelopes_pair_type24_terminals() {
     );
 }
 
-#[test]
-fn counterbore_patch_rows_cover_each_source_row() {
+/// Feature 40: a counterbore of radii 20 and 60, whose cylinder rows 1 and
+/// 2 share one source and rows 3 and 4 the other.
+fn paired_source_counterbore_scan() -> crate::container::ContainerScan<'static> {
     let mut scan = crate::test_support::empty_container_scan();
     let entry = |entity_id, source_id| crate::feature::entity::FeatureEntityTableEntry {
         entity_id,
@@ -346,23 +341,43 @@ fn counterbore_patch_rows_cover_each_source_row() {
             saved_section: None,
             offset: 0,
         });
-    let model_cylinder = |id| {
-        model_surface(
+    scan
+}
+
+#[track_caller]
+fn assert_counterbore_patches(length_scale_mm: f64) {
+    let scan = paired_source_counterbore_scan();
+    let mut carriers =
+        SourceUnitCarriers::new(cadmpeg_ir::scalar::PositiveReal::new(length_scale_mm));
+    let mut ir = cadmpeg_ir::document::CadIr::empty();
+    for id in [1, 2] {
+        let surface = model_surface(
             id,
             cylinder_geometry([0.0, 0.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0], 60.0),
-        )
-    };
-    let mut ir = cadmpeg_ir::document::CadIr::empty();
-    ir.geometry
-        .surfaces
-        .extend([model_cylinder(1), model_cylinder(2)]);
-    let service = super::counterbore_patch_geometries(&scan, &ir, 40)
+        );
+        crate::decode::with_service_context(|ctx| carriers.admit_surface(ctx, &mut ir, surface))
+            .expect("admit the counterbore cylinder");
+    }
+    let patches = super::counterbore_patch_geometries(&scan, &ir, &carriers, 40)
         .expect("compute the counterbore patch geometries")
         .expect("source patches");
     assert_eq!(
-        service.iter().map(|(row, _)| row.id).collect::<Vec<_>>(),
-        [1, 2, 3, 4]
+        patches
+            .iter()
+            .map(|(row, cylinder)| (row.id, cylinder.radius().get()))
+            .collect::<Vec<_>>(),
+        [(1, 60.0), (2, 60.0), (3, 20.0), (4, 20.0)]
     );
+}
+
+#[test]
+fn counterbore_patch_rows_cover_each_source_row() {
+    assert_counterbore_patches(1.0);
+}
+
+#[test]
+fn counterbore_patches_compare_transferred_cylinders_in_the_unit_of_the_file() {
+    assert_counterbore_patches(25.4);
 }
 
 #[test]
@@ -466,7 +481,7 @@ fn a_cylinder_meeting_two_planes_has_two_boundary_circles_and_no_single_one() {
     ir.geometry
         .curves
         .extend([boundary_circle(), second_boundary_circle()]);
-    let carriers = crate::decode::source_carriers::SourceUnitCarriers::default();
+    let carriers = SourceUnitCarriers::default();
 
     assert_eq!(
         super::cylinder_plane_boundary_circles(&scan, &ir, &carriers, 42, &[2], 1.0)
@@ -554,7 +569,7 @@ fn circles_of(
     cylinders: &[u32],
     radius: f64,
 ) -> Option<Vec<(u32, Point3, [f64; 3])>> {
-    let carriers = crate::decode::source_carriers::SourceUnitCarriers::default();
+    let carriers = SourceUnitCarriers::default();
     super::cylinder_plane_boundary_circles(scan, ir, &carriers, 42, cylinders, radius)
         .expect("boundary circles read")
 }
@@ -745,7 +760,7 @@ fn two_circle_counterbore() -> (
 #[test]
 fn a_counterbore_with_two_circles_per_cylinder_gets_its_entry_direction_and_span() {
     let (scan, ir) = two_circle_counterbore();
-    let carriers = crate::decode::source_carriers::SourceUnitCarriers::default();
+    let carriers = SourceUnitCarriers::default();
     let placement = super::counterbore_directed_placement(&scan, &ir, &carriers, 42)
         .expect("placement reads")
         .expect("placement found");
@@ -761,7 +776,7 @@ fn a_counterbore_with_a_patch_missing_its_shoulder_circle_gets_no_placement() {
     ir.geometry
         .curves
         .retain(|curve| curve.id.as_str() != "creo:visibgeom:curve#26");
-    let carriers = crate::decode::source_carriers::SourceUnitCarriers::default();
+    let carriers = SourceUnitCarriers::default();
     assert!(
         super::counterbore_directed_placement(&scan, &ir, &carriers, 42)
             .expect("placement reads")

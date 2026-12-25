@@ -312,7 +312,7 @@ pub(in super::super) fn schema_operation(
             &scan.surfaces.rows,
         );
         let stepped_dimensions = if counterbore {
-            counterbore_dimensions(scan, ir, feature_id)
+            counterbore_dimensions(scan, ir, source_carriers, feature_id)
         } else {
             None
         };
@@ -322,7 +322,7 @@ pub(in super::super) fn schema_operation(
             None
         };
         let stepped_axis = if counterbore && stepped_directed.is_none() {
-            counterbore_axis_placement(scan, ir, feature_id)
+            counterbore_axis_placement(scan, ir, source_carriers, feature_id)
         } else {
             None
         };
