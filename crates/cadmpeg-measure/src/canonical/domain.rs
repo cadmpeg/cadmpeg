@@ -2,6 +2,8 @@
 //! Procedural carriers: bounded supports, directly evaluated extrusions,
 //! and solved caches with an admitted fit tolerance.
 
+use cadmpeg_ir::codec::write::approximation::linear_sweep_directrix;
+use cadmpeg_ir::eval::nurbs_curve_parameter_domain;
 use cadmpeg_ir::geometry::blends::{BlendCrossSection, BlendRadiusLaw};
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::surface_payloads::BlendSurfacePayload;
@@ -10,6 +12,7 @@ use cadmpeg_ir::geometry::{
     SurfaceGeometry,
 };
 use cadmpeg_ir::ids::CurveId;
+use cadmpeg_ir::units::FiniteVector;
 
 use super::curve::CurveChart;
 use super::placement::Placement;
@@ -327,6 +330,46 @@ impl<'ir> Carrier<'ir> {
                         [seeds, [0.0, 0.0]],
                         [DIRECTRIX_SEED_COUNT, 0],
                         [clamp, None],
+                        true,
+                    ),
+                ))
+            }
+            ProceduralSurfaceDefinition::Extrusion(extrusion) => {
+                // The interval, record bounds or reversal of the construction
+                // map `u` onto the directrix. The moved directrix states its
+                // spline in `u`, and the evaluator has no point outside the
+                // stated `u` interval. A solved cache with its fit tolerance
+                // stays the carrier: it states its own period and tolerance.
+                let procedural = procedural?;
+                let cached = matches!(
+                    &surface.geometry,
+                    SurfaceGeometry::Procedural { cache: Some(cache), .. }
+                        if !matches!(cache, SolvedSurfaceGeometry::Unknown { .. })
+                );
+                if cached && procedural.cache_fit_tolerance().is_some() {
+                    return None;
+                }
+                let moved = linear_sweep_directrix(&owners.index, procedural)?;
+                let [mut low, mut high] = nurbs_curve_parameter_domain(&moved)?.endpoints();
+                let stated = procedural.directrix_carrier_interval().or_else(|| {
+                    extrusion
+                        .parameter_interval()
+                        .map(FiniteVector::finite_components)
+                });
+                if let Some([start, end]) = stated {
+                    low = low.max(start.get());
+                    high = high.min(end.get());
+                }
+                if low >= high {
+                    return None;
+                }
+                Some((
+                    "extrusion",
+                    chart(
+                        [None, None],
+                        [[low, high], [0.0, 0.0]],
+                        [DIRECTRIX_SEED_COUNT, 0],
+                        [Some([low, high]), None],
                         true,
                     ),
                 ))

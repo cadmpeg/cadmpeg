@@ -385,6 +385,53 @@ fn a_combine_leaves_the_body_that_its_run_omits_to_the_scope_that_consumes_it() 
     );
 }
 
+/// The Combine 40 is a timeline item whose consumed run omits its target, node
+/// 31. The scope 41 selects that node too, and no timeline lists it.
+#[test]
+fn a_linked_scope_that_repeats_an_item_consumes_as_a_timeline_item() {
+    let runs = Runs {
+        prologue: PROLOGUE,
+        created: &[],
+        consumed: &[30],
+        typed: false,
+    };
+    for (scope, linked, target) in [
+        (COMBINE_TYPE_GUID, true, &[41][..]),
+        (COMBINE_TYPE_GUID, false, &[40, 41]),
+        // A linked scope of another kind is a part of the item.
+        (REMOVE_BODY_TYPE_GUID, true, &[40, 41]),
+    ] {
+        let (mut bytes, mut meta) = extrude_source(1, &runs, true);
+        meta.types[1] = design_type(COMBINE_TYPE_GUID, None, 1, "Fusion", vec![40]);
+        select(
+            &mut bytes,
+            &mut meta,
+            &[(17, 30, 40), (16, 31, 40), (15, 31, 41)],
+        );
+        append_later(&mut bytes, &mut meta, scope, &[LISTS_40]);
+        if linked {
+            link(&mut bytes, &mut meta, 40, &[40, 41]);
+        }
+        let (consumed, assumed) = consumption(&bytes, &meta);
+        assert_eq!(
+            consumed,
+            HashMap::from([
+                (50, BTreeSet::from([40])),
+                (51, target.iter().copied().collect()),
+            ]),
+            "{scope} {linked}"
+        );
+        assert_eq!(
+            assumed,
+            (target.len() == 2)
+                .then_some((40, 51))
+                .into_iter()
+                .collect(),
+            "{scope} {linked}"
+        );
+    }
+}
+
 #[test]
 fn an_extrude_consumes_the_hidden_bodies_of_its_consumed_run() {
     for version in [1, 5, 6, 7, 8] {
