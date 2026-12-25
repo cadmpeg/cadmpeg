@@ -76,7 +76,7 @@ fn add_vertex(geometry: &mut Topology, key: &str) -> VertexId {
 /// The unit cube with one more use of each kind: a composite curve on an edge,
 /// a curve on a coedge, a loop of one vertex whose parameter curve states a
 /// support, a wire edge and a free vertex.
-fn cube_with_every_use() -> Topology {
+pub(crate) fn cube_with_every_use() -> Topology {
     let mut geometry = unit_cube().expect("the example builds").geometry;
     let line = add_curve(&mut geometry, "piece-a");
     let pieces = [line, add_curve(&mut geometry, "piece-b")];

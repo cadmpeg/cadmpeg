@@ -154,6 +154,7 @@ fn check_typed_references_impl<'s, 'a: 's>(
     > = std::collections::HashMap::default();
     if !state_targets.is_empty() {
         let states = states();
+        states.check_read()?;
         let mut evaluations = std::collections::HashMap::new();
         for evaluation in ir
             .design
