@@ -39,6 +39,8 @@ pub(crate) struct Inputs<'a> {
     pub(crate) angular_tolerance: f64,
 }
 
+pub(crate) mod across_travel;
+
 /// The faces that the extrusions of some scopes end at, by scope.
 pub(crate) type Targets = HashMap<String, Target>;
 
@@ -51,10 +53,12 @@ pub(crate) struct Target {
 }
 
 /// State the face that the operand of each extrusion to one face selects,
-/// where its recipe and the stored caps show it, else no face.
+/// where its recipe and the stored caps show it, else no face. An extrusion
+/// whose profile has its normal in `normals` keeps no face along its travel.
 pub(crate) fn bind(
     extrusions: &[Extrusion<'_>],
     sketches: &[Sketch],
+    normals: &across_travel::ProfileNormals,
     input: &mut Inputs<'_>,
 ) -> Result<(Targets, Vec<LossNote>), CodecError> {
     let mut targets = Targets::new();
@@ -62,9 +66,18 @@ pub(crate) fn bind(
     let mut recipe_cache =
         crate::history_records::fast_map::FastMap::<(usize, usize), FaceRecipeIndex>::default();
     for extrusion in extrusions {
-        if let Some(target) =
-            reconciled(extrusion, sketches, input, &mut recipe_cache, &mut losses)?
-        {
+        let mut charged = Vec::new();
+        let mut target = reconciled(extrusion, sketches, input, &mut recipe_cache, &mut charged)?;
+        if let Some(normal) = normals.get(&extrusion.scope.id) {
+            let refused = across_travel::refuse(extrusion, *normal, input);
+            if refused.target.is_some() {
+                target = refused.target;
+                charged.clear();
+            }
+            charged.extend(refused.losses);
+        }
+        losses.append(&mut charged);
+        if let Some(target) = target {
             targets.insert(extrusion.scope.id.clone(), target);
         }
     }

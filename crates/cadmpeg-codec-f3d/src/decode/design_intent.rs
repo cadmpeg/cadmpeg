@@ -1916,6 +1916,19 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         )?,
     );
     losses.extend(profile_work.losses());
+    let profile_normals = crate::history::extrude_target::across_travel::ProfileSources {
+        sketches: &sketches.planar,
+        placements: &design.design_sketch_placements,
+        groups: &design.design_construction_operand_groups,
+        naming_spaces: &prereqs.design_component_naming_spaces,
+        components: &crate::history::extrude_target::across_travel::owning_components(
+            scan,
+            &extrusions,
+            &design.design_parameter_scopes,
+            &prereqs.design_types,
+        )?,
+    }
+    .normals(&extrusions, &design.design_parameter_scopes);
     let unprofiled = crate::design::profile_select::unprofiled_region_losses(
         ctx,
         unprofiled,
@@ -1931,18 +1944,18 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
             &sketches.entities,
         ),
     );
-    let limit_places = crate::design::decode::operands::limit_places::read(
+    let group_places = crate::design::decode::operands::limit_places::read(
         scan,
         &design.design_construction_operand_groups,
     )?;
     let withdrawn = crate::history::extrude_target::other_component::withdraw(
         &mut design.design_face_operands,
         &design.design_construction_operand_groups,
-        &limit_places,
+        &group_places.limits,
     );
     let mut limits = crate::history::extrude_target::Inputs {
         groups: &design.design_construction_operand_groups,
-        places: &limit_places,
+        places: &group_places.limits,
         operands: &mut design.design_face_operands,
         own_names: &mut own_names,
         histories: &design.asm_histories,
@@ -1951,8 +1964,12 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         angular_tolerance: geometry.tolerances.angular.get(),
     };
     let bound_faces = crate::history::limit_face::bind(&extrusions, &sketches.planar, &mut limits);
-    let (targets, target_losses) =
-        crate::history::extrude_target::bind(&extrusions, &sketches.planar, &mut limits)?;
+    let (targets, target_losses) = crate::history::extrude_target::bind(
+        &extrusions,
+        &sketches.planar,
+        &profile_normals,
+        &mut limits,
+    )?;
     losses.extend(crate::history::face_operand_history::OwnNameFace::charge(
         &own_names,
         &design.design_face_operands,
@@ -1985,7 +2002,7 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         &crate::history::extrude_target::other_component::Inputs {
             sketches: &sketches.planar,
             groups: &design.design_construction_operand_groups,
-            places: &limit_places,
+            places: &group_places.limits,
             withdrawn: &withdrawn,
             naming_spaces: &prereqs.design_component_naming_spaces,
             scopes: &design.design_parameter_scopes,
@@ -2014,7 +2031,7 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         },
     );
     selected.drop_faces(|group| {
-        crate::history::extrude_target::other_component::is_elsewhere(group, &limit_places)
+        crate::history::extrude_target::other_component::is_elsewhere(group, &group_places.limits)
     });
     losses.extend(
         crate::design::decode::operands::sketch_profiles::sketchless_profile_selection_losses(
@@ -2066,6 +2083,11 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
     crate::history::extrude_target::other_component::state(
         &mut design.design_parameter_scopes,
         limit_faces,
+    );
+    crate::design::decode::operands::limit_places::state_profiles(
+        &mut design.design_parameter_scopes,
+        &design.design_construction_operand_groups,
+        group_places.profiles,
     );
     losses.extend(mesh_records.losses);
     let mut sources = mesh_records

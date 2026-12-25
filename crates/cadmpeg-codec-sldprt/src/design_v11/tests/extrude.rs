@@ -957,6 +957,24 @@ fn a_drafted_extrude_retains_its_angle_and_reports_the_unread_sense() {
 }
 
 #[test]
+fn an_extrude_with_two_drafts_retains_both_angles() {
+    let boss = ended(&[("Depth", "10mm"), ("D3", "10deg"), ("D4", "5deg")], None);
+    let options = &boss.extrude.native_options;
+    let second = options.get(&cadmpeg_ir::codec_name!("sldprt:second_draft_angle"));
+    assert!(matches!(
+        second,
+        Some(NativeOption::Angle(angle)) if boss.is(angle, "D4")
+    ));
+    assert!(!boss.unread("a dimension that no operand holds"));
+    assert!(boss.noted(SldprtLossCode::DesignExtrudeDraftSenseUnread));
+
+    // The second angle alone leaves the draft unread as well.
+    let boss = ended(&[("Depth", "10mm"), ("D4", "5deg")], None);
+    assert!(boss.unread("the draft of an extrude"));
+    assert_eq!(boss.unstated, Some(Unstated::Members));
+}
+
+#[test]
 fn a_draft_whose_text_is_no_angle_is_unread_unless_it_holds_the_depth() {
     let boss = ended(&[("D1", "10"), ("D3", "slope")], None);
     assert!(boss.extrude.native_options.is_empty());

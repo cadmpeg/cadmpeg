@@ -206,10 +206,12 @@ pub(in crate::design_v11) struct Document {
     pub(in crate::design_v11) sketches: super::super::sketch::Sketches,
     pub(in crate::design_v11) body_tails:
         Vec<crate::design::decode::body_reference_tails::TailBodyNodes>,
-    definitions: Vec<ProductDefinition>,
+    pub(in crate::design_v11) definitions: Vec<ProductDefinition>,
     pub(in crate::design_v11) occurrences: Vec<Occurrence>,
     /// The component of the first feature.
     pub(in crate::design_v11) component: Option<ProductDefinitionId>,
+    pub(in crate::design_v11) sketch_components:
+        HashMap<cadmpeg_ir::design::ids::SketchId, ProductDefinitionId>,
 }
 
 pub(in crate::design_v11) struct Stated {
@@ -244,6 +246,7 @@ impl Document {
             definitions: Vec::new(),
             occurrences: Vec::new(),
             component: None,
+            sketch_components: HashMap::new(),
         }
     }
 
@@ -421,6 +424,7 @@ impl Document {
             ));
         }
         read.tolerances = self.ir.tolerances;
+        read.sketch_components = self.sketch_components.clone();
         let mut features = [Feature {
             unstated: None,
             id: self.id(),
