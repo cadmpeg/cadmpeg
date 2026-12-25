@@ -180,7 +180,7 @@ use super::om::{
     RmFastLoadObjectId, RmFastLoadObjectIdTable, StoreHeader, StringValue,
 };
 use super::parasolid::{
-    parasolid_attribute_class_uses, parasolid_attribute_definitions,
+    parasolid_attribute_class_uses, parasolid_attribute_definitions, parasolid_attribute_facts,
     parasolid_attribute_field_names, parasolid_attribute_field_uses, parasolid_blend_bound_records,
     parasolid_chart_records, parasolid_deltas_events_from_records,
     parasolid_entity_51_numeric_uses, parasolid_entity_51_records, parasolid_entity_51_string_uses,
@@ -855,7 +855,8 @@ impl NativeModel {
         let parasolid_term_use_records = parasolid_term_use_records(streams, parsed)?;
         let parasolid_support_uv_records = parasolid_support_uv_records(streams)?;
         let parasolid_chart_records = parasolid_chart_records(streams)?;
-        let parasolid_attribute_definitions = parasolid_attribute_definitions(streams, parsed)?;
+        let attribute_facts = parasolid_attribute_facts(streams, parsed)?;
+        let parasolid_attribute_definitions = parasolid_attribute_definitions(&attribute_facts)?;
         let parasolid_entity_51_records = parasolid_entity_51_records(streams, parsed)?;
         let value_records = parasolid_entity_value_records_with_parsed(streams, Some(parsed))?;
         let parasolid_entity_52_integer_records = value_records.integers;
@@ -867,6 +868,7 @@ impl NativeModel {
         let parasolid_entity_62_unicode_records = value_records.unicode;
         let parasolid_field_names_records = parasolid_field_names_records(streams, parsed)?;
         let parasolid_attribute_field_names = parasolid_attribute_field_names(
+            &attribute_facts,
             &parasolid_attribute_definitions,
             &parasolid_field_names_records,
             &parasolid_entity_54_string_records,
