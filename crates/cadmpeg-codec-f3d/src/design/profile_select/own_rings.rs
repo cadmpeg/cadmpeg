@@ -36,6 +36,24 @@ pub(super) enum Coincident {
     /// than its entry counts can bound the ring with other pieces, or not bound
     /// it.
     AssumedWithChangedCurves,
+    /// As `AssumedWithChangedCurves`, and lines can run against their flags.
+    AssumedWithChangedCurvesAndLinesAgainstFlags,
+}
+
+impl Coincident {
+    pub(super) fn lines_against_flags(self) -> bool {
+        matches!(
+            self,
+            Self::AssumedWithLinesAgainstFlags | Self::AssumedWithChangedCurvesAndLinesAgainstFlags
+        )
+    }
+
+    pub(super) fn changed_curves(self) -> bool {
+        matches!(
+            self,
+            Self::AssumedWithChangedCurves | Self::AssumedWithChangedCurvesAndLinesAgainstFlags
+        )
+    }
 }
 
 pub(super) fn of_extrude(
@@ -287,17 +305,16 @@ fn region_of_named_pieces(
         ctx,
         ..
     } = resolution;
-    let stored = |flags| {
-        named_pieces::loops_of_rings(rings, sketch, entities, (tolerance, flags), work, ctx)
+    let flags = if coincident.lines_against_flags() {
+        named_pieces::Flags::LinesAgainst
+    } else {
+        named_pieces::Flags::WithLoop
     };
-    let traced = match coincident {
-        Coincident::AssumedWithChangedCurves => {
-            named_pieces::loops_of_changed_rings(rings, sketch, entities, tolerance, work, ctx)?
-        }
-        Coincident::AssumedWithLinesAgainstFlags => stored(named_pieces::Flags::FewLinesAgainst)?,
-        Coincident::Refused | Coincident::Assumed | Coincident::AssumedWithLengthenedLines => {
-            stored(named_pieces::Flags::WithLoop)?
-        }
+    let reading = (tolerance, flags);
+    let traced = if coincident.changed_curves() {
+        named_pieces::loops_of_changed_rings(rings, sketch, entities, reading, work, ctx)?
+    } else {
+        named_pieces::loops_of_rings(rings, sketch, entities, reading, work, ctx)?
     };
     let Some(traced) = traced else {
         return Ok(None);

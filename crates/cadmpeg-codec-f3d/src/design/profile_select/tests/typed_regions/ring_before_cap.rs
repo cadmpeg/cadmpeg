@@ -128,21 +128,27 @@ fn a_ring_with_a_changed_curve_is_read_with_a_loss() {
         .map(|(id, start, end)| (id, line(start, end)))
         .to_vec();
     shapes.push((121, line((0.0, -5.0), (4.0, -5.0))));
-    let mut ring = LEFT_PART.to_vec();
-    ring.push((121, 0, [1, 3]));
-    let bound = bind(&shapes, &[103, 106, 109, 112], &ring, false);
-    let ProfileRef::Planar(PlanarProfileRef::SketchRegions { regions, .. }) = &bound.profile else {
-        panic!("regions: {:?} {:?}", bound.profile, bound.losses);
-    };
-    assert_eq!(regions.len(), 1);
-    assert!(bound.inferred);
-    let codes = bound
-        .losses
-        .iter()
-        .map(|loss| loss.code.clone())
-        .collect::<Vec<_>>();
-    assert_eq!(
-        codes,
-        [F3dLossCode::FeatureProfileChangedCurveAssumed.kind()]
-    );
+    let direction = F3dLossCode::FeatureProfileLineDirectionAssumed;
+    let changed = F3dLossCode::FeatureProfileChangedCurveAssumed;
+    for (reversed, expected) in [
+        (0, vec![changed.kind()]),
+        (1, vec![direction.kind(), changed.kind()]),
+    ] {
+        let mut ring = LEFT_PART.to_vec();
+        ring[1].1 = reversed;
+        ring.push((121, 0, [1, 3]));
+        let bound = bind(&shapes, &[103, 106, 109, 112], &ring, false);
+        let ProfileRef::Planar(PlanarProfileRef::SketchRegions { regions, .. }) = &bound.profile
+        else {
+            panic!("regions: {:?} {:?}", bound.profile, bound.losses);
+        };
+        assert_eq!(regions.len(), 1);
+        assert!(bound.inferred);
+        let codes = bound
+            .losses
+            .iter()
+            .map(|loss| loss.code.clone())
+            .collect::<Vec<_>>();
+        assert_eq!(codes, expected);
+    }
 }
