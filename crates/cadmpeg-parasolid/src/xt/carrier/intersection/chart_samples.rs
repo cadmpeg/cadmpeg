@@ -89,6 +89,7 @@ impl ChartSamples {
             .map(|samples| Self { samples })
     }
 
+    /// Every model-space chart point in sample order.
     #[must_use]
     pub fn points(&self) -> Vec<Point3> {
         self.samples.iter().map(|sample| sample.0.get()).collect()
@@ -99,6 +100,7 @@ impl ChartSamples {
     pub(crate) fn len(&self) -> usize {
         self.samples.len()
     }
+    /// Every native chart parameter in sample order.
     #[must_use]
     pub fn parameters(&self) -> Vec<f64> {
         self.samples.iter().map(|sample| sample.1.get()).collect()
