@@ -45,6 +45,8 @@ impl PartialEq for CachedValueViews {
 
 impl Eq for CachedValueViews {}
 
+const COMPACT_PREFIX_STALE_FLAG: u8 = 0x04;
+
 /// One `7C05` entity-table record paired with a `7C09` object record.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "CatiaEntityRecordWire", into = "CatiaEntityRecordWire")]
@@ -176,12 +178,14 @@ impl CatiaEntityRecord {
         Some((class, [key(15), key(11)]))
     }
 
-    /// Whether the compact `7C06` definition prefix sets bit `0x04` (waiting
-    /// for an update).
+    /// Whether the compact `7C06` definition prefix sets
+    /// [`COMPACT_PREFIX_STALE_FLAG`] (waiting for an update).
     pub(crate) fn is_stale(&self) -> bool {
         let prefix = self.definition_prefix();
         crate::wire::tokens::compact_prefix(prefix, 0).is_some()
-            && prefix.get(1).is_some_and(|flags| flags & 0x04 != 0)
+            && prefix
+                .get(crate::layout::compact_definition_prefix_header::FLAGS)
+                .is_some_and(|flags| flags & COMPACT_PREFIX_STALE_FLAG != 0)
     }
 
     #[cfg(test)]
