@@ -461,6 +461,8 @@ impl<'a> Reader<'a> {
         }
     }
 
+    /// The sketch of the profile record, the whole result of a 3D sketch, or the
+    /// source sketch feature when the geometry of the profile was not read.
     pub(super) fn profile_feature<O: MemberOrder>(&mut self) -> Option<Selection<O>> {
         let record = self.profile_record()?;
         if let Some(sketch) = self.sketch(record) {
@@ -469,6 +471,11 @@ impl<'a> Reader<'a> {
         let feature = self.context.features.get(record)?.clone();
         if feature == self.feature.id {
             return None;
+        }
+        let mut spatial = self.context.spatial.iter();
+        let spatial = spatial.any(|sketch| sketch.sketch.owner == feature);
+        if spatial && self.context.precedes(&feature, &self.feature.id) {
+            return Some(Self::picked(PickTarget::FeatureResult(feature)));
         }
         let name = self.context.read.record_of_id(record)?.name.as_str();
         let pick = text(name, Some(NativeOwner::Feature(feature.clone())))?;
