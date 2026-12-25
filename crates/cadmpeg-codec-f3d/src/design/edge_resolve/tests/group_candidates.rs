@@ -8,12 +8,12 @@ use cadmpeg_core::serde_erase::json;
 
 fn fallback(
     selection: &mut GroupEdges,
-    group: &crate::records::topology::construction::DesignConstructionOperandGroup,
-    operands: &[crate::records::topology::edge_identity::DesignEdgeOperand],
-    identities: &[crate::records::topology::edge_identity::DesignEdgeIdentityOperand],
+    group: &cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup,
+    operands: &[cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeOperand],
+    identities: &[cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeIdentityOperand],
     boundaries: &std::collections::HashMap<
         &str,
-        &crate::records::topology::historical_context::AsmFaceBoundary,
+        &cadmpeg_f3d_native::records::topology::historical_context::AsmFaceBoundary,
     >,
     notes: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) {
@@ -32,8 +32,8 @@ fn partial(slots: &[i64], unresolved: &[&str]) -> GroupEdges {
 }
 
 fn transition_complete_group() -> (
-    [crate::records::topology::edge_identity::DesignEdgeOperand; 3],
-    [crate::records::topology::edge_identity::DesignEdgeIdentityOperand; 3],
+    [cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeOperand; 3],
+    [cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeIdentityOperand; 3],
 ) {
     let operands = [
         recipe_edge_operand(10, &[], &[101, 102]),
@@ -55,7 +55,7 @@ fn transition_complete_group() -> (
     (operands, identities)
 }
 
-fn hem_operand() -> crate::records::topology::edge_identity::DesignEdgeOperand {
+fn hem_operand() -> cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeOperand {
     let mut operand = recipe_edge_operand(10, &[63, 106, 110, 167], &[]);
     operand.recipe_reference_contexts = [None, Some(167), Some(106), Some(110)]
         .into_iter()
@@ -95,9 +95,9 @@ fn hem_group_selects_the_changed_edge_outside_the_support_boundaries() {
 }
 
 fn fragment_transition_group() -> (
-    Vec<crate::records::topology::edge_identity::DesignEdgeOperand>,
-    Vec<crate::records::topology::edge_identity::DesignEdgeIdentityOperand>,
-    Vec<crate::records::topology::historical_context::AsmFaceBoundary>,
+    Vec<cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeOperand>,
+    Vec<cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeIdentityOperand>,
+    Vec<cadmpeg_f3d_native::records::topology::historical_context::AsmFaceBoundary>,
 ) {
     let (mut operands, identities) = transition_complete_group();
     let program = [
@@ -144,7 +144,7 @@ fn complete_transition_selection_precedes_fragment_lane_singletons() {
         .try_set_members(
             [10, 11, 12]
                 .into_iter()
-                .map(|value| crate::records::identity::Located {
+                .map(|value| cadmpeg_f3d_native::records::identity::Located {
                     value,
                     offset: u64::from(value) * 11,
                 })
@@ -190,7 +190,7 @@ fn fragment_fallback_keeps_partial_edges_and_resolves_only_unresolved_members() 
         .try_set_members(
             [10, 11, 12]
                 .into_iter()
-                .map(|value| crate::records::identity::Located {
+                .map(|value| cadmpeg_f3d_native::records::identity::Located {
                     value,
                     offset: u64::from(value) * 11,
                 })
@@ -231,16 +231,16 @@ fn two_side_operand(
     record_index: u32,
     sides: [(&str, &[i64]); 2],
     deleted: &[i64],
-) -> crate::records::topology::edge_identity::DesignEdgeOperand {
+) -> cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeOperand {
     let mut operand = recipe_edge_operand(record_index, &[], &[]);
-    let side = || crate::records::topology::edge_recipe::DesignTopologyRecipeSide {
+    let side = || cadmpeg_f3d_native::records::topology::edge_recipe::DesignTopologyRecipeSide {
         header_value: 0,
         scalars: Vec::new(),
         payload_prefix: Vec::new(),
         entries: Vec::new(),
     };
     operand.recipe_structure = Some(
-        crate::records::topology::edge_recipe::DesignEdgeRecipeStructure {
+        cadmpeg_f3d_native::records::topology::edge_recipe::DesignEdgeRecipeStructure {
             root: 2,
             sides: vec![side(), side()],
         },
@@ -266,13 +266,13 @@ fn two_side_operand(
 }
 
 fn two_face_treatment_group(
-) -> crate::records::topology::construction::DesignConstructionOperandGroup {
+) -> cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup {
     let mut selection_group = group(2, 10);
     selection_group
         .try_set_members(
             [10, 11]
                 .into_iter()
-                .map(|value| crate::records::identity::Located {
+                .map(|value| cadmpeg_f3d_native::records::identity::Located {
                     value,
                     offset: u64::from(value) * 11,
                 })
@@ -283,7 +283,7 @@ fn two_face_treatment_group(
 }
 
 fn resolve_two_face_treatment(
-    operands: &[crate::records::topology::edge_identity::DesignEdgeOperand],
+    operands: &[cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeOperand],
 ) -> (GroupEdges, Vec<cadmpeg_ir::report::loss::LossNote>) {
     let group = two_face_treatment_group();
     let mut losses = Vec::new();
@@ -304,8 +304,8 @@ fn resolve_two_face_treatment(
     (selection, losses)
 }
 
-fn two_face_treatment_operands() -> [crate::records::topology::edge_identity::DesignEdgeOperand; 2]
-{
+fn two_face_treatment_operands(
+) -> [cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeOperand; 2] {
     [10, 11].map(|index| {
         two_side_operand(
             index,

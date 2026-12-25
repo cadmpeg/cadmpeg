@@ -3,14 +3,14 @@
 
 use std::collections::BTreeSet;
 
-use crate::history_records::HistoricalFaceSurface;
 use cadmpeg_core::decode::ResourceLimit;
+use cadmpeg_f3d_native::history_records::HistoricalFaceSurface;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::eval::finite_or_refusal;
 use cadmpeg_ir::math::{Point3, Vector3};
 
-use crate::history_records::AsmHistoricalTopology;
-use crate::records::topology::historical_context::DesignHistoricalFaceSupportContext;
+use cadmpeg_f3d_native::history_records::AsmHistoricalTopology;
+use cadmpeg_f3d_native::records::topology::historical_context::DesignHistoricalFaceSupportContext;
 
 const EPS_HISTORY_EDGE_TANGENT_NORMAL_SINE: f64 = 1.0e-9;
 

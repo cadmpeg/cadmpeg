@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
-fn wire_topology(free_vertex: bool) -> crate::history_records::AsmHistoricalTopology {
-    use crate::history_records::{
+fn wire_topology(free_vertex: bool) -> cadmpeg_f3d_native::history_records::AsmHistoricalTopology {
+    use cadmpeg_f3d_native::history_records::{
         AsmHistoricalCarrierBinding, AsmHistoricalEdge, AsmHistoricalRelation,
         AsmHistoricalTopology,
     };
@@ -40,7 +40,7 @@ fn wire_topology(free_vertex: bool) -> crate::history_records::AsmHistoricalTopo
 
 #[test]
 fn repeated_coedge_incidence_visits_each_edge_and_vertex_once() {
-    use crate::history_records::{AsmHistoricalCoedge, AsmHistoricalRelation};
+    use cadmpeg_f3d_native::history_records::{AsmHistoricalCoedge, AsmHistoricalRelation};
     use std::collections::BTreeSet;
 
     let mut topology = wire_topology(false);
@@ -50,12 +50,12 @@ fn repeated_coedge_incidence_visits_each_edge_and_vertex_once() {
         owner_ref: 4,
         member_refs: vec![5],
     });
-    topology
-        .face_surfaces
-        .push(crate::history_records::AsmHistoricalCarrierBinding {
+    topology.face_surfaces.push(
+        cadmpeg_f3d_native::history_records::AsmHistoricalCarrierBinding {
             entity: 4,
             carrier: 6,
-        });
+        },
+    );
     topology.loop_coedges.push(AsmHistoricalRelation {
         owner_ref: 5,
         member_refs: (100..200).collect(),
@@ -75,8 +75,8 @@ fn repeated_coedge_incidence_visits_each_edge_and_vertex_once() {
     assert_eq!(bodies, BTreeSet::from([1]));
 }
 
-fn wire_row_topology(bodies: i64) -> crate::history_records::AsmHistoricalTopology {
-    use crate::history_records::{
+fn wire_row_topology(bodies: i64) -> cadmpeg_f3d_native::history_records::AsmHistoricalTopology {
+    use cadmpeg_f3d_native::history_records::{
         AsmHistoricalCarrierBinding, AsmHistoricalEdge, AsmHistoricalRelation,
         AsmHistoricalTopology,
     };
@@ -163,7 +163,9 @@ fn body_queries_over_many_bodies_find_every_owner_of_each_entity() {
     }
 }
 
-fn shared_point_topology(bodies: i64) -> crate::history_records::AsmHistoricalTopology {
+fn shared_point_topology(
+    bodies: i64,
+) -> cadmpeg_f3d_native::history_records::AsmHistoricalTopology {
     let mut topology = wire_row_topology(bodies);
     let start = 100 * bodies - 96;
     let binding = topology
@@ -214,7 +216,7 @@ fn one_closure_walk_answers_every_query() {
         Some(expected.to_vec())
     );
 
-    let incomplete = crate::history_records::AsmHistoricalTopology {
+    let incomplete = cadmpeg_f3d_native::history_records::AsmHistoricalTopology {
         bodies: vec![1].into(),
         ..Default::default()
     };
@@ -226,7 +228,7 @@ fn one_closure_walk_answers_every_query() {
 
 #[test]
 fn the_last_row_of_a_repeated_key_binds_the_closure() {
-    use crate::history_records::AsmHistoricalCarrierBinding;
+    use cadmpeg_f3d_native::history_records::AsmHistoricalCarrierBinding;
 
     let mut topology = wire_topology(false);
     topology.vertex_points.insert(

@@ -273,8 +273,8 @@ class PackagingTierTests(unittest.TestCase):
             self.assertIn("[profile.dev.package.sha2]", text)
             self.assertIn("opt-level = 3", text)
             self.assertIn("[patch.crates-io]", text)
-            self.assertIn("cadmpeg-core = { path =", text)
-            self.assertNotIn("cadmpeg-codec-f3d = { path =", text)
+            self.assertIn('cadmpeg-core = { path = "cadmpeg-core-0.7.17" }', text)
+            self.assertIn('cadmpeg-codec-f3d = { path = "cadmpeg-codec-f3d-0.7.17" }', text)
 
     def test_unpacked_check_invokes_cargo_without_locked_and_sets_rustc_lock_env(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

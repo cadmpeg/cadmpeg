@@ -1,10 +1,10 @@
 use super::split_face_operation;
 use crate::design::decode::meta::unambiguous_design_primary_frames;
-use crate::records::feature::direction_frame::DesignDirectionFrame;
-use crate::records::sketch_placement::SketchPlacementMatrix;
 use crate::test_support::direction_frame::{push_locator, Locator};
 use crate::test_support::split_face::metadata;
 use crate::test_support::split_face::split_face_scope;
+use cadmpeg_f3d_native::records::feature::direction_frame::DesignDirectionFrame;
+use cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix;
 fn method_bytes(
     family: u32,
     projection: u8,
@@ -78,7 +78,7 @@ fn carrier_metadata(guid: &str, version: u32, secondary: &[(u64, u64)]) -> Vec<u
 fn decode_registered_carrier(
     bytes: &[u8],
     metadata: &[u8],
-) -> crate::records::feature::split_face::DesignSplitFaceOperation {
+) -> cadmpeg_f3d_native::records::feature::split_face::DesignSplitFaceOperation {
     let meta = crate::metastream::parse(metadata, "synthetic/MetaStream.dat").ok();
     let frames = meta
         .as_ref()
@@ -98,7 +98,7 @@ fn along_vector_inputs_are_complete_before_the_tail_of_their_carrier() {
     let mut bytes = carrier_bytes(false);
     bytes.splice(228..228, [0_u8; 5]);
     let meta = carrier_metadata(
-        crate::records::feature::work_geometry::POINT_DIRECTION_TYPE_GUID,
+        cadmpeg_f3d_native::records::feature::work_geometry::POINT_DIRECTION_TYPE_GUID,
         1,
         &[(55, 233)],
     );
@@ -161,7 +161,7 @@ fn along_vector_locators_of_a_version_one_carrier_give_an_assumed_frame() {
 fn carrier_input_budget_refusal_propagates() {
     let bytes = carrier_bytes(false);
     let metadata = carrier_metadata(
-        crate::records::feature::work_geometry::POINT_DIRECTION_TYPE_GUID,
+        cadmpeg_f3d_native::records::feature::work_geometry::POINT_DIRECTION_TYPE_GUID,
         1,
         &[(55, 228)],
     );

@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Exact thread construction scopes and thread payloads.
 
-use crate::bytes::{lp_utf16_bounded, typed_local_reference, TYPED_LOCAL_REFERENCE_LEN};
 use crate::layout::marked_thread_hole_companion_flags as marked_flags;
 use crate::layout::thread_compact_construction_tail as thread_compact_tail;
 use crate::layout::thread_compact_hole_owners_prefix as hole_owners;
@@ -17,12 +16,15 @@ use crate::layout::thread_standard_construction_tail as thread_tail;
 use crate::layout::thread_standard_legacy_construction_tail as thread_standard_legacy_tail;
 use crate::layout::thread_standard_scope_prefix as thread_standard;
 use crate::layout::thread_standard_typed_owners_trailer as typed_owners_trailer;
-use crate::records::feature::scope;
-use crate::records::feature::scope::DesignParameterScope;
-use crate::records::feature::thread;
-use crate::records::feature::thread::DesignThreadConstruction;
-use crate::records::feature::thread::DesignThreadForm;
 use cadmpeg_core::decode::View;
+use cadmpeg_f3d_native::bytes::{
+    lp_utf16_bounded, typed_local_reference, TYPED_LOCAL_REFERENCE_LEN,
+};
+use cadmpeg_f3d_native::records::feature::scope;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::feature::thread;
+use cadmpeg_f3d_native::records::feature::thread::DesignThreadConstruction;
+use cadmpeg_f3d_native::records::feature::thread::DesignThreadForm;
 use cadmpeg_ir::report::loss::LossNote;
 
 #[derive(Debug, Clone, Copy)]
@@ -141,7 +143,7 @@ pub(super) fn thread_construction_loss(
 pub(super) fn exact_thread_construction(
     bytes: &[u8],
     scope: &DesignParameterScope,
-    owners: &[crate::records::parameters::DesignParameterOwner],
+    owners: &[cadmpeg_f3d_native::records::parameters::DesignParameterOwner],
 ) -> Result<DesignThreadConstruction, ThreadRefusal> {
     if scope.kind() != scope::DesignFeatureKind::Thread {
         return Err(ThreadRefusal::NotThread);
@@ -201,7 +203,7 @@ pub(super) fn exact_thread_construction(
 fn thread_references_hold(
     bytes: &[u8],
     scope: &DesignParameterScope,
-    owners: &[crate::records::parameters::DesignParameterOwner],
+    owners: &[cadmpeg_f3d_native::records::parameters::DesignParameterOwner],
     prefix_form: &ThreadPrefix,
     designation_at: usize,
     construction: &mut DesignThreadConstruction,
@@ -313,7 +315,7 @@ fn thread_references_hold(
 fn extended_standard_face_groups(
     bytes: &[u8],
     scope: &DesignParameterScope,
-    owners: &[crate::records::parameters::DesignParameterOwner],
+    owners: &[cadmpeg_f3d_native::records::parameters::DesignParameterOwner],
     designation_at: usize,
     entries: usize,
 ) -> Option<Vec<u32>> {
@@ -765,7 +767,7 @@ pub(super) fn parse_thread_payload(
                 let reference_offset = trailer_offset.checked_add(1)?;
                 let record_index =
                     std::num::NonZeroU32::new(View::u32_le_at(bytes, reference_offset)?)?;
-                let reference = crate::records::identity::Located {
+                let reference = cadmpeg_f3d_native::records::identity::Located {
                     value: record_index,
                     offset: u64::try_from(reference_offset).ok()?,
                 };
@@ -796,7 +798,7 @@ pub(super) fn parse_thread_payload(
             return None;
         }
         Some(DesignThreadConstruction {
-            angle: crate::records::feature::thread::DesignThreadAngle::SIXTY,
+            angle: cadmpeg_f3d_native::records::feature::thread::DesignThreadAngle::SIXTY,
             form,
             class: cadmpeg_core::text::NonBlankString::new(expected_form.class())?,
             designation_offset: u64::try_from(designation_at).ok()?,

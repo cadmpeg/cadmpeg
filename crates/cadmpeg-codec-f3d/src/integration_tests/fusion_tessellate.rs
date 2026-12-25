@@ -168,14 +168,14 @@ fn a_converted_produced_body_leaves_an_empty_collection() {
 
 fn tessellation(
     bytes: &'static [u8],
-) -> crate::records::feature::mesh_tessellation::DesignMeshTessellation {
+) -> cadmpeg_f3d_native::records::feature::mesh_tessellation::DesignMeshTessellation {
     let result = super::corpus_decode(bytes);
     tessellation_record(result.ir())
 }
 
 fn tessellation_record(
     ir: &cadmpeg_ir::CadIr,
-) -> crate::records::feature::mesh_tessellation::DesignMeshTessellation {
+) -> cadmpeg_f3d_native::records::feature::mesh_tessellation::DesignMeshTessellation {
     let native = crate::test_support::native_fixture::f3d_native(ir);
     let mut scopes = native
         .design_parameter_scopes
@@ -274,8 +274,8 @@ fn a_later_mesh_operation_takes_the_produced_body() {
             let later = candidates.next().expect("later mesh operation");
             assert!(candidates.next().is_none());
             assert_eq!(
-                crate::ids::native_stream(&producer.id),
-                crate::ids::native_stream(&later.id)
+                cadmpeg_f3d_native::ids::native_stream(&producer.id),
+                cadmpeg_f3d_native::ids::native_stream(&later.id)
             );
             let [source] = later.mesh_sources.as_slice() else {
                 panic!("one mesh source: {tag}");

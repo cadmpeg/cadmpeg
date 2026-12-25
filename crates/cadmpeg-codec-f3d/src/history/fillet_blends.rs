@@ -12,11 +12,13 @@ use super::treatment_candidates::shared_support_edges;
 use crate::design::edge_resolve::group_edges::{
     GroupEdges, Treatment, TreatmentSet, TreatmentSize,
 };
-use crate::history_records::fast_map::{FastMap, FastSet};
-use crate::history_records::keyed_rows::unique_rows;
-use crate::history_records::surface_rows::StateRows;
-use crate::history_records::{AsmHistoricalTopology, AsmHistoricalTransition, AsmHistory};
 use crate::loss::F3dLossCode;
+use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
+use cadmpeg_f3d_native::history_records::keyed_rows::unique_rows;
+use cadmpeg_f3d_native::history_records::surface_rows::StateRows;
+use cadmpeg_f3d_native::history_records::{
+    AsmHistoricalTopology, AsmHistoricalTransition, AsmHistory,
+};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -495,7 +497,8 @@ pub(super) fn agrees(edges: &GroupEdges, previous_state_id: i64, slots: &[i64]) 
 
 pub(super) fn replaceable<'a>(
     set: &TreatmentSet<'a>,
-) -> Option<&'a crate::records::topology::construction::DesignConstructionOperandGroup> {
+) -> Option<&'a cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup>
+{
     let replaced = match &set.edges {
         GroupEdges::Unread => true,
         GroupEdges::State { unresolved, .. } => !unresolved.is_empty(),
@@ -793,7 +796,7 @@ pub(crate) fn bind_treatment_edges(
                             .apply_topology_without_envelopes(&mut next)
                             .ok()?;
                         (history.topology_scope
-                            != crate::history_records::AsmTopologyScope::Retained
+                            != cadmpeg_f3d_native::history_records::AsmTopologyScope::Retained
                             || next.has_retained_rows())
                         .then_some(next)
                     });

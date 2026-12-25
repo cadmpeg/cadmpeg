@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::plane_of_face;
-use crate::history_records::{
+use cadmpeg_f3d_native::history_records::{
     AsmHistoricalCarrierBinding, AsmHistoricalPlane, AsmHistoricalTopology,
 };
 use cadmpeg_ir::math::{Point3, Vector3};

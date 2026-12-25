@@ -4,8 +4,8 @@ use super::{bind_sketch_text_extrude_profiles, SketchTextExtrudeCandidate, Sketc
 use crate::design::profiles::{PlanarProfileRef, ProfileRef};
 use crate::design::sketches::{SketchEntity, SketchGeometry};
 use crate::loss::F3dLossCode;
-use crate::records::feature::scope::{DesignParameterScope, DesignScopePayload};
-use crate::records::sketch_geometry::SketchText;
+use cadmpeg_f3d_native::records::feature::scope::{DesignParameterScope, DesignScopePayload};
+use cadmpeg_f3d_native::records::sketch_geometry::SketchText;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::math::Point2;
 

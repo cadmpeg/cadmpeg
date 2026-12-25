@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::{decode_slots, Binder, Slots, Statistics, MAX_HISTORY_BINDING_WORK};
-use crate::history_records::archive::HistoricalRecordArchive;
 use cadmpeg_asm::sab::{Record, Token};
 use cadmpeg_core::decode::{work_units, DecodeArena, DecodeContext, DecodePolicy, WorkBudget};
+use cadmpeg_f3d_native::history_records::archive::HistoricalRecordArchive;
 use std::collections::BTreeMap;
 
 fn record(slot: i64, name: &str, tokens: Vec<Token>) -> Record {
@@ -187,7 +187,7 @@ fn compare_step(
         .map(|(&slot, record)| (slot, record.clone()))
         .collect();
     let versions_a: BTreeMap<i64, i64> = a.keys().map(|&slot| (slot, slot)).collect();
-    let versions_a_fast: crate::history_records::fast_map::FastMap<i64, i64> =
+    let versions_a_fast: cadmpeg_f3d_native::history_records::fast_map::FastMap<i64, i64> =
         versions_a.iter().map(|(&k, &v)| (k, v)).collect();
     let mut versions_b = BTreeMap::new();
     for (&slot, record) in b {
@@ -199,7 +199,7 @@ fn compare_step(
         archive.insert(revision, record.clone());
         versions_b.insert(slot, revision);
     }
-    let versions_b_fast: crate::history_records::fast_map::FastMap<i64, i64> =
+    let versions_b_fast: cadmpeg_f3d_native::history_records::fast_map::FastMap<i64, i64> =
         versions_b.iter().map(|(&k, &v)| (k, v)).collect();
     let work = WorkBudget::new(MAX_HISTORY_BINDING_WORK);
     let mut binder = Binder::new(&archive, saved_limit, &work);
@@ -234,12 +234,12 @@ fn compare_step(
     .unwrap();
     assert_eq!(actual.as_ref().map(|_| previous.materialize()), expected);
     if let Some(expected) = expected.as_ref() {
-        let old_snapshot = || crate::history_records::AsmStateSnapshot {
+        let old_snapshot = || cadmpeg_f3d_native::history_records::AsmStateSnapshot {
             state_id: 1,
             topology: expected,
             versions: &versions_b,
         };
-        let full_new_snapshot = || crate::history_records::AsmStateSnapshot {
+        let full_new_snapshot = || cadmpeg_f3d_native::history_records::AsmStateSnapshot {
             state_id: 2,
             topology: &full_previous,
             versions: &versions_a,
@@ -347,9 +347,9 @@ fn unreached_record_with_cyclic_or_deep_subtype_reference_hits_nesting_limit() {
         .iter()
         .map(|(&slot, record)| (slot, record.clone()))
         .collect();
-    let versions_a: crate::history_records::fast_map::FastMap<i64, i64> =
+    let versions_a: cadmpeg_f3d_native::history_records::fast_map::FastMap<i64, i64> =
         a.keys().map(|&slot| (slot, slot)).collect();
-    let mut versions_b = crate::history_records::fast_map::FastMap::default();
+    let mut versions_b = cadmpeg_f3d_native::history_records::fast_map::FastMap::default();
     for (&slot, rec) in &b {
         let rev = if slot == 41 { 1041 } else { slot };
         archive.insert(rev, rec.clone());
@@ -562,7 +562,7 @@ fn step_plans_stop_at_the_work_left() {
     let mut archive: HistoricalRecordArchive = a.clone().into_iter().collect();
     archive.insert(110, b[&10].clone());
     archive.insert(40, b[&40].clone());
-    let older: crate::history_records::fast_map::FastMap<i64, i64> =
+    let older: cadmpeg_f3d_native::history_records::fast_map::FastMap<i64, i64> =
         a.keys().map(|&slot| (slot, slot)).collect();
     let mut newer = older.clone();
     newer.extend([(10, 110), (40, 40)]);
@@ -615,17 +615,22 @@ fn saved_container_before_later_body_binds_in_key_order() {
     let policy = DecodePolicy::desktop();
     let (ctx, _) = DecodeContext::from_root_bytes(&bytes, &arena, &policy).unwrap();
     let input: Vec<_> = records.values().cloned().collect();
-    let decoded =
-        crate::brep::decode_history_topology(&ctx, &input, &bytes, crate::ids::ID_FORMAT).unwrap();
+    let decoded = crate::brep::decode_history_topology(
+        &ctx,
+        &input,
+        &bytes,
+        cadmpeg_f3d_native::ids::ID_FORMAT,
+    )
+    .unwrap();
     let topology = super::historical_topology_with_tags(&decoded)
         .unwrap()
         .unwrap();
     assert_eq!(topology.bodies, vec![1, 40, 100]);
     assert!(super::IndexedTopology::ordered(&topology));
     let versions: BTreeMap<i64, i64> = records.keys().map(|&slot| (slot, slot)).collect();
-    let versions_fast: crate::history_records::fast_map::FastMap<i64, i64> =
+    let versions_fast: cadmpeg_f3d_native::history_records::fast_map::FastMap<i64, i64> =
         versions.iter().map(|(&k, &v)| (k, v)).collect();
-    let snapshot = crate::history_records::AsmStateSnapshot {
+    let snapshot = cadmpeg_f3d_native::history_records::AsmStateSnapshot {
         state_id: 1,
         topology: &topology,
         versions: &versions,
@@ -763,7 +768,7 @@ fn dense_slot_interner_handles_sparse_and_negative_slots() {
             .collect::<Vec<_>>(),
         vec![neg_slot, 20, 10, sparse_face]
     );
-    let versions: crate::history_records::fast_map::FastMap<i64, i64> =
+    let versions: cadmpeg_f3d_native::history_records::fast_map::FastMap<i64, i64> =
         records.keys().map(|&s| (s, s)).collect();
     binder
         .update(&records.keys().copied().collect(), &versions)
@@ -808,8 +813,8 @@ fn mark_set_handles_generation_wraparound() {
 
 #[test]
 fn over_budget_and_parallel_refusal_parity() {
-    use crate::history_records::AsmDeltaState;
     use cadmpeg_asm::history::{DeltaStateView, EntityChange};
+    use cadmpeg_f3d_native::history_records::AsmDeltaState;
 
     let mut records = fixture();
     for slot in (4..10).chain(18..20) {
@@ -904,7 +909,7 @@ fn over_budget_and_parallel_refusal_parity() {
         super::Planned::OverBudget
     ));
 
-    let cached = crate::history_records::CachedRecordArchive {
+    let cached = cadmpeg_f3d_native::history_records::CachedRecordArchive {
         archive,
         active_count,
         archived_ids,
@@ -932,7 +937,7 @@ fn over_budget_and_parallel_refusal_parity() {
 #[test]
 fn build_container_units_matches_serial_container_unit() {
     let mut records = BTreeMap::new();
-    let mut versions = crate::history_records::fast_map::FastMap::default();
+    let mut versions = cadmpeg_f3d_native::history_records::fast_map::FastMap::default();
     let mut body_slots = Vec::new();
     for i in 0_i64..20 {
         let body = 1 + i * 10;
@@ -946,7 +951,7 @@ fn build_container_units_matches_serial_container_unit() {
         versions.insert(shell, shell);
         body_slots.push(body);
     }
-    let archive: crate::history_records::archive::HistoricalRecordArchive =
+    let archive: cadmpeg_f3d_native::history_records::archive::HistoricalRecordArchive =
         records.into_iter().collect();
     let all_slots: Slots = versions.keys().copied().collect();
     let budget = cadmpeg_core::decode::WorkBudget::new(4096);
@@ -1017,7 +1022,7 @@ fn plan_steps_parallel_matches_serial_and_handles_over_budget() {
             records: Vec::new(),
         });
     }
-    let archive: crate::history_records::archive::HistoricalRecordArchive =
+    let archive: cadmpeg_f3d_native::history_records::archive::HistoricalRecordArchive =
         records.into_iter().collect();
     let subtypes = cadmpeg_asm::nurbs::toks::SubtypeTable::from_records(&[]);
     let full_work = WorkBudget::new(MAX_HISTORY_BINDING_WORK);

@@ -7,7 +7,7 @@ use crate::design::sketches::{
     SketchConstraintDefinition, SketchEntity, SketchGeometry, SpatialSketchConstraintDefinition,
     SpatialSketchEntity, SpatialSketchGeometry,
 };
-use crate::records::sketch_relations::SketchConstraintKind;
+use cadmpeg_f3d_native::records::sketch_relations::SketchConstraintKind;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::design::stated_relation::SketchLocus;
 use cadmpeg_ir::math::planar::segment::PlanarSegment;

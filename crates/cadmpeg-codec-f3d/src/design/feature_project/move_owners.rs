@@ -1,17 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::ids::native_stream;
-use crate::records::feature::scope::DesignParameterScope;
-use crate::records::parameters::DesignParameterOwner;
+use cadmpeg_f3d_native::ids::native_stream;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::parameters::DesignParameterOwner;
 
 const EPS_MOVE_PARAMETER_AGREEMENT: f64 = 1.0e-9;
 
 pub(crate) fn move_parameter_owners<'a>(
     scope: &DesignParameterScope,
-    operation: &crate::records::feature::direct_face::DesignMoveOperation,
+    operation: &cadmpeg_f3d_native::records::feature::direct_face::DesignMoveOperation,
     owners: impl IntoIterator<Item = &'a DesignParameterOwner>,
 ) -> Option<(Vec<u32>, bool)> {
-    use crate::records::feature::direct_face::DesignMoveForm;
+    use cadmpeg_f3d_native::records::feature::direct_face::DesignMoveForm;
 
     let stream = native_stream(&scope.id)?;
     let mut values = owners

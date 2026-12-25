@@ -17,7 +17,7 @@ fn sketch_point_selection(identity: &[u8]) -> Vec<u8> {
 
 #[test]
 fn direct_sketch_point_selection_reads_the_compact_identity() {
-    use crate::records::feature::work_geometry::DesignWorkPointSketchPointIdentityForm;
+    use cadmpeg_f3d_native::records::feature::work_geometry::DesignWorkPointSketchPointIdentityForm;
     let selection = parse_work_point_sketch_point_frame(
         &sketch_point_selection(&compact_identity(304, 110)),
         100,

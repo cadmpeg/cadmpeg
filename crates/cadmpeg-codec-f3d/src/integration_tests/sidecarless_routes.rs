@@ -188,7 +188,7 @@ fn a_native_table_is_written_and_not_omitted_on_both_routes() {
         f3d_native(ir)
             .design_configurations
             .iter()
-            .flat_map(crate::records::configuration::DesignConfiguration::tables)
+            .flat_map(cadmpeg_f3d_native::records::configuration::DesignConfiguration::tables)
             .flat_map(|table| table.rows.clone())
             .collect::<Vec<_>>()
     };

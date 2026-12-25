@@ -2,10 +2,10 @@
 //! The history states that the features of a Design stream leave, in authored
 //! order.
 
-use crate::history_records::states::StateLookup;
-use crate::history_records::AsmHistory;
-use crate::ids::native_stream;
-use crate::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::history_records::states::StateLookup;
+use cadmpeg_f3d_native::history_records::AsmHistory;
+use cadmpeg_f3d_native::ids::native_stream;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 use std::collections::{HashMap, HashSet};
 
 #[cfg(test)]

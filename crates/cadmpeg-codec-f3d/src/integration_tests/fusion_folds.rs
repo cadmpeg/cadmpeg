@@ -7,10 +7,10 @@ use std::io::Cursor;
 use cadmpeg_ir::{Codec, DecodeOptions};
 use serde_json::Value;
 
-use crate::records::feature::scope::DesignParameterScope;
 use crate::test_support::design_facts::{feature, operation, picks, rows, scalar, wire};
 use crate::test_support::native_fixture::f3d_native;
 use crate::F3dCodec;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 
 const FORWARD: &[u8] = include_bytes!("../../../../corpus/f3d/fold_two_angles.f3d");
 const REVERSED: &[u8] = include_bytes!("../../../../corpus/f3d/fold_two_angles_rev.f3d");

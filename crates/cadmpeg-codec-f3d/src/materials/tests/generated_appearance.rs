@@ -19,7 +19,7 @@ fn an_entity_that_only_the_act_table_names_gives_its_channels_to_the_binding() {
         .unwrap()
         .remove("channel_entity_id_offset")
         .unwrap();
-    let entity: crate::records::act::ActEntity = json::from_value(entity).unwrap();
+    let entity: cadmpeg_f3d_native::records::act::ActEntity = json::from_value(entity).unwrap();
     crate::test_support::zip_fixture::with_scan(&f3d, |scan| {
         let ctx = cadmpeg_core::decode::test_support::service_decode_context();
         let assets = crate::materials::decode_assets(&ctx, scan).unwrap();
@@ -121,7 +121,7 @@ fn decode_transfers_generated_protein_appearance() {
     );
     assert_eq!(
         f3d_native(result.ir()).act_component_links[0].registry_flag,
-        crate::records::act::ActRegistryFlag::On
+        cadmpeg_f3d_native::records::act::ActRegistryFlag::On
     );
     assert_eq!(
         Some(f3d_native(result.ir()).act_entities[0].channel_class_tag()),
@@ -151,7 +151,7 @@ fn decode_transfers_generated_protein_appearance() {
     assert_eq!(f3d_native(result.ir()).construction_recipes.len(), 1);
     assert_eq!(
         f3d_native(result.ir()).construction_recipes[0].kind,
-        crate::records::recipes::ConstructionRecipeKind::Body
+        cadmpeg_f3d_native::records::recipes::ConstructionRecipeKind::Body
     );
     assert_eq!(
         f3d_native(result.ir()).construction_recipes[0]
@@ -177,7 +177,7 @@ fn decode_transfers_generated_protein_appearance() {
         .any(|reference| {
             reference.value == 440
                 && reference.kind
-                    == crate::records::references::PersistentReferenceKind::CurvePrimary
+                    == cadmpeg_f3d_native::records::references::PersistentReferenceKind::CurvePrimary
         }));
     assert_eq!(f3d_native(result.ir()).lost_edge_references.len(), 1);
     assert_eq!(
@@ -226,7 +226,7 @@ fn decode_transfers_generated_protein_appearance() {
     assert!(sketch_header.optional_slot_present);
     assert_eq!(
         sketch_header.module(),
-        Some(crate::records::entity_header::DESIGN_MODULE_SKETCH)
+        Some(cadmpeg_f3d_native::records::entity_header::DESIGN_MODULE_SKETCH)
     );
     assert_eq!(
         sketch_header
@@ -265,7 +265,7 @@ fn decode_transfers_generated_protein_appearance() {
     );
     assert_eq!(
         f3d_native(result.ir()).sketch_relations[0].constraint_kinds(),
-        [crate::records::sketch_relations::SketchConstraintKind::Parallel]
+        [cadmpeg_f3d_native::records::sketch_relations::SketchConstraintKind::Parallel]
     );
     assert_eq!(
         f3d_native(result.ir()).sketch_relations[0].unknown_constraint_bits(),
@@ -314,12 +314,12 @@ fn decode_transfers_generated_protein_appearance() {
     );
     assert!(matches!(
         f3d_native(result.ir()).sketch_curve_identities[0].geometry,
-        Some(crate::records::sketch_geometry::SketchCurveGeometry::Arc { radius, .. })
+        Some(cadmpeg_f3d_native::records::sketch_geometry::SketchCurveGeometry::Arc { radius, .. })
             if radius.get() == 30.0
     ));
     assert!(matches!(
         &f3d_native(result.ir()).sketch_curve_identities[1].geometry,
-        Some(crate::records::sketch_geometry::SketchCurveGeometry::Nurbs {
+        Some(cadmpeg_f3d_native::records::sketch_geometry::SketchCurveGeometry::Nurbs {
             carrier_reference: Some(42),
             geometry,
             ..
@@ -468,13 +468,13 @@ fn synthetic_rgba_f3d(
         BODY_MAP_CARRIER_BASE_TYPE_GUID, BODY_MAP_CARRIER_TYPE_GUID, BODY_MAP_CARRIER_TYPE_VERSION,
         GENERATED_BODY_MAP_ZERO_PREFIX_LEN,
     };
-    use crate::records::entity_header::DESIGN_MODULE_BODY;
-    use crate::records::presentation::{
+    use crate::test_support::{lp_ascii, lp_utf16, push_reference_u64};
+    use cadmpeg_f3d_native::records::entity_header::DESIGN_MODULE_BODY;
+    use cadmpeg_f3d_native::records::presentation::{
         APPEARANCE_LIBRARY_ID, BODY_PRESENTATION_BASE_TYPE_GUID, BODY_PRESENTATION_TYPE_GUID,
         BODY_PRESENTATION_TYPE_VERSION, BODY_SCENE_NODE_TYPE_GUID, BODY_SCENE_NODE_TYPE_VERSION,
         BREP_CONTAINER_TYPE_GUID, BREP_CONTAINER_TYPE_VERSION, PHYSICAL_MATERIAL_LIBRARY_ID,
     };
-    use crate::test_support::{lp_ascii, lp_utf16, push_reference_u64};
 
     let mut bulk = Vec::new();
     let mut records = Vec::new();

@@ -13,10 +13,10 @@ use serde_json::{Map, Value};
 use crate::design::configurations::{
     CellValue, ColumnRecords, ConfigurationTargets, OwnFeature, OwnParameter, ParameterCell,
 };
-use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
-use crate::records::parameters::{DesignParameter, DesignParameterOwner};
 use crate::test_support::{indexed_header, lp_ascii, lp_utf16};
 use crate::F3dCodec;
+use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use cadmpeg_f3d_native::records::parameters::{DesignParameter, DesignParameterOwner};
 
 pub(crate) fn unsourced(ir: &CadIr) -> CadIr {
     let mut ir = ir.clone();
@@ -306,7 +306,7 @@ pub(crate) fn set_active_row(ir: &mut cadmpeg_ir::CadIr, row_id: &str) {
     crate::test_support::native_fixture::update_f3d_native(ir, |native| {
         native.design_configurations[0]
             .set_active_row(
-                crate::records::configuration::DesignConfigurationActiveRow {
+                cadmpeg_f3d_native::records::configuration::DesignConfigurationActiveRow {
                     record_index: ROOT_RECORD,
                     table_id: "1".into(),
                     row_id: row_id.into(),
@@ -419,9 +419,9 @@ impl Natives {
 
     pub(crate) fn attach(
         &mut self,
-        documents: &[crate::records::configuration::DesignConfiguration],
+        documents: &[cadmpeg_f3d_native::records::configuration::DesignConfiguration],
     ) {
-        let mut native = crate::native::F3dNative {
+        let mut native = cadmpeg_f3d_native::native::F3dNative {
             design_configurations: documents.to_vec(),
             design_parameters: self.parameters.clone(),
             design_parameter_owners: self.owners.clone(),
@@ -533,7 +533,7 @@ impl ColumnRecords for NeutralTargets<'_> {
     fn parameter(
         &self,
         _column: &str,
-        target: &crate::records::configuration::table::ColumnTarget,
+        target: &cadmpeg_f3d_native::records::configuration::table::ColumnTarget,
     ) -> Option<(ParameterId, Option<Quantity>)> {
         let id = crate::record_ids::neutral_parameter_id(self.targets.parameter(target)?);
         let parameter = self

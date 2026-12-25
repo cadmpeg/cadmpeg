@@ -4,8 +4,6 @@
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::index_from_u32;
 
-use crate::bytes::lp_ascii_filtered_view;
-use crate::bytes::property_block::PropertyBlock;
 use crate::container::ContainerScan;
 use crate::design::construction_recipe_family_name_len;
 use crate::design::decode::meta::{
@@ -14,12 +12,17 @@ use crate::design::decode::meta::{
 use crate::design::decode::scopes::position::has_no_references;
 use crate::design::decode::scopes::shared_frames::marked_record_reference;
 use crate::design::decode::text::design_record_id;
-use crate::ids::native_stream;
 use crate::layout::design_parameter_wide_expression_trailer as wide_trailer;
 use crate::layout::dimension_annotation_absent_metadata as annotation_absent_metadata;
 use crate::layout::grouped_recipe_reference_prefix as grouped_recipe;
 use crate::metastream::{indexed_record_offsets, next_indexed_record_offset};
-use crate::records::{
+use cadmpeg_core::decode::u64_from_index;
+use cadmpeg_core::decode::View;
+use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::bytes::lp_ascii_filtered_view;
+use cadmpeg_f3d_native::bytes::property_block::PropertyBlock;
+use cadmpeg_f3d_native::ids::native_stream;
+use cadmpeg_f3d_native::records::{
     decal::DesignRecordHeader,
     dimensions::{
         DesignDimensionAnnotationFrame, DesignDimensionAnnotationOperand, DesignDimensionLocus,
@@ -37,9 +40,6 @@ use crate::records::{
     sketch_placement::DesignSketchPlacement,
     topology::edge_identity::DesignEdgeOperand,
 };
-use cadmpeg_core::decode::u64_from_index;
-use cadmpeg_core::decode::View;
-use cadmpeg_core::CodecError;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::num::NonZeroU32;
 use std::ops::Range;
@@ -232,7 +232,8 @@ pub(crate) fn decode_dimension_recipe_records(
             };
             let prefix_bytes = prefix_bytes.to_vec();
             let class_tag = class_tag.to_owned();
-            let Ok(class_tag) = crate::records::references::DesignClassTag::try_from(class_tag)
+            let Ok(class_tag) =
+                cadmpeg_f3d_native::records::references::DesignClassTag::try_from(class_tag)
             else {
                 continue;
             };
@@ -319,10 +320,11 @@ const STANDARD_PREFIX_FORM: u32 = 3;
 
 pub(crate) fn one_reference_per_operand(
     prefix: &[u8],
-    references: &[crate::records::dimensions::DesignRecipeReference],
+    references: &[cadmpeg_f3d_native::records::dimensions::DesignRecipeReference],
 ) -> bool {
     View::u32_le_at(prefix, 14) == Some(STANDARD_PREFIX_FORM)
-        && crate::records::dimensions::reference_lanes(references).len() == references.len()
+        && cadmpeg_f3d_native::records::dimensions::reference_lanes(references).len()
+            == references.len()
         && references
             .windows(2)
             .all(|pair| pair[0].selector_offset != pair[1].selector_offset)
@@ -331,7 +333,7 @@ pub(crate) fn one_reference_per_operand(
 pub(crate) fn decode_recipe_references(
     prefix: &[u8],
     prefix_offset: u64,
-) -> Vec<crate::records::dimensions::DesignRecipeReference> {
+) -> Vec<cadmpeg_f3d_native::records::dimensions::DesignRecipeReference> {
     if prefix
         .get(..10)
         .is_none_or(|bytes| bytes.iter().any(|byte| *byte != 0))
@@ -387,7 +389,7 @@ fn counted_operand_starts(prefix: &[u8]) -> Option<HashMap<usize, usize>> {
 fn decode_standard_recipe_references(
     prefix: &[u8],
     prefix_offset: u64,
-) -> Vec<crate::records::dimensions::DesignRecipeReference> {
+) -> Vec<cadmpeg_f3d_native::records::dimensions::DesignRecipeReference> {
     if View::u32_le_at(prefix, 22).is_none_or(|value| value == 0) {
         return Vec::new();
     }
@@ -445,7 +447,7 @@ fn decode_standard_recipe_references(
 fn decode_paired_recipe_references(
     prefix: &[u8],
     prefix_offset: u64,
-) -> Vec<crate::records::dimensions::DesignRecipeReference> {
+) -> Vec<cadmpeg_f3d_native::records::dimensions::DesignRecipeReference> {
     const MINIMUM_PAIR_SIZE: usize = 42;
 
     let Some(pair_count) = View::u32_le_at(prefix, 18).map(index_from_u32) else {
@@ -513,7 +515,7 @@ fn decode_grouped_recipe_references(
     prefix: &[u8],
     prefix_offset: u64,
     group_count: usize,
-) -> Vec<crate::records::dimensions::DesignRecipeReference> {
+) -> Vec<cadmpeg_f3d_native::records::dimensions::DesignRecipeReference> {
     const MINIMUM_PACKED_OPERAND_SIZE: usize = 17;
     const GROUP_COUNT_WORD_SIZE: usize = 4;
 
@@ -703,7 +705,7 @@ fn scan_recipe_reference_operand<'a>(
 }
 
 struct DecodedRecipeReferenceOperand {
-    references: Vec<crate::records::dimensions::DesignRecipeReference>,
+    references: Vec<cadmpeg_f3d_native::records::dimensions::DesignRecipeReference>,
     next: usize,
 }
 
@@ -726,7 +728,7 @@ fn decode_recipe_reference_operand(
         let design_reference_offset =
             prefix_offset.checked_add(u64::try_from(design_reference_at).ok()?)?;
         let token_copy = scanned.token.to_owned();
-        let reference = crate::records::dimensions::DesignRecipeReference {
+        let reference = cadmpeg_f3d_native::records::dimensions::DesignRecipeReference {
             selector: i64::from(scanned.selector),
             selector_offset,
             token: token_copy,
@@ -826,7 +828,10 @@ fn recipe_reference_suffix(bytes: &[u8]) -> bool {
 }
 
 pub(crate) struct RecipeTags<'a> {
-    by_reference: crate::history_records::fast_map::FastMap<i64, Vec<&'a PersistentSubentityTag>>,
+    by_reference: cadmpeg_f3d_native::history_records::fast_map::FastMap<
+        i64,
+        Vec<&'a PersistentSubentityTag>,
+    >,
     discriminated: HashSet<&'a str>,
     past: Option<Box<RecipeTags<'a>>>,
 }
@@ -834,11 +839,12 @@ pub(crate) struct RecipeTags<'a> {
 impl<'a> RecipeTags<'a> {
     pub(crate) fn new(tags: &'a [PersistentSubentityTag]) -> Self {
         let of = |discriminated: HashSet<&'a str>| Self {
-            by_reference: crate::history_records::fast_map::FastMap::default(),
+            by_reference: cadmpeg_f3d_native::history_records::fast_map::FastMap::default(),
             discriminated,
             past: None,
         };
-        let mut index = of(crate::records::sketch_links::discriminated_attributes(tags));
+        let mut index =
+            of(cadmpeg_f3d_native::records::sketch_links::discriminated_attributes(tags));
         for tag in tags {
             if tag.is_past() {
                 let discriminated = &index.discriminated;
@@ -858,7 +864,7 @@ impl<'a> RecipeTags<'a> {
         replaced: &'a [PersistentSubentityTag],
     ) -> Self {
         let mut index = Self {
-            by_reference: crate::history_records::fast_map::FastMap::default(),
+            by_reference: cadmpeg_f3d_native::history_records::fast_map::FastMap::default(),
             discriminated: HashSet::new(),
             past: None,
         };
@@ -888,7 +894,7 @@ impl<'a> RecipeTags<'a> {
     pub(crate) fn recipe_faces(
         &self,
         id: i64,
-        names: &[crate::records::dimensions::DesignRecipeReference],
+        names: &[cadmpeg_f3d_native::records::dimensions::DesignRecipeReference],
         owner: &str,
     ) -> Vec<cadmpeg_ir::ids::FaceId> {
         self.recipe_faces_where(id, names, owner, |_| true)
@@ -897,16 +903,15 @@ impl<'a> RecipeTags<'a> {
     pub(crate) fn recipe_faces_where(
         &self,
         id: i64,
-        names: &[crate::records::dimensions::DesignRecipeReference],
+        names: &[cadmpeg_f3d_native::records::dimensions::DesignRecipeReference],
         owner: &str,
         admits: impl Fn(&PersistentSubentityTag) -> bool,
     ) -> Vec<cadmpeg_ir::ids::FaceId> {
         let mut faces = Vec::new();
         let mut named = Vec::new();
-        for tag in self
-            .matching(id)
-            .filter(|tag| crate::ids::same_native_occurrence(&tag.id, owner) && admits(tag))
-        {
+        for tag in self.matching(id).filter(|tag| {
+            cadmpeg_f3d_native::ids::same_native_occurrence(&tag.id, owner) && admits(tag)
+        }) {
             let cadmpeg_ir::attributes::AttributeTarget::Face(face) = &tag.target else {
                 continue;
             };
@@ -927,14 +932,15 @@ impl<'a> RecipeTags<'a> {
     pub(crate) fn answering<'t>(
         &'t self,
         owner: &str,
-        names: &[crate::records::dimensions::DesignRecipeReference],
+        names: &[cadmpeg_f3d_native::records::dimensions::DesignRecipeReference],
         recipe: Option<i64>,
     ) -> &'t Self {
         let Some(past) = &self.past else {
             return self;
         };
-        let owned =
-            |tag: &PersistentSubentityTag| crate::ids::same_native_occurrence(&tag.id, owner);
+        let owned = |tag: &PersistentSubentityTag| {
+            cadmpeg_f3d_native::ids::same_native_occurrence(&tag.id, owner)
+        };
         let named = |tags: &Self| {
             names.iter().any(|name| {
                 tags.matching(name.design_reference)
@@ -958,7 +964,7 @@ impl<'a> RecipeTags<'a> {
 
     pub(crate) fn bind(
         &self,
-        reference: &mut crate::records::dimensions::DesignRecipeReference,
+        reference: &mut cadmpeg_f3d_native::records::dimensions::DesignRecipeReference,
         owner: &str,
     ) {
         let id = reference.design_reference;
@@ -968,7 +974,7 @@ impl<'a> RecipeTags<'a> {
 
     pub(crate) fn bind_answer(
         &self,
-        reference: &mut crate::records::dimensions::DesignRecipeReference,
+        reference: &mut cadmpeg_f3d_native::records::dimensions::DesignRecipeReference,
         owner: &str,
     ) {
         let id = reference.design_reference;
@@ -993,7 +999,7 @@ pub(crate) fn bind_dimension_recipe_reference_candidates(
 
 fn is_named(
     tag: &PersistentSubentityTag,
-    name: &crate::records::dimensions::DesignRecipeReference,
+    name: &cadmpeg_f3d_native::records::dimensions::DesignRecipeReference,
 ) -> bool {
     tag.token.as_str() == name.token
         && tag.token_integer == name.token_integer
@@ -1002,7 +1008,7 @@ fn is_named(
 }
 
 pub(crate) fn bind_recipe_reference_candidates<'a>(
-    reference: &mut crate::records::dimensions::DesignRecipeReference,
+    reference: &mut cadmpeg_f3d_native::records::dimensions::DesignRecipeReference,
     tags: impl IntoIterator<Item = &'a PersistentSubentityTag>,
     owner_id: Option<&str>,
 ) {
@@ -1014,8 +1020,9 @@ pub(crate) fn bind_recipe_reference_candidates<'a>(
     reference.alternate_selector_edges.clear();
     for tag in tags {
         let named = is_named(tag, reference)
-            && owner_id
-                .is_none_or(|owner_id| crate::ids::same_native_occurrence(&tag.id, owner_id));
+            && owner_id.is_none_or(|owner_id| {
+                cadmpeg_f3d_native::ids::same_native_occurrence(&tag.id, owner_id)
+            });
         if !named {
             continue;
         }
@@ -1267,7 +1274,7 @@ fn for_each_dimension_companion(
 }
 
 pub(crate) struct DimensionOwners<'a>(
-    crate::history_records::fast_map::FastMap<(&'a str, u64), Option<u32>>,
+    cadmpeg_f3d_native::history_records::fast_map::FastMap<(&'a str, u64), Option<u32>>,
 );
 
 impl<'a> DimensionOwners<'a> {
@@ -1275,7 +1282,7 @@ impl<'a> DimensionOwners<'a> {
         owners: &'a [DesignParameterOwner],
         parameters: impl IntoIterator<Item = &'p DesignParameter>,
     ) -> Self {
-        use crate::history_records::fast_map::FastMap;
+        use cadmpeg_f3d_native::history_records::fast_map::FastMap;
         let mut dimensions = FastMap::default();
         for parameter in parameters {
             if let Some(stream) = native_stream(&parameter.id) {
@@ -1423,37 +1430,39 @@ fn parse_dimension_locus_pair(
     }
     let (paired_byte_offset, paired_class_tag) =
         paired_record(bytes, start.checked_add(69)?, record_index)?;
-    DesignDimensionLocusPair::try_new(crate::records::dimensions::DesignDimensionLocusPairDraft {
-        id: String::new(),
-        companion_record_index,
-        governing_companion_record_index: companion_record_index,
-        byte_offset: u64_from_index(start),
-        class_tag: crate::design::decode::text::class_tag_from_view(class_tag).ok()?,
-        record_index,
-        frame_length: u64::try_from(paired_byte_offset.checked_sub(start)?).ok()?,
-        opaque_index: Some(crate::records::identity::Located {
-            value: View::u32_le_at(bytes, start + 35)?,
-            offset: u64_from_index(start + 35),
-        }),
-        loci: [
-            crate::records::dimensions::DesignDimensionAnnotationOperand {
-                geometry_record_index: Some(NonZeroU32::new(first_geometry_record_index)?),
-                geometry_reference_offset: u64_from_index(start + 40),
-                role: View::u32_le_at(bytes, start + 50)?,
-                role_offset: u64_from_index(start + 50),
-            },
-            crate::records::dimensions::DesignDimensionAnnotationOperand {
-                geometry_record_index: Some(NonZeroU32::new(second_geometry_record_index)?),
-                geometry_reference_offset: u64_from_index(start + 55),
-                role: View::u32_le_at(bytes, start + 65)?,
-                role_offset: u64_from_index(start + 65),
-            },
-        ],
-        kind_mask: pair_kind_mask(bytes, paired_byte_offset),
-        paired_class_tag: crate::design::decode::text::class_tag_from_view(paired_class_tag)
-            .ok()?,
-        paired_byte_offset: u64_from_index(paired_byte_offset),
-    })
+    DesignDimensionLocusPair::try_new(
+        cadmpeg_f3d_native::records::dimensions::DesignDimensionLocusPairDraft {
+            id: String::new(),
+            companion_record_index,
+            governing_companion_record_index: companion_record_index,
+            byte_offset: u64_from_index(start),
+            class_tag: crate::design::decode::text::class_tag_from_view(class_tag).ok()?,
+            record_index,
+            frame_length: u64::try_from(paired_byte_offset.checked_sub(start)?).ok()?,
+            opaque_index: Some(cadmpeg_f3d_native::records::identity::Located {
+                value: View::u32_le_at(bytes, start + 35)?,
+                offset: u64_from_index(start + 35),
+            }),
+            loci: [
+                cadmpeg_f3d_native::records::dimensions::DesignDimensionAnnotationOperand {
+                    geometry_record_index: Some(NonZeroU32::new(first_geometry_record_index)?),
+                    geometry_reference_offset: u64_from_index(start + 40),
+                    role: View::u32_le_at(bytes, start + 50)?,
+                    role_offset: u64_from_index(start + 50),
+                },
+                cadmpeg_f3d_native::records::dimensions::DesignDimensionAnnotationOperand {
+                    geometry_record_index: Some(NonZeroU32::new(second_geometry_record_index)?),
+                    geometry_reference_offset: u64_from_index(start + 55),
+                    role: View::u32_le_at(bytes, start + 65)?,
+                    role_offset: u64_from_index(start + 65),
+                },
+            ],
+            kind_mask: pair_kind_mask(bytes, paired_byte_offset),
+            paired_class_tag: crate::design::decode::text::class_tag_from_view(paired_class_tag)
+                .ok()?,
+            paired_byte_offset: u64_from_index(paired_byte_offset),
+        },
+    )
     .ok()
 }
 
@@ -1514,34 +1523,36 @@ fn parse_dimension_null_locus_pair(
     }
     let (paired_byte_offset, paired_class_tag) =
         paired_record(bytes, start.checked_add(54)?, record_index)?;
-    DesignDimensionLocusPair::try_new(crate::records::dimensions::DesignDimensionLocusPairDraft {
-        id: String::new(),
-        companion_record_index,
-        governing_companion_record_index: companion_record_index,
-        byte_offset: u64_from_index(start),
-        class_tag: crate::design::decode::text::class_tag_from_view(class_tag).ok()?,
-        record_index,
-        frame_length: u64::try_from(paired_byte_offset.checked_sub(start)?).ok()?,
-        opaque_index: None,
-        loci: [
-            crate::records::dimensions::DesignDimensionAnnotationOperand {
-                geometry_record_index: None,
-                geometry_reference_offset: u64_from_index(start + 25),
-                role: View::u32_le_at(bytes, start + 35)?,
-                role_offset: u64_from_index(start + 35),
-            },
-            crate::records::dimensions::DesignDimensionAnnotationOperand {
-                geometry_record_index: Some(NonZeroU32::new(geometry_record_index)?),
-                geometry_reference_offset: u64_from_index(start + 40),
-                role: View::u32_le_at(bytes, start + 50)?,
-                role_offset: u64_from_index(start + 50),
-            },
-        ],
-        kind_mask: None,
-        paired_class_tag: crate::design::decode::text::class_tag_from_view(paired_class_tag)
-            .ok()?,
-        paired_byte_offset: u64_from_index(paired_byte_offset),
-    })
+    DesignDimensionLocusPair::try_new(
+        cadmpeg_f3d_native::records::dimensions::DesignDimensionLocusPairDraft {
+            id: String::new(),
+            companion_record_index,
+            governing_companion_record_index: companion_record_index,
+            byte_offset: u64_from_index(start),
+            class_tag: crate::design::decode::text::class_tag_from_view(class_tag).ok()?,
+            record_index,
+            frame_length: u64::try_from(paired_byte_offset.checked_sub(start)?).ok()?,
+            opaque_index: None,
+            loci: [
+                cadmpeg_f3d_native::records::dimensions::DesignDimensionAnnotationOperand {
+                    geometry_record_index: None,
+                    geometry_reference_offset: u64_from_index(start + 25),
+                    role: View::u32_le_at(bytes, start + 35)?,
+                    role_offset: u64_from_index(start + 35),
+                },
+                cadmpeg_f3d_native::records::dimensions::DesignDimensionAnnotationOperand {
+                    geometry_record_index: Some(NonZeroU32::new(geometry_record_index)?),
+                    geometry_reference_offset: u64_from_index(start + 40),
+                    role: View::u32_le_at(bytes, start + 50)?,
+                    role_offset: u64_from_index(start + 50),
+                },
+            ],
+            kind_mask: None,
+            paired_class_tag: crate::design::decode::text::class_tag_from_view(paired_class_tag)
+                .ok()?,
+            paired_byte_offset: u64_from_index(paired_byte_offset),
+        },
+    )
     .ok()
 }
 
@@ -1873,7 +1884,7 @@ fn parse_dimension_annotation_frame(
                 valid = false;
                 break;
             }
-            return_members.push(crate::records::identity::Located {
+            return_members.push(cadmpeg_f3d_native::records::identity::Located {
                 value: reference,
                 offset: u64_from_index(cursor + 1),
             });
@@ -1927,7 +1938,7 @@ fn parse_dimension_annotation_frame(
         return None;
     }
     let annotation_bytes = bytes.get(annotation_byte_offset..tail)?.to_vec();
-    let draft = crate::records::dimensions::DesignDimensionAnnotationFrameDraft {
+    let draft = cadmpeg_f3d_native::records::dimensions::DesignDimensionAnnotationFrameDraft {
         id: String::new(),
         companion_record_index,
         governing_companion_record_index,
@@ -2002,7 +2013,7 @@ pub(crate) fn decode_dimension_presentation_frames(
         .iter()
         .filter(|entry| scan.is_design_stream(entry, ContainerRole::Bulkstream))
     {
-        let stream = crate::ids::native_scope(&entry.name);
+        let stream = cadmpeg_f3d_native::ids::native_scope(&entry.name);
         let stream_types = stream_types_by_class_tag(&types, &entry.name);
         let mut presentation_classes = HashMap::new();
         for (class_tag, design_type) in &stream_types {
@@ -2527,7 +2538,7 @@ fn parse_dimension_locus_group(
             geometry_reference_offset,
             role,
             role_offset,
-            returned: crate::records::identity::Located {
+            returned: cadmpeg_f3d_native::records::identity::Located {
                 value: record_index,
                 offset: u64_from_index(position + 1),
             },

@@ -271,7 +271,7 @@ fn generated_f3d_rewrites_fixed_delta_state_header() {
         let history = &mut native.asm_histories[0];
         assert!(history.byte_offset > 0);
         assert!(history.states()[0].byte_offset > 0);
-        history.preamble = Some(crate::history_records::AsmPreamble {
+        history.preamble = Some(cadmpeg_f3d_native::history_records::AsmPreamble {
             stream_size: 8,
             history_entry_count: 120,
         });
@@ -288,8 +288,10 @@ fn generated_f3d_rewrites_fixed_delta_state_header() {
         board.owner_ref = 22;
         board.number = 24;
         assert!(board.changes[0].byte_offset > 0);
-        board.changes[0].kind = crate::history_records::AsmEntityChangeKind::Delete { old: 26 };
-        board.changes[1].kind = crate::history_records::AsmEntityChangeKind::Insert { new: 28 };
+        board.changes[0].kind =
+            cadmpeg_f3d_native::history_records::AsmEntityChangeKind::Delete { old: 26 };
+        board.changes[1].kind =
+            cadmpeg_f3d_native::history_records::AsmEntityChangeKind::Insert { new: 28 };
     });
 
     let mut regenerated = Vec::new();
@@ -322,7 +324,7 @@ fn generated_f3d_rewrites_fixed_delta_state_header() {
     assert_eq!(board.number, 24);
     assert_eq!(
         board.changes[0].kind,
-        crate::history_records::AsmEntityChangeKind::Delete { old: 26 }
+        cadmpeg_f3d_native::history_records::AsmEntityChangeKind::Delete { old: 26 }
     );
     assert_eq!(board.changes[0].old_ref(), Some(26));
     assert_eq!(board.changes[0].new_ref(), None);
