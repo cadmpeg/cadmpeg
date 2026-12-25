@@ -62,7 +62,6 @@ struct DimensionedRelationCarrier<'a> {
     marker: &'a SketchInputEntity,
     geometry: DimensionedCarrierGeometry,
     construction: Option<bool>,
-    /// Whether a radial record or an explicit center gave [`Self::construction`].
     construction_read: bool,
 }
 
@@ -103,10 +102,6 @@ fn native_dimensioned_circle_construction_state(
     )
 }
 
-/// Resolve the construction state carried by a native radial-circle record
-/// for one dimension center.  The radial record's role is authoritative; a
-/// center/radius match alone is not enough because an ordinary circle and a
-/// construction circle can share the same solved center and radius.
 fn indexed_construction_state(
     lanes: &[FeatureInputLane],
     records: &[LaneRecords],

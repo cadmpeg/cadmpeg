@@ -6,7 +6,6 @@ use crate::axis::Axis;
 #[derive(Debug, Clone, Copy)]
 pub(super) struct PatchRanges {
     pub(super) patches: [[f64; 2]; 2],
-    /// Whether the lower bounds agree, and whether the upper bounds agree.
     common: [bool; 2],
     pub(super) adjacent: bool,
 }

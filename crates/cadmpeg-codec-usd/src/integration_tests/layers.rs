@@ -90,8 +90,6 @@ fn a_recovered_package_that_a_layer_references_is_named() {
     }));
 }
 
-/// A source that serves layers by URL, resolving a relative path against
-/// the URL of the layer that names it, and records each request.
 #[derive(Debug, Default)]
 struct Server {
     requests: std::cell::RefCell<Vec<(Option<String>, String)>>,
@@ -150,8 +148,6 @@ fn url_asset_paths_and_anchors_reach_the_companion_source_unchanged() {
     );
 }
 
-/// The names of the children of `/A`, in the layer `root` over the sublayer
-/// `base`.
 fn children_over(root: &str, base: &'static str) -> Vec<String> {
     let result = decode_with(root, &Files(vec![("base.usda", base.as_bytes())]));
     let mut names: Vec<String> = result
@@ -166,12 +162,9 @@ fn children_over(root: &str, base: &'static str) -> Vec<String> {
     names
 }
 
-/// The arcs of a prim are the list that the statements of all layers of its
-/// stack compose to, so a layer can take an arc of a sublayer away.
 #[test]
 fn a_layer_changes_the_arcs_of_its_sublayer() {
     const BASE: &str = "#usda 1.0\ndef Xform \"X\"\n{\n    def Xform \"FromX\"\n    {\n    }\n}\ndef Xform \"Y\"\n{\n    def Xform \"FromY\"\n    {\n    }\n}\ndef Xform \"A\" (\n    KEY = [</X>, </Y>]\n)\n{\n}\n";
-    // `X` and `Y` themselves hold one child each.
     for key in ["references", "payload", "inherits", "specializes"] {
         let base: &'static str = Box::leak(BASE.replace("KEY", key).into_boxed_str());
         for (statement, expected) in [
@@ -200,7 +193,6 @@ fn a_deleted_reference_to_an_unopened_layer_is_no_loss() {
     assert!(!over("delete references = @./gone.usda@"));
 }
 
-/// One asset path in layers of two folders names two files.
 #[test]
 fn a_deleted_reference_keeps_the_unopened_layer_of_another_folder() {
     let base = "#usda 1.0\ndef Xform \"A\" (\n    references = @./gone.usda@\n)\n{\n}\n";
@@ -217,7 +209,6 @@ fn a_deleted_reference_keeps_the_unopened_layer_of_another_folder() {
     assert!(!kept("./sub/gone.usda"));
 }
 
-/// A local opinion of a sublayer is stronger than an arc of the root layer.
 #[test]
 fn an_arc_is_weaker_than_the_local_opinions_of_a_sublayer() {
     let base = "#usda 1.0\nclass \"Off\" (\n    active = false\n)\n{\n}\ndef Xform \"A\" (\n    active = true\n)\n{\n    def Xform \"FromBase\"\n    {\n    }\n}\n";
@@ -225,7 +216,6 @@ fn an_arc_is_weaker_than_the_local_opinions_of_a_sublayer() {
     assert_eq!(children_over(root, base), ["FromBase"]);
 }
 
-/// A layer unbinds a material that its sublayer binds.
 #[test]
 fn a_deleted_material_binding_binds_nothing() {
     let base = "#usda 1.0\ndef Mesh \"M\" (\n    prepend apiSchemas = [\"MaterialBindingAPI\"]\n)\n{\n    int[] faceVertexCounts = [3]\n    int[] faceVertexIndices = [0, 1, 2]\n    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]\n    rel material:binding = </Red>\n}\ndef Material \"Red\"\n{\n    token outputs:surface.connect = </Red/S.outputs:surface>\n    def Shader \"S\"\n    {\n        uniform token info:id = \"UsdPreviewSurface\"\n        color3f inputs:diffuseColor = (1, 0, 0)\n        token outputs:surface\n    }\n}\n";

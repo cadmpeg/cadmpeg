@@ -164,8 +164,6 @@ pub(super) fn check_identities(ir: &CadIr, ids: &ModelIndex<'_>, findings: &mut 
     });
 }
 
-/// Every `native_ref` of a design record names a native record of the
-/// document (part 10, Scope and linkage).
 fn check_native_refs(ir: &CadIr, ids: &ModelIndex<'_>, findings: &mut Vec<Finding>) {
     native_refs::of_design(&ir.design, &mut |owner, target| {
         if !ids.native_record_owns(target.as_str()) {

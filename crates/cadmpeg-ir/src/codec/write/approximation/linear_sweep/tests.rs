@@ -181,7 +181,6 @@ fn an_extrusion_of_a_stored_spline_is_its_moved_directrix_of_degree_one_along_th
             [-1.75, -0.25],
         ),
         (Some([-2.0, 0.0]), None, true, [-1.5, 0.0]),
-        // Under a revision form, bounds inside the interval leave the chart.
         (Some([-2.0, 0.0]), Some([-1.5, -0.5]), true, [-2.0, 0.0]),
         (None, Some([0.0, 2.0]), false, [0.0, 2.0]),
         (None, None, false, [0.25, 1.75]),

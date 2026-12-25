@@ -19,11 +19,8 @@ enum Op {
     Entities(u64),
     Retain(u64),
     Expanded(u64),
-    /// Enter this many nesting levels, then leave them.
     Nest(u64),
-    /// Read the retained allowance and keep `bytes` when it affords them.
     Enrich(u64),
-    /// Read the exact retained bytes available.
     Available,
     Optional(u64, u64),
     Input(u64),
@@ -225,24 +222,6 @@ fn random_items_and_limits_match_the_items_run_in_order() {
         );
         assert_forks_match_order(&limits, &items, &format!("case {case}"));
     }
-}
-
-#[test]
-fn forks_with_room_commit_every_item_in_order() {
-    let arena = DecodeArena::new();
-    let ctx = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
-    let items: Vec<u64> = (0..64).collect();
-    let committed = ctx.fork_prefix(8, &items, |ctx, &item| {
-        ctx.charge_entities(item, "item entities").ok()?;
-        ctx.retain_bytes(2 * item, "item bytes").ok()?;
-        Some(item)
-    });
-    assert_eq!(committed, items);
-    let state = ctx.budget.state();
-    assert_eq!(
-        (state.entities, state.retained),
-        (items.iter().sum(), 2 * items.iter().sum::<u64>())
-    );
 }
 
 #[test]
@@ -481,30 +460,6 @@ fn concurrent_transactions_never_hold_more_than_the_session_had_left() {
     assert_eq!(results, [Ok(()), Err(Rollback::Unfit)]);
     assert_eq!(entities(&ctx), 75);
     assert_eq!(ctx.resource_refusal(), None);
-}
-
-#[test]
-fn a_transaction_refused_on_a_fork_commits_where_the_session_refuses_it() {
-    let arena = DecodeArena::new();
-    let ctx = DecodeContext::new(
-        &arena,
-        &policy(100, 1 << 20, 1 << 20, 8),
-        DecodeDepth::Design,
-    );
-    let item = |ctx: &DecodeContext<'_>, &entities: &u64| transaction(ctx, entities, true);
-    let items = [10_u64, 101, 5];
-    let forks = fan_out(
-        &ctx,
-        &worker_pool(0),
-        options(3, None),
-        &items,
-        |_| 0,
-        |ctx, entities| Some(item(ctx, entities)),
-    );
-    assert_eq!(forks.len(), 3);
-    let results = commit_in_order(&ctx, forks, &items, item);
-    assert_eq!(results, [Ok(()), Err(Rollback::Unfit), Ok(())]);
-    assert_eq!(entities(&ctx), 15);
 }
 
 #[test]

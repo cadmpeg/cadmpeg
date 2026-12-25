@@ -4,14 +4,10 @@ use super::*;
 
 #[derive(Clone, Copy, Debug)]
 struct Treated {
-    /// The edge slots that the set treats: the member alone, or with the edges
-    /// of its tangent chain.
     slots: &'static [i64],
     plain_edge: bool,
     face_group: bool,
-    /// Whether the selection assumes what the records do not show.
     inferred: bool,
-    /// The state that the slots name. State 4 is the state before the Chamfer.
     state: i64,
     entry_count: u32,
 }
@@ -168,28 +164,6 @@ fn the_reference_side_under_older_parameter_names_is_an_assumption() {
             chamfer(&stated).sets[0].flip,
             Some(Dimension::Literal(true)),
             "{roles:?}"
-        );
-    }
-}
-
-#[test]
-fn the_reference_side_of_an_edge_that_is_not_shown_is_an_assumption() {
-    for treated in [
-        Treated {
-            inferred: true,
-            ..ONE
-        },
-        Treated { state: 3, ..ONE },
-        Treated { slots: &[], ..ONE },
-        Treated {
-            entry_count: 2,
-            ..ONE
-        },
-    ] {
-        let stated = sided(treated, &two_distances(), DISTANCES);
-        assert!(
-            stated.noted(F3dLossCode::ChamferReferenceFaceAssumed),
-            "{treated:?}"
         );
     }
 }

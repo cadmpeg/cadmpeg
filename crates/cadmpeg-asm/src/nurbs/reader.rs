@@ -3,25 +3,17 @@
 
 use crate::kernel_header::RefWidth;
 use crate::sab::int_le_at;
-use cadmpeg_core::decode::View;
 use cadmpeg_ir::geometry::nurbs::{NurbsPoleGrid, NurbsPoles3, WeightedPole3};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::NonZeroReal;
 
 #[derive(Debug, Clone)]
 pub(super) enum ReadPoles3 {
-    /// A polynomial record: its poles carry no weight.
     Polynomial(Vec<Point3>),
-    /// A rational record: every pole carries its weight.
     Rational(Vec<WeightedPole3>),
 }
 
 impl ReadPoles3 {
-    #[cfg(test)]
-    pub(super) fn empty(rational: bool) -> Self {
-        Self::with_capacity(rational, 0)
-    }
-
     pub(super) fn with_capacity(rational: bool, capacity: usize) -> Self {
         if rational {
             Self::Rational(Vec::with_capacity(capacity))
@@ -79,7 +71,6 @@ impl ReadPoles3 {
 /// Millimetres per ASM model-space length unit (centimetres).
 pub const LEN_TO_MM: f64 = 10.0;
 
-/// A stored ASM model-space location in millimetres.
 pub(crate) fn millimetres(value: [f64; 3]) -> Point3 {
     Point3::new(
         value[0] * LEN_TO_MM,
@@ -88,16 +79,12 @@ pub(crate) fn millimetres(value: [f64; 3]) -> Point3 {
     )
 }
 
+#[cfg(test)]
 pub(crate) const NUBS_MARKER: &[u8] = b"\x0d\x04nubs";
 
-const NURBS_MARKER: &[u8] = b"\x0d\x05nurbs";
-
-/// B-spline marker selecting whether each pole carries a weight component.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum BsplineMarker {
-    /// Non-rational block.
     Nubs,
-    /// Rational block with a homogeneous weight after each pole's coordinates.
     Nurbs,
 }
 
@@ -114,14 +101,6 @@ impl BsplineMarker {
     }
 }
 
-/// Integer/ref payload widths to probe, `BinaryFile8` first. A wrong-width
-/// parse cannot yield a false positive: in-range integers (degrees ≤ 20, knot
-/// counts ≤ 1000) store zero high bytes, so an 8-byte read on a 4-byte stream
-/// swallows the next tag byte into the value and fails the range check, while
-/// a 4-byte read on an 8-byte stream leaves a zero byte where the next tag
-/// must be and fails tag dispatch.
-pub(super) const INT_WIDTHS: [RefWidth; 2] = [RefWidth::Eight, RefWidth::Four];
-
 /// Consume a `tag`-prefixed integer of `int_width` bytes at `*pos`, advancing
 /// past it.
 pub fn take_tagged_int(b: &[u8], pos: &mut usize, tag: u8, int_width: RefWidth) -> Option<i64> {
@@ -133,31 +112,6 @@ pub fn take_tagged_int(b: &[u8], pos: &mut usize, tag: u8, int_width: RefWidth) 
     Some(v)
 }
 
-/// The B-spline marker at byte `pos`, if any.
-pub(super) fn marker_at(b: &[u8], pos: usize) -> Option<BsplineMarker> {
-    if b[pos..].starts_with(NUBS_MARKER) {
-        Some(BsplineMarker::Nubs)
-    } else if b[pos..].starts_with(NURBS_MARKER) {
-        Some(BsplineMarker::Nurbs)
-    } else {
-        None
-    }
-}
-
-pub(super) fn marker_positions(b: &[u8]) -> Vec<usize> {
-    let mut out = Vec::new();
-    if b.len() < NUBS_MARKER.len() {
-        return out;
-    }
-    for pos in 0..=b.len() - NUBS_MARKER.len() {
-        if marker_at(b, pos).is_some() {
-            out.push(pos);
-        }
-    }
-    out
-}
-
-/// Bounds for the shared ASM NURBS knot expansion check.
 // resource-cap: MAX_NURBS_POLES = 2
 const MAX_NURBS_POLES: usize = 100_000;
 // resource-cap: MAX_NURBS_DEGREE = 1
@@ -227,22 +181,6 @@ pub(super) enum Nullable<T> {
     Value(T),
 }
 
-/// Read a field that the `sentinel` identifier marks absent and `value` reads
-/// otherwise.
-pub(super) fn decode_nullable<T>(
-    bytes: &[u8],
-    position: &mut usize,
-    sentinel: &str,
-    value: impl FnOnce(&mut usize) -> Option<T>,
-) -> Option<Nullable<T>> {
-    let saved = *position;
-    if take_native_ident(bytes, position).as_deref() == Some(sentinel) {
-        return Some(Nullable::Null);
-    }
-    *position = saved;
-    value(position).map(Nullable::Value)
-}
-
 impl<T> Nullable<T> {
     pub(super) fn value(self) -> Option<T> {
         match self {
@@ -252,95 +190,8 @@ impl<T> Nullable<T> {
     }
 }
 
-pub(super) fn take_double_payload(bytes: &[u8], position: &mut usize) -> Option<usize> {
-    (*bytes.get(*position)? == 0x06).then_some(())?;
-    let payload = *position + 1;
-    bytes.get(payload..payload + 8)?;
-    *position = payload + 8;
-    Some(payload)
-}
-
-pub(super) fn take_float_array_payloads(
-    bytes: &[u8],
-    position: &mut usize,
-    int_width: RefWidth,
-) -> Option<Vec<usize>> {
-    (*bytes.get(*position)? == 0x04).then_some(())?;
-    let count = usize::try_from(int_le_at(bytes, *position + 1, int_width)?).ok()?;
-    *position += 1 + int_width.bytes();
-    (0..count)
-        .map(|_| take_double_payload(bytes, position))
-        .collect()
-}
-
-pub(super) fn take_bool(bytes: &[u8], position: &mut usize) -> Option<bool> {
-    let value = match bytes.get(*position)? {
-        0x0a => true,
-        0x0b => false,
-        _ => return None,
-    };
-    *position += 1;
-    Some(value)
-}
-
 pub(super) fn normalized(value: [f64; 3]) -> Option<cadmpeg_ir::units::UnitVector3> {
     cadmpeg_ir::units::UnitVector3::normalized_nonzero(cadmpeg_ir::units::FiniteVector3::new(
         Vector3::from(value),
     )?)
-}
-
-pub(super) fn take_native_ident(bytes: &[u8], position: &mut usize) -> Option<String> {
-    if !matches!(bytes.get(*position), Some(0x0d | 0x0e)) {
-        return None;
-    }
-    let length = usize::from(*bytes.get(*position + 1)?);
-    let start = *position + 2;
-    let end = start.checked_add(length)?;
-    let value = String::from_utf8(bytes.get(start..end)?.to_vec()).ok()?;
-    *position = end;
-    Some(value)
-}
-
-pub(super) fn take_native_vec3(bytes: &[u8], position: &mut usize, tag: u8) -> Option<[f64; 3]> {
-    if bytes.get(*position) != Some(&tag) {
-        return None;
-    }
-    let values = View::f64s_le_at(bytes, *position + 1)?;
-    *position += 25;
-    Some(values)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::ReadPoles3;
-    use cadmpeg_ir::geometry::nurbs::NurbsPoleGrid;
-    use cadmpeg_ir::math::Point3;
-
-    #[test]
-    fn read_poles_state_rows_and_refuse_an_unusable_weight() {
-        let mut poles = ReadPoles3::empty(true);
-        assert!(poles.push(Point3::new(0.0, 0.0, 0.0), 1.0).is_some());
-        assert!(poles.push(Point3::new(1.0, 0.0, 0.0), 0.0).is_none());
-        let ReadPoles3::Rational(rows) = poles else {
-            panic!("a rational read states weighted rows");
-        };
-        assert_eq!(rows.len(), 1);
-
-        let mut grid = ReadPoles3::empty(false);
-        for index in 0..4 {
-            assert!(grid
-                .push(Point3::new(f64::from(index), 0.0, 0.0), 1.0)
-                .is_some());
-        }
-        let NurbsPoleGrid::Polynomial { rows } = grid
-            .into_transposed_grid(2, 2)
-            .expect("a four-pole read states a two-by-two grid")
-        else {
-            panic!("a polynomial read states unweighted rows");
-        };
-        assert_eq!(rows[0][0].x, 0.0);
-        assert_eq!(rows[0][1].x, 2.0);
-        assert_eq!(rows[1][0].x, 1.0);
-        assert_eq!(rows[1][1].x, 3.0);
-    }
 }

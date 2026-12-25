@@ -95,8 +95,6 @@ pub(crate) struct SpatialArc {
     pub(crate) normal: Vector3,
 }
 
-/// The largest departure of the points of a spatial arc from one circle,
-/// relative to its radius.
 const EPS_SPATIAL_ARC: f64 = 1.0e-6;
 
 impl SpatialArc {
@@ -193,7 +191,6 @@ pub(crate) enum SpatialSketchConstraintDefinitionInput {
         line: SpatialSketchEntityId,
         parameter: ParameterId,
     },
-    /// A relation whose record kind, or whose operands, have no other form.
     Native {
         native_kind: NonBlankString,
         parameter: Option<ParameterId>,

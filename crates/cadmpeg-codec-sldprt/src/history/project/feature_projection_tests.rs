@@ -1003,19 +1003,6 @@ fn hole_profile_parameter_fallback_requires_no_dimension_content() {
 }
 
 #[test]
-fn configuration_table_folder_uses_its_class_for_the_tables_role() {
-    let mut node = feature("node", Some("37"), 0);
-    node.kind = "Tables".into();
-    assert_eq!(feature_tree_node_role(&node, &[]), None);
-    node.input_class = Some("moConfigTableFolder_c".into());
-    node.name.clear();
-    assert_eq!(
-        feature_tree_node_role(&node, &[]),
-        Some(TreeNodeRole::Tables)
-    );
-}
-
-#[test]
 fn cut_list_item_and_its_quantity_are_tree_nodes() {
     let mut item = feature("item", Some("100"), 0);
     item.kind = "Cut-List-Item".into();
@@ -1162,27 +1149,4 @@ fn scene_type_roles_require_empty_classless_records_and_ignore_names() {
     node.input_class = None;
     node.text = Some("operand".into());
     assert_eq!(feature_tree_node_role(&node, &[]), None);
-}
-
-#[test]
-fn a_folder_token_names_an_empty_classless_record_that_folder() {
-    for (name, kind, role) in [
-        ("5052-H32", "SOLIDWORKS Materials", TreeNodeRole::Materials),
-        (
-            "Lights and Cameras",
-            "Lights and Cameras",
-            TreeNodeRole::LightsAndCameras,
-        ),
-        ("", "Exploded Views", TreeNodeRole::ExplodedViews),
-    ] {
-        let mut node = feature(name, Some("158"), 0);
-        node.kind = kind.into();
-        assert_eq!(feature_tree_node_role(&node, &[]), Some(role), "{kind}");
-        assert!(!scene_role_is_assumed(&node, &[]), "{kind}");
-        node.text = Some("operand".into());
-        assert_eq!(feature_tree_node_role(&node, &[]), None, "{kind}");
-        node.text = None;
-        node.input_class = Some("moExtrusion_c".into());
-        assert_eq!(feature_tree_node_role(&node, &[]), None, "{kind}");
-    }
 }

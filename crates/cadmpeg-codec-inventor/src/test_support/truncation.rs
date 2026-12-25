@@ -46,13 +46,3 @@ pub(crate) fn assert_located_truncations<const N: usize>(cases: [(&str, String);
         assert_eq!(text, format!("Truncated {field} at offset 0"));
     }
 }
-
-#[track_caller]
-pub(crate) fn assert_exact_frame(bytes: &[u8], refused: impl Fn(&[u8]) -> bool) {
-    for len in 0..bytes.len() {
-        assert!(refused(&bytes[..len]), "truncated to {len} bytes");
-    }
-    let mut extended = bytes.to_vec();
-    extended.push(0);
-    assert!(refused(&extended), "one appended byte");
-}

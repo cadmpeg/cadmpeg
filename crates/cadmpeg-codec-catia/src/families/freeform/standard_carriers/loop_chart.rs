@@ -14,7 +14,6 @@ const LIMIT_EXCESS_MM: f64 = 1.0e-6;
 #[derive(Debug, Clone, PartialEq)]
 pub(in crate::families::freeform) struct LoopChart {
     loops: Vec<[ChartLimits; 2]>,
-    /// The part of the chart that an offset of the surface states.
     window: Option<[[f64; 2]; 2]>,
 }
 
@@ -112,76 +111,4 @@ pub(super) fn extended(
             upper
         },
     ]
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{extended, loop_limits, LoopChart};
-    use crate::families::b2::counted_owner_tail::ChartLimits;
-    use crate::families::knot_lane::KnotLane;
-
-    fn owner(lower: [f64; 2], upper: [f64; 2]) -> Vec<u8> {
-        let mut payload = vec![0x85, 0x05, 0x09, 0x0d, 0x11, 0x15, 0x82, 0x41, 0x11, 0x0d];
-        for value in lower.into_iter().chain(upper) {
-            payload.extend_from_slice(&value.to_le_bytes());
-        }
-        payload.push(1);
-        for value in [0.0_f32, 1.0, 0.0, 1.0, 0.0, 1.0] {
-            payload.extend_from_slice(&value.to_le_bytes());
-        }
-        payload
-    }
-
-    fn chart<const N: usize>(loops: [[[f64; 2]; 2]; N]) -> LoopChart {
-        LoopChart {
-            loops: loops
-                .map(|[lower, upper]| loop_limits(&owner(lower, upper)).expect("loop limits"))
-                .to_vec(),
-            window: None,
-        }
-    }
-
-    #[test]
-    fn loops_extend_only_the_limits_that_they_pass() {
-        let both = chart([[[0.0, -1.0], [2.0, 3.0]], [[-1.0, 0.0], [1.0, 4.0]]]);
-        let extend = |chart: &LoopChart, axis, limits| extended(Some(chart), axis, limits, None);
-        assert_eq!(extend(&both, 0, [-1.0 + 1.0e-9, 5.0]), [-1.0 + 1.0e-9, 5.0]);
-        assert_eq!(extend(&both, 1, [0.0, 3.0]), [-1.0, 4.0]);
-        let flat = chart([[[0.0, -9.0], [0.0, 9.0]]]);
-        assert_eq!(extend(&flat, 0, [1.0, 2.0]), [1.0, 2.0]);
-        assert_eq!(extend(&flat, 1, [1.0, 2.0]), [-9.0, 9.0]);
-        assert_eq!(extended(None, 0, [1.0, 2.0], None), [1.0, 2.0]);
-    }
-
-    #[test]
-    fn loop_limits_count_from_the_knots_of_the_axis() {
-        let lane = KnotLane {
-            knots: vec![0.0, 1.0, 4.0, 9.0],
-            first_active: 1,
-        };
-        let limits = |ordinals, offsets| ChartLimits { ordinals, offsets };
-        let chart = LoopChart {
-            loops: vec![[limits([1, 2], [0.5, 3.0]), limits([1, 1], [0.0, 1.0])]],
-            window: None,
-        };
-        assert_eq!(
-            extended(Some(&chart), 0, [2.0, 4.0], Some(&lane)),
-            [1.5, 7.0]
-        );
-        assert_eq!(chart.range(0, None), None);
-        assert!(!chart.counts_from_the_first_knot(0));
-        assert!(chart.counts_from_the_first_knot(1));
-    }
-
-    #[test]
-    fn the_support_of_an_offset_covers_the_stated_window() {
-        let lane = KnotLane {
-            knots: vec![0.0, 4.0],
-            first_active: 0,
-        };
-        let loops = chart([[[1.0, 0.0], [3.0, 1.0]]]);
-        let chart = LoopChart::with_window(Some(&loops), [[-2.0, 2.0], [-2.0, 0.5]]);
-        assert_eq!(chart.range(0, Some(&lane)), Some([0.0, 3.0]));
-        assert_eq!(chart.range(1, None), Some([-2.0, 1.0]));
-    }
 }

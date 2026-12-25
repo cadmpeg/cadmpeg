@@ -23,7 +23,6 @@ use std::collections::HashMap;
 #[cfg(test)]
 mod tests;
 
-/// The candidate and unreferenced candidate faces of one recipe in one state.
 type RecipeCandidates = (Vec<FaceId>, Vec<FaceId>);
 
 pub(crate) fn bind_datum_face_history(
@@ -68,7 +67,6 @@ pub(crate) fn bind_datum_face_history(
             let &(history_index, state_index) =
                 datum_scopes.get(&(stream, operand.scope_record_index))?;
             let record_index = i64::from(*record_indices.get(operand.recipe_id.as_str())?);
-            // The state must be of the B-rep that holds the current faces.
             let same_brep =
                 historical_brep_source(&histories[history_index].id).is_none_or(|source| {
                     operand

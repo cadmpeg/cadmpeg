@@ -261,9 +261,6 @@ fn a_container_of_a_definition_that_an_occurrence_places_reads_the_definition_s_
     assert_eq!(ruled(&ir, CENTER).len(), 1);
 }
 
-/// A point stated `Coincident` with the definition's origin, resolved at
-/// height `active` and, in configuration `large`, at height `large`. `context`
-/// names the definition where it is another one.
 fn on_origin(active: f64, large: f64, context: Option<PickContext>) -> Construction<kinds::Point> {
     let origin = Picked {
         target: PickTarget::Principal {

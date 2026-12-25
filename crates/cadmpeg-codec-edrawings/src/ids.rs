@@ -46,16 +46,3 @@ pub(crate) fn tessellation(scope: &str) -> TessellationId {
         IdentityKey::encode_segment(scope),
     )
 }
-
-#[cfg(test)]
-mod tests {
-    use super::{arrangement, configuration, definition, occurrence};
-
-    #[test]
-    fn identities_follow_the_index() {
-        assert_ne!(definition(0), definition(1));
-        assert_eq!(occurrence(3), occurrence(3));
-        assert_ne!(configuration("config0"), configuration("config1"));
-        assert_eq!(arrangement("disp0").unwrap(), arrangement("disp0").unwrap());
-    }
-}

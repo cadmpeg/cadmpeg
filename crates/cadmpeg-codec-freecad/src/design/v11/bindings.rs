@@ -96,9 +96,6 @@ pub(super) fn bind_suppression(features: &mut [Feature], parameters: &[DesignPar
     }
 }
 
-/// Charges each Boolean parameter that neither its feature nor the feature's
-/// sketch reads: an edit of the parameter does not change the feature. The
-/// feature of a pattern stage is the one that lists it.
 pub(super) fn charge_unread_flags(
     stored: &[StoredParameter],
     parameters: &[DesignParameter],

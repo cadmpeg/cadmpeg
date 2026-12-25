@@ -42,15 +42,12 @@ fn encodes_in_parallel(bytes: &[u8], workers: usize) -> bool {
     bytes.len() >= 1 << 20 && workers > 1 && !cfg!(target_arch = "wasm32")
 }
 
-/// Encodes chunks of at most `triples` input triples on `workers` threads and
-/// gives their text to `write` in order, until it fails.
 fn encode_parallel<E>(
     bytes: &[u8],
     workers: usize,
     triples: usize,
     mut write: impl FnMut(&str) -> Result<(), E>,
 ) -> Result<(), E> {
-    // Only the last chunk may need padding.
     let size = 3 * bytes.len().div_ceil(12).min(triples);
     let mut written = Ok(());
     cadmpeg_core::parallelism::stream(

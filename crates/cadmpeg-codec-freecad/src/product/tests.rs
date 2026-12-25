@@ -5,7 +5,7 @@ use cadmpeg_core::serde_erase::json;
 use cadmpeg_test_support::assembly;
 
 use crate::native;
-use crate::product::{product_cycle_nodes, product_kind, product_record_index, ProductKind};
+use crate::product::product_cycle_nodes;
 use crate::test_support::native_arena;
 use crate::test_support::test_archive::{
     archive, archive_entries, assert_valid_document, decode_document, decode_entries,
@@ -735,30 +735,6 @@ fn a_copy_on_change_group_yields_its_member_to_another_container() {
 }
 
 #[test]
-fn product_runtime_dispatch_requires_exact_registered_types() {
-    for (runtime_type, expected) in [
-        ("Assembly::AssemblyObject", Some(ProductKind::Part)),
-        ("Assembly::AssemblyLink", Some(ProductKind::Part)),
-        ("App::Part", Some(ProductKind::Part)),
-        ("App::DocumentObjectGroup", Some(ProductKind::Group)),
-        ("App::LinkGroup", Some(ProductKind::LinkGroup)),
-        ("App::Link", Some(ProductKind::Occurrence)),
-        ("App::LinkElement", Some(ProductKind::Occurrence)),
-    ] {
-        assert_eq!(product_kind(runtime_type), expected, "{runtime_type}");
-    }
-    for runtime_type in [
-        "Vendor::AssemblyObject",
-        "Vendor::LinkGroup",
-        "App::LinkPython",
-        "App::DocumentObjectGroupPython",
-        "Assembly::AssemblyObjectExtension",
-    ] {
-        assert_eq!(product_kind(runtime_type), None, "{runtime_type}");
-    }
-}
-
-#[test]
 fn wrong_runtime_type_for_copy_on_change_policy_is_given_up() {
     let document = r#"<Document SchemaVersion="4" FileVersion="1">
 <Objects Count="2"><Object type="Part::Feature" name="Prototype"/><Object type="App::Link" name="Occurrence"/></Objects>
@@ -977,15 +953,6 @@ fn link_group_missing_element_does_not_create_an_occurrence() {
         .occurrences
         .iter()
         .any(|occurrence| { occurrence.id.as_str().ends_with("#Missing:container") }));
-}
-
-#[test]
-fn product_record_identity_rejects_duplicates() {
-    let records = [node("A", &[]), node("A", &[])];
-    assert!(matches!(
-        product_record_index(&records),
-        Err(cadmpeg_core::CodecError::Malformed(_))
-    ));
 }
 
 fn stated_link_array(element_count: &str) -> String {

@@ -4,9 +4,7 @@
 use cadmpeg_core::convert::{f64_from_i64, truncate_f64_to_i64};
 use cadmpeg_ir::math::Point2;
 
-/// `i64::MIN` as an `f64`; the value is exactly -2^63.
 const I64_MIN_F64: f64 = -9_223_372_036_854_775_808.0;
-/// `i64::MAX + 1` as an `f64`; the value is exactly 2^63.
 const I64_END_F64: f64 = 9_223_372_036_854_775_808.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]

@@ -183,11 +183,7 @@ fn pattern_layout(
 /// One copy of a pattern's copy list (§9.14).
 struct ListedCopy {
     id: u32,
-    /// The occurrence the copy names and its instance index, or why the copy
-    /// does not read.
     read: Result<(u32, [u32; 2]), String>,
-    /// Whether the copy is an instance: the first copy of its index, where the
-    /// index is not the seed's.
     instance: bool,
 }
 

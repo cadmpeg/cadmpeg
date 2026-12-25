@@ -44,11 +44,7 @@ pub(crate) fn hole_point_data_frame(index: u32) -> Vec<u8> {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum PointDataRow {
-    /// In the type table of the scope's own Design stream.
     InStream,
-    /// In no type table.
-    Absent,
-    /// In the type table of another Design stream.
     OtherStream,
 }
 
@@ -180,8 +176,6 @@ pub(crate) struct Fixture {
     pub(crate) other_meta: Option<Vec<u8>>,
     pub(crate) records: Vec<(u64, u64)>,
     pub(crate) secondary: Vec<(u64, u64)>,
-    pub(crate) lane_starts: [usize; 4],
-    pub(crate) table: usize,
 }
 
 fn header(bytes: &mut Vec<u8>, class: u32, id: u32) {
@@ -258,11 +252,9 @@ impl Fixture {
         let mut records = vec![(10, 0)];
         let mut secondary = vec![(10, u64_from_index(bulk.len()))];
         header(&mut bulk, tags[1], 10);
-        let mut lane_starts = [0; 4];
-        for (ordinal, lane_start) in lane_starts.iter_mut().enumerate() {
+        for ordinal in 0..4 {
             let id = 100 + 3 * u32::try_from(ordinal).unwrap();
             let start = bulk.len();
-            *lane_start = start;
             records.push((u64::from(id), u64_from_index(start)));
             header(&mut bulk, tags[2], id);
             bulk.extend_from_slice(&[1, 1, 0, 0, 0]);
@@ -470,8 +462,6 @@ impl Fixture {
             other_meta,
             records,
             secondary,
-            lane_starts,
-            table,
         }
     }
 

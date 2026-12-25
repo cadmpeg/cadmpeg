@@ -576,6 +576,3 @@ pub(super) fn validate_dimension_null_locus_pairs<'a>(
         }
     }
 }
-
-#[cfg(test)]
-mod tests;

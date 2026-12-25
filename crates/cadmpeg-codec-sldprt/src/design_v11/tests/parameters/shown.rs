@@ -7,16 +7,10 @@ use super::*;
 use crate::design_v11::parameters::{Decoded, Entries, Readings};
 use crate::resolved_features::profiles::ExactProfiles;
 
-/// [`wall_of`] for a walk that read the whole lane.
 fn wall(displayed: &[Option<f64>]) -> (Option<ValueKind>, bool) {
     wall_of(displayed, None, false)
 }
 
-/// The kind of the dimension `Wall` of the sketch `Sketch1`, whose text is `2`
-/// and under whose name its lane holds no scalar, where the display objects of
-/// the sketch show `displayed` in metres, with whether the join is charged.
-/// The equation manager stores the length `managed` in metres for it where
-/// stated, and the walk ends in the sketch where `stopped`.
 fn wall_of(
     displayed: &[Option<f64>],
     managed: Option<f64>,
@@ -67,8 +61,6 @@ fn wall_of(
     (wall.kind.clone().filter(|_| wall.value.is_some()), charged)
 }
 
-/// A dimension takes the length that shows its number. A display object of
-/// another class can hold that number as well, so the feature then gives none.
 #[test]
 fn a_dimension_without_a_scalar_takes_the_displayed_length_that_shows_its_number() {
     let length = Some(ValueKind::Quantity(Quantity::LENGTH));
@@ -78,13 +70,11 @@ fn a_dimension_without_a_scalar_takes_the_displayed_length_that_shows_its_number
     assert_eq!(wall(&[]), (None, false));
 }
 
-/// Another display object can stand after the place where the walk stopped.
 #[test]
 fn a_stopped_walk_gives_no_displayed_length() {
     assert_eq!(wall_of(&[Some(0.002)], None, true), (None, false));
 }
 
-/// The join is charged only where the displayed length gives the value.
 #[test]
 fn a_length_from_the_equation_manager_charges_no_displayed_length() {
     let length = Some(ValueKind::Quantity(Quantity::LENGTH));

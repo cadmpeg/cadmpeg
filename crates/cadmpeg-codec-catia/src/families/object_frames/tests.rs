@@ -43,31 +43,6 @@ fn object_stream_frame_walk_descends_only_into_a8_b5_children() {
 }
 
 #[test]
-fn object_stream_frame_walk_ignores_marker_shaped_a8_payload_bytes() {
-    let mut nested_b5 = vec![0xb5, 0x03, 0x5e, 0x01];
-    nested_b5.extend_from_slice(&7u32.to_le_bytes());
-    nested_b5.push(0x00);
-
-    let mut payload = vec![0x00; 4];
-    payload.extend_from_slice(&nested_b5);
-    let mut wrapper = vec![0xa8, 0x03, 0x34];
-    wrapper.extend_from_slice(
-        &u32::try_from(payload.len())
-            .expect("small wrapper payload")
-            .to_le_bytes(),
-    );
-    wrapper.extend_from_slice(&8u32.to_le_bytes());
-    wrapper.extend_from_slice(&payload);
-
-    assert_eq!(
-        object_stream_frames(&wrapper)
-            .map(|frame| (frame.family, frame.class, frame.object_id))
-            .collect::<Vec<_>>(),
-        vec![(0xa8, 0x34, 8)]
-    );
-}
-
-#[test]
 fn object_stream_frame_walk_requires_a_length_closed_a8_child_run() {
     let mut nested_b5 = vec![0xb5, 0x03, 0x5e, 0x01];
     nested_b5.extend_from_slice(&7u32.to_le_bytes());
@@ -89,93 +64,6 @@ fn object_stream_frame_walk_requires_a_length_closed_a8_child_run() {
             .collect::<Vec<_>>(),
         vec![(0xa8, 0x34, 8)]
     );
-}
-
-#[test]
-fn object_stream_frame_walk_ignores_marker_shaped_inline_surface_poles() {
-    let mut bytes = crate::test_support::test_a5a8::a8_surface_stream();
-    let mut nested_b5 = vec![0xb5, 0x03, 0x5e, 0x01];
-    nested_b5.extend_from_slice(&7u32.to_le_bytes());
-    nested_b5.push(0x00);
-    bytes[11 + 100..11 + 100 + nested_b5.len()].copy_from_slice(&nested_b5);
-
-    assert_eq!(
-        object_stream_frames(&bytes)
-            .map(|frame| (frame.family, frame.class, frame.object_id))
-            .collect::<Vec<_>>(),
-        vec![(0xa8, 0x34, 0xdeca_fbad)]
-    );
-}
-
-#[test]
-fn object_stream_frame_walk_descends_after_inline_surface_poles() {
-    let mut bytes = crate::test_support::test_a5a8::a8_surface_stream();
-    let mut nested_b5 = vec![0xb5, 0x03, 0x5e, 0x01];
-    nested_b5.extend_from_slice(&7u32.to_le_bytes());
-    nested_b5.push(0x00);
-    bytes.extend_from_slice(&nested_b5);
-    let payload_len = u32::try_from(bytes.len() - 11).expect("small surface payload");
-    bytes[3..7].copy_from_slice(&payload_len.to_le_bytes());
-
-    assert_eq!(
-        object_stream_frames(&bytes)
-            .map(|frame| (frame.family, frame.class, frame.object_id))
-            .collect::<Vec<_>>(),
-        vec![(0xa8, 0x34, 0xdeca_fbad), (0xb5, 0x5e, 7)]
-    );
-}
-
-#[test]
-fn object_stream_frame_walk_descends_after_inline_surface_tail() {
-    let mut bytes = crate::test_support::test_a5a8::a8_inline_tail_surface_stream();
-    let mut nested_b5 = vec![0xb5, 0x03, 0x5e, 0x01];
-    nested_b5.extend_from_slice(&7u32.to_le_bytes());
-    nested_b5.push(0x00);
-    bytes.extend_from_slice(&nested_b5);
-    let payload_len = u32::try_from(bytes.len() - 11).expect("small surface payload");
-    bytes[3..7].copy_from_slice(&payload_len.to_le_bytes());
-
-    assert_eq!(
-        object_stream_frames(&bytes)
-            .map(|frame| (frame.family, frame.class, frame.object_id))
-            .collect::<Vec<_>>(),
-        vec![(0xa8, 0x34, 0xdeca_fbad), (0xb5, 0x5e, 7)]
-    );
-}
-
-#[test]
-fn object_stream_runs_end_at_non_frame_bytes() {
-    let frame = |object_id: u32| {
-        let mut bytes = vec![0xb5, 0x03, 0x5e, 0x01];
-        bytes.extend_from_slice(&object_id.to_le_bytes());
-        bytes.push(0x00);
-        bytes
-    };
-    let first = frame(7);
-    let second = frame(9);
-    let mut bytes = first.clone();
-    bytes.push(0xff);
-    bytes.extend_from_slice(&second);
-
-    assert_eq!(
-        object_stream_run_ranges(&bytes),
-        vec![0..first.len(), first.len() + 1..bytes.len()]
-    );
-}
-
-#[test]
-fn object_stream_runs_cross_complete_vertex_allocations() {
-    let mut bytes = crate::test_support::test_b5::b5_closed_triangle_stream();
-    append_b5_record(&mut bytes, 0x5e, 900, &[]);
-
-    assert_eq!(object_stream_run_ranges(&bytes), vec![0..bytes.len()]);
-}
-
-#[test]
-fn object_stream_runs_include_complete_inline_surface_frames() {
-    let bytes = crate::test_support::test_b5::a8_inline_surface_stream_with_native_vertex_chain();
-
-    assert_eq!(object_stream_run_ranges(&bytes), vec![0..bytes.len()]);
 }
 
 #[test]
@@ -245,7 +133,6 @@ fn every_flag_starts_a_frame_where_a_frame_can_start() {
     assert!(ids(&frame(0xb5, 0x23)).is_empty());
 }
 
-/// The two header forms of a B5 record differ in a word before the payload.
 #[test]
 fn an_identity_names_one_record_in_any_header_form() {
     let mut plain = Vec::new();

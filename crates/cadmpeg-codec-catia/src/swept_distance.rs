@@ -19,7 +19,6 @@ const REFINEMENT_STEPS: usize = 48;
 pub(crate) struct SweptCarrier<'a> {
     sweep: Sweep<'a>,
     sections: Vec<(f64, Section)>,
-    /// The way that each section can travel to a neighbor.
     travels: Vec<f64>,
 }
 
@@ -38,9 +37,7 @@ enum Sweep<'a> {
 
 #[derive(Clone, Copy)]
 enum Section {
-    /// A line or a circle through a profile point.
     Swept(Point3),
-    /// The arc through three points.
     Arc([Point3; 3]),
 }
 

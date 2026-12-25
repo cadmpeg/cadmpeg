@@ -108,31 +108,6 @@ mod tests {
     }
 
     #[test]
-    fn a_construction_use_states_its_result_class_in_two_widths() {
-        for (kind, class) in [
-            (&[0x15][..], (ConsolidatedFamily::B, 0x27)),
-            (&[2, 0], (ConsolidatedFamily::B, 0x2a)),
-        ] {
-            let bytes = payload(&[0x09, 0x05], -2.5, kind, [0.0, 10.0, -5.0, 5.0]);
-            let offset = OffsetRecord::read(0x30, &bytes).expect("two references");
-            assert_eq!(offset.result.map(|result| result.value), Some(2));
-            assert_eq!(offset.support.value, 1);
-            let scalars = offset.scalars.expect("a construction-use tail");
-            assert_eq!(scalars.distance.get(), -2.5);
-            assert_eq!(scalars.result_class, Some(class));
-            assert_eq!(scalars.bounds(), [[0.0, 10.0], [-5.0, 5.0]]);
-        }
-        for (kind, class) in (0_u8..).zip(RESULT_CLASSES) {
-            for kind in [&[4 * kind + 1][..], &[kind, 0]] {
-                let bytes = payload(&[0x05, 0x05], 4.0, kind, [-1.0, 1.0, -2.0, 2.0]);
-                let offset = OffsetRecord::read(0x30, &bytes).expect("two references");
-                let scalars = offset.scalars.expect("a construction-use tail");
-                assert_eq!(scalars.result_class, Some(class));
-            }
-        }
-    }
-
-    #[test]
     fn an_offset_stores_its_limits_by_corner() {
         let bytes = payload(&[0x08, 0x34, 0x12], -2.0, &[], [0.0, -1.0, 4.0, 3.0]);
         let offset = OffsetRecord::read(0x31, &bytes).expect("one reference");

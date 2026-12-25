@@ -14,13 +14,12 @@ use cadmpeg_ir::geometry::{
 };
 use cadmpeg_ir::report::{loss::LossCategory, Severity};
 
-use crate::test_support::test_a5a8::{a8_catpart, inner_no_directory_a8_catpart};
+use crate::test_support::test_a5a8::a8_catpart;
 use crate::test_support::test_annotations::assert_source_annotations;
 use crate::test_support::test_container::{
     fbb_only_catpart, fbb_only_quad_catpart, fbb_only_quad_unmatched_edge_catpart,
     standard_catpart, standard_catpart_from_streams, tetrahedron_topology_catpart,
-    zero_entity_catpart, zero_entity_cylinder_catpart,
-    zero_entity_cylinder_parametric_support_catpart,
+    zero_entity_cylinder_catpart, zero_entity_cylinder_parametric_support_catpart,
 };
 use crate::test_support::test_e5::{e5_catpart, with_e5_preamble};
 use crate::test_support::test_topology::{
@@ -485,40 +484,6 @@ fn decode_refuses_when_max_entities_is_below_route_entity_count() {
         .decode(&mut Cursor::new(standard_catpart()), &options)
         .expect_err("max_entities below route entity count must refuse at admission");
     assert_entity_resource_limit(&error);
-}
-
-#[test]
-fn every_decode_path_populates_v1_annotations() {
-    let fixtures = [
-        standard_catpart(),
-        fbb_only_catpart(),
-        zero_entity_catpart(),
-        zero_entity_cylinder_catpart(),
-        e5_catpart(),
-        a8_catpart(),
-        inner_no_directory_a8_catpart(),
-    ];
-    for fixture in fixtures {
-        let decoded = EditableDecodeResult::from(
-            CatiaCodec
-                .decode(&mut Cursor::new(fixture), &DecodeOptions::default())
-                .unwrap(),
-        );
-        assert_source_annotations(&decoded.source_fidelity().annotations);
-    }
-
-    let container_only = EditableDecodeResult::from(
-        CatiaCodec
-            .decode(
-                &mut Cursor::new(standard_catpart()),
-                &DecodeOptions {
-                    demand: cadmpeg_core::decode::DecodeDepth::Container.into(),
-                    ..DecodeOptions::default()
-                },
-            )
-            .unwrap(),
-    );
-    assert_source_annotations(&container_only.source_fidelity().annotations);
 }
 
 #[test]

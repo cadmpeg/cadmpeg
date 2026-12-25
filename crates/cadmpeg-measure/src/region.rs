@@ -35,7 +35,6 @@ pub(crate) struct LoopShape {
     pub(crate) points: Vec<[f64; 2]>,
     pub(crate) diagonal: f64,
     pub(crate) integral: LoopIntegral,
-    /// Whether `integral` was computed at full exact quadrature precision.
     pub(crate) integral_exact: bool,
 }
 
@@ -46,8 +45,6 @@ pub(crate) struct LoopIntegral {
     pub(crate) base: f64,
 }
 
-/// The polyline of a ring loop, refined against the loop's own size, reusing
-/// precomputed per-face span bases when available.
 pub(crate) fn loop_shape_with_bases(
     eval: &Eval<'_, '_>,
     chart: &Chart,
@@ -106,7 +103,6 @@ pub(crate) fn loop_shape_with_bases(
     })
 }
 
-/// The winding number of a closed polyline around `point`.
 pub(crate) fn winding_number(polyline: &[[f64; 2]], point: [f64; 2]) -> i64 {
     let p = Point2::new(point[0], point[1]);
     let mut winding = 0_i64;
@@ -166,9 +162,7 @@ pub(crate) struct Wrap {
 }
 
 pub(crate) enum Membership {
-    /// Every point.
     Whole,
-    /// The points where the indicator of the oriented loops is 1.
     Loops(Indicator),
 }
 
@@ -344,9 +338,6 @@ fn contains_sample(a: &LoopShape, b: &LoopShape) -> bool {
     loop_sample(&b.points, true).is_some_and(|point| winding_number(&a.points, point) != 0)
 }
 
-/// The midpoint of the longest segment of a loop's polyline: a point of the
-/// loop away from the vertices where other loops meet it. An open chain runs
-/// once around a period and does not close.
 fn loop_sample(points: &[[f64; 2]], closed: bool) -> Option<[f64; 2]> {
     let next = points
         .iter()

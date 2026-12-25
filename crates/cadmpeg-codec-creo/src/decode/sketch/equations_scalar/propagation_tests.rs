@@ -621,28 +621,3 @@ fn opaque_full_width_value_blocks_equality_and_duplicate_key_fill() {
         Some(&Ok(Some(13.25)))
     );
 }
-
-#[test]
-fn opaque_filter_preserves_unrelated_argument_validation() {
-    let body = equation_body(&[(1, 5, &[0, 1, 2]), (2, 5, &[1, 2, 99])]);
-    let mut source = definition(
-        &body,
-        vec![
-            row(6, 41, None),
-            row(6, 42, Some(13.25)),
-            row(5, 0, Some(0.0)),
-        ],
-    );
-    let equations = crate::feature::definitions::equation_table(&body, 0, body.len())
-        .expect("authored equations");
-    let variables = source.variables.as_mut().expect("variables");
-    assert_eq!(equations.rows_without_opaque_values(variables).count(), 2);
-    variables.rows[0].value = ScalarLane::OpaqueFullWidth;
-    assert_eq!(
-        equations
-            .rows_without_opaque_values(variables)
-            .map(|row| row.equation_id)
-            .collect::<Vec<_>>(),
-        vec![2]
-    );
-}

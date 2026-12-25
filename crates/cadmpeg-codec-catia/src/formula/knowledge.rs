@@ -47,11 +47,8 @@ pub(super) struct Drivers<'a> {
 
 pub(super) struct Rule<'a> {
     program: Program,
-    /// Its text, which states a rule that has no neutral body.
     source: ProgramBody,
-    /// Every output that is a parameter, with its entity record.
     outputs: Vec<(ParameterId, &'a str)>,
-    /// Every output is a parameter that a statement assigns.
     closed: bool,
     checked: bool,
     law: bool,

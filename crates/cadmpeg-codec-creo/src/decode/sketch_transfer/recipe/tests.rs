@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{feature_row_schema_classes, FeatureSchemaClasses};
+use super::FeatureSchemaClasses;
 use crate::feature::schema::SchemaClass;
 use crate::test_support::feature_row;
 
@@ -23,22 +23,6 @@ fn operation(
         depdb: schema.map(|schema| crate::feature::operations::DepdbPrefix { schema, parent: 0 }),
         offset: 0,
     }
-}
-
-#[test]
-fn feature_schema_classes_keep_distinct_sorted_values() {
-    let mut scan = crate::test_support::empty_container_scan();
-    scan.features.rows.push(row(SchemaClass::Round));
-    scan.features
-        .depdb_recipe_rows
-        .push(row(SchemaClass::Round));
-    scan.features
-        .depdb_recipe_rows
-        .push(row(SchemaClass::Chamfer));
-    let classes = feature_row_schema_classes(&scan, 40);
-    assert_eq!(classes.len(), 2);
-    assert!(classes.contains(&SchemaClass::Round));
-    assert!(classes.contains(&SchemaClass::Chamfer));
 }
 
 #[test]

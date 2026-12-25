@@ -295,7 +295,6 @@ impl<'a> ProteinArchive<'a> {
         })
     }
 
-    /// The loss of a directory that did not read, for the archive member `name`.
     fn recovery_loss(&self, name: &str) -> Option<LossNote> {
         self.index
             .recovery_note()
@@ -702,8 +701,6 @@ struct ScannedDesignBulkStream {
     names_without_material: Vec<(u64, Option<String>)>,
 }
 
-/// Decoded `.protein` appearance assets and face lookup tables, ready to
-/// join against design assignments and body bindings.
 #[derive(Default)]
 pub(crate) struct DecodedMaterialAssets {
     pub(crate) appearances: Vec<Appearance>,
@@ -887,8 +884,6 @@ fn decode_protein_entry<'a>(
     })
 }
 
-/// Decode `.protein` assets and per-face appearance assignments
-/// concurrently across Protein entries.
 pub(crate) fn decode_assets<'a>(
     ctx: &DecodeContext<'a>,
     scan: &ContainerScan<'a>,
@@ -965,8 +960,6 @@ pub(crate) fn decode_assets<'a>(
     })
 }
 
-/// Bind pre-decoded `.protein` assets, ACT entities, and Design assignments
-/// to resolved Design body-map bindings.
 pub(crate) fn bind_with_body_bindings(
     ctx: &DecodeContext<'_>,
     assets: DecodedMaterialAssets,
@@ -1363,8 +1356,6 @@ fn scan_one_design_bulkstream(
     }))
 }
 
-/// The appearances of one package. A texture GUID with two payloads or a
-/// transparency outside the unit interval refuses the package.
 fn appearances_from_schema_records(
     records: &[cadmpeg_protein::DecodedRecord],
 ) -> Result<AppearanceCatalog, CodecError> {
@@ -1442,11 +1433,8 @@ fn assignments_from_streams(streams: &[ScannedDesignBulkStream]) -> Vec<DesignMa
 }
 
 struct BodyAppearance {
-    /// Solved body selected by the exact blob-qualified body-map pair.
     body: BodyId,
-    /// The body's design-entity suffix.
     entity_suffix: u64,
-    /// Complete serialized visual token bound by the body record.
     visual_guid: DesignVisualToken,
 }
 
@@ -1542,24 +1530,16 @@ fn is_common_visual_token(token: &DesignVisualToken) -> bool {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum EntryOwner {
-    /// No body-presentation record stores the entry, or no body joins it.
     Unknown,
-    /// The Design stream and the entity suffix of a body-presentation record.
-    Record {
-        stream: String,
-        entity: u64,
-    },
+    Record { stream: String, entity: u64 },
     Body(BodyId),
 }
 
 #[derive(Default)]
 struct FaceAppearances {
     settled: Vec<FaceAppearanceAssignment>,
-    /// The assignments of entries whose reading is assumed.
     assumed: Vec<FaceAppearanceAssignment>,
-    /// The settled entries whose default colour is assumed to state no colour.
     assumed_default_colors: usize,
-    /// The face GUIDs of the entries that are not read.
     unread: BTreeSet<String>,
 }
 
@@ -1785,18 +1765,11 @@ fn is_lowercase_guid(value: &str) -> bool {
 
 #[derive(Default)]
 struct BodyAppearances {
-    /// The appearances set on a body.
     set: Vec<(u64, DesignVisualToken)>,
-    /// The appearances of the materials of the bodies.
     material: Vec<(u64, DesignVisualToken)>,
-    /// The bodies whose record stores a visual token.
     stored: Vec<u64>,
-    /// The bodies that have, or can have, an appearance of their own.
     own: Vec<(u64, occurrences::OwnAppearance)>,
-    /// The members of `set` and `material` from a record of a type version
-    /// without a settled meaning.
     version_assumed: Vec<(u64, DesignVisualToken)>,
-    /// The members of `set` that only the record of another body gives.
     owner_assumed: Vec<(u64, DesignVisualToken)>,
 }
 
@@ -1987,21 +1960,15 @@ fn body_record_appearances(
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum AppearanceOrigin {
-    /// The appearance is set on the body.
     Set,
-    /// The appearance comes from the library of the material of the body.
     Material,
-    /// The library identifier has no settled meaning.
     Unclear,
 }
 
 #[derive(Clone, Copy, Debug)]
 struct StoredAppearance {
-    /// The index of the token among the strings of the record.
     visual: usize,
     origin: AppearanceOrigin,
-    /// Whether the token is that of the appearance entry with which the record
-    /// ends.
     is_entry: bool,
 }
 
@@ -2174,9 +2141,7 @@ fn window_start(library: usize) -> usize {
 struct BodyNodeWindow<'a> {
     strings: &'a [(usize, String)],
     nodes: &'a std::collections::HashMap<String, u64>,
-    /// The end of the window.
     end: usize,
-    /// The entities the window names, where an identifier opens one.
     named: Option<NamedEntity>,
 }
 

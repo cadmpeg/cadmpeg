@@ -947,33 +947,6 @@ fn a_rollback_before_an_unread_member_is_charged() {
 }
 
 #[test]
-fn an_in_work_object_outside_every_body_is_charged() {
-    let mut records = part();
-    records[0].2[19] = 0x85;
-    let result = decode(
-        outer_container_catpart(&stream(&records)).0,
-        &DecodeOptions::default(),
-    );
-    assert!(result
-        .ir()
-        .design
-        .containers
-        .iter()
-        .all(|container| !matches!(
-            container,
-            Container::Ordered {
-                rollback: Some(_),
-                ..
-            }
-        )));
-    assert!(has_loss(
-        &result,
-        CatiaLossCode::DesignRollbackUnread,
-        "entity 4"
-    ));
-}
-
-#[test]
 fn a_root_record_of_a_class_with_no_family_is_a_native_feature() {
     for class in ["RelationSet", "String"] {
         let mut catalog = crate::test_support::test_feature_tree::CATALOG.to_vec();

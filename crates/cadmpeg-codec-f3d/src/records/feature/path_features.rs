@@ -89,16 +89,12 @@ pub(crate) struct DesignRevolveConstruction {
 }
 
 impl DesignRevolveConstruction {
-    /// Whether the revolution makes one full turn, which no side directs.
     pub(crate) fn turns_full(&self) -> bool {
         self.second_side.is_none()
             && matches!(self.travel, DesignRevolveTravel::Angle(angle)
                 if angle == PositiveAngle::FULL_TURN)
     }
 
-    /// The side of the profile plane that the turn, or side one of a turn to
-    /// both sides, starts toward: whether it is the side of the negative
-    /// normal. The records state none for a turn between two targets.
     pub(crate) const fn starts_against(&self) -> Option<bool> {
         match self.travel {
             DesignRevolveTravel::ToTargets(targets) if targets.side_two.is_some() => None,
@@ -109,9 +105,7 @@ impl DesignRevolveConstruction {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum DesignRevolveTravel {
-    /// Positive angular travel in radians.
     Angle(PositiveAngle),
-    /// Travel that ends at selected target groups.
     ToTargets(DesignRevolveTargets),
 }
 
@@ -133,15 +127,11 @@ pub(crate) struct DesignRevolveTargets {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct DesignRevolveSecondSide {
-    /// Whether the scope mirrors the first side (Symmetric) rather than
-    /// storing an independent second angle (Two Sides).
     pub(crate) symmetric: bool,
     /// Angular travel opposite the revolution direction, in radians. A negative
     /// travel starts the revolution on the side of the first travel.
     pub(crate) angle: NonZeroAngle,
-    /// Referenced opposite-side angle owner record.
     pub(crate) angle_record_index: u32,
-    /// Byte offset of the opposite-side angular travel.
     pub(crate) angle_offset: u64,
 }
 
@@ -355,8 +345,6 @@ pub(crate) struct DesignLoftConstruction {
 }
 
 impl DesignLoftConstruction {
-    /// Whether the scope prefix has four flag bytes, in a scope that starts at
-    /// `scope`.
     pub(crate) fn has_four_flags(&self, scope: u64) -> bool {
         use crate::layout::{compact_loft_operation_prefix, standard_loft_operation_prefix};
         self.operation_offset
@@ -534,11 +522,8 @@ pub(crate) const SHORT_SWEEP_REFERENCES: [usize; 3] = [4, 5, 8];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum DesignSweepBodyForm {
-    /// Two scalar lanes.
     Two,
-    /// Six scalar lanes, with a u32 after the lead flag.
     Six,
-    /// Six scalar lanes, without that u32.
     ShortSix,
     /// [`Self::ShortSix`] whose references carry an inline type GUID.
     TypedShortSix,

@@ -232,17 +232,6 @@ pub(crate) fn synthetic_geometry_with_consistent_exact_curve_smbh() -> Vec<u8> {
     bytes
 }
 
-pub(crate) fn synthetic_geometry_with_decoy_curve_sense_smbh() -> Vec<u8> {
-    let mut bytes = synthetic_geometry_with_consistent_exact_curve_smbh();
-    let marker = b"\x0f\x0d\x0dexact_int_cur";
-    let subtype = bytes
-        .windows(marker.len())
-        .position(|window| window == marker)
-        .expect("generated exact intcurve subtype");
-    bytes.splice(subtype..subtype, [0x0a, 0x0b]);
-    bytes
-}
-
 pub(crate) fn synthetic_geometry_with_compound_curve_smbh() -> Vec<u8> {
     with_edge_intcurve(
         synthetic_geometry_smbh_with_points(GENERATED_CURVE_ENDS),

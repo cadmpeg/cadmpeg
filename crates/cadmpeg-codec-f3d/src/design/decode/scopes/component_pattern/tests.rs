@@ -15,12 +15,10 @@ use cadmpeg_core::decode::u64_from_index;
 const SCOPE: u32 = 60;
 const PAYLOAD: u64 = 61;
 
-/// The key text of the occurrence that the step `step` places.
 fn occurrence(step: u32) -> String {
     format!("aaaaaaaa-bbbb-4ccc-8ddd-{step:012}")
 }
 
-/// One listed position: its key, and the steps of each copy and of its seed.
 type Listed<'a> = (u64, &'a [[u32; 2]]);
 
 struct Prologue<'a> {
@@ -30,7 +28,6 @@ struct Prologue<'a> {
     entries: &'a [Listed<'a>],
 }
 
-/// A prologue without the flag and with untyped references.
 fn plain<'a>(steps: &'a [u32], entries: &'a [Listed<'a>]) -> Prologue<'a> {
     Prologue {
         flagged: false,
@@ -41,8 +38,6 @@ fn plain<'a>(steps: &'a [u32], entries: &'a [Listed<'a>]) -> Prologue<'a> {
 }
 
 impl Prologue<'_> {
-    /// The stream with the scope record and one record for each step below
-    /// 100, whose carrier is the step plus 100.
     fn bytes(&self) -> (Vec<u8>, DesignParameterScope) {
         let step_type = self.typed.then_some(DERIVED_INSTANCE_RELATION_TYPE_GUID);
         let mut bytes = Vec::new();
@@ -144,10 +139,8 @@ impl Prologue<'_> {
     }
 }
 
-/// The key and the steps of the copies of an instance.
 type KeyedSteps = (u32, Vec<u32>);
 
-/// The seeds, the instances, and the unlisted steps.
 fn facts(run: &DesignComponentPatternRun) -> (Vec<&str>, Vec<KeyedSteps>, &[u32]) {
     for copy in run.instances.iter().flat_map(|instance| &instance.copies) {
         assert_eq!(
@@ -171,7 +164,6 @@ fn facts(run: &DesignComponentPatternRun) -> (Vec<&str>, Vec<KeyedSteps>, &[u32]
 #[test]
 fn each_entry_gives_its_key_to_the_copy_that_it_names() {
     for (flagged, typed) in [(false, false), (true, false), (false, true), (true, true)] {
-        // The steps are in the order of the grid, and the entries in key order.
         let run = Prologue {
             flagged,
             typed,
@@ -246,7 +238,6 @@ fn a_prologue_of_another_form_lists_no_occurrences() {
     assert!(whole
         .read_with_step_type("5F62F619-0000-4000-8000-000000000000")
         .is_none());
-    // No seed position, a repeated key, key zero, and an entry of no pair.
     let refused: [&[Listed<'_>]; 4] = [
         &[(3, &[[31, 20]])],
         &[(1, &[[20, 20]]), (1, &[[31, 20]])],

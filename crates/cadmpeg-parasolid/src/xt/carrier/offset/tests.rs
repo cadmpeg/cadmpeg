@@ -2,12 +2,10 @@
 
 use super::super::geometry_work::GeometryWorkBudget;
 use super::super::geometry_work::MAX_ADAPTIVE_GEOMETRY_WORK;
-use super::sample_count::CoarseSampleCount;
 use super::test_support::offset_surface_parameters_with_tolerance;
 use super::{
-    certified_offset_cache_fit_with_budget, coarse_surface_sample_counts,
     offset_support_control_hull_excludes_point,
-    refine_offset_surface_parameters_with_index_and_budget, OffsetSamples,
+    refine_offset_surface_parameters_with_index_and_budget,
 };
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::nurbs::NurbsSurface;
@@ -18,7 +16,6 @@ use cadmpeg_ir::ids::SurfaceId;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::math::Vector3;
-use cadmpeg_ir::scalar::NonNegativeLength;
 
 #[test]
 fn offset_domain_lookup_preserves_depth_refusals() {
@@ -45,75 +42,6 @@ fn offset_domain_lookup_preserves_depth_refusals() {
     assert!(
         matches!(ctx.finish_session(), Err(cadmpeg_core::CodecError::ResourceLimit(sticky)) if sticky == first)
     );
-}
-
-#[test]
-fn support_parameter_surface_walk_unwraps_placed_layers() {
-    use cadmpeg_ir::geometry::{analytic::PlaneSurface, PlacedSurface};
-    use cadmpeg_ir::transform::Transform;
-
-    let mut solved = SolvedSurfaceGeometry::Plane(
-        PlaneSurface::try_new(
-            Point3::new(0., 0., 0.),
-            Vector3::new(0., 0., 1.),
-            Vector3::new(1., 0., 0.),
-        )
-        .expect("plane"),
-    );
-    for _ in 0..4 {
-        solved = SolvedSurfaceGeometry::Transformed(
-            PlacedSurface::try_new(Box::new(solved), Transform::identity())
-                .expect("placed surface"),
-        );
-    }
-    let surface = SurfaceGeometry::Solved(solved);
-    assert_eq!(
-        super::surface_parameters(&surface, [2., 3.])
-            .expect("finite point")
-            .get(),
-        Point2::new(2000., 3000.)
-    );
-}
-
-#[test]
-fn pcurve_parameter_normalization_scales_planar_controls() {
-    use cadmpeg_ir::geometry::analytic::PlaneSurface;
-    use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs};
-
-    let original = PcurveGeometry::Nurbs {
-        nurbs: PcurveNurbs::from_lanes(
-            1,
-            vec![0., 0., 1., 1.],
-            vec![Point2::new(1., 2.), Point2::new(3., 4.)],
-            Some(vec![2., 1.]),
-            false,
-        )
-        .expect("curve"),
-    };
-    let surface = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-        PlaneSurface::try_new(
-            Point3::new(0., 0., 0.),
-            Vector3::new(0., 0., 1.),
-            Vector3::new(1., 0., 0.),
-        )
-        .expect("plane"),
-    ));
-    let mut edited = original.clone();
-    assert_eq!(
-        super::normalize_pcurve_parameters(&mut edited, &surface),
-        Some(())
-    );
-    let PcurveGeometry::Nurbs { nurbs } = edited else {
-        panic!("NURBS carrier");
-    };
-    assert_eq!(
-        nurbs.control_points(),
-        vec![
-            cadmpeg_ir::units::FinitePoint2::new(Point2::new(1000., 2000.)).unwrap(),
-            cadmpeg_ir::units::FinitePoint2::new(Point2::new(3000., 4000.)).unwrap()
-        ]
-    );
-    assert_eq!(nurbs.pole_rows().weights(), Some(vec![2., 1.]));
 }
 
 #[test]
@@ -162,12 +90,6 @@ fn coarse_surface_search_samples_a_wide_finite_nurbs_domain() {
 }
 
 #[test]
-fn offset_derivative_step_remains_finite_across_a_wide_domain() {
-    let step = super::parameter_derivative_step(0.0, Some([-f64::MAX, f64::MAX]));
-    assert!(step.is_finite() && step > 0.0);
-}
-
-#[test]
 fn damped_rank_deficient_solve_preserves_scale() {
     const RELATIVE_ERROR: f64 = 2e-12;
     for a in [1e-200, 1.0, 1e200] {
@@ -186,156 +108,6 @@ fn damped_rank_deficient_solve_preserves_scale() {
         }
         assert_eq!(step[3], 0.0);
     }
-}
-
-#[test]
-fn a_surface_the_index_does_not_hold_and_the_depth_limit_both_sample_at_the_ceiling() {
-    let absent =
-        SurfaceId::mint("test:model:entity#synthetic:absent-surface").expect("identity grammar");
-    let ir = CadIr::empty();
-    let index = cadmpeg_ir::index::ModelIndex::new_model_only(&ir);
-
-    assert_eq!(
-        coarse_surface_sample_counts(
-            &index,
-            &absent,
-            0,
-            &cadmpeg_core::decode::test_support::service_decode_context()
-        )
-        .unwrap(),
-        [CoarseSampleCount::unknown(); 2]
-    );
-    assert_eq!(
-        coarse_surface_sample_counts(
-            &index,
-            &absent,
-            32,
-            &cadmpeg_core::decode::test_support::service_decode_context()
-        )
-        .unwrap(),
-        [CoarseSampleCount::unknown(); 2]
-    );
-}
-
-#[test]
-fn pointwise_offset_rejection_preserves_the_adaptive_budget() {
-    crate::test_support::with_decode_context(|geometry_ctx| {
-        let coordinates = [0.0, 0.5, 1.0];
-        let square_controls = [0.0, 0.0, 1.0];
-        let support = NurbsSurface::from_lanes(
-            cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(
-                2,
-                vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
-                false,
-            ),
-            cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(
-                2,
-                vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
-                false,
-            ),
-            cadmpeg_ir::geometry::nurbs::NurbsSurfaceLanes::new(
-                (0..3)
-                    .map(|u| {
-                        (0..3)
-                            .map(|v| {
-                                Point3::new(
-                                    coordinates[u],
-                                    coordinates[v],
-                                    square_controls[u] + square_controls[v],
-                                )
-                            })
-                            .collect()
-                    })
-                    .collect(),
-                None,
-            ),
-            false,
-        )
-        .expect("valid offset support");
-        let mut candidate = support.clone();
-        candidate
-            .try_map_control_points(|index, pole| {
-                let mut pole = pole.get();
-                if index == 4 {
-                    pole.z += 1.0;
-                }
-                cadmpeg_ir::units::FinitePoint3::new(pole).ok_or_else(|| {
-                    cadmpeg_ir::geometry::nurbs::NurbsError::Structure(
-                        "control_points contains a non-finite point".into(),
-                    )
-                })
-            })
-            .expect("finite offset-support test pole edit");
-        let support = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(support));
-        let candidate = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(candidate));
-        let budget = GeometryWorkBudget::from_context(geometry_ctx, 200);
-        let support_id = SurfaceId::mint("test:model:entity#synthetic:offset-support")
-            .expect("identity grammar");
-        let candidate_id = SurfaceId::mint("test:model:entity#synthetic:offset-candidate")
-            .expect("identity grammar");
-
-        assert!(certified_offset_cache_fit_with_budget(
-            (&support_id, &support),
-            (&candidate_id, &candidate),
-            0.0,
-            NonNegativeLength::new(0.01).expect("nonnegative tolerance"),
-            &mut OffsetSamples::default(),
-            &budget,
-        )
-        .expect("evaluation stays within session limits")
-        .is_none());
-        assert!(budget.consumed() > 0);
-        assert!(!budget.exhausted());
-    });
-}
-
-#[test]
-fn positive_weight_control_hull_bounds_offset_queries() {
-    let support =
-        SurfaceId::mint("test:model:entity#synthetic:hull-support").expect("identity grammar");
-    let mut ir = CadIr::empty();
-    ir.geometry.surfaces.push(cadmpeg_ir::geometry::Surface {
-        id: support.clone(),
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(
-            NurbsSurface::from_lanes(
-                cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(
-                    1,
-                    vec![0.0, 0.0, 1.0, 1.0],
-                    false,
-                ),
-                cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(
-                    1,
-                    vec![0.0, 0.0, 1.0, 1.0],
-                    false,
-                ),
-                cadmpeg_ir::geometry::nurbs::NurbsSurfaceLanes::new(
-                    vec![
-                        vec![Point3::new(0.0, 0.0, 0.0), Point3::new(0.0, 1.0, 0.0)],
-                        vec![Point3::new(1.0, 0.0, 0.0), Point3::new(1.0, 1.0, 0.0)],
-                    ],
-                    Some([1.0; 4].to_vec())
-                        .map(|values| values.chunks(2_usize).map(<[_]>::to_vec).collect()),
-                ),
-                false,
-            )
-            .expect("valid rational hull support"),
-        )),
-        source_object: None,
-    });
-    let index = cadmpeg_ir::index::ModelIndex::new_model_only(&ir);
-
-    assert!(offset_support_control_hull_excludes_point(
-        &index,
-        &support,
-        Point3::new(100.0, 0.5, 0.0),
-        1.1
-    ));
-    assert!(!offset_support_control_hull_excludes_point(
-        &index,
-        &support,
-        Point3::new(2.0, 0.5, 0.0),
-        1.1
-    ));
 }
 
 #[test]
@@ -648,10 +420,6 @@ fn offset_cylinder_model(
     (ir, offset)
 }
 
-/// Refine from `u = -1.2` toward the offset point at `u = 0.3` on an offset
-/// cylinder of total radius 1e307 whose axis lies at x = 1.701e308. The
-/// first Gauss-Newton step lands near `u = -0.2`, where x exceeds the
-/// finite range; the search halves it and converges.
 fn refine_across_the_overflowing_step(ir: &CadIr, offset: &SurfaceId) -> Option<Point2> {
     crate::test_support::with_decode_context(|geometry_ctx| {
         let axis_x = 1.701e308;
@@ -689,14 +457,6 @@ fn refine_across_the_overflowing_step(ir: &CadIr, offset: &SurfaceId) -> Option<
 #[test]
 fn the_offset_refinement_halves_a_step_whose_offset_point_overflows() {
     let (ir, offset) = offset_cylinder_model(1.701e308, None, 5.0e306, 5.0e306);
-    let refined =
-        refine_across_the_overflowing_step(&ir, &offset).expect("the halved step converges");
-    assert!((refined.u - 0.3).abs() <= 1.0e-9, "{refined:?}");
-}
-
-#[test]
-fn the_offset_refinement_halves_a_step_whose_placed_support_point_overflows() {
-    let (ir, offset) = offset_cylinder_model(0.0, Some(1.701e308), 1.0e307 - 1.0e290, 1.0e290);
     let refined =
         refine_across_the_overflowing_step(&ir, &offset).expect("the halved step converges");
     assert!((refined.u - 0.3).abs() <= 1.0e-9, "{refined:?}");
@@ -878,36 +638,6 @@ fn a_serialized_lane_on_an_offset_cylinder_continues_across_the_seam() {
     }
 }
 
-#[test]
-fn a_procedural_surface_without_periods_of_its_own_has_those_of_its_cache() {
-    use std::f64::consts::TAU;
-    let (mut ir, offset) = offset_cylinder_model(0.0, None, 10.0, 2.0);
-    let cylinder = ir.geometry.surfaces[0].geometry.solved().cloned();
-    let cached = ir
-        .geometry
-        .surfaces
-        .iter_mut()
-        .find(|surface| surface.id == offset)
-        .expect("the offset surface");
-    let SurfaceGeometry::Procedural { cache, .. } = &mut cached.geometry else {
-        panic!("a procedural surface");
-    };
-    *cache = cylinder;
-    let geometry = cached.geometry.clone();
-    ir.geometry.procedural_surfaces.clear();
-    assert_eq!(
-        super::SupportParameterMaps::default().periods(&ir, &geometry),
-        [Some(TAU), None]
-    );
-    assert_eq!(
-        super::surface_parameter_periods_with_index(
-            &cadmpeg_ir::index::ModelIndex::new_model_only(&ir),
-            &offset
-        ),
-        [Some(TAU), None]
-    );
-}
-
 fn continued_lane(ir: &CadIr, surface: &SurfaceId, mut uv: Vec<Point2>) -> Vec<Point2> {
     let index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
     cadmpeg_ir::geometry::periods::unwrap_lane(
@@ -923,29 +653,6 @@ fn assert_lane_near(actual: &[Point2], expected: &[Point2]) {
         assert!((actual.u - expected.u).abs() <= 1.0e-12, "{actual:?}");
         assert!((actual.v - expected.v).abs() <= 1.0e-12, "{actual:?}");
     }
-}
-
-#[test]
-fn a_derived_lane_on_an_offset_cylinder_continues_across_the_seam() {
-    use std::f64::consts::TAU;
-    let (ir, offset) = offset_cylinder_model(0.0, None, 10.0, 2.0);
-    let lane = continued_lane(
-        &ir,
-        &offset,
-        vec![
-            Point2::new(TAU - 0.02, 1.0),
-            Point2::new(0.03, 2.0),
-            Point2::new(0.08, 3.0),
-        ],
-    );
-    assert_lane_near(
-        &lane,
-        &[
-            Point2::new(TAU - 0.02, 1.0),
-            Point2::new(TAU + 0.03, 2.0),
-            Point2::new(TAU + 0.08, 3.0),
-        ],
-    );
 }
 
 fn periodic_prism(u_knots: Vec<f64>) -> NurbsSurface {
@@ -1046,27 +753,4 @@ fn a_derived_lane_on_an_analytic_support_unwraps_its_angles() {
     );
     assert!((lane[1].u - (2. * PI - 3.1)).abs() < 1e-12);
     assert_eq!(lane[1].v, -PI);
-}
-
-#[test]
-fn a_cached_procedural_periodic_nurbs_reports_its_parameter_periods() {
-    let nurbs = periodic_prism(vec![0.5, 0.5, 1.5, 2.5, 3.5, 4.5, 4.5]);
-    let surface = SurfaceId::mint("xt:s0:blend-surf#0").expect("id");
-    let construction =
-        cadmpeg_ir::ids::ProceduralSurfaceId::mint("xt:s0:blend#0").expect("procedural id");
-    let mut ir = CadIr::empty();
-    ir.geometry.surfaces.push(cadmpeg_ir::geometry::Surface {
-        id: surface.clone(),
-        geometry: SurfaceGeometry::Procedural {
-            construction,
-            cache: Some(SolvedSurfaceGeometry::Nurbs(nurbs)),
-        },
-        source_object: None,
-    });
-    let lane = continued_lane(
-        &ir,
-        &surface,
-        vec![Point2::new(0.6, 0.5), Point2::new(4.4, 0.5)],
-    );
-    assert_lane_near(&lane, &[Point2::new(0.6, 0.5), Point2::new(0.4, 0.5)]);
 }

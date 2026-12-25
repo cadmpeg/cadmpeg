@@ -63,7 +63,6 @@ pub(crate) enum SurfaceKind {
     Spline,
     /// `geom_type = 0x29`: fillet surface family.
     Fillet,
-    /// Linear-extrusion family, with its encoding variant.
     Extrusion(ExtrusionVariant),
 }
 
@@ -163,21 +162,13 @@ pub(crate) fn unique_surface_row(rows: &[SurfaceRow], id: u32) -> Option<&Surfac
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum SurfacePrototypeFamily {
-    /// Plane prototype.
     Plane,
-    /// Cylinder prototype.
     Cylinder,
-    /// Cone prototype.
     Cone,
-    /// Torus or sphere prototype.
     Torus(TorusLabel),
-    /// Spline-surface prototype.
     Spline(SplineLabel),
-    /// Fillet-surface prototype.
     Fillet(FilletLabel),
-    /// Surface-of-extrusion prototype.
     Extrusion(ExtrusionLabel),
-    /// Structurally valid family name outside the defined set.
     Other(String),
 }
 
@@ -249,21 +240,14 @@ impl SurfacePrototypeFamily {
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum SurfaceNamedValue {
-    /// Present named field with an empty body.
     Empty,
-    /// One compact integer.
     CompactInt(u32),
-    /// Count-bounded compact-integer array.
     CompactIntArray(Vec<u32>),
-    /// Count consecutive entity IDs beginning at one stored reference.
     ContiguousEntityReferences(Vec<u32>),
     /// Dimensioned `f9` scalar body.
     ScalarArray(arrays::DimensionedScalars),
-    /// Counted `f8` scalar body.
     CountedScalarArray(arrays::CountedScalars),
-    /// One or more consecutive scalar tokens.
     ScalarSequence(Vec<f64>),
-    /// Exact bytes of a wrapper that is not structurally defined.
     Opaque(Vec<u8>),
 }
 
@@ -343,13 +327,9 @@ impl SurfacePrototypeRecord {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SurfaceBodyBoundary {
-    /// `e3` compound-close byte.
     CompoundClose,
-    /// Start of the next validated positional surface row.
     NextRow,
-    /// Start of the next named record.
     NamedRecord,
-    /// End of the containing section.
     SectionEnd,
 }
 
@@ -770,13 +750,6 @@ impl TabulatedCylinderFrame {
     }
 }
 
-/// Model-space origin with an orthonormal direction pair.
-///
-/// The positional and legacy analytic carriers hold one of these and add their own scalars.
-/// The origin is the origin of a plane, a point on the axis of a cylinder, the apex of a cone
-/// and the center of a torus or sphere. The pair is the IR [`OrthonormalFrame3`] and is
-/// admitted by its measurement, so an analytic carrier takes the held origin and frame
-/// without a second admission.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct PositionalFrame {
     origin: FinitePoint3,
@@ -820,16 +793,7 @@ impl PositionalFrame {
 pub(crate) struct PositionalCylinderFrame {
     parameter_bounds: Option<[[f64; 2]; 2]>,
     frame: PositionalFrame,
-    /// Cylinder radius.
     radius: PositiveLength,
-    /// Distance between the axial ends.
-    ///
-    /// The type carries the sign and the finiteness of a present extent, so a reader converting
-    /// one to an IR length runs a total conversion and states no refusal arm.
-    ///
-    /// `None` states a file condition and not a decode gap: the body either carries no axial
-    /// extent field, or carries an axial span that its own nonzero tolerance refuses. A reader
-    /// that needs an extent takes one from the surrounding feature or states no geometry.
     length: Option<PositiveLength>,
 }
 
@@ -897,8 +861,6 @@ impl PositionalCylinderFrame {
     }
 }
 
-/// The angles from `bounds[0]` to `bounds[1]` where `u cos + v sin` can be least
-/// or greatest: both ends, and the turning angles between them.
 fn arc_extreme_angles(u: f64, v: f64, bounds: [f64; 2]) -> impl Iterator<Item = f64> {
     let lower = bounds[0].rem_euclid(std::f64::consts::TAU);
     let upper = lower + bounds[1] - bounds[0];
@@ -910,7 +872,6 @@ fn arc_extreme_angles(u: f64, v: f64, bounds: [f64; 2]) -> impl Iterator<Item = 
     [lower, upper].into_iter().chain(turning)
 }
 
-/// Complete model-space carrier decoded from a positional cone row.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct PositionalConeFrame {
     frame: PositionalFrame,
@@ -940,9 +901,7 @@ impl PositionalConeFrame {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct PositionalTorusFrame {
     frame: PositionalFrame,
-    /// Major radius; zero selects the sphere form.
     major_radius: NonNegativeLength,
-    /// Minor radius.
     minor_radius: PositiveLength,
 }
 
@@ -1021,9 +980,7 @@ pub(crate) struct TorusRadiusOverrides {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum TorusRadius2Encoding {
-    /// The scalar stores `radius2` directly.
     Direct,
-    /// The scalar stores the outer ring radius `radius1 + radius2`.
     OuterRingDifference,
 }
 
@@ -2438,9 +2395,7 @@ fn type24_round_edge_separator_end(
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum LocalSystemClassification {
-    /// Compact byte-characterised local-system form.
     Simple,
-    /// Structurally bounded chunk outside the compact form.
     Unclassified,
 }
 
@@ -2533,18 +2488,13 @@ pub(crate) fn uses_matrix_column_frame(frame: &PlaneLocalSystem) -> bool {
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum PlaneEnvelope {
-    /// Four 2D bound values followed by two 3D corner triples.
     Standard {
-        /// Two parameter-space bound pairs.
         bounds_2d: [[Option<f64>; 2]; 2],
-        /// Two model-space corner triples.
         corners_3d: [[Option<f64>; 3]; 2],
     },
     /// `0x0e` variant with three prefix values and two 3D corner triples.
     Compact {
-        /// Three envelope-prefix values.
         prefix: [Option<f64>; 3],
-        /// Two model-space corner triples.
         corners_3d: [[Option<f64>; 3]; 2],
     },
 }
@@ -2586,8 +2536,6 @@ pub(crate) fn unique_outline_plane(
     exactly_one(planes.iter().filter(|plane| plane.surface_id == surface_id))
 }
 
-/// Derive axis-aligned plane equations from complete, non-degenerate outline
-/// corner pairs. Ambiguous pairs with zero or multiple held axes are withheld.
 fn outline_planes(envelopes: &[PlaneEnvelopeRecord]) -> Vec<OutlinePlane> {
     let mut result = Vec::new();
     for record in envelopes {
@@ -3084,7 +3032,6 @@ struct SurfaceArrayFrame {
 struct ForwardFind<'a> {
     haystack: &'a [u8],
     needle: &'a [u8],
-    /// The offset of the previous query and its answer.
     previous: Option<(usize, Option<usize>)>,
 }
 
@@ -3198,11 +3145,6 @@ fn complete_surface_array_bounds_for_rows(
     bounds
 }
 
-#[cfg(test)]
-pub(crate) fn cross_section_rows(payload: &[u8]) -> Vec<SurfaceRow> {
-    cross_section_rows_with_packed_readings(payload).0
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct PackedRowReading {
     pub(crate) frame_start: Option<usize>,
@@ -3212,9 +3154,7 @@ pub(crate) struct PackedRowReading {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum KeptRowReading {
-    /// The packed `c0..df XX YY` reading.
     Packed,
-    /// The one- and two-byte reading.
     Compact,
 }
 
@@ -3450,8 +3390,6 @@ fn row_candidates(payload: &[u8], reading: row_prefix::RowReading) -> Vec<Surfac
             .iter()
             .any(|(start, end)| row.offset >= *start && row.offset < *end)
     });
-    // Bytes inside a parameter value are no row, so they leave before the
-    // identifiers of the rows are compared.
     let mut id_counts = std::collections::BTreeMap::<u32, usize>::new();
     for row in &result {
         match id_counts.entry(row.id) {
@@ -3462,10 +3400,6 @@ fn row_candidates(payload: &[u8], reading: row_prefix::RowReading) -> Vec<Surfac
         }
     }
     result.retain(|row| id_counts.get(&row.id) == Some(&1));
-    // A truncated prototype field can be followed by bytes before the next
-    // named field that match a row header by accident. Retire those candidates
-    // only when the containing counted frame would otherwise be overfull (which
-    // makes framed_rows discard the whole frame); a normal frame keeps them.
     if !prototype_parameter_gap_spans.is_empty() {
         let mut retire = vec![false; result.len()];
         for frame in &frames {
@@ -3855,9 +3789,6 @@ struct NamedPrototypeParameterRange<'a> {
     offset: usize,
     value_offset: usize,
     value_end: usize,
-    /// End of this prototype field's byte region when it is cut at a compound
-    /// close: the bytes before the next named field are still prototype data,
-    /// but only retired when a counted frame would otherwise be overfull.
     filter_end: usize,
 }
 
@@ -4624,22 +4555,10 @@ pub(crate) fn parameter_records(
     parameter_records_with_losses(ctx, payload, &mut Vec::new())
 }
 
-#[cfg(test)]
-pub(crate) fn cross_section_parameter_records(
-    ctx: &DecodeContext<'_>,
-    payload: &[u8],
-    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
-) -> Result<Vec<SurfaceParameterRecord>, CodecError> {
-    parameter_records_for_rows(ctx, payload, &cross_section_rows(payload), losses)
-}
-
 #[derive(Debug, Clone, Copy)]
 struct InlineSurfaceEnvelope {
-    /// Axial parameter bounds.
     axial: [f64; 2],
-    /// Two model-space outline corners.
     corners: [[Option<f64>; 3]; 2],
-    /// Offset of the envelope close relative to the bounded row body.
     close: usize,
 }
 
@@ -5705,8 +5624,6 @@ fn inline_vector_norm(vector: [f64; 3]) -> f64 {
         .sqrt()
 }
 
-/// The unit first direction, the stored axis, and the axis length of a prefix
-/// whose three stored directions are orthonormal.
 fn orthonormal_inline_frame(
     prefix: ResolvedInlineLocalSystemFrame,
 ) -> Option<([f64; 3], [f64; 3], f64)> {
@@ -6182,39 +6099,6 @@ pub(crate) fn parameter_records_for_rows_cached(
         records.push(record);
     }
     Ok(records)
-}
-
-#[cfg(test)]
-pub(crate) fn contour_records_with_losses(
-    ctx: &DecodeContext<'_>,
-    payload: &[u8],
-    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
-) -> Result<Vec<SurfaceContourRecord>, CodecError> {
-    contour_records_for_rows(ctx, payload, &rows(payload), losses)
-}
-
-#[cfg(test)]
-pub(crate) fn contour_records(
-    ctx: &DecodeContext<'_>,
-    payload: &[u8],
-) -> Result<Vec<SurfaceContourRecord>, CodecError> {
-    contour_records_with_losses(ctx, payload, &mut Vec::new())
-}
-
-#[cfg(test)]
-pub(crate) fn contour_records_for_rows(
-    ctx: &DecodeContext<'_>,
-    payload: &[u8],
-    rows: &[SurfaceRow],
-    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
-) -> Result<Vec<SurfaceContourRecord>, CodecError> {
-    contour_records_for_rows_cached(
-        ctx,
-        &scalar::ScalarCache::from_section(payload),
-        payload,
-        rows,
-        losses,
-    )
 }
 
 pub(crate) fn contour_records_for_rows_cached(
@@ -8296,28 +8180,13 @@ fn plane_triple_frame(slots: &[Option<f64>], axes: [[usize; 3]; 3]) -> PlaneFram
     )
 }
 
-#[cfg(test)]
-fn complete_plane_local_system_slots(
-    body: &[u8],
-    cache: &scalar::ScalarCache,
-) -> Option<[f64; 12]> {
-    crate::decode::with_service_context(|ctx| {
-        complete_plane_local_system(ctx, body, cache, &mut Vec::new())
-    })
-    .expect("plane local system fits service limits")
-    .map(|(slots, _)| slots.get())
-}
-
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum PlaneLocalSystemReading {
-    /// A complete admitted twelve-slot frame.
     Frame(
         cadmpeg_ir::units::FiniteVector<12>,
         scalar::PlaneSupportFrameLayout,
     ),
-    /// A compact rotation whose complete-field admission fails for the reason.
     Refused(&'static str),
-    /// No production reads the body.
     Unread,
 }
 
@@ -8733,23 +8602,6 @@ pub(crate) fn plane_envelopes_with_losses(
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<Vec<PlaneEnvelopeRecord>, CodecError> {
     plane_envelopes_for_rows(ctx, payload, &rows(payload), losses, |_| true)
-}
-
-#[cfg(test)]
-pub(crate) fn plane_envelopes(
-    ctx: &DecodeContext<'_>,
-    payload: &[u8],
-) -> Result<Vec<PlaneEnvelopeRecord>, CodecError> {
-    plane_envelopes_with_losses(ctx, payload, &mut Vec::new())
-}
-
-#[cfg(test)]
-pub(crate) fn cross_section_plane_envelopes(
-    ctx: &DecodeContext<'_>,
-    payload: &[u8],
-    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
-) -> Result<Vec<PlaneEnvelopeRecord>, CodecError> {
-    plane_envelopes_for_rows(ctx, payload, &cross_section_rows(payload), losses, |_| true)
 }
 
 fn copied_plane_envelope_tokens(slots: &ScalarTokenTable<'_>) -> Vec<Vec<u8>> {

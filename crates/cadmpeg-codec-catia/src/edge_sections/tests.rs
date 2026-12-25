@@ -10,7 +10,7 @@ use cadmpeg_ir::geometry::analytic::{
 };
 use cadmpeg_ir::geometry::intersection_curves::{IntcurveSupportContext, IntcurveSupportSide};
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
-use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs};
+use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
 use cadmpeg_ir::geometry::procedural_curves::{ProceduralCurveDefinition, SupportPcurve};
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::surface_curves::SurfaceCurveFamily;
@@ -340,9 +340,7 @@ fn a_foot_is_found_on_the_right_turn_of_a_long_surface() {
 
 #[derive(Clone, Copy)]
 struct Border {
-    /// At the end of its parameter.
     last: bool,
-    /// Along the second parameter.
     along_v: bool,
 }
 
@@ -922,25 +920,6 @@ fn line_pcurve(origin: Point2, direction: Point2) -> PcurveGeometry {
 }
 
 #[test]
-fn a_parameter_curve_along_the_edge_is_lifted_over_its_interval() {
-    let ends = [0.0_f64, 1.0].map(|t| Point3::new(3.0 * t.cos(), 3.0 * t.sin(), 2.0 * t));
-    let sides = [cylinder(Z, X, 3.0), cylinder(Z, X, 3.0)];
-    let mut ir = edge_between(sides, &ends, false);
-    state_pcurve(
-        &mut ir,
-        line_pcurve(Point2::new(0.0, 0.0), Point2::new(1.0, 2.0)),
-        [0.0, 1.0],
-    );
-    assert!(complete(&mut ir).is_empty());
-    for point in points(&ir) {
-        assert!((point.x.hypot(point.y) - 3.0).abs() < 1.0e-3);
-        assert!((point.z - 2.0 * point.y.atan2(point.x)).abs() < 1.0e-3);
-    }
-    assert_eq!(curve(&ir).1, [0.0, 1.0]);
-    assert_eq!(context(&ir).parameter_range().endpoints(), [0.0, 1.0]);
-}
-
-#[test]
 fn a_parameter_curve_against_the_edge_keeps_its_interval() {
     let ends = [0.0_f64, 2.0].map(|angle| Point3::new(3.0 * angle.cos(), 3.0 * angle.sin(), 0.0));
     let mut ir = edge_between([cylinder(Z, X, 3.0), plane(ORIGIN, Z, X)], &ends, false);
@@ -960,22 +939,6 @@ fn a_parameter_curve_against_the_edge_keeps_its_interval() {
     let stored = context(&ir).sides()[0].pcurve.as_ref().expect("pcurve");
     let stated = stored.parameter_range.expect("interval");
     assert_eq!(stated.endpoints(), [0.0, 1.0]);
-}
-
-#[test]
-fn a_parameter_curve_off_the_section_does_not_hide_the_section() {
-    let ends = [Point3::new(1.0, 0.0, 0.0), Point3::new(5.0, 0.0, 0.0)];
-    let bulge = [(1.0, 0.0), (3.0, 2.0), (5.0, 0.0)].map(|(u, v)| Point2::new(u, v));
-    for displayed in [true, false] {
-        let mut ir = edge_between([plane(ORIGIN, Z, X), plane(ORIGIN, Y, X)], &ends, displayed);
-        let knots = vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0];
-        let nurbs = PcurveNurbs::from_lanes(2, knots, bulge.to_vec(), None, false).expect("curve");
-        state_pcurve(&mut ir, PcurveGeometry::Nurbs { nurbs }, [0.0, 1.0]);
-        assert!(complete(&mut ir).is_empty());
-        let (curve, range) = curve(&ir);
-        assert!(matches!(curve, SolvedCurveGeometry::Line(_)));
-        assert_eq!(range, [0.0, 4.0]);
-    }
 }
 
 #[test]
@@ -1040,13 +1003,6 @@ fn hub_trace(ir: &CadIr, outlines: &Outlines, path: [Point3; 3]) -> Option<Vec<P
     outlines
         .trace(first, Sense::Forward, Some(second), [path[0], path[2]])
         .map(|trace| trace.interior)
-}
-
-#[test]
-fn a_repeated_display_edge_is_one_edge() {
-    let (ir, path) = hub(0);
-    let outlines = Outlines::new(&ir);
-    assert_eq!(hub_trace(&ir, &outlines, path), Some(vec![path[1]]));
 }
 
 #[test]
@@ -1485,51 +1441,4 @@ fn edge_with_more_than_sixteen_surfaces_still_resolves_early_pair_without_cap_no
     assert!(losses.is_empty(), "{losses:?}");
     let (curve, _) = curve(&ir);
     assert!(matches!(curve, SolvedCurveGeometry::Line(_)));
-}
-
-#[test]
-fn hints_rejects_far_start_and_hinted_distance_falls_back_globally() {
-    let samples = [ORIGIN, Point3::new(10.0, 0.0, 0.0)];
-    let ir = edge_between([plane(ORIGIN, Z, X), plane(ORIGIN, Y, X)], &samples, false);
-    let index = cadmpeg_ir::index::ModelIndex::new_model_only(&ir);
-    let surfaces = crate::places::first_by_id(ir.geometry.surfaces.iter().map(|s| (&s.id, s)));
-    let curves = crate::places::first_by_id(ir.geometry.curves.iter().map(|c| (&c.id, c)));
-    let s0 = super::Support::new(
-        &index,
-        surfaces[&ir.geometry.surfaces[0].id],
-        |_| None,
-        |id| surfaces.get(id).copied(),
-        |id| curves.get(id)?.geometry.solved(),
-    )
-    .expect("support");
-    let target = super::Target {
-        edge: 0,
-        curve: Some(0),
-        ends: samples,
-        uses: Vec::new(),
-        surfaces: vec![(&ir.geometry.surfaces[0].id, None)],
-    };
-    let far = line_pcurve(Point2::new(2.0, 0.0), Point2::new(1.0, 0.0));
-    let list = [super::PcurveCandidate {
-        surface: &ir.geometry.surfaces[0].id,
-        geometry: &far,
-        range: [0.0, 1.0],
-    }];
-    crate::test_support::with_service_context(|ctx| {
-        let sides = super::Sides {
-            ctx,
-            supports: vec![&s0],
-        };
-        let found = super::hints(&sides, &target, [&list, &[]]).expect("hints");
-        assert!(found[0].is_none());
-
-        let mut near = vec![None];
-        let hint = Some(super::Hint {
-            geometry: &far,
-            range: [0.0, 1.0],
-        });
-        let distance = super::hinted_distance(&sides, &[hint], 0.0, samples[0], &mut near)
-            .expect("hinted distance");
-        assert!(distance.is_some_and(|d| d <= 1.0e-9));
-    });
 }

@@ -94,8 +94,6 @@ fn start_from_plane(bytes: &[u8]) -> (serde_json::Value, f64, f64) {
     (extrude, sense, start)
 }
 
-/// The start plane at z 5 has the normal +Z and the offset 2 mm, and the target
-/// plane at z -10 lies behind it.
 #[test]
 fn a_target_behind_a_start_plane_does_not_move_the_start() {
     let (extrude, sense, start) = start_from_plane(include_bytes!(
@@ -106,8 +104,6 @@ fn a_target_behind_a_start_plane_does_not_move_the_start() {
     assert!((plane_height(&extrude["span"]["end"]) + 10.0).abs() < 1e-9);
 }
 
-/// The start plane at z 5 has the normal -Z and the offset 2 mm, and the distance
-/// is -6 mm.
 #[test]
 fn a_start_offset_runs_along_the_normal_of_a_flipped_plane() {
     let (extrude, sense, start) = start_from_plane(include_bytes!(
