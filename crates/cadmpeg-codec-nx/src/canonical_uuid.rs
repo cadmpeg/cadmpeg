@@ -7,14 +7,8 @@ pub(crate) struct CanonicalUuid<S>(S);
 impl<S: cadmpeg_core::printable::ImmutableText> CanonicalUuid<S> {
     pub(crate) fn new(value: S) -> Result<Self, &'static str> {
         let text = value.as_ref();
-        if text.len() != 36
-            || !text.bytes().enumerate().all(|(index, byte)| {
-                if matches!(index, 8 | 13 | 18 | 23) {
-                    byte == b'-'
-                } else {
-                    byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)
-                }
-            })
+        if !cadmpeg_core::text::is_guid_hyphenated(text)
+            || text.bytes().any(|byte| byte.is_ascii_uppercase())
         {
             return Err("uuid: must be canonical lowercase UUID text");
         }

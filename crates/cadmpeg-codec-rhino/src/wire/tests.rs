@@ -58,6 +58,29 @@ fn parses_mixed_endian_uuid_and_nil_uuid() {
     );
 }
 
+#[test]
+fn uuid_text_reads_with_and_without_braces_and_hyphens() {
+    let uuid = Uuid::from_canonical([
+        0x4e, 0xd7, 0xd4, 0xdd, 0xe9, 0x47, 0x11, 0xd3, 0xbf, 0xe5, 0x00, 0x10, 0x83, 0x01, 0x22,
+        0xf0,
+    ]);
+    for text in [
+        "4ed7d4dd-e947-11d3-bfe5-0010830122f0",
+        "{4ED7D4DD-E947-11D3-BFE5-0010830122F0}",
+        " 4ED7D4DDE94711D3BFE50010830122F0\n",
+    ] {
+        assert_eq!(Uuid::from_text(text), Some(uuid), "{text:?}");
+    }
+    for text in [
+        "",
+        "4ed7d4dd-e947-11d3-bfe5-0010830122f",
+        "4ed7d4dd-e947-11d3-bfe5-0010830122f00",
+        "4ed7d4dd-e947-11d3-bfe5-0010830122g0",
+    ] {
+        assert_eq!(Uuid::from_text(text), None, "{text:?}");
+    }
+}
+
 /// A non-finite coordinate and an overflowing product are both refused, and
 /// the refusal names which of the two it is.
 #[test]
