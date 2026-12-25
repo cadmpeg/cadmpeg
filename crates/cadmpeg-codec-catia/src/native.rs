@@ -4157,7 +4157,8 @@ fn relation_expression(
 }
 
 fn relation_type_signature(source: &str) -> Option<CatiaRelationTypeSignature> {
-    let signature = RelationSignature::parse(source)?;
+    let signature = RelationSignature::parse(source)
+        .filter(|signature| signature.result_type.trim() == signature.result_type)?;
     let stated = |clauses: Vec<Clause<'_>>| {
         clauses
             .into_iter()
@@ -5521,7 +5522,8 @@ fn legacy_relation_roles(
         parameter: clause.parameter.to_owned(),
         value_type: clause.value_type.to_owned(),
     };
-    let output = match (signature.result_type, signature.outputs.as_slice()) {
+    let result_type = signature.result_type.trim();
+    let output = match (result_type, signature.outputs.as_slice()) {
         ("VoidType", [output]) => Some(stated(*output)),
         ("VoidType", _) | (_, [_, ..]) => return None,
         (_, []) => None,
@@ -5529,7 +5531,7 @@ fn legacy_relation_roles(
     Some((
         signature.inputs.into_iter().map(stated).collect(),
         output,
-        signature.result_type.to_owned(),
+        result_type.to_owned(),
     ))
 }
 

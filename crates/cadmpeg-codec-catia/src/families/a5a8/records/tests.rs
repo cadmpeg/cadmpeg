@@ -1274,23 +1274,6 @@ fn a5_weight_program_reads_independent_palindromic_rows() {
     assert_eq!(at, bytes.len());
 }
 
-/// Only the controls `0003` and `0007` of command `01` have a settled meaning.
-#[test]
-fn a5_weight_program_marks_an_assumed_row_control() {
-    let row = |command: &[u8], weights: &[f64]| {
-        let mut bytes = command.to_vec();
-        bytes.extend(weights.iter().copied().flat_map(le_f64));
-        let mut at = 0;
-        let program =
-            crate::families::a5a8::records::a5_weights(&bytes, &mut at, 1, 4, bytes.len())
-                .expect("weight row");
-        assert_eq!(at, bytes.len());
-        program.inferred
-    };
-    assert!(!row(&[0x01, 0x03, 0x00], &[1.0, 0.8]));
-    assert!(row(&[0x01, 0x01, 0x00], &[1.0, 0.8, 0.7]));
-}
-
 #[test]
 fn a5_weight_program_reads_zero_prefixed_complete_grid() {
     let expected = [

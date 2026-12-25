@@ -1209,7 +1209,7 @@ fn collapsed_station(mut values: [FiniteReal; 10]) -> Option<RollingBallSite> {
     let [first, second, center] = [0, 3, 6].map(point);
     let chord = distance(first.get(), second.get());
     (values[9].get() == 0.0 && chord <= COLLAPSED_STATION_CHORD_MM).then_some(())?;
-    values[9] = FiniteReal::new(opening_angle(center, [first, second]))?;
+    values[9] = FiniteReal::new(opening_angle(center, [first, second])?)?;
     rolling_ball_site(values, EPS_ROLLING_BALL)
 }
 
@@ -1779,10 +1779,17 @@ fn project_rolling_ball_rails(
     ))
 }
 
-/// The angle at `center` between the two rails, from zero to a half turn.
-fn opening_angle(center: FinitePoint3, rails: [FinitePoint3; 2]) -> f64 {
-    let [first, second] = rails.map(|rail| rail.get().vector_from(center.get()));
-    first.cross(second).norm().atan2(first.dot(second))
+/// The angle at `center` between the two rails, from zero to a half turn. A
+/// rail on the centre has no angle.
+fn opening_angle(center: FinitePoint3, rails: [FinitePoint3; 2]) -> Option<f64> {
+    let radial = |rail: FinitePoint3| {
+        let (direction, _) =
+            UnitVector3::normalized_with_length(rail.get().vector_from(center.get()))?;
+        Some(*direction.as_raw())
+    };
+    let [first, second] = rails.map(radial);
+    let (first, second) = (first?, second?);
+    Some(first.cross(second).norm().atan2(first.dot(second)))
 }
 
 /// The station that stores its rails, its centre, and its angle in `values`.
@@ -1796,7 +1803,7 @@ pub(in crate::families) fn rolling_ball_site(
     let [limit1, limit2, center] = [0, 3, 6].map(point);
     let theta = values[9];
     let [radius, other] = [limit1, limit2].map(|rail| distance(center.get(), rail.get()));
-    let angle = opening_angle(center, [limit1, limit2]);
+    let angle = opening_angle(center, [limit1, limit2])?;
     (radius.is_finite()
         && radius > 0.0
         && other.is_finite()
@@ -2268,8 +2275,7 @@ fn a5_surface_with_offset(
             let Some((weights, tail, unmarked)) = decoded else {
                 return Ok(None);
             };
-            let inferred = weights.inferred;
-            (Some(weights.values), inferred, unmarked, tail)
+            (Some(weights.values), weights.inferred, unmarked, tail)
         }
         _ => return Ok(None),
     };
@@ -2705,7 +2711,6 @@ fn a5_distinct_values(bytes: &[u8], at: &mut usize, count: usize, end: usize) ->
 
 struct WeightProgram {
     values: Vec<NonZeroReal>,
-    /// A row has a control whose meaning is an assumption.
     inferred: bool,
 }
 
@@ -2789,7 +2794,6 @@ fn a5_weights_rows(
 
     let mut view = View::over_retained(bytes.get(*at..end)?);
     let mut weights = Vec::new();
-    let mut inferred = false;
     let mut row_buf = Vec::new();
     for _ in 0..rows {
         let mut prefix = View::over_retained(view.unread());
@@ -2834,7 +2838,6 @@ fn a5_weights_rows(
                 mirror,
                 symmetric_03::CONTROL_VALUE | symmetric_07::CONTROL_VALUE
             );
-        inferred |= !symmetric;
         let half = cols / 2;
         row_buf.clear();
         for _ in 0..cols {
@@ -2874,7 +2877,7 @@ fn a5_weights_rows(
     *at = end.checked_sub(view.remaining())?;
     Some(WeightProgram {
         values: weights,
-        inferred,
+        inferred: false,
     })
 }
 

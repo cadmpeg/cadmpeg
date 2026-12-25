@@ -15,6 +15,7 @@ pub(crate) struct Clause<'a> {
 pub(crate) struct RelationSignature<'a> {
     pub(crate) inputs: Vec<Clause<'a>>,
     pub(crate) outputs: Vec<Clause<'a>>,
+    /// The type of the result as the text states it, with any blanks around it.
     pub(crate) result_type: &'a str,
 }
 
@@ -28,13 +29,13 @@ impl<'a> RelationSignature<'a> {
         let mut signature = Self {
             inputs: Vec::new(),
             outputs: Vec::new(),
-            result_type: result_type.trim(),
+            result_type,
         };
-        if signature.result_type.is_empty() {
+        if result_type.trim().is_empty() {
             return None;
         }
         let mut names = HashSet::new();
-        for clause in clauses.split(',').filter(|_| !clauses.trim().is_empty()) {
+        for clause in clauses.split(',').filter(|_| !clauses.is_empty()) {
             let (parameter, role) = clause.split_once(':')?;
             let (parameter, role) = (parameter.trim(), role.trim());
             let (stated, value_type) = match role.strip_prefix("#In") {
@@ -64,7 +65,7 @@ mod tests {
             value_type,
         };
         assert_eq!(
-            RelationSignature::parse("(#2_ : #Out Real,#1_ : #In Length) :  VoidType \n"),
+            RelationSignature::parse("(#2_ : #Out Real,#1_ :  #In Length) : VoidType\n"),
             Some(RelationSignature {
                 inputs: vec![clause("#1_", "Length")],
                 outputs: vec![clause("#2_", "Real")],
@@ -83,6 +84,7 @@ mod tests {
             "( : #In Real) : Real",
             "(#1_ : Real) : Real",
             "(#1_ : #In Real) : ",
+            "( ) : Real",
             "#1_ : #In Real) : Real",
         ] {
             assert_eq!(RelationSignature::parse(source), None, "{source}");
