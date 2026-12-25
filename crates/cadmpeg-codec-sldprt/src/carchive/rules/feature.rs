@@ -33,6 +33,7 @@ pub(crate) mod ref_plane;
 mod revolve_head;
 mod short_head;
 mod sketched_bend;
+pub(crate) mod surface_extension;
 mod sweep_options;
 mod thread;
 
@@ -2160,6 +2161,13 @@ pub(crate) fn bodyhead(reader: &mut Reader<'_>, class: &str) -> Res<V> {
     let mut big_m = reader.u32_list_storage(mask)?;
     for value in &mut big_m {
         *value = V::from(reader.u32()?);
+    }
+    let made = big_m
+        .iter()
+        .filter_map(|id| u32::try_from(id.as_int()?).ok());
+    let made = made.collect::<Vec<_>>();
+    if let Some(&(_, at)) = reader.open.last().filter(|_| !made.is_empty()) {
+        reader.made_bodies.push((at, made));
     }
     let kind = reader.u32()?;
     let groups = reader.u32()?;
@@ -7897,18 +7905,6 @@ fn bytes_to_next_object(r: &mut Reader<'_>, reach: usize, what: &str) -> Res<Vec
 pub(crate) fn extendkeeper(r: &mut Reader<'_>) -> Res<V> {
     let bytes = bytes_to_next_object(r, EXTEND_KEEPER_REACH, "extend keeper")?;
     Ok(V::Bytes(bytes))
-}
-
-/// `moExtendRefSurfaceData_c`: a little-endian u16 count and that many
-/// edges (`moCompEdge_c`), then its bytes up to the next object.
-pub(crate) fn extenddata(r: &mut Reader<'_>) -> Res<V> {
-    let n = r.u16()?;
-    let edges = ptrs(r, usize::from(n))?;
-    let bytes = bytes_to_next_object(r, EXTEND_KEEPER_REACH, "extend data")?;
-    Ok(V::map([
-        ("edges", V::from(edges)),
-        ("tail", V::Bytes(bytes)),
-    ]))
 }
 
 /// The f64 values of a planar face geometry: a point and its normal.

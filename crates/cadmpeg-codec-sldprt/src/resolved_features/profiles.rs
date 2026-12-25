@@ -155,6 +155,8 @@ pub(crate) struct ExactProfiles {
     /// The numbers of the child features that each feature object of each lane
     /// names, by its own number.
     children: HashMap<String, Vec<(u32, Vec<u32>)>>,
+    /// The surface extensions that the walk of each lane read.
+    extensions: HashMap<String, Vec<crate::carchive::reader::WalkedExtension>>,
     /// The body mirrors that the walk of each lane read.
     mirrors: HashMap<String, Vec<crate::carchive::reader::WalkedMirror>>,
     /// What the components of the references of each lane name, with the
@@ -183,6 +185,8 @@ pub(crate) struct ExactProfiles {
     /// Where the walk of each lane read a component in an assembly context.
     contexts: HashMap<String, Vec<crate::carchive::reader::WalkedContext>>,
     hole_scopes: HashMap<String, Vec<(u32, Vec<u32>)>>,
+    /// The body identifiers that the feature body heads of each lane make.
+    made_bodies: HashMap<String, Vec<(String, Vec<u32>)>>,
     /// The holes of each lane whose scope lists bodies: the object identifier,
     /// where the list starts, and its count.
     hole_targets: HashMap<String, Vec<(u32, usize, usize)>>,
@@ -441,6 +445,36 @@ impl ExactProfiles {
             .collect()
     }
 
+    /// Keep the surface extensions that the walk of the lane `lane` read.
+    pub(crate) fn insert_extensions(
+        &mut self,
+        lane: &str,
+        extensions: Vec<crate::carchive::reader::WalkedExtension>,
+    ) {
+        self.extensions.insert(lane.to_owned(), extensions);
+    }
+
+    /// The one surface extension in `span` of the lane `lane`, with the entity
+    /// that the first component after its data names.
+    pub(crate) fn extension(
+        &self,
+        lane: &str,
+        span: &std::ops::Range<usize>,
+    ) -> Option<(
+        &crate::carchive::reader::WalkedExtension,
+        Option<&crate::carchive::reader::WalkedEntity>,
+    )> {
+        let mut held = self.extensions.get(lane)?.iter();
+        let held = &mut held
+            .by_ref()
+            .filter(|extension| span.contains(&extension.at));
+        let extension = held.next().filter(|_| held.next().is_none())?;
+        let entities = self.entities.get(lane).map_or(&[][..], Vec::as_slice);
+        let after = entities.partition_point(|(end, _)| *end <= extension.at);
+        let limit = entities.get(after).filter(|(end, _)| *end <= span.end);
+        Some((extension, limit.and_then(|(_, entity)| entity.as_ref())))
+    }
+
     /// Keep the body mirrors that the walk of the lane `lane` read.
     pub(crate) fn insert_mirrors(
         &mut self,
@@ -484,6 +518,20 @@ impl ExactProfiles {
             _ => None,
         });
         bodies.collect()
+    }
+
+    /// Keep the body identifiers that the feature body heads of the lane `lane`
+    /// make.
+    pub(crate) fn insert_made_bodies(&mut self, lane: &str, made: Vec<(String, Vec<u32>)>) {
+        self.made_bodies.insert(lane.to_owned(), made);
+    }
+
+    /// The name of the one feature of the lane `lane` that makes the body `id`.
+    pub(crate) fn maker_of(&self, lane: &str, id: u32) -> Option<&str> {
+        let heads = self.made_bodies.get(lane)?.iter();
+        let mut makers = heads.filter(|(_, made)| made.contains(&id));
+        let (name, _) = makers.next()?;
+        makers.all(|(other, _)| other == name).then_some(name)
     }
 
     /// Keep the holes of the lane `lane` whose scope lists bodies.

@@ -287,7 +287,7 @@ that exact edge list or free vertex and defaults to out when no match exists.
 A nonnegative `chunk[1]` value is the face's `asm_face_key`, used by embedding formats for Design-side joins. `-1` is a null key. The field is retained independently for every emitted face.
 
 `sides` and `containment` are separate enum chunks. Single-sided faces end after `sides`; double-sided faces carry `containment`.
-The sense token is relative to the native surface carrier. Decoding a reversed spline carrier, an inward-normal cone carrier, or a negative-minor torus carrier reverses the sense in the normalized B-rep while retaining the native token; writing applies the same reversal back to the token.
+The sense token is relative to the native surface carrier. Decoding a reversed spline carrier, an inward-normal cone carrier, a negative-minor torus carrier on the outer sheet, or a positive-minor torus carrier on the inner sheet reverses the sense in the normalized B-rep while retaining the native token; writing applies the same reversal back to the token.
 
 **Loop (61 B):** `chunk[3]` @+34 = next_loop (`-1` terminates the chain), `chunk[4]` @+43 = first_coedge, `chunk[5]` @+52 = owner_face. Loop order is defined by the `next_loop` references, not stream position; the first loop is not an outer-loop marker.
 
@@ -416,7 +416,7 @@ Each layout is fixed-size. Offsets are record-relative from the `0x11` byte.
 
 **`sphere` (134 B)**: center (`0x13`), **signed** radius (f64), dir1 (equator), dir2 (polar axis), v-sense logical, four optional parameter bounds. **Signed-radius rule:** a negative radius identifies an inward-facing, concave feature; the sign is part of the carrier.
 
-**`torus` (142 B basic / 160 B ranged)**: origin, axis, `major_radius` (f64), **signed** `minor_radius` (f64), `ref_direction`; then the v-sense logical and four optional parameter bounds. The 142-B form stores four absent bounds; the 160-B form stores two present bounds, each a `0x0a` and a `DOUBLE`. `minor < 0` with `|minor| ≤ |major|` describes an apple/lemon torus. A negative minor radius points the surface normal toward the tube center; face senses are stored relative to that inward normal. **Inside-out torus rule:** `|minor| > |major|` is self-intersecting. The native frame and minor-radius sign are part of the carrier.
+**`torus` (142 B basic / 160 B ranged)**: origin, axis, `major_radius` (f64), **signed** `minor_radius` (f64), `ref_direction`; then the v-sense logical and four optional parameter bounds. The 142-B form stores four absent bounds; the 160-B form stores two present bounds, each a `0x0a` and a `DOUBLE`. `minor < 0` with `|minor| ≤ |major|` describes an apple/lemon torus. A negative minor radius points the surface normal toward the tube center; face senses are stored relative to that inward normal. **Inside-out torus rule:** `|minor| > |major|` is self-intersecting. A negative major radius then selects the inner sheet, the points with `major_radius + |minor_radius|·cos α > 0` of the chart in §6.2, and a positive major radius selects the outer sheet. The native normal follows the minor-radius sign on both sheets. The normal `Su × Sv` of the neutral carrier, which has the magnitude of the major radius, points away from the tube center on the outer sheet and toward it on the inner sheet. The native frame and minor-radius sign are part of the carrier.
 
 An embedded or face-bound pcurve on an analytic support stores its control points in the support's native parameterization `(first, second)`:
 
