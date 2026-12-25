@@ -10,6 +10,8 @@
 //! an ambiguity print one wording that names the flag, lists at most
 //! [`SHOWN`] candidates, and gives the next step.
 
+use cadmpeg_core::text::NamedCount;
+
 pub(crate) const SHOWN: usize = 10;
 
 type CandidateTest<'a> = dyn Fn(&Candidate) -> bool + 'a;
@@ -177,11 +179,9 @@ fn ambiguity(
 }
 
 pub(crate) fn listed<T>(items: &[T], text: impl Fn(&T) -> String) -> String {
-    let mut shown: Vec<String> = items.iter().take(SHOWN).map(text).collect();
-    if items.len() > SHOWN {
-        shown.push(format!("and {} more", items.len() - SHOWN));
-    }
-    shown.join(", ")
+    NamedCount::showing(SHOWN)
+        .with(items.iter().map(text))
+        .to_string()
 }
 
 pub(crate) fn near(request: &str) -> impl Fn(&str) -> bool {

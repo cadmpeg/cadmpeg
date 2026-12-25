@@ -154,7 +154,12 @@ fn stylesheet_effects_refuse_the_whole_template() {
         width: PositiveLength::new(210.0).unwrap(),
         height: PositiveLength::new(297.0).unwrap(),
     };
-    assert!(parse(&xml, &size, &BTreeMap::new(), "Template", &mut Vec::new()).is_err());
+    let error = parse(&xml, &size, &BTreeMap::new(), "Template", &mut Vec::new())
+        .expect_err("stylesheet must refuse the template");
+    assert!(
+        matches!(&error, CodecError::Malformed(message) if message.contains("SVG stylesheet or script")),
+        "{error}"
+    );
 }
 
 #[test]

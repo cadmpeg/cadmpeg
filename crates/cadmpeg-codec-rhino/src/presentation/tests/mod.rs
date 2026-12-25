@@ -17,6 +17,7 @@ use crate::presentation::separate_repeated_ids;
 use crate::presentation::DimensionControlEntries;
 use crate::presentation::DimensionStyleDetails;
 use crate::presentation::TextStyleParseInput;
+use crate::presentation::MODEL_ATTRIBUTES;
 use crate::presentation::RDK_APPLICATION;
 use crate::presentation::RDK_CLASS;
 use crate::presentation::RDK_USERDATA;
@@ -105,6 +106,152 @@ fn anonymous_body(body: &[u8]) -> Vec<u8> {
     crc_chunk(ArchiveVersion::V8, 0x4000_8000, body)
 }
 
+fn model_attributes_status_chunk(statuses: [u8; 5], name: &str, suffix: &[u8]) -> Vec<u8> {
+    let mut payload = 1_i32.to_le_bytes().to_vec();
+    payload.extend(0_i32.to_le_bytes());
+    let values: [Vec<u8>; 5] = [
+        [1_u32, 2, 3].map(u32::to_le_bytes).concat(),
+        vec![0x22; 16],
+        4_u32.to_le_bytes().to_vec(),
+        5_i32.to_le_bytes().to_vec(),
+        utf16_bytes(name),
+    ];
+    for (status, value) in statuses.into_iter().zip(values) {
+        payload.push(status);
+        if status == 1 {
+            payload.extend(value);
+        }
+    }
+    payload.extend(suffix);
+    payload.extend(crc32fast::hash(&payload).to_le_bytes());
+    let mut bytes = MODEL_ATTRIBUTES.to_le_bytes().to_vec();
+    bytes.extend((i64::try_from(payload.len()).expect("fixture value fits i64")).to_le_bytes());
+    bytes.extend(payload);
+    bytes
+}
+
+fn dimension_style_with_attributes(mut body: Vec<u8>, minor: i32, override_bits: &[u8]) -> Vec<u8> {
+    for value in [1.0_f64, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0] {
+        body.extend(value.to_le_bytes());
+    }
+    body.extend(1_u32.to_le_bytes());
+    body.extend(2_u32.to_le_bytes());
+    body.extend(3_u32.to_le_bytes());
+    body.extend(4_i32.to_le_bytes());
+    body.extend(5_i32.to_le_bytes());
+    body.extend((-1_i32).to_le_bytes());
+    body.extend(1.0_f64.to_le_bytes());
+    body.push(1);
+    body.extend(1.5_f64.to_le_bytes());
+    body.extend(6_u32.to_le_bytes());
+    body.extend(7_i32.to_le_bytes());
+    for value in ["<", ">", "[", "]"] {
+        body.extend(utf16_bytes(value));
+    }
+    body.extend(8.0_f64.to_le_bytes());
+    body.extend([0, 1]);
+    body.extend([0x11; 16]);
+    body.extend(9_u32.to_le_bytes());
+    body.push(u8::from(!override_bits.is_empty()));
+    if !override_bits.is_empty() {
+        body.extend(
+            i32::try_from(override_bits.len())
+                .expect("fixture count fits")
+                .to_le_bytes(),
+        );
+        body.extend(override_bits);
+    }
+    body.extend(10_u32.to_le_bytes());
+    body.extend(11_i32.to_le_bytes());
+    for value in [12.0_f64, 13.0, 14.0] {
+        body.extend(value.to_le_bytes());
+    }
+    body.extend(15.0_f64.to_le_bytes());
+    body.push(1);
+    body.extend(16_u32.to_le_bytes());
+    body.extend([17, 18, 19, 20]);
+    body.extend(21.0_f64.to_le_bytes());
+    body.extend(22_i32.to_le_bytes());
+    body.extend([0x22; 16]);
+    body.extend([23, 24, 25, 26]);
+    for color in [
+        [27, 28, 29, 30],
+        [31, 32, 33, 34],
+        [35, 36, 37, 38],
+        [39, 40, 41, 42],
+    ] {
+        body.extend(color);
+    }
+    body.extend([43, 44, 45, 46]);
+    for color in [
+        [47, 48, 49, 50],
+        [51, 52, 53, 54],
+        [55, 56, 57, 58],
+        [59, 60, 61, 62],
+    ] {
+        body.extend(color);
+    }
+    body.extend([63, 64]);
+    for value in [65.0_f64, 66.0, 67.0] {
+        body.extend(value.to_le_bytes());
+    }
+    body.push(1);
+    body.extend(68.0_f64.to_le_bytes());
+    body.extend(69_i32.to_le_bytes());
+    body.extend(70.0_f64.to_le_bytes());
+    body.extend([0, 1]);
+    body.extend(71_i32.to_le_bytes());
+    body.extend(72_i32.to_le_bytes());
+    body.extend(73.0_f64.to_le_bytes());
+    body.extend(74_u32.to_le_bytes());
+    for value in [75.0_f64, 76.0, 77.0] {
+        body.extend(value.to_le_bytes());
+    }
+    body.extend([78_u32, 79, 80, 81].into_iter().flat_map(u32::to_le_bytes));
+    body.push(1);
+    body.extend([82_u32, 83, 84].into_iter().flat_map(u32::to_le_bytes));
+    body.extend([0x66; 16]);
+    body.extend([0x77; 16]);
+    body.extend([0x88; 16]);
+
+    body.extend(
+        [85_u32, 86, 87, 88, 89]
+            .into_iter()
+            .flat_map(u32::to_le_bytes),
+    );
+    body.extend(90.0_f64.to_le_bytes());
+    body.push(1);
+    body.extend(91.0_f64.to_le_bytes());
+    body.extend([90_u32, 91].into_iter().flat_map(u32::to_le_bytes));
+    body.push(1);
+    body.push(0);
+    body.extend(anonymous(0, &[]));
+    body.extend(92_u32.to_le_bytes());
+    body.extend(anonymous(0, &[]));
+    body.extend(anonymous(0, &[]));
+    for value in 93_u32..105 {
+        body.extend(value.to_le_bytes());
+    }
+    body.push(1);
+    body.extend(
+        [105_u32, 106, 107, 108, 109]
+            .into_iter()
+            .flat_map(u32::to_le_bytes),
+    );
+    body.extend(110_u32.to_le_bytes());
+    body.extend(111_u32.to_le_bytes());
+    body.push(1);
+    body.extend(112_u32.to_le_bytes());
+    if minor >= 10 {
+        body.push(1);
+    }
+    if minor >= 11 {
+        body.extend(1.75_f64.to_le_bytes());
+    }
+    body.extend([0xaa, 0xbb]);
+    anonymous(minor, &body)
+}
+
 #[test]
 fn unstamped_legacy_text_style_charges_the_font_name_stamp_loss() {
     let bytes = legacy_text_style_bytes();
@@ -163,6 +310,66 @@ fn legacy_text_style_bytes() -> Vec<u8> {
     bytes.extend(1.6_f64.to_le_bytes());
     bytes.extend([0x11; 16]);
     bytes
+}
+
+/// A dimension that names style `named` in a document that stores style
+/// `[0x22; 16]`.
+fn losses_of_a_dimension_naming(named: [u8; 16]) -> Vec<cadmpeg_ir::report::loss::LossKind> {
+    use crate::test_support::test_dump as support;
+    use cadmpeg_ir::codec::{Codec, DecodeOptions};
+
+    let archive = ArchiveVersion::V8;
+    let style = support::nested_crc_chunk(
+        archive,
+        0x2000_8075,
+        &support::class_wrapper(
+            archive,
+            crate::presentation::DIMSTYLE.to_wire(),
+            &dimension_style_with_attributes(
+                model_attributes_status_chunk([0, 1, 0, 1, 1], "stored", &[]),
+                11,
+                &[],
+            ),
+        ),
+    );
+    let family = [3.0_f64, 4.0, 8.0, 9.0].map(f64::to_le_bytes).concat();
+    let plane = crate::dimensions::tests::plane_bytes(
+        [0.0; 3],
+        [1.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0],
+    );
+    let dimension = support::object_record_with_payload(
+        archive,
+        0x200,
+        crate::dimensions::LINEAR.to_wire(),
+        &crate::dimensions::tests::dimension_payload(1, &family, named, &plane, None),
+    );
+    let bytes = support::minimal_document(
+        "80",
+        &[
+            support::table(archive, 0x1000_0014, &[]),
+            support::table(archive, 0x1000_0015, &[support::units_record(archive, 2)]),
+            support::table(archive, crate::presentation::DIMSTYLE_TABLE, &[style]),
+            support::table(archive, 0x1000_0013, &[dimension]),
+        ],
+    );
+    let decoded = crate::RhinoCodec
+        .decode(&mut std::io::Cursor::new(bytes), &DecodeOptions::default())
+        .expect("a dimension document decodes");
+    let styles = &decoded.ir().native.namespace_any("rhino").unwrap().arenas()["dimension_styles"];
+    assert_eq!(styles.len(), 1);
+    assert_eq!(decoded.ir().model.pmi.len(), 2);
+    let losses = &decoded.report().losses;
+    losses.iter().map(|loss| loss.code.clone()).collect()
+}
+
+#[test]
+fn a_dimension_resolves_the_style_the_document_stores() {
+    let unresolved = RhinoLossCode::DimensionStyleUnresolved.kind();
+    assert!(!losses_of_a_dimension_naming([0x22; 16]).contains(&unresolved));
+    assert!(!losses_of_a_dimension_naming([0; 16]).contains(&unresolved));
+    assert!(losses_of_a_dimension_naming([0x33; 16]).contains(&unresolved));
 }
 
 #[test]

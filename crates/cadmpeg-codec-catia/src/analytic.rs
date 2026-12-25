@@ -87,6 +87,27 @@ pub(crate) fn sphere_angular_ranges_are_valid(
         && latitude_range[1] <= std::f64::consts::FRAC_PI_2
 }
 
+/// Whether a sphere class-`1d` great-circle pcurve maps intrinsic station `t`
+/// to chart coordinate `U = chart_shift + direction * t` instead of `U = t`.
+pub(crate) fn sphere_circle_uses_affine_station(equator_reflected: bool, direction: f64) -> bool {
+    equator_reflected || direction < 0.0
+}
+
+/// Map an intrinsic station `t` on a sphere class-`1d` great-circle pcurve to
+/// its length-valued chart coordinate `U`.
+pub(crate) fn sphere_circle_chart_u(
+    equator_reflected: bool,
+    chart_shift: f64,
+    direction: f64,
+    station: f64,
+) -> f64 {
+    if sphere_circle_uses_affine_station(equator_reflected, direction) {
+        direction.mul_add(station, chart_shift)
+    } else {
+        station
+    }
+}
+
 pub(crate) fn cylinder_uvr(
     c: &mut Cursor,
     origin: FinitePoint3,

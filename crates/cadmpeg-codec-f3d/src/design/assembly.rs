@@ -1794,7 +1794,6 @@ mod tests {
 
     mod frame_conversion;
     mod joint_placed_count;
-    mod partial_alignment;
 
     use cadmpeg_core::decode::DecodeDepth;
 

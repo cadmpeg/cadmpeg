@@ -1455,7 +1455,15 @@ mod tests {
         let arena = DecodeArena::new();
         let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
             .expect("synthetic bulk stream fits policy");
-        assert!(parse_bulk_stream(&ctx, root).is_err());
+        let error = parse_bulk_stream(&ctx, root).expect_err("trailing suffix must be refused");
+        assert!(
+            matches!(
+                &error,
+                cadmpeg_core::CodecError::Malformed(detail)
+                    if detail.contains("zlib member does not exhaust its declared input")
+            ),
+            "{error:?}"
+        );
     }
 
     fn meta_fixture(suffix: bool) -> Vec<u8> {

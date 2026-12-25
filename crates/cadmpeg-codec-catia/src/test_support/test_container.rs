@@ -9,16 +9,132 @@ use crate::test_support::test_topology::{
     fbb_only_quad_unmatched_edge_topology_stream, visualization_point_table,
 };
 
+pub(crate) fn sample_jpeg() -> Vec<u8> {
+    vec![
+        0xff, 0xd8, // SOI
+        0xff, 0xc0, 0x00, 0x0b, 8, 0x01, 0x20, 0x02, 0x80, 1, 1, 0x11, 0, 0xff, 0xda, 0x00, 0x08,
+        1, 1, 0, 0, 0x3f, 0, 0x11, 0x22, 0xff, 0x00, 0x33, 0xff, 0xd9, // EOI
+    ]
+}
+
+pub(crate) fn preview_stream(jpeg: &[u8]) -> Vec<u8> {
+    let mut bytes = vec![0u8; 4];
+    bytes.extend_from_slice(jpeg);
+    bytes
+}
+
+pub(crate) type TestProperty<'a> = (&'a str, u32, &'a [u8]);
+pub(crate) type TestPropertySet<'a> = (&'a str, &'a [TestProperty<'a>]);
+
+pub(crate) fn property_sets_stream(big_endian: bool, sets: &[TestPropertySet<'_>]) -> Vec<u8> {
+    let push_u16 = |out: &mut Vec<u8>, value: u16| {
+        out.extend_from_slice(&if big_endian {
+            value.to_be_bytes()
+        } else {
+            value.to_le_bytes()
+        });
+    };
+    let push_u32 = |out: &mut Vec<u8>, value: u32| {
+        out.extend_from_slice(&if big_endian {
+            value.to_be_bytes()
+        } else {
+            value.to_le_bytes()
+        });
+    };
+    let mut out = if big_endian {
+        vec![0x00, 0x00, 0x01]
+    } else {
+        vec![0x01, 0x01, 0x00]
+    };
+    push_u32(&mut out, u32::try_from(sets.len()).expect("bounded sets"));
+    for &(name, properties) in sets {
+        push_u16(&mut out, u16::try_from(name.len()).expect("bounded name"));
+        out.extend_from_slice(name.as_bytes());
+        if name == "CATPreview" {
+            continue;
+        }
+        push_u32(
+            &mut out,
+            u32::try_from(properties.len()).expect("bounded properties"),
+        );
+        for &(key, type_code, value) in properties {
+            push_u16(&mut out, u16::try_from(key.len()).expect("bounded key"));
+            out.extend_from_slice(key.as_bytes());
+            push_u32(&mut out, type_code);
+            if matches!(type_code, 13 | 14) {
+                push_u32(&mut out, u32::try_from(value.len()).expect("bounded value"));
+            }
+            out.extend_from_slice(value);
+        }
+    }
+    out
+}
+
+pub(crate) fn summary_property_sets(include_hot_fix: bool) -> Vec<u8> {
+    let last_save = if include_hot_fix {
+        b"<Version>5/<Version><Release>27/<Release><ServicePack>2/<ServicePack>\
+          <BuildDate>03-10-2017.22.00/<BuildDate><HotFix>0/<HotFix>"
+            .as_slice()
+    } else {
+        b"<Version>5/<Version><Release>12/<Release><ServicePack>0/<ServicePack>\
+          <BuildDate>04-14-2003.20.00/<BuildDate>"
+            .as_slice()
+    };
+    let first_streamed = b"<Version>5/<Version><Release>21/<Release><ServicePack>0/<ServicePack>\
+                           <BuildDate>04-14-2011.20.00/<BuildDate><HotFix>0/<HotFix>"
+        .as_slice();
+    let saved_at = 1_500_000_000u32.to_le_bytes();
+    property_sets_stream(
+        false,
+        &[
+            (
+                "CATSummaryInformation",
+                &[
+                    ("FirstStreamed", 14, first_streamed),
+                    ("LastSaveVersion", 14, last_save),
+                    ("MinimalVersionToRead", 14, b"CATIAV5R21"),
+                    ("CATBuildLevel", 14, b"03-10-2017.22.00"),
+                    ("OMBDocument_0001", 3, &saved_at),
+                    ("Author", 14, b"AuthorName"),
+                ],
+            ),
+            ("CATPreview", &[]),
+            ("CATUserProperties", &[("CustomTag", 14, b"CustomValue")]),
+        ],
+    )
+}
+
+/// Outer `V5_CFV2` package holding named single-extent streams under a
+/// standard length-framed UTF-16LE directory.
+pub(crate) fn outer_package_catpart(streams: &[(&str, &[u8])]) -> Vec<u8> {
+    let mut body = Vec::new();
+    let mut dir = DIR_MAGIC.to_vec();
+    // Separate the first length-framed name from the ASCII `1\0` tail of `DIR_MAGIC`.
+    dir.extend_from_slice(&[0, 0]);
+    for &(name, payload) in streams {
+        let off = u32::try_from(16 + body.len()).expect("fixture fits u32");
+        let len = u32::try_from(payload.len()).expect("fixture fits u32");
+        body.extend_from_slice(payload);
+        dir.extend_from_slice(&u16::try_from(name.len() * 2 + 2).unwrap().to_le_bytes());
+        for unit in name.encode_utf16() {
+            dir.extend_from_slice(&unit.to_le_bytes());
+        }
+        dir.extend_from_slice(&[0, 0, 0]);
+        let mut frame = descriptor("", off, len);
+        frame[16..80].fill(0);
+        dir.extend(frame);
+    }
+    dir.extend_from_slice(b"CB__END");
+    outer_catpart(&body, &dir)
+}
+
 pub(crate) fn summary_preview_segment() -> Vec<u8> {
     let mut bytes = b"FINJPL  \x01\x01\x00\x03\x00\x00\x00\x15\x00CATSummaryInformation".to_vec();
     bytes.extend_from_slice(
         b"LastSaveVersion\0<Version>5/<Version><Release>27/<Release><ServicePack>2/<ServicePack>\
           <BuildDate>03-10-2017.22.00/<BuildDate><HotFix>0/<HotFix>\0",
     );
-    bytes.extend_from_slice(&[
-        0xff, 0xd8, 0xff, 0xc0, 0x00, 0x0b, 8, 0x01, 0x20, 0x02, 0x80, 1, 1, 0x11, 0, 0xff, 0xda,
-        0x00, 0x08, 1, 1, 0, 0, 0x3f, 0, 0x11, 0x22, 0xff, 0x00, 0x33, 0xff, 0xd9,
-    ]);
+    bytes.extend_from_slice(&sample_jpeg());
     bytes.extend_from_slice(b"summary-tail");
     bytes
 }

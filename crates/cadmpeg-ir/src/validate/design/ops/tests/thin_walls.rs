@@ -44,7 +44,7 @@ fn a_thin_wall_states_a_start_wall_only_on_a_two_sided_extrude() {
     ] {
         assert_finding(
             &extruding(|e| thin(e, span)),
-            "ThinWall.start occurs only in an extrude",
+            "design.thinwall-start-occurs-only-two-sided-extrude",
         );
     }
 }

@@ -9,10 +9,16 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
+
+try:
+    from . import ci_rustc_lock
+except ImportError:
+    import ci_rustc_lock
 
 
 # Packages that are host-only (CLI binary or test-only tooling) and do not
@@ -73,6 +79,90 @@ RESERVED_RAM_GIB = 2.5 if sys.platform == 'darwin' else 3.25
 def low_ram_rustc_wrapper() -> Path:
     """Return the path to the memory-budget `RUSTC_WRAPPER` script."""
     return Path(__file__).resolve().parent / 'ci_rustc_lock.py'
+
+
+def telemetry_log_path(namespace: str, shard: str | None = None) -> Path:
+    """Return a persistent telemetry log path outside `target/` and `lock_dir`."""
+    return ci_rustc_lock.telemetry_log_path(namespace, shard)
+
+
+class TelemetryTailer:
+    """Tail a persistent telemetry log live and flush rows and RAM samples to stdout."""
+
+    def __init__(
+        self,
+        log_path: Path,
+        *,
+        start_offset: int = 0,
+        poll_interval_s: float = 0.25,
+        sample_interval_s: float = 30.0,
+    ) -> None:
+        self.log_path = log_path
+        self._offset = start_offset
+        self._pending = b''
+        self._poll_interval_s = poll_interval_s
+        self._sample_interval_s = sample_interval_s
+        self._stop = threading.Event()
+        self._thread = threading.Thread(target=self._loop, daemon=True)
+        self._last_sample = time.monotonic()
+
+    def start(self) -> None:
+        self._thread.start()
+
+    def drain(self) -> None:
+        if not self.log_path.is_file():
+            return
+        try:
+            with self.log_path.open('rb') as handle:
+                handle.seek(self._offset)
+                chunk = handle.read()
+        except OSError:
+            return
+        if not chunk:
+            return
+        self._offset += len(chunk)
+        data = self._pending + chunk
+        lines = data.split(b'\n')
+        self._pending = lines.pop()
+        for raw_line in lines:
+            text = raw_line.decode('utf-8', errors='replace').rstrip('\r')
+            if text:
+                print(f'[telemetry] {text}', flush=True)
+
+    def _loop(self) -> None:
+        while not self._stop.wait(self._poll_interval_s):
+            self.drain()
+            now = time.monotonic()
+            if self._sample_interval_s > 0 and now - self._last_sample >= self._sample_interval_s:
+                self._last_sample = now
+                sample = ci_rustc_lock.sample_memory()
+                if sample is not None:
+                    print(ci_rustc_lock.format_memory_sample(sample), flush=True)
+
+    def stop(self) -> None:
+        self._stop.set()
+        self._thread.join(timeout=5)
+        self.drain()
+
+
+def _poll_or_wait(process: subprocess.Popen, *, block: bool = False) -> tuple[bool, float]:
+    """Check or wait for `process`, syncing `returncode` and returning `(done, peak_gib)`."""
+    if sys.platform == 'win32' or not hasattr(os, 'wait4'):
+        code = process.wait() if block else process.poll()
+        return (code is not None, 0.0)
+    if process.returncode is not None:
+        return (True, 0.0)
+    flags = 0 if block else os.WNOHANG
+    try:
+        pid, status, usage = os.wait4(process.pid, flags)
+    except ChildProcessError:
+        code = process.wait() if block else process.poll()
+        return (code is not None, 0.0)
+    if pid == 0:
+        return (False, 0.0)
+    process.returncode = os.waitstatus_to_exitcode(status)
+    peak_gib = usage.ru_maxrss / (1 << 30) if sys.platform == 'darwin' else usage.ru_maxrss / (1 << 20)
+    return (True, peak_gib)
 
 
 # `run-tests` runs each test binary as one process with all its tests, so a
@@ -138,24 +228,25 @@ def count_tests(executable: str, cwd: str) -> int:
 
 
 def plan(built: list[tuple[str, str, str]], threads: int) -> list[Binary]:
-    """Return a process per binary with tests, the binaries with the most tests first."""
+    """Return a process per binary with tests, FreeCAD first then most tests."""
     binaries = []
     for name, executable, cwd in built:
         if tests := count_tests(executable, cwd):
             binaries.append(Binary(name, [executable, f'--test-threads={threads}', *REPORT_TIME],
                                    cwd, tests))
-    binaries.sort(key=lambda binary: -binary.tests)
+    binaries.sort(key=lambda binary: (0 if binary.name == 'cadmpeg-codec-freecad' else 1, -binary.tests))
     return binaries
 
 
-def finish(binary: Binary, now: float, timed_out: bool) -> None:
+def finish(binary: Binary, now: float, timed_out: bool, *, peak_gib: float = 0.0) -> None:
     binary.seconds = now - binary.started
     binary.lines = binary.log.read_text(errors='replace').splitlines()
     if timed_out:
         binary.outcome = 'TIMEOUT'
     else:
         binary.outcome = 'PASS' if binary.process.returncode == 0 else 'FAIL'
-    status = f'{binary.outcome:>7} [{binary.seconds:7.1f}s] {binary.name} ({binary.tests} tests)'
+    rss = f' [peak {peak_gib:.2f} GiB]' if peak_gib > 0 else ''
+    status = f'{binary.outcome:>7} [{binary.seconds:7.1f}s] {binary.name} ({binary.tests} tests){rss}'
     print(status, flush=True)
     if binary.outcome == 'PASS':
         return
@@ -169,7 +260,14 @@ def finish(binary: Binary, now: float, timed_out: bool) -> None:
         print(f'    killed after {DEADLINE_SECONDS}s; still running: {", ".join(hung) or "unknown"}')
 
 
-def run(binaries: list[Binary], jobs: int) -> int:
+def run(
+    binaries: list[Binary],
+    jobs: int,
+    *,
+    log_path: Path | None = None,
+    shard: str = 'workspace',
+    ram_gib: int | None = None,
+) -> int:
     """Run the binaries with at most `jobs` at a time; return the exit status."""
     if not binaries:
         print('No built binary has a test.')
@@ -182,6 +280,8 @@ def run(binaries: list[Binary], jobs: int) -> int:
     pending = list(binaries)
     running: list[Binary] = []
     start = time.monotonic()
+    last_sample = start
+    runner_ram = str(ram_gib) if ram_gib is not None else ''
     with tempfile.TemporaryDirectory(prefix='cadmpeg-tests-') as logs:
         while pending or running:
             while pending and len(running) < jobs:
@@ -192,17 +292,58 @@ def run(binaries: list[Binary], jobs: int) -> int:
                                                       stderr=subprocess.STDOUT, env=env)
                 binary.started = time.monotonic()
                 running.append(binary)
+                if log_path is not None:
+                    row = {
+                        'event': 'start',
+                        'crate': binary.name,
+                        'kind': 'run-test',
+                        'requested_gib': '0.00',
+                        'granted_slots': 0,
+                        'empty_harness': 'false',
+                        'wait_s': '0.0',
+                        'runner_ram_gib': runner_ram,
+                        'shard': shard,
+                    }
+                    ci_rustc_lock.append_telemetry(log_path, row)
+                    print('[telemetry] ' + '\t'.join(str(row.get(c, '')) for c in ci_rustc_lock.TELEMETRY_COLUMNS),
+                          flush=True)
             time.sleep(0.1)
             now = time.monotonic()
+            if log_path is not None and now - last_sample >= 30.0:
+                last_sample = now
+                sample = ci_rustc_lock.sample_memory()
+                if sample is not None:
+                    print(ci_rustc_lock.format_memory_sample(sample), flush=True)
             for binary in list(running):
                 timed_out = now - binary.started > DEADLINE_SECONDS
                 if timed_out:
                     binary.process.kill()
-                    binary.process.wait()
-                elif binary.process.poll() is None:
-                    continue
+                    _, peak_gib = _poll_or_wait(binary.process, block=True)
+                else:
+                    done, peak_gib = _poll_or_wait(binary.process, block=False)
+                    if not done:
+                        continue
                 running.remove(binary)
-                finish(binary, now, timed_out)
+                finish(binary, now, timed_out, peak_gib=peak_gib)
+                if log_path is not None:
+                    exit_status: object = 'timeout' if timed_out else binary.process.returncode
+                    row = {
+                        'event': 'finish',
+                        'crate': binary.name,
+                        'kind': 'run-test',
+                        'requested_gib': '0.00',
+                        'granted_slots': 0,
+                        'ru_maxrss_gib': f'{peak_gib:.2f}',
+                        'exit_status': exit_status,
+                        'empty_harness': 'false',
+                        'wait_s': '0.0',
+                        'run_s': f'{binary.seconds:.1f}',
+                        'runner_ram_gib': runner_ram,
+                        'shard': shard,
+                    }
+                    ci_rustc_lock.append_telemetry(log_path, row)
+                    print('[telemetry] ' + '\t'.join(str(row.get(c, '')) for c in ci_rustc_lock.TELEMETRY_COLUMNS),
+                          flush=True)
     wall = time.monotonic() - start
     failed = [binary for binary in binaries if binary.outcome != 'PASS']
     print(f'\n{sum(binary.tests for binary in binaries)} tests in {len(binaries)} binaries, '
@@ -224,8 +365,20 @@ def run(binaries: list[Binary], jobs: int) -> int:
 
 def run_tests(build: list[str], env: dict[str, str] | None) -> int:
     """Build the test binaries with `build` (a `cargo test --no-run` command), then run them."""
-    built = subprocess.run([*build, '--message-format=json-render-diagnostics'], env=env,
-                           stdout=subprocess.PIPE, text=True)
+    active_env = env if env is not None else os.environ
+    log_str = active_env.get('CI_RUSTC_LOG', '').strip()
+    build_log = Path(log_str) if log_str else None
+    tailer = None
+    if build_log is not None:
+        start_offset = build_log.stat().st_size if build_log.exists() else 0
+        tailer = TelemetryTailer(build_log, start_offset=start_offset)
+        tailer.start()
+    try:
+        built = subprocess.run([*build, '--message-format=json-render-diagnostics'], env=env,
+                               stdout=subprocess.PIPE, text=True)
+    finally:
+        if tailer is not None:
+            tailer.stop()
     if built.returncode != 0:
         return built.returncode
     # Proc-macro test binaries link the standard library dynamically; Cargo
@@ -239,20 +392,44 @@ def run_tests(build: list[str], env: dict[str, str] | None) -> int:
     binaries = plan(test_binaries(built.stdout), cores)
     print(f'running {len(binaries)} test binaries, {cores} at a time, {cores} threads each',
           flush=True)
-    return run(binaries, cores)
+    shard = active_env.get('CI_TEST_SHARD', 'workspace')
+    ram_text = active_env.get('CI_RUNNER_RAM_GIB', '').strip()
+    ram_gib = int(ram_text) if ram_text.isdigit() else ci_rustc_lock.sample_total_ram_gib()
+    run_log = telemetry_log_path('run-tests', shard) if (ram_gib is not None or log_str) else None
+    return run(binaries, cores, log_path=run_log, shard=shard, ram_gib=ram_gib)
 
 
-def report_memory_budget(log: Path) -> None:
-    """Print the budget's wait and each heavy unit's claimed and measured peak."""
+def report_memory_budget(
+    log: Path,
+    *,
+    start_offset: int = 0,
+    ram_gib: int | None = None,
+) -> None:
+    """Print the budget's wait, heaviest units, in-flight starts, and Linux warnings."""
     try:
-        rows = [line.split('\t') for line in log.read_text().splitlines()]
+        with log.open('rb') as handle:
+            handle.seek(start_offset)
+            text = handle.read().decode('utf-8', errors='replace')
     except OSError:
         return
-    waited = sum(float(row[4]) for row in rows)
-    print(f'rustc memory budget: {len(rows)} units, {waited:.0f} s waiting in total')
-    print('crate\tkind\tclaimed GiB\tpeak GiB\twait s\trun s')
-    for row in sorted(rows, key=lambda row: -max(float(row[2]), float(row[3])))[:30]:
-        print('\t'.join(row))
+    rows = [row for line in text.splitlines() if (row := ci_rustc_lock.parse_telemetry_row(line)) is not None]
+    if not rows:
+        return
+    starts = [row for row in rows if row['event'] == 'start' and row['kind'] != 'run-test']
+    finishes = [row for row in rows if row['event'] == 'finish' and row['kind'] != 'run-test']
+    waited = sum(float(row['wait_s'] or 0) for row in finishes)
+    inflight = max(0, len(starts) - len(finishes))
+    extra = f', {inflight} without finish row' if inflight else ''
+    print(f'rustc memory budget: {len(finishes)} units, {waited:.0f} s waiting in total{extra}')
+    print('\t'.join(ci_rustc_lock.TELEMETRY_COLUMNS))
+    for row in sorted(
+        finishes,
+        key=lambda r: -max(float(r['requested_gib'] or 0), float(r['ru_maxrss_gib'] or 0)),
+    )[:30]:
+        print('\t'.join(row[col] for col in ci_rustc_lock.TELEMETRY_COLUMNS))
+    for row in finishes:
+        for warning in ci_rustc_lock.evaluate_warnings(row, ram_gib=ram_gib):
+            print(warning, flush=True)
 
 
 def main() -> int:
@@ -273,6 +450,8 @@ def main() -> int:
     ram_gib = int(ram_text) if ram_text.isdigit() else None
     env: dict[str, str] | None = None
     lock_dir: str | None = None
+    log_path: Path | None = None
+    log_offset = 0
     tests = arguments[:1] == ['run-tests']
     # ci_scope.py's `test_shards`: `codec` runs the one selected codec's unit
     # tests, `CLI` runs every other test, `workspace` runs all of them.
@@ -287,7 +466,9 @@ def main() -> int:
             packages, targets = ['cadmpeg', f'cadmpeg-codec-{codec}'], ['--lib']
         arguments = ['test', '--no-run', *targets, *arguments[1:]]
     argv = command(arguments, packages, full=full, codecs=codecs)
-    if arguments[:2] == ['test', '--no-run'] and ram_gib is not None:
+    is_test_build = arguments[:2] == ['test', '--no-run']
+    is_clippy = arguments[:2] == ['clippy', '--all-targets']
+    if (is_test_build or is_clippy) and ram_gib is not None:
         env = os.environ.copy()
         if sys.platform == 'win32':
             if full and ram_gib <= BROAD_BUILD_CAP_RAM_GIB:
@@ -295,21 +476,33 @@ def main() -> int:
                 env['CARGO_BUILD_JOBS'] = str(min(current_jobs, 2))
         else:
             lock_dir = tempfile.mkdtemp(prefix='cadmpeg-rustc-lock-')
+            log_shard = 'clippy' if is_clippy else shard
+            log_path = telemetry_log_path('clippy' if is_clippy else 'compile', log_shard)
+            log_path.parent.mkdir(parents=True, exist_ok=True)
+            log_offset = log_path.stat().st_size if log_path.exists() else 0
             env['RUSTC_WRAPPER'] = str(low_ram_rustc_wrapper())
             env['CI_RUSTC_LOCK_FILE'] = str(Path(lock_dir) / 'budget')
             env['CI_RUSTC_MEMORY_GIB'] = str(ram_gib - RESERVED_RAM_GIB)
-            env['CI_RUSTC_LOG'] = str(Path(lock_dir) / 'units.tsv')
+            env['CI_RUSTC_LOG'] = str(log_path)
+            env['CI_TEST_SHARD'] = log_shard
             if shard == 'CLI':
                 env['CI_RUSTC_EMPTY_HARNESS'] = f'cadmpeg_codec_{codec}'
+    tailer: TelemetryTailer | None = None
     try:
         if tests:
             return run_tests(argv, env)
         if env is not None:
+            if log_path is not None:
+                tailer = TelemetryTailer(log_path, start_offset=log_offset)
+                tailer.start()
             return subprocess.run(argv, env=env).returncode
         return subprocess.run(argv).returncode
     finally:
+        if tailer is not None:
+            tailer.stop()
         if lock_dir is not None:
-            report_memory_budget(Path(lock_dir) / 'units.tsv')
+            if log_path is not None:
+                report_memory_budget(log_path, start_offset=log_offset, ram_gib=ram_gib)
             shutil.rmtree(lock_dir, ignore_errors=True)
 
 

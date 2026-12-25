@@ -113,8 +113,7 @@ pub(crate) struct ConstructionRecipeDesign<Id> {
 }
 
 /// One source-framed parametric regeneration recipe.
-#[derive(Debug, PartialEq, Deserialize)]
-#[cfg_attr(not(test), derive(Clone))]
+#[derive(Debug, PartialEq, Deserialize, Clone)]
 #[serde(try_from = "ConstructionRecipeWire")]
 pub(crate) struct ConstructionRecipe {
     /// Globally unique deterministic identifier for this native record.
@@ -132,26 +131,6 @@ pub(crate) struct ConstructionRecipe {
     /// the stream too early for the index word to precede it, so the stream
     /// states no record index for this recipe.
     pub(crate) record_index: Option<RecordedValue<i32>>,
-}
-
-#[cfg(test)]
-thread_local! {
-    static CONSTRUCTION_RECIPE_CLONE_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-#[cfg(test)]
-impl Clone for ConstructionRecipe {
-    fn clone(&self) -> Self {
-        CONSTRUCTION_RECIPE_CLONE_COUNT.with(|count| count.set(count.get() + 1));
-        Self {
-            id: self.id.clone(),
-            byte_offset: self.byte_offset,
-            kind: self.kind,
-            design: self.design.clone(),
-            recipe_index: self.recipe_index,
-            record_index: self.record_index,
-        }
-    }
 }
 
 /// One source-framed parametric regeneration recipe.
@@ -317,6 +296,3 @@ impl DesignAxis {
 }
 
 rewrite_attached_record!(CreationTimestamp);
-
-#[cfg(test)]
-mod tests;

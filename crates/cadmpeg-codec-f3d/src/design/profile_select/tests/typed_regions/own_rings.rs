@@ -459,3 +459,48 @@ fn the_end_of_an_arc_that_touches_a_line_cuts_it() {
         );
     }
 }
+
+/// The corner between two sides and the circle that touches them.
+#[test]
+fn a_side_that_touches_a_circle_within_the_tolerance_divides_both_once() {
+    let corner = [vec![(1, [0, 1, 2]), (4, [0, 2, 2]), (5, [1, 2, 2])]];
+    for (radius, lengths) in [
+        (5.0, Some(vec![3])),
+        (5.0 - 5.0e-8, Some(vec![3])),
+        (5.0 + 5.0e-8, Some(vec![3])),
+        (5.0 - 1.0e-6, None),
+        (5.0 + 1.0e-6, None),
+    ] {
+        let circle = (Shape::Circle((5.0, 5.0), radius), OLDER);
+        assert_eq!(
+            loop_lengths(SIDES, &[circle], &corner, Coincident::Assumed),
+            (lengths, false),
+            "radius {radius}"
+        );
+    }
+}
+
+/// The bottom side touches both circles. It crosses the larger one twice and
+/// misses the smaller one, so its crossings make as many pieces as its touches.
+#[test]
+fn a_side_that_crosses_one_circle_and_misses_another_is_divided_where_it_touches_them() {
+    let between = [vec![
+        (1, [0, 2, 3]),
+        (6, [1, 2, 2]),
+        (7, [1, 2, 3]),
+        (5, [1, 2, 2]),
+    ]];
+    for larger_by in [5.0e-8, -5.0e-8] {
+        let shapes = [
+            Shape::Circle((4.0, 4.0), 4.0 + larger_by),
+            Shape::Circle((16.0, 4.0), 4.0 - larger_by),
+            Shape::Line((2.0, 4.0), (18.0, 4.0)),
+        ]
+        .map(|shape| (shape, OLDER));
+        assert_eq!(
+            loop_lengths(SIDES, &shapes, &between, Coincident::Assumed),
+            (Some(vec![4]), false),
+            "first circle larger by {larger_by}"
+        );
+    }
+}
