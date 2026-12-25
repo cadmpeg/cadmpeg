@@ -161,8 +161,6 @@ fn cylinder() -> SolvedSurfaceGeometry {
     )
 }
 
-/// A scaled or mirrored cylinder changes the parameters of its basis: the
-/// radius scales its angle's arc length, and a mirror reverses its angle.
 #[test]
 fn a_scaled_or_mirrored_cylinder_is_not_placed() {
     let scaled = Transform::affine([
@@ -181,8 +179,6 @@ fn a_scaled_or_mirrored_cylinder_is_not_placed() {
     assert!(restated_placed_surface(&cylinder(), mirrored).is_err());
 }
 
-/// A sphere under a uniform scale keeps its two angles and scales its
-/// radius.
 #[test]
 fn a_scaled_sphere_keeps_its_parameters() {
     let sphere = SolvedSurfaceGeometry::Sphere(

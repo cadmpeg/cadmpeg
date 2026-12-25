@@ -59,8 +59,6 @@ fn crossing_note(sketch: &cadmpeg_ir::design::ids::SketchId) -> cadmpeg_ir::repo
     ))
 }
 
-/// A sketch id that is the prefix of another id: forgetting the shorter one
-/// keeps the charge of the longer, which is another sketch of the document.
 #[test]
 fn a_replaced_sketch_keeps_the_charges_of_a_sketch_whose_id_extends_its_own() {
     let shorter = mint::<cadmpeg_ir::design::ids::SketchId>("sldprt:model:sketch#compact:1:3");
@@ -71,8 +69,6 @@ fn a_replaced_sketch_keeps_the_charges_of_a_sketch_whose_id_extends_its_own() {
     assert_eq!(losses[0].message, crossing_note(&longer).message);
 }
 
-/// The notes that name a replaced sketch before a colon go with it, and a note
-/// that names only a record of the sketch keeps the identity of that record.
 #[test]
 fn a_replaced_sketch_takes_a_charge_that_names_it_before_a_colon() {
     let sketch = mint::<cadmpeg_ir::design::ids::SketchId>("sldprt:model:sketch#markers:1:30");
@@ -93,10 +89,6 @@ fn a_replaced_sketch_takes_a_charge_that_names_it_before_a_colon() {
     );
 }
 
-/// The configuration pass reads the compact records again after the main
-/// pass replaced the sketch they gave with the one read from the feature's
-/// marker records. It binds that sketch and leaves no compact sketch beside
-/// it.
 #[test]
 fn the_configuration_pass_reads_no_compact_sketch_beside_its_marker_sketch() {
     use crate::design_read::nodes::Role;

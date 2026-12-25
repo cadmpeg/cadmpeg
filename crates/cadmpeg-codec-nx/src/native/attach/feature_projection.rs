@@ -138,10 +138,6 @@ impl<'a> ProjectionArenas<'a> {
     }
 }
 
-/// Lookups for the block, sphere, offset, thicken and blend projections.
-///
-/// It borrows every arena it reads, so a caller that keeps it across features
-/// can only write arenas these projections never read.
 pub(super) struct FeatureProjectionIndex<'a> {
     bodies: &'a [Body],
     solid_bodies: SolidBodyIndex<'a>,
@@ -149,7 +145,6 @@ pub(super) struct FeatureProjectionIndex<'a> {
     last_surfaces: BTreeMap<&'a SurfaceId, &'a Surface>,
     sphere_surfaces: BTreeSet<&'a SurfaceId>,
     sole_faces: BTreeMap<&'a SurfaceId, Option<&'a Face>>,
-    /// Procedural surfaces by their sole carrier, with their model positions.
     owned_procedurals: BTreeMap<&'a SurfaceId, Vec<(usize, &'a ProceduralSurface)>>,
 }
 
@@ -1454,7 +1449,6 @@ pub(super) fn hole_package_projection(
     projection
 }
 
-/// What the final geometry gives for hole operations.
 #[derive(Default)]
 pub(super) struct HoleBodyProjection {
     pub(super) outputs: BTreeMap<String, Vec<BodyId>>,
@@ -1497,18 +1491,12 @@ pub(super) fn insert_hole_output_body(
     outputs.insert(operation.to_owned(), vec![body.clone()]);
 }
 
-/// The one radius of the bores of a body, when it has one bore for each of its
-/// `operations` operations.
 fn common_bore_radius(bores: &[CylindricalFaceWitness], operations: usize) -> Option<f64> {
     let radius = bores.first()?.radius;
     let agrees = |bore: &CylindricalFaceWitness| bore.radius.to_bits() == radius.to_bits();
     (bores.len() == operations && bores.iter().all(agrees)).then_some(radius)
 }
 
-/// The unoriented axis of a through bore. The closest point to the model origin
-/// is invariant under axial shifts of the serialized cylinder origin. Canonical
-/// axis sign makes serialization deterministic but carries no drilling-direction
-/// semantics.
 fn unoriented_axis(line_origin: Point3, axis: Vector3) -> Option<HolePosition> {
     Some(HolePosition::Axis {
         origin: FinitePoint3::new(line_origin)?,
@@ -1516,9 +1504,6 @@ fn unoriented_axis(line_origin: Point3, axis: Vector3) -> Option<HolePosition> {
     })
 }
 
-/// Project simple through holes. One body that does not fit leaves every
-/// diameter absent. The placement of an operation needs only that its own body
-/// has one operation and one bore.
 pub(super) fn hole_body_projection(
     geometry: &HoleGeometry<'_>,
     operations: &[String],
@@ -1564,9 +1549,6 @@ pub(super) fn counterbore_body_projection(
     outputs: &BTreeMap<String, Vec<BodyId>>,
 ) -> Result<Option<HoleBodyProjection>, CodecError> {
     let mut projection = HoleBodyProjection::default();
-    // A counterbore pair has no serialized operation-to-pair relation once
-    // multiple operations share one result body, so geometry is never assigned
-    // to history order.
     let Some(bodies) = single_operation_bodies(geometry, operations, outputs) else {
         return Ok(None);
     };
@@ -1642,13 +1624,11 @@ fn single_operation_bodies<'g, 'a>(
     }))
 }
 
-/// The through bores of a connected solid body.
 fn body_bores(geometry: &HoleGeometry<'_>, body: &BodyId) -> Option<Vec<CylindricalFaceWitness>> {
     let faces = geometry.solid_bodies().connected_solid_body_faces(body)?;
     cylindrical_face_witnesses(geometry.ir, geometry.carriers(), &faces)
 }
 
-/// The unoriented axes of all through bores of a body, in a deterministic order.
 fn hole_axis_placements_for_body(geometry: &HoleGeometry<'_>, body: &BodyId) -> Vec<HolePosition> {
     let bores = body_bores(geometry, body).unwrap_or_default();
     let placements: Option<Vec<HolePosition>> = bores
@@ -2094,9 +2074,6 @@ pub(super) fn counterbore_cylinders(
     Ok(Some(witnesses))
 }
 
-/// Identify one blind bore from its unique planar termination. The cylinder
-/// boundary and cap loop must share the exact edge identities; a radius or
-/// station match alone is not a topology relation.
 fn blind_bore_cylinder(
     ir: &CadIr,
     carriers: &CarrierIndex<'_>,

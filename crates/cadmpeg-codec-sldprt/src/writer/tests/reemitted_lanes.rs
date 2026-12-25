@@ -102,8 +102,6 @@ fn a_reemitted_lane_keeps_unchanged_coordinates_in_their_layout() {
     );
 }
 
-/// A re-emitted config-objects lane keeps the owner that decode gives its
-/// detached run where a `ResolvedFeatures` lane represents the other sketch.
 #[test]
 fn a_reemitted_lane_keeps_a_detached_run_owner_beside_a_represented_sketch() {
     const MAIN: &str = "sldprt:feature-input:resolved-features#1";

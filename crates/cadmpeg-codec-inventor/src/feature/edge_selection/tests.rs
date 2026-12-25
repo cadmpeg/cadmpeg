@@ -7,7 +7,6 @@ use cadmpeg_asm::test_support::sab::record;
 
 mod native;
 
-/// The records of an edge on a straight carrier with its two vertices.
 pub(super) fn line_edge_records() -> Vec<Record> {
     vec![
         record(
@@ -510,7 +509,6 @@ fn legacy_selectors_need_the_matching_key_generator_and_edge_owner() {
     assert!(names(&conflicting, &[LEGACY_SELECTOR], 38).0.is_empty());
 }
 
-/// The version-19 layout: no flags extension word and no qualifier word.
 fn selector_bytes_without_qualifier() -> Vec<u8> {
     let with = selector_bytes();
     let at = with

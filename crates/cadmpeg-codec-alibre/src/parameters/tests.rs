@@ -61,8 +61,6 @@ fn project(
     (parameters, losses)
 }
 
-/// The constraints state no joint, and two parameters hold one name: the
-/// second takes its record number and keeps its name as a setting.
 #[test]
 fn a_repeated_name_without_an_owner_takes_the_record_number() {
     let mut model = assembly("", "0.375");

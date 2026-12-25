@@ -139,7 +139,6 @@ fn an_initial_state_with_topology_states_no_history() {
     );
 }
 
-/// A FACE and its surface are created by the changes whose maps list each.
 #[test]
 fn a_face_surface_has_its_own_creation() {
     let partition = [TestNode::face(20, 21), TestNode::bare(PLANE, 21)];

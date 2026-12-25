@@ -46,9 +46,7 @@ struct Link {
     placed: Rows,
     stored: Rows,
     table: Option<Transform>,
-    /// The placements that the path of the table names in front of `chain`.
     former: &'static [u64],
-    /// The record of any length at which the occurrence stands.
     record_pose: Option<PathRecord>,
 }
 

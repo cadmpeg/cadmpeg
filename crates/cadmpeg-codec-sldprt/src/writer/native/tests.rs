@@ -69,7 +69,6 @@ fn object_streams_walk_to_their_end_with_a_reconciled_class_map() {
     }
 }
 
-/// The `id` of each `KeyWords` record, by its name.
 fn keyword_ids(streams: &[(String, Vec<u8>)]) -> std::collections::BTreeMap<String, u32> {
     let keywords = stream(streams, "swXmlContents/KeyWords");
     let text = std::str::from_utf8(&keywords[1..]).expect("UTF-8");
@@ -130,7 +129,6 @@ fn the_default_tree_takes_the_native_identifiers_and_user_objects_follow_it() {
     assert_eq!(parameters, [25, 26, 27]);
 }
 
-/// A sketch on the Top plane: a line, an arc from its end and a circle.
 fn top_sketch() -> super::sketch::Sketch {
     use super::sketch::{Curve, Dimension, DimensionClass, Operand, Point, Relation, Sketch};
     let point = |at: [f64; 2], kind: u32| Point { at, kind };

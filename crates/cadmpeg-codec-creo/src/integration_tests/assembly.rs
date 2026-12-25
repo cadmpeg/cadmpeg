@@ -346,9 +346,6 @@ fn a_frame_that_is_not_rigid_drops_its_occurrence() {
         .all(|occurrence| occurrence.id.as_str() != dropped));
 }
 
-/// Decodes the component table after `damage` changes the second row, which
-/// starts with `8a 0f 02`, and returns the single row give-up's message after
-/// checking that it covers that row through the end of the section.
 fn given_up_rows(damage: impl FnOnce(&mut [u8], usize), cause: &LossKind) -> String {
     let mut table = members_table();
     let in_table = table

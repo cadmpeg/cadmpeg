@@ -85,15 +85,10 @@ pub(super) fn compound(
 
 struct Reading<'a> {
     stating: &'a Stating<'a>,
-    /// The operation reads an object once, however often it is linked.
     once: bool,
-    /// The picks of the target, which no tool repeats.
     targets: Vec<Picked>,
-    /// The tools left out because they repeat the target.
     repeated: usize,
-    /// A link is not stated as it is stored.
     dropped: bool,
-    /// A link is not in the selection.
     skipped: bool,
 }
 

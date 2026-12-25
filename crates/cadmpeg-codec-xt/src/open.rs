@@ -20,9 +20,6 @@ pub(crate) struct OpenedStream<'a> {
     pub(crate) stored: View<'a>,
     pub(crate) bare: bool,
     pub(crate) form: StreamForm,
-    /// Neutral-binary bytes that open with the transmit header of the stream:
-    /// the stored bytes of a neutral-binary stream, or the header that a text
-    /// or bare-binary stream states.
     neutral: Cow<'a, [u8]>,
 }
 

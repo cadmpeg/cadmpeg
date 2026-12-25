@@ -12,8 +12,6 @@ use crate::index::ModelIndex;
 use crate::math::Point2;
 use crate::topology::Sense;
 
-/// The intervals into which the range of an edge is divided to compare the
-/// edge with its parameter line.
 const CHECKED_INTERVALS: u32 = 8;
 
 /// The parameter line `uv(t) = place + (t - near)·rate` of an edge over its

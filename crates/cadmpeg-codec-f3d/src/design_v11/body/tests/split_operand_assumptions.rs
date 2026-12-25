@@ -51,8 +51,6 @@ fn a_tool_group_of_several_faces_splits_the_bodies_with_a_loss() {
     }
 }
 
-/// A face split along the vector of record 300, whose inline type qualifier is
-/// `type_guid`.
 fn face_split_along(type_guid: &str) -> Stated {
     let at = |value| Located { value, offset: 0 };
     let mut scope = scope(DesignFeatureKind::SplitFace);

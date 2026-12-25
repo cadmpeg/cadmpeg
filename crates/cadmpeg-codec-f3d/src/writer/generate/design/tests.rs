@@ -227,8 +227,6 @@ fn loss<'a>(report: &'a ExportReport, code: &str) -> Vec<&'a str> {
     charged(&report.losses, code)
 }
 
-/// The decoded parameter named `name`: its expression and its length in
-/// millimetres.
 fn decoded(ir: &CadIr, name: &str) -> Option<(String, f64)> {
     let native = f3d_native(ir);
     let parameter = native
@@ -396,7 +394,6 @@ fn an_illegal_name_is_renamed() {
         .contains("`wall thickness` -> `wall_thickness`"));
 }
 
-/// A made name does not take the name that a later parameter states.
 #[test]
 fn a_renamed_parameter_leaves_a_later_legal_name_alone() {
     let mut ir = scoped_cube();
@@ -963,8 +960,6 @@ fn a_timeline_that_states_no_rollback_is_written_through_its_end() {
     );
 }
 
-/// Add a design scope of a placed part to `ir`: its timeline holds a Hole
-/// feature, and it owns the parameter `Depth`.
 fn place_part_scope(ir: &mut CadIr) -> (ProductDefinitionId, ContainerId) {
     let part = ProductDefinitionId::mint("test:design:product#part").expect("identity grammar");
     let history =

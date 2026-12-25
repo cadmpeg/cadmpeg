@@ -140,18 +140,12 @@ pub(crate) struct JointRecord {
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum JointBody {
-    /// Object-to-ground constraint.
     Grounded {
-        /// Grounded object reference.
         reference: Option<LinkTarget>,
-        /// Connector-local coordinate frame.
         placement: FiniteFrame,
     },
-    /// Two-connector joint.
     Pair {
-        /// Persisted joint family code.
         kind: PairedJointFamily,
-        /// Ordered connectors.
         connectors: Box<[JointConnectorRecord; 2]>,
     },
 }

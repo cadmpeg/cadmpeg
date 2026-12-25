@@ -50,7 +50,6 @@ pub(crate) struct ProjectedParameter<'a> {
 pub(crate) struct ProjectedFeature<'a> {
     pub(crate) entry: HistoryEntry,
     pub(crate) feature: &'a Feature,
-    /// The definition that an override states, where one does.
     configured: Option<ConfiguredFeature>,
     pub(crate) suppressed: Option<bool>,
 }

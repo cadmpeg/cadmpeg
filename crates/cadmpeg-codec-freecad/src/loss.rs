@@ -22,262 +22,111 @@ const NAMESPACE: LossNamespace<'static> = cadmpeg_ir::loss_namespace!("fcstd");
 cadmpeg_ir::loss_codes! {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) enum FreecadLossCode {
-    /// Template geometry or positioned text remains in its SVG asset.
     TemplateNotTransferred,
-    /// A synthesized document omits a record or a record field.
     WriterRecordOmitted,
-    /// The written document holds the evaluated bodies and no design history.
     WriterHistoryOmitted,
-    /// A closed conic edge has no stated parameter interval.
     WriterIntervalAssumed,
-    /// A sketch with unread support uses the origin XY plane.
     WriterPlaneAssumed,
-    /// An infinite sketch line has a length that the source does not state.
     WriterLineLengthAssumed,
-    /// The stored horizontal view axis has no nonzero neutral direction.
     DrawingViewAxisNotTransferred,
-    /// Projected model-view edges have no persisted curve collection.
     ViewGeometryNotStored,
-    /// The view family has no admitted projected geometry.
     ViewGeometryNotTransferred,
-    /// Drawing appearance has no complete physical style.
     DrawingStyleNotTransferred,
-    /// A stored drawing fact has no member of the drawing record.
     DrawingFactUnstated,
-    /// Persisted drawing content remains native.
     DrawingSheetNotTransferred,
-    /// Persisted drawing content remains native.
     DrawingTitleBlockNotTransferred,
-    /// Persisted drawing content remains native.
     DrawingCosmeticEdgeNotTransferred,
-    /// Persisted drawing content remains native.
     DrawingCosmeticVertexNotTransferred,
-    /// Persisted drawing content remains native.
     DrawingCenterLineNotTransferred,
-    /// Persisted drawing content remains native.
     DrawingGeometryFormatNotTransferred,
-    /// Persisted drawing content remains native.
     DrawingDimensionGeometryNotTransferred,
-    /// Annotation X/Y is read in the listing page or clip frame, since no view
-    /// or parent link names the frame it is measured from.
     DrawingAnnotationPositionFrameAssumed,
-    /// A mesh use has no complete neutral placement path.
     MeshPlacementNotTransferred,
-    /// Mesh occurrence expansion reached its input-scaled local work cap.
     MeshPlacementBounded,
-    /// A property payload cannot enter the admitted persistence graph.
     PersistencePayloadUnresolved,
-    /// An optional file reference has no readable archive payload.
     PersistenceSideEntryUnresolved,
-    /// Redundant persistence counts disagree with framed XML populations.
     PersistenceCountNoncanonical,
-    /// One owner stores two property elements of one name; the one `FreeCAD`
-    /// restores last is kept.
     PersistencePropertyRepeated,
-    /// An object is in a cycle of dependencies, and its operands in the cycle
-    /// name their source with no resolved entity.
     FeatureCyclicHistory,
-    /// Feature retains its native kind without a complete neutral operation.
     FeatureNativeKindRetained,
-    /// A decoded operation operand cannot be stated in the design layer.
     FeatureOperandNotTransferred,
-    /// A draft takes its pull direction from a sketch line or an edge; it is
-    /// read as a pattern reads its axis, which no file shows for a draft.
     FeatureAxisLineAssumed,
-    /// A `Draft` array does not state its copies as occurrences of its base.
     FeatureArrayCopiesUnstated,
-    /// The numbers of a `Draft` array do not state the layout of its copies.
     FeatureArrayLayoutUnstated,
-    /// A native operation value cannot be stated in the design layer.
     FeatureNativeValueOmitted,
-    /// A sheet metal object cannot be stated in the design layer.
     FeatureSheetMetalNotTransferred,
-    /// The design has no state that identifies a feature's stored output bodies.
     FeatureOutputNotStated,
-    /// A revolution has no complete admitted angular construction.
     FeatureRevolutionNotTransferred,
-    /// A wall of the `SheetMetal` add-on whose shape is absent or does not
-    /// follow from its properties, or whose options have no neutral form.
     FeatureSheetMetalWallNotTransferred,
-    /// A `Draft` clone that is not its one source at another place.
     FeatureCloneNotTransferred,
-    /// A corner relief of the `SheetMetal` add-on whose shape is absent or does
-    /// not follow from its properties, or whose options have no neutral form.
     FeatureSheetMetalCornerReliefNotTransferred,
-    /// A flat pattern of the `SheetMetal` add-on whose shape is absent or does
-    /// not follow from its properties, or whose options have no neutral form.
     FeatureSheetMetalFlatPatternNotTransferred,
-    /// A wall of the `SheetMetal` add-on stores its unfolded shape. The unfold
-    /// after it is a step that the file does not store.
     FeatureSheetMetalUnfoldDerived,
-    /// A removal feature starts from an empty body.
     FeatureRemovalWithoutBase,
-    /// A primitive has no admitted local-to-model frame.
     FeaturePrimitivePlacementUnresolved,
-    /// A link that follows its linked object's own placement places an
-    /// object the scope holds no own occurrence of.
     FeatureLinkPlacementUnresolved,
-    /// An assembly joint names no object for a connector or a blank joint
-    /// type, or grounds an object that the scope holds no occurrence of.
     FeatureJointUnresolved,
-    /// An assembly `Distance` joint names an element whose shape is in
-    /// another document or is not decoded, so the form `FreeCAD` solves the
-    /// joint in is unknown; the joint keeps the distance as a native option.
     FeatureJointDistanceUnresolved,
-    /// An assembly `Distance` joint names an element whose shape is in
-    /// another document or is not decoded; the joint has the one form that
-    /// the element types allow at the saved positions.
     FeatureJointDistanceFormAssumed,
-    /// An assembly `Distance` joint states a negative separation of two
-    /// points, which `FreeCAD`'s solver cannot satisfy; the joint keeps the
-    /// distance as a native option.
     FeatureJointDistanceUnsatisfiable,
-    /// An `ExpressionEngine` entry of an assembly joint drives a property
-    /// that binds no parameter: a joint value stated as the stored one or
-    /// derived from it, or a property the joint does not state. The
-    /// expression stays in the native record or the parameter.
     FeatureJointValueUnbound,
-    /// An assembly joint stores `Activated` other than as one
-    /// `App::PropertyBool` value; the joint takes its suppression from
-    /// `Suppressed`, and the flag stays in its native property.
     FeatureJointFlagUnread,
-    /// An object stores `Placement` with a value other than its
-    /// `LinkPlacement`; the decoder applies `LinkPlacement`.
     AssemblyPlacementAliasNoncanonical,
-    /// A design parameter stores an empty expression; its stored value stands
-    /// as its definition.
     ParameterExpressionEmpty,
-    /// A spreadsheet formula's kind is not found; its parameter states none.
     ParameterKindUnread,
-    /// A formula's kind repeats a string by a plain number whose value the
-    /// file does not store; the kind takes the number as an integer.
     ParameterIntegerAssumed,
-    /// A spreadsheet cell holds a number that is not finite; its parameter
-    /// has no value.
     ParameterValueNonFinite,
-    /// An expression references a property that is no parameter; the
-    /// reference stays the source's text.
     ParameterDependencyDropped,
-    /// No feature lists the composite-pattern stage that holds a parameter.
     ParameterStageNotTransferred,
-    /// A bound enumeration configuration table is not stated as configurations.
     ParameterConfigurationTableNotTransferred,
-    /// No design parameter holds the target of an `ExpressionEngine` entry;
-    /// the entry stays in the native record.
     ParameterBindingUnheld,
-    /// A bound expression gives another value than its property stores; it is
-    /// stated as the source's text.
     ParameterExpressionDisagrees,
-    /// Sketch geometry record retains a native kind without solved geometry.
     SketchNativeGeometry,
-    /// A sketch B-spline has no admitted finite neutral representation.
     SketchNurbsNative,
-    /// A sketch conic uses an assumed axial normal.
     SketchConicNormalAssumed,
-    /// Sketch constraint retains a native relation kind without neutral semantics.
     SketchNativeConstraint,
-    /// A sketch constraint has both index and name expression bindings.
     SketchConstraintBindingConflict,
-    /// Cached sketch geometry has no matching live external reference.
     SketchExternalReferenceUnresolved,
-    /// Optional external sketch cache cannot be projected; live links remain authoritative.
     SketchExternalCacheUnresolved,
-    /// Topology color values were retained because their count did not match mapped topology.
     AppearanceTopologyColorCountMismatch,
-    /// A primitive style size could not enter the neutral appearance.
     AppearancePrimitiveSizeNotTransferred,
-    /// The appearance or mesh of a shape held outside the current geometry
-    /// remains in its GUI record or side entry.
     AppearanceStateNotTransferred,
-    /// A material's image or image path stays in its native property; no neutral
-    /// texture states it.
     AppearanceMaterialImageNotTransferred,
-    /// A line style other than the default stays in its native property.
     AppearanceLineStyleNotTransferred,
-    /// A link's own material, or its override of single elements, stays native.
     AppearanceLinkOverrideNotTransferred,
-    /// The faces of a Body show the face materials of its Tip.
     AppearanceTipFaceColorsAssumed,
-    /// The declared persistence schema names no dialect this codec has a strategy for.
     SourceDialectUnverified,
-    /// The GUI document used schema-1 vocabulary under another declaration.
     SourceGuiSchemaUnverified,
-    /// Optional persistent naming metadata could not be interpreted.
     ElementMapMetadataUnresolved,
-    /// A shape's string-table index or a mapped name's string id names no
-    /// record of the fully read string tables.
     ElementMapStringReferenceDangling,
-    /// A parameter-space curve could not enter neutral geometry.
     PcurveNotTransferred,
-    /// Equal-matrix pcurves have no admitted matching native location chain.
     PcurveLocationAmbiguous,
-    /// Native topology remains retained when location identity expansion reaches its local cap.
     TopologyLocationIdentityBounded,
-    /// Non-boundary edge geometry transfers with its face incidence retained natively.
     TopologyNonBoundaryIncidenceRetained,
-    /// An edge endpoint keeps its additional free use in the native shape record.
     TopologyFreeVertexIncidenceRetained,
-    /// Additional shell wire incidence retains its native ownership.
     TopologyWireOwnershipRetained,
-    /// A face with no boundary wire on a plane, cylinder, or cone is stated partial.
     TopologyFaceBoundaryUnstated,
-    /// A face with no surface and no triangulation has no carrier and is not stated.
     TopologyFaceSurfaceUnstated,
-    /// A face whose every boundary wire runs one seam edge out and back on one
-    /// parameter-space curve encloses no area; the face is kept as stored.
     TopologyZeroAreaSeamFace,
-    /// A shape listed twice at one location restates its topology records, and the later ones are not stated.
     TopologyRecordRepeated,
-    /// Producer version metadata used an alias or conflicting declarations.
     ProgramVersionNoncanonical,
-    /// Persistence version metadata used a lowercase alias.
     FileVersionNoncanonical,
-    /// Persistence file-version declaration cannot select a legacy map encoding.
     FileVersionUnverified,
-    /// The ZIP central directory did not read, and the members come from
-    /// their local headers.
     ContainerDirectoryRecovered,
-    /// Nonempty inline legacy map has no verified file-version interpretation.
     ElementMapVersionUnresolved,
-    /// A sketch's attachment support names an object no design record
-    /// restates; the plane's input is unread.
     DesignSketchSupportUnread,
-    /// Body membership is absent for a sketch.
     DesignComponentUnstated,
-    /// An external geometry links an object that no design record
-    /// restates, or stores no link; its source is the native pick of the
-    /// link, or unread.
     DesignSketchSourceUnread,
-    /// A sketch's attachment offset has no post steps; the resolved frame
-    /// holds it.
     DesignSketchOffsetUnstated,
-    /// An expression binds a component of a sketch's attachment offset that
-    /// no post step binds; the step holds the stored value.
     DesignSketchOffsetUnbound,
-    /// A sketch entity has no planar curve and states its native kind.
     DesignSketchEntityNative,
-    /// A sketch constraint states its native kind where its kind has a typed
-    /// relation.
     DesignSketchRelationNative,
-    /// A sketch relation states a curve for a point whose position the curve
-    /// does not store.
     DesignSketchLocusUnplaced,
-    /// A sketch constraint names the center position of a parabola; the
-    /// point there is read as the vertex.
     DesignSketchLocusAssumed,
-    /// A text that a step takes as its profile is a sketch of the curves of
-    /// its stored outline. The text and its font are not editable.
     DesignTextOutlineAsCurves,
-    /// The stored outline of a text that a step takes as its profile does not
-    /// make a sketch; the text keeps its native kind.
     DesignTextOutlineUnstated,
-    /// A filled Draft object that a step takes as its profile is a sketch of
-    /// the curves of its stored outline, which do not follow its values.
     DesignDraftOutlineAsCurves,
-    /// The stored outline of a filled Draft object that a step takes as its
-    /// profile does not make a sketch; the object keeps its native kind.
     DesignDraftOutlineUnstated,
-    /// A manufacturing operand is stored and no process field states it.
     ProcessOperandNotTransferred,
 }
 }

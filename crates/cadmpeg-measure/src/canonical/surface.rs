@@ -30,7 +30,6 @@ use procedural::ProceduralChart;
 pub(crate) mod canal;
 pub(crate) mod procedural;
 
-/// Gauss–Newton steps refining one point inverted onto a NURBS carrier.
 // resource-cap: MAX_INVERSION_REFINEMENT_STEPS = 4
 const MAX_INVERSION_REFINEMENT_STEPS: usize = 16;
 const INVERSION_TRIALS: usize = 8;
@@ -87,10 +86,6 @@ pub(crate) struct SphereChart {
     pub(crate) radius: f64,
 }
 
-/// `P = c + (R + r cos v)(cos u·e1 + sin u·e2) + r sin v·a` with signed `r`
-/// at the standard parameters `(u, v)`. A chart with a reversed parameter
-/// frame takes source parameters `(u, v)` at the standard parameters
-/// `(u + π, π − v)`.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct TorusChart {
     pub(crate) center: Point3,
@@ -113,8 +108,6 @@ impl TorusChart {
         }
     }
 
-    /// The source parameters of standard parameters `[u, v]`, with a
-    /// periodic parameter kept in `(−π, π]`.
     fn source(&self, [u, v]: [f64; 2]) -> [f64; 2] {
         use std::f64::consts::{PI, TAU};
         if !self.reversed {
@@ -170,17 +163,12 @@ pub(crate) struct NurbsChart<'ir> {
     pub(crate) evaluation: Option<&'ir SurfaceId>,
     pub(crate) offset_reach: f64,
     pub(crate) column_offset: Option<f64>,
-    /// The model points to which a whole `v` side of the pole grid collapses,
-    /// each once: along such a side the surface is one point and `u` is not
-    /// defined.
     collapsed_v: [Option<Point3>; 2],
     pub(crate) domain: [[f64; 2]; 2],
     pub(crate) periods: [Option<f64>; 2],
     pub(crate) control_hull: Option<Aabb>,
 }
 
-/// Lazily computed per-face NURBS span basis tables for both parameter directions,
-/// shared across boundary classification, area, flux, and detailed re-measures.
 #[derive(Debug, Default)]
 pub(crate) struct FaceSpanBases {
     u: std::sync::OnceLock<Option<Vec<Option<SpanBasis>>>>,
@@ -188,15 +176,12 @@ pub(crate) struct FaceSpanBases {
 }
 
 impl FaceSpanBases {
-    /// Return the precomputed span bases along `u` when `along_u`, else along `v`,
-    /// computing that direction at most once for this face.
     pub(crate) fn get(&self, chart: &Chart<'_>, along_u: bool) -> Option<&[Option<SpanBasis>]> {
         let cell = if along_u { &self.u } else { &self.v };
         cell.get_or_init(|| chart.span_bases(along_u)).as_deref()
     }
 }
 
-/// A chart in model space.
 #[derive(Debug, Clone)]
 pub(crate) enum Chart<'ir> {
     Plane(PlaneChart),
@@ -565,8 +550,6 @@ impl<'ir> NurbsChart<'ir> {
         self.surface.u_knots().as_slice()
     }
 
-    /// The interior knots of `axis` across which the surface is only C0:
-    /// those repeated at least the degree of the axis.
     pub(crate) fn creases(&self, axis: usize) -> Vec<f64> {
         let (knots, degree) = if axis == 0 {
             (self.surface.u_knots().as_slice(), self.surface.u_degree())
@@ -580,8 +563,6 @@ impl<'ir> NurbsChart<'ir> {
     }
 }
 
-/// The distinct knots strictly inside `[low, high]` that `knots` repeats at
-/// least `degree` times: a B-spline of that degree is only C0 across them.
 fn crease_knots(knots: &[f64], degree: usize, [low, high]: [f64; 2]) -> Vec<f64> {
     knots
         .chunk_by(|a, b| a == b)
@@ -684,9 +665,6 @@ impl Chart<'_> {
         }
     }
 
-    /// The point and first partials at `(u, v)`, unless `rejected` rejects
-    /// the point there, threading a NURBS `(u_span, v_span)` hint. A canal
-    /// then skips the rates of its section.
     pub(crate) fn partials_unless_with_hint(
         &self,
         eval: &Eval<'_, '_>,
@@ -822,9 +800,6 @@ impl Chart<'_> {
         }
     }
 
-    /// The parameters of a model point: the closed form on an analytic
-    /// chart, with periodic parameters in `(−π, π]` for the caller to lift;
-    /// a refined inversion within `tolerance` near `seed` on a NURBS chart.
     pub(crate) fn invert(
         &self,
         eval: &Eval<'_, '_>,
@@ -861,9 +836,6 @@ impl Chart<'_> {
         }
     }
 
-    /// The point and first partials of an analytic chart at `(u, v)`, reusing
-    /// precomputed `(sin(std_u), cos(std_u))` for cylinders, cones, spheres,
-    /// and tori (where `std_u = torus.standard(u, v).0`).
     pub(crate) fn closed_partials_with_u_trig(
         &self,
         u: f64,
@@ -963,7 +935,6 @@ impl Chart<'_> {
         })
     }
 
-    /// The point and first partials of an analytic chart at `(u, v)`.
     pub(crate) fn closed_partials(&self, u: f64, v: f64) -> Option<Partials> {
         let u_trig = match self {
             Self::Plane(_) => (0.0, 0.0),
@@ -974,10 +945,6 @@ impl Chart<'_> {
         self.closed_partials_with_u_trig(u, v, u_trig)
     }
 
-    /// The rate at which the parameters that the closed inversion of an
-    /// analytic chart gives `point` follow `point` moving at `velocity`. The
-    /// point can stand off the surface. Absent on another chart and where the
-    /// rate has no finite value.
     pub(crate) fn closed_inversion_velocity(
         &self,
         point: Point3,
@@ -1056,8 +1023,6 @@ impl Chart<'_> {
         rate.iter().all(|value| value.is_finite()).then_some(rate)
     }
 
-    /// The raw parameters of a model point on an analytic chart. Periodic
-    /// parameters are in `(−π, π]`; the caller lifts them.
     fn closed_invert(&self, point: Point3) -> Option<[f64; 2]> {
         Some(match self {
             Self::Plane(plane) => {
@@ -1167,7 +1132,6 @@ impl Chart<'_> {
         }
     }
 
-    /// The singular endpoints of a closed chart.
     pub(crate) fn poles(&self) -> Option<[(f64, Point3); 2]> {
         match self {
             Self::Torus(torus) => torus.sheet_domain().map(|range| {
@@ -1369,7 +1333,6 @@ impl Chart<'_> {
         }
     }
 
-    /// Whether the chart is a cone with an elliptic cross-section.
     pub(crate) fn elliptic(&self) -> bool {
         matches!(self, Self::Cone(cone) if !cone_is_circular(cone))
     }

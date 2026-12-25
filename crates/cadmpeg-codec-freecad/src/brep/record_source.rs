@@ -10,7 +10,6 @@ use cadmpeg_ir::units::{FinitePoint2, FinitePoint3, FiniteVector3};
 
 use super::{TextOrientation, TextShapeKind};
 
-/// The values of a record, as one form of a shape set stores them.
 pub(super) trait RecordSource {
     /// The name of the form in error texts.
     const FORM: &'static str;
@@ -167,8 +166,6 @@ impl<'a> TextLexer<'a> {
             .take()
             .and_then(|s| s.parse::<usize>().ok())
             .ok_or_else(|| CodecError::malformed(format_args!("invalid {name} count")))?;
-        // Records are pushed only after parsing. For short input check the
-        // token bound here, before a truncated row can hide an excessive count.
         if !self.fits(count, 1) {
             return Err(CodecError::malformed(format_args!(
                 "{name} count exceeds remaining input"
@@ -214,7 +211,6 @@ impl<'a> TextLexer<'a> {
         })
     }
 
-    /// A declared count of elements of at least `element_size` tokens each.
     pub(super) fn declared(
         &mut self,
         label: &str,
@@ -283,8 +279,6 @@ impl<'a> BinaryCursor<'a> {
         CodecError::malformed(format_args!("truncated {label}"))
     }
 
-    /// Refuses `count` elements of at least `element_size` bytes each that the
-    /// unread bytes cannot hold.
     fn fits(
         &self,
         count: usize,
@@ -332,7 +326,6 @@ impl<'a> BinaryCursor<'a> {
             .next()
             .and_then(|value| value.parse::<usize>().ok())
             .ok_or_else(|| CodecError::malformed(format_args!("invalid binary {name} count")))?;
-        // Each record of a section consumes at least one byte.
         self.fits(count, 1, format_args!("binary {name}"))?;
         Ok(count)
     }
@@ -360,7 +353,6 @@ impl<'a> BinaryCursor<'a> {
         usize::try_from(value).map_err(|_| CodecError::malformed(format_args!("invalid {label}")))
     }
 
-    /// A declared count of elements of at least `element_size` bytes each.
     pub(super) fn count(
         &mut self,
         label: impl Display + Copy,
@@ -498,7 +490,6 @@ impl RecordSource for TextLexer<'_> {
         })
     }
 
-    /// The parameter precedes the kind, also at the end of the list.
     fn point_representation(&mut self) -> Result<Option<(u8, FiniteReal)>, CodecError> {
         let parameter = self.finite_real("vertex representation parameter")?;
         let kind = self.code("vertex representation kind")?;
@@ -509,7 +500,6 @@ impl RecordSource for TextLexer<'_> {
         Ok(self.next("edge continuity")?.to_owned())
     }
 
-    /// The continuity can follow the index without a space between them.
     fn seam_curve(&mut self, label: &str, rows: usize) -> Result<(usize, String), CodecError> {
         let token = self.next(label)?;
         let split = token
@@ -578,7 +568,6 @@ impl RecordSource for TextLexer<'_> {
     }
 }
 
-/// Reads the index of one of `rows`, or zero, from a binary record.
 pub(super) fn binary_index(
     cursor: &mut BinaryCursor<'_>,
     label: impl Display + Copy,

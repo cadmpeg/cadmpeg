@@ -20,7 +20,6 @@ const NATIVE_TO_IR: f64 = 1000.0;
 
 const EPS_UNIT_DIRECTION: f64 = 1e-9;
 
-/// How far a circular pattern's angle may lie from a full turn.
 pub(crate) const EPS_FULL_TURN_RAD: f64 = 1e-9;
 
 #[derive(Debug, Clone, PartialEq)]

@@ -65,12 +65,6 @@ fn face_operand_group(
     .unwrap()
 }
 
-/// The fixture IR of one face operand, record 100, and the operand id.
-/// With `group_role`, the operand is the sole member of a group of that role at
-/// scope reference zero. Without it, the operand is direct scope reference two.
-/// With `next_reference_at`, the operand is scope reference one and the header
-/// of scope reference two, record 2, starts at that offset. With
-/// `group_ordinal` one, the group is scope reference one.
 fn operand_ir(
     scope_kind: crate::records::feature::scope::DesignFeatureKind,
     kind: crate::records::recipes::ConstructionRecipeKind,

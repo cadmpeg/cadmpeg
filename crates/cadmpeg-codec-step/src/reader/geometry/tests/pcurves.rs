@@ -181,8 +181,6 @@ fn an_offset_pcurve_follows_the_direction_of_its_trimmed_basis() {
     assert_valid(decoded.ir());
 }
 
-/// Fail unless the first pcurve of the sheet states `expected` as its interval.
-/// The shell of the sheet is reversed, so its loop runs against the edges.
 #[track_caller]
 fn assert_interval_of_the_first_edge(decoded: &DecodeResult, expected: Option<[f64; 2]>) {
     let use_ = decoded
@@ -1097,9 +1095,6 @@ fn a_parabola_pcurve_keeps_the_parameter_of_the_file() {
     assert_valid(decoded.ir());
 }
 
-/// The sheet in degrees with its first edge on the lower half of the circle of
-/// radius 5 about (5, 0), and `carrier` as the parameter curve #54 of the edge.
-/// The placement #72 of the plane has its origin at (5, 0).
 fn half_circle_sheet_in_degrees(carrier: &str) -> DecodeResult {
     let source = include_str!("../../../../tests/fixtures/ap214_sheet.p21")
         .replace(
@@ -1123,7 +1118,6 @@ ENDSEC;\nEND-ISO-10303-21;",
     decode_source(source)
 }
 
-/// Fail unless #54 is a trim that keeps `range` of its basis in `same_sense`.
 #[track_caller]
 fn assert_kept_trim(decoded: &DecodeResult, range: [f64; 2], same_sense: bool) {
     let pcurve = decoded
@@ -1145,8 +1139,6 @@ fn assert_kept_trim(decoded: &DecodeResult, range: [f64; 2], same_sense: bool) {
     assert_eq!(trimmed.same_sense(), same_sense, "{trimmed:?}");
 }
 
-/// A replica, a trim and an offset have the parameter of their basis, so a trim
-/// of one on a circle states angles in the unit of the file.
 #[test]
 fn a_trim_of_a_curve_on_a_circle_reads_its_selects_as_angles() {
     use std::f64::consts::{PI, TAU};

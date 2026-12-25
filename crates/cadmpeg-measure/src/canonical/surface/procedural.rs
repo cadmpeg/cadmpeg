@@ -16,7 +16,6 @@ use crate::geom::combine;
 use crate::reason::UnavailableReason;
 use crate::tolerance::INVERSION_PARAMETER_RESOLUTION;
 
-/// Gauss–Newton steps refining one point inverted onto a procedural chart.
 // resource-cap: MAX_PROCEDURAL_INVERSION_STEPS = 4
 const MAX_PROCEDURAL_INVERSION_STEPS: usize = 24;
 

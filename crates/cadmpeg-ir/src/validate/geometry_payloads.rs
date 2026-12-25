@@ -178,10 +178,6 @@ fn meshed_state_error(
         .then_some("covers a face outside the tessellation body")
 }
 
-/// The first rule of part 10 that what a tessellation is breaks: a `Body`
-/// mesh names a body and faces of it; a `Display` or `Definition` mesh names a
-/// definition whose storage is not `External`; a `Presentation` mesh names a
-/// presentation annotation; an `Unresolved` mesh states no `state`.
 fn meshed_error(
     mesh: &crate::tessellation::Tessellation,
     bodies: &crate::index::identities::BorrowedIdentities<'_, ()>,

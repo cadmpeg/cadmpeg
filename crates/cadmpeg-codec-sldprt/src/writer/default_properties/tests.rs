@@ -65,9 +65,6 @@ fn property(id: &str, name: &str, value: AttributeValue) -> SourceAttribute {
     }
 }
 
-/// The output holds each property of an emitted carrier as stored: an
-/// unedited one is written, an edited or removed one is charged as kept,
-/// and an added one, or one whose carrier has no bytes, as written nowhere.
 #[test]
 fn each_property_is_charged_by_the_carrier_bytes_the_write_emits() {
     let mut notes = Annotations::default();

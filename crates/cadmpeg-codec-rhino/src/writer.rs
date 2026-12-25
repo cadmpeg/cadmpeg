@@ -245,11 +245,8 @@ fn write_archive_prefix(
 }
 
 struct BrepScope {
-    /// The object identity: the body's, or the shell's or face's where the
-    /// body is written as several Breps.
     identity: String,
     ir: CadIr,
-    /// Each topology and pcurve record the scope holds.
     held: BTreeSet<String>,
     points: BTreeSet<String>,
     surfaces: BTreeSet<String>,
@@ -263,13 +260,9 @@ struct NestedPayload {
 }
 
 struct WritePlan {
-    /// Material table records.
     materials: Vec<Vec<u8>>,
-    /// Instance definition table records.
     instance_definitions: Vec<Vec<u8>>,
-    /// The object records, in object-table order.
     records: std::io::Cursor<Vec<u8>>,
-    /// The angular tolerance the settings table states.
     angular: f64,
     losses: Vec<LossNote>,
 }
@@ -3108,9 +3101,7 @@ fn check_mesh(mesh: &cadmpeg_ir::tessellation::Tessellation) -> Result<MeshAdmis
 
 struct PointScope<'a> {
     body: &'a cadmpeg_ir::topology::Body,
-    /// Each topology record of the body.
     held: BTreeSet<&'a str>,
-    /// Its free vertices, in arena order.
     vertices: Vec<&'a cadmpeg_ir::topology::Vertex>,
 }
 

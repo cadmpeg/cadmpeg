@@ -80,14 +80,11 @@ pub struct ReadOptions {
 /// sidecar matches the text.
 #[derive(Debug, Clone, PartialEq)]
 pub struct CadirRead {
-    /// The document.
     document: CadIr,
-    /// What the read repaired, left out, and gave up.
     report: Vec<LossNote>,
     /// The text of each part the read gave up, retained `untyped` under the
     /// id of its `unknowns` stub (§3.3).
     fidelity: SourceFidelity,
-    /// Each record the read gave up, and each record it dropped with one.
     removed: Removed,
 }
 
@@ -222,13 +219,9 @@ struct GivenUp {
 }
 
 struct Lost {
-    /// Its id, where it states one that reads.
     id: Option<String>,
-    /// The path of its arena.
     path: String,
-    /// The text of each copy of it.
     spans: Vec<Span>,
-    /// The report entry that names it.
     entry: usize,
 }
 
@@ -247,16 +240,9 @@ struct Reader<'r, 'a> {
     limits: ResourceLimits,
     report: Vec<LossNote>,
     parts: Vec<GivenUpPart>,
-    /// The index in `parts` of the part each report entry names, by the
-    /// entry's index.
     part_entries: BTreeMap<usize, usize>,
-    /// Each record the read gave up.
     lost: Vec<Lost>,
-    /// Each given-up record the read states in its stand-in, by the path of
-    /// its arena and its id.
     stood_in: BTreeSet<(String, String)>,
-    /// Each record that `lost` names, and each record the release of one
-    /// dropped.
     removed: Removed,
     read_dropped: BTreeSet<String>,
     stop: Option<text::Stop>,
@@ -265,12 +251,8 @@ struct Reader<'r, 'a> {
 
 struct Members {
     named: BTreeMap<&'static str, Span>,
-    /// Whether the object closes before the text stops being JSON.
     closed: bool,
-    /// Whether the object holds a member the reader does not know.
     ignored: bool,
-    /// The names given up because the object states them twice with
-    /// different values.
     repeated: Vec<String>,
 }
 
@@ -1221,9 +1203,6 @@ impl<'r, 'a> Reader<'r, 'a> {
         }
     }
 
-    /// The members of an object, each key once: a restated key is read once
-    /// where every copy holds one value, and given up otherwise. A key that
-    /// holds an invalid UTF-8 sequence is given up.
     fn distinct(&mut self, path: &str, members: Vec<Member>) -> (Vec<(String, Span)>, Vec<String>) {
         let mut copies: BTreeMap<String, Vec<(usize, Span)>> = BTreeMap::new();
         let mut order = Vec::new();

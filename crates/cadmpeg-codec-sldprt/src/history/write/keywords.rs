@@ -23,21 +23,6 @@ pub(crate) type RetainedHistory<'a> = (&'a FeatureHistory, String, Vec<u8>);
 /// stored member (sldprt.md §2).
 const DEFAULT_PREFIX: &[u8] = b"\x86<?xml version=\"1.0\" encoding=\"UTF-8\"?>\r\n";
 
-/// The bytes of the Keywords member `section` for `history`, or `None` when
-/// no member is generated. After `None` with a retained block that holds
-/// bytes, the caller writes the retained blocks of `section` as stored and no
-/// generated member of `section`.
-///
-/// An unchanged history writes its retained source member. A changed one is
-/// regenerated after the lead byte and XML declaration of its source member,
-/// else of its one retained source block, else [`DEFAULT_PREFIX`]. When the
-/// regenerated text cannot be built or the decoder would not read it back
-/// from the written file, the source member or the one retained block is
-/// written in its place; with two or more retained blocks no member is
-/// generated and the blocks are written as stored. `source_blocks` holds the
-/// bytes of each retained source block of `section`, `None` for a block the
-/// source fidelity holds no bytes of. What the bytes do not hold is charged to
-/// `losses`.
 pub(crate) fn history_member(
     history: &FeatureHistory,
     section: &str,
@@ -74,12 +59,8 @@ pub(crate) fn history_member(
 
 #[derive(Clone, Copy)]
 enum Source<'a> {
-    /// The retained source member.
     Member(&'a [u8]),
-    /// The one retained source block of the member.
     Block(&'a [u8]),
-    /// The member has no retained source member and not exactly one retained
-    /// block; this many retained blocks with bytes are written as stored.
     Stored(usize),
 }
 
@@ -384,8 +365,6 @@ fn write_element(text: &mut KeywordsXml, element: &HistoryElement) {
 #[derive(Default)]
 struct KeywordsXml {
     out: String,
-    /// Whether the last thing written is text. The next text then follows an
-    /// empty comment, so the reader reads the two as two text items.
     after_text: bool,
 }
 

@@ -27,27 +27,18 @@ use crate::records::sketch_placement::DesignSketchPlacement;
 use crate::records::topology::construction::DesignConstructionOperandGroup;
 use crate::records::topology::extrude_selection::DesignOperandRole;
 
-/// The face-extend option of an end at the selected face and the faces that
-/// adjoin it. One of those faces can end the travel in place of the selected
-/// one.
 const ADJOINING_FACES: u32 = 2;
 
-/// The unit normals of the profiles of extrusions in the frames of the bodies
-/// that they work on, by scope. A profile whose frame is not known has none.
 pub(crate) type ProfileNormals = HashMap<String, Vector3>;
 
-/// The records that place the sketches of profiles.
 pub(crate) struct ProfileSources<'a> {
     pub(crate) sketches: &'a [Sketch],
     pub(crate) placements: &'a [DesignSketchPlacement],
     pub(crate) groups: &'a [DesignConstructionOperandGroup],
     pub(crate) naming_spaces: &'a [DesignComponentNamingSpace],
-    /// The component that owns each scope.
     pub(crate) components: &'a HashMap<String, Option<u32>>,
 }
 
-/// The component that owns each of `scopes`, where one of `extrusions` ends at
-/// a face.
 pub(crate) fn owning_components(
     scan: &ContainerScan<'_>,
     extrusions: &[Extrusion<'_>],
@@ -79,9 +70,6 @@ impl ProfileSources<'_> {
             .collect()
     }
 
-    /// The normal of the profile sketch of `extrusion`, turned by the relative
-    /// placement that the profile group states. Without a stated placement, the
-    /// sketch and the extrusion must have one component.
     fn normal(
         &self,
         extrusion: &Extrusion<'_>,
@@ -98,7 +86,6 @@ impl ProfileSources<'_> {
                 && native_stream(&group.id) == stream
         }));
         if let Some(group) = group {
-            // The matrix relates the components that the two records name.
             if let ([_, _], [placed, ..]) = (
                 group.frame.auxiliary_records.as_slice(),
                 group.frame.trailing_transforms(),
@@ -133,7 +120,6 @@ impl ProfileSources<'_> {
         shared.then_some(normal)
     }
 
-    /// Whether the Design stream `stream` has one component.
     fn has_one_component(&self, stream: Option<&str>) -> bool {
         let mut components = self
             .naming_spaces
@@ -146,7 +132,6 @@ impl ProfileSources<'_> {
     }
 }
 
-/// The groups of faces that end `sides`.
 fn face_ends(sides: &TravelSides) -> impl Iterator<Item = &str> {
     let ends = match sides {
         TravelSides::One(end) => [Some(end), None],
@@ -159,16 +144,12 @@ fn face_ends(sides: &TravelSides) -> impl Iterator<Item = &str> {
     })
 }
 
-/// What [`refuse`] states for an extrusion that loses a face.
 #[derive(Default)]
 pub(super) struct Refused {
-    /// The target of a one-sided extrusion.
     pub(super) target: Option<Target>,
     pub(super) losses: Vec<LossNote>,
 }
 
-/// Clear each single face that ends a side of `extrusion` and whose plane is
-/// parallel to its travel along `normal`.
 pub(super) fn refuse(
     extrusion: &Extrusion<'_>,
     normal: Vector3,

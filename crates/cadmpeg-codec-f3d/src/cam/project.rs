@@ -203,8 +203,6 @@ const LENGTH: Dim = (1, 0, 0);
 const FEED: Dim = (1, 0, -1);
 const SPEED: Dim = (0, 1, -1);
 
-/// The factor to CADIR units (millimeters, radians, seconds) and the
-/// quantity of a parameter `unit` text.
 fn unit_scale(unit: &str) -> Option<(f64, Dim)> {
     Some(match unit {
         "mm" => (1.0, LENGTH),

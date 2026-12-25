@@ -835,7 +835,6 @@ fn a_geometry_decode_of_joints_charges_the_undelivered_design() {
     }
 }
 
-/// A stage without joints holds no design, so neither depth charges one.
 #[test]
 fn a_stage_without_joints_charges_no_depth_loss() {
     use cadmpeg_core::decode::DecodeDepth;
@@ -1241,7 +1240,6 @@ fn box_with_mass() -> cadmpeg_ir::CadIr {
     ir
 }
 
-/// A body with no density of its own has the density of its material.
 #[test]
 fn a_body_states_the_density_of_its_material() {
     use cadmpeg_ir::scalar::PositiveReal;
@@ -1266,8 +1264,6 @@ fn a_body_states_the_density_of_its_material() {
     assert!(text.contains("float physics:density = 2000\n"), "{text}");
 }
 
-/// A body written as a group of prims (its B-rep and its mesh) carries its
-/// mass on the group prim, in kilograms and metres.
 #[test]
 fn a_group_body_carries_its_mass() {
     let (text, report) = encode(&box_with_mass());
@@ -1515,9 +1511,6 @@ fn a_generic_joint_with_a_distance_limit_reports_it_lost() {
     }
 }
 
-/// An infinite bound still participates in the lock test (`low > high`):
-/// `transZ` at `(0, -inf)` locks translation along Z, leaving a revolute
-/// joint about Z with no `limit:transZ` loss.
 #[test]
 fn an_infinite_lock_bound_locks_the_axis_as_a_revolute_joint() {
     let mut limits = LOCKED.to_vec();
@@ -1536,8 +1529,6 @@ fn an_infinite_lock_bound_locks_the_axis_as_a_revolute_joint() {
     );
 }
 
-/// A `NaN` limit bound is a value of its float type that has no reading as a
-/// bound: a pinned decode keeps the joint and reports the bound lost.
 #[test]
 fn a_nan_limit_bound_is_reported_lost_under_a_pinned_decode() {
     use cadmpeg_ir::codec::Codec as _;

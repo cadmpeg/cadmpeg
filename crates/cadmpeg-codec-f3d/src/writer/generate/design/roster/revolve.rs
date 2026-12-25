@@ -47,13 +47,8 @@ struct AxisRecords {
 #[derive(Clone, Debug)]
 struct CarrierRecords {
     record: u32,
-    /// `C + 1`, `C + 3` and `C + 5`: the links to `C + 2`, `C + 4` and
-    /// `C + 6`.
     links: [u32; 3],
-    /// `C + 2`: the axis curve identity.
     curve: u32,
-    /// `C + 4` and `C + 6`: the identities of the line's start point and
-    /// end point.
     points: [u32; 2],
 }
 
@@ -67,7 +62,6 @@ pub(in crate::writer::generate::design) struct RevolveRecords {
     carrier: CarrierRecords,
     pub(in crate::writer::generate::design) angle: [u32; 3],
     start: StartRecords,
-    /// The side face of each loop entry off the axis, and the body.
     results: ResultRecords,
 }
 

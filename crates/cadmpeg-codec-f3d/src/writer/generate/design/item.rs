@@ -36,16 +36,8 @@ const MIN_LINEAR_TOLERANCE: f64 = 1e-5;
 
 #[derive(Debug)]
 pub(super) enum Decision<'a> {
-    /// The scope holds no typed sketch-driven feature among its geometry
-    /// features.
     None,
-    /// The geometry features, each written as an item with its state, in
-    /// timeline order. Each item after the first makes a new body.
     Items(Vec<Item<'a>>),
-    /// The first typed feature stays in the Base Feature, with every
-    /// geometry feature of the run. `reason` concerns `cause`, the feature
-    /// the writer cannot write with its state, where that is a later
-    /// feature, and `feature` otherwise.
     BaseFeature {
         feature: &'a FeatureId,
         cause: Option<&'a FeatureId>,
@@ -424,15 +416,10 @@ pub(super) struct Rows<'a, 'p> {
     features: &'p [&'a FeatureId],
     pub(super) sketches: &'p SketchPlan<'a>,
     pub(super) feature: &'a FeatureId,
-    /// The feature's position in `features`.
     position: usize,
-    /// Whether rolled-back features follow `features` in the timeline.
     ends: bool,
     pub(super) rolled_back: bool,
-    /// The body of its state, which [`Rows::state`] holds; `None` for a
-    /// rolled-back feature.
     body: Option<&'a BodyId>,
-    /// The number of geometry items before it in the timeline.
     items_before: usize,
 }
 
@@ -602,8 +589,6 @@ impl<'a, 'p> Rows<'a, 'p> {
     }
 }
 
-/// The kept inputs of `feature`'s written item that the item does not store:
-/// it is built from the resolved values of the constructions.
 pub(super) fn unwritten_inputs(feature: &Feature) -> Vec<String> {
     let inputs = match &feature.definition.operation {
         FeatureOperation::Extrude(extrude) => extrude.direction_inputs(),

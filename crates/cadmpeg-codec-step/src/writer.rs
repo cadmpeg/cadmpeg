@@ -340,25 +340,19 @@ const FORMAT_CHUNK_MIN_LINES: usize = 1024;
 
 pub(crate) struct Emitter {
     schema: StepSchema,
-    /// Each emitted instance, with its entity-count key; a dropped one is
-    /// `None`.
     lines: Vec<Line>,
     arena: String,
     deferred_chunks: Vec<DeferredChunk>,
     coordinates: HashTable<(u64, CoordinateKey, Ref)>,
     last_coordinate: Option<(Ref, CoordinateKey)>,
-    /// Run-length encoded document records for emitted instances.
     record_runs: Vec<(usize, Option<Rc<str>>)>,
-    /// The record [`Self::write_for`] names for the instances emitted next.
     record: Option<Rc<str>>,
     record_dirty: bool,
     tallies: [usize; N_TALLIES],
     overflow_names: Vec<&'static str>,
     overflow_counts: HashMap<&'static str, usize, FastBuildHasher>,
     span_overflow: bool,
-    /// Hash and instance name for each interned leaf.
     interned: HashTable<(u64, Ref)>,
-    /// The buffer an [`Self::emit_interned`] key is written into.
     key: String,
     /// Whether any instance holding a non-finite number has been emitted.
     non_finite_written: bool,
@@ -366,10 +360,7 @@ pub(crate) struct Emitter {
     /// in emission order, with whether a [`Self::take_non_finite_since`]
     /// caller answered for it.
     non_finite: Vec<(usize, bool)>,
-    /// The index ranges in `lines` of the instances emitted for a carrier
-    /// that a [`Self::take_non_finite_since`] caller discarded.
     discarded: Vec<std::ops::Range<usize>>,
-    /// The shared 2D parametric representation context for pcurves.
     pcurve_context: Option<Ref>,
 }
 
@@ -1361,11 +1352,7 @@ fn format_line_slice(
 }
 
 struct Cascade {
-    /// The seeds and every instance that needs one, directly or through
-    /// other such instances.
     dropped: BTreeSet<usize>,
-    /// The instances that list a dropped instance as a member of a set and
-    /// keep another member, with the text that leaves it out.
     kept: BTreeMap<usize, String>,
 }
 

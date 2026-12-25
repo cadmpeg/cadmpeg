@@ -18,8 +18,6 @@ use crate::process::state::ProcessState;
 use crate::process::tool::{Machine, Preset, Tool};
 use crate::validate::design::records::DesignRecords;
 
-/// The process records of one document, by identity, with the setups each
-/// record resolves from (part 7, Scope).
 pub(super) struct ProcessRecords<'a> {
     pub(super) ir: &'a CadIr,
     pub(super) design: Arc<DesignRecords<'a>>,
@@ -35,7 +33,6 @@ pub(super) struct ProcessRecords<'a> {
     pub(super) states: BTreeMap<&'a str, &'a ProcessState>,
     pub(super) listings: BTreeMap<&'a str, Vec<&'a str>>,
     pub(super) memberships: BTreeMap<&'a str, BTreeSet<&'a str>>,
-    /// The setups that use each record no setup holds, by its owner form.
     users: BTreeMap<OwnerKey<'a>, BTreeSet<&'a str>>,
 }
 
@@ -269,9 +266,6 @@ impl<'a> ProcessRecords<'a> {
         chain
     }
 
-    /// The setups a record resolves from (part 7, Scope): a setup itself;
-    /// an operation's setup; and, for a record no setup holds, the setups
-    /// that use it.
     pub(super) fn setups_of(&self, owner: OwnerKey<'_>) -> BTreeSet<&'a str> {
         match owner {
             OwnerKey::Setup(id) => self

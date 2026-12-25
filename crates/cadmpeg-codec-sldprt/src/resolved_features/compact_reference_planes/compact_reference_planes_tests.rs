@@ -17,10 +17,6 @@ fn principal_table(first: u32) -> HashMap<u32, SketchPlaneFrame> {
     ])
 }
 
-/// A padded record names the plane of the lane's plane table that is the
-/// principal plane of its selector, whatever its feature number; a word
-/// before it that is the feature number of another plane of the table
-/// contradicts it.
 #[test]
 fn padded_source_resolves_through_the_principal_plane_table() {
     for first in [2u32, 3] {

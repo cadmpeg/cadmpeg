@@ -330,8 +330,6 @@ fn axial_profile_resolves_counterdrill_roles() {
     assert!(profiled_hole_construction(&profile, &sketch, &entities[..5]).is_none());
 }
 
-/// A profile can show one size with several dimensions, of which none then names it. A radius of
-/// the profile is no size of the hole.
 #[test]
 fn a_profile_that_shows_a_size_twice_draws_the_hole_that_one_dimension_draws() {
     let mut profile = native_history().features.remove(0);
@@ -353,7 +351,6 @@ fn a_profile_that_shows_a_size_twice_draws_the_hole_that_one_dimension_draws() {
     assert!(matches!(hole.tip, Some(HoleTip::Point(angle)) if angle.name == Some("f")));
 }
 
-/// A plain sign marks a dimension as a tag does, and a fit or a comment is no part of its size.
 #[test]
 fn a_profile_reads_the_mark_and_the_number_of_each_dimension_text() {
     let mut profile = native_history().features.remove(0);
@@ -373,8 +370,6 @@ fn a_profile_reads_the_mark_and_the_number_of_each_dimension_text() {
     assert_eq!(hole.tip, Some(HoleTip::Flat));
 }
 
-/// The first native feature, with an entry diameter `12.2`, a terminal
-/// diameter `13.66623` and a depth `42`.
 fn tapered_hole_feature() -> crate::records::Feature {
     let mut profile = native_history().features.remove(0);
     profile.parameters = [

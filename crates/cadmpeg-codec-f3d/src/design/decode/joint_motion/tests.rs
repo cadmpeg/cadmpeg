@@ -107,7 +107,6 @@ fn the_version_of_a_joint_record_is_that_of_its_own_stream() {
     assert_eq!(super::joint_record_version(&scope(100), &types[..2]), None);
 }
 
-/// Two occurrences of a component each have a motion record of one joint.
 #[test]
 fn a_further_occurrence_of_a_joint_keeps_its_own_values() {
     let record = |bytes: &mut Vec<u8>, index: u32, value: f64| {
@@ -292,8 +291,6 @@ fn lane_joint(out: &mut Vec<u8>, index: u32, lanes: &[([u8; 3], u32)]) {
     out.extend_from_slice(&[0; 8]);
 }
 
-/// A lane that fails a gate leaves the lanes that read, and the record is
-/// marked malformed; the projection charges the joint as an undecoded motion.
 #[test]
 fn a_malformed_lane_keeps_the_lanes_that_read() {
     let scopes = HashMap::from([(5, true)]);

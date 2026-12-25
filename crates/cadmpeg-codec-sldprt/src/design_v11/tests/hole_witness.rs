@@ -18,35 +18,25 @@ const UNSURE: &str = "which points of the position sketch are holes";
 
 #[derive(Clone, Copy)]
 enum Selected {
-    /// A plane parallel to the sketch, below it.
     Plane,
-    /// A cylinder across the sketch normal.
     Cylinder,
 }
 
 #[derive(Default)]
 struct Case<'a> {
-    /// The model points (x, y) that a concave cylinder of the solid drills.
     drilled: &'a [[f64; 2]],
-    /// Whether those cylinders carry the identity of the hole.
     own: bool,
     later: Option<&'a str>,
-    /// How many leading features the solid builds; all where `None`.
     built: Option<usize>,
-    /// The configuration of the sketch.
     configuration: Option<&'a str>,
     selected: Option<Selected>,
-    /// The helper kind of the point record at sketch (0, 0).
     helper: Option<crate::design_read::sketches::Helper>,
-    /// Whether a line runs from the point at sketch (0, 0) to a fourth point.
     line: bool,
 }
 
 struct Seen {
     hole: Hole,
-    /// Whether the hole is noted for points with no face of its own.
     witnessed: bool,
-    /// Whether the hole is noted for point records of type 8.
     point_type: bool,
     unread: String,
 }

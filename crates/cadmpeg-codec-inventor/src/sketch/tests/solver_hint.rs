@@ -18,8 +18,6 @@ fn as_perpendicular(relation: &PmDcSketchConstraint, second: u32) -> PmDcSketchC
     })
 }
 
-/// Projects the closed square with the hinted relation, read as a
-/// perpendicular relation between lines 8 and 9, listed by the sketch.
 fn project_square_with_hinted_perpendicular(code: u32) -> Projected {
     let mut relation = as_perpendicular(&hinted_relation(code), 9);
     relation.identity.type_id =

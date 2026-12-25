@@ -946,8 +946,6 @@ fn a_rollback_before_an_unread_member_is_charged() {
     assert_eq!(design_findings(&result), Vec::<String>::new());
 }
 
-/// A record the part root lists whose class has no operation family is a
-/// native feature of the part's group, as in a set.
 #[test]
 fn a_root_record_of_a_class_with_no_family_is_a_native_feature() {
     for class in ["RelationSet", "String"] {

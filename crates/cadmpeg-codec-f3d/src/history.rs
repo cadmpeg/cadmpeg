@@ -538,10 +538,7 @@ pub(crate) const HISTORY_RETAINED_BYTES_PER_CHANGED_SLOT: u64 = 170;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum HistoryBindingAdmission {
-    /// The estimate fits; it is reserved and the history is bound.
     Admitted,
-    /// The estimate exceeds the remaining allowance; the history keeps its state
-    /// headers only.
     Skipped,
 }
 
