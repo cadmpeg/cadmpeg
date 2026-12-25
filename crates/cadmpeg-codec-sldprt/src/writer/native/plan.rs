@@ -231,7 +231,9 @@ impl<'a> Plan<'a> {
                     feature_id: id,
                     sketch_id: sketch.feature_id,
                     depth: depth.abs() * METRES_PER_MILLIMETRE,
-                    reversed: against(ir, extrude)? ^ sketch.flipped ^ (depth < 0.0),
+                    reversed: against(ir, extrude, sketch.definition)?
+                        ^ sketch.flipped
+                        ^ (depth < 0.0),
                 };
                 self.extrusion(ir, feature, extrude, state);
                 self.absorb(sketch);
@@ -304,6 +306,9 @@ impl<'a> Plan<'a> {
         losses.bind_flag(ir, extrude.outside.as_ref());
         if let Some(ExtrudeDirection::ProfileNormal { reversed }) = &extrude.direction {
             losses.bind_flag(ir, reversed.as_ref());
+        }
+        if !extrude.direction_inputs().is_empty() {
+            losses.field(&feature.id, "the reference of its direction");
         }
     }
 
@@ -685,11 +690,11 @@ fn depth(ir: &CadIr, extrude: &Extrude) -> Result<f64, String> {
 }
 
 /// Whether a blind extrusion of positive depth runs against its sketch's
-/// normal.
-fn against(ir: &CadIr, extrude: &Extrude) -> Result<bool, String> {
+/// normal, which the default plane of the written sketch fixes.
+fn against(ir: &CadIr, extrude: &Extrude, sketch: &DesignSketch) -> Result<bool, String> {
     let (_, against) = blind(extrude)?;
     let reversed = extrude
-        .normal_reversal()
+        .normal_reversal(sketch.plane.normal())
         .ok_or("it runs along no profile normal")?;
     Ok(against ^ resolve(ir, Some(&reversed))?.unwrap_or(false))
 }

@@ -243,6 +243,22 @@ impl<K: ConstructionKind> Construction<K> {
             resolved_in: BTreeMap::new(),
         }
     }
+
+    /// The value a writer builds the construction from: its resolved value,
+    /// where it states no input, or one whose role the decoder did not
+    /// determine (`cadir-v11.md` §5.9, Unread roles).
+    #[must_use]
+    pub fn built_from_value(&self) -> Option<&K::Value> {
+        let fixed = self.after.is_empty()
+            && self.solution.is_none()
+            && self.mode.is_none()
+            && self.resolved_in.is_empty()
+            && matches!(
+                self.inputs.as_slice(),
+                [] | [ConstructionInput { role: None, .. }]
+            );
+        self.resolved.as_ref().filter(|_| fixed)
+    }
 }
 
 impl Construction<kinds::Direction> {

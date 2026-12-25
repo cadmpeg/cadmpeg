@@ -27,7 +27,7 @@ use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 use super::extrude::profile::{ProfileLoop, ProfileRegion};
 use super::extrude::{self, add, distance_to_axis, dot, point, scale, sub, unique, vector};
 use super::item::body_faces::BodyFaces;
-use super::item::{built_from_value, new_solid, Profiled, Rows};
+use super::item::{new_solid, Profiled, Rows};
 use super::parameters::{OwnedParameter, ParameterPlan};
 use super::sketch::{CurveGeometry, Entity, PlannedSketch};
 
@@ -248,7 +248,7 @@ fn axis(
     }
     let picked = match construction.inputs.as_slice() {
         [] => None,
-        [_] if built_from_value(construction).is_some() => None,
+        [_] if construction.built_from_value().is_some() => None,
         [input] => Some(picked_line(input, sketch)?),
         _ => return Err("its axis has more than one input"),
     };

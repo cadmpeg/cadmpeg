@@ -29,7 +29,10 @@ use cadmpeg_ir::design::regions::Arrangements;
 use cadmpeg_ir::design::selection::{PickTarget, Picked, Picks, PrincipalEntity};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::math::portable::Portable;
+use cadmpeg_ir::math::{Point2, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::{Angle, PositiveLength};
+use cadmpeg_ir::units::{FinitePoint2, UnitVector3};
 
 use crate::loss::F3dLossCode;
 use dimensions::{Candidate, PlannedDimension, Tolerances};
@@ -84,6 +87,11 @@ impl OriginPlane {
             Self::Xz => [[1.0, 0.0, 0.0], [0.0, 0.0, -1.0], [0.0, 1.0, 0.0]],
             Self::Yz => [[0.0, 1.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]],
         }
+    }
+
+    pub(super) fn normal(self) -> Option<UnitVector3> {
+        let [x, y, z] = self.axes()[2];
+        UnitVector3::new(Vector3::new(x, y, z))
     }
 
     /// The origin, u direction and v direction of the plane's origin record,
