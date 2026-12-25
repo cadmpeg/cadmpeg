@@ -11,13 +11,14 @@ use crate::records::feature::coil::{
 use crate::records::feature::scope::{
     DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
 };
+use crate::records::identity::MaybeRecordedValue;
 use crate::records::placement_construction::DesignPlacementConstruction;
 use crate::records::sketch_placement::SketchPlacementMatrix;
 use cadmpeg_core::CodecError;
 
 /// The placement a Coil scope binds: its support selection with the solved
-/// frame, or, in the version-12 and version-16 forms, the solved frame alone
-/// where the support selection frame carries no persistent identity.
+/// frame, or, in the version-4, version-12 and version-16 forms, the solved
+/// frame alone where the support selection frame carries no persistent identity.
 #[derive(Debug)]
 enum Bound {
     Placement(Box<DesignCoilPlacement>),
@@ -41,6 +42,10 @@ fn resolved_placement(
     // the placement construction, and the type version of that construction.
     let candidates: &[(usize, usize, u32)] = if scope.coil_has_short_compact_prologue() {
         &[(2, 3, 9), (0, 1, 16)]
+    } else if matches!(scope.frame_length(), 426 | 1186) && references == 8 {
+        &[(0, 1, 4)]
+    } else if scope.frame_length() == 448 && scope.coil_has_ten_reference_target() {
+        &[(0, 1, 4), (2, 3, 4)]
     } else if scope.frame_length() == 431 && references == 8 {
         &[(0, 1, 8)]
     } else if scope.frame_length() == 432 && references == 8 {
@@ -88,7 +93,7 @@ fn resolved_placement(
     if candidates.next().is_some() {
         return None;
     }
-    let frame = matches!(version, 12 | 16).then_some(Bound::Frame(DesignCoilTransform {
+    let frame = matches!(version, 4 | 12 | 16).then_some(Bound::Frame(DesignCoilTransform {
         transform: transform.value,
         transform_offset: transform.offset,
     }));
@@ -174,6 +179,26 @@ fn supported_long_frame(
     SketchPlacementMatrix::try_from(rows).ok()
 }
 
+/// Compose the matrix that a Coil scope stores with the frame of its support
+/// placement. A scope that stores a matrix and an extent word loses the matrix
+/// where that frame does not read: the matrix alone does not place the Coil.
+fn place_stored_matrix(
+    scope: &mut DesignParameterScope,
+    placements: &[DesignPlacementConstruction],
+) {
+    let placed = supported_long_frame(scope, placements);
+    let DesignScopePayloadMut::CoilPrimitive(Some(coil)) = scope.payload_mut() else {
+        return;
+    };
+    if let Some(placed) = placed {
+        if let Some(frame) = coil.transform.as_mut() {
+            frame.transform = placed;
+        }
+    } else if matches!(coil.extent, Some(MaybeRecordedValue::Located(_))) {
+        coil.transform = None;
+    }
+}
+
 pub(crate) fn bind(
     scan: &ContainerScan,
     scopes: &mut [DesignParameterScope],
@@ -181,14 +206,7 @@ pub(crate) fn bind(
     placements: &[DesignPlacementConstruction],
 ) -> Result<(), CodecError> {
     for scope in scopes {
-        if let Some(placed) = supported_long_frame(scope, placements) {
-            if let DesignScopePayloadMut::CoilPrimitive(Some(coil)) = scope.payload_mut() {
-                if let Some(frame) = coil.transform.as_mut() {
-                    frame.transform = placed;
-                }
-            }
-            continue;
-        }
+        place_stored_matrix(scope, placements);
         if scope.kind() != DesignFeatureKind::CoilPrimitive
             || scope.coil_placement().is_some()
             || scope.coil_transform().is_some()

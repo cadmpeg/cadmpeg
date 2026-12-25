@@ -416,3 +416,81 @@ fn a_long_coil_matrix_lies_in_the_frame_of_its_placement_construction() {
         assert!(supported_long_frame(&long, &[]).is_none());
     }
 }
+
+fn version_four_placement() -> DesignPlacementConstruction {
+    let mut placement = crate::test_support::placement_construction::grammar_placement(8, 0);
+    placement.type_version = 4;
+    placement
+}
+
+#[test]
+fn a_matrix_beside_an_extent_word_needs_the_frame_of_its_support() {
+    use crate::records::feature::coil::DesignCoilExtent;
+    use crate::records::identity::RecordedValue;
+
+    let (_, scope, _, _) = fixture();
+    let placement = version_four_placement();
+    let rows = crate::test_support::placement_construction::GRAMMAR_FRAME_ROWS;
+    let read = |extent: MaybeRecordedValue<DesignCoilExtent>,
+                placements: &[DesignPlacementConstruction]| {
+        let mut scope = version_twelve(
+            scope.clone(),
+            1314,
+            vec![100, 41, 300, 301, 302, 303, 304, 305],
+        );
+        if let DesignScopePayloadMut::CoilPrimitive(slot) = scope.payload_mut() {
+            let coil = slot.get_or_insert_with(Default::default);
+            coil.extent = Some(extent);
+            coil.transform = Some(DesignCoilTransform {
+                transform: SketchPlacementMatrix::IDENTITY,
+                transform_offset: 241,
+            });
+        }
+        place_stored_matrix(&mut scope, placements);
+        scope.coil_transform().map(|frame| frame.transform.rows())
+    };
+    let extent = DesignCoilExtent::RevolutionsPitch;
+    let stored = MaybeRecordedValue::Located(RecordedValue {
+        value: extent,
+        offset: 30,
+    });
+    assert_eq!(read(stored, std::slice::from_ref(&placement)), Some(rows));
+    assert_eq!(read(stored, &[]), None);
+    assert_eq!(
+        read(MaybeRecordedValue::Unlocated(extent), &[]),
+        Some(SketchPlacementMatrix::IDENTITY.rows())
+    );
+}
+
+#[test]
+fn version_four_coils_bind_the_placement_after_their_support_selection() {
+    let (bytes, scope, header, _) = fixture();
+    let placement = version_four_placement();
+    let rows = crate::test_support::placement_construction::GRAMMAR_FRAME_ROWS;
+    let eight = vec![100, 41, 300, 301, 302, 303, 304, 305];
+    let ten = vec![100, 41, 300, 301, 302, 303, 304, 305, 306, 307];
+    for (frame_length, references) in [(426, eight.clone()), (1186, eight.clone()), (448, ten)] {
+        let scope = version_twelve(scope.clone(), frame_length, references);
+        let read = |bytes: &[u8], placement: &DesignPlacementConstruction| {
+            resolved_placement(
+                bytes,
+                &scope,
+                std::slice::from_ref(&header),
+                std::slice::from_ref(placement),
+            )
+        };
+        let resolved = placed(read(&bytes, &placement));
+        assert_eq!(resolved.selection_record_index, 100);
+        assert_eq!(resolved.transform_record_index, 41);
+        assert_eq!(resolved.transform().rows(), rows);
+        let Some(Bound::Frame(frame)) = read(&[], &placement) else {
+            panic!("expected the frame alone")
+        };
+        assert_eq!(frame.transform.rows(), rows);
+        let mut flipped = placement.clone();
+        flipped.fields.z_flip.value = 1;
+        assert!(read(&bytes, &flipped).is_none());
+        let sixteen = version_sixteen_placement();
+        assert!(read(&bytes, &sixteen).is_none());
+    }
+}
