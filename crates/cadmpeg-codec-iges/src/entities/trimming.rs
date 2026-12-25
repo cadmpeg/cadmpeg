@@ -1563,7 +1563,7 @@ fn periodic_surface_parameters(surface: &SurfaceGeometry) -> [bool; 2] {
     }
 }
 
-fn surface_parameter_bounds(
+pub(super) fn surface_parameter_bounds(
     index: &ModelIndex<'_>,
     surface_id: &SurfaceId,
     ctx: &DecodeContext<'_>,
@@ -3945,7 +3945,7 @@ pub(super) fn project(
 }
 
 mod sewing;
-mod winding;
+pub(super) mod winding;
 
 #[cfg(test)]
 mod tests;
