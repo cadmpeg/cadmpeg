@@ -709,3 +709,97 @@ fn inactive_and_active_ds_overrides_count_per_component_across_records() {
     assert_eq!(structure.inactive_config_overrides, 1);
     assert_eq!(structure.texscale_overrides, 2);
 }
+
+#[test]
+fn library_body_defined_in_inactive_config_resolves_for_active_config() {
+    let mut s = Stream::new();
+    s.open("config1")
+        .raw(&[b'V', 0xff, 0x00, 0xff, 0xff, 0x00, 0x00, 0x03, 0x00])
+        .open("sheet0")
+        .open("view0")
+        .open("3dmodel")
+        .open("includes")
+        .open("assempart1")
+        .open("part")
+        .open("/include library/shared/body0")
+        .open("body0sub0")
+        .shell_placeholder()
+        .slot()
+        .close()
+        .close()
+        .include("/include library/shared/body0")
+        .close()
+        .close()
+        .close()
+        .close()
+        .close()
+        .close()
+        .close();
+    s.open("config0")
+        .open("sheet0")
+        .open("view0")
+        .open("3dmodel")
+        .open("includes")
+        .open("assempart0")
+        .open("part")
+        .include("/include library/shared/body0")
+        .close()
+        .close()
+        .close()
+        .close()
+        .close()
+        .close()
+        .close()
+        .raw(b"z");
+    let (_, structure) = collect(s.bytes(), Grammar::new(19, 0));
+    assert_eq!(structure.bodies.len(), 1);
+    assert_eq!(structure.bodies[0].slots, [0]);
+    assert_eq!(structure.nodes.len(), 1);
+    assert_eq!(structure.nodes[0].segment, "assempart0");
+    assert_eq!(
+        structure.nodes[0].body_path_ids,
+        [structure.bodies[0].path_id]
+    );
+}
+
+#[test]
+fn node_metadata_text_slots_are_extracted() {
+    let mut s = Stream::new();
+    s.open("config0")
+        .open("includes")
+        .open("assempart0")
+        .open("reference")
+        .open("refname")
+        .v_text()
+        .close()
+        .slot()
+        .open("configname")
+        .v_text()
+        .close()
+        .slot()
+        .close()
+        .open("name")
+        .v_text()
+        .close()
+        .slot()
+        .open("fulldescriptionname")
+        .v_text()
+        .close()
+        .slot()
+        .open("componentdescription")
+        .v_text()
+        .close()
+        .slot()
+        .close()
+        .close()
+        .close()
+        .raw(b"z");
+    let (_, structure) = collect(s.bytes(), Grammar::new(19, 10));
+    assert_eq!(structure.nodes.len(), 1);
+    let node = &structure.nodes[0];
+    assert_eq!(node.refname_slot, Some(0));
+    assert_eq!(node.config_name_slot, Some(1));
+    assert_eq!(node.name_slot, Some(2));
+    assert_eq!(node.full_description_slot, Some(3));
+    assert_eq!(node.component_description_slot, Some(4));
+}

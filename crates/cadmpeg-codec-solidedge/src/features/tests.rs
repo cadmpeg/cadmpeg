@@ -902,3 +902,86 @@ fn expand_hole_groups_advances_built_count_past_inserted_holes() {
         assert_eq!(expanded_mid.len(), 5);
     });
 }
+
+#[test]
+fn sync_coorsys_owner_does_not_trigger_navigator_absent() {
+    let classes = ["CLSID_JMPartOwner"];
+    let mut sync_owner = vec![0_u8; 64];
+    let name = b"SYNC_COORSYS\0";
+    sync_owner[4..8].copy_from_slice(&u32::try_from(name.len()).unwrap().to_le_bytes());
+    sync_owner[8..8 + name.len()].copy_from_slice(name);
+    with_cluster(
+        &[Object {
+            id: 10,
+            form: 0,
+            flags: 0x2000,
+            body: sync_owner,
+        }],
+        &classes,
+        |cluster, types| {
+            assert!(!super::has_feature_objects(cluster, types));
+        },
+    );
+    let mut part_owner = vec![0_u8; 64];
+    let stream_name = b"STREAM0\0";
+    part_owner[4..8].copy_from_slice(&u32::try_from(stream_name.len()).unwrap().to_le_bytes());
+    part_owner[8..8 + stream_name.len()].copy_from_slice(stream_name);
+    with_cluster(
+        &[Object {
+            id: 11,
+            form: 0,
+            flags: 0x2000,
+            body: part_owner,
+        }],
+        &classes,
+        |cluster, types| {
+            assert!(super::has_feature_objects(cluster, types));
+        },
+    );
+}
+
+#[test]
+fn multibody_boolean_rib_and_construction_functions_map_to_operation_families() {
+    use cadmpeg_ir::design::feature::{FeatureOperation, OperationFamily};
+    for (kind, expected) in [
+        (
+            Kind::Function(Some("JMMultibodyBooleanFunction".to_owned())),
+            OperationFamily::Combine,
+        ),
+        (
+            Kind::Function(Some("JMRibAssocFunction".to_owned())),
+            OperationFamily::Rib,
+        ),
+        (
+            Kind::Construction(Some("SEFaceOffsetAssocFunction".to_owned())),
+            OperationFamily::Offset,
+        ),
+        (
+            Kind::Construction(Some("JMCopySurfaceAssocFunc".to_owned())),
+            OperationFamily::Extract,
+        ),
+        (
+            Kind::Construction(Some("SEDerivedCurveAssocFunction".to_owned())),
+            OperationFamily::Curve,
+        ),
+    ] {
+        let (op, unmapped) = super::operation(&kind).unwrap();
+        assert!(unmapped.is_none(), "expected family mapping for {kind:?}");
+        assert!(matches!(op, FeatureOperation::Unresolved { family, .. } if family == expected));
+    }
+    for name in [
+        "JMCopySurfaceAssocFunc",
+        "SEFaceOffsetAssocFunction",
+        "SEDerivedCurveAssocFunction",
+    ] {
+        let mut bytes = vec![0_u8; 32];
+        let count = u32::try_from(name.len() + 1).unwrap();
+        bytes.extend_from_slice(&count.to_le_bytes());
+        bytes.extend_from_slice(name.as_bytes());
+        bytes.push(0);
+        bytes.extend_from_slice(&[0_u8; 16]);
+        let (parsed, end) = super::construction_function(&bytes).unwrap();
+        assert_eq!(parsed, name);
+        assert_eq!(end, 32 + 4 + name.len() + 1);
+    }
+}

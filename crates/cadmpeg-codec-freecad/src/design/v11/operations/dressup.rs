@@ -244,10 +244,8 @@ pub(super) fn draft(
         ReadPullSource::Link(selection) => (Relation::Parallel, selection),
     };
     let mut pull_input = input(relation.clone(), source);
-    if matches!(read.pull_source, ReadPullSource::Link(_))
-        && super::along_line(&mut pull_input, source, relation)
-    {
-        stating.assumed_pull.set(true);
+    if matches!(read.pull_source, ReadPullSource::Link(_)) {
+        super::along_line(&mut pull_input, source, relation);
     }
     let mut pull = Construction::<kinds::Direction>::new(vec![pull_input], read.pull);
     if read.reversed {

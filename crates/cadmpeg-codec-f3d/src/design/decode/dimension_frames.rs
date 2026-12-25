@@ -756,75 +756,69 @@ fn is_decimal_integer_token(token: &[u8]) -> bool {
     !digits.is_empty() && digits.iter().all(u8::is_ascii_digit)
 }
 
+/// Whether `bytes` close the operand sequence of a standard recipe prefix: a
+/// zero operand count, or a counted run of operands whose names have an empty
+/// token. The run ends where `bytes` end; after a run of one name, two zero
+/// bytes can follow.
 fn recipe_reference_suffix(bytes: &[u8]) -> bool {
+    /// Bytes of an operand with one name that stores one Design reference.
+    const MINIMUM_OPERAND_SIZE: usize = 24;
+
     if bytes == [0; 4] {
         return true;
     }
-    let Some(entry_count) = View::u32_le_at(bytes, 0).filter(|count| *count != 0) else {
+    let Some(operand_count) = View::u32_le_at(bytes, 0)
+        .map(index_from_u32)
+        .filter(|count| (1..=bytes.len() / MINIMUM_OPERAND_SIZE).contains(count))
+    else {
         return false;
     };
-    let entry_count = index_from_u32(entry_count);
-    // Each suffix entry holds `[1, 0, 0, count, refs..., 0]`, at least 24 bytes.
-    let Some(remaining) = bytes.len().checked_sub(4) else {
-        return false;
-    };
-    if entry_count
-        .checked_mul(24)
-        .is_none_or(|min_bytes| min_bytes > remaining)
-    {
-        return false;
-    }
+    let mut name_total = 0usize;
     let mut at = 4usize;
-    for entry in 0..entry_count {
-        let Some(tag) = View::u32_le_at(bytes, at) else {
-            return false;
-        };
-        if tag != 1
-            || View::u32_le_at(bytes, at + 4) != Some(0)
-            || View::u32_le_at(bytes, at + 8) != Some(0)
-        {
-            return false;
-        }
-        let Some(reference_count) = View::u32_le_at(bytes, at + 12).filter(|count| *count != 0)
+    for _ in 0..operand_count {
+        let Some(name_count) = View::u32_le_at(bytes, at)
+            .map(index_from_u32)
+            .filter(|count| (1..=bytes.len() / 4).contains(count))
         else {
             return false;
         };
-        let Some(reference_bytes) = usize::try_from(reference_count)
-            .ok()
-            .and_then(|count| count.checked_mul(4))
-        else {
-            return false;
-        };
-        let Some(terminator_at) = at
-            .checked_add(16)
-            .and_then(|o| o.checked_add(reference_bytes))
-        else {
-            return false;
-        };
-        let refs_ok = (0..index_from_u32(reference_count)).all(|ordinal| {
-            View::u32_le_at(bytes, at + 16 + 4 * ordinal).is_some_and(|reference| reference != 0)
-        });
-        if !refs_ok {
-            return false;
-        }
-        if entry + 1 == entry_count {
-            let term_len = bytes.len().checked_sub(terminator_at);
-            let allowed = if entry_count == 1 {
-                matches!(term_len, Some(4 | 6))
-            } else {
-                term_len == Some(4)
+        at += 4;
+        for _ in 0..name_count {
+            let Some(next) = tokenless_name_end(bytes, at) else {
+                return false;
             };
-            return allowed && bytes[terminator_at..].iter().all(|byte| *byte == 0);
+            at = next;
         }
-        if View::u32_le_at(bytes, terminator_at) != Some(0) {
-            return false;
-        }
-        let Some(next) = terminator_at.checked_add(4) else {
-            return false;
-        };
-        at = next;
+        name_total += name_count;
     }
-    false
+    match bytes.get(at..) {
+        Some([]) => true,
+        Some([0, 0]) => name_total == 1,
+        _ => false,
+    }
+}
+
+/// The end of the name at `at` of a closing operand: an empty length-prefixed
+/// token, the token integer zero, a counted run of nonzero Design references,
+/// and the discriminator zero.
+fn tokenless_name_end(bytes: &[u8], at: usize) -> Option<usize> {
+    if View::u32_le_at(bytes, at)? != 0 || View::u32_le_at(bytes, at.checked_add(4)?)? != 0 {
+        return None;
+    }
+    let references_at = at.checked_add(12)?;
+    let reference_count = cadmpeg_core::decode::bounded_len(
+        u64::from(View::u32_le_at(bytes, at.checked_add(8)?).filter(|count| *count != 0)?),
+        4,
+        bytes.len().checked_sub(references_at)?,
+    )?;
+    let references_end = references_at.checked_add(reference_count.checked_mul(4)?)?;
+    let references = bytes.get(references_at..references_end)?;
+    if references.chunks_exact(4).any(|word| word == [0; 4])
+        || View::u32_le_at(bytes, references_end)? != 0
+    {
+        return None;
+    }
+    references_end.checked_add(4)
 }
 
 pub(crate) struct RecipeTags<'a> {

@@ -49,7 +49,8 @@ use crate::assembly::{
 };
 use crate::configurations;
 use crate::container::{
-    AlibreContainer, DocumentKind, CONSTITUENTS_STREAM, STEP_STREAM, VERSION_STREAM,
+    AlibreContainer, DocumentKind, CONSTITUENTS_STREAM, LIGHT_CONFIGURATION_STREAM,
+    PROPERTIES_STREAM, STEP_STREAM, VERSION_STREAM,
 };
 use crate::dialect::classify_assembly;
 use crate::loss::AlibreLossCode;
@@ -210,9 +211,31 @@ fn decode_assembly_with_facts<'a>(
         facts.elements.datums = assembly::datums(&part);
     }
     facts.configurations = configurations::stated(&part);
+    let own = own_reference(ctx, container)?;
+    let prop_meta = match container.stream(ctx, PROPERTIES_STREAM) {
+        Ok(stream) => crate::properties::read_and_verify(stream, &part, DocumentKind::Assembly),
+        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
+        Err(_) => None,
+    };
+    let light_config_carried = match container.stream(ctx, LIGHT_CONFIGURATION_STREAM) {
+        Ok(stream) => crate::light_config::is_carried(stream, &part, DocumentKind::Assembly),
+        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
+        Err(_) => false,
+    };
+    let version_carried = own
+        .as_ref()
+        .is_some_and(|record| record.is_carried_version(2));
+    let step_props = crate::properties::step_document_properties(&part);
     let mut attributes = BTreeMap::new();
     if let Some(version) = &model.product_version {
         attributes.insert("product_version".to_owned(), version.clone());
+    }
+    if let Some(meta) = &prop_meta {
+        for (key, value) in &meta.attributes {
+            attributes
+                .entry(key.clone())
+                .or_insert_with(|| value.clone());
+        }
     }
     let ir = CadIr::decoded(SourceMeta::classified(
         classification.layers()?,
@@ -223,15 +246,23 @@ fn decode_assembly_with_facts<'a>(
         Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
         Err(_) => None,
     };
-    let own = own_reference(ctx, container)?;
-    losses.extend(
-        container.undecoded_assembly_streams_loss(
-            ctx,
-            constituents
-                .as_deref()
-                .is_some_and(|records| references::repeats(records, own.as_ref())),
-        ),
-    );
+    let mut carried = Vec::new();
+    if constituents
+        .as_deref()
+        .is_some_and(|records| references::repeats(records, own.as_ref()))
+    {
+        carried.push(CONSTITUENTS_STREAM);
+    }
+    if prop_meta.is_some() {
+        carried.push(PROPERTIES_STREAM);
+    }
+    if version_carried {
+        carried.push(VERSION_STREAM);
+    }
+    if light_config_carried {
+        carried.push(LIGHT_CONFIGURATION_STREAM);
+    }
+    losses.extend(container.undecoded_assembly_streams_loss(ctx, &carried));
     losses.extend(reference_losses(&model, constituents.as_deref()));
     if let Some(message) = part.unread.message() {
         losses.push(AlibreLossCode::AssemblyRecordUnreadable.note(message));
@@ -341,13 +372,19 @@ fn decode_assembly_with_facts<'a>(
         &mut build.losses,
     )?;
     build.ir.design.parameters.extend(stated);
-    if let Some(definition) =
-        build
-            .ir
-            .state_root_definition(ctx, root.clone(), ExternalDocument::default())?
+    let root_document = own
+        .as_ref()
+        .map_or_else(ExternalDocument::default, |record| {
+            ExternalDocument::document_id(record.document_id())
+        });
+    if let Some(definition) = build
+        .ir
+        .state_root_definition(ctx, root.clone(), root_document)?
     {
         definition.kind = Some(ProductDefinitionKind::Assembly);
         definition.source_name = name;
+        definition.description = step_props.description;
+        definition.part_number = step_props.part_number;
         definition.units = model.display_units.system();
         definition.occurrences.clone_from(&owned);
     }
@@ -882,6 +919,7 @@ fn load<'a>(
         expansion.stack.pop();
         match result {
             Ok(FileDecode::Decoded(decoded, facts)) => {
+                let facts = *facts;
                 let differs = inclusion
                     .reference
                     .as_ref()
@@ -933,7 +971,7 @@ fn load<'a>(
 }
 
 enum FileDecode {
-    Decoded(Box<Decoded>, Facts),
+    Decoded(Box<Decoded>, Box<Facts>),
     /// The file states another document GUID than the inclusion references.
     OtherDocument(String),
 }
@@ -972,7 +1010,7 @@ fn decode_file<'a>(
             &mut facts,
         )?,
     };
-    Ok(FileDecode::Decoded(Box::new(decoded), facts))
+    Ok(FileDecode::Decoded(Box::new(decoded), Box::new(facts)))
 }
 
 fn place(
