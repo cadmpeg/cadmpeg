@@ -182,14 +182,6 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 
 **Need.** Saves of a Coordinate System at the component origin, on an inclined face, on an edge, with picked axes, and with three and four inputs, with the API origin and axes of each. A save of a joint on a Joint Origin at the component origin, with the stored operand matrix. A save of a Joint Origin on a face of an occurrence that is moved within the plane of that face. Bind the carrier frame, occurrence space, input roles, offset signs, and axis flags of a `JointOrigin` to final geometry.
 
-### DR-817. Silhouette Split direction selection
-
-**Question.** How does the direction selector bind to the datum or topology in the state before the split?
-
-**Known.** `f3d.md` §3.1 "A version-0 `SilhouetteSplit` scope has four ordered plain local references" identifies the selector in the scope and in the point-direction carrier. The carrier stores a solved position and vector in model space. The direction selector can name an axis, plane, edge, or face.
-
-**Need.** A join from the selector record to the source feature or topology in the preceding state.
-
 ### DR-502. Compact profile holes and coincident region boundaries
 
 **Question.** Which replacement curve closes a compact profile hole after a curve edit, and which regions of a compact group form the selected material when parts of its rings run along coincident curves?
@@ -2550,17 +2542,17 @@ A compact Sketch-point termination of an Extrude is tracked in DR-480.
 
 **Note.** The F3Z reader reads each followed source member as a definition that no occurrence places, and links the stored feature of a derive scope to it and removes the source omission from `feature.design-operand-omitted` for it. A frame omission remains until its frame is resolved. A derive scope whose feature does not project as a stored feature stays native and keeps the loss. The decoder projects the derived base scopes that name one owner as one feature at the owner's timeline position when the owner is a timeline item that no scope occupies and no other feature claims, no scope of the group holds its own timeline position, the scopes' history states chain, and no derived base scope without an owner reference continues or precedes the chain. The feature lists the group's record indices in its `derived_base_scopes` source property. Of several source-pair scopes of one owner, the one scope whose result body only the history holds takes the owner's timeline position, with the states of the other scopes, and `feature.design-operand-omitted` names the bodies of the other components. A one-body source-pair scope that takes its owner's timeline position projects as a Base Feature over the body that its history states make, current or consumed, and reports `feature.design-operand-omitted` for the source and the frame. Its local frame and mirror plane remain unresolved. Unresolved derived base operations remain native or retain a stored result snapshot with `feature.design-operand-omitted`. Component context bindings identify the result owners of such scopes. The source-body and source-frame joins require the derivation references independently of those owner bindings.
 
-### DR-552. Sphere frame assumptions and unresolved placement references
+### DR-552. Sphere and torus frame assumptions and unresolved placement references
 
-**Question.** Which typed prefix applies when its leading padding byte is absent, how do unresolved local-frame markers and placement flags change a sphere centre, and which support frame applies when its reference is unresolved?
+**Question.** Which typed prefix applies when its leading padding byte is absent, how do unresolved local-frame markers and placement flags change a sphere centre or a torus frame, and which support frame applies when its reference is unresolved? Which circle does the major diameter of a torus measure at a position greater than two?
 
-**Known.** Reference-placed spheres retain a diameter owner, result operation, and placement reference. Placement constructions carry a solved matrix or an identity marker. Sphere axis rotation preserves its shape.
+**Known.** Reference-placed spheres retain a diameter owner, result operation, and placement reference. Placement constructions carry a solved matrix or an identity marker. Sphere axis rotation preserves its shape. A torus stores the same placement reference and marked local frame, and position values zero to two are defined.
 
-**Need.** Controlled saves with one-byte-short typed prefixes, nonzero placement flags and a changed sphere centre, and a reference-placed sphere with a resolvable external placement.
+**Need.** Controlled saves with one-byte-short typed prefixes, nonzero placement flags and a changed sphere centre or torus frame, a reference-placed sphere with a resolvable external placement, and a torus with a position greater than two.
 
 **Conflict.** None.
 
-**Note.** The decoder reads a one-byte-short typed prefix with `feature.sphere-prefix-framing-assumed`. It uses the stored solved frame with `feature.sphere-placement-flags-assumed` when its flags are unresolved. It applies an identity support frame with `feature.sphere-placement-frame-assumed` when the referenced frame has no unique usable local definition. It preserves a rigid local matrix with `feature.sphere-local-matrix-framing-assumed` when its marker is unresolved, and applies identity with `feature.sphere-local-frame-assumed` when the local pose is unusable.
+**Note.** The decoder reads a one-byte-short typed prefix with `feature.sphere-prefix-framing-assumed`. It uses the stored solved frame with `feature.sphere-placement-flags-assumed` when its flags are unresolved. It applies an identity support frame with `feature.sphere-placement-frame-assumed` when the referenced frame has no unique usable local definition. It preserves a rigid local matrix with `feature.sphere-local-matrix-framing-assumed` when its marker is unresolved, and applies identity with `feature.sphere-local-frame-assumed` when the local pose is unusable. A torus charges `feature.torus-placement-flags-assumed`, `feature.torus-placement-frame-assumed`, and `feature.torus-local-frame-assumed` for the same three readings of its placement flags, placement reference, and local-frame marker. A torus whose local matrix is not rigid stays native. A position greater than two is read as zero with `feature.torus-position-assumed`, and the native option `f3d:torus_position` holds its value.
 
 ### DR-551. Sphere diameter references with incomplete ownership
 
@@ -4667,15 +4659,33 @@ A compact Sketch-point termination of an Extrude is tracked in DR-480.
 
 ### DR-571. Along-vector source binding
 
-**Question.** How do an along-vector carrier's ordered input references identify a neutral direction source?
+**Question.** How do several ordered input references of an along-vector carrier, or an input in another document, identify a neutral direction source?
 
-**Known.** The carrier stores a finite three-component vector and ordered input references. The vector can be retained when the source feature or its definition is unavailable.
+**Known.** The carrier stores a finite three-component vector and ordered input references. The vector can be retained when the source feature or its definition is unavailable. `f3d.md` §3.1 "The selector of a direction" gives the binding of one input.
 
-**Need.** Independent identity joins from carrier inputs to neutral axis, plane, edge, or face selections across supported document states.
+**Need.** Saves of a Split Face along a vector whose direction has several inputs, with the selected entities in order, and one whose direction is in another document.
 
 **Conflict.** None.
 
 **Note.** The decoder retains the vector, complete reference qualifiers, and the readable prefix of an incomplete input run in a typed along-vector method. The native payload distinguishes a complete run from an unavailable or truncated run. External targets do not select same-numbered local records. `feature.design-operand-omitted` records the unavailable neutral source; an incomplete local reference partition also records DR-572.
+
+### DR-4642. Frame of a solved direction outside the settled locator forms
+
+**Question.** Which frame has the solved vector of a point-direction record in these forms?
+
+- An along-vector `SplitFace` whose first locator names an operation table.
+- A `SilhouetteSplit` or a `SurfaceRuled` whose first locator has a null construction reference.
+- A record with one null reference and one locator.
+- A record with a locator that is not a wide version-5 locator, with a null-construction matrix locator, or with the 77-byte null-construction identity locator.
+- A record of type version 1 or 2 that does not store two null references after its input run.
+
+**Known.** `f3d.md` §3.1 "After the counted input run, a version-4 point-direction record stores two nullable references" gives the frame for the other forms.
+
+**Need.** A Split Face along an axis of the root component and along an edge of a turned sibling component, made in the dialog in a turned component, with the resulting edges. A Ruled Surface and a Silhouette Split in a component whose occurrence transform is not available to the feature. Version-1 and version-2 records in a turned component.
+
+**Conflict.** None.
+
+**Note.** Where both locators give a pose, the decoder turns the vector by the two poses, and it charges `feature.direction-frame-assumed` when this changes the vector. This applies to the first form, to a locator of version 2, 3, or 4, to the null-construction matrix locator, and to the locators of a version-1 or version-2 record. In the other cases it states the stored vector in the frame of the component that owns the scope and charges the same code. A record without bytes after its input run is not charged in a design with one component.
 
 ### DR-572. Incomplete SplitFace reference partitions
 
