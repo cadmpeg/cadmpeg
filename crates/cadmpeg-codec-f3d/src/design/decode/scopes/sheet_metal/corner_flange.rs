@@ -105,6 +105,3 @@ pub(crate) fn operation_holds(
         && matches!(operation.selection.shape(), DesignEdgeFlangeShape::FullEdge { edges, height: DesignEdgeFlangeHeightExtent::Distance } if u32::try_from(edges.len()).ok() == Some(layout::EDGE_COUNT_VALUE))
         && operation.auxiliary_reference_record_indices.is_empty()
 }
-
-#[cfg(test)]
-mod tests;

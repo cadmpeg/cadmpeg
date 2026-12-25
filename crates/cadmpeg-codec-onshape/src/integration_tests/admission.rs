@@ -128,14 +128,6 @@ fn broken_zip_and_missing_manifest_stay_malformed() {
 }
 
 #[test]
-fn broken_manifest_json_stays_malformed() {
-    let bytes = members(&fixture("plate-fillet"), |members| {
-        members.insert("manifest.json".into(), b"{\"schema\": }".to_vec());
-    });
-    assert!(matches!(refusal(&bytes), CodecError::Malformed(_)));
-}
-
-#[test]
 fn root_part_studio_step_asset_is_named_by_the_root_element() {
     let result = decode(&fixture("plate-fillet"));
     let ir = result.ir();

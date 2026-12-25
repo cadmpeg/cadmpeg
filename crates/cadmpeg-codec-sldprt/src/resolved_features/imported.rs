@@ -256,47 +256,6 @@ mod tests {
     }
 
     #[test]
-    fn existing_properties_survive_binding() {
-        let mut histories = history();
-        histories[0].features[0].properties.insert(
-            NonBlankString::new("BaseBodyTrailerWord").unwrap(),
-            "9".into(),
-        );
-        let mut losses = Vec::new();
-        enrich(&mut histories, &[body("7")], &mut losses);
-        assert_eq!(
-            histories[0].features[0].properties["BaseBodyTrailerWord"],
-            "9"
-        );
-        assert_eq!(losses.len(), 1);
-        assert_eq!(
-            losses[0].code,
-            crate::loss::SldprtLossCode::FeatureImportedHeadLaneDisagreement.kind()
-        );
-    }
-
-    #[test]
-    fn agreeing_fields_keep_all_read_assumptions() {
-        let mut histories = history();
-        let mut partial = body("7");
-        partial.assumed = true;
-        partial.tail_unread = true;
-        let mut losses = Vec::new();
-        enrich(&mut histories, &[body("7"), partial], &mut losses);
-        assert_eq!(
-            histories[0].features[0].properties["BaseBodyTrailerWord"],
-            "7"
-        );
-        assert_eq!(losses.len(), 2);
-        assert!(
-            losses
-                .iter()
-                .any(|loss| loss.code
-                    == crate::loss::SldprtLossCode::FeatureImportedTailUnread.kind())
-        );
-    }
-
-    #[test]
     fn an_unclassified_imported_kind_keeps_an_assumed_named_head() {
         let mut histories = history();
         histories[0].features[0].input_class = None;

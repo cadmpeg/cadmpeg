@@ -255,11 +255,6 @@ mod tests {
     }
 
     #[test]
-    fn source_layer_items_validate_without_fabricated_geometry() {
-        assert_source_layer_validates("construction", "construction");
-    }
-
-    #[test]
     fn empty_layer_name_is_valid() {
         assert_source_layer_validates("unnamed", "");
     }

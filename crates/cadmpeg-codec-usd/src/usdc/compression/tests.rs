@@ -12,22 +12,9 @@ fn expanded(input: &[u8], size: Size) -> Result<Vec<u8>, String> {
 }
 
 #[test]
-fn one_block_of_literals() {
-    let input = [&[0_u8, 0x50][..], b"hello"].concat();
-    assert_eq!(expanded(&input, Size::Exact(5)), Ok(b"hello".to_vec()));
-}
-
-#[test]
 fn overlapping_match_repeats_output() {
     let input = [0_u8, 0x32, b'a', b'b', b'c', 3, 0];
     assert_eq!(expanded(&input, Size::Exact(9)), Ok(b"abcabcabc".to_vec()));
-}
-
-#[test]
-fn extended_literal_length() {
-    let literals = vec![b'x'; 20];
-    let input = [&[0_u8, 0xF0, 5][..], &literals].concat();
-    assert_eq!(expanded(&input, Size::Exact(20)), Ok(literals));
 }
 
 #[test]

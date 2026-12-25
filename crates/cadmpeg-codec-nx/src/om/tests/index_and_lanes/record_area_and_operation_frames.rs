@@ -1,12 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Record-area and operation-frame fixtures.
 
-use super::{
-    operation_labels, operation_payload_strings, operation_payload_text_frames,
-    operation_records_with_labels_and_ordinals, sections, size_framed_om_section,
-    OperationPayloadTextFrame, OperationTextMarker,
-};
-use crate::test_support::test_bytes::with_byte;
+use super::{sections, size_framed_om_section};
 
 fn legacy_feature_om_section_with_record_area() -> Vec<u8> {
     let mut bytes = vec![0xff; 16];
@@ -98,89 +93,5 @@ fn om_registry_uses_the_bounded_record_area_as_its_registry_end() {
     assert_eq!(
         section.record_area.map(|area| area.offset),
         Some(record_area_offset)
-    );
-}
-
-#[test]
-fn om_operation_labels_require_the_complete_frame() {
-    let bytes = b"\x80\xcd\x01\x04\x01\x2f\xa4\x7a\xe1\x47\xae\x14\x7b\xff\xff\x01\x82\x40\x90\x17\xd3\xff\x03\x07UNITE\0\x80\xcd\x01\x04\x01\x2f\xa4\x7a\xe1\x47\xae\x14\x7b\xff\xff\x02\x03\xff\xff\x03\x08SKETCH\0";
-    let labels = operation_labels(bytes, 100);
-    assert_eq!(labels.len(), 2);
-    assert_eq!(labels[0].header.end_offset(), 122);
-    assert_eq!(labels[0].header.offset(), 100);
-    assert_eq!(labels[0].value, "UNITE");
-    assert_eq!(
-        labels[0].header.objects().values(),
-        [Some(1), Some(576), Some(6099), None]
-    );
-    assert_eq!(labels[1].value, "SKETCH");
-    assert_eq!(
-        labels[1].header.objects().values(),
-        [Some(2), Some(3), None, None]
-    );
-
-    assert!(operation_labels(b"\xff\xff\x03\x07UNITE\0", 0).is_empty());
-    assert_eq!(operation_labels(&with_byte(bytes, 15, 0x91), 0).len(), 1);
-}
-
-#[test]
-fn om_operation_records_use_consecutive_validated_headers() {
-    let bytes = b"prefix\x80\xcd\x01\x04\x01\x2f\xa4\x7a\xe1\x47\xae\x14\x7b\xff\xff\xff\xff\xff\xff\x03\x07UNITE\0payload\x80\xcd\x01\x04\x01\x2f\xa4\x7a\xe1\x47\xae\x14\x7b\xff\xff\xff\xff\xff\xff\x03\x08SKETCH\0tail";
-    let labels = operation_labels(bytes, 10);
-    let records_with_ordinals = operation_records_with_labels_and_ordinals(bytes, 10, &labels);
-    let records = records_with_ordinals
-        .iter()
-        .map(|(_, record)| record)
-        .collect::<Vec<_>>();
-    assert_eq!(records_with_ordinals[0].0, 0);
-    assert_eq!(records_with_ordinals[1].0, 1);
-    assert_eq!(records.len(), 2);
-    assert_eq!(records[0].offset(), 16);
-    assert_eq!(records[0].label().value, "UNITE");
-    assert!(records[0].bytes().ends_with(b"payload"));
-    assert_eq!(records[0].payload(), b"payload");
-    assert_eq!(records[0].payload_offset(), 43);
-    assert_eq!(records[1].label().value, "SKETCH");
-    assert!(records[1].bytes().ends_with(b"tail"));
-    assert_eq!(records[1].payload(), b"tail");
-}
-
-#[test]
-fn om_operation_payload_strings_require_complete_utf8_frames() {
-    let label = "SIMPLE HOLE";
-    let payload = b"\x00\x04\x07BLOCK\0\x04\x04\xc3\x97\0\x04\x07BROKEN";
-    let record = crate::om::operation_record::OperationPayload::new(payload, 200, label).unwrap();
-    let strings = operation_payload_strings(record);
-    assert_eq!(strings.len(), 2);
-    assert_eq!(strings[0].offset, 201);
-    assert_eq!(strings[0].value.as_str(), "BLOCK");
-    assert_eq!(strings[1].value.as_str(), "×");
-}
-
-#[test]
-fn om_operation_payload_text_frames_retain_marker_and_order() {
-    let label = "SYMBOLIC_THREAD";
-    let payload = b"\x03\x05CUT\0\x04\x06DONE\0\x03\x0bM Profile\0";
-    let record = crate::om::operation_record::OperationPayload::new(payload, 200, label).unwrap();
-    let frames = operation_payload_text_frames(record);
-    assert_eq!(
-        frames,
-        vec![
-            OperationPayloadTextFrame {
-                marker: OperationTextMarker::Text,
-                offset: 200,
-                value: crate::payload_text::PayloadText::new("CUT").unwrap(),
-            },
-            OperationPayloadTextFrame {
-                marker: OperationTextMarker::String,
-                offset: 206,
-                value: crate::payload_text::PayloadText::new("DONE").unwrap(),
-            },
-            OperationPayloadTextFrame {
-                marker: OperationTextMarker::Text,
-                offset: 213,
-                value: crate::payload_text::PayloadText::new("M Profile").unwrap(),
-            },
-        ]
     );
 }

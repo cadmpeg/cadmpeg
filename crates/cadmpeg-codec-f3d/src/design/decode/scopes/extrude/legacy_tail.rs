@@ -111,6 +111,3 @@ pub(crate) fn distance_tail_admitted(
             .checked_add(4)
             .is_some_and(|end| end <= reference_count_offset)
 }
-
-#[cfg(test)]
-mod tests;

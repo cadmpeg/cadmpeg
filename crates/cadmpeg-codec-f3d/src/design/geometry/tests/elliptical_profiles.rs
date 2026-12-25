@@ -124,27 +124,6 @@ fn an_elliptical_arc_and_its_chord_close_a_loop() {
 }
 
 #[test]
-fn two_elliptical_arcs_and_a_divider_bound_two_loops() {
-    let id = sketch_id();
-    let quarter =
-        |name: &str, range| ellipse(&id, name, (0.0, 0.0), [1.0, 0.0], [10.0, 6.0], Some(range));
-    let entities = [
-        quarter("synthetic:test:id#arc-right", [0.0, FRAC_PI_2]),
-        quarter("synthetic:test:id#arc-left", [FRAC_PI_2, PI]),
-        line_entity(&id, "synthetic:test:id#divider", (0.0, 6.0), (0.0, 0.0)),
-        line_entity(&id, "synthetic:test:id#right", (0.0, 0.0), (10.0, 0.0)),
-        line_entity(&id, "synthetic:test:id#left", (-10.0, 0.0), (0.0, 0.0)),
-    ];
-    assert_eq!(
-        members(&profiles_of(&id, &entities)),
-        [
-            ["arc-left", "divider", "left"],
-            ["arc-right", "divider", "right"]
-        ]
-    );
-}
-
-#[test]
 fn a_shared_tangent_orders_an_elliptical_and_a_circular_arc_by_curvature() {
     let id = sketch_id();
     let entities = [

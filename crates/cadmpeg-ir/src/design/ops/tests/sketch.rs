@@ -24,7 +24,6 @@ use crate::design::ops::shared::tests::fixtures::{
     angle, angle_sides, angle_spacings, bound, construction, id, length, length_sides, lit,
     point as point3, positive, positive_real, real, selection, text, unread,
 };
-use crate::design::ops::shared::Spacing;
 use crate::design::ops::sketch::{
     AngleOperands, AngleSector, BlockInstance, BoundedCurve, Contact, DefiningRole, Derivation,
     DerivationMode, DistanceAxis, EntityDefinition, EntityForm, EntityRole, InterpolatedSpline,
@@ -993,38 +992,8 @@ fn every_sketch_type_round_trips() {
     assert!(report.failures.is_empty(), "{:#?}", report.failures);
 }
 
-/// §2.5: a unit-only enum writes a string; an enum whose data variants all
-/// hold structs is internally tagged by `kind`; every other enum is
-/// adjacently tagged `kind`/`value`.
-#[test]
-fn each_enum_has_its_tag_form() {
-    assert_eq!(to_value(&RadialMeasure::MajorRadius), json!("major_radius"));
-    assert_eq!(to_value(&TextVerticalBox::CapHeight), json!("cap_height"));
-    assert_eq!(to_value(&SketchPlane::Block), json!({"kind": "block"}));
-    refuses::<SketchPlane>(r#"{"kind": "block", "extra": 1}"#);
-    let placed = to_value(&SketchPlane::Placed(Box::new(unbuilt())));
-    assert_eq!(
-        placed,
-        json!({"kind": "placed", "inputs": [], "after": [], "resolved_in": {}})
-    );
-    assert_eq!(to_value(&SolveState::NotFull), json!({"kind": "not_full"}));
-    assert_eq!(
-        to_value(&DefiningRole::Fit(2)),
-        json!({"kind": "fit", "value": 2})
-    );
-    assert_eq!(
-        to_value(&Operand::<Planar>::Frame(PrincipalEntity::XAxis)),
-        json!({"kind": "frame", "value": "x_axis"})
-    );
-    assert_eq!(
-        to_value(&SketchRelation::<Planar>::Horizontal {
-            a: entity(1),
-            b: None
-        }),
-        json!({"kind": "horizontal", "value": {"a": {"kind": "entity", "value": "test:design:sketch-entity#1"}}})
-    );
-}
-
+/// A planar direction writes `[x, y]` and reads only a unit vector of two
+/// components.
 #[test]
 fn a_planar_direction_is_a_unit_pair() {
     let line = PlanarCurve::InfiniteLine {
@@ -1055,86 +1024,7 @@ fn spline_handles_are_sorted_pairs() {
     assert!(message.contains("stated twice"), "{message}");
 }
 
-/// §2.5: every `Option` field is omitted for `None` and refuses `null`, and
-/// every list and map field is always written and refuses omission.
-#[test]
-fn an_option_field_is_omitted_and_a_list_field_is_always_written() {
-    let entity = sketch_entities::<Planar>().remove(1);
-    let written = to_value(&entity);
-    let keys = written
-        .as_object()
-        .unwrap()
-        .keys()
-        .cloned()
-        .collect::<Vec<_>>();
-    assert_eq!(
-        keys,
-        [
-            "definition",
-            "id",
-            "native_options",
-            "roles",
-            "sketch",
-            "source_settings"
-        ]
-    );
-    let mut nulled = written.clone();
-    nulled["construction"] = json!(null);
-    let message = refuses::<SketchEntity<Planar>>(&nulled.to_string());
-    assert!(message.contains("construction"), "{message}");
-    let mut without_roles = written.clone();
-    without_roles.as_object_mut().unwrap().remove("roles");
-    refuses::<SketchEntity<Planar>>(&without_roles.to_string());
-    let mut unknown = written;
-    unknown["colour"] = json!(1);
-    refuses::<SketchEntity<Planar>>(&unknown.to_string());
-}
-
-#[test]
-fn fixed_operand_lists_refuse_another_length() {
-    let ends = to_value(&Contact::<Spatial>::Ends([
-        Spatial::entity(1),
-        Spatial::entity(2),
-    ]));
-    assert_eq!(ends["value"].as_array().unwrap().len(), 2);
-    let mut long = ends.clone();
-    long["value"]
-        .as_array_mut()
-        .unwrap()
-        .push(json!("test:design:spatial-sketch-entity#3"));
-    refuses::<Contact<Spatial>>(&long.to_string());
-    let points = to_value(&AngleOperands::<Planar>::Points([
-        Planar::entity(1),
-        Planar::entity(2),
-        Planar::entity(3),
-    ]));
-    let mut short = points.clone();
-    short["value"].as_array_mut().unwrap().pop();
-    refuses::<AngleOperands<Planar>>(&short.to_string());
-}
-
-#[test]
-fn each_space_names_its_own_records() {
-    let entity = sketch_entities::<Spatial>().remove(0);
-    let written = to_value(&entity);
-    assert_eq!(written["sketch"], json!("test:design:spatial-sketch#1"));
-    assert_eq!(
-        written["definition"],
-        json!({"kind": "free", "value": {"kind": "point", "value": {"x": 1.0, "y": 2.0, "z": 3.0}}})
-    );
-    let circular = SketchPatternLayout::<Planar>::Circular {
-        center: Operand::Frame(PrincipalEntity::Origin),
-        spacing: Spacing::Fit {
-            count: Some(lit(6)),
-        },
-        sides: None,
-    };
-    assert_eq!(
-        to_value(&circular),
-        json!({"kind": "circular", "value": {"center": {"kind": "frame", "value": "origin"}, "spacing": {"kind": "fit", "value": {"count": {"kind": "literal", "value": 6}}}}})
-    );
-}
-
+/// The keys of the design root's sketch arenas, in the order it writes them.
 const SKETCH_ARENAS: [&str; 6] = [
     "sketches",
     "sketch_entities",

@@ -16,6 +16,7 @@ use cadmpeg_parasolid::test_support::fixed_streams::{
     two_support_charted_intersection_curve_stream, DELTAS_PREAMBLE,
 };
 use cadmpeg_parasolid::xt::carrier::intersection as shared_intersection;
+use cadmpeg_test_support::bytes::push_fields;
 
 pub(crate) fn partition_stream() -> Vec<u8> {
     let mut s = Vec::new();
@@ -102,9 +103,7 @@ pub(crate) fn parasolid_group_partition_stream() -> Vec<u8> {
     put_vec3(&mut line, 19, [0.01, 0.02, 0.03]);
     put_vec3(&mut line, 43, [1.0, 0.0, 0.0]);
     stream.extend(line);
-    stream.extend_from_slice(&90u16.to_be_bytes());
-    stream.extend_from_slice(&10u16.to_be_bytes());
-    stream.extend_from_slice(&7u32.to_be_bytes());
+    push_fields(&mut stream, "u16be:90 u16be:10 u32be:7");
     for reference in [3u16, 4, 5, 6] {
         stream.extend_from_slice(&reference.to_be_bytes());
     }
@@ -122,10 +121,7 @@ pub(crate) fn external_reference_stream_with_strings(strings: &[&str]) -> Vec<u8
     let mut p = b"EXTREFSTREAM".to_vec();
     p.extend_from_slice(&[0u8; 13]); // header; byte 24 must be zero
     assert_eq!(p.len(), 25);
-    p.extend_from_slice(&7u32.to_le_bytes());
-    p.extend_from_slice(&45u32.to_le_bytes());
-    p.extend_from_slice(&6u32.to_le_bytes());
-    p.extend_from_slice(&51u32.to_le_bytes());
+    push_fields(&mut p, "u32:7 u32:45 u32:6 u32:51");
     p.extend_from_slice(&0u32.to_le_bytes());
     assert_eq!(p.len(), 45);
     p.extend_from_slice(&[1, 0, 0, 0, 0, 1]);
@@ -162,9 +158,7 @@ pub(crate) fn external_reference_stream_with_strings(strings: &[&str]) -> Vec<u8
 /// it points at, a one-entry table of contents, and `segment` at offset 137.
 pub(crate) fn display_jt_document(segment_type: u32, segment: &[u8]) -> Vec<u8> {
     let mut data = Vec::new();
-    data.extend_from_slice(&9_u32.to_le_bytes());
-    data.extend_from_slice(&1_u32.to_le_bytes());
-    data.extend_from_slice(&0_u32.to_le_bytes());
+    push_fields(&mut data, "u32:9 u32:1 u32:0");
     data.extend_from_slice(&100_u32.to_le_bytes());
     data.extend_from_slice(&0_u32.to_le_bytes());
     data.extend_from_slice(&28_u32.to_le_bytes());
@@ -208,11 +202,7 @@ pub(crate) fn display_jt_basic_stream() -> Vec<u8> {
     inflated.extend_from_slice(&24_u32.to_le_bytes());
     inflated.extend_from_slice(&[3; 16]);
     inflated.push(1);
-    inflated.extend_from_slice(&5_u32.to_le_bytes());
-    inflated.extend_from_slice(&[9, 8, 7]);
-    inflated.extend_from_slice(&16_u32.to_le_bytes());
-    inflated.extend_from_slice(&[0xff; 16]);
-    inflated.extend_from_slice(&[6, 5]);
+    push_fields(&mut inflated, "u32:5 09 08 07 u32:16 ff*16 06 05");
     display_jt_compressed_document(1, &zlib_compress_at_level(&inflated, 1))
 }
 
@@ -328,32 +318,19 @@ pub(crate) fn display_jt_scene_graph_stream() -> Vec<u8> {
     const GROUP: [u8; 16] = [0x11; 16];
 
     let mut instance = Vec::new();
-    instance.extend_from_slice(&1u16.to_le_bytes());
-    instance.extend_from_slice(&0x20u32.to_le_bytes());
-    instance.extend_from_slice(&1u32.to_le_bytes());
-    instance.extend_from_slice(&7u32.to_le_bytes());
-    instance.extend_from_slice(&1u16.to_le_bytes());
-    instance.extend_from_slice(&9u32.to_le_bytes());
+    push_fields(&mut instance, "u16:1 u32:0x20 u32:1 u32:7 u16:1 u32:9");
 
     let mut group = Vec::new();
-    group.extend_from_slice(&1u16.to_le_bytes());
-    group.extend_from_slice(&0u32.to_le_bytes());
-    group.extend_from_slice(&0u32.to_le_bytes());
-    group.extend_from_slice(&1u16.to_le_bytes());
-    group.extend_from_slice(&2u32.to_le_bytes());
-    group.extend_from_slice(&7u32.to_le_bytes());
-    group.extend_from_slice(&9u32.to_le_bytes());
-    group.extend_from_slice(&[4, 3, 2, 1]);
+    push_fields(
+        &mut group,
+        "u16:1 u32:0 u32:0 u16:1 u32:2 u32:7 u32:9 04 03 02 01",
+    );
 
     let mut partition = Vec::new();
-    partition.extend_from_slice(&1u16.to_le_bytes());
-    partition.extend_from_slice(&0u32.to_le_bytes());
-    partition.extend_from_slice(&0u32.to_le_bytes());
-    partition.extend_from_slice(&1u16.to_le_bytes());
-    partition.extend_from_slice(&1u32.to_le_bytes());
-    partition.extend_from_slice(&2u32.to_le_bytes());
-    partition.extend_from_slice(&1u32.to_le_bytes());
-    partition.extend_from_slice(&1u32.to_le_bytes());
+    push_fields(
+        &mut partition,
+        "u16:1 u32:0 u32:0 u16:1 u32:1 u32:2 u32:1 u32:1",
+    );
     partition.extend_from_slice(&u16::from(b'x').to_le_bytes());
     for value in [0.0f32, 1.0, 2.0, 3.0, 4.0, 5.0] {
         partition.extend_from_slice(&value.to_le_bytes());
@@ -367,30 +344,17 @@ pub(crate) fn display_jt_scene_graph_stream() -> Vec<u8> {
     }
 
     let mut range = Vec::new();
-    range.extend_from_slice(&1u16.to_le_bytes());
-    range.extend_from_slice(&0u32.to_le_bytes());
-    range.extend_from_slice(&0u32.to_le_bytes());
-    range.extend_from_slice(&1u16.to_le_bytes());
-    range.extend_from_slice(&2u32.to_le_bytes());
-    range.extend_from_slice(&7u32.to_le_bytes());
-    range.extend_from_slice(&9u32.to_le_bytes());
-    range.extend_from_slice(&1u16.to_le_bytes());
-    range.extend_from_slice(&1u32.to_le_bytes());
-    range.extend_from_slice(&0.25f32.to_le_bytes());
-    range.extend_from_slice(&(-2i32).to_le_bytes());
-    range.extend_from_slice(&1u16.to_le_bytes());
-    range.extend_from_slice(&2u32.to_le_bytes());
-    range.extend_from_slice(&10.0f32.to_le_bytes());
-    range.extend_from_slice(&20.0f32.to_le_bytes());
+    push_fields(
+        &mut range,
+        "u16:1 u32:0 u32:0 u16:1 u32:2 u32:7 u32:9 u16:1 u32:1 f32:0.25 i32:-2 u16:1 u32:2 \
+             f32:10.0 f32:20.0",
+    );
     for value in [1.0f32, 2.0, 3.0] {
         range.extend_from_slice(&value.to_le_bytes());
     }
 
     let mut tri_strip = Vec::new();
-    tri_strip.extend_from_slice(&1u16.to_le_bytes());
-    tri_strip.extend_from_slice(&0x20u32.to_le_bytes());
-    tri_strip.extend_from_slice(&0u32.to_le_bytes());
-    tri_strip.extend_from_slice(&1u16.to_le_bytes());
+    push_fields(&mut tri_strip, "u16:1 u32:0x20 u32:0 u16:1");
     for value in [0.0f32, 1.0, 2.0, 3.0, 4.0, 5.0] {
         tri_strip.extend_from_slice(&value.to_le_bytes());
     }
@@ -401,19 +365,13 @@ pub(crate) fn display_jt_scene_graph_stream() -> Vec<u8> {
     for value in [7i32, 8, 9, 10, 11, 12] {
         tri_strip.extend_from_slice(&value.to_le_bytes());
     }
-    tri_strip.extend_from_slice(&4096u32.to_le_bytes());
-    tri_strip.extend_from_slice(&0.75f32.to_le_bytes());
-    tri_strip.extend_from_slice(&2u16.to_le_bytes());
-    tri_strip.extend_from_slice(&0x102u64.to_le_bytes());
-    tri_strip.extend_from_slice(&[24, 13, 16, 8]);
-    tri_strip.extend_from_slice(&0x304u64.to_le_bytes());
+    push_fields(
+        &mut tri_strip,
+        "u32:4096 f32:0.75 u16:2 u64:0x102 18 0d 10 08 u64:0x304",
+    );
 
     let mut geom = Vec::new();
-    geom.extend_from_slice(&1u16.to_le_bytes());
-    geom.push(0x08);
-    geom.extend_from_slice(&0u32.to_le_bytes());
-    geom.extend_from_slice(&1u16.to_le_bytes());
-    geom.extend_from_slice(&0x000eu16.to_le_bytes());
+    push_fields(&mut geom, "u16:1 08 u32:0 u16:1 u16:0x000e");
     for value in [1.25f32, -2.5, 4.0] {
         geom.extend_from_slice(&value.to_le_bytes());
     }

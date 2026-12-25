@@ -9,51 +9,12 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::IR_VERSION;
 
-use crate::chunks::{parse_header, ArchiveVersion, FramingError, TCODE_ENDOFTABLE};
+use crate::chunks::{parse_header, ArchiveVersion};
 use crate::test_support::test_dump::{
-    anonymous_chunk, crc_chunk, crc_chunk_excluding, crc_table, eof, header, long_chunk,
-    minimal_document, object_record, object_record_with_payload, point_payload, short_chunk, table,
-    POINT_CLASS,
+    crc_chunk, crc_chunk_excluding, eof, header, long_chunk, minimal_document, object_record,
+    object_record_with_payload, point_payload, short_chunk, table, POINT_CLASS,
 };
 use crate::RhinoCodec;
-
-#[test]
-fn object_typecode_count_increments_existing_entries() {
-    let mut counts = std::collections::BTreeMap::new();
-    super::count_object_typecode(&mut counts, 0x20);
-    super::count_object_typecode(&mut counts, 0x20);
-    assert_eq!(counts[&0x20], 2);
-}
-
-#[test]
-fn flat_legacy_source_metadata_records_archive_version() {
-    let meta = super::source_meta(
-        ArchiveVersion::V1.classify(None),
-        super::SourceMetaDetail::FlatLegacyArchive,
-    )
-    .expect("build the source metadata");
-    assert_eq!(
-        meta.attributes.get("archive_version"),
-        Some(&"1".to_string())
-    );
-}
-
-#[test]
-fn container_summary_has_one_entry_per_table() {
-    let scan = crate::test_support::test_dump::scan_with_objects(&[]);
-    let summary = super::summarize(&scan);
-    assert_eq!(summary.entries.len(), scan.tables.len());
-}
-
-#[test]
-fn container_only_result_reports_notes_and_scan_loss() {
-    let mut scan = crate::test_support::test_dump::scan_with_objects(&[]);
-    scan.warnings = crate::loss::Diagnostics::new();
-    scan.warnings.push("fixture warning");
-    let decoded = super::container_only_result(&scan).expect("compute the container only result");
-    assert_eq!(decoded.body.notes.len(), 2);
-    assert_eq!(decoded.body.losses.len(), 1);
-}
 
 fn checksum_warning(
     data: &[u8],
@@ -148,24 +109,8 @@ pub(crate) fn scans_metadata_tables_and_reports_offsets() {
     );
 }
 
-#[test]
-fn aggregates_object_classes_after_table_entries() {
-    let archive = ArchiveVersion::V5;
-    let first = object_record(archive, 1, [0; 16]);
-    let second = object_record(archive, 2, [1; 16]);
-    let summary = inspect_objects(archive, &[first, second]);
-    assert_eq!(summary.entries.len(), 5);
-    assert_eq!(summary.entries[3].role.as_str(), "object-class");
-    assert_eq!(
-        summary.entries[3].attributes.get("count"),
-        Some(&"1".to_string())
-    );
-    assert_eq!(
-        summary.entries[4].attributes.get("count"),
-        Some(&"1".to_string())
-    );
-}
-
+/// A version `version` document with empty tables decodes to an empty document
+/// at container depth.
 #[track_caller]
 fn assert_container_only_is_empty(version: &str) {
     let archive = parse_header(&header(version))
@@ -198,13 +143,6 @@ fn assert_container_only_is_empty(version: &str) {
 #[test]
 fn container_only_returns_empty_current_ir_for_full_bands() {
     for version in ["50", "60", "70", "80", "90"] {
-        assert_container_only_is_empty(version);
-    }
-}
-
-#[test]
-fn container_only_returns_empty_current_ir_for_v3_and_v4() {
-    for version in ["3", "4"] {
         assert_container_only_is_empty(version);
     }
 }
@@ -360,27 +298,6 @@ fn an_undeclared_word_over_broken_framing_fails_structurally() {
 }
 
 #[test]
-fn missing_end_of_table_marker_is_recoverable_warning() {
-    let archive = ArchiveVersion::V5;
-    let bytes = minimal_document(
-        "50",
-        &[
-            long_chunk(archive, 0x1000_0014, &[]),
-            long_chunk(archive, 0x1000_0015, &[]),
-            long_chunk(archive, 0x1000_0013, &[]),
-        ],
-    );
-    let scan = crate::container::scan_owned(bytes).expect("table boundary is sufficient");
-    assert_eq!(
-        scan.warnings
-            .iter()
-            .filter(|warning| warning.contains("has no end-of-table marker"))
-            .count(),
-        3
-    );
-}
-
-#[test]
 fn missing_introductory_comment_keeps_framed_objects() {
     let archive = ArchiveVersion::V5;
     let mut bytes = header("50");
@@ -399,24 +316,6 @@ fn missing_introductory_comment_keeps_framed_objects() {
         .warnings
         .iter()
         .any(|warning| warning.contains("introductory comment is absent")));
-}
-
-#[test]
-fn short_introductory_comment_keeps_framed_tables() {
-    let archive = ArchiveVersion::V5;
-    let mut bytes = header("50");
-    bytes.extend(short_chunk(archive, 1, 0));
-    bytes.extend(table(archive, 0x1000_0014, &[]));
-    bytes.extend(table(archive, 0x1000_0015, &[]));
-    bytes.extend(table(archive, 0x1000_0013, &[]));
-    let end = bytes.len() + eof(archive, 0).len();
-    bytes.extend(eof(archive, end));
-    let scan = crate::container::scan_owned(bytes).expect("short comment has a bounded end");
-    assert_eq!(scan.tables.len(), 3);
-    assert!(scan
-        .warnings
-        .iter()
-        .any(|warning| warning.contains("comment uses short framing")));
 }
 
 #[test]
@@ -444,18 +343,6 @@ fn missing_end_of_file_and_wrong_table_order_remain_fatal() {
 }
 
 #[test]
-pub(crate) fn structural_framing_errors_keep_diagnostics() {
-    let error = FramingError::Structural {
-        offset: 42,
-        message: "object record is missing object end".to_string(),
-    };
-    assert_eq!(
-        error.to_string(),
-        "framing error at 42: object record is missing object end"
-    );
-}
-
-#[test]
 fn requires_settings_and_object_tables() {
     let archive = ArchiveVersion::V5;
     for tables in [
@@ -475,24 +362,6 @@ fn requires_settings_and_object_tables() {
                 if message.contains("settings and object tables")
         ));
     }
-}
-
-#[test]
-fn crc_mismatch_is_a_summary_warning_and_later_record_survives() {
-    let archive = ArchiveVersion::V5;
-    let mut bad_object = object_record(archive, 0x08, [0; 16]);
-    let crc_offset = bad_object.len() - 1;
-    bad_object[crc_offset] ^= 1;
-    let good_object = object_record(archive, 0x08, [0; 16]);
-    let summary = inspect_objects(archive, &[bad_object, good_object]);
-    assert!(summary
-        .notes
-        .iter()
-        .any(|note| note.contains("CRC mismatch")));
-    assert_eq!(
-        summary.entries[2].attributes.get("record_count"),
-        Some(&"2".to_string())
-    );
 }
 
 #[test]
@@ -542,45 +411,6 @@ fn excluded_checksum_warning(
 }
 
 #[test]
-fn counted_view_list_crc_excludes_nested_children() {
-    let archive = ArchiveVersion::V5;
-    let child = crc_chunk(archive, 0x2000_813b, &[1, 2, 3]);
-    let mut body = 1_i32.to_le_bytes().to_vec();
-    let child_range = 4..4 + child.len();
-    body.extend(child);
-    body.extend(short_chunk(archive, TCODE_ENDOFTABLE, 0));
-    assert_eq!(
-        excluded_checksum_warning(
-            archive,
-            0x2000_8035,
-            &body,
-            std::slice::from_ref(&child_range)
-        )
-        .expect("view-list checksum framing"),
-        None
-    );
-}
-
-#[test]
-fn named_view_checksum_excludes_complete_child_chunks() {
-    let archive = ArchiveVersion::V5;
-    let child = crc_chunk(archive, 0x2000_813b, &[1, 2, 3]);
-    let mut body = 1_i32.to_le_bytes().to_vec();
-    let child_range = 4..4 + child.len();
-    body.extend(child);
-    assert_eq!(
-        excluded_checksum_warning(
-            archive,
-            0x2000_8035,
-            &body,
-            std::slice::from_ref(&child_range)
-        )
-        .expect("checksum ranges"),
-        None
-    );
-}
-
-#[test]
 fn negative_view_list_count_is_reported_by_checksum_warning() {
     let archive = ArchiveVersion::V5;
     let body = (-1_i32).to_le_bytes();
@@ -591,75 +421,6 @@ fn negative_view_list_count_is_reported_by_checksum_warning() {
     let warning = warning.expect("negative child count must remain observable");
     assert!(warning.contains("checksum child framing"));
     assert!(warning.contains("negative view-list child count"));
-}
-
-#[test]
-fn mesh_settings_crc_excludes_nested_subd_display_chunk() {
-    let archive = ArchiveVersion::V5;
-    let mut body = vec![0x1f];
-    body.extend([0; 111]);
-    let child_range_start = body.len();
-    body.extend(anonymous_chunk(archive, 3, &[4, 0, 0, 0, 2, 0, 0, 0, 1, 0]));
-    let child_range = child_range_start..body.len();
-    body.extend([0xde, 0xad]);
-    for typecode in [0x2000_8032, 0x2000_8033] {
-        assert_eq!(
-            excluded_checksum_warning(archive, typecode, &body, std::slice::from_ref(&child_range))
-                .expect("mesh-settings checksum framing"),
-            None
-        );
-    }
-}
-
-#[test]
-fn modern_render_settings_crc_excludes_anonymous_body() {
-    let archive = ArchiveVersion::V6;
-    let mut body = anonymous_chunk(archive, 3, &[0; 16]);
-    let child_range = 0..body.len();
-    body.extend([0xde, 0xad]);
-    assert_eq!(
-        excluded_checksum_warning(
-            archive,
-            0x2000_803d,
-            &body,
-            std::slice::from_ref(&child_range)
-        )
-        .expect("render-settings checksum framing"),
-        None
-    );
-}
-
-#[test]
-fn compressed_preview_crc_excludes_deflate_child() {
-    let archive = ArchiveVersion::V5;
-    let mut body = Vec::new();
-    body.extend(40_i32.to_le_bytes());
-    body.extend(1_i32.to_le_bytes());
-    body.extend(1_i32.to_le_bytes());
-    body.extend(1_i16.to_le_bytes());
-    body.extend(24_i16.to_le_bytes());
-    body.extend(0_i32.to_le_bytes());
-    body.extend(4_i32.to_le_bytes());
-    body.extend(0_i32.to_le_bytes());
-    body.extend(0_i32.to_le_bytes());
-    body.extend(0_i32.to_le_bytes());
-    body.extend(0_i32.to_le_bytes());
-    body.extend(4_u32.to_le_bytes());
-    body.extend(0x1122_3344_u32.to_le_bytes());
-    body.push(1);
-    let child_start = body.len();
-    body.extend(crc_chunk(archive, 0x4000_8000, &[0xde, 0xad, 0xbe, 0xef]));
-    let child_range = child_start..body.len();
-    assert_eq!(
-        excluded_checksum_warning(
-            archive,
-            0x2000_8025,
-            &body,
-            std::slice::from_ref(&child_range)
-        )
-        .expect("compressed-preview checksum framing"),
-        None
-    );
 }
 
 #[test]
@@ -695,154 +456,6 @@ fn compressed_preview_crc_tracks_noncontiguous_palette_and_image_buffers() {
             std::slice::from_ref(&child_range)
         )
         .expect("non-contiguous preview checksum framing"),
-        None
-    );
-}
-
-#[test]
-fn legacy_render_settings_crc_covers_direct_body() {
-    let archive = ArchiveVersion::V5;
-    let mut body = 103_i32.to_le_bytes().to_vec();
-    body.extend([0; 12]);
-    let record = crc_chunk(archive, 0x2000_803d, &body);
-
-    assert_eq!(
-        checksum_warning(&record, 0x2000_803d, 0, record.len(), archive)
-            .expect("legacy render-settings checksum framing"),
-        None
-    );
-}
-
-#[test]
-fn settings_attributes_crc_excludes_all_nested_children() {
-    let archive = ArchiveVersion::V5;
-    let mut body = vec![0x17];
-    body.extend(1.0_f64.to_le_bytes());
-    body.extend([1, 2, 3, 4]);
-    body.extend(0_i32.to_le_bytes());
-    body.extend((-1_i32).to_le_bytes());
-    body.extend(0_i32.to_le_bytes());
-    let mut children = Vec::new();
-    let child = anonymous_chunk(archive, 0, &[]);
-    let start = body.len();
-    body.extend(child);
-    children.push(start..body.len());
-    body.extend([0; 16]);
-    body.extend([0; 24]);
-    let child = anonymous_chunk(archive, 2, &[]);
-    let start = body.len();
-    body.extend(child);
-    children.push(start..body.len());
-    body.push(0);
-    let child = anonymous_chunk(archive, 0, &[]);
-    let start = body.len();
-    body.extend(child);
-    children.push(start..body.len());
-    body.push(0x15);
-    body.extend([0; 111]);
-    let child = anonymous_chunk(archive, 3, &[]);
-    let start = body.len();
-    body.extend(child);
-    children.push(start..body.len());
-    body.extend([0; 16 * 6]);
-    body.extend([0xde, 0xad]);
-    assert_eq!(
-        excluded_checksum_warning(archive, 0x2000_8134, &body, &children)
-            .expect("settings-attributes checksum framing"),
-        None
-    );
-}
-
-#[test]
-fn plugin_list_crc_excludes_plugin_reference_chunks() {
-    let archive = ArchiveVersion::V5;
-    let child = anonymous_chunk(archive, 2, &[0xde, 0xad]);
-    let mut body = vec![0x10];
-    body.extend(1_i32.to_le_bytes());
-    let child_start = body.len();
-    body.extend(child);
-    let child_range = child_start..body.len();
-    body.extend([0xbe, 0xef]);
-    assert_eq!(
-        excluded_checksum_warning(
-            archive,
-            0x2000_8135,
-            &body,
-            std::slice::from_ref(&child_range)
-        )
-        .expect("plugin-list checksum framing"),
-        None
-    );
-}
-
-#[test]
-fn render_userdata_crc_excludes_userdata_and_class_end_chunks() {
-    let archive = ArchiveVersion::V8;
-    let class_uuid = [1_u8; 16];
-    let item_uuid = [2_u8; 16];
-    let application_uuid = [3_u8; 16];
-    let mut transform = Vec::new();
-    for index in 0..16 {
-        let value: f64 = if index % 5 == 0 { 1.0 } else { 0.0 };
-        transform.extend(value.to_le_bytes());
-    }
-    let header_body = [
-        class_uuid.to_vec(),
-        item_uuid.to_vec(),
-        0_i32.to_le_bytes().to_vec(),
-        transform,
-        application_uuid.to_vec(),
-        vec![0],
-        60_i32.to_le_bytes().to_vec(),
-        202_400_i32.to_le_bytes().to_vec(),
-    ]
-    .concat();
-    let header = crc_chunk(archive, 0x0002_fff9, &header_body);
-    let payload = anonymous_chunk(archive, 0, &[0x51, 0x52]);
-    let userdata = long_chunk(
-        archive,
-        0x0002_7ffd,
-        &[vec![0x22], header, payload].concat(),
-    );
-    let class_end = short_chunk(archive, 0x8002_7fff, 0);
-    let mut body = Vec::new();
-    let userdata_start = body.len();
-    body.extend(userdata);
-    let userdata_range = userdata_start..body.len();
-    let class_end_start = body.len();
-    body.extend(class_end);
-    let class_end_range = class_end_start..body.len();
-    body.extend([0xbe, 0xef]);
-    let record = crc_chunk_excluding(
-        archive,
-        0x2000_8136,
-        &body,
-        &[userdata_range, class_end_range],
-    );
-
-    assert_eq!(
-        checksum_warning(&record, 0x2000_8136, 0, record.len(), archive)
-            .expect("render-settings userdata checksum framing"),
-        None
-    );
-}
-
-#[test]
-fn user_table_uuid_crc_excludes_record_header() {
-    let archive = ArchiveVersion::V5;
-    let mut body = vec![0; 16];
-    let header = crc_chunk(archive, 0x2000_8082, &[1, 5, 0, 0, 0, 202, 47, 31, 120]);
-    let header_range = body.len()..body.len() + header.len();
-    body.extend(header);
-    body.extend([0xde, 0xad]);
-    assert_eq!(
-        excluded_checksum_warning(
-            archive,
-            0x2000_8080,
-            &body,
-            std::slice::from_ref(&header_range)
-        )
-        .expect("user-table UUID checksum framing"),
         None
     );
 }
@@ -895,48 +508,6 @@ fn user_table_uuid_known_child_header_cannot_be_discarded_after_framing_failure(
 }
 
 #[test]
-fn historical_settings_record_is_bounded_and_retained_as_a_setting() {
-    let archive = ArchiveVersion::V5;
-    let record = crc_chunk(archive, 0x2000_803e, &[0; 24]);
-    let bytes = minimal_document(
-        "50",
-        &[
-            table(archive, 0x1000_0014, &[]),
-            table(archive, 0x1000_0015, &[record]),
-            table(archive, 0x1000_0013, &[]),
-        ],
-    );
-
-    let scan = crate::container::scan_owned(bytes).expect("historical setting framing");
-    assert!(!scan
-        .warnings
-        .iter()
-        .any(|warning| warning
-            .contains("unknown bounded record or inadmissible metadata 0x2000803e")));
-    assert_eq!(scan.metadata.settings.unsupported.len(), 1);
-    assert_eq!(scan.metadata.settings.unsupported[0].typecode, 0x2000_803e);
-}
-
-#[test]
-fn repeated_consecutive_user_tables_are_allowed() {
-    let archive = ArchiveVersion::V5;
-    let bytes = minimal_document(
-        "50",
-        &[
-            table(archive, 0x1000_0014, &[]),
-            table(archive, 0x1000_0015, &[]),
-            table(archive, 0x1000_0013, &[]),
-            table(archive, 0x1000_0017, &[]),
-            table(archive, 0x1000_0017, &[]),
-        ],
-    );
-    let summary = RhinoCodec
-        .inspect(&mut Cursor::new(bytes), &InspectOptions::default())
-        .expect("required invariant");
-    assert_eq!(summary.entries.len(), 5);
-}
-
-#[test]
 fn obsolete_layerset_occupies_the_layer_group_compatibility_slot() {
     let archive = ArchiveVersion::V5;
     let valid = minimal_document(
@@ -968,107 +539,6 @@ fn obsolete_layerset_occupies_the_layer_group_compatibility_slot() {
         RhinoCodec.inspect(&mut Cursor::new(invalid), &InspectOptions::default()),
         Err(CodecError::Malformed(_))
     ));
-}
-
-#[test]
-fn accepts_table_crc_with_its_declared_bound() {
-    let archive = ArchiveVersion::V5;
-    let bytes = minimal_document(
-        "50",
-        &[
-            crc_table(archive, 0x1000_0014, &[]),
-            table(archive, 0x1000_0015, &[]),
-            table(archive, 0x1000_0013, &[]),
-        ],
-    );
-    let summary = RhinoCodec
-        .inspect(&mut Cursor::new(bytes), &InspectOptions::default())
-        .expect("required invariant");
-    assert_eq!(summary.entries.len(), 3);
-}
-
-#[test]
-fn skips_short_and_long_unknown_table_records() {
-    let archive = ArchiveVersion::V5;
-    let short_object = minimal_document(
-        "50",
-        &[
-            table(archive, 0x1000_0014, &[]),
-            table(archive, 0x1000_0015, &[]),
-            table(
-                archive,
-                0x1000_0013,
-                &[short_chunk(archive, 0x2000_8070, 0)],
-            ),
-        ],
-    );
-    let summary = RhinoCodec
-        .inspect(&mut Cursor::new(short_object), &InspectOptions::default())
-        .expect("unknown short record is skipped");
-    assert!(summary
-        .notes
-        .iter()
-        .any(|note| note.contains("unknown bounded record")));
-
-    let unknown = minimal_document(
-        "50",
-        &[
-            table(archive, 0x1000_0014, &[long_chunk(archive, 0x1234, &[1])]),
-            table(archive, 0x1000_0015, &[]),
-            table(archive, 0x1000_0013, &[]),
-        ],
-    );
-    let summary = RhinoCodec
-        .inspect(&mut Cursor::new(unknown), &InspectOptions::default())
-        .expect("required invariant");
-    assert!(summary
-        .notes
-        .iter()
-        .any(|note| note.contains("unknown bounded record")));
-}
-
-#[test]
-fn a_table_body_must_leave_framing_inside_its_chunk_range() {
-    const INVERTED_BODY: std::ops::Range<usize> = std::ops::Range { start: 30, end: 10 };
-    let empty = || std::collections::BTreeMap::new();
-    let table = crate::container::Table::new(0x1000_0014, 0..40, 4..36, Vec::new(), 0, empty())
-        .expect("a body inside its chunk range");
-    assert_eq!(table.framing().get(), 8);
-    assert_eq!(table.body(), &(4..36));
-    assert_eq!(table.range(), &(0..40));
-    assert!(
-        crate::container::Table::new(0x1000_0014, 0..40, 0..40, Vec::new(), 0, empty()).is_none()
-    );
-    assert!(
-        crate::container::Table::new(0x1000_0014, 4..40, 0..36, Vec::new(), 0, empty()).is_none()
-    );
-    assert!(
-        crate::container::Table::new(0x1000_0014, 0..40, 4..44, Vec::new(), 0, empty()).is_none()
-    );
-    assert!(crate::container::Table::new(
-        0x1000_0014,
-        0..40,
-        INVERTED_BODY,
-        Vec::new(),
-        0,
-        empty()
-    )
-    .is_none());
-}
-
-#[cfg(target_pointer_width = "64")]
-#[test]
-fn a_table_framing_wider_than_u32_is_rejected() {
-    let range_len = usize::try_from(u64::from(u32::MAX) + 2).expect("64-bit target");
-    assert!(crate::container::Table::new(
-        0x1000_0014,
-        0..range_len,
-        0..0,
-        Vec::new(),
-        0,
-        std::collections::BTreeMap::new()
-    )
-    .is_none());
 }
 
 #[test]

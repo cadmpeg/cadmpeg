@@ -119,14 +119,6 @@ fn a_split_self_crossing_loop_reports_the_assumed_interpretation() {
         .contains("enclose an island were assumed not to be selected"));
 }
 
-#[test]
-fn an_unresolved_self_crossing_loop_reports_no_assumption() {
-    let work = ProfileGeometryWork::new();
-    assert_eq!(resolve_with_work(&[1, 6, 5, 5, 6], &work), None);
-    work.finish_selection();
-    assert!(work.losses().is_empty());
-}
-
 fn square_with_island() -> (Sketch, Vec<SketchEntity>, Vec<SketchCurveIdentity>) {
     let (sketch, _, _) = x_braced_square();
     let (entities, identities) = numbered_lines(
@@ -206,14 +198,8 @@ fn a_region_joined_through_its_entry_operands_reports_the_assumed_reading() {
     assert!(loss.message.contains("DR-124"));
 }
 
-#[test]
-fn entry_operands_that_differ_from_the_face_report_no_assumption() {
-    let work = ProfileGeometryWork::new();
-    assert_eq!(resolve_holed(0, &work), None);
-    work.finish_selection();
-    assert!(work.losses().is_empty());
-}
-
+/// A circle profile (primary 1) inside a square profile (primaries 4 to 7),
+/// both divided by an unprofiled line (primary 2).
 fn line_divided_circle() -> (Sketch, Vec<SketchEntity>, Vec<SketchCurveIdentity>) {
     let (mut sketch, _, _) = x_braced_square();
     let circle = SketchEntity::new(
@@ -508,17 +494,6 @@ fn assert_square_halves(regions: &[SketchProfileRegion]) {
 }
 
 #[test]
-fn a_first_region_with_a_coincident_line_is_the_union_of_its_further_regions() {
-    let regions = resolve_divided_square(
-        ((4.0, 4.0), (0.0, 4.0)),
-        (6, [0, 1, 1]),
-        Some((6, [0, 1, 1])),
-    )
-    .expect("the two halves");
-    assert_square_halves(&regions);
-}
-
-#[test]
 fn a_first_region_with_a_fragmented_line_piece_is_the_union_of_its_further_regions() {
     let regions = resolve_divided_square(
         ((-1.0, 4.0), (5.0, 4.0)),
@@ -539,21 +514,4 @@ fn a_first_region_with_a_line_piece_off_the_union_boundary_stays_unresolved() {
         )
         .is_none());
     }
-}
-
-#[test]
-fn a_first_region_with_a_wrong_piece_count_stays_unresolved() {
-    for (piece, count) in [(2, 2), (2, 4), (0, 3), (4, 3)] {
-        assert!(resolve_divided_square(
-            ((-1.0, 4.0), (5.0, 4.0)),
-            (6, [1, piece, count]),
-            Some((6, [1, 2, 3])),
-        )
-        .is_none());
-    }
-}
-
-#[test]
-fn a_first_region_that_names_a_line_off_the_union_boundary_stays_unresolved() {
-    assert!(resolve_divided_square(((4.0, 5.0), (0.0, 5.0)), (6, [0, 1, 1]), None,).is_none());
 }

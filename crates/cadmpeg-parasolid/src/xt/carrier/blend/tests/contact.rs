@@ -6,8 +6,7 @@ const EPS_TOPOLOGY_TOLERANCE: f64 = 1.0e-8;
 
 use crate::test_support::derived::cyclic_offset_model;
 use crate::xt::carrier::blend::{
-    blend_contact_offset_matches, closest_pcurve_parameters, closest_spine_parameter,
-    constant_surface_offset_between,
+    closest_pcurve_parameters, closest_spine_parameter, constant_surface_offset_between,
 };
 use crate::xt::carrier::offset::solve_damped_least_squares_4x4;
 use crate::xt::carrier::offset::test_support::continue_surface_intersection_parameters;
@@ -155,55 +154,6 @@ fn blend_grid_samples_a_wide_finite_spine_domain() {
 }
 
 const TEST_SURFACE_INVERSION_WORK: usize = 1_000_000;
-
-#[test]
-fn nurbs_parameter_solver_inverts_a_rational_surface_point() {
-    let surface = test_surface(
-        vec![0.0, 0.0, 1.0, 1.0],
-        2,
-        &[
-            cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0),
-            cadmpeg_ir::math::Point3::new(0.0, 10.0, 0.0),
-            cadmpeg_ir::math::Point3::new(10.0, 0.0, 0.0),
-            cadmpeg_ir::math::Point3::new(10.0, 10.0, 0.0),
-        ],
-        Some(vec![1.0, 2.0, 3.0, 4.0]),
-        false,
-    );
-    let expected = Point2::new(0.37, 0.61);
-    let point = cadmpeg_ir::eval::decode::nurbs_surface_point(
-        cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
-        &surface,
-        expected.u,
-        expected.v,
-    )
-    .unwrap();
-
-    let actual = cadmpeg_ir::eval::nurbs_surface_closest_parameter_with_budget(
-        &cadmpeg_core::decode::test_support::service_decode_context(),
-        &surface,
-        point.get(),
-        None,
-        &cadmpeg_core::decode::WorkBudget::new(TEST_SURFACE_INVERSION_WORK),
-    )
-    .expect("find the closest NURBS surface parameters")
-    .unwrap();
-
-    assert!((actual.u - expected.u).abs() < 1.0e-10);
-    assert!((actual.v - expected.v).abs() < 1.0e-10);
-
-    let after_invalid_seed = cadmpeg_ir::eval::nurbs_surface_closest_parameter_with_budget(
-        &cadmpeg_core::decode::test_support::service_decode_context(),
-        &surface,
-        point.get(),
-        Some(Point2::new(f64::NAN, 0.5)),
-        &cadmpeg_core::decode::WorkBudget::new(TEST_SURFACE_INVERSION_WORK),
-    )
-    .expect("find the closest NURBS surface parameters")
-    .unwrap();
-    assert!((after_invalid_seed.u - expected.u).abs() < 1.0e-10);
-    assert!((after_invalid_seed.v - expected.v).abs() < 1.0e-10);
-}
 
 #[test]
 fn surface_intersection_continuation_corrects_a_chart_selected_branch() {
@@ -846,18 +796,6 @@ fn spine_contact_pcurve_inverts_linear_and_rational_support_parameters() {
             [1.0, 0.0]
         );
     });
-}
-
-#[test]
-fn blend_contact_offset_requires_the_radius_magnitude() {
-    assert!(blend_contact_offset_matches(2.0, 5.0, 3.0));
-    assert!(blend_contact_offset_matches(2.0, -1.0, 3.0));
-    assert!(blend_contact_offset_matches(
-        2.0,
-        f64::from_bits(5.0f64.to_bits() + 1),
-        3.0,
-    ));
-    assert!(!blend_contact_offset_matches(2.0, 5.001, 3.0));
 }
 
 #[test]

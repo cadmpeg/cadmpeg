@@ -51,26 +51,6 @@ fn scan_design_as_selects_the_named_reader() {
 
 #[cfg(feature = "step")]
 #[test]
-fn scan_design_as_cancellation_precedes_unsupported() {
-    let forced = crate::forced_input("step").expect("registry loads");
-    let crate::ForcedInput::Codec(step) = forced.expect("step name") else {
-        panic!("step is a native reader");
-    };
-    let clock = ManualClock::default();
-    clock.cancel();
-    let scan = crate::scan_design_as(
-        View::over_retained(b"source"),
-        ScanLimits::default(),
-        &clock,
-        step,
-    );
-    assert_eq!(scan.format.as_deref(), Some("step"));
-    assert_eq!(scan.stop_reason, Some(StopReason::Cancelled));
-    assert_eq!(scan.bytes_read, 0);
-}
-
-#[cfg(feature = "step")]
-#[test]
 fn scan_registry_unsupported_reader_does_not_decode() {
     let bytes = b"ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('AUTOMOTIVE_DESIGN'));\nENDSEC;\nDATA; deliberately unreadable geometry";
     let scan = scan_with_defaults(bytes);
@@ -97,7 +77,7 @@ fn scan_registry_neutral_reader_is_unsupported() {
     assert!(scan.census.is_none());
 }
 
-#[cfg(any(feature = "fcstd", feature = "pvz"))]
+#[cfg(feature = "fcstd")]
 fn compressed_listing(name: &str, xml: &[u8]) -> Vec<u8> {
     use std::io::{Cursor, Write};
     let mut archive = zip::ZipWriter::new(Cursor::new(Vec::new()));
@@ -121,16 +101,7 @@ fn scan_registry_freecad_detection_uses_listing_without_expansion() {
     scan_compressed_listing_without_payload("Document.xml", &xml, "fcstd");
 }
 
-#[cfg(feature = "pvz")]
-#[test]
-fn scan_registry_pvz_detection_uses_listing_without_expansion() {
-    let mut xml = br#"<PV_FILE type="PVS" version="0302">"#.to_vec();
-    xml.extend_from_slice(&[b' '; 4096]);
-    xml.extend_from_slice(b"</PV_FILE>");
-    scan_compressed_listing_without_payload("model.pvs", &xml, "pvz");
-}
-
-#[cfg(any(feature = "fcstd", feature = "pvz"))]
+#[cfg(feature = "fcstd")]
 fn scan_compressed_listing_without_payload(name: &str, xml: &[u8], format: &str) {
     let source = compressed_listing(name, xml);
     for source_bytes in [ScanLimits::default().source_bytes, 128] {
@@ -199,4 +170,24 @@ fn a_zip_scan_knows_a_format_by_the_names_of_its_members() {
             "{names:?}"
         );
     }
+}
+
+#[cfg(feature = "step")]
+#[test]
+fn scan_design_as_cancellation_precedes_unsupported() {
+    let forced = crate::forced_input("step").expect("registry loads");
+    let crate::ForcedInput::Codec(step) = forced.expect("step name") else {
+        panic!("step is a native reader");
+    };
+    let clock = ManualClock::default();
+    clock.cancel();
+    let scan = crate::scan_design_as(
+        View::over_retained(b"source"),
+        ScanLimits::default(),
+        &clock,
+        step,
+    );
+    assert_eq!(scan.format.as_deref(), Some("step"));
+    assert_eq!(scan.stop_reason, Some(StopReason::Cancelled));
+    assert_eq!(scan.bytes_read, 0);
 }

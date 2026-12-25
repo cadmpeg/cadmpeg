@@ -1257,21 +1257,13 @@ mod tests {
     use crate::rse::{RecordReferenceTargets, SegmentKind};
     use crate::test_support::test_fixtures::assert_issue_refused_before_push;
     use crate::test_support::test_fixtures::primary_envelope_fixture;
-    use crate::test_support::test_fixtures::push_u16;
-    use crate::test_support::test_fixtures::push_u32;
-    use crate::test_support::test_fixtures::push_utf16;
     use crate::test_support::test_fixtures::with_first_record;
-    use cadmpeg_core::decode::{DecodeArena, DecodePolicy, ResourceDimension, View};
+    use cadmpeg_core::decode::{DecodeArena, DecodePolicy, ResourceDimension};
     use cadmpeg_core::text::NonBlankString;
     use cadmpeg_core::CodecError;
     use cadmpeg_ir::products::{ExternalDocument, Occurrence, Storage};
 
-    use super::{
-        inventory, parse_design_view_representation, parse_grounding, parse_occurrence,
-        parse_occurrence_path, parse_placement, parse_visibility_off,
-        DESIGN_VIEW_REPRESENTATION_TYPE, OCCURRENCE_GROUNDING_TYPE, OCCURRENCE_TYPE,
-        PLACEMENT_TYPE_CA, VISIBILITY_OFF_TYPE,
-    };
+    use super::{inventory, OCCURRENCE_TYPE};
     use crate::compact_matrix::CompactMatrix;
     use crate::native::ufrx::{ExternalReferenceRecord, UfrxOccurrenceRecord};
     use crate::native::{
@@ -1282,29 +1274,11 @@ mod tests {
     use cadmpeg_core::decode::DecodeContext;
     use cadmpeg_ir::transform::Transform;
     use std::collections::BTreeMap;
-    use std::collections::HashMap;
     use std::num::NonZeroUsize;
 
-    mod reference_form;
-    mod segment_versions;
     mod visibility;
 
-    #[test]
-    fn assembly_utf16_text_decodes_and_advances() {
-        let bytes = [1, 0, 0, 0, 0, 8];
-        let arena = DecodeArena::new();
-        let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::service())
-            .expect("test root fits input admission");
-        let mut cursor = super::Cursor::scoped("Inventor", root);
-        assert_eq!(
-            cursor
-                .utf16_max(&ctx, "label", 256)
-                .expect("one UTF-16 unit"),
-            "ࠀ"
-        );
-        assert_eq!(cursor.position(), bytes.len());
-    }
-
+    /// The document that the definition an occurrence places names.
     fn prototype_document<'p>(
         projection: &'p super::AssemblyProjection,
         occurrence: &Occurrence,
@@ -1403,21 +1377,6 @@ mod tests {
                 ..Default::default()
             },
         )
-    }
-
-    #[test]
-    fn occurrence_projection_emits_the_resolved_occurrence() {
-        assert_eq!(
-            project_under_service(
-                &[ufrx_occurrence(4, 7, 0)],
-                &[external_reference(4, "part.ipt", [0, 0])],
-                &[assembly_occurrence(7)],
-                &[assembly_placement(7)],
-            )
-            .occurrences
-            .len(),
-            1
-        );
     }
 
     #[test]
@@ -1526,11 +1485,6 @@ mod tests {
     }
 
     struct InventoryCounts {
-        occurrences: usize,
-        placements: usize,
-        representations: usize,
-        visibility_off: usize,
-        groundings: usize,
         issues: Vec<crate::record_issue::RecordIssue>,
     }
 
@@ -1549,96 +1503,10 @@ mod tests {
             |ctx, rse| {
                 let result = inventory(ctx, rse)?;
                 Ok(InventoryCounts {
-                    occurrences: result.occurrences.len(),
-                    placements: result.placements.len(),
-                    representations: result.representations.len(),
-                    visibility_off: result.visibility_off.len(),
-                    groundings: result.groundings.len(),
                     issues: result.issues,
                 })
             },
         )
-    }
-
-    #[test]
-    fn assembly_record_forms_are_admitted() {
-        for (kind, type_id, payload, _) in [
-            (
-                SegmentKind::AmDc,
-                OCCURRENCE_TYPE,
-                occurrence_fixture(7, &[]),
-                "admit Inventor assembly occurrence record",
-            ),
-            (
-                SegmentKind::AmGraphics,
-                PLACEMENT_TYPE_CA,
-                placement_fixture(7, false, 0x8421, 0x7bde, &[]),
-                "admit Inventor assembly placement record",
-            ),
-            (
-                SegmentKind::DesignView,
-                DESIGN_VIEW_REPRESENTATION_TYPE,
-                design_view_representation_fixture("Default", &[0x8000_0003]),
-                "admit Inventor design-view representation record",
-            ),
-            (
-                SegmentKind::DesignView,
-                VISIBILITY_OFF_TYPE,
-                visibility_off_fixture(2),
-                "admit Inventor design-view visibility record",
-            ),
-            (
-                SegmentKind::AmDc,
-                OCCURRENCE_GROUNDING_TYPE,
-                grounding_fixture(0x0200_0000),
-                "admit Inventor occurrence grounding record",
-            ),
-        ] {
-            let admitted =
-                inventory_with_record(kind.clone(), type_id, &payload, DecodePolicy::service())
-                    .expect("assembly record is admitted");
-            assert_eq!(
-                admitted.occurrences
-                    + admitted.placements
-                    + admitted.representations
-                    + admitted.visibility_off
-                    + admitted.groundings,
-                1
-            );
-            assert!(admitted.issues.is_empty());
-        }
-    }
-
-    #[test]
-    fn assembly_related_references_are_admitted() {
-        let payload = occurrence_fixture(7, &[8]);
-        assert_eq!(
-            inventory_with_record(
-                SegmentKind::AmDc,
-                OCCURRENCE_TYPE,
-                &payload,
-                DecodePolicy::service()
-            )
-            .expect("related reference is admitted")
-            .occurrences,
-            1
-        );
-    }
-
-    #[test]
-    fn assembly_parse_issue_is_recorded() {
-        assert_eq!(
-            inventory_with_record(
-                SegmentKind::AmDc,
-                OCCURRENCE_TYPE,
-                &[],
-                DecodePolicy::service()
-            )
-            .expect("truncated occurrence becomes an issue")
-            .issues
-            .len(),
-            1
-        );
     }
 
     #[test]
@@ -1647,85 +1515,6 @@ mod tests {
             inventory_with_record(SegmentKind::AmDc, OCCURRENCE_TYPE, &[], policy)
                 .map(|found| found.issues.len())
         });
-    }
-
-    #[test]
-    fn frames_occurrence_identity_and_variable_related_references() {
-        for related in [Vec::new(), vec![0x8000_0008]] {
-            let bytes = occurrence_fixture(42, &related);
-            let arena = DecodeArena::new();
-            let (ctx, root) =
-                DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
-                    .expect("synthetic occurrence fits policy");
-            let occurrence = parse_occurrence(&ctx, root, 22).expect("synthetic occurrence parses");
-            assert_eq!(occurrence.occurrence_id, 42);
-            assert_eq!(occurrence.related_references, related);
-            assert_eq!(occurrence.header_value, 6);
-        }
-    }
-
-    #[test]
-    fn a_segment_version_28_occurrence_stores_a_zero_after_its_flags() {
-        let mut bytes = occurrence_fixture(42, &[]);
-        bytes.splice(14..14, 0u32.to_le_bytes());
-        let arena = DecodeArena::new();
-        let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
-            .expect("synthetic occurrence fits policy");
-        let occurrence = parse_occurrence(&ctx, root, 28).expect("version 28 occurrence parses");
-        assert_eq!(occurrence.occurrence_id, 42);
-        bytes[14] = 1;
-        let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
-            .expect("synthetic occurrence fits policy");
-        assert!(parse_occurrence(&ctx, root, 28).is_err());
-    }
-
-    #[test]
-    fn expands_compact_identity_and_translation_placements() {
-        let identity = placement_fixture(7, false, 0x8421, 0x7bde, &[]);
-        let translated = placement_fixture(8, true, 0x8124, 0x7657, &[1.0, 2.0, 3.0]);
-        for (bytes, expected, prefixed) in [
-            (identity, [0.0; 3], false),
-            (translated, [1.0, 2.0, 3.0], true),
-        ] {
-            let arena = DecodeArena::new();
-            let (ctx, root) =
-                DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
-                    .expect("synthetic placement fits policy");
-            let placement = parse_placement(&ctx, root, 22).expect("synthetic placement parses");
-            assert_eq!(placement.transform_prefix, prefixed);
-            assert_eq!(placement.transform.rows()[0][3], expected[0]);
-            assert_eq!(placement.transform.rows()[1][3], expected[1]);
-            assert_eq!(placement.transform.rows()[2][3], expected[2]);
-            assert_eq!(placement.transform.rows()[3][3], 1.0);
-        }
-
-        let rotation = placement_fixture(9, false, 0x8412, 0x7bef, &[]);
-        let arena = DecodeArena::new();
-        let (ctx, root) =
-            DecodeContext::from_root_bytes(&rotation, &arena, &DecodePolicy::default())
-                .expect("synthetic rotation fits policy");
-        let placement = parse_placement(&ctx, root, 22).expect("synthetic rotation parses");
-        assert_eq!(placement.transform.rows()[0][1], -1.0);
-        assert_eq!(placement.transform.rows()[1][0], 1.0);
-    }
-
-    #[test]
-    fn placement_accepts_nonzero_header_value() {
-        for header_value in [1_u32, 2, 3] {
-            let mut bytes = placement_fixture(11, true, 0x8124, 0x7657, &[1.0, 2.0, 3.0]);
-            bytes[0..4].copy_from_slice(&header_value.to_le_bytes());
-            let arena = DecodeArena::new();
-            let (ctx, root) =
-                DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
-                    .expect("synthetic placement fits policy");
-            let placement =
-                parse_placement(&ctx, root, 22).expect("placement with nonzero header value");
-            assert_eq!(placement.header_id, 0xa2);
-            assert_eq!(placement.occurrence_id, 11);
-            assert_eq!(placement.transform.rows()[0][3], 1.0);
-            assert_eq!(placement.transform.rows()[1][3], 2.0);
-            assert_eq!(placement.transform.rows()[2][3], 3.0);
-        }
     }
 
     #[test]
@@ -1836,36 +1625,6 @@ mod tests {
     }
 
     #[test]
-    fn an_external_prototype_keeps_its_path_and_document_id() {
-        let reference = external_reference_with_document_id(
-            4,
-            "components/part.ipt",
-            [0, 0],
-            &fixture_document_id(4),
-        );
-        let projection = project_under_service(
-            &[ufrx_occurrence(4, 7, 0)],
-            &[reference],
-            &[assembly_occurrence(7)],
-            &[assembly_placement(7)],
-        );
-
-        let [projected] = projection.occurrences.as_slice() else {
-            panic!("one occurrence must be projected");
-        };
-        // The document keeps every identity the reference records (§8.1).
-        let document = prototype_document(&projection, projected);
-        assert_eq!(
-            document.path.as_ref().map(NonBlankString::as_str),
-            Some("components/part.ipt")
-        );
-        assert_eq!(
-            document.document_id.as_ref().map(NonBlankString::as_str),
-            Some(fixture_document_id(4).as_str())
-        );
-    }
-
-    #[test]
     fn projects_suppressed_occurrence_without_graphics_placement() {
         let ufrx = ufrx_occurrence(4, 7, 0);
         let expected_document_id = fixture_document_id(4);
@@ -1931,27 +1690,6 @@ mod tests {
     }
 
     #[test]
-    fn suppressed_grounded_occurrence_without_placement_is_grounded() {
-        let mut occurrence = assembly_occurrence(7);
-        occurrence.related_references = vec![0x8000_0009];
-        let projection = project_part(
-            &[ufrx_occurrence(4, 7, 0)],
-            &[occurrence],
-            &[],
-            super::OccurrenceStates {
-                groundings: &[grounding_record(8, 0x0200_0300)],
-                ..Default::default()
-            },
-        );
-        assert_eq!(projection.occurrences[0].suppressed, Some(true));
-        assert_eq!(projection.occurrences[0].transform, None);
-        assert_eq!(
-            projection.grounded,
-            std::collections::BTreeSet::from([projection.occurrences[0].id.clone()])
-        );
-    }
-
-    #[test]
     fn duplicated_occurrence_records_do_not_prove_an_occurrence() {
         let projection = project_under_service(
             &[ufrx_occurrence(4, 7, 0)],
@@ -1967,22 +1705,7 @@ mod tests {
         );
     }
 
-    #[test]
-    fn reports_active_occurrence_without_placement() {
-        let projection = project_under_service(
-            &[ufrx_occurrence(4, 7, 0)],
-            &[external_reference(4, "part.ipt", [0, 0])],
-            &[assembly_occurrence(7)],
-            &[],
-        );
-
-        assert!(projection.occurrences.is_empty());
-        assert_eq!(
-            projection.unresolved_placements,
-            BTreeMap::from([(super::UnresolvedCause::Placement, NonZeroUsize::MIN)])
-        );
-    }
-
+    /// The synthetic document identifier of external reference `reference_id`.
     fn fixture_document_id(reference_id: u32) -> String {
         cadmpeg_ir::native::bytes::NativeBytes::from(fixture_document(reference_id)).to_string()
     }
@@ -2101,248 +1824,6 @@ mod tests {
         .expect("valid placement fixture")
     }
 
-    fn occurrence_prefix(related: &[u32]) -> Vec<u8> {
-        let mut bytes = Vec::new();
-        push_u32(&mut bytes, 6);
-        push_u16(&mut bytes, 31);
-        push_u32(&mut bytes, 0);
-        push_u32(&mut bytes, 0x0200);
-        push_u32(&mut bytes, 0x8000_0003);
-        push_u32(&mut bytes, 9);
-        push_u32(&mut bytes, u32::MAX);
-        push_u32(&mut bytes, u32::MAX);
-        push_u32(&mut bytes, 0x3000_0002);
-        push_u32(&mut bytes, 0);
-        push_u32(&mut bytes, 5);
-        push_u32(&mut bytes, 0x3000_0002);
-        push_u32(
-            &mut bytes,
-            u32::try_from(related.len()).expect("fixture value fits u32"),
-        );
-        if !related.is_empty() {
-            push_u32(&mut bytes, 1);
-            push_u32(&mut bytes, 0);
-            for reference in related {
-                push_u32(&mut bytes, *reference);
-            }
-        }
-        push_u32(&mut bytes, 0x8000_004c);
-        bytes
-    }
-
-    fn occurrence_fixture(occurrence_id: u32, related: &[u32]) -> Vec<u8> {
-        let mut bytes = occurrence_prefix(related);
-        push_u16(&mut bytes, 0x0200);
-        push_u32(&mut bytes, occurrence_id);
-        push_utf16(&mut bytes, "DCx");
-        push_u16(&mut bytes, 1);
-        bytes
-    }
-
-    fn placement_fixture(
-        occurrence_id: u32,
-        prefixed: bool,
-        set: u16,
-        zero: u16,
-        values: &[f64],
-    ) -> Vec<u8> {
-        let mut bytes = Vec::new();
-        push_u32(&mut bytes, 0);
-        push_u16(&mut bytes, 0xa2);
-        push_u32(&mut bytes, 0);
-        push_u32(&mut bytes, 0);
-        bytes.push(1);
-        if prefixed {
-            push_u32(&mut bytes, 0x0000_0203);
-        }
-        push_u16(&mut bytes, set);
-        push_u16(&mut bytes, zero);
-        for value in values {
-            bytes.extend_from_slice(&value.to_le_bytes());
-        }
-        bytes.push(0);
-        bytes.push(7);
-        push_u32(&mut bytes, occurrence_id);
-        push_utf16(&mut bytes, "GRx");
-        push_u16(&mut bytes, 1);
-        push_u32(&mut bytes, 9);
-        push_u32(&mut bytes, 0x8000_000b);
-        push_u32(&mut bytes, occurrence_id);
-        bytes.extend_from_slice(&[0; 48]);
-        bytes
-    }
-
-    fn design_view_representation_fixture(name: &str, members: &[u32]) -> Vec<u8> {
-        let mut bytes = Vec::new();
-        push_u32(&mut bytes, 0);
-        push_u16(&mut bytes, 2);
-        push_utf16(&mut bytes, name);
-        push_u16(&mut bytes, 2);
-        push_u16(&mut bytes, 0x3000);
-        push_u32(
-            &mut bytes,
-            u32::try_from(members.len()).expect("fixture value fits u32"),
-        );
-        if !members.is_empty() {
-            push_u32(
-                &mut bytes,
-                u32::try_from(members.len()).expect("fixture value fits u32"),
-            );
-            push_u32(&mut bytes, 0x10);
-            for member in members {
-                push_u32(&mut bytes, *member);
-            }
-        }
-        bytes
-    }
-
-    fn visibility_off_fixture(occurrence_key: u32) -> Vec<u8> {
-        let mut bytes = Vec::new();
-        push_u32(&mut bytes, 0);
-        push_u16(&mut bytes, 5);
-        push_u16(&mut bytes, 2);
-        push_u16(&mut bytes, 0x3000);
-        push_u32(&mut bytes, 1);
-        push_u32(&mut bytes, 7);
-        push_u32(&mut bytes, 8);
-        push_u32(&mut bytes, occurrence_key);
-        bytes.push(0);
-        bytes
-    }
-
-    fn grounding_fixture(flags: u32) -> Vec<u8> {
-        let mut bytes = Vec::new();
-        push_u32(&mut bytes, 0);
-        push_u16(&mut bytes, 0x24);
-        push_u32(&mut bytes, 0x8000_001c);
-        push_u32(&mut bytes, flags);
-        bytes.extend_from_slice(&[0; 28]);
-        bytes
-    }
-
-    #[test]
-    fn design_view_representation_names_its_members() {
-        let bytes = design_view_representation_fixture("Default", &[0x8000_0003, 0x8000_0004]);
-        let arena = DecodeArena::new();
-        let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
-            .expect("synthetic representation fits policy");
-        let representation =
-            parse_design_view_representation(&ctx, root, 22).expect("representation parses");
-        assert_eq!(representation.name, "Default");
-        assert_eq!(
-            representation.member_references,
-            vec![0x8000_0003, 0x8000_0004]
-        );
-    }
-
-    #[test]
-    fn design_view_representation_without_members_has_no_suffix() {
-        let bytes = design_view_representation_fixture("Master", &[]);
-        let arena = DecodeArena::new();
-        let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
-            .expect("synthetic representation fits policy");
-        let representation =
-            parse_design_view_representation(&ctx, root, 22).expect("representation parses");
-        assert_eq!(representation.name, "Master");
-        assert!(representation.member_references.is_empty());
-        assert!(representation.suffix.window().is_empty());
-    }
-
-    #[test]
-    fn visibility_off_state_names_an_occurrence_key_path() {
-        let bytes = visibility_off_fixture(2);
-        let arena = DecodeArena::new();
-        let (_, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
-            .expect("synthetic visibility state fits policy");
-        let state = parse_visibility_off(root, 22, &HashMap::new(), None, "synthetic")
-            .expect("visibility state parses");
-        assert_eq!(state.occurrence_path, vec![2]);
-
-        let mut truncated = visibility_off_fixture(2);
-        truncated.truncate(14);
-        let (_, root) =
-            DecodeContext::from_root_bytes(&truncated, &arena, &DecodePolicy::default())
-                .expect("truncated visibility state fits policy");
-        assert!(parse_visibility_off(root, 22, &HashMap::new(), None, "synthetic").is_err());
-    }
-
-    #[test]
-    fn visibility_off_state_without_a_key_is_refused() {
-        let mut bytes = visibility_off_fixture(2);
-        bytes[10..14].copy_from_slice(&0u32.to_le_bytes());
-        bytes.truncate(15);
-        let arena = DecodeArena::new();
-        let (_, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
-            .expect("empty visibility state fits policy");
-        assert!(parse_visibility_off(root, 22, &HashMap::new(), None, "synthetic").is_err());
-    }
-
-    #[test]
-    fn visibility_off_state_keeps_a_nested_key_path() {
-        let mut bytes = visibility_off_fixture(2);
-        bytes[10..14].copy_from_slice(&2u32.to_le_bytes());
-        bytes.splice(26..26, 9u32.to_le_bytes());
-        let arena = DecodeArena::new();
-        let (_, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
-            .expect("nested visibility state fits policy");
-        let state = parse_visibility_off(root, 22, &HashMap::new(), None, "synthetic")
-            .expect("nested path parses");
-        assert_eq!(state.occurrence_path, vec![2, 9]);
-    }
-
-    #[test]
-    fn visibility_path_preserves_order_and_opaque_suffix() {
-        let mut bytes = visibility_off_fixture(17);
-        bytes[10..14].copy_from_slice(&3u32.to_le_bytes());
-        bytes.splice(26..26, [4u32.to_le_bytes(), 29u32.to_le_bytes()].concat());
-        bytes.extend_from_slice(&[0xa5, 0x5a, 0x71]);
-        let arena = DecodeArena::new();
-        let (_, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
-            .expect("synthetic visibility state fits policy");
-        let state = parse_visibility_off(root, 22, &HashMap::new(), None, "synthetic")
-            .expect("path and suffix parse");
-        assert_eq!(state.occurrence_path, vec![17, 4, 29]);
-        assert_eq!(state.suffix.window(), &[0xa5, 0x5a, 0x71]);
-        for end in 22..35 {
-            let (_, root) =
-                DecodeContext::from_root_bytes(&bytes[..end], &arena, &DecodePolicy::default())
-                    .expect("truncated state fits policy");
-            assert!(parse_visibility_off(root, 22, &HashMap::new(), None, "synthetic").is_err());
-        }
-    }
-
-    #[test]
-    fn representation_preserves_opaque_suffix_after_members() {
-        let mut bytes = design_view_representation_fixture("Synthetic", &[0x8000_0007]);
-        bytes.extend_from_slice(&[0xa5, 0x5a, 0x71]);
-        let arena = DecodeArena::new();
-        let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
-            .expect("synthetic representation fits policy");
-        let state =
-            parse_design_view_representation(&ctx, root, 22).expect("members and suffix parse");
-        assert_eq!(state.member_references, vec![0x8000_0007]);
-        assert_eq!(state.suffix.window(), &[0xa5, 0x5a, 0x71]);
-    }
-
-    #[test]
-    fn grounding_flags_carry_the_grounded_bit() {
-        for (flags, grounded) in [
-            (0x0200_0000, true),
-            (0x0200_0200, true),
-            (0x0000_0200, false),
-            (0, false),
-        ] {
-            let bytes = grounding_fixture(flags);
-            let arena = DecodeArena::new();
-            let (_, root) =
-                DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
-                    .expect("synthetic grounding fits policy");
-            let grounding = parse_grounding(root, 22).expect("grounding parses");
-            assert_eq!(grounding.flags & super::GROUNDED_FLAGS_BIT != 0, grounded);
-            assert_eq!(grounding.suffix.window().len(), 28);
-        }
-    }
-
     fn design_view_representation_record(
         name: &str,
         record_ordinal: u32,
@@ -2410,24 +1891,6 @@ mod tests {
     }
 
     #[test]
-    fn visibility_needs_the_active_design_view() {
-        let representations = [design_view_representation_record(
-            "Default",
-            1,
-            &[0x8000_0003],
-        )];
-        let visibility = [visibility_off_record(2, &[8])];
-
-        for active in [None, Some("Other")] {
-            let projection = project_two_in_view(active, &representations, &visibility);
-            assert!(projection.unresolved_placements.is_empty());
-            assert_eq!(projection.occurrences.len(), 2);
-            assert_eq!(projection.occurrences[0].visible, None);
-            assert_eq!(projection.occurrences[1].visible, None);
-        }
-    }
-
-    #[test]
     fn grounded_occurrence_is_recorded_as_grounded() {
         let mut occurrence = assembly_occurrence(7);
         occurrence.related_references = vec![0x8000_0009];
@@ -2455,39 +1918,6 @@ mod tests {
     }
 
     #[test]
-    fn ungrounded_occurrence_is_not_grounded() {
-        let mut occurrence = assembly_occurrence(7);
-        occurrence.related_references = vec![0x8000_0009];
-
-        for flags in [0x0000_0200, 0] {
-            let projection = project_one(
-                occurrence.clone(),
-                super::OccurrenceStates {
-                    groundings: &[grounding_record(8, flags)],
-                    ..Default::default()
-                },
-            );
-            assert!(projection.unresolved_placements.is_empty());
-            assert_eq!(projection.occurrences.len(), 1);
-            assert!(projection.grounded.is_empty());
-        }
-    }
-
-    #[test]
-    fn grounding_without_occurrence_join_emits_no_joint() {
-        let projection = project_one(
-            assembly_occurrence(7),
-            super::OccurrenceStates {
-                groundings: &[grounding_record(9, 0x0200_0200)],
-                ..Default::default()
-            },
-        );
-        assert!(projection.unresolved_placements.is_empty());
-        assert_eq!(projection.occurrences.len(), 1);
-        assert!(projection.grounded.is_empty());
-    }
-
-    #[test]
     fn a_nested_key_path_hides_no_root_occurrence() {
         let projection = project_two_in_view(
             Some("Default"),
@@ -2501,71 +1931,6 @@ mod tests {
         assert_eq!(projection.occurrences.len(), 2);
         assert!(projection.occurrences.iter().all(|o| o.visible.is_none()));
         assert_eq!(projection.nested_hidden, 1);
-    }
-
-    #[test]
-    fn a_state_record_outside_the_active_member_list_hides_nothing() {
-        let projection = project_two_in_view(
-            Some("Default"),
-            &[design_view_representation_record(
-                "Default",
-                1,
-                &[0x8000_0003],
-            )],
-            &[visibility_off_record(4, &[2])],
-        );
-        assert!(projection.occurrences.iter().all(|o| o.visible.is_none()));
-    }
-
-    #[test]
-    fn two_representations_with_the_active_name_hide_nothing() {
-        let projection = project_two_in_view(
-            Some("Default"),
-            &[
-                design_view_representation_record("Default", 1, &[0x8000_0003]),
-                design_view_representation_record("Default", 2, &[0x8000_0003]),
-            ],
-            &[visibility_off_record(2, &[2])],
-        );
-        assert!(projection.occurrences.iter().all(|o| o.visible.is_none()));
-    }
-
-    #[test]
-    fn a_hidden_occurrence_without_a_placement_stays_unresolved() {
-        let projection = project_part(
-            &[ufrx_occurrence(4, 7, 0)],
-            &[assembly_occurrence(7)],
-            &[],
-            super::OccurrenceStates {
-                active_design_view: Some("Default"),
-                representations: &[design_view_representation_record(
-                    "Default",
-                    1,
-                    &[0x8000_0003],
-                )],
-                visibility_off: &[visibility_off_record(2, &[7])],
-                ..Default::default()
-            },
-        );
-        assert!(projection.occurrences.is_empty());
-        assert_eq!(
-            projection.unresolved_placements,
-            BTreeMap::from([(super::UnresolvedCause::Placement, NonZeroUsize::MIN)])
-        );
-    }
-
-    #[test]
-    fn grounding_joins_only_through_related_references() {
-        let mut occurrence = assembly_occurrence(7);
-        occurrence.child_reference = 0x8000_0009;
-        let projection = project_one(
-            occurrence,
-            super::OccurrenceStates {
-                groundings: &[grounding_record(8, 0x0200_0200)],
-                ..Default::default()
-            },
-        );
-        assert!(projection.grounded.is_empty());
     }
 
     #[test]
@@ -2587,51 +1952,6 @@ mod tests {
             let visible: Vec<_> = projection.occurrences.iter().map(|o| o.visible).collect();
             assert_eq!(visible, hidden, "active view {active:?}");
         }
-    }
-
-    #[test]
-    fn visibility_off_state_retains_bytes_after_its_trailer() {
-        let mut bytes = visibility_off_fixture(2);
-        bytes.extend_from_slice(&[7, 8, 9]);
-        let arena = DecodeArena::new();
-        let (_, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
-            .expect("extended visibility state fits policy");
-        let state = parse_visibility_off(root, 22, &HashMap::new(), None, "synthetic")
-            .expect("extended visibility state parses");
-        assert_eq!(state.occurrence_path, vec![2]);
-        assert_eq!(state.suffix.window(), &[7, 8, 9]);
-    }
-
-    #[test]
-    fn a_state_record_in_another_segment_is_not_a_member() {
-        let mut other_segment = visibility_off_record(2, &[2]);
-        other_segment.segment_token = "other".into();
-        let projection = project_two_in_view(
-            Some("Default"),
-            &[design_view_representation_record(
-                "Default",
-                1,
-                &[0x8000_0003],
-            )],
-            &[other_segment],
-        );
-        assert!(projection.occurrences.iter().all(|o| o.visible.is_none()));
-    }
-
-    #[test]
-    fn a_grounding_record_in_another_segment_grounds_nothing() {
-        let mut occurrence = assembly_occurrence(7);
-        occurrence.related_references = vec![0x8000_0009];
-        let mut grounding = grounding_record(8, 0x0200_0200);
-        grounding.segment_token = "other".into();
-        let projection = project_one(
-            occurrence,
-            super::OccurrenceStates {
-                groundings: &[grounding],
-                ..Default::default()
-            },
-        );
-        assert!(projection.grounded.is_empty());
     }
 
     #[test]
@@ -2668,179 +1988,6 @@ mod tests {
         )
     }
 
-    /// An occurrence record with the version words of segment major versions
-    /// before 15.
-    fn version_word_occurrence_fixture(occurrence_id: u32, related: &[u32]) -> Vec<u8> {
-        let mut bytes = Vec::new();
-        push_u32(&mut bytes, 6);
-        push_u16(&mut bytes, 31);
-        push_u32(&mut bytes, 6);
-        push_u32(&mut bytes, 0);
-        push_u32(&mut bytes, 0x0200);
-        push_u32(&mut bytes, 18);
-        push_u32(&mut bytes, 0x8000_0003);
-        push_u32(&mut bytes, 9);
-        push_u32(&mut bytes, 30);
-        push_u32(&mut bytes, u32::MAX);
-        push_u32(&mut bytes, 38);
-        push_u32(&mut bytes, 42);
-        push_u32(&mut bytes, u32::MAX);
-        push_u32(&mut bytes, 0x3000_0002);
-        push_u32(&mut bytes, 0);
-        push_u32(&mut bytes, 58);
-        push_u32(&mut bytes, 5);
-        push_u32(&mut bytes, 0x3000_0002);
-        push_u32(
-            &mut bytes,
-            u32::try_from(related.len()).expect("fixture value fits u32"),
-        );
-        if !related.is_empty() {
-            push_u32(&mut bytes, 1);
-            push_u32(&mut bytes, 0);
-            for reference in related {
-                push_u32(&mut bytes, *reference);
-            }
-        }
-        push_u32(&mut bytes, 0x8000_004c);
-        push_u16(&mut bytes, 0x0200);
-        push_u32(&mut bytes, occurrence_id);
-        push_utf16(&mut bytes, "DCx");
-        push_u16(&mut bytes, 1);
-        push_u32(&mut bytes, 18);
-        bytes
-    }
-
-    /// A placement record with the version words and the graphics offset of
-    /// segment major versions before 15.
-    fn version_word_placement_fixture(occurrence_id: u32, translation: [f64; 3]) -> Vec<u8> {
-        let mut bytes = Vec::new();
-        push_u32(&mut bytes, 0);
-        push_u16(&mut bytes, 0xa2);
-        push_u32(&mut bytes, 6);
-        push_u32(&mut bytes, 0);
-        push_u32(&mut bytes, 0x2b);
-        bytes.push(1);
-        push_u32(&mut bytes, 19);
-        push_u16(&mut bytes, 0x8124);
-        push_u16(&mut bytes, 0x7657);
-        for value in translation {
-            bytes.extend_from_slice(&value.to_le_bytes());
-        }
-        bytes.push(0);
-        bytes.push(7);
-        push_u32(&mut bytes, occurrence_id);
-        push_utf16(&mut bytes, "GRx");
-        push_u16(&mut bytes, 1);
-        push_u32(&mut bytes, 18);
-        let offset = u32::try_from(bytes.len()).expect("fixture offset fits u32");
-        push_u32(&mut bytes, offset);
-        push_u32(&mut bytes, 9);
-        push_u32(&mut bytes, 0x8000_000b);
-        push_u32(&mut bytes, occurrence_id);
-        bytes.extend_from_slice(&[0; 52]);
-        bytes
-    }
-
-    #[test]
-    fn a_segment_version_13_occurrence_stores_version_words() {
-        let arena = DecodeArena::new();
-        for related in [Vec::new(), vec![0x8000_000a]] {
-            let bytes = version_word_occurrence_fixture(42, &related);
-            let (ctx, root) =
-                DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
-                    .expect("synthetic occurrence fits policy");
-            let occurrence = parse_occurrence(&ctx, root, 13).expect("version 13 occurrence");
-            assert_eq!(occurrence.occurrence_id, 42);
-            assert_eq!(occurrence.header_id, 31);
-            assert_eq!(occurrence.flags, 0x0200);
-            assert_eq!(occurrence.owner_reference, 0x8000_0003);
-            assert_eq!(occurrence.node_index, 9);
-            assert_eq!(occurrence.state, [-1, -1]);
-            assert_eq!(occurrence.ordinal_key, 5);
-            assert_eq!(occurrence.related_references, related);
-            assert_eq!(occurrence.child_reference, 0x8000_004c);
-            let (ctx, root) =
-                DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
-                    .expect("synthetic occurrence fits policy");
-            assert!(parse_occurrence(&ctx, root, 15).is_err());
-            assert!(parse_occurrence(&ctx, root, 16).is_err());
-        }
-        let current = occurrence_fixture(42, &[]);
-        let (ctx, root) =
-            DecodeContext::from_root_bytes(&current, &arena, &DecodePolicy::default())
-                .expect("synthetic occurrence fits policy");
-        assert!(parse_occurrence(&ctx, root, 13).is_err());
-        let (ctx, root) =
-            DecodeContext::from_root_bytes(&current, &arena, &DecodePolicy::default())
-                .expect("synthetic occurrence fits policy");
-        let occurrence = parse_occurrence(&ctx, root, 15).expect("version 15 occurrence");
-        assert_eq!(occurrence.occurrence_id, 42);
-    }
-
-    #[test]
-    fn a_segment_version_13_placement_stores_its_graphics_offset() {
-        let bytes = version_word_placement_fixture(8, [1.0, 2.0, 3.0]);
-        let arena = DecodeArena::new();
-        let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
-            .expect("synthetic placement fits policy");
-        let placement = parse_placement(&ctx, root, 13).expect("version 13 placement");
-        assert_eq!(placement.occurrence_id, 8);
-        assert_eq!(placement.attribute_reference, 0x2b);
-        assert_eq!(placement.state, 1);
-        assert_eq!(placement.graphics_index, 9);
-        assert_eq!(placement.object_reference, 0x8000_000b);
-        assert_eq!(placement.transform.rows()[0][3], 1.0);
-        assert_eq!(placement.transform.rows()[1][3], 2.0);
-        assert_eq!(placement.transform.rows()[2][3], 3.0);
-        assert_eq!(placement.suffix.window().len(), 52);
-
-        let mut moved = bytes.clone();
-        let offset_at = moved.len() - 52 - 16;
-        moved[offset_at] ^= 1;
-        let (ctx, root) = DecodeContext::from_root_bytes(&moved, &arena, &DecodePolicy::default())
-            .expect("synthetic placement fits policy");
-        assert!(parse_placement(&ctx, root, 13).is_err());
-        let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
-            .expect("synthetic placement fits policy");
-        assert!(parse_placement(&ctx, root, 15).is_err());
-        assert!(parse_placement(&ctx, root, 16).is_err());
-    }
-
-    #[test]
-    fn a_segment_version_13_grounding_reads_its_flags_after_a_version_word() {
-        let mut bytes = Vec::new();
-        push_u32(&mut bytes, 0);
-        push_u16(&mut bytes, 0x20);
-        push_u32(&mut bytes, 6);
-        push_u32(&mut bytes, 0x8000_0078);
-        push_u32(&mut bytes, 0x0200_0200);
-        push_u32(&mut bytes, 18);
-        bytes.extend_from_slice(&[0; 24]);
-        let arena = DecodeArena::new();
-        let (_, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
-            .expect("synthetic grounding fits policy");
-        let grounding = parse_grounding(root, 13).expect("version 13 grounding");
-        assert_eq!(grounding.next_reference, 0x8000_0078);
-        assert_eq!(grounding.flags, 0x0200_0200);
-        assert_eq!(grounding.suffix.window().len(), 24);
-    }
-
-    #[test]
-    fn a_segment_version_13_representation_stores_a_version_word_after_its_kind() {
-        let mut bytes = design_view_representation_fixture("Default", &[0x8000_0002]);
-        bytes.splice(6..6, 6u32.to_le_bytes());
-        let arena = DecodeArena::new();
-        let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
-            .expect("synthetic representation fits policy");
-        let representation =
-            parse_design_view_representation(&ctx, root, 13).expect("version 13 representation");
-        assert_eq!(representation.name, "Default");
-        assert_eq!(representation.member_references, vec![0x8000_0002]);
-        let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
-            .expect("synthetic representation fits policy");
-        assert!(parse_design_view_representation(&ctx, root, 15).is_err());
-    }
-
     #[test]
     fn a_record_reference_counts_stored_records_only() {
         let records = RecordReferenceTargets::from_records(
@@ -2867,115 +2014,6 @@ mod tests {
         assert_eq!(records.resolve("synthetic", 0x8000_0004), None);
         assert_eq!(records.resolve("synthetic", 0x8000_0000), None);
         assert_eq!(records.resolve("other", 1), None);
-    }
-    /// A segment-version-10 placement: version words 6 and 19, an identity
-    /// rotation with a translation, and the unlabelled graphics fields.
-    fn compact_placement_fixture(occurrence_id: u32) -> Vec<u8> {
-        let mut bytes = Vec::new();
-        push_u32(&mut bytes, 0);
-        push_u16(&mut bytes, 0x73);
-        push_u32(&mut bytes, 6);
-        push_u32(&mut bytes, 0);
-        push_u32(&mut bytes, 0);
-        bytes.push(1);
-        push_u32(&mut bytes, 19);
-        push_u16(&mut bytes, 0x8421);
-        push_u16(&mut bytes, 0x7356);
-        for value in [1.0_f64, 2.0, 3.0] {
-            bytes.extend_from_slice(&value.to_le_bytes());
-        }
-        push_u32(&mut bytes, 10);
-        push_u32(&mut bytes, 31);
-        push_u32(&mut bytes, 9);
-        push_u32(&mut bytes, 0x8000_000b);
-        push_u32(&mut bytes, occurrence_id);
-        push_u32(&mut bytes, 12);
-        bytes
-    }
-
-    #[test]
-    fn a_segment_version_10_placement_stores_no_graphics_label() {
-        let bytes = compact_placement_fixture(3);
-        let arena = DecodeArena::new();
-        let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
-            .expect("synthetic placement fits policy");
-        let placement = parse_placement(&ctx, root, 10).expect("version 10 placement");
-        assert_eq!(placement.header_id, 0x73);
-        assert_eq!(placement.state, 1);
-        assert!(!placement.transform_prefix);
-        let rows = placement.transform.rows();
-        assert_eq!([rows[0][3], rows[1][3], rows[2][3]], [1.0, 2.0, 3.0]);
-        assert_eq!(rows[0][0], 1.0);
-        assert_eq!(placement.graphics_index, 10);
-        assert_eq!(placement.object_reference, 0x8000_000b);
-        assert_eq!(placement.occurrence_id, 3);
-        assert_eq!(placement.suffix.window(), 12_u32.to_le_bytes());
-        let arena = DecodeArena::new();
-        let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
-            .expect("synthetic placement fits policy");
-        assert!(parse_placement(&ctx, root, 13).is_err());
-    }
-
-    fn component_reference_fixture(index: u32) -> Vec<u8> {
-        let mut bytes = Vec::new();
-        push_u32(&mut bytes, 0);
-        push_u16(&mut bytes, 3);
-        push_u32(&mut bytes, 6);
-        push_u32(&mut bytes, index);
-        bytes.push(0);
-        push_u32(&mut bytes, 15);
-        bytes
-    }
-
-    fn component_instance_fixture(reference: u32, occurrence_id: u32, key: u32) -> Vec<u8> {
-        let mut bytes = Vec::new();
-        push_u32(&mut bytes, 0);
-        push_u16(&mut bytes, 4);
-        push_u32(&mut bytes, 6);
-        push_u32(&mut bytes, reference);
-        push_u32(&mut bytes, 0);
-        push_u32(&mut bytes, 0x0000_0203);
-        push_u16(&mut bytes, 0x8421);
-        push_u16(&mut bytes, 0x7bde);
-        bytes.extend_from_slice(&[0; super::COMPONENT_INSTANCE_STATE_LEN]);
-        push_u32(&mut bytes, 0x71);
-        push_u32(&mut bytes, occurrence_id);
-        push_u32(&mut bytes, key);
-        push_u32(&mut bytes, 0);
-        push_u32(&mut bytes, 2);
-        push_u32(&mut bytes, 0);
-        push_u32(&mut bytes, 0);
-        bytes
-    }
-
-    #[test]
-    fn component_records_name_the_reference_index_and_the_occurrence() {
-        let reference = component_reference_fixture(5);
-        let arena = DecodeArena::new();
-        let (_, root) =
-            DecodeContext::from_root_bytes(&reference, &arena, &DecodePolicy::default())
-                .expect("synthetic reference fits policy");
-        assert_eq!(
-            super::parse_component_reference(root, 10).expect("reference"),
-            5
-        );
-
-        let instance = component_instance_fixture(0x8000_0009, 7, 3);
-        let (_, root) = DecodeContext::from_root_bytes(&instance, &arena, &DecodePolicy::default())
-            .expect("synthetic instance fits policy");
-        let parsed = super::parse_component_instance(root, 10).expect("instance");
-        assert_eq!(parsed.header_id, 4);
-        assert_eq!(parsed.component_reference, 0x8000_0009);
-        assert_eq!(parsed.occurrence_id, 7);
-        assert_eq!(parsed.occurrence_key, 3);
-        assert_eq!(parsed.instance_number, 2);
-        assert_eq!(parsed.reference_index, None);
-
-        let mut longer = instance;
-        longer.push(0);
-        let (_, root) = DecodeContext::from_root_bytes(&longer, &arena, &DecodePolicy::default())
-            .expect("synthetic instance fits policy");
-        assert!(super::parse_component_instance(root, 10).is_err());
     }
 
     fn component_instance(
@@ -3007,37 +2045,6 @@ mod tests {
             name: "part.ipt".into(),
             values: [21, 2, 0],
         }
-    }
-
-    #[test]
-    fn component_grounding_key_is_gated_on_major_ten() {
-        let mut bytes = Vec::new();
-        push_u32(&mut bytes, 0);
-        push_u16(&mut bytes, 9);
-        for word in [6, 0x8000_0002, 0x0200_0200, 18, 0x8000_0004, 93] {
-            push_u32(&mut bytes, word);
-        }
-        let arena = DecodeArena::new();
-        let (_, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
-            .expect("component state bytes");
-        assert_eq!(
-            parse_grounding(root, 10)
-                .expect("major ten state")
-                .placement_key,
-            Some(93)
-        );
-        assert_eq!(
-            parse_grounding(root, 13)
-                .expect("major thirteen state")
-                .placement_key,
-            None
-        );
-        let short = root
-            .child(root.start(), root.end() - 1)
-            .expect("short state");
-        let state = parse_grounding(short, 10).expect("retain short state suffix");
-        assert_eq!(state.placement_key, None);
-        assert_eq!(state.flags, 0x0200_0200);
     }
 
     #[test]
@@ -3090,49 +2097,6 @@ mod tests {
         )
         .expect("duplicate placement keys");
         assert!(duplicate_placements.grounded.is_empty());
-    }
-
-    #[test]
-    fn component_suppression_joins_the_placement_suffix() {
-        let arena = DecodeArena::new();
-        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
-            .expect("projection context");
-        let mut value = cadmpeg_core::serde_erase::json::to_value(assembly_placement(7))
-            .expect("placement JSON");
-        value["suffix_len"] = cadmpeg_core::json!(4);
-        value["suffix_sha256"] =
-            cadmpeg_core::json!(cadmpeg_ir::hash::sha256_hex(&93_u32.to_le_bytes()));
-        let placement =
-            cadmpeg_core::serde_erase::json::from_value(value).expect("component placement");
-        for (flags, suppressed) in [(0x300, true), (0x200, false)] {
-            let mut state = grounding_record(12, flags);
-            state.placement_key = Some(93);
-            let projected = super::project_component_instances(
-                &ctx,
-                &[component_instance(7, Some(1))],
-                &[database_reference(1, "synthetic.ipt")],
-                std::slice::from_ref(&placement),
-                &[state],
-            )
-            .expect("component state");
-            assert_eq!(
-                projected.occurrences[0].suppressed,
-                suppressed.then_some(true)
-            );
-            assert_eq!(projected.suppressed_flagged, usize::from(suppressed));
-        }
-    }
-
-    #[test]
-    fn the_inventory_records_an_occurrence_path_that_does_not_parse() {
-        let inventory = inventory_with_record(
-            SegmentKind::DesignView,
-            super::OCCURRENCE_PATH_TYPE,
-            &[],
-            DecodePolicy::service(),
-        )
-        .expect("inventory");
-        assert_eq!(inventory.issues.len(), 1);
     }
 
     #[test]

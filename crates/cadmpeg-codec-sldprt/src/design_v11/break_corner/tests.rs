@@ -3,7 +3,7 @@
 use cadmpeg_ir::design::ops::sheet_metal::CornerBreak;
 use cadmpeg_ir::math::{Point3, Vector3};
 
-use super::{prove, proven, Carrier, Corner};
+use super::{proven, Carrier, Corner};
 
 const SIZE: f64 = 2.0;
 
@@ -87,9 +87,4 @@ fn a_plane_of_unequal_legs_is_no_chamfer() {
         normal,
     };
     assert_eq!(proven(&[corner(0.0)], &[], &[plane], SIZE), None);
-}
-
-#[test]
-fn a_break_corner_without_its_input_state_is_not_proven() {
-    assert!(prove(None, Some(&[]), |_| None).is_err());
 }

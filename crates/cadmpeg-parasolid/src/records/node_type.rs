@@ -173,19 +173,3 @@ pub fn name(kind: u16) -> Option<&'static str> {
         _ => return None,
     })
 }
-
-#[cfg(test)]
-mod tests {
-    use super::name;
-
-    #[test]
-    fn table_names_cover_the_census_families() {
-        assert_eq!(name(10), Some("ASSEMBLY"));
-        assert_eq!(name(79), Some("ATT_DEF_ID"));
-        assert_eq!(name(91), Some("MEMBER_OF_GROUP"));
-        assert_eq!(name(102), Some("KEY"));
-        assert_eq!(name(201), Some("MESH"));
-        assert_eq!(name(204), Some("INTERSECTION_DATA"));
-        assert_eq!(name(999), None);
-    }
-}

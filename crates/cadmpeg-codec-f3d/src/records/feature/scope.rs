@@ -4803,15 +4803,6 @@ impl DesignParameterScope {
         }
     }
 
-    #[cfg(test)]
-    pub(crate) fn joint_origin_frame_mut(&mut self) -> Option<&mut DesignJointOriginTransform> {
-        match &mut self.payload {
-            DesignScopePayload::JointOrigin(value)
-            | DesignScopePayload::CoordinateSystem(value) => value.as_mut(),
-            _ => None,
-        }
-    }
-
     pub(crate) fn sketch_entity(&self) -> Option<&DesignSketchEntityBinding> {
         match &self.payload {
             DesignScopePayload::Sketch(value) => value.as_ref(),
@@ -5456,30 +5447,6 @@ impl DesignParameterScope {
             .and_then(|coil| coil.clockwise.map(|field| field.value()))
     }
 
-    #[cfg(test)]
-    pub(crate) fn coil_extent_offset(&self) -> Option<u64> {
-        self.coil()
-            .and_then(|coil| coil.extent.and_then(|field| field.offset()))
-    }
-
-    #[cfg(test)]
-    pub(crate) fn coil_section_offset(&self) -> Option<u64> {
-        self.coil()
-            .and_then(|coil| coil.section.and_then(|field| field.offset()))
-    }
-
-    #[cfg(test)]
-    pub(crate) fn coil_section_placement_offset(&self) -> Option<u64> {
-        self.coil()
-            .and_then(|coil| coil.section_placement.and_then(|field| field.offset()))
-    }
-
-    #[cfg(test)]
-    pub(crate) fn coil_clockwise_offset(&self) -> Option<u64> {
-        self.coil()
-            .and_then(|coil| coil.clockwise.and_then(|field| field.offset()))
-    }
-
     pub(crate) fn coil_placement(&self) -> Option<&DesignCoilPlacement> {
         self.coil().and_then(|coil| coil.placement.as_ref())
     }
@@ -5536,28 +5503,12 @@ impl DesignParameterScope {
             .map(|frame| frame.joint_origin_transform)
     }
 
-    #[cfg(test)]
-    pub(crate) fn joint_origin_transform_offset(&self) -> Option<u64> {
-        self.joint_origin_frame()
-            .map(|frame| frame.joint_origin_transform_offset)
-    }
-
     pub(crate) fn joint_origin_reference(&self) -> Option<u32> {
         self.joint_origin_frame().and_then(|frame| {
             frame
                 .reference
                 .as_ref()
                 .map(|reference| reference.joint_origin_reference)
-        })
-    }
-
-    #[cfg(test)]
-    pub(crate) fn joint_origin_reference_offset(&self) -> Option<u64> {
-        self.joint_origin_frame().and_then(|frame| {
-            frame
-                .reference
-                .as_ref()
-                .map(|reference| reference.joint_origin_reference_offset)
         })
     }
 }
@@ -5576,15 +5527,6 @@ impl DesignParameterScope {
             input_selections: None,
             work_plane_entity,
         }));
-    }
-
-    pub(crate) fn with_work_plane_reference(&mut self, record_index: u32) {
-        if let Some(frame) = self.work_plane_frame_mut() {
-            frame.reference = Some(DesignWorkPlaneReference {
-                work_plane_reference: record_index,
-                work_plane_reference_offset: 0,
-            });
-        }
     }
 
     pub(crate) fn with_joint_origin_transform(&mut self, transform: SketchPlacementMatrix) {

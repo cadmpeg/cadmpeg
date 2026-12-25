@@ -43,42 +43,11 @@ fn labeled(label: &str) -> Definition {
     label_definition(label, LabelSources::default())
 }
 
-fn body_written() -> crate::native::features::FeatureOperationBodyWrite {
-    body_writes::native_body_write("write")
-}
-
-mod blend;
 mod body_writes;
-mod brep;
-mod bridge_curve;
-mod cone;
 mod configuration;
-mod configuration_attachment;
-mod copy_face;
-mod cylinder;
-mod delete_face;
-mod enlarge;
-mod extract_datum_axis;
-mod extract_face;
-mod fill_hole;
 mod holes_offsets_and_attributes;
-mod indexing;
-mod linked_face;
 mod material_assets;
-mod mirror_face;
-mod move_face;
-mod move_object;
 mod operations_and_holes;
-mod part_attributes;
 mod recognition_floor;
 mod rollback;
-mod shell;
-mod sketches;
-mod sphere;
-mod subdivision_body;
-mod sweep;
-mod symbolic_thread;
-mod thread;
-mod through_curve_mesh;
-mod topology_optimization;
 mod trim_body;

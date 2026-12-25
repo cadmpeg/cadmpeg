@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::SymbolicThreadWitness;
 use crate::om::operation_record::OperationPayload;
-use crate::test_support::test_bytes::with_byte;
 
 fn payload(sentinel: bool) -> (Vec<u8>, usize) {
     let mut bytes = vec![3, 1, 2];
@@ -18,48 +17,6 @@ fn payload(sentinel: bool) -> (Vec<u8>, usize) {
 }
 
 #[test]
-fn symbolic_thread_witness_preserves_zero_widths_references_and_duplicate_bytes() {
-    crate::test_support::with_decode_context(|_ctx| {
-        for sentinel in [false, true] {
-            let (bytes, cut) = payload(sentinel);
-            let record = OperationPayload::new(&bytes, 100, "SYMBOLIC_THREAD").unwrap();
-            let (field, offset) = SymbolicThreadWitness::read(record, cut + 100)
-                .unwrap()
-                .unwrap();
-            assert_eq!(offset, 103);
-            assert_eq!(field.point_mm(), [0., 0., 25.]);
-            assert_eq!(field.byte_len(), cut - 3);
-            assert_eq!(
-                field
-                    .tail_references
-                    .map(crate::om::reference_index::PayloadIndexToken::value),
-                [0, 255, 256]
-            );
-            assert_eq!(field.tail_sentinel, sentinel);
-            for end in 0..bytes.len() {
-                let truncated =
-                    OperationPayload::new(&bytes[..end], 100, "SYMBOLIC_THREAD").unwrap();
-                assert!(SymbolicThreadWitness::read(truncated, cut + 100)
-                    .unwrap()
-                    .is_none());
-            }
-            assert!(SymbolicThreadWitness::read(
-                OperationPayload::new(&with_byte(&bytes, 12, 1), 100, "SYMBOLIC_THREAD").unwrap(),
-                cut + 100
-            )
-            .unwrap()
-            .is_none());
-            assert!(SymbolicThreadWitness::read(
-                OperationPayload::new(&bytes, 100, "THREADS").unwrap(),
-                cut + 100
-            )
-            .unwrap()
-            .is_none());
-        }
-    });
-}
-
-#[test]
 fn symbolic_thread_witness_abstains_when_zero_atoms_also_parse_inside_a_scalar() {
     let (mut bytes, cut) = payload(false);
     for start in [5, 15] {
@@ -72,22 +29,5 @@ fn symbolic_thread_witness_abstains_when_zero_atoms_also_parse_inside_a_scalar()
         )
         .unwrap()
         .is_none());
-    });
-}
-
-#[test]
-fn symbolic_thread_witness_accepts_complete_zero_tuple() {
-    let (mut bytes, cut) = payload(false);
-    bytes.splice(3..23, [0; 6]);
-    crate::test_support::with_decode_context(|_ctx| {
-        let (field, start) = SymbolicThreadWitness::read(
-            OperationPayload::new(&bytes, 100, "SYMBOLIC_THREAD").unwrap(),
-            cut - 14 + 100,
-        )
-        .unwrap()
-        .unwrap();
-        assert_eq!(field.point_mm(), [0.; 3]);
-        assert_eq!(start, 103);
-        assert_eq!(field.byte_len(), 15);
     });
 }

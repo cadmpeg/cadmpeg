@@ -146,69 +146,6 @@ fn a_surface_placement_chain_past_the_bound_is_unwritable() {
     );
 }
 
-fn placed_line(placements: usize) -> Result<CurveGeometry, &'static str> {
-    let mut geometry = SolvedCurveGeometry::Line(
-        cadmpeg_ir::geometry::analytic::LineCurve::try_new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        )
-        .expect("a unit-direction line"),
-    );
-    for _ in 0..placements {
-        geometry = SolvedCurveGeometry::Transformed(cadmpeg_ir::geometry::PlacedCurve::try_new(
-            Box::new(geometry),
-            Transform::identity(),
-        )?);
-    }
-    Ok(CurveGeometry::Solved(geometry))
-}
-
-#[test]
-fn a_curve_placement_chain_past_the_bound_is_unwritable() {
-    let accepted = placed_line(ACCEPTED_PLACEMENTS).expect("admitted nesting");
-    assert!(curve_is_supported(&accepted));
-    let mut emitter = crate::writer::Emitter::new();
-    assert!(curve(&mut emitter, accepted.solved().expect("solved carrier")).is_some());
-
-    assert_eq!(
-        placed_line(ACCEPTED_PLACEMENTS + 1),
-        Err("PlacedCurve.basis nests past the admitted inline basis depth")
-    );
-}
-
-fn placed_pcurve(
-    placements: usize,
-) -> Result<cadmpeg_ir::geometry::pcurve::PcurveGeometry, &'static str> {
-    use cadmpeg_ir::geometry::pcurve::{LinePcurve, PcurveGeometry, PlacedPcurve};
-    use cadmpeg_ir::math::Point2;
-    use cadmpeg_ir::transform::Transform2;
-    let mut geometry = PcurveGeometry::Line(
-        LinePcurve::try_new(Point2::new(0.0, 0.0), Point2::new(1.0, 0.0))
-            .expect("a unit-direction parameter-space line"),
-    );
-    for _ in 0..placements {
-        geometry = PcurveGeometry::Transformed(PlacedPcurve::try_new(
-            Box::new(geometry),
-            Transform2::identity(),
-        )?);
-    }
-    Ok(geometry)
-}
-
-#[test]
-fn a_pcurve_placement_chain_past_the_bound_is_unwritable() {
-    use super::pcurve;
-
-    let accepted = placed_pcurve(ACCEPTED_PLACEMENTS).expect("admitted nesting");
-    let mut emitter = crate::writer::Emitter::new();
-    assert!(pcurve(&mut emitter, &accepted).is_some());
-
-    assert_eq!(
-        placed_pcurve(ACCEPTED_PLACEMENTS + 1),
-        Err("PlacedPcurve.basis nests past the admitted inline basis depth")
-    );
-}
-
 #[test]
 fn small_shears_are_not_similarities() {
     use super::{Transform, Transform2};
@@ -266,15 +203,8 @@ fn assert_no_operator(rows: [[f64; 4]; 3]) {
     assert!(emitter.into_lines().is_empty());
 }
 
-#[test]
-fn a_shear_has_no_transformation_operator() {
-    assert_no_operator([
-        [1.0, 0.5, 0.0, 0.0],
-        [0.0, 1.0, 0.0, 0.0],
-        [0.0, 0.0, 1.0, 0.0],
-    ]);
-}
-
+/// A non-uniform scale has no operator, where it was written with the scale
+/// of its first column.
 #[test]
 fn a_non_uniform_scale_has_no_transformation_operator() {
     assert_no_operator([

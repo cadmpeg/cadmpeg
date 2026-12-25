@@ -67,8 +67,6 @@ use super::meta::{
     stream_types_by_class_tag,
 };
 
-#[cfg(test)]
-use crate::metastream::indexed_record_offsets;
 use crate::metastream::{
     indexed_record_header_at, next_indexed_record_offset, IndexedRecordHeader, IndexedRecordOffsets,
 };
@@ -1923,35 +1921,6 @@ fn decode_headers_for_indices(
     }
     out.sort_by(|a, b| a.id.cmp(&b.id));
     Ok(out)
-}
-
-#[cfg(test)]
-fn decode_headers_for_indices_from_stream(
-    stream_name: &str,
-    scope: &str,
-    bytes: &[u8],
-    wanted: &std::collections::HashSet<(&str, u32)>,
-    out: &mut Vec<DesignRecordHeader>,
-) {
-    let mut emitted = std::collections::HashSet::new();
-    for header in indexed_record_offsets(bytes) {
-        let position = header.offset;
-        let record_index = header.record_index;
-        if wanted.contains(&(scope, record_index)) && !emitted.contains(&record_index) {
-            emitted.insert(record_index);
-
-            out.push(DesignRecordHeader {
-                id: design_record_id(
-                    stream_name,
-                    ":design-record-header#",
-                    u64_from_index(position),
-                ),
-                record_index,
-                class_tag: header.class_tag,
-                byte_offset: u64_from_index(position),
-            });
-        }
-    }
 }
 
 /// Decode the sketch-relation body at each `records` entry's offset: the

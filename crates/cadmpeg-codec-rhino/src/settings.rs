@@ -847,32 +847,6 @@ pub(crate) fn xform(reader: &mut BoundedReader<'_>) -> Result<Xform, FramingErro
     Ok(Xform(finite_array(offset, values, "transform")?))
 }
 
-#[cfg(test)]
-fn utf8(reader: &mut BoundedReader<'_>) -> Result<String, FramingError> {
-    let count_offset = reader.position();
-    let count = usize::try_from(reader.u32()?)
-        .map_err(|_| FramingError::structural(reader.position(), "UTF-8 count overflow"))?;
-    if count > MAX_STRING_BYTES || count > reader.remaining() {
-        return Err(FramingError::structural(
-            reader.position(),
-            format!("UTF-8 count {count} exceeds bounded string limit"),
-        ));
-    }
-    let bytes = reader.take(count)?;
-    if count == 0 {
-        return Ok(String::new());
-    }
-    if bytes.last() != Some(&0) {
-        return Err(FramingError::Structural {
-            offset: count_offset,
-            message: "UTF-8 string is missing NUL terminator".to_string(),
-        });
-    }
-    std::str::from_utf8(&bytes[..count - 1])
-        .map(str::to_owned)
-        .map_err(|_| FramingError::structural(reader.position(), "invalid UTF-8 string"))
-}
-
 pub(crate) fn utf16_payload<'a>(reader: &mut BoundedReader<'a>) -> Result<&'a [u8], FramingError> {
     let count_offset = reader.position();
     let count = usize::try_from(reader.u32()?)

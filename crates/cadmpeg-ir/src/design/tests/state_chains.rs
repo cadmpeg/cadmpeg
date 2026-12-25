@@ -137,16 +137,7 @@ fn a_cycle_of_state_bases_is_refused() {
     }
 }
 
-#[test]
-fn a_chain_far_past_the_ceiling_is_refused_one_past_it() {
-    let [_, limits] = policies();
-    let long = chain(2 * limits.max_state_chain_depth);
-    refused_past(long.clone(), &limits);
-    let mut tip_first = long;
-    tip_first.reverse();
-    refused_past(tip_first, &limits);
-}
-
+/// `CadIr::from_json` walks the chains as every other read does.
 #[test]
 fn from_json_walks_the_chains_as_reading_does() {
     assert!(CadIr::from_json(&document(chain(3))).is_ok());

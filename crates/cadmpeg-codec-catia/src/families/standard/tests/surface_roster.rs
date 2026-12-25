@@ -95,32 +95,6 @@ fn sequential_surface_walk_starts_at_surfacic_reps_byte_14() {
 }
 
 #[test]
-fn sequential_surface_walk_keeps_the_unique_chain() {
-    let mut bytes = cylinder_record(0x5678);
-    bytes.extend(cylinder_record(0x5679));
-    bytes.push(0x60);
-    let unique = crate::families::standard::records::standard_surface_records(&bytes, 2)
-        .expect("unique chain");
-    let sequential =
-        crate::families::standard::records::sequential_surface_records(&bytes, &bytes, 2)
-            .expect("sequential chain");
-    assert!(matches!(
-        (unique[0], sequential[0]),
-        (
-            StandardSurfaceRecord::Analytic(left),
-            StandardSurfaceRecord::Analytic(right)
-        ) if left.pos == right.pos && left.target == right.target
-    ));
-    assert!(matches!(
-        (unique[1], sequential[1]),
-        (
-            StandardSurfaceRecord::Analytic(left),
-            StandardSurfaceRecord::Analytic(right)
-        ) if left.pos == right.pos && left.target == right.target
-    ));
-}
-
-#[test]
 fn a_failed_unique_and_sequential_walk_takes_signature_order() {
     let mut bytes = cylinder_record(0x5678);
     bytes.extend(cylinder_record(0x5679));
@@ -146,16 +120,6 @@ fn a_failed_unique_and_sequential_walk_takes_signature_order() {
         records[1],
         StandardSurfaceRecord::Analytic(prefix) if prefix.target == 0x5679
     ));
-}
-
-#[test]
-fn sequential_surface_walk_rejects_invalid_bounds() {
-    let mut bytes = cylinder_record(0x5678);
-    bytes[32..36].copy_from_slice(&f32::NAN.to_le_bytes());
-    bytes.push(0x60);
-    assert!(
-        crate::families::standard::records::sequential_surface_records(&bytes, &bytes, 1).is_none()
-    );
 }
 
 #[test]

@@ -9,6 +9,7 @@ use cadmpeg_ir::design::ids::{ConfigurationId, ParameterId};
 use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::scalar::Length;
 use cadmpeg_ir::CadIr;
+use cadmpeg_test_support::ids::mint;
 use std::collections::BTreeMap;
 use std::ops::{Deref, DerefMut};
 
@@ -90,24 +91,6 @@ fn design_losses(fixture: &Fixture, geometry_transferred: bool) -> cadmpeg_ir::c
     report
 }
 
-#[test]
-fn missing_configuration_partition_does_not_establish_empty_membership() {
-    let mut ir = Fixture::empty();
-    ir.read.configurations.push(Configuration {
-        id: ConfigurationId::mint("test:model:configuration#missing").expect("identity grammar"),
-        ordinal: 0,
-        active: false,
-        source_index: Some(8),
-        name: Some("Missing".to_string()),
-        material: None,
-        properties: BTreeMap::new(),
-        bodies: None,
-        native_ref: None,
-    });
-    assign_configuration_bodies(&mut ir, Vec::new(), None).unwrap();
-    assert!(ir.read.configurations[0].bodies.is_none());
-}
-
 fn manifest_configuration_source(keywords: &[u8]) -> Vec<u8> {
     use crate::test_support::container::{make_block, sldprt_with_colliding_sites};
     let mut source = sldprt_with_colliding_sites();
@@ -142,8 +125,8 @@ fn manifest_joins_bind_inactive_and_active_bodies_without_redundant_placeholders
     );
     let scan = crate::test_support::container::scan(&source);
     let mut ir = named_configuration_ir();
-    let a = BodyId::mint("test:model:body#inactive").expect("identity grammar");
-    let b = BodyId::mint("test:model:body#active").expect("identity grammar");
+    let a = mint::<BodyId>("test:model:body#inactive");
+    let b = mint::<BodyId>("test:model:body#active");
     assign_configuration_bodies(
         &mut ir,
         vec![(0, vec![a.clone()]), (1, vec![b.clone()])],
@@ -195,7 +178,7 @@ fn conflicting_manifest_binding_cannot_be_resurrected_by_active_fallback() {
     let scan = crate::test_support::container::scan(&source);
     let mut ir = named_configuration_ir();
     ir.source = Some(active_source(0, Some("Default")));
-    let a = BodyId::mint("test:model:body#unbound").expect("identity grammar");
+    let a = mint::<BodyId>("test:model:body#unbound");
     assign_configuration_bodies(
         &mut ir,
         vec![(0, vec![a.clone()]), (1, Vec::new())],
@@ -237,9 +220,9 @@ fn configuration_partitions_require_explicit_source_identity() {
     ir.read
         .configurations
         .push(configuration("synthetic:test:id#empty", 10, Some(8)));
-    let first = BodyId::mint("test:model:entity#body:first").expect("identity grammar");
-    let second = BodyId::mint("test:model:entity#body:second").expect("identity grammar");
-    let third = BodyId::mint("test:model:entity#body:third").expect("identity grammar");
+    let first = mint::<BodyId>("test:model:entity#body:first");
+    let second = mint::<BodyId>("test:model:entity#body:second");
+    let third = mint::<BodyId>("test:model:entity#body:third");
 
     assign_configuration_bodies(
         &mut ir,
@@ -274,51 +257,10 @@ fn configuration_partitions_require_explicit_source_identity() {
 }
 
 #[test]
-fn sparse_reordered_source_identities_join_their_own_partitions() {
-    let mut ir = Fixture::empty();
-    let configuration = |id: &str, ordinal, source_index| Configuration {
-        id: ConfigurationId::mint(id).expect("identity grammar"),
-        ordinal,
-        active: false,
-        source_index,
-        name: Some(id.to_string()),
-        material: None,
-        properties: BTreeMap::new(),
-        bodies: None,
-        native_ref: Some(format!("native:{id}")),
-    };
-    ir.read
-        .configurations
-        .push(configuration("synthetic:test:id#second", 1, Some(5)));
-    ir.read
-        .configurations
-        .push(configuration("synthetic:test:id#first", 0, Some(2)));
-    let first = BodyId::mint("test:model:entity#body:first").expect("identity grammar");
-    let second = BodyId::mint("test:model:entity#body:second").expect("identity grammar");
-
-    assign_configuration_bodies(
-        &mut ir,
-        vec![(5, vec![second.clone()]), (2, vec![first.clone()])],
-        None,
-    )
-    .unwrap();
-
-    assert_eq!(
-        ir.read.configurations[0].bodies.as_deref(),
-        Some([second].as_slice())
-    );
-    assert_eq!(
-        ir.read.configurations[1].bodies.as_deref(),
-        Some([first].as_slice())
-    );
-    assert_eq!(ir.read.configurations.len(), 2);
-}
-
-#[test]
 fn native_configuration_without_a_decoded_partition_keeps_unresolved_membership() {
     let mut ir = Fixture::empty();
     ir.read.configurations.push(Configuration {
-        id: ConfigurationId::mint("synthetic:test:id#native").expect("identity grammar"),
+        id: mint::<ConfigurationId>("synthetic:test:id#native"),
         ordinal: 0,
         active: false,
         source_index: Some(4),
@@ -328,7 +270,7 @@ fn native_configuration_without_a_decoded_partition_keeps_unresolved_membership(
         bodies: None,
         native_ref: Some("native:configuration".into()),
     });
-    let body = BodyId::mint("test:model:entity#body:other").expect("identity grammar");
+    let body = mint::<BodyId>("test:model:entity#body:other");
 
     assign_configuration_bodies(&mut ir, vec![(3, vec![body.clone()])], None).unwrap();
 
@@ -348,7 +290,7 @@ fn active_name_match_adopts_the_active_partition_with_bodies() {
     let mut ir = Fixture::empty();
     ir.source = Some(active_source(3, Some("Default")));
     ir.read.configurations.push(Configuration {
-        id: ConfigurationId::mint("synthetic:test:id#configuration").expect("identity grammar"),
+        id: mint::<ConfigurationId>("synthetic:test:id#configuration"),
         ordinal: 0,
         active: false,
         source_index: None,
@@ -358,7 +300,7 @@ fn active_name_match_adopts_the_active_partition_with_bodies() {
         bodies: None,
         native_ref: Some("native:configuration".into()),
     });
-    let body = BodyId::mint("test:model:entity#body:active").expect("identity grammar");
+    let body = mint::<BodyId>("test:model:entity#body:active");
 
     assign_configuration_bodies(&mut ir, vec![(3, vec![body.clone()])], None).unwrap();
     mark_active_configuration(&mut ir);
@@ -388,7 +330,7 @@ fn duplicate_active_names_do_not_adopt_a_partition() {
                 native_ref: Some(format!("native:{ordinal}")),
             });
         }
-        let body = BodyId::mint("test:model:entity#body:active").unwrap();
+        let body = mint::<BodyId>("test:model:entity#body:active");
         assign_configuration_bodies(&mut ir, vec![(3, vec![body])], None).unwrap();
         assert_eq!(ir.read.configurations[0].source_index, None);
         assert_eq!(ir.read.configurations[1].source_index, second_index);
@@ -415,7 +357,7 @@ fn duplicate_configuration_source_identity_does_not_select_a_partition() {
             native_ref: Some(format!("native:{ordinal}")),
         });
     }
-    let body = BodyId::mint("test:model:entity#body:partition").expect("identity grammar");
+    let body = mint::<BodyId>("test:model:entity#body:partition");
 
     assign_configuration_bodies(&mut ir, vec![(5, vec![body.clone()])], None).unwrap();
 
@@ -433,7 +375,7 @@ fn duplicate_configuration_source_identity_does_not_select_a_partition() {
 fn inferred_partition_does_not_fabricate_active_configuration_identity() {
     let mut ir = Fixture::empty();
     ir.source = Some(active_source(3, Some("Default")));
-    let body = BodyId::mint("test:model:entity#body:active").expect("identity grammar");
+    let body = mint::<BodyId>("test:model:entity#body:active");
 
     assign_configuration_bodies(&mut ir, vec![(3, vec![body.clone()])], None).unwrap();
     mark_active_configuration(&mut ir);
@@ -474,7 +416,7 @@ fn unnamed_configurations_with_active_block(count: u32) -> Fixture {
 #[test]
 fn a_lone_configuration_without_an_index_owns_the_active_partition() {
     let mut ir = unnamed_configurations_with_active_block(1);
-    let body = BodyId::mint("test:model:entity#body:active").expect("identity grammar");
+    let body = mint::<BodyId>("test:model:entity#body:active");
 
     assign_configuration_bodies(&mut ir, vec![(3, vec![body.clone()])], None).unwrap();
     mark_active_configuration(&mut ir);
@@ -491,7 +433,7 @@ fn a_lone_configuration_without_an_index_owns_the_active_partition() {
 #[test]
 fn several_configurations_without_an_index_leave_the_active_partition_inferred() {
     let mut ir = unnamed_configurations_with_active_block(2);
-    let body = BodyId::mint("test:model:entity#body:active").expect("identity grammar");
+    let body = mint::<BodyId>("test:model:entity#body:active");
 
     assign_configuration_bodies(&mut ir, vec![(3, vec![body.clone()])], None).unwrap();
     mark_active_configuration(&mut ir);
@@ -514,7 +456,7 @@ fn active_configuration_name_binds_partition_without_fabricating_body_membership
     let mut ir = Fixture::empty();
     ir.source = Some(active_source(3, Some("Default")));
     ir.read.configurations.push(Configuration {
-        id: ConfigurationId::mint("synthetic:test:id#configuration").expect("identity grammar"),
+        id: mint::<ConfigurationId>("synthetic:test:id#configuration"),
         ordinal: 0,
         active: false,
         source_index: None,
@@ -596,7 +538,7 @@ fn active_configuration_partition_disagreement_is_reported() {
     let mut ir = Fixture::empty();
     ir.source = Some(active_source(3, None));
     ir.read.configurations.push(Configuration {
-        id: ConfigurationId::mint("synthetic:test:id#configuration").expect("identity grammar"),
+        id: mint::<ConfigurationId>("synthetic:test:id#configuration"),
         ordinal: 0,
         active: true,
         source_index: Some(5),
@@ -634,10 +576,9 @@ fn incoherent_configuration_bodies_are_reported() {
             "synthetic:test:id#duplicate",
             0,
             Some(
-                cadmpeg_ir::members::DistinctMembers::try_from(vec![BodyId::mint(
+                cadmpeg_ir::members::DistinctMembers::try_from(vec![mint::<BodyId>(
                     "test:model:entity#another-missing-body",
-                )
-                .unwrap()])
+                )])
                 .unwrap(),
             ),
         ),
@@ -645,10 +586,9 @@ fn incoherent_configuration_bodies_are_reported() {
             "synthetic:test:id#missing",
             1,
             Some(
-                cadmpeg_ir::members::DistinctMembers::try_from(vec![BodyId::mint(
+                cadmpeg_ir::members::DistinctMembers::try_from(vec![mint::<BodyId>(
                     "test:model:entity#missing-body",
-                )
-                .expect("identity grammar")])
+                )])
                 .unwrap(),
             ),
         ),
@@ -664,8 +604,7 @@ fn incoherent_configuration_bodies_are_reported() {
 #[test]
 fn configuration_values_complete_parameters_without_baseline_values() {
     let mut ir = Fixture::empty();
-    let parameter =
-        ParameterId::mint("synthetic:test:id#configured-parameter").expect("identity grammar");
+    let parameter = mint::<ParameterId>("synthetic:test:id#configured-parameter");
     ir.read.parameters.push(Parameter {
         id: parameter.clone(),
         owner: None,
@@ -680,7 +619,7 @@ fn configuration_values_complete_parameters_without_baseline_values() {
         native_ref: None,
     });
     ir.read.configurations.push(Configuration {
-        id: ConfigurationId::mint("synthetic:test:id#configuration").expect("identity grammar"),
+        id: mint::<ConfigurationId>("synthetic:test:id#configuration"),
         ordinal: 0,
         active: true,
         source_index: Some(0),

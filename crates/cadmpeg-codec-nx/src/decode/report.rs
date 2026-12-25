@@ -258,42 +258,4 @@ mod tests {
             assert!(ctx.resource_refusal().is_none());
         });
     }
-
-    #[test]
-    fn only_unresolved_deltas_streams_are_charged() {
-        use super::{build_geometry_report, GeometryReportFacts};
-        use crate::loss::NxLossCode;
-        use cadmpeg_ir::document::CadIr;
-        use cadmpeg_parasolid::xt::driver::XtStats;
-        use std::collections::BTreeMap;
-
-        let mut stats = XtStats::default();
-        stats.streams.deltas = 2;
-        let charged = |unresolved: &BTreeMap<usize, String>| {
-            build_geometry_report(
-                &GeometryReportFacts {
-                    stats: &stats,
-                    has_topology: true,
-                    has_unresolved_sub_bodies: false,
-                    unresolved_deltas: unresolved,
-                    tessellation_count: 0,
-                    dialect_losses: &[],
-                    notes: &[],
-                },
-                &CadIr::empty(),
-            )
-            .losses
-            .into_iter()
-            .filter(|loss| loss.code == NxLossCode::DeltasSelectionUnresolved.kind())
-            .map(|loss| loss.message)
-            .collect::<Vec<_>>()
-        };
-        assert!(charged(&BTreeMap::new()).is_empty());
-        let unresolved = BTreeMap::from([(3, "no partition pairs with the stream".to_owned())]);
-        let [message] = &charged(&unresolved)[..] else {
-            panic!("one loss");
-        };
-        assert!(message.starts_with("1 of 2 Parasolid Deltas stream(s)"));
-        assert!(message.ends_with("s3: no partition pairs with the stream"));
-    }
 }

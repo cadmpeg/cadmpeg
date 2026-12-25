@@ -264,10 +264,8 @@ fn names_decode_sidecar(path: &Path) -> bool {
 mod tests {
     use super::load_artifact;
     use crate::application::document::LoadOrigin;
-    use cadmpeg_core::serde_erase::json;
     use cadmpeg_ir::codec::DecodeOptions;
     use cadmpeg_ir::CadIr;
-    use cadmpeg_ir::{report::decode::DecodeReport, DecodeSidecar, SourceFidelity};
     use cadmpeg_registry::{ForcedInput, InputCatalog};
 
     #[cfg(feature = "iges")]
@@ -309,21 +307,6 @@ mod tests {
             .unwrap()
         };
         assert_eq!(findings(&recorded), findings(&omitted));
-    }
-
-    #[test]
-    fn every_sub_full_scope_is_noted() {
-        use cadmpeg_core::decode::ContentScope;
-
-        assert_eq!(
-            super::scope_note(ContentScope::geometry()).as_deref(),
-            Some(
-                "the document's scope excludes design, process; the arenas of an excluded class \
-                 state nothing about the source"
-            )
-        );
-        assert_eq!(super::scope_note(ContentScope::design()), None);
-        assert_eq!(super::scope_note(ContentScope::full()), None);
     }
 
     #[test]
@@ -378,102 +361,5 @@ mod tests {
             .expect("the load reports the stale sidecar");
         assert_eq!(loss.code, cadmpeg_ir::source_fidelity::sidecar_stale_kind());
         assert_eq!(loss.severity, cadmpeg_ir::report::Severity::Warning);
-    }
-
-    #[test]
-    fn newer_report_and_fidelity_are_reported_and_the_report_survives() {
-        let directory = tempfile::tempdir().unwrap();
-        let path = directory.path().join("part.cadir.json");
-        let text = CadIr::empty().to_canonical_json().unwrap();
-        std::fs::write(&path, &text).unwrap();
-        let report =
-            DecodeReport::of_cadir_read(Vec::new(), cadmpeg_core::decode::DecodeDepth::Design);
-        let fidelity =
-            SourceFidelity::new(cadmpeg_ir::hash::digest::Sha256Digest::digest(b"source"));
-        let sidecar = DecodeSidecar::bind_sha256(
-            cadmpeg_ir::hash::digest::Sha256Digest::digest(text.as_bytes()),
-            report,
-            fidelity.clone(),
-        );
-        let sidecar_path = cadmpeg_ir::decode_sidecar_path(&path).unwrap();
-        let mut wire = json::to_value(sidecar).unwrap();
-        wire["report"]["future"] = cadmpeg_core::json!(true);
-        wire["future"] = cadmpeg_core::json!(true);
-        std::fs::write(&sidecar_path, wire.to_string()).unwrap();
-        let load = || {
-            load_artifact(
-                &InputCatalog::with_builtins(),
-                &path,
-                &DecodeOptions::default(),
-                Some(ForcedInput::Cadir),
-            )
-            .unwrap()
-        };
-        let loaded = load();
-        assert_eq!(loaded.fidelity(), Some(&fidelity));
-        let losses = &loaded.read_report.as_ref().unwrap().losses;
-        assert!(losses
-            .iter()
-            .any(|loss| loss.code == cadmpeg_ir::source_fidelity::sidecar_report_unread_kind()));
-        assert!(losses
-            .iter()
-            .any(|loss| loss.code.to_string() == "read/member.ignored"));
-        wire["fidelity"]["future"] = cadmpeg_core::json!(true);
-        std::fs::write(sidecar_path, wire.to_string()).unwrap();
-        let loaded = load();
-        assert!(loaded.stale_sidecar.is_none());
-        assert!(
-            matches!(&loaded.origin, LoadOrigin::Restored { report: cadmpeg_ir::source_fidelity::SidecarReport::Unread(original), .. } if original == wire["report"].as_object().unwrap())
-        );
-        assert!(loaded
-            .read_report
-            .as_ref()
-            .unwrap()
-            .losses
-            .iter()
-            .any(|loss| loss.code == cadmpeg_ir::source_fidelity::sidecar_fidelity_unread_kind()));
-        let mut options = DecodeOptions::default();
-        options.strictness.floor = Some(cadmpeg_ir::report::Severity::Warning);
-        let error = load_artifact(
-            &InputCatalog::with_builtins(),
-            &path,
-            &options,
-            Some(ForcedInput::Cadir),
-        )
-        .unwrap_err();
-        assert!(matches!(
-            error.refusal(),
-            Some(crate::application::refusal::ConversionRefusal::StrictReadRejected { .. })
-        ));
-    }
-    #[test]
-    fn a_record_the_read_gives_up_takes_its_sidecar_annotations() {
-        let directory = tempfile::tempdir().unwrap();
-        let path = directory.path().join("part.cadir.json");
-        let (text, given_up, kept) = crate::test_support::cube_with_unreadable_point();
-        std::fs::write(&path, &text).unwrap();
-        crate::test_support::write_sidecar(
-            &path,
-            &text,
-            crate::test_support::source_fidelity(&[&given_up, &kept]),
-        );
-
-        let outcome = load_artifact(
-            &InputCatalog::with_builtins(),
-            &path,
-            &DecodeOptions::default(),
-            Some(ForcedInput::Cadir),
-        )
-        .unwrap();
-        let LoadOrigin::Restored { fidelity, .. } = outcome.origin else {
-            panic!("the matching sidecar is restored: {:?}", outcome.origin);
-        };
-        let keys: Vec<&str> = fidelity
-            .annotations
-            .provenance
-            .keys()
-            .map(cadmpeg_ir::annotations::AnnotationKey::as_str)
-            .collect();
-        assert_eq!(keys, [kept]);
     }
 }

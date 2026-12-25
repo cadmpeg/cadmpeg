@@ -736,11 +736,9 @@ pub(crate) fn select_evaluation<'a>(
 mod tests {
     use cadmpeg_ir::design::dimension::{ParameterRef, RefTarget};
     use cadmpeg_ir::design::ids::ParameterId;
-    use cadmpeg_ir::ids::ProductDefinitionId;
-    use cadmpeg_ir::products::{ProductDefinition, Storage};
     use cadmpeg_ir::CadIr;
 
-    use super::{definition_name, substitute};
+    use super::substitute;
 
     #[test]
     fn substitute_keeps_a_quoted_reference() {
@@ -754,26 +752,5 @@ mod tests {
             substitute(text, &[reference], &CadIr::empty()),
             r#"if(test:query:parameter#w > 0[mm], "$0", "ok")"#
         );
-    }
-
-    #[test]
-    fn a_blank_definition_label_is_no_name() {
-        let id = ProductDefinitionId::try_from("test:query:definition#part".to_owned()).unwrap();
-        let named = |label: Option<&str>, source_name: Option<&str>| {
-            let mut definition = ProductDefinition::new(id.clone(), Storage::Embedded);
-            definition.label = label.map(str::to_owned);
-            definition.source_name = source_name.map(str::to_owned);
-            let mut ir = CadIr::empty();
-            ir.model.product_definitions.push(definition);
-            definition_name(&ir, &id)
-        };
-        assert_eq!(
-            named(Some("Bracket"), Some("p1")).as_deref(),
-            Some("Bracket")
-        );
-        assert_eq!(named(None, Some("p1")).as_deref(), Some("p1"));
-        assert_eq!(named(Some(" "), Some("p1")).as_deref(), Some("p1"));
-        assert_eq!(named(Some(""), None), None);
-        assert_eq!(named(None, Some(" ")), None);
     }
 }

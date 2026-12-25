@@ -671,27 +671,6 @@ pub(crate) fn class_wrapper_with_userdata(
     )
 }
 
-pub(crate) fn class_userdata(
-    archive: ArchiveVersion,
-    class_uuid: [u8; 16],
-    application_uuid: [u8; 16],
-    path: &str,
-    relative: bool,
-) -> Vec<u8> {
-    let mut userdata_body = utf16_bytes(path);
-    userdata_body.push(u8::from(relative));
-    class_userdata_with_anonymous_payload(archive, class_uuid, application_uuid, 1, &userdata_body)
-}
-
-pub(crate) fn class_userdata_with_payload(
-    archive: ArchiveVersion,
-    class_uuid: [u8; 16],
-    application_uuid: [u8; 16],
-    userdata_body: &[u8],
-) -> Vec<u8> {
-    class_userdata_with_anonymous_payload(archive, class_uuid, application_uuid, 1, userdata_body)
-}
-
 fn identity_transform() -> Vec<u8> {
     let mut transform = Vec::with_capacity(16 * 8);
     for index in 0..16 {
@@ -720,28 +699,6 @@ fn framed_class_userdata(archive: ArchiveVersion, header_body: &[u8], payload: &
             payload_range_start..payload_range_end,
         ],
     )
-}
-
-pub(crate) fn class_userdata_with_anonymous_payload(
-    archive: ArchiveVersion,
-    class_uuid: [u8; 16],
-    application_uuid: [u8; 16],
-    major: i32,
-    userdata_body: &[u8],
-) -> Vec<u8> {
-    let userdata_payload = versioned_anonymous_chunk(archive, major, 0, userdata_body);
-    let header_body = [
-        class_uuid.to_vec(),
-        class_uuid.to_vec(),
-        1_i32.to_le_bytes().to_vec(),
-        identity_transform(),
-        application_uuid.to_vec(),
-        vec![0],
-        50_i32.to_le_bytes().to_vec(),
-        0_i32.to_le_bytes().to_vec(),
-    ]
-    .concat();
-    framed_class_userdata(archive, &header_body, &userdata_payload)
 }
 
 pub(crate) fn class_userdata_v1_with_direct_payload(
@@ -857,15 +814,6 @@ pub(crate) fn object_record_without_end(
         0x2000_8070 | TCODE_CRC,
         &[object_type, class].concat(),
     )
-}
-
-pub(crate) fn object_record_with_unknown_trailer(
-    archive: ArchiveVersion,
-    class_uuid: [u8; 16],
-) -> Vec<u8> {
-    let class = class_wrapper(archive, class_uuid, &[]);
-    let unknown = long_chunk(archive, 0x0200_1000, &[1, 2, 3]);
-    framed_object_record(archive, 1, &[class, unknown])
 }
 
 pub(crate) fn minimal_document(version: &str, tables: &[Vec<u8>]) -> Vec<u8> {

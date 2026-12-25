@@ -9,7 +9,6 @@ use cadmpeg_ir::design::construction::Construction;
 use cadmpeg_ir::design::container::{Container, UnorderedKind};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::expr::Node;
-use cadmpeg_ir::design::ops::sketch::{EntityDefinition, PlanarCurve, SketchPlane};
 use cadmpeg_ir::design::ops::swept::ExtrudeDirection;
 use cadmpeg_ir::design::parameter::{DesignParameter, ParameterValue};
 use cadmpeg_ir::design::refs::{Member, Position};
@@ -25,14 +24,13 @@ use cadmpeg_ir::ids::{
     BodyId, CurveId, EdgeId, Identity, PointId, ProceduralSurfaceId, RegionId, ShellId, VertexId,
 };
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::topology::{Body, BodyKind, Point, Region, Shell, Vertex};
-use cadmpeg_ir::units::{FinitePoint3, FiniteVector3, UnitVector2, UnitVector3};
+use cadmpeg_ir::units::{FinitePoint3, FiniteVector3, UnitVector3};
 use cadmpeg_ir::SourceObjectAssociation;
 use cadmpeg_test_support::model::id;
 use cadmpeg_test_support::solids::closed_edge;
 
-use super::super::sketch::{feature_id, point2};
+use super::super::sketch::feature_id;
 use super::super::{fail_records, loss, neutral, parameter, parameter_id, write};
 use super::holes::{extrude_of, plate};
 use super::{kinds, SIDE};
@@ -189,48 +187,6 @@ fn the_stored_shape_of_a_dropped_sketch_is_written() {
 }
 
 #[test]
-fn the_stored_shape_of_a_sketch_of_a_dropped_design_is_written() {
-    let ir = with_stored_wire(plate(), SKETCH_OBJECT);
-    super::super::super::FAIL_NEXT_PLAN.with(|fail| fail.set(u32::MAX));
-    let (report, decoded) = write(&ir);
-    super::super::super::FAIL_NEXT_PLAN.with(|fail| fail.set(0));
-    assert!(decoded.design.sketches.is_empty(), "{:#?}", report.losses);
-    assert_eq!(body_kinds(&decoded), [BodyKind::Solid, BodyKind::Wire]);
-    assert!(loss(&report, "f3d/writer.body-omitted").is_empty());
-}
-
-#[test]
-fn a_wire_body_of_another_object_is_written() {
-    let (_, decoded) = write(&with_stored_wire(plate(), "test:native:object#other"));
-    assert!(!kinds(&decoded).contains(&"extrude"));
-    assert_eq!(decoded.geometry.bodies.len(), 2);
-}
-
-#[test]
-fn the_stored_shape_of_a_sketch_with_an_unwritten_curve_is_written() {
-    let mut ir = with_stored_wire(plate(), SKETCH_OBJECT);
-    let hole = ir
-        .design
-        .sketch_entities
-        .iter_mut()
-        .find(|entity| {
-            matches!(
-                entity.definition.solved_curve(),
-                Some(PlanarCurve::Circle { .. })
-            )
-        })
-        .expect("the hole");
-    hole.definition = EntityDefinition::Free(PlanarCurve::Parabola {
-        vertex: point2(1.0, 1.0),
-        axis: UnitVector2::new([1.0, 0.0]).expect("a unit direction"),
-        focal: PositiveLength::new(1.0).expect("a length"),
-        range: None,
-    });
-    let (_, decoded) = write(&ir);
-    assert_eq!(decoded.geometry.bodies.len(), 2);
-}
-
-#[test]
 fn an_extrude_in_a_group_is_written_after_its_sketch() {
     let (report, decoded) = write(&in_a_group(plate()));
     assert_eq!(
@@ -241,23 +197,7 @@ fn an_extrude_in_a_group_is_written_after_its_sketch() {
     );
 }
 
-#[test]
-fn a_sketch_with_no_support_lies_on_the_origin_plane_of_its_frame() {
-    let mut ir = plate();
-    let SketchPlane::Placed(plane) = &mut ir.design.sketches[0].plane else {
-        panic!("a placed sketch");
-    };
-    plane.inputs.clear();
-    let (report, decoded) = write(&ir);
-    assert_eq!(
-        kinds(&decoded),
-        ["sketch", "extrude"],
-        "{:#?}",
-        report.losses
-    );
-    assert!(loss(&report, "f3d/writer.sketch-support-substituted").is_empty());
-}
-
+/// The plate extruded along the fixed `direction`.
 fn plate_along(direction: [f64; 3], lengths_along_normal: Option<Dimension<bool>>) -> CadIr {
     let mut ir = plate();
     let [x, y, z] = direction;

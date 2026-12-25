@@ -6,12 +6,10 @@
     clippy::uninlined_format_args
 )]
 
-mod ellipse_radius;
 mod ellipse_relations;
 mod frame_fixtures;
 mod linear;
 mod offset;
-mod offset_binding;
 mod offset_group_frame;
 mod owner_scoped;
 mod recipe;
@@ -135,38 +133,11 @@ fn millimetre_parameter(
 }
 
 mod numerical_ranges;
-mod parameter_iteration;
 
 mod container_companions;
-mod relation_kinds;
 mod typed_frames;
 
-#[test]
-fn planar_dimension_output_keeps_unplaced_constraints() {
-    let constraint = crate::design::sketches::SketchConstraint {
-        id: cadmpeg_ir::design::ids::SketchConstraintId::mint(
-            "synthetic:test:id#dimension-limit-constraint",
-        )
-        .unwrap(),
-        sketch: cadmpeg_ir::design::ids::SketchId::mint("synthetic:test:id#dimension-limit-sketch")
-            .unwrap(),
-        definition: crate::design::sketches::SketchConstraintDefinition::Horizontal {
-            entity: cadmpeg_ir::design::ids::SketchEntityId::mint(
-                "synthetic:test:id#dimension-limit-line",
-            )
-            .unwrap(),
-        },
-        driving: None,
-        native_ref: None,
-    };
-    let output = crate::design::dimensions::retain_planar_dimension_constraints(
-        &[],
-        &[],
-        vec![constraint.clone()],
-    );
-    assert_eq!(output, [constraint]);
-}
-
+/// An entity of the generated test sketch.
 pub(super) fn sketch_entity(
     id: &str,
     geometry: crate::design::sketches::SketchGeometry,

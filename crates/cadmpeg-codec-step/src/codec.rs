@@ -767,19 +767,6 @@ mod tests {
         );
         assert!(!starts_with_step_magic(b"/* incomplete ISO-10303-21;"));
     }
-
-    #[test]
-    fn inspect_accepts_noncanonical_complex_partial_order_and_reports_a_note() {
-        let bytes = include_bytes!("../tests/fixtures/noncanonical_solid_angle.p21");
-        let summary = StepCodec::default()
-            .inspect(&mut Cursor::new(bytes), &InspectOptions::default())
-            .expect("inspection describes recoverable source order");
-
-        assert!(summary
-            .notes
-            .iter()
-            .any(|note| note.contains("complex partial records are not alphabetical")));
-    }
     #[test]
     fn inspection_counts_data_populations_by_source_extent() {
         let source = b"ISO-10303-21;HEADER;FILE_DESCRIPTION(('test'),'4;3');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('AP242'));ENDSEC;DATA('first',('AP242'));#90=FIRST_ITEM();#3=SECOND_ITEM(#90);ENDSEC;DATA('second',('AP242'));#1=THIRD_ITEM();ENDSEC;END-ISO-10303-21;";

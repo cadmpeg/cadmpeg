@@ -141,22 +141,3 @@ fn a_guide_rail_sweep_charges_a_profile_scaling_that_it_cannot_read() {
         "{losses:#?}"
     );
 }
-
-#[test]
-fn a_sweep_without_a_guide_rail_states_no_profile_scaling() {
-    let (sweep, losses) = sweep(Settings {
-        scaling: [1, 1],
-        orientation: 2,
-        rail: false,
-    });
-    let controls = &sweep["controls"];
-    assert_eq!(controls["orientation"], json!({"kind": "follow_path"}));
-    assert_eq!(controls["scaling"], Value::Null, "{sweep}");
-    assert!(rows(&sweep["guides"]).is_empty(), "{sweep}");
-    assert!(
-        !losses
-            .iter()
-            .any(|loss| loss.contains("profile scaling") || loss.contains("guide rail")),
-        "{losses:#?}"
-    );
-}

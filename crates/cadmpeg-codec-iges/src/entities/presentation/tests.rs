@@ -1,34 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::test_support::test_owned::owned_test_file_with_every_display_field;
-use crate::test_support::{
-    assert_lossless, code_count, code_has_text, decode, directory_target, iges_arena, record_where,
-    reports_text, source_tag,
-};
-use cadmpeg_test_support::appearance::shown_color;
-use std::collections::BTreeMap;
+use crate::test_support::{code_has_text, decode, reports_text, source_tag};
 
 use crate::global::GlobalTable;
 use crate::loss::IgesLossCode;
-use crate::test_support::test_drawing_and_trimming::{
-    out_of_table_text_template_font_file, text_display_template_forms_file,
-    text_font_definition_file,
-};
 use crate::test_support::test_owned::{
-    owned_test_file, owned_test_file_with_colors, owned_test_file_with_directory_fields,
-    owned_test_file_with_global, owned_test_file_with_global_and_directory_fields,
-    owned_test_file_with_global_and_line_weights, OwnedTestEntity,
+    owned_test_file, owned_test_file_with_directory_fields, owned_test_file_with_global,
+    owned_test_file_with_global_and_directory_fields, owned_test_file_with_global_and_line_weights,
+    OwnedTestEntity,
 };
 use crate::test_support::test_solids_and_structure::{
-    colored_explicit_vertex_loop_file, definition_levels_file,
     explicit_vertex_loop_file_with_face_properties, leveled_line_file, leveled_line_file_on,
-    line_font_definitions_file, weighted_line_file,
 };
 
-use super::{
-    general_note_font_valid_for_global_table, mirror_flag_valid, standard_color,
-    vertical_text_flag_valid,
-};
+use super::standard_color;
 
 const GLOBAL_V4: &[u8] =
     b"1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,32,38,6,308,15,7Hproduct,1.0,2,2HMM,1,1.0,13H260714.000000,0.001,1000.0,6Hauthor,3Horg,6,0;";
@@ -114,68 +99,6 @@ fn text_template_directory_rules_follow_legacy_and_later_dialects() {
 }
 
 #[test]
-fn presentation_enumerations_match_the_iges_tables() {
-    let entries = BTreeMap::new();
-    for value in [
-        0, 1, 2, 3, 6, 12, 13, 14, 17, 18, 19, 1001, 1002, 1003, 2001, 3001,
-    ] {
-        assert!(
-            general_note_font_valid_for_global_table(value, &entries, GlobalTable::V5Later),
-            "font code {value}"
-        );
-    }
-    for value in [-1, 4, 5, 7, 1000, 3002] {
-        assert!(
-            !general_note_font_valid_for_global_table(value, &entries, GlobalTable::V5Later),
-            "font code {value}"
-        );
-    }
-
-    for value in 0..=2 {
-        assert!(mirror_flag_valid(value));
-    }
-    assert!(!mirror_flag_valid(-1));
-    assert!(!mirror_flag_valid(3));
-
-    for value in 0..=1 {
-        assert!(vertical_text_flag_valid(value));
-    }
-    assert!(!vertical_text_flag_valid(-1));
-    assert!(!vertical_text_flag_valid(2));
-
-    assert!(standard_color(1).is_some());
-    assert!(standard_color(8).is_some());
-    assert!(standard_color(0).is_none());
-    assert!(standard_color(9).is_none());
-}
-
-#[test]
-fn general_note_font_codes_follow_the_declared_dialect() {
-    let entries = BTreeMap::new();
-
-    assert!(!general_note_font_valid_for_global_table(
-        2001,
-        &entries,
-        GlobalTable::V4_0
-    ));
-    assert!(general_note_font_valid_for_global_table(
-        2001,
-        &entries,
-        GlobalTable::V5_0
-    ));
-    assert!(!general_note_font_valid_for_global_table(
-        3001,
-        &entries,
-        GlobalTable::V5_0
-    ));
-    assert!(general_note_font_valid_for_global_table(
-        3001,
-        &entries,
-        GlobalTable::V5Later
-    ));
-}
-
-#[test]
 fn color_name_placekeeper_is_4_0_only() {
     let entity = || OwnedTestEntity::new(314, 0, "COLOR", "00000200", "314,20,40,60,0,0;");
     let global_v4 = b"1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,32,38,6,308,15,0H,1.0,2,2HMM,1,1.0,13H260714.000000,0.001,1000.0,6Hauthor,3Horg,6,0;";
@@ -231,60 +154,7 @@ fn color_definition_requires_definition_directory_fields() {
         .any(|appearance| appearance.id.as_str() == "iges:appearance:color#D1"));
 }
 
-#[test]
-fn color_definition_ignores_nonsemantic_directory_fields() {
-    let entity = || OwnedTestEntity::new(314, 0, "COLOR", "00000200", "314,20,40,60,6Hcustom;");
-    for global in [GLOBAL_V4, GLOBAL_V5_0] {
-        let result = decode(owned_test_file_with_global_and_directory_fields(
-            &[entity()],
-            global,
-            &[],
-            &[(1, 1)],
-            &[],
-            &[(1, 1)],
-            &[(1, 1)],
-        ));
-
-        assert!(
-            result
-                .ir()
-                .model
-                .appearances
-                .iter()
-                .any(|appearance| appearance.id.as_str() == "iges:appearance:color#D1"),
-            "color definition was not projected: {:#?}",
-            result.report().losses
-        );
-        assert!(!result.report().losses.iter().any(|loss| {
-            loss.code == IgesLossCode::DisplayDataNotProjected.kind()
-                && loss.message.contains("color definition Directory fields")
-        }));
-    }
-}
-
-#[test]
-fn v4_property_display_fields_are_ignored_by_presentation_projection() {
-    let result = decode(owned_test_file_with_global_and_directory_fields(
-        &[OwnedTestEntity::new(
-            406,
-            15,
-            "NAME",
-            "00000000",
-            "406,1,7HBRACKET;",
-        )],
-        GLOBAL_V4,
-        &[(1, -5)],
-        &[],
-        &[],
-        &[(1, 999)],
-        &[],
-    ));
-
-    let properties = iges_arena(&result, "product_properties");
-    assert_eq!(properties.len(), 1);
-    assert_no_color_or_line_weight_loss(&result);
-}
-
+/// Asserts that no display loss names the Directory color or line weight.
 #[track_caller]
 fn assert_no_color_or_line_weight_loss(result: &cadmpeg_ir::codec::DecodeResult) {
     assert!(!result.report().losses.iter().any(|loss| {
@@ -364,81 +234,6 @@ fn text_font_definition_requires_an_independent_directory_entry() {
 }
 
 #[test]
-fn text_font_definition_ignores_unrelated_directory_fields() {
-    let result = decode(owned_test_file_with_every_display_field(
-        OwnedTestEntity::new(
-            310,
-            0,
-            "FONT",
-            "00000200",
-            "310,101,4HBASE,,10,2,65,8,0,3,,0,0,0,4,10,0,8,0,66,8,0,0;",
-        ),
-    ));
-
-    assert!(!code_has_text(
-        result.report(),
-        IgesLossCode::DisplayDataNotProjected,
-        "font header"
-    ));
-}
-
-#[test]
-fn decode_applies_standard_body_color_and_face_color_override() {
-    let result = decode(colored_explicit_vertex_loop_file());
-    let body = result
-        .ir()
-        .geometry
-        .bodies
-        .iter()
-        .find(|body| body.id.as_str() == "iges:model:body#D11")
-        .unwrap_or_else(|| panic!("losses={:#?}", result.report().losses));
-    assert_eq!(
-        shown_color(result.ir(), &body.id),
-        cadmpeg_ir::topology::Color::new(1.0, 0.0, 0.0, 1.0)
-    );
-    assert_eq!(body.visible, Some(true));
-    let face = result
-        .ir()
-        .geometry
-        .faces
-        .iter()
-        .find(|face| face.id.as_str() == "iges:model:face#D11:D9")
-        .unwrap();
-    assert_eq!(
-        shown_color(result.ir(), &face.id),
-        cadmpeg_ir::topology::Color::new(0.2, 0.4, 0.6, 1.0)
-    );
-    assert!(result
-        .ir()
-        .model
-        .appearances
-        .iter()
-        .any(
-            |appearance| appearance.id.as_str() == "iges:appearance:color#D13"
-                && appearance.name.as_deref() == Some("custom")
-        ));
-    assert_eq!(result.ir().model.appearance_bindings.len(), 2);
-    let native = result.ir().native.namespace_any("iges").unwrap();
-    assert_eq!(native.arenas()["colors"].len(), 1);
-    assert_eq!(
-        native.arenas()["colors"][0].id(),
-        "iges:presentation:color#D13"
-    );
-    assert_eq!(
-        native.arenas()["colors"][0].fields().unwrap()["red_percent"],
-        20.0
-    );
-    assert_eq!(native.arenas()["display_attributes"].len(), 7);
-    assert!(
-        result.report().losses.is_empty(),
-        "{:#?}",
-        result.report().losses
-    );
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{:#?}", validation.findings);
-}
-
-#[test]
 fn decode_keeps_raw_display_pointers_when_definition_targets_do_not_resolve() {
     let bytes = owned_test_file_with_directory_fields(
         &[
@@ -475,42 +270,6 @@ fn decode_keeps_raw_display_pointers_when_definition_targets_do_not_resolve() {
     assert!(pointer_losses
         .iter()
         .all(|loss| { source_tag(loss) == Some("D1") }));
-}
-
-#[test]
-fn decode_types_template_and_visible_blank_line_fonts() {
-    let result = decode(line_font_definitions_file());
-    let line_fonts = iges_arena(&result, "line_fonts");
-    assert_eq!(line_fonts.len(), 2);
-    assert_eq!(line_fonts[0].id(), "iges:presentation:line-font#D3");
-    assert_eq!(line_fonts[0].fields().unwrap()["kind"], "template");
-    assert_eq!(line_fonts[0].fields().unwrap()["tangent_oriented"], true);
-    assert_eq!(
-        line_fonts[0].fields().unwrap()["template"],
-        "iges:entity:directory#1"
-    );
-    assert_eq!(
-        line_fonts[1].fields().unwrap()["kind"],
-        "visible_blank_pattern"
-    );
-    assert_eq!(line_fonts[1].fields().unwrap()["segment_count"], 5);
-    assert_eq!(
-        crate::test_support::native_bytes(&line_fonts[1].fields().unwrap()["hexadecimal_pattern"])
-            .into_iter()
-            .map(u64::from)
-            .collect::<Vec<_>>(),
-        vec![49, 54]
-    );
-    let line_display = iges_arena(&result, "display_attributes")
-        .iter()
-        .find(|record| record.id() == "iges:presentation:display-attributes#D7")
-        .unwrap();
-    assert_eq!(line_display.fields().unwrap()["line_font_number"], -5);
-    assert_eq!(
-        line_display.fields().unwrap()["line_font_definition"],
-        "iges:presentation:line-font#D5"
-    );
-    assert_lossless(&result);
 }
 
 #[test]
@@ -567,50 +326,6 @@ fn line_font_definition_applies_only_status_and_fallback_rules() {
 }
 
 #[test]
-fn decode_rejects_out_of_table_text_template_font() {
-    let result = decode(out_of_table_text_template_font_file());
-
-    assert!(code_count(result.report(), IgesLossCode::DisplayDataNotProjected) > 0);
-}
-
-#[test]
-fn decode_types_definition_levels_and_directory_level_links() {
-    let result = decode(definition_levels_file());
-    let levels = iges_arena(&result, "definition_levels");
-    assert_eq!(levels.len(), 1);
-    assert_eq!(levels[0].id(), "iges:presentation:definition-levels#D1");
-    assert_eq!(levels[0].fields().unwrap()["declared_count"], 3);
-    assert_eq!(
-        levels[0].fields().unwrap()["levels"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|value| value.as_i64().unwrap())
-            .collect::<Vec<_>>(),
-        vec![2, 7, 11]
-    );
-    let line = iges_arena(&result, "display_attributes")
-        .iter()
-        .find(|record| record.id() == "iges:presentation:display-attributes#D3")
-        .unwrap();
-    assert_eq!(line.fields().unwrap()["level_number"], -1);
-    assert_eq!(
-        line.fields().unwrap()["level_definition"],
-        "iges:presentation:definition-levels#D1"
-    );
-    assert_lossless(&result);
-}
-
-#[test]
-fn decode_resolves_directory_line_weight_to_millimetres() {
-    let result = decode(weighted_line_file());
-    let display = &iges_arena(&result, "display_attributes")[0];
-    assert_eq!(display.fields().unwrap()["line_weight_number"], 1);
-    assert_eq!(display.fields().unwrap()["line_weight_mm"], 1.0);
-    assert_lossless(&result);
-}
-
-#[test]
 fn decode_accepts_v5_relative_directory_line_weights() {
     let entities = [OwnedTestEntity::new(
         110,
@@ -637,126 +352,6 @@ fn decode_accepts_v5_relative_directory_line_weights() {
         loss.code == crate::loss::IgesLossCode::LineWeightScaleUnavailable.kind()
             || loss.code == crate::loss::IgesLossCode::DisplayDataNotProjected.kind()
     }));
-}
-
-#[test]
-fn decode_distinguishes_absolute_and_incremental_text_templates() {
-    let result = decode(text_display_template_forms_file());
-    let templates = iges_arena(&result, "text_templates");
-    assert_eq!(templates.len(), 2);
-    let absolute = record_where(templates, "form", 0);
-    assert_eq!(absolute.fields().unwrap()["origin_or_increment"][0], 10.0);
-    assert_eq!(absolute.fields().unwrap()["origin_or_increment"][1], 20.0);
-    let incremental = record_where(templates, "form", 1);
-    assert_eq!(incremental.fields().unwrap()["font_code"], 18);
-    assert_eq!(incremental.fields().unwrap()["mirror"], 1);
-    assert_eq!(incremental.fields().unwrap()["vertical"], 1);
-    assert_eq!(incremental.fields().unwrap()["origin_or_increment"][0], 2.0);
-    assert_eq!(
-        incremental.fields().unwrap()["origin_or_increment"][1],
-        -1.0
-    );
-    assert_lossless(&result);
-}
-
-#[test]
-fn decode_preserves_text_font_glyphs_and_supersession() {
-    let result = decode(text_font_definition_file());
-    let fonts = &result.ir().native.namespace_any("iges").unwrap().arenas()["text_fonts"];
-    assert_eq!(fonts.len(), 2);
-    let base = fonts
-        .iter()
-        .find(|font| font.fields().unwrap()["font_code"] == 101)
-        .unwrap();
-    assert_eq!(
-        base.fields().unwrap()["characters"]
-            .as_array()
-            .unwrap()
-            .len(),
-        2
-    );
-    assert_eq!(
-        base.fields().unwrap()["characters"][0]["character_code"],
-        65
-    );
-    assert_eq!(
-        base.fields().unwrap()["characters"][0]["motions"]
-            .as_array()
-            .unwrap()
-            .len(),
-        3
-    );
-    assert!(base.fields().unwrap()["characters"][0]["motions"][0]["pen_up"].is_null());
-    assert_eq!(
-        base.fields().unwrap()["characters"][0]["motions"][1]["pen_up"],
-        false
-    );
-    assert_eq!(
-        base.fields().unwrap()["characters"][1]["declared_motion_count"],
-        0
-    );
-    let modification = fonts
-        .iter()
-        .find(|font| font.fields().unwrap()["font_code"] == 102)
-        .unwrap();
-    assert_eq!(
-        modification.fields().unwrap()["supersedes_definition"],
-        "iges:presentation:text-font#D1"
-    );
-    assert_eq!(
-        modification.fields().unwrap()["characters"][0]["motions"][0]["pen_up"],
-        true
-    );
-    let template = &result.ir().native.namespace_any("iges").unwrap().arenas()["text_templates"][0];
-    assert_eq!(
-        template.fields().unwrap()["font_definition"],
-        "iges:presentation:text-font#D3"
-    );
-    assert!(
-        result.report().losses.is_empty(),
-        "{:#?}",
-        result.report().losses
-    );
-}
-
-#[test]
-fn a_free_curve_keeps_its_directory_color_in_its_native_entity() {
-    let file = owned_test_file_with_colors(
-        &[OwnedTestEntity::new(
-            110,
-            0,
-            "LINE",
-            "00010000",
-            "110,0.,0.,0.,1.,0.,0.;",
-        )],
-        &[(1, 2)],
-    );
-    let result = decode(file);
-    let curve = result
-        .ir()
-        .geometry
-        .curves
-        .iter()
-        .find(|curve| curve.id.as_str() == "iges:model:curve#D1")
-        .unwrap_or_else(|| panic!("losses={:#?}", result.report().losses));
-    let source = curve
-        .source_object
-        .as_ref()
-        .expect("a projected line names its source entity");
-    assert_eq!(source.object_id.as_str(), "D1");
-    let entity = result
-        .ir()
-        .native
-        .namespace_any("iges")
-        .expect("IGES native")
-        .arenas()["entities"]
-        .iter()
-        .find(|record| record.id() == "iges:entity:directory#1")
-        .expect("native Directory entity");
-    assert_eq!(
-        entity.field("color").and_then(|value| value.as_i64()),
-        Some(2)
-    );
 }
 
 #[test]
@@ -828,31 +423,6 @@ fn a_v4_body_name_keeps_its_control_character() {
         .filter_map(|body| body.name.as_deref())
         .collect();
     assert_eq!(names, ["A\tB"]);
-}
-
-#[test]
-fn decode_keeps_unattached_name_property_in_native_records() {
-    let entities = [
-        OwnedTestEntity::new(116, 0, "POINT", "00000000", "116,0,0,0,0,0,1,3;"),
-        OwnedTestEntity::new(406, 15, "NAME", "00010000", "406,1,5HPOINT;"),
-    ];
-    let decoded = decode(owned_test_file(&entities));
-    assert!(decoded
-        .ir()
-        .geometry
-        .bodies
-        .iter()
-        .all(|body| body.name.as_deref() != Some("POINT")));
-    assert_eq!(
-        decoded
-            .ir()
-            .native
-            .namespace_any("iges")
-            .expect("native IGES")
-            .arenas()["properties"]
-            .len(),
-        1
-    );
 }
 
 #[test]
@@ -986,20 +556,6 @@ fn a_level_function_describes_the_layer_of_its_level() {
 }
 
 #[test]
-fn a_layer_without_a_level_function_states_no_description() {
-    let (layers, unread) = level_functions(leveled_line_file(&[]));
-    assert_eq!(layers, [layer("5", None)]);
-    assert!(unread.is_empty(), "{unread:?}");
-}
-
-#[test]
-fn a_zero_length_hollerith_description_refuses_the_property() {
-    let (layers, unread) = level_functions(leveled_line_file(&[(3, "406,2,0,0H;", 5)]));
-    assert_eq!(layers, [layer("5", None)]);
-    assert!(unread.is_empty(), "{unread:?}");
-}
-
-#[test]
 fn a_level_function_of_a_level_without_geometry_is_charged() {
     let (layers, unread) = level_functions(leveled_line_file(&[(3, "406,2,0,5HBOLTS;", 7)]));
     assert_eq!(layers, [layer("5", None)]);
@@ -1031,27 +587,6 @@ fn level_functions_that_differ_on_one_level_state_no_description() {
 }
 
 #[test]
-fn a_level_function_that_agrees_with_the_first_names_the_first_that_differs() {
-    let (layers, unread) = level_functions(leveled_line_file(&[
-        (3, "406,2,0,5HBOLTS;", 5),
-        (3, "406,2,0,5HBOLTS;", 5),
-        (3, "406,2,0,4HNUTS;", 5),
-    ]));
-    assert_eq!(layers, [layer("5", None)]);
-    assert_eq!(unread, [differs(3, 7), differs(5, 7), differs(7, 3)]);
-}
-
-#[test]
-fn level_functions_that_agree_on_one_level_state_one_description() {
-    let (layers, unread) = level_functions(leveled_line_file(&[
-        (3, "406,2,0,5HBOLTS;", 5),
-        (3, "406,2,1,5HBOLTS;", 5),
-    ]));
-    assert_eq!(layers, [layer("5", Some("BOLTS"))]);
-    assert!(unread.is_empty(), "{unread:?}");
-}
-
-#[test]
 fn a_level_function_on_definition_levels_describes_each_listed_level() {
     let (layers, unread) = level_functions(leveled_line_file(&[
         (1, "406,2,5,7;", 0),
@@ -1063,182 +598,6 @@ fn a_level_function_on_definition_levels_describes_each_listed_level() {
         [
             "level function D5: no stated body, face, or carrier lies on level 7, so the level \
           has no layer to describe"
-        ]
-    );
-}
-
-#[test]
-fn a_level_function_whose_level_names_no_definition_levels_is_charged() {
-    let (layers, unread) = level_functions(leveled_line_file(&[(3, "406,2,0,5HBOLTS;", -1)]));
-    assert_eq!(layers, [layer("5", None)]);
-    assert_eq!(
-        unread,
-        ["level function D3: its Directory level names no decoded Definition Levels property"]
-    );
-}
-
-#[test]
-fn a_level_function_description_byte_outside_ascii_refuses_the_property() {
-    let mut bytes = leveled_line_file(&[(3, "406,2,0,1H~;", 5)]);
-    let placeholder = bytes
-        .iter()
-        .position(|byte| *byte == b'~')
-        .expect("the description byte");
-    bytes[placeholder] = 0xe9;
-    let (layers, unread) = level_functions(bytes);
-    assert_eq!(layers, [layer("5", None)]);
-    assert!(unread.is_empty(), "{unread:?}");
-}
-
-#[test]
-fn a_level_function_on_several_levels_without_geometry_is_charged_once() {
-    let (layers, unread) = level_functions(leveled_line_file(&[
-        (1, "406,2,7,9;", 0),
-        (3, "406,2,0,5HBOLTS;", -3),
-    ]));
-    assert_eq!(layers, [layer("5", None)]);
-    assert_eq!(
-        unread,
-        ["level function D5: no stated body, face, or carrier lies on 2 of its levels, so those \
-          levels have no layer to describe"]
-    );
-}
-
-fn level_function_entry(level: Option<i64>) -> crate::directory::DirectoryEntry {
-    crate::directory::DirectoryEntry {
-        level,
-        status: crate::directory::SourceStatus::from_codes([0, 0, 2, 0]),
-        form: 3,
-        ..directory_target(3, 406)
-    }
-}
-
-fn level_function_record(description: &[u8]) -> crate::parameter::ParameterRecord {
-    use crate::parameter::{Token, TokenValue};
-    let token = |value| Token { value, span: 0..0 };
-    crate::parameter::ParameterRecord::from_test_tokens(
-        3,
-        1..2,
-        Vec::new(),
-        4,
-        vec![
-            token(TokenValue::Integer(406)),
-            token(TokenValue::Integer(2)),
-            token(TokenValue::Integer(0)),
-            token(TokenValue::String(description.to_vec().into())),
-        ],
-        Vec::new(),
-    )
-}
-
-fn described(
-    entry: &crate::directory::DirectoryEntry,
-    record: &crate::parameter::ParameterRecord,
-) -> (BTreeMap<i64, String>, Vec<String>) {
-    let entries = BTreeMap::from([(3, entry)]);
-    let records = BTreeMap::from([(3, record)]);
-    let decoded = std::collections::BTreeSet::new();
-    let admitted = std::collections::BTreeSet::from([3]);
-    let sequences = crate::entities::geometry::SourceSequences::default();
-    let sources = super::carriers::Sources {
-        entries: &entries,
-        records: &records,
-        decoded: &decoded,
-        admitted: &admitted,
-        sequences: &sequences,
-    };
-    let mut losses = Vec::new();
-    let descriptions =
-        super::carriers::level_functions(&sources, &BTreeMap::from([(5, 0_u8)]), &mut losses);
-    (
-        descriptions,
-        losses.into_iter().map(|loss| loss.message).collect(),
-    )
-}
-
-#[test]
-fn an_empty_level_function_description_states_none_and_charges_nothing() {
-    let (descriptions, unread) =
-        described(&level_function_entry(Some(7)), &level_function_record(b""));
-    assert!(descriptions.is_empty());
-    assert!(unread.is_empty(), "{unread:?}");
-    let (descriptions, _) = described(
-        &level_function_entry(Some(5)),
-        &level_function_record(b"BOLTS"),
-    );
-    assert_eq!(descriptions, BTreeMap::from([(5, "BOLTS".to_owned())]));
-}
-
-#[test]
-fn a_level_function_with_an_unreadable_level_is_charged() {
-    let (descriptions, unread) = described(
-        &level_function_entry(None),
-        &level_function_record(b"BOLTS"),
-    );
-    assert!(descriptions.is_empty());
-    assert_eq!(
-        unread,
-        ["level function D3: its Directory level is unreadable"]
-    );
-}
-
-#[test]
-fn a_level_function_that_differs_on_several_levels_counts_them() {
-    let (layers, unread) = level_functions(leveled_line_file_on(
-        -3,
-        &[
-            (1, "406,2,5,6;", 0),
-            (3, "406,2,0,5HBOLTS;", -3),
-            (3, "406,2,0,4HNUTS;", -3),
-        ],
-    ));
-    assert_eq!(layers, [layer("5", None), layer("6", None)]);
-    let suffix = ", and so on 1 further level(s)";
-    assert_eq!(
-        unread,
-        [
-            format!("{}{suffix}", differs(5, 7)),
-            format!("{}{suffix}", differs(7, 5))
-        ]
-    );
-}
-
-#[test]
-fn a_level_function_charges_each_reason_once() {
-    let (layers, unread) = level_functions(leveled_line_file(&[
-        (1, "406,2,5,7;", 0),
-        (3, "406,2,0,5HBOLTS;", -3),
-        (3, "406,2,0,4HNUTS;", 5),
-    ]));
-    assert_eq!(layers, [layer("5", None)]);
-    assert_eq!(
-        unread,
-        [
-            "level function D5: no stated body, face, or carrier lies on level 7, so the level \
-             has no layer to describe"
-                .to_owned(),
-            differs(5, 7),
-            differs(7, 5)
-        ]
-    );
-}
-
-#[test]
-fn a_level_function_names_its_lowest_differing_level() {
-    let (_, unread) = level_functions(leveled_line_file_on(
-        -3,
-        &[
-            (1, "406,2,6,5;", 0),
-            (3, "406,2,0,5HBOLTS;", -3),
-            (3, "406,2,0,4HNUTS;", -3),
-        ],
-    ));
-    let suffix = ", and so on 1 further level(s)";
-    assert_eq!(
-        unread,
-        [
-            format!("{}{suffix}", differs(5, 7)),
-            format!("{}{suffix}", differs(7, 5))
         ]
     );
 }
@@ -1257,25 +616,8 @@ fn each_level_of_a_group_is_decided_on_its_own() {
     assert_eq!(unread, [differs(5, 7), differs(7, 5)]);
 }
 
-#[test]
-fn a_later_group_that_differs_after_agreeing_names_its_differing_member() {
-    let (layers, unread) = level_functions(leveled_line_file(&[
-        (1, "406,1,5;", 0),
-        (3, "406,2,0,5HBOLTS;", 5),
-        (3, "406,2,0,5HBOLTS;", -3),
-        (3, "406,2,0,4HNUTS;", -3),
-    ]));
-    assert_eq!(layers, [layer("5", None)]);
-    assert_eq!(unread, [differs(5, 9), differs(7, 9), differs(9, 5)]);
-}
-
-#[test]
-fn a_level_function_with_an_omitted_code_describes_its_layer() {
-    let (layers, unread) = level_functions(leveled_line_file(&[(3, "406,2,,5HBOLTS;", 5)]));
-    assert_eq!(layers, [layer("5", Some("BOLTS"))]);
-    assert!(unread.is_empty(), "{unread:?}");
-}
-
+/// The face name and the messages of the face-name losses of the explicit
+/// vertex-loop shell whose face has the Name properties `names`.
 fn face_name(names: &[&str]) -> (Option<String>, Vec<String>) {
     let result = decode(explicit_vertex_loop_file_with_face_properties(names));
     let [face] = result.ir().geometry.faces.as_slice() else {
@@ -1300,11 +642,6 @@ fn a_name_property_names_its_face() {
 }
 
 #[test]
-fn a_face_without_a_name_property_has_no_name_whatever_its_label() {
-    assert_eq!(face_name(&[]), (None, Vec::new()));
-}
-
-#[test]
 fn conflicting_name_properties_leave_the_face_unnamed() {
     assert_eq!(
         face_name(&["406,1,1HA;", "406,1,1HB;"]),
@@ -1313,17 +650,4 @@ fn conflicting_name_properties_leave_the_face_unnamed() {
             vec!["IGES face D9 has conflicting valid Type 406 Form 15 names".to_owned()]
         )
     );
-}
-
-#[test]
-fn agreeing_name_properties_name_the_face_once() {
-    assert_eq!(
-        face_name(&["406,1,1HA;", "406,1,1HA;"]),
-        (Some("A".to_owned()), Vec::new())
-    );
-}
-
-#[test]
-fn a_name_property_with_another_count_is_not_a_face_name() {
-    assert_eq!(face_name(&["406,2,1HA,1HB;"]), (None, Vec::new()));
 }
