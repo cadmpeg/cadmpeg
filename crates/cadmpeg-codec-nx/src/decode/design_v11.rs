@@ -20,7 +20,6 @@ use cadmpeg_ir::design::ids::ContainerId;
 use cadmpeg_ir::design::projection::project_layer;
 use cadmpeg_ir::design::refs::{Member, Position};
 use cadmpeg_ir::design::scope::DesignScope;
-use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::document::{CadIr, Design};
 use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
 use cadmpeg_ir::native::{native_record_id, NativeToken};
@@ -82,25 +81,23 @@ fn state(
         .map(|body| body.id.clone())
         .collect::<Vec<_>>();
     let parameters = parameters::state(token, ir, &history.operations, definition, losses)?;
-    let lengths = parameters
-        .stated
-        .iter()
-        .filter(|parameter| parameter.kind == Some(ValueKind::Quantity(Quantity::LENGTH)))
-        .map(|parameter| &parameter.id)
-        .collect::<BTreeSet<_>>();
+    let param_index = operation::ParameterIndex::new(&parameters.stated);
     let mut unread = unread::Unread::default();
+    let mut emitted_sketches = BTreeSet::new();
     let mut features = Vec::with_capacity(history.operations.len());
     for operation in &history.operations {
-        let mut stated = operation::state(operation, &lengths, &ir.tolerances)?;
+        let mut stated =
+            operation::state(operation, &param_index, &emitted_sketches, &ir.tolerances)?;
         let mut sketch = match &operation.definition {
             Definition::Sketch(record) => {
                 let (sketch, entities) = sketches::state(&operation.id, record)?;
-                if entities.is_empty() {
+                if entities.is_empty() && record.entities_unprojected {
                     losses.push(NxLossCode::SketchDesignUnprojected.note(format!(
                         "The decoder reads no entity of the sketch of NX feature {}.",
                         operation.id
                     )));
                 }
+                emitted_sketches.insert(sketch.id.clone());
                 design.sketch_entities.extend(entities);
                 Some(sketch)
             }

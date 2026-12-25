@@ -55,8 +55,16 @@ fn card_crossing_checks_search_the_card_boundaries_of_a_long_record() {
 
 #[test]
 fn a_zero_hollerith_count_is_not_a_null_string() {
+    let (tokens, _) = tokenize(b"116,0H,2,3,0;", &[64], b',', b';', GlobalTable::V5Later)
+        .unwrap_or_else(|_| panic!("delimited zero-length Hollerith keeps later fields framed"));
+    assert_eq!(
+        tokens[1].value,
+        TokenValue::Unreadable(ParameterDefect::HollerithCountZero)
+    );
+    assert_eq!(tokens[2].value, TokenValue::Integer(2));
+
     assert!(matches!(
-        tokenize(b"116,0H,2,3,0;", &[64], b',', b';', GlobalTable::V5Later),
+        tokenize(b"116,0Hx,2,3,0;", &[64], b',', b';', GlobalTable::V5Later),
         Err(TokenizeFailure::Defect(
             ParameterDefect::HollerithCountZero,
             4

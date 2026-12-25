@@ -63,6 +63,7 @@ fn unread_hole(head: HoleHead) -> Hole {
         diameter: None,
         extent: None,
         positions: Vec::new(),
+        resolved: None,
     }
 }
 
@@ -531,7 +532,10 @@ fn nx_named_operation_families_preserve_unresolved_semantics() {
         labeled("DATUM_CSYS"),
         Definition::Datum(DatumKind::CoordinateSystem(None))
     );
-    assert_eq!(labeled("BLEND"), Definition::EdgeBlend);
+    assert_eq!(
+        labeled("BLEND"),
+        Definition::EdgeBlend(crate::native::operation::EdgeBlend::default())
+    );
     assert_eq!(labeled("MASTER SNAPSHOT BODY"), Definition::Snapshot);
     assert_eq!(labeled("TEXT"), native());
     let block = Block {
