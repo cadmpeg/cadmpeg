@@ -209,29 +209,19 @@ fn recipe_edge_operand(
     changed_boundary_edge_slots: &[i64],
     deleted_boundary_edge_slots: &[i64],
 ) -> DesignEdgeOperand {
-    json::from_value(cadmpeg_core::json!({
-        "id": format!("f3d:test:edge-operand#{record_index}"),
-        "scope_record_index": 1,
-        "scope_reference_ordinal": 0,
-        "record_index": record_index,
-        "byte_offset": 0,
-        "class_tag": "297",
-        "paired_byte_offset": 16,
-        "paired_class_tag": "259",
-        "recipe_record_index": record_index + 3,
-        "recipe_record_byte_offset": 32,
-        "recipe_id": "f3d:test:recipe",
-        "recipe_prefix_offset": 43,
-        "recipe_prefix_bytes": "",
-        "recipe_references": [],
-        "recipe_program_offset": 0,
-        "recipe_program": [],
-        "changed_boundary_edge_slots": changed_boundary_edge_slots,
-        "deleted_boundary_edge_slots": deleted_boundary_edge_slots,
-        "next_record_index": record_index + 4,
-        "next_byte_offset": 160,
-    }))
-    .expect("edge recipe operand")
+    crate::design::test_support::edge_operand_with(
+        &format!("f3d:test:edge-operand#{record_index}"),
+        1,
+        record_index,
+        "297",
+        "f3d:test:recipe",
+        &[],
+        &cadmpeg_core::json!({
+            "paired_class_tag": "259",
+            "changed_boundary_edge_slots": changed_boundary_edge_slots,
+            "deleted_boundary_edge_slots": deleted_boundary_edge_slots
+        }),
+    )
 }
 
 #[test]

@@ -6,6 +6,7 @@ use crate::container::ContainerScan;
 use crate::history_records::fast_map::{FastMap, FastSet};
 use crate::ids::ID_FORMAT;
 use crate::records::sketch_links::PersistentSubentityTag;
+use cadmpeg_asm::brep::identity_rewrite::Qualifier;
 use cadmpeg_asm::brep::AsmBrep;
 use cadmpeg_asm::ids::IdFormat;
 use cadmpeg_core::decode::DecodeContext;
@@ -490,12 +491,7 @@ impl Brep {
         format: IdFormat,
         namespace: &str,
     ) -> Result<(), CodecError> {
-        let qualifier = Qualifier::new(format, namespace);
-        let mut map = qualifier.identity_map(namespace);
-        let source = std::mem::take(self);
-        let rewritten = source.rewrite_identities(ctx, &mut map);
-        map.finish()?;
-        *self = rewritten?;
+        *self = Qualifier::new(format, namespace).qualify(ctx, std::mem::take(self))?;
         Ok(())
     }
 
@@ -519,11 +515,7 @@ impl Brep {
             });
         }
         if let Some(namespace) = namespace {
-            let qualifier = Qualifier::new(ID_FORMAT, namespace);
-            let mut map = qualifier.identity_map(namespace);
-            let rewritten = withheld.rewrite_identities(ctx, &mut map);
-            map.finish()?;
-            withheld = rewritten?;
+            withheld = Qualifier::new(ID_FORMAT, namespace).qualify(ctx, withheld)?;
         }
         let stream = scan.entry_stream(entry)?;
         withheld
@@ -569,41 +561,7 @@ pub(crate) fn qualify_tags(
     if tags.is_empty() {
         return Ok(tags);
     }
-    let qualifier = Qualifier::new(ID_FORMAT, namespace);
-    let mut map = IdentityMap::new(|source: &str| Ok(qualifier.id(source)));
-    let rewritten = tags.rewrite_identities(ctx, &mut map);
-    map.finish()?;
-    rewritten
-}
-
-pub(crate) struct Qualifier {
-    format: String,
-    qualified: String,
-}
-
-impl Qualifier {
-    pub(crate) fn new(format: IdFormat, namespace: &str) -> Self {
-        Self {
-            format: format!("{format}:"),
-            qualified: format!("{format}:brep/{namespace}/"),
-        }
-    }
-
-    pub(crate) fn id(&self, source: &str) -> String {
-        let suffix = source.strip_prefix(self.format.as_str()).unwrap_or(source);
-        let mut id = String::with_capacity(self.qualified.len() + suffix.len());
-        id.push_str(&self.qualified);
-        id.push_str(suffix);
-        id
-    }
-
-    pub(crate) fn identity_map<'a>(&'a self, namespace: &str) -> IdentityMap<'a> {
-        let inserted = format!("brep/{namespace}/");
-        IdentityMap::bijective_prefix(&self.format, &inserted, move |source: &str| {
-            Ok(self.id(source))
-        })
-        .unwrap_or_else(|| IdentityMap::new(move |source: &str| Ok(self.id(source))))
-    }
+    Qualifier::new(ID_FORMAT, namespace).qualify(ctx, tags)
 }
 
 impl RewriteIdentities for Brep {

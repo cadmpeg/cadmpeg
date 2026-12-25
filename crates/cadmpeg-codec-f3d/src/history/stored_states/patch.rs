@@ -16,6 +16,7 @@
 use crate::history_records::fast_map::{FastMap, FastSet};
 use std::rc::Rc;
 
+use cadmpeg_asm::brep::identity_rewrite::Qualifier;
 use cadmpeg_asm::brep::units::{ArenaOrigins, Origins, StreamUnits, TailSegment, NEW};
 use cadmpeg_asm::brep::AsmBrep;
 use cadmpeg_core::decode::{id_from_index, index_from_u32, DecodeContext};
@@ -2108,33 +2109,12 @@ impl<'q> Qualify<'q> {
         let Some(namespace) = namespace else {
             return Ok(Self { map: None, foreign });
         };
-        let qualifier = crate::brep::graph_ops::Qualifier::new(crate::ids::ID_FORMAT, namespace);
+        let qualifier = Qualifier::new(crate::ids::ID_FORMAT, namespace);
         if BodyId::mint(qualifier.id("f3d:brep:body#0")).is_err() {
             return Err(());
         }
-        let format_prefix = format!("{}:", crate::ids::ID_FORMAT);
-        let inserted = format!("brep/{namespace}/");
-        let map = {
-            let fallback_prefix = format_prefix.clone();
-            let fallback_flag = Rc::clone(&foreign);
-            let fallback_qualifier =
-                crate::brep::graph_ops::Qualifier::new(crate::ids::ID_FORMAT, namespace);
-            IdentityMap::bijective_prefix(&format_prefix, &inserted, move |source: &str| {
-                if !source.starts_with(&fallback_prefix) {
-                    fallback_flag.set(true);
-                }
-                Ok(fallback_qualifier.id(source))
-            })
-        }
-        .unwrap_or_else(|| {
-            let flag = Rc::clone(&foreign);
-            IdentityMap::new(move |source: &str| {
-                if !source.starts_with(&format_prefix) {
-                    flag.set(true);
-                }
-                Ok(qualifier.id(source))
-            })
-        });
+        let flag = Rc::clone(&foreign);
+        let map = qualifier.identity_map_watching(move || flag.set(true));
         Ok(Self {
             map: Some(map),
             foreign,

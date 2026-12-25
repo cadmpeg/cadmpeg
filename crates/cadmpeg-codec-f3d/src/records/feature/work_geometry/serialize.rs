@@ -304,12 +304,10 @@ mod tests {
         owned: &Owned,
     ) {
         let record = Record { id, value };
-        super::super::WORK_GEOMETRY_CLONE_COUNT.with(|count| count.set(0));
         cadmpeg_test_support::native_serialization::assert_native_limit(
             &record,
             cadmpeg_core::json!({"id": record.id, "value": owned}),
         );
-        super::super::WORK_GEOMETRY_CLONE_COUNT.with(|count| assert_eq!(count.get(), 0));
     }
 
     #[test]

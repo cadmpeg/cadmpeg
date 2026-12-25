@@ -10,6 +10,7 @@ use crate::native::operation::{
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::design::construction::{AxisValue, FrameValue, PlaneValue};
 use cadmpeg_ir::document::{CadIr, ProceduralOwners};
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::{
@@ -876,10 +877,19 @@ pub(super) struct HoleProjection {
 }
 
 #[derive(Default)]
+pub(super) struct DatumProjection {
+    pub(super) plane: Option<PlaneValue>,
+    pub(super) axis: Option<AxisValue>,
+    pub(super) point: Option<FinitePoint3>,
+    pub(super) frame: Option<FrameValue>,
+}
+
+#[derive(Default)]
 pub(super) struct LabelSources<'a> {
     pub(super) payload_strings: &'a [&'a str],
     pub(super) block: Block,
     pub(super) hole: HoleProjection,
+    pub(super) datum: DatumProjection,
     pub(super) mode: Option<PrimitiveMode>,
     pub(super) wave_source: Option<WaveSource>,
     pub(super) native_parameters: BTreeMap<NonBlankString, String>,
@@ -893,10 +903,14 @@ pub(super) fn label_definition(kind: &str, sources: LabelSources<'_>) -> Definit
         "UNITE" => unread_combine(FeatureBooleanKind::Unite),
         "SUBTRACT" => unread_combine(FeatureBooleanKind::Subtract),
         "INTERSECT" => unread_combine(FeatureBooleanKind::Intersect),
-        "DATUM_PLANE" | "EXTRACT_DATUM_PLANE" => Definition::Datum(DatumKind::Plane),
-        "DATUM_AXIS" | "EXTRACT_DATUM_AXIS" => Definition::Datum(DatumKind::Axis),
-        "POINT" => Definition::Datum(DatumKind::Point),
-        "DATUM_CSYS" => Definition::Datum(DatumKind::CoordinateSystem),
+        "DATUM_PLANE" | "EXTRACT_DATUM_PLANE" => {
+            Definition::Datum(DatumKind::Plane(sources.datum.plane))
+        }
+        "DATUM_AXIS" | "EXTRACT_DATUM_AXIS" => {
+            Definition::Datum(DatumKind::Axis(sources.datum.axis))
+        }
+        "POINT" => Definition::Datum(DatumKind::Point(sources.datum.point)),
+        "DATUM_CSYS" => Definition::Datum(DatumKind::CoordinateSystem(sources.datum.frame)),
         "BRIDGE_CURVE" => Definition::BridgeCurve,
         "LINE" => Definition::AssociativeLine,
         "EXTRACT_BODY" => Definition::ExtractBody {
@@ -939,6 +953,7 @@ pub(super) fn label_definition(kind: &str, sources: LabelSources<'_>) -> Definit
         "HOLE PACKAGE" => Definition::Hole(hole_package(sources.hole)),
         "RIB" => Definition::Rib,
         "SHELL" => Definition::Shell,
+        "BLEND" => Definition::EdgeBlend,
         "CHAMFER" => Definition::Chamfer,
         "SEW" => Definition::Sew {
             bodies: BodyOperand::Unread,

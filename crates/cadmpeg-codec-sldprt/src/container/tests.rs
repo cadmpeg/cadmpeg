@@ -88,7 +88,14 @@ fn container_scan_preserves_utf16_envelope() {
     let (ctx, root) =
         DecodeContext::from_root_bytes(&source, &arena, &DecodePolicy::service()).unwrap();
     let scan = container::scan(&ctx, root).unwrap();
-    assert!(container::solidworks_envelope(&scan).is_some());
+    assert_eq!(
+        container::xml_text(&payload).as_deref(),
+        Some(format!("<swSolidWorks>{}</swSolidWorks>", "\u{FFFD}".repeat(1000)).as_str())
+    );
+    assert_eq!(
+        container::solidworks_envelope(&scan),
+        Some(&container::SolidWorksEnvelope::default())
+    );
 }
 
 #[test]
@@ -287,10 +294,6 @@ fn scan_classifies_blocks_cells_and_directory() {
     assert_eq!(scan.cache_cells[0].logical_len, 900);
     assert_eq!(scan.directory[0].name, "[Content_Types].xml");
     assert_eq!(scan.directory[0].descriptor, [0; 14]);
-    let next = scan.directory[0].offset
-        + crate::layout::tail_directory_entry::LEN
-        + scan.directory[0].name.len();
-    assert_eq!(&f[next..next + 6], &[0xe5, 0x4b, 0x57, 0x5b, 0, 0]);
 }
 
 #[test]

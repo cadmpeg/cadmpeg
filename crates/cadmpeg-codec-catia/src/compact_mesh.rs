@@ -768,21 +768,7 @@ pub(crate) fn vertex_boxes(ir: &CadIr) -> VertexBoxes {
             bodies: BTreeMap::new(),
         };
     }
-    let regions: HashMap<_, _> = geometry
-        .regions
-        .iter()
-        .map(|region| (&region.id, &region.body))
-        .collect();
-    let shells: HashMap<_, _> = geometry
-        .shells
-        .iter()
-        .filter_map(|shell| Some((&shell.id, *regions.get(&shell.region)?)))
-        .collect();
-    let faces: HashMap<_, _> = geometry
-        .faces
-        .iter()
-        .filter_map(|face| Some((&face.id, *shells.get(&face.shell)?)))
-        .collect();
+    let faces = geometry.body_owners().of_faces(&geometry.faces);
     let loops: HashMap<_, _> = geometry
         .loops
         .iter()

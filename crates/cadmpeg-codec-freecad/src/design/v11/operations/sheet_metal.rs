@@ -18,6 +18,7 @@ use cadmpeg_ir::design::ops::sheet_metal::{
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::design::options::{Thickness, WallSide};
 use cadmpeg_ir::design::regions::chains::{chains, Chain};
+use cadmpeg_ir::index::records::TopologyRecords;
 use cadmpeg_ir::math::point_grid::PointGrid;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::NonNegativeLength;
@@ -328,7 +329,8 @@ fn result(stating: &Stating<'_>) -> Result<Sheet, &'static str> {
     let [body] = outputs else {
         return Err("it stores no single body");
     };
-    Sheet::of(stating.context.geometry, body).ok_or("the body it stores is not read")
+    let records = TopologyRecords::new(stating.context.geometry);
+    Sheet::of(&records, body).ok_or("the body it stores is not read")
 }
 
 #[cfg(test)]

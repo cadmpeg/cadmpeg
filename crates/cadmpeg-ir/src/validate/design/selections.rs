@@ -33,7 +33,6 @@ use super::configurations::check_configuration_ref;
 use super::evaluations::{check_resulting_position, is_stateless};
 use super::index::{DesignIndex, StateAt};
 use super::matching::Matchers;
-use super::names::derived_kinds;
 use super::ops::sketches::check_region_pick;
 use super::records::{DesignRecords, MemberKey, PositionKey};
 use super::states::{Extent, States};
@@ -338,7 +337,7 @@ fn picks_curve(pick: &Picked) -> bool {
     match &pick.target {
         PickTarget::SketchEntity(_) | PickTarget::SpatialSketchEntity(_) => true,
         PickTarget::Entity(name) => {
-            let kinds = derived_kinds(name);
+            let kinds = name.kinds();
             kinds.contains(&NameKind::Curve) || kinds.contains(&NameKind::Edge)
         }
         _ => false,
@@ -551,23 +550,7 @@ pub(in crate::validate) fn selected_bodies<'a>(
             selected
                 .iter()
                 .try_fold(BTreeSet::new(), |mut bodies: BTreeSet<&'a str>, pick| {
-                    if pick.context.is_some() {
-                        return None;
-                    }
-                    let ids: Vec<&str> = match &pick.resolved {
-                        Some(resolved) => resolved.iter().map(EntityRef::id).collect(),
-                        None => match &pick.target {
-                            PickTarget::Entity(name) => {
-                                let matches = matcher.matched(name);
-                                if matches.is_empty() {
-                                    return None;
-                                }
-                                matches.into_iter().collect()
-                            }
-                            _ => return None,
-                        },
-                    };
-                    for id in ids {
+                    for id in matcher.picked(pick)? {
                         let (key, _) = topology.bodies.get_key_value(id)?;
                         bodies.insert(*key);
                     }
@@ -660,14 +643,7 @@ pub(in crate::validate) fn check_process_picks<'a>(
                 if !bodies.iter().all(|id| topology.bodies.contains_key(id)) {
                     continue;
                 }
-                let candidates: Vec<&str> = match &pick.pick.resolved {
-                    Some(resolved) => resolved.iter().map(EntityRef::id).collect(),
-                    None => match &pick.pick.target {
-                        PickTarget::Entity(name) => matcher.matched(name).into_iter().collect(),
-                        _ => Vec::new(),
-                    },
-                };
-                for id in candidates {
+                for id in matcher.picked(pick.pick).unwrap_or_default() {
                     if of_workpiece(topology, &bodies, id) == Some(false) {
                         super::error(
                             findings,

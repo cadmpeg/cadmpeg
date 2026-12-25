@@ -1899,4 +1899,124 @@ mod parallel_tests {
         wrapped.insert(&codec_id, &ns);
         assert_eq!(sorted_json, serde_json::to_string(&wrapped).unwrap());
     }
+
+    #[test]
+    fn native_arena_serializes_once_without_cloning_and_refuses_retained_limit() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        use cadmpeg_core::decode::ResourceDimension;
+        use serde::ser::SerializeMap;
+
+        struct PanicOnClone<'a> {
+            id: &'static str,
+            visits: &'a AtomicUsize,
+        }
+
+        impl Clone for PanicOnClone<'_> {
+            fn clone(&self) -> Self {
+                panic!("native record serialization must not clone inputs");
+            }
+        }
+
+        impl Serialize for PanicOnClone<'_> {
+            fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+                self.visits.fetch_add(1, Ordering::SeqCst);
+                let mut map = serializer.serialize_map(Some(2))?;
+                map.serialize_entry("id", self.id)?;
+                map.serialize_entry("payload", "retained")?;
+                map.end()
+            }
+        }
+
+        let make_ctx = |max_retained_bytes| {
+            let arena = DecodeArena::new();
+            let mut policy = DecodePolicy::service();
+            policy.limits.max_retained_bytes = max_retained_bytes;
+            (arena, policy)
+        };
+        let assert_refused = |err: NativeConvertError| {
+            let CodecError::ResourceLimit(limit) = CodecError::from(err) else {
+                panic!("expected ResourceLimit refusal");
+            };
+            assert_eq!(limit.dimension, ResourceDimension::RetainedBytes);
+            assert_eq!(limit.operation, "serialize native record");
+        };
+
+        let sample_len =
+            u64::try_from(br#"{"id":"test:native:record#00","payload":"retained"}"#.len())
+                .expect("fixture length fits in u64");
+        let ids = [
+            "test:native:record#00",
+            "test:native:record#01",
+            "test:native:record#02",
+            "test:native:record#03",
+            "test:native:record#04",
+        ];
+
+        // 1. arena_from: single pass, no clone, refuses 1 byte short.
+        let serial_visits: Vec<AtomicUsize> =
+            ids[..3].iter().map(|_| AtomicUsize::new(0)).collect();
+        let serial_records: Vec<PanicOnClone<'_>> = ids[..3]
+            .iter()
+            .zip(&serial_visits)
+            .map(|(&id, visits)| PanicOnClone { id, visits })
+            .collect();
+        let total_3 = sample_len * 3;
+        let (arena, policy) = make_ctx(total_3);
+        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+        let built =
+            arena_from(&ctx, serial_records.iter().map(Ok::<_, NativeConvertError>)).unwrap();
+        assert_eq!(built.len(), 3);
+        assert!(serial_visits.iter().all(|v| v.load(Ordering::SeqCst) == 1));
+
+        let (arena, policy) = make_ctx(total_3 - 1);
+        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+        assert_refused(
+            arena_from(&ctx, serial_records.iter().map(Ok::<_, NativeConvertError>)).unwrap_err(),
+        );
+        assert!(serial_visits.iter().all(|v| v.load(Ordering::SeqCst) == 2));
+
+        // 2. NativeNamespace::set_arena: single pass, no clone, refuses 1 byte short.
+        let set_visits: Vec<AtomicUsize> = ids[..3].iter().map(|_| AtomicUsize::new(0)).collect();
+        let set_records: Vec<PanicOnClone<'_>> = ids[..3]
+            .iter()
+            .zip(&set_visits)
+            .map(|(&id, visits)| PanicOnClone { id, visits })
+            .collect();
+        let (arena, policy) = make_ctx(total_3);
+        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+        let mut ns = NativeNamespace::default();
+        ns.set_arena(&ctx, "items", &set_records).unwrap();
+        assert_eq!(ns.arenas()["items"].len(), 3);
+        assert!(set_visits.iter().all(|v| v.load(Ordering::SeqCst) == 1));
+
+        let (arena, policy) = make_ctx(total_3 - 1);
+        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+        assert_refused(ns.set_arena(&ctx, "items", &set_records).unwrap_err());
+        assert!(set_visits.iter().all(|v| v.load(Ordering::SeqCst) == 2));
+
+        // 3. NativeNamespace::set_arena_forked (multi-record chunked): single pass, no clone,
+        //    refuses 1 byte short.
+        let forked_visits: Vec<AtomicUsize> = ids.iter().map(|_| AtomicUsize::new(0)).collect();
+        let forked_records: Vec<PanicOnClone<'_>> = ids
+            .iter()
+            .zip(&forked_visits)
+            .map(|(&id, visits)| PanicOnClone { id, visits })
+            .collect();
+        let total_5 = sample_len * 5;
+        let (arena, policy) = make_ctx(total_5);
+        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+        let mut ns = NativeNamespace::default();
+        ns.set_arena_forked(&ctx, Schedule::at_once(4), "items", &forked_records, 2)
+            .unwrap();
+        assert_eq!(ns.arenas()["items"].len(), 5);
+        assert!(forked_visits.iter().all(|v| v.load(Ordering::SeqCst) == 1));
+
+        let (arena, policy) = make_ctx(total_5 - 1);
+        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+        assert_refused(
+            ns.set_arena_forked(&ctx, Schedule::at_once(4), "items", &forked_records, 2)
+                .unwrap_err(),
+        );
+    }
 }

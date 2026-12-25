@@ -2959,12 +2959,9 @@ impl F3dNative {
                 return false;
             }
             if Self::is_standalone_only_source_backed(arena_name) {
-                records.iter().any(|record| {
-                    record
-                        .id()
-                        .strip_prefix("f3d:")
-                        .is_some_and(|rest| !rest.contains('@'))
-                })
+                records
+                    .iter()
+                    .any(|record| crate::ids::is_root_identity(record.id()))
             } else {
                 true
             }

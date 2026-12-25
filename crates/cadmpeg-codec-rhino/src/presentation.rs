@@ -421,7 +421,6 @@ struct HatchPatternDistanceSettings {
 #[derive(Debug)]
 enum PatternTransferError {
     Framing(FramingError),
-    NativeDocumentUnits,
     UnavailableDocumentUnits,
     UnsupportedHatchUnit(u8),
 }
@@ -442,9 +441,7 @@ impl PatternTransferError {
     const fn cause(&self) -> Cause {
         match self {
             Self::Framing(error) => error.cause(),
-            Self::NativeDocumentUnits
-            | Self::UnavailableDocumentUnits
-            | Self::UnsupportedHatchUnit(_) => Cause::Undecoded,
+            Self::UnavailableDocumentUnits | Self::UnsupportedHatchUnit(_) => Cause::Undecoded,
         }
     }
 }
@@ -453,9 +450,6 @@ impl std::fmt::Display for PatternTransferError {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Framing(error) => error.fmt(formatter),
-            Self::NativeDocumentUnits => {
-                formatter.write_str("document has no physical millimetre binding (native)")
-            }
             Self::UnavailableDocumentUnits => {
                 formatter.write_str("document has no physical millimetre binding (unavailable)")
             }
@@ -470,7 +464,6 @@ impl std::fmt::Display for PatternTransferError {
 fn pattern_document_scale(binding: UnitBinding) -> Result<MillimeterScale, PatternTransferError> {
     match binding {
         UnitBinding::Millimeters(scale) => Ok(scale),
-        UnitBinding::Native => Err(PatternTransferError::NativeDocumentUnits),
         UnitBinding::Unavailable => Err(PatternTransferError::UnavailableDocumentUnits),
     }
 }

@@ -46,7 +46,7 @@ fn a_corner_seam_of_edge_pairs_breaks_no_rule_and_reads_back() {
 fn a_corner_seam_names_at_least_one_corner() {
     assert_finding(
         &with(corner_seam(Vec::new(), None)),
-        "CornerSeam.corners is empty",
+        "design.cornerseam-corners-empty",
     );
 }
 
@@ -55,12 +55,12 @@ fn each_corner_seam_selection_picks_one_edge() {
     let face = named(vec![entity(NameKind::Face, 1)]);
     assert_finding(
         &with(corner_seam(vec![[edge(1), face]], None)),
-        "CornerSeam.corners picks other than one edge",
+        "design.picks-other-one",
     );
     let two = named(vec![entity(NameKind::Edge, 2), entity(NameKind::Edge, 3)]);
     assert_finding(
         &with(corner_seam(vec![[edge(1), two]], None)),
-        "CornerSeam.corners picks other than one edge",
+        "design.picks-other-one",
     );
 }
 
@@ -68,7 +68,7 @@ fn each_corner_seam_selection_picks_one_edge() {
 fn a_corner_seam_corner_joins_two_edges() {
     assert_finding(
         &with(corner_seam(vec![[edge(1), edge(1)]], None)),
-        "a CornerSeam corner's two selections are one",
+        "design.cornerseam-corner-two-selections-one",
     );
 }
 
@@ -76,6 +76,6 @@ fn a_corner_seam_corner_joins_two_edges() {
 fn a_corner_seam_rule_is_a_rule_of_its_scope() {
     assert_finding(
         &with(corner_seam(vec![[edge(1), edge(2)]], Some("absent"))),
-        "is no rule of the feature's scope",
+        "design.sheet-metal-rule-no-rule-feature",
     );
 }

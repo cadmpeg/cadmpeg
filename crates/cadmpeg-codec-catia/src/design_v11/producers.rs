@@ -115,21 +115,12 @@ fn body_tags(geometry: &Topology) -> Vec<HashSet<u32>> {
         .enumerate()
         .map(|(at, body)| (&body.id, at))
         .collect::<HashMap<_, _>>();
-    let regions = geometry
-        .regions
-        .iter()
-        .filter_map(|region| Some((&region.id, *bodies.get(&region.body)?)))
-        .collect::<HashMap<_, _>>();
-    let shells = geometry
-        .shells
-        .iter()
-        .filter_map(|shell| Some((&shell.id, *regions.get(&shell.region)?)))
-        .collect::<HashMap<_, _>>();
+    let owners = geometry.body_owners();
     let mut tags = vec![HashSet::new(); geometry.bodies.len()];
     let mut holders = HashMap::new();
     let mut unread = HashSet::new();
     for (face, tag) in face_tags(geometry) {
-        let Some(&body) = shells.get(&face.shell) else {
+        let Some(&body) = owners.of_face(face).and_then(|body| bodies.get(body)) else {
             continue;
         };
         let Some(tag) = tag else {
