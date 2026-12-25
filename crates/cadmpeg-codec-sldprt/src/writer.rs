@@ -94,6 +94,7 @@ pub(crate) fn emitter_profile(
         refused_body_kinds: &[BodyKind::Wire, BodyKind::General],
         color_attribute_family: "SDL/TYSA_COLOUR",
         color_attribute_code: 8001,
+        inherited_face_colours: false,
         product_label: XT_PRODUCT_LABEL,
         derived_seam_curve_prefix: Some(DERIVED_SEAM_CURVE_PREFIX),
         line_edge_trims: false,
@@ -594,8 +595,7 @@ pub(crate) fn write_semantic_with_records(
     } else {
         false
     };
-    let (objects, units) =
-        metadata_payloads(ir, length_scale, replay_swobjects, &mut unwritten, &mut cut);
+    let (objects, units) = metadata_payloads(ir, length_scale, replay_swobjects, &mut unwritten);
     if replay_swobjects {
         generated_partition_sections
             .extend(retained_swobjects.iter().map(|(name, _)| name.clone()));
@@ -608,6 +608,7 @@ pub(crate) fn write_semantic_with_records(
         }
         cut.extend(materials.cut);
         losses.extend(materials.omitted);
+        losses.extend(materials.opaque);
         if !objects.is_empty() {
             sections.push(("SWObjects/DocumentMetadata".into(), objects));
         }
@@ -1548,6 +1549,13 @@ fn push_partition(
         .losses
         .extend(reduce::opaque_carriers(&writable.opaque));
     generated
+        .losses
+        .extend(cadmpeg_ir::codec::write::value_unwritable(
+            "SLDPRT",
+            "states a face colour as red, green and blue and writes each of these faces opaque",
+            profile.faces_without_opacity(&writable.ir),
+        ));
+    generated
         .sections
         .push((format!("Contents/Config-{index}-Partition"), stream));
     Ok(())
@@ -2154,7 +2162,7 @@ fn patch_retained_swobjects_metadata(
 /// Write `attribute` into its retained record at `offset` of `payload`, or
 /// leave the record untouched and say why it was not written.
 fn patch_retained_record(
-    payload: &mut Vec<u8>,
+    payload: &mut [u8],
     offset: usize,
     attribute: &cadmpeg_ir::attributes::SourceAttribute,
     length_scale: f64,
@@ -2166,15 +2174,9 @@ fn patch_retained_record(
     {
         return Ok(());
     }
-    // The retained record's token and unit-name marker are checked once
-    // the values have the record's shape and before they are admitted.
-    let retained = |token: &'static [u8]| {
-        require_token(payload, offset, token)?;
-        if token == UNIT_NAME_TOKEN {
-            resident_unit_name_len(payload, offset + token.len())?;
-        }
-        Ok(())
-    };
+    // The retained record's token is checked once the values have the
+    // record's shape and before they are admitted.
+    let retained = |token: &'static [u8]| require_token(payload, offset, token);
     let mismatch = |_: CodecError| Unwritten::RetainedMismatch;
     match MetadataRecord::project(attribute, length_scale, retained)? {
         MetadataRecord::BoundingEnvelope(values) => {
@@ -2280,29 +2282,6 @@ fn patch_retained_record(
             overwrite_bytes(payload, resident.body_offset, &first_word.to_le_bytes())
                 .map_err(mismatch)
         }
-        MetadataRecord::SourceLinearUnitName {
-            units,
-            byte_len,
-            cut,
-        } => {
-            if cut.is_some() {
-                return Err(Unwritten::Unrepresentable);
-            }
-            let marker = offset + UNIT_NAME_TOKEN.len();
-            let old_len = resident_unit_name_len(payload, marker).map_err(mismatch)?;
-            if usize::from(byte_len) != old_len {
-                // The writer cannot resize a retained unit name.
-                return Err(Unwritten::NoSerializer);
-            }
-            let end = marker
-                .checked_add(4 + old_len)
-                .filter(|end| *end <= payload.len())
-                .ok_or(Unwritten::RetainedMismatch)?;
-            let mut replacement = vec![0xff, 0xfe, 0xff, byte_len];
-            replacement.extend(units.into_iter().flat_map(u16::to_le_bytes));
-            payload.splice(marker..end, replacement);
-            Ok(())
-        }
         MetadataRecord::SourceLinearUnitCode(_) => Err(Unwritten::NoSerializer),
     }
 }
@@ -2346,18 +2325,6 @@ fn patch_retained_metadata_reals(
     Ok(())
 }
 
-/// The byte length of the retained unit name after its marker at `marker`.
-fn resident_unit_name_len(payload: &[u8], marker: usize) -> Result<usize, CodecError> {
-    if payload.get(marker..marker + 3) != Some(&[0xff, 0xfe, 0xff]) {
-        return Err(CodecError::Malformed(
-            "retained SLDPRT unit-name marker does not match its provenance".into(),
-        ));
-    }
-    Ok(usize::from(*payload.get(marker + 3).ok_or_else(|| {
-        CodecError::Malformed("truncated retained SLDPRT unit name".into())
-    })?))
-}
-
 fn require_token(payload: &[u8], offset: usize, token: &[u8]) -> Result<(), CodecError> {
     if payload.get(offset..offset + token.len()) == Some(token) {
         Ok(())
@@ -2396,7 +2363,8 @@ fn patch_active_configuration_xml(
         Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
         Err(_) => return Ok(Ok(None)),
     };
-    Ok(active_configuration_patched(&document, &text, name))
+    Ok(active_configuration_patched(&document, &text, name)
+        .map(|patched| patched.map(|text| crate::container::xml_bytes(payload, &text))))
 }
 
 /// `text`, parsed as `document`, with `name` as its active configuration
@@ -2405,7 +2373,7 @@ fn active_configuration_patched(
     document: &XmlDocument<'_>,
     text: &str,
     name: &str,
-) -> Result<Option<Vec<u8>>, &'static str> {
+) -> Result<Option<String>, &'static str> {
     if document.root_element().tag_name().name() != "swSolidWorks" {
         return Ok(None);
     }
@@ -2433,7 +2401,7 @@ fn active_configuration_patched(
     push_xml(&mut output, name, XmlPlace::Attribute);
     output.push('"');
     output.push_str(&text[range.end..]);
-    Ok(Some(output.into_bytes()))
+    Ok(Some(output))
 }
 
 /// A feature-input object name: a `CString` whose u8 count counts UTF-16
@@ -2441,17 +2409,12 @@ fn active_configuration_patched(
 const FEATURE_INPUT_OBJECT_NAME: TextCapacity =
     TextCapacity::new("feature-input object name", TextUnit::Utf16CodeUnit, 255);
 
-/// The resident unit name of `moLengthUserUnits_c`: a u8 byte count of
-/// UTF-16 code units.
-const UNIT_NAME: TextCapacity = TextCapacity::new("unit name", TextUnit::Utf16CodeUnit, 127);
-
 /// Every text field this writer fits to its width (§3.4). The widths test
 /// checks each against its stored count.
 #[cfg(test)]
 pub(crate) const CAPACITY_FIELDS: &[TextCapacity] = &[
     materials::MATERIAL_NAME,
     FEATURE_INPUT_OBJECT_NAME,
-    UNIT_NAME,
     crate::resolved_features::write_prepare::GENERATED_NAME,
 ];
 
@@ -2545,48 +2508,32 @@ fn resolved_feature_payload(
     ctx: &DecodeContext<'_>,
     linear: cadmpeg_ir::scalar::PositiveLength,
 ) -> Result<Vec<u8>, CodecError> {
+    use crate::native::lanes::{self, Difference};
+
     const MARKER: &[u8] = &[0xff, 0xff, 0x1f, 0x00, 0x03];
-    let expected_classes =
-        crate::resolved_features::names::class_declarations(&lane.native_payload, &lane.id)?;
-    if lane.classes != expected_classes {
-        return Err(CodecError::NotImplemented(format!(
-            "feature-input lane {} has edited class declarations",
+    let edited = |difference: Difference| {
+        let records = match difference {
+            // An object-name record states the payload bytes at its offset, the
+            // value included.
+            Difference::NameValue(detail) => {
+                return CodecError::malformed(format_args!(
+                    "feature-input name value does not match its native payload: {detail}"
+                ))
+            }
+            Difference::Classes => "class declarations",
+            Difference::NameStructure => "object-name structure",
+            Difference::Scalars(_) => "named scalars",
+            Difference::RelationBindings => "relation bindings",
+            Difference::RelationInstances => "relation instances",
+            Difference::References => "reference cells",
+        };
+        CodecError::NotImplemented(format!(
+            "feature-input lane {} has edited {records}",
             lane.id
-        )));
-    }
-    // Every field of an object-name record, the value included, states the
-    // payload bytes at `offset`.
-    let expected_names =
-        crate::resolved_features::names::object_names(ctx, &lane.native_payload, &lane.id)?;
-    if lane.names.len() != expected_names.len()
-        || lane
-            .names
-            .iter()
-            .zip(&expected_names)
-            .any(|(actual, expected)| {
-                actual.id != expected.id
-                    || actual.parent != expected.parent
-                    || actual.ordinal != expected.ordinal
-                    || actual.offset != expected.offset
-                    || actual.object_id != expected.object_id
-            })
-    {
-        return Err(CodecError::NotImplemented(format!(
-            "feature-input lane {} has edited object-name structure",
-            lane.id
-        )));
-    }
-    if let Some((index, actual, expected)) =
-        lane.names.iter().zip(&expected_names).enumerate().find_map(
-            |(index, (actual, expected))| {
-                (actual.value != expected.value).then_some((index, actual, expected))
-            },
-        )
-    {
-        return Err(CodecError::malformed(format_args!(
-            "feature-input name value does not match its native payload: lane {} name {index} states {:?}, its payload states {:?}",
-            lane.id, actual.value, expected.value
-        )));
+        ))
+    };
+    if let Some(difference) = lanes::declared_difference(lane) {
+        return Err(edited(difference));
     }
     let mut expected_lane = lane.clone();
     // Reconstruct marker identities from bytes before binding history ownership.
@@ -2595,22 +2542,7 @@ fn resolved_feature_payload(
         &lane.native_payload,
         &lane.id,
     )?;
-    expected_lane.scalars = crate::resolved_features::scalars::named_scalars(
-        &lane.native_payload,
-        &lane.id,
-        &lane.names,
-    )?;
-    crate::resolved_features::parameter_classes::recover_lane_real_cells(&mut expected_lane);
-    expected_lane.relation_bindings = crate::resolved_features::markers::relation_bindings(
-        &lane.id,
-        &lane.classes,
-        &expected_lane.scalars,
-        &[],
-    )?;
-    expected_lane.references = crate::resolved_features::markers::reference_cells(
-        &expected_lane.scalars,
-        &expected_lane.classes,
-    )?;
+    lanes::derive_scalar_records(&mut expected_lane)?;
     crate::resolved_features::bindings::bind_scalar_operands_beside(
         ctx,
         histories,
@@ -2618,32 +2550,8 @@ fn resolved_feature_payload(
         beside,
         linear,
     )?;
-    if !crate::resolved_features::scalars::scalar_indices_match(
-        &lane.scalars,
-        &expected_lane.scalars,
-    ) {
-        return Err(CodecError::NotImplemented(format!(
-            "feature-input lane {} has edited named scalars",
-            lane.id
-        )));
-    }
-    if lane.relation_bindings != expected_lane.relation_bindings {
-        return Err(CodecError::NotImplemented(format!(
-            "feature-input lane {} has edited relation bindings",
-            lane.id
-        )));
-    }
-    if lane.relation_instances != expected_lane.relation_instances {
-        return Err(CodecError::NotImplemented(format!(
-            "feature-input lane {} has edited relation instances",
-            lane.id
-        )));
-    }
-    if lane.references != expected_lane.references {
-        return Err(CodecError::NotImplemented(format!(
-            "feature-input lane {} has edited reference cells",
-            lane.id
-        )));
+    if let Some(difference) = lanes::derived_difference(lane, &expected_lane) {
+        return Err(edited(difference));
     }
     if lane.sketch_entities.len() != expected_lane.sketch_entities.len() {
         return Err(CodecError::NotImplemented(format!(
@@ -2876,7 +2784,6 @@ const BOUNDING_ENVELOPE_TOKEN: &[u8] = b"moBBoxCenterData_c";
 const DEFAULT_REFERENCE_PLANE_TOKEN: &[u8] = b"moDefaultRefPlnData_c";
 const TRANSFORMED_REFERENCE_PLANE_TOKEN: &[u8] = b"moTransRefPlaneData_c";
 const PART_RECORD_TOKEN: &[u8] = b"moPart_c";
-const UNIT_NAME_TOKEN: &[u8] = b"moLengthUserUnits_c";
 
 /// One `SWObjects` metadata attribute admitted for writing. Its values have
 /// the shape the record states, and each length, multiplied into source
@@ -2899,13 +2806,6 @@ enum MetadataRecord {
     },
     /// Source linear unit code.
     SourceLinearUnitCode(i64),
-    /// A non-empty UTF-16 unit name and its byte length.
-    SourceLinearUnitName {
-        units: Vec<u16>,
-        byte_len: u8,
-        /// The `export:value.unwritable` entry when the name was cut.
-        cut: Option<String>,
-    },
 }
 
 impl MetadataRecord {
@@ -3002,24 +2902,6 @@ impl MetadataRecord {
                 };
                 Self::SourceLinearUnitCode(*code)
             }
-            "source_linear_unit_name" => {
-                let [Some(AttributeValue::String(name))] = values else {
-                    return Err(invalid);
-                };
-                retained(UNIT_NAME_TOKEN)?;
-                let fitted = UNIT_NAME.fit(name);
-                if fitted.units == 0 {
-                    return Err(invalid);
-                }
-                let units = fitted.text.encode_utf16().collect::<Vec<_>>();
-                // The resident u16 vector occupies two bytes per unit.
-                let byte_len = u8::try_from(units.len() * 2).map_err(|_| Unwritten::TooWide)?;
-                Self::SourceLinearUnitName {
-                    units,
-                    byte_len,
-                    cut: fitted.unwritable_entry(attribute.id.as_str()),
-                }
-            }
             _ => return Err(Unwritten::UnknownName),
         })
     }
@@ -3084,7 +2966,6 @@ fn metadata_payloads(
     length_scale: f64,
     retained_swobjects: bool,
     unwritten: &mut UnwrittenAttributes,
-    cut: &mut Vec<String>,
 ) -> (Vec<u8>, Option<Vec<u8>>) {
     let mut objects = Vec::new();
     let mut unit_code = None;
@@ -3120,16 +3001,6 @@ fn metadata_payloads(
                 | MetadataRecord::PartRecord { .. },
             ) => unwritten.record(id, Unwritten::NoSerializer, Held::Nothing),
             Ok(MetadataRecord::SourceLinearUnitCode(code)) => unit_code = Some(code),
-            Ok(MetadataRecord::SourceLinearUnitName {
-                units,
-                byte_len,
-                cut: name_cut,
-            }) => {
-                cut.extend(name_cut);
-                objects.extend_from_slice(UNIT_NAME_TOKEN);
-                objects.extend_from_slice(&[0xff, 0xfe, 0xff, byte_len]);
-                objects.extend(units.into_iter().flat_map(u16::to_le_bytes));
-            }
             Err(reason) => unwritten.record(id, reason, Held::Nothing),
         }
     }

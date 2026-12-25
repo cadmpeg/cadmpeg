@@ -265,7 +265,7 @@ pub(crate) fn strip_diameter_modifier(expression: &str) -> Option<&str> {
         .or_else(|| expression.strip_prefix("&lt;MOD-DIAM&gt;"))
 }
 
-fn strip_radius_modifier(expression: &str) -> Option<&str> {
+pub(crate) fn strip_radius_modifier(expression: &str) -> Option<&str> {
     let expression = expression.trim();
     expression
         .strip_prefix("<MOD-RHO>")

@@ -6,50 +6,103 @@ use crate::resolved_features::bindings::finalize_lane_bindings;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_ir::scalar::PositiveLength;
 
+/// A record list of a lane that states something else than the payload of the
+/// lane.
+pub(crate) enum Difference {
+    Classes,
+    NameStructure,
+    /// The lane, the name, and its stated and its stored value.
+    NameValue(String),
+    /// The first scalar that differs, or the two counts.
+    Scalars(String),
+    RelationBindings,
+    RelationInstances,
+    References,
+}
+
+impl Difference {
+    /// The refusal of a stored lane that makes a false statement about its
+    /// payload.
+    fn refusal(self) -> cadmpeg_ir::NativeConvertError {
+        let message = match self {
+            Self::Classes => "class index does not match its native payload".into(),
+            Self::NameStructure => "name structure does not match its native payload".into(),
+            Self::NameValue(detail) => {
+                format!("name value does not match its native payload: {detail}")
+            }
+            Self::Scalars(detail) => {
+                format!("scalar index does not match its native payload: {detail}")
+            }
+            Self::RelationBindings => "relation bindings do not match the native payload".into(),
+            Self::RelationInstances => "relation instances do not match the native payload".into(),
+            Self::References => "reference index does not match its native payload".into(),
+        };
+        cadmpeg_ir::NativeConvertError::InvalidOwner(format!("SolidWorks feature-input {message}"))
+    }
+}
+
+/// The first of the class and name records of `lane` that differs from the
+/// payload. Every field of an object-name record, the value included, states
+/// the payload bytes at `offset`; a rename is a write-side input, never an
+/// edit of a stored lane.
+pub(crate) fn declared_difference(lane: &FeatureInputLane) -> Option<Difference> {
+    use crate::resolved_features::names;
+
+    let payload = &lane.native_payload;
+    if !names::class_declarations_match(payload, &lane.id, &lane.classes) {
+        return Some(Difference::Classes);
+    }
+    if !names::object_names_structure_match(payload, &lane.id, &lane.names) {
+        return Some(Difference::NameStructure);
+    }
+    let (index, actual, units) = names::first_object_name_value_mismatch(payload, &lane.names)?;
+    let expected = char::decode_utf16(crate::framed_string::utf16_units(units))
+        .filter_map(Result::ok)
+        .collect::<String>();
+    Some(Difference::NameValue(format!(
+        "lane {} name {index} states {:?}, its payload states {expected:?}",
+        lane.id, actual.value
+    )))
+}
+
+/// The first record list of `lane` that differs from the list of `expected`,
+/// the lane with the records that its payload gives.
+pub(crate) fn derived_difference(
+    lane: &FeatureInputLane,
+    expected: &FeatureInputLane,
+) -> Option<Difference> {
+    use crate::resolved_features::scalars::scalar_indices_match;
+
+    if !scalar_indices_match(&lane.scalars, &expected.scalars) {
+        let differing = lane
+            .scalars
+            .iter()
+            .zip(&expected.scalars)
+            .find(|&(actual, expected)| {
+                !scalar_indices_match(std::slice::from_ref(actual), std::slice::from_ref(expected))
+            });
+        return Some(Difference::Scalars(match differing {
+            Some((actual, expected)) => format!("{actual:?} != {expected:?}"),
+            None => format!("count {} != {}", lane.scalars.len(), expected.scalars.len()),
+        }));
+    }
+    if lane.relation_bindings != expected.relation_bindings {
+        return Some(Difference::RelationBindings);
+    }
+    if lane.relation_instances != expected.relation_instances {
+        return Some(Difference::RelationInstances);
+    }
+    (lane.references != expected.references).then_some(Difference::References)
+}
+
 pub(super) fn admit(
     native: &SldprtNative,
     ctx: &DecodeContext<'_>,
     linear: PositiveLength,
 ) -> Result<(), cadmpeg_ir::NativeConvertError> {
     for lane in &native.feature_input_lanes {
-        if !crate::resolved_features::names::class_declarations_match(
-            &lane.native_payload,
-            &lane.id,
-            &lane.classes,
-        ) {
-            return Err(cadmpeg_ir::NativeConvertError::InvalidOwner(
-                "SolidWorks feature-input class index does not match its native payload".into(),
-            ));
-        }
-        // Every field of an object-name record, the value included, states the
-        // payload bytes at `offset`. A rename is a write-side input, never an
-        // edit of a stored lane, so any disagreement here is a false statement
-        // about the payload and is refused.
-        if !crate::resolved_features::names::object_names_structure_match(
-            &lane.native_payload,
-            &lane.id,
-            &lane.names,
-        ) {
-            return Err(cadmpeg_ir::NativeConvertError::InvalidOwner(
-                "SolidWorks feature-input name structure does not match its native payload".into(),
-            ));
-        }
-        if let Some((index, actual, expected_units)) =
-            crate::resolved_features::names::first_object_name_value_mismatch(
-                &lane.native_payload,
-                &lane.names,
-            )
-        {
-            let expected: String = std::char::decode_utf16(
-                crate::resolved_features::names::utf16_units(expected_units),
-            )
-            .filter_map(Result::ok)
-            .collect();
-            return Err(cadmpeg_ir::NativeConvertError::InvalidOwner(format!(
-                "SolidWorks feature-input name value does not match its native payload: \
-                 lane {} name {index} states {:?}, its payload states {:?}",
-                lane.id, actual.value, expected
-            )));
+        if let Some(difference) = declared_difference(lane) {
+            return Err(difference.refusal());
         }
         let mut entities = lane.sketch_entities.iter();
         for (index, position) in (0..lane.native_payload.len())
@@ -86,50 +139,8 @@ pub(super) fn admit(
     }
     let expected = expected_lanes(ctx, native, linear)?;
     for (lane, expected_lane) in expected {
-        if !crate::resolved_features::scalars::scalar_indices_match(
-            &lane.scalars,
-            &expected_lane.scalars,
-        ) {
-            let mismatch =
-                lane.scalars
-                    .iter()
-                    .zip(&expected_lane.scalars)
-                    .find(|(actual, expected)| {
-                        !crate::resolved_features::scalars::scalar_indices_match(
-                            std::slice::from_ref(actual),
-                            std::slice::from_ref(expected),
-                        )
-                    });
-            return match mismatch {
-                Some((actual, expected)) => {
-                    Err(cadmpeg_ir::NativeConvertError::InvalidOwner(format!(
-                        "SolidWorks feature-input scalar index does not match its native payload: \
-                         {actual:?} != {expected:?}"
-                    )))
-                }
-                None => Err(cadmpeg_ir::NativeConvertError::InvalidOwner(format!(
-                    "SolidWorks feature-input scalar index does not match its native payload: \
-                     count {} != {}",
-                    lane.scalars.len(),
-                    expected_lane.scalars.len()
-                ))),
-            };
-        }
-        if lane.relation_bindings != expected_lane.relation_bindings {
-            return Err(cadmpeg_ir::NativeConvertError::InvalidOwner(
-                "SolidWorks feature-input relation bindings do not match the native payload".into(),
-            ));
-        }
-        if lane.relation_instances != expected_lane.relation_instances {
-            return Err(cadmpeg_ir::NativeConvertError::InvalidOwner(
-                "SolidWorks feature-input relation instances do not match the native payload"
-                    .into(),
-            ));
-        }
-        if lane.references != expected_lane.references {
-            return Err(cadmpeg_ir::NativeConvertError::InvalidOwner(
-                "SolidWorks feature-input reference index does not match its native payload".into(),
-            ));
+        if let Some(difference) = derived_difference(lane, &expected_lane) {
+            return Err(difference.refusal());
         }
     }
     Ok(())
@@ -158,12 +169,7 @@ pub(crate) fn expected_lanes<'a>(
         .iter_mut()
         .chain(&mut expected_supplemental_lanes)
     {
-        let scalars = crate::resolved_features::scalars::named_scalars(
-            &lane.native_payload,
-            &lane.id,
-            &lane.names,
-        )?;
-        rebuild_scalar_relations(lane, scalars)?;
+        derive_scalar_records(lane)?;
     }
     Ok(expected_lane_pairs_impl(
         native,
@@ -241,11 +247,17 @@ fn expected_lane_pairs_impl<'a>(
         ))
 }
 
-fn rebuild_scalar_relations(
+/// Gives `lane` the scalars, the relation bindings and the reference cells that
+/// its payload, its names and its classes state, before the scalar operands
+/// are bound.
+pub(crate) fn derive_scalar_records(
     lane: &mut FeatureInputLane,
-    scalars: Vec<crate::records::FeatureInputScalar>,
-) -> Result<(), cadmpeg_ir::NativeConvertError> {
-    lane.scalars = scalars;
+) -> Result<(), cadmpeg_core::CodecError> {
+    lane.scalars = crate::resolved_features::scalars::named_scalars(
+        &lane.native_payload,
+        &lane.id,
+        &lane.names,
+    )?;
     crate::resolved_features::parameter_classes::recover_lane_real_cells(lane);
     lane.relation_bindings = crate::resolved_features::markers::relation_bindings(
         &lane.id,
