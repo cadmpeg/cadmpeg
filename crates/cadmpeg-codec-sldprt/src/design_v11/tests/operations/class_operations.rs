@@ -1142,3 +1142,51 @@ fn a_fillet_has_one_set_for_each_radius_dimension_of_its_edges() {
         assert_eq!(counts.collect::<Vec<_>>(), sizes);
     }
 }
+
+/// A solid loft after a body states in one word whether it merges its result.
+/// Without a known word the operation is unread.
+#[test]
+fn the_merge_word_of_a_loft_states_its_operation() {
+    use cadmpeg_ir::design::options::{Boolean, BooleanOp};
+
+    let ir = part_with_history(
+        br#"<Keywords Name="Part"><Extrusion Name="Boss" id="42"/><Feature Name="Loft1" id="44"/></Keywords>"#,
+        &[("moExtrusion_c", "Boss", 42), ("moBlend_c", "Loft1", 44)],
+    );
+    let native = crate::test_support::native::sldprt_native(&ir);
+    let lane = &native.feature_input_lanes[0];
+    for (word, joins) in [
+        (Some(0), Some(false)),
+        (Some(1), Some(true)),
+        (Some(2), Some(true)),
+        (Some(3), None),
+        (None, None),
+    ] {
+        let mut exact = ExactProfiles::default();
+        let merges = word.map(|word| ("Loft1".to_owned(), word));
+        exact.insert_loft_merges(&lane.id, merges.into_iter().collect());
+        let mut objects = objects(&native.feature_histories, &native.feature_input_lanes);
+        objects.witnessed.exact_profiles = &exact;
+        let (timeline, _, typed) = typed_timeline_with(&ir, &native, None, objects);
+        let feature = timeline_feature(&timeline, "Loft1");
+        let Operation::Loft(loft) = &feature.definition.operation else {
+            panic!("expected a loft")
+        };
+        let stated = loft.output.boolean.as_ref().map(|boolean| match boolean {
+            Boolean::NewBody => false,
+            Boolean::Apply { op, .. } => {
+                assert_eq!(*op, BooleanOp::Join);
+                true
+            }
+        });
+        assert_eq!(stated, joins, "{word:?}");
+        let code = crate::loss::SldprtLossCode::DesignOperandUnread.kind();
+        let notes = typed.operations.iter().filter(|note| note.code == code);
+        let mut clauses = notes.flat_map(|note| note.message.split(';'));
+        let unread = clauses.any(|clause| {
+            clause.contains("how the result combines with the bodies")
+                && clause.contains(feature.id.as_str())
+        });
+        assert_eq!(unread, joins.is_none(), "{word:?}");
+    }
+}

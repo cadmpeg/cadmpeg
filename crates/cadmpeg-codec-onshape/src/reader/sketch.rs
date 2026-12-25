@@ -1359,8 +1359,8 @@ fn constraint_row(
                     value,
                 },
                 "DISTANCE" => 'distance: {
-                    let mut first = locus("localFirst")?;
-                    let mut second = locus("localSecond")?;
+                    let first = locus("localFirst")?;
+                    let second = locus("localSecond")?;
                     let direction = match parameter(constraint, "direction") {
                         Ok(row) => row
                             .get("value")
@@ -1374,14 +1374,7 @@ fn constraint_row(
                         "VERTICAL" => Some(false),
                         _ => break 'distance Relation::UnsupportedDistance,
                     };
-                    if let Some(horizontal) = axis {
-                        let a = locus_position(&first, entities)?;
-                        let b = locus_position(&second, entities)?;
-                        let delta = if horizontal { b.u - a.u } else { b.v - a.v };
-                        if delta < 0.0 {
-                            std::mem::swap(&mut first, &mut second);
-                        }
-                    } else {
+                    if axis.is_none() {
                         for operand in [&first, &second] {
                             if operand.kind == LocusKind::Entity
                                 && (parameter(constraint, "halfSpace0").is_ok()

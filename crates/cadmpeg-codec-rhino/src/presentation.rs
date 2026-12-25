@@ -1587,33 +1587,6 @@ fn parse_physically_based_material(
     })
 }
 
-fn parse_uuid_text(value: &str) -> Option<Uuid> {
-    let mut bytes = [0_u8; 16];
-    let mut nibble = None;
-    let mut index = 0;
-    for byte in value.bytes() {
-        if byte == b'-' {
-            continue;
-        }
-        let value = match byte {
-            b'0'..=b'9' => byte - b'0',
-            b'a'..=b'f' => byte - b'a' + 10,
-            b'A'..=b'F' => byte - b'A' + 10,
-            _ => return None,
-        };
-        if let Some(high) = nibble.take() {
-            if index == bytes.len() {
-                return None;
-            }
-            bytes[index] = (high << 4) | value;
-            index += 1;
-        } else {
-            nibble = Some(value);
-        }
-    }
-    (index == bytes.len() && nibble.is_none()).then_some(Uuid::from_canonical(bytes))
-}
-
 fn parse_legacy_rdk_material_instance_id(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     data: &[u8],
@@ -1711,7 +1684,7 @@ fn classify_rdk_material_payload(
             "legacy RDK material has no instance-id attribute",
         )
     })?;
-    let instance_id = parse_uuid_text(instance_id).ok_or_else(|| {
+    let instance_id = Uuid::from_text(instance_id).ok_or_else(|| {
         FramingError::structural(
             payload_range.start,
             "legacy RDK material instance-id is not a UUID",
