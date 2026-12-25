@@ -874,6 +874,9 @@ pub(super) fn eligibility(
     Ok((stateless || role == Role::Inert, role))
 }
 
+/// Whether the feature `feature` places occurrences and creates each of them:
+/// none is in `placed`, which holds those that the earlier features of the
+/// timeline place and takes those of this one. An insert that keeps members
 /// it does not join to occurrences does not state all that it creates, and a
 /// cut-and-paste gives an occurrence another owner. The `Remove` of a
 /// component, a derive context, and a mesh import place none and move none.
