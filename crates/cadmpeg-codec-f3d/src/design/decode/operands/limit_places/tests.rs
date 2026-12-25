@@ -169,6 +169,16 @@ fn a_recipe_selection_of_each_version_names_its_context() {
 /// The places that the group 43 of the scope reads from a locator through
 /// `KEYS`, 7 mm above the root, and a locator through `source`.
 fn profile_places(role: u64, source: &[&str]) -> (DesignConstructionOperandGroup, GroupPlaces) {
+    group_places(role, source, false)
+}
+
+/// As [`profile_places`], for an operand group of a scope that places all of
+/// them where `operand`.
+fn group_places(
+    role: u64,
+    source: &[&str],
+    operand: bool,
+) -> (DesignConstructionOperandGroup, GroupPlaces) {
     let mut bytes = locator_at(100, 5, Some(0.7), &KEYS);
     bytes.extend(locator_at(103, 5, None, source));
     let mut wire =
@@ -179,7 +189,7 @@ fn profile_places(role: u64, source: &[&str]) -> (DesignConstructionOperandGroup
         .map(|value| Located { value, offset: 0 })
         .to_vec();
     let mut places = GroupPlaces::default();
-    reader(&bytes).group(&group, &mut places);
+    reader(&bytes).group(&group, operand, &mut places);
     (group, places)
 }
 
@@ -219,6 +229,59 @@ fn a_profile_of_the_component_of_its_extrude_and_a_body_group_name_no_places() {
         let (_, places) = profile_places(role, source);
         assert!(places.limits.is_empty() && places.profiles.is_empty());
     }
+}
+
+#[test]
+fn an_axis_group_names_its_components_on_a_revolve_alone() {
+    let axis = 0x21 << 32;
+    let (group, places) = group_places(axis, &[], true);
+    let states = |kind: DesignFeatureKind| {
+        let mut scopes = [DesignParameterScope::empty(
+            "f3d:test:scope#40",
+            kind,
+            SCOPE,
+        )];
+        let profiles = places.profiles.clone();
+        state_profiles(&mut scopes, std::slice::from_ref(&group), profiles);
+        scopes[0].operand_places.clone()
+    };
+    let held = states(DesignFeatureKind::Revolve);
+    let [held] = held.as_slice() else {
+        panic!("the places of one group")
+    };
+    assert_eq!(held.group_record_index, 43);
+    assert_eq!((held.own.keys.len(), held.source.keys.len()), (2, 0));
+    assert!(states(DesignFeatureKind::Fillet).is_empty());
+    assert!(profile_places(axis, &[]).1.profiles.is_empty());
+}
+
+#[test]
+fn two_locators_of_one_occurrence_path_name_no_places() {
+    let mut bytes = locator_at(100, 5, Some(0.7), &KEYS);
+    let own = reader(&bytes).place(SCOPE, 100).unwrap();
+    let mut second = locator_at(103, 5, None, &KEYS);
+    let [old, new] = [COMPONENT, ROOT].map(|text| {
+        let mut held = Vec::new();
+        lp_utf16(&mut held, text);
+        held
+    });
+    let at = second
+        .windows(old.len())
+        .position(|held| held == old)
+        .unwrap();
+    second[at..at + new.len()].copy_from_slice(&new);
+    bytes.extend(second);
+    let source = reader(&bytes).place(SCOPE, 103).unwrap();
+    assert_ne!(own.context, source.context);
+    assert_eq!(own.place.keys, source.place.keys);
+
+    let (mut group, _) = profile_places(0x41 << 32, &[]);
+    group.frame.auxiliary_records = [100, 103]
+        .map(|value| Located { value, offset: 0 })
+        .to_vec();
+    let mut places = GroupPlaces::default();
+    reader(&bytes).group(&group, false, &mut places);
+    assert!(places.limits.is_empty() && places.profiles.is_empty());
 }
 
 #[test]

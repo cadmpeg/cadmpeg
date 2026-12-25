@@ -1374,6 +1374,10 @@ pub(crate) struct DesignParameterScope {
     /// Resolved profile selections for construction operand groups (e.g. Loft sections).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) group_profiles: Vec<super::swept_selection::DesignGroupProfile>,
+    /// The components of each operand group that selects in another component,
+    /// on a scope that sweeps a profile and is no Extrude.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) operand_places: Vec<DesignProfilePlaces>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) captured_positions: Option<Box<super::position::DesignCapturedPositions>>,
     /// Family-specific construction records.
@@ -1559,6 +1563,8 @@ struct DesignParameterScopeSerde {
     profile_regions: Vec<super::swept_selection::DesignProfileRegions>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     group_profiles: Vec<super::swept_selection::DesignGroupProfile>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    operand_places: Vec<DesignProfilePlaces>,
     /// Globally unique deterministic identifier for this native record.
     id: String,
     /// Byte offset of the primary indexed record header.
@@ -3423,6 +3429,7 @@ impl TryFrom<DesignParameterScopeSerde> for DesignParameterScope {
         let identity_history = wire.identity_history.take();
         let profile_regions = std::mem::take(&mut wire.profile_regions);
         let group_profiles = std::mem::take(&mut wire.group_profiles);
+        let operand_places = std::mem::take(&mut wire.operand_places);
         let mut admitted = Self::try_new(DesignParameterScopeDraft {
             id: wire.id,
             byte_offset: wire.byte_offset,
@@ -3669,6 +3676,7 @@ impl TryFrom<DesignParameterScopeSerde> for DesignParameterScope {
         admitted.identity_history = identity_history;
         admitted.profile_regions = profile_regions;
         admitted.group_profiles = group_profiles;
+        admitted.operand_places = operand_places;
         if wire.derived_base_owner.is_some_and(|owner| {
             !super::derived_base::is_derived_base(&admitted)
                 || !owner.frame_holds(admitted.byte_offset(), admitted.paired_byte_offset())
@@ -3745,6 +3753,7 @@ impl From<DesignParameterScope> for DesignParameterScopeSerde {
             identity_history: scope.identity_history,
             profile_regions: scope.profile_regions,
             group_profiles: scope.group_profiles,
+            operand_places: scope.operand_places,
             id: scope.id,
             byte_offset: scope.byte_offset,
             class_tag: scope.class_tag.into(),
@@ -4441,6 +4450,7 @@ impl DesignParameterScope {
             identity_history: None,
             profile_regions: Vec::new(),
             group_profiles: Vec::new(),
+            operand_places: Vec::new(),
             payload: draft.payload,
             unclosed_construction_operand_groups: draft.unclosed_construction_operand_groups,
             deleted_members: draft.deleted_members,
