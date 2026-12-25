@@ -160,11 +160,12 @@ fn axial_test_alignment(transforms: [[[f64; 4]; 4]; 2]) -> DesignAssemblyAlignme
 }
 
 fn axial_test_component_scope(record_index: u32, role: &str) -> DesignParameterScope {
-    let mut scope = DesignParameterScope::empty(
+    let mut scope = DesignParameterScope::try_empty(
         &format!("f3d:Design/BulkStream.dat:component-insert#{record_index}"),
         DesignFeatureKind::ComponentInsert,
         record_index,
-    );
+    )
+    .unwrap();
     if let DesignScopePayloadMut::ComponentInsert(slot) = scope.payload_mut() {
         slot.construction = Some(DesignComponentInsertConstruction {
             relation_record_index: record_index + 1,

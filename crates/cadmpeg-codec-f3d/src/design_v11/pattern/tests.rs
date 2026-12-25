@@ -87,11 +87,12 @@ fn scope_with(
             ),
         })
         .unwrap();
-    let mut scope = DesignParameterScope::empty(
+    let mut scope = DesignParameterScope::try_empty(
         "f3d:Design/BulkStream.dat:design-parameter-scope#10",
         DesignFeatureKind::RPattern,
         10,
-    );
+    )
+    .unwrap();
     let DesignScopePayloadMut::RPattern(slot) = scope.payload_mut() else {
         panic!("rectangular pattern scope");
     };
@@ -263,11 +264,12 @@ fn circular_pattern_count_keeps_its_integer_kind() {
     };
     use cadmpeg_ir::scalar::{FiniteReal, NonZeroAngle};
     use std::collections::{BTreeMap, BTreeSet, HashMap};
-    let mut scope = DesignParameterScope::empty(
+    let mut scope = DesignParameterScope::try_empty(
         "f3d:Design/BulkStream.dat:design-parameter-scope#10",
         DesignFeatureKind::CPattern,
         10,
-    );
+    )
+    .unwrap();
     let DesignScopePayloadMut::CPattern(slot) = scope.payload_mut() else {
         panic!("circular pattern")
     };
@@ -926,11 +928,12 @@ fn bodies_b_face_operands_emit_face_seeds() {
 fn a_face_seed_group_after_the_parameter_owners_gives_face_seeds() {
     use crate::design_v11::body::tests::face_operand;
 
-    let circular = DesignParameterScope::empty(
+    let circular = DesignParameterScope::try_empty(
         "f3d:Design/BulkStream.dat:design-parameter-scope#10",
         DesignFeatureKind::CPattern,
         10,
-    );
+    )
+    .unwrap();
     for (pattern_scope, ordinal) in [
         (circular.clone(), 1),
         (circular, 4),

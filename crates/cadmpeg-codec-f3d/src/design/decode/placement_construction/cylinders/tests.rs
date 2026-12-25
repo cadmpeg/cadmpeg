@@ -140,7 +140,10 @@ fn extended_cylinder_composes_the_explicit_same_stream_support_on_the_left() {
             [0.0, 0.0, 0.0, 1.0],
         ],
     );
-    let restored: DesignParameterScope = json::from_value(json::to_value(&scope).unwrap()).unwrap();
+    let restored: DesignParameterScope = crate::native::parameter_scope_from_json_value(
+        crate::native::parameter_scope_to_json_value(&scope).unwrap(),
+    )
+    .unwrap();
     assert_eq!(restored, scope);
 }
 

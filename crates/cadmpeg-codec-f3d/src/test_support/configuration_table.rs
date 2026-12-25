@@ -352,11 +352,12 @@ pub(crate) fn owner(stream: &str, index: u32, parameter: u32) -> DesignParameter
 }
 
 pub(crate) fn scope(index: u32) -> DesignParameterScope {
-    DesignParameterScope::empty(
+    DesignParameterScope::try_empty(
         &format!("{STREAM}:design-parameter-scope#{index}"),
         DesignFeatureKind::Extrude,
         index,
     )
+    .unwrap()
 }
 
 #[derive(Debug, Clone)]

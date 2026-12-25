@@ -169,11 +169,12 @@ impl Mirror {
             sources: Vec::new(),
             component_mirror: None,
         };
-        let scope = DesignParameterScope::empty(
+        let scope = DesignParameterScope::try_empty(
             "f3d:Design/BulkStream.dat:design-parameter-scope#0",
             DesignFeatureKind::DerivedInstance,
             SCOPE,
-        );
+        )
+        .unwrap();
         let arena = DecodeArena::new();
         let (ctx, _) =
             DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default()).unwrap();

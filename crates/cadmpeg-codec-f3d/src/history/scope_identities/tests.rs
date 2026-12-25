@@ -42,11 +42,12 @@ fn history_of(name: &str, states: &[&[i64]]) -> AsmHistory {
 }
 
 fn scope(record: u32, state: i64) -> DesignParameterScope {
-    let mut scope = DesignParameterScope::empty(
+    let mut scope = DesignParameterScope::try_empty(
         &format!("{STREAM}:design-parameter-scope#{record}"),
         DesignFeatureKind::Extrude,
         record,
-    );
+    )
+    .unwrap();
     scope
         .try_edit(|draft| {
             draft.history_state_id = Some(state);

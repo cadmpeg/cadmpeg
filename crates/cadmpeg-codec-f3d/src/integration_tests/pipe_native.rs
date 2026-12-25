@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::PipeIndex;
 use crate::records::feature::extrude::DesignExtrudeOperation;
+use crate::records::feature::path_features::pipe::PipeIndex;
 use crate::records::feature::scope::DesignScopePayload;
 use crate::test_support::pipe::{Config, Fixture};
 use cadmpeg_core::serde_erase::json;
@@ -80,7 +80,9 @@ fn reject_mutation_of(config: Config, arena: &str, mutate: impl FnOnce(&mut serd
     let mut namespace = cadmpeg_ir::NativeNamespace::default();
     native.store(&ctx, &mut namespace).unwrap();
     let mut values = match arena {
-        "design_parameter_scopes" => json::to_value(&native.design_parameter_scopes).unwrap(),
+        "design_parameter_scopes" => {
+            crate::native::parameter_scopes_to_json_value(&native.design_parameter_scopes).unwrap()
+        }
         "design_parameter_owners" => json::to_value(&native.design_parameter_owners).unwrap(),
         "design_construction_operand_groups" => {
             json::to_value(&native.design_construction_operand_groups).unwrap()
@@ -216,7 +218,8 @@ fn pipe_wire_rejects_every_deleted_key_and_incomplete_current_fields() {
         let mut bad = wire.clone();
         bad[key] = cadmpeg_core::json!(0);
         assert!(
-            json::from_value::<super::super::DesignPipeConstruction>(bad).is_err(),
+            json::from_value::<crate::records::feature::path_features::DesignPipeConstruction>(bad)
+                .is_err(),
             "deleted {key}"
         );
     }
@@ -230,7 +233,8 @@ fn pipe_wire_rejects_every_deleted_key_and_incomplete_current_fields() {
         let mut bad = wire.clone();
         bad.as_object_mut().unwrap().remove(key);
         assert!(
-            json::from_value::<super::super::DesignPipeConstruction>(bad).is_err(),
+            json::from_value::<crate::records::feature::path_features::DesignPipeConstruction>(bad)
+                .is_err(),
             "missing {key}"
         );
     }
@@ -242,7 +246,10 @@ fn pipe_wire_rejects_every_deleted_key_and_incomplete_current_fields() {
     ] {
         let mut bad = wire.clone();
         bad["opaque_post_operation"] = bytes;
-        assert!(json::from_value::<super::super::DesignPipeConstruction>(bad).is_err());
+        assert!(
+            json::from_value::<crate::records::feature::path_features::DesignPipeConstruction>(bad)
+                .is_err()
+        );
     }
 }
 
@@ -255,10 +262,11 @@ fn pipe_new_body_rejects_a_body_role_with_complete_generic_links() {
             crate::records::topology::extrude_selection::DesignOperandRole::BODIES_B,
         );
     for data in &mut native.design_types {
-        if data.type_guid.as_str() == super::BODY_GUID {
+        if data.type_guid.as_str() == crate::records::feature::path_features::pipe::BODY_GUID {
             data.set_entities(crate::records::identity::ReferenceRun::unlocated(vec![410]));
         }
-        if data.type_guid.as_str() == super::PERSISTENT_GUID {
+        if data.type_guid.as_str() == crate::records::feature::path_features::pipe::PERSISTENT_GUID
+        {
             data.set_entities(crate::records::identity::ReferenceRun::unlocated(Vec::new()));
         }
     }

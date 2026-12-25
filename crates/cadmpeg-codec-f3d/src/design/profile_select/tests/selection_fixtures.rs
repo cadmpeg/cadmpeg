@@ -55,7 +55,7 @@ pub(super) fn circle_region_scope(
             }
         }))
         .unwrap();
-    let mut scope = crate::records::feature::scope::DesignParameterScope::empty(
+    let mut scope = crate::records::feature::scope::DesignParameterScope::try_empty(
         &format!("f3d:Design/BulkStream.dat:scope#{scope_idx}"),
         crate::records::feature::scope::DesignScopePayload::Extrude(Some(
             crate::records::feature::scope::DesignExtrudeScope {
@@ -64,7 +64,8 @@ pub(super) fn circle_region_scope(
             },
         )),
         scope_idx,
-    );
+    )
+    .unwrap();
     scope
         .try_edit(|draft| {
             draft.frame_length = 124;

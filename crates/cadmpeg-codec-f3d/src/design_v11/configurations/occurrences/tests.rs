@@ -275,11 +275,12 @@ fn a_cell_of_an_insert_with_an_unnamed_occurrence_is_charged() {
         (Some(52), &bound[..], 2),
         (Some(52), &unbound[..], 2),
     ] {
-        let mut scope = DesignParameterScope::empty(
+        let mut scope = DesignParameterScope::try_empty(
             "f3d:Design/BulkStream.dat:design-parameter-scope#30",
             DesignFeatureKind::ComponentInsert,
             30,
-        );
+        )
+        .unwrap();
         if let DesignScopePayloadMut::ComponentInsert(slot) = scope.payload_mut() {
             slot.unresolved_placement = Some(DesignComponentInsertPlacement {
                 occurrence_identity: 17,
@@ -378,11 +379,12 @@ fn a_copy_that_stores_no_placement_is_not_charged() {
         DesignDerivedInstancePlacement, DesignDerivedInstanceReference,
     };
     use crate::records::feature::scope::{DesignFeatureKind, DesignScopePayloadMut};
-    let mut scope = DesignParameterScope::empty(
+    let mut scope = DesignParameterScope::try_empty(
         "f3d:Design/BulkStream.dat:design-parameter-scope#30",
         DesignFeatureKind::DerivedInstance,
         30,
-    );
+    )
+    .unwrap();
     if let DesignScopePayloadMut::DerivedInstance(slot) = scope.payload_mut() {
         *slot = Some(DesignDerivedInstanceConstruction {
             reference: DesignDerivedInstanceReference::plain(1),

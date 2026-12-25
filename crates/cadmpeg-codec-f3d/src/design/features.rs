@@ -209,9 +209,43 @@ pub(crate) fn composed_name_loss(scope: &DesignParameterScope, name: &str) -> Lo
     ))
 }
 
+/// The loss notes of the assumptions under which the feature that `subject`
+/// names is read from `flags`. `stateless` tells whether the feature commits
+/// no history state (f3d.md §3.1, "In every form, the state bytes").
+pub(crate) fn tail_flag_assumption_notes(
+    flags: &DesignScopeTailFlags,
+    subject: &str,
+    stateless: bool,
+) -> Vec<LossNote> {
+    let wide = flags.wide_state.map(|state| {
+        let state = state.into_inner();
+        let bytes = (0..3)
+            .filter(|byte| state[*byte] > 1)
+            .map(|byte| format!("{} at state byte {byte}", state[byte]))
+            .collect::<Vec<_>>()
+            .join(" and ");
+        F3dLossCode::FeatureStateByteAboveOne.note(format!(
+            "{subject} stores {bytes}; a state byte that is not zero is read as set (open item DR-1032)"
+        ))
+    });
+    let assumed = flags.unevaluated || !(flags.rolled_back || stateless);
+    let active = (flags.no_result && assumed && !flags.suppressed()).then(|| {
+        let code = if flags.unevaluated {
+            F3dLossCode::FeatureUnevaluatedStateAssumed
+        } else {
+            F3dLossCode::FeatureNoResultActiveAssumed
+        };
+        code.note(format!(
+            "{subject} stores the no-result flag and no suppression state byte; it is read as an active feature with no current result"
+        ))
+    });
+    wide.into_iter().chain(active).collect()
+}
+
 pub(crate) fn suppressed(scope: &DesignParameterScope, losses: &mut Vec<LossNote>) -> bool {
     if let Some(flags) = scope.tail_flags {
-        losses.extend(flags.assumption_notes(
+        losses.extend(tail_flag_assumption_notes(
+            &flags,
             &format!("scope {}", scope.id),
             scope.commits_no_history_state(),
         ));

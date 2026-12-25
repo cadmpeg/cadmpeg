@@ -316,14 +316,15 @@ fn bind_with_work(work: &ProfileGeometryWork, case: Case<'_>) -> Bound {
         }
     }))
     .unwrap();
-    let mut scope = DesignParameterScope::empty(
+    let mut scope = DesignParameterScope::try_empty(
         "stream:scope#7",
         DesignScopePayload::Extrude(Some(DesignExtrudeScope {
             extrude_profile: (case.form == Form::Nested).then_some(operand),
             ..Default::default()
         })),
         7,
-    );
+    )
+    .unwrap();
     let mut histories = Vec::new();
     if let Some((left, right)) = case.cap {
         scope

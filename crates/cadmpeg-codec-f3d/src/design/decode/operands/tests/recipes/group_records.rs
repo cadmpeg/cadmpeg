@@ -117,8 +117,12 @@ fn terminal_face_member_cannot_borrow_the_next_group_recipe_in_any_family() {
             DesignOperandRole::ROLE_0X9,
         ),
     ] {
-        let mut scope =
-            DesignParameterScope::empty(&format!("{STREAM}:design-parameter-scope#50"), kind, 50);
+        let mut scope = DesignParameterScope::try_empty(
+            &format!("{STREAM}:design-parameter-scope#50"),
+            kind,
+            50,
+        )
+        .unwrap();
         scope
             .try_edit(|draft| {
                 draft.frame_length = 192;
@@ -186,11 +190,12 @@ fn a_pattern_face_seed_group_member_is_a_face_operand() {
         bytes.extend_from_slice(&value.to_le_bytes());
     }
     indexed_header(&mut bytes, *b"306", 104);
-    let mut scope = DesignParameterScope::empty(
+    let mut scope = DesignParameterScope::try_empty(
         &format!("{STREAM}:design-parameter-scope#50"),
         DesignFeatureKind::RPattern,
         50,
-    );
+    )
+    .unwrap();
     scope
         .try_edit(|draft| {
             draft.reference_members = ReferenceRun::unlocated(vec![80, 90, 100]);
@@ -261,11 +266,12 @@ fn a_corner_member_has_an_id_in_the_stream_of_its_group() {
         bytes.extend_from_slice(&value.to_le_bytes());
     }
     indexed_header(&mut bytes, *b"777", 105);
-    let mut scope = DesignParameterScope::empty(
+    let mut scope = DesignParameterScope::try_empty(
         &format!("{STREAM}:design-parameter-scope#50"),
         DesignFeatureKind::Fillet,
         50,
-    );
+    )
+    .unwrap();
     scope
         .try_edit(|draft| {
             draft.reference_members = ReferenceRun::unlocated(vec![70, 90, 100]);
@@ -366,11 +372,12 @@ fn terminal_member(before_recipe: &[u32], after_recipe: &[u32]) -> (usize, Vec<S
     for index in after_recipe {
         push(&mut bytes, *index);
     }
-    let mut scope = DesignParameterScope::empty(
+    let mut scope = DesignParameterScope::try_empty(
         &format!("{STREAM}:design-parameter-scope#50"),
         DesignFeatureKind::SurfaceUntrim,
         50,
-    );
+    )
+    .unwrap();
     scope
         .try_edit(|draft| {
             draft.reference_members = ReferenceRun::unlocated(vec![70, 90, 100]);
@@ -380,11 +387,12 @@ fn terminal_member(before_recipe: &[u32], after_recipe: &[u32]) -> (usize, Vec<S
         .unwrap();
     let mut scopes = vec![scope];
     if let Some((_, at)) = headers.iter().find(|(index, _)| *index == 500) {
-        let mut position = DesignParameterScope::empty(
+        let mut position = DesignParameterScope::try_empty(
             &format!("{STREAM}:design-parameter-scope#{at}"),
             DesignFeatureKind::native("Position"),
             500,
-        );
+        )
+        .unwrap();
         position
             .try_edit(|draft| {
                 draft.byte_offset = *at;

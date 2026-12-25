@@ -488,10 +488,10 @@ pub(super) fn project(
                 continue;
             }
         };
-        let directory_valid = entry.status.subordinate() == Some(Subordinate::Independent)
-            && entry.status.use_flag(global.global_table()) == Some(UseFlag::Definition)
-            && entry.color.is_none_or(|color| matches!(color, 0..=8));
-        if !directory_valid {
+        let (Some(subordinate), Some(use_flag)) = (
+            entry.status.subordinate(),
+            entry.status.use_flag(global.global_table()),
+        ) else {
             push_presentation_loss(
                 &mut losses,
                 entry,
@@ -499,6 +499,26 @@ pub(super) fn project(
                 "color definition Directory fields are invalid",
             );
             continue;
+        };
+        if !entry.color.is_none_or(|color| matches!(color, 0..=8)) {
+            push_presentation_loss(
+                &mut losses,
+                entry,
+                Cause::Unreadable,
+                "color definition Directory fields are invalid",
+            );
+            continue;
+        }
+        if subordinate != Subordinate::Independent || use_flag != UseFlag::Definition {
+            push_attributed_loss(
+                &mut losses,
+                entry,
+                IgesLossCode::DirectoryMetadataNoncanonical,
+                format_args!(
+                    "Directory D{} Type 314 status is not independent definition; color retained",
+                    entry.sequence
+                ),
+            );
         }
         let color = Color::new(red / 100.0, green / 100.0, blue / 100.0, 1.0);
         let Some(color) = color else {

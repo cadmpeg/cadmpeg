@@ -95,11 +95,11 @@ fn history_scope(
     previous: Option<i64>,
 ) -> crate::records::feature::scope::DesignParameterScope {
     use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
-    let mut scope = DesignParameterScope::empty(
+    let mut scope = DesignParameterScope::try_empty(
         &format!("f3d:FusionAssetName[Active]/Design1/BulkStream.dat:design-parameter-scope#{record_index}"),
         DesignFeatureKind::Hole,
         record_index,
-    );
+    ).unwrap();
     scope
         .try_edit(|draft| {
             draft.history_state_id = Some(state);

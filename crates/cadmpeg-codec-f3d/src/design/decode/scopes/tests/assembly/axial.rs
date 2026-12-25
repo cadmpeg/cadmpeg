@@ -41,11 +41,12 @@ fn joint_with_a_root_origin(role: &str) -> (Vec<u8>, [DesignParameterScope; 2]) 
         role,
         false,
     );
-    let mut assembly = DesignParameterScope::empty(
+    let mut assembly = DesignParameterScope::try_empty(
         "f3d:Design/BulkStream.dat:assembly#500",
         crate::records::feature::scope::DesignFeatureKind::Assemble,
         500,
-    );
+    )
+    .unwrap();
     assembly
         .try_edit(|draft| {
             draft.frame_length = 705;
@@ -63,11 +64,12 @@ fn joint_with_a_root_origin(role: &str) -> (Vec<u8>, [DesignParameterScope; 2]) 
     {
         *slot = Some(axial_test_alignment([first_transform, second_transform]));
     }
-    let mut origin = DesignParameterScope::empty(
+    let mut origin = DesignParameterScope::try_empty(
         "f3d:Design/BulkStream.dat:joint-origin#80",
         crate::records::feature::scope::DesignFeatureKind::JointOrigin,
         80,
-    );
+    )
+    .unwrap();
     origin.with_joint_origin_transform(second_transform.try_into().unwrap());
     (bytes, [assembly, origin])
 }

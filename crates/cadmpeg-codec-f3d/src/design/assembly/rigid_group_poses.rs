@@ -16,7 +16,6 @@ use super::{release_joint_placed, rigid_as_built_scope};
 use crate::loss::F3dLossCode;
 use crate::records::feature::assembly_features::DesignComponentOccurrence;
 use crate::records::feature::owner::DesignScopeOwner;
-use crate::records::feature::scope::DesignParameterScope;
 use crate::records::feature::scope_joint::{
     first_by_scope, Connector, Operand, OperandContainer, ScopeJoint,
 };
@@ -42,15 +41,12 @@ pub(crate) fn state_member_poses(
     let Some(namespace) = ir.native.own(token) else {
         return Ok(0);
     };
-    let scopes = namespace
-        .arena_iter_as_for_decode::<DesignParameterScope>(ctx, "design_parameter_scopes")
-        .collect::<Result<Vec<_>, _>>()?;
-    let carriers = namespace
-        .arena_iter_as_for_decode::<DesignComponentOccurrence>(ctx, "design_component_occurrences")
-        .collect::<Result<Vec<_>, _>>()?;
-    let references = namespace
-        .arena_iter_as_for_decode::<XrefReference>(ctx, "xref_references")
-        .collect::<Result<Vec<_>, _>>()?;
+    let scopes =
+        crate::native::iter_parameter_scopes(ctx, namespace).collect::<Result<Vec<_>, _>>()?;
+    let carriers =
+        crate::native::iter_component_occurrences(ctx, namespace).collect::<Result<Vec<_>, _>>()?;
+    let references =
+        crate::native::iter_xref_references(ctx, namespace).collect::<Result<Vec<_>, _>>()?;
 
     let scope_owners = scopes
         .iter()
