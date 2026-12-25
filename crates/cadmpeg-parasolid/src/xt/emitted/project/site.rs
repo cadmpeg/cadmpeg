@@ -10,6 +10,7 @@ use cadmpeg_core::CodecError;
 
 use super::{EmittedProjectionHost, ProjectedBrep, ProjectedSink};
 use crate::xt::emitted::blend_fit::FacePoints;
+use crate::xt::emitted::blend_surface::ProjectedSpine;
 use crate::xt::emitted::replay_solves::{
     CompactInputKey, EdgeSpan, KeySink, ReplaySolves, SupportEndpointKey, SurfaceDigestScope,
 };
@@ -2577,6 +2578,16 @@ where
                     }
                 };
             }
+            // A refined spine chart can end where no ball centre solves, or
+            // miss the face's vertices; the stored chart it replaced, in the
+            // same parameters, is then the second spine the ball rolls along.
+            let projected = ProjectedSpine::new(spine);
+            let stored = blend
+                .spine()
+                .as_ref()
+                .and_then(|id| stored_spines.get(id))
+                .filter(|stored| *stored != spine)
+                .map(ProjectedSpine::new);
             let mut sections = match supports {
                 [None, _] => BlendUnsolved::SupportUnresolved(0),
                 [_, None] => BlendUnsolved::SupportUnresolved(1),
@@ -2587,7 +2598,7 @@ where
                     solves,
                     ctx,
                     &super::super::blend_surface::BlendInputs {
-                        spine,
+                        spine: &projected,
                         supports: [first, second],
                         radius,
                         boundary: &boundary,
@@ -2604,15 +2615,13 @@ where
                 None => (None, None),
             };
             let (fitted, cache, spine) = if let Some(cache) = held {
-                (cache.fit_tolerance, cache, spine)
+                (cache.fit_tolerance, cache, &projected)
             } else {
-                let stored = blend
-                    .spine()
-                    .as_ref()
-                    .and_then(|id| stored_spines.get(id))
-                    .filter(|stored| *stored != spine);
                 let mut rolled = None;
-                for (attempt, fit_spine) in std::iter::once(spine).chain(stored).enumerate() {
+                for (attempt, fit_projected) in
+                    std::iter::once(&projected).chain(&stored).enumerate()
+                {
+                    let fit_spine = fit_projected.curve;
                     let memo: RollingMemo<'_, '_> = std::cell::RefCell::default();
                     let mut sides = [None, None];
                     for (slot, support) in blend.supports().iter().enumerate() {
@@ -2665,7 +2674,11 @@ where
                                     .flat_map(|(_, covered, _)| covered.iter().copied())
                                     .collect();
                                 let miss = ReplaySolves::vertex_miss(
-                                    solves, ctx, &cache, fit_spine, &covered,
+                                    solves,
+                                    ctx,
+                                    &cache,
+                                    fit_projected,
+                                    &covered,
                                 )?;
                                 if miss.is_none_or(|miss| miss > branch) {
                                     sections = BlendUnsolved::RollingFit {
@@ -2678,7 +2691,7 @@ where
                                     continue;
                                 }
                             }
-                            rolled = Some((cache, fit_spine));
+                            rolled = Some((cache, fit_projected));
                             break;
                         }
                         Err(failure) if attempt == 0 => {
@@ -2697,7 +2710,7 @@ where
                         Err(_) => {}
                     }
                 }
-                match rolled.or(off_vertex.map(|cache| (cache, spine))) {
+                match rolled.or(off_vertex.map(|cache| (cache, &projected))) {
                     Some((mut cache, cache_spine)) => {
                         match ReplaySolves::vertex_miss(
                             solves,

@@ -6,16 +6,19 @@ use cadmpeg_ir::geometry::blends::{BlendCrossSection, BlendRadiusLaw, BlendSuppo
 use cadmpeg_ir::geometry::legacy_cache::CacheContract;
 use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
-use cadmpeg_ir::geometry::surface_payloads::{BlendSurfacePayload, OffsetSurfaceConstruction};
+use cadmpeg_ir::geometry::surface_payloads::{
+    AxisRevolutionSurfaceConstruction, BlendSurfacePayload, LinearSweepSurfaceConstruction,
+    OffsetSurfaceConstruction,
+};
 use cadmpeg_ir::geometry::{
-    analytic::{CylinderSurface, PlaneSurface},
+    analytic::{CircleCurve, CylinderSurface, LineCurve, PlaneSurface},
     Curve, CurveGeometry, ProceduralSurface, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface,
     SurfaceGeometry,
 };
 use cadmpeg_ir::ids::{CurveId, ProceduralSurfaceId, SurfaceId};
 use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 
 use super::{
     chart_tangents, native_chart_parameters, shared_chart_parameters, PointChart, SpinePoints,
@@ -126,6 +129,60 @@ impl Model {
             "cylinder",
             SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cylinder)),
         )
+    }
+
+    /// The curve `geometry` as a directrix.
+    fn directrix(&mut self, geometry: SolvedCurveGeometry) -> CurveId {
+        let id = CurveId::mint("test:model:curve#directrix").expect("identity grammar");
+        self.ir.geometry.curves.push(Curve {
+            id: id.clone(),
+            geometry: CurveGeometry::Solved(geometry),
+            parameter_range: None,
+            source_object: None,
+        });
+        id
+    }
+
+    fn constructed(&mut self, name: &str, definition: ProceduralSurfaceDefinition) -> SurfaceId {
+        let construction = ProceduralSurfaceId::mint(format!("test:model:construction#{name}"))
+            .expect("identity grammar");
+        self.ir
+            .geometry
+            .procedural_surfaces
+            .push(ProceduralSurface::new(
+                construction.clone(),
+                definition,
+                None,
+            ));
+        self.surface(
+            name,
+            SurfaceGeometry::Procedural {
+                construction,
+                cache: None,
+            },
+        )
+    }
+
+    /// The round support as the line at `radius` that turns about the z axis.
+    fn spun(&mut self, radius: f64) -> SurfaceId {
+        let up = Vector3::new(0.0, 0.0, 1.0);
+        let line = LineCurve::try_new(Point3::new(radius, 0.0, 0.0), up).expect("a line");
+        let directrix = self.directrix(SolvedCurveGeometry::Line(line));
+        let origin = FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).expect("a finite point");
+        let axis = UnitVector3::new(up).expect("a unit axis");
+        let payload = AxisRevolutionSurfaceConstruction::from_parts(directrix, origin, axis);
+        self.constructed("spun", ProceduralSurfaceDefinition::AxisRevolution(payload))
+    }
+
+    /// The round support as the circle of `radius` that moves along the z axis.
+    fn swept(&mut self, radius: f64) -> SurfaceId {
+        let up = Vector3::new(0.0, 0.0, 1.0);
+        let center = Point3::new(0.0, 0.0, 0.0);
+        let circle = CircleCurve::try_new(center, up, Vector3::new(1.0, 0.0, 0.0), radius)
+            .expect("a circle");
+        let directrix = self.directrix(SolvedCurveGeometry::Circle(circle));
+        let payload = LinearSweepSurfaceConstruction::try_new(directrix, up).expect("a sweep");
+        self.constructed("swept", ProceduralSurfaceDefinition::LinearSweep(payload))
     }
 
     /// The round support as the blend of two walls, whose ball runs along the
@@ -446,6 +503,40 @@ fn another_decode_reuses_the_parameters_of_an_equal_chart_and_their_work() {
     assert_eq!(first_work, again_work);
     let (other, _) = decode(1.5 * BALL);
     assert!(other.is_none_or(|other| other != first));
+}
+
+#[test]
+fn another_decode_reuses_the_parameters_on_a_spun_or_swept_support() {
+    let supports: [fn(&mut Model, f64) -> SurfaceId; 2] = [Model::spun, Model::swept];
+    for support in supports {
+        let solves = ReplaySolves::default();
+        let decode = |radius: f64, solves: Option<&ReplaySolves>| {
+            let mut model = Model::new();
+            let round = support(&mut model, radius);
+            let [plane, _] = model.sloped_blend(&round);
+            // Where the plane cuts the round support.
+            let normal = slope_normal();
+            let points = ANGLES.map(|angle| {
+                let (x, y) = (ROUND * angle.cos(), ROUND * angle.sin());
+                Point3::new(x, y, -(normal.x * x + normal.y * y) / normal.z)
+            });
+            model.evaluated(|index, budget| {
+                let supports = [&round, &plane];
+                let chart = chart(points.to_vec());
+                let found = shared_chart_parameters(solves, index, supports, &chart, budget)
+                    .expect("the evaluation stays within limits");
+                (found, budget.consumed())
+            })
+        };
+        let (first, first_work) = decode(ROUND, Some(&solves));
+        let (again, again_work) = decode(ROUND, Some(&solves));
+        let first = first.expect("parameters");
+        assert!(std::sync::Arc::ptr_eq(&first, &again.expect("parameters")));
+        assert_eq!(first_work, again_work);
+        assert_eq!(decode(ROUND, None), (Some(first), first_work));
+        // The points lie off a wider support.
+        assert_eq!(decode(1.5 * ROUND, Some(&solves)).0, None);
+    }
 }
 
 /// The charts of a model share one work limit. The charts after it is reached

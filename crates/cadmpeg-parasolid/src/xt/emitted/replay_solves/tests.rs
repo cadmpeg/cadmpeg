@@ -47,7 +47,7 @@ fn a_signed_zero_in_a_spine_knot_changes_the_fit_key() {
     let floor = plane();
     let key = |curve: &CurveGeometry| {
         InputKey::new(&BlendInputs {
-            spine: curve,
+            spine: &ProjectedSpine::new(curve),
             supports: [&floor, &floor],
             radius: 1.0,
             boundary: &[],
@@ -230,6 +230,7 @@ fn a_reused_cover_check_answers_for_its_own_allowance() {
         fit_tolerance: 0.0,
     };
     let spine = line();
+    let spine = ProjectedSpine::new(&spine);
     let points = [Point3::new(2.0, 5.0, 0.5), Point3::new(8.0, 5.0, 0.5)];
     let replay = ReplaySolves::default();
     let covers = |allowed| {
@@ -299,6 +300,7 @@ fn a_section_fit_over_a_fitted_stretch_reuses_that_fit() {
         whole[2],
         whole[3],
     ];
+    let spine = ProjectedSpine::new(&spine);
     let inputs = |boundary| BlendInputs {
         spine: &spine,
         supports: [&floor, &wall],

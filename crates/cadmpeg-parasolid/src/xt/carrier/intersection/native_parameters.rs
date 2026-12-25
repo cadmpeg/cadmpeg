@@ -12,10 +12,13 @@
 //! radius from both supports of the blend, so it moves square to both contact
 //! normals, and the contact follows it over the curved support.
 
+use std::cell::RefCell;
 use std::collections::btree_map::{BTreeMap, Entry};
+use std::collections::VecDeque;
 use std::sync::Arc;
 
 use cadmpeg_core::decode::{u64_from_index, ResourceLimit};
+use cadmpeg_ir::eval::foot::FootJet;
 use cadmpeg_ir::eval::normal_pair::NormalPair;
 use cadmpeg_ir::eval::{analytic_surface_parameters_solved, finite_or_refusal};
 use cadmpeg_ir::geometry::blends::{BlendCrossSection, BlendRadiusLaw};
@@ -30,7 +33,7 @@ use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 use super::chart_samples::distance_past;
 use crate::xt::carrier::geometry_work::{GeometryWorkBudget, CHART_POINT_GEOMETRY_WORK};
 use crate::xt::carrier::offset::{
-    coarse_model_surface_parameters, model_surface_foot, model_surface_jet,
+    coarse_model_surface_parameters, model_surface_foot_by, model_surface_jet,
     surface_parameter_domain_with_index,
 };
 use crate::xt::carrier::pcurves::surface_parameters_for_fit_with_index_and_budget;
@@ -64,6 +67,8 @@ const MAX_FOOT_SEARCHES: usize = 8;
 const START_SEARCH_WORK: usize = 1 << 15;
 /// Share of its distance by which the start of a foot search may miss.
 const REACH_SLACK: f64 = 0.25;
+/// Evaluations of one surface that a search holds for the next.
+const KEPT_JETS: usize = 4;
 /// Samples of a spine without poles that start a centre search.
 const SPINE_SAMPLES: u32 = 64;
 
@@ -176,7 +181,8 @@ pub(crate) fn shared_chart_parameters(
 }
 
 /// All that [`native_chart_parameters`] reads. `None` when a support has a
-/// construction other than an offset or a rolling ball.
+/// construction other than an offset, a rolling ball, an axis revolution or a
+/// linear sweep.
 fn chart_key(
     index: &ModelIndex<'_>,
     supports: [&SurfaceId; 2],
@@ -259,8 +265,33 @@ fn surface_key<'a>(
             }
             Some(())
         }
+        ProceduralSurfaceDefinition::AxisRevolution(revolution) => {
+            key.add([2].into_iter())?;
+            key.numbers(&<[f64; 3]>::from(revolution.axis_origin().get()))?;
+            key.numbers(&<[f64; 3]>::from(*revolution.axis_direction().as_raw()))?;
+            directrix_key(key, index, revolution.directrix())
+        }
+        ProceduralSurfaceDefinition::LinearSweep(sweep) => {
+            key.add([3].into_iter())?;
+            key.numbers(&<[f64; 3]>::from(sweep.direction().get()))?;
+            directrix_key(key, index, sweep.directrix())
+        }
         _ => None,
     }
+}
+
+/// Add the solved geometry of `directrix` to `key`. `None` for a constructed
+/// curve, which evaluates by more than its geometry.
+fn directrix_key(
+    key: &mut CompactInputKey,
+    index: &ModelIndex<'_>,
+    directrix: &CurveId,
+) -> Option<()> {
+    let constructions = index.procedural_curves_for_curve(directrix.as_str(), StandardIndex);
+    if constructions.is_some_and(|constructions| !constructions.is_empty()) {
+        return None;
+    }
+    key.curve(&index.curves(directrix.as_str(), StandardIndex)?.geometry)
 }
 
 /// The direction of the curve, up to its sense, at each inner point of
@@ -319,6 +350,16 @@ struct SupportTangents<'a, 'm> {
     centers: BTreeMap<SurfaceId, Point3>,
     /// The points of each blend spine that is not a line.
     spines: BTreeMap<CurveId, SpinePoints>,
+    /// The last evaluations of each surface, the newest first.
+    jets: RefCell<BTreeMap<SurfaceId, VecDeque<KeptJet>>>,
+}
+
+/// One evaluation of a surface: its parameters, its result and the work that
+/// it took.
+struct KeptJet {
+    at: [u64; 2],
+    jet: Option<FootJet<2>>,
+    work: usize,
 }
 
 impl<'a, 'm> SupportTangents<'a, 'm> {
@@ -329,6 +370,7 @@ impl<'a, 'm> SupportTangents<'a, 'm> {
             seeds: BTreeMap::new(),
             centers: BTreeMap::new(),
             spines: BTreeMap::new(),
+            jets: RefCell::new(BTreeMap::new()),
         }
     }
 
@@ -552,18 +594,54 @@ impl<'a, 'm> SupportTangents<'a, 'm> {
     /// The point, the first partials and the unit normal of `surface` at `at`.
     fn frame(&self, surface: &SurfaceId, at: Point2) -> Found<(Point3, [Vector3; 2], Vector3)> {
         let domain = self.domain(surface)?;
-        let jet = some!(model_surface_jet(
-            self.index,
-            surface,
-            at,
-            domain,
-            self.budget
-        )?);
+        let jet = some!(self.jet(surface, at, domain)?);
         let [du, dv] = some!(jet.partials).map(FiniteVector3::get);
         Ok(du
             .cross(dv)
             .unit()
             .map(|normal| (jet.point.get(), [du, dv], normal)))
+    }
+
+    /// The point and first partials of `surface` at `at`.
+    ///
+    /// A foot search starts where the last one ended, and the place where it
+    /// ends is read again for the normal. Such a repeated evaluation is not
+    /// made again, but takes the same work.
+    fn jet(
+        &self,
+        surface: &SurfaceId,
+        at: Point2,
+        domain: Option<[[f64; 2]; 2]>,
+    ) -> Found<FootJet<2>> {
+        let place = [at.u.to_bits(), at.v.to_bits()];
+        let known = self
+            .jets
+            .borrow()
+            .get(surface)
+            .and_then(|kept| kept.iter().find(|kept| kept.at == place))
+            .map(|kept| (kept.jet, kept.work));
+        if let Some((jet, work)) = known {
+            return Ok(self.budget.charge_by(work).then_some(jet).flatten());
+        }
+        let before = self.budget.consumed();
+        let jet = model_surface_jet(self.index, surface, at, domain, self.budget)?;
+        if self.budget.exhausted() {
+            return Ok(jet);
+        }
+        let work = self.budget.consumed().saturating_sub(before);
+        let mut jets = self.jets.borrow_mut();
+        if !jets.contains_key(surface) {
+            jets.insert(surface.clone(), VecDeque::with_capacity(KEPT_JETS));
+        }
+        if let Some(kept) = jets.get_mut(surface) {
+            kept.truncate(KEPT_JETS - 1);
+            kept.push_front(KeptJet {
+                at: place,
+                jet,
+                work,
+            });
+        }
+        Ok(jet)
     }
 
     /// The foot of `target` on `surface`, which is about `distance` away.
@@ -617,14 +695,13 @@ impl<'a, 'm> SupportTangents<'a, 'm> {
         let domain = self.domain(surface)?;
         let mut last = None::<Foot>;
         for _ in 0..MAX_FOOT_SEARCHES {
-            let (parameters, _) = some!(model_surface_foot(
-                self.index,
-                surface,
+            let (parameters, _) = some!(model_surface_foot_by(
                 target,
                 at,
                 domain,
                 0.0,
                 self.budget,
+                |at| self.jet(surface, at, domain),
             )?);
             at = parameters;
             let (point, partials, normal) = some!(self.frame(surface, at)?);

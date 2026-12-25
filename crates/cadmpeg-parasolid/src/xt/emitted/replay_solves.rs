@@ -37,7 +37,9 @@ use crate::xt::emitted::blend_fit::{
     self, BlendFit, FacePoints, FitFailure, KeyAliases, Side, SolvedSpines,
 };
 use crate::xt::emitted::blend_patches::SpineExtent;
-use crate::xt::emitted::blend_surface::{self, BlendCache, BlendInputs, SolvedBlend, StretchFit};
+use crate::xt::emitted::blend_surface::{
+    self, BlendCache, BlendInputs, ProjectedSpine, SolvedBlend, StretchFit,
+};
 use crate::xt::emitted::carrier::{self};
 use crate::xt::emitted::chart_refine::RefinedChart;
 use crate::xt::emitted::project::nurbs::inverse::{
@@ -1293,7 +1295,7 @@ impl ReplaySolves {
         };
         let key = (|| {
             let mut key = CompactInputKey::default();
-            key.curve(inputs.spine)?;
+            key.curve(inputs.spine.curve)?;
             for support in inputs.supports {
                 key.surface(support)?;
             }
@@ -1581,7 +1583,7 @@ impl ReplaySolves {
         solves: Option<&Self>,
         ctx: &DecodeContext<'_>,
         cache: &BlendCache,
-        spine: &CurveGeometry,
+        spine: &ProjectedSpine<'_>,
         points: &[Point3],
         allowed: f64,
     ) -> Result<Option<bool>, CodecError> {
@@ -1591,7 +1593,7 @@ impl ReplaySolves {
         };
         let key = (|| {
             let mut key = CompactInputKey::default();
-            key.curve(spine)?;
+            key.curve(spine.curve)?;
             key.nurbs_surface(&cache.surface)?;
             key.numbers(&[cache.fit_tolerance, allowed])?;
             key.points(points)?;
@@ -1604,7 +1606,7 @@ impl ReplaySolves {
         solves: Option<&Self>,
         ctx: &DecodeContext<'_>,
         cache: &BlendCache,
-        spine: &CurveGeometry,
+        spine: &ProjectedSpine<'_>,
         vertices: &[Point3],
     ) -> Result<Option<f64>, CodecError> {
         let run = || blend_surface::vertex_miss(ctx, cache, spine, vertices);
@@ -1613,7 +1615,7 @@ impl ReplaySolves {
         };
         let key = (|| {
             let mut key = CompactInputKey::default();
-            key.curve(spine)?;
+            key.curve(spine.curve)?;
             key.nurbs_surface(&cache.surface)?;
             key.points(vertices)?;
             Some(key)
@@ -2139,7 +2141,7 @@ fn write_blend_inputs(key: &mut impl KeySink, inputs: &BlendInputs<'_>) -> Optio
         vertices,
         tolerance,
     } = *inputs;
-    key.curve(spine)?;
+    key.curve(spine.curve)?;
     key.surface(first)?;
     key.surface(second)?;
     key.numbers(&[radius, tolerance])?;
