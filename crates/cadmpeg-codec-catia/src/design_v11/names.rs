@@ -7,6 +7,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
+use cadmpeg_core::text::NamedCount;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::edit::{DependencyEdgeKind, DependencyNode, DesignDependencies};
 use cadmpeg_ir::design::feature::OperationFamily;
@@ -25,7 +26,7 @@ use cadmpeg_ir::CadIr;
 use super::classes;
 use super::placements::FACES;
 use super::producers::face_tags;
-use crate::loss::{identity_statement, CatiaLossCode};
+use crate::loss::CatiaLossCode;
 use crate::naming_report::{NamingReport, NamingReports, ReportMember, ReportResult};
 use crate::native::feature_tree::BODY_CLASSES;
 use crate::native::inline_location::{self, LocationNode};
@@ -1557,7 +1558,7 @@ impl<'r, 'a> Names<'r, 'a> {
                 losses.push(code.note(format!(
                     "{} {statement}: {}",
                     records.len(),
-                    identity_statement(&records),
+                    NamedCount::of(&records),
                 )));
             }
         }
@@ -2152,7 +2153,7 @@ pub(super) fn settle(ir: &mut CadIr) -> Result<Option<LossNote>, CodecError> {
     Ok(Some(CatiaLossCode::DesignNamesUnstated.note(format!(
         "{} face(s) that no current state holds, or whose name mentions a feature that the state does not depend on, are stated by their native name: {}",
         dropped.len(),
-        identity_statement(&dropped),
+        NamedCount::of(&dropped),
     ))))
 }
 

@@ -1270,40 +1270,20 @@ fn assign_unique_surface_owners_with_workers(
             if work.exhausted() {
                 break;
             }
-            let remaining_budget = work.remaining();
-            let forked = ctx.fork_each(workers, wave, |fork_ctx, &mesh_idx| {
-                let local_work = WorkBudget::new(remaining_budget);
-                let matched = find_mesh_surface_owner(
-                    fork_ctx,
-                    &ir.model.tessellations[mesh_idx],
-                    &candidates,
-                    &solves,
-                    &local_work,
-                )
-                .ok()?;
-                if local_work.exhausted() {
-                    return None;
-                }
-                Some((matched, local_work.consumed()))
-            });
-            let mut wave_committed = 0_usize;
-            for fork in forked {
-                let work_used = fork.value.1;
-                if work.exhausted()
-                    || work_used > work.remaining()
-                    || !ctx.commit_fork(&fork)
-                    || !work.charge_by(work_used)
-                {
-                    break;
-                }
+            let committed =
+                ctx.fork_prefix_with_work(workers, wave, &work, |ctx, work, &mesh_idx| {
+                    let mesh = &ir.model.tessellations[mesh_idx];
+                    find_mesh_surface_owner(ctx, mesh, &candidates, &solves, work).ok()
+                });
+            let wave_committed = committed.len();
+            for (&mesh_idx, matched) in wave.iter().zip(committed) {
                 apply_match(
-                    &mut ir.model.tessellations[wave[wave_committed]],
-                    fork.value.0,
+                    &mut ir.model.tessellations[mesh_idx],
+                    matched,
                     &mut assigned,
                 )?;
-                wave_committed += 1;
-                committed_count += 1;
             }
+            committed_count += wave_committed;
             if wave_committed < wave.len() {
                 break;
             }

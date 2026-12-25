@@ -21,10 +21,12 @@ use std::hash::Hash;
 
 use cadmpeg_core::decode::{u64_from_index, ArenaClass, DecodeContext, DecodeDepth, Product, View};
 use cadmpeg_core::parallelism::Schedule;
+use cadmpeg_core::text::NamedCount;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::Annotations;
 use cadmpeg_ir::appearance::{Appearance, AppearanceBinding, AppearanceTarget};
 use cadmpeg_ir::codec::{DecodeBody, Decoded};
+use cadmpeg_ir::design::projection::project_layer;
 use cadmpeg_ir::document::{CadIr, SourceMeta};
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::hash::digest::Sha256Digest;
@@ -4166,41 +4168,26 @@ fn project_design(
     part: crate::design_v11::Part<'_>,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<crate::design_v11::Projection, CodecError> {
-    let reported = losses.len();
-    let (values, samples) = (&part.read.values, part.configuration_samples);
-    let result = ctx.run_part(|| {
-        let stated = crate::design_v11::project(ctx, ir, part, losses)?;
-        ctx.charge_entities(u64_from_index(stated.added), "admit SLDPRT design records")?;
-        Ok(stated)
+    let sldprt = cadmpeg_ir::codec_id!("sldprt");
+    let projected = project_layer(ctx, &sldprt, ir, losses, |ir, losses| {
+        let (values, samples) = (&part.read.values, part.configuration_samples);
+        let mut projection = crate::design_v11::project(ctx, ir, part, losses)?;
+        ctx.charge_entities(
+            u64_from_index(projection.added),
+            "admit SLDPRT design records",
+        )?;
+        ir.design = std::mem::take(&mut projection.design);
+        crate::design_v11::state_samples(ir, values, samples);
+        let definitions = &mut ir.model.product_definitions;
+        definitions.extend(projection.root.take());
+        for external in std::mem::take(&mut projection.external) {
+            if !definitions.iter().any(|held| held.id == external.id) {
+                definitions.push(external);
+            }
+        }
+        Ok(projection)
     })?;
-    match result {
-        Ok(mut projection) => {
-            cadmpeg_ir::design::projection::name_sketch_owners(
-                &mut projection.design,
-                &cadmpeg_ir::codec_id!("sldprt"),
-            );
-            ir.design = std::mem::take(&mut projection.design);
-            crate::design_v11::state_samples(ir, values, samples);
-            if let Some(root) = projection.root.take() {
-                ir.model.product_definitions.push(root);
-            }
-            for external in std::mem::take(&mut projection.external) {
-                let definitions = &mut ir.model.product_definitions;
-                if !definitions.iter().any(|held| held.id == external.id) {
-                    definitions.push(external);
-                }
-            }
-            Ok(projection)
-        }
-        Err(error) => {
-            losses.truncate(reported);
-            losses.push(
-                cadmpeg_ir::unknown::part::Cause::Undecoded
-                    .note(format!("sldprt v11 design layer is not stated: {error}")),
-            );
-            Ok(crate::design_v11::Projection::default())
-        }
-    }
+    Ok(projected.unwrap_or_default())
 }
 
 fn finish_design_projection(
@@ -4733,10 +4720,6 @@ fn retain_undecoded_site(
     if ctx.depth() == DecodeDepth::Geometry {
         retention.unreplayed_states(site.section);
     }
-    let offset = match site.section {
-        container::Section::Block(block) => u64_from_index(block.offset),
-        container::Section::Compound(_) => 0,
-    };
     crate::annotations::note(
         annotations,
         &id,
@@ -4747,7 +4730,7 @@ fn retain_undecoded_site(
     )?;
     unknowns.push(UnknownRecord::retained(
         id,
-        offset,
+        0,
         ctx.retained_copy(site.payload, "retain SLDPRT active site")?,
         Vec::new(),
     ));
@@ -5539,7 +5522,7 @@ fn append_parasolid_container_losses(
         }
     }
     losses.extend(active_partition_unread(scan, None));
-    let mut capped = crate::loss::NamedCount::default();
+    let mut capped = NamedCount::default();
     for section in scan.sections().filter(|section| section.ps_probe_capped()) {
         capped.push(section.source_stream().as_str());
     }

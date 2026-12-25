@@ -334,6 +334,7 @@ fn exact_pattern_direction_frame(
 ) -> Option<patterns::DesignRectangularPatternDirection> {
     use crate::layout::circular_pattern_axis_record as circular;
     use crate::layout::circular_pattern_linked_axis_record as linked_circular;
+    use crate::layout::circular_pattern_typed_linked_axis_record as typed_linked;
     use crate::layout::rectangular_pattern_compact_extent_direction_record as compact_extent;
     use crate::layout::rectangular_pattern_compact_spacing_direction_record as compact;
     use crate::layout::rectangular_pattern_direction_record as frame;
@@ -344,8 +345,15 @@ fn exact_pattern_direction_frame(
 
     let entity_kind = View::u32_le_at(bytes, start + frame::ENTITY_KIND)?;
     let length = paired_at.checked_sub(start)?;
-    let typed = length == typed_compact::LEN;
-    let length = if typed { compact::LEN } else { length };
+    let typed_links = circular_axis && length == typed_linked::LEN;
+    let typed = typed_links || length == typed_compact::LEN;
+    let length = if typed_links {
+        linked_extent::LEN
+    } else if typed {
+        compact::LEN
+    } else {
+        length
+    };
     let unflagged = || bytes.get(start + spacing::SPACING_FLAG) == Some(&0);
     let shift = match (length, entity_kind) {
         (spacing::LEN, 7 | 8 | 10) if unflagged() => 1,
@@ -374,13 +382,25 @@ fn exact_pattern_direction_frame(
     let linked_record = length == linked::LEN || linked_unflagged;
     let extent_form = length == compact_extent::LEN || linked_record;
     let widened = |plain: usize| {
-        let references = [
-            compact::SELECTION_REFERENCE,
-            compact::AUXILIARY_REFERENCE,
-            compact::INDEX_PLUS_TWO_REFERENCE,
-            compact::INDEX_PLUS_ONE_REFERENCE,
-            compact::SCOPE_REFERENCE,
-        ];
+        let references: &[usize] = if typed_links {
+            &[
+                linked_extent::SELECTION_REFERENCE,
+                linked_extent::SELECTION_LINK_ONE,
+                linked_extent::SELECTION_LINK_TWO,
+                linked_extent::AUXILIARY_REFERENCE,
+                linked_extent::INDEX_PLUS_TWO_REFERENCE,
+                linked_extent::INDEX_PLUS_ONE_REFERENCE,
+                linked_extent::SCOPE_REFERENCE,
+            ]
+        } else {
+            &[
+                compact::SELECTION_REFERENCE,
+                compact::AUXILIARY_REFERENCE,
+                compact::INDEX_PLUS_TWO_REFERENCE,
+                compact::INDEX_PLUS_ONE_REFERENCE,
+                compact::SCOPE_REFERENCE,
+            ]
+        };
         let before = references.iter().filter(|at| **at < plain).count();
         let widening = crate::bytes::TYPED_LOCAL_REFERENCE_LEN - PLAIN_REFERENCE_LEN;
         start + plain + if typed { before * widening } else { 0 }
@@ -433,7 +453,7 @@ fn exact_pattern_direction_frame(
                 [linked::SELECTION_LINK_ONE, linked::SELECTION_LINK_TWO]
             }
             .into_iter()
-            .any(|offset| marked_record_reference(bytes, start + offset).is_none())
+            .any(|offset| reference(widened(offset)).is_none())
         } else {
             bytes.get(at(frame::ZERO_RUN_2)..at(frame::AUXILIARY_COUNT)) != Some(&[0; 2])
         }
@@ -455,7 +475,7 @@ fn exact_pattern_direction_frame(
             if compact_spacing {
                 widened(compact::SEPARATOR_ZERO_RUN)
             } else if linked_unflagged {
-                start + linked_extent::SEPARATOR_ZERO_RUN
+                widened(linked_extent::SEPARATOR_ZERO_RUN)
             } else {
                 at(frame::SEPARATOR_ZERO_RUN)
             }..at(frame::INDEX_PLUS_ONE_REFERENCE),

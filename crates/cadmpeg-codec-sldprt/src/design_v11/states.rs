@@ -28,6 +28,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::text::NamedCount;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::configuration::DesignConfiguration;
 use cadmpeg_ir::design::edit::ExtentIndex;
@@ -50,7 +51,7 @@ pub(super) mod between;
 pub(super) mod booleans;
 use crate::design_read::configurations::{of_record, Configuration};
 use crate::history::project::neutral_configuration_id;
-use crate::loss::{NamedCount, SldprtLossCode};
+use crate::loss::SldprtLossCode;
 use crate::records::FeatureHistory;
 
 pub(super) struct Scope<'a> {
@@ -283,7 +284,7 @@ pub(super) fn modifiers_unstated(
     for (body, feature) in
         names.unnamed_modifiers(&modifiers, geometry, bodies.iter(), table.iter())
     {
-        unstated.push(&format!("{} by {}", body.as_str(), feature.as_str()));
+        unstated.push(format!("{} by {}", body.as_str(), feature.as_str()));
     }
     for evaluation in evaluations {
         let (Some(configuration), Some(content)) = (&evaluation.configuration, &evaluation.content)
@@ -299,7 +300,7 @@ pub(super) fn modifiers_unstated(
         let entries = table.filter_map(|(entity, entry)| Some((entity, entry.as_ref()?)));
         let bodies = records.bodies.iter().map(|body| &body.id);
         for (body, feature) in names.unnamed_modifiers(&modifiers, records, bodies, entries) {
-            unstated.push(&format!(
+            unstated.push(format!(
                 "{} of {} by {}",
                 body.as_str(),
                 configuration.as_str(),

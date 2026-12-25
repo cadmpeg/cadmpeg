@@ -922,6 +922,27 @@ impl FaceRecipeIndex {
         self.resolve_prepared_boundary(&self.prepare(operand, Lanes::PriorFeature)?, false)
     }
 
+    /// The one face whose complete boundary the nodes of `operand` bind when
+    /// each prefix operand also supplies the faces that its negative Design
+    /// references name. `None` for an operand without a negative reference.
+    pub(super) fn resolve_earlier_features(
+        &self,
+        operand: &DesignFaceOperand,
+        work: &WorkBudget,
+    ) -> Result<Option<i64>, BudgetExhausted> {
+        if operand
+            .recipe_references
+            .iter()
+            .all(|reference| reference.design_reference >= 0)
+        {
+            return Ok(None);
+        }
+        let Some(recipe) = self.prepare(operand, Lanes::PriorFeature) else {
+            return Ok(None);
+        };
+        self.resolve_program(&recipe, false, work)
+    }
+
     pub(super) fn resolve_feature_side_lanes(
         &self,
         operand: &DesignFaceOperand,

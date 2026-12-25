@@ -6,7 +6,7 @@ use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_core::decode::{DecodeContext, WorkBudget};
-use cadmpeg_core::text::NonBlankString;
+use cadmpeg_core::text::{NamedCount, NonBlankString};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId, SketchEntityId, SketchId};
@@ -27,7 +27,7 @@ use super::classes;
 use super::dimensions::{degrees_to_radians, feature_id, parameter_id, scalar_kind, Found};
 use super::names::Names;
 use super::placements::{principal_plane, Placements};
-use crate::loss::{identity_statement, CatiaLossCode};
+use crate::loss::CatiaLossCode;
 use crate::native::display::stated_text;
 use crate::native::named_records::{NamedRecord, NamedRecords};
 use crate::native::named_value::StoredValue;
@@ -319,7 +319,7 @@ impl Open {
                 losses.push(code.note(format!(
                     "{} {statement}: {}",
                     features.len(),
-                    identity_statement(&features),
+                    NamedCount::of(&features),
                 )));
             }
         }

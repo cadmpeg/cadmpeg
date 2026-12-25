@@ -5,6 +5,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::text::NamedCount;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::container::{Container, OrderedKind, Rollback, UnorderedKind};
 use cadmpeg_ir::design::dimension::Dimension;
@@ -32,7 +33,7 @@ use super::selections::{self, Home, Homes, Place, Reach};
 use super::tree::{BooleanTools, Evidence, Item, Set, SetKind, Tree};
 use super::{classes, is_inactive_bypass, sketches, Records, StaleRecords};
 use crate::ids::neutral_history_id;
-use crate::loss::{identity_statement, CatiaLossCode};
+use crate::loss::CatiaLossCode;
 use crate::native::named_records::NamedRecords;
 use crate::operation::{Operation, Pick, Record as OperationRecord, ToolBody};
 use crate::sketch::record::{ConstraintRecord, SketchRecord};
@@ -108,14 +109,14 @@ pub(super) fn project(
             losses.push(CatiaLossCode::DesignTreeRecordsUnstated.note(format!(
                 "{} tree placement(s) are omitted: {}",
                 records.len(),
-                identity_statement(&records),
+                NamedCount::of(&records),
             )));
         }
         if !tree.unlisted.is_empty() {
             losses.push(CatiaLossCode::DesignSetsUnlisted.note(format!(
                 "{} set(s) that no read list holds are stated as roots of the part's scope after its listed sets: {}",
                 tree.unlisted.len(),
-                identity_statement(&tree.unlisted),
+                NamedCount::of(&tree.unlisted),
             )));
         }
         if !tree.unread_lists.is_empty() {
@@ -126,7 +127,7 @@ pub(super) fn project(
                 .collect::<Vec<_>>();
             losses.push(CatiaLossCode::DesignMemberListUnread.note(format!(
                 "Feature-tree member lists are unread for these records: {}",
-                identity_statement(&records),
+                NamedCount::of(&records),
             )));
         }
         match tree.current {
@@ -164,7 +165,7 @@ pub(super) fn project(
         losses.push(CatiaLossCode::DesignFeaturesUngrouped.note(format!(
             "{} feature(s) that no stated set lists are members of the part's group: {}",
             ungrouped.len(),
-            identity_statement(&ungrouped),
+            NamedCount::of(&ungrouped),
         )));
     }
     stated.charges.push_to(losses);
@@ -464,7 +465,7 @@ impl Charges {
                 losses.push(code.note(format!(
                     "{} {statement}: {}",
                     records.len(),
-                    identity_statement(&records),
+                    NamedCount::of(&records),
                 )));
             }
         }

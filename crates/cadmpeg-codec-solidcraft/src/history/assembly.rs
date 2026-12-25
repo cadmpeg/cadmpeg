@@ -22,7 +22,7 @@
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 
-use cadmpeg_core::decode::u64_from_index;
+use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_core::graph::reached;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
@@ -34,6 +34,7 @@ use cadmpeg_ir::design::ops::shared::{
 };
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::selection::Anchor;
+use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{BodyId, OccurrenceId};
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::products::{
@@ -47,8 +48,8 @@ use cadmpeg_ir::units::UnitVector3;
 use serde_json::{Map, Value};
 
 use super::make;
-use super::malformed;
 use super::sketch::{self, V3};
+use crate::document::list;
 use crate::loss::SolidcraftLossCode;
 
 const AXIS_EPSILON: f64 = 1.0e-12;
@@ -58,6 +59,10 @@ const AFFINE_EPSILON: f64 = 1.0e-9;
 pub(super) struct Outcome {
     pub(super) losses: Vec<LossNote>,
     pub(super) joints: Vec<Feature>,
+    /// Whether an occurrence record is not stated in full.
+    pub(super) unread_occurrences: bool,
+    /// Whether the `assembly` section is not stated in full.
+    pub(super) unread_joints: bool,
     pub(super) grounded: BTreeSet<OccurrenceId>,
 }
 
@@ -244,22 +249,21 @@ fn bounds<Q: PartialOrd>(
     Bounds::literal(Some(minimum), Some(maximum)).ok()?
 }
 
-fn array<'a>(document: &'a Map<String, Value>, key: &str) -> &'a [Value] {
-    document
-        .get(key)
-        .and_then(Value::as_array)
-        .map_or(&[][..], Vec::as_slice)
+/// The decode of the product structure into `ir`.
+pub(super) struct Assembly<'w, 'c> {
+    pub(super) ctx: &'w DecodeContext<'c>,
+    pub(super) ir: &'w mut CadIr,
 }
 
-impl super::Walk<'_, '_> {
-    pub(super) fn assembly(
+impl Assembly<'_, '_> {
+    pub(super) fn decode(
         &mut self,
         document: &Map<String, Value>,
         bodies: &BTreeMap<u64, Vec<BodyId>>,
     ) -> Result<Outcome, CodecError> {
         let mut outcome = Outcome::default();
-        let components = array(document, "components");
-        let occurrences = array(document, "occurrences");
+        let components = list(document, "components");
+        let occurrences = list(document, "occurrences");
         let mut known = BTreeSet::from([0_u64]);
         known.extend(components.iter().filter_map(|c| c.get("id")?.as_u64()));
         self.ctx.charge_entities(
@@ -384,10 +388,13 @@ impl super::Walk<'_, '_> {
         let mut placed = BTreeSet::new();
         let mut owner: BTreeMap<u64, Vec<OccurrenceId>> = BTreeMap::new();
         let mut places: BTreeMap<u64, BTreeSet<u64>> = BTreeMap::new();
+        let mut nameless = 0_usize;
         let mut unplaced = 0_usize;
+        let mut repeated = 0_usize;
         let mut unread = 0_usize;
         for occurrence in occurrences {
             let Some(occurrence_id) = occurrence.get("id").and_then(Value::as_u64) else {
+                nameless += 1;
                 continue;
             };
             let parent = occurrence
@@ -409,9 +416,8 @@ impl super::Walk<'_, '_> {
                 continue;
             };
             if !placed.insert(occurrence_id) {
-                return Err(malformed(format_args!(
-                    "two occurrences have the id {occurrence_id}"
-                )));
+                repeated += 1;
+                continue;
             }
             let id = make::occurrence_id(&occurrence_id.to_string());
             let transform = occurrence.get("transform").and_then(matrix_transform);
@@ -463,12 +469,28 @@ impl super::Walk<'_, '_> {
                 definition.occurrences.clone_from(ids);
             }
         }
+        outcome.unread_occurrences = nameless + unplaced + repeated + unread > 0;
+        if nameless > 0 {
+            outcome
+                .losses
+                .push(SolidcraftLossCode::AssemblyOccurrenceUnplaced.note(format!(
+                    "{nameless} placements have no id that reads, so they are not placed"
+                )));
+        }
         if unplaced > 0 {
             outcome
                 .losses
                 .push(SolidcraftLossCode::AssemblyOccurrenceUnplaced.note(format!(
                     "{unplaced} placements name no component the document holds, or would make a \
                      component contain itself, so they are not placed"
+                )));
+        }
+        if repeated > 0 {
+            outcome
+                .losses
+                .push(SolidcraftLossCode::AssemblyOccurrenceUnplaced.note(format!(
+                    "{repeated} placements repeat the id of an earlier placement, so they are \
+                     not placed"
                 )));
         }
         if unread > 0 {
@@ -579,7 +601,7 @@ impl super::Walk<'_, '_> {
                 native_ref: None,
             });
         }
-        for occurrence in array(document, "occurrences") {
+        for occurrence in list(document, "occurrences") {
             if occurrence.get("grounded").and_then(Value::as_bool) != Some(true) {
                 continue;
             }
@@ -632,6 +654,7 @@ impl super::Walk<'_, '_> {
             .and_then(|assembly| assembly.get("studies"))
             .and_then(Value::as_array)
             .map_or(0, Vec::len);
+        outcome.unread_joints = limits_unread + unresolved + links + studies > 0;
         if links + studies > 0 {
             outcome
                 .losses
