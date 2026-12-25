@@ -537,7 +537,8 @@ fn a_line_length_is_the_distance_of_the_ends_of_the_line() {
         PlanarCurve::Point(at) => at.get(),
         other => panic!("a point, not {other:?}"),
     });
-    assert_eq!((ends[1] - ends[0]).norm(), 7.0);
+    let [start, end] = ends;
+    assert_eq!((end.u - start.u).hypot(end.v - start.v), 7.0);
     native(&decode_constraint(
         vec![line([1.0, 0.0], [0.0, 1.0], 7.0)],
         37,
