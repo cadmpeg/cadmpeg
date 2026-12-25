@@ -70,40 +70,6 @@ fn composite_use_flag_valid(use_flag: UseFlag, global_table: GlobalTable) -> boo
     !matches!(global_table, GlobalTable::V4_0) || use_flag == UseFlag::Geometry
 }
 
-fn boundary_pcurve_sequences(
-    directory: &[DirectoryEntry],
-    records: &BTreeMap<u32, &ParameterRecord>,
-) -> BTreeSet<u32> {
-    let mut pcurves = BTreeSet::new();
-    for entry in directory {
-        let Some(record) = records.get(&entry.sequence).copied() else {
-            continue;
-        };
-        if entry.entity_type == 142 && entry.form == 0 {
-            if let Some(pcurve) = super::pointer(record, 3) {
-                pcurves.insert(pcurve);
-            }
-        } else if entry.entity_type == 141 && entry.form == 0 {
-            let Some(segment_count) = record.count(4) else {
-                continue;
-            };
-            let mut cursor = 5;
-            for _ in 0..segment_count {
-                let Some(pcurve_count) = record.count(cursor + 2) else {
-                    break;
-                };
-                for offset in 0..pcurve_count {
-                    if let Some(pcurve) = super::pointer(record, cursor + 3 + offset) {
-                        pcurves.insert(pcurve);
-                    }
-                }
-                cursor += 3 + pcurve_count;
-            }
-        }
-    }
-    pcurves
-}
-
 fn transform_nurbs_curve(
     nurbs: NurbsCurve,
     transform: cadmpeg_ir::transform::Transform,
@@ -1487,7 +1453,7 @@ fn project_with_type_130_policy(
 
     let mut index = CompositeIndex::from_ir(ir);
     let join_tolerance = global.minimum_resolution_mm();
-    let referenced_pcurves = boundary_pcurve_sequences(directory, &records);
+    let referenced_pcurves = super::ownership::boundary_pcurve_sequences(directory, &records);
 
     for entry in composites {
         let Some(use_flag) = entry

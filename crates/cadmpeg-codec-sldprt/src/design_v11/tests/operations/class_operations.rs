@@ -417,6 +417,46 @@ fn a_thin_revolve_states_its_wall_and_keeps_its_second_length() {
     }
 }
 
+/// The end condition `6` of a revolution's object turns the profile to both
+/// sides.
+#[test]
+fn a_revolve_takes_the_mid_plane_end_of_its_object() {
+    use cadmpeg_ir::design::ops::shared::Span;
+
+    let ir = part_with_history(
+        br#"<Keywords Name="Part"><Feature Name="Turn1" id="9"><Dimension Name="D1">40deg</Dimension></Feature></Keywords>"#,
+        &[("moRevolvRefSurf_c", "Turn1", 9)],
+    );
+    let native = crate::test_support::native::sldprt_native(&ir);
+    let lane = &native.feature_input_lanes[0];
+    let name = lane.names.iter().find(|name| name.value == "Turn1");
+    let at = usize::try_from(name.unwrap().offset).unwrap();
+    for (ends, symmetric) in [
+        (vec![(at, 6)], true),
+        (vec![(at, 0)], false),
+        (vec![(at, 6), (at + 1, 0)], false),
+        (vec![], false),
+    ] {
+        let mut exact = ExactProfiles::default();
+        exact.insert_turn_ends(&lane.id, ends);
+        let mut objects = objects(&native.feature_histories, &native.feature_input_lanes);
+        objects.witnessed.exact_profiles = &exact;
+        let (timeline, _, _) = typed_timeline_with(&ir, &native, None, objects);
+        let feature = timeline_feature(&timeline, "Turn1");
+        let Operation::Revolve(revolve) = &feature.definition.operation else {
+            panic!("expected revolve")
+        };
+        let turn = matches!(
+            revolve.span,
+            Some(Span::Symmetric {
+                amount: Some(_),
+                ..
+            })
+        );
+        assert_eq!(turn, symmetric);
+    }
+}
+
 /// The object of a body split lists its tools and the bodies that they cut. A
 /// list that the walk read in part states neither, nor the pieces.
 #[test]

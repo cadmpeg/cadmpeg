@@ -27,6 +27,7 @@ use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::{OrthonormalFrame3, UnitVector3};
 use cadmpeg_ir::unknown::part::Cause;
 use cadmpeg_ir::{CadIr, SourceObjectAssociation};
+use std::cell::LazyCell;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fmt;
 
@@ -2411,6 +2412,7 @@ pub(crate) fn project_geometry(
             );
         }
     }
+    let owners = LazyCell::new(|| super::ownership::ArcOwners::new(directory, &records));
     for entry in directory
         .iter()
         .filter(|entry| entry.entity_type == 100 && entry.form == 0)
@@ -2596,7 +2598,12 @@ pub(crate) fn project_geometry(
             .dot(ref_raw.cross(end_raw))
             .atan2(ref_raw.dot(end_raw))
             .rem_euclid(std::f64::consts::TAU);
-        if angularly_equal(angle, 0.0) {
+        if angularly_equal(angle, 0.0)
+            || (spline_endpoints_coincide(
+                start.distance(end.get()),
+                global.minimum_resolution_mm(),
+            ) && owners.closes(entry.sequence, angle))
+        {
             angle = std::f64::consts::TAU;
         }
         let circle = cadmpeg_ir::geometry::analytic::CircleCurve::new(

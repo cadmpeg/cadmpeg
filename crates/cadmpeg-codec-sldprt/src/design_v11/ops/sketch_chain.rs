@@ -2,7 +2,8 @@
 //! The one chain that the curves of a sketch make.
 
 use cadmpeg_ir::design::ops::sketch::{EntityDefinition, Planar, PlanarCurve};
-use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
+use cadmpeg_ir::design::regions::chains::path;
+use cadmpeg_ir::math::point_grid::PointGrid;
 use cadmpeg_ir::math::Point2;
 
 /// How far the ends of two curves of a chain can lie apart, in millimetres.
@@ -16,92 +17,19 @@ const EPS_CHAIN_END_MM: f64 = 1.0e-6;
 /// none, or where a curve has no known ends and is not alone.
 pub(super) fn order(curves: &[&PlanarCurve]) -> Option<(Vec<usize>, bool)> {
     if let [curve] = curves {
-        let open = ends(curve).is_some_and(|[start, end]| !meets(start, end));
-        return Some((vec![0], open));
+        if curve.ends().is_none() {
+            return Some((vec![0], false));
+        }
     }
+    let mut joints = PointGrid::<Point2, 2>::new(EPS_CHAIN_END_MM);
     let ends = curves
         .iter()
-        .map(|curve| ends(curve))
+        .map(|curve| Some(curve.ends()?.map(|end| joints.weld(end.get()))))
         .collect::<Option<Vec<_>>>()?;
-    let touching = |point: Point2| {
-        let all = ends.iter().flatten();
-        all.filter(|end| meets(**end, point)).count()
-    };
-    if ends.iter().flatten().any(|end| touching(*end) > 2) {
-        return None;
-    }
-    let free = (0..ends.len()).flat_map(|index| [(index, 0), (index, 1)]);
-    let free = free.filter(|&(index, side)| touching(ends[index][side]) == 1);
-    let mut starts: Vec<_> = free.collect();
-    let closed = starts.is_empty();
-    if closed && !ends.is_empty() {
-        starts = vec![(0, 0), (0, 1)];
-    }
-    let walks = starts.into_iter().map(|start| walk(&ends, start));
-    let walks = walks.collect::<Option<Vec<_>>>()?;
-    let (along, order) = walks.into_iter().reduce(|best, walk| {
-        let more = walk.0 > best.0;
-        if more {
-            walk
-        } else {
-            best
-        }
-    })?;
-    Some((order, !closed && along == ends.len()))
-}
-
-fn meets(one: Point2, other: Point2) -> bool {
-    (one.u - other.u).hypot(one.v - other.v) <= EPS_CHAIN_END_MM
-}
-
-/// The walk along the curves of `ends` from the end `side` of the curve
-/// `first`: how many curves it runs through from start to end, and their order.
-fn walk(ends: &[[Point2; 2]], (first, side): (usize, usize)) -> Option<(usize, Vec<usize>)> {
-    let mut at = ends[first][1 - side];
-    let mut order = vec![first];
-    let mut along = usize::from(side == 0);
-    while order.len() < ends.len() {
-        let next = (0..ends.len())
-            .filter(|index| !order.contains(index))
-            .find(|&index| ends[index].iter().any(|end| meets(*end, at)))?;
-        let forward = meets(ends[next][0], at);
-        at = ends[next][usize::from(forward)];
-        along += usize::from(forward);
-        order.push(next);
-    }
-    Some((along, order))
-}
-
-/// The ends of an open curve.
-fn ends(curve: &PlanarCurve) -> Option<[Point2; 2]> {
-    match curve {
-        PlanarCurve::Line { start, end } => Some([start.get(), end.get()]),
-        PlanarCurve::Arc {
-            center,
-            radius,
-            start,
-            end,
-        } => Some([start, end].map(|angle| {
-            let (sine, cosine) = angle.get().sin_cos();
-            let (center, radius) = (center.get(), radius.get());
-            Point2::new(center.u + radius * cosine, center.v + radius * sine)
-        })),
-        PlanarCurve::Nurbs(curve) => {
-            let points = curve.pole_rows().raw_points();
-            starts_at_its_first_pole(curve).then_some([*points.first()?, *points.last()?])
-        }
-        _ => None,
-    }
-}
-
-/// Whether the curve starts at its first pole and ends at its last.
-fn starts_at_its_first_pole(curve: &PcurveNurbs) -> bool {
-    let knots = curve.knots().as_slice();
-    usize::try_from(curve.degree()).is_ok_and(|degree| {
-        !curve.periodic()
-            && knots.first() == knots.get(degree)
-            && knots.last() == knots.iter().nth_back(degree)
-    })
+    let path = path(&ends, |index| index)?;
+    let stated = path.stated();
+    let order = path.links.into_iter().map(|link| link.curve).collect();
+    Some((order, stated))
 }
 
 /// The curve of a sketch entity.
@@ -117,7 +45,7 @@ mod tests {
     use cadmpeg_ir::design::ops::sketch::PlanarCurve;
     use cadmpeg_ir::math::Point2;
     use cadmpeg_ir::scalar::{Angle, PositiveLength};
-    use cadmpeg_ir::units::FinitePoint2;
+    use cadmpeg_ir::units::{FinitePoint2, UnitVector2};
 
     use super::order;
 
@@ -148,6 +76,15 @@ mod tests {
             end: Angle::new(std::f64::consts::FRAC_PI_2).unwrap(),
         };
         let bridge = line([1.0, 1.0], [0.0, 0.0]);
+        // A quarter of the ellipse of radii 2 and 1 from (2, 0) to (0, 1).
+        let oval = PlanarCurve::Ellipse {
+            center: point(0.0, 0.0),
+            major: UnitVector2::new([1.0, 0.0]).unwrap(),
+            radii: [2.0, 1.0].map(|radius| PositiveLength::new(radius).unwrap()),
+            range: Some([0.0, std::f64::consts::FRAC_PI_2].map(|at| Angle::new(at).unwrap())),
+        };
+        let down = line([0.0, 1.0], [0.0, 0.0]);
+        assert_eq!(chain(&[down, oval, last.clone()]), Some(vec![2, 1, 0]));
         let curves = [bridge, first, arc, last];
         // The last line, the arc and the bridge run towards the first line.
         assert_eq!(chain(&curves), Some(vec![3, 2, 0, 1]));
