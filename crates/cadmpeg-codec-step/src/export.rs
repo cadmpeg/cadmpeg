@@ -7,9 +7,9 @@ use std::ops::Deref;
 
 use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_ir::appearance::{Appearance, AppearanceBinding, AppearanceTarget};
+use cadmpeg_ir::codec::taken_names::TakenNames;
 use cadmpeg_ir::codec::write::approximation;
 use cadmpeg_ir::codec::write::solved_form_pcurves::{redrawn_pcurves, undrawn_message};
-use cadmpeg_ir::codec::write::taken_names::TakenNames;
 #[cfg(test)]
 use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
 use cadmpeg_ir::display::{DisplayIndex, Look};
@@ -987,13 +987,6 @@ fn sanitize_neutral_product_id(raw: &str) -> Option<String> {
     (!cleaned.is_empty()).then_some(cleaned)
 }
 
-fn make_unique_id(candidate: String, used: &mut TakenNames) -> String {
-    if used.take(&candidate) {
-        return candidate;
-    }
-    used.take_numbered(&mut 2, |number| format!("{candidate}-{number}"))
-}
-
 /// The meshes of the document by what they display, as indices into the
 /// tessellation arena.
 #[derive(Default)]
@@ -1074,7 +1067,7 @@ fn neutral_product_ids(
                         .and_then(sanitize_neutral_product_id)
                 })
                 .unwrap_or_else(|| "root".to_owned());
-            let id = make_unique_id(candidate, &mut used);
+            let id = used.unique(&candidate, "-", 2);
             base_ids.insert(base, id);
         }
     }
@@ -1109,7 +1102,7 @@ fn neutral_product_ids(
                         .and_then(sanitize_neutral_product_id)
                 })
                 .unwrap_or_else(|| "root".to_owned());
-            make_unique_id(candidate, &mut used)
+            used.unique(&candidate, "-", 2)
         } else {
             let candidate = product
                 .part_number
@@ -1128,7 +1121,7 @@ fn neutral_product_ids(
                         .and_then(sanitize_neutral_product_id)
                 });
             match candidate {
-                Some(name) => make_unique_id(name, &mut used),
+                Some(name) => used.unique(&name, "-", 2),
                 None => used.take_numbered(&mut unnamed, |number| format!("product-{number}")),
             }
         };

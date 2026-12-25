@@ -10,8 +10,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::codec::taken_names::TakenNames;
 use cadmpeg_ir::codec::write::lowering::{lowering_report, FreezeCut};
-use cadmpeg_ir::codec::write::taken_names::TakenNames;
 use cadmpeg_ir::codec::write::{
     evaluation_missing, parameter_flattened, parameter_renamed, value_unwritable,
 };
