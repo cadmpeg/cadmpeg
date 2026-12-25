@@ -324,15 +324,15 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 
 ### DR-220. Hole carrier placement forms
 
-**Question.** Which placement does a Hole carrier state when its `refType` is not `13`, `14`, or `19`? On an edge that is not straight, does the place that a `refType` `11` point-data record stores between `0` and `1` measure the arc length or the curve parameter?
+**Question.** Which placement does a Hole carrier state when its `refType` is not `13`, `14`, or `19`? On an edge that is not straight, does the place that a `refType` `11` point-data record stores between `0` and `1` measure the arc length or the curve parameter? Does a Hole whose `refType` `5` point lies off its start face always enter where the axis of the edge meets that face?
 
 **Known.** `f3d.md` §3.1 "The carrier `refType` states how" defines the three admitted forms. The point-data record `refType` values `5`, `6`, and `11` occur on carrier `refType` `19` and do not change its placement. The stored place of the midpoint of an edge is `0.5`; on a straight edge it is a fraction of the length. A `refType` `17` record that names a reconstructed plane is the case of §3.1 "A point-data record with `refType` `17`".
 
-**Need.** A file with a Hole carrier of any further `refType`. A Hole at the midpoint of a spline edge whose curve parameter is not proportional to its length.
+**Need.** A file with a Hole carrier of any further `refType`. A Hole at the midpoint of a spline edge whose curve parameter is not proportional to its length. A Hole that Fusion places at the center of a circular edge on the far side of a plate, and one at an edge that lies above its start face, with the API entry point of each.
 
 **Conflict.** None.
 
-**Note.** Such a Hole retains its native placement and reports `feature.design-operand-omitted`. The decoder reads a place between `0` and `1` as a fraction of the length of the edge, and reports `feature.hole-edge-fraction-assumed` where the point is not at that fraction of the segment between the ends of the edge. It compares the places `0` and `1` with the ends that it knows. A point at the place from the other end states the place from the end of the edge, with the same report.
+**Note.** Such a Hole retains its native placement and reports `feature.design-operand-omitted`. The decoder reads a place between `0` and `1` as a fraction of the length of the edge, and reports `feature.hole-edge-fraction-assumed` where the point is not at that fraction of the segment between the ends of the edge. It compares the places `0` and `1` with the ends that it knows. A point at the place from the other end states the place from the end of the edge, with the same report. A Hole that enters at its carrier position with a `refType` `5` point elsewhere on the carrier line states the `AxisOf` its edge and reports `feature.hole-entry-on-edge-axis-assumed`.
 
 ### DR-221. Primary identity of a Hole carrier selection
 

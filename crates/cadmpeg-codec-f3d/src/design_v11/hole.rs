@@ -280,7 +280,8 @@ fn positions(point: Option<&DesignHoleConstruction>, source: &mut Source<'_>) ->
     HolePositions::Placed(placed)
 }
 
-/// The edges that point records place the hole on, or at the center of.
+/// The edges that point records place the hole on, at the center of, or on the
+/// axis of.
 fn edge_places(
     point: Option<&DesignHoleConstruction>,
     source: &mut Source<'_>,
@@ -296,7 +297,16 @@ fn edge_places(
         let ends = pick.witness.as_ref().and_then(|witness| witness.endpoints);
         let picks = source.selection(vec![pick], EDGE);
         if location.reference_type == POINT_DATA_EDGE_CENTER {
-            inputs.push(input(picks, Some((Subject::Whole, Relation::Center))));
+            let relation = if point.is_some_and(|point| point.enters_at(location)) {
+                Relation::Center
+            } else {
+                source.assume(
+                    F3dLossCode::HoleEntryOnEdgeAxisAssumed,
+                    "its position is read as the point where the axis of its edge meets its face, because the center of the edge does not lie on the face (DR-220)",
+                );
+                Relation::AxisOf
+            };
+            inputs.push(input(picks, Some((Subject::Whole, relation))));
             continue;
         }
         let fraction = edge

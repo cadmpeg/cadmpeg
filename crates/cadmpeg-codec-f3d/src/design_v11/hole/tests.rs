@@ -665,6 +665,42 @@ fn a_point_record_on_an_edge_states_the_edge_and_the_place_on_it() {
     }
 }
 
+/// f3d.md: the Hole enters at the carrier position, and the axis of the edge
+/// goes through it.
+#[test]
+fn an_edge_center_behind_the_face_states_the_axis_of_its_edge() {
+    for (height, relation, assumed) in [
+        (3.0, Relation::Center, false),
+        (2.5, Relation::AxisOf, true),
+    ] {
+        let mut document = edge_document(5, None);
+        let DesignScopePayloadMut::Hole(slot) =
+            document.records.design_parameter_scopes[0].payload_mut()
+        else {
+            panic!("hole scope")
+        };
+        slot.point.as_mut().unwrap().locations[1].position =
+            crate::test_support::reals([1.0, 2.0, height]);
+        let stated = document.stated();
+        assert!(stated.complete());
+        assert_eq!(
+            stated.noted(F3dLossCode::HoleEntryOnEdgeAxisAssumed),
+            assumed
+        );
+        let HolePositions::Placed(points) = &hole(&stated).positions else {
+            panic!("expected a placed point")
+        };
+        assert_eq!(
+            points[0].resolved,
+            FinitePoint3::new(Point3::new(10.0, 20.0, 30.0))
+        );
+        let [input] = points[0].inputs.as_slice() else {
+            panic!("expected one input")
+        };
+        assert_eq!(input.role.as_ref().unwrap().relation, relation);
+    }
+}
+
 /// What a hole at x = 10 states for the stored place `fraction` on an edge
 /// along x between `ends`: its value, whether it is measured from the end of
 /// the edge, and whether it is assumed.
