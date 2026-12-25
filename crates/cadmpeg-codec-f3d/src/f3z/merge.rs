@@ -23,9 +23,10 @@ use crate::decode::joint_descent::{rebind_joint_descent, JointRebind};
 use crate::loss::F3dLossCode;
 use crate::records::feature::scope_joint::{OperandContainer, ScopeJoint};
 use crate::records::xref::XrefReference;
-use crate::tree::{pose_below, InstanceTree};
+use crate::tree::{pose_below, InstanceTree, OwnerRecords};
+use crate::xref::operation_pose::agree;
 use crate::xref::{self, XrefTable};
-use crate::xref_compose::own_path::OwnPlaced;
+use crate::xref_compose::own_path::{own_pose, path_pose, OwnPlaced, OwnPoseCounts, PathPose};
 
 /// The name that a merge message gives the member path `path`.
 fn member_message_name<'a>(
@@ -1021,12 +1022,6 @@ fn bound_joints(
         .collect()
 }
 
-/// Contained poses of one instance agree to a tenth of a micrometre in
-/// translation; the file stores them exactly, so this admits only rounding.
-const CONTAINED_POSE_TRANSLATION_MM: f64 = 1.0e-4;
-/// Contained poses of one instance agree to a nanoradian in rotation.
-const CONTAINED_POSE_ROTATION: f64 = 1.0e-9;
-
 /// Places each external occurrence at the pose that the component-path
 /// carriers of the occurrences inside it store
 /// ([spec §1.4](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/f3d.md#14-external-references)).
@@ -1147,17 +1142,6 @@ fn nested_contained_only(reference: &XrefReference) -> bool {
             .contained_poses
             .iter()
             .all(xref::contained_pose_is_nested)
-}
-
-fn contained_frames_agree(
-    left: cadmpeg_ir::transform::Transform,
-    right: cadmpeg_ir::transform::Transform,
-) -> bool {
-    left.agrees_with(
-        right,
-        CONTAINED_POSE_TRANSLATION_MM,
-        CONTAINED_POSE_ROTATION,
-    )
 }
 
 #[cfg(test)]
@@ -1470,58 +1454,21 @@ fn place_contained_poses_in_members_cached(
             })
     });
     let children = &pose_index.children;
-    let local_root = |id: &str| crate::ids::member_key(id).is_none();
-    // Whether every owner of an instance below the root occurrence or the
-    // boundary has a record.
-    let lists_every_owner = |instance: usize, listed: usize| {
-        let mut at = parent_of(instance);
-        for _ in 0..listed {
-            at = at.and_then(parent_of);
-        }
-        at.filter(|at| Some(*at) != boundary_index)
-            .is_none_or(|at| {
-                ir.model
-                    .occurrences
-                    .get(at)
-                    .is_some_and(|occurrence| occurrence.native_ref.is_none())
-                    && parent_of(at).is_none_or(|parent| Some(parent) == boundary_index)
-            })
-    };
+    // The owners below the boundary, by the records of the design that the pass
+    // reads.
     let owners_of = |instance: usize| {
-        let mut owners = Vec::new();
-        let mut at = parent_of(instance);
-        while let Some(position) = at {
-            if Some(position) == boundary_index {
-                break;
-            }
-            let Some(record) = ir.model.occurrences.get(position).and_then(|occurrence| {
-                occurrence
-                    .native_ref
-                    .as_ref()
-                    .map(cadmpeg_ir::ids::Identity::as_str)
-                    .filter(|id| {
-                        source_scope.map_or_else(
-                            || local_root(id),
-                            |scope| {
-                                ir.model.occurrences[position]
-                                    .id
-                                    .as_str()
-                                    .split_once("@model:")
-                                    .is_some_and(|(owner_scope, _)| owner_scope == scope)
-                            },
-                        )
-                    })
-                    .and_then(|id| records.get(id))
-            }) else {
-                break;
+        tree.owner_records(&ir.model.occurrences, instance, boundary_index, |owner| {
+            let id = owner.native_ref.as_ref()?.as_str();
+            let of_source = match source_scope {
+                None => crate::ids::member_key(id).is_none(),
+                Some(scope) => owner
+                    .id
+                    .as_str()
+                    .split_once("@model:")
+                    .is_some_and(|(owner_scope, _)| owner_scope == scope),
             };
-            owners.push(*record);
-            at = parent_of(position);
-            if owners.len() > ir.model.occurrences.len() {
-                break;
-            }
-        }
-        owners
+            of_source.then(|| records.get(id).copied()).flatten()
+        })
     };
     let instances_of = |reference: &XrefReference| {
         pose_index
@@ -1544,14 +1491,13 @@ fn place_contained_poses_in_members_cached(
                     .into_iter()
                     .filter_map(|instance| {
                         let owners = owners_of(instance);
-                        let complete = lists_every_owner(instance, owners.len());
-                        at_root |= complete
-                            && owners.is_empty()
+                        at_root |= owners.complete
+                            && owners.records.is_empty()
                             && crate::xref_compose::stands_at_chain_pose(
                                 reference,
                                 ir.model.occurrences[instance].transform,
                             );
-                        complete.then_some(owners)
+                        owners.complete.then_some(owners.records)
                     })
                     .collect()
             });
@@ -1567,10 +1513,9 @@ fn place_contained_poses_in_members_cached(
         .collect::<Vec<_>>();
     let mut placed = Vec::new();
     let mut disagreeing = 0usize;
-    let mut owned_disagreeing = 0usize;
     let mut bound = BTreeSet::new();
     let mut bound_owned = BTreeSet::new();
-    let mut owned_placed = 0usize;
+    let mut own_counts = OwnPoseCounts::default();
     let mut own_placed = Vec::new();
     let mut qualified_constraints = false;
     let saved_state_native = references
@@ -1585,20 +1530,23 @@ fn place_contained_poses_in_members_cached(
         let instances = instances_of(reference);
         let instance_owners = instances
             .iter()
-            .map(|&instance| {
-                let owners = owners_of(instance);
-                let complete = lists_every_owner(instance, owners.len());
-                (owners, complete)
-            })
+            .map(|&instance| owners_of(instance))
             .collect::<Vec<_>>();
         let unique_owners = |owners: &[u64]| {
             instance_owners
                 .iter()
-                .filter(|(chain, _)| chain.starts_with(owners))
+                .filter(|chain| chain.records.starts_with(owners))
                 .count()
                 == 1
         };
-        for (instance, (owners, complete)) in instances.into_iter().zip(&instance_owners) {
+        for (
+            instance,
+            OwnerRecords {
+                records: owners,
+                complete,
+            },
+        ) in instances.into_iter().zip(&instance_owners)
+        {
             let independent = reference.contained_poses.iter().any(|pose| {
                 !xref::contained_pose_is_nested(pose)
                     && owners.starts_with(&pose.owner_record_indices)
@@ -1680,7 +1628,7 @@ fn place_contained_poses_in_members_cached(
                 .map(|pose| pose.owner_record_indices.len())
                 .max()
                 .unwrap_or(0);
-            let mut target_poses = BTreeMap::<usize, Vec<(usize, Transform, bool)>>::new();
+            let mut target_poses = BTreeMap::<usize, Vec<(usize, Transform)>>::new();
             for (ordinal, pose) in reference.contained_poses.iter().enumerate() {
                 // A carrier lists the instance's owners from the innermost out, as
                 // far as it goes.
@@ -1735,7 +1683,7 @@ fn place_contained_poses_in_members_cached(
                             .map_err(|_| {
                                 CodecError::malformed("F3Z contained source frame overflow")
                             })?;
-                        if contained_frames_agree(source_pose, stored) {
+                        if agree(source_pose, stored) {
                             stored = source_world
                                 .compose(
                                     ir.model.occurrences[instance].transform.unwrap_or_default(),
@@ -1757,86 +1705,59 @@ fn place_contained_poses_in_members_cached(
                 bound.insert((reference.id.as_str(), ordinal));
                 let selected = if independent { *target } else { instance };
                 let world_pose = if independent { stored } else { implied };
-                target_poses.entry(selected).or_default().push((
-                    pose.owner_record_indices.len(),
-                    world_pose,
-                    false,
-                ));
+                target_poses
+                    .entry(selected)
+                    .or_default()
+                    .push((pose.owner_record_indices.len(), world_pose));
             }
-            let own_pose = target_poses.is_empty() || independent;
-            if own_pose {
-                for (ordinal, pose) in reference.owned_poses.iter().enumerate() {
-                    let reaches = |(owners, complete): &(Vec<u64>, bool)| {
-                        xref::owned_pose_reaches(pose, owners, *complete)
+            let own = if target_poses.is_empty() || independent {
+                own_pose(reference, source_world, |pose| {
+                    let reaches = |owners: &OwnerRecords<u64>| {
+                        xref::owned_pose_reaches(pose, &owners.records, owners.complete)
                     };
-                    if !xref::owned_pose_reaches(pose, owners, *complete)
-                        || (independent
-                            && instance_owners
+                    xref::owned_pose_reaches(pose, owners, *complete)
+                        && (!independent
+                            || instance_owners
                                 .iter()
                                 .filter(|chain| reaches(chain))
                                 .count()
-                                != 1)
-                    {
-                        continue;
+                                == 1)
+                })?
+            } else {
+                None
+            };
+            if let Some(own) = own {
+                bound_owned.extend(
+                    own.paths
+                        .into_iter()
+                        .map(|ordinal| (reference.id.as_str(), ordinal)),
+                );
+                match own.pose {
+                    PathPose::Placed {
+                        world,
+                        owners: listed,
+                    } => {
+                        protected.insert(ir.model.occurrences[instance].id.clone());
+                        placed.push((instance, world));
+                        own_counts.placed += 1;
+                        if *complete && listed == owners.len() {
+                            own_placed.push(OwnPlaced {
+                                position: instance,
+                                frame: boundary_index,
+                            });
+                        }
                     }
-                    let Some(stored) =
-                        crate::design::components::neutral_affine(pose.transform.map_or(
-                            crate::xref::IDENTITY_ROWS,
-                            crate::records::xref::XrefPlacementTransform::rows,
-                        ))
-                    else {
-                        continue;
-                    };
-                    let stored = source_world
-                        .compose(stored)
-                        .map_err(|_| CodecError::malformed("F3Z own source pose overflow"))?;
-                    bound_owned.insert((reference.id.as_str(), ordinal));
-                    target_poses.entry(instance).or_default().push((
-                        pose.owner_record_indices.len(),
-                        stored,
-                        true,
-                    ));
+                    PathPose::Disagrees => own_counts.disagreeing += 1,
                 }
             }
-            // A carrier that lists fewer owners can keep the pose from before an owner
-            // it leaves out moved: the carriers that list the most owners give the
-            // pose, and must agree.
             for (target, poses) in target_poses {
-                let own_pose = poses.iter().all(|(_, _, own)| *own);
-                let Some(reach) = poses.iter().map(|(reach, _, _)| *reach).max() else {
-                    continue;
-                };
-                let poses = poses
-                    .into_iter()
-                    .filter(|(owners, _, _)| *owners == reach)
-                    .map(|(_, pose, _)| pose)
-                    .collect::<Vec<_>>();
-                let Some(first) = poses.first().copied() else {
-                    continue;
-                };
-                let agree = poses
-                    .iter()
-                    .all(|pose| contained_frames_agree(*pose, first));
-                if !agree || !first.is_proper_rigid() {
-                    if own_pose {
-                        owned_disagreeing += 1;
-                    } else {
-                        disagreeing += 1;
+                match path_pose(&poses) {
+                    Some(PathPose::Placed { world, .. }) if world.is_proper_rigid() => {
+                        protected.insert(ir.model.occurrences[target].id.clone());
+                        placed.push((target, world));
                     }
-                    continue;
-                }
-                if let Some(occurrence) = ir.model.occurrences.get(target) {
-                    protected.insert(occurrence.id.clone());
-                }
-                placed.push((target, first));
-                if own_pose {
-                    owned_placed += 1;
-                    if *complete && reach == owners.len() {
-                        own_placed.push(OwnPlaced {
-                            position: target,
-                            frame: boundary_index,
-                        });
-                    }
+                    Some(_) => disagreeing += 1,
+                    None => {}
                 }
             }
         }
@@ -1863,7 +1784,7 @@ fn place_contained_poses_in_members_cached(
         })
         .filter(|key| !bound.contains(key))
         .count();
-    let owned_unbound = references
+    own_counts.unbound = references
         .iter()
         .map(std::ops::Deref::deref)
         .filter(|reference| pass == ContainedPass::Ordered && pass.places(reference))
@@ -1877,7 +1798,7 @@ fn place_contained_poses_in_members_cached(
         } else {
             0
         };
-    let count = placed.len() - owned_placed;
+    let count = placed.len() - own_counts.placed;
     let mut left_identity = 0usize;
     let mut posed = Vec::with_capacity(placed.len());
     placed.sort_by_key(|(position, _)| tree.owners(*position).count());
@@ -1920,21 +1841,7 @@ fn place_contained_poses_in_members_cached(
         };
         losses.push(F3dLossCode::XrefContainedPoseDisagrees.note(message));
     }
-    if owned_placed != 0 {
-        losses.push(F3dLossCode::XrefOwnedPose.note(format!(
-            "{owned_placed} external occurrence instance(s) below local owners take the pose their own component-path carriers store; their occurrence-placement matrices stay in the native frames"
-        )));
-    }
-    if owned_disagreeing != 0 {
-        losses.push(F3dLossCode::XrefOwnedPoseDisagrees.note(format!(
-            "{owned_disagreeing} external occurrence instance(s) below local owners keep their placement: the instance's own component-path carriers give different poses"
-        )));
-    }
-    if owned_unbound != 0 {
-        losses.push(F3dLossCode::XrefOwnedPoseNative.note(format!(
-            "{owned_unbound} own component-path carrier(s) of external occurrences place no instance below local owners: a contained-occurrence carrier places the instance, or no instance has their owner chain"
-        )));
-    }
+    own_counts.charge(losses);
     if unbound != 0 {
         let message = if qualified_constraints || saved_state_native {
             format!(
