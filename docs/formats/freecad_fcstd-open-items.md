@@ -367,14 +367,14 @@ lists.
 shape is in a linked file, where the saved connector frames fit more than one type?
 
 **Known.** `freecad_fcstd.md` §9 gives the sub-name, the mapped name, and the connector frames, and
-reads the `:G0;XTR` and `FAC` operations as planes. Other operations do not give the type: `:G;XTR`
-names planes and a cylinder in `design_history.FCStd`, and the face of the revolution in
-`recipes/1.1.4-A02a.FCStd` has the name `;#17:4;:H-c24,F`, whose `#17` is a string-table id of the
-linked file.
+reads the `:G0;XTR` and `FAC` operations as planes. `:G;XTR` names planes and a cylinder in
+`design_history.FCStd`, so that it leaves three types. Other names do not limit the type: the face of
+the revolution in `recipes/1.1.4-A02a.FCStd` has the name `;#17:4;:H-c24,F`, whose `#17` is a
+string-table id of the linked file.
 
 **Need.** Saved assemblies of linked files with a distance joint for each other pair of the table in §9:
-plane and cylinder, plane and sphere, two cylinders, cylinder and sphere, and two circles, each with
-its linked files, at solved positions.
+plane and sphere, two cylinders, cylinder and sphere, and two circles, each with its linked files, at
+solved positions.
 
 **Conflict.** None.
 

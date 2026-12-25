@@ -1579,7 +1579,8 @@ and a plane connector its origin, z axis as normal, and x axis.
 An element is unread where its object is in another document, or where a face or edge that the
 order reads has no decoded surface or curve. An assembly of linked files stores three facts about
 such an element, and no shape: `recipes/1.0.2-A02a.FCStd`, `recipes/1.0.2-A02b.FCStd`,
-`recipes/1.1.4-A02a.FCStd`, and `recipes/1.1.4-A02b.FCStd` are examples.
+`recipes/1.1.4-A02a.FCStd`, `recipes/1.1.4-A02b.FCStd`, `recipes/1.1.4-A03b.FCStd`,
+`recipes/1.0.2-A06a.FCStd`, `recipes/1.0.2-A06b.FCStd`, and `recipes/1.1.4-A06b.FCStd` are examples.
 
 - The sub-name gives the element type and index, such as `Pad.Face6`.
 - The `shadow` attribute of the `Sub` or `XLink` gives the mapped name of the element, such as
@@ -1596,14 +1597,29 @@ the element maps of `recipe_1.0.2_N04a.FCStd`, `recipe_1.1.4_N04a.FCStd`,
 The side faces in the N04a files do not. The decoder reads such an unread face as
 a plane.
 
+A mapped name whose operation is `:G;XTR`, followed only by object tags, names a side face of an
+extrusion: the face that an edge sweeps along a line. In `design_history.FCStd` these faces are
+planes and a cylinder, and in the N04a files they are extruded surfaces. No edge that moves along a
+line sweeps a cone, a sphere, or a torus. The decoder reads such an unread face as a plane, a
+cylinder, or another surface.
+
 The decoder gives each other unread face and edge every type in turn, with any radius greater than
 `1e-7` mm for a cylinder, a sphere, or a circle, and compares the joint of each pair with the
 saved frames. A joint is ruled out where the frames miss its distance by more than `1e-5` mm, or its
 axis direction by more than `1e-5` as the sine of the angle. The joint is the one that is left where:
 
 - exactly one is left, and it holds within `1e-7`;
-- it adds no unread radius, because such a radius fits any larger gap;
+- it adds no unread radius, because such a radius fits any larger gap, with the exception below;
 - it does not need an exchange of the references that only an unread type implies.
+
+A plane and an unread cylinder are the exception. The joint is stated where the saved axis directions
+alone rule out the joint of each other pair of types, the plane is the first element, and the gap
+between the plane and the axis is larger than `d` by more than `1e-5` mm. The offset `d + r2` is then
+the saved gap. No stored value confirms the radius, so the joint depends on solved positions. In
+`recipes/1.0.2-A06a.FCStd` and `recipes/1.1.4-A06b.FCStd` the first face is an end face, the second is
+a side face, the z axes are perpendicular, `Distance` is zero, and the saved gap is 2.5 mm. In
+`recipes/1.0.2-A06b.FCStd` the mapped name of the second face, `;#c:1;:H359,F`, has no operation. A
+sphere also fits, and the joint is unresolved.
 
 Two planar joints that differ only in the order of the references are one joint where both slots
 have the same detach flag, and the same offset or detached connectors. The decoder reads the pair
