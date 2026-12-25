@@ -171,6 +171,39 @@ fn a_vertex_free_edge_on_a_closed_curve_is_written_with_one_vertex_at_its_start(
     );
 }
 
+/// A vertex-free edge closes within the binding allowance of the edge: 0.01 mm,
+/// or its own tolerance where that is larger (CADIR part 10, Coincidence).
+#[test]
+fn a_vertex_free_edge_whose_ends_meet_within_the_allowance_is_written() {
+    for (gap, tolerance, written) in [
+        (0.005, None, true),
+        (0.02, None, false),
+        (0.02, Some(0.05), true),
+    ] {
+        let circle = cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            5.0,
+        )
+        .expect("circle");
+        let (mut ir, _) = wire_with_vertex_free_edge(SolvedCurveGeometry::Circle(circle));
+        let edge = &mut ir.geometry.edges[0];
+        let curve = edge.curve().cloned();
+        let range = [0.0, std::f64::consts::TAU - gap / 5.0];
+        edge.carrier = EdgeCarrier::new(curve, Some(range)).expect("a stated range");
+        edge.tolerance = tolerance.and_then(cadmpeg_ir::scalar::PositiveLength::new);
+        let edges = ir.geometry.edges.len();
+        let (report, decoded) = write(&ir);
+        assert_eq!(
+            decoded.geometry.edges.len(),
+            if written { edges } else { edges - 1 },
+            "{gap} {tolerance:?}: {:#?}",
+            report.losses
+        );
+    }
+}
+
 #[test]
 fn a_vertex_free_edge_on_an_open_curve_is_omitted_with_a_loss() {
     let line = cadmpeg_ir::geometry::analytic::LineCurve::try_new(

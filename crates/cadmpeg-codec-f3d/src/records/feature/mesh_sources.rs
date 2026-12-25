@@ -35,5 +35,3 @@ pub(crate) struct DesignMeshSource {
     pub(crate) selections: Vec<Option<[u32; 2]>>,
     pub(crate) complete: bool,
 }
-
-rewrite_native_record!(DesignMeshSource, []; {wrapper, group, declared_count, members, bodies, complete});
