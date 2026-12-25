@@ -133,19 +133,18 @@ pub fn read(bytes: &[u8]) -> Result<TransmitFile<'_>, PreambleError> {
     Err(PreambleError::EndOfHeaderMissing)
 }
 
-/// The byte after the first end-of-header line of a text header that a host
-/// stores without the banner lines of a transmit file.
+/// The byte after the line of the first end-of-header marker of a text header
+/// that a host stores without the banner lines of a transmit file, and the
+/// bytes that fill that line after the marker.
 #[must_use]
-pub fn after_header(bytes: &[u8]) -> Option<usize> {
-    let mut search = 0;
-    loop {
-        let after = search + find(bytes.get(search..)?, END_OF_HEADER_HEAD)?;
-        let mut lines = Lines::new(bytes.get(after..)?);
-        if lines.next().is_some_and(|(_, line)| is_end_of_header(line)) {
-            return after.checked_add(lines.position);
-        }
-        search = after + END_OF_HEADER_HEAD.len();
-    }
+pub fn after_header(bytes: &[u8]) -> Option<(usize, &[u8])> {
+    let fill = find(bytes, END_OF_HEADER_HEAD)? + END_OF_HEADER_HEAD.len();
+    let mut lines = Lines {
+        bytes,
+        position: fill,
+    };
+    let (_, filling) = lines.next()?;
+    Some((lines.position, filling))
 }
 
 /// The section count of a written preamble.

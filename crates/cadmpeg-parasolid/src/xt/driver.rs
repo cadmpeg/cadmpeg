@@ -3553,12 +3553,12 @@ fn finish_decode(
         .map_err(CodecError::from)?;
     }
     let transfer_facts = transfer_stream_extras(
+        ctx,
         &mut ir,
         &mut annotations,
         parsed,
         &completion_streams,
-        host.profiles,
-        host.profile,
+        host,
     )?;
 
     ir.source = Some(host.hooks.source_meta(parsed)?);
@@ -3803,13 +3803,19 @@ pub(crate) fn part_streams(
 /// Returns [`CodecError`] when an identity cannot be minted or a wire shell is
 /// refused.
 fn transfer_stream_extras(
+    ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
     annotations: &mut AnnotationBuilder,
     parsed: &ParsedStreams<'_>,
     streams: &[(usize, usize, StreamHandle)],
-    profiles: XtProfiles<'_>,
-    layout: &dyn FixedLayout,
+    host: &XtHost<'_>,
 ) -> Result<Vec<XtLoss>, CodecError> {
+    let (profiles, layout) = (host.profiles, host.profile);
+    let fallback_projection = ParasolidProjectionPolicy::new(profiles);
+    let projection: &dyn EmittedProjectionHost = match host.hooks.projection() {
+        Some(projection) => projection,
+        None => &fallback_projection,
+    };
     let mut wires = Vec::new();
     let mut local_curves = Vec::new();
     for (si, ordinal, source_stream) in streams {
@@ -3818,7 +3824,7 @@ fn transfer_stream_extras(
             .map(extras_from_records)
             .unwrap_or_default();
         attach_faceless_solid_regions(ir, profiles, *ordinal, &extras.faceless_solid_regions)?;
-        if let Some(wire) = stream_wire(parsed, *si, *ordinal, &extras, profiles, layout)? {
+        if let Some(wire) = stream_wire(ctx, parsed, *si, *ordinal, &extras, profiles, layout)? {
             wires.push((source_stream.clone(), wire));
         }
         if !extras.coedge_curves.is_empty() {
@@ -3827,7 +3833,7 @@ fn transfer_stream_extras(
             )?);
         }
     }
-    let mut facts = attach_wire_topology(ir, annotations, profiles, &wires)?;
+    let mut facts = attach_wire_topology(ir, annotations, (profiles, projection), &wires)?;
     facts.extend(attach_coedge_curves(ir, profiles, local_curves)?);
     Ok(facts)
 }

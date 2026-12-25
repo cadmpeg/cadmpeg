@@ -13,10 +13,11 @@ use cadmpeg_ir::products::{
 use cadmpeg_ir::report::export::ExportReport;
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::transform::Transform;
+use cadmpeg_parasolid::test_support::transmit::WireCircle;
 use cadmpeg_parasolid::xt::file::{self, TransmitFileForm};
 use cadmpeg_test_support::assembly::part_definition;
 
-use super::{assert_one_polyline, POSITION_TOLERANCE};
+use super::{assert_one_polyline, circle_wire, wire_ends, POSITION_TOLERANCE};
 use crate::dialect::registry_ids::XT_TRANSMIT_BINARY;
 use crate::loss::XtLossCode;
 use crate::test_support::{assembly_file, depth, owner, place};
@@ -59,6 +60,23 @@ fn vertex_positions(ir: &CadIr) -> Vec<[f64; 3]> {
         .collect();
     positions.sort_by(|left, right| left.partial_cmp(right).unwrap());
     positions
+}
+
+/// The vertex is at the start of the circle (`parasolid.md` §5.3), here at its
+/// reference direction.
+#[test]
+fn a_whole_circle_in_a_wire_body_keeps_its_one_vertex_when_written() {
+    let decoded = circle_wire(WireCircle {
+        curve: b'+',
+        fin: b'+',
+        ring: true,
+    });
+    let (bytes, _) = write(decoded.ir()).expect("the wire body has a transmit form");
+    for ir in [decoded.ir(), read(&bytes).ir()] {
+        assert_eq!(ir.geometry.vertices.len(), 1);
+        assert_eq!(ir.geometry.curves.len(), 1);
+        assert_eq!(wire_ends(&ir.geometry), [[10.0, 0.0, 0.0]; 2]);
+    }
 }
 
 /// The placement rows of every occurrence, by depth and position among the

@@ -33,12 +33,13 @@ fn an_lf_preamble_states_the_binary_stream_start() {
 
 #[test]
 fn a_header_without_banner_lines_ends_after_its_end_of_header_line() {
-    for newline in ["\n", "\r\n"] {
-        let header = format!(
-            "**PART3;{newline}X=**END_OF_HEADER of another line;{newline}**END_OF_HEADER***{newline}"
-        );
+    for (filling, newline) in [("***", "\n"), ("***", "\r\n"), ("", "\n"), (" text", "\n")] {
+        let header = format!("**PART3;\n**END_OF_HEADER{filling}{newline}");
         let bytes = [header.as_bytes(), b"PS\0\0"].concat();
-        assert_eq!(after_header(&bytes), Some(header.len()));
+        assert_eq!(
+            after_header(&bytes),
+            Some((header.len(), filling.as_bytes()))
+        );
     }
     assert_eq!(after_header(b"**PART3;\n**END_OF_HEADER***"), None);
 }
