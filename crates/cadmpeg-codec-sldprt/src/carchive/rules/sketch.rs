@@ -6360,8 +6360,14 @@ pub(crate) fn oblist(r: &mut Reader<'_>) -> Res<V> {
     let trailers = r.st.sk.body_list();
     r.st.sk.set_body_list(false);
     let mut out = r.object_list_storage(n)?;
+    let fillet = r.starts_fillet_list();
     for item in &mut out {
-        *item = V::from(r.ptr(None)?);
+        let at = r.p;
+        let member = r.ptr(None)?;
+        if fillet {
+            r.note_fillet_member(at, &member);
+        }
+        *item = V::from(member);
         if trailers && body_selector_at(r, r.p) {
             // The body's selector: a u32 count, that many identifiers, i32
             // `-1` and two u32.
@@ -6377,11 +6383,8 @@ const BODY_SELECTOR_MAX: u32 = 64;
 /// Whether a cut list body's selector stands at `at`: a u32 count from one
 /// to `BODY_SELECTOR_MAX`, that many identifiers and i32 `-1`.
 pub(crate) fn body_selector_at(r: &Reader<'_>, at: usize) -> bool {
-    r.pu32(at)
-        .ok()
-        .filter(|n| (1..=BODY_SELECTOR_MAX).contains(n))
-        .and_then(|n| usize::try_from(n).ok())
-        .is_some_and(|n| r.ffs(at + 4 + 4 * n, 4))
+    super::feature::body_selector_len(r, at, BODY_SELECTOR_MAX)
+        .is_some_and(|len| r.ffs(at + len - 12, 4))
 }
 
 /// The bytes from a plane reference's time stamp to its box after a
@@ -7385,7 +7388,7 @@ pub(crate) fn chain(r: &mut Reader<'_>) -> Res<V> {
     let n = r.u16()?;
     let mut ids = Vec::new();
     for _ in 0..n {
-        ids.push(V::from(r.u32()?));
+        ids.push(r.u32()?);
     }
     let k = r.u16()?;
     if k > 4096 {
@@ -7415,7 +7418,9 @@ pub(crate) fn chain(r: &mut Reader<'_>) -> Res<V> {
     if r.u32()? > 1 {
         return Err(bad(format!("chain flag at +{}", r.p)));
     }
-    Ok(V::List(ids))
+    let list = ids.iter().copied().map(V::from).collect();
+    r.sketch_chains.push((r.p, ids));
+    Ok(V::List(list))
 }
 
 /// The most zero bytes before a component profile's point.

@@ -8,7 +8,7 @@ use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::ids::BodyId;
 
 use crate::design::decode::body_reference_tails::TailBodyNodes;
-use crate::history::face_resolution::historical_brep_source;
+use crate::history::brep_source::{historical_brep_source, is_history_of_blob};
 use crate::ids::{document_prefix, native_stream};
 use crate::records::feature::base_feature::DesignBaseFeatureConstruction;
 use crate::records::feature::body_ops::DesignCopyPasteBodiesOperation;
@@ -217,7 +217,7 @@ pub(super) fn creators(
         // The one inserted body is the body of the pair only in the history of
         // the BREP blob that the pair names.
         if matches!(body, StoredBody::Unread { blob, .. }
-            if blob.strip_prefix("BREP.") != historical_brep_source(&history.id))
+            if !is_history_of_blob(&history.id, blob))
         {
             continue;
         }
@@ -234,7 +234,7 @@ pub(super) fn creators(
         )) && records.design_body_bindings.iter().any(|pair| {
             pair.entity_suffix == u64::from(node.body_entity_suffix)
                 && native_stream(pair.id()) == Some(stream)
-                && pair.blob_name().strip_prefix("BREP.") == source
+                && is_history_of_blob(&history.id, pair.blob_name())
         });
         result.insert(
             key,

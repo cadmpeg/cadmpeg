@@ -320,6 +320,27 @@ impl FormInputs {
             )
     }
 
+    #[doc = "Report whether every stated count, closed list, position and partial order agrees with the complete list `members`."]
+    pub(crate) fn complete_list_agrees(&self, members: &[FormObservationIndex]) -> bool {
+        self.cardinality_evidence
+            .iter()
+            .all(|&count| u32::try_from(members.len()).ok() == Some(count))
+            && self
+                .closure_evidence
+                .iter()
+                .all(|claim| claim.members == members)
+            && self.position_evidence.iter().all(|evidence| {
+                usize::try_from(evidence.ordinal)
+                    .ok()
+                    .and_then(|ordinal| members.get(ordinal))
+                    == Some(&evidence.observation)
+            })
+            && self
+                .order_evidence
+                .iter()
+                .all(|evidence| is_subsequence(&evidence.members, members))
+    }
+
     #[doc = "Report whether the cage has incompatible resource states or associations."]
     pub(crate) fn cage_resource_conflicts(
         &self,
@@ -706,27 +727,12 @@ impl FormConstruction {
                 order,
                 certainty,
             } => {
-                inputs
-                    .cardinality_evidence
-                    .iter()
-                    .all(|&count| u32::try_from(members.len()).ok() == Some(count))
+                inputs.complete_list_agrees(members)
                     && inputs.closure_evidence.iter().all(|claim| {
-                        claim.members == *members
-                            && (*order == FormKnownOrder::Source
-                                || claim.order == FormKnownOrder::Assumed)
+                        (*order == FormKnownOrder::Source || claim.order == FormKnownOrder::Assumed)
                             && (*certainty == FormKnownOrder::Source
                                 || claim.certainty == FormKnownOrder::Assumed)
                     })
-                    && inputs.position_evidence.iter().all(|evidence| {
-                        usize::try_from(evidence.ordinal)
-                            .ok()
-                            .and_then(|ordinal| members.get(ordinal))
-                            == Some(&evidence.observation)
-                    })
-                    && inputs
-                        .order_evidence
-                        .iter()
-                        .all(|evidence| is_subsequence(&evidence.members, members))
                     && members.iter().all(|index| {
                         match observations
                             .get(index.0)

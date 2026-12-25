@@ -6,7 +6,7 @@ use crate::history_records::states::{
     effective_scope_previous_history_state_id, histories_of_scope, history_state_pair,
     scope_state_pair,
 };
-use crate::history_records::AsmHistory;
+use crate::history_records::{AsmDeltaState, AsmHistory};
 use std::collections::HashMap;
 
 #[derive(Clone, Copy)]
@@ -72,7 +72,11 @@ pub(super) fn extrude_selection_state(
         scope,
         scope_histories,
         histories,
-        |history, [state, previous]| chain_connects(histories, history, state, previous),
+        |history, (state, previous)| {
+            history
+                .interval(state, previous)
+                .is_some_and(|interval| interval.len() > 0)
+        },
     )
 }
 
@@ -82,7 +86,7 @@ pub(super) fn scope_selection_state(
     scope: &crate::records::feature::scope::DesignParameterScope,
     scope_histories: &HashMap<String, String>,
     histories: &[AsmHistory],
-    spans: impl Fn(&AsmHistory, [i64; 2]) -> bool,
+    spans: impl Fn(&AsmHistory, (&AsmDeltaState, i64)) -> bool,
 ) -> Option<FaceSelectionState> {
     let held = histories_of_scope(&scope.id, scope_histories, histories);
     let (history, state, previous) = scope_state_pair(scope, held)?;
@@ -91,7 +95,7 @@ pub(super) fn scope_selection_state(
         .transition
         .as_ref()
         .is_none_or(|transition| transition.previous_state_id != Some(previous_state_id))
-        && !spans(history, [state.state_id, previous_state_id])
+        && !spans(history, (state, previous_state_id))
     {
         return None;
     }
@@ -103,19 +107,4 @@ pub(super) fn scope_selection_state(
         state: state_index,
         previous: previous_index,
     })
-}
-
-fn chain_connects(
-    histories: &[AsmHistory],
-    history: &AsmHistory,
-    state_id: i64,
-    previous_state_id: i64,
-) -> bool {
-    super::output_chain::OutputChain::resolve(
-        histories,
-        state_id,
-        previous_state_id,
-        Some(&history.id),
-    )
-    .is_some()
 }

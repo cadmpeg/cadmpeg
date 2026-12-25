@@ -545,8 +545,8 @@ fn a_bodyless_design_reports_its_body_history_tails() {
 #[test]
 fn bodyless_finalization_reports_the_body_history_tails() {
     use crate::decode::{
-        DecodeSessionState, DeferredBodylessInputs, DesignState, F3dDecodeSession, FinalizePath,
-        ModelBrepOutcome, SessionPath,
+        BesidePrereqs, DecodeSessionState, DeferredBodylessInputs, DesignState, F3dDecodeSession,
+        FinalizePath, ModelBrepOutcome, SessionPath,
     };
     let (tails, body) = crate::history::body_history_tail::tests::one_tail();
     let mut design = crate::decode::design_intent::DesignNative::default();
@@ -571,7 +571,7 @@ fn bodyless_finalization_reports_the_body_history_tails() {
             &ModelBrepOutcome::NoPhysicalModel,
         )
         .unwrap();
-        let prereqs = session.decode_product_prereqs(&path, None).unwrap();
+        let BesidePrereqs { prereqs, .. } = session.decode_product_prereqs(&path, None).unwrap();
         let SessionPath::Bodyless {
             mesh_projection,
             model_body_maps_empty,

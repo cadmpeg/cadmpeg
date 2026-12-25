@@ -27,6 +27,7 @@ use super::direct_face::{
 };
 use super::emboss::DesignEmbossConstruction;
 use super::extrude::limit_face::DesignExtrudeLimitFace;
+use super::extrude::profile_places::DesignProfilePlaces;
 use super::extrude::{
     DesignExtrudeOperation, DesignExtrudePrologue, DesignExtrudeSideControls,
     DesignExtrudeTargetWords, DesignExtrudeWalls,
@@ -717,6 +718,35 @@ pub(crate) struct DesignScopeTailFlags {
 }
 
 impl DesignScopeTailFlags {
+    /// The flags of a tail whose three state bytes lie at `state` and whose
+    /// no-result and rolled-back bytes lie at `lanes`. State bytes are set only
+    /// with the no-result flag.
+    pub(crate) fn read(bytes: &[u8], state: usize, lanes: usize) -> Option<Self> {
+        let stored: [u8; 3] = bytes.get(state..state.checked_add(3)?)?.try_into().ok()?;
+        let bit = |at: usize| match bytes.get(at)? {
+            0 => Some(false),
+            1 => Some(true),
+            _ => None,
+        };
+        let no_result = bit(lanes)?;
+        if !no_result && stored != [0; 3] {
+            return None;
+        }
+        Some(Self {
+            suppression: [stored[0] != 0, stored[1] != 0],
+            unevaluated: stored[2] != 0,
+            wide_state: stored
+                .iter()
+                .any(|byte| *byte > 1)
+                .then_some(cadmpeg_ir::native::bytes::NativeBytes::new(stored)),
+            state_offset: cadmpeg_core::decode::u64_from_index(state),
+            no_result,
+            rolled_back: bit(lanes.checked_add(1)?)?,
+            no_result_offset: cadmpeg_core::decode::u64_from_index(lanes),
+            envelope_offset: None,
+        })
+    }
+
     /// Whether state byte 0 or 1 marks the feature suppressed.
     pub(crate) fn suppressed(&self) -> bool {
         self.suppression.contains(&true)
@@ -2341,6 +2371,7 @@ fn extrude_scope_is_absent(extrude: Option<&DesignExtrudeScope>) -> bool {
                 && extrude.extrude_native_profiles.is_none()
                 && extrude.join_consumed_bodies.is_none()
                 && extrude.extrude_limit_faces.is_empty()
+                && extrude.extrude_profile_places.is_empty()
         }
     }
 }
@@ -2436,6 +2467,9 @@ pub(crate) struct DesignExtrudeScope {
     /// The faces of other components that end sides of the Extrude.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) extrude_limit_faces: Vec<DesignExtrudeLimitFace>,
+    /// The components of each profile group that selects in another component.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) extrude_profile_places: Vec<DesignProfilePlaces>,
 }
 
 /// Sweep construction and its independently decoded profile operand.
@@ -5244,6 +5278,12 @@ impl DesignParameterScope {
     pub(crate) fn extrude_limit_faces(&self) -> &[DesignExtrudeLimitFace] {
         self.extrude()
             .map_or(&[], |extrude| extrude.extrude_limit_faces.as_slice())
+    }
+
+    /// The components of each profile group that selects in another component.
+    pub(crate) fn extrude_profile_places(&self) -> &[DesignProfilePlaces] {
+        self.extrude()
+            .map_or(&[], |extrude| extrude.extrude_profile_places.as_slice())
     }
 
     pub(crate) fn assumes_symmetric_distance_each_side(&self, indexed_along: bool) -> bool {
