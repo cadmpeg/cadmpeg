@@ -483,10 +483,11 @@ fn candidate_matches(
         if near_neg {
             saw_neg = true;
         }
-        if !near_pos && !near_neg {
-            if !allows_split_faces || !before_index.has_plane_near(d, body_id, linear_tol) {
-                return false;
-            }
+        if !near_pos
+            && !near_neg
+            && (!allows_split_faces || !before_index.has_plane_near(d, body_id, linear_tol))
+        {
+            return false;
         }
     }
     saw_pos && saw_neg
