@@ -279,11 +279,12 @@ fn projected_curve(mut reader: Reader<'_>, name: NonBlankString) -> FeatureOpera
         reader.entity(&sketch)
     });
     let picks = picks.collect::<Option<Vec<_>>>().unwrap_or_default();
-    let faces = read.walked_faces(reader.record).unwrap_or_default();
+    let faces = read.walked_faces(reader.record);
     let mut native_options = NativeOptions::new();
     let definition = match &picks[..] {
-        [_] if !faces.is_empty() => {
-            let onto = picks::named(faces.into_iter().map(|face| reader.entity(face)));
+        [_] if faces.as_ref().is_some_and(|faces| !faces.is_empty()) => {
+            let faces = faces.into_iter().flatten();
+            let onto = picks::named(faces.map(|face| reader.entity(face)));
             let onto = match onto {
                 Some(onto) => reader.selection(onto),
                 None => reader.unread_picks("the faces of a projected curve"),
@@ -295,7 +296,10 @@ fn projected_curve(mut reader: Reader<'_>, name: NonBlankString) -> FeatureOpera
                 direction: Some(ProjectionDirection::SketchNormal),
             }
         }
-        [_, _] if faces.is_empty() => {
+        [_, _] if faces.as_ref().is_none_or(Vec::is_empty) => {
+            if faces.is_none() {
+                reader.unread("what a projected curve names beside its sketches");
+            }
             let sketches = picks::named(picks.into_iter().map(Some)).unwrap_or(Picks::Unread);
             native_options.insert(
                 cadmpeg_ir::codec_name!("sldprt:projected_sketches"),

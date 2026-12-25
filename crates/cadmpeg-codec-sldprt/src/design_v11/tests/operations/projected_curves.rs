@@ -10,11 +10,17 @@ use super::super::{objects, part_with_history, timeline_feature, typed_timeline_
 use crate::carchive::reader::WalkedEntity;
 use crate::design_read::nodes::Role;
 use crate::design_read::sketches::{Sketch, SketchPlacement, SketchProfiles};
+use crate::loss::SldprtLossCode;
 use crate::resolved_features::profiles::ExactProfiles;
 
 /// The curve feature whose object names the features `children` and the entities `entities`,
 /// after a sheet with the number 7 and the sketches 8 and 9.
 fn projected(children: Vec<u32>, entities: Vec<WalkedEntity>) -> CurveFeature {
+    projected_with_notes(children, entities).0
+}
+
+/// [`projected`], and whether a loss names an operand that is not read.
+fn projected_with_notes(children: Vec<u32>, entities: Vec<WalkedEntity>) -> (CurveFeature, bool) {
     let ir = part_with_history(
         br#"<Keywords Name="Part"><Feature Name="Sheet1" id="7"/><Sketch Name="Sketch1" id="8"/><Sketch Name="Sketch2" id="9"/><Feature Name="Curve1" id="10"/></Keywords>"#,
         &[
@@ -58,12 +64,16 @@ fn projected(children: Vec<u32>, entities: Vec<WalkedEntity>) -> CurveFeature {
             native_ref: None,
         });
     }
-    let (timeline, _, _) = typed_timeline_with_read(&ir, &native, None, objects, &read);
+    let (timeline, _, typed) = typed_timeline_with_read(&ir, &native, None, objects, &read);
     let feature = timeline_feature(&timeline, "Curve1");
     let Operation::Curve(curve) = &feature.definition.operation else {
         panic!("expected a curve")
     };
-    (**curve).clone()
+    let code = SldprtLossCode::DesignOperandUnread.kind();
+    let clause = "what a projected curve names beside its sketches";
+    let mut unread = typed.operations.iter().filter(|note| note.code == code);
+    let unread = unread.any(|note| note.message.contains(clause));
+    ((**curve).clone(), unread)
 }
 
 #[test]
@@ -100,4 +110,16 @@ fn a_projected_curve_of_one_sketch_lies_on_the_faces_that_its_object_names() {
     let alone = projected(vec![8], Vec::new());
     assert!(matches!(alone.definition, CurveDefinition::Native(_)));
     assert!(alone.native_options.is_empty());
+}
+
+/// An object that names another entity than a face beside its two sketches keeps the sketches, and
+/// the loss names the rest.
+#[test]
+fn a_projected_curve_of_two_sketches_reports_what_else_its_object_names() {
+    let edge = WalkedEntity::Edge(vec![vec![74, 7, 1, 0, 1], vec![74, 7, 1, 0, 2]]);
+    for (entities, reported) in [(Vec::new(), false), (vec![edge], true)] {
+        let (curve, unread) = projected_with_notes(vec![9, 8], entities);
+        assert_eq!(curve.native_options.len(), 1);
+        assert_eq!(unread, reported);
+    }
 }
