@@ -263,7 +263,9 @@ pub(crate) fn operands<'a>(
         same(attachment.directions[0], slots[1]) && stored(attachment.directions[1]),
         PlateRefusal::AttachmentDirection,
     )?;
+    // Section 13.5 states only the enumerated side for a contour flange.
     let side = property(slots[2])
+        .filter(|side| matches!(side.kind, PmDcFeaturePropertyKind::Enumeration { .. }))
         .and_then(operands::plate_side)
         .refuse(PlateRefusal::Side)?;
     let travel = direction(slots[1]).refuse(PlateRefusal::Direction)?;

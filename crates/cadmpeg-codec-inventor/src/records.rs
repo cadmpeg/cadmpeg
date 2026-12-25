@@ -1072,7 +1072,9 @@ mod tests {
                 let expected = match byte {
                     0 => "absent".to_owned(),
                     1 => "present".to_owned(),
-                    value => format!("malformed container: RSe record trailer presence is {value}"),
+                    value => format!(
+                        "malformed container: RSe record trailer presence is {value}, expected 0 or 1"
+                    ),
                 };
                 assert_eq!(observed, expected);
 
