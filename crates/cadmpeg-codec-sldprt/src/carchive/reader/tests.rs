@@ -594,3 +594,26 @@ fn a_face_component_takes_its_identity_where_its_class_has_no_list() {
     let own = named("moExtensionSurfIdRep_c");
     assert!(matches!(own, Some(WalkedEntity::Identity(_))), "{own:?}");
 }
+
+/// A feature's block points back to its child features or holds them. Another object in it is no
+/// child.
+#[test]
+fn a_feature_keeps_the_numbers_of_its_children() {
+    crate::test_support::carchive::read_with(&[0; 64], None, |reader| {
+        for (index, at, number) in [(3, 10, 21), (5, 20, 22), (7, 30, 23)] {
+            reader.positions.insert(index, at);
+            reader.feature_numbers.insert(at, number);
+        }
+        reader.positions.insert(9, 25);
+        reader.open.push(("moPlanarSurface_c".into(), 30));
+        let pointer = |index| Ptr::Ref { index, class: None };
+        let held = Ptr::Obj {
+            class: "moProfileFeature_c".into(),
+            value: V::map([("oid", V::from(24_u32))]),
+        };
+        let children = vec![pointer(5), pointer(9), Ptr::Null, held, pointer(3)];
+        reader.note_children(&V::from(children));
+        reader.note_children(&V::from(vec![Ptr::Null]));
+        assert_eq!(reader.feature_children, [(23, vec![22, 24, 21])]);
+    });
+}

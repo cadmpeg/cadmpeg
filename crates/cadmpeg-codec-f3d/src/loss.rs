@@ -782,7 +782,7 @@ pub(crate) enum F3dLossCode {
     FeatureBaseFeatureNullFlagAssumed,
     /// A Base Feature suffix result-body frame with more than one body reads its body, repeated, and result entries as three consecutive runs.
     FeatureBaseFeatureSuffixRunOrderAssumed,
-    /// A Base Feature whose only body entity suffix no body-map pair names takes the one body that the state after it adds.
+    /// Body entity suffixes of a Base Feature that no body-map pair names take the other bodies that the state after it adds, where there are as many.
     FeatureBaseFeatureStateBodyAssumed,
     /// The third byte of a compact Fillet flag run, or the padding of a current Fillet flag run or set frame, is nonzero and is read as padding.
     FeatureFilletPaddingAssumed,

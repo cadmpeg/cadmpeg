@@ -1535,7 +1535,7 @@ In a result-body envelope, the passive body-reference run names Body presentatio
 
 A Base Feature result uses its current ASM state's records and transform, with subtype ordinals from the complete stream. Later changes to the body slot retain the earlier geometry and topology in the record archive.
 
-A Base Feature scope whose stored bodies match no body of the final model stores the bodies its history state inserts, one for each stored body entity suffix. The stored bodies of such a scope are the bodies of that state alone.
+A Base Feature scope whose stored bodies match no body of the final model stores the bodies its history state inserts, one for each stored body entity suffix. The stored bodies of such a scope are the bodies of that state alone. They are the bodies that the state directly after the scope holds and the latest state before it does not hold, and their number is the number of the suffixes.
 
 A Split Body feature that selects its target bodies in its input state names state-local body slots of the preceding history state. A selected slot that a later state deletes or revises holds that body only in the preceding state. That body is the complete reference-closed body its slot has in the preceding state's record table.
 
