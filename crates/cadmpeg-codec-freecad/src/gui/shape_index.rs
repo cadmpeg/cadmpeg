@@ -82,7 +82,7 @@ fn placed_counts(
             continue;
         };
         let local = locations
-            .get(usize::from(child.location))
+            .get(child.location.index())
             .ok_or_else(|| CodecError::malformed("missing display location"))?;
         let placement = if local.term_count() == 0 {
             Rc::clone(parent)

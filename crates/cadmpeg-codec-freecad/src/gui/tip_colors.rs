@@ -354,7 +354,7 @@ fn face_corners(
         };
         let parent = Rc::clone(parent);
         let local = locations
-            .get(usize::from(child.location))
+            .get(child.location.index())
             .ok_or_else(|| CodecError::malformed("missing display location"))?;
         let at_root = stack.len() == 1;
         let placement = if local.term_count() == 0 || (at_root && root == RootLocation::Omitted) {

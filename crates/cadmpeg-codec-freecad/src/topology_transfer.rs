@@ -2044,9 +2044,10 @@ fn face_support_surface(mut surface: &TextSurface) -> &TextSurface {
     surface
 }
 
-/// The interval that an edge states on one of its pcurves, when it is not
-/// empty. A degenerated edge has no 3D curve, and its interval states which
-/// part of the collapsed side of the face it covers.
+/// The interval that an edge states on one of its pcurves, when it rises. An
+/// empty or a falling one bounds nothing; the pcurve itself keeps the two
+/// parameters that the source states. A degenerated edge has no 3D curve, and
+/// its interval states which part of the collapsed side of the face it covers.
 fn bounded_pcurve_range(range: Option<[FiniteReal; 2]>) -> Option<[FiniteReal; 2]> {
     range.filter(|range| range[0] < range[1])
 }

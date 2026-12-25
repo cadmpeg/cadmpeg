@@ -485,6 +485,8 @@ representation families and are not implied by pcurve multiplicity. The
 parameter range of a representation runs in the direction of the edge. A reversed edge use
 states it from its end to its start. A degenerated edge has no 3D curve; the parameter
 range of its pcurve states which part of the collapsed side of the face it covers.
+A 3D-curve range whose first parameter is the larger one is malformed. A pcurve range of that
+form gives no interval on the face, and the pcurve and the edge stay valid.
 
 The neutral analytic-surface frame uses the cross product of its axis and reference direction.
 If the persisted plane frame has the opposite V direction, the pcurve V parameter is negated. If a persisted cylinder, cone, sphere, or torus frame has the
@@ -697,7 +699,13 @@ dimensional sketch constraint, or a length or angle property of a joint. The `At
 components of any attached design object, such as
 a datum plane or a sketch, have parameters: `Base.x`, `.y`, and `.z`, and `Rotation.Yaw`, `.Pitch`,
 `.Roll`, and `.Angle`. The offset step of a component names its parameter. An `.Angle` has a step
-only where the stored axis is X, Y, or Z and no expression binds another rotation component. A
+only where no expression binds another rotation component and the property stores an axis and an
+angle. About X, Y, or Z the step is one rotation, with the negated
+parameter where the stored axis is the opposite direction. CADIR decision: about another axis the
+steps are a fixed rotation of Z onto the axis, the rotation about Z that names the parameter, and
+the inverse of the fixed rotation ([CADIR §5.9](../cadir-v11.md)). In `turned_offsets.FCStd`
+FreeCAD 1.1.4 stores a bound angle of 30°, -30°, or 200° as it is, with the axis (`Ox`, `Oy`, `Oz`)
+that the offset had before, also where that axis is not of length 1. A
 component with no binding has no parameter, and its step holds the stored number. CADIR decision:
 each other binding, such as the placement of an `App::Part` or a component of a vector property,
 stays in the native record, and its object emits `parameter.binding-unheld` with each such path and
@@ -1990,7 +1998,9 @@ Each keeps the identity of the stage's property and is named `<stage>.<property>
 (`LinearPatternY.Length`), so two stages with a property of one name have two parameters. The
 stage's layout names the parameters that its mode reads. A stage that two MultiTransforms list has
 one set of parameters, which the first in document order owns and both layouts name. A `Mirrored`
-stage stores no scalar value. In Extent mode the stored `Offset` is the gap that `Length` and
+stage stores no scalar value. An expression of another object that names a value of a stage, such as a
+CAM stock bound to `LinearPattern.Length`, names the same parameter. In Extent mode the stored
+`Offset` of a linear pattern is the gap that `Length` and
 `Occurrences` give: `core_operations.FCStd` stores a `Length` of 24, an `Occurrences` of 4, and an
 `Offset` of 8, and its authoring script sets only the first two. A second direction with
 `Occurrences2` equal to one stores a `Length2` of 100 and an `Offset2` of 10 there, so an inactive
@@ -3172,8 +3182,9 @@ attributable and native. An absent or unresolved profile also leaves it native.
 Each value that the law of a helix states is a parameter: `Pitch` and `Height` of a Part helix,
 `Growth` and `Rotations` of a Part spiral, and those that `Mode` selects of `Pitch`, `Height`,
 `Turns`, and `Growth` of a PartDesign helix. `Turns` and `Rotations` are plain numbers. A PartDesign
-helix value that `Mode` does not select is a parameter only where an expression binds it. The radius
-of a Part helix or spiral and the cone angle are parameters in each case.
+helix value that `Mode` does not select is a parameter only where an expression binds it, and so are
+`SegmentLength` and `Tolerance`, which are plain numbers. The radius of a Part helix or spiral and
+the cone angle are parameters in each case.
 
 Part projection-on-surface operations retain the complete ordered source-subelement property, one
 support face, normalized projection direction, all-shapes, faces-only, or edges-only result mode,
@@ -3227,7 +3238,10 @@ PartDesign linear and polar patterns retain both uniform and explicitly spaced i
 sequences. Explicit sequences are cumulative transforms beginning at the unchanged seed; per-gap
 values override defaults, while multi-value spacing patterns repeat cyclically for unspecified
 gaps. A second linear direction is an ordered Cartesian-product stage with its own direction,
-reversal, mode, occurrence count, and spacing sequence. A `Spacings` list longer than the gaps is
+reversal, mode, occurrence count, and spacing sequence. CADIR decision: a list of gaps has no count,
+so where one gap differs and the count has a parameter, the native option `fcstd:Occurrences` or
+`fcstd:Occurrences2` of the pattern names it, `fcstd:<stage>.Occurrences` for a stage of a
+MultiTransform. A `Spacings` list longer than the gaps is
 cut, and a shorter one is padded with the value that selects the default. Invalid counts,
 directions, and non-positive intervals leave the operation attributable and native. Axis and plane
 references use one scalar `PropertyLink` or `PropertyLinkSub` carrier, including their scalar
