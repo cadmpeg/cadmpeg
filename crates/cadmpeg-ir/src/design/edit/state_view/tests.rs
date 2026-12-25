@@ -449,6 +449,18 @@ fn a_current_state_shows_a_result_as_its_container_states_the_rollback() {
     ir.design.scopes[0].current[0].at = Position::After(Member::Container(id("container", 1)));
     assert_eq!(results(&ir, &[after(2)]), [false]);
     assert!(results(&ir, &[after(3)]).is_empty());
+
+    let mut outer = container(None);
+    let mut inner = container(Some(Rollback::End));
+    if let Container::Ordered { members, .. } = &mut outer {
+        *members = vec![Member::Container(id("container", 2))];
+    }
+    if let Container::Ordered { id: inner, .. } = &mut inner {
+        *inner = id("container", 2);
+    }
+    ir.design.containers = vec![outer, inner];
+    assert_eq!(results(&ir, &[after(2)]), [false]);
+    assert!(results(&ir, &[after(3)]).is_empty());
 }
 
 #[test]

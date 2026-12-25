@@ -2,7 +2,7 @@
 //! Checked, read-only resolution of current states and evaluation states.
 
 use std::borrow::Cow;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::{ResourceLimit, ResourceLimits};
 
@@ -10,7 +10,7 @@ use super::states::State;
 use super::EditError;
 use crate::design::container::Container;
 use crate::design::evaluation::{CurrentState, Evaluation, EvaluationStatus};
-use crate::design::ids::{ConfigurationId, EvaluationId};
+use crate::design::ids::{ConfigurationId, ContainerId, EvaluationId};
 use crate::design::names::NameEntry;
 use crate::design::refs::{EntityRef, Evaluated, Member, Position};
 use crate::design::scope::DesignScope;
@@ -361,22 +361,37 @@ impl CadIr {
             let Position::After(Member::Container(built)) = &state.at else {
                 return None;
             };
-            self.design
-                .containers
-                .iter()
-                .any(|container| {
-                    matches!(
-                        container,
-                        Container::Ordered { id, members, rollback: None, .. }
-                            if id == built
-                                && positions.iter().any(|position| matches!(
-                                    position,
-                                    Position::After(member) if members.contains(member)
-                                ))
-                    )
-                })
+            let unstated = self.design.containers.iter().any(|container| {
+                matches!(container, Container::Ordered { id, rollback: None, .. } if id == built)
+            });
+            (unstated && self.container_holds(built, positions))
                 .then_some(CurrentResult::RollbackUnstated(state))
         })
+    }
+
+    /// Whether a member that one of `positions` follows is in the container
+    /// `outer`, at any depth.
+    fn container_holds(&self, outer: &ContainerId, positions: &[Position]) -> bool {
+        let mut seen = BTreeSet::from([outer]);
+        let mut open = vec![outer];
+        while let Some(id) = open.pop() {
+            for container in self.design.containers.iter().filter(|held| held.id() == id) {
+                for member in container.members() {
+                    if positions
+                        .iter()
+                        .any(|position| matches!(position, Position::After(at) if at == member))
+                    {
+                        return true;
+                    }
+                    if let Member::Container(inner) = member {
+                        if seen.insert(inner) {
+                            open.push(inner);
+                        }
+                    }
+                }
+            }
+        }
+        false
     }
 }
 
@@ -385,8 +400,8 @@ impl CadIr {
 pub enum CurrentResult<'a> {
     /// The document states that the state stands after the position.
     Stated(&'a CurrentState),
-    /// The state of the ordered container that lists the position's member,
-    /// whose rollback the document does not state (§5.2). It is the result
+    /// The state of the ordered container that holds the position's member at
+    /// any depth, whose rollback the document does not state (§5.2). It is the result
     /// after the last member only where the container is built to its end.
     RollbackUnstated(&'a CurrentState),
 }
