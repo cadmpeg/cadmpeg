@@ -3135,8 +3135,8 @@ fn read_entity_named<'a>(
     by_native.get(native.as_str()).copied()
 }
 
-/// Whether the point operand lies on the spline operand's resolved
-/// polynomial curve. Any other pair stays a native spline-point relation.
+/// Whether the point operand lies on the spline operand's resolved curve. Any
+/// other pair stays a native spline-point relation.
 fn point_on_resolved_spline(spline: &read::ReadEntity, point: &read::ReadEntity) -> bool {
     let Some(PlanarCurve::Nurbs(curve)) = &spline.curve.planar else {
         return false;
@@ -3144,7 +3144,7 @@ fn point_on_resolved_spline(spline: &read::ReadEntity, point: &read::ReadEntity)
     let Some(PlanarCurve::Point(position)) = &point.curve.planar else {
         return false;
     };
-    spline::point_lies_on_polynomial_spline(curve, position.get())
+    curve.passes_through(position.get(), spline::EPS_SPLINE_POINT_ON_CURVE_MM)
 }
 
 fn project_constraint(

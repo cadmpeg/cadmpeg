@@ -326,103 +326,24 @@ fn spline_point_on_the_resolved_curve_is_coincident() {
         ))
         .expect("entity")
     };
-    let line = PcurveNurbs::from_lanes(
-        1,
-        vec![0.0, 0.0, 1.0, 1.0],
-        vec![Point2::new(0.0, 0.0), Point2::new(10.0, 0.0)],
-        None,
-        false,
-    )
-    .expect("line");
     let cubic = PcurveNurbs::from_lanes(
         3,
         vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0],
         vec![
             Point2::new(0.0, 0.0),
-            Point2::new(0.0, 2.0),
-            Point2::new(2.0, 2.0),
-            Point2::new(2.0, 0.0),
+            Point2::new(17.0, 8.0),
+            Point2::new(34.0, -8.0),
+            Point2::new(50.0, 0.0),
         ],
         None,
         false,
     )
     .expect("cubic");
-    assert!(point_lies_on_polynomial_spline(
-        &line,
-        Point2::new(5.0, 0.0)
-    ));
-    assert!(point_lies_on_polynomial_spline(
-        &line,
-        Point2::new(0.0, 0.0)
-    ));
-    assert!(point_lies_on_polynomial_spline(
-        &line,
-        Point2::new(10.0, 0.0)
-    ));
-    assert!(point_lies_on_polynomial_spline(
-        &line,
-        Point2::new(5.0, 1.0e-6)
-    ));
-    assert!(!point_lies_on_polynomial_spline(
-        &line,
-        Point2::new(5.0, 1.0e-4)
-    ));
-    assert!(!point_lies_on_polynomial_spline(
-        &line,
-        Point2::new(5.0, 3.0)
-    ));
-    assert!(!point_lies_on_polynomial_spline(
-        &line,
-        Point2::new(-1.0, 0.0)
-    ));
-    // The cubic is the Bezier curve of those poles. At parameter 0.5 it is (1, 1.5).
-    assert!(point_lies_on_polynomial_spline(
-        &cubic,
-        Point2::new(1.0, 1.5)
-    ));
-    // (5, 0) lies on the first span. The second span's endpoint is closer to
-    // the uniform samples of the first span than those samples are to (5, 0).
-    let polyline = PcurveNurbs::from_lanes(
-        1,
-        vec![0.0, 0.0, 1.0, 2.0, 2.0],
-        vec![
-            Point2::new(0.0, 0.0),
-            Point2::new(10.0, 0.0),
-            Point2::new(5.0, 0.2),
-        ],
-        None,
-        false,
-    )
-    .expect("two-span polyline");
-    assert!(point_lies_on_polynomial_spline(
-        &polyline,
-        Point2::new(5.0, 0.0)
-    ));
-    assert!(!point_lies_on_polynomial_spline(
-        &polyline,
-        Point2::new(5.0, 1.0)
-    ));
-    assert!(!point_lies_on_polynomial_spline(
-        &cubic,
-        Point2::new(1.0, 4.5)
-    ));
-    let rational = PcurveNurbs::from_lanes(
-        1,
-        vec![0.0, 0.0, 1.0, 1.0],
-        vec![Point2::new(0.0, 0.0), Point2::new(10.0, 0.0)],
-        Some(vec![1.0, 1.0]),
-        false,
-    )
-    .expect("rational line");
-    assert!(!point_lies_on_polynomial_spline(
-        &rational,
-        Point2::new(5.0, 0.0)
-    ));
 
     let spline_read = crate::sketch::read::ReadEntity {
         id: entity(7),
         sketch: sketch.clone(),
-        curve: crate::sketch::read::ReadCurve::geometric(PlanarCurve::Nurbs(line)),
+        curve: crate::sketch::read::ReadCurve::geometric(PlanarCurve::Nurbs(cubic)),
         construction: false,
         native_ref: Some("inventor:pmdc:sketch-entity#segment-7".to_owned()),
         endpoint_refs: Vec::new(),
@@ -438,7 +359,8 @@ fn spline_point_on_the_resolved_curve_is_coincident() {
         endpoint_refs: Vec::new(),
     };
     with_view(&[], |ctx, _| {
-        let on_point = point_at(5.0, 0.0);
+        // The point of the cubic at the parameter 0.001.
+        let on_point = point_at(0.05099999900000001, 0.023928048000000004);
         let on_entities =
             HashMap::from([(("segment", 7), &spline_read), (("segment", 3), &on_point)]);
         let projected = project_constraint(
