@@ -34,6 +34,63 @@ fn read_back(ir: &CadIr) -> Topology {
     topology
 }
 
+/// A percentage is a whole number, so the other colours and flags of the
+/// document read back with it.
+#[test]
+fn a_transparency_is_written_as_a_whole_percentage() {
+    let mut ir = solid_cylinder();
+    let color = |alpha| cadmpeg_ir::topology::Color::new(1.0, 0.0, 0.0, alpha).unwrap();
+    for (opacity, read) in [(0.9, 0.9), (128.0 / 255.0, 0.5)] {
+        ir.geometry.bodies[0].color = Some(color(opacity));
+        let shown = read_back(&ir).bodies[0].color.unwrap();
+        assert_eq!((shown.r(), shown.g(), shown.b()), (1.0, 0.0, 0.0));
+        assert!((shown.a() - read).abs() < f64::from(f32::EPSILON));
+    }
+}
+
+/// A component that is out of the product is not placed, and its body is not
+/// an object of the document.
+#[test]
+fn a_suppressed_component_is_omitted() {
+    use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
+    use cadmpeg_ir::products::{ExternalDocument, Occurrence, ProductDefinition};
+
+    let mut ir = solid_cylinder();
+    let bodies = vec![ir.geometry.bodies[0].id.clone()];
+    let part = cadmpeg_test_support::assembly::part_definition("test:model:product#part", bodies);
+    let occurrence = Occurrence::new(
+        OccurrenceId::mint("test:model:occurrence#part").unwrap(),
+        part.id.clone(),
+        None,
+    );
+    let mut root = ProductDefinition::root(
+        ProductDefinitionId::mint("test:model:product#root").unwrap(),
+        ExternalDocument::default(),
+    );
+    root.occurrences.push(occurrence.id.clone());
+    ir.model.product_definitions = vec![root, part];
+    ir.model.occurrences = vec![occurrence];
+    let write = |ir: &CadIr| {
+        let mut bytes = Vec::new();
+        let plan = FcstdCodec.plan(EncodeInput::new(ir, None)).unwrap();
+        let report = plan.write_to(&mut bytes).unwrap();
+        let decoded = FcstdCodec
+            .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+            .unwrap();
+        (decoded.ir().clone(), report)
+    };
+    let (placed, _) = write(&ir);
+    assert_eq!(placed.model.occurrences.len(), 1);
+    ir.model.occurrences[0].suppressed = Some(true);
+    let (omitted, report) = write(&ir);
+    assert!(omitted.model.occurrences.is_empty());
+    assert!(omitted.geometry.bodies.is_empty());
+    assert!(report
+        .losses
+        .iter()
+        .any(|loss| loss.message.contains("it is suppressed")));
+}
+
 /// The cylinder solid with its side bulged onto `surface` through both circles.
 fn barrel(surface: SolvedSurfaceGeometry, sense: Sense) -> CadIr {
     let mut ir = solid_cylinder();

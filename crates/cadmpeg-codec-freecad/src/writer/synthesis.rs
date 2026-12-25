@@ -4,6 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 
+use cadmpeg_core::convert::f32_from_f64;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::write::{
     lowering::lowering_report, stale_current_geometry, ArenaCoverage, ArenaDisposition,
@@ -252,7 +253,7 @@ fn synthesize(input: EncodeInput<'_>) -> Result<Synthesis, CodecError> {
             }
         }
         let packed = (channels[0] << 24) | (channels[1] << 16) | (channels[2] << 8) | 255;
-        write!(gui, "<ViewProvider name=\"{name}\"><Properties Count=\"3\"><Property name=\"ShapeColor\" type=\"App::PropertyColor\"><PropertyColor value=\"{packed}\"/></Property><Property name=\"Transparency\" type=\"App::PropertyPercent\"><Integer value=\"{}\"/></Property><Property name=\"Visibility\" type=\"App::PropertyBool\"><Bool value=\"{}\"/></Property></Properties></ViewProvider>",(1.0-color.a.get())*100.0,display.is_shown(&body.id)).map_err(|error| CodecError::Malformed(error.to_string()))?;
+        write!(gui, "<ViewProvider name=\"{name}\"><Properties Count=\"3\"><Property name=\"ShapeColor\" type=\"App::PropertyColor\"><PropertyColor value=\"{packed}\"/></Property><Property name=\"Transparency\" type=\"App::PropertyPercent\"><Integer value=\"{}\"/></Property><Property name=\"Visibility\" type=\"App::PropertyBool\"><Bool value=\"{}\"/></Property></Properties></ViewProvider>",transparency,display.is_shown(&body.id)).map_err(|error| CodecError::Malformed(error.to_string()))?;
         bodies.insert(body.id.clone(), name);
     }
     let definitions = ir
@@ -280,6 +281,15 @@ fn synthesize(input: EncodeInput<'_>) -> Result<Synthesis, CodecError> {
         builder.add_object(name, "App::Part")?;
         label(
             &mut builder,
+        let transparency = ((1.0 - color.a.get()) * 100.0).round();
+        // The reader takes the percentage as a binary32 fraction.
+        if f32_from_f64(transparency / 100.0) != f32_from_f64(1.0 - color.a.get()) {
+            dropped(
+                &mut losses,
+                body.id.as_str(),
+                "opacity precision below one percent",
+            );
+        }
             name,
             definition
                 .label
