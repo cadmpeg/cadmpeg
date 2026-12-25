@@ -4,9 +4,7 @@
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_parasolid::xt::driver::XtStats;
-use cadmpeg_parasolid::xt::issue::{
-    completion_bound_facts, intersection_rejection_message, XtLoss, XtProjectIssue,
-};
+use cadmpeg_parasolid::xt::issue::{self, XtCompletionLoss, XtLoss, XtProjectIssue};
 use cadmpeg_parasolid::xt::topology::FaceLoopFailure;
 
 use crate::loss::SldprtLossCode;
@@ -84,24 +82,22 @@ pub(super) fn project_issue_loss(issue: &XtProjectIssue) -> LossNote {
     code.note(issue.to_string())
 }
 
-/// The losses of the bounded geometry phases that stopped at their limits and
-/// of the intersection lanes that geometric completion left incomplete.
+/// The losses of what geometric completion leaves undone.
 pub(super) fn completion_losses(ir: &CadIr, stats: &XtStats) -> Vec<LossNote> {
     use SldprtLossCode as Code;
-    let facts = completion_bound_facts(ir, stats);
-    let bounded = facts
-        .bounded_message()
-        .map(|message| Code::GeometryCompletionBudgetExhausted.note(message));
-    let unresolved = facts
-        .unresolved_message()
-        .map(|message| Code::GeometryPcurveNotTransferred.note(message));
-    bounded.into_iter().chain(unresolved).collect()
-}
-
-/// The loss for intersection constructions the shared driver refused.
-pub(super) fn intersection_rejection_loss(stats: &XtStats) -> Option<LossNote> {
-    intersection_rejection_message(stats.counts.intersection_rejections)
-        .map(|message| SldprtLossCode::GeometryCarrierNotTransferred.note(message))
+    issue::completion_losses(ir, stats)
+        .map(|loss| match loss {
+            XtCompletionLoss::PhasesBounded(message) => {
+                Code::GeometryCompletionBudgetExhausted.note(message)
+            }
+            XtCompletionLoss::LanesUnresolved(message) => {
+                Code::GeometryPcurveNotTransferred.note(message)
+            }
+            XtCompletionLoss::IntersectionsRejected(message) => {
+                Code::GeometryCarrierNotTransferred.note(message)
+            }
+        })
+        .collect()
 }
 
 #[cfg(test)]

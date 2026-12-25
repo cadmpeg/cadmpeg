@@ -82,8 +82,6 @@ mod scene;
 pub mod solved_form_pcurves;
 #[doc(hidden)]
 pub mod subset_lowering;
-#[doc(hidden)]
-pub mod taken_names;
 pub mod target;
 #[doc(hidden)]
 pub mod use_intervals;

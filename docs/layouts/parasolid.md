@@ -524,7 +524,6 @@ Offsets are relative to the byte after the two-byte type tag, with short XMT ref
 
 Parsed by:
 - `crates/cadmpeg-parasolid/src/xt/emitted/spline.rs`
-- `crates/cadmpeg-codec-sldprt/src/parasolid/control_vertices.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
@@ -546,7 +545,6 @@ Offsets are relative to the byte after the type tag and the optional envelope es
 
 Parsed by:
 - `crates/cadmpeg-parasolid/src/xt/emitted/spline.rs`
-- `crates/cadmpeg-codec-sldprt/src/parasolid/control_vertices.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
