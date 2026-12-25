@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use cadmpeg_ir::geometry::analytic::{CylinderSurface, PlaneSurface, SphereSurface};
+use cadmpeg_ir::geometry::analytic::SphereSurface;
 use cadmpeg_ir::geometry::sampled::PolygonalSurface;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
 use cadmpeg_ir::ids::{BodyId, FaceId, RegionId, ShellId, SurfaceId};
@@ -119,12 +119,7 @@ fn a_polygonal_surface_maps_its_vertices_and_scales_its_deflection_by_the_larges
 }
 
 fn quarter_turn() -> Transform {
-    Transform::affine([
-        [0.0, -1.0, 0.0, 1.0],
-        [1.0, 0.0, 0.0, 2.0],
-        [0.0, 0.0, 1.0, 3.0],
-    ])
-    .expect("a rigid motion")
+    cadmpeg_test_support::model::quarter_turn_z(1.0, 2.0, 3.0)
 }
 
 fn close(left: [f64; 3], right: [f64; 3]) -> bool {
@@ -139,26 +134,11 @@ fn coordinates(vector: &cadmpeg_ir::units::UnitVector3) -> [f64; 3] {
 }
 
 fn unit_plane() -> SolvedSurfaceGeometry {
-    SolvedSurfaceGeometry::Plane(
-        PlaneSurface::try_new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        )
-        .expect("a plane"),
-    )
+    cadmpeg_test_support::model::xy_plane()
 }
 
 fn cylinder() -> SolvedSurfaceGeometry {
-    SolvedSurfaceGeometry::Cylinder(
-        CylinderSurface::try_new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            2.0,
-        )
-        .expect("a cylinder"),
-    )
+    cadmpeg_test_support::model::z_cylinder(2.0)
 }
 
 #[test]

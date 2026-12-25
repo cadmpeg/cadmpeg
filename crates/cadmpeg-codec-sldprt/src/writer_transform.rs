@@ -369,12 +369,7 @@ mod tests {
     use cadmpeg_test_support::model::{id, push_vertex};
 
     fn maximum_translation() -> Transform {
-        Transform::affine([
-            [1.0, 0.0, 0.0, f64::MAX],
-            [0.0, 1.0, 0.0, 0.0],
-            [0.0, 0.0, 1.0, 0.0],
-        ])
-        .expect("a finite translation is admitted")
+        cadmpeg_test_support::model::translate(f64::MAX, 0.0, 0.0)
     }
 
     #[test]

@@ -4,7 +4,7 @@
 use std::f64::consts::{FRAC_PI_2, FRAC_PI_4, PI, SQRT_2};
 
 use cadmpeg_ir::geometry::analytic::{
-    CircleCurve, ConeSurface, CylinderSurface, LineCurve, PlaneSurface, SphereSurface,
+    CircleCurve, ConeSurface, CylinderSurface, LineCurve, SphereSurface,
 };
 use cadmpeg_ir::geometry::{
     Curve, CurveGeometry, PlacedSurface, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface,
@@ -177,14 +177,7 @@ fn top_of_box(surface: SolvedSurfaceGeometry) -> (CadIr, FaceId) {
 }
 
 fn ground() -> SolvedSurfaceGeometry {
-    SolvedSurfaceGeometry::Plane(
-        PlaneSurface::try_new(
-            Point3::new(20.0, 10.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        )
-        .unwrap(),
-    )
+    cadmpeg_test_support::model::xy_plane_at(Point3::new(20.0, 10.0, 0.0))
 }
 
 fn meshed(ir: &CadIr, face: &FaceId) -> crate::FaceMesh {

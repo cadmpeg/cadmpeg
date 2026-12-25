@@ -2877,14 +2877,14 @@ pub(crate) fn scan_bytes<'a>(
     let (model_rows_per_section, mut surface_rows) =
         surface_rows_per_section(&model_geometry_sections, &mut local_work_cap_losses);
     surface_rows.extend(legacy_geometry.rows);
-    let surface_row_owners = collect_section_records_result(
+    let mut surface_row_owners = collect_section_records_result(
         model_geometry_sections.iter(),
         |bytes| Ok(crate::surface::owners::row_owners(bytes)),
         |record, base| record.offset += base,
         |record| record.offset,
     )?;
     surface_rows.as_mut_slice().sort_by_key(|left| left.offset);
-    let quilt_roots: Vec<u32> = model_geometry_sections
+    let mut quilt_roots: Vec<u32> = model_geometry_sections
         .iter()
         .flat_map(|section| crate::surface::owners::quilt_geometry_roots(section.region))
         .collect();
@@ -2901,6 +2901,34 @@ pub(crate) fn scan_bytes<'a>(
                 })
         })
         .collect();
+    if matches!(layout, Layout::LegacyAscii(_)) {
+        if let Some(solid_root) = legacy_ascii
+            .and_then(|framing| legacy_geom_depend_value(&framing.persistence, "frst_geom_ptr"))
+            .filter(|root| *root != 0)
+        {
+            let solid_body_ids = crate::surface::owners::quilt_geometry_ids(
+                &[solid_root],
+                &surface_rows,
+                &active_datum_rows,
+            );
+            if !solid_body_ids.is_empty() {
+                let offsets: BTreeMap<u32, usize> = surface_rows
+                    .iter()
+                    .map(|row| (row.id, row.offset))
+                    .collect();
+                for surface_id in solid_body_ids {
+                    surface_row_owners.push(crate::surface::owners::SurfaceRowOwner {
+                        surface_id,
+                        owner: crate::surface::owners::SurfaceOwner::Body(1),
+                        offset: offsets.get(&surface_id).copied().unwrap_or_default(),
+                    });
+                }
+                quilt_roots.extend(legacy_geometry.quilt_roots);
+                quilt_roots.sort_unstable();
+                quilt_roots.dedup();
+            }
+        }
+    }
     let quilt_geometry_ids =
         crate::surface::owners::quilt_geometry_ids(&quilt_roots, &surface_rows, &active_datum_rows);
     let (cross_rows_per_section, cross_section_surface_rows) =

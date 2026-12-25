@@ -102,36 +102,57 @@ pub(crate) fn dialect_loss(matched: &DialectMatch) -> Option<LossNote> {
     Some(CatiaLossCode::SourceDialectUnverified.note(message))
 }
 
+/// The `LastSaveVersion` tuple the summary-information property set declared.
+///
+/// Recorded verbatim in the sense the source allows: `<Version>`, `<Release>`,
+/// `<ServicePack>`, and optional `<HotFix>` are decimal ASCII that
+/// `container::property_sets::parse_save_version` resolves to integers, and
+/// `<BuildDate>` is carried through when present. Nothing here branches on the
+/// tuple; it is provenance recorded as evidence.
 fn declared(
     scan: &ContainerScan,
 ) -> Result<BTreeMap<cadmpeg_core::text::NonBlankString, String>, cadmpeg_core::CodecError> {
     let mut declared = BTreeMap::new();
-    if let Some(version) = &scan.last_save_version {
+    if let Some(crate::container::property_sets::SaveVersion::Tagged {
+        version,
+        release,
+        service_pack,
+        hot_fix,
+        build_date,
+    }) = scan
+        .summary
+        .as_ref()
+        .and_then(|summary| summary.last_save_version.as_ref())
+    {
         resource::source_attribute(
             &mut declared,
             format_args!("{DECLARED_VERSION}"),
-            format_args!("{}", version.version),
+            format_args!("{version}"),
         )?;
         resource::source_attribute(
             &mut declared,
             format_args!("{DECLARED_RELEASE}"),
-            format_args!("{}", version.release),
+            format_args!("{release}"),
         )?;
         resource::source_attribute(
             &mut declared,
             format_args!("{DECLARED_SERVICE_PACK}"),
-            format_args!("{}", version.service_pack),
+            format_args!("{service_pack}"),
         )?;
-        resource::source_attribute(
-            &mut declared,
-            format_args!("{DECLARED_HOT_FIX}"),
-            format_args!("{}", version.hot_fix),
-        )?;
-        resource::source_attribute(
-            &mut declared,
-            format_args!("{DECLARED_BUILD_DATE}"),
-            format_args!("{}", version.build_date),
-        )?;
+        if let Some(hot_fix) = hot_fix {
+            resource::source_attribute(
+                &mut declared,
+                format_args!("{DECLARED_HOT_FIX}"),
+                format_args!("{hot_fix}"),
+            )?;
+        }
+        if !build_date.is_empty() {
+            resource::source_attribute(
+                &mut declared,
+                format_args!("{DECLARED_BUILD_DATE}"),
+                format_args!("{build_date}"),
+            )?;
+        }
     }
     Ok(declared)
 }

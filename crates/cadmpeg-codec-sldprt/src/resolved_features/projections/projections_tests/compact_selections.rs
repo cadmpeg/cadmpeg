@@ -101,7 +101,7 @@ fn blend_reason_summary_counts_duplicates_and_limits_items() {
         .collect::<Vec<_>>();
     let text = super::super::summarize_generator_reasons(&reasons);
     assert_eq!(text.matches("(2)").count(), 8);
-    assert!(text.ends_with("12 more reason kinds"));
+    assert!(text.ends_with("; and 12 more"));
     let long = super::super::summarize_generator_reasons(&["x".repeat(10_000)]);
     assert!(long.len() < 200);
 }

@@ -8,7 +8,7 @@
 //! recursively. A component that is not available stays an external
 //! definition, with the loss that says so.
 
-use cadmpeg_core::text::is_guid_hyphenated;
+use cadmpeg_core::text::{is_guid_hyphenated, NamedCount};
 use cadmpeg_ir::math::array::cross;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -64,8 +64,7 @@ use crate::references::{self, extensions, Reference, EXTENSIONS};
 const MAX_NESTING: usize = 8;
 // resource-cap: MAX_OCCURRENCES = 4
 const MAX_OCCURRENCES: usize = 10_000;
-// resource-cap: MAX_UNREAD_NAMES = 4
-const MAX_UNREAD_NAMES: usize = 16;
+/// Most examples that one aggregated loss lists.
 // resource-cap: MAX_LOSS_EXAMPLES = 4
 const MAX_LOSS_EXAMPLES: usize = 16;
 /// Largest rounding of the stored axes of a placement
@@ -285,35 +284,32 @@ fn decode_assembly_with_facts<'a>(
     }
     state_tolerances(&mut build);
     if !build.unplaced.is_empty() {
-        let examples = build
-            .unplaced
-            .iter()
-            .take(MAX_LOSS_EXAMPLES)
-            .map(|(id, reason)| format!("#{id} ({reason})"))
-            .collect::<Vec<_>>()
-            .join(", ");
+        let unplaced = examples(
+            build
+                .unplaced
+                .iter()
+                .map(|(id, reason)| format!("#{id} ({reason})")),
+        );
         build
             .losses
             .push(AlibreLossCode::AssemblyPlacementUnreadable.note(format!(
-                "{} inclusion(s) have no readable placement and their occurrences have none: {examples}{}",
-                build.unplaced.len(),
-                more(build.unplaced.len())
+                "{} inclusion(s) have no readable placement and their occurrences have none: {unplaced}",
+                unplaced.count()
             )));
     }
     if !build.unconfigured.is_empty() {
-        let examples = build
-            .unconfigured
-            .iter()
-            .take(MAX_LOSS_EXAMPLES)
-            .map(|(id, reason)| format!("#{id} names {reason}"))
-            .collect::<Vec<_>>()
-            .join("; ");
+        let unconfigured = examples(
+            build
+                .unconfigured
+                .iter()
+                .map(|(id, reason)| format!("#{id} names {reason}")),
+        );
         build
             .losses
             .push(AlibreLossCode::AssemblyConfigurationUnmapped.note(format!(
-                "{} occurrence(s) name a configuration of their component that the decode does not state: {examples}{}",
-                build.unconfigured.len(),
-                more(build.unconfigured.len())
+                "{} occurrence(s) name a configuration of their component that the decode does not state: {}",
+                unconfigured.count(),
+                unconfigured.separated("; ")
             )));
     }
     if stopped > 0 {
@@ -439,14 +435,6 @@ fn scope(build: &mut Build, active: Option<ConfigurationId>) {
     build.ir.design.scopes.push(scope);
 }
 
-fn more(total: usize) -> String {
-    if total > MAX_LOSS_EXAMPLES {
-        format!(" and {} more", total - MAX_LOSS_EXAMPLES)
-    } else {
-        String::new()
-    }
-}
-
 fn nested_losses(build: &Build) -> Vec<LossNote> {
     let mut losses = Vec::new();
     for (counts, code, what) in [
@@ -522,34 +510,27 @@ fn reference_losses(
     losses
 }
 
-fn numbers(ids: &[u32]) -> String {
-    let shown = ids
-        .iter()
-        .take(MAX_LOSS_EXAMPLES)
-        .map(|id| format!("#{id}"))
-        .collect::<Vec<_>>()
-        .join(", ");
-    format!("{shown}{}", more(ids.len()))
+/// `names` as one aggregated loss lists them.
+fn examples(names: impl IntoIterator<Item = impl std::fmt::Display>) -> NamedCount {
+    NamedCount::showing(MAX_LOSS_EXAMPLES).with(names)
+}
+
+/// The inclusion numbers of an aggregated loss.
+fn numbers(ids: &[u32]) -> NamedCount {
+    examples(ids.iter().map(|id| format!("#{id}")))
 }
 
 fn model_losses(model: &Assembly) -> Vec<LossNote> {
     let mut losses = Vec::new();
     if !model.unread.is_empty() {
-        let total = model.unread.len();
-        let names = model
-            .unread
-            .iter()
-            .take(MAX_UNREAD_NAMES)
-            .map(|(name, count)| format!("{name} x{count}"))
-            .collect::<Vec<_>>();
-        let rest = if total > MAX_UNREAD_NAMES {
-            format!(" and {} more names", total - MAX_UNREAD_NAMES)
-        } else {
-            String::new()
-        };
+        let names = examples(
+            model
+                .unread
+                .iter()
+                .map(|(name, count)| format!("{name} x{count}")),
+        );
         losses.push(AlibreLossCode::AssemblyEntitiesUnread.note(format!(
-            "the feature model holds entities that the assembly reader does not know: {}{rest}",
-            names.join(", ")
+            "the feature model holds entities that the assembly reader does not know: {names}"
         )));
     }
     losses.extend(model.losses.iter().cloned());
@@ -570,17 +551,10 @@ fn model_losses(model: &Assembly) -> Vec<LossNote> {
         losses.extend(field_loss(&model.constraints));
     }
     if !model.unreadable.is_empty() {
-        let shown = model
-            .unreadable
-            .iter()
-            .take(MAX_LOSS_EXAMPLES)
-            .cloned()
-            .collect::<Vec<_>>()
-            .join("; ");
         losses.push(AlibreLossCode::AssemblyRecordUnreadable.note(format!(
-            "{} assembly record(s) do not read or disagree: {shown}{}",
+            "{} assembly record(s) do not read or disagree: {}",
             model.unreadable.len(),
-            more(model.unreadable.len())
+            examples(&model.unreadable).separated("; ")
         )));
     }
     let others = if model.active.is_none() {
@@ -599,17 +573,14 @@ fn model_losses(model: &Assembly) -> Vec<LossNote> {
         .filter(|configuration| !configuration.unmapped.is_empty())
         .collect::<Vec<_>>();
     if !odd.is_empty() {
-        let shown = odd
-            .iter()
-            .take(MAX_LOSS_EXAMPLES)
-            .map(|configuration| format!("#{} {:?}", configuration.id, configuration.unmapped))
-            .collect::<Vec<_>>()
-            .join(", ");
+        let shown =
+            examples(odd.iter().map(|configuration| {
+                format!("#{} {:?}", configuration.id, configuration.unmapped)
+            }));
         losses.push(AlibreLossCode::AssemblyConfigurationUnmapped.note(format!(
             "{} assembly configuration(s) state attributes that the decode does not map, or list a record that is \
-             neither an inclusion nor a member of the assembly: {shown}{}",
-            odd.len(),
-            more(odd.len())
+             neither an inclusion nor a member of the assembly: {shown}",
+            odd.len()
         )));
     }
     let unmapped = model
@@ -1511,24 +1482,19 @@ fn field_loss(constraints: &[Constraint]) -> Option<LossNote> {
     if deviating.is_empty() {
         return None;
     }
-    let shown = deviating
-        .iter()
-        .take(MAX_LOSS_EXAMPLES)
-        .map(|constraint| {
-            format!(
-                "#{} {:?} states {}",
-                constraint.id,
-                constraint.name,
-                constraint.deviations.join(", ")
-            )
-        })
-        .collect::<Vec<_>>()
-        .join("; ");
+    let shown = examples(deviating.iter().map(|constraint| {
+        format!(
+            "#{} {:?} states {}",
+            constraint.id,
+            constraint.name,
+            constraint.deviations.join(", ")
+        )
+    }));
     Some(AlibreLossCode::AssemblyConstraintFieldUnmapped.note(format!(
-        "{} of {} constraint(s) state fields that differ from the values of their class and that no joint carries: {shown}{}",
+        "{} of {} constraint(s) state fields that differ from the values of their class and that no joint carries: {}",
         deviating.len(),
         constraints.len(),
-        more(deviating.len())
+        shown.separated("; ")
     )))
 }
 
@@ -1575,19 +1541,13 @@ fn constrain(
         build.joints = Some(group);
     }
     if !unresolved.is_empty() {
-        let shown = unresolved
-            .iter()
-            .take(MAX_LOSS_EXAMPLES)
-            .cloned()
-            .collect::<Vec<_>>()
-            .join("; ");
         build
             .losses
             .push(AlibreLossCode::AssemblyConstraintUnresolved.note(format!(
-                "{} of {} constraint(s) state no joint: {shown}{}",
+                "{} of {} constraint(s) state no joint: {}",
                 unresolved.len(),
                 model.constraints.len(),
-                more(unresolved.len())
+                examples(&unresolved).separated("; ")
             )));
     }
 }

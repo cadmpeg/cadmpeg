@@ -782,7 +782,7 @@ fn spatial_profile_reason(
     match profile {
         ProfileRef::SpatialSketchProfiles { sketch, profiles } if profiles.len() > 1 => {
             Some(format!(
-                "it selects the profiles {:?} of spatial Sketch {sketch}, and the curves of several profiles do not state their regions",
+                "it selects the profiles {:?} of spatial Sketch {sketch}, whose loops are not known to lie apart on one plane, so their curves do not state their regions",
                 profiles.as_slice()
             ))
         }
@@ -842,6 +842,8 @@ fn bind_one_extrude_profile_selection_indexed(
         let mut absent_curves_read = false;
         let mut planar_source = None;
         let mut turned_profile = false;
+        // Whether the curves of the profiles of the spatial Sketch state them.
+        let mut curves_state_profiles = false;
         let mut transition_refused = false;
         let mut transition_loss = None;
         let edit_result = (|| -> Result<(), CodecError> {
@@ -1117,23 +1119,6 @@ fn bind_one_extrude_profile_selection_indexed(
                     if spatial_sketch.profiles.is_empty() {
                         break 'feature_edit;
                     }
-                    let grouped = if matching_groups.is_empty() {
-                        None
-                    } else {
-                        let Some(grouped) = spatial_group_profiles(
-                            &matching_groups,
-                            members,
-                            spatial_sketch,
-                            curve_resolution.curve_identities,
-                            scoped_resolution,
-                            scope.history_state_id(),
-                            effective_previous_history_state_id,
-                        )?
-                        else {
-                            break 'feature_edit;
-                        };
-                        Some(grouped)
-                    };
                     let frame = spatial_regions::SpatialFrame {
                         stream,
                         operand,
@@ -1147,8 +1132,25 @@ fn bind_one_extrude_profile_selection_indexed(
                         linear_tolerance: scoped_resolution.linear_tolerance,
                         angular_tolerance: scoped_resolution.angular_tolerance,
                     };
+                    // The stored rings name curves; the members of a selection
+                    // group can name selected regions instead.
+                    let mut named = spatial_regions::stored_region_profiles(&frame);
+                    if named.is_none() && !matching_groups.is_empty() {
+                        named = spatial_group_profiles(
+                            &matching_groups,
+                            members,
+                            spatial_sketch,
+                            curve_resolution.curve_identities,
+                            scoped_resolution,
+                            scope.history_state_id(),
+                            effective_previous_history_state_id,
+                        )?;
+                        if named.is_none() {
+                            break 'feature_edit;
+                        }
+                    }
                     let (profiles, assumed) =
-                        match spatial_regions::certified_profiles(&frame, grouped) {
+                        match spatial_regions::certified_profiles(&frame, named) {
                             Some(spatial_regions::SpatialFrameProfiles::Certified(profiles)) => {
                                 (profiles, false)
                             }
@@ -1167,21 +1169,34 @@ fn bind_one_extrude_profile_selection_indexed(
                     if turned_profile {
                         break 'feature_edit;
                     }
-                    let stated = profiles.len() == 1;
-                    let height = match (profiles.as_slice(), placement) {
-                        ([index], Some(placement)) => {
+                    curves_state_profiles = profiles.len() == 1
+                        || cap_regions::spatial::profiles_lie_apart(
+                            spatial_sketch,
+                            scoped_resolution.spatial_entities,
+                            &profiles,
+                            scoped_resolution.linear_tolerance,
+                        );
+                    // Stated profiles lie on one plane.
+                    let height = profiles
+                        .first()
+                        .zip(placement)
+                        .filter(|_| curves_state_profiles)
+                        .and_then(|(index, placement)| {
                             height_over_sketch_plane(spatial_sketch, *index, placement)
-                        }
-                        _ => None,
+                        });
+                    let selected = if profiles.len() == 1 {
+                        "a profile"
+                    } else {
+                        "several profiles"
                     };
                     if let Ok(resolved) =
                         ProfileRef::spatial_sketch_profiles(spatial_sketch.id.clone(), profiles)
                     {
                         *profile = resolved;
-                        if assumed && stated {
+                        if assumed && curves_state_profiles {
                             *inferred = true;
                             losses.push(crate::loss::F3dLossCode::FeatureSpatialProfileTransitionAssumed.note(format!(
-                                "Feature {feature_id} selects a profile of a spatial Sketch that its stored selection names, or the one profile of the Sketch; its stored transition does not certify the profile (DR-780)."
+                                "Feature {feature_id} selects {selected} of a spatial Sketch that its stored selection names, or the one profile of the Sketch; its stored transition does not certify the profile (DR-780)."
                             )));
                         }
                         if height.is_some_and(|height| height > resolution.linear_tolerance)
@@ -1977,6 +1992,14 @@ fn bind_one_extrude_profile_selection_indexed(
                 )),
             );
         }
+        let undivided = match &*profile {
+            ProfileRef::SpatialSketchProfiles { sketch, profiles }
+                if profiles.len() > 1 && !curves_state_profiles =>
+            {
+                Some(sketch.clone())
+            }
+            _ => None,
+        };
         let reason = native_profile_reason(
             profile,
             scope,
@@ -2002,8 +2025,12 @@ fn bind_one_extrude_profile_selection_indexed(
         })
         .map(|reason| format!("a native pick within its Sketch: {reason}"))
         .or_else(|| {
-            spatial_profile_reason(profile, resolution.spatial_sketches, turned_profile)
-                .map(|reason| format!("a native pick within its spatial Sketch: {reason}"))
+            let reason = if curves_state_profiles {
+                None
+            } else {
+                spatial_profile_reason(profile, resolution.spatial_sketches, turned_profile)
+            };
+            reason.map(|reason| format!("a native pick within its spatial Sketch: {reason}"))
         })
         .or_else(|| {
             curve_group_reason(profile, scope, absent_curves, curve_resolution)
@@ -2015,6 +2042,13 @@ fn bind_one_extrude_profile_selection_indexed(
                     "Feature {feature_id} keeps its profile as {reason}."
                 )),
             );
+        }
+        if let Some(sketch) = undivided {
+            if let Ok(selection) =
+                ProfileRef::spatial_sketch_selection(sketch, vec![scope.id.clone()])
+            {
+                *profile = selection;
+            }
         }
         if let Some((sk_id, prof_indices)) = historical_face_sketch_info {
             properties
@@ -2166,7 +2200,7 @@ pub(crate) fn unprofiled_region_losses(
     let mut done = 0usize;
     if workers > 1 {
         if let Some(forks) = work.forks(workers) {
-            let results = ctx.fork_each(workers, &target_sketches, |local_ctx, &sketch| {
+            let results = ctx.fork_prefix(workers, &target_sketches, |local_ctx, &sketch| {
                 let local = forks.local();
                 let regions = crate::design::geometry::atomic_sketch_regions(
                     sketch, entities, tolerance, &local, local_ctx,
@@ -2181,14 +2215,10 @@ pub(crate) fn unprofiled_region_losses(
                 }
                 Some((sketch_boundaries, local.completed(&forks)?))
             });
-            for result in results {
-                if !ctx.commit_fork(&result) {
-                    break;
-                }
-                let (sketch_boundaries, used) = result.value;
+            done = results.len();
+            for (sketch_boundaries, used) in results {
                 work.merge(&used);
                 boundaries.extend(sketch_boundaries);
-                done += 1;
             }
         }
     }
@@ -7814,6 +7844,8 @@ fn bind_planar_selection_operand(
     Ok(())
 }
 
+/// Binds the region selection of each of `items`, a stream, an owner and an
+/// operand each, in order.
 fn bind_planar_selection_operands<'a>(
     ctx: &DecodeContext<'_>,
     profile_work: &ProfileGeometryWork,
@@ -7829,7 +7861,7 @@ fn bind_planar_selection_operands<'a>(
     let mut done = 0usize;
     if workers > 1 {
         if let Some(forks) = profile_work.forks(workers) {
-            let results = ctx.fork_each(workers, items, |local_ctx, (stream, owner, operand)| {
+            let results = ctx.fork_prefix(workers, items, |local_ctx, (stream, owner, operand)| {
                 let local = forks.local();
                 let scoped = ScopedExtrudeProfileResolution {
                     entities: resolution.sketch_entities,
@@ -7856,16 +7888,12 @@ fn bind_planar_selection_operands<'a>(
                 .ok()?;
                 Some((item_bound, local.completed(&forks)?))
             });
-            for result in results {
-                if !ctx.commit_fork(&result) {
-                    break;
-                }
-                let (item_bound, used) = result.value;
+            done = results.len();
+            for (item_bound, used) in results {
                 profile_work.merge(&used);
                 bound.losses.extend(item_bound.losses);
                 bound.profiles.extend(item_bound.profiles);
                 bound.loft_sections.extend(item_bound.loft_sections);
-                done += 1;
             }
         }
     }

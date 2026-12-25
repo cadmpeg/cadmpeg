@@ -317,7 +317,7 @@ fn check_arena_threshold<T: EntitySchema + Sync>(
     if chunks.len() < 2 {
         return check_entity_slice(ctx, entities, targets, owned, findings);
     }
-    let forks = ctx.fork_each(workers, &chunks, |fork_ctx, &chunk| {
+    let checked = ctx.fork_prefix(workers, &chunks, |fork_ctx, &chunk| {
         let mut local_owned = OwnerFindings::default();
         let mut local_findings = Vec::new();
         let mut chunk_entries: Vec<(Option<String>, Finding)> = Vec::new();
@@ -377,29 +377,14 @@ fn check_arena_threshold<T: EntitySchema + Sync>(
         }
         Some(chunk_entries)
     });
-    if forks.is_empty() {
-        return check_entity_slice(ctx, entities, targets, owned, findings);
-    }
-    let mut committed = 0;
-    for forked in forks {
-        if !ctx.commit_fork(&forked) {
-            return check_entity_slice(
-                ctx,
-                &entities[committed * chunk_size..],
-                targets,
-                owned,
-                findings,
-            );
-        }
-        committed += 1;
-        for (target, finding) in forked.value {
-            if let (Some(target), Some(owner)) = (&target, &finding.entity) {
-                if owned.names(findings, owner, target) {
-                    continue;
-                }
+    let committed = checked.len();
+    for (target, finding) in checked.into_iter().flatten() {
+        if let (Some(target), Some(owner)) = (&target, &finding.entity) {
+            if owned.names(findings, owner, target) {
+                continue;
             }
-            findings.push(finding);
         }
+        findings.push(finding);
     }
     if committed < chunks.len() {
         return check_entity_slice(

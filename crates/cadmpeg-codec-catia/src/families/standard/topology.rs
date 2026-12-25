@@ -79,7 +79,7 @@ pub(crate) struct StandardTopology {
 }
 
 impl StandardTopology {
-    pub(super) fn new(
+    pub(in crate::families::standard) fn new(
         faces: &[Vec<Vec<(usize, bool)>>],
         edge_vertices: Vec<[usize; 2]>,
         vertex_points: Vec<FinitePoint3>,
