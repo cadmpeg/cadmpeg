@@ -34,38 +34,25 @@ const HEADER_LEN: usize = 19;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum NamedOccurrences {
-    /// The path, outermost first.
     Path(Vec<u32>),
-    /// The members of the path, in no path order.
     Members(Vec<u32>),
-    /// None: the record sets its appearance on the root component.
     Root,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct OccurrenceAppearance {
-    /// The native scope of the Design stream.
     stream: String,
     entity: u64,
     occurrences: NamedOccurrences,
-    /// The members of the record are other occurrences than those of its
-    /// path. That the path alone counts is assumed.
     path_assumed: bool,
-    /// The record has another type version than [`TYPE_VERSION`].
     version_assumed: bool,
-    /// `None` for an appearance of a library that the decoder does not read.
     visual: Option<DesignVisualToken>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum OwnAppearance {
-    /// The physical-material library id follows the visual token of the body.
-    /// That the appearance is that of the material is assumed.
     Unclear,
-    /// Another library id follows it, or the record names another body. That
-    /// the appearance is set on the body is assumed.
     Assumed,
-    /// The appearance library id follows the visual token of the body.
     Set,
 }
 
@@ -153,11 +140,8 @@ impl Unstated {
 #[derive(Debug, Clone, Default)]
 pub(crate) struct OccurrenceAppearances {
     set: Vec<OccurrenceAppearance>,
-    /// Records that set an appearance the decoder does not read.
     unread: usize,
-    /// Records that name the physical-material library.
     materials: usize,
-    /// Bodies that have, or can have, an appearance of their own.
     own: BTreeMap<BodyId, OwnAppearance>,
 }
 
@@ -184,7 +168,6 @@ enum Statement {
         path_assumed: bool,
         visual: Option<DesignVisualToken>,
     },
-    /// The component or occurrence shows the appearance of the material.
     Material,
 }
 
@@ -282,7 +265,6 @@ fn text(record: &[u8], at: &mut usize, least: usize) -> Option<String> {
 
 struct NamedRecords {
     occurrences: HashSet<u64>,
-    /// The instance records of the root component.
     root_instances: HashSet<u64>,
     components: HashSet<u64>,
 }
@@ -364,7 +346,6 @@ fn read_record(record: &[u8], named: &NamedRecords) -> Option<Statement> {
 #[derive(Default)]
 struct Named<'a> {
     paths: HashMap<(&'a str, Vec<u32>), usize>,
-    /// The members of each path in ascending order.
     members: HashMap<(&'a str, Vec<u32>), usize>,
 }
 
@@ -419,11 +400,8 @@ impl<'a> Named<'a> {
 }
 
 struct Placed<'a> {
-    /// The occurrences from the root component to the instance, outermost
-    /// first.
     path: Vec<&'a Occurrence>,
     bodies: &'a [BodyId],
-    /// The component is one of another document.
     external: bool,
 }
 

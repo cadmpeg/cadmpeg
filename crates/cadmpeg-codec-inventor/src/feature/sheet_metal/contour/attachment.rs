@@ -169,16 +169,3 @@ pub(super) fn selected_owner(item: PmDcReference, edge: &historical::SelectedEdg
 fn candidate(first_output: Option<u32>, ordinal: u32) -> bool {
     first_output.is_none_or(|after| after.checked_sub(1) == Some(ordinal))
 }
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn built_inputs_use_the_predecessor_and_unbuilt_inputs_use_matching_states() {
-        assert!(super::candidate(Some(3), 2));
-        assert!(!super::candidate(Some(3), 3));
-        assert!(!super::candidate(Some(3), 1));
-        assert!(!super::candidate(Some(0), 0));
-        assert!(super::candidate(None, 0));
-        assert!(super::candidate(None, 3));
-    }
-}

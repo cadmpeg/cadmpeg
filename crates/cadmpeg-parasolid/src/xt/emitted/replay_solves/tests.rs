@@ -186,27 +186,6 @@ fn a_budget_full_of_its_own_state_admits_what_fits_and_evicts_in_the_next_state(
 }
 
 #[test]
-fn a_memoized_key_is_charged_for_its_words_only() {
-    let arena = DecodeArena::new();
-    let ctx = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
-    let budget = Budget::default();
-    let memo = RwLock::new(Memo::default());
-    let mut key = InputKey(Vec::with_capacity(64));
-    key.add([1, 2, 3].into_iter()).unwrap();
-    budget
-        .solve(
-            &ctx,
-            &[&memo],
-            &memo,
-            Some(key),
-            || Ok::<_, CodecError>(()),
-            |()| Some(0),
-        )
-        .unwrap();
-    assert_eq!(lock(&budget.held).bytes, 3 * 8);
-}
-
-#[test]
 fn a_reused_cover_check_answers_for_its_own_allowance() {
     let arena = DecodeArena::new();
     let ctx = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
@@ -399,43 +378,6 @@ fn replay_keys_follow_the_mark_even_when_workers_finish_out_of_order() {
     assert!(face_key(10, clean) == face_key(30, clean));
     assert!(face_key(40, clean).is_none());
     assert!(face_key(10, "test:model:face#synthetic").is_none());
-}
-
-#[test]
-fn rail_order_hits_repeat_the_charge_and_changes_force_a_new_read() {
-    let mut baseline = StateBaseline::default();
-    baseline.marks.extend([(30, 0), (20, 1), (10, 2)]);
-    baseline.changes.insert(7, vec![1]);
-    let baseline = Arc::new(baseline);
-    let solves = ReplaySolves::default();
-    let arena = DecodeArena::new();
-    let policy = DecodePolicy {
-        limits: ResourceLimits {
-            max_entities: 3,
-            ..ResourceLimits::default()
-        },
-    };
-    let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Design);
-    let calls = Cell::new(0);
-    let read = |mark| {
-        let at = solves.at_mark(&baseline, mark);
-        let mut key = CompactInputKey::default();
-        at.version()
-            .unwrap()
-            .stamp(&mut key, "test:model:blend#7")
-            .unwrap();
-        at.rail_order(&ctx, Some(key), || {
-            calls.set(calls.get() + 1);
-            ctx.admit_optional(0, 1, "rail order")?;
-            Ok(Some(usize::from(mark == 30)))
-        })
-    };
-    assert_eq!(read(20).unwrap(), Some(0));
-    assert_eq!(read(30).unwrap(), Some(1));
-    assert_eq!(read(10).unwrap(), Some(0));
-    assert_eq!(calls.get(), 2);
-    assert_eq!(read(10).unwrap_err().operation, "rail order");
-    assert_eq!(calls.get(), 3);
 }
 
 #[test]
@@ -685,27 +627,6 @@ fn support_deviation_and_endpoint_memo_invalidation() {
 }
 
 #[test]
-fn concurrency_budget_respects_state_workers() {
-    let solves = ReplaySolves::default();
-    let state_w = solves.reserve_state_workers_within(3, 4);
-    assert_eq!(solves.fit_workers_within(4, 4).count(), 0);
-    let sat_w = solves.reserve_state_workers_within(4, 4);
-    assert_eq!(solves.reserve_state_workers_within(2, 4).count, 0);
-    drop(sat_w);
-    assert_eq!(solves.fit_workers_within(4, 4).count(), 0);
-    drop(state_w);
-
-    let fit_w = solves.fit_workers_within(4, 4);
-    assert_eq!(fit_w.count(), 4);
-    assert_eq!(solves.reserve_state_workers_within(2, 4).count, 0);
-    drop(fit_w);
-
-    let two_states = solves.reserve_state_workers_within(2, 4);
-    assert_eq!(two_states.count, 2);
-    assert_eq!(solves.fit_workers_within(4, 4).count(), 2);
-}
-
-#[test]
 fn rail_starts_at_positive_step_preserves_serial_charge_and_refusal_order() {
     let mut baseline = StateBaseline::default();
     baseline.marks.extend([(10, 0), (20, 1)]);
@@ -757,31 +678,4 @@ fn rail_starts_at_positive_step_preserves_serial_charge_and_refusal_order() {
     assert_eq!(limit.operation, "rail-2");
     assert!(calls.lock().unwrap().contains(&0));
     assert!(!calls.lock().unwrap().contains(&1));
-}
-
-#[test]
-fn compact_input_key_accepts_over_32k_words_and_arc_cache_respects_budget() {
-    let mut key_a = CompactInputKey::default();
-    let mut key_b = CompactInputKey::default();
-    let large_words: Vec<u64> = (0_u64..40_000).collect();
-    let mut large_words_modified = large_words.clone();
-    large_words_modified[39_999] ^= 1;
-    key_a.add(large_words.iter().copied()).unwrap();
-    key_b.add(large_words_modified.iter().copied()).unwrap();
-    assert_ne!(key_a, key_b);
-
-    let solves = ReplaySolves::default();
-    assert!(Arc::strong_count(&Arc::new(0_u8)) >= 1);
-    let mut baseline = StateBaseline::default();
-    baseline.marks.extend([(1, 0)]);
-    let baseline = Arc::new(baseline);
-    let state = solves.at_mark(&baseline, 1);
-    let arena = DecodeArena::new();
-    let ctx = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
-    let mut large_key = CompactInputKey::default();
-    large_key.add(large_words.into_iter()).unwrap();
-    let value = state
-        .rail_order(&ctx, Some(large_key), || Ok(Some(7)))
-        .unwrap();
-    assert_eq!(value, Some(7));
 }

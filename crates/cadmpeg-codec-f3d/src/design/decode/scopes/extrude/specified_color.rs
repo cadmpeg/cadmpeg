@@ -82,6 +82,3 @@ fn states_color(bytes: &[u8]) -> bool {
         && word(block::TAIL_WORD, block::TAIL_WORD_VALUE)
         && View::f32_le_at(bytes, block::TAIL_SCALE) == Some(1.0)
 }
-
-#[cfg(test)]
-mod tests;

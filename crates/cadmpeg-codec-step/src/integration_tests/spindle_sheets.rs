@@ -27,7 +27,6 @@ const RING_BAND_HALF_HEIGHT: f64 = 0.5;
 struct Band {
     outer: bool,
     height: f64,
-    /// A radial displacement of the bounding circles off their sheet.
     offset: f64,
 }
 

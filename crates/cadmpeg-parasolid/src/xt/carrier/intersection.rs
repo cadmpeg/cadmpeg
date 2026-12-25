@@ -220,8 +220,6 @@ impl TermUseForm {
         }
     }
 
-    /// The form a stream spells with these bytes after the XMT; `term_use`
-    /// states whether the stream's LIMIT schema carries the inserted field.
     fn from_discriminator(count: u32, bytes: &[u8], term_use: bool) -> Option<Self> {
         let form = if term_use {
             match bytes.get(..2)? {
@@ -244,7 +242,6 @@ impl TermUseForm {
         (form.count() == count).then_some(form)
     }
 
-    /// Byte length of the limit type and any inserted `term_use` field.
     fn discriminator_len(self) -> usize {
         match self {
             Self::LQuestion | Self::HQuestion | Self::BQuestion | Self::Tf | Self::Ts => 2,
@@ -439,9 +436,7 @@ struct Chart {
     /// The chart's chordal error in millimetres; `None` for a null value.
     fit_tolerance: Option<FitTolerance>,
     ext_support_uv: SupportUv,
-    /// The chord parameter scale of a chart whose parameters accumulate chords.
     chord_scale: Option<f64>,
-    /// Whether the Hvec array holds rows after the `chart_count` rows.
     rows_after_count: bool,
 }
 
@@ -1394,7 +1389,6 @@ fn scan_support_uv_tags(stream: &[u8], found: &mut Vec<SupportUvRecord>) {
     }
 }
 
-/// Every descriptor-inline support-UV array, found by its `values` label.
 fn append_inline_support_uv(stream: &[u8], found: &mut Vec<SupportUvRecord>) {
     let mut label_start = 0;
     while label_start < stream.len() {
@@ -1483,9 +1477,6 @@ fn uv_at(
     ))
 }
 
-/// The span of each LIMIT, blend-bound, and support-UV record that a reader
-/// scanning all of `stream` reads. A descriptor-inline record spans from its
-/// label. The LIMIT records need the stream's chart point `layout`.
 #[must_use]
 pub(crate) fn scanned_record_extents(
     stream: &[u8],

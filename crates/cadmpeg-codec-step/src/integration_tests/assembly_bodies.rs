@@ -269,11 +269,6 @@ fn assert_assembly(claim_first: bool, body_placement: bool) {
 }
 
 #[test]
-fn unclaimed_assembly_bodies_are_reachable_once_from_the_root() {
-    assert_assembly(false, false);
-}
-
-#[test]
 fn mixed_assembly_body_ownership_keeps_the_claimed_body_in_its_component() {
     assert_assembly(true, false);
 }

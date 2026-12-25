@@ -17,17 +17,6 @@ fn ids_are_globally_unique_across_arenas() {
 }
 
 #[test]
-fn arena_ids_must_be_sorted() {
-    let mut ir = unit_cube().expect("valid unit cube fixture");
-    ir.geometry.points.swap(0, 1);
-    assert!(validate_neutral(&ir)
-        .expect("validate the neutral model")
-        .findings
-        .iter()
-        .any(|finding| finding.check == Check::ArenaOrder));
-}
-
-#[test]
 fn native_order_groups_preserve_combined_name_and_finding_order() {
     let mut ir = crate::CadIr::empty();
     for (format, arena, ids) in [

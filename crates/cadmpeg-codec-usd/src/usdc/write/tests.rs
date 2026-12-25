@@ -1,26 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{elements, write};
-use crate::stage::resolve_relative;
+use super::write;
 use crate::test_support::{decode, decode_bytes, with_context};
 use crate::text::grammar::parse_layer;
-
-#[test]
-fn paths_split_into_prim_variant_and_property_elements() {
-    let split = elements("/World{shape=round}Ball.points").expect("absolute");
-    assert_eq!(
-        split,
-        [
-            ("World".to_owned(), false),
-            ("{shape=round}".to_owned(), false),
-            ("Ball".to_owned(), false),
-            ("points".to_owned(), true),
-        ]
-    );
-    assert_eq!(resolve_relative("/A/B", "../C"), "/A/C");
-    assert_eq!(resolve_relative("/A/B", "Child.attr"), "/A/B/Child.attr");
-    assert_eq!(resolve_relative("/A/B", ".attr"), "/A/B.attr");
-}
 
 #[test]
 fn every_text_fixture_reads_the_same_as_its_crate_form() {

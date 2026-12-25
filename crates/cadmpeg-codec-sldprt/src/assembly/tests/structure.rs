@@ -8,6 +8,7 @@ use crate::assembly::project;
 use crate::loss::SldprtLossCode;
 use cadmpeg_ir::products::{ExternalDocument, ProductDefinitionKind, Storage};
 use cadmpeg_ir::transform::Transform;
+use cadmpeg_test_support::ids::mint;
 
 #[test]
 fn the_component_tree_records_native_structure_and_projects_it() {
@@ -20,10 +21,8 @@ fn the_component_tree_records_native_structure_and_projects_it() {
         None,
     )
     .expect("native project");
-    let root_definition = cadmpeg_ir::ids::ProductDefinitionId::mint("sldprt:assembly:model#2")
-        .expect("the root definition identity");
-    let sub_definition = cadmpeg_ir::ids::ProductDefinitionId::mint("sldprt:assembly:model#5")
-        .expect("the sub-assembly definition identity");
+    let root_definition = mint::<cadmpeg_ir::ids::ProductDefinitionId>("sldprt:assembly:model#2");
+    let sub_definition = mint::<cadmpeg_ir::ids::ProductDefinitionId>("sldprt:assembly:model#5");
     let definitions = native.definitions();
     assert_eq!(definitions.len(), 2);
     assert_eq!(definitions[0].id(), &root_definition);

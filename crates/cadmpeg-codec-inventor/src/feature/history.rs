@@ -35,17 +35,13 @@ pub(crate) enum HistoryNodeKind {
     WorkPlane,
     WorkAxis,
     WorkPoint,
-    /// A user coordinate system.
     WorkFrame,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum WorkGeometryHolder {
-    /// A work item of the user, listed at the top or inside a feature.
     User,
-    /// The document's own planes, axes, and point, held by the origin folder.
     OriginFolder,
-    /// An item of a user coordinate system.
     CoordinateSystem,
 }
 
@@ -89,9 +85,7 @@ struct Walk<'a, 'b> {
     ctx: &'b DecodeContext<'a>,
     labels: &'b HashMap<u32, &'b PmDcFeatureLabel>,
     kinds: &'b HashMap<u32, Kind>,
-    /// The work-geometry records the origin folder holds.
     origin_members: &'b HashSet<u32>,
-    /// The work-geometry records a user coordinate system holds.
     coordinate_system_members: &'b HashSet<u32>,
     visited: HashSet<u32>,
     history: History,

@@ -101,25 +101,21 @@ struct NurbsIds {
 
 #[derive(Clone)]
 enum SurfacePlan {
-    /// One fixed analytic carrier of the stated node type.
-    Analytic { kind: u16 },
-    /// One B-spline surface and its descriptor, data, and value records.
+    Analytic {
+        kind: u16,
+    },
     Nurbs(NurbsIds),
-    /// One constant-radius circular rolling-ball blend.
     Blend(BlendPlan),
-    /// One polygonal surface as a MESH record and its PSM mesh records.
     Mesh(mesh::MeshPlan),
-    /// One `SWEPT_SURF`: a section curve translated along a unit direction.
-    Swept { section: CurveId, sweep: [f64; 3] },
-    /// One full-revolution `SPUN_SURF`: a profile curve revolved about the
-    /// axis through `base`, in document length units.
+    Swept {
+        section: CurveId,
+        sweep: [f64; 3],
+    },
     Spun {
         profile: CurveId,
         base: cadmpeg_ir::math::Point3,
         axis: cadmpeg_ir::units::UnitVector3,
     },
-    /// One `OFFSET_SURF`: a support surface offset by a signed distance in
-    /// document length units, with the header sense of its recursive support.
     Offset {
         support: SurfaceId,
         distance: f64,
@@ -144,22 +140,15 @@ const CIRCULAR_THUMB_WEIGHT: f64 = 1.0;
 
 #[derive(Clone)]
 enum CurvePlan {
-    /// One fixed analytic carrier of the stated node type.
-    Analytic { kind: u16 },
-    /// One B-spline curve and its descriptor, data, and value records.
+    Analytic {
+        kind: u16,
+    },
     Nurbs(NurbsIds),
-    /// One polyline and its data and position records.
     Polyline(polyline::PolylinePlan),
-    /// One surface-intersection construction and its chart and limit
-    /// records.
     Intersection(intersection::IntersectionPlan),
-    /// One surface-curve record over a parameter-space B-spline on its
-    /// support surface.
     SurfaceCurve {
         surface: SurfaceId,
         basis: PcurveCarrier,
-        /// The `SP_CURVE` identity and the ends of a `TRIMMED_CURVE` that
-        /// states a construction range inside the B-spline domain.
         trim: Option<(u32, TrimEnds)>,
     },
 }
@@ -180,9 +169,7 @@ struct PcurveCarrier {
 
 #[derive(Clone, Copy)]
 enum PcurveParameters {
-    /// The B-spline keeps the neutral parameter.
     Same,
-    /// The B-spline is this arc.
     Arc(RationalArc),
 }
 
@@ -227,7 +214,6 @@ struct SurfaceCurvePlan {
     xmt: u32,
     surface: SurfaceId,
     basis: u32,
-    /// The sense in which the FIN runs along the parameter-space curve.
     sense: Sense,
     tolerance: f64,
 }
@@ -331,18 +317,13 @@ struct Sources<'a> {
     pcurve_carriers: BTreeMap<PcurveId, PcurveCarrier>,
     surface_curves: Vec<SurfaceCurvePlan>,
     trimmed_curves: Vec<TrimmedCurvePlan>,
-    /// The trimmed record that states the interval of a bounded edge.
     edge_trims: BTreeMap<EdgeId, TrimmedCurvePlan>,
-    /// The curve record that the FIN of a coedge names.
     fin_curves: BTreeMap<CoedgeId, u32>,
     profile: &'a EmitterProfile<'a>,
     parts: &'a PartStructure,
     parts_indices: assembly::PartIndices,
     owners: Owners<'a>,
-    /// The offsets whose `OFFSET_SURF` header states the `-` sense of their
-    /// recursive `B_SURFACE` support.
     reversed_nurbs_offsets: BTreeSet<SurfaceId>,
-    /// The per-vertex normals of each polygonal surface a tessellation shades.
     mesh_normals: BTreeMap<SurfaceId, Vec<[f64; 3]>>,
 }
 
@@ -1057,13 +1038,9 @@ fn use_interval(use_: &PcurveUse, pcurve: Option<&Pcurve>) -> Option<[f64; 2]> {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) enum FinInterval {
-    /// The use range, or the pcurve range narrower than the pcurve domain.
     Stated([f64; 2]),
-    /// The interval over which a pcurve with no range reaches the edge ends.
     Derived([f64; 2]),
-    /// A pcurve with no range whose ends reach the edge ends over no interval.
     Unreached,
-    /// A pcurve with no range that evaluates over its domain.
     Domain,
 }
 
@@ -1090,8 +1067,6 @@ impl<'a> FinIntervals<'a> {
                 .iter()
                 .map(|pcurve| (&pcurve.id, pcurve))
                 .collect(),
-            // The reader attaches a pcurve whose ends evaluate to the vertices
-            // within the resolution of the modeller.
             uses: UseIntervals::new(ir, EvaluationAdmission::Standard, LINEAR_RESOLUTION_MM),
         }
     }
@@ -1518,12 +1493,7 @@ fn build_pcurve_carrier(
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct PcurveUnits {
-    /// The unit class: the lane order and the lanes stated in metres.
     class: u8,
-    /// The factor from the neutral `v` parameter to the written `v`
-    /// parameter. A linear sweep with a sweep vector of length `L` is written
-    /// with the unit direction, so its written `v` is `L` times the neutral
-    /// `v`; every other surface keeps its `v`.
     v_scale: f64,
 }
 
@@ -1670,8 +1640,6 @@ fn pcurve_lanes(unit_class: u8) -> [(usize, bool); 2] {
     }
 }
 
-/// Write one parameter-space B-spline with its descriptor, data, and value
-/// records.
 fn write_pcurve_carrier(out: &mut Sink, carrier: &PcurveCarrier) -> Result<(), CodecError> {
     let stride = if carrier.rational { 3 } else { 2 };
     let count = u32::try_from(carrier.poles.len() / stride)
@@ -2103,10 +2071,6 @@ fn write_loops(out: &mut Sink, sources: &mut Sources<'_>) -> Result<(), CodecErr
     Ok(())
 }
 
-/// The FACE sense against the sense-oriented normal of its written surface
-/// record. The record normal is opposite the model normal `∂u × ∂v` over a
-/// `SPUN_SURF` and its offsets, whose headers state the forward sense, and
-/// over an offset whose header repeats the `-` sense of its `B_SURFACE`.
 fn serialized_face_sense(face: &Face, reversed_normals: &BTreeSet<SurfaceId>) -> Sense {
     match (face.sense, reversed_normals.contains(&face.surface)) {
         (Sense::Forward, true) => Sense::Reversed,
@@ -2388,9 +2352,6 @@ fn write_surfaces(out: &mut Sink, sources: &mut Sources<'_>) -> Result<(), Codec
                 let centre = sphere.center().get();
                 let axis = sphere.frame().axis().as_raw();
                 let x_axis = sphere.frame().reference().as_raw();
-                // A sphere of negative radius has its natural normal toward
-                // its centre: the record states the magnitude and the
-                // reversed sense.
                 let signed = sphere.radius().get();
                 let radius = metres(signed.abs(), sources.profile);
                 let sense = if signed < 0.0 {
@@ -2419,9 +2380,6 @@ fn write_surfaces(out: &mut Sink, sources: &mut Sources<'_>) -> Result<(), Codec
                 } else {
                     major
                 };
-                // The tube of a negative minor radius is the same tube, its
-                // normal pointing out of it, so the record states the
-                // magnitude.
                 let minor = metres(torus.minor_radius().get().abs(), sources.profile);
                 analytic_record(out, kind::TORUS, xmt, owner, |f| {
                     f.vector(metres_vec(centre, sources.profile));
@@ -2823,7 +2781,6 @@ fn write_curves(out: &mut Sink, sources: &mut Sources<'_>) -> Result<(), CodecEr
     Ok(())
 }
 
-/// Write one B-spline surface with its descriptor, data, and value records.
 fn write_nurbs_surface(
     out: &mut Sink,
     sources: &mut Sources<'_>,
@@ -2916,7 +2873,6 @@ fn write_nurbs_surface(
     Ok(())
 }
 
-/// Write one B-spline curve with its descriptor, data, and value records.
 fn write_nurbs_curve(
     out: &mut Sink,
     sources: &mut Sources<'_>,
@@ -3036,7 +2992,6 @@ fn unique_knots(knots: &[f64]) -> Result<Vec<(f64, u16)>, CodecError> {
     Ok(unique)
 }
 
-/// Expand a curve's poles into the homogeneous layout its descriptor states.
 fn homogeneous_curve_poles(
     nurbs: &cadmpeg_ir::geometry::nurbs::NurbsCurve,
     profile: &EmitterProfile<'_>,
@@ -3062,7 +3017,6 @@ fn homogeneous_curve_poles(
     out
 }
 
-/// Expand a surface's poles into the homogeneous layout its descriptor states.
 fn homogeneous_surface_poles(
     nurbs: &cadmpeg_ir::geometry::nurbs::NurbsSurface,
     profile: &EmitterProfile<'_>,

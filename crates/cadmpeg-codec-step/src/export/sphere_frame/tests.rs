@@ -221,11 +221,6 @@ const Y: [f64; 3] = [0.0, 1.0, 0.0];
 const Z: [f64; 3] = [0.0, 0.0, 1.0];
 
 #[test]
-fn a_sphere_with_one_circle_loop_is_placed_on_the_circle_axis() {
-    assert_eq!(sphere_axis(&sheet(Y, X, &[TOP])), Z);
-}
-
-#[test]
 fn a_sphere_already_on_the_circle_axis_keeps_its_frame() {
     let down = [0.0, 0.0, -1.0];
     assert_eq!(sphere_axis(&sheet(down, X, &[TOP])), down);

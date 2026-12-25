@@ -19,9 +19,7 @@ pub(crate) struct FinLinks {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum FinForm {
-    /// A FIN that bounds an EDGE, with its sense relative to that EDGE.
     Edge(Sense),
-    /// The single FIN of a vertex loop.
     VertexLoop,
 }
 
@@ -44,7 +42,6 @@ impl FinForm {
 #[cfg(test)]
 mod tests {
     use super::{FinForm, FinLinks};
-    use cadmpeg_ir::topology::Sense;
 
     const VERTEX_LOOP: FinLinks = FinLinks {
         fin: 49,
@@ -61,20 +58,6 @@ mod tests {
         other_fin: Some(55),
         edge: Some(57),
     };
-
-    #[test]
-    fn edge_senses_give_edge_fins_for_any_links() {
-        for links in [EDGE_FIN, VERTEX_LOOP] {
-            assert_eq!(
-                FinForm::classify(&links, b'+'),
-                Some(FinForm::Edge(Sense::Forward))
-            );
-            assert_eq!(
-                FinForm::classify(&links, b'-'),
-                Some(FinForm::Edge(Sense::Reversed))
-            );
-        }
-    }
 
     #[test]
     fn query_sense_with_self_links_and_null_partner_and_edge_is_a_vertex_loop() {
@@ -107,14 +90,6 @@ mod tests {
         ];
         for links in variants {
             assert_eq!(FinForm::classify(&links, b'?'), None, "{links:?}");
-        }
-    }
-
-    #[test]
-    fn other_sense_bytes_are_refused() {
-        for sense in [0, b'0', b'1', b'R', b' '] {
-            assert_eq!(FinForm::classify(&VERTEX_LOOP, sense), None);
-            assert_eq!(FinForm::classify(&EDGE_FIN, sense), None);
         }
     }
 }

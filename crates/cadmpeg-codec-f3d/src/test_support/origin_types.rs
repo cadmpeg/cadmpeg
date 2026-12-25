@@ -28,12 +28,6 @@ pub(crate) fn plane_row(meta_stream: &str, identity: u64) -> SegmentType {
     )
 }
 
-pub(crate) fn plane_entity_row(meta_stream: &str, identity: u64) -> SegmentType {
-    let mut row = plane_row(meta_stream, identity);
-    row.set_version(1);
-    row
-}
-
 pub(crate) fn other_type_row(meta_stream: &str, identity: u64) -> SegmentType {
     type_row(
         meta_stream,
@@ -43,7 +37,6 @@ pub(crate) fn other_type_row(meta_stream: &str, identity: u64) -> SegmentType {
     )
 }
 
-/// One row of the persistent entity-selection type that lists `identities`.
 pub(crate) fn persistent_selection_row(
     meta_stream: &str,
     identities: impl IntoIterator<Item = u64>,
@@ -64,7 +57,6 @@ pub(crate) fn persistent_selection_row(
     row
 }
 
-/// One component naming-space row that registers `identities`.
 pub(crate) fn component_row(
     meta_stream: &str,
     identities: impl IntoIterator<Item = u64>,

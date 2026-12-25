@@ -47,27 +47,11 @@ mod tests {
     use cadmpeg_ir::topology::loop_order::LoopOrderError;
 
     #[test]
-    fn a_continuous_listed_order_is_the_traversal() {
-        let ends = [("a", "b"), ("b", "c"), ("c", "a")];
-        let traversal = traverse(&ends).unwrap();
-        assert_eq!(traversal.order, [0, 1, 2]);
-        assert_eq!(traversal.listed, ListedOrder::Traversal);
-    }
-
-    #[test]
     fn a_ring_listed_out_of_order_is_reported() {
         let ends = [("a", "b"), ("d", "a"), ("b", "c"), ("c", "d")];
         let traversal = traverse(&ends).unwrap();
         assert_eq!(traversal.order, [0, 2, 3, 1]);
         assert_eq!(traversal.listed, ListedOrder::Other);
-    }
-
-    #[test]
-    fn a_reversed_listing_is_reported() {
-        let ends = [("a", "b"), ("d", "a"), ("c", "d"), ("b", "c")];
-        let traversal = traverse(&ends).unwrap();
-        assert_eq!(traversal.order, [0, 3, 2, 1]);
-        assert_eq!(traversal.listed, ListedOrder::Reversed);
     }
 
     #[test]

@@ -47,10 +47,8 @@ enum CurveShape {
     Arc {
         center: Point3,
         normal: Vector3,
-        /// The unit direction of angle 0, square to the normal.
         reference: Vector3,
         radius: f64,
-        /// The start and end angles in radians.
         start: f64,
         end: f64,
         start_point: Point3,
@@ -66,7 +64,6 @@ enum CurveShape {
         minor_direction: Vector3,
         major_radius: f64,
         minor_radius: f64,
-        /// The start and end angles in radians.
         start: f64,
         end: f64,
         start_point: Point3,
@@ -252,8 +249,6 @@ struct NativeCounts {
     unemitted: usize,
     disagreeing_roles: usize,
     relations: usize,
-    /// Point-on-curve relations whose curve is a spline the reader does not
-    /// evaluate and whose point agrees with neither stored end pole.
     unevaluated_curves: usize,
 }
 
@@ -286,8 +281,6 @@ fn point_at(carrier: &CircleCurve, t: f64) -> Point3 {
     )
 }
 
-/// Whether a transferred point lies on a transferred curve within the linear
-/// tolerance.
 fn point_on_curve_agrees(point: &CurveShape, curve: &CurveShape, tolerance: f64) -> bool {
     match (point, curve) {
         (

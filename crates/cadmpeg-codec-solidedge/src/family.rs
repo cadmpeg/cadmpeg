@@ -52,11 +52,8 @@ fn record_starts(table: &[u8]) -> Vec<usize> {
 }
 
 struct Record {
-    /// The identifiers of the first list: the occurrences the member excludes.
     excluded: BTreeSet<u32>,
-    /// The identifiers of the second list: the occurrences of the family.
     listed: BTreeSet<u32>,
-    /// The last word of the record.
     word: u32,
     has_replacements: bool,
 }
@@ -119,11 +116,6 @@ fn record_at(table: &[u8], start: usize, end: usize) -> Option<Record> {
     })
 }
 
-/// The active member's occurrences and exclusions. `named` is the member the
-/// `FamilyInfo` stream names. The first record is the active member's when its
-/// last word holds `FIRST_ACTIVE_BIT`; otherwise the second record is, in a
-/// table of two. The named member's record is used where neither determines the
-/// active member, and where the first record is active and another is named.
 pub(crate) fn select(table: &[u8], named: &str) -> Option<Selection> {
     let starts = record_starts(table);
     let records: Vec<Option<Record>> = starts

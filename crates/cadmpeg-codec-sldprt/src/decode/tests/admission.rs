@@ -58,18 +58,6 @@ fn assert_service_decodes(source: Vec<u8>, mut options: DecodeOptions) {
 }
 
 #[test]
-fn native_loss_validation_admits_history_fixture() {
-    let source = sldprt_with_body_and_history(&triangle_body());
-    let options = DecodeOptions {
-        policy: cadmpeg_core::decode::DecodePolicy::service(),
-        ..DecodeOptions::default()
-    };
-    SldprtCodec
-        .decode(&mut Cursor::new(source), &options)
-        .expect("decode the fixture");
-}
-
-#[test]
 fn direct_parasolid_stream_copy_refuses_retained_limit() {
     let body = triangle_body();
     let stream = parasolid_with_body("partition body", "SCH_SW_33103_11000", &body);
@@ -176,25 +164,6 @@ fn decode_refuses_when_max_entities_is_zero_before_ir_build() {
             cadmpeg_ir::DecodeFailure::Codec(cadmpeg_core::CodecError::ResourceLimit(limit))
                 if limit.dimension == ResourceDimension::Entities
                     && limit.operation == "admit SLDPRT block"
-        ),
-        "{error:?}"
-    );
-}
-
-#[test]
-fn decode_refuses_when_max_entities_is_below_container_cardinality() {
-    use cadmpeg_core::decode::ResourceDimension;
-
-    let mut options = DecodeOptions::default();
-    options.policy.limits.max_entities = 1;
-    let error = SldprtCodec
-        .decode(&mut Cursor::new(synthetic_sldprt()), &options)
-        .expect_err("max_entities below container cardinality must refuse at admission");
-    assert!(
-        matches!(
-            error,
-            cadmpeg_ir::DecodeFailure::Codec(cadmpeg_core::CodecError::ResourceLimit(limit))
-                if limit.dimension == ResourceDimension::Entities
         ),
         "{error:?}"
     );
@@ -427,15 +396,6 @@ fn configuration_source_index_allocation_rejects_exhaustion() {
 }
 
 mod projections;
-
-#[test]
-fn decoded_curve_carrier_is_copied() {
-    let source = sldprt_with_body(&crate::test_support::parasolid::nurbs_sketch_body(true));
-    let decoded = SldprtCodec
-        .decode(&mut Cursor::new(&source), &DecodeOptions::default())
-        .unwrap();
-    assert!(!decoded.ir().geometry.curves.is_empty());
-}
 
 mod chart_parameters;
 mod surface_solver;

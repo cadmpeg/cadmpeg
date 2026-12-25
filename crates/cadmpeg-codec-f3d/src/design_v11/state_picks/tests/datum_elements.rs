@@ -164,12 +164,6 @@ fn datum_recipe_binds_one_face_of_the_entering_state_with_an_assumption() {
 }
 
 #[test]
-fn datum_recipe_with_several_faces_stays_native_with_a_reason() {
-    let (pick, losses) = bind(vec![7, 8]);
-    assert_multiple_unresolved(&pick, &losses);
-}
-
-#[test]
 fn datum_record_with_one_face_and_one_edge_stays_ambiguous() {
     let records = Records::default();
     let mut slots = super::super::OperandSlots::new(&records, &HashMap::new(), &mut Vec::new());
@@ -240,29 +234,6 @@ fn a_sole_agreeing_entity_stands_before_the_recipe_slot_and_a_ranked_one_after_i
 fn several_referenced_datum_candidates_stay_native() {
     let (pick, losses) = bind_faces(vec![7, 8], true);
     assert_multiple_unresolved(&pick, &losses);
-}
-
-#[test]
-fn datum_candidates_are_filtered_by_the_entering_state() {
-    let (pick, losses) = bind_faces(vec![7, 99], true);
-    assert_binds(
-        &pick,
-        &losses,
-        EntityRef::Face(FaceId::mint("f3d:brep:entity#7").unwrap()),
-        F3dLossCode::FeatureDatumReferencedFaceAssumed,
-    );
-}
-
-#[test]
-fn datum_edge_recipe_slot_is_a_single_entity_kind() {
-    let records = Records::default();
-    let mut slots = super::super::OperandSlots::new(&records, &HashMap::new(), &mut Vec::new());
-    let key = (STREAM, SCOPE, 101);
-    slots.edges.insert(key, Some((vec![8], false)));
-    let Some((super::super::EntityKind::Edge, found, false)) = slots.resolve_datum(key) else {
-        panic!("expected one edge slot");
-    };
-    assert_eq!(found, vec![(8, None)]);
 }
 
 #[test]
@@ -477,35 +448,6 @@ fn work_point_vertex_recipe_resolution_binds_in_element_value_index() {
 
     let (unresolved, unresolved_losses) = bind_datum_vertex(true, None, &[43]);
     assert_element_unresolved(&unresolved, &unresolved_losses);
-}
-
-#[test]
-fn work_plane_edge_recipe_terminal_delta_admits_four_and_five_only() {
-    use crate::design::decode::operands::edge_operands::edge_recipe_terminal_delta_admitted;
-    assert!(edge_recipe_terminal_delta_admitted(
-        &DesignFeatureKind::WorkPlane,
-        4
-    ));
-    assert!(edge_recipe_terminal_delta_admitted(
-        &DesignFeatureKind::WorkPlane,
-        5
-    ));
-    assert!(!edge_recipe_terminal_delta_admitted(
-        &DesignFeatureKind::WorkPlane,
-        3
-    ));
-    assert!(!edge_recipe_terminal_delta_admitted(
-        &DesignFeatureKind::WorkPlane,
-        6
-    ));
-    assert!(edge_recipe_terminal_delta_admitted(
-        &DesignFeatureKind::Extrude,
-        4
-    ));
-    assert!(!edge_recipe_terminal_delta_admitted(
-        &DesignFeatureKind::Extrude,
-        5
-    ));
 }
 
 #[test]

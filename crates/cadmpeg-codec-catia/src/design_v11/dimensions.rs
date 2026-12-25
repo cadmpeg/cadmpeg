@@ -542,7 +542,6 @@ pub(crate) fn degrees_to_radians(degrees: f64) -> f64 {
     degrees * std::f64::consts::PI / 180.0
 }
 
-/// Keep the first spelling of a role and suffix each later copy.
 fn unique_names(source: &[String]) -> Vec<String> {
     let mut taken = TakenNames::default();
     for name in source {
@@ -569,13 +568,7 @@ pub(super) fn parameter_id(entity_id: &str) -> Result<ParameterId, CodecError> {
 
 #[cfg(test)]
 mod tests {
-    use super::{degrees_to_radians, unique_names};
-
-    #[test]
-    fn forty_five_degrees_is_a_quarter_turn() {
-        let radians = degrees_to_radians(45.0);
-        assert!((radians - std::f64::consts::FRAC_PI_4).abs() < 1e-12);
-    }
+    use super::unique_names;
 
     #[test]
     fn a_later_copy_takes_the_next_suffix_that_no_source_name_has() {

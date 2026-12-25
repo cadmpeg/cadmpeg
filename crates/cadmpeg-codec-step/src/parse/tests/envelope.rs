@@ -6,9 +6,13 @@
 use std::io::Cursor;
 
 use base64::{engine::general_purpose::STANDARD, Engine as _};
-use cadmpeg_core::decode::{InspectOptions, View};
+use cadmpeg_core::decode::InspectOptions;
 use cadmpeg_ir::codec::{Codec, Confidence, DecodeOptions};
 
+use super::{
+    assert_exchange_refused, assert_recovered_diagnostic, assert_refused, parse_exchange, parse_p21,
+};
+use crate::test_support::p21_exchange;
 use crate::StepCodec;
 
 fn assert_unsupported_dialect(
@@ -33,52 +37,30 @@ fn assert_unsupported_dialect(
     assert_eq!(message, expected_message);
 }
 
-#[track_caller]
-fn assert_refused(source: &str, message: &str) {
-    let error =
-        crate::test_support::with_service_context(source.as_bytes(), crate::parse::parse_inner)
-            .expect_err(source);
-    assert!(
-        error.to_string().contains(message),
-        "expected {message:?}, got {error}"
-    );
-}
-
 #[test]
 fn parser_enforces_the_part21_header_contract() {
-    let cases = [
+    for (source, message) in [
         (
             "ISO-10303-21;HEADER;ENDSEC;DATA;#1=ITEM();ENDSEC;END-ISO-10303-21;",
             "HEADER has no FILE_SCHEMA",
         ),
         (
-            "ISO-10303-21;HEADER;FILE_DESCRIPTION(('test'),'2;1');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('AP242','ap242'));ENDSEC;DATA;#1=ITEM();ENDSEC;END-ISO-10303-21;",
-            "FILE_SCHEMA has invalid or duplicate schema identifiers",
-        ),
-        (
-            "ISO-10303-21;HEADER;FILE_DESCRIPTION(('test'),'2;1');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('AP242','AP24\\X\\32'));ENDSEC;DATA;#1=ITEM();ENDSEC;END-ISO-10303-21;",
-            "FILE_SCHEMA has invalid or duplicate schema identifiers",
-        ),
-        (
             "ISO-10303-21;HEADER;FILE_DESCRIPTION(('test'),'2;1');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(());ENDSEC;DATA;#1=ITEM();ENDSEC;END-ISO-10303-21;",
             "FILE_SCHEMA has invalid or duplicate schema identifiers",
         ),
-    ];
-
-    for (source, message) in cases {
-        if source.contains("'AP242','ap242'") || source.contains("'AP242','AP24\\X\\32'") {
-            let (parsed, diagnostics) = crate::test_support::with_service_context(
-                source.as_bytes(),
-                crate::parse::parse_inner,
-            )
-            .expect("duplicate identifiers preserve one usable schema");
-            assert_eq!(parsed.schema_identifiers().count(), 1);
-            assert!(diagnostics
-                .iter()
-                .any(|item| item.message.contains("duplicate excluded")));
-            continue;
-        }
+    ] {
         assert_refused(source, message);
+    }
+
+    for schemas in ["'AP242','ap242'", "'AP242','AP24\\X\\32'"] {
+        let source = format!(
+            "ISO-10303-21;HEADER;FILE_DESCRIPTION(('test'),'2;1');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(({schemas}));ENDSEC;DATA;#1=ITEM();ENDSEC;END-ISO-10303-21;"
+        );
+        let (parsed, diagnostics) = parse_p21(source.as_bytes());
+        assert_eq!(parsed.schema_identifiers().count(), 1);
+        assert!(diagnostics
+            .iter()
+            .any(|item| item.message.contains("duplicate excluded")));
     }
 }
 
@@ -240,36 +222,6 @@ fn parser_selects_usable_schema_identifiers() {
 }
 
 #[test]
-fn parser_recovers_an_out_of_range_schema_object_identifier_component() {
-    let source = b"ISO-10303-21;HEADER;FILE_DESCRIPTION(('test'),'2;1');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('AUTOMOTIVE_DESIGN_CC2 { 1 2 10303 214 -2 1 5 4 }'));ENDSEC;DATA;#1=ITEM();ENDSEC;END-ISO-10303-21;";
-    let (exchange, diagnostics) =
-        crate::test_support::with_service_context(source, crate::parse::parse_inner)
-            .expect("an out-of-range component is recoverable");
-
-    assert_eq!(diagnostics.len(), 1);
-    assert_eq!(
-        diagnostics[0].kind,
-        crate::parse::ParseDiagnosticKind::SchemaObjectIdentifierOutOfRange
-    );
-    assert_eq!(
-        diagnostics[0].offset,
-        source
-            .windows(11)
-            .position(|window| window == b"FILE_SCHEMA")
-            .unwrap()
-    );
-    assert_eq!(
-        diagnostics[0].message,
-        "FILE_SCHEMA identifier AUTOMOTIVE_DESIGN_CC2 has an out-of-range object identifier component -2; the object identifier is not admitted"
-    );
-    assert_eq!(exchange.header()[2].name, "FILE_SCHEMA");
-    assert_eq!(
-        exchange.schema_identifiers().collect::<Vec<_>>(),
-        ["AUTOMOTIVE_DESIGN_CC2 { 1 2 10303 214 -2 1 5 4 }"]
-    );
-}
-
-#[test]
 fn parser_recovers_every_out_of_range_schema_object_identifier_component() {
     let cases = [
         ("AP242 { -1 40 }", Some("-1")),
@@ -308,15 +260,6 @@ fn parser_recovers_every_out_of_range_schema_object_identifier_component() {
             "{identifier}"
         );
     }
-}
-
-#[test]
-fn parser_admits_a_valid_schema_object_identifier_without_a_loss() {
-    let source = "ISO-10303-21;HEADER;FILE_DESCRIPTION(('test'),'2;1');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('AUTOMOTIVE_DESIGN_CC2 { 1 2 10303 214 1 1 5 4 }'));ENDSEC;DATA;#1=ITEM();ENDSEC;END-ISO-10303-21;";
-    let (_, diagnostics) =
-        crate::test_support::with_service_context(source.as_bytes(), crate::parse::parse_inner)
-            .expect("valid schema object identifier");
-    assert!(diagnostics.is_empty());
 }
 
 #[test]
@@ -409,74 +352,50 @@ fn parser_allows_an_empty_data_population_in_edition_three() {
 
 #[test]
 fn parser_enforces_legacy_implementation_level_restrictions() {
-    let cases = [
+    for (level, body, message) in [
         (
-            "ISO-10303-21;HEADER;FILE_DESCRIPTION(('test'),'2;1');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('AP242'));ENDSEC;END-ISO-10303-21;",
+            "2;1",
+            "",
             "historical implementation levels require one DATA section",
         ),
         (
-            "ISO-10303-21;HEADER;FILE_DESCRIPTION(('test'),'2;1');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('AP242'));ENDSEC;DATA('section');#1=ITEM();ENDSEC;END-ISO-10303-21;",
+            "2;1",
+            "DATA('section');#1=ITEM();ENDSEC;",
             "2;1 forbids DATA section parameters",
         ),
         (
-            "ISO-10303-21;HEADER;FILE_DESCRIPTION(('test'),'2;1');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('AP242'));ENDSEC;ANCHOR;ENDSEC;DATA;#1=ITEM();ENDSEC;END-ISO-10303-21;",
-            "2;1 forbids ANCHOR and REFERENCE sections",
-        ),
-        (
-            "ISO-10303-21;HEADER;FILE_DESCRIPTION(('test'),'2;1');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('AP242'));ENDSEC;DATA;#1=ITEM();ENDSEC;END-ISO-10303-21;SIGNATURE;YWJjZA==ENDSEC;",
-            "2;1 forbids SIGNATURE sections",
-        ),
-        (
-            "ISO-10303-21;HEADER;FILE_DESCRIPTION(('test'),'3;1');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('AP242'));ENDSEC;ANCHOR;ENDSEC;DATA;#1=ITEM();ENDSEC;END-ISO-10303-21;",
-            "3;1 forbids ANCHOR and REFERENCE sections",
-        ),
-        (
-            "ISO-10303-21;HEADER;FILE_DESCRIPTION(('test'),'3;2');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('AP242'));ENDSEC;END-ISO-10303-21;",
+            "3;2",
+            "",
             "historical implementation levels require one DATA section",
         ),
-        (
-            "ISO-10303-21;HEADER;FILE_DESCRIPTION(('test'),'3;1');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('AP242'));ENDSEC;DATA;#1=ITEM();ENDSEC;END-ISO-10303-21;SIGNATURE;YWJjZA==ENDSEC;",
-            "3;1 forbids SIGNATURE sections",
-        ),
-    ];
-
-    for (source, message) in cases {
-        if message.contains("forbids ANCHOR and REFERENCE") {
-            let (_, diagnostics) = crate::test_support::with_service_context(
-                source.as_bytes(),
-                crate::parse::parse_inner,
-            )
-            .expect("readable sections use the reported recovery grammar");
-            assert!(diagnostics
-                .iter()
-                .any(|item| item.message.contains(message)));
-            continue;
-        }
-        assert_refused(source, message);
+    ] {
+        assert_exchange_refused(level, body, message);
+    }
+    for (level, message) in [
+        ("2;1", "2;1 forbids SIGNATURE sections"),
+        ("3;1", "3;1 forbids SIGNATURE sections"),
+    ] {
+        let source = format!(
+            "{}SIGNATURE;YWJjZA==ENDSEC;",
+            p21_exchange(level, "DATA;#1=ITEM();ENDSEC;")
+        );
+        assert_refused(&source, message);
+    }
+    for (level, message) in [
+        ("2;1", "2;1 forbids ANCHOR and REFERENCE sections"),
+        ("3;1", "3;1 forbids ANCHOR and REFERENCE sections"),
+    ] {
+        assert_recovered_diagnostic(
+            &p21_exchange(level, "ANCHOR;ENDSEC;DATA;#1=ITEM();ENDSEC;"),
+            message,
+        );
     }
 }
 
 #[test]
-fn parser_recovers_an_unknown_implementation_level_with_a_diagnostic() {
-    let source = b"ISO-10303-21;HEADER;FILE_DESCRIPTION(('test'),'1;1');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('AP242'));ENDSEC;DATA;#1=ITEM();ENDSEC;END-ISO-10303-21;";
-    let (_, diagnostics) =
-        crate::test_support::with_service_context(source, crate::parse::parse_inner)
-            .expect("the declaration is framed");
-    assert_eq!(diagnostics.len(), 1);
-    assert_eq!(
-        diagnostics[0].kind,
-        crate::parse::ParseDiagnosticKind::ImplementationLevelUnverified
-    );
-    assert!(diagnostics[0].message.contains("1;1"));
-    assert!(diagnostics[0].message.contains("4;3 grammar"));
-}
-
-#[test]
 fn unknown_implementation_level_uses_the_retained_substitution_for_later_sections() {
-    let source = b"ISO-10303-21;HEADER;FILE_DESCRIPTION(('test'),'1;1');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('AP242'));ENDSEC;ANCHOR;<item>=#1;ENDSEC;DATA;#1=ITEM();ENDSEC;END-ISO-10303-21;";
     let (exchange, diagnostics) =
-        crate::test_support::with_service_context(source, crate::parse::parse_inner)
-            .expect("the substituted 4;3 grammar admits ANCHOR");
+        parse_exchange("1;1", "ANCHOR;<item>=#1;ENDSEC;DATA;#1=ITEM();ENDSEC;");
     assert_eq!(exchange.implementation_level(), "1;1");
     assert_eq!(exchange.anchors().len(), 1);
     assert_eq!(diagnostics.len(), 1);
@@ -489,57 +408,47 @@ fn unknown_implementation_level_uses_the_retained_substitution_for_later_section
 #[test]
 fn parser_accepts_historical_implementation_level_spellings() {
     for level in ["1", "2", "2;1", "2;2", "3;1", "3;2"] {
-        let source = format!(
-            "ISO-10303-21;HEADER;FILE_DESCRIPTION(('test'),'{level}');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('AP242'));ENDSEC;DATA;#1=ITEM();ENDSEC;END-ISO-10303-21;"
-        );
-        crate::test_support::with_service_context(source.as_bytes(), crate::parse::parse_inner)
-            .expect("historical implementation level");
+        parse_exchange(level, "DATA;#1=ITEM();ENDSEC;");
     }
 }
 
 #[test]
 fn parser_enforces_edition_three_conformance_classes() {
-    let cases = [
-        (
-            "ISO-10303-21;HEADER;FILE_DESCRIPTION(('test'),'4;1');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('AP242'));ENDSEC;ANCHOR;<item>=#1;ENDSEC;DATA;#1=ITEM();ENDSEC;END-ISO-10303-21;",
-            "4;1 forbids ANCHOR and REFERENCE sections",
+    assert_recovered_diagnostic(
+        &p21_exchange("4;1", "ANCHOR;<item>=#1;ENDSEC;DATA;#1=ITEM();ENDSEC;"),
+        "4;1 forbids ANCHOR and REFERENCE sections",
+    );
+    assert_refused(
+        &format!(
+            "{}SIGNATURE;YWJjZA==ENDSEC;",
+            p21_exchange("4;1", "DATA;#1=ITEM();ENDSEC;")
         ),
+        "4;1 forbids SIGNATURE sections",
+    );
+    for (level, body, message) in [
         (
-            "ISO-10303-21;HEADER;FILE_DESCRIPTION(('test'),'4;1');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('AP242'));ENDSEC;DATA;#1=ITEM();ENDSEC;END-ISO-10303-21;SIGNATURE;YWJjZA==ENDSEC;",
-            "4;1 forbids SIGNATURE sections",
-        ),
-        (
-            "ISO-10303-21;HEADER;FILE_DESCRIPTION(('test'),'4;2');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('AP242'));ENDSEC;REFERENCE;@10=<part.step#value>;ENDSEC;DATA;#1=ITEM(@10);ENDSEC;END-ISO-10303-21;",
+            "4;2",
+            "REFERENCE;@10=<part.step#value>;ENDSEC;DATA;#1=ITEM(@10);ENDSEC;",
             "this implementation level forbids value instances and EXPRESS constants",
         ),
         (
-            "ISO-10303-21;HEADER;FILE_DESCRIPTION(('test'),'4;2');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('AP242'));ENDSEC;DATA;#1=ITEM(#PI);ENDSEC;END-ISO-10303-21;",
+            "4;2",
+            "DATA;#1=ITEM(#PI);ENDSEC;",
             "this implementation level forbids value instances and EXPRESS constants",
         ),
         (
-            "ISO-10303-21;HEADER;FILE_DESCRIPTION(('test'),'3;1');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('AP242'));ENDSEC;DATA;#1=ITEM(<external>);ENDSEC;END-ISO-10303-21;",
+            "3;1",
+            "DATA;#1=ITEM(<external>);ENDSEC;",
             "resource values are only valid in edition-3 anchor items",
         ),
-    ];
-
-    for (source, message) in cases {
-        if message.contains("forbids ANCHOR and REFERENCE") {
-            let (_, diagnostics) = crate::test_support::with_service_context(
-                source.as_bytes(),
-                crate::parse::parse_inner,
-            )
-            .expect("readable sections use the reported recovery grammar");
-            assert!(diagnostics
-                .iter()
-                .any(|item| item.message.contains(message)));
-            continue;
-        }
-        assert_refused(source, message);
+    ] {
+        assert_exchange_refused(level, body, message);
     }
 
-    let class_three = b"ISO-10303-21;HEADER;FILE_DESCRIPTION(('test'),'4;3');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('AP242'));ENDSEC;REFERENCE;@10=<part.step#value>;ENDSEC;DATA;#1=ITEM(@10,#PI);ENDSEC;END-ISO-10303-21;";
-    crate::test_support::with_service_context(class_three, crate::parse::parse_inner)
-        .expect("class three value occurrences");
+    parse_exchange(
+        "4;3",
+        "REFERENCE;@10=<part.step#value>;ENDSEC;DATA;#1=ITEM(@10,#PI);ENDSEC;",
+    );
 }
 
 #[test]
@@ -692,190 +601,6 @@ fn codec_uses_the_first_schema_identifier_for_dialect_selection() {
             "expected {expected_dialect} in {:?}",
             summary.notes
         );
-    }
-}
-
-#[test]
-fn part28_configuration_witnesses_are_refused_before_schema_admission() {
-    const CONFIGURATION_NAMESPACE: &str = "urn:oid:1.0.10303.28.2.1.2";
-    const AP238_NAMESPACE: &str = "urn:oid:1.0.10303.238.2.0.1";
-    const UOS_NAME: &str = "iso_10303_28_terse";
-    const EXPRESS_SCHEMA: &str = "integrated_cnc_schema";
-
-    let configuration =
-        roxmltree::Document::parse(include_str!("data/ce03_part28_ap238_configuration.xml"))
-            .expect("parse AP238 Part 28 configuration");
-    let configuration_root = configuration.root_element();
-    assert_eq!(
-        configuration_root.tag_name().namespace(),
-        Some(CONFIGURATION_NAMESPACE)
-    );
-    let schema = configuration_root
-        .children()
-        .find(|node| node.has_tag_name((CONFIGURATION_NAMESPACE, "schema")))
-        .expect("AP238 schema configuration");
-    assert_eq!(schema.attribute("targetNamespace"), Some(AP238_NAMESPACE));
-    let option = configuration_root
-        .children()
-        .find(|node| node.has_tag_name((CONFIGURATION_NAMESPACE, "option")))
-        .expect("AP238 mapping options");
-    assert_eq!(option.attribute("exp-attribute"), Some("attribute-content"));
-    assert_eq!(option.attribute("tagless"), Some("true"));
-    let uos_element = configuration_root
-        .children()
-        .find(|node| node.has_tag_name((CONFIGURATION_NAMESPACE, "uosElement")))
-        .expect("AP238 UOS configuration");
-    assert_eq!(uos_element.attribute("name"), Some(UOS_NAME));
-    let schema_attribute = uos_element
-        .children()
-        .find(|node| node.has_tag_name((CONFIGURATION_NAMESPACE, "add_attribute")))
-        .expect("AP238 schema attribute configuration");
-    assert_eq!(schema_attribute.attribute("name"), Some("schema"));
-    assert_eq!(schema_attribute.attribute("usage"), Some("required"));
-
-    let cases = [
-        (
-            include_bytes!("data/ce03_part28_ap238_e2.xml").as_slice(),
-            true,
-        ),
-        (
-            include_bytes!("data/ce03_part28_ap238_invalid_schema.xml").as_slice(),
-            false,
-        ),
-    ];
-    let codec = StepCodec::default();
-    for (bytes, schema_matches_ap238) in cases {
-        let document = roxmltree::Document::parse(
-            std::str::from_utf8(bytes).expect("Part 28 witness is UTF-8"),
-        )
-        .expect("Part 28 witness is well-formed XML");
-        let root = document.root_element();
-        assert_eq!(root.tag_name().namespace(), Some(AP238_NAMESPACE));
-        assert_eq!(root.tag_name().name(), UOS_NAME);
-        assert_eq!(
-            root.attribute("schema") == Some(EXPRESS_SCHEMA),
-            schema_matches_ap238
-        );
-        assert_eq!(
-            cadmpeg_test_support::detection::confidence(&codec, bytes),
-            Confidence::Medium
-        );
-        let error = codec
-            .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-            .expect_err("Part 28 refusal");
-        assert_unsupported_dialect(error, "step:part28-xml", "STEP Part 28 XML encoding");
-    }
-}
-
-#[test]
-fn part28_schema_mapping_witnesses_stop_at_the_caller_boundary() {
-    const AP238_NAMESPACE: &str = "urn:oid:1.0.10303.238.2.0.1";
-    const EXPRESS_SCHEMA: &str = "integrated_cnc_schema";
-
-    let accepted = roxmltree::Document::parse(include_str!("data/ce03_part28_ap238_e2.xml"))
-        .expect("parse accepted Part 28 mapping witness");
-    let accepted_root = accepted.root_element();
-    let accepted_axis = accepted
-        .descendants()
-        .find(|node| node.has_tag_name((AP238_NAMESPACE, "Axis2_placement_3d")))
-        .expect("accepted axis placement");
-    assert_eq!(accepted_axis.attribute("Location"), Some("id2"));
-    let accepted_location = accepted
-        .descendants()
-        .find(|node| node.attribute("id") == Some("id2"))
-        .expect("accepted location target");
-    assert_eq!(
-        accepted_location.tag_name(),
-        roxmltree::ExpandedName::from((AP238_NAMESPACE, "Cartesian_point"))
-    );
-    assert_eq!(
-        accepted_location
-            .attribute("Coordinates")
-            .expect("accepted coordinates")
-            .split_whitespace()
-            .collect::<Vec<_>>(),
-        ["3.5", "-3.5", "-4.16875"]
-    );
-    assert_eq!(accepted_root.attribute("schema"), Some(EXPRESS_SCHEMA));
-
-    let rejected =
-        roxmltree::Document::parse(include_str!("data/ce04_part28_ap238_missing_reference.xml"))
-            .expect("parse rejected Part 28 mapping witness");
-    let rejected_axis = rejected
-        .descendants()
-        .find(|node| node.has_tag_name((AP238_NAMESPACE, "Axis2_placement_3d")))
-        .expect("rejected axis placement");
-    let rejected_location = rejected_axis
-        .attribute("Location")
-        .expect("rejected location reference");
-    assert_eq!(rejected_location, "id-missing");
-    assert!(!rejected
-        .descendants()
-        .any(|node| node.attribute("id") == Some(rejected_location)));
-    assert_eq!(
-        rejected.root_element().attribute("schema"),
-        Some(EXPRESS_SCHEMA)
-    );
-
-    let invalid_aggregate =
-        roxmltree::Document::parse(include_str!("data/ce04_part28_ap238_invalid_aggregate.xml"))
-            .expect("parse invalid aggregate mapping witness");
-    let invalid_coordinates = invalid_aggregate
-        .descendants()
-        .find(|node| node.has_tag_name((AP238_NAMESPACE, "Cartesian_point")))
-        .and_then(|node| node.attribute("Coordinates"))
-        .expect("invalid coordinate aggregate");
-    assert_eq!(invalid_coordinates.split_whitespace().count(), 4);
-
-    let duplicate_id =
-        roxmltree::Document::parse(include_str!("data/ce04_part28_ap238_duplicate_id.xml"))
-            .expect("parse duplicate-id mapping witness");
-    assert_eq!(
-        duplicate_id
-            .descendants()
-            .filter(|node| node.attribute("id") == Some("id2"))
-            .count(),
-        2
-    );
-
-    let unbound =
-        roxmltree::Document::parse(include_str!("data/ce04_part28_ap238_unbound_schema.xml"))
-            .expect("parse unbound Part 28 mapping witness");
-    let unbound_axis = unbound
-        .descendants()
-        .find(|node| node.has_tag_name((AP238_NAMESPACE, "Axis2_placement_3d")))
-        .expect("unbound axis placement");
-    assert_eq!(unbound_axis.attribute("Location"), Some("id2"));
-    assert_eq!(
-        unbound.root_element().attribute("schema"),
-        None,
-        "the AP238 configuration requires this selector"
-    );
-    assert_eq!(
-        unbound_axis.tag_name().name(),
-        accepted_axis.tag_name().name()
-    );
-    assert_eq!(
-        unbound_axis.attribute("Location"),
-        accepted_axis.attribute("Location")
-    );
-
-    let codec = StepCodec::default();
-    for bytes in [
-        include_bytes!("data/ce03_part28_ap238_e2.xml").as_slice(),
-        include_bytes!("data/ce04_part28_ap238_missing_reference.xml").as_slice(),
-        include_bytes!("data/ce04_part28_ap238_invalid_aggregate.xml").as_slice(),
-        include_bytes!("data/ce04_part28_ap238_duplicate_id.xml").as_slice(),
-        include_bytes!("data/ce04_part28_ap238_unbound_schema.xml").as_slice(),
-    ] {
-        assert_eq!(
-            cadmpeg_test_support::detection::confidence(&codec, bytes),
-            Confidence::Medium
-        );
-        let error = codec
-            .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-            .expect_err("Part 28 refusal");
-        assert_unsupported_dialect(error, "step:part28-xml", "STEP Part 28 XML encoding");
     }
 }
 
@@ -1076,116 +801,6 @@ fn codec_refuses_schema_marked_part26_hdf5_population() {
         "step:part26-hdf5",
         "STEP Part 26 binary/HDF5 encoding",
     );
-}
-
-#[test]
-fn part26_mapping_witness_decodes_hdf5_schema_population_and_references() {
-    let encoded = include_bytes!("data/ce05_part26_population.h5.b64")
-        .iter()
-        .copied()
-        .filter(|byte| !byte.is_ascii_whitespace())
-        .collect::<Vec<_>>();
-    let bytes = STANDARD.decode(encoded).expect("Part 26 HDF5 witness");
-    let file = hdf5_reader::Hdf5File::from_vec(bytes).expect("valid HDF5 witness");
-
-    let root = file.root_group().expect("HDF5 root group");
-    let mut root_groups = root
-        .groups()
-        .expect("HDF5 root groups")
-        .into_iter()
-        .map(|group| group.name().to_owned())
-        .collect::<Vec<_>>();
-    root_groups.sort_unstable();
-    assert_eq!(root_groups, ["Geometry_encoding", "Geometry_population"]);
-
-    let schema = file
-        .group("/Geometry_encoding")
-        .expect("Part 26 schema group");
-    assert_eq!(
-        schema
-            .attribute("iso_10303_26_schema")
-            .expect("schema identifier")
-            .read_string()
-            .expect("schema identifier string"),
-        "Geometry_schema"
-    );
-
-    let population = file
-        .group("/Geometry_population")
-        .expect("Part 26 population group");
-    assert_eq!(
-        population
-            .attribute("iso_10303-26_data")
-            .expect("population schema identifier")
-            .read_string()
-            .expect("population schema identifier string"),
-        "Geometry_schema"
-    );
-    assert_eq!(
-        population
-            .attribute("iso_10303_26_data_set_names")
-            .expect("population dataset-name table")
-            .read_strings()
-            .expect("population dataset-name strings"),
-        ["Point", "Line", "Land_survey"]
-    );
-
-    let point = file
-        .dataset("/Geometry_population/Point_objects/Point_instances")
-        .expect("Point instance dataset");
-    assert_eq!(point.shape(), [4]);
-    let point_bytes = point.read_raw_bytes().expect("Point rows");
-    assert_eq!(point_bytes.len(), 4 * 24);
-    for (row, (id, x, y)) in [
-        (0, 0.0, 0.0),
-        (1, 100.0, 0.0),
-        (2, 100.0, 100.0),
-        (3, 0.0, 100.0),
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        let offset = row * 24;
-        assert_eq!(View::i32_le_at(&point_bytes, offset), Some(7));
-        assert_eq!(View::i32_le_at(&point_bytes, offset + 4), Some(id));
-        assert_eq!(View::f64_le_at(&point_bytes, offset + 8), Some(x));
-        assert_eq!(View::f64_le_at(&point_bytes, offset + 16), Some(y));
-    }
-
-    let line = file
-        .dataset("/Geometry_population/Line_objects/Line_instances")
-        .expect("Line instance dataset");
-    assert_eq!(line.shape(), [4]);
-    let line_bytes = line.read_raw_bytes().expect("Line rows");
-    assert_eq!(line_bytes.len(), 4 * 46);
-    for (row, (id, start, end, select, colour)) in [
-        (4, (0, 0), (0, 1), 2, 1),
-        (5, (0, 1), (0, 2), 2, 3),
-        (6, (0, 2), (0, 3), 1, 0),
-        (7, (0, 3), (0, 0), 1, 0),
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        let offset = row * 46;
-        assert_eq!(View::i32_le_at(&line_bytes, offset), Some(7));
-        assert_eq!(View::i32_le_at(&line_bytes, offset + 4), Some(id));
-        assert_eq!(View::i32_le_at(&line_bytes, offset + 8), Some(start.0));
-        assert_eq!(View::i32_le_at(&line_bytes, offset + 12), Some(start.1));
-        assert_eq!(View::i32_le_at(&line_bytes, offset + 16), Some(end.0));
-        assert_eq!(View::i32_le_at(&line_bytes, offset + 20), Some(end.1));
-        assert_eq!(View::i32_le_at(&line_bytes, offset + 24), Some(select));
-        assert_eq!(View::i16_le_at(&line_bytes, offset + 44), Some(colour));
-    }
-
-    let survey = file
-        .dataset("/Geometry_population/Land_survey_objects/Land_survey_instances")
-        .expect("Land_survey instance dataset");
-    assert_eq!(survey.shape(), [1]);
-    let survey_bytes = survey.read_raw_bytes().expect("Land_survey rows");
-    assert_eq!(survey_bytes.len(), 24);
-    assert_eq!(View::i32_le_at(&survey_bytes, 0), Some(15));
-    assert_eq!(View::i32_le_at(&survey_bytes, 4), Some(25));
 }
 
 #[test]

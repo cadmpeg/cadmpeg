@@ -493,8 +493,6 @@ pub(super) fn parse_sketch_profile_region_selection_frame(
     if region_count == 0 || !fits(region_count, region_count_end) {
         return None;
     }
-    // The regions, the atomic regions, and the offset of the companion header
-    // of a selection whose members all have `member_len` bytes.
     let read = |member_len: usize| {
         let mut cursor = region_count_end;
         let mut regions = Vec::new();
@@ -549,10 +547,6 @@ pub(super) fn parse_sketch_profile_region_selection_frame(
     })
 }
 
-/// The boundary loops of one selected or atomic region, starting at its
-/// nonzero u32 loop count. Each member has `member_len` bytes, and each loop
-/// ends with an exterior byte. Returns the loops and the offset after the last
-/// exterior byte.
 pub(super) fn parse_sketch_profile_region_loops(
     bytes: &[u8],
     at: usize,
@@ -588,10 +582,6 @@ pub(super) fn parse_sketch_profile_region_loops(
     Some((loops, cursor))
 }
 
-/// One counted member list of a nested sketch-profile selection, starting
-/// at its u32 member count. Each member has `member_len` bytes, and
-/// `trailing_minimum_len` bytes must follow the list. Returns the list and the
-/// offset after its last member.
 pub(super) fn parse_sketch_profile_region_members(
     bytes: &[u8],
     mut cursor: usize,
@@ -622,7 +612,6 @@ pub(super) fn parse_sketch_profile_region_members(
             cursor.checked_add(region_member::CURVE_PRIMARY_ID)?,
         )?)?;
         let incidence_words_offset = cursor.checked_add(region_member::ZERO_WORD_AFTER_PRIMARY)?;
-        // A short member ends before the two last zero words.
         let word_count = member_len.checked_sub(region_member::ZERO_WORD_AFTER_PRIMARY)? / 4;
         let mut incidence_words = [0; 8];
         for (ordinal, word) in incidence_words.iter_mut().take(word_count).enumerate() {
@@ -969,10 +958,6 @@ fn lost_profile_reference_record(bytes: &[u8], record_at: usize) -> bool {
         && bytes.get(marker_at..record_at + lost_record::LEN) == Some(PROFILE_REFERENCE_LOST)
 }
 
-/// The record indices that typed local references of type
-/// [`crate::design::decode::sketch::SKETCH_CONTAINER_TYPE_GUID`] name inside the frame of the record at
-/// `record_at`, in stored order without repeats. The frame ends at the next
-/// indexed record header.
 pub(super) fn typed_sketch_container_references(bytes: &[u8], record_at: usize) -> Vec<u32> {
     use crate::bytes::{typed_local_reference, TYPED_LOCAL_REFERENCE_LEN};
     let mut containers = Vec::new();

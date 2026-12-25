@@ -783,8 +783,6 @@ fn directory_admission(
 
 struct DirectorySearch {
     zip64_records: locate::Zip64Records,
-    /// Every central-header signature offset, in order, once a candidate's
-    /// directory is not at its canonical start.
     central_headers: Option<Vec<usize>>,
 }
 

@@ -290,7 +290,6 @@ struct SupportSample {
 #[derive(Default)]
 pub(super) struct OffsetSamples<'a> {
     supports: BTreeMap<&'a SurfaceId, Option<SupportSample>>,
-    /// Each candidate's point at a support's midpoint parameters.
     candidates: BTreeMap<(&'a SurfaceId, [u64; 2]), Option<cadmpeg_ir::units::FinitePoint3>>,
 }
 
@@ -1545,8 +1544,6 @@ struct SurfaceDerivative {
     periods: [Option<f64>; 2],
 }
 
-/// The point and first partials of a surface that evaluates them, or `None`
-/// where a caller differences points instead.
 fn model_surface_partials(
     index: &cadmpeg_ir::index::ModelIndex<'_>,
     surface: &SurfaceId,
@@ -1623,8 +1620,6 @@ fn model_surface_difference(
     )))
 }
 
-/// The point and first partials of `surface`, the partials by differences
-/// within `domain` where the carrier states none.
 pub(super) fn model_surface_jet(
     index: &cadmpeg_ir::index::ModelIndex<'_>,
     surface: &SurfaceId,
@@ -2615,10 +2610,6 @@ pub(crate) fn spun_offset_lineage(graph: &Graph, offset: &Node) -> bool {
     false
 }
 
-/// The surfaces whose model normal `∂u × ∂v` is opposite the normal of
-/// their serialized parameters: an axis revolution, whose model parameters
-/// transpose the `SPUN_SURF` parameters, and an offset whose recursive
-/// support is one.
 pub(crate) fn transposed_surfaces(ir: &CadIr) -> BTreeSet<SurfaceId> {
     surfaces_with_terminal(ir, |terminal, definition| {
         matches!(
@@ -2635,9 +2626,6 @@ pub(crate) fn transposed_surfaces(ir: &CadIr) -> BTreeSet<SurfaceId> {
     .collect()
 }
 
-/// The offsets whose recursive support is a NURBS surface with a reversed
-/// normal. Their `OFFSET_SURF` header repeats the `-` sense of that
-/// `B_SURFACE`, and their model normal `∂u × ∂v` is opposite that sense.
 pub(crate) fn reversed_nurbs_offsets(ir: &CadIr) -> BTreeSet<SurfaceId> {
     surfaces_with_terminal(ir, |terminal, _| {
         matches!(

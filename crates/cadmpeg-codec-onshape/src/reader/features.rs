@@ -116,8 +116,6 @@ pub(super) fn versioned_hole(feature: &Value) -> bool {
         && (enabled(feature, "isV2") == Ok(true) || value(feature, "holeVersion") == Some("V3"))
 }
 
-/// The parameter that the row `key` of `feature` states, or none where another
-/// row states it.
 pub(super) fn stated_parameter<'k>(feature: &Value, key: &'k str) -> Option<&'k str> {
     let parameter = VERSIONED_HOLE_ROWS
         .iter()
@@ -127,8 +125,6 @@ pub(super) fn stated_parameter<'k>(feature: &Value, key: &'k str) -> Option<&'k 
     (hole_key(feature, parameter) == key).then_some(parameter)
 }
 
-/// The id of the row that states the parameter `key` of `feature`: in a versioned hole the
-/// V2 row, where the record has one.
 pub(super) fn hole_key<'k>(feature: &Value, key: &'k str) -> &'k str {
     if !versioned_hole(feature) {
         return key;
@@ -1542,7 +1538,6 @@ pub(super) fn map(
     }
 }
 
-/// Shell parameters named by the Onshape `shell` feature specification.
 const SHELL_PARAMETERS: [&str; 5] = [
     "isHollow",
     "entities",
@@ -1561,8 +1556,6 @@ pub(super) fn shell_record_valid(feature: &Value) -> bool {
     })
 }
 
-/// Admits the hole locations and scope, and reports the rows that the design
-/// does not state. The design layer reads the form and the dimensions.
 fn hole(
     feature: &Value,
     ordinal: usize,
@@ -1591,8 +1584,6 @@ fn hole(
     Ok(Operation::Hole)
 }
 
-/// The `standard*` row that resolves a hole: `standardTappedOrClearance` when it holds a
-/// value, otherwise the first other `standard*` lookup row.
 pub(super) fn standard_row(feature: &Value) -> Option<(&str, &Value)> {
     let rows = rows(feature, "parameters").ok()?;
     let lookups = || {
@@ -1607,8 +1598,6 @@ pub(super) fn standard_row(feature: &Value) -> Option<(&str, &Value)> {
         .or_else(|| lookups().next())
 }
 
-/// Charges `record.malformed` for a second `standard*` row that names another
-/// table entry than the one in use, and for a thread pitch that has no value.
 fn report_standard_rows(feature: &Value, report: &mut Report) -> Reading<()> {
     let Some((used_id, used)) = standard_row(feature) else {
         return Ok(());

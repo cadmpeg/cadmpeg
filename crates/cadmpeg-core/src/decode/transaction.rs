@@ -39,10 +39,7 @@ pub(super) enum Event {
         operation: &'static str,
         refusal: Option<ResourceLimit>,
     },
-    /// Opens the operations of a rolled-back transaction.
     Begin,
-    /// Closes the operations of a rolled-back transaction, which a charge
-    /// of them refused or not. Replay restores the counters of its opening.
     End {
         refused: bool,
     },

@@ -100,14 +100,7 @@ struct SharedSolves {
     sections: RwLock<Memo<Option<Arc<SolvedBlend>>, CompactInputKey>>,
     rolling: RwLock<Memo<Result<BlendFit, FitFailure>, CompactInputKey>>,
     charts: RwLock<Memo<Option<Arc<RefinedChart>>, CompactInputKey>>,
-    /// The budget of the blend and chart fits. The other solves have their
-    /// own budget, so the edges that a state solves before its blend faces
-    /// cannot take the entries of the fits.
     fits: Budget,
-    /// The caches fitted over one stretch of spine. A state whose blend face
-    /// changed its boundary misses its section fit and can still span the
-    /// stretch an earlier state fitted. These entries hold the surfaces of
-    /// the section fits again, so they have their own budget.
     stretches: RwLock<Memo<Option<Arc<BlendCache>>, CompactInputKey>>,
     stretch_fits: Budget,
     faces: RwLock<Memo<Arc<FaceFit>, CompactInputKey>>,
@@ -368,13 +361,8 @@ impl StateVersion {
 struct Budget {
     max_bytes: u64,
     max_entries: usize,
-    /// The ordinal of the latest state started. A full budget evicts the
-    /// entries of the state that used them least recently.
     state: AtomicU64,
-    /// The lowest ordinal among currently active state decodes. Retired states
-    /// have ordinals below this and are evicted before active siblings.
     min_active: AtomicU64,
-    /// The accounted entries, held while an insertion makes room.
     held: Mutex<Held>,
 }
 
@@ -400,8 +388,6 @@ impl Budget {
 struct Held {
     bytes: u64,
     entries: usize,
-    /// The state whose own entries fill the budget. Until the next state it
-    /// has no entry to evict.
     exhausted: Option<u64>,
 }
 
@@ -489,9 +475,7 @@ type Shared<T> = (T, Arc<DecodeTrace>);
 struct Entry<T> {
     result: T,
     trace: Arc<DecodeTrace>,
-    /// The bytes the budget accounts for the entry.
     bytes: u64,
-    /// The last state that used the entry.
     used: AtomicU64,
 }
 
@@ -760,11 +744,6 @@ impl ReplaySolves {
     #[must_use]
     pub fn fit_workers(&self, requested: usize) -> FitWorkers<'_> {
         FitWorkers(self.blend_workers(requested))
-    }
-
-    #[cfg(test)]
-    pub(super) fn fit_workers_within(&self, requested: usize, limit: usize) -> FitWorkers<'_> {
-        FitWorkers(self.blend_workers_within(requested, limit))
     }
 
     /// Reserve `requested` active state-decode threads against the shared worker budget.
@@ -1847,9 +1826,6 @@ impl Budget {
     }
 }
 
-/// Bytes one NURBS surface keeps for `rows` × `columns` poles and `knots`
-/// knot values, or `None` past `u64`. Rational poles are the larger form, so
-/// the count bounds either form.
 fn nurbs_surface_bytes(rows: usize, columns: usize, knots: usize) -> Option<u64> {
     type Pole = WeightedPole3<FinitePoint3>;
     let poles = rows

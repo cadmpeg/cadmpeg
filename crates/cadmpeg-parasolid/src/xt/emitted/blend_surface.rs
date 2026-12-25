@@ -42,8 +42,6 @@ const BREAK_MERGE_SHARE: f64 = 1.0e-6;
 const NODE_FRACTIONS: [f64; 4] = [0.0, 1.0 / 3.0, 2.0 / 3.0, 1.0];
 const PROBE_U: [f64; 3] = [1.0 / 6.0, 0.5, 5.0 / 6.0];
 const PROBE_V: [f64; 5] = [0.0, 0.25, 0.5, 0.75, 1.0];
-/// Distance in millimetres, beyond the cache's fit tolerance, at which a
-/// face vertex is off the cache: the linear resolution, `1e-8` m.
 const VERTEX_ALLOWANCE: f64 = 1.0e-5;
 const VERTEX_SEEDS_V: [f64; 3] = [0.0, 0.5, 1.0];
 
@@ -166,8 +164,6 @@ pub(crate) fn solve(
 }
 
 enum Side {
-    /// A support surface, or its offset by `distance` along its natural
-    /// normal.
     Surface {
         surface: SurfaceGeometry,
         distance: f64,
@@ -419,11 +415,8 @@ fn solve_over(
 
 #[derive(Clone, Copy)]
 enum SpineDomain {
-    /// An unbounded line, projected in closed form.
     Line,
-    /// A bounded open curve.
     Bounded([f64; 2]),
-    /// A closed curve over one period.
     Periodic([f64; 2]),
 }
 
@@ -617,13 +610,9 @@ impl<'a> Spine<'a> {
 
 struct Section {
     center: Vec3,
-    /// The contacts by support.
     contacts: [Vec3; 2],
-    /// Support parameters by support, which seed the next section.
     seeds: [Option<Point2>; 2],
-    /// Span hints by support for local NURBS foot projection.
     span_hints: [Option<[usize; 2]>; 2],
-    /// Largest difference between a contact distance and the radius.
     deviation: f64,
 }
 
@@ -634,8 +623,6 @@ struct Solver<'a, 'c> {
     spine: &'a Spine<'a>,
     extent: [f64; 2],
     full_period: bool,
-    /// Solved sections by the bits of their spine parameter. The ordered map
-    /// makes the nearest-section seed, and so the decode, deterministic.
     sections: BTreeMap<u64, Section>,
 }
 

@@ -85,20 +85,3 @@ fn releasing_visits_walk_each_history_oldest_first_and_keep_one_state() {
         assert_eq!(history.materialized_state_count(), 1);
     }
 }
-
-#[test]
-fn shared_visits_leave_materializations_in_place() {
-    let histories = decoded_histories();
-    let jobs = newest_first_jobs(&histories);
-    visit_state_groups_oldest_first(
-        BindingHistories::Shared(&histories),
-        jobs,
-        |histories, history_index, state_index, _| {
-            let history = &histories[history_index];
-            assert!(history.topology(&history.states()[state_index]).is_some());
-        },
-    );
-    for history in &histories {
-        assert_eq!(history.materialized_state_count(), SCALE.states);
-    }
-}

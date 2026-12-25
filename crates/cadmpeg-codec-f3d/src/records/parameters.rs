@@ -88,10 +88,7 @@ impl TryFrom<u64> for DesignParameterDiscriminator {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum DesignParameterSource {
-    /// A document parameter. The discriminated form stores a family
-    /// discriminator; the typed compact form stores none.
     User {
-        /// Localized document-parameter source kind.
         source_kind: NonBlankString,
         family_discriminator: Option<Located<DesignParameterDiscriminator>>,
     },

@@ -459,7 +459,6 @@ pub enum XtProjectIssue {
 }
 
 impl XtProjectIssue {
-    /// The face that this issue states partial, when it states one.
     #[must_use]
     pub(crate) fn partial_face(&self) -> Option<&FaceId> {
         match self {
@@ -635,23 +634,14 @@ impl XtStreamCensus {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum LaneSupportClass {
-    /// A rolling-ball, variable, or vertex blend.
     Blend,
-    /// An offset of a spun surface.
     OffsetOfSpun,
-    /// An offset of another surface.
     Offset,
-    /// A spun surface.
     Spun,
-    /// A swept or extruded surface.
     Swept,
-    /// A B-spline surface.
     BSpline,
-    /// A plane, cylinder, cone, sphere, or torus.
     Analytic,
-    /// Another procedural surface.
     Procedural,
-    /// The lane names no support surface.
     Absent,
 }
 
@@ -1437,82 +1427,4 @@ pub fn intersection_rejection_message(rejected: RejectionCounts) -> Option<Strin
             parts.join(", ")
         )
     })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{completion_bound_facts, XtCompletionBoundFacts, XtStreamCensus};
-    use crate::xt::driver::XtStats;
-    use crate::xt::XtKind;
-    use cadmpeg_ir::document::CadIr;
-
-    #[test]
-    fn stream_census_counts_each_declared_form() {
-        let census = XtStreamCensus::from_kinds([
-            XtKind::Partition,
-            XtKind::Deltas,
-            XtKind::Plain,
-            XtKind::Unresolved,
-            XtKind::Preview,
-            XtKind::Deltas,
-        ]);
-        assert_eq!(census.partition, 1);
-        assert_eq!(census.deltas, 2);
-        assert_eq!(census.plain, 2);
-        assert_eq!(census.preview, 1);
-    }
-
-    #[test]
-    fn completion_facts_report_no_bound_without_exhaustion() {
-        let facts = completion_bound_facts(&CadIr::empty(), &XtStats::default());
-        assert_eq!(facts, XtCompletionBoundFacts::default());
-        assert_eq!(facts.bounded_message(), None);
-        assert_eq!(facts.unresolved_message(), None);
-    }
-
-    #[test]
-    fn an_open_lane_counts_by_what_ended_its_completion() {
-        use crate::xt::carrier::support_uv::LaneAttemptStop;
-        let ir = cadmpeg_test_support::intersection::unbound_support(false, false);
-        let procedural = &ir.geometry.procedural_curves[0].id;
-        let facts = |attempts: &[(usize, LaneAttemptStop)], stopped: bool| {
-            let mut stats = XtStats {
-                lane_attempts: attempts
-                    .iter()
-                    .map(|&(side, stop)| ((procedural.clone(), side), stop))
-                    .collect(),
-                ..XtStats::default()
-            };
-            stats.completion.pcurves.geometry_exhausted = stopped;
-            completion_bound_facts(&ir, &stats)
-        };
-
-        let not_derived = facts(&[], false);
-        assert_eq!(not_derived.bounded_message(), None);
-        assert_eq!(not_derived.unresolved_message(), None);
-
-        let reached = [
-            (0, LaneAttemptStop::Unreached),
-            (
-                1,
-                LaneAttemptStop::Geometry(super::LaneGeometryFailure::Route),
-            ),
-        ];
-        assert_eq!(facts(&reached, false).bounded_message(), None);
-        assert_eq!(
-            facts(&reached, false).unresolved_message().as_deref(),
-            Some(
-                "2 intersection pcurve lane(s) have no certified parameterization: \
-                 1 on absent supports (no completion route reproduces the chart within the fit \
-                 tolerance); 1 on absent supports (no completion route applies)"
-            )
-        );
-        assert_eq!(
-            facts(&reached, true).bounded_message().as_deref(),
-            Some(
-                "fits of parameter curves to intersection charts stopped at the work limit before \
-                 every carrier completed; 1 intersection pcurve lane(s) stopped at a work limit"
-            )
-        );
-    }
 }

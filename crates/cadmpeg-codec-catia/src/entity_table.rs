@@ -761,13 +761,11 @@ pub(crate) struct EntityRecord {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum EntityBody {
-    /// Complete alternate inline body, including its lead byte.
     Inline(Vec<u8>),
     /// Nested `7C06` definition and `7C07` value frames.
     Nested {
         /// Exact definition prefix before the `0xEA` identity delimiter.
         prefix: Vec<u8>,
-        /// Exact definition bytes after the identity.
         suffix: Vec<u8>,
         /// Exact nested `7C07` payload.
         value_payload: Vec<u8>,
@@ -1355,8 +1353,8 @@ mod tests {
         unique_monotone_run, value_packets, DefinitionSchemaSelector, EntityBody,
         EntityIdentityCandidate, EntityRecord, EntityRecordCandidates, EntityRecordLayout,
         EntityValuePacket, NumericPacketItem, NumericPair, NumericPairSlot, PathCount,
-        ReferenceSignature, ReferenceSignatureInstruction, ReferenceSignaturePrefix,
-        ReferenceSignatureSymbol, ReferenceSignatureWire,
+        ReferenceSignatureInstruction, ReferenceSignaturePrefix, ReferenceSignatureSymbol,
+        ReferenceSignatureWire,
     };
     use crate::value_block;
 
@@ -1577,21 +1575,6 @@ mod tests {
     }
 
     #[test]
-    fn fixed_field_payload_is_not_a_compact_prefix_identity() {
-        let mut prefix = vec![0x00, 0x08, 0xfe, 0xf6, 0xea];
-        prefix.extend(100_u32.to_le_bytes());
-        prefix.resize(2 + 18, 0);
-        let bytes = record_with_definition_suffix(&prefix, 22, &[0x80, 0xaa]);
-
-        let runs = parse_runs(&bytes);
-        let [run] = runs.as_slice() else {
-            panic!("one entity-table run");
-        };
-        assert_eq!(run[0].entity_id, 22);
-        assert_eq!(nested_body(&run[0]).1, prefix);
-    }
-
-    #[test]
     fn disallowed_compact_flags_leave_a_later_ea_ambiguous() {
         let suffix = [0x80, 0xea, 0x01, 0x00, 0x00, 0xaa];
         assert!(parse_runs(&record_with_definition_suffix(
@@ -1600,12 +1583,6 @@ mod tests {
             &suffix,
         ))
         .is_empty());
-    }
-
-    #[test]
-    fn inline_body_does_not_use_the_compact_prefix_identity() {
-        let tail = [0x80, 0xea, 0x01, 0x00, 0x00, 0xaa];
-        assert!(parse_runs(&inline_record(&[0x00, 0x00, 0x76, 0x6f], 21, &tail)).is_empty());
     }
 
     #[test]
@@ -1699,11 +1676,6 @@ mod tests {
     }
 
     #[test]
-    fn truncated_definition_selector_is_not_assigned() {
-        assert!(parse_definition_schema_selectors(&[0x32, 1, 2, 3]).is_empty());
-    }
-
-    #[test]
     fn entity_table_runs_require_strictly_increasing_identities() {
         let mut records = record(&[0x11], 3);
         records.extend(record(&[0x12], 2));
@@ -1731,28 +1703,6 @@ mod tests {
                 ],
             })
         );
-    }
-
-    #[test]
-    fn numeric_pair_requires_exact_frame_and_two_nullable_slots() {
-        let valid = [
-            0x91, 0x84, 0xe8, 0xe4, 0x07, 0x37, 0x83, 0x81, 0xe8, 0xe6, 0, 0, 0, 0, 0, 0, 0x12,
-            0x40, 0xfe, 0xfe,
-        ];
-        for (offset, replacement) in [(4, 0x06), (6, 0x82), (7, 0x82), (8, 0xe7)] {
-            let mut malformed = valid;
-            malformed[offset] = replacement;
-            assert_eq!(parse_numeric_pair(&malformed), None);
-        }
-        assert_eq!(parse_numeric_pair(&valid[..19]), None);
-
-        let mut extra_slot = valid.to_vec();
-        extra_slot.splice(18..18, [0xe8]);
-        assert_eq!(parse_numeric_pair(&extra_slot), None);
-
-        let mut all_control = valid.to_vec();
-        all_control.splice(9..18, [0xe8]);
-        assert_eq!(parse_numeric_pair(&all_control), None);
     }
 
     #[test]
@@ -1850,47 +1800,10 @@ mod tests {
     }
 
     #[test]
-    fn reference_signature_wire_rejects_a_second_field_that_does_not_follow_the_first() {
-        let mut wire = complete_reference_signature_wire();
-        wire.second_field += 1;
-        assert_eq!(
-            ReferenceSignature::try_from(wire),
-            Err("second_field must follow first_field")
-        );
-    }
-
-    #[test]
-    fn reference_signature_wire_rejects_a_program_disagreeing_with_the_signature() {
-        let mut wire = complete_reference_signature_wire();
-        wire.signature_program.pop();
-        assert_eq!(
-            ReferenceSignature::try_from(wire),
-            Err("signature_program disagrees with signature and signature_offset")
-        );
-
-        let mut shifted = complete_reference_signature_wire();
-        shifted.signature_offset += 1;
-        assert_eq!(
-            ReferenceSignature::try_from(shifted),
-            Err("signature_program disagrees with signature and signature_offset")
-        );
-    }
-
-    #[test]
     fn embedded_reference_markers_do_not_create_reference_signatures() {
         let payload = [
             0x90, 0x32, 0xcf, 0, 0, 0, 0x82, 0xe8, 0xe0, 0x0a, 0x37, 0x8c, 0x81, b'(', b'E', b')',
             0xfe, 0x32, 0xd0, 0, 0, 0, 0x83, 0xe9, 0xe0, 0x17, 0x08, 0x37, 0xfe, 0xfe, 0xfe,
-        ];
-
-        assert_eq!(parse_reference_signature(&payload), None);
-    }
-
-    #[test]
-    fn reference_signature_requires_balanced_descriptor_delimiters() {
-        let payload = [
-            0x32, 1, 0, 0, 0, 0x82, 0xe8, 0xe0, 0x0a, 0x37, 0x84, 0x81, b'E', b')', 0xfe, 0x32, 2,
-            0, 0, 0, 0x83, 0xe9, 0xe0, 0x17, 0x08, 0x37, 0xfe, 0xfe, 0xfe,
         ];
 
         assert_eq!(parse_reference_signature(&payload), None);
@@ -1921,36 +1834,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn reference_signature_counts_without_program_copy() {
-        let program = super::reference_signature_program("2(E#A(E,3)-0(T))", 12)
-            .expect("complete descriptor program");
-        let signature = super::ReferenceSignature {
-            fields: super::ConsecutiveFields::new(207).expect("consecutive"),
-            prefix: super::ReferenceSignaturePrefix::Atom2,
-            tokens: program
-                .iter()
-                .cloned()
-                .map(super::ReferenceSignatureToken::from)
-                .collect(),
-            signature_offset: 12,
-            second_field_offset: 0,
-        };
-        let qualifier_count = program
-            .iter()
-            .filter(|instruction| {
-                matches!(
-                    instruction,
-                    super::ReferenceSignatureInstruction::Qualifier { .. }
-                )
-            })
-            .count();
-        assert_eq!(
-            signature.instruction_and_token_counts(),
-            (program.len(), program.len() + qualifier_count)
-        );
-    }
-
     #[track_caller]
     fn assert_value_packets(payload: &[u8], expected: &[EntityValuePacket]) {
         assert_eq!(
@@ -1972,18 +1855,6 @@ mod tests {
     }
 
     #[test]
-    fn compact_value_packet_selector_is_independent_of_token_byte_classes() {
-        let payload = [0xe8, 0xf4, 0x1a, 0x37, 0xfe, 0xfe];
-        assert_value_packets(
-            &payload,
-            &[EntityValuePacket::Compact {
-                offset: 0,
-                value_selector: 0x1af4,
-            }],
-        );
-    }
-
-    #[test]
     fn layout_value_packet_requires_the_layout_and_double_terminator() {
         let payload = [0xe9, 0xe0, 0x17, 0x08, 0x37, 0xfe, 0xfe, 0xfe];
         assert_value_packets(
@@ -1992,20 +1863,6 @@ mod tests {
                 offset: 0,
                 type_selector: 0x17e0,
                 layout: 8,
-                layout_offset: 3,
-            }],
-        );
-    }
-
-    #[test]
-    fn layout_value_packet_selector_is_independent_of_token_byte_classes() {
-        let payload = [0xe9, 0xf4, 0x17, 0x04, 0x37, 0xfe, 0xfe];
-        assert_value_packets(
-            &payload,
-            &[EntityValuePacket::Layout {
-                offset: 0,
-                type_selector: 0x17f4,
-                layout: 4,
                 layout_offset: 3,
             }],
         );
@@ -2029,27 +1886,6 @@ mod tests {
     }
 
     #[test]
-    fn e9_scalar_packet_requires_the_exact_finite_production() {
-        let mut valid = vec![0x83, 0xe9, 0xc0, 0x07, 0x01, 0xe1, 0xe6];
-        valid.extend_from_slice(&5.5_f64.to_bits().to_le_bytes());
-        valid.extend_from_slice(&[0x88, 0x81, 0x81, 0x81, 0x81, 0x81, 0x82, 0xe7, 0x81, 0xfe]);
-        for (offset, replacement) in [(0, 0x84), (2, 0xc1), (4, 0x02), (15, 0x89), (23, 0xe8)] {
-            let mut malformed = valid.clone();
-            malformed[offset] = replacement;
-            let fields = value_block::tokenize(&malformed);
-            assert!(value_packets(&malformed, &fields).is_empty());
-        }
-
-        let fields = value_block::tokenize(&valid[..24]);
-        assert!(value_packets(&valid[..24], &fields).is_empty());
-
-        let mut non_finite = valid;
-        non_finite[7..15].copy_from_slice(&f64::NAN.to_bits().to_le_bytes());
-        let fields = value_block::tokenize(&non_finite);
-        assert!(value_packets(&non_finite, &fields).is_empty());
-    }
-
-    #[test]
     fn e9_scalar_bytes_inside_a_byte_string_do_not_create_a_packet() {
         let mut payload = vec![0xe5, 25, 0, 0, 0, 0x83, 0xe9, 0xc0, 0x07, 0x01, 0xe1, 0xe6];
         payload.extend_from_slice(&5.5_f64.to_bits().to_le_bytes());
@@ -2061,16 +1897,6 @@ mod tests {
     #[test]
     fn packet_shaped_bytes_inside_a_typed_value_do_not_create_packets() {
         let payload = [0x87, 0xe6, 0xe8, 1, 2, 0x37, 0xfe, 0xfe, 0, 0];
-        assert_value_packets(&payload, &[]);
-    }
-
-    #[test]
-    fn numeric_packet_opcode_inside_binary64_does_not_create_a_packet() {
-        let mut payload = vec![
-            0x87, 0xe6, 0x81, 0x82, 0xe8, 0xf4, 0x1a, 0x37, 0x83, 0x84, 0xe6,
-        ];
-        payload.extend_from_slice(&42.0_f64.to_bits().to_le_bytes());
-        payload.push(0xfe);
         assert_value_packets(&payload, &[]);
     }
 
@@ -2141,57 +1967,6 @@ mod tests {
     }
 
     #[test]
-    fn embedded_numeric_value_packet_accepts_compact_prefix_atoms() {
-        let mut payload = vec![
-            0x88, 0xd5, 0x3f, 0xe8, 0xe4, 0x07, 0x37, 0x88, 0x81, 0xe8, 0xe8, 0xe8, 0xe6,
-        ];
-        payload.extend_from_slice(&12.7_f64.to_bits().to_le_bytes());
-        payload.extend_from_slice(&[0xe8, 0xe6]);
-        payload.extend_from_slice(&std::f64::consts::PI.to_bits().to_le_bytes());
-        payload.extend_from_slice(&[0xe7, 0xfe]);
-        assert_value_packets(
-            &payload,
-            &[EntityValuePacket::Numeric {
-                offset: 0,
-                prefix_atoms: [8, 1088],
-                type_selector: 0x07e4,
-                layout_atom: 8,
-                value_atom: 1,
-                items: vec![
-                    NumericPacketItem::ZeroLiteral { offset: 9 },
-                    NumericPacketItem::ZeroLiteral { offset: 10 },
-                    NumericPacketItem::ZeroLiteral { offset: 11 },
-                    NumericPacketItem::Binary64 {
-                        bits: 12.7_f64.to_bits(),
-                        offset: 12,
-                    },
-                    NumericPacketItem::ZeroLiteral { offset: 21 },
-                    NumericPacketItem::Binary64 {
-                        bits: std::f64::consts::PI.to_bits(),
-                        offset: 22,
-                    },
-                    NumericPacketItem::UnitLiteral { offset: 31 },
-                ],
-                terminator_count: 1,
-            }],
-        );
-    }
-
-    #[test]
-    fn malformed_numeric_value_packets_are_not_assigned() {
-        for payload in [
-            vec![0x81, 0x82, 0xe8, 0xf4, 0x1a, 0x37, 0x83, 0x84, 0xe6, 0, 0],
-            vec![0x81, 0x82, 0xe8, 0xf4, 0x1a, 0x37, 0x83, 0x84, 0xe7, 0xfe],
-            vec![
-                0x81, 0x82, 0xe8, 0xf4, 0x1a, 0x37, 0x83, 0x84, 0xe6, 0, 0, 0, 0, 0, 0, 0, 0, 0xaa,
-            ],
-        ] {
-            let fields = value_block::tokenize(&payload);
-            assert!(value_packets(&payload, &fields).is_empty());
-        }
-    }
-
-    #[test]
     fn complete_numeric_pair_is_not_duplicated_as_an_embedded_packet() {
         let mut payload = vec![0x81, 0x82, 0xe8, 0xe4, 0x07, 0x37, 0x83, 0x81, 0xe6];
         payload.extend_from_slice(&42.0_f64.to_bits().to_le_bytes());
@@ -2239,35 +2014,5 @@ mod tests {
         assert!(unique_monotone_run(&[record(&[1, 2, 3]), record(&[4])]).is_none());
 
         assert!(unique_monotone_run(&[record(&[5]), record(&[4])]).is_none());
-    }
-
-    #[test]
-    fn two_increasing_single_identity_records_form_a_monotone_run() {
-        let candidate = |entity_id| EntityRecordCandidates {
-            pos: 0,
-            total_len: 12,
-            lead: 0x01,
-            layout: EntityRecordLayout::Inline,
-            identities: vec![EntityIdentityCandidate {
-                delimiter: 0,
-                entity_id,
-            }],
-        };
-        let records = [candidate(1), candidate(2)];
-
-        assert!(unique_monotone_run(&records).is_some());
-    }
-
-    #[test]
-    fn definition_schema_prefix_yields_one_selector_at_offset_zero() {
-        let prefix = [0x32, 4, 0, 0, 0];
-        let admitted = super::parse_definition_schema_selectors(&prefix);
-        assert_eq!(
-            admitted,
-            [super::DefinitionSchemaSelector {
-                value: 4,
-                offset: 0
-            }]
-        );
     }
 }

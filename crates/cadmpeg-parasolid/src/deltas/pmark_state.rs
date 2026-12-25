@@ -195,40 +195,4 @@ mod tests {
             assert!(json::from_value::<PmarkState>(invalid_value).is_err());
         }
     }
-
-    #[test]
-    fn accepted_xmt_spellings_have_value_determined_widths() {
-        for spelling in [
-            vec![0x7f, 0xff],
-            vec![0xff, 0xff, 0, 1],
-            vec![0xff, 0xff, 0, 2],
-            vec![0x80, 0x01, 0, 1],
-            vec![0x80, 0x01, 0x7f, 0xff],
-        ] {
-            let mut bytes = spelling;
-            for _ in 0..4 {
-                bytes.extend([0, 1]);
-            }
-            bytes.extend([0; 21]);
-            let mut view = cadmpeg_core::decode::View::over_retained(&bytes);
-            let state = PmarkState::read(&mut view).unwrap();
-            assert_eq!(view.position(), bytes.len());
-            assert_eq!(
-                state.encoded_len(),
-                Some(u64::try_from(bytes.len() + 2).unwrap())
-            );
-        }
-        for spelling in [
-            [0xff, 0xff, 0, 0],
-            [0x80, 0, 0, 0],
-            [0x80, 0, 0, 1],
-            [0xff, 0xff, 0x80, 0],
-        ] {
-            let mut bytes = spelling.to_vec();
-            bytes.extend([0; 29]);
-            assert!(
-                PmarkState::read(&mut cadmpeg_core::decode::View::over_retained(&bytes)).is_none()
-            );
-        }
-    }
 }

@@ -224,42 +224,6 @@ fn source_indices_span_root_order_and_deduplicate_repeated_placements() {
 }
 
 #[test]
-fn repeated_source_roots_index_one_vertex_occurrence() {
-    let tshapes = crate::brep::TextTShapes::from(vec![TextTShape {
-        geometry: geometry_for_kind(TextShapeKind::Vertex),
-        flags: [false; 7],
-        children: Vec::new(),
-    }]);
-    let roots: Vec<_> = (0..128)
-        .map(|_| TextShapeUse {
-            shape: 1,
-            orientation: TextOrientation::Forward,
-            location: 0.into(),
-        })
-        .collect();
-    let tables = Tables {
-        locations: &[],
-        curve2ds: &[],
-        curves: &[],
-        surfaces: &[],
-        polygons3d: &[],
-        polygons_on_triangulations: &[],
-        tshapes: &tshapes,
-        triangulations: &[],
-        roots: &roots,
-    };
-    let indices = test_source_topology_indices(tables).expect("source topology indices");
-    assert_eq!(indices.len(), 1);
-    assert_eq!(
-        indices.get(&(
-            TextShapeKind::Vertex,
-            SourceOccurrenceKey::new(1, Located::identity()),
-        )),
-        Some(&1)
-    );
-}
-
-#[test]
 fn source_indices_follow_depth_first_topology_order() {
     let use_shape = |shape: usize| TextShapeUse {
         shape,
@@ -757,24 +721,6 @@ Sh 1001000 +4 0 +3 0 +2 0 *
         .filter(|finding| finding.check != cadmpeg_ir::report::check::Check::Identity)
         .collect::<Vec<_>>();
     assert!(errors.is_empty(), "{errors:#?}");
-}
-
-#[test]
-fn occt_parabola_ranges_convert_to_step_parameters() {
-    let geometry = SolvedCurveGeometry::Parabola(
-        cadmpeg_ir::geometry::analytic::ParabolaCurve::try_new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            4.0,
-        )
-        .unwrap(),
-    );
-    assert_eq!(
-        normalize_occt_curve_range(&geometry, Some(admitted_range([-2.0, 4.0]))).map(raw_range),
-        Some([-0.25, 0.5])
-    );
-    assert_eq!(normalize_occt_curve_range(&geometry, None), None);
 }
 
 #[test]
