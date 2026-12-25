@@ -122,3 +122,45 @@ fn an_open_edge_without_an_interval_has_a_middle_only_on_a_line() {
     let witness = Witness::of_edge(&edge(None, OPEN), Some(&line), Some(ends)).unwrap();
     assert_witness(&witness, [0.0, 3.0, 0.0], [0.0, 1.0, 0.0]);
 }
+
+#[test]
+fn a_reversed_plane_face_states_its_outward_normal_in_the_placed_position() {
+    use crate::geometry::analytic::PlaneSurface;
+    use crate::geometry::PlacedSurface;
+    use crate::ids::{FaceId, ShellId, SurfaceId};
+    use crate::topology::FaceLoops;
+
+    let plane = SolvedSurfaceGeometry::Plane(
+        PlaneSurface::try_new(
+            Point3::new(1.0, 2.0, 3.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+        )
+        .unwrap(),
+    );
+    let placed = SolvedSurfaceGeometry::Transformed(
+        PlacedSurface::try_new(
+            Box::new(plane),
+            Transform::affine([
+                [1.0, 0.0, 0.0, 0.0],
+                [0.0, 1.0, 0.0, 0.0],
+                [0.0, 0.0, 1.0, 4.0],
+            ])
+            .unwrap(),
+        )
+        .unwrap(),
+    );
+    let face = Face {
+        id: FaceId::mint("test:brep:face#1").unwrap(),
+        shell: ShellId::mint("test:brep:shell#1").unwrap(),
+        surface: SurfaceId::mint("test:brep:surface#1").unwrap(),
+        sense: Sense::Reversed,
+        loops: FaceLoops::Unspecified { loops: Vec::new() },
+        name: None,
+        color: None,
+        tolerance: None,
+    };
+    let witness = Witness::of_face(&face, &SurfaceGeometry::Solved(placed));
+    assert_witness(&witness, [1.0, 2.0, 7.0], [0.0, 0.0, -1.0]);
+    assert!(matches!(&witness.surface, Some(InlineSurface::Plane(_))));
+}

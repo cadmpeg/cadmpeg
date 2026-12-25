@@ -32,7 +32,7 @@ use crate::structural_order::StructuralOrd;
 use crate::units::UnitVector3;
 use crate::units::{FinitePoint2, FinitePoint3};
 
-mod edge_witness;
+mod witness;
 
 mod sealed {
     pub trait Order {}
