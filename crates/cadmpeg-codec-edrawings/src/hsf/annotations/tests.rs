@@ -434,6 +434,8 @@ fn reports_one_loss_per_unsupported_construct_kind() {
         .close()
         .close()
         .open("reviews")
+        .open("comment0")
+        .close()
         .close()
         .open("config0")
         .open("animations")
@@ -1248,4 +1250,205 @@ fn sketch_picture_keeps_the_plane_of_a_rounded_rotation_and_reports_another_matr
             !rigid
         );
     }
+}
+
+#[test]
+fn empty_boilerplate_review_segments_emit_no_markups_dropped() {
+    let mut s = Stream::new();
+    s.header(2)
+        .open("reviews")
+        .raw(&[b'H', 0x00, 0x80, 0x02, 0x00, 0x00, 0x00, 0x02, 0x00])
+        .close()
+        .open("sheetreviews")
+        .raw(&[b'V', 0x80, 0x00, 0x00, 0x01, 0x00, 0x00])
+        .close()
+        .trailer_and_end();
+
+    let (_ir, losses) = run_annotations(s, true);
+    assert!(
+        losses
+            .iter()
+            .all(|l| l.code != EdrawingsLossCode::MarkupsDropped.kind()),
+        "empty review scaffolding must not report MarkupsDropped: {losses:?}"
+    );
+}
+
+#[test]
+fn node_text_slots_transfer_attributes_and_deduplicate_matching_name() {
+    let mut s = Stream::new();
+    s.header(2)
+        .open("config0")
+        .open("includes")
+        .open("assempart0")
+        .open("reference")
+        .open("refname")
+        .v_text()
+        .close()
+        .slot()
+        .open("configname")
+        .v_text()
+        .close()
+        .slot()
+        .close()
+        .open("name")
+        .v_text()
+        .close()
+        .slot()
+        .open("fulldescriptionname")
+        .v_text()
+        .close()
+        .slot()
+        .open("componentdescription")
+        .v_text()
+        .close()
+        .slot()
+        .close()
+        .open("assempart1")
+        .open("reference")
+        .open("refname")
+        .v_text()
+        .close()
+        .slot()
+        .close()
+        .open("name")
+        .v_text()
+        .close()
+        .slot()
+        .close()
+        .close()
+        .close()
+        .separator();
+    side_text_at(&mut s, 0, [0.0; 3], "Bracket-1");
+    side_text_at(&mut s, 1, [0.0; 3], "CFG-A");
+    side_text_at(&mut s, 2, [0.0; 3], "Bracket-1");
+    side_text_at(&mut s, 3, [0.0; 3], "Bracket<1>");
+    side_text_at(&mut s, 4, [0.0; 3], "Mounting bracket");
+    side_text_at(&mut s, 5, [0.0; 3], "Pin-1");
+    side_text_at(&mut s, 6, [0.0; 3], "Pin Display");
+    s.separator().trailer_and_end();
+
+    let bytes = s.into_bytes();
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::default();
+    let (ctx, view) = DecodeContext::from_root_bytes(&bytes, &arena, &policy).unwrap();
+    let tree = SegmentTree::collect(&ctx, view, Grammar::new(19, 10)).unwrap();
+    let structure = Structure::from_tree_with_header(&ctx, &tree, None, None).unwrap();
+    let mut ir = CadIr::empty();
+    let root_id = crate::ids::definition(0);
+    let mut root = ProductDefinition::root(root_id, ExternalDocument::default());
+    root.kind = Some(ProductDefinitionKind::Group);
+    ir.model.product_definitions.push(root);
+    let mut claimed = ClaimedSide::default();
+    for (idx, ref_slot) in [(0_usize, 0_u32), (1, 5)] {
+        let part_id = crate::ids::definition(idx + 1);
+        ir.model.product_definitions.push(ProductDefinition::new(
+            part_id.clone(),
+            cadmpeg_ir::products::Storage::Embedded,
+        ));
+        let occ = crate::ids::occurrence(idx);
+        ir.model
+            .occurrences
+            .push(cadmpeg_ir::products::Occurrence::new(
+                occ.clone(),
+                part_id,
+                None,
+            ));
+        ir.model.product_definitions[0].occurrences.push(occ);
+        claimed.texts.insert(ref_slot);
+    }
+    let mut losses = Vec::new();
+    super::apply(&ctx, &tree, &structure, &mut ir, &mut claimed, &mut losses).unwrap();
+    assert!(validate_neutral(&ir).unwrap().is_ok());
+
+    let has_attr = |occ_idx: usize, key: &str, val: &str| {
+        ir.model.attributes.iter().any(|attr| {
+            attr.target.entity == AttributeTarget::Occurrence(crate::ids::occurrence(occ_idx))
+                && attr.name == key
+                && attr.values == vec![Some(AttributeValue::String(val.to_owned()))]
+        })
+    };
+    assert!(has_attr(0, "refconfigname", "CFG-A"));
+    assert!(has_attr(0, "fulldescriptionname", "Bracket<1>"));
+    assert!(has_attr(0, "componentdescription", "Mounting bracket"));
+    assert!(!ir.model.attributes.iter().any(|attr| {
+        attr.target.entity == AttributeTarget::Occurrence(crate::ids::occurrence(0))
+            && attr.name == "display name"
+    }));
+    assert!(has_attr(1, "display name", "Pin Display"));
+    assert!(
+        losses
+            .iter()
+            .all(|l| l.code != EdrawingsLossCode::TextNotTransferred.kind()),
+        "all node texts should be transferred or deduplicated: {losses:?}"
+    );
+}
+
+#[test]
+fn inactive_config_hole_marker_side_objects_are_claimed_once() {
+    let mut s = Stream::new();
+    s.header(2)
+        .open("config0")
+        .close()
+        .open("config1")
+        .raw(&[b'V', 0xff, 0x00, 0xff, 0xff, 0x00, 0x00, 0x03, 0x00])
+        .open("hole markers")
+        .open("axis0")
+        .open("star")
+        .marker(9)
+        .close()
+        .slot()
+        .user_option("diameter=0.008")
+        .close()
+        .slot()
+        .close()
+        .close()
+        .separator();
+    side_marker(&mut s, 0, [0.0, 0.0, 0.0]);
+    side_line(&mut s, 1, [0.0, 0.0, 0.0], [0.0, 0.0, 0.01]);
+    s.separator().trailer_and_end();
+
+    let bytes = s.into_bytes();
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::default();
+    let (ctx, view) = DecodeContext::from_root_bytes(&bytes, &arena, &policy).unwrap();
+    let tree = SegmentTree::collect(&ctx, view, Grammar::new(19, 10)).unwrap();
+    let structure = Structure::from_tree_with_header(&ctx, &tree, None, None).unwrap();
+    let mut ir = CadIr::empty();
+    let mut claimed = ClaimedSide::default();
+    let mut losses = Vec::new();
+    super::apply(&ctx, &tree, &structure, &mut ir, &mut claimed, &mut losses).unwrap();
+    assert_eq!(tree.annotation_object_count(&claimed.objects), 0);
+    assert_eq!(
+        losses
+            .iter()
+            .filter(|l| l.code == EdrawingsLossCode::AnnotationNotTransferred.kind())
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn aggregates_structure_and_annotation_encoding_assumed_into_one_loss() {
+    let mut s = Stream::new();
+    s.header(2).open("config0").raw(b"U");
+    let cfg_opt = b"config name=Caf\xe9";
+    s.raw(&u16::try_from(cfg_opt.len()).unwrap().to_le_bytes());
+    s.raw(cfg_opt);
+    s.open("massprops").raw(b"U");
+    let mat_opt = b"mass=1.0,material=\"Alloy\xe9\"";
+    s.raw(&u16::try_from(mat_opt.len()).unwrap().to_le_bytes());
+    s.raw(mat_opt);
+    s.close().close().trailer_and_end();
+
+    let (_ir, losses) = run_annotations(s, true);
+    let enc_losses: Vec<_> = losses
+        .iter()
+        .filter(|l| l.code == EdrawingsLossCode::PropertyEncodingAssumed.kind())
+        .collect();
+    assert_eq!(enc_losses.len(), 1);
+    assert!(
+        enc_losses[0].message.starts_with("2 "),
+        "expected combined count 2, got: {}",
+        enc_losses[0].message
+    );
 }

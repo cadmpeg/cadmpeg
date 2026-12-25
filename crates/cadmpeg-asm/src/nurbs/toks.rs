@@ -640,6 +640,49 @@ pub(super) fn subtype_refs(toks: &[Token]) -> impl Iterator<Item = usize> + '_ {
     })
 }
 
+/// Top-level subtype references directly owned by `toks`, when `toks` owns no
+/// non-`ref` procedural construction. Nested `{ ref N }` inside a construction
+/// belongs to that construction's support, source, guide, or child field and is
+/// never a candidate for the outer record's own cache or construction.
+pub(super) fn owned_subtype_refs(toks: &[Token]) -> Vec<usize> {
+    let mut refs = Vec::new();
+    let mut depth = 0usize;
+    for (pos, token) in toks.iter().enumerate() {
+        match token {
+            Token::SubtypeOpen => {
+                if depth == 0 {
+                    match (toks.get(pos + 1), toks.get(pos + 2)) {
+                        (Some(Token::Ident(name)), Some(Token::Long(index)))
+                            if name == "ref" && *index >= 0 =>
+                        {
+                            if let Ok(index) = usize::try_from(*index) {
+                                refs.push(index);
+                            }
+                        }
+                        (Some(Token::Long(index)), Some(Token::SubtypeClose)) if *index >= 0 => {
+                            if let Ok(index) = usize::try_from(*index) {
+                                refs.push(index);
+                            }
+                        }
+                        (Some(Token::Ident(_) | Token::SubIdent(_)), _) => return Vec::new(),
+                        _ => {}
+                    }
+                }
+                depth += 1;
+            }
+            Token::SubtypeClose => match depth.checked_sub(1) {
+                Some(next) => depth = next,
+                None => return Vec::new(),
+            },
+            _ => {}
+        }
+    }
+    if depth != 0 {
+        return Vec::new();
+    }
+    refs
+}
+
 /// The subtype scope at payload chunk `chunk_index` with name `expected`.
 /// The name `ref` also selects a compact `{N}` subtype-table reference.
 pub fn payload_subtype_toks<'r>(
