@@ -2418,6 +2418,10 @@ these subtypes are `DUCTING_SYSTEM`, `INSTRUMENTATION_AND_CONTROL_SYSTEM`,
 `frame_of_reference` in its first four places. A plain
 `PRODUCT_DEFINITION_RELATIONSHIP` relates two definitions; it places no
 occurrence.
+ISO 10303-44 names the relating product definition of an assembly component
+usage the assembly. CADIR decision: a definition that a
+`NEXT_ASSEMBLY_USAGE_OCCURRENCE` relates as the parent has the kind `Assembly`,
+and each other definition has the kind `Part`.
 CADIR decision: each linked `PRODUCT_DEFINITION`, or linked instance of one of
 these subtypes, is one product-definition view. A subtype instance whose
 `formation` is unset links to no product and is no view. A product with one definition uses identity
