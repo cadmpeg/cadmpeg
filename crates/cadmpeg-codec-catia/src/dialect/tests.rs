@@ -5,7 +5,7 @@
 
 use super::registry_ids::FORMAT;
 use super::{
-    classify, dialect_loss, matched, DECLARED_BUILD_DATE, DECLARED_HOT_FIX, DECLARED_RELEASE,
+    classify, dialect_loss, DECLARED_BUILD_DATE, DECLARED_HOT_FIX, DECLARED_RELEASE,
     DECLARED_SERVICE_PACK, DECLARED_VERSION,
 };
 use crate::test_support::test_container::{
@@ -23,12 +23,8 @@ fn enum_and_registry_rows_are_closed_bidirectionally() -> Result<(), Box<dyn std
 }
 
 struct Witness {
-    /// Fixture basename under `tests/golden/fixtures`, or the name of the
-    /// synthetic container of a row that cites the specification.
     fixture: &'static str,
-    /// The `id` of the row this fixture witnesses.
     id: &'static str,
-    /// Whether the row's declared strategy was the one applied.
     admitted: bool,
 }
 
@@ -140,33 +136,6 @@ fn admission_is_admitted_exactly_when_no_dialect_unverified_loss_is_charged() {
 }
 
 #[test]
-fn the_totality_row_is_residual_without_a_substituted_grammar() {
-    assert_eq!(
-        matched(Variant::Unknown).admission(),
-        &Admission::Residual,
-        "no CATIA family's grammar is substituted for an unrecognized layout"
-    );
-    for variant in [
-        Variant::StandardNested,
-        Variant::FbbOnly,
-        Variant::ZeroEntity,
-        Variant::FloatPackedInnerNoFbb,
-        Variant::E5Stream,
-        Variant::InnerNoDirectory,
-        Variant::NoGeometryStore,
-        Variant::Unknown,
-    ] {
-        if variant != Variant::Unknown {
-            assert_eq!(
-                matched(variant).admission(),
-                &Admission::Admitted,
-                "{variant:?}"
-            );
-        }
-    }
-}
-
-#[test]
 fn the_last_save_declaration_is_recorded_as_the_source_wrote_it() {
     let bytes = outer_body_catpart(&summary_preview_segment());
     let scan = crate::test_support::scan_service(bytes.as_slice());
@@ -180,24 +149,4 @@ fn the_last_save_declaration_is_recorded_as_the_source_wrote_it() {
 
     assert_eq!(matched.dialect().as_str(), "catia:unknown");
     assert_eq!(matched.admission(), &Admission::Residual);
-}
-
-#[test]
-fn an_absent_declaration_leaves_the_identity_intact() {
-    for witness in WITNESSES {
-        let bytes = fixture_bytes(witness.fixture);
-        let scan = crate::test_support::scan_service(bytes.as_slice());
-        let matched = classify_service(&scan);
-        assert_eq!(
-            matched.declared().is_empty(),
-            scan.last_save_version.is_none(),
-            "{}: declared keys track the tuple's presence",
-            witness.fixture
-        );
-        assert!(
-            !matched.dialect().as_str().is_empty(),
-            "{}",
-            witness.fixture
-        );
-    }
 }

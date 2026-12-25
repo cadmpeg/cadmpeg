@@ -496,10 +496,6 @@ pub(super) fn extended_extrude_tail_end(bytes: &[u8], tail_start: usize) -> Opti
     (bytes.len() > tail_start && !typed_length(bytes.len())).then_some((0, bytes.len()))
 }
 
-/// Parse a selection-member identity frame.
-///
-/// `scope_record_index` names the scope that owns the selection group; the
-/// scope-tail and extended-tail forms are admitted only when it is given.
 pub(super) fn parse_extrude_identity_member(
     bytes: &[u8],
     start: usize,

@@ -1160,13 +1160,11 @@ pub(super) fn check_split(site: Site<'_, '_>, split: &Split, findings: &mut Vec<
 
 #[derive(PartialEq, Eq, PartialOrd, Ord)]
 enum DividedEntity<'a> {
-    /// The target, with the source's name where the target is `Native`.
     Target {
         target: &'a PickTarget,
         context: Option<&'a PickContext>,
         native: Option<&'a NativeName>,
     },
-    /// The entities that the pick resolves to.
     Resolved {
         entities: &'a [EntityRef],
         context: Option<&'a PickContext>,

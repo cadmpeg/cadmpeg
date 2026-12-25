@@ -500,7 +500,6 @@ pub(super) struct RegionPlan<'a> {
     complete: Option<&'a [ShellId]>,
     stated: Vec<ShellId>,
     face_count: usize,
-    /// Whether another thread can write it.
     eligible: bool,
 }
 

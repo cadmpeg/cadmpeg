@@ -101,8 +101,6 @@ pub(crate) struct DesignEdgeRecipeReferenceContext {
 }
 
 impl DesignEdgeRecipeReferenceContext {
-    /// The context of the prefix reference `ordinal`, where `contexts` holds it
-    /// at its own position.
     pub(crate) fn at(contexts: &[Self], ordinal: usize) -> Option<&Self> {
         contexts
             .get(ordinal)

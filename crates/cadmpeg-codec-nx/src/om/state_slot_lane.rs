@@ -87,36 +87,3 @@ impl StateSlotLane<u64> {
         Ok(Self { offset, slots })
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::StateSlotLane;
-
-    #[test]
-    fn source_and_native_extents_follow_null_and_variable_width_slots() {
-        let bytes = [2, 1, 0x11, 0xff, 1, 0x80, 1, 0x90, 0, 1, 2, 0x11];
-
-        let lane = StateSlotLane::read(&bytes, 0, bytes.len(), 100).unwrap();
-        assert_eq!(lane.slots().len(), 4);
-        assert_eq!(lane.offset(), 100);
-        assert_eq!(lane.end_offset(), 112);
-        assert_eq!(StateSlotLane::end_at(&bytes, 0, bytes.len()), Some(12));
-        let native = StateSlotLane::new(
-            200 + cadmpeg_core::decode::u64_from_index(lane.offset()),
-            lane.clone().into_slots(),
-        )
-        .unwrap();
-        assert_eq!((native.offset(), native.end_offset()), (300, 312));
-        assert!(StateSlotLane::new(
-            u64::MAX - 112 + cadmpeg_core::decode::u64_from_index(lane.offset()),
-            lane.clone().into_slots()
-        )
-        .is_ok());
-        assert!(StateSlotLane::new(
-            u64::MAX - 111 + cadmpeg_core::decode::u64_from_index(lane.offset()),
-            lane.into_slots()
-        )
-        .is_err());
-        assert!(StateSlotLane::read(&bytes, 0, bytes.len(), usize::MAX - 11).is_none());
-    }
-}

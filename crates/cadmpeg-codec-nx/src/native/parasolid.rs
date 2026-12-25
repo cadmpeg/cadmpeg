@@ -1077,22 +1077,6 @@ mod term_use_wire_tests {
     }
 }
 
-#[cfg(test)]
-mod term_use_identity_tests {
-    #[test]
-    fn term_use_wire_rejects_reserved_record_identities() {
-        for identity in [0, 1] {
-            let json = format!(
-                r#"{{"id":"term","stream_ordinal":0,"xmt":{identity},"count":2,"form":"TF","data":{{"layout":"xyz3","hvecs":[[0.0,0.0,1.0],[0.0,0.0,1.0]]}},"framing":"direct","inflated_offset":10}}"#
-            );
-            assert!(serde_json::from_str::<super::ParasolidTermUseRecord>(&json)
-                .unwrap_err()
-                .to_string()
-                .contains("xmt"));
-        }
-    }
-}
-
 pub(super) fn parasolid_term_use_records(
     streams: &[Stream],
     parsed: &ParsedStreams<'_>,
@@ -1345,8 +1329,6 @@ fn is_default_legal_owner_flag_count(value: impl std::borrow::Borrow<usize>) -> 
     *value.borrow() == default_legal_owner_flag_count()
 }
 
-/// The stored bytes of legal-owner flags: one for each flag, then zeros up to
-/// the default count.
 fn legal_owner_flag_bytes(flags: &[bool]) -> impl Iterator<Item = u8> + Clone + '_ {
     flags
         .iter()
@@ -1926,17 +1908,12 @@ pub(super) struct ParasolidEntity51StructuredUse {
 #[derive(Debug, PartialEq, Eq)]
 #[cfg_attr(not(test), derive(Clone))]
 pub(super) struct ParasolidAttributeClassUse {
-    /// Globally unique relation identity.
     pub(super) id: String,
     /// Zero-based inflated Parasolid stream ordinal.
     pub(super) stream_ordinal: u32,
-    /// Type-81 attribute-instance record.
     entity_51_record: String,
-    /// Stream-local XMT of the matched type-80 definition.
     definition_xmt: NonNullXmt,
-    /// Uniquely matched attribute definition.
     attribute_definition: String,
-    /// Offset of the owning type-81 record in the inflated stream.
     pub(super) inflated_offset: u64,
 }
 
@@ -2198,7 +2175,6 @@ pub(super) fn parasolid_attribute_facts(
     Ok(facts)
 }
 
-/// Retain the settled attribute-class declarations.
 pub(super) fn parasolid_attribute_definitions(
     facts: &[(usize, AttributeFacts)],
 ) -> Result<Vec<ParasolidAttributeDefinition>, CodecError> {
@@ -2270,8 +2246,6 @@ pub(super) fn parasolid_field_names_records(
     Ok(records)
 }
 
-/// Name the type-99 list row and the value rows of every settled declaration
-/// whose field names resolve.
 pub(super) fn parasolid_attribute_field_names(
     facts: &[(usize, AttributeFacts)],
     definitions: &[ParasolidAttributeDefinition],

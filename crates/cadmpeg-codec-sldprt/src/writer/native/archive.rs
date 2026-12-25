@@ -38,7 +38,6 @@ impl ClassMap {
 pub(super) struct Archive {
     bytes: Vec<u8>,
     map: ClassMap,
-    /// The first value that did not fit its field.
     overflow: Option<&'static str>,
 }
 

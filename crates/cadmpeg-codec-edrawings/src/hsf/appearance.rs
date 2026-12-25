@@ -140,8 +140,6 @@ struct LayerInputs<'a> {
     sub_xml: Option<&'a XmlMaterial>,
     body: Option<&'a SegmentAppearance>,
     body_xml: Option<&'a XmlMaterial>,
-    /// Diffuse RGB fallback from the resolved body below an occurrence when a
-    /// transparency-only override states no colour of its own.
     fallback_rgb: Option<[f64; 3]>,
 }
 
@@ -152,9 +150,7 @@ pub(super) struct ResolvedAppearance {
     properties: BTreeMap<NonBlankString, FiniteReal>,
     textures: Vec<TextureRef>,
     locked: bool,
-    /// True when the result came from a layer above `body` / `sub`.
     has_override_colour: bool,
-    /// True when a transmission or transparency value was explicitly provided.
     has_transmission: bool,
 }
 

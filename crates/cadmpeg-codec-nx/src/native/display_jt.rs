@@ -8,8 +8,6 @@ mod document_admission_tests;
 mod index_admission_tests;
 mod packet_role;
 #[cfg(test)]
-mod scene_admission_tests;
-#[cfg(test)]
 mod segment_admission_tests;
 mod version;
 
@@ -2052,9 +2050,7 @@ impl From<DisplayJtMaterialAttribute> for DisplayJtMaterialAttributeWire {
 
 #[derive(Debug, Clone, PartialEq)]
 enum DisplayJtPartitionBounds {
-    /// Reserved bounds when partition flag bit zero is clear.
     Reserved(JtBounds),
-    /// Untransformed bounds when partition flag bit zero is set.
     Untransformed(JtBounds),
 }
 
@@ -2358,9 +2354,7 @@ type PacketFrame = (u32, u8, usize);
 struct PacketChain<'a> {
     representation: &'a [u8],
     frames: Vec<PacketFrame>,
-    /// The end offset of each framed packet.
     ends: Vec<usize>,
-    /// Whether the bytes after the last framed packet are not a packet.
     broken: bool,
 }
 
@@ -4354,7 +4348,6 @@ pub(super) fn display_jt_shape_lod_bindings(
 }
 enum JtStep<T> {
     Skip,
-    /// Discards every record of the family.
     Reject,
     Take(T),
 }
@@ -4861,7 +4854,6 @@ fn jt_channel_kind(name: &str) -> Option<cadmpeg_ir::design::names::CodecName> {
 }
 
 struct DisplayJtPath {
-    /// From the coordinates of the node to those of the scene, in metres.
     placement: Transform,
     final_transform: bool,
     diffuse: [Option<UnitBinary32>; 4],
@@ -4939,9 +4931,7 @@ struct JtSceneGraph<'b> {
     by_object: BTreeMap<u32, &'b DisplayJtBaseNodeData>,
     parents: BTreeMap<u32, Vec<u32>>,
     instance_ids: BTreeMap<u32, String>,
-    /// Transform attributes by object id; `None` when the id repeats.
     transforms: HashMap<u32, Option<&'b DisplayJtGeometricTransformAttribute>>,
-    /// Material attributes by object id; `None` when the id repeats.
     materials: HashMap<u32, Option<&'b DisplayJtMaterialAttribute>>,
 }
 

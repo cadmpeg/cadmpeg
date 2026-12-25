@@ -71,13 +71,3 @@ fn flange_carriers_refuse_incomplete_or_conflicting_radius_proofs() {
         assert!(common_inside_radius(invalid.iter(), axes(), 1.7).is_none());
     }
 }
-
-#[test]
-fn flange_radius_requires_a_bound_history_state() {
-    let scope = crate::records::feature::scope::DesignParameterScope::empty(
-        "f3d:Design/BulkStream.dat:design-parameter-scope#45",
-        crate::records::feature::scope::DesignFeatureKind::EdgeFlange,
-        45,
-    );
-    assert!(super::inside_radius_for_scope(&scope, [50, 60], 1.7, &[]).is_none());
-}

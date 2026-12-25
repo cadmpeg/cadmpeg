@@ -22,9 +22,7 @@ const DOMAIN_JOIN_TOLERANCE: f64 = 1.0e-9;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum PcurveSlot {
-    /// Native pcurve in the native domain of the face surface.
     Native,
-    /// Secondary pcurve in the domain of the embedded B-spline.
     Secondary,
 }
 

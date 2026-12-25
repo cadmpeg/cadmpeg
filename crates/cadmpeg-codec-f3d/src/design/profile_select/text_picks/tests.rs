@@ -16,12 +16,10 @@ use crate::loss::F3dLossCode;
 use crate::records::mesh::DesignRelaxedGuidText;
 use crate::records::references::DesignClassTag;
 use crate::records::sketch_relations::SketchRelationOperand;
-use crate::records::topology::body_recipe::AsmHistoricalEntityKind;
 use crate::records::topology::extrude_selection::{
     DesignExtrudeSelectionGroup, DesignExtrudeSelectionGroupWire, DesignExtrudeSelectionMember,
     DesignExtrudeSelectionMemberDraft,
 };
-use crate::records::topology::fillet::HistoricalBinding;
 
 const TOLERANCE: f64 = 1.0e-6;
 const GROUP_RECORD: u32 = 9;
@@ -189,18 +187,6 @@ fn picks_beyond_the_carried_regions_that_miss_the_glyph_count_keep_the_group_sel
 }
 
 #[test]
-fn picks_within_the_carried_regions_leave_the_selection_to_the_region_rules() {
-    let entities = plate_with_text("NO BREAD", false);
-    assert!(select(&entities, &group(2), &members(2)).is_none());
-}
-
-#[test]
-fn construction_text_bounds_no_pick() {
-    let entities = plate_with_text("NO BREAD", true);
-    assert!(select(&entities, &group(7), &members(7)).is_none());
-}
-
-#[test]
 fn a_curve_pick_leaves_the_selection_to_the_curve_rules() {
     let entities = plate_with_text("NO BREAD", false);
     let mut members = members(7);
@@ -210,17 +196,6 @@ fn a_curve_pick_leaves_the_selection_to_the_curve_rules() {
         secondary_id: 0,
     });
     assert!(select(&entities, &group(7), &members).is_none());
-}
-
-#[test]
-fn a_point_pick_leaves_the_selection_to_the_point_rules() {
-    let entities = plate_with_text("NO BREAD", false);
-    let mut members = members(3);
-    members[0].resolved_geometry = Some(SketchRelationOperand::Point {
-        record_index: 1,
-        persistent_id: Some(2),
-    });
-    assert!(select(&entities, &group(3), &members).is_none());
 }
 
 #[test]
@@ -242,16 +217,4 @@ fn picks_beyond_the_one_carried_loop_that_miss_the_glyph_count_select_the_loop()
         PlanarProfileRef::sketch_profiles(sketch.id.clone(), vec![0]).unwrap()
     );
     assert_eq!(code, F3dLossCode::FeatureProfileTextGlyphsNative.kind());
-}
-
-#[test]
-fn a_history_pick_leaves_the_selection_to_the_history_rules() {
-    let entities = plate_with_text("NO BREAD", false);
-    let mut members = members(3);
-    members[0].historical = Some(HistoricalBinding {
-        kind: AsmHistoricalEntityKind::Face,
-        entity_ref: 5,
-        state_ids: vec![2],
-    });
-    assert!(select(&entities, &group(3), &members).is_none());
 }

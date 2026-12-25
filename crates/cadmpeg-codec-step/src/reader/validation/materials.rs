@@ -22,7 +22,6 @@ use super::super::geometry::{si_prefix, unit_scale_mm};
 use super::super::{decode_text, string_text, RecordExt, ValueExt};
 use super::collect_unit_records;
 
-/// Kilograms in one gram.
 const GRAM_IN_KILOGRAMS: f64 = 1.0e-3;
 
 const DENSITY_AGREEMENT_RELATIVE_TOLERANCE: f64 = 1.0e-12;

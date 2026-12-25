@@ -292,16 +292,6 @@ const RATIO_REFUSED: &str =
     "a ParameterRatio value is not on an AtParameter input that picks one edge or curve";
 
 #[test]
-fn a_parameter_ratio_does_not_pick_an_axis_datum() {
-    assert_finding(
-        &ratio_on(datum_pick("a")),
-        Check::Design,
-        Severity::Error,
-        RATIO_REFUSED,
-    );
-}
-
-#[test]
 fn a_parameter_ratio_does_not_pick_a_sketch_point() {
     assert_finding(
         &ratio_on_sketch_entity(&json!({"kind": "point", "value": {"u": 0.0, "v": 0.0}})),

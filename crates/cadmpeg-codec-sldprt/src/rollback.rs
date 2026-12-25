@@ -26,7 +26,6 @@ const RESOLVED_FEATURES_SUFFIX: &str = "-ResolvedFeatures";
 const RANGE_FORM_WORD: u32 = 1;
 /// The map count u32 and the u16 that open a `ResolvedFeatures` stream.
 const RESOLVED_FEATURES_HEAD: usize = 6;
-/// The `CArchive` word that a u32 class token follows.
 const LONG_TAG: u16 = 0x7fff;
 /// The `CArchive` word that opens a class declaration.
 const DECLARATION_TAG: u16 = 0xffff;
@@ -41,62 +40,55 @@ pub(crate) struct HeldMarks {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Reading {
-    /// The current mark is the mark of the last feature record, which the
-    /// feature named `last` holds. `recorded` names every feature that holds
-    /// a record.
     End {
         last: String,
         recorded: BTreeSet<String>,
     },
-    /// The current mark is the mark of the feature named `after`; `later`
-    /// names the features of the records after it, in stream order.
-    /// `recorded` names every feature that holds a record.
     RolledBack {
         after: String,
         later: Vec<String>,
         recorded: BTreeSet<String>,
     },
-    /// The stored marks do not fix the position.
     Unread(Unread),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Unread {
-    /// No partition site of the active configuration.
     NoPartitionSite,
-    /// The partition section holds no deltas transmit.
     NoDeltasTransmit,
-    /// The deltas transmit does not frame its current mark.
     NoCurrentMark,
-    /// The configuration's object or feature stream is absent.
     NoFeatureStreams,
-    /// The configuration's class map does not reconcile with its feature
-    /// stream, and no single class token opens the records of its marks.
     ClassMapUnreconciled,
     /// The class map declares no `moPMarkRecord_c`, and no single class token
     /// opens the records of the marks.
     NoMarkClass,
-    /// The feature stream holds no `moPMarkRecord_c` record.
     NoMarkRecord,
-    /// The current mark follows the last record's mark on the main line.
-    AfterLastFeature { current: u32, last: u32 },
-    /// The current mark is the mark of no record.
-    NoFeatureMark { current: u32 },
-    /// A record after the one at the current mark names a main-line mark.
-    LaterMarkOnMainLine { current: u32 },
-    /// The links from the current mark do not reach the initial mark, so a
-    /// later record can name a main-line mark that the stream does not give.
-    MainLineBroken { current: u32, error: MainLineError },
-    /// The archive walk names no feature around a record from the current mark on.
-    HolderUnresolved { current: u32 },
-    /// A record's feature names no single timeline feature.
-    FeatureUnresolved { name: String },
-    /// A later record's feature precedes the rolled-back feature in the timeline.
-    FeatureOutOfOrder { name: String },
-    /// A feature between the feature at the current mark and the first
-    /// unbuilt feature holds no record, so its mark does not place the bar
-    /// before or after it.
-    UnrecordedFeature { name: String },
+    AfterLastFeature {
+        current: u32,
+        last: u32,
+    },
+    NoFeatureMark {
+        current: u32,
+    },
+    LaterMarkOnMainLine {
+        current: u32,
+    },
+    MainLineBroken {
+        current: u32,
+        error: MainLineError,
+    },
+    HolderUnresolved {
+        current: u32,
+    },
+    FeatureUnresolved {
+        name: String,
+    },
+    FeatureOutOfOrder {
+        name: String,
+    },
+    UnrecordedFeature {
+        name: String,
+    },
 }
 
 impl std::fmt::Display for Unread {
@@ -161,13 +153,11 @@ pub(crate) struct MarkRecord {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum MarkClass {
-    /// The configuration's class map names the class at this index.
     Mapped(u32),
     /// The class map of a class-index scan that ended before the count its
     /// `ResolvedFeatures` stream states names the class at this index, which
     /// is also the index whose records name the main-line marks.
     Confirmed(u32),
-    /// The class token whose records name the most main-line marks.
     Scanned(u32),
 }
 
@@ -175,7 +165,6 @@ enum MarkClass {
 pub(crate) struct MarkChain {
     pub(crate) current: u32,
     pub(crate) main: Vec<u32>,
-    /// Why the main line can hold marks that `main` does not.
     pub(crate) broken: Option<MainLineError>,
 }
 
@@ -291,13 +280,9 @@ pub(crate) fn read(
 }
 
 struct SiteMarks<'s> {
-    /// The configuration's `Contents/Config-<N>` stream name.
     configuration: String,
-    /// The configuration's `ResolvedFeatures` stream.
     resolved: &'s [u8],
-    /// The records, in stream order.
     records: Vec<MarkRecord>,
-    /// The class index comes from the token scan.
     inferred: bool,
 }
 

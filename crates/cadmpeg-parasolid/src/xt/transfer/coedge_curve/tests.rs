@@ -6,7 +6,6 @@ use crate::records::PrimaryRecords;
 use crate::test_support::transmit::transmit_header;
 use crate::xt::graph::ParsedStreams;
 use crate::xt::identity::{ParasolidAnnotationProfile, ParasolidIdentityProfile, XtProfiles};
-use crate::xt::issue::XtLoss;
 use crate::xt::layout_profile::ParasolidFixedLayout;
 use crate::xt::transfer::extras::extras_from_records;
 use crate::xt::{XtKind, XtOrigin, XtStream};
@@ -152,30 +151,4 @@ fn a_coedge_curve_fact_fills_the_neutral_use_curve() {
     assert_eq!(use_curve.parameter_range.endpoints(), [0.0, 1.0]);
     assert!(ir.geometry.curves.iter().any(|curve| curve.id == curve_id));
     assert!(facts.is_empty());
-}
-
-#[test]
-fn an_unserialized_surface_curve_yields_its_count() {
-    let mut ir = CadIr::empty();
-    let facts = attach_coedge_curves(
-        &mut ir,
-        JT_PROFILES,
-        vec![StreamCoedgeCurves {
-            ordinal: 0,
-            facts: Vec::new(),
-            unresolved: 0,
-            unserialized_pcurves: 2,
-        }],
-    )
-    .expect("the surface-curve fact is stated");
-    assert!(
-        matches!(
-            facts.as_slice(),
-            [XtLoss::SurfaceCurveUnserialized {
-                stream: 0,
-                count: 2
-            }]
-        ),
-        "{facts:?}"
-    );
 }

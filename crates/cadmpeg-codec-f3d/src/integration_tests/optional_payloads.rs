@@ -116,7 +116,6 @@ fn damage_entry(bytes: &mut [u8], name: &str, defect: Defect) {
                 bytes[offset..offset + 2].copy_from_slice(&method.to_le_bytes());
             }
             if matches!(defect, Defect::InvalidDeflate) {
-                // BFINAL=1, BTYPE=3 is forbidden by the DEFLATE grammar.
                 bytes[payload] = 7;
             }
         }

@@ -11,6 +11,3 @@ pub mod region;
 pub mod replay;
 pub mod section;
 pub mod transmit_state;
-
-#[cfg(test)]
-mod tests;

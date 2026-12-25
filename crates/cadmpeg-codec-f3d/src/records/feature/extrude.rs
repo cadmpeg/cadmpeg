@@ -231,7 +231,6 @@ pub(crate) struct DesignExtrudeSideControls {
 }
 
 impl DesignExtrudeSideControls {
-    /// Whether one of the stored fields is nonzero.
     pub(crate) fn is_stated(self) -> bool {
         self.first != 0
             || self.second_prefix != 0
@@ -261,7 +260,6 @@ pub(crate) struct DesignExtrudeTargetWords {
 }
 
 impl DesignExtrudeTargetWords {
-    /// Whether a side has a word.
     pub(crate) fn is_stated(self) -> bool {
         self.first.is_some() || self.second.is_some()
     }

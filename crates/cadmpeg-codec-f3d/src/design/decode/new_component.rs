@@ -182,8 +182,6 @@ impl Assumed {
     }
 }
 
-/// Read the group and its step only when both primary records and their
-/// reciprocal links agree with the registered types.
 pub(crate) fn decode(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan<'_>,

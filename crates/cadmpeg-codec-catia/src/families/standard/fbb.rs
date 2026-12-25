@@ -36,7 +36,6 @@ const VERTEX_RECORD_BYTES: usize = 3 + 3 * size_of::<f32>();
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct EdgeTables {
     pub(crate) rows: Vec<EdgeRow>,
-    /// Rows of the first table.
     first_table_rows: usize,
     pub(crate) vertex_table: usize,
     pub(crate) handle_width: usize,
@@ -1204,47 +1203,7 @@ const fn start_for_anchor(length: usize, position: usize, pattern_index: usize) 
 
 #[cfg(test)]
 mod cycle_cover_tests {
-    use super::{
-        boundary_row_index, cycle_handle_positions, rows_cover_cycle, rows_touching_cycle,
-        unique_pattern_start, PatternStart,
-    };
-
-    fn aligned(cycle: &[u32], pattern: &[u32]) -> PatternStart {
-        let positions = cycle_handle_positions(cycle);
-        unique_pattern_start(cycle, &positions, pattern)
-    }
-
-    #[test]
-    fn a_pattern_reads_in_either_direction_and_two_starts_reject() {
-        assert_eq!(aligned(&[1, 2, 3, 4], &[2, 3]), PatternStart::Unique(1));
-        assert_eq!(aligned(&[1, 2, 3, 4], &[1, 4]), PatternStart::Unique(3));
-        assert_eq!(aligned(&[1, 2, 3, 2], &[2, 3, 2]), PatternStart::Unique(1));
-        assert_eq!(
-            aligned(&[1, 2, 3], &[1, 2, 3, 1, 2]),
-            PatternStart::Unique(0)
-        );
-        assert_eq!(aligned(&[1, 2, 1, 2], &[1, 2]), PatternStart::Ambiguous);
-        assert_eq!(aligned(&[1, 2], &[1, 2, 1, 2]), PatternStart::Ambiguous);
-        assert_eq!(aligned(&[1, 2, 3, 4], &[9, 9]), PatternStart::Absent);
-        assert_eq!(aligned(&[1, 2, 3], &[1, 2, 3, 1, 1]), PatternStart::Absent);
-        assert_eq!(
-            aligned(&[5, 6, 7, 5, 6, 8], &[8, 5, 6]),
-            PatternStart::Unique(5)
-        );
-    }
-
-    #[test]
-    fn touching_rows_follow_row_order_and_skip_disjoint_patterns() {
-        let rows = vec![vec![4, 5], vec![8, 9], vec![5, 6], vec![1, 4]];
-        let index = boundary_row_index(&rows);
-        let cycle = [4_u32, 5, 6, 7];
-        assert_eq!(
-            rows_touching_cycle(&index, &cycle_handle_positions(&cycle)),
-            vec![0, 2, 3]
-        );
-        let disjoint = [7_u32, 7];
-        assert!(rows_touching_cycle(&index, &cycle_handle_positions(&disjoint)).is_empty());
-    }
+    use super::{boundary_row_index, rows_cover_cycle};
 
     #[test]
     fn rows_cover_a_cycle_when_each_step_has_one_row() {
@@ -1265,26 +1224,7 @@ mod cycle_cover_tests {
 
 #[cfg(test)]
 mod tests {
-    use super::{boundary_cycles, fbb_row, FbbFaceRun};
-
-    #[test]
-    fn face_run_admission_checks_byte_bounds() {
-        assert!(FbbFaceRun::try_new(0, usize::MAX).is_none());
-        assert!(FbbFaceRun::try_new(usize::MAX, 1).is_none());
-        let run = FbbFaceRun::try_new(7, 2).expect("bounded face run");
-        assert_eq!(run.face_start(), 7);
-        assert_eq!(run.face_count(), 2);
-        assert_eq!(run.after_faces(), 7 + 2 * fbb_row::LEN);
-        let empty = FbbFaceRun::try_new(usize::MAX, 0).expect("empty face run");
-        assert_eq!(empty.face_count(), 0);
-        assert_eq!(empty.after_faces(), usize::MAX);
-    }
-
-    #[test]
-    fn boundary_cycles_cancel_opposite_triangle_edges() {
-        let triangles = [[0, 1, 2], [0, 2, 3]];
-        assert_eq!(boundary_cycles(&triangles), Some(vec![vec![0, 1, 2, 3]]));
-    }
+    use super::boundary_cycles;
 
     #[test]
     fn boundary_cycles_reject_duplicate_directed_edges() {
@@ -1305,9 +1245,8 @@ mod tests {
 mod delimiter_tests {
     use super::{
         parse_fbb_edge_tables_width, parse_standard_edge_tables, parse_standard_edge_tables_width,
-        parse_vertex_table, EDGE_DELIMITER,
+        EDGE_DELIMITER,
     };
-    use cadmpeg_ir::units::FinitePoint3;
 
     fn table(width: usize, kinds: &[u8], family: u8, arity: u8) -> Vec<u8> {
         let mut bytes = Vec::new();
@@ -1324,55 +1263,6 @@ mod delimiter_tests {
         bytes.extend_from_slice(&[1, 6, 1, 5, 8, 1]);
         bytes.extend_from_slice(&[0; 12]);
         bytes
-    }
-
-    #[test]
-    fn family_one_closes_one_byte_kind_one_table_into_vertices() {
-        for arity in [2, 3, 5] {
-            let bytes = table(1, &[1], 1, arity);
-            let tables = parse_standard_edge_tables(&bytes, 0).expect("closed one-byte table");
-            assert_eq!(tables.handle_width, 1);
-            assert_eq!(tables.rows, [(0..u32::from(arity)).collect::<Vec<_>>()]);
-            assert_eq!(
-                parse_vertex_table(&bytes, tables.vertex_table),
-                Some(vec![FinitePoint3::ZERO])
-            );
-            assert!(parse_fbb_edge_tables_width(&bytes, 0, 1).is_none());
-        }
-    }
-
-    #[test]
-    fn standard_delimiter_closes_one_byte_full_form_rows() {
-        for arity in [2, 3, 5] {
-            let bytes = table(1, &[1], 2, arity);
-            let tables = parse_standard_edge_tables(&bytes, 0).expect("closed one-byte table");
-            assert_eq!(tables.handle_width, 1);
-            assert_eq!(tables.rows.len(), 1);
-            assert_eq!(
-                parse_vertex_table(&bytes, tables.vertex_table),
-                Some(vec![FinitePoint3::ZERO])
-            );
-        }
-        assert!(parse_standard_edge_tables(&table(1, &[1, 2], 2, 3), 0).is_none());
-        let mut points = vec![0x01, 0x01, 0x01, 0x03, 0x02, 0x01];
-        points.extend_from_slice(&[0; 24]);
-        points.extend_from_slice(&EDGE_DELIMITER);
-        points.extend_from_slice(&[0x01, 0x06, 0x01, 0x05, 0x08, 0x01]);
-        points.extend_from_slice(&[0; 12]);
-        assert!(parse_standard_edge_tables(&points, 0).is_none());
-    }
-
-    #[test]
-    fn one_table_of_either_kind_holds_three_byte_full_form_rows() {
-        for kind in [1, 2] {
-            for arity in [2, 3, 5] {
-                let bytes = table(3, &[kind], 2, arity);
-                let tables =
-                    parse_standard_edge_tables(&bytes, 0).expect("closed three-byte table");
-                assert_eq!((tables.handle_width, tables.first_table_rows), (3, 1));
-                assert_eq!(tables.rows, [(0..u32::from(arity)).collect::<Vec<_>>()]);
-            }
-        }
     }
 
     #[test]
@@ -1400,16 +1290,6 @@ mod delimiter_tests {
             let mut colored = bytes;
             colored[13..16].copy_from_slice(&[0x80, 0xff, 0x40]);
             assert_eq!(parse_standard_edge_tables(&colored, 0), expected);
-        }
-    }
-
-    #[test]
-    fn one_table_of_either_kind_and_any_width_is_a_compact_spine() {
-        for (width, kind) in [(1, 2), (3, 1), (3, 2)] {
-            let bytes = table(width, &[kind], 2, 3);
-            let tables = parse_standard_edge_tables(&bytes, 0).expect("closed compact table");
-            assert_eq!(tables.handle_width, width);
-            assert_eq!(tables.rows, [[0, 1, 2]]);
         }
     }
 

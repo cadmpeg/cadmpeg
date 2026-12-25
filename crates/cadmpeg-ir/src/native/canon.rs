@@ -41,10 +41,7 @@ const RAW_VALUE_STRUCT: &str = "$serde_json::private::RawValue";
 pub(super) const WORK: &str = "construct canonical native value";
 
 pub(super) enum Written {
-    /// The value's text is complete in the output.
     Text,
-    /// An object whose members are in the output but not yet closed, kept
-    /// apart so the record assembler can hoist its `id` member.
     Object(Members),
 }
 
@@ -57,9 +54,7 @@ impl Written {
 }
 
 struct Member {
-    /// The member's `"key":value` text.
     text: Range<usize>,
-    /// Where the value text starts.
     value: usize,
 }
 
@@ -100,15 +95,9 @@ fn write_i64(out: &mut Vec<u8>, value: i64) {
 }
 
 pub(super) struct Members {
-    /// Where the object's `{` is.
     start: usize,
-    /// The members, in key order unless `unsorted` holds their keys.
     entries: Vec<(Cow<'static, str>, Member)>,
-    /// The keys of an object that held [`SORTED_MEMBERS`] members or more when
-    /// a key arrived out of order. Its later members are appended, and the
-    /// entries are sorted once when the object closes.
     unsorted: Option<HashSet<Cow<'static, str>>>,
-    /// Whether the members arrived in strictly increasing key order.
     in_order: bool,
 }
 
@@ -273,19 +262,13 @@ pub(super) fn collect_display_text<T: Display + ?Sized>(value: &T) -> Result<Str
 
 #[derive(Debug)]
 pub(super) enum Step {
-    /// An object member, an externally tagged variant, or a struct field.
     Key(String),
-    /// A sequence element.
     Index(usize),
 }
 
 #[derive(Debug)]
 pub(super) enum CanonError {
-    /// A NaN or infinite number, which JSON cannot state. The steps from the
-    /// record to the number are collected innermost first while the refusal
-    /// returns through the containers that hold it.
     NonFinite(Vec<Step>),
-    /// Any other refusal.
     Json(serde_json::Error),
     Resource(Box<CodecError>),
     Message(String),
@@ -434,10 +417,8 @@ fn open_map<'a, 'o>(
 
 pub(super) struct CanonText<'a, 'o> {
     ctx: &'a DecodeContext<'a>,
-    /// Containers this value may still enter.
     depth: usize,
     out: &'o mut Vec<u8>,
-    /// Nesting observed while writing a stored record.
     nesting: Option<&'o mut Nesting>,
 }
 
@@ -777,9 +758,7 @@ pub(super) struct CanonSeq<'a, 'o> {
     _nested: DepthGuard<'a>,
     out: &'o mut Vec<u8>,
     nesting: Option<&'o mut Nesting>,
-    /// Elements written so far.
     len: usize,
-    /// Containers each element may still enter.
     depth: usize,
 }
 
@@ -881,7 +860,6 @@ pub(super) struct CanonMap<'a, 'o> {
     nesting: Option<&'o mut Nesting>,
     members: Members,
     key: Option<String>,
-    /// Containers each member value may still enter.
     depth: usize,
 }
 
@@ -989,11 +967,9 @@ pub(super) enum CanonStruct<'a, 'o> {
     Object(CanonMap<'a, 'o>),
     Raw {
         ctx: &'a DecodeContext<'a>,
-        /// Containers the payload may enter.
         depth: usize,
         out: &'o mut Vec<u8>,
         nesting: Option<&'o mut Nesting>,
-        /// The replayed payload, once its one field has arrived.
         parsed: Option<Written>,
     },
 }

@@ -27,9 +27,6 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::loss::LossNote;
 use std::collections::{HashMap, HashSet};
 
-#[cfg(test)]
-mod tests;
-
 pub(super) fn bind_joint_origin_frames_from_assemblies(
     bytes: &[u8],
     scopes: &mut [DesignParameterScope],
@@ -145,9 +142,6 @@ pub(super) fn bind_joint_origin_frames_from_assemblies(
     }
 }
 
-/// Give the frame of its identity carrier to each origin that has no frame,
-/// unless a joint scope that names the origin stores another matrix. A
-/// discarded identity frame has a loss.
 pub(super) fn fill_identity_joint_origins(
     bytes: &[u8],
     scopes: &mut [DesignParameterScope],

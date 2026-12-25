@@ -9,7 +9,6 @@ use cadmpeg_ir::report::loss::LossNote;
 
 pub(crate) mod source;
 
-/// The ZIP local file header signature.
 const LOCAL_HEADER_MAGIC: &[u8; 4] = b"PK\x03\x04";
 const LAYER_EXTENSIONS: [&str; 3] = [".usda", ".usdc", ".usd"];
 const DATA_ALIGNMENT: usize = 64;
@@ -24,7 +23,6 @@ pub(crate) fn is_layer_name(name: &str) -> bool {
         .any(|extension| lower.ends_with(extension))
 }
 
-/// Whether the bytes are a package and not a layer.
 pub(crate) fn is_archive(bytes: &[u8]) -> bool {
     ArchiveSnapshot::is_archive(bytes, |bytes| crate::detect::header(bytes).is_some())
 }
@@ -94,12 +92,10 @@ pub(crate) fn member_name(root_name: &str, asset: &str) -> Option<String> {
     Some(parts.join("/"))
 }
 
-/// Appends a little-endian `u16`.
 fn u16_le(out: &mut Vec<u8>, value: u16) {
     out.extend_from_slice(&value.to_le_bytes());
 }
 
-/// Appends a little-endian `u32`.
 fn u32_le(out: &mut Vec<u8>, value: u32) {
     out.extend_from_slice(&value.to_le_bytes());
 }
@@ -114,11 +110,8 @@ struct Admitted {
     name_len: u16,
     padding_len: u16,
     size: u32,
-    /// The archive end after the member's data.
     end: u32,
-    /// The central directory length with the member's header.
     central_len: u32,
-    /// The member count with the member.
     count: u16,
 }
 

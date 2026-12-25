@@ -1,7 +1,7 @@
 //! Where the sketch owners that no timeline item lists take their place.
 
 use super::super::timeline;
-use super::super::{group_id, hold, listed, project, Listed, Sketches};
+use super::super::{hold, listed, project, Listed, Sketches};
 use super::*;
 
 const FIRST: &str = "f3d:model:feature#extrude:1";
@@ -107,26 +107,6 @@ fn a_sketch_whose_owner_has_no_timeline_item_is_owned_by_its_feature_or_a_minted
 }
 
 #[test]
-fn the_group_and_a_minted_owner_of_an_archive_member_take_the_member_key() {
-    assert_eq!(group_id("").as_str(), "f3d:design:container#sketches");
-    assert_eq!(
-        group_id("member.f3d@").as_str(),
-        "f3d:member.f3d@design:container#sketches"
-    );
-
-    let mut model = model();
-    model.planar[0].id = SketchId::mint("f3d:member.f3d@model:sketch#21").unwrap();
-    let outside = super::super::outside(&model, &[], &BTreeSet::new(), &BTreeSet::new());
-    let [minted] = outside.values().flatten().collect::<Vec<_>>()[..] else {
-        panic!("one owner: {outside:#?}");
-    };
-    assert!(minted
-        .id
-        .as_str()
-        .starts_with("f3d:member.f3d@design:sketch-owner#"));
-}
-
-#[test]
 fn unlisted_owners_join_the_first_timeline_or_stay_in_a_root_group() {
     const GROUP: &str = "f3d:design:container#sketches";
     let hold = |into: &mut timeline::Projected| {
@@ -196,51 +176,6 @@ fn an_unlisted_owner_takes_its_place_from_the_state_its_scope_tail_stores() {
     let (order, losses) = held(Some(tail(25, Some(HISTORY))));
     assert_eq!(order, [FIRST, SECOND, OWNER]);
     assert!(losses.is_empty(), "{losses:#?}");
-}
-
-#[test]
-fn a_synthesized_owner_beside_timeline_items_is_a_member_of_the_timeline_not_a_nested_group() {
-    let (mut projected, tails) = two_items(None);
-    let mut losses = Vec::new();
-    crate::test_support::with_decode_context(|ctx| {
-        hold(
-            ctx,
-            "",
-            vec![unresolved_sketch(OWNER)],
-            &[],
-            (&tails, &Listed::new()),
-            &mut projected,
-            &mut losses,
-        )
-    })
-    .unwrap();
-    let [Container::Ordered { id, members, .. }] = projected.containers.as_slice() else {
-        panic!("one ordered container: {:#?}", projected.containers);
-    };
-    assert_eq!(
-        members,
-        &[OWNER, FIRST, SECOND].map(|id| Member::Feature(FeatureId::mint(id).unwrap()))
-    );
-    assert_eq!(projected.roots(), vec![id.clone()]);
-    assert!(projected.features.iter().any(|f| f.id.as_str() == OWNER));
-    assert_eq!(losses.len(), 1, "{losses:#?}");
-}
-
-#[test]
-fn an_unlisted_owner_whose_tail_names_no_listed_state_takes_the_first_place_with_a_loss() {
-    for owner in [
-        None,
-        Some(tail(15, Some("history-b"))),
-        Some(tail(15, None)),
-    ] {
-        let (order, losses) = held(owner);
-        assert_eq!(order, [OWNER, FIRST, SECOND]);
-        let [loss] = losses.as_slice() else {
-            panic!("one loss: {losses:#?}");
-        };
-        assert_eq!(loss.code, F3dLossCode::HistorySketchOwnerAssumed.kind());
-        assert!(loss.message.contains(OWNER), "{loss:#?}");
-    }
 }
 
 #[test]

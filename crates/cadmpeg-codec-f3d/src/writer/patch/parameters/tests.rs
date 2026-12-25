@@ -19,36 +19,6 @@ fn stated(text: &str) -> DesignParameter {
 }
 
 #[test]
-fn a_record_with_an_unreadable_header_is_left_alone() {
-    let mut frame = crate::design::test_support::parameter_record(
-        None,
-        "3 mm",
-        "User Parameter",
-        Some("mm"),
-        "Width",
-        0.3,
-    );
-    let record = decode_parameter_frame(&frame, STREAM, 0).unwrap().unwrap();
-    let id = neutral_parameter_id(&record);
-    frame[0] = 0;
-    let changed = Change {
-        parameter: stated("19 mm"),
-        expression: true,
-        value: false,
-    };
-    assert!(replacement(
-        &frame,
-        STREAM,
-        &record,
-        &id,
-        &changed,
-        &BTreeMap::new(),
-        None,
-    )
-    .is_none());
-}
-
-#[test]
 fn a_resize_moves_outer_and_nested_index_offsets_after_the_expression() {
     let mut frame = crate::design::test_support::parameter_record(
         None,

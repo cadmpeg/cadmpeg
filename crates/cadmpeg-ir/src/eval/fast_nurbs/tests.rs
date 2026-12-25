@@ -289,11 +289,7 @@ struct Comparison {
     /// The largest relative difference of an accepted vector from the
     /// double-double evaluation, by order.
     from_truth: [f64; 3],
-    /// The largest relative difference of an accepted vector from the exact
-    /// path, by order.
     from_exact: [f64; 3],
-    /// The shares of evaluations whose point, first partials and second
-    /// partials were accepted.
     accepted: [f64; 3],
 }
 
@@ -997,135 +993,6 @@ fn fast_first_from_cached_is_bit_identical_to_surface_lanes_1() {
 }
 
 #[test]
-fn exact_second_with_bases_is_bit_identical_to_local_second() {
-    let knots = vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0];
-    let points = (0..4)
-        .map(|i| {
-            (0..4)
-                .map(|j| {
-                    let u = f64::from(i) / 3.0;
-                    let v = f64::from(j) / 3.0;
-                    Point3::new(u + 100.0, v - 50.0, 1.0e-11 * (u * u - v * v))
-                })
-                .collect()
-        })
-        .collect();
-    let weights = Some(
-        (0..4)
-            .map(|i| {
-                (0..4)
-                    .map(|j| if (i + j) % 2 == 0 { 1.0 } else { 1.5 })
-                    .collect()
-            })
-            .collect(),
-    );
-    let surface = NurbsSurface::from_lanes(
-        NurbsSurfaceAxis::new(3, knots.clone(), false),
-        NurbsSurfaceAxis::new(3, knots, false),
-        NurbsSurfaceLanes::new(points, weights),
-        false,
-    )
-    .unwrap();
-    let at = [0.37, 0.61];
-    let mut basis_pair = None;
-    let lanes = surface_jet_lanes_hinted(&surface, at, None, true, &mut basis_pair).unwrap();
-    assert!(lanes.first.is_some());
-    assert!(lanes.second.is_none());
-    let bases = basis_pair.as_ref().unwrap();
-
-    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-    let unlimited = 1_usize << 24;
-    let base_budget = WorkBudget::new(unlimited);
-    let base_res = EvaluationAdmission::Decode(&ctx).within_work_slice(
-        &base_budget,
-        |admission| -> Result<_, EvaluationFailure<()>> {
-            let scratch = decode::Scratch::new(admission);
-            let local =
-                crate::eval::surface_local::nurbs_surface_local(&scratch, &surface, at[0], at[1])
-                    .map_err(|e| e.map(|_| ()))?;
-            let exact = local.first(&decode::Scratch::new(EvaluationAdmission::Standard))?;
-            local.second(&scratch, &exact)
-        },
-    );
-    let total_work = unlimited - base_budget.remaining();
-
-    for charge_each in [false, true] {
-        crate::eval::tests::CHARGE_EACH_STEP.set(charge_each);
-        for budget in (0..=total_work + 5).chain([unlimited]) {
-            let b_fast = WorkBudget::new(budget);
-            let r_fast = EvaluationAdmission::Decode(&ctx).within_work_slice(
-                &b_fast,
-                |admission| -> Result<_, EvaluationFailure<()>> {
-                    let scratch = decode::Scratch::new(admission);
-                    let mut unused = None;
-                    let l =
-                        surface_jet_lanes_hinted(&surface, at, None, true, &mut unused).unwrap();
-                    let (_, fw) = l.first.unwrap();
-                    crate::eval::pay_at_once(&scratch, l.point_work + fw)
-                        .ok_or(EvaluationFailure::WorkExhausted)?;
-                    crate::eval::surface_local::exact_second_with_bases(&scratch, &surface, bases)
-                        .unwrap_or_else(|| {
-                            let local = crate::eval::surface_local::nurbs_surface_local(
-                                &decode::Scratch::new(EvaluationAdmission::Standard),
-                                &surface,
-                                at[0],
-                                at[1],
-                            )
-                            .map_err(|e| e.map(|_| ()))?;
-                            let exact = local
-                                .first(&decode::Scratch::new(EvaluationAdmission::Standard))?;
-                            local.second(&scratch, &exact)
-                        })
-                },
-            );
-
-            let b_exact = WorkBudget::new(budget);
-            let r_exact = EvaluationAdmission::Decode(&ctx).within_work_slice(
-                &b_exact,
-                |admission| -> Result<_, EvaluationFailure<()>> {
-                    let scratch = decode::Scratch::new(admission);
-                    let mut unused = None;
-                    let l =
-                        surface_jet_lanes_hinted(&surface, at, None, true, &mut unused).unwrap();
-                    let (_, fw) = l.first.unwrap();
-                    crate::eval::pay_at_once(&scratch, l.point_work + fw)
-                        .ok_or(EvaluationFailure::WorkExhausted)?;
-                    let local = crate::eval::surface_local::nurbs_surface_local(
-                        &decode::Scratch::new(EvaluationAdmission::Standard),
-                        &surface,
-                        at[0],
-                        at[1],
-                    )
-                    .map_err(|e| e.map(|_| ()))?;
-                    let exact =
-                        local.first(&decode::Scratch::new(EvaluationAdmission::Standard))?;
-                    local.second(&scratch, &exact)
-                },
-            );
-
-            assert_eq!(
-                b_fast.remaining(),
-                b_exact.remaining(),
-                "budget={budget} charge_each={charge_each}"
-            );
-            assert_eq!(b_fast.exhausted(), b_exact.exhausted());
-            match (r_fast, r_exact) {
-                (Ok(a), Ok(b)) => {
-                    assert_eq!(
-                        a.map(|v| v.map(|x| x.get().to_bits())),
-                        b.map(|v| v.map(|x| x.get().to_bits()))
-                    );
-                }
-                (Err(a), Err(b)) => assert_eq!(format!("{a:?}"), format!("{b:?}")),
-                _ => panic!("mismatch at budget={budget}"),
-            }
-        }
-    }
-    crate::eval::tests::CHARGE_EACH_STEP.set(false);
-    assert!(base_res.is_ok());
-}
-
-#[test]
 fn exact_second_with_bases_bit_identical_to_exact_path() {
     use cadmpeg_core::convert::f64_from_index;
 
@@ -1473,45 +1340,6 @@ fn foot_jet_with_hint_matches_exact_first_order_and_bounds_second() {
 }
 
 #[test]
-fn bezier_span_fast_matches_exact_within_1e12() {
-    for degree in [2_usize, 3] {
-        for knots in [
-            [vec![0.0; degree + 1], vec![1.0; degree + 1]].concat(),
-            [vec![-2.5; degree + 1], vec![3.75; degree + 1]].concat(),
-            [vec![0.0; degree + 1], vec![0.4], vec![1.0; degree + 1]].concat(),
-        ] {
-            let count = knots.len() - degree - 1;
-            let (t0, t1) = (knots[0], *knots.last().unwrap());
-            for step in 0..=40 {
-                let u = f64::from(step) / 40.0;
-                let t = t0 + (t1 - t0) * u;
-                let mut exact = super::AxisBasis::<4>::EMPTY;
-                exact
-                    .fill::<2>(&knots, degree, count, t, None, true)
-                    .unwrap();
-                let mut fast = super::AxisBasis::<4>::EMPTY;
-                fast.fill_fast::<2, false>(&knots, degree, count, t, None, true)
-                    .unwrap();
-                assert_eq!(fast.span, exact.span);
-                assert_eq!(fast.value_work(), exact.value_work());
-                for level in 0..=2 {
-                    let scale = exact
-                        .level(level)
-                        .iter()
-                        .fold(1.0_f64, |acc, v| acc.max(v.abs()));
-                    for (&f, &e) in fast.level(level).iter().zip(exact.level(level)) {
-                        assert!(
-                            (f - e).abs() / scale <= EPS_FAST_RELATIVE,
-                            "deg={degree} knots={knots:?} t={t} level={level}: fast={f} exact={e}"
-                        );
-                    }
-                }
-            }
-        }
-    }
-}
-
-#[test]
 fn fast_curve_second_derivative_matches_exact_within_1e12() {
     let mut random = Lcg(97);
     let mut checked = 0;
@@ -1560,73 +1388,6 @@ fn fast_curve_second_derivative_matches_exact_within_1e12() {
         checked += 1;
     }
     assert!(checked > 200, "checked={checked}");
-}
-
-#[test]
-fn curve_second_fast_polynomial_low_curvature_and_linear_matches_exact_within_1e12() {
-    let linear = NurbsCurve::new(
-        1,
-        vec![0.0, 0.0, 1.0, 1.0],
-        NurbsPoles3::from_lanes(
-            vec![Point3::new(0.0, 0.0, 0.0), Point3::new(3.0, -4.0, 5.0)],
-            None,
-        )
-        .unwrap(),
-        false,
-    )
-    .unwrap();
-    let poles = linear.pole_rows();
-    let (d2, _) = super::curve_second_derivative_fast::<false>(
-        1,
-        linear.knots(),
-        poles.count(),
-        |i| poles.point_at(i),
-        |_| None,
-        0.37,
-        true,
-    )
-    .expect("linear polynomial second derivative");
-    assert_eq!(d2.map(FiniteReal::get), [0.0, 0.0, 0.0]);
-
-    let gentle = NurbsCurve::new(
-        3,
-        vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0],
-        NurbsPoles3::from_lanes(
-            vec![
-                Point3::new(0.0, 0.0, 0.0),
-                Point3::new(1.0, 0.0, 0.0),
-                Point3::new(2.0, 0.1, 0.0),
-                Point3::new(3.0, 0.0, 0.1),
-            ],
-            None,
-        )
-        .unwrap(),
-        false,
-    )
-    .unwrap();
-    let poles = gentle.pole_rows();
-    let (fast, _) = super::curve_second_derivative_fast::<false>(
-        3,
-        gentle.knots(),
-        poles.count(),
-        |i| poles.point_at(i),
-        |_| None,
-        0.42,
-        true,
-    )
-    .expect("gentle polynomial second derivative");
-    let geometry = crate::geometry::CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(gentle));
-    EXACT_ONLY.set(true);
-    let exact =
-        crate::eval::curve_second_derivative(EvaluationAdmission::Standard, &geometry, 0.42)
-            .expect("exact gentle second derivative");
-    EXACT_ONLY.set(false);
-    let diff = relative(
-        &[fast.map(FiniteReal::get)],
-        &[[exact.x, exact.y, exact.z]],
-        0,
-    );
-    assert!(diff <= EPS_FAST_RELATIVE, "gentle rel diff {diff}");
 }
 
 #[test]

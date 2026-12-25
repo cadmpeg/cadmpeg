@@ -291,8 +291,6 @@ impl SolvedGeometry {
         }
     }
 
-    /// The ends of a curve that has them. A circle and a whole ellipse start
-    /// and end at the parameter zero.
     pub(in crate::reader) fn ends(&self) -> Mapping<Option<[Point2; 2]>> {
         let EntityDefinition::Free(curve) = self.design()? else {
             return Ok(None);
@@ -355,33 +353,25 @@ pub(in crate::reader) enum LocusKind {
 
 #[derive(Debug, Clone, PartialEq)]
 pub(in crate::reader) enum Aligned {
-    /// A point of the sketch.
     Locus(Locus),
-    /// The model origin.
     Origin,
 }
 
-/// A vertex of the state before the sketch, in millimetres.
 #[derive(Debug, Clone, PartialEq)]
 pub(in crate::reader) struct ModelVertex {
     pub(in crate::reader) id: String,
     pub(in crate::reader) at: [f64; 3],
 }
 
-/// What one relation of a solved sketch states.
 #[derive(Debug, Clone, PartialEq)]
 pub(in crate::reader) enum Relation {
     Fixed {
         of: SketchEntityId,
     },
-    /// `of` is a line when `with` is absent; otherwise `of` and `with` are
-    /// two points that share the sketch's v coordinate.
     Horizontal {
         of: Locus,
         with: Option<Aligned>,
     },
-    /// `of` is a line when `with` is absent; otherwise `of` and `with` are
-    /// two points that share the sketch's u coordinate.
     Vertical {
         of: Locus,
         with: Option<Aligned>,
@@ -410,7 +400,6 @@ pub(in crate::reader) enum Relation {
         first: Locus,
         second: Locus,
     },
-    /// The point lies on the model origin, at `origin` in the sketch.
     OnOrigin {
         point: Locus,
         origin: [f64; 2],
@@ -419,25 +408,19 @@ pub(in crate::reader) enum Relation {
         point: Locus,
         carrier: SketchEntityId,
     },
-    /// The point lies on a vertex of the model the sketch is drawn on.
     OnModelVertex {
         point: Locus,
         vertex: ModelVertex,
-        /// The feature that made the vertex's body.
         maker: Option<FeatureId>,
     },
-    /// The point lies on the middle of a straight edge of the model the sketch is drawn on.
     AtModelMidpoint {
         point: Locus,
         edge: EdgeSample,
-        /// The feature that made the edge's body.
         maker: Option<FeatureId>,
     },
-    /// The middle of the line lies on the model origin, at the sketch origin.
     CenteredOnOrigin {
         line: SketchEntityId,
     },
-    /// `first` and `second` mirror each other about the line `axis`.
     Symmetric {
         first: Locus,
         second: Locus,
@@ -467,17 +450,13 @@ pub(in crate::reader) enum Relation {
         of: SketchEntityId,
         value: ParameterId,
     },
-    /// A stored constraint the reader does not read.
     Native,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub(in crate::reader) enum Operand {
-    /// A place on the sketch, with the row that names it where one does.
     Locus { locus: Locus, row: Option<Value> },
-    /// The dimension the parameter is.
     Dimension { value: ParameterId, angular: bool },
-    /// A row that states neither.
     Row(Value),
 }
 
@@ -517,7 +496,6 @@ impl SolvedSketch {
     }
 }
 
-/// The spline of `degree` over `knots` with the poles `points`.
 fn spline(degree: &Value, knots: &[Value], points: &[Point2]) -> Mapping<PcurveNurbs> {
     let degree = degree
         .as_u64()

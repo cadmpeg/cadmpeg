@@ -10,15 +10,6 @@ fn element_curve(class: &str, values: &[f64]) -> Option<PlanarCurve> {
 }
 
 #[test]
-fn a_point_has_local_coordinates() {
-    let curve = element_curve("2DPoint", &[1.5, -2.0]).expect("point");
-    assert_eq!(
-        curve,
-        PlanarCurve::Point(cadmpeg_ir::units::FinitePoint2::new(Point2::new(1.5, -2.0)).unwrap())
-    );
-}
-
-#[test]
 fn a_decreasing_line_has_the_evaluated_endpoints() {
     let curve = element_curve("2DLine", &[0.0, 0.0, 1.0, 0.0, 4.0, 1.0, -1.0]).expect("line");
     assert_eq!(

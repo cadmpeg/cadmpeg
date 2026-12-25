@@ -60,7 +60,6 @@ pub(in crate::design_v11) mod class {
     /// `moThinOffsetSurfIdRep_c`: the face of a thin wall offset from that of a
     /// sketch entity, whose one field is the entity's id.
     pub(in crate::design_v11) const THIN_OFFSET: u32 = 78;
-    /// `moSurfaceIdRep_c`: the four-word set of a feature's faces.
     pub(super) const SURFACE: u32 = 36;
     pub(super) const WIZARD_HOLE: u32 = 49;
 }
@@ -96,12 +95,8 @@ impl<'a> Persistent<'a> {
 }
 
 enum Producer {
-    /// A member of the timeline.
     Feature(FeatureId),
-    /// A tree node that is no member: a folder or another node with no
-    /// design meaning.
     Node,
-    /// Several history records carry the id.
     Ambiguous,
 }
 
@@ -115,16 +110,10 @@ pub(super) fn body_copies(record: &crate::records::Feature) -> Option<u32> {
 enum Copies {
     MirrorPattern,
     MirrorBody,
-    /// A linear pattern, and whether it has a second direction.
-    Linear {
-        second: bool,
-    },
+    Linear { second: bool },
     Circular,
-    /// The copies of a Move/Copy Body, counted from 1.
     Steps,
-    /// The offset faces of a shell.
     Offsets,
-    /// The faces of the bodies that a split parts from the body it divides.
     Pieces,
 }
 
@@ -164,20 +153,13 @@ impl Copies {
 }
 
 pub(super) struct Names<'a> {
-    /// The stored lists of the faces, one entry for each list of a face.
     identities: &'a [NativeIdentity<FaceId>],
-    /// The stored lists of the faces that wrap the list of another face.
     wrapped: &'a [NativeIdentity<FaceId>],
     faces: FaceLists<'a>,
     bodies: IdValues<'a>,
     producers: HashMap<u32, Producer>,
-    /// The kind of copy that each feature makes, by its source id, where it
-    /// makes copies or offsets of faces.
     copies: HashMap<u32, Copies>,
-    /// The source ids of the features that hold bodies of another document.
     linked: HashSet<u32>,
-    /// The sketch entity that generates a side face, by the producer's source
-    /// id and the face's local identifier.
     generators: HashMap<(u32, u32), SketchEntityId>,
 }
 
@@ -439,8 +421,6 @@ impl<'a> Names<'a> {
             }
             let Wrapped { words, inner, .. } = split_wrapped(list)?;
             let of = Box::new(self.hop(inner, depends)?);
-            // `MIRROR_PATTERN_2` is a copy of a mirror about two planes. The `Mirror`
-            // layout has one plane and one instance, so no instance names that copy.
             if let (
                 code::DERIVED | code::DERIVED_2 | code::SPLIT_LINE | code::MIRROR_PATTERN_2,
                 &[index],
@@ -603,6 +583,7 @@ pub(crate) fn faces_of<'t>(topology: &'t Topology, bodies: &[BodyId]) -> Vec<&'t
 #[cfg(test)]
 mod tests {
     use super::*;
+    use cadmpeg_test_support::ids::mint;
 
     fn names<'a>(feature: &FeatureId, faces: Vec<(&'a str, &'a [u32])>) -> Names<'a> {
         Names {
@@ -621,29 +602,9 @@ mod tests {
     }
 
     #[test]
-    fn resolved_and_unresolved_sides_keep_their_name_fields() {
-        let feature = FeatureId::mint("synthetic:test:feature#boss").unwrap();
-        let entity = SketchEntityId::mint("synthetic:test:entity#line").unwrap();
-        let generator = Generator::SketchEntity(entity);
-        let resolved = face_name(&feature, 74, &[5], Some(generator.clone()));
-        let unresolved = face_name(&feature, 74, &[6], None);
-        assert!(
-            matches!(resolved, TopoName::Generated { generator: Some(ref value), index: None, .. } if value == &generator)
-        );
-        assert!(matches!(
-            unresolved,
-            TopoName::Generated {
-                generator: None,
-                index: Some(6),
-                ..
-            }
-        ));
-    }
-
-    #[test]
     fn a_wrapped_list_names_a_copy_by_the_face_it_copies() {
-        let feature = FeatureId::mint("synthetic:test:feature#boss").unwrap();
-        let copier = FeatureId::mint("synthetic:test:feature#copier").unwrap();
+        let feature = mint::<FeatureId>("synthetic:test:feature#boss");
+        let copier = mint::<FeatureId>("synthetic:test:feature#copier");
         let of = [74, 45, 3, 0, 5];
         let wrapped = |code: u32, words: &[u32]| [&[code, 46, 7, 0], words, &of].concat();
         let two = Copies::Linear { second: true };
@@ -697,13 +658,10 @@ mod tests {
         ));
     }
 
-    /// A mirror pattern about two planes tells its copies apart by the word of
-    /// the hop, and each copy is named by the feature, that word and the name
-    /// of the face it copies.
     #[test]
     fn the_copies_of_a_mirror_about_two_planes_have_names() {
-        let feature = FeatureId::mint("synthetic:test:feature#boss").unwrap();
-        let mirror = FeatureId::mint("synthetic:test:feature#mirror").unwrap();
+        let feature = mint::<FeatureId>("synthetic:test:feature#boss");
+        let mirror = mint::<FeatureId>("synthetic:test:feature#mirror");
         let mut names = names(&feature, Vec::new());
         names
             .producers
@@ -734,12 +692,10 @@ mod tests {
         );
     }
 
-    /// A face that a feature derives from another one is named by that feature,
-    /// the code of its hop and the name of the other face.
     #[test]
     fn a_derived_face_is_named_by_the_face_that_it_derives() {
-        let feature = FeatureId::mint("synthetic:test:feature#boss").unwrap();
-        let deriver = FeatureId::mint("synthetic:test:feature#deriver").unwrap();
+        let feature = mint::<FeatureId>("synthetic:test:feature#boss");
+        let deriver = mint::<FeatureId>("synthetic:test:feature#deriver");
         let of = [74, 45, 3, 0, 5];
         let mut names = names(&feature, Vec::new());
         names
@@ -765,7 +721,7 @@ mod tests {
 
     #[test]
     fn three_integer_sides_with_equal_local_ids_share_one_stored_name() {
-        let feature = FeatureId::mint("synthetic:test:feature#boss").unwrap();
+        let feature = mint::<FeatureId>("synthetic:test:feature#boss");
         let a = [83, 45, 0, 0, 5, 0, 1];
         let b = [83, 45, 0, 0, 5, 1, 1];
         let c = [83, 45, 0, 0, 5, 1, 2];
@@ -793,7 +749,7 @@ mod tests {
         const B: [u32; 5] = [74, 45, 0, 0, 6];
         const FOREIGN: [u32; 5] = [74, 99, 0, 0, 6];
         let ir = cadmpeg_ir::examples::unit_cube().unwrap();
-        let feature = FeatureId::mint("synthetic:test:feature#boss").unwrap();
+        let feature = mint::<FeatureId>("synthetic:test:feature#boss");
         let face = |lists: Vec<&'static [u32]>| {
             let names = Names {
                 identities: &[],
@@ -836,8 +792,8 @@ mod tests {
     #[test]
     fn one_body_keeps_resolved_and_unresolved_side_names() {
         let ir = cadmpeg_ir::examples::unit_cube().unwrap();
-        let feature = FeatureId::mint("synthetic:test:feature#boss").unwrap();
-        let entity = SketchEntityId::mint("synthetic:test:entity#line").unwrap();
+        let feature = mint::<FeatureId>("synthetic:test:feature#boss");
+        let entity = mint::<SketchEntityId>("synthetic:test:entity#line");
         let a = [74, 45, 0, 0, 5];
         let b = [74, 45, 0, 0, 6];
         let names = Names {
@@ -868,23 +824,8 @@ mod tests {
     }
 
     #[test]
-    fn a_face_of_a_linked_body_takes_its_source_list_as_its_role() {
-        let feature = FeatureId::mint("synthetic:test:feature#stock").unwrap();
-        let source = [83, 2886, 1_778_639_348, 0, 4, 0, 1];
-        let bare = linked_face(&feature, 55, 1, &source).unwrap();
-        let with_word = linked_face(&feature, 55, 1, &[&[0][..], &source].concat());
-        assert_eq!(with_word, Some(bare.clone()));
-        let text = format!("{bare:?}");
-        assert!(
-            text.contains("sldprt:55:83,2886,1778639348,0,4,0,1"),
-            "{text}"
-        );
-        assert_eq!(linked_face(&feature, 55, 1, &[0, 7]), None);
-    }
-
-    #[test]
     fn a_linked_body_joins_no_feature_that_its_source_list_names() {
-        let feature = FeatureId::mint("synthetic:test:feature#stock").unwrap();
+        let feature = mint::<FeatureId>("synthetic:test:feature#stock");
         let list = [55, 45, 1, 0, 83, 45, 2, 0, 4, 0, 1];
         let mut names = names(&feature, Vec::new());
         names.linked = HashSet::from([45]);

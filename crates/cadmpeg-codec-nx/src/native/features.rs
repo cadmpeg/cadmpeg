@@ -127,11 +127,6 @@ pub(super) struct FeatureOperationLabel {
     pub(super) source_offset: u64,
 }
 
-/// Return operation labels in neutral construction-history order.
-///
-/// Each feature-history section stores its operation records newest first. The
-/// native label arena retains that source order, but neutral dependencies and
-/// feature ordinals use oldest-first construction order within each section.
 pub(super) fn feature_operation_chronological_labels(
     labels: &[FeatureOperationLabel],
 ) -> Vec<&FeatureOperationLabel> {
@@ -515,11 +510,8 @@ pub(super) struct OperationStores<'a>(BTreeMap<&'a str, OperationStore<'a>>);
 
 #[derive(Clone, Copy)]
 enum OperationStore<'a> {
-    /// No input block names a store.
     Unnamed,
-    /// Every named store is this one.
     Unique(&'a str),
-    /// The input blocks name several stores.
     Ambiguous,
 }
 
@@ -702,14 +694,12 @@ pub(super) struct FeatureInputColumnRowUse {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum FeatureInputColumnTargetRow {
-    /// Linked-index row grammar.
     Linked {
         leading_index: u32,
         leading_index_source_offset: u64,
         discriminator: crate::om::discriminators::LinkedIndexDiscriminator,
         flag: crate::om::discriminators::LinkedIndexFlag,
     },
-    /// Target-index row grammar.
     Target,
 }
 
@@ -1936,7 +1926,6 @@ pub(super) struct FeatureSketchConstructionInputs {
 }
 
 impl FeatureSketchConstructionInputs {
-    /// The blocks of the construction payload, in payload order.
     fn block_ids(&self) -> impl Iterator<Item = &String> {
         self.members
             .iter()
@@ -1944,7 +1933,6 @@ impl FeatureSketchConstructionInputs {
             .chain(std::iter::once(&self.terminal_data_block))
     }
 
-    /// The id of the construction payload that joins the blocks.
     fn payload_id(&self) -> String {
         self.id.replacen(
             "sketch-construction-inputs",
@@ -3806,7 +3794,6 @@ fn assign_operation_header_identities(
     }
 }
 
-/// The key of a native record id, which the ids of its children repeat.
 fn history_key(id: &str) -> &str {
     id.rsplit_once('#').map_or("unknown", |(_, key)| key)
 }
@@ -4320,13 +4307,6 @@ fn body_history_partition_stream(
         .copied()
 }
 
-/// Resolve body-write GROUP nodes only inside their complete body-history unit.
-///
-/// A plain cached-body binding belongs to the next partition only when every
-/// intervening compressed stream is another completely bound plain image and
-/// the run has one terminal role-16 binding. GROUP records from other
-/// partition-local namespaces never participate, even when their node IDs are
-/// equal.
 pub(super) fn feature_operation_body_partition_uses(
     writes: &[FeatureOperationBodyWrite],
     image_uses: &[FeatureOperationBodyImageSegmentUse],
@@ -5544,10 +5524,6 @@ pub(super) fn feature_datum_csys_payloads(
     Ok(output)
 }
 
-/// Shared body for construction-payload frame extractors. Joins the blocks
-/// that `block_ids` names for each payload, scans the bytes once, and lets each
-/// family build its record of each hit, numbered in scan order. A record that
-/// `build` leaves out keeps its number unused.
 fn construction_payload_frames<'a, P, I, S, R>(
     container: &Container,
     payloads: &'a [P],
@@ -5575,7 +5551,6 @@ where
     Ok(output)
 }
 
-/// One string that a reconstructed payload holds.
 struct PayloadString {
     id: String,
     ordinal: u32,
@@ -5584,9 +5559,6 @@ struct PayloadString {
     source_offset: u64,
 }
 
-/// [`construction_payload_frames`] for the strings of payloads, which `scan`
-/// returns with their payload offsets. `payload_id` names the payload that
-/// owns their ids.
 fn construction_payload_strings<'a, P, I, R>(
     container: &Container,
     payloads: &'a [P],
@@ -5621,7 +5593,6 @@ where
     )
 }
 
-/// The printable strings of a joined payload.
 fn printable_strings(bytes: &[u8]) -> Vec<(usize, String)> {
     crate::om::string_values(bytes, 0)
         .into_iter()
@@ -5629,15 +5600,12 @@ fn printable_strings(bytes: &[u8]) -> Vec<(usize, String)> {
         .collect()
 }
 
-/// What owns one name of a reconstructed payload, and the id of the name.
 struct PayloadNameOwner {
     id: String,
     operation_label: String,
     construction_payload: String,
 }
 
-/// [`construction_payload_frames`] for the compact-code name fields of
-/// payloads. `owner` states the owner of the name with a number.
 fn construction_payload_names<'a, P, I>(
     container: &Container,
     payloads: &'a [P],
@@ -5678,7 +5646,6 @@ where
     )
 }
 
-/// Decode exact scalar-pair frames from reconstructed datum-CSYS payloads.
 pub(super) fn feature_datum_csys_payload_scalar_pairs(
     container: &Container,
     payloads: &[FeatureDatumCsysPayload],

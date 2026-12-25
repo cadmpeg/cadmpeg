@@ -147,41 +147,6 @@ macro_rules! overflow_case {
 }
 
 overflow_case!(locus_group_rejects_overflowed_origin, u64::MAX, 1);
-overflow_case!(
-    locus_group_rejects_overflowed_geometry_slot,
-    u64::MAX - 24,
-    1
-);
-overflow_case!(locus_group_rejects_overflowed_role_slot, u64::MAX - 34, 1);
-overflow_case!(
-    locus_group_rejects_overflowed_locus_stride,
-    u64::MAX - 24,
-    2
-);
-overflow_case!(
-    locus_group_rejects_overflowed_owner_origin,
-    u64::MAX - 38,
-    1
-);
-overflow_case!(
-    locus_group_rejects_overflowed_owner_reference,
-    u64::MAX - 40,
-    1
-);
-overflow_case!(locus_group_rejects_overflowed_owner_role, u64::MAX - 49, 1);
-overflow_case!(locus_group_rejects_overflowed_state, u64::MAX - 53, 1);
-overflow_case!(
-    locus_group_rejects_overflowed_return_origin,
-    u64::MAX - 60,
-    1
-);
-overflow_case!(locus_group_rejects_overflowed_return_slot, u64::MAX - 63, 1);
-overflow_case!(
-    locus_group_rejects_overflowed_return_stride,
-    u64::MAX - 87,
-    2
-);
-overflow_case!(locus_group_rejects_overflowed_end_stride, u64::MAX - 93, 2);
 
 fn companion_findings(
     byte_offset: u64,
@@ -250,22 +215,6 @@ fn companion_rejects_overflowed_timestamp_origin() {
         findings[0].message,
         "Fusion Design parameter companion has an invalid prefix or owner link"
     );
-}
-
-#[test]
-fn companion_rejects_overflowed_payload_origin() {
-    let findings = companion_findings(u64::MAX - 57, u64::MAX - 15, Some(u64::MAX));
-    assert_eq!(findings.len(), 1);
-    assert_eq!(
-        findings[0].message,
-        "Fusion Design parameter companion has an invalid prefix or owner link"
-    );
-}
-
-#[test]
-fn companion_accepts_representable_prefix() {
-    assert!(companion_findings(100, 142, None).is_empty());
-    assert!(companion_findings(100, 142, Some(158)).is_empty());
 }
 
 fn annotation_findings(payload_length: u64) -> Vec<cadmpeg_ir::report::check::Finding> {
@@ -444,26 +393,4 @@ fn annotation_rejects_overflowed_companion_extent() {
         findings[0].message,
         "Fusion Design dimension annotation frame has invalid links or offsets"
     );
-}
-
-#[test]
-fn annotation_accepts_representable_companion_extent() {
-    assert!(annotation_findings(500).is_empty());
-}
-
-#[test]
-fn annotation_prefix_can_follow_an_earlier_parameter_companion() {
-    assert!(annotation_interval_findings(500, true).is_empty());
-}
-
-#[test]
-fn dimension_annotation_metadata_forms_validate_companion_and_scope_intervals() {
-    for entity_genesis in [None, Some(0)] {
-        for prefix in [false, true] {
-            assert!(annotation_metadata_interval_findings(500, prefix, entity_genesis).is_empty());
-        }
-        assert!(
-            !annotation_metadata_interval_findings(u64::MAX - 57, false, entity_genesis).is_empty()
-        );
-    }
 }

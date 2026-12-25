@@ -128,8 +128,6 @@ fn an_iges_line_without_a_range_keeps_its_form() {
     }
 }
 
-/// A line whose step overflows has no second point that states its
-/// direction, so it stays out and is named.
 #[test]
 fn a_line_whose_points_do_not_state_its_direction_stays_out() {
     let (_, losses) = write(

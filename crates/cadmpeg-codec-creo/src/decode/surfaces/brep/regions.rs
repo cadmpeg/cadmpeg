@@ -39,7 +39,6 @@ struct CircularArc {
 }
 
 struct OuterRegion {
-    /// The boundary, each edge in the direction of the ring.
     edges: Vec<PlanarSegment>,
     bounds: [[f64; 2]; 2],
 }
@@ -91,7 +90,6 @@ fn projected_ring(
 }
 
 impl CircularArc {
-    /// The sign of the turn from the first end over the middle.
     fn turn(&self) -> f64 {
         let center = self.circle.0;
         let [first, middle] = [self.endpoints[0], self.midpoint]
@@ -99,7 +97,6 @@ impl CircularArc {
         first[0].mul_add(middle[1], -first[1] * middle[0]).signum()
     }
 
-    /// The arc from its first end to its second.
     fn segment(&self, radius: PositiveLength) -> PlanarSegment {
         let center = self.circle.0;
         let start = (self.endpoints[0][1] - center[1]).atan2(self.endpoints[0][0] - center[0]);

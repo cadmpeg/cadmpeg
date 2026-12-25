@@ -33,21 +33,13 @@ use crate::value::{Point, Quantity, Scalar};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Gap {
-    /// The target names no bodies of the document.
     TargetUnresolved,
-    /// The target is a state of the design, not the current geometry.
     TargetState,
-    /// The target definition has child occurrences.
     TargetAssembly,
-    /// A centroid has no member body, or its members weigh nothing.
     NoMembers,
-    /// A wetted area covers a body with a void shell.
     VoidShell,
-    /// The measurement reports no such quantity for a member body.
     NotReported,
-    /// Aggregation cannot produce a finite value and error allowance.
     AggregateUnavailable,
-    /// A geometry-level target has a different geometry class.
     GeometryClass,
 }
 
@@ -95,8 +87,6 @@ pub(crate) struct ResolvedDeclared<'ir> {
     pub(crate) scope: BTreeSet<&'ir str>,
 }
 
-/// Resolve each declared measure of `ir` to its member bodies and collect the
-/// union of body ids that must be measured.
 pub(crate) fn resolve_declared(ir: &CadIr) -> ResolvedDeclared<'_> {
     let mut bodies: FastMap<&str, &Body> = fast_map_with_capacity(ir.geometry.bodies.len());
     for body in &ir.geometry.bodies {

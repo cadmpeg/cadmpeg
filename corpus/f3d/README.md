@@ -424,6 +424,15 @@ Built through the Fusion API in Fusion `2706.1.17` for the width and the miter f
 
 Built through the Fusion API in Fusion `2706.1.17` from a `60 × 40 × 2 mm` plate converted to sheet metal. `rip_between_points.f3d` cuts the plate with a `1 mm` gap from the edge at x = 0 mm, `5 mm` from its end at y = 40 mm, to the edge at x = 60 mm at y = 0 mm. It yields `2 bodies` of `2031.11 mm³` and `2630.54 mm³`. `corner_closure_square_relief.f3d` has a `15 mm` edge flange at x = 60 mm and another at y = 40 mm, and a Corner Closure between them with a `6 mm` square corner relief. It yields `1 body` of `7949.34 mm³`.
 
+### Unfolds
+
+Built through the Fusion API in Fusion `2706.1.17` from a `60 × 40 × 2 mm` plate converted to sheet metal, with a `20 mm` edge flange at x = 0 mm and another at x = 60 mm.
+
+| File | Stationary face | Bends | Volume (mm³) |
+| --- | --- | --- | ---: |
+| `unfold_one_bend.f3d` | top of the plate | x = 60 mm | `8098.90` |
+| `unfold_from_wall.f3d` | inner face of the wall at x = 62 mm | both | `8083.82` |
+
 ### Ribs and webs
 
 Built through the Fusion API in Fusion `2706.1.17` for the curve list of a `Rib` or `Web` scope (DR-1250). Each wall is symmetric and grows to the next material. Every fixture yields `1 body`.

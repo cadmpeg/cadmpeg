@@ -52,11 +52,8 @@ const EXPRESSION_MACROS: &[&str] = &[
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum TreeKind {
-    /// A `macro_rules!` body.
     Definition,
-    /// The input of a macro call.
     Call,
-    /// An attribute, which a derive or attribute macro reads.
     Attribute,
 }
 

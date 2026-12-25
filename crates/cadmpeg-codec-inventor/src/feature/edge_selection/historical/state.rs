@@ -26,15 +26,10 @@ const MAX_INPUT_STATE_WORK: usize = 1 << 22;
 const WINDOW_DEPTH: usize = 4;
 
 struct Attribute {
-    /// Entity slot of the attribute record.
     slot: i64,
-    /// Revision identifier of the attribute record.
     revision: i64,
-    /// Selector source index and key that the attribute names.
     pair: (u32, u32),
-    /// Entity slot of the edge record that the attribute names.
     owner: i64,
-    /// The stored qualifier of the attribute.
     qualifier: i64,
 }
 

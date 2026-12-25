@@ -4,6 +4,7 @@ use super::*;
 use crate::test_support::tessellation::open_top_mesh;
 use cadmpeg_ir::document::{CadIr, Topology};
 use cadmpeg_ir::math::Point3;
+use cadmpeg_test_support::ids::mint;
 use std::collections::HashSet;
 
 fn model() -> CadIr {
@@ -159,7 +160,7 @@ fn mesh_work_counts_each_face_and_triangle_vertex() {
     use cadmpeg_ir::tessellation::{Tessellation, TessellationId, TessellationMesh};
     let mut ir = model();
     let mut mesh = Tessellation::new(
-        TessellationId::mint("synthetic:travel:mesh#shared").unwrap(),
+        mint::<TessellationId>("synthetic:travel:mesh#shared"),
         TessellationMesh::List {
             vertices: vec![
                 Point3::new(0.0, 0.0, 0.0),

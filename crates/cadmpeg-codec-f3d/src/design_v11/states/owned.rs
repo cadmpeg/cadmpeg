@@ -43,11 +43,7 @@ impl Owned<'_> {
 #[derive(Default)]
 pub(super) struct Items<'a> {
     owned: HashMap<(&'a str, u64), Vec<Owned<'a>>>,
-    /// The items that create the component of a scope, by stream and record
-    /// index.
     creating: HashSet<(&'a str, u64)>,
-    /// The scopes, by stream and record index, that an item would own if the
-    /// document did not link them to another item.
     left: HashSet<(&'a str, u64)>,
     pub(super) unread: BTreeMap<usize, String>,
 }

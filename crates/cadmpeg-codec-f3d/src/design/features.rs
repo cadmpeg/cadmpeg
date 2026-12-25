@@ -57,9 +57,6 @@ pub(crate) fn ordinals<'a>(
     order
 }
 
-/// The feature of each scope that `ordinals` positions, in the order of
-/// `scopes`. A linked scope that repeats the operation of a timeline item
-/// takes the name and the suppression of the item.
 pub(crate) fn read<'a>(
     scopes: &'a [DesignParameterScope],
     ordinals: &ScopeOrder<'_>,
@@ -104,8 +101,6 @@ pub(crate) fn read<'a>(
         .collect()
 }
 
-/// The timeline item of each linked scope of `scopes` that repeats the
-/// operation of the item, by scope id.
 fn leaders<'a>(
     scopes: &'a [DesignParameterScope],
     ordinals: &ScopeOrder<'_>,
@@ -127,8 +122,6 @@ fn leaders<'a>(
         .collect()
 }
 
-/// The features of the linked scopes that repeat the operation of each
-/// timeline item, by the feature of the item.
 pub(crate) fn linked_features(
     scopes: &[DesignParameterScope],
     ordinals: &ScopeOrder<'_>,
@@ -146,7 +139,6 @@ pub(crate) fn linked_features(
     linked
 }
 
-/// The ids of the scopes that are features of a timeline.
 pub(crate) fn scope_ids(
     scopes: &[DesignParameterScope],
     timelines: &[DesignFeatureTimeline],
@@ -267,10 +259,6 @@ pub(crate) fn item_suppressed(
         .unwrap_or_else(|| scope.is_some_and(|scope| suppressed(scope, &mut Vec::new())))
 }
 
-/// Whether a scope of this family whose tail stores no timeline state and whose
-/// current and preceding history-state identities are null is suppressed. An
-/// active scope of these families changes ASM topology and carries both
-/// identities.
 fn stateless_scope_is_suppressed(family: DesignFeatureFamily) -> bool {
     matches!(
         family,
