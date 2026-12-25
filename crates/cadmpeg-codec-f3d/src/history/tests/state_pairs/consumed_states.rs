@@ -2,13 +2,13 @@
 //! Scope history binding through the scope that continues from a state.
 
 use crate::history::scope_histories::bind_scope_histories;
-use crate::history_records::{AsmDeltaState, AsmHistoricalTopology, AsmHistory};
-use crate::records::entity_header::DesignFeatureTimeline;
-use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use cadmpeg_f3d_native::history_records::{AsmDeltaState, AsmHistoricalTopology, AsmHistory};
+use cadmpeg_f3d_native::records::entity_header::DesignFeatureTimeline;
+use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 
 const STREAM: &str = "f3d:Design/BulkStream.dat";
 
-fn history(source: &str, chain: &[i64]) -> crate::history_records::AsmHistory {
+fn history(source: &str, chain: &[i64]) -> cadmpeg_f3d_native::history_records::AsmHistory {
     let id = format!("f3d:asset/Breps.BlobParts/BREP.{source}.smbh:asm-history#1");
     let states = chain
         .iter()

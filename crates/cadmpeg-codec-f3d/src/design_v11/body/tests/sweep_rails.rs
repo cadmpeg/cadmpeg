@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
-use crate::records::feature::extrude::DesignExtrudeOperation;
-use crate::records::feature::path_features::{
+use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
+use cadmpeg_f3d_native::records::feature::path_features::{
     DesignSweepConstruction, DesignSweepOrientation, DesignSweepProfileScaling,
 };
-use crate::records::feature::scope::DesignSweepScope;
+use cadmpeg_f3d_native::records::feature::scope::DesignSweepScope;
 use cadmpeg_ir::design::ops::swept::ScalingLaw;
 
 #[test]

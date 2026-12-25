@@ -2,8 +2,8 @@
 //! Validation of path feature operand roles.
 
 use super::{design_stream, push_constant_finding, Ctx};
-use crate::records;
-use crate::records::topology::extrude_selection::DesignOperandRole;
+use cadmpeg_f3d_native::records;
+use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
 use cadmpeg_ir::report::check::{Check, Finding};
 
 pub(super) fn is_path_seed_group(
@@ -54,7 +54,7 @@ pub(super) fn validate_path_feature_operand_roles(ctx: &Ctx, findings: &mut Vec<
         let unclosed = unclosed.as_slice();
         let valid = match &scope.payload() {
             records::feature::scope::DesignScopePayload::Revolve(Some(
-                crate::records::feature::path_features::DesignRevolveConstruction {
+                cadmpeg_f3d_native::records::feature::path_features::DesignRevolveConstruction {
                     operation,
                     travel,
                     angle_record_index,

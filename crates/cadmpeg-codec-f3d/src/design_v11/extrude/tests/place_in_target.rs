@@ -4,7 +4,7 @@
 use super::direction_to_target::with_plane;
 use super::*;
 use crate::design_v11::hole::tests::body_recipe;
-use crate::records::feature::extrude::DesignExtrudeTargetWords;
+use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeTargetWords;
 
 const ASSUMED: F3dLossCode = F3dLossCode::FeatureExtrudeTargetWordAssumed;
 

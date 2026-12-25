@@ -2,12 +2,14 @@
 
 use super::{group, scope, Document, Stated};
 use crate::loss::F3dLossCode;
-use crate::records::feature::extrude::DesignExtrudeOperation;
-use crate::records::feature::path_features::{
+use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
+use cadmpeg_f3d_native::records::feature::path_features::{
     DesignStoredFlag, DesignSweepConstruction, DesignSweepOrientation,
 };
-use crate::records::feature::scope::{DesignFeatureKind, DesignScopePayloadMut, DesignSweepScope};
-use crate::records::topology::extrude_selection::DesignOperandRole;
+use cadmpeg_f3d_native::records::feature::scope::{
+    DesignFeatureKind, DesignScopePayloadMut, DesignSweepScope,
+};
+use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::options::{BodyForm, NativeOption};
@@ -156,7 +158,7 @@ fn inserting_document(operation: DesignExtrudeOperation, closed: bool, read: boo
         }
     });
     edit(&mut history, 1, |topology, _| {
-        *topology = crate::history_records::AsmHistoricalTopology::default();
+        *topology = cadmpeg_f3d_native::history_records::AsmHistoricalTopology::default();
     });
     document.records.histories.push(history);
     document
@@ -192,7 +194,7 @@ fn a_sweep_without_a_current_body_takes_the_form_of_the_bodies_it_inserts() {
 }
 
 fn with_wire_body(mut document: Document, alone: bool) -> Document {
-    use crate::history_records::{AsmHistoricalRelation, AsmHistoricalTopology};
+    use cadmpeg_f3d_native::history_records::{AsmHistoricalRelation, AsmHistoricalTopology};
 
     let relation = |owner_ref, member_refs| AsmHistoricalRelation {
         owner_ref,

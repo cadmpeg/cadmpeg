@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::records::feature::scope::DesignScopePayload;
 use crate::test_support::pipe::{Config, Fixture, Layout, References, SectionFrame};
+use cadmpeg_f3d_native::records::feature::scope::DesignScopePayload;
 
 #[test]
 fn pipe_point_input_count_rejects_an_unbounded_run() {

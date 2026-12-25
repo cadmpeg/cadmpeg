@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::exact_path_feature_construction;
-use crate::records::feature::extrude::DesignExtrudeOperation;
-use crate::records::feature::path_features::DesignPathFeatureConstruction;
-use crate::records::feature::scope::DesignParameterScope;
 use crate::test_support::indexed_header;
 use cadmpeg_core::decode::u64_from_index;
+use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
+use cadmpeg_f3d_native::records::feature::path_features::DesignPathFeatureConstruction;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 
 mod stored_flags;
 
@@ -30,23 +30,26 @@ fn two_lane_sweep_scope_from_corpus_admits_exact_along_and_against_distances() {
     let records = crate::design::test_support::indexed_record_offsets_for_test(&bytes);
     let mut scope = DesignParameterScope::try_empty(
         "f3d:FusionAssetName[Active]/Design1/BulkStream.dat:design-parameter-scope#97558",
-        crate::records::feature::scope::DesignFeatureKind::Sweep,
+        cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Sweep,
         97558,
     )
     .unwrap();
     scope.class_tag =
-        crate::records::references::DesignClassTag::try_from("372".to_owned()).unwrap();
+        cadmpeg_f3d_native::records::references::DesignClassTag::try_from("372".to_owned())
+            .unwrap();
     scope.paired_class_tag =
-        crate::records::references::DesignClassTag::try_from("260".to_owned()).unwrap();
+        cadmpeg_f3d_native::records::references::DesignClassTag::try_from("260".to_owned())
+            .unwrap();
     scope
         .try_edit(|draft| {
             draft.byte_offset = 1_148_744;
             draft.frame_length = 433;
             draft.reference_count_offset = draft.byte_offset + 9;
             draft.paired_byte_offset = draft.byte_offset + draft.frame_length;
-            draft.reference_members = crate::records::identity::ReferenceRun::unlocated(vec![
-                97559, 97562, 97566, 97569, 97573, 97576, 97580, 97583, 97586,
-            ]);
+            draft.reference_members =
+                cadmpeg_f3d_native::records::identity::ReferenceRun::unlocated(vec![
+                    97559, 97562, 97566, 97569, 97573, 97576, 97580, 97583, 97586,
+                ]);
             draft.layout_fixture_references();
             draft.layout_fixture_tail();
         })
@@ -57,7 +60,7 @@ fn two_lane_sweep_scope_from_corpus_admits_exact_along_and_against_distances() {
     assert_eq!(
         construction,
         DesignPathFeatureConstruction::Sweep(
-            crate::records::feature::path_features::DesignSweepConstruction {
+            cadmpeg_f3d_native::records::feature::path_features::DesignSweepConstruction {
                 profile_scaling: None,
                 operation: DesignExtrudeOperation::Join,
                 operation_offset: 1_148_765,
@@ -68,7 +71,7 @@ fn two_lane_sweep_scope_from_corpus_admits_exact_along_and_against_distances() {
                 record_indexes: vec![97580, 97583],
                 value_offsets: vec![1_152_647, 1_152_971],
                 orientation: Some(
-                    crate::records::feature::path_features::DesignSweepOrientation {
+                    cadmpeg_f3d_native::records::feature::path_features::DesignSweepOrientation {
                         value: 2,
                         offset: 1_148_853,
                     }
@@ -109,9 +112,10 @@ fn a_standard_two_lane_sweep_reads_its_lanes_between_null_references() {
         let mut scope = six_lane_sweep_scope();
         scope
             .try_edit(|draft| {
-                draft.reference_members = crate::records::identity::ReferenceRun::unlocated(
-                    (1..=9).chain([91, 92]).collect(),
-                );
+                draft.reference_members =
+                    cadmpeg_f3d_native::records::identity::ReferenceRun::unlocated(
+                        (1..=9).chain([91, 92]).collect(),
+                    );
                 draft.layout_fixture_references();
                 draft.layout_fixture_tail();
             })
@@ -171,23 +175,26 @@ fn six_lane_sweep_bytes(prologue: &[(usize, u8)]) -> (Vec<u8>, Vec<u64>) {
 fn six_lane_sweep_scope() -> DesignParameterScope {
     let mut scope = DesignParameterScope::try_empty(
         "generated:sweep#90",
-        crate::records::feature::scope::DesignFeatureKind::Sweep,
+        cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Sweep,
         90,
     )
     .unwrap();
     scope.class_tag =
-        crate::records::references::DesignClassTag::try_from("277".to_owned()).unwrap();
+        cadmpeg_f3d_native::records::references::DesignClassTag::try_from("277".to_owned())
+            .unwrap();
     scope.paired_class_tag =
-        crate::records::references::DesignClassTag::try_from("263".to_owned()).unwrap();
+        cadmpeg_f3d_native::records::references::DesignClassTag::try_from("263".to_owned())
+            .unwrap();
     scope
         .try_edit(|draft| {
             draft.byte_offset = 200;
             draft.frame_length = 523;
             draft.reference_count_offset = draft.byte_offset + 250;
             draft.paired_byte_offset = draft.byte_offset + draft.frame_length;
-            draft.reference_members = crate::records::identity::ReferenceRun::unlocated(vec![
-                1, 2, 3, 4, 5, 6, 7, 91, 92, 93, 94, 95, 96,
-            ]);
+            draft.reference_members =
+                cadmpeg_f3d_native::records::identity::ReferenceRun::unlocated(vec![
+                    1, 2, 3, 4, 5, 6, 7, 91, 92, 93, 94, 95, 96,
+                ]);
             draft.layout_fixture_references();
             draft.layout_fixture_tail();
         })

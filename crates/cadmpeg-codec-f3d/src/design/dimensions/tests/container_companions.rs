@@ -4,7 +4,7 @@ use std::collections::HashSet;
 
 use crate::design::dimensions::container_only_dimension_companions;
 use crate::design::test_support::{annotation_frame, AnnotationFrameSpec};
-use crate::records::dimensions::DesignDimensionAnnotationFrame;
+use cadmpeg_f3d_native::records::dimensions::DesignDimensionAnnotationFrame;
 
 const STREAM: &str = "f3d:Design/BulkStream.dat";
 const CONTAINER: u32 = 10;

@@ -14,14 +14,14 @@ use crate::design_v11::body::tests::{
     entity, face_at, face_operand, group, names, noted_with, scope, Document, Stated,
 };
 use crate::loss::F3dLossCode;
-use crate::records::feature::direct_face::{
+use crate::test_support::origin_types::{component_row, origin_design_types};
+use cadmpeg_f3d_native::records::feature::direct_face::{
     DesignDraftFlags, DesignDraftOperation, DesignDraftParting, DesignDraftTwoSided,
 };
-use crate::records::feature::input_state::DesignInputState;
-use crate::records::feature::scope::{DesignFeatureKind, DesignScopePayloadMut};
-use crate::records::identity::Located;
-use crate::records::topology::extrude_selection::DesignOperandRole;
-use crate::test_support::origin_types::{component_row, origin_design_types};
+use cadmpeg_f3d_native::records::feature::input_state::DesignInputState;
+use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignScopePayloadMut};
+use cadmpeg_f3d_native::records::identity::Located;
+use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
 
 const FACES: DesignOperandRole = DesignOperandRole::ROLE_0X10;
 const ANCHOR: DesignOperandRole = DesignOperandRole::ROLE_0X21;

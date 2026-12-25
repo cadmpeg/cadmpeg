@@ -7,19 +7,19 @@ use super::super::parameters::OwnerPlace;
 use super::super::read::{Index, Scope};
 use super::super::records::Records;
 use super::*;
-use crate::records::feature::input_state::{DesignInputEntity, DesignInputState};
-use crate::records::feature::scope::{DesignFeatureKind, DesignScopePayloadMut};
-use crate::records::identity::{Located, ReferenceRun};
-use crate::records::parameters::{DesignParameterOwner, DesignParameterOwnerWire};
-use crate::records::topology::construction::{
-    DesignConstructionOperandGroupDraft, DesignConstructionOperandRole, DesignGroupEntity,
-};
-use crate::records::topology::entity_selection::{
-    DesignEntitySelectionOperand, DesignEntitySelectionOperandDraft,
-};
 use crate::test_support::real;
 use crate::tree::operand_keys::OperandKeys;
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_f3d_native::records::feature::input_state::{DesignInputEntity, DesignInputState};
+use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignScopePayloadMut};
+use cadmpeg_f3d_native::records::identity::{Located, ReferenceRun};
+use cadmpeg_f3d_native::records::parameters::{DesignParameterOwner, DesignParameterOwnerWire};
+use cadmpeg_f3d_native::records::topology::construction::{
+    DesignConstructionOperandGroupDraft, DesignConstructionOperandRole, DesignGroupEntity,
+};
+use cadmpeg_f3d_native::records::topology::entity_selection::{
+    DesignEntitySelectionOperand, DesignEntitySelectionOperandDraft,
+};
 use cadmpeg_ir::design::feature::{FeatureDefinition, OperationFamily};
 use cadmpeg_ir::design::names::NativeNameValue;
 use cadmpeg_ir::design::ops::body::{InstanceChange, PatternInstances, PatternSeeds};
@@ -532,8 +532,8 @@ pub(in crate::design_v11) fn combine_transition(
     scope: &mut DesignParameterScope,
     delete: bool,
     incomplete: bool,
-) -> crate::history_records::AsmHistory {
-    use crate::history_records::{
+) -> cadmpeg_f3d_native::history_records::AsmHistory {
+    use cadmpeg_f3d_native::history_records::{
         AsmDeltaState, AsmHistoricalCoedge, AsmHistoricalRelation, AsmHistoricalTopology,
     };
     scope
@@ -622,7 +622,7 @@ pub(in crate::design_v11) fn combine_transition(
 
 #[test]
 fn combine_names_its_body_records_and_the_tools_it_keeps() {
-    use crate::records::feature::combine::{
+    use cadmpeg_f3d_native::records::feature::combine::{
         DesignCombineBodySelection, DesignCombineDestination, DesignCombineForm,
         DesignCombineOperation, DesignCombineTools,
     };
@@ -723,7 +723,7 @@ fn combine_names_its_body_records_and_the_tools_it_keeps() {
 
 #[test]
 fn only_the_operand_list_form_keeps_a_stored_join_with_kept_tools() {
-    use crate::records::feature::combine::{
+    use cadmpeg_f3d_native::records::feature::combine::{
         DesignCombineBodySelection, DesignCombineDestination, DesignCombineForm,
         DesignCombineOperation, DesignCombineTools,
     };
@@ -943,7 +943,7 @@ pub(in crate::design_v11) fn circular_with(
     payload: Option<(bool, Vec<u32>)>,
     separator: bool,
 ) -> DesignParameterScope {
-    use crate::records::feature::patterns::{
+    use cadmpeg_f3d_native::records::feature::patterns::{
         DesignCircularPatternAxis, DesignCircularPatternConstruction,
     };
     let mut scope = scope(DesignFeatureKind::CPattern);
@@ -1040,7 +1040,7 @@ fn circular_pattern_states_its_axis_count_span_and_skipped_instances() {
 
 #[test]
 fn a_mirror_seed_that_is_no_feature_leaves_the_seed_group_with_a_loss() {
-    use crate::records::feature::mirror::DesignMirrorConstruction;
+    use cadmpeg_f3d_native::records::feature::mirror::DesignMirrorConstruction;
     let mirrored = |seed_feature: Option<u32>| {
         let mut scope = scope(DesignFeatureKind::Mirror);
         let DesignScopePayloadMut::Mirror(slot) = scope.payload_mut() else {
@@ -1088,7 +1088,9 @@ fn a_mirror_seed_that_is_no_feature_leaves_the_seed_group_with_a_loss() {
 
 #[test]
 fn mirror_states_its_plane_and_its_stitch_tolerance() {
-    use crate::records::feature::mirror::{DesignMirrorConstruction, DesignMirrorStitchTolerance};
+    use cadmpeg_f3d_native::records::feature::mirror::{
+        DesignMirrorConstruction, DesignMirrorStitchTolerance,
+    };
     let origin = FinitePoint3::new(Point3::new(1.0, 2.0, 3.0)).unwrap();
     let plane = work_plane(73);
     let along_x = (Vector3::new(1.0, 0.0, 0.0), UnitVector3::X_AXIS);
@@ -1125,7 +1127,7 @@ fn mirror_states_its_plane_and_its_stitch_tolerance() {
             plane_selection_record_index: Some(31),
             plane: (!by_assumption)
                 .then(|| {
-                    crate::records::feature::patterns::DesignPlane::from_parts(
+                    cadmpeg_f3d_native::records::feature::patterns::DesignPlane::from_parts(
                         origin,
                         cadmpeg_ir::units::FiniteVector3::new(normal).unwrap(),
                     )
@@ -1133,7 +1135,7 @@ fn mirror_states_its_plane_and_its_stitch_tolerance() {
                 .flatten(),
             construction_plane_scope: None,
             assumed_plane_scope: by_assumption.then_some(
-                crate::records::feature::mirror::DesignMirrorAssumedPlaneScope {
+                cadmpeg_f3d_native::records::feature::mirror::DesignMirrorAssumedPlaneScope {
                     scope_record_index: plane.record_index,
                     identity_offset: 0,
                     unusable_faces: Vec::new(),
@@ -1191,7 +1193,7 @@ fn path_pattern(reordered_owners: bool) -> Stated {
 }
 
 fn path_document(reordered_owners: bool) -> Document {
-    use crate::records::feature::patterns::DesignPathPatternSettings;
+    use cadmpeg_f3d_native::records::feature::patterns::DesignPathPatternSettings;
     let located = |value| Some(Located { value, offset: 0 });
     let mut scope = scope(DesignFeatureKind::PathPattern);
     let DesignScopePayloadMut::PathPattern(slot) = scope.payload_mut() else {
@@ -1235,7 +1237,7 @@ fn path_document(reordered_owners: bool) -> Document {
 
 fn path_settings(
     document: &mut Document,
-) -> &mut crate::records::feature::patterns::DesignPathPatternSettings {
+) -> &mut cadmpeg_f3d_native::records::feature::patterns::DesignPathPatternSettings {
     let DesignScopePayloadMut::PathPattern(Some(settings)) =
         document.records.design_parameter_scopes[0].payload_mut()
     else {
@@ -1339,9 +1341,9 @@ fn reordered_path_settings_are_read_on_an_assumption() {
 
 #[test]
 fn sweep_names_its_section_and_path_and_marks_the_unread_orientation() {
-    use crate::records::feature::extrude::DesignExtrudeOperation;
-    use crate::records::feature::path_features::DesignSweepConstruction;
-    use crate::records::feature::scope::DesignSweepScope;
+    use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
+    use cadmpeg_f3d_native::records::feature::path_features::DesignSweepConstruction;
+    use cadmpeg_f3d_native::records::feature::scope::DesignSweepScope;
     for guided in [false, true] {
         let mut scope = scope(DesignFeatureKind::Sweep);
         let DesignScopePayloadMut::Sweep(slot) = scope.payload_mut() else {
@@ -1423,8 +1425,8 @@ fn sweep_names_its_section_and_path_and_marks_the_unread_orientation() {
 pub(in crate::design_v11) fn face_operand_draft(
     record: u32,
     ordinal: u32,
-) -> crate::records::topology::face::DesignFaceOperandDraft {
-    crate::records::topology::face::DesignFaceOperandDraft {
+) -> cadmpeg_f3d_native::records::topology::face::DesignFaceOperandDraft {
+    cadmpeg_f3d_native::records::topology::face::DesignFaceOperandDraft {
         id: format!("{STREAM}:face-operand#{record}"),
         scope_record_index: SCOPE,
         scope_reference_ordinal: ordinal,
@@ -1440,7 +1442,7 @@ pub(in crate::design_v11) fn face_operand_draft(
         recipe_prefix_offset: 51,
         recipe_prefix_bytes: Vec::new(),
         recipe_references: Vec::new(),
-        recipe_kind: crate::records::recipes::ConstructionRecipeKind::Face,
+        recipe_kind: cadmpeg_f3d_native::records::recipes::ConstructionRecipeKind::Face,
         recipe_program_offset: 60,
         recipe_program: vec![0, -1],
         recipe_nodes: Vec::new(),
@@ -1489,10 +1491,10 @@ pub(in crate::design_v11) fn assert_splits_by_the_origin_xz_plane(mut document: 
 pub(in crate::design_v11) fn face_operand(
     record: u32,
     slot: i64,
-) -> crate::records::topology::face::DesignFaceOperand {
-    crate::records::topology::face::DesignFaceOperand::try_new(
-        crate::records::topology::face::DesignFaceOperandDraft {
-            recipe_kind: crate::records::recipes::ConstructionRecipeKind::BoundedFace,
+) -> cadmpeg_f3d_native::records::topology::face::DesignFaceOperand {
+    cadmpeg_f3d_native::records::topology::face::DesignFaceOperand::try_new(
+        cadmpeg_f3d_native::records::topology::face::DesignFaceOperandDraft {
+            recipe_kind: cadmpeg_f3d_native::records::recipes::ConstructionRecipeKind::BoundedFace,
             resolved_face_slots: vec![slot],
             next_record_index: record + 20,
             ..face_operand_draft(record, 0)

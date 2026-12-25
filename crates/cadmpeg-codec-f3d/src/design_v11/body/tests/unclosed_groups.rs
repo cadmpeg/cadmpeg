@@ -2,9 +2,9 @@
 //! Scopes that name a construction-operand group whose frame does not close.
 
 use super::*;
-use crate::records::feature::extrude::DesignExtrudeOperation;
-use crate::records::feature::path_features::DesignSweepConstruction;
-use crate::records::feature::scope::DesignSweepScope;
+use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
+use cadmpeg_f3d_native::records::feature::path_features::DesignSweepConstruction;
+use cadmpeg_f3d_native::records::feature::scope::DesignSweepScope;
 
 pub(in crate::design_v11) fn with_unclosed(
     scope: DesignParameterScope,
