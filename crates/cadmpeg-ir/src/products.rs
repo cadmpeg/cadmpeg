@@ -637,6 +637,7 @@ pub struct InstanceBodies {
 mod tests {
     mod instance;
     mod placements;
+    mod presence;
     mod root;
     mod wire;
 }
@@ -701,10 +702,13 @@ cadmpeg_core::named_optional_field!(deserialize_configuration, ConfigurationRef,
 mod identity_rewrite;
 
 mod instance;
-pub use instance::{instance_bodies, InstanceState};
+pub use instance::{decisive_path, instance_bodies, InstanceState};
 
 mod nested_override;
 pub use nested_override::NestedOverride;
+
+mod presence;
+pub use presence::{Absence, AbsentParts, Presence};
 
 mod representation;
 pub use representation::{

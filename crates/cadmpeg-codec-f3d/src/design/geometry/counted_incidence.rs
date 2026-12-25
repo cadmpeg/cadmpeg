@@ -10,11 +10,13 @@ use super::{
 };
 use crate::design::sketches::{SketchEntity, SketchEntityUse, SketchGeometry};
 use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::geometry::nurbs::crossings::PlanarSpans;
 use cadmpeg_ir::math::planar::line_projection_parameter;
 use cadmpeg_ir::math::planar::segment::PlanarSegment;
 
+use std::collections::HashSet;
 use std::f64::consts::TAU;
 
 /// Members of a ring, each with the piece numbers that it counts.
@@ -49,6 +51,54 @@ pub(super) fn ring_holds(
     ctx: &DecodeContext<'_>,
 ) -> Result<bool, CodecError> {
     ring_holds_with_seams(ring, members, entities, tolerance, work, ctx, true)
+}
+
+/// Whether the other curves of a ring cut one of its curves into the pieces
+/// that the ring counts, and the ring names only some of them. Such a ring runs
+/// around a part of each loop that uses the whole curve. A count that differs
+/// from the pieces of today is older than the curves and states no part. The
+/// pieces of a curve whose crossings are not read are taken as counted.
+pub(in crate::design) fn leaves_out_pieces(
+    ring: &[(&SketchEntityId, [u32; 2])],
+    entities: &[SketchEntity],
+    tolerance: f64,
+) -> bool {
+    let names_every_piece = |curve: &SketchEntityId, count: u32| {
+        (1..=count).all(|ordinal| ring.contains(&(curve, [ordinal, count])))
+    };
+    ring.iter()
+        .filter(|(curve, [_, count])| *count > 1 && !names_every_piece(curve, *count))
+        .any(|(curve, [_, count])| {
+            pieces_in_ring(curve, ring, entities, tolerance)
+                .is_none_or(|pieces| u32::try_from(pieces) == Ok(*count))
+        })
+}
+
+/// The number of pieces into which the other curves of `ring` cut `curve`.
+/// `None` when the crossings of one of them are not read.
+fn pieces_in_ring(
+    curve: &SketchEntityId,
+    ring: &[(&SketchEntityId, [u32; 2])],
+    entities: &[SketchEntity],
+    tolerance: f64,
+) -> Option<usize> {
+    let find = |id: &SketchEntityId| entities.iter().find(|entity| entity.id() == id);
+    let entity = find(curve)?;
+    let kind = ArrangementCurveKind::of(entity)?;
+    let mut cuts = Vec::new();
+    let mut met = HashSet::from([curve]);
+    for (other, _) in ring {
+        if met.insert(other)
+            && !kind.meet(
+                &ArrangementCurveKind::of(find(other)?)?,
+                tolerance,
+                &mut cuts,
+            )
+        {
+            return None;
+        }
+    }
+    Some(CurvePieces::of(entity, &cuts, tolerance)?.ranges.len())
 }
 
 pub(super) fn ring_holds_without_circle_seams(

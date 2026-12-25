@@ -270,6 +270,12 @@ pub(crate) enum FreecadLossCode {
     /// The stored outline of a text that a step takes as its profile does not
     /// make a sketch; the text keeps its native kind.
     DesignTextOutlineUnstated,
+    /// A filled Draft object that a step takes as its profile is a sketch of
+    /// the curves of its stored outline, which do not follow its values.
+    DesignDraftOutlineAsCurves,
+    /// The stored outline of a filled Draft object that a step takes as its
+    /// profile does not make a sketch; the object keeps its native kind.
+    DesignDraftOutlineUnstated,
     /// A manufacturing operand is stored and no process field states it.
     ProcessOperandNotTransferred,
 }
@@ -401,6 +407,8 @@ impl FreecadLossCode {
             Self::DesignSketchLocusAssumed => "design.sketch-locus-assumed",
             Self::DesignTextOutlineAsCurves => "design.text-outline-as-curves",
             Self::DesignTextOutlineUnstated => "design.text-outline-unstated",
+            Self::DesignDraftOutlineAsCurves => "design.draft-outline-as-curves",
+            Self::DesignDraftOutlineUnstated => "design.draft-outline-unstated",
             Self::ProcessOperandNotTransferred => "process.operand-not-transferred",
         }
     }
@@ -510,6 +518,8 @@ impl FreecadLossCode {
             | Self::DesignSketchLocusAssumed
             | Self::DesignTextOutlineAsCurves
             | Self::DesignTextOutlineUnstated
+            | Self::DesignDraftOutlineAsCurves
+            | Self::DesignDraftOutlineUnstated
             | Self::ProcessOperandNotTransferred => Severity::Warning,
         }
     }
@@ -615,7 +625,9 @@ impl FreecadLossCode {
             | Self::DesignSketchLocusUnplaced
             | Self::DesignSketchLocusAssumed
             | Self::DesignTextOutlineAsCurves
-            | Self::DesignTextOutlineUnstated => LossTaxonomy::FeatureHistoryRetained,
+            | Self::DesignTextOutlineUnstated
+            | Self::DesignDraftOutlineAsCurves
+            | Self::DesignDraftOutlineUnstated => LossTaxonomy::FeatureHistoryRetained,
             Self::ProcessOperandNotTransferred => LossTaxonomy::RecordNotTyped,
             Self::AssemblyPlacementAliasNoncanonical => LossTaxonomy::NoncanonicalSourceSyntax,
             Self::SourceDialectUnverified => LossTaxonomy::SourceDialectUnverified,
@@ -768,6 +780,8 @@ mod tests {
                 "design.sketch-locus-assumed",
                 "design.text-outline-as-curves",
                 "design.text-outline-unstated",
+                "design.draft-outline-as-curves",
+                "design.draft-outline-unstated",
                 "process.operand-not-transferred",
             ]
         );

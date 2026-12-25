@@ -8,7 +8,7 @@ use cadmpeg_ir::design::options::WallSide;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::units::FinitePoint2;
 
-use super::wall_sides;
+use super::{is_open, wall_sides};
 
 fn at(u: f64, v: f64) -> FinitePoint2 {
     FinitePoint2::new(Point2::new(u, v)).expect("a finite point")
@@ -162,4 +162,48 @@ fn a_chain_without_one_open_travel_has_no_side() {
     for curves in [&opposed_first[..], &gap[..], &closed[..], &point[..], &[]] {
         assert_eq!(side(curves), None, "{curves:?}");
     }
+}
+
+#[test]
+fn an_open_chain_is_open_in_any_order_and_sense_of_its_curves() {
+    let open = |curves: &[PlanarCurve]| is_open(&curves.iter().collect::<Vec<_>>());
+    let [first, second, third] = [
+        line([0.0, 0.0], [20.0, 0.0]),
+        line([20.0, 10.0], [20.0, 0.0]),
+        line([20.0, 10.0], [40.0, 10.0]),
+    ];
+    for curves in [
+        vec![first.clone()],
+        vec![first.clone(), second.clone(), third.clone()],
+        vec![third.clone(), first.clone(), second.clone()],
+        vec![second.clone(), first.clone(), third.clone()],
+    ] {
+        assert_eq!(open(&curves), Some(true));
+    }
+    let branch = line([20.0, 0.0], [40.0, 0.0]);
+    let closing = line([40.0, 10.0], [0.0, 0.0]);
+    for curves in [
+        Vec::new(),
+        vec![first.clone(), third.clone()],
+        vec![first.clone(), second.clone(), branch],
+        vec![first, second, third, closing],
+    ] {
+        assert_eq!(open(&curves), Some(false));
+    }
+    let triangle = polyline(&[[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 0.0]]);
+    let tail = line([0.0, 0.0], [-5.0, 0.0]);
+    let there_and_back = polyline(&[[10.0, 0.0], [20.0, 0.0], [10.0, 0.0]]);
+    let to_it = line([0.0, 0.0], [10.0, 0.0]);
+    let round = arc([5.0, 0.0], 5.0, 0.0, std::f64::consts::TAU);
+    let from_it = line([10.0, 0.0], [20.0, 0.0]);
+    let apart = line([50.0, 0.0], [60.0, 0.0]);
+    for curves in [
+        [triangle.clone(), vec![tail]].concat(),
+        [there_and_back, vec![to_it]].concat(),
+        vec![round, from_it],
+        [triangle, vec![apart]].concat(),
+    ] {
+        assert_eq!(open(&curves), Some(false), "{curves:?}");
+    }
+    assert_eq!(open(&[PlanarCurve::Point(at(0.0, 0.0))]), None);
 }

@@ -338,7 +338,7 @@ fn an_element_of_another_document_stays_native() {
 
 /// Assemblies of two linked files, each with one Distance joint between the
 /// end face of a pad and a face of a revolution, and the distance it stores.
-const LINKED: [(&[u8], f64); 4] = [
+const LINKED: [(&[u8], f64); 5] = [
     (
         include_bytes!("../../../../corpus/freecad_fcstd/fixtures/recipes/1.0.2-A02a.FCStd"),
         0.0,
@@ -352,6 +352,10 @@ const LINKED: [(&[u8], f64); 4] = [
         0.0,
     ),
     (LINKED_APART, 5.0),
+    (
+        include_bytes!("../../../../corpus/freecad_fcstd/fixtures/recipes/1.1.4-A03b.FCStd"),
+        5.0,
+    ),
 ];
 
 const LINKED_APART: &[u8] =
@@ -427,6 +431,55 @@ fn an_extrusion_end_in_another_file_makes_a_planar_joint() {
             FreecadLossCode::FeatureJointDistanceUnresolved
         ));
     }
+}
+
+#[test]
+fn a_side_face_in_another_file_across_a_plane_is_a_cylinder() {
+    for archive in [
+        include_bytes!("../../../../corpus/freecad_fcstd/fixtures/recipes/1.0.2-A06a.FCStd")
+            .as_slice(),
+        include_bytes!("../../../../corpus/freecad_fcstd/fixtures/recipes/1.1.4-A06b.FCStd"),
+    ] {
+        let decoded = decode_joint(archive.to_vec(), "Joint");
+        let JointKind::Coincident { offset } = &decoded.joint.kind else {
+            panic!("{:?}", decoded.joint.kind);
+        };
+        // The distance is zero and the cylinder has radius 2.5.
+        let offset = length(offset.as_ref()).expect("literal offset");
+        assert!((offset - 2.5).abs() < 1e-9, "{offset}");
+        assert_eq!(
+            decoded.joint.connectors.each_ref().map(connector),
+            [
+                ("plane", None, Some(instance("P01a"))),
+                ("axis", None, Some(instance("P16a"))),
+            ]
+        );
+        // The stated offset holds the radius, so the stored distance stays a
+        // source setting.
+        assert!(decoded
+            .joint
+            .source_settings
+            .iter()
+            .any(|(key, _)| key.as_str() == "fcstd:Distance"));
+        assert_eq!(native(&decoded.joint, "Distance"), None);
+        assert!(charged(
+            &decoded,
+            FreecadLossCode::FeatureJointDistanceFormAssumed
+        ));
+        assert!(!charged(
+            &decoded,
+            FreecadLossCode::FeatureJointDistanceUnresolved
+        ));
+    }
+}
+
+#[test]
+fn a_face_across_a_plane_with_no_operation_in_its_name_stays_native() {
+    // A sphere of the same radius fits as the cylinder does.
+    let archive =
+        include_bytes!("../../../../corpus/freecad_fcstd/fixtures/recipes/1.0.2-A06b.FCStd");
+    let decoded = decode_joint(archive.to_vec(), "Joint");
+    assert_unresolved(&decoded, 0.0, "fit more than one form");
 }
 
 #[test]

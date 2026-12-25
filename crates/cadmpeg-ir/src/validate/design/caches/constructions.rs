@@ -349,7 +349,9 @@ impl Reader<'_, '_> {
                         PickTarget::Principal {
                             entity,
                             container: None,
-                        } => placed(relative(self.frame?, None)?, principal_locus(*entity)),
+                        } if pick.context.is_none() => {
+                            placed(relative(self.frame?, None)?, principal_locus(*entity))
+                        }
                         _ if self.configuration.is_none()
                             && matches!(selection.at, Anchor::Current) =>
                         {

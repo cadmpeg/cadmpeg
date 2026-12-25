@@ -8,7 +8,7 @@ use cadmpeg_ir::scalar::PositiveLength;
 use serde::{Deserialize, Serialize};
 
 use super::{PmDcFeature, PmDcFeatureLabel};
-use crate::pmdc::Cursor;
+use crate::reader::Cursor;
 use crate::record_identity::{Located, RecordPayload};
 
 pub(crate) const TYPE: [u8; 16] = [

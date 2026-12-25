@@ -628,6 +628,14 @@ fn quadratic(range: [f64; 2]) -> SplineSpec {
     }
 }
 
+/// Edge 1 on the spline carrier 6 with the quadratic curve whose middle pole
+/// has the ordinate `middle`, over its whole domain.
+pub(in crate::feature::edge_selection) fn quadratic_edge_records(middle: f64) -> Vec<Record> {
+    let mut spec = quadratic([0.0, 2.0]);
+    spec.poles[1][1] = middle;
+    spline_records(&spec)
+}
+
 fn assert_spline_geometry(
     value: &EdgeGeometry,
     start: [f64; 3],

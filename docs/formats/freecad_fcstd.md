@@ -699,7 +699,13 @@ dimensional sketch constraint, or a length or angle property of a joint. The `At
 components of any attached design object, such as
 a datum plane or a sketch, have parameters: `Base.x`, `.y`, and `.z`, and `Rotation.Yaw`, `.Pitch`,
 `.Roll`, and `.Angle`. The offset step of a component names its parameter. An `.Angle` has a step
-only where the stored axis is X, Y, or Z and no expression binds another rotation component. A
+only where no expression binds another rotation component and the property stores an axis and an
+angle. About X, Y, or Z the step is one rotation, with the negated
+parameter where the stored axis is the opposite direction. CADIR decision: about another axis the
+steps are a fixed rotation of Z onto the axis, the rotation about Z that names the parameter, and
+the inverse of the fixed rotation ([CADIR §5.9](../cadir-v11.md)). In `turned_offsets.FCStd`
+FreeCAD 1.1.4 stores a bound angle of 30°, -30°, or 200° as it is, with the axis (`Ox`, `Oy`, `Oz`)
+that the offset had before, also where that axis is not of length 1. A
 component with no binding has no parameter, and its step holds the stored number. CADIR decision:
 each other binding, such as the placement of an `App::Part` or a component of a vector property,
 stays in the native record, and its object emits `parameter.binding-unheld` with each such path and
@@ -880,16 +886,20 @@ and vertex are placed by the `Placement` of the object that stores the shape.
 
 | Mode | References | Roles of the whole plane |
 |---|---|---|
-| `NormalToEdge` | one edge on a line or a circle | `AtParameter` the edge, with ratio `MapPathParameter`; `Perpendicular` to the edge |
+| `NormalToEdge` | one edge on a line, a circle, an ellipse, a parabola, a hyperbola, or a B-spline | `AtParameter` the edge, with ratio `MapPathParameter`; `Perpendicular` to the edge |
 | `TangentPlane` | a cylindrical face, then a vertex on the face | `Tangent` to the face; `Coincident` with the vertex |
 
 `F16h`, saved by FreeCAD 0.21.2, 1.0.2, and 1.1.4, shows `NormalToEdge`. `Edge5` of its `Pad` is the
 line from (10, 15, 0) to (10, 15, 10), `MapPathParameter` is 0.5, and the plane has origin
-(10, 15, 5) and normal (0, 0, −1). `MapPathParameter` is thus a fraction of the edge, and the plane
-normal is parallel to the edge. The normal is against the stored direction of the edge there, so the
-`Perpendicular` input is reversed; the decoder reads this sense from each stored frame. The fraction
-0.5 does not show the end that it is measured from. The decoder accepts a frame at the fraction from
-the start of the stored edge, and leaves the end unstated where both ends give the same point.
+(10, 15, 5) and normal (0, 0, −1). `normal_planes.FCStd`, saved by FreeCAD 1.1.4, has planes at 0.3
+and 0.6 on an arc of a circle, of an ellipse, of a parabola, and of a hyperbola, and on a B-spline,
+and at 0.3 on two edges of a box, one of which is reversed. Each plane is at the point of the curve
+at the parameter `first + MapPathParameter × (last − first)`, where `first` and `last` are the
+parameter range of the edge. `MapPathParameter` is thus a fraction of the parameter range, always
+from the start of the curve and whatever the orientation of the edge. The value is a `Ratio` on a
+line or a circle, where the parameter is proportional to the arc length, and a `ParameterRatio` on
+the other curves. The normal of the attached frame is against the direction of the curve there, so
+the `Perpendicular` input is reversed; the decoder reads this sense from each stored frame.
 
 `F16f`, saved by the same versions, shows `TangentPlane`. `Face1` of its `Pad` is a cylinder of radius
 10 about Z, the vertex is at (0, −10, 0), and the plane has that origin and normal (0, −1, 0). The
@@ -1577,7 +1587,8 @@ and a plane connector its origin, z axis as normal, and x axis.
 An element is unread where its object is in another document, or where a face or edge that the
 order reads has no decoded surface or curve. An assembly of linked files stores three facts about
 such an element, and no shape: `recipes/1.0.2-A02a.FCStd`, `recipes/1.0.2-A02b.FCStd`,
-`recipes/1.1.4-A02a.FCStd`, and `recipes/1.1.4-A02b.FCStd` are examples.
+`recipes/1.1.4-A02a.FCStd`, `recipes/1.1.4-A02b.FCStd`, `recipes/1.1.4-A03b.FCStd`,
+`recipes/1.0.2-A06a.FCStd`, `recipes/1.0.2-A06b.FCStd`, and `recipes/1.1.4-A06b.FCStd` are examples.
 
 - The sub-name gives the element type and index, such as `Pad.Face6`.
 - The `shadow` attribute of the `Sub` or `XLink` gives the mapped name of the element, such as
@@ -1594,14 +1605,29 @@ the element maps of `recipe_1.0.2_N04a.FCStd`, `recipe_1.1.4_N04a.FCStd`,
 The side faces in the N04a files do not. The decoder reads such an unread face as
 a plane.
 
+A mapped name whose operation is `:G;XTR`, followed only by object tags, names a side face of an
+extrusion: the face that an edge sweeps along a line. In `design_history.FCStd` these faces are
+planes and a cylinder, and in the N04a files they are extruded surfaces. No edge that moves along a
+line sweeps a cone, a sphere, or a torus. The decoder reads such an unread face as a plane, a
+cylinder, or another surface.
+
 The decoder gives each other unread face and edge every type in turn, with any radius greater than
 `1e-7` mm for a cylinder, a sphere, or a circle, and compares the joint of each pair with the
 saved frames. A joint is ruled out where the frames miss its distance by more than `1e-5` mm, or its
 axis direction by more than `1e-5` as the sine of the angle. The joint is the one that is left where:
 
 - exactly one is left, and it holds within `1e-7`;
-- it adds no unread radius, because such a radius fits any larger gap;
+- it adds no unread radius, because such a radius fits any larger gap, with the exception below;
 - it does not need an exchange of the references that only an unread type implies.
+
+A plane and an unread cylinder are the exception. The joint is stated where the saved axis directions
+alone rule out the joint of each other pair of types, the plane is the first element, and the gap
+between the plane and the axis is larger than `d` by more than `1e-5` mm. The offset `d + r2` is then
+the saved gap. No stored value confirms the radius, so the joint depends on solved positions. In
+`recipes/1.0.2-A06a.FCStd` and `recipes/1.1.4-A06b.FCStd` the first face is an end face, the second is
+a side face, the z axes are perpendicular, `Distance` is zero, and the saved gap is 2.5 mm. In
+`recipes/1.0.2-A06b.FCStd` the mapped name of the second face, `;#c:1;:H359,F`, has no operation. A
+sphere also fits, and the joint is unresolved.
 
 Two planar joints that differ only in the order of the references are one joint where both slots
 have the same detach flag, and the same offset or detached connectors. The decoder reads the pair
@@ -1698,8 +1724,10 @@ the root location of the shape. A face can have its own location under the root 
 decoder applies it to the surface and the curves of the face.
 
 CADIR decision: a text that a PartDesign extrusion or revolution takes whole as its `Profile`,
-and that precedes that feature in the same Body, is a `Sketch` feature. The sketch frame is the
-`Placement` of the text. The sketch states each edge of the stored faces as a line or a B-spline,
+and that precedes that feature in the same Body, is a `Sketch` feature. So is a filled text outside
+a Body that a `Part::Extrusion` takes whole as its `Base`, or a `Part::Revolution` as its `Source`,
+where both are outside a Body. The sketch frame is the
+`Placement` of the text. The sketch states each edge of the stored faces as a line, a circle, an arc, or a B-spline,
 each face loop as an entry of `loops`, and each face as one `SketchLoopRegion` with its holes. The
 regions are the profile of the feature. The names `H_Axis`, `V_Axis`, and `N_Axis` in a link to
 the text select the X, Y, and Z axes of the sketch frame. The decoder does not read the font file.
@@ -1716,8 +1744,10 @@ The stored shape makes a sketch when these conditions are true:
 - The shape contains only filled faces, and each face is planar.
 - Each vertex and each pole is in the plane of its face and in the XY plane of the text, and each
   loop is closed. The tolerance is the largest of the stored tolerances that apply.
-- Each edge is a bounded line, or a B-spline used from its first pole to its last, and ends on its
-  vertices.
+- Each edge is a bounded line, a whole circle, an arc of a circle shorter than a full turn, or a
+  B-spline used from its first pole to its last, and ends on its vertices. An arc whose stored axis
+  is against the Z axis of the sketch is stated counterclockwise, and its use in the loop changes
+  sense.
 - No edge is in two loops. In a face with more than one loop, exactly one loop can contain all
   others.
 - The root location of the shape puts the vertices at the same points as the `Placement`.
@@ -1727,6 +1757,40 @@ If a condition is false, the text keeps its native kind, and `design.text-outlin
 the condition. A text that such a feature takes whole as its `Profile` without preceding it in one
 Body also keeps its native kind and emits `design.text-outline-unstated`. A text that no extrusion
 or revolution takes as its `Profile` keeps its native kind without this loss.
+
+CADIR decision: any other `Part::Part2DObjectPython` or `Part::FeaturePython` (a Draft wire and a
+Draft B-spline are of the second class) whose Proxy module is in the package `draftobjects`, and whose stored shape has a face, is a `Sketch` feature by the same rules
+(`draft_profiles.FCStd`). The curves are those of the stored shape, so they include the corners that
+`FilletRadius` makes. The stored values, such as `Length` and `Radius`, are native options of the
+sketch, and `design.draft-outline-as-curves` reports that the curves do not follow them. Where the
+stored shape makes no such sketch, for example of a closed Draft B-spline, which is periodic, the
+object keeps its native kind and `design.draft-outline-unstated` names the condition.
+
+A `Part::FeaturePython` or a `Part::Part2DObjectPython` that stores a `Shape`, and whose Proxy
+module is in the package `draftobjects`, is a feature outside a Body also where the decoder does not
+read its class. It has a native operation with the options
+`fcstd:Proxy.class` and `fcstd:Proxy.module` and its scalar properties, its shape is its result, and
+the decoder charges `feature.native-kind-retained`. An operation that links the object picks that
+result. An extrusion or a revolution picks that result as its profile only where the shape has no
+face; the rules above state the profile of a filled outline. A Draft array (§9) and a resource of a CAM job are no such feature.
+
+The other Draft classes with a stored shape have these properties, in the frame of `Placement`
+(`draft_objects.FCStd`). Each angle is from the X axis toward the Y axis. A curve with `MakeFace`
+true and a closed outline stores a face, and otherwise edges.
+
+- `draftobjects.wire` `Wire`: straight edges through `Points` in order, and with `Closed` true one
+  from the last point to the first.
+- `draftobjects.rectangle` `Rectangle`: the corners (0, 0), (`Length`, 0), (`Length`, `Height`), and
+  (0, `Height`).
+- `draftobjects.circle` `Circle`: the circle of `Radius` about the origin. With `FirstAngle` equal to
+  `LastAngle` it is whole, and otherwise the arc from `FirstAngle` to `LastAngle`.
+- `draftobjects.polygon` `Polygon`: `FacesNumber` corners at equal angles about the origin, the
+  first on the X axis. `DrawMode` `inscribed` puts the corners at `Radius`, and `circumscribed` the
+  middles of the sides.
+- `draftobjects.bspline` `BSpline`: one B-spline through `Points`, which starts at the first point
+  and, with `Closed` false, ends at the last.
+- `draftobjects.point` `Point`: one vertex at `Placement`, whose position is also `X`, `Y`, and `Z`.
+
 A native member can be the Tip. Intermediate shapes follow the same state and native-payload
 rules as other members; a state does not list a body absent from its geometry.
 A body displays its active `Tip` result through its own `Shape`, with visibility set by the body's
@@ -1934,7 +1998,9 @@ Each keeps the identity of the stage's property and is named `<stage>.<property>
 (`LinearPatternY.Length`), so two stages with a property of one name have two parameters. The
 stage's layout names the parameters that its mode reads. A stage that two MultiTransforms list has
 one set of parameters, which the first in document order owns and both layouts name. A `Mirrored`
-stage stores no scalar value. In Extent mode the stored `Offset` is the gap that `Length` and
+stage stores no scalar value. An expression of another object that names a value of a stage, such as a
+CAM stock bound to `LinearPattern.Length`, names the same parameter. In Extent mode the stored
+`Offset` of a linear pattern is the gap that `Length` and
 `Occurrences` give: `core_operations.FCStd` stores a `Length` of 24, an `Occurrences` of 4, and an
 `Offset` of 8, and its authoring script sets only the first two. A second direction with
 `Occurrences2` equal to one stores a `Length2` of 100 and an `Offset2` of 10 there, so an inactive
@@ -3116,8 +3182,9 @@ attributable and native. An absent or unresolved profile also leaves it native.
 Each value that the law of a helix states is a parameter: `Pitch` and `Height` of a Part helix,
 `Growth` and `Rotations` of a Part spiral, and those that `Mode` selects of `Pitch`, `Height`,
 `Turns`, and `Growth` of a PartDesign helix. `Turns` and `Rotations` are plain numbers. A PartDesign
-helix value that `Mode` does not select is a parameter only where an expression binds it. The radius
-of a Part helix or spiral and the cone angle are parameters in each case.
+helix value that `Mode` does not select is a parameter only where an expression binds it, and so are
+`SegmentLength` and `Tolerance`, which are plain numbers. The radius of a Part helix or spiral and
+the cone angle are parameters in each case.
 
 Part projection-on-surface operations retain the complete ordered source-subelement property, one
 support face, normalized projection direction, all-shapes, faces-only, or edges-only result mode,
@@ -3171,7 +3238,10 @@ PartDesign linear and polar patterns retain both uniform and explicitly spaced i
 sequences. Explicit sequences are cumulative transforms beginning at the unchanged seed; per-gap
 values override defaults, while multi-value spacing patterns repeat cyclically for unspecified
 gaps. A second linear direction is an ordered Cartesian-product stage with its own direction,
-reversal, mode, occurrence count, and spacing sequence. A `Spacings` list longer than the gaps is
+reversal, mode, occurrence count, and spacing sequence. CADIR decision: a list of gaps has no count,
+so where one gap differs and the count has a parameter, the native option `fcstd:Occurrences` or
+`fcstd:Occurrences2` of the pattern names it, `fcstd:<stage>.Occurrences` for a stage of a
+MultiTransform. A `Spacings` list longer than the gaps is
 cut, and a shorter one is padded with the value that selects the default. Invalid counts,
 directions, and non-positive intervals leave the operation attributable and native. Axis and plane
 references use one scalar `PropertyLink` or `PropertyLinkSub` carrier, including their scalar
@@ -3300,14 +3370,31 @@ relative radial error 1e-9. All curve coordinates must be finite.
 `Reversed` false. `HLRVisible` selects the hidden-line class and `Visible`
 selects `displayed`. Geometry type 7 supplies a line only when `Points` has
 exactly two points. Geometry type 1 supplies a circle from `Center` and a
-positive `Radius`. All selected points must have Z equal to zero. Arc records and other forms
+positive `Radius`. The Y of `Points` and of a circle's `Center` runs down, so
+the view frame has its negative. Geometry type 2 supplies an arc from `Center`,
+`Radius`, `Start`, `Middle`, and `End`, whose Y runs up. `Middle` selects the sweep.
+An arc record has `Source` 0. The coordinates are
+before the view's scale, as in `techdraw-cosmetic.FCStd`.
+All selected points must have Z equal to zero. Other forms
 retain their native records and emit `drawing.cosmetic-edge-not-transferred`.
 
 `CenterLineList` uses source class `center_line` and `Source` 2. Neutral transfer
-admits a type-7 line with `HShift`, `VShift`, `Rotate`, and `Extend` equal to zero,
-`Flip` false, `Mode` and `Type` each in 0 through 2, and `Start` and `End` equal
-to the two stored branch points. Other curve gates are the cosmetic-edge gates.
-Other forms emit `drawing.center-line-not-transferred`. Cosmetic vertices remain
+admits a type-7 line with `Mode` and `Type` each in 0 through 2. The Y of `Start` and
+`End` runs up, and they equal the two stored branch points, whose Y runs down.
+Other curve gates are the cosmetic-edge gates. The stored line is without its
+adjustment, whatever the adjustment fields hold. The drawn line, which is the
+neutral curve, has these changes in the view frame:
+
+- It is turned about its middle by `Rotate` degrees, counterclockwise.
+- It is moved by `HShift` along X and by `VShift` along Y, before the view's scale.
+- Each end moves outward by `Extend`, a length on the sheet: the view frame has
+  `Extend` over the view's scale.
+- `Flip` swaps the ends of a line through two vertices (`Type` 2), and `Extend` then
+  moves each end inward. A line of faces or edges does not depend on `Flip`. FreeCAD
+  changes the stored `Flip` of every line when it opens and saves a document.
+
+A line with an `Extend` other than zero in a view that states no scale, and a line that its
+`Extend` leaves no length, are not transferred. Other forms emit `drawing.center-line-not-transferred`. Cosmetic vertices remain
 native and emit `drawing.cosmetic-vertex-not-transferred` per record. Geometry
 format overrides remain native and emit `drawing.geometry-format-not-transferred`
 per record. Each of these losses names the record by its index in its list. Empty lists emit no

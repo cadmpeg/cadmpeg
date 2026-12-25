@@ -47,7 +47,9 @@ use cadmpeg_ir::topology::Face;
 
 use crate::brep::attrib::NativeIdentity;
 use crate::records::FeatureHistory;
-use crate::resolved_features::hops::{code, wrapper_words};
+use crate::resolved_features::hops::{
+    circular_instance, code, split_wrapped, wrapper_words, Wrapped,
+};
 
 /// The `mo*SurfIdRep_c` classes whose role the hop states, by class code.
 pub(in crate::design_v11) mod class {
@@ -172,10 +174,8 @@ impl Copies {
                 vec![index(first)?, index(second)?]
             }
             (Self::Linear { second: false }, code::LINEAR_PATTERN, &[first, 0])
-            | (Self::Circular, code::CIRCULAR_PATTERN, &[first])
-            | (Self::Circular, code::CIRCULAR_PATTERN_2, &[first, 0])
             | (Self::Steps, code::COPY, &[first]) => vec![index(first)?],
-            (Self::Circular, code::CIRCULAR_PATTERN_2, &[0, second]) => vec![-index(second)?],
+            (Self::Circular, ..) => vec![circular_instance(code, words)?],
             _ => return None,
         };
         Some(InstanceIndex(coordinates))
@@ -487,9 +487,13 @@ impl<'a> Names<'a> {
             if self.linked.contains(&producer) {
                 return linked_face(feature, code, words, fields);
             }
-            let (words, inner) = fields.split_at_checked(words)?;
+            let Wrapped { words, inner, .. } = split_wrapped(list)?;
             let of = Box::new(self.hop(inner, depends)?);
-            if let (code::DERIVED | code::SPLIT_LINE, &[index]) = (code, words) {
+            // `MIRROR_PATTERN_2` is a copy of a mirror about two planes. The `Mirror`
+            // layout has one plane and one instance, so no instance names that copy.
+            if let (code::DERIVED | code::SPLIT_LINE | code::MIRROR_PATTERN_2, &[index]) =
+                (code, words)
+            {
                 return Some(TopoName::Generated {
                     kind: NameKind::Face,
                     feature: feature.clone(),
@@ -750,6 +754,43 @@ mod tests {
             Some(TopoName::Split { feature: Some(_), piece: Some(2), side: None, from })
                 if Some(&*from) == names.face(&of, |_| true).as_ref()
         ));
+    }
+
+    /// A mirror pattern about two planes tells its copies apart by the word of
+    /// the hop, and each copy is named by the feature, that word and the name
+    /// of the face it copies.
+    #[test]
+    fn the_copies_of_a_mirror_about_two_planes_have_names() {
+        let feature = FeatureId::mint("synthetic:test:feature#boss").unwrap();
+        let mirror = FeatureId::mint("synthetic:test:feature#mirror").unwrap();
+        let mut names = names(&feature, Vec::new());
+        names
+            .producers
+            .insert(46, Producer::Feature(mirror.clone()));
+        names.copies.insert(46, Copies::MirrorPattern);
+        let of = [74, 45, 3, 0, 5];
+        let copy = |word: u32| [&[132, 46, 7, 0, word][..], &of].concat();
+        let expected = |word: u32| TopoName::Generated {
+            kind: NameKind::Face,
+            feature: mirror.clone(),
+            role: CodecName::new(&cadmpeg_ir::codec_id!("sldprt"), "132")
+                .map(GenerationRole::Other),
+            generator: Some(Generator::Entity(Box::new(
+                names.face(&of, |_| true).unwrap(),
+            ))),
+            index: Some(word),
+        };
+        for word in [1, 2] {
+            assert_eq!(names.face(&copy(word), |_| true), Some(expected(word)));
+        }
+        let end = [40, 45, 3, 0, 1, 0];
+        assert_eq!(
+            names.merged(&[&copy(2), &end], |_| true),
+            Some(TopoName::Merged {
+                feature: None,
+                from: BTreeSet::from([expected(2), names.face(&end, |_| true).unwrap()]),
+            })
+        );
     }
 
     #[test]
