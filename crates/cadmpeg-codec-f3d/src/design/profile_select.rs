@@ -584,7 +584,7 @@ fn own_ring_losses(
     }
     if coincident.changed_curves() {
         losses.push(crate::loss::F3dLossCode::FeatureProfileChangedCurveAssumed.note(
-            format!("Feature {feature_id} takes its profile from its stored rings, of which fewer than half of the curves have another number of pieces now than the rings count; the profile is the only area that the rings close when each of these curves bounds it with adjacent pieces of today or not at all, and none of these curves divides it (DR-4294).{contradiction}")
+            format!("Feature {feature_id} takes its profile from its stored rings, of which some curves have another number of pieces now than the rings count; the profile is the only area that the rings close when each of these curves bounds it with pieces of today or not at all, and none of these curves divides it (DR-4294).{contradiction}")
         ));
     }
     losses
