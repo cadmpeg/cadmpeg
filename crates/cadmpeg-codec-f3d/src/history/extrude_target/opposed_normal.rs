@@ -210,7 +210,7 @@ impl<'a> Inputs<'a> {
         let history = &self.histories[state.history];
         let current = &history.states()[state.state];
         let previous = &history.states()[state.previous];
-        let changed = changed_faces(self.histories, history, current, previous)?;
+        let changed = changed_faces(history, current, previous)?;
         let (before, after) = history.topology(previous).zip(history.topology(current))?;
         let at = |slot: i64, place: f64| {
             exact_plane(&after, slot).is_some_and(|plane| {
