@@ -863,6 +863,39 @@ not a carrier. Each root's `Count` equals its direct records. Duplicate matching
 value roots are malformed. A vendor-qualified runtime type or another property name does not
 select a spreadsheet carrier.
 
+### Attachment roles
+
+An attached sketch or datum has one construction input for each fact that its map mode gives. The
+resolved frame is the stored `Placement`. The attached frame is `Placement × AttachmentOffset⁻¹`,
+with its normal negated where `MapReversed` is true; `MapReversed` and `AttachmentOffset` are later
+steps of the construction. For the two modes below the decoder states a role only where the attached
+frame agrees with the stored shapes of the references, within the document tolerances. Edge, face,
+and vertex are placed by the `Placement` of the object that stores the shape.
+
+| Mode | References | Roles of the whole plane |
+|---|---|---|
+| `NormalToEdge` | one edge on a line or a circle | `AtParameter` the edge, with ratio `MapPathParameter`; `Perpendicular` to the edge |
+| `TangentPlane` | a cylindrical face, then a vertex on the face | `Tangent` to the face; `Coincident` with the vertex |
+
+`F16h`, saved by FreeCAD 0.21.2, 1.0.2, and 1.1.4, shows `NormalToEdge`. `Edge5` of its `Pad` is the
+line from (10, 15, 0) to (10, 15, 10), `MapPathParameter` is 0.5, and the plane has origin
+(10, 15, 5) and normal (0, 0, −1). `MapPathParameter` is thus a fraction of the edge, and the plane
+normal is parallel to the edge. The normal is against the stored direction of the edge there, so the
+`Perpendicular` input is reversed; the decoder reads this sense from each stored frame. The fraction
+0.5 does not show the end that it is measured from. The decoder accepts a frame at the fraction from
+the start of the stored edge, and leaves the end unstated where both ends give the same point.
+
+`F16f`, saved by the same versions, shows `TangentPlane`. `Face1` of its `Pad` is a cylinder of radius
+10 about Z, the vertex is at (0, −10, 0), and the plane has that origin and normal (0, −1, 0). The
+normal is along the outward normal of the face, so the `Tangent` input is not reversed. The object
+that owns the vertex comes after the plane in the `Group` of the Body. The input picks the vertex by
+its name within that object, as each element of a reference.
+
+Where the frame does not agree, or a reference is of another kind, the support is one input with no
+role. The loss `feature.operand-not-transferred`, or `design.sketch-support-unread` for a sketch,
+gives the reason. A decode without stored states reads no shape of an earlier feature and has the same
+result. Open item EX-4065B lists what no stored file shows.
+
 ### Sheet-metal walls
 
 A `PartDesign::FeaturePython` or `Part::FeaturePython` object whose `App::PropertyPythonObject`

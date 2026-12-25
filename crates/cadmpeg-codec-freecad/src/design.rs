@@ -1333,6 +1333,7 @@ fn append_operation_parameters(
         "Occurrences",
         "Occurrences2",
         "Factor",
+        "MapPathParameter",
         "Pitch",
         "Turns",
         "Growth",
@@ -1414,6 +1415,13 @@ fn append_operation_parameters(
         {
             continue;
         }
+        // Every attached object stores it, and only one mode reads it.
+        if property.name == "MapPathParameter"
+            && self::property(properties, "MapMode").and_then(crate::attachment::map_mode_name)
+                != Some("NormalToEdge")
+        {
+            continue;
+        }
         if known.contains(&property.name) {
             continue;
         }
@@ -1433,6 +1441,7 @@ fn append_operation_parameters(
         } else if (property.name == "Factor" && is_pattern(&object.type_name))
             || (sheet_metal::is_neutral_factor(&property.name)
                 && class_names.contains(&property.name.as_str()))
+            || property.name == "MapPathParameter"
             || matches!(property.name.as_str(), "Turns" | "Rotations")
         {
             parameter.value = Some(StoredValue::Real(value));
