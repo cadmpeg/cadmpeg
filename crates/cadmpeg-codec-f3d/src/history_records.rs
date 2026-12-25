@@ -2530,7 +2530,6 @@ impl From<AsmEntityChange> for AsmEntityChangeSerde {
 mod tests {
     use super::{AsmDeltaState, AsmHistoricalTopology};
     use cadmpeg_core::serde_erase::json;
-    use cadmpeg_ir::math::Point3;
 
     #[test]
     fn transient_envelopes_preserve_topology_identity_and_wire() {
