@@ -8,14 +8,14 @@ use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::datum::DatumElement;
 use cadmpeg_ir::design::ops::sketch::{
-    AngleOperands, DefiningRole, DistanceAxis, EntityDefinition, EntityForm, Operand, PlanarCurve,
-    RadialMeasure, SketchPlane, SketchRelation,
+    AngleOperands, AngleSector, Contact, DefiningRole, DistanceAxis, EntityDefinition, EntityForm,
+    Operand, PlanarCurve, RadialMeasure, SketchPlane, SketchRelation,
 };
 use cadmpeg_ir::design::selection::PrincipalEntity;
 use cadmpeg_ir::validate_neutral;
 
 use crate::loss::Shapr3dLossCode;
-use crate::test_support::{sqlite_db_with_tables, zip_archive, Field, TableData};
+use crate::test_support::{sqlite_db_with_options, zip_archive, Field, TableData};
 use crate::Shapr3dCodec;
 
 const CTRL_SQL: &str = "CREATE TABLE SketchControllers(SketchID BLOB PRIMARY KEY, Name BLOB, IsHidden INT, OrderInList INT, PlaneCenterX DOUBLE, PlaneCenterY DOUBLE, PlaneCenterZ DOUBLE, PlaneNormX DOUBLE, PlaneNormY DOUBLE, PlaneNormZ DOUBLE, PlaneUDirX DOUBLE, PlaneUDirY DOUBLE, PlaneUDirZ DOUBLE)";
@@ -31,7 +31,14 @@ const SCP_SQL: &str =
 const SYM_SQL: &str = "CREATE TABLE Symbols(SymbolID BLOB PRIMARY KEY, SketchID BLOB, Data BLOB)";
 
 fn decode_tables(tables: &[TableData<'_>]) -> cadmpeg_ir::codec::DecodeResult {
-    let db = sqlite_db_with_tables(tables);
+    decode_tables_with_page_size(4096, tables)
+}
+
+fn decode_tables_with_page_size(
+    page_size: usize,
+    tables: &[TableData<'_>],
+) -> cadmpeg_ir::codec::DecodeResult {
+    let db = sqlite_db_with_options(page_size, 0, tables);
     let archive = zip_archive(&[("workspace", &db)], true);
     let options = DecodeOptions {
         demand: DecodeDepth::Design.into(),
@@ -397,7 +404,7 @@ fn decodes_coincidence_chain_interior_pole_origin_symbol_and_locked_point() {
         .report()
         .losses
         .iter()
-        .any(|l| Shapr3dLossCode::SketchAuxTablesPending.matches(l)));
+        .any(|l| Shapr3dLossCode::SketchSymbolsGroupingPending.matches(l)));
 }
 
 #[test]
@@ -814,9 +821,9 @@ fn decodes_legacy_typed_curves_and_construction_geometry() {
         },
         TableData {
             name: "ConstraintMidpointOnLine",
-            sql: "CREATE TABLE ConstraintMidpointOnLine(ConstraintID BLOB PRIMARY KEY, SketchID BLOB)",
+            sql: "CREATE TABLE ConstraintMidpointOnLine(ConstraintID BLOB PRIMARY KEY, SketchID BLOB, LineID BLOB, PointID BLOB)",
             without_rowid: false,
-            rows: vec![(1, vec![Field::Blob(b"m1"), Field::Blob(b"sk1")])],
+            rows: vec![(1, vec![Field::Blob(b"m1"), Field::Blob(b"sk1"), Field::Blob(b"l1"), Field::Blob(b"pm")])],
         },
         TableData {
             name: "ConstructionGeometryPlanes",
@@ -843,7 +850,20 @@ fn decodes_legacy_typed_curves_and_construction_geometry() {
     ]);
 
     let ir = decoded.ir();
-    assert_eq!(ir.design.sketch_entities.len(), 4);
+    let curves = ir
+        .design
+        .sketch_entities
+        .iter()
+        .filter(|e| !matches!(e.definition, EntityDefinition::Free(PlanarCurve::Point(_))))
+        .count();
+    assert_eq!(curves, 4);
+    let shared_p0 = ir
+        .design
+        .sketch_entities
+        .iter()
+        .find(|e| e.id.as_str().ends_with("#sk1-p-p0"))
+        .expect("shared point p0");
+    assert!(shared_p0.roles.len() >= 3);
     let arc = ir
         .design
         .sketch_entities
@@ -854,6 +874,11 @@ fn decodes_legacy_typed_curves_and_construction_geometry() {
         &arc.definition,
         EntityDefinition::Free(PlanarCurve::Arc { start, end, .. }) if start.get() < end.get()
     ));
+    assert!(ir
+        .design
+        .sketch_constraints
+        .iter()
+        .any(|c| matches!(c.relation, SketchRelation::Midpoint { .. })));
     let datums: Vec<_> = ir
         .design
         .features
@@ -866,11 +891,760 @@ fn decodes_legacy_typed_curves_and_construction_geometry() {
     assert_eq!(datums.len(), 2);
     assert!(datums.iter().any(|d| matches!(d, DatumElement::Plane(_))));
     assert!(datums.iter().any(|d| matches!(d, DatumElement::Axis(_))));
-    assert!(decoded
+    assert!(!decoded
         .report()
         .losses
         .iter()
-        .any(|l| Shapr3dLossCode::SketchLegacyConstraintsPending.matches(l)));
+        .any(|l| Shapr3dLossCode::SketchConstraintNative.matches(l)));
+    assert!(!decoded
+        .report()
+        .losses
+        .iter()
+        .any(|l| Shapr3dLossCode::SketchRowUnreadable.matches(l)));
+}
+
+#[test]
+fn decodes_newly_typed_json_constraints_and_keeps_sparse_types_native() {
+    let l1 = r#"{"type":0,"start":{"id":1,"x":0.0,"y":0.0},"end":{"id":2,"x":0.01,"y":0.0}}"#;
+    let l2 = r#"{"type":0,"start":{"id":3,"x":0.01,"y":0.0},"end":{"id":4,"x":0.02,"y":0.01}}"#;
+    let a1 = r#"{"type":1,"center":{"id":5,"x":0.0,"y":0.01},"start":{"id":6,"x":0.0,"y":0.0},"end":{"id":7,"x":0.01,"y":0.01}}"#;
+    let c1 = r#"{"type":2,"center":{"id":8,"x":0.03,"y":0.01},"radius":0.005}"#;
+    let c2 = r#"{"type":2,"center":{"id":9,"x":0.05,"y":0.01},"radius":0.005}"#;
+    let e1 = r#"{"type":5,"center":{"id":10,"x":0.0,"y":0.0},"direction":{"x":1.0,"y":0.0},"majorRadius":0.002,"minorRadius":0.004}"#;
+
+    let decoded = decode_tables(&[
+        TableData {
+            name: "SketchControllers",
+            sql: CTRL_SQL,
+            without_rowid: false,
+            rows: vec![controller_row(1, Field::Int(400), "Typed", 0, 0.0)],
+        },
+        TableData {
+            name: "SketchCurves",
+            sql: CURVES_SQL,
+            without_rowid: false,
+            rows: vec![
+                (
+                    1,
+                    vec![
+                        Field::Int(1),
+                        Field::Int(400),
+                        Field::Text(l1),
+                        Field::Int(0),
+                    ],
+                ),
+                (
+                    2,
+                    vec![
+                        Field::Int(2),
+                        Field::Int(400),
+                        Field::Text(l2),
+                        Field::Int(0),
+                    ],
+                ),
+                (
+                    3,
+                    vec![
+                        Field::Int(3),
+                        Field::Int(400),
+                        Field::Text(a1),
+                        Field::Int(0),
+                    ],
+                ),
+                (
+                    4,
+                    vec![
+                        Field::Int(4),
+                        Field::Int(400),
+                        Field::Text(c1),
+                        Field::Int(0),
+                    ],
+                ),
+                (
+                    5,
+                    vec![
+                        Field::Int(5),
+                        Field::Int(400),
+                        Field::Text(c2),
+                        Field::Int(0),
+                    ],
+                ),
+                (
+                    6,
+                    vec![
+                        Field::Int(6),
+                        Field::Int(400),
+                        Field::Text(e1),
+                        Field::Int(0),
+                    ],
+                ),
+            ],
+        },
+        TableData {
+            name: "Constraints",
+            sql: CONSTR_SQL,
+            without_rowid: false,
+            rows: vec![
+                (
+                    1,
+                    vec![
+                        Field::Text("a0"),
+                        Field::Int(400),
+                        Field::Text(
+                            r#"{"type":0,"curve1":1,"curve2":2,"p1End":true,"p2End":false,"hasShared":true,"angle":2.356194490192345}"#,
+                        ),
+                        Field::Int(0),
+                    ],
+                ),
+                (
+                    2,
+                    vec![
+                        Field::Text("r1"),
+                        Field::Int(400),
+                        Field::Text(r#"{"type":1,"arc":3,"radius":0.01}"#),
+                        Field::Int(0),
+                    ],
+                ),
+                (
+                    3,
+                    vec![
+                        Field::Text("d4"),
+                        Field::Int(400),
+                        Field::Text(r#"{"type":4,"point":7,"line":1,"distance":0.01}"#),
+                        Field::Int(0),
+                    ],
+                ),
+                (
+                    4,
+                    vec![
+                        Field::Text("eq9"),
+                        Field::Int(400),
+                        Field::Text(r#"{"type":9,"line1":1,"line2":2}"#),
+                        Field::Int(0),
+                    ],
+                ),
+                (
+                    5,
+                    vec![
+                        Field::Text("t11p"),
+                        Field::Int(400),
+                        Field::Text(
+                            r#"{"type":11,"curve1":1,"curve2":3,"curveParam1":0.0,"curveParam2":0.0}"#,
+                        ),
+                        Field::Int(0),
+                    ],
+                ),
+                (
+                    6,
+                    vec![
+                        Field::Text("t11s"),
+                        Field::Int(400),
+                        Field::Text(
+                            r#"{"type":11,"curve1":1,"curve2":2,"sharedPoint1":2,"sharedPoint2":3}"#,
+                        ),
+                        Field::Int(0),
+                    ],
+                ),
+                (
+                    7,
+                    vec![
+                        Field::Text("t11plain"),
+                        Field::Int(400),
+                        Field::Text(r#"{"type":11,"curve1":1,"curve2":4}"#),
+                        Field::Int(0),
+                    ],
+                ),
+                (
+                    8,
+                    vec![
+                        Field::Text("d3h"),
+                        Field::Int(400),
+                        Field::Text(
+                            r#"{"type":3,"point1":1,"point2":2,"distance":0.01,"distanceType":0}"#,
+                        ),
+                        Field::Int(0),
+                    ],
+                ),
+                (
+                    9,
+                    vec![
+                        Field::Text("eq10"),
+                        Field::Int(400),
+                        Field::Text(r#"{"type":10,"arc1":"","arc2":"","circle1":4,"circle2":5}"#),
+                        Field::Int(0),
+                    ],
+                ),
+                (
+                    10,
+                    vec![
+                        Field::Text("sy13"),
+                        Field::Int(400),
+                        Field::Text(r#"{"type":13,"line1":1,"line2":2,"axis":1}"#),
+                        Field::Int(0),
+                    ],
+                ),
+                (
+                    11,
+                    vec![
+                        Field::Text("sy15"),
+                        Field::Int(400),
+                        Field::Text(r#"{"type":15,"point1":1,"point2":2,"axis":1}"#),
+                        Field::Int(0),
+                    ],
+                ),
+                (
+                    12,
+                    vec![
+                        Field::Text("el18"),
+                        Field::Int(400),
+                        Field::Text(r#"{"type":18,"ellipse":6,"radius":0.002}"#),
+                        Field::Int(0),
+                    ],
+                ),
+                (
+                    13,
+                    vec![
+                        Field::Text("el19"),
+                        Field::Int(400),
+                        Field::Text(r#"{"type":19,"ellipse":6,"radius":0.004}"#),
+                        Field::Int(0),
+                    ],
+                ),
+                (
+                    14,
+                    vec![
+                        Field::Text("pt22"),
+                        Field::Int(400),
+                        Field::Text(
+                            r#"{"type":22,"xAmount":2,"xMeasureType":1,"yAmount":1,"yMeasureType":1,"seedToCopyPairs":[{"curvePairs":[[1,2]]}]}"#,
+                        ),
+                        Field::Int(0),
+                    ],
+                ),
+                (
+                    15,
+                    vec![
+                        Field::Text("of30"),
+                        Field::Int(400),
+                        Field::Text(
+                            r#"{"type":30,"offsetPairing":[{"parent":1,"offset":2}],"offsetDistance":-0.005}"#,
+                        ),
+                        Field::Int(0),
+                    ],
+                ),
+            ],
+        },
+    ]);
+
+    let by_id = |suffix: &str| {
+        decoded
+            .ir()
+            .design
+            .sketch_constraints
+            .iter()
+            .find(|c| c.id.as_str().ends_with(suffix))
+            .expect(suffix)
+    };
+    assert!(matches!(
+        &by_id("#400-k-a0").relation,
+        SketchRelation::Angle {
+            between: AngleOperands::Between(_),
+            sector: Some(AngleSector::Directed {
+                second_reversed: true,
+                clockwise: false,
+            }),
+            ..
+        }
+    ));
+    assert!(matches!(
+        &by_id("#400-k-r1").relation,
+        SketchRelation::Radial {
+            measure: RadialMeasure::Radius,
+            ..
+        }
+    ));
+    assert!(matches!(
+        &by_id("#400-k-d4").relation,
+        SketchRelation::Distance {
+            along: Some(DistanceAxis::Aligned),
+            ..
+        }
+    ));
+    assert!(matches!(
+        &by_id("#400-k-eq9").relation,
+        SketchRelation::Equal { members } if members.len() == 2
+    ));
+    assert!(matches!(
+        &by_id("#400-k-t11p").relation,
+        SketchRelation::Tangent {
+            contact: Some(Contact::Ends(_)),
+            ..
+        }
+    ));
+    assert!(matches!(
+        &by_id("#400-k-t11s").relation,
+        SketchRelation::Tangent {
+            contact: Some(Contact::Ends(_)),
+            ..
+        }
+    ));
+    assert!(matches!(
+        &by_id("#400-k-t11plain").relation,
+        SketchRelation::Tangent { contact: None, .. }
+    ));
+    for native_id in [
+        "d3h", "eq10", "sy13", "sy15", "el18", "el19", "pt22", "of30",
+    ] {
+        assert!(
+            matches!(
+                by_id(&format!("#400-k-{native_id}")).relation,
+                SketchRelation::Native { .. }
+            ),
+            "{native_id} should remain native"
+        );
+    }
+    let native_losses = decoded
+        .report()
+        .losses
+        .iter()
+        .filter(|l| Shapr3dLossCode::SketchConstraintNative.matches(l))
+        .count();
+    assert_eq!(native_losses, 8);
+}
+
+#[test]
+fn decodes_all_legacy_typed_constraint_tables() {
+    let spline_json = r#"{"degree":2,"periodic":false,"weights":[],"knots":[0.0,1.0],"multiplicities":[3,3],"controlPoints":[{"x":0.0,"y":0.0},{"x":0.01,"y":0.01},{"x":0.02,"y":0.0}]}"#;
+    let decoded = decode_tables_with_page_size(
+        16_384,
+        &[
+        TableData {
+            name: "SketchControllers",
+            sql: CTRL_SQL,
+            without_rowid: false,
+            rows: vec![controller_row(1, Field::Blob(b"sk1"), "Legacy", 0, 0.0)],
+        },
+        TableData {
+            name: "SketchCurves",
+            sql: "CREATE TABLE SketchCurves(CurveID BLOB PRIMARY KEY, SketchID BLOB, CurveType INT)",
+            without_rowid: false,
+            rows: vec![
+                (1, vec![Field::Blob(b"l1"), Field::Blob(b"sk1"), Field::Int(0)]),
+                (2, vec![Field::Blob(b"l2"), Field::Blob(b"sk1"), Field::Int(0)]),
+                (3, vec![Field::Blob(b"a1"), Field::Blob(b"sk1"), Field::Int(1)]),
+                (4, vec![Field::Blob(b"a2"), Field::Blob(b"sk1"), Field::Int(1)]),
+                (5, vec![Field::Blob(b"c1"), Field::Blob(b"sk1"), Field::Int(2)]),
+                (6, vec![Field::Blob(b"c2"), Field::Blob(b"sk1"), Field::Int(2)]),
+                (7, vec![Field::Blob(b"s1"), Field::Blob(b"sk1"), Field::Int(3)]),
+            ],
+        },
+        TableData {
+            name: "ConstraintPoints",
+            sql: "CREATE TABLE ConstraintPoints(PointID BLOB PRIMARY KEY, SketchID BLOB, XPosition DOUBLE, YPosition DOUBLE, Type INT)",
+            without_rowid: false,
+            rows: vec![
+                (1, vec![Field::Blob(b"p0"), Field::Blob(b"sk1"), Field::Float(0.0), Field::Float(0.0), Field::Int(0)]),
+                (2, vec![Field::Blob(b"p1"), Field::Blob(b"sk1"), Field::Float(0.01), Field::Float(0.0), Field::Int(0)]),
+                (3, vec![Field::Blob(b"p2"), Field::Blob(b"sk1"), Field::Float(0.0), Field::Float(0.01), Field::Int(0)]),
+                (4, vec![Field::Blob(b"pm"), Field::Blob(b"sk1"), Field::Float(0.007_071_067_811_865_476), Field::Float(0.007_071_067_811_865_476), Field::Int(0)]),
+                (5, vec![Field::Blob(b"p3"), Field::Blob(b"sk1"), Field::Float(0.02), Field::Float(0.0), Field::Int(0)]),
+            ],
+        },
+        TableData {
+            name: "SketchLines",
+            sql: "CREATE TABLE SketchLines(LineID BLOB PRIMARY KEY, StartPointID BLOB, EndPointID BLOB)",
+            without_rowid: false,
+            rows: vec![
+                (1, vec![Field::Blob(b"l1"), Field::Blob(b"p0"), Field::Blob(b"p1")]),
+                (2, vec![Field::Blob(b"l2"), Field::Blob(b"p0"), Field::Blob(b"p2")]),
+            ],
+        },
+        TableData {
+            name: "SketchArcs",
+            sql: "CREATE TABLE SketchArcs(ArcID BLOB PRIMARY KEY, StartPointID BLOB, MidPointID BLOB, EndPointID BLOB, CenterPointID BLOB)",
+            without_rowid: false,
+            rows: vec![
+                (1, vec![Field::Blob(b"a1"), Field::Blob(b"p1"), Field::Blob(b"pm"), Field::Blob(b"p2"), Field::Blob(b"p0")]),
+                (2, vec![Field::Blob(b"a2"), Field::Blob(b"p1"), Field::Blob(b"pm"), Field::Blob(b"p2"), Field::Blob(b"p0")]),
+            ],
+        },
+        TableData {
+            name: "SketchCircles",
+            sql: "CREATE TABLE SketchCircles(CircleID BLOB PRIMARY KEY, CenterPointID BLOB, StartPointID BLOB)",
+            without_rowid: false,
+            rows: vec![
+                (1, vec![Field::Blob(b"c1"), Field::Blob(b"p0"), Field::Blob(b"p1")]),
+                (2, vec![Field::Blob(b"c2"), Field::Blob(b"p0"), Field::Blob(b"p3")]),
+            ],
+        },
+        TableData {
+            name: "SketchSplines",
+            sql: "CREATE TABLE SketchSplines(SplineID BLOB PRIMARY KEY, SplineData BLOB)",
+            without_rowid: false,
+            rows: vec![(1, vec![Field::Blob(b"s1"), Field::Text(spline_json)])],
+        },
+        TableData {
+            name: "SketchSplinePoints",
+            sql: "CREATE TABLE SketchSplinePoints(SplineID BLOB, PointID BLOB, PointIndexInSpline INT)",
+            without_rowid: false,
+            rows: vec![
+                (1, vec![Field::Blob(b"s1"), Field::Blob(b"p0"), Field::Int(0)]),
+                (2, vec![Field::Blob(b"s1"), Field::Blob(b"pm"), Field::Int(1)]),
+                (3, vec![Field::Blob(b"s1"), Field::Blob(b"p3"), Field::Int(2)]),
+            ],
+        },
+        TableData {
+            name: "ConstraintAngleBetweenCurves",
+            sql: "CREATE TABLE ConstraintAngleBetweenCurves(ConstraintID BLOB PRIMARY KEY, SketchID BLOB, CurveID1 BLOB, CurveID2 BLOB, PointOfCurve1IsEndPoint INT, PointOfCurve2IsEndPoint INT, Angle DOUBLE)",
+            without_rowid: false,
+            rows: vec![(1, vec![Field::Blob(b"ang"), Field::Blob(b"sk1"), Field::Blob(b"l1"), Field::Blob(b"l2"), Field::Int(0), Field::Int(0), Field::Float(std::f64::consts::FRAC_PI_2)])],
+        },
+        TableData {
+            name: "ConstraintArcRadius",
+            sql: "CREATE TABLE ConstraintArcRadius(ConstraintID BLOB PRIMARY KEY, SketchID BLOB, ArcID BLOB, Radius DOUBLE)",
+            without_rowid: false,
+            rows: vec![(1, vec![Field::Blob(b"ar"), Field::Blob(b"sk1"), Field::Blob(b"a1"), Field::Float(0.01)])],
+        },
+        TableData {
+            name: "ConstraintCircleRadius",
+            sql: "CREATE TABLE ConstraintCircleRadius(ConstraintID BLOB PRIMARY KEY, SketchID BLOB, CircleID BLOB, Radius DOUBLE)",
+            without_rowid: false,
+            rows: vec![(1, vec![Field::Blob(b"cr"), Field::Blob(b"sk1"), Field::Blob(b"c1"), Field::Float(0.01)])],
+        },
+        TableData {
+            name: "ConstraintConcentricCirclesOrArcs",
+            sql: "CREATE TABLE ConstraintConcentricCirclesOrArcs(ConstraintID BLOB PRIMARY KEY, SketchID BLOB, Circle1ID BLOB, Arc1ID BLOB, Circle2ID BLOB, Arc2ID BLOB)",
+            without_rowid: false,
+            rows: vec![(1, vec![Field::Blob(b"cc"), Field::Blob(b"sk1"), Field::Null, Field::Blob(b"a1"), Field::Blob(b"c1"), Field::Null])],
+        },
+        TableData {
+            name: "ConstraintDistanceBetweenPointAndLine",
+            sql: "CREATE TABLE ConstraintDistanceBetweenPointAndLine(ConstraintID BLOB PRIMARY KEY, SketchID BLOB, LineID BLOB, PointID BLOB, Distance DOUBLE)",
+            without_rowid: false,
+            rows: vec![(1, vec![Field::Blob(b"dpl"), Field::Blob(b"sk1"), Field::Blob(b"l1"), Field::Blob(b"p2"), Field::Float(0.01)])],
+        },
+        TableData {
+            name: "ConstraintDistanceBetweenPoints",
+            sql: "CREATE TABLE ConstraintDistanceBetweenPoints(ConstraintID BLOB PRIMARY KEY, SketchID BLOB, PointID1 BLOB, PointID2 BLOB, Distance DOUBLE, TypeOfConstraint INT)",
+            without_rowid: false,
+            rows: vec![
+                (1, vec![Field::Blob(b"dpp2"), Field::Blob(b"sk1"), Field::Blob(b"p0"), Field::Blob(b"p1"), Field::Float(0.01), Field::Int(2)]),
+                (2, vec![Field::Blob(b"dpp0"), Field::Blob(b"sk1"), Field::Blob(b"p0"), Field::Blob(b"p1"), Field::Float(0.01), Field::Int(0)]),
+            ],
+        },
+        TableData {
+            name: "ConstraintEqualLengthLines",
+            sql: "CREATE TABLE ConstraintEqualLengthLines(ConstraintID BLOB PRIMARY KEY, SketchID BLOB, Line1ID BLOB, Line2ID BLOB)",
+            without_rowid: false,
+            rows: vec![(1, vec![Field::Blob(b"eql"), Field::Blob(b"sk1"), Field::Blob(b"l1"), Field::Blob(b"l2")])],
+        },
+        TableData {
+            name: "ConstraintEqualRadiusCirclesOrArcs",
+            sql: "CREATE TABLE ConstraintEqualRadiusCirclesOrArcs(ConstraintID BLOB PRIMARY KEY, SketchID BLOB, Circle1ID BLOB, Arc1ID BLOB, Circle2ID BLOB, Arc2ID BLOB)",
+            without_rowid: false,
+            rows: vec![(1, vec![Field::Blob(b"eqr"), Field::Blob(b"sk1"), Field::Null, Field::Blob(b"a1"), Field::Null, Field::Blob(b"a2")])],
+        },
+        TableData {
+            name: "ConstraintHorizontalOrVerticalLine",
+            sql: "CREATE TABLE ConstraintHorizontalOrVerticalLine(ConstraintID BLOB PRIMARY KEY, SketchID BLOB, LineID BLOB, Type INT)",
+            without_rowid: false,
+            rows: vec![
+                (1, vec![Field::Blob(b"hz"), Field::Blob(b"sk1"), Field::Blob(b"l1"), Field::Int(0)]),
+                (2, vec![Field::Blob(b"vt"), Field::Blob(b"sk1"), Field::Blob(b"l2"), Field::Int(1)]),
+            ],
+        },
+        TableData {
+            name: "ConstraintMidpointOnLine",
+            sql: "CREATE TABLE ConstraintMidpointOnLine(ConstraintID BLOB PRIMARY KEY, SketchID BLOB, LineID BLOB, PointID BLOB)",
+            without_rowid: false,
+            rows: vec![(1, vec![Field::Blob(b"mp"), Field::Blob(b"sk1"), Field::Blob(b"l1"), Field::Blob(b"pm")])],
+        },
+        TableData {
+            name: "ConstraintParallelLine",
+            sql: "CREATE TABLE ConstraintParallelLine(ConstraintID BLOB PRIMARY KEY, SketchID BLOB, Line1ID BLOB, Line2ID BLOB)",
+            without_rowid: false,
+            rows: vec![(1, vec![Field::Blob(b"par"), Field::Blob(b"sk1"), Field::Blob(b"l1"), Field::Blob(b"l2")])],
+        },
+        TableData {
+            name: "ConstraintPerpendicularLine",
+            sql: "CREATE TABLE ConstraintPerpendicularLine(ConstraintID BLOB PRIMARY KEY, SketchID BLOB, Line1ID BLOB, Line2ID BLOB)",
+            without_rowid: false,
+            rows: vec![(1, vec![Field::Blob(b"perp"), Field::Blob(b"sk1"), Field::Blob(b"l1"), Field::Blob(b"l2")])],
+        },
+        TableData {
+            name: "ConstraintPointOnArc",
+            sql: "CREATE TABLE ConstraintPointOnArc(ConstraintID BLOB PRIMARY KEY, SketchID BLOB, CircleID BLOB, PointID BLOB)",
+            without_rowid: false,
+            rows: vec![(1, vec![Field::Blob(b"poa"), Field::Blob(b"sk1"), Field::Blob(b"a1"), Field::Blob(b"pm")])],
+        },
+        TableData {
+            name: "ConstraintPointOnCircle",
+            sql: "CREATE TABLE ConstraintPointOnCircle(ConstraintID BLOB PRIMARY KEY, SketchID BLOB, CircleID BLOB, PointID BLOB)",
+            without_rowid: false,
+            rows: vec![(1, vec![Field::Blob(b"poc"), Field::Blob(b"sk1"), Field::Blob(b"c1"), Field::Blob(b"p1")])],
+        },
+        TableData {
+            name: "ConstraintPointOnLine",
+            sql: "CREATE TABLE ConstraintPointOnLine(ConstraintID BLOB PRIMARY KEY, SketchID BLOB, LineID BLOB, PointID BLOB)",
+            without_rowid: false,
+            rows: vec![(1, vec![Field::Blob(b"pol"), Field::Blob(b"sk1"), Field::Blob(b"l1"), Field::Blob(b"p1")])],
+        },
+        TableData {
+            name: "ConstraintPointOnSpline",
+            sql: "CREATE TABLE ConstraintPointOnSpline(ConstraintID BLOB PRIMARY KEY, SketchID BLOB, SplineID BLOB, PointID BLOB)",
+            without_rowid: false,
+            rows: vec![(1, vec![Field::Blob(b"pos"), Field::Blob(b"sk1"), Field::Blob(b"s1"), Field::Blob(b"pm")])],
+        },
+        TableData {
+            name: "ConstraintSymmetryArcOrCircle",
+            sql: "CREATE TABLE ConstraintSymmetryArcOrCircle(ConstraintID BLOB PRIMARY KEY, SketchID BLOB, Circle1ID BLOB, Arc1ID BLOB, Circle2ID BLOB, Arc2ID BLOB, AxisID BLOB)",
+            without_rowid: false,
+            rows: vec![(1, vec![Field::Blob(b"symc"), Field::Blob(b"sk1"), Field::Blob(b"c1"), Field::Null, Field::Blob(b"c2"), Field::Null, Field::Blob(b"l1")])],
+        },
+        TableData {
+            name: "ConstraintSymmetryLineLine",
+            sql: "CREATE TABLE ConstraintSymmetryLineLine(ConstraintID BLOB PRIMARY KEY, SketchID BLOB, Line1ID BLOB, Line2ID BLOB, AxisID BLOB)",
+            without_rowid: false,
+            rows: vec![(1, vec![Field::Blob(b"syml"), Field::Blob(b"sk1"), Field::Blob(b"l1"), Field::Blob(b"l2"), Field::Blob(b"l1")])],
+        },
+        TableData {
+            name: "ConstraintSymmetryPointPoint",
+            sql: "CREATE TABLE ConstraintSymmetryPointPoint(ConstraintID BLOB PRIMARY KEY, SketchID BLOB, Point1ID BLOB, Point2ID BLOB, AxisID BLOB)",
+            without_rowid: false,
+            rows: vec![(1, vec![Field::Blob(b"symp"), Field::Blob(b"sk1"), Field::Blob(b"p1"), Field::Blob(b"p2"), Field::Blob(b"l1")])],
+        },
+        TableData {
+            name: "ConstraintTangentArcOrCircle",
+            sql: "CREATE TABLE ConstraintTangentArcOrCircle(ConstraintID BLOB PRIMARY KEY, SketchID BLOB, Circle1ID BLOB, Arc1ID BLOB, Circle2ID BLOB, Arc2ID BLOB)",
+            without_rowid: false,
+            rows: vec![(1, vec![Field::Blob(b"tac"), Field::Blob(b"sk1"), Field::Null, Field::Blob(b"a1"), Field::Blob(b"c1"), Field::Null])],
+        },
+        TableData {
+            name: "ConstraintTangentLineAndArcOrCircle",
+            sql: "CREATE TABLE ConstraintTangentLineAndArcOrCircle(ConstraintID BLOB PRIMARY KEY, SketchID BLOB, LineID BLOB, CircleID BLOB, ArcID BLOB)",
+            without_rowid: false,
+            rows: vec![(1, vec![Field::Blob(b"tla"), Field::Blob(b"sk1"), Field::Blob(b"l1"), Field::Null, Field::Blob(b"a1")])],
+        },
+        TableData {
+            name: "ConstraintTangentLineAndLine",
+            sql: "CREATE TABLE ConstraintTangentLineAndLine(ConstraintID BLOB PRIMARY KEY, SketchID BLOB, Line1ID BLOB, Line2ID BLOB)",
+            without_rowid: false,
+            rows: vec![(1, vec![Field::Blob(b"tll"), Field::Blob(b"sk1"), Field::Blob(b"l1"), Field::Blob(b"l2")])],
+        },
+        TableData {
+            name: "ConstraintTangentSplineOnCurve",
+            sql: "CREATE TABLE ConstraintTangentSplineOnCurve(ConstraintID BLOB PRIMARY KEY, SketchID BLOB, Curve1ID BLOB, Curve2ID BLOB, PointID BLOB)",
+            without_rowid: false,
+            rows: vec![(1, vec![Field::Blob(b"ts"), Field::Blob(b"sk1"), Field::Blob(b"s1"), Field::Blob(b"l1"), Field::Blob(b"pm")])],
+        },
+        TableData {
+            name: "ConstraintParameters",
+            sql: "CREATE TABLE ConstraintParameters(ParameterID BLOB PRIMARY KEY, SketchID BLOB, Value DOUBLE, Type INT)",
+            without_rowid: false,
+            rows: vec![(1, vec![Field::Blob(b"par1"), Field::Blob(b"sk1"), Field::Float(0.01), Field::Int(0)])],
+        },
+        TableData {
+            name: "ConstraintVisuals",
+            sql: "CREATE TABLE ConstraintVisuals(ConstraintID BLOB PRIMARY KEY, SketchID BLOB, LabelOffsetX DOUBLE, LabelOffsetY DOUBLE)",
+            without_rowid: false,
+            rows: vec![(1, vec![Field::Blob(b"cr"), Field::Blob(b"sk1"), Field::Float(0.001), Field::Float(0.002)])],
+        },
+    ]);
+
+    let ir = decoded.ir();
+    let by_id = |suffix: &str| {
+        ir.design
+            .sketch_constraints
+            .iter()
+            .find(|c| c.id.as_str().ends_with(suffix))
+            .expect(suffix)
+    };
+    assert_eq!(ir.design.sketch_constraints.len(), 25);
+    assert!(matches!(
+        by_id("#sk1-k-ang").relation,
+        SketchRelation::Angle { .. }
+    ));
+    assert!(matches!(
+        by_id("#sk1-k-ar").relation,
+        SketchRelation::Radial { .. }
+    ));
+    assert!(matches!(
+        by_id("#sk1-k-cr").relation,
+        SketchRelation::Radial { .. }
+    ));
+    assert!(matches!(
+        by_id("#sk1-k-dpl").relation,
+        SketchRelation::Distance { .. }
+    ));
+    assert!(matches!(
+        by_id("#sk1-k-dpp2").relation,
+        SketchRelation::Distance { .. }
+    ));
+    assert!(matches!(
+        by_id("#sk1-k-eql").relation,
+        SketchRelation::Equal { .. }
+    ));
+    assert!(matches!(
+        by_id("#sk1-k-hz").relation,
+        SketchRelation::Horizontal { .. }
+    ));
+    assert!(matches!(
+        by_id("#sk1-k-vt").relation,
+        SketchRelation::Vertical { .. }
+    ));
+    assert!(matches!(
+        by_id("#sk1-k-mp").relation,
+        SketchRelation::Midpoint { .. }
+    ));
+    assert!(matches!(
+        by_id("#sk1-k-par").relation,
+        SketchRelation::Parallel { .. }
+    ));
+    assert!(matches!(
+        by_id("#sk1-k-perp").relation,
+        SketchRelation::Perpendicular { .. }
+    ));
+    assert!(matches!(
+        by_id("#sk1-k-poa").relation,
+        SketchRelation::Coincident { .. }
+    ));
+    assert!(matches!(
+        by_id("#sk1-k-poc").relation,
+        SketchRelation::Coincident { .. }
+    ));
+    assert!(matches!(
+        by_id("#sk1-k-pol").relation,
+        SketchRelation::Coincident { .. }
+    ));
+    assert!(matches!(
+        by_id("#sk1-k-pos").relation,
+        SketchRelation::Coincident { .. }
+    ));
+    assert!(matches!(
+        by_id("#sk1-k-tac").relation,
+        SketchRelation::Tangent { contact: None, .. }
+    ));
+    assert!(matches!(
+        by_id("#sk1-k-tla").relation,
+        SketchRelation::Tangent { contact: None, .. }
+    ));
+    assert!(matches!(
+        by_id("#sk1-k-tll").relation,
+        SketchRelation::Tangent { contact: None, .. }
+    ));
+    assert!(matches!(
+        by_id("#sk1-k-ts").relation,
+        SketchRelation::Tangent {
+            contact: Some(Contact::Via(_)),
+            ..
+        }
+    ));
+    for native_id in ["cc", "dpp0", "eqr", "symc", "syml", "symp"] {
+        assert!(
+            matches!(
+                by_id(&format!("#sk1-k-{native_id}")).relation,
+                SketchRelation::Native { .. }
+            ),
+            "{native_id} should remain native"
+        );
+    }
+    let native_losses = decoded
+        .report()
+        .losses
+        .iter()
+        .filter(|l| Shapr3dLossCode::SketchConstraintNative.matches(l))
+        .count();
+    assert_eq!(native_losses, 6);
+    assert!(!decoded
+        .report()
+        .losses
+        .iter()
+        .any(|l| Shapr3dLossCode::SketchRowUnreadable.matches(l)));
+}
+
+#[test]
+fn splits_auxiliary_table_losses_and_skips_display_caches() {
+    let line = r#"{"type":0,"start":{"id":1,"x":0.0,"y":0.0},"end":{"id":2,"x":0.01,"y":0.0}}"#;
+    let decoded = decode_tables(&[
+        TableData {
+            name: "SketchControllers",
+            sql: CTRL_SQL,
+            without_rowid: false,
+            rows: vec![controller_row(1, Field::Int(500), "Aux", 0, 0.0)],
+        },
+        TableData {
+            name: "SketchCurves",
+            sql: CURVES_SQL,
+            without_rowid: false,
+            rows: vec![(1, vec![Field::Int(1), Field::Int(500), Field::Text(line), Field::Int(0)])],
+        },
+        TableData {
+            name: "ConstraintVisualMementos",
+            sql: "CREATE TABLE ConstraintVisualMementos(ConstraintID BLOB PRIMARY KEY, SketchID INT, Data BLOB)",
+            without_rowid: false,
+            rows: vec![(1, vec![Field::Text("k1"), Field::Int(500), Field::Text(r#"{"offsetX":0.01,"offsetY":0.02}"#)])],
+        },
+        TableData {
+            name: "HistorySketchConstraints",
+            sql: "CREATE TABLE HistorySketchConstraints(DescriptorID INT PRIMARY KEY, SketchID INT, ConstraintType INT, MaterializedOrBrokenConstraintID BLOB, Data BLOB)",
+            without_rowid: false,
+            rows: vec![(1, vec![Field::Int(1), Field::Int(500), Field::Int(1), Field::Text("k1"), Field::Text("{}")])],
+        },
+        TableData {
+            name: "HistoryManagedSketchPoints",
+            sql: "CREATE TABLE HistoryManagedSketchPoints(ManagedPointID INT PRIMARY KEY, SketchID INT, Type INT, MaterializedPointID INT, Data BLOB)",
+            without_rowid: false,
+            rows: vec![(1, vec![Field::Int(1), Field::Int(500), Field::Int(3), Field::Int(1), Field::Text("{}")])],
+        },
+        TableData {
+            name: "Symbols",
+            sql: SYM_SQL,
+            without_rowid: false,
+            rows: vec![(1, vec![Field::Text("sym1"), Field::Int(500), Field::Text(r#"{"type":0,"lines":[1],"center":{"id":9,"x":0.005,"y":0.0},"subtype":0}"#)])],
+        },
+        TableData {
+            name: "SketchCurveProperties",
+            sql: "CREATE TABLE SketchCurveProperties(SketchID INT, Data BLOB)",
+            without_rowid: false,
+            rows: vec![(1, vec![Field::Int(500), Field::Text("{}")])],
+        },
+    ]);
+
+    let losses = &decoded.report().losses;
+    assert!(losses
+        .iter()
+        .any(|l| Shapr3dLossCode::SketchHistoryConstraintsPending.matches(l)));
+    assert!(losses
+        .iter()
+        .any(|l| Shapr3dLossCode::SketchHistoryRefsPending.matches(l)));
+    assert!(losses
+        .iter()
+        .any(|l| Shapr3dLossCode::SketchSymbolsGroupingPending.matches(l)));
+    assert!(losses
+        .iter()
+        .any(|l| Shapr3dLossCode::SketchAuxTablesPending.matches(l)));
+
+    let cache_only = decode_tables(&[
+        TableData {
+            name: "SketchControllers",
+            sql: CTRL_SQL,
+            without_rowid: false,
+            rows: vec![controller_row(1, Field::Int(501), "CacheOnly", 0, 0.0)],
+        },
+        TableData {
+            name: "SketchCurves",
+            sql: CURVES_SQL,
+            without_rowid: false,
+            rows: vec![(1, vec![Field::Int(1), Field::Int(501), Field::Text(line), Field::Int(0)])],
+        },
+        TableData {
+            name: "ConstraintVisualMementos",
+            sql: "CREATE TABLE ConstraintVisualMementos(ConstraintID BLOB PRIMARY KEY, SketchID INT, Data BLOB)",
+            without_rowid: false,
+            rows: vec![(1, vec![Field::Text("k1"), Field::Int(501), Field::Text(r#"{"offsetX":0.01,"offsetY":0.02}"#)])],
+        },
+    ]);
+    assert!(cache_only.report().losses.is_empty());
 }
 
 #[test]

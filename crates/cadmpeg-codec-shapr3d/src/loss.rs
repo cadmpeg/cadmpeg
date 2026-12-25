@@ -22,7 +22,9 @@ pub(crate) enum Shapr3dLossCode {
     SketchConstraintNative,
     SketchVisibilityNotTransferred,
     SketchAuxTablesPending,
-    SketchLegacyConstraintsPending,
+    SketchHistoryConstraintsPending,
+    SketchHistoryRefsPending,
+    SketchSymbolsGroupingPending,
     SketchScanCapped,
 }
 }
@@ -75,8 +77,16 @@ impl Shapr3dLossCode {
                 "sketch.aux-tables-pending",
                 LossTaxonomy::FeatureHistoryRetained,
             ),
-            Self::SketchLegacyConstraintsPending => (
-                "sketch.legacy-constraints-pending",
+            Self::SketchHistoryConstraintsPending => (
+                "sketch.history-constraints-pending",
+                LossTaxonomy::FeatureHistoryRetained,
+            ),
+            Self::SketchHistoryRefsPending => (
+                "sketch.history-refs-pending",
+                LossTaxonomy::FeatureHistoryRetained,
+            ),
+            Self::SketchSymbolsGroupingPending => (
+                "sketch.symbols-grouping-pending",
                 LossTaxonomy::FeatureHistoryRetained,
             ),
             Self::SketchScanCapped => ("sketch.scan-capped", LossTaxonomy::DecodeDiagnostic),
@@ -135,8 +145,16 @@ mod tests {
                 "sketch.aux-tables-pending",
             ),
             (
-                Shapr3dLossCode::SketchLegacyConstraintsPending,
-                "sketch.legacy-constraints-pending",
+                Shapr3dLossCode::SketchHistoryConstraintsPending,
+                "sketch.history-constraints-pending",
+            ),
+            (
+                Shapr3dLossCode::SketchHistoryRefsPending,
+                "sketch.history-refs-pending",
+            ),
+            (
+                Shapr3dLossCode::SketchSymbolsGroupingPending,
+                "sketch.symbols-grouping-pending",
             ),
             (Shapr3dLossCode::SketchScanCapped, "sketch.scan-capped"),
         ];

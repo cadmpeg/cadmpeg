@@ -4,6 +4,7 @@
 mod constraints;
 mod curves;
 mod ids;
+mod legacy;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -17,8 +18,8 @@ use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::design::ops::datum::{Datum, DatumElement};
 use cadmpeg_ir::design::ops::sketch::{
-    EntityDefinition, EntityRole, Operand, Planar, PlanarCurve, Sketch, SketchEntity, SketchPlane,
-    SketchSolve,
+    DefiningRole, EntityDefinition, EntityRole, Operand, Planar, PlanarCurve, Sketch, SketchEntity,
+    SketchPlane, SketchSolve,
 };
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::refs::Member;
@@ -33,27 +34,32 @@ use serde_json::Value;
 use crate::loss::Shapr3dLossCode;
 use crate::sqlite::{Row, ScanOutcome, SqliteDb, SqliteValue};
 
-use self::constraints::{ConstraintOutcome, SketchRefs};
+use self::constraints::{ConstraintOutcome, CurveEntry, SketchRefs};
 use self::curves::{
     decode_json_curve, decode_nurbs_value, finite_point2_mm, make_arc_curve, mm_from_m,
     orient_legacy_arc_ccw, CurveDecodeError, CurveKind, CurveWarning, DecodedCurve, PointRecord,
     EPS_LEN_MM,
 };
 
-const AUX_TABLES: &[&str] = &[
+const HISTORY_CONSTRAINT_TABLES: &[&str] = &[
     "HistorySketchConstraints",
     "HistorySketchDescriptorOrder",
     "HistorySketchPointCoincidences",
+    "SketchPatternCurveTracking",
+];
+
+const HISTORY_REF_TABLES: &[&str] = &[
     "HistoryManagedSketchCurves",
     "HistoryManagedSketchPoints",
     "MaterializedCurveNameToCurveID",
     "MaterializedPointNameToPointID",
     "MissingReferenceNamesToCurves",
     "BrokenCurveIDToSourceName",
-    "ConstraintVisualMementos",
-    "SketchCurveProperties",
     "SketchCurveSuccessors",
-    "SketchPatternCurveTracking",
+];
+
+const AUX_PENDING_TABLES: &[&str] = &[
+    "SketchCurveProperties",
     "ConstraintsToMissingReferencePoints",
 ];
 
@@ -106,16 +112,15 @@ struct SketchAccumulator {
     frame: FrameValue,
     construction_ids: BTreeSet<String>,
     has_construction_row: bool,
-    curves: BTreeMap<String, (SketchEntityId, CurveKind)>,
+    curves: BTreeMap<String, CurveEntry>,
     points: BTreeMap<String, PointSource>,
     emitted_helpers: BTreeMap<String, SketchEntityId>,
 }
 
 #[derive(Clone)]
 enum PointSource {
-    CurveRole {
-        curve_entity: SketchEntityId,
-        role: cadmpeg_ir::design::ops::sketch::DefiningRole,
+    CurveRoles {
+        roles: Vec<(SketchEntityId, DefiningRole)>,
         pos_mm: FinitePoint2,
     },
     Origin,
@@ -125,62 +130,133 @@ enum PointSource {
     },
 }
 
+fn push_unique_role(
+    roles: &mut Vec<(SketchEntityId, DefiningRole)>,
+    curve_entity: SketchEntityId,
+    role: DefiningRole,
+) {
+    if !roles
+        .iter()
+        .any(|(existing, existing_role)| existing == &curve_entity && existing_role == &role)
+    {
+        roles.push((curve_entity, role));
+    }
+}
+
+fn emit_point_operand(
+    controller_key: &str,
+    sketch_id: &SketchId,
+    points: &BTreeMap<String, PointSource>,
+    emitted_helpers: &mut BTreeMap<String, SketchEntityId>,
+    entities: &mut Vec<SketchEntity<Planar>>,
+    point_key: &str,
+) -> Option<Operand<Planar>> {
+    if let Some(existing) = emitted_helpers.get(point_key) {
+        return Some(Operand::Entity(existing.clone()));
+    }
+    let source = points.get(point_key)?.clone();
+    match source {
+        PointSource::Origin => Some(constraints::origin_operand()),
+        PointSource::CurveRoles { roles, pos_mm } => {
+            let helper_id = ids::point_entity_id(controller_key, "p", point_key);
+            entities.push(SketchEntity {
+                id: helper_id.clone(),
+                sketch: sketch_id.clone(),
+                definition: EntityDefinition::Free(PlanarCurve::Point(pos_mm)),
+                roles: roles
+                    .into_iter()
+                    .map(|(of, role)| EntityRole { of, role })
+                    .collect(),
+                construction: None,
+                centerline: None,
+                native: None,
+                native_options: BTreeMap::new(),
+                source_settings: BTreeMap::new(),
+                native_ref: None,
+            });
+            emitted_helpers.insert(point_key.to_owned(), helper_id.clone());
+            Some(Operand::Entity(helper_id))
+        }
+        PointSource::Standalone { tag, pos_mm } => {
+            let helper_id = ids::point_entity_id(controller_key, tag, point_key);
+            entities.push(SketchEntity {
+                id: helper_id.clone(),
+                sketch: sketch_id.clone(),
+                definition: EntityDefinition::Free(PlanarCurve::Point(pos_mm)),
+                roles: Vec::new(),
+                construction: None,
+                centerline: None,
+                native: None,
+                native_options: BTreeMap::new(),
+                source_settings: BTreeMap::new(),
+                native_ref: None,
+            });
+            emitted_helpers.insert(point_key.to_owned(), helper_id.clone());
+            Some(Operand::Entity(helper_id))
+        }
+    }
+}
+
 impl SketchAccumulator {
+    fn add_curve_role(
+        &mut self,
+        point_key: String,
+        curve_entity: SketchEntityId,
+        role: DefiningRole,
+        pos_mm: FinitePoint2,
+    ) {
+        match self.points.get_mut(&point_key) {
+            Some(PointSource::CurveRoles { roles, .. }) => {
+                push_unique_role(roles, curve_entity, role);
+            }
+            Some(PointSource::Standalone { .. }) | None => {
+                self.points.insert(
+                    point_key,
+                    PointSource::CurveRoles {
+                        roles: vec![(curve_entity, role)],
+                        pos_mm,
+                    },
+                );
+            }
+            Some(PointSource::Origin) => {}
+        }
+    }
+
     fn resolve_point(
         &mut self,
         point_key: &str,
         entities: &mut Vec<SketchEntity<Planar>>,
     ) -> Option<Operand<Planar>> {
-        if let Some(existing) = self.emitted_helpers.get(point_key) {
-            return Some(Operand::Entity(existing.clone()));
-        }
-        let source = self.points.get(point_key)?.clone();
-        match source {
-            PointSource::Origin => Some(constraints::origin_operand()),
-            PointSource::CurveRole {
-                curve_entity,
-                role,
-                pos_mm,
-            } => {
-                let helper_id = ids::point_entity_id(&self.key, "p", point_key);
-                entities.push(SketchEntity {
-                    id: helper_id.clone(),
-                    sketch: self.sketch_id.clone(),
-                    definition: EntityDefinition::Free(PlanarCurve::Point(pos_mm)),
-                    roles: vec![EntityRole {
-                        of: curve_entity,
-                        role,
-                    }],
-                    construction: None,
-                    centerline: None,
-                    native: None,
-                    native_options: BTreeMap::new(),
-                    source_settings: BTreeMap::new(),
-                    native_ref: None,
-                });
-                self.emitted_helpers
-                    .insert(point_key.to_owned(), helper_id.clone());
-                Some(Operand::Entity(helper_id))
-            }
-            PointSource::Standalone { tag, pos_mm } => {
-                let helper_id = ids::point_entity_id(&self.key, tag, point_key);
-                entities.push(SketchEntity {
-                    id: helper_id.clone(),
-                    sketch: self.sketch_id.clone(),
-                    definition: EntityDefinition::Free(PlanarCurve::Point(pos_mm)),
-                    roles: Vec::new(),
-                    construction: None,
-                    centerline: None,
-                    native: None,
-                    native_options: BTreeMap::new(),
-                    source_settings: BTreeMap::new(),
-                    native_ref: None,
-                });
-                self.emitted_helpers
-                    .insert(point_key.to_owned(), helper_id.clone());
-                Some(Operand::Entity(helper_id))
-            }
-        }
+        emit_point_operand(
+            &self.key,
+            &self.sketch_id,
+            &self.points,
+            &mut self.emitted_helpers,
+            entities,
+            point_key,
+        )
+    }
+
+    fn with_refs<R>(&mut self, ir: &mut CadIr, f: impl FnOnce(&mut SketchRefs<'_>) -> R) -> R {
+        let Self {
+            key,
+            sketch_id,
+            curves,
+            points,
+            emitted_helpers,
+            ..
+        } = self;
+        let entities = &mut ir.design.sketch_entities;
+        let mut resolve = |pt_key: &str| {
+            emit_point_operand(key, sketch_id, points, emitted_helpers, entities, pt_key)
+        };
+        let mut refs = SketchRefs {
+            controller_key: key,
+            sketch_id,
+            curves,
+            resolve_point: &mut resolve,
+        };
+        f(&mut refs)
     }
 }
 
@@ -218,7 +294,7 @@ pub(crate) fn decode_into(
             scan_capped |= decode_json_curves_table(ctx, db, &mut sketches, ir, losses)?;
         } else if db.has_table("SketchCurves") {
             scan_capped |= decode_legacy_curves(ctx, db, &mut sketches, ir, losses)?;
-            check_legacy_constraint_tables(db, losses)?;
+            scan_capped |= legacy::decode_legacy_constraints(db, &mut sketches, ir, losses)?;
         }
 
         if db.has_table("StandaloneConstraintPoints") {
@@ -240,8 +316,8 @@ pub(crate) fn decode_into(
             })?;
             scan_capped |= outcome == ScanOutcome::Capped;
             if symbol_rows > 0 {
-                losses.push(Shapr3dLossCode::SketchAuxTablesPending.note(format!(
-                    "Symbols table has {symbol_rows} row(s); center points indexed, symbol grouping kept unread"
+                losses.push(Shapr3dLossCode::SketchSymbolsGroupingPending.note(format!(
+                    "Symbols table has {symbol_rows} row(s); center points indexed, symbol grouping unread"
                 )));
             }
         }
@@ -267,18 +343,27 @@ pub(crate) fn decode_into(
             scan_capped |= outcome == ScanOutcome::Capped;
         }
 
-        let mut present_aux = Vec::new();
-        for &table in AUX_TABLES {
-            if db.table_has_rows(table)? {
-                present_aux.push(table);
-            }
-        }
-        if !present_aux.is_empty() {
-            losses.push(Shapr3dLossCode::SketchAuxTablesPending.note(format!(
-                "auxiliary sketch table(s) not yet mapped: {}",
-                present_aux.join(", ")
-            )));
-        }
+        report_non_empty_tables(
+            db,
+            HISTORY_CONSTRAINT_TABLES,
+            Shapr3dLossCode::SketchHistoryConstraintsPending,
+            "history sketch constraint table(s) not yet decoded",
+            losses,
+        )?;
+        report_non_empty_tables(
+            db,
+            HISTORY_REF_TABLES,
+            Shapr3dLossCode::SketchHistoryRefsPending,
+            "history sketch reference table(s) not yet decoded",
+            losses,
+        )?;
+        report_non_empty_tables(
+            db,
+            AUX_PENDING_TABLES,
+            Shapr3dLossCode::SketchAuxTablesPending,
+            "auxiliary sketch table(s) not yet mapped",
+            losses,
+        )?;
     }
 
     let mut datum_features = Vec::new();
@@ -636,8 +721,8 @@ fn register_decoded_curve(
             }
         }
     }
-    acc.curves
-        .insert(curve_key, (decoded.entity_id, decoded.kind));
+    let mut start_pt = None;
+    let mut end_pt = None;
     for PointRecord {
         key,
         curve_entity,
@@ -645,12 +730,22 @@ fn register_decoded_curve(
         pos_mm,
     } in decoded.points
     {
-        acc.points.entry(key).or_insert(PointSource::CurveRole {
-            curve_entity,
-            role,
-            pos_mm,
-        });
+        match role {
+            DefiningRole::Start => start_pt = Some(key.clone()),
+            DefiningRole::End => end_pt = Some(key.clone()),
+            _ => {}
+        }
+        acc.add_curve_role(key, curve_entity, role, pos_mm);
     }
+    acc.curves.insert(
+        curve_key,
+        CurveEntry {
+            entity_id: decoded.entity_id,
+            kind: decoded.kind,
+            start_pt,
+            end_pt,
+        },
+    );
     for (pt_key, helper_id) in decoded.pre_emitted_helpers {
         acc.emitted_helpers.insert(pt_key, helper_id);
     }
@@ -667,11 +762,19 @@ fn decode_legacy_curves(
 ) -> Result<bool, CodecError> {
     let mut scan_capped = false;
     let mut points = BTreeMap::<String, FinitePoint2>::new();
+    let mut point_sketch = BTreeMap::<String, String>::new();
     if db.has_table("ConstraintPoints") {
         let outcome = db.scan_table("ConstraintPoints", |row| {
             let Some(pid) = ids::raw_value_key(&row.get("PointID")) else {
                 losses.push(
                     Shapr3dLossCode::SketchRowUnreadable.note("ConstraintPoints row lacks PointID"),
+                );
+                return Ok(());
+            };
+            let Some(sk_key) = ids::raw_value_key(&row.get("SketchID")) else {
+                losses.push(
+                    Shapr3dLossCode::SketchRowUnreadable
+                        .note(format!("ConstraintPoints row {pid} lacks SketchID")),
                 );
                 return Ok(());
             };
@@ -685,6 +788,15 @@ fn decode_legacy_curves(
                 return Ok(());
             };
             if let Some(pt) = FinitePoint2::new(cadmpeg_ir::math::Point2::new(x, y)) {
+                if let Some(acc) = sketches.get_mut(&sk_key) {
+                    acc.points
+                        .entry(pid.clone())
+                        .or_insert(PointSource::Standalone {
+                            tag: "p",
+                            pos_mm: pt,
+                        });
+                }
+                point_sketch.insert(pid.clone(), sk_key);
                 points.insert(pid, pt);
             }
             Ok(())
@@ -705,10 +817,15 @@ fn decode_legacy_curves(
     scan_capped |= outcome == ScanOutcome::Capped;
 
     let mut seen_curves = BTreeSet::<(String, String)>::new();
+    let mut seen_once = BTreeSet::<(String, String)>::new();
+    let mut shared_points = BTreeSet::<(String, String)>::new();
 
     let mut legacy = LegacyCtx {
         curve_sketch: &curve_sketch,
         seen_curves: &mut seen_curves,
+        seen_once: &mut seen_once,
+        shared_points: &mut shared_points,
+        point_sketch: &point_sketch,
         sketches,
         ir,
         losses,
@@ -722,10 +839,17 @@ fn decode_legacy_curves(
                 );
                 return Ok(());
             };
-            let (Some(sp), Some(ep)) = (
-                ids::raw_value_key(&row.get("StartPointID")).and_then(|k| points.get(&k).copied()),
-                ids::raw_value_key(&row.get("EndPointID")).and_then(|k| points.get(&k).copied()),
+            let (Some(sk), Some(ek)) = (
+                ids::raw_value_key(&row.get("StartPointID")),
+                ids::raw_value_key(&row.get("EndPointID")),
             ) else {
+                legacy.losses.push(
+                    Shapr3dLossCode::SketchRowUnreadable
+                        .note(format!("SketchLines row {cid} references missing endpoint")),
+                );
+                return Ok(());
+            };
+            let (Some(sp), Some(ep)) = (points.get(&sk).copied(), points.get(&ek).copied()) else {
                 legacy.losses.push(
                     Shapr3dLossCode::SketchRowUnreadable
                         .note(format!("SketchLines row {cid} references missing endpoint")),
@@ -739,11 +863,16 @@ fn decode_legacy_curves(
                 );
                 return Ok(());
             }
-            legacy.push(
+            if let Some((sk_key, entity_id)) = legacy.push(
                 &cid,
                 CurveKind::Line,
                 PlanarCurve::Line { start: sp, end: ep },
-            );
+                Some(sk.clone()),
+                Some(ek.clone()),
+            ) {
+                legacy.attach_role(&sk_key, &sk, &entity_id, DefiningRole::Start, sp);
+                legacy.attach_role(&sk_key, &ek, &entity_id, DefiningRole::End, ep);
+            }
             Ok(())
         })?;
         scan_capped |= outcome == ScanOutcome::Capped;
@@ -757,11 +886,23 @@ fn decode_legacy_curves(
                     .push(Shapr3dLossCode::SketchRowUnreadable.note("SketchArcs row lacks ArcID"));
                 return Ok(());
             };
+            let (Some(sk), Some(mk), Some(ek), Some(ck)) = (
+                ids::raw_value_key(&row.get("StartPointID")),
+                ids::raw_value_key(&row.get("MidPointID")),
+                ids::raw_value_key(&row.get("EndPointID")),
+                ids::raw_value_key(&row.get("CenterPointID")),
+            ) else {
+                legacy.losses.push(
+                    Shapr3dLossCode::SketchRowUnreadable
+                        .note(format!("SketchArcs row {cid} references missing point")),
+                );
+                return Ok(());
+            };
             let (Some(sp), Some(mp), Some(ep), Some(cp)) = (
-                ids::raw_value_key(&row.get("StartPointID")).and_then(|k| points.get(&k).copied()),
-                ids::raw_value_key(&row.get("MidPointID")).and_then(|k| points.get(&k).copied()),
-                ids::raw_value_key(&row.get("EndPointID")).and_then(|k| points.get(&k).copied()),
-                ids::raw_value_key(&row.get("CenterPointID")).and_then(|k| points.get(&k).copied()),
+                points.get(&sk).copied(),
+                points.get(&mk).copied(),
+                points.get(&ek).copied(),
+                points.get(&ck).copied(),
             ) else {
                 legacy.losses.push(
                     Shapr3dLossCode::SketchRowUnreadable
@@ -770,8 +911,28 @@ fn decode_legacy_curves(
                 return Ok(());
             };
             let (start, end) = orient_legacy_arc_ccw(cp, sp, mp, ep);
+            let swapped = start != sp;
+            let (start_key, end_key) = if swapped { (ek, sk) } else { (sk, ek) };
             match make_arc_curve(cp, start, end) {
-                Ok(curve) => legacy.push(&cid, CurveKind::Arc, curve),
+                Ok(curve) => {
+                    if let Some((sk_key, entity_id)) = legacy.push(
+                        &cid,
+                        CurveKind::Arc,
+                        curve,
+                        Some(start_key.clone()),
+                        Some(end_key.clone()),
+                    ) {
+                        legacy.attach_role(
+                            &sk_key,
+                            &start_key,
+                            &entity_id,
+                            DefiningRole::Start,
+                            start,
+                        );
+                        legacy.attach_role(&sk_key, &end_key, &entity_id, DefiningRole::End, end);
+                        legacy.attach_role(&sk_key, &ck, &entity_id, DefiningRole::Center, cp);
+                    }
+                }
                 Err(
                     CurveDecodeError::Unreadable(reason) | CurveDecodeError::Unsupported(reason),
                 ) => {
@@ -794,10 +955,17 @@ fn decode_legacy_curves(
                 );
                 return Ok(());
             };
-            let (Some(cp), Some(sp)) = (
-                ids::raw_value_key(&row.get("CenterPointID")).and_then(|k| points.get(&k).copied()),
-                ids::raw_value_key(&row.get("StartPointID")).and_then(|k| points.get(&k).copied()),
+            let (Some(ck), Some(sk)) = (
+                ids::raw_value_key(&row.get("CenterPointID")),
+                ids::raw_value_key(&row.get("StartPointID")),
             ) else {
+                legacy.losses.push(
+                    Shapr3dLossCode::SketchRowUnreadable
+                        .note(format!("SketchCircles row {cid} references missing point")),
+                );
+                return Ok(());
+            };
+            let (Some(cp), Some(sp)) = (points.get(&ck).copied(), points.get(&sk).copied()) else {
                 legacy.losses.push(
                     Shapr3dLossCode::SketchRowUnreadable
                         .note(format!("SketchCircles row {cid} references missing point")),
@@ -814,26 +982,32 @@ fn decode_legacy_curves(
                 );
                 return Ok(());
             };
-            legacy.push(
+            if let Some((sk_key, entity_id)) = legacy.push(
                 &cid,
                 CurveKind::Circle,
                 PlanarCurve::Circle { center: cp, radius },
-            );
+                None,
+                None,
+            ) {
+                legacy.attach_role(&sk_key, &ck, &entity_id, DefiningRole::Center, cp);
+            }
             Ok(())
         })?;
         scan_capped |= outcome == ScanOutcome::Capped;
     }
 
     if db.has_table("SketchSplines") {
-        let mut spline_pts = BTreeMap::<String, Vec<(i64, FinitePoint2)>>::new();
+        let mut spline_pts = BTreeMap::<String, Vec<(i64, String, FinitePoint2)>>::new();
         if db.has_table("SketchSplinePoints") {
             let outcome = db.scan_table("SketchSplinePoints", |row| {
-                if let (Some(sid), Some(pt), Some(idx)) = (
+                if let (Some(sid), Some(pid), Some(idx)) = (
                     ids::raw_value_key(&row.get("SplineID")),
-                    ids::raw_value_key(&row.get("PointID")).and_then(|k| points.get(&k).copied()),
+                    ids::raw_value_key(&row.get("PointID")),
                     row_i64(&row, "PointIndexInSpline"),
                 ) {
-                    spline_pts.entry(sid).or_default().push((idx, pt));
+                    if let Some(pt) = points.get(&pid).copied() {
+                        spline_pts.entry(sid).or_default().push((idx, pid, pt));
+                    }
                 }
                 Ok(())
             })?;
@@ -860,7 +1034,28 @@ fn decode_legacy_curves(
                                             )),
                                         );
                                     }
-                                    legacy.push(&cid, CurveKind::Nurbs, PlanarCurve::Nurbs(nurbs));
+                                    if let Some((sk_key, entity_id)) = legacy.push(
+                                        &cid,
+                                        CurveKind::Nurbs,
+                                        PlanarCurve::Nurbs(nurbs),
+                                        None,
+                                        None,
+                                    ) {
+                                        if let Some(mut pts) = spline_pts.remove(&cid) {
+                                            pts.sort_by_key(|(idx, _, _)| *idx);
+                                            for (idx, pid, pt) in pts {
+                                                if let Ok(idx_u32) = u32::try_from(idx) {
+                                                    legacy.attach_role(
+                                                        &sk_key,
+                                                        &pid,
+                                                        &entity_id,
+                                                        DefiningRole::Pole(idx_u32),
+                                                        pt,
+                                                    );
+                                                }
+                                            }
+                                        }
+                                    }
                                     return Ok(());
                                 }
                                 Err(
@@ -886,7 +1081,7 @@ fn decode_legacy_curves(
                 }
             }
             if let Some(mut pts) = spline_pts.remove(&cid) {
-                pts.sort_by_key(|(idx, _)| *idx);
+                pts.sort_by_key(|(idx, _, _)| *idx);
                 if pts.len() >= 2 {
                     legacy.losses.push(Shapr3dLossCode::SketchCurveUnsupported.note(format!(
                         "legacy SketchSplines row {cid} has no SplineData NURBS payload"
@@ -898,32 +1093,56 @@ fn decode_legacy_curves(
         scan_capped |= outcome == ScanOutcome::Capped;
     }
 
+    // Emit shared legacy points once all curve roles have been collected.
+    for (sk_key, pt_key) in shared_points {
+        if let Some(acc) = sketches.get_mut(&sk_key) {
+            if acc
+                .resolve_point(&pt_key, &mut ir.design.sketch_entities)
+                .is_none()
+            {
+                losses.push(Shapr3dLossCode::SketchRowUnreadable.note(format!(
+                    "shared legacy point {pt_key} in sketch {sk_key} could not be resolved"
+                )));
+            }
+        }
+    }
+
     Ok(scan_capped)
 }
 
 struct LegacyCtx<'a> {
     curve_sketch: &'a BTreeMap<String, String>,
     seen_curves: &'a mut BTreeSet<(String, String)>,
+    seen_once: &'a mut BTreeSet<(String, String)>,
+    shared_points: &'a mut BTreeSet<(String, String)>,
+    point_sketch: &'a BTreeMap<String, String>,
     sketches: &'a mut BTreeMap<String, SketchAccumulator>,
     ir: &'a mut CadIr,
     losses: &'a mut Vec<LossNote>,
 }
 
 impl LegacyCtx<'_> {
-    fn push(&mut self, curve_key: &str, kind: CurveKind, curve: PlanarCurve) {
+    fn push(
+        &mut self,
+        curve_key: &str,
+        kind: CurveKind,
+        curve: PlanarCurve,
+        start_pt: Option<String>,
+        end_pt: Option<String>,
+    ) -> Option<(String, SketchEntityId)> {
         let Some(sk_key) = self.curve_sketch.get(curve_key) else {
             self.losses
                 .push(Shapr3dLossCode::SketchRowUnreadable.note(format!(
                     "legacy curve {curve_key} lacks SketchCurves owner row"
                 )));
-            return;
+            return None;
         };
         let Some(acc) = self.sketches.get_mut(sk_key) else {
             self.losses
                 .push(Shapr3dLossCode::SketchRowUnreadable.note(format!(
                     "legacy curve {curve_key} references unknown sketch {sk_key}"
                 )));
-            return;
+            return None;
         };
         if !self
             .seen_curves
@@ -933,13 +1152,20 @@ impl LegacyCtx<'_> {
                 .push(Shapr3dLossCode::SketchRowUnreadable.note(format!(
                     "duplicate legacy curve {curve_key} in sketch {sk_key}"
                 )));
-            return;
+            return None;
         }
         let entity_id = ids::curve_entity_id(sk_key, curve_key);
-        acc.curves
-            .insert(curve_key.to_owned(), (entity_id.clone(), kind));
+        acc.curves.insert(
+            curve_key.to_owned(),
+            CurveEntry {
+                entity_id: entity_id.clone(),
+                kind,
+                start_pt,
+                end_pt,
+            },
+        );
         self.ir.design.sketch_entities.push(SketchEntity {
-            id: entity_id,
+            id: entity_id.clone(),
             sketch: acc.sketch_id.clone(),
             definition: EntityDefinition::Free(curve),
             roles: Vec::new(),
@@ -950,43 +1176,45 @@ impl LegacyCtx<'_> {
             source_settings: BTreeMap::new(),
             native_ref: None,
         });
+        Some((sk_key.clone(), entity_id))
+    }
+
+    fn attach_role(
+        &mut self,
+        sk_key: &str,
+        pt_key: &str,
+        curve_entity: &SketchEntityId,
+        role: DefiningRole,
+        pos_mm: FinitePoint2,
+    ) {
+        if self.point_sketch.get(pt_key).map(String::as_str) != Some(sk_key) {
+            return;
+        }
+        if let Some(acc) = self.sketches.get_mut(sk_key) {
+            acc.add_curve_role(pt_key.to_owned(), curve_entity.clone(), role, pos_mm);
+            let pair = (sk_key.to_owned(), pt_key.to_owned());
+            if !self.seen_once.insert(pair.clone()) {
+                self.shared_points.insert(pair);
+            }
+        }
     }
 }
 
-fn check_legacy_constraint_tables(
+fn report_non_empty_tables(
     db: &SqliteDb<'_>,
+    tables: &[&str],
+    code: Shapr3dLossCode,
+    label: &str,
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
-    let tables: Vec<String> = db
-        .table_names()
-        .filter(|name| {
-            name.starts_with("Constraint")
-                && !matches!(
-                    *name,
-                    "Constraints"
-                        | "ConstraintPoints"
-                        | "ConstraintPointProperties"
-                        | "ConstraintParameters"
-                        | "ConstraintVisuals"
-                        | "ConstraintVisualMementos"
-                        | "ConstraintsToMissingReferencePoints"
-                )
-        })
-        .map(str::to_owned)
-        .collect();
     let mut non_empty = Vec::new();
-    for table in tables {
-        if db.table_has_rows(&table)? {
+    for &table in tables {
+        if db.table_has_rows(table)? {
             non_empty.push(table);
         }
     }
     if !non_empty.is_empty() {
-        losses.push(
-            Shapr3dLossCode::SketchLegacyConstraintsPending.note(format!(
-                "legacy sketch constraint table(s) not yet decoded: {}",
-                non_empty.join(", ")
-            )),
-        );
+        losses.push(code.note(format!("{label}: {}", non_empty.join(", "))));
     }
     Ok(())
 }
@@ -1229,74 +1457,9 @@ fn read_constraint_row(
     };
     let broken = row_bool(row, "IsBroken").unwrap_or(false);
 
-    let SketchAccumulator {
-        key,
-        sketch_id,
-        curves,
-        points,
-        emitted_helpers,
-        ..
-    } = acc;
-    let entities = &mut ir.design.sketch_entities;
-    let mut resolve = |pt_key: &str| -> Option<Operand<Planar>> {
-        if let Some(existing) = emitted_helpers.get(pt_key) {
-            return Some(Operand::Entity(existing.clone()));
-        }
-        let source = points.get(pt_key)?.clone();
-        match source {
-            PointSource::Origin => Some(constraints::origin_operand()),
-            PointSource::CurveRole {
-                curve_entity,
-                role,
-                pos_mm,
-            } => {
-                let helper_id = ids::point_entity_id(key, "p", pt_key);
-                entities.push(SketchEntity {
-                    id: helper_id.clone(),
-                    sketch: sketch_id.clone(),
-                    definition: EntityDefinition::Free(PlanarCurve::Point(pos_mm)),
-                    roles: vec![EntityRole {
-                        of: curve_entity,
-                        role,
-                    }],
-                    construction: None,
-                    centerline: None,
-                    native: None,
-                    native_options: BTreeMap::new(),
-                    source_settings: BTreeMap::new(),
-                    native_ref: None,
-                });
-                emitted_helpers.insert(pt_key.to_owned(), helper_id.clone());
-                Some(Operand::Entity(helper_id))
-            }
-            PointSource::Standalone { tag, pos_mm } => {
-                let helper_id = ids::point_entity_id(key, tag, pt_key);
-                entities.push(SketchEntity {
-                    id: helper_id.clone(),
-                    sketch: sketch_id.clone(),
-                    definition: EntityDefinition::Free(PlanarCurve::Point(pos_mm)),
-                    roles: Vec::new(),
-                    construction: None,
-                    centerline: None,
-                    native: None,
-                    native_options: BTreeMap::new(),
-                    source_settings: BTreeMap::new(),
-                    native_ref: None,
-                });
-                emitted_helpers.insert(pt_key.to_owned(), helper_id.clone());
-                Some(Operand::Entity(helper_id))
-            }
-        }
-    };
-
-    let mut refs = SketchRefs {
-        controller_key: key,
-        sketch_id,
-        curves,
-        resolve_point: &mut resolve,
-    };
-
-    match constraints::decode_constraint_row(&mut refs, &raw_id, &value, broken) {
+    match acc.with_refs(ir, |refs| {
+        constraints::decode_constraint_row(refs, &raw_id, &value, broken)
+    }) {
         Ok(ConstraintOutcome::Neutral(constraint)) => {
             ir.design.sketch_constraints.push(constraint);
         }
