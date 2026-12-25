@@ -143,7 +143,7 @@ fn decode_reads_native_axis_helix() {
 /// `{edge}` and `{edge1}` in `xml` and `properties` stand for the ids that the
 /// body decodes to.
 struct BodyKeywordCase {
-    case: &'static str,
+    name: &'static str,
     xml: &'static str,
     feature: &'static str,
     typed: fn(&cadmpeg_ir::design::feature::FeatureOperation) -> bool,
@@ -156,7 +156,7 @@ fn decode_reads_features_that_select_body_topology() {
     use cadmpeg_ir::design::{feature::FeatureOperation, ops::surface::CurveDefinition};
     let cases = [
         BodyKeywordCase {
-            case: "decode_reads_wrap",
+            name: "decode_reads_wrap",
             xml: r#"<Wrap Name="Mark" Type="Wrap" id="31" Profile="{face}" Face="{face}" Mode="Emboss" Method="Spline"><Dimension Name="Depth">2mm</Dimension></Wrap>"#,
             feature: "Mark",
             typed: |operation| matches!(operation, FeatureOperation::Emboss(_)),
@@ -169,7 +169,7 @@ fn decode_reads_features_that_select_body_topology() {
             dimensions: &[("Depth", "2mm")],
         },
         BodyKeywordCase {
-            case: "decode_reads_move_copy_body",
+            name: "decode_reads_move_copy_body",
             xml: r#"<MoveBody Name="Copy" Type="MoveCopyBody" id="32" Bodies="{body}" Translation="1mm,2mm,3mm" RotationOrigin="4mm,5mm,6mm" RotationAxis="0,0,1" Copies="2" Frame="model"><Dimension Name="Rotation">90deg</Dimension></MoveBody>"#,
             feature: "Copy",
             typed: |operation| matches!(operation, FeatureOperation::TransformBodies(_)),
@@ -184,7 +184,7 @@ fn decode_reads_features_that_select_body_topology() {
             dimensions: &[("Rotation", "90deg")],
         },
         BodyKeywordCase {
-            case: "decode_reads_knit_surface",
+            name: "decode_reads_knit_surface",
             xml: r#"<KnitSurface Name="Knit" Type="Knit" id="34" Faces="{face}" MergeEntities="false" CreateSolid="false" CheckGeometry="true"><Dimension Name="GapTolerance">0.01mm</Dimension></KnitSurface>"#,
             feature: "Knit",
             typed: |operation| matches!(operation, FeatureOperation::Knit(_)),
@@ -197,7 +197,7 @@ fn decode_reads_features_that_select_body_topology() {
             dimensions: &[("GapTolerance", "0.01mm")],
         },
         BodyKeywordCase {
-            case: "decode_reads_cut_with_surface",
+            name: "decode_reads_cut_with_surface",
             xml: r#"<CutWithSurface Name="Cut" Type="SurfaceCut" id="35" Targets="{body}" Tools="{face}" Reverse="false" ConsumeTool="false"/>"#,
             feature: "Cut",
             typed: |operation| matches!(operation, FeatureOperation::Split(_)),
@@ -210,7 +210,7 @@ fn decode_reads_features_that_select_body_topology() {
             dimensions: &[],
         },
         BodyKeywordCase {
-            case: "decode_reads_trim_surface",
+            name: "decode_reads_trim_surface",
             xml: r#"<TrimSurface Name="Trim" Type="SurfaceTrim" id="37" Faces="{face}" Tool="{edge}" Keep="Inside" Split="false"/>"#,
             feature: "Trim",
             typed: |operation| matches!(operation, FeatureOperation::Split(_)),
@@ -223,7 +223,7 @@ fn decode_reads_features_that_select_body_topology() {
             dimensions: &[],
         },
         BodyKeywordCase {
-            case: "decode_reads_extend_surface",
+            name: "decode_reads_extend_surface",
             xml: r#"<ExtendSurface Name="Extend" Type="SurfaceExtend" id="38" Faces="{face}" Method="Natural" CornerMode="Merge"><Dimension Name="Distance">2mm</Dimension></ExtendSurface>"#,
             feature: "Extend",
             typed: |operation| matches!(operation, FeatureOperation::Extend(_)),
@@ -235,7 +235,7 @@ fn decode_reads_features_that_select_body_topology() {
             dimensions: &[("Distance", "2mm")],
         },
         BodyKeywordCase {
-            case: "decode_reads_all_ruled_surface_modes",
+            name: "decode_reads_all_ruled_surface_modes",
             xml: r#"<RuledSurface Name="Ruled" Type="SurfaceRuled" id="39" Edges="{edge}" SupportFaces="{face}" Mode="Direction" Direction="0,0,1" Trim="true"><Dimension Name="Distance">2mm</Dimension></RuledSurface>"#,
             feature: "Ruled",
             typed: |operation| matches!(operation, FeatureOperation::ImplicitSweep(_)),
@@ -249,7 +249,7 @@ fn decode_reads_features_that_select_body_topology() {
             dimensions: &[("Distance", "2mm")],
         },
         BodyKeywordCase {
-            case: "decode_reads_projected_curve",
+            name: "decode_reads_projected_curve",
             xml: r#"<ProjectedCurve Name="Projection" Type="ProjectionCurve" id="40" Source="{edge}" TargetFaces="{face}" Direction="0,0,1" Bidirectional="false" Simplify="true"/>"#,
             feature: "Projection",
             typed: |operation| matches!(operation, FeatureOperation::Curve(curve) if matches!(curve.definition, CurveDefinition::Projection { .. })),
@@ -263,7 +263,7 @@ fn decode_reads_features_that_select_body_topology() {
             dimensions: &[],
         },
         BodyKeywordCase {
-            case: "decode_reads_ordered_composite_curve",
+            name: "decode_reads_ordered_composite_curve",
             xml: r#"<CompositeCurve Name="Chain" Type="CompositeCurve" id="41" Segments="{edge};{edge1}" Closed="false" Simplify="true"/>"#,
             feature: "Chain",
             typed: |operation| matches!(operation, FeatureOperation::Curve(curve) if matches!(&curve.definition, CurveDefinition::Native(kind) if kind.as_str() == "sldprt:composite-curve")),
@@ -276,7 +276,7 @@ fn decode_reads_features_that_select_body_topology() {
         },
     ];
     for case in cases {
-        eprintln!("case {}", case.case);
+        eprintln!("case {}", case.name);
         let mut source = sldprt_with_body(&triangle_body());
         let base = decode_bytes(source.clone());
         let geometry = &base.ir().geometry;

@@ -733,7 +733,7 @@ mod tests {
     }
 
     struct Case {
-        case: &'static str,
+        name: &'static str,
         surfaces: Vec<Surface>,
         faces: Vec<Face>,
         /// The maker of each face, in order.
@@ -754,7 +754,7 @@ mod tests {
     /// by the first feature, that names no start.
     fn case(name: &'static str, faces: &[&str]) -> Case {
         Case {
-            case: name,
+            name,
             surfaces: vec![shared()],
             faces: faces.iter().map(|name| on(name)).collect(),
             makers: vec![0; faces.len()],
@@ -894,7 +894,7 @@ mod tests {
             },
         ];
         for case in cases {
-            let name = case.case;
+            let name = case.name;
             let mut features = vec![early("early"), hole(&case.positions, case.read)];
             features.extend(case.late.then(|| early("late")));
             let recorded = match &case.state {
