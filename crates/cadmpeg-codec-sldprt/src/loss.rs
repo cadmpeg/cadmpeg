@@ -323,7 +323,7 @@ pub(crate) enum SldprtLossCode {
     SplitBodySourceValueKept,
     /// Thin revolve dimensions use the wall-length reading; wall controls remain native.
     FeatureThinRevolveRetained,
-    /// The radius of the corners of a thin extrusion's wall is a native option.
+    /// The length that a thin extrusion gives for the corners of its wall is a native option.
     FeatureThinCornerRadiusRetained,
     /// Native feature-input operation object does not bind uniquely to a feature.
     FeatureInputObjectUnbound,

@@ -341,8 +341,9 @@ impl Out {
             let features = self.thin_corners.iter();
             notes.push(
                 SldprtLossCode::FeatureThinCornerRadiusRetained.note(format!(
-                "a thin wall has no neutral corner radius; {} thin extrusions keep theirs as the \
-                 native option `sldprt:thin_fillet_radius`: {}",
+                "no byte is known that turns on the rounding of the corners of a thin wall, or that \
+                 `D7` is its radius; {} thin extrusions keep that length as the native option \
+                 `sldprt:thin_fillet_radius` (CADIR open item 49): {}",
                 self.thin_corners.len(),
                 listed(features.map(|feature| feature.as_str().to_owned()))
             )),
