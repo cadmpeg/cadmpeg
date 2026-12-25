@@ -32,6 +32,7 @@ pub(super) mod body_selection;
 pub(super) mod expressions;
 pub(super) mod feature_projection;
 mod lineage;
+mod model_projection;
 mod symbolic_thread;
 
 use body_selection::{
@@ -69,8 +70,8 @@ use crate::native::om::display_color::RmDisplayColorAssignment;
 use crate::native::om::ARRANGEMENTS_ENTRY;
 use crate::native::operation::{
     ArrangementRecord, Block, BlockSize, BodyOperand, Definition, Extrude, ExtrudeForm, History,
-    Operation, ParameterUse, PrimitiveMode, ResultMembers, ResultState, SketchEntityKind,
-    SketchEntityRecord, SketchRecord, WaveSource,
+    Operation, ParameterUse, PrimitiveMode, ResultMembers, ResultState, SketchEntityContent,
+    SketchEntityKind, SketchEntityRecord, SketchRecord, WaveSource,
 };
 use crate::native::segments::BooleanOffsetStoreResolution;
 
@@ -548,7 +549,7 @@ fn attach_records(
         &annotation_stream,
     )?;
     expressions::note_expression_parameters(&model.om.expressions, annotations);
-    attach_feature_operations(ctx, ir, &mut history, model, annotations, losses)?;
+    attach_feature_operations(ctx, ir, &mut history, model, scan, annotations, losses)?;
     let namespace = ir.native.own_mut(token);
     NATIVE_CATALOGUE
         .emit_all(ctx, model, namespace)
@@ -1102,9 +1103,12 @@ fn attach_feature_operations(
     ir: &mut CadIr,
     history: &mut History,
     model: &crate::native::model::NativeModel,
+    scan: &Scan,
     annotations: &mut AnnotationBuilder,
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
+    let model_projection =
+        model_projection::ModelProjection::build(&scan.container, &ir.tolerances);
     let features = &model.features;
     let mut symbolic_threads =
         symbolic_thread::threads(ctx, ir, &features.feature_symbolic_threads)?;
@@ -1888,28 +1892,66 @@ fn attach_feature_operations(
             native_feature_parameters(operation_parameter_uses, &expressions_by_id);
         let sketch = if label.value == "SKETCH" {
             let id = sketch_id(label)?;
-            let decoded = attach_sketch_graph(
-                &id,
-                label,
-                &SketchSources {
-                    point_uses: sketch_point_uses_by_operation
-                        .get(label.id.as_str())
-                        .map_or([].as_slice(), Vec::as_slice),
-                    point_groups: sketch_point_groups,
-                    points: sketch_points,
-                    payload_scalars: sketch_payload_scalars,
-                    fixed_points: sketch_fixed_points_by_operation
-                        .get(label.id.as_str())
-                        .map_or([].as_slice(), Vec::as_slice),
-                    coordinate_pairs: sketch_coordinate_pairs_by_operation
-                        .get(label.id.as_str())
-                        .map_or([].as_slice(), Vec::as_slice),
-                },
-                annotations,
-                &stream,
-            );
+            let resolved_model = model_projection.sketches.get(&label.source_offset);
+            let model_entities = resolved_model.and_then(|resolved| {
+                if resolved.entities.is_empty() {
+                    return None;
+                }
+                let sketch_key = label
+                    .id
+                    .strip_prefix("nx:feature-history:operation-label#")
+                    .unwrap_or(label.id.as_str());
+                let mut entities = Vec::with_capacity(resolved.entities.len());
+                for entity in &resolved.entities {
+                    let entity_id = sketch_entity_identity(
+                        "model-",
+                        &format!("{sketch_key}-oid-{}", entity.object_id),
+                    )?;
+                    entities.push(SketchEntityRecord {
+                        id: entity_id,
+                        content: SketchEntityContent::Solved(entity.curve.clone()),
+                        native_ref: None,
+                        source_offset: entity.source_offset,
+                    });
+                }
+                Some(note_sketch(
+                    label,
+                    id.clone(),
+                    resolved.name.clone(),
+                    Some(resolved.plane.clone()),
+                    entities,
+                    annotations,
+                    &stream,
+                ))
+            });
+            let decoded = model_entities.or_else(|| {
+                attach_sketch_graph(
+                    &id,
+                    label,
+                    resolved_model.and_then(|resolved| resolved.name.clone()),
+                    resolved_model.map(|resolved| resolved.plane.clone()),
+                    &SketchSources {
+                        point_uses: sketch_point_uses_by_operation
+                            .get(label.id.as_str())
+                            .map_or([].as_slice(), Vec::as_slice),
+                        point_groups: sketch_point_groups,
+                        points: sketch_points,
+                        payload_scalars: sketch_payload_scalars,
+                        fixed_points: sketch_fixed_points_by_operation
+                            .get(label.id.as_str())
+                            .map_or([].as_slice(), Vec::as_slice),
+                        coordinate_pairs: sketch_coordinate_pairs_by_operation
+                            .get(label.id.as_str())
+                            .map_or([].as_slice(), Vec::as_slice),
+                    },
+                    annotations,
+                    &stream,
+                )
+            });
             Some(decoded.unwrap_or_else(|| SketchRecord {
                 id,
+                name: resolved_model.and_then(|resolved| resolved.name.clone()),
+                plane: resolved_model.map(|resolved| resolved.plane.clone()),
                 native_ref: label.id.clone(),
                 entities: Vec::new(),
             }))
@@ -1994,6 +2036,7 @@ fn attach_feature_operations(
                                 .outputs
                                 .contains_key(label.id.as_str()),
                         },
+                        datum: model_projection.datum_for(label.source_offset),
                         mode,
                         wave_source: record.and_then(wave_source),
                         native_parameters: cadmpeg_core::text::named_entries(
@@ -2261,6 +2304,8 @@ fn sketch_id(
 fn attach_sketch_graph(
     sketch_id: &SketchId,
     label: &crate::native::features::FeatureOperationLabel,
+    name: Option<String>,
+    plane: Option<cadmpeg_ir::design::construction::FrameValue>,
     sources: &SketchSources<'_>,
     annotations: &mut AnnotationBuilder,
     stream: &cadmpeg_ir::annotations::StreamHandle,
@@ -2316,8 +2361,8 @@ fn attach_sketch_graph(
             let entity_id = sketch_entity_identity("coordinate-pair-", pair_key)?;
             entities.push(SketchEntityRecord {
                 id: entity_id,
-                kind: SketchEntityKind::CoordinatePair,
-                native_ref: pair.id.clone(),
+                content: SketchEntityContent::Native(SketchEntityKind::CoordinatePair),
+                native_ref: Some(pair.id.clone()),
                 source_offset: pair.source_offset,
             });
         }
@@ -2325,6 +2370,8 @@ fn attach_sketch_graph(
         return Some(note_sketch(
             label,
             sketch_id.clone(),
+            name,
+            plane,
             entities,
             annotations,
             stream,
@@ -2407,8 +2454,8 @@ fn attach_sketch_graph(
         let entity_id = sketch_entity_identity("point-", entity_key)?;
         entities.push(SketchEntityRecord {
             id: entity_id,
-            kind: SketchEntityKind::PointGroup,
-            native_ref: native_ref_source.to_owned(),
+            content: SketchEntityContent::Native(SketchEntityKind::PointGroup),
+            native_ref: Some(native_ref_source.to_owned()),
             source_offset,
         });
     }
@@ -2416,6 +2463,8 @@ fn attach_sketch_graph(
     Some(note_sketch(
         label,
         sketch_id.clone(),
+        name,
+        plane,
         entities,
         annotations,
         stream,
@@ -2425,6 +2474,8 @@ fn attach_sketch_graph(
 fn note_sketch(
     label: &crate::native::features::FeatureOperationLabel,
     id: SketchId,
+    name: Option<String>,
+    plane: Option<cadmpeg_ir::design::construction::FrameValue>,
     mut entities: Vec<SketchEntityRecord>,
     annotations: &mut AnnotationBuilder,
     stream: &cadmpeg_ir::annotations::StreamHandle,
@@ -2433,12 +2484,17 @@ fn note_sketch(
         (first.source_offset, &first.id).cmp(&(second.source_offset, &second.id))
     });
     for entity in &entities {
-        let (tag, exactness) = match entity.kind {
-            SketchEntityKind::PointGroup => ("SKETCH_NATIVE_POINT_GROUP", Exactness::Derived),
-            SketchEntityKind::CoordinatePair => {
+        let (tag, exactness) = match &entity.content {
+            SketchEntityContent::Native(SketchEntityKind::PointGroup) => {
+                ("SKETCH_NATIVE_POINT_GROUP", Exactness::Derived)
+            }
+            SketchEntityContent::Native(SketchEntityKind::CoordinatePair) => {
                 ("SKETCH_NATIVE_COORDINATE_PAIR", Exactness::ByteExact)
             }
-            SketchEntityKind::FixedPoint => ("SKETCH_NATIVE_FIXED_POINT", Exactness::ByteExact),
+            SketchEntityContent::Native(SketchEntityKind::FixedPoint) => {
+                ("SKETCH_NATIVE_FIXED_POINT", Exactness::ByteExact)
+            }
+            SketchEntityContent::Solved(_) => ("SKETCH_MODEL_CURVE", Exactness::Derived),
         };
         annotations.note(&entity.id, stream, entity.source_offset, Some(tag));
         annotations.exactness(&entity.id, exactness);
@@ -2447,6 +2503,8 @@ fn note_sketch(
     annotations.exactness(&id, Exactness::Derived);
     SketchRecord {
         id,
+        name,
+        plane,
         native_ref: label.id.clone(),
         entities,
     }
@@ -2537,8 +2595,8 @@ fn fixed_point_entities(
         let entity_id = sketch_entity_identity("fixed-point-", point_key)?;
         entities.push(SketchEntityRecord {
             id: entity_id,
-            kind: SketchEntityKind::FixedPoint,
-            native_ref: point.id.clone(),
+            content: SketchEntityContent::Native(SketchEntityKind::FixedPoint),
+            native_ref: Some(point.id.clone()),
             source_offset: point.source_offset,
         });
     }
