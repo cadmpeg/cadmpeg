@@ -725,8 +725,6 @@ fn an_imported_current_body_is_outside_the_empty_partitions_index_space() {
     assert_ne!(current.bodies[0], content.delta.records.bodies[0].id);
 }
 
-/// The session admits the records that an evaluation keeps of a stored state, and refuses the
-/// decode where they do not fit.
 #[test]
 fn the_kept_records_of_a_stored_state_are_admitted() {
     use cadmpeg_core::decode::test_support::charged_at;

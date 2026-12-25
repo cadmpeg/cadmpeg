@@ -30,11 +30,8 @@ fn point_list(bytes: &mut Vec<u8>, references: &[u32]) {
 
 #[derive(Clone, Copy)]
 pub(crate) enum Auxiliary {
-    /// One empty type-2 list.
     List,
-    /// Gate `0, 0`.
     None,
-    /// Gate `1, 0` with an empty list and a two-member list.
     TwoLists,
 }
 

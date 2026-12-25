@@ -305,9 +305,7 @@ impl SldprtCodec {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum SemanticFidelity {
     NotConsumed,
-    /// The document is not the one the decode of the source image returned.
     SourceEdited,
-    /// The fidelity keeps no source image.
     SourceUnavailable,
 }
 
@@ -323,9 +321,7 @@ impl SemanticFidelity {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum SemanticPath {
-    /// Retained source records fed the write.
     Patched,
-    /// The document was built from the neutral IR alone.
     Synthesized,
 }
 
@@ -341,8 +337,6 @@ impl SemanticPath {
 }
 
 struct HistoryDropped {
-    /// Whether the write was given the sidecar whose image the patch did not
-    /// write, so its path is degraded.
     sidecar: bool,
 }
 
@@ -357,8 +351,6 @@ impl HistoryDropped {
 }
 
 enum Written {
-    /// The retained source image, byte for byte. The dialect is the source's
-    /// own, which this write neither chooses nor needs to name.
     Replayed,
     /// The retained source image, byte for byte, written for an edited
     /// document that neither the patch nor the synthesis path writes in the
@@ -367,21 +359,14 @@ enum Written {
     Stored {
         losses: Vec<cadmpeg_ir::report::loss::LossNote>,
     },
-    /// A semantic write, in the dialect the emitted `swSolidWorks` envelope
-    /// declares.
     Semantic {
         path: SemanticPath,
         dialect: DialectId,
         fidelity: SemanticFidelity,
         coverage: Box<ArenaDispositions>,
-        /// The declined patch that the write synthesizes the document after.
         history_dropped: Option<Box<HistoryDropped>>,
-        /// The metadata attributes the write did not write.
         unwritten: writer::UnwrittenAttributes,
-        /// The write's other losses.
         losses: Vec<cadmpeg_ir::report::loss::LossNote>,
-        /// What became of each feature, where the part holds none of its
-        /// source.
         lowering: Option<LoweringReport>,
     },
 }

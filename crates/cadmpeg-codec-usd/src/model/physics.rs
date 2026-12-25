@@ -50,19 +50,13 @@ pub(super) struct PendingJoint {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum JointRejection {
-    /// A joint frame is not a finite rigid transform.
     FrameMalformed,
-    /// A body relationship names a prim that is not a transferred
-    /// occurrence.
     BodyNotTransferred,
     /// A body relationship names a path that is no prim of a stage that the
     /// decoder composed whole (spec §16.4).
     BodyAbsent,
-    /// Both body relationships are empty, so each side is the world.
     NoBody,
-    /// A coupling relationship targets no joint that the decoder adds.
     CouplingUnresolved,
-    /// A coupling relationship names no prim in a fully composed stage.
     CoupledPrimAbsent,
 }
 

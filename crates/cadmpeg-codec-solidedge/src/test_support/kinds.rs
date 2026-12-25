@@ -51,11 +51,9 @@ impl Default for EdgeSpec {
 }
 
 pub(crate) enum Operand<'a> {
-    /// No object.
     None,
     /// A `CLSID_JMTopologyProxy` of 559 bytes that stores a straight edge.
     Edge(EdgeSpec),
-    /// A profile group.
     Profile(&'a ProfileFrame, &'a [Member2d]),
     /// A `CLSID_JMTopologyProxy` with the given body (the object bytes after
     /// its 8-byte frame) in the slot that many bytes after the function name.

@@ -393,8 +393,6 @@ fn dry_run_refuses_one_path_for_the_output_and_the_report() {
     assert_eq!(names(dir.path()), vec!["input.cadir.json".to_owned()]);
 }
 
-/// A CADIR output of a decoded file has a decode sidecar beside it. The
-/// dry-run plans it, and the real run names both files it wrote.
 #[cfg(feature = "f3d")]
 #[test]
 fn dry_run_and_real_run_name_the_same_files() {
@@ -441,8 +439,6 @@ fn dry_run_and_real_run_name_the_same_files() {
     assert_eq!(files[0]["sha256"], digest.to_string());
 }
 
-/// `asm_two.AD_ASM` holds two part definitions, so the `sldprt` writer
-/// plans `-1` and `-2` files beside the root.
 #[cfg(all(feature = "alibre", feature = "sldprt"))]
 #[test]
 fn dry_run_refuses_an_existing_secondary_output() {

@@ -267,7 +267,6 @@ fn a_feature_that_made_every_face_of_a_body_made_the_body() {
     let current = [geometry.bodies[0].id.clone()];
     let alone = sole_makers(&geometry, &current, &makers);
     assert_eq!(alone, HashSet::from([second.clone()]));
-    // A body of another configuration shows nothing of this one.
     assert!(sole_makers(&geometry, &[body("other")], &makers).is_empty());
     let mut features = vec![revolve("First"), revolve("Second")];
     let mut unread = vec![(id("Second"), UNREAD_BOOLEAN)];

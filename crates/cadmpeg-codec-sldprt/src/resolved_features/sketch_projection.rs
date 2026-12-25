@@ -40,9 +40,7 @@ pub(crate) struct SupportFace {
     native_ref: String,
     stream_ordinal: usize,
     stream_offset: usize,
-    /// The count of the snapshot's faces, planar or not.
     faces: usize,
-    /// The plane of each planar face.
     planes: Vec<FacePlane>,
 }
 
@@ -352,7 +350,6 @@ struct BrepSketchSource<'a> {
     sketch_name: &'a str,
     configuration: Option<&'a str>,
     native_ref: &'a str,
-    /// The stream node index of each decoded entity, by entity id.
     node_indices: &'a HashMap<String, u32>,
 }
 

@@ -452,12 +452,6 @@ pub(super) fn value(
     })
 }
 
-/// The major diameter, in millimetres, of a thread hole note: the first run
-/// of four qualified parameter references follows a counted size text and a
-/// counted ISO metric designation `M<d>x<p>` that state the same
-/// `d`, and then three bytes, a counted tap-drill text, a counted
-/// thread-class text, a byte, a u32, and a counted text that shows
-/// `<THDCD>`.
 pub(super) fn thread_diameter(
     ctx: &DecodeContext<'_>,
     segment: &Segment<'_>,
@@ -654,7 +648,6 @@ pub(super) struct FrameRow {
     pub(super) secondary: [u32; 2],
     pub(super) datums: Vec<u32>,
     pub(super) plain: bool,
-    /// A version-28 datum reference frame.
     pub(super) frame_reference: Option<u32>,
 }
 

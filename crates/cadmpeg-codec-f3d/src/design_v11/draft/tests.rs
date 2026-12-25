@@ -141,8 +141,6 @@ fn a_flipped_draft_of_two_angles_states_the_side_of_its_pull_first() {
     }
 }
 
-/// One of the two anchor groups of the legacy layout does not close. A read
-/// prologue of the neutral-plane form names one anchor.
 #[test]
 fn an_anchor_beside_an_unclosed_group_is_the_neutral_plane_only_with_a_read_prologue() {
     let flags = DesignDraftFlags {
@@ -176,8 +174,6 @@ fn an_anchor_beside_an_unclosed_group_is_the_neutral_plane_only_with_a_read_prol
     }
 }
 
-/// Both anchor groups of a fixed parting line have the role of an anchor. The
-/// angles of its two sides are typed, and a flipped pull exchanges them.
 #[test]
 fn a_fixed_parting_line_states_the_angles_of_its_sides() {
     let located = |value| Located { value, offset: 0 };

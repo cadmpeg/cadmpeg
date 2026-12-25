@@ -1080,8 +1080,6 @@ mod driven;
 
 mod repeated;
 
-/// The constraints that one two-point annotation frame of a `Linear
-/// Dimension` projects, with its points at `positions`.
 fn project_two_point_annotation(
     value_mm: f64,
     operands: [u32; 2],

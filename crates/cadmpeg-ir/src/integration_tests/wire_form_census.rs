@@ -51,17 +51,11 @@ enum Body {
 #[derive(Default)]
 struct Index {
     decls: BTreeMap<String, Vec<Decl>>,
-    /// Type aliases by name: the declaring file and the aliased type.
     aliases: BTreeMap<String, Vec<(String, syn::Type)>>,
-    /// The names each file imports, with the path each is imported from.
     imports: BTreeMap<String, Vec<(String, Vec<String>)>>,
     hand_serialize: BTreeMap<String, Vec<String>>,
-    /// `(file, inline module scope, name)` of every `named_optional_field!` shim.
     option_readers: BTreeSet<(String, Vec<String>, String)>,
-    /// Functions that forward to another helper, keyed by `(file, inline module scope, name)`,
-    /// with each bare callee name a function at that site forwards to.
     option_forwards: BTreeMap<(String, Vec<String>, String), BTreeSet<String>>,
-    /// Functions at `(file, inline module scope, name)` whose body is not a pure forward.
     non_forwarding_fns: BTreeSet<(String, Vec<String>, String)>,
     macro_serde_attrs: Vec<(String, Vec<TokenTree>)>,
 }
@@ -81,11 +75,8 @@ enum Holder {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Payload {
-    Struct {
-        has_kind: bool,
-    },
+    Struct { has_kind: bool },
     Value,
-    /// A generic parameter with no default: no declaration proves it a struct.
     Generic(String),
     Unresolved(String),
 }
@@ -1050,10 +1041,6 @@ fn check_fields(
         });
         if last_segment(ty).is_some_and(|(ident, _)| ident == "Option") {
             if newtype {
-                // A derived newtype variant writes `value` for every payload,
-                // so it writes `"value": null` for `None`. A newtype struct
-                // writes its `Option` as itself, and the fields that hold it
-                // omit `None`.
                 if writes && holder == Holder::Variant {
                     problems.push(format!(
                         "{at}: newtype variant wraps an Option and writes null for None"

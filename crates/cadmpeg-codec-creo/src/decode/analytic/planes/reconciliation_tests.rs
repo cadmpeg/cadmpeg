@@ -71,8 +71,6 @@ fn nurbs_curve(
     ))
 }
 
-/// Two of the corners lie on one side of the outline, and the third corner of
-/// that side comes between them.
 #[test]
 fn a_corner_on_a_side_does_not_tilt_a_slanted_face() {
     use cadmpeg_ir::math::{Point3, Vector3};

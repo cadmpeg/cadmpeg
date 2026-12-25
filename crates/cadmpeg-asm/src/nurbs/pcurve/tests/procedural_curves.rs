@@ -38,8 +38,6 @@ fn decodes_current_cacheless_helix_record() {
     assert_eq!(axis, Vector3::new(0.0, 0.0, 1.0));
 }
 
-/// A form-2 `par_int_cur` over the block of [`surface_block`], restricted to the
-/// line from `first` to `second` in its parameter plane.
 fn form_two_par_int_cur(int_width: RefWidth, first: [f64; 2], second: [f64; 2]) -> Vec<u8> {
     let mut bytes = vec![0x0f];
     push_ident(&mut bytes, "par_int_cur");

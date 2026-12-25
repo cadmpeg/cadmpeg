@@ -574,7 +574,6 @@ pub(crate) struct DesignDimensionAnnotationOperand {
 }
 
 impl DesignDimensionAnnotationOperand {
-    /// The named sketch-geometry record, or the wire's zero for the null locus.
     pub(crate) fn geometry_index(&self) -> u32 {
         self.geometry_record_index.map_or(0, NonZeroU32::get)
     }

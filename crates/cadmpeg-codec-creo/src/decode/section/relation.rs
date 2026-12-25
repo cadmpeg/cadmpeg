@@ -143,7 +143,6 @@ pub(in crate::decode) enum SectionRelationKind {
         first: SketchLocus,
         second: SketchLocus,
         distance: Length,
-        /// Absent when the displacement has no direction.
         angle: Option<Angle>,
         distance_parameter: Option<ParameterId>,
     },
@@ -184,12 +183,10 @@ pub(in crate::decode) enum SectionRelationKind {
         entity: SketchEntityId,
         parameter: ParameterId,
     },
-    /// A row the decoder frames and does not read as a relation.
     Native {
         native_kind: NonBlankString,
         entities: Vec<SketchEntityId>,
         parameter: Option<ParameterId>,
-        /// Whether the row stores an index of a record it relates.
         indexed: bool,
     },
 }

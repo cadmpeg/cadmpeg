@@ -166,8 +166,6 @@ fn targeted_surface_resolution_stops_a_deep_offset_chain_at_its_own_bound() {
     assert!(budget.exhausted());
 }
 
-/// A plane chamfer over `carrier`. Its supports and pcurves are absent, so the
-/// construction is refused and only the surface is taken.
 fn plane_chamfer(object_id: u32, carrier: u32) -> B5Record {
     let mut payload = vec![0x85];
     for reference in [carrier, 6, 7, 8, 9] {

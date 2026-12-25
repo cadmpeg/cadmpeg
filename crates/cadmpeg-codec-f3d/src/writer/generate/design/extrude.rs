@@ -186,9 +186,6 @@ pub(super) fn plan<'a>(
     })
 }
 
-/// Row 7: along or against the profile normal from the profile plane, with
-/// no draft, fit, outside region or sheet-metal cut. No edit turns the normal of
-/// an origin plane. Returns whether it runs against the normal.
 fn direction(extrude: &Extrude, sketch: &PlannedSketch<'_>) -> Result<bool, &'static str> {
     let normal = sketch
         .origin_plane()
@@ -214,7 +211,6 @@ fn amount(extrude: &Extrude) -> Result<(Amount<'_>, bool), &'static str> {
 
 #[derive(Clone, Copy)]
 enum Shape {
-    /// A plane through `origin` whose outward normal is `normal`.
     Plane {
         origin: [f64; 3],
         normal: [f64; 3],

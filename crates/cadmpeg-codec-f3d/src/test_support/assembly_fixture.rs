@@ -239,9 +239,6 @@ pub(crate) fn f3d_with_reference_entries(
     ])
 }
 
-/// A minimal ASM text stream: the three header lines, an `asmheader`, one `body`
-/// record, and the terminator. Written from the encoding's own structure so the
-/// fixture exercises classification without carrying a decodable payload.
 fn synthetic_asm_text_stream() -> Vec<u8> {
     let mut text = String::new();
     text.push_str("21800 0 1 12           \n");
@@ -285,9 +282,6 @@ pub(crate) fn f3z_archive(root_name: &str, members: &[(&str, &[u8])]) -> Vec<u8>
     )
 }
 
-/// An archive whose root places two parents, `first.f3d` and `second.f3d`,
-/// that each place `component.f3d`. That member passes the archive scan and
-/// fails inside its decode: no body map names one of its B-rep entries.
 pub(crate) fn f3z_with_shared_failing_member() -> Vec<u8> {
     let geometry = synthetic_geometry_smbh();
     let model = ModelBlob {

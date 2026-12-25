@@ -36,9 +36,6 @@ fn position(point: cadmpeg_ir::units::FinitePoint2) -> [f64; 2] {
     [p.u, p.v]
 }
 
-/// The points of a sketch record. Two curves that index one point share it, so
-/// a point of one curve has its own index. Only a point entity with a role on
-/// each of two curves, or a relation that joins them, makes them share one.
 #[derive(Default)]
 struct Points(Vec<[f64; 2]>);
 
@@ -61,8 +58,6 @@ impl Points {
         }
     }
 
-    /// Drops the points that no curve and no point entity has. The origin
-    /// stays.
     fn drop_unused(&mut self, entities: &mut SketchEntityMap, curves: &mut [Value]) {
         let mut used = BTreeSet::from([0]);
         for entity in entities.0.values() {
@@ -93,8 +88,6 @@ impl Points {
         }
     }
 
-    /// Removes each point that `replaced` gives a new index for. It takes the
-    /// index of the point and the new indices of the points before it.
     fn reindex(
         &mut self,
         entities: &mut SketchEntityMap,
@@ -144,7 +137,6 @@ impl Points {
     }
 }
 
-/// The point that `point` is after the joins in `welds`.
 fn welded(welds: &BTreeMap<usize, usize>, mut point: usize) -> usize {
     while let Some(&earlier) = welds.get(&point) {
         point = earlier;
@@ -152,8 +144,6 @@ fn welded(welds: &BTreeMap<usize, usize>, mut point: usize) -> usize {
     point
 }
 
-/// Makes the points `a` and `b` one point, with every point that an earlier
-/// weld joined to either. Returns whether they were two.
 fn weld(welds: &mut BTreeMap<usize, usize>, a: usize, b: usize) -> bool {
     let (a, b) = (welded(welds, a), welded(welds, b));
     if a != b {
@@ -162,21 +152,16 @@ fn weld(welds: &mut BTreeMap<usize, usize>, a: usize, b: usize) -> bool {
     a != b
 }
 
-/// The place of a point. Equal coordinates give one key; the two signed zeros
-/// are one coordinate.
 fn place(point: [f64; 2]) -> [u64; 2] {
     point.map(|v| if v == 0.0 { 0 } else { v.to_bits() })
 }
 
-/// One end of a curve.
 struct CurveEnd {
     of: SketchEntityId,
     is_start: bool,
     place: [u64; 2],
 }
 
-/// The ends of the curves that no offset and no pattern drives. An infinite
-/// line has none.
 fn free_ends(
     entities: &SketchEntityMap,
     outputs: &BTreeMap<&SketchEntityId, Driver>,
@@ -203,10 +188,6 @@ fn free_ends(
     ends
 }
 
-/// Ties the ends of two curves that lie at one place where the source states no
-/// joint: `SolidCraft` closes a profile over untied ends, but an edited
-/// dimension then moves one curve away from the profile. Returns the number of
-/// joints.
 fn assume_joints(
     ends: &[CurveEnd],
     entities: &SketchEntityMap,
@@ -243,8 +224,6 @@ fn assume_joints(
     constraints.len() - stated
 }
 
-/// The two points that place a line record: the ends of a line, or two points
-/// that an infinite line passes through.
 pub(super) fn line_points(geometry: &PlanarCurve) -> Option<[[f64; 2]; 2]> {
     match geometry {
         PlanarCurve::Line { start, end } => Some([position(*start), position(*end)]),
@@ -330,7 +309,6 @@ fn curve(geometry: &PlanarCurve, points: &mut Points) -> Result<Value, CodecErro
             {
                 return Err(refuse("has unsupported spline knots or weights"));
             }
-            // Equal poles of one spline are one point: a closed spline stays closed.
             let mut poles = BTreeMap::new();
             let pts: Vec<_> = controls
                 .into_iter()
@@ -1601,8 +1579,6 @@ fn principal_origin_plane(
     super::planes::origin_plane(principal_plane(plane)?).ok()
 }
 
-/// The normal of the plane of `sketch`, where the plane is a principal plane
-/// or is built from its value, so that no edit turns it.
 pub(super) fn fixed_normal(sketch: &Sketch) -> Option<UnitVector3> {
     let SketchPlane::Placed(plane) = &sketch.plane else {
         return None;
@@ -1781,7 +1757,6 @@ pub(super) fn record(
         };
         item["id"] = json!(indices.curve_id);
         entities.0.insert(entity.id.clone(), indices);
-        // An infinite line bounds no profile.
         item["construction"] =
             json!(entity.construction.unwrap_or(false) || item["infinite"] == true);
         item["centerline"] = json!(entity.centerline.unwrap_or(false));
@@ -2093,7 +2068,6 @@ mod tests {
     use cadmpeg_ir::design::ops::sketch::{Derivation, DerivationMode, SketchLoop};
     use cadmpeg_ir::design::selection::BoundaryUse;
 
-    /// Two lines that meet at (1, 0).
     fn corner() -> CadIr {
         use cadmpeg_test_support::design::line;
         line_sketch(vec![
@@ -2133,7 +2107,6 @@ mod tests {
         let joined = write_sketch(&ir, "Sketch").unwrap();
         let curves = &joined["sketch"]["curves"];
         assert_eq!(curves[0]["b"], curves[1]["a"]);
-        // The origin, the joint and the two free ends.
         assert_eq!(joined["sketch"]["points"].as_array().unwrap().len(), 4);
         assert_eq!(joined["sketch"]["constraints"], json!([]));
     }
@@ -3057,7 +3030,6 @@ mod tests {
         let doc = write_sketch(&ir, "Sketch").unwrap();
         let sketch = &doc["sketch"];
         assert_eq!(sketch["curves"][2]["b"], sketch["curves"][3]["a"]);
-        // The source does not join the corner of the first two lines.
         assert_eq!(constraint_kinds(&ir), ["offset_distance", "coincident"]);
 
         design::push_constraint(

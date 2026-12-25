@@ -13,10 +13,6 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::ids::Identity;
 use cadmpeg_ir::NativeRecord;
 
-/// The members that hold identities in the records of `arena`, besides the
-/// identity of the record. `name` is a member at any depth, `.name` a member
-/// of the record itself, and `holder/name` a member at any depth in the value
-/// of `holder`. A member holds one identity or an array of them.
 fn identity_fields(arena: &str) -> &'static [&'static str] {
     match arena {
         "asm_bulletin_boards"
@@ -131,8 +127,6 @@ fn identity_fields(arena: &str) -> &'static [&'static str] {
     }
 }
 
-/// `record` of `arena` with its identity, and each identity that it holds, as
-/// `scope` renames them. `scope` keeps an identity where it gives `None`.
 pub(crate) fn rescope_record(
     ctx: &DecodeContext<'_>,
     record: &NativeRecord,
@@ -146,17 +140,12 @@ pub(crate) fn rescope_record(
     NativeRecord::from_canonical_identity(ctx, id, text, depth).map_err(CodecError::from)
 }
 
-/// An open object or array of the scanned text.
 struct Open<'t> {
-    /// The member that the scan reads in an object, or the member whose value
-    /// an array is.
     member: &'t str,
-    /// Whether the value of the member is an identity.
     named: bool,
 }
 
 impl Open<'_> {
-    /// Whether one of `fields` names the member that `open` reads.
     fn named(open: &[Open<'_>], fields: &[&str]) -> bool {
         let Some((object, holders)) = open.split_last() else {
             return false;
@@ -173,8 +162,6 @@ impl Open<'_> {
     }
 }
 
-/// `text`, the compact JSON of a record, with `id` as its identity and with
-/// each identity in `fields` renamed, and the number of its nested levels.
 fn rename(
     text: &str,
     id: &str,

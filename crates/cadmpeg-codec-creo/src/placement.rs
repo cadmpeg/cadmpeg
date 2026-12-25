@@ -27,11 +27,8 @@ const EPS_PLACEMENT_EXACT_GEOMETRY: f64 = 1.0e-12;
 pub(crate) struct FeatureSectionTransform {
     pub(crate) definition_id: u32,
     pub(crate) feature_id: Option<u32>,
-    /// Model-space point corresponding to section coordinate `[0, 0, 0]`.
     origin: [f64; 3],
-    /// Model-space direction of increasing section `u`.
     u_axis: [f64; 3],
-    /// Model-space direction of increasing section `v`.
     v_axis: [f64; 3],
     pub(crate) offset: usize,
 }

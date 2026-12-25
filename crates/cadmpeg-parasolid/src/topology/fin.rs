@@ -19,9 +19,7 @@ pub(crate) struct FinLinks {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum FinForm {
-    /// A FIN that bounds an EDGE, with its sense relative to that EDGE.
     Edge(Sense),
-    /// The single FIN of a vertex loop.
     VertexLoop,
 }
 

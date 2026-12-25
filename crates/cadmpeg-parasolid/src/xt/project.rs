@@ -73,9 +73,7 @@ use left_out::LeftOut;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ChainCutLoops {
-    /// The chain is unresolved, and those loops are not stated.
     Drop,
-    /// Those loops stay in the partial form.
     Keep,
 }
 
@@ -1238,11 +1236,6 @@ pub(crate) fn emit_topology(
             && end_fields.vertex.is_none()
             && (closed_edge || (end_fields.forward == end_fin && end_fields.backward == end_fin))
         {
-            // A partnered closed FIN repeats the null vertex and closes its own
-            // forward/backward links. Its endpoint is the same analytic point
-            // as the current FIN's synthesized start, even when `end_fin` is a
-            // distinct radial partner record. The loopless partner FIN of a
-            // closed laminar edge states null links.
             end = Some(start.clone());
         }
         let Some(end) = end else {
@@ -2892,21 +2885,13 @@ pub(crate) fn decoded_tolerance(value: f64) -> Option<cadmpeg_ir::scalar::Positi
     cadmpeg_ir::scalar::PositiveLength::new(value * 1000.0)
 }
 
-/// A vertexless closed edge and the point at which its curve starts.
 pub(crate) struct ClosedEdge<'inputs> {
-    /// Identity scope of the edge's stream.
     pub(crate) scope: &'inputs XtIdScope,
-    /// Identity and annotation profiles of the host.
     pub(crate) profiles: XtProfiles<'inputs>,
-    /// Projection policy that states the exactness of the made records.
     pub(crate) projection: &'inputs dyn EmittedProjectionHost,
-    /// Stream-local identity and source offset of the EDGE record.
     pub(crate) edge: (u32, usize),
-    /// Start of the curve.
     pub(crate) position: FinitePoint3,
-    /// Stream handle the annotations name.
     pub(crate) source_stream: &'inputs cadmpeg_ir::annotations::StreamHandle,
-    /// Tolerance of the vertex.
     pub(crate) tolerance: Option<cadmpeg_ir::scalar::PositiveLength>,
 }
 
@@ -2984,12 +2969,6 @@ fn ring_edge_refusal(
     (!once).then_some("has a range that does not traverse its closed curve once")
 }
 
-/// Whether `range` traverses the closed curve `solved` exactly once, in either
-/// direction. `None` when the curve is not closed.
-///
-/// A circle or ellipse can start its turn at any angle, and the ends of such a
-/// range are each rounded, so its sweep is compared with a full turn within
-/// [`EPS_CONIC_FULL_TURN_SWEEP`].
 pub(crate) fn traverses_closed_curve_once(
     solved: &SolvedCurveGeometry,
     range: [f64; 2],
@@ -3004,12 +2983,6 @@ pub(crate) fn traverses_closed_curve_once(
     })
 }
 
-/// The range over which a vertexless ring EDGE traverses its B-curve once,
-/// from the first knot, where [`closed_edge_curve_point`] places its vertex.
-/// A periodic B-curve traverses one period from there; another B-curve
-/// traverses its knot domain when the domain starts at that knot. Circle and
-/// ellipse rings take their phased full turn from
-/// [`crate::xt::emitted::project::phase_full_turn_edge_ranges`].
 pub(crate) fn ring_bcurve_domain(geometry: &CurveGeometry) -> Option<[f64; 2]> {
     let solved = geometry.solved()?;
     let SolvedCurveGeometry::Nurbs(nurbs) = solved else {
@@ -3048,8 +3021,6 @@ fn ring_partner_refusal(
     (partner.sense == fin.sense).then_some("has two FINs of the same sense")
 }
 
-/// The point of a closed edge's curve `geometry` at the start of its range, or
-/// at the first knot of a NURBS curve with no range.
 pub(crate) fn closed_edge_curve_point(
     curve: &CurveId,
     geometry: &CurveGeometry,
@@ -3073,8 +3044,6 @@ pub(crate) fn closed_edge_curve_point(
     curve_point_cache.point_with_budget(curve, geometry, parameter, &vertex_budget)
 }
 
-/// Adds the vertex of a vertexless closed edge, which is both its start and its
-/// end, and the point of that vertex.
 pub(crate) fn synthesize_closed_edge_vertex(
     ir: &mut CadIr,
     annotations: &mut AnnotationBuilder,
@@ -3322,7 +3291,6 @@ fn clamped_to_domain(domain: [f64; 2], raw: [f64; 2]) -> Option<[f64; 2]> {
     range_within_domain(raw, IncreasingParameterInterval::new(domain)?, epsilon)
 }
 
-/// `range` with each end in `domain`, by [`within_domain`].
 fn range_within_domain(
     range: [f64; 2],
     domain: IncreasingParameterInterval,
@@ -3479,11 +3447,6 @@ fn sphere_pole_of_pcurve(surface: &SurfaceGeometry, pcurve: &PcurveGeometry) -> 
     Some(if latitude > 0.0 { along } else { against })
 }
 
-/// Orientation of a face relative to the model normal `∂u × ∂v` of its
-/// emitted surface.
-///
-/// A NURBS carrier records its sense as `normal_reversed`, which the face
-/// measurement applies itself.
 pub(crate) fn face_sense(graph: &Graph, fields: &FaceFields) -> cadmpeg_ir::topology::Sense {
     let reverse = fields
         .surface
@@ -3495,8 +3458,6 @@ pub(crate) fn face_sense(graph: &Graph, fields: &FaceFields) -> cadmpeg_ir::topo
     }
 }
 
-/// Whether the model normal `∂u × ∂v` of the carrier `xmt` is opposite the
-/// sense-oriented normal of its record.
 fn model_normal_reversed(graph: &Graph, xmt: u32) -> bool {
     [
         NodeKind::Plane,
@@ -3662,27 +3623,16 @@ fn snap_pcurve_use_range(geometry: &PcurveGeometry, range: [f64; 2]) -> Option<[
 }
 
 struct EdgeGeometryRange<'inputs> {
-    /// Curve geometry the range parameterizes.
     geometry: &'inputs CurveGeometry,
-    /// Identity of the curve carrier.
     curve: &'inputs CurveId,
-    /// Raw range to orient.
     range: [f64; 2],
-    /// Position of the edge start vertex.
     start_position: Point3,
-    /// Tolerance of the edge start vertex, in millimetres.
     start_tolerance: Option<f64>,
-    /// Position of the edge end vertex.
     end_position: Point3,
-    /// Tolerance of the edge end vertex, in millimetres.
     end_tolerance: Option<f64>,
-    /// Tolerance of the edge record, in millimetres.
     edge_tolerance: Option<f64>,
-    /// Fit tolerance of the procedural curve cache, in millimetres.
     cache_fit_tolerance: Option<f64>,
-    /// Linear tolerance of the document, in millimetres.
     document_tolerance: f64,
-    /// Whether the curve carries a procedural construction.
     procedural_curve: bool,
 }
 
@@ -3758,15 +3708,9 @@ fn orient_edge_range_for_geometry_with_budget(
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum EdgeRangeReading {
-    /// The trim limits of the edge.
     Stated,
-    /// The parameter domain of the curve.
     Domain,
-    /// The closest points of a degree-1 B-curve to the edge vertices.
     Vertices,
-    /// The trim limits of the edge, at the points of an intersection chart
-    /// closest to vertices that lie on both supports off the chart, with the
-    /// largest vertex distance in millimetres.
     OffChart(f64),
 }
 
@@ -3840,12 +3784,6 @@ pub(crate) fn orient_range_by_ends(
     Some((range, order == EndOrder::Against))
 }
 
-/// The sub-range of a degree-1 B-curve between the edge vertex positions, and
-/// whether the edge runs against it.
-///
-/// Each vertex maps to its [only foot](DegreeOneSpline::only_foot) on the
-/// control polyline within `allowance`. A closed polyline and coincident vertex parameters give
-/// `None`.
 pub(crate) fn polyline_vertex_range(
     geometry: &CurveGeometry,
     positions: [Point3; 2],
@@ -3865,7 +3803,6 @@ pub(crate) fn polyline_vertex_range(
     }
 }
 
-/// The chords of an open degree-1 B-curve.
 fn open_polyline(geometry: &CurveGeometry) -> Option<DegreeOneSpline<'_>> {
     let SolvedCurveGeometry::Nurbs(nurbs) = geometry.solved()? else {
         return None;
@@ -4479,8 +4416,6 @@ pub(crate) fn finalize_point_topology(
     Ok(())
 }
 
-/// One emitted shell of a host that states partial hierarchies: its id, the
-/// key its component pieces extend, and the FACE records it lists.
 type HierarchyShell = (ShellId, String, Vec<u32>);
 
 /// Where the body of a derived hierarchy takes its kind.
@@ -4577,18 +4512,6 @@ fn emit_derived_hierarchy(
     Ok(body)
 }
 
-/// Split each shell of `hierarchy_shells` into the edge-connected pieces of
-/// its faces, the first keeping the shell and each later piece a
-/// `<key>.component-<ordinal>` shell, mark each piece of a shell that lists a
-/// FACE record the projection does not state as not stating its members, and
-/// leave the shells of a region that holds more than one unclassified.
-///
-/// A shell that holds a partial face does not state all the neighbours of
-/// that face, so it is not split.
-///
-/// # Errors
-///
-/// Returns [`CodecError::Malformed`] when a minted identity does not admit.
 fn split_partial_hierarchy(
     ir: &mut CadIr,
     annotations: &mut AnnotationBuilder,

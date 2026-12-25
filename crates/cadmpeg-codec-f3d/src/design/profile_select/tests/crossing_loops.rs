@@ -198,8 +198,6 @@ fn a_region_joined_through_its_entry_operands_reports_the_assumed_reading() {
     assert!(loss.message.contains("DR-124"));
 }
 
-/// A circle profile (primary 1) inside a square profile (primaries 4 to 7),
-/// both divided by an unprofiled line (primary 2).
 fn line_divided_circle() -> (Sketch, Vec<SketchEntity>, Vec<SketchCurveIdentity>) {
     let (mut sketch, _, _) = x_braced_square();
     let circle = SketchEntity::new(

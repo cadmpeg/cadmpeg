@@ -11,7 +11,6 @@ use crate::decode::feature_record::FeatureRecord;
 use crate::decode::operation::{Operand, Operation, Thicken};
 use crate::decode::source_carriers::SourceUnitCarriers;
 
-/// A feature whose operand is a face of the result of feature 50.
 fn thickened_feature() -> SourceUnitCarriers {
     let id = |id| cadmpeg_ir::design::ids::FeatureId::mint(id).expect("identity grammar");
     let mut carriers = SourceUnitCarriers::default();
@@ -76,7 +75,6 @@ fn suffix_refresh_follows_an_earlier_producers_generated_input() {
     assert_eq!(outputs, vec![Some(vec![body])]);
 }
 
-/// Thicken features that each consume the results of the features they name.
 fn consuming_features(consumers: &[(u32, &[u32])]) -> Vec<FeatureRecord> {
     let id = |id: u32| {
         cadmpeg_ir::design::ids::FeatureId::mint(format!("creo:model:feature#{id}"))

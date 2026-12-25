@@ -564,14 +564,6 @@ pub(crate) fn stated_recesses(hole: &crate::records::Feature) -> [bool; 2] {
     ]
 }
 
-/// The dimension that gives the major diameter of the thread of `hole`, and the
-/// record that holds it: `ThreadMajorDiameter` of the hole, where the hole
-/// states its drill point and its thread depth too, else the thread that its
-/// profile draws (§2). `profile` is the sketch and the hole that it draws; a
-/// hole of `family` can draw a counterbore in the dimensions of a thread.
-///
-/// A hole that states a recess gives none, and neither does a diameter that is
-/// not larger than the bore.
 pub(crate) fn thread_major_diameter<'a>(
     hole: &'a crate::records::Feature,
     profile: Option<&(&'a crate::records::Feature, DrawnHole<'a>)>,
@@ -771,8 +763,6 @@ pub(crate) struct ProfileGeometry {
     pub(crate) points: Vec<FinitePoint2>,
 }
 
-/// The eight positions of a profile about its entry point, each as the sketch point at a distance
-/// along the axis and one from it.
 fn profile_positions() -> impl Iterator<Item = impl Fn(f64, f64) -> Point2> {
     [false, true].into_iter().flat_map(|swap| {
         [-1.0, 1.0].into_iter().flat_map(move |axial_sign| {
@@ -791,7 +781,6 @@ fn profile_positions() -> impl Iterator<Item = impl Fn(f64, f64) -> Point2> {
     })
 }
 
-/// The hole that `sizes` and what the sketch of the profile draws state.
 pub(crate) fn outlined_hole<'a>(
     ProfileSizes {
         diameters,
@@ -802,7 +791,6 @@ pub(crate) fn outlined_hole<'a>(
     }: &ProfileSizes<'a>,
     ProfileGeometry { lines, points }: &ProfileGeometry,
 ) -> Option<DrawnHole<'a>> {
-    // Direct geometry tests outside translation search have a fixed set of trials.
     let same_point = |left: Point2, right: Point2| {
         (left.u - right.u).abs() <= DISPLAY_DIMENSION_TOLERANCE_MM
             && (left.v - right.v).abs() <= DISPLAY_DIMENSION_TOLERANCE_MM
@@ -1219,7 +1207,6 @@ fn is_front_reference(reference: SketchPlaneFrame) -> bool {
             )
 }
 
-/// The support frame of a feature-input profile, and the route that gave it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct SupportFrame {
     pub(super) frame: (Point3, Vector3, Vector3),
@@ -1371,13 +1358,13 @@ fn own_support_frame(
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Inheritance {
-    /// The reference of the preceding object, then the lane default, stand in
-    /// for a reference the profile's own object lacks.
     Inherited,
     /// Only the records of the `moCompRefPlane_c` object that the interval
     /// is; `feature` is the plane's feature number that the object stores,
     /// which names the plane where no record of the object is read.
-    Own { feature: Option<u32> },
+    Own {
+        feature: Option<u32>,
+    },
 }
 
 /// The one `moCompRefPlane_c` object that every `sgSketch` plane pointer

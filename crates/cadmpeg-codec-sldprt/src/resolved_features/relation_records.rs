@@ -59,30 +59,15 @@ fn feature_name_at_offset(offset: u64, intervals: &[(u64, Option<u64>, String)])
 
 const UNKNOWN_FEATURE_SPAN: u64 = 128;
 
-/// Where a relation's scope ends.
-///
-/// The three states are separate because neither of the last two is an offset.
-/// The last feature interval is open, so a class inside it that no later
-/// relation class of the same feature follows states a scope no offset bounds,
-/// and every scalar after the class is in it. A class outside every interval
-/// states no scope at all when no `u64` can name its unknown-feature span,
-/// because reading its scalars unbounded would take every scalar after it.
 enum RelationScope {
-    /// The exclusive offset the scope ends at.
     Ends(u64),
-    /// The class sits in the open last feature interval and no later relation
-    /// class of that feature bounds it.
     Unbounded,
-    /// The class states an offset whose unknown-feature span no `u64` can
-    /// name. The class is refused: it declares no relation.
     Unstatable,
 }
 
 struct DeclarationIndex<'a, 'i> {
     intervals: &'i [(u64, Option<u64>, String)],
-    /// Ascending offsets of the relation classes each feature owns.
     relation_offsets: HashMap<&'i str, Vec<u64>>,
-    /// Scalars in offset order; equal offsets keep slice order.
     scalars: Vec<&'a FeatureInputScalar>,
 }
 
@@ -394,10 +379,7 @@ fn dimension_notes(
 /// relation-class token (open item EV-05).
 #[derive(Clone, Copy)]
 enum Gate<'a> {
-    /// The token declaration of this scalar gives the class.
     Declared(&'a str),
-    /// The group is a driving scalar after a group of such a class, and takes
-    /// that group's class.
     Following,
 }
 
@@ -405,13 +387,9 @@ struct RelationGroup<'a> {
     feature_ref: &'a str,
     family: FeatureInputRelationFamily,
     class_ref: &'a str,
-    /// Where the group's class comes only from a compound-file lane's
-    /// relation-class token, how the group takes it.
     gate: Option<Gate<'a>>,
     operands: &'a [FeatureInputOperand],
     scalars: Vec<(usize, &'a FeatureInputScalar)>,
-    /// Present while every scalar is a one-operand display scalar of one
-    /// operand kind and object name.
     circle_displays: Option<CircleDisplays<'a>>,
 }
 
@@ -479,7 +457,6 @@ fn same_operand_cells(left: &[FeatureInputOperand], right: &[FeatureInputOperand
 struct TokenRelations<'l> {
     lane: &'l FeatureInputLane,
     name_offsets: HashMap<&'l str, u64>,
-    /// What each scalar's record states of its parameter, read on first use.
     stated: Option<HashMap<&'l str, Statement>>,
 }
 
@@ -726,7 +703,6 @@ struct LaneForms<'l, 'f> {
     sketch_features: &'f HashSet<&'l str>,
     candidate_counts: &'f HashMap<&'l str, usize>,
     index: &'f RelationOperandIndex<'l>,
-    /// The part's linear tolerance in metres.
     linear_m: f64,
 }
 
@@ -1155,12 +1131,9 @@ fn same_scalar_operands(left: &FeatureInputScalar, right: &FeatureInputScalar) -
 }
 
 pub(super) struct CircleHandleDrivers<'a> {
-    /// The first scalar with each id, in offset order.
     scalars: HashMap<&'a str, &'a FeatureInputScalar>,
     relation_starts: Vec<u64>,
     handles: Vec<u64>,
-    /// Adjacent display and driving scalars in offset order, by their shared
-    /// feature and operands.
     pairs: HashMap<HandlePairKey<'a>, Vec<(&'a FeatureInputScalar, &'a FeatureInputScalar)>>,
 }
 

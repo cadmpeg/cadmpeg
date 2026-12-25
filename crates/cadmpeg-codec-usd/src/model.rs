@@ -141,7 +141,6 @@ pub(crate) fn metrics(layer: &Layer) -> Metrics {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Role {
-    /// A transformable group.
     Group,
     Mesh,
     BasisCurves,
@@ -149,11 +148,8 @@ enum Role {
     NurbsPatch,
     /// A `BrepArray` prim (spec §17).
     BrepArray,
-    /// An intrinsic primitive: placed, with no geometry transferred.
     Intrinsic,
-    /// A prim the model does not carry: its subtree is skipped.
     Skipped,
-    /// A prim another reader consumes: materials, shaders, subsets.
     Consumed,
 }
 
@@ -188,19 +184,12 @@ fn role(type_name: Option<&str>) -> Role {
 #[derive(Default)]
 struct Tallies {
     skipped_types: BTreeMap<String, usize>,
-    /// Properties of group prims that no reader carries, by name.
     unread_properties: BTreeMap<String, usize>,
     intrinsic: BTreeMap<String, usize>,
-    /// Wire edges and point shells of `BrepArray` prims, by prim.
     brep_elements: BTreeMap<String, usize>,
-    /// Geometry subsets of `BrepArray` prims, by prim.
     brep_subsets: BTreeMap<String, usize>,
-    /// Faces of `BrepArray` prims stated partial, with the reason.
     unstated_boundaries: Vec<String>,
-    /// Transform-op stacks that break the op rules, with the reason.
     xform: Vec<String>,
-    /// Transform-op stacks with no affine map that the decoder transfers,
-    /// with the reason.
     xform_unread: Vec<String>,
     subdivision: usize,
     rejected_faces: usize,
@@ -211,35 +200,22 @@ struct Tallies {
     rejected_curves: usize,
     unread_curves: usize,
     joint_properties: Vec<String>,
-    /// `PhysX` properties that were not carried, by attribute path.
     solver_properties: Vec<String>,
-    /// `UsdPhysics` body properties that were not carried, by attribute
-    /// path.
     physics_properties: Vec<String>,
-    /// Patches whose trim loops do not bound a face, with the reason.
     trims: Vec<String>,
-    /// Patches whose trim loop directions disagree with their nesting.
     trim_regions: Vec<String>,
-    /// Patches whose faces have no loop, with the reason.
     boundaries: Vec<String>,
     ranges: usize,
     display_colors: BTreeSet<String>,
     materials: BTreeSet<String>,
     binding_drops: BTreeSet<String>,
-    /// Surface inputs whose texture coordinates were read in part.
     texture_mappings: BTreeSet<String>,
-    /// Texture paths that name no package member or companion file.
     unlocated_textures: BTreeSet<String>,
     external: usize,
     metadata: BTreeMap<String, usize>,
     api_schemas: BTreeMap<String, usize>,
-    /// Records given up whole, each named by the id of the record that its
-    /// prim would define.
     given_up: Vec<GivenUpRecord>,
-    /// The `record.dropped-with` notes of the records dropped only because
-    /// they need a given-up record.
     dependents: Vec<LossNote>,
-    /// The attribute paths of malformed values that a give-up names.
     charged: BTreeSet<String>,
 }
 
@@ -292,39 +268,23 @@ struct Builder<'s, 'l, 'c, 'a> {
     ir: &'s mut CadIr,
     issues: Issues,
     tallies: Tallies,
-    /// Definitions written, by key.
     definitions: BTreeSet<String>,
-    /// The occurrences each definition places, by definition key; the stage's
-    /// under `None`.
     owned: BTreeMap<Option<String>, Vec<cadmpeg_ir::ids::OccurrenceId>>,
-    /// Definitions of the documents external arcs name, by identity.
     externals: BTreeMap<cadmpeg_ir::ids::ProductDefinitionId, ProductDefinition>,
-    /// Group prims folded into the B-rep of one `BrepArray` child, with the
-    /// child, by path.
     folded: BTreeMap<String, usize>,
-    /// Prototype ordinals by instance key.
     prototypes: BTreeMap<String, usize>,
     appearances: BTreeSet<String>,
-    /// Material prims written as physical materials.
     physical_materials: BTreeSet<String>,
     colliders: BTreeSet<cadmpeg_ir::ids::ColliderId>,
-    /// The asset of each image, by the identity of its file.
     assets: BTreeMap<String, cadmpeg_ir::assets::AssetId>,
-    /// The images so far by the name that their asset identities hold.
     asset_names: BTreeMap<String, usize>,
-    /// Definitions that own a body.
     bodied: BTreeSet<String>,
-    /// Definitions whose geometry is a mesh.
     meshed: BTreeSet<String>,
-    /// Joint prims, resolved after every occurrence exists.
     pending_joints: Vec<physics::PendingJoint>,
-    /// The design joint feature stated for each joint.
     joint_features: BTreeMap<cadmpeg_ir::products::JointId, cadmpeg_ir::design::ids::FeatureId>,
     pending_physx: Vec<physx::PendingSettings>,
     admitted: u64,
     transferred: bool,
-    /// Whether the stage holds joints that the decode depth leaves out of
-    /// the design.
     joints_beyond_depth: bool,
 }
 

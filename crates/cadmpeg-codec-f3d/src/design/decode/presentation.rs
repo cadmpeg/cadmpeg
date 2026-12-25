@@ -70,13 +70,10 @@ pub(crate) struct BodyPresentation {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum BodyPresentationOwner {
-    /// The owner stores a component-qualified entity ID after its entity
-    /// suffix.
     Named {
         entity_id: crate::records::identity::DesignEntityId,
         entity_id_offset: u64,
     },
-    /// The owner stores only its u64 entity suffix in the indexed head.
     Bare,
 }
 
@@ -214,8 +211,6 @@ fn presentation_scene_node_guids_from_frames(
     Ok(out)
 }
 
-/// Width of a plain same-segment reference: `01`, the u32 target, and six zero
-/// bytes.
 const LOCAL_REFERENCE_LEN: usize = 11;
 
 fn asset_manager_reference(bytes: &[u8], at: usize) -> Option<u32> {
@@ -303,10 +298,6 @@ fn scene_node_guid(bytes: &[u8], start: usize, end: usize) -> Result<Option<Stri
     Ok(found)
 }
 
-/// Map each decoded browser node's GUID, compared case-insensitively, to its
-/// Design entity suffix. A GUID that two typed browser-node frames of any
-/// version store maps to no suffix, and a typed frame without a readable GUID
-/// leaves the map empty.
 #[cfg(test)]
 pub(super) fn browser_node_suffixes(
     bytes: &[u8],
@@ -801,14 +792,9 @@ struct StoredBodyName {
     scene_node: u64,
     name: String,
     end: usize,
-    /// The slot before the scene node is absent, null, or names an
-    /// `ExternalDerived` record.
     slot_read: bool,
 }
 
-/// Read the run at `at`: the B-rep container, a slot that is null or names a
-/// record, the scene node, and the LP-UTF16 display name. The slot can be
-/// absent.
 fn stored_body_name(
     bytes: &[u8],
     mut at: usize,

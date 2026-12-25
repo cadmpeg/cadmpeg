@@ -95,8 +95,6 @@ fn generated_source_less_writes_translucent_direct_color_opaque() {
     );
 }
 
-/// The groups `(attribute, ordinal, token)` on one face of a cube with a
-/// persistent link of its body, after a write and a decode.
 fn written_tags<const N: usize>(tags: [(&str, u32, &str); N]) -> Vec<(String, u32)> {
     use crate::records::sketch_links::{PersistentDesignLink, PersistentSubentityTag};
     use cadmpeg_ir::attributes::AttributeTarget;

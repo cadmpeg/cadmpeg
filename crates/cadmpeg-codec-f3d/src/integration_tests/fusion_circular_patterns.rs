@@ -190,7 +190,6 @@ fn a_circular_pattern_about_a_circular_edge_states_its_axis() {
     assert!(feature(&ir, "C-Pattern1")["unstated"].is_null());
 }
 
-/// The axis is that of the cylindrical face of the same boss.
 #[test]
 fn a_circular_pattern_about_a_cylindrical_face_states_its_axis() {
     let (ir, _) = decoded(include_bytes!(
@@ -203,7 +202,6 @@ fn a_circular_pattern_about_a_cylindrical_face_states_its_axis() {
     assert!(feature(&ir, "C-Pattern1")["unstated"].is_null());
 }
 
-/// The one pick of the one input of the axis of `pattern`.
 fn sole_axis_pick(pattern: &serde_json::Value) -> &serde_json::Value {
     let inputs = rows(&pattern["layout"]["value"]["axis"]["inputs"]);
     let [input] = inputs else {
@@ -215,8 +213,6 @@ fn sole_axis_pick(pattern: &serde_json::Value) -> &serde_json::Value {
     pick
 }
 
-/// The one input of the axis of `pattern` takes the axis of its pick, and the
-/// pick names a face or an edge or caches its geometry.
 fn assert_names_an_axis_of_an_entity(pattern: &serde_json::Value) {
     let input = &pattern["layout"]["value"]["axis"]["inputs"][0];
     assert_eq!(input["role"]["relation"]["kind"], "axis_of", "{input}");
@@ -229,10 +225,6 @@ fn assert_names_an_axis_of_an_entity(pattern: &serde_json::Value) {
     );
 }
 
-/// The axis is that of a sketch circle about the origin whose Sketch has a
-/// downward normal. The hole at (30, 0) mm repeats three times over
-/// 90 degrees: the last hole lies at (0, -30) mm, a positive quarter turn about
-/// the downward axis.
 #[test]
 fn a_positive_angle_turns_about_the_normal_of_the_sketch_of_a_circle() {
     let (ir, _) = decoded(include_bytes!(
@@ -250,9 +242,6 @@ fn a_positive_angle_turns_about_the_normal_of_the_sketch_of_a_circle() {
     assert!(feature(&ir, "CPattern")["unstated"].is_null());
 }
 
-/// The axis is that of the wall of a hole about the origin. Its cylinder has a
-/// downward axis, and the face is reversed on it. The axis of the surface gives
-/// the sense, and the last hole lies at (0, -30) mm.
 #[test]
 fn the_axis_of_a_reversed_cylindrical_face_is_that_of_its_surface() {
     let (ir, codes) = decoded(include_bytes!(

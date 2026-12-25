@@ -158,19 +158,14 @@ const NO_BEND: &str = "a bend at the face it keeps in place is not read";
 const NO_FURTHER_BEND: &str = "a bend beyond a wall of the folded part is not read";
 const NO_MATCH: &str = "its stored shape does not agree with its properties";
 
-/// How the flat state moves one planar face of the folded sheet.
 #[derive(Clone, Copy)]
 struct Motion {
-    /// A point in the folded sheet, and the same point in the flat sheet.
     from: Point3,
     to: Point3,
-    /// Three perpendicular unit directions in the folded sheet, each with its
-    /// direction in the flat sheet.
     axes: [[Vector3; 2]; 3],
 }
 
 impl Motion {
-    /// The motion of the face that stays in place.
     fn none(at: Point3) -> Self {
         Self {
             from: at,
@@ -196,8 +191,6 @@ impl Motion {
             .translated(self.vector(point.vector_from(self.from)), 1.0)
     }
 
-    /// The motion of the walls beyond `bend`, which starts on a face that this
-    /// motion moves.
     fn beyond(&self, bend: &Bend<'_>) -> Option<Self> {
         let along = bend.line[1].vector_from(bend.line[0]).unit()?;
         let through = bend.through.unit()?;
@@ -215,19 +208,13 @@ impl Motion {
     }
 }
 
-/// A planar face of the folded sheet whose bends the comparison follows.
 struct Followed<'a> {
     face: &'a str,
-    /// The cylindrical face of the bend that leads to the face. `None` for the
-    /// face that stays in place.
     from: Option<&'a str>,
     motion: Motion,
 }
 
 impl<'a> StoredShapes<'a> {
-    /// Compares `flat` with the shape of `object`: the face it keeps in place,
-    /// the one thickness of the flat sheet, and the free corners of each wall
-    /// that a chain of bends joins to that face.
     pub(super) fn settle_flat(&self, object: &str, flat: &ReadFlat) -> Result<(), &'static str> {
         let (part, numbers) = bend_wall::element_numbers(&flat.face, "Face").ok_or(NO_FACE)?;
         let (shape, _) = self.shape(part).ok_or(NO_SHAPE)?;
@@ -352,10 +339,6 @@ impl<'a> StoredShapes<'a> {
         Some(starts)
     }
 
-    /// The edges of planar face `face` at which a bend starts, without the bend
-    /// `from` that leads to the face. `None` where a surface that is neither a
-    /// plane nor a cylinder, or that is oblique, joins the face that stays in
-    /// place. Such a surface at another face starts no bend.
     fn bend_edges(&self, face: &str, from: Option<&str>) -> Option<Vec<&'a str>> {
         let normal = self.plane_normal(face)?;
         let mut edges = Vec::new();
@@ -373,7 +356,6 @@ impl<'a> StoredShapes<'a> {
         Some(edges)
     }
 
-    /// The planar faces that start where `bend` ends, on the face of its line.
     fn walls(&self, bend: &Bend<'_>) -> BTreeSet<&'a str> {
         let end = bend.line[0].translated(bend.across[0], 1.0);
         let along = bend.line[1].vector_from(bend.line[0]);

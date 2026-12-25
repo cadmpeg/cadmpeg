@@ -106,8 +106,6 @@ fn a_piece_count_that_free_ends_do_not_account_for_keeps_the_native_pick() {
     ));
 }
 
-/// Bind `ring` in a Sketch of two pairs of coincident circles and the lines 205
-/// and 206 from their centre to `ends`, which are past the outer pair.
 fn sector(ends: [(f64, f64); 2], ring: &[Member]) -> Bound {
     let circle = |radius: f64| {
         SketchGeometry::circle(Point2::new(0.0, 0.0), Length::new(radius).unwrap()).unwrap()

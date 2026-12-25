@@ -790,9 +790,7 @@ pub(crate) struct RevolutionInput {
 enum Tails {
     #[default]
     Absent,
-    /// The axis is taken from the tail of one.
     Taken,
-    /// Their tails state different axes.
     Untaken,
 }
 
@@ -1169,13 +1167,7 @@ pub(crate) struct PlacedProfile<'a> {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum AxisSource {
-    /// The chord of the one construction line of the sketch that its markers
-    /// mark as selected: its ends as the frame of the sketch projects them
-    /// into model space, in millimetres.
     SelectedChord([cadmpeg_ir::units::FinitePoint3; 2]),
-    /// The sketch's origin together with an unreferenced point of its profile,
-    /// a principal axis of the sketch, or the surfaces that the solid shares:
-    /// no record states the chord.
     Derived,
 }
 

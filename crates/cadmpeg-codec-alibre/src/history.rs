@@ -42,9 +42,7 @@ pub(crate) struct Frame {
 pub(crate) enum ParameterKind {
     Length,
     Angle,
-    /// A unitless real: a `DOUBLEPARAMETER` whose unit code is 3.
     Real,
-    /// An `INTEGERPARAMETER`, with its value.
     Integer(i64),
 }
 
@@ -120,9 +118,11 @@ pub(crate) enum Constraint {
         b: u32,
         value: f64,
     },
-    /// Two sketch points coincide.
-    Coincident { record: u32, a: u32, b: u32 },
-    /// A primitive line is parallel to a reference axis of the sketch.
+    Coincident {
+        record: u32,
+        a: u32,
+        b: u32,
+    },
     Parallel {
         record: u32,
         line: u32,
@@ -132,9 +132,7 @@ pub(crate) enum Constraint {
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Support {
-    /// The plane datum of the feature at this index.
     Plane(usize),
-    /// A face the topology signature names.
     Face(String),
 }
 
@@ -164,7 +162,6 @@ pub(crate) enum SpatialCurve {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum End {
-    /// A blind depth, the parameter at this index.
     Blind(usize),
     ThroughAll,
 }
@@ -187,7 +184,6 @@ pub(crate) enum Operation {
     Sketch(Box<Sketch>),
     SpatialSketch(Box<SpatialSketch>),
     Extrude {
-        /// Whether the extrusion removes material; `None` for an unknown selector.
         cut: Option<bool>,
         sketch: usize,
         end: End,
@@ -201,13 +197,8 @@ pub(crate) enum Operation {
         angle: usize,
     },
     Fillet {
-        /// The radius of a constant fillet, or the radius at the start of the
-        /// edge chain of a variable one.
         radius: usize,
-        /// The radius at the end of the edge chain of a variable fillet. A
-        /// constant fillet has none.
         end_radius: Option<usize>,
-        /// The topology signature text of each edge, in list order.
         edge_signatures: Vec<String>,
     },
     Chamfer {
@@ -225,20 +216,14 @@ pub(crate) enum Operation {
     },
     Loft {
         sections: Vec<usize>,
-        /// The attributes of the operation record.
         attributes: Vec<Value>,
     },
     Sweep {
-        /// The sketch that holds the profile.
         profile: usize,
-        /// The sketches that hold the path, in list order.
         path: Vec<usize>,
-        /// The attributes of the operation record.
         attributes: Vec<Value>,
-        /// The class of the path condition record.
         condition: Option<String>,
     },
-    /// An operation record the history does not map.
     Unmapped(String),
 }
 
@@ -1199,11 +1184,7 @@ impl<'a> Reader<'a> {
 
 enum Read {
     Mapped(Constraint),
-    /// The role of `point` on its own primitive states the constraint.
-    Implied {
-        kind: i64,
-        point: u32,
-    },
+    Implied { kind: i64, point: u32 },
     Unmapped(&'static str),
 }
 
@@ -1910,8 +1891,6 @@ mod tests {
         }
     }
 
-    /// The arc of the complex instance #9 over the control points
-    /// `(3,0) (4,0) (4,1)` in centimetres, with the given replacements.
     fn arc_of(
         points: [&str; 3],
         weights: &str,
@@ -1980,8 +1959,6 @@ mod tests {
         assert!(arc_of(["3.,0.", "4.,0.", "5.,0."], QUARTER, "CIRCULAR_ARC", "3,3").is_err());
     }
 
-    /// A history of datum states `(name, index, point target class)`, over a
-    /// `DESIGNPRIMARYPOINT` per state.
     fn read_states(states: &[(&str, i64)], broken: Option<usize>) -> History {
         let ids: Vec<String> = (0..states.len()).map(|n| format!("#{}", 100 + n)).collect();
         let mut lines = vec![

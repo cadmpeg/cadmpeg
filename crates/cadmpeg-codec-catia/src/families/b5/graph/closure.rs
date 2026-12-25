@@ -14,10 +14,6 @@ pub(in crate::families) struct SurfaceClosure {
     pub(in crate::families) bytes: Vec<u8>,
 }
 
-/// Collect the geometry records of the surfaces and faces that `tags` name.
-///
-/// A record can reference a record of another object run. An id with two
-/// different records names none.
 pub(in crate::families) fn surface_closure(
     stream: &[u8],
     tags: &HashSet<u32>,

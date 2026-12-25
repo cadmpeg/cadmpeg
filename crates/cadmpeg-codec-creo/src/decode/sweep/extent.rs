@@ -24,7 +24,6 @@ use cadmpeg_ir::scalar::NonZeroLength;
 use cadmpeg_ir::units::UnitVector3;
 
 const EPS_SWEEP_EXTENT_GEOMETRY: f64 = 1.0e-9;
-/// Threshold for degenerate sweep-extent configurations.
 const EPS_SWEEP_EXTENT_DEGENERATE: f64 = 1.0e-10;
 const EPS_SWEEP_DIRECTION_AGREEMENT: f64 = 1.0e-9;
 
@@ -1043,7 +1042,6 @@ fn feature_id_for_section_transform(
 pub(in super::super) enum SectionPlacement<'a> {
     Placed(&'a crate::placement::FeatureSectionTransform),
     Unplaced,
-    /// Several section transforms name the feature.
     Ambiguous,
 }
 
@@ -1069,7 +1067,6 @@ fn cap_interval(
 }
 
 pub(in super::super) enum GeneratedTravel {
-    /// The interval along the section normal, measured from the section plane.
     Interval {
         span: ExtrusionSpan,
         normal: [f64; 3],
@@ -1077,11 +1074,8 @@ pub(in super::super) enum GeneratedTravel {
     Extent {
         extent: ExtrudeExtent,
         direction: [f64; 3],
-        /// Whether the extent starts on the section plane.
         from_section: bool,
     },
-    /// The caps fix the direction, and no surface that agrees with it fixes the
-    /// extent.
     Direction([f64; 3]),
 }
 

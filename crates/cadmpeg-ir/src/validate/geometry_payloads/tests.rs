@@ -200,8 +200,6 @@ fn finite_nonzero_signed_sphere_radius_is_valid_without_a_size_floor() {
     assert!(report.is_ok(), "findings: {:?}", report.findings);
 }
 
-/// A two-triangle mesh of the unit cube's body whose first group holds the
-/// triangles of `face`.
 fn face_grouped(ir: &crate::document::CadIr, face: crate::ids::FaceId, body: bool) -> Tessellation {
     use crate::tessellation::TessellationTriangleGroup;
     let mesh = Tessellation::new(

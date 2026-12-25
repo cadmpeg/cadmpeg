@@ -12,23 +12,14 @@ use crate::selection::{select, Candidate, Selector};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 pub(crate) enum KindArg {
-    /// A plane.
     Plane,
-    /// A circular cylinder.
     Cylinder,
-    /// A cone.
     Cone,
-    /// A sphere.
     Sphere,
-    /// A torus.
     Torus,
-    /// A NURBS surface.
     Nurbs,
-    /// A polygonal surface.
     Polygonal,
-    /// A procedural surface.
     Procedural,
-    /// An unknown surface.
     Unknown,
 }
 
@@ -107,46 +98,24 @@ impl HistoryArgs {
 
 #[derive(Debug, Args)]
 pub(crate) struct SelectionArgs {
-    /// Measure only these bodies: an exact ID or a unique ID suffix. Repeatable.
     #[arg(long = "body", value_name = "ID")]
     bodies: Vec<String>,
-    /// Print a row for this face: an exact ID or a unique ID suffix. Repeatable.
     #[arg(long = "face", value_name = "ID")]
     faces: Vec<String>,
-    /// Print a row for this edge: an exact ID or a unique ID suffix. Repeatable.
     #[arg(long = "edge", value_name = "ID")]
     edges: Vec<String>,
-    /// Print the carrier row of this surface: an exact ID or a unique ID
-    /// suffix. Repeatable. A surface row holds the carrier's parameters and
-    /// no bounded measure.
     #[arg(long = "surface", value_name = "ID")]
     surfaces: Vec<String>,
-    /// Measure in the instance space of this occurrence: an exact ID or a
-    /// unique ID suffix. The scope is the bodies of its prototype and of
-    /// the prototypes of its subtree, each placed by its own transform and
-    /// then by the occurrence chain from the root. Repeatable: the last
-    /// value is the occurrence, and the ones before it, outermost first,
-    /// select one of its instances where a definition above it is placed
-    /// more than once.
     #[arg(long = "occurrence", value_name = "ID")]
     occurrence: Vec<String>,
-    /// Enumerate every placed instance of the root definition's bodies
-    /// (and unlisted bodies), placing each by its own transform and then
-    /// by its occurrence chain from the root.
     #[arg(long, conflicts_with = "occurrence")]
     instances: bool,
-    /// Print a row for every face in scope.
     #[arg(long = "faces")]
     all_faces: bool,
-    /// Print a row for every edge in scope.
     #[arg(long = "edges")]
     all_edges: bool,
-    /// Keep face rows of these canonical surface kinds.
     #[arg(long, value_enum, value_delimiter = ',', value_name = "KIND")]
     kind: Vec<KindArg>,
-    /// Keep face rows whose radius lies in RANGE: `MIN..MAX`, `MIN..`,
-    /// `..MAX`, or `R`. The radius is a cylinder's radius, a sphere's radius
-    /// or a torus's tube radius; other faces never match.
     #[arg(long, value_parser = parse_radius, value_name = "RANGE")]
     radius: Option<RadiusArg>,
 }

@@ -19,12 +19,10 @@ use super::placement::{
 };
 
 const EPS_AXIS_ALIGNMENT: f64 = 1.0e-9;
-/// The sine of the angle whose cosine is `1 - 1e-9`.
 const HOLE_PARALLEL_SINE: f64 = 4.472_135_953_881_546e-5;
 const EPS_OFFSET_NONZERO: f64 = 1.0e-12;
 const EPS_EXTENT_AGREEMENT: f64 = 1.0e-9;
 
-/// The drilling direction and the depth between the entry and the end plane.
 fn hole_travel(
     (_, entry_origin, entry_normal): FeatureOutlinePlane,
     (_, end_origin, end_normal): FeatureOutlinePlane,
@@ -42,8 +40,6 @@ fn hole_travel(
     )
 }
 
-/// The entry plane, the drilling direction and the depth of a hole. A feature
-/// with more or fewer than two planes does not state which ones bound the hole.
 pub(in crate::decode) fn hole_placement(
     scan: &ContainerScan<'_>,
     feature_id: u32,

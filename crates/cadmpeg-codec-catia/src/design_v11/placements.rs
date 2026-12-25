@@ -222,13 +222,9 @@ pub(super) struct Sketched {
 pub(super) struct Placements<'r, 'a> {
     named: &'r NamedRecords<'a>,
     graph: &'a str,
-    /// The frame of a sketch on each plane.
     sketched: BTreeMap<u32, Sketched>,
-    /// The display symbol of each entity.
     symbols: &'r BTreeMap<u32, Symbol>,
-    /// The stored geometry of each entity.
     elements: &'r BTreeMap<u32, Vec<StoredElement>>,
-    /// The positions found. An entity under evaluation has none.
     found: BTreeMap<u32, Option<Position>>,
 }
 
@@ -591,7 +587,6 @@ impl<'r, 'a> Placements<'r, 'a> {
 struct Definition<'r, 'a> {
     record: &'r NamedRecord<'a>,
     depth: usize,
-    /// An assumed reading gives the position.
     assumed: bool,
 }
 

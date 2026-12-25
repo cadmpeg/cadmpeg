@@ -13,8 +13,6 @@ use cadmpeg_core::serde_erase::json;
 
 const SCOPE: &str = "f3d:Design/BulkStream.dat:design-parameter-scope#3";
 
-/// A scope with two operand frames, the stored `sense` of the frames, and no
-/// operand path.
 fn scope(kind: DesignFeatureKind, sense: Option<DesignJointFrameSense>) -> DesignParameterScope {
     let frame = |reference_record_index| DesignAssemblyOperandFrame {
         reference_record_index,
@@ -48,7 +46,6 @@ fn scope(kind: DesignFeatureKind, sense: Option<DesignJointFrameSense>) -> Desig
     scope
 }
 
-/// The number of joints and the texts of the partial-alignment losses.
 fn project(scope: DesignParameterScope) -> (usize, Vec<String>) {
     let projection = crate::design::assembly::project_assembly_joints(
         &[scope],

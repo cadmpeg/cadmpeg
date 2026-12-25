@@ -17,9 +17,7 @@ use crate::history::literals::{dimension_display, parse_parameter_literal};
 
 #[derive(Debug, Clone)]
 pub(super) enum Text {
-    /// A literal in the unit the edit states.
     Literal(String),
-    /// Source text.
     Source(String),
 }
 
@@ -134,9 +132,7 @@ fn owner_name<'a>(design: &'a Design, parameter: &DesignParameter) -> Option<&'a
 }
 
 pub(super) enum References<'a> {
-    /// The text is one reference.
     One(&'a ParameterRef),
-    /// The text holds references among other text.
     Tokens(&'a [ExpressionToken<ParameterRef>]),
 }
 

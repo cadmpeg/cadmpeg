@@ -305,14 +305,9 @@ fn lead(items: &[String]) -> String {
 }
 
 struct BodySets {
-    /// Distinct body sets in order of first use.
     sets: Vec<Vec<usize>>,
-    /// Index into `sets` by instance node.
     of_instance: HashMap<usize, usize>,
-    /// Instance nodes that name no library body.
     unresolved: Vec<usize>,
-    /// Include references that name no library body in instances that name
-    /// another one.
     dangling: usize,
 }
 

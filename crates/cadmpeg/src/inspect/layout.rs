@@ -30,103 +30,52 @@ pub(super) fn push_hex(out: &mut String, byte: u8) {
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub(in crate::inspect) enum LayoutError {
-    /// The whole spec was empty or whitespace.
     #[error("empty layout; expected fields such as `u32le:count,f64le:x`")]
     EmptySpec,
-    /// A comma-separated token was empty.
     #[error("layout field {index} is empty; remove the stray comma")]
-    EmptyField {
-        /// Zero-based position of the token in the spec.
-        index: usize,
-    },
-    /// A token ended in `:` with no name after it.
+    EmptyField { index: usize },
     #[error("layout field {index} (`{token}`) has a `:` with no name after it")]
-    EmptyName {
-        /// Zero-based position of the token in the spec.
-        index: usize,
-        /// The offending token.
-        token: String,
-    },
-    /// A field name held a second `:`.
+    EmptyName { index: usize, token: String },
     #[error("`{token}`: a field name cannot contain `:`")]
-    NameHasColon {
-        /// The offending token.
-        token: String,
-    },
-    /// A wide scalar was written without an `le` or `be` suffix.
+    NameHasColon { token: String },
     #[error("`{token}`: `{base}` needs a byte-order suffix, as in `{base}le` or `{base}be`")]
-    MissingByteOrder {
-        /// The offending token.
-        token: String,
-        /// The scalar base name.
-        base: String,
-    },
-    /// A one-byte scalar carried a byte-order suffix.
+    MissingByteOrder { token: String, base: String },
     #[error("`{token}`: `{base}` is one byte wide, so it takes no `{suffix}` suffix")]
     ForbiddenByteOrder {
-        /// The offending token.
         token: String,
-        /// The scalar base name.
         base: String,
-        /// The rejected suffix.
         suffix: &'static str,
     },
-    /// The type name matched nothing in the grammar.
     #[error(
         "`{token}`: unknown field type `{type_text}`; expected u8/i8, \
          u16/i16/u32/i32/u64/i64/f32/f64 with an `le` or `be` suffix, `bytesN`, or `padN`"
     )]
-    UnknownType {
-        /// The offending token.
-        token: String,
-        /// The unrecognised type text.
-        type_text: String,
-    },
-    /// `bytes` or `pad` appeared with no byte count.
+    UnknownType { token: String, type_text: String },
     #[error("`{token}`: `{keyword}` needs a byte count, as in `{keyword}4`")]
     MissingCount {
-        /// The offending token.
         token: String,
-        /// The keyword that needs a count.
         keyword: &'static str,
     },
-    /// The byte count after `bytes` or `pad` was not a decimal number.
     #[error("`{token}`: `{digits}` is not a decimal byte count for `{keyword}`")]
     BadCount {
-        /// The offending token.
         token: String,
-        /// The keyword that needs a count.
         keyword: &'static str,
-        /// The text that failed to parse.
         digits: String,
     },
-    /// The byte count after `bytes` or `pad` was zero.
     #[error("`{token}`: a `{keyword}` field must cover at least one byte")]
     ZeroCount {
-        /// The offending token.
         token: String,
-        /// The keyword that needs a count.
         keyword: &'static str,
     },
-    /// A `padN` field carried a name.
     #[error("`{token}`: a pad field is never printed, so it takes no name")]
-    NamedPad {
-        /// The offending token.
-        token: String,
-    },
-    /// The accumulated record size overflowed a machine word.
+    NamedPad { token: String },
     #[error("`{token}`: record size overflows a machine word")]
-    SizeOverflow {
-        /// The offending token.
-        token: String,
-    },
+    SizeOverflow { token: String },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum FieldKind {
-    /// A fixed-width number in a stated byte order.
     Scalar(ScalarType, Endian),
-    /// A run of raw bytes rendered as hexadecimal.
     Bytes(NonZeroUsize),
 }
 
@@ -156,9 +105,7 @@ impl Field {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Layout {
-    /// Fields in spec order, including `padN` runs.
     fields: Vec<Field>,
-    /// Total record size, which every layout has at least one byte of.
     size: NonZeroUsize,
 }
 
@@ -296,14 +243,7 @@ impl<'a> RawBytes<'a> {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) enum DecodedValue<'a> {
-    /// A number decoded in the byte order the layout states.
-    Scalar {
-        /// The decoded value, which names its own encoded type.
-        value: ScalarValue,
-        /// The byte order the value was decoded in.
-        endian: Endian,
-    },
-    /// A run of raw bytes with no numeric reading.
+    Scalar { value: ScalarValue, endian: Endian },
     Bytes(RawBytes<'a>),
 }
 

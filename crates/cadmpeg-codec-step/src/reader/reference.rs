@@ -9,7 +9,6 @@ use crate::parse::Value;
 struct Frame<'a, 'ctx> {
     value: &'a Value,
     next_child: usize,
-    /// Keeps caller depth admission live until this value is left.
     _depth: DepthGuard<'ctx>,
 }
 

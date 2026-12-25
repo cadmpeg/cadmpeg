@@ -40,22 +40,15 @@ impl<'a> EntityIndex<'a> {
 
 #[derive(Debug, Clone, PartialEq)]
 pub(super) enum MarkerReading {
-    /// The marker sketch binds the feature, with this placement.
     Binds(SketchPlacement),
-    /// The stream sketch stays bound, and the marker sketch joins the model
-    /// unbound for this reason.
     Unbound(UnboundReason),
-    /// The profile comparison keeps the stream sketch bound.
     Stays,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Addition {
-    /// Closed loops other than the stream sketch's.
     loops: bool,
-    /// Curves that close no loop.
     open_curves: bool,
-    /// Points that are no end and no centre of a curve.
     free_points: bool,
 }
 
@@ -147,17 +140,10 @@ fn curve_marks(
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum UnboundReason {
-    /// The profile comparison keeps the stream binding, and the marker
-    /// sketch adds this geometry.
     StreamBinding(Addition),
-    /// The profile-stream sketch bound to the feature is not read.
     StreamUnread,
-    /// Its normal is not parallel to the stream sketch's.
     OtherPlane,
-    /// Its placement or the stream sketch's is unresolved.
     PlacementUnresolved,
-    /// On the stream sketch's plane its loops do not all lie on edges of the
-    /// solid, and the stream circle does.
     OffSolid,
 }
 
@@ -192,15 +178,6 @@ pub(crate) struct UnboundMarkerReading {
 
 const PARALLEL_SINE: f64 = 1.0e-6;
 
-/// How `marker`, the sketch a feature's own marker records give, stands
-/// beside `stream`, the profile-stream sketch bound to the feature. Only a
-/// stream sketch of one circle gives way, and only to a marker sketch whose
-/// every entity is `planar` and that does not repeat the circle's loop. A
-/// marker sketch that a revolve takes as its profile binds on its own
-/// placement. Any other binds only when its normal is parallel to the
-/// stream sketch's, and then on the stream sketch's plane, unless the
-/// `solid` carries the stream circle on its edges and misses the marker
-/// sketch's loops on that plane.
 pub(super) fn marker_reading(
     marker: &Sketch,
     stream: &Sketch,
@@ -258,11 +235,8 @@ const MAX_WITNESS_WORK: usize = 2_000_000;
 
 #[derive(Debug, Default)]
 pub(crate) struct SolidEdges {
-    /// Each vertex's position.
     vertices: Vec<Point3>,
-    /// Each line edge's two ends.
     lines: Vec<(Point3, Point3)>,
-    /// Each circular edge's centre, unit axis and radius.
     circles: Vec<(Point3, Vector3, f64)>,
 }
 
@@ -423,11 +397,6 @@ pub(super) fn is_revolve_profile(nodes: &[Node], node: &Node, stream: &SketchId)
     })
 }
 
-/// Charges `sketch.marker-reading-dropped` for `marker`, the sketch the
-/// marker records of `feature` give, which stays unbound beside the
-/// profile-stream sketch `stream` bound to the feature for `reason` and is
-/// not read because one of its entities has no planar geometry. The charge
-/// names the lane whose reading is dropped.
 pub(super) fn note_dropped_reading(
     marker: &SketchId,
     stream: &SketchId,

@@ -18,9 +18,7 @@ const ANGLE: Kind = Kind::Quantity(Quantity::ANGLE);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Level {
-    /// A run of `+` and `-`.
     Sum,
-    /// A run of `*` and `/`.
     Product,
     Atom,
 }
@@ -83,8 +81,6 @@ fn internal(quantity: Quantity) -> Option<String> {
     (!factors.is_empty()).then(|| format!("1[{}]", factors.join("*")))
 }
 
-/// The factors of the unit of `quantity`, in millimetres, kilograms, the angle
-/// unit `angle`, and seconds, as `FreeCAD` writes a unit.
 pub(crate) fn unit_factors(quantity: Quantity, angle: &str) -> Vec<String> {
     [
         ("mm", quantity.length),
@@ -390,9 +386,6 @@ fn aggregate(name: &str, numbers: Vec<Stated>, kind: Kind) -> Option<Stated> {
     }
 }
 
-/// A function of one number of quantity `quantity`. A bare number is an
-/// angle in degrees to `sin`, `cos`, and `tan`. A rounding and a cube root of
-/// a quantity take its number in the internal unit.
 fn unary(name: &str, operand: &Stated, quantity: Quantity) -> Option<Stated> {
     let kind = Kind::Quantity(quantity);
     let real = quantity == Quantity::REAL;

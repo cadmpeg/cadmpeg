@@ -18,9 +18,6 @@ pub(crate) const GROUP_TYPE: &str = "A917FE80-93D6-45AD-B741-93BB1ACA5E61";
 const GROUP_BASE: &str = "CB844AB6-240D-4FC9-9C9F-3679DC896D6F";
 const LABEL_CODE_UNITS: std::ops::RangeInclusive<usize> = 0..=256;
 
-/// The number of flag bytes between the member references and the label of
-/// a group of the registration `row`, `None` for a registration that the
-/// group grammar does not cover.
 fn trailing_flags(row: &SegmentTypeData) -> Option<usize> {
     let registered = row
         .base_type_guid

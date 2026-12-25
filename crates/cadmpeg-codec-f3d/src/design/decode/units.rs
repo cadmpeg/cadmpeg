@@ -31,10 +31,6 @@ const SYSTEM_NAMESPACE: &str = "NaFusion";
 const ENTRY_NAMESPACE: &str = "NsCommonData";
 const LENGTH_UNIT_NAMES: [&str; 5] = ["millimeter", "centimeter", "meter", "inch", "foot"];
 
-/// Read one LP-ASCII field, returning it with the offset past its payload.
-///
-/// A stored key, name, or namespace is graphic ASCII; a label is display text,
-/// so the space is admissible alongside it.
 fn ascii_at(bytes: &[u8], at: usize) -> Option<(&str, usize)> {
     lp_ascii_filtered_view(bytes, at, 0..=256, |byte| {
         byte.is_ascii_graphic() || *byte == b' '
@@ -59,10 +55,6 @@ fn references<const N: usize>(bytes: &[u8], at: usize) -> Option<[u32; N]> {
     Some(out)
 }
 
-/// The payload of one unit-system record: its key and its unit-entry
-/// references. The record stores the key, a label, byte `01`, the name
-/// `<key>UnitSystemName`, the `NaFusion` namespace, four zero bytes, and the
-/// counted entry references.
 fn unit_system(bytes: &[u8], at: usize) -> Option<(&str, [u32; index_from_u32(UNIT_ENTRY_COUNT)])> {
     let (key, position) = ascii_at(bytes, at)?;
     let (_label, position) = ascii_at(bytes, position)?;
@@ -105,8 +97,6 @@ fn unit_entry(bytes: &[u8], at: usize) -> Option<(&str, &'static str)> {
     Some((property, value))
 }
 
-/// Offsets of the unit-system reference count following each `UnitSystems`
-/// collection name. The name is the LP-ASCII string followed by two zero bytes.
 fn collection_counts(bytes: &[u8]) -> impl Iterator<Item = usize> + '_ {
     const PREFIX: &[u8] = b"\x0b\x00\x00\x00UnitSystems\x00\x00";
     memchr::memmem::find_iter(bytes, PREFIX).map(|start| start + PREFIX.len())
@@ -179,14 +169,6 @@ fn ir_unit_system(unit: &str) -> Option<cadmpeg_ir::design::units::UnitSystem> {
     })
 }
 
-/// The `Custom` system's `modelingLengthName` value, when one design
-/// `BulkStream` carries a well-formed `UnitSystems` collection.
-///
-/// The collection is located by name rather than by offset, so every candidate
-/// match is parsed and the first that yields the property wins. A value outside
-/// the five stored length unit names is rejected: the search is a byte-window
-/// scan, and the closed name set is what separates the collection from a window
-/// that merely reads like one.
 #[cfg(test)]
 fn decode_modeling_length_unit(bytes: &[u8]) -> Option<String> {
     let mut counts = collection_counts(bytes).peekable();
@@ -237,15 +219,9 @@ fn decode_modeling_length_unit_with_offsets(
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ActiveSystem {
-    /// A preset system, with its fixed `ModelingLength` name.
     Preset(&'static str),
-    /// A preset system named by a plain reference in record 0, whose record
-    /// does not hold ten zero bytes after its header.
     PresetNonzeroPrefix(&'static str),
-    /// The `Custom` system, with the `modelingLengthName` of its
-    /// `ModelingLength` entry where that entry is readable.
     Custom(Option<&'static str>),
-    /// No readable `AssetSettings` record references a known system.
     Unread,
 }
 
@@ -364,22 +340,13 @@ fn active_system_at(bytes: &[u8], offsets: &IndexedRecordOffsets, record: u32) -
     ActiveSystem::Unread
 }
 
-/// The document's modelling length unit, read from the design `BulkStream`s.
-///
-/// An entry whose bytes cannot be read is skipped rather than failing the
-/// decode: the unit is presentation metadata, and no geometry depends on it.
 pub(crate) fn decode_document_length_unit(scan: &ContainerScan) -> Option<String> {
     document_length_unit_read(scan).map(|read| read.unit)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum UnitAssumption {
-    /// The registered `AssetSettings` record names no readable unit system,
-    /// and record 0 names one.
     RecordZero { record: u32 },
-    /// No `AssetSettings` record that the decoder reads (the registered record,
-    /// then record 0) names a readable unit system, and the unit is the
-    /// `Custom` value of the `UnitSystems` collection.
     CollectionCustom,
 }
 
@@ -574,9 +541,6 @@ pub(crate) mod tests {
         }
     }
 
-    /// Append an `AssetSettings` record at `record` that references the
-    /// unit-system record `system`, and the record `system` with key `key`.
-    /// Returns the offset of the settings record.
     fn append_settings(out: &mut Vec<u8>, record: u32, system: u32, key: &str) -> usize {
         use crate::layout::base_feature_asset_settings as settings;
         let settings_at = out.len();

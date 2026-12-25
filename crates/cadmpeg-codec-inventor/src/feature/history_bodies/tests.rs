@@ -153,8 +153,6 @@ fn a_body_that_leads_to_another_body_is_not_closed() {
     );
 }
 
-/// Move the second coedge of the first edge to a new free edge, so the first
-/// coedge is alone on its edge, and return the first coedge's index.
 fn alone_on_first_edge(geometry: &mut cadmpeg_ir::document::Topology) -> usize {
     let edge = geometry.edges[0].id.clone();
     let members = geometry

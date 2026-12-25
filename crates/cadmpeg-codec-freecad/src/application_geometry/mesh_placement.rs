@@ -137,7 +137,6 @@ pub(crate) fn project(
             output.push(mesh.clone());
             continue;
         };
-        // `FreeCAD` applies a mesh object's `Placement` to its kernel.
         let own_placement = match placements.get(property.owner.as_str()).copied() {
             None => Some(Transform::identity()),
             Some(placement) => crate::placement::placement_matrix_unreported(placement)

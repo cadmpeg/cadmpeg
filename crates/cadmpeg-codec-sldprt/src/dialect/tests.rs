@@ -231,9 +231,7 @@ fn inspect_exposes_the_same_host_admission_loss_as_decode() {
 }
 
 struct Case {
-    /// The attribute text, or `None` when the document declares nothing.
     declaration: Option<&'static str>,
-    /// Registry id the declaration classifies into.
     id: &'static str,
 }
 
@@ -377,8 +375,6 @@ fn the_scan_read_and_the_report_classify_the_same_declaration() {
     }
 }
 
-/// A container whose sections carry the given names and no `swSolidWorks`
-/// envelope.
 fn container_with_sections(names: &[&str]) -> Vec<u8> {
     let mut bytes = outer_header();
     for name in names {

@@ -14,7 +14,6 @@ struct SumTerms<'scratch, 'ctx, 'arena, I> {
     terms: I,
     scratch: &'scratch decode::Scratch<'ctx, 'arena>,
     input_sized: bool,
-    /// The work steps this traversal has charged.
     charged: usize,
 }
 
@@ -659,9 +658,6 @@ pub(super) fn polynomial_weight_only(u_values: &[f64], v_values: &[f64]) -> Opti
     }
 }
 
-/// Binary64 fast path for [`Homogeneous::project`] when every term is normal
-/// and does not cancel significantly; returns [`LaneSum::Replay`] to fall back
-/// to [`ExactSignedSum`].
 fn fast_project_numerator(
     base: Option<ScaledValue>,
     subtract: &[(Homogeneous, [FiniteReal; 3])],

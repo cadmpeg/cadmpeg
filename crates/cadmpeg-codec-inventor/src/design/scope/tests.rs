@@ -47,7 +47,6 @@ fn model_root_bytes(table: u32, repeat: u32, segment: &str) -> Vec<u8> {
     bytes
 }
 
-/// A parameter-table payload with context `context` and one named member.
 fn parameter_table_bytes(context: u32, member: u32, name: &str) -> Vec<u8> {
     let mut bytes = Vec::new();
     push_fields(&mut bytes, "u32:0 u16:1 u32:0 u32:0x100");

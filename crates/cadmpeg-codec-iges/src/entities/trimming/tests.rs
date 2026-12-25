@@ -650,8 +650,6 @@ fn boundary_edge_selection_uses_the_unique_pcurve_endpoint_match() {
     assert_eq!(end, Point3::new(2.0, 0.0, 0.0));
     assert_eq!(pcurve_direction, super::PcurveDirection::Traversal);
 
-    // A second edge with the range of the match gives the same answer, and one
-    // with another range that fits gives a second answer.
     let duplicate = |name: &str, range| Edge {
         id: EdgeId::mint(format!("test:model:edge#{name}")).expect("identity grammar"),
         carrier: cadmpeg_ir::topology::EdgeCarrier::new(

@@ -8,8 +8,6 @@ pub(crate) mod registry_ids;
 
 use self::registry_ids::SHAPR3D_WORKSPACE;
 
-/// Classifies a verified `Shapr3D` workspace archive with optional declared
-/// header or schema facts.
 pub(crate) fn layers(
     declared: impl IntoIterator<Item = (NonBlankString, String)>,
 ) -> DialectLayers {

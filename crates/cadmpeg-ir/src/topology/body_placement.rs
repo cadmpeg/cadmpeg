@@ -39,11 +39,8 @@ pub struct SharedRecord {
 /// share them.
 #[derive(Debug)]
 pub struct BodyCopies {
-    /// For each body with copies: the identity of the copy of each record.
     bodies: Vec<Ids<String>>,
-    /// The bodies, by their positions in `bodies`, that copy each record.
     copied: Ids<Vec<usize>>,
-    /// The body that uses each record first, where that record names a copy.
     moved: Ids<usize>,
 }
 

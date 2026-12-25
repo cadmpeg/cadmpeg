@@ -16,10 +16,8 @@ impl<T> PerNode<T> {
     }
 }
 
-/// One indexed display triangulation with aligned optional node attributes.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct TextTriangulation {
-    /// Chordal deflection.
     pub(crate) deflection: NonNegativeReal,
     nodes: Vec<FinitePoint3>,
     uv_nodes: Option<PerNode<FinitePoint2>>,

@@ -9,9 +9,6 @@ use cadmpeg_ir::document::Topology;
 use cadmpeg_ir::ids::ShellId;
 use cadmpeg_ir::topology::{Body, BodyKind, Face, FaceBoundary, Shell};
 
-/// The faces of `geometry` in their order, each face of a sheet body in the
-/// first shell of its region. Faces that connect are then in one group, also
-/// where the document states them in different shells.
 pub(super) fn one_shell_per_sheet(geometry: &Topology) -> Cow<'_, [Face]> {
     let sheets = geometry
         .bodies
@@ -41,10 +38,6 @@ pub(super) fn one_shell_per_sheet(geometry: &Topology) -> Cow<'_, [Face]> {
     Cow::Owned(faces)
 }
 
-/// The faces of `shells`, the shells of one sheet body, in their connected
-/// groups, `groups` giving the group of each face of `faces`. A group can hold
-/// faces of several shells. A shell with a face that states no boundary is one
-/// group.
 pub(super) fn joined_groups<'a>(
     faces: &'a [Face],
     groups: &[usize],
@@ -78,8 +71,6 @@ pub(super) fn joined_groups<'a>(
     joined.into_values().collect()
 }
 
-/// What the write of the sheet `body` in `written` shells says of `shells`,
-/// its own: `None` where its one shell is written as one.
 pub(super) fn regrouped(body: &Body, shells: &[&Shell], written: usize) -> Option<String> {
     let own = match shells {
         [shell] if written > 1 => format!("shell {} of body {}", shell.id, body.id),

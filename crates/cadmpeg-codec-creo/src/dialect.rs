@@ -52,10 +52,7 @@ const DECLARED_LEGACY_ASCII_PRODUCT_RELEASE: &str = "legacy_ascii_product_releas
 pub(crate) struct DialectClassification(ClassificationState);
 
 enum ClassificationState {
-    /// A named layout and the admitted identity it produced.
     Admitted(DialectMatch),
-    /// The residual layout identity and the exact recovery cause selected by
-    /// the container classifier.
     Recovered {
         matched: DialectMatch,
         cause: UnknownLayout,
@@ -121,16 +118,6 @@ impl Layout {
     }
 }
 
-/// Classifies one container scan. The single construction path for a
-/// [`DialectMatch`] in this codec, so a classification bug and the report
-/// can never disagree.
-///
-/// # No substituted grammar on the unclassified path
-///
-/// Creo's unclassified path substitutes nothing: it skips every layout gate,
-/// so the admission is [`cadmpeg_core::dialect::Admission::Residual`]. Naming
-/// `creo:nd`, `creo:depdb`, or the residual row itself as a grammar would assert
-/// a substitution that did not happen.
 pub(crate) fn classify(
     scan: &ContainerScan,
 ) -> Result<DialectClassification, cadmpeg_core::CodecError> {

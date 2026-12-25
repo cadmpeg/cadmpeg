@@ -325,10 +325,6 @@ fn integral(value: &Value) -> Option<i64> {
     })
 }
 
-/// The number of user-defined attributes of each product definition that its
-/// `attribute validation property` states in a `part user attributes` item.
-/// A count that does not read, or two counts that differ, is reported and not
-/// compared.
 fn part_counts<'a>(
     exchange: &Exchange,
     targets: &Targets<'a>,

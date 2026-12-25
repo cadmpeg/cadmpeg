@@ -82,7 +82,6 @@ pub(crate) fn plndata_at(reader: &Reader<'_>, at: usize) -> Res<bool> {
     Ok(false)
 }
 
-/// `moRefPlane_c`, `moRefAxis_c` (both called with `c` = `moRefPlane_c`).
 pub(crate) fn refplane(r: &mut Reader<'_>, c: &str) -> Res<V> {
     let n = feature(r, c)?;
     bodyhead(r, c)?;
@@ -843,8 +842,6 @@ const PLANE_GEOM_FRAME: usize = 57;
 
 const PLANE_DATA_VALUES_REACH: usize = 1024;
 
-/// `moRefPlnData_c`: a reference plane's data with no references: values (frames, points and
-/// extents) up to the next named object.
 pub(crate) fn plndata(r: &mut Reader<'_>) -> Res<V> {
     let named = (r.p..r.p + PLANE_DATA_VALUES_REACH)
         .find(|&q| next_named_object(r, q, 1).is_ok_and(|named| named == Some(q)));

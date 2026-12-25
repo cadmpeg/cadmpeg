@@ -78,15 +78,9 @@ fn without_offsets(design: &mut Value, features: &[String]) {
 pub(crate) struct Expected {
     stored: Value,
     replayed: Value,
-    /// The arena, record and field of each written edit, by the record's
-    /// place in its arena.
     edits: Vec<(&'static str, usize, &'static str)>,
-    /// What the decode derives again from the edits: the start of each such
-    /// path, and the field it holds.
     derived: Vec<(String, String)>,
-    /// The features that own a parameter whose value the edits change.
     resized: Vec<String>,
-    /// Whether nothing but the written edits differs.
     strict: bool,
 }
 

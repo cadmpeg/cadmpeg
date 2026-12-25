@@ -131,9 +131,6 @@ fn region_at(
     })
 }
 
-/// A near-zero interior weight leaves the triangle unchanged but makes the
-/// rational speed bound so large that a span needs more than
-/// `MAX_SUBDIVISIONS` tubes.
 #[test]
 fn region_containing_points_skips_a_near_degenerate_nurbs_past_max_subdivisions() {
     let (sketch, entities) = spline_triangle_sketch(Some(vec![1.0, 1.0e-9, 1.0]), true);
@@ -251,10 +248,6 @@ fn square_lookups(
     (regions, work.arrangement.remaining(), losses)
 }
 
-/// Three selections, each one lookup of the square's region, with each
-/// lookup inside its own [`ProfileGeometryWork::reusing_arrangement`] call
-/// inside one [`ProfileGeometryWork::sharing_arrangements`] call when
-/// `shared` holds.
 fn square_selections(
     limit: usize,
     shared: bool,
@@ -493,7 +486,6 @@ fn selection_forks_wait_for_the_selection_that_closes_an_open_flag() {
     });
 }
 
-/// Each assumption counts the selections that made it, under its own code.
 #[test]
 fn each_selection_assumption_is_charged_under_its_own_code() {
     type Note = fn(&ProfileGeometryWork);

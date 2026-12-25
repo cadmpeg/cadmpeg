@@ -23,7 +23,6 @@ fn scalars(values: &[f64]) -> Vec<u8> {
         .collect()
 }
 
-/// An addressed plane payload with every axis component.
 fn plane(origin: [f64; 3], u: [f64; 3], v: [f64; 3]) -> Vec<u8> {
     [scalars(&origin), vec![0xc0], scalars(&u), scalars(&v)].concat()
 }
@@ -73,8 +72,6 @@ fn near(actual: [f64; 3], expected: [f64; 3]) {
     }
 }
 
-/// An axis system at (1, 2, 3) whose group is at address 7. `on` is the plane
-/// under each face, by address.
 fn axis_system(on: [u8; 3]) -> Vec<(u8, Vec<u8>)> {
     let at = [1.0, 2.0, 3.0];
     let mut records = vec![

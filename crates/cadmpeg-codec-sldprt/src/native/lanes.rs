@@ -6,14 +6,10 @@ use crate::resolved_features::bindings::finalize_lane_bindings;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_ir::scalar::PositiveLength;
 
-/// A record list of a lane that states something else than the payload of the
-/// lane.
 pub(crate) enum Difference {
     Classes,
     NameStructure,
-    /// The lane, the name, and its stated and its stored value.
     NameValue(String),
-    /// The first scalar that differs, or the two counts.
     Scalars(String),
     RelationBindings,
     RelationInstances,
@@ -21,8 +17,6 @@ pub(crate) enum Difference {
 }
 
 impl Difference {
-    /// The refusal of a stored lane that makes a false statement about its
-    /// payload.
     fn refusal(self) -> cadmpeg_ir::NativeConvertError {
         let message = match self {
             Self::Classes => "class index does not match its native payload".into(),
@@ -41,10 +35,6 @@ impl Difference {
     }
 }
 
-/// The first of the class and name records of `lane` that differs from the
-/// payload. Every field of an object-name record, the value included, states
-/// the payload bytes at `offset`; a rename is a write-side input, never an
-/// edit of a stored lane.
 pub(crate) fn declared_difference(lane: &FeatureInputLane) -> Option<Difference> {
     use crate::resolved_features::names;
 
@@ -65,8 +55,6 @@ pub(crate) fn declared_difference(lane: &FeatureInputLane) -> Option<Difference>
     )))
 }
 
-/// The first record list of `lane` that differs from the list of `expected`,
-/// the lane with the records that its payload gives.
 pub(crate) fn derived_difference(
     lane: &FeatureInputLane,
     expected: &FeatureInputLane,
@@ -241,9 +229,6 @@ fn expected_lane_pairs_impl<'a>(
         ))
 }
 
-/// Gives `lane` the scalars, the relation bindings and the reference cells that
-/// its payload, its names and its classes state, before the scalar operands
-/// are bound.
 pub(crate) fn derive_scalar_records(
     lane: &mut FeatureInputLane,
 ) -> Result<(), cadmpeg_core::CodecError> {

@@ -168,9 +168,6 @@ pub(crate) fn fitted(
 
 const SAMPLES_PER_SPAN: u32 = 8;
 
-// Mesh coordinates are an approximation of the analytic helix. This fixed
-// relative bound is the decoder's promotion policy, not a value inferred from
-// the mesh spacing.
 const HELIX_MAX_RELATIVE_RESIDUAL: f64 = 5.0e-4;
 
 struct LinearModel {
@@ -495,7 +492,6 @@ fn sweep_about(points: &[Point3], cone: &RefinedCone) -> Option<f64> {
     Some(total)
 }
 
-/// Two unit vectors that complete `axis` to a right-handed frame.
 fn perpendicular_frame(axis: Vector3) -> Option<(Vector3, Vector3)> {
     let helper = if axis.x.abs() <= axis.y.abs() && axis.x.abs() <= axis.z.abs() {
         Vector3::new(1.0, 0.0, 0.0)
@@ -595,13 +591,6 @@ mod tests {
         cadmpeg_ir::scalar::PositiveReal::new(value).expect("positive revolutions")
     }
 
-    // Four points of the exact circle of radius 5 about `(-5, 0, 0)` in the
-    // plane normal to `z`. Every coordinate, the centre and the radius are
-    // representable in f64, and the frame the fit builds for this axis is the
-    // exact pair `u = (0, 1, 0)`, `v = (-1, 0, 0)`, so the answer is reachable
-    // bit for bit. The largest offset from `points[0]` is `sqrt(50)`: a
-    // normalisation by that value divides every fitted coordinate by an
-    // irrational scale and loses the last bit of each one before the solve.
     #[test]
     fn circle_fit_normalisation_keeps_an_exact_centre_and_radius() {
         use cadmpeg_ir::math::{Point3, Vector3};
@@ -833,9 +822,6 @@ mod tests {
         assert!(fit(&cylinder, 3.0, ten_degrees()).is_none());
     }
 
-    // The cubic B-spline through points of a helix at uniform parameters, with
-    // averaged interior knots: the curve follows the helix and its control
-    // vertices do not.
     fn interpolating_helix_stream(points: usize) -> Vec<u8> {
         use std::f64::consts::TAU;
         let last = f64::from(u32::try_from(points - 1).unwrap());

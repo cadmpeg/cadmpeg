@@ -127,7 +127,6 @@ impl OriginPlane {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Support {
     Origin(OriginPlane),
-    /// A construction plane, by its position in [`SketchPlan::planes`].
     Construction(usize),
 }
 
@@ -135,9 +134,7 @@ pub(super) enum Support {
 pub(super) struct PlannedPlane<'a> {
     pub(super) base: OriginPlane,
     pub(super) offset: f64,
-    /// The `AlongDistance` expression.
     expression: String,
-    /// The support the source names, which a plane is shared by.
     key: Option<&'a [Picked]>,
     pub(super) first: usize,
     sketches: Vec<&'a SketchId>,
@@ -209,11 +206,8 @@ impl PlannedPlane<'_> {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Entity {
-    /// A point, by its position in [`PlannedSketch::points`].
     Point(usize),
-    /// A curve, by its position in [`PlannedSketch::curves`].
     Curve(usize),
-    /// The origin point of the sketch.
     Origin,
 }
 
@@ -223,7 +217,6 @@ pub(super) enum CurveGeometry {
         start: usize,
         end: usize,
     },
-    /// A circular arc counterclockwise from `angles[0]` to `angles[1]`.
     Arc {
         center: usize,
         start: usize,
@@ -266,8 +259,6 @@ pub(super) enum RelationKind {
     Perpendicular,
     Horizontal,
     Vertical,
-    /// Written in the tangency class, with its endpoint branch where the
-    /// source states the contact at the curves' ends.
     Tangent(Option<TangencyEnds>),
     Curvature,
     Symmetric,
@@ -296,8 +287,6 @@ impl TangencyEnds {
 
 struct Touch {
     ends: Option<TangencyEnds>,
-    /// The coincidences the contact makes that the written curves do not
-    /// already hold.
     joins: Vec<[Entity; 2]>,
 }
 
@@ -330,7 +319,6 @@ impl<'a> PlannedSketch<'a> {
         (!self.kept).then_some(self.owner)
     }
 
-    /// The curve at position `curve` in sketch coordinates, in cm.
     pub(super) fn planar_curve(&self, curve: usize) -> Option<PlanarCurve> {
         let at = |point: usize| {
             let [u, v] = *self.points.get(point)?;
@@ -359,7 +347,6 @@ impl<'a> PlannedSketch<'a> {
         })
     }
 
-    /// The identity the failure of the item's records is requested by.
     #[cfg(test)]
     pub(super) fn failure_id(&self) -> &str {
         self.feature()
@@ -638,8 +625,6 @@ impl<'a> SketchPlan<'a> {
 
 enum Placement<'a> {
     Origin(OriginPlane),
-    /// A plane parallel to `base` at `offset` mm along the normal of
-    /// `base`'s origin record, with the support the source names.
     Construction {
         base: OriginPlane,
         offset: f64,
@@ -766,14 +751,10 @@ fn datum_plane(target: &CadIr, feature: &FeatureId) -> Option<Pick> {
 
 #[derive(Clone, Copy, Debug)]
 struct Frame {
-    /// The source origin in Fusion's sketch coordinates, in mm.
     origin: [f64; 2],
-    /// The source x and y axes in Fusion's sketch coordinates.
     x: [f64; 2],
     y: [f64; 2],
-    /// The angle of the source x axis in Fusion's sketch coordinates.
     theta: f64,
-    /// `1` where the source normal is the plane's, `-1` where it is opposite.
     sense: f64,
 }
 
@@ -845,7 +826,6 @@ impl Notes {
 struct RolePoint<'a> {
     role: &'a DefiningRole,
     entity: &'a SketchEntityId,
-    /// The index of the point among the planned points.
     point: usize,
 }
 

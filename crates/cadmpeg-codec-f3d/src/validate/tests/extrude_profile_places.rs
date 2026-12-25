@@ -32,7 +32,6 @@ fn places(group: u32, source: &[&str]) -> DesignProfilePlaces {
     }
 }
 
-/// Whether `held` hold for a group 43 of `role` with `locators` locators.
 fn hold(held: Vec<DesignProfilePlaces>, role: u64, locators: u32) -> bool {
     let mut scope =
         DesignParameterScope::empty("f3d:test:scope#42", DesignFeatureKind::Extrude, 42);
@@ -47,7 +46,6 @@ fn hold(held: Vec<DesignProfilePlaces>, role: u64, locators: u32) -> bool {
     extrude_profile_places_hold(&scope, &std::iter::once(&group))
 }
 
-/// The group 43 of `role` with `locators` locators.
 fn group(role: u64, locators: u32) -> DesignConstructionOperandGroup {
     let mut wire =
         crate::test_support::history::operand_group_wire("f3d:test:group#43", 42, &[110]);

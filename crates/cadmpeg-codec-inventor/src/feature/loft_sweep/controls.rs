@@ -108,9 +108,7 @@ pub(crate) struct FaceLoopSections {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SolidSections {
-    /// Two sketch-wire sections (`source_value == 1`).
     Sketches([PmDcReference; 2]),
-    /// One sketch-wire section and one face-loop section.
     FaceLoop(FaceLoopSections),
 }
 
@@ -254,10 +252,6 @@ fn admit<'a>(
         else {
             return Err(NativeReason::SectionRecord);
         };
-        // A section selects either a sketch wire (`source_value == 1`) or a face
-        // loop (`source_value == source_index`). When `source_index == 1`, both
-        // forms store `source_value == 1` and cannot be told apart, so refuse it;
-        // this check stays ahead of every later section check.
         if section.header.source_index == 1
             || (source_value != 1 && source_value != section.header.source_index)
         {

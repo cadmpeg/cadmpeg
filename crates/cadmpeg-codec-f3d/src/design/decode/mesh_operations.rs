@@ -914,9 +914,7 @@ pub(crate) struct MeshOperationRecords<'a> {
     bytes: View<'a>,
     meta: std::sync::Arc<crate::metastream::MetaStream>,
     frames: std::sync::Arc<Vec<CachedDesignPrimaryFrame>>,
-    /// The place in `frames` of the frame of each entity.
     frame_of_entity: HashMap<u64, usize>,
-    /// The row that registers each entity, or `None` where two do.
     registrations: HashMap<u64, Option<usize>>,
 }
 

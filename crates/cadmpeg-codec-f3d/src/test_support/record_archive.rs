@@ -19,7 +19,6 @@ pub(crate) struct RecordArchive {
     secondary: Vec<(u64, u64)>,
     common_types: usize,
     types: Vec<(&'static str, u32, Vec<u64>)>,
-    /// The base types that a test states for a type.
     bases: Vec<(&'static str, &'static str)>,
 }
 

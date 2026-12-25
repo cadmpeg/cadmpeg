@@ -84,9 +84,6 @@ impl FlatState {
             .collect()
     }
 
-    /// The points where the arc of `circle` between the angles `range` meets a
-    /// line that limits the bend. An arc that only touches a limit has no
-    /// point there, and an end of the arc on a limit can be one.
     pub(in crate::design) fn arc_crossings(
         &self,
         circle: &CircleCurve,
@@ -99,7 +96,6 @@ impl FlatState {
             *circle.frame().reference().as_raw(),
             *circle.frame().binormal().as_raw(),
         ];
-        // The arc is `cosine cos(angle) + sine sin(angle)` out of its centre.
         let [cosine, sine] = axes.map(|axis| radius * axis.dot(self.outward));
         let reach = cosine.portable_hypot(sine);
         let nearest = sine.portable_atan2(cosine);
@@ -126,8 +122,6 @@ impl FlatState {
         found
     }
 
-    /// Whether the vertices of the wall's shape are those that the flat state
-    /// gives on `edge` of a plate with `plate` vertices.
     fn agrees(&self, edge: &PlateEdge, plate: &[Point3], vertices: &[Point3]) -> bool {
         let mut expected = Vec::new();
         for along in [0.0, edge.length] {

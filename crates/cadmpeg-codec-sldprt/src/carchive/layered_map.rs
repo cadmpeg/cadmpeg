@@ -7,7 +7,6 @@ use std::sync::Arc;
 
 #[derive(Clone, Debug)]
 pub(crate) struct LayeredMap<K, V> {
-    /// The oldest layer first. The entry of a later layer hides that of an earlier one.
     layers: Arc<Vec<Arc<HashMap<K, V>>>>,
 }
 

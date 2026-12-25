@@ -165,8 +165,6 @@ fn distance(datums: &Datums) -> f64 {
     datums.offsets["offset"].distance.get()
 }
 
-/// A stored frame parallel to the source plane at another distance than `D1`
-/// is not the placed plane: the distance stays and the disagreement is named.
 #[test]
 fn offset_plane_whose_frame_lies_at_another_distance_is_reported_as_contradicted() {
     let datums = front_and_offset(at(8.0));
@@ -180,8 +178,6 @@ fn offset_plane_whose_frame_lies_at_another_distance_is_reported_as_contradicted
         .contains("distance other than D1"));
 }
 
-/// A plane parallel to the Front plane whose frame lies at `z` from it and
-/// whose plane-data object stores the point `point` with the Front normal.
 fn with_plane_point(z: f64, point: Point3) -> Plane {
     Plane {
         head: Some((point, Vector3::new(0.0, 0.0, 1.0))),
@@ -189,8 +185,6 @@ fn with_plane_point(z: f64, point: Point3) -> Plane {
     }
 }
 
-/// A stored frame that states one side outranks a plane-data point on the
-/// other: the frame's side stays and the disagreement is named.
 #[test]
 fn offset_plane_keeps_its_frame_side_against_a_plane_data_point_and_names_it() {
     let datums = front_and_offset(with_plane_point(5.0, Point3::new(0.0, 0.0, -5.0)));

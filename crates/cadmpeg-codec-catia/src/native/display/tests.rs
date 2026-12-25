@@ -112,8 +112,6 @@ fn marks(octets: &[u8]) -> Vec<u8> {
     [&head, octets, &[0xfe]].concat()
 }
 
-/// Each display value of a record uses the marks of the record. A reading of
-/// the value payload for each of them does not end in useful time.
 #[test]
 fn many_display_values_read_a_large_record_one_time() {
     let count = 1 << 16;

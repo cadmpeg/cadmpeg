@@ -91,8 +91,6 @@ fn extrusion(
     (histories, lane, WalkedStartTags::of(&exact))
 }
 
-/// The writer clears the reversal word of the header, also where a second end after a direction's
-/// end states the end type.
 #[test]
 fn the_reversal_of_a_walked_end_stands_in_its_header() {
     for gap in [0, 18] {
@@ -204,7 +202,6 @@ fn two_walked_directions_take_their_references_in_order() {
     }
 }
 
-/// The compact scan can pass over a target that it cannot read and take the face of the start.
 #[test]
 fn a_face_after_the_end_spec_is_not_its_target() {
     let vote = |marker: usize| Termination::Face {

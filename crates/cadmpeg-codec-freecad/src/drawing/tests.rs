@@ -1171,7 +1171,6 @@ fn techdraw_circle_center_line_and_format_loss() {
         .losses
         .iter()
         .any(|loss| loss.code.local_code() == "drawing.geometry-format-not-transferred"));
-    // The view states no scale, so the length of an extension is not known.
     let extended = document.replace("Extend value=\"0\"", "Extend value=\"1\"");
     let result = decode_document(&extended).unwrap();
     assert_eq!(drawing(&result, "View").curves().len(), 1);

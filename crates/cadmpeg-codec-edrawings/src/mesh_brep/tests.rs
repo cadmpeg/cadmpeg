@@ -536,7 +536,6 @@ fn small_sphere_is_valid() {
     assert_valid(&ir);
 }
 
-/// Axis-aligned box from the origin with the given side lengths.
 fn box_mesh(sides: [f64; 3]) -> (Positions, Triangles) {
     let positions = cube_corners([0.0; 3], 1.0)
         .into_iter()
@@ -749,7 +748,6 @@ fn two_cubes_touching_along_an_edge_pair_up() {
     assert_valid(&ir);
 }
 
-/// Append a cube; `inward` winds its triangles to face the inside.
 fn add_cube(
     positions: &mut Positions,
     triangles: &mut Triangles,

@@ -507,7 +507,6 @@ fn note_handle_value(r: &mut Reader<'_>, end: usize) -> Res<()> {
     Ok(())
 }
 
-/// The most bytes from the four strings of a placement block to the first string of its short form.
 const PLACEMENT_SHORT_MAX: usize = 200;
 
 /// The placement block a back-referenced dimension carries: four
