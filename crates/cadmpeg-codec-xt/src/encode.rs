@@ -194,7 +194,12 @@ pub(crate) fn encode(input: EncodeInput<'_>) -> Result<ExportBody, CodecError> {
         Cow::Borrowed(source)
     } else {
         let absent = absent.iter().map(|body| body.as_str()).collect();
-        Cow::Owned(without_faces_and_bodies(source, &BTreeSet::new(), &absent)?)
+        Cow::Owned(without_faces_and_bodies(
+            source,
+            &BTreeSet::new(),
+            &absent,
+            &mut None,
+        )?)
     };
     let MeshBodies {
         ir: meshed,
