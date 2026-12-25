@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
-use crate::records::feature::joint_motion::DesignJointActivation;
-use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use cadmpeg_f3d_native::records::feature::joint_motion::DesignJointActivation;
+use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 
 #[test]
 fn a_joint_feature_takes_the_suppression_of_its_motion_record() {
@@ -45,8 +45,8 @@ fn a_joint_feature_takes_the_suppression_of_its_motion_record() {
             111 => Some([false, true]),
             _ => None,
         }
-        .map(
-            |suppression| crate::records::feature::scope::DesignScopeTailFlags {
+        .map(|suppression| {
+            cadmpeg_f3d_native::records::feature::scope::DesignScopeTailFlags {
                 suppression,
                 unevaluated: false,
                 wide_state: None,
@@ -55,8 +55,8 @@ fn a_joint_feature_takes_the_suppression_of_its_motion_record() {
                 rolled_back: false,
                 no_result_offset: state + 3,
                 envelope_offset: None,
-            },
-        );
+            }
+        });
         scope.companion_suppressed = match ordinal {
             81 => Some(flag(false)),
             91 => Some(flag(true)),

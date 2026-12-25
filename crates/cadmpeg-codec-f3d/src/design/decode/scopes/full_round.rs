@@ -3,7 +3,6 @@
 
 use super::fillet_set::fillet_scope_prefix;
 use super::shared_frames::{marked_record_reference, MARKED_REFERENCE_LEN};
-use crate::bytes::lp_utf16_bounded;
 use crate::layout::fillet_set_full_round as set_frame;
 use crate::layout::full_round_face_list as face_list;
 use crate::layout::full_round_face_pick as face_pick;
@@ -11,13 +10,14 @@ use crate::layout::full_round_group_prefix as group_head;
 use crate::layout::full_round_selection_prefix as prefix;
 use crate::layout::full_round_selection_tail as tail;
 use crate::metastream::IndexedRecordOffsets;
-use crate::records::feature::fillet_set::DesignFilletSetListForm;
-use crate::records::feature::full_round::{
+use cadmpeg_core::decode::View;
+use cadmpeg_f3d_native::bytes::lp_utf16_bounded;
+use cadmpeg_f3d_native::records::feature::fillet_set::DesignFilletSetListForm;
+use cadmpeg_f3d_native::records::feature::full_round::{
     DesignFullRound, DesignFullRoundFace, DesignFullRoundList, DesignFullRoundSelection,
 };
-use crate::records::feature::scope::DesignParameterScope;
-use crate::records::mesh::DesignRelaxedGuidText;
-use cadmpeg_core::decode::View;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText;
 use cadmpeg_ir::scalar::FiniteReal;
 
 /// Compatibility word of a list of full rounds.

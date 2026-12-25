@@ -12,12 +12,12 @@ use cadmpeg_ir::products::{Occurrence, ProductDefinition};
 use cadmpeg_ir::report::loss::LossNote;
 
 use crate::loss::F3dLossCode;
-use crate::records::bodies::BodyVisibility;
-use crate::records::feature::combine::{
+use cadmpeg_f3d_native::records::bodies::BodyVisibility;
+use cadmpeg_f3d_native::records::feature::combine::{
     DesignCombineBodySelection, DesignCombineLegacyExternalBodyIdentity, DesignCombineOperation,
 };
-use crate::records::feature::scope::DesignParameterScope;
-use crate::records::xref::XrefReference;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::xref::XrefReference;
 
 pub(super) struct Inserted<'a> {
     pub(super) references: &'a [XrefReference],
@@ -158,10 +158,10 @@ impl Inserted<'_> {
         identity: &DesignCombineLegacyExternalBodyIdentity,
         context: &impl Fn(&OccurrenceId) -> Option<PickContext>,
     ) -> Result<Tool<'_>, String> {
-        let member = crate::ids::member_key(&scope.id);
+        let member = cadmpeg_f3d_native::ids::member_key(&scope.id);
         let reference = one(
             self.references.iter().filter(|reference| {
-                crate::ids::member_key(&reference.id) == member
+                cadmpeg_f3d_native::ids::member_key(&reference.id) == member
                     && reference.placement_source.as_ref().is_some_and(|source| {
                         crate::xref::legacy_source_occurrence_identity(&source.frame_bytes)
                             == Some(identity.source_occurrence_identity)

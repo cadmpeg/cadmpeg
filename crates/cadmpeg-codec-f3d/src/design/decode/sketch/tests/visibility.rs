@@ -7,7 +7,7 @@ use crate::design::decode::sketch::SKETCH_CONTAINER_TYPE_GUID;
 use crate::design::decode::sketch::{
     decode_sketch_member_display_name, decode_sketch_visibility_member,
 };
-use crate::records::entity_header::DESIGN_MODULE_SKETCH;
+use cadmpeg_f3d_native::records::entity_header::DESIGN_MODULE_SKETCH;
 
 pub(super) const ENTITY_SUFFIX: u64 = 201;
 const STREAM: &str = "Design/BulkStream.dat";
@@ -18,7 +18,7 @@ fn decode_with_losses(
 ) -> (
     Vec<(
         u64,
-        crate::records::sketch_placement::DesignSketchVisibility,
+        cadmpeg_f3d_native::records::sketch_placement::DesignSketchVisibility,
     )>,
     Vec<cadmpeg_ir::report::loss::LossNote>,
 ) {
@@ -43,7 +43,7 @@ fn decode_with_given_up(
 ) -> (
     Vec<(
         u64,
-        crate::records::sketch_placement::DesignSketchVisibility,
+        cadmpeg_f3d_native::records::sketch_placement::DesignSketchVisibility,
     )>,
     Vec<cadmpeg_ir::report::loss::LossNote>,
     Vec<crate::design::decode::record::GivenUpFrame>,
@@ -102,13 +102,13 @@ fn visibility_stream() -> (Vec<u8>, crate::metastream::MetaStream) {
                         version: u32,
                         module: &str,
                         entity_ids: Vec<u64>| {
-        crate::records::entity_header::SegmentTypeData {
+        cadmpeg_f3d_native::records::entity_header::SegmentTypeData {
             byte_offset: 0,
             type_guid: type_guid.to_owned().try_into().expect("type GUID"),
             type_guid_offset: 0,
             base_type_guid: base_type_guid.map_or(
-                crate::records::entity_header::BaseTypeGuid::Absent,
-                |value| crate::records::entity_header::BaseTypeGuid::Guid {
+                cadmpeg_f3d_native::records::entity_header::BaseTypeGuid::Absent,
+                |value| cadmpeg_f3d_native::records::entity_header::BaseTypeGuid::Guid {
                     value: value.to_owned().try_into().expect("base GUID"),
                     offset: 0,
                 },
@@ -116,10 +116,13 @@ fn visibility_stream() -> (Vec<u8>, crate::metastream::MetaStream) {
             version,
             version_offset: 0,
             module: module.into(),
-            entities: crate::records::identity::ReferenceRun::located(
+            entities: cadmpeg_f3d_native::records::identity::ReferenceRun::located(
                 entity_ids
                     .into_iter()
-                    .map(|value| crate::records::identity::Located { value, offset: 0 })
+                    .map(|value| cadmpeg_f3d_native::records::identity::Located {
+                        value,
+                        offset: 0,
+                    })
                     .collect(),
             ),
         }
@@ -154,8 +157,8 @@ fn visibility_stream() -> (Vec<u8>, crate::metastream::MetaStream) {
 #[test]
 fn unreadable_visibility_keeps_its_sibling_visibility() {
     use crate::design::test_support::primary_record;
-    use crate::records::identity::ReferenceRun;
     use crate::test_support::{lp_ascii, lp_utf16};
+    use cadmpeg_f3d_native::records::identity::ReferenceRun;
 
     let (mut bytes, mut metadata) = visibility_stream();
     *bytes.last_mut().unwrap() = 1;
@@ -214,7 +217,7 @@ fn collection_stream_form(
         .try_into()
         .unwrap();
     collection_type.version = version;
-    collection_type.entities = crate::records::identity::ReferenceRun::unlocated(
+    collection_type.entities = cadmpeg_f3d_native::records::identity::ReferenceRun::unlocated(
         collections.iter().map(|(id, _)| *id).collect(),
     );
     metadata.types.push(collection_type);
@@ -329,7 +332,7 @@ fn append_folder(
         .to_owned()
         .try_into()
         .unwrap();
-    folder_type.base_type_guid = crate::records::entity_header::BaseTypeGuid::Guid {
+    folder_type.base_type_guid = cadmpeg_f3d_native::records::entity_header::BaseTypeGuid::Guid {
         value: "A193F53F-86D7-4F45-A01C-51F5ECEEFC0E"
             .to_owned()
             .try_into()
@@ -337,7 +340,8 @@ fn append_folder(
         offset: 0,
     };
     folder_type.version = 1;
-    folder_type.entities = crate::records::identity::ReferenceRun::unlocated(vec![500]);
+    folder_type.entities =
+        cadmpeg_f3d_native::records::identity::ReferenceRun::unlocated(vec![500]);
     metadata.types.push(folder_type);
     metadata.records.push(crate::metastream::RecordIndexEntry {
         entity_id: 500,
@@ -428,10 +432,10 @@ fn good_container_survives_a_neighbour_with_an_unrecognised_header() {
     let good_at = bad.len();
     let mut bytes = bad;
     bytes.extend_from_slice(&good);
-    metadata.types[0].entities = crate::records::identity::ReferenceRun::located(
+    metadata.types[0].entities = cadmpeg_f3d_native::records::identity::ReferenceRun::located(
         [ENTITY_SUFFIX + 1, ENTITY_SUFFIX]
             .into_iter()
-            .map(|value| crate::records::identity::Located { value, offset: 0 })
+            .map(|value| cadmpeg_f3d_native::records::identity::Located { value, offset: 0 })
             .collect(),
     );
     metadata.records = vec![

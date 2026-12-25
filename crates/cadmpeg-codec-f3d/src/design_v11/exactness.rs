@@ -16,7 +16,7 @@ use cadmpeg_ir::Exactness;
 use serde_json::{Map, Value};
 
 use super::read;
-use crate::records::topology::construction::{
+use cadmpeg_f3d_native::records::topology::construction::{
     DesignConstructionOperandGroup, DesignGroupSelection,
 };
 

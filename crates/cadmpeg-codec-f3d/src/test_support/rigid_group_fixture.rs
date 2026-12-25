@@ -3,15 +3,15 @@
 
 use cadmpeg_ir::transform::Transform;
 
-use crate::records::feature::assembly::{
+use cadmpeg_f3d_native::records::feature::assembly::{
     DesignAssemblyAlignment, DesignAssemblyAlignmentForm, DesignAssemblyOperandFrame,
     DesignAssemblyOperandPath, DesignAssemblyOperandPathLink, DesignAssemblyOperandQualifier,
     DesignQualifiedAssemblyOperand, TYPED_OCCURRENCE_PATH_TYPE_GUID,
 };
-use crate::records::feature::scope::{
+use cadmpeg_f3d_native::records::feature::scope::{
     DesignFeatureKind, DesignParameterScope, DesignScopePayload, DesignScopeTailFlags,
 };
-use crate::records::identity::Located;
+use cadmpeg_f3d_native::records::identity::Located;
 
 const COMP_GUID: &str = "11111111-1111-4111-8111-111111111111";
 
@@ -66,7 +66,8 @@ pub(crate) fn rigid_scope(id: &str, flags: Option<DesignScopeTailFlags>) -> Desi
             crate::design::test_support::lengthen_scope_frame(draft, 268);
             draft.reference_count_offset = 164;
             draft.feature_ordinal_offset = 192;
-            draft.reference_members = crate::records::identity::ReferenceRun::unlocated(Vec::new());
+            draft.reference_members =
+                cadmpeg_f3d_native::records::identity::ReferenceRun::unlocated(Vec::new());
             draft.layout_fixture_references();
             let alignment = DesignAssemblyAlignment::try_new(
                 0.0,

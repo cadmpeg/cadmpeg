@@ -2,16 +2,18 @@
 //! The sheet-metal facts that only the faces of a feature's state show.
 
 use super::{edge_flange, hem_gap_forms};
-use crate::history_records::states::{
+use cadmpeg_f3d_native::history_records::states::{
     effective_scope_previous_history_state_id, histories_of_scope,
 };
-use crate::history_records::AsmHistory;
-use crate::ids::native_stream;
-use crate::records::feature::scope::{DesignParameterScope, DesignScopePayloadMut};
-use crate::records::feature::sheet_metal::edge::DesignEdgeFlangeScope;
-use crate::records::feature::sheet_metal::{DesignEdgeFlangeOperation, DesignHemOperation};
-use crate::records::sheet_metal_settings::DesignSheetMetalSettings;
-use crate::records::topology::edge_identity::DesignEdgeOperand;
+use cadmpeg_f3d_native::history_records::AsmHistory;
+use cadmpeg_f3d_native::ids::native_stream;
+use cadmpeg_f3d_native::records::feature::scope::{DesignParameterScope, DesignScopePayloadMut};
+use cadmpeg_f3d_native::records::feature::sheet_metal::edge::DesignEdgeFlangeScope;
+use cadmpeg_f3d_native::records::feature::sheet_metal::{
+    DesignEdgeFlangeOperation, DesignHemOperation,
+};
+use cadmpeg_f3d_native::records::sheet_metal_settings::DesignSheetMetalSettings;
+use cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeOperand;
 use std::collections::HashMap;
 
 pub(crate) fn bind(
@@ -91,7 +93,7 @@ fn form(
     operation: &DesignHemOperation,
     edges: &[DesignEdgeOperand],
     histories: &[AsmHistory],
-) -> Option<crate::records::feature::sheet_metal::DesignHemGapForm> {
+) -> Option<cadmpeg_f3d_native::records::feature::sheet_metal::DesignHemGapForm> {
     let operand = edge_operand(scope, operation.edge_operand_record_index(), edges)?;
     let slot = crate::design::edge_resolve::resolved_hem_edge_slot(
         operand,

@@ -297,7 +297,7 @@ fn a_bodyless_design_reports_its_body_history_tails() {
     crate::test_support::with_decode_context(|ctx| {
         let scan =
             crate::container::scan(ctx, cadmpeg_core::decode::View::over_retained(&bytes)).unwrap();
-        let mut native = crate::native::F3dNative::default();
+        let mut native = cadmpeg_f3d_native::native::F3dNative::default();
         let mut ir = cadmpeg_ir::document::CadIr::empty();
         let mut losses = Vec::new();
         crate::decode::store_bodyless_design(
@@ -366,7 +366,7 @@ fn an_unparsed_xref_table_does_not_make_an_empty_design() {
 
 #[test]
 fn only_a_pair_or_a_member_of_the_current_model_leaves_the_body_set_open() {
-    use crate::records::bodies::{DesignBodyMember, DesignBodyMemberWire};
+    use cadmpeg_f3d_native::records::bodies::{DesignBodyMember, DesignBodyMemberWire};
     let binding = |entity: u64, history_only: bool| {
         let mut binding = crate::test_support::body_map_fixture::resolved_body_binding(
             "Design/BulkStream.dat",
@@ -392,7 +392,9 @@ fn only_a_pair_or_a_member_of_the_current_model_leaves_the_body_set_open() {
     };
     let past = binding(338, true);
     let current = binding(340, false);
-    let stream = crate::ids::native_stream(past.id()).unwrap().to_owned();
+    let stream = cadmpeg_f3d_native::ids::native_stream(past.id())
+        .unwrap()
+        .to_owned();
     let of_past = member(&stream, 338);
     let unpaired = member(&stream, 339);
     let elsewhere = member("f3d:Other/BulkStream.dat", 338);
