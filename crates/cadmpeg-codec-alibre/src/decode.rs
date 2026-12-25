@@ -34,9 +34,6 @@ use crate::parameter_stream::is_carried;
 /// as its scale (`alibre.md` §2.1).
 use cadmpeg_asm::nurbs::reader::LEN_TO_MM as HEADER_SCALE_TO_MM;
 
-/// How far a stored header scale may differ from the centimetre before it is
-/// charged: the scale is written as an exact double, so only a real
-/// difference passes this bound.
 const HEADER_SCALE_TOLERANCE: f64 = 1e-9;
 
 pub(crate) fn decode<'a>(
@@ -58,7 +55,6 @@ pub(crate) fn decode<'a>(
     }
 }
 
-/// Decodes a part: the ACIS body of `SAB_DATA`.
 pub(crate) fn decode_part<'a>(
     ctx: &DecodeContext<'a>,
     token: NativeToken,
@@ -346,8 +342,6 @@ fn from_kernel(
     })
 }
 
-/// The loss that the report states for `loss`, if the format has a code for
-/// it.
 fn kernel_loss(loss: &AsmLoss<'_>) -> Option<LossNote> {
     let code = match loss {
         AsmLoss::RecordRetained(kind) => match kind {
@@ -355,8 +349,6 @@ fn kernel_loss(loss: &AsmLoss<'_>) -> Option<LossNote> {
             RetainedKind::Edge => AlibreLossCode::EdgeToleranceUnresolved,
             RetainedKind::Shell => AlibreLossCode::TopologyShellUnprojected,
             RetainedKind::Unnamed => AlibreLossCode::SourceRecordNameUnresolved,
-            // The loss of a carrier names the faces, edges, or coedges that
-            // rest on it.
             RetainedKind::Carrier => return None,
         },
         AsmLoss::FaceBoundaryUnstated(_) => AlibreLossCode::TopologyFaceBoundaryUnstated,
@@ -372,8 +364,6 @@ fn kernel_loss(loss: &AsmLoss<'_>) -> Option<LossNote> {
         AsmLoss::PcurveUndecoded { .. } => AlibreLossCode::GeometryPcurveUndecoded,
         AsmLoss::UseCurveIntervalInvalid { .. } => AlibreLossCode::GeometryUseCurveIntervalInvalid,
         AsmLoss::HelixAxisAssumed { .. } => AlibreLossCode::GeometryHelixAxisAssumed,
-        // The solved surface of each blend and the interval of each coedge are
-        // in the document. No code of this format counts unread record kinds.
         AsmLoss::BlendSupportPartial { .. }
         | AsmLoss::TolerantCoedgeExtensionUnsettled { .. }
         | AsmLoss::TolerantCoedgeExtensionTailUnread { .. }
@@ -390,8 +380,6 @@ mod tests {
     };
     use crate::loss::AlibreLossCode;
 
-    /// Each retained-record class the shared decoder reports maps to its own
-    /// code, and any other record states no loss.
     #[test]
     fn retained_records_map_to_their_loss_codes() {
         for (kind, code) in [
@@ -416,8 +404,6 @@ mod tests {
         assert!(kernel_loss(&AsmLoss::RecordRetained(RetainedKind::Carrier)).is_none());
     }
 
-    /// The losses of the box fixture, whose decoded kernel graph `change`
-    /// edits.
     fn box_losses(change: impl FnOnce(&mut AsmBrep)) -> Vec<LossNote> {
         use cadmpeg_core::decode::{DecodeArena, DecodePolicy};
         let bytes: &[u8] = include_bytes!("../../../corpus/alibre/box.AD_PRT");
@@ -443,8 +429,6 @@ mod tests {
         .losses
     }
 
-    /// The decode charges one note for the helix axes the shared decoder
-    /// states, and none when it states none.
     #[test]
     fn assumed_helix_axes_are_charged() {
         for (assumed, reported) in [(0, false), (3, true)] {

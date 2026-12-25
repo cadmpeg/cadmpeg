@@ -37,8 +37,6 @@ const UNSET_VARIABLE_BLEND_TANGENT: f64 = 1.0e37;
 
 pub(super) fn native_smbh_header(target: &CadIr) -> Result<Vec<u8>, CodecError> {
     let mut bytes = b"ASM BinaryFile8".to_vec();
-    // Release word matching the product string, the zero region, then the
-    // entity-count and flags words (bit 0: history partition present).
     bytes.extend_from_slice(&23100u32.to_le_bytes());
     bytes.extend_from_slice(&[0; 12]);
     bytes.extend_from_slice(&7u64.to_le_bytes());
@@ -116,7 +114,6 @@ pub(crate) fn native_procedural_surface(
     Ok(written)
 }
 
-/// The procedural constructions that each carrier of one document owns.
 pub(crate) struct ProceduralOwners<'a> {
     surfaces: HashMap<&'a SurfaceId, Vec<&'a ProceduralSurface>>,
     curves: HashMap<&'a CurveId, Vec<&'a ProceduralCurve>>,
@@ -143,18 +140,15 @@ impl<'a> ProceduralOwners<'a> {
         }
     }
 
-    /// The constructions `surface` owns, in arena order.
     pub(crate) fn surface(&self, surface: &SurfaceId) -> &[&'a ProceduralSurface] {
         self.surfaces.get(surface).map_or(&[], Vec::as_slice)
     }
 
-    /// The constructions `curve` owns, in arena order.
     pub(crate) fn curve(&self, curve: &CurveId) -> &[&'a ProceduralCurve] {
         self.curves.get(curve).map_or(&[], Vec::as_slice)
     }
 }
 
-/// The rows that each owner holds, in row order.
 fn rows_by_owner<'a, Owner: Eq + Hash, Row>(
     rows: impl Iterator<Item = (Option<&'a Owner>, &'a Row)>,
 ) -> HashMap<&'a Owner, Vec<&'a Row>> {
@@ -167,8 +161,6 @@ fn rows_by_owner<'a, Owner: Eq + Hash, Row>(
     held
 }
 
-/// Emit the four optional record-level U/V bound fields retained on the
-/// surface's procedural construction, after its subtype scope closes.
 fn native_record_bounds(bytes: &mut Vec<u8>, owners: &ProceduralOwners<'_>, surface: &SurfaceId) {
     let bounds = owners
         .surface(surface)
@@ -582,8 +574,6 @@ fn native_procedural_surface_definition(
                     {
                         native_f64(bytes, bound.get());
                     }
-                    // The Fusion record requires this integer. Zero is the
-                    // record of a source that states no ASM record.
                     native_i64(
                         bytes,
                         match &asm {
@@ -731,8 +721,6 @@ fn native_procedural_surface_definition(
                     native_optional_support_pcurve(bytes, &support.geometry, pcurve.as_ref())?;
                     native_f64(bytes, parameter.get());
                     native_revision_surface_tail(bytes, "taper surface", form, Some(solved_cache))?;
-                    // Orthogonal sense is the record's own trailing logical, written
-                    // after the shared tail's illegal-region flag.
                     if let cadmpeg_ir::geometry::procedural_surfaces::TaperSurfaceKind::Orthogonal { sense } = taper {
                         bytes.push(native_bool(*sense));
                     }
@@ -1192,7 +1180,6 @@ fn native_procedural_surface_definition(
                             form.flags[0],
                         )?;
                         native_f64(bytes, distance.get() / LEN_TO_MM);
-                        // Leading sense pair, then the two-boolean ASM extension prefix.
                         for flag in form.flags {
                             bytes.push(native_bool(flag));
                         }
@@ -1211,10 +1198,6 @@ fn native_procedural_surface_definition(
                         flags,
                         ..
                     }) => (*u_sense, *v_sense, legacy_extension_flag_run(*flags)),
-                    // The record displaces along the cross product of the
-                    // embedded support's partial derivatives, and the support
-                    // ends at its knot rectangle. Zero senses and no extension
-                    // are that record.
                     None => {
                         if matches!(
                             support.geometry.solved(),
@@ -1402,8 +1385,6 @@ fn native_bridge_token(
     Ok(())
 }
 
-/// The support surface, side curve and first support pcurve of a blend side. The
-/// first NURBS pcurve of `pcurves` gives the curve its knot domain.
 fn native_blend_side_carriers(
     bytes: &mut Vec<u8>,
     target: &CadIr,
@@ -1579,8 +1560,6 @@ fn native_loft_subdata(bytes: &mut Vec<u8>, subdata: &cadmpeg_ir::geometry::loft
     });
 }
 
-/// Emit the classic profile tail: the ASM integer, constraint subdata, and
-/// optional direction selected by the second native flag.
 fn native_loft_profile_tail(
     bytes: &mut Vec<u8>,
     data: &cadmpeg_ir::geometry::lofts::ClassicLoftProfileData,
@@ -1621,8 +1600,6 @@ fn native_loft_member_tail(
     }
 }
 
-/// The form payload and tail of one loft member. `loft` names the record in the
-/// refusal for a missing surface.
 fn native_loft_member_form(
     bytes: &mut Vec<u8>,
     target: &CadIr,
@@ -1673,8 +1650,6 @@ fn native_loft_member_form(
     Ok(())
 }
 
-/// A loft path curve, its auxiliary curves and its flag. `loft` names the record
-/// in the refusal for an oversized auxiliary count.
 fn native_loft_path(
     bytes: &mut Vec<u8>,
     target: &CadIr,
@@ -1935,7 +1910,6 @@ fn native_count(bytes: &mut Vec<u8>, count: usize, overflow: &str) -> Result<(),
     Ok(())
 }
 
-/// A count followed by that many doubles.
 fn native_counted_f64s(
     bytes: &mut Vec<u8>,
     values: impl ExactSizeIterator<Item = f64>,
@@ -2250,8 +2224,6 @@ fn native_cacheless_procedural_surface_definition(
             }
         }
     }
-    // Tail form `2` stores the parameterization in place of a solved cache, so
-    // a blend record carrying it regenerates without one.
     if let ProceduralSurfaceDefinition::Blend(definition_payload) = procedural.definition() {
         if let (Some(construction),) = (definition_payload.native(),) {
             if construction.cache.parameterization().is_some() {
@@ -2306,8 +2278,6 @@ fn native_cacheless_procedural_surface_definition(
     Ok(false)
 }
 
-/// The native token for the null law. The codec knows its own token; the IR
-/// does not.
 const NULL_LAW_TOKEN: &str = "null_law";
 
 fn native_law_expression(
@@ -2450,9 +2420,6 @@ fn native_sweep_law(
     use cadmpeg_ir::geometry::laws::LawExpression;
     use SweepLawSlot::{LegacyFirst, RevisionFirst, Second};
 
-    // A string in a sweep slot is text, including recursive operator names.
-    // The first slot also selects the layout: legacy excludes integers,
-    // while the revision form requires a string.
     match (slot, expression) {
         (_, LawExpression::Text { value }) => native_string(bytes, value.as_str())?,
         (Second, LawExpression::Integer { value }) => native_i64(bytes, *value),
@@ -2482,9 +2449,6 @@ fn native_law_formula(
     target: &CadIr,
     formula: &cadmpeg_ir::geometry::laws::LawFormula,
 ) -> Result<(), CodecError> {
-    // The native stream spells the null law with its own token; the IR states
-    // the variant and knows no such text. The match is exhaustive so a third
-    // variant is a compile error here, not a silently written token.
     let (name, variables) = match formula {
         cadmpeg_ir::geometry::laws::LawFormula::Null {} => {
             native_length_prefixed_string(bytes, NULL_LAW_TOKEN)?;
@@ -3212,10 +3176,6 @@ fn encode_native_extrusion(
         native_position.z / LEN_TO_MM,
     ];
     if let Some(form) = revision_form {
-        // Revision-gated layout: revision integer, the directrix as a nested
-        // `intcurve` scope behind its sense flag, the directrix parameter
-        // interval in the optional bool-gated encoding, the sweep direction and
-        // model-space position, then the shared surface tail.
         if form.flags.len() != 1 {
             return Err(CodecError::Malformed(
                 "revision-gated cyl_spl_sur requires one directrix sense flag".into(),
@@ -3272,8 +3232,6 @@ fn native_optional_pcurve(
     }
 }
 
-/// Write a nullable pcurve on `support` in the native chart of the support
-/// fields `native_embedded_surface` writes.
 fn native_optional_support_pcurve(
     bytes: &mut Vec<u8>,
     support: &SurfaceGeometry,
@@ -3312,11 +3270,6 @@ fn native_radius_function_pcurve_block(
     native_nurbs_pcurve_block(bytes, &native)
 }
 
-/// Write one blend value. `followed_by_law` states that another blend value
-/// follows this one in the record: the second law of a two-radii
-/// construction. The reader takes a name token after a functional pcurve as
-/// that value's terminal, so a functional value without a terminal can only
-/// end the law list.
 fn native_variable_blend_value(
     bytes: &mut Vec<u8>,
     value: &cadmpeg_ir::geometry::variable_blends::VariableBlendValue,
@@ -3460,8 +3413,6 @@ fn native_vertex_blend_boundary(
         native_string(bytes, kind)?;
     }
     bytes.push(native_bool(boundary.boundary_type));
-    // The magic item is a unit direction or the zero vector, not a
-    // length-bearing location, so it takes no unit conversion.
     if revision {
         native_vector(
             bytes,
@@ -3589,9 +3540,6 @@ fn encode_native_vertex_blend(
     Ok(())
 }
 
-/// Emit one revision-gated compound-loft scale block: counted profile
-/// members, nullable path curve with optional endpoints, counted auxiliary
-/// curves, and the tail integer.
 fn native_revision_cl_scale(
     bytes: &mut Vec<u8>,
     target: &CadIr,
@@ -4196,7 +4144,6 @@ fn encode_native_rolling_ball(
     Ok(())
 }
 
-/// The kind, degree, periodicity and knots that open a spline curve payload.
 fn native_spline_header(
     bytes: &mut Vec<u8>,
     rational: bool,
@@ -4280,8 +4227,6 @@ fn native_pcurve_knot_domain(
     ]))
 }
 
-/// `geometry` as a spline whose domain holds `parameter_range`. A spline stays
-/// whole: its record states the range apart from it.
 fn native_interval_curve(
     geometry: &SolvedCurveGeometry,
     parameter_range: [f64; 2],
@@ -4297,7 +4242,6 @@ fn native_interval_curve(
     }
 }
 
-/// `geometry` as a spline with `parameter_range` as its domain.
 fn native_restricted_curve(
     geometry: &SolvedCurveGeometry,
     parameter_range: IncreasingParameterInterval,
@@ -4309,8 +4253,6 @@ fn native_restricted_curve(
         })
 }
 
-/// Quarter-turn spans one generated conic NURBS may carry. Each span adds two
-/// control points, so this bounds the generated curve before it is built.
 // resource-cap: MAX_GENERATED_CONIC_SPANS = N
 const MAX_GENERATED_CONIC_SPANS: u32 = 1 << 16;
 
@@ -4355,10 +4297,6 @@ mod native_interval_curve_tests {
         assert!((midpoint.z - 4.0).abs() < EPS_GENERATED_CURVE);
     }
 
-    /// The quarter-turn span count needs no floor. `native_interval_curve`
-    /// refuses a range that is not finite and ordered before either conic arm
-    /// is reached, so the shortest range that can reach one still states a
-    /// whole span, and a range that states no span is refused at the route.
     #[test]
     fn the_shortest_admitted_conic_range_states_one_span() {
         let circle = SolvedCurveGeometry::Circle(
@@ -4571,8 +4509,6 @@ fn native_spring_pcurve(
     }
 }
 
-/// Write the construction of `curve_id`, when it has one, with its solved
-/// cache. `reversed` states the curve as the reverse of both.
 pub(crate) fn native_procedural_curve(
     bytes: &mut Vec<u8>,
     target: &CadIr,
@@ -4988,12 +4924,6 @@ pub(crate) fn native_procedural_curve(
                 flag,
                 second_flag,
             )),
-            // The context-first record can hold a null slot, but this codec's
-            // reader refuses one there. A curve on one support takes the
-            // cache-first layout, whose other members are the writer's:
-            // revision 1, no bounds, extension 0 and a false flag. A parametric
-            // curve has two flags: the first is true where slot 1 holds the
-            // pcurve, and the second, false, does not promote the cache.
             None if context
                 .sides()
                 .iter()
@@ -5468,8 +5398,6 @@ pub(super) fn native_cacheless_procedural_curve(
     Ok(true)
 }
 
-/// Write a cacheless helix into an embedded curve field: `intcurve`, the
-/// forward sense, and the inline `helix_int_cur` scope.
 fn native_embedded_cacheless_helix(
     bytes: &mut Vec<u8>,
     owners: &ProceduralOwners<'_>,
@@ -5800,9 +5728,6 @@ fn native_support_pcurve_for_range(
     range: [f64; 2],
 ) -> Result<PcurveNurbs, CodecError> {
     let native = native_pcurve_geometry(pcurve, range)?;
-    // The chart of the native support fields `native_embedded_surface` writes:
-    // the neutral frame with a unit plane reference vector, forward senses,
-    // and `u_scale` equal to the radius.
     let chart = match geometry {
         SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(_)) => Some(NativeChart::Plane {
             reverse_v: false,
@@ -5921,9 +5846,6 @@ mod variable_blend_value_tests {
         native_variable_blend_value(&mut bytes, value, followed_by_law, 0).map(|()| bytes)
     }
 
-    /// A functional value without a terminal ends at its pcurve. The reader
-    /// takes a name after that pcurve as the terminal, so the writer refuses
-    /// the value when another blend value follows it, also through `const`.
     #[test]
     fn functional_value_without_terminal_is_refused_before_another_law() {
         let bare = value(functional(None));
@@ -6013,9 +5935,6 @@ mod pcurve_chart_tests {
         }
     }
 
-    /// The native pcurve chart of each support `native_embedded_surface`
-    /// writes: plane lengths in centimetres, cone `(axial / (|cos| r),
-    /// azimuth)` about the written axis, and sphere and torus latitude first.
     #[test]
     fn writer_native_support_pcurves_follow_the_native_charts() {
         use cadmpeg_ir::geometry::analytic::{
@@ -6132,7 +6051,6 @@ fn refuse_support_pcurve_intervals(
     Ok(())
 }
 
-/// The two support surfaces of an intcurve context, `null_surface` for none.
 fn native_intcurve_supports(
     bytes: &mut Vec<u8>,
     target: &CadIr,
@@ -6158,8 +6076,6 @@ fn native_intcurve_supports(
     Ok(())
 }
 
-/// The two nullable support pcurves of an intcurve context. `record` names the
-/// record in the refusal for a missing support.
 fn native_intcurve_pcurves(
     bytes: &mut Vec<u8>,
     target: &CadIr,
@@ -6225,8 +6141,6 @@ fn native_law_version_context(
     Ok(())
 }
 
-/// The Fusion intcurve record always carries three discontinuity arrays.
-/// An unstated list is that record with three empty arrays.
 fn write_intcurve_discontinuities(
     bytes: &mut Vec<u8>,
     lanes: Option<&[Vec<cadmpeg_ir::scalar::FiniteReal>; 3]>,
@@ -6294,11 +6208,6 @@ fn native_embedded_surface_with_bounds(
     ))
 }
 
-/// Emit the shared revision-gated surface tail: the approximation-cache form
-/// enum and its payload, six discontinuity arrays, the tail boolean, and the
-/// trailing booleans. Form `0` writes the solved cache and its fit tolerance;
-/// form `2` writes the U and V parameter intervals followed by the U closure,
-/// V closure, U singularity, and V singularity enums.
 fn native_revision_surface_tail<F: Default>(
     bytes: &mut Vec<u8>,
     carrier: &str,
@@ -6314,9 +6223,6 @@ fn native_revision_surface_tail<F: Default>(
     Ok(())
 }
 
-/// Emit the fit tolerance stored immediately after a solved cache. Every
-/// carrier that stores a cache stores its tolerance with it, so an absent
-/// tolerance is an inconsistent construction rather than a defaulted field.
 fn native_solved_cache_fit_tolerance(
     bytes: &mut Vec<u8>,
     carrier: &str,
@@ -6331,7 +6237,6 @@ fn native_solved_cache_fit_tolerance(
     Ok(())
 }
 
-/// Form `0` of a surface cache: the solved cache and its fit tolerance.
 fn native_surface_solved_cache(
     bytes: &mut Vec<u8>,
     carrier: &str,
@@ -6349,7 +6254,6 @@ fn native_surface_solved_cache(
     Ok(())
 }
 
-/// Form `2` of a surface cache: the parameterization stored in place of it.
 fn native_surface_parameterization(
     bytes: &mut Vec<u8>,
     parameterization: &cadmpeg_ir::geometry::revision_forms::RevisionSurfaceParameterization,
@@ -6372,12 +6276,6 @@ fn native_surface_parameterization(
     }
 }
 
-/// Emit the form-selecting head of the shared revision-gated surface tail: the
-/// enum and the payload it selects. Form `0` writes the solved cache and its
-/// fit tolerance; form `2` writes the U parameter interval and the V parameter
-/// interval followed by the U closure, V closure, U singularity, and V
-/// singularity enums. No other value has a defined payload. Form `2` stores no
-/// cache, so it needs no solved carrier.
 fn native_revision_tail_head(
     bytes: &mut Vec<u8>,
     carrier: &str,
@@ -6428,8 +6326,6 @@ fn native_variable_blend_revision_tail_head(
     Ok(())
 }
 
-/// Emit the six counted discontinuity arrays closing the shared revision-gated
-/// surface tail.
 fn native_revision_tail_discontinuities(
     bytes: &mut Vec<u8>,
     discontinuities: &[Vec<f64>; 6],
@@ -6444,11 +6340,6 @@ fn native_revision_tail_discontinuities(
     Ok(())
 }
 
-/// Emit the shared cache-first intcurve context: revision, the cache-form enum
-/// and the payload it selects, bounded supports, nullable pcurves, optional
-/// solved-interval endpoints, discontinuity arrays, and the extension integer.
-/// Form `0` writes the solved cache and its fit tolerance; form `2` writes the
-/// curve interval and the closed-form enum in their place.
 fn native_cache_first_curve_context(
     bytes: &mut Vec<u8>,
     target: &CadIr,
@@ -6601,14 +6492,6 @@ pub(super) fn native_ref_pcurve_companion(
     Ok(())
 }
 
-/// NURBS form the source-less writer states for `geometry` over `range`.
-///
-/// The form keeps the parameter of the edge, which the rational arc of a conic
-/// does not.
-///
-/// The recursion over a trimmed basis is bounded by the carrier: each pcurve
-/// nesting constructor refuses a chain past
-/// [`MAX_GEOMETRY_NESTING`](cadmpeg_ir::geometry::MAX_GEOMETRY_NESTING).
 fn native_pcurve_geometry(
     geometry: &PcurveGeometry,
     range: [f64; 2],
@@ -6727,10 +6610,6 @@ mod revision_surface_tail_tests {
     use super::{native_revision_tail_discontinuities, native_revision_tail_head};
     use crate::writer::primitives::native_bool;
 
-    /// The writer's form-`2` tail head and discontinuity block are what the
-    /// decoder reads back: the U parameter interval, the V parameter interval,
-    /// the U closure, V closure, U singularity, and V singularity enums, six
-    /// counted arrays, and the closing boolean, consuming the exact span.
     #[test]
     fn parameterized_tail_head_round_trips_through_the_decoder() {
         let parameterization =
@@ -6779,8 +6658,6 @@ mod revision_surface_tail_tests {
         assert!(!tail.tail_flag);
     }
 
-    /// Form `0` stores a solved cache. Without a carrier to store there the
-    /// writer refuses rather than emitting a tail whose enum claims one.
     #[test]
     fn solved_tail_form_without_a_cache_is_refused() {
         let mut bytes = Vec::new();
@@ -6791,7 +6668,6 @@ mod revision_surface_tail_tests {
     }
 }
 
-/// The pre-revision offset-surface extension gate in its positional native run.
 fn legacy_extension_flag_run(flags: cadmpeg_ir::geometry::LegacyExtensionFlags) -> Vec<bool> {
     match flags {
         cadmpeg_ir::geometry::LegacyExtensionFlags::Absent {} => Vec::new(),
@@ -6812,10 +6688,6 @@ mod null_law_token_tests {
     use super::{native_law_expression, native_law_formula, NULL_LAW_TOKEN};
     use cadmpeg_ir::document::CadIr;
 
-    /// The native null law is stated by the variant. A `Named` law whose name
-    /// is the native token would read back as `Null`, so the writer refuses
-    /// it; the `Null` variant writes the token, and the reader reads it back
-    /// as `Null`.
     #[test]
     fn the_writer_cannot_emit_a_named_law_that_reads_back_as_null() {
         let target = CadIr::empty();
@@ -6865,7 +6737,6 @@ mod procedural_owners_tests {
     use cadmpeg_ir::ids::SurfaceId;
     use std::io::Cursor;
 
-    /// Each surface's constructions, from the IR owner relation.
     fn owned_by_relation(ir: &CadIr) -> Vec<Vec<&str>> {
         ir.geometry
             .surfaces
@@ -6883,7 +6754,6 @@ mod procedural_owners_tests {
             .collect()
     }
 
-    /// Each surface's constructions, from the index.
     fn owned_by_index(ir: &CadIr) -> Vec<Vec<&str>> {
         let owners = ProceduralOwners::new(ir);
         ir.geometry

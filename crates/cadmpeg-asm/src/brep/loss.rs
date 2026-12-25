@@ -31,7 +31,6 @@ pub fn unmapped_support_charts(curves: &[ProceduralCurve]) -> impl Iterator<Item
     })
 }
 
-/// Record counts by native kind.
 type Kinds = BTreeMap<String, usize>;
 
 /// Why the decode kept a source record beside the document.
@@ -164,7 +163,6 @@ impl fmt::Display for KindCounts<'_> {
     }
 }
 
-/// The identities of `edges`, sorted and distinct.
 fn edge_ids<'a>(edges: impl Iterator<Item = &'a cadmpeg_ir::ids::EdgeId>) -> Vec<&'a str> {
     let mut ids = edges
         .map(cadmpeg_ir::ids::EdgeId::as_str)
@@ -341,7 +339,6 @@ fn losses<'a>(
             stats::INVALID_USE_CURVE_INTERVAL => invalid_use_curves = count,
             stats::TCOEDGE_EXTENSION_UNSETTLED => unsettled_extensions = count,
             stats::TCOEDGE_EXTENSION_TAIL_UNREAD => unread_extension_tails = count,
-            // The retained record of each of these edges states the loss.
             stats::TEDGE_TOLERANCE_UNRESOLVED => {}
             _ => unread_records += count,
         }

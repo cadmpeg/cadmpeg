@@ -5,9 +5,6 @@ use super::{is_ws, Record, Token};
 use cadmpeg_core::CodecError;
 use std::ops::Range;
 
-/// A complete four-word header at a record boundary. Once the declared
-/// record count is met, intervening full lines without record delimiters are
-/// descriptive text rather than another record in that table.
 pub(super) fn next_header(bytes: &[u8], start: usize, table_complete: bool) -> Option<usize> {
     let mut pos = start;
     while pos < bytes.len() {
@@ -86,9 +83,6 @@ fn scoped_reference(value: i64, base: usize, len: usize, total: usize) -> Option
     i64::try_from(target).ok()
 }
 
-/// Rebase entity and subtype references after every segment boundary is known.
-/// An out-of-table reference stays outside the combined table; it cannot bind
-/// a record or construction in a neighboring stream.
 pub(super) fn rebase(records: &mut [Record], segments: &[Range<usize>]) -> Result<(), CodecError> {
     if segments.len() <= 1 {
         return Ok(());

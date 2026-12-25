@@ -10,8 +10,6 @@ use crate::records::{Feature, FeatureContent};
 
 use super::holes::catalog::Family;
 
-/// What the dimension `name` of a profile sketch shows; no name where several
-/// dimensions show it.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Shown<'a, Q> {
     pub(crate) name: Option<&'a str>,
@@ -26,26 +24,19 @@ impl<Q> std::ops::Deref for Shown<'_, Q> {
     }
 }
 
-/// A hole whose sizes are the dimensions that its profile sketch draws.
 pub(crate) type DrawnHole<'a> = HoleProfile<Shown<'a, PositiveLength>, Shown<'a, InteriorAngle>>;
 
-/// A hole that its profile sketch draws.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct HoleProfile<L = PositiveLength, A = InteriorAngle> {
     pub(crate) diameter: L,
-    /// The depth to the shoulder, `None` where the profile runs through.
     pub(crate) depth: Option<L>,
     pub(crate) head: HoleHead<L, A>,
     pub(crate) tip: Option<HoleTip<A>>,
-    /// The angle of the wall to the axis; positive narrows toward the bottom.
     pub(crate) taper: Option<SlopeAngle>,
-    /// The diameter and the included angle of a countersink at the exit.
     pub(crate) exit: Option<(L, A)>,
-    /// The major diameter and the length of the thread.
     pub(crate) thread: Option<(L, L)>,
 }
 
-/// The recess at a hole's entry.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum HoleHead<L = PositiveLength, A = InteriorAngle> {
     Plain,
@@ -66,7 +57,6 @@ pub(crate) enum HoleHead<L = PositiveLength, A = InteriorAngle> {
     },
 }
 
-/// The bottom of a blind hole.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum HoleTip<A = InteriorAngle> {
     Flat,
@@ -75,7 +65,6 @@ pub(crate) enum HoleTip<A = InteriorAngle> {
 }
 
 impl<L, A> HoleProfile<L, A> {
-    /// A plain through hole.
     pub(crate) fn plain(diameter: L) -> Self {
         Self {
             diameter,
@@ -111,7 +100,6 @@ impl<L: Copy, A: Copy> HoleProfile<L, A> {
 }
 
 impl DrawnHole<'_> {
-    /// The sizes alone.
     pub(crate) fn values(self) -> HoleProfile {
         HoleProfile {
             diameter: self.diameter.value,
@@ -153,7 +141,6 @@ impl DrawnHole<'_> {
     }
 }
 
-/// The sizes of the hole that the dimensions of `profile` alone state.
 pub(crate) fn hole_sketch_construction(profile: &Feature) -> Option<HoleProfile> {
     drawn_hole(profile, &display_length).map(DrawnHole::values)
 }
@@ -375,7 +362,6 @@ impl<'a> ProfileSizes<'a> {
     }
 }
 
-/// The hole that the dimensions of `profile` alone state.
 pub(crate) fn drawn_hole<'a>(
     profile: &'a Feature,
     length: &impl Fn(&str, &str) -> Option<PositiveLength>,

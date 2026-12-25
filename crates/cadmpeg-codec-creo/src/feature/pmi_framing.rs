@@ -29,7 +29,6 @@ const ATT_OFFSETS_FIELD: &[u8] = b"\xe0\x00att_offsets\0";
 const REF_TYPE_FIELD: &[u8] = b"\xe0\x01ref_type\0";
 const REF_ID_FIELD: &[u8] = b"\xe0\x01ref_id\0";
 
-/// The typed prefix of one geometric-tolerance row.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct GeometricTolerancePrefix<'a> {
     pub(crate) owner_id: u32,
@@ -38,7 +37,6 @@ pub(crate) struct GeometricTolerancePrefix<'a> {
     pub(crate) placement: Option<PlacementPrefix>,
 }
 
-/// The fields available at the beginning of a geometric-tolerance placement.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct PlacementPrefix {
     pub(crate) placement_type: u32,
@@ -46,10 +44,6 @@ pub(crate) struct PlacementPrefix {
     pub(crate) attachment: Option<AttachmentPrefix>,
 }
 
-/// The first typed fields of an optional placement attachment.
-///
-/// The first attachment of a section names its `type`, `attach_id`, and
-/// `att_offsets` fields; later attachments replay the same fields positionally.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum AttachmentPrefix {
     Other,
@@ -61,7 +55,6 @@ struct NamedPrefix<'a> {
     record_offset: usize,
 }
 
-/// Find the unique typed row whose nested text owner equals an annotation slot.
 pub(crate) fn prefixes_for_annotation_slots<'a>(
     ctx: &DecodeContext<'_>,
     section: View<'a>,
@@ -182,12 +175,6 @@ fn retain_prefix<'a>(
     }
 }
 
-/// The typed attachments of the `dim_array` element `span` whose `p_sld_info`
-/// reference is the annotation owner `(ref_id, ref_type)`.
-///
-/// The `attach_ptr` chain follows `p_sld_info`; each link stores the
-/// attachment fields of a tolerance placement. `None` means the owner
-/// reference is absent or repeated.
 pub(crate) fn dimension_attachments(
     section: View<'_>,
     span: crate::feature::dimensions::ElementSpan,
@@ -208,7 +195,6 @@ pub(crate) fn dimension_attachments(
     Some(attachments)
 }
 
-/// The end of the unique `p_sld_info` compound prefix that names `owner`.
 fn owner_reference_end(element: View<'_>, (owner, owner_type): (u32, u32)) -> Option<usize> {
     let mut ends = find_iter(element.window(), &[COMPOUND_OPEN]).filter_map(|offset| {
         let mut view = element.child(element.start().checked_add(offset)?, element.end())?;
@@ -234,7 +220,6 @@ fn owner_reference_end(element: View<'_>, (owner, owner_type): (u32, u32)) -> Op
     Some(end)
 }
 
-/// Read one positional row from its `e3` element opener.
 pub(crate) fn positional_prefix(mut row: View<'_>) -> Option<GeometricTolerancePrefix<'_>> {
     expect(&mut row, &[COMPOUND_OPEN])?;
     if row.unread().first() == Some(&CLASS_REFERENCE) {
@@ -310,10 +295,6 @@ fn item_name(row: &mut View<'_>) -> Option<()> {
     }
 }
 
-/// Read the first segment string of a `value_string` array.
-///
-/// Without the `f8 <count>` header, the strings continue to the `tol_text`
-/// array header.
 fn positional_value_strings<'a>(row: &mut View<'a>) -> Option<&'a [u8]> {
     if row.unread().first() == Some(&ARRAY_OPEN) {
         row.skip(1)?;
@@ -332,7 +313,6 @@ fn positional_value_strings<'a>(row: &mut View<'a>) -> Option<&'a [u8]> {
     Some(first)
 }
 
-/// Read a displayed magnitude: printable UTF-8 after an optional `e8` byte.
 fn value_text<'a>(row: &mut View<'a>) -> Option<&'a [u8]> {
     let value = nul_terminated(row)?;
     let text = value.strip_prefix(&[TEXT_PREFIX]).unwrap_or(value);
@@ -343,7 +323,6 @@ fn value_text<'a>(row: &mut View<'a>) -> Option<&'a [u8]> {
         .then_some(value)
 }
 
-/// Read the positional `tol_text` elements and return their common owner slot.
 fn positional_texts(row: &mut View<'_>) -> Option<u32> {
     let count = array_header(row, compact)?.count;
     let mut owner = None;
@@ -482,8 +461,6 @@ fn placement_prefix(mut view: View<'_>) -> Option<PlacementPrefix> {
     })
 }
 
-/// Skip a three-coordinate point whose `e4` to `e6` tokens repeat the
-/// preceding coordinate one to three times.
 fn point(mut view: View<'_>) -> Option<View<'_>> {
     let mut coordinates = 0_u8;
     while coordinates < 3 {

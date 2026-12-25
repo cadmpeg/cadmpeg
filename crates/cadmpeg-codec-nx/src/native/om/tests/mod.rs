@@ -41,7 +41,6 @@ fn parameter_formula(
     }
 }
 
-/// Evaluate the expression graphs and check the value at each listed index.
 #[track_caller]
 fn assert_evaluated(
     mut expressions: Vec<super::ParameterFormula>,

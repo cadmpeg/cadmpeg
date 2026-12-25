@@ -28,137 +28,81 @@ const EPS_CIRCLE_RESIDUAL: f64 = 1.0e-9;
 const EPS_ANGLE_AGREEMENT: f64 = 1.0e-6;
 const EPS_RADIUS_AGREEMENT: f64 = 1.0e-9;
 
-/// A labeled curve namespace entry.
-///
-/// `type_byte` remains raw because the namespace grammar does not define its
-/// geometric interpretation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct CurvePrototype {
-    /// The row's `crv_id`: the curve's identifier in the `crv_array`
-    /// namespace, referenced by `srf_array` and topology row `E0`/`E1`
-    /// fields.
     pub(crate) id: u32,
     /// The row's raw `type` byte. Its geometric meaning is not identified by
     /// the namespace grammar alone ([spec §4](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/creo_prt.md#4-curve-namespace-crv_array)); the curve-body evaluator
     /// determines the interpretation.
     pub(crate) type_byte: u8,
-    /// The `feat_id` compact integer, when the labeled row has one: the
-    /// feature that generated this curve.
     pub(crate) feature_id: Option<u32>,
     /// The two named-prototype `crv_pnt_dir` orientation flags, when the
     /// prototype carries a complete direction array.
     directions: Option<[u8; 2]>,
-    /// Byte offset of this prototype's `crv_array` label in the original
-    /// stream.
     pub(crate) offset: usize,
 }
 
-/// One source line in a curve-equation expression program.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct CurveExpressionLine {
-    /// UTF-8 source text without its NUL terminator.
     pub(crate) text: String,
-    /// Byte offset of the first source byte.
     pub(crate) offset: usize,
 }
 
-/// Expression program stored by a curve-from-equation entity.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct CurveExpressionRecord {
-    /// Entity identifier from the enclosing record.
     pub(crate) entity_id: u32,
-    /// Whether the enclosing record is `backup_ents(crv_fr_eqn)`.
     pub(crate) backup: bool,
-    /// Bounded native placement frame carried by the equation entity.
     pub(crate) local_system: Option<CurveExpressionLocalSystem>,
-    /// Ordered source lines declared by the `f8` array.
     pub(crate) lines: Vec<CurveExpressionLine>,
-    /// Assignment statements in source order.
     pub(crate) assignments: Vec<CurveExpressionAssignment>,
-    /// Complete simultaneous-equation blocks in source order.
     pub(crate) solve_blocks: Vec<CurveExpressionSolveBlock>,
-    /// Whether a `SOLVE`/`FOR` control sequence is malformed or incomplete.
     pub(crate) unresolved_solve_control: bool,
-    /// Curve-equation constructs prohibited by the Creo expression grammar.
     pub(crate) prohibited_constructs: Vec<String>,
-    /// Count of conditions and assignments, keyed by the text work cap that
-    /// dropped their value.
     pub(crate) text_work_caps: BTreeMap<&'static str, usize>,
-    /// Byte offset of the enclosing entity label.
     pub(crate) offset: usize,
-    /// Byte offset of the `expression` field.
     pub(crate) expression_offset: usize,
 }
 
-/// Count-bounded `local_sys` payload carried by a curve-equation entity.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct CurveExpressionLocalSystem {
-    /// Tuple dimensionality from the `f9` wrapper.
     pub(crate) dimensions: u32,
-    /// Stored tuple count from the `f9` wrapper.
     pub(crate) count: u32,
-    /// Exact stateful scalar body through the next named field.
     pub(crate) body: Vec<u8>,
-    /// Twelve explicit scalar slots, absent when the body uses inheritance or
-    /// contains a scalar form that is not decoded.
     pub(crate) explicit_slots: Option<cadmpeg_ir::units::FiniteVector<12>>,
-    /// Byte offset of the `local_sys` named-record header.
     pub(crate) offset: usize,
 }
 
-/// One executable assignment in a curve expression program.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct CurveExpressionAssignment {
-    /// Typed relation target receiving the right-hand value.
     pub(crate) target: CurveExpressionTarget,
-    /// Exact right-hand expression after surrounding ASCII whitespace removal.
     pub(crate) expression: String,
-    /// Referenced identifiers in first-appearance order.
     pub(crate) dependencies: Vec<String>,
-    /// Sequentially evaluated value when every dependency is resolved.
     pub(crate) value: Option<CurveExpressionValue>,
-    /// Whether the source-ordered conditional program executes this assignment.
     pub(crate) activation: CurveExpressionActivation,
-    /// Byte offset of the assignment source line.
     pub(crate) offset: usize,
 }
 
-/// One `SOLVE`/`FOR` simultaneous-equation block.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct CurveExpressionSolveBlock {
-    /// Ordered equations between the `SOLVE` and `FOR` lines.
     pub(crate) equations: Vec<CurveExpressionEquation>,
-    /// Ordered one-way relations in the block that do not involve an unknown.
     pub(crate) assignments: Vec<CurveExpressionAssignment>,
-    /// Ordered unknowns declared by the terminating `FOR` line.
     pub(crate) unknowns: Vec<SolveUnknown>,
-    /// Byte offset of the `SOLVE` line.
     pub(crate) offset: usize,
-    /// Byte offset of the terminating `FOR` line.
     pub(crate) for_offset: usize,
-    /// Local work caps that fired while the block stayed unsolved.
     pub(crate) work_caps: BTreeSet<&'static str>,
 }
 
-/// One declared solve unknown and its optional solution.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct SolveUnknown {
-    /// Declared variable name.
     pub(crate) name: String,
-    /// Solved value, absent when the unknown remains unresolved.
     pub(crate) solution: Option<CurveExpressionValue>,
 }
 
-/// One equation in a simultaneous-equation block.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct CurveExpressionEquation {
-    /// Exact left-hand expression after surrounding ASCII whitespace removal.
     pub(crate) left: String,
-    /// Exact right-hand expression after surrounding ASCII whitespace removal.
     pub(crate) right: String,
-    /// Referenced identifiers in first-appearance order across both sides.
     pub(crate) dependencies: Vec<String>,
-    /// Byte offset of the equation source line.
     pub(crate) offset: usize,
 }
 
@@ -364,7 +308,6 @@ impl CurveExpressionQuantity {
     }
 }
 
-/// Evaluation state of an assignment inside relation conditionals.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum CurveExpressionActivation {
     /// The assignment executes in the current source-ordered evaluation.
@@ -385,20 +328,13 @@ impl CurveExpressionActivation {
     }
 }
 
-/// Exact cylindrical helix parameters from a `crv_fr_eqn` program.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct CurveExpressionHelix {
-    /// Constant cylindrical radius in model millimeters.
     pub(crate) radius: cadmpeg_ir::scalar::PositiveLength,
-    /// Signed axial rise from `t = 0` through `t = 1`.
     pub(crate) height: cadmpeg_ir::scalar::FiniteReal,
-    /// Native axial coordinate at `t = 0`.
     pub(crate) z_start: cadmpeg_ir::scalar::FiniteReal,
-    /// Positive angular travel in revolutions.
     pub(crate) revolutions: cadmpeg_ir::scalar::PositiveReal,
-    /// Angular position at `t = 0`, in radians.
     pub(crate) start_angle: cadmpeg_ir::scalar::Angle,
-    /// Whether angular travel decreases as `t` increases.
     pub(crate) clockwise: bool,
 }
 
@@ -422,62 +358,43 @@ impl CurveExpressionHelix {
     }
 }
 
-/// A curve row with a uniquely delimited topology suffix.
-///
-/// `faces` and `next_edges` preserve the two native sides in order.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct CurveTopologyRow {
-    /// The row's `crv_id`, matching a [`CurvePrototype::id`] in the same
-    /// `crv_array` namespace.
     pub(crate) id: u32,
-    /// The row's raw `type` byte; see [`CurvePrototype::type_byte`].
     pub(crate) type_byte: u8,
-    /// The `feat_id` compact integer: the feature that generated this
-    /// curve.
     pub(crate) feature_id: u32,
     /// The two `crv_pnt_dir` orientation-flag bytes, one per half-edge side.
     /// These are per-side orientation flags, not a tangent vector
     /// ([spec §4](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/creo_prt.md#4-curve-namespace-crv_array)).
     pub(crate) directions: [u8; 2],
-    /// The `F0`/`F1` suffix fields: the `srf_array` face identifiers
-    /// bounding the curve's two half-edge sides, absent where the side is
-    /// unbounded.
     pub(crate) faces: [Option<NonZeroU32>; 2],
     /// The `E0`/`E1` suffix fields: the `crv_array` identifier of the next
     /// edge for each of the two half-edge sides, used to walk loops
     /// ([spec §4](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/creo_prt.md#4-curve-namespace-crv_array)).
     pub(crate) next_edges: [u32; 2],
-    /// Byte offset of the row's `crv_id` field in the original stream.
     pub(crate) offset: usize,
 }
 
 impl CurveTopologyRow {
-    /// The face identifiers bounding the two half-edge sides, in side order,
-    /// skipping sides that bound no face.
     pub(crate) fn bounded_face_ids(&self) -> impl Iterator<Item = u32> + '_ {
         self.faces.iter().flatten().map(|face| face.get())
     }
 
-    /// Whether either half-edge side bounds `face_id`.
     pub(crate) fn bounds_face(&self, face_id: u32) -> bool {
         self.bounded_face_ids().any(|bounded| bounded == face_id)
     }
 
-    /// The stored `F0`/`F1` fields, with `0` for a side that bounds no face.
     pub(crate) fn stored_face_ids(&self) -> [u32; 2] {
         self.faces.map(stored_face_reference)
     }
 }
 
 impl CurvePrototypeTopology {
-    /// The stored `crv_hdr_geom_ptr[0/1]` fields, with `0` for a side that
-    /// names no surface.
     pub(crate) fn stored_face_ids(&self) -> [u32; 2] {
         self.faces.map(stored_face_reference)
     }
 }
 
-/// One-sided cross-section pointers in stored field order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct DepdbCurveSuffix {
     section_plane: u32,
@@ -501,67 +418,41 @@ impl serde::Serialize for DepdbCurveSuffix {
     }
 }
 
-/// One DEPDB cross-section curve row with its one-sided topology suffix.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct DepdbCurveRow {
-    /// Curve identifier in the cross-section `crv_array` namespace.
     pub(crate) id: u32,
-    /// Raw curve-family discriminator.
     pub(crate) type_byte: u8,
-    /// Owning feature identifier.
     pub(crate) feature_id: u32,
-    /// Stored per-side direction flags.
     pub(crate) directions: [u8; 2],
-    /// Stored face, successor, and reference-geometry pointer pairs.
     pub(crate) suffix: DepdbCurveSuffix,
-    /// Exact bytes between the fixed prefix and one-sided suffix.
     pub(crate) body: Vec<u8>,
-    /// Decoded scalar tokens with exact body-relative spans.
     pub(crate) scalar_tokens: Vec<CurveParameterScalar>,
-    /// Canonical entity references with exact body-relative spans.
     pub(crate) references: Vec<CurveParameterReference>,
-    /// Maximal body spans not claimed by a scalar or reference token.
     pub(crate) opaque_spans: Vec<CurveParameterOpaqueSpan>,
-    /// Byte offset of the row identifier.
     pub(crate) offset: usize,
 }
 
-/// Bounded analytic parameter body from one positional `crv_array` row.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct CurveParameterRecord {
-    /// Owning curve identifier.
     pub(crate) curve_id: u32,
-    /// Raw curve-family discriminator.
     pub(crate) type_byte: u8,
-    /// Exact bytes between direction flags and the selected suffix boundary.
     pub(crate) body: Vec<u8>,
-    /// Scalar tokens with exact body-relative spans.
     pub(crate) scalar_tokens: Vec<CurveParameterScalar>,
-    /// Canonical entity references with exact body-relative spans.
     pub(crate) references: Vec<CurveParameterReference>,
-    /// Maximal byte spans not claimed by scalar or reference tokens.
     pub(crate) opaque_spans: Vec<CurveParameterOpaqueSpan>,
-    /// Positional `ref_geom[0]` and `ref_geom[1]` values following the four
-    /// topology references.
     pub(crate) reference_geometry: [u32; 2],
-    /// Byte offset of the positional row in the original stream.
     pub(crate) offset: usize,
-    /// Byte offset of the first parameter-body byte in the original stream.
     pub(crate) body_offset: usize,
-    /// Byte offset of the selected body/suffix boundary in the original stream.
     pub(crate) suffix_offset: usize,
-    /// Only a complete `fc <count>` body selects this row's suffix boundary.
     pub(crate) count_framed: bool,
 }
 
 #[cfg(test)]
 impl CurveParameterRecord {
-    /// Decoded scalar values in byte order.
     pub(crate) fn scalar_values(&self) -> Vec<f64> {
         self.scalar_tokens.iter().map(|token| token.value).collect()
     }
 
-    /// Canonical entity references skipped while walking the scalar lane.
     pub(crate) fn skipped_references(&self) -> Vec<u32> {
         self.references
             .iter()
@@ -570,119 +461,72 @@ impl CurveParameterRecord {
     }
 }
 
-/// One decoded scalar token in a positional curve body.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct CurveParameterScalar {
-    /// Decoded scalar value.
     pub(crate) value: f64,
-    /// Exact token bytes.
     pub(crate) raw: Vec<u8>,
-    /// Body-relative token offset.
     pub(crate) offset: usize,
 }
 
-/// One canonical entity reference in a positional curve body.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct CurveParameterReference {
-    /// Referenced entity identifier.
     pub(crate) entity_id: u32,
-    /// Body-relative reference-token offset, including `f7`.
     pub(crate) offset: usize,
-    /// Reference-token length in bytes, including `f7`.
     pub(crate) length: usize,
 }
 
-/// One maximal unclaimed byte span in a positional curve body.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct CurveParameterOpaqueSpan {
-    /// Exact unclaimed bytes.
     pub(crate) raw: Vec<u8>,
-    /// Body-relative span offset.
     pub(crate) offset: usize,
 }
 
-/// Two pcurve endpoints represented in both adjacent face parameter frames.
-/// Both reader routes admit finite coordinates before constructing this record.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct PcurveEndpoints {
-    /// Owning curve identifier.
     pub(crate) curve_id: u32,
-    /// Adjacent face identifiers corresponding to face frames zero and one.
     pub(crate) faces: [Option<NonZeroU32>; 2],
-    /// Endpoint A then B in the first face's local UV frame.
     pub(crate) face_0_endpoints: [[f64; 2]; 2],
-    /// Endpoint A then B in the second face's local UV frame.
     pub(crate) face_1_endpoints: [[f64; 2]; 2],
-    /// Byte offset of the source positional curve row.
     pub(crate) offset: usize,
 }
 
 impl PcurveEndpoints {
-    /// Stored face identifiers, with zero for an absent face.
     pub(crate) fn stored_face_ids(&self) -> [u32; 2] {
         self.faces.map(stored_face_reference)
     }
 }
 
-/// Ordered samples of one curve represented in both incident-face charts.
-/// Every stored sample coordinate is finite at reader admission.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct TwoChartPcurveSamples {
-    /// Owning curve identifier.
     pub(crate) curve_id: u32,
-    /// Adjacent face identifiers in sample-chart order.
     pub(crate) faces: [u32; 2],
-    /// Pointwise-corresponding `[F0(u, v), F1(u, v)]` chart samples.
     pub(crate) samples: Vec<[[f64; 2]; 2]>,
-    /// Byte offset of the source positional curve row.
     pub(crate) offset: usize,
 }
 
-/// One-sided endpoint path from the complete short fc 02 curve body.
-/// Every stored endpoint coordinate is finite at reader admission.
-///
-/// The body carries one path in the first topology face's parameter chart;
-/// the second face remains a carrier-only join. The retained terminal operand
-/// is deliberately not interpreted by this record.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Fc02ShortPcurveEndpoints {
-    /// Owning curve identifier.
     pub(crate) curve_id: u32,
-    /// Adjacent surface identifiers from the topology row.
     pub(crate) faces: [u32; 2],
-    /// Endpoint A then B in the first face's parameter frame.
     pub(crate) face_0_endpoints: [[f64; 2]; 2],
-    /// Byte offset of the source positional curve row.
     pub(crate) offset: usize,
 }
 
-/// Ordered world-coordinate lane from an `fc <subtype>` dense curve body.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct FcCurveCoordinates {
-    /// Owning curve identifier.
     pub(crate) curve_id: u32,
-    /// Byte following the `fc` body prefix.
     pub(crate) subtype: u8,
-    /// Exact complete curve parameter body, including the `fc` prefix.
     pub(crate) body: Vec<u8>,
-    /// Ordered exact world-coordinate values, in mm.
     pub(crate) values_mm: Vec<f64>,
-    /// World-coordinate tokens with exact body-relative spans.
     pub(crate) tokens: Vec<FcCurveCoordinateToken>,
-    /// Maximal body spans not owned by a recognized coordinate token.
     pub(crate) opaque_spans: Vec<FcCurveOpaqueSpan>,
-    /// Byte offset of the source positional curve row.
     pub(crate) offset: usize,
 }
 
-/// One recognized world-coordinate token in an `fc <subtype>` body.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct FcCurveCoordinateToken {
-    /// Decoded model length in millimeters.
     pub(crate) value_mm: f64,
-    /// Exact source bytes occupied by the token.
     pub(crate) raw: cadmpeg_ir::native::bytes::NativeBytes<Vec<u8>>,
-    /// Token offset relative to the complete curve parameter body.
     pub(crate) offset: usize,
 }
 
@@ -698,7 +542,6 @@ impl serde::Serialize for FcCurveCoordinateToken {
     }
 }
 
-/// One maximal unclaimed span in an `fc <subtype>` body.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FcCurveOpaqueSpan {
     /// Exact source bytes in the span.
@@ -718,7 +561,6 @@ impl serde::Serialize for FcCurveOpaqueSpan {
     }
 }
 
-/// Direction of stored parameters relative to row-frame polar angles.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ParameterSense {
     /// Parameters increase with polar angle.
@@ -728,7 +570,6 @@ pub(crate) enum ParameterSense {
 }
 
 impl ParameterSense {
-    /// Signed parameter multiplier.
     pub(crate) fn as_i8(self) -> i8 {
         match self {
             Self::Increasing => 1,
@@ -737,7 +578,6 @@ impl ParameterSense {
     }
 }
 
-/// Relation between stored circle parameters and row-frame polar angles.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum Fc05AngleParameterRelation {
     /// Neither unique parameter sense establishes a reference direction.
@@ -751,116 +591,69 @@ pub(crate) enum Fc05AngleParameterRelation {
     },
 }
 
-/// Circle proven by the decoded points of an `fc 05` curve body.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Fc05Circle {
-    /// Owning curve identifier.
     pub(crate) curve_id: u32,
-    /// Circle center in the FC row's in-plane coordinate frame.
     pub(crate) center_row_frame: [f64; 2],
-    /// Exact radius in mm.
     pub(crate) radius_mm: f64,
-    /// Finite radial quotient from the fitted center to the first stored sample.
     pub(crate) sample_direction_row_frame: cadmpeg_ir::units::HypotDirection2,
-    /// Stored parameter relation and its reference direction.
     pub(crate) angle_parameter: Fc05AngleParameterRelation,
-    /// Constant cap-plane ordinate when present in every point.
     pub(crate) cap_ordinate_row_frame: Option<f64>,
-    /// Number of points participating in validation.
     pub(crate) point_count: usize,
-    /// Maximum absolute radial residual.
     pub(crate) max_residual: f64,
-    /// Byte offset of the source positional curve row.
     pub(crate) offset: usize,
 }
 
-/// One circle edge joining a cylinder to a cap plane.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Fc05CapEdge {
-    /// Circle curve identifier.
     pub(crate) curve_id: u32,
-    /// Opposite cap plane identifier.
     pub(crate) cap_plane_id: u32,
-    /// Cap ordinate in the owning feature's row frame.
     pub(crate) cap_ordinate_row_frame: f64,
 }
 
-/// Two or more topology-bound `fc 05` cap circles that establish one native
-/// cylinder's radius and row-frame axis line, but not its model-space frame.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Fc05CylinderCapPair {
-    /// Cylinder surface identifier shared by every cap edge.
     pub(crate) surface_id: u32,
-    /// Agreeing cap edges in source order.
     pub(crate) cap_edges: Vec<Fc05CapEdge>,
-    /// Shared center in the owning feature's row frame.
     pub(crate) center_row_frame: [f64; 2],
-    /// Shared exact radius in mm.
     pub(crate) radius_mm: f64,
-    /// Unit radial direction at parameter zero in the row's `(x, z)` frame.
     pub(crate) reference_direction_row_frame: [f64; 2],
-    /// Shared signed parameter-to-polar-angle relation.
     pub(crate) parameter_sense: ParameterSense,
-    /// At least two distinct cap ordinates in the owning feature's row frame.
     pub(crate) cap_ordinates_row_frame: Vec<f64>,
-    /// Byte offset of the first participating curve row.
     pub(crate) offset: usize,
 }
 
-/// Complete eight-slot pcurve endpoints from a labeled curve prototype.
-/// Every stored endpoint coordinate is finite at reader admission.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct PrototypePcurveEndpoints {
-    /// Prototype curve identifier.
     pub(crate) curve_id: u32,
-    /// Endpoint A then B in schema face frame zero.
     pub(crate) face_0_endpoints: [[f64; 2]; 2],
-    /// Endpoint A then B in schema face frame one.
     pub(crate) face_1_endpoints: [[f64; 2]; 2],
-    /// Byte offset of the `crv_pnt_arr` label in the original stream.
     pub(crate) offset: usize,
 }
 
-/// Four labeled topology references of a curve prototype.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct CurvePrototypeTopology {
-    /// Prototype curve identifier.
     pub(crate) curve_id: u32,
-    /// Adjacent surface identifiers from `crv_hdr_geom_ptr[0/1]`, absent
-    /// where the side names no surface.
     pub(crate) faces: [Option<NonZeroU32>; 2],
-    /// Per-face successor curve identifiers from `next_crv_hdr_ptr[0/1]`.
     pub(crate) next_edges: [u32; 2],
-    /// Byte offset of the prototype namespace.
     pub(crate) offset: usize,
 }
 
-/// Prototype pcurve endpoints bound to their two labeled adjacent faces.
-/// Binding preserves the reader's finite endpoint admission.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct BoundPrototypePcurve {
-    /// Prototype curve identifier.
     pub(crate) curve_id: u32,
-    /// Adjacent face identifiers corresponding to UV frames zero and one.
     pub(crate) faces: [Option<NonZeroU32>; 2],
-    /// Endpoint A then B in the first face's UV frame.
     pub(crate) face_0_endpoints: [[f64; 2]; 2],
-    /// Endpoint A then B in the second face's UV frame.
     pub(crate) face_1_endpoints: [[f64; 2]; 2],
-    /// Byte offset of the source prototype pcurve.
     pub(crate) offset: usize,
 }
 
 impl BoundPrototypePcurve {
-    /// Stored face identifiers, with zero for an absent face.
     pub(crate) fn stored_face_ids(&self) -> [u32; 2] {
         self.faces.map(stored_face_reference)
     }
 }
 
-/// Discover every labeled `crv_array` prototype. A label range ends at the
-/// following `crv_array` label, so DEPDB-concatenated namespaces remain
-/// independent.
 pub(crate) fn prototypes(payload: &[u8]) -> Vec<CurvePrototype> {
     let mut result = Vec::new();
     let mut start = 0;
@@ -910,13 +703,6 @@ pub(crate) fn prototypes(payload: &[u8]) -> Vec<CurvePrototype> {
     result
 }
 
-/// Promote a uniquely referenced named-prototype topology record to a native
-/// half-edge row when its positional successor references the prototype ID.
-///
-/// A named prototype is a schema record by default. A successor reference is
-/// the byte-backed evidence that the prototype also supplies an edge identity
-/// in the enclosing topology graph. The promotion remains withheld when the
-/// prototype, topology record, or face namespace is ambiguous.
 pub(crate) fn prototype_topology_rows(
     prototypes: &[CurvePrototype],
     prototype_topology: &[CurvePrototypeTopology],
@@ -990,7 +776,6 @@ pub(crate) fn prototype_topology_rows(
     rows
 }
 
-/// Decode bounded curve-from-equation expression programs.
 #[cfg(test)]
 pub(crate) fn expression_records(payload: &[u8]) -> Vec<CurveExpressionRecord> {
     crate::decode::with_service_context(|ctx| {
@@ -999,7 +784,6 @@ pub(crate) fn expression_records(payload: &[u8]) -> Vec<CurveExpressionRecord> {
     .expect("test curve expression records")
 }
 
-/// Decode curve-expression programs with an unambiguous current-model name.
 pub(crate) fn expression_records_with_model_name(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     payload: &[u8],
@@ -2918,7 +2702,6 @@ impl SimultaneousAffineValue {
             .then_some(self.constant != 0.0)
     }
 
-    /// A logical operator that one constant `absorbing` operand decides.
     fn logical(
         &self,
         right: &Self,
@@ -3624,7 +3407,6 @@ impl DimensionProbeValue {
         }
     }
 
-    /// An operator whose operands and result share one dimension.
     fn additive_checked(self, right: &Self, operator: impl Fn(f64, f64) -> f64) -> Option<Self> {
         let (left, right_value) = self.numeric_operands(right)?;
         let mut constraints = Self::merge_constraints(&self, right);
@@ -3637,7 +3419,6 @@ impl DimensionProbeValue {
         ))
     }
 
-    /// A product, or a quotient when `inverse` subtracts the right dimension.
     fn product_checked(
         self,
         right: Self,
@@ -3653,7 +3434,6 @@ impl DimensionProbeValue {
         Some(Self::numeric_result(dimension, value, constraints))
     }
 
-    /// A logical operator over two dimensionless truth values.
     fn truth_checked(self, right: &Self, operator: impl Fn(bool, bool) -> bool) -> Option<Self> {
         let (left, right_value) = self.numeric_operands(right)?;
         let mut constraints = Self::merge_constraints(&self, right);
@@ -4764,14 +4544,9 @@ struct ExpressionParser<'a, V> {
 // resource-cap: MAX_EXPRESSION_NESTING = 2
 const MAX_EXPRESSION_NESTING: usize = 128;
 
-/// String bytes one relation expression evaluation may materialize. Every
-/// literal, variable read, function result, and concatenation counts its full
-/// length, so repeated concatenation cannot double a string past this bound.
 // resource-cap: MAX_RELATION_EXPRESSION_TEXT_BYTES = 4
 const MAX_RELATION_EXPRESSION_TEXT_BYTES: usize = 4096;
 
-/// String bytes the assigned values of one relation program may keep. Each
-/// assignment keeps its own copy of its value.
 // resource-cap: MAX_RELATION_PROGRAM_TEXT_BYTES = 4
 const MAX_RELATION_PROGRAM_TEXT_BYTES: usize = 65_536;
 
@@ -5568,8 +5343,6 @@ fn format_relation_real(value: f64, decimals: Option<usize>, scientific: bool) -
     ))
 }
 
-/// Evaluates one relation expression. Sets `text_capped` when the expression
-/// has no value because it reached [`MAX_RELATION_EXPRESSION_TEXT_BYTES`].
 fn parse_capped_relation_expression<V: ExpressionValue>(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     expression: &str,
@@ -5598,9 +5371,6 @@ fn parse_capped_relation_expression<V: ExpressionValue>(
     Ok(value)
 }
 
-/// Evaluates one relation expression without reporting
-/// [`MAX_RELATION_EXPRESSION_TEXT_BYTES`]. Production callers use value types
-/// that carry no text, which have no value the cap could drop.
 fn parse_relation_expression<V: ExpressionValue>(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     expression: &str,
@@ -6277,7 +6047,6 @@ fn refine_nonlinear_solution(
             }
             scale *= 0.5;
         }
-        // A line search that finds no improving step leaves the block unsolved.
         let Some((candidate, candidate_residuals)) = accepted else {
             work_caps.insert("MAX_NONLINEAR_SOLVE_LINE_SEARCH_STEPS");
             return Ok(None);
@@ -6290,7 +6059,6 @@ fn refine_nonlinear_solution(
             return Ok(None);
         }
     }
-    // A block that has not converged at the iteration ceiling stays unsolved.
     if !nonlinear_residuals_converged(&residuals) {
         work_caps.insert("MAX_NONLINEAR_SOLVE_ITERATIONS");
         return Ok(None);
@@ -6633,8 +6401,6 @@ fn evaluate_affine_program(
     Ok(values)
 }
 
-/// Recognize an exact cylindrical helix program expressed by the conventional
-/// Creo outputs `r`, `theta` (degrees), and `z` over `t` in `[0, 1]`.
 pub(crate) fn expression_helix(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     record: &CurveExpressionRecord,
@@ -6674,15 +6440,11 @@ pub(crate) fn expression_helix(
     })())
 }
 
-/// [`topology_rows_from_section`] of a payload whose `srf_array` identifiers
-/// are not known.
 #[cfg(test)]
 fn topology_rows(payload: &[u8]) -> Vec<CurveTopologyRow> {
     topology_rows_with_face_ids(payload, None)
 }
 
-/// [`topology_rows_from_section`] of a payload, with the identifiers of the
-/// enclosing `srf_array`.
 #[cfg(test)]
 fn topology_rows_with_face_ids(
     payload: &[u8],
@@ -6692,7 +6454,6 @@ fn topology_rows_with_face_ids(
     topology_rows_from_section(&CurveSection::new(payload, &scalars, face_ids))
 }
 
-/// Decode the standard topology rows of one framed section.
 pub(crate) fn topology_rows_from_section(section: &CurveSection<'_>) -> Vec<CurveTopologyRow> {
     let payload = section.payload;
     let mut rows = Vec::new();
@@ -6711,8 +6472,6 @@ pub(crate) fn topology_rows_from_section(section: &CurveSection<'_>) -> Vec<Curv
     rows
 }
 
-/// Decode a complete DEPDB `crv_array\0 f2 f8 <count>` cross-section array.
-/// Any malformed row or count mismatch withholds the entire array.
 pub(crate) fn depdb_cross_section_rows(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     payload: &[u8],
@@ -6739,8 +6498,6 @@ pub(crate) fn depdb_cross_section_rows(
     };
     let mut cursor = topology + b"topol_ref_data\0".len();
     let positional_count = count - 1;
-    // Each row consumes at least one payload byte past the topology cursor
-    // before its terminator, so the row count cannot exceed the unread bytes.
     if bounded_len(
         cadmpeg_core::decode::u64_from_index(positional_count),
         1,
@@ -6763,8 +6520,6 @@ pub(crate) fn depdb_cross_section_rows(
             search = offset + marker.len();
         }
     }
-    // This close is owned by the end of the supplied cross-section payload;
-    // an interior image does not establish a curve-row boundary.
     let section_terminal = b"\xe1\xf4\x04";
     if let Some(before_close) = payload.strip_suffix(section_terminal) {
         boundaries.push((before_close.len(), section_terminal.len()));
@@ -6846,8 +6601,6 @@ fn parse_depdb_curve_segment(
     let source_body = &segment[prefix.end..suffix_start];
     let mut body = ctx.alloc_filled(source_body.len(), 0, "creo cross-section body bytes")?;
     body.copy_from_slice(source_body);
-    // Prefix and pointer ownership do not establish the body's internal
-    // scalar grammar. Do not resynchronize into unowned coordinate images.
     let opaque_spans = if body.is_empty() {
         Vec::new()
     } else {
@@ -7681,16 +7434,12 @@ fn curve_opaque_spans(body: &[u8], claimed: &[bool]) -> Vec<CurveParameterOpaque
     opaque_spans
 }
 
-/// [`parameter_records_from_section`] of a payload whose `srf_array`
-/// identifiers are not known.
 #[cfg(test)]
 fn parameter_records(payload: &[u8]) -> Vec<CurveParameterRecord> {
     crate::decode::with_service_context(|ctx| parameter_records_with_face_ids(ctx, payload, None))
         .expect("test curve parameter records")
 }
 
-/// [`parameter_records_from_section`] of a payload, with the identifiers of
-/// the enclosing `srf_array`.
 #[cfg(test)]
 fn parameter_records_with_face_ids(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
@@ -7701,7 +7450,6 @@ fn parameter_records_with_face_ids(
     parameter_records_from_section(ctx, &CurveSection::new(payload, &scalars, face_ids))
 }
 
-/// Decode the analytic bodies of one framed section.
 pub(crate) fn parameter_records_from_section(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     section: &CurveSection<'_>,
@@ -7836,7 +7584,6 @@ fn complete_pcurve_values(record: &CurveParameterRecord) -> Option<[f64; 8]> {
         .or_else(|| claimed_pcurve_values(record, true))
 }
 
-/// Interpret complete eight-slot parameter lanes for pcurve-family rows.
 pub(crate) fn pcurve_endpoints(
     parameters: &[CurveParameterRecord],
     topology: &[CurveTopologyRow],
@@ -8013,15 +7760,11 @@ fn two_chart_mode_sample_count(
         .then_some((sample_count, token_count, mode))
 }
 
-/// The seven-byte enclosing-row trailer `c0 xx yy c0 zz ww c0` that can follow
-/// a counted two-chart scalar body.
 fn two_chart_frame_body(body: &[u8]) -> Option<&[u8]> {
     let suffix = body.get(body.len().checked_sub(7)?..)?;
     (suffix[0] == 0xc0 && suffix[3] == 0xc0 && suffix[6] == 0xc0).then_some(&body[..body.len() - 7])
 }
 
-/// The positional curve rows of one section, framed once for the topology,
-/// parameter and sampled-pcurve decoders.
 pub(crate) struct CurveSection<'a> {
     payload: &'a [u8],
     scalars: &'a scalar::ScalarCache,
@@ -8063,8 +7806,6 @@ struct TwoChartScalarFrame<'a> {
     offset: usize,
 }
 
-/// Whether an `fc 05` body starts with a cap-circle point token rather than a
-/// counted five-sample scalar frame.
 fn is_fc05_cap_circle_body(body: &[u8]) -> bool {
     body.get(1) == Some(&0x05) && body.get(2).is_some_and(|byte| matches!(byte, 0x46 | 0x2d))
 }
@@ -8543,11 +8284,6 @@ fn complete_fc02_short_pcurve_values(record: &CurveParameterRecord) -> Option<[[
     Some([[values[0], values[1]], [values[4], values[5]]])
 }
 
-/// Decode complete one-sided endpoint paths from the short fc 02 body.
-///
-/// A path is admitted only when the body has one unique topology row, a
-/// complete seven-scalar lane, and the bounded terminal operand. Other fc 02
-/// bodies remain native parameter records until their grammar is settled.
 pub(crate) fn fc02_short_pcurve_endpoints(
     parameters: &[CurveParameterRecord],
     topology: &[CurveTopologyRow],
@@ -8575,7 +8311,6 @@ pub(crate) fn fc02_short_pcurve_endpoints(
     result
 }
 
-/// Decode exact world-coordinate tokens from FC-prefixed dense curve bodies.
 pub(crate) fn fc_coordinates(parameters: &[CurveParameterRecord]) -> Vec<FcCurveCoordinates> {
     let mut result = Vec::new();
     for record in crate::identity::uniquely_identified_rows(parameters, |record| record.curve_id) {
@@ -8664,7 +8399,6 @@ fn fc05_scalar(body: &[u8], offset: usize) -> Option<(f64, usize)> {
     )
 }
 
-/// Validate FC05 point lanes against their exact circle identity.
 pub(crate) fn fc05_circles(parameters: &[CurveParameterRecord]) -> Vec<Fc05Circle> {
     let mut circles = Vec::new();
     for record in crate::identity::uniquely_identified_rows(parameters, |record| record.curve_id) {
@@ -8799,8 +8533,6 @@ pub(crate) fn fc05_circles(parameters: &[CurveParameterRecord]) -> Vec<Fc05Circl
     circles
 }
 
-/// Bind validated `fc 05` circles to typed cylinder/plane face pairs and retain
-/// only groups that agree on radius and center at two distinct cap ordinates.
 pub(crate) fn fc05_cylinder_cap_pairs(
     circles: &[Fc05Circle],
     topology: &[CurveTopologyRow],
@@ -8923,7 +8655,6 @@ pub(crate) fn fc05_cylinder_cap_pairs(
     result
 }
 
-/// Decode labeled `crv_pnt_arr f9 02 04` prototype pcurve endpoints.
 pub(crate) fn prototype_pcurve_endpoints(
     payload: &[u8],
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
@@ -8977,7 +8708,6 @@ pub(crate) fn prototype_pcurve_endpoints(
     result
 }
 
-/// Decode the four labeled topology pointers of each curve prototype.
 pub(crate) fn prototype_topology(payload: &[u8]) -> Vec<CurvePrototypeTopology> {
     let mut result = Vec::new();
     let mut search = 0;
@@ -9020,7 +8750,6 @@ pub(crate) fn prototype_topology(payload: &[u8]) -> Vec<CurvePrototypeTopology> 
     result
 }
 
-/// Bind complete prototype UV endpoints to labeled prototype topology.
 pub(crate) fn bind_prototype_pcurves(
     pcurves: &[PrototypePcurveEndpoints],
     topology: &[CurvePrototypeTopology],
@@ -9065,7 +8794,6 @@ pub(crate) fn bind_prototype_pcurves(
     result
 }
 
-/// The stored face identifier of a bounded half-edge side; `0` is unbounded.
 fn stored_face_reference(face: Option<NonZeroU32>) -> u32 {
     face.map_or(0, NonZeroU32::get)
 }
@@ -9168,9 +8896,6 @@ fn topology_suffix_with_face_ids(
         .map(|candidate| (candidate, false))
 }
 
-/// The one competing suffix whose preceding body is a complete endpoint frame,
-/// when its faces exist and the only other starts are at the low byte of its
-/// two-byte first reference.
 fn topology_suffix_by_endpoint_frame(
     row: &[u8],
     candidates: &[Option<TopologySuffixCandidate>],

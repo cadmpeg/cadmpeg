@@ -110,7 +110,6 @@ pub fn intersection_cube(scale: f64, fit_tolerance: f64) -> Result<CadIr, Fixtur
     Ok(ir)
 }
 
-/// The model parameters of `point` on the plane `surface` of `ir`.
 fn plane_parameters(
     ir: &CadIr,
     surface: &SurfaceId,

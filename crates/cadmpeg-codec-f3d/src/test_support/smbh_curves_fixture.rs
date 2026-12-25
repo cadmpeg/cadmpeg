@@ -17,11 +17,8 @@ use crate::test_support::tokens_fixture::{
     t_pos, t_u16_string, t_vec,
 };
 
-/// Vertex points with edge 10 running from the start to the end of
-/// [`generated_curve_block`].
 const GENERATED_CURVE_ENDS: [[f64; 3]; 3] = [[0.0, 0.0, 0.0], [2.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
 
-/// The offset of the solved curve cache, the last `nubs` block of `bytes`.
 fn solved_cache(bytes: &[u8]) -> usize {
     bytes
         .windows(b"\x0d\x04nubs".len())
@@ -29,8 +26,6 @@ fn solved_cache(bytes: &[u8]) -> usize {
         .expect("generated solved curve cache")
 }
 
-/// `bytes` with an intcurve record, whose fields `body` writes, as the curve of
-/// edge 10.
 fn with_edge_curve(mut bytes: Vec<u8>, body: impl FnOnce(&mut Vec<u8>)) -> Vec<u8> {
     point_at_added_record(&mut bytes, EDGE_CURVE);
     let mut curve = Vec::new();
@@ -41,7 +36,6 @@ fn with_edge_curve(mut bytes: Vec<u8>, body: impl FnOnce(&mut Vec<u8>)) -> Vec<u
     bytes
 }
 
-/// [`with_edge_curve`] with one `subtype` scope, whose fields `body` writes.
 fn with_edge_intcurve(bytes: Vec<u8>, subtype: &str, body: impl FnOnce(&mut Vec<u8>)) -> Vec<u8> {
     with_edge_curve(bytes, |curve| {
         curve.push(0x0f);
@@ -137,9 +131,9 @@ fn append_transform_vec_variable(bytes: &mut Vec<u8>) {
         t_vec(bytes, vector);
     }
     t_dbl(bytes, 0.1);
-    bytes.push(0x0b); // false
-    bytes.push(0x0b); // false
-    bytes.push(0x0a); // true
+    bytes.push(0x0b);
+    bytes.push(0x0b);
+    bytes.push(0x0a);
 }
 
 /// Build the version-stamped `law_int_cur` subtype span (opening `0x0f` through
@@ -514,16 +508,12 @@ pub(crate) fn synthetic_geometry_with_null_support_spring_smbh() -> Vec<u8> {
     })
 }
 
-/// The cache form `0` head of the shared cache-first intcurve context: the
-/// enum, the solved curve cache, and its fit tolerance.
 pub(crate) fn push_solved_cache_first_head(curve: &mut Vec<u8>) {
     push_native_enum(curve, 0);
     curve.extend_from_slice(&generated_curve_block());
     t_dbl(curve, 0.0004);
 }
 
-/// Splice one cache-first intcurve record built by `head` and `tail` into the
-/// synthetic geometry stream and point edge 10 at it.
 pub(crate) fn synthetic_geometry_with_cache_first_curve_smbh(
     subtype: &str,
     head: fn(&mut Vec<u8>),
@@ -598,8 +588,6 @@ pub(crate) fn synthetic_geometry_with_deformable_curve_smbh(mode: i64) -> Vec<u8
                     t_dbl(curve, 5.5);
                     t_long(curve, 6);
                 }
-                // The tail is mode-specific. A mode outside this set states no
-                // tail, and the decode assertion in the calling test then fails.
                 _ => {}
             }
         },

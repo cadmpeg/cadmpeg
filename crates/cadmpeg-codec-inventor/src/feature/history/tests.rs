@@ -24,7 +24,6 @@ fn token() -> cadmpeg_ir::ids::IdentityKey {
     segment()
 }
 
-/// A model root naming the B-rep segment `segment_name`.
 fn model_root(ordinal: u32, segment_name: &str) -> PmDcModelRoot {
     Located::new(
         PmDcModelRootPayload {
@@ -51,7 +50,6 @@ fn model_root(ordinal: u32, segment_name: &str) -> PmDcModelRoot {
     )
 }
 
-/// The document and flat-pattern B-rep segments and their model roots.
 fn design() -> DesignInventory {
     DesignInventory {
         parameters: Vec::new(),
@@ -140,10 +138,6 @@ fn sketch(ordinal: u32) -> crate::sketch::PmDcSketch {
     )
 }
 
-/// Model tree: folder 1, Extrusion 2 consuming sketch 7, wrapper 3 holding
-/// sketch 10 and feature 11, suppressed feature 4, end-of-part 5, feature 6.
-/// Flat-pattern tree: feature 21 and end-of-part 22. Model root 0 is the
-/// document model; model root 20 is the flat-pattern model.
 fn inventory() -> (FeatureInventory, Vec<crate::sketch::PmDcSketch>) {
     let inventory = FeatureInventory {
         edge_inputs: crate::feature::edge_selection::EdgeInventory::default(),
@@ -197,7 +191,6 @@ fn inventory() -> (FeatureInventory, Vec<crate::sketch::PmDcSketch>) {
     (inventory, vec![sketch(7), sketch(10)])
 }
 
-/// The history of `inventory` with the records of `design`.
 fn history_of(
     inventory: &FeatureInventory,
     design: &DesignInventory,
@@ -330,8 +323,6 @@ fn projection_orders_history_and_marks_suppression() {
     assert_eq!(projection.unresolved_states, 0);
 }
 
-/// Root order: work plane 42, origin folder 41 holding work planes 40 and 44,
-/// then the base tree. Work plane 43 has no browser position.
 fn work_plane_inventory() -> (FeatureInventory, Vec<crate::sketch::PmDcSketch>) {
     use crate::feature::work_plane::tests::work_plane;
     let (mut inventory, sketches) = inventory();
@@ -586,9 +577,6 @@ fn folder_identity(ordinal: u32, type_id: [u8; 16]) -> RecordIdentity {
     }
 }
 
-/// Root order: user axis 50, user point 51, origin folder 41 holding plane 40,
-/// axis 52, and point 53, user coordinate system 60 holding planes 61 through
-/// 63, axes 64 through 66, and point 67, then the base tree.
 fn work_geometry_inventory() -> (FeatureInventory, Vec<crate::sketch::PmDcSketch>) {
     use crate::feature::work_plane::tests::work_plane;
     let (mut inventory, sketches) = inventory();
@@ -654,7 +642,6 @@ fn history_places_work_axes_points_and_coordinate_systems_with_their_holders() {
     assert_eq!(placement(67).holder, WorkGeometryHolder::CoordinateSystem);
     assert_eq!(placement(60).kind, HistoryNodeKind::WorkFrame);
     assert_eq!(placement(60).holder, WorkGeometryHolder::User);
-    // The origin folder and the coordinate system records take no position.
     assert!(history.placement(41).is_none());
 }
 
@@ -663,7 +650,6 @@ fn a_work_axis_listed_in_a_work_plane_label_precedes_the_plane() {
     use crate::feature::work_plane::tests::work_plane;
     let (mut inventory, sketches) = work_geometry_inventory();
     let folder = ClassId::try_from("0".repeat(32)).expect("class");
-    // User plane 70 is built from user axis 71; the root lists only the plane.
     inventory.labels[0] = label(100, 0, "", folder, &[70, 1, 2, 3, 4, 5, 6]);
     inventory
         .labels
@@ -694,8 +680,6 @@ fn origin_membership_wins_wherever_else_a_label_lists_the_item() {
     use crate::feature::work_plane::tests::work_plane;
     let (mut inventory, sketches) = work_geometry_inventory();
     let folder = ClassId::try_from("0".repeat(32)).expect("class");
-    // User plane 72 lists origin plane 40 as the plane it is built from, and
-    // the root lists the user plane before the origin folder.
     inventory.labels[0] = label(100, 0, "", folder, &[72, 41, 1, 2, 3, 4, 5, 6]);
     inventory
         .labels
@@ -764,9 +748,6 @@ fn projection_writes_work_axes_points_and_coordinate_systems_as_datums() {
     assert_eq!(ucs_axis.holder, WorkGeometryHolder::CoordinateSystem);
 }
 
-/// Seed 2, pattern 3, generated instance 8. The pattern label lists the
-/// instance only when `listed`. The document root places the instance only
-/// when `placed`.
 fn surface_extrusion_pattern(listed: bool, placed: bool, flags: u32) -> FeatureInventory {
     let surface = super::super::SURFACE_EXTRUSION_CLASS_ID;
     let rectangular = super::super::RECTANGULAR_PATTERN_CLASS_ID;

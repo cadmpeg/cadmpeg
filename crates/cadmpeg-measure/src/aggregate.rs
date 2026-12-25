@@ -22,15 +22,12 @@ use crate::value::{
     Unit,
 };
 
-/// The corners of a box value as an accumulated box.
 pub(crate) fn corners(value: &BoxValue) -> Aabb {
     let mut aabb = Aabb::of_point(value.min.get());
     aabb.include(value.max.get());
     aabb
 }
 
-/// The lower bound of the tight box a box value states: the box itself
-/// when it is tight, else its boundary box.
 pub(crate) fn lower_bound(value: &BoxValue) -> Option<Aabb> {
     match (value.kind, &value.boundary) {
         (BoxKind::Tight, _) => Some(corners(value)),
@@ -43,8 +40,6 @@ pub(crate) fn lower_bound(value: &BoxValue) -> Option<Aabb> {
     }
 }
 
-/// Whether an aggregate rests on the declared reading of a member, and
-/// whether every such member has a complement candidate.
 #[derive(Debug, Clone, Copy)]
 struct Resting {
     declared: bool,
@@ -57,8 +52,6 @@ impl Resting {
         complete: true,
     };
 
-    /// Note one measured member; return its complement candidate's value
-    /// and errors, when it has one.
     fn note<'a, T>(&mut self, measured: &'a Measured<T>) -> Option<(&'a T, Errors)> {
         let complement = measured
             .candidates()
@@ -80,8 +73,6 @@ impl Resting {
         complement
     }
 
-    /// `main` under the declared reading with `complement` as its
-    /// candidate, when the aggregate rests on a declared reading.
     fn apply<T>(self, main: Quantity<T>, complement: Quantity<T>) -> Quantity<T> {
         let Quantity::Measured(main) = main else {
             return main;
@@ -106,7 +97,6 @@ fn errors_of<T>(measured: &Measured<T>) -> Errors {
     )
 }
 
-/// The sum of member values; errors add.
 pub(crate) struct ReadingSum {
     values: [f64; 2],
     errors: [Errors; 2],
@@ -124,8 +114,6 @@ impl ReadingSum {
         }
     }
 
-    /// Add one member's quantity; `member` and `what` name it in the
-    /// aggregate reason of an unavailable member.
     pub(crate) fn add(&mut self, member: &str, what: &str, quantity: &Quantity<Scalar>) {
         match quantity {
             Quantity::Measured(measured) => {
@@ -154,7 +142,6 @@ impl ReadingSum {
         }
     }
 
-    /// The sum, or the first unavailable member.
     pub(crate) fn finish(self, unit: Unit, entity: &str) -> Quantity<Scalar> {
         if let Some(missing) = self.missing {
             return Quantity::Unavailable(missing);
@@ -172,7 +159,6 @@ impl ReadingSum {
     }
 }
 
-/// One reading of a box union.
 #[derive(Debug, Clone, Copy)]
 struct Union {
     upper: Option<Aabb>,
@@ -227,7 +213,6 @@ impl Union {
     }
 }
 
-/// The union of member boxes, with the first unavailable member.
 pub(crate) struct BoxUnion {
     unions: [Union; 2],
     resting: Resting,
@@ -243,7 +228,6 @@ impl BoxUnion {
         }
     }
 
-    /// Add a box with its kind, its lower bound and its error terms.
     pub(crate) fn include(
         &mut self,
         aabb: Aabb,
@@ -256,8 +240,6 @@ impl BoxUnion {
         }
     }
 
-    /// Add one member's box quantity; `member` names it in the aggregate
-    /// reason of an unavailable member.
     pub(crate) fn add(&mut self, member: &str, quantity: &Quantity<BoxValue>) {
         match quantity {
             Quantity::Measured(measured) => {
@@ -271,7 +253,6 @@ impl BoxUnion {
         }
     }
 
-    /// Record an unavailable member.
     pub(crate) fn miss<T>(&mut self, member: &str, unavailable: &Unavailable<T>) {
         if self.missing.is_none() {
             self.missing = Some(Unavailable::aggregate(
@@ -285,8 +266,6 @@ impl BoxUnion {
         }
     }
 
-    /// The union, the first unavailable member, or `boundary.unbounded-face`
-    /// with `message` when no member has a box.
     pub(crate) fn finish(self, entity: Option<&str>, message: &str) -> Quantity<BoxValue> {
         if let Some(missing) = self.missing {
             return Quantity::Unavailable(missing);
@@ -318,8 +297,6 @@ mod tests {
         )
     }
 
-    /// `declared` under the declared reading, with `complement` as its
-    /// complement candidate when given.
     fn declared(declared: f64, complement: Option<f64>) -> Quantity<Scalar> {
         let Quantity::Measured(main) = scalar(declared) else {
             panic!("measured");

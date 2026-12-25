@@ -20,10 +20,6 @@ use cadmpeg_ir::report::{
 const NAMESPACE: LossNamespace<'static> = cadmpeg_ir::loss_namespace!("sat");
 
 cadmpeg_ir::loss_codes! {
-/// A stable, machine-readable identifier for one SAT/ASM transfer loss.
-///
-/// Variants are grouped by the record family whose transfer degraded. The
-/// string form (via [`SatLossCode::code`]) is the stable contract.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) enum SatLossCode {
     /// The stream framed but decoded no surfaces, points, or faces.
@@ -83,7 +79,6 @@ pub(crate) enum SatLossCode {
 }
 
 impl SatLossCode {
-    /// The stable string identifier. This is the gating contract.
     #[must_use]
     const fn code(self) -> &'static str {
         match self {
@@ -116,7 +111,6 @@ impl SatLossCode {
         }
     }
 
-    /// The severity of this loss.
     #[must_use]
     const fn severity(self) -> Severity {
         match self {
@@ -188,7 +182,6 @@ impl SatLossCode {
         }
     }
 
-    /// Namespaced [`LossKind`] for this local code, classified by taxonomy.
     #[must_use]
     pub(crate) fn kind(self) -> LossKind {
         NamespacedLossKind::new(NAMESPACE, self.code(), self.shared_taxonomy())
@@ -196,17 +189,12 @@ impl SatLossCode {
             .into()
     }
 
-    /// Build a [`LossNote`] for this code with the given per-instance message.
-    ///
-    /// The structured code is `sat/<local>`. Severity comes from the local
-    /// code.
     #[must_use]
     pub(crate) fn note(self, message: impl Into<String>) -> LossNote {
         LossNote::new(self.kind(), message).with_severity(self.severity())
     }
 }
 
-/// Project shared text-stream recovery into codec losses for decode and inspection.
 pub(crate) fn text_stream_losses<'a>(
     diagnostics: impl IntoIterator<Item = &'a cadmpeg_asm::sat::StreamDiagnostic>,
     unread_layout_offset: Option<usize>,
@@ -240,7 +228,6 @@ pub(crate) fn text_stream_losses<'a>(
     }
 }
 
-/// Diagnose product payloads independently of their binary byte boundaries.
 pub(crate) fn binary_header_losses(
     header: &cadmpeg_asm::kernel_header::KernelHeader,
     losses: &mut Vec<LossNote>,
@@ -257,7 +244,6 @@ mod tests {
     use super::SatLossCode;
     use cadmpeg_ir::report::Severity;
 
-    /// Value-level golden: the stable string form of every code, pinned.
     #[test]
     fn code_strings_are_pinned() {
         let codes: Vec<&str> = SatLossCode::ALL.iter().map(|c| c.code()).collect();
@@ -292,7 +278,6 @@ mod tests {
         );
     }
 
-    /// Codes are unique and use the stable `family.detail` kebab shape.
     #[test]
     fn codes_are_unique_and_well_formed() {
         cadmpeg_test_support::losses::assert_codes_well_formed(
@@ -324,7 +309,6 @@ mod tests {
         }
     }
 
-    /// The note builder fixes severity from the codec-specific code.
     #[test]
     fn note_takes_severity_from_the_code() {
         for code in SatLossCode::ALL {

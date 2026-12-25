@@ -15,7 +15,6 @@ use crate::design::sketches::{Sketch, SketchEntityUse};
 const EMPTY: &str = "a selection has no member";
 const REPEATED: &str = "a selection names a member twice";
 
-/// Members in source order, at least one.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) struct NonEmpty<T>(Vec<T>);
 
@@ -78,7 +77,6 @@ impl<'a, T> IntoIterator for &'a NonEmpty<T> {
     }
 }
 
-/// One directed use of a sketch curve in a ring.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct SketchProfileBoundaryUse {
     pub(crate) entity: SketchEntityId,
@@ -122,7 +120,6 @@ impl<'a> From<&'a SketchProfileBoundaryUse> for TrimmedUse<'a> {
     }
 }
 
-/// One connected region of a sketch.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) enum SketchProfileRegion {
     /// Whole loops of the sketch.
@@ -134,8 +131,6 @@ pub(crate) enum SketchProfileRegion {
     },
 }
 
-/// The indices of the loops that bound a region: distinct holes, none of which
-/// is the outer loop.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) struct SketchProfileLoops {
     outer: u32,
@@ -176,13 +171,11 @@ impl SketchProfileLoops {
         &self.holes
     }
 
-    /// The outer loop, then each hole.
     pub(crate) fn indices(&self) -> impl Iterator<Item = u32> + '_ {
         std::iter::once(self.outer).chain(self.holes.iter().copied())
     }
 }
 
-/// One closed ring of a region.
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum RegionRing<'a> {
     Loop(&'a [SketchEntityUse]),
@@ -190,7 +183,6 @@ pub(crate) enum RegionRing<'a> {
 }
 
 impl<'a> RegionRing<'a> {
-    /// The curve of each use of the ring.
     pub(crate) fn curves(self) -> impl Iterator<Item = &'a SketchEntityId> {
         let (whole, trimmed) = match self {
             Self::Loop(uses) => (uses, Default::default()),
@@ -222,7 +214,6 @@ impl SketchProfileRegion {
         })
     }
 
-    /// The outer ring, then each hole. `None` when `sketch` lacks a loop.
     pub(crate) fn rings<'a>(&'a self, sketch: &'a Sketch) -> Option<Vec<RegionRing<'a>>> {
         match self {
             Self::Loops { loops } => loops
@@ -244,7 +235,6 @@ impl SketchProfileRegion {
         }
     }
 
-    /// The uses of the trimmed rings. A region of whole loops has none.
     pub(crate) fn trimmed_uses(&self) -> impl Iterator<Item = &SketchProfileBoundaryUse> {
         let (outer, holes) = match self {
             Self::Trimmed {
@@ -257,7 +247,6 @@ impl SketchProfileRegion {
     }
 }
 
-/// A profile that selects nothing of a spatial sketch.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum PlanarProfileRef {
     /// The record that selects the profile, which is not resolved.
@@ -337,7 +326,6 @@ impl PlanarProfileRef {
         })
     }
 
-    /// The sketch that the profile lies in.
     pub(crate) fn sketch(&self) -> Option<&SketchId> {
         match self {
             Self::Sketch(sketch)
@@ -403,7 +391,6 @@ impl ProfileRef {
     }
 }
 
-/// Curves of one sketch in path order.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum PathCurves {
     Sketch {

@@ -108,9 +108,6 @@ pub(super) fn finish_trim_pieces(
     }
 }
 
-/// Whether `name` is a name of the face that `piece` divides or of one of its
-/// pieces. A negative Design reference marks a face that the feature changed
-/// and names none.
 fn names_piece(piece: &DesignSurfaceTrimPiece, name: &AsmHistoricalPersistentSubentityTag) -> bool {
     name.token.as_ref() == piece.token
         && name
@@ -119,7 +116,6 @@ fn names_piece(piece: &DesignSurfaceTrimPiece, name: &AsmHistoricalPersistentSub
             .any(|reference| *reference >= 0 && piece.design_references.contains(reference))
 }
 
-/// The faces of `topology` that carry a name of `piece`.
 fn named_faces(piece: &DesignSurfaceTrimPiece, topology: &AsmHistoricalTopology) -> BTreeSet<i64> {
     topology
         .persistent_subentity_tags
@@ -133,7 +129,6 @@ fn named_faces(piece: &DesignSurfaceTrimPiece, topology: &AsmHistoricalTopology)
         .collect()
 }
 
-/// The names of `face` in stored order.
 fn face_names(
     topology: &AsmHistoricalTopology,
     face: i64,
@@ -154,9 +149,6 @@ fn face_names(
     names
 }
 
-/// The numbers of the pieces that make up `face`, which the trim leaves. When
-/// the divided face has the names `further` after its first name, each piece
-/// keeps them, and only the first name of the piece has its number.
 fn left_numbers(
     piece: &DesignSurfaceTrimPiece,
     further: &[&AsmHistoricalPersistentSubentityTag],
@@ -189,10 +181,6 @@ fn left_numbers(
     .then(|| vec![first.token_integer])
 }
 
-/// The partition of the face that `piece` names. One face of the state before
-/// the trim carries the name; its token integer is the number that an earlier
-/// division gave it. The numbers of the removed pieces and of the pieces that
-/// the trim leaves are the numbers from one to the piece count, each once.
 fn partition(
     piece: &DesignSurfaceTrimPiece,
     removed: &[DesignSurfaceTrimPiece],

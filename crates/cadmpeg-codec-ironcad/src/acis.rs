@@ -11,10 +11,8 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::schema::rewrite::typed::{IdentityMap, RewriteIdentities};
 use cadmpeg_ir::unknown::part::Cause;
 
-/// Identity format of the B-rep entities that ACIS records decode.
 pub(crate) const ID_FORMAT: IdFormat = cadmpeg_asm::asm_format!("ironcad");
 
-/// Why an ACIS record does not decode.
 pub(crate) struct AcisFailure {
     pub(crate) cause: Cause,
     pub(crate) error: CodecError,
@@ -29,19 +27,14 @@ impl AcisFailure {
     }
 }
 
-/// One decoded ACIS record.
 pub(crate) struct DecodedAcis {
     pub(crate) brep: AsmBrep,
     /// What the integers of the extended entity prefix stored and the graph
     /// does not state.
     pub(crate) extensions: Option<String>,
-    /// Offset of the bytes that the framed records leave unread.
     pub(crate) unread: Option<usize>,
 }
 
-/// Frames and decodes one ACIS binary save stream. A stream that does not
-/// frame is unreadable; a framed stream the B-rep decode refuses is
-/// undecoded.
 pub(crate) fn decode(
     ctx: &DecodeContext<'_>,
     bytes: View<'_>,
@@ -54,8 +47,6 @@ pub(crate) fn decode(
     })?;
     let solved = frame_solved(ctx, bytes, start, header)
         .and_then(|solved| {
-            // A stream that interns its identifiers always stores the end
-            // record, so one without it is truncated.
             if solved.end == PartitionEnd::Unmarked && header.metadata.has_extended_records() {
                 return Err(StreamFailure::from(StreamError {
                     format: StreamFormat::Binary,
@@ -93,8 +84,6 @@ pub(crate) fn decode(
     })
 }
 
-/// Moves every identity of `brep` under `namespace`, so that the graphs of two
-/// records stay disjoint.
 pub(crate) fn qualify(
     ctx: &DecodeContext<'_>,
     brep: AsmBrep,

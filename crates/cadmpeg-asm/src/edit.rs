@@ -20,7 +20,6 @@ use crate::nurbs::reader::KnotLayout;
 use crate::nurbs::reader::{LEN_TO_MM, MAX_NURBS_DEGREE};
 use crate::nurbs::toks::LexedPayload;
 
-/// Native lengths per canonical millimeter.
 const LENGTH_PER_MILLIMETRE: FiniteReal = match FiniteReal::new(1.0 / LEN_TO_MM) {
     Some(scale) => scale,
     None => panic!("the native length unit must be a finite nonzero millimeter count"),
@@ -218,7 +217,6 @@ impl AsmEditSet {
         Self::required_payload_field_at(bytes, record, self.ref_width, index, tag)
     }
 
-    /// Locate the value token of one payload field.
     fn payload_field(
         bytes: &[u8],
         record: &Record,
@@ -655,8 +653,6 @@ impl AsmEditSet {
         Ok(())
     }
 
-    /// Replace the degree of a spline block. A reader refuses a block whose
-    /// degree is outside the range that this function takes.
     fn patch_degree(
         bytes: &mut [u8],
         offset: usize,
@@ -678,8 +674,6 @@ impl AsmEditSet {
         record: &Record,
         definition: &ProceduralCurveDefinition,
     ) -> Result<(), CodecError> {
-        // The decoder states the support contexts of a reversed cache on `-t`;
-        // the record stores them on the subtype parameter.
         let mut stored;
         let definition = if crate::brep::geometry::carrier_cache_reversed(
             self.senses
@@ -868,8 +862,6 @@ impl AsmEditSet {
         )
     }
 
-    /// Write the fit tolerance that follows a solved cache ending at
-    /// `cache_end`.
     fn patch_cache_fit(
         bytes: &mut [u8],
         record: &Record,
@@ -1101,8 +1093,6 @@ fn patch_helix_definition(
         fields.vector(position, value)?;
     }
     fields.numbers([(stored.apex_factor, definition.apex_factor().get())])?;
-    // A reversed record states the normal of its stored frame, which is the
-    // opposite of the normal of the definition's frame.
     let sign = if crate::brep::geometry::record_reversed(fields.record) {
         -1.0
     } else {
@@ -1384,7 +1374,6 @@ fn patch_silhouette_definition(
     Ok(())
 }
 
-/// Refuse an edit for which the stored spline block of `record` has no room.
 fn refuse_shape_change(record: &sab::Record, what: &str, changed: bool) -> Result<(), CodecError> {
     if changed {
         return Err(CodecError::NotImplemented(format!(
@@ -1732,7 +1721,6 @@ fn patch_nurbs_pcurve_record(
                 record.index
             )));
         }
-        // Chunk space, because `payload_token` indexes value tokens.
         let suffix_start = record.chunk_len().checked_sub(6).ok_or_else(|| {
             CodecError::malformed(format_args!(
                 "pcurve record {} lacks its native metadata suffix",
@@ -2119,7 +2107,6 @@ mod tests {
         (bytes, record)
     }
 
-    /// A support context on `[4, 5]` with no surface and no pcurve.
     fn sideless_context(
         discontinuities: [Vec<f64>; 3],
     ) -> cadmpeg_ir::geometry::intersection_curves::IntcurveSupportContext {
@@ -2137,7 +2124,6 @@ mod tests {
         .unwrap()
     }
 
-    /// A ranged projection tail on the second surface.
     fn ranged_surf2_tail(
         range: [f64; 2],
     ) -> cadmpeg_ir::geometry::surface_curves::ProjectionTail<cadmpeg_ir::scalar::FiniteReal> {
@@ -2462,8 +2448,6 @@ mod tests {
         assert!(error.to_string().contains("BinaryFile4 range"));
     }
 
-    /// A record of one polynomial spline block of degree one with the knots
-    /// zero and one in each of its `directions`.
     fn spline_record(directions: u32) -> (Vec<u8>, Vec<crate::sab::Record>) {
         use crate::test_support::carrier::{put_double, put_int, put_name};
         let width = RefWidth::Eight;

@@ -14,7 +14,6 @@ fn selection(key: &str) -> Value {
     json!({"parameterId":key,"queries":[{"deterministicIds":["upright"]}]})
 }
 
-/// Sets `member` of the parameter rows named `id`.
 fn set_parameter(rows: &mut [Value], id: &str, member: &str, value: &Value) {
     for row in rows {
         if row["parameterId"] == id {
@@ -141,7 +140,6 @@ fn flange_alignment_names_the_face_that_stays_on_the_edge() {
     }
 }
 
-/// The placement losses of `result` that name `reading`.
 fn placement_losses(result: &cadmpeg_ir::codec::DecodeResult, reading: &str) -> usize {
     result
         .report()

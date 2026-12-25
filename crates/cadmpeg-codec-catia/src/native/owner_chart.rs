@@ -41,12 +41,10 @@ pub(super) struct CatiaOwnerChartAliasBinding {
 }
 
 impl CatiaOwnerChartAliasBinding {
-    /// Binds a non-empty outer alias row to its optional canonical surface tag.
     pub(super) fn new(row: NonBlankString, canonical_tag: Option<u32>) -> Self {
         Self { row, canonical_tag }
     }
 
-    /// Returns the exact outer alias row.
     #[cfg(test)]
     pub(super) fn row(&self) -> &str {
         self.row.as_str()
@@ -68,7 +66,6 @@ pub(super) struct CatiaOwnerChartBridgeReference {
     pub(super) address: CatiaOwnerChartAddress,
 }
 
-/// Addressing form of an owner-chart reference.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum CatiaOwnerChartAddress {
     /// Backward framed-record distance.
@@ -227,7 +224,6 @@ impl TryFrom<CatiaOwnerChartBridgeReferenceWire> for CatiaOwnerChartBridgeRefere
     }
 }
 
-/// Middle construction control in a five-reference owner-chart bridge.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum CatiaOwnerChartMiddleControl {
     /// Control byte `0x03`.
@@ -253,7 +249,6 @@ impl CatiaOwnerChartMiddleControl {
     }
 }
 
-/// Terminal construction control in a five-reference owner-chart bridge.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum CatiaOwnerChartTerminalControl {
     /// Control byte `0x01`.
@@ -891,7 +886,6 @@ mod tests {
     }
 }
 
-// Each optional key below names itself in whatever it refuses.
 cadmpeg_core::named_optional_field!(deserialize_alias_row, String, "alias_row");
 cadmpeg_core::named_optional_field!(
     deserialize_canonical_surface_tag,

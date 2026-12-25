@@ -44,7 +44,6 @@ fn parse_attributes(
     )
 }
 
-/// Parses attributes whose body is the whole source and discards the warnings.
 fn parse_whole(
     bytes: &[u8],
     archive: ArchiveVersion,
@@ -146,12 +145,7 @@ fn parses_tagged_attribute_items_in_source_shaped_groups() {
     let rendering = crc_chunk(
         ArchiveVersion::V8,
         0x4000_8000,
-        &[
-            1, 0, 0, 0, 3, 0, 0, 0, // object rendering version 1.3
-            0, 0, 0, 0, // material-reference count
-            0, 0, 0, 0, // mapping-reference count
-            1, 1, 0, // casts shadows, receives shadows, advanced preview
-        ],
+        &[1, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 0],
     );
     let model_attributes = crc_chunk(ArchiveVersion::V8, 0x4000_8002, &[]);
     let mut direct_linetype = vec![2, 0, 0, 0, 1, 0, 0, 0];
@@ -374,8 +368,6 @@ fn future_tagged_attributes_accept_known_prefix_and_suffix() {
     assert_eq!(parsed.name, "future");
 }
 
-/// A tagged numeric item is refused at the value's first byte, which follows
-/// the one-byte item tag.
 #[test]
 fn tagged_attributes_refuse_a_nonfinite_plot_weight_at_its_first_byte() {
     let bytes = tagged_attributes(&[(8, f64::NAN.to_le_bytes().to_vec())], 0);
@@ -391,8 +383,6 @@ fn tagged_attributes_refuse_a_nonfinite_plot_weight_at_its_first_byte() {
     );
 }
 
-/// The obsolete thickness is refused at its own first byte, not at the start of
-/// the attribute body that contains it.
 #[test]
 fn fixed_attributes_refuse_a_nonfinite_obsolete_thickness_at_its_first_byte() {
     let mut bytes = fixed_attributes(4, 0, Some(true));
@@ -599,9 +589,6 @@ pub(crate) fn attribute_userdata_recovers_after_malformed_bounded_record() {
     assert!(!warnings.is_empty());
 }
 
-/// Scans an archive whose one object is a point with `userdata` on its
-/// attributes. A version 4 archive states fixed attributes, a later one tagged
-/// attributes.
 fn scan_point_with_attribute_userdata(
     version: &str,
     archive: ArchiveVersion,
@@ -625,8 +612,6 @@ fn scan_point_with_attribute_userdata(
     crate::container::scan_owned(bytes)
 }
 
-/// The one attribute userdata of `object` is `class`, and its custom mesh
-/// settings hold the values that `mesh_parameters` states.
 #[track_caller]
 fn assert_mesh_parameters<'a>(
     object: &'a crate::objects::ObjectDescriptor,
@@ -658,8 +643,6 @@ fn assert_mesh_parameters<'a>(
     mesh
 }
 
-/// The object keeps its attributes without the mesh settings, and a warning
-/// names the dropped `family`.
 #[track_caller]
 fn assert_mesh_userdata_dropped(scan: &crate::container::Scan<'_>, family: &str) {
     let object = scan.objects[0].framed().expect("test object is framed");
@@ -1123,8 +1106,6 @@ fn trailer_route_maps_each_state_and_chunk_kind() {
     }
 }
 
-/// A null class wrapper holds only the nil class UUID child, in an object
-/// record as everywhere else.
 #[test]
 fn an_object_record_with_a_null_class_wrapper_is_an_empty_object() {
     let archive = ArchiveVersion::V8;

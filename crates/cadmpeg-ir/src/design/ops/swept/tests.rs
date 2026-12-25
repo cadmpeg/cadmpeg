@@ -1203,7 +1203,6 @@ fn every_adjacent_unit_variant_refuses_a_stated_value() {
     assert_units_refuse_value(&[file], &BTreeMap::from(readers));
 }
 
-/// A primitive's fixed-size arrays write as arrays and refuse another length.
 #[test]
 fn primitive_sizes_are_fixed_arrays() {
     let shape = PrimitiveShape::Plane {

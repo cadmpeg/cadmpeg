@@ -47,7 +47,6 @@ fn edited(archive: &[u8], edits: &[(&str, &str, &str, &str)]) -> Vec<u8> {
     })
 }
 
-/// Decodes the views fixture with `edits` applied.
 #[track_caller]
 fn decode_edited(edits: &[(&str, &str, &str, &str)]) -> DecodeResult {
     let result = decode(edited(VIEWS, edits));
@@ -66,7 +65,6 @@ fn definition(result: &DecodeResult, name: &str) -> serde_json::Value {
     json::to_value(&drawing(result, name).definition).expect("definition")
 }
 
-/// The option or the setting that states the stored property `property`.
 fn stated(result: &DecodeResult, name: &str, property: &str) -> serde_json::Value {
     let drawing = drawing(result, name);
     let key = format!("fcstd:{property}");

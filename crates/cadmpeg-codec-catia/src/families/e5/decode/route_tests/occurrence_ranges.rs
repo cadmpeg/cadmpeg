@@ -21,9 +21,6 @@ use cadmpeg_ir::math::{Point3, Vector3};
 use std::collections::BTreeMap;
 use std::f64::consts::{PI, TAU};
 
-/// The upper half of a unit cylinder's rim as p-curve 20, whose stored range is
-/// the lower half. `named` is the p-curve or the support that the end bounds
-/// name.
 fn half_rim(named: [Option<u32>; 2]) -> (E5Topology, E5Surface) {
     let line = E5Pcurve::Line {
         surface: 1,
@@ -80,7 +77,6 @@ fn half_rim(named: [Option<u32>; 2]) -> (E5Topology, E5Surface) {
 
 #[test]
 fn a_stored_edge_end_fixes_the_branch_of_an_occurrence() {
-    // The two halves of the rim have the same end points.
     for (named, range) in [
         ([Some(21), Some(21)], [PI, TAU]),
         ([Some(20), Some(21)], [PI, TAU]),

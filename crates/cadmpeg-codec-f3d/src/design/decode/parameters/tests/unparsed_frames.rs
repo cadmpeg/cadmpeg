@@ -195,7 +195,6 @@ fn decode_reads_compact_null_owner_frames_and_reports_those_that_do_not_close() 
         panic!("expected one stream with an unparsed parameter frame");
     };
     assert_eq!(unparsed.frames.len(), 1);
-    // The detached flag states why the parameter has no owner.
     assert!(parameter.flags().detached);
     assert!(decoded.trailer_flags.is_empty());
     assert!(decoded.null_owners.is_empty());
@@ -235,7 +234,6 @@ fn decode_reports_a_compact_null_owner_frame_whose_tail_names_another_type() {
     assert_eq!(unparsed.frames.len(), 1);
 }
 
-/// An owned discriminated parameter at `record_index` with the given trailer.
 fn discriminated_trailer_frame(source_kind: &str, record_index: u32, trailer: &[u8]) -> Vec<u8> {
     let mut frame = parameter_record(Some(0x5d), "1", source_kind, None, "d4", 1.0);
     frame[7..11].copy_from_slice(&record_index.to_le_bytes());

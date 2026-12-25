@@ -1115,7 +1115,6 @@ fn scan_decodes_featdefs_saved_line_prototype_and_replay() {
     };
     assert_eq!(first.entity_id, 42);
     assert_eq!(first.references, vec![3]);
-    // Each mid-row `e4` repeats the preceding slot.
     assert_eq!(
         first.endpoints,
         [
@@ -1237,7 +1236,6 @@ fn parameter_transform_in_an_unrelated_section_has_no_definition_owner() {
     );
 }
 
-/// The one frame of the one definition that a `FeatDefs` section holds.
 fn single_section_frame(payload: Vec<u8>) -> crate::feature::definitions::FeatureParameterFrame {
     let data = build_prt("c", &[("FeatDefs", payload)]);
     let scan = container::scan_bytes_ok(data);

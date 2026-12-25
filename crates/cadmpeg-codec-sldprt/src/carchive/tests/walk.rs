@@ -172,8 +172,6 @@ fn a_pointer_that_names_the_wrong_class_is_refused() {
     assert!(matches!(reader.obj(None), Err(Stop::Bad(_))));
 }
 
-/// A pointer that fills no object names the bytes the pointer starts at, for the six-byte long
-/// back-reference as for the one-word forms.
 #[test]
 fn a_pointer_that_fills_no_object_names_the_pointer_position() {
     for bytes in [
@@ -193,9 +191,6 @@ fn a_pointer_that_fills_no_object_names_the_pointer_position() {
     }
 }
 
-/// The walk that types lane scalars reads `value_at`, the offset of the
-/// parameter's value, and the parameter's class. Each parameter class carries
-/// it at the same offset: tag, name object, named-object header, u16 `0`.
 #[test]
 fn every_parameter_class_reports_the_class_and_value_offset() {
     let known = BTreeMap::from([
@@ -235,9 +230,6 @@ fn every_parameter_class_reports_the_class_and_value_offset() {
     assert_eq!(walk.parameters[0].object_id, Some(1));
 }
 
-/// A parameter's identifier follows the trailer's zero byte and tolerance
-/// pointer: after the `moDimTolerance_c` body when the parameter has a
-/// tolerance, and after an integer parameter's four-byte value.
 #[test]
 fn a_parameter_holds_its_identifier_after_its_tolerance() {
     let arena = DecodeArena::new();
@@ -266,8 +258,6 @@ fn a_parameter_holds_its_identifier_after_its_tolerance() {
     );
 }
 
-/// A counted string that declares more UTF-16 units than the stream carries
-/// stops the walk, so the parameter is not recorded.
 #[test]
 fn a_truncated_counted_string_stops_the_parameter_walk() {
     let known = BTreeMap::from([
@@ -445,9 +435,6 @@ fn the_sketch_handle_rule_reads_its_slot() {
     });
 }
 
-/// A class map that ends at the count of the `ResolvedFeatures` stream and
-/// places `moThing_c` one index above `moFirst_c`, closer than a declaration
-/// allows, is unconfirmed. One that ends at another count gives no map.
 #[test]
 fn a_configuration_map_that_only_matches_the_count_is_unconfirmed() {
     let tag = |index: u16| (0x8000 | index).to_le_bytes();
@@ -485,8 +472,6 @@ fn a_configuration_map_that_only_matches_the_count_is_unconfirmed() {
     assert_eq!(map(13).err(), Some(12));
 }
 
-/// Runs the rule that dispatch selects for `class` over `body`, and returns the result and the
-/// number of bytes read.
 fn run_class_rule(
     class: &str,
     body: &[u8],
@@ -498,7 +483,6 @@ fn run_class_rule(
     })
 }
 
-/// A handle body: the u16 slot, the second word and the u32.
 fn handle_body(slot: u16, second: u32, third: u32) -> Vec<u8> {
     let mut body = slot.to_le_bytes().to_vec();
     body.extend_from_slice(&second.to_le_bytes());
@@ -583,12 +567,10 @@ fn an_entity_handle_reads_its_slot_two_words_and_a_zero_u16() {
     assert!(run_class_rule("sgEntHandle", &body[..11]).0.is_err());
 }
 
-/// A slot handle body: a handle's ten bytes, then the twelve-byte cell.
 fn slot_handle_body(cell_tail: [u8; 8]) -> Vec<u8> {
     slot_handle_with_first_cell(u32::MAX, 0xabcd, cell_tail)
 }
 
-/// A slot handle body whose handle bytes are the slot `5`, `first` and `third`.
 fn slot_handle_with_first_cell(first: u32, third: u32, cell_tail: [u8; 8]) -> Vec<u8> {
     let mut body = handle_body(5, first, third);
     body.extend_from_slice(&2_u16.to_le_bytes());
@@ -716,7 +698,6 @@ fn a_walk_reads_several_inline_class_families() {
     );
 }
 
-/// A region with a null handle list, 30 zero bytes and `count` more bytes.
 fn region_bytes(count: &[u8]) -> Vec<u8> {
     let mut bytes = vec![0, 0];
     bytes.extend_from_slice(&[0; 30]);
@@ -848,8 +829,6 @@ fn the_offset_chain_lead_is_kept_when_no_chain_count_follows() {
     assert_eq!(end, 0);
 }
 
-/// A face-support block with two i32 -12345: the gap, `lead` zero bytes, a u32, `frame`, the
-/// pair, four zero bytes, the version, `tail` zero bytes, four f64 and a body count of zero.
 fn pair_face_support(lead: usize, frame: [u8; 12], version: u32, tail: usize) -> Vec<u8> {
     let mut bytes = vec![0; 2 + lead];
     put_u32(&mut bytes, 101);
@@ -867,8 +846,6 @@ fn pair_face_support(lead: usize, frame: [u8; 12], version: u32, tail: usize) ->
 
 const FF_FRAME: [u8; 12] = [0, 0, 0, 0, 0xff, 0xff, 0xff, 0xff, 0, 0, 0, 0];
 
-/// Whether `support` reads the face support at the start of `bytes` in a file of `version`, and
-/// where it stops.
 fn read_support(bytes: &[u8], version: Option<u32>) -> (bool, usize) {
     read_with(bytes, version, |reader| {
         let read = super::super::rules::sketch::support(reader, 1).is_ok();
@@ -935,7 +912,6 @@ fn a_handle_block_with_twelve_zero_bytes_after_its_version_ends_before_the_next_
     });
 }
 
-/// An old-form context component holding a `moNodeName_c` object in place.
 fn old_context_component(word: u16) -> Vec<u8> {
     let mut entity = 0x8001_u16.to_le_bytes().to_vec();
     entity.extend(name_body());
@@ -962,7 +938,6 @@ fn a_context_component_from_11000_refuses_a_word_other_than_four_and_five() {
     assert!(!read_context_component(&bytes, 17_000).0);
 }
 
-/// A walk of `bytes` as a file of `swVersion` `version`.
 fn walk_version(bytes: &[u8], version: u32) -> crate::carchive::Walk {
     let arena = DecodeArena::new();
     let (ctx, _root) =
@@ -971,9 +946,6 @@ fn walk_version(bytes: &[u8], version: u32) -> crate::carchive::Walk {
         .expect("the stream holds a count")
 }
 
-/// A stream of one declared folder object whose block has the layout of a
-/// file before `swVersion` 10000 when `before_10000`, and of one from
-/// 10000 otherwise, then a null pointer.
 fn folder_stream(before_10000: bool) -> Vec<u8> {
     const FOLDER: &str = "moDocsFolder_c";
     let mut object = vec![0xff, 0xff, 0, 0];
@@ -1040,12 +1012,10 @@ fn an_unresolved_class_tag_is_named_by_its_raw_word() {
     );
 }
 
-/// The map index of the class the jump tests tag, and the counter they start at.
 const TAGGED_INDEX: u16 = 9;
 
 const START_COUNTER: u32 = 31;
 
-/// A reader at 0 of `bytes` that knows one class, `class`, at [`TAGGED_INDEX`], with the map counter at `counter`.
 fn jump_reader_of<'b>(
     ctx: &'b DecodeContext<'b>,
     bytes: &'b [u8],
@@ -1056,18 +1026,14 @@ fn jump_reader_of<'b>(
     Reader::new(ctx, bytes, 0, known, counter, None)
 }
 
-/// A reader at 0 of `bytes` that knows one class, `mxTagged_c`, at [`TAGGED_INDEX`], with the map counter at `counter`.
 fn jump_reader_at<'b>(ctx: &'b DecodeContext<'b>, bytes: &'b [u8], counter: u32) -> Reader<'b> {
     jump_reader_of(ctx, bytes, counter, "mxTagged_c")
 }
 
-/// A reader at 0 of `bytes` that knows one class, `mxTagged_c`, at [`TAGGED_INDEX`].
 fn jump_reader<'b>(ctx: &'b DecodeContext<'b>, bytes: &'b [u8]) -> Reader<'b> {
     jump_reader_at(ctx, bytes, START_COUNTER)
 }
 
-/// The map counter after a jump over `bytes` from a reader whose counter starts at `counter` and whose class at
-/// [`TAGGED_INDEX`] is `class`.
 fn counter_after_jump_of(bytes: &[u8], counter: u32, class: &str) -> u32 {
     let arena = DecodeArena::new();
     let (ctx, _root) =
@@ -1077,12 +1043,10 @@ fn counter_after_jump_of(bytes: &[u8], counter: u32, class: &str) -> u32 {
     reader.counter
 }
 
-/// The map counter after a jump over `bytes` from a reader whose counter starts at `counter`.
 fn counter_after_jump(bytes: &[u8], counter: u32) -> u32 {
     counter_after_jump_of(bytes, counter, "mxTagged_c")
 }
 
-/// A class tag of [`TAGGED_INDEX`], then `after`, then a null word and filler that no rule reads as a tag.
 fn tag_then(after: &[u8]) -> Vec<u8> {
     let mut bytes = tagged_word().to_vec();
     bytes.extend_from_slice(after);
@@ -1090,7 +1054,6 @@ fn tag_then(after: &[u8]) -> Vec<u8> {
     bytes
 }
 
-/// The class tag word of [`TAGGED_INDEX`].
 fn tagged_word() -> [u8; 2] {
     (0x8000 | TAGGED_INDEX).to_le_bytes()
 }
@@ -1111,7 +1074,6 @@ fn a_jump_gives_declarations_and_tagged_objects_in_the_skipped_bytes_their_indic
     let mut reader = jump_reader(&ctx, &bytes);
     reader.jump(bytes.len()).expect("the jump counts");
     assert_eq!(reader.p, bytes.len());
-    // The declaration takes two indices, and each of the three tags that a small number or a tag follows takes one.
     assert_eq!(reader.counter, START_COUNTER + 5);
     assert_eq!(
         reader.known.get(&START_COUNTER).map(|class| &**class),
@@ -1169,7 +1131,6 @@ fn a_jump_does_not_count_a_declaration_that_the_span_cuts_or_whose_name_is_not_a
     }
 }
 
-/// A speculative read that a rule undoes leaves no record that the walk passed over bytes.
 #[test]
 fn a_snapshot_restores_whether_the_walk_passed_over_bytes() {
     let mut bytes = declaration("mxAhead_c");
@@ -1226,8 +1187,6 @@ fn a_jump_to_or_before_the_read_position_counts_nothing() {
 fn a_declared_class_of_a_skipped_span_names_the_tags_that_follow_the_jump() {
     let mut bytes = declaration("mxDeclared_c");
     let after = bytes.len();
-    // The declaration took indices START_COUNTER and START_COUNTER + 1; a later tag of the class is
-    // a pointer to an object of the declared class.
     let tag = (0x8000 | u16::try_from(START_COUNTER).unwrap()).to_le_bytes();
     bytes.extend_from_slice(&tag);
     let arena = DecodeArena::new();
@@ -1245,13 +1204,11 @@ fn a_declared_class_of_a_skipped_span_names_the_tags_that_follow_the_jump() {
 
 #[test]
 fn a_jump_does_not_count_a_tag_that_a_word_naming_no_class_follows() {
-    // A word with bit 15 set that names a class the map lacks cannot follow the tag of an object: the pair is data.
     let unknown = (0x8000_u16 | 0x2000).to_le_bytes();
     assert_eq!(
         counter_after_jump(&tag_then(&unknown), START_COUNTER),
         START_COUNTER
     );
-    // The tag of a class the map holds does follow it: a nested object, and the object it opens.
     assert_eq!(
         counter_after_jump(&tag_then(&tagged_word()), START_COUNTER),
         START_COUNTER + 2
@@ -1264,7 +1221,6 @@ fn a_jump_counts_a_tag_that_a_string_or_a_declaration_follows() {
         counter_after_jump(&tag_then(&[0xff, 0xfe, 0xff, 0x00]), START_COUNTER),
         START_COUNTER + 1
     );
-    // The declaration takes two indices and the tag one.
     let mut declared = tagged_word().to_vec();
     declared.extend(declaration("mxNested_c"));
     declared.extend_from_slice(&[0x11; 4]);
@@ -1272,7 +1228,6 @@ fn a_jump_counts_a_tag_that_a_string_or_a_declaration_follows() {
         counter_after_jump(&declared, START_COUNTER),
         START_COUNTER + 3
     );
-    // A head that is no declaration (its name is not an identifier) leaves the tag as data.
     let mut odd = tagged_word().to_vec();
     odd.extend_from_slice(&[0xff, 0xff, 0x01, 0x00, 0x03, 0x00]);
     odd.extend_from_slice(b"a-c");
@@ -1284,13 +1239,10 @@ fn a_jump_counts_a_tag_that_a_string_or_a_declaration_follows() {
 fn a_jump_counts_a_tag_that_a_back_reference_or_a_field_follows_and_not_a_larger_word() {
     let word = |value: u16| tag_then(&value.to_le_bytes());
     let counter = 0x400;
-    // A word below the counter names an object that exists.
     assert_eq!(counter_after_jump(&word(0x0200), counter), counter + 1);
     assert_eq!(counter_after_jump(&word(0x03ff), counter), counter + 1);
-    // A word of the counter or above, up to the data floor, names no object.
     assert_eq!(counter_after_jump(&word(0x0400), counter), counter);
     assert_eq!(counter_after_jump(&word(0x0b80), counter), counter);
-    // A word below 0x100 is a count, a flag or a null pointer, and opens an object whatever the counter.
     assert_eq!(counter_after_jump(&word(0x0000), 0x20), 0x21);
     assert_eq!(counter_after_jump(&word(0x00ff), 0x20), 0x21);
     assert_eq!(counter_after_jump(&word(0x0100), 0x20), 0x20);
@@ -1300,7 +1252,6 @@ fn a_jump_counts_a_tag_that_a_back_reference_or_a_field_follows_and_not_a_larger
 fn a_jump_counts_the_tag_of_a_mark_record_whatever_number_its_mark_is() {
     let mark = |value: u16| tag_then(&value.to_le_bytes());
     let counter = 0x200;
-    // The mark is a partition mark number, not an object index: it can be above the counter.
     assert_eq!(
         counter_after_jump_of(&mark(0x0235), counter, "moPMarkRecord_c"),
         counter + 1
@@ -1309,13 +1260,11 @@ fn a_jump_counts_the_tag_of_a_mark_record_whatever_number_its_mark_is() {
         counter_after_jump_of(&mark(0x0b80), counter, "moPMarkRecord_c"),
         counter + 1
     );
-    // A word with bit 15 set that names no class is data after the tag of any class.
     let unknown = (0x8000_u16 | 0x2000).to_le_bytes();
     assert_eq!(
         counter_after_jump_of(&tag_then(&unknown), counter, "moPMarkRecord_c"),
         counter
     );
-    // The same word follows the tag of another class only below the counter.
     assert_eq!(
         counter_after_jump_of(&mark(0x0235), counter, "mxTagged_c"),
         counter
@@ -1337,7 +1286,6 @@ fn a_tagged_object_takes_one_index_whatever_word_follows_its_tag() {
         reader.objs.get(&START_COUNTER).map(|class| &**class),
         Some("mxTagged_c")
     );
-    // The word that follows is no class tag: nothing is counted and the reader stays.
     assert!(reader.take_tagged_object().is_err());
     assert_eq!(reader.p, 2);
     assert_eq!(reader.counter, START_COUNTER + 1);
@@ -1369,7 +1317,6 @@ fn folder_with_no_tail_walks_on(folder: &str) {
     assert_eq!(classes, [folder, NODE_NAME, NODE_NAME]);
 }
 
-/// A favourites folder whose u16 item count is zero, then the next object.
 fn favourite_folder_with_no_items() -> Vec<u8> {
     const FOLDER: &str = "moFavoriteFolder_c";
     let mut object = vec![0xff, 0xff, 0, 0];
@@ -1395,9 +1342,6 @@ fn a_favourite_folder_reads_an_item_count_of_zero_only_below_8000() {
     assert_ne!(walk_version(&bytes, 8000).status, Status::End);
 }
 
-/// A declared `moRefPlane_c` with no inputs: its named block, a body head
-/// with one empty body group, and the plane's own bytes, with `lead` zero
-/// bytes at +68 and `tail` after the u32 at +136.
 fn reference_plane_object(lead: usize, tail: usize) -> Vec<u8> {
     const PLANE: &str = "moRefPlane_c";
     let mut object = vec![0xff, 0xff, 0, 0];
@@ -1420,16 +1364,10 @@ fn reference_plane_object(lead: usize, tail: usize) -> Vec<u8> {
     object
 }
 
-/// The plane object of [`reference_plane_object`] as the one object of a
-/// stream.
 fn reference_plane(lead: usize, tail: usize) -> Vec<u8> {
     stream(2, &reference_plane_object(lead, tail))
 }
 
-/// A `moCompRefPlane_c` whose component is written in place and whose feature
-/// number is `-1`: the component, the number and its time stamp, the plane
-/// written in place with `lead` and `tail` zero bytes, and `data` as the
-/// object its data pointer names.
 fn in_place_plane(lead: usize, tail: usize, data: &[u8]) -> Vec<u8> {
     const PLANE: &str = "moCompRefPlane_c";
     const COMPONENT: &str = "moUnitComponent_c";
@@ -1439,7 +1377,6 @@ fn in_place_plane(lead: usize, tail: usize, data: &[u8]) -> Vec<u8> {
     object.extend_from_slice(&[0xff, 0xff, 0, 0]);
     object.extend_from_slice(&u16::try_from(COMPONENT.len()).unwrap().to_le_bytes());
     object.extend_from_slice(COMPONENT.as_bytes());
-    // The part root word, the flags word and the component's 39 bytes.
     object.extend_from_slice(&2_u16.to_le_bytes());
     object.extend_from_slice(&0_u16.to_le_bytes());
     object.extend_from_slice(&[0; 39]);
@@ -1535,8 +1472,6 @@ fn pattern_seeds_name_map_indices_through_positions() {
     assert_eq!(unnamed[0].seeds, vec![None; 4]);
 }
 
-/// A stream of a declared `moFavoriteHandle_c` whose second group of strings is followed by
-/// `tail`, then a named object.
 fn favourite_handle_stream(tail: &[u8]) -> Vec<u8> {
     let empty = [0xff, 0xfe, 0xff, 0x00];
     let mut object = inline_declaration("moFavoriteHandle_c");
@@ -1555,8 +1490,6 @@ fn favourite_handle_stream(tail: &[u8]) -> Vec<u8> {
     stream(3, &object)
 }
 
-/// The bytes after the second group of strings of a favourite handle of an earlier file: i32 `-1`,
-/// the flag word and its 46-byte tail.
 fn early_favourite_tail() -> Vec<u8> {
     let mut tail = vec![0xff; 4];
     tail.extend(0x200_u32.to_le_bytes());
@@ -1595,12 +1528,8 @@ fn a_favourite_handle_before_9000_without_minus_one_stops() {
     assert!(description.contains("favourite handle -1"), "{description}");
 }
 
-/// The map index the declaration of the passing tests takes, and the count the
-/// stream opens with.
 const DECLARED_INDEX: u16 = 40;
 
-/// A stream that declares one `moNodeName_c` object and then tags an object of
-/// it `deficit` indices above the index its declaration took.
 fn name_declared_below_its_tag(deficit: u16) -> Vec<u8> {
     let mut rest = declaration(NODE_NAME);
     rest.extend(cstring("A"));
@@ -1615,8 +1544,6 @@ fn a_class_tag_above_its_declaration_index_names_the_class_and_moves_the_counter
     assert_eq!(walk.status, Status::End);
     let classes: Vec<&str> = walk.trace.iter().map(|trace| &*trace.class).collect();
     assert_eq!(classes, [NODE_NAME, NODE_NAME]);
-    // The tag states the index after its declaration, so the class takes 41 and
-    // every index from 41 moves up by one; the tag's object then takes 43.
     assert_eq!(walk.counter, 44);
     assert_eq!(walk.layout_assumptions.len(), 1);
     assert!(

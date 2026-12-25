@@ -26,12 +26,6 @@ use dense::{CompactSet, DenseId, MarkSet, PartId, SlotId, SlotInterner, SmallLis
 use indexed::IndexedTopology;
 use transition_geometry::SlotVersions;
 
-/// Local work cap for historical topology binding, in history records
-/// decoded, shared by the history streams of one decode. A delta that the
-/// incremental path cannot rebind decodes every live record again, so the
-/// work grows with the state count times the live record count. A stream
-/// that reaches the cap keeps its bulletin boards and history records
-/// without historical topology.
 // resource-cap: MAX_HISTORY_BINDING_WORK = 4
 pub(crate) const MAX_HISTORY_BINDING_WORK: usize = 1 << 23;
 
@@ -117,9 +111,6 @@ pub(super) fn bind_with_views(
         .as_ref()
         .and_then(|header| header.entity_count)
         .and_then(|count| i64::try_from(count).ok());
-    // Each step can decode at most one record table and one container
-    // subset. When even that upper bound fits, a serial walk needs no
-    // separate planning pass to predict budget exhaustion.
     let parallel = workers > 1 && states.len() >= 8 && bytes.len() >= 512 << 10;
     let upper = states
         .len()
@@ -139,8 +130,6 @@ pub(super) fn bind_with_views(
             started,
         };
         let bound = match plan_steps(views, &env) {
-            // The serial walk would charge at least the planned work and
-            // drop every transition once the charge is refused.
             Planned::OverBudget => {
                 work.exhaust();
                 Some(std::mem::take(&mut stats))
@@ -402,7 +391,6 @@ fn sorted_mark_records<'a>(
     }
 }
 
-/// The slots that the edge `record` depends on.
 #[inline]
 fn edge_dependencies<'a>(
     record: &'a Record,
@@ -413,7 +401,6 @@ fn edge_dependencies<'a>(
         .filter_map(move |field| record.ref_at(field).and_then(|slot| interner.get(slot)))
 }
 
-/// The record indices that the tokens of `record` reference.
 #[inline]
 fn record_refs(record: &Record) -> impl Iterator<Item = i64> + '_ {
     record
@@ -428,7 +415,6 @@ fn record_refs(record: &Record) -> impl Iterator<Item = i64> + '_ {
         })
 }
 
-/// Returns `true` if `sorted` contains any element of `probe`.
 #[inline]
 fn sorted_meets_mark(sorted: &[SlotId], probe: &MarkSet<SlotId>) -> bool {
     if sorted.len() <= probe.len() {
@@ -441,7 +427,6 @@ fn sorted_meets_mark(sorted: &[SlotId], probe: &MarkSet<SlotId>) -> bool {
     }
 }
 
-/// Returns `true` if every element of `sub` is in `sup` (both sorted).
 #[inline]
 fn sorted_is_subset(sub: &[SlotId], sup: &[SlotId]) -> bool {
     if sub.len() > sup.len() {
@@ -460,7 +445,6 @@ fn sorted_is_subset(sub: &[SlotId], sup: &[SlotId]) -> bool {
     true
 }
 
-/// Returns `true` if every element of `sub` is in `sup`.
 #[inline]
 fn slice_is_subset_mark(sub: &[SlotId], sup: &MarkSet<SlotId>) -> bool {
     sub.iter().all(|&id| sup.contains(id))
@@ -477,7 +461,6 @@ struct BuiltPart {
     attribs: SmallList<SlotId>,
 }
 
-/// Built dependencies of one face before installation into [`Units`].
 struct BuiltFaceUnit {
     parts: Vec<BuiltPart>,
     context: Vec<SlotId>,
@@ -514,7 +497,6 @@ struct PartEntry {
     attribs: SmallList<SlotId>,
 }
 
-/// Installed dependencies of one face inside [`Units`].
 struct StoredFaceUnit {
     parts: Vec<PartId>,
     context: Vec<SlotId>,
@@ -562,8 +544,6 @@ impl StoredFaceUnit {
     }
 }
 
-/// Transitioned slots emitted by [`Units::replace_with_transitions`] so
-/// incremental free-edge / free-vertex tables stay synchronized.
 #[derive(Default)]
 struct UnitTransitions {
     edges: Vec<SlotId>,
@@ -711,8 +691,6 @@ impl Units {
         );
     }
 
-    /// Moves `member` from the lists at `old` to the lists at `new`, both sorted, and records in
-    /// `changed` each slot whose list this empties or first fills.
     fn update_list_diff<M: Copy + PartialEq>(
         lists: &mut [SmallList<M>],
         member: M,
@@ -763,9 +741,6 @@ impl Units {
         }
     }
 
-    /// Replaces each of `rebuilt` with its unit in `next`, keeping unchanged
-    /// units intact and updating surviving `(face, anchor)` parts in place so
-    /// existing [`PartId`]s remain valid across the replacement.
     fn replace_with_transitions(
         &mut self,
         rebuilt: &MarkSet<SlotId>,
@@ -1012,8 +987,6 @@ impl Units {
         }
     }
 
-    /// Another face's walk that reaches a split face's loop competes for it,
-    /// and reaching such a loop records its owner face.
     fn tangled(&self, parts: &MarkSet<PartId>, seen_faces: &mut MarkSet<SlotId>) -> bool {
         seen_faces.clear();
         for &pid in parts.items() {
@@ -1067,7 +1040,6 @@ fn record_kind_index(head: &str) -> Option<usize> {
     }
 }
 
-/// Live indexes contain borrowed archive records. Only changed slots update them.
 struct Live<'a> {
     records: Vec<Option<&'a Record>>,
     revisions: Vec<i64>,
@@ -1386,7 +1358,6 @@ fn finalize_part(anchor: SlotId, unit: &MarkSet<SlotId>, live: &Live<'_>) -> Bui
     }
 }
 
-/// Mirror the History walk and emit rules. Dependencies include dangling slots.
 fn face_unit(
     live: &Live<'_>,
     interner: &SlotInterner,
@@ -1419,8 +1390,6 @@ fn face_unit(
     {
         return split_face_unit(live, interner, face, record, scratch);
     }
-    // keep_faces_and_carriers reads the surface and tests the shell reference.
-    // Keeping a superset also tracks children of currently omitted faces.
     if let Some(surface) = record.ref_at(7).and_then(|s| interner.get(s)) {
         scratch.carriers.push(surface);
     }
@@ -1434,13 +1403,11 @@ fn face_unit(
         let Some(lp) = live.table_get(slot) else {
             break;
         };
-        // loop_chain follows next even after a wrong-kind loop. Track that tail.
         loops = lp.ref_at(3).and_then(|s| interner.get(s));
         if lp.head() != "loop" {
             walking = false;
             continue;
         }
-        // emit_loops reads its owner face's kept status.
         if let Some(owner) = lp.ref_at(5).and_then(|s| interner.get(s)) {
             scratch.unit.insert(owner);
         }
@@ -1467,8 +1434,6 @@ fn face_unit(
     BuiltFaceUnit::whole(face, part.slots, part.attribs, reached_edges)
 }
 
-/// The units of the `faces` that are live face records, built on worker
-/// threads when there are many.
 fn face_units(
     live: &Live<'_>,
     interner: &SlotInterner,
@@ -1540,8 +1505,6 @@ fn face_units_slice(
         .collect()
 }
 
-/// The loop chain of a face when every link is a distinct loop owned by the
-/// face and the chain ends with a null reference.
 fn owned_chain(
     live: &Live<'_>,
     interner: &SlotInterner,
@@ -1674,14 +1637,12 @@ fn ring_unit(
         if !matches!(ce.head(), "coedge" | "tcoedge") {
             break;
         }
-        // emit_coedges tests next, previous, partner, edge and owner loop.
         for field in [3, 4, 5, 6, 8] {
             if let Some(id) = ce.ref_at(field).and_then(|s| interner.get(s)) {
                 unit.insert(id);
             }
         }
         coedges = ce.ref_at(3).and_then(|s| interner.get(s));
-        // History pcurves are placeholders, but retain their carrier refs too.
         let pcurve_field = if matches!(ce.chunk(9), Some(Token::Long(_))) {
             10
         } else {
@@ -1699,7 +1660,6 @@ fn ring_unit(
                 if walking {
                     reached_edges.insert(ei);
                 }
-                // emit_edges and emit_vertices read both endpoints and points.
                 for field in [3, 5] {
                     if let Some(vi) = edge.ref_at(field).and_then(|s| interner.get(s)) {
                         unit.insert(vi);
@@ -1728,8 +1688,6 @@ fn ring_unit(
     }
 }
 
-/// Carrier decoders may read referenced records. Never follow topology owners
-/// from here. A carrier that names topology makes that step unsupported.
 fn close_carriers(
     live: &Live<'_>,
     interner: &SlotInterner,
@@ -1768,9 +1726,6 @@ fn close_carriers(
     }
 }
 
-/// The ASM decode follows `ref_at(0)` and `attribute_next`, then scans
-/// attributes whose owner chain reaches an emitted entity. The owner index
-/// reverses it.
 fn close_attributes(
     live: &Live<'_>,
     interner: &SlotInterner,
@@ -1778,8 +1733,6 @@ fn close_attributes(
     attributes: &mut MarkSet<SlotId>,
     pending: &mut Vec<SlotId>,
 ) {
-    // Every seed is already in the unit and is visited once. Only the
-    // subsequent attribute walk needs a cycle guard.
     pending.clear();
     for &id in unit.items() {
         if let Some(attr) = live
@@ -1807,7 +1760,6 @@ fn close_attributes(
     }
 }
 
-/// The point of a vertex: field 5 after an integer at field 4, else field 4.
 fn vertex_point(vertex: &Record) -> Option<i64> {
     let field = if matches!(vertex.chunk(4), Some(Token::Long(_))) {
         5
@@ -1837,7 +1789,6 @@ fn is_topology(record: &Record) -> bool {
     )
 }
 
-// The container walk reads the next face, owner and surface, skipping loops and attributes.
 fn face_container_links(face: &Record) -> [Option<i64>; 3] {
     [3, 5, 7].map(|field| face.ref_at(field))
 }
@@ -1934,7 +1885,6 @@ fn build_container_units(
     }
 }
 
-/// Container closure follows complete chains, but does not enter face loops.
 fn container_unit(
     live: &Live<'_>,
     interner: &SlotInterner,
@@ -1975,8 +1925,6 @@ fn container_unit(
                 }
             }
         } else {
-            // Includes region/shell chains, subshell ancestors, wires, their
-            // coedge rings, endpoints, carriers, transforms and attribute chains.
             for r in record_refs(record) {
                 if let Some(child_id) = interner.get(r) {
                     pending.push(child_id);
@@ -2185,8 +2133,6 @@ impl SlotVersions for cadmpeg_asm::history::SlotVersions {
     }
 }
 
-/// A slot may refer to an unchanged vertex outside the projected topology.
-/// Keep its revision at each edit, in walk order, for independent comparisons.
 struct StepVersions<'a> {
     initial: &'a cadmpeg_asm::history::SlotVersions,
     edits: &'a FastMap<i64, Vec<(usize, Option<i64>)>>,
@@ -2218,7 +2164,6 @@ struct ParallelBindEnv<'a> {
     started: Instant,
 }
 
-/// The decode plans of a history's steps, measured against the work left.
 enum Planned<'a> {
     /// Every step has a plan, and the plans together fit the work left.
     Fits {
@@ -2233,14 +2178,10 @@ enum Planned<'a> {
     Unplanned,
 }
 
-/// A step's plan costs more than the work left.
 struct OverBudget;
 
-/// The plan of one step, or that its plan costs more than the work left.
 type PlanStep<'a> = Result<ParallelStepPlan<'a>, OverBudget>;
 
-/// Plans each step, and stops at the first step whose plan takes the total
-/// past the work left.
 fn plan_steps<'a>(states: &[DeltaStateView<'_>], env: &ParallelBindEnv<'a>) -> Planned<'a> {
     let min_states = if env.active_count > 100_000 { 48 } else { 24 };
     if states.len() >= min_states && env.active_count <= 400_000 && env.workers >= 2 {
@@ -2251,9 +2192,6 @@ fn plan_steps<'a>(states: &[DeltaStateView<'_>], env: &ParallelBindEnv<'a>) -> P
     plan_steps_serial(states, env)
 }
 
-/// Plans independent segments of a long history chain in parallel and
-/// concatenates their plans in exact ordinal order. Returns `None` to fall
-/// back to [`plan_steps_serial`] if planning fails or exceeds budget.
 fn plan_steps_parallel<'a>(
     states: &[DeltaStateView<'_>],
     env: &ParallelBindEnv<'a>,
@@ -2460,7 +2398,6 @@ fn plan_steps_serial<'a>(states: &[DeltaStateView<'_>], env: &ParallelBindEnv<'a
     while let Some(ordinal) = walker.next_step() {
         let versions = walker.versions();
         stats.full_records += versions.len();
-        // What the plans so far leave of the work.
         let left = work_left - total_work;
         let cost = if let Some(index) = newer_index {
             let changed: Slots = states[index]
@@ -2548,11 +2485,8 @@ fn plan_steps_serial<'a>(states: &[DeltaStateView<'_>], env: &ParallelBindEnv<'a
     }
 }
 
-/// The fork of one step's decode.
 type StepFork = cadmpeg_core::decode::Forked<Option<ParallelStepOutput>>;
 
-/// Decoded steps folded, in plan order, into the topology of the newest
-/// state, and the transitions between states that they make.
 struct Fold<'s> {
     states: &'s [AsmDeltaState],
     current: IndexedTopology,
@@ -2566,8 +2500,6 @@ struct Fold<'s> {
 }
 
 impl Fold<'_> {
-    /// Folds the outputs of `plans`, and queues the transitions they make.
-    /// Flushes queued jobs on each full replacement to bound live snapshot memory.
     fn steps(
         &mut self,
         plans: Vec<ParallelStepPlan<'_>>,
@@ -2684,7 +2616,6 @@ impl Fold<'_> {
         Some(())
     }
 
-    /// Computes the queued transitions on up to `workers` threads and drops them.
     fn transitions(
         &mut self,
         workers: usize,
@@ -2804,9 +2735,6 @@ fn try_bind_parallel(
         Some(Some(output))
     };
 
-    // Split plans into waves ending at each ReplaceFull (or once decoded
-    // records hit WAVE_RECORD_BUDGET) so at most 1-2 Full topologies are live
-    // simultaneously while keeping all fork traces for the atomic commit check.
     let total_plans = plans.len();
     let mut fold = Fold {
         states,
@@ -2838,9 +2766,6 @@ fn try_bind_parallel(
         let wave = std::mem::replace(&mut remaining_plans, rest);
         let (outputs, wave_traces): (Vec<Option<ParallelStepOutput>>, Vec<StepFork>) =
             if wave.len() == 1 {
-                // Run single-plan waves through `fork_each_with` so they draw
-                // from the outer fork pool like multi-plan waves and commit via
-                // `commit_fork` without a second pool draw.
                 let pair = [Some(&wave[0]), None];
                 let mut wave_steps = ctx.fork_each_with(
                     cadmpeg_core::decode::ForkOptions {
@@ -2917,8 +2842,6 @@ fn try_bind_parallel(
         )?;
         transitions.push((ordinal, transition));
     }
-    // Check all steps before committing any. A fallback must start with
-    // the same counters and binding allowance as a serial walk.
     let arena = cadmpeg_core::decode::DecodeArena::new();
     let trial = ctx.checkpoint().resume(&arena);
     if !traces.iter().all(|step| trial.commit_fork(step)) || !work.charge_by(total_work) {
@@ -3439,8 +3362,6 @@ impl<'a, 'w> Binder<'a, 'w> {
         })
     }
 
-    // A byte-equivalent restamp only changes the revision. Its incoming
-    // links, subtype positions and attribute ownership are unchanged.
     fn restamp_ids<V: SlotVersions>(&mut self, restamped: &[SlotId], versions: &V) -> Option<()> {
         for &id in restamped {
             let slot = self.interner.slot(id);
@@ -3576,10 +3497,6 @@ impl<'a, 'w> Binder<'a, 'w> {
         self.def_starts_valid = true;
     }
 
-    /// Expands `changed` with every unchanged record whose subtype references
-    /// resolve differently after the change. When decoding against the fixed
-    /// archive-wide `source_subtypes` table, a definition edit or insertion
-    /// moves no other record's resolution, so changes stay local.
     fn resolution_changes_into<V: SlotVersions>(&mut self, changed: &[SlotId], versions: &V) {
         self.expanded_scratch.clear();
         if self.source_subtypes.is_some() || !self.definitions_changed_ids(changed, versions) {
@@ -3741,8 +3658,6 @@ impl<'a, 'w> Binder<'a, 'w> {
                 users.entry(owner).or_default().insert(slot);
             }
         }
-        // A definition can itself refer to a changed definition. Propagate
-        // through its owning record before choosing face and container units.
         let mut pending: Vec<_> = out.iter().copied().collect();
         while let Some(owner) = pending.pop() {
             for &slot in users.get(&owner).into_iter().flatten() {
@@ -3974,8 +3889,6 @@ impl<'a, 'w> Binder<'a, 'w> {
                 .get(id.idx())
                 .is_none_or(SmallList::is_empty)
             {
-                // Only a new root or an incoming owner link can add an outside
-                // record without a change to a link inside the closure.
                 return next.is_none_or(|record| {
                     !matches!(
                         record.head(),
@@ -4134,11 +4047,6 @@ impl<'a, 'w> Binder<'a, 'w> {
         }
     }
 
-    /// Whether a change to a shell or subshell can add or remove a wire walk
-    /// while wires are live. A shell starts its walks from its subshell (4)
-    /// and wire (6) links alone. A subshell resolves its ancestor shell
-    /// through owner chains, so while any subshell is live, every shell or
-    /// subshell change counts.
     fn wire_roots_changed_mark<V: SlotVersions>(
         &self,
         changed: &MarkSet<SlotId>,
@@ -4167,8 +4075,6 @@ impl<'a, 'w> Binder<'a, 'w> {
         })
     }
 
-    /// Rows depend on record content, so a revision with identical content
-    /// changes only the slot's version.
     fn same_content_id<V: SlotVersions>(&self, id: SlotId, slot: i64, versions: &V) -> bool {
         match (
             self.live.table_get(id),
@@ -4183,12 +4089,6 @@ impl<'a, 'w> Binder<'a, 'w> {
         }
     }
 
-    /// Whether the decode reads `record` from no walk while `covered` names
-    /// the slots that the face, container, wire and free edge walks reach.
-    /// Every record of a container, wire or face kind starts a walk, and
-    /// every edge gives its curve a sense. Every vertex is read with its
-    /// point. Other records are read only through a reference from a walked
-    /// record.
     fn inert_id(&self, record: &Record, covered: impl Fn(SlotId) -> bool) -> bool {
         match record.head() {
             "body" | "lump" | "region" | "shell" | "subshell" | "wire" | "face" => false,
@@ -4203,10 +4103,6 @@ impl<'a, 'w> Binder<'a, 'w> {
         }
     }
 
-    /// The slots that the walks from saved-range edges without a face user
-    /// read: the edge, its endpoints, their points, its curve carriers and
-    /// their attributes. The walks of the other saved-range edges read only
-    /// slots of their face units.
     fn free_edge_slots(&self) -> MarkSet<SlotId> {
         let cap = self.interner.len();
         let mut unit = MarkSet::with_capacity(cap);
@@ -4258,7 +4154,6 @@ impl<'a, 'w> Binder<'a, 'w> {
         unit
     }
 
-    /// The changed slots whose records before the change no walk reads.
     fn old_inert_from_expanded(&mut self) {
         self.old_inert_scratch.clear();
         let free_edges = std::cell::OnceCell::new();
@@ -4283,7 +4178,6 @@ impl<'a, 'w> Binder<'a, 'w> {
         }
     }
 
-    /// How the decode treats an uncovered slot after the change.
     fn new_inert_class<V: SlotVersions>(
         &self,
         id: SlotId,
@@ -4879,8 +4773,6 @@ impl<'a, 'w> Binder<'a, 'w> {
         })
     }
 
-    /// Compute the B-rep decode plan for one incremental step, updating all
-    /// live/unit/container indices without reading `previous`.
     #[cfg(test)]
     fn plan_incremental(
         &mut self,
@@ -5031,8 +4923,6 @@ impl<'a, 'w> Binder<'a, 'w> {
         }))
     }
 
-    /// The plan that decodes every live record again, unless it costs more
-    /// than `left`.
     fn replace_full_plan(
         &self,
         ordinal: usize,
@@ -5055,8 +4945,6 @@ impl<'a, 'w> Binder<'a, 'w> {
         })
     }
 
-    /// Input records for an incremental decode, including uncovered inert
-    /// records whose subtype references must still be admitted.
     fn input_and_admit_records(&self) -> Vec<&'a Record> {
         if self.inert_subtype_admit_scratch.is_empty() {
             return sorted_mark_records(&self.input_scratch, &self.live, &self.interner);
@@ -5080,7 +4968,6 @@ impl<'a, 'w> Binder<'a, 'w> {
         records.into_iter().map(|(_, record)| record).collect()
     }
 
-    /// Every live record, in slot order.
     fn ordered_records(&self) -> Vec<&'a Record> {
         if self.interner.has_overflow() {
             let mut ordered: Vec<(i64, &'a Record)> = (0..self.interner.len())
@@ -5099,7 +4986,6 @@ impl<'a, 'w> Binder<'a, 'w> {
         }
     }
 
-    /// Replace keyed rows and return the two sides of this transition.
     fn incremental<V: SlotVersions>(
         &mut self,
         ctx: &cadmpeg_core::decode::DecodeContext<'_>,
@@ -5287,8 +5173,6 @@ impl<'a, 'w> Binder<'a, 'w> {
         Ok(Some((topology, prior)))
     }
 
-    /// Whether a record of `input` is a container, or depends on a record
-    /// outside `input` that a partial decode of `input` would not see.
     fn global_dependency_check(&mut self, free_union: Option<&[SlotId]>) -> bool {
         let input = &self.input_scratch;
         let second = &self.second_scratch;
@@ -5388,7 +5272,6 @@ impl<'a, 'w> Binder<'a, 'w> {
         global
     }
 
-    /// [`Self::global_dependency_mark`] from every owner of every slot.
     #[cfg(test)]
     fn scanned_global_dependency_mark(&self, input: &MarkSet<SlotId>) -> bool {
         input.items().iter().any(|&id| {
@@ -5404,7 +5287,6 @@ impl<'a, 'w> Binder<'a, 'w> {
             if owners.is_empty() {
                 return false;
             }
-            // Shared attributes must retain the global record-order winner.
             if record.is_attribute() {
                 return owners.iter().any(|owner| !input.contains(owner));
             }
@@ -5417,7 +5299,6 @@ impl<'a, 'w> Binder<'a, 'w> {
                     return false;
                 };
                 match candidate.head() {
-                    // classify_edge_curve_senses also sees saved and wire-only edges.
                     "edge" | "tedge"
                         if self.units.edge_users_empty(owner)
                             && edge_refers_to(candidate, slot) =>
@@ -5455,7 +5336,6 @@ impl<'a, 'w> Binder<'a, 'w> {
     }
 }
 
-/// Whether field 3, 5 or 8 of an edge record refers to `slot`.
 fn edge_refers_to(edge: &Record, slot: i64) -> bool {
     edge.chunks().take(9).enumerate().any(|(field, token)| {
         matches!(field, 3 | 5 | 8)
@@ -5463,7 +5343,6 @@ fn edge_refers_to(edge: &Record, slot: i64) -> bool {
     })
 }
 
-/// Avoid scratch retention by proving that each shell emits a container row.
 fn shell_nonempty(live: &Live<'_>, interner: &SlotInterner, shell: &Record) -> bool {
     let mut face_roots = shell
         .ref_at(5)
@@ -5566,9 +5445,6 @@ fn shell_nonempty(live: &Live<'_>, interner: &SlotInterner, shell: &Record) -> b
     false
 }
 
-/// Wire reachability affects non-container rows, which the container splice
-/// omits. Shells and subshells start the walks; `Binder::wire_roots_changed_mark`
-/// tracks them.
 fn wire_slots_into(
     live: &Live<'_>,
     interner: &SlotInterner,

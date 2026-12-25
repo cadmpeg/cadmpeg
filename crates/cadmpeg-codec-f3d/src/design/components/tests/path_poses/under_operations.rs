@@ -17,17 +17,14 @@ const FIRST: u32 = 100;
 const SECOND: u32 = 400;
 const PLACED_BY_OPERATIONS: &str = "component operations state for 1 of them";
 
-/// The placement that the operation states for the source or the seed.
 fn first_placement() -> [[f64; 4]; 4] {
     pose(EYE, [7.0, 0.0, 0.0])
 }
 
-/// The placement that the operation states for the copy or the instance.
 fn second_placement() -> [[f64; 4]; 4] {
     pose(EYE, [0.0, 8.0, 0.0])
 }
 
-/// The pose of a move after the operation.
 fn moved() -> [[f64; 4]; 4] {
     pose(
         [[0.0, -1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]],
@@ -39,7 +36,6 @@ fn scope(kind: DesignFeatureKind) -> DesignParameterScope {
     DesignParameterScope::empty(&format!("{STREAM}:design-parameter-scope#700"), kind, 700)
 }
 
-/// A paste of the occurrence `FIRST` that creates the occurrence `SECOND`.
 fn paste(carriers: &[DesignComponentOccurrence]) -> DesignParameterScope {
     let (source, copy) = (by_record(carriers, FIRST), by_record(carriers, SECOND));
     let mut scope = scope(DesignFeatureKind::CopyPaste);
@@ -60,7 +56,6 @@ fn paste(carriers: &[DesignComponentOccurrence]) -> DesignParameterScope {
     scope
 }
 
-/// A component pattern with the seed `FIRST` and the instance `SECOND`.
 fn pattern(carriers: &[DesignComponentOccurrence]) -> DesignParameterScope {
     let member = |record: u32, rows: [[f64; 4]; 4]| DesignPatternComponentInstance {
         instance: DesignPatternInstance {
@@ -98,7 +93,6 @@ fn pattern(carriers: &[DesignComponentOccurrence]) -> DesignParameterScope {
     scope
 }
 
-/// A derive that inserts the occurrence `FIRST`.
 fn derive(carriers: &[DesignComponentOccurrence]) -> DesignParameterScope {
     let mut scope = scope(DesignFeatureKind::DerivedInstance);
     if let DesignScopePayloadMut::DerivedInstance(slot) = scope.payload_mut() {
@@ -112,8 +106,6 @@ fn derive(carriers: &[DesignComponentOccurrence]) -> DesignParameterScope {
     scope
 }
 
-/// Bind a component-path record of the occurrence `target` that closes with
-/// `chain` and states `rows`.
 fn record(
     carriers: &mut [DesignComponentOccurrence],
     target: u32,
@@ -393,8 +385,6 @@ fn a_component_path_places_the_occurrence_of_its_own_stream_alone() {
     );
 }
 
-/// Project `carriers` and then their operation tables, each the version-one
-/// table of the occurrence chain `path` with the final entry `rows`.
 fn project_with_tables(
     carriers: &[DesignComponentOccurrence],
     components: &BTreeMap<String, StreamComponents>,
@@ -521,8 +511,6 @@ fn a_pending_move_of_a_derived_occurrence_carries_an_occurrence_with_a_table() {
     let path = record(&mut carriers, FIRST, &[module], moved());
     let id = instance(&carriers, &[FIRST, u32::try_from(sub).unwrap()]);
     let stored = pose(EYE, [9.0, 9.0, 9.0]);
-    // Both tables state the captured position: the sub-module at its stored
-    // placement inside the placement of the derive.
     let captured = pose(EYE, [16.0, 9.0, 9.0]);
     let tables = [
         (&[module][..], first_placement()),

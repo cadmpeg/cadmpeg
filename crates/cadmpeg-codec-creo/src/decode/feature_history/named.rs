@@ -82,11 +82,6 @@ pub(in super::super) fn named_operation_with(
     .map(Some)
 }
 
-/// Resolve a named definition before consulting its schema class.
-/// Generic material labels also require an admitted procedural family.
-///
-/// Every answer here comes from the name and the scan, so the function has no
-/// failure of its own; `None` means the name establishes nothing.
 fn name_only_operation(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     scan: &ContainerScan,
@@ -264,8 +259,6 @@ pub(super) fn revolve_operation(
         feature_id,
         full_turn,
     )?;
-    // A partial angle is stated only beside an unread axis: the sense of an
-    // axis would fix the direction of the angle, which no record states.
     let angle = full_turn.or_else(|| {
         if axis.is_some() {
             return None;

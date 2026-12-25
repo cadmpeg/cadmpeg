@@ -33,7 +33,6 @@ fn count(losses: &[LossNote], code: IronCadLossCode) -> usize {
     losses.iter().filter(|loss| loss.code == code).count()
 }
 
-/// Binds `scene` by rank and places it.
 fn ranked(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
@@ -48,7 +47,6 @@ fn ranked(
     super::place(ctx, ir, results, scene, &places, tree, losses).unwrap()
 }
 
-/// A part pair: a feature record inside a node, then the result record.
 fn part(feature: &[u8], result: &[u8]) -> Vec<u8> {
     node(&[
         node(&[node(&[node(&[])]), record(ACIS, feature)]),
@@ -108,8 +106,6 @@ fn result_records_of_two_parts_keep_disjoint_identities() {
     );
 }
 
-/// The decode of the `bodies` and `losses` that `classified` read from
-/// `payload`, with no scene.
 fn transferred(payload: &[u8], bodies: Bodies<'_>, losses: Vec<LossNote>) -> Decoded {
     let arena = DecodeArena::new();
     let policy = DecodePolicy::default();
@@ -126,7 +122,6 @@ fn transferred(payload: &[u8], bodies: Bodies<'_>, losses: Vec<LossNote>) -> Dec
     .unwrap()
 }
 
-/// The messages of the losses that report an unreadable part record.
 fn unreadable_charges(decoded: &Decoded) -> Vec<&str> {
     decoded
         .body
@@ -137,8 +132,6 @@ fn unreadable_charges(decoded: &Decoded) -> Vec<&str> {
         .collect()
 }
 
-/// The give-up loss of `bodies`' one given-up part, after the transfer
-/// commits it, and the bytes its stub retains.
 fn given_up(payload: &[u8], bodies: Bodies, losses: Vec<LossNote>) -> (LossNote, Vec<u8>) {
     let [part] = bodies.given_up.as_slice() else {
         panic!("one given-up part");
@@ -291,7 +284,6 @@ const PARASOLID: u32 = 0x8000_0002;
 
 const CREATED: &str = ": TRANSMIT FILE created by modeller version 3401176";
 
-/// A Parasolid part pair whose result record is `result`.
 fn parasolid_part(result: &[u8]) -> Vec<u8> {
     node(&[
         node(&[
@@ -302,8 +294,6 @@ fn parasolid_part(result: &[u8]) -> Vec<u8> {
     ])
 }
 
-/// Classifies a Parasolid part pair whose result record is `result`, and
-/// asserts that the result record is given up as undecoded.
 fn assert_parasolid_result_given_up(result: &[u8]) {
     let payload = parasolid_part(result);
     let (bodies, losses) = classified(&payload);
@@ -410,7 +400,6 @@ fn a_sole_result_record_gives_up_its_withheld_face_under_the_unqualified_id() {
     );
 }
 
-/// A part or assembly record translated by `z` millimetres.
 fn scene_record(name: &str, has_features: bool, z: f64) -> crate::placement::SceneRecord {
     use crate::placement::Role;
     crate::placement::SceneRecord {
@@ -488,9 +477,6 @@ fn every_value_that_no_field_states_is_an_attribute() {
     );
 }
 
-/// Places the parts `a` and `b` and the assembly record `asm` with the tree
-/// assemblies `tree_assemblies`; `b` lies in the assembly at index
-/// `b_assembly`.
 fn placed_scene(
     tree_assemblies: &[crate::tree::Assembly],
     b_assembly: Option<usize>,

@@ -867,7 +867,6 @@ fn decode_attaches_generated_pcurve_to_its_coedge() {
     assert!(report.is_ok(), "validation findings: {:?}", report.findings);
 }
 
-/// Assert that no loss gives up an explicit pcurve reference.
 #[track_caller]
 fn assert_no_pcurve_reference_loss(result: &cadmpeg_ir::codec::DecodeResult) {
     assert!(result
@@ -877,8 +876,6 @@ fn assert_no_pcurve_reference_loss(result: &cadmpeg_ir::codec::DecodeResult) {
         .all(|loss| !loss.message.contains("explicit UV pcurve reference")));
 }
 
-/// Assert that the one pcurve binds one coedge and that its reference is not
-/// given up.
 #[track_caller]
 fn assert_one_bound_pcurve(result: &cadmpeg_ir::codec::DecodeResult) {
     assert_eq!(result.ir().geometry.pcurves.len(), 1);
@@ -939,7 +936,6 @@ fn unique_bs2_intcurve_role_is_its_ref_pcurve_carrier() {
     }
 }
 
-/// The first pole of the first pcurve that `smbh` decodes to.
 #[track_caller]
 fn first_pcurve_pole(smbh: &[u8], context: &str) -> Option<cadmpeg_ir::math::Point2> {
     let result = decode_smbh(smbh, context);

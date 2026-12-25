@@ -5,27 +5,16 @@ use serde::ser::SerializeStruct;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::collections::{btree_map::Entry, BTreeMap};
 
-/// Loss kind for an omitted tolerant-coedge use curve with decreasing endpoints.
 pub(crate) const INVALID_USE_CURVE_INTERVAL: &str = "tcoedge-use-curve-invalid-interval";
 
-/// Loss kind for a tolerant coedge of save format 213 or 215, whose extension layout
-/// is unsettled: the decoder reads no extension field and keeps the parameter
-/// interval.
 pub(crate) const TCOEDGE_EXTENSION_UNSETTLED: &str = "tcoedge-extension-unsettled";
 
-/// Loss kind for a tolerant coedge whose extension fields are not read because
-/// its save format states no settled layout or the stored fields do not match
-/// it: the decoder keeps the parameter interval and reports the tail.
 pub(crate) const TCOEDGE_EXTENSION_TAIL_UNREAD: &str = "tcoedge-extension-tail-unread";
 
-/// Loss kind for a tolerant edge whose tolerance is not positive and finite.
 pub(crate) const TEDGE_TOLERANCE_UNRESOLVED: &str = "tedge-tolerance-unresolved";
 
-/// Loss kind for a surface construction that is not typed and whose solved
-/// cache is read.
 pub(crate) const CACHED_SURFACE_UNTYPED: &str = "cached-procedural-surface-untyped";
 
-/// Loss kind for a blend construction that is read without its native fields.
 pub(crate) const SURFACE_FIELDS_UNPROJECTED: &str = "procedural-surface-fields-unprojected";
 
 /// Counts used to construct the B-rep loss report.
@@ -335,7 +324,6 @@ impl<'de> Deserialize<'de> for Stats {
 mod tests {
     use super::Stats;
 
-    /// One stats document whose `missing_face_surface_kinds` map is `kinds`.
     fn document(kinds: &str) -> String {
         format!(
             "{{\"missing_face_surfaces\":3,\
@@ -349,10 +337,6 @@ mod tests {
         )
     }
 
-    /// A restated kind key is refused by name while the map is read. The sum
-    /// check that follows sees only the map the document states, so a count
-    /// lost to a duplicate key cannot balance the total it belongs to: the
-    /// restated document below sums to the stated total and is still refused.
     #[test]
     fn a_restated_stats_kind_key_is_refused_by_name() {
         let read: Stats = serde_json::from_str(&document("{\"cone\":1,\"plane\":2}"))

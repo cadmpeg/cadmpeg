@@ -6,10 +6,8 @@ use crate::test_support::{indexed_header, lp_utf16, push_marked_reference};
 
 const JOINT: u32 = 29;
 const SCOPE: u32 = 30;
-/// The end of the scope frame of [`DesignParameterScope::empty`].
 const SCOPE_END: usize = 128;
 
-/// The header, the zero run, two parents, and an empty property block.
 fn head(record: u32) -> Vec<u8> {
     let mut bytes = Vec::new();
     indexed_header(&mut bytes, *b"331", record);
@@ -24,7 +22,6 @@ fn head(record: u32) -> Vec<u8> {
     bytes
 }
 
-/// The name, a zero byte, and the reference to a joint list or a null one.
 fn tail(bytes: &mut Vec<u8>, name: &str, listed: bool) {
     lp_utf16(bytes, name);
     bytes.push(0);
@@ -55,7 +52,6 @@ const SECOND_REVOLUTE: Joint<'_> = Joint {
     listed: true,
 };
 
-/// A joint record with two identity connectors, and the header after it.
 fn joint_record(joint: Joint<'_>) -> Vec<u8> {
     let mut bytes = head(JOINT);
     if joint.version < 5 {
@@ -105,7 +101,6 @@ fn joint_name(joint: Joint<'_>, kind: DesignFeatureKind) -> Option<DesignItemNam
     read(&bytes, &IndexedRecordOffsets::build(&bytes), &scope, &types)
 }
 
-/// The relation and the ordinal of a name that is not stored.
 fn number(name: Option<DesignItemName>) -> Option<(DesignRelationKind, u32)> {
     match name? {
         DesignItemName::Numbered { relation, ordinal } => Some((relation, ordinal.value)),
@@ -207,15 +202,12 @@ fn an_unknown_code_an_unset_ordinal_and_another_version_name_nothing() {
         }),
         None
     );
-    // Another family reads no joint record.
     assert_eq!(
         joint_name(SECOND_REVOLUTE, DesignFeatureKind::Extrude),
         None
     );
 }
 
-/// A scope frame that ends at [`SCOPE_END`], with these references at their
-/// offsets and `count` relations, then `relation` as record 29.
 fn scope_then(count: Option<u32>, references: &[(usize, u32)], relation: &[u8]) -> Vec<u8> {
     let mut bytes = Vec::new();
     indexed_header(&mut bytes, *b"256", SCOPE);

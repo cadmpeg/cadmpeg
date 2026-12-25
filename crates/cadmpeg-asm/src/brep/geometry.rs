@@ -36,7 +36,6 @@ const EPS_GEOMETRY_RATIONAL_FOUR_ARC_CIRCLE_E10: f64 = 1.0e-10;
 const EPS_GEOMETRY_REDUCE_HOMOGENEOUS_BEZIER_TO_QUADRATIC_E10: f64 = 1.0e-10;
 const EPS_GEOMETRY_CLAMP_EDGE_RANGES_TO_CARRIER_DOMAINS_E9: f64 = 1.0e-9;
 
-/// Ordered typed values pulled from a carrier record's payload on the stack.
 pub(in crate::brep) struct Carrier {
     first_position: Option<[f64; 3]>,
     vectors: [[f64; 3]; 2],
@@ -131,13 +130,11 @@ pub(super) fn straight_parameter_scale(rec: &Record) -> f64 {
     norm3(*direction) * explicit
 }
 
-/// Whether a record name heads an analytic surface carrier.
 #[cfg(test)]
 pub(super) fn is_analytic_surface(head: &str) -> bool {
     matches!(head, "plane" | "cone" | "sphere" | "torus")
 }
 
-/// Whether a record name heads an analytic curve carrier.
 #[cfg(test)]
 pub(super) fn is_analytic_curve(head: &str) -> bool {
     matches!(head, "straight" | "ellipse" | "degenerate_curve")
@@ -188,11 +185,6 @@ pub fn decode_surface(rec: &Record) -> Option<(SolvedSurfaceGeometry, bool)> {
     }
 }
 
-/// The vertex record's point reference. The modern layout stores the
-/// endpoint-index integer at chunk 4 and the point at chunk 5; the
-/// save-format 700 layout stores no endpoint index and the point at chunk 4.
-/// A modern record always carries the integer, so the legacy branch is
-/// unreachable for it.
 pub(super) fn vertex_point_ref(record: &Record) -> Option<i64> {
     match record.chunk(4) {
         Some(Token::Long(_)) => record.ref_at(5),
@@ -200,9 +192,6 @@ pub(super) fn vertex_point_ref(record: &Record) -> Option<i64> {
     }
 }
 
-/// The coedge record's pcurve reference: chunk 10 after the reserved integer
-/// in the modern layout, chunk 9 in the save-format 700 layout that stores
-/// no reserved integer.
 pub(crate) fn coedge_pcurve_ref(record: &Record) -> Option<i64> {
     match record.chunk(9) {
         Some(Token::Long(_)) => record.ref_at(10),
@@ -214,7 +203,6 @@ pub(super) fn is_edge_record(record: &Record) -> bool {
     matches!(record.head(), "edge" | "tedge")
 }
 
-/// How the extension fields of a tolerant coedge end.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum ExtensionTail {
     /// A LONG zero terminates the extension fields (save format 225 and later).
@@ -223,11 +211,6 @@ pub(super) enum ExtensionTail {
     RecordEnd,
 }
 
-/// The extension fields that follow a tolerant coedge's parameter interval.
-///
-/// `base` is the chunk index of the leading nullable reference; the selector
-/// and the embedded curve follow it. `tail` selects the terminating form the
-/// save format writes.
 pub(super) fn tolerant_coedge_extension(
     record: &Record,
     base: usize,
@@ -254,9 +237,6 @@ pub(super) fn tolerant_coedge_extension(
             if !matches!(record.chunk(base + 3), Some(Token::SubtypeOpen)) {
                 return None;
             }
-            // Raw index of the subtype open: the payload identifiers inside
-            // the embedded scope are not chunks, and the serialized token
-            // count below is defined over the value tokens alone.
             let open = record
                 .tokens
                 .iter()
@@ -280,9 +260,6 @@ pub(super) fn tolerant_coedge_extension(
                 }
             }
             let close = close?;
-            // Suffix in chunk space: a record can end with payload
-            // identifiers (`null_curve` placeholders for absent curve slots),
-            // which are not fields of the extension.
             let mut suffix = record
                 .tokens
                 .get(close + 1..)?
@@ -350,11 +327,6 @@ pub(super) fn tolerant_coedge_extension(
     }
 }
 
-/// Whether a record head belongs to the topology or geometry vocabulary.
-///
-/// Carrier heads remain known even when no active topology references that
-/// particular record. Reachability determines transfer; it does not turn an
-/// unreferenced carrier into an application/refinement record.
 #[cfg(test)]
 pub(super) fn is_known_record_head(head: &str) -> bool {
     matches!(
@@ -377,20 +349,10 @@ pub(super) fn is_known_record_head(head: &str) -> bool {
         || matches!(head, "spline" | "intcurve" | "pcurve")
 }
 
-/// Whether a record of `name` marks the end of the solved records, so that it
-/// states nothing about the model.
 pub(super) fn is_stream_delimiter(name: &str) -> bool {
     crate::sab::Boundary::of(&[name]).is_some()
 }
 
-/// The interval that a coedge of `sense` states on its pcurve, from the start
-/// of the coedge to its end.
-///
-/// A pcurve runs with its coedge: its parameter is that of the edge on a forward
-/// coedge and the negated one on a reversed coedge. A reversed wrapper negates
-/// the stored parameter once more. A pcurve whose active knot domain holds only
-/// the interval of the other sign is stored on that sign, and a pcurve that
-/// holds neither serves whole.
 pub(super) fn coedge_pcurve_interval(
     pcurve: &cadmpeg_ir::geometry::pcurve::PcurveNurbs,
     edge: Option<&Record>,
@@ -442,8 +404,6 @@ pub(super) fn coedge_pcurve_interval(
     )
 }
 
-/// Index of the start of a tolerant coedge's parameter interval: chunk 11
-/// after the reserved integer in the modern layout, chunk 10 without it.
 pub(super) fn tolerant_coedge_parameter_start(record: &Record) -> usize {
     match record.chunk(9) {
         Some(Token::Long(_)) => 11,
@@ -451,7 +411,6 @@ pub(super) fn tolerant_coedge_parameter_start(record: &Record) -> usize {
     }
 }
 
-/// The finite parameter interval a tolerant coedge record states.
 pub(super) fn tolerant_coedge_interval(record: &Record) -> Option<[f64; 2]> {
     let start = tolerant_coedge_parameter_start(record);
     match (record.chunk(start), record.chunk(start + 1)) {
@@ -491,8 +450,6 @@ fn decode_curve_carrier(rec: &Record, carrier: &Carrier) -> Option<CurveGeometry
     }
 }
 
-/// The curve an edge record references and the sense in which it runs on
-/// that curve.
 pub(crate) fn edge_curve_sense(record: &Record) -> Option<(i64, Sense)> {
     if !is_edge_record(record) {
         return None;
@@ -500,9 +457,6 @@ pub(crate) fn edge_curve_sense(record: &Record) -> Option<(i64, Sense)> {
     Some((record.ref_at(8)?, sense_at(record, 9)))
 }
 
-/// Whether the decoder reversed the cache of curve record `curve` an odd
-/// number of times: once for its record sense, and once more when every edge
-/// that uses it runs against it.
 pub(crate) fn curve_senses(records: &[Record]) -> super::FastMap<i64, u8> {
     let mut senses = super::FastMap::default();
     for (index, sense) in records.iter().filter_map(edge_curve_sense) {
@@ -531,9 +485,6 @@ pub(super) fn sense_at(rec: &Record, i: usize) -> Sense {
 /// negates the cache parameterization (`C(t) = cache(-t)`), and a reversed
 /// spline surface flips the cache normal.
 pub fn record_reversed(rec: &Record) -> bool {
-    // Adjacency in chunk space: a freestanding payload identifier (e.g. the
-    // embedded curve's type name) can sit between value tokens without
-    // separating the sense bit from the scope it precedes.
     let mut previous: Option<&Token> = None;
     rec.chunks()
         .find_map(|token| {
@@ -547,16 +498,10 @@ pub fn record_reversed(rec: &Record) -> bool {
             previous = Some(token);
             result
         })
-        .or_else(|| {
-            // A plain `intcurve` companion has no subtype scope after its
-            // base header; its sense remains the fourth payload value.
-            (rec.head() == "intcurve").then(|| matches!(rec.chunk(3), Some(Token::True)))
-        })
+        .or_else(|| (rec.head() == "intcurve").then(|| matches!(rec.chunk(3), Some(Token::True))))
         .unwrap_or(false)
 }
 
-/// Reverse a curve carrier to its opposite orientation, `C'(t) = C(-t)`.
-/// A carrier without a decoded shape has no orientation and passes through.
 pub(super) fn reverse_curve_geometry(geometry: &mut CurveGeometry) {
     if let CurveGeometry::Solved(curve) = geometry {
         let _unreversed = curve.reverse_parameterization();
@@ -583,8 +528,6 @@ pub(super) fn double_at(rec: &Record, i: usize) -> Option<f64> {
 }
 
 pub(super) fn pcurve_uv_offset(rec: &Record) -> Option<[f64; 2]> {
-    // The final two value tokens; a record may end with payload identifiers
-    // (e.g. `null_curve` placeholders), which are not fields.
     let mut values = rec.chunks().rev();
     match (values.next(), values.next()) {
         (Some(Token::Double(dv)), Some(Token::Double(du))) => Some([*du, *dv]),
@@ -596,8 +539,6 @@ pub(super) fn pcurve_inline_tail_flags(rec: &Record) -> Option<[bool; 4]> {
     if !matches!(rec.chunk(3), Some(Token::Long(0))) {
         return None;
     }
-    // End-relative in chunk space: the four booleans precede the final two
-    // value tokens, and trailing payload identifiers are not fields.
     let start = rec.chunks().count().checked_sub(6)?;
     let mut flags = [false; 4];
     for (slot, token) in flags.iter_mut().zip(rec.chunks().skip(start)) {
@@ -633,8 +574,6 @@ pub(super) fn procedural_surface_definition_is_exact_carrier(
             construction.shape,
             EmbeddedScaledCompoundLoftShape::None { .. }
         ),
-        // Tail form `2` stores no solved cache, so every surface block a blend
-        // record holds is a support of its construction.
         DecodedProceduralSurfaceDefinition::Blend {
             native: Some(construction),
             ..
@@ -847,7 +786,6 @@ fn linear_nurbs_spine(
         return None;
     }
     let axis = UnitVector3::normalized(point_vector(origin.get(), farthest.get()))?;
-    // This admits an analytic replacement, not a model-length approximation.
     if curve.control_points().iter().any(|point| {
         let relative = point_vector(origin.get(), point.get());
         let relative = Vector3::new(
@@ -1127,11 +1065,6 @@ pub(super) fn collapsed_edges_dense(
     collapsed
 }
 
-/// Kept edges that collapse to one point: both vertex references name the
-/// same vertex and the curve reference is null or names a `degenerate_curve`.
-///
-/// An undecoded curve also leaves the neutral edge without a carrier, so the
-/// test reads the native curve reference.
 #[cfg(test)]
 pub(super) fn collapsed_edges(
     records: &[impl AsRef<Record>],

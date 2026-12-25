@@ -27,18 +27,12 @@ use cadmpeg_ir::math::Point2;
 
 const STREAM: &str = "f3d:FusionAssetName[Active]/Design1/BulkStream.dat";
 
-/// Member rings of the circles with curve identities 11 and 12 that state no
-/// hole, so that only the curve arrangement places 12 inside 11.
 const ANNULUS: &[(u64, u64, bool)] = &[(11, 0, true), (12, 0, true)];
 
-/// The same rings with 12 flagged as the hole of 11.
 const FLAGGED_ANNULUS: &[(u64, u64, bool)] = &[(11, 0, true), (12, 0, false)];
 
-/// The incidence words of a member whose curve bounds its region once.
 const ONCE: [u32; 3] = [0, 1, 1];
 
-/// The neutral records of the Sketch of each operand: circles of radius 9 and
-/// 2 about one center, so that the radius-2 loop is a hole of the other.
 struct Circles {
     placements: Vec<DesignSketchPlacement>,
     sketches: Vec<Sketch>,
@@ -133,8 +127,6 @@ impl Circles {
     }
 }
 
-/// Sketch-profile operands 100, 200, ... whose region selections each hold
-/// `rings`, and the Sketch of each.
 fn operands(
     count: u32,
     rings: &[(u64, u64, bool)],
@@ -169,7 +161,6 @@ fn section(ordinal: u32) -> DesignConstructionOperandGroup {
     group
 }
 
-/// The Loft scope 7 with a section group for each operand, bound.
 fn bind_loft(
     count: u32,
     rings: &[(u64, u64, bool)],
@@ -205,8 +196,6 @@ fn bind_loft(
     (bound, groups, sketches)
 }
 
-/// A Face source carrier of scope 7 whose one source pair holds operand 100,
-/// bound.
 fn bind_face(
     rings: &[(u64, u64, bool)],
     incidence: [u32; 3],
@@ -273,8 +262,6 @@ fn bind_face(
     (bound, face, sketches)
 }
 
-/// The curve identities of the outer boundary and of each hole of the one
-/// region of `profile` in `sketch`.
 fn rings(profile: &PlanarProfileRef, sketch: &SketchId) -> (Vec<u64>, Vec<Vec<u64>>) {
     let PlanarProfileRef::SketchRegions {
         sketch: held,
@@ -416,8 +403,6 @@ fn an_extrude_profile_of_several_unflagged_loops_states_why_it_stays_native() {
     );
 }
 
-/// Why a profile group of two members stays native. `selections` are its
-/// curve selections, and the Sketch of the placement is planar or not.
 fn group_reason(
     role: DesignOperandRole,
     selections: &[DesignProfileCurveSelection],

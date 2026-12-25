@@ -12,7 +12,6 @@ use crate::native::{ObjectRecord, PropertyRecord};
 
 type Ordering = Result<(BTreeMap<String, u64>, BTreeSet<String>), String>;
 
-/// Deterministic xorshift sequence.
 struct Random(u64);
 
 impl Random {
@@ -52,8 +51,6 @@ fn object_name(index: usize) -> String {
     format!("Object{index}")
 }
 
-/// Document.xml carrying the declared dependencies, links, expressions and
-/// body membership of `objects`.
 fn generated_document(objects: &[GeneratedObject]) -> String {
     let mut xml = String::new();
     write!(
@@ -139,8 +136,6 @@ fn generated_document(objects: &[GeneratedObject]) -> String {
     xml
 }
 
-/// The persistence graph of `document`, admitted under the session of the
-/// compressed `FCStd` that carries it.
 fn graph(document: &str) -> crate::persistence::Graph {
     let archive = crate::test_support::test_archive::streaming_archive(document);
     crate::test_support::with_service_context(&archive, |ctx| {
@@ -164,8 +159,6 @@ fn owned_ordering(result: Result<(HashMap<&str, u64>, BTreeSet<String>), CodecEr
         .map_err(|error| error.to_string())
 }
 
-/// Ordering of `graph` by [`super::super::feature_ordinals`] and by the
-/// pairwise selection it replaced.
 fn orderings(graph: &crate::persistence::Graph) -> (Ordering, Ordering) {
     let mut properties_by_owner = HashMap::<&str, Vec<&PropertyRecord>>::new();
     for property in &graph.properties {
@@ -211,8 +204,6 @@ fn orderings(graph: &crate::persistence::Graph) -> (Ordering, Ordering) {
     )
 }
 
-/// The selection `feature_ordinals` replaced: each step rescans every
-/// un-emitted object for the earliest ready one.
 fn pairwise_feature_ordinals<'a>(
     objects: &'a [ObjectRecord],
     properties_by_owner: &HashMap<&'a str, Vec<&'a PropertyRecord>>,
@@ -368,8 +359,6 @@ fn design_object_ordering_matches_the_pairwise_selection() {
     assert!(cycles > 10, "only {cycles} cases exercised a cycle");
 }
 
-/// Only the objects of a cycle are in it. The cycle opens at its first object,
-/// and an object that depends on the cycle follows the object it depends on.
 #[test]
 fn a_reader_of_a_cycle_follows_it_and_is_not_in_it() {
     let mut objects = (0..4)
@@ -397,8 +386,6 @@ fn a_reader_of_a_cycle_follows_it_and_is_not_in_it() {
 
 #[test]
 fn design_object_ordering_is_linear_in_a_reverse_dependency_chain() {
-    // Each object declares the next, so the pairwise selection rescans every
-    // remaining object per step: about 2^27 readiness checks.
     const OBJECTS: usize = 1 << 14;
     let objects = (0..OBJECTS)
         .map(|index| {

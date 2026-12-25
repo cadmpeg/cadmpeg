@@ -9,8 +9,6 @@ use crate::test_support::carchive::read_with_classes;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-/// A display dimension with one identifier and `gap` bytes between the identifier and the string: 151 bytes
-/// before the count, the identifier, the gap, an empty `CString`, 132 bytes and two null pointers.
 fn display_dimension(gap: usize) -> Vec<u8> {
     let mut bytes = vec![0; 151];
     bytes.extend(1u32.to_le_bytes());
@@ -89,8 +87,6 @@ fn a_display_dimension_with_the_gap_of_the_other_layout_stops() {
     assert!(after.is_err());
 }
 
-/// A `moDimTolerance_c` body up to its zero bytes: two u32, two f64, a byte `1`, three f64, two
-/// empty `CString` values, a byte, u32 `1`, a byte `1` and three f64.
 fn tolerance_body() -> Vec<u8> {
     let mut bytes = vec![0; 8];
     bytes.extend(0.0_f64.to_le_bytes());
@@ -109,7 +105,6 @@ fn tolerance_body() -> Vec<u8> {
     bytes
 }
 
-/// The identifier a parameter's trailer holds after its tolerance.
 const TOLERANCE_NEXT: [u8; 4] = [0x14, 0, 0, 0];
 
 #[test]
@@ -223,8 +218,6 @@ fn a_dimension_handle_of_the_other_layout_stops() {
     assert!(matches!(after, Err(Stop::Bad(_))));
 }
 
-/// The placement block of a dimension that shows a back-referenced parameter: four empty `CString` values, 262 bytes,
-/// an empty value, 40 bytes and an empty value.
 fn feature_dimension_placement() -> Vec<u8> {
     let mut bytes = Vec::new();
     for _ in 0..4 {
@@ -256,14 +249,12 @@ fn a_class_tag_lookalike_before_the_placement_block_of_a_feature_dimension_takes
     });
 }
 
-/// Runs `late_unit_words_end` over `bytes`.
 fn late_end(bytes: &[u8]) -> Option<usize> {
     read_with(bytes, None, |reader| {
         super::super::dimension::late_unit_words_end(reader)
     })
 }
 
-/// `zeros` zero bytes, the three u16 `words`, ten zero bytes and an empty `CString`.
 fn late_words(zeros: usize, words: [u16; 3]) -> Vec<u8> {
     let mut bytes = vec![0; zeros];
     for word in words {

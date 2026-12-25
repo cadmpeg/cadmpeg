@@ -44,7 +44,6 @@ impl Serialize for FeaturePointConstructionScalarLane {
     }
 }
 
-/// Physical positions of the preceding block tail and the target block.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct PointScalarPositions {
     first_source_offset: u64,

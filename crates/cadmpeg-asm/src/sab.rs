@@ -50,7 +50,6 @@ pub(crate) fn exact_identifier_at(bytes: &[u8], at: usize, expected: &str) -> bo
         && payload.get(..usize::from(length)) == Some(expected.as_bytes())
 }
 
-/// The record that closes the solved partition of a binary stream.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Boundary {
     /// The first record of the construction history: the
@@ -62,8 +61,6 @@ pub(crate) enum Boundary {
 }
 
 impl Boundary {
-    /// The boundary that a record with the name chain `parts` marks. The names
-    /// are stored as one identifier or as one identifier per word.
     pub(crate) fn of<W: AsRef<[u8]>>(parts: &[W]) -> Option<Self> {
         let named = |name: &&[u8]| match parts {
             [whole] => whole.as_ref() == *name,
@@ -85,7 +82,6 @@ const HISTORY_PREAMBLES: [&[u8]; 2] = [b"Begin-of-ACIS-History-Data", b"Begin-of
 /// The names of the record that ends the stream.
 const DATA_ENDS: [&[u8]; 2] = [b"End-of-ACIS-data", b"End-of-ASM-data"];
 
-/// Number of words in the longest name chain that [`Boundary::of`] knows.
 const BOUNDARY_WORDS: usize = 5;
 
 enum SkippedToken<'a> {
@@ -165,9 +161,6 @@ fn skip_sab_token(
     Some(out)
 }
 
-/// Offset of the first construction-history record, found from record
-/// boundaries and names without constructing a record table. String payloads
-/// can store the same bytes as a name, so a byte search does not find it.
 pub(crate) fn scan_history_boundary(
     bytes: &[u8],
     start: usize,
@@ -611,8 +604,6 @@ impl TokenSlice {
         flags
     }
 
-    /// Build a [`TokenSlice`] referencing `[start..start + len]` inside `slab`
-    /// with precomputed `flags`.
     #[must_use]
     pub(crate) fn from_slab_parts(slab: Arc<[Token]>, start: u32, len: u32, flags: u8) -> Self {
         Self {
@@ -1121,7 +1112,6 @@ fn windows_1252(byte: u8) -> char {
     }
 }
 
-/// Tag that ends a record.
 const TERMINATOR_TAG: u8 = 0x11;
 
 /// Class identifier of the untagged naming block (asm.md §2.5).
@@ -1366,15 +1356,6 @@ impl ExtendedBaseRemoval {
     }
 }
 
-/// Rewrite records of a save format with the extended entity base to the base
-/// the shared decoders read: entity id, then pattern reference. Returns what
-/// it removed, for the caller to report.
-///
-/// A record qualifies when it is not an attribute record (attribute records
-/// keep their stored form) and its first four values are the extended base: a
-/// reference, two integers and a reference. The second integer is removed. A
-/// `body` record then also stores one integer before its first-lump reference,
-/// which is removed too.
 fn normalize_extended_base(records: &mut [Record]) -> ExtendedBaseRemoval {
     let mut removed = ExtendedBaseRemoval::default();
     for record in records {
@@ -1425,15 +1406,12 @@ fn normalize_extended_base(records: &mut [Record]) -> ExtendedBaseRemoval {
     removed
 }
 
-/// Identifier intern table of a stream that writes `name%<u32 LE>` for the
-/// first use of an identifier and `%<u32 LE>` for each later use.
 struct NameTable<'a> {
     enabled: bool,
     entries: crate::brep::FastMap<u32, &'a str>,
 }
 
 impl<'a> NameTable<'a> {
-    /// The identifier text with its table suffix resolved.
     fn resolve(&mut self, raw: RawIdent<'a>, offset: usize) -> Result<&'a str, StreamError> {
         if !self.enabled {
             return raw.text();
@@ -1717,7 +1695,6 @@ pub fn frame_history(
     .map(|framed| framed.records)
 }
 
-/// Where one framing pass stops. Every pass stops at a `delta_state` record.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Extent {
     /// At the limit, which follows the `0x11` terminator of the last record.
@@ -1728,7 +1705,6 @@ enum Extent {
     Solved,
 }
 
-/// How one framing pass treats the stream end and identifiers.
 #[derive(Clone, Copy)]
 struct FrameMode {
     extent: Extent,
@@ -1736,7 +1712,6 @@ struct FrameMode {
     intern_names: bool,
 }
 
-/// The records of one framing pass.
 struct Framed {
     records: Vec<Record>,
     /// Offset of the first byte that the pass left unread.
@@ -2823,7 +2798,6 @@ mod tests {
         );
     }
 
-    /// The solved records of a bare ACIS record stream of `save_format`.
     fn solved(save_format: u32, bytes: &[u8]) -> Result<super::SolvedPartition, StreamFailure> {
         let arena = DecodeArena::new();
         let (ctx, _) = DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::service())
@@ -3003,8 +2977,6 @@ mod tests {
         assert_eq!(records[0].len, bytes.len());
     }
 
-    /// A `kernel` history section marker followed by the record `name` with
-    /// `references`, and the offset of that record.
     fn marked_history_record(kernel: &str, name: &str, references: &[i64]) -> (Vec<u8>, usize) {
         let mut bytes = Vec::new();
         for part in ["End", "of", kernel, "History"] {
@@ -3142,26 +3114,23 @@ mod tests {
 
     #[test]
     fn payload_identifiers_are_retained_and_skipped_by_chunk_indexing() {
-        // spline record shape: one value, a named subtype scope wrapping one
-        // double, then one trailing value.
         let mut bytes = vec![0x0d, 6];
         bytes.extend_from_slice(b"spline");
-        bytes.push(0x0a); // chunk 0
+        bytes.push(0x0a);
         bytes.push(0x0f); // chunk 1: subtype open
         bytes.extend_from_slice(&[0x0e, 4]);
         bytes.extend_from_slice(b"full"); // payload sub-identifier
         bytes.extend_from_slice(&[0x0d, 4]);
         bytes.extend_from_slice(b"nubs"); // payload identifier
-        bytes.push(0x06); // chunk 2
+        bytes.push(0x06);
         bytes.extend_from_slice(&1.5f64.to_le_bytes());
         bytes.push(0x10); // chunk 3: subtype close
-        bytes.push(0x0b); // chunk 4
+        bytes.push(0x0b);
         bytes.push(0x11);
 
         let records = frame(&bytes, 0, bytes.len(), RefWidth::Eight).expect("named subtype");
         assert_eq!(records.len(), 1);
         let record = &records[0];
-        // The token stream is faithful: the subtype's name chain is present.
         assert_eq!(
             &*record.tokens,
             [
@@ -3174,7 +3143,6 @@ mod tests {
                 super::Token::False,
             ]
         );
-        // Chunk indexing is defined over value tokens and skips the names.
         assert_eq!(record.chunk(0), Some(&super::Token::True));
         assert_eq!(record.chunk(1), Some(&super::Token::SubtypeOpen));
         assert_eq!(record.chunk(2), Some(&super::Token::Double(1.5)));
@@ -3314,7 +3282,6 @@ mod tests {
 
     #[test]
     fn binary_payload_strings_fall_back_to_windows_1252() {
-        // "Grün" as German Inventor writes an appearance name: 0xFC is ü in Windows-1252
         for tag in [0x07, 0x08, 0x09, 0x12] {
             let mut bytes = vec![0x0d, 4, b'e', b'd', b'g', b'e', tag];
             match tag {
@@ -3349,7 +3316,6 @@ mod tests {
         }
     }
 
-    /// Appends each integer field as its tag and its value in the record width.
     fn push_ints(bytes: &mut Vec<u8>, ref_width: RefWidth, fields: &[(u8, i64)]) {
         for &(tag, value) in fields {
             bytes.push(tag);
@@ -3364,7 +3330,6 @@ mod tests {
         }
     }
 
-    /// Appends each position or vector as its tag and three values.
     fn push_triples(bytes: &mut Vec<u8>, fields: &[(u8, [f64; 3])]) {
         for &(tag, values) in fields {
             bytes.push(tag);
@@ -3374,13 +3339,11 @@ mod tests {
         }
     }
 
-    /// Appends one name part with its tag and length.
     fn push_name(bytes: &mut Vec<u8>, tag: u8, name: &str) {
         bytes.extend_from_slice(&[tag, u8::try_from(name.len()).expect("short name")]);
         bytes.extend_from_slice(name.as_bytes());
     }
 
-    /// The names and the attribute, ID, and owner fields of a `kind-base` record.
     fn geometry_head(kind: &str, base: &str, ref_width: RefWidth) -> Vec<u8> {
         let mut bytes = Vec::new();
         push_name(&mut bytes, 0x0e, kind);
@@ -3389,7 +3352,6 @@ mod tests {
         bytes
     }
 
-    /// The name and the integer fields of a record with a one-part name.
     fn record_head(name: &str, ref_width: RefWidth, fields: &[(u8, i64)]) -> Vec<u8> {
         let mut bytes = Vec::new();
         push_name(&mut bytes, 0x0d, name);
@@ -3597,8 +3559,6 @@ mod tests {
                 (0x0c, 11),
             ],
         );
-        // The fixture writes two `-1` sentinels, the evaluated tolerance, and
-        // integer 0.
         push_doubles(&mut bytes, &[-1.0, -1.0, 0.001]);
         push_ints(&mut bytes, ref_width, &[(0x04, 0)]);
         bytes.push(0x11);
@@ -3724,7 +3684,6 @@ mod tests {
         }
     }
 
-    /// Asserts the payload field tags of the record that `generate` writes, at both widths.
     fn assert_payload_tags(generate: fn(RefWidth) -> Vec<u8>, name: &str, fields: &[(usize, u8)]) {
         for ref_width in [RefWidth::Four, RefWidth::Eight] {
             let bytes = generate(ref_width);
@@ -3996,7 +3955,6 @@ mod tests {
 
     #[test]
     fn name_table_indexes_that_are_not_utf8_resolve() {
-        // 0x80 is a continuation byte, and 0xa1 0xc3 0x28 0xa0 is not UTF-8 in any position.
         for index in [[0x80, 0, 0, 0], [0xa1, 0xc3, 0x28, 0xa0], [0xff; 4]] {
             let mut bytes = interned_record("shell", index);
             bytes.extend(interned_record("", index));
@@ -4011,11 +3969,9 @@ mod tests {
         let undefined = interned_record("", [0x80, 0, 0, 0]);
         let error = frame_interned(&undefined, true).expect_err("undefined entry");
         assert!(format!("{error:?}").contains("undefined name-table entry 128"));
-        // The name part before the suffix stays strict UTF-8.
         let bad_name = vec![0x0d, 7, 0xff, 0xfe, b'%', 0x80, 0, 0, 0, 0x11];
         let error = frame_interned(&bad_name, true).expect_err("name is not UTF-8");
         assert!(format!("{error:?}").contains("not valid UTF-8"));
-        // A stream without the table reads the whole identifier as text.
         let plain = interned_record("shell", [0x80, 0, 0, 0]);
         let error = frame_interned(&plain, false).expect_err("no table, raw suffix");
         assert!(format!("{error:?}").contains("not valid UTF-8"));
@@ -4048,7 +4004,6 @@ mod tests {
             extended("body", vec![Token::Long(88), reference(2)]),
             extended("face", vec![reference(3)]),
             attribute.clone(),
-            // The third value is a reference: the record has no extended base.
             record(
                 0,
                 "point",
@@ -4143,7 +4098,6 @@ mod tests {
         out
     }
 
-    /// One identifier token with its name-table index.
     fn name(tag: u8, text: &str, id: u32) -> Vec<u8> {
         let mut out = vec![tag, u8::try_from(text.len() + 5).expect("short name")];
         out.extend_from_slice(text.as_bytes());
@@ -4152,16 +4106,12 @@ mod tests {
         out
     }
 
-    /// The extended entity base: attribute, entity id, extension integer,
-    /// pattern reference.
     fn extended_base() -> Vec<u8> {
         [reference(-1), long(-1), long(-1), reference(-1)].concat()
     }
 
     const END_OF_ACIS_DATA: &[u8] = b"\x0d\x10End-of-ACIS-data";
 
-    /// A body, two lumps (the second repeats the interned name), and the end
-    /// record.
     fn interned_stream() -> Vec<u8> {
         let mut out = name(0x0d, "body", 1);
         out.extend(extended_base());
@@ -4227,8 +4177,6 @@ mod tests {
         assert_eq!(framed.unread(), Some(history));
     }
 
-    /// The preamble of either branch starts the history, in one identifier or
-    /// one per word, also when the header declares no history.
     #[test]
     fn a_history_preamble_ends_the_solved_records() {
         for branch in ["ACIS", "ASM"] {
@@ -4321,8 +4269,6 @@ mod tests {
                 buf.extend_from_slice(&le[..ref_width.bytes()]);
             };
 
-            // Record 0: single-part name, shallow depth 1 then depth 3, with a large token payload
-            // that triggers the hoisted buffer capacity shrink path.
             bytes.extend_from_slice(b"\x0d\x04face");
             bytes.extend_from_slice(b"\x0f\x0d\x01a\x10");
             bytes.extend_from_slice(b"\x0f\x0f\x0f\x0d\x01b\x10\x10\x10");
@@ -4331,7 +4277,6 @@ mod tests {
             }
             bytes.push(0x11);
 
-            // Record 1: hyphenated name, untagged naming block before terminator, depth 2.
             bytes.extend_from_slice(b"\x0e\x06custom\x0d\x06attrib");
             bytes.extend_from_slice(b"\x0f\x0f\x0d\x01c\x10\x10");
             bytes.extend_from_slice(&[0x00, 0x00, 0x00, 0x00]);
@@ -4350,7 +4295,6 @@ mod tests {
             assert_eq!(framed[1].name, "custom-attrib");
             assert!(framed[0].tokens.len() > 4200);
 
-            // Peak depth below max (2 < 3) must refuse at exact depth 3 opening.
             let mut tight = *ctx.policy();
             tight.limits.max_recursion_depth = 2;
             let tight_arena = DecodeArena::new();
@@ -4373,7 +4317,6 @@ mod tests {
             buf.push(tag);
             buf.extend_from_slice(&v.to_le_bytes());
         };
-        // Frame 500 records of 10 int tokens each (= 5000 tokens, crossing SLAB_CHUNK_TOKENS = 4096).
         for rec in 0..500_i32 {
             bytes.extend_from_slice(b"\x0d\x04face");
             for k in 0..10_i32 {
@@ -4394,7 +4337,6 @@ mod tests {
         assert_eq!(framed[0].chunk(9), Some(&Token::Long(9)));
         assert_eq!(framed[499].chunk(9), Some(&Token::Long(4999)));
 
-        // Records within the first slab share an Arc<[Token]>, while records past 4096 move to a new slab.
         assert!(std::sync::Arc::ptr_eq(
             &framed[0].tokens.slab,
             &framed[408].tokens.slab
@@ -4404,7 +4346,6 @@ mod tests {
             &framed[499].tokens.slab
         ));
 
-        // Mutating record 0 via with_mut detaches only record 0 and recomputes flags.
         framed[0].tokens.with_mut(|slice| {
             slice[0] = Token::Ref(7);
             slice[1] = Token::Ident("nurbs".into());
@@ -4417,7 +4358,6 @@ mod tests {
         assert_eq!(framed[0].chunk_len(), 9);
         assert_eq!(framed[0].chunk(0), Some(&Token::Ref(7)));
         assert_eq!(framed[0].chunk(1), Some(&Token::Long(2)));
-        // Sibling record 1 remains unchanged on the original slab.
         assert!(framed[1].tokens.has_flat_chunks());
         assert!(!framed[1].tokens.has_ref());
         assert_eq!(framed[1].chunk(0), Some(&Token::Long(10)));
@@ -4452,7 +4392,6 @@ mod tests {
             vec![0x17; 9],
             vec![0x18],
         ];
-        // Include negative 0x09/0x12 lengths and truncated payloads.
         samples.push(vec![0x09, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff]);
         samples.push(vec![0x12, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff]);
         samples.push(vec![0x13; 10]);

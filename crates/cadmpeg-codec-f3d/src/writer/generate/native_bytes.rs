@@ -29,8 +29,6 @@ pub(super) fn native_curve_base(bytes: &mut Vec<u8>, kind: &str) -> Result<(), C
     Ok(())
 }
 
-/// An `intcurve` record head and its record-level sense: `reversed` states
-/// the curve as the reverse of its cache, `C(t) = cache(-t)`.
 pub(super) fn native_intcurve_base(bytes: &mut Vec<u8>, reversed: bool) -> Result<(), CodecError> {
     native_curve_base(bytes, "intcurve")?;
     bytes.push(native_bool(reversed));

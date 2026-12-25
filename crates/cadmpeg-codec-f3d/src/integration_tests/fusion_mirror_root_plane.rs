@@ -32,8 +32,6 @@ fn a_mirror_across_a_root_plane_states_the_plane_in_its_own_component() {
             .as_f64()
             .unwrap_or_else(|| panic!("{mirror} {losses:#?}"))
     };
-    // Fusion reads the seed at x = 0 to 20 mm and the copy at x = 80 to
-    // 100 mm in the component, with equal y and z.
     let middle = f64::midpoint(0.0, 100.0);
     assert!(
         (number("origin", "x") - middle).abs() < EPS_PLANE,

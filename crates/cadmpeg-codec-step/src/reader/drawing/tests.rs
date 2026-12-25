@@ -12,7 +12,6 @@ use crate::test_support::exchange::decode_inline;
 use crate::test_support::has_loss;
 use crate::test_support::retains_record;
 
-/// Millimetre and degree contexts of the sheet, the view, and the model.
 const UNITS: &str = "#900=(LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.));
 #901=(LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.CENTI.,.METRE.));
 #902=(NAMED_UNIT(*) PLANE_ANGLE_UNIT() SI_UNIT($,.RADIAN.));
@@ -34,7 +33,6 @@ fn definition(drawing: &Drawing) -> serde_json::Value {
     json::to_value(&drawing.definition).expect("definition")
 }
 
-/// The messages of the losses that name what a drawing does not state.
 fn unstated(result: &DecodeResult) -> Vec<&str> {
     cadmpeg_test_support::losses::charged_kind(
         &result.report().losses,
@@ -77,7 +75,6 @@ fn a_drawing_revision_is_a_set_of_its_sheets() {
             ]
         })
     );
-    // A definition with no revision is a set that states none.
     assert_eq!(
         set("step:drawing:drawing_definition#3"),
         cadmpeg_core::json!({"kind": "set", "number": "D-200", "sheets": []})
@@ -122,9 +119,6 @@ fn a_sheet_places_its_views_from_the_lower_left_corner() {
         panic!("two views: {items:?}")
     };
     assert_eq!(front["drawing"], drawing(&result, "Front").id.as_str());
-    // The sheet stores centimetres and the view millimetres: the target is
-    // at (110, 70) mm, the view's origin lies 10 mm below the mapped point,
-    // turned a quarter, and the sheet's corner is at (10, 20) mm.
     let position = front["position"].as_array().expect("position");
     for (value, expected) in position.iter().zip([110.0, 50.0]) {
         assert!(
@@ -136,14 +130,12 @@ fn a_sheet_places_its_views_from_the_lower_left_corner() {
         (front["rotation"].as_f64().expect("rotation") - std::f64::consts::FRAC_PI_2).abs()
             < 1.0e-12
     );
-    // A view the sheet lists itself has no position.
     assert_eq!(
         *direct,
         cadmpeg_core::json!({"drawing": drawing(&result, "Direct").id.as_str()})
     );
     assert_eq!(drawing(&result, "Direct").visible, Some(false));
     assert_eq!(drawing(&result, "Front").visible, None);
-    // The sheet is in no set, and states its revision.
     assert_eq!(sheet["revision"], "A");
     assert_eq!(unstated(&result), Vec::<&str>::new());
     assert!(!retains_record(result.ir(), "step:data:mapped_item#12"));
@@ -154,8 +146,6 @@ fn a_sheet_places_its_views_from_the_lower_left_corner() {
     assert_valid(result.ir());
 }
 
-/// The position on a sheet of 297 by 210 mm, its corner at (100, 50), of a
-/// view mapped to (110, 70).
 fn placed_view(box_axis: &str, size: &str) -> (DecodeResult, serde_json::Value) {
     let result = decode_inline(&format!(
         "{UNITS}#1=CARTESIAN_POINT('',(100.,50.));
@@ -189,7 +179,6 @@ fn a_position_is_from_the_corner_of_the_assigned_size() {
         );
         assert_eq!(unstated(&result), Vec::<&str>::new());
     }
-    // A box that is turned gives no corner, so nothing says where the view is.
     let (result, sheet) = placed_view("(0.,1.)", size);
     assert_eq!(sheet.get("size"), None);
     assert_eq!(sheet["items"][0].get("position"), None);
@@ -198,7 +187,6 @@ fn a_position_is_from_the_corner_of_the_assigned_size() {
         ["STEP drawing #20 DRAWING_SHEET_REVISION does not state size #5, position of item #12"]
     );
     assert!(retains_record(result.ir(), "step:data:mapped_item#12"));
-    // With no size the sheet's own origin is the corner.
     let (_, sheet) = placed_view("(1.,0.)", "");
     assert_eq!(
         sheet["items"][0]["position"],
@@ -254,9 +242,6 @@ fn what_a_sheet_does_not_state_is_retained_and_named() {
     assert_valid(result.ir());
 }
 
-/// A view whose one camera is `camera`, at scale one to two, with the view
-/// volume `projection`. The eye is at the origin of the view reference system
-/// and looks along its z axis, and the window and the image are centred.
 fn camera_source(camera: &str, projection: &str) -> String {
     format!(
         "{UNITS}#1=CARTESIAN_POINT('',(-5.,-2.5));
@@ -296,7 +281,6 @@ fn camera_view(camera: &str, projection: &str) -> DecodeResult {
     decode_inline(&camera_source(camera, projection))
 }
 
-/// The view of a `CAMERA_MODEL_D3` with each text replaced by the other.
 fn changed_camera_view(
     projection: &str,
     changes: &[(&str, &str)],
@@ -312,15 +296,12 @@ fn changed_camera_view(
     (result, view)
 }
 
-/// An eye in front of the view plane, so that the z axis points to the viewer.
 const EYE_IN_FRONT: (&str, &str) = ("'eye',(0.,0.,0.)", "'eye',(0.,0.,500.)");
 
 #[test]
 fn a_camera_states_the_projection_of_its_view() {
     let result = camera_view("CAMERA_MODEL_D3('',#10,#6)", ".PARALLEL.");
     assert_eq!(unstated(&result), Vec::<&str>::new());
-    // The window is in millimetres and the image in centimetres. The z axis
-    // points from the eye to the model, and the y axis is up.
     assert_eq!(
         definition(drawing(&result, "View")),
         cadmpeg_core::json!({
@@ -375,9 +356,6 @@ fn a_camera_whose_eye_is_on_neither_side_states_no_direction() {
 
 #[test]
 fn the_origin_of_a_view_is_the_model_point_under_it() {
-    // The image's lower-left corner is at the view's origin, so the window's
-    // corner is: 100 mm left of and 50 mm below the window's centre. Left is
-    // against the stated x direction.
     let corner = ("(-5.,-2.5)", "(0.,0.)");
     let (_, view) = changed_camera_view(".PARALLEL.", &[corner]);
     assert_eq!(
@@ -389,7 +367,6 @@ fn the_origin_of_a_view_is_the_model_point_under_it() {
         view["origin"],
         cadmpeg_core::json!({"x": -99.0, "y": -98.0, "z": -47.0})
     );
-    // A window placed on its plane by two axes reads as the other.
     let (_, view) = changed_camera_view(
         ".PARALLEL.",
         &[
@@ -404,7 +381,6 @@ fn the_origin_of_a_view_is_the_model_point_under_it() {
         view["origin"],
         cadmpeg_core::json!({"x": 1.0, "y": -98.0, "z": 3.0})
     );
-    // A turned window gives neither the frame's x axis nor its origin.
     let (result, view) = changed_camera_view(
         ".PARALLEL.",
         &[(
@@ -433,8 +409,6 @@ fn a_central_projection_states_the_distance_of_its_eye() {
 #[test]
 fn an_eye_off_the_axis_is_named() {
     let off = ("'eye',(0.,0.,0.)", "'eye',(90.,0.,0.)");
-    // The eye is over the centre of the window, and that is not the view's
-    // origin.
     let aside = ("(-5.,-2.5)", "(0.,0.)");
     for (projection, change) in [
         (".PARALLEL.", off),
@@ -468,7 +442,6 @@ fn a_camera_shows_the_product_of_a_representation_joined_to_the_one_it_maps() {
         result.ir().model.product_definitions[0].id.as_str()
     );
     assert_eq!(unstated(&result), Vec::<&str>::new());
-    // A transformation places the shape elsewhere.
     let (result, view) = changed_camera_view(
         ".PARALLEL.",
         &[(
@@ -521,8 +494,6 @@ fn a_camera_clipped_by_one_plane_is_a_section() {
         assert_valid(result.ir());
         result
     };
-    // The clipping removes the side against the plane's axis, whether that
-    // faces the viewer, faces away, or neither.
     for (axis, removed) in [
         ("(0.,1.,0.)", [0.0, -1.0, 0.0]),
         ("(0.,-1.,0.)", [0.0, 1.0, 0.0]),
@@ -606,7 +577,6 @@ fn a_view_draws_segments_circles_and_arcs() {
 #18=PRESENTATION_VIEW('View',(#17,#15,#12,#9,#7),#904);"
     ));
     let view = definition(drawing(&result, "View"));
-    // A view with no camera stores its strokes as the sheet shows them.
     assert_eq!(view["scale"], cadmpeg_core::json!(1.0));
     let curves = view["curves"].as_array().expect("curves");
     let [line, circle, arc, segment, polyline] = curves.as_slice() else {
@@ -624,7 +594,6 @@ fn a_view_draws_segments_circles_and_arcs() {
             "kind": "circle", "center": [0.0, 0.0], "radius": 40.0
         }})
     );
-    // The arc runs clockwise from angle zero, so its middle is below.
     let middle = &arc["geometry"]["middle"];
     assert!((middle[1].as_f64().expect("middle") + 10.0).abs() < 1.0e-12);
     assert_eq!(
@@ -707,7 +676,6 @@ fn a_view_draws_ellipses_and_complete_nurbs_curves() {
             "kind": "ellipse", "center": [10.0, 20.0], "major": [1.0, 0.0], "radii": [40.0, 30.0]
         })
     );
-    // The longer axis is the second, a quarter turn on.
     let quarter = std::f64::consts::FRAC_PI_2;
     assert_eq!(
         arc["geometry"],

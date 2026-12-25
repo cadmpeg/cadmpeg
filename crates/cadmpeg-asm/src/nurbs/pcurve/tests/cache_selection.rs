@@ -241,7 +241,6 @@ fn surface_cache_decodes_in_both_integer_widths() {
     }
 }
 
-/// A patch layout needs a record whose scopes all close.
 #[test]
 fn patch_layouts_refuse_a_record_with_an_open_scope() {
     for int_width in [RefWidth::Four, RefWidth::Eight] {
@@ -262,7 +261,6 @@ fn patch_layouts_refuse_a_record_with_an_open_scope() {
     }
 }
 
-/// One framed `head` record that holds the construction scope `scope`.
 fn framed_record(
     head: &str,
     scope: &[u8],
@@ -595,8 +593,6 @@ fn a_nested_construction_reads_the_surface_after_its_supports() {
     }
 }
 
-/// A scope `name` that holds a nested `support` scope with `nested`, and then
-/// `owned`.
 fn scope_with_nested_support(name: &str, nested: &[u8], owned: &[u8]) -> Vec<u8> {
     let mut bytes = vec![0x0f];
     push_ident(&mut bytes, name);
@@ -716,9 +712,6 @@ fn two_cache_bearing_owned_scopes_state_no_record_cache() {
     }
 }
 
-/// A record that owns a construction whose scopes bear no B-spline marker
-/// states no cache: the blocks that remain belong to nested support, source,
-/// guide or child fields, which the ownership sentence excludes.
 #[test]
 fn a_construction_with_no_cache_bearing_owned_scope_states_no_record_cache() {
     for int_width in [RefWidth::Four, RefWidth::Eight] {
@@ -731,9 +724,6 @@ fn a_construction_with_no_cache_bearing_owned_scope_states_no_record_cache() {
     }
 }
 
-/// A record that owns no non-`ref` subtype states no construction, so no
-/// construction's ownership rule applies to its blocks and its own stream is
-/// the cache span.
 #[test]
 fn a_record_with_no_construction_carries_its_cache_in_its_own_stream() {
     for int_width in [RefWidth::Four, RefWidth::Eight] {
@@ -747,9 +737,6 @@ fn a_record_with_no_construction_carries_its_cache_in_its_own_stream() {
     }
 }
 
-/// The token-space owned-cache decoder reads the scope, not a raw stream.
-/// `subtype_span` is its only source, so the balance the raw walk refuses is a
-/// state the argument cannot hold and the decoder states no refusal for it.
 #[test]
 fn a_token_scope_decodes_the_curve_cache_it_owns_through_the_scope_type() {
     for int_width in [RefWidth::Four, RefWidth::Eight] {
@@ -768,8 +755,6 @@ fn a_token_scope_decodes_the_curve_cache_it_owns_through_the_scope_type() {
     }
 }
 
-/// A `par_int_cur` whose cache slot is `nullbs` owns no curve, although the
-/// construction it nests stores one.
 #[test]
 fn a_nested_construction_cache_is_not_the_enclosing_scope_cache() {
     for int_width in [RefWidth::Four, RefWidth::Eight] {
@@ -782,9 +767,6 @@ fn a_nested_construction_cache_is_not_the_enclosing_scope_cache() {
     }
 }
 
-/// The explicit-pcurve decoder reads an `exp_par_cur` scope, not a raw stream.
-/// `subtype_span` and `payload_subtype_toks` are its only sources, so the
-/// unbalanced stream the free walk refuses is a state the argument cannot hold.
 #[test]
 fn an_exp_par_cur_scope_decodes_its_own_bs2_field_through_the_scope_type() {
     for int_width in [RefWidth::Four, RefWidth::Eight] {
@@ -847,8 +829,6 @@ fn an_unresolvable_subtype_reference_refuses_the_search_behind_it() {
         ];
         let table = crate::nurbs::toks::SubtypeTable::from_records(&records);
 
-        // Entry zero is the cache-bearing definition, and the record states
-        // `{ref 99}` before `{ref 0}`.
         assert!(table.span(0).is_some());
         assert!(table.span(99).is_none());
         assert!(

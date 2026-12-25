@@ -98,7 +98,6 @@ pub(crate) struct Inventory<'a> {
     pub(crate) references: Vec<MetadataReference>,
     pub(crate) reference_tables: Vec<references::Tables>,
     pub(crate) issues: Vec<StructuralIssueRecord>,
-    /// The parts the inventory gave up, for the decode to commit.
     pub(crate) given_up: Vec<GivenUpPart>,
     sections: Vec<PartOutcome<'a>>,
     /// The give-ups and dependent notes of the refused records.
@@ -144,10 +143,6 @@ impl Inventory<'_> {
         Ok(())
     }
 
-    /// Refuses `record`, whose payload starts at `offset` of its expanded
-    /// bulk stream, for its references. A record that fails only for a link
-    /// to a given-up record is dropped with that record; any other record
-    /// gives up its payload as a part that drops the record.
     fn refuse_references(
         &mut self,
         ctx: &DecodeContext<'_>,

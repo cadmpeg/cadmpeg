@@ -94,7 +94,6 @@ pub(super) fn options(
     Ok(options)
 }
 
-/// The stored recipe name, an encoding of the operation rather than a new operand.
 pub(super) fn source_settings(record: &FeatureRecord) -> Result<NativeOptions, CodecError> {
     let mut settings = NativeOptions::new();
     if let Some(recipe) = record.recipe {

@@ -77,7 +77,6 @@ pub fn final_pcurve_patch_layout(record: &[u8], int_width: RefWidth) -> Option<P
     })
 }
 
-/// A 2D block with the token positions of the fields that an edit writes.
 struct PcurveBlock {
     pcurve: PcurveNurbs,
     /// The degree; the closure follows it.

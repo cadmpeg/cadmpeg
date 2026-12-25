@@ -387,8 +387,6 @@ fn affine_lift_range_orients_and_trims_the_nurbs_carrier() {
     };
     assert_eq!(off_the_curve.control_points(), reversed.control_points());
 
-    // An end 1e-4 off its edge end is within the point tolerance: the plan
-    // keeps the range and states no tolerance of its own.
     let tolerant = oriented_nurbs_range(
         &CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
             NurbsCurve::from_lanes(
@@ -1154,9 +1152,6 @@ fn owned_sphere_class_1d_pcurve_enters_the_transfer_plan() {
     ));
 }
 
-/// One closed spherical component of a synthetic B5 graph. `face`, `loop_`,
-/// `pcurve`, and `surface` are persistent object ids; `edges` names the three
-/// edge object ids and `vertices` the three vertex-point rows.
 struct SyntheticSphericalComponent {
     face: u32,
     loop_: u32,
@@ -1344,7 +1339,6 @@ fn decimal_object_id_keys_transfer_to_an_admissible_model() {
         .expect("transfer the B5 topology"));
     });
 
-    // Native traversal order, which the arena-order check reads as unsorted.
     assert_eq!(
         ir.geometry
             .faces

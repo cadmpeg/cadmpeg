@@ -4,7 +4,6 @@ use super::named_end;
 use crate::test_support::carchive::declaration;
 use crate::test_support::carchive::read_with;
 
-/// Four zero bytes, then a declared `class` object followed by its declared name object.
 fn named(class: &str) -> Vec<u8> {
     [vec![0; 4], declaration(class), declaration("moNodeName_c")].concat()
 }
