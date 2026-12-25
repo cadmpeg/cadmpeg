@@ -181,6 +181,8 @@ pub(crate) struct ExactProfiles {
     hole_targets: HashMap<String, Vec<(u32, usize, usize)>>,
     /// The modeled threads that the walk of each lane read.
     threads: HashMap<String, Vec<crate::carchive::reader::WalkedThread>>,
+    /// The values of the cosmetic threads that the walk of each lane read.
+    thread_values: HashMap<String, Vec<crate::carchive::reader::ThreadValues>>,
     /// The names of the flat patterns that the walk of each lane read, each
     /// with the list of its fixed face.
     flat_faces: HashMap<String, Vec<(String, Vec<u32>)>>,
@@ -561,6 +563,26 @@ impl ExactProfiles {
     ) -> Option<&crate::carchive::reader::WalkedSweep> {
         let sweeps = self.sweeps.get(lane)?.iter();
         sole::sole(sweeps.filter(|sweep| sweep.name == name))
+    }
+
+    /// Keep the values of the cosmetic threads the walk of the lane `lane` read.
+    pub(crate) fn insert_thread_values(
+        &mut self,
+        lane: &str,
+        values: Vec<crate::carchive::reader::ThreadValues>,
+    ) {
+        self.thread_values.insert(lane.to_owned(), values);
+    }
+
+    /// The values of the one cosmetic thread in `span` of the lane `lane`.
+    pub(crate) fn thread_values(
+        &self,
+        lane: &str,
+        span: &std::ops::Range<usize>,
+    ) -> Option<crate::carchive::reader::ThreadValues> {
+        let values = self.thread_values.get(lane)?.iter();
+        let mut values = values.filter(|values| span.contains(&values.at));
+        values.next().filter(|_| values.next().is_none()).copied()
     }
 
     /// Keep the fixed faces of the flat patterns the walk of the lane `lane`

@@ -642,6 +642,16 @@ pub(crate) struct WalkedSweep {
     pub(crate) path: Option<u32>,
 }
 
+/// The values of a cosmetic thread (`moCThreadData_c`) that the walk read.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct ThreadValues {
+    /// Where the values stand.
+    pub(crate) at: usize,
+    /// The threads on one millimetre of the axis. `1` is also written where
+    /// the thread has another pitch.
+    pub(crate) per_mm: f64,
+}
+
 /// A modeled thread (`moSweepThread_c`) that the walk read.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct WalkedThread {
@@ -959,6 +969,8 @@ pub(crate) struct Reader<'b> {
     pub(crate) flat_faces: Vec<(String, Vec<u32>)>,
     /// The sketch lines that references name and whose geometry they hold, in stream order.
     pub(crate) lines: Vec<WalkedLine>,
+    /// The values of the cosmetic threads read, in stream order.
+    pub(crate) thread_values: Vec<ThreadValues>,
     /// Where the body of each `moThinSpec_c` object read starts, and its wall type, in stream
     /// order.
     pub(crate) thin_walls: Vec<(usize, u32)>,
@@ -1185,6 +1197,7 @@ pub(crate) struct Snapshot {
     threads: usize,
     flat_faces: usize,
     lines: usize,
+    thread_values: usize,
     thin_walls: usize,
     chamfers: usize,
     mesh_sources: usize,
@@ -1269,6 +1282,7 @@ impl<'b> Reader<'b> {
             threads: Vec::new(),
             flat_faces: Vec::new(),
             lines: Vec::new(),
+            thread_values: Vec::new(),
             thin_walls: Vec::new(),
             chamfers: Vec::new(),
             mesh_sources: Vec::new(),
@@ -1401,6 +1415,7 @@ impl<'b> Reader<'b> {
             threads: self.threads.len(),
             flat_faces: self.flat_faces.len(),
             lines: self.lines.len(),
+            thread_values: self.thread_values.len(),
             thin_walls: self.thin_walls.len(),
             chamfers: self.chamfers.len(),
             mesh_sources: self.mesh_sources.len(),
@@ -1473,6 +1488,7 @@ impl<'b> Reader<'b> {
         self.threads.truncate(snapshot.threads);
         self.flat_faces.truncate(snapshot.flat_faces);
         self.lines.truncate(snapshot.lines);
+        self.thread_values.truncate(snapshot.thread_values);
         self.thin_walls.truncate(snapshot.thin_walls);
         self.chamfers.truncate(snapshot.chamfers);
         self.mesh_sources.truncate(snapshot.mesh_sources);
