@@ -3743,9 +3743,8 @@ record starts at offset `E + 16N + 403`. The records follow one another; the
 `u32` value 15 follows the last record. Synchronous owner objects can also end
 with the `u32` value 31, and can follow the design body record with
 construction records (`kind` = 2) whose tail byte 8 is 2, followed by a `u32`
-byte count and that many ASCII bytes in place of the creator identifier. The
-creator-lookup reader rejects the owner record set when any record header,
-flag, or terminator is unrecognized.
+byte count and that many ASCII bytes in place of the creator identifier. A
+record set with another record header, flag, or end value does not read.
 
 A record whose byte 3 is `0x84` starts with this header. All integers are
 little-endian.
