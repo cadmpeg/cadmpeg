@@ -14,9 +14,8 @@ use cadmpeg_ir::math::{Point3, Vector3};
 
 use crate::ids;
 use crate::loss::StepLossCode;
-use crate::test_support::exchange::export;
-use crate::test_support::exchange::{decode_source, written_step};
-use crate::test_support::{assert_valid, reports_loss};
+use crate::test_support::exchange::{decode_sheet, decode_source, export, written_step};
+use crate::test_support::{assert_valid, assert_valid_case, reports_loss};
 use crate::StepSchema;
 
 #[track_caller]
@@ -173,11 +172,10 @@ fn edge_loop_without_explicit_surface_rejects_implicit_plane() {
 
 #[test]
 fn complex_outer_face_bound_uses_inherited_attributes() {
-    let source = include_str!("../../../../tests/fixtures/ap214_sheet.p21").replace(
+    let decoded = decode_sheet(&[(
         "#26=FACE_OUTER_BOUND('',#25,.T.);",
         "#26=(FACE_BOUND('',#25,.T.) FACE_OUTER_BOUND());",
-    );
-    let decoded = decode_source(source);
+    )]);
 
     assert_eq!(decoded.ir().geometry.bodies.len(), 1);
     assert_eq!(decoded.ir().geometry.faces.len(), 1);
@@ -249,16 +247,16 @@ fn implicit_face_plane_rejects_non_coplanar_poly_loop_bounds_in_any_order() {
 
 #[test]
 fn nearly_collinear_implicit_face_is_rejected_without_a_fabricated_plane() {
-    let source = include_str!("../../../../tests/fixtures/ap214_sheet.p21")
-        .replace(
+    let decoded = decode_sheet(&[
+        (
             "#5=CARTESIAN_POINT('',(0.,10.,0.));",
             "#5=CARTESIAN_POINT('',(20.,0.0000000000002,0.));",
-        )
-        .replace(
+        ),
+        (
             "#29=ADVANCED_FACE('',(#26),#28,.T.);",
             "#29=FACE('',(#26));",
-        );
-    let decoded = decode_source(source);
+        ),
+    ]);
 
     assert!(decoded.ir().geometry.bodies.is_empty());
     assert!(decoded.ir().geometry.surfaces.is_empty());
@@ -271,21 +269,21 @@ fn nearly_collinear_implicit_face_is_rejected_without_a_fabricated_plane() {
 
 #[test]
 fn implicit_face_plane_keeps_base_orientation_across_oriented_face() {
-    let source = include_str!("../../../../tests/fixtures/ap214_sheet.p21")
-        .replace(
+    let decoded = decode_sheet(&[
+        (
             "#25=EDGE_LOOP('',(#22,#23,#24));",
             "#25=POLY_LOOP('',(#3,#4,#5));",
-        )
-        .replace(
+        ),
+        (
             "#29=ADVANCED_FACE('',(#26),#28,.T.);",
             "#29=FACE('',(#26));",
-        )
-        .replace("#30=OPEN_SHELL('',(#29));", "#30=OPEN_SHELL('',(#34));")
-        .replace(
+        ),
+        ("#30=OPEN_SHELL('',(#29));", "#30=OPEN_SHELL('',(#34));"),
+        (
             "#31=SHELL_BASED_SURFACE_MODEL('',(#33));",
             "#31=SHELL_BASED_SURFACE_MODEL('',(#33));\n#34=ORIENTED_FACE('',#29,.F.);",
-        );
-    let decoded = decode_source(source);
+        ),
+    ]);
 
     let plane_surface = plane_of(decoded.ir(), "step:data:surface#implicit-face-34");
     let normal = *plane_surface.frame().axis().as_raw();
@@ -298,64 +296,60 @@ fn implicit_face_plane_keeps_base_orientation_across_oriented_face() {
 }
 
 #[test]
-fn oriented_face_subtype_composes_face_orientation() {
-    let source = include_str!("../../../../tests/fixtures/ap214_sheet.p21")
-        .replace("#30=OPEN_SHELL('',(#29));", "#30=OPEN_SHELL('',(#34));")
-        .replace(
-            "#31=SHELL_BASED_SURFACE_MODEL('',(#33));",
-            "#31=SHELL_BASED_SURFACE_MODEL('',(#33));\n#34=ORIENTED_FACE('',#29,.F.);",
+fn oriented_face_subtypes_compose_orientation() {
+    use cadmpeg_ir::topology::Sense;
+
+    for (case, shell_face, oriented_faces, expected_sense) in [
+        (
+            "oriented_face_subtype_composes_face_orientation",
+            "#30=OPEN_SHELL('',(#34));",
+            "#34=ORIENTED_FACE('',#29,.F.);",
+            Sense::Forward,
+        ),
+        (
+            "nested_oriented_faces_compose_back_to_the_base_orientation",
+            "#30=OPEN_SHELL('',(#35));",
+            "#34=ORIENTED_FACE('',#29,.F.);\n#35=ORIENTED_FACE('',#34,.F.);",
+            Sense::Reversed,
+        ),
+    ] {
+        let decoded = decode_sheet(&[
+            ("#30=OPEN_SHELL('',(#29));", shell_face),
+            (
+                "#31=SHELL_BASED_SURFACE_MODEL('',(#33));",
+                &format!("#31=SHELL_BASED_SURFACE_MODEL('',(#33));\n{oriented_faces}"),
+            ),
+        ]);
+
+        assert_eq!(decoded.ir().geometry.bodies.len(), 1, "{case}");
+        assert_eq!(decoded.ir().geometry.faces.len(), 1, "{case}");
+        assert_eq!(
+            decoded.ir().geometry.faces[0].sense,
+            expected_sense,
+            "{case}"
         );
-    let decoded = decode_source(source);
-
-    assert_eq!(decoded.ir().geometry.bodies.len(), 1);
-    assert_eq!(decoded.ir().geometry.faces.len(), 1);
-    assert_eq!(
-        decoded.ir().geometry.faces[0].sense,
-        cadmpeg_ir::topology::Sense::Forward
-    );
-    assert!(decoded
-        .ir()
-        .geometry
-        .coedges
-        .iter()
-        .all(|coedge| coedge.sense == cadmpeg_ir::topology::Sense::Forward));
-    assert_valid(decoded.ir());
-}
-
-#[test]
-fn nested_oriented_faces_compose_back_to_the_base_orientation() {
-    let source = include_str!("../../../../tests/fixtures/ap214_sheet.p21")
-        .replace("#30=OPEN_SHELL('',(#29));", "#30=OPEN_SHELL('',(#35));")
-        .replace(
-            "#31=SHELL_BASED_SURFACE_MODEL('',(#33));",
-            "#31=SHELL_BASED_SURFACE_MODEL('',(#33));\n#34=ORIENTED_FACE('',#29,.F.);\n#35=ORIENTED_FACE('',#34,.F.);",
+        assert!(
+            decoded
+                .ir()
+                .geometry
+                .coedges
+                .iter()
+                .all(|coedge| coedge.sense == expected_sense),
+            "{case}"
         );
-    let decoded = decode_source(source);
-
-    assert_eq!(decoded.ir().geometry.bodies.len(), 1);
-    assert_eq!(decoded.ir().geometry.faces.len(), 1);
-    assert_eq!(
-        decoded.ir().geometry.faces[0].sense,
-        cadmpeg_ir::topology::Sense::Reversed
-    );
-    assert!(decoded
-        .ir()
-        .geometry
-        .coedges
-        .iter()
-        .all(|coedge| coedge.sense == cadmpeg_ir::topology::Sense::Reversed));
-    assert_valid(decoded.ir());
+        assert_valid_case(case, decoded.ir());
+    }
 }
 
 #[test]
 fn subface_subtype_reuses_parent_surface_and_own_bounds() {
-    let source = include_str!("../../../../tests/fixtures/ap214_sheet.p21")
-        .replace("#30=OPEN_SHELL('',(#29));", "#30=OPEN_SHELL('',(#34));")
-        .replace(
+    let decoded = decode_sheet(&[
+        ("#30=OPEN_SHELL('',(#29));", "#30=OPEN_SHELL('',(#34));"),
+        (
             "#31=SHELL_BASED_SURFACE_MODEL('',(#33));",
             "#31=SHELL_BASED_SURFACE_MODEL('',(#33));\n#34=SUBFACE('',(#26),#29);",
-        );
-    let decoded = decode_source(source);
+        ),
+    ]);
 
     assert_eq!(decoded.ir().geometry.bodies.len(), 1);
     assert_eq!(decoded.ir().geometry.faces.len(), 1);
@@ -364,13 +358,13 @@ fn subface_subtype_reuses_parent_surface_and_own_bounds() {
 
 #[test]
 fn complex_advanced_face_uses_its_explicit_surface_carrier() {
-    let source = include_str!("../../../../tests/fixtures/ap214_sheet.p21")
-        .replace("#28=PLANE('',#27);", "#28=CYLINDRICAL_SURFACE('',#27,5.);")
-        .replace(
+    let decoded = decode_sheet(&[
+        ("#28=PLANE('',#27);", "#28=CYLINDRICAL_SURFACE('',#27,5.);"),
+        (
             "#29=ADVANCED_FACE('',(#26),#28,.T.);",
             "#29=(FACE('',(#26)) FACE_SURFACE('',#28,.T.) ADVANCED_FACE());",
-        );
-    let decoded = decode_source(source);
+        ),
+    ]);
 
     assert_eq!(decoded.ir().geometry.bodies.len(), 1);
     assert!(decoded.ir().geometry.surfaces.iter().any(|surface| {
@@ -385,20 +379,20 @@ fn complex_advanced_face_uses_its_explicit_surface_carrier() {
 
 #[test]
 fn connected_face_sub_set_validates_and_uses_its_own_members() {
-    let source = include_str!("../../../../tests/fixtures/ap214_sheet.p21")
-        .replace(
+    let decoded = decode_sheet(&[
+        (
             "#31=SHELL_BASED_SURFACE_MODEL('',(#33));",
             "#31=FACE_BASED_SURFACE_MODEL('',(#34));",
-        )
-        .replace(
+        ),
+        (
             "#30=OPEN_SHELL('',(#29));",
             "#30=CONNECTED_FACE_SET('',(#29));",
-        )
-        .replace(
+        ),
+        (
             "#33=ORIENTED_OPEN_SHELL('',*,#30,.F.);",
             "#34=CONNECTED_FACE_SUB_SET('',(#29),#30);",
-        );
-    let decoded = decode_source(source);
+        ),
+    ]);
 
     assert_eq!(decoded.ir().geometry.bodies.len(), 1);
     assert_eq!(decoded.ir().geometry.faces.len(), 1);
