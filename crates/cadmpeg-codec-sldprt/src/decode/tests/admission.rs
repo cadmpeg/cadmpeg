@@ -449,6 +449,7 @@ fn decoded_curve_carrier_is_copied() {
     assert!(!decoded.ir().geometry.curves.is_empty());
 }
 
+mod chart_parameters;
 mod surface_solver;
 
 #[test]

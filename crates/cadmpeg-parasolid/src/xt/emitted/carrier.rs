@@ -4,6 +4,7 @@
 //! These records carry parsed geometry and record extents only. The host keeps
 //! carrier collection, identity, and refinement policy.
 
+use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoles3};
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry, SurfaceGeometry};
 use cadmpeg_ir::math::Point3;
 
@@ -37,6 +38,53 @@ fn chart_point(nodes: &[(f64, Point3)], parameter: f64) -> Option<Point3> {
     ))
 }
 
+/// The parameters and points of a degree-one polynomial chart.
+fn chart_nodes(chart: &NurbsCurve) -> Option<Vec<(f64, Point3)>> {
+    let NurbsPoles3::Polynomial { points: poles } = chart.pole_rows() else {
+        return None;
+    };
+    let knots = chart.knots().as_slice();
+    if chart.degree() != 1 || chart.periodic() || knots.len() != poles.len() + 2 {
+        return None;
+    }
+    Some(
+        poles
+            .iter()
+            .zip(&knots[1..=poles.len()])
+            .map(|(pole, knot)| (*knot, pole.get()))
+            .collect(),
+    )
+}
+
+/// The parameter width over which the chart `nodes` runs the linear
+/// resolution, by its mean rate. Parameters closer than this name one point.
+fn parameter_resolution(nodes: &[(f64, Point3)]) -> Option<f64> {
+    let span = nodes.last()?.0 - nodes.first()?.0;
+    let length: f64 = nodes
+        .windows(2)
+        .map(|pair| pair[0].1.distance(pair[1].1))
+        .sum();
+    Some(LINEAR_RESOLUTION_MM * span / length).filter(|width| width.is_finite())
+}
+
+/// Whether a trim of the degree-one `chart` with `parameters` is a part of it:
+/// each lies in the domain of the chart or passes an end by at most the linear
+/// resolution, and they do not name one end twice.
+pub(crate) fn ends_on_chart(chart: &NurbsCurve, parameters: [f64; 2]) -> bool {
+    let Some(nodes) = chart_nodes(chart) else {
+        return false;
+    };
+    let [(low, _), .., (high, _)] = &*nodes else {
+        return false;
+    };
+    let ends = parameters.map(|parameter| parameter.clamp(*low, *high));
+    let near = |resolution: f64| {
+        let mut pairs = ends.iter().zip(parameters);
+        pairs.all(|(end, parameter)| (end - parameter).abs() <= resolution)
+    };
+    ends == parameters || (ends[0] != ends[1] && parameter_resolution(&nodes).is_some_and(near))
+}
+
 /// Ordered supports and optional UV lanes for the model-space chart curve.
 #[derive(Clone)]
 /// Ordered supports and optional UV lanes for the model-space chart curve.
@@ -60,20 +108,7 @@ impl IntersectionCarrier {
         else {
             return None;
         };
-        let cadmpeg_ir::geometry::nurbs::NurbsPoles3::Polynomial { points: poles } =
-            chart.pole_rows()
-        else {
-            return None;
-        };
-        let knots = chart.knots().as_slice();
-        if chart.degree() != 1 || chart.periodic() || knots.len() != poles.len() + 2 {
-            return None;
-        }
-        let nodes = poles
-            .iter()
-            .zip(&knots[1..=poles.len()])
-            .map(|(pole, knot)| (*knot, pole.get()))
-            .collect::<Vec<_>>();
+        let nodes = chart_nodes(chart)?;
         let (&(low, seam), &(high, last)) = (nodes.first()?, nodes.last()?);
         let tolerance = self.support_data.fit_tolerance_mm?;
         // A stored point within model resolution of the chart lies on it.
@@ -95,18 +130,18 @@ impl IntersectionCarrier {
         let period = high - low;
         let turn = |parameter: f64| ((parameter - low) / period).floor();
         let repeated = |parameter: f64| parameter - turn(parameter) * period;
-        let on_chart = to > low
+        let crosses_seam = closed
+            && period > 0.0
+            && (from < low || to > high)
+            && to - from <= period + parameter_resolution(&nodes)?
+            && near(repeated(from), from_point)
+            && near(repeated(to), to_point);
+        let on_chart = !crosses_seam
+            && to > low
             && from < high
             && near(within(from), from_point)
             && near(within(to), to_point)
             && (!ring || near(within(from), seam));
-        let crosses_seam = !on_chart
-            && closed
-            && period > 0.0
-            && (from < low || to > high)
-            && to - from <= period
-            && near(repeated(from), from_point)
-            && near(repeated(to), to_point);
         if !on_chart && !crosses_seam {
             return None;
         }
@@ -141,10 +176,7 @@ impl IntersectionCarrier {
         }
         sub_knots.extend([to, to]);
         sub_poles.push(to_point);
-        let curve = cadmpeg_ir::geometry::nurbs::NurbsCurve::from_lanes(
-            1, sub_knots, sub_poles, None, false,
-        )
-        .ok()?;
+        let curve = NurbsCurve::from_lanes(1, sub_knots, sub_poles, None, false).ok()?;
         let range = if ascending { [from, to] } else { [to, from] };
         Some(Self {
             carrier: CurveCarrier {

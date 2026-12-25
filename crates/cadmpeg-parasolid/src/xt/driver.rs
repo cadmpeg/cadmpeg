@@ -3978,7 +3978,9 @@ fn bound_chart_trims(
     trim_ranges: &mut BTreeMap<u32, [f64; 2]>,
     mint: impl Fn(u32) -> Result<CurveId, CodecError>,
 ) -> Result<Vec<(CurveId, ProceduralCurveId, f64, usize)>, CodecError> {
-    use crate::xt::emitted::carrier::{CurveCarrier, IntersectionCarrier, IntersectionSupportData};
+    use crate::xt::emitted::carrier::{
+        ends_on_chart, CurveCarrier, IntersectionCarrier, IntersectionSupportData,
+    };
     let mut bounded = Vec::new();
     if view.trimmed_curves.is_empty() {
         return Ok(bounded);
@@ -4027,16 +4029,8 @@ fn bound_chart_trims(
         if chart.degree() != 1 || chart.periodic() {
             continue;
         }
-        let Some([low, high]) = cadmpeg_ir::eval::nurbs_curve_parameter_domain(chart)
-            .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints)
-        else {
-            continue;
-        };
         let parameters = trim.state.parameters();
-        if parameters
-            .iter()
-            .all(|parameter| (low..=high).contains(parameter))
-        {
+        if ends_on_chart(chart, parameters) {
             continue;
         }
         let Some(fit_tolerance) = constructions
