@@ -36,7 +36,6 @@ pub(crate) fn fitted(
         parse_angle_rad, parse_dimension_length_mm, parse_length_mm, parse_point3_mm,
         parse_positive_length_mm, parse_vector3, valid_direction,
     };
-    use crate::parasolid::control_vertices::ConstructionCurve;
     use crate::resolved_features::scalars::FeatureObjects;
 
     if !histories
@@ -616,6 +615,7 @@ fn solve_linear<const N: usize, const M: usize>(
 
 #[cfg(test)]
 mod tests {
+    use crate::parasolid::control_vertices::ConstructionCurve;
 
     const EPS_COORD_E12: f64 = 1.0e-12;
     const EPS_COORD_E9: f64 = 1.0e-9;
