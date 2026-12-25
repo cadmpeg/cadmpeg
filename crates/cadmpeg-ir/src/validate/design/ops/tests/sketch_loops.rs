@@ -130,7 +130,10 @@ fn profile_target(ir: &CadIr) -> &PickTarget {
 fn loop_findings(ir: &CadIr) -> Vec<String> {
     design_findings(ir)
         .into_iter()
-        .filter(|finding| finding.message.contains("loop"))
+        .filter(|finding| {
+            finding.rule.as_str().starts_with(LOOP_REGION)
+                || finding.rule.as_str().starts_with("design.sketch-loop-")
+        })
         .map(|finding| finding.message)
         .collect()
 }
@@ -200,15 +203,12 @@ fn a_loop_that_no_operation_selects_stays_in_the_inventory() {
 #[test]
 fn a_loop_region_names_each_loop_of_the_inventory_once() {
     let past = extruding_region(loops([left_hole(), right_hole()]), loop_region(0, vec![4]));
-    assert_finding(
-        &past,
-        "names loop 4, which the sketch's loop inventory does not hold",
-    );
+    assert_finding(&past, "design.sketchloopregion-names-no-loop");
     let twice = extruding_region(
         loops([left_hole(), right_hole()]),
         loop_region(1, vec![2, 1]),
     );
-    assert_finding(&twice, "a SketchLoopRegion names loop 1 twice");
+    assert_finding(&twice, "design.sketchloopregion-names-loop-twice");
     let ruled = |ir: &CadIr| {
         design_findings(ir)
             .into_iter()
@@ -236,16 +236,7 @@ fn a_stated_loop_boundary_names_curves_of_its_sketch() {
         PlanarCurve::Point(point(0.0, 0.0)),
         Vec::new(),
     ));
-    assert_finding(
-        &ir,
-        "loop 1 of the sketch's loop inventory states an empty boundary",
-    );
-    assert_finding(
-        &ir,
-        "loop 2 of the sketch's loop inventory names test:design:sketch-entity#start, which is no non-construction curve",
-    );
-    assert_finding(
-        &ir,
-        "a boundary fragment of loop 2 of the sketch's loop inventory has an index that is not below its count",
-    );
+    assert_finding(&ir, "design.sketch-loop-boundary-empty");
+    assert_finding(&ir, "design.sketch-loop-boundary-use-names-no-non");
+    assert_finding(&ir, "design.sketch-loop-boundary-fragment-index-not-below");
 }

@@ -18,6 +18,7 @@ use crate::design_read::nodes::{self as design_nodes, Node, Plane, PlaneReferenc
 use crate::design_read::parameters::{Parameter, ParameterValue};
 use crate::design_read::{ConfigurationValues, DesignRead};
 use crate::records::FeatureHistory;
+use cadmpeg_core::text::NamedCount;
 use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId, ParameterId};
 use cadmpeg_ir::scalar::{Angle, Length};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -161,7 +162,7 @@ pub(crate) struct ConfigurationProjection {
     pub(crate) observed: ConfigurationSamples,
     pub(crate) datums: Vec<(ConfigurationId, Datums)>,
     pub(crate) nodes: HashMap<ConfigurationId, Vec<Node>>,
-    pub(crate) unmatched: crate::loss::NamedCount,
+    pub(crate) unmatched: NamedCount,
 }
 
 pub(crate) fn project_configuration_design_states(
@@ -268,7 +269,7 @@ fn project_configuration_design_states_within(
                 {
                     observed.insert((*id).clone());
                 } else {
-                    result.unmatched.push(&format!("{owner}/{name}"));
+                    result.unmatched.push(format!("{owner}/{name}"));
                 }
             }
         }
@@ -660,16 +661,8 @@ fn configuration_solid(
         );
     };
     let bodies = body_ids.iter().collect::<HashSet<_>>();
-    let shells = geometry
-        .regions
-        .iter()
-        .filter(|region| bodies.contains(&region.body))
-        .flat_map(cadmpeg_ir::topology::Region::stated_shells)
-        .collect::<HashSet<_>>();
     let faces = geometry
-        .faces
-        .iter()
-        .filter(|face| shells.contains(&face.shell))
+        .faces_of_bodies(|body| bodies.contains(body))
         .map(|face| &face.id)
         .collect::<HashSet<_>>();
     let loops = geometry
@@ -724,20 +717,11 @@ fn configuration_surface_carriers(
     for id in body_ids {
         bodies.insert(id);
     }
-    let mut shells = HashSet::new();
-    for region in &ir.geometry.regions {
-        if bodies.contains(&region.body) {
-            for id in region.stated_shells() {
-                shells.insert(id);
-            }
-        }
-    }
-    let mut surface_ids = HashSet::new();
-    for face in &ir.geometry.faces {
-        if shells.contains(&face.shell) {
-            surface_ids.insert(&face.surface);
-        }
-    }
+    let surface_ids = ir
+        .geometry
+        .faces_of_bodies(|body| bodies.contains(body))
+        .map(|face| &face.surface)
+        .collect::<HashSet<_>>();
     let mut surfaces = Vec::new();
     for surface in &ir.geometry.surfaces {
         if surface_ids.contains(&surface.id) {

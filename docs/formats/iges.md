@@ -172,6 +172,7 @@ When an output version lacks Type 186 or Type 514 Form 2, the writer falls back 
 - Lines, conics, and composite curves map to curves of the same family with shifted/scaled parameters, except a circle under a non-similarity transform becomes an ellipse; composite segments retain their parameter spans.
 - Planes map to image planes; cylinders, cones, spheres, and tori under similarities map to the same surface family, while under non-similarities they convert to exact rational Type 128 surfaces with transformed control points (computing missing coedge pcurves via the Type 144 support rule).
 - Polyline surfaces transform each facet vertex and multiply chordal deflection by the transform's maximum stretch.
+- Edge, vertex, and face tolerances are multiplied by the transform's maximum stretch, so Global field 19 covers the scaled tolerances.
 - Shared geometry, vertices, and edges used by bodies under different transforms are duplicated per body, preserving coedge order in each radial edge ring.
 - Under a reflection, body loops reverse: coedges run in opposite order and sense, vertex uses follow the arriving coedge, and pcurve uses run from old end to old start.
 

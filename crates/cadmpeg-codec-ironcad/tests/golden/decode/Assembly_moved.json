@@ -5836,7 +5836,7 @@
         "offset": 68,
         "stream": "",
         "untyped": [
-          "model"
+          "design"
         ]
       },
       "ironcad:source:kernel-record#2": {
@@ -5847,12 +5847,13 @@
         "offset": 16580,
         "stream": "",
         "untyped": [
-          "model"
+          "design"
         ]
       }
     },
     "unrepresented": [
-      "model"
+      "model",
+      "design"
     ]
   }
 }

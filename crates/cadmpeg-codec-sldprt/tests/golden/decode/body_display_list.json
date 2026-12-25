@@ -375,12 +375,12 @@
           "tag": "compact_surface"
         },
         "sldprt:file:block#247": {
-          "offset": 247,
+          "offset": 0,
           "stream": "Contents/DisplayLists",
           "tag": "tessellation"
         },
         "sldprt:file:block#8": {
-          "offset": 8,
+          "offset": 0,
           "stream": "Contents/Config-0-Partition",
           "tag": "parasolid"
         },

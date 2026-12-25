@@ -82,7 +82,7 @@ impl OccurrenceTransform {
         match binding {
             UnitBinding::Millimeters(scale) => crate::instances::scale_translation(source, scale)
                 .map_or(Self::Source(source), Self::Millimeters),
-            UnitBinding::Native | UnitBinding::Unavailable => Self::Source(source),
+            UnitBinding::Unavailable => Self::Source(source),
         }
     }
 }
@@ -328,12 +328,7 @@ mod tests {
         for (unit, translation, expected_translation, expected_units) in [
             (Some(2), [3.0, -4.0, 5.0], [3.0, -4.0, 5.0], "millimeter"),
             (Some(3), [3.0, -4.0, 5.0], [30.0, -40.0, 50.0], "millimeter"),
-            (
-                Some(0),
-                [3.0, -4.0, 5.0],
-                [3.0, -4.0, 5.0],
-                "source_length_unit",
-            ),
+            (Some(0), [3.0, -4.0, 5.0], [3.0, -4.0, 5.0], "millimeter"),
             (
                 Some(255),
                 [3.0, -4.0, 5.0],

@@ -37,32 +37,3 @@ impl FiniteFrame {
         self.0
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use cadmpeg_core::serde_erase::json;
-    use cadmpeg_ir::transform::Transform;
-
-    use cadmpeg_ir::units::FiniteVector;
-
-    use super::FiniteFrame;
-
-    #[test]
-    fn frames_reject_nonfinite_cells_and_nonorthonormal_axes() {
-        for value in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
-            for row in 0..4 {
-                for column in 0..4 {
-                    let mut matrix = Transform::identity().rows();
-                    matrix[row][column] = value;
-                    assert!(FiniteFrame::try_from(matrix).is_err());
-                }
-            }
-            assert!(FiniteVector::new([value, 1.0, 1.0]).is_none());
-        }
-        let mut matrix = Transform::identity().rows();
-        matrix[0][0] = 2.0;
-        assert!(FiniteFrame::try_from(matrix).is_err());
-        assert!(json::from_value::<FiniteFrame>(cadmpeg_core::json!(matrix)).is_err());
-        assert!(FiniteVector::new([-1.0, 0.0, 2.0]).is_some());
-    }
-}

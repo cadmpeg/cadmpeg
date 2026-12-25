@@ -197,6 +197,10 @@ impl std::fmt::Debug for Rendering {
 
 const SHARED_BATCH_BYTES: usize = 4 << 20;
 
+/// Pass chunks at or above this size directly to the shared spool/digest
+/// queues when the staging batch is empty, avoiding an extra copy.
+const ZERO_COPY_PASS_THROUGH_BYTES: usize = 512 << 10;
+
 const POOLED_CHUNK_BYTES_LIMIT: usize = 4 << 20;
 
 struct Rendered<'s> {
@@ -232,7 +236,7 @@ impl crate::bounds::Sink for Rendered<'_> {
         if bytes.is_empty() {
             return;
         }
-        if self.batch.is_empty() && bytes.len() >= SHARED_BATCH_BYTES {
+        if self.batch.is_empty() && bytes.len() >= ZERO_COPY_PASS_THROUGH_BYTES {
             self.emit_shared(spool, bytes.to_vec());
             return;
         }

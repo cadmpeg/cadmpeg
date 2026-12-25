@@ -66,34 +66,18 @@ The two ACIS streams of a one-block pair hold the same closed body. The body of 
 
 **Need.** Save the same one-part scene from two IronCAD releases, then save it again after a change of the part material, and compare the bytes between the `ModelGUID` text and the matrix.
 
-### DR-4065. Legacy `0x10000`-block stream frame and unframed scene streams
+### DR-4065. Legacy `0x10000`-block stream frame high-water `payload_length`
 
-**Question.** What framing rules govern older compressed `Brep Data` and `Shape Contents` streams whose header declares `block_size` `0x10000`, and how are unframed `Public Access` and `Shape Contents` streams laid out?
+**Question.** Under what save operations does IronCAD leave an older `payload_length` high-water mark and stale trailing records in legacy `0x10000`-block streams and unframed `Public Access` streams?
 
-**Known.** `ironcad.md` §2 specifies frame magic `0x3de3de00` with `block_size` `0x40000` and inflated blocks that cover `payload_length` exactly. Older scenes declare `block_size` `0x10000` (65,536 bytes) in `Brep Data` and `Shape Contents`. The compressed zlib blocks consume the stream to its end with zero trailing bytes, while the total inflated byte count can be either greater than or strictly less than `payload_length` (causing `record.unreadable` truncated-input failures). In the same legacy form, `Public Access` carries no `0x3de3de00` frame header and opens with `fb ff 00 00` or `fd ff 00 00`. In files without `Brep Data`, `Shape Contents` is also unframed and opens with `88 00 00 00`.
+**Known.** `ironcad.md` §2 and §6.1 document the `0x10000`-block frame, unframed `Public Access` (`0xfffb`/`0xfffd`), and legacy `Shape Contents` (`0x88`, `0x9c`, `0x9d`) layouts. When a legacy scene is re-saved after objects are deleted, the stream can end cleanly on a `0x10000` block boundary before `payload_length`, while the active `Public Access` tree, `Shape Contents` objects, and active part B-rep records lie within the written blocks. The decoder inflates all present blocks and binds active parts through `Public Access`, `Shape Contents`, and `Shape Data`.
 
-**Need.** Save minimal scenes from legacy IronCAD versions that write `block_size` `0x10000` and unframed `Public Access` streams, then re-save in a current release. Compare the frame headers, `payload_length` semantics when blocks stop short, and the unframed record headers of `Public Access` and `Shape Contents`.
+**Need.** Save a multi-part legacy scene, delete all but one part, and re-save to confirm whether any other stream flags record the active end offset.
 
-### DR-4065A. Legacy ACIS SAT kernel records in `Brep Data`
+### DR-4065C. Additional compound streams (`Facet Data`, `Contents`, `Vba`, `apc`)
 
-**Question.** What do the header words, optional prefix words, and paired SAT payloads of legacy `Brep Data` kernel records encode?
+**Question.** What do the `Facet Data`, `Contents`, `Vba`, and `apc` compound entries store when populated?
 
-**Known.** `ironcad.md` §3 documents a 28-byte kernel record header with marker low byte `0x01` and kernel tag `0x80000001` (ACIS) or `0x80000002` (Parasolid). Older `Brep Data` payloads store `u32`-length-prefixed records whose header holds three `u32` words `(1, 1, 1)` or `(1, 1, 2)` (no `0x01` marker byte and no `0x80000001` tag). A `u32` byte length and an ACIS save-format `500` SAT text stream ending at `End-of-ACIS-data #` follow the header; some records hold two consecutive length-prefixed SAT streams inside one record. Another variant precedes the record length with `u32` words `(4, 1)` followed by a `(1, 1, 1)` SAT record. The decoder reports `ironcad/record.header-unrecognized` and `ironcad/record.kernel-unrecognized` (for kernel tag `0x00000001`) or fails with `record.unreadable` (`kernel record at 0 is shorter than its header`), transferring no body.
+**Known.** `ironcad.md` §1.1 identifies scenes both with `Brep Data` and without `Brep Data` (where `Shape Contents` version `0x88` points to ACIS SAT bodies embedded in `Shape Data`). Legacy scenes can also carry empty `Facet Data` and `Contents` streams, a 4-byte `Vba` stream, and an `apc` storage holding a VBA project (`apc/The VBA Project/...`); each non-empty unread stream is reported as `ironcad/scene.decode-pending`.
 
-**Need.** Save one-part and multi-part legacy scenes containing a single block, a cylinder, and a multi-feature part, and compare the record headers, the `(4, 1)` prefix, the third word (`1` versus `2`), and the difference between the two SAT streams inside one record.
-
-### DR-4065B. Legacy `Document Data` header and ASCII unit entries
-
-**Question.** What do the leading `u32` version word, preceding binary fields, and ASCII unit entries of legacy `Document Data` streams encode?
-
-**Known.** `ironcad.md` §4 specifies unit entries using the `ff ff fe <u8> <UTF-16LE>` record-name string encoding. Older `Document Data` streams open with a `u32` version word (`0x11` or `0x14`) followed by binary values and unit entries whose strings use `<u8 length><ASCII bytes>`. Each entry stores an `f64` SI scale followed by a length-prefixed name and abbreviation, and an optional precision string (for example, `Millimeters`, `mm`, precision text, then `Degrees`, `deg`, and `Centimeters`). Because the decoder searches only for `ff ff fe` markers, it reports `ironcad/units.unrecognized` (`the stream holds no unit entry`).
-
-**Need.** Save legacy scenes in millimetres, inches, and centimetres, changing only the length unit and display precision between saves. Compare the version word, header doubles, and ASCII unit entries.
-
-### DR-4065C. Additional compound streams and scenes without `Brep Data`
-
-**Question.** What do the `Facet Data`, `Contents`, `Vba`, and `apc` compound entries store, and how are `.ics` files without a `Brep Data` stream classified and represented?
-
-**Known.** `ironcad.md` §1.1 identifies an IronCAD scene by its root CLSID and the presence of `Brep Data`, `Shape Data`, and `Document Data`, and §1.2 does not list `Facet Data`, `Contents`, `Vba`, or `apc`. Legacy scenes carry empty `Facet Data` and `Contents` streams, a 4-byte `Vba` stream, and an `apc` storage holding a VBA project (`apc/The VBA Project/...`); each unread stream is reported as `ironcad/scene.decode-pending`. Other `.ics` compound files omit `Brep Data` (and `Facet Data`, `Contents`, `Vba`, `apc`) while retaining `Document Data`, `Public Access`, `Shape Contents`, `Shape Data`, `Shared Objects`, `Animation`, `View`, and optional `Image Data`; format detection rejects these files as unrecognized.
-
-**Need.** Save a legacy empty scene, a scene with display facets only or external links, and a scene with a macro project. Compare the root CLSID, presence of `Brep Data`, and payloads of `Facet Data`, `Contents`, `Vba`, and `apc`.
+**Need.** Save a legacy scene with display facets only or a populated macro project, and compare the payloads of `Facet Data`, `Contents`, `Vba`, and `apc`.

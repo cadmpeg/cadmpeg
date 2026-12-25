@@ -333,7 +333,7 @@ fn symmetric_through_all_cut_remains_distinct_from_two_through_all_limits() {
             },
             [0.0, 0.0, 5.0],
         ),
-        "stating both limit and amount or measure",
+        "design.span-symmetric-states-both-limit-and-amount",
     );
     assert_finding(
         &cut_design(
@@ -344,7 +344,7 @@ fn symmetric_through_all_cut_remains_distinct_from_two_through_all_limits() {
             },
             [0.0, 0.0, 5.0],
         ),
-        "stating both limit and amount or measure",
+        "design.span-symmetric-states-both-limit-and-amount",
     );
     assert_finding(
         &cut_design(
@@ -355,7 +355,7 @@ fn symmetric_through_all_cut_remains_distinct_from_two_through_all_limits() {
             },
             [0.0, 0.0, 5.0],
         ),
-        "AtOrigin or Amount limit",
+        "design.span-symmetric-limit-invalid",
     );
 }
 
@@ -428,7 +428,7 @@ fn hole_retains_points_and_placed_and_reports_disagreement() {
     }
     assert_finding(
         &disagreeing_decoded,
-        "selected locations disagree with placed constructions",
+        "design.holepositions-points-and-placed-disagree",
     );
 
     let sketch_matching =
@@ -438,10 +438,13 @@ fn hole_retains_points_and_placed_and_reports_disagreement() {
         hole_with_points_and_placed(vec![[30.0, 40.0, 5.0], [10.0, 22.0, 5.0]], true);
     assert_finding(
         &sketch_disagreeing,
-        "selected locations disagree with placed constructions",
+        "design.holepositions-points-and-placed-disagree",
     );
 
     let empty_placed = hole_with_points_and_placed(Vec::new(), false);
-    assert_finding(&empty_placed, "HolePositions::Placed holds no construction");
+    assert_finding(
+        &empty_placed,
+        "design.holepositions-placed-holds-no-construction",
+    );
     let _ = id::<FeatureId>("feature", "unused");
 }

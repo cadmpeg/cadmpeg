@@ -10,23 +10,6 @@ use crate::reader::Cursor;
 
 pub(crate) mod class_offsets;
 
-#[cfg(test)]
-std::thread_local! {
-    pub(crate) static PMDC_LIST_CLONE_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-#[cfg(test)]
-#[derive(Debug, PartialEq, Eq)]
-struct PmDcListCloneProbe;
-
-#[cfg(test)]
-impl Clone for PmDcListCloneProbe {
-    fn clone(&self) -> Self {
-        PMDC_LIST_CLONE_COUNT.with(|count| count.set(count.get() + 1));
-        Self
-    }
-}
-
 /// Builds an Inventor type identifier from the `time_low` field of its GUID.
 pub(crate) const fn inventor_id(time_low: u32) -> [u8; 16] {
     let first = time_low.to_le_bytes();
@@ -165,8 +148,6 @@ pub(crate) fn flags_extension(
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(try_from = "PmDcReferenceListWire")]
 pub(crate) struct PmDcReferenceList {
-    #[cfg(test)]
-    clone_probe: PmDcListCloneProbe,
     marker: u16,
     items: Option<(PmDcListMetadata, Vec<PmDcReference>)>,
 }
@@ -221,12 +202,7 @@ impl PmDcReferenceList {
             return None;
         }
         let items = paired_items(metadata, references).ok()?;
-        Some(Self {
-            #[cfg(test)]
-            clone_probe: PmDcListCloneProbe,
-            marker,
-            items,
-        })
+        Some(Self { marker, items })
     }
 
     pub(crate) fn references(&self) -> &[PmDcReference] {
@@ -265,19 +241,13 @@ impl TryFrom<PmDcReferenceListWire> for PmDcReferenceList {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct PmDcPairedReferenceList<M> {
-    #[cfg(test)]
-    clone_probe: PmDcListCloneProbe,
     items: Option<(M, Vec<PmDcReference>)>,
 }
 
 impl<M> PmDcPairedReferenceList<M> {
     pub(crate) fn new(metadata: Option<M>, references: Vec<PmDcReference>) -> Option<Self> {
         let items = paired_items(metadata, references).ok()?;
-        Some(Self {
-            #[cfg(test)]
-            clone_probe: PmDcListCloneProbe,
-            items,
-        })
+        Some(Self { items })
     }
 
     pub(crate) fn metadata(&self) -> Option<&M> {
@@ -299,19 +269,13 @@ impl<M> PmDcPairedReferenceList<M> {
 
 impl<M> Default for PmDcPairedReferenceList<M> {
     fn default() -> Self {
-        Self {
-            #[cfg(test)]
-            clone_probe: PmDcListCloneProbe,
-            items: None,
-        }
+        Self { items: None }
     }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(try_from = "PmDcU32ListWire")]
 pub(crate) struct PmDcU32List {
-    #[cfg(test)]
-    clone_probe: PmDcListCloneProbe,
     marker: u16,
     items: Option<(PmDcListMetadata, Vec<u32>)>,
 }
@@ -366,12 +330,7 @@ impl PmDcU32List {
             return None;
         }
         let items = paired_items(metadata, values).ok()?;
-        Some(Self {
-            #[cfg(test)]
-            clone_probe: PmDcListCloneProbe,
-            marker,
-            items,
-        })
+        Some(Self { marker, items })
     }
 
     pub(crate) fn values(&self) -> &[u32] {
@@ -560,8 +519,6 @@ type PairedMapItems<V> = ([u32; 2], Vec<(PmDcReference, V)>);
     bound(deserialize = "V: Deserialize<'de>")
 )]
 pub(crate) struct PmDcPairedMap<V> {
-    #[cfg(test)]
-    clone_probe: PmDcListCloneProbe,
     items: Option<PairedMapItems<V>>,
 }
 
@@ -593,19 +550,11 @@ impl<V> PmDcPairedMap<V> {
         entries: Vec<(PmDcReference, V)>,
     ) -> Option<Self> {
         let items = paired_items(metadata, entries).ok()?;
-        Some(Self {
-            #[cfg(test)]
-            clone_probe: PmDcListCloneProbe,
-            items,
-        })
+        Some(Self { items })
     }
 
     pub(crate) fn empty() -> Self {
-        Self {
-            #[cfg(test)]
-            clone_probe: PmDcListCloneProbe,
-            items: None,
-        }
+        Self { items: None }
     }
 
     pub(crate) fn metadata(&self) -> Option<[u32; 2]> {
@@ -726,6 +675,4 @@ mod tests {
             );
         }
     }
-
-    mod serialization;
 }

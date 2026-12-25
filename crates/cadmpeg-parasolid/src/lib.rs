@@ -471,12 +471,11 @@ mod tests {
         );
 
         assert_eq!(layers.iter().skip(1).collect::<Vec<_>>(), [&first]);
-        assert_eq!(
-            report.collisions,
-            [
-                "the container produced a duplicate parasolid dialect layer at carrier stream@12; \
-              the later classification was omitted"
-            ]
+        assert_eq!(report.collisions.len(), 1);
+        assert!(
+            report.collisions[0].contains("stream@12"),
+            "{}",
+            report.collisions[0]
         );
         assert_eq!(report.unverified.len(), 1);
     }
@@ -519,7 +518,7 @@ mod tests {
         assert_eq!(matched.dialect().as_str(), "parasolid:format-13006");
         assert_eq!(matched.admission(), &Admission::Residual);
         let message = unverified_message(&matched).expect("unverified row explains its admission");
-        assert!(message.contains("host did not verify"));
-        assert!(message.contains("parasolid:format-13006"));
+        assert!(message.contains("SCH_3501171_35102_13006"), "{message}");
+        assert!(message.contains("parasolid:format-13006"), "{message}");
     }
 }

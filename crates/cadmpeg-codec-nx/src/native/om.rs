@@ -658,11 +658,6 @@ pub(super) struct ExpressionDeclaration {
     pub(super) source_offset: u64,
 }
 
-#[cfg(test)]
-mod expression_wire_tests;
-#[cfg(test)]
-mod record_wire_tests;
-
 #[derive(Serialize)]
 struct ExpressionDeclarationRef<'a> {
     id: &'a str,

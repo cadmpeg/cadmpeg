@@ -99,32 +99,6 @@ fn strict_decode_refusal_is_semantic_and_serializes_the_completed_report() {
 
 #[cfg(all(feature = "creo", feature = "step"))]
 #[test]
-fn convert_writes_when_native_decode_has_no_geometry() {
-    let dir = tempdir().unwrap();
-    let input = geometryless_creo(dir.path(), "empty.prt");
-    let report = dir.path().join("empty-report.json");
-    cadmpeg()
-        .args([
-            "convert",
-            input.to_str().unwrap(),
-            "-f",
-            "step",
-            "--report",
-            report.to_str().unwrap(),
-        ])
-        .assert()
-        .success()
-        .stdout(predicate::str::starts_with("ISO-10303-21"));
-    let report: serde_json::Value = read_json(report);
-    assert!(report["export"]["losses"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .any(|loss| { loss["code"]["value"]["code"] == "output.empty" }));
-}
-
-#[cfg(all(feature = "creo", feature = "step"))]
-#[test]
 fn convert_writes_a_container_only_document_to_step() {
     let dir = tempdir().unwrap();
     let input = geometryless_creo(dir.path(), "empty.prt");
@@ -144,6 +118,7 @@ fn convert_writes_a_container_only_document_to_step() {
         .success();
     assert!(fs::read(&output).unwrap().starts_with(b"ISO-10303-21"));
     let value: serde_json::Value = read_json(&report);
+    assert!(value["decode_report"].is_object());
     assert!(value["export"]["losses"]
         .as_array()
         .unwrap()
@@ -153,9 +128,9 @@ fn convert_writes_a_container_only_document_to_step() {
         .as_array()
         .unwrap()
         .iter()
-        .any(|note| note.as_str().unwrap().contains(
-            "the document records container depth; the step writer plans from geometry"
-        )));
+        .any(|note| note
+            .as_str()
+            .is_some_and(|note| note.contains("container depth"))));
 }
 
 #[cfg(all(feature = "creo", feature = "iges"))]

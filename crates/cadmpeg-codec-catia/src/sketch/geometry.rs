@@ -69,13 +69,27 @@ fn read_roster(
             projected.read(ctx, &sketch.id, (record, &mode), named)?;
         } else if record.class() == SPLINE_CLASS {
             splines.push((*record, fit_points(ctx, record, named)?));
-        } else {
-            curves.extend(sketch_curve(&sketch.id, record));
+        } else if let Some(curve) = sketch_curve(&sketch.id, record) {
+            curves.push(curve);
         }
     }
     for record in splines.iter().flat_map(|(_, fits)| fits) {
         if seen.insert(record.entity.id.as_str()) {
-            curves.extend(sketch_curve(&sketch.id, record));
+            if let Some(curve) = sketch_curve(&sketch.id, record) {
+                curves.push(curve);
+            }
+        }
+    }
+    if let Some(center_line) = named.target(record, "CurrentCenterLine") {
+        let target = center_line.entity.id.as_str();
+        if let Some(curve) = curves.iter_mut().find(|curve| {
+            curve.native_ref == target && matches!(curve.curve, PlanarCurve::Line { .. })
+        }) {
+            curve.centerline = Some(true);
+        } else if let Some(element) = projected.elements.iter_mut().find(|element| {
+            element.native_ref == target && matches!(element.curve, Some(PlanarCurve::Line { .. }))
+        }) {
+            element.centerline = Some(true);
         }
     }
     let points = curves
@@ -86,6 +100,17 @@ fn read_roster(
             }
             _ => None,
         })
+        .chain(
+            projected
+                .elements
+                .iter()
+                .filter_map(|element| match element.curve.as_ref()? {
+                    PlanarCurve::Point(position) => {
+                        Some((element.native_ref.as_str(), (&element.id, position.get())))
+                    }
+                    _ => None,
+                }),
+        )
         .collect::<HashMap<_, _>>();
     sketch.splines = splines
         .iter()
@@ -203,6 +228,7 @@ impl Projected {
                 mode: mode.clone(),
                 source,
                 piece: (elements.len() > 1).then_some(index),
+                roles: Vec::new(),
             });
         }
         Ok(())
@@ -270,6 +296,7 @@ fn sketch_curve(sketch: &SketchId, record: &NamedRecord<'_>) -> Option<SketchCur
         curve,
         construction,
         centerline,
+        roles: Vec::new(),
     })
 }
 

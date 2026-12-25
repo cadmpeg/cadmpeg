@@ -88,6 +88,7 @@ mod fusion_patterns;
 mod fusion_pipes;
 mod fusion_profile_regions;
 mod fusion_removed_component_body;
+mod fusion_reprojected_profile;
 mod fusion_reverse_normal;
 mod fusion_revolve_root_sketch;
 mod fusion_rib_web_curves;

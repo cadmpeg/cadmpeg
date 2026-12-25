@@ -348,10 +348,22 @@ pub(super) fn delete_bodies(mut reader: Reader<'_>) -> FeatureOperation {
     }))
 }
 
+/// The faces that a deletion names: all face components of its object, which
+/// holds one list for each group of them.
+fn deleted_faces(reader: &mut Reader<'_>) -> SetSelection {
+    let walked = reader.context.read.deleted_faces(reader.record);
+    let walked = walked.filter(|faces| !faces.is_empty());
+    let faces = walked.map(|faces| faces.into_iter().map(|face| reader.entity(face)));
+    match faces.and_then(named) {
+        Some(faces) => reader.selection(faces),
+        None => reader.stored_faces("the deleted faces"),
+    }
+}
+
 pub(super) fn delete_faces(mut reader: Reader<'_>) -> FeatureOperation {
     reader.unread("how a face deletion closes the gap");
     FeatureOperation::DeleteFaces(Box::new(DeleteFaces {
-        faces: reader.stored_faces("the deleted faces"),
+        faces: deleted_faces(&mut reader),
         heal: None,
         native_options: NativeOptions::new(),
         source_settings: NativeOptions::new(),

@@ -12,7 +12,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
-use cadmpeg_core::text::NonBlankString;
+use cadmpeg_core::text::{NamedCount, NonBlankString};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::configuration::{
     DesignConfiguration, MaterialOverride, MaterialRef, Overrides,
@@ -25,7 +25,7 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::topology::Body;
 
 use crate::history::project::neutral_configuration_id;
-use crate::loss::{NamedCount, SldprtLossCode};
+use crate::loss::SldprtLossCode;
 use crate::records::{Configuration, FeatureHistory};
 
 mod alternatives;

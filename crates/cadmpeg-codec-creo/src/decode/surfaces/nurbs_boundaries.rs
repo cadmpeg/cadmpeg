@@ -4,7 +4,10 @@
 use crate::lane_refusal::JoinedLaneRecords;
 use crate::vecmath::normalize;
 use cadmpeg_ir::geometry::{
-    nurbs::{sameness::ParameterRelation, NurbsCurve, NurbsPoleGrid, NurbsPoles3, NurbsSurface},
+    nurbs::{
+        sameness::ParameterRelation, NurbsCurve, NurbsPoleGrid, NurbsPoles3, NurbsSurface,
+        SurfaceParameterAxis,
+    },
     CurveGeometry, SolvedCurveGeometry,
 };
 use cadmpeg_ir::math::Point3;
@@ -37,106 +40,41 @@ fn report_cubic_generator_loss(
 struct NurbsSurfaceBoundary {
     curve: NurbsCurve,
     control_indices: Vec<usize>,
-    transverse_periodic: bool,
 }
 
-fn nurbs_surface_boundaries(
-    nurbs: &NurbsSurface,
-    surface_id: u32,
-    refusal: &mut crate::lane_refusal::LaneRefusals,
-) -> Option<[NurbsSurfaceBoundary; 4]> {
-    let u_count = nurbs.u_count();
-    let v_count = nurbs.v_count();
-    let (Some(last_u), Some(last_v)) = (u_count.checked_sub(1), v_count.checked_sub(1)) else {
-        return None;
-    };
-    let weighted = matches!(nurbs.pole_grid(), NurbsPoleGrid::Rational { .. });
-    if weighted
-        && (0..u_count).any(|u| {
-            (0..v_count).any(|v| nurbs.weight(u, v).is_none_or(|weight| weight.get() <= 0.0))
-        })
-    {
-        return None;
-    }
-    let mut boundaries = [None, None, None, None];
-    for (ordinal, (along_u, fixed_index)) in
-        [(false, 0), (false, last_u), (true, 0), (true, last_v)]
-            .into_iter()
-            .enumerate()
-    {
-        let count = if along_u { u_count } else { v_count };
-        let mut control_indices = Vec::new();
-        let mut control_points = Vec::new();
-        let mut weights = weighted.then(Vec::new);
-        for position in 0..count {
-            let (u, v) = if along_u {
-                (position, fixed_index)
-            } else {
-                (fixed_index, position)
-            };
-            control_indices.push(u * v_count + v);
-            let point = nurbs.pole(u, v)?;
-            control_points.push(point);
-            if let Some(weights) = &mut weights {
-                let weight = nurbs.weight(u, v)?;
-                weights.push(weight);
-            }
+fn weights_positive(nurbs: &NurbsSurface) -> bool {
+    match nurbs.pole_grid() {
+        NurbsPoleGrid::Polynomial { .. } => true,
+        NurbsPoleGrid::Rational { rows } => {
+            rows.iter().flatten().all(|pole| pole.weight.get() > 0.0)
         }
-        let (degree, source_knots, periodic, transverse_periodic) = if along_u {
-            (
-                nurbs.u_degree(),
-                nurbs.u_knots(),
-                nurbs.u_periodic(),
-                nurbs.v_periodic(),
-            )
-        } else {
-            (
-                nurbs.v_degree(),
-                nurbs.v_knots(),
-                nurbs.v_periodic(),
-                nurbs.u_periodic(),
-            )
-        };
-        let knots = source_knots.clone();
-        let poles = if let Some(weights) = weights {
-            let mut paired = Vec::new();
-            paired.extend(
-                control_points
-                    .into_iter()
-                    .zip(weights)
-                    .map(
-                        |(point, weight)| cadmpeg_ir::geometry::nurbs::WeightedPole3 {
-                            point,
-                            weight,
-                        },
-                    ),
-            );
-            cadmpeg_ir::geometry::nurbs::NurbsPoles3::Rational { points: paired }
-        } else {
-            cadmpeg_ir::geometry::nurbs::NurbsPoles3::Polynomial {
-                points: control_points,
-            }
-        };
-        let curve = match NurbsCurve::new(degree, knots, poles, periodic) {
-            Ok(curve) => curve,
-            Err(error) => {
-                refusal.note(
-                    format_args!("creo VisibGeom surface row {surface_id} boundary curve record"),
-                    &error,
-                );
-                return None;
-            }
-        };
-        boundaries[ordinal] = Some(NurbsSurfaceBoundary {
-            curve,
-            control_indices,
-            transverse_periodic,
-        });
     }
-    let [Some(first), Some(second), Some(third), Some(fourth)] = boundaries else {
-        return None;
-    };
-    Some([first, second, third, fourth])
+}
+
+/// The borders of one NURBS surface carrier with the ordinals of their poles in
+/// [`surface_poles`]. There are none where a weight is not positive, because
+/// the pole net then does not bound the surface.
+fn nurbs_surface_boundaries(nurbs: &NurbsSurface) -> Vec<NurbsSurfaceBoundary> {
+    if !weights_positive(nurbs) {
+        return Vec::new();
+    }
+    let (u_count, v_count) = (nurbs.u_count(), nurbs.v_count());
+    let u_row = |u: usize| (0..v_count).map(|v| u * v_count + v).collect();
+    let v_row = |v: usize| (0..u_count).map(|u| u * v_count + v).collect();
+    [
+        (SurfaceParameterAxis::U, false, u_row(0)),
+        (SurfaceParameterAxis::U, true, u_row(u_count - 1)),
+        (SurfaceParameterAxis::V, false, v_row(0)),
+        (SurfaceParameterAxis::V, true, v_row(v_count - 1)),
+    ]
+    .into_iter()
+    .filter_map(|(fixed, upper, control_indices)| {
+        Some(NurbsSurfaceBoundary {
+            curve: nurbs.clamped_border(fixed, upper)?,
+            control_indices,
+        })
+    })
+    .collect()
 }
 
 fn surface_poles(nurbs: &NurbsSurface) -> impl Iterator<Item = FinitePoint3> + '_ {
@@ -161,11 +99,9 @@ fn point_tolerance(mut points: impl Iterator<Item = FinitePoint3>) -> Option<f64
 
 pub(in super::super) fn nurbs_plane_boundary_curve(
     nurbs: &NurbsSurface,
-    surface_id: u32,
     plane: PlaneEquation,
-    refusal: &mut crate::lane_refusal::LaneRefusals,
 ) -> Option<CurveGeometry> {
-    let boundaries = nurbs_surface_boundaries(nurbs, surface_id, refusal)?;
+    let boundaries = nurbs_surface_boundaries(nurbs);
     let normal = normalize(plane.normal)?;
     let tolerance = point_tolerance(surface_poles(nurbs))?
         .max(32.0 * f64::EPSILON * plane.origin.into_iter().map(f64::abs).fold(1.0, f64::max));
@@ -185,23 +121,21 @@ pub(in super::super) fn nurbs_plane_boundary_curve(
     let v_count = nurbs.v_count();
     (v_count > 0).then_some(())?;
     let mut candidates = boundaries.into_iter().filter(|boundary| {
-        !boundary.transverse_periodic
-            && boundary.control_indices.iter().all(|index| {
-                nurbs
-                    .pole(*index / v_count, *index % v_count)
-                    .is_some_and(|point| signed_distance(&point).abs() <= tolerance)
-            })
-            && {
-                let outside = || {
-                    surface_poles(nurbs)
-                        .enumerate()
-                        .filter(|(index, _)| !boundary.control_indices.contains(index))
-                        .map(|(_, point)| signed_distance(&point))
-                };
-                outside().next().is_some()
-                    && (outside().all(|distance| distance > tolerance)
-                        || outside().all(|distance| distance < -tolerance))
-            }
+        boundary.control_indices.iter().all(|index| {
+            nurbs
+                .pole(*index / v_count, *index % v_count)
+                .is_some_and(|point| signed_distance(&point).abs() <= tolerance)
+        }) && {
+            let outside = || {
+                surface_poles(nurbs)
+                    .enumerate()
+                    .filter(|(index, _)| !boundary.control_indices.contains(index))
+                    .map(|(_, point)| signed_distance(&point))
+            };
+            outside().next().is_some()
+                && (outside().all(|distance| distance > tolerance)
+                    || outside().all(|distance| distance < -tolerance))
+        }
     });
     let boundary = candidates.next()?;
     candidates.next().is_none().then_some(())?;
@@ -340,21 +274,16 @@ fn generator_separates_control_nets(
 
 pub(in super::super) fn shared_extrusion_generator_curve(
     first: &NurbsSurface,
-    first_surface_id: u32,
     second: &NurbsSurface,
-    second_surface_id: u32,
-    refusal: &mut crate::lane_refusal::LaneRefusals,
 ) -> Option<CurveGeometry> {
-    let first_boundaries = nurbs_surface_boundaries(first, first_surface_id, refusal)?;
-    let second_boundaries = nurbs_surface_boundaries(second, second_surface_id, refusal)?;
+    let first_boundaries = nurbs_surface_boundaries(first);
+    let second_boundaries = nurbs_surface_boundaries(second);
     let tolerance = point_tolerance(surface_poles(first).chain(surface_poles(second)))?;
     let mut selected_index = None;
     for (index, first_boundary) in first_boundaries.iter().enumerate() {
         for second_boundary in &second_boundaries {
             if first_boundary.curve.degree() == 1
                 && !first_boundary.curve.periodic()
-                && !first_boundary.transverse_periodic
-                && !second_boundary.transverse_periodic
                 && first_boundary.curve.pole_count() == 2
                 && [Sense::Forward, Sense::Reversed].into_iter().any(|sense| {
                     first_boundary.curve.is_same_curve(
@@ -563,13 +492,13 @@ pub(in super::super) fn cubic_extrusion_plane_generator_curve(
         plane: PlaneEquation,
         refusal: &mut crate::lane_refusal::LaneRefusals,
     ) -> Option<CurveGeometry> {
-        let boundaries = nurbs_surface_boundaries(nurbs, surface_id, refusal)?;
         (nurbs.u_degree() == 3
             && nurbs.v_degree() == 1
             && nurbs.u_count() == 4
             && nurbs.v_count() == 2
             && !nurbs.u_periodic()
-            && !nurbs.v_periodic())
+            && !nurbs.v_periodic()
+            && weights_positive(nurbs))
         .then_some(())?;
         let (u_minimum, u_span) = normalized_knot_bounds(nurbs.u_knots())?;
         let (v_minimum, v_span) = normalized_knot_bounds(nurbs.v_knots())?;
@@ -707,24 +636,14 @@ pub(in super::super) fn cubic_extrusion_plane_generator_curve(
         };
         let first = evaluated(0);
         let second = evaluated(1);
-        let curve = &boundaries[0].curve;
-        let mut knots = Vec::new();
-        knots.extend_from_slice(curve.knots());
-        let mut control_points = Vec::new();
-        control_points.extend([first.0, second.0]);
-        let weights = if matches!(nurbs.pole_grid(), NurbsPoleGrid::Rational { .. }) {
-            let mut weights = Vec::new();
-            weights.extend([first.1, second.1]);
-            Some(weights)
-        } else {
-            None
-        };
+        let weights = matches!(nurbs.pole_grid(), NurbsPoleGrid::Rational { .. })
+            .then(|| vec![first.1, second.1]);
         let curve = match NurbsCurve::from_lanes(
-            curve.degree(),
-            knots,
-            control_points,
+            nurbs.v_degree(),
+            nurbs.v_knots().as_slice().to_vec(),
+            vec![first.0, second.0],
             weights,
-            curve.periodic(),
+            false,
         ) {
             Ok(curve) => curve,
             Err(error) => {
@@ -752,6 +671,7 @@ pub(in super::super) fn cubic_extrusion_plane_generator_curve(
 
 #[cfg(test)]
 mod tests {
+
     const EPS_TEST_VALUE: f64 = 1.0e-11;
     const EPS_TEST_ROOT: f64 = 1.0e-12;
 

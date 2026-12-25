@@ -8,8 +8,8 @@ use cadmpeg_ir::assets::{Asset, AssetContent, AssetData, AssetId};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::CadIr;
 
+use crate::container;
 use crate::layout::preview_bitmap_header as header;
-use crate::loss::IronCadLossCode;
 
 pub(crate) const PREVIEW: &str = "Preview";
 
@@ -183,37 +183,17 @@ pub(crate) fn project(
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
-    let Some(entry) = snapshot.stream(PREVIEW) else {
-        return Ok(());
-    };
-    let length = entry.logical_size();
-    if length == 0 || entry.chain_error().is_some() {
-        return Ok(());
-    }
-    let pending = |reason: &str| {
-        IronCadLossCode::SceneStreamsPending.note(format!(
-            "stream `{PREVIEW}` of {length} bytes is not decoded: {reason}"
-        ))
-    };
-    let stream = match ctx.run_part(|| snapshot.open_part(ctx, entry))? {
-        Ok(stream) => stream,
-        Err(error) => {
-            losses.push(pending(&format!("the stream does not open ({error})")));
-            return Ok(());
+    container::spare_stream(ctx, snapshot, PREVIEW, losses, |stream| {
+        if let Err(refusal) = check(stream) {
+            return Ok(Err(refusal.check().to_owned()));
         }
-    };
-    if let Err(refusal) = check(stream) {
-        losses.push(pending(refusal.check()));
-        return Ok(());
-    }
-    if let Err(limit) = ctx.admit_optional(length, 1, "admit IronCAD preview asset") {
-        losses.push(pending(&format!(
-            "the {} budget left by the scene cannot hold the preview asset",
-            limit.dimension.as_str()
-        )));
-        return Ok(());
-    }
-    ir.model.assets.push(asset(stream.window())?);
+        let length = u64_from_index(stream.window().len());
+        if let Err(limit) = ctx.admit_optional(length, 1, "admit IronCAD preview asset") {
+            return Ok(Err(container::unheld(&limit, "the preview asset")));
+        }
+        ir.model.assets.push(asset(stream.window())?);
+        Ok(Ok(()))
+    })?;
     Ok(())
 }
 
