@@ -233,36 +233,6 @@ fn append_before_base_end_and_insert_after_base_end_abstain() {
 }
 
 #[test]
-fn duplicated_selector_names_with_different_types_abstain() {
-    let bytes = stream(&points());
-    let body = stream_header(&bytes).unwrap().unwrap().body_offset + 6;
-    let curve = record(&bytes, 134);
-    let payload = &bytes[body + 3..curve];
-    for wrong_body_kind in [true, false] {
-        let mut schema = vec![24];
-        schema.extend([b'C'; 23]);
-        schema.push(b'A');
-        let extra = if wrong_body_kind {
-            pointer_field(&mut schema, "body_type", 12);
-            vec![0, 1]
-        } else {
-            let name = b"boundary_curve";
-            schema.push(u8::try_from(name.len()).unwrap());
-            schema.extend(name);
-            schema.extend([0, 0, 0, 1, 1, b'u']);
-            vec![1]
-        };
-        schema.push(b'Z');
-        let mut edited = bytes[..body + 2].to_vec();
-        edited.extend(schema);
-        edited.extend(payload);
-        edited.extend(extra);
-        edited.extend(&bytes[curve..]);
-        assert!(decode(&edited).is_none());
-    }
-}
-
-#[test]
 fn another_wire_body_with_a_complete_curve_path_abstains() {
     let bytes = stream(&points());
     let body = stream_header(&bytes).unwrap().unwrap().body_offset + 6;

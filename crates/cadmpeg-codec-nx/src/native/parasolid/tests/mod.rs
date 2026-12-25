@@ -432,8 +432,8 @@ fn cut_partition_with_field_names(names: &[u32]) -> Vec<u8> {
             .collect::<Vec<_>>(),
     ));
     bytes.extend(counted_node(84, 1, 28, b"1"));
-    bytes.extend(counted_node(98, 1, 29, &0x03bc_u16.to_be_bytes()));
     bytes.extend(counted_node(84, 1, 30, b"3"));
+    bytes.extend(counted_node(98, 1, 29, &0x03bc_u16.to_be_bytes()));
     bytes
 }
 
