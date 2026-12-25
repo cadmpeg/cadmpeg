@@ -689,6 +689,15 @@ fn tapped_hole_states_its_thread() {
 }
 
 #[test]
+fn a_thread_with_exchanged_diameters_is_unread() {
+    let mut stored = props(3, 0.005);
+    stored.thread = Some((6.0, 4.917, "M6x1"));
+    let result = hole_with(stored, 16.0, 1.0, &[[0.0, 0.0]], &[]);
+    assert_eq!(hole(&result).thread, None);
+    assert!(codes(&result).contains(&"feature.thread-unread".to_owned()));
+}
+
+#[test]
 fn thread_depth_is_a_blind_thread_length_in_millimetres() {
     for depth in [7.5, 12.0] {
         let mut stored = props(3, 0.005);

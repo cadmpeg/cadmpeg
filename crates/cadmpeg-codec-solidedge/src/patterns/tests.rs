@@ -495,18 +495,21 @@ fn fast_mirror_reads_the_group_seed_and_function_plane() {
         suppressed: Some(false),
     }];
     let part = cluster.object(2).unwrap();
-    let (_, end) = crate::features::function_span(&part).unwrap();
+    let (function, end) = crate::features::function_span(&part).unwrap();
     let listed_index = super::ListedIndex::from_listed(&listed);
-    let operation = super::read_fast_mirror(
-        &cluster,
-        &types,
-        &listed_index,
-        &cluster.object(1).unwrap(),
-        &part,
+    let seeds = super::Seeds {
+        cluster: &cluster,
+        types: &types,
+        listed: &listed_index,
+        prior: super::CopyIndex::new(),
+    };
+    let carrier = super::CarrierPart {
+        part,
+        function,
         end,
-        None,
-    )
-    .unwrap();
+        seed_override: None,
+    };
+    let operation = super::read_fast_mirror(&seeds, &cluster.object(1).unwrap(), &carrier).unwrap();
     let FeatureOperation::Pattern(pattern) = operation else {
         panic!("expected a pattern")
     };
@@ -640,19 +643,57 @@ fn an_unlisted_seed_is_refused_with_its_class() {
         kind: Kind::Function(Some("JMProtrusionFunction".to_owned())),
         suppressed: Some(false),
     }];
-    let listed_index = super::ListedIndex::from_listed(&listed);
-    let empty_index = super::ListedIndex::from_listed(&[]);
-    assert_eq!(
-        super::seed_of(&cluster, &types, &listed_index, 9, 1).unwrap(),
-        1
-    );
-    assert!(super::seed_of(&cluster, &types, &empty_index, 9, 1)
-        .unwrap_err()
-        .contains("CLSID_JMPart"));
-    assert!(super::seed_of(&cluster, &types, &listed_index, 9, 2)
+    let resolve = |listed: &[Listed], id: u32| {
+        super::Seeds {
+            cluster: &cluster,
+            types: &types,
+            listed: &super::ListedIndex::from_listed(listed),
+            prior: super::CopyIndex::new(),
+        }
+        .resolve(9, vec![id])
+    };
+    assert_eq!(resolve(&listed, 1).unwrap(), [1]);
+    assert!(resolve(&[], 1).unwrap_err().contains("CLSID_JMPart"));
+    assert!(resolve(&listed, 2)
         .unwrap_err()
         .contains("ReferencePlaneObject"));
-    assert!(super::seed_of(&cluster, &types, &listed_index, 9, 3).is_err());
+    assert!(resolve(&listed, 3).is_err());
+}
+
+#[test]
+fn a_folder_seed_stands_for_its_members_and_all_copies_for_their_group() {
+    use crate::features::{Kind, Listed};
+    use crate::psm::{Cluster, SpaceMap, TypeTable};
+    use crate::test_support::{cluster_and_map, type_table};
+    let (bytes, map) = cluster_and_map(&[]);
+    let maps = [(0, SpaceMap::parse(&map).unwrap())];
+    let cluster = Cluster::parse_many(&bytes, &maps).unwrap();
+    let types = TypeTable::parse(&type_table(&["CLSID_JMPart"], &[])).unwrap();
+    let entry = |object, kind| Listed {
+        object,
+        kind,
+        suppressed: Some(false),
+    };
+    let listed = [
+        entry(1, Kind::Function(None)),
+        entry(2, Kind::Function(None)),
+        entry(3, Kind::Group),
+        entry(4, Kind::Folder(Some(vec![1, 2]))),
+        entry(9, Kind::Group),
+    ];
+    let mut prior = super::CopyIndex::new();
+    prior.record(3, "mirror", [31, 32].into());
+    let seeds = super::Seeds {
+        cluster: &cluster,
+        types: &types,
+        listed: &super::ListedIndex::from_listed(&listed),
+        prior,
+    };
+    assert_eq!(seeds.resolve(9, vec![32, 2, 4, 31, 2]).unwrap(), [3, 2, 1]);
+    assert!(seeds
+        .resolve(9, vec![31, 4])
+        .unwrap_err()
+        .contains("not all seeds"));
 }
 
 /// The older form of a pattern of `kind` with four instances at 30 degrees.
