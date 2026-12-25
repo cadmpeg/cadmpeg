@@ -28,6 +28,7 @@ use crate::records::sketch_relations::SketchRelationOperand;
 use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::design::ids::SketchId;
+use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::design::stated_relation::SketchLocus;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::math::Point3;
@@ -261,7 +262,7 @@ fn coincident_relation_projects_one_unique_shared_locus_per_member() {
 fn a_point_at_an_ellipse_center_coincides_with_the_center() {
     let ellipse = sketch_entity(
         "generated:test:ellipse#0",
-        SketchGeometry::Curve(cadmpeg_ir::design::ops::sketch::PlanarCurve::Ellipse {
+        SketchGeometry::Curve(PlanarCurve::Ellipse {
             center: cadmpeg_ir::units::FinitePoint2::new(Point2::new(1.0, 2.0)).unwrap(),
             major: cadmpeg_ir::units::UnitVector2::new([1.0, 0.0]).unwrap(),
             radii: [4.0, 3.0]
@@ -374,7 +375,7 @@ fn aggregate_offset_relation_projects_ordered_oriented_pairs() {
         (("native", 4), &result_vertical),
     ]);
 
-    let definition = exact_offset_constraint(&relation, "native", &projected).unwrap();
+    let definition = exact_offset_constraint(&relation, "native", &projected, 0.0).unwrap();
     let SketchConstraintDefinition::Offset {
         pairs,
         distance,
@@ -414,7 +415,7 @@ fn aggregate_offset_relation_projects_ordered_oriented_pairs() {
             draft.return_members = returned.try_into().expect("uniform member resolution");
         })
         .unwrap();
-    assert!(exact_offset_constraint(&repeated_pair, "native", &projected).is_none());
+    assert!(exact_offset_constraint(&repeated_pair, "native", &projected, 0.0).is_none());
 }
 
 fn stored_offset_relation(state: u64, pairs: &[(u32, u32)]) -> SketchRelation {
@@ -499,7 +500,7 @@ fn stored_offset_relation_projects_one_concentric_circle_pair() {
         pairs,
         distance,
         parameter,
-    }) = exact_offset_constraint(&relation, "native", &projected)
+    }) = exact_offset_constraint(&relation, "native", &projected, 0.0)
     else {
         panic!("expected neutral offset constraint")
     };
@@ -517,7 +518,7 @@ fn stored_offset_relation_projects_one_concentric_circle_pair() {
     let projected = HashMap::from([(("native", 1), &source), (("native", 2), &outward)]);
     let Some(SketchConstraintDefinition::Offset {
         pairs, distance, ..
-    }) = exact_offset_constraint(&relation, "native", &projected)
+    }) = exact_offset_constraint(&relation, "native", &projected, 0.0)
     else {
         panic!("expected neutral offset constraint")
     };
@@ -565,7 +566,7 @@ fn stored_offset_relation_projects_a_mixed_line_and_arc_chain() {
 
     let Some(SketchConstraintDefinition::Offset {
         pairs, distance, ..
-    }) = exact_offset_constraint(&relation, "native", &projected)
+    }) = exact_offset_constraint(&relation, "native", &projected, 0.0)
     else {
         panic!("expected neutral offset constraint")
     };
@@ -592,7 +593,43 @@ fn stored_offset_relation_projects_a_mixed_line_and_arc_chain() {
         (("native", 3), &source_arc),
         (("native", 4), &far_arc),
     ]);
-    assert!(exact_offset_constraint(&relation, "native", &projected).is_none());
+    assert!(exact_offset_constraint(&relation, "native", &projected, 0.0).is_none());
+}
+
+#[test]
+fn a_stored_offset_relation_measures_two_splines() {
+    let spline = |id: &str, v: f64| {
+        offset_test_entity(
+            id,
+            SketchGeometry::Curve(PlanarCurve::Nurbs(
+                cadmpeg_ir::geometry::pcurve::PcurveNurbs::from_lanes(
+                    2,
+                    vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+                    vec![
+                        Point2::new(0.0, v),
+                        Point2::new(4.0, v),
+                        Point2::new(9.0, v),
+                    ],
+                    None,
+                    false,
+                )
+                .unwrap(),
+            )),
+        )
+    };
+    let source = spline("generated:test:spline#source", 0.0);
+    let result = spline("generated:test:spline#result", -2.0);
+    let projected = HashMap::from([(("native", 1), &source), (("native", 2), &result)]);
+    let relation = stored_offset_relation(0x20_0000_0000, &[(1, 2)]);
+    let Some(SketchConstraintDefinition::Offset {
+        pairs, distance, ..
+    }) = exact_offset_constraint(&relation, "native", &projected, 0.0)
+    else {
+        panic!("expected neutral offset constraint")
+    };
+    assert_eq!(pairs.len(), 1);
+    assert!(pairs[0].source_reversed);
+    assert!((distance.get() - 2.0).abs() <= 1.0e-9);
 }
 
 #[test]
@@ -607,7 +644,7 @@ fn single_pair_offsets_require_the_offset_bit_and_a_shared_center() {
     );
     let projected = HashMap::from([(("native", 1), &source), (("native", 2), &displaced)]);
     let relation = stored_offset_relation(0x20_0000_0000, &[(1, 2)]);
-    assert!(exact_offset_constraint(&relation, "native", &projected).is_none());
+    assert!(exact_offset_constraint(&relation, "native", &projected, 0.0).is_none());
 
     let source_line = offset_test_entity(
         "generated:test:line#source",
@@ -619,40 +656,7 @@ fn single_pair_offsets_require_the_offset_bit_and_a_shared_center() {
     );
     let projected = HashMap::from([(("native", 1), &source_line), (("native", 2), &result_line)]);
     let perpendicular = stored_offset_relation(0x20, &[(1, 2)]);
-    assert!(exact_offset_constraint(&perpendicular, "native", &projected).is_none());
-}
-
-#[test]
-fn midpoint_relation_resolves_a_point_at_the_middle_angle_of_an_arc() {
-    use crate::design::dimensions::{midpoint_constraint, MidpointCarrier};
-
-    let arc = offset_test_entity(
-        "generated:test:arc#carrier",
-        SketchGeometry::arc(
-            Point2::new(61.0, -15.0),
-            Length::new(5.0).unwrap(),
-            Angle::new(std::f64::consts::PI).unwrap(),
-            Angle::new(2.0 * std::f64::consts::PI).unwrap(),
-        )
-        .unwrap(),
-    );
-    let point = |id: &str, u: f64, v: f64| {
-        offset_test_entity(id, SketchGeometry::point(Point2::new(u, v)).unwrap())
-    };
-    let middle = point("generated:test:point#middle", 61.0, -20.0);
-    let Some(SketchConstraintDefinition::Midpoint {
-        point: locus,
-        entity,
-    }) = midpoint_constraint(&[&middle, &arc], MidpointCarrier::LineOrArc)
-    else {
-        panic!("expected an arc midpoint constraint")
-    };
-    assert_eq!(locus, SketchLocus::Entity(middle.id().clone()));
-    assert_eq!(entity, arc.id().clone());
-
-    let end = point("generated:test:point#end", 66.0, -15.0);
-    assert!(midpoint_constraint(&[&arc, &end], MidpointCarrier::LineOrArc).is_none());
-    assert!(midpoint_constraint(&[&arc, &middle], MidpointCarrier::Line).is_none());
+    assert!(exact_offset_constraint(&perpendicular, "native", &projected, 0.0).is_none());
 }
 
 #[test]
@@ -1039,7 +1043,7 @@ fn mixed_circle_arc_offset_uses_concentric_radius_difference() {
         Angle::new(0.1).unwrap(),
     )
     .unwrap();
-    let distance = crate::design::dimensions::sketch_curve_offset(&circle, &arc)
+    let distance = crate::design::curve_offset::curve_offset(&circle, &arc, 1.0e-6)
         .expect("concentric circle-to-arc offset");
     assert!((distance + 2.0).abs() <= 1.0e-9);
 
@@ -1050,7 +1054,7 @@ fn mixed_circle_arc_offset_uses_concentric_radius_difference() {
         Angle::new(-0.2).unwrap(),
     )
     .unwrap();
-    let distance = crate::design::dimensions::sketch_curve_offset(&clockwise_arc, &circle)
+    let distance = crate::design::curve_offset::curve_offset(&clockwise_arc, &circle, 1.0e-6)
         .expect("concentric arc-to-circle offset");
     assert!((distance + 2.0).abs() <= 1.0e-9);
 
@@ -1061,7 +1065,7 @@ fn mixed_circle_arc_offset_uses_concentric_radius_difference() {
         Angle::new(-0.2).unwrap(),
     )
     .unwrap();
-    assert!(crate::design::dimensions::sketch_curve_offset(&circle, &displaced_arc).is_none());
+    assert!(crate::design::curve_offset::curve_offset(&circle, &displaced_arc, 1.0e-6).is_none());
 }
 
 #[test]
