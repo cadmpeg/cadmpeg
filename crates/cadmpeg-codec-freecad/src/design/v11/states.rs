@@ -249,14 +249,7 @@ pub(crate) fn state(
         .model
         .product_definitions
         .iter()
-        .flat_map(|definition| {
-            definition.bodies.iter().chain(
-                definition
-                    .instance_bodies
-                    .iter()
-                    .flat_map(|instance| &instance.bodies),
-            )
-        })
+        .flat_map(cadmpeg_ir::products::ProductDefinition::listed_bodies)
         .map(BodyId::as_str)
         .collect::<HashSet<_>>();
     let keys = intermediate

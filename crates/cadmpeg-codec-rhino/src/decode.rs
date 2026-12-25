@@ -5158,28 +5158,7 @@ fn region_shell_groups(
     components: &[usize],
 ) -> Result<ShellGrouping, crate::curves::GeometryError> {
     if raw.minor < 3 || raw.regions.is_empty() {
-        let mut face_groups =
-            ctx.alloc_filled(components.len(), 0usize, "Rhino Brep fallback face groups")?;
-        let mut groups = HashMap::new();
-        for (face, component) in components.iter().copied().enumerate() {
-            push_group_face(&mut groups, component, face);
-        }
-        let groups = ordered_group_faces(groups);
-        let mut shells = Vec::new();
-        for (group, (_component, faces)) in groups.into_iter().enumerate() {
-            for face in &faces {
-                face_groups[*face] = group;
-            }
-            shells.push(ShellGroup {
-                region: group,
-                faces,
-            });
-        }
-        return Ok(ShellGrouping {
-            face_groups,
-            shells,
-            fallback: false,
-        });
+        return component_shells(ctx, components, false);
     }
     let mut face_groups =
         ctx.alloc_filled(components.len(), 0usize, "Rhino Brep region face groups")?;
@@ -5196,18 +5175,18 @@ fn region_shell_groups(
             continue;
         };
         if *slot != usize::MAX {
-            return region_shell_groups_without_records(ctx, components);
+            return component_shells(ctx, components, true);
         }
         *slot = region;
     }
-    let mut grouped = HashMap::new();
+    let mut grouped = BTreeMap::<(usize, usize), Vec<usize>>::new();
     for (face, &region) in face_groups.iter().enumerate() {
         if region == usize::MAX {
-            return region_shell_groups_without_records(ctx, components);
+            return component_shells(ctx, components, true);
         }
-        push_group_face(&mut grouped, (region, components[face]), face);
+        let shell = grouped.entry((region, components[face])).or_default();
+        shell.push(face);
     }
-    let grouped = ordered_group_faces(grouped);
     let mut shells = Vec::new();
     for (group, ((region, _component), faces)) in grouped.into_iter().enumerate() {
         for face in &faces {
@@ -5222,48 +5201,31 @@ fn region_shell_groups(
     })
 }
 
-fn region_shell_groups_without_records(
+/// One shell in a region of its own for each connected group of faces, in the
+/// order of the labels, where `components` gives the label of each face.
+fn component_shells(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     components: &[usize],
+    fallback: bool,
 ) -> Result<ShellGrouping, crate::curves::GeometryError> {
     let mut face_groups =
         ctx.alloc_filled(components.len(), 0usize, "Rhino Brep incidence face groups")?;
-    let mut groups = HashMap::new();
-    for (face, component) in components.iter().copied().enumerate() {
-        push_group_face(&mut groups, component, face);
+    let mut grouped = BTreeMap::<usize, Vec<usize>>::new();
+    for (face, &component) in components.iter().enumerate() {
+        grouped.entry(component).or_default().push(face);
     }
-    let groups = ordered_group_faces(groups);
     let mut shells = Vec::new();
-    for (group, (_component, faces)) in groups.into_iter().enumerate() {
-        for face in &faces {
-            face_groups[*face] = group;
+    for (region, faces) in grouped.into_values().enumerate() {
+        for &face in &faces {
+            face_groups[face] = region;
         }
-        shells.push(ShellGroup {
-            region: group,
-            faces,
-        });
+        shells.push(ShellGroup { region, faces });
     }
     Ok(ShellGrouping {
         face_groups,
         shells,
-        fallback: true,
+        fallback,
     })
-}
-
-fn push_group_face<K: Eq + std::hash::Hash>(
-    groups: &mut HashMap<K, Vec<usize>>,
-    key: K,
-    face: usize,
-) {
-    let faces = groups.entry(key).or_default();
-
-    faces.push(face);
-}
-
-fn ordered_group_faces<K: Ord>(groups: HashMap<K, Vec<usize>>) -> Vec<(K, Vec<usize>)> {
-    let mut ordered: Vec<_> = groups.into_iter().collect();
-    ordered.sort_unstable_by(|left, right| left.0.cmp(&right.0));
-    ordered
 }
 
 fn append_curve_warnings<P: std::fmt::Display + Copy>(
