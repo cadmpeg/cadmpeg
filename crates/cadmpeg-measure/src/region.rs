@@ -387,9 +387,26 @@ fn degenerate(shape: &LoopShape) -> bool {
 }
 
 fn contains_sample(a: &LoopShape, b: &LoopShape) -> bool {
-    b.points
-        .first()
-        .is_some_and(|point| winding_number(&a.points, *point) != 0)
+    loop_sample(&b.points, true).is_some_and(|point| winding_number(&a.points, point) != 0)
+}
+
+/// The midpoint of the longest segment of a loop's polyline: a point of the
+/// loop away from the vertices where other loops meet it. An open chain runs
+/// once around a period and does not close.
+fn loop_sample(points: &[[f64; 2]], closed: bool) -> Option<[f64; 2]> {
+    let next = points
+        .iter()
+        .skip(1)
+        .chain(points.first().filter(|_| closed));
+    points
+        .iter()
+        .zip(next)
+        .max_by(|(a, b), (c, d)| {
+            let first = (b[0] - a[0]).hypot(b[1] - a[1]);
+            let second = (d[0] - c[0]).hypot(d[1] - c[1]);
+            first.total_cmp(&second)
+        })
+        .map(|(a, b)| [a[0].midpoint(b[0]), a[1].midpoint(b[1])])
 }
 
 /// Test each directed pair once. A non-outer loop may contain only the
