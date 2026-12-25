@@ -151,8 +151,18 @@ fn walked_edges(reader: &mut Reader<'_>) -> Option<OrderedSelection> {
     if others.len() < 2 || others.iter().any(|list| !list.is_empty()) {
         return None;
     }
+    listed_edges(reader, edges, faces)
+}
+
+/// The selection of the `edges` and of the edges of the `faces` that the object
+/// lists of a feature name.
+fn listed_edges<O: MemberOrder>(
+    reader: &mut Reader<'_>,
+    edges: &[Option<WalkedEntity>],
+    faces: &[Option<WalkedEntity>],
+) -> Option<Selection<O>> {
     let edges = edges.iter().map(|member| match member {
-        Some(edge @ WalkedEntity::Edge(_)) => reader.entity(edge),
+        Some(edge) if edge.is_edge() => reader.entity(edge),
         _ => None,
     });
     let faces = faces.iter().map(|member| match member {
@@ -204,7 +214,7 @@ fn radius_sets(reader: &mut Reader<'_>) -> Option<Vec<FilletSet>> {
     let mut groups: Vec<(&str, Vec<Picked>)> = Vec::new();
     for radius in radii {
         let edge = radius.edge.as_ref();
-        let edge = edge.filter(|edge| matches!(edge, WalkedEntity::Edge(_)))?;
+        let edge = edge.filter(|edge| edge.is_edge())?;
         let picked = reader.entity(edge)?;
         let name = radius.name.as_str();
         match groups.iter_mut().find(|(group, _)| *group == name) {
@@ -505,24 +515,58 @@ pub(super) fn wrap(mut reader: Reader<'_>) -> FeatureOperation {
     }))
 }
 
+/// The edges that a chamfer selects: those that the scan of the lane reads, and
+/// where one of them has no name, those of the first object list of the chamfer
+/// and of the faces of the second. An edge of that list can be the one that a
+/// distance is measured on, so the listed edges come with the faces beside them;
+/// `None` where the scan gives the edges.
+fn chamfered_edges<'a>(
+    reader: &mut Reader<'a>,
+    stored: Option<&(StoredEdges<'_>, bool)>,
+) -> (SetSelection, Option<Vec<Stored<'a>>>) {
+    let named = stored.is_some_and(|(stored, _)| {
+        let mut edges = stored.edges.iter();
+        edges.all(|edge| reader.bounded(edge).is_some())
+    });
+    if !named {
+        let lists = reader.context.read.fillet_lists(reader.record);
+        if let Some([edges, faces, []]) = lists.as_deref() {
+            if let Some(picks) = listed_edges(reader, edges, faces) {
+                let beside = edges.iter().map(|edge| match edge {
+                    Some(WalkedEntity::Edge(hops)) => Some(Stored {
+                        hops,
+                        path: String::new(),
+                        owner: None,
+                        producers: &[],
+                    }),
+                    _ => None,
+                });
+                // The edges of a listed face are not listed.
+                let beside = beside.collect::<Option<Vec<_>>>();
+                let beside = beside.filter(|_| faces.is_empty());
+                return (picks, Some(beside.unwrap_or_default()));
+            }
+        }
+    }
+    if stored.is_some_and(|(_, record_edges)| *record_edges) {
+        let chamfer = reader.feature.id.clone();
+        reader.out.chamfer_record_edges.push(chamfer);
+    }
+    (edges(reader, stored.map(|(stored, _)| stored)), None)
+}
+
 pub(super) fn chamfer(mut reader: Reader<'_>) -> FeatureOperation {
     let stored = reader.context.read.chamfer_edges(reader.record);
-    if stored
-        .as_ref()
-        .is_some_and(|(_, record_edges)| *record_edges)
-    {
-        reader
-            .out
-            .chamfer_record_edges
-            .push(reader.feature.id.clone());
-    }
-    let edges = edges(&mut reader, stored.as_ref().map(|(stored, _)| stored));
+    let (edges, listed) = chamfered_edges(&mut reader, stored.as_ref());
     let (size, setback) = chamfer_size(&mut reader);
     let reference = setback.and_then(|setback| {
         let stored = stored.as_ref().map(|(stored, _)| &stored.edges[..]);
-        let stored = stored.unwrap_or_default();
-        let reference = chamfer_reference(&mut reader, &setback, stored)
-            .or_else(|| shown_reference(&mut reader, size.as_ref(), stored));
+        let stored = listed.as_deref().or(stored).unwrap_or_default();
+        let reference = (!stored.is_empty()).then(|| {
+            chamfer_reference(&mut reader, &setback, stored)
+                .or_else(|| shown_reference(&mut reader, size.as_ref(), stored))
+        });
+        let reference = reference.flatten();
         if reference.is_none() {
             reader.unread("the reference face and the flip of a chamfer");
         }

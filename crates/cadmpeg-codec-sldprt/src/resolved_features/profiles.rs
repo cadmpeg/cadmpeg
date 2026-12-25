@@ -440,14 +440,8 @@ impl ExactProfiles {
         lane: &str,
         span: &std::ops::Range<usize>,
     ) -> Option<Vec<&crate::carchive::reader::WalkedEntity>> {
-        use crate::carchive::reader::WalkedEntity;
         let edges = self.entities_in(lane, span)?;
-        let edge = |entity: &&WalkedEntity| match entity {
-            WalkedEntity::Edge(_) | WalkedEntity::Beside(_) => true,
-            WalkedEntity::Identity(hop) => hop.names_edge(),
-            _ => false,
-        };
-        edges.iter().all(edge).then_some(edges)
+        edges.iter().all(|edge| edge.is_edge()).then_some(edges)
     }
 
     /// What the components in `span` of the lane `lane` name. `None` where the
