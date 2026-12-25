@@ -494,7 +494,8 @@ pub fn exact_blend_cap_point<'surface>(
         let (blend_foot, blend_normal) =
             closest_on_blend(&mut supports, radius, point, derivative)?.ok_or(no_value)?;
         let (other_foot, other_normal) = other.foot_and_normal(point)?.ok_or(no_value)?;
-        let tangent = unit(blend_normal.cross(other_normal)).ok_or(no_value)?;
+        let normals = NormalPair::new([blend_normal, other_normal]);
+        let tangent = normals.tangent().ok_or(no_value)?;
         let residuals = [
             difference(point, blend_foot).dot(blend_normal),
             difference(point, other_foot).dot(other_normal),
@@ -506,21 +507,11 @@ pub fn exact_blend_cap_point<'surface>(
         {
             return admit_point(point);
         }
-        let other_cross_tangent = other_normal.cross(tangent);
-        let tangent_cross_blend = tangent.cross(blend_normal);
-        let blend_cross_other = blend_normal.cross(other_normal);
-        let determinant = blend_normal.dot(other_cross_tangent);
-        if determinant.abs() < INTERSECTION_MIN_DETERMINANT {
-            return Err(no_value);
-        }
-        point = offset(
-            point,
-            &[
-                (-residuals[0] / determinant, other_cross_tangent),
-                (-residuals[1] / determinant, tangent_cross_blend),
-                (-residuals[2] / determinant, blend_cross_other),
-            ],
-        );
+        let changes = residuals.map(|residual| -residual);
+        let step = normals
+            .step(tangent, changes, INTERSECTION_MIN_DETERMINANT)
+            .ok_or(no_value)?;
+        point = offset(point, &step);
     }
     Err(no_value)
 }
@@ -1071,39 +1062,6 @@ fn supported_section(
     Ok(section.filter(|section| hold_contacts(&supports, section)))
 }
 
-fn nearest_pole_parameters(nurbs: &NurbsSurface, point: Point3) -> Option<[f64; 2]> {
-    let mut best: Option<(f64, usize)> = None;
-    let poles = nurbs.poles();
-    for (index, pole) in poles.iter().enumerate() {
-        let distance = difference(point, pole.get()).norm();
-        if best.is_none_or(|(nearest, _)| distance < nearest) {
-            best = Some((distance, index));
-        }
-    }
-    let (_, index) = best?;
-    let row_length = nurbs
-        .v_knots()
-        .as_slice()
-        .len()
-        .checked_sub(usize::try_from(nurbs.v_degree()).ok()? + 1)?;
-    let (row, column) = (
-        index.checked_div(row_length)?,
-        index.checked_rem(row_length)?,
-    );
-    let greville = |knots: &[f64], degree: u32, index: usize| {
-        let degree = usize::try_from(degree).ok()?;
-        let span = knots.get(index + 1..index + 1 + degree)?;
-        if span.is_empty() {
-            return knots.get(index).copied();
-        }
-        Some(span.iter().sum::<f64>() / f64_from_index(span.len())?)
-    };
-    Some([
-        greville(nurbs.u_knots().as_slice(), nurbs.u_degree(), row)?,
-        greville(nurbs.v_knots().as_slice(), nurbs.v_degree(), column)?,
-    ])
-}
-
 /// The closest point on a NURBS surface and its parameters, refined by Gauss-Newton
 /// steps from `start` or from the nearest control point.
 fn closest_nurbs_point(
@@ -1120,7 +1078,8 @@ fn closest_nurbs_point(
     ) else {
         return Ok(None);
     };
-    let Some(mut uv) = start.or_else(|| nearest_pole_parameters(nurbs, point)) else {
+    let nearest_pole = || nurbs.nearest_pole_parameters(point).map(|at| [at.u, at.v]);
+    let Some(mut uv) = start.or_else(nearest_pole) else {
         return Ok(None);
     };
     let mut current = nurbs_foot(admission, geometry, point, uv)?;

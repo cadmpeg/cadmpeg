@@ -69,7 +69,7 @@ fn the_result_record_decodes_and_the_feature_record_is_retained() {
         .collect();
     assert_eq!(ids, ["ironcad:source:kernel-record#0"]);
 
-    let decoded = transferred(&payload, bodies, losses);
+    let decoded = transferred(&payload, bodies, super::Scene::default(), losses);
     assert_eq!(decoded.ir.geometry.bodies.len(), 1);
     assert_eq!(decoded.ir.geometry.faces.len(), 1);
     assert_eq!(
@@ -106,7 +106,14 @@ fn result_records_of_two_parts_keep_disjoint_identities() {
     );
 }
 
-fn transferred(payload: &[u8], bodies: Bodies<'_>, losses: Vec<LossNote>) -> Decoded {
+/// The decode of the `bodies` and `losses` that `classified` read from
+/// `payload`, with `scene`.
+fn transferred(
+    payload: &[u8],
+    bodies: Bodies<'_>,
+    scene: super::Scene,
+    losses: Vec<LossNote>,
+) -> Decoded {
     let arena = DecodeArena::new();
     let policy = DecodePolicy::default();
     let (ctx, _) = DecodeContext::from_root_bytes(payload, &arena, &policy).unwrap();
@@ -115,7 +122,7 @@ fn transferred(payload: &[u8], bodies: Bodies<'_>, losses: Vec<LossNote>) -> Dec
         cadmpeg_ir::codec::Codec::native_token(&crate::IronCadCodec),
         CadIr::empty(),
         bodies,
-        super::Scene::default(),
+        scene,
         losses,
         Sha256Digest::digest(payload),
     )
@@ -137,7 +144,7 @@ fn given_up(payload: &[u8], bodies: Bodies, losses: Vec<LossNote>) -> (LossNote,
         panic!("one given-up part");
     };
     let stub = part.id().as_str().to_owned();
-    let decoded = transferred(payload, bodies, losses);
+    let decoded = transferred(payload, bodies, super::Scene::default(), losses);
     assert!(decoded.ir.geometry.bodies.is_empty());
     let given_up: Vec<_> = decoded
         .body
@@ -182,7 +189,7 @@ fn a_face_on_an_unrecognized_surface_record_is_charged() {
     let body = face_body("mystery");
     let payload = part(&body, &body);
     let (bodies, losses) = classified(&payload);
-    let decoded = transferred(&payload, bodies, losses);
+    let decoded = transferred(&payload, bodies, super::Scene::default(), losses);
     let codes: Vec<_> = decoded
         .body
         .losses
@@ -285,7 +292,7 @@ fn a_face_whose_surface_names_no_record_is_given_up_in_its_result_record() {
     let body = face_body_on("plane", 9);
     let payload = node(&[part(&body, &body), part(&body, &body)]);
     let (bodies, losses) = classified(&payload);
-    let decoded = transferred(&payload, bodies, losses);
+    let decoded = transferred(&payload, bodies, super::Scene::default(), losses);
     let mut charges = unreadable_charges(&decoded);
     charges.sort_unstable();
     assert_eq!(charges.len(), 2, "{charges:#?}");
@@ -384,6 +391,49 @@ fn every_value_that_no_field_states_is_an_attribute() {
             ("MassDensity".to_owned(), number(0.0)),
         ]
     );
+}
+
+#[test]
+fn a_result_record_that_no_kernel_reader_opens_keeps_the_placement_of_the_others() {
+    let body = plane_face_body();
+    let unknown = b"a kernel record of another ACIS save form";
+    let other_kernel = node(&[
+        node(&[node(&[node(&[])]), record(ACIS, unknown)]),
+        record(0x8000_0003, unknown),
+    ]);
+    let payload = node(&[part(&body, unknown), other_kernel, part(&body, &body)]);
+    let (bodies, losses) = classified(&payload);
+    let ranks: Vec<_> = bodies
+        .results
+        .iter()
+        .map(|(ordinal, ids)| (*ordinal, ids.len()))
+        .collect();
+    assert_eq!(ranks, [(1, 0), (3, 0), (5, 1)]);
+    let scene = super::Scene {
+        records: Some(vec![
+            scene_record("a", true, 1.0),
+            scene_record("b", true, 2.0),
+            scene_record("c", true, 3.0),
+        ]),
+        ..super::Scene::default()
+    };
+    let decoded = transferred(&payload, bodies, scene, losses);
+    let model = &decoded.ir.model;
+    let [solid] = decoded.ir.geometry.bodies.as_slice() else {
+        panic!("one body");
+    };
+    let owner = model
+        .product_definitions
+        .iter()
+        .find(|definition| definition.bodies.contains(&solid.id))
+        .unwrap();
+    assert_eq!(owner.source_name.as_deref(), Some("c"));
+    let placed = model
+        .occurrences
+        .iter()
+        .find(|occurrence| occurrence.prototype == owner.id)
+        .unwrap();
+    assert_eq!(placed.transform.unwrap().affine_rows()[2][3], 3.0);
 }
 
 fn placed_scene(
