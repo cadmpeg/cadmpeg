@@ -129,10 +129,7 @@ impl<'a> Reader<'_, 'a> {
         record: &NamedRecord<'a>,
         name: &str,
     ) -> Result<Option<ParameterId>, CodecError> {
-        Ok(self
-            .value(record, name, ScalarKind::Length)?
-            .filter(|value| value.stored != 0.0)
-            .map(|value| value.id))
+        self.parameter(record, name, ScalarKind::Length, |stored| stored != 0.0)
     }
 
     fn drawn_by(&self, record: &NamedRecord<'a>, name: &str) -> Result<Option<Drawn>, CodecError> {

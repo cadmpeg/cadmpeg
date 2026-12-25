@@ -18,6 +18,18 @@ fn component_source(component: &FeatureInputComponentPathEntry) -> Option<u32> {
     )
 }
 
+/// Whether the paths `left` and `right`, which can stand in two lanes, name one entity: each
+/// component has the same source feature and the same local identifier.
+pub(super) fn same_component_path_semantics(
+    left: &[FeatureInputComponentPathEntry],
+    right: &[FeatureInputComponentPathEntry],
+) -> bool {
+    left.len() == right.len()
+        && left.iter().zip(right).all(|(left, right)| {
+            component_source(left) == component_source(right) && left.local_id == right.local_id
+        })
+}
+
 pub(super) fn component_path_features(
     components: &[FeatureInputComponentPathEntry],
     features: &FeatureIndex<'_>,

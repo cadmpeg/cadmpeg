@@ -58,6 +58,7 @@ use super::carrier::pcurves::{
 use super::carrier::support_uv::{blend_check_reads_incomplete_lane, CompletionLedger};
 use super::carrier::SurfaceRefusal;
 use super::emitted::evaluate::analytic_surface_foot;
+use super::emitted::project::seams::{pole_allowance, sphere_poles};
 use super::give_up::{PartStream, PendingParts};
 use super::identity::{XtAnnotationSite, XtIdScope, XtIdentityKind, XtProfiles, XtScopeRole};
 use super::issue::{XtCarrierCensus, XtLoss, XtProjectIssue};
@@ -1038,14 +1039,11 @@ pub(crate) fn emit_topology(
                     .and_then(|vertex| vertex_positions.get(vertex));
                 match vertex {
                     Some((position, tolerance)) => {
-                        let allowance = [
+                        let allowance = pole_allowance([
                             decoded_tolerance(fields.tolerance())
                                 .map(cadmpeg_ir::scalar::PositiveLength::get),
                             *tolerance,
-                        ]
-                        .into_iter()
-                        .flatten()
-                        .fold(POLE_VERTEX_RESOLUTION_MM, f64::max);
+                        ]);
                         (Point3::distance(*position, pole) <= allowance).then_some(*position)
                     }
                     None => Some(pole),
@@ -3648,10 +3646,6 @@ pub(crate) fn curve_sense(
     })
 }
 
-/// Distance in millimetres within which a vertex lies at a sphere pole: the
-/// modeller linear resolution, `1e-8` m.
-const POLE_VERTEX_RESOLUTION_MM: f64 = 1.0e-5;
-
 /// The pole of a sphere at which `pcurve` lies, when the support is a sphere
 /// and the pcurve holds the latitude at `±π/2`: the edge it bounds is a point.
 fn sphere_pole_of_pcurve(surface: &SurfaceGeometry, pcurve: &PcurveGeometry) -> Option<Point3> {
@@ -3678,14 +3672,8 @@ fn sphere_pole_of_pcurve(surface: &SurfaceGeometry, pcurve: &PcurveGeometry) -> 
     {
         return None;
     }
-    let center = sphere.center().get();
-    let axis = sphere.frame().axis().as_raw();
-    let height = sphere.radius().get() * latitude.signum();
-    Some(Point3::new(
-        center.x + height * axis.x,
-        center.y + height * axis.y,
-        center.z + height * axis.z,
-    ))
+    let [along, against] = sphere_poles(sphere);
+    Some(if latitude > 0.0 { along } else { against })
 }
 
 /// Orientation of a face relative to the model normal `∂u × ∂v` of its

@@ -8,12 +8,16 @@
 //! point id Onshape stores on the curve as its native name. Every dimension
 //! binds the parameter the reader built for it.
 
-use std::collections::BTreeMap;
+use std::borrow::Cow;
+use std::collections::{BTreeMap, HashMap};
 
+use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::construction::ScalarDimension;
+use cadmpeg_ir::design::curve_points::CurvePoints;
 use cadmpeg_ir::design::dimension::Dimension;
-use cadmpeg_ir::design::ids::{ParameterId, SketchConstraintId, SketchEntityId, SketchId};
+use cadmpeg_ir::design::ids::{ParameterId, SketchConstraintId, SketchEntityId};
+use cadmpeg_ir::design::names::{NativeName, NativeNameValue};
 use cadmpeg_ir::design::ops::sketch::{
     DefiningRole, DistanceAxis, EntityDefinition, EntityRole, Operand, Planar, PlanarCurve,
     RadialMeasure, SketchConstraint, SketchEntity, SketchRelation,
@@ -24,11 +28,11 @@ use cadmpeg_ir::design::stated_relation::{
     CurvePoint, EntityClass, Place, SketchPlaces, StatedRelation, Statement,
 };
 use cadmpeg_ir::design::units::Quantity;
-use cadmpeg_ir::units::FinitePoint2;
 
 use super::super::sketch::{
-    self, Aligned, Locus, LocusKind, Relation, SolvedRelation, SolvedSketch,
+    self, Aligned, Locus, LocusKind, Relation, SolvedEntity, SolvedRelation, SolvedSketch,
 };
+use super::operation::picks;
 use super::options;
 
 /// The design constraints of one sketch, with the point entities they mint.
@@ -42,19 +46,25 @@ pub(super) struct Projected {
 }
 
 /// The design constraints of `source`, whose design entities are `entities`.
-pub(super) fn project(source: &SolvedSketch, entities: &[SketchEntity<Planar>]) -> Projected {
+///
+/// # Errors
+///
+/// Returns the refusal of the session to evaluate a spline.
+pub(super) fn project(
+    ctx: &DecodeContext<'_>,
+    source: &SolvedSketch,
+    entities: &[SketchEntity<Planar>],
+) -> Result<Projected, ResourceLimit> {
     let mut points = Points {
-        sketch: &source.id,
-        ends: source
-            .entities
-            .iter()
-            .map(|entity| (entity.id.as_str(), entity.endpoint_refs.as_slice()))
-            .collect(),
-        curves: entities
-            .iter()
-            .map(|entity| (entity.id.as_str(), entity))
-            .collect(),
-        points: BTreeMap::new(),
+        ctx,
+        curves: CurvePoints::new(entities.iter().map(|entity| {
+            let curve = match &entity.definition {
+                EntityDefinition::Free(curve) => Some(Cow::Borrowed(curve)),
+                EntityDefinition::Defined { .. } => None,
+            };
+            (&entity.id, curve)
+        }))
+        .separated_by('.'),
         refused: None,
     };
     let mut out = Projected::default();
@@ -76,15 +86,55 @@ pub(super) fn project(source: &SolvedSketch, entities: &[SketchEntity<Planar>]) 
         out.relations
             .extend(statement.constraints(id, &source.id, native_options, None));
     }
-    out.points = points.points.into_values().collect();
-    out
+    if let Some(refused) = points.refused {
+        return Err(refused);
+    }
+    let curves = source
+        .all_entities()
+        .map(|entity| (&entity.id, entity))
+        .collect::<HashMap<_, _>>();
+    out.points = points
+        .curves
+        .minted(&source.id)
+        .map(|point| described(point, &curves))
+        .collect();
+    out.points.sort_by(|a, b| a.id.cmp(&b.id));
+    Ok(out)
+}
+
+/// A minted point with the construction flag of its curve and, at a start or
+/// an end, with the point id that Onshape stores there.
+fn described(
+    mut point: SketchEntity<Planar>,
+    curves: &HashMap<&SketchEntityId, &SolvedEntity>,
+) -> SketchEntity<Planar> {
+    let Some((role, curve)) = point
+        .roles
+        .first()
+        .and_then(|EntityRole { of, role }| Some((role, *curves.get(of)?)))
+    else {
+        return point;
+    };
+    let stored = match (role, curve.endpoint_refs.as_slice()) {
+        (DefiningRole::Start, [start, _]) => Some(start),
+        (DefiningRole::End, [_, end]) => Some(end),
+        _ => None,
+    };
+    point.construction = Some(curve.construction);
+    point.native = stored
+        .and_then(|stored| NonBlankString::new(stored.as_str()))
+        .map(|stored| NativeName {
+            codec: cadmpeg_ir::codec_id!(crate::dialect::registry_ids::FORMAT),
+            value: NativeNameValue::Text(stored),
+        });
+    point
 }
 
 /// The native relation of `constraint`, with the stored parameters that are no
 /// operand or value of it.
-fn native(
-    constraint: &SolvedRelation,
-    points: &mut Points<'_>,
+fn native<'e>(
+    constraint: &'e SolvedRelation,
+    points: &mut Points<'e, '_>,
 ) -> (SketchRelation<Planar>, NativeOptions) {
     let mut operands = Vec::new();
     let mut values = Vec::new();
@@ -112,131 +162,69 @@ fn native(
     (relation, options::stored(rest))
 }
 
-struct Points<'e> {
-    sketch: &'e SketchId,
-    /// The point ids Onshape stores at the start and end of each curve.
-    ends: BTreeMap<&'e str, &'e [String]>,
-    curves: BTreeMap<&'e str, &'e SketchEntity<Planar>>,
-    /// The minted point entities.
-    points: BTreeMap<String, SketchEntity<Planar>>,
-    /// Why a curve has no point entity that a relation names.
-    refused: Option<&'static str>,
+struct Points<'e, 's> {
+    ctx: &'e DecodeContext<'s>,
+    curves: CurvePoints<'e>,
+    /// The first refusal of the session to evaluate a spline.
+    refused: Option<ResourceLimit>,
 }
 
-impl Points<'_> {
+impl<'e> Points<'e, '_> {
     /// The operand at `locus`: a whole entity, or the point entity at the
     /// start, end, or centre of a curve.
-    fn operand(&mut self, locus: &Locus) -> Result<Operand<Planar>, &'static str> {
-        let entity = match place(locus) {
-            (entity, None) => self.curve(entity)?,
-            (curve, Some(point)) => self.minted(curve, point)?,
-        };
-        Ok(Operand::Entity(entity))
+    fn operand(&mut self, locus: &'e Locus) -> Result<Operand<Planar>, &'static str> {
+        self.at(place(locus)).map(Operand::Entity)
     }
 
-    /// The point entity at `point` of `curve`.
-    fn minted(
-        &mut self,
-        curve: &SketchEntityId,
-        point: CurvePoint,
-    ) -> Result<SketchEntityId, &'static str> {
-        let (role, suffix) = (point.role(), point.name());
-        let curve = curve.as_str();
-        let parent = *self
-            .curves
-            .get(curve)
-            .ok_or("a constraint entity is not stated in the design")?;
-        let key = format!("{curve}.{suffix}");
-        if self.curves.contains_key(key.as_str()) {
-            return Err("a curve's end point id repeats a sketch entity id");
-        }
-        if let Some(point) = self.points.get(&key) {
-            return Ok(point.id.clone());
-        }
-        let position = position(parent, &role).ok_or("the curve has no such point")?;
-        let id = SketchEntityId::mint(key.clone()).map_err(|_| "the point id is not an id")?;
-        let stored = match (&role, self.ends.get(curve)) {
-            (DefiningRole::Start, Some([start, _])) => Some(start),
-            (DefiningRole::End, Some([_, end])) => Some(end),
-            _ => None,
+    /// The entity at `place`.
+    fn at(&mut self, place: Place<'e, SketchEntityId>) -> Result<SketchEntityId, &'static str> {
+        self.locate(&[place])?;
+        let entity = match place {
+            (entity, None) => Some(entity),
+            (curve, Some(point)) => self.curves.at(curve, point).map(|(entity, _)| entity),
         };
-        let native = stored
-            .map(|stored| -> Result<_, &'static str> {
-                Ok(cadmpeg_ir::design::names::NativeName {
-                    codec: cadmpeg_ir::codec_id!(crate::dialect::registry_ids::FORMAT),
-                    value: cadmpeg_ir::design::names::NativeNameValue::Text(
-                        NonBlankString::new(stored.as_str()).ok_or("a stored point id is blank")?,
-                    ),
-                })
-            })
-            .transpose()?;
-        self.points.insert(
-            key,
-            SketchEntity {
-                id: id.clone(),
-                sketch: self.sketch.clone(),
-                definition: EntityDefinition::Free(PlanarCurve::Point(position)),
-                roles: vec![EntityRole {
-                    of: parent.id.clone(),
-                    role,
-                }],
-                construction: parent.construction,
-                centerline: None,
-                native,
-                native_options: BTreeMap::new(),
-                source_settings: BTreeMap::new(),
-                native_ref: None,
-            },
-        );
-        Ok(id)
+        entity.cloned().ok_or(NO_POINT)
     }
 
-    fn curve(&self, curve: &SketchEntityId) -> Result<SketchEntityId, &'static str> {
-        self.curves
-            .get(curve.as_str())
-            .map(|entity| entity.id.clone())
-            .ok_or("a constraint entity is not stated in the design")
+    /// Finds the entities at `places`, or says why one has none.
+    fn locate(&mut self, places: &[Place<'e, SketchEntityId>]) -> Result<(), &'static str> {
+        if !places
+            .iter()
+            .all(|(entity, _)| self.curves.contains(entity))
+        {
+            return Err("a constraint entity is not stated in the design");
+        }
+        if let Err(refused) = self.curves.locate(self.ctx, places.iter().copied()) {
+            self.refused.get_or_insert(refused);
+        }
+        if self.curves.unplaced(places) {
+            return Err(NO_POINT);
+        }
+        Ok(())
     }
 }
 
-impl SketchPlaces<Planar> for Points<'_> {
+impl SketchPlaces<Planar> for Points<'_, '_> {
     fn entity(&self, entity: &SketchEntityId) -> Operand<Planar> {
         Operand::Entity(entity.clone())
     }
 
     fn point(&mut self, curve: &SketchEntityId, point: CurvePoint) -> Option<Operand<Planar>> {
-        match self.minted(curve, point) {
-            Ok(point) => Some(Operand::Entity(point)),
-            Err(reason) => {
-                self.refused = Some(reason);
-                None
-            }
-        }
+        let (entity, _) = self.curves.at(curve, point)?;
+        Some(Operand::Entity(entity.clone()))
     }
 
     fn position(&mut self, (entity, point): Place<'_, SketchEntityId>) -> Option<[f64; 2]> {
-        let entity = self.curves.get(entity.as_str())?;
-        let at = match (&entity.definition, point) {
-            (EntityDefinition::Free(PlanarCurve::Point(at)), None) => *at,
-            (_, Some(point)) => position(entity, &point.role())?,
+        let at = match (self.curves.curve(entity)?, point) {
+            (PlanarCurve::Point(at), None) => *at,
+            (_, Some(point)) => self.curves.at(entity, point)?.1,
             _ => return None,
         };
         Some([at.u, at.v])
     }
 
     fn class(&self, entity: &SketchEntityId) -> Option<EntityClass> {
-        match &self.curves.get(entity.as_str())?.definition {
-            EntityDefinition::Free(curve) => Some(curve.into()),
-            EntityDefinition::Defined { .. } => None,
-        }
-    }
-}
-
-/// The point at `role` of a free curve.
-fn position(curve: &SketchEntity<Planar>, role: &DefiningRole) -> Option<FinitePoint2> {
-    match &curve.definition {
-        EntityDefinition::Free(curve) => curve.role_point(role),
-        EntityDefinition::Defined { .. } => None,
+        self.curves.curve(entity).map(EntityClass::from)
     }
 }
 
@@ -258,31 +246,37 @@ fn place(locus: &Locus) -> Place<'_, SketchEntityId> {
 
 const ONE_LINE: &str = "a horizontal or vertical constraint on one entity needs a line";
 const UNFIT: &str = "an operand is not of the class that the constraint takes";
+const NO_POINT: &str = "the curve has no such point, or a sketch entity has its id";
 const TWO_POINTS: &str = "a horizontal or vertical constraint on two entities needs two points";
 
+/// The operand at `locus`, a point.
+fn point<'e>(
+    locus: &'e Locus,
+    points: &mut Points<'e, '_>,
+) -> Result<Operand<Planar>, &'static str> {
+    let operand = points.operand(locus)?;
+    let (entity, point) = place(locus);
+    (point.is_some() || points.class(entity) == Some(EntityClass::Point))
+        .then_some(operand)
+        .ok_or(TWO_POINTS)
+}
+
 /// The statement of `relation` in the design, or why it has none.
-fn relation(
-    relation: &Relation,
-    points: &mut Points<'_>,
+fn relation<'e>(
+    relation: &'e Relation,
+    points: &mut Points<'e, '_>,
 ) -> Result<Statement<Planar>, &'static str> {
     use StatedRelation as Stated;
     let origin = Operand::Frame(PrincipalEntity::Origin);
-    let on_origin = |relation| Ok(Statement::Relations(relation, Vec::new()));
-    let level = |locus: &Locus, points: &mut Points<'_>| {
-        let of = points.operand(locus)?;
-        let (entity, point) = place(locus);
-        (point.is_some() || points.class(entity) == Some(EntityClass::Point))
-            .then_some(of)
-            .ok_or(TWO_POINTS)
-    };
+    let stated = |relation| Ok(Statement::Relations(relation, Vec::new()));
     let length = |value: &ParameterId| ScalarDimension::bound(value.clone(), Quantity::LENGTH);
     let (stated, value, misfit) = match relation {
         Relation::Horizontal {
             of,
             with: Some(Aligned::Origin),
         } => {
-            return on_origin(SketchRelation::Horizontal {
-                a: level(of, points)?,
+            return stated(SketchRelation::Horizontal {
+                a: point(of, points)?,
                 b: Some(origin),
             })
         }
@@ -290,8 +284,8 @@ fn relation(
             of,
             with: Some(Aligned::Origin),
         } => {
-            return on_origin(SketchRelation::Vertical {
-                a: level(of, points)?,
+            return stated(SketchRelation::Vertical {
+                a: point(of, points)?,
                 b: Some(origin),
             })
         }
@@ -299,10 +293,34 @@ fn relation(
             return Err("the point lies off the sketch origin")
         }
         Relation::OnOrigin { point, .. } => {
-            return on_origin(SketchRelation::Coincident {
+            return stated(SketchRelation::Coincident {
                 a: points.operand(point)?,
                 b: origin,
             })
+        }
+        Relation::OnModelVertex {
+            point,
+            vertex,
+            maker,
+        } => {
+            return stated(SketchRelation::Coincident {
+                a: points.operand(point)?,
+                b: Operand::Model(Box::new(picks::model_vertex(vertex, maker.as_ref())?)),
+            })
+        }
+        Relation::AtModelMidpoint { point, edge, maker } => {
+            return stated(SketchRelation::Midpoint {
+                point: points.at(place(point))?,
+                of: Operand::Model(Box::new(picks::model_edge(edge, maker.as_ref())?)),
+            })
+        }
+        Relation::CenteredOnOrigin { line } => {
+            let mut end = |end| points.at((line, Some(end))).map(Operand::Entity);
+            return stated(SketchRelation::Symmetric {
+                a: end(CurvePoint::Start)?,
+                b: end(CurvePoint::End)?,
+                about: origin,
+            });
         }
         Relation::UnsupportedDistance => {
             return Err("the distance carrier or direction has no exact design relation")
@@ -357,6 +375,19 @@ fn relation(
             None,
             UNFIT,
         ),
+        Relation::Symmetric {
+            first,
+            second,
+            axis,
+        } => {
+            points.locate(&[(axis, None)])?;
+            if points.class(axis) != Some(EntityClass::Line) {
+                return Err("the mirror of a sketch constraint must be a line");
+            }
+            let members = [place(first), place(second)];
+            let about = (axis, None);
+            (Stated::Symmetric { members, about }, None, UNFIT)
+        }
         Relation::Length { of, value } => (Stated::Length(of), length(value), UNFIT),
         Relation::Distance {
             axis,
@@ -404,11 +435,12 @@ fn relation(
             UNFIT,
         ),
     };
-    for (entity, _) in stated.places() {
-        points.curve(entity)?;
+    points.locate(&stated.places())?;
+    if let Stated::Length(line) = stated {
+        if points.class(line) == Some(EntityClass::Line) {
+            let ends = [CurvePoint::Start, CurvePoint::End];
+            points.locate(&ends.map(|end| (line, Some(end))))?;
+        }
     }
-    points.refused = None;
-    stated
-        .typed(points, value.as_ref(), false)
-        .ok_or(points.refused.unwrap_or(misfit))
+    stated.typed(points, value.as_ref(), false).ok_or(misfit)
 }

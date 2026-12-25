@@ -17,6 +17,8 @@ use cadmpeg_ir::index::FastBuildHasher;
 use std::collections::{BTreeMap, BTreeSet, HashSet, VecDeque};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
 
+mod checkpoints;
+pub(crate) mod interval;
 mod membership;
 use membership::Memberships;
 
@@ -73,6 +75,10 @@ pub(crate) struct CachedRecordArchive {
 
 type TailRecords = FastMap<i64, TailRecord>;
 
+/// The position of each state id in a chain, counted from the newest state.
+/// `None` for an id that several states hold.
+type ChainPositions = FastMap<i64, Option<usize>>;
+
 /// Derived state topologies. Clones start without materializations.
 #[derive(Default)]
 pub(crate) struct MaterializedTopologies {
@@ -80,7 +86,7 @@ pub(crate) struct MaterializedTopologies {
     replay_gate: Mutex<()>,
     envelope_replay_gate: Mutex<()>,
     order: OnceLock<Result<Option<Vec<usize>>, AsmTransitionError>>,
-    unique_state_ids: OnceLock<bool>,
+    positions: OnceLock<ChainPositions>,
     validity_and_retained: OnceLock<(Vec<bool>, Vec<bool>)>,
     record_archive: OnceLock<Box<CachedRecordArchive>>,
     tail_records: Option<TailRecords>,
@@ -108,14 +114,28 @@ const RECENT_TOPOLOGIES: usize = 8;
 
 /// A long history keeps every state it materializes whose position in the
 /// chain, counted from the oldest state, is a multiple of its adaptive spacing,
-/// up to [`MAX_CHECKPOINTS`] checkpoints.
+/// up to [`retained_checkpoints`] checkpoints.
 const CHECKPOINT_SPACING: usize = 16;
 const RETAINED_CHECKPOINTS: usize = 32;
+const CHECKPOINT_RETENTION_LIMIT: usize = 256;
 const RETAINED_ENVELOPE_CHECKPOINTS: usize = 8;
+
+/// Adaptive retained checkpoint count for a history of `states_len` states.
+/// Scales with chain length up to [`CHECKPOINT_RETENTION_LIMIT`] so histories
+/// of at most 8,192 states retain every spaced checkpoint without eviction.
+/// Keeps chains of at most 520 states within the baseline 32-checkpoint bound.
+pub(crate) fn retained_checkpoints(states_len: usize) -> usize {
+    if states_len <= 520 {
+        return RETAINED_CHECKPOINTS;
+    }
+    states_len
+        .div_ceil(CHECKPOINT_SPACING)
+        .clamp(RETAINED_CHECKPOINTS, CHECKPOINT_RETENTION_LIMIT)
+}
 
 pub(crate) fn checkpoint_spacing(states_len: usize) -> usize {
     states_len
-        .div_ceil(RETAINED_CHECKPOINTS)
+        .div_ceil(retained_checkpoints(states_len))
         .clamp(CHECKPOINT_SPACING, 32)
 }
 
@@ -207,14 +227,15 @@ impl StateCache {
     }
 
     /// Keep `topology` as the checkpoint at `index` (oldest-first `rank`),
-    /// bounding retained checkpoints to [`MAX_CHECKPOINTS`] by evicting the
+    /// bounding retained checkpoints to [`retained_checkpoints`] by evicting the
     /// interior checkpoint whose removal minimizes the maximum gap.
     fn checkpoint(&mut self, index: usize, rank: usize, topology: &Arc<AsmHistoricalTopology>) {
         if let Some(held) = self.held.get_mut(index) {
             *held = Arc::downgrade(topology);
         }
+        let limit = retained_checkpoints(self.held.len());
         if !self.checkpoints.contains_key(&index) {
-            while self.checkpoints.len() >= RETAINED_CHECKPOINTS {
+            while self.checkpoints.len() >= limit {
                 let mut entries: Vec<(usize, usize)> = self
                     .checkpoint_pos
                     .iter()
@@ -605,23 +626,10 @@ impl<R: AsmHistoricalRow> AsmHistoricalRowDelta<R> {
         family: &mut Vec<R>,
         trusted_sorted: bool,
     ) -> Result<(), AsmTransitionError> {
-        if self.is_empty() {
-            return Ok(());
-        }
-        if !ordered_keys(&self.set)
-            || !strictly_sorted(self.removed.iter().copied())
-            || (!trusted_sorted && !ordered_keys(family))
-        {
-            return Err(AsmTransitionError::UnsortedFamily);
-        }
-        replace_key_runs(
-            family,
-            R::key,
-            self.set
-                .chunk_by(|left, right| left.key() == right.key())
-                .map(|rows| (rows[0].key(), rows)),
-            &self.removed,
-        )
+        let mut paged = crate::history_records::SharedVec::from(std::mem::take(family));
+        let result = self.apply_inner_shared(&mut paged, trusted_sorted);
+        *family = paged.to_vec();
+        result
     }
 }
 
@@ -641,174 +649,153 @@ pub(crate) fn gallop_partition_point<T>(slice: &[T], mut pred: impl FnMut(&T) ->
     lo + 1 + slice[lo + 1..].partition_point(pred)
 }
 
-/// Replace the run of rows with each set key by that key's rows and drop the
-/// run of each removed key, in a family sorted by key. Rows before the first
-/// run whose length changes stay in place.
-#[cfg(test)]
-fn replace_key_runs<'a, R: Clone + 'a>(
-    family: &mut Vec<R>,
-    key: impl Fn(&R) -> i64,
+/// The rows that replace the run of one key.
+trait RunRows<R>: Copy {
+    fn count(self) -> usize;
+    fn rows(self) -> impl Iterator<Item = R>;
+}
+
+impl<R: Clone> RunRows<R> for &[R] {
+    fn count(self) -> usize {
+        self.len()
+    }
+
+    fn rows(self) -> impl Iterator<Item = R> {
+        self.iter().cloned()
+    }
+}
+
+/// A slot that a family states `count` times.
+#[derive(Clone, Copy)]
+struct RepeatedSlot {
+    slot: i64,
+    count: usize,
+}
+
+impl RunRows<i64> for RepeatedSlot {
+    fn count(self) -> usize {
+        self.count
+    }
+
+    fn rows(self) -> impl Iterator<Item = i64> {
+        (0..self.count).map(move |_| self.slot)
+    }
+}
+
+/// The rows that a family holds for one key after an edit.
+struct RunEdit<Rows> {
+    key: i64,
+    rows: Rows,
+    /// The family must hold the key before the edit.
+    present: bool,
+}
+
+/// One edit for each key that `set` or `removed` names, both sorted by key.
+fn run_edits<'a, R: 'a>(
     set: impl IntoIterator<Item = (i64, &'a [R])>,
     removed: &[i64],
-) -> Result<(), AsmTransitionError> {
-    let mut cursor = 0;
+) -> Vec<RunEdit<&'a [R]>> {
     let mut set = set.into_iter().peekable();
     let mut removed = removed.iter().copied().peekable();
-    let mut resized = Vec::new();
+    let mut edits = Vec::new();
     loop {
         let next_removed = removed.peek().copied();
-        let (target, rows, remove) = match set.peek() {
-            Some(&(target, rows)) if next_removed.is_none_or(|removed| target <= removed) => {
+        let (key, rows, present) = match set.peek() {
+            Some(&(key, rows)) if next_removed.is_none_or(|removed| key <= removed) => {
                 set.next();
-                (target, rows, next_removed == Some(target))
+                (key, rows, next_removed == Some(key))
             }
             _ => match next_removed {
-                Some(target) => (target, &[][..], true),
+                Some(key) => (key, &[][..], true),
                 None => break,
             },
         };
-        if remove {
+        if present {
             removed.next();
         }
-        let start = cursor + gallop_partition_point(&family[cursor..], |row| key(row) < target);
-        cursor = start;
-        while cursor < family.len() && key(&family[cursor]) == target {
-            cursor += 1;
-        }
-        let run = start..cursor;
-        if remove && run.is_empty() {
-            return Err(AsmTransitionError::RemovedRowAbsent);
-        }
-        if run.len() == rows.len() {
-            family[run].clone_from_slice(rows);
-        } else {
-            resized.push((run, rows));
-        }
+        edits.push(RunEdit { key, rows, present });
     }
-    let Some(first) = resized.first().map(|(run, _)| run.start) else {
-        return Ok(());
-    };
-    let (kept, replacing) = resized
-        .iter()
-        .fold((0, 0), |(kept, replacing), (run, rows)| {
-            (kept + run.len(), replacing + rows.len())
-        });
-    if let Some(growth) = replacing.checked_sub(kept).filter(|&g| g > 0) {
-        family
-            .try_reserve_exact(growth)
-            .map_err(|_| AsmTransitionError::Allocation)?;
-    }
-    if let [(run, rows)] = resized.as_slice() {
-        family.splice(run.clone(), rows.iter().cloned());
-        return Ok(());
-    }
-    if replacing == 0 {
-        let mut write = first;
-        let mut read = first;
-        for (run, _) in resized {
-            let keep = run.start - read;
-            if write == read {
-                write += keep;
-            } else {
-                for _ in 0..keep {
-                    family.swap(write, read);
-                    write += 1;
-                    read += 1;
-                }
-            }
-            read = run.end;
-        }
-        if write != read {
-            while read < family.len() {
-                family.swap(write, read);
-                write += 1;
-                read += 1;
-            }
-        }
-        family.truncate(write);
-        return Ok(());
-    }
-    let out_len = family
-        .len()
-        .checked_sub(kept)
-        .and_then(|len| len.checked_add(replacing))
-        .ok_or(AsmTransitionError::Allocation)?;
-    let mut next = Vec::new();
-    next.try_reserve_exact(out_len)
-        .map_err(|_| AsmTransitionError::Allocation)?;
-    let mut position = 0usize;
-    for (run, rows) in resized {
-        next.extend_from_slice(&family[position..run.start]);
-        next.extend_from_slice(rows);
-        position = run.end;
-    }
-    next.extend_from_slice(&family[position..]);
-    *family = next;
-    Ok(())
+    edits
 }
 
-/// Replace sorted key runs directly from `source` into a newly built `Vec`.
-fn replace_key_runs_into<'a, R: Clone + 'a>(
+/// The run of rows with the key of `edit`, from `cursor` on in a slice sorted
+/// by key.
+fn key_run<R, Rows>(
     source: &[R],
     key: &impl Fn(&R) -> i64,
-    edits: &[(i64, &'a [R], bool)],
-) -> Result<Vec<R>, AsmTransitionError> {
-    let mut cursor = 0usize;
-    let mut out_len = source.len();
-    let mut ranges = Vec::new();
-    drop(ranges.try_reserve(edits.len()));
-    for &(target, rows, remove) in edits {
-        let start = cursor + gallop_partition_point(&source[cursor..], |row| key(row) < target);
-        cursor = start;
-        while cursor < source.len() && key(&source[cursor]) == target {
-            cursor += 1;
-        }
-        let run = start..cursor;
-        if remove && run.is_empty() {
-            return Err(AsmTransitionError::RemovedRowAbsent);
-        }
-        out_len = out_len
-            .checked_sub(run.len())
-            .and_then(|len| len.checked_add(rows.len()))
-            .ok_or(AsmTransitionError::Allocation)?;
-        ranges.push((run, rows));
+    cursor: usize,
+    edit: &RunEdit<Rows>,
+) -> Result<std::ops::Range<usize>, AsmTransitionError> {
+    let start = cursor + gallop_partition_point(&source[cursor..], |row| key(row) < edit.key);
+    let mut end = start;
+    while end < source.len() && key(&source[end]) == edit.key {
+        end += 1;
     }
+    if edit.present && start == end {
+        return Err(AsmTransitionError::RemovedRowAbsent);
+    }
+    Ok(start..end)
+}
+
+/// `source` with the rows of each edit in place of the run of its key.
+fn with_runs_replaced<R: Clone, Rows: RunRows<R>>(
+    source: &[R],
+    runs: impl IntoIterator<Item = (std::ops::Range<usize>, Rows)>,
+    out_len: usize,
+) -> Result<Vec<R>, AsmTransitionError> {
     let mut next = Vec::new();
     next.try_reserve_exact(out_len)
         .map_err(|_| AsmTransitionError::Allocation)?;
     let mut position = 0usize;
-    for (run, rows) in ranges {
+    for (run, rows) in runs {
         next.extend_from_slice(&source[position..run.start]);
-        next.extend_from_slice(rows);
+        next.extend(rows.rows());
         position = run.end;
     }
     next.extend_from_slice(&source[position..]);
     Ok(next)
 }
 
-/// Apply sorted edits to a single uniquely owned page buffer in place without
-/// double-`memmove`.
-fn replace_key_runs_edits_in_place<'a, R: Clone + 'a>(
+/// The rows of a shared page after sorted edits.
+fn edited_page<R: Clone, Rows: RunRows<R>>(
+    source: &[R],
+    key: &impl Fn(&R) -> i64,
+    edits: &[RunEdit<Rows>],
+) -> Result<Vec<R>, AsmTransitionError> {
+    let mut cursor = 0usize;
+    let mut out_len = source.len();
+    let mut runs = Vec::new();
+    drop(runs.try_reserve(edits.len()));
+    for edit in edits {
+        let run = key_run(source, key, cursor, edit)?;
+        cursor = run.end;
+        out_len = out_len
+            .checked_sub(run.len())
+            .and_then(|len| len.checked_add(edit.rows.count()))
+            .ok_or(AsmTransitionError::Allocation)?;
+        runs.push((run, edit.rows));
+    }
+    with_runs_replaced(source, runs, out_len)
+}
+
+/// Apply sorted edits to rows that one buffer holds, in a family sorted by key.
+/// Rows before the first run whose length changes stay in place.
+fn edit_page_in_place<R: Clone, Rows: RunRows<R>>(
     family: &mut Vec<R>,
     key: &impl Fn(&R) -> i64,
-    edits: &[(i64, &'a [R], bool)],
+    edits: &[RunEdit<Rows>],
 ) -> Result<(), AsmTransitionError> {
     let mut cursor = 0usize;
     let mut resized = Vec::new();
-    for &(target, rows, remove) in edits {
-        let start = cursor + gallop_partition_point(&family[cursor..], |row| key(row) < target);
-        cursor = start;
-        while cursor < family.len() && key(&family[cursor]) == target {
-            cursor += 1;
-        }
-        let run = start..cursor;
-        if remove && run.is_empty() {
-            return Err(AsmTransitionError::RemovedRowAbsent);
-        }
-        if run.len() == rows.len() {
-            family[run].clone_from_slice(rows);
+    for edit in edits {
+        let run = key_run(family, key, cursor, edit)?;
+        cursor = run.end;
+        if run.len() == edit.rows.count() {
+            for (row, replacement) in family[run].iter_mut().zip(edit.rows.rows()) {
+                *row = replacement;
+            }
         } else {
-            resized.push((run, rows));
+            resized.push((run, edit.rows));
         }
     }
     let Some(first) = resized.first().map(|(run, _)| run.start) else {
@@ -816,16 +803,20 @@ fn replace_key_runs_edits_in_place<'a, R: Clone + 'a>(
     };
     let (kept, replacing) = resized
         .iter()
-        .fold((0, 0), |(kept, replacing), (run, rows)| {
-            (kept + run.len(), replacing + rows.len())
-        });
+        .try_fold((0usize, 0usize), |(kept, replacing), (run, rows)| {
+            Some((
+                kept.checked_add(run.len())?,
+                replacing.checked_add(rows.count())?,
+            ))
+        })
+        .ok_or(AsmTransitionError::Allocation)?;
     if let Some(growth) = replacing.checked_sub(kept).filter(|&g| g > 0) {
         family
             .try_reserve_exact(growth)
             .map_err(|_| AsmTransitionError::Allocation)?;
     }
     if let [(run, rows)] = resized.as_slice() {
-        family.splice(run.clone(), rows.iter().cloned());
+        family.splice(run.clone(), rows.rows());
         return Ok(());
     }
     if replacing == 0 {
@@ -859,17 +850,7 @@ fn replace_key_runs_edits_in_place<'a, R: Clone + 'a>(
         .checked_sub(kept)
         .and_then(|len| len.checked_add(replacing))
         .ok_or(AsmTransitionError::Allocation)?;
-    let mut next = Vec::new();
-    next.try_reserve_exact(out_len)
-        .map_err(|_| AsmTransitionError::Allocation)?;
-    let mut position = 0usize;
-    for (run, rows) in resized {
-        next.extend_from_slice(&family[position..run.start]);
-        next.extend_from_slice(rows);
-        position = run.end;
-    }
-    next.extend_from_slice(&family[position..]);
-    *family = next;
+    *family = with_runs_replaced(family, resized, out_len)?;
     Ok(())
 }
 
@@ -903,53 +884,29 @@ fn coalesce_neighbor_pages<R: Clone>(pages: &mut Vec<Arc<Vec<R>>>) {
     }
 }
 
-/// Apply sorted key-run replacements to a block-chunked [`SharedVec`]. Only
-/// touched pages are mutated or rebuilt; untouched pages are shared by `Arc`.
+/// Replace the run of rows with each set key by that key's rows and drop the
+/// run of each removed key.
 fn replace_key_runs_shared<'a, R: Clone + 'a>(
     family: &mut crate::history_records::SharedVec<R>,
     key: impl Fn(&R) -> i64,
     set: impl IntoIterator<Item = (i64, &'a [R])>,
     removed: &[i64],
 ) -> Result<(), AsmTransitionError> {
-    let mut set = set.into_iter().peekable();
-    let mut removed = removed.iter().copied().peekable();
-    let mut edits: Vec<(i64, &'a [R], bool)> = Vec::new();
-    loop {
-        let next_removed = removed.peek().copied();
-        let (target, rows, remove) = match set.peek() {
-            Some(&(target, rows)) if next_removed.is_none_or(|r| target <= r) => {
-                set.next();
-                (target, rows, next_removed == Some(target))
-            }
-            _ => match next_removed {
-                Some(target) => (target, &[][..], true),
-                None => break,
-            },
-        };
-        if remove {
-            removed.next();
-        }
-        edits.push((target, rows, remove));
-    }
+    edit_pages(family, &key, &run_edits(set, removed))
+}
+
+/// Apply sorted edits to a paged family sorted by key. Only touched pages are
+/// changed or rebuilt; untouched pages stay shared by `Arc`.
+fn edit_pages<R: Clone, Rows: RunRows<R>>(
+    family: &mut crate::history_records::SharedVec<R>,
+    key: &impl Fn(&R) -> i64,
+    edits: &[RunEdit<Rows>],
+) -> Result<(), AsmTransitionError> {
     if edits.is_empty() {
         return Ok(());
     }
     if family.is_empty() {
-        if edits.iter().any(|&(_, _, remove)| remove) {
-            return Err(AsmTransitionError::RemovedRowAbsent);
-        }
-        let mut out_len = 0usize;
-        for &(_, rows, _) in &edits {
-            out_len = out_len
-                .checked_add(rows.len())
-                .ok_or(AsmTransitionError::Allocation)?;
-        }
-        let mut next = Vec::new();
-        next.try_reserve_exact(out_len)
-            .map_err(|_| AsmTransitionError::Allocation)?;
-        for &(_, rows, _) in &edits {
-            next.extend_from_slice(rows);
-        }
+        let next = edited_page(&[], key, edits)?;
         family.commit_pages(crate::history_records::chunk_vec_into_pages(next));
         return Ok(());
     }
@@ -960,7 +917,8 @@ fn replace_key_runs_shared<'a, R: Clone + 'a>(
     {
         let pages = family.pages();
         let mut page_cursor = 0usize;
-        for (edit_idx, &(target, _, remove)) in edits.iter().enumerate() {
+        for (edit_idx, edit) in edits.iter().enumerate() {
+            let (target, remove) = (edit.key, edit.present);
             let first_ge = page_cursor
                 + gallop_partition_point(&pages[page_cursor..], |page| {
                     key(&page[page.len() - 1]) < target
@@ -1022,7 +980,7 @@ fn replace_key_runs_shared<'a, R: Clone + 'a>(
             };
             old_pos += 1;
             if let Some(vec) = Arc::get_mut(&mut page) {
-                replace_key_runs_edits_in_place(vec, &key, window_edits)?;
+                edit_page_in_place(vec, key, window_edits)?;
                 if !vec.is_empty() {
                     if vec.len() > crate::history_records::PAGE_MAX {
                         let taken = std::mem::take(vec);
@@ -1032,7 +990,7 @@ fn replace_key_runs_shared<'a, R: Clone + 'a>(
                     }
                 }
             } else {
-                let rebuilt = replace_key_runs_into(&page, &key, window_edits)?;
+                let rebuilt = edited_page(&page, key, window_edits)?;
                 if !rebuilt.is_empty() {
                     new_pages.extend(crate::history_records::chunk_vec_into_pages(rebuilt));
                 }
@@ -1045,153 +1003,9 @@ fn replace_key_runs_shared<'a, R: Clone + 'a>(
                 }
                 old_pos += 1;
             }
-            replace_key_runs_edits_in_place(&mut combined, &key, window_edits)?;
+            edit_page_in_place(&mut combined, key, window_edits)?;
             if !combined.is_empty() {
                 new_pages.extend(crate::history_records::chunk_vec_into_pages(combined));
-            }
-        }
-    }
-    new_pages.extend(old_pages);
-    coalesce_neighbor_pages(&mut new_pages);
-    family.commit_pages(new_pages);
-    Ok(())
-}
-
-fn rebuild_slots(
-    source: &[i64],
-    window_edits: &[(i64, usize)],
-) -> Result<Vec<i64>, AsmTransitionError> {
-    let mut cursor = 0usize;
-    let mut out_len = source.len();
-    let mut ranges = Vec::new();
-    drop(ranges.try_reserve(window_edits.len()));
-    for &(target, count) in window_edits {
-        let start = cursor + gallop_partition_point(&source[cursor..], |&slot| slot < target);
-        cursor = start;
-        while cursor < source.len() && source[cursor] == target {
-            cursor += 1;
-        }
-        out_len = out_len
-            .checked_sub(cursor - start)
-            .and_then(|len| len.checked_add(count))
-            .ok_or(AsmTransitionError::MembershipCoverage)?;
-        ranges.push((start..cursor, target, count));
-    }
-    let mut next = Vec::new();
-    next.try_reserve_exact(out_len)
-        .map_err(|_| AsmTransitionError::MembershipCoverage)?;
-    let mut pos = 0usize;
-    for (run, slot, count) in ranges {
-        next.extend_from_slice(&source[pos..run.start]);
-        for _ in 0..count {
-            next.push(slot);
-        }
-        pos = run.end;
-    }
-    next.extend_from_slice(&source[pos..]);
-    Ok(next)
-}
-
-/// Apply `(slot, count)` edits to a paged slot family without allocating
-/// temporary repeated-slot slices.
-fn replace_slot_counts_paged(
-    family: &mut crate::history_records::PagedSlots,
-    edits: &[(i64, usize)],
-) -> Result<(), AsmTransitionError> {
-    if edits.is_empty() {
-        return Ok(());
-    }
-    if family.is_empty() {
-        let total = edits
-            .iter()
-            .try_fold(0usize, |acc, &(_, c)| acc.checked_add(c))
-            .ok_or(AsmTransitionError::MembershipCoverage)?;
-        let mut next = Vec::new();
-        next.try_reserve_exact(total)
-            .map_err(|_| AsmTransitionError::MembershipCoverage)?;
-        for &(slot, count) in edits {
-            for _ in 0..count {
-                next.push(slot);
-            }
-        }
-        family.commit_pages(crate::history_records::chunk_vec_into_pages(next));
-        return Ok(());
-    }
-    let mut windows: Vec<(usize, usize, usize, usize)> = Vec::new();
-    {
-        let pages = family.pages();
-        let mut page_cursor = 0usize;
-        for (edit_idx, &(target, _)) in edits.iter().enumerate() {
-            let first_ge = page_cursor
-                + gallop_partition_point(&pages[page_cursor..], |page| {
-                    page[page.len() - 1] < target
-                });
-            let (p_start, p_end) = if first_ge == pages.len() {
-                (pages.len() - 1, pages.len())
-            } else {
-                let mut end = first_ge;
-                while end < pages.len() && pages[end][0] <= target {
-                    end += 1;
-                }
-                if end == first_ge {
-                    (first_ge, first_ge + 1)
-                } else {
-                    (first_ge, end)
-                }
-            };
-            page_cursor = p_start;
-            if let Some(last) = windows.last_mut().filter(|last| p_start < last.1) {
-                last.1 = last.1.max(p_end);
-                last.3 = edit_idx + 1;
-            } else {
-                windows.push((p_start, p_end, edit_idx, edit_idx + 1));
-            }
-        }
-    }
-    let mut old_pages = family.take_pages_for_edit().into_iter();
-    let mut old_pos = 0usize;
-    let mut new_pages: Vec<Arc<Vec<i64>>> = Vec::new();
-    drop(new_pages.try_reserve(old_pages.len() + windows.len()));
-    for (w_start, w_end, e_start, e_end) in windows {
-        while old_pos < w_start {
-            if let Some(page) = old_pages.next() {
-                new_pages.push(page);
-            }
-            old_pos += 1;
-        }
-        let window_edits = &edits[e_start..e_end];
-        if w_end - w_start == 1 {
-            let Some(mut page) = old_pages.next() else {
-                return Err(AsmTransitionError::MembershipCoverage);
-            };
-            old_pos += 1;
-            if let Some(vec) = Arc::get_mut(&mut page) {
-                let rebuilt = rebuild_slots(vec, window_edits)?;
-                if !rebuilt.is_empty() {
-                    if rebuilt.len() > crate::history_records::PAGE_MAX {
-                        new_pages.extend(crate::history_records::chunk_vec_into_pages(rebuilt));
-                    } else {
-                        *vec = rebuilt;
-                        new_pages.push(page);
-                    }
-                }
-            } else {
-                let rebuilt = rebuild_slots(&page, window_edits)?;
-                if !rebuilt.is_empty() {
-                    new_pages.extend(crate::history_records::chunk_vec_into_pages(rebuilt));
-                }
-            }
-        } else {
-            let mut combined = Vec::new();
-            for _ in w_start..w_end {
-                if let Some(page) = old_pages.next() {
-                    combined.extend_from_slice(&page);
-                }
-                old_pos += 1;
-            }
-            let rebuilt = rebuild_slots(&combined, window_edits)?;
-            if !rebuilt.is_empty() {
-                new_pages.extend(crate::history_records::chunk_vec_into_pages(rebuilt));
             }
         }
     }
@@ -1370,83 +1184,7 @@ fn apply_slot_repeats_paged(
         return Err(AsmTransitionError::UnsortedFamily);
     }
     check_delta_order(membership)?;
-    let updates_match = if updated_records.is_empty() {
-        membership.updated.is_empty()
-    } else if updated_records.len() < family.len() / 4
-        && strictly_sorted(updated_records.iter().copied())
-    {
-        let mut deleted = membership.deleted.iter().peekable();
-        let mut cursor = PagedSlotCursor::new(family);
-        let expected_updates = updated_records.iter().copied().filter(|slot| {
-            while deleted.peek().is_some_and(|&&key| key < *slot) {
-                deleted.next();
-            }
-            if deleted.peek().is_some_and(|&&key| key == *slot) {
-                return false;
-            }
-            cursor.contains_from(*slot)
-        });
-        expected_updates.eq(membership.updated.iter().copied())
-    } else {
-        let mut revisions = updated_records.iter().peekable();
-        let mut deleted = membership.deleted.iter().peekable();
-        let mut previous = None;
-        let expected_updates = family.iter().copied().filter(|&slot| {
-            if previous == Some(slot) {
-                return false;
-            }
-            previous = Some(slot);
-            while revisions.peek().is_some_and(|&&key| key < slot) {
-                revisions.next();
-            }
-            while deleted.peek().is_some_and(|&&key| key < slot) {
-                deleted.next();
-            }
-            revisions.peek().is_some_and(|&&key| key == slot)
-                && deleted.peek().is_none_or(|&&key| key != slot)
-        });
-        expected_updates.eq(membership.updated.iter().copied())
-    };
-    if !updates_match {
-        return Err(AsmTransitionError::InvalidUpdate);
-    }
-    if !membership.inserted.is_empty() || !membership.deleted.is_empty() {
-        if intersects(&membership.inserted, &membership.deleted) {
-            return Err(AsmTransitionError::InsertedPresent);
-        }
-        let mut ins_cursor = PagedSlotCursor::new(family);
-        let mut first_inserted_present = None;
-        for &slot in &membership.inserted {
-            if ins_cursor.contains_from(slot) {
-                first_inserted_present = Some(slot);
-                break;
-            }
-        }
-        let mut del_cursor = PagedSlotCursor::new(family);
-        let mut first_deleted_absent = None;
-        for &slot in &membership.deleted {
-            if !del_cursor.contains_from(slot) {
-                first_deleted_absent = Some(slot);
-                break;
-            }
-        }
-        let follows = |keys: &[i64], low: i64, high: i64| {
-            keys.get(keys.partition_point(|&key| key <= low))
-                .is_some_and(|&key| key < high)
-        };
-        match (first_inserted_present, first_deleted_absent) {
-            (Some(inserted), Some(absent))
-                if absent < inserted
-                    && (paged_follows(family, absent, inserted)
-                        || follows(&membership.inserted, absent, inserted)) =>
-            {
-                return Err(AsmTransitionError::DeletedAbsent);
-            }
-            (Some(_), _) => return Err(AsmTransitionError::InsertedPresent),
-            (None, Some(_)) => return Err(AsmTransitionError::DeletedAbsent),
-            (None, None) => {}
-        }
-    }
+    check_membership_change(membership, family, updated_records)?;
     if !rows.is_empty()
         && (!ordered_keys(&rows.set) || !strictly_sorted(rows.removed.iter().copied()))
     {
@@ -1457,7 +1195,7 @@ fn apply_slot_repeats_paged(
     let mut del = membership.deleted.iter().copied().peekable();
     let mut set = rows.set.iter().peekable();
     let mut rem = rows.removed.iter().copied().peekable();
-    let mut edits: Vec<(i64, usize)> = Vec::new();
+    let mut edits: Vec<RunEdit<RepeatedSlot>> = Vec::new();
     let mut deferred_coverage_err = false;
     loop {
         let mut next: Option<i64> = None;
@@ -1517,13 +1255,20 @@ fn apply_slot_repeats_paged(
             1
         };
         if old_count != new_count {
-            edits.push((target, new_count));
+            edits.push(RunEdit {
+                key: target,
+                rows: RepeatedSlot {
+                    slot: target,
+                    count: new_count,
+                },
+                present: false,
+            });
         }
     }
     if deferred_coverage_err {
         return Err(AsmTransitionError::MembershipCoverage);
     }
-    replace_slot_counts_paged(family, &edits)
+    edit_pages(family, &|slot| *slot, &edits)
 }
 
 impl AsmHistoricalTransition {
@@ -2182,6 +1927,83 @@ fn check_delta_order(delta: &AsmHistoricalEntityDelta) -> Result<(), AsmTransiti
     Ok(())
 }
 
+/// Check that a sorted change fits the sorted family before it: the change
+/// updates each held slot of `updated_records` that it does not delete, inserts
+/// no held slot, and deletes only held slots.
+fn check_membership_change(
+    delta: &AsmHistoricalEntityDelta,
+    family: &crate::history_records::PagedSlots,
+    updated_records: &[i64],
+) -> Result<(), AsmTransitionError> {
+    let updates_match = if updated_records.is_empty() {
+        delta.updated.is_empty()
+    } else if updated_records.len() < family.len() / 4
+        && strictly_sorted(updated_records.iter().copied())
+    {
+        let mut deleted = delta.deleted.iter().peekable();
+        let mut cursor = PagedSlotCursor::new(family);
+        let expected_updates = updated_records.iter().copied().filter(|slot| {
+            while deleted.peek().is_some_and(|&&key| key < *slot) {
+                deleted.next();
+            }
+            if deleted.peek().is_some_and(|&&key| key == *slot) {
+                return false;
+            }
+            cursor.contains_from(*slot)
+        });
+        expected_updates.eq(delta.updated.iter().copied())
+    } else {
+        let mut revisions = updated_records.iter().peekable();
+        let mut deleted = delta.deleted.iter().peekable();
+        let mut previous = None;
+        let expected_updates = family.iter().copied().filter(|&slot| {
+            if previous.replace(slot) == Some(slot) {
+                return false;
+            }
+            while revisions.peek().is_some_and(|&&key| key < slot) {
+                revisions.next();
+            }
+            while deleted.peek().is_some_and(|&&key| key < slot) {
+                deleted.next();
+            }
+            revisions.peek().is_some_and(|&&key| key == slot)
+                && deleted.peek().is_none_or(|&&key| key != slot)
+        });
+        expected_updates.eq(delta.updated.iter().copied())
+    };
+    if !updates_match {
+        return Err(AsmTransitionError::InvalidUpdate);
+    }
+    if delta.inserted.is_empty() && delta.deleted.is_empty() {
+        return Ok(());
+    }
+    if intersects(&delta.inserted, &delta.deleted) {
+        return Err(AsmTransitionError::InsertedPresent);
+    }
+    let mut held = PagedSlotCursor::new(family);
+    let mut inserted = delta.inserted.iter().copied();
+    let inserted_present = inserted.find(|&slot| held.contains_from(slot));
+    let mut held = PagedSlotCursor::new(family);
+    let mut deleted = delta.deleted.iter().copied();
+    let deleted_absent = deleted.find(|&slot| !held.contains_from(slot));
+    let follows = |keys: &[i64], low: i64, high: i64| {
+        keys.get(keys.partition_point(|&key| key <= low))
+            .is_some_and(|&key| key < high)
+    };
+    match (inserted_present, deleted_absent) {
+        (Some(inserted), Some(absent))
+            if absent < inserted
+                && (paged_follows(family, absent, inserted)
+                    || follows(&delta.inserted, absent, inserted)) =>
+        {
+            Err(AsmTransitionError::DeletedAbsent)
+        }
+        (Some(_), _) => Err(AsmTransitionError::InsertedPresent),
+        (None, Some(_)) => Err(AsmTransitionError::DeletedAbsent),
+        (None, None) => Ok(()),
+    }
+}
+
 #[cfg(test)]
 fn apply_membership(
     delta: &AsmHistoricalEntityDelta,
@@ -2207,79 +2029,7 @@ fn apply_membership_paged(
     if !trusted_sorted && !family.is_strictly_sorted() {
         return Err(AsmTransitionError::UnsortedFamily);
     }
-    let updates_match = if updated_records.is_empty() {
-        delta.updated.is_empty()
-    } else if updated_records.len() < family.len() / 4
-        && strictly_sorted(updated_records.iter().copied())
-    {
-        let mut deleted = delta.deleted.iter().peekable();
-        let mut cursor = PagedSlotCursor::new(family);
-        let expected_updates = updated_records.iter().copied().filter(|slot| {
-            while deleted.peek().is_some_and(|&&key| key < *slot) {
-                deleted.next();
-            }
-            if deleted.peek().is_some_and(|&&key| key == *slot) {
-                return false;
-            }
-            cursor.contains_from(*slot)
-        });
-        expected_updates.eq(delta.updated.iter().copied())
-    } else {
-        let mut revisions = updated_records.iter().peekable();
-        let mut deleted = delta.deleted.iter().peekable();
-        let expected_updates = family.iter().copied().filter(|slot| {
-            while revisions.peek().is_some_and(|&&key| key < *slot) {
-                revisions.next();
-            }
-            while deleted.peek().is_some_and(|&&key| key < *slot) {
-                deleted.next();
-            }
-            revisions.peek().is_some_and(|&&key| key == *slot)
-                && deleted.peek().is_none_or(|&&key| key != *slot)
-        });
-        expected_updates.eq(delta.updated.iter().copied())
-    };
-    if !updates_match {
-        return Err(AsmTransitionError::InvalidUpdate);
-    }
-    if delta.inserted.is_empty() && delta.deleted.is_empty() {
-        return Ok(());
-    }
-    if intersects(&delta.inserted, &delta.deleted) {
-        return Err(AsmTransitionError::InsertedPresent);
-    }
-    let mut ins_cursor = PagedSlotCursor::new(family);
-    let mut first_inserted_present = None;
-    for &slot in &delta.inserted {
-        if ins_cursor.contains_from(slot) {
-            first_inserted_present = Some(slot);
-            break;
-        }
-    }
-    let mut del_cursor = PagedSlotCursor::new(family);
-    let mut first_deleted_absent = None;
-    for &slot in &delta.deleted {
-        if !del_cursor.contains_from(slot) {
-            first_deleted_absent = Some(slot);
-            break;
-        }
-    }
-    let follows = |keys: &[i64], low: i64, high: i64| {
-        keys.get(keys.partition_point(|&key| key <= low))
-            .is_some_and(|&key| key < high)
-    };
-    match (first_inserted_present, first_deleted_absent) {
-        (Some(inserted), Some(absent))
-            if absent < inserted
-                && (paged_follows(family, absent, inserted)
-                    || follows(&delta.inserted, absent, inserted)) =>
-        {
-            return Err(AsmTransitionError::DeletedAbsent);
-        }
-        (Some(_), _) => return Err(AsmTransitionError::InsertedPresent),
-        (None, Some(_)) => return Err(AsmTransitionError::DeletedAbsent),
-        (None, None) => {}
-    }
+    check_membership_change(delta, family, updated_records)?;
     replace_key_runs_shared(
         family,
         |slot| *slot,
@@ -2801,15 +2551,25 @@ impl AsmHistory {
     /// State indexes of the bound chain, newest first, if the chain is valid
     /// and every state holds a distinct `state_id`.
     pub(crate) fn validated_state_chain(&self) -> Option<&[usize]> {
+        let (order, positions) = self.chain_positions()?;
+        (positions.len() == order.len()).then_some(order)
+    }
+
+    /// The bound chain, newest first, with the position of each state id.
+    fn chain_positions(&self) -> Option<(&[usize], &ChainPositions)> {
         let order = self.bound_chain_newest_first()?;
-        let unique = *self.materialized.unique_state_ids.get_or_init(|| {
-            let mut seen = HashSet::with_capacity_and_hasher(
-                self.states.len(),
-                cadmpeg_ir::index::FastBuildHasher::default(),
-            );
-            self.states.iter().all(|state| seen.insert(state.state_id))
+        let positions = self.materialized.positions.get_or_init(|| {
+            let mut positions = ChainPositions::default();
+            positions.reserve(order.len());
+            for (position, &index) in order.iter().enumerate() {
+                positions
+                    .entry(self.states[index].state_id)
+                    .and_modify(|held| *held = None)
+                    .or_insert(Some(position));
+            }
+            positions
         });
-        unique.then_some(order)
+        Some((order, positions))
     }
 
     /// State indexes of the bound chain, oldest first.
@@ -3036,8 +2796,9 @@ impl AsmHistory {
             .states
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
+        let limit = retained_checkpoints(history_len);
         let needed_buckets = target / spacing + 1;
-        if needed_buckets <= RETAINED_CHECKPOINTS {
+        if needed_buckets <= limit {
             let mut rank = 0;
             while rank <= target {
                 if !cache.checkpoint_pos.values().any(|&pos| pos == rank) {
@@ -3047,7 +2808,7 @@ impl AsmHistory {
             }
             true
         } else {
-            cache.checkpoint_pos.len() >= RETAINED_CHECKPOINTS
+            cache.checkpoint_pos.len() >= limit
                 && cache.checkpoint_pos.values().any(|&pos| pos >= target)
         }
     }
@@ -4050,3 +3811,71 @@ mod compact_tests;
 mod slot_repeat_tests;
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod adaptive_checkpoint_tests {
+    use super::*;
+
+    #[test]
+    fn retains_all_checkpoints_for_1500_state_history_without_eviction() {
+        let state_count = 1500usize;
+        assert_eq!(retained_checkpoints(state_count), 94);
+        assert_eq!(checkpoint_spacing(state_count), 16);
+
+        let mut states = Vec::new();
+        for step in (1..=state_count).rev() {
+            let state_id = i64::try_from(step).unwrap();
+            let prev = (step > 1).then_some(state_id - 1);
+            let mut s = crate::test_support::history::linked_state(state_id, prev);
+            let faces: Vec<i64> = (1..=state_id).collect();
+            s.1 = Some(AsmHistoricalTopology {
+                faces: faces.into(),
+                ..Default::default()
+            });
+            states.push(s);
+        }
+        let history =
+            crate::test_support::history::history("f3d:history".into(), 0, None, false, states);
+
+        history.warm_checkpoints_streaming(state_count - 1, |_| {});
+        assert!(history.has_checkpoints_through(state_count - 1));
+        {
+            let cache = history
+                .materialized
+                .states
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            assert_eq!(cache.checkpoints.len(), 94);
+            let expected_ranks: Vec<usize> = (0..state_count).step_by(16).collect();
+            let mut stored_ranks: Vec<usize> = cache.checkpoint_pos.values().copied().collect();
+            stored_ranks.sort_unstable();
+            assert_eq!(stored_ranks, expected_ranks);
+        }
+
+        // Two full passes across sampled states must stay bit-identical and evict zero checkpoints.
+        let order = history.states_oldest_first().unwrap();
+        let probes = [0usize, 15, 16, 511, 512, 1023, 1024, 1488, 1499];
+        let mut first_pass = Vec::new();
+        for &rank in &probes {
+            let state = &history.states()[order[rank]];
+            let topo = history.topology(state).unwrap();
+            first_pass.push(topo.faces.to_vec());
+        }
+        for &rank in probes.iter().rev() {
+            let state = &history.states()[order[rank]];
+            let topo = history.topology(state).unwrap();
+            assert_eq!(topo.faces.to_vec().len(), rank + 1);
+        }
+        for (&rank, expected) in probes.iter().zip(&first_pass) {
+            let state = &history.states()[order[rank]];
+            let topo = history.topology(state).unwrap();
+            assert_eq!(&topo.faces.to_vec(), expected);
+        }
+        let cache = history
+            .materialized
+            .states
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        assert_eq!(cache.checkpoints.len(), 94);
+    }
+}

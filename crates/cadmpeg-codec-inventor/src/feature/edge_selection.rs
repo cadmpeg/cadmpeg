@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Persistent edge operands joined through NMX matching attributes.
 
+use super::naming_attribute::{is_custom, leading_class, owner, NamingAttribute};
 use super::node::Node;
 use super::operation::operands::{EdgeRead, GeneratedEdge};
 use super::operation::{Operation, Operations};
@@ -11,6 +12,7 @@ use crate::{
     record_issue::{RecordIssue, RecordIssueFamily},
     rse::{RseInventory, SegmentKind},
 };
+use cadmpeg_asm::nurbs::toks::SubtypeTable;
 use cadmpeg_asm::sab::{Record, Token};
 #[cfg(test)]
 use cadmpeg_core::decode::View;
@@ -115,7 +117,7 @@ fn generated_sources(records: &[Record], schema: u32) -> (HashMap<u32, SourceNam
             duplicate_owners.insert(owner);
             continue;
         }
-        let Some((owner, generators)) = source_names(record, &fields, schema) else {
+        let Some((owner, _, generators)) = source_names(record, schema) else {
             complete = false;
             continue;
         };
@@ -149,7 +151,7 @@ fn generated_sources(records: &[Record], schema: u32) -> (HashMap<u32, SourceNam
 }
 
 fn duplicate_owner(record: &Record, fields: &[&Token], schema: u32) -> Option<i64> {
-    if !custom(record) || schema != 44 {
+    if !is_custom(record) || schema != 44 {
         return None;
     }
     match fields {
@@ -163,7 +165,7 @@ fn duplicate_owner(record: &Record, fields: &[&Token], schema: u32) -> Option<i6
 }
 
 fn generated_candidate(record: &Record) -> bool {
-    if custom(record) {
+    if is_custom(record) {
         return matches!(record.chunk(5), Some(Token::Str(family))
         if family.starts_with("INV_NMX_")
             && !matches!(
@@ -187,113 +189,48 @@ pub(super) fn history_section(name: &str) -> bool {
     )
 }
 
-/// The leading class of an `NMx` naming attribute in a schema-38, 40, 41, or 42
-/// carrier, for an active record or a history-section snapshot.
-pub(super) fn legacy_family(record: &Record) -> Option<&str> {
-    if history_section(&record.name) {
-        match record.tokens.first()? {
-            Token::SubIdent(family) => Some(family.as_str()),
-            _ => None,
-        }
-    } else {
-        record.name.split('-').next()
-    }
-}
-
 /// Whether an ASM carrier schema admits class-chain generated names.
 pub(super) const fn legacy_schema(schema: u32) -> bool {
     matches!(schema, 38 | 40 | 41 | 42)
 }
 
-pub(super) fn source_names(
-    record: &Record,
-    fields: &[&Token],
-    schema: u32,
-) -> Option<(i64, HashSet<u32>)> {
-    let [Token::Ref(_), Token::Long(_), Token::Ref(_), Token::Ref(_), Token::Ref(owner), rest @ ..] =
-        fields
-    else {
-        return None;
-    };
-    if custom(record) {
-        if !matches!(schema, 41 | 44) {
+/// The owner, the family and the feature sources of a generated-name attribute.
+pub(super) fn source_names(record: &Record, schema: u32) -> Option<(i64, &str, HashSet<u32>)> {
+    let naming = NamingAttribute::of_record(record)?;
+    if naming.custom {
+        if !matches!(schema, 41 | 44)
+            || !matches!(
+                naming.family,
+                "INV_NMX_GEN_TAG"
+                    | "INV_NMX_SWEEPGENERATED_TAG"
+                    | "INV_NMX_BLEND_TAG"
+                    | "INV_NMX_FLANGE_TAG"
+                    | "INV_NMX_BEND_TAG"
+                    | "INV_NMX_FEATURE_TAG"
+                    | "INV_NMX_SPLIT_VERTEX_TAG"
+                    | "INV_NMX_SPLIT_EDGE_TAG"
+                    | "INV_NMX_SPLIT_FACE_TAG"
+            )
+        {
             return None;
-        }
-        let [Token::Str(family), Token::Long(1), Token::Long(44), Token::Long(count), values @ ..] =
-            rest
-        else {
-            return None;
-        };
-        if !matches!(
-            family.as_str(),
-            "INV_NMX_GEN_TAG"
-                | "INV_NMX_SWEEPGENERATED_TAG"
-                | "INV_NMX_BLEND_TAG"
-                | "INV_NMX_FLANGE_TAG"
-                | "INV_NMX_BEND_TAG"
-                | "INV_NMX_FEATURE_TAG"
-                | "INV_NMX_SPLIT_VERTEX_TAG"
-                | "INV_NMX_SPLIT_EDGE_TAG"
-                | "INV_NMX_SPLIT_FACE_TAG"
-        ) {
-            return None;
-        }
-        let end = pair_vector_end(*count)?;
-        return Some((*owner, pair_sources(values.get(..end)?)?));
-    }
-    let family = legacy_family(record)?;
-    let tail_len = match family {
-        "NMx_Generated_Brep_tag" => 3,
-        "NMx_Sweep_Generated_Brep_tag" => 10,
-        "NMx_flange_tag" | "NMx_blend_tag" => 7,
-        "NMx_bend_tag" => 8,
-        "NMx_Hole_Brep_tag" => 2,
-        _ => return None,
-    };
-    let [Token::Long(stored_schema), Token::Long(count), values @ ..] = rest else {
-        return None;
-    };
-    if !class_chain_matched_schema(schema) || *stored_schema != i64::from(schema) {
-        return None;
-    }
-    let end = pair_vector_end(*count)?;
-    if values.len() != end.checked_add(tail_len)?
-        || !values.iter().all(|value| matches!(value, Token::Long(_)))
-    {
-        return None;
-    }
-    Some((*owner, pair_sources(values.get(..end)?)?))
-}
-
-/// The number of values in the pair vector of a positive source-name count.
-fn pair_vector_end(count: i64) -> Option<usize> {
-    usize::try_from(count)
-        .ok()
-        .filter(|count| *count > 0)?
-        .checked_mul(2)
-}
-
-/// The feature sources of `(feature_source_index, name_value)` integer pairs.
-fn pair_sources(pairs: &[&Token]) -> Option<HashSet<u32>> {
-    pairs
-        .chunks_exact(2)
-        .map(|pair| match pair {
-            [Token::Long(source), Token::Long(_)] => u32::try_from(*source).ok(),
-            _ => None,
-        })
-        .collect()
-}
-
-/// The family of a generated-name attribute that `source_names` admits.
-pub(super) fn generated_family<'a>(record: &'a Record, fields: &[&'a Token]) -> Option<&'a str> {
-    if custom(record) {
-        match fields.get(5)? {
-            Token::Str(family) => Some(family.as_str()),
-            _ => None,
         }
     } else {
-        legacy_family(record)
+        let tail_len = match naming.family {
+            "NMx_Generated_Brep_tag" => 3,
+            "NMx_Sweep_Generated_Brep_tag" => 10,
+            "NMx_flange_tag" | "NMx_blend_tag" => 7,
+            "NMx_bend_tag" => 8,
+            "NMx_Hole_Brep_tag" => 2,
+            _ => return None,
+        };
+        if !class_chain_matched_schema(schema)
+            || naming.schema != i64::from(schema)
+            || naming.tail()?.len() != tail_len
+        {
+            return None;
+        }
     }
+    Some((owner(record)?, naming.family, naming.sources()?))
 }
 
 pub(crate) const SELECTOR_TYPE: [u8; 16] = crate::pmdc::inventor_id(0x9087_4d53);
@@ -349,13 +286,6 @@ pub(super) fn values(record: &Record) -> Vec<&Token> {
     record.chunks().collect()
 }
 
-fn custom(record: &Record) -> bool {
-    record.name == "ATTRIB_CUSTOM-attrib"
-        || (history_section(&record.name)
-            && matches!(record.tokens.as_ref(), [Token::SubIdent(family), Token::Ident(base), ..]
-                if family == "ATTRIB_CUSTOM" && base == "attrib"))
-}
-
 /// Whether a carrier schema stores the matching attribute `NMx_Matched_Entity`
 /// in the class-chain form. Schema 43 stores it in the form of schemas 38,
 /// 40, and 42, with its own schema number as the stored schema.
@@ -388,19 +318,32 @@ pub(super) struct Matched {
 pub(super) struct MatchedOwners(HashMap<(u32, u32), HashMap<i64, Matched>>);
 
 impl MatchedOwners {
-    pub(super) fn add(
-        &mut self,
-        (source, key, owner, qualifier): (u32, u32, i64, i64),
+    /// The owners that `admit` takes. `usual_qualifier` is the usual
+    /// qualifier of their kind.
+    pub(super) fn of(
+        records: &[Record],
+        schema: u32,
         usual_qualifier: i64,
-    ) {
-        let matched = self
-            .0
-            .entry((source, key))
-            .or_default()
-            .entry(owner)
-            .or_default();
-        matched.attributes += 1;
-        matched.qualifier_assumed |= qualifier != usual_qualifier;
+        admit: impl Fn(i64) -> bool,
+    ) -> Self {
+        let mut owners = Self::default();
+        for record in records {
+            let Some((source, key, owner, qualifier)) = matched_qualified(record, schema) else {
+                continue;
+            };
+            if !admit(owner) {
+                continue;
+            }
+            let matched = owners
+                .0
+                .entry((source, key))
+                .or_default()
+                .entry(owner)
+                .or_default();
+            matched.attributes += 1;
+            matched.qualifier_assumed |= qualifier != usual_qualifier;
+        }
+        owners
     }
 
     pub(super) fn get(&self, source: u32, key: u32) -> Option<&HashMap<i64, Matched>> {
@@ -416,7 +359,7 @@ impl MatchedOwners {
 pub(super) fn matched_qualified(record: &Record, schema: u32) -> Option<(u32, u32, i64, i64)> {
     let fields = values(record);
     let (owner, source, key, qualifier) = if class_chain_matched_schema(schema) {
-        if legacy_family(record)? != "NMx_Matched_Entity" {
+        if leading_class(record)? != "NMx_Matched_Entity" {
             return None;
         }
         let [Token::Ref(_), Token::Long(_), Token::Ref(_), Token::Ref(_), Token::Ref(owner), Token::Long(stored_schema), Token::Long(1), Token::Long(source), Token::Long(-1), Token::Long(key), Token::Long(qualifier)] =
@@ -429,7 +372,7 @@ pub(super) fn matched_qualified(record: &Record, schema: u32) -> Option<(u32, u3
         }
         (owner, source, key, qualifier)
     } else {
-        if schema != 44 || !custom(record) {
+        if schema != 44 || !is_custom(record) {
             return None;
         }
         let [Token::Ref(_), Token::Long(_), Token::Ref(_), Token::Ref(_), Token::Ref(owner), Token::Str(family), Token::Long(1), Token::Long(44), Token::Long(1), Token::Long(source), Token::Long(-1), Token::Long(key), Token::Long(qualifier)] =
@@ -453,98 +396,57 @@ pub(super) fn matched_qualified(record: &Record, schema: u32) -> Option<(u32, u3
     ))
 }
 
-/// Whether the `role` and `tail` of a name tag admit it, and whether it rests
-/// on a sweep tail outside the verified form. `family` is admitted only when it
-/// is the `plain` or the `sweep` tag name.
-fn tag_admission(
-    family: &str,
-    plain: &str,
-    sweep: &str,
-    role: i64,
-    tail: &[&Token],
-) -> (bool, bool) {
-    if family == plain {
-        (tail.is_empty() && matches!(role, 2 | 10 | 18), false)
-    } else if family == sweep {
-        let verified = matches!(role, 10 | 18)
-            && tail.len() == 7
-            && tail.iter().all(|token| matches!(token, Token::Long(0)));
-        (matches!(role, 10 | 18 | 4106), !verified)
-    } else {
-        (false, false)
-    }
-}
-
-/// The generated name of a naming attribute, and whether the name rests on a
-/// sweep tail outside the verified form: a role outside 10 and 18, or
-/// trailing integers other than seven zeros.
+/// The owner and the generated name of a naming attribute with one source, and
+/// whether the name rests on a sweep tail outside the verified form: a role
+/// outside 10 and 18, or trailing integers other than seven zeros. A
+/// class-chain name of a schema-38, 40, 41, or 42 carrier has the same
+/// generator, associative identifier, and role as the custom name of a
+/// schema-44 carrier.
 fn generated(record: &Record, schema: u32) -> Option<(i64, EdgeName, bool)> {
-    if legacy_schema(schema) && (schema != 41 || !custom(record)) {
-        return legacy_generated(record, schema);
-    }
-    if !custom(record) {
+    let naming = NamingAttribute::of_record(record)?;
+    let (plain, sweep) = if naming.custom {
+        if legacy_schema(schema) && schema != 41 {
+            return None;
+        }
+        ("INV_NMX_GEN_TAG", "INV_NMX_SWEEPGENERATED_TAG")
+    } else {
+        if !legacy_schema(schema) || naming.schema != i64::from(schema) {
+            return None;
+        }
+        ("NMx_Generated_Brep_tag", "NMx_Sweep_Generated_Brep_tag")
+    };
+    if naming.family != plain && naming.family != sweep {
         return None;
     }
-    let fields = values(record);
-    let [Token::Ref(_), Token::Long(_), Token::Ref(_), Token::Ref(_), Token::Ref(owner), Token::Str(family), Token::Long(1), Token::Long(44), Token::Long(1), Token::Long(generator), Token::Long(-1), Token::Long(associative_id), Token::Long(0), Token::Long(role), tail @ ..] =
-        fields.as_slice()
-    else {
+    let [(generator, -1)] = naming.pairs()?[..] else {
         return None;
     };
-    let (admitted, tail_assumed) = tag_admission(
-        family,
-        "INV_NMX_GEN_TAG",
-        "INV_NMX_SWEEPGENERATED_TAG",
-        *role,
-        tail,
-    );
-    if *owner < 0 || *associative_id < 0 || !admitted {
+    let values = naming.tail()?;
+    let [associative_id, 0, role, ref tail @ ..] = values[..] else {
+        return None;
+    };
+    let tail_assumed = if naming.family == plain {
+        if !tail.is_empty() || !matches!(role, 2 | 10 | 18) {
+            return None;
+        }
+        false
+    } else {
+        if !matches!(role, 10 | 18 | 4106) {
+            return None;
+        }
+        !matches!(role, 10 | 18) || tail != [0; 7]
+    };
+    let owner = owner(record)?;
+    if owner < 0 || associative_id < 0 {
         return None;
     }
     Some((
-        *owner,
+        owner,
         EdgeName {
-            generator: u32::try_from(*generator).ok()?,
-            family: family.clone(),
-            associative_id: *associative_id,
-            role: *role,
-        },
-        tail_assumed,
-    ))
-}
-
-/// A generated edge name of a schema-38, 40, 41, or 42 carrier. A name with one
-/// source pair carries the same generator, associative identifier, and role
-/// as the `ATTRIB_CUSTOM` name of a schema-44 carrier. The returned flag
-/// states that the name rests on a sweep tail outside the verified form.
-fn legacy_generated(record: &Record, schema: u32) -> Option<(i64, EdgeName, bool)> {
-    let family = legacy_family(record)?;
-    let fields = values(record);
-    let [Token::Ref(_), Token::Long(_), Token::Ref(_), Token::Ref(_), Token::Ref(owner), Token::Long(stored_schema), Token::Long(1), Token::Long(generator), Token::Long(-1), Token::Long(associative_id), Token::Long(0), Token::Long(role), tail @ ..] =
-        fields.as_slice()
-    else {
-        return None;
-    };
-    if *owner < 0 || *associative_id < 0 || *stored_schema != i64::from(schema) {
-        return None;
-    }
-    let (admitted, tail_assumed) = tag_admission(
-        family,
-        "NMx_Generated_Brep_tag",
-        "NMx_Sweep_Generated_Brep_tag",
-        *role,
-        tail,
-    );
-    if !admitted {
-        return None;
-    }
-    Some((
-        *owner,
-        EdgeName {
-            generator: u32::try_from(*generator).ok()?,
-            family: family.to_owned(),
-            associative_id: *associative_id,
-            role: *role,
+            generator: u32::try_from(generator).ok()?,
+            family: naming.family.to_owned(),
+            associative_id,
+            role,
         },
         tail_assumed,
     ))
@@ -570,20 +472,10 @@ fn names(
         .filter(|record| is_edge(record))
         .filter_map(|record| i64::try_from(record.index).ok())
         .collect();
-    let mut matches: HashMap<(u32, u32), HashMap<i64, bool>> = HashMap::new();
+    let matches = MatchedOwners::of(records, schema, 0, |owner| edges.contains(&owner));
     let mut generated_names: HashMap<i64, HashSet<EdgeName>> = HashMap::new();
     let mut tail_assumed_owners: HashSet<i64> = HashSet::new();
     for record in records {
-        if let Some((source, key, owner, qualifier)) = matched_qualified(record, schema) {
-            if edges.contains(&owner) {
-                matches
-                    .entry((source, key))
-                    .or_default()
-                    .entry(owner)
-                    .and_modify(|assumed| *assumed |= qualifier != 0)
-                    .or_insert(qualifier != 0);
-            }
-        }
         if let Some((owner, name, tail_assumed)) = generated(record, schema) {
             generated_names.entry(owner).or_default().insert(name);
             if tail_assumed {
@@ -594,16 +486,16 @@ fn names(
     let mut match_qualifier_assumed = 0usize;
     let mut sweep_tail_assumed = 0usize;
     let joined = unique_index(selectors.iter().filter_map(|selector| {
-        let owners = matches.get(&(selector.source, selector.key))?;
+        let owners = matches.get(selector.source, selector.key)?;
         let mut candidates = HashSet::new();
         let mut qualifier_assumed = false;
         let mut tail_assumed = false;
-        for (owner, assumed) in owners {
+        for (owner, matched) in owners {
             let names = generated_names.get(owner)?;
             if names.len() != 1 {
                 return None;
             }
-            qualifier_assumed |= *assumed;
+            qualifier_assumed |= matched.qualifier_assumed;
             tail_assumed |= tail_assumed_owners.contains(owner);
             candidates.extend(names.iter().cloned());
         }
@@ -837,8 +729,9 @@ pub(super) fn inventory(
         schema: carrier.schema,
     });
     let state_selectors = stored_selectors.clone();
-    let historical: HashMap<_, _> = if archive_complete {
-        historical::selected(ctx, &records, &stored_selectors, carrier.schema)?
+    let historical: HashMap<_, _> = if archive_complete && !stored_selectors.is_empty() {
+        let subtypes = SubtypeTable::from_records(&records);
+        historical::selected(ctx, &records, &subtypes, &stored_selectors, carrier.schema)?
             .into_iter()
             .map(|(source, edge)| ((token.clone(), source), edge))
             .collect()
@@ -1077,7 +970,9 @@ pub(crate) enum ItemReason {
 
 /// The items an edge collection lists. `None` when the record is not an edge
 /// collection.
-fn collection_items(kind: &PmDcFeaturePropertyKind) -> Option<&[crate::pmdc::PmDcReference]> {
+pub(super) fn collection_items(
+    kind: &PmDcFeaturePropertyKind,
+) -> Option<&[crate::pmdc::PmDcReference]> {
     match kind {
         PmDcFeaturePropertyKind::References {
             family: super::PmDcFeatureReferenceFamily::EdgeCollection,

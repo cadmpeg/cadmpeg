@@ -174,7 +174,10 @@ sketch takes its legacy attachment plane or, without one, the frame of its
 support face. When the rollback response for a feature's input state is
 absent and a body feature at or after that index exists, the reader reads the
 input state as the final snapshot topology and charges
-`snapshot.input-state-assumed` once for that feature.
+`snapshot.input-state-assumed` once for that feature. A snapshot does not state
+which body holds a face, an edge or a vertex. A sketch constraint on a model
+vertex or edge names the feature that made all bodies of the snapshot, and no
+producing feature where several features made them.
 
 ### Legacy symmetric extrusion bound
 
@@ -523,6 +526,17 @@ of `localEntity1` and `localEntity2`. With two operands, `localEntity1` and
 constraint states one line, two points, or one point and a sketch-origin
 operand in `externalSecond`. An external origin operand of a
 `COINCIDENT` constraint can occupy either operand position.
+An external operand of a `COINCIDENT` constraint that is not the origin names
+one vertex of the state before the sketch by its deterministic id. The local
+point lies on the projection of that vertex along the sketch normal.
+An external operand of a `MIDPOINT` constraint occupies `externalEntity1` or
+`externalEntity2`; the local operand occupies the other position. When the
+external operand is the origin, the local operand is a line whose middle lies
+on the origin. Otherwise the external operand names one straight edge of the
+state before the sketch, and the local point lies on the projection of the
+middle of that edge.
+A `MIRROR` constraint states that `localFirst` and `localSecond` mirror each
+other about the line `localMirror`.
 `MAJOR_DIAMETER` and `MINOR_DIAMETER` store an ellipse diameter in `length`.
 
 A `BTMIndividualSketchRegionQuery-140` whose `queryString` is
@@ -1589,8 +1603,10 @@ the directed side of the edge lies inside the loop, the region is that loop
 with the loops directly inside it as holes, and the reader records
 `sketch.region-boundary-inferred`. An open curve that touches no other sketch
 curve does not partition the face. A directed side outside the loop, loops
-nested more than one level, and an open curve that touches another curve
-refuse, except as the conic rule below states.
+nested more than one level inside it, another loop that crosses it or meets it
+from inside, and an open curve that touches another curve refuse, except as the
+conic rule below states. A loop that only touches it from outside does not
+change the region.
 
 A region query that stores no deterministic id, and resolves to one face
 description, selected no face when the bundle was captured. It adds no region,
@@ -1683,7 +1699,12 @@ fields resolve as local or same-document references; external references
 require a pinned version and captured snapshot (`external.reference-mismatch`
 or `external.member-missing`), projecting `RefTarget::External` against a
 `Storage::External` product definition and reference metadata in
-`source_settings`. Duplicate or cross-source ambiguous variable names record
+`source_settings`. A row whose value is not a length, an angle or a number, a row
+of another type, and a row without a name charge `record.malformed`; the other
+rows project. A variable that a reference names and its table does not list
+charges `external.member-missing`. A name that charges either loss has no
+readable binding until a later feature binds it. A reference that binds none of its variables
+charges the loss for the feature too. Duplicate or cross-source ambiguous variable names record
 `history.variable-ambiguous` and block downstream binding. Final snapshots in
 `variables.json` and `featurescript.json` never satisfy an earlier unavailable
 forward reference.

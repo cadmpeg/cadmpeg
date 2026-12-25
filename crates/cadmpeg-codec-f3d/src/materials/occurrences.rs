@@ -745,18 +745,16 @@ pub(crate) fn bind(
             let id =
                 crate::ids::occurrence_appearance_binding_id(&set.stream, set.entity, body, &path);
             bindings.push(AppearanceBinding {
-                id,
-                target: InstanceTarget {
-                    entity: AppearanceTarget::Body(body.clone()),
-                    path: (!path.is_empty()).then(|| occurrence_path(&path)),
-                    state: None,
-                },
-                appearance,
                 precedence: (!path.is_empty()).then_some(AppearancePrecedence::Nearest),
-                source_entity_id: None,
-                visible: None,
-                channels: BTreeMap::new(),
-                native_ref: None,
+                ..AppearanceBinding::new(
+                    id,
+                    InstanceTarget {
+                        entity: AppearanceTarget::Body(body.clone()),
+                        path: (!path.is_empty()).then(|| occurrence_path(&path)),
+                        state: None,
+                    },
+                    appearance,
+                )
             });
         }
     }

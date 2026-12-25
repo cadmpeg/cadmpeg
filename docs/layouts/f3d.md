@@ -1349,6 +1349,20 @@ Parsed by:
 | 94 | 24 | `tangent_point_data` | `f64[3]` | little | spec | a tangent triple at offset `94` |
 | 118 | 4 | `input_count` | `u32` | little | spec | the counted input-reference count at offset `118` |
 
+## `point_direction_frame_references`
+
+Spec §3.1 · layout: byte offsets · size: 22 B
+
+Offsets are relative to the end of the counted input run, when both references are present.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/point_direction.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 11 | `owner_locator` | `bytes[11]` | little | spec | the first starts at the end of the run |
+| 11 | 11 | `source_locator` | `bytes[11]` | little | spec | the second eleven bytes later |
+
 ## `design_hole_direct_selection_prefix`
 
 Spec §3.1 · layout: byte offsets · size: 40 B
@@ -9285,6 +9299,34 @@ Unstated regions:
 - `39..49` (10 B): The marked reference stores the u32 opposite-angle owner record index followed by six zero bytes.
 - `50..60` (10 B): The marked reference stores the u32 angle-owner record index followed by six zero bytes.
 
+## `marked_symmetric_revolve_prologue`
+
+Spec §3.1 · layout: byte offsets · size: 59 B
+
+Offsets are relative to the Revolve primary indexed header. The marked opposite-angle reference occupies offsets 37 through 47 and the marked angle-owner reference occupies offsets 48 through 58.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/path_feature.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 20 | 1 | `marker` | `u8` | little | spec | It uses the marker-one prologue through offset 33, and offset 34 stores the solid flag |
+| 21 | 4 | `zero_value` | `u32` | little | spec | It uses the marker-one prologue through offset 33, and offset 34 stores the solid flag |
+| 25 | 4 | `operation` | `u32` | little | spec | It uses the marker-one prologue through offset 33, and offset 34 stores the solid flag |
+| 29 | 4 | `extent_kind` | `u32` | little | spec | It uses the marker-one prologue through offset 33, and offset 34 stores the solid flag |
+| 33 | 1 | `direction_kind` | `u8` | little | spec | It uses the marker-one prologue through offset 33, and offset 34 stores the solid flag |
+| 34 | 1 | `solid` | `u8` | little | spec | and offset 34 stores the solid flag |
+| 35 | 1 | `symmetric` | `u8` | little | spec | Offset 35 stores Symmetric flag `1` |
+| 36 | 1 | `two_sides` | `u8` | little | spec | offset 36 stores Two Sides flag `0` |
+| 37 | 1 | `opposite_angle_reference_marker` | `u8` | little | spec | The marked opposite-angle reference starts at offset 37 |
+| 48 | 1 | `angle_reference_marker` | `u8` | little | spec | the marked angle-owner reference starts at offset 48 |
+
+Unstated regions:
+
+- `0..20` (20 B): The indexed header and the preceding Revolve envelope are outside this field run.
+- `38..48` (10 B): The marked reference stores the u32 opposite-angle owner record index followed by six zero bytes.
+- `49..59` (10 B): The marked reference stores the u32 angle owner record index followed by six zero bytes.
+
 ## `unmarked_symmetric_revolve_prologue`
 
 Spec §3.1 · layout: byte offsets · size: 56 B
@@ -11548,6 +11590,25 @@ Parsed by:
 | 280 | 1 | `repeated_owner_marker` | `u8` | little | spec | The indexed record named by the first Align prefix reference is its constructor · value `1` |
 | 281 | 4 | `repeated_owner_word` | `u32` | little | spec | The indexed record named by the first Align prefix reference is its constructor |
 | 285 | 8 | `repeated_owner_padding` | `bytes[8]` | little | spec | The indexed record named by the first Align prefix reference is its constructor · value `[0, 0, 0, 0, 0, 0, 0, 0]` |
+
+## `sketch_null_compact_member_head`
+
+Spec §3.1 · layout: byte offsets · size: 24 B
+
+Offsets are relative to the indexed head-placement header.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/sketch.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 11 | 10 | `zero_run` | `bytes[10]` | little | spec | It stores ten zero bytes after its indexed header · value `[0, 0, 0, 0, 0, 0, 0, 0, 0, 0]` |
+| 21 | 2 | `flags` | `bytes[2]` | little | spec | `01 00` at offsets 21 and 22 · value `[1, 0]` |
+| 23 | 1 | `closing_reference` | `u8` | little | spec | a one-byte null closing reference at offset 23 · value `0` |
+
+Unstated regions:
+
+- `0..11` (11 B): The indexed header precedes the placement fields.
 
 ## `sketch_null_explicit_member_head`
 
@@ -14326,6 +14387,46 @@ Unstated regions:
 
 - `0..21` (21 B): Indexed header and inherited prefix.
 
+## `torus_compact_prefix`
+
+Spec §3.1 · layout: byte offsets · size: 74 B
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/torus.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 25 | 4 | `operation` | `u32` | little | spec | compact torus prefix has operation offset 25 and marker offset 29 |
+| 29 | 1 | `marker` | `u8` | little | spec | compact torus prefix has operation offset 25 and marker offset 29 · value `1` |
+| 30 | 11 | `major_diameter_owner` | `bytes[11]` | little | spec | at offsets 30, 41, 52, and 63 |
+| 41 | 11 | `placement` | `bytes[11]` | little | spec | at offsets 30, 41, 52, and 63 |
+| 52 | 11 | `minor_diameter_owner` | `bytes[11]` | little | spec | at offsets 30, 41, 52, and 63 |
+| 63 | 11 | `result` | `bytes[11]` | little | spec | at offsets 30, 41, 52, and 63 |
+
+Unstated regions:
+
+- `0..25` (25 B): Indexed header and inherited prefix.
+
+## `torus_shifted_prefix`
+
+Spec §3.1 · layout: byte offsets · size: 70 B
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/torus.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 21 | 4 | `operation` | `u32` | little | spec | shifted torus prefix has operation offset 21 and marker offset 25 |
+| 25 | 1 | `marker` | `u8` | little | spec | shifted torus prefix has operation offset 21 and marker offset 25 · value `1` |
+| 26 | 11 | `major_diameter_owner` | `bytes[11]` | little | spec | at offsets 26, 37, 48, and 59 |
+| 37 | 11 | `placement` | `bytes[11]` | little | spec | at offsets 26, 37, 48, and 59 |
+| 48 | 11 | `minor_diameter_owner` | `bytes[11]` | little | spec | at offsets 26, 37, 48, and 59 |
+| 59 | 11 | `result` | `bytes[11]` | little | spec | at offsets 26, 37, 48, and 59 |
+
+Unstated regions:
+
+- `0..21` (21 B): Indexed header and inherited prefix.
+
 ## `captured_position_prefix`
 
 Spec §Captured component positions · layout: byte offsets · size: 33 B
@@ -14523,6 +14624,25 @@ Parsed by:
 | 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | Their fold-scope prefix contains the indexed header |
 | 11 | 9 | `zero_run` | `bytes[9]` | little | spec | Their fold-scope prefix contains the indexed header |
 | 20 | 1 | `extension` | `u8` | little | spec | Their fold-scope prefix contains the indexed header |
+
+## `sheet_metal_corner_closure_prefix`
+
+Spec §3.1 · layout: byte offsets · size: not stated
+
+Offsets are relative to the primary indexed header of a scope whose extension byte is 0. Extension byte 1 inserts a zero u32 after it.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/corner_closure.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | is the fold-scope prefix, a u32 that is `0` for the default alignment |
+| 11 | 9 | `zero_run` | `bytes[9]` | little | spec | is the fold-scope prefix, a u32 that is `0` for the default alignment |
+| 20 | 1 | `extension` | `u8` | little | spec | is the fold-scope prefix, a u32 that is `0` for the default alignment · value `0` |
+| 21 | 4 | `alignment` | `u32` | little | spec | is the fold-scope prefix, a u32 that is `0` for the default alignment |
+| 25 | 4 | `bend_transition` | `u32` | little | spec | the u32 bend transition |
+| 29 | 4 | `closure_type` | `u32` | little | spec | the u32 closure type and a reference to the common |
+| 33 | 1 | `settings` | `u8` | little | spec | Presence byte of the settings reference. A complete local reference occupies 11 or 51 bytes. |
 
 ## `sheet_metal_bend_line`
 
@@ -14772,6 +14892,19 @@ Parsed by:
 | 45 | 1 | `second_side` | `u8` | little | spec | A version-7 `ContourFlange` scope stores |
 | 46 | 1 | `centered` | `u8` | little | spec | A version-7 `ContourFlange` scope stores |
 | 47 | 24 | `direction` | `f64[3]` | little | spec | A version-7 `ContourFlange` scope stores |
+
+## `sheet_metal_profile_chain`
+
+Spec §3.1 · layout: byte offsets · size: not stated
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/contour/current.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | The profile chain stores ten zero bytes after its indexed header |
+| 11 | 10 | `zero_run` | `bytes[10]` | little | spec | The profile chain stores ten zero bytes after its indexed header |
+| 21 | 1 | `member` | `u8` | little | spec | Presence byte of the member reference. The u32 curve count and the curve references follow it. A complete local reference occupies 11 or 51 bytes. |
 
 ## `sheet_metal_contour_vector_owner`
 
