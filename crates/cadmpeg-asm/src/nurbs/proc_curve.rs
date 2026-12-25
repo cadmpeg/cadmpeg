@@ -32,6 +32,9 @@ const EPS_PARAMETER_AGREEMENT: f64 = 1.0e-12;
 /// Least sine of the angle between a helix major and minor vector that span a
 /// radial plane.
 const EPS_HELIX_RADIAL_PLANE_SINE: f64 = 1.0e-10;
+/// The part of a turn by which the stored bounds of a conic can exceed one
+/// turn through rounding.
+const EPS_CONIC_TURN_RELATIVE: f64 = 1.0e-9;
 
 /// Source curve and tail fields decoded from an `offset_int_cur` construction.
 pub type VectorOffsetDefinition = (
@@ -1533,7 +1536,7 @@ pub(super) fn bounded_base_curve(
 pub(crate) fn conic_range(bounds: [Option<f64>; 2]) -> [f64; 2] {
     let turn = std::f64::consts::TAU;
     let [low, high] = [bounds[0].unwrap_or(0.0), bounds[1].unwrap_or(turn)];
-    if low < high && high - low <= turn * (1.0 + 1.0e-9) {
+    if low < high && high - low <= turn * (1.0 + EPS_CONIC_TURN_RELATIVE) {
         [low, high]
     } else {
         [low, low + turn]
