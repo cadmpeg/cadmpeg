@@ -4666,7 +4666,7 @@ fn stage_brep(input: BrepTransferInput<'_>) -> Result<BrepDraft, crate::curves::
                             vertex_ids[trim_refs.vertices[0]].clone(),
                             vertex_ids[trim_refs.vertices[0]].clone(),
                         )),
-                        tolerance: scaled_tolerance(trim_refs.tolerances[1], scale)?,
+                        tolerance: scaled_tolerance(trim_refs.model_tolerance, scale)?,
                     });
                 }
                 synthetic_id

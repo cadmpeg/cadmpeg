@@ -3990,6 +3990,7 @@ curve slot.
 Each stored tolerance is a finite nonnegative value or an explicit unset
 sentinel. The unset sentinels are `-1.23432101234321e308` and
 `+1.23432101234321e308`.
+The two values of `tolerance` measure the two surface parameters.
 
 When archive version is at least 3 and writer version is at least 200206180:
 
@@ -4002,6 +4003,8 @@ u8 reserved[24]
 
 Otherwise two legacy `ON_3dPoint` placeholders are read. Both branches append
 legacy 2D and 3D tolerance doubles.
+The legacy 3D tolerance is a model-space distance. CADIR states it as the
+tolerance of the edge that it makes for a singular trim.
 
 Trim types are 0 unknown, 1 boundary, 2 mated, 3 seam, 4 singular, 5
 curve-on-surface, 6 point-on-surface, and 7 slit/reserved. ISO values are 0

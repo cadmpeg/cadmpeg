@@ -315,6 +315,46 @@ fn source_shaped_plane_brep_stages_complete_scaled_valid_ir() {
     assert!(report.is_ok(), "{report:?}");
 }
 
+/// The trim tolerances are parameters of the surface. Only the legacy
+/// model-space tolerance of the trim measures its edge.
+#[test]
+fn a_singular_edge_has_the_model_space_tolerance_of_its_trim() {
+    let (data, mut raw) = source_shaped_plane_brep();
+    let mut singular = raw.trims[2].clone();
+    singular.index = 3;
+    singular.edge = None;
+    singular.vertices = [0, 0];
+    singular.trim_type = crate::brep::RawTrimKind::Singular;
+    singular.tolerances = [0.02, 0.03];
+    singular.legacy_tolerances = [0.02, 0.5];
+    raw.trims.push(singular);
+    raw.loops[0].trims.push(3);
+    let brep = crate::brep::ValidatedRawBrep::try_new(raw).expect("validate singular Brep");
+    let staged = with_expand_bytes(&data, |expand| {
+        stage_brep(BrepTransferInput {
+            expand,
+            data: &data,
+            archive: ArchiveVersion::V5,
+            writer_version: Some(200_206_180),
+            brep: &brep,
+            key: "singular",
+            association: &super::test_association(),
+            display: &ObjectDisplay::default(),
+            scale: crate::test_support::millimeter_scale(25.4),
+            mesh_budget: &mut crate::mesh::MeshBudget::new(),
+        })
+    })
+    .expect("stage singular Brep");
+    let edges = &staged.draft.geometry().edges;
+    assert_eq!(edges.len(), 4);
+    assert_eq!(
+        edges[3]
+            .tolerance
+            .map(cadmpeg_ir::scalar::PositiveLength::get),
+        Some(12.7)
+    );
+}
+
 /// The plane triangle Brep with each combination of a reversed face and a
 /// trim whose C2 curve runs against it, staged, committed, and validated.
 fn plane_brep_variant(face_reversed: bool, proxy_reversed: bool) -> CadIr {
@@ -634,7 +674,8 @@ fn connected_face_fixture() -> crate::brep::ResolvedBrep {
             edge: Some(0),
             vertices: [0, 0],
             loop_index: 0,
-            tolerances: [tolerance; 2],
+            parameter_tolerance: tolerance,
+            model_tolerance: tolerance,
         }],
         loops: vec![crate::brep::ResolvedLoop {
             trims: vec![0],

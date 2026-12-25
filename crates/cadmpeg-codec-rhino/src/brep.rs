@@ -286,7 +286,7 @@ pub(crate) struct RawBrepTrim {
     pub(crate) iso: RawTrimIso,
     /// Loop index.
     pub(crate) loop_index: i32,
-    /// Two-dimensional and three-dimensional tolerances.
+    /// Tolerances in the two surface parameters.
     pub(crate) tolerances: [f64; 2],
     /// Native trim domain.
     pub(crate) domain: Interval,
@@ -484,8 +484,10 @@ pub(crate) struct ResolvedTrim {
     pub(crate) vertices: [usize; 2],
     /// Owning loop position.
     pub(crate) loop_index: usize,
-    /// Admitted two-dimensional and three-dimensional source tolerances.
-    pub(crate) tolerances: [BrepTolerance; 2],
+    /// Admitted tolerance in the first surface parameter.
+    pub(crate) parameter_tolerance: BrepTolerance,
+    /// Admitted legacy model-space tolerance.
+    pub(crate) model_tolerance: BrepTolerance,
 }
 
 /// One loop's references, resolved to array positions by validation.
@@ -677,13 +679,8 @@ impl ValidatedRawBrep {
             }
             ordered_interval(trim.proxy_domain, "trim proxy domain")?;
             ordered_interval(trim.domain, "trim domain")?;
-            let tolerances = [
-                finite_tolerance(trim.tolerances[0], "trim tolerance")?,
-                finite_tolerance(trim.tolerances[1], "trim tolerance")?,
-            ];
-            for tolerance in trim.legacy_tolerances {
-                finite_tolerance(tolerance, "trim tolerance")?;
-            }
+            let [parameter_tolerance, _] = finite_tolerances(trim.tolerances, "trim tolerance")?;
+            let [_, model_tolerance] = finite_tolerances(trim.legacy_tolerances, "trim tolerance")?;
             let edge = if matches!(
                 trim.trim_type,
                 RawTrimKind::Singular | RawTrimKind::PointOnSurface
@@ -709,7 +706,8 @@ impl ValidatedRawBrep {
                 edge,
                 vertices,
                 loop_index,
-                tolerances,
+                parameter_tolerance,
+                model_tolerance,
             });
         }
         validate_edge_incidences(raw, &resolved)?;
@@ -2888,6 +2886,13 @@ fn finite_tolerance(value: f64, label: &str) -> Result<BrepTolerance, GeometryEr
         .ok_or_else(|| GeometryError::unpositioned(format!("{label} is invalid")))
 }
 
+fn finite_tolerances(values: [f64; 2], label: &str) -> Result<[BrepTolerance; 2], GeometryError> {
+    Ok([
+        finite_tolerance(values[0], label)?,
+        finite_tolerance(values[1], label)?,
+    ])
+}
+
 fn point(reader: &mut BoundedReader<'_>) -> Result<Point3, GeometryError> {
     let point = [reader.f64()?, reader.f64()?, reader.f64()?];
     FiniteVector::new(point)
@@ -3817,7 +3822,8 @@ mod tests {
                 edge: None,
                 vertices: [0, 0],
                 loop_index: 0,
-                tolerances: [super::BrepTolerance::new(0.0).expect("valid source tolerance"); 2],
+                parameter_tolerance: super::BrepTolerance::Unset,
+                model_tolerance: super::BrepTolerance::Unset,
             }],
             loops: vec![ResolvedLoop {
                 trims: vec![0],
