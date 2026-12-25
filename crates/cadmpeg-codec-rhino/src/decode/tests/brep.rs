@@ -1,11 +1,6 @@
+// SPDX-License-Identifier: Apache-2.0
+
 use super::ObjectDisplay;
-use super::{
-    append_line_payload, append_record_links, brep_free_vertex_indices, child, component_shells,
-    face_components, line_nurbs, source_shaped_plane_brep, stage_brep, with_expand_bytes,
-    ArchiveVersion, Body, BodyKind, BrepDraft, BrepTransferInput, BrepTransferKind, CadIr, Curve,
-    CurveGeometry, MillimeterScale, NativeUnknownRecord, PcurveGeometry, SolvedCurveGeometry,
-    SolvedSurfaceGeometry, SourceObjectAssociation, Surface, UnknownId,
-};
 use super::{
     append_line_payload, append_record_links, child, source_shaped_plane_brep, stage_brep,
     with_expand_bytes, ArchiveVersion, Body, BodyKind, BrepDraft, BrepTransferInput,

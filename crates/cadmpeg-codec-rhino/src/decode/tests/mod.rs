@@ -6,16 +6,6 @@ use super::{
     stage_brep, stage_extrusion_caps, transform_decoded_curve, with_expand, with_expand_bytes,
     BrepDraft, BrepTransferInput, BrepTransferKind, CandidateError, CommittedExtrusionBoundary,
     DecodeContext, ObjectDisplay, ShellGrouping,
-};// SPDX-License-Identifier: Apache-2.0
-#![allow(clippy::disallowed_methods)]
-
-use super::{
-    append_record_links, brep_free_vertex_indices, component_shells, edge_param_range,
-    edge_vertices, face_components, face_sense, hatch_plane_transform, region_shell_groups,
-    scaled_tolerance, seal_for_test, set_exactness, stage_brep, stage_extrusion_caps,
-    transform_decoded_curve, transform_surface, with_expand, with_expand_bytes, BrepDraft,
-    BrepTransferInput, BrepTransferKind, CandidateError, CommittedExtrusionBoundary, DecodeContext,
-    ObjectDisplay, ReferenceFailure, ReportBuckets, ShellGrouping,
 };
 use crate::chunks::ArchiveVersion;
 use crate::loss::Diagnostics;
@@ -40,6 +30,7 @@ use cadmpeg_ir::topology::{Body, BodyKind, Point, Sense};
 use cadmpeg_ir::unknown::part::Cause;
 use cadmpeg_ir::unknown::NativeUnknownRecord;
 use cadmpeg_ir::{Exactness, SourceObjectAssociation};
+
 mod carrier_copy;
 mod given_up;
 mod hidden_layers;
@@ -170,6 +161,7 @@ fn transaction_source_record_bytes_refuse_retained_limit() {
     .is_ok()));
 }
 
+/// A point at the origin whose source object is `object_id`.
 fn associated_point(id: &str, object_id: &str) -> Point {
     Point::new(
         id.try_into().expect("valid id"),
@@ -244,6 +236,7 @@ fn hatch_plane_places_and_scales_plane_space_loops_once() {
     assert_eq!(curve.control_points()[1], Point3::new(100.0, 220.0, 300.0));
 }
 
+/// The region fixture resolved the way validation resolves it.
 fn region_resolved(raw: &crate::brep::RawBrep) -> crate::brep::ResolvedBrep {
     crate::brep::ResolvedBrep {
         faces: vec![crate::brep::ResolvedFace {
@@ -472,6 +465,7 @@ fn source_shaped_plane_brep() -> (Vec<u8>, crate::brep::RawBrep) {
     )
 }
 
+/// The shell grouping of one face with the sides `face_sides`.
 fn group_region_shells(
     face_sides: Vec<crate::brep::RawBrepFaceSide>,
     regions: Vec<crate::brep::RawBrepRegion>,
