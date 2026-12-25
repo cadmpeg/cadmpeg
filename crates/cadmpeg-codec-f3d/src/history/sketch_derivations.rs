@@ -15,12 +15,12 @@ use cadmpeg_ir::math::Point3;
 
 use self::projection::{results_are_projection, ResultGeometry, SketchAxes};
 use super::body_closures::stable_ref;
+use super::brep_source::historical_brep_source;
 use super::cache::SnapshotCache;
 use super::face_operand_history::{
     bind_historical_recipe_reference_candidates, direct_face_recipe_candidates,
 };
 use super::face_recipe::{FaceRecipeIndex, MAX_FACE_RECIPE_MATCH_WORK};
-use super::face_resolution::historical_brep_source;
 use super::recipe_index::RecipeTopologyCache;
 use super::reference_edge::primary_reference_common_edge;
 use super::topology_cache::{TopologyQueryCache, VertexBoundaryIndex};

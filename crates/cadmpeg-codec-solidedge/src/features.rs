@@ -12,7 +12,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::container::DocStreams;
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::design::container::{Container, Folder, OrderedKind, Rollback, UnorderedKind};
+use cadmpeg_ir::design::container::{Container, Folder, OrderedKind, Rollback};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::evaluation::{CurrentState, EvaluationStatus};
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation, OperationFamily};
@@ -1445,17 +1445,7 @@ fn assembly_copies(
         &cadmpeg_ir::identity_namespace!("solidedge", "model", "container"),
         cadmpeg_ir::identity_key!("assembly-copies"),
     ));
-    ir.design.containers.push(Container::Unordered {
-        id: id.clone(),
-        name: None,
-        kind: UnorderedKind::Group,
-        members: features
-            .iter()
-            .map(|feature| Member::Feature(feature.id.clone()))
-            .collect(),
-    });
-    ir.design.scope_entry(definition).roots.push(id);
-    ir.design.features.extend(features);
+    ir.add_scope_group(definition, id, features);
     losses.push(SolidEdgeLossCode::AssemblyCopyOperandsPending.note("assembly copy definitions retain native object links; source selection and reversal are not decoded"));
 }
 
@@ -1798,7 +1788,7 @@ pub(crate) fn project<'a>(
         rollback,
         placement: None,
     };
-    let scope = ir.design.scope_entry(definition);
+    let scope = ir.scope_entry(definition);
     scope.roots.push(id);
     scope.current.push(CurrentState {
         at,

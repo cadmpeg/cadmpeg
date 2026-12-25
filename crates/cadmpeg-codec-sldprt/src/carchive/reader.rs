@@ -7,14 +7,17 @@
 
 use cadmpeg_core::text::lower_hex;
 use std::collections::{BTreeMap, HashMap};
+use std::ops::Range;
 use std::sync::Arc;
 
+use cadmpeg_container::compression::inflate_zlib_exact_owned;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, ExpandSpec, ResourceLimit, View};
 
 use super::declaration::declaration_at;
 use super::layered_map::LayeredMap;
 use super::word::{word_at, Word, CLASS_TAG_BIT, LONG_CLASS_TAG_BIT, LONG_TAG_WORD};
 use crate::archive::clipped;
+use crate::framed_string::{text_range, utf16_units, MARKER};
 use crate::layout::stream_end_trailer;
 
 /// Why a read stopped.
@@ -838,7 +841,8 @@ pub(crate) enum MeshSource {
     Feature(u32),
 }
 
-/// The plane of a body mirror (`moMirrorSolid_c`) that the walk read.
+/// The plane of a mirror of features (`moMirrorPattern_c`) or of bodies (`moMirrorSolid_c`) that the
+/// walk read.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct WalkedMirror {
     pub(crate) name: String,
@@ -1044,7 +1048,7 @@ pub(crate) struct Reader<'b> {
     hop_reads: Vec<(usize, Arc<WalkedFaceHop>)>,
     /// What each component names, by the position of its tag. A component whose entity is of
     /// another document or not read has none.
-    entities: LayeredMap<usize, Option<WalkedEntity>>,
+    pub(super) entities: LayeredMap<usize, Option<WalkedEntity>>,
     /// Where each face, edge or vertex reference read ends, by the position of its tag.
     references: LayeredMap<usize, usize>,
     /// The components that the objects read name, in stream order, each with the position after
@@ -2200,24 +2204,16 @@ impl<'b> Reader<'b> {
         self.bump_counter()
     }
 
-    /// Inflates `compressed` to exactly `declared` bytes, charging the output
-    /// against the expansion allowance before it is retained.
-    pub(crate) fn zlib_exact(&mut self, compressed: &[u8], declared: u32) -> Res<Vec<u8>> {
-        use std::io::Read;
-        let mut expand = self
-            .ctx
-            .begin_expand(ExpandSpec::Exact(u64::from(declared)))
-            .map_err(stopped)?;
-        let mut decoder = flate2::read::ZlibDecoder::new(compressed);
-        let mut chunk = [0u8; 16 * 1024];
-        loop {
-            let read = decoder.read(&mut chunk).map_err(|_| bad("blob zlib"))?;
-            if read == 0 {
-                break;
+    /// The `declared` bytes that the one zlib member filling `compressed`
+    /// expands to.
+    pub(crate) fn zlib_exact(&self, compressed: &[u8], declared: u32) -> Res<Vec<u8>> {
+        let size = ExpandSpec::Exact(u64::from(declared));
+        inflate_zlib_exact_owned(self.ctx, View::over_retained(compressed), size).map_err(|error| {
+            match stopped(error) {
+                Stop::Bad(_) => bad("blob zlib"),
+                refused => refused,
             }
-            expand.write(&chunk[..read]).map_err(stopped)?;
-        }
-        expand.finalize_owned().map_err(stopped)
+        })
     }
 
     /// Advances the map counter, refusing the wrap.
@@ -2260,16 +2256,13 @@ impl<'b> Reader<'b> {
     /// `r.cstring()`: an MFC `CString` (`ff fe ff`, a u8 or `ff` and a u16
     /// length, UTF-16LE).
     pub(crate) fn cstring(&mut self) -> Res<String> {
-        let (start, end) = self.cstring_text()?;
-        let bytes = self.b.get(start..end).ok_or(Stop::End(start))?;
-        let mut units = Vec::new();
-        let mut at = 0;
-        while at < bytes.len() {
-            units.push(View::u16_le_at(bytes, at).ok_or(Stop::End(start))?);
-            at += 2;
-        }
+        let text = self.cstring_text()?;
+        let end = text.end;
+        let units = utf16_units(self.b.get(text).ok_or(Stop::End(end))?);
+        let value = char::decode_utf16(units)
+            .map(|unit| unit.unwrap_or(char::REPLACEMENT_CHARACTER))
+            .collect::<String>();
         self.p = end;
-        let value = String::from_utf16_lossy(&units);
         self.ctx
             .retain_bytes(u64_from_index(value.len()), "retain SLDPRT archive CString")
             .map_err(stopped)?;
@@ -2279,32 +2272,21 @@ impl<'b> Reader<'b> {
     /// `r.skip_cstring()`: the position after an MFC `CString` at the reader's
     /// position, whose text the caller does not keep. It retains no bytes.
     pub(crate) fn skip_cstring(&mut self) -> Res<()> {
-        let (start, end) = self.cstring_text()?;
-        if end > self.len() {
-            return Err(Stop::End(start));
-        }
-        self.p = end;
+        self.p = self.cstring_text()?.end;
         Ok(())
     }
 
-    /// The bounds of the UTF-16LE text of the MFC `CString` at the reader's
-    /// position. It reads the marker and the length.
-    fn cstring_text(&mut self) -> Res<(usize, usize)> {
+    /// The bytes of the UTF-16LE text of the MFC `CString` at the reader's
+    /// position.
+    fn cstring_text(&self) -> Res<Range<usize>> {
         self.check_depth_stop()?;
-        if !self.eq(self.p, &[0xff, 0xfe, 0xff]) {
+        if !self.eq(self.p, &MARKER) {
             return Err(match self.last_class() {
                 Some(class) => bad(format!("no CString at {} in {class}", self.p)),
                 None => bad(format!("no CString at {}", self.p)),
             });
         }
-        self.p += 3;
-        let mut n = usize::from(self.u8()?);
-        if n == 0xff {
-            n = usize::from(self.u16()?);
-        }
-        let start = self.p;
-        let end = start.checked_add(2 * n).ok_or(Stop::End(start))?;
-        Ok((start, end))
+        text_range(self.b, self.p).ok_or(Stop::End(self.p))
     }
 
     /// A `CObject*`. An object's body is read by its class's
@@ -3074,6 +3056,11 @@ impl<'b> Reader<'b> {
             .and_then(|end| self.b.get(at..end))
             .is_some_and(|window| window == bytes)
             || (bytes.is_empty())
+    }
+
+    /// The end of the MFC `CString` at `at`, or `None` where none is there.
+    pub(crate) fn cstring_end(&self, at: usize) -> Option<usize> {
+        text_range(self.b, at).map(|text| text.end)
     }
 
     /// Whether the `n` bytes at `at` are zero.

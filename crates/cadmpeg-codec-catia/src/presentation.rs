@@ -469,14 +469,10 @@ pub(crate) fn state_materials(
             id
         };
         let id = format!("catia:physics:mass-properties#{key}");
+        let id = MassPropertiesId::mint(id).map_err(CodecError::malformed)?;
         ir.model.mass_properties.push(MassProperties {
-            id: MassPropertiesId::mint(id).map_err(CodecError::malformed)?,
-            target: target.into(),
-            mass: None,
-            density: None,
-            center_of_mass: None,
-            inertia: None,
             material: Some(material),
+            ..MassProperties::new(id, target.into())
         });
     }
     Ok(lacking)
