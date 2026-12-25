@@ -24,11 +24,14 @@ use super::refs::{ConfigurationRef, EntityRef, Position};
 use crate::design::ids::FeatureId;
 use crate::design::ids::{SketchEntityId, SketchId, SpatialSketchEntityId, SpatialSketchId};
 use crate::document::Topology;
+use crate::geometry::parallel::planes;
 use crate::geometry::{InlineCurve, InlineSurface};
 use crate::ids::{OccurrenceId, ProductDefinitionId};
+use crate::math::Point3;
 use crate::members::BodySelectionError;
 use crate::scalar::{Angle, FiniteReal, Length};
 use crate::structural_order::StructuralOrd;
+use crate::topology::Sense;
 use crate::units::UnitVector3;
 use crate::units::{FinitePoint2, FinitePoint3};
 
@@ -846,6 +849,53 @@ pub enum PrincipalEntity {
     Frame,
 }
 
+impl PrincipalEntity {
+    /// The principal planes.
+    pub const PLANES: [Self; 3] = [Self::XyPlane, Self::XzPlane, Self::YzPlane];
+
+    /// The normal of a principal plane: the axis that the plane does not
+    /// hold, in its positive sense. `None` for another element.
+    #[must_use]
+    pub const fn plane_normal(self) -> Option<UnitVector3> {
+        match self {
+            Self::XyPlane => Some(UnitVector3::Z_AXIS),
+            Self::XzPlane => Some(UnitVector3::Y_AXIS),
+            Self::YzPlane => Some(UnitVector3::X_AXIS),
+            Self::XAxis | Self::YAxis | Self::ZAxis | Self::Origin | Self::Frame => None,
+        }
+    }
+
+    /// The sense of `normal` against the normal of this principal plane, and
+    /// the signed distance of `origin` from it along that normal. `None`
+    /// where the plane through `origin` is not parallel to it within `sine`,
+    /// or where this element is no plane.
+    #[must_use]
+    pub fn plane_distance(
+        self,
+        origin: Point3,
+        normal: UnitVector3,
+        sine: f64,
+    ) -> Option<(Sense, f64)> {
+        let model_origin = Point3::new(0.0, 0.0, 0.0);
+        planes((model_origin, self.plane_normal()?), (origin, normal), sine)
+    }
+
+    /// The principal plane that the plane through `origin` is parallel to
+    /// within `sine`, with the sense and the distance of
+    /// [`Self::plane_distance`].
+    #[must_use]
+    pub fn parallel_plane(
+        origin: Point3,
+        normal: UnitVector3,
+        sine: f64,
+    ) -> Option<(Self, Sense, f64)> {
+        Self::PLANES.into_iter().find_map(|plane| {
+            let (sense, distance) = plane.plane_distance(origin, normal, sine)?;
+            Some((plane, sense, distance))
+        })
+    }
+}
+
 /// A part of a datum feature.
 #[derive(
     Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, cadmpeg_derive::DeserializeTagged,
@@ -1361,5 +1411,40 @@ impl<'de> Deserialize<'de> for NativeSelections {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let values = Vec::<String>::deserialize(deserializer)?;
         Self::try_from(values).map_err(serde::de::Error::custom)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::PrincipalEntity;
+    use crate::math::Point3;
+    use crate::topology::Sense;
+    use crate::units::UnitVector3;
+
+    #[test]
+    fn a_principal_plane_gives_the_sense_and_distance_of_a_parallel_plane() {
+        let at = Point3::new(1.0, 2.0, 3.0);
+        for (normal, plane, distance) in [
+            (UnitVector3::Z_AXIS, PrincipalEntity::XyPlane, 3.0),
+            (UnitVector3::Y_AXIS, PrincipalEntity::XzPlane, 2.0),
+            (UnitVector3::X_AXIS, PrincipalEntity::YzPlane, 1.0),
+        ] {
+            assert_eq!(
+                PrincipalEntity::parallel_plane(at, normal, 1e-9),
+                Some((plane, Sense::Forward, distance))
+            );
+            assert_eq!(
+                PrincipalEntity::parallel_plane(at, normal.negated(), 1e-9),
+                Some((plane, Sense::Reversed, distance))
+            );
+        }
+        assert_eq!(
+            PrincipalEntity::XyPlane.plane_distance(at, UnitVector3::X_AXIS, 1e-9),
+            None
+        );
+        assert_eq!(
+            PrincipalEntity::Frame.plane_distance(at, UnitVector3::Z_AXIS, 1e-9),
+            None
+        );
     }
 }
