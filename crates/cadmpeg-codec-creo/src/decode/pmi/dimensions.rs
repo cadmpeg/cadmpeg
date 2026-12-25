@@ -658,24 +658,19 @@ fn tolerance(
             }
         }
         Some(b"Plus-Minus") => {
-            let (upper, lower) = match (fields.upper_tolerance, fields.lower_tolerance) {
-                (Some(upper), Some(lower)) => (upper.abs(), lower.abs()),
-                _ => match (nominal, limits) {
-                    (Some(nominal), Some((lower, upper))) => {
-                        ((upper - nominal).abs(), (lower - nominal).abs())
-                    }
-                    _ => return (None, true),
-                },
+            let stated = match (fields.upper_tolerance, fields.lower_tolerance) {
+                (Some(upper), Some(lower)) => value_for(-lower.abs(), quantity, length_scale)
+                    .zip(value_for(upper.abs(), quantity, length_scale))
+                    .map(|(lower, upper)| DimensionTolerance::PlusMinus { lower, upper }),
+                // Bounds state their deviations only about a nominal.
+                _ => nominal.and(limits).and_then(|(lower, upper)| {
+                    Some(DimensionTolerance::Limits {
+                        lower: value_for(lower, quantity, length_scale)?,
+                        upper: value_for(upper, quantity, length_scale)?,
+                    })
+                }),
             };
-            match (
-                value_for(-lower, quantity, length_scale),
-                value_for(upper, quantity, length_scale),
-            ) {
-                (Some(lower), Some(upper)) => {
-                    (Some(DimensionTolerance::PlusMinus { lower, upper }), false)
-                }
-                _ => (None, true),
-            }
+            (stated, stated.is_none())
         }
         Some(b"Nominal") => (
             None,
@@ -1203,6 +1198,21 @@ mod tests {
                 transferred_tolerance(b"Plus-Minus", lower, upper, Some(release), &[]);
             assert_plus_minus(tolerance, -0.2, 0.2);
             assert_eq!(limit_form_losses(&losses), 0);
+        }
+    }
+
+    #[test]
+    fn plus_minus_bounds_on_one_side_of_the_nominal_keep_their_signs() {
+        for (lower, upper, deviations) in [
+            (35.1, 35.3, (0.1, 0.3)),
+            (34.7, 34.9, (-0.3, -0.1)),
+            (34.9, 35.3, (-0.1, 0.3)),
+        ] {
+            let (tolerance, _) = transferred_tolerance(b"Plus-Minus", lower, upper, Some(10), &[]);
+            let Some(DimensionTolerance::PlusMinus { lower, upper }) = tolerance else {
+                panic!("plus-minus tolerance")
+            };
+            assert_eq!((lower.value.get(), upper.value.get()), deviations);
         }
     }
 
