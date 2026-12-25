@@ -112,6 +112,27 @@ fn blob_digest_missing_malformed_and_unreferenced_blobs_are_charged() {
 }
 
 #[test]
+fn a_document_name_loses_its_control_characters_with_a_charge() {
+    let mut document = box_document("solidcraft/57");
+    document["name"] = json!("Hinge\u{7}plate");
+    let result = SolidcraftCodec
+        .decode(
+            &mut Cursor::new(container(&document, &[])),
+            &DecodeOptions::default(),
+        )
+        .unwrap();
+    assert_eq!(
+        result.ir().source.as_ref().unwrap().attributes["document_name"],
+        "Hingeplate"
+    );
+    assert!(result
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code == crate::loss::SolidcraftLossCode::HeaderControlsOmitted.kind()));
+}
+
+#[test]
 fn every_member_survives_as_a_retained_record() {
     let bytes = container(
         &box_document("solidcraft/57"),

@@ -4,8 +4,11 @@
 use std::collections::BTreeMap;
 
 use cadmpeg_core::decode::index_from_u32;
-use cadmpeg_core::text::NonBlankString;
+use cadmpeg_core::text::{insert_attribute_text, NonBlankString};
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::report::loss::LossNote;
+
+use crate::loss::CatiaLossCode;
 
 pub(crate) fn source_attribute(
     attributes: &mut BTreeMap<NonBlankString, String>,
@@ -16,6 +19,21 @@ pub(crate) fn source_attribute(
         .ok_or_else(|| CodecError::malformed("CATIA source attribute key is blank"))?;
     attributes.insert(key, value.to_string());
     Ok(())
+}
+
+/// Puts text of the file into the source attributes, and charges the control
+/// characters that it leaves out.
+pub(crate) fn source_text(
+    attributes: &mut BTreeMap<NonBlankString, String>,
+    losses: &mut Vec<LossNote>,
+    key: NonBlankString,
+    text: &str,
+) {
+    if insert_attribute_text(attributes, key.clone(), text) {
+        losses.push(CatiaLossCode::HeaderControlsOmitted.note(format!(
+            "source attribute {key} contained control characters that were omitted"
+        )));
+    }
 }
 
 pub(crate) fn compose_index_id<T>(

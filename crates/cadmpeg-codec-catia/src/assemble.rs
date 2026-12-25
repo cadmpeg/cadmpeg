@@ -700,6 +700,7 @@ pub(crate) struct GeometryReportCounts {
 pub(crate) fn source_meta(
     scan: &ContainerScan,
     matched: &DialectMatch,
+    losses: &mut Vec<LossNote>,
 ) -> Result<SourceMeta, cadmpeg_core::CodecError> {
     let mut attributes = BTreeMap::new();
     for (index, preview) in scan.previews.iter().enumerate() {
@@ -720,26 +721,29 @@ pub(crate) fn source_meta(
         )?;
     }
     if let Some(name) = &scan.document_name {
-        resource::source_attribute(
+        resource::source_text(
             &mut attributes,
-            format_args!("document_name"),
-            format_args!("{name}"),
-        )?;
+            losses,
+            cadmpeg_core::nonblank_literal!("document_name"),
+            name,
+        );
     }
     for (index, reference) in scan.external_references.iter().enumerate() {
-        resource::source_attribute(
+        resource::source_text(
             &mut attributes,
-            format_args!("external_reference_{index}"),
-            format_args!("{}", reference.target),
-        )?;
+            losses,
+            cadmpeg_core::nonblank_literal!("external_reference_{index}"),
+            &reference.target,
+        );
     }
     for (index, segment) in scan.finjpl_segments.iter().enumerate() {
         if let Some(name) = &segment.name {
-            resource::source_attribute(
+            resource::source_text(
                 &mut attributes,
-                format_args!("finjpl_segment_{index}_name"),
-                format_args!("{name}"),
-            )?;
+                losses,
+                cadmpeg_core::nonblank_literal!("finjpl_segment_{index}_name"),
+                name,
+            );
         }
         resource::source_attribute(
             &mut attributes,
@@ -1776,7 +1780,8 @@ mod route_tests {
         })
         .expect("scan the container");
         let matched = crate::dialect::classify(&scan).expect("classify the dialect");
-        let source = source_meta(&scan, &matched).expect("build the source metadata");
+        let source =
+            source_meta(&scan, &matched, &mut Vec::new()).expect("build the source metadata");
         for key in [
             "file_size",
             "outer_dir_offset",
