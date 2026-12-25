@@ -227,6 +227,8 @@ pub(crate) enum F3dLossCode {
     CoilTargetMembersAssumed,
     CoilShortControlsAssumed,
     CoilSupportSelectionAssumed,
+    /// A Coil lies in a support frame whose inferred-axis bytes are nonzero.
+    CoilInferredAxisAssumed,
     /// Design configuration JSON members have no assigned neutral semantics.
     ConfigurationMemberUnassigned,
     /// Design configuration rules have no unambiguous activation target.
@@ -2007,6 +2009,7 @@ impl F3dLossCode {
             Self::CoilTargetMembersAssumed => "feature.coil-target-members-assumed",
             Self::CoilShortControlsAssumed => "feature.coil-short-controls-assumed",
             Self::CoilSupportSelectionAssumed => "feature.coil-support-selection-assumed",
+            Self::CoilInferredAxisAssumed => "feature.coil-inferred-axis-assumed",
             Self::ConfigurationMemberUnassigned => "configuration.member-unassigned",
             Self::ConfigurationRuleUnbound => "configuration.rule-unbound",
             Self::ConfigurationActiveRowUnbound => "configuration.active-row-unbound",
@@ -3240,6 +3243,7 @@ impl F3dLossCode {
             | Self::CoilTargetMembersAssumed
             | Self::CoilShortControlsAssumed
             | Self::CoilSupportSelectionAssumed
+            | Self::CoilInferredAxisAssumed
             | Self::ConfigurationMemberUnassigned
             | Self::ConfigurationRuleUnbound
             | Self::ConfigurationActiveRowUnbound
@@ -3992,6 +3996,7 @@ impl F3dLossCode {
             | Self::CoilTargetMembersAssumed
             | Self::CoilShortControlsAssumed
             | Self::CoilSupportSelectionAssumed
+            | Self::CoilInferredAxisAssumed
             | Self::OperationPoseApplied
             | Self::OperationPosePathOrdinalAssumed
             | Self::OperationPoseVersionAssumed
@@ -4890,6 +4895,7 @@ mod tests {
                 "feature.coil-target-members-assumed",
                 "feature.coil-short-controls-assumed",
                 "feature.coil-support-selection-assumed",
+                "feature.coil-inferred-axis-assumed",
                 "configuration.member-unassigned",
                 "configuration.rule-unbound",
                 "configuration.active-row-unbound",

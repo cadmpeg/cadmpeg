@@ -3251,6 +3251,12 @@ fn homogeneous_surface_poles(
 fn write_real_array(out: &mut Sink, xmt: u32, values: &[f64]) -> Result<(), CodecError> {
     let count = u32::try_from(values.len())
         .map_err(|_| CodecError::malformed("XT real array length does not fit u32"))?;
+    if !values.iter().all(|value| value.is_finite()) {
+        return Err(CodecError::NotImplemented(
+            "XT transmit cannot store a pole that has no finite value in metres times its weight"
+                .into(),
+        ));
+    }
     node_with_count(out, kind::BSPLINE_VERTICES, Some(count), xmt, |f| {
         for value in values {
             f.real(*value);

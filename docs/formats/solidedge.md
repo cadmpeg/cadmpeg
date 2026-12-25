@@ -4997,7 +4997,8 @@ copies of omitted group-`4` option codes are omitted with no loss. For an
 emitted literal sketch dimension whose object identifier is not in the `Name
 Manager object`, a `0E` relation of the form `0E$1` (with optional `=` and
 spaces) binds `Dimension::Parameter` when input port `1` is a kept parameter
-with matching quantity and value within `1e-9` relative tolerance; any other
+with matching quantity and value within `1e-9` (relative above a magnitude
+of 1); any other
 `0E`, `1E`, or `0M` relation on an emitted literal sketch dimension keeps the
 literal value and adds one grouped `parameters.expression-unread` loss per
 kind.

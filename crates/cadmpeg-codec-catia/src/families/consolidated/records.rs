@@ -1916,17 +1916,8 @@ fn resolve_side_support(
         }
     }
     for (sphere, geometry) in carriers.spheres.iter().zip(&carriers.sphere_geometries) {
-        let radius = sphere.radius.get();
-        if pcurve_endpoints_match(pcurve, point_grid, |[u, v]| {
-            match cadmpeg_ir::eval::decode::outer_refusal(cadmpeg_ir::eval::decode::surface_point(
-                ctx,
-                geometry,
-                u / radius,
-                v / radius,
-            ))? {
-                Ok(point) => Ok(Some(point.get())),
-                Err(failure) => failure.non_finite(),
-            }
+        if pcurve_endpoints_match(pcurve, point_grid, |uv| {
+            chart_point(ctx, geometry, sphere.angles(uv))
         })? {
             winners.push(ConsolidatedSupportBinding::Sphere { pos: sphere.pos });
             if winners.len() > 1 {
@@ -1936,7 +1927,7 @@ fn resolve_side_support(
     }
     for (torus, geometry) in carriers.tori.iter().zip(&carriers.torus_geometries) {
         if pcurve_endpoints_match(pcurve, point_grid, |uv| {
-            b2_torus_point(ctx, torus, geometry, uv)
+            chart_point(ctx, geometry, torus.angles(uv))
         })? {
             winners.push(ConsolidatedSupportBinding::Torus { pos: torus.pos });
             if winners.len() > 1 {
@@ -1946,14 +1937,7 @@ fn resolve_side_support(
     }
     for (plane, geometry) in carriers.planes.iter().zip(&carriers.plane_geometries) {
         if let Some(geometry) = geometry {
-            if pcurve_endpoints_match(pcurve, point_grid, |[u, v]| {
-                match cadmpeg_ir::eval::decode::outer_refusal(
-                    cadmpeg_ir::eval::decode::surface_point(ctx, geometry, u, v),
-                )? {
-                    Ok(point) => Ok(Some(point.get())),
-                    Err(failure) => failure.non_finite(),
-                }
-            })? {
+            if pcurve_endpoints_match(pcurve, point_grid, |uv| chart_point(ctx, geometry, uv))? {
                 winners.push(ConsolidatedSupportBinding::Plane { pos: plane.pos });
                 if winners.len() > 1 {
                     return Ok(None);
@@ -2124,21 +2108,7 @@ fn support_points_at(
             let geometry = &carriers.sphere_geometries[idx];
             sites
                 .iter()
-                .map(|site| {
-                    let [u, v] = site.point.get();
-                    let radius = carrier.radius.get();
-                    match cadmpeg_ir::eval::decode::outer_refusal(
-                        cadmpeg_ir::eval::decode::surface_point(
-                            ctx,
-                            geometry,
-                            u / radius,
-                            v / radius,
-                        ),
-                    )? {
-                        Ok(point) => Ok(Some(point.get())),
-                        Err(failure) => failure.non_finite(),
-                    }
-                })
+                .map(|site| chart_point(ctx, geometry, carrier.angles(site.point.get())))
                 .collect::<Result<Option<Vec<_>>, _>>()?
         }
         ConsolidatedSupportBinding::Torus { pos } => {
@@ -2149,7 +2119,7 @@ fn support_points_at(
             let geometry = &carriers.torus_geometries[idx];
             sites
                 .iter()
-                .map(|site| b2_torus_point(ctx, carrier, geometry, site.point.get()))
+                .map(|site| chart_point(ctx, geometry, carrier.angles(site.point.get())))
                 .collect::<Result<Option<Vec<_>>, _>>()?
         }
         ConsolidatedSupportBinding::Plane { pos } => {
@@ -2161,15 +2131,7 @@ fn support_points_at(
             };
             sites
                 .iter()
-                .map(|site| {
-                    let [u, v] = site.point.get();
-                    match cadmpeg_ir::eval::decode::outer_refusal(
-                        cadmpeg_ir::eval::decode::surface_point(ctx, geometry, u, v),
-                    )? {
-                        Ok(point) => Ok(Some(point.get())),
-                        Err(failure) => failure.non_finite(),
-                    }
-                })
+                .map(|site| chart_point(ctx, geometry, site.point.get()))
                 .collect::<Result<Option<Vec<_>>, _>>()?
         }
         ConsolidatedSupportBinding::NurbsCarrier { pos, offset } => {
@@ -2201,20 +2163,16 @@ fn support_points_at(
     Ok(points)
 }
 
-/// The torus point at stored site `[u, v]`. A non-finite point is returned
-/// as the evaluation reached it; the loci comparisons read it as a
-/// disagreement.
-fn b2_torus_point(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    torus: &B2Torus,
+/// The point of `geometry` at the neutral chart point `[u, v]`. A non-finite
+/// point is returned as the evaluation reached it; the loci comparisons read
+/// it as a disagreement.
+fn chart_point(
+    ctx: &DecodeContext<'_>,
     geometry: &SurfaceGeometry,
     [u, v]: [f64; 2],
 ) -> Result<Option<Point3>, cadmpeg_core::decode::ResourceLimit> {
     match cadmpeg_ir::eval::decode::outer_refusal(cadmpeg_ir::eval::decode::surface_point(
-        ctx,
-        geometry,
-        u / torus.major_scale.get(),
-        v / torus.minor_scale.get(),
+        ctx, geometry, u, v,
     ))? {
         Ok(point) => Ok(Some(point.get())),
         Err(failure) => failure.non_finite(),

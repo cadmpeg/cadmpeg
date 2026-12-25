@@ -7,6 +7,7 @@ use crate::test_support::test_prt::prt_with_partition;
 use cadmpeg_core::bytes::find;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_parasolid::test_support::transmit::transmit_header_of;
+use cadmpeg_parasolid::xt::attribute::attribute_facts;
 
 use crate::container;
 use crate::parasolid::{self, StreamKind};
@@ -437,8 +438,7 @@ fn partition_values_require_a_unique_entity_reference() {
 fn partition_character_values_can_be_owned_by_a_field_name_list() {
     {
         let mut bytes = parasolid_entity_records_stream();
-        let definition_offset =
-            cadmpeg_parasolid::xt::attribute::attribute_definitions(&bytes)[0].offset;
+        let definition_offset = attribute_facts(&bytes).unwrap().classes[0].offset;
         bytes[definition_offset + 24..definition_offset + 26].copy_from_slice(&34u16.to_be_bytes());
         bytes.extend_from_slice(&[0, 0x63]);
         bytes.extend_from_slice(&1u32.to_be_bytes());
@@ -1183,7 +1183,7 @@ fn overlapping_attribute_identifiers_are_rejected_in_one_pass() {
     stream.extend_from_slice(&[0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0]);
     stream.extend_from_slice(&[2, 3]);
     stream.extend_from_slice(&[0, 0x4f]);
-    let definitions = cadmpeg_parasolid::xt::attribute::attribute_definitions(&stream);
+    let definitions = attribute_facts(&stream).unwrap().classes;
     assert_eq!(definitions.len(), 1);
     assert_eq!(definitions[0].name.as_str(), "CLASS");
 

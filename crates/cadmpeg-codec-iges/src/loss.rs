@@ -54,7 +54,7 @@ cadmpeg_ir::loss_codes! {
     BoundaryPcurveOutsideSupportDomain => "topology.boundary-pcurve-outside-support-domain",
     /// An alternate boundary pcurve does not compose its model-space curve.
     BoundaryPcurveDisagrees => "topology.boundary-pcurve-disagrees",
-    /// A Type 144 boundary has no winding about its support normal and keeps its source traversal.
+    /// A Type 108 or Type 144 boundary has no winding about its support normal and keeps its source traversal.
     BoundaryWindingUnresolved => "topology.boundary-winding-unresolved",
     /// A face its source holds with no boundary on a plane, cylinder, or cone,
     /// whose domain is unbounded, is stated partial with no loop.
