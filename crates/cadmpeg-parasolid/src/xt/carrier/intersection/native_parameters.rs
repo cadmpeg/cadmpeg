@@ -31,7 +31,9 @@ use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 
 use super::chart_samples::distance_past;
-use crate::xt::carrier::geometry_work::{GeometryWorkBudget, CHART_POINT_GEOMETRY_WORK};
+use crate::xt::carrier::geometry_work::{
+    GeometryWorkBudget, CHART_POINT_GEOMETRY_WORK, CHART_START_GEOMETRY_WORK,
+};
 use crate::xt::carrier::offset::{
     coarse_model_surface_parameters, model_surface_foot_by, model_surface_jet,
     surface_parameter_domain_with_index,
@@ -320,7 +322,10 @@ fn search(
     chart: &PointChart,
     budget: &GeometryWorkBudget<'_>,
 ) -> Result<(Option<Vec<Vector3>>, bool), ResourceLimit> {
-    let Some(work) = CHART_POINT_GEOMETRY_WORK.checked_mul(chart.inner_points().count()) else {
+    let Some(work) = CHART_POINT_GEOMETRY_WORK
+        .checked_mul(chart.inner_points().count())
+        .and_then(|work| work.checked_add(CHART_START_GEOMETRY_WORK))
+    else {
         return Ok((None, false));
     };
     if budget.exhausted() {

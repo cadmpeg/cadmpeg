@@ -5,19 +5,11 @@
 //! where an exact or cached form exists. A placed carrier becomes its basis
 //! with the placement applied to the basis coordinates. A surface
 //! intersection whose solved cache is its chart stays procedural, and the
-//! transmit writer states its INTERSECTION record. A chart with a
-//! constant-radius circular blend support also stays procedural when the
-//! cache would drop an edge interval: the reader admits an edge interval on a
-//! B-curve only inside its knot domain and with ends at the edge vertices
-//! within the edge and vertex tolerances, and the chart chordal error states
-//! the cache fit tolerance that admits the interval. Such a chart also stays
-//! procedural when it is the spine of a blend with a face pcurve whose ends
-//! reach the edge vertices only within the allowance that the spine cache fit
-//! tolerance adds, or whose ends the reader admits over the decoded model and
-//! rejects over the model with the spine stated as its cache: the blend
-//! evaluates through its spine, a B-curve spine has no support lanes, and it
-//! adds no cache fit tolerance to the endpoint allowance. Every other procedural
-//! carrier with a solved cache becomes that cache, and the result names each
+//! transmit writer states its INTERSECTION record. The chart must read back
+//! with its parameters, and the reader takes them from the written supports.
+//! Where a chart does not follow the cache of a blend, it names the blend
+//! itself, as a surface without a face beside the cache. Every other
+//! procedural carrier with a solved cache becomes that cache, and the result names each
 //! such construction, and each edge whose interval the cache drops, so the
 //! host charges the reduction in its own loss vocabulary. A carrier that no
 //! face, edge, coedge, support of a procedural curve carrier, or record of a
@@ -51,7 +43,6 @@
 //! vertices. Every other carrier stays as decoded, and the writers refuse it.
 
 use std::borrow::Cow;
-use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy, ResourceLimit};
@@ -75,15 +66,15 @@ use cadmpeg_ir::topology::{Coedge, Edge, EdgeCarrier, PcurveUse};
 
 use super::construction::{curve_has_record, surface_has_record, CarrierId, NamedCarriers};
 use super::describe;
-use super::transmit::intersection::{chart, written_surface, BlendSupports, ChartIndex};
+use super::transmit::intersection::{chart, written_surface, ChartIndex};
 use super::transmit::{restated_sweep_length, FinInterval, FinIntervals};
 use crate::xt::carrier::geometry_work::{
     model_geometry_work_limit, GeometryWorkBudget, MAX_ADAPTIVE_GEOMETRY_WORK,
     MAX_FIN_PCURVE_CHECK_GEOMETRY_WORK,
 };
 use crate::xt::carrier::pcurves::{
-    ordered_parameter_range, pcurve_endpoint_check_with_index_and_budget,
-    pcurve_ends_need_blend_spine_tolerance, pcurve_parameter_range, PcurveEndpointCheck,
+    ordered_parameter_range, pcurve_endpoint_check_with_index_and_budget, pcurve_parameter_range,
+    PcurveEndpointCheck,
 };
 use crate::xt::project::{
     canonical_trim_range, edge_range_allowance, orient_range_by_ends, polyline_vertex_range,
@@ -91,6 +82,7 @@ use crate::xt::project::{
 use opaque::{curve_supports, without_opaque_carriers};
 pub use opaque::{OmittedFace, OpaqueOmission};
 
+mod ball_supports;
 mod polar_fit;
 
 /// The family of one reduced or omitted carrier.
@@ -213,6 +205,7 @@ pub fn writable_model(ir: &CadIr) -> Result<WritableModel<'_>, ResourceLimit> {
     let source = ir;
     let (ir, undrawn) = with_redrawn_pcurves(EvaluationAdmission::Standard, Cow::Borrowed(source))?;
     let (ir, degenerate_edge_curves) = without_degenerate_edge_curves(ir);
+    let ir = ball_supports::with_ball_supports(ir)?;
     let (ir, mut reduced, dropped_edge_intervals) = reduced_model_of(ir)?;
     let rewrite = without_opaque_carriers(ir);
     let (ir, opaque, derived) = (rewrite.ir, rewrite.omission, rewrite.derived);
@@ -814,17 +807,8 @@ fn reduced_model(ir: &CadIr) -> Result<Reduction<'_>, ResourceLimit> {
     let evaluated = owned.clone();
     let chart_index = ChartIndex::evaluated_on(ir, &evaluated);
     let mut intervals = EdgeIntervals::new(ir);
-    let spine_uses = SpineUses::new(ir);
     let arena = DecodeArena::new();
     let context = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
-    let budget = GeometryWorkBudget::from_context(
-        &context,
-        model_geometry_work_limit(MAX_ADAPTIVE_GEOMETRY_WORK, ir.geometry.coedges.len()),
-    );
-    let charted = |geometry: &CurveGeometry, blends| {
-        chart(&chart_index, geometry, blends, &context).map(|chart| chart.is_some())
-    };
-    let mut spine_candidates = Vec::new();
     let curves: Vec<ReducedCurve> = ir
         .geometry
         .curves
@@ -842,9 +826,9 @@ fn reduced_model(ir: &CadIr) -> Result<Reduction<'_>, ResourceLimit> {
                 construction,
                 cache: Some(cache),
             } => {
-                match charted(&curve.geometry, BlendSupports::Refused) {
-                    Ok(true) => return None,
-                    Ok(false) => {}
+                match chart(&chart_index, &curve.geometry, &context) {
+                    Ok(Some(_)) => return None,
+                    Ok(None) => {}
                     Err(limit) => return Some(Err(limit)),
                 }
                 let written = cache
@@ -855,24 +839,6 @@ fn reduced_model(ir: &CadIr) -> Result<Reduction<'_>, ResourceLimit> {
                     Ok(dropped) => dropped,
                     Err(limit) => return Some(Err(limit)),
                 };
-                let spine = spine_uses.on_spine(&curve.id);
-                let charted = (!dropped.is_empty() || !spine.is_empty())
-                    && match charted(&curve.geometry, BlendSupports::Admitted) {
-                        Ok(charted) => charted,
-                        Err(limit) => return Some(Err(limit)),
-                    };
-                if charted
-                    && (!dropped.is_empty()
-                        || match spine_uses.need_spine_tolerance(spine, &budget) {
-                            Ok(needed) => needed,
-                            Err(limit) => return Some(Err(limit)),
-                        })
-                {
-                    return None;
-                }
-                if charted {
-                    spine_candidates.push(index);
-                }
                 Some(Ok((
                     index,
                     written,
@@ -900,174 +866,7 @@ fn reduced_model(ir: &CadIr) -> Result<Reduction<'_>, ResourceLimit> {
         }
         curve.geometry = CurveGeometry::Solved(written);
     }
-    let kept = spine_uses.spines_kept_procedural(&owned, &spine_candidates, &budget)?;
-    for &index in &kept {
-        let curve = &mut owned.geometry.curves[index];
-        curve.geometry = ir.geometry.curves[index].geometry.clone();
-        reduced.retain(|carrier| {
-            carrier.carrier != CarrierFamily::Curve || carrier.id != curve.id.as_str()
-        });
-    }
     Ok((Cow::Owned(owned), reduced, dropped_edge_intervals))
-}
-
-type BlendPcurveUse<'a> = (&'a EdgeId, &'a SurfaceId, &'a Pcurve, Option<[f64; 2]>);
-
-struct SpineUses<'a> {
-    ir: &'a CadIr,
-    index: OnceCell<ModelIndex<'a>>,
-    uses: BTreeMap<&'a CurveId, Vec<BlendPcurveUse<'a>>>,
-}
-
-impl<'a> SpineUses<'a> {
-    fn new(ir: &'a CadIr) -> Self {
-        let model = &ir.geometry;
-        let spines: BTreeMap<_, _> = model
-            .procedural_surfaces
-            .iter()
-            .filter_map(|procedural| match procedural.definition() {
-                ProceduralSurfaceDefinition::Blend(blend) => {
-                    Some((&procedural.id, blend.spine().as_ref()?))
-                }
-                _ => None,
-            })
-            .collect();
-        let blend_spines: BTreeMap<_, _> = model
-            .surfaces
-            .iter()
-            .filter_map(|surface| {
-                let construction = surface.geometry.procedural_construction()?;
-                Some((&surface.id, *spines.get(construction)?))
-            })
-            .collect();
-        let face_surfaces: BTreeMap<_, _> = model
-            .faces
-            .iter()
-            .map(|face| (&face.id, &face.surface))
-            .collect();
-        let loop_faces: BTreeMap<_, _> = model
-            .loops
-            .iter()
-            .map(|loop_| (&loop_.id, &loop_.face))
-            .collect();
-        let pcurves: BTreeMap<_, _> = model
-            .pcurves
-            .iter()
-            .map(|pcurve| (&pcurve.id, pcurve))
-            .collect();
-        let mut uses: BTreeMap<&CurveId, Vec<BlendPcurveUse<'a>>> = BTreeMap::new();
-        for coedge in &model.coedges {
-            let Some((surface, spine)) = loop_faces
-                .get(&coedge.owner_loop)
-                .and_then(|face| face_surfaces.get(face))
-                .and_then(|surface| Some((*surface, *blend_spines.get(surface)?)))
-            else {
-                continue;
-            };
-            for use_ in &coedge.pcurves {
-                let Some(pcurve) = pcurves.get(&use_.pcurve) else {
-                    continue;
-                };
-                let interval = use_
-                    .parameter_range
-                    .and_then(|range| ordered_parameter_range(range.endpoints()))
-                    .or_else(|| {
-                        pcurve
-                            .parameter_range()
-                            .map(cadmpeg_ir::units::FiniteVector::get)
-                    })
-                    .or_else(|| pcurve_parameter_range(&pcurve.geometry));
-                uses.entry(spine)
-                    .or_default()
-                    .push((&coedge.edge, surface, pcurve, interval));
-            }
-        }
-        Self {
-            ir,
-            index: OnceCell::new(),
-            uses,
-        }
-    }
-
-    fn on_spine(&self, spine: &CurveId) -> &[BlendPcurveUse<'a>] {
-        self.uses.get(spine).map_or(&[], Vec::as_slice)
-    }
-
-    fn need_spine_tolerance(
-        &self,
-        uses: &[BlendPcurveUse<'a>],
-        budget: &GeometryWorkBudget<'_>,
-    ) -> Result<bool, ResourceLimit> {
-        for (edge, surface, pcurve, interval) in uses {
-            if pcurve_ends_need_blend_spine_tolerance(
-                self.index
-                    .get_or_init(|| ModelIndex::new_model_only(self.ir)),
-                edge,
-                surface,
-                &pcurve.geometry,
-                *interval,
-                pcurve
-                    .fit_tolerance()
-                    .map(cadmpeg_ir::geometry::legacy_cache::FitTolerance::get),
-                &budget.phase(MAX_FIN_PCURVE_CHECK_GEOMETRY_WORK),
-            )? {
-                return Ok(true);
-            }
-        }
-        Ok(false)
-    }
-
-    fn spines_kept_procedural(
-        &self,
-        reduced: &CadIr,
-        candidates: &[usize],
-        decoded_budget: &GeometryWorkBudget<'_>,
-    ) -> Result<Vec<usize>, ResourceLimit> {
-        if candidates.is_empty() {
-            return Ok(Vec::new());
-        }
-        let reduced_index = ModelIndex::new_model_only(reduced);
-        let arena = DecodeArena::new();
-        let context = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
-        let reduced_budget = GeometryWorkBudget::from_context(
-            &context,
-            model_geometry_work_limit(MAX_ADAPTIVE_GEOMETRY_WORK, reduced.geometry.coedges.len()),
-        );
-        let mut kept = Vec::new();
-        for &index in candidates {
-            let Some(spine) = self.ir.geometry.curves.get(index) else {
-                continue;
-            };
-            for (edge, surface, pcurve, interval) in self.on_spine(&spine.id) {
-                let fit_tolerance = pcurve
-                    .fit_tolerance()
-                    .map(cadmpeg_ir::geometry::legacy_cache::FitTolerance::get);
-                let rejected = |index: &ModelIndex<'_>, budget: &GeometryWorkBudget<'_>| {
-                    pcurve_endpoint_check_with_index_and_budget(
-                        index,
-                        edge,
-                        surface,
-                        &pcurve.geometry,
-                        *interval,
-                        fit_tolerance,
-                        &budget.phase(MAX_FIN_PCURVE_CHECK_GEOMETRY_WORK),
-                    )
-                    .map(|check| check == PcurveEndpointCheck::Mismatched)
-                };
-                if rejected(&reduced_index, &reduced_budget)?
-                    && !rejected(
-                        self.index
-                            .get_or_init(|| ModelIndex::new_model_only(self.ir)),
-                        decoded_budget,
-                    )?
-                {
-                    kept.push(index);
-                    break;
-                }
-            }
-        }
-        Ok(kept)
-    }
 }
 
 struct EdgeIntervals<'a> {

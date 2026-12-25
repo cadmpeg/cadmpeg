@@ -36,6 +36,11 @@ pub(crate) const MAX_COUPLED_SUPPORT_UV_GEOMETRY_WORK: usize = 8_000_000;
 /// a chart whose supports are costly does not take the work of the next.
 pub(crate) const CHART_POINT_GEOMETRY_WORK: usize = 1 << 19;
 
+/// Geometry evaluation work admitted once for each such chart, for the first
+/// feet on its supports. They are searched without a near start, on each blend
+/// of a chain, however few points the chart has.
+pub(crate) const CHART_START_GEOMETRY_WORK: usize = 1 << 20;
+
 /// Geometry evaluation work admitted for the tangents of all charts of one
 /// decoded or written model that store points alone.
 // resource-cap: MAX_POINT_CHART_GEOMETRY_WORK = 4

@@ -860,20 +860,15 @@ fn allocate_indices(sources: &mut Sources<'_>) -> Result<(), CodecError> {
                 })
             }
             geometry @ CurveGeometry::Procedural { cache: Some(_), .. } => {
-                let chart = intersection::chart(
-                    &chart_index,
-                    geometry,
-                    intersection::BlendSupports::Admitted,
-                    &context,
-                )?
-                .ok_or_else(|| {
-                    CodecError::NotImplemented(format!(
-                        "{} cannot write the {} XT curve carrier of curve {}",
-                        sources.profile.product_label,
-                        describe::curve_kind(sources.ir, &curve.geometry),
-                        curve.id
-                    ))
-                })?;
+                let chart =
+                    intersection::chart(&chart_index, geometry, &context)?.ok_or_else(|| {
+                        CodecError::NotImplemented(format!(
+                            "{} cannot write the {} XT curve carrier of curve {}",
+                            sources.profile.product_label,
+                            describe::curve_kind(sources.ir, &curve.geometry),
+                            curve.id
+                        ))
+                    })?;
                 let chart_xmt = sources.take()?;
                 let limits = [sources.take()?, sources.take()?];
                 let lanes = chart.transferred_lanes(index, &lane_budget, |surface| {

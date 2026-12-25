@@ -74,6 +74,34 @@ pub(in crate::xt::encode) struct Chart {
 }
 
 impl Chart {
+    /// The closed chart read from its point `node` one turn before, and its
+    /// parameters then. `None` for an open chart.
+    fn read_from(mut self, parameters: &[f64], node: usize) -> Option<(Self, Vec<f64>)> {
+        if self.points.first() != self.points.last() {
+            return None;
+        }
+        let period = parameters.last()? - parameters.first()?;
+        let mut turned = parameters.get(node..)?.to_vec();
+        for parameter in &mut turned {
+            *parameter -= period;
+        }
+        turned.extend(parameters.get(1..=node)?);
+        self.base_parameter = *turned.first()?;
+        let mut points = self.points.get(node..)?.to_vec();
+        points.extend(self.points.get(1..=node)?);
+        self.points = points;
+        for lane in self.lanes.iter_mut().flatten() {
+            let (first, last) = (*lane.first()?, *lane.last()?);
+            let mut rows = lane.get(node..)?.to_vec();
+            for row in &mut rows {
+                *row = Point2::new(row.u - (last.u - first.u), row.v - (last.v - first.v));
+            }
+            rows.extend(lane.get(1..=node)?);
+            *lane = rows;
+        }
+        Some((self, turned))
+    }
+
     pub(in crate::xt::encode) fn transferred_lanes(
         &self,
         index: &ModelIndex<'_>,
@@ -186,12 +214,6 @@ impl<'a> ChartIndex<'a> {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(in crate::xt::encode) enum BlendSupports {
-    Refused,
-    Admitted,
-}
-
 /// A chart that passes through the vertices of its edges is stated without
 /// them: the reader takes them from the edges again.
 ///
@@ -201,7 +223,6 @@ pub(in crate::xt::encode) enum BlendSupports {
 pub(in crate::xt::encode) fn chart(
     index: &ChartIndex<'_>,
     geometry: &CurveGeometry,
-    blends: BlendSupports,
     context: &DecodeContext<'_>,
 ) -> Result<Option<Chart>, ResourceLimit> {
     let CurveGeometry::Procedural {
@@ -211,7 +232,7 @@ pub(in crate::xt::encode) fn chart(
     else {
         return Ok(None);
     };
-    if let Some(chart) = stepped_chart(index, construction, cache, blends, context)? {
+    if let Some(chart) = stepped_chart(index, construction, cache, context)? {
         return Ok(Some(chart));
     }
     let (Some(ends), Some(tolerance)) = (
@@ -222,7 +243,7 @@ pub(in crate::xt::encode) fn chart(
         return Ok(None);
     };
     for stored in without_vertices(cache, ends, tolerance.get()) {
-        if let Some(chart) = stepped_chart(index, construction, &stored, blends, context)? {
+        if let Some(chart) = stepped_chart(index, construction, &stored, context)? {
             return Ok(Some(chart));
         }
     }
@@ -234,28 +255,62 @@ fn stepped_chart(
     index: &ChartIndex<'_>,
     construction: &ProceduralCurveId,
     cache: &NurbsCurve,
-    blends: BlendSupports,
     context: &DecodeContext<'_>,
 ) -> Result<Option<Chart>, ResourceLimit> {
-    let Some((mut chart, parameters)) = unscaled_chart(index, construction, cache, blends) else {
+    let Some((chart, parameters)) = unscaled_chart(index, construction, cache) else {
         return Ok(None);
     };
     let Some(steps) = unit_steps(index, construction, &chart, context)? else {
         return Ok(None);
     };
-    let span = parameters
-        .last()
-        .map_or(0.0, |last| last - chart.base_parameter);
+    if let Some(base_scale) = base_scale(&steps, &parameters) {
+        return Ok(Some(Chart {
+            base_scale,
+            ..chart
+        }));
+    }
+    let Some((chart, parameters)) =
+        stored_start(&steps, &parameters).and_then(|node| chart.read_from(&parameters, node))
+    else {
+        return Ok(None);
+    };
+    let Some(steps) = unit_steps(index, construction, &chart, context)? else {
+        return Ok(None);
+    };
+    Ok(base_scale(&steps, &parameters).map(|base_scale| Chart {
+        base_scale,
+        ..chart
+    }))
+}
+
+/// The base scale with which `steps` state `parameters`.
+fn base_scale(steps: &[f64], parameters: &[f64]) -> Option<f64> {
+    let span = parameters.last()? - parameters.first()?;
     let length: f64 = steps.iter().sum();
-    let scale = exact_base_scale(&steps, &parameters).or_else(|| {
+    exact_base_scale(steps, parameters).or_else(|| {
         [1.0, span / length]
             .into_iter()
-            .find(|scale| follows_steps(&steps, &parameters, *scale))
-    });
-    Ok(scale.map(|scale| {
-        chart.base_scale = scale;
-        chart
-    }))
+            .find(|scale| follows_steps(steps, parameters, *scale))
+    })
+}
+
+/// The point at which a closed chart was stored to start, when the reader moved
+/// its start to another point: the scale starts there again, so the steps before
+/// it and after it follow two scales.
+fn stored_start(steps: &[f64], parameters: &[f64]) -> Option<usize> {
+    let scales = parameters
+        .windows(2)
+        .zip(steps)
+        .map(|(pair, step)| (pair[1] - pair[0]) / step)
+        .collect::<Vec<_>>();
+    scales
+        .windows(2)
+        .enumerate()
+        .max_by(|(_, left), (_, right)| {
+            let change = |pair: &[f64]| (pair[1] / pair[0] - 1.0).abs();
+            change(left).total_cmp(&change(right))
+        })
+        .map(|(index, _)| index + 1)
 }
 
 /// The parameter step of each chord of `chart` under a unit base scale, as
@@ -321,7 +376,6 @@ fn unscaled_chart(
     index: &ChartIndex<'_>,
     construction: &ProceduralCurveId,
     cache: &NurbsCurve,
-    blends: BlendSupports,
 ) -> Option<(Chart, Vec<f64>)> {
     let procedural = *index.procedural_curves.get(construction)?;
     let ProceduralCurveDefinition::Intersection { context, .. } = procedural.definition() else {
@@ -332,11 +386,9 @@ fn unscaled_chart(
     let primary = first
         .surface
         .as_ref()
-        .filter(|surface| written_support(index, surface, blends, &mut SupportWalk::default()))?;
+        .filter(|surface| written_support(index, surface, &mut SupportWalk::default()))?;
     if let Some(secondary) = &second.surface {
-        if secondary == primary
-            || !written_support(index, secondary, blends, &mut SupportWalk::default())
-        {
+        if secondary == primary || !written_support(index, secondary, &mut SupportWalk::default()) {
             return None;
         }
     }
@@ -381,6 +433,19 @@ fn unscaled_chart(
         },
         parameters.to_vec(),
     ))
+}
+
+/// Whether `geometry` holds a degree-1 chart of an intersection on written
+/// supports, whatever its parameters.
+pub(in crate::xt::encode) fn holds_chart(index: &ChartIndex<'_>, geometry: &CurveGeometry) -> bool {
+    let CurveGeometry::Procedural {
+        construction,
+        cache: Some(SolvedCurveGeometry::Nurbs(cache)),
+    } = geometry
+    else {
+        return false;
+    };
+    unscaled_chart(index, construction, cache).is_some()
 }
 
 fn separates_points(lane: &[Point2], points: &[Point3]) -> bool {
@@ -428,12 +493,16 @@ pub(in crate::xt::encode) fn written_surface<'a>(
     index: &ChartIndex<'a>,
     id: &'a SurfaceId,
 ) -> bool {
-    written_support(
-        index,
-        id,
-        BlendSupports::Admitted,
-        &mut SupportWalk::default(),
-    )
+    written_support(index, id, &mut SupportWalk::default())
+}
+
+/// Whether the transmit writer states the blend `definition` and every surface
+/// and curve that it names.
+pub(in crate::xt::encode) fn written_blend<'a>(
+    index: &ChartIndex<'a>,
+    definition: &'a ProceduralSurfaceDefinition,
+) -> bool {
+    written_construction(index, definition, &mut SupportWalk::default())
 }
 
 #[derive(Default)]
@@ -445,7 +514,6 @@ struct SupportWalk<'a> {
 fn written_support<'a>(
     index: &ChartIndex<'a>,
     id: &'a SurfaceId,
-    blends: BlendSupports,
     walk: &mut SupportWalk<'a>,
 ) -> bool {
     if index.face_surfaces.contains(id) {
@@ -471,7 +539,7 @@ fn written_support<'a>(
                 .procedural_surfaces
                 .get(construction)
                 .is_some_and(|procedural| {
-                    written_construction(index, procedural.definition(), blends, walk)
+                    written_construction(index, procedural.definition(), walk)
                 });
             walk.chain.remove(id);
             walk.settled.insert(id, written);
@@ -483,11 +551,10 @@ fn written_support<'a>(
 fn written_construction<'a>(
     index: &ChartIndex<'a>,
     definition: &'a ProceduralSurfaceDefinition,
-    blends: BlendSupports,
     walk: &mut SupportWalk<'a>,
 ) -> bool {
     match SurfaceRecord::of(definition) {
-        Ok(SurfaceRecord::Offset(offset)) => written_support(index, offset.support(), blends, walk),
+        Ok(SurfaceRecord::Offset(offset)) => written_support(index, offset.support(), walk),
         Ok(SurfaceRecord::Spun(revolution)) => solved_curve(index, revolution.directrix()),
         Ok(SurfaceRecord::Swept(sweep)) => {
             solved_curve(index, sweep.directrix())
@@ -498,10 +565,9 @@ fn written_construction<'a>(
             spine,
             ..
         }) => {
-            blends == BlendSupports::Admitted
-                && written_curve(index, spine)
-                && written_support(index, &first.surface, blends, walk)
-                && written_support(index, &second.surface, blends, walk)
+            written_curve(index, spine)
+                && written_support(index, &first.surface, walk)
+                && written_support(index, &second.surface, walk)
         }
         Err(_) => false,
     }
