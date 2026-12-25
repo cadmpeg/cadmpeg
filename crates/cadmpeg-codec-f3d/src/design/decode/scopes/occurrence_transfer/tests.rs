@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
-use crate::records::feature::assembly_features::OCCURRENCE_PLACEMENT_TYPE_GUID;
 use crate::test_support::lp_utf16;
+use cadmpeg_f3d_native::records::feature::assembly_features::OCCURRENCE_PLACEMENT_TYPE_GUID;
 
 fn header(out: &mut Vec<u8>, index: u32) {
     out.extend_from_slice(&3u32.to_le_bytes());

@@ -1,15 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Indexed records whose primary headers the decoder retains.
 
-use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope, DesignScopePayload};
+use cadmpeg_f3d_native::records::feature::scope::{
+    DesignFeatureKind, DesignParameterScope, DesignScopePayload,
+};
 
 #[test]
 fn split_face_collector_retains_metadata_selected_carrier_header_for_native_admission() {
-    use crate::records::identity::{Located, ReferenceRun};
+    use cadmpeg_f3d_native::records::identity::{Located, ReferenceRun};
     use std::io::{Cursor, Write};
     let bulk_name = "FusionAssetName[Active]/Design1/BulkStream.dat";
     let meta_name = "FusionAssetName[Active]/Design1/MetaStream.dat";
-    let stream = crate::ids::native_scope(bulk_name);
+    let stream = cadmpeg_f3d_native::ids::native_scope(bulk_name);
     let mut scope = DesignParameterScope::try_empty(
         &format!("{stream}:design-parameter-scope#1"),
         DesignFeatureKind::SplitFace,
@@ -44,7 +46,7 @@ fn split_face_collector_retains_metadata_selected_carrier_header_for_native_admi
     let meta = crate::test_support::split_face::metadata(
         &[
             (
-                crate::records::feature::work_geometry::POINT_DIRECTION_TYPE_GUID,
+                cadmpeg_f3d_native::records::feature::work_geometry::POINT_DIRECTION_TYPE_GUID,
                 1,
                 &[55],
             ),
@@ -96,13 +98,15 @@ fn split_face_collector_retains_metadata_selected_carrier_header_for_native_admi
 #[test]
 fn owner_related_records_skip_the_zero_scope_sentinel() {
     let owner = |record_index: u32, scope_record_index: u32, frame_length: u64| {
-        crate::records::parameters::DesignParameterOwner::try_from(
-            crate::records::parameters::DesignParameterOwnerWire {
+        cadmpeg_f3d_native::records::parameters::DesignParameterOwner::try_from(
+            cadmpeg_f3d_native::records::parameters::DesignParameterOwnerWire {
                 id: format!("f3d:Design/BulkStream.dat:design-parameter-owner#{record_index}"),
                 byte_offset: u64::from(record_index) * 200,
                 frame_length,
-                class_tag: crate::records::references::DesignClassTag::try_from("385".to_owned())
-                    .unwrap(),
+                class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+                    "385".to_owned(),
+                )
+                .unwrap(),
                 record_index,
                 scope_record_index,
                 local_ordinal: 0,

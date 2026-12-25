@@ -35,6 +35,8 @@ pub(crate) fn typed_scope_frame(previous_history: u32, kind: &str) -> Vec<u8> {
     bytes
 }
 
-pub(crate) fn parse(bytes: &[u8]) -> Option<crate::records::feature::scope::DesignParameterScope> {
+pub(crate) fn parse(
+    bytes: &[u8],
+) -> Option<cadmpeg_f3d_native::records::feature::scope::DesignParameterScope> {
     crate::design::test_support::parse_scope_record(bytes, 226, "336", 0)
 }

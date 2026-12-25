@@ -6,11 +6,11 @@ use crate::design::extrude_travel::ExtrudeTravel;
 use crate::design::geometry::ring_assumptions::RingAssumptions;
 use crate::design::profiles::{PlanarProfileRef, SketchProfileRegion};
 use crate::design::sketches::{Sketch, SketchEntity, SketchEntityUse};
-use crate::records::sketch_geometry::SketchCurveIdentity;
-use crate::records::topology::sketch_profile::{
+use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::records::sketch_geometry::SketchCurveIdentity;
+use cadmpeg_f3d_native::records::topology::sketch_profile::{
     DesignSketchProfileOperand, DesignSketchProfileRegionSelection,
 };
-use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::math::Point2;
@@ -63,7 +63,7 @@ pub(super) fn absent_members(
 ) -> Vec<u32> {
     let regions = profile
         .planar_region_selection()
-        .and_then(crate::records::topology::sketch_profile::DesignSketchProfileRegionSelection::resolution_regions);
+        .and_then(cadmpeg_f3d_native::records::topology::sketch_profile::DesignSketchProfileRegionSelection::resolution_regions);
     let (Some(regions), Ok(owner)) = (regions, u32::try_from(profile.entity_id.suffix())) else {
         return Vec::new();
     };
@@ -637,7 +637,7 @@ pub(super) fn resolve_certified(
             let has_identity = curves.iter().any(|curve| {
                 curve.owner_reference == Some(owner)
                     && curve.primary_id.get() == u64::from(member.curve_primary_id.get())
-                    && crate::ids::native_stream(&curve.id) == Some(stream)
+                    && cadmpeg_f3d_native::ids::native_stream(&curve.id) == Some(stream)
             });
             if !has_identity {
                 return Ok(None);
@@ -691,7 +691,7 @@ pub(super) fn resolve_stale(
             let has_identity = curves.iter().any(|curve| {
                 curve.owner_reference == Some(owner)
                     && curve.primary_id.get() == u64::from(member.curve_primary_id.get())
-                    && crate::ids::native_stream(&curve.id) == Some(stream)
+                    && cadmpeg_f3d_native::ids::native_stream(&curve.id) == Some(stream)
             });
             if has_identity {
                 let Some(entity) = sketch_profile_member_entity(
@@ -948,7 +948,7 @@ fn later_curves(
 ) -> std::collections::HashSet<cadmpeg_ir::design::ids::SketchEntityId> {
     let Some(regions) = profile
         .planar_region_selection()
-        .and_then(crate::records::topology::sketch_profile::DesignSketchProfileRegionSelection::resolution_regions)
+        .and_then(cadmpeg_f3d_native::records::topology::sketch_profile::DesignSketchProfileRegionSelection::resolution_regions)
     else {
         return std::collections::HashSet::new();
     };
@@ -963,7 +963,7 @@ fn later_curves(
     let later = curves
         .iter()
         .filter(|curve| {
-            crate::ids::native_stream(&curve.id) == Some(stream)
+            cadmpeg_f3d_native::ids::native_stream(&curve.id) == Some(stream)
                 && curve.owner_reference == Some(owner)
                 && curve.tail_marker != Some(1)
                 && curve.primary_id.get() > highest

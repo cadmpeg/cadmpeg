@@ -4,7 +4,7 @@
 use super::*;
 use crate::design_v11::records::Records;
 use crate::design_v11::StateTailsIndex;
-use crate::records::entity_header::DesignTimelinePaste;
+use cadmpeg_f3d_native::records::entity_header::DesignTimelinePaste;
 
 const PASTE: u32 = 50;
 const LINKED: u32 = 51;

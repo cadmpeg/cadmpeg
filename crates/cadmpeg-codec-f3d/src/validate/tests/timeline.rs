@@ -4,12 +4,14 @@ fn design_type(
     id: &str,
     type_guid: &str,
     entities: &[u64],
-) -> crate::records::entity_header::SegmentType {
-    use crate::records::entity_header::{BaseTypeGuid, SegmentType, DESIGN_MODULE_FUSION};
+) -> cadmpeg_f3d_native::records::entity_header::SegmentType {
+    use cadmpeg_f3d_native::records::entity_header::{
+        BaseTypeGuid, SegmentType, DESIGN_MODULE_FUSION,
+    };
     let is_timeline = type_guid == crate::design::decode::meta::FEATURE_TIMELINE_TYPE_GUID;
     SegmentType::try_new(
         id.into(),
-        crate::records::entity_header::SegmentTypeData {
+        cadmpeg_f3d_native::records::entity_header::SegmentTypeData {
             byte_offset: id.rsplit_once('#').unwrap().1.parse().unwrap(),
             type_guid: type_guid.to_owned().try_into().unwrap(),
             type_guid_offset: 4,
@@ -31,10 +33,10 @@ fn design_type(
             },
             version_offset: 44,
             module: DESIGN_MODULE_FUSION.into(),
-            entities: crate::records::identity::ReferenceRun::located(
+            entities: cadmpeg_f3d_native::records::identity::ReferenceRun::located(
                 entities
                     .iter()
-                    .map(|value| crate::records::identity::Located {
+                    .map(|value| cadmpeg_f3d_native::records::identity::Located {
                         value: *value,
                         offset: 100,
                     })
@@ -45,15 +47,15 @@ fn design_type(
     .unwrap()
 }
 
-fn native() -> crate::native::F3dNative {
-    use crate::records::{
+fn native() -> cadmpeg_f3d_native::native::F3dNative {
+    use cadmpeg_f3d_native::records::{
         entity_header::{DesignFeatureTimeline, DesignTimelineFrame},
         identity::Located,
         references::DesignClassTag,
     };
     let meta = "f3d:FusionAssetName[Active]/Design1/MetaStream.dat";
     let bulk = "FusionAssetName[Active]/Design1/BulkStream.dat";
-    crate::native::F3dNative {
+    cadmpeg_f3d_native::native::F3dNative {
         design_types: vec![
             design_type(
                 &format!("{meta}:design-type#0"),
@@ -67,7 +69,7 @@ fn native() -> crate::native::F3dNative {
             ),
         ],
         design_feature_timelines: vec![DesignFeatureTimeline::try_new(
-            crate::ids::native_design_feature_timeline_id(bulk, 200),
+            cadmpeg_f3d_native::ids::native_design_feature_timeline_id(bulk, 200),
             DesignTimelineFrame::new(
                 200,
                 60,
@@ -85,7 +87,7 @@ fn native() -> crate::native::F3dNative {
             std::num::NonZeroU64::new(17).unwrap(),
         )
         .unwrap()],
-        ..crate::native::F3dNative::default()
+        ..cadmpeg_f3d_native::native::F3dNative::default()
     }
 }
 
@@ -93,8 +95,8 @@ fn history_scope(
     record_index: u32,
     state: i64,
     previous: Option<i64>,
-) -> crate::records::feature::scope::DesignParameterScope {
-    use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+) -> cadmpeg_f3d_native::records::feature::scope::DesignParameterScope {
+    use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
     let mut scope = DesignParameterScope::try_empty(
         &format!("f3d:FusionAssetName[Active]/Design1/BulkStream.dat:design-parameter-scope#{record_index}"),
         DesignFeatureKind::Hole,
@@ -110,8 +112,8 @@ fn history_scope(
     scope
 }
 
-fn forward_history_native() -> crate::native::F3dNative {
-    use crate::records::{
+fn forward_history_native() -> cadmpeg_f3d_native::native::F3dNative {
+    use cadmpeg_f3d_native::records::{
         entity_header::{DesignFeatureTimeline, DesignTimelineFrame},
         identity::{Located, ReferenceRun},
     };

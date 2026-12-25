@@ -12,18 +12,18 @@ use crate::design::decode::new_component::GROUP_TYPE;
 use crate::design::decode::scopes::base_feature::BODY_TO_COMPONENT_TYPE_GUID;
 use crate::design::decode::scopes::parameter_scope::family::from_type_guid;
 use crate::design::features::item_suppressed;
-use crate::ids::{document_prefix, native_stream};
 use crate::loss::F3dLossCode;
-use crate::records::entity_header::{DesignFeatureTimeline, SegmentType};
-use crate::records::feature::assembly_features::DesignComponentOccurrence;
-use crate::records::feature::new_component::DesignNewComponent;
-use crate::records::feature::occurrence_transfer::{
+use cadmpeg_f3d_native::ids::{document_prefix, native_stream};
+use cadmpeg_f3d_native::records::entity_header::{DesignFeatureTimeline, SegmentType};
+use cadmpeg_f3d_native::records::feature::assembly_features::DesignComponentOccurrence;
+use cadmpeg_f3d_native::records::feature::new_component::DesignNewComponent;
+use cadmpeg_f3d_native::records::feature::occurrence_transfer::{
     DesignOccurrenceTransferMode, DesignOccurrenceTransferSource,
 };
-use crate::records::feature::patterns::DesignRectangularPatternInstances;
-use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
-use crate::records::mesh::DesignRelaxedGuidText;
-use crate::records::xref::XrefReference;
+use cadmpeg_f3d_native::records::feature::patterns::DesignRectangularPatternInstances;
+use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText;
+use cadmpeg_f3d_native::records::xref::XrefReference;
 
 const PCB_TYPE_GUID: &str = "B0EEF272-DF39-419E-905C-38FDB5032817";
 
@@ -465,7 +465,7 @@ fn creations<'a>(sources: &Sources<'a>) -> (BTreeMap<String, Created>, Vec<Open<
 fn creating_types(types: &[SegmentType], stream: &str) -> HashMap<u64, Creator> {
     let Some(entry) = stream
         .strip_prefix("f3d:")
-        .and_then(crate::ids::decode_identity_key_component)
+        .and_then(cadmpeg_f3d_native::ids::decode_identity_key_component)
     else {
         return HashMap::new();
     };

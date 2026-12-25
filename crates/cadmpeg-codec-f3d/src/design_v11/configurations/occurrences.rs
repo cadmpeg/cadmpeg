@@ -18,11 +18,11 @@ use cadmpeg_ir::report::loss::LossNote;
 
 use crate::design::components::suppressed::inserts_with_unnamed_occurrences;
 use crate::loss::F3dLossCode;
-use crate::records::feature::assembly_features::{
+use cadmpeg_f3d_native::records::feature::assembly_features::{
     DesignComponentOccurrence, DesignDerivedInstanceConstruction,
 };
-use crate::records::feature::scope::DesignParameterScope;
-use crate::records::xref::XrefReference;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::xref::XrefReference;
 
 /// A feature that places an occurrence.
 struct Creator<'a> {

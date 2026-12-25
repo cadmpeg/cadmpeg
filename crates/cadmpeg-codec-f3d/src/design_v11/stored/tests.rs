@@ -3,13 +3,13 @@
 use super::super::body::tests::{picks, scope, scope_at, Document, Stated, SCOPE, STREAM};
 use super::*;
 use crate::loss::F3dLossCode;
-use crate::records::feature::base_feature::{
-    DesignBaseFeatureEntry, DesignMovedBody, DesignPasteSource,
-};
-use crate::records::feature::scope::{DesignFeatureKind, DesignScopePayloadMut};
-use crate::records::identity::Located;
 use crate::test_support::mesh_feature::mesh_feature_fixture;
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_f3d_native::records::feature::base_feature::{
+    DesignBaseFeatureEntry, DesignMovedBody, DesignPasteSource,
+};
+use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignScopePayloadMut};
+use cadmpeg_f3d_native::records::identity::Located;
 use cadmpeg_ir::ids::SubdId;
 use cadmpeg_ir::subd::SubdSurface;
 use cadmpeg_ir::topology::Body;
@@ -175,7 +175,7 @@ fn a_mesh_import_that_lists_an_absent_body_is_partial() {
         if !absent.is_empty() {
             wire["scopes"][0]["scope_absent_body_records"] = cadmpeg_core::json!(absent);
         }
-        let feature: crate::records::mesh::DesignMeshFeature =
+        let feature: cadmpeg_f3d_native::records::mesh::DesignMeshFeature =
             json::from_value(wire.clone()).unwrap();
         assert_eq!(json::to_value(&feature).unwrap(), wire);
         document.records.design_mesh_features.push(feature);
@@ -255,7 +255,7 @@ fn a_form_states_its_cages_where_every_one_is_read() {
 
 #[test]
 fn a_captured_source_pair_beside_a_current_one_reports_the_other_components() {
-    use crate::records::feature::derived_base::{
+    use cadmpeg_f3d_native::records::feature::derived_base::{
         DesignDerivedBaseSnapshot, DesignDerivedBaseSource,
     };
     let located = |value| Located { value, offset: 0 };

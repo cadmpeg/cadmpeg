@@ -4,9 +4,9 @@ use super::{body_producers, read};
 use crate::design::feature_project::paste_copy::tests::{component_body, paste_scope};
 use crate::design::features::ordinals;
 use crate::design::test_support::synthetic_feature_timelines;
-use crate::records::bodies::by_entity::BodyRows;
-use crate::records::bodies::DesignBodyBinding;
-use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use cadmpeg_f3d_native::records::bodies::by_entity::BodyRows;
+use cadmpeg_f3d_native::records::bodies::DesignBodyBinding;
+use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use cadmpeg_ir::ids::BodyId;
 
 fn results(scope: &DesignParameterScope, bindings: &[DesignBodyBinding]) -> Option<Vec<BodyId>> {
@@ -97,7 +97,7 @@ fn a_feature_produces_bodies_by_its_records_or_by_the_history() {
         .iter()
         .map(crate::record_ids::neutral_feature_id)
         .collect();
-    let native = crate::native::F3dNative {
+    let native = cadmpeg_f3d_native::native::F3dNative {
         design_feature_timelines: synthetic_feature_timelines(&scopes),
         design_parameter_scopes: scopes,
         design_body_bindings: vec![component_body(20, "f3d:model:body#1", 3)],

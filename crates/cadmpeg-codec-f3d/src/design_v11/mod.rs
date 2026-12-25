@@ -105,13 +105,13 @@ use self::records::Records;
 use crate::design::feature_project::linked_items;
 use crate::design::features;
 use crate::loss::F3dLossCode;
-use crate::records::entity_header::DesignFeatureTimeline;
-use crate::records::feature::derived_base::derived_base_result_scopes;
-use crate::records::feature::owner::DesignScopeOwner;
-use crate::records::feature::scope::DesignParameterScope;
-use crate::records::feature::scope_joint::ScopeJoint;
-use crate::records::recipes::DesignComponentNamingSpace;
-use crate::records::topology::construction::DesignUnresolvedMemberReason;
+use cadmpeg_f3d_native::records::entity_header::DesignFeatureTimeline;
+use cadmpeg_f3d_native::records::feature::derived_base::derived_base_result_scopes;
+use cadmpeg_f3d_native::records::feature::owner::DesignScopeOwner;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::feature::scope_joint::ScopeJoint;
+use cadmpeg_f3d_native::records::recipes::DesignComponentNamingSpace;
+use cadmpeg_f3d_native::records::topology::construction::DesignUnresolvedMemberReason;
 
 fn unresolved_reason(reason: DesignUnresolvedMemberReason) -> UnresolvedPickReason {
     match reason {
@@ -286,7 +286,7 @@ pub(crate) fn project_with_states(
     };
     let mut modeling_history_omitted = !history
         && scope_records.iter().any(|scope| {
-            scope.kind() == crate::records::feature::scope::DesignFeatureKind::Sketch
+            scope.kind() == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Sketch
                 || operation::family(&scope.kind())
                     == operation::Family::Typed(OperationFamily::Datum)
         });
@@ -654,8 +654,8 @@ pub(crate) fn project_with_states(
     });
     let consumed_bodies = records.design_body_bindings.iter().any(|binding| {
         !binding.consumers.is_empty()
-            && crate::ids::native_stream(binding.id())
-                .is_some_and(|stream| crate::ids::document_prefix(stream).is_empty())
+            && cadmpeg_f3d_native::ids::native_stream(binding.id())
+                .is_some_and(|stream| cadmpeg_f3d_native::ids::document_prefix(stream).is_empty())
     });
     let mut root = None;
     let mut member_scopes = Vec::new();
@@ -1065,9 +1065,10 @@ fn drop_pre_state_records(records: &mut Records) {
     records.xref_references = Vec::new();
     records.body_visibilities = Vec::new();
     records.design_dimension_locus_pairs =
-        crate::records::dimension_locus_arenas::DesignDimensionLocusPairs::default();
+        cadmpeg_f3d_native::records::dimension_locus_arenas::DesignDimensionLocusPairs::default();
     records.design_dimension_null_locus_pairs =
-        crate::records::dimension_locus_arenas::DesignDimensionNullLocusPairs::default();
+        cadmpeg_f3d_native::records::dimension_locus_arenas::DesignDimensionNullLocusPairs::default(
+        );
     records.design_configurations = Vec::new();
 }
 
@@ -1122,7 +1123,8 @@ fn unlinked_derive_tails(
     timelines: &[DesignFeatureTimeline],
 ) -> impl Iterator<Item = ((&str, u64), states::Tail<'_>)> {
     timelines.iter().flat_map(|timeline| {
-        let stream = crate::ids::native_stream(timeline.id()).unwrap_or(crate::ids::DEFAULT_STREAM);
+        let stream = cadmpeg_f3d_native::ids::native_stream(timeline.id())
+            .unwrap_or(cadmpeg_f3d_native::ids::DEFAULT_STREAM);
         timeline.unlinked_derives().map(move |record| {
             (
                 (stream, record),
@@ -1148,7 +1150,7 @@ impl<'a> StateTailsIndex<'a> {
         let mut threads_by_hole: HashMap<(&'a str, u32), Option<&'a DesignParameterScope>> =
             HashMap::new();
         for scope in &records.design_parameter_scopes {
-            if let Some(stream) = crate::ids::native_stream(&scope.id) {
+            if let Some(stream) = cadmpeg_f3d_native::ids::native_stream(&scope.id) {
                 entries.push((stream, scope.record_index, scope));
                 if let Some(hole_ref) = scope
                     .thread_construction()
@@ -1164,7 +1166,8 @@ impl<'a> StateTailsIndex<'a> {
         }
         let mut thread_results = HashMap::new();
         for &(stream, record_index, scope) in &entries {
-            if scope.kind() != crate::records::feature::scope::DesignFeatureKind::Hole {
+            if scope.kind() != cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Hole
+            {
                 continue;
             }
             let Some(Some(thread)) = threads_by_hole.get(&(stream, record_index)) else {
@@ -1229,7 +1232,7 @@ impl<'a> StateTailsIndex<'a> {
 
 fn paste_tails<'a>(timelines: &'a [DesignFeatureTimeline], tails: &mut states::Tails<'a>) {
     for timeline in timelines {
-        let Some(stream) = crate::ids::native_stream(timeline.id()) else {
+        let Some(stream) = cadmpeg_f3d_native::ids::native_stream(timeline.id()) else {
             continue;
         };
         for paste in timeline.pastes() {
@@ -1326,7 +1329,7 @@ fn joint_inputs<'a>(
         .iter()
         .filter(|scope| joined.contains(scope.id.as_str()))
         .filter_map(|scope| {
-            let stream = crate::ids::native_stream(&scope.id)?;
+            let stream = cadmpeg_f3d_native::ids::native_stream(&scope.id)?;
             let rigid = crate::design::assembly::rigid_as_built_kind(
                 scope,
                 crate::design::decode::joint_motion::joint_record_version(
@@ -1357,7 +1360,7 @@ fn joint_inputs<'a>(
                     }),
                     as_built: !group
                         && scope.kind()
-                            == crate::records::feature::scope::DesignFeatureKind::AsBuilt,
+                            == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::AsBuilt,
                     group,
                     rigid,
                     additional_members: scope
@@ -1406,8 +1409,8 @@ fn member_component(
         .native_ref
         .as_ref()
         .map(cadmpeg_ir::ids::Identity::as_str)
-        .and_then(crate::ids::native_stream)?;
-    crate::ids::document_prefix(stream)
+        .and_then(cadmpeg_f3d_native::ids::native_stream)?;
+    cadmpeg_f3d_native::ids::document_prefix(stream)
         .is_empty()
         .then(|| owner.clone())
 }
@@ -1415,7 +1418,7 @@ fn member_component(
 /// The scopes whose features leave the component unstated: Component Insert
 /// scopes (CADIR §5.1).
 fn unstated_components(
-    scopes: &[crate::records::feature::scope::DesignParameterScope],
+    scopes: &[cadmpeg_f3d_native::records::feature::scope::DesignParameterScope],
 ) -> BTreeSet<&str> {
     scopes
         .iter()
@@ -1553,8 +1556,8 @@ impl Placers {
                 .iter()
                 .filter_map(|definition| {
                     let id = definition.id.as_str();
-                    let key = crate::ids::member_definition_key(id)?;
-                    let placer = crate::ids::member_key(id)
+                    let key = cadmpeg_f3d_native::ids::member_definition_key(id)?;
+                    let placer = cadmpeg_f3d_native::ids::member_key(id)
                         .map_or_else(String::new, |key| format!("{key}@"));
                     Some((format!("{key}@"), placer))
                 })
@@ -1581,7 +1584,9 @@ fn owning_definition(
     naming_spaces: &[DesignComponentNamingSpace],
     scope: &DesignParameterScope,
 ) -> Option<ProductDefinitionId> {
-    let prefix = crate::ids::document_prefix(crate::ids::native_stream(&scope.id)?);
+    let prefix = cadmpeg_f3d_native::ids::document_prefix(cadmpeg_f3d_native::ids::native_stream(
+        &scope.id,
+    )?);
     match scope.product_owner.as_ref()? {
         DesignScopeOwner::Component(id) => definitions
             .iter()
@@ -1591,7 +1596,8 @@ fn owning_definition(
         DesignScopeOwner::Document
             if prefix.is_empty()
                 && !naming_spaces.iter().any(|space| {
-                    crate::ids::native_stream(&space.id) == crate::ids::native_stream(&scope.id)
+                    cadmpeg_f3d_native::ids::native_stream(&space.id)
+                        == cadmpeg_f3d_native::ids::native_stream(&scope.id)
                 }) =>
         {
             None
@@ -1617,8 +1623,8 @@ fn project_parameter_only_scopes(
     }
     let definitions = stated
         .iter()
-        .filter_map(|parameter| crate::ids::native_stream(&parameter.record))
-        .map(crate::ids::document_prefix)
+        .filter_map(|parameter| cadmpeg_f3d_native::ids::native_stream(&parameter.record))
+        .map(cadmpeg_f3d_native::ids::document_prefix)
         .filter_map(|prefix| {
             Some((
                 prefix.to_owned(),
@@ -1661,7 +1667,9 @@ fn scope_definition(
     let key = prefix.strip_suffix('@')?;
     definitions
         .iter()
-        .find(|definition| crate::ids::member_definition_key(definition.id.as_str()) == Some(key))
+        .find(|definition| {
+            cadmpeg_f3d_native::ids::member_definition_key(definition.id.as_str()) == Some(key)
+        })
         .map(|definition| definition.id.clone())
 }
 
@@ -1780,9 +1788,10 @@ fn restrict_group_spans(
                 .map(|(prefix, _)| prefix.clone());
             let candidate = match &record.storage {
                 _ if own.is_some() => own,
-                Storage::Embedded => {
-                    placers.nearest(crate::ids::document_prefix(record.id.as_str()), scopes)
-                }
+                Storage::Embedded => placers.nearest(
+                    cadmpeg_f3d_native::ids::document_prefix(record.id.as_str()),
+                    scopes,
+                ),
                 Storage::File { .. } | Storage::External(_) => None,
             };
             if candidate.as_ref() == Some(prefix) {
@@ -1819,9 +1828,10 @@ fn held_definitions<T>(
             .map(|(prefix, _)| prefix.clone());
         let prefix = match &definition.storage {
             _ if own.is_some() => own,
-            Storage::Embedded => {
-                placers.nearest(crate::ids::document_prefix(definition.id.as_str()), scopes)
-            }
+            Storage::Embedded => placers.nearest(
+                cadmpeg_f3d_native::ids::document_prefix(definition.id.as_str()),
+                scopes,
+            ),
             Storage::File { .. } | Storage::External(_) => None,
         };
         if let Some(prefix) = prefix {

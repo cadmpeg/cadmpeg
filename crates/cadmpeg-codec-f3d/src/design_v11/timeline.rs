@@ -36,11 +36,11 @@ use cadmpeg_ir::report::loss::LossNote;
 use super::operation::{self, Family};
 use crate::design::feature_project::scope_order::{timeline_item_ordinals, TimelineRun};
 use crate::design::features::{tail_suppression, Feature as Stored};
-use crate::ids::{document_prefix, native_stream};
 use crate::loss::F3dLossCode;
-use crate::records::entity_header::{DesignFeatureTimeline, SegmentType};
-use crate::records::feature::scope::DesignParameterScope;
-use crate::records::feature::timeline_group::DesignTimelineGroup;
+use cadmpeg_f3d_native::ids::{document_prefix, native_stream};
+use cadmpeg_f3d_native::records::entity_header::{DesignFeatureTimeline, SegmentType};
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::feature::timeline_group::DesignTimelineGroup;
 
 #[derive(Default)]
 pub(super) struct Projected {
@@ -126,7 +126,10 @@ pub(super) fn project(
     for timeline in timelines {
         if let Some(stream) = native_stream(timeline.id()) {
             streams
-                .entry((crate::ids::is_flat_pattern_stream(stream), stream))
+                .entry((
+                    cadmpeg_f3d_native::ids::is_flat_pattern_stream(stream),
+                    stream,
+                ))
                 .or_default()
                 .push(timeline);
         }
@@ -596,7 +599,7 @@ impl<'a> ItemTypes<'a> {
         let Some(entry) = stream
             .strip_prefix("f3d:")
             .and_then(|local| local.strip_prefix(prefix))
-            .and_then(crate::ids::decode_identity_key_component)
+            .and_then(cadmpeg_f3d_native::ids::decode_identity_key_component)
         else {
             return Self(HashMap::new());
         };
@@ -634,7 +637,7 @@ impl<'a> ItemTypes<'a> {
 }
 
 pub(super) fn item_feature_id(stream: &str, record: u64) -> FeatureId {
-    let (namespace, stream) = crate::ids::derived(
+    let (namespace, stream) = cadmpeg_f3d_native::ids::derived(
         stream,
         cadmpeg_ir::identity_namespace!("f3d", "design", "timeline-item"),
     );
@@ -649,7 +652,7 @@ pub(super) fn item_feature_id(stream: &str, record: u64) -> FeatureId {
 }
 
 pub(super) fn container_id(native: &str) -> ContainerId {
-    let (namespace, native) = crate::ids::derived(
+    let (namespace, native) = cadmpeg_f3d_native::ids::derived(
         native,
         cadmpeg_ir::identity_namespace!("f3d", "design", "timeline"),
     );
@@ -665,9 +668,9 @@ pub(super) fn container_id(native: &str) -> ContainerId {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::records::entity_header::DesignTimelineFrame;
-    use crate::records::feature::scope::DesignFeatureKind;
-    use crate::records::identity::Located;
+    use cadmpeg_f3d_native::records::entity_header::DesignTimelineFrame;
+    use cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind;
+    use cadmpeg_f3d_native::records::identity::Located;
 
     #[test]
     fn member_base_features_use_their_scope_record_for_state_tails() {
@@ -705,7 +708,8 @@ mod tests {
                     }],
                 )
                 .unwrap(),
-                crate::records::references::DesignClassTag::try_from("256".to_owned()).unwrap(),
+                cadmpeg_f3d_native::records::references::DesignClassTag::try_from("256".to_owned())
+                    .unwrap(),
                 std::num::NonZeroU64::new(1).unwrap(),
                 0,
                 std::num::NonZeroU64::new(1).unwrap(),
@@ -724,8 +728,8 @@ mod tests {
     }
     #[test]
     fn member_item_types_do_not_use_another_members_registration() {
-        use crate::records::entity_header::{BaseTypeGuid, SegmentTypeData};
-        use crate::records::identity::ReferenceRun;
+        use cadmpeg_f3d_native::records::entity_header::{BaseTypeGuid, SegmentTypeData};
+        use cadmpeg_f3d_native::records::identity::ReferenceRun;
         let types = [
             ("first", "54F9ACE8-B5B8-4A6E-B582-64F629511DE4"),
             ("second", "BA3059E4-4B23-4D02-9D18-E7BB95C991F3"),

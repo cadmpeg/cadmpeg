@@ -10,12 +10,12 @@ use cadmpeg_core::decode::{bounded_len, DecodeContext, View};
 use cadmpeg_core::CodecError;
 
 use super::sketch::SKETCH_CONTAINER_TYPE_GUID;
-use crate::bytes::{lp_utf16_bounded, take_reference};
 use crate::container::ContainerScan;
 use crate::layout::indexed_design_record_header as header;
 use crate::metastream::MetaStream;
-use crate::records::entity_header::DESIGN_MODULE_FUSION;
-use crate::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::bytes::{lp_utf16_bounded, take_reference};
+use cadmpeg_f3d_native::records::entity_header::DESIGN_MODULE_FUSION;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 
 const PERSISTENT_ID_TABLE_TYPE: &str = "5D89B935-3F04-4CAB-81F5-E7B309E7E13F";
 const LINKED_SCOPE_TABLE_TYPE: &str = "12D00AC0-B828-48C8-9740-80C4D992DB65";
@@ -396,11 +396,11 @@ pub(crate) fn attach(
             cadmpeg_core::decode::u64_from_index(tables.linked.len() + tables.sketches.len()),
             "F3D scope tables",
         )?;
-        streams.insert(crate::ids::native_scope(&bulk.name), tables);
+        streams.insert(cadmpeg_f3d_native::ids::native_scope(&bulk.name), tables);
     }
     for scope in scopes {
-        let Some(tables) =
-            crate::ids::native_stream(&scope.id).and_then(|stream| streams.get(stream))
+        let Some(tables) = cadmpeg_f3d_native::ids::native_stream(&scope.id)
+            .and_then(|stream| streams.get(stream))
         else {
             continue;
         };

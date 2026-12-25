@@ -3,20 +3,20 @@
 
 use super::super::shared_frames::{marked_record_reference, zeros};
 use super::{Unclaimed, SHEET_METAL_HEADER_SHIFTS};
-use crate::ids::native_stream;
 use crate::layout::edge_flange_reference_groups_wide as groups;
 use crate::layout::edge_flange_reference_side_v7 as v7_side;
 use crate::layout::hem_common_controls as controls;
 use crate::layout::hem_operation_tail as tail;
-use crate::records::feature::scope::{
+use cadmpeg_core::decode::{u64_from_index, View};
+use cadmpeg_f3d_native::ids::native_stream;
+use cadmpeg_f3d_native::records::feature::scope::{
     DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
 };
-use crate::records::feature::sheet_metal::{
+use cadmpeg_f3d_native::records::feature::sheet_metal::{
     DesignHemForm, DesignHemFrame, DesignHemOperation, DesignHemParameterOwners,
     SheetMetalHemBendPosition,
 };
-use crate::records::parameters::{DesignParameter, DesignParameterOwner};
-use cadmpeg_core::decode::{u64_from_index, View};
+use cadmpeg_f3d_native::records::parameters::{DesignParameter, DesignParameterOwner};
 use cadmpeg_ir::scalar::PositiveReal;
 
 pub(in crate::design::decode::scopes) const HEM_GUID: &str = "7AFA0A65-B53C-472C-ACA4-5C7C0A65001C";

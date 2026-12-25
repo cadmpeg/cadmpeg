@@ -1,17 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::records::feature::assembly::{
+use crate::test_support::{indexed_header, push_reference_u64};
+use cadmpeg_f3d_native::records::feature::assembly::{
     DesignAssemblyAlignment, DesignAssemblyAlignmentForm, DesignAssemblyOperandFrame,
 };
-use crate::records::feature::assembly_features::{
+use cadmpeg_f3d_native::records::feature::assembly_features::{
     DesignComponentInsertConstruction, DesignComponentInsertMatrix,
 };
-use crate::records::feature::scope::{
+use cadmpeg_f3d_native::records::feature::scope::{
     DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
 };
-use crate::records::identity::Located;
-use crate::records::sketch_placement::SketchPlacementMatrix;
-use crate::test_support::{indexed_header, push_reference_u64};
+use cadmpeg_f3d_native::records::identity::Located;
+use cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix;
 
 fn append_axial_test_utf16(bytes: &mut Vec<u8>, value: &str) {
     bytes.extend_from_slice(

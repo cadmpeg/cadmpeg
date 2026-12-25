@@ -13,14 +13,14 @@ use crate::design::sketches::{
     Sketch, SketchConstraint, SketchConstraintDefinition, SketchEntity, SketchGeometry, Sketches,
     SpatialSketch,
 };
-use crate::native::F3dNative;
-use crate::records::sketch_geometry::{
+use crate::test_support::sketch_relations::memberless_relation;
+use cadmpeg_f3d_native::native::F3dNative;
+use cadmpeg_f3d_native::records::sketch_geometry::{
     SketchCurveGeometry, SketchCurveIdentity, SketchPoint, SketchPointDraft,
 };
-use crate::records::sketch_placement::{
+use cadmpeg_f3d_native::records::sketch_placement::{
     DesignSketchFrame, DesignSketchFrameForm, DesignSketchPlacement,
 };
-use crate::test_support::sketch_relations::memberless_relation;
 
 fn placement(record_index: u32) -> DesignSketchPlacement {
     let identity = [
@@ -132,7 +132,8 @@ fn the_sketch_read_decides_the_provenance_of_sketches() {
     let spatial = crate::record_ids::neutral_spatial_sketch_id(spatial);
     let entity = SketchEntityId::mint("f3d:model:sketch-entity#30").unwrap();
     let relation = &native.sketch_relations[0];
-    let constraint = crate::ids::neutral_sketch_constraint_id(&relation.id, relation.record_index);
+    let constraint =
+        cadmpeg_f3d_native::ids::neutral_sketch_constraint_id(&relation.id, relation.record_index);
     let sketches = Sketches {
         planar: vec![Sketch {
             id: planar.clone(),

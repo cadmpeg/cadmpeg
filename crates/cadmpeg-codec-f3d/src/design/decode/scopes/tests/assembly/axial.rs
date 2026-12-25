@@ -4,19 +4,20 @@ use super::{
     append_axial_test_component_operand, axial_test_alignment, axial_test_component_scope,
 };
 use crate::design::decode::scopes::axial_assembly::bind_axial_assembly_operand_targets;
-use crate::records::feature::assembly::DesignAssemblyAxialOperandTarget;
-use crate::records::feature::scope::DesignParameterScope;
 use crate::test_support::indexed_header;
+use cadmpeg_f3d_native::records::feature::assembly::DesignAssemblyAxialOperandTarget;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 
 /// The targets of the two operands of `scope`, where both are axial.
 fn axial_targets(scope: &DesignParameterScope) -> Option<[DesignAssemblyAxialOperandTarget; 2]> {
-    let crate::records::feature::assembly::DesignAssemblyAlignmentForm::Qualified(operands) =
-        scope.assembly_alignment()?.form.as_ref()?
+    let cadmpeg_f3d_native::records::feature::assembly::DesignAssemblyAlignmentForm::Qualified(
+        operands,
+    ) = scope.assembly_alignment()?.form.as_ref()?
     else {
         return None;
     };
     let [first, second] = operands.each_ref().map(|operand| match &operand.qualifier {
-        crate::records::feature::assembly::DesignAssemblyOperandQualifier::AxialTarget {
+        cadmpeg_f3d_native::records::feature::assembly::DesignAssemblyOperandQualifier::AxialTarget {
             target,
         } => Some(target.clone()),
         _ => None,
@@ -27,9 +28,10 @@ fn axial_targets(scope: &DesignParameterScope) -> Option<[DesignAssemblyAxialOpe
 /// A joint of the insert of the role `role` with a joint origin of the document
 /// root, the bytes of its operand, and its scopes.
 fn joint_with_a_root_origin(role: &str) -> (Vec<u8>, [DesignParameterScope; 2]) {
-    let first_transform = crate::records::sketch_placement::SketchPlacementMatrix::IDENTITY.rows();
+    let first_transform =
+        cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix::IDENTITY.rows();
     let mut second_transform =
-        crate::records::sketch_placement::SketchPlacementMatrix::IDENTITY.rows();
+        cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix::IDENTITY.rows();
     second_transform[1][3] = 2.5;
     let mut bytes = vec![0; 705];
     let members = append_axial_test_component_operand(
@@ -43,30 +45,31 @@ fn joint_with_a_root_origin(role: &str) -> (Vec<u8>, [DesignParameterScope; 2]) 
     );
     let mut assembly = DesignParameterScope::try_empty(
         "f3d:Design/BulkStream.dat:assembly#500",
-        crate::records::feature::scope::DesignFeatureKind::Assemble,
+        cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Assemble,
         500,
     )
     .unwrap();
     assembly
         .try_edit(|draft| {
             draft.frame_length = 705;
-            draft.reference_members = crate::records::identity::ReferenceRun::unlocated(
-                members.into_iter().chain([90, 91]).collect(),
-            );
+            draft.reference_members =
+                cadmpeg_f3d_native::records::identity::ReferenceRun::unlocated(
+                    members.into_iter().chain([90, 91]).collect(),
+                );
             draft.paired_byte_offset = draft.byte_offset + draft.frame_length;
             draft.layout_fixture_references();
             draft.layout_fixture_tail();
         })
         .unwrap();
-    if let crate::records::feature::scope::DesignScopePayloadMut::Assemble(slot)
-    | crate::records::feature::scope::DesignScopePayloadMut::AsBuilt(slot) =
+    if let cadmpeg_f3d_native::records::feature::scope::DesignScopePayloadMut::Assemble(slot)
+    | cadmpeg_f3d_native::records::feature::scope::DesignScopePayloadMut::AsBuilt(slot) =
         assembly.payload_mut()
     {
         *slot = Some(axial_test_alignment([first_transform, second_transform]));
     }
     let mut origin = DesignParameterScope::try_empty(
         "f3d:Design/BulkStream.dat:joint-origin#80",
-        crate::records::feature::scope::DesignFeatureKind::JointOrigin,
+        cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::JointOrigin,
         80,
     )
     .unwrap();
@@ -85,7 +88,9 @@ fn an_axial_operand_takes_the_active_one_of_several_inserts_of_its_role() {
         scope
             .try_edit(|draft| {
                 draft.reference_members =
-                    crate::records::identity::ReferenceRun::unlocated(vec![record + 1]);
+                    cadmpeg_f3d_native::records::identity::ReferenceRun::unlocated(vec![
+                        record + 1,
+                    ]);
                 draft.layout_fixture_references();
                 draft.layout_fixture_tail();
             })

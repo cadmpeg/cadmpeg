@@ -6,10 +6,10 @@ use super::record_archive::RecordArchive;
 use super::sheet_metal_fixture::{append_settings, SCOPE, SETTINGS};
 use super::sheet_metal_rule::Rule;
 use super::{lp_utf16, push_reference_u64};
-use crate::records::presentation::{
+use cadmpeg_f3d_native::records::presentation::{
     BROWSER_NODE_BASE_TYPE_GUID, BROWSER_NODE_TYPE_GUID, BROWSER_NODE_TYPE_VERSION,
 };
-use crate::records::sheet_metal_settings::CORNER_GUID;
+use cadmpeg_f3d_native::records::sheet_metal_settings::CORNER_GUID;
 
 const RIP_GUID: &str = "DF92E94F-7F86-495F-814D-B3DD2D139C5E";
 const CORNER_CLOSURE_GUID: &str = "25C0150F-1326-46F3-8F4F-BAA52D09251E";

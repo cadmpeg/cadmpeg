@@ -12,7 +12,9 @@ use cadmpeg_ir::design::selection::{Anchor, SetSelection};
 
 use super::body::Source;
 use crate::loss::F3dLossCode;
-use crate::records::feature::boundary_fill::{DesignBoundaryFill, DesignBoundaryFillOperands};
+use cadmpeg_f3d_native::records::feature::boundary_fill::{
+    DesignBoundaryFill, DesignBoundaryFillOperands,
+};
 
 pub(super) fn boundary_fill(
     stored: Option<&DesignBoundaryFill>,

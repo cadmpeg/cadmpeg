@@ -49,7 +49,7 @@ fn a_role_0x8_group_names_the_chosen_bodies_of_a_hole() {
     assert!(groups.next().is_none(), "one group of the targets");
     assert_eq!(
         group.role(),
-        crate::records::topology::extrude_selection::DesignOperandRole::BODIES_B
+        cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole::BODIES_B
     );
 
     let faces = resolved_bodies(targets)

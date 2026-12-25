@@ -2,13 +2,13 @@
 //! Scope history binding through the faces of a scope's edge recipes.
 
 use crate::history::scope_histories::bind_scope_histories;
-use crate::history_records::{AsmDeltaState, AsmHistoricalTopology};
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_f3d_native::history_records::{AsmDeltaState, AsmHistoricalTopology};
 #[test]
 fn scope_binding_reads_the_blob_of_its_edge_recipe_faces() {
-    use crate::records::recipes::{ConstructionRecipe, ConstructionRecipeKind};
-    use crate::records::sketch_links::PersistentSubentityTag;
-    use crate::records::topology::edge_identity::DesignEdgeOperand;
+    use cadmpeg_f3d_native::records::recipes::{ConstructionRecipe, ConstructionRecipeKind};
+    use cadmpeg_f3d_native::records::sketch_links::PersistentSubentityTag;
+    use cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeOperand;
     use cadmpeg_ir::attributes::AttributeTarget;
     use cadmpeg_ir::ids::FaceId;
 
@@ -46,9 +46,9 @@ fn scope_binding_reads_the_blob_of_its_edge_recipe_faces() {
     };
     let histories = [history("first"), history("second")];
     let stream = "f3d:Design/BulkStream.dat";
-    let mut scope = crate::records::feature::scope::DesignParameterScope::try_empty(
+    let mut scope = cadmpeg_f3d_native::records::feature::scope::DesignParameterScope::try_empty(
         &format!("{stream}:design-parameter-scope#100"),
-        crate::records::feature::scope::DesignFeatureKind::Chamfer,
+        cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Chamfer,
         100,
     )
     .unwrap();
@@ -66,7 +66,7 @@ fn scope_binding_reads_the_blob_of_its_edge_recipe_faces() {
         kind: ConstructionRecipeKind::Edge,
         design: None,
         recipe_index: 0,
-        record_index: Some(crate::records::identity::RecordedValue {
+        record_index: Some(cadmpeg_f3d_native::records::identity::RecordedValue {
             value: 40,
             offset: 0,
         }),

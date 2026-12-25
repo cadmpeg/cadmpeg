@@ -13,53 +13,57 @@ use crate::design::decode::body_reference_tails::TailBodyNodes;
 use crate::design::decode::placement_construction::work_planes::foot_origin_placements;
 use crate::design::features::Feature;
 use crate::design::sketches::{Sketches, Sources};
-use crate::history_records::fast_map::{FastMap, FastSet};
-use crate::history_records::states::{
+use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
+use cadmpeg_f3d_native::history_records::states::{
     effective_scope_previous_history_state_id, histories_of_scope, pair_holders, HistoryLinks,
 };
-use crate::history_records::AsmHistory;
-use crate::ids::{document_prefix, native_stream};
-use crate::native::F3dNative;
-use crate::records::bodies::{BodyVisibility, DesignBodyBinding};
-use crate::records::canvas::DesignCanvasImage;
-use crate::records::configuration::DesignConfiguration;
-use crate::records::decal::DesignDecalImage;
-use crate::records::dimension_locus_arenas::{
+use cadmpeg_f3d_native::history_records::AsmHistory;
+use cadmpeg_f3d_native::ids::{document_prefix, native_stream};
+use cadmpeg_f3d_native::native::F3dNative;
+use cadmpeg_f3d_native::records::bodies::{BodyVisibility, DesignBodyBinding};
+use cadmpeg_f3d_native::records::canvas::DesignCanvasImage;
+use cadmpeg_f3d_native::records::configuration::DesignConfiguration;
+use cadmpeg_f3d_native::records::decal::DesignDecalImage;
+use cadmpeg_f3d_native::records::dimension_locus_arenas::{
     DesignDimensionLocusPairs, DesignDimensionNullLocusPairs,
 };
-use crate::records::dimensions::{
+use cadmpeg_f3d_native::records::dimensions::{
     DesignDimensionAnnotationFrame, DesignDimensionLocusGroup, DesignDimensionPresentationFrame,
     DesignDimensionRecipeRecord,
 };
-use crate::records::entity_header::{DesignFeatureTimeline, SegmentType};
-use crate::records::feature::assembly_features::DesignComponentOccurrence;
-use crate::records::feature::joint_motion::DesignJointMotion;
-use crate::records::feature::new_component::DesignNewComponent;
-use crate::records::feature::scope::DesignParameterScope;
-use crate::records::feature::surface_ops::DesignSurfaceTrimOperation;
-use crate::records::feature::timeline_group::DesignTimelineGroup;
-use crate::records::feature::work_geometry::DesignEdgeTreatmentVertexOperand;
-use crate::records::inline_mesh::DesignInlineMesh;
-use crate::records::mesh::DesignMeshFeature;
-use crate::records::parameters::{DesignParameter, DesignParameterCompanion, DesignParameterOwner};
-use crate::records::placement_construction::DesignPlacementConstruction;
-use crate::records::recipes::{ConstructionRecipe, DesignComponentNamingSpace};
-use crate::records::sheet_metal_settings::DesignSheetMetalSettings;
-use crate::records::sketch_geometry::{
+use cadmpeg_f3d_native::records::entity_header::{DesignFeatureTimeline, SegmentType};
+use cadmpeg_f3d_native::records::feature::assembly_features::DesignComponentOccurrence;
+use cadmpeg_f3d_native::records::feature::joint_motion::DesignJointMotion;
+use cadmpeg_f3d_native::records::feature::new_component::DesignNewComponent;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::feature::surface_ops::DesignSurfaceTrimOperation;
+use cadmpeg_f3d_native::records::feature::timeline_group::DesignTimelineGroup;
+use cadmpeg_f3d_native::records::feature::work_geometry::DesignEdgeTreatmentVertexOperand;
+use cadmpeg_f3d_native::records::inline_mesh::DesignInlineMesh;
+use cadmpeg_f3d_native::records::mesh::DesignMeshFeature;
+use cadmpeg_f3d_native::records::parameters::{
+    DesignParameter, DesignParameterCompanion, DesignParameterOwner,
+};
+use cadmpeg_f3d_native::records::placement_construction::DesignPlacementConstruction;
+use cadmpeg_f3d_native::records::recipes::{ConstructionRecipe, DesignComponentNamingSpace};
+use cadmpeg_f3d_native::records::sheet_metal_settings::DesignSheetMetalSettings;
+use cadmpeg_f3d_native::records::sketch_geometry::{
     SketchCurveIdentity, SketchDerivation, SketchPoint, SketchSurface, SketchText,
 };
-use crate::records::sketch_links::PersistentDesignLink;
-use crate::records::sketch_placement::DesignSketchPlacement;
-use crate::records::sketch_relations::SketchRelation;
-use crate::records::topology::body_recipe::DesignBodyRecipeOperand;
-use crate::records::topology::construction::DesignConstructionOperandGroup;
-use crate::records::topology::edge_identity::{DesignEdgeIdentityOperand, DesignEdgeOperand};
-use crate::records::topology::entity_selection::{
+use cadmpeg_f3d_native::records::sketch_links::PersistentDesignLink;
+use cadmpeg_f3d_native::records::sketch_placement::DesignSketchPlacement;
+use cadmpeg_f3d_native::records::sketch_relations::SketchRelation;
+use cadmpeg_f3d_native::records::topology::body_recipe::DesignBodyRecipeOperand;
+use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
+use cadmpeg_f3d_native::records::topology::edge_identity::{
+    DesignEdgeIdentityOperand, DesignEdgeOperand,
+};
+use cadmpeg_f3d_native::records::topology::entity_selection::{
     DesignEntitySelectionOperand, DesignProfileCurveSelection,
 };
-use crate::records::topology::face::{DesignFaceOperand, DesignFaceSourceGroup};
-use crate::records::topology::fillet::DesignFilletRadiusGroup;
-use crate::records::xref::XrefReference;
+use cadmpeg_f3d_native::records::topology::face::{DesignFaceOperand, DesignFaceSourceGroup};
+use cadmpeg_f3d_native::records::topology::fillet::DesignFilletRadiusGroup;
+use cadmpeg_f3d_native::records::xref::XrefReference;
 
 #[derive(Clone, Debug, Default)]
 pub(crate) struct BodySlotIndex {
@@ -309,18 +313,18 @@ impl BodySlotIndex {
 fn scope_needs_combine_history(scope: &DesignParameterScope) -> bool {
     scope.combine_operation().is_some_and(|combine| {
         combine.keep_tools
-            && combine.operation == crate::records::feature::combine::BooleanKind::Join
+            && combine.operation == cadmpeg_f3d_native::records::feature::combine::BooleanKind::Join
     })
 }
 
 fn scope_needs_move_face_history(scope: &DesignParameterScope) -> bool {
     matches!(
         scope.payload(),
-        crate::records::feature::scope::DesignScopePayload::MoveFace(Some(stored))
+        cadmpeg_f3d_native::records::feature::scope::DesignScopePayload::MoveFace(Some(stored))
             if stored.preserves_orientation()
     ) || matches!(
         scope.payload(),
-        crate::records::feature::scope::DesignScopePayload::OffsetFaces(Some(_))
+        cadmpeg_f3d_native::records::feature::scope::DesignScopePayload::OffsetFaces(Some(_))
     )
 }
 
@@ -339,7 +343,7 @@ macro_rules! declare_records {
             pub(crate) body_slots: BodySlotIndex,
             pub(super) stored_histories: bool,
             pub(crate) body_states: BTreeSet<String>,
-            pub(crate) component_paths: Vec<crate::records::component_path::DesignComponentPath>,
+            pub(crate) component_paths: Vec<cadmpeg_f3d_native::records::component_path::DesignComponentPath>,
         }
 
         impl Records {
@@ -353,26 +357,26 @@ macro_rules! declare_records {
                 ctx: &DecodeContext<'_>,
                 namespace: &NativeNamespace,
             ) -> Result<Self, CodecError> {
-                let histories: Vec<AsmHistory> = crate::native::load_asm_histories(ctx, namespace)?;
+                let histories: Vec<AsmHistory> = cadmpeg_f3d_native::native::load_asm_histories(ctx, namespace)?;
                 let body_states = histories
                     .iter()
-                    .filter(|history| crate::ids::document_prefix(&history.id).is_empty())
+                    .filter(|history| cadmpeg_f3d_native::ids::document_prefix(&history.id).is_empty())
                     .flat_map(AsmHistory::body_states)
                     .map(str::to_owned)
                     .collect();
                 let mut records = Self {
-                    $($field: crate::native::$loader(ctx, namespace)?,)*
-                    design_parameter_scopes: crate::native::load_design_parameter_scopes(ctx, namespace)?,
-                    design_dimension_locus_pairs: crate::native::load_design_dimension_locus_pairs(
+                    $($field: cadmpeg_f3d_native::native::$loader(ctx, namespace)?,)*
+                    design_parameter_scopes: cadmpeg_f3d_native::native::load_design_parameter_scopes(ctx, namespace)?,
+                    design_dimension_locus_pairs: cadmpeg_f3d_native::native::load_design_dimension_locus_pairs(
                         ctx,
                         namespace,
                     )?
                     .try_into()
                     .map_err(cadmpeg_ir::NativeConvertError::InvalidCollection)?,
                     design_dimension_null_locus_pairs: DesignDimensionNullLocusPairs::from_entries(
-                        crate::native::load_design_dimension_null_locus_pairs(ctx, namespace)?,
+                        cadmpeg_f3d_native::native::load_design_dimension_null_locus_pairs(ctx, namespace)?,
                     )?,
-                    design_configurations: crate::native::load_design_configurations(
+                    design_configurations: cadmpeg_f3d_native::native::load_design_configurations(
                         ctx,
                         namespace,
                     )?,
@@ -667,12 +671,12 @@ impl Records {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::records::feature::combine::{
+    use cadmpeg_f3d_native::records::feature::combine::{
         BooleanKind, DesignCombineBodySelection, DesignCombineDestination, DesignCombineForm,
         DesignCombineOperation, DesignCombineTools,
     };
-    use crate::records::feature::direct_face::DesignMoveOperation;
-    use crate::records::feature::scope::{
+    use cadmpeg_f3d_native::records::feature::direct_face::DesignMoveOperation;
+    use cadmpeg_f3d_native::records::feature::scope::{
         DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
     };
 
@@ -684,7 +688,7 @@ mod tests {
             false,
             vec![
                 (
-                    crate::history_records::AsmDeltaState {
+                    cadmpeg_f3d_native::history_records::AsmDeltaState {
                         id: format!("{id}:state#{prev_id}"),
                         parent: id.into(),
                         byte_offset: 0,
@@ -704,7 +708,7 @@ mod tests {
                     Vec::new(),
                 ),
                 (
-                    crate::history_records::AsmDeltaState {
+                    cadmpeg_f3d_native::history_records::AsmDeltaState {
                         id: format!("{id}:state#{state_id}"),
                         parent: id.into(),
                         byte_offset: 100,

@@ -12,11 +12,13 @@ use crate::design::assembly::OPERAND_PATH_LOCATOR_TYPE_GUID;
 use crate::layout::{indexed_design_record_header as header, new_component_group_prefix as prefix};
 use crate::loss::F3dLossCode;
 use crate::metastream::RecordIndex;
-use crate::records::entity_header::{SegmentTypeData, DESIGN_MODULE_FUSION};
-use crate::records::feature::assembly_features::{
+use cadmpeg_f3d_native::records::entity_header::{SegmentTypeData, DESIGN_MODULE_FUSION};
+use cadmpeg_f3d_native::records::feature::assembly_features::{
     DERIVED_INSTANCE_RELATION_TYPE_GUID, OCCURRENCE_PLACEMENT_TYPE_GUID,
 };
-use crate::records::feature::new_component::{DesignNewComponent, DesignNewComponentRow};
+use cadmpeg_f3d_native::records::feature::new_component::{
+    DesignNewComponent, DesignNewComponentRow,
+};
 
 use super::scope_tables::{stores_member_byte, Fields, RegisteredTypes, REFERENCE_LEN};
 use super::scopes::{occurrence_step, OccurrenceStep};
