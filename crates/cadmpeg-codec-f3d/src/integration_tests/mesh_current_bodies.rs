@@ -8,7 +8,6 @@ use crate::test_support::mesh_design_fixture::{
 };
 use cadmpeg_ir::design::feature::FeatureOperation;
 
-/// The least and greatest corner of each current mesh, in millimetres.
 fn boxes(bytes: &'static [u8]) -> Vec<[[f64; 3]; 2]> {
     let result = super::corpus_decode(bytes);
     let mut boxes = result
@@ -129,15 +128,12 @@ fn a_tessellated_box_transfers_its_mesh() {
     );
 }
 
-/// A reduce keeps the tessellated body and the records of the mesh before it.
 #[test]
 fn a_reduced_tessellated_box_transfers_its_current_mesh() {
     let bytes = include_bytes!("../../../../corpus/f3d/tessellate_reduce.f3d");
     assert_boxes(bytes, &[[[-10.0, -10.0, 0.0], [10.0, 10.0, 20.0]]]);
 }
 
-/// The leg of each decoded triangle in millimetres, ascending, and the `mesh`
-/// loss codes of a generated design.
 fn legs(cases: &[MeshBodyCase]) -> (Vec<f64>, Vec<String>) {
     let result = super::decode(f3d_with_mesh_bodies(cases));
     let mut legs = result
@@ -177,7 +173,6 @@ fn an_imported_mesh_body_transfers_its_mesh() {
     assert_eq!(legs(&[MeshBodyCase::imported(2.0)]), (vec![20.0], vec![]));
 }
 
-/// The mesh of the state before the operation stays out of the model.
 #[test]
 fn a_changed_mesh_body_transfers_the_mesh_of_its_newest_state() {
     let changed = MeshBodyCase {
@@ -202,7 +197,6 @@ fn a_body_that_an_operation_makes_transfers_beside_an_imported_one() {
     );
 }
 
-/// The collection does not list a tool body that a combine consumes.
 #[test]
 fn a_consumed_mesh_body_leaves_the_listed_body() {
     for scope in [BodyScope::Import, BodyScope::Operation] {
@@ -240,9 +234,6 @@ fn a_body_without_its_wrapper_costs_its_own_mesh() {
     assert_eq!(codes, ["mesh.body-unjoined", "mesh.container-unjoined"]);
 }
 
-/// The meaning of the two mesh references of a face-group scope is not
-/// settled. The import keeps the current mesh of a body whose state it names,
-/// also after a reduce, and charges the assumption.
 #[test]
 fn a_mesh_import_keeps_the_mesh_of_a_body_that_a_face_group_scope_names() {
     let earlier = |size, earlier| MeshBodyCase {
@@ -305,8 +296,6 @@ fn a_mesh_import_keeps_the_mesh_of_a_body_that_a_face_group_scope_names() {
     }
 }
 
-/// An import that lists a consumed body states its other mesh and reports that
-/// it leaves one out.
 #[test]
 fn a_mesh_import_with_a_consumed_body_is_partial() {
     let consumed = MeshBodyCase {
@@ -342,9 +331,6 @@ fn a_mesh_import_with_a_consumed_body_is_partial() {
     }
 }
 
-/// The mesh that a `Mesh` scope stores in the Design stream is no mesh body.
-/// It transfers beside the current bodies, and neither a leftover nor a body
-/// that does not join counts it.
 #[test]
 fn an_inline_mesh_transfers_beside_the_current_mesh_bodies() {
     let changed = MeshBodyCase {

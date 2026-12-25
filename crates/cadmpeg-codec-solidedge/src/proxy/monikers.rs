@@ -9,16 +9,11 @@ use cadmpeg_core::text::{guid_bytes, swap_guid_fields};
 
 use crate::layout::{object_frame, topology_proxy};
 
-/// Bit in the PSM object-frame flags word indicating an extra `u32` before
-/// the payload length.
 const FRAME_EXTENDED_FLAG: u32 = 0x8000_0000;
-/// Offset of the flags word inside a PSM object frame.
 const FRAME_FLAGS_OFFSET: usize = 8;
-/// Bytes of one `u32`.
 const WORD: usize = 4;
 /// Bytes of one binary GUID.
 pub(crate) const GUID_BYTES: usize = 16;
-/// Bytes of one `(guid_index, face_index)` pair.
 const PAIR_BYTES: usize = 8;
 /// Bytes of the fixed footer between the moniker payload and the first
 /// geometry class identifier: `0xFF`, 16-byte GUID, `u32 1`, `u32 count`,
@@ -27,7 +22,6 @@ const FOOTER_BYTES: usize = 30;
 /// Maximum nesting depth for recursive `0x93` wrapper and list records.
 // resource-cap: MAX_DEPTH = 2
 const MAX_DEPTH: usize = 32;
-/// Moniker tag byte marking a structured moniker node.
 const TAG_MONIKER: u8 = 0x93;
 /// Version byte of `0x01`/`0x02` moniker records.
 const MONIKER_VERSION: u8 = 0x02;
@@ -64,7 +58,6 @@ pub(crate) struct ParsedFaceMoniker {
     pub(crate) pairs: Vec<(u32, u32)>,
 }
 
-/// Selector name wrapping each start edge of a smooth (G1-tangent) edge chain.
 const SMOOTH_EDGE_SEQ_NAME: &[u8] = b"SEGetSmoothEdgeSeq\0";
 /// Flag pair stored on `0x07 93 20 00` selector wrapper nodes.
 const SELECTOR_WRAPPER_FLAGS: [u8; 2] = [0x01, 0x01];
@@ -77,7 +70,6 @@ struct FramedLeaf<'a> {
     selector: Option<&'a [u8]>,
 }
 
-/// One leaf record yielded by walking a proxy header sequentially.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Leaf<'a> {
     Edge42(&'a [u8]),
@@ -167,7 +159,6 @@ fn read_guids(bytes: &[u8], pos: usize, limit: usize) -> Option<(Vec<[u8; GUID_B
     (!guids.is_empty()).then(|| (guids.to_vec(), end))
 }
 
-/// Skip `count` `(guid_index, face_index)` pair lists starting at `pos`.
 fn skip_pair_lists(
     bytes: &[u8],
     mut pos: usize,
@@ -357,8 +348,6 @@ fn walk_node<'a>(
     }
 }
 
-/// Walk the moniker header of `bytes` up to `first_class_at` and verify its
-/// 30-byte footer matches `stated`.
 fn walk_header(bytes: &[u8], first_class_at: usize, stated: usize) -> Option<Vec<FramedLeaf<'_>>> {
     let start = header_start(bytes)?;
     if start >= first_class_at || first_class_at > bytes.len() {

@@ -60,7 +60,6 @@ mod torus_sheet;
 mod user_attributes;
 mod validation;
 
-/// Container facts available when the STEP source identity is authored.
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum Packaging {
     /// A bare ISO 10303-21 exchange.
@@ -139,8 +138,6 @@ impl<'ctx, 'arena> StepDecodeSession<'ctx, 'arena> {
             packaging.add_source_attributes(&mut attributes);
         }
         let header_attribute_losses = header::add_source_attributes(exchange, &mut attributes);
-        // The `schema` attribute above stays: it is the joined identifier list,
-        // and retiring the ad-hoc attribute keys is a later phase.
         let primary = StepDialect::classify(exchange);
         let dialect_loss = crate::dialect::dialect_loss(&primary);
         let schema_edition_loss = crate::dialect::schema_edition_loss(exchange, &primary);
@@ -288,7 +285,6 @@ struct OpaqueSourceRecord {
     links: BTreeSet<u64>,
 }
 
-/// Decode a complete clear-text exchange structure.
 pub(crate) fn decode(
     input: &[u8],
     ctx: &DecodeContext<'_>,
@@ -329,11 +325,6 @@ pub(crate) fn decode_exchange(
     .map(|result| result.decoded)
 }
 
-/// Deep semantic analysis used by STEP `inspect`.
-///
-/// Runs the semantic decode path (discarding the IR at the inspect boundary)
-/// so `unknown_entities` and related attributes stay accurate. This is not a
-/// cheap syntactic census.
 pub(crate) fn analyze_exchange(
     input: &[u8],
     exchange: &mut Exchange,
@@ -458,8 +449,6 @@ fn decode_exchange_mode(
         &mut session.ir,
         session.ctx,
     )?;
-    // After `csg::decode`, so the bodies derived from CSG solids are in
-    // `body_by_root` and take their context's uncertainty too.
     topology::tolerances::carry_context_uncertainties(
         exchange,
         &mut session.ir,
@@ -548,8 +537,6 @@ fn decode_exchange_mode(
         );
     }
 
-    // Keep the established report order while every pass contributes through
-    // the same accumulator.
     session.absorb(&mut dependencies);
     session.absorb(&mut presentation);
     session.absorb(&mut product);
@@ -625,7 +612,6 @@ fn decode_exchange_mode(
     let mut unread_carrier_ids = BTreeSet::new();
     for (carrier, record) in unread_carriers(&mut session.ir) {
         if let Some(id) = source_record_id(record.as_str()) {
-            // Another stage can claim the instance for a use of its own.
             session.typed_records.remove(id);
         }
         unread_carrier_ids.insert(carrier.to_owned());
@@ -667,16 +653,11 @@ fn decode_exchange_mode(
                     .iter()
                     .any(|face| face.as_str() == unknown_id.as_str())
                 {
-                    // A source FACE can share its normal identity with the
-                    // recovered neutral Face. Give its exact source image a
-                    // separate identity; reference links still resolve both.
                     unknown_id = UnknownId::mint(format!("step:file:retained-data#{id}"))
                         .map_err(CodecError::malformed)?;
                 }
             }
             if unread_carrier_ids.contains(unknown_id.as_str()) {
-                // An instance of the entity CURVE or SURFACE derives the
-                // identity of its own carrier.
                 unknown_id = UnknownId::mint(format!("step:file:retained-data#{id}"))
                     .map_err(CodecError::malformed)?;
             }
@@ -944,7 +925,6 @@ fn give_up_statements(
     Ok((parts, dependents))
 }
 
-/// Why the reader lost a DATA instance.
 #[derive(Debug, Clone, PartialEq)]
 enum Lost {
     /// The instance is given up for `cause` with the error text.
@@ -958,9 +938,6 @@ enum Lost {
     },
 }
 
-/// The DATA instances the reader gives up or drops, each with the first
-/// cause the reader meets, and the records the reader would mint from a DATA
-/// instance and drops because they need a lost instance.
 #[derive(Debug, Clone, Default, PartialEq)]
 struct Lists {
     instances: BTreeMap<u64, Lost>,
@@ -989,8 +966,6 @@ impl LostInstances {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    /// Gives up instance `id` for `cause` with the text `error`. The
-    /// instance's give-up follows the decode as its one loss.
     pub(crate) fn give_up(&self, id: u64, cause: Cause, error: impl std::fmt::Display) {
         self.lock()
             .instances
@@ -1001,14 +976,10 @@ impl LostInstances {
             });
     }
 
-    /// Gives up instance `id` for `cause` as the codec loss `why` states:
-    /// the give-up's text carries `why`'s code and message.
     pub(crate) fn give_up_for(&self, id: u64, cause: Cause, why: &LossNote) {
         self.give_up(id, cause, format_args!("{}: {}", why.code, why.message));
     }
 
-    /// Drops instance `id`, a value of no record of the document, because it
-    /// needs instance `needs`.
     pub(crate) fn drop_with(&self, id: u64, needs: u64) {
         self.lock().instances.entry(id).or_insert(Lost::Dropped {
             needs,
@@ -1016,9 +987,6 @@ impl LostInstances {
         });
     }
 
-    /// Drops `record`, which the document would hold for instance `id`,
-    /// because it needs instance `needs`. A second record of `id` drops
-    /// beside the first.
     pub(crate) fn drop_record_with(&self, id: u64, record: Identity, needs: u64) {
         let mut lists = self.lock();
         match lists.instances.entry(id) {
@@ -1037,8 +1005,6 @@ impl LostInstances {
         }
     }
 
-    /// Drops `record`, which the document would hold for no single DATA
-    /// instance, because it needs instance `needs`.
     pub(crate) fn drop_record(&self, record: Identity, needs: u64) {
         self.lock().records.push((record, needs));
     }
@@ -1052,14 +1018,11 @@ impl LostInstances {
     }
 }
 
-/// Whether the parser or the reader gave up or dropped instance `id`.
 fn instance_is_lost(exchange: &Exchange, id: u64) -> bool {
     exchange.lost().contains(id)
         || (!exchange.records().contains_key(id) && exchange.lost_record(id).is_some())
 }
 
-/// Drops instance `id` with the first of `needs` that the parser or the
-/// reader gave up or dropped. Returns whether one was.
 fn drop_with_lost(exchange: &Exchange, id: u64, needs: impl IntoIterator<Item = u64>) -> bool {
     let lost = needs
         .into_iter()
@@ -1070,9 +1033,6 @@ fn drop_with_lost(exchange: &Exchange, id: u64, needs: impl IntoIterator<Item = 
     lost.is_some()
 }
 
-/// Drops instance `id` with the first instance that a parameter of `record`
-/// references, at any depth, and that the parser or the reader gave up or
-/// dropped. Returns whether one was.
 fn drop_with_lost_reference(
     exchange: &Exchange,
     id: u64,
@@ -1113,8 +1073,6 @@ fn give_up_instances(
         let &Lost::GivenUp { cause, ref error } = entry else {
             continue;
         };
-        // An instance with no DATA record is a statement the parser gave up
-        // or dropped, which its part names.
         let Some(instance) = exchange.records().get(id) else {
             continue;
         };
@@ -1136,10 +1094,6 @@ fn give_up_instances(
         losses.push(part.loss());
         parts.push(part);
     }
-    // The record that a dependent of instance `needs` needs: the stub of a
-    // given-up instance, the record of a dropped one, or the part of the
-    // statement the parser gave up. A value of no record passes the need
-    // on to the instance it needs.
     let needed = |mut needs: u64| {
         let mut visited = BTreeSet::new();
         while visited.insert(needs) {
@@ -1239,8 +1193,6 @@ fn retain_unowned_carriers(
         }
     }
     let referenced = referenced_record_ids(exchange, ir, typed_records, carrier_index, ctx)?;
-    // An opaque reference does not transfer its coordinate source. A temporary
-    // coordinate lookup does not transfer the record either.
     for (id, _) in exchange.entities("CARTESIAN_POINT") {
         let transferred = carrier_index
             .points
@@ -1459,12 +1411,10 @@ fn associate_unowned_direct_carriers(ir: &mut CadIr, ids: &BTreeSet<u64>) {
     }
 }
 
-/// A non-blank STEP record reference.
 fn step_source_id(id: u64) -> cadmpeg_core::text::NonBlankString {
     cadmpeg_core::nonblank_literal!("#{id}")
 }
 
-/// A source association for a STEP record.
 fn step_source_association(id: u64) -> SourceObjectAssociation {
     SourceObjectAssociation {
         geometry_role: None,
@@ -1479,7 +1429,6 @@ fn retains_carrier(identity: &str, removed_closure: &ClosureIds, protected: &Clo
         .is_none_or(|id| !removed_closure.contains(id) || protected.contains(id))
 }
 
-/// Extract the numeric STEP instance id from a canonical IR identity.
 fn step_instance_id(identity: &str) -> Option<u64> {
     identity.rsplit_once('#')?.1.parse().ok()
 }
@@ -1517,8 +1466,6 @@ fn record_closure(
     Ok(closure)
 }
 
-/// The referenced carriers and coordinates that retention reads, and for
-/// each whether a typed source references it as a coordinate.
 struct ReferencedRecords<'a> {
     records: &'a crate::parse::Records,
     /// One state per record position, in the `REFERENCE_*` bits.
@@ -1527,18 +1474,12 @@ struct ReferencedRecords<'a> {
     unstated: BTreeMap<u64, bool>,
 }
 
-/// The record's inclusion was decided.
 const REFERENCE_DECIDED: u8 = 1;
-/// The record is an unowned carrier or an untransferred coordinate.
 const REFERENCE_INCLUDED: u8 = 2;
-/// The record is a `CARTESIAN_POINT`.
 const REFERENCE_COORDINATE: u8 = 4;
-/// A typed source references the coordinate.
 const REFERENCE_TRANSFERRED: u8 = 8;
 
 impl ReferencedRecords<'_> {
-    /// Whether `id` is referenced and kept, and if so whether a typed source
-    /// references it as a coordinate.
     fn get(&self, id: u64) -> Option<bool> {
         match self.records.position(id) {
             Some(position) => {
@@ -1553,7 +1494,6 @@ impl ReferencedRecords<'_> {
         self.get(id).is_some()
     }
 
-    /// The kept names in ascending order.
     #[cfg(test)]
     fn ids(&self) -> Vec<u64> {
         let mut ids = self
@@ -1568,8 +1508,6 @@ impl ReferencedRecords<'_> {
     }
 }
 
-/// Only unowned carriers and untransferred coordinates need reference storage.
-/// Reuse carrier positions to read existing model ownership without another index.
 fn referenced_record_ids<'a>(
     exchange: &'a Exchange,
     ir: &CadIr,
@@ -1644,8 +1582,6 @@ fn referenced_record_ids<'a>(
     Ok(references)
 }
 
-/// The instances of one opaque entity type: how many, and the byte offset of
-/// the first.
 #[derive(Default)]
 struct OpaqueKind {
     count: usize,
@@ -1694,8 +1630,6 @@ fn opaque_record_id(id: u64, record: &RawRecord) -> Result<UnknownId, CodecError
     Ok(UnknownId::from(identity))
 }
 
-/// The identity of each curve and surface carrier whose geometry is not read,
-/// with the opaque record it names.
 fn unread_carriers(ir: &mut CadIr) -> impl Iterator<Item = (&str, &mut UnknownId)> {
     let curves = ir.geometry.curves.iter_mut().filter_map(|curve| {
         let CurveGeometry::Solved(SolvedCurveGeometry::Unknown {
@@ -1785,8 +1719,6 @@ fn byte_accounting(
         )?;
     }
     let mut lexer = crate::parse::exchange_lexer(input, ctx);
-    // The exchange already owns typed admission. This pass accounts the exact
-    // spans of bounded source literals, including unreadable metadata.
     lexer.set_literal_admission(cadmpeg_ir::part21::lex::LiteralAdmission::Metadata);
     let draft = lexer.is_draft();
     let mut omitted = exchange
@@ -1794,9 +1726,6 @@ fn byte_accounting(
         .cloned()
         .collect::<Vec<_>>();
     omitted.sort_unstable_by_key(|left| left.start);
-    // Every byte of a record span is claimed above, and the record lexed
-    // under the parser's admission, which this lexer's admission contains.
-    // Its tokens and trivia would claim nothing, so the walk resumes after it.
     let mut record_spans = exchange
         .records()
         .values()
@@ -1860,12 +1789,6 @@ fn byte_accounting(
         .ok_or_else(|| CodecError::malformed("STEP byte class counts exceed the address space"))
 }
 
-/// Mark every byte of `range` that no earlier claim took.
-///
-/// `owner` names the source construct that states the span. A span that ends
-/// past the classified input, or that ends before it starts, names bytes the
-/// input does not hold, so it is refused with the declared end and the
-/// available length.
 fn claim_range(
     classes: &mut ByteClasses,
     range: &std::ops::Range<usize>,
@@ -1881,12 +1804,6 @@ fn claim_range(
     })
 }
 
-/// Mark the whitespace, comments and print-control directives of `range`.
-///
-/// The walk stops at the first byte that is none of those. A range that ends
-/// past the input, or a directive that ends past the range, states bytes the
-/// range does not hold, so both are refused with the declared end and the
-/// available length.
 fn claim_trivia(
     input: &[u8],
     range: std::ops::Range<usize>,
@@ -1972,8 +1889,6 @@ fn decode_text(
     }
 }
 
-/// The text of string `value`, `None` for a value of another kind, or the
-/// reason that the string does not decode, for a give-up that names it.
 fn string_text(
     exchange: &Exchange,
     value: &Value,
@@ -1989,8 +1904,6 @@ fn string_text(
         .map_err(|error| format!("STEP record #{record_id} has an invalid {field} string: {error}"))
 }
 
-/// Visits each entity reference in `value`. Each value takes one nesting level
-/// under `operation`.
 fn for_each_reference(
     value: &Value,
     ctx: &DecodeContext<'_>,
@@ -2110,12 +2023,8 @@ fn named_parameter<'a>(record: &'a RawRecord, name: &str, index: usize) -> Optio
     record.partial(name)?.parameters.get(index)
 }
 
-/// The partial names of a surface curve instance.
 const SURFACE_CURVE_NAMES: [&str; 3] = ["SURFACE_CURVE", "SEAM_CURVE", "INTERSECTION_CURVE"];
 
-/// The first of `names` that `record` states as a partial. A complex instance
-/// states every type it inherits, so `names` lists a subtype before its
-/// supertypes when the most specific type must govern.
 fn entity_type<'a>(record: &RawRecord, names: &[&'a str]) -> Option<&'a str> {
     names
         .iter()
@@ -2123,13 +2032,10 @@ fn entity_type<'a>(record: &RawRecord, names: &[&'a str]) -> Option<&'a str> {
         .find(|name| record.partial(name).is_some())
 }
 
-/// The partial of the first of `names` that `record` states.
 fn first_partial<'a>(record: &'a RawRecord, names: &[&str]) -> Option<&'a PartialRecord> {
     names.iter().find_map(|name| record.partial(name))
 }
 
-/// An attribute of a simple instance at `simple_index`. A complex instance
-/// gives the first value that `read` accepts in the first of `names` it states.
 fn inherited_attribute<'a, T>(
     record: &'a RawRecord,
     simple_index: usize,
@@ -2145,9 +2051,6 @@ fn inherited_attribute<'a, T>(
         .find_map(read)
 }
 
-/// The pcurves a surface curve lists. `complex_list` finds the list in the
-/// surface curve partial of a complex instance, which states it second and
-/// holds no other list.
 fn listed_pcurves<'a>(
     record: &'a RawRecord,
     complex_list: impl FnOnce(&'a PartialRecord) -> Option<&'a Value>,
@@ -2165,7 +2068,6 @@ fn listed_pcurves<'a>(
         .filter_map(ValueExt::reference)
 }
 
-/// The last entity reference in `values`.
 fn last_reference<'a>(values: impl DoubleEndedIterator<Item = &'a Value>) -> Option<u64> {
     values.filter_map(ValueExt::reference).next_back()
 }

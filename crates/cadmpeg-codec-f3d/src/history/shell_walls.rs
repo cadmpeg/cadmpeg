@@ -17,14 +17,9 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 
 const MM_PER_CM: f64 = 10.0;
 
-/// Millimetres between a wall offset and the offset that the thickness states.
 const SHELL_WALL_POSITION_TOLERANCE: f64 = 1.0e-6;
-/// Sine of the angle between two directions that a wall keeps parallel.
 const SHELL_WALL_DIRECTION_TOLERANCE: f64 = 1.0e-9;
 
-/// Whether `wall` is the wall of `face` at `offset`: a parallel plane at that
-/// distance along the normal, or a cylinder on the same axis line whose radius
-/// differs by that distance.
 fn walls(face: Carrier<'_>, wall: Carrier<'_>, offset: f64) -> bool {
     let close = |value: f64| value.abs() <= SHELL_WALL_POSITION_TOLERANCE;
     match (face, wall) {
@@ -49,13 +44,6 @@ fn walls(face: Carrier<'_>, wall: Carrier<'_>, offset: f64) -> bool {
     }
 }
 
-/// Faces of the input state that a `Shell` feature removes, sorted.
-///
-/// The shell walls every face that it keeps with a face at the wall offset,
-/// and it opens every removed face, so the transition updates or deletes it.
-/// When every face that the transition updates or deletes has a plane or
-/// cylinder row, the changed faces without a wall therefore hold the removed
-/// faces, so a set with one face per distinct member is the selection.
 fn removed_face_selection(
     members: &[u32],
     offset: f64,
@@ -369,8 +357,6 @@ pub(crate) fn losses_from_selections(
         .collect()
 }
 
-/// A loss for each Shell scope whose face recipes and whose walls select
-/// different removed faces.
 #[cfg(test)]
 pub(crate) fn losses(
     scopes: &[DesignParameterScope],

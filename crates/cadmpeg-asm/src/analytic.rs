@@ -14,8 +14,6 @@ use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::{Angle, NonNegativeLength, NonZeroLength, PositiveLength, PositiveReal};
 use cadmpeg_ir::units::{FinitePoint3, OrthonormalFrame3, UnitVector3};
 
-/// The unit direction of a stored vector, absent when the vector is not
-/// finite or its length is within `f64::EPSILON` of zero.
 pub(crate) fn direction(value: [f64; 3]) -> Option<UnitVector3> {
     UnitVector3::normalized(Vector3::from(value))
 }
@@ -26,7 +24,6 @@ pub(crate) fn frame(axis: [f64; 3], reference: [f64; 3]) -> Option<OrthonormalFr
     OrthonormalFrame3::from_units(direction(axis)?, direction(reference)?)
 }
 
-/// The surface of a `plane` with its u direction along `reference`.
 pub(crate) fn plane(
     origin: [f64; 3],
     normal: [f64; 3],
@@ -38,26 +35,14 @@ pub(crate) fn plane(
     )))
 }
 
-/// Whether a native cone decodes as a circular cylinder.
 fn cone_is_circular_cylinder(sine: f64, ratio: f64) -> bool {
     sine.abs() <= f64::EPSILON && ratio == 1.0
 }
 
-/// Whether the decoded cone axis opposes the native axis. The neutral cone
-/// radius grows along its axis, so a negative native slope `sine / cosine`
-/// reverses it; a cylinder keeps the native axis.
 pub(crate) fn cone_axis_reversed(sine: f64, cosine: f64, ratio: f64) -> bool {
     !cone_is_circular_cylinder(sine, ratio) && sine * cosine < 0.0
 }
 
-/// The surface of a `cone`: a cylinder when its slope is zero and its base is
-/// a circle.
-///
-/// The length of `major` is the base radius and `ratio` is the minor radius
-/// over the major one. The trailing u-scale of the record is not a radius: it
-/// differs from the length of `major` on an offset-derived surface.
-/// `sine / cosine` is the change of the radius per unit distance along the
-/// axis; a negative `cosine` points the native normal toward the axis.
 pub(crate) fn cone(
     origin: [f64; 3],
     axis: [f64; 3],
@@ -87,7 +72,6 @@ pub(crate) fn cone(
     )))
 }
 
-/// The surface of a `sphere`, which keeps the sign of the radius.
 pub(crate) fn sphere(
     center: [f64; 3],
     axis: [f64; 3],
@@ -101,8 +85,6 @@ pub(crate) fn sphere(
     )))
 }
 
-/// The surface of a `torus`, which keeps the sign of the minor radius. A
-/// negative major radius gives the same tube circle as its magnitude.
 pub(crate) fn torus(
     center: [f64; 3],
     axis: [f64; 3],

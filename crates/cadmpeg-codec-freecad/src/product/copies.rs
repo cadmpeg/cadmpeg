@@ -24,7 +24,6 @@ use crate::native::{
     ProductNode, ProductNodeRecord, PropertyRecord,
 };
 
-/// A `Part::Mirroring` stated as the reflection of the product `source`.
 pub(crate) struct ComponentMirror {
     pub(crate) object: String,
     pub(crate) source: String,
@@ -32,7 +31,6 @@ pub(crate) struct ComponentMirror {
     pub(crate) normal: UnitVector3,
 }
 
-/// Why the copies of an array, or their layout, are not stated.
 pub(super) enum Refusal {
     Reason(String),
     /// A failure that ends the decode.
@@ -57,7 +55,6 @@ impl From<&str> for Refusal {
     }
 }
 
-/// The objects of a document and what the copies are read from.
 struct Document<'a> {
     objects: HashMap<&'a str, &'a ObjectRecord>,
     properties: HashMap<&'a str, Vec<&'a PropertyRecord>>,
@@ -73,7 +70,6 @@ impl<'a> Document<'a> {
         self.properties.get(object).map_or(&[][..], Vec::as_slice)
     }
 
-    /// The `Shape` of `object`, where the file stores one.
     fn shape(&self, object: &str) -> Option<&'a PropertyRecord> {
         self.owned(object).iter().copied().find(|property| {
             property.name == "Shape"
@@ -83,8 +79,6 @@ impl<'a> Document<'a> {
     }
 }
 
-/// Whether `property` is the shape of an object of `records` that states its
-/// copies as occurrences, which the shape repeats.
 pub(crate) fn repeats_copies(property: &PropertyRecord, records: &[ProductNodeRecord]) -> bool {
     property.name == "Shape"
         && records.iter().any(|record| {
@@ -92,15 +86,6 @@ pub(crate) fn repeats_copies(property: &PropertyRecord, records: &[ProductNodeRe
         })
 }
 
-/// Adds to `nodes` the product record of each `Draft` array and each mirrored
-/// product of the document whose copies the file proves. An array it does not
-/// prove keeps its stored shape and is reported to `losses`. An array whose
-/// numbers give the stored placement of each copy is also a pattern of
-/// `nodes`; one whose numbers do not is reported.
-///
-/// # Errors
-///
-/// A resource refusal, or a failure that no single array accounts for.
 pub(crate) fn transfer<'a>(
     ctx: &DecodeContext<'_>,
     nodes: &mut ProductNodes,
@@ -253,8 +238,6 @@ pub(crate) fn is_draft_array(object: &ObjectRecord, properties: &[&PropertyRecor
             })
 }
 
-/// The copies that array `object` states, with the placement of the array
-/// where its stored shape holds it.
 fn array(
     ctx: &DecodeContext<'_>,
     document: &Document<'_>,
@@ -333,7 +316,6 @@ fn array(
             copies.len()
         )));
     }
-    // A stored compound locates each copy in full.
     let lists = root.is_none();
     let scale = value(scale_property(owned, true))?
         .flatten()
@@ -362,7 +344,6 @@ fn array(
     })
 }
 
-/// Whether `list` and `shape` place the same copies in the same order.
 fn same_copies(list: &[FiniteFrame], shape: &[FiniteFrame]) -> bool {
     list.len() == shape.len()
         && list
@@ -379,12 +360,10 @@ fn value<T>(value: Stored<'_, T>) -> Result<Option<T>, Refusal> {
     }
 }
 
-/// The Boolean property `name`, false where it is absent.
 fn flag(owned: &[&PropertyRecord], name: &str) -> Result<bool, Refusal> {
     Ok(value(stored(owned, name, |property| bool_value(property, name)))?.unwrap_or(false))
 }
 
-/// The number of copies an array stores.
 fn count(property: &PropertyRecord) -> Result<u64, CodecError> {
     let stored = single_value(property, "App::PropertyInteger", "Count", "Integer")?;
     stored
@@ -396,8 +375,6 @@ fn count(property: &PropertyRecord) -> Result<u64, CodecError> {
         .ok_or_else(|| malformed("Count is no admitted number of copies"))
 }
 
-/// Refuses each array of `records` whose chain of `Base` arrays returns to it,
-/// or whose `Base` is a refused array that stores no shape.
 fn refuse_unstated_bases<'a>(
     document: &Document<'a>,
     records: &mut Vec<ProductNodeRecord>,
@@ -440,8 +417,6 @@ fn refuse_unstated_bases<'a>(
     records.retain(|record| !dropped.contains(record.object.as_str()));
 }
 
-/// The record and the plane of each `Part::Mirroring` that reflects a product
-/// of its own container, where no operand takes the mirrored shape.
 fn mirrors(
     document: &Document<'_>,
     nodes: &ProductNodes,
@@ -478,9 +453,6 @@ fn mirrors(
     (records, mirrors)
 }
 
-/// The mirror that `object` stores by its `Source`, `Base`, and `Normal`, and
-/// its one copy. The reflection is a half turn about the normal line through
-/// the origin of the plane, after a scale of minus one.
 fn mirror(object: &str, owned: &[&PropertyRecord]) -> Option<(ComponentMirror, LinkOccurrence)> {
     let property = |name: &str| owned.iter().copied().find(|property| property.name == name);
     let [Some(source)] = property("Source")?.links() else {

@@ -21,11 +21,9 @@ use super::history_states::{Binding, Closed, Cut, FeatureHistoryState};
 use super::PmDcKernelEntityLink;
 use crate::kernel::ActiveCarrier;
 
-/// Cap of work units the reach sets of one part's step effects inspect.
 // resource-cap: MAX_STEP_EFFECT_WORK = 4
 pub(crate) const MAX_STEP_EFFECT_WORK: usize = 1 << 22;
 
-/// The classified effect of a feature's step on the part solids.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum StepEffect {
     /// Every record the step inserted or deleted is an attribute record, and
@@ -44,7 +42,6 @@ pub(crate) enum StepEffect {
 }
 
 impl StepEffect {
-    /// The option value that states the class on a native feature.
     pub(crate) fn as_str(self) -> &'static str {
         match self {
             Self::AttributesOnly => "attributes-only",
@@ -76,8 +73,6 @@ pub(crate) fn part_solid_keys(
     keys
 }
 
-/// The body key of a `body` record: the nonnegative integer at payload
-/// position 1.
 fn body_key(record: &Record) -> Option<i64> {
     match record.chunk(1) {
         Some(Token::Long(key)) if *key >= 0 => Some(*key),
@@ -85,7 +80,6 @@ fn body_key(record: &Record) -> Option<i64> {
     }
 }
 
-/// One change of a step with the records it reads.
 struct StepChange<'a> {
     change: EntityChange,
     slot: i64,
@@ -94,15 +88,12 @@ struct StepChange<'a> {
 }
 
 impl StepChange<'_> {
-    /// Whether an update changes any payload field but the attribute reference.
     fn changes_payload(&self) -> bool {
         self.before
             .zip(self.after)
             .is_none_or(|(before, after)| !same_content(before, after))
     }
 
-    /// Whether the archive holds each revision that the change names, and the
-    /// change is one of attribute data.
     fn changes_attributes_only(&self) -> bool {
         self.before.is_some() == self.change.old_ref().is_some()
             && self.after.is_some() == self.change.new_ref().is_some()
@@ -110,9 +101,6 @@ impl StepChange<'_> {
     }
 }
 
-/// The record-level classes: attribute-only steps and steps that make or
-/// remove the body record of a part solid. `None` where the step needs the
-/// reach sets of the part solids.
 fn decide_record_level(steps: &[StepChange], part_keys: &HashSet<i64>) -> Option<StepEffect> {
     if steps.is_empty() {
         return None;
@@ -137,9 +125,6 @@ fn decide_record_level(steps: &[StepChange], part_keys: &HashSet<i64>) -> Option
     None
 }
 
-/// The reach of the part solids in one state: every slot a part-solid `body`
-/// record leads to through references other than the first field. `None`
-/// where the state holds no part-solid body record.
 fn part_solid_reach(
     versions: &BTreeMap<i64, i64>,
     archive: &HashMap<i64, Record>,
@@ -179,8 +164,6 @@ fn part_solid_reach(
     Some(seen)
 }
 
-/// The class of a step whose record-level classes did not apply, from the
-/// reach sets of the part solids before and after the step.
 fn decide_with_reach(
     steps: &[StepChange],
     reach_after: &HashSet<i64>,
@@ -201,10 +184,6 @@ fn decide_with_reach(
     }
 }
 
-/// Classify the step of every joined feature. The map holds one entry per
-/// feature whose step is read and classified, keyed by the feature's native
-/// record id; a feature whose step is not read has no entry.
-/// `work_cap` bounds the work units each walk charges.
 pub(crate) fn classify(
     ctx: &DecodeContext<'_>,
     closed: &Closed<'_>,
@@ -234,8 +213,6 @@ pub(crate) fn classify(
     };
     let wanted: HashSet<u32> = candidates.iter().map(|&(_, ordinal)| ordinal).collect();
 
-    // First walk: the changes of each candidate state and the revision each
-    // slot they touch holds in that state.
     let work = WorkBudget::new(work_cap);
     let mut stepped: HashMap<u32, (&[EntityChange], Vec<Option<i64>>)> = HashMap::new();
     closed.walk_back_to(oldest, |state| {
@@ -259,7 +236,6 @@ pub(crate) fn classify(
         Ok(())
     })?;
 
-    // Record-level classes, then the reach sets of the remaining steps.
     let mut residual: Vec<(usize, u32, Vec<StepChange>)> = Vec::new();
     for (index, ordinal) in &candidates {
         let Some((changes, revs)) = stepped.get(ordinal) else {
@@ -293,8 +269,6 @@ pub(crate) fn classify(
         return Ok(out);
     };
 
-    // Second walk: the reach of the part solids in the states the remaining
-    // steps read.
     let mut needed: HashSet<u32> = HashSet::new();
     for &(_, ordinal, _) in &residual {
         needed.insert(ordinal);

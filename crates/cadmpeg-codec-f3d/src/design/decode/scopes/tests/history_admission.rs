@@ -141,9 +141,6 @@ fn refuses_duplicate_scope_envelopes_without_one_history_binding() {
     .is_err());
 }
 
-/// Where several envelopes of a record are history-bound, the primary-indexed
-/// envelope is kept and the loss counts the envelopes that differ from it in
-/// payload or in their current or effective preceding history state.
 #[test]
 fn several_history_bound_envelopes_count_only_those_that_differ_from_the_primary() {
     let histories = [history(vec![
@@ -188,9 +185,6 @@ fn several_history_bound_envelopes_count_only_those_that_differ_from_the_primary
     );
 }
 
-/// Envelopes that all bind to one ASM transition, with no primary-indexed
-/// envelope, are selected as unbound envelopes: equivalent copies keep the
-/// later one, and copies with different payloads stay unresolved.
 #[test]
 fn envelopes_bound_to_one_transition_are_selected_as_unbound_envelopes() {
     let histories = [history(vec![
@@ -290,8 +284,6 @@ fn retains_later_equivalent_scope_envelope_without_history_binding() {
     assert_eq!(scopes[0].byte_offset(), 200);
 }
 
-/// `copies` same-index `kind` envelopes without a history binding, at byte
-/// offsets 100, 200 and on. `fill` completes the envelope with its copy number.
 fn relocated_variants(
     kind: &DesignFeatureKind,
     copies: usize,
@@ -321,8 +313,6 @@ fn relocated_variants(
         .collect()
 }
 
-/// Same-index Thicken envelopes as `relocated_variants` places them, one per
-/// signed thickness of `thicknesses`.
 fn thicken_variants(thicknesses: &[f64]) -> Vec<DesignParameterScope> {
     relocated_variants(
         &DesignFeatureKind::Thicken,
@@ -346,9 +336,6 @@ fn thicken_variants(thicknesses: &[f64]) -> Vec<DesignParameterScope> {
     )
 }
 
-/// Two envelopes as `relocated_variants` builds them, labeled `labels`. Each
-/// label and each located payload value lies inside its own envelope, so the
-/// copies store every location at a different byte offset.
 fn labeled_variants(kind: &DesignFeatureKind, labels: [&str; 2]) -> Vec<DesignParameterScope> {
     relocated_variants(kind, labels.len(), |scope, copy| {
         let at = scope.byte_offset();
@@ -403,10 +390,6 @@ fn labeled_variants(kind: &DesignFeatureKind, labels: [&str; 2]) -> Vec<DesignPa
     })
 }
 
-/// A renamed feature can be stored twice. Copies that differ only in where
-/// they store the label and the located payload values are one logical scope:
-/// the later copy is retained. Copies whose label texts differ stay
-/// unresolved.
 #[test]
 fn relocated_identical_scope_copies_are_equivalent() {
     for kind in [
@@ -442,9 +425,6 @@ fn relocated_identical_scope_copies_are_equivalent() {
     }
 }
 
-/// The payload comparison states every difference of a checked float: the
-/// later of two envelopes equal but for provenance is retained, and two
-/// envelopes whose thicknesses differ in the last place stay unresolved.
 #[test]
 fn scope_variants_that_differ_in_a_payload_float_are_not_equivalent() {
     let mut equivalent = thicken_variants(&[-1.0, -1.0]);
@@ -465,13 +445,8 @@ fn scope_variants_that_differ_in_a_payload_float_are_not_equivalent() {
     .is_err());
 }
 
-/// The no-result and rolled-back flags of one envelope's tail, whose state
-/// bytes are `00 00 00`, `None` where the tail stores none.
 type CopyFlags = Option<(bool, bool)>;
 
-/// Equal Thicken envelopes as `thicken_variants` builds them, one per entry of
-/// `flags`, whose tails store that entry's flags, each at its own byte
-/// location.
 fn flagged_thicken_variants(flags: &[CopyFlags]) -> Vec<DesignParameterScope> {
     let mut scopes = thicken_variants(&vec![-1.0; flags.len()]);
     for (scope, flags) in scopes.iter_mut().zip(flags.iter().copied()) {
@@ -492,11 +467,6 @@ fn flagged_thicken_variants(flags: &[CopyFlags]) -> Vec<DesignParameterScope> {
     scopes
 }
 
-/// Envelopes whose flags differ only in location are equivalent. Envelopes
-/// that differ in their no-result or rolled-back flags, or of which only some
-/// store flags, with no history binding and no primary-indexed envelope, keep
-/// the later envelope with its flags. One note names the record, the kept
-/// flags and each envelope whose flags differ from them.
 #[test]
 fn scope_variants_that_differ_in_their_flags_keep_the_later_and_charge_a_loss() {
     let id = "f3d:stream:design-parameter-scope";
@@ -616,9 +586,6 @@ fn scope_variants_that_differ_in_their_flags_keep_the_later_and_charge_a_loss() 
     );
 }
 
-/// Envelopes that differ only in their tail state bytes keep the later
-/// envelope, with or without a primary-indexed envelope, and one note names
-/// the record, the kept state and each envelope whose state differs.
 #[test]
 fn scope_variants_that_differ_only_in_their_state_bytes_keep_the_later_and_charge_a_loss() {
     let id = "f3d:stream:design-parameter-scope";
@@ -659,9 +626,6 @@ fn scope_variants_that_differ_only_in_their_state_bytes_keep_the_later_and_charg
     }
 }
 
-/// The primary-indexed envelope is kept where envelopes also differ in their
-/// lane flags, and the loss counts every other envelope whose payload or tail
-/// state differs from it, also one that differs only in its state bytes.
 #[test]
 fn the_primary_indexed_count_includes_envelopes_that_differ_only_in_their_state_bytes() {
     let mut variants = flagged_thicken_variants(&[
@@ -693,14 +657,9 @@ fn the_primary_indexed_count_includes_envelopes_that_differ_only_in_their_state_
     );
 }
 
-/// Where the later envelope stores no flags, the decoder keeps the flags of
-/// the latest envelope that stores them, with their location, and one note
-/// names the record, the envelope the flags came from and the flags it did not
-/// decode. The kept scope reloads with those flags.
 #[test]
 fn a_later_envelope_without_flags_keeps_the_latest_stored_flags() {
     let id = "f3d:stream:design-parameter-scope";
-    // The copies' flags, the copy whose flags are kept, and the note.
     let cases: [(&[CopyFlags], usize, String); 4] = [
         (
             &[Some((true, false)), None],
@@ -760,8 +719,6 @@ fn a_later_envelope_without_flags_keeps_the_latest_stored_flags() {
     }
 }
 
-/// Flags of an earlier envelope that do not lie before the later envelope's
-/// start are not carried into it, and the note says so.
 #[test]
 fn flags_that_reach_the_later_envelope_are_not_carried() {
     let id = "f3d:stream:design-parameter-scope";
@@ -788,9 +745,6 @@ fn flags_that_reach_the_later_envelope_are_not_carried() {
     );
 }
 
-/// Each record whose envelopes differ only in their flags has one note, and
-/// the notes follow record order on every decode, whatever order the scopes
-/// arrive in.
 #[test]
 fn flags_only_notes_follow_record_order() {
     let id = "f3d:stream:design-parameter-scope";
@@ -818,8 +772,6 @@ fn flags_only_notes_follow_record_order() {
     }
 }
 
-/// Envelopes that differ in suppression and in their payload stay unresolved
-/// without a history binding or a primary-indexed envelope.
 #[test]
 fn scope_variants_that_differ_in_suppression_and_payload_are_unresolved() {
     let mut variants = thicken_variants(&[-1.0, -2.0]);
@@ -977,8 +929,6 @@ fn duplicate_scope_selection_is_equal_with_and_without_history_binding() {
     assert_eq!(retained_ids(&bound_scopes), expected_ids);
 }
 
-/// Without a history binding, the one envelope that the stream's primary
-/// record index names is admitted even when the payloads differ.
 #[test]
 fn primary_indexed_scope_variant_is_admitted_without_a_history_binding() {
     let mut different = thicken_variants(&[-1.0, -2.0]);
@@ -1010,8 +960,6 @@ fn primary_indexed_scope_variant_is_admitted_without_a_history_binding() {
     );
 }
 
-/// Two Position envelopes without ordered references that differ and that
-/// nothing selects are not decoded, and an envelope with references stays.
 #[test]
 fn unresolved_position_envelopes_without_references_do_not_end_the_decode() {
     let position = |byte_offset: u64, ordinal: u32, members: Vec<u32>| {

@@ -544,7 +544,6 @@ impl XtAnnotationProfile for ParasolidAnnotationProfile {
 pub struct XtProfiles<'a> {
     /// Host identity profile.
     pub identity: &'a dyn XtIdentityProfile,
-    /// Host annotation label profile.
     pub(crate) annotation: &'a dyn XtAnnotationProfile,
 }
 

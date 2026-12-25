@@ -34,7 +34,6 @@ use cadmpeg_measure::{MeasureInput, MeasureOptions, Measurer, Selection};
 
 use crate::CreoCodec;
 
-/// The transferred curve with source identity `curve_id`.
 #[track_caller]
 fn visibgeom_curve(geometry: &Topology, curve_id: u32) -> &Curve {
     let id = format!("creo:visibgeom:curve#{curve_id}");
@@ -42,7 +41,6 @@ fn visibgeom_curve(geometry: &Topology, curve_id: u32) -> &Curve {
     curve.unwrap_or_else(|| panic!("no curve {id}"))
 }
 
-/// The pcurve of `curve_id` on face `face_id`, after the face itself transfers.
 #[track_caller]
 fn visibgeom_face_pcurve(geometry: &Topology, curve_id: u32, face_id: u32) -> &Pcurve {
     let face = format!("creo:visibgeom:face#{face_id}");
@@ -72,7 +70,6 @@ fn assert_valid(result: &EditableDecodeResult) {
     assert!(result.ir().native.namespace_any("creo").is_some());
 }
 
-/// One decode of the part serves every check of its B-rep.
 #[test]
 fn nist_ctc_01_brep_agrees_with_its_step_twin() {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -98,8 +95,6 @@ fn nist_ctc_01_brep_agrees_with_its_step_twin() {
     nist_ctc_01_definition_states_its_general_tolerance(result.ir());
 }
 
-/// The binary record: 0.1 for one decimal place to 1e-6 for six, and half a
-/// degree from one decimal place on.
 fn nist_ctc_01_definition_states_its_general_tolerance(ir: &cadmpeg_ir::CadIr) {
     use cadmpeg_ir::products::{AngularGeneral, LinearGeneral};
 
@@ -902,12 +897,6 @@ fn floating_cylinder_instances_share_bounded_frame_admission() {
             let mut matrix = vec![tiny, 0x90, 0, 0, 0, 0, 0, 0, 0x0f, 0x18, 0xe5, 0x10, 0x10];
             matrix.extend_from_slice(&[tiny, 0x90, 0, 0, 0, 0, 0, 0, 0x18]);
             if refusal == 5 || refusal == 6 {
-                // A rotation whose axis tilts by 0.5 rad refuses the carrier:
-                // neither the coordinate-axis production (the axis is no
-                // coordinate axis) nor the complete-rotation production (the
-                // tilted carrier disagrees with the stored corners) admits
-                // it. Columns u=(cos,sin,0), v=(0,0,1), n=(sin,-cos,0) in
-                // row-major slots, tilted in opposite directions.
                 let (sin, cos) = if refusal == 5 {
                     (-0.5_f64).sin_cos()
                 } else {
@@ -1212,8 +1201,6 @@ fn angular_wall_envelope_arbitrates_between_rotation_and_support_frame() {
         } else if value == 1.0 {
             bytes.push(0x0f);
         } else if raw[0] == 0xbf && (0xdf..=0xfc).contains(&raw[1]) {
-            // Negative values between about -0.49 and -1.9 are dictionary
-            // tokens: the opener carries the second IEEE byte.
             bytes.push(raw[1] - 0x2d);
             bytes.extend_from_slice(&raw[2..]);
         } else {
@@ -1221,8 +1208,6 @@ fn angular_wall_envelope_arbitrates_between_rotation_and_support_frame() {
             bytes.extend_from_slice(&raw[1..]);
         }
     }
-    // The envelope of the rectangle `rect` under the angular chart whose first
-    // two columns are `rotation`'s and whose origin is `origin`.
     fn envelope(rotation: [f64; 9], origin: [f64; 3], rect: [f64; 4]) -> [f64; 10] {
         let [u0, v0, u1, v1] = rect;
         let corner = |u: f64, v: f64| -> [f64; 3] {
@@ -1250,15 +1235,9 @@ fn angular_wall_envelope_arbitrates_between_rotation_and_support_frame() {
         }
         values
     }
-    // Both readings below decode the same bytes: the support-frame production
-    // reads `wall`'s first row as zero and negates the origin, so its chart
-    // differs from the angular chart, which owns the stored envelope.
     let wall = [1.0, 0.0, 0.0, 0.0, 0.8, -0.6, 0.0, 0.6, 0.8];
-    // A rotation about Z; the production's chart is the mirror of the angular
-    // chart, and over a rectangle centred on the origin both span one box.
     let turn = [0.8, -0.6, 0.0, 0.6, 0.8, 0.0, 0.0, 0.0, 1.0];
     let cases = [
-        // (rotation, origin, rectangle, outcome)
         (wall, [7.0, 11.0, 13.0], [0.0, 0.0, 4.0, 6.0], "rotation"),
         (wall, [0.0, 0.0, 0.0], [0.0, 0.0, 4.0, 6.0], "rotation"),
         (turn, [0.0, 0.0, 0.0], [-1.0, -1.0, 1.0, 1.0], "refused"),
@@ -1302,12 +1281,6 @@ fn angular_wall_envelope_arbitrates_between_rotation_and_support_frame() {
                 assert!(losses.is_empty());
             }
             _ => {
-                // Both reproduce the envelope with different charts: no
-                // carrier, the bytes stay native, and one attributed loss.
-                // The rotation and the production are both refused, so the
-                // frame bytes stay in the native parameter body. The flat
-                // envelope still yields its axis-aligned plane; neither
-                // chart's reference direction is used.
                 let native = result
                     .ir()
                     .native

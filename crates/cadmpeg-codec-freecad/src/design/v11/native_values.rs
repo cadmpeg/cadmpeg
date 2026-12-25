@@ -21,10 +21,6 @@ use crate::loss::FreecadLossCode;
 use crate::native::{PropertyBody, PropertyRecord};
 use crate::placement::placement_matrix_unreported;
 
-/// States the stored properties of each source feature with no operation of
-/// its own as native options: on its `Native` operation, or on the sketch that
-/// states its outline. What the feature or the sketch already states is not
-/// repeated. A value that the options cannot hold is charged by name.
 pub(super) fn project(
     features: &mut [Feature],
     sketches: &mut [Sketch],
@@ -86,8 +82,6 @@ pub(super) fn project(
             }
             _ => continue,
         };
-        // The frame of a sketch is its placement, and its attachment states the
-        // support and the offset or reports them.
         let is_stated = |name: &str| match sketch {
             None => placed && name == "Placement",
             Some((settings, attached)) => {
@@ -185,9 +179,6 @@ pub(super) fn project(
     }
 }
 
-/// Whether the options of a feature leave `property` out with no loss. The
-/// readers of shapes and of expressions report what they cannot hold, and an
-/// identity placement and a proxy with no state store nothing.
 fn held_elsewhere(property: &PropertyRecord) -> bool {
     match property.type_name.as_str() {
         "Part::PropertyPartShape" | "Mesh::PropertyMeshKernel" | "Points::PropertyPointKernel" => {
@@ -212,7 +203,6 @@ fn held_elsewhere(property: &PropertyRecord) -> bool {
     }
 }
 
-/// The state of a proxy that has none: `null` in Base64.
 const NO_PROXY_STATE: &str = "bnVsbA==";
 
 fn insert(

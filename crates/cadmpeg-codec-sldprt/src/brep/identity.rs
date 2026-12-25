@@ -15,7 +15,6 @@ use cadmpeg_parasolid::xt::policy::{
     EmittedProjectionHost, XtExactness, XtKeySources, XtProjectionSite,
 };
 
-/// The host identity profile: one `sldprt:brep` scope for every role.
 pub(super) struct SldprtIdentityProfile;
 
 impl XtIdentityProfile for SldprtIdentityProfile {
@@ -89,7 +88,6 @@ impl XtIdentityProfile for SldprtIdentityProfile {
     }
 }
 
-/// The host annotation profile: the record tags the graph writer emits.
 pub(super) struct SldprtAnnotationProfile;
 
 impl XtAnnotationProfile for SldprtAnnotationProfile {
@@ -143,13 +141,10 @@ impl XtAnnotationProfile for SldprtAnnotationProfile {
     }
 }
 
-/// The host identity profile every projection mint reads.
 pub(super) static SLDPRT_IDENTITY: SldprtIdentityProfile = SldprtIdentityProfile;
 
-/// The host annotation profile every projection label reads.
 pub(super) static SLDPRT_ANNOTATION: SldprtAnnotationProfile = SldprtAnnotationProfile;
 
-/// The host emitted-projection policy.
 #[derive(Debug, Clone, Copy, Default)]
 pub(super) struct SldprtProjectionPolicy;
 
@@ -163,8 +158,6 @@ impl EmittedProjectionHost for SldprtProjectionPolicy {
         site: XtProjectionSite,
         candidate: &cadmpeg_parasolid::xt::policy::IdentityCandidate<'_>,
     ) -> XtKeySources {
-        // A site whose host-composed key text the projection supplies mints
-        // that text, whatever its default source.
         if candidate.composite.is_some() {
             return XtKeySources::Composite;
         }
@@ -288,15 +281,12 @@ impl EmittedProjectionHost for SldprtProjectionPolicy {
 
     fn annotation_fields(&self, site: XtProjectionSite) -> &'static [(&'static str, XtExactness)] {
         match site {
-            // The graph applies the frame field of the stored surface class.
             XtProjectionSite::Surface | XtProjectionSite::NurbsSurface => &[
                 ("geometry.u_axis", XtExactness::Derived),
                 ("geometry.ref_direction", XtExactness::Derived),
                 ("geometry.axis", XtExactness::Derived),
             ],
-            // Written when the edge range is not the stored carrier range.
             XtProjectionSite::Edge => &[("carrier.param_range", XtExactness::Derived)],
-            // Written when the blend cache is derived.
             XtProjectionSite::BlendSurface => &[("geometry.cache", XtExactness::Derived)],
             _ => &[],
         }

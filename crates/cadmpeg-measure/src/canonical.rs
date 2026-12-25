@@ -24,7 +24,6 @@ use crate::value::{
 use placement::Placement;
 use surface::{Chart, ConeChart, CylinderChart, NurbsChart, PlaneChart, SphereChart, TorusChart};
 
-/// How the source established one field of one entity.
 pub(crate) fn exactness(
     fidelity: Option<&SourceFidelity>,
     entity: &str,
@@ -45,8 +44,6 @@ pub(crate) fn exactness(
     }
 }
 
-/// Where a carrier's stored fields live: the surface, its placement chain
-/// depth, and the body that places it.
 #[derive(Clone, Copy)]
 pub(crate) struct Sources<'a> {
     pub(crate) fidelity: Option<&'a SourceFidelity>,
@@ -64,8 +61,6 @@ impl Sources<'_> {
         path
     }
 
-    /// The leaf fields `names` and, for a placed value, every transform of
-    /// the chain and the body transform.
     fn fields(&self, names: &[&str], placed: bool) -> Vec<SourceField> {
         let prefix = Self::prefix(self.depth);
         let mut fields: Vec<SourceField> = names
@@ -91,7 +86,6 @@ impl Sources<'_> {
     }
 }
 
-/// The chart of a carrier, or why it has none.
 #[derive(Debug, Clone)]
 pub(crate) enum Shape<'ir> {
     Charted(Box<Chart<'ir>>),
@@ -101,17 +95,11 @@ pub(crate) enum Shape<'ir> {
     },
 }
 
-/// A face's carrier in model space.
 #[derive(Debug, Clone)]
 pub(crate) struct Carrier<'ir> {
-    /// The surface whose geometry the chart and parameters read.
     pub(crate) surface: &'ir Surface,
-    /// The surface the face names.
     pub(crate) face_surface: &'ir Surface,
-    /// Whether the support's natural outer boundary is the face's outer
-    /// boundary (a curve-bounded construction).
     pub(crate) implicit_outer: bool,
-    /// The deviation of a solved cache from its construction, in mm.
     pub(crate) fit: f64,
     pub(crate) kind: SurfaceKind,
     pub(crate) chain: Vec<String>,
@@ -136,7 +124,6 @@ fn leaf_kind(geometry: &SolvedSurfaceGeometry) -> (SurfaceKind, &'static str) {
 }
 
 impl<'ir> Carrier<'ir> {
-    /// The carrier of `surface` placed by `body`.
     pub(crate) fn resolve(surface: &'ir Surface, body: Placement) -> Measure<Self> {
         match &surface.geometry {
             SurfaceGeometry::Procedural { .. } => Ok(Self {
@@ -160,7 +147,6 @@ impl<'ir> Carrier<'ir> {
         }
     }
 
-    /// The carrier of `geometry`, stored on `surface`, placed by `body`.
     pub(crate) fn resolve_geometry(
         surface: &'ir Surface,
         geometry: &'ir SolvedSurfaceGeometry,
@@ -197,12 +183,10 @@ impl<'ir> Carrier<'ir> {
         }
     }
 
-    /// The surface ID.
     pub(crate) fn id(&self) -> &'ir str {
         self.surface.id.as_str()
     }
 
-    /// The chart, or why the carrier has none.
     pub(crate) fn chart(&self) -> Measure<&Chart<'ir>> {
         match &self.shape {
             Shape::Charted(chart) => Ok(chart),
@@ -214,7 +198,6 @@ impl<'ir> Carrier<'ir> {
         }
     }
 
-    /// The carrier row: kind, chain, placement and parameters.
     pub(crate) fn measures(&self, sources: Sources<'_>) -> CarrierMeasures {
         let placement = PlacementReport {
             class: self.placement.class,
@@ -246,7 +229,6 @@ impl<'ir> Carrier<'ir> {
     }
 }
 
-/// The chart of a leaf under a composed placement.
 fn analytic_chart(geometry: &SolvedSurfaceGeometry, placement: Placement) -> Shape<'_> {
     let unsupported = |reason, message: &str| Shape::Unsupported {
         reason,
@@ -375,7 +357,6 @@ fn analytic_chart(geometry: &SolvedSurfaceGeometry, placement: Placement) -> Sha
     }))
 }
 
-/// Builds parameter values with their method and provenance.
 struct Parameters<'a> {
     sources: Sources<'a>,
     placement: Placement,
@@ -394,9 +375,6 @@ impl Parameters<'_> {
         )
     }
 
-    /// A length read from `field` and scaled by the placement. `stored` is
-    /// the magnitude of the stored value; `exact` states whether it equals
-    /// the stored value bit for bit.
     fn length(&self, field: &str, stored: f64, exact: bool) -> Quantity<Scalar> {
         if !self.placement.is_similarity() {
             return non_similarity(self.entity);
@@ -441,8 +419,6 @@ impl Parameters<'_> {
         )
     }
 
-    /// A model-space point: the stored value under the identity, the placed
-    /// value otherwise.
     fn point(&self, fields: &[&str], stored: Point3, placed: Point3) -> Quantity<Point> {
         let (value, method) = if self.identity() {
             (stored, Method::Source)
@@ -461,8 +437,6 @@ impl Parameters<'_> {
         )
     }
 
-    /// A unit direction: the stored value under the identity when `stored`
-    /// is given, the normalized placed value otherwise.
     fn direction(
         &self,
         fields: &[&str],

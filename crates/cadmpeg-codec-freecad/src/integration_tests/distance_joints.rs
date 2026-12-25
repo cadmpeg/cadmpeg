@@ -17,10 +17,6 @@ use crate::test_support::test_archive::rewrite_entry;
 const PRODUCT_ASSEMBLY: &[u8] =
     include_bytes!("../../../../corpus/freecad_fcstd/fixtures/product_assembly.FCStd");
 
-/// The authored assembly with its joint changed to a Distance joint of
-/// distance `distance` between the references `first` and `second`, each the
-/// `XLink` element of the reference. The joint detaches its first connector,
-/// whose pick names the occurrence and no element.
 fn distance_joint(first: &str, second: &str, distance: f64) -> Vec<u8> {
     rewrite_entry(PRODUCT_ASSEMBLY, "Document.xml", |data| {
         let text = std::str::from_utf8(data).expect("Document.xml is UTF-8");
@@ -73,7 +69,6 @@ fn decode_archive(archive: Vec<u8>) -> Decoded {
     decode_joint(archive, "RevoluteJoint")
 }
 
-/// The joint feature of object `name` in `archive`.
 fn decode_joint(archive: Vec<u8>, name: &str) -> Decoded {
     let decoded = FcstdCodec
         .decode(&mut Cursor::new(archive), &DecodeOptions::default())
@@ -97,8 +92,6 @@ fn decode_joint(archive: Vec<u8>, name: &str) -> Decoded {
     }
 }
 
-/// The shape of connector `connector`, the element its pick names, and the
-/// last occurrence of the pick's path.
 fn connector(connector: &JointConnector) -> (&'static str, Option<String>, Option<String>) {
     let (shape, inputs) = match connector {
         JointConnector::Frame(construction) => ("frame", &construction.inputs),
@@ -192,7 +185,6 @@ fn two_planar_faces_are_a_planar_joint_offset_by_the_distance() {
 
 #[test]
 fn a_line_and_a_circle_hold_parallel_axes_apart_by_the_distance_and_radius() {
-    // The pin's first edge is a circle of radius 3.
     let decoded = decode(
         &link("BracketOccurrence", "Edge1"),
         &link("PinOccurrence", "Edge1"),
@@ -222,8 +214,6 @@ fn a_line_and_a_circle_hold_parallel_axes_apart_by_the_distance_and_radius() {
 
 #[test]
 fn a_cylinder_and_a_plane_put_the_plane_first_and_keep_the_axis_in_it() {
-    // The pin's first face is a cylinder of radius 3. The swap exchanges the
-    // references; the first slot stays detached.
     let decoded = decode(
         &link("PinOccurrence", "Face1"),
         &link("BracketOccurrence", "Face1"),
@@ -266,8 +256,6 @@ fn two_vertices_at_no_distance_coincide() {
 
 #[test]
 fn an_axis_separation_below_the_radius_is_its_magnitude() {
-    // The pin's first edge is a circle of radius 3; the solver squares the
-    // separation of the axes.
     let decoded = decode(
         &link("BracketOccurrence", "Edge1"),
         &link("PinOccurrence", "Edge1"),
@@ -278,8 +266,6 @@ fn an_axis_separation_below_the_radius_is_its_magnitude() {
     };
     assert_eq!(length(distance.as_ref()), Some(2.0));
     assert_eq!(native(&decoded.joint, "Distance"), None);
-    // The stored signed distance differs from the stated one: it is a
-    // source setting.
     assert!(matches!(
         decoded
             .joint
@@ -297,9 +283,6 @@ fn an_axis_separation_below_the_radius_is_its_magnitude() {
 
 #[test]
 fn a_swapped_attached_slot_takes_the_frame_of_its_own_offset() {
-    // The joint stores the first reference's frame (20, 6, 3) built with
-    // offset +0.5 along z; the swap moves that reference to the attached
-    // second slot, whose offset is -0.5 along z.
     let decoded = decode(
         &link("PinOccurrence", "Face1"),
         &link("BracketOccurrence", "Face1"),
@@ -361,7 +344,6 @@ const LINKED: [(&[u8], f64); 5] = [
 const LINKED_APART: &[u8] =
     include_bytes!("../../../../corpus/freecad_fcstd/fixtures/recipes/1.1.4-A02b.FCStd");
 
-/// [`LINKED_APART`] with each `from` of its document replaced by `to`.
 fn linked_with(from: &str, to: &str) -> Decoded {
     let archive = rewrite_entry(LINKED_APART, "Document.xml", |data| {
         let text = std::str::from_utf8(data).expect("Document.xml is UTF-8");
@@ -495,14 +477,11 @@ fn a_distance_the_saved_positions_contradict_stays_native() {
         6.0,
         "no form that its element types allow holds",
     );
-    // A sphere of radius 1 beside the plane fits the gap of 5 mm.
     assert_unresolved(&stored("4"), 4.0, "fit more than one form");
 }
 
 #[test]
 fn unnamed_faces_beside_each_other_in_other_files_stay_native() {
-    // Two cylinders whose radii add up to the gap between the axes fit the
-    // saved positions as two planes do.
     let decoded = linked_with(" shadow=\"Pad.;#14:1;:G0;XTR;:Hdf7:8,F.Face6\"", "");
     assert_unresolved(&decoded, 5.0, "fit more than one form");
 }
@@ -585,7 +564,6 @@ fn demand_keeps_current_shapes_and_driven_joints_in_usda() {
     });
     let styled = rewrite_entry(&styled, "style.bin", |_| vec![1, 0, 0, 0, 0, 255, 0, 0]);
     let styled = rewrite_entry(&styled, "faces.bin", |_| vec![1, 0, 0, 0, 0, 0, 255, 0]);
-    // A face reused at another placement has its own color index.
     let indexed = rewrite_entry(&styled, "faces.bin", |_| {
         let mut colors = 6_u32.to_le_bytes().to_vec();
         colors.extend((0_u32..6).flat_map(u32::to_le_bytes));
@@ -675,8 +653,6 @@ fn demand_keeps_current_shapes_and_driven_joints_in_usda() {
                     .unwrap();
             assert!(validation.is_ok(), "{demand:?} {:#?}", validation.findings);
             assert_eq!(ir.geometry, original.geometry);
-            // A binding that names a stored state needs that state: a decode
-            // that does not deliver the states carries no such binding.
             let mut expected_model = original.model.clone();
             if !demand.wants(Product::StoredStates) {
                 expected_model

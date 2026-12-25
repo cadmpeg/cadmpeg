@@ -23,7 +23,6 @@ use super::{
     StrictnessFlags, TargetSelection, Validation,
 };
 
-/// `--reject-lossy=export` at the default floor.
 const EXPORT_LOSSY: StrictnessFlags = StrictnessFlags {
     reject_errors: false,
     reject_empty: false,
@@ -32,7 +31,6 @@ const EXPORT_LOSSY: StrictnessFlags = StrictnessFlags {
     no_salvage: false,
 };
 
-/// The flags of `--reject-errors` alone, or of no flag.
 fn reject_errors(reject: bool) -> StrictnessFlags {
     StrictnessFlags {
         reject_errors: reject,
@@ -40,7 +38,6 @@ fn reject_errors(reject: bool) -> StrictnessFlags {
     }
 }
 
-/// The report of a check that ran to its end.
 fn complete(validation: &mut Validation) -> &mut cadmpeg_ir::report::check::ValidationReport {
     match validation {
         Validation::Complete(report) => report,
@@ -48,7 +45,6 @@ fn complete(validation: &mut Validation) -> &mut cadmpeg_ir::report::check::Vali
     }
 }
 
-/// The number of `export:record.invalid` entries in a refused write's report.
 #[cfg(feature = "fcstd")]
 fn record_invalid_count(rejection: &cadmpeg_ir::codec::write::StrictWriteRejection) -> usize {
     use cadmpeg_ir::report::strictness::code_name;
@@ -210,8 +206,6 @@ fn step_ir_with_unrepresentable_native_content() -> CadIr {
     ir
 }
 
-/// STEP planning returns concrete loss rows, and the shared application
-/// gate names them when export-loss rejection is active.
 #[cfg(feature = "step")]
 #[test]
 fn step_export_losses_are_rejected_by_the_shared_plan_gate() {
@@ -254,8 +248,6 @@ fn step_export_losses_are_rejected_by_the_shared_plan_gate() {
     );
 }
 
-/// Without export-loss rejection the same STEP plan succeeds and retains
-/// the loss rows for the caller and report.
 #[cfg(feature = "step")]
 #[test]
 fn step_export_losses_remain_on_the_plan_without_rejection() {
@@ -386,8 +378,6 @@ fn a_writer_failure_is_a_typed_plan_refusal_with_the_completed_reports() {
     assert_eq!(error.exit_code(), 2);
 }
 
-/// A writer implementation failure is not evidence of an export loss,
-/// even when the application would reject real plan losses.
 #[test]
 fn not_implemented_plan_failure_is_not_reclassified_as_export_loss() {
     let conversion = prepared(
@@ -409,8 +399,6 @@ fn not_implemented_plan_failure_is_not_reclassified_as_export_loss() {
     ));
 }
 
-/// A failed plan returns its own refusal, whatever the check found and
-/// whatever the write's strictness.
 #[test]
 fn a_failed_plan_returns_its_own_refusal_under_reject_errors() {
     use cadmpeg_ir::report::{
@@ -447,12 +435,6 @@ fn a_failed_plan_returns_its_own_refusal_under_reject_errors() {
     }
 }
 
-/// Flag absence is a request that names no target; the encoder decides what
-/// that means.
-///
-/// The selection is an owned-string adapter and nothing else. The
-/// cross-format catalog default is owned by write resolution, so the command
-/// line does not decide it a second time.
 #[cfg(feature = "iges")]
 #[test]
 fn flag_absence_is_a_request_that_names_no_target() {
@@ -523,12 +505,6 @@ fn rejecting_export_losses_does_not_name_a_target() {
     );
 }
 
-/// `--to` carries the dialect half verbatim; the encoder resolves it.
-///
-/// Both spellings the grammar admits reach `plan` unchanged, and both
-/// resolve, because catalog lookup matches a row by id or by alias.
-/// Resolving here instead would put a second copy of every catalog in the
-/// CLI, which is the drift the registries exist to kill.
 #[cfg(feature = "rhino")]
 #[test]
 fn an_alias_and_an_id_reach_the_encoder_unresolved_and_both_resolve() {
@@ -560,8 +536,6 @@ fn an_alias_and_an_id_reach_the_encoder_unresolved_and_both_resolve() {
     }
 }
 
-/// A dialect outside the catalog reaches the encoder and is refused by the
-/// sealed planning boundary.
 #[cfg(feature = "iges")]
 #[test]
 fn an_unknown_dialect_is_refused_by_plan_with_its_catalog() {
@@ -1069,8 +1043,6 @@ fn an_output_extension_that_names_a_dialect_selects_it() {
     assert_eq!(binary.request(), TargetRequest::Explicit("usd:usdc-0.8.0"));
 }
 
-/// Writes `ir` as CADIR to `path` from `origin`, with the origin's fidelity,
-/// and returns the provenance keys of the sidecar the write leaves.
 fn sidecar_keys_of_cadir_write(
     path: &Path,
     ir: &CadIr,
@@ -1185,7 +1157,6 @@ fn dry_run_prepare_of_cadir_creates_no_spool_file() {
     assert!(prepared.spool.is_none());
 }
 
-/// A writer that stores one definition per file.
 struct PerFile;
 
 impl cadmpeg_ir::codec::write::EncoderBackend for PerFile {
@@ -1229,8 +1200,6 @@ fn an_encode_set_to_standard_output_asks_for_a_file_name() {
     );
 }
 
-/// Opens and prepares a conversion, as `commands::convert` does without an
-/// edit.
 fn prepare(
     inputs: &cadmpeg_registry::InputCatalog,
     source: &super::SourceRequest<'_>,

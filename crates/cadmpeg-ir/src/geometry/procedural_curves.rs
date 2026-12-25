@@ -26,8 +26,6 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 /// One component and its native construction scalar.
-// A source states a raw scalar; a compound construction holds the admitted
-// component, whose scalar is a `FiniteReal`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[cfg_attr(feature = "schema", schemars(rename = "CompoundComponent_{T}"))]
@@ -170,13 +168,6 @@ impl ProceduralCurveDefinition {
         }
     }
 
-    /// Mutable legacy solved-cache slot of this construction, absent when the
-    /// layout states none.
-    ///
-    /// The write route to a legacy cache slot. A surface curve's fit tolerance
-    /// is a scalar, so it has no slot; the setter, the clear and the raise
-    /// write that scalar themselves. No other curve construction holds a cache
-    /// it cannot lose, so the slot is a plain [`LegacyCacheHome`].
     pub(super) fn legacy_cache_slot_mut(&mut self) -> Option<&mut dyn LegacyCacheHome> {
         match self {
             Self::Compound(construction) => Some(construction.legacy_cache_slot_mut()),
@@ -297,7 +288,6 @@ impl ProceduralCurveDefinition {
         }
     }
 
-    /// Scale only the fit tolerance already carried by this construction.
     pub(super) fn scale_cache_fit_tolerance(
         &mut self,
         scale: crate::scalar::PositiveReal,
@@ -481,8 +471,6 @@ impl<'de> Deserialize<'de> for DirectedParameterRange {
     }
 }
 
-/// Refuse a zero-width interval under a support side with an explicit pcurve
-/// mapping.
 pub(super) fn require_mapped_interval(
     sides: &[IntcurveSupportSide; 2],
     parameter_range: crate::topology::ParameterInterval,
@@ -881,10 +869,6 @@ impl ProceduralCurveDefinition {
         }
     }
 
-    /// Write the fit tolerance of the revision-gated solved cache.
-    ///
-    /// The narrow write route: the borrow of the cache form stays inside this
-    /// method, so no construction lends its admitted interior for writing.
     pub(super) fn write_revision_fit_tolerance(
         &mut self,
         write: ToleranceWrite,
@@ -915,7 +899,6 @@ impl CompoundCurveConstruction {
         self.cache
     }
 
-    /// Mutable legacy solved-cache slot this construction states.
     pub(super) const fn legacy_cache_slot_mut(&mut self) -> &mut Option<LegacyCache> {
         &mut self.cache
     }
@@ -940,8 +923,6 @@ cadmpeg_core::named_optional_field!(deserialize_blend_surface, SurfaceId, "blend
 cadmpeg_core::named_optional_field!(deserialize_fit_tolerance, FitTolerance, "fit_tolerance");
 cadmpeg_core::named_optional_field!(deserialize_asm, IntersectionAsm, "asm");
 
-/// A surface curve states its fit tolerance once: the scalar, or the
-/// cache-first tail, not both.
 const SURFACE_CURVE_ONE_FIT_HOME: &str =
     "a surface curve states a fit tolerance and a cache-first tail";
 cadmpeg_core::named_optional_field!(deserialize_native_kind, String, "native_kind");

@@ -5,8 +5,6 @@ const EPS_PARAMETER: f64 = 1.0e-9;
 
 #[test]
 fn the_parameter_is_that_of_the_nearest_point() {
-    // The major axis runs along (0.6, 0.8), and the normal at the parameter t
-    // runs along (cos t / a, sin t / b).
     let (center, major) = (Point2::new(3.0, -2.0), [0.6, 0.8]);
     let at = |x: f64, y: f64| {
         Point2::new(

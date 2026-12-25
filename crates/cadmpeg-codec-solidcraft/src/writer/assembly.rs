@@ -47,8 +47,6 @@ pub(super) struct AssemblyPlan {
     pub omitted_components: BTreeSet<ProductDefinitionId>,
 }
 
-/// Refuses an occurrence whose active configuration or arrangement states
-/// another suppression than the occurrence.
 fn refuse_configured_suppression(ir: &CadIr) -> Result<(), cadmpeg_core::CodecError> {
     for scope in &ir.design.scopes {
         if scope.active_configuration.is_none() && scope.active_arrangements.is_empty() {
@@ -282,12 +280,10 @@ impl AssemblyPlan {
         !self.omitted_occurrences.is_empty()
     }
 
-    /// Whether the document holds the component of `product`.
     pub(super) fn writes(&self, product: &ProductDefinition) -> bool {
         !self.omitted_components.contains(&product.id)
     }
 
-    /// Whether a component that the document holds owns a body.
     pub(super) fn holds_bodies(&self, ir: &CadIr) -> bool {
         ir.model
             .product_definitions
@@ -295,7 +291,6 @@ impl AssemblyPlan {
             .any(|product| self.writes(product) && !product.bodies.is_empty())
     }
 
-    /// The omitted occurrence that `feature` places or connects.
     pub(super) fn omitted_operand(
         &self,
         feature: &Feature,
@@ -319,8 +314,6 @@ impl AssemblyPlan {
         }
     }
 
-    /// One loss for each occurrence and each component that the document
-    /// leaves out.
     pub(super) fn omission_losses(&self, ir: &CadIr, features: &[LoweredFeature]) -> Vec<LossNote> {
         let mut losses = Vec::new();
         for occurrence in &ir.model.occurrences {
@@ -370,7 +363,6 @@ impl AssemblyPlan {
     }
 }
 
-/// Every string in `value`.
 pub(super) fn strings<'a>(value: &'a Value, found: &mut BTreeSet<&'a str>) {
     match value {
         Value::String(value) => {
@@ -382,17 +374,12 @@ pub(super) fn strings<'a>(value: &'a Value, found: &mut BTreeSet<&'a str>) {
     }
 }
 
-/// A freedom of a joint. A record holds a value and a limit for each, the turn
-/// first.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Freedom {
     Turn,
     Slide,
 }
 
-/// The freedom that `limit` bounds, and its range: `null`, or a minimum and a
-/// maximum. A record measures a turn from `angle` and a slide from `offset`. A
-/// range with one side has no record form.
 fn limit_record(limit: &AxisLimits, offset: f64, angle: f64) -> Option<(Freedom, Value)> {
     fn range<Q: Copy>(
         limits: Option<&Bounds<Q>>,
@@ -424,8 +411,6 @@ fn limit_record(limit: &AxisLimits, offset: f64, angle: f64) -> Option<(Freedom,
     }
 }
 
-/// The current value of `freedom`, which this codec's reader states as a native
-/// option.
 fn coordinate(joint: &Joint, freedom: Freedom) -> Option<f64> {
     let name = match freedom {
         Freedom::Turn => "angle",
@@ -439,8 +424,6 @@ fn coordinate(joint: &Joint, freedom: Freedom) -> Option<f64> {
     }
 }
 
-/// The record of `joint`, with the transform of an occurrence by `placement`.
-/// The z axes of a joint record oppose, and `flip` makes them agree.
 pub(super) fn joint_record(
     joint: &Joint,
     id: u64,
@@ -573,12 +556,10 @@ mod tests {
         }))
     }
 
-    /// The record of the one joint of `ir`, whose parts lie at the origin.
     fn joint_of(ir: &CadIr) -> Result<Value, cadmpeg_core::CodecError> {
         joint_placed(ir, |_| Some(Transform::identity()))
     }
 
-    /// The record of the one joint of `ir`, whose parts `placement` places.
     fn joint_placed(
         ir: &CadIr,
         placement: impl Fn(&OccurrenceId) -> Option<Transform>,
@@ -624,7 +605,6 @@ mod tests {
         }
     }
 
-    /// The second part lies turned by a half turn about x, y or z.
     #[test]
     fn a_joint_without_a_stated_sense_takes_it_from_the_placed_parts() {
         use std::f64::consts::PI;

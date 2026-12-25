@@ -12,7 +12,6 @@ use crate::records::feature::extrude::DesignExtrudePrologue;
 use crate::records::feature::extrude::DesignExtrudeStart;
 use crate::test_support::{lp_utf16, push_marked_reference, write_marked_reference};
 
-/// Append a counted table of marked references.
 fn push_reference_table(bytes: &mut Vec<u8>, references: &[u32]) {
     bytes.extend_from_slice(
         &(u32::try_from(references.len()).expect("fixture value fits u32")).to_le_bytes(),
@@ -22,8 +21,6 @@ fn push_reference_table(bytes: &mut Vec<u8>, references: &[u32]) {
     }
 }
 
-/// The class-304 compact shifted prologue of record 12, up to its reference
-/// count. `words` are the operation, direction and face-extension words.
 fn compact_shifted_fixture(
     reference_count_offset: usize,
     operation_offset: usize,
@@ -52,9 +49,6 @@ fn compact_shifted_fixture(
 
 const CLASS_323_RECORD_INDEX: u32 = 1535;
 
-/// The prefix that the class-323 reference-aware scopes share, zero-filled up
-/// to `reference_count_at`: the operation block, the +Z profile normal and the
-/// four present reference slots.
 fn class_323_fixture(
     reference_count_at: usize,
     operation: u32,
@@ -87,8 +81,6 @@ fn class_323_fixture(
     bytes
 }
 
-/// Append the reference table, the label and the paired header of a class-323
-/// reference-aware scope.
 fn close_class_323_scope(bytes: &mut Vec<u8>, references: &[u32]) {
     push_reference_table(bytes, references);
     bytes.extend_from_slice(&5u32.to_le_bytes());
@@ -1200,9 +1192,6 @@ fn legacy_class_415_symmetric_distance_scope_decodes_both_frame_lengths() {
     assert!(parse(&invalid_marker, "415").extrude_prologue().is_none());
 
     let mut invalid_class = valid.clone();
-    // The current reference-aware form admits dual-lane symmetric extents
-    // under any stream-local class tag; only the legacy class-415 layout
-    // keys on its tags.
     assert_eq!(
         parse(&invalid_class, "414")
             .extrude_prologue()

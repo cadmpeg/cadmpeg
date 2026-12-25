@@ -10,25 +10,14 @@ use cadmpeg_ir::topology::Body;
 
 use cadmpeg_tessellate::{FaceBatch, FaceMesh, Refusal};
 
-/// The tessellation of each face that a write has already meshed.
 pub(super) type FaceMeshes = std::collections::BTreeMap<FaceId, Result<FaceMesh, Refusal>>;
 
-/// Mesh chord as a share of a body's box diagonal.
 const CHORD_RATIO: f64 = 2e-3;
-/// Smallest mesh chord, in model tolerances.
 const MIN_CHORD_TOLERANCES: f64 = 10.0;
-/// Largest normal turn across one mesh triangle, in radians.
 const MESH_ANGLE: f64 = 0.3;
-/// Largest vertex count of one face mesh. Angle refinement cannot converge
-/// across a singular parametrization, so the cap bounds that grind; the
-/// reported deviation stays honest for the returned mesh.
 const MESH_MAX_VERTICES: usize = 4096;
-/// Faces of a body meshed per worker thread before their meshes are copied
-/// into the body mesh.
 const MESHES_PER_WORKER: usize = 8;
 
-/// Expands `grow` by the axis-aligned box of an untrimmed analytic sphere or
-/// the control net of a NURBS face. A complete sphere has no vertices.
 fn grow_carrier(geometry: &SolvedSurfaceGeometry, grow: &mut impl FnMut(Point3)) {
     match geometry {
         SolvedSurfaceGeometry::Nurbs(nurbs) => {
@@ -54,8 +43,6 @@ fn grow_carrier(geometry: &SolvedSurfaceGeometry, grow: &mut impl FnMut(Point3))
     }
 }
 
-/// The display tessellation limits of a body: a chord of a fixed share of
-/// its vertex-and-carrier box diagonal, with no derived pcurves.
 pub(super) fn mesh_options(index: &ModelIndex<'_>, body: &Body) -> cadmpeg_tessellate::Options {
     let query = StandardIndex;
     let mut low = [f64::INFINITY; 3];
@@ -113,9 +100,6 @@ pub(super) fn mesh_options(index: &ModelIndex<'_>, body: &Body) -> cadmpeg_tesse
     }
 }
 
-/// The tessellation limits of a body whose B-rep is exported: its display
-/// limits `display` of [`mesh_options`], and pcurves derived to half the
-/// model tolerance.
 pub(super) fn pcurve_options(
     index: &ModelIndex<'_>,
     display: cadmpeg_tessellate::Options,
@@ -126,21 +110,14 @@ pub(super) fn pcurve_options(
     }
 }
 
-/// A face and the range of its triangles in a body mesh.
 pub(super) type FaceTriangles = (FaceId, std::ops::Range<usize>);
 
-/// The faces of a body that a write reports.
 #[derive(Debug, Default)]
 pub(super) struct FaceFaults {
-    /// Faces with no mesh, with the reason.
     pub(super) unmeshed: Vec<String>,
-    /// Faces whose mesh stopped short of its chord and angle limits.
     pub(super) coarse: Vec<String>,
 }
 
-/// The mesh of `faces` of `body`, in order, with the triangles of each face;
-/// each face keeps its own points. A face in `meshed` keeps that mesh; the
-/// tessellator meshes the others.
 pub(super) fn mesh(
     body: &Body,
     faces: &[&FaceId],
@@ -180,7 +157,6 @@ pub(super) fn mesh(
             faults.coarse.push(face.to_string());
         }
         let first = triangles.len();
-        // Points in the order the triangles first reach them.
         renumbered.clear();
         renumbered.resize(mesh.positions.len(), None);
         for corners in &mesh.triangles {

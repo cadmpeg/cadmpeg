@@ -55,10 +55,8 @@ use crate::scalar::FiniteReal;
 use crate::topology::ParameterInterval;
 use crate::units::{FinitePoint3, FiniteVector3};
 
-/// A present value that admission refused.
 struct Refused;
 
-/// Admit a present value with `admit`, or keep an absent one.
 fn admit_present<T, U>(
     value: Option<T>,
     admit: impl FnOnce(T) -> Option<U>,
@@ -66,18 +64,15 @@ fn admit_present<T, U>(
     value.map(|value| admit(value).ok_or(Refused)).transpose()
 }
 
-/// Admit a point and vector frame.
 fn admit_frame((point, vector): (Point3, Vector3)) -> Option<(FinitePoint3, FiniteVector3)> {
     Some((FinitePoint3::new(point)?, FiniteVector3::new(vector)?))
 }
 
-/// The raw form of an optional point and vector frame.
 fn raw_frame(frame: Option<(FinitePoint3, FiniteVector3)>) -> Option<(Point3, Vector3)> {
     frame.map(|(point, vector)| (point.get(), vector.get()))
 }
 
 impl RevisionSurfaceParameterization {
-    /// The parameterization with admitted interval bounds.
     pub(super) fn admit(self) -> Option<RevisionSurfaceParameterization<FiniteReal>> {
         Some(RevisionSurfaceParameterization {
             u_interval: FiniteReal::optional(self.u_interval)?,
@@ -106,7 +101,6 @@ impl RevisionSurfaceParameterization<FiniteReal> {
 }
 
 impl CacheFirstCurveParameterization {
-    /// The parameterization with admitted interval bounds.
     pub(super) fn admit(self) -> Option<CacheFirstCurveParameterization<FiniteReal>> {
         Some(CacheFirstCurveParameterization {
             interval: FiniteReal::optional(self.interval)?,
@@ -127,9 +121,6 @@ impl CacheFirstCurveParameterization<FiniteReal> {
 }
 
 impl<P> RevisionCacheForm<P> {
-    /// The form with its parameterization mapped by `map`, absent when `map`
-    /// refuses it. A solved cache states its tolerance as a `FitTolerance`,
-    /// which the map keeps.
     fn map_parameterization<Q>(
         self,
         map: impl FnOnce(P) -> Option<Q>,
@@ -144,7 +135,6 @@ impl<P> RevisionCacheForm<P> {
 }
 
 impl RevisionCacheForm {
-    /// The form with an admitted parameterization.
     pub(super) fn admit(
         self,
     ) -> Option<RevisionCacheForm<RevisionSurfaceParameterization<FiniteReal>>> {
@@ -168,7 +158,6 @@ impl RevisionCacheForm<RevisionSurfaceParameterization<FiniteReal>> {
 }
 
 impl RevisionCacheForm<CacheFirstCurveParameterization> {
-    /// The form with an admitted parameterization.
     pub(super) fn admit(
         self,
     ) -> Option<RevisionCacheForm<CacheFirstCurveParameterization<FiniteReal>>> {
@@ -192,7 +181,6 @@ impl RevisionCacheForm<CacheFirstCurveParameterization<FiniteReal>> {
 }
 
 impl<F: Default> RevisionSurfaceForm<F> {
-    /// The form with admitted bounds, endpoints, cache and discontinuities.
     pub(super) fn admit(self) -> Option<RevisionSurfaceForm<F, FiniteReal>> {
         Some(RevisionSurfaceForm {
             revision: self.revision,
@@ -227,7 +215,6 @@ impl<F: Default + Clone> RevisionSurfaceForm<F, FiniteReal> {
 }
 
 impl VariableBlendCache {
-    /// The cache with an admitted parameterization.
     pub(super) fn admit(self) -> Option<VariableBlendCache<FiniteReal>> {
         Some(match self {
             Self::Current {
@@ -274,7 +261,6 @@ impl VariableBlendCache<FiniteReal> {
 }
 
 impl OffsetAsm {
-    /// The record with an admitted revision-gated form.
     pub(super) fn admit(self) -> Option<OffsetAsm<FiniteReal>> {
         Some(match self {
             Self::Legacy {
@@ -319,7 +305,6 @@ impl OffsetAsm<FiniteReal> {
 }
 
 impl LoftClosure {
-    /// The closures of both directions with admitted intervals.
     fn admit_pair([u, v]: [Self; 2]) -> Option<[LoftClosure<FiniteReal>; 2]> {
         Some([u.admit()?, v.admit()?])
     }
@@ -351,7 +336,6 @@ impl LoftClosure<FiniteReal> {
 }
 
 impl LoftLayout {
-    /// The record with admitted ranges, closures, bridge and form.
     pub(super) fn admit(self) -> Option<LoftLayout<FiniteReal>> {
         Some(match self {
             Self::Legacy {
@@ -409,7 +393,6 @@ impl LoftLayout<FiniteReal> {
 }
 
 impl ExactSpline {
-    /// The record with admitted intervals and form.
     pub(super) fn admit(self) -> Option<ExactSpline<FiniteReal>> {
         Some(match self {
             Self::Legacy { extension, cache } => ExactSpline::Legacy { extension, cache },
@@ -449,7 +432,6 @@ impl ExactSpline<FiniteReal> {
 }
 
 impl<T> CompoundComponent<T> {
-    /// The component with an admitted parameter.
     pub(super) fn admit(self) -> Option<CompoundComponent<T, FiniteReal>> {
         Some(CompoundComponent {
             parameter: FiniteReal::new(self.parameter)?,
@@ -470,7 +452,6 @@ impl<T: Clone> CompoundComponent<T, FiniteReal> {
 }
 
 impl DeformableVectorFrame {
-    /// The frame with admitted vectors and scalar.
     fn admit(self) -> Option<DeformableVectorFrame<FiniteReal, FiniteVector3>> {
         Some(DeformableVectorFrame {
             vectors: FiniteVector3::array(self.vectors)?,
@@ -493,7 +474,6 @@ impl DeformableVectorFrame<FiniteReal, FiniteVector3> {
 }
 
 impl DeformableSurfaceFrame {
-    /// The frame with admitted vectors, scalars and point.
     fn admit(self) -> Option<DeformableSurfaceFrame<FiniteReal, FiniteVector3, FinitePoint3>> {
         Some(DeformableSurfaceFrame {
             leading_vectors: FiniteVector3::array(self.leading_vectors)?,
@@ -526,7 +506,6 @@ impl DeformableSurfaceFrame<FiniteReal, FiniteVector3, FinitePoint3> {
 }
 
 impl DeformableSurfaceData {
-    /// The payload with admitted vectors, scalars and points.
     fn admit(self) -> Option<DeformableSurfaceData<FiniteReal, FiniteVector3, FinitePoint3>> {
         Some(match self {
             Self::Full {
@@ -744,7 +723,6 @@ impl DeformableSurfaceData<FiniteReal, FiniteVector3, FinitePoint3> {
 }
 
 impl DeformableSurfaceConstruction {
-    /// The construction with an admitted payload, cache and discontinuities.
     pub(super) fn admit(
         self,
     ) -> Option<DeformableSurfaceConstruction<FiniteReal, FiniteVector3, FinitePoint3>> {
@@ -779,9 +757,6 @@ impl DeformableSurfaceConstruction<FiniteReal, FiniteVector3, FinitePoint3> {
 }
 
 impl<F> CacheContract<F> {
-    /// The contract with its revision-gated form admitted by `admit`, absent
-    /// when `admit` refuses the form. A legacy layout states its tolerance as
-    /// a `FitTolerance`, which the admission keeps.
     pub(super) fn admit_form<G>(
         self,
         admit: impl FnOnce(F) -> Option<G>,
@@ -792,7 +767,6 @@ impl<F> CacheContract<F> {
         })
     }
 
-    /// The contract with its revision-gated form viewed through `view`.
     pub(crate) fn view_form<G>(&self, view: impl FnOnce(&F) -> G) -> CacheContract<G> {
         match self {
             Self::Legacy { cache } => CacheContract::Legacy { cache: *cache },
@@ -802,7 +776,6 @@ impl<F> CacheContract<F> {
 }
 
 impl RollingBallJetDerivative {
-    /// The derivative row with admitted vectors and angle.
     fn admit(self) -> Option<RollingBallJetDerivative<FiniteReal, FiniteVector3>> {
         let [first_limit, second_limit, center] =
             FiniteVector3::array([self.first_limit, self.second_limit, self.center])?;
@@ -829,8 +802,6 @@ impl RollingBallJetDerivative<FiniteReal, FiniteVector3> {
 }
 
 impl RollingBallJetSite {
-    /// The site with admitted points, angle and derivatives. The values are
-    /// refused before the first derivative, and each derivative in order.
     pub(super) fn admit(
         self,
     ) -> Result<RollingBallJetSite<FiniteReal, FiniteVector3, FinitePoint3>, &'static str> {
@@ -879,7 +850,6 @@ impl RollingBallJetStation<FiniteReal, FiniteVector3, FinitePoint3> {
 }
 
 impl TaperSurfaceKind {
-    /// The tail with an admitted draft vector and scalars.
     pub(super) fn admit(self) -> Option<TaperSurfaceKind<FiniteReal, FiniteVector3>> {
         Some(match self {
             Self::Standard {} => TaperSurfaceKind::Standard {},
@@ -962,7 +932,6 @@ impl TaperSurfaceKind<FiniteReal, FiniteVector3> {
 }
 
 impl LoftSubdataRow {
-    /// The row with admitted scalar pairs.
     fn admit(self) -> Option<LoftSubdataRow<FiniteReal>> {
         Some(LoftSubdataRow {
             parameters: FiniteReal::array(self.parameters)?,
@@ -985,8 +954,6 @@ impl LoftSubdataRow<FiniteReal> {
 }
 
 impl LoftSubdataTable {
-    /// The table with admitted rows. Admission keeps every row, so the rows
-    /// keep their shared column width.
     fn admit(self) -> Option<LoftSubdataTable<FiniteReal>> {
         Some(LoftSubdataTable {
             type_code: self.type_code,
@@ -1015,7 +982,6 @@ impl LoftSubdataTable<FiniteReal> {
 }
 
 impl LoftSubdata {
-    /// The subdata with admitted rows.
     pub(super) fn admit(self) -> Option<LoftSubdata<FiniteReal>> {
         Some(match self {
             Self::Type211 { dimensions, row } => LoftSubdata::Type211 {
@@ -1042,7 +1008,6 @@ impl LoftSubdata<FiniteReal> {
 }
 
 impl ClassicLoftProfileData {
-    /// The profile data with admitted subdata and direction.
     pub(super) fn admit(self) -> Option<ClassicLoftProfileData<FiniteReal, FiniteVector3>> {
         Some(ClassicLoftProfileData {
             surface: self.surface,
@@ -1071,7 +1036,6 @@ impl ClassicLoftProfileData<FiniteReal, FiniteVector3> {
 }
 
 impl LoftMemberForm {
-    /// The form with admitted bounds, subdata and direction.
     fn admit(self) -> Option<LoftMemberForm<FiniteReal, FiniteVector3>> {
         Some(match self {
             Self::Support {
@@ -1152,7 +1116,6 @@ impl LoftMemberForm<FiniteReal, FiniteVector3> {
 }
 
 impl LoftPathCurve {
-    /// The curve with admitted endpoints.
     pub(super) fn admit(self) -> Option<LoftPathCurve<FiniteReal>> {
         Some(LoftPathCurve {
             id: self.id,
@@ -1176,7 +1139,6 @@ impl LoftPathCurve<FiniteReal> {
 }
 
 impl LoftProfileMember {
-    /// The member with an admitted curve and form.
     pub(super) fn admit(self) -> Option<LoftProfileMember<FiniteReal, FiniteVector3>> {
         Some(LoftProfileMember {
             profile: self.profile.admit()?,
@@ -1197,7 +1159,6 @@ impl LoftProfileMember<FiniteReal, FiniteVector3> {
 }
 
 impl LoftPath {
-    /// The path with an admitted curve.
     pub(super) fn admit(self) -> Option<LoftPath<FiniteReal>> {
         Some(LoftPath {
             path: match self.path {
@@ -1223,7 +1184,6 @@ impl LoftPath<FiniteReal> {
 }
 
 impl LoftSectionEntry {
-    /// The entry with an admitted parameter, members and path.
     pub(super) fn admit(self) -> Option<LoftSectionEntry<FiniteReal, FiniteVector3>> {
         Some(LoftSectionEntry {
             parameter: FiniteReal::new(self.parameter)?,
@@ -1250,7 +1210,6 @@ impl LoftSectionEntry<FiniteReal, FiniteVector3> {
 }
 
 impl LoftRevisionForm {
-    /// The form with an admitted cache and discontinuities.
     pub(super) fn admit(self) -> Option<LoftRevisionForm<FiniteReal>> {
         Some(LoftRevisionForm {
             revision: self.revision,
@@ -1279,7 +1238,6 @@ impl LoftRevisionForm<FiniteReal> {
 }
 
 impl LoftSection {
-    /// The section with admitted entries.
     pub(super) fn admit(self) -> Option<LoftSection<FiniteReal, FiniteVector3>> {
         Some(LoftSection {
             entries: self
@@ -1302,7 +1260,6 @@ impl LoftSection<FiniteReal, FiniteVector3> {
 }
 
 impl LoftBridgeToken {
-    /// The token with an admitted double.
     pub(super) fn admit(self) -> Option<LoftBridgeToken<FiniteReal>> {
         Some(match self {
             Self::Boolean(value) => LoftBridgeToken::Boolean(value),
@@ -1329,7 +1286,6 @@ impl LoftBridgeToken<FiniteReal> {
 }
 
 impl G2BlendSide {
-    /// The side with an admitted direction.
     fn admit(self) -> Option<G2BlendSide<FiniteVector3>> {
         Some(G2BlendSide {
             label: self.label,
@@ -1356,7 +1312,6 @@ impl G2BlendSide<FiniteVector3> {
 }
 
 impl G2BlendFirstShape {
-    /// The shape with admitted coefficients and token.
     fn admit(self) -> Option<G2BlendFirstShape<FiniteReal>> {
         Some(match self {
             Self::Full { support } => G2BlendFirstShape::Full { support },
@@ -1402,7 +1357,6 @@ impl G2BlendFirstShape<FiniteReal> {
 }
 
 impl G2BlendConstruction {
-    /// The construction with admitted sides, shape, scalars and intervals.
     pub(super) fn admit(self) -> Option<G2BlendConstruction<FiniteReal, FiniteVector3>> {
         Some(G2BlendConstruction {
             first: self.first.admit()?,
@@ -1441,7 +1395,6 @@ impl G2BlendConstruction<FiniteReal, FiniteVector3> {
 }
 
 impl<S> RollingBallSupportSurface<S> {
-    /// The support with admitted parameter endpoints.
     fn admit(self) -> Option<RollingBallSupportSurface<S, FiniteReal>> {
         Some(RollingBallSupportSurface {
             surface: self.surface,
@@ -1462,7 +1415,6 @@ impl<S: Clone> RollingBallSupportSurface<S, FiniteReal> {
 }
 
 impl<C> RollingBallSupportCurve<C> {
-    /// The curve with admitted parameter endpoints.
     pub(super) fn admit(self) -> Option<RollingBallSupportCurve<C, FiniteReal>> {
         Some(RollingBallSupportCurve {
             curve: self.curve,
@@ -1483,8 +1435,6 @@ impl<C: Clone> RollingBallSupportCurve<C, FiniteReal> {
 }
 
 impl<S, C, P> RollingBallSide<S, C, P> {
-    /// The side with admitted support endpoints and location. The pcurve
-    /// fields carry their own admission.
     pub(super) fn admit(self) -> Option<RollingBallSide<S, C, P, FiniteReal, FinitePoint3>> {
         Some(RollingBallSide {
             support_kind: self.support_kind,
@@ -1521,7 +1471,6 @@ impl<S: Clone, C: Clone, P: Clone> RollingBallSide<S, C, P, FiniteReal, FinitePo
 }
 
 impl RollingBallThirdSide {
-    /// The third side with an admitted direction.
     fn admit(self) -> Option<RollingBallThirdSide<FiniteVector3>> {
         Some(RollingBallThirdSide {
             label: self.label,
@@ -1556,7 +1505,6 @@ impl RollingBallThirdSide<FiniteVector3> {
 }
 
 impl RollingBallRadiusSelector {
-    /// The selector with an admitted value.
     fn admit(self) -> Option<RollingBallRadiusSelector<FiniteReal>> {
         Some(match self {
             Self::None {} => RollingBallRadiusSelector::None {},
@@ -1579,7 +1527,6 @@ impl RollingBallRadiusSelector<FiniteReal> {
 }
 
 impl RollingBallConstruction {
-    /// The construction with admitted sides, scalars, cache and third side.
     pub(super) fn admit(
         self,
     ) -> Option<RollingBallConstruction<FiniteReal, FiniteVector3, FinitePoint3>> {
@@ -1634,7 +1581,6 @@ impl RollingBallConstruction<FiniteReal, FiniteVector3, FinitePoint3> {
 }
 
 impl VariableBlendInterpolationPoint {
-    /// The control with admitted scalars, location and normal.
     fn admit(
         self,
     ) -> Option<VariableBlendInterpolationPoint<FiniteReal, FiniteVector3, FinitePoint3>> {
@@ -1663,7 +1609,6 @@ impl VariableBlendInterpolationPoint<FiniteReal, FiniteVector3, FinitePoint3> {
 }
 
 impl VariableBlendTerminal {
-    /// The terminal with an admitted double.
     fn admit(self) -> Option<VariableBlendTerminal<FiniteReal>> {
         Some(match self {
             Self::Double(value) => VariableBlendTerminal::Double(FiniteReal::new(value)?),
@@ -1684,7 +1629,6 @@ impl VariableBlendTerminal<FiniteReal> {
 }
 
 impl VariableBlendValue {
-    /// The value with an admitted payload, recursively.
     pub(crate) fn admit(
         self,
     ) -> Option<VariableBlendValue<FiniteReal, FiniteVector3, FinitePoint3>> {
@@ -1709,7 +1653,6 @@ impl VariableBlendValue<FiniteReal, FiniteVector3, FinitePoint3> {
 }
 
 impl VariableBlendValuePayload {
-    /// The payload with admitted scalars and controls, recursively.
     fn admit(self) -> Option<VariableBlendValuePayload<FiniteReal, FiniteVector3, FinitePoint3>> {
         Some(match self {
             Self::TwoEnds {
@@ -1879,7 +1822,6 @@ impl VariableBlendValuePayload<FiniteReal, FiniteVector3, FinitePoint3> {
 }
 
 impl VariableBlendRadii {
-    /// The radius laws with admitted values.
     fn admit(self) -> Option<VariableBlendRadii<FiniteReal, FiniteVector3, FinitePoint3>> {
         Some(match self {
             Self::Single { value } => VariableBlendRadii::Single {
@@ -1910,7 +1852,6 @@ impl VariableBlendRadii<FiniteReal, FiniteVector3, FinitePoint3> {
 }
 
 impl VariableBlendCrossSection {
-    /// The clause with admitted parameters and radius law.
     fn admit(self) -> Option<VariableBlendCrossSection<FiniteReal, FiniteVector3, FinitePoint3>> {
         Some(match self {
             Self::Circular {} => VariableBlendCrossSection::Circular {},
@@ -1956,7 +1897,6 @@ impl VariableBlendCrossSection<FiniteReal, FiniteVector3, FinitePoint3> {
 }
 
 impl VariableBlendConstruction {
-    /// The construction with admitted sides, laws, scalars and cache.
     pub(super) fn admit(
         self,
     ) -> Option<VariableBlendConstruction<FiniteReal, FiniteVector3, FinitePoint3>> {
@@ -2037,7 +1977,6 @@ impl VariableBlendConstruction<FiniteReal, FiniteVector3, FinitePoint3> {
 }
 
 impl VertexBlendTwists {
-    /// The twists with admitted entries.
     fn admit(self) -> Option<VertexBlendTwists<FinitePoint3>> {
         Some(match self {
             Self::None {} => VertexBlendTwists::None {},
@@ -2066,7 +2005,6 @@ impl VertexBlendTwists<FinitePoint3> {
 }
 
 impl VertexBlendBoundaryGeometry {
-    /// The geometry with admitted scalars, points and vectors.
     fn admit(self) -> Option<VertexBlendBoundaryGeometry<FiniteReal, FiniteVector3, FinitePoint3>> {
         Some(match self {
             Self::Circle {
@@ -2194,7 +2132,6 @@ impl VertexBlendBoundary<FiniteReal, FiniteVector3, FinitePoint3> {
 }
 
 impl VertexBlendConstruction {
-    /// The construction with admitted boundaries.
     pub(super) fn admit(
         self,
     ) -> Option<VertexBlendConstruction<FiniteReal, FiniteVector3, FinitePoint3>> {
@@ -2229,7 +2166,6 @@ impl VertexBlendConstruction<FiniteReal, FiniteVector3, FinitePoint3> {
 }
 
 impl CompoundLoftScaleMember {
-    /// The member with admitted constraint data.
     fn admit(self) -> Option<CompoundLoftScaleMember<FiniteReal, FiniteVector3>> {
         Some(CompoundLoftScaleMember {
             type_code: self.type_code,
@@ -2252,7 +2188,6 @@ impl CompoundLoftScaleMember<FiniteReal, FiniteVector3> {
 }
 
 impl CompoundLoftScale {
-    /// The scale block with admitted members.
     fn admit(self) -> Option<CompoundLoftScale<FiniteReal, FiniteVector3>> {
         Some(CompoundLoftScale {
             members: self
@@ -2285,7 +2220,6 @@ impl CompoundLoftScale<FiniteReal, FiniteVector3> {
 }
 
 impl CompoundLoftDirection {
-    /// The direction with an admitted vector.
     pub(super) fn admit(self) -> Option<CompoundLoftDirection<FiniteVector3>> {
         Some(match self {
             Self::Vector { value } => CompoundLoftDirection::Vector {
@@ -2311,7 +2245,6 @@ impl CompoundLoftDirection<FiniteVector3> {
 }
 
 impl CompoundLoftTail {
-    /// The tail with admitted scale blocks, directions and interval.
     fn admit(self) -> Option<CompoundLoftTail<FiniteReal, FiniteVector3>> {
         Some(match self {
             Self::Six {
@@ -2411,8 +2344,6 @@ impl CompoundLoftTail<FiniteReal, FiniteVector3> {
 }
 
 impl<const CAPACITY: usize> CompoundLoftScales<CAPACITY> {
-    /// The scales with admitted members. Admission keeps every scale, so the
-    /// list stays within its capacity.
     fn admit(self) -> Option<CompoundLoftScales<CAPACITY, FiniteReal, FiniteVector3>> {
         Some(CompoundLoftScales(
             self.0
@@ -2432,7 +2363,6 @@ impl<const CAPACITY: usize> CompoundLoftScales<CAPACITY, FiniteReal, FiniteVecto
 }
 
 impl CompoundLoftConstruction {
-    /// The construction with admitted scales and tail.
     pub(super) fn admit(self) -> Option<CompoundLoftConstruction<FiniteReal, FiniteVector3>> {
         Some(CompoundLoftConstruction {
             scales: self.scales.admit()?,
@@ -2455,7 +2385,6 @@ impl CompoundLoftConstruction<FiniteReal, FiniteVector3> {
 }
 
 impl ScaledCompoundLoftShape {
-    /// The shape with admitted intervals and scalar arrays.
     fn admit(self) -> Option<ScaledCompoundLoftShape<FiniteReal>> {
         Some(match self {
             Self::Full {} => ScaledCompoundLoftShape::Full {},
@@ -2488,7 +2417,6 @@ impl ScaledCompoundLoftShape<FiniteReal> {
 }
 
 impl ScaledCompoundLoftBranch {
-    /// The branch with admitted scale blocks and directions.
     fn admit(self) -> Option<ScaledCompoundLoftBranch<FiniteReal, FiniteVector3>> {
         Some(match self {
             Self::ExtendedVector {
@@ -2558,7 +2486,6 @@ impl ScaledCompoundLoftBranch<FiniteReal, FiniteVector3> {
 }
 
 impl ScaledCompoundLoftConstruction {
-    /// The construction with admitted shape, scales, branch and vectors.
     pub(super) fn admit(self) -> Option<ScaledCompoundLoftConstruction<FiniteReal, FiniteVector3>> {
         Some(ScaledCompoundLoftConstruction {
             singularity: self.singularity,
@@ -2601,8 +2528,6 @@ impl ScaledCompoundLoftConstruction<FiniteReal, FiniteVector3> {
 }
 
 impl LawExpression {
-    /// The expression with admitted scalars, points and vectors, refused
-    /// past the law-expression depth limit.
     fn admit_at_depth(
         self,
         depth: usize,
@@ -2661,7 +2586,6 @@ impl LawExpression {
         })
     }
 
-    /// The expression with admitted scalars, points and vectors.
     pub(crate) fn admit(self) -> Option<LawExpression<FiniteReal, FiniteVector3, FinitePoint3>> {
         self.admit_at_depth(0)
     }
@@ -2717,9 +2641,6 @@ impl LawExpression<FiniteReal, FiniteVector3, FinitePoint3> {
 }
 
 impl LawFormula {
-    /// The formula with admitted variables. This is the one law walk: the
-    /// curve carrier `FiniteLawFormula` and the law, skin, net and sweep
-    /// surface admissions all refuse through it.
     pub(crate) fn admit(self) -> Option<LawFormula<FiniteReal, FiniteVector3, FinitePoint3>> {
         Some(match self {
             Self::Null {} => LawFormula::Null {},
@@ -2749,7 +2670,6 @@ impl LawFormula<FiniteReal, FiniteVector3, FinitePoint3> {
 }
 
 impl LawSurfaceTail {
-    /// The tail with admitted summaries and intervals.
     fn admit(self) -> Option<LawSurfaceTail<FiniteReal>> {
         Some(match self {
             Self::Full { cache } => LawSurfaceTail::Full { cache },
@@ -2812,8 +2732,6 @@ impl LawSurfaceTail<FiniteReal> {
 }
 
 impl LawSurfaceConstruction {
-    /// The construction with admitted intervals, laws, tail and
-    /// discontinuities.
     pub(super) fn admit(
         self,
     ) -> Option<LawSurfaceConstruction<FiniteReal, FiniteVector3, FinitePoint3>> {
@@ -2849,7 +2767,6 @@ impl LawSurfaceConstruction<FiniteReal, FiniteVector3, FinitePoint3> {
 }
 
 impl SkinSurfaceProfile {
-    /// The profile with admitted constraint data.
     fn admit(self) -> Option<SkinSurfaceProfile<FiniteReal, FiniteVector3>> {
         Some(SkinSurfaceProfile {
             type_code: self.type_code,
@@ -2872,7 +2789,6 @@ impl SkinSurfaceProfile<FiniteReal, FiniteVector3> {
 }
 
 impl SkinSurfaceLayout {
-    /// The layout with admitted profiles or subdata.
     fn admit(self) -> Option<SkinSurfaceLayout<FiniteReal, FiniteVector3>> {
         Some(match self {
             Self::Profiles {
@@ -2940,7 +2856,6 @@ impl SkinSurfaceLayout<FiniteReal, FiniteVector3> {
 }
 
 impl SkinSurfaceConstruction {
-    /// The construction with admitted layout, scalars, direction and law.
     pub(super) fn admit(
         self,
     ) -> Option<SkinSurfaceConstruction<FiniteReal, FiniteVector3, FinitePoint3>> {
@@ -2983,8 +2898,6 @@ impl SkinSurfaceConstruction<FiniteReal, FiniteVector3, FinitePoint3> {
 }
 
 impl NetSurfaceConstruction {
-    /// The construction with admitted sections, frame, laws and
-    /// discontinuities.
     pub(super) fn admit(
         self,
     ) -> Option<NetSurfaceConstruction<FiniteReal, FiniteVector3, FinitePoint3>> {
@@ -3024,7 +2937,6 @@ impl NetSurfaceConstruction<FiniteReal, FiniteVector3, FinitePoint3> {
 }
 
 impl SweepSurfaceLayout {
-    /// The layout with admitted frames, intervals, scalars and laws.
     fn admit(self) -> Option<SweepSurfaceLayout<FiniteReal, FiniteVector3, FinitePoint3>> {
         Some(match self {
             Self::ProfileFirst {
@@ -3318,7 +3230,6 @@ impl SweepSurfaceLayout<FiniteReal, FiniteVector3, FinitePoint3> {
 }
 
 impl SweepRevisionForm {
-    /// The form with admitted endpoints and cache.
     fn admit(self) -> Option<SweepRevisionForm<FiniteReal>> {
         Some(SweepRevisionForm {
             revision: self.revision,
@@ -3345,7 +3256,6 @@ impl SweepRevisionForm<FiniteReal> {
 }
 
 impl SweepSurfaceConstruction {
-    /// The construction with admitted cache, layout and discontinuities.
     pub(super) fn admit(
         self,
     ) -> Option<SweepSurfaceConstruction<FiniteReal, FiniteVector3, FinitePoint3>> {
@@ -3380,7 +3290,6 @@ impl SweepSurfaceConstruction<FiniteReal, FiniteVector3, FinitePoint3> {
 }
 
 impl CacheFirstCurveForm {
-    /// The form with admitted cache, bounds and solved range.
     pub(super) fn admit(self) -> Option<CacheFirstCurveForm<FiniteReal>> {
         Some(CacheFirstCurveForm {
             revision: self.revision,
@@ -3407,7 +3316,6 @@ impl CacheFirstCurveForm<FiniteReal> {
 }
 
 impl SpringSupport {
-    /// The support slot with admitted replacement ranges.
     fn admit(self) -> Option<SpringSupport<FiniteReal>> {
         Some(match self {
             Self::Surface(surface) => SpringSupport::Surface(surface),
@@ -3428,7 +3336,6 @@ impl SpringSupport<FiniteReal> {
 }
 
 impl SpringPcurve {
-    /// The pcurve slot with an admitted replacement range.
     fn admit(self) -> Option<SpringPcurve<FiniteReal>> {
         Some(match self {
             Self::Pcurve(pcurve) => SpringPcurve::Pcurve(pcurve),
@@ -3449,8 +3356,6 @@ impl SpringPcurve<FiniteReal> {
 }
 
 impl SpringLayout {
-    /// The layout with admitted replacement ranges, interval and
-    /// discontinuities, or admitted cache-first form.
     pub(super) fn admit(self) -> Option<SpringLayout<FiniteReal, ParameterInterval>> {
         Some(match self {
             Self::ContextFirst {
@@ -3513,7 +3418,6 @@ impl SpringLayout<FiniteReal, ParameterInterval> {
 }
 
 impl ProjectionTail {
-    /// The tail with an admitted range.
     pub(super) fn admit(self) -> Option<ProjectionTail<FiniteReal>> {
         Some(match self {
             Self::EarlyClose { flag } => ProjectionTail::EarlyClose { flag },
@@ -3550,7 +3454,6 @@ impl ProjectionTail<FiniteReal> {
 }
 
 impl DeformableCurveData {
-    /// The payload with admitted vectors, scalars and point.
     pub(super) fn admit(
         self,
     ) -> Option<DeformableCurveData<FiniteReal, FiniteVector3, FinitePoint3>> {
@@ -3633,7 +3536,6 @@ impl DeformableCurveData<FiniteReal, FiniteVector3, FinitePoint3> {
 }
 
 impl OffsetSide {
-    /// The side with an admitted normal or direction.
     pub(super) fn admit(self) -> Option<OffsetSide<FiniteVector3>> {
         Some(match self {
             Self::PlaneNormal { normal } => OffsetSide::PlaneNormal {
@@ -3664,7 +3566,6 @@ impl OffsetSide<FiniteVector3> {
 }
 
 impl CurveOffsetDistanceLaw {
-    /// The law with admitted distances and function-parameter map.
     fn admit(self) -> Option<CurveOffsetDistanceLaw<FiniteReal>> {
         Some(match self {
             Self::Linear {
@@ -3725,7 +3626,6 @@ impl CurveOffsetDistanceLaw<FiniteReal> {
 }
 
 impl CurveOffsetRange {
-    /// The range with an admitted distance law.
     pub(super) fn admit(self) -> Option<CurveOffsetRange<FiniteReal>> {
         Some(match self {
             Self::Uniform { parameter_range } => CurveOffsetRange::Uniform { parameter_range },

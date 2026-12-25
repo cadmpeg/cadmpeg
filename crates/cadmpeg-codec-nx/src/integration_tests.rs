@@ -86,7 +86,6 @@ fn decode(bytes: Vec<u8>) -> EditableDecodeResult {
     EditableDecodeResult::from(decode_prt(bytes))
 }
 
-/// Decode a part whose feature history holds one operation with `record`.
 #[track_caller]
 fn decode_single_operation(label: &str, record: Vec<u8>) -> cadmpeg_ir::codec::DecodeResult {
     let part = crate::test_support::test_om::composed_feature_history_payload(
@@ -271,8 +270,6 @@ fn legacy_cfb_catalogues_each_reachable_stream_in_a_disjoint_logical_span() {
     assert!(!result.source_fidelity().retained_records().is_empty());
 }
 
-/// The messages of the compound deviations of `bytes` at decode, after checking
-/// that inspection states the same ones.
 fn legacy_deviations(bytes: &[u8]) -> Vec<String> {
     let noncanonical = crate::loss::NxLossCode::ContainerNoncanonical.kind();
     let messages = |losses: &[cadmpeg_ir::report::loss::LossNote]| -> Vec<String> {
@@ -296,7 +293,6 @@ fn a_legacy_cfb_stream_with_a_deviating_chain_costs_a_loss() {
     const FAT: usize = 21 * 512;
     let canonical = legacy_cfb_with_two_streams();
     assert!(legacy_deviations(&canonical).is_empty());
-    // The last sector of the part stream, and the first of the other stream.
     for (sector, link, stream) in [
         (10, 0xffff_ffff_u32, "UG_PART/UG_PART"),
         (12, 0xffff_ffff, "UG_PART/Extra"),
@@ -842,7 +838,6 @@ fn detect_high_on_magic() {
         cadmpeg_test_support::detection::confidence(&NxCodec, b"PK\x03\x04 not nx"),
         Confidence::No
     );
-    // A Creo/Granite .prt shares the extension but not the magic.
     assert_eq!(
         cadmpeg_test_support::detection::confidence(&NxCodec, b"\xe0\x02\xff\xfeGRANITE"),
         Confidence::No

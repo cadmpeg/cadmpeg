@@ -15,10 +15,6 @@ use super::{driver, of_assembly};
 use crate::assembly::{read, Assembly, Constraint};
 use crate::loss::AlibreLossCode;
 
-/// An assembly with the parameters `Gap` of 7.5 mm, `Half`, which states the
-/// equation `half` and the value `value` in centimetres, and `Turn` of 0.5
-/// rad. The distance mate 40 states `Gap`, the distance mate 50 states
-/// `Half`, and the angle mate 60 states `Turn`. The table lists `Gap` alone.
 fn assembly(half: &str, value: &str) -> Assembly {
     let text = format!(
         "DATA;\
@@ -131,8 +127,6 @@ fn an_equation_of_a_constraint_that_does_not_translate_is_reported() {
     assert!(loss.message.contains("parameter Half"), "{}", loss.message);
 }
 
-/// The constraints state no joint, and two parameters hold one name: the
-/// second takes its record number and keeps its name as a setting.
 #[test]
 fn a_repeated_name_without_an_owner_takes_the_record_number() {
     let mut model = assembly("", "0.375");
@@ -159,8 +153,6 @@ fn a_repeated_name_without_an_owner_takes_the_record_number() {
     );
 }
 
-/// A distance whose parameter states a unitless real keeps its value and has
-/// no driver.
 #[test]
 fn a_parameter_of_another_quantity_drives_no_constraint() {
     let mut model = assembly("", "0.375");

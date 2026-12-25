@@ -108,7 +108,6 @@ fn validation_accepts_a_collection_with_an_unjoined_body() {
         .find(|frame| frame.entity_id == 117)
         .unwrap()
         .start;
-    // The second body names a wrapper that no record is.
     put_reference(&mut graph.bytes, second + mesh_body::WRAPPER_REFERENCE, 140);
     let feature = super::collection::parse_mesh_graph(&graph)
         .features

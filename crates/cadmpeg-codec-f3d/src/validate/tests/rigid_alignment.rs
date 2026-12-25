@@ -3,7 +3,6 @@
 
 use crate::validate::assembly::{rigid_alignment_scalars_hold, rigid_group_members_link};
 
-/// An owner-less rigid alignment holds only a zero angle and offset.
 #[test]
 fn rigid_alignment_without_owners_requires_zero_scalars() {
     use crate::records::feature::assembly::DesignAssemblyAlignment;
@@ -16,9 +15,6 @@ fn rigid_alignment_without_owners_requires_zero_scalars() {
     assert!(rigid_alignment_scalars_hold(&turned, false));
 }
 
-/// A rigid group's frame fixes its member count, so a group whose operands
-/// were read needs the members after its first two. A group whose operands
-/// were not read has no members to keep.
 #[test]
 fn rigid_group_frame_requires_its_further_members() {
     use crate::records::feature::assembly::{
@@ -97,8 +93,6 @@ fn rigid_group_frame_requires_its_further_members() {
     }
 }
 
-/// The locator type selects a rigid group's member locator, so each
-/// locator class tag passes the same checks.
 #[test]
 fn rigid_group_locator_version_mismatch_reports_a_scope_finding() {
     use crate::records::entity_header::{BaseTypeGuid, SegmentType, SegmentTypeData};
@@ -255,7 +249,6 @@ fn rigid_group_locator_version_mismatch_reports_a_scope_finding() {
             })
         };
         assert!(findings(&native).is_empty());
-        // A group of three members keeps every kind code.
         let mut group = native.clone();
         group.design_parameter_scopes[0]
             .try_edit(|draft| {

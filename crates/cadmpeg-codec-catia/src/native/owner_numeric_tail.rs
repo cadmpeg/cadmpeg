@@ -21,8 +21,6 @@ pub(crate) struct CatiaOwnerNumericTail {
 }
 
 impl CatiaOwnerNumericTail {
-    /// Builds a numeric tail whose binary64 box and binary32 bounds are finite
-    /// and strictly increasing along every axis.
     pub(crate) fn new(
         header: [u8; 5],
         lower: [f64; 2],
@@ -51,24 +49,19 @@ impl CatiaOwnerNumericTail {
         })
     }
 
-    /// Returns the five-byte class-specific header.
     #[cfg(test)]
     pub(crate) fn header(&self) -> [u8; 5] {
         self.header
     }
 
-    /// Returns the lower coordinate pair of the binary64 box.
     pub(crate) fn lower(&self) -> [f64; 2] {
         self.axes.map(IncreasingParameterInterval::lower)
     }
 
-    /// Returns the upper coordinate pair of the binary64 box.
     pub(crate) fn upper(&self) -> [f64; 2] {
         self.axes.map(IncreasingParameterInterval::upper)
     }
 
-    /// Returns the three binary32 bounds in serialization order. In an
-    /// all-compact owner these are the model-space X, Y, and Z bounds.
     pub(crate) fn bounds(&self) -> [[f32; 2]; 3] {
         self.bounds.map(|pair| pair.map(FiniteBinary32::get))
     }

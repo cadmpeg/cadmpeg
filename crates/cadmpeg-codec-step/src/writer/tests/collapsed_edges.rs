@@ -9,7 +9,6 @@ use cadmpeg_ir::CadIr;
 use crate::test_support::exchange::written_step;
 use crate::StepSchema;
 
-/// How the collapsed edge sits in the loop of [`cube_with_a_collapsed_edge`].
 #[derive(Clone, Copy, PartialEq)]
 enum Ring {
     /// After the coedge that arrives at its vertex, among the real edges.
@@ -33,8 +32,6 @@ enum Ring {
     CurvelessBare,
 }
 
-/// A loop of [`unit_cube`] with an edge collapsed to one of its corners, as
-/// a decoder adds one at a sphere's pole, placed as `ring` says.
 fn cube_with_a_collapsed_edge(ring_kind: Ring) -> CadIr {
     use cadmpeg_ir::geometry::analytic::PlaneSurface;
     use cadmpeg_ir::geometry::analytic::{CircleCurve, DegenerateCurve};
@@ -176,8 +173,6 @@ fn cube_with_a_collapsed_edge(ring_kind: Ring) -> CadIr {
         ring_kind,
         Ring::CurvelessOnItsVertex | Ring::CurvelessWithLength
     ) {
-        // The plane is moved to have its origin at the corner, so the pcurve
-        // point (0, 0) lifts to the corner.
         let face_id = source.geometry.loops[loop_index].face.clone();
         let surface_id = source
             .geometry
@@ -279,8 +274,6 @@ fn cube_with_a_collapsed_edge(ring_kind: Ring) -> CadIr {
     source
 }
 
-/// What the writer made of a model: its `ORIENTED_EDGE`, `ADVANCED_FACE`
-/// and `VERTEX_LOOP` records, and the losses it reported.
 #[derive(Debug, PartialEq)]
 struct Written {
     oriented_edges: usize,
@@ -303,18 +296,11 @@ fn written(source: &CadIr) -> Written {
     }
 }
 
-/// An edge collapsed to its one vertex is left out of its loop: the loop is
-/// continuous through that vertex, and a reader closes the surface's
-/// singular point in parameter space itself. A zero-length edge with a
-/// pcurve line at a sphere's pole makes the face invalid in `OpenCASCADE`.
-/// An edge on a collapsed curve between two different vertices is not that
-/// edge and stays.
 #[test]
 fn writer_leaves_an_edge_collapsed_to_one_vertex_out_of_its_loop() {
     let plain = written(&unit_cube().expect("unit cube fixture is admitted"));
     assert_eq!((plain.faces, plain.vertex_loops), (6, 0));
     assert!(plain.losses.is_empty(), "{:?}", plain.losses);
-    // The collapsed edge and its carrier are left out without a loss.
     assert_eq!(written(&cube_with_a_collapsed_edge(Ring::Beside)), plain);
     let kept = written(&cube_with_a_collapsed_edge(Ring::BetweenVertices));
     assert_ne!(
@@ -323,10 +309,6 @@ fn writer_leaves_an_edge_collapsed_to_one_vertex_out_of_its_loop() {
     );
 }
 
-/// An edge with no 3D curve whose pcurve stays at its one vertex is a
-/// collapsed edge: it is left out of its loop without a loss, as an edge on
-/// a degenerate curve is. Only the parameter range of its pcurve use is
-/// reported.
 #[test]
 fn writer_leaves_a_curveless_edge_whose_pcurve_stays_at_its_vertex_out_without_a_loss() {
     let plain = written(&unit_cube().expect("unit cube fixture is admitted"));
@@ -339,8 +321,6 @@ fn writer_leaves_a_curveless_edge_whose_pcurve_stays_at_its_vertex_out_without_a
     );
 }
 
-/// An edge with no 3D curve is reported as left out when its pcurve leaves
-/// its vertex, or when it has no pcurve: nothing shows that it has no length.
 #[test]
 fn writer_reports_a_curveless_edge_that_may_have_length() {
     let plain = written(&unit_cube().expect("unit cube fixture is admitted"));
@@ -363,9 +343,6 @@ fn writer_reports_a_curveless_edge_that_may_have_length() {
     }
 }
 
-/// A ring of collapsed edges alone, with no coedge geometry, is the point
-/// loop path: a `VERTEX_LOOP`, its four edges become none, and the face is
-/// still written.
 #[test]
 fn writer_writes_a_ring_of_bare_collapsed_edges_as_a_vertex_loop() {
     let plain = written(&unit_cube().expect("unit cube fixture is admitted"));
@@ -376,9 +353,6 @@ fn writer_writes_a_ring_of_bare_collapsed_edges_as_a_vertex_loop() {
     );
 }
 
-/// A ring of collapsed edges alone whose coedges carry pcurves is not a
-/// point loop, and keeps its edges: they are all the loop has, and without
-/// them the face would have no bound.
 #[test]
 fn writer_keeps_a_ring_of_collapsed_edges_with_pcurves() {
     let plain = written(&unit_cube().expect("unit cube fixture is admitted"));
@@ -389,8 +363,6 @@ fn writer_keeps_a_ring_of_collapsed_edges_with_pcurves() {
     );
 }
 
-/// A closed edge on a circle starts and ends at one vertex but has extent,
-/// so a collapsed edge beside it is still left out.
 #[test]
 fn writer_leaves_a_collapsed_edge_out_beside_a_closed_circle() {
     let plain = written(&unit_cube().expect("unit cube fixture is admitted"));
@@ -401,7 +373,6 @@ fn writer_leaves_a_collapsed_edge_out_beside_a_closed_circle() {
     );
 }
 
-/// Where [`cube_with_a_seam_ring`] puts its ring, and what its pole edge is.
 #[derive(Clone, Copy, PartialEq)]
 enum SeamRing {
     /// The ring replaces the face's only loop.
@@ -416,11 +387,6 @@ enum SeamRing {
     BesideALoopWithALongPole,
 }
 
-/// A ring of [`unit_cube`] that runs from one corner to another along a seam
-/// edge, through an edge with no 3D curve at the far corner, and back along
-/// the seam, as `OpenCASCADE` bounds a sphere face at its pole. The face's
-/// plane is moved to have its origin at that corner, and the pole edge's
-/// pcurve stays at the origin, so it lifts to the corner.
 fn cube_with_a_seam_ring(case: SeamRing) -> CadIr {
     use cadmpeg_ir::geometry::analytic::PlaneSurface;
     use cadmpeg_ir::geometry::pcurve::{
@@ -608,9 +574,6 @@ fn cube_with_a_seam_ring(case: SeamRing) -> CadIr {
     source
 }
 
-/// Beside another bound, a ring of only a seam and a collapsed edge bounds
-/// no area: it is written as a `VERTEX_LOOP` at the pole, with no seam. Only
-/// the parameter range of the pole's pcurve use is reported.
 #[test]
 fn writer_writes_a_seam_ring_beside_another_bound_as_a_vertex_loop() {
     let plain = written(&unit_cube().expect("unit cube fixture is admitted"));
@@ -625,8 +588,6 @@ fn writer_writes_a_seam_ring_beside_another_bound_as_a_vertex_loop() {
     );
 }
 
-/// As a face's only bound, the seam ring keeps its seam edges. The same
-/// holds when the face's other loop is not written.
 #[test]
 fn writer_keeps_a_seam_ring_that_is_the_only_bound() {
     let plain = written(&unit_cube().expect("unit cube fixture is admitted"));
@@ -640,8 +601,6 @@ fn writer_keeps_a_seam_ring_that_is_the_only_bound() {
     assert!(unwritable.oriented_edges >= 2);
 }
 
-/// An edge with no 3D curve whose pcurve has length on the face is not a
-/// pole: the ring keeps its seam, and the edge is reported as left out.
 #[test]
 fn writer_keeps_a_seam_ring_whose_curveless_edge_has_length() {
     let long = written(&cube_with_a_seam_ring(SeamRing::BesideALoopWithALongPole));

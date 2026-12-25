@@ -87,7 +87,6 @@ fn exact_legacy_mirror_scope_count(
     ))
 }
 
-/// The seed group among the construction groups of one Mirror scope.
 fn mirror_seed_group<'a>(
     kind: &crate::records::feature::scope::DesignFeatureKind,
     scope_groups: &[&'a crate::records::topology::construction::DesignConstructionOperandGroup],
@@ -108,7 +107,6 @@ fn mirror_seed_group<'a>(
     }
 }
 
-/// Count matching records without retaining the input-sized run.
 enum UniqueMatch<T> {
     Zero,
     One(T),
@@ -123,8 +121,6 @@ fn unique_match<I: Iterator>(mut items: I) -> UniqueMatch<I::Item> {
     }
 }
 
-/// Join a Mirror scope's two operand groups and fixed parameters with either a
-/// referenced `WorkPlane` or a persistent plane-face selection.
 pub(crate) fn bind_mirror_constructions(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     scan: &ContainerScan,
@@ -338,8 +334,6 @@ pub(crate) fn bind_mirror_constructions(
     Ok(())
 }
 
-/// Read the Combine setting of every Mirror scope with a construction from
-/// its settings record.
 pub(crate) fn bind_mirror_combine(
     scan: &ContainerScan,
     scopes: &mut [DesignParameterScope],
@@ -370,9 +364,6 @@ pub(crate) fn bind_mirror_combine(
     Ok(())
 }
 
-/// The Combine setting in the settings record that the first reference of a
-/// Mirror scope names. The record repeats the stitch-tolerance owner and the
-/// plane group of the scope.
 fn mirror_combine(
     bytes: &[u8],
     records: &IndexedRecordOffsets,

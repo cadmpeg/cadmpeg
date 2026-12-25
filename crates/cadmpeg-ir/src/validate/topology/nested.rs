@@ -11,7 +11,6 @@ use crate::validate::geometry_consistency::check_edge_endpoint_consistency;
 use crate::validate::identity_order::check_identity_and_order;
 use crate::validate::referential_integrity::check_typed_references;
 
-/// The rules a nest check runs on a topology.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(in crate::validate) enum NestRules {
     /// The rules a decoder's reading of one body passes: coedge pairing, shell
@@ -43,7 +42,6 @@ pub(in crate::validate) fn check(
     check_with_schedule(ctx, document, topology, closed, rules, None)
 }
 
-/// [`check`] with an optional execution schedule for `NestRules::All`.
 pub(in crate::validate) fn check_with_schedule(
     ctx: &DecodeContext<'_>,
     document: NativeView<'_>,

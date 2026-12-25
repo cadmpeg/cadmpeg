@@ -23,8 +23,6 @@ fn distance(
     }
 }
 
-/// A new-body distance Extrude without indexed parameters whose fixed lanes
-/// are `fixed`.
 fn fixed_extrude(
     extent: DesignExtrudeExtent,
     fixed: DesignFixedExtrudeParameters,
@@ -99,8 +97,6 @@ fn geometry_depth_does_not_require_omitted_extrude_face_groups() {
     });
 }
 
-/// Fixed first-side and second-side distance lanes carry a two-sided distance
-/// Extrude. Without the second-side lane the extent has no second distance.
 #[test]
 fn two_sided_distance_extrude_accepts_fixed_distance_lanes() {
     let lanes = |against_distance| DesignFixedExtrudeParameters {
@@ -122,8 +118,6 @@ fn two_sided_distance_extrude_accepts_fixed_distance_lanes() {
     )));
 }
 
-/// Give the scope of `native` a `ProfileOffset` parameter whose owner is at
-/// record 17.
 fn own_profile_offset(native: &mut crate::native::F3dNative) {
     use crate::records::{
         identity::RecordedValue,
@@ -175,8 +169,6 @@ fn own_profile_offset(native: &mut crate::native::F3dNative) {
     );
 }
 
-/// An offset-start distance Extrude whose start-offset lane is also the
-/// `ProfileOffset` parameter owner has one start-offset carrier.
 #[test]
 fn offset_start_lane_that_is_also_the_parameter_owner_counts_once() {
     let lane = |record_index| DesignFixedExtrudeScalar {
@@ -343,7 +335,6 @@ fn a_new_body_distance_extrude_can_store_a_selected_face_start_without_a_group()
         native
     };
     assert!(!conflicts(&native(DesignExtrudeOperation::NewBody, true)));
-    // Other operations still need the start group, and the offset stays required.
     assert!(conflicts(&native(DesignExtrudeOperation::Join, true)));
     assert!(conflicts(&native(DesignExtrudeOperation::NewBody, false)));
 }
@@ -422,7 +413,6 @@ fn a_one_sided_face_target_can_lack_only_its_termination_group() {
         [Some(Start), Some(Termination)].into_iter()
     ));
     assert!(!lacks(OneSidedToFace, &[Start], [Some(Start)].into_iter()));
-    // Two-sided face targets keep their termination rule.
     assert!(!lacks(
         TwoSidedToFaces,
         &[Termination, Termination],
@@ -459,7 +449,6 @@ fn localized_extrude_scopes_validate_by_canonical_name_frame_length() {
             draft.reference_count_offset = 392;
             draft.reference_members = ReferenceRun::unlocated((101..=113).collect());
             draft.layout_fixture_references();
-            // Canonical class 357 length is 538; "Extrudieren" adds 8 UTF-16 bytes.
             draft.frame_length = 546;
             draft.paired_byte_offset = 646;
             draft.feature_ordinal_offset = draft.kind_offset + 22;
@@ -504,7 +493,6 @@ fn localized_extrude_scopes_validate_by_canonical_name_frame_length() {
     assert!(findings.is_empty(), "{findings:?}");
 }
 
-/// A legacy prologue that stores its operation at the frame offset `operation`.
 fn legacy_shifted(
     operation: u64,
     direction_face_extend_values: [u32; 2],
@@ -534,8 +522,6 @@ fn legacy_shifted(
 
 const FRAME_START: u64 = 100;
 
-/// Whether the native check accepts an Extrude scope of these classes that
-/// stores `prologue` and a table of `references` at the offset `reference_count`.
 fn frame_is_valid(
     [class_tag, paired_class_tag]: [&str; 2],
     reference_count: u64,

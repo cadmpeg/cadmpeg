@@ -10,7 +10,6 @@ use cadmpeg_core::decode::View;
 use super::{write_index, Encoding, StringKind, TransmitStopReason as Stop};
 use crate::records::DataType;
 
-/// Which little-endian form a stream has.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum LittleEndianForm {
     /// `parasolid.md` §1.1.
@@ -20,7 +19,6 @@ pub(crate) enum LittleEndianForm {
 }
 
 impl LittleEndianForm {
-    /// The first byte of a stream of this form.
     pub(crate) const fn signature(self) -> u8 {
         match self {
             Self::Bare => b'B',
@@ -29,7 +27,6 @@ impl LittleEndianForm {
     }
 }
 
-/// A little-endian transmit stream.
 pub(crate) struct LittleEndian<'a> {
     pub(crate) view: View<'a>,
     form: LittleEndianForm,

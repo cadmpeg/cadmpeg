@@ -391,7 +391,6 @@ pub(in super::super) struct RevolvedSectionCircle {
 }
 
 impl RevolvedSectionCircle {
-    /// Whether the circle leaves its section point to the side of `direction`.
     pub(super) fn leaves_along(&self, direction: Vector3) -> bool {
         self.axis.cross(self.ref_direction).dot(direction) > 0.0
     }
@@ -1813,7 +1812,6 @@ fn sampled_sweep_circle_range_impl(
 
 const EPS_HOLE_GENERATOR_RADIUS: f64 = 1.0e-9;
 
-/// The generator line of the hole curve `curve_id`, whose record is at `offset`.
 fn hole_generator(
     (curve_id, offset): (u32, usize),
     patches: &[CylinderPatch; 2],

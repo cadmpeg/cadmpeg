@@ -91,8 +91,6 @@ fn presentation_frame_with_the_driven_text_style_states_its_parameter_driven() {
     let stream = crate::ids::native_stream(&parameter.id).unwrap();
     let parameters =
         std::collections::HashMap::from([((stream, parameter.record_index), &parameter)]);
-    // The property block, the 129-byte linear measurement, then the text
-    // frame's style byte, four style values, its byte and its zero byte.
     let driven = |properties: &[u8], style: u8, marker: u8, governing: u32| {
         let mut bytes = properties.to_vec();
         bytes.extend([0; 129]);

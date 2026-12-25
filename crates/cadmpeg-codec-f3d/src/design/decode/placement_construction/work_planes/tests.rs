@@ -3,7 +3,6 @@
 use crate::test_support::zip_fixture::design_stream_archive;
 use cadmpeg_core::serde_erase::json;
 
-/// Binding leaves the work plane without a frame and charges one loss.
 #[track_caller]
 fn assert_frame_unbound(
     scope: &mut crate::records::feature::scope::DesignParameterScope,
@@ -308,7 +307,6 @@ fn feature_names(
 
 type WorkPlaneTestSpec<'a> = (&'a str, u64, u64, [u8; 2], u8, &'a str);
 
-/// The property block written at offset 20 and the offset of the entity ID.
 type PlaneEntityForm = (&'static [u8], usize);
 
 const WITHOUT_PROPERTIES: PlaneEntityForm = (&[0], 130);
@@ -452,8 +450,6 @@ fn work_plane_feature_name_reads_the_entity_id_after_the_property_block() {
     }
 }
 
-/// A version-0 plane entity stores the reference of its scope behind the
-/// property block, the upper display corner, an ordinal, and five zero bytes.
 #[test]
 fn a_plane_entity_without_an_id_references_its_work_plane_scope() {
     let frame = |zero_byte: u8, marked: bool| {
@@ -696,7 +692,6 @@ fn work_plane_feature_name_rejects_corrupt_marker_safely() {
     });
 }
 
-/// The work plane scope at record 407 of `stream`, whose name the bind reads.
 fn named_plane_scope(stream: &str) -> crate::records::feature::scope::DesignParameterScope {
     let mut scope = crate::test_support::work_plane::scope_referencing(&[73]);
     scope.id = format!("f3d:{stream}:design-parameter-scope#407");
@@ -729,7 +724,6 @@ fn work_plane_bind_feature_names_handles_metadata_mismatch_without_failing() {
     bulk.extend_from_slice(&[0, 0, 0, 1]);
     crate::test_support::lp_utf16(&mut bulk, "Typed Plane");
 
-    // Register with a mismatched base GUID
     let meta_bytes = design_metastream_with_records(
         &[(
             super::WORK_PLANE_FEATURE_NAME_TYPE_GUID,
@@ -764,17 +758,14 @@ fn work_plane_bind_feature_names_reports_undecoded_loss_on_corrupt_entry() {
     write_synthetic_manifests(&mut zip, stored);
     zip.start_file(stream, stored).unwrap();
     zip.write_all(b"short").unwrap();
-    // Missing MetaStream causes decode_constructed_plane_entities to fail or skip
     let archive = zip.finish().unwrap().into_inner();
 
     with_scan(&archive, |scan| {
         let mut scope = named_plane_scope(stream);
         let losses = super::bind_constructed_planes(scan, std::slice::from_mut(&mut scope), &[]);
-        // With missing MetaStream, metadata_for_bulk_stream returns Ok(None), so no failure
         assert!(losses.is_empty());
     });
 
-    // An archive with duplicate plane entity registration to cause typed_primary_frames to fail
     let mut bulk = Vec::new();
     crate::test_support::lp_ascii(&mut bulk, "256");
     bulk.extend_from_slice(&406u64.to_le_bytes());
@@ -889,8 +880,6 @@ fn a_scope_explicit_sketch_at_a_work_plane_origin_measures_from_the_foot() {
         .value
         .rows();
     let scope = scope(&placement);
-    // The sketch shares the plane's origin and normal and turns its in-plane
-    // axes by a quarter turn.
     let mut turned = plane;
     for row in &mut turned {
         let (x, y) = (row[0], row[1]);
