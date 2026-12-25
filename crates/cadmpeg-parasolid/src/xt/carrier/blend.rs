@@ -4951,6 +4951,8 @@ pub fn analytic_surface_offset(support: &SurfaceGeometry, offset: &SurfaceGeomet
             support_center == offset_center
                 && support_axis == offset_axis
                 && support_ref == offset_ref
+                && torus_surface.parameter_frame_reversed()
+                    == torus_surface_2.parameter_frame_reversed()
                 && support_major.to_bits() == offset_major.to_bits()
                 && support_minor.signum().to_bits() == offset_minor.signum().to_bits()
                 && support_major > support_minor.abs()
@@ -4959,7 +4961,9 @@ pub fn analytic_surface_offset(support: &SurfaceGeometry, offset: &SurfaceGeomet
         {
             let support_minor = torus_surface.minor_radius().get();
             let offset_minor = torus_surface_2.minor_radius().get();
-            Some((offset_minor - support_minor) * support_minor.signum())
+            let inward = (support_minor < 0.0) != torus_surface.parameter_frame_reversed();
+            let growth = offset_minor - support_minor;
+            Some(if inward { -growth } else { growth })
         }
         _ => None,
     }
