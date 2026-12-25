@@ -6,7 +6,7 @@ use std::io::Cursor;
 use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeError, EncodeInput, Encoder};
 use cadmpeg_ir::codec::{Codec, DecodeOptions, DecodeResult};
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
+use cadmpeg_ir::ids::{BodyId, OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::products::{
     ExternalDocument, Occurrence, ProductDefinition, ProductDefinitionKind, Storage,
 };
@@ -230,8 +230,8 @@ fn a_suppressed_component_is_omitted_and_charged() {
     ir.model.product_definitions.clear();
     let bodies: Vec<_> = ir.geometry.bodies.iter().map(|body| &body.id).collect();
     let [shown, spare] = [bodies[0].clone(), bodies[1].clone()];
-    for (name, body, x) in [("shown", shown, 0.0), ("spare", spare.clone(), 40.0)] {
-        let part = part_definition(&format!("test:model:product#{name}"), vec![body]);
+    for (name, body, x) in [("shown", &shown, 0.0), ("spare", &spare, 40.0)] {
+        let part = part_definition(&format!("test:model:product#{name}"), vec![body.clone()]);
         let occurrence = placed(name, &part.id, x);
         ir.model.product_definitions.push(part);
         place(&mut ir, None, occurrence);
@@ -243,22 +243,23 @@ fn a_suppressed_component_is_omitted_and_charged() {
             .sum::<usize>();
         (ir.geometry.bodies.len(), owned, ir.model.occurrences.len())
     };
-    let written = |ir: &CadIr| {
+    let written = |ir: &CadIr, omitted: Option<&BodyId>| {
         let (bytes, report) = write(ir).unwrap();
         let states = |code: XtLossCode, text: &str| {
             let mut losses = report.losses.iter();
             losses.any(|loss| loss.code == code.kind() && loss.message.contains(text))
         };
         let occurrence = states(XtLossCode::WriterOccurrenceOmitted, "it is suppressed");
-        let body = states(XtLossCode::WriterBodyOmitted, spare.as_str());
-        assert_eq!(occurrence, body);
-        (bodies(read(&bytes).ir()), body)
+        let body = omitted.map_or("", |body| body.as_str());
+        let body = states(XtLossCode::WriterBodyOmitted, body);
+        assert_eq!([occurrence, body], [omitted.is_some(); 2]);
+        bodies(read(&bytes).ir())
     };
-    assert_eq!(written(&ir), ((2, 2, 2), false));
+    assert_eq!(written(&ir, None), (2, 2, 2));
     ir.model.occurrences[1].suppressed = Some(true);
-    assert_eq!(written(&ir), ((1, 1, 1), true));
+    assert_eq!(written(&ir, Some(&spare)), (1, 1, 1));
     ir.model.occurrences[0].suppressed = Some(true);
-    assert_eq!(written(&ir), ((0, 0, 0), true));
+    assert_eq!(written(&ir, Some(&shown)), (0, 0, 0));
 }
 
 /// The override that one placement of an assembly states for a component
