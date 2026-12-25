@@ -408,7 +408,7 @@ fn a_mirror_plane_that_is_not_bound_is_the_stored_frame_of_its_selection() {
             ])
             .stated();
         assert_eq!(
-            stated.noted(F3dLossCode::FeatureMirrorPlaneFrameAssumed),
+            stated.noted(F3dLossCode::FeatureMirrorPlaneStoredFrameAssumed),
             expected.is_some()
         );
         assert_eq!(

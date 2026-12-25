@@ -871,7 +871,7 @@ fn stored_plane_frame(
     };
     let plane = placed(frame, placement)?;
     source.assume(
-        F3dLossCode::FeatureMirrorPlaneFrameAssumed,
+        F3dLossCode::FeatureMirrorPlaneStoredFrameAssumed,
         "the plane selection of the mirror binds no plane that is read; the plane is the frame that the selection stores, which is assumed to be that of the plane at the mirror",
     );
     if elsewhere && placement.is_none() {
