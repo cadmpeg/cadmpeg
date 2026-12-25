@@ -2744,6 +2744,7 @@ Parsed by:
 | 123 | 8 | `unit_second` | `f64` | little | spec | f64 `1` at +123 · value `1.0` |
 | 131 | 8 | `unit_third` | `f64` | little | spec | f64 `1` at +131 · value `1.0` |
 | 160 | 16 | `flags_lead` | `bytes[16]` | little | spec | the sixteen bytes `01 00 00 00 00 00 00 00 00 00 00 00 01 00 00 00` at +160 · value `[1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0]` |
+| 188 | 4 | `merge` | `u32` | little | spec | `0` for a result of its own, `1` or `2` for a join. |
 | 192 | 9 | `flags_tail` | `bytes[9]` | little | spec | the nine bytes `01 01 01 01 01 00 00 00 00` at +192 · value `[1, 1, 1, 1, 1, 0, 0, 0, 0]` |
 
 Unstated regions:
@@ -2755,7 +2756,7 @@ Unstated regions:
 - `64..72` (8 B): The two u32 words at +64; their meaning is open item DR-1191.
 - `96..99` (3 B): The three bytes at +96; their meaning is open item DR-1191.
 - `139..160` (21 B): The 21 bytes at +139; their meaning is open item DR-1191.
-- `176..192` (16 B): The sixteen bytes at +176; their meaning is open item DR-1191.
+- `176..188` (12 B): The twelve bytes at +176; their meaning is open item DR-1191.
 
 ## `axis_tail_version_15000_prefix`
 

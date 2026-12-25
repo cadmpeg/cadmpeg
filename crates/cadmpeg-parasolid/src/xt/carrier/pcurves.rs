@@ -83,11 +83,17 @@ pub fn endpoint_witness_for_candidate(
         })
 }
 
+/// Return the parameter domain of one spline pcurve carrier.
 pub(crate) fn pcurve_parameter_range(geometry: &PcurveGeometry) -> Option<[f64; 2]> {
     let PcurveGeometry::Nurbs { nurbs } = geometry else {
         return None;
     };
-    ordered_parameter_range([*nurbs.knots().first()?, *nurbs.knots().last()?])
+    cadmpeg_ir::eval::nurbs_pcurve_parameter_domain(
+        nurbs.degree(),
+        nurbs.knots(),
+        nurbs.pole_rows().count(),
+    )
+    .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints)
 }
 
 pub(crate) fn ordered_parameter_range(mut range: [f64; 2]) -> Option<[f64; 2]> {

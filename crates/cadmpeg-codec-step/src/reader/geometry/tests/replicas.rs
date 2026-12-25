@@ -152,6 +152,46 @@ fn placement_reference_is_projected_and_angular_trims_use_context_units() {
 }
 
 #[test]
+fn trims_of_a_line_with_an_invalid_vector_length_report_the_line_once() {
+    let result = decode_inline(
+        "#1=(LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.CENTI.,.METRE.));
+#2=(NAMED_UNIT(*) PLANE_ANGLE_UNIT() SI_UNIT($,.RADIAN.));
+#5=(GEOMETRIC_REPRESENTATION_CONTEXT(3) GLOBAL_UNIT_ASSIGNED_CONTEXT((#1,#2)) REPRESENTATION_CONTEXT('model','3D'));
+#10=CARTESIAN_POINT('',(0.,0.,0.));
+#11=DIRECTION('',(1.,0.,0.));
+#12=VECTOR('',#11,-1.);
+#14=LINE('',#10,#12);
+#15=TRIMMED_CURVE('',#14,(PARAMETER_VALUE(0.)),(PARAMETER_VALUE(2.)),.T.,.PARAMETER.);
+#16=TRIMMED_CURVE('',#14,(PARAMETER_VALUE(2.)),(PARAMETER_VALUE(3.)),.T.,.PARAMETER.);
+#17=GEOMETRIC_CURVE_SET('',(#15,#16));
+#18=SHAPE_REPRESENTATION('',(#17),#5);",
+    );
+    let ranges = result
+        .ir()
+        .geometry
+        .procedural_curves
+        .iter()
+        .filter_map(|curve| match curve.definition() {
+            cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition::Subset(subset) => {
+                Some(subset.parameter_range().endpoints())
+            }
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(ranges, [[0.0, 20.0], [20.0, 30.0]]);
+    let unresolved = result
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| {
+            loss.message
+                .contains("LINE #14 parameter scale did not resolve")
+        })
+        .count();
+    assert_eq!(unresolved, 1);
+}
+
+#[test]
 fn omitted_placement_reference_uses_the_first_projected_axis() {
     let result = decode_inline(
         "#1=CARTESIAN_POINT('',(0.,0.,0.));

@@ -173,7 +173,7 @@ fn writes_alone(
     match stage {
         Stage::Brep => {
             let attributes = attributes::AttributeIndex::new(&target, &native);
-            encode_brep(ctx, &target, &native, &attributes).is_ok()
+            encode_brep(&target, &native, &attributes).is_ok()
         }
         Stage::Design | Stage::NeutralDesign | Stage::Terminal => attempt(
             ctx,
@@ -195,7 +195,6 @@ fn writes_alone(
 }
 
 fn encode_brep(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     target: &CadIr,
     native: &crate::native::F3dNative,
     attributes: &attributes::AttributeIndex<'_>,
@@ -203,7 +202,7 @@ fn encode_brep(
     validate_source_less_procedural_carriers(target)?;
     validate_source_less_topology_tolerances(target, native)?;
     validate_source_less_auxiliary_geometry(target)?;
-    encode_smbh(target, native, attributes, ctx)
+    encode_smbh(target, native, attributes)
 }
 
 struct AttemptForm<'a> {
@@ -324,7 +323,7 @@ fn attempt(
         {
             return Err(Failure::unwritable(Stage::Brep, unwritable));
         }
-        encode_brep(ctx, target, &native, &attributes)
+        encode_brep(target, &native, &attributes)
     };
     let smbh = match brep {
         Ok(smbh) => smbh,
@@ -381,7 +380,7 @@ fn attempt(
         let snapshot = if body_less {
             None
         } else {
-            Some(snapshot_stream(ctx, target, &native).map_err(Failure::neutral_design)?)
+            Some(snapshot_stream(target, &native).map_err(Failure::neutral_design)?)
         };
         let (members, configurations) = design
             .archive(
@@ -664,7 +663,6 @@ struct Attempted {
 }
 
 fn snapshot_stream(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     target: &CadIr,
     native: &crate::native::F3dNative,
 ) -> Result<Vec<u8>, CodecError> {
@@ -677,7 +675,7 @@ fn snapshot_stream(
     });
     let attributes =
         attributes::AttributeIndex::new(target, &unnamed).with_body_keys(target, |_| -1);
-    design::history::snapshot(&encode_brep(ctx, target, &unnamed, &attributes)?)
+    design::history::snapshot(&encode_brep(target, &unnamed, &attributes)?)
 }
 
 fn appearance_losses(target: &CadIr) -> Vec<LossNote> {
