@@ -321,8 +321,8 @@ fn validate_gui_string_list(
 ) -> Result<(), CodecError> {
     flat_gui_records(root, property_name, "StringList", "value", |value| {
         !value.has_tag_name("String") || value.attribute("value").is_none()
-    })?;
-    Ok(())
+    })
+    .map(drop)
 }
 
 fn validate_gui_integer_list(
