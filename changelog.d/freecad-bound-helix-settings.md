@@ -1,0 +1,1 @@
+Formats: a `SegmentLength` or `Tolerance` of a FreeCAD helix that an expression binds is now a parameter with that expression, and the helix names it. Before, the helix kept the saved number and the report had a `parameter.binding-unheld` loss. No saved number changes.
