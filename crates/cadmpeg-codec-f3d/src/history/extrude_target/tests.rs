@@ -6,16 +6,16 @@ use crate::history::face_operand_history::{
     bind_historical_face_operand_candidates, FaceOperandCaches, FaceOperandTransition,
 };
 use crate::history::fallback_face::Withdrawals;
-use crate::history_records::fast_map::FastMap;
-use crate::history_records::{
+use crate::test_support::extrusion::{extrusion, travel};
+use cadmpeg_core::serde_erase::json;
+use cadmpeg_f3d_native::history_records::fast_map::FastMap;
+use cadmpeg_f3d_native::history_records::{
     AsmDeltaState, AsmEntityVersion, AsmHistoricalCarrierBinding, AsmHistoricalFaceSense,
     HeldTopologies,
 };
-use crate::records::dimensions::DesignRecipeReference;
-use crate::records::feature::extrude::DesignExtrudeOperation;
-use crate::records::feature::scope::DesignParameterScope;
-use crate::test_support::extrusion::{extrusion, travel};
-use cadmpeg_core::serde_erase::json;
+use cadmpeg_f3d_native::records::dimensions::DesignRecipeReference;
+use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 use cadmpeg_ir::design::ids::SketchId;
 
 mod across_travel;
@@ -39,11 +39,12 @@ pub(super) fn fixture() -> (
     DesignConstructionOperandGroup,
     DesignFaceOperand,
 ) {
-    let mut scope = DesignParameterScope::empty(
+    let mut scope = DesignParameterScope::try_empty(
         "f3d:test:scope#1424",
-        crate::records::feature::scope::DesignFeatureKind::Extrude,
+        cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Extrude,
         1424,
-    );
+    )
+    .unwrap();
     scope
         .try_edit(|draft| {
             draft.history_state_id = Some(22);
@@ -77,17 +78,17 @@ pub(super) fn fixture() -> (
         token_offset: 0,
         design_reference: 305,
         design_reference_offset: 0,
-        candidate_faces: vec![crate::ids::brep_face_id(3484)],
+        candidate_faces: vec![cadmpeg_f3d_native::ids::brep_face_id(3484)],
         candidate_edges: Vec::new(),
         alternate_selector_faces: Vec::new(),
         alternate_selector_edges: Vec::new(),
         operand_offset: None,
     }];
     operand.candidate_faces = vec![
-        crate::ids::brep_face_id(3465),
-        crate::ids::brep_face_id(3484),
+        cadmpeg_f3d_native::ids::brep_face_id(3465),
+        cadmpeg_f3d_native::ids::brep_face_id(3484),
     ];
-    operand.preceding_candidate_faces = vec![crate::ids::brep_face_id(3465)];
+    operand.preceding_candidate_faces = vec![cadmpeg_f3d_native::ids::brep_face_id(3465)];
     operand.unreferenced_candidate_faces = operand.preceding_candidate_faces.clone();
     let sketch = Sketch {
         id: SketchId::mint("f3d:test:sketch#180").unwrap(),
@@ -182,7 +183,7 @@ fn run_steps(
     configure: impl FnOnce(&mut Extrusion<'_>, &mut DesignFaceOperand, &mut AsmHistoricalTopology),
 ) -> (Option<Target>, Vec<i64>, Vec<LossNote>) {
     let (travel, sketch, scope, group, mut operand) = fixture();
-    operand.resolved_active_face = Some(crate::ids::brep_face_id(3465));
+    operand.resolved_active_face = Some(cadmpeg_f3d_native::ids::brep_face_id(3465));
     let profile = ProfileRef::Planar(PlanarProfileRef::Sketch(sketch.id.clone()));
     let mut extrusion = extrusion(&scope, profile, travel);
     let mut before = AsmHistoricalTopology::default();
@@ -192,7 +193,7 @@ fn run_steps(
         add_plane(&mut before, 3486, 20.0);
         operand.recipe_references[0]
             .candidate_faces
-            .push(crate::ids::brep_face_id(3486));
+            .push(cadmpeg_f3d_native::ids::brep_face_id(3486));
     }
     configure(&mut extrusion, &mut operand, &mut before);
     let mut after = before.clone();

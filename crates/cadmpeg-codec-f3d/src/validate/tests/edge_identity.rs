@@ -3,20 +3,21 @@
 use super::super::operand_groups::validate_edge_identity_operands;
 use std::collections::HashMap;
 
-fn native() -> crate::native::F3dNative {
-    use crate::records::{
+fn native() -> cadmpeg_f3d_native::native::F3dNative {
+    use cadmpeg_f3d_native::records::{
         decal::DesignRecordHeader,
         feature::scope::{DesignFeatureKind, DesignParameterScope},
         references::DesignClassTag,
     };
     let mut native = super::operand_group_carrier::native_with_identity();
-    native
-        .design_parameter_scopes
-        .push(DesignParameterScope::empty(
+    native.design_parameter_scopes.push(
+        DesignParameterScope::try_empty(
             "f3d:Design/BulkStream.dat:design-parameter-scope#10",
             DesignFeatureKind::Fillet,
             10,
-        ));
+        )
+        .unwrap(),
+    );
     native.design_record_headers.push(DesignRecordHeader {
         id: "f3d:Design/BulkStream.dat:design-record-header#101".into(),
         record_index: 101,

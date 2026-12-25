@@ -14,7 +14,7 @@
 
 use std::collections::HashMap;
 
-use cadmpeg_core::text::NonBlankString;
+use cadmpeg_core::text::{NamedCount, NonBlankString};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
@@ -38,7 +38,7 @@ use super::parameters::Entries;
 use super::sheet_metal::{native_position, restate_native};
 use super::sketch::selection;
 use super::swept::Context;
-use super::typed::{counted_note, listed};
+use super::typed::counted_note;
 use crate::design_read::DesignRead;
 use crate::loss::SldprtLossCode;
 use crate::resolved_features::base_flanges::BaseFlange;
@@ -561,7 +561,7 @@ pub(super) fn child_list_note(flanges: &[EdgeFlange], features: &[Feature]) -> O
     if named.is_empty() {
         return None;
     }
-    let names = listed(named.iter().map(|id| id.as_str().to_owned()));
+    let names = NamedCount::of(named);
     Some(SldprtLossCode::DesignOperandUnread.note(format!(
         "operands of features that the decoder does not read: bend children of an edge flange \
          whose lanes name different children: {names}"

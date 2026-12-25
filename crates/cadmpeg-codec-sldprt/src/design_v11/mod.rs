@@ -46,6 +46,7 @@ mod units;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use cadmpeg_core::decode::{DecodeContext, DecodeDepth, Product};
+use cadmpeg_core::text::NamedCount;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::Annotations;
 use cadmpeg_ir::design::container::{Container, Folder, OrderedKind, Rollback, UnorderedKind};
@@ -69,7 +70,7 @@ use crate::container::ContainerScan;
 use crate::design_read::configurations::{of_record, Configuration};
 use crate::design_read::DesignRead;
 use crate::history::configuration::configuration_lane_assignments;
-use crate::loss::{NamedCount, SldprtLossCode};
+use crate::loss::SldprtLossCode;
 use crate::records::{FeatureHistory, FeatureInputLane};
 use crate::resolved_features::assembly::ConfigurationMaps;
 use crate::resolved_features::datums::Datums;
@@ -163,7 +164,7 @@ fn sketch_helper_left_out_note(left: &sketch::LeftOut) -> Option<LossNote> {
          {names} only records that left {leave} with {them}: {}",
         lost.len(),
         left.relations.len(),
-        typed::listed(lost.iter().map(|id| id.as_str().to_owned())),
+        NamedCount::of(&lost),
     )))
 }
 
@@ -239,7 +240,7 @@ fn sketch_helper_curve_stated_note(
          them: a line, arc or circle record of selector 1, 5, 8 or 13 that a relation names, or \
          that a feature which takes open curves picks with its sketch as a whole: {}",
         stated.len(),
-        typed::listed(stated.into_iter().map(str::to_owned)),
+        NamedCount::of(stated),
     )))
 }
 
@@ -1118,7 +1119,7 @@ pub(crate) fn project(
         losses.push(SldprtLossCode::DesignOperandUnread.note(format!(
             "operands of features that the decoder does not read: the positions of a hole \
              whose position sketch holds no point but helper points: {}",
-            typed::listed(named_holes.unread.iter().map(|id| id.as_str().to_owned())),
+            NamedCount::of(&named_holes.unread),
         )));
     }
     for feature in &named_holes.assumed {

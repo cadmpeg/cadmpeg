@@ -5,6 +5,7 @@
 //! context, in state order. Lengths are millimetres and angles are radians,
 //! converted from the centimetre model unit of the stream.
 
+use cadmpeg_core::text::NamedCount;
 use cadmpeg_ir::math::array::cross;
 use std::collections::BTreeMap;
 
@@ -1189,21 +1190,14 @@ enum Read {
 }
 
 pub(crate) fn missing_references(part: &Part21) -> Option<LossNote> {
-    const NAMED: usize = 8;
     let missing = part.missing_references();
     if missing.is_empty() {
         return None;
     }
-    let named: Vec<String> = missing
-        .iter()
-        .take(NAMED)
-        .map(|(id, from)| format!("#{id} from #{from}"))
-        .collect();
-    let rest = if missing.len() > NAMED { ", …" } else { "" };
     Some(AlibreLossCode::HistoryReferenceMissing.note(format!(
-        "the STEP_DATA stream refers to {} instance number(s) that no statement that reads states: {}{rest}",
+        "the STEP_DATA stream refers to {} instance number(s) that no statement that reads states: {}",
         missing.len(),
-        named.join(", ")
+        NamedCount::of(missing.iter().map(|(id, from)| format!("#{id} from #{from}")))
     )))
 }
 
@@ -1317,23 +1311,13 @@ pub(crate) fn read(part: &Part21) -> Result<Option<History>, CodecError> {
     Ok(Some(reader.history))
 }
 
-// resource-cap: MAX_LOSS_EXAMPLES = 4
-const MAX_LOSS_EXAMPLES: usize = 8;
-
+/// One message for `entries`: the count, then the first of them.
 fn aggregate(what: &str, entries: &[String]) -> String {
-    let shown = entries
-        .iter()
-        .take(MAX_LOSS_EXAMPLES)
-        .map(String::as_str)
-        .collect::<Vec<_>>()
-        .join("; ");
-    let more = entries.get(MAX_LOSS_EXAMPLES..).map_or(0, <[String]>::len);
-    let tail = if more == 0 {
-        String::new()
-    } else {
-        format!("; and {more} more")
-    };
-    format!("{} {what}: {shown}{tail}", entries.len())
+    format!(
+        "{} {what}: {}",
+        entries.len(),
+        NamedCount::of(entries).separated("; ")
+    )
 }
 
 impl<'a> Reader<'a> {

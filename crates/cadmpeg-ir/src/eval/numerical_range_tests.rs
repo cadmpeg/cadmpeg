@@ -12,19 +12,11 @@ use crate::geometry::{Curve, ProceduralSurface, Surface};
 use crate::ids::{CurveId, ProceduralSurfaceId, SurfaceId};
 
 fn bilinear(domain: [f64; 2], scale: f64) -> NurbsSurface {
-    NurbsSurface::from_lanes(
-        NurbsSurfaceAxis::new(1, vec![domain[0], domain[0], domain[1], domain[1]], false),
-        NurbsSurfaceAxis::new(1, vec![0., 0., 1., 1.], false),
-        NurbsSurfaceLanes::new(
-            vec![
-                vec![Point3::new(0., 0., 0.), Point3::new(0., scale, 0.)],
-                vec![Point3::new(scale, 0., 0.), Point3::new(scale, scale, 0.)],
-            ],
-            None,
-        ),
-        false,
+    crate::test_support::nurbs::bilinear_surface(
+        [domain[0], domain[0], domain[1], domain[1]],
+        scale,
+        scale,
     )
-    .unwrap()
 }
 fn fixture(scale: f64) -> (crate::CadIr, SurfaceId) {
     let profile_id =

@@ -3,15 +3,15 @@
 
 use super::super::derived_construction;
 use super::*;
-use crate::records::feature::assembly_features::DesignCopyPasteComponentOperation;
-use crate::records::feature::patterns::{
+use cadmpeg_f3d_native::records::feature::assembly_features::DesignCopyPasteComponentOperation;
+use cadmpeg_f3d_native::records::feature::patterns::{
     DesignPatternComponentInstance, DesignPatternInstance, DesignRectangularPatternConstruction,
     DesignRectangularPatternConstructionWire, DesignRectangularPatternInstances,
 };
-use crate::records::feature::scope::{
+use cadmpeg_f3d_native::records::feature::scope::{
     DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
 };
-use crate::records::identity::Located;
+use cadmpeg_f3d_native::records::identity::Located;
 
 const FIRST: u32 = 100;
 const SECOND: u32 = 400;
@@ -33,7 +33,8 @@ fn moved() -> [[f64; 4]; 4] {
 }
 
 fn scope(kind: DesignFeatureKind) -> DesignParameterScope {
-    DesignParameterScope::empty(&format!("{STREAM}:design-parameter-scope#700"), kind, 700)
+    DesignParameterScope::try_empty(&format!("{STREAM}:design-parameter-scope#700"), kind, 700)
+        .unwrap()
 }
 
 fn paste(carriers: &[DesignComponentOccurrence]) -> DesignParameterScope {
@@ -127,7 +128,7 @@ fn record(
         ),
         chain,
     );
-    carrier.current_pose = Some(crate::records::xref::XrefCurrentPose {
+    carrier.current_pose = Some(cadmpeg_f3d_native::records::xref::XrefCurrentPose {
         carrier_record_index: 900,
         frame_bytes: path.frame_bytes.clone(),
         transform: Some(rows.try_into().unwrap()),

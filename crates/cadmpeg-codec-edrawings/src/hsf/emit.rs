@@ -18,7 +18,7 @@
 use std::collections::{btree_map, BTreeMap, BTreeSet, HashMap, HashSet};
 
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
-use cadmpeg_core::text::NonBlankString;
+use cadmpeg_core::text::{NamedCount, NonBlankString};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::assets::AssetId;
 use cadmpeg_ir::design::configuration::{
@@ -59,8 +59,9 @@ const ADMIT_ENTITIES: &str = "edrawings_entity";
 const POSITION_BYTES: u64 = 24;
 const NORMAL_BYTES: u64 = 24;
 const TRIANGLE_BYTES: u64 = 12;
+/// Most names a loss message lists.
 // resource-cap: MAX_LISTED = N
-const MAX_LISTED: usize = 5;
+pub(super) const MAX_LISTED: usize = 5;
 
 struct Built {
     id: BodyId,
@@ -294,14 +295,9 @@ fn placement(matrix: Option<&[f32; 12]>, unit_scale: f64) -> Option<Transform> {
     )
 }
 
-fn lead(items: &[String]) -> String {
-    let shown: Vec<&str> = items.iter().take(MAX_LISTED).map(String::as_str).collect();
-    let more = items.len() - shown.len();
-    if more > 0 {
-        format!("{} and {more} more", shown.join(", "))
-    } else {
-        shown.join(", ")
-    }
+/// `names` as a loss message lists them.
+fn lead(names: impl IntoIterator<Item = impl std::fmt::Display>) -> NamedCount {
+    NamedCount::showing(MAX_LISTED).with(names)
 }
 
 struct BodySets {
@@ -609,21 +605,11 @@ fn structure_losses(structure: &Structure, losses: &mut Vec<LossNote>) {
             lead(&names)
         )));
     }
-    if structure.duplicate_body_count > 0 {
-        let extra = if structure.duplicate_body_count > structure.duplicate_bodies.len() {
-            structure.duplicate_body_count - structure.duplicate_bodies.len()
-        } else {
-            0
-        };
-        let suffix = if extra > 0 {
-            format!("{} and {extra} more", structure.duplicate_bodies.join(", "))
-        } else {
-            lead(&structure.duplicate_bodies)
-        };
+    if !structure.duplicate_bodies.is_empty() {
         losses.push(EdrawingsLossCode::ModelObjectInvalid.note(format!(
-            "{} library body definitions repeated an existing canonical path and were merged: \
-             {suffix}",
-            structure.duplicate_body_count
+            "{} library body definitions repeated an existing canonical path and were merged: {}",
+            structure.duplicate_bodies.count(),
+            structure.duplicate_bodies
         )));
     }
     if structure.ignored_includes > 0 {
@@ -916,8 +902,7 @@ pub(super) fn emit(
         AppearanceContext::new(ctx, tree, structure, &matcher, materials_xml, ir, losses)?;
     let mut built: Vec<Option<Built>> = Vec::new();
     let mut totals = Totals::default();
-    let mut shell_failures: Vec<String> = Vec::new();
-    let mut shell_failure_count = 0_usize;
+    let mut shell_failures = NamedCount::showing(MAX_LISTED);
     let mut dropped_normal_shells = 0_usize;
     let mut dropped_normal_bodies: Vec<String> = Vec::new();
     let mut dropped_normal_reasons: BTreeSet<&'static str> = BTreeSet::new();
@@ -1055,11 +1040,8 @@ pub(super) fn emit(
                     let part = shell_parts.get(&slot).cloned().flatten();
                     if part.is_none() {
                         names_absent_object = true;
-                        shell_failure_count += 1;
-                        if shell_failures.len() < MAX_LISTED {
-                            shell_failures
-                                .push(format!("object {slot} of {name}: {}", error.text()));
-                        }
+                        shell_failures
+                            .push(format_args!("object {slot} of {name}: {}", error.text()));
                     }
                     if failed_shell.is_none() {
                         failed_shell = part;
@@ -1215,11 +1197,11 @@ pub(super) fn emit(
         );
     }
 
-    if shell_failure_count > 0 {
+    if !shell_failures.is_empty() {
         losses.push(EdrawingsLossCode::ModelShellInvalid.note(format!(
-            "{shell_failure_count} shells that the store does not hold were left out of their \
-             bodies: {}",
-            lead(&shell_failures)
+            "{} shells that the store does not hold were left out of their bodies: \
+             {shell_failures}",
+            shell_failures.count()
         )));
     }
     if dropped_normal_shells > 0 {

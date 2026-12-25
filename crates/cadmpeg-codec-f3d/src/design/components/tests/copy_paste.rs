@@ -14,14 +14,16 @@ fn translated(x: f64) -> [[f64; 4]; 4] {
 }
 
 fn transfer_scope(
-    kind: crate::records::feature::scope::DesignFeatureKind,
-    intent: crate::records::feature::occurrence_transfer::DesignOccurrenceTransferIntent,
+    kind: cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind,
+    intent: cadmpeg_f3d_native::records::feature::occurrence_transfer::DesignOccurrenceTransferIntent,
 ) -> DesignParameterScope {
     let mut scope =
-        DesignParameterScope::empty(&format!("{STREAM}:design-parameter-scope#348"), kind, 348);
+        DesignParameterScope::try_empty(&format!("{STREAM}:design-parameter-scope#348"), kind, 348)
+            .unwrap();
     scope
         .try_edit(|draft| {
-            draft.reference_members = crate::records::identity::ReferenceRun::unlocated(vec![346]);
+            draft.reference_members =
+                cadmpeg_f3d_native::records::identity::ReferenceRun::unlocated(vec![346]);
             draft.layout_fixture_references();
         })
         .unwrap();
@@ -31,9 +33,9 @@ fn transfer_scope(
 
 fn copy_scope(target: [[f64; 4]; 4]) -> DesignParameterScope {
     transfer_scope(
-        crate::records::feature::scope::DesignFeatureKind::CopyPaste,
-        crate::records::feature::occurrence_transfer::DesignOccurrenceTransferIntent {
-            mode: crate::records::feature::occurrence_transfer::DesignOccurrenceTransferMode::Copy,
+        cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::CopyPaste,
+        cadmpeg_f3d_native::records::feature::occurrence_transfer::DesignOccurrenceTransferIntent {
+            mode: cadmpeg_f3d_native::records::feature::occurrence_transfer::DesignOccurrenceTransferMode::Copy,
             relation_record_index: Some(346),
             occurrence_record_index: Some(345),
             component_record_index: Some(159),
@@ -66,7 +68,7 @@ fn product_occurrence(carrier: &DesignComponentOccurrence) -> Occurrence {
 
 fn joined(
     scope: DesignParameterScope,
-    references: &[crate::records::xref::XrefReference],
+    references: &[cadmpeg_f3d_native::records::xref::XrefReference],
     carriers: &[DesignComponentOccurrence],
     occurrences: &[Occurrence],
 ) -> (Option<Vec<cadmpeg_ir::ids::OccurrenceId>>, bool) {
@@ -153,7 +155,7 @@ fn a_copy_joins_the_occurrence_of_its_relation_alone() {
 
     let mut repeated = occurrence.clone();
     repeated.id = crate::record_ids::neutral_component_occurrence_id(
-        &crate::records::mesh::DesignOccurrenceKey::try_from(
+        &cadmpeg_f3d_native::records::mesh::DesignOccurrenceKey::try_from(
             "00000000-0000-4000-8000-000000000999".to_owned(),
         )
         .unwrap(),

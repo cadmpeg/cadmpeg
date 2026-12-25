@@ -9,7 +9,7 @@ use std::io::Write as _;
 fn placement_table() -> crate::xref::XrefTable {
     crate::xref::XrefTable {
         designs: Vec::new(),
-        references: vec![crate::records::xref::XrefReference {
+        references: vec![cadmpeg_f3d_native::records::xref::XrefReference {
             current_pose: None,
             operation_pose: None,
             contained_poses: Vec::new(),

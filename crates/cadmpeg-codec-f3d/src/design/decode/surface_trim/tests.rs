@@ -7,9 +7,9 @@
 )]
 use super::exact_surface_trim_operation;
 use crate::design::decode::deleted_members::timestamp_table_spans_by_owner;
-use crate::records::feature::scope::DesignParameterScope;
-use crate::records::feature::surface_ops::DesignSurfaceTrimOperation;
 use crate::test_support::indexed_header;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::feature::surface_ops::DesignSurfaceTrimOperation;
 
 fn surface_trim_carrier(
     owner: u32,
@@ -48,15 +48,18 @@ fn surface_trim_carrier(
     indexed_header(&mut bytes, *b"286", 819);
     indexed_header(&mut bytes, *b"351", 820);
 
-    let mut scope = DesignParameterScope::empty(
+    let mut scope = DesignParameterScope::try_empty(
         "f3d:Design/BulkStream.dat:design-parameter-scope#800",
-        crate::records::feature::scope::DesignFeatureKind::SurfaceTrim,
+        cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::SurfaceTrim,
         800,
-    );
+    )
+    .unwrap();
     scope
         .try_edit(|draft| {
             draft.reference_members =
-                crate::records::identity::ReferenceRun::unlocated(vec![801, 804, 808, 811]);
+                cadmpeg_f3d_native::records::identity::ReferenceRun::unlocated(vec![
+                    801, 804, 808, 811,
+                ]);
             draft.layout_fixture_frame();
         })
         .unwrap();

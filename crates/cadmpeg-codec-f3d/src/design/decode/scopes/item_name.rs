@@ -6,7 +6,6 @@ use cadmpeg_core::decode::{u64_from_index, View};
 
 use super::as_built_joint_code::{after_properties, members, word};
 use super::shared_frames::marked_record_reference;
-use crate::bytes::{local_reference_target, lp_utf16_bounded, TYPED_LOCAL_REFERENCE_LEN};
 use crate::design::assembly::separate_joint;
 use crate::design::decode::joint_motion::entries::skip_reference;
 use crate::design::decode::meta::StreamTypes;
@@ -15,10 +14,13 @@ use crate::layout::{
     motion_link_rotation_scope as motion_link,
 };
 use crate::metastream::IndexedRecordOffsets;
-use crate::records::feature::geometric_relationship::CONSTRAINT_COUNT_LIMIT;
-use crate::records::feature::item_name::{DesignItemName, DesignRelationKind};
-use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
-use crate::records::identity::Located;
+use cadmpeg_f3d_native::bytes::{
+    local_reference_target, lp_utf16_bounded, TYPED_LOCAL_REFERENCE_LEN,
+};
+use cadmpeg_f3d_native::records::feature::geometric_relationship::CONSTRAINT_COUNT_LIMIT;
+use cadmpeg_f3d_native::records::feature::item_name::{DesignItemName, DesignRelationKind};
+use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use cadmpeg_f3d_native::records::identity::Located;
 
 const CONSTRAINT_SET_TYPE: &str = "B28DF3D0-D15C-42DE-A8BF-5D41200CDC00";
 const MARKED_REFERENCE_LEN: usize = 11;

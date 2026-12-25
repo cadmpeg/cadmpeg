@@ -5,10 +5,10 @@ use crate::design::decode::scopes::parameter_scope::{
 };
 use crate::design::decode::sketch::decode_related_record_headers;
 use crate::loss::F3dLossCode;
-use crate::records::feature::scope::DesignParameterScope;
 use crate::test_support::move_face::{
     MoveFaceFixture, MoveFaceFrame, GROUP_GUID, OTHER_GUID, TRANSFORM_GUID, TRANSLATION,
 };
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::names::NativeNameValue;
 use cadmpeg_ir::design::selection::Picks;
@@ -47,7 +47,7 @@ fn project(fixture: &MoveFaceFixture) -> Projection {
             .copied()
             .eq(fixture.references.iter().copied()));
         let scope = &decoded.scopes[0];
-        let stream = crate::ids::native_stream(&scope.id).unwrap();
+        let stream = cadmpeg_f3d_native::ids::native_stream(&scope.id).unwrap();
         let indices = scope
             .reference_members()
             .values()
@@ -71,8 +71,7 @@ fn project(fixture: &MoveFaceFixture) -> Projection {
         let mut ir = cadmpeg_ir::CadIr::empty();
         {
             let native = ir.native.namespace_any_mut(cadmpeg_ir::codec_id!("f3d"));
-            native
-                .set_arena(&ctx, "design_parameter_scopes", &decoded.scopes)
+            cadmpeg_f3d_native::native::set_parameter_scopes_arena(&ctx, native, &decoded.scopes)
                 .unwrap();
             native
                 .set_arena(&ctx, "design_construction_operand_groups", &groups)
@@ -390,8 +389,8 @@ fn framed_move_face_conserves_small_screw_and_tiny_nonidentity_rotation() {
 #[test]
 fn move_face_native_links_validate_marked_offsets() {
     use crate::design::decode::scopes::direct_face::move_operation_links_hold;
-    use crate::records::decal::DesignRecordHeader;
-    use crate::records::feature::scope::DesignScopePayloadMut;
+    use cadmpeg_f3d_native::records::decal::DesignRecordHeader;
+    use cadmpeg_f3d_native::records::feature::scope::DesignScopePayloadMut;
 
     for (marker_one, count, transform, group, header_start) in
         [(false, 127, 22, 38, 276), (true, 131, 26, 42, 280)]

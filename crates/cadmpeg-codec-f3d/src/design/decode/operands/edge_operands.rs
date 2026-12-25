@@ -9,21 +9,23 @@ use crate::design::decode::record::{recover, DesignRecord};
 use crate::design::decode::scopes::position::has_no_references;
 use crate::design::decode::text::design_record_id;
 use crate::design::{design_feature_family, DesignFeatureFamily};
-use crate::ids::native_stream;
 use crate::loss::F3dLossCode;
-use crate::records::decal::DesignRecordHeader;
-use crate::records::feature::patterns::DesignCircularPatternConstruction;
-use crate::records::feature::scope::DesignParameterScope;
-use crate::records::feature::surface_ops::DesignSurfaceOffsetSupport;
-use crate::records::feature::work_geometry::DesignEdgeTreatmentVertexOperand;
-use crate::records::recipes::ConstructionRecipe;
-use crate::records::sketch_links::PersistentSubentityTag;
-use crate::records::topology::construction::DesignConstructionOperandGroup;
-use crate::records::topology::edge_identity::{DesignEdgeIdentityOperand, DesignEdgeOperand};
-use crate::records::topology::extrude_selection::DesignOperandRole;
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::ids::native_stream;
+use cadmpeg_f3d_native::records::decal::DesignRecordHeader;
+use cadmpeg_f3d_native::records::feature::patterns::DesignCircularPatternConstruction;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::feature::surface_ops::DesignSurfaceOffsetSupport;
+use cadmpeg_f3d_native::records::feature::work_geometry::DesignEdgeTreatmentVertexOperand;
+use cadmpeg_f3d_native::records::recipes::ConstructionRecipe;
+use cadmpeg_f3d_native::records::sketch_links::PersistentSubentityTag;
+use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
+use cadmpeg_f3d_native::records::topology::edge_identity::{
+    DesignEdgeIdentityOperand, DesignEdgeOperand,
+};
+use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::unknown::part::Cause;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -78,7 +80,7 @@ pub(crate) fn decode_edge_operands(
     groups: &[DesignConstructionOperandGroup],
     (headers, types): (
         &[DesignRecordHeader],
-        &[crate::records::entity_header::SegmentType],
+        &[cadmpeg_f3d_native::records::entity_header::SegmentType],
     ),
     recipes: &[ConstructionRecipe],
     losses: &mut Vec<LossNote>,
@@ -128,8 +130,8 @@ pub(crate) fn decode_edge_operands(
         let mut member_indices = HashSet::new();
         let datum_scope = matches!(
             scope.kind(),
-            crate::records::feature::scope::DesignFeatureKind::WorkPlane
-                | crate::records::feature::scope::DesignFeatureKind::WorkAxis
+            cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::WorkPlane
+                | cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::WorkAxis
         );
         if datum_scope {
             member_indices.extend(scope.reference_members().values().copied());
@@ -196,7 +198,7 @@ pub(crate) fn decode_edge_operands(
             if datum_types.as_ref().is_some_and(|types| {
                 !types.get(u64::from(record_index)).is_some_and(|(guid, _)| {
                     guid.eq_ignore_ascii_case(
-                        crate::records::feature::path_features::pipe::RECIPE_GUID,
+                        cadmpeg_f3d_native::records::feature::path_features::pipe::RECIPE_GUID,
                     )
                 })
             }) {
@@ -393,9 +395,9 @@ pub(crate) fn bind_edge_treatment_vertex_candidates(
 }
 
 pub(crate) fn has_edge_recipe_operands(
-    kind: &crate::records::feature::scope::DesignFeatureKind,
+    kind: &cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind,
 ) -> bool {
-    use crate::records::feature::scope::DesignFeatureKind as Kind;
+    use cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind as Kind;
     matches!(
         design_feature_family(kind),
         Some(
@@ -431,14 +433,14 @@ pub(crate) fn is_surface_untrim_face_group(
     scope: &DesignParameterScope,
     group: &DesignConstructionOperandGroup,
 ) -> bool {
-    scope.kind() == crate::records::feature::scope::DesignFeatureKind::SurfaceUntrim
+    scope.kind() == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::SurfaceUntrim
         && group.role() == DesignOperandRole::ROLE_0X9
 }
 
 pub(crate) fn edge_recipe_terminal_delta(
-    kind: &crate::records::feature::scope::DesignFeatureKind,
+    kind: &cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind,
 ) -> u32 {
-    use crate::records::feature::scope::DesignFeatureKind as Kind;
+    use cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind as Kind;
     match design_feature_family(kind) {
         Some(DesignFeatureFamily::Sweep) => 7,
         Some(DesignFeatureFamily::RectangularPattern | DesignFeatureFamily::CircularPattern) => 5,
@@ -448,11 +450,11 @@ pub(crate) fn edge_recipe_terminal_delta(
 }
 
 pub(crate) fn two_clause_recipe_structure(
-    kind: &crate::records::feature::scope::DesignFeatureKind,
+    kind: &cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind,
     program: &[i32],
-    references: &[crate::records::dimensions::DesignRecipeReference],
-) -> Option<crate::records::topology::edge_recipe::DesignSurfacePatchRecipeStructure> {
-    use crate::records::feature::scope::DesignFeatureKind as Kind;
+    references: &[cadmpeg_f3d_native::records::dimensions::DesignRecipeReference],
+) -> Option<cadmpeg_f3d_native::records::topology::edge_recipe::DesignSurfacePatchRecipeStructure> {
+    use cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind as Kind;
     let admitted = match kind {
         Kind::SurfacePatch => true,
         Kind::SurfaceExtend => program.get(5..7) == Some(&[2, -1]),
@@ -463,15 +465,15 @@ pub(crate) fn two_clause_recipe_structure(
     }
     super::recipe_structure::surface_patch_recipe_structure(
         program,
-        crate::records::dimensions::reference_lanes(references).len(),
+        cadmpeg_f3d_native::records::dimensions::reference_lanes(references).len(),
     )
 }
 
 pub(crate) fn edge_recipe_terminal_delta_admitted(
-    kind: &crate::records::feature::scope::DesignFeatureKind,
+    kind: &cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind,
     delta: u32,
 ) -> bool {
-    use crate::records::feature::scope::DesignFeatureKind as Kind;
+    use cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind as Kind;
     delta == edge_recipe_terminal_delta(kind) || (matches!(kind, Kind::WorkPlane) && delta == 5)
 }
 
@@ -505,6 +507,9 @@ pub(crate) fn decode_edge_identity_operands(
         }) else {
             continue;
         };
+        if scope.full_rounds().is_some() {
+            continue;
+        }
         let Some(entry) = scan.design_stream_entry_for_scope(ContainerRole::Bulkstream, stream)
         else {
             continue;
@@ -529,15 +534,17 @@ pub(crate) fn decode_edge_identity_operands(
                 continue;
             };
             let (Ok(asset_id), Ok(context_id)) = (
-                crate::records::mesh::DesignRelaxedGuidText::try_from(parsed.asset_id),
-                crate::records::mesh::DesignRelaxedGuidText::try_from(parsed.context_id),
+                cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText::try_from(parsed.asset_id),
+                cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText::try_from(
+                    parsed.context_id,
+                ),
             ) else {
                 continue;
             };
 
             let Some(operand) = recover(
                 DesignEdgeIdentityOperand::try_new(
-                    crate::records::topology::edge_identity::DesignEdgeIdentityOperandDraft {
+                    cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeIdentityOperandDraft {
                         id: design_record_id(
                             &entry.name,
                             ":design-edge-identity-operand#",
@@ -585,9 +592,9 @@ pub(crate) fn decode_edge_identity_operands(
 #[cfg(test)]
 mod tests {
     use super::record_limits;
-    use crate::records::decal::DesignRecordHeader;
-    use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
-    use crate::records::identity::ReferenceRun;
+    use cadmpeg_f3d_native::records::decal::DesignRecordHeader;
+    use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+    use cadmpeg_f3d_native::records::identity::ReferenceRun;
 
     #[test]
     fn a_position_without_references_does_not_end_a_terminal_member() {
@@ -603,11 +610,12 @@ mod tests {
             ("Position", vec![7], vec![100, 500, 900], Vec::new()),
             ("Extrude", vec![7], vec![100, 500, 900], Vec::new()),
         ] {
-            let mut scope = DesignParameterScope::empty(
+            let mut scope = DesignParameterScope::try_empty(
                 "f3d:stream:design-parameter-scope#500",
                 DesignFeatureKind::native(kind),
                 2,
-            );
+            )
+            .unwrap();
             scope
                 .try_edit(|draft| {
                     draft.byte_offset = 500;

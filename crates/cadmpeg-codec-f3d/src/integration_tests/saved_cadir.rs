@@ -47,16 +47,7 @@ fn write(ir: &CadIr, decoded: &DecodeResult) -> (Vec<u8>, ExportReport) {
 }
 
 fn parameter(ir: &CadIr, name: &str) -> ParameterId {
-    ir.design
-        .parameters
-        .iter()
-        .find(|parameter| {
-            parameter
-                .name
-                .as_ref()
-                .is_some_and(|candidate| *candidate == name)
-        })
-        .expect("design parameter")
+    cadmpeg_test_support::design::parameter_named(ir, name)
         .id
         .clone()
 }
@@ -163,11 +154,11 @@ fn write_to(
 fn undecodable(decoded: &DecodeResult) -> SourceFidelity {
     let mut fidelity = decoded.source_fidelity().clone();
     fidelity
-        .remove_retained_record(crate::ids::FILE_SOURCE_IMAGE_ID)
+        .remove_retained_record(cadmpeg_f3d_native::ids::FILE_SOURCE_IMAGE_ID)
         .expect("a retained archive");
     fidelity
         .insert_retained_record(
-            crate::ids::file_source_image_id(),
+            cadmpeg_f3d_native::ids::file_source_image_id(),
             RetainedSourceRecord::whole("f3d", b"not an archive".to_vec()),
         )
         .expect("one retained archive");
@@ -425,7 +416,7 @@ fn source_image_compaction_omits_redundant_arenas_and_provenance() {
     let (ir, _, fidelity) = decoded.into_parts();
     assert!(
         fidelity
-            .retained_record(crate::ids::FILE_SOURCE_IMAGE_ID)
+            .retained_record(cadmpeg_f3d_native::ids::FILE_SOURCE_IMAGE_ID)
             .is_some(),
         "source image must be retained"
     );
@@ -435,7 +426,7 @@ fn source_image_compaction_omits_redundant_arenas_and_provenance() {
         .expect("f3d native namespace");
     for arena in namespace.arenas().keys() {
         assert!(
-            !crate::native::F3dNative::is_never_linked_source_backed(arena.as_str()),
+            !cadmpeg_f3d_native::native::F3dNative::is_never_linked_source_backed(arena.as_str()),
             "redundant source-backed arena `{arena}` should be omitted"
         );
     }
@@ -505,7 +496,7 @@ fn compacted_saved_cadir_round_trips_neutral_edit_and_restores_native_arenas() {
     let restored_fidelity = restored_sidecar.fidelity.expect("sidecar fidelity");
 
     let image = cadmpeg_ir::codec::write::EncodeInput::new(&restored_ir, Some(&restored_fidelity))
-        .kept_image(crate::ids::FILE_SOURCE_IMAGE_ID)
+        .kept_image(cadmpeg_f3d_native::ids::FILE_SOURCE_IMAGE_ID)
         .expect("the sidecar keeps the source image");
     let arena = cadmpeg_core::decode::DecodeArena::new();
     let target_restored = crate::test_support::with_decode_context(|ctx| {

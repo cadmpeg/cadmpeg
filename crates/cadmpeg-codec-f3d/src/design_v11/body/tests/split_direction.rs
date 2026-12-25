@@ -2,10 +2,10 @@
 //! The inputs of the direction of an along-vector Split Face.
 
 use super::*;
-use crate::records::feature::split_face::{
+use crate::test_support::direction_frame::located_direction;
+use cadmpeg_f3d_native::records::feature::split_face::{
     DesignSplitFaceDirectionReference, DesignSplitFaceMethodControl, DesignSplitFaceOperation,
 };
-use crate::test_support::direction_frame::located_direction;
 
 fn split_along(inputs: &[u64], frame: DesignDirectionFrame) -> Stated {
     split_document(inputs, frame).stated()

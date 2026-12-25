@@ -10,7 +10,6 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::schema::rewrite::typed::{IdentityMap, TextReplacements};
 use cadmpeg_ir::SourceFidelity;
 use cadmpeg_ir::{Native, NativeRecord};
-use serde::de::DeserializeOwned;
 
 pub(crate) mod derive_source;
 mod hidden;
@@ -21,12 +20,12 @@ use super::{F3zDecodedMember, F3zSession};
 use crate::container::ContainerScan;
 use crate::decode::joint_descent::{rebind_joint_descent, JointRebind};
 use crate::loss::F3dLossCode;
-use crate::records::feature::scope_joint::{OperandContainer, ScopeJoint};
-use crate::records::xref::XrefReference;
 use crate::tree::{pose_below, InstanceTree, OwnerRecords};
 use crate::xref::operation_pose::agree;
 use crate::xref::{self, XrefTable};
 use crate::xref_compose::own_path::{own_pose, path_pose, OwnPlaced, OwnPoseCounts, PathPose};
+use cadmpeg_f3d_native::records::feature::scope_joint::{OperandContainer, ScopeJoint};
+use cadmpeg_f3d_native::records::xref::XrefReference;
 
 fn member_message_name<'a>(
     archive: &super::archive::ArchiveSession,
@@ -116,33 +115,29 @@ fn xref_table_from_ir(
     token: NativeToken,
     ir: &cadmpeg_ir::CadIr,
 ) -> Result<XrefTable, CodecError> {
-    fn load_arena<T: DeserializeOwned>(
-        ctx: &DecodeContext<'_>,
-        namespace: &cadmpeg_ir::NativeNamespace,
-        name: &str,
-    ) -> Result<Vec<T>, CodecError> {
-        match namespace.arena_as_for_decode(ctx, name) {
-            Ok(records) => Ok(records),
-            Err(error) => match CodecError::from(error) {
-                error @ CodecError::ResourceLimit(_) => Err(error),
-                CodecError::Malformed(message) => Err(CodecError::malformed(format_args!(
-                    "invalid F3D native data: {message}"
-                ))),
-                error => Err(error),
-            },
+    fn map_arena_error(error: cadmpeg_ir::NativeConvertError) -> CodecError {
+        match CodecError::from(error) {
+            error @ CodecError::ResourceLimit(_) => error,
+            CodecError::Malformed(message) => {
+                CodecError::malformed(format_args!("invalid F3D native data: {message}"))
+            }
+            error => error,
         }
     }
     let Some(namespace) = ir.native.own(token) else {
         return Ok(XrefTable::default());
     };
-    let references: Vec<XrefReference> = load_arena(ctx, namespace, "xref_references")?;
+    let references: Vec<XrefReference> =
+        cadmpeg_f3d_native::native::load_xref_references(ctx, namespace)
+            .map_err(map_arena_error)?;
     let unplaced_references = references
         .iter()
         .filter(|reference| !xref::has_projected_placement(reference, &ir.model.occurrences))
         .map(|reference| reference.id.clone())
         .collect();
     Ok(XrefTable {
-        designs: load_arena(ctx, namespace, "xref_designs")?,
+        designs: cadmpeg_f3d_native::native::load_xref_designs(ctx, namespace)
+            .map_err(map_arena_error)?,
         references,
         unplaced_references,
         ..Default::default()
@@ -177,7 +172,7 @@ fn member_placements<'a>(
             let key = occurrence_key(reference);
             let mut scope = containing_scope
                 .map_or_else(|| key.clone(), |parent| format!("{parent}/xref/{key}"));
-            let neutral = crate::ids::neutral_xref_occurrence_id(
+            let neutral = cadmpeg_f3d_native::ids::neutral_xref_occurrence_id(
                 reference.ordinal,
                 reference.occurrence_ordinal,
             );
@@ -714,7 +709,7 @@ impl MergeSession<'_, '_> {
                 child_table
             },
         };
-        let (fidelity, extended) = crate::scoped::join(
+        let (fidelity, extended) = cadmpeg_f3d_native::scoped::join(
             true,
             || rescope_fidelity(component_fidelity, occurrence),
             || {
@@ -913,14 +908,14 @@ pub(super) fn charge_placement_bound_joints(
         .product_definitions
         .iter()
         .filter_map(|definition| {
-            let read_at = crate::ids::member_definition_key(definition.id.as_str())?;
+            let read_at = cadmpeg_f3d_native::ids::member_definition_key(definition.id.as_str())?;
             Some((read_at, definition.id.as_str()))
         })
         .collect::<std::collections::HashMap<_, _>>();
     let mut losses = Vec::new();
     for joint in joints {
-        let Some(&definition) =
-            crate::ids::member_key(joint.id.as_str()).and_then(|scope| members.get(scope))
+        let Some(&definition) = cadmpeg_f3d_native::ids::member_key(joint.id.as_str())
+            .and_then(|scope| members.get(scope))
         else {
             continue;
         };
@@ -962,7 +957,7 @@ pub(super) fn charge_placement_bound_joints(
 fn bound_joints(
     joints: &[ScopeJoint],
 ) -> std::collections::BTreeMap<String, cadmpeg_ir::products::JointId> {
-    crate::records::feature::scope_joint::first_by_scope(joints)
+    cadmpeg_f3d_native::records::feature::scope_joint::first_by_scope(joints)
         .into_iter()
         .map(|(scope, joint)| (scope.to_owned(), joint.id.clone()))
         .collect()
@@ -1017,7 +1012,7 @@ impl ContainedPass {
     fn reads(
         self,
         reference: &XrefReference,
-        pose: &crate::records::xref::XrefContainedPose,
+        pose: &cadmpeg_f3d_native::records::xref::XrefContainedPose,
     ) -> bool {
         match self {
             Self::Ordered => !xref::contained_pose_is_nested(pose),
@@ -1155,17 +1150,11 @@ impl MemberPoseIndex {
         namespace: &cadmpeg_ir::NativeNamespace,
         instance_scopes: &InstanceScopes,
     ) -> Result<Self, CodecError> {
-        use crate::records::feature::assembly_features::DesignComponentOccurrence;
         use std::collections::HashMap;
-        let mut records = namespace
-            .arena_iter_as_for_decode::<DesignComponentOccurrence>(
-                ctx,
-                "design_component_occurrences",
-            )
+        let mut records = cadmpeg_f3d_native::native::iter_component_occurrences(ctx, namespace)
             .map(|carrier| carrier.map(|carrier| (carrier.id, u64::from(carrier.record_index))))
             .collect::<Result<HashMap<_, _, cadmpeg_ir::index::FastBuildHasher>, _>>()?;
-        for reference in namespace.arena_iter_as_for_decode::<XrefReference>(ctx, "xref_references")
-        {
+        for reference in cadmpeg_f3d_native::native::iter_xref_references(ctx, namespace) {
             let reference = reference?;
             if let Some(source) = &reference.placement_source {
                 records.insert(reference.id, source.carrier_record_index);
@@ -1235,7 +1224,7 @@ fn without_superseded(
         return Cow::Borrowed(reference);
     }
     let instances = instances();
-    let superseded = |pose: &crate::records::xref::XrefOwnedPose| {
+    let superseded = |pose: &cadmpeg_f3d_native::records::xref::XrefOwnedPose| {
         xref::owned_path_states_chain(&pose.frame_bytes)
             && !instances
                 .iter()
@@ -1347,7 +1336,7 @@ fn place_contained_poses_in_members_cached(
         tree.owner_records(&ir.model.occurrences, instance, boundary_index, |owner| {
             let id = owner.native_ref.as_ref()?.as_str();
             let of_source = match source_scope {
-                None => crate::ids::member_key(id).is_none(),
+                None => cadmpeg_f3d_native::ids::member_key(id).is_none(),
                 Some(scope) => owner
                     .id
                     .as_str()
@@ -1494,7 +1483,7 @@ fn place_contained_poses_in_members_cached(
                                         .map(|(scope, _)| scope)
                                         == member_scope
                             } else {
-                                !crate::ids::member_key(id)
+                                !cadmpeg_f3d_native::ids::member_key(id)
                                     .is_some_and(|key| key.contains("/xref/"))
                             }
                         });
@@ -1529,7 +1518,7 @@ fn place_contained_poses_in_members_cached(
                 let Some(stored) =
                     crate::design::components::neutral_affine(pose.transform.map_or(
                         crate::xref::IDENTITY_ROWS,
-                        crate::records::xref::XrefPlacementTransform::rows,
+                        cadmpeg_f3d_native::records::xref::XrefPlacementTransform::rows,
                     ))
                 else {
                     continue;
@@ -1555,7 +1544,7 @@ fn place_contained_poses_in_members_cached(
                     if let Some(source) =
                         crate::design::components::neutral_affine(reference.transform.map_or(
                             crate::xref::IDENTITY_ROWS,
-                            crate::records::xref::XrefPlacementTransform::rows,
+                            cadmpeg_f3d_native::records::xref::XrefPlacementTransform::rows,
                         ))
                     {
                         let source_pose = source_world
@@ -1830,7 +1819,7 @@ fn define_member(
             !definition
                 .id
                 .as_str()
-                .ends_with(crate::ids::STORED_FRAME_GROUP_SUFFIX)
+                .ends_with(cadmpeg_f3d_native::ids::STORED_FRAME_GROUP_SUFFIX)
         });
     }
     let (top_level, mut identity, part_number, description) = ir
@@ -1874,7 +1863,7 @@ fn define_member(
         document: identity,
         source: Some(source),
     };
-    let id = crate::ids::archive_product_definition_id();
+    let id = cadmpeg_f3d_native::ids::archive_product_definition_id();
     if let Some(definition) = ir
         .model
         .product_definitions
@@ -1943,17 +1932,17 @@ impl std::fmt::Display for EscapedOccurrenceComponent<'_> {
 }
 
 pub(super) fn rescope(text: &str, occurrence: &str) -> Option<String> {
-    if text == crate::ids::ARCHIVE_PRODUCT_DEFINITION_ID {
+    if text == cadmpeg_f3d_native::ids::ARCHIVE_PRODUCT_DEFINITION_ID {
         let placing = occurrence.rsplit_once("/xref/").map(|(placing, _)| placing);
-        return crate::ids::member_definition_id(placing, occurrence)
+        return cadmpeg_f3d_native::ids::member_definition_id(placing, occurrence)
             .ok()
             .map(|id| id.as_str().to_owned());
     }
-    crate::ids::qualify(text, occurrence)
+    cadmpeg_f3d_native::ids::qualify(text, occurrence)
 }
 
 fn rescope_text(text: &str, occurrence: &str) -> String {
-    use crate::ids::{ARCHIVE_PRODUCT_DEFINITION_ID, SCHEME_PREFIX};
+    use cadmpeg_f3d_native::ids::{ARCHIVE_PRODUCT_DEFINITION_ID, SCHEME_PREFIX};
     let mut out = String::with_capacity(text.len());
     let mut last = 0;
     for (at, _) in text.match_indices(SCHEME_PREFIX) {
@@ -2034,7 +2023,7 @@ fn extend_native(
     };
     let target = root.own_mut(token);
     let mut arenas = Vec::new();
-    for name in crate::native::F3D_ARENA_NAMES
+    for name in cadmpeg_f3d_native::native::F3D_ARENA_NAMES
         .iter()
         .copied()
         .chain(std::iter::once("unknowns"))

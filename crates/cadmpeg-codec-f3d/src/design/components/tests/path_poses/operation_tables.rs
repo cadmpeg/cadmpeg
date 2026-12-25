@@ -48,11 +48,7 @@ struct Decided {
 
 impl Decided {
     fn notes(&self, code: F3dLossCode) -> Vec<&str> {
-        self.losses
-            .iter()
-            .filter(|loss| loss.code == code.kind())
-            .map(|loss| loss.message.as_str())
-            .collect()
+        cadmpeg_test_support::losses::charged_kind(&self.losses, &code.kind())
     }
 
     fn world(&self, id: &OccurrenceId) -> [[f64; 4]; 4] {
@@ -275,7 +271,7 @@ fn module_record(
 ) -> DesignComponentPath {
     let elements = [(MODULE, Kind::Component), (MODULE, Kind::Occurrence)];
     let path = closing_frame(path(900, &elements, rows), &[MODULE]).0;
-    carriers[0].current_pose = Some(crate::records::xref::XrefCurrentPose {
+    carriers[0].current_pose = Some(cadmpeg_f3d_native::records::xref::XrefCurrentPose {
         carrier_record_index: 900,
         frame_bytes: path.frame_bytes.clone(),
         transform: Some(rows.try_into().unwrap()),

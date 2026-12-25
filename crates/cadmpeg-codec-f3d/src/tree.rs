@@ -4,7 +4,7 @@
 //! The decoder builds the tree expanded: the root definition places the
 //! top-level occurrences, and a definition that more than one occurrence
 //! places lists the child occurrences of each placement. A child's identity
-//! extends its parent's ([`crate::ids::nested_occurrence_id`]), or, in an
+//! extends its parent's ([`cadmpeg_f3d_native::ids::nested_occurrence_id`]), or, in an
 //! archive, carries the scope of the member instance it belongs to, so the
 //! parent of each child is recovered exactly. [`own_once`] then states the
 //! tree as CADIR's products do (§8.1).
@@ -24,8 +24,8 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::transform::{Transform, TransformError};
 
 use crate::loss::F3dLossCode;
-use crate::records::feature::scope_joint::{OperandContainer, ScopeJoint};
-use crate::records::scene::{DisplayPose, SceneBinding};
+use cadmpeg_f3d_native::records::feature::scope_joint::{OperandContainer, ScopeJoint};
+use cadmpeg_f3d_native::records::scene::{DisplayPose, SceneBinding};
 
 pub(crate) mod operand_keys;
 use operand_keys::{carrier_key, insert_key, reference_key, KeyedChildren, Named};
@@ -47,8 +47,7 @@ pub(crate) fn state_root_definition(
         return Ok(losses);
     }
     let design = match ir.native.own(token) {
-        Some(namespace) => namespace
-            .arena_iter_as_for_decode::<crate::records::xref::XrefDesign>(ctx, "xref_designs")
+        Some(namespace) => cadmpeg_f3d_native::native::iter_xref_designs(ctx, namespace)
             .next()
             .transpose()?,
         None => None,
@@ -421,8 +420,8 @@ fn belongs_to_placement<T: PartialEq + Copy>(
 }
 
 fn instance_scope(id: &str) -> Option<&str> {
-    let key = crate::ids::member_key(id)?;
-    Some(&id[..crate::ids::SCHEME_PREFIX.len() + key.len()])
+    let key = cadmpeg_f3d_native::ids::member_key(id)?;
+    Some(&id[..cadmpeg_f3d_native::ids::SCHEME_PREFIX.len() + key.len()])
 }
 
 pub(crate) fn is_root_component_occurrence(occurrence: &Occurrence) -> bool {
@@ -464,11 +463,9 @@ pub(crate) fn own_once(
     token: NativeToken,
     ir: &mut cadmpeg_ir::CadIr,
     joints: &mut Vec<ScopeJoint>,
-    scopes: &mut [crate::records::feature::scope::DesignParameterScope],
+    scopes: &mut [cadmpeg_f3d_native::records::feature::scope::DesignParameterScope],
     instance_scopes: &BTreeMap<OccurrenceId, String>,
 ) -> Result<Owned, CodecError> {
-    use crate::records::feature::assembly_features::DesignComponentOccurrence;
-
     let model = &ir.model;
     let roots = model
         .product_definitions
@@ -629,12 +626,14 @@ pub(crate) fn own_once(
     let folded_id = folds
         .iter()
         .flat_map(|(&from, &(into, _))| {
-            let kept = if crate::ids::member_definition_key(definitions[from].id.as_str()).is_some()
-            {
-                from
-            } else {
-                into
-            };
+            let kept =
+                if cadmpeg_f3d_native::ids::member_definition_key(definitions[from].id.as_str())
+                    .is_some()
+                {
+                    from
+                } else {
+                    into
+                };
             [(from, kept), (into, kept)]
         })
         .collect::<BTreeMap<_, _>>();
@@ -874,31 +873,18 @@ pub(crate) fn own_once(
     if !joints.is_empty() {
         let mut native_keys = BTreeMap::new();
         if let Some(namespace) = ir.native.own(token) {
-            for carrier in namespace.arena_iter_as_for_decode::<DesignComponentOccurrence>(
-                ctx,
-                "design_component_occurrences",
-            ) {
+            for carrier in cadmpeg_f3d_native::native::iter_component_occurrences(ctx, namespace) {
                 let carrier = carrier?;
                 let (id, key) = carrier_key(&carrier);
                 native_keys.insert(id.to_owned(), key.to_owned());
             }
-            for reference in namespace
-                .arena_iter_as_for_decode::<crate::records::xref::XrefReference>(
-                    ctx,
-                    "xref_references",
-                )
-            {
+            for reference in cadmpeg_f3d_native::native::iter_xref_references(ctx, namespace) {
                 let reference = reference?;
                 if let Some((id, key)) = reference_key(&reference) {
                     native_keys.insert(id.to_owned(), key.to_owned());
                 }
             }
-            for scope in namespace
-                .arena_iter_as_for_decode::<crate::records::feature::scope::DesignParameterScope>(
-                    ctx,
-                    "design_parameter_scopes",
-                )
-            {
+            for scope in cadmpeg_f3d_native::native::iter_parameter_scopes(ctx, namespace) {
                 let scope = scope?;
                 if let Some((id, key)) = insert_key(&scope) {
                     native_keys.insert(id.to_owned(), key.to_owned());
@@ -1425,7 +1411,7 @@ pub(crate) fn rename_bound<S: std::hash::BuildHasher>(
     let Some(native) = ir.native.own(token) else {
         return Ok(());
     };
-    let mut rows: Vec<DisplayPose> = native.arena_as_for_decode(ctx, "display_poses")?;
+    let mut rows: Vec<DisplayPose> = cadmpeg_f3d_native::native::load_display_poses(ctx, native)?;
     let mut changed = false;
     for row in &mut rows {
         let SceneBinding::Bound { occurrence } = &mut row.binding else {

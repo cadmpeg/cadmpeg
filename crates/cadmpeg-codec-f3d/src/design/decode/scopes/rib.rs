@@ -11,10 +11,10 @@ use crate::layout::{
     rib_wall_controls as wall, web_scope_head as web_head,
     web_scope_head_no_block as web_no_block_head,
 };
-use crate::records::feature::rib::{DesignRibCurve, DesignRibOperation};
-use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
-use crate::records::identity::Located;
 use cadmpeg_core::decode::{u64_from_index, View};
+use cadmpeg_f3d_native::records::feature::rib::{DesignRibCurve, DesignRibOperation};
+use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use cadmpeg_f3d_native::records::identity::Located;
 
 pub(super) const RIB_TYPE_GUID: &str = "3ADC8F37-EE17-4A94-AFC6-36188081F201";
 pub(super) const WEB_TYPE_GUID: &str = "0D9CECE3-B155-4796-8422-2F1F29C072AC";

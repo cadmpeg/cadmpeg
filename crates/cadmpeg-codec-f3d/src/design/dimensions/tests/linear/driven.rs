@@ -7,10 +7,10 @@ use super::{
 };
 use crate::design::dimensions::TypedFrameConflicts;
 use crate::design::test_support::typed_annotation_of;
-use crate::records::dimensions::{
+use cadmpeg_core::decode::u64_from_index;
+use cadmpeg_f3d_native::records::dimensions::{
     DesignDimensionAnnotationFrame, DesignDimensionPresentationFrame,
 };
-use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_ir::design::stated_relation::SketchLocus;
 
 fn styled(style: u8) -> Vec<u8> {
@@ -32,21 +32,24 @@ fn annotation(stream: &str, style: u8) -> DesignDimensionAnnotationFrame {
 
 fn annotation_of(stream: &str, annotation_bytes: Vec<u8>) -> DesignDimensionAnnotationFrame {
     let owner_reference_at = 74 + u64_from_index(annotation_bytes.len()) + 1;
-    let operand =
-        |index: u32, at: u64| crate::records::dimensions::DesignDimensionAnnotationOperand {
+    let operand = |index: u32, at: u64| {
+        cadmpeg_f3d_native::records::dimensions::DesignDimensionAnnotationOperand {
             geometry_record_index: std::num::NonZeroU32::new(index),
             geometry_reference_offset: at + 1,
             role: 1,
             role_offset: at + 11,
-        };
+        }
+    };
     DesignDimensionAnnotationFrame::try_new(
-        crate::records::dimensions::DesignDimensionAnnotationFrameDraft {
+        cadmpeg_f3d_native::records::dimensions::DesignDimensionAnnotationFrameDraft {
             id: format!("{stream}:design-dimension-annotation-frame#50"),
             companion_record_index: None,
             governing_companion_record_index: 22,
             byte_offset: 0,
-            class_tag: crate::records::references::DesignClassTag::try_from("256".to_owned())
-                .unwrap(),
+            class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+                "256".to_owned(),
+            )
+            .unwrap(),
             record_index: 50,
             frame_length: 300,
             operands: vec![operand(0, 24), operand(40, 39), operand(41, 54)],
@@ -59,12 +62,14 @@ fn annotation_of(stream: &str, annotation_bytes: Vec<u8>) -> DesignDimensionAnno
             return_members: [40, 41]
                 .into_iter()
                 .zip([owner_reference_at + 15, owner_reference_at + 26])
-                .map(|(value, offset)| crate::records::identity::Located {
-                    value: std::num::NonZeroU32::new(value).unwrap(),
-                    offset,
-                })
+                .map(
+                    |(value, offset)| cadmpeg_f3d_native::records::identity::Located {
+                        value: std::num::NonZeroU32::new(value).unwrap(),
+                        offset,
+                    },
+                )
                 .collect(),
-            paired_class_tag: crate::records::references::DesignClassTag::try_from(
+            paired_class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
                 "257".to_owned(),
             )
             .unwrap(),
@@ -110,10 +115,12 @@ fn a_driven_parameter_makes_its_constraint_driven() {
     } = exact_pair();
     let driven = parameter
         .clone()
-        .with_flags(crate::records::parameters::DesignParameterFlags {
-            driven: true,
-            ..Default::default()
-        })
+        .with_flags(
+            cadmpeg_f3d_native::records::parameters::DesignParameterFlags {
+                driven: true,
+                ..Default::default()
+            },
+        )
         .unwrap();
     let driven_constraints = project_dimension_constraints(
         &crate::design::dimensions::DimensionConstraintInputs {
@@ -265,13 +272,15 @@ fn the_parameter_of_a_driven_dimension_states_it_is_driven() {
     } = exact_pair();
     let flagged = parameter
         .clone()
-        .with_flags(crate::records::parameters::DesignParameterFlags {
-            driven: true,
-            ..Default::default()
-        })
+        .with_flags(
+            cadmpeg_f3d_native::records::parameters::DesignParameterFlags {
+                driven: true,
+                ..Default::default()
+            },
+        )
         .unwrap();
     let measurement =
-        |record: &crate::records::parameters::DesignParameter,
+        |record: &cadmpeg_f3d_native::records::parameters::DesignParameter,
          annotation_frames: &[DesignDimensionAnnotationFrame],
          presentation_frames: &[DesignDimensionPresentationFrame]| {
             let parameters = crate::design::parameters::read(
@@ -333,10 +342,12 @@ fn a_driven_dimension_projects_using_its_frame_measurement_not_its_stale_record(
     } = exact_pair();
     let flagged = parameter
         .clone()
-        .with_flags(crate::records::parameters::DesignParameterFlags {
-            driven: true,
-            ..Default::default()
-        })
+        .with_flags(
+            cadmpeg_f3d_native::records::parameters::DesignParameterFlags {
+                driven: true,
+                ..Default::default()
+            },
+        )
         .unwrap();
     entities[1].geometry =
         crate::design::sketches::SketchGeometry::point(cadmpeg_ir::math::Point2::new(2.5, 0.0))

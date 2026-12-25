@@ -5,11 +5,13 @@ use crate::design::profile_select::{
     bind_extrude_profile_selections, SketchCurveSelectionResolution,
 };
 use crate::design::profiles::{PlanarProfileRef, ProfileRef};
-use crate::records::feature::scope::{DesignParameterScope, DesignScopePayload};
+use cadmpeg_f3d_native::records::feature::scope::{DesignParameterScope, DesignScopePayload};
 
 fn bind(selections: &[DesignProfileCurveSelection]) -> (ProfileRef, usize) {
     let (group, placements, _, curves, entities, sketches) = two_circle_profile_fixture();
-    let scope = DesignParameterScope::empty("stream:scope#7", DesignScopePayload::Extrude(None), 7);
+    let scope =
+        DesignParameterScope::try_empty("stream:scope#7", DesignScopePayload::Extrude(None), 7)
+            .unwrap();
     let profile = ProfileRef::Planar(PlanarProfileRef::Native(group.id.clone()));
     let groups = [group];
     let scopes = [scope];

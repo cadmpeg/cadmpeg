@@ -29,7 +29,9 @@ use crate::resolved_features::sweeps::SweepOperands;
 use crate::resolved_features::terminations::CombineSelection;
 
 mod class_operations;
+mod deleted_faces;
 mod extensions;
+mod fillet_sizes;
 mod helix;
 mod patches;
 mod projected_curves;

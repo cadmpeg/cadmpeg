@@ -14,15 +14,15 @@ use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::eval::decode::pcurve_uv;
 use cadmpeg_ir::eval::finite_or_refusal;
 use cadmpeg_ir::geometry::nurbs::arc::RationalArc;
-use cadmpeg_ir::geometry::nurbs::{NurbsPoleGrid, NurbsSurface, NurbsSurfaceAxis};
+use cadmpeg_ir::geometry::nurbs::NurbsSurface;
 use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs};
 use cadmpeg_ir::geometry::periods::{ring_band, LoopWalk, RingBand};
 use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
-use cadmpeg_ir::geometry::revolved::{RevolvedForm, RevolvedProfile};
+use cadmpeg_ir::geometry::revolved::{RevolvedForm, RevolvedPatch, RevolvedProfile};
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::ids::PcurveId;
 use cadmpeg_ir::math::portable::Portable;
-use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::math::{Point2, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::topology::{Face, LoopBoundary, LoopRing, PcurveUse, Sense};
 use cadmpeg_ir::units::FiniteVector;
@@ -991,74 +991,21 @@ fn restated_support(
         }
     };
     let u_arc = turn_arc([u_start, u_end])?;
-    let (v_profile, v_arc) = match form.profile {
-        RevolvedProfile::Ruled {
-            radius,
-            slope,
-            ratio,
-        } => {
-            let tolerance = ANGULAR_TOLERANCE * radius.max(1.0);
-            let at = |v: f64| slope.mul_add(v, radius);
-            if at(v_start) < -tolerance
-                || at(v_end) < -tolerance
-                || (at(v_start) <= 0.0 && at(v_end) <= 0.0)
-            {
+    match form.profile {
+        RevolvedProfile::Ruled { .. } => {
+            let ends = [v_start, v_end].map(|v| form.end_radius(v));
+            if ends.iter().any(|end| *end < 0.0) || ends.iter().all(|end| *end <= 0.0) {
                 return None;
             }
-            (
-                VProfile {
-                    knots: vec![v_start, v_start, v_end, v_end],
-                    points: vec![(at(v_start).max(0.0), v_start), (at(v_end).max(0.0), v_end)],
-                    weights: vec![1.0, 1.0],
-                    degree: 1,
-                    ratio,
-                },
-                None,
-            )
         }
-        RevolvedProfile::Circular { offset, radius } => {
-            let arc = turn_arc([v_start, v_end])?;
-            (
-                VProfile {
-                    knots: arc.knots(),
-                    points: arc
-                        .poles()
-                        .map(|pole| (radius.mul_add(pole.x, offset), radius * pole.y))
-                        .collect(),
-                    weights: arc.poles().map(|pole| pole.weight.get()).collect(),
-                    degree: 2,
-                    ratio: 1.0,
-                },
-                Some(arc),
-            )
+        RevolvedProfile::Circular { .. } => {
+            turn_arc([v_start, v_end])?;
         }
-    };
-    let mut rows = Vec::new();
-    let mut weights = Vec::new();
-    for direction in u_arc.poles() {
-        let mut row = Vec::new();
-        let mut row_weights = Vec::new();
-        for ((rho, height), v_weight) in v_profile.points.iter().zip(&v_profile.weights) {
-            let radial = form.x.scale(rho * direction.x)
-                + form.y.scale(rho * v_profile.ratio * direction.y)
-                + form.z.scale(*height);
-            row.push(Point3::new(
-                form.origin.x + radial.x,
-                form.origin.y + radial.y,
-                form.origin.z + radial.z,
-            ));
-            row_weights.push(direction.weight.get() * v_weight);
-        }
-        rows.push(row);
-        weights.push(row_weights);
     }
-    let surface = NurbsSurface::new(
-        NurbsSurfaceAxis::new(2, u_arc.knots(), false),
-        NurbsSurfaceAxis::new(v_profile.degree, v_profile.knots, false),
-        NurbsPoleGrid::from_lanes(rows, Some(weights)).ok()?,
-        false,
-    )
-    .ok()?;
+    let RevolvedPatch {
+        surface,
+        profile: v_arc,
+    } = form.patch(u_arc, false, [v_start, v_end], false).ok()?;
     let map = |point: Point2| {
         Some(Point2::new(
             u_arc.parameter(angle_on(&u_arc, point.u)?),
@@ -1564,14 +1511,6 @@ impl Polynomial {
                 .collect(),
         )
     }
-}
-
-struct VProfile {
-    knots: Vec<f64>,
-    points: Vec<(f64, f64)>,
-    weights: Vec<f64>,
-    degree: u32,
-    ratio: f64,
 }
 
 #[derive(Default)]

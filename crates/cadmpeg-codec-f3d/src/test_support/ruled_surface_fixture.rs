@@ -8,7 +8,7 @@ use super::streams_fixture::{
 use super::timeline_fixture::{append_timeline, TIMELINE_TYPE};
 use super::zip_fixture::f3d_with_smbh_and_instance_properties_and_design_with_metastream;
 use super::{indexed_header, lp_utf16, push_reference_u64};
-use crate::records::feature::work_geometry::POINT_DIRECTION_TYPE_GUID;
+use cadmpeg_f3d_native::records::feature::work_geometry::POINT_DIRECTION_TYPE_GUID;
 
 const SCOPE: u32 = 1400;
 const DISTANCE_OWNER: u64 = 1410;

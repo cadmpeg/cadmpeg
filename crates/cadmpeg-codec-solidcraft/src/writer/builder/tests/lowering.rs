@@ -53,16 +53,7 @@ fn named<'a>(ir: &'a CadIr, name: &str) -> &'a cadmpeg_ir::design::feature::Feat
 }
 
 fn parameter(ir: &CadIr, name: &str) -> ParameterId {
-    ir.design
-        .parameters
-        .iter()
-        .find(|parameter| {
-            parameter
-                .name
-                .as_ref()
-                .is_some_and(|found| found.as_str() == name)
-        })
-        .unwrap_or_else(|| panic!("parameter {name}"))
+    cadmpeg_test_support::design::parameter_named(ir, name)
         .id
         .clone()
 }

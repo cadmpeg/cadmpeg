@@ -8,11 +8,10 @@ use cadmpeg_ir::native::NativeToken;
 use std::collections::BTreeMap;
 
 use crate::loss::F3dLossCode;
-use crate::records::feature::scope_joint::{JointForm, OperandContainer, ScopeJoint};
-use crate::records::xref::XrefReference;
 use crate::tree::operand_keys::{
     carrier_key, insert_key, reference_key, KeyedChildren, KeyedOccurrences,
 };
+use cadmpeg_f3d_native::records::feature::scope_joint::{JointForm, OperandContainer, ScopeJoint};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum JointRebind {
@@ -53,16 +52,13 @@ pub(crate) fn rebind_joint_descent(
     mode: JointRebind,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<(), CodecError> {
-    use crate::records::feature::assembly_features::DesignComponentOccurrence;
-
     if joints.is_empty() {
         return Ok(());
     }
     let Some(namespace) = ir.native.own(token) else {
         return Ok(());
     };
-    let carriers = namespace
-        .arena_iter_as_for_decode::<DesignComponentOccurrence>(ctx, "design_component_occurrences")
+    let carriers = cadmpeg_f3d_native::native::iter_component_occurrences(ctx, namespace)
         .map(|carrier| {
             carrier.map(|carrier| {
                 let (id, key) = carrier_key(&carrier);
@@ -70,8 +66,7 @@ pub(crate) fn rebind_joint_descent(
             })
         })
         .collect::<Result<BTreeMap<_, _>, _>>()?;
-    let references = namespace
-        .arena_iter_as_for_decode::<XrefReference>(ctx, "xref_references")
+    let references = cadmpeg_f3d_native::native::iter_xref_references(ctx, namespace)
         .collect::<Result<Vec<_>, _>>()?;
     let external = references
         .iter()
@@ -79,21 +74,15 @@ pub(crate) fn rebind_joint_descent(
         .map(|(id, key)| (id.to_owned(), key.to_owned()))
         .collect::<BTreeMap<_, _>>();
     let mut insertion_keys = external.clone();
-    let types = namespace
-        .arena_iter_as_for_decode::<crate::records::entity_header::SegmentType>(ctx, "design_types")
+    let types = cadmpeg_f3d_native::native::iter_design_types(ctx, namespace)
         .collect::<Result<Vec<_>, _>>()?;
     let mut complete_scopes = CompleteJointScopes::new(&types);
-    for scope in namespace
-        .arena_iter_as_for_decode::<crate::records::feature::scope::DesignParameterScope>(
-            ctx,
-            "design_parameter_scopes",
-        )
-    {
+    for scope in cadmpeg_f3d_native::native::iter_parameter_scopes(ctx, namespace) {
         let scope = scope?;
         if let (Some(construction), Some((id, key)), Some(stream)) = (
             scope.component_insert_construction(),
             insert_key(&scope),
-            crate::ids::native_stream(&scope.id),
+            cadmpeg_f3d_native::ids::native_stream(&scope.id),
         ) {
             insertion_keys.insert(id.to_owned(), key.to_owned());
             if let Some(reference) =
@@ -165,7 +154,7 @@ pub(crate) fn rebind_joint_descent(
 }
 
 pub(crate) fn bind_linked_operand(
-    operand: &mut crate::records::feature::scope_joint::Operand,
+    operand: &mut cadmpeg_f3d_native::records::feature::scope_joint::Operand,
     joint: &str,
     assets: &std::collections::BTreeMap<cadmpeg_ir::ids::OccurrenceId, String>,
     root_keys: &std::collections::BTreeMap<cadmpeg_ir::ids::OccurrenceId, String>,
@@ -214,14 +203,14 @@ pub(crate) fn bind_linked_operand(
 }
 
 struct CompleteJointScopes<'t> {
-    types: &'t [crate::records::entity_header::SegmentType],
+    types: &'t [cadmpeg_f3d_native::records::entity_header::SegmentType],
     types_by_stream:
         std::collections::HashMap<String, crate::design::decode::meta::StreamTypes<'t>>,
     ids: std::collections::BTreeSet<String>,
 }
 
 impl<'t> CompleteJointScopes<'t> {
-    fn new(types: &'t [crate::records::entity_header::SegmentType]) -> Self {
+    fn new(types: &'t [cadmpeg_f3d_native::records::entity_header::SegmentType]) -> Self {
         Self {
             types,
             types_by_stream: std::collections::HashMap::new(),
@@ -229,8 +218,8 @@ impl<'t> CompleteJointScopes<'t> {
         }
     }
 
-    fn add(&mut self, scope: crate::records::feature::scope::DesignParameterScope) {
-        let Some(stream) = crate::ids::native_stream(&scope.id) else {
+    fn add(&mut self, scope: cadmpeg_f3d_native::records::feature::scope::DesignParameterScope) {
+        let Some(stream) = cadmpeg_f3d_native::ids::native_stream(&scope.id) else {
             return;
         };
         let types = self.types;
@@ -240,7 +229,7 @@ impl<'t> CompleteJointScopes<'t> {
             .or_insert_with(|| {
                 stream
                     .strip_prefix("f3d:")
-                    .and_then(crate::ids::decode_identity_key_component)
+                    .and_then(cadmpeg_f3d_native::ids::decode_identity_key_component)
                     .map(|entry| crate::design::decode::meta::stream_types_by_entity(types, &entry))
                     .unwrap_or_default()
             });

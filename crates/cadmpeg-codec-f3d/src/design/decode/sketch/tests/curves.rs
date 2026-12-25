@@ -4,7 +4,7 @@ use crate::design::decode::sketch::{
     decode_circular_arc, decode_elliptical_arc, decode_line, SketchCurveClass,
     CURRENT_SKETCH_NURBS_TYPE, SKETCH_ELLIPSE_TYPE,
 };
-use crate::records::sketch_geometry::SketchCurveGeometry;
+use cadmpeg_f3d_native::records::sketch_geometry::SketchCurveGeometry;
 use cadmpeg_ir::math::{Point3, Vector3};
 
 fn tested_decode_sketch_curve_geometry(
@@ -19,6 +19,7 @@ fn tested_decode_sketch_curve_geometry(
 > {
     crate::design::decode::sketch::decode_sketch_curve_geometry(
         payload,
+        payload.len(),
         geometry_shift,
         record_index,
         class,
@@ -170,7 +171,7 @@ pub(super) fn decode_curve_records(
     (curves, losses, given_up)
 }
 
-fn curve_base_row(version: u32) -> crate::records::entity_header::SegmentTypeData {
+fn curve_base_row(version: u32) -> cadmpeg_f3d_native::records::entity_header::SegmentTypeData {
     let (guid, module) = crate::design::decode::sketch::SKETCH_CURVE_BASE_TYPE;
     crate::design::test_support::design_type(guid, None, version, module, Vec::new())
 }
@@ -319,7 +320,7 @@ fn a_fixed_line_tail_states_fixed_only_after_a_unit_auxiliary_normal() {
         .filter(|loss| loss.code == crate::loss::F3dLossCode::SketchFixedLineUnprojected.kind())
         .collect::<Vec<_>>();
     assert_eq!(fixed_losses.len(), 1, "{losses:?}");
-    let scope = crate::ids::native_scope("Design/BulkStream.dat");
+    let scope = cadmpeg_f3d_native::ids::native_scope("Design/BulkStream.dat");
     assert!(fixed_losses[0]
         .message
         .starts_with(&format!("1 sketch curve(s) in {scope} store")));
@@ -650,7 +651,7 @@ fn a_wrapped_single_turn_elliptical_arc_is_admitted_and_multi_turn_is_refused() 
 fn decode_ellipse_record(
     tail: &[u8],
 ) -> (
-    Vec<crate::records::sketch_geometry::SketchCurveIdentity>,
+    Vec<cadmpeg_f3d_native::records::sketch_geometry::SketchCurveIdentity>,
     Vec<cadmpeg_ir::report::loss::LossKind>,
 ) {
     decode_ellipse_record_in(EllipseForm::Fixed, tail)
@@ -667,7 +668,7 @@ fn decode_ellipse_record_in(
     form: EllipseForm,
     tail: &[u8],
 ) -> (
-    Vec<crate::records::sketch_geometry::SketchCurveIdentity>,
+    Vec<cadmpeg_f3d_native::records::sketch_geometry::SketchCurveIdentity>,
     Vec<cadmpeg_ir::report::loss::LossKind>,
 ) {
     use crate::test_support::lp_ascii;

@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
-use crate::records::feature::extrude::{
+use crate::test_support::typed_reference_scopes::{parse, typed_scope_frame};
+use cadmpeg_f3d_native::records::feature::extrude::{
     DesignExtrudeDistanceTail, DesignExtrudeMeasurement, DesignExtrudeSideControls,
 };
-use crate::records::feature::scope::DesignScopePayloadMut;
-use crate::test_support::typed_reference_scopes::{parse, typed_scope_frame};
+use cadmpeg_f3d_native::records::feature::scope::DesignScopePayloadMut;
 
 fn tapered(controls: [u32; 2], typed: bool) -> Stated {
     let mut stored = stored(to(DesignExtrudeExtent::TwoSidedThroughAll));

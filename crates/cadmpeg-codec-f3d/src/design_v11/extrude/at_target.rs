@@ -13,8 +13,8 @@ use super::super::body::Source;
 use crate::design::decode::scopes::extrude::place_words::settles_target_words;
 use crate::design::extrude_travel::LimitGroups;
 use crate::loss::F3dLossCode;
-use crate::records::feature::scope::DesignExtrudeScope;
-use crate::records::topology::construction::DesignConstructionOperandGroup;
+use cadmpeg_f3d_native::records::feature::scope::DesignExtrudeScope;
+use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
 
 const NEAREST: u32 = 1;
 const FARTHEST: u32 = 2;

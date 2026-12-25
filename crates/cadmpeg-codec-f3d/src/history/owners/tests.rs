@@ -4,15 +4,17 @@ use super::*;
 use crate::design::test_support::{
     component_naming_space, placed_sketch, synthetic_feature_timelines,
 };
-use crate::records::feature::scope::DesignScopePayloadMut;
-use crate::records::feature::swept_selection::{DesignSelectedProfile, DesignSweptSelection};
-use crate::records::recipes::DesignComponentNamingSpace;
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_f3d_native::records::feature::scope::DesignScopePayloadMut;
+use cadmpeg_f3d_native::records::feature::swept_selection::{
+    DesignSelectedProfile, DesignSweptSelection,
+};
+use cadmpeg_f3d_native::records::recipes::DesignComponentNamingSpace;
 mod inputs;
 mod stored_owner;
 fn scope(record: u32, kind: DesignFeatureKind) -> DesignParameterScope {
     let id = format!("f3d:Design/BulkStream.dat:design-parameter-scope#{record}");
-    DesignParameterScope::empty(&id, kind, record)
+    DesignParameterScope::try_empty(&id, kind, record).unwrap()
 }
 fn body(id: &str) -> BodyId {
     BodyId::mint(format!("test:model:body#{id}")).unwrap()
@@ -176,8 +178,9 @@ fn partly_bound(kind: DesignFeatureKind) -> Document {
 }
 #[test]
 fn a_joint_of_a_component_without_a_naming_space_does_not_take_the_bound_one() {
-    let archive = crate::ids::archive_product_definition_id();
-    let record = crate::ids::neutral_component_record_id("f3d:Design/BulkStream.dat", 31);
+    let archive = cadmpeg_f3d_native::ids::archive_product_definition_id();
+    let record =
+        cadmpeg_f3d_native::ids::neutral_component_record_id("f3d:Design/BulkStream.dat", 31);
     let unresolved = F3dLossCode::ScopeOwnerUnresolved;
     for (stored, defined, owner, code) in [
         (StoredOwner::Component(10), false, Some(&archive), None),
@@ -215,8 +218,9 @@ fn a_joint_of_a_component_without_a_naming_space_does_not_take_the_bound_one() {
 }
 #[test]
 fn a_feature_of_a_component_without_a_naming_space_does_not_take_the_bound_one() {
-    let archive = crate::ids::archive_product_definition_id();
-    let record = crate::ids::neutral_component_record_id("f3d:Design/BulkStream.dat", 31);
+    let archive = cadmpeg_f3d_native::ids::archive_product_definition_id();
+    let record =
+        cadmpeg_f3d_native::ids::neutral_component_record_id("f3d:Design/BulkStream.dat", 31);
     let unresolved = F3dLossCode::ScopeOwnerUnresolved;
     for (kind, stored, defined, owner, code) in [
         (
@@ -345,8 +349,8 @@ fn unadmitted_output_membership_retains_every_output_and_releases_the_owner() {
     );
     assert!(!losses[0].message.contains("assumed"));
 }
-fn roster_owner() -> crate::records::body_ownership::BodyOwnership {
-    use crate::records::body_ownership::{roster::OwnerRoster, BodyOwnership};
+fn roster_owner() -> cadmpeg_f3d_native::records::body_ownership::BodyOwnership {
+    use cadmpeg_f3d_native::records::body_ownership::{roster::OwnerRoster, BodyOwnership};
     let reference = |target: u8| {
         cadmpeg_ir::native::bytes::NativeBytes::new([1, target, 0, 0, 0, 0, 0, 0, 0, 0, 0])
     };
@@ -356,10 +360,11 @@ fn roster_owner() -> crate::records::body_ownership::BodyOwnership {
         byte_end: 26,
         body_count: 1,
         body_ordinal: 0,
-        references: crate::records::body_ownership::BodyOwnershipReferences::LocalSingle {
-            body: reference(200),
-            owner: reference(70),
-        },
+        references:
+            cadmpeg_f3d_native::records::body_ownership::BodyOwnershipReferences::LocalSingle {
+                body: reference(200),
+                owner: reference(70),
+            },
         roster: Some(OwnerRoster {
             record_index: 80,
             owner: reference(70),
@@ -367,7 +372,7 @@ fn roster_owner() -> crate::records::body_ownership::BodyOwnership {
         }),
     }
 }
-fn assumed_binding(body: &BodyId) -> crate::records::bodies::DesignBodyBinding {
+fn assumed_binding(body: &BodyId) -> cadmpeg_f3d_native::records::bodies::DesignBodyBinding {
     json::from_value(cadmpeg_core::json!({
         "id": "f3d:Design/BulkStream.dat:design-body-binding#1000",
         "stream": "Design/BulkStream.dat",
@@ -380,7 +385,10 @@ fn assumed_binding(body: &BodyId) -> crate::records::bodies::DesignBodyBinding {
     }))
     .unwrap()
 }
-fn unadmitted_binding(body: &BodyId, offset: u64) -> crate::records::bodies::DesignBodyBinding {
+fn unadmitted_binding(
+    body: &BodyId,
+    offset: u64,
+) -> cadmpeg_f3d_native::records::bodies::DesignBodyBinding {
     json::from_value(cadmpeg_core::json!({
         "id": format!("f3d:Design/BulkStream.dat:design-body-binding#{offset}"),
         "stream": "Design/BulkStream.dat",
@@ -397,8 +405,8 @@ fn visibility(
     stream: &str,
     node: u64,
     visible: bool,
-) -> crate::records::bodies::BodyVisibility {
-    use crate::records::bodies::{BodyVisibility, BodyVisibilityWire};
+) -> cadmpeg_f3d_native::records::bodies::BodyVisibility {
+    use cadmpeg_f3d_native::records::bodies::{BodyVisibility, BodyVisibilityWire};
     BodyVisibility::try_from(BodyVisibilityWire {
         id: format!("f3d:Breps/BREP.owned.smbh:body-visibility#{node}"),
         body: body.clone(),
@@ -417,7 +425,8 @@ fn tabulate(document: &mut Document, table: Vec<u32>) {
     document
         .scope(20)
         .try_edit(|draft| {
-            draft.reference_members = crate::records::identity::ReferenceRun::unlocated(table);
+            draft.reference_members =
+                cadmpeg_f3d_native::records::identity::ReferenceRun::unlocated(table);
             draft.layout_fixture_frame();
         })
         .unwrap();
@@ -432,9 +441,9 @@ fn unstitched(
     table: Vec<u32>,
     separated: &[u32],
 ) -> (Document, BodyId, BodyId) {
-    use crate::records::feature::scope::DesignScopePayloadMut;
-    use crate::records::feature::unstitch::DesignUnstitchOperation;
-    use crate::records::identity::Located;
+    use cadmpeg_f3d_native::records::feature::scope::DesignScopePayloadMut;
+    use cadmpeg_f3d_native::records::feature::unstitch::DesignUnstitchOperation;
+    use cadmpeg_f3d_native::records::identity::Located;
     let mut document = Document::new([(20, DesignFeatureKind::UnStitch)]);
     let owned: BodyId = "f3d:brep/owned.smbh/brep:entity#2".try_into().unwrap();
     let consumed: BodyId = "f3d:brep/owned.smbh/brep:entity#1".try_into().unwrap();
@@ -544,14 +553,17 @@ fn history(document: &mut Document, record: u32, state: i64, before: i64) {
         })
         .unwrap();
 }
-fn blob_pair(body: Option<&BodyId>, offset: u64) -> crate::records::bodies::DesignBodyBinding {
+fn blob_pair(
+    body: Option<&BodyId>,
+    offset: u64,
+) -> cadmpeg_f3d_native::records::bodies::DesignBodyBinding {
     pair_of("BREP.a.smbh", body, offset)
 }
 fn pair_of(
     blob: &str,
     body: Option<&BodyId>,
     offset: u64,
-) -> crate::records::bodies::DesignBodyBinding {
+) -> cadmpeg_f3d_native::records::bodies::DesignBodyBinding {
     let mut pair = cadmpeg_core::json!({
         "id": format!("f3d:Design/BulkStream.dat:design-body-binding#{offset}"),
         "stream": "Design/BulkStream.dat",
@@ -704,7 +716,7 @@ fn a_stated_owner_outranks_the_owner_of_a_changed_history() {
 }
 fn history_state(history: &str, state_id: i64, node: i64) -> crate::test_support::history::State {
     (
-        crate::history_records::AsmDeltaState {
+        cadmpeg_f3d_native::history_records::AsmDeltaState {
             id: format!("{history}:state-{state_id}"),
             parent: history.into(),
             byte_offset: 0,

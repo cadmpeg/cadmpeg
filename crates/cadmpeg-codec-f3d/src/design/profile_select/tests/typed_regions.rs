@@ -12,7 +12,7 @@ mod own_rings;
 mod ring_before_cap;
 mod transition_rings;
 mod union_groups;
-use crate::records::topology::entity_selection::{
+use cadmpeg_f3d_native::records::topology::entity_selection::{
     DesignProfileCurveEntry, DesignProfileCurveLoop, DesignProfileCurveSelection,
 };
 
@@ -20,7 +20,7 @@ use crate::records::topology::entity_selection::{
 fn typed_profile_regions_preserve_holes_and_refuse_ambiguous_loops() {
     let mut group = group();
     group.operand_role =
-        crate::records::topology::construction::DesignConstructionOperandRole::Other(
+        cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandRole::Other(
             DesignOperandRole::PROFILE,
         );
     let placements = [placement()];
@@ -120,7 +120,7 @@ fn typed_profile_regions_preserve_holes_and_refuse_ambiguous_loops() {
 fn typed_profile_without_a_scope_placement_joins_the_container_its_scope_record_names() {
     let mut group = group();
     group.operand_role =
-        crate::records::topology::construction::DesignConstructionOperandRole::Other(
+        cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandRole::Other(
             DesignOperandRole::PROFILE,
         );
     let mut unscoped = placement();
@@ -201,7 +201,7 @@ fn compact_profile_loops_select_exact_subsets_and_the_full_profile_table() {
     const ANGULAR_TOLERANCE: f64 = 1.0e-9;
     let mut group = group();
     group.operand_role =
-        crate::records::topology::construction::DesignConstructionOperandRole::Other(
+        cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandRole::Other(
             DesignOperandRole::PROFILE,
         );
     let placements = [placement()];
@@ -359,7 +359,7 @@ fn two_circle_profile_fixture() -> (
 ) {
     let mut group = group();
     group.operand_role =
-        crate::records::topology::construction::DesignConstructionOperandRole::Other(
+        cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandRole::Other(
             DesignOperandRole::PROFILE,
         );
     let placements = [placement()];
@@ -406,8 +406,8 @@ fn a_selection_with_a_curve_without_an_entity_names_its_other_curves() {
 
 fn typed_region_scope(
     regions: &[serde_json::Value],
-) -> crate::records::feature::scope::DesignParameterScope {
-    use crate::records::feature::scope::{
+) -> cadmpeg_f3d_native::records::feature::scope::DesignParameterScope {
+    use cadmpeg_f3d_native::records::feature::scope::{
         DesignExtrudeScope, DesignParameterScope, DesignScopePayload,
     };
     let operand: DesignSketchProfileOperand = cadmpeg_core::serde_erase::json::from_value(
@@ -424,14 +424,15 @@ fn typed_region_scope(
         }),
     )
     .unwrap();
-    let mut scope = DesignParameterScope::empty(
+    let mut scope = DesignParameterScope::try_empty(
         "stream:scope#7",
         DesignScopePayload::Extrude(Some(DesignExtrudeScope {
             extrude_profile: Some(operand),
             ..Default::default()
         })),
         7,
-    );
+    )
+    .unwrap();
     scope
         .try_edit(|draft| {
             draft.frame_length = 124;
@@ -448,7 +449,7 @@ fn bind_typed_region(
     shapes: &[(u64, SketchGeometry)],
     profile: &[u64],
     states: Vec<crate::test_support::history::State>,
-    scope: &crate::records::feature::scope::DesignParameterScope,
+    scope: &cadmpeg_f3d_native::records::feature::scope::DesignParameterScope,
     travel: Option<crate::design::extrude_travel::TravelSides>,
     linear_tolerance: f64,
 ) -> (

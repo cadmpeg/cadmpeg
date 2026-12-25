@@ -5,10 +5,10 @@ use std::collections::BTreeMap;
 
 use cadmpeg_ir::products::ExternalDocument;
 
-use crate::records::xref::XrefReference;
 use crate::test_support::unplaced_xref_reference;
 use crate::xref::lineage::LineageMembers;
 use crate::xref::{message_name, XrefTable};
+use cadmpeg_f3d_native::records::xref::XrefReference;
 
 fn reference(ordinal: u32, path: &str) -> XrefReference {
     unplaced_xref_reference(ordinal, path, "role-guid")

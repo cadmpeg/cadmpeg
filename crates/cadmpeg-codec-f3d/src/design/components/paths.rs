@@ -7,10 +7,12 @@ use cadmpeg_ir::ids::OccurrenceId;
 use cadmpeg_ir::products::Occurrence;
 
 use crate::design::decode::components::StreamComponents;
-use crate::records::component_path::{DesignComponentPath, DesignComponentPathElementKind as Kind};
-use crate::records::feature::assembly_features::DesignComponentOccurrence;
-use crate::records::feature::scope::DesignParameterScope;
-use crate::records::feature::scope_joint::OperandContainer;
+use cadmpeg_f3d_native::records::component_path::{
+    DesignComponentPath, DesignComponentPathElementKind as Kind,
+};
+use cadmpeg_f3d_native::records::feature::assembly_features::DesignComponentOccurrence;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::feature::scope_joint::OperandContainer;
 
 pub(crate) fn occurrence_chain(
     path: &DesignComponentPath,
@@ -36,7 +38,7 @@ pub(crate) fn carriers_by_record(
     occurrences
         .iter()
         .filter_map(|carrier| {
-            let stream = crate::ids::native_stream(&carrier.id)?;
+            let stream = cadmpeg_f3d_native::ids::native_stream(&carrier.id)?;
             Some(((stream, u64::from(carrier.record_index)), carrier))
         })
         .collect()
@@ -87,7 +89,7 @@ pub(crate) fn chain_findings<'a>(
     }
     let carriers = carriers_by_record(occurrences);
     for path in paths {
-        let Some(stream) = crate::ids::native_stream(&path.id) else {
+        let Some(stream) = cadmpeg_f3d_native::ids::native_stream(&path.id) else {
             continue;
         };
         let key = (stream, path.carrier_record_index);
@@ -186,8 +188,8 @@ fn names_target(path: &DesignComponentPath, carrier: &DesignComponentOccurrence)
 pub(crate) fn current_pose<'c>(
     carrier: &'c DesignComponentOccurrence,
     superseded: &BTreeMap<(&str, u64), Supersession>,
-) -> Option<&'c crate::records::xref::XrefCurrentPose> {
-    let stream = crate::ids::native_stream(&carrier.id)?;
+) -> Option<&'c cadmpeg_f3d_native::records::xref::XrefCurrentPose> {
+    let stream = cadmpeg_f3d_native::ids::native_stream(&carrier.id)?;
     carrier
         .current_pose
         .as_ref()
@@ -205,8 +207,8 @@ pub(crate) fn superseded_poses(
     }
     let posed = |carrier: &DesignComponentOccurrence| {
         paths.iter().any(|path| {
-            crate::ids::native_stream(&path.id).is_some_and(|stream| {
-                crate::ids::native_stream(&carrier.id) == Some(stream)
+            cadmpeg_f3d_native::ids::native_stream(&path.id).is_some_and(|stream| {
+                cadmpeg_f3d_native::ids::native_stream(&carrier.id) == Some(stream)
                     && !superseded.contains_key(&(stream, path.carrier_record_index))
             }) && names_target(path, carrier)
         })
@@ -246,7 +248,7 @@ pub(crate) struct LocalOccurrencePaths {
 impl LocalOccurrencePaths {
     pub(crate) fn new(
         native: &[DesignComponentOccurrence],
-        external: &[crate::records::xref::XrefReference],
+        external: &[cadmpeg_f3d_native::records::xref::XrefReference],
         definitions: &[cadmpeg_ir::products::ProductDefinition],
         occurrences: &[Occurrence],
         scopes: &[DesignParameterScope],
@@ -261,7 +263,10 @@ impl LocalOccurrencePaths {
                     .as_ref()?;
                 Some((
                     scope.id.as_str(),
-                    (crate::ids::native_stream(&scope.id)?, key.value.as_str()),
+                    (
+                        cadmpeg_f3d_native::ids::native_stream(&scope.id)?,
+                        key.value.as_str(),
+                    ),
                 ))
             })
             .collect::<BTreeMap<_, _>>();
@@ -319,7 +324,7 @@ impl LocalOccurrencePaths {
                         carriers
                             .get(id)
                             .and_then(|carrier| {
-                                crate::ids::native_stream(&carrier.id)
+                                cadmpeg_f3d_native::ids::native_stream(&carrier.id)
                                     .map(|stream| (stream, carrier.occurrence_guid.as_str()))
                             })
                             .or_else(|| {
@@ -373,7 +378,7 @@ impl LocalOccurrencePaths {
     pub(crate) fn requires_external_binding(&self, stream: &str) -> bool {
         self.unplaced_external
             .iter()
-            .any(|reference| crate::ids::same_native_occurrence(reference, stream))
+            .any(|reference| cadmpeg_f3d_native::ids::same_native_occurrence(reference, stream))
     }
 
     pub(crate) fn refuses_residual_keys(
@@ -439,14 +444,17 @@ mod tests {
 
     #[test]
     fn a_component_insert_occurrence_resolves_by_its_carrier_occurrence_key() {
-        use crate::records::feature::assembly_features::DesignComponentInsertConstruction;
-        use crate::records::feature::scope::{DesignFeatureKind, DesignScopePayloadMut};
+        use cadmpeg_f3d_native::records::feature::assembly_features::DesignComponentInsertConstruction;
+        use cadmpeg_f3d_native::records::feature::scope::{
+            DesignFeatureKind, DesignScopePayloadMut,
+        };
         let stream = "f3d:Design/BulkStream.dat";
         let key = "bc7c305e-42cc-4c2d-a213-063506349b08";
         let nested = "d7dd44c5-9574-4a6d-9dd2-dc82af142924";
         let scope_id = format!("{stream}:design-parameter-scope#100");
         let mut scope =
-            DesignParameterScope::empty(&scope_id, DesignFeatureKind::ComponentInsert, 9);
+            DesignParameterScope::try_empty(&scope_id, DesignFeatureKind::ComponentInsert, 9)
+                .unwrap();
         if let DesignScopePayloadMut::ComponentInsert(slot) = scope.payload_mut() {
             slot.construction = Some(DesignComponentInsertConstruction {
                 relation_record_index: 8,
@@ -454,7 +462,7 @@ mod tests {
                 occurrence_identity: Some(17),
                 neutron_role: "cccccccc-dddd-eeee-ffff-000000000000".into(),
                 neutron_role_offset: 259,
-                occurrence_key: Some(crate::records::identity::Located {
+                occurrence_key: Some(cadmpeg_f3d_native::records::identity::Located {
                     value: key.to_ascii_uppercase().try_into().unwrap(),
                     offset: 40,
                 }),
@@ -541,7 +549,7 @@ mod tests {
             .iter()
             .map(|reference| {
                 let mut occurrence = Occurrence::new(
-                    crate::ids::neutral_xref_occurrence_id(reference.ordinal, 0),
+                    cadmpeg_f3d_native::ids::neutral_xref_occurrence_id(reference.ordinal, 0),
                     crate::xref::document_definition_id("part.f3d"),
                     Some(cadmpeg_ir::transform::Transform::identity()),
                 );
@@ -616,11 +624,13 @@ mod tests {
             Some((chain[2].id.clone(), 2))
         );
         let encoded = json::to_value(&table.references[0]).unwrap();
-        let retained: crate::records::xref::XrefReference =
+        let retained: cadmpeg_f3d_native::records::xref::XrefReference =
             json::from_value(encoded.clone()).unwrap();
         assert_eq!(retained, table.references[0]);
         let mut invalid = encoded;
         invalid["placement_source"]["occurrence_guid"] = cadmpeg_core::json!("part.f3d");
-        assert!(json::from_value::<crate::records::xref::XrefReference>(invalid).is_err());
+        assert!(
+            json::from_value::<cadmpeg_f3d_native::records::xref::XrefReference>(invalid).is_err()
+        );
     }
 }

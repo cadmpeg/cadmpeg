@@ -2,7 +2,6 @@
 //! SLDPRT helpers for appending sparse IR annotations.
 #![deny(clippy::disallowed_methods)]
 
-use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::{AnnotationKey, Annotations};
 use cadmpeg_ir::{AnnotationBuilder, Exactness, StreamName};
@@ -13,21 +12,23 @@ pub(crate) fn native_key(id: &str) -> Result<AnnotationKey, CodecError> {
         .map_err(CodecError::malformed)
 }
 
+/// Note the provenance of the retained record of `member`: the whole of its
+/// stream, and its payload family.
 pub(crate) fn note_member_record(
     annotations: &mut Annotations,
     member: crate::container::Section<'_>,
 ) -> Result<(), CodecError> {
-    let (offset, family) = match member {
-        crate::container::Section::Block(block) => (u64_from_index(block.offset), block.family),
+    let family = match member {
+        crate::container::Section::Block(block) => block.family,
         crate::container::Section::Compound(stream) => {
-            (0, crate::container::payload_family(&stream.payload))
+            crate::container::payload_family(&stream.payload)
         }
     };
     note(
         annotations,
         member.native_id(),
         member.source_stream(),
-        offset,
+        0,
         family.label(),
         Exactness::ByteExact,
     )

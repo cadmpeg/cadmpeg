@@ -4,6 +4,7 @@
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashSet};
 
+use cadmpeg_core::text::NamedCount;
 use cadmpeg_ir::design::configuration::{Overrides, ParameterOverride};
 use cadmpeg_ir::design::edit::Formulas;
 use cadmpeg_ir::design::expr::{Expression, ExpressionDialect, Neutral, Node};
@@ -19,7 +20,7 @@ use crate::design_read::ConfigurationValues;
 use crate::design_v11::equations;
 use crate::design_v11::parameters::{literal_like, same_value, stored_literal, typed_cache};
 use crate::history::configuration::ConfigurationSamples;
-use crate::loss::{NamedCount, SldprtLossCode};
+use crate::loss::SldprtLossCode;
 
 pub(in crate::design_v11) fn project(
     configurations: &mut Configurations,

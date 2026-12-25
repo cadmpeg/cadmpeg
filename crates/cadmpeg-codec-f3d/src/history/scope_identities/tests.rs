@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
-use crate::history_records::{AsmHistoricalPersistentSubentityTag, AsmHistoricalTopology};
-use crate::records::feature::scope::DesignFeatureKind;
-use crate::records::topology::body_recipe::AsmHistoricalEntityKind;
+use cadmpeg_f3d_native::history_records::{
+    AsmHistoricalPersistentSubentityTag, AsmHistoricalTopology,
+};
+use cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind;
+use cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind;
 
 const STREAM: &str = "f3d:Design/BulkStream.dat";
 
@@ -42,11 +44,12 @@ fn history_of(name: &str, states: &[&[i64]]) -> AsmHistory {
 }
 
 fn scope(record: u32, state: i64) -> DesignParameterScope {
-    let mut scope = DesignParameterScope::empty(
+    let mut scope = DesignParameterScope::try_empty(
         &format!("{STREAM}:design-parameter-scope#{record}"),
         DesignFeatureKind::Extrude,
         record,
-    );
+    )
+    .unwrap();
     scope
         .try_edit(|draft| {
             draft.history_state_id = Some(state);

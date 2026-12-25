@@ -10,8 +10,8 @@ use super::body_closures::stable_ref;
 use super::face_boundaries::face_boundary_edges;
 use super::face_resolution::effective_faces;
 use super::topology_cache::TopologyQueryCache;
-use crate::history_records::AsmHistoricalTopology;
-use crate::records::topology::face::DesignFaceOperand;
+use cadmpeg_f3d_native::history_records::AsmHistoricalTopology;
+use cadmpeg_f3d_native::records::topology::face::DesignFaceOperand;
 use std::collections::BTreeSet;
 
 pub(super) fn unique_edge_bounded_face<'a>(
@@ -20,7 +20,8 @@ pub(super) fn unique_edge_bounded_face<'a>(
     topology: &'a AsmHistoricalTopology,
     topology_queries: &mut TopologyQueryCache<'a>,
 ) -> Option<i64> {
-    if operand.recipe_kind != crate::records::recipes::ConstructionRecipeKind::BoundedFace
+    if operand.recipe_kind
+        != cadmpeg_f3d_native::records::recipes::ConstructionRecipeKind::BoundedFace
         || !operand.recipe_nodes.is_empty()
         || fallback.is_empty()
     {
@@ -42,7 +43,7 @@ pub(super) fn unique_edge_bounded_face<'a>(
     }
     let named = named.into_iter().collect::<Vec<_>>();
     for slot in fallback {
-        let face = crate::ids::brep_face_id(*slot);
+        let face = cadmpeg_f3d_native::ids::brep_face_id(*slot);
         let edges = face_boundary_edges(std::slice::from_ref(&face), topology, topology_queries);
         if edges.is_empty() || edges.iter().any(|edge| named.contains(edge)) {
             return None;

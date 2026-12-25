@@ -20,14 +20,14 @@ use cadmpeg_ir::scalar::FiniteReal;
 use crate::design::dimensions::frame_readings;
 use crate::design::feature_project::axis_bindings::{AxisBinding, AxisBindings};
 use crate::design::feature_project::scope_order::ScopeOrder;
-use crate::ids::{self, document_prefix, native_stream};
 use crate::loss::F3dLossCode;
-use crate::records::dimensions::{
+use cadmpeg_f3d_native::ids::{self, document_prefix, native_stream};
+use cadmpeg_f3d_native::records::dimensions::{
     DesignDimensionAnnotationFrame, DesignDimensionPresentationFrame,
 };
-use crate::records::entity_header::DesignFeatureTimeline;
-use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
-use crate::records::parameters::{
+use cadmpeg_f3d_native::records::entity_header::DesignFeatureTimeline;
+use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use cadmpeg_f3d_native::records::parameters::{
     DesignParameter, DesignParameterCompanion, DesignParameterKind, DesignParameterOwner,
 };
 
