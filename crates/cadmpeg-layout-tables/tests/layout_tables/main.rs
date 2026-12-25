@@ -1448,18 +1448,18 @@ fn every_byte_layout_table_has_a_generated_file() {
     }
 }
 
-#[test]
-fn generated_layout_code_matches_the_tables() {
-    let root = repo_root();
-    let update = std::env::var_os("UPDATE_LAYOUT_CODE").is_some();
+fn emit_layout_outputs(
+    root: &Path,
+    mappings: &[(&str, &str)],
+    tables: &[(PathBuf, LayoutFile)],
+) -> (Vec<(PathBuf, String)>, Vec<String>) {
     let results = std::thread::scope(|scope| {
-        GENERATED_LAYOUT_RS
+        mappings
             .iter()
             .map(|(format, relative)| {
-                let root = &root;
                 scope.spawn(move || {
                     let table = root.join("docs/layouts").join(format!("{format}.toml"));
-                    let (_, file) = LAYOUT_TABLES
+                    let (_, file) = tables
                         .iter()
                         .find(|(path, _)| *path == table)
                         .unwrap_or_else(|| panic!("{}: no layout table", table.display()));
@@ -1486,7 +1486,7 @@ fn generated_layout_code_matches_the_tables() {
                             "asm layout.rs must not emit constants for a discrepant record"
                         );
                     }
-                    let external = external_layout_files(format, &mut rendered)
+                    let external = external_layout_files(relative, &mut rendered)
                         .map_err(|error| vec![error])?;
                     let target = root.join(relative);
                     let mut outputs = vec![(target.clone(), rendered)];
@@ -1511,6 +1511,15 @@ fn generated_layout_code_matches_the_tables() {
             Err(errors) => emit_errors.extend(errors),
         }
     }
+    (outputs, emit_errors)
+}
+
+#[test]
+fn generated_layout_code_matches_the_tables() {
+    let root = repo_root();
+    let update = std::env::var_os("UPDATE_LAYOUT_CODE").is_some();
+    let (mut outputs, emit_errors) =
+        emit_layout_outputs(&root, GENERATED_LAYOUT_RS, &LAYOUT_TABLES);
     format_outputs(&mut outputs);
     let mut stale = Vec::new();
     for (target, rendered) in outputs {
@@ -1700,4 +1709,116 @@ fn load_spec_sections_merges_ordered_fragments() {
 
     let open_items_sections = ctx.sections("docs/formats/sample-open-items.md").unwrap();
     assert!(!open_items_sections["3.1"].contains("Item marker."));
+}
+
+#[test]
+fn emits_independent_private_layouts_for_two_consumers_of_one_format() {
+    let dir = tempfile::tempdir().unwrap();
+    let facade_src = dir.path().join("crates/cadmpeg-codec-f3d/src");
+    let helper_src = dir.path().join("crates/cadmpeg-f3d-native/src");
+    std::fs::create_dir_all(&facade_src).unwrap();
+    std::fs::create_dir_all(&helper_src).unwrap();
+    std::fs::write(
+        facade_src.join("lib.rs"),
+        "mod layout;\n\
+         fn read() -> usize {\n\
+             crate::layout::header::MAGIC + crate::layout::base_feature_class_452_262_compact::LEN\n\
+         }\n\
+         #[cfg(test)]\n\
+         mod tests {\n\
+             fn check() -> usize { crate::layout::header::VERSION }\n\
+         }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        helper_src.join("lib.rs"),
+        "mod layout;\n\
+         fn read() -> usize { crate::layout::header::VERSION }\n",
+    )
+    .unwrap();
+    let table: LayoutFile = toml::from_str(
+        r#"
+schema = 1
+format = "f3d"
+spec = "docs/formats/f3d.md"
+endianness = "little"
+
+[[record]]
+name = "header"
+kind = "byte"
+section = "3.1"
+anchor = "Header"
+size = 8
+
+[[record.field]]
+name = "magic"
+offset = 0
+type = "u32"
+source = "spec"
+anchor = "Magic"
+
+[[record.field]]
+name = "version"
+offset = 4
+type = "u32"
+source = "spec"
+anchor = "Version"
+
+[[record]]
+name = "base_feature_class_452_262_compact"
+kind = "byte"
+section = "3.1"
+anchor = "Compact"
+size = 4
+
+[[record.field]]
+name = "tag"
+offset = 0
+type = "u32"
+source = "spec"
+anchor = "Tag"
+"#,
+    )
+    .unwrap();
+    let table_path = dir.path().join("docs/layouts/f3d.toml");
+    let mappings = &[
+        ("f3d", "crates/cadmpeg-codec-f3d/src/layout.rs"),
+        ("f3d", "crates/cadmpeg-f3d-native/src/layout.rs"),
+    ];
+    let (outputs, errors) = emit_layout_outputs(dir.path(), mappings, &[(table_path, table)]);
+    assert!(errors.is_empty(), "unexpected emit errors: {errors:?}");
+    let by_path: BTreeMap<_, _> = outputs
+        .into_iter()
+        .map(|(path, body)| {
+            (
+                path.strip_prefix(dir.path())
+                    .unwrap()
+                    .to_string_lossy()
+                    .replace('\\', "/"),
+                body,
+            )
+        })
+        .collect();
+    let facade = by_path
+        .get("crates/cadmpeg-codec-f3d/src/layout.rs")
+        .expect("facade layout.rs emitted");
+    assert!(facade.contains("pub(crate) const MAGIC: usize = 0;"));
+    assert!(facade.contains("#[cfg(test)]\n    pub(crate) const VERSION: usize = 4;"));
+    assert!(facade.contains("pub(crate) mod base_feature_class_452_262_compact;"));
+    assert!(by_path
+        .contains_key("crates/cadmpeg-codec-f3d/src/layout/base_feature_class_452_262_compact.rs"));
+    assert!(!by_path.contains_key(
+        "crates/cadmpeg-codec-f3d/src/layout/base_feature_class_452_262_expanded.rs"
+    ));
+
+    let helper = by_path
+        .get("crates/cadmpeg-f3d-native/src/layout.rs")
+        .expect("helper layout.rs emitted");
+    assert!(helper.contains("pub(crate) const VERSION: usize = 4;"));
+    assert!(!helper.contains("#[cfg(test)]"));
+    assert!(!helper.contains("MAGIC"));
+    assert!(!helper.contains("base_feature_class_452_262"));
+    assert!(!by_path.contains_key(
+        "crates/cadmpeg-f3d-native/src/layout/base_feature_class_452_262_compact.rs"
+    ));
 }

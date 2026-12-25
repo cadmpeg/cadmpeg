@@ -272,7 +272,7 @@ fn region_scope(scope: &str, curves: &[u64]) -> DesignParameterScope {
         }
     }))
     .unwrap();
-    DesignParameterScope::empty(
+    DesignParameterScope::try_empty(
         &format!("{scope}:scope#7"),
         DesignScopePayload::Extrude(Some(DesignExtrudeScope {
             extrude_profile: Some(operand),
@@ -280,6 +280,7 @@ fn region_scope(scope: &str, curves: &[u64]) -> DesignParameterScope {
         })),
         7,
     )
+    .unwrap()
 }
 
 #[test]

@@ -43,29 +43,42 @@ WORKSPACE = Path(__file__).resolve().parent.parent
 PEAK_GIB = {
     ('cadmpeg_codec_f3d', True, False): 11.75,
     ('cadmpeg_ir', True, False): 10.50,
+    ('cadmpeg_codec_f3d', False, False): 8.50,
     ('cadmpeg_ir', False, False): 7.50,
-    ('cadmpeg_codec_f3d', False, False): 7.50,
+    ('cadmpeg_codec_f3d', True, True): 6.75,
+    ('cadmpeg_ir', True, True): 5.75,
     ('cadmpeg', True, False): 5.50,
+    ('cadmpeg', False, False): 5.50,
     ('cadmpeg_registry', True, False): 5.50,
     ('integration', True, False): 5.50,
     ('cadmpeg_codec_sldprt', True, False): 5.04,
-    ('cadmpeg', False, False): 4.75,
+    ('cadmpeg_f3d_native', True, False): 5.00,
+    ('cadmpeg_codec_f3d', False, True): 4.75,
+    ('cadmpeg_ir', False, True): 4.75,
     ('cadmpeg_codec_nx', True, False): 4.28,
     ('cadmpeg_codec_catia', True, False): 4.00,
+    ('cadmpeg_f3d_native', False, False): 4.00,
     ('cadmpeg_codec_inventor', True, False): 3.30,
+    ('cadmpeg_codec_sldprt', True, True): 3.25,
     ('cadmpeg_codec_catia', False, False): 3.00,
+    ('cadmpeg_codec_sldprt', False, False): 3.00,
     ('cadmpeg_codec_iges', True, False): 2.77,
     ('cadmpeg_codec_creo', True, False): 2.75,
+    ('cadmpeg_codec_catia', True, True): 2.75,
     ('cadmpeg_codec_freecad', True, False): 2.52,
-    ('cadmpeg_codec_sldprt', False, False): 2.50,
     ('cadmpeg_codec_ironcad', True, False): 2.29,
     ('cadmpeg_codec_onshape', True, False): 2.28,
     ('cadmpeg_codec_nx', False, False): 2.25,
     ('cadmpeg_parasolid', True, False): 2.00,
+    ('cadmpeg_codec_step', True, False): 2.00,
     ('cadmpeg_parasolid', False, False): 1.75,
     ('cadmpeg_codec_creo', False, False): 1.75,
+    ('cadmpeg_codec_freecad', False, False): 1.75,
+    ('cadmpeg_codec_alibre', True, False): 1.75,
+    ('cadmpeg_codec_solidcraft', True, False): 1.75,
     ('cadmpeg_codec_rhino', True, False): 1.50,
-    ('cadmpeg_codec_step', True, False): 1.50,
+    ('cadmpeg_codec_step', False, False): 1.50,
+    ('cadmpeg_codec_iges', False, False): 1.50,
     ('cadmpeg_codec_inventor', False, False): 1.50,
 }
 WORKSPACE_TEST_GIB = 1.25
@@ -321,6 +334,12 @@ def format_memory_sample(sample: tuple[float, float]) -> str:
     return f'memory used {used_mib:.0f} MiB, swap used {swap_mib:.0f} MiB'
 
 
+def empty_harness_crates(raw: str | None = None) -> frozenset[str]:
+    """Return the crate names configured in `CI_RUSTC_EMPTY_HARNESS`."""
+    value = os.environ.get('CI_RUSTC_EMPTY_HARNESS', '') if raw is None else raw
+    return frozenset(part.strip() for part in value.split(',') if part.strip())
+
+
 def empty_harness(argv: list[str]) -> list[str]:
     """Return a test harness's rustc command with an empty crate root."""
     return [*(os.devnull if arg.endswith('.rs') else arg for arg in argv), '--cap-lints', 'allow']
@@ -400,7 +419,7 @@ def main() -> int:
     clippy = is_clippy_driver(rustc_argv[0])
     is_test = '--test' in rustc_argv
     kind = ('clippy-' if clippy else '') + ('test' if is_test else 'lib')
-    is_empty = is_test and not clippy and name == os.environ.get('CI_RUSTC_EMPTY_HARNESS')
+    is_empty = is_test and not clippy and name in empty_harness_crates()
     if is_empty:
         rustc_argv = empty_harness(rustc_argv)
         gib = DEPENDENCY_GIB

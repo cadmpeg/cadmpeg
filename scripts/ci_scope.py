@@ -18,15 +18,30 @@ import shutil
 import subprocess
 import tomllib
 
+try:
+    from . import ci_codec_families
+except ImportError:
+    try:
+        import ci_codec_families
+    except ImportError:
+        import importlib.util as _importlib_util
+        _spec = _importlib_util.spec_from_file_location(
+            'ci_codec_families', Path(__file__).with_name('ci_codec_families.py'))
+        if _spec is None or _spec.loader is None:
+            raise ImportError('cannot load ci_codec_families.py')
+        ci_codec_families = _importlib_util.module_from_spec(_spec)
+        _spec.loader.exec_module(ci_codec_families)
+
 
 # These tools are covered by the complete Python suite and static CI checks.
 # New tools remain unclassified until their build inputs have been reviewed.
 PYTHON_ONLY = {
-    'check-build-reuse.py', 'check-codec-facade.py', 'check-corpus-budget.py', 'check-deny-census.py',
+    'check-build-reuse.py', 'check-codec-facade.py', 'check-corpus-budget.py',
+    'check-crate-package.py', 'check-deny-census.py',
     'check-dialect-support.py', 'check-dialects.py', 'check-doc-anchors.py',
     'check-fmt.py', 'check-fuzz-seeds.py', 'check-resource-caps.py',
     'check-source-policy.py', 'check-rust-policy.py', 'cut_release.py',
-    'dialect_support_data.py', 'name-validation-rules.py', 'release-notes.py',
+    'dialect_support_data.py', 'migrate-f3d-native-crate.py', 'move-f3d-native-tests.py', 'name-validation-rules.py', 'release-notes.py',
     'render-format-support.py', 'generate-annex-a.py', 'split-f3d-open-items.py',
     'split-f3d-spec.py',
 }
@@ -309,8 +324,22 @@ def parse_name_status(output: str) -> dict[str, str]:
     return statuses
 
 
+def _manifest_excludes(text: str | None) -> tuple[str, ...] | None:
+    if text is None:
+        return None
+    try:
+        data = tomllib.loads(text)
+    except tomllib.TOMLDecodeError:
+        return None
+    raw = data.get('package', {}).get('exclude', [])
+    if not isinstance(raw, list) or not all(isinstance(item, str) for item in raw):
+        return None
+    return tuple(raw)
+
+
 def select(root: Path, paths: list[str], *, full: bool = False,
            base_lock: str | None = None, base_manifest: str | None = None,
+           base_manifests: dict[str, str | None] | None = None,
            statuses: dict[str, str] | None = None,
            cache_writer: bool = False, tested: bool = False) -> dict:
     manifest = tomllib.loads((root / 'Cargo.toml').read_text())
@@ -354,7 +383,8 @@ def select(root: Path, paths: list[str], *, full: bool = False,
                 **dict.fromkeys(SINGLE_CODEC_GATES, False), 'schema': False,
                 'iges': False, 'inventor_cli': False, 'layout': False, 'codec_scope': [],
                 'test_shards': [], 'prose_only': False,
-                'full': False, 'static': False, 'audit': False}
+                'full': False, 'static': False, 'audit': False,
+                'package_check': False, 'package_verify': False}
     generator = root / 'crates/cadmpeg-layout-tables/tests/layout_tables/generate.rs'
     layout_sources = tuple(f'{path.rsplit("/", 1)[0]}/' for path in re.findall(
         r'\("\w+",\s*"(crates/[^"]+/src/layout\.rs)"\)',
@@ -367,6 +397,7 @@ def select(root: Path, paths: list[str], *, full: bool = False,
     layout = False
     fuzz = False
     audit = full
+    package_verify = False
     for path in paths:
         if path in STATIC_ONLY or (path.startswith('corpus/') and PurePosixPath(path).name == 'README.md'):
             continue
@@ -412,6 +443,19 @@ def select(root: Path, paths: list[str], *, full: bool = False,
             # Feature unification can change crates outside the dependency closure.
             audit = True
             full = True
+            if re.fullmatch(r'crates/[^/]+/Cargo\.toml', path):
+                manifest_path = root / path
+                new_text = manifest_path.read_text() if manifest_path.is_file() else None
+                new_excludes = _manifest_excludes(new_text)
+                if base_manifests is None or path not in base_manifests:
+                    package_verify = True
+                else:
+                    old_text = base_manifests[path]
+                    old_excludes = _manifest_excludes(old_text)
+                    if old_text is None:
+                        package_verify = package_verify or bool(new_excludes)
+                    elif old_excludes is None or new_excludes is None or old_excludes != new_excludes:
+                        package_verify = True
             continue
         owner = next((directory for directory in sorted(members, key=len, reverse=True)
                       if path.startswith(directory + '/')), None)
@@ -427,6 +471,8 @@ def select(root: Path, paths: list[str], *, full: bool = False,
             affected.add('cadmpeg-codec-iges')
         elif ((path.startswith('scripts/') and Path(path).name in PYTHON_ONLY)
               or PREFLIGHT_TOOL.fullmatch(path)):
+            if path == 'scripts/check-crate-package.py':
+                package_verify = True
             # These programs have their own tests and the complete static gate.
             continue
         elif path.startswith('docs/') and path.count('/') == 1 and path.endswith('.md'):
@@ -449,7 +495,9 @@ def select(root: Path, paths: list[str], *, full: bool = False,
                 if dependent not in corpus_closure:
                     corpus_closure.add(dependent)
                     pending.append(dependent)
-        if len({name for name in corpus_closure if name.startswith('cadmpeg-codec-')}) != 1:
+        families = {family for name in corpus_closure
+                    if (family := ci_codec_families.crate_family(name)) is not None}
+        if len(families) != 1:
             full = True
     if full:
         affected = names.copy()
@@ -473,16 +521,23 @@ def select(root: Path, paths: list[str], *, full: bool = False,
                     inputs.add(dependency)
                     pending.append(dependency)
         gates[output] = bool(changed & inputs)
-    codec_scope = sorted(name.removeprefix('cadmpeg-codec-') for name in affected
-                         if name.startswith('cadmpeg-codec-')) if (
+    codec_scope = sorted({family for name in affected
+                          if (family := ci_codec_families.crate_family(name)) is not None}) if (
         changed and not full and not fuzz
-        and all(name.startswith('cadmpeg-codec-') for name in changed)
-        and all(name.startswith('cadmpeg-codec-') for name in affected & fuzz_inputs)) else []
+        and all(ci_codec_families.crate_family(name) is not None for name in changed)
+        and all(ci_codec_families.crate_family(name) is not None for name in affected & fuzz_inputs)) else []
+    if len(codec_scope) == 1:
+        affected |= {crate for crate in ci_codec_families.family_crates(codec_scope[0]) if crate in names}
     if any(GOLDEN_DOCUMENT.fullmatch(path) for path in paths):
         affected |= {'cadmpeg-test-support'} & names
+    package_checker_changed = any(
+        path in {'scripts/check-crate-package.py', 'scripts/test_check_crate_package.py'}
+        for path in paths
+    )
+    rust = full or bool(affected)
     return {
         'packages': sorted(affected),
-        'rust': full or bool(affected),
+        'rust': rust,
         'fuzz': fuzz or bool(affected & fuzz_inputs),
         'codec_scope': codec_scope,
         # The stable test jobs, by `CI_TEST_SHARD` of ci_cargo.py. Two runners
@@ -501,6 +556,8 @@ def select(root: Path, paths: list[str], *, full: bool = False,
         'full': full,
         'static': True,
         'audit': audit or full,
+        'package_check': rust or package_checker_changed,
+        'package_verify': package_verify,
     }
 
 
@@ -525,6 +582,7 @@ def main() -> int:
     statuses: dict[str, str] | None = None
     base_lock = None
     base_manifest = None
+    base_manifests: dict[str, str | None] | None = None
     if args.base:
         result = subprocess.run(['git', 'diff', '--no-renames', '--name-status', '-z', args.base, 'HEAD'],
                                 check=True, capture_output=True)
@@ -533,8 +591,12 @@ def main() -> int:
         base_lock = base_lock_text(args.base)
         if 'corpus/manifest.toml' in statuses:
             base_manifest = base_file_text(args.base, 'corpus/manifest.toml')
+        crate_manifests = [path for path in statuses if re.fullmatch(r'crates/[^/]+/Cargo\.toml', path)]
+        if crate_manifests:
+            base_manifests = {path: base_file_text(args.base, path) for path in crate_manifests}
     scope = select(Path(__file__).resolve().parent.parent, paths, full=args.full,
-                   base_lock=base_lock, base_manifest=base_manifest, statuses=statuses,
+                   base_lock=base_lock, base_manifest=base_manifest,
+                   base_manifests=base_manifests, statuses=statuses,
                    cache_writer=args.cache_writer, tested=args.tested)
     print(json.dumps(scope, sort_keys=True))
     if args.github_output:

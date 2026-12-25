@@ -70,7 +70,7 @@ pub(super) fn extrude_selection_state(
         |history, (state, previous)| {
             history
                 .interval(state, previous)
-                .is_some_and(|interval| interval.len() > 0)
+                .is_some_and(|interval| !interval.is_empty())
         },
     )
 }
