@@ -193,8 +193,8 @@ impl CylinderCrossing {
         let major = offset.dot(*ellipse.major_direction.as_raw()) / ellipse.stretch;
         let minor = offset.dot(*self.minor_direction.as_raw());
         (offset.dot(*ellipse.normal.as_raw()).abs() <= tolerance
-            && (major.hypot(minor) - radius).abs() <= tolerance)
-            .then(|| minor.atan2(major))
+            && (major.portable_hypot(minor) - radius).abs() <= tolerance)
+            .then(|| minor.portable_atan2(major))
     }
 }
 
