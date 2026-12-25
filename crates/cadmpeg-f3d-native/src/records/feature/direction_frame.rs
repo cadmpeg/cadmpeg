@@ -104,10 +104,10 @@ fn reals([x, y, z]: [f64; 3]) -> Option<[FiniteReal; 3]> {
 #[cfg(test)]
 mod tests {
     use super::DesignDirectionFrame;
-    use crate::test_support::direction_frame::{
+    use crate::bytes::test_support::reals;
+    use crate::records::test_support::direction_frame::{
         assumed_direction, located_direction, own_direction, root_direction,
     };
-    use crate::test_support::reals;
     use cadmpeg_ir::scalar::FiniteReal;
 
     fn assert_near(actual: Option<[FiniteReal; 3]>, expected: [f64; 3]) {

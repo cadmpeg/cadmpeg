@@ -1056,7 +1056,7 @@ mod tests {
     /// picked entity a quarter turn about Y.
     #[test]
     fn a_point_of_another_component_places_the_hole_in_its_own_component() {
-        use crate::test_support::direction_frame::located_direction;
+        use crate::records::test_support::direction_frame::located_direction;
         const STORED: [f64; 3] = [0.3, 0.5, 0.7];
         const OWN: [f64; 3] = [5.7, -0.3, -0.5];
         for (carrier_type, record_type) in [(13, 10), (14, 12)] {
@@ -1083,26 +1083,26 @@ mod tests {
 
     #[test]
     fn a_plane_of_another_component_is_compared_in_one_frame() {
-        use crate::test_support::direction_frame::located_direction;
+        use crate::records::test_support::direction_frame::located_direction;
         // The plane z = 2 of the other component; its normal is +x of the Hole.
         let mut hole = plane_located(B, [0.0, 0.0, 2.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]);
         hole.locations[0].frame = located_direction();
         assert_eq!(entry_points(&hole), None);
-        hole.direction = crate::test_support::reals([1.0, 0.0, 0.0]);
+        hole.direction = crate::bytes::test_support::reals([1.0, 0.0, 0.0]);
         assert_places(&hole, [7.0, -3.0, -1.5]);
     }
 
     #[test]
     fn a_direction_of_another_component_drills_in_the_frame_of_the_hole() {
         let mut hole = carrier(13, ZERO, &[(10, A)]);
-        hole.frame = crate::test_support::direction_frame::located_direction();
+        hole.frame = crate::records::test_support::direction_frame::located_direction();
         for (control, expected) in [(0, [-1.0, 0.0, 0.0]), (1, [1.0, 0.0, 0.0])] {
             let drilling = hole.drilling_direction(control).unwrap();
             for (value, expected) in drilling.into_iter().zip(expected) {
                 assert!((value - expected).abs() < 1.0e-12, "{drilling:?}");
             }
         }
-        hole.locations[0].frame = crate::test_support::direction_frame::root_direction();
+        hole.locations[0].frame = crate::records::test_support::direction_frame::root_direction();
         let value = json::to_value(&hole).unwrap();
         assert_eq!(value["direction"], cadmpeg_core::json!([0.0, 0.0, 1.0]));
         assert_eq!(value["frame"]["kind"], "located");
@@ -1210,9 +1210,9 @@ mod tests {
         const STORED: [f64; 3] = [0.3, 0.5, 0.7];
         const OWN: [f64; 3] = [5.7, -0.3, -0.5];
         let mut hole = carrier(19, STORED, &[(17, OWN), (5, [5.5, -0.3, -0.5])]);
-        hole.frame = crate::test_support::direction_frame::located_direction();
+        hole.frame = crate::records::test_support::direction_frame::located_direction();
         assert_places(&hole, OWN);
-        hole.locations[1].position = crate::test_support::reals([5.7, -0.3, -0.7]);
+        hole.locations[1].position = crate::bytes::test_support::reals([5.7, -0.3, -0.7]);
         assert_eq!(entry_points(&hole), None);
     }
 
