@@ -13671,7 +13671,7 @@ Unstated regions:
 
 ## `component_pattern_prefix`
 
-Spec §3.1 · layout: byte offsets · size: 26 B
+Spec §Assembly operands · layout: byte offsets · size: 26 B
 
 Parsed by:
 - `crates/cadmpeg-codec-f3d/src/design/decode/scopes/component_pattern.rs`
@@ -13687,7 +13687,7 @@ Unstated regions:
 
 ## `component_pattern_prefix_flagged`
 
-Spec §3.1 · layout: byte offsets · size: 30 B
+Spec §Assembly operands · layout: byte offsets · size: 30 B
 
 Parsed by:
 - `crates/cadmpeg-codec-f3d/src/design/decode/scopes/component_pattern.rs`
@@ -13705,7 +13705,7 @@ Unstated regions:
 
 ## `component_pattern_copy_entry`
 
-Spec §3.1 · layout: byte offsets · size: 12 B
+Spec §Assembly operands · layout: byte offsets · size: 12 B
 
 Parsed by:
 - `crates/cadmpeg-codec-f3d/src/design/decode/scopes/component_pattern.rs`
