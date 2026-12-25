@@ -10,16 +10,18 @@ use cadmpeg_ir::design::ids::SketchId;
 use super::bend_wall::ReadBendWall;
 use super::binder::ReadBinder;
 use super::body::{ReadBody, ReadImport};
+use super::clone::ReadClone;
 use super::combine::ReadCombine;
 use super::corner_relief::ReadCornerRelief;
 use super::curve::{ReadCurve, ReadHelix, ReadProjection, ReadSection};
 use super::datum::ReadDatum;
-use super::dressup::{ReadChamfer, ReadDraft, ReadFillet, ReadThickness};
+use super::dressup::{ReadChamfer, ReadChamferSize, ReadDraft, ReadFillet, ReadThickness};
+use super::edge_sizes::ReadEdgeSizes;
 use super::extrude::ReadExtrude;
 use super::helical_sweep::ReadHelicalSweep;
 use super::hole::ReadHole;
 use super::loft::ReadLoft;
-use super::operand::{ReadBoolean, ReadSelection, Resolvable};
+use super::operand::{ReadBoolean, ReadEdges, ReadSelection, Resolvable};
 use super::pattern::ReadPattern;
 use super::pipe::{ReadOrientation, ReadPipe};
 use super::primitive::{ReadPlane, ReadPrimitive};
@@ -56,11 +58,17 @@ pub(crate) enum ReadOperation {
     Hole(ReadHole),
     Fillet(ReadFillet),
     Chamfer(ReadChamfer),
+    /// A fillet whose edges differ in radius.
+    SizedFillet(ReadEdgeSizes),
+    /// A chamfer whose edges differ in size.
+    SizedChamfer(ReadEdgeSizes),
     Thickness(ReadThickness),
     Draft(ReadDraft),
     Combine(ReadCombine),
     Compound(ReadSelection),
     Binder(ReadBinder),
+    /// A `Draft` clone.
+    Clone(ReadClone),
     Pattern(ReadPattern),
     Mirror(ReadMirror),
     Scale(ReadScale),
@@ -82,11 +90,29 @@ pub(crate) enum ReadOperation {
 }
 
 impl ReadOperation {
+    /// The edges of each chamfer whose two sizes differ, and where the side of
+    /// the first size goes.
+    pub(super) fn uneven_edges(&mut self) -> Vec<(&ReadEdges, &mut Option<Vec<bool>>)> {
+        match self {
+            Self::Chamfer(read) if !matches!(read.size, ReadChamferSize::Distance(_)) => {
+                vec![(&read.edges, &mut read.against)]
+            }
+            Self::SizedChamfer(read) => read
+                .sets
+                .iter_mut()
+                .filter(|set| set.sizes[0] != set.sizes[1])
+                .map(|set| (&set.edges, &mut set.against))
+                .collect(),
+            _ => Vec::new(),
+        }
+    }
+
     /// The scalar properties of an object whose operation is not read or stays native.
     pub(super) fn native_parameters(&self) -> Option<&BTreeMap<NonBlankString, String>> {
         match self {
             Self::Native(parameters) => Some(parameters),
             Self::BendWall(read) if read.wall.is_err() => Some(&read.parameters),
+            Self::Clone(read) if read.copy.is_err() => Some(&read.parameters),
             Self::BaseWall(read) => Some(&read.native),
             Self::Fold(read) => Some(&read.native),
             Self::CornerRelief(read) if read.cut.is_err() => Some(&read.parameters),
@@ -132,6 +158,11 @@ impl ReadOperation {
         match self {
             Self::Fillet(read) => vec![Resolvable::Edges(&mut read.edges)],
             Self::Chamfer(read) => vec![Resolvable::Edges(&mut read.edges)],
+            Self::SizedFillet(read) | Self::SizedChamfer(read) => read
+                .sets
+                .iter_mut()
+                .map(|set| Resolvable::Edges(&mut set.edges))
+                .collect(),
             Self::Thickness(read) => vec![Resolvable::Faces(&mut read.faces)],
             Self::Draft(read) => vec![Resolvable::Faces(&mut read.faces)],
             Self::Pipe(read) => {

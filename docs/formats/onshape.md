@@ -523,6 +523,17 @@ of `localEntity1` and `localEntity2`. With two operands, `localEntity1` and
 constraint states one line, two points, or one point and a sketch-origin
 operand in `externalSecond`. An external origin operand of a
 `COINCIDENT` constraint can occupy either operand position.
+An external operand of a `COINCIDENT` constraint that is not the origin names
+one vertex of the state before the sketch by its deterministic id. The local
+point lies on the projection of that vertex along the sketch normal.
+An external operand of a `MIDPOINT` constraint occupies `externalEntity1` or
+`externalEntity2`; the local operand occupies the other position. When the
+external operand is the origin, the local operand is a line whose middle lies
+on the origin. Otherwise the external operand names one straight edge of the
+state before the sketch, and the local point lies on the projection of the
+middle of that edge.
+A `MIRROR` constraint states that `localFirst` and `localSecond` mirror each
+other about the line `localMirror`.
 `MAJOR_DIAMETER` and `MINOR_DIAMETER` store an ellipse diameter in `length`.
 
 A `BTMIndividualSketchRegionQuery-140` whose `queryString` is

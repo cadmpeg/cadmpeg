@@ -632,7 +632,7 @@ pub(crate) struct WalkedFaceReference {
 }
 
 /// The sources of a sweep that the walk read, by the numbers of their features.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) struct WalkedSweep {
     /// The name of the sweep feature.
     pub(crate) name: String,
@@ -640,6 +640,38 @@ pub(crate) struct WalkedSweep {
     pub(crate) section: Option<u32>,
     /// The feature of the path.
     pub(crate) path: Option<u32>,
+    pub(crate) options: Option<WalkedSweepOptions>,
+    pub(crate) curve: WalkedSweepCurve,
+}
+
+/// The curve feature that the pointer after the options of a sweep refers to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum WalkedSweepCurve {
+    /// The walk did not read the pointer or the class that it refers to.
+    Unread,
+    /// The pointer is null.
+    None,
+    /// The class of the curve feature.
+    Class(String),
+}
+
+/// The options of a sweep that the walk read.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct WalkedSweepOptions {
+    /// The wall type of a thin sweep.
+    pub(crate) thin: Option<u32>,
+    /// The diameter in metres of a generated circular section.
+    pub(crate) diameter_m: Option<f64>,
+}
+
+/// The values of a cosmetic thread (`moCThreadData_c`) that the walk read.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct ThreadValues {
+    /// Where the values stand.
+    pub(crate) at: usize,
+    /// The threads on one millimetre of the axis. `1` is also written where
+    /// the thread has another pitch.
+    pub(crate) per_mm: f64,
 }
 
 /// A modeled thread (`moSweepThread_c`) that the walk read.
@@ -959,6 +991,8 @@ pub(crate) struct Reader<'b> {
     pub(crate) flat_faces: Vec<(String, Vec<u32>)>,
     /// The sketch lines that references name and whose geometry they hold, in stream order.
     pub(crate) lines: Vec<WalkedLine>,
+    /// The values of the cosmetic threads read, in stream order.
+    pub(crate) thread_values: Vec<ThreadValues>,
     /// Where the body of each `moThinSpec_c` object read starts, and its wall type, in stream
     /// order.
     pub(crate) thin_walls: Vec<(usize, u32)>,
@@ -967,6 +1001,11 @@ pub(crate) struct Reader<'b> {
     /// The numbers of the macro features read that take a mesh, each with the number of the feature
     /// that it takes the mesh from, and of those that hold a mesh of their own.
     pub(crate) mesh_sources: Vec<(u32, MeshSource)>,
+    /// The lengths that `moDisplayDistanceDim_c` objects show, in metres, each with the position of its
+    /// object, and none for a display object of another class.
+    pub(crate) displayed: Vec<(usize, Option<f64>)>,
+    /// The value that the handle of the display dimension being read holds.
+    pub(crate) handle_value: Option<f64>,
     /// The body mirrors whose plane names one entity, in stream order.
     pub(crate) mirrors: Vec<WalkedMirror>,
     /// Where the closing word of each `moCombineBodies_c` object read stands, and that word, in
@@ -1013,6 +1052,9 @@ pub(crate) struct Reader<'b> {
     pub(crate) native_body_lists: Arc<Vec<V>>,
     /// The body identifiers each `moHoleWzd_c` cuts, by its object id.
     pub(crate) hole_scopes: Vec<(u32, Vec<u32>)>,
+    /// The body lists of the hole scopes: the object identifier of the hole, where its list
+    /// starts, and its count.
+    pub(crate) hole_targets: Vec<(u32, usize, usize)>,
     pub(crate) cabinet_tails: Vec<CabinetTail>,
     /// The offset of the suppression flag of each feature block read whose
     /// twelve bytes follow its inputs, with the object identifier of its named
@@ -1182,9 +1224,12 @@ pub(crate) struct Snapshot {
     threads: usize,
     flat_faces: usize,
     lines: usize,
+    thread_values: usize,
     thin_walls: usize,
     chamfers: usize,
     mesh_sources: usize,
+    displayed: usize,
+    handle_value: Option<f64>,
     mirrors: usize,
     combine_words: usize,
     hop_reads: usize,
@@ -1208,6 +1253,7 @@ pub(crate) struct Snapshot {
     jumped: bool,
     native_body_lists: Arc<Vec<V>>,
     hole_scopes: usize,
+    hole_targets: usize,
     cabinet_tails: usize,
     block_flags: usize,
     scale_tails: usize,
@@ -1265,9 +1311,12 @@ impl<'b> Reader<'b> {
             threads: Vec::new(),
             flat_faces: Vec::new(),
             lines: Vec::new(),
+            thread_values: Vec::new(),
             thin_walls: Vec::new(),
             chamfers: Vec::new(),
             mesh_sources: Vec::new(),
+            displayed: Vec::new(),
+            handle_value: None,
             mirrors: Vec::new(),
             combine_words: Vec::new(),
             hop_reads: Vec::new(),
@@ -1290,6 +1339,7 @@ impl<'b> Reader<'b> {
             jumped: false,
             native_body_lists: Arc::default(),
             hole_scopes: Vec::new(),
+            hole_targets: Vec::new(),
             cabinet_tails: Vec::new(),
             block_flags: Vec::new(),
             scale_tails: Vec::new(),
@@ -1396,9 +1446,12 @@ impl<'b> Reader<'b> {
             threads: self.threads.len(),
             flat_faces: self.flat_faces.len(),
             lines: self.lines.len(),
+            thread_values: self.thread_values.len(),
             thin_walls: self.thin_walls.len(),
             chamfers: self.chamfers.len(),
             mesh_sources: self.mesh_sources.len(),
+            displayed: self.displayed.len(),
+            handle_value: self.handle_value,
             mirrors: self.mirrors.len(),
             combine_words: self.combine_words.len(),
             hop_reads: self.hop_reads.len(),
@@ -1421,6 +1474,7 @@ impl<'b> Reader<'b> {
             jumped: self.jumped,
             native_body_lists: self.native_body_lists.clone(),
             hole_scopes: self.hole_scopes.len(),
+            hole_targets: self.hole_targets.len(),
             cabinet_tails: self.cabinet_tails.len(),
             block_flags: self.block_flags.len(),
             scale_tails: self.scale_tails.len(),
@@ -1467,9 +1521,12 @@ impl<'b> Reader<'b> {
         self.threads.truncate(snapshot.threads);
         self.flat_faces.truncate(snapshot.flat_faces);
         self.lines.truncate(snapshot.lines);
+        self.thread_values.truncate(snapshot.thread_values);
         self.thin_walls.truncate(snapshot.thin_walls);
         self.chamfers.truncate(snapshot.chamfers);
         self.mesh_sources.truncate(snapshot.mesh_sources);
+        self.displayed.truncate(snapshot.displayed);
+        self.handle_value = snapshot.handle_value;
         self.mirrors.truncate(snapshot.mirrors);
         self.combine_words.truncate(snapshot.combine_words);
         self.hop_reads.truncate(snapshot.hop_reads);
@@ -1492,6 +1549,7 @@ impl<'b> Reader<'b> {
         self.jumped = snapshot.jumped;
         self.native_body_lists = snapshot.native_body_lists;
         self.hole_scopes.truncate(snapshot.hole_scopes);
+        self.hole_targets.truncate(snapshot.hole_targets);
         self.positions = snapshot.positions;
         self.profile_inputs.truncate(snapshot.profile_inputs);
         self.pattern_seeds.truncate(snapshot.pattern_seeds);

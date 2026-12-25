@@ -14,6 +14,11 @@ Patterns of a hole, each a MultiTransform of two linear patterns with pitch 10:
 F05a: 3 by 2 holes.
 F05b: 4 by 2 holes.
 
+Datum planes attached to a solid:
+
+F16f: cylinder of radius 10 and height 10, and a plane tangent to its side face at a vertex.
+F16h: block x=-10..10, y=-15..15, z=0..10, and a plane normal to a vertical edge at half its length.
+
 Expressions:
 
 F13a: body with a right-handed additive helix of pitch 5 mm, mean radius 10 mm and 4 turns, whose sketch angle, height, pitch and hand are bound to a sheet.

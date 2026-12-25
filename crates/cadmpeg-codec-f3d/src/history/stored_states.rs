@@ -548,6 +548,10 @@ pub(crate) trait Sink {
     fn done(&self) -> bool {
         false
     }
+    /// Whether this sink supports worker-local compact delta emission.
+    fn supports_compaction(&self) -> bool {
+        false
+    }
     /// Optional compactor for computing consecutive state deltas inside
     /// parallel segment workers.
     fn step_compactor<'a>(
@@ -698,7 +702,8 @@ impl StateReader {
             archived_ids,
             subtypes,
         } = cached;
-        let (wave_width, min_parallel_wants) = parallel_wave_plan(active_count, max_workers);
+        let (wave_width, min_parallel_wants) =
+            parallel_wave_plan(active_count, max_workers, sink.supports_compaction());
         let run_parallel =
             wave_width > 1 && min_parallel_wants.is_some_and(|min| wanted.len() >= min);
         let factory = DecoderFactory {
@@ -876,10 +881,12 @@ impl StateReader {
             undo_to_first: Vec<usize>,
         }
         struct PlannedSegment {
-            start_versions: SlotVersions,
+            start_versions: std::sync::Mutex<Option<SlotVersions>>,
+            entry_undos: Vec<usize>,
             first_seq: u64,
             items: Vec<PlannedItem>,
-            warmup: Option<PlannedWarmup>,
+            warmup: std::sync::Mutex<Option<PlannedWarmup>>,
+            warmup_meta: Option<(Want, u64, Vec<usize>)>,
         }
         struct PostStop {
             want: Want,
@@ -903,7 +910,7 @@ impl StateReader {
         let head_unit_workers = (workers / 2).max(1);
         let mut head_decoder = factory.make(&self.work, 0, head_unit_workers);
         let wave_width = workers.max(2);
-        let seg_min = 16;
+        let seg_min = 4;
         let seg_size = wanted.len().div_ceil(wave_width).max(seg_min);
         let wanted_states: FastSet<i64> = wanted.iter().map(|want| want.state).collect();
         let mut state_want_counts: FastMap<i64, usize> = FastMap::default();
@@ -962,6 +969,7 @@ impl StateReader {
 
         let mut pending_undos = Vec::new();
         let mut current_start_versions = None::<SlotVersions>;
+        let mut current_entry_undos = Vec::new();
         let mut current_items: Vec<PlannedItem> = Vec::new();
         let mut current_first_seq = 0_u64;
         let mut current_warmup: Option<PlannedWarmup> = None;
@@ -976,11 +984,13 @@ impl StateReader {
         };
 
         let run_serial_segment = |seg: &PlannedSegment,
+                                  start_versions: &SlotVersions,
+                                  warmup: Option<&PlannedWarmup>,
                                   sink: &mut dyn Sink,
                                   refusals: &mut Refusals|
          -> Result<(), CodecError> {
             let serial_decoder = factory.make(&self.work, seg.first_seq, head_unit_workers);
-            let mut versions = seg.start_versions.clone();
+            let mut versions = start_versions.clone();
             for (item_idx, item) in seg.items.iter().enumerate() {
                 if sink.done() {
                     break;
@@ -998,7 +1008,7 @@ impl StateReader {
                 }
                 let mut released = sink.release(&item.want);
                 if released.is_none() && item_idx == 0 {
-                    if let Some(warmup) = &seg.warmup {
+                    if let Some(warmup) = warmup {
                         let saved_seq = serial_decoder.sequence.get();
                         serial_decoder.sequence.set(warmup.seq);
                         let prior = transient(ctx, |attempt| {
@@ -1051,40 +1061,59 @@ impl StateReader {
             };
             let noop_budget = WorkBudget::new(usize::MAX);
             let local_decoder = factory.make(&noop_budget, seg.first_seq, 1);
-            let mut versions = seg.start_versions.clone();
+            // Release segment version snapshots from the shared wave plan on entry.
+            let mut versions = seg
+                .start_versions
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .take()?;
+            let warmup = seg
+                .warmup
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .take();
             let mut outcomes: Vec<SegmentItemOutcome> = Vec::with_capacity(seg.items.len());
             let mut seg_stopped: Option<String> = None;
             let mut prev_state: Option<StateRecords> = None;
-            let mut warmed = false;
+            let mut warmup_undo: Option<Vec<usize>> = None;
             let mut changed_slots = Vec::<i64>::new();
             let mut before_revs = Vec::<(i64, Option<i64>)>::new();
-            if let Some(warmup) = &seg.warmup {
+            if let Some(warmup) = warmup {
+                let PlannedWarmup {
+                    versions: warmup_versions,
+                    want: warmup_want,
+                    seq: warmup_seq,
+                    undo_to_first,
+                } = warmup;
                 if let Some(first) = seg.items.first() {
                     if !first.projection
-                        && compactor.is_some_and(|c| c.can_compact(&warmup.want, &first.want))
+                        && compactor.is_some_and(|c| c.can_compact(&warmup_want, &first.want))
                     {
-                        local_decoder.sequence.set(warmup.seq);
+                        local_decoder.sequence.set(warmup_seq);
                         let warmup_state = transient(local_ctx, |attempt| {
                             local_decoder.state(
                                 attempt,
-                                &warmup.versions,
+                                &warmup_versions,
                                 held,
                                 &head.found,
-                                &warmup.want.consumed,
+                                &warmup_want.consumed,
                                 false,
                             )
                         })
                         .ok()?;
                         if let Ok(rec) = warmup_state {
-                            versions = warmup.versions.clone();
+                            versions = warmup_versions;
+                            warmup_undo = Some(undo_to_first);
                             prev_state = Some(rec);
-                            warmed = true;
                         } else {
+                            drop(warmup_versions);
                             *local_decoder.table.borrow_mut() = table::RecordTable::default();
                             *local_decoder.patch.borrow_mut() = None;
                             local_decoder.carriers.clear();
                         }
                         local_decoder.sequence.set(seg.first_seq);
+                    } else {
+                        drop(warmup_versions);
                     }
                 }
             }
@@ -1101,19 +1130,13 @@ impl StateReader {
                         && !item.projection
                         && prev_state.is_some()
                         && compactor.is_some_and(|c| c.can_compact(&prev.want, &item.want))
-                } else if warmed {
-                    !item.projection
-                        && prev_state.is_some()
-                        && seg.warmup.as_ref().is_some_and(|w| {
-                            compactor.is_some_and(|c| c.can_compact(&w.want, &item.want))
-                        })
+                } else if warmup_undo.is_some() {
+                    !item.projection && prev_state.is_some()
                 } else {
                     false
                 };
-                let undo_indices: &[usize] = if i == 0 && warmed {
-                    seg.warmup
-                        .as_ref()
-                        .map_or(&[], |w| w.undo_to_first.as_slice())
+                let undo_indices: &[usize] = if i == 0 {
+                    warmup_undo.as_deref().unwrap_or(&item.undo_indices)
                 } else {
                     &item.undo_indices
                 };
@@ -1256,6 +1279,9 @@ impl StateReader {
             && !fell_back_to_serial
             && (!walker_exhausted || !current_items.is_empty())
         {
+            let wave_start_versions = current_start_versions
+                .clone()
+                .unwrap_or_else(|| walker.versions().clone());
             let mut wave_segments: Vec<PlannedSegment> = Vec::with_capacity(wave_width);
             while wave_segments.len() < wave_width {
                 let Some(index) = walker.next_step() else {
@@ -1294,15 +1320,15 @@ impl StateReader {
                     let undo_indices = if current_items.is_empty() {
                         current_start_versions = Some(versions.clone());
                         current_first_seq = next_seq;
+                        current_entry_undos = std::mem::take(&mut pending_undos);
                         current_warmup = last_item_end.take().and_then(|(w_ver, w_want, w_seq)| {
                             (!projection).then(|| PlannedWarmup {
                                 versions: w_ver,
                                 want: w_want,
                                 seq: w_seq,
-                                undo_to_first: std::mem::take(&mut pending_undos),
+                                undo_to_first: current_entry_undos.clone(),
                             })
                         });
-                        pending_undos.clear();
                         Vec::new()
                     } else {
                         std::mem::take(&mut pending_undos)
@@ -1321,11 +1347,17 @@ impl StateReader {
                         if let Some(start_versions) = current_start_versions.take() {
                             last_item_end =
                                 (!projection).then(|| (versions.clone(), want.clone(), item_seq));
+                            let warmup = current_warmup.take();
+                            let warmup_meta = warmup
+                                .as_ref()
+                                .map(|w| (w.want.clone(), w.seq, w.undo_to_first.clone()));
                             wave_segments.push(PlannedSegment {
-                                start_versions,
+                                start_versions: std::sync::Mutex::new(Some(start_versions)),
+                                entry_undos: std::mem::take(&mut current_entry_undos),
                                 first_seq: current_first_seq,
                                 items: std::mem::take(&mut current_items),
-                                warmup: current_warmup.take(),
+                                warmup: std::sync::Mutex::new(warmup),
+                                warmup_meta,
                             });
                         }
                     }
@@ -1333,11 +1365,17 @@ impl StateReader {
             }
             if wave_segments.len() < wave_width && walker_exhausted {
                 if let Some(start_versions) = current_start_versions.take() {
+                    let warmup = current_warmup.take();
+                    let warmup_meta = warmup
+                        .as_ref()
+                        .map(|w| (w.want.clone(), w.seq, w.undo_to_first.clone()));
                     wave_segments.push(PlannedSegment {
-                        start_versions,
+                        start_versions: std::sync::Mutex::new(Some(start_versions)),
+                        entry_undos: std::mem::take(&mut current_entry_undos),
                         first_seq: current_first_seq,
                         items: std::mem::take(&mut current_items),
-                        warmup: current_warmup.take(),
+                        warmup: std::sync::Mutex::new(warmup),
+                        warmup_meta,
                     });
                 }
             }
@@ -1349,30 +1387,71 @@ impl StateReader {
                 .flat_map(|seg| seg.items.iter().map(|item| &item.want))
                 .collect();
             let compactor = sink.step_compactor(&wave_wants);
+            let predicted_full: usize = wave_segments
+                .iter()
+                .map(|seg| {
+                    let mut full = 0_usize;
+                    let mut prev_compact_ok = false;
+                    for (i, item) in seg.items.iter().enumerate() {
+                        let compact = if item.projection {
+                            false
+                        } else if i == 0 {
+                            seg.warmup_meta.as_ref().is_some_and(|(w_want, _, _)| {
+                                compactor
+                                    .as_deref()
+                                    .is_some_and(|c| c.can_compact(w_want, &item.want))
+                            })
+                        } else {
+                            let prev = &seg.items[i - 1];
+                            !prev.projection
+                                && prev_compact_ok
+                                && compactor
+                                    .as_deref()
+                                    .is_some_and(|c| c.can_compact(&prev.want, &item.want))
+                        };
+                        if !compact {
+                            full += 1;
+                        }
+                        prev_compact_ok = !item.projection;
+                    }
+                    full
+                })
+                .sum();
+            let full_exceeds_budget =
+                active_count > 10_000 && !full_outcomes_fit(active_count, predicted_full);
             let seg_tasks: Vec<(usize, &PlannedSegment, bool)> = wave_segments
                 .iter()
                 .enumerate()
                 .map(|(s, seg)| {
                     let drop_last = s + 1 < wave_segments.len()
-                        && wave_segments[s + 1].warmup.as_ref().is_some_and(|w| {
-                            wave_segments[s + 1].items.first().is_some_and(|first| {
-                                !first.projection
-                                    && compactor
-                                        .as_deref()
-                                        .is_some_and(|c| c.can_compact(&w.want, &first.want))
-                            })
-                        });
+                        && wave_segments[s + 1].warmup_meta.as_ref().is_some_and(
+                            |(w_want, _, _)| {
+                                wave_segments[s + 1].items.first().is_some_and(|first| {
+                                    !first.projection
+                                        && compactor
+                                            .as_deref()
+                                            .is_some_and(|c| c.can_compact(w_want, &first.want))
+                                })
+                            },
+                        );
                     (s, seg, drop_last)
                 })
                 .collect();
             let kept = std::sync::atomic::AtomicUsize::new(sink.kept());
-            let forks = ctx.fork_each(wave_width, &seg_tasks, |local, &(_, seg, drop_last)| {
-                run_segment(local, seg, compactor.as_deref(), drop_last, &kept)
-            });
+            let (forks, wave_aborted_early) = if full_exceeds_budget {
+                (Vec::new(), true)
+            } else {
+                (
+                    ctx.fork_each(wave_width, &seg_tasks, |local, &(_, seg, drop_last)| {
+                        run_segment(local, seg, compactor.as_deref(), drop_last, &kept)
+                    }),
+                    false,
+                )
+            };
             drop(compactor);
             let forks_len = forks.len();
             let mut committed_in_wave = 0_usize;
-            let mut wave_aborted = false;
+            let mut wave_aborted = wave_aborted_early;
             for (seg, fork) in wave_segments.iter().zip(forks) {
                 if sink.done() {
                     break;
@@ -1432,21 +1511,60 @@ impl StateReader {
                 committed_in_wave += 1;
             }
             if wave_aborted || forks_len < wave_segments.len() {
-                for seg in &wave_segments[committed_in_wave..] {
+                let mut replay_versions = wave_start_versions;
+                for (s, seg) in wave_segments.iter().enumerate() {
                     if sink.done() {
                         break;
                     }
-                    run_serial_segment(seg, sink, &mut refusals)?;
+                    let prev_end_versions = (s >= committed_in_wave && seg.warmup_meta.is_some())
+                        .then(|| replay_versions.clone());
+                    for &later in &seg.entry_undos {
+                        replay_versions.apply_undo(&states[later]);
+                    }
+                    if s >= committed_in_wave {
+                        let seg_warmup = seg.warmup_meta.as_ref().zip(prev_end_versions).map(
+                            |((want, seq, undo_to_first), versions)| PlannedWarmup {
+                                versions,
+                                want: want.clone(),
+                                seq: *seq,
+                                undo_to_first: undo_to_first.clone(),
+                            },
+                        );
+                        run_serial_segment(
+                            seg,
+                            &replay_versions,
+                            seg_warmup.as_ref(),
+                            sink,
+                            &mut refusals,
+                        )?;
+                    }
+                    for item in &seg.items {
+                        for &later in &item.undo_indices {
+                            replay_versions.apply_undo(&states[later]);
+                        }
+                    }
                 }
                 if let Some(start_versions) = current_start_versions.take() {
                     if !sink.done() {
+                        let warmup = current_warmup.take();
+                        let warmup_meta = warmup
+                            .as_ref()
+                            .map(|w| (w.want.clone(), w.seq, w.undo_to_first.clone()));
                         let rem = PlannedSegment {
-                            start_versions,
+                            start_versions: std::sync::Mutex::new(None),
+                            entry_undos: std::mem::take(&mut current_entry_undos),
                             first_seq: current_first_seq,
                             items: std::mem::take(&mut current_items),
-                            warmup: current_warmup.take(),
+                            warmup: std::sync::Mutex::new(None),
+                            warmup_meta,
                         };
-                        run_serial_segment(&rem, sink, &mut refusals)?;
+                        run_serial_segment(
+                            &rem,
+                            &start_versions,
+                            warmup.as_ref(),
+                            sink,
+                            &mut refusals,
+                        )?;
                     }
                 }
                 fell_back_to_serial = true;
@@ -2215,38 +2333,256 @@ impl Ambiguous {
     }
 }
 
-fn parallel_wave_plan(active_count: i64, max_workers: usize) -> (usize, Option<usize>) {
+/// Whether buffering `predicted_full` non-compacted `StateRecords` across one
+/// parallel wave fits inside the wave's full-state memory budget.
+fn full_outcomes_fit(active_count: i64, predicted_full: usize) -> bool {
+    const FULL_OUTCOME_BUDGET: usize = 256 << 20;
+    let Ok(active_records) = usize::try_from(active_count) else {
+        return false;
+    };
+    let Some(est_state_bytes) = active_records
+        .checked_mul(256)
+        .map(|bytes| bytes.max(1 << 20))
+    else {
+        return false;
+    };
+    predicted_full
+        .checked_mul(est_state_bytes)
+        .is_some_and(|total| total <= FULL_OUTCOME_BUDGET)
+}
+
+fn parallel_wave_plan(
+    active_count: i64,
+    max_workers: usize,
+    streaming_compact: bool,
+) -> (usize, Option<usize>) {
     let active_records = usize::try_from(active_count).ok();
-    let mem_budget: usize = 256 << 20;
-    let wave_width =
-        active_records
-            .and_then(|n| n.checked_mul(4096))
-            .map_or(1, |est_worker_bytes| {
-                let wave_cap = if active_records.is_some_and(|n| n > 10_000) {
-                    max_workers.min(8)
-                } else {
-                    max_workers
-                };
-                (mem_budget / est_worker_bytes.max(8 << 20)).min(wave_cap)
-            });
-    let min_parallel_wants = wave_width.checked_mul(4).map(|count| count.max(24));
+    let (mem_budget, bytes_per_record): (usize, usize) = if streaming_compact {
+        (384 << 20, 1024)
+    } else {
+        (256 << 20, 4096)
+    };
+    let wave_width = active_records
+        .and_then(|n| n.checked_mul(bytes_per_record))
+        .map_or(1, |est_worker_bytes| {
+            let wave_cap = if active_records.is_some_and(|n| n > 10_000) {
+                max_workers.min(8)
+            } else {
+                max_workers
+            };
+            (mem_budget / est_worker_bytes.max(8 << 20)).min(wave_cap)
+        });
+    let min_parallel_wants = wave_width.checked_mul(4).map(|count| count.max(12));
     (wave_width, min_parallel_wants)
 }
 
 #[cfg(test)]
 mod wave_plan_tests {
-    use super::parallel_wave_plan;
+    use std::collections::BTreeSet;
+
+    use super::{
+        full_outcomes_fit, parallel_wave_plan, CompactStep, HeadBodies, Revisions, Sink,
+        StateReader, StateRecords, StepCompactor, StepRevisions, Want,
+    };
+    use cadmpeg_core::decode::DecodePolicy;
+    use cadmpeg_ir::units::Tolerances;
 
     #[test]
     fn large_active_histories_respect_memory_budget() {
-        let (w200, _) = parallel_wave_plan(200_000, 16);
+        let (w200, _) = parallel_wave_plan(200_000, 16, false);
         assert_eq!(w200, 0);
 
-        let (w50, min50) = parallel_wave_plan(50_000, 16);
-        assert_eq!(w50, 1);
-        assert_eq!(min50, Some(24));
+        let (w100, _) = parallel_wave_plan(100_000, 16, false);
+        assert_eq!(w100, 0);
 
-        let (w1, _) = parallel_wave_plan(10_000, 1);
+        let (w50, min50) = parallel_wave_plan(50_000, 16, false);
+        assert_eq!(w50, 1);
+        assert_eq!(min50, Some(12));
+
+        let (w10, min10) = parallel_wave_plan(10_000, 16, false);
+        assert_eq!(w10, 6);
+        assert_eq!(min10, Some(24));
+
+        let (w1, _) = parallel_wave_plan(10_000, 1, false);
         assert_eq!(w1, 1);
+
+        let (cw10, cmin10) = parallel_wave_plan(10_000, 16, true);
+        assert_eq!(cw10, 16);
+        assert_eq!(cmin10, Some(64));
+
+        let (cw50, cmin50) = parallel_wave_plan(50_000, 16, true);
+        assert_eq!(cw50, 7);
+        assert_eq!(cmin50, Some(28));
+
+        let (cw100, cmin100) = parallel_wave_plan(100_000, 16, true);
+        assert_eq!(cw100, 3);
+        assert_eq!(cmin100, Some(12));
+
+        let (cw200, cmin200) = parallel_wave_plan(200_000, 16, true);
+        assert_eq!(cw200, 1);
+        assert_eq!(cmin200, Some(12));
+
+        assert!(full_outcomes_fit(10_000, 1));
+        assert!(full_outcomes_fit(10_000, 8));
+        assert!(!full_outcomes_fit(200_000, 10));
+    }
+
+    struct ParityCompactor;
+
+    impl StepCompactor for ParityCompactor {
+        fn can_compact(&self, _prev: &Want, _curr: &Want) -> bool {
+            true
+        }
+
+        fn compact_step(
+            &self,
+            _restored_prev: Option<&StateRecords>,
+            _prev_sequence: u64,
+            curr: &mut StateRecords,
+            _revisions: StepRevisions<'_>,
+        ) -> CompactStep {
+            CompactStep {
+                outcome: Ok(Box::new(())),
+                sequence: curr.sequence,
+                records: None,
+                count: curr.records.entity_count(),
+            }
+        }
+    }
+
+    #[derive(Default)]
+    struct ParityCompactSink {
+        head: Option<cadmpeg_ir::document::Topology>,
+        states: Vec<(Want, Result<usize, String>)>,
+        revs: Vec<(i64, usize)>,
+    }
+
+    impl Sink for ParityCompactSink {
+        fn supports_compaction(&self) -> bool {
+            true
+        }
+
+        fn step_compactor<'a>(
+            &'a self,
+            _walk_wants: &[&'a Want],
+        ) -> Option<Box<dyn StepCompactor + 'a>> {
+            Some(Box::new(ParityCompactor))
+        }
+
+        fn revisions(&mut self, state: i64, revisions: Revisions) {
+            self.revs.push((state, revisions.0.len()));
+        }
+
+        fn head(&mut self, records: cadmpeg_ir::document::Topology, _sequence: u64) {
+            self.head = Some(records);
+        }
+
+        fn state(&mut self, want: &Want, records: Result<StateRecords, String>) {
+            self.states
+                .push((want.clone(), records.map(|rec| rec.records.entity_count())));
+        }
+
+        fn commit_compact_step(&mut self, want: &Want, step: CompactStep) {
+            self.states
+                .push((want.clone(), step.outcome.map(|_| step.count)));
+        }
+    }
+
+    #[test]
+    fn parallel_compact_matches_serial_across_worker_counts_and_refusals() {
+        let scale = crate::test_support::history_stream::DesignScale {
+            states: 36,
+            bodies: 36,
+            faces_per_body: 2,
+            updates_per_state: 2,
+        };
+        let bytes = scale.history_smbh();
+        let blob = super::Blob {
+            bytes: &bytes,
+            stream: "history",
+            width: cadmpeg_asm::kernel_header::RefWidth::Eight,
+            namespace: None,
+            history_boundary: 0,
+        };
+        let ordered = super::state_ids(&blob).expect("state headers");
+        let head_state = *ordered.keys().next_back().expect("head");
+        let wanted: BTreeSet<Want> = ordered
+            .keys()
+            .rev()
+            .skip(1)
+            .map(|&state| Want {
+                state,
+                consumed: BTreeSet::new(),
+            })
+            .collect();
+        let current = crate::test_support::with_decode_context(|ctx| {
+            let reader = StateReader::new(Tolerances::default(), super::MAX_STATE_WORK);
+            reader
+                .read_with_workers(
+                    ctx,
+                    &blob,
+                    &HeadBodies {
+                        prefix: "",
+                        current: &BTreeSet::new(),
+                        keys: &BTreeSet::new(),
+                        ordinal_keys: false,
+                        null_keys: false,
+                        unnamed: false,
+                        unconsumed: &BTreeSet::new(),
+                    },
+                    &BTreeSet::new(),
+                    &mut ParityCompactSink::default(),
+                    1,
+                )
+                .expect("no ceiling")
+                .expect("history read")
+                .head_unnamed
+        });
+        assert!(!current.is_empty());
+
+        let run = |workers: usize, max_work: usize, max_recursion_depth: u64| {
+            let mut policy = DecodePolicy::default();
+            policy.limits.max_recursion_depth = max_recursion_depth;
+            crate::test_support::with_decode_policy(&policy, |ctx| {
+                let reader = StateReader::new(Tolerances::default(), max_work);
+                let held = HeadBodies {
+                    prefix: "",
+                    current: &current,
+                    keys: &BTreeSet::new(),
+                    ordinal_keys: false,
+                    null_keys: false,
+                    unnamed: false,
+                    unconsumed: &BTreeSet::new(),
+                };
+                let mut sink = ParityCompactSink::default();
+                let res = reader
+                    .read_with_workers(ctx, &blob, &held, &wanted, &mut sink, workers)
+                    .expect("no ceiling")
+                    .expect("history read");
+                assert_eq!(res.head, head_state);
+                sink.states
+            })
+        };
+
+        let default_depth = DecodePolicy::default().limits.max_recursion_depth;
+        let s1 = run(1, super::MAX_STATE_WORK, default_depth);
+        assert!(s1.iter().all(|(_, r)| r.is_ok()));
+        for w in [2, 4, 8] {
+            assert_eq!(
+                run(w, super::MAX_STATE_WORK, default_depth),
+                s1,
+                "workers={w}"
+            );
+            assert_eq!(
+                run(w, 2_000, default_depth),
+                run(1, 2_000, default_depth),
+                "work limit workers={w}"
+            );
+            assert_eq!(
+                run(w, super::MAX_STATE_WORK, 18),
+                run(1, super::MAX_STATE_WORK, 18),
+                "depth refusal workers={w}"
+            );
+        }
     }
 }

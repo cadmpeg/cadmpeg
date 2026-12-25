@@ -65,6 +65,9 @@ pub(super) struct Out {
     body_deletions: Vec<FeatureId>,
     /// The sweeps whose path runs against some of its curves.
     sweep_paths: Vec<FeatureId>,
+    sweep_laws: Vec<FeatureId>,
+    /// The sweeps whose options, which state a thin wall, were not read.
+    sweep_walls: Vec<FeatureId>,
     /// The addressed Drafts whose operand roles come from the wrapper order.
     draft_roles: Vec<FeatureId>,
     /// The chamfers whose two distances come from the record order.
@@ -102,6 +105,8 @@ pub(super) struct Out {
     /// The holes whose start face the one face of the stored body that holds
     /// every point of a 3D position sketch supplies.
     point_starts: Vec<FeatureId>,
+    /// The holes that store body identifiers beside the bodies that they name.
+    hole_body_ids: Vec<FeatureId>,
     /// The holes whose own faces in the stored solid pass through some but
     /// not all of their position-sketch points.
     hole_positions: Vec<FeatureId>,
@@ -187,6 +192,15 @@ impl Out {
                  one planar face of the stored body that holds every point of that sketch supplies \
                  the start"
             )));
+        }
+        for feature in &self.hole_body_ids {
+            notes.push(
+                SldprtLossCode::DesignHoleBodyIdentifiersNative.note(format!(
+                "{feature}: the object names the bodies that the hole cuts, and these are stated; \
+                 the feature-local body identifiers after them are kept as the native text of the \
+                 selection, and the bodies that they name are unread"
+            )),
+            );
         }
         for feature in &self.hole_positions {
             notes.push(SldprtLossCode::DesignHolePositionsWitnessed.note(format!(
@@ -313,7 +327,7 @@ impl Out {
         }
         if !self.sweep_options.is_empty() {
             notes.push(SldprtLossCode::FeatureSweepOptionsRetained.note(format!(
-                "Sweep guide curves, orientation, twist, thin-wall and cap settings remain in native records: {}",
+                "Sweep guide curves, path alignment and cap settings remain in native records: {}",
                 listed(self.sweep_options.iter().map(|feature| feature.as_str().to_owned()))
             )));
         }
@@ -324,6 +338,22 @@ impl Out {
                  whether they delete or keep their selected bodies is known; they are taken to \
                  delete them: {}",
                 self.body_deletions.len(),
+                listed(features.map(|feature| feature.as_str().to_owned()))
+            )));
+        }
+        if !self.sweep_walls.is_empty() {
+            notes.push(SldprtLossCode::FeatureSweepOptionsRetained.note(format!(
+                "Sweep options that state a thin wall were not read and remain in native records: {}",
+                listed(self.sweep_walls.iter().map(|feature| feature.as_str().to_owned()))
+            )));
+        }
+        if !self.sweep_laws.is_empty() {
+            let features = self.sweep_laws.iter();
+            notes.push(SldprtLossCode::DesignSweepLawAssumed.note(format!(
+                "the options of {} sweeps refer to no curve but the path, and no field that states \
+                 the law of the section is known; the section is taken to follow the path without a twist, as in each \
+                 sweep whose solid shows its law: {}",
+                self.sweep_laws.len(),
                 listed(features.map(|feature| feature.as_str().to_owned()))
             )));
         }

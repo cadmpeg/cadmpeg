@@ -201,7 +201,7 @@ struct ConsumedNode {
 /// join whose runs read ends a named body that its consumed-node run omits only
 /// where no other scope that stands at a timeline item ends the body: a
 /// timeline lists the scope, or the item that links it or creates its
-/// component.
+/// component. A linked scope that repeats its item stands as an item of its own.
 /// Each `RemoveBody` scope consumes for the item that owns it too, and each
 /// other scope for the item that links it or creates its component. A
 /// `SurfaceStitch` that made no body ends only a body that no other timeline
@@ -253,7 +253,9 @@ fn consumed_nodes(
     let groups = entities_of(meta, |guid| {
         OPERAND_GROUP_TYPE_GUID.eq_ignore_ascii_case(guid)
     });
-    let timeline = timeline_records(bytes, meta, &frames);
+    let mut timeline = timeline_records(bytes, meta, &frames);
+    let repeating = repeating_scopes(bytes, meta, &timeline)?;
+    timeline.extend(repeating);
     let creating = CreatingItems::read(bytes, meta, &frames);
     let linking = if creating.is_empty() {
         HashMap::new()
@@ -528,6 +530,36 @@ fn idle_stitches(
         .filter(|(_, bodies)| !bodies.iter().any(|body| mapped.contains(body)))
         .map(|(scope, _)| scope)
         .collect())
+}
+
+/// The scopes that the document links to an item of the `timeline` of their own
+/// type. Each repeats the operation of the item in another component.
+fn repeating_scopes(
+    bytes: &[u8],
+    meta: &MetaStream,
+    timeline: &HashSet<u64>,
+) -> Result<Vec<u64>, CodecError> {
+    let type_of = |record: u64| {
+        meta.types
+            .iter()
+            .find(|kind| kind.entities.values().any(|entity| *entity == record))
+            .map(|kind| kind.type_guid.as_str())
+    };
+    let mut repeating = Vec::new();
+    for (item, linked) in super::scope_tables::segment_linked_scopes(meta, bytes)? {
+        let item = u64::from(item);
+        if !timeline.contains(&item) {
+            continue;
+        }
+        let kind = type_of(item);
+        repeating.extend(
+            linked
+                .into_iter()
+                .map(u64::from)
+                .filter(|scope| kind.is_some() && type_of(*scope) == kind),
+        );
+    }
+    Ok(repeating)
 }
 
 /// The records that `record` names by a same-segment reference.
