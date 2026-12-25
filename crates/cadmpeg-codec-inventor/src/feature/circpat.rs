@@ -38,7 +38,7 @@ fn tail(source: &PmDcPatternFeature) -> &[PmDcReference] {
 /// The property slot words of a pattern record that name records. An
 /// unqualified word in the tail of a circular pattern is a value.
 pub(crate) fn record_words(
-    source: &PmDcPatternFeature,
+    source: &super::PmDcPatternFeaturePayload,
 ) -> impl Iterator<Item = PmDcReference> + '_ {
     let circular = source.family == PmDcPatternFamily::Circular;
     source
