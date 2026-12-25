@@ -433,14 +433,15 @@ fn section(stated: &Stated) -> (&SectionShape, Option<SectionPlacement>) {
 }
 
 #[test]
-fn a_coil_support_without_a_right_handed_frame_names_the_frame() {
+fn a_coil_support_whose_frame_origin_is_out_of_range_names_the_frame() {
     use crate::records::feature::coil::{DesignCoilPlacement, DesignCoilSelection};
     use crate::records::topology::entity_selection::SelectionSerializationForm;
 
-    let mirrored = [
-        [1.0, 0.0, 0.0, 1.0],
+    // The origin is finite in centimetres and infinite in millimetres.
+    let out_of_range = [
+        [1.0, 0.0, 0.0, 1.0e308],
         [0.0, 1.0, 0.0, 2.0],
-        [0.0, 0.0, -1.0, 3.0],
+        [0.0, 0.0, 1.0, 3.0],
         [0.0, 0.0, 0.0, 1.0],
     ];
     let mut stored = stored();
@@ -467,7 +468,7 @@ fn a_coil_support_without_a_right_handed_frame_names_the_frame() {
         transform_record_byte_offset: 0,
         transform_class_tag: "301".to_owned().try_into().unwrap(),
         explicit_transform: Some(crate::records::identity::Located {
-            value: mirrored.try_into().unwrap(),
+            value: out_of_range.try_into().unwrap(),
             offset: 77,
         }),
     });
