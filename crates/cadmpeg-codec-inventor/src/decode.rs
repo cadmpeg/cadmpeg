@@ -1708,7 +1708,7 @@ fn decode_container<'a>(
         ));
         if unresolved.formula_mismatches != 0 {
             losses.push(InventorLossCode::ParameterFormulaValueMismatch.note(format!(
-                "Transferred {} Inventor parameter(s) with their stored value as a literal expression: the stored formula does not reproduce the stored value within 1e-9 relative.",
+                "Transferred {} Inventor parameter(s) with their stored value as a literal expression: the stored formula does not reproduce the stored value.",
                 unresolved.formula_mismatches
             )));
         }
@@ -2629,6 +2629,7 @@ fn project_design(
         design,
         &scopes,
         &design.display_units,
+        &ir.tolerances,
         &mut admitted_entities,
     )?;
     let mut sketches = crate::sketch::project(ctx, sketch, &parameters.reads)?;

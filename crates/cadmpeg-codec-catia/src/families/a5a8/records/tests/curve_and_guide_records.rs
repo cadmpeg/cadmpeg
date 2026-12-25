@@ -43,6 +43,19 @@ fn rolling_ball_parsers_reject_scale_relative_radius_disagreement() {
     assert!(crate::families::a5a8::records::a5_freeform_curves(&bytes).is_empty());
 }
 
+/// A small radius widens the relative slack of the radii and not the slack of
+/// the angle.
+#[test]
+fn a_station_checks_its_angle_apart_from_its_radii() {
+    let station = |angle: f64| {
+        let values = [1e-3, 0.0, 0.0, 0.0, 1.000_005e-3, 0.0, 0.0, 0.0, 0.0, angle]
+            .map(|value| cadmpeg_ir::scalar::FiniteReal::new(value).expect("finite"));
+        crate::families::a5a8::records::rolling_ball_site(values, [1e-5, 1e-8])
+    };
+    assert!(station(std::f64::consts::FRAC_PI_2).is_some());
+    assert!(station(std::f64::consts::FRAC_PI_2 + 1e-6).is_none());
+}
+
 #[test]
 fn consolidated_curve_parser_reads_width2_frame() {
     let curves = crate::families::a5a8::records::a5_freeform_curves(&a6_freeform_curve_stream());

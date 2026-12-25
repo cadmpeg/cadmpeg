@@ -19,6 +19,7 @@ mod surface;
 mod sweep_witness;
 mod swept;
 mod thread;
+mod wall_witness;
 
 use std::collections::BTreeMap;
 
@@ -62,6 +63,8 @@ pub(super) struct Out {
     sweep_options: Vec<FeatureId>,
     /// The body splits taken to keep every piece.
     split_pieces: Vec<FeatureId>,
+    /// The thin extrusions whose corner radius is a native option.
+    thin_corners: Vec<FeatureId>,
     body_deletions: Vec<FeatureId>,
     /// The sweeps whose path runs against some of its curves.
     sweep_paths: Vec<FeatureId>,
@@ -333,6 +336,18 @@ impl Out {
                 self.split_pieces.len(),
                 listed(features.map(|feature| feature.as_str().to_owned()))
             )));
+        }
+        if !self.thin_corners.is_empty() {
+            let features = self.thin_corners.iter();
+            notes.push(
+                SldprtLossCode::FeatureThinCornerRadiusRetained.note(format!(
+                "no byte is known that turns on the rounding of the corners of a thin wall, or that \
+                 `D7` is its radius; {} thin extrusions keep that length as the native option \
+                 `sldprt:thin_fillet_radius` (CADIR open item 49): {}",
+                self.thin_corners.len(),
+                listed(features.map(|feature| feature.as_str().to_owned()))
+            )),
+            );
         }
         if !self.sweep_paths.is_empty() {
             let features = self.sweep_paths.iter();
