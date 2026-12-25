@@ -474,8 +474,8 @@ fn flange(type_id: [u8; 16]) -> Flange {
     for value in [3_u32, 3, 16, 101, 201, 301, 0] {
         bytes.extend_from_slice(&value.to_le_bytes());
     }
-    let payload = crate::test_support::test_fixtures::parse(&bytes, |ctx, view| {
-        super::super::flange::parse(ctx, view, 29)
+    let payload = crate::test_support::test_fixtures::parse(&bytes, |_, view| {
+        super::super::flange::parse(view, 29)
     })
     .expect("flange");
     crate::record_identity::Located::new(

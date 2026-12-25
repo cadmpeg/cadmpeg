@@ -10,7 +10,8 @@ use super::{
     parse_property, property, PmDcFeatureProperty, PmDcFeaturePropertyKind,
     PmDcFeaturePropertyPayload, PmDcFeatureReferenceFamily, PropertyParser,
 };
-use crate::pmdc::{reference_list, state_content_header, type_id_string, Cursor, PmDcReference};
+use crate::pmdc::{reference_list, state_content_header, type_id_string, PmDcReference};
+use crate::reader::Cursor;
 
 pub(crate) mod contour;
 pub(crate) mod corner;

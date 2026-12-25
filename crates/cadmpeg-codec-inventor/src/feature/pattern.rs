@@ -15,7 +15,8 @@ use crate::layout::{
     pm_dc_pattern_suppression_pair as suppression_pair,
     pm_dc_pattern_suppression_prefix as suppression,
 };
-use crate::pmdc::{content_header, state_content_header, Cursor};
+use crate::pmdc::{content_header, state_content_header};
+use crate::reader::Cursor;
 use crate::record_identity::{Located, RecordPayload, RecordTypeId};
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
@@ -401,14 +402,14 @@ fn parse(
                 {
                     return Ok(Operand::Unresolved);
                 }
-                let origin = cursor.f64_triple("pattern line origin")?;
-                let span = cursor.f64_triple("pattern line span")?;
+                let origin = cursor.f64_array::<3>("pattern line origin")?;
+                let span = cursor.f64_array::<3>("pattern line span")?;
                 entries.push((
                     Vector3::new(origin[0].get(), origin[1].get(), origin[2].get()),
                     Vector3::new(span[0].get(), span[1].get(), span[2].get()),
                 ));
             }
-            cursor.f64_triple("pattern line selection point")?;
+            cursor.f64_array::<3>("pattern line selection point")?;
             if cursor.u8("pattern line state")? != cached_edge::LINE_STATE_VALUE {
                 if chain {
                     return Ok(Operand::Unresolved);

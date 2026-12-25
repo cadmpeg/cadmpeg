@@ -216,10 +216,7 @@ pub(in crate::feature::sheet_metal) fn flange_of(ordinal: u32, children: [u32; 3
         bytes.extend_from_slice(&value.to_le_bytes());
     }
     Located::new(
-        parse(&bytes, |ctx, view| {
-            super::super::flange::parse(ctx, view, 29)
-        })
-        .expect("flange"),
+        parse(&bytes, |_, view| super::super::flange::parse(view, 29)).expect("flange"),
         RecordTypeId::from_bytes(super::super::flange::TYPE),
         IdentityKey::try_new("fixture").expect("token"),
         ordinal,

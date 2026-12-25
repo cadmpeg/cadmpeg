@@ -19,7 +19,8 @@ use super::{
 use crate::design::ParameterValue;
 use crate::layout::pm_dc_pattern_suppression_pair as suppression_pair;
 use crate::layout::pm_dc_pattern_suppression_prefix as suppression;
-use crate::pmdc::{content_header, Cursor, PmDcReference};
+use crate::pmdc::{content_header, PmDcReference};
+use crate::reader::Cursor;
 
 /// Slot of the reference that lists the copies a pattern leaves out.
 pub(crate) const SUPPRESSION_SLOT: usize = 1;

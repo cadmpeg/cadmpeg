@@ -11,7 +11,7 @@ use crate::layout::{
     pm_dc_blend_name_tail as blend_tail, pm_dc_generated_name_tail as generated_tail,
     pm_dc_hole_name_tail as hole_tail,
 };
-use crate::pmdc::Cursor;
+use crate::reader::Cursor;
 
 pub(super) const SWEEP_NAME: [u8; 16] = [
     0xa5, 0xc2, 0x45, 0x06, 0x28, 0x46, 0xbb, 0xe6, 0x1d, 0xa9, 0xed, 0xa1, 0x20, 0x72, 0xce, 0x35,
@@ -282,17 +282,7 @@ fn name_prefix(cursor: &mut Cursor<'_>, form: u32) -> Result<(), CodecError> {
 /// The `(source, value)` pairs of a kind-2 list, with its two metadata words
 /// when the list is nonempty.
 fn pair_list(cursor: &mut Cursor<'_>) -> Result<Vec<(i64, i64)>, CodecError> {
-    if [
-        cursor.u16("name list marker")?,
-        cursor.u16("name list signature")?,
-    ] != [2, 0x3000]
-    {
-        return Err(CodecError::malformed("Inventor name list marker differs"));
-    }
-    let count = cursor.u32("name pair count")?;
-    if count != 0 {
-        cursor.u32_array::<2>("name list metadata")?;
-    }
+    let (count, _) = cursor.list_head(2, 8, "name list", Cursor::u32_array::<2>)?;
     let mut pairs = Vec::new();
     for _ in 0..count {
         let source = cursor.u32("name source")?;
@@ -320,7 +310,7 @@ pub(super) fn generated_name(
     Ok(GeneratedName {
         family,
         pairs,
-        tail: cursor.view().unread().to_vec(),
+        tail: cursor.view.unread().to_vec(),
     })
 }
 

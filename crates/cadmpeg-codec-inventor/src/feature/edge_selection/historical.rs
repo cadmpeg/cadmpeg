@@ -15,7 +15,8 @@ use crate::feature::history_views::ResultStates;
 use crate::feature::node::Node;
 use crate::feature::operation::operands::{EdgeRead, InputEdge};
 use crate::feature::operation::{Operation, Operations};
-use crate::pmdc::{state_content_header, u32_list_with_context, Cursor, PmDcReference};
+use crate::pmdc::{state_content_header, u32_list, PmDcReference};
+use crate::reader::Cursor;
 
 mod state;
 
@@ -65,8 +66,8 @@ pub(in crate::feature) fn parse(
     {
         return Ok(None);
     }
-    let generators = u32_list_with_context(ctx, &mut cursor, 8, "edge selector generators")?;
-    let secondary = u32_list_with_context(ctx, &mut cursor, 8, "edge selector secondary names")?;
+    let generators = u32_list(&mut cursor, 8, "edge selector generators")?;
+    let secondary = u32_list(&mut cursor, 8, "edge selector secondary names")?;
     let mut distinct = HashSet::new();
     if !(1..=MAX_SELECTOR_GENERATORS).contains(&generators.values().len())
         || generators.values().contains(&0)

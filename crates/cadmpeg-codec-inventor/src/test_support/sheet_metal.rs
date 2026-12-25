@@ -23,7 +23,7 @@ pub(crate) fn feature(ordinal: u32, slots: &[u32]) -> PmDcFeature {
 }
 pub(crate) fn feature_in_version(ordinal: u32, slots: &[u32], version: u8) -> PmDcFeature {
     let header = parse(&content_at(ordinal + 1, version, &[]), |_, view| {
-        crate::pmdc::state_content_header(&mut crate::pmdc::Cursor::new(view), version)
+        crate::pmdc::state_content_header(&mut crate::reader::Cursor::new(view), version)
     })
     .expect("header");
     let payload:PmDcFeaturePayload=json::from_value(cadmpeg_core::json!({"save_version_major":version,"header":header,"state":-1,"outline_value":0,"properties":list(slots),"value":0})).expect("feature");
@@ -36,7 +36,7 @@ pub(crate) fn feature_in_version(ordinal: u32, slots: &[u32], version: u8) -> Pm
 }
 pub(crate) fn property(index: u32, kind: &Kind) -> PmDcFeatureProperty {
     let header = parse(&content_at(index, 29, &[-1, 8]), |_, view| {
-        crate::pmdc::content_header(&mut crate::pmdc::Cursor::new(view), 29)
+        crate::pmdc::content_header(&mut crate::reader::Cursor::new(view), 29)
     })
     .expect("header");
     let payload: PmDcFeaturePropertyPayload = json::from_value(

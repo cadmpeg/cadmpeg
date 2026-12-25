@@ -819,7 +819,7 @@ knot_value u32
 scalar_width u32 = 8
 ```
 
-The polynomial branch follows this prefix with `knot_count` f64 knots, two zero u32 values, `scalar_width:u32 = 8`, `pole_count:u32`, `pole_value:u32`, and `scalar_width:u32 = 8`. It then stores `pole_count` two-f64 poles. Its fixed tail is:
+This prefix is followed by `knot_count` f64 knots, `weight_count:u32`, `weight_value:u32`, `scalar_width:u32 = 8`, `weight_count` f64 weights, `pole_count:u32`, `pole_value:u32`, and `scalar_width:u32 = 8`. It then stores `pole_count` two-f64 poles. Its fixed tail is:
 
 ```text
 pole_tolerance f64
@@ -829,7 +829,7 @@ terminal_value f64
 scalar_width u32 = 8
 ```
 
-The poles use internal centimetres. The degree is positive. The knot vector is the full nondecreasing vector, with `knot_count = pole_count + degree + 1`. `curve_state = 2`, curve values `1, 1`, equal primary and secondary curves, equal first and last poles, and clamped endpoint knots define a closed periodic polynomial spline. Each endpoint knot has multiplicity `degree + 1`. Its interval is the knot domain from knot `degree` through knot `pole_count`, with a lower first value than last value. The listed points are not the spline's control polygon or its two boundary endpoints. In this closed branch, the curve tail is the gate pair `0, 0`; the seven handle words, the three auxiliary values, both secondary one-byte values, the spline state, the two knot values, and the curve terminal value are zero. The nine terminal u32 values are `2, 0, 0, 0, 0, 0, 0, 0, 0`; `pole_value` equals `pole_count`.
+The poles use internal centimetres. The degree is positive. The knot vector is the full nondecreasing vector, with `knot_count = pole_count + degree + 1`. `curve_state = 2`, curve values `1, 1`, equal primary and secondary curves, equal first and last poles, and clamped endpoint knots define a closed periodic polynomial spline. Each endpoint knot has multiplicity `degree + 1`. Its interval is the knot domain from knot `degree` through knot `pole_count`, with a lower first value than last value. The listed points are not the spline's control polygon or its two boundary endpoints. In this closed branch, the curve tail is the gate pair `0, 0`; the seven handle words, the three auxiliary values, both secondary one-byte values, the spline state, the weight count, the weight value, and the curve terminal value are zero. The nine terminal u32 values are `2, 0, 0, 0, 0, 0, 0, 0, 0`; `pole_value` equals `pole_count`.
 
 The endpoint-bound open cubic form has segment major version 23 and `entity_flags = 0x40`. Its two point references select distinct point records in the owning sketch. The point list and the u32 point-value list have type 2 and metadata `2, 0`. The point-value list is `0, 1`. The first point position equals the first primary pole, and the second point position equals the last primary pole. The first and last poles differ. Increasing knot parameter runs from the first point to the second.
 
@@ -848,7 +848,7 @@ This open form has equal primary and secondary arrays. It uses the spline curve 
 | Array form and degree | `0`, `3` |
 | Array tolerance | `1e-9` |
 | Knot value | `knot_count` |
-| Knot values | `0, 0` |
+| Weight count and weight value | `0, 0` |
 | Pole value | `8` |
 | Pole tolerance | `1e-12` |
 | Curve values | `1, 1` |

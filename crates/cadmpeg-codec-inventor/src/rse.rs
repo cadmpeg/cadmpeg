@@ -22,6 +22,7 @@ use crate::database::{
 };
 use crate::kernel::{select_active_carrier, ActiveCarrierState};
 use crate::layout::bulk_envelope as envelope;
+use crate::reader::Cursor;
 use crate::records::{frame_bulk_records, parse_meta_tables, MetaTables, RseRecordTable};
 
 /// A validated `V<n>` storage-band number.
@@ -946,27 +947,33 @@ fn read_meta_stream<'a>(
     declared: &mut Option<MetaStreamDeclaration>,
     token: Option<&str>,
 ) -> Result<SegmentMeta<'a>, CodecError> {
-    let mut cursor = MetaCursor::new(source);
+    let mut cursor = Cursor::scoped("RSe metadata", source);
     let header = read_meta_declaration(&mut cursor)?;
     *declared = Some(header.clone());
-    parse_meta_stream_v8(ctx, source, cursor, header, token)
+    parse_meta_stream_v8(ctx, cursor, header, token)
 }
 
-fn read_meta_declaration(cursor: &mut MetaCursor<'_>) -> Result<MetaStreamDeclaration, CodecError> {
-    let marker = cursor.length_prefixed_utf8("marker")?;
+/// The most bytes of a metadata text of bytes that the decoder reads.
+// resource-cap: MAX_METADATA_TEXT_BYTES = 2
+const MAX_METADATA_TEXT_BYTES: usize = 256;
+/// The most code units of a metadata name that the decoder reads.
+// resource-cap: MAX_METADATA_TEXT_UNITS = 2
+const MAX_METADATA_TEXT_UNITS: usize = 4_096;
+
+fn read_meta_declaration(cursor: &mut Cursor<'_>) -> Result<MetaStreamDeclaration, CodecError> {
+    let marker = cursor.utf8("marker", MAX_METADATA_TEXT_BYTES)?;
     let version = cursor.u16("version")?;
     Ok(MetaStreamDeclaration { marker, version })
 }
 
 fn parse_meta_stream_v8<'a>(
     ctx: &DecodeContext<'a>,
-    source: View<'a>,
-    mut cursor: MetaCursor<'a>,
+    mut cursor: Cursor<'a>,
     declared: MetaStreamDeclaration,
     token: Option<&str>,
 ) -> Result<SegmentMeta<'a>, CodecError> {
     let header_values = cursor.u16_array("header values")?;
-    let display_name = cursor.length_prefixed_utf16(ctx, "display name")?;
+    let display_name = cursor.utf16_max(ctx, "display name", MAX_METADATA_TEXT_UNITS)?;
     let mut segment_id = [0; 16];
     segment_id.copy_from_slice(cursor.take(16, "segment id")?);
     let state_words = cursor.u32_array("state words")?;
@@ -977,20 +984,18 @@ fn parse_meta_stream_v8<'a>(
     if stamped {
         cursor.u32("creation timestamp value")?;
     }
-    let created = cursor.length_prefixed_utf8("creation timestamp")?;
+    let created = cursor.utf8("creation timestamp", MAX_METADATA_TEXT_BYTES)?;
     if stamped {
         cursor.u32("modification timestamp value")?;
     }
-    let modified = cursor.length_prefixed_utf8("modification timestamp")?;
+    let modified = cursor.utf8("modification timestamp", MAX_METADATA_TEXT_BYTES)?;
     let body_form = cursor.u8("body form")?;
     if cursor.remaining() == 0 {
         return Err(CodecError::Malformed(
             "RSe metadata stream has no compressed body".into(),
         ));
     }
-    let compressed = source
-        .child(cursor.position(), source.end())
-        .ok_or_else(|| CodecError::Malformed("RSe metadata body range is invalid".into()))?;
+    let compressed = cursor.rest("metadata body")?;
     let body = expand_rse_body(ctx, compressed, body_form)?;
     let mut tables = parse_meta_tables(body, token)?;
     if header_values[5] & 0xff == 10 && tables.references[0].count.is_none() {
@@ -1035,89 +1040,6 @@ pub(crate) fn fuzz_meta_stream(ctx: &DecodeContext<'_>, source: View<'_>) {
 
 pub(crate) fn fuzz_bulk_stream(ctx: &DecodeContext<'_>, source: View<'_>) {
     let _probe = parse_bulk_stream(ctx, source);
-}
-
-struct MetaCursor<'a> {
-    source: View<'a>,
-}
-
-impl<'a> MetaCursor<'a> {
-    const fn new(source: View<'a>) -> Self {
-        Self { source }
-    }
-
-    fn remaining(&self) -> usize {
-        self.source.remaining()
-    }
-
-    fn position(&self) -> usize {
-        self.source.position()
-    }
-
-    fn take(&mut self, len: usize, what: &'static str) -> Result<&'a [u8], CodecError> {
-        crate::reader::take(&mut self.source, len, what)
-    }
-
-    fn u8(&mut self, what: &'static str) -> Result<u8, CodecError> {
-        crate::reader::u8(&mut self.source, what)
-    }
-
-    fn u16(&mut self, what: &'static str) -> Result<u16, CodecError> {
-        crate::reader::u16(&mut self.source, what)
-    }
-
-    fn u32(&mut self, what: &'static str) -> Result<u32, CodecError> {
-        crate::reader::u32(&mut self.source, what)
-    }
-
-    fn u32_array<const N: usize>(&mut self, what: &'static str) -> Result<[u32; N], CodecError> {
-        crate::reader::u32_array(&mut self.source, what)
-    }
-
-    fn u16_array<const N: usize>(&mut self, what: &'static str) -> Result<[u16; N], CodecError> {
-        crate::reader::u16_array(&mut self.source, what)
-    }
-
-    fn length(&mut self, what: &'static str, width: usize) -> Result<usize, CodecError> {
-        let count = usize::try_from(self.u32(what)?)
-            .map_err(|_| CodecError::malformed(format_args!("RSe metadata {what} is too large")))?;
-        count.checked_mul(width).ok_or_else(|| {
-            CodecError::malformed(format_args!("RSe metadata {what} length overflows"))
-        })
-    }
-
-    fn length_prefixed_utf8(&mut self, what: &'static str) -> Result<String, CodecError> {
-        let len = self.length(what, 1)?;
-        if len > 256 {
-            return Err(CodecError::malformed(format_args!(
-                "RSe metadata {what} exceeds 256 bytes"
-            )));
-        }
-        let bytes = self.take(len, what)?;
-        let text = std::str::from_utf8(bytes)
-            .map_err(|_| CodecError::malformed(format_args!("RSe metadata {what} is not UTF-8")))?;
-        Ok(text.to_owned())
-    }
-
-    fn length_prefixed_utf16(
-        &mut self,
-        ctx: &DecodeContext<'_>,
-        what: &'static str,
-    ) -> Result<String, CodecError> {
-        let len = self.length(what, 2)?;
-        if len > 8_192 {
-            return Err(CodecError::malformed(format_args!(
-                "RSe metadata {what} exceeds 4096 UTF-16 units"
-            )));
-        }
-        crate::reader::utf16_text(
-            ctx,
-            &mut self.source,
-            len / 2,
-            what,
-            "retain RSe metadata UTF-16 field",
-        )
-    }
 }
 
 /// The schema whose registry grammar applies: the grammar of the one schema
@@ -1427,9 +1349,8 @@ mod tests {
     use flate2::Compression;
 
     use super::{
-        parse_bulk_stream, parse_meta_stream, segment_stream_child, MetaCursor,
-        MetaStreamDeclaration, RseInventory, SegmentKind, SegmentMeta, SegmentMetaState,
-        SegmentToken,
+        parse_bulk_stream, parse_meta_stream, segment_stream_child, Cursor, MetaStreamDeclaration,
+        RseInventory, SegmentKind, SegmentMeta, SegmentMetaState, SegmentToken,
     };
     use cadmpeg_core::decode::DecodeContext;
     use cadmpeg_core::CodecError;
@@ -1622,8 +1543,8 @@ mod tests {
         let (_, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::service())
             .expect("metadata field fits service policy");
         assert_eq!(
-            MetaCursor::new(root)
-                .length_prefixed_utf8("marker")
+            Cursor::scoped("RSe metadata", root)
+                .utf8("marker", 256)
                 .expect("valid UTF-8 field"),
             "é"
         );
@@ -1637,8 +1558,8 @@ mod tests {
         let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::service())
             .expect("metadata field fits service policy");
         assert_eq!(
-            MetaCursor::new(root)
-                .length_prefixed_utf16(&ctx, "display name")
+            Cursor::scoped("RSe metadata", root)
+                .utf16_max(&ctx, "display name", 4_096)
                 .expect("valid UTF-16 field"),
             "€"
         );

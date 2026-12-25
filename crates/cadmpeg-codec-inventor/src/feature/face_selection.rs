@@ -22,7 +22,8 @@ use super::node::Node;
 use super::operation::operands::{FaceRead, InputFace};
 use super::operation::{Operation, Operations};
 use super::{PmDcFeatureProperty, PmDcFeaturePropertyKind, PmDcFeatureReferenceFamily};
-use crate::pmdc::{state_content_header, u32_list_with_context, Cursor, PmDcReference};
+use crate::pmdc::{state_content_header, u32_list, PmDcReference};
+use crate::reader::Cursor;
 
 /// Type of a face naming selector record.
 pub(super) const SELECTOR_TYPE: [u8; 16] = [
@@ -201,8 +202,8 @@ pub(crate) fn parse_with_states(
     {
         return Ok(None);
     }
-    let generators = u32_list_with_context(ctx, &mut cursor, 8, "face selector generators")?;
-    let secondary = u32_list_with_context(ctx, &mut cursor, 8, "face selector secondary names")?;
+    let generators = u32_list(&mut cursor, 8, "face selector generators")?;
+    let secondary = u32_list(&mut cursor, 8, "face selector secondary names")?;
     if generators.values().is_empty()
         || generators.values().contains(&0)
         || secondary.values().contains(&0)
@@ -268,8 +269,8 @@ pub(super) fn parse_direct(
     {
         return Ok(None);
     }
-    let generators = u32_list_with_context(ctx, &mut cursor, 8, "direct face selector generators")?;
-    let secondary = u32_list_with_context(ctx, &mut cursor, 8, "direct face selector secondary")?;
+    let generators = u32_list(&mut cursor, 8, "direct face selector generators")?;
+    let secondary = u32_list(&mut cursor, 8, "direct face selector secondary")?;
     let mut distinct = HashSet::new();
     if !(1..=DIRECT_GENERATOR_LIMIT).contains(&generators.values().len())
         || generators.values().contains(&0)

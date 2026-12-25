@@ -8,7 +8,7 @@ use super::{
     parse_property, PmDcFeatureProperty, PmDcFeaturePropertyKind, PmDcFeaturePropertyPayload,
     PmDcFeatureReferenceFamily, PmDcKernelEntityLink,
 };
-use crate::pmdc::{reference_list, reference_list_with_context, type_id_string, PmDcReference};
+use crate::pmdc::{reference_list, type_id_string, PmDcReference};
 
 pub(crate) mod controls;
 pub(super) mod projection;
@@ -143,14 +143,14 @@ pub(crate) const MAPPED_POINT_TYPE: [u8; 16] = [
 ];
 
 pub(super) fn parse_sections(
-    ctx: &DecodeContext<'_>,
+    _: &DecodeContext<'_>,
     source: View<'_>,
     version: u8,
 ) -> Result<PmDcFeaturePropertyPayload, CodecError> {
     parse_property(source, version, "loft section list", |cursor| {
         Ok(PmDcFeaturePropertyKind::References {
             family: PmDcFeatureReferenceFamily::LoftSections,
-            items: reference_list_with_context(ctx, cursor, 2, "loft section list")?,
+            items: reference_list(cursor, 2, "loft section list")?,
         })
     })
 }

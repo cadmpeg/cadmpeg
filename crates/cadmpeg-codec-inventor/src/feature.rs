@@ -18,8 +18,9 @@ use serde::{Deserialize, Serialize};
 use crate::layout::pm_dc_work_point_fields as work_point;
 use crate::pmdc::{
     content_header, entity_values, inventor_id, reference_list, state_content_header,
-    type_id_string, u32_list, Cursor, PmDcContentHeader, PmDcReferenceList, PmDcU32List,
+    type_id_string, u32_list, PmDcContentHeader, PmDcReferenceList, PmDcU32List,
 };
+use crate::reader::Cursor;
 use crate::record_identity::{push_identity, push_record, Located, RecordPayload};
 use crate::record_issue::{RecordIssue, RecordIssueFamily};
 use crate::rse::{RseInventory, SegmentKind};
@@ -904,7 +905,7 @@ pub(crate) fn inventory(
                         )
                     }),
                 sheet_metal::flange::TYPE | sheet_metal::flange::CONTOUR_TYPE => {
-                    sheet_metal::flange::parse(ctx, record.payload, version).and_then(|flange| {
+                    sheet_metal::flange::parse(record.payload, version).and_then(|flange| {
                         push_record(
                             ctx,
                             &mut inventory.sheet_metal_flanges,
@@ -1738,9 +1739,9 @@ pub(crate) fn parse_work_plane(
     let mut values = entity_values(&mut cursor, version, "work plane value")?;
     let marker = frame_marker(&mut cursor, "work plane frame marker")?;
     values.push(cursor.u32("work plane value")?);
-    let origin = cursor.f64_triple("work plane origin")?;
-    let u_axis = cursor.f64_triple("work plane u axis")?;
-    let v_axis = cursor.f64_triple("work plane v axis")?;
+    let origin = cursor.f64_array("work plane origin")?;
+    let u_axis = cursor.f64_array("work plane u axis")?;
+    let v_axis = cursor.f64_array("work plane v axis")?;
     cursor.finish("work plane")?;
     Ok(PmDcWorkPlanePayload {
         save_version_major: version,
@@ -1764,8 +1765,8 @@ pub(crate) fn parse_work_axis(
         let values = entity_values(cursor, version, "work axis value")?;
         let references = reference_list(cursor, 2, "work axis references")?;
         let marker = frame_marker(cursor, "work axis frame marker")?;
-        let origin = cursor.f64_triple("work axis origin")?;
-        let span = cursor.f64_triple("work axis span")?;
+        let origin = cursor.f64_array("work axis origin")?;
+        let span = cursor.f64_array("work axis span")?;
         let state = cursor.u8("work axis state")?;
         Ok(PmDcFeaturePropertyKind::WorkAxis {
             entity_flags,
@@ -1794,7 +1795,7 @@ pub(crate) fn parse_work_point(
         }
         let entity_flags = cursor.u32("work point entity flags")?;
         let values = entity_values(cursor, version, "work point value")?;
-        let origin = cursor.f64_triple("work point origin")?;
+        let origin = cursor.f64_array("work point origin")?;
         let references = [
             reference_list(cursor, 2, "work point references")?,
             reference_list(cursor, 2, "work point references")?,
@@ -1866,9 +1867,9 @@ fn parse_surface(
         return Ok(None);
     }
     let value = cursor.u32("surface value")?;
-    let origin = cursor.f64_triple("surface plane origin")?;
-    let u_axis = cursor.f64_triple("surface plane u axis")?;
-    let v_axis = cursor.f64_triple("surface plane v axis")?;
+    let origin = cursor.f64_array("surface plane origin")?;
+    let u_axis = cursor.f64_array("surface plane u axis")?;
+    let v_axis = cursor.f64_array("surface plane v axis")?;
     cursor.finish("plane surface")?;
     Ok(Some(property(
         version,
@@ -2033,7 +2034,7 @@ pub(crate) fn parse_label(
     let index = cursor.u32("feature label index")?;
     let participants = reference_list(&mut cursor, 2, "feature-label participants")?;
     let (name, name_units) = cursor.utf16_units(ctx, "feature label")?;
-    let class_id_bytes = cursor.take_array("feature-label class id")?;
+    let class_id_bytes = cursor.array("feature-label class id")?;
     let class_id = type_id_string(class_id_bytes);
     cursor.finish("feature label")?;
     PmDcFeatureLabelPayload::try_from(PmDcFeatureLabelPayloadWire {
@@ -6480,8 +6481,7 @@ pub(crate) mod tests {
             .expect("identity grammar"),
             owner: None,
             name: raw.name.clone(),
-            expression: String::new(),
-            dependencies: Vec::new(),
+            formula: crate::design::Formula::default(),
             dimension: PmDcUnitDimension::Dimensionless,
             number: None,
             symbol: None,
