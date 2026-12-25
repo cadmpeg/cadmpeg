@@ -602,6 +602,64 @@ fn a_part_without_a_neutral_region_records_no_assumed_source() {
     assert!(!bound.holds(F3dLossCode::FeatureProfileRegionUnresolved));
 }
 
+/// The cap shows the left one of three parts, and a lost curve keeps its ring
+/// open. The ring of the right part closes. The ring of the middle part closes
+/// against the flag of one line, and every line around it is also around one of
+/// the other two parts.
+#[test]
+fn a_part_that_closes_against_a_flag_is_not_left_out_of_the_profile() {
+    const SECOND: u64 = 124;
+    let segments = [
+        CAPPED_PART[0],
+        CAPPED_PART[1],
+        CAPPED_PART[2],
+        CAPPED_PART[3],
+        (DIVIDER, (2.0, 3.0), (2.0, 0.0)),
+        (SECOND, (3.0, 3.0), (3.0, 0.0)),
+    ];
+    let mut left = LEFT_PART.to_vec();
+    left.push((301, [1, 1]));
+    let right = [
+        (BOTTOM, [2, 2]),
+        (RIGHT, [1, 1]),
+        (TOP, [1, 2]),
+        (SECOND, [1, 1]),
+    ];
+    let middle = [
+        (BOTTOM, [2, 3]),
+        (SECOND, [1, 1]),
+        (TOP, [2, 3]),
+        (DIVIDER, [1, 1]),
+    ];
+    let parts: [(u32, bool, &[Member]); 3] =
+        [(0, false, &left), (1, false, &right), (2, false, &middle)];
+    for (stored, assumed) in [(&parts[..2], true), (&parts[..], false)] {
+        let bound = bind_with_work(
+            &ProfileGeometryWork::new(),
+            Form::Counted,
+            &segments,
+            &[&segments[..4]],
+            stored,
+            (Some(&[]), After::InsertedCap),
+        );
+        assert_eq!(
+            bound.holds(F3dLossCode::FeatureProfileTransitionRegionAssumed),
+            assumed,
+            "{:?}",
+            bound.losses
+        );
+        assert_eq!(
+            bound.holds(F3dLossCode::FeatureProfileRegionUnresolved),
+            !assumed,
+            "{:?}",
+            bound.losses
+        );
+        if assumed {
+            assert_eq!(bound.regions().len(), 2);
+        }
+    }
+}
+
 /// The transition shows a loop by its index. Another loop of the Sketch lies
 /// apart from it or shares a side with it.
 #[test]

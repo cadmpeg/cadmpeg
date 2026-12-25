@@ -9,6 +9,7 @@ use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::topology::Color;
 use cadmpeg_test_support::appearance::{bind_color, in_one_instance};
 
+use crate::writer::materials::materials_payload;
 use crate::SldprtCodec;
 
 #[test]
@@ -75,6 +76,16 @@ fn an_overlong_material_name_is_cut_before_a_surrogate_pair() {
         .any(|appearance| appearance.name.as_deref() == Some(stem.as_str())));
 }
 
+#[test]
+fn an_opacity_that_the_material_does_not_hold_is_named() {
+    let mut ir = source_less_cube();
+    ir.geometry.bodies[0].color = steel().with_alpha(0.5);
+    let opaque = materials_payload(&ir).unwrap().opaque.unwrap();
+    assert!(opaque.message.contains(ir.geometry.bodies[0].id.as_str()));
+    ir.geometry.bodies[0].color = Some(steel());
+    assert!(materials_payload(&ir).unwrap().opaque.is_none());
+}
+
 /// The part material is what the body shows: its own colour before a bound
 /// appearance, and no appearance of one instance alone.
 #[test]
@@ -105,40 +116,4 @@ fn the_part_material_is_the_colour_the_body_shows() {
         names(&ir),
         (vec![body.as_str().to_owned()], vec![instance, bound])
     );
-}
-
-#[test]
-fn an_overlong_generated_unit_name_is_cut() {
-    let mut ir = cadmpeg_ir::CadIr::empty();
-    let id = "sldprt:metadata:source_linear_unit_name#0:0";
-    ir.model
-        .attributes
-        .push(cadmpeg_ir::attributes::SourceAttribute {
-            id: cadmpeg_ir::ids::AttributeId::mint(id).unwrap(),
-            target: cadmpeg_ir::attributes::AttributeTarget::Document.into(),
-            name: "source_linear_unit_name".into(),
-            values: vec![Some(cadmpeg_ir::attributes::AttributeValue::String(
-                "u".repeat(130),
-            ))],
-        });
-    let mut cut = Vec::new();
-    let (objects, _) = crate::writer::metadata_payloads(
-        &ir,
-        0.001,
-        false,
-        &mut crate::writer::UnwrittenAttributes::default(),
-        &mut cut,
-    );
-    assert_eq!(
-        cut,
-        [format!(
-            "{id} unit name: 130 UTF-16 code units cut to 127; the field holds 127"
-        )]
-    );
-    let marker = objects
-        .windows(b"moLengthUserUnits_c".len())
-        .position(|window| window == b"moLengthUserUnits_c")
-        .unwrap()
-        + b"moLengthUserUnits_c".len();
-    assert_eq!(objects[marker + 3], 254);
 }

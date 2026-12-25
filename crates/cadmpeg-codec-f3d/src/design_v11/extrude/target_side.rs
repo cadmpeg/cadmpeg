@@ -3,9 +3,10 @@
 
 use cadmpeg_ir::design::construction::PlaneValue;
 use cadmpeg_ir::design::ids::ParameterId;
+use cadmpeg_ir::design::regions::linear_form::{LinearForm, Side};
 use cadmpeg_ir::math::{Point3, Vector3};
 
-use super::{in_profile_frame, Group, Measure, Measures, EPS_PARALLEL};
+use super::{in_profile_frame, other_component, Group, Measure, Measures, EPS_PARALLEL};
 use crate::design::extrude_travel::{LimitGroups, Sides, StoredEnd, StoredExtent, StoredSides};
 use crate::design::profile_select::face_profile_sets::side_is_stated;
 use crate::design_v11::body::Source;
@@ -33,10 +34,13 @@ pub(super) fn settle(
         return None;
     };
     let heights = || Heights::read(prologue, measures, faces, source);
+    let by_name = |group: Option<&Group>| {
+        group.is_some_and(|group| other_component::is_placed_by_name(group, source))
+    };
     match (&*start, &*end) {
         (StoredEnd::Target { group: second, .. }, StoredEnd::Target { group: first, .. }) => {
-            let Some((order, by_offset)) =
-                heights().and_then(|heights| heights.between([*first, *second]))
+            let targets = [*first, *second];
+            let Some((order, by_offset)) = heights().and_then(|heights| heights.between(targets))
             else {
                 return Some("by its stored direction reversal: its start and its two targets are not read as distinct planes parallel to the profile plane");
             };
@@ -52,6 +56,8 @@ pub(super) fn settle(
                 Some("between its two target planes in the order that their offsets give them")
             } else if against {
                 Some("between its two target planes, against its stored direction reversal")
+            } else if targets.into_iter().any(by_name) {
+                Some("between its two target planes, of which one is in another occurrence and no stored cap confirms it at the stored placements")
             } else {
                 None
             }
@@ -61,13 +67,20 @@ pub(super) fn settle(
                 return Some("by its stored direction reversal: its target is not read as a plane that the whole profile meets on one side of its start plane");
             };
             *reversed = Some(toward.reversed);
-            toward
-                .by_offset
-                .then_some("to its target plane as its offset moves it across the start plane")
+            if toward.by_offset {
+                Some("to its target plane as its offset moves it across the start plane")
+            } else if by_name(*group) {
+                Some("to its target in another occurrence, which no stored cap confirms at the stored placements")
+            } else {
+                None
+            }
         }
+        // A target of another occurrence that has its place by its name alone is
+        // on no known side.
         (StoredEnd::Target { group, side }, _) | (_, StoredEnd::Target { group, side }) => {
             let placed = reversed.is_none_or(|reversed| {
-                heights().is_some_and(|heights| heights.on_side(reversed, *group, *side))
+                !by_name(*group)
+                    && heights().is_some_and(|heights| heights.on_side(reversed, *group, *side))
             });
             (!placed).then_some("as its stored direction reversal or the sign of its distance states: the target of one of its two sides is not read on its own side of the start")
         }
@@ -209,24 +222,21 @@ impl<'a, 'b> Heights<'a, 'b> {
 
     /// Whether the profile meets the plane that `group` selects against the
     /// profile normal, without and with the offset of `side`. `None` where the
-    /// start is not on one side of the plane in the whole profile sketch.
+    /// start does not lie on one side of the plane in the whole profile sketch.
     fn inclined_target(&self, group: Option<&Group>, side: usize) -> Option<[Option<bool>; 2]> {
         let (at, facing) = limit_plane(self.present(group)?, self.source)?;
         let along = facing.dot(self.normal);
-        if along.abs() <= EPS_PARALLEL {
-            return None;
-        }
-        let across = (1.0 - along * along).max(0.0).sqrt();
-        let discs = self.source.read.profile_sketch_discs(self.source.scope)?;
+        let (frame, curves) = self.source.read.profile_curves(self.source.scope)?;
+        let height = LinearForm::along_to_plane(frame, self.normal, (at, facing), EPS_PARALLEL)?;
+        let [low, high] = height.range_over(curves)?;
         let offset = self.offset(side)?;
         Some([0.0, offset].map(|offset| {
-            let mut sides = discs.iter().map(|(centre, radius)| {
-                let gap = at.vector_from(*centre).dot(facing) + offset - self.start * along;
-                (gap.abs() > radius * across + EPS_TRAVEL_MM)
-                    .then_some((gap < 0.0) != (along < 0.0))
-            });
-            let first = sides.next()??;
-            sides.all(|side| side == Some(first)).then_some(first)
+            let moved = offset / along - self.start;
+            match Side::of([low + moved, high + moved], EPS_TRAVEL_MM) {
+                Side::Positive => Some(false),
+                Side::Negative => Some(true),
+                Side::On | Side::Both => None,
+            }
         }))
     }
 

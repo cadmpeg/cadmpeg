@@ -11,7 +11,7 @@ fn context_run(test: impl FnOnce(&DecodeContext<'_>)) {
     test(&ctx);
 }
 
-fn refusal(edit: impl FnOnce(&mut ContourFixture)) -> ContourRefusal {
+fn refusal(edit: impl FnOnce(&mut ContourFixture)) -> PlateRefusal {
     let mut fixture = ContourFixture::new();
     edit(&mut fixture);
     fixture.operands().expect_err("refused contour")
@@ -36,7 +36,7 @@ fn operands_with(
     fixture: &ContourFixture,
     length: impl Fn(PmDcReference) -> Option<Length>,
     direction: impl Fn(PmDcReference) -> Option<UnitVector3>,
-) -> Result<ContourOperands, ContourRefusal> {
+) -> Result<ContourOperands, PlateRefusal> {
     operands(
         fixture.children(),
         Some(&fixture.style),
@@ -60,10 +60,10 @@ fn contour_plate_records_name_the_first_refused_check() {
         ContourFixture::stored,
         UnitVector3::Z_AXIS,
     );
-    assert_eq!(missing_style, Err(ContourRefusal::Style));
+    assert_eq!(missing_style, Err(PlateRefusal::Style));
     assert_eq!(
         refusal(|f| f.plate = feature(100, &[1, 2, 3, 50, 5, 0, 0, 6, 7, 8, 9, 10, 0, 12, 0])),
-        ContourRefusal::PropertyCount
+        PlateRefusal::PropertyCount
     );
     assert_eq!(
         refusal(|f| {
@@ -72,7 +72,7 @@ fn contour_plate_records_name_the_first_refused_check() {
                 &[1, 2, 3, 50, 5, 0, 0, 6, 7, 8, 9, 10, 51, 12, 0, 13, 14],
             );
         }),
-        ContourRefusal::ReservedSlot
+        PlateRefusal::ReservedSlot
     );
     assert_eq!(
         refusal(|f| f.edit(14, |kind| {
@@ -82,7 +82,7 @@ fn contour_plate_records_name_the_first_refused_check() {
                 value: 3,
             };
         })),
-        ContourRefusal::PartOperation
+        PlateRefusal::PartOperation
     );
     assert_eq!(
         refusal(|f| f.edit(12, |kind| {
@@ -90,36 +90,36 @@ fn contour_plate_records_name_the_first_refused_check() {
                 definition: SheetMetalProperty::PlateControl { value: 1 },
             };
         })),
-        ContourRefusal::PlateControl
+        PlateRefusal::PlateControl
     );
     assert_eq!(
         refusal(|f| f.edit(3, |kind| *kind = boolean(false))),
-        ContourRefusal::Side
+        PlateRefusal::Side
     );
     let in_plane = operands_with(&fixture, ContourFixture::length, |r| {
         ContourFixture::direction(r).map(|_| UnitVector3::X_AXIS)
     });
-    assert_eq!(in_plane, Err(ContourRefusal::TravelDirection));
+    assert_eq!(in_plane, Err(PlateRefusal::TravelDirection));
     let no_direction = operands_with(&fixture, ContourFixture::length, |_| None);
-    assert_eq!(no_direction, Err(ContourRefusal::Direction));
+    assert_eq!(no_direction, Err(PlateRefusal::Direction));
     assert_eq!(
         refusal(|f| f.edit(29, |kind| *kind = not_boolean())),
-        ContourRefusal::Relief
+        PlateRefusal::Relief
     );
     let mut false_control = ContourFixture::new();
     false_control.edit(29, |kind| *kind = boolean(false));
     assert!(false_control.operands().is_ok());
     assert_eq!(
         refusal(|f| f.edit(35, |kind| *kind = not_boolean())),
-        ContourRefusal::Transition
+        PlateRefusal::Transition
     );
     let mut false_control = ContourFixture::new();
     false_control.edit(35, |kind| *kind = boolean(false));
     assert!(false_control.operands().is_ok());
     for (missing, expected) in [
-        (50, ContourRefusal::Distance),
-        (4, ContourRefusal::Thickness),
-        (25, ContourRefusal::Radius),
+        (50, PlateRefusal::Distance),
+        (4, PlateRefusal::Thickness),
+        (25, PlateRefusal::Radius),
     ] {
         let result = operands_with(
             &fixture,
@@ -151,7 +151,7 @@ fn contour_bend_without_a_control_state_reads_only_in_save_version_20() {
         fixture.operands().map(|values| values.thickness.get())
     };
     assert_eq!(unstated(20), Ok(7.0));
-    assert_eq!(unstated(29), Err(ContourRefusal::Bend));
+    assert_eq!(unstated(29), Err(PlateRefusal::Bend));
 }
 
 fn flange(type_id: [u8; 16]) -> Flange {
@@ -162,8 +162,8 @@ fn flange(type_id: [u8; 16]) -> Flange {
     for value in [3_u32, 3, 16, 101, 201, 301, 0] {
         bytes.extend_from_slice(&value.to_le_bytes());
     }
-    let payload = crate::test_support::test_fixtures::parse(&bytes, |ctx, view| {
-        super::super::flange::parse(ctx, view, 29)
+    let payload = crate::test_support::test_fixtures::parse(&bytes, |_, view| {
+        super::super::flange::parse(view, 29)
     })
     .expect("flange");
     crate::record_identity::Located::new(

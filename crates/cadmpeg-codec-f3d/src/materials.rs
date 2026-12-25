@@ -2,8 +2,8 @@
 //! Decode Fusion `.protein` appearance assets and bind them to B-rep bodies.
 //!
 //! Material and appearance semantics are defined in [spec §3.2](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/f3d.md#32-materials).
-//! [`decode`] reads appearance records without resolving body bindings.
-//! [`decode_with_body_bindings`] joins Protein assets, Design assignments, ACT
+//! [`decode_assets`] reads appearance records without resolving body bindings.
+//! [`bind_with_body_bindings`] joins Protein assets, Design assignments, ACT
 //! channels, and blob-qualified Design body-map bindings through the
 //! design-entity join backbone in
 //! [spec §3.2](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/f3d.md#32-materials).
@@ -14,12 +14,13 @@ use cadmpeg_core::parallelism::Schedule;
 use crate::records::references::DesignVisualToken;
 use cadmpeg_core::container::ContainerRole;
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::{Cursor, Write};
 
 use crate::design::decode::body::BodyBinding;
 use crate::design::decode::presentation::{BodyPresentation, BodyPresentationOwner};
 use crate::history_records::fast_map::FastMap;
+use crate::records::act::ActEntity;
 use crate::records::{bodies::DesignBodyBinding, references::DesignMaterialAssignment};
 use cadmpeg_container::ArchiveSnapshot;
 use cadmpeg_core::bytes::find_from;
@@ -72,37 +73,15 @@ const FACE_COLOR_TOLERANCE: f64 = 1.0e-6;
 
 fn named_act_channels(
     owner: std::fmt::Arguments<'_>,
-    channels: Option<&BTreeMap<String, String>>,
+    entity: Option<&&ActEntity>,
 ) -> Result<BTreeMap<cadmpeg_core::text::NonBlankString, String>, CodecError> {
     Ok(cadmpeg_core::text::named_entries(
         owner,
-        channels.cloned().unwrap_or_default(),
+        entity
+            .into_iter()
+            .flat_map(|entity| entity.channel_group().channels())
+            .map(|(name, guid)| (name.clone(), guid.value.as_str().to_owned())),
     )?)
-}
-
-fn lp_ascii_printable(bytes: &[u8], at: usize) -> Result<Option<(String, usize)>, CodecError> {
-    let Some(length) = View::u32_le_at(bytes, at).and_then(|value| usize::try_from(value).ok())
-    else {
-        return Ok(None);
-    };
-    if !(1..=64).contains(&length) {
-        return Ok(None);
-    }
-    let Some(start) = at.checked_add(4) else {
-        return Ok(None);
-    };
-    let Some(end) = start.checked_add(length) else {
-        return Ok(None);
-    };
-    let Some(raw) = bytes.get(start..end) else {
-        return Ok(None);
-    };
-    if !raw.iter().all(|byte| (0x20..0x7f).contains(byte)) {
-        return Ok(None);
-    }
-    let text = std::str::from_utf8(raw)
-        .map_err(|_| CodecError::Malformed("F3D printable ASCII validation failed".into()))?;
-    Ok(Some((text.to_owned(), end)))
 }
 
 pub(crate) fn encode_protein(appearance: &Appearance) -> Result<Vec<u8>, CodecError> {
@@ -741,20 +720,7 @@ struct ScannedDesignBulkStream {
     names_without_material: Vec<(u64, Option<String>)>,
 }
 
-/// Decode `.protein` assets and Design and ACT assignments without resolved
-/// Design body-map bindings.
-///
-/// The [spec §3.2](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/f3d.md#32-materials)
-/// Design body-map join is skipped. Use [`decode_with_body_bindings`] when the
-/// resolved map pairs are available.
-pub(crate) fn decode<'a>(
-    ctx: &DecodeContext<'a>,
-    scan: &ContainerScan<'a>,
-) -> Result<DecodedMaterials, CodecError> {
-    decode_with_body_bindings(ctx, scan, &[])
-}
-
-/// Decoded `.protein` appearance assets and ACT/face lookup tables, ready to
+/// Decoded `.protein` appearance assets and face lookup tables, ready to
 /// join against design assignments and body bindings.
 #[derive(Default)]
 pub(crate) struct DecodedMaterialAssets {
@@ -762,7 +728,6 @@ pub(crate) struct DecodedMaterialAssets {
     phys_defs: BTreeMap<String, DecodedPhysicalMaterial>,
     untyped_distance_properties: usize,
     given_up: Vec<GivenUpPart>,
-    act_channels: std::collections::HashMap<u64, BTreeMap<String, String>>,
     face_appearances: FaceAppearances,
     bulkstreams: Vec<ScannedDesignBulkStream>,
 }
@@ -818,8 +783,26 @@ fn decode_protein_entry<'a>(
             });
         }
     };
-    let (catalog, descriptions) = definition_catalog_with_descriptions(ctx, &source)?;
-    let mut appearances = if let Some(outcome) = source.schema_records(ctx, &record_frames)? {
+    let mut unread = Vec::new();
+    let (catalog, descriptions) = definition_catalog_with_descriptions(ctx, &source)
+        .unwrap_or_else(|error| {
+            unread.push(error);
+            (
+                std::collections::HashMap::new(),
+                std::collections::HashMap::new(),
+            )
+        });
+    let schema_records = source
+        .schema_records(ctx, &record_frames)
+        .unwrap_or_else(|error| {
+            unread.push(error);
+            None
+        });
+    for error in unread {
+        let cause = Cause::Unreadable.of(&error);
+        given_up.extend(scan.give_up_entry(ctx, &entry.name, cause, error)?);
+    }
+    let mut appearances = if let Some(outcome) = schema_records {
         let stream = scan.entry_stream(&format!("{}/{instance_name}", entry.name))?;
         for rejected in &outcome.rejected {
             let frame = usize::try_from(rejected.ordinal)
@@ -918,7 +901,7 @@ fn decode_protein_entry<'a>(
     })
 }
 
-/// Decode `.protein` assets, ACT channels, and per-face appearance assignments
+/// Decode `.protein` assets and per-face appearance assignments
 /// concurrently across Protein entries.
 pub(crate) fn decode_assets<'a>(
     ctx: &DecodeContext<'a>,
@@ -935,17 +918,12 @@ pub(crate) fn decode_assets<'a>(
         .filter(|entry| scan.is_design_stream(entry, ContainerRole::Bulkstream))
         .collect::<Vec<_>>();
     let workers = cadmpeg_core::parallelism();
-    let (((act_channels, face_appearances), bulkstreams), decoded_entries) = crate::scoped::join(
+    let ((face_appearances, bulkstreams), decoded_entries) = crate::scoped::join(
         workers > 1,
         || {
             crate::scoped::join(
                 workers > 2 && !bulk_entries.is_empty(),
-                || {
-                    (
-                        decode_act_channels(scan),
-                        decode_face_appearance_assignments(scan),
-                    )
-                },
+                || decode_face_appearance_assignments(scan),
                 || scan_design_bulkstreams(scan, &bulk_entries, workers),
             )
         },
@@ -958,7 +936,6 @@ pub(crate) fn decode_assets<'a>(
         },
     );
     let decoded_entries = decoded_entries?;
-    let act_channels = act_channels?;
     let mut face_appearances = face_appearances?;
     let bulkstreams = bulkstreams?;
     let mut out = Vec::new();
@@ -994,18 +971,17 @@ pub(crate) fn decode_assets<'a>(
         phys_defs,
         untyped_distance_properties,
         given_up,
-        act_channels,
         face_appearances,
         bulkstreams,
     })
 }
 
-/// Bind pre-decoded `.protein` assets, ACT channels, and Design assignments
+/// Bind pre-decoded `.protein` assets, ACT entities, and Design assignments
 /// to resolved Design body-map bindings.
-pub(crate) fn bind_with_body_bindings<'a>(
-    ctx: &DecodeContext<'a>,
-    _scan: &ContainerScan<'a>,
+pub(crate) fn bind_with_body_bindings(
+    ctx: &DecodeContext<'_>,
     assets: DecodedMaterialAssets,
+    act_entities: &[ActEntity],
     assignments: &[DesignMaterialAssignment],
     body_bindings: &[DesignBodyBinding],
 ) -> Result<DecodedMaterials, CodecError> {
@@ -1014,7 +990,6 @@ pub(crate) fn bind_with_body_bindings<'a>(
         phys_defs,
         untyped_distance_properties,
         given_up,
-        act_channels,
         face_appearances,
         bulkstreams,
     } = assets;
@@ -1039,25 +1014,21 @@ pub(crate) fn bind_with_body_bindings<'a>(
             Selection::Absent => {}
         }
         appearances.push(Appearance {
-            id: crate::ids::appearance_id(assignment.visual_guid.identity_key()),
             name: (assignment
                 .visual_preset
                 .as_ref()
                 .map(|field| field.value.as_str()))
             .map(std::borrow::ToOwned::to_owned),
             asset_guid: Some((*assignment.visual_guid).to_owned()),
-            library_id: None,
             visual_guid: Some((*assignment.visual_guid).to_owned()),
             physical_token: (assignment
                 .physical_token
                 .as_ref()
                 .map(|field| field.value.as_str()))
             .map(std::borrow::ToOwned::to_owned),
-            schema: None,
-            category: None,
-            base_color: None,
-            properties: BTreeMap::new(),
-            textures: Vec::new(),
+            ..Appearance::new(crate::ids::appearance_id(
+                assignment.visual_guid.identity_key(),
+            ))
         });
         let position = appearances.len() - 1;
         index.insert(position, &appearances[position]);
@@ -1081,11 +1052,15 @@ pub(crate) fn bind_with_body_bindings<'a>(
         }
     }
     let body_index = index_body_bindings(body_bindings);
+    let act_entities = act_entities
+        .iter()
+        .filter_map(|entity| Some((entity.entity_suffix()?, entity)))
+        .collect::<HashMap<_, _>>();
     let mut selections = BodySelections::default();
     let mut bindings = bind_bodies(
         &appearances,
         assignments,
-        &act_channels,
+        &act_entities,
         &body_index,
         &mut selections,
     )?;
@@ -1243,23 +1218,21 @@ pub(crate) fn bind_with_body_bindings<'a>(
         // only the body's entity suffix, not the component-qualified entity ID
         // that names an ACT entity, so the binding has no source entity.
         Ok(Some(AppearanceBinding {
-            id: crate::ids::body_appearance_binding_id(
-                over.entity_suffix,
-                over.visual_guid.identity_key(),
-            ),
-            target: AppearanceTarget::Body(over.body.clone()).into(),
-            appearance: appearance.id.clone(),
-            precedence: None,
-            source_entity_id: None,
-            visible: None,
             channels: named_act_channels(
                 format_args!(
                     "f3d:appearance:body#{}:{}",
                     over.entity_suffix, over.visual_guid
                 ),
-                act_channels.get(&over.entity_suffix),
+                act_entities.get(&over.entity_suffix),
             )?,
-            native_ref: None,
+            ..AppearanceBinding::new(
+                crate::ids::body_appearance_binding_id(
+                    over.entity_suffix,
+                    over.visual_guid.identity_key(),
+                ),
+                AppearanceTarget::Body(over.body.clone()),
+                appearance.id.clone(),
+            )
         }))
     };
     // A body without a material assignment takes the appearance of its
@@ -1409,19 +1382,6 @@ fn scan_one_design_bulkstream(
     }))
 }
 
-/// Decode appearance assets and resolve body bindings through the ordered,
-/// blob-qualified Design body-map pairs, closing the design-entity join
-/// backbone in [spec §3.2](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/f3d.md#32-materials).
-pub(crate) fn decode_with_body_bindings<'a>(
-    ctx: &DecodeContext<'a>,
-    scan: &ContainerScan<'a>,
-    body_bindings: &[DesignBodyBinding],
-) -> Result<DecodedMaterials, CodecError> {
-    let assets = decode_assets(ctx, scan)?;
-    let assignments = assets.design_assignments();
-    bind_with_body_bindings(ctx, scan, assets, &assignments, body_bindings)
-}
-
 /// The appearances of one package. A texture GUID with two payloads or a
 /// transparency outside the unit interval refuses the package.
 fn appearances_from_schema_records(
@@ -1447,20 +1407,6 @@ impl DecodedMaterialAssets {
     pub(crate) fn design_assignments(&self) -> Vec<DesignMaterialAssignment> {
         assignments_from_streams(&self.bulkstreams)
     }
-}
-
-#[cfg(test)]
-fn decode_design_assignments(
-    scan: &ContainerScan,
-) -> Result<Vec<DesignMaterialAssignment>, CodecError> {
-    let entries = scan
-        .entries
-        .iter()
-        .filter(|entry| scan.is_design_stream(entry, ContainerRole::Bulkstream))
-        .collect::<Vec<_>>();
-    Ok(assignments_from_streams(&scan_design_bulkstreams(
-        scan, &entries, 1,
-    )?))
 }
 
 fn assignments_from_streams(streams: &[ScannedDesignBulkStream]) -> Vec<DesignMaterialAssignment> {
@@ -2423,7 +2369,7 @@ fn appearance_key(guid: &str) -> Result<cadmpeg_ir::ids::IdentityKey, CodecError
 fn bind_bodies(
     appearances: &[Appearance],
     assignments: &[DesignMaterialAssignment],
-    act_channels: &std::collections::HashMap<u64, BTreeMap<String, String>>,
+    act_entities: &HashMap<u64, &ActEntity>,
     body_index: &FastMap<(&str, u64, u64, u64, u64), ResolvedBodyEntry<'_>>,
     selections: &mut BodySelections,
 ) -> Result<Vec<AppearanceBinding>, CodecError> {
@@ -2449,29 +2395,28 @@ fn bind_bodies(
             continue;
         };
         out.push(AppearanceBinding {
-            id: crate::ids::assignment_appearance_binding_id(
-                assignment.entity_id.as_str(),
-                assignment.visual_guid.identity_key(),
-            )
-            .map_err(|error| {
-                CodecError::malformed(format_args!(
-                    "F3D appearance binding identity is invalid: {error}"
-                ))
-            })?,
-            target: AppearanceTarget::Body(body).into(),
-            appearance: appearance.id.clone(),
-            precedence: None,
             source_entity_id: Some(assignment.entity_id.as_str().to_owned()),
-            visible: None,
             channels: named_act_channels(
                 format_args!(
                     "f3d:appearance:binding#{}:{}",
                     assignment.entity_id.as_str(),
                     assignment.visual_guid
                 ),
-                act_channels.get(&assignment.entity_id.suffix()),
+                act_entities.get(&assignment.entity_id.suffix()),
             )?,
-            native_ref: None,
+            ..AppearanceBinding::new(
+                crate::ids::assignment_appearance_binding_id(
+                    assignment.entity_id.as_str(),
+                    assignment.visual_guid.identity_key(),
+                )
+                .map_err(|error| {
+                    CodecError::malformed(format_args!(
+                        "F3D appearance binding identity is invalid: {error}"
+                    ))
+                })?,
+                AppearanceTarget::Body(body),
+                appearance.id.clone(),
+            )
         });
     }
     Ok(out)
@@ -2534,76 +2479,6 @@ fn binding_for_map_pair<'a>(
             "F3D material owner {owner_id} matches multiple exact body-map pairs"
         ))),
     }
-}
-
-fn decode_act_channels(
-    scan: &ContainerScan,
-) -> Result<std::collections::HashMap<u64, BTreeMap<String, String>>, CodecError> {
-    let mut out = std::collections::HashMap::new();
-    for entry in scan
-        .entries
-        .iter()
-        .filter(|entry| scan.is_act_stream(entry))
-    {
-        let bytes = scan.entry_bytes(&entry.name)?;
-        let mut position = 0usize;
-        while position + 4 <= bytes.len() {
-            let Some((tag, after_tag)) = lp_ascii_printable(bytes, position)? else {
-                position += 1;
-                continue;
-            };
-            if tag.len() != 3 || !tag.bytes().all(|byte| byte.is_ascii_digit()) {
-                position += 1;
-                continue;
-            }
-            let Some(count) = View::u32_le_at(bytes, after_tag + 14) else {
-                break;
-            };
-            if bytes.get(after_tag + 4..after_tag + 14) != Some(&[0u8; 10]) {
-                position += 1;
-                continue;
-            }
-            if !(1..=8).contains(&count) {
-                position += 1;
-                continue;
-            }
-            let mut cursor = after_tag + 18;
-            let mut channels = BTreeMap::new();
-            let mut valid = true;
-            for _ in 0..count {
-                let Some((name, after_name)) = lp_ascii_printable(bytes, cursor)? else {
-                    valid = false;
-                    break;
-                };
-                let Some((guid, after_guid)) = lp_utf16_bounded(bytes, after_name, 1..=64) else {
-                    valid = false;
-                    break;
-                };
-                if guid.len() != 36 {
-                    valid = false;
-                    break;
-                }
-                channels.insert(name, guid);
-                cursor = after_guid;
-            }
-            if valid {
-                if let Some((entity, end)) = lp_utf16_bounded(bytes, cursor, 1..=64) {
-                    if let Some(suffix) = entity_suffix(&entity) {
-                        out.insert(suffix, channels);
-                    }
-                    position = end;
-                    continue;
-                }
-            }
-            position += 1;
-        }
-    }
-    Ok(out)
-}
-
-fn entity_suffix(value: &str) -> Option<u64> {
-    let (_, suffix) = value.split_once('_')?;
-    suffix.parse().ok()
 }
 
 fn lp_utf16_strings(bytes: &[u8]) -> Vec<(usize, String)> {
@@ -3061,6 +2936,11 @@ fn resolve_body_physical_materials(
                 }
             };
             let Some(phys_def) = phys_def else {
+                losses.push(F3dLossCode::BodyPhysicalMaterialUnresolved.note(format!(
+                    "Body {body} names the physical material {} ({}), which no Protein library of the document states once; its physical material and density stay unbound.",
+                    material.physical_token,
+                    material.physical_guid.as_deref().unwrap_or("no asset GUID"),
+                )));
                 continue;
             };
             let material_id = crate::ids::physical_material_id(appearance_key(&phys_def.guid)?);
@@ -3193,18 +3073,16 @@ fn decode_fixed_record(record: &[u8]) -> Result<Option<Appearance>, CodecError> 
         format_args!("f3d:design:appearance#{guid}"),
         properties,
     )?;
+    let id = crate::ids::appearance_id(appearance_key(&guid)?);
     Ok(Some(Appearance {
-        id: crate::ids::appearance_id(appearance_key(&guid)?),
         name: Some(base),
         asset_guid: Some(guid.clone()),
         library_id: library_id(&asset_lib_id),
         visual_guid: (!is_physical_schema(&schema)).then_some(guid),
-        physical_token: None,
         schema: Some(schema),
-        category: None,
         base_color: color,
         properties,
-        textures: Vec::new(),
+        ..Appearance::new(id)
     }))
 }
 

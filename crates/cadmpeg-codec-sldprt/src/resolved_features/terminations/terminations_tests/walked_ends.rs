@@ -5,7 +5,8 @@ use crate::carchive::reader::{WalkedEndSpec, WalkedEndTarget};
 use crate::resolved_features::extrusion_start::WalkedStartTags;
 use crate::resolved_features::profiles::ExactProfiles;
 use crate::resolved_features::terminations::{
-    end_spec, extrusion_end_specs, reversed_end_specs, FaceReference, SecondEnd, Termination,
+    after_end, end_spec, extrusion_end_specs, reversed_end_specs, single_face_reference,
+    FaceCondition, FaceReference, SecondEnd, Termination,
 };
 
 /// Where the end type of the lane's end spec stands.
@@ -84,6 +85,7 @@ fn extrusion(
                 target: target.clone(),
                 marks: [0; 3],
                 references: None,
+                direction: None,
             })
             .collect(),
     );
@@ -173,6 +175,7 @@ fn two_walked_directions_take_their_references_in_order() {
             target: None,
             marks: [0; 3],
             references: Some(references),
+            direction: None,
         };
         exact.insert_end_specs(&lane.id, vec![spec]);
         let ctx = cadmpeg_core::decode::test_support::service_decode_context();
@@ -202,4 +205,32 @@ fn two_walked_directions_take_their_references_in_order() {
         };
         assert_eq!(stated, second, "codes {kind} and {code}");
     }
+}
+
+/// The compact scan can pass over a target that it cannot read and take the face of the start.
+#[test]
+fn a_face_after_the_end_spec_is_not_its_target() {
+    let vote = |marker: usize| Termination::Face {
+        condition: FaceCondition::ToFace,
+        reference: FaceReference::Lane {
+            reference: single_face_reference("7", marker),
+            canonical: None,
+        },
+        selection: None,
+        walked: None,
+        identity: String::new(),
+    };
+    let end = WalkedEndSpec {
+        header: 44,
+        kind_at: 60,
+        end: 200,
+        marks: [0; 3],
+        references: None,
+        direction: None,
+        target: None,
+    };
+    assert!(!after_end(&vote(120), "7", &end));
+    assert!(after_end(&vote(200), "7", &end));
+    assert!(!after_end(&vote(200), "8", &end));
+    assert!(!after_end(&Termination::ThroughAll, "7", &end));
 }

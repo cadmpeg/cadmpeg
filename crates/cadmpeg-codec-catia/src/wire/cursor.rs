@@ -39,30 +39,29 @@ impl<'a> Cursor<'a> {
     /// `wire::tokens::object_ref`.
     pub(super) fn object_ref(&mut self) -> Option<u32> {
         let mut view = self.view;
-        let lead = view.u8()?;
-        let value = match lead {
-            0x38 => {
-                let b0 = view.u8()?;
-                let b1 = view.u8()?;
-                let b2 = view.u8()?;
-                View::u24_le_at(&[b0, b1, b2], 0)?
-            }
-            0x30 => u32::from(view.u16_le()?) << 8,
-            0x28 => {
-                let low = view.u8()?;
-                let high = view.u8()?;
-                u32::from(low) | (u32::from(high) << 16)
-            }
-            0x20 => u32::from(view.u8()?) << 16,
-            0x18 => u32::from(view.u16_le()?),
-            0x10 => u32::from(view.u8()?) << 8,
-            0x08 => u32::from(view.u8()?),
-            0x80..=0xff => u32::from(lead - 0x80),
-            _ => return None,
-        };
+        let value = object_ref(&mut view)?;
         self.view = view;
         Some(value)
     }
+}
+
+/// Reads the reference token of `wire::tokens::object_ref` from `view`. A
+/// token that does not read can leave the view past its first bytes.
+pub(crate) fn object_ref(view: &mut View<'_>) -> Option<u32> {
+    let lead = view.u8()?;
+    if lead >= 0x80 {
+        return Some(u32::from(lead - 0x80));
+    }
+    if !matches!(lead, 0x08 | 0x10 | 0x18 | 0x20 | 0x28 | 0x30 | 0x38) {
+        return None;
+    }
+    let mut value = 0;
+    for (flag, shift) in [(0x08, 0), (0x10, 8), (0x20, 16)] {
+        if lead & flag != 0 {
+            value |= u32::from(view.u8()?) << shift;
+        }
+    }
+    Some(value)
 }
 
 /// Finite-checked scalar and compound reads.

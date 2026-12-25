@@ -200,14 +200,7 @@ pub(super) fn classify(
 
 /// The box diagonal of a parameter-plane polyline.
 fn size(points: &[[f64; 2]]) -> f64 {
-    let mut low = [f64::INFINITY; 2];
-    let mut high = [f64::NEG_INFINITY; 2];
-    for point in points {
-        for axis in 0..2 {
-            low[axis] = low[axis].min(point[axis]);
-            high[axis] = high[axis].max(point[axis]);
-        }
-    }
+    let [low, high] = cadmpeg_ir::math::planar::bounds(points);
     (high[0] - low[0]).hypot(high[1] - low[1])
 }
 

@@ -24,6 +24,7 @@ use cadmpeg_ir::codec::write::{
 };
 use cadmpeg_ir::design::container::{Container, Rollback};
 use cadmpeg_ir::design::dimension::Dimension;
+use cadmpeg_ir::design::edit::state_view::CurrentResult;
 use cadmpeg_ir::design::edit::DependencyNode;
 use cadmpeg_ir::design::evaluation::EvaluationStatus;
 use cadmpeg_ir::design::expr::Expression;
@@ -1336,9 +1337,12 @@ fn final_current(ir: &CadIr, lowered: &LoweredDesign, position: &Position) -> bo
     }) else {
         return false;
     };
-    scope.current.iter().any(|current| {
-        if &current.at != position
-            || current.status != EvaluationStatus::Current
+    let mut results = ir.current_results_at(scope, std::slice::from_ref(position));
+    results.any(|result| {
+        let CurrentResult::Stated(current) = result else {
+            return false;
+        };
+        if current.status != EvaluationStatus::Current
             || !current.poses.is_empty()
             || current.bodies.is_empty()
             || current.bodies.len() != ir.geometry.bodies.len()

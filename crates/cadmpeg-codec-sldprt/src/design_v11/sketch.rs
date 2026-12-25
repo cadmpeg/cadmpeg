@@ -69,7 +69,7 @@ use cadmpeg_ir::design::selection::{
 use cadmpeg_ir::design::stated_relation::Statement;
 use cadmpeg_ir::design::units::Quantity;
 use cadmpeg_ir::ids::{Identity, ProductDefinitionId};
-use cadmpeg_ir::math::portable::Portable;
+use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::units::FinitePoint2;
 
@@ -1482,25 +1482,8 @@ fn near(a: [f64; 2], b: [f64; 2]) -> bool {
 
 /// Whether `point` lies on the circle or arc `geometry`.
 fn passes_through(geometry: &sketches::SketchGeometry, point: [f64; 2]) -> bool {
-    let Some((center, radius)) = carrier(geometry) else {
-        return false;
-    };
-    let offset = [point[0] - center[0], point[1] - center[1]];
-    if (offset[0].hypot(offset[1]) - radius).abs() > LINEAR_RESOLUTION_MM {
-        return false;
-    }
-    let Geometry::Arc {
-        start_angle,
-        end_angle,
-        ..
-    } = geometry.definition()
-    else {
-        return true;
-    };
-    let at_end = ends(geometry).is_some_and(|ends| ends.iter().any(|end| near(*end, point)));
-    let tau = std::f64::consts::TAU;
-    let turn = (offset[1].portable_atan2(offset[0]) - start_angle.get()).rem_euclid(tau);
-    at_end || turn <= (end_angle.get() - start_angle.get()).rem_euclid(tau)
+    carrier(geometry).is_some()
+        && geometry.passes_through(Point2::new(point[0], point[1]), LINEAR_RESOLUTION_MM)
 }
 
 /// The built circles of `entities` with a reading, each with whether the

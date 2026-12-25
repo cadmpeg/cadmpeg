@@ -13,6 +13,7 @@ use crate::records::sketch_placement::{
     DesignSketchFrame, DesignSketchFrameForm, DesignSketchPlacement,
 };
 
+mod origins;
 mod typed_frames;
 
 fn placement(scope: &str) -> DesignSketchPlacement {

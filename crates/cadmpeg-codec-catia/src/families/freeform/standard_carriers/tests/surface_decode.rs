@@ -58,11 +58,7 @@ fn b2_30_skips_05_result_lead_and_avoids_double_offset_via_0x31_cache() {
     stream_no_cache.extend_from_slice(&p30);
     let recs1 = crate::wire::records::consolidated_records(&stream_no_cache);
     let journal1 = AllocationJournal::new(&recs1);
-    let b2_planes1: HashMap<_, _> = b2_plane_carriers_from_records(&stream_no_cache, &recs1)
-        .into_iter()
-        .map(|c| (c.pos, c))
-        .collect();
-    let plane1 = resolve_b2_plane(&stream_no_cache, &[], &journal1, &recs1[1], &b2_planes1, 0)
+    let plane1 = resolve_b2_plane(&stream_no_cache, &[], &journal1, &recs1[1], 0)
         .expect("b2 03 30 resolves plane skipping 0x05");
     assert!((plane1.origin().get().z - 5.0).abs() < 1.0e-9);
 
@@ -91,25 +87,27 @@ fn b2_30_skips_05_result_lead_and_avoids_double_offset_via_0x31_cache() {
     stream_with_cache.extend_from_slice(&p31);
     let recs2 = crate::wire::records::consolidated_records(&stream_with_cache);
     let journal2 = AllocationJournal::new(&recs2);
-    let b2_planes2: HashMap<_, _> = b2_plane_carriers_from_records(&stream_with_cache, &recs2)
-        .into_iter()
-        .map(|c| (c.pos, c))
-        .collect();
-    let plane2 = resolve_b2_plane(
-        &stream_with_cache,
-        &[],
-        &journal2,
-        &recs2[1],
-        &b2_planes2,
-        0,
-    )
-    .expect("b2 03 30 with 0x31 cache");
+    let plane2 = resolve_b2_plane(&stream_with_cache, &[], &journal2, &recs2[1], 0)
+        .expect("b2 03 30 with 0x31 cache");
     assert!((plane2.origin().get().z - 5.0).abs() < 1.0e-9);
 }
 
 #[test]
-fn u32_a34_degree4_multispan_uses_interior_two_and_charges_a_loss() {
-    fn frame(v_knots: &[f64], v_poles: usize, explicit: Option<&[u32]>) -> Vec<u8> {
+fn u32_a34_refuses_a_knot_count_beyond_the_payload() {
+    let mut bytes = Vec::new();
+    bytes.extend(3_u32.to_le_bytes());
+    bytes.extend(0x4000_0000_u32.to_le_bytes());
+    bytes.push(0x04);
+    let mut refusal = crate::nurbs::LaneRefusals::new();
+    let surface = crate::test_support::with_service_context(|ctx| {
+        super::super::u32_nurbs_surface(ctx, &bytes, 0, &mut refusal)
+    });
+    assert!(surface.expect("no resource error").is_none());
+}
+
+#[test]
+fn u32_a34_implied_interiors_above_degree3_charge_a_loss_except_degree5() {
+    fn frame(v_degree: u32, v_knots: &[f64], v_poles: usize, explicit: Option<&[u32]>) -> Vec<u8> {
         let mut payload = Vec::new();
         payload.extend_from_slice(&5_u32.to_le_bytes());
         payload.extend_from_slice(&2_u32.to_le_bytes());
@@ -118,7 +116,7 @@ fn u32_a34_degree4_multispan_uses_interior_two_and_charges_a_loss() {
             payload.extend_from_slice(&knot.to_le_bytes());
         }
         payload.push(0x01);
-        payload.extend_from_slice(&4_u32.to_le_bytes());
+        payload.extend_from_slice(&v_degree.to_le_bytes());
         payload.extend_from_slice(
             &u32::try_from(v_knots.len())
                 .expect("knot count")
@@ -178,7 +176,7 @@ fn u32_a34_degree4_multispan_uses_interior_two_and_charges_a_loss() {
         (surface, refusal)
     }
 
-    let (surface, mut refusal) = decode(&frame(&[0.0, 1.0, 3.0], 7, None));
+    let (surface, mut refusal) = decode(&frame(4, &[0.0, 1.0, 3.0], 7, None));
     let surface = surface.expect("degree-4 multi-span surface");
     assert_eq!(surface.u_degree(), 5);
     assert_eq!(surface.v_degree(), 4);
@@ -194,19 +192,33 @@ fn u32_a34_degree4_multispan_uses_interior_two_and_charges_a_loss() {
     assert!(notes.iter().any(|note| note.code == code));
     assert_eq!(notes.len(), 1);
 
-    let (single, mut single_refusal) = decode(&frame(&[0.0, 3.0], 5, None));
+    let (single, mut single_refusal) = decode(&frame(4, &[0.0, 3.0], 5, None));
     let single = single.expect("single-span degree-4 surface");
     assert_eq!(single.v_count(), 5);
     assert!(single_refusal.take_notes().is_empty());
 
-    let (clamped, mut clamped_refusal) = decode(&frame(&[0.0, 1.0, 3.0], 6, None));
+    let (clamped, mut clamped_refusal) = decode(&frame(4, &[0.0, 1.0, 3.0], 6, None));
     assert!(clamped.is_none());
     assert!(clamped_refusal.take_notes().is_empty());
 
-    let (explicit, mut explicit_refusal) = decode(&frame(&[0.0, 1.0, 3.0], 7, Some(&[5, 2, 5])));
+    let (explicit, mut explicit_refusal) = decode(&frame(4, &[0.0, 1.0, 3.0], 7, Some(&[5, 2, 5])));
     let explicit = explicit.expect("explicit degree-4 multiplicities");
     assert_eq!(explicit.v_count(), 7);
     assert!(explicit_refusal.take_notes().is_empty());
+
+    // Degree 7 repeats an interior knot 5 times: 8 + 5 + 8 - 8 poles.
+    let (high, mut high_refusal) = decode(&frame(7, &[0.0, 1.0, 3.0], 13, None));
+    let high = high.expect("degree-7 multi-span surface");
+    assert_eq!((high.v_degree(), high.v_count()), (7, 13));
+    let codes = high_refusal
+        .take_notes()
+        .into_iter()
+        .map(|note| note.code)
+        .collect::<Vec<_>>();
+    assert_eq!(
+        codes,
+        [crate::loss::CatiaLossCode::GeometryNurbsInteriorMultiplicityInferred.kind()]
+    );
 }
 
 #[test]

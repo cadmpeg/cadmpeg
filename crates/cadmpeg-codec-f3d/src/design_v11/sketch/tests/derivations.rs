@@ -143,6 +143,7 @@ fn a_resolved_source_names_its_member_record_instead_of_the_group_record() {
             entity_kind: crate::records::sketch_geometry::SketchDerivationEntityKind::Face,
             slot: 6514,
             history_assumed: false,
+            every_name: false,
         },
     );
     let (out, _losses) = derived(&[record]);

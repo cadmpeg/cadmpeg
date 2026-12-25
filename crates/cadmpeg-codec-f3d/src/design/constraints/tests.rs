@@ -1010,6 +1010,7 @@ fn spatial_constraint(
         )
         .unwrap(),
         definition,
+        driving: None,
         native_ref: Some("synthetic:test:relation#1".to_owned()),
     }
 }

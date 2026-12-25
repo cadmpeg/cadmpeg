@@ -181,5 +181,3 @@ impl From<DesignBodyReferenceTail> for DesignBodyReferenceTailWire {
         }
     }
 }
-
-mod identity_rewrite;

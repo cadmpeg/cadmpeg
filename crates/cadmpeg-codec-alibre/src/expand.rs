@@ -17,17 +17,14 @@ use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::{DecodeBody, Decoded};
 use cadmpeg_ir::design::configuration::{DesignConfiguration, OccurrenceOverride, Overrides};
-use cadmpeg_ir::design::construction::{
-    AxisValue, Construction, ConstructionInput, InputReference, PlaneValue,
-};
-use cadmpeg_ir::design::container::{Container, UnorderedKind};
+use cadmpeg_ir::design::construction::{AxisValue, Construction, PlaneValue};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::design::ids::{ConfigurationId, ContainerId, FeatureId};
 use cadmpeg_ir::design::names::{NativeName, NativeNameValue};
 use cadmpeg_ir::design::ops::shared::{Alignment, Joint, JointConnector, JointKind};
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
-use cadmpeg_ir::design::refs::{ConfigurationRef, Member};
+use cadmpeg_ir::design::refs::ConfigurationRef;
 use cadmpeg_ir::design::scope::{DesignScope, OccurrenceDesign};
 use cadmpeg_ir::design::selection::{Anchor, PickContext, PickTarget, Picked, Selection};
 use cadmpeg_ir::document::{CadIr, SourceMeta};
@@ -393,6 +390,7 @@ fn decode_assembly_with_facts<'a>(
                 .any(|feature| feature.id == joint)
                 .then_some(joint)
         },
+        &build.ir.tolerances,
         &mut build.losses,
     )?;
     build.ir.design.parameters.extend(stated);
@@ -1432,19 +1430,11 @@ fn connector(
         UnitVector3::new(Vector3::new(rows[0][index], rows[1][index], rows[2][index]))
     };
     let origin = FinitePoint3::new(Point3::new(rows[0][3], rows[1][3], rows[2][3]));
-    let inputs = vec![ConstructionInput {
-        role: None,
-        reference: Some(InputReference::Picks(selection)),
-        value: None,
-        reversed: None,
-    }];
     match datum.kind {
-        DatumKind::Plane => JointConnector::Plane(Construction {
-            inputs,
-            after: Vec::new(),
-            solution: None,
-            mode: None,
-            resolved: origin
+        DatumKind::Plane => JointConnector::Plane(Construction::on_pick(
+            None,
+            selection,
+            origin
                 .zip(column(2))
                 .zip(column(0))
                 .map(|((origin, normal), x_axis)| PlaneValue {
@@ -1452,18 +1442,14 @@ fn connector(
                     normal,
                     x_axis,
                 }),
-            resolved_in: BTreeMap::new(),
-        }),
-        _ => JointConnector::Axis(Construction {
-            inputs,
-            after: Vec::new(),
-            solution: None,
-            mode: None,
-            resolved: origin
+        )),
+        _ => JointConnector::Axis(Construction::on_pick(
+            None,
+            selection,
+            origin
                 .zip(column(2))
                 .map(|(origin, direction)| AxisValue { origin, direction }),
-            resolved_in: BTreeMap::new(),
-        }),
+        )),
     }
 }
 
@@ -1710,16 +1696,7 @@ fn constrain(
             &cadmpeg_ir::identity_namespace!("alibre", "design", "container"),
             cadmpeg_ir::identity_key!("constraints"),
         ));
-        build.ir.design.containers.push(Container::Unordered {
-            name: None,
-            id: group.clone(),
-            kind: UnorderedKind::Group,
-            members: joints
-                .iter()
-                .map(|joint| Member::Feature(joint.id.clone()))
-                .collect(),
-        });
-        build.ir.design.features.extend(joints);
+        build.ir.design.add_feature_group(group.clone(), joints);
         build.joints = Some(group);
     }
     if !unresolved.is_empty() {

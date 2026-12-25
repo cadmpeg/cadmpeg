@@ -105,7 +105,8 @@ fn complete_legacy_directory_admits_more_than_4096_entries() {
         bytes.extend_from_slice(b"#BasicData\nabc");
     }
     {
-        let sections = super::super::legacy_toc_sections(&bytes, 0);
+        let sections =
+            super::super::legacy_sections(&bytes, super::super::legacy_directory_rows(&bytes, 0));
         assert_eq!(sections.len(), count);
     };
 }

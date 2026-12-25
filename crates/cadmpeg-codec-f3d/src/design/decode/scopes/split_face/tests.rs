@@ -1,5 +1,8 @@
 use super::split_face_operation;
 use crate::design::decode::meta::unambiguous_design_primary_frames;
+use crate::records::feature::direction_frame::DesignDirectionFrame;
+use crate::records::sketch_placement::SketchPlacementMatrix;
+use crate::test_support::direction_frame::{push_locator, Locator};
 use crate::test_support::split_face::metadata;
 use crate::test_support::split_face::split_face_scope;
 fn method_bytes(
@@ -71,6 +74,89 @@ fn carrier_metadata(guid: &str, version: u32, secondary: &[(u64, u64)]) -> Vec<u
         secondary,
     )
 }
+
+fn decode_registered_carrier(
+    bytes: &[u8],
+    metadata: &[u8],
+) -> crate::records::feature::split_face::DesignSplitFaceOperation {
+    let meta = crate::metastream::parse(metadata, "synthetic/MetaStream.dat").ok();
+    let frames = meta
+        .as_ref()
+        .and_then(|meta| unambiguous_design_primary_frames(bytes, meta).ok())
+        .unwrap_or_default();
+    let operation = crate::test_support::with_decode_context(|ctx| {
+        split_face_operation(ctx, bytes, &split_face_scope(), &frames)
+    })
+    .unwrap()
+    .unwrap();
+    assert!(operation.scope_offsets_valid(0, 120));
+    operation
+}
+
+#[test]
+fn along_vector_inputs_are_complete_before_the_tail_of_their_carrier() {
+    let mut bytes = carrier_bytes(false);
+    bytes.splice(228..228, [0_u8; 5]);
+    let meta = carrier_metadata(
+        crate::records::feature::work_geometry::POINT_DIRECTION_TYPE_GUID,
+        1,
+        &[(55, 233)],
+    );
+    let operation = decode_registered_carrier(&bytes, &meta);
+    assert_eq!(operation.inputs.len(), 1);
+    assert!(operation.inputs_complete);
+    assert_eq!(operation.carrier_tail_length, 5);
+    assert!(operation.input_selections.is_empty());
+    assert_eq!(operation.direction_frame, DesignDirectionFrame::Owner);
+}
+
+#[test]
+fn along_vector_locators_of_a_version_one_carrier_give_an_assumed_frame() {
+    use super::super::point_direction::{point_direction_carrier_at, PointDirectionBoundary};
+    let mut bytes = carrier_bytes(false);
+    let mut slots = crate::test_support::local_reference(140);
+    slots.extend(crate::test_support::local_reference(141));
+    bytes.splice(228..228, slots);
+    let pose = [
+        [1.0, 0.0, 0.0, 5.0],
+        [0.0, 0.0, -1.0, 0.0],
+        [0.0, 1.0, 0.0, 0.0],
+        [0.0, 0.0, 0.0, 1.0],
+    ];
+    let starts = [(140, Some(pose)), (141, None)].map(|(record, pose)| {
+        let start = bytes.len();
+        let locator = Locator {
+            prefix: Some(3),
+            table: Some(20),
+            pose,
+        };
+        push_locator(&mut bytes, record, 1, locator);
+        (record, start)
+    });
+    crate::test_support::indexed_header(&mut bytes, *b"257", 142);
+    let carrier = crate::test_support::with_decode_context(|ctx| {
+        let boundary = PointDirectionBoundary::Indexed(250);
+        point_direction_carrier_at(ctx, &bytes, 120, boundary, 55, 1)
+    })
+    .unwrap()
+    .unwrap();
+    let frame = carrier.frame(&bytes, 1, |record| {
+        let (_, start) = starts.iter().find(|(known, _)| *known == record)?;
+        Some((*start, ("2E3AC990-483D-4A55-8662-C064B976A957", 5)))
+    });
+    let DesignDirectionFrame::Located {
+        owner,
+        source,
+        assumed,
+    } = frame
+    else {
+        panic!("expected two poses")
+    };
+    assert!(assumed);
+    assert_eq!(owner.pose, SketchPlacementMatrix::try_from(pose).unwrap());
+    assert_eq!(source.pose, SketchPlacementMatrix::IDENTITY);
+}
+
 #[test]
 fn carrier_input_budget_refusal_propagates() {
     let bytes = carrier_bytes(false);

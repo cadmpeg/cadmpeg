@@ -10,7 +10,7 @@ use super::feature::{
     f64s, flag_run_end, is76, isblob, isclass, isver, list, objat, two_handle_at, ver_or, FFFEFF,
     M12345, SURFACE_BODY_HANDLE_REACH, TWO_HANDLE_RUN,
 };
-use super::refs::refblock;
+use super::refs::{handle_only, handle_only_at, refblock};
 use super::sketch;
 use crate::layout::from_end_spec_stamped_start as from_end;
 use crate::layout::up_to_surface_short_tail as surface_tail_short;
@@ -295,14 +295,6 @@ const DIRECTION_PLANE_TAIL: usize = 14;
 
 /// The bytes before an up-to-surface end's face count.
 const SURFACE_LEAD: [u8; 5] = [0, 0, 0, 0, 1];
-/// The zero bytes between a directed end's value and a second, up-to-surface
-/// end type.
-const DIRECTED_SURFACE_GAP: usize = 10;
-
-/// The bytes a type-3 end specification with a direction reference writes
-/// after its type and value, before the extrusion's 76-byte block.
-const DIRECTED_END_BYTES: usize = 20;
-
 /// A 76-byte block of the extrusion's kind. The plain block opens
 /// `00 00 01 00 00 01 00 00`. A drafted block has a nonzero byte at +1 and
 /// `01 00 00 01 00 00` at +2. `is76` is wider than this lead, so the
@@ -322,6 +314,7 @@ pub(crate) fn endspec(r: &mut Reader<'_>) -> Res<V> {
         header,
         kind_at,
         marks,
+        direction,
     } = place;
     let target = end_target(r, marks, &value);
     let end = r.p;
@@ -332,6 +325,7 @@ pub(crate) fn endspec(r: &mut Reader<'_>) -> Res<V> {
         target,
         marks,
         references: None,
+        direction,
     });
     Ok(value)
 }
@@ -342,6 +336,8 @@ struct Place {
     kind_at: usize,
     /// The objects, the face references and the context components read before its target.
     marks: [usize; 3],
+    /// The unit vector of the face or line that the direction names.
+    direction: Option<[f64; 3]>,
 }
 
 impl Place {
@@ -350,6 +346,7 @@ impl Place {
             header: r.p,
             kind_at: r.p + 16,
             marks: [r.trace.len(), r.face_refs.len(), r.contexts.len()],
+            direction: None,
         }
     }
 }
@@ -500,43 +497,77 @@ fn held_point(r: &Reader<'_>, span: std::ops::Range<usize>) -> Option<[f64; 3]> 
 /// The bytes from the run of i32 `-12345` to those three f64.
 const HELD_POINT_LEAD: usize = 24;
 
+/// The bytes before a directed end's header: a little-endian u16 `3`.
+const DIRECTED_LEAD: [u8; 2] = [3, 0];
+/// The bytes of the direction's plane that can stand before that u16.
+const DIRECTED_PLANE_REST: usize = 16;
+/// The zero bytes that can stand before that u16 after the direction's line.
+const DIRECTED_LINE_ZEROS: usize = 8;
+/// The last end type of an end spec.
+const END_TYPE_LAST: u32 = 9;
+
+/// Whether an end spec's header and its two end types stand at `at`: u16 `0`, the direction
+/// count, the Boolean word and the reversal word, each `0` or `1`, and u16 `0`.
+fn header_at(r: &Reader<'_>, at: usize) -> bool {
+    let word = |offset: usize, last: u32| r.pu32(at + offset).is_ok_and(|word| word <= last);
+    r.zeros(at, 2)
+        && word(2, 1)
+        && word(6, 1)
+        && word(10, 1)
+        && r.zeros(at + 14, 2)
+        && word(16, END_TYPE_LAST)
+        && word(20, END_TYPE_LAST)
+}
+
+/// Where the header of an end spec with a direction stands, from `at` on.
+fn directed_header(r: &Reader<'_>, at: usize) -> Option<usize> {
+    std::iter::once(DIRECTED_PLANE_REST)
+        .chain((0..=DIRECTED_LINE_ZEROS).take_while(|&zeros| r.zeros(at, zeros)))
+        .map(|lead| at + lead)
+        .find(|&lead| r.eq(lead, &DIRECTED_LEAD) && header_at(r, lead + DIRECTED_LEAD.len()))
+        .map(|lead| lead + DIRECTED_LEAD.len())
+}
+
+/// Reads the reference of the end's direction, up to the end's header.
+fn direction(r: &mut Reader<'_>) -> Res<()> {
+    r.end_direction = None;
+    r.st.sk.set_end_direction(true);
+    let direction = r.ptr(Some(&["moDirectionSpec_c"]));
+    r.st.sk.set_end_direction(false);
+    direction?;
+    if handle_only_at(r) {
+        handle_only(r)?;
+        let plane = sketch::box_plane(r)?;
+        r.end_direction = sketch::frame_vector(&plane);
+        r.expect_zeros(DIRECTION_PLANE_TAIL, "direction plane zero bytes")?;
+    }
+    if let Some(header) = directed_header(r, r.p) {
+        r.p = header;
+        return Ok(());
+    }
+    if let Some((line, end)) = sketch::line_after_handle(r) {
+        // Words, the handle block of the reference's edge, the line's range, point and direction.
+        if let Some(header) = directed_header(r, end) {
+            r.p = header;
+            r.end_direction = Some(line);
+        }
+    }
+    Ok(())
+}
+
 /// The body; `place` takes where the header and the end type stand.
 fn endspec_body(r: &mut Reader<'_>, place: &mut Place) -> Res<V> {
     let directed = isclass(r, r.p, &["moDirectionSpec_c"])?;
     if directed {
-        r.st.sk.set_end_direction(true);
-        let direction = r.ptr(Some(&["moDirectionSpec_c"]));
-        r.st.sk.set_end_direction(false);
-        direction?;
-        if r.eq(r.p, &[0, 0, 1, 0, 0, 0, 0, 0, 0, 0]) && r.eq(r.p + 26, &M12345) {
-            r.skip(10);
-            r.ptr(None)?;
-            r.expect_zeros(14, "direction handle zero bytes")?;
-            r.skip(M12345.len());
-            r.expect_zeros(4, "direction handle u32 0")?;
-            r.u32()?;
-            r.expect_zeros(12, "direction handle tail")?;
-            r.expect_bytes(&[0xff; 4], "direction handle -1")?;
-            sketch::box_plane(r)?;
-            r.expect_zeros(DIRECTION_PLANE_TAIL, "direction plane zero bytes")?;
-        }
+        direction(r)?;
     }
     *place = Place::at(r);
-    r.skip(16);
-    let mut typ = r.u32()?;
-    let _v = r.u32()?;
-    if directed
-        && typ == 3
-        && r.zeros(r.p, DIRECTED_SURFACE_GAP)
-        && r.pu32(r.p + DIRECTED_SURFACE_GAP)? == 4
-        && r.eq(r.p + DIRECTED_SURFACE_GAP + 8, &SURFACE_LEAD)
-    {
-        // A second end, up to a surface, follows the direction's end.
-        r.skip(DIRECTED_SURFACE_GAP);
-        place.kind_at = r.p;
-        typ = r.u32()?;
-        r.u32()?;
+    if directed {
+        place.direction = r.end_direction.take();
     }
+    r.skip(16);
+    let typ = r.u32()?;
+    let _v = r.u32()?;
     if matches!(typ, 0 | 5 | 6 | 7 | 9) {
         return Ok(list(vec![V::from("blind-ish"), V::from(typ)]));
     }
@@ -642,10 +673,6 @@ fn endspec_body(r: &mut Reader<'_>, place: &mut Place) -> Res<V> {
             return Err(bad(format!("up-to-surface tail at +{}", r.p)));
         }
         return Ok(list(vec![V::from("up-to-surface"), V::from(n)]));
-    }
-    if typ == 3 && directed && is76(r, r.p + DIRECTED_END_BYTES) {
-        r.skip(DIRECTED_END_BYTES);
-        return Ok(list(vec![V::from("directed"), V::from(typ)]));
     }
     let vertex_lead = if r.zeros(r.p, 4) {
         Some(4)

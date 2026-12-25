@@ -16,7 +16,7 @@ use cadmpeg_core::decode::ArenaClass;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::appearance::{Appearance, AppearanceBinding, AppearanceTarget};
-use cadmpeg_ir::assets::{Asset, AssetContent, AssetId};
+use cadmpeg_ir::assets::{Asset, AssetId};
 use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
 use cadmpeg_ir::design::ids::ArrangementId;
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
@@ -41,15 +41,13 @@ use body_selection::{
 };
 
 use feature_projection::{
-    blind_hole_axis_placements_for_operations, blind_hole_body_projection, blind_hole_operations,
-    block_placement, body_writing_definition, counterbore_axis_placements_for_operations,
-    counterbore_body_projection, counterbore_operations, expressions_by_id,
-    hole_axis_placements_for_operations, hole_body_projection, hole_package_projection,
-    label_definition, makes_new_body, native_feature_parameters, non_modeling_history_definition,
-    offset_surface_definition, primary_hole_outputs, recognition_tolerances,
-    selection_indices_native, simple_hole_chamfers, simple_hole_operations, sphere_body_projection,
-    stored_brep_definition, thicken_definition, FeatureProjectionIndex, HolePackageSources,
-    HoleProjection, LabelSources, NewBodyEvidence, ProjectionArenas,
+    blind_hole_body_projection, blind_hole_operations, block_placement, body_writing_definition,
+    counterbore_body_projection, counterbore_operations, expressions_by_id, hole_body_projection,
+    hole_package_projection, label_definition, makes_new_body, native_feature_parameters,
+    non_modeling_history_definition, offset_surface_definition, primary_hole_outputs,
+    recognition_tolerances, selection_indices_native, simple_hole_chamfers, simple_hole_operations,
+    sphere_body_projection, stored_brep_definition, thicken_definition, FeatureProjectionIndex,
+    HolePackageSources, HoleProjection, LabelSources, NewBodyEvidence, ProjectionArenas,
 };
 
 fn push_native_unknown(
@@ -68,6 +66,7 @@ use crate::decode::ids::{extended_id, native_entity_key, IdScope};
 use crate::decode::Scan;
 use crate::native::history::BodyWriterHistory;
 use crate::native::om::display_color::RmDisplayColorAssignment;
+use crate::native::om::ARRANGEMENTS_ENTRY;
 use crate::native::operation::{
     ArrangementRecord, Block, BlockSize, BodyOperand, Definition, Extrude, ExtrudeForm, History,
     Operation, ParameterUse, PrimitiveMode, ResultMembers, ResultState, SketchEntityKind,
@@ -221,10 +220,16 @@ pub(super) fn attach(
     annotations: &mut AnnotationBuilder,
     unknowns: &mut Vec<UnknownRecord>,
     losses: &mut Vec<LossNote>,
-) -> Result<(History, Option<GivenUpPart>), CodecError> {
+) -> Result<(History, Vec<GivenUpPart>), CodecError> {
     let snapshot = AttachSnapshot::capture(ir, annotations, unknowns, losses);
     match attach_records(ctx, token, ir, (model, scan), annotations, unknowns, losses) {
-        Ok(history) => Ok((history, None)),
+        Ok(history) => {
+            let given_up = match model.om.arrangements_refusal {
+                Some(why) => give_up_arrangements(ctx, &scan.container, why, losses)?,
+                None => Vec::new(),
+            };
+            Ok((history, given_up))
+        }
         Err(error @ CodecError::ResourceLimit(_)) => Err(error),
         Err(error) => {
             let attached = snapshot.attached_records(token, ir, unknowns);
@@ -256,9 +261,40 @@ pub(super) fn attach(
                     attachment.clone(),
                 ));
             }
-            Ok((History::default(), Some(part)))
+            Ok((History::default(), vec![part]))
         }
     }
+}
+
+/// Gives up each arrangement table entry of a part whose table breaks the rule
+/// `why`.
+fn give_up_arrangements(
+    ctx: &DecodeContext<'_>,
+    container: &crate::container::Container,
+    why: &str,
+    losses: &mut Vec<LossNote>,
+) -> Result<Vec<GivenUpPart>, CodecError> {
+    let mut parts = Vec::new();
+    for entry in container
+        .entries
+        .iter()
+        .filter(|entry| entry.name == ARRANGEMENTS_ENTRY)
+    {
+        let why = format!("The part states no arrangement: {why}.");
+        let Some((offset, bytes)) = entry.payload_in(&container.data) else {
+            losses.push(Cause::Unreadable.note(why));
+            continue;
+        };
+        let part = Part::at("nx", "arrangements", offset, bytes, [ArenaClass::Design])
+            .named(entry.name.clone())
+            .in_stream(cadmpeg_ir::stream_name!("nx:container"));
+        parts.push(ctx.give_up_part(
+            crate::decode::within_retained_ceiling(ctx, part, bytes.len()),
+            Cause::Unreadable,
+            CodecError::Malformed(why),
+        )?);
+    }
+    Ok(parts)
 }
 
 /// Geometry arenas moved out of a model while the rest is copied.
@@ -666,14 +702,8 @@ fn attach_rm_appearances(
             .derived(&binding_id, "appearance")
             .map_err(cadmpeg_core::CodecError::from)?;
         ir.model.appearance_bindings.push(AppearanceBinding {
-            id: binding_id,
-            target: AppearanceTarget::Unresolved.into(),
-            appearance: appearance_id,
-            precedence: None,
             source_entity_id: Some(binding.source_id),
-            visible: None,
-            channels: BTreeMap::new(),
-            native_ref: None,
+            ..AppearanceBinding::new(binding_id, AppearanceTarget::Unresolved, appearance_id)
         });
     }
     Ok(())
@@ -722,28 +752,14 @@ fn attach_display_jt_color(
         }
     }
     ir.model.appearances.push(Appearance {
-        id: id.clone(),
-        name: None,
-        asset_guid: None,
-        library_id: None,
-        visual_guid: None,
-        physical_token: None,
-        schema: None,
-        category: None,
         base_color: Some(color),
-        properties: BTreeMap::new(),
-        textures: Vec::new(),
+        ..Appearance::new(id.clone())
     });
-    ir.model.appearance_bindings.push(AppearanceBinding {
-        id: binding_id,
-        target: AppearanceTarget::Tessellation(tessellation.clone()).into(),
-        appearance: id,
-        precedence: None,
-        source_entity_id: None,
-        visible: None,
-        channels: BTreeMap::new(),
-        native_ref: None,
-    });
+    ir.model.appearance_bindings.push(AppearanceBinding::new(
+        binding_id,
+        AppearanceTarget::Tessellation(tessellation.clone()),
+        id,
+    ));
     Ok(())
 }
 
@@ -789,17 +805,8 @@ fn ensure_rm_color_appearance(
         .derived(&id, "base_color")
         .map_err(cadmpeg_core::CodecError::from)?;
     ir.model.appearances.push(Appearance {
-        id: id.clone(),
         name: Some(definition.name.clone()),
-        asset_guid: None,
-        library_id: None,
-        visual_guid: None,
-        physical_token: None,
-        schema: Some("UGS::COLOR_table".into()),
-        category: None,
-        base_color: Some(color),
-        properties: BTreeMap::new(),
-        textures: Vec::new(),
+        ..Appearance::of_color(id.clone(), "UGS::COLOR_table", color)
     });
 
     let lookup_id = id.clone();
@@ -1026,23 +1033,10 @@ fn attach_jpeg_family(
             .derived(&id, "media_type")
             .map_err(cadmpeg_core::CodecError::from)?;
 
-        ctx.retain_bytes(
-            cadmpeg_core::decode::u64_from_index(bytes.len()),
-            asset_label,
-        )?;
+        let name = family.asset_name(ordinal, &entry.name, &mut taken)?;
         ir.model.assets.push(
-            Asset::try_new(
-                id,
-                Some(family.asset_name(ordinal, &entry.name, &mut taken)?),
-                Some("image/jpeg".to_string()),
-                AssetContent::Embedded {
-                    data: cadmpeg_ir::assets::AssetData::new(bytes.to_vec()).ok_or_else(|| {
-                        CodecError::Malformed("asset data must not be empty".into())
-                    })?,
-                },
-                None,
-            )
-            .map_err(CodecError::Malformed)?,
+            Asset::embed(ctx, asset_label, id, Some(&name), Some("image/jpeg"), bytes)?
+                .ok_or_else(|| CodecError::malformed("asset data must not be empty"))?,
         );
     }
     Ok(())
@@ -1079,29 +1073,21 @@ fn attach_material_texture_assets(
 
     let mut assets = Vec::new();
     for (texture, bytes) in sources {
-        ctx.retain_bytes(
-            cadmpeg_core::decode::u64_from_index(bytes.len()),
+        let id = extended_id::<AssetId>(texture.id.as_str(), &cadmpeg_ir::identity_key!("asset"))
+            .ok_or_else(|| {
+            CodecError::malformed(format_args!("NX material texture id is not an identity"))
+        })?;
+        let mut asset = Asset::embed(
+            ctx,
             "retain NX TIFF material asset",
-        )?;
-        assets.push(
-            Asset::try_new(
-                extended_id::<AssetId>(texture.id.as_str(), &cadmpeg_ir::identity_key!("asset"))
-                    .ok_or_else(|| {
-                        CodecError::malformed(format_args!(
-                            "NX material texture id is not an identity"
-                        ))
-                    })?,
-                Some(texture.name().to_owned()),
-                Some("image/tiff".to_string()),
-                AssetContent::Embedded {
-                    data: cadmpeg_ir::assets::AssetData::new(bytes.to_vec()).ok_or_else(|| {
-                        CodecError::Malformed("asset data must not be empty".into())
-                    })?,
-                },
-                native_record_id(texture.id.clone()),
-            )
-            .map_err(CodecError::Malformed)?,
-        );
+            id,
+            Some(texture.name()),
+            Some("image/tiff"),
+            bytes,
+        )?
+        .ok_or_else(|| CodecError::malformed("asset data must not be empty"))?;
+        asset.native_ref = native_record_id(texture.id.clone());
+        assets.push(asset);
     }
     let stream = StreamHandle::new(cadmpeg_ir::stream_name!("nx:container"));
     for (texture, asset) in textures.iter().zip(&assets) {
@@ -1189,9 +1175,6 @@ fn attach_feature_operations(
     let parameter_uses = features.feature_parameter_uses.as_slice();
     let operation_records = features.feature_operation_records.as_slice();
     let operation_body_writes = features.feature_operation_body_writes.as_slice();
-    let operation_body_image_segment_uses = features
-        .feature_operation_body_image_segment_uses
-        .as_slice();
     let operation_body_identity_segment_uses = features
         .feature_operation_body_identity_segment_uses
         .as_slice();
@@ -1320,19 +1303,15 @@ fn attach_feature_operations(
         by_object: bodies_by_object_index,
         by_binding: bodies_by_segment_binding,
     } = segment_binding_body_indexes(ir, body_bindings)?;
-    let mut body_image_outputs_by_write = operation_body_image_outputs_by_write(
-        operation_body_image_segment_uses,
-        &bodies_by_segment_binding,
-    );
+    let mut body_outputs_by_write = BTreeMap::new();
     let mut conflicting_body_output_writes = BTreeSet::new();
-    let identity_candidates = operation_body_identity_outputs_by_write(
-        operation_body_identity_segment_uses,
-        &bodies_by_segment_binding,
-    );
     merge_operation_body_outputs(
-        &mut body_image_outputs_by_write,
+        &mut body_outputs_by_write,
         &mut conflicting_body_output_writes,
-        &identity_candidates,
+        operation_body_identity_outputs(
+            operation_body_identity_segment_uses,
+            &bodies_by_segment_binding,
+        ),
     );
     let mut body_id_labels = BTreeMap::new();
     for label in labels {
@@ -1401,9 +1380,9 @@ fn attach_feature_operations(
         }
     }
     merge_operation_body_outputs(
-        &mut body_image_outputs_by_write,
+        &mut body_outputs_by_write,
         &mut conflicting_body_output_writes,
-        &body_id_candidates,
+        body_id_candidates,
     );
     let partition_candidates = operation_body_group_partition_outputs_by_write(
         operation_body_writes,
@@ -1411,9 +1390,9 @@ fn attach_feature_operations(
         &ir.geometry.bodies,
     )?;
     merge_operation_body_outputs(
-        &mut body_image_outputs_by_write,
+        &mut body_outputs_by_write,
         &mut conflicting_body_output_writes,
-        &partition_candidates,
+        partition_candidates,
     );
     let explicit_hole_outputs = primary_hole_outputs(
         simple_hole_templates,
@@ -1427,8 +1406,10 @@ fn attach_feature_operations(
         &operation_positions,
     )
     .unwrap_or_default();
-    let mut hole_outputs = explicit_hole_outputs;
-    let mut simple_hole_diameters = BTreeMap::new();
+    let mut holes = feature_projection::HoleBodyProjection {
+        outputs: explicit_hole_outputs,
+        ..Default::default()
+    };
     let recognition = recognition_tolerances(&ir.tolerances);
     let recognisers_run = !simple_hole_templates.is_empty()
         || labels.iter().any(|label| {
@@ -1436,55 +1417,35 @@ fn attach_feature_operations(
         });
     losses.extend(recognition_floor_loss(&ir.tolerances, recognisers_run));
     let hole_geometry = feature_projection::HoleGeometry::new(ir);
-    if let Some(projection) =
-        hole_body_projection(&hole_geometry, &simple_hole_operations, &hole_outputs)
-    {
-        hole_outputs.extend(projection.outputs);
-        simple_hole_diameters.extend(projection.diameters);
-    }
+    holes.extend(hole_body_projection(
+        &hole_geometry,
+        &simple_hole_operations,
+        &holes.outputs,
+    ));
     let counterbore_operations =
         counterbore_operations(simple_hole_templates, &operation_positions).unwrap_or_default();
-    let mut counterbore_dimensions = BTreeMap::new();
     if let Some(projection) =
-        counterbore_body_projection(ctx, &hole_geometry, &counterbore_operations, &hole_outputs)?
+        counterbore_body_projection(ctx, &hole_geometry, &counterbore_operations, &holes.outputs)?
     {
-        hole_outputs.extend(projection.outputs);
-        simple_hole_diameters.extend(projection.diameters);
-        counterbore_dimensions.extend(projection.counterbores);
+        holes.extend(projection);
     }
     let blind_hole_operations =
         blind_hole_operations(simple_hole_templates, &operation_positions).unwrap_or_default();
-    let mut blind_hole_depths = BTreeMap::new();
     if let Some(projection) =
-        blind_hole_body_projection(&hole_geometry, &blind_hole_operations, &hole_outputs)
+        blind_hole_body_projection(&hole_geometry, &blind_hole_operations, &holes.outputs)
     {
-        hole_outputs.extend(projection.outputs);
-        simple_hole_diameters.extend(projection.diameters);
-        blind_hole_depths = projection.blind_depths;
+        holes.extend(projection);
     }
-    let simple_hole_placements =
-        hole_axis_placements_for_operations(&hole_geometry, &simple_hole_operations, &hole_outputs);
-    let counterbore_hole_placements = counterbore_axis_placements_for_operations(
-        ctx,
-        &hole_geometry,
-        &counterbore_operations,
-        &hole_outputs,
-    )?;
-    let blind_hole_placements = blind_hole_axis_placements_for_operations(
-        &hole_geometry,
-        &blind_hole_operations,
-        &hole_outputs,
-    );
     let simple_hole_chamfers =
-        simple_hole_chamfers(ctx, &hole_geometry, simple_hole_templates, &hole_outputs)?;
+        simple_hole_chamfers(ctx, &hole_geometry, simple_hole_templates, &holes.outputs)?;
     let hole_packages = hole_package_projection(
         &hole_geometry,
         simple_hole_templates,
         simple_hole_construction_groups,
         hole_package_construction_group_uses,
         HolePackageSources {
-            outputs: &hole_outputs,
-            diameters: &simple_hole_diameters,
+            outputs: &holes.outputs,
+            diameters: &holes.diameters,
             chamfers: &simple_hole_chamfers,
         },
     );
@@ -1682,11 +1643,12 @@ fn attach_feature_operations(
         if !deletes_body && outputs.is_empty() && !operation_body_writes.is_empty() {
             outputs = complete_operation_body_image_outputs(
                 operation_body_writes,
-                &body_image_outputs_by_write,
+                &body_outputs_by_write,
             );
         }
         if outputs.is_empty() {
-            if let Some(bodies) = hole_outputs
+            if let Some(bodies) = holes
+                .outputs
                 .get(label.id.as_str())
                 .or_else(|| hole_packages.outputs.get(label.id.as_str()))
             {
@@ -2035,24 +1997,13 @@ fn attach_feature_operations(
             if let Some(definition) = fallback_definition {
                 definition
             } else {
-                let mut positions = Vec::new();
-                for source in [
-                    simple_hole_placements
-                        .get(label.id.as_str())
-                        .map_or([].as_slice(), std::slice::from_ref),
-                    counterbore_hole_placements
-                        .get(label.id.as_str())
-                        .map_or([].as_slice(), std::slice::from_ref),
-                    blind_hole_placements
-                        .get(label.id.as_str())
-                        .map_or([].as_slice(), std::slice::from_ref),
-                    hole_packages
-                        .placements
-                        .get(label.id.as_str())
-                        .map_or([].as_slice(), Vec::as_slice),
-                ] {
-                    positions.extend(source.iter().copied());
-                }
+                let own_position = holes.placements.get(label.id.as_str());
+                let packaged = hole_packages.placements.get(label.id.as_str());
+                let positions = own_position
+                    .into_iter()
+                    .chain(packaged.into_iter().flatten())
+                    .copied()
+                    .collect();
                 label_definition(
                     &label.value,
                     LabelSources {
@@ -2060,12 +2011,13 @@ fn attach_feature_operations(
                         block,
                         hole: HoleProjection {
                             positions,
-                            diameter: simple_hole_diameters
+                            diameter: holes
+                                .diameters
                                 .get(label.id.as_str())
                                 .or_else(|| hole_packages.diameters.get(label.id.as_str()))
                                 .copied(),
-                            blind_depth: blind_hole_depths.get(label.id.as_str()).copied(),
-                            counterbore: counterbore_dimensions.get(label.id.as_str()).copied(),
+                            blind_depth: holes.blind_depths.get(label.id.as_str()).copied(),
+                            counterbore: holes.counterbores.get(label.id.as_str()).copied(),
                             chamfer: simple_hole_chamfers
                                 .get(label.id.as_str())
                                 .or_else(|| hole_packages.chamfers.get(label.id.as_str()))
@@ -3018,6 +2970,26 @@ fn all_distinct<T: Ord>(items: impl IntoIterator<Item = T>) -> bool {
     items.into_iter().all(|item| seen.insert(item))
 }
 
+/// The data blocks of the operand bodies of a main body, when each operand has
+/// a block of its own in the offset store of the main body.
+fn operand_blocks_in_store<'a>(
+    main_object_index: u32,
+    main_block: &str,
+    operands: &[&'a crate::native::features::FeatureOperationBodyOperand],
+) -> Option<Vec<&'a str>> {
+    let (store, _) = main_block.rsplit_once(":block#")?;
+    let blocks: Vec<&str> = operands
+        .iter()
+        .map(|operand| {
+            let block = operand.operand_data_block.as_deref()?;
+            let (operand_store, _) = block.rsplit_once(":block#")?;
+            (operand.body_object_index == main_object_index && operand_store == store)
+                .then_some(block)
+        })
+        .collect::<Option<_>>()?;
+    all_distinct(std::iter::once(main_block).chain(blocks.iter().copied())).then_some(blocks)
+}
+
 /// Project exact feature-local input-store identities for a trim target and
 /// every complete, distinct tool operand. Retained-side semantics stay unresolved.
 fn offset_store_trim_body_definition(
@@ -3027,49 +2999,19 @@ fn offset_store_trim_body_definition(
     let [(object_index, data_block)] = offset_store_bodies else {
         return None;
     };
-    let primary_store = data_block.rsplit_once(":block#").map(|(store, _)| store);
-    let mut tool_data_blocks = Vec::new();
-    let mut complete = true;
-    for operand in operands {
-        let Some(block) = operand.operand_data_block.as_deref() else {
-            complete = false;
-            break;
-        };
-        tool_data_blocks.push(block);
-    }
-    let tools = if let (false, Some(primary_store), true) =
-        (operands.is_empty(), primary_store, complete)
-    {
-        let distinct_operand_indices =
-            all_distinct(operands.iter().map(|operand| operand.operand.atom.value()));
-        let same_store = tool_data_blocks.iter().all(|block| {
-            block
-                .rsplit_once(":block#")
-                .is_some_and(|(store, _)| store == primary_store)
-        });
-        let distinct_tool_blocks = all_distinct(tool_data_blocks.iter().copied());
-        let no_target_alias = tool_data_blocks.iter().all(|block| *block != data_block);
-        if operands.iter().all(|operand| {
-            operand.body_object_index == *object_index
-                && operand.operand.atom.value() != *object_index
-        }) && distinct_operand_indices
-            && same_store
-            && distinct_tool_blocks
-            && no_target_alias
-        {
-            let bodies = tool_data_blocks
-                .iter()
-                .map(|block| (*block).to_owned())
-                .collect::<Vec<_>>();
-            let native = selection_indices_native(
-                operands.iter().map(|operand| operand.operand.atom.value()),
-            );
-            BodyOperand::local(bodies, native)
-        } else {
-            BodyOperand::Unread
-        }
-    } else {
+    let indices = operands.iter().map(|operand| operand.operand.atom.value());
+    let tools = if operands.is_empty() {
         BodyOperand::Unread
+    } else {
+        let native = selection_indices_native(indices.clone());
+        match operand_blocks_in_store(*object_index, data_block, operands)
+            .filter(|_| all_distinct(std::iter::once(*object_index).chain(indices)))
+        {
+            Some(blocks) => {
+                BodyOperand::local(blocks.into_iter().map(str::to_owned).collect(), native)
+            }
+            None => BodyOperand::Native(native),
+        }
     };
     Some(Definition::TrimBody {
         target: BodyOperand::local(
@@ -3118,37 +3060,15 @@ fn sew_body_definition(
             BodyOperand::Native(native)
         }
     } else if let Some((primary_object_index, primary_data_block)) = primary_offset_store_body {
-        let primary_store = primary_data_block
-            .rsplit_once(":block#")
-            .map(|(store, _)| store);
-        let mut blocks = Vec::new();
-        let mut complete = true;
-        for operand in operands {
-            let Some(block) = operand.operand_data_block.as_deref() else {
-                complete = false;
-                break;
-            };
-            blocks.push(block);
-        }
-        let valid = complete
-            && operands
-                .iter()
-                .all(|operand| operand.body_object_index == primary_object_index)
-            && blocks.iter().all(|block| {
-                block
-                    .rsplit_once(":block#")
-                    .is_some_and(|(store, _)| Some(store) == primary_store)
-            })
-            && all_distinct(blocks.iter().copied())
-            && !blocks.contains(&primary_data_block);
-        if valid {
-            let bodies = std::iter::once(primary_data_block)
-                .chain(blocks)
-                .map(str::to_owned)
-                .collect::<Vec<_>>();
-            BodyOperand::local(bodies, native)
-        } else {
-            BodyOperand::Native(native)
+        match operand_blocks_in_store(primary_object_index, primary_data_block, operands) {
+            Some(blocks) => BodyOperand::local(
+                std::iter::once(primary_data_block)
+                    .chain(blocks)
+                    .map(str::to_owned)
+                    .collect(),
+                native,
+            ),
+            None => BodyOperand::Native(native),
         }
     } else {
         BodyOperand::Native(native)
@@ -3226,53 +3146,22 @@ fn feature_body_outputs(
     vec![body.clone()]
 }
 
-fn operation_body_image_outputs_by_write<'a>(
-    uses: &'a [crate::native::features::FeatureOperationBodyImageSegmentUse],
-    bodies_by_segment_binding: &BTreeMap<&str, Vec<BodyId>>,
-) -> BTreeMap<&'a str, BodyId> {
-    let mut unique_uses = BTreeMap::new();
-    for use_ in uses {
-        let write_key = use_.operation_body_write.as_str();
-        match unique_uses.entry(write_key) {
-            Entry::Vacant(entry) => {
-                entry.insert(Some(use_));
-            }
-            Entry::Occupied(mut entry) => {
-                entry.insert(None);
-            }
-        }
-    }
-    let mut outputs = BTreeMap::new();
-    for (write, use_) in unique_uses {
-        let Some(use_) = use_ else {
-            continue;
-        };
-        let Some([body]) = bodies_by_segment_binding
-            .get(use_.segment_body_binding.as_str())
-            .map(Vec::as_slice)
-        else {
-            continue;
-        };
-
-        outputs.insert(write, body.clone());
-    }
-    outputs
-}
-
+/// Accept the body that every candidate names for a write. A write whose
+/// candidates disagree has no output.
 fn merge_operation_body_outputs<'a>(
     outputs: &mut BTreeMap<&'a str, BodyId>,
     conflicts: &mut BTreeSet<&'a str>,
-    candidates: &BTreeMap<&'a str, BodyId>,
+    candidates: impl IntoIterator<Item = (&'a str, BodyId)>,
 ) {
-    for (&write, body) in candidates {
+    for (write, body) in candidates {
         if conflicts.contains(write) {
             continue;
         }
         match outputs.entry(write) {
             Entry::Vacant(entry) => {
-                entry.insert(body.clone());
+                entry.insert(body);
             }
-            Entry::Occupied(entry) if entry.get() == body => {}
+            Entry::Occupied(entry) if *entry.get() == body => {}
             Entry::Occupied(entry) => {
                 entry.remove();
 
@@ -3282,30 +3171,18 @@ fn merge_operation_body_outputs<'a>(
     }
 }
 
-fn operation_body_identity_outputs_by_write<'a>(
+/// The body of the segment binding that each write names by its body identity.
+fn operation_body_identity_outputs<'a>(
     uses: &'a [crate::native::features::FeatureOperationBodyIdentitySegmentUse],
-    bodies_by_segment_binding: &BTreeMap<&str, Vec<BodyId>>,
-) -> BTreeMap<&'a str, BodyId> {
-    let mut outputs = BTreeMap::new();
-    for use_ in uses {
-        let Some([body]) = bodies_by_segment_binding
-            .get(use_.segment_body_binding.as_str())
-            .map(Vec::as_slice)
-        else {
-            continue;
+    bodies_by_segment_binding: &'a BTreeMap<&str, Vec<BodyId>>,
+) -> impl Iterator<Item = (&'a str, BodyId)> {
+    uses.iter().filter_map(|use_| {
+        let bodies = bodies_by_segment_binding.get(use_.segment_body_binding.as_str())?;
+        let [body] = bodies.as_slice() else {
+            return None;
         };
-        let write_key = use_.operation_body_write.as_str();
-        match outputs.entry(write_key) {
-            Entry::Vacant(entry) => {
-                entry.insert(body.clone());
-            }
-            Entry::Occupied(entry) if entry.get() == body => {}
-            Entry::Occupied(entry) => {
-                entry.remove();
-            }
-        }
-    }
-    outputs
+        Some((use_.operation_body_write.as_str(), body.clone()))
+    })
 }
 
 fn operation_body_group_partition_outputs_by_write<'a>(

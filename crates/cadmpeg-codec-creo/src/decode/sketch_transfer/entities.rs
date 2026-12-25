@@ -728,7 +728,7 @@ pub(super) fn transfer_section_entities(
         let unique_internal_id = spline.entity_id.filter(|id| unique_saved_ids.contains(id));
         let suffix = match unique_internal_id {
             Some(id) => format!("{id}"),
-            None => format!("offset{}", spline.offset),
+            None => format!("saved:offset:{}", spline.offset),
         };
         let external_id = unique_internal_id.and_then(|internal_id| {
             definition.order_table.as_ref().and_then(|order| {

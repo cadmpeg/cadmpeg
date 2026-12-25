@@ -3,6 +3,19 @@
 use cadmpeg_core::serde_erase::json;
 
 #[test]
+fn a_member_gives_up_the_edge_that_a_later_member_needs() {
+    let (bound, only) = super::clause_member_slots(
+        &[None, None, None],
+        &[&[1, 3], &[1, 2], &[1, 2]],
+        &[1, 2, 3],
+    )
+    .unwrap();
+    assert!(!only);
+    assert_eq!(bound[0], Some(3));
+    assert!([[Some(1), Some(2)], [Some(2), Some(1)]].contains(&[bound[1], bound[2]]));
+}
+
+#[test]
 fn only_a_blend_proven_group_assumes_member_order_and_charges_a_loss() {
     use super::{bind, BindInputs, GroupEdges};
     use crate::records::topology::construction::DesignConstructionOperandGroup;

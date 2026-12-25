@@ -1698,6 +1698,10 @@ pub(crate) struct SketchDerivationResolvedSource {
     /// Whether the selection does not settle the matched history and state.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) history_assumed: bool,
+    /// Whether the recipe binds several entities, and this is the one that
+    /// carries every persistent name of the recipe. No stored record states it.
+    #[serde(skip)]
+    pub(crate) every_name: bool,
 }
 
 /// One B-rep entity that the solved results of a sketch derivation select.

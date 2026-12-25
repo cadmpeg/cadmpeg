@@ -6,6 +6,7 @@ use crate::records::sketch_links::{PersistentDesignLink, PersistentSubentityTag,
 use cadmpeg_asm::brep::annotations::AnnotationRecord;
 use cadmpeg_asm::brep::records::BodyNativeKey;
 use cadmpeg_asm::brep::AsmBrep;
+use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
 use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::ids::{FaceId, RegionId};
@@ -451,6 +452,175 @@ fn source_curve_keys_retain_distinct_qualifiers_in_every_payload_form() {
             let payload = super::sketch_link_payload(&values).expect("source-curve key");
             assert_eq!((payload.sketch_curve_id, payload.ref_b), (149, qualifier));
         }
+    }
+}
+
+/// Topology of one body in a sketch-region fixture.
+#[derive(Clone, Copy)]
+struct RegionBody {
+    edges: u32,
+    linked_edges: u32,
+    coedge_links: bool,
+    face_attribute: bool,
+    wire_edge: bool,
+}
+
+const SKETCH_REGION: RegionBody = RegionBody {
+    edges: 4,
+    linked_edges: 4,
+    coedge_links: false,
+    face_attribute: false,
+    wire_edge: false,
+};
+
+const SOLID: RegionBody = RegionBody {
+    edges: 4,
+    linked_edges: 0,
+    coedge_links: true,
+    face_attribute: true,
+    wire_edge: false,
+};
+
+fn sketch_region_brep(bodies: &[RegionBody], key: Option<u64>) -> Brep {
+    let mut asm = AsmBrep::default();
+    let mut links = Vec::new();
+    for (ordinal, spec) in (0_u32..).zip(bodies) {
+        let entity = |slot: u32, index: u32| {
+            format!(
+                "f3d:brep:entity#{}",
+                1000 * (ordinal + 1) + 100 * slot + index
+            )
+        };
+        let body = entity(0, 1);
+        let region = entity(1, 1);
+        let shell = entity(2, 1);
+        let face = entity(3, 1);
+        let ring = entity(4, 1);
+        asm.bodies
+            .push(json::from_value(cadmpeg_core::json!({"id": body, "kind": "solid"})).unwrap());
+        asm.regions.push(Region::new(
+            RegionId::mint(region.clone()).unwrap(),
+            BodyId::mint(body.clone()).unwrap(),
+            vec![cadmpeg_ir::ids::ShellId::mint(shell.clone()).unwrap()],
+        ));
+        asm.shells.push(cadmpeg_ir::topology::Shell::with_members(
+            cadmpeg_ir::ids::ShellId::mint(shell.clone()).unwrap(),
+            RegionId::mint(region).unwrap(),
+            if spec.wire_edge {
+                vec![cadmpeg_ir::ids::EdgeId::mint(entity(5, 90)).unwrap()]
+            } else {
+                Vec::new()
+            },
+            Vec::new(),
+        ));
+        asm.faces.push(
+            json::from_value(cadmpeg_core::json!({
+                "id": face, "shell": shell, "surface": entity(6, 1), "sense": "forward",
+                "loops": {"kind": "unspecified", "loops": if spec.edges == 0 { vec![] } else { vec![ring.clone()] }},
+            }))
+            .unwrap(),
+        );
+        let coedges = (0..spec.edges)
+            .map(|index| entity(7, index))
+            .collect::<Vec<_>>();
+        if spec.edges != 0 {
+            asm.loops.push(
+                json::from_value(cadmpeg_core::json!({
+                    "id": ring, "face": face, "boundary": {"kind": "ring", "coedges": coedges, "vertex_uses": []},
+                }))
+                .unwrap(),
+            );
+        }
+        for index in 0..spec.edges {
+            let edge = entity(5, index);
+            asm.coedges.push(
+                json::from_value(cadmpeg_core::json!({
+                    "id": coedges[usize::try_from(index).unwrap()], "owner_loop": ring, "edge": edge,
+                    "radial_next": coedges[usize::try_from(index).unwrap()], "sense": "forward", "pcurves": [],
+                }))
+                .unwrap(),
+            );
+            let link_target = if index < spec.linked_edges {
+                Some(AttributeTarget::Edge(
+                    cadmpeg_ir::ids::EdgeId::mint(edge).unwrap(),
+                ))
+            } else if spec.coedge_links {
+                Some(AttributeTarget::Coedge(
+                    cadmpeg_ir::ids::CoedgeId::mint(
+                        coedges[usize::try_from(index).unwrap()].clone(),
+                    )
+                    .unwrap(),
+                ))
+            } else {
+                None
+            };
+            if let Some(target) = link_target {
+                links.push(SketchCurveLink {
+                    id: format!("link-{ordinal}-{index}"),
+                    target,
+                    sketch_curve_id: 1,
+                    ref_b: 0,
+                    sense: None,
+                    role: 0,
+                    closure: 0,
+                });
+            }
+        }
+        if spec.face_attribute {
+            asm.attributes.push(
+                json::from_value(cadmpeg_core::json!({
+                    "id": entity(8, 1), "target": {"entity": {"kind": "face", "value": face}},
+                    "name": "generic_tag_attrib_def", "values": [],
+                }))
+                .unwrap(),
+            );
+        }
+        asm.body_native_keys.push(BodyNativeKey {
+            source_namespace: cadmpeg_asm::brep::records::identity::NativeRecordNamespace::new(
+                crate::ids::ID_FORMAT,
+            ),
+            body: BodyId::mint(body).unwrap(),
+            record_index: ordinal + 1,
+            body_ordinal: ordinal,
+            source_brep: Some("BREP.source.smb".into()),
+            asm_body_key: key,
+        });
+    }
+    Brep {
+        asm,
+        sketch_curve_links: links,
+        ..Brep::default()
+    }
+}
+
+/// A body is a sketch region only when each of its lumps is one, whatever the
+/// order of the lumps.
+#[test]
+fn a_body_with_an_ordinary_lump_beside_a_sketch_region_is_a_model_body() {
+    // A full sphere has no edge.
+    const SPHERE: RegionBody = RegionBody {
+        edges: 0,
+        linked_edges: 0,
+        ..SKETCH_REGION
+    };
+    for lumps in [
+        [SOLID, SKETCH_REGION],
+        [SKETCH_REGION, SOLID],
+        [SPHERE, SKETCH_REGION],
+        [SKETCH_REGION, SPHERE],
+    ] {
+        let mut brep = sketch_region_brep(&lumps, None);
+        let body = brep.asm.bodies[0].id.clone();
+        brep.asm.bodies.truncate(1);
+        brep.asm.body_native_keys.truncate(1);
+        for region in &mut brep.asm.regions {
+            region.body = body.clone();
+        }
+        assert_eq!(
+            with_context(|ctx| brep.omit_sketch_region_bodies(ctx, 0)).unwrap(),
+            0
+        );
+        assert_eq!(brep.asm.bodies.len(), 1);
     }
 }
 

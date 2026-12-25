@@ -46,6 +46,19 @@ fn a_surface_array_frame_withholds_more_rows_than_the_slots_it_declares() {
 }
 
 #[test]
+fn a_header_inside_a_prototype_parameter_does_not_repeat_the_id_of_a_row() {
+    let payload = b"srf_array\0\xf8\x01srf_prim_ptr(torus)\0\xe3\
+        \xe0\x02radius1\0\x07\x26\x04\x01\x00\x00\
+        \xe0\x02radius2\0\xe4\xe3\x07\x26\x05\x01\x00\x00";
+
+    let ids_and_features: Vec<_> = rows(payload)
+        .iter()
+        .map(|row| (row.id, row.feature_id))
+        .collect();
+    assert_eq!(ids_and_features, [(7, 5)]);
+}
+
+#[test]
 fn tabulated_cylinder_frame_rejects_nonfinite_coordinates() {
     let prefixes = [0x18; 6];
     for index in 0..6 {

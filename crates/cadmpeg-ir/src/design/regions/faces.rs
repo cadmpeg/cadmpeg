@@ -351,31 +351,6 @@ impl Faces {
 /// Disjoint sets of positions.
 struct Sets(Vec<usize>);
 
-#[test]
-fn disjoint_single_loop_parts_do_not_need_face_masks() {
-    let count = 4096;
-    let faces = Faces {
-        bounded: (0..count)
-            .map(|_| Face {
-                outer: Vec::new(),
-                holes: Vec::new(),
-                pinched: false,
-                open: BTreeSet::new(),
-            })
-            .collect(),
-        pinched_outside: false,
-        edges: (0..count)
-            .map(|i| Border {
-                sides: [None, Some(i)],
-                joints: [i, i],
-            })
-            .collect(),
-        pieces: (0..count).map(|i| vec![Some(i)]).collect(),
-        ends: (0..count).map(|i| [i, i]).collect(),
-    };
-    assert!(!faces.met_inside(&(0..count).collect(), &Sets::new(count)));
-}
-
 impl Sets {
     fn new(count: usize) -> Self {
         Self((0..count).collect())
@@ -1228,3 +1203,6 @@ impl Arrangement {
         Ok(found)
     }
 }
+
+#[cfg(test)]
+mod tests;

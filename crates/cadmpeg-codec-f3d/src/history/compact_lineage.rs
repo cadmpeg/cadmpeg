@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Independent lineage selectors for compact edge-treatment scopes.
-use super::face_resolution::{entity_in_brep_source, historical_brep_source};
+use super::brep_source::{entity_in_brep_source, historical_brep_source};
 use crate::history_records::fast_map::FastMap;
 use crate::history_records::states::history_state_pair;
 use crate::history_records::AsmHistory;

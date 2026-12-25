@@ -835,16 +835,16 @@ fn a_dimension_of_a_clipped_view_keeps_its_measurement_and_anchors() {
 }
 
 #[test]
-fn a_rotated_view_gives_no_axis_distance_but_its_anchors() {
+fn an_axis_distance_in_a_rotated_view_is_measured_in_the_turned_view() {
     let result = decode_edited_techdraw(|source| {
         let flat = "<Float value=\"0.0000000000000000\"/>";
         assert!(source.contains(flat));
         source.replace(flat, "<Float value=\"30.0000000000000000\"/>")
     });
-    assert_eq!(
-        value_and_anchors(result.ir(), "Length"),
-        (None, vec![[-15.0, 5.0], [15.0, 5.0]])
-    );
+    let (value, anchors) = value_and_anchors(result.ir(), "Length");
+    // The 30 mm edge lies along x, so 30 degrees leave 30 cos 30 degrees of it along the page.
+    assert!((value.expect("a distance") - 25.980_762_113_533).abs() < 1.0e-9);
+    assert_eq!(anchors, vec![[-15.0, 5.0], [15.0, 5.0]]);
 }
 
 #[test]

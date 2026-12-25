@@ -223,6 +223,8 @@ pub(crate) enum FreecadLossCode {
     TopologyWireOwnershipRetained,
     /// A face with no boundary wire on a plane, cylinder, or cone is stated partial.
     TopologyFaceBoundaryUnstated,
+    /// A face with no surface and no triangulation has no carrier and is not stated.
+    TopologyFaceSurfaceUnstated,
     /// A face whose every boundary wire runs one seam edge out and back on one
     /// parameter-space curve encloses no area; the face is kept as stored.
     TopologyZeroAreaSeamFace,
@@ -268,6 +270,12 @@ pub(crate) enum FreecadLossCode {
     /// The stored outline of a text that a step takes as its profile does not
     /// make a sketch; the text keeps its native kind.
     DesignTextOutlineUnstated,
+    /// A filled Draft object that a step takes as its profile is a sketch of
+    /// the curves of its stored outline, which do not follow its values.
+    DesignDraftOutlineAsCurves,
+    /// The stored outline of a filled Draft object that a step takes as its
+    /// profile does not make a sketch; the object keeps its native kind.
+    DesignDraftOutlineUnstated,
     /// A manufacturing operand is stored and no process field states it.
     ProcessOperandNotTransferred,
 }
@@ -381,6 +389,7 @@ impl FreecadLossCode {
             }
             Self::TopologyFreeVertexIncidenceRetained => "topology.free-vertex-incidence-retained",
             Self::TopologyFaceBoundaryUnstated => "topology.face-boundary-unstated",
+            Self::TopologyFaceSurfaceUnstated => "topology.face-surface-unstated",
             Self::TopologyZeroAreaSeamFace => "topology.zero-area-seam-face",
             Self::TopologyRecordRepeated => "topology.record-repeated",
             Self::ProgramVersionNoncanonical => "metadata.program-version-noncanonical",
@@ -398,6 +407,8 @@ impl FreecadLossCode {
             Self::DesignSketchLocusAssumed => "design.sketch-locus-assumed",
             Self::DesignTextOutlineAsCurves => "design.text-outline-as-curves",
             Self::DesignTextOutlineUnstated => "design.text-outline-unstated",
+            Self::DesignDraftOutlineAsCurves => "design.draft-outline-as-curves",
+            Self::DesignDraftOutlineUnstated => "design.draft-outline-unstated",
             Self::ProcessOperandNotTransferred => "process.operand-not-transferred",
         }
     }
@@ -489,6 +500,7 @@ impl FreecadLossCode {
             | Self::TopologyNonBoundaryIncidenceRetained
             | Self::TopologyFreeVertexIncidenceRetained
             | Self::TopologyFaceBoundaryUnstated
+            | Self::TopologyFaceSurfaceUnstated
             | Self::TopologyZeroAreaSeamFace
             | Self::TopologyRecordRepeated
             | Self::ProgramVersionNoncanonical
@@ -506,6 +518,8 @@ impl FreecadLossCode {
             | Self::DesignSketchLocusAssumed
             | Self::DesignTextOutlineAsCurves
             | Self::DesignTextOutlineUnstated
+            | Self::DesignDraftOutlineAsCurves
+            | Self::DesignDraftOutlineUnstated
             | Self::ProcessOperandNotTransferred => Severity::Warning,
         }
     }
@@ -585,7 +599,9 @@ impl FreecadLossCode {
             | Self::TopologyNonBoundaryIncidenceRetained
             | Self::TopologyFreeVertexIncidenceRetained
             | Self::TopologyRecordRepeated => LossTaxonomy::RecordNotTyped,
-            Self::TopologyFaceBoundaryUnstated => LossTaxonomy::TopologyNotTransferred,
+            Self::TopologyFaceBoundaryUnstated | Self::TopologyFaceSurfaceUnstated => {
+                LossTaxonomy::TopologyNotTransferred
+            }
             Self::TopologyZeroAreaSeamFace => LossTaxonomy::DecodeDiagnostic,
             Self::AppearanceTopologyColorCountMismatch
             | Self::AppearancePrimitiveSizeNotTransferred
@@ -609,7 +625,9 @@ impl FreecadLossCode {
             | Self::DesignSketchLocusUnplaced
             | Self::DesignSketchLocusAssumed
             | Self::DesignTextOutlineAsCurves
-            | Self::DesignTextOutlineUnstated => LossTaxonomy::FeatureHistoryRetained,
+            | Self::DesignTextOutlineUnstated
+            | Self::DesignDraftOutlineAsCurves
+            | Self::DesignDraftOutlineUnstated => LossTaxonomy::FeatureHistoryRetained,
             Self::ProcessOperandNotTransferred => LossTaxonomy::RecordNotTyped,
             Self::AssemblyPlacementAliasNoncanonical => LossTaxonomy::NoncanonicalSourceSyntax,
             Self::SourceDialectUnverified => LossTaxonomy::SourceDialectUnverified,
@@ -744,6 +762,7 @@ mod tests {
                 "topology.free-vertex-incidence-retained",
                 "topology.wire-ownership-retained",
                 "topology.face-boundary-unstated",
+                "topology.face-surface-unstated",
                 "topology.zero-area-seam-face",
                 "topology.record-repeated",
                 "metadata.program-version-noncanonical",
@@ -761,6 +780,8 @@ mod tests {
                 "design.sketch-locus-assumed",
                 "design.text-outline-as-curves",
                 "design.text-outline-unstated",
+                "design.draft-outline-as-curves",
+                "design.draft-outline-unstated",
                 "process.operand-not-transferred",
             ]
         );

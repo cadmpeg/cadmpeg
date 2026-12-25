@@ -1496,14 +1496,9 @@ pub(crate) fn flagged_base_feature_body_entities(
     let records = crate::metastream::IndexedRecordOffsets::build(bytes);
     let mut entities = std::collections::HashSet::new();
     for header in super::parameter_scope::parameter_scope_candidate_headers(bytes, &records)? {
-        let type_guid = header
-            .class_tag
-            .as_str()
-            .parse::<usize>()
-            .ok()
-            .and_then(|tag| tag.checked_sub(256))
-            .and_then(|ordinal| metadata.types.get(ordinal))
-            .map(|row| row.type_guid.as_str());
+        let type_guid = metadata
+            .tagged_type(header.class_tag.as_str())
+            .map(|(_, row)| row.type_guid.as_str());
         let Some(scope) = super::parameter_scope::parse_parameter_scope_with_type_guid(
             bytes,
             &records,

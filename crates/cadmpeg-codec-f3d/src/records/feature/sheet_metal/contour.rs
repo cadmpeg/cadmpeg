@@ -81,8 +81,23 @@ pub(crate) struct DesignContourCurrentFrame {
     )]
     pub(crate) against_owner: Option<Located<u32>>,
     pub(crate) profile_group: Located<u32>,
+    /// The curves of the profile in picked order. Empty where they do not read.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) profile_curves: Vec<DesignContourCurve>,
     /// Whether the scope owns the record that binds a bend radius of its own.
     pub(crate) bend_radius_override: bool,
+}
+
+/// A sketch curve that the profile of a contour flange names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct DesignContourCurve {
+    /// The curve-identity record.
+    pub(crate) record_index: u32,
+    /// The entity container of the sketch.
+    pub(crate) sketch: u64,
+    /// The primary identity of the curve in that sketch.
+    pub(crate) curve: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -135,7 +150,6 @@ cadmpeg_core::named_optional_field!(deserialize_rule, DesignContourRule, "rule")
 cadmpeg_core::named_optional_field!(deserialize_current, DesignContourCurrentFrame, "current");
 cadmpeg_core::named_optional_field!(deserialize_against_owner, Located<u32>, "against_owner");
 cadmpeg_core::named_optional_field!(deserialize_direction, Located<NonzeroVector3>, "direction");
-rewrite_native_scalar!(DesignContourFlangeOperation);
 
 impl DesignContourFlangeOperation {
     pub(crate) fn valid_for_scope(

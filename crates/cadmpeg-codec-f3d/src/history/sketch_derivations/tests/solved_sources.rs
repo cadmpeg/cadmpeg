@@ -92,6 +92,7 @@ fn hit(slot: i64) -> SourceHit {
         entity_kind: SketchDerivationEntityKind::Face,
         state_id: 1,
         slot,
+        every_name: false,
     }
 }
 

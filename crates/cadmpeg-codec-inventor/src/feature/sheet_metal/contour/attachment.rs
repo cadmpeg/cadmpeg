@@ -53,7 +53,7 @@ pub(super) fn read(
     else {
         return Ok(resolved);
     };
-    let Some(archive) = chain.archive() else {
+    let Some(stream) = chain.stream() else {
         return Ok(resolved);
     };
     let properties = unique_index(inventory.properties.iter().map(|property| {
@@ -88,7 +88,8 @@ pub(super) fn read(
         if !work.charge_by(work_units(versions.len())) {
             return Err(Cut::Bounded);
         }
-        let Some(table) = materialize_record_table(versions, |revision| archive.get(&revision))
+        let Some(table) =
+            materialize_record_table(versions, |revision| stream.archive.get(&revision))
         else {
             return Ok(());
         };
@@ -97,11 +98,12 @@ pub(super) fn read(
             let Some(selectors) = selectors.get(token) else {
                 continue;
             };
-            let selected = match historical::selected(ctx, &table, selectors, schema) {
-                Ok(selected) => selected,
-                Err(error @ CodecError::ResourceLimit(_)) => return Err(error.into()),
-                Err(_) => continue,
-            };
+            let selected =
+                match historical::selected(ctx, &table, stream.subtypes, selectors, schema) {
+                    Ok(selected) => selected,
+                    Err(error @ CodecError::ResourceLimit(_)) => return Err(error.into()),
+                    Err(_) => continue,
+                };
             let Some(mut attachment) = attachment_edges(
                 plate,
                 |reference| {

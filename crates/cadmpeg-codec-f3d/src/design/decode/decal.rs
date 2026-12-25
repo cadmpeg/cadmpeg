@@ -5,7 +5,7 @@ use crate::bytes::lp_ascii_filtered_view;
 use crate::bytes::lp_utf16_bounded;
 use crate::bytes::{typed_local_reference, TYPED_LOCAL_REFERENCE_LEN};
 use crate::container::ContainerScan;
-use crate::design::decode::image::{embedded_image_asset, image_media_type};
+use crate::design::decode::image::embedded_image_asset;
 use crate::design::decode::meta::stream_types_by_class_tag;
 use crate::design::decode::scopes::shared_frames::marked_record_reference;
 use crate::design::decode::scopes::shared_frames::MARKED_REFERENCE_LEN;
@@ -114,7 +114,8 @@ fn unresolved_image_asset(name: Option<&str>, native: &str) -> Result<Asset, Cod
     Asset::try_new(
         ids::neutral_asset_id(native),
         name.map(str::to_owned),
-        name.and_then(image_media_type),
+        name.and_then(cadmpeg_ir::assets::image_media_type)
+            .map(str::to_owned),
         AssetContent::External {
             uri: cadmpeg_core::text::NonBlankString::new(native).ok_or_else(|| {
                 CodecError::Malformed("Decal source identity must be nonempty".into())

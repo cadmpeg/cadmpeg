@@ -623,8 +623,7 @@ fn cosmetic_thread_parameter_shape(feature: &crate::records::Feature) -> bool {
             .keys()
             .all(|name| matches!(name.as_str(), "D1" | "D2"))
         && feature.parameters.get("D2").is_some_and(|expression| {
-            let expression = expression.trim();
-            expression.starts_with("<MOD-DIAM>") || expression.starts_with("&lt;MOD-DIAM&gt;")
+            crate::history::literals::strip_diameter_modifier(expression).is_some()
         })
 }
 

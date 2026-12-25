@@ -268,7 +268,7 @@ fn a_feature_of_a_component_without_a_naming_space_does_not_take_the_bound_one()
             StoredOwner::Unbound(31),
             true,
             Some(&record),
-            Some(F3dLossCode::ScopeOwnerKindAssumed),
+            None,
         ),
         (
             DesignFeatureKind::Extrude,
@@ -721,16 +721,14 @@ fn a_feature_of_consumed_bodies_belongs_to_the_definition_that_owns_their_histor
     assert!(changed(&document, &[20], &[20], HOLDER).is_empty());
 }
 /// The owner that a scope names outranks the owner of the history that the
-/// feature changes. A kind without a settled owner is charged where they differ.
+/// feature changes, for every kind.
 #[test]
 fn a_stated_owner_outranks_the_owner_of_a_changed_history() {
-    let assumed = F3dLossCode::ScopeOwnerKindAssumed.kind();
-    for (kind, holder, output, codes) in [
-        (DesignFeatureKind::Extrude, 1, false, vec![]),
-        (DesignFeatureKind::Web, 1, false, vec![assumed]),
-        (DesignFeatureKind::Web, 0, false, vec![]),
-        // The outputs of a feature decide where it has some.
-        (DesignFeatureKind::Web, 1, true, vec![]),
+    for (kind, holder, output) in [
+        (DesignFeatureKind::Extrude, 1, false),
+        (DesignFeatureKind::Web, 1, false),
+        (DesignFeatureKind::Web, 0, false),
+        (DesignFeatureKind::Web, 1, true),
     ] {
         let mut document = Document::new([(20, kind.clone())]);
         if output {
@@ -746,8 +744,7 @@ fn a_stated_owner_outranks_the_owner_of_a_changed_history() {
         };
         document.changed.insert(id, holder);
         assert_eq!(document.owner(20), Some(0), "{kind:?}");
-        let losses = document.read().1;
-        assert_eq!(crate::test_support::loss_codes(&losses), codes, "{kind:?}");
+        assert!(document.read().1.is_empty(), "{kind:?}");
     }
 }
 /// A history state of `id` with no link metadata; the fixture links its

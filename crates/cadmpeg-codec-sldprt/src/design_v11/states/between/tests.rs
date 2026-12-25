@@ -330,6 +330,7 @@ fn joined(features: &[Feature], histories: &[FeatureHistory], records: &[MarkRec
         &MarkChain {
             current: C.identifier,
             main: vec![C.identifier, B.identifier, A.identifier],
+            broken: None,
         },
         records,
         NAMES,
@@ -343,6 +344,7 @@ fn a_configuration_selects_which_features_hold_states() {
     let chain = MarkChain {
         current: C.identifier,
         main: vec![C.identifier, B.identifier, A.identifier],
+        broken: None,
     };
     let suppressed = FeatureIndex::new(&features, &histories)
         .with_stateless(vec![false, true, false])
@@ -504,6 +506,7 @@ fn join_threaded(
         &MarkChain {
             current: C.identifier,
             main,
+            broken: None,
         },
         &[(25, marks[0]), (35, marks[1])].map(|(at, mark)| MarkRecord {
             at,
@@ -558,6 +561,7 @@ fn a_duplicate_id_shared_with_current_never_joins_an_earlier_state() {
         &MarkChain {
             current: C.identifier,
             main: vec![C.identifier, C.identifier, A.identifier],
+            broken: None,
         },
         &records,
         NAMES,
@@ -739,6 +743,7 @@ fn long_line() -> (Vec<u8>, Vec<Feature>, Joined) {
     let chain = MarkChain {
         current: marks[0].identifier,
         main: marks.iter().map(|m| m.identifier).collect(),
+        broken: None,
     };
     let joined = FeatureIndex::new(&features, std::slice::from_ref(&history)).join_objects(
         &chain,
@@ -1068,6 +1073,7 @@ fn check_replay_with_held_head(
     let chain = MarkChain {
         current: marks[0].identifier,
         main: marks.iter().map(|m| m.identifier).collect(),
+        broken: None,
     };
     let mut serial_joined = FeatureIndex::new(&features, std::slice::from_ref(&history))
         .join_objects(&chain, &mark_records, name_records.clone());

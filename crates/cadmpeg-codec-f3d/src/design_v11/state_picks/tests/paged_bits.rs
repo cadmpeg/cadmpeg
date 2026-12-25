@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use super::super::{
     EntityKind, EntityPool, FastMap, FastSet, LiveState, PagedBits, ScopeStates, TopoIndex,
+    TopoLayer,
 };
 use super::*;
 
@@ -119,10 +120,10 @@ fn entity_pool_slot_index_matches_brute_force_scan() {
     let vertex_idx = pool.intern_vertex(&vertex_id);
     Arc::make_mut(&mut state_a.vertices).insert(vertex_idx);
 
-    let empty_topology = Topology::default();
+    let empty_layer = TopoLayer::default();
     let states = ScopeStates {
         pool,
-        topo: TopoIndex::new(&empty_topology, None),
+        topo: TopoIndex::new(&empty_layer),
         owned_features: FastSet::default(),
         entering: FastMap::default(),
         rollbacks: FastMap::default(),

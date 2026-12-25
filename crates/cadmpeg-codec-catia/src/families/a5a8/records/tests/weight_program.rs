@@ -38,7 +38,65 @@ fn rational_rows_combine_partial_mirrors_leading_repeats_and_row_copies() {
             1.2, 0.6, 0.95, 1.05, 1.4, 1.2, 0.8,
         ]
     );
-    assert!(!inferred);
+    assert!(inferred);
+}
+
+#[test]
+fn only_a_row_control_without_a_stated_meaning_charges_the_assumption() {
+    let mut literal = vec![0x00];
+    literal.extend([1.0, 0.8, 0.6, 0.9, 1.2, 1.0].into_iter().flat_map(le_f64));
+    literal.push(0x02);
+    let mut partial = vec![0x01, 0x01, 0x00];
+    partial.extend([1.0, 0.8, 0.6, 0.9, 1.2].into_iter().flat_map(le_f64));
+    partial.push(0x02);
+    let mut repeated = vec![0x05, 0x00, 0x00, 0x05, 0x00];
+    repeated.extend(le_f64(1.0));
+    repeated.push(0x02);
+    for (program, assumed) in [(literal, false), (partial, true), (repeated, true)] {
+        let bytes = surface_with_six_weight_columns(&program);
+        let mut refusal = crate::nurbs::LaneRefusals::new();
+        let surfaces = super::super::a5_surfaces(&bytes, &mut refusal).expect("surface decode");
+        assert_eq!(surfaces.len(), 1);
+        assert_eq!(
+            (
+                surfaces[0].geometry.u_count(),
+                surfaces[0].geometry.v_count()
+            ),
+            (2, 6)
+        );
+        let codes = refusal
+            .take_notes()
+            .into_iter()
+            .map(|note| note.code)
+            .collect::<Vec<_>>();
+        let assumption = crate::loss::CatiaLossCode::GeometrySurfaceWeightsInferred.kind();
+        assert_eq!(
+            codes,
+            assumed
+                .then_some(assumption)
+                .into_iter()
+                .collect::<Vec<_>>()
+        );
+    }
+}
+
+fn surface_with_six_weight_columns(program: &[u8]) -> Vec<u8> {
+    let mut bytes = vec![0xa5, 0x03, 0x34, 0, 0, 0, 0, 0];
+    for degree in [0x05, 0x15] {
+        bytes.extend([degree, 0x09, 0x0c]);
+        bytes.extend([0.0, 1.0].into_iter().flat_map(le_f64));
+    }
+    bytes.push(0x05);
+    for u in [0.0, 1.0] {
+        for v in [0.0, 1.0, 2.0, 3.0, 4.0, 5.0] {
+            bytes.extend([u, v, 0.0].into_iter().flat_map(le_f64));
+        }
+    }
+    bytes.extend(program);
+    bytes.extend(a5_surface_tail());
+    let length = u32::try_from(bytes.len() - 8).expect("short surface frame");
+    bytes[3..7].copy_from_slice(&length.to_le_bytes());
+    bytes
 }
 
 #[test]

@@ -2,6 +2,7 @@
 //! Feature-output lineage from operation body-write frames.
 
 use crate::native::attach::merge_operation_body_outputs;
+use crate::native::attach::operation_body_identity_outputs;
 use crate::native::attach::operation_body_write_result_group_members;
 use crate::native::attach::BodyId;
 use crate::native::parasolid::group_member::{GroupMemberTarget, GroupNodeFamily};
@@ -19,6 +20,42 @@ fn body_write(group: u8, image: u8) -> Vec<u8> {
     ]
 }
 
+fn body_identity_use(
+    id: &str,
+    write: &str,
+    binding: &str,
+) -> crate::native::features::FeatureOperationBodyIdentitySegmentUse {
+    crate::native::features::FeatureOperationBodyIdentitySegmentUse {
+        id: id.into(),
+        operation_body_write: write.into(),
+        body_identity: 17,
+        segment_body_binding: binding.into(),
+    }
+}
+
+#[test]
+fn disagreeing_identity_uses_do_not_assign_an_output() {
+    let uses = [
+        body_identity_use("use-a", "write", "binding-a"),
+        body_identity_use("use-b", "write", "binding-b"),
+        body_identity_use("use-c", "write", "binding-a"),
+    ];
+    let body = |name: &str| BodyId::mint(format!("test:model:entity#{name}")).expect("identity");
+    let bodies = BTreeMap::from([
+        ("binding-a", vec![body("body-a")]),
+        ("binding-b", vec![body("body-b")]),
+    ]);
+    let mut outputs = BTreeMap::new();
+    let mut conflicts = BTreeSet::new();
+    merge_operation_body_outputs(
+        &mut outputs,
+        &mut conflicts,
+        operation_body_identity_outputs(&uses, &bodies),
+    );
+    assert!(outputs.is_empty());
+    assert_eq!(conflicts, BTreeSet::from(["write"]));
+}
+
 #[test]
 fn conflicting_body_output_witnesses_remain_unresolved() {
     ({
@@ -31,7 +68,7 @@ fn conflicting_body_output_witnesses_remain_unresolved() {
         merge_operation_body_outputs(
             &mut outputs,
             &mut conflicts,
-            &BTreeMap::from([(
+            BTreeMap::from([(
                 "write",
                 BodyId::mint("test:model:entity#body-b").expect("identity grammar"),
             )]),
@@ -39,7 +76,7 @@ fn conflicting_body_output_witnesses_remain_unresolved() {
         merge_operation_body_outputs(
             &mut outputs,
             &mut conflicts,
-            &BTreeMap::from([(
+            BTreeMap::from([(
                 "write",
                 BodyId::mint("test:model:entity#body-a").expect("identity grammar"),
             )]),

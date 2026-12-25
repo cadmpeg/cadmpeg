@@ -350,8 +350,14 @@ fn malformed_stored_dependency_queries_refuse_construction() {
 }
 
 #[test]
-fn through_bores_with_unread_finite_thread_depths_stay_native() {
-    for invalid in [Value::Null, json!("unsupported(1 mm)")] {
+fn through_bores_with_unread_finite_thread_depths_name_a_loss() {
+    for (invalid, code) in [
+        (Value::Null, "onshape/history.design-operation-unresolved"),
+        (
+            json!("unsupported(1 mm)"),
+            "onshape/parameter.expression-text",
+        ),
+    ] {
         let bytes = edit(&fixture("hole-forms"), |path, response| {
             if path.ends_with("features.json") {
                 let hole = &mut response["features"][5];
@@ -360,7 +366,13 @@ fn through_bores_with_unread_finite_thread_depths_stay_native() {
             }
         });
         let result = decode(&bytes);
-        history_unsupported(&result);
+        let losses = &result.report().losses;
+        assert!(
+            losses
+                .iter()
+                .any(|loss| loss.code.to_string() == code && loss.message.contains("tappedDepth")),
+            "{invalid}: {losses:?}"
+        );
         validate(result);
     }
 }

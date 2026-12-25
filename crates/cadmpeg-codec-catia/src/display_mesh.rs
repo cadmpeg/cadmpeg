@@ -13,18 +13,20 @@ use cadmpeg_ir::geometry::{
 use cadmpeg_ir::ids::{BodyId, FaceId};
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::PositiveLength;
-use cadmpeg_ir::tessellation::{
-    Meshed, Tessellation, TessellationId, TessellationMesh, TessellationTriangleGroup,
-};
+use cadmpeg_ir::tessellation::{Meshed, Tessellation};
 
 use crate::face_family::{FaceFamilies, FaceFamily, FaceGroup};
 use crate::families::standard::fbb::{parse_edge_tables, parse_trim_chain, parse_vertex_table};
 use crate::families::standard::point_run::{self, parse_count, Plane};
 use crate::families::standard::topology::{EdgeRow, TrimRecord};
 use crate::families::standard::trim_packet::{handle_width, read_handle};
+use crate::grouped_mesh::{grouped_mesh, GroupedMesh, MeshPacket};
 use crate::layout::fbb_face_row;
 use crate::loss::CatiaLossCode;
-use crate::visualization_table::{CoordinateTables, VisualizationTable, VisualizationTables};
+use crate::places::first_by_id;
+use crate::visualization_table::{
+    coordinate, CoordinateTables, VisualizationTable, VisualizationTables,
+};
 
 /// The trim triangles and edge rows of one face run.
 struct FaceRun {
@@ -473,10 +475,7 @@ fn addressed_faces(
 
 impl Coordinates<'_> {
     fn lookup(&self, handle: u32) -> Option<[f64; 3]> {
-        let Ok(index) = usize::try_from(handle) else {
-            return None;
-        };
-        self.table.get(index).map(|point| point.map(f64::from))
+        coordinate(self.table, handle)
     }
 }
 
@@ -581,17 +580,6 @@ impl<'a> TopologyIndex<'a> {
         }
         Some(found)
     }
-}
-
-fn first_by_id<'a, K, V>(items: impl Iterator<Item = (&'a K, &'a V)>) -> HashMap<&'a K, &'a V>
-where
-    K: Eq + std::hash::Hash,
-{
-    let mut index = HashMap::new();
-    for (id, item) in items {
-        index.entry(id).or_insert(item);
-    }
-    index
 }
 
 fn face_owners(
@@ -993,123 +981,46 @@ fn tessellation_from_faces(
     run: &FaceRun,
     coordinates: &Coordinates<'_>,
 ) -> Option<Tessellation> {
-    let mut handles = BTreeSet::new();
-    for face in faces {
-        for triangle in &face.triangles {
-            if distinct_handles(triangle) {
-                handles.extend(triangle.iter().copied());
-            }
-        }
-    }
+    let packets: Vec<_> = faces
+        .iter()
+        .map(|face| MeshPacket {
+            ordinal: face.ordinal,
+            face: face.face.clone(),
+            triangles: &face.triangles,
+        })
+        .collect();
     // An edge row that touches this piece keeps its interior samples, which
     // no triangle need use.
-    let mut samples = Vec::new();
-    for row in &run.edges {
-        if row.iter().any(|handle| handles.contains(handle)) {
-            samples.extend(
-                row.iter()
-                    .copied()
-                    .filter(|handle| coordinates.lookup(*handle).is_some()),
-            );
-        }
-    }
-    handles.extend(samples);
-    let mut index_of = BTreeMap::new();
-    let mut order = Vec::new();
-    for handle in handles {
-        let Ok(index) = u32::try_from(order.len()) else {
-            return None;
-        };
-        index_of.insert(handle, index);
-        order.push(handle);
-    }
-    if order.is_empty() {
-        return None;
-    }
-    let mut positions = Vec::new();
-    for handle in &order {
-        let point = coordinates.lookup(*handle)?;
-        if !point.iter().copied().all(f64::is_finite) {
-            return None;
-        }
-        positions.push(Point3::new(point[0], point[1], point[2]));
-    }
-    let mut triangles = Vec::new();
-    let mut groups = Vec::new();
-    for face in faces {
-        let start = triangles.len();
-        for triple in &face.triangles {
-            if !distinct_handles(triple) {
-                continue;
-            }
-            triangles.push([
-                *index_of.get(&triple[0])?,
-                *index_of.get(&triple[1])?,
-                *index_of.get(&triple[2])?,
-            ]);
-        }
-        if triangles.len() == start {
-            continue;
-        }
-        let mut ordinals = Vec::new();
-        for index in start..triangles.len() {
-            let Ok(ordinal) = u32::try_from(index) else {
-                return None;
-            };
-            ordinals.push(ordinal);
-        }
-        let mut group = TessellationTriangleGroup::new(Some(face.ordinal.to_string()), ordinals);
-        if let Some(face_id) = &face.face {
-            group = group.with_face(face_id.clone());
-        }
-        groups.push(group);
-    }
-    if triangles.is_empty() {
-        return None;
-    }
-    let body = shared_body(faces);
-    let keyed = body.is_some() && groups.iter().all(|group| group.face.is_some());
-    if !keyed {
+    let samples = |handles: &BTreeSet<u32>| {
+        let touching = run.edges.iter();
+        touching
+            .filter(|row| row.iter().any(|handle| handles.contains(handle)))
+            .flat_map(|row| row.iter().copied())
+            .filter(|handle| coordinates.lookup(*handle).is_some())
+            .collect()
+    };
+    let GroupedMesh {
+        mut tessellation,
+        vertex_of,
+    } = grouped_mesh(
+        format!("catia:standard:tessellation#{label}"),
+        &packets,
+        samples,
+        |handle| coordinates.lookup(handle),
+        run.sag,
+    )?;
+    let mut groups = tessellation.triangle_groups().to_vec();
+    let covered = groups.iter().map(|group| group.face.clone());
+    if let Some((body, faces)) = shared_body(faces).zip(covered.collect()) {
+        tessellation = tessellation.with_of(Meshed::Body { body, faces });
+    } else {
         for group in &mut groups {
             group.face = None;
         }
+        tessellation = tessellation.with_triangle_groups(groups).ok()?;
     }
-    let of = if keyed {
-        let body = body?;
-        let covered = groups
-            .iter()
-            .filter_map(|group| group.face.clone())
-            .collect();
-        Meshed::Body {
-            body,
-            faces: covered,
-        }
-    } else {
-        Meshed::Unresolved
-    };
-    let feature = feature_edges(&run.edges, &index_of);
-    let Ok(mesh) = TessellationMesh::from_list_lanes(positions, triangles, None) else {
-        return None;
-    };
-    let Ok(id) = TessellationId::mint(format!("catia:standard:tessellation#{label}")) else {
-        return None;
-    };
-    let Ok(tessellation) = Tessellation::new(id, mesh, Vec::new()) else {
-        return None;
-    };
-    let Ok(tessellation) = tessellation.with_of(of).with_triangle_groups(groups) else {
-        return None;
-    };
-    let Ok(tessellation) = tessellation.with_feature_edges(feature) else {
-        return None;
-    };
-    tessellation
-        .with_chordal_deflection(run.sag.map(f64::from))
-        .ok()
-}
-
-const fn distinct_handles(triangle: &[u32; 3]) -> bool {
-    triangle[0] != triangle[1] && triangle[1] != triangle[2] && triangle[0] != triangle[2]
+    let feature = feature_edges(&run.edges, &vertex_of);
+    tessellation.with_feature_edges(feature).ok()
 }
 
 fn shared_body(faces: &[EmittedFace]) -> Option<BodyId> {

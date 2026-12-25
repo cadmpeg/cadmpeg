@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Authored scope ordinals, the scope history graph and parameter-scope order.
 
+use crate::design::feature_project::linked_items;
 use crate::design::feature_project::reverse_normal;
 use crate::design::feature_project::thread_companions;
 
@@ -17,6 +18,39 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 pub(crate) struct ScopeOrder<'a> {
     pub(crate) positions: HashMap<(&'a str, u32), u64>,
     pub(crate) datum_envelopes: HashMap<(&'a str, u32), u32>,
+    /// The position of the timeline item of each record of the timeline run:
+    /// that of an item itself, also of one without a scope, and that of its
+    /// item for a linked scope that stands after the item.
+    pub(crate) items: HashMap<(&'a str, u64), u64>,
+    /// The timeline item of each linked scope that repeats the operation of
+    /// the item in another component.
+    pub(crate) leaders: HashMap<(&'a str, u32), u32>,
+}
+
+impl ScopeOrder<'_> {
+    /// The position of the timeline item that `record` is or belongs to.
+    pub(crate) fn item_position(&self, stream: &str, record: u32) -> Option<u64> {
+        let own = *self.positions.get(&(stream, record))?;
+        let item = self.items.get(&(stream, u64::from(record))).copied();
+        Some(item.unwrap_or(own))
+    }
+
+    /// Whether `record` stands at the position of a timeline item. A linked
+    /// scope stands after its item.
+    pub(crate) fn is_item(&self, stream: &str, record: u32) -> bool {
+        let own = self.positions.get(&(stream, record)).copied();
+        own.is_some() && own == self.item_position(stream, record)
+    }
+}
+
+/// The authored positions of the records of a timeline run.
+#[derive(Default)]
+pub(crate) struct TimelineRun {
+    pub(crate) ordinals: HashMap<u64, u64>,
+    /// The position of the item of each record.
+    pub(crate) items: HashMap<u64, u64>,
+    /// The item of each linked scope that repeats its operation.
+    pub(crate) leaders: HashMap<u32, u32>,
 }
 
 /// Authored scope ordinals evaluated independently for every Design stream.
@@ -186,6 +220,8 @@ pub(crate) fn authored_scope_ordinals_for_stream<'a>(
         return Ok(ScopeOrder {
             positions: out,
             datum_envelopes,
+            leaders: HashMap::new(),
+            items: HashMap::new(),
         });
     }
 
@@ -212,7 +248,11 @@ pub(crate) fn authored_scope_ordinals_for_stream<'a>(
     for timeline in stream_timelines {
         items.extend(timeline.frame().items().iter().map(|item| item.value));
     }
-    let item_ordinals = timeline_item_ordinals(scopes, &scopes_by_record, &items)?;
+    let TimelineRun {
+        ordinals: item_ordinals,
+        items: mut item_positions,
+        leaders,
+    } = timeline_item_ordinals(scopes, &scopes_by_record, &items)?;
     for scope in scopes {
         if let Some(ordinal) = item_ordinals.get(&u64::from(scope.record_index)).copied() {
             // discarded-value: each scope is visited once in this stream.
@@ -263,44 +303,72 @@ pub(crate) fn authored_scope_ordinals_for_stream<'a>(
             ));
         }
     }
-    thread_companions::insert_positions(stream, &scopes_by_record, &mut out)?;
+    thread_companions::insert_positions(stream, &scopes_by_record, &mut out, &mut item_positions)?;
     Ok(ScopeOrder {
         positions: out,
         datum_envelopes,
+        leaders: leaders
+            .into_iter()
+            .map(|(record, item)| ((stream, record), item))
+            .collect(),
+        items: item_positions
+            .into_iter()
+            .map(|(record, position)| ((stream, record), position))
+            .collect(),
     })
 }
 
 /// The authored position of every record of a Design stream's timeline run:
-/// each item in run order, a reverse-normal linked scope that is no item
-/// directly after the item that links it. `items` are the item records of the
+/// each item in run order, and directly after it the linked scopes that are
+/// features of their own and no items. `items` are the item records of the
 /// stream's timelines in order.
 pub(crate) fn timeline_item_ordinals(
     scopes: &[&DesignParameterScope],
     scopes_by_record: &HashMap<u32, &DesignParameterScope>,
     items: &[u64],
-) -> Result<HashMap<u64, u64>, CodecError> {
+) -> Result<TimelineRun, CodecError> {
     let mut linked_scopes = reverse_normal::linked_scopes_outside(scopes, items);
     let shared_links = reverse_normal::shared_timeline_links(scopes_by_record, items);
+    let listed = items.iter().copied().collect::<HashSet<_>>();
+    let mut leaders = HashMap::<u32, u32>::new();
     let mut item_ordinals = HashMap::<u64, u64>::new();
+    let mut item_positions = HashMap::<u64, u64>::new();
     let mut next_ordinal = 0_u64;
     for &item in items {
-        let followers = u32::try_from(item)
+        let scope = u32::try_from(item)
             .ok()
-            .and_then(|record| scopes_by_record.get(&record))
+            .and_then(|record| scopes_by_record.get(&record));
+        let mut followers = scope
             .and_then(|scope| reverse_normal::timeline_link(scope))
             .filter(|link| !shared_links.contains(link))
             .and_then(|link| linked_scopes.remove(link))
             .unwrap_or_default();
+        if let Some(scope) = scope {
+            for record in linked_items::followers(scope, scopes_by_record) {
+                if !listed.contains(&u64::from(record)) && !leaders.contains_key(&record) {
+                    // discarded-value: the guard admits an unseen record.
+                    let _ = leaders.insert(record, scope.record_index);
+                    followers.push(u64::from(record));
+                }
+            }
+        }
+        let position = next_ordinal;
         for record in std::iter::once(item).chain(followers) {
             if item_ordinals.insert(record, next_ordinal).is_some() {
                 return Err(CodecError::Malformed(
                     "Design timeline item identity is not unique".into(),
                 ));
             }
+            // discarded-value: the guard above admits each record once.
+            let _ = item_positions.insert(record, position);
             next_ordinal = next_ordinal.checked_add(1).ok_or_else(|| {
                 CodecError::Malformed("Design feature ordinal exceeds u64".into())
             })?;
         }
     }
-    Ok(item_ordinals)
+    Ok(TimelineRun {
+        ordinals: item_ordinals,
+        items: item_positions,
+        leaders,
+    })
 }

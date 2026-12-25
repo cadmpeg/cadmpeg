@@ -17,8 +17,8 @@ use cadmpeg_ir::CadIr;
 use crate::loss::IgesLossCode;
 use crate::parameter::{ParameterRecord, Token, TokenValue};
 use crate::test_support::test_drawing_and_trimming::{
-    inverted_sectioned_area_file, out_of_table_sectioned_area_pattern_file,
-    symbol_and_sectioned_area_file,
+    dimension_forms_file_with_note_form, inverted_sectioned_area_file,
+    out_of_table_sectioned_area_pattern_file, symbol_and_sectioned_area_file,
 };
 use crate::test_support::test_owned::{owned_test_file_with_global, OwnedTestEntity};
 use crate::test_support::test_solids_and_structure::test_annotation_variants::out_of_table_annotation_font_values_file;
@@ -489,6 +489,24 @@ fn leader_entry(form: i64) -> DirectoryEntry {
         status: SourceStatus::from_codes([0, 0, 1, 0]),
         form,
         ..directory_target(1, 214)
+    }
+}
+
+#[test]
+fn a_dimension_record_links_a_note_of_each_admitted_form() {
+    for form in [0, 6, 7, 8] {
+        let result = decode(dimension_forms_file_with_note_form(form));
+        let annotations =
+            &result.ir().native.namespace_any("iges").unwrap().arenas()["annotations"];
+        let mut dimensions = 0;
+        for annotation in annotations {
+            let fields = annotation.fields().unwrap();
+            if fields["kind"].as_str().unwrap().ends_with("_dimension") {
+                assert_eq!(fields["note"], "iges:presentation:annotation#D1", "{form}");
+                dimensions += 1;
+            }
+        }
+        assert_eq!(dimensions, 8);
     }
 }
 

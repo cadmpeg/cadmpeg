@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+use super::curves::curve_record_head;
 use crate::design::sketches::SketchGeometry;
 use crate::design::test_support::project_sketch_design;
 use crate::test_support::typed_local_reference;
@@ -14,6 +15,8 @@ use crate::records::sketch_geometry::SketchCurveGeometry;
 use crate::records::sketch_geometry::SketchPoint;
 use crate::records::sketch_placement::DesignSketchPlacement;
 use crate::test_support::indexed_header;
+use crate::test_support::lp_ascii;
+use crate::test_support::push_marked_reference;
 use crate::test_support::write_indexed_header;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::math::Point3;
@@ -421,6 +424,122 @@ fn modern_sketch_nurbs_accepts_spare_array_capacity_and_rejects_short_or_oversiz
     assert!(tested_decode_sketch_nurbs(&oversized, 17).is_none());
 }
 
+fn tested_decode_legacy_sketch_nurbs(
+    payload: &[u8],
+    record_at: usize,
+) -> Option<Result<(SketchCurveGeometry, usize), cadmpeg_core::CodecError>> {
+    crate::design::decode::sketch::decode_legacy_sketch_nurbs(payload, record_at)
+}
+
+/// The head of a reference-run NURBS record 1200: its curve record head and the
+/// paired header of class `paired_tag`.
+fn nurbs_record_head(class_tag: &str, paired_tag: &str) -> Vec<u8> {
+    let mut bytes = curve_record_head(class_tag, 1200, 700);
+    assert_eq!(bytes.len(), 133);
+    bytes.extend_from_slice(&[0xff; 8]);
+    lp_ascii(&mut bytes, paired_tag);
+    bytes.extend_from_slice(&1200u32.to_le_bytes());
+    bytes.extend_from_slice(&[0; 8]);
+    bytes
+}
+
+/// The degree-2 body of a reference-run NURBS record: degree, knot tolerance,
+/// then the knot, weight, and pole arrays, each with capacity 8.
+fn push_nurbs_arrays(bytes: &mut Vec<u8>) {
+    bytes.extend_from_slice(&2u32.to_le_bytes());
+    bytes.extend_from_slice(&[0x95, 0xd6, 0x26, 0xe8, 0x0b, 0x2e, 0x11, 0x3e]);
+    for (values, count) in [
+        (&[0.0f64, 0.0, 0.0, 1.0, 1.0, 1.0][..], 6u32),
+        (&[1.0, 1.0, 1.0], 3),
+        (&[0.0, 0.0, 0.0, 0.5, 0.75, 0.0, 1.0, 0.0, 0.0], 3),
+    ] {
+        bytes.extend_from_slice(&count.to_le_bytes());
+        bytes.extend_from_slice(&8u32.to_le_bytes());
+        bytes.extend_from_slice(&8u32.to_le_bytes());
+        for value in values {
+            bytes.extend_from_slice(&value.to_le_bytes());
+        }
+    }
+}
+
+fn legacy_sketch_nurbs_payload() -> Vec<u8> {
+    let mut bytes = nurbs_record_head("256", "257");
+    bytes.push(1);
+    bytes.extend_from_slice(&1201u32.to_le_bytes());
+    bytes.extend_from_slice(&[0; 10]);
+    bytes.extend_from_slice(&0.000_01f64.to_le_bytes());
+    bytes.extend_from_slice(&0u32.to_le_bytes());
+    bytes.push(0);
+    push_marked_reference(&mut bytes, 1202);
+    push_marked_reference(&mut bytes, 1203);
+    push_marked_reference(&mut bytes, 1204);
+    bytes.extend_from_slice(&[0; 2]);
+    push_nurbs_arrays(&mut bytes);
+    bytes
+}
+
+/// A reference-run NURBS record whose four local references are typed.
+fn typed_reference_run_sketch_nurbs_payload() -> Vec<u8> {
+    const POINT: &str = "C2CEDAE7-1716-47C1-B7B1-07B70081D0FB";
+    let mut bytes = nurbs_record_head("431", "432");
+    push_typed_member_reference(&mut bytes, 1201, POINT);
+    bytes.extend_from_slice(&[0; 4]);
+    bytes.extend_from_slice(&0.000_01f64.to_le_bytes());
+    bytes.extend_from_slice(&[0; 4]);
+    bytes.push(1);
+    for target in [1202, 1203, 1204] {
+        push_typed_member_reference(&mut bytes, target, POINT);
+    }
+    bytes.extend_from_slice(&[1, 0]);
+    push_nurbs_arrays(&mut bytes);
+    bytes
+}
+
+fn push_typed_member_reference(bytes: &mut Vec<u8>, target: u32, guid: &str) {
+    typed_local_reference(bytes, u64::from(target), guid);
+}
+
+/// Version 3 of the nested NURBS class stores no word after the fit tolerance,
+/// in the plain and the typed spelling alike.
+#[test]
+fn reference_run_sketch_nurbs_without_the_word_decodes() {
+    for (stored, word_at) in [
+        (legacy_sketch_nurbs_payload(), 133 + 50),
+        (typed_reference_run_sketch_nurbs_payload(), 133 + 90),
+    ] {
+        let mut bytes = stored.clone();
+        bytes.drain(word_at..word_at + 4);
+        let (geometry, end) = tested_decode_legacy_sketch_nurbs(&bytes, 0)
+            .transpose()
+            .expect("valid source scaling")
+            .expect("NURBS without the word");
+        assert_eq!(end, bytes.len());
+        assert_eq!(
+            Some(geometry),
+            tested_decode_legacy_sketch_nurbs(&stored, 0)
+                .transpose()
+                .expect("valid source scaling")
+                .map(|(geometry, _)| geometry)
+        );
+        let mut other_flag = bytes;
+        other_flag[word_at] = 2;
+        assert!(tested_decode_legacy_sketch_nurbs(&other_flag, 0).is_none());
+    }
+}
+
+/// The fourth plain reference is a u32 record index like the other three.
+#[test]
+fn legacy_sketch_nurbs_admits_a_large_fourth_reference() {
+    let mut bytes = legacy_sketch_nurbs_payload();
+    let fourth = 133 + 27 + 11 + 4 + 8 + 5 + 2 * 11;
+    assert_eq!(bytes[fourth], 1);
+    bytes[fourth + 1..fourth + 5].copy_from_slice(&70_000u32.to_le_bytes());
+    assert!(tested_decode_legacy_sketch_nurbs(&bytes, 0)
+        .transpose()
+        .expect("valid source scaling")
+        .is_some());
+}
+
 fn sketch_graph_header(suffix: u64, members: Vec<u32>) -> DesignEntityHeader {
     DesignEntityHeader {
         id: format!("f3d:native:design-entity-header#{suffix}"),
@@ -566,7 +685,8 @@ fn typed_sketch_reference(bytes: &mut Vec<u8>, target: u32) {
 
 /// A compact planar line's z component is zero when it is at most 1024
 /// floating-point epsilons of the same vector's largest planar coordinate,
-/// floored at 1 cm; a larger z keeps the line rejected.
+/// floored at 1 cm. A larger z is no noise, and a line whose direction does not
+/// follow its displacement is rejected.
 #[test]
 fn compact_planar_line_reads_sub_resolution_z_noise_as_zero() {
     assert!(crate::design::decode::sketch::planar_z_is_zero(
@@ -601,7 +721,7 @@ fn compact_planar_line_reads_sub_resolution_z_noise_as_zero() {
         bytes
     };
     let noisy = line(1.0e-76);
-    let parsed = crate::design::decode::sketch::decode_compact_planar_line(&noisy, 0)
+    let parsed = crate::design::decode::sketch::decode_compact_line(&noisy, 0)
         .expect("line parse")
         .expect("noisy planar line");
     let SketchCurveGeometry::Line { start, .. } = parsed else {
@@ -619,10 +739,55 @@ fn compact_planar_line_reads_sub_resolution_z_noise_as_zero() {
 
     let non_planar = line(1.0e-3);
     assert!(
-        crate::design::decode::sketch::decode_compact_planar_line(&non_planar, 0)
+        crate::design::decode::sketch::decode_compact_line(&non_planar, 0)
             .expect("line parse")
             .is_none()
     );
+    assert_eq!(
+        crate::design::decode::sketch::compact_planar_line_z_noise(&non_planar),
+        None
+    );
+}
+
+/// A compact line out of the sketch plane keeps its three stored components.
+/// Its normal is not stored, so the least aligned axis gives a perpendicular.
+#[test]
+fn compact_line_out_of_the_sketch_plane_keeps_its_z_components() {
+    let line = |direction: [f64; 3]| {
+        let mut bytes = vec![0u8; 133];
+        for value in [0.5, 0.25, -1.0, 2.0, 1.0, -2.0]
+            .into_iter()
+            .chain(direction)
+        {
+            bytes.extend_from_slice(&value.to_le_bytes());
+        }
+        push_marked_reference(&mut bytes, 70_000);
+        bytes
+    };
+    let stored = line([2.0 / 3.0, 1.0 / 3.0, -2.0 / 3.0]);
+    let parsed = crate::design::decode::sketch::decode_compact_line(&stored, 0)
+        .expect("line parse")
+        .expect("spatial line");
+    let SketchCurveGeometry::Line {
+        start,
+        end,
+        direction,
+        normal,
+    } = parsed
+    else {
+        panic!("expected line");
+    };
+    assert_eq!(start.get(), Point3::new(5.0, 2.5, -10.0));
+    assert_eq!(end.get(), Point3::new(25.0, 12.5, -30.0));
+    assert!(direction.as_raw().dot(*normal.as_raw()).abs() < 1.0e-12);
+
+    for contradicted in [[-2.0 / 3.0, -1.0 / 3.0, 2.0 / 3.0], [1.0, 0.0, 0.0]] {
+        assert!(
+            crate::design::decode::sketch::decode_compact_line(&line(contradicted), 0)
+                .expect("line parse")
+                .is_none()
+        );
+    }
 }
 
 #[test]
@@ -689,6 +854,68 @@ fn null_reference_sketch_head_preserves_its_solved_plane() {
     }
     let mut invalid = bytes.clone();
     invalid.insert(head + 152, 0);
+    assert!(parse(&invalid).is_none());
+}
+
+#[test]
+fn null_reference_compact_sketch_head_supplies_identity_placement() {
+    const EPS_PROFILE_SEARCH: f64 = 1.0e-6;
+    let header = |bytes: &mut Vec<u8>, class: &[u8; 3], record: u32| {
+        bytes.extend_from_slice(&3u32.to_le_bytes());
+        bytes.extend_from_slice(class);
+        bytes.extend_from_slice(&record.to_le_bytes());
+    };
+    let mut bytes = Vec::new();
+    header(&mut bytes, b"280", 100);
+    bytes.resize(40, 0);
+    let paired = bytes.len();
+    header(&mut bytes, b"281", 100);
+    bytes.extend_from_slice(&[0; 8]);
+    bytes.push(1);
+    bytes.extend_from_slice(&200u32.to_le_bytes());
+    bytes.extend_from_slice(&[0; 6]);
+    let head = bytes.len();
+    header(&mut bytes, b"282", 200);
+    bytes.extend_from_slice(&[0; 10]);
+    bytes.extend_from_slice(&[1, 0, 0]);
+    header(&mut bytes, b"283", 201);
+    let entity =
+        crate::records::identity::DesignEntityId::try_from("Sketch_100".to_owned()).unwrap();
+    let parse = |bytes: &[u8]| {
+        let records = crate::design::test_support::indexed_record_offsets_for_test(bytes);
+        crate::design::decode::sketch::parse_member_run_head_placement(bytes, 0, &entity, &records)
+    };
+    let mut placement = parse(&bytes).expect("null-reference compact head");
+    assert_eq!(placement.frame_length(), 24);
+    assert_eq!(placement.paired_byte_offset(), u64_from_index(paired));
+    assert_eq!(placement.byte_offset(), u64_from_index(head));
+    assert!(placement.member_run_head());
+    assert_eq!(placement.scope_record_index, None);
+    assert_eq!(placement.transform_offset(), None);
+    placement.id = "f3d:Design/BulkStream.dat:design-sketch-placement#62".into();
+    let (sketches, _) = crate::test_support::with_decode_context(|ctx| {
+        project_sketch_design(
+            ctx,
+            &SketchProjectInputs::new(&[placement], &[], &[], &[], &[]),
+            EPS_PROFILE_SEARCH,
+        )
+    })
+    .unwrap();
+    assert_eq!(sketches.len(), 1);
+    assert_eq!(sketches[0].frame.origin.get(), Point3::new(0.0, 0.0, 0.0));
+    assert_eq!(sketches[0].frame.normal.get(), Vector3::new(0.0, 0.0, 1.0));
+    for (at, value) in [
+        (head + 20, 1),
+        (head + 21, 0),
+        (head + 22, 1),
+        (head + 23, 1),
+    ] {
+        let mut invalid = bytes.clone();
+        invalid[at] = value;
+        assert!(parse(&invalid).is_none());
+    }
+    let mut invalid = bytes.clone();
+    invalid.insert(head + 24, 0);
     assert!(parse(&invalid).is_none());
 }
 

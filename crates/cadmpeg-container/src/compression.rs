@@ -288,18 +288,37 @@ impl<'ctx, 'a> DclOutput<'ctx, 'a> {
     }
 }
 
-/// Inflates exactly one zlib member and rejects truncation or trailing input.
+/// Inflates the one zlib member that fills `source`. Truncation and bytes after
+/// the member's end are errors. `spec` is the stated expanded size, if any.
 pub fn inflate_zlib_exact<'a>(
     ctx: &DecodeContext<'a>,
     source: View<'_>,
+    spec: ExpandSpec,
 ) -> Result<View<'a>, CodecError> {
-    let (view, consumed) = inflate_zlib_member(ctx, source, ExpandSpec::Unknown)?;
+    filling_zlib_writer(ctx, source, spec)?.finalize()
+}
+
+/// [`inflate_zlib_exact`] into an owned buffer.
+pub fn inflate_zlib_exact_owned(
+    ctx: &DecodeContext<'_>,
+    source: View<'_>,
+    spec: ExpandSpec,
+) -> Result<Vec<u8>, CodecError> {
+    filling_zlib_writer(ctx, source, spec)?.finalize_owned()
+}
+
+fn filling_zlib_writer<'ctx, 'a>(
+    ctx: &'ctx DecodeContext<'a>,
+    source: View<'_>,
+    spec: ExpandSpec,
+) -> Result<ExpandWriter<'ctx, 'a>, CodecError> {
+    let (writer, consumed) = inflate_zlib_writer(ctx, source, spec)?;
     if consumed != source.window().len() {
         return Err(CodecError::Malformed(
             "zlib member does not exhaust its declared input".into(),
         ));
     }
-    Ok(view)
+    Ok(writer)
 }
 
 /// Inflates exactly one Zstandard data frame through the shared bounded decoder.
@@ -444,7 +463,7 @@ mod tests {
 
     use super::{
         expand_zstd_member_owned, inflate_deflate, inflate_deflate_owned, inflate_zlib_exact,
-        inflate_zlib_member, inflate_zlib_member_owned,
+        inflate_zlib_exact_owned, inflate_zlib_member, inflate_zlib_member_owned,
     };
 
     mod chunks;
@@ -523,7 +542,8 @@ mod tests {
         let mut compressed = zlib_of(b"one member");
         compressed.extend_from_slice(b"suffix");
         with_root(&compressed, &DecodePolicy::default(), |ctx, root| {
-            assert!(inflate_zlib_exact(ctx, root).is_err());
+            assert!(inflate_zlib_exact(ctx, root, ExpandSpec::Unknown).is_err());
+            assert!(inflate_zlib_exact_owned(ctx, root, ExpandSpec::Exact(10)).is_err());
         });
     }
 
@@ -532,11 +552,17 @@ mod tests {
         let compressed = zlib_of(b"one member");
         with_root(&compressed, &DecodePolicy::default(), |ctx, root| {
             assert_eq!(
-                inflate_zlib_exact(ctx, root)
+                inflate_zlib_exact(ctx, root, ExpandSpec::Unknown)
                     .expect("complete member inflates")
                     .window(),
                 b"one member"
             );
+            assert_eq!(
+                inflate_zlib_exact_owned(ctx, root, ExpandSpec::Exact(10))
+                    .expect("complete member inflates to its stated size"),
+                b"one member"
+            );
+            assert!(inflate_zlib_exact_owned(ctx, root, ExpandSpec::Exact(9)).is_err());
         });
     }
 

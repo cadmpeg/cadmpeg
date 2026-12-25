@@ -626,7 +626,7 @@ pub(crate) fn is_assembly(
 
 /// The last component of `path` that is not empty. A separator is `/` or `\`,
 /// or one of `/`, `\` and `:` in percent encoding.
-fn file_name(path: &str) -> Option<&str> {
+pub(crate) fn file_name(path: &str) -> Option<&str> {
     let bytes = path.as_bytes();
     let mut last = None;
     let mut start = 0;

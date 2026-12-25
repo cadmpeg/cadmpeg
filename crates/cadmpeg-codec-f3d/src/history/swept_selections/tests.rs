@@ -176,6 +176,32 @@ fn a_group_holds_the_faces_that_its_operand_selects_in_the_input_state() {
     assert_eq!(bound(whole, None, sketch(1), &[]).group, None);
 }
 
+#[test]
+fn a_dropped_group_states_no_faces() {
+    for drops in [true, false] {
+        let role = DesignConstructionOperandRole::ExtrudeFaces {
+            encoding: DesignExtrudeFaceEncoding::Faces,
+            usage: DesignExtrudeFaceRole::Termination,
+        };
+        let mut groups = [group(80, 90, &[91], role)];
+        let faces = DesignGroupSelection {
+            entity: DesignGroupEntity::Face,
+            state_id: 4,
+            member_slots: vec![Some(7)],
+            slots: vec![7],
+            inferred: false,
+            member_evidence: Vec::new(),
+        };
+        let mut selected = Selected {
+            groups: HashMap::from([(GROUP.to_owned(), faces)]),
+            ..Selected::default()
+        };
+        selected.drop_faces(|group| drops && group == GROUP);
+        selected.state(&mut [], &mut groups);
+        assert_eq!(groups[0].selected.is_none(), drops);
+    }
+}
+
 /// The assumption of a profile is not an assumption of the limits.
 #[test]
 fn a_profile_that_a_resolver_assumes_is_inferred() {

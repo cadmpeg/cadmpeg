@@ -323,6 +323,15 @@ fn retained_part_edits_require_root_ownership_and_preserve_scalar_form() {
     }
 }
 
+/// The generated record of a reference plane at (1, 2, 3) with an axis frame.
+fn reference_plane_record() -> Vec<u8> {
+    let mut record = b"moDefaultRefPlnData_c".to_vec();
+    for value in [1.0_f64, 2.0, 3.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0] {
+        record.extend(value.to_le_bytes());
+    }
+    record
+}
+
 /// The generator writes every record it can hold and records each one it
 /// cannot: a wrong-typed value, an unknown name, a record on a part element,
 /// and the configuration manager, which it has no serializer for.
@@ -366,15 +375,17 @@ fn generated_metadata_skips_each_record_it_cannot_hold() {
             ],
         ),
         attribute(
-            "source_linear_unit_name",
+            "default_reference_plane",
             4,
-            vec![AttributeValue::String("mm".into())],
+            vec![
+                AttributeValue::vector([1.0, 2.0, 3.0]).unwrap(),
+                AttributeValue::vector([1.0, 0.0, 0.0, 0.0, 1.0, 0.0]).unwrap(),
+            ],
         ),
     ]);
     let mut unwritten = UnwrittenAttributes::default();
-    let (objects, units) =
-        crate::writer::metadata_payloads(&ir, 1.0, false, &mut unwritten, &mut Vec::new());
-    assert_eq!(objects, b"moLengthUserUnits_c\xff\xfe\xff\x04m\x00m\x00");
+    let (objects, units) = crate::writer::metadata_payloads(&ir, 1.0, false, &mut unwritten);
+    assert_eq!(objects, reference_plane_record());
     assert_eq!(units, None);
     for (id, reason) in [
         ("bounding_envelope#0:0", Unwritten::Unrepresentable),
@@ -388,7 +399,7 @@ fn generated_metadata_skips_each_record_it_cannot_hold() {
         );
     }
     assert_eq!(
-        unwritten.reason("sldprt:metadata:source_linear_unit_name#0:4"),
+        unwritten.reason("sldprt:metadata:default_reference_plane#0:4"),
         None
     );
 }

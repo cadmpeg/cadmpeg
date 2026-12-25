@@ -15,10 +15,10 @@ use cadmpeg_ir::design::options::{
     Hand, NativeOption, NativeOptions, Targets, Thickness, WallSide,
 };
 use cadmpeg_ir::design::selection::{Anchor, Picked};
-use cadmpeg_ir::scalar::{Fraction, InteriorAngle, Length, NonNegativeLength, PositiveLength};
+use cadmpeg_ir::scalar::{Fraction, InteriorAngle, NonNegativeLength, PositiveLength};
 
 use super::picks::{self, Mapping};
-use super::{bound, signed, Context};
+use super::{bound, positive_length, Context};
 use crate::reader::design::Source;
 use crate::reader::expression;
 use crate::reader::features;
@@ -52,7 +52,7 @@ pub(super) const FILLET_END: &str =
 /// drill point with its depth measured to the shoulder, and a blind thread
 /// without a stored depth runs the whole hole depth.
 pub(super) const HOLE_DEFAULTS: &str =
-    "the hole record omits a thread hand, a thread mode flag, a drill point or a tapped depth; the reader takes a right-hand thread, unmodeled and non-cosmetic threads, a 118 degree drill point with the depth measured to the shoulder and a thread over the whole hole depth for each omitted one";
+    "the hole record omits a thread hand, a thread mode flag, a drill point, depthToTip or a tapped depth; the reader takes a right-hand thread, unmodeled and non-cosmetic threads, a 118 degree drill point, a depth measured to the shoulder and a thread over the whole hole depth for each omitted one";
 
 /// Refuse an edge selection that repeats an id.
 fn stored_edges(ids: &[&str]) -> Reading<()> {
@@ -100,7 +100,7 @@ pub(super) fn fillet(
 ) -> Reading<(FeatureOperation, bool)> {
     let section = source.tag("crossSection");
     if source.tag("filletType").is_some_and(|kind| kind != "EDGE")
-        || section.map_or(!features::circular_section(source.record), |kind| {
+        || section.map_or(source.peek_flag("isVariable") != Ok(false), |kind| {
             kind != "CIRCULAR"
         })
     {
@@ -152,15 +152,7 @@ pub(super) fn fillet(
             "entities names no edges",
         ));
     }
-    let length = |key, role| {
-        signed(
-            source,
-            key,
-            context.owned(source, role),
-            || source.quantity_value(key, PositiveLength::new),
-            false,
-        )
-    };
+    let length = |key, role| positive_length(source, context, key, role);
     if source.peek_flag("isVariable") == Ok(true) {
         if source
             .peek_tag("blendControlType")
@@ -469,15 +461,7 @@ pub(super) fn chamfer(
     source: &Source<'_>,
     context: &Context<'_, '_>,
 ) -> Reading<(FeatureOperation, bool)> {
-    let length = |key, role| {
-        signed(
-            source,
-            key,
-            context.owned(source, role),
-            || source.quantity_value(key, PositiveLength::new),
-            false,
-        )
-    };
+    let length = |key, role| positive_length(source, context, key, role);
     let size = match source.tag("chamferType") {
         None | Some("EQUAL_OFFSETS") => {
             source.usage.account(&[
@@ -641,18 +625,17 @@ pub(super) fn shell(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<F
     })))
 }
 
+/// Radians within which a stated tip angle is a flat bottom.
+const DRILL_TIP_ANGLE_TOLERANCE: f64 = 1e-9;
+
 /// The hole operation and whether it took a default for an omitted value.
 pub(super) fn hole(
     source: &Source<'_>,
     context: &Context<'_, '_>,
 ) -> Reading<(FeatureOperation, bool)> {
     let mut defaulted = false;
-    let standard_key = features::standard_row(source.record).map_or("isoHoleTableEx", |(id, _)| id);
-    let source_standard = features::parameter(source.record, standard_key)
-        .ok()
-        .and_then(|parameter| parameter.get("value"))
-        .filter(|value| !value.is_null());
-    let tapped = source_standard.is_some_and(|standard| standard["type"] == "Tapped");
+    let source_standard = source.hole_standard();
+    let tapped = source.tapped_hole();
     if source.flag("isTapped")? && !tapped {
         return Err("isTapped selects a thread with no readable standard".into());
     }
@@ -748,15 +731,7 @@ pub(super) fn hole(
         _ => return Err("startStyle does not name a supported hole start".into()),
     };
     let owned = |role| context.owned(source, role);
-    let length = |key, role| {
-        signed(
-            source,
-            key,
-            owned(role),
-            || source.quantity_value(key, PositiveLength::new),
-            false,
-        )
-    };
+    let length = |key, role| positive_length(source, context, key, role);
     let style = source.tag("style");
     if style != Some("C_BORE") {
         source.usage.account(&["cBoreDiameter", "cBoreDepth"]);
@@ -807,8 +782,7 @@ pub(super) fn hole(
                     source.quantity("tipAngle", Some)?
                 }
             };
-            let bottom = if (tip - std::f64::consts::PI).abs() < features::DRILL_TIP_ANGLE_TOLERANCE
-            {
+            let bottom = if (tip - std::f64::consts::PI).abs() < DRILL_TIP_ANGLE_TOLERANCE {
                 if preset.is_none() && owned("TipAngle").is_some() {
                     source.usage.remark(
                         "tipAngle",
@@ -818,26 +792,28 @@ pub(super) fn hole(
                 source.usage.account(&["depthToTip", "useTipDepth"]);
                 HoleBottom::Flat
             } else {
+                let to_tip =
+                    !omitted && (source.flag("depthToTip")? || source.flag("useTipDepth")?);
+                defaulted |= !to_tip
+                    && features::parameter(source.record, source.hole_key("depthToTip")).is_err();
                 HoleBottom::DrillPoint {
                     angle: Some(bound(
                         preset.is_none().then(|| owned("TipAngle")).flatten(),
                         InteriorAngle::new(tip)
                             .ok_or("tipAngle is outside the drill-point range")?,
                     )),
-                    depth_to: Some(
-                        if !omitted && (source.flag("depthToTip")? || source.flag("useTipDepth")?) {
-                            source.usage.account(&["useTipDepth"]);
-                            DepthTo::Tip
-                        } else {
-                            DepthTo::Shoulder
-                        },
-                    ),
+                    depth_to: Some(if to_tip {
+                        source.usage.account(&["useTipDepth"]);
+                        DepthTo::Tip
+                    } else {
+                        DepthTo::Shoulder
+                    }),
                 }
             };
             (
                 Limit::Amount(bound(
                     owned("Depth"),
-                    source.quantity("holeDepth", Length::new)?,
+                    source.quantity("holeDepth", PositiveLength::new)?.into(),
                 )),
                 Some(bottom),
             )
@@ -860,7 +836,7 @@ pub(super) fn hole(
     let mut native_options = NativeOptions::new();
     let (standard, thread) = match source_standard {
         None => (None, None),
-        Some(table) => {
+        Some((standard_key, table)) => {
             let dimensions = standard(source, table, context, &mut native_options, &mut defaulted)?;
             source.usage.account(&[standard_key]);
             dimensions
@@ -876,14 +852,10 @@ pub(super) fn hole(
             "tapClearance",
         ]);
     }
-    let diameter_key = if tapped
-        && features::parameter(source.record, source.hole_key("tapDrillDiameter")).is_ok()
-    {
+    let diameter_key = source.hole_diameter_key();
+    if diameter_key == "tapDrillDiameter" {
         source.usage.account(&["holeDiameter"]);
-        "tapDrillDiameter"
-    } else {
-        "holeDiameter"
-    };
+    }
     let operation = FeatureOperation::Hole(Box::new(Hole {
         positions: HolePositions::Points {
             points,
@@ -984,16 +956,7 @@ fn standard(
                 *defaulted = true;
                 Hand::Right
             });
-            let owned = |role| context.owned(source, role);
-            let length = |key, role| {
-                signed(
-                    source,
-                    key,
-                    owned(role),
-                    || source.quantity_value(key, PositiveLength::new),
-                    false,
-                )
-            };
+            let length = |key, role| positive_length(source, context, key, role);
             option(options, "thread_cosmetic", NativeOption::Bool(cosmetic))?;
             let pitch = get("pitch")
                 .and_then(features::pitch_mm)

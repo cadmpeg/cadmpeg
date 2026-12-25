@@ -498,3 +498,15 @@ fn finite_binary32_preserves_source_precision_and_rejects_nonfinite_values() {
         .is_err());
     }
 }
+
+#[test]
+fn a_byte_is_the_nearest_channel_value() {
+    use crate::topology::Color;
+
+    let stored = Color::from_rgba8(1, 128, 254, 255);
+    assert_eq!(stored.to_rgba8(), [1, 128, 254, 255]);
+    assert!(stored.is_rgb8());
+    let between = Color::new(0.5, 0.0, 1.0, 0.3).unwrap();
+    assert_eq!(between.to_rgba8(), [128, 0, 255, 77]);
+    assert!(!between.is_rgb8());
+}

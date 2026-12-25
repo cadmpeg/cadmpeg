@@ -7,8 +7,6 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::decode::section::SectionGeometry;
 use crate::feature::corner::{corner, Carrier};
-use cadmpeg_ir::math::planar::ccw_range;
-use cadmpeg_ir::math::Point2;
 
 use super::geometry::{
     resolved_section_segment_geometry_with_missing_line, saved_section_arc_carrier,
@@ -88,7 +86,6 @@ pub(in crate::decode) fn resolved_trim_vertex_coordinates(
         let Some(carrier) = saved_section_arc_carrier(definition, segment) else {
             continue;
         };
-        let ([center_u, center_v], radius) = carrier.raw();
         let Some(arc) = saved_section_arc_record(definition, segment) else {
             continue;
         };
@@ -97,15 +94,9 @@ pub(in crate::decode) fn resolved_trim_vertex_coordinates(
                 continue;
             };
             let candidate = [u, v];
-            let candidate_radius = (u - center_u).hypot(v - center_v);
-            let radial_scale = radius.max(candidate_radius);
-            if !candidate_radius.is_finite()
-                || (candidate_radius - radius).abs() / radial_scale
-                    > EPS_SKETCH_INTERSECTION_GEOMETRY
-            {
-                continue;
+            if carrier.holds(candidate) {
+                coordinate_candidates.push((vertex, candidate));
             }
-            coordinate_candidates.push((vertex, candidate));
         }
     }
     let mut incident = BTreeMap::<u32, Vec<u32>>::new();
@@ -423,30 +414,7 @@ pub(in crate::decode) fn trimmed_section_segment_geometry_with_missing_line(
     } else if let Some(carrier) = section_arc_carrier(radii, points, segment)
         .or_else(|| saved_section_arc_carrier(definition, segment))
     {
-        let ([center_u, center_v], radius) = carrier.raw();
-        let first = [start[0] - center_u, start[1] - center_v];
-        let second = [end[0] - center_u, end[1] - center_v];
-        let first_radius = first[0].hypot(first[1]);
-        let second_radius = second[0].hypot(second[1]);
-        let scale = radius.max(first_radius).max(second_radius);
-        if !first_radius.is_finite()
-            || !second_radius.is_finite()
-            || (first_radius - radius).abs() / scale > EPS_SKETCH_INTERSECTION_GEOMETRY
-            || (second_radius - radius).abs() / scale > EPS_SKETCH_INTERSECTION_GEOMETRY
-        {
-            return None;
-        }
-        let [start_angle, end_angle] = ccw_range(
-            carrier.center.get(),
-            Point2::new(end[0], end[1]),
-            Point2::new(start[0], start[1]),
-        )?;
-        return Some(SectionGeometry::Arc {
-            center: carrier.center,
-            radius: carrier.radius,
-            start_angle,
-            end_angle,
-        });
+        return carrier.arc(*start, *end);
     } else {
         let scale = start
             .iter()

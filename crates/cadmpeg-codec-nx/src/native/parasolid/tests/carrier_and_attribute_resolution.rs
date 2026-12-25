@@ -215,7 +215,9 @@ fn decode_preserves_intersection_curve_as_connected_carrier() {
     );
     assert!(result.report().losses.iter().any(|loss| {
         loss.code.category() == LossCategory::Geometry
-            && loss.message.starts_with("1 surface-intersection record(s)")
+            && loss
+                .message
+                .starts_with("1 surface-intersection construction(s)")
     }));
     assert_valid_ir(result.ir());
 }
@@ -341,7 +343,9 @@ fn decode_emits_charted_surface_intersection_construction() {
     assert!(result.ir().geometry.coedges[0].pcurves.is_empty());
     assert!(!result.report().losses.iter().any(|loss| {
         loss.code.category() == LossCategory::Geometry
-            && loss.message.contains("surface-intersection record(s)")
+            && loss
+                .message
+                .contains("surface-intersection construction(s)")
     }));
     assert_valid_ir(result.ir());
 }

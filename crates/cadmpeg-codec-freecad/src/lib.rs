@@ -23,6 +23,7 @@ mod dialect;
 mod drawing;
 mod drawing_content;
 mod element_map;
+mod enumeration;
 mod facts;
 mod gui;
 mod joint;
@@ -35,6 +36,7 @@ mod persistence;
 mod placement;
 mod process;
 mod product;
+mod real_list;
 mod topology_transfer;
 mod visibility;
 mod writer;
@@ -1019,7 +1021,7 @@ impl CodecBackend for FcstdCodec {
                     .objects
                     .iter()
                     .any(|object| design::is_design_object(&object.type_name))
-                    || !design::clone::clones(&graph.objects, &graph.properties).is_empty());
+                    || !design::draft::features(&graph.objects, &graph.properties).is_empty());
             let mut element_maps_given_up = Vec::new();
             let (string_tables, mut element_maps) =
                 if keeps_native || ctx.wants(Product::ModelingHistory) {
@@ -1046,7 +1048,7 @@ impl CodecBackend for FcstdCodec {
                 namespace.set_arena(ctx, "product_nodes", product_nodes)?;
                 namespace.set_arena(ctx, "joints", &joint_records)?;
             }
-            let drawings = drawing::transfer(ctx, &graph.objects, &graph.properties)?;
+            let drawings = drawing::transfer(&graph.objects, &graph.properties)?;
             let annotations = annotation::transfer(ctx, &graph.objects, &graph.properties)?;
             let link_targets = drawing::LinkTargets::new(&drawings)?;
             let hosts = annotation::hosts::Hosts::new(&drawings, &annotations, &link_targets);

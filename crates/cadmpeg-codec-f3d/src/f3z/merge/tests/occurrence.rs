@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
 mod repeated_owners;
-mod rescope;
 
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::document::{EntityRewrite, Model, Topology};

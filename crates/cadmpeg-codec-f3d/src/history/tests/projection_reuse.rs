@@ -2,7 +2,7 @@
 //! Projection indexes retain ambiguity and reuse immutable snapshots.
 use crate::history::face_boundaries::face_boundary_edges;
 use crate::history::topology_cache::TopologyQueryCache;
-use crate::history::vertex_recipes::common_face_vertex;
+use crate::history::vertex_recipes::common_vertex;
 use crate::history_records::{
     AsmHistoricalCoedge, AsmHistoricalEdge, AsmHistoricalRelation, AsmHistoricalTopology,
 };
@@ -47,5 +47,5 @@ fn duplicate_boundary_incidence_keeps_aggregate_and_unique_query_semantics() {
     let face = cadmpeg_ir::ids::FaceId::mint("f3d:brep:entity#10").unwrap();
     let mut cache = TopologyQueryCache::default();
     assert_eq!(face_boundary_edges(&[face], &topology, &mut cache), [50]);
-    assert_eq!(common_face_vertex(&[10], &topology, &mut cache), None);
+    assert_eq!(common_vertex([[10]], &topology, &mut cache), None);
 }

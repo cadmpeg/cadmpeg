@@ -34,15 +34,15 @@ fn continued(kind: &DesignFeatureKind) -> Document {
     )];
     document
 }
-/// The stored owner of a kind without a settled owner is charged where the
-/// position agrees with it and another component creates the body history.
+
+/// The owner that a scope names stands also where another component creates the
+/// body history, for every kind.
 #[test]
 fn a_stated_owner_outranks_the_component_of_the_body_history() {
-    let assumed = F3dLossCode::ScopeOwnerKindAssumed.kind();
-    for (kind, codes) in [
-        (DesignFeatureKind::Extrude, vec![]),
-        (DesignFeatureKind::Fillet, vec![]),
-        (DesignFeatureKind::Web, vec![assumed]),
+    for kind in [
+        DesignFeatureKind::Extrude,
+        DesignFeatureKind::Fillet,
+        DesignFeatureKind::Web,
     ] {
         let mut document = continued(&kind);
         assert_eq!(document.owner(40), Some(0), "{kind:?}");
@@ -50,8 +50,7 @@ fn a_stated_owner_outranks_the_component_of_the_body_history() {
         document.components.insert(id, StoredOwner::Component(30));
         assert_eq!(document.owner(40), Some(1), "{kind:?}");
         assert_eq!(document.owner(50), Some(0), "{kind:?}");
-        let losses = document.read().1;
-        assert_eq!(crate::test_support::loss_codes(&losses), codes, "{kind:?}");
+        assert!(document.read().1.is_empty(), "{kind:?}");
     }
 }
 /// A Base Feature keeps the owner that its scope names, whatever component holds

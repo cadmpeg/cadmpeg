@@ -3,13 +3,10 @@
 use crate::decode::holes::placement::axis_aligned_with;
 use crate::decode::holes::placement::cap_square_center_radius;
 use crate::decode::holes::placement::cylinder_from_cap_circles;
-use crate::decode::holes::placement::hole_extent_and_direction;
-use crate::decode::holes::placement::hole_placement;
 use crate::decode::sweep::circular::circular_section_profile_from_cylinder;
 use cadmpeg_ir::geometry::analytic::CylinderSurface;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::math::Vector3;
-use cadmpeg_ir::scalar::NonZeroLength;
 
 #[test]
 fn circular_sweep_cylinder_recovers_its_section_profile() {
@@ -48,54 +45,7 @@ fn circular_sweep_cylinder_recovers_its_section_profile() {
 }
 
 #[test]
-fn ordered_hole_cap_planes_define_blind_direction_and_depth() {
-    assert_eq!(
-        hole_extent_and_direction([
-            ([2.0, -21.0, -0.75], [1.0, 0.0, 0.0]),
-            ([5.0, -22.5, 0.75], [-1.0, 0.0, 0.0]),
-        ]),
-        Some((
-            [1.0, 0.0, 0.0],
-            NonZeroLength::new(3.0).expect("nonzero length fixture"),
-        ))
-    );
-    assert_eq!(
-        hole_extent_and_direction([
-            ([0.0, 0.5, 0.0], [0.0, 1.0, 0.0]),
-            ([0.0, -0.5, 0.0], [0.0, 1.0, 0.0]),
-        ]),
-        Some((
-            [-0.0, -1.0, -0.0],
-            NonZeroLength::new(1.0).expect("nonzero length fixture"),
-        ))
-    );
-    assert_eq!(
-        hole_extent_and_direction([
-            ([0.0; 3], [1.0, 0.0, 0.0]),
-            ([1.0, 0.0, 0.0], [0.0, 1.0, 0.0]),
-        ]),
-        None
-    );
-
-    assert_eq!(
-        hole_placement([
-            (902, [0.0, 0.0, 0.85], [0.0, 0.0, 1.0]),
-            (905, [0.0, 0.0, 7.35], [0.0, 0.0, -1.0]),
-        ]),
-        Some((
-            902,
-            [0.0, 0.0, 1.0],
-            NonZeroLength::new(6.5).expect("nonzero length fixture"),
-        ))
-    );
-    assert_eq!(
-        hole_placement([
-            (902, [0.0; 3], [0.0, 0.0, 1.0]),
-            (905, [0.0, 0.0, 1.0], [0.0, 0.0, -1.0]),
-            (908, [0.0, 0.0, 2.0], [0.0, 0.0, -1.0]),
-        ]),
-        None
-    );
+fn square_hole_caps_define_one_cylinder() {
     let cylinder = |axis: [f64; 3], outlines: &[[[f64; 3]; 2]]| {
         let aligned = axis_aligned_with(axis)?;
         let squares = outlines

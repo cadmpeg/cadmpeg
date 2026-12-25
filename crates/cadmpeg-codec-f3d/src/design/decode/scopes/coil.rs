@@ -41,6 +41,8 @@ use crate::records::recipes::ConstructionRecipe;
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 
+mod slotted;
+
 /// Frame length of the ten-reference `CoilPrimitive` form with compact
 /// discriminator lanes.
 const TEN_REFERENCE_COMPACT_FRAME: usize = 466;
@@ -502,6 +504,19 @@ pub(super) fn exact_coil_discriminators(
     kind: &scope::DesignFeatureKind,
     reference_members: &[u32],
 ) -> Option<CoilDiscriminators> {
+    fixed_lane_discriminators(bytes, start, paired_at, kind, reference_members).or_else(|| {
+        slotted::read(bytes, start, paired_at, kind, reference_members)
+            .map(|coil| coil.discriminators)
+    })
+}
+
+fn fixed_lane_discriminators(
+    bytes: &[u8],
+    start: usize,
+    paired_at: usize,
+    kind: &scope::DesignFeatureKind,
+    reference_members: &[u32],
+) -> Option<CoilDiscriminators> {
     if let Some((frame_length, shift)) =
         long_coil_frame(bytes, start, paired_at, kind, reference_members)
     {
@@ -835,7 +850,19 @@ fn exact_long_coil_matrix(bytes: &[u8], start: usize) -> bool {
         && values[15] == 1.0
 }
 
-pub(super) fn exact_long_coil_transform(
+/// The matrix that a Coil scope stores itself.
+pub(super) fn exact_scope_coil_transform(
+    bytes: &[u8],
+    start: usize,
+    paired_at: usize,
+    kind: &scope::DesignFeatureKind,
+    reference_members: &[u32],
+) -> Option<coil::DesignCoilTransform> {
+    exact_long_coil_transform(bytes, start, paired_at, kind, reference_members)
+        .or_else(|| slotted::read(bytes, start, paired_at, kind, reference_members)?.transform)
+}
+
+fn exact_long_coil_transform(
     bytes: &[u8],
     start: usize,
     paired_at: usize,

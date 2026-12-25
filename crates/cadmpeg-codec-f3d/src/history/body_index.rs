@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Prove complete body membership from one immutable historical topology.
+use super::topology_rows::sole_owners;
 use crate::history_records::fast_map::{FastMap, FastSet};
+use crate::history_records::keyed_rows::unique_rows;
 use crate::history_records::{AsmHistoricalRelation, AsmHistoricalTopology};
 
 fn occurrence_counts(slots: &crate::history_records::PagedSlots) -> FastMap<i64, usize> {
@@ -16,26 +18,16 @@ struct RelationIndex<'a> {
     owner_by_member: FastMap<i64, Option<i64>>,
 }
 
-fn relation_index(
-    relations: &crate::history_records::SharedVec<AsmHistoricalRelation>,
-) -> RelationIndex<'_> {
-    let mut members_by_owner = FastMap::default();
-    let mut owner_by_member = FastMap::default();
-    for relation in relations {
-        members_by_owner
-            .entry(relation.owner_ref)
-            .and_modify(|members| *members = None)
-            .or_insert(Some(relation.member_refs.as_slice()));
-        for &member in &relation.member_refs {
-            owner_by_member
-                .entry(member)
-                .and_modify(|owner| *owner = None)
-                .or_insert(Some(relation.owner_ref));
+impl<'a> RelationIndex<'a> {
+    fn new(relations: &'a crate::history_records::SharedVec<AsmHistoricalRelation>) -> Self {
+        Self {
+            members_by_owner: unique_rows(
+                relations
+                    .iter()
+                    .map(|relation| (relation.owner_ref, relation.member_refs.as_slice())),
+            ),
+            owner_by_member: sole_owners(relations),
         }
-    }
-    RelationIndex {
-        members_by_owner,
-        owner_by_member,
     }
 }
 
@@ -54,9 +46,9 @@ impl<'a> CompleteBodyIndex<'a> {
         let region_counts = occurrence_counts(&topology.regions);
         let shell_counts = occurrence_counts(&topology.shells);
         let face_counts = occurrence_counts(&topology.faces);
-        let body_regions = relation_index(&topology.body_regions);
-        let region_shells = relation_index(&topology.region_shells);
-        let shell_faces = relation_index(&topology.shell_faces);
+        let body_regions = RelationIndex::new(&topology.body_regions);
+        let region_shells = RelationIndex::new(&topology.region_shells);
+        let shell_faces = RelationIndex::new(&topology.shell_faces);
 
         Self {
             body_counts,

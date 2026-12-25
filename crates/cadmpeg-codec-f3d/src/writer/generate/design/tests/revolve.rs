@@ -375,6 +375,14 @@ fn a_profile_line_on_the_axis_takes_no_side_entry() {
 }
 
 #[test]
+fn a_full_turn_in_the_negative_sense_is_the_same_full_turn() {
+    let mut operation = revolve(Some(axis("axis")));
+    operation.span = Some(turn(-TAU));
+    let ir = design(revolved(&tube()), profile(&tube(), Some(0.0)), operation);
+    assert_eq!(decided(&ir), Ok(4));
+}
+
+#[test]
 fn an_arc_about_the_axis_sweeps_a_sphere_and_one_off_it_a_torus() {
     // A half disc of radius 3 mm: the arc from (0, -3) to (0, 3) through
     // (3, 0) on XZ, closed by its line on the axis.

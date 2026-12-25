@@ -149,6 +149,62 @@ fn definition() -> ProductDefinition {
     .unwrap()
 }
 
+fn changed_after(
+    history: &AsmHistory,
+    histories: &[AsmHistory],
+    previous: i64,
+    current: i64,
+    body: i64,
+    work: &WorkBudget,
+) -> bool {
+    let mut cache = TouchCache::default();
+    changed_after_with_cache(
+        history,
+        histories,
+        (previous, current),
+        body,
+        work,
+        &mut cache,
+    )
+}
+
+fn changed_after_with_cache(
+    history: &AsmHistory,
+    histories: &[AsmHistory],
+    (previous, current): (i64, i64),
+    body: i64,
+    work: &WorkBudget,
+    cache: &mut TouchCache,
+) -> bool {
+    let mut states = history.states().iter();
+    let current = states.find(|state| state.state_id == current).unwrap();
+    changed_after_with_store(
+        history,
+        histories,
+        (previous, current),
+        body,
+        work,
+        (&mut TouchStore::Local(cache), &mut None),
+    )
+}
+
+fn changed_bodies_of(
+    history: &AsmHistory,
+    [before, after]: [&AsmDeltaState; 2],
+    bodies: Vec<i64>,
+    work: &WorkBudget,
+) -> Vec<i64> {
+    let [left, right] = [before, after].map(|state| history.topology(state).unwrap());
+    changed_bodies(
+        history,
+        (before, after),
+        (&left, &right),
+        bodies,
+        work,
+        &mut Revisions::new(history),
+    )
+}
+
 /// A feature whose histories link its state to different previous states
 /// still states that state, so a body whose history ends at it retains no
 /// change after it.
@@ -547,21 +603,11 @@ fn state_revisions_do_not_depend_on_the_earlier_comparisons() {
 fn an_interval_pays_only_for_the_states_it_walks() {
     let history = three_state_history(false);
     let histories = std::slice::from_ref(&history);
-    let states = crate::history_records::states::history_state_index(&history);
     let mut cache = TouchCache::default();
-    let mut revisions = Revisions::new(&history);
     let mut paid = |interval| {
         let work = tail_work(histories);
         let initial = work.remaining();
-        changed_after_with_cache(
-            &history,
-            histories,
-            &states,
-            interval,
-            2,
-            &work,
-            (&mut cache, &mut revisions),
-        );
+        changed_after_with_cache(&history, histories, interval, 2, &work, &mut cache);
         initial - work.remaining()
     };
     paid((59, 64));
@@ -775,13 +821,11 @@ fn body_record_equality_ignores_attribute_links_and_native_keys_and_keeps_change
             );
         }
         assert_eq!(
-            changed_bodies(
+            changed_bodies_of(
                 &history,
-                &history.states()[1],
-                &history.states()[0],
+                [&history.states()[1], &history.states()[0]],
                 vec![1],
                 &WorkBudget::new(MAX_HISTORY_TAIL_WORK),
-                &mut Revisions::new(&history),
             )
             .is_empty(),
             !changed_geometry

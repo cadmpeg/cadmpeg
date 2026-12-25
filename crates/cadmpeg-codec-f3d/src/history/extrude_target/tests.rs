@@ -18,6 +18,8 @@ use crate::test_support::extrusion::{extrusion, travel};
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::design::ids::SketchId;
 
+mod across_travel;
+
 const LINEAR_TOLERANCE: f64 = 1.0e-8;
 const ANGULAR_TOLERANCE: f64 = 1.0e-9;
 
@@ -33,7 +35,7 @@ fn to_face(offset: f64) -> TravelSides {
 
 /// The fixture starts at 7.5 above the plane of the sketch and ends 1.5 below
 /// its face.
-fn fixture() -> (
+pub(super) fn fixture() -> (
     ExtrudeTravel,
     Sketch,
     DesignParameterScope,
@@ -109,7 +111,7 @@ fn fixture() -> (
     (travel, sketch, scope, group, operand)
 }
 
-fn add_plane(topology: &mut AsmHistoricalTopology, face: i64, z: f64) {
+pub(super) fn add_plane(topology: &mut AsmHistoricalTopology, face: i64, z: f64) {
     topology.faces.push(face);
     topology.surfaces.push(face + 10000);
     topology.face_surfaces.push(AsmHistoricalCarrierBinding {
@@ -123,7 +125,10 @@ fn add_plane(topology: &mut AsmHistoricalTopology, face: i64, z: f64) {
     });
 }
 
-fn state(id: i64, mut topology: AsmHistoricalTopology) -> crate::test_support::history::State {
+pub(super) fn state(
+    id: i64,
+    mut topology: AsmHistoricalTopology,
+) -> crate::test_support::history::State {
     topology.faces.sort_unstable();
     topology.surfaces.sort_unstable();
     topology.face_surfaces.sort_by_key(|binding| binding.entity);
@@ -236,10 +241,13 @@ fn run_steps(
         mut own_names,
         ..
     } = withdrawals;
+    let normals = HashMap::from([(scope.id.clone(), sketch.frame.normal.get())]);
     let (mut targets, target_losses) = bind(
         std::slice::from_ref(&extrusion),
         &[sketch],
+        &normals,
         &mut Inputs {
+            places: &HashMap::new(),
             groups: &groups,
             operands: std::slice::from_mut(&mut operand),
             own_names: &mut own_names,
@@ -434,7 +442,9 @@ fn a_target_cap_from_an_earlier_link_of_the_state_chain_selects_the_recipe_face(
     let (mut targets, losses) = bind(
         std::slice::from_ref(&extrusion),
         &[sketch],
+        &HashMap::new(),
         &mut Inputs {
+            places: &HashMap::new(),
             groups: &[group],
             operands: std::slice::from_mut(&mut operand),
             own_names: &mut Vec::new(),
@@ -449,4 +459,12 @@ fn a_target_cap_from_an_earlier_link_of_the_state_chain_selects_the_recipe_face(
     assert_eq!(face.face, Some((6, 3484)));
     assert_eq!(operand.resolved_face_slots, [3484]);
     assert!(losses.is_empty());
+}
+
+fn plane_of(topology: &mut AsmHistoricalTopology, face: i64) -> &mut AsmHistoricalPlane {
+    topology
+        .surface_planes
+        .iter_mut()
+        .find(|plane| plane.surface == face + 10000)
+        .unwrap()
 }

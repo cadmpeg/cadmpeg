@@ -525,6 +525,20 @@ fn a_whole_closed_curve_carries_no_fragment() {
 }
 
 #[test]
+fn an_arc_whose_ends_differ_by_a_whole_turn_is_the_whole_circle() {
+    for from in [0.0, 0.1, 0.7] {
+        let mut entities = vec![
+            arc("whole", (0.0, 0.0), 10.0, from, from + TAU),
+            elliptical_arc("oval", (50.0, 0.0), (8.0, 5.0), 0.0, from, from + TAU),
+        ];
+        entities.push(line("cut", (0.0, -10.0), (0.0, 10.0)));
+        let arrangement = arrange(&entities);
+        assert_cuts(arrangement.cuts(0).expect("cuts"), &[0.5 * PI, 1.5 * PI]);
+        assert!(arrangement.cuts(1).expect("cuts").is_empty());
+    }
+}
+
+#[test]
 fn a_curve_of_unknown_extent_refuses_every_used_curve() {
     let mut entities = square_and_cut();
     entities.push(entity(

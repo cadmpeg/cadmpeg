@@ -260,6 +260,7 @@ mod tests {
                 (("Own", "D1"), scalar(0.5)),
             ]),
             numbered: std::collections::HashSet::new(),
+            shown: std::collections::HashSet::new(),
         };
         decoded.repeat_dimensions(&histories);
         ["D1", "D2"]

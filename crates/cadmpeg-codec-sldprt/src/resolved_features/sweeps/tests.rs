@@ -128,7 +128,11 @@ fn node(id: &str, role: Role) -> Node {
 }
 
 fn input(spatial: bool, circular: bool) -> Input {
-    let mut lane = sketch(spatial);
+    input_along(sketch(spatial), spatial, circular)
+}
+
+/// A sweep along the sketch of `lane`.
+fn input_along(mut lane: FeatureInputLane, spatial: bool, circular: bool) -> Input {
     let consumer = lane.native_payload.len();
     let mut bytes = lane.native_payload.to_vec();
     bytes.extend_from_slice(&[0; 32]);

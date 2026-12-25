@@ -14,6 +14,8 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::{
     nurbs::NurbsCurve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
+use cadmpeg_ir::math::point_plane::PointPlane;
+use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::units::FinitePoint3;
 
 use crate::container::ContainerScan;
@@ -682,17 +684,16 @@ fn canonical_face_pcurve_endpoints<'a>(
             pcurve.face_1_endpoints,
         )
     });
-    let legacy = scan.curves.legacy_two_chart_paths().filter_map(|pcurve| {
+    // A sampled path is already in the charts of the emitted carriers.
+    let sampled = scan.curves.legacy_two_chart_paths().filter_map(|pcurve| {
         let (first, last) = (pcurve.samples.first()?, pcurve.samples.last()?);
         Some((
             pcurve.faces.map(NonZeroU32::new),
-            [first[0], last[0]],
-            [first[1], last[1]],
+            [[first[0], last[0]], [first[1], last[1]]],
         ))
     });
     stored
         .chain(bound)
-        .chain(legacy)
         .map(|(faces, face_0_endpoints, face_1_endpoints)| {
             (
                 faces,
@@ -704,6 +705,7 @@ fn canonical_face_pcurve_endpoints<'a>(
                 ),
             )
         })
+        .chain(sampled)
 }
 
 fn stored_frame_branch_constraints(
@@ -1919,35 +1921,22 @@ pub(super) fn topology_bound_plane(
         .flatten()
         .map(|value| value.abs())
         .fold(1.0, f64::max);
-    let mut normal = None;
-    'candidate: for first in 1..points.len() {
-        for second in first + 1..points.len() {
-            let first_direction = std::array::from_fn(|axis| points[first][axis] - origin[axis]);
-            let second_direction = std::array::from_fn(|axis| points[second][axis] - origin[axis]);
-            let Some(candidate) = normalize(<[f64; 3]>::from(
-                cadmpeg_ir::math::Vector3::from(first_direction)
-                    .cross(cadmpeg_ir::math::Vector3::from(second_direction)),
-            )) else {
-                continue;
-            };
-            normal = Some(candidate);
-            break 'candidate;
-        }
+    let points = points.into_iter().map(Point3::from).collect::<Vec<_>>();
+    let plane = PointPlane::through(&points)?;
+    let tolerance = EPS_AGREE * scale;
+    if plane.width <= tolerance || plane.gap > tolerance {
+        return None;
     }
-    let mut normal = normal?;
+    let normal = <[f64; 3]>::from(plane.normal);
     let leading = normal
         .iter()
         .find(|coordinate| coordinate.abs() > EPS_NEAR_ZERO)?;
-    if *leading < 0.0 {
-        normal = normal.map(|coordinate| -coordinate);
-    }
-    points
-        .iter()
-        .all(|point| {
-            let displacement = std::array::from_fn(|axis| point[axis] - origin[axis]);
-            dot(displacement, normal).abs() <= EPS_AGREE * scale
-        })
-        .then_some(PlaneEquation { origin, normal })
+    let normal = if *leading < 0.0 {
+        normal.map(|coordinate| -coordinate)
+    } else {
+        normal
+    };
+    Some(PlaneEquation { origin, normal })
 }
 
 pub(super) fn analytic_curve_plane(geometry: &CurveGeometry) -> Option<PlaneEquation> {

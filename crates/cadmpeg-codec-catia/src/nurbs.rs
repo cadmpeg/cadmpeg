@@ -489,10 +489,24 @@ impl LaneRefusals {
         )));
     }
 
-    pub(crate) fn push_nurbs_degree4_interior_inferred(&mut self, source: usize) {
-        self.notes.push(crate::loss::CatiaLossCode::GeometryNurbsDegree4InteriorInferred.note(format!(
-            "u32le A_34 surface at offset {source} expands a degree-4 multi-span axis with interior multiplicity 2."
-        )));
+    /// Charge the interior multiplicities that the axes of these degrees assume.
+    pub(crate) fn push_nurbs_interiors_inferred(
+        &mut self,
+        source: usize,
+        [u, v]: [Option<u32>; 2],
+    ) {
+        use crate::loss::CatiaLossCode;
+        for degree in [u, v.filter(|_| v != u)].into_iter().flatten() {
+            let code = if degree == 4 {
+                CatiaLossCode::GeometryNurbsDegree4InteriorInferred
+            } else {
+                CatiaLossCode::GeometryNurbsInteriorMultiplicityInferred
+            };
+            self.notes.push(code.note(format!(
+                "NURBS surface at offset {source} expands a degree-{degree} multi-span axis with interior multiplicity {}.",
+                degree - 2
+            )));
+        }
     }
 
     pub(crate) fn push_plane_pcurve_projected(&mut self, source: usize, gap: f64) {
@@ -1377,22 +1391,18 @@ pub(crate) fn canonical_model_curve_range(
     })()
 }
 
-/// Reverse a cone-helix construction over its complete angular domain.
+/// Reverse a curve construction, and map an increasing `range` onto it.
 ///
-/// The construction uses the angle itself as the curve parameter. Reversing
-/// the interval therefore changes the radial frame, axial rise, and handedness
-/// while preserving the same increasing parameter range. Other procedural
-/// curve families require family-specific support-side mappings and are not
-/// admitted here.
-pub(crate) fn reverse_helix_definition(
+/// A helix uses the angle itself as the curve parameter. It is reversed over
+/// its complete angular domain, which changes the radial frame, axial rise, and
+/// handedness and keeps the domain. A surface curve is reversed as `-t` with its
+/// support pcurves. Other procedural curve families return `None`.
+pub(crate) fn reverse_procedural_definition(
     definition: &ProceduralCurveDefinition,
     range: [f64; 2],
     refusal: &mut LaneRefusals,
     record: &str,
 ) -> Option<(ProceduralCurveDefinition, [f64; 2])> {
-    let ProceduralCurveDefinition::Helix(helix_payload) = definition else {
-        return None;
-    };
     if !readable_range(range, true, refusal, record) {
         return None;
     }
@@ -1400,6 +1410,15 @@ pub(crate) fn reverse_helix_definition(
         refusal.push_range(record, range);
         return None;
     }
+    let helix_payload = match definition {
+        ProceduralCurveDefinition::Helix(helix) => helix,
+        ProceduralCurveDefinition::SurfaceCurve { .. } => {
+            let mut reversed = definition.clone();
+            reversed.reverse_support_contexts()?;
+            return Some((reversed, [-range[1], -range[0]]));
+        }
+        _ => return None,
+    };
     (|| {
         let angle_range = helix_payload.angle_range();
         let center = helix_payload.center().as_raw();
@@ -1409,10 +1428,17 @@ pub(crate) fn reverse_helix_definition(
         let apex_factor = helix_payload.apex_factor();
         let axis = helix_payload.axis();
 
-        if range != angle_range.get() {
-            return None;
-        }
-        let angle_sum = range[0] + range[1];
+        let [first, last] = angle_range.get();
+        let angle_sum = first + last;
+        let mirrored = |angle: f64| {
+            if angle == first {
+                last
+            } else if angle == last {
+                first
+            } else {
+                angle_sum - angle
+            }
+        };
         let sum_revolutions = angle_sum / std::f64::consts::TAU;
         let radial_scale_at_sum = 1.0 + apex_factor.get() * sum_revolutions;
         if !angle_sum.is_finite() || !radial_scale_at_sum.is_finite() || radial_scale_at_sum == 0.0
@@ -1454,7 +1480,7 @@ pub(crate) fn reverse_helix_definition(
                 )
                 .ok()?,
             ),
-            range,
+            [mirrored(range[1]), mirrored(range[0])],
         ))
     })()
 }
@@ -1617,7 +1643,7 @@ mod tests {
 
     use super::{
         canonical_model_curve_range, quintic_jet_bspline, reverse_curve_geometry,
-        reverse_helix_definition, reverse_pcurve_geometry, LaneRefusals,
+        reverse_pcurve_geometry, reverse_procedural_definition, LaneRefusals,
     };
     use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
 
@@ -1904,7 +1930,7 @@ mod tests {
         );
         let mut refusal = LaneRefusals::new();
         let (reversed, reversed_range) =
-            { reverse_helix_definition(&definition, range, &mut refusal, "test helix") }
+            { reverse_procedural_definition(&definition, range, &mut refusal, "test helix") }
                 .expect("reversible helix");
         assert!(refusal.take_notes().is_empty());
         let evaluate = |definition: &ProceduralCurveDefinition, angle: f64| {

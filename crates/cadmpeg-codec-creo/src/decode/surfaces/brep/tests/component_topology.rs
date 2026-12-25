@@ -33,12 +33,9 @@ fn disconnected_regions_of_one_source_face_remain_separate_shells() {
     ]);
     let topology =
         BrepComponentTopology::from_component(&curves, &curves, &keys, &eligible, &vertices);
-    assert!(topology.face_adjacency[&keys[0]].is_empty());
-    assert!(topology.face_adjacency[&keys[1]].is_empty());
     let shells = split_neutral_component_shells(
         &keys,
         &topology.wire_curves,
-        &topology.face_adjacency,
         &topology.face_vertices,
         &vertices,
     );

@@ -145,10 +145,7 @@ pub(in crate::feature::sheet_metal) fn flange_of(ordinal: u32, children: [u32; 3
         bytes.extend_from_slice(&value.to_le_bytes());
     }
     Located::new(
-        parse(&bytes, |ctx, view| {
-            super::super::flange::parse(ctx, view, 29)
-        })
-        .expect("flange"),
+        parse(&bytes, |_, view| super::super::flange::parse(view, 29)).expect("flange"),
         RecordTypeId::from_bytes(super::super::flange::TYPE),
         IdentityKey::try_new("fixture").expect("token"),
         ordinal,
@@ -730,7 +727,11 @@ fn a_bend_with_an_unread_line_charges_the_assumptions_of_its_relief() {
     });
     fixture.edit(5, |kind| {
         if let crate::feature::PmDcFeaturePropertyKind::SheetMetal {
-            definition: super::super::SheetMetalProperty::Attachment { relief_width, .. },
+            definition:
+                super::super::SheetMetalProperty::Attachment(super::super::Attachment {
+                    relief_width,
+                    ..
+                }),
         } = kind
         {
             *relief_width = crate::test_support::sheet_metal::reference(30);

@@ -2,10 +2,10 @@
 #![allow(clippy::disallowed_methods)]
 
 use super::{
-    append_record_links, c2_curve_to_nurbs_join, hatch_plane_transform, region_shell_groups,
-    seal_for_test, set_exactness, stage_brep, stage_extrusion_caps, transform_decoded_curve,
-    with_expand, with_expand_bytes, BrepDraft, BrepTransferInput, BrepTransferKind, CandidateError,
-    CommittedExtrusionBoundary, DecodeContext, ObjectDisplay, ShellGrouping,
+    append_record_links, hatch_plane_transform, region_shell_groups, seal_for_test, set_exactness,
+    stage_brep, stage_extrusion_caps, transform_decoded_curve, with_expand, with_expand_bytes,
+    BrepDraft, BrepTransferInput, BrepTransferKind, CandidateError, CommittedExtrusionBoundary,
+    DecodeContext, ObjectDisplay, ShellGrouping,
 };
 use crate::chunks::ArchiveVersion;
 use crate::loss::Diagnostics;
@@ -262,25 +262,8 @@ fn region_raw(
     face_sides: Vec<crate::brep::RawBrepFaceSide>,
     regions: Vec<crate::brep::RawBrepRegion>,
 ) -> crate::brep::RawBrep {
-    let empty_curves = || crate::brep::RawBrepChildren {
-        slots: Vec::new(),
-        source_range: 0..0,
-        expected_type: crate::brep::RawBrepBaseType::Curve,
-    };
     crate::brep::RawBrep {
-        losses: Vec::new(),
         minor: 3,
-        c2: empty_curves(),
-        c3: empty_curves(),
-        surfaces: crate::brep::RawBrepChildren {
-            slots: Vec::new(),
-            source_range: 0..0,
-            expected_type: crate::brep::RawBrepBaseType::Surface,
-        },
-        vertices: Vec::new(),
-        edges: Vec::new(),
-        trims: Vec::new(),
-        loops: Vec::new(),
         faces: vec![crate::brep::RawBrepFace {
             index: 0,
             loops: Vec::new(),
@@ -291,16 +274,9 @@ fn region_raw(
             color: None,
             source_range: 0..0,
         }],
-        bounds: crate::settings::BoundingBox {
-            minimum: crate::test_support::point3([0.0, 0.0, 0.0]),
-            maximum: crate::test_support::point3([1.0, 1.0, 1.0]),
-        },
-        render_meshes: Vec::new(),
-        analysis_meshes: Vec::new(),
-        is_solid: crate::brep::RawSolidFlag::Unstamped,
         face_sides,
         regions,
-        source_range: 0..0,
+        ..crate::brep::RawBrep::default()
     }
 }
 
@@ -361,11 +337,22 @@ fn class_uuid(wire: [u8; 16]) -> crate::wire::Uuid {
 fn child(
     class_uuid: crate::wire::Uuid,
     class_data_range: std::ops::Range<usize>,
-) -> crate::brep::RawBrepChild {
-    crate::brep::RawBrepChild {
+) -> crate::brep::RawBrepCarrier {
+    crate::brep::RawBrepCarrier::Object(crate::brep::RawBrepChild {
         class_uuid,
         source_range: class_data_range.clone(),
         class_data_range,
+    })
+}
+
+/// The archive object in slot `index`.
+fn object_at(
+    slots: &[Option<crate::brep::RawBrepCarrier>],
+    index: usize,
+) -> &crate::brep::RawBrepChild {
+    match &slots[index] {
+        Some(crate::brep::RawBrepCarrier::Object(child)) => child,
+        slot => panic!("slot {index} is no archive object: {slot:?}"),
     }
 }
 
@@ -449,29 +436,16 @@ fn source_shaped_plane_brep() -> (Vec<u8>, crate::brep::RawBrep) {
     (
         data,
         crate::brep::RawBrep {
-            losses: Vec::new(),
             minor: 2,
-            c2: crate::brep::RawBrepChildren {
-                slots: c2_ranges
-                    .into_iter()
-                    .map(|range| Some(child(line_uuid, range)))
-                    .collect(),
-                source_range: 0..0,
-                expected_type: crate::brep::RawBrepBaseType::Curve,
-            },
-            c3: crate::brep::RawBrepChildren {
-                slots: c3_ranges
-                    .into_iter()
-                    .map(|range| Some(child(line_uuid, range)))
-                    .collect(),
-                source_range: 0..0,
-                expected_type: crate::brep::RawBrepBaseType::Curve,
-            },
-            surfaces: crate::brep::RawBrepChildren {
-                slots: vec![Some(child(plane_uuid, surface_range))],
-                source_range: 0..0,
-                expected_type: crate::brep::RawBrepBaseType::Surface,
-            },
+            c2: c2_ranges
+                .into_iter()
+                .map(|range| Some(child(line_uuid, range)))
+                .collect(),
+            c3: c3_ranges
+                .into_iter()
+                .map(|range| Some(child(line_uuid, range)))
+                .collect(),
+            surfaces: vec![Some(child(plane_uuid, surface_range))],
             vertices,
             edges,
             trims,
@@ -492,16 +466,8 @@ fn source_shaped_plane_brep() -> (Vec<u8>, crate::brep::RawBrep) {
                 color: None,
                 source_range: 0..0,
             }],
-            bounds: crate::settings::BoundingBox {
-                minimum: crate::test_support::point3([0.0, 0.0, 0.0]),
-                maximum: crate::test_support::point3([1.0, 1.0, 0.0]),
-            },
-            render_meshes: Vec::new(),
-            analysis_meshes: Vec::new(),
             is_solid: crate::brep::RawSolidFlag::OutOfRange(3),
-            face_sides: Vec::new(),
-            regions: Vec::new(),
-            source_range: 0..0,
+            ..crate::brep::RawBrep::default()
         },
     )
 }
@@ -607,7 +573,9 @@ fn c2_polycurve_merges_clamped_rational_segments_in_parent_domain() {
         scale: crate::settings::MillimeterScale::IDENTITY,
         warnings: Diagnostics::new(),
     };
-    let merged = c2_curve_to_nurbs_join(compound, 0).expect("merge").curve;
+    let merged = crate::curves::exact_nurbs(&compound, 0)
+        .expect("merge")
+        .curve;
     assert_eq!(
         merged.knots().as_slice(),
         vec![10.0, 10.0, 20.0, 40.0, 40.0]
@@ -640,7 +608,7 @@ fn recursive_c2_polycurve_preserves_nested_parent_parameterization() {
         scale: crate::settings::MillimeterScale::IDENTITY,
         warnings: Diagnostics::new(),
     };
-    let merged = c2_curve_to_nurbs_join(outer, 0)
+    let merged = crate::curves::exact_nurbs(&outer, 0)
         .expect("nested merge")
         .curve;
     assert_eq!(merged.knots().as_slice(), vec![5.0, 5.0, 7.0, 9.0, 9.0]);
@@ -672,7 +640,7 @@ fn unequal_degree_c2_polycurve_elevates_lower_degree() {
         scale: crate::settings::MillimeterScale::IDENTITY,
         warnings: Diagnostics::new(),
     };
-    let merged = c2_curve_to_nurbs_join(compound, 0)
+    let merged = crate::curves::exact_nurbs(&compound, 0)
         .expect("degree elevation")
         .curve;
     assert_eq!(merged.degree(), 2);

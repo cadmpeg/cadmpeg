@@ -84,6 +84,35 @@ fn apply_sets_the_axis_or_charges_a_loss() {
     );
 }
 
+#[test]
+fn a_pair_of_no_form_is_a_loss_that_states_the_pair() {
+    let other = ([1.0, 0.0, 0.0], [0.0, 0.0, 1.0]);
+    for (second, differ) in [(other, false), (Z_UP_PAIR, true)] {
+        let read = UpAxisRead::Unrecognized {
+            front: other.0,
+            up: other.1,
+            copies_agree: second == other,
+        };
+        let (mut axis, mut losses) = (None, Vec::new());
+        apply(read, &mut axis, &mut losses);
+        assert_eq!(axis, None);
+        let [loss] = losses.as_slice() else {
+            panic!("one loss: {losses:?}")
+        };
+        assert_eq!(
+            loss.code,
+            crate::loss::F3dLossCode::SettingsUpAxisUnrecognized.kind()
+        );
+        assert!(
+            loss.message
+                .contains("front [1.0, 0.0, 0.0], up [0.0, 0.0, 1.0]"),
+            "{}",
+            loss.message
+        );
+        assert_eq!(loss.message.contains("two copies differ"), differ);
+    }
+}
+
 /// A stream whose record 0 holds the settings key and `zero` pairs, followed
 /// by record 4 with the settings key corrupted and Y-up pairs.
 fn corrupted_record_four_stream(zero: ([f64; 3], [f64; 3])) -> Vec<u8> {

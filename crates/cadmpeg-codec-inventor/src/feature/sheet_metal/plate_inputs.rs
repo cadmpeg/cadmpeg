@@ -130,7 +130,7 @@ pub(in crate::feature) fn read(
     let Some((&oldest, _)) = before.first_key_value() else {
         return Ok(());
     };
-    let Some(archive) = chain.archive() else {
+    let Some(stream) = chain.stream() else {
         return Ok(());
     };
     let work = WorkBudget::new(MAX_PLATE_INPUT_WORK);
@@ -144,7 +144,7 @@ pub(in crate::feature) fn read(
             return Err(Cut::Bounded);
         }
         let Some(table) =
-            materialize_record_table(state.versions, |revision| archive.get(&revision))
+            materialize_record_table(state.versions, |revision| stream.archive.get(&revision))
         else {
             return Ok(());
         };
@@ -153,11 +153,12 @@ pub(in crate::feature) fn read(
             let Some(stored) = selectors.get(token) else {
                 continue;
             };
-            let mut selected = match historical::selected(ctx, &table, stored, schema) {
-                Ok(selected) => selected,
-                Err(error @ CodecError::ResourceLimit(_)) => return Err(error.into()),
-                Err(_) => continue,
-            };
+            let mut selected =
+                match historical::selected(ctx, &table, stream.subtypes, stored, schema) {
+                    Ok(selected) => selected,
+                    Err(error @ CodecError::ResourceLimit(_)) => return Err(error.into()),
+                    Err(_) => continue,
+                };
             for source in &wanted.sources {
                 let key = (token.to_owned(), *source);
                 let Some(edge) = selected.remove(source).filter(|edge| edge.owners == 1) else {

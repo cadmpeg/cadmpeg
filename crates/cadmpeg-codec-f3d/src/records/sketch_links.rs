@@ -299,7 +299,11 @@ pub(crate) fn is_past_tag_id(id: &str) -> bool {
     id.contains(PAST_TAG_FAMILY)
 }
 
+rewrite_attached_record!(PersistentDesignLink);
+rewrite_attached_record!(PersistentSubentityTag);
+rewrite_attached_record!(SketchCurveLink);
+
 #[cfg(test)]
 mod tests;
 
-mod identity_rewrite;
+pub(crate) mod faults;

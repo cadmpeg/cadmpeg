@@ -181,7 +181,7 @@ fn spline_reads_the_curve_block_and_retains_the_tail() {
         assert_eq!(curve.pole_tolerance.get(), 1e-12);
         assert_eq!(curve.values, [1, 1]);
         assert_eq!(curve.interval.map(FiniteReal::get), [0.0, 1.0]);
-        assert_eq!(parsed.terminal_value.get(), 0.5);
+        assert_eq!(curve.terminal_value.get(), 0.5);
         assert_eq!(parsed.tail_len, 12);
         assert_eq!(
             parsed.tail_sha256,

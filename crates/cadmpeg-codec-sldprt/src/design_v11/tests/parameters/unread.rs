@@ -13,6 +13,7 @@ fn nothing_decoded() -> Decoded<'static> {
         stated: std::collections::HashMap::default(),
         named: std::collections::HashMap::default(),
         numbered: std::collections::HashSet::new(),
+        shown: std::collections::HashSet::new(),
     }
 }
 
@@ -113,6 +114,7 @@ fn a_dimension_takes_the_reading_of_the_one_that_it_shows_again() {
         stated: std::collections::HashMap::default(),
         named: std::collections::HashMap::default(),
         numbered: std::collections::HashSet::new(),
+        shown: std::collections::HashSet::new(),
     };
     let unit = Some(UnitSymbol::Mm);
     let mut readings = Readings::new(decoded, unit, None, std::collections::HashMap::default());

@@ -14,7 +14,7 @@ use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use crate::records::recipes::ConstructionRecipeKind;
 use crate::records::topology::body_recipe::AsmHistoricalEntityKind;
 use crate::test_support::history::{
-    delta_state, history, three_faces_at_one_vertex, two_scope_timeline, unlocated_recipe_reference,
+    authored_timeline, delta_state, history, three_faces_at_one_vertex, unlocated_recipe_reference,
 };
 use cadmpeg_ir::math::{Point3, Vector3};
 use std::collections::HashMap;
@@ -190,7 +190,7 @@ fn read_among(
                 locus,
             }),
         }],
-        &[two_scope_timeline(STREAM, [1, 2])],
+        &[authored_timeline(STREAM, &[1, 2])],
         &histories,
         scope_histories,
     )

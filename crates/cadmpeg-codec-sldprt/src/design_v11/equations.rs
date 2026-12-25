@@ -27,6 +27,7 @@ use cadmpeg_core::bytes::find_from;
 use cadmpeg_core::collections::insert_consistent;
 use std::collections::{HashMap, HashSet};
 
+use crate::framed_string::text_at;
 use cadmpeg_core::decode::View;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::dimension::{ParameterRef, RefTarget};
@@ -60,7 +61,7 @@ const MANAGER: &[u8] = b"\xff\xff\x01\x00\x0a\x00moRelMgr_c";
 const RELATION: &[u8] = b"\xff\xff\x01\x00\x0c\x00moRelation_c";
 const SIDE: &[u8] = b"\xff\xff\x01\x00\x13\x00moRelEquationSide_c";
 /// The tag of a counted UTF-16LE string.
-const STRING: &[u8] = b"\xff\xfe\xff";
+const STRING: &[u8] = &crate::framed_string::MARKER;
 /// The bytes between a relation's text and its first equation side.
 const AFTER_TEXT: usize = 6;
 /// A u16 class token with this bit set repeats an earlier class.
@@ -185,7 +186,7 @@ struct Found {
 /// bytes after it, and the declaration of its first side.
 fn first_relation(payload: &[u8], from: usize) -> Option<Found> {
     let at = find_from(payload, RELATION, from)?;
-    let (text, end) = counted(payload, at + RELATION.len())?;
+    let (text, end) = text_at(payload, at + RELATION.len())?;
     let (side, form) = after_text(payload, end)?;
     (payload.get(side..side.checked_add(SIDE.len())?) == Some(SIDE)).then(|| Found {
         text,
@@ -206,7 +207,7 @@ fn later_relation(payload: &[u8], from: usize, token: &mut Option<u16>) -> Optio
             .and_then(|tag| View::u16_le_at(payload, tag))
             .filter(|tag| tag & REPEAT != 0 && token.is_none_or(|known| known == *tag));
         if let Some(tag) = candidate {
-            if let Some((text, end)) = counted(payload, at) {
+            if let Some((text, end)) = text_at(payload, at) {
                 if let Some((side, form)) = after_text(payload, end) {
                     if View::u16_le_at(payload, side) == tag.checked_add(SIDE_AFTER_RELATION) {
                         *token = Some(tag);
@@ -229,28 +230,6 @@ fn later_relation(payload: &[u8], from: usize, token: &mut Option<u16>) -> Optio
 fn after_text(payload: &[u8], end: usize) -> Option<(usize, u8)> {
     let bytes = payload.get(end..end.checked_add(AFTER_TEXT)?)?;
     (bytes[3..] == [0, 0, 0]).then_some((end + AFTER_TEXT, bytes[1]))
-}
-
-/// The counted UTF-16LE string at `at`: `ff fe ff`, a u8 count (`ff` then a
-/// u16 count), the code units. Returns the text and the offset after it.
-fn counted(payload: &[u8], at: usize) -> Option<(String, usize)> {
-    if payload.get(at..at.checked_add(STRING.len())?) != Some(STRING) {
-        return None;
-    }
-    let mut cursor = at + STRING.len();
-    let mut units = usize::from(*payload.get(cursor)?);
-    cursor += 1;
-    if units == 0xff {
-        units = usize::from(View::u16_le_at(payload, cursor)?);
-        cursor += 2;
-    }
-    let end = cursor.checked_add(units.checked_mul(2)?)?;
-    let bytes = payload.get(cursor..end)?;
-    let code_units = (0..units).filter_map(|unit| View::u16_le_at(bytes, unit * 2));
-    let text = char::decode_utf16(code_units)
-        .collect::<Result<String, _>>()
-        .ok()?;
-    Some((text, end))
 }
 
 /// The slot of the active configuration's stream: its `SourceIndex`.

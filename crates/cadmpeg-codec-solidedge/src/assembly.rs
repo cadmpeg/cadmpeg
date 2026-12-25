@@ -874,10 +874,7 @@ pub(crate) fn project(
             .extend(occurrences.iter().map(|occurrence| occurrence.id.clone()));
     }
     if !occurrence_designs.is_empty() {
-        ir.design
-            .scope_entry(root)
-            .occurrences
-            .extend(occurrence_designs);
+        ir.scope_entry(root).occurrences.extend(occurrence_designs);
     }
     ir.model.product_definitions.extend(new_definitions);
     ir.model.occurrences.extend(occurrences);

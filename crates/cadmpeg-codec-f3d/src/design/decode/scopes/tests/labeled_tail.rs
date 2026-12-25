@@ -1,3 +1,7 @@
+// SPDX-License-Identifier: Apache-2.0
+
+use crate::design::decode::scopes::parameter_scope::parse_parameter_scope_with_type_guid;
+use crate::metastream::IndexedRecordOffsets;
 use crate::test_support::lp_utf16;
 use crate::test_support::push_reference_u64;
 use cadmpeg_core::serde_erase::json;
@@ -6,6 +10,7 @@ const LABEL: &str = "Renamed";
 #[derive(Clone, Copy)]
 enum Slot {
     Null,
+    Reference(u32),
 }
 struct PlainTail<'a> {
     kind: &'static str,
@@ -58,6 +63,7 @@ fn plain_labeled_frame(tail: &PlainTail<'_>) -> (Vec<u8>, usize) {
     push_reference_u64(&mut bytes, u64::from(tail.references[0]));
     match tail.slot {
         Slot::Null => bytes.push(0),
+        Slot::Reference(record) => push_reference_u64(&mut bytes, u64::from(record)),
     }
     bytes.extend_from_slice(&tail.previous.to_le_bytes());
     bytes.extend_from_slice(&tail.epochs.0.to_le_bytes());
@@ -80,6 +86,37 @@ fn plain_labeled_frame(tail: &PlainTail<'_>) -> (Vec<u8>, usize) {
 fn parse_plain(bytes: &[u8]) -> Option<crate::records::feature::scope::DesignParameterScope> {
     crate::design::test_support::parse_scope_record(bytes, 12, "378", 0)
 }
+
+/// The type of the scope gives its family in place of the stored name.
+#[test]
+fn a_renamed_feature_with_a_direction_reads_its_tail_with_a_slot_reference() {
+    for (kind, guid) in [
+        ("SplitFace", "7C5886AE-A774-4848-A89C-C3A578A9763A"),
+        ("SilhouetteSplit", "D1C361B7-FA73-4D59-9406-066780667135"),
+    ] {
+        let tail = PlainTail {
+            kind,
+            slot: Slot::Reference(56),
+            ..PlainTail::default()
+        };
+        let (bytes, _) = plain_labeled_frame(&tail);
+        let scope = parse_parameter_scope_with_type_guid(
+            &bytes,
+            &IndexedRecordOffsets::build(&bytes),
+            12,
+            &"378".to_owned().try_into().unwrap(),
+            0,
+            Some(guid),
+        )
+        .unwrap()
+        .expect(kind);
+        assert_eq!(scope.kind().as_str(), kind);
+        assert_eq!(scope.label.as_ref().unwrap().value, LABEL);
+        assert_eq!(scope.history_state_id(), Some(7));
+        assert_eq!(scope.previous_history_state_id(), Some(9));
+    }
+}
+
 /// Stored state bytes reload only where one is above `1` and they agree with
 /// the set state bytes.
 #[test]

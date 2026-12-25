@@ -1378,6 +1378,33 @@ impl std::fmt::Display for XtProjectIssue {
     }
 }
 
+/// What the geometric completion of a decode leaves undone, with its report
+/// text. A host maps each kind to its own loss code.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum XtCompletionLoss {
+    /// Geometry phases stopped at a work limit.
+    PhasesBounded(String),
+    /// Intersection lanes have no certified pcurve.
+    LanesUnresolved(String),
+    /// Surface-intersection constructions are not transferred.
+    IntersectionsRejected(String),
+}
+
+/// Each loss of the geometric completion of one decode, in report order.
+pub fn completion_losses(ir: &CadIr, stats: &XtStats) -> impl Iterator<Item = XtCompletionLoss> {
+    let facts = completion_bound_facts(ir, stats);
+    let rejected = intersection_rejection_message(stats.counts.intersection_rejections);
+    [
+        facts.bounded_message().map(XtCompletionLoss::PhasesBounded),
+        facts
+            .unresolved_message()
+            .map(XtCompletionLoss::LanesUnresolved),
+        rejected.map(XtCompletionLoss::IntersectionsRejected),
+    ]
+    .into_iter()
+    .flatten()
+}
+
 /// The loss text of the surface-intersection constructions that did not
 /// transfer, by cause, when any did not.
 #[must_use]

@@ -202,8 +202,20 @@ fn a_history_that_shares_a_consumed_body_stops_with_the_contradicted_one() {
     let names = ["BREP.x", "BREP.y"];
     // The item of record 11, whose state lies in the second history,
     // consumes a body of the first.
-    let links =
-        super::super::history_links(&[binding(100, "BREP.x", 1, &[11])], "", &names, &entries);
+    // The linked scope 40 has no entry, and the item of record 11 holds it.
+    let parts = std::collections::HashMap::from([((BULK, 40), 11)]);
+    let links_of = |consumer: u64| {
+        super::super::history_links(
+            &[binding(100, "BREP.x", 1, &[consumer])],
+            "",
+            &names,
+            &entries,
+            &parts,
+        )
+    };
+    assert_eq!(links_of(40), links_of(11));
+    assert_eq!(links_of(41), [BTreeSet::new(), BTreeSet::new()]);
+    let links = links_of(11);
     assert_eq!(links, [BTreeSet::from([1]), BTreeSet::from([0])]);
     let (plan, stopped) =
         super::super::plan_histories(&entries, &[Some(4), Some(4)], &names, &links);
@@ -236,6 +248,7 @@ fn an_entity_suffix_links_the_histories_whose_body_maps_hold_it() {
         "",
         &names,
         &[],
+        &std::collections::HashMap::new(),
     );
     assert_eq!(
         links,

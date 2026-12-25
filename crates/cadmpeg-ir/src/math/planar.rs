@@ -61,6 +61,21 @@ pub fn ray_crosses(point: Point2, start: Point2, end: Point2) -> bool {
     orientation(start, end, point) == Some(side)
 }
 
+/// The lowest and the highest coordinates of `points`. Without a point the
+/// lowest are infinite and the highest are negatively infinite.
+#[must_use]
+pub fn bounds(points: &[[f64; 2]]) -> [[f64; 2]; 2] {
+    let mut low = [f64::INFINITY; 2];
+    let mut high = [f64::NEG_INFINITY; 2];
+    for point in points {
+        for axis in 0..2 {
+            low[axis] = low[axis].min(point[axis]);
+            high[axis] = high[axis].max(point[axis]);
+        }
+    }
+    [low, high]
+}
+
 /// Whether the closed ring of `corners` encloses `point` by the even-odd rule.
 /// The side of a point on the ring itself is not defined.
 pub fn encloses(

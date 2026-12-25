@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::decode::source_carriers::SourceUnitCarriers;
 use crate::test_support::circle_curve;
 use crate::test_support::curve_topology_row;
 use crate::test_support::dimension_table;
@@ -37,6 +38,93 @@ fn counterbore_corner_pairs() -> [[[[f64; 3]; 2]; 2]; 2] {
             [[-60.0, 812.0, -140.0], [60.0, 820.0, -80.0]],
         ],
     ]
+}
+
+/// Feature 40: a counterbore of radii 20 and 60, whose cylinder rows 1 and
+/// 2 share one source and rows 3 and 4 the other.
+fn paired_source_counterbore_scan() -> crate::container::ContainerScan<'static> {
+    let mut scan = crate::test_support::empty_container_scan();
+    let entry = |entity_id, source_id| crate::feature::entity::FeatureEntityTableEntry {
+        entity_id,
+        payload: crate::feature::entity::entry_payload(200, Some(source_id), None, None),
+        prefixed: false,
+        offset: usize::try_from(entity_id).expect("fixture index fits usize"),
+        end_offset: usize::try_from(entity_id).expect("fixture index fits usize") + 1,
+    };
+    scan.features.entity_tables.push(
+        feature_entity_table(
+            40,
+            29,
+            vec![entry(1, 100), entry(2, 100), entry(3, 101), entry(4, 101)],
+        )
+        .with_surface_ids([1, 2, 3, 4]),
+    );
+    for id in 1..=4 {
+        scan.surfaces.rows.push(surface_row(
+            id,
+            crate::surface::SurfaceKind::Cylinder,
+            40,
+            usize::try_from(id).expect("fixture index fits usize"),
+        ));
+    }
+    scan.features
+        .definitions
+        .push(crate::feature::definitions::FeatureDefinition {
+            identity: crate::feature::definitions::DefinitionIdentity::Parsed {
+                schema_id: std::num::NonZeroU32::new(911),
+                owner_feature_id: None,
+            },
+            body: Vec::new(),
+            parameter_frames: Vec::new(),
+            outlines: Vec::new(),
+            variables: None,
+            segments: None,
+            trim_entities: None,
+            trim_vertices: None,
+            order_table: None,
+            section_3d: None,
+            dimensions: Some(dimension_table(&[
+                (2, 20.0, 0),
+                (2, 1.0, 1),
+                (1, 8.0, 2),
+                (2, 60.0, 3),
+            ])),
+            relations: None,
+            saved_section: None,
+            offset: 0,
+        });
+    scan
+}
+
+#[track_caller]
+fn assert_counterbore_patches(length_scale_mm: f64) {
+    let scan = paired_source_counterbore_scan();
+    let mut carriers =
+        SourceUnitCarriers::new(cadmpeg_ir::scalar::PositiveReal::new(length_scale_mm));
+    let mut ir = cadmpeg_ir::document::CadIr::empty();
+    for id in [1, 2] {
+        let surface = model_surface(
+            id,
+            cylinder_geometry([0.0, 0.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0], 60.0),
+        );
+        crate::decode::with_service_context(|ctx| carriers.admit_surface(ctx, &mut ir, surface))
+            .expect("admit the counterbore cylinder");
+    }
+    let patches = super::counterbore_patch_geometries(&scan, &ir, &carriers, 40)
+        .expect("compute the counterbore patch geometries")
+        .expect("source patches");
+    assert_eq!(
+        patches
+            .iter()
+            .map(|(row, cylinder)| (row.id, cylinder.radius().get()))
+            .collect::<Vec<_>>(),
+        [(1, 60.0), (2, 60.0), (3, 20.0), (4, 20.0)]
+    );
+}
+
+#[test]
+fn counterbore_patches_compare_transferred_cylinders_in_the_unit_of_the_file() {
+    assert_counterbore_patches(25.4);
 }
 
 #[test]
@@ -189,7 +277,7 @@ fn two_circle_counterbore() -> (
 #[test]
 fn a_counterbore_with_two_circles_per_cylinder_gets_its_entry_direction_and_span() {
     let (scan, ir) = two_circle_counterbore();
-    let carriers = crate::decode::source_carriers::SourceUnitCarriers::default();
+    let carriers = SourceUnitCarriers::default();
     let placement = super::counterbore_directed_placement(&scan, &ir, &carriers, 42)
         .expect("placement reads")
         .expect("placement found");

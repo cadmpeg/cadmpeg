@@ -629,7 +629,7 @@ fn elliptical_arc_and_nurbs_ends_are_curve_marks() {
         ]),
     })
     .unwrap();
-    let marks = super::curve_marks(&ctx, ellipse.definition()).unwrap();
+    let marks = super::curve_marks(&ctx, &ellipse).unwrap();
     for expected in [Point2::new(5.0, 0.0), Point2::new(0.0, 2.0)] {
         assert!(marks
             .iter()
@@ -646,6 +646,6 @@ fn elliptical_arc_and_nurbs_ends_are_curve_marks() {
     )
     .unwrap();
     let nurbs = SketchGeometry::try_from(SketchGeometryDefinition::Nurbs { curve }).unwrap();
-    let marks = super::curve_marks(&ctx, nurbs.definition()).unwrap();
+    let marks = super::curve_marks(&ctx, &nurbs).unwrap();
     assert_eq!(marks, ends);
 }

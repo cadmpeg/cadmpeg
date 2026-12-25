@@ -1658,7 +1658,6 @@ mod extrude_extents {
         }
 
         let mut shared_ir = ir;
-        let shared_base = super::super::SharedBaseGeometry::new(&shared_ir.geometry);
         let mut shared_marks = Vec::new();
         let mut shared_losses = Vec::new();
         let head_consumed = BTreeMap::new();
@@ -1670,10 +1669,7 @@ mod extrude_extents {
                 head_consumed: &head_consumed,
             })
             .collect();
-        for picks in
-            super::super::resolve_scopes(&mut shared_ir, Some(&shared_base), &records, &requests)
-                .unwrap()
-        {
+        for picks in super::super::resolve_scopes(&mut shared_ir, &records, &requests).unwrap() {
             picks.settle(&mut shared_marks, &mut shared_losses);
         }
 
@@ -1785,25 +1781,24 @@ mod extrude_extents {
             ),
         ];
 
+        let base = super::super::BaseGeometry::new(&ir.geometry);
         let meta_empty = ScopeMeta::collect(&ir, &empty_scope_def).unwrap();
         assert!(ScopeStates::build(
-            &ir.geometry,
+            &base,
             &ir.design.scopes,
             &ir.design.evaluations,
             &empty_scope_def,
             meta_empty,
-            None,
         )
         .is_none());
 
         let meta = ScopeMeta::collect(&ir, &scope_def).unwrap();
         let states = ScopeStates::build(
-            &ir.geometry,
+            &base,
             &ir.design.scopes,
             &ir.design.evaluations,
             &scope_def,
             meta,
-            None,
         )
         .unwrap();
         assert_eq!(states.evaluations.len(), 1);
@@ -1912,7 +1907,9 @@ mod copied_bodies;
 mod datum_elements;
 mod datum_face_blob;
 mod datum_faces;
+mod other_component_limit;
 mod paged_bits;
 mod pattern_edge_source;
 mod sketch_derivation_candidates;
 mod surface_extend_tail;
+mod tangent_chain_set;

@@ -50,6 +50,7 @@ mod resolution_rules;
 mod selection_fixtures;
 mod spatial_transition;
 mod typed_regions;
+mod unnamed_split;
 mod unprofiled_curves;
 
 use selection_fixtures::{bind_sketch_profiles, circle_region_scope, loop_selection};
@@ -1081,6 +1082,7 @@ fn inserted_cylinder_selects_its_exact_circular_sketch_profile() {
 }
 
 mod after_state_picks;
+mod body_circle_rings;
 mod carrier_boundaries;
 
 fn linked_state(

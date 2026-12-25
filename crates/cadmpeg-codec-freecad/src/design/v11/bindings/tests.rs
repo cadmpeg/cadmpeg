@@ -49,7 +49,7 @@ fn sizes() -> String {
 
 /// A sheet whose cell `A1` holds 1 where `cell` is true and 0 where it is not,
 /// a placed sketch, a datum plane, a box, and the object `Target`. Gives the decoded
-/// document and the messages of its operand losses that name a binding.
+/// document and the messages of the losses of its unread Boolean properties.
 fn decode(cell: bool, kind: &str, properties: &str) -> (CadIr, Vec<String>) {
     decode_all(cell, &[("Target", kind, properties)])
 }
@@ -99,7 +99,12 @@ fn decode_all(cell: bool, objects: &[(&str, &str, &str)]) -> (CadIr, Vec<String>
         .report()
         .losses
         .iter()
-        .filter(|loss| loss.code == code && loss.message.contains("the binding "))
+        .filter(|loss| {
+            loss.code == code
+                && loss
+                    .message
+                    .contains("has no place in the design operation")
+        })
         .map(|loss| loss.message.clone())
         .collect();
     (decoded.ir().clone(), messages)

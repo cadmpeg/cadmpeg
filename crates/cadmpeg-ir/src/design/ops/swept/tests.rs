@@ -1116,3 +1116,56 @@ fn every_adjacent_unit_variant_refuses_a_stated_value() {
     let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/design/ops/swept.rs");
     assert_units_refuse_value(&[file], &BTreeMap::from(readers));
 }
+
+/// A direction that is built from its value and parallel to a fixed profile
+/// normal is that normal or its reverse.
+#[test]
+fn a_fixed_direction_parallel_to_the_profile_normal_is_a_reversal() {
+    let extrude = |construction, lengths_along_normal| Extrude {
+        profile: selection(1),
+        loops: None,
+        direction: Some(ExtrudeDirection::Along {
+            direction: Box::new(construction),
+            lengths_along_normal,
+        }),
+        origin: None,
+        span: None,
+        draft: None,
+        fit: None,
+        outside: None,
+        sheet_cut: None,
+        output: solid(),
+        native_options: NativeOptions::new(),
+        source_settings: NativeOptions::new(),
+    };
+    let fixed = |x, y, z| {
+        Construction::new(
+            Vec::new(),
+            UnitVector3::normalized(crate::math::Vector3::new(x, y, z)),
+        )
+    };
+    let normal = Some(UnitVector3::Z_AXIS);
+    for (construction, lengths_along_normal, normal, reversal) in [
+        (fixed(0.0, 0.0, 1.0), None, normal, Some(false)),
+        (
+            fixed(4.0e-5, 0.0, -1.0),
+            Some(lit(true)),
+            normal,
+            Some(true),
+        ),
+        (fixed(5.0e-5, 0.0, 1.0), None, normal, None),
+        (fixed(0.0, 0.0, 1.0), None, None, None),
+        (
+            fixed(0.0, 0.0, 1.0),
+            Some(Dimension::Parameter(id("parameter", 1))),
+            normal,
+            None,
+        ),
+        (direction(), None, Some(UnitVector3::X_AXIS), None),
+    ] {
+        assert_eq!(
+            extrude(construction, lengths_along_normal).normal_reversal(normal),
+            reversal.map(Dimension::Literal)
+        );
+    }
+}

@@ -196,7 +196,7 @@ impl<'a> RecipeTopologyIndex<'a> {
         };
         let source_matches = active.as_str().starts_with("f3d:brep:entity#")
             || history_source.is_some_and(|source| {
-                super::face_resolution::active_brep_face_matches_source(active, source)
+                super::brep_source::active_brep_face_matches_source(active, source)
             });
         if !source_matches {
             return None;

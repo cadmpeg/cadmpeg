@@ -109,6 +109,31 @@ fn declaration_order_survives_an_impossible_candidate_join() {
 }
 
 #[test]
+fn a_wrapped_list_opens_into_its_hop_its_words_and_the_inner_list() {
+    for (list, words) in [
+        (&[59, 20, 9, 0, 36, 47, 5, 0][..], &[][..]),
+        (&[132, 20, 9, 0, 1, 36, 47, 5, 0], &[1]),
+        (&[124, 20, 9, 0, 0, 2, 36, 47, 5, 0], &[0, 2]),
+    ] {
+        let wrapped = super::split_wrapped(list).expect("a wrapping class");
+        assert_eq!((wrapped.code, wrapped.producer), (list[0], 20));
+        assert_eq!(wrapped.words, words);
+        assert_eq!(wrapped.inner, [36, 47, 5, 0]);
+    }
+    assert!(super::split_wrapped(&[36, 47, 5, 0]).is_none());
+    assert!(super::split_wrapped(&[59, 20, 9, 1, 36, 47, 5, 0]).is_none());
+}
+
+#[test]
+fn a_circular_hop_names_a_signed_instance() {
+    assert_eq!(super::circular_instance(52, &[3]), Some(3));
+    assert_eq!(super::circular_instance(124, &[3, 0]), Some(3));
+    assert_eq!(super::circular_instance(124, &[0, 3]), Some(-3));
+    assert_eq!(super::circular_instance(124, &[1, 3]), None);
+    assert_eq!(super::circular_instance(57, &[1, 0]), None);
+}
+
+#[test]
 fn tags_that_join_only_the_same_class_take_their_declaration_order() {
     // The end-face hop's first word equals the one word of a side face, and
     // no end face of its words survives, so both tags join the side class.

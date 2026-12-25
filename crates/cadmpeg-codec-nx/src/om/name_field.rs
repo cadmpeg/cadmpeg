@@ -74,6 +74,16 @@ impl<T> NameField<String, u64, T> {
 }
 
 impl NameField<&str, usize, ()> {
+    /// The field with its own copy of the name.
+    pub(crate) fn into_owned(self) -> NameField<String, usize, ()> {
+        NameField {
+            form: self.form,
+            value: self.value.to_owned(),
+        }
+    }
+}
+
+impl NameField<String, usize, ()> {
     pub(crate) fn into_native(
         self,
         source_offset: impl FnOnce(u64) -> Option<u64>,
@@ -83,7 +93,7 @@ impl NameField<&str, usize, ()> {
             atom: code.atom,
             target: source_offset(u64_from_index(code.offset)),
         });
-        NameField::new(self.value.to_owned(), offset, code).ok()
+        NameField::new(self.value, offset, code).ok()
     }
 }
 

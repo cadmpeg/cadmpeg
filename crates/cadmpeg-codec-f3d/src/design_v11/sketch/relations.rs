@@ -11,7 +11,7 @@ use cadmpeg_ir::design::ops::shared::Spacing;
 use cadmpeg_ir::design::ops::sketch::{
     DistanceAxis, Operand, Planar, RadialMeasure, SketchOffset, SketchPattern, SketchPatternAxis,
     SketchPatternDirection, SketchPatternInstance, SketchPatternLayout, SketchPolygon,
-    SketchRelation, SketchSpace,
+    SketchRelation,
 };
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::selection::{Anchor, PrincipalEntity};
@@ -49,6 +49,7 @@ pub(super) fn stated(kind: &Kind) -> (&str, StatedRelation<'_, Planar>) {
             between,
             along,
             doubled: false,
+            signed: false,
         }
     }
     fn radial<'a>(
@@ -176,6 +177,7 @@ pub(super) fn stated(kind: &Kind) -> (&str, StatedRelation<'_, Planar>) {
                 between: pair(first, second),
                 along: DistanceAxis::Aligned,
                 doubled: true,
+                signed: false,
             },
         ),
         Kind::DistanceLoci { first, second, .. } => (
@@ -594,7 +596,10 @@ fn offset(
 pub(super) fn stored(kind: &Kind, points: &Points<'_>, at: &Anchor) -> Vec<Operand<Planar>> {
     match kind {
         Kind::Native { operands, .. } => {
-            native_operands(operands, at, |native| points.record(native))
+            let operands = operands.iter().map(StoredOperand::from);
+            StoredOperand::operands(&cadmpeg_ir::codec_id!("f3d"), at, operands, |operand| {
+                points.record(operand.record?)
+            })
         }
         _ => Vec::new(),
     }
@@ -603,24 +608,6 @@ pub(super) fn stored(kind: &Kind, points: &Points<'_>, at: &Anchor) -> Vec<Opera
 /// `name` in the namespace of the codec.
 pub(super) fn qualified(name: &str) -> NonBlankString {
     cadmpeg_core::nonblank_literal!("f3d:").with_suffix(name.strip_prefix("f3d:").unwrap_or(name))
-}
-
-/// `stored` as operands: the entity that `entity` gives for its record, else
-/// a pick that names the record.
-pub(super) fn native_operands<S: SketchSpace>(
-    stored: &[SketchNativeOperand],
-    at: &Anchor,
-    entity: impl Fn(&str) -> Option<Operand<S>>,
-) -> Vec<Operand<S>> {
-    stored
-        .iter()
-        .map(|operand| {
-            let record = operand.native_ref.as_deref();
-            record.and_then(&entity).unwrap_or_else(|| {
-                StoredOperand::from(operand).unresolved(cadmpeg_ir::codec_id!("f3d"), at)
-            })
-        })
-        .collect()
 }
 
 /// What the record of `kind` stores beside the relation: the properties of a

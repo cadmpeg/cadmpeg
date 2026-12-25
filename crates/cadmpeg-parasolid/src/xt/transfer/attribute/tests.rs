@@ -9,19 +9,37 @@ use super::{field_rows, list_facts, SYSTEM_DENSITY, UNRESOLVED_CLASS};
 use crate::xmt::NonNullXmt;
 use crate::xt::attribute::{
     AttributeAction, AttributeClass, AttributeFacts, AttributeFactsPath, AttributeField,
-    AttributeFieldValue, AttributeInstance, AttributeUnresolved,
+    AttributeFieldName, AttributeFieldNames, AttributeFieldValue, AttributeInstance,
+    AttributeUnresolved,
 };
 
-fn class(name: &str, field_names: Option<Vec<&str>>) -> AttributeClass {
+fn field_names(names: &[&str]) -> AttributeFieldNames {
+    AttributeFieldNames {
+        offset: 0,
+        names: names
+            .iter()
+            .map(|name| AttributeFieldName {
+                value_offset: 0,
+                text: (*name).to_owned(),
+            })
+            .collect(),
+    }
+}
+
+fn class(name: &str, names: Option<Vec<&str>>) -> AttributeClass {
     AttributeClass {
         offset: 0,
         xmt: NonNullXmt::try_from(50).expect("non-null identity"),
+        next_definition_xmt: None,
+        identifier_xmt: NonNullXmt::try_from(51).expect("non-null identity"),
+        identifier_offset: 0,
         name: name.to_owned(),
         type_id: NonZeroU32::new(8000).expect("nonzero type"),
         actions: [AttributeAction::Code0; 8],
         legal_owner_flags: Vec::new(),
         field_codes: vec![AttributeField::Integer, AttributeField::Real],
-        field_names: field_names.map(|names| names.into_iter().map(str::to_owned).collect()),
+        field_names_xmt: None,
+        field_names: names.map(|names| field_names(&names)),
     }
 }
 

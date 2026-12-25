@@ -9,11 +9,15 @@ use std::f64::consts::{PI, TAU};
 use cadmpeg_ir::geometry::analytic::CircleCurve;
 use cadmpeg_ir::math::Vector3;
 
-use super::cylindrical_arcs::{circle_point_at, AXIS_PARALLEL_TOLERANCE};
-use super::{
-    CurveGeometry, DecodeContext, Point3, SolvedSurfaceGeometry, SurfaceGeometry,
-    ANALYTIC_CURVE_ENDPOINT_TOLERANCE,
+use super::cylindrical_arcs::{
+    circle_bounds_excess, circle_point_at, conic_arcs, ellipse_bounds_excess, other_arc,
+    shorter_arc, AXIS_PARALLEL_TOLERANCE,
 };
+use super::{
+    ordered_range, CurveGeometry, DecodeContext, Point3, SolvedCurveGeometry,
+    SolvedSurfaceGeometry, SurfaceGeometry, ANALYTIC_CURVE_ENDPOINT_TOLERANCE,
+};
+use crate::families::standard::records::StandardFaceBounds;
 
 const SEGMENT_CROSSING_DENOM_TOLERANCE: f64 = 1.0e-12;
 
@@ -131,14 +135,13 @@ pub(super) struct LoopEdge {
 
 /// The other arc between the end points of an edge.
 pub(super) struct Flip {
-    /// The interval of the other arc. The rows state it in the direction of the
-    /// edge, so its end can be below its start; the document states it
-    /// increasing.
+    /// The interval of the other arc in the direction of the edge, so its end can
+    /// be below its start.
     pub(super) range: [f64; 2],
     pub(super) du: f64,
     pub(super) pts: Vec<[f64; 2]>,
     /// The distance by which the arc leaves the face boxes, as read and as
-    /// turned. Zero where no box is compared.
+    /// turned.
     pub(super) box_gap: [f64; 2],
 }
 
@@ -190,9 +193,87 @@ impl LoopEdge {
     }
 }
 
+/// One use of an edge in a boundary.
+pub(super) struct BoundaryArc<'a> {
+    pub(super) edge: usize,
+    pub(super) curve: &'a CurveGeometry,
+    /// The stated interval of the edge.
+    pub(super) range: Option<[f64; 2]>,
+    /// The end points of the edge.
+    pub(super) ends: [Point3; 2],
+    /// The end points in the direction of the boundary.
+    pub(super) walk: [Point3; 2],
+    /// The interval stays.
+    pub(super) fixed: bool,
+}
+
+/// The path of `arc` in `chart`, with the other arc of a circle about the axis
+/// or of an ellipse on a cylinder. `bounds` holds the boxes of the faces at the
+/// edge. A circle or an ellipse without an interval takes the shorter of its
+/// two arcs, and a spline its knot domain.
+///
+/// `None` where the edge has no interval or meets the axis.
+pub(super) fn loop_edge(
+    ctx: &DecodeContext<'_>,
+    chart: &RevolutionChart,
+    arc: &BoundaryArc<'_>,
+    bounds: &[StandardFaceBounds],
+) -> Result<Option<LoopEdge>, cadmpeg_core::CodecError> {
+    let [start, end] = arc.walk;
+    let (Some(start_uv), Some(end_uv)) = (chart.uv(start), chart.uv(end)) else {
+        return Ok(None);
+    };
+    let solved = arc.curve.solved();
+    if let Some(SolvedCurveGeometry::Line(_)) = solved {
+        return Ok(Some(LoopEdge::line(arc.edge, start_uv, end_uv)));
+    }
+    let open = arc.ends[0].distance(arc.ends[1]) > ANALYTIC_CURVE_ENDPOINT_TOLERANCE;
+    let arcs = solved
+        .filter(|_| open)
+        .and_then(|conic| conic_arcs(conic, arc.ends));
+    let range = match (arc.range, arcs, solved) {
+        (Some(range), ..) => range,
+        (None, Some(arcs), _) => shorter_arc(arcs),
+        (None, None, Some(SolvedCurveGeometry::Nurbs(nurbs))) => {
+            nurbs.full_knot_endpoints().endpoints()
+        }
+        _ => return Ok(None),
+    };
+    let other = arcs
+        .filter(|_| !arc.fixed)
+        .map(|arcs| other_arc(arcs, range));
+    if let Some(SolvedCurveGeometry::Circle(circle)) = solved {
+        if open && chart.is_coaxial(circle) {
+            let du = chart.coaxial_turn(circle, range, start);
+            let excess = |range| circle_bounds_excess(circle, range, bounds);
+            let other = other.map(|turned| (turned, [range, ordered_range(turned)].map(excess)));
+            let edge = LoopEdge::coaxial_arc(arc.edge, du, start_uv, end_uv, other);
+            return Ok(Some(edge));
+        }
+    }
+    let Some(path) = sample_curve_uv(ctx, arc.curve, range, start, chart)? else {
+        return Ok(None);
+    };
+    let mut edge = LoopEdge::sampled(arc.edge, path);
+    if let (Some(SolvedCurveGeometry::Ellipse(ellipse)), Some(turned), true) =
+        (solved, other, chart.is_cylinder)
+    {
+        let turned_range = ordered_range(turned);
+        let excess = |range| ellipse_bounds_excess(ellipse, range, bounds);
+        edge.flip =
+            sample_curve_uv(ctx, arc.curve, turned_range, start, chart)?.map(|(du, pts)| Flip {
+                range: turned,
+                du,
+                pts,
+                box_gap: [range, turned_range].map(excess),
+            });
+    }
+    Ok(Some(edge))
+}
+
 type SampledCurveUv = (f64, Vec<[f64; 2]>);
 
-pub(super) fn sample_curve_uv(
+fn sample_curve_uv(
     ctx: &DecodeContext<'_>,
     curve: &CurveGeometry,
     range: [f64; 2],
@@ -201,16 +282,11 @@ pub(super) fn sample_curve_uv(
 ) -> Result<Option<SampledCurveUv>, cadmpeg_core::CodecError> {
     const SAMPLES: u32 = 16;
 
-    let Some(p_lo) = cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
-        cadmpeg_ir::eval::decode::curve_point(ctx, curve, range[0]),
-    )?)?
-    else {
-        return Ok(None);
+    let point_at = |parameter| {
+        let point = cadmpeg_ir::eval::decode::curve_point(ctx, curve, parameter);
+        cadmpeg_ir::eval::finite_or_refusal(point)
     };
-    let Some(p_hi) = cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
-        cadmpeg_ir::eval::decode::curve_point(ctx, curve, range[1]),
-    )?)?
-    else {
+    let (Some(p_lo), Some(p_hi)) = (point_at(range[0])?, point_at(range[1])?) else {
         return Ok(None);
     };
     let (t0, t1) = if p_start.distance(p_lo.get()) <= p_start.distance(p_hi.get()) {
@@ -224,11 +300,7 @@ pub(super) fn sample_curve_uv(
     for step in 0..=SAMPLES {
         let frac = f64::from(step) / f64::from(SAMPLES);
         let t = t0 + (t1 - t0) * frac;
-        let Some(p) =
-            cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
-                cadmpeg_ir::eval::decode::curve_point(ctx, curve, t),
-            )?)?
-        else {
+        let Some(p) = point_at(t)? else {
             return Ok(None);
         };
         let Some([u, v]) = chart.uv(p.get()) else {

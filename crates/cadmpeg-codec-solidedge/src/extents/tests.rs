@@ -1040,3 +1040,5 @@ fn extrude_draft_treatment_reports_unread_draft_angle() {
     )
     .is_empty());
 }
+
+mod profile_side;

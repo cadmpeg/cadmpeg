@@ -2,6 +2,9 @@
 
 use super::reference_table_ends_at;
 use crate::test_support::{indexed_header, lp_utf16};
+
+mod unread_constructions;
+
 fn marked_named_scope(
     kind: &str,
     label: &str,

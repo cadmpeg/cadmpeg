@@ -7,6 +7,21 @@ use crate::test_support::derived::{derived_model, linear_sweep};
 use crate::test_support::mesh::profile;
 use offset_fixture::offset;
 
+#[test]
+fn a_weighted_pole_beyond_the_real_range_is_refused() {
+    let poles = super::weighted_metres_vec(
+        cadmpeg_ir::math::Point3::new(1.0e300, 0.0, 0.0),
+        1.0e20,
+        &profile(),
+    );
+    let mut out = super::Sink {
+        bytes: Vec::new(),
+        declared: None,
+    };
+    assert!(super::write_real_array(&mut out, 2, &poles).is_err());
+    assert!(out.is_empty());
+}
+
 fn cube_stream() -> Vec<u8> {
     let ir = cadmpeg_ir::examples::unit_cube().expect("the example cube");
     let profile = profile();

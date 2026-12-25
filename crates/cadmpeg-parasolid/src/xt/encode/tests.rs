@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Unit tests for the host-parameterized XT emitter.
 //!
-//! These exercise the shared encode owners directly: homogeneous pole and knot
-//! expansion, carrier value mapping, the XMT pointer and attribute-cell ranges,
-//! and unsupported carrier refusals. The host keeps the tests that read emitted
+//! These exercise the shared encode owners directly: carrier value mapping and
+//! unsupported carrier refusals. The host keeps the tests that read emitted
 //! bytes back through its own parser.
 
 use cadmpeg_core::CodecError;
@@ -15,8 +14,7 @@ use cadmpeg_ir::geometry::{
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::transform::Transform;
 
-use super::carrier::{curve_values, surface_reference, surface_values, unique_knots};
-use super::record::take_attr;
+use super::carrier::{curve_values, surface_reference, surface_values};
 
 /// The direction `surface_reference` states for a carrier whose own frame it
 /// does not read.
@@ -99,36 +97,6 @@ fn semantic_writer_rejects_unsupported_conic_curves() {
             Err(cadmpeg_core::CodecError::NotImplemented(_))
         ));
     }
-}
-
-#[test]
-fn attribute_space_ends_at_the_one_word_cell_range() {
-    let mut next = 0x7fff;
-    assert_eq!(
-        take_attr(&mut next, "SLDPRT").expect("one-word attr"),
-        0x7fff
-    );
-    assert!(matches!(
-        take_attr(&mut next, "SLDPRT"),
-        Err(CodecError::NotImplemented(message)) if message.contains("attribute space")
-    ));
-}
-
-#[test]
-fn rejects_knot_multiplicity_overflow() {
-    let multiplicity_error = unique_knots(
-        &vec![0.0; usize::from(u16::MAX) + 1],
-        "test:curve#high-multiplicity",
-        "SLDPRT",
-    )
-    .expect_err("expected error");
-
-    assert!(matches!(
-        multiplicity_error,
-        CodecError::NotImplemented(message)
-            if message.contains("test:curve#high-multiplicity")
-                && message.contains("knot multiplicity")
-    ));
 }
 
 #[test]

@@ -234,7 +234,7 @@ impl DecodedCurve {
         }
     }
 
-    fn warnings_mut(&mut self) -> &mut Diagnostics {
+    pub(crate) fn warnings_mut(&mut self) -> &mut Diagnostics {
         match self {
             Self::Leaf { warnings, .. } | Self::Compound { warnings, .. } => warnings,
         }
@@ -742,14 +742,12 @@ fn scale_decoded_curve(
     Ok(())
 }
 
-/// Converts a decoded curve tree to one exact NURBS curve when possible.
-pub(crate) fn exact_nurbs(
-    curve: &DecodedCurve,
-    offset: usize,
-) -> Result<NurbsCurve, GeometryError> {
-    match curve {
+/// Converts a decoded curve tree to one exact NURBS curve when possible, with
+/// the warnings of its joins.
+pub(crate) fn exact_nurbs(curve: &DecodedCurve, offset: usize) -> Result<NurbsJoin, GeometryError> {
+    let curve = match curve {
         DecodedCurve::Leaf { geometry, .. } => match geometry {
-            CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)) => Ok(nurbs.clone()),
+            CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)) => nurbs.clone(),
             CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle_curve)) => {
                 let center = circle_curve.center();
                 let axis = circle_curve.frame().axis().as_raw();
@@ -763,9 +761,9 @@ pub(crate) fn exact_nurbs(
                     yaxis,
                     radius,
                 };
-                arc_nurbs(&circle, arc_over([0.0, TAU], [0.0, TAU], offset)?, offset)
+                arc_nurbs(&circle, arc_over([0.0, TAU], [0.0, TAU], offset)?, offset)?
             }
-            _ => Err(error(offset, "curve has no exact NURBS representation")),
+            _ => return Err(error(offset, "curve has no exact NURBS representation")),
         },
         DecodedCurve::Compound {
             children,
@@ -773,6 +771,7 @@ pub(crate) fn exact_nurbs(
             ..
         } => {
             let mut segments = Vec::new();
+            let mut warnings = Diagnostics::new();
             for (index, (start, child)) in children.iter().enumerate() {
                 let end = children
                     .get(index + 1)
@@ -781,15 +780,19 @@ pub(crate) fn exact_nurbs(
                 if target[0] >= target[1] {
                     return Err(error(offset, "polycurve segment domain is invalid"));
                 }
-                segments.push(remap_nurbs_domain(
-                    exact_nurbs(child, offset)?,
-                    target,
-                    offset,
-                )?);
+                let mut piece = exact_nurbs(child, offset)?;
+                warnings.append(&mut piece.warnings);
+                segments.push(remap_nurbs_domain(piece.curve, target, offset)?);
             }
-            Ok(join_nurbs_segments(&segments, offset)?.curve)
+            let mut joined = join_nurbs_segments(&segments, offset)?;
+            joined.warnings.prepend(warnings);
+            return Ok(joined);
         }
-    }
+    };
+    Ok(NurbsJoin {
+        curve,
+        warnings: Diagnostics::new(),
+    })
 }
 
 pub(crate) fn remap_nurbs_domain(
@@ -1026,7 +1029,7 @@ fn fit_polycurve_piece(
             return Ok(());
         }
         DecodedCurve::Leaf { .. } => match exact_nurbs(piece, offset) {
-            Ok(nurbs) => remap_nurbs_domain(nurbs, target, offset)?,
+            Ok(exact) => remap_nurbs_domain(exact.curve, target, offset)?,
             Err(GeometryError::Codec(error)) => return Err(GeometryError::Codec(error)),
             Err(_) => return Ok(()),
         },
@@ -1039,6 +1042,7 @@ fn fit_polycurve_piece(
 }
 
 /// Exact joined curve and recoverable join diagnostics.
+#[derive(Debug)]
 pub(crate) struct NurbsJoin {
     pub(crate) curve: NurbsCurve,
     pub(crate) warnings: Diagnostics,
@@ -2401,7 +2405,7 @@ mod tests {
             )),
             Diagnostics::new(),
         );
-        let nurbs = exact_nurbs(&decoded, 0).expect("required invariant");
+        let nurbs = exact_nurbs(&decoded, 0).expect("required invariant").curve;
         assert_eq!(nurbs.degree(), 2);
         assert_eq!(nurbs.control_points().len(), 9);
         assert_eq!(nurbs.knots().len(), 12);
@@ -2437,7 +2441,7 @@ mod tests {
             scale: MillimeterScale::IDENTITY,
             warnings: Diagnostics::new(),
         };
-        let converted = exact_nurbs(&nested, 0).expect("required invariant");
+        let converted = exact_nurbs(&nested, 0).expect("required invariant").curve;
         assert_eq!(converted.knots().as_slice(), vec![2.0, 2.0, 3.0, 5.0, 5.0]);
         assert_eq!(converted.control_points().len(), 3);
     }

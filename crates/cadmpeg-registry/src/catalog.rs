@@ -238,7 +238,8 @@ impl InputCatalog {
                             feature = "alibre",
                             feature = "usd",
                             feature = "onshape",
-                            feature = "solidcraft"
+                            feature = "solidcraft",
+                            feature = "shapr3d"
                         ))]
                         crate::descriptors::FormatKind::Native(native) => InputKind::Native {
                             native,
@@ -478,7 +479,12 @@ mod tests {
     }
 
     /// The built-in descriptor of `format`, which reads `extensions`.
-    #[cfg(any(feature = "edrawings", feature = "pvz", feature = "usd"))]
+    #[cfg(any(
+        feature = "edrawings",
+        feature = "pvz",
+        feature = "shapr3d",
+        feature = "usd"
+    ))]
     #[track_caller]
     fn registered_descriptor<'a>(
         catalog: &'a InputCatalog,
@@ -542,6 +548,9 @@ mod tests {
         if cfg!(feature = "solidcraft") {
             expected.push("solidcraft");
         }
+        if cfg!(feature = "shapr3d") {
+            expected.push("shapr3d");
+        }
         assert_eq!(
             tie.candidates()
                 .iter()
@@ -594,6 +603,17 @@ mod tests {
             .err()
             .expect("a resource ceiling ends detection");
         assert!(matches!(error, CodecError::ResourceLimit(found) if found == limit));
+    }
+
+    #[cfg(feature = "shapr3d")]
+    #[test]
+    fn shapr3d_is_registered_as_a_read_only_codec() {
+        let catalog = InputCatalog::with_builtins();
+        let descriptor = registered_descriptor(&catalog, "shapr3d", &["shapr"]);
+        assert!(descriptor.codec().is_some());
+        assert!(crate::Format::from_name("shapr3d")
+            .expect("registry loads")
+            .is_none());
     }
 
     /// A package whose leading member is an `eModel` stream that opens with

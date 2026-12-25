@@ -6,17 +6,18 @@ use std::io::Cursor;
 use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeError, EncodeInput, Encoder};
 use cadmpeg_ir::codec::{Codec, DecodeOptions, DecodeResult};
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
+use cadmpeg_ir::ids::{BodyId, OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::products::{
     ExternalDocument, Occurrence, ProductDefinition, ProductDefinitionKind, Storage,
 };
 use cadmpeg_ir::report::export::ExportReport;
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::transform::Transform;
+use cadmpeg_parasolid::test_support::transmit::WireCircle;
 use cadmpeg_parasolid::xt::file::{self, TransmitFileForm};
 use cadmpeg_test_support::assembly::part_definition;
 
-use super::{assert_one_polyline, POSITION_TOLERANCE};
+use super::{assert_one_polyline, circle_wire, wire_ends, POSITION_TOLERANCE};
 use crate::dialect::registry_ids::XT_TRANSMIT_BINARY;
 use crate::loss::XtLossCode;
 use crate::test_support::{assembly_file, depth, owner, place};
@@ -59,6 +60,23 @@ fn vertex_positions(ir: &CadIr) -> Vec<[f64; 3]> {
         .collect();
     positions.sort_by(|left, right| left.partial_cmp(right).unwrap());
     positions
+}
+
+/// The vertex is at the start of the circle (`parasolid.md` §5.3), here at its
+/// reference direction.
+#[test]
+fn a_whole_circle_in_a_wire_body_keeps_its_one_vertex_when_written() {
+    let decoded = circle_wire(WireCircle {
+        curve: b'+',
+        fin: b'+',
+        ring: true,
+    });
+    let (bytes, _) = write(decoded.ir()).expect("the wire body has a transmit form");
+    for ir in [decoded.ir(), read(&bytes).ir()] {
+        assert_eq!(ir.geometry.vertices.len(), 1);
+        assert_eq!(ir.geometry.curves.len(), 1);
+        assert_eq!(wire_ends(&ir.geometry), [[10.0, 0.0, 0.0]; 2]);
+    }
 }
 
 /// The placement rows of every occurrence, by depth and position among the
@@ -221,6 +239,80 @@ fn a_root_part_occurrence_reads_back_as_the_root_part() {
     assert_eq!(roots.len(), 1);
 }
 
+/// A component that is out of the product states no INSTANCE, and its body
+/// reads back nowhere: a BODY that no INSTANCE places is a part of the root.
+#[test]
+fn a_suppressed_component_is_omitted_and_charged() {
+    let mut ir = cadmpeg_test_support::assembly::two_cubes();
+    // The root that `place` states owns neither cube.
+    ir.model.product_definitions.clear();
+    let bodies: Vec<_> = ir.geometry.bodies.iter().map(|body| &body.id).collect();
+    let [shown, spare] = [bodies[0].clone(), bodies[1].clone()];
+    for (name, body, x) in [("shown", &shown, 0.0), ("spare", &spare, 40.0)] {
+        let part = part_definition(&format!("test:model:product#{name}"), vec![body.clone()]);
+        let occurrence = placed(name, &part.id, x);
+        ir.model.product_definitions.push(part);
+        place(&mut ir, None, occurrence);
+    }
+    let bodies = |ir: &CadIr| {
+        let owned = ir.model.product_definitions.iter();
+        let owned = owned
+            .map(|definition| definition.bodies.len())
+            .sum::<usize>();
+        (ir.geometry.bodies.len(), owned, ir.model.occurrences.len())
+    };
+    let written = |ir: &CadIr, omitted: Option<&BodyId>| {
+        let (bytes, report) = write(ir).unwrap();
+        let states = |code: XtLossCode, text: &str| {
+            let mut losses = report.losses.iter();
+            losses.any(|loss| loss.code == code.kind() && loss.message.contains(text))
+        };
+        let occurrence = states(XtLossCode::WriterOccurrenceOmitted, "it is suppressed");
+        let body = omitted.map_or("", |body| body.as_str());
+        let body = states(XtLossCode::WriterBodyOmitted, body);
+        assert_eq!([occurrence, body], [omitted.is_some(); 2]);
+        bodies(read(&bytes).ir())
+    };
+    assert_eq!(written(&ir, None), (2, 2, 2));
+    ir.model.occurrences[1].suppressed = Some(true);
+    assert_eq!(written(&ir, Some(&spare)), (1, 1, 1));
+    ir.model.occurrences[0].suppressed = Some(true);
+    assert_eq!(written(&ir, Some(&shown)), (0, 0, 0));
+}
+
+/// The override that one placement of an assembly states for a component
+/// below it changes that placement alone.
+#[test]
+fn a_nested_override_changes_one_placement() {
+    let source = read(&assembly_file());
+    let mut ir = source.ir().clone();
+    let depths = |ir: &CadIr| {
+        let tree = placements(ir);
+        tree.iter().map(|(depth, _, _)| *depth).collect::<Vec<_>>()
+    };
+    let before = depths(&ir);
+    let (root, child) = ir
+        .model
+        .occurrences
+        .iter()
+        .find_map(|root| {
+            let mut definitions = ir.model.product_definitions.iter();
+            let placed = definitions.find(|definition| definition.id == root.prototype)?;
+            Some((root.id.clone(), placed.occurrences.first()?.clone()))
+        })
+        .unwrap();
+    let holder = ir.model.occurrences.iter_mut().find(|row| row.id == root);
+    holder.unwrap().overrides = vec![cadmpeg_ir::products::NestedOverride {
+        path: [child].into_iter().collect(),
+        transform: None,
+        suppressed: Some(true),
+        visible: None,
+        representation: None,
+    }];
+    let decoded = read(&write(&ir).unwrap().0);
+    assert_eq!(depths(decoded.ir()).len(), before.len() - 1);
+}
+
 #[test]
 fn a_placed_root_part_occurrence_reads_back_at_its_placement() {
     let placement = Transform::affine([
@@ -333,6 +425,28 @@ fn a_face_binding_colours_the_written_face() {
     let decoded = read(&write(&ir).unwrap().0);
     let colors = decoded.ir().geometry.faces.iter().map(|face| face.color);
     assert_eq!(colors.flatten().collect::<Vec<_>>(), [color.unwrap()]);
+}
+
+/// A FACE states the colour that it shows from its body, without the opacity.
+#[test]
+fn a_body_colour_colours_the_written_faces() {
+    let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
+    let red = |alpha| cadmpeg_ir::topology::Color::new(1.0, 0.0, 0.0, alpha);
+    ir.geometry.bodies[0].color = red(0.5);
+    let (bytes, report) = write(&ir).unwrap();
+    let decoded = read(&bytes);
+    assert!(decoded
+        .ir()
+        .geometry
+        .faces
+        .iter()
+        .all(|face| face.color == red(1.0)));
+    let face = ir.geometry.faces[0].id.as_str();
+    assert!(report
+        .losses
+        .iter()
+        .any(|loss| loss.code.to_string() == "export/value.unwritable"
+            && loss.message.contains(face)));
 }
 
 #[test]

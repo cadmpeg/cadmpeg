@@ -28,6 +28,7 @@ use crate::layout::analytic_surface_torus as analytic_torus;
 use crate::layout::freeform_surface_core as freeform_core;
 use crate::layout::vertex_roster_row as vertex_roster;
 use crate::math::unit_vector;
+use crate::surface_distance::binary32_spacing;
 
 /// Binary32 multiplication and addition can leave a unit XY direction just
 /// below the unit circle.  Treat that deficit as roundoff instead of creating
@@ -179,7 +180,7 @@ fn face_bounds_at(brep: &[u8], position: usize) -> Option<StandardFaceBounds> {
         let rounding_slack = MAX_F32_CONTAINMENT_ULPS
             * [values[axis], values[6 + axis], values[3 + axis], values[9]]
                 .into_iter()
-                .map(f32_ulp)
+                .map(|value| binary32_spacing(f64::from(value)))
                 .fold(0.0, f64::max);
         containment_error > rounding_slack
     }) {
@@ -197,17 +198,6 @@ fn face_bounds_at(brep: &[u8], position: usize) -> Option<StandardFaceBounds> {
 /// binary32 bounds before the bounds are considered malformed.
 // resource-cap: MAX_F32_CONTAINMENT_ULPS = N
 const MAX_F32_CONTAINMENT_ULPS: f64 = 5.0;
-
-/// Return the spacing between adjacent finite binary32 values at `value`.
-fn f32_ulp(value: f32) -> f64 {
-    let [_, _, low, high] = value.abs().to_bits().to_le_bytes();
-    let exponent = i32::from(high & 0x7f) * 2 + i32::from(low >> 7);
-    if exponent == 0 {
-        f64::from(f32::from_bits(1))
-    } else {
-        2.0_f64.powi(exponent - 127 - 23)
-    }
-}
 
 /// Read the spatial bounds of one complete face-local surface record.
 #[must_use]
@@ -298,29 +288,9 @@ fn standard_surface_record_table(brep: &[u8]) -> StandardSurfaceRecordTable {
         {
             continue;
         }
-        let Some(tag) = View::u32_le_at(brep, pos) else {
-            continue;
-        };
-        let forward = match brep[pos + freeform_core::SIGN] {
-            0x01 => true,
-            0xff => false,
-            _ => continue,
-        };
-        let Some(bounds) = face_bounds_at(brep, pos + freeform_core::BOUNDS) else {
-            continue;
-        };
-        if tag == 0 {
-            continue;
+        if let Some(record) = freeform_record_at(brep, pos) {
+            records.insert(pos, record);
         }
-        records.insert(
-            pos,
-            StandardSurfaceRecord::Freeform {
-                pos,
-                tag,
-                bounds,
-                forward,
-            },
-        );
     }
 
     let mut ordered_records = Vec::new();
@@ -605,24 +575,9 @@ fn freeform_mid_bytes_admitted(bytes: Option<&[u8]>) -> bool {
 }
 
 fn analytic_record_at(brep: &[u8], rec_start: usize) -> Option<StandardSurfaceRecord> {
-    let marker = rec_start.checked_add(analytic_plane::MARKER)?;
-    if brep.get(marker..marker + 2) != Some(&[0x00, 0x33]) {
-        return None;
-    }
-    let kind = AnalyticSurfaceKind::from_marker(*brep.get(marker + 2)?)?;
-    if brep.get(rec_start + 4) != Some(&kind.prebyte()) {
-        return None;
-    }
-    let target = View::u32_le_at(brep, rec_start)?;
-    let prefix = SurfacePrefix {
-        pos: marker,
-        target,
-        kind,
-    };
-    if !analytic_record_fields_are_valid(brep, &prefix) || face_sense(brep, &prefix).is_none() {
-        return None;
-    }
-    Some(StandardSurfaceRecord::Analytic(prefix))
+    let prefix = surface_prefix_at(brep, rec_start.checked_add(analytic_plane::MARKER)?)?;
+    analytic_record_fields_are_valid(brep, &prefix)
+        .then_some(StandardSurfaceRecord::Analytic(prefix))
 }
 
 fn freeform_record_at(brep: &[u8], pos: usize) -> Option<StandardSurfaceRecord> {
@@ -1032,35 +987,24 @@ pub(super) fn pair_standard_vertex_rosters(
 /// rejects collisional `00 33` matches inside other binary data. FV-08 fixes
 /// the record length and requires the terminal face-sense byte.
 pub(crate) fn surface_prefixes(brep: &[u8]) -> Vec<SurfacePrefix> {
-    let mut out = Vec::new();
-    if brep.len() < 8 {
-        return out;
-    }
-    for i in analytic_plane::MARKER..brep.len() - 3 {
-        if brep[i] != 0x00 || brep[i + 1] != 0x33 {
-            continue;
-        }
-        let kind = brep[i + 2];
-        let Some(kind) = AnalyticSurfaceKind::from_marker(kind) else {
-            continue;
-        };
-        if brep[i - 1] != kind.prebyte() {
-            continue;
-        }
-        let Some(target) = View::u32_le_at(brep, i - analytic_plane::MARKER) else {
-            continue;
-        };
-        let prefix = SurfacePrefix {
-            pos: i,
-            target,
-            kind,
-        };
-        if face_sense(brep, &prefix).is_none() {
-            continue;
-        }
-        out.push(prefix);
-    }
-    out
+    (analytic_plane::MARKER..brep.len())
+        .filter_map(|marker| surface_prefix_at(brep, marker))
+        .collect()
+}
+
+/// The analytic surface record whose `00 33` marker is at `marker`.
+fn surface_prefix_at(brep: &[u8], marker: usize) -> Option<SurfacePrefix> {
+    let [0x00, 0x33, kind] = *brep.get(marker..marker.checked_add(3)?)? else {
+        return None;
+    };
+    let kind = AnalyticSurfaceKind::from_marker(kind)?;
+    let target_at = marker.checked_sub(analytic_plane::MARKER)?;
+    let prefix = SurfacePrefix {
+        pos: marker,
+        target: View::u32_le_at(brep, target_at)?,
+        kind,
+    };
+    (brep[marker - 1] == kind.prebyte() && face_sense(brep, &prefix).is_some()).then_some(prefix)
 }
 
 /// Locate plane bounds records and bind each persistent carrier tag to the
