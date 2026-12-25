@@ -13,7 +13,7 @@ use cadmpeg_ir::math::Vector3;
 use crate::families::standard::records::{
     StandardCurveGeometry, StandardCurveSupport, StandardFaceBounds,
 };
-use crate::families::standard::topology::StandardTopology;
+use crate::families::standard::topology::{FaceTopology, StandardTopology};
 
 use super::arc_bounds;
 use super::loop_winding::{
@@ -704,7 +704,7 @@ fn repair_revolution_single_wire_winding<'a>(
     let pairs = topology
         .faces()
         .iter()
-        .flat_map(|face| face.boundaries())
+        .flat_map(FaceTopology::boundaries)
         .filter_map(|boundary| match boundary.coedges() {
             [first, second] => Some([first.edge_row, second.edge_row]),
             _ => None,

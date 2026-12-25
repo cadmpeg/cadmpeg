@@ -120,11 +120,7 @@ fn nested_voids(ir: &CadIr) -> Vec<(usize, usize, usize)> {
     voids
 }
 
-fn closed_shell<'a>(
-    shell: usize,
-    region: usize,
-    groups: Vec<&'a [Triangle]>,
-) -> Option<ClosedShell<'a>> {
+fn closed_shell(shell: usize, region: usize, groups: Vec<&[Triangle]>) -> Option<ClosedShell<'_>> {
     let mut volume = ShellVolume::default();
     let mut bounds = [[f64::INFINITY; 3], [f64::NEG_INFINITY; 3]];
     for triangle in groups.iter().copied().flatten() {
