@@ -1272,12 +1272,16 @@ fn historical_surface_axis(
 
 pub(super) struct MirrorFacePlaneJob {
     scope_index: usize,
+    /// The state that the Mirror commits.
+    state_id: i64,
     slots: Vec<i64>,
 }
 
 pub(super) struct MirrorFacePlaneOutcome {
     scope_index: usize,
     plane: Option<HistoricalMirrorPlane>,
+    /// The faces that the Mirror adds select the plane among several.
+    from_result: bool,
 }
 
 struct MirrorEntityItem {
@@ -1397,8 +1401,7 @@ pub(super) fn prepare_mirror_selection_planes(
         let held_histories = histories_of_scope(&scope.id, scope_histories, histories);
         let history_context = scope
             .mirror_construction()
-            .and_then(|_| scope_state_pair(scope, held_histories))
-            .map(|(history, _, previous)| (history, previous));
+            .and_then(|_| scope_state_pair(scope, held_histories));
         let Some(construction) = scope.mirror_construction_mut() else {
             continue;
         };
@@ -1517,7 +1520,7 @@ pub(super) fn prepare_mirror_selection_planes(
                     );
                 }
                 crate::design::decode::meta::OriginClassification::NotOrigin => {
-                    let Some((_, previous)) = history_context else {
+                    let Some((_, _, previous)) = history_context else {
                         continue;
                     };
                     entity_items.push(MirrorEntityItem {
@@ -1532,7 +1535,7 @@ pub(super) fn prepare_mirror_selection_planes(
                 }
             }
         } else if let Some(operand) = matching_face_operand {
-            let Some((history, previous)) = history_context else {
+            let Some((history, state, previous)) = history_context else {
                 continue;
             };
             let Some(&history_index) = history_ptr_indices.get(&std::ptr::from_ref(history)) else {
@@ -1561,7 +1564,11 @@ pub(super) fn prepare_mirror_selection_planes(
             face_jobs.push((
                 history_index,
                 previous_index,
-                MirrorFacePlaneJob { scope_index, slots },
+                MirrorFacePlaneJob {
+                    scope_index,
+                    state_id: state.state_id,
+                    slots,
+                },
             ));
         }
     }
@@ -1576,12 +1583,23 @@ pub(super) fn prepare_mirror_selection_planes(
 }
 
 pub(super) fn visit_mirror_face_plane_job(
+    history: &AsmHistory,
     topology: &AsmHistoricalTopology,
     job: &MirrorFacePlaneJob,
 ) -> MirrorFacePlaneOutcome {
+    let named = coincident_mirror_plane_in_topology(&job.slots, topology);
+    let from_result = named.is_none();
     MirrorFacePlaneOutcome {
         scope_index: job.scope_index,
-        plane: coincident_mirror_plane_in_topology(&job.slots, topology),
+        plane: named.or_else(|| {
+            let mut states = history
+                .states()
+                .iter()
+                .filter(|state| state.state_id == job.state_id);
+            let state = states.next().filter(|_| states.next().is_none())?;
+            super::mirror_result::plane(&job.slots, topology, &history.topology(state)?)
+        }),
+        from_result,
     }
 }
 
@@ -1592,13 +1610,23 @@ pub(super) fn finish_mirror_selection_planes(
     operands: &[crate::records::topology::entity_selection::DesignEntitySelectionOperand],
     identities: &[crate::records::topology::construction::DesignConstructionOperandIdentity],
     (histories, scope_histories): (&[AsmHistory], &HashMap<String, String>),
-) {
+) -> Vec<cadmpeg_ir::report::loss::LossNote> {
+    let mut losses = Vec::new();
     for (scope_index, plane) in plan.ready_planes {
         apply_mirror_plane(&mut scopes[scope_index], &plane);
     }
     for outcome in face_outcomes {
         if let Some(plane) = outcome.plane {
-            apply_mirror_plane(&mut scopes[outcome.scope_index], &plane);
+            let scope = &mut scopes[outcome.scope_index];
+            apply_mirror_plane(scope, &plane);
+            if outcome.from_result {
+                losses.push(
+                    crate::loss::F3dLossCode::FeatureMirrorPlaneResultAssumed.note(format!(
+                        "Mirror scope {} names faces that lie in several planes; its plane is the one of them that takes every plane face that the Mirror adds onto a plane face of the state before it.",
+                        scope.id
+                    )),
+                );
+            }
         }
     }
     for item in plan.entity_items {
@@ -1647,6 +1675,7 @@ pub(super) fn finish_mirror_selection_planes(
             apply_mirror_plane(scope, &plane);
         }
     }
+    losses
 }
 
 /// Bind persistent Mirror plane selections to exact planes in the selected
@@ -1660,7 +1689,7 @@ pub(crate) fn bind_mirror_selection_planes(
     identities: &[crate::records::topology::construction::DesignConstructionOperandIdentity],
     (histories, scope_histories): (&[AsmHistory], &HashMap<String, String>),
     design_types: &[crate::records::entity_header::SegmentType],
-) {
+) -> Vec<cadmpeg_ir::report::loss::LossNote> {
     let (plan, jobs) = prepare_mirror_selection_planes(
         scopes,
         groups,
@@ -1674,9 +1703,9 @@ pub(crate) fn bind_mirror_selection_planes(
         super::binding_histories::BindingHistories::Shared(histories),
         jobs,
         true,
-        |_all, _h, _s, topology, group, out: &mut Vec<MirrorFacePlaneOutcome>| {
+        |all, h, _s, topology, group, out: &mut Vec<MirrorFacePlaneOutcome>| {
             for job in group {
-                out.push(visit_mirror_face_plane_job(topology, &job));
+                out.push(visit_mirror_face_plane_job(&all[h], topology, &job));
             }
         },
     );
@@ -1687,7 +1716,7 @@ pub(crate) fn bind_mirror_selection_planes(
         operands,
         identities,
         (histories, scope_histories),
-    );
+    )
 }
 
 /// The `WorkPlane` scope after a compact plane-selection identity, when every
@@ -1936,7 +1965,10 @@ pub(super) fn historical_mirror_plane(
     resolved
 }
 
-fn mirror_planes_coincident(left: &HistoricalMirrorPlane, right: &HistoricalMirrorPlane) -> bool {
+pub(super) fn mirror_planes_coincident(
+    left: &HistoricalMirrorPlane,
+    right: &HistoricalMirrorPlane,
+) -> bool {
     let plane = |plane: &HistoricalMirrorPlane| {
         Some((plane.origin, UnitVector3::normalized(plane.normal)?))
     };

@@ -769,6 +769,7 @@ pub(crate) struct PostRelatedHistoryOutputs {
     pub(crate) shell_wall_selections: Vec<super::shell_walls::ShellWallSelection>,
     pub(crate) vertex_losses:
         Result<Vec<cadmpeg_ir::report::loss::LossNote>, cadmpeg_core::CodecError>,
+    pub(crate) mirror_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
     pub(crate) datum_inputs: Result<(), cadmpeg_core::CodecError>,
     pub(crate) sketch_derivations: Result<(), cadmpeg_core::CodecError>,
 }
@@ -983,9 +984,13 @@ fn bind_post_related_history_sweep_workers(
                 );
             }
             if !mirror_group.is_empty() {
-                for job in mirror_group {
-                    out.mirrors
-                        .push(super::selection::visit_mirror_face_plane_job(topology, job));
+                if let Some(history) = all.get(history_index) {
+                    for job in mirror_group {
+                        out.mirrors
+                            .push(super::selection::visit_mirror_face_plane_job(
+                                history, topology, job,
+                            ));
+                    }
                 }
             }
             if !derivation_group.is_empty() {
@@ -1035,7 +1040,7 @@ fn bind_post_related_history_sweep_workers(
         super::vertex_recipes::finish_vertex_recipe_history(vertex_plan, vertex_outcomes, scopes);
     let datum_inputs =
         super::datum_inputs::finish_datum_inputs(datum_picks, datum_outcomes, scopes);
-    super::selection::finish_mirror_selection_planes(
+    let mirror_losses = super::selection::finish_mirror_selection_planes(
         mirror_plan,
         mirror_outcomes,
         scopes,
@@ -1047,6 +1052,7 @@ fn bind_post_related_history_sweep_workers(
     Ok(PostRelatedHistoryOutputs {
         shell_wall_selections,
         vertex_losses,
+        mirror_losses,
         datum_inputs,
         sketch_derivations: sketch_derivations_out,
     })

@@ -2612,6 +2612,18 @@ A compact Sketch-point termination of an Extrude is tracked in DR-480.
 
 **Conflict.** None.
 
+### DR-4991A. Mirror plane recipe that names faces in several planes
+
+**Question.** Which face does the plane recipe of a Mirror select when no face of the preceding state repeats all its persistent names, and the faces that carry its names lie in several planes?
+
+**Known.** `f3d.md` §3.1 "A Design Mirror scope" gives the candidate faces and the selection by the faces that the Mirror adds. The recipe can store several persistent names, and different faces can each repeat a different one.
+
+**Need.** Controlled saves of a Mirror at a face that an earlier feature splits, joins, or replaces, with the API plane of the Mirror.
+
+**Conflict.** None.
+
+**Note.** The decoder reads the plane from the added faces with `feature.mirror-plane-result-assumed`. When they select no plane, it reports `feature.mirror-plane-unresolved`.
+
 ### DR-153. Instance discriminator of a component path
 
 **Question.** How does the u32 instance discriminator of a local component path select one expanded instance when several instances of the target have the listed containing carriers?

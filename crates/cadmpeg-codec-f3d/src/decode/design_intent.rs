@@ -3330,6 +3330,7 @@ fn extend_related_design_records(
     )?;
     let shell_wall_selections = post_swept.shell_wall_selections;
     profile_losses.extend(post_swept.vertex_losses?);
+    profile_losses.extend(post_swept.mirror_losses);
     post_swept.datum_inputs?;
     profile_losses.extend(
         crate::history::selection::bind_edge_identity_bounded_face_rules(
