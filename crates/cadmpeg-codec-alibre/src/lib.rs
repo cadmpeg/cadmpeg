@@ -72,11 +72,13 @@ impl CodecBackend for AlibreCodec {
         let CompoundPrefixProbe::DirectoryEvidence { paths, .. } = probe else {
             return Ok(Confidence::No);
         };
-        Ok(if container::has_alibre_evidence(|path| paths.has(path)) {
-            Confidence::High
-        } else {
-            Confidence::No
-        })
+        Ok(
+            if container::document_kind(|path| paths.has(path)).is_some() {
+                Confidence::High
+            } else {
+                Confidence::No
+            },
+        )
     }
 
     fn inspect_impl(

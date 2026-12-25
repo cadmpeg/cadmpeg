@@ -59,15 +59,7 @@ pub(crate) fn open<'a>(
     root: View<'a>,
 ) -> Result<CompoundSnapshot<'a>, CodecError> {
     let snapshot = CompoundSnapshot::new(ctx, root)?;
-    if !evidence(
-        |path| {
-            snapshot
-                .entries()
-                .iter()
-                .any(|entry| entry.path().eq_ignore_ascii_case(path))
-        },
-        snapshot.root_class(),
-    ) {
+    if !evidence(|path| snapshot.entry(path).is_some(), snapshot.root_class()) {
         return Err(CodecError::WrongFormat(
             "IronCAD scene streams or root class are absent".into(),
         ));

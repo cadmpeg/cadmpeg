@@ -71,6 +71,7 @@ pub(crate) fn detect(ctx: &DecodeContext<'_>, prefix: View<'_>) -> Result<Confid
         }
         _ => match CompoundSnapshot::new(ctx, prefix) {
             Ok(snapshot) if crate::drawing::is_drawing(ctx, &snapshot)? => Confidence::High,
+            Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
             _ => Confidence::No,
         },
     })
@@ -81,15 +82,8 @@ pub(crate) fn open<'a>(
     root: View<'a>,
 ) -> Result<CompoundSnapshot<'a>, CodecError> {
     let snapshot = CompoundSnapshot::new(ctx, root)?;
-    if !evidence(
-        |path| {
-            snapshot
-                .entries()
-                .iter()
-                .any(|entry| entry.path().eq_ignore_ascii_case(path))
-        },
-        snapshot.root_class(),
-    ) && !crate::drawing::is_drawing(ctx, &snapshot)?
+    if !evidence(|path| snapshot.entry(path).is_some(), snapshot.root_class())
+        && !crate::drawing::is_drawing(ctx, &snapshot)?
     {
         return Err(CodecError::WrongFormat(
             "Solid Edge directory signature or root class is absent".into(),

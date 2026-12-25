@@ -124,12 +124,6 @@ pub(crate) fn decode_packed(
                 actual: consumed,
             }));
         }
-        if chunk.len() != plain_usize {
-            return Ok(Err(PackedError::LengthMismatch {
-                declared: plain_usize,
-                actual: chunk.len(),
-            }));
-        }
         out.append(&mut chunk);
         pos = block_end;
     }
