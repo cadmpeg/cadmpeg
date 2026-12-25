@@ -357,6 +357,7 @@ impl Node {
                 | NodeKind::Edge
                 | NodeKind::Vertex
                 | NodeKind::Region
+                | NodeKind::Point
         )
         .then(|| self.u32_at(4))
         .flatten()
