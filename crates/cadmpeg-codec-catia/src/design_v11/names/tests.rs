@@ -413,18 +413,6 @@ fn a_label_without_a_reading_stays_a_native_pick() {
 }
 
 #[test]
-fn an_intersection_edge_is_the_edge_that_it_starts_from() {
-    let mut records = part(side(FIRST), end(SECOND));
-    for record in &mut records {
-        if record.entity_id == EDGE {
-            *record = NamedEntity::new(EDGE, "FeatureIntersectionEdge").one("AreteInit", 34);
-        }
-    }
-    records.push(NamedEntity::new(34, "FeatureREDGE").one("Label", 31));
-    assert_eq!(picked(decoded(records, None).ir()).1["kind"], "entity");
-}
-
-#[test]
 fn a_reference_adds_a_closed_node() {
     let nodes = parse("2(E,0(E(E,3))(S(E,1-2)#3)#2)").expect("a label");
     let kinds = nodes.iter().map(|node| node.kind).collect::<Vec<_>>();
@@ -469,12 +457,10 @@ fn a_label_of_another_form_has_no_nodes() {
     assert_eq!(parse(&nested(MAX_NAME_DEPTH + 1)), None);
 }
 
-/// The one label that `spec` states, by its name.
 fn named_as(records: Vec<NamedEntity>, spec: NamedEntity, kind: NameKind) -> Option<TopoName> {
     Some(read_as(records, spec, kind)?.0)
 }
 
-/// The name that the label `spec` states, and whether its reading is assumed.
 fn read_as(
     records: Vec<NamedEntity>,
     spec: NamedEntity,

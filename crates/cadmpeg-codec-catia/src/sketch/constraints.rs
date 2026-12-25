@@ -167,7 +167,6 @@ struct SketchConstraints<'n, 'a> {
     /// Curves whose `Center` field names the sketch origin.
     origin_centers: HashSet<&'n SketchEntityId>,
     members: Vec<&'n NamedRecord<'a>>,
-    /// The operand of each member entity identity.
     operands: HashMap<u32, Member<'n>>,
 }
 
@@ -568,7 +567,6 @@ impl StoredConstraint {
     }
 }
 
-/// The length of a line, as the distance of its ends.
 fn line_length<'n>(
     ctx: &DecodeContext<'_>,
     points: &mut CurvePoints<'n>,

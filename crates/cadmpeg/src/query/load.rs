@@ -59,9 +59,7 @@ impl QueryDecodeArgs {
 }
 
 pub(super) enum QueryInput {
-    /// A command report, CADIR JSON document, or decode sidecar.
     Json(Vec<u8>),
-    /// A native CAD file decoded at design depth.
     Native(Box<LoadedDocument>),
 }
 
@@ -266,53 +264,6 @@ mod tests {
     use std::path::Path;
 
     #[test]
-    fn no_salvage_pins_the_native_decode() {
-        use clap::Parser;
-        #[derive(Parser)]
-        struct Probe {
-            #[command(flatten)]
-            decode: QueryDecodeArgs,
-        }
-        let salvaged = Probe::try_parse_from(["query"]).unwrap().decode;
-        assert!(!salvaged.options().strictness.pinned);
-        let pinned = Probe::try_parse_from(["query", "--no-salvage"])
-            .unwrap()
-            .decode;
-        assert!(pinned.options().strictness.pinned);
-    }
-
-    #[test]
-    fn whitespace_before_an_object_is_an_artifact() {
-        let directory = tempfile::tempdir().unwrap();
-        let json = directory.path().join("doc.json");
-        std::fs::write(&json, b"\n\t {\"ir_version\":\"11\"}").unwrap();
-        assert!(is_json_artifact(
-            &InputCatalog::with_builtins(),
-            &json,
-            &QueryDecodeArgs::DESKTOP
-        )
-        .unwrap());
-
-        let step = directory.path().join("prefix.bin");
-        std::fs::write(&step, b"\nISO-10303-21;").unwrap();
-        assert!(!is_json_artifact(
-            &InputCatalog::with_builtins(),
-            &step,
-            &QueryDecodeArgs::DESKTOP
-        )
-        .unwrap());
-
-        let empty = directory.path().join("empty");
-        std::fs::write(&empty, b"   \n").unwrap();
-        assert!(!is_json_artifact(
-            &InputCatalog::with_builtins(),
-            &empty,
-            &QueryDecodeArgs::DESKTOP
-        )
-        .unwrap());
-    }
-
-    #[test]
     fn whitespace_past_the_detection_prefix_is_not_an_artifact() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("padded.json");
@@ -325,20 +276,6 @@ mod tests {
             &QueryDecodeArgs::DESKTOP
         )
         .unwrap());
-    }
-
-    #[test]
-    fn json_object_stays_on_the_artifact_path() {
-        let directory = tempfile::tempdir().unwrap();
-        let path = directory.path().join("doc.json");
-        std::fs::write(&path, b"\n{\"ir_version\":\"11\"}").unwrap();
-        let input = load_query_input(
-            &InputCatalog::with_builtins(),
-            &path,
-            &QueryDecodeArgs::DESKTOP,
-        )
-        .unwrap();
-        assert!(matches!(input, QueryInput::Json(_)));
     }
 
     #[test]

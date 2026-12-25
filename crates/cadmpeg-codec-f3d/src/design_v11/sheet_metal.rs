@@ -60,8 +60,6 @@ mod contour;
 mod reliefs;
 pub(super) mod seams;
 
-/// A rule record as the native record that names it repeats its values, with
-/// lengths in centimetres.
 struct StoredRule<'a> {
     name: Option<&'a str>,
     named_by: &'a str,
@@ -408,20 +406,16 @@ fn height_offset(owner: u32, source: &mut Source<'_>) -> Option<Dimension<Length
 
 struct EdgeFlange<'a> {
     edges: Vec<u32>,
-    /// Whether the scope stores an edge whose group is unread.
     unread_edge: bool,
     height: Option<u32>,
     angle: Option<u32>,
     radius: Option<f64>,
-    /// The scalar of the scope in millimetres.
     thickness_copy: Option<f64>,
     datum: Option<DesignSheetMetalHeightDatum>,
     position: Option<DesignBendPosition>,
     settings: Option<u32>,
-    /// The target group and the offset owner of a height up to an object.
     height_target: Option<(u32, u32)>,
     flipped: bool,
-    /// Whether the corners between the walls are mitered.
     mitered: Option<bool>,
     frame: Frame<'a>,
 }
@@ -1078,8 +1072,6 @@ fn length_option(value: Dimension<PositiveLength>) -> NativeOption {
     })
 }
 
-/// A contour flange. Where its record does not give the extent and the side of
-/// the sheet, or its profile does not read, its values are native options.
 pub(super) fn contour_flange(
     stored: Option<&DesignContourFlangeOperation>,
     source: &mut Source<'_>,

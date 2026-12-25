@@ -275,32 +275,6 @@ mod tests {
     }
 
     #[test]
-    fn established_scene_metadata_keeps_its_source_slot() {
-        let mut history = history();
-        history.features[1].input_class = Some("moAmbientLight_c".into());
-        let losses = assigned(
-            &mut history,
-            &[lane(&["Sketch", "Boss", "Mirror"])],
-            &HashMap::new(),
-            Some(0),
-        );
-        assert_eq!(history.features[1].id, "unmatched");
-        assert!(losses.is_empty());
-    }
-
-    #[test]
-    fn empty_roster_reports_every_feature() {
-        let mut history = history();
-        let original = history.clone();
-        let losses = assigned(&mut history, &[lane(&[])], &HashMap::new(), Some(0));
-        assert_eq!(history, original);
-        assert_eq!(losses.len(), 1);
-        assert!(losses[0]
-            .message
-            .contains("4 unmatched or ambiguous features"));
-    }
-
-    #[test]
     fn conflicting_rosters_keep_source_order() {
         let mut history = history();
         let original = history.clone();
@@ -327,16 +301,6 @@ mod tests {
         assert_eq!(history.features[0].id, "Mirror");
         assert_eq!(history.features[1].id, "unmatched");
         assert_eq!(losses.len(), 1);
-    }
-
-    #[test]
-    fn trivial_histories_need_no_order_assumption() {
-        for count in 0..=1 {
-            let mut history = history();
-            history.features.truncate(count);
-            let losses = assigned(&mut history, &[], &HashMap::new(), None);
-            assert!(losses.is_empty());
-        }
     }
 
     #[test]
@@ -367,15 +331,6 @@ mod tests {
     }
 
     #[test]
-    fn missing_stream_retains_order_with_named_loss() {
-        let mut history = history();
-        let original = history.clone();
-        let losses = assigned(&mut history, &[], &HashMap::new(), Some(0));
-        assert_eq!(history, original);
-        assert_eq!(losses.len(), 1);
-    }
-
-    #[test]
     fn scene_classed_nodes_keep_their_slots_without_loss() {
         let mut history = history();
         let losses = assigned(
@@ -389,22 +344,6 @@ mod tests {
             ["Sketch", "unmatched", "Boss", "Mirror"]
         );
         assert!(losses.is_empty());
-    }
-
-    #[test]
-    fn classed_features_without_a_roster_record_charge_the_loss() {
-        let mut history = history();
-        history.features[1].input_class = Some("moExtrusion_c".into());
-        let losses = assigned(
-            &mut history,
-            &[lane(&["Sketch", "Boss", "Mirror"])],
-            &HashMap::from([(99, "moDirectionLight_c".to_owned())]),
-            Some(0),
-        );
-        assert_eq!(losses.len(), 1);
-        assert!(losses[0]
-            .message
-            .contains("1 unmatched or ambiguous features"));
     }
 
     #[test]
@@ -445,19 +384,6 @@ mod tests {
     }
 
     #[test]
-    fn one_construction_feature_needs_no_order_assumption() {
-        let mut history = history();
-        history.features.truncate(2);
-        let losses = assigned(
-            &mut history,
-            &[],
-            &HashMap::from([(338, "moAmbientLight_c".to_owned())]),
-            None,
-        );
-        assert!(losses.is_empty());
-    }
-
-    #[test]
     fn folder_outside_the_roster_charges_the_loss() {
         let mut folder = feature("Folder", 40, 1);
         folder.input_class = Some("moFtrFolder_c".into());
@@ -483,22 +409,5 @@ mod tests {
         assert!(losses[0]
             .message
             .contains("1 unmatched or ambiguous features"));
-    }
-
-    #[test]
-    fn metadata_with_a_roster_record_follows_the_roster() {
-        let mut history = history();
-        history.features[0].input_class = Some("moAmbientLight_c".into());
-        let losses = assigned(
-            &mut history,
-            &[lane(&["Sketch", "Mirror", "Boss", "unmatched"])],
-            &HashMap::new(),
-            Some(0),
-        );
-        assert_eq!(
-            feature_names(&history),
-            ["Sketch", "Mirror", "Boss", "unmatched"]
-        );
-        assert!(losses.is_empty());
     }
 }

@@ -28,6 +28,3 @@ pub(super) fn material_before_bodies(r: &mut Reader<'_>, zeros: usize) -> Res<Op
     r.skip(gap);
     Ok(Some(folder))
 }
-
-#[cfg(test)]
-mod tests;

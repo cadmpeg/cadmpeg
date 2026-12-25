@@ -93,10 +93,8 @@ impl Constraint {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Attribute {
-    /// The record has no such field.
     Absent,
     Integer(i32),
-    /// The field names no integer that this decode reads.
     Unread,
 }
 
@@ -116,16 +114,11 @@ impl Attribute {
 #[derive(Debug, Clone, PartialEq)]
 pub(super) enum Relation {
     Pair(Box<Pair>),
-    /// The instance is fixed in space.
     Fix(u32),
-    /// A fix that grounds no component of the definition: it is not active, or
-    /// its component is inside another component or lost.
     Held {
         path: Vec<Step>,
-        /// The stored reference number.
         reference: Attribute,
     },
-    /// The instances move as one.
     Together(Vec<Vec<Step>>),
 }
 
@@ -142,11 +135,8 @@ pub(super) struct Pair {
 pub(super) enum PairKind {
     Coincidence,
     Contact,
-    /// The surfaces touch along a line or at a point.
     Tangency,
-    /// In millimetres.
     Offset(f64),
-    /// In degrees.
     Angle(f64),
     Parallelism,
     Perpendicularity,
@@ -162,13 +152,9 @@ pub(super) struct Element {
 
 #[derive(Debug, Clone, PartialEq)]
 pub(super) enum ElementName {
-    /// The stored identity of the element.
     Identity(Vec<u8>),
-    /// The entity identity of the connector on the element.
     Connector(u32),
-    /// The entity identity of the connector in the document of the product.
     OwnConnector(u32),
-    /// The name of a publication.
     Publication(NonBlankString),
 }
 
@@ -176,14 +162,10 @@ pub(super) enum ElementName {
 pub(super) enum Geometry {
     Read {
         carrier: NamedCarrier,
-        /// The outward normal is opposite to the normal of `carrier`.
         reversed: bool,
     },
-    /// A plane without its side.
     Unsided(NamedCarrier),
-    /// Geometry that this decode does not read.
     Unread,
-    /// The product stores none.
     Unstated,
 }
 
@@ -212,7 +194,6 @@ impl Element {
 enum ConstraintType {
     Offset,
     Coincidence,
-    /// Between curved faces.
     SurfaceContact,
     Contact,
     PointContact,
@@ -365,10 +346,8 @@ impl Stored<'_, '_> {
 struct Reader<'i, 'c, 'r, 'a> {
     product: Graph<'r, 'a>,
     instances: &'i Instances<'c, 'r, 'a>,
-    /// The graphs that store constraint records.
     relations: Vec<Graph<'r, 'a>>,
     links: Links,
-    /// The instances of each definition by name.
     named_instances: HashMap<(u32, &'i str), Option<&'i Instance>>,
     proxies: Proxies,
 }
@@ -376,7 +355,6 @@ struct Reader<'i, 'c, 'r, 'a> {
 #[derive(Debug, Clone)]
 struct Scope {
     definition: u32,
-    /// The represented instance. Empty for the definition itself.
     within: Vec<Step>,
 }
 
@@ -750,7 +728,6 @@ const PROXIES: &str = "_ToProxies";
 const PUBLICATIONS: &str = "_ToPublicNames";
 
 enum ProxyLink {
-    /// The family links none, or an entity of another document.
     Unstated,
     Entity(u32),
     Unread,
@@ -777,18 +754,13 @@ fn proxy_link(family: &NamedRecord<'_>) -> ProxyLink {
 #[derive(Debug, Clone, Copy)]
 enum Represented {
     Definition(u32),
-    /// An instance whose flexible component has connections for this place.
     Instance(u32),
 }
 
 struct Links {
-    /// By geometry record.
     represented: HashMap<u32, Represented>,
-    /// The geometry record that lists each connection.
     geometry: Owners,
-    /// The instance that lists each connector.
     connectors: Owners,
-    /// The family that lists each connector.
     families: Owners,
 }
 

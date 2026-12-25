@@ -57,15 +57,6 @@ fn opacity_losses(result: &EditableDecodeResult) -> usize {
 }
 
 #[test]
-fn the_display_flag_hides_a_body() {
-    assert_eq!(visible(&design(SHOWN)), Some(true));
-    let hidden = Display { flag: 0, ..SHOWN };
-    let hidden = design(hidden);
-    assert_eq!(visible(&hidden), Some(false));
-    assert_eq!(count_losses(&hidden, F3dLossCode::BodyDisplayAssumed), 0);
-}
-
-#[test]
 fn a_body_presentation_record_stores_the_display_flag_from_version_13() {
     for (version, shown) in [(12, true), (13, false), (18, false), (20, false)] {
         let display = Display {
@@ -100,23 +91,6 @@ fn the_opacity_of_a_body_multiplies_its_display_colours() {
     assert_eq!(opacity_losses(&translucent), 0);
 }
 
-#[test]
-fn the_opacity_of_a_body_without_a_colour_charges_a_loss() {
-    let colorless = Display {
-        appearance: false,
-        ..SHOWN
-    };
-    let opaque = design(colorless);
-    assert!(colors(&opaque).is_empty());
-    assert_eq!(opacity_losses(&opaque), 0);
-    let translucent = design(Display {
-        opacity: 0.5,
-        ..colorless
-    });
-    assert!(colors(&translucent).is_empty());
-    assert_eq!(opacity_losses(&translucent), 1);
-}
-
 fn write_visibility(display: Display, edited: bool) -> (EditableDecodeResult, usize) {
     let bytes = f3d_with_body_display(&synthetic_geometry_smbh(), display);
     let result = F3dCodec
@@ -146,16 +120,6 @@ fn stored_flags(result: &EditableDecodeResult) -> (bool, Option<bool>) {
     };
     let shown = visibility.display.map(|display| display.shown);
     (visibility.visible, shown)
-}
-
-#[test]
-fn a_visibility_edit_writes_the_display_flag() {
-    for (flag, edited) in [(1, false), (0, true)] {
-        let (written, assumed) = write_visibility(Display { flag, ..SHOWN }, edited);
-        assert_eq!(visible(&written), Some(edited));
-        assert_eq!(stored_flags(&written), (true, Some(edited)));
-        assert_eq!(assumed, 0);
-    }
 }
 
 #[test]

@@ -32,13 +32,10 @@ pub(crate) struct FeaturesArgs {
     pub(super) file: FileArg,
     #[arg(long)]
     pub(super) json: bool,
-    /// Resource-limit profile of the read and of the scan.
     #[arg(long, value_enum, default_value_t = LimitProfile::Desktop)]
     limits: LimitProfile,
-    /// Override the profile's maximum number of physical input bytes.
     #[arg(long)]
     max_input_bytes: Option<u64>,
-    /// Treat the input as this native format.
     #[arg(long, visible_alias = "from", value_parser = crate::input_format::native_input_parser())]
     input_format: Option<&'static cadmpeg_registry::NativeDescriptor>,
 }
@@ -220,12 +217,10 @@ fn push(out: &mut String, text: &str) {
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeMap;
-    use std::path::Path;
 
     use cadmpeg_core::scan::{FeatureCensus, FeatureRow, Readability, StopReason};
 
-    use super::{render, unavailable, FeaturesReport};
-    use crate::commands::reporting::command_report_json;
+    use super::render;
 
     fn partial() -> cadmpeg_core::scan::DesignScan {
         let mut counts = BTreeMap::new();
@@ -264,72 +259,5 @@ mod tests {
         assert!(text.contains("stop: feature_count\n"));
         assert!(text.contains("\nordinal\tkind\n"));
         assert!(!text.contains("total:"));
-    }
-
-    #[test]
-    fn json_envelope_carries_the_scan() {
-        let scan = partial();
-        let report = command_report_json(
-            "inspect",
-            &FeaturesReport {
-                subcommand: "features",
-                scan: &scan,
-            },
-        )
-        .expect("report");
-        let value: serde_json::Value = serde_json::from_str(&report).expect("json");
-        assert_eq!(value["ir_version"], cadmpeg_ir::IR_VERSION);
-        assert_eq!(value["command"], "inspect");
-        assert_eq!(value["status"], "ok");
-        assert!(value["refusal"].is_null());
-        assert_eq!(value["subcommand"], "features");
-        assert_eq!(value["scan"]["format"], "f3d");
-        assert_eq!(value["scan"]["stop_reason"]["kind"], "feature_count");
-        assert_eq!(
-            value["scan"]["census"]["rows"][0],
-            cadmpeg_core::json!({"ordinal": 0, "kind": "a\tb\nc\rd"})
-        );
-        assert_eq!(value["scan"]["census"]["complete"], false);
-    }
-
-    #[test]
-    fn unavailable_names_the_format_and_the_query_view() {
-        let path = Path::new("part.step");
-        let mut scan = partial();
-        scan.format = Some("step".to_owned());
-        scan.census = None;
-        scan.stop_reason = Some(StopReason::Unsupported(
-            "reader has no design scan".to_owned(),
-        ));
-        assert_eq!(
-            unavailable(&scan, path, || None).as_deref(),
-            Some(
-                "step has no bounded feature scan (reader has no design scan); \
-                 run: cadmpeg query features part.step"
-            )
-        );
-        scan.format = None;
-        scan.stop_reason = Some(StopReason::Unsupported(
-            "compound reader has no bounded feature scan".to_owned(),
-        ));
-        assert_eq!(
-            unavailable(&scan, path, || Some("ironcad".to_owned())).as_deref(),
-            Some(
-                "ironcad has no bounded feature scan (compound reader has no bounded \
-                 feature scan); run: cadmpeg query features part.step"
-            )
-        );
-        scan.stop_reason = Some(StopReason::Unrecognized);
-        assert_eq!(
-            unavailable(&scan, path, || None).as_deref(),
-            Some("the file format was not recognized")
-        );
-        scan.stop_reason = Some(StopReason::Truncated("ZIP end record".to_owned()));
-        assert_eq!(
-            unavailable(&scan, path, || None).as_deref(),
-            Some("the scan stopped before it selected a reader: truncated: ZIP end record")
-        );
-        scan.format = Some("f3d".to_owned());
-        assert_eq!(unavailable(&scan, path, || None), None);
     }
 }

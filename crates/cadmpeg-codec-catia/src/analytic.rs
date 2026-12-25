@@ -108,15 +108,6 @@ pub(crate) fn sphere_circle_chart_u(
     }
 }
 
-/// Cylinder from an already-decoded `origin` plus a direction frame.
-///
-/// Reads two direction rows `u`, `v` then the radius from `c`, which must be
-/// positioned at the first row (the row block is contiguous in every family,
-/// but its offset relative to `origin` is not, so the caller reads `origin`
-/// and positions `c` itself). The axis is `u × v` normalised and the
-/// zero-azimuth reference is `u` normalised; both fail on a degenerate frame.
-///
-/// The returned radius is the carrier's admitted positive radius.
 pub(crate) fn cylinder_uvr(
     c: &mut Cursor,
     origin: FinitePoint3,

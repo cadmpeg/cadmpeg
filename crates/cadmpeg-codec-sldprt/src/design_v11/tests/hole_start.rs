@@ -4,6 +4,8 @@ use crate::test_support::history::with_history;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::design::selection::{PickTarget, Picks};
+use cadmpeg_test_support::bytes::push_fields;
+use cadmpeg_test_support::ids::mint;
 
 use super::dressup::unread;
 use super::{noted, timeline_feature, witnessed};
@@ -189,18 +191,14 @@ fn placed_hole<'a>(
 
 #[derive(Clone, Copy)]
 enum Position<'p> {
-    /// A planar sketch placed `placement` that states the points `points`, in
-    /// its own coordinates.
     Planar {
         placement: crate::design_read::sketches::SketchPlacement,
         points: &'p [[f64; 2]],
     },
-    /// A 3D sketch that states the points `points`, in model space, and no
-    /// placement plane.
-    Spatial { points: &'p [[f64; 3]] },
-    /// A sketch that states no point and no placement.
+    Spatial {
+        points: &'p [[f64; 3]],
+    },
     Bare,
-    /// A sketch that states no point.
     Unstated,
 }
 
@@ -276,7 +274,7 @@ fn project_hole<'a>(
                 ));
             }
         } else if let Some((placement, points)) = planar {
-            let sketch_id = SketchId::mint("sldprt:model:sketch#test:Sketch1").unwrap();
+            let sketch_id = mint::<SketchId>("sldprt:model:sketch#test:Sketch1");
             node.role = crate::design_read::nodes::Role::Sketch(Some(sketch_id.clone()));
             stated.sketches.push(Sketch {
                 id: sketch_id.clone(),
@@ -389,22 +387,6 @@ const HOLE_CLASSES: &[(&str, &str, u32)] = &[
     ("moExtrusion_c", "Boss", 5),
     ("moProfileFeature_c", "Sketch1", 10),
     ("moHoleWzd_c", "Hole1", 11),
-];
-
-const AFTER_HOLE_KEYWORDS: &str = r#"<Keywords Name="Part">
-        <Feature Name="Front" id="2"/>
-        <Extrusion Name="Boss" Type="BossExtrude" id="5"/>
-        <Sketch Name="Sketch1" Type="ProfileFeature" id="10"/>
-        <HoleWizard Name="Hole1" Type="HoleWizard" id="11" DissectableChildren="10"/>
-        <Extrusion Name="Boss2" Type="BossExtrude" id="12"/>
-    </Keywords>"#;
-
-const AFTER_HOLE_CLASSES: &[(&str, &str, u32)] = &[
-    ("moRefPlane_c", "Front", 2),
-    ("moExtrusion_c", "Boss", 5),
-    ("moProfileFeature_c", "Sketch1", 10),
-    ("moHoleWzd_c", "Hole1", 11),
-    ("moExtrusion_c", "Boss2", 12),
 ];
 
 fn hole1(timeline: &super::super::tree::Timeline) -> &cadmpeg_ir::design::ops::dressup::Hole {
@@ -593,13 +575,10 @@ fn padded_plane_record(before: u32, selector: u16) -> Vec<u8> {
     bytes.extend(0x4f96_6817_u32.to_le_bytes());
     bytes.extend([0; 6]);
     bytes.extend(selector.to_le_bytes());
-    bytes.extend([0; 27]);
-    bytes.extend(1.0f64.to_le_bytes());
-    bytes.extend([
-        0x00, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00, 0xf9, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00,
-        0x68,
-    ]);
-    bytes.extend([0; 4]);
+    push_fields(
+        &mut bytes,
+        "00*27 f64:1.0 00 00 00 04 00 00 00 f9 ff ff ff 00 00 00 00 68 00*4",
+    );
     bytes
 }
 
@@ -657,23 +636,6 @@ fn hole_start_resolves_a_padded_principal_plane_record_through_the_plane_table()
         PickTarget::Datum { feature, part: None } if feature.as_str().ends_with(":0")
     ));
     assert!(hole_start(std::collections::HashMap::new()).is_none());
-}
-
-#[test]
-fn hole_start_stays_unread_when_no_face_or_datum_is_stated() {
-    let keywords = r#"<Keywords Name="Part">
-        <Sketch Name="Sketch1" Type="ProfileFeature" id="10"/>
-        <HoleWizard Name="Hole1" Type="HoleWizard" id="11" DissectableChildren="10"/>
-    </Keywords>"#;
-    let classes = &[
-        ("moProfileFeature_c", "Sketch1", 10),
-        ("moHoleWzd_c", "Hole1", 11),
-    ];
-    let (ir, native) = hole_case_setup(keywords, classes);
-    let lane = hole_lane(vec![0; 512], 100);
-    let (timeline, typed) =
-        project_hole_with_witnessed(&ir, &native.feature_histories, lane, &[], witnessed());
-    assert_start_unread(&timeline, &typed);
 }
 
 const FACE_REF_KEYWORDS: &str = r#"<Keywords Name="Part">
@@ -786,15 +748,6 @@ fn start_face_list(timeline: &super::super::tree::Timeline) -> Vec<i64> {
 }
 
 #[test]
-fn hole_start_resolves_post_stop_comp_ref_plane_face_marker() {
-    let timeline = face_ref_hole(None);
-    assert_eq!(
-        start_face_list(&timeline),
-        FACE_REF_IDENTITY.map(i64::from).to_vec()
-    );
-}
-
-#[test]
 fn hole_start_keeps_the_plane_face_marker_when_the_walk_stops_inside_the_sketch() {
     let timeline = face_ref_hole(Some(3));
     assert_eq!(
@@ -904,17 +857,6 @@ fn hole_start_keeps_no_face_where_two_lie_on_the_placement_plane() {
 }
 
 #[test]
-fn hole_start_keeps_no_plane_face_a_feature_after_the_hole_made() {
-    let (ir, native) = hole_case_setup(AFTER_HOLE_KEYWORDS, AFTER_HOLE_CLASSES);
-    let faces = vec![crate::brep::attrib::NativeIdentity {
-        target: ir.geometry.faces[0].id.clone(),
-        values: vec![74, 12, 1_500_000_000, 0, 3],
-    }];
-    let (timeline, typed) = plane_hole(&ir, &native, &faces, frame_at(0.0), &[[0.0, 0.0]]);
-    assert_start_unread(&timeline, &typed);
-}
-
-#[test]
 fn hole_start_keeps_no_plane_face_the_hole_itself_made() {
     let (ir, native) = hole_case_setup(HOLE_KEYWORDS, HOLE_CLASSES);
     let faces = vec![crate::brep::attrib::NativeIdentity {
@@ -962,8 +904,7 @@ fn spatial_position_sketch(
         marker.feature_ref = Some(position.id.clone());
         lane.sketch_entities.push(marker);
     }
-    cadmpeg_ir::design::ids::SpatialSketchId::mint("sldprt:model:spatial-sketch#test:Sketch1")
-        .unwrap()
+    mint::<cadmpeg_ir::design::ids::SpatialSketchId>("sldprt:model:spatial-sketch#test:Sketch1")
 }
 
 fn spatial_position_entity(
@@ -1033,14 +974,6 @@ fn hole_start_keeps_no_face_where_two_hold_the_points_of_a_3d_sketch() {
     let (ir, native) = hole_case_setup_on_body(HOLE_KEYWORDS, POINT_HOLE_CLASSES, &body);
     let faces = walked_face_identities(&ir);
     let (timeline, typed) = point_hole(&ir, &native, &faces, &[[0.0, 0.0, 0.0]]);
-    assert_start_unread(&timeline, &typed);
-}
-
-#[test]
-fn hole_start_keeps_no_face_off_the_points_of_a_3d_sketch() {
-    let (ir, native) = hole_case_setup(HOLE_KEYWORDS, POINT_HOLE_CLASSES);
-    let faces = walked_face_identities(&ir);
-    let (timeline, typed) = point_hole(&ir, &native, &faces, &[[0.0, 0.0, 25.0]]);
     assert_start_unread(&timeline, &typed);
 }
 

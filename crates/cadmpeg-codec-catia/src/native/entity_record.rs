@@ -16,13 +16,11 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum CatiaEntityRecordBody {
-    /// Complete alternate inline body, including its lead byte.
     Inline(Vec<u8>),
     /// Nested `7C06` definition and `7C07` value frames.
     Nested {
         /// Exact definition prefix before the `0xEA` identity delimiter.
         definition_prefix: Vec<u8>,
-        /// Exact definition bytes after the identity.
         definition_suffix: Vec<u8>,
         /// Exact nested `7C07` payload.
         value_payload: Vec<u8>,
@@ -151,9 +149,6 @@ impl CatiaEntityRecord {
         }
     }
 
-    /// The class at the end of the definition and the keys that can stand
-    /// before it. Both forms of the key read where the last word of the longer
-    /// form ends as the shorter form does.
     pub(crate) fn definition_class_and_keys(&self) -> Option<(u32, [Option<u32>; 2])> {
         let CatiaEntityRecordBody::Nested {
             definition_suffix, ..

@@ -22,7 +22,6 @@ pub(crate) struct SketchFrame {
 }
 
 impl SketchFrame {
-    /// The design frame: origin, u as x, normal as z, and z × x as y.
     pub(crate) fn design(self) -> Option<FrameValue> {
         FrameValue::from_normal_and_u_axis(
             FinitePoint3::new(self.origin)?,
@@ -75,10 +74,7 @@ pub(crate) struct SketchRecord {
     pub(crate) curves: Vec<SketchCurve>,
     pub(crate) splines: Vec<SketchSpline>,
     pub(crate) projections: Vec<SketchProjection>,
-    /// Points minted for constraints that name a curve end or center where no
-    /// transferred point entity stands.
     pub(crate) minted_points: Vec<SketchEntity<Planar>>,
-    /// A `ConstraintDYS` record of the sketch did not transfer as a typed constraint.
     pub(crate) unstated_constraints: bool,
     pub(crate) unread_entities: bool,
 }

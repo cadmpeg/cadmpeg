@@ -577,7 +577,6 @@ fn pattern_copies_cannot_be_fixed_or_share_points_with_unrelated_curves() {
     assert!(matches!(write(&shared), Err(EncodeError::Failed(_))));
 }
 
-/// A sketch with a corner of two lines and a copy of it 12 mm along X.
 fn copied_corner() -> CadIr {
     let corner = |x: f64| {
         [
@@ -650,7 +649,6 @@ fn a_joint_of_a_pattern_seed_or_of_its_copy_is_a_joint_of_both() {
     }
 }
 
-/// Checks that `losses` holds the note of an assumed joint and no other loss.
 fn only_joints_assumed(losses: &[LossNote]) {
     let [loss] = losses else {
         panic!("{losses:?}");

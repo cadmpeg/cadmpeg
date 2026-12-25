@@ -6,7 +6,6 @@ use serde_json::{Map, Value};
 
 const ID: &str = "f3d:Design/BulkStream.dat:record#1";
 
-/// `text` as the member `member-1` states it, where `text` is an identity.
 fn member(text: &str) -> Option<String> {
     crate::ids::qualify(text, "member-1")
 }
@@ -15,14 +14,12 @@ fn record(id: &str, fields: &Value) -> NativeRecord {
     NativeRecord::new(id.try_into().unwrap(), fields.as_object().unwrap().clone()).unwrap()
 }
 
-/// The record of `arena` with `fields`, as the member `member-1` states it.
 fn rescoped(arena: &str, fields: &Value) -> NativeRecord {
     crate::test_support::with_decode_context(|ctx| {
         rescope_record(ctx, &record(ID, fields), arena, &member).unwrap()
     })
 }
 
-/// `value` with each text that starts as an identity renamed.
 fn every_identity_renamed(value: &Value) -> Value {
     match value {
         Value::String(text) => Value::String(member(text).unwrap_or_else(|| text.clone())),
@@ -37,7 +34,6 @@ fn every_identity_renamed(value: &Value) -> Value {
     }
 }
 
-/// Records whose only text with the form of an identity is an identity.
 fn samples() -> Vec<(&'static str, Value)> {
     vec![
         (

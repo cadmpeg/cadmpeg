@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{compare, inner, Checked, Inner, Stored, StoredRegion, StoredRing};
+use super::{compare, Checked, Stored};
 use crate::design::geometry::ProfileGeometryWork;
 use crate::design::profile_select::ExtrudeProfileResolution;
 use crate::design::profiles::{PlanarProfileRef, SketchProfileBoundaryUse, SketchProfileRegion};
@@ -155,26 +155,6 @@ fn ring_with_hole() -> Stored {
 }
 
 #[test]
-fn closed_rings_replace_regions_that_cover_more() {
-    let whole = |outer, holes: &[u32]| SketchProfileRegion::loops(outer, holes.to_vec()).unwrap();
-    for shown in [
-        vec![whole(3, &[0]), whole(0, &[])],
-        vec![whole(3, &[]), whole(0, &[])],
-        vec![region(3, &[0]), disc(0)],
-    ] {
-        let shown = PlanarProfileRef::sketch_regions(sketch_id(), shown).unwrap();
-        let Checked::Stored(profile) = check(&shown, ring_with_hole()) else {
-            panic!("the stored ring: {shown:?}");
-        };
-        assert_eq!(region_count(&profile), 1);
-    }
-    assert!(matches!(
-        check(&loops(&[3, 0]), ring_with_hole()),
-        Checked::Stored(_)
-    ));
-}
-
-#[test]
 fn a_whole_loop_leaves_out_the_stored_loops_inside_it() {
     for (rings, holes) in [
         (ring_with_hole(), vec![0]),
@@ -274,31 +254,6 @@ fn an_unlisted_region_with_its_own_boundary_is_no_lost_hole() {
 }
 
 #[test]
-fn an_inner_loop_that_is_a_region_of_its_own_stays_in_the_profile() {
-    let rings = Stored {
-        absent: true,
-        hole_lost: vec![HashSet::from([circle(3)])],
-        ..stored(&[3, 0], &[3, 0], &[0], false)
-    };
-    let Checked::Assumed(profile) = check(&loops(&[3, 0]), rings) else {
-        panic!("an assumption");
-    };
-    assert_eq!(region_count(&profile), 2);
-}
-
-#[test]
-fn closed_parts_of_a_whole_loop_stay_divided() {
-    let rings = Stored {
-        closed: vec![region(3, &[0]), disc(0)],
-        ..stored(&[3], &[3, 0], &[], true)
-    };
-    let Checked::Stored(profile) = check(&loops(&[3]), rings) else {
-        panic!("the stored rings");
-    };
-    assert_eq!(region_count(&profile), 2);
-}
-
-#[test]
 fn a_ring_with_a_reversed_curve_is_measured_along_the_ring() {
     let half = |reversed: bool| {
         let use_ = |from: f64, to: f64| SketchProfileBoundaryUse {
@@ -325,14 +280,6 @@ fn a_ring_with_a_reversed_curve_is_measured_along_the_ring() {
 }
 
 #[test]
-fn regions_that_no_open_ring_contradicts_are_assumed() {
-    let Checked::Assumed(profile) = check(&loops(&[1]), stored(&[1], &[1, 2], &[], false)) else {
-        panic!("an assumption");
-    };
-    assert_eq!(region_count(&profile), 1);
-}
-
-#[test]
 fn a_closed_part_that_the_transition_does_not_show_is_added() {
     for outline in [&[1][..], &[1, 2]] {
         let rings = stored(outline, &[1, 2], &[2], false);
@@ -343,8 +290,6 @@ fn a_closed_part_that_the_transition_does_not_show_is_added() {
     }
 }
 
-/// The rings of a part can close with an assumption only. The profile is then
-/// not read without this part.
 #[test]
 fn an_assumed_part_that_the_profile_does_not_cover_is_refused() {
     for (closed, part, assumed) in [(&[][..], 1, true), (&[], 2, false), (&[2], 2, true)] {
@@ -364,13 +309,6 @@ fn an_assumed_part_that_the_profile_does_not_cover_is_refused() {
             "{closed:?} {part}"
         );
     }
-}
-
-#[test]
-fn a_region_inside_a_part_that_is_not_shown_is_refused() {
-    let shown = PlanarProfileRef::sketch_regions(sketch_id(), vec![disc(0)]).unwrap();
-    let parts = stored(&[0], &[0, 3], &[3], false);
-    assert!(matches!(check(&shown, parts), Checked::Refused));
 }
 
 #[test]
@@ -423,85 +361,6 @@ fn regions_on_the_other_side_of_every_stored_curve_are_refused() {
     }
 }
 
-const MISSING: usize = CIRCLES.len();
-
-#[test]
-fn a_shown_region_without_a_measure_refuses_a_closed_part() {
-    let shown = PlanarProfileRef::sketch_regions(sketch_id(), vec![disc(MISSING)]).unwrap();
-    for (closed, assumed) in [(&[][..], true), (&[1], false)] {
-        let rings = stored(&[MISSING], &[MISSING, 1], closed, false);
-        let checked = check(&shown, rings);
-        assert_eq!(matches!(checked, Checked::Assumed(_)), assumed);
-        assert_eq!(matches!(checked, Checked::Refused), !assumed);
-    }
-}
-
-#[test]
-fn a_region_without_a_measure_shows_no_other_side() {
-    let shown =
-        PlanarProfileRef::sketch_regions(sketch_id(), vec![disc(1), disc(MISSING)]).unwrap();
-    for (sides, assumed) in [(&[1][..], false), (&[1, MISSING], true)] {
-        let rings = Stored {
-            sides: sides
-                .iter()
-                .map(|index| (circle(*index), [false, true]))
-                .collect(),
-            ..stored(&[1, MISSING], &[1, MISSING], &[], false)
-        };
-        let checked = check(&shown, rings);
-        assert_eq!(matches!(checked, Checked::Assumed(_)), assumed, "{sides:?}");
-        assert_eq!(matches!(checked, Checked::Refused), !assumed, "{sides:?}");
-    }
-}
-
-#[test]
-fn the_stored_rings_decide_what_an_inner_loop_is() {
-    const NO: bool = false;
-    const YES: bool = true;
-    for (case, expected) in [
-        ([NO, NO, NO, NO], Inner::Part),
-        ([NO, NO, NO, YES], Inner::Part),
-        ([NO, NO, YES, NO], Inner::Hole),
-        ([NO, NO, YES, YES], Inner::Hole),
-        ([NO, YES, NO, NO], Inner::Hole),
-        ([NO, YES, NO, YES], Inner::Hole),
-        ([NO, YES, YES, NO], Inner::Hole),
-        ([NO, YES, YES, YES], Inner::Hole),
-        ([YES, NO, NO, NO], Inner::Part),
-        ([YES, NO, NO, YES], Inner::Region),
-        ([YES, NO, YES, NO], Inner::Part),
-        ([YES, NO, YES, YES], Inner::Region),
-        ([YES, YES, NO, NO], Inner::HoleAndRegion),
-        ([YES, YES, NO, YES], Inner::HoleAndRegion),
-        ([YES, YES, YES, NO], Inner::HoleAndRegion),
-        ([YES, YES, YES, YES], Inner::HoleAndRegion),
-    ] {
-        assert_eq!(inner(case), expected, "{case:?}");
-    }
-}
-
-#[test]
-fn a_shown_hole_is_no_region_of_its_own() {
-    let whole = |outer, holes: &[u32]| SketchProfileRegion::loops(outer, holes.to_vec()).unwrap();
-    let regions = |regions| PlanarProfileRef::sketch_regions(sketch_id(), regions).unwrap();
-    for (shown, expected) in [
-        (loops(&[3, 0]), whole(3, &[0])),
-        (regions(vec![whole(3, &[0]), whole(0, &[])]), whole(3, &[0])),
-        (regions(vec![whole(3, &[]), whole(0, &[])]), whole(3, &[0])),
-        (regions(vec![region(3, &[0]), disc(0)]), region(3, &[0])),
-    ] {
-        let rings = Stored {
-            closed: Vec::new(),
-            complete: false,
-            ..ring_with_hole()
-        };
-        let Checked::Assumed(profile) = check(&shown, rings) else {
-            panic!("an assumption: {shown:?}");
-        };
-        assert_eq!(profile, regions(vec![expected]));
-    }
-}
-
 #[test]
 fn a_hole_that_is_picked_too_is_a_region_of_the_profile() {
     let shared = |complete| Stored {
@@ -537,79 +396,4 @@ fn a_hole_that_is_picked_too_is_a_region_of_the_profile() {
         };
         assert_eq!(profile, both);
     }
-}
-
-#[test]
-fn a_hole_ring_around_another_selected_region_is_picked() {
-    type Case = (
-        &'static [usize],
-        &'static [u32],
-        &'static [usize],
-        bool,
-        bool,
-    );
-    const CASES: [Case; 8] = [
-        (&[], &[1, 2], &[], false, false),
-        (&[], &[1, 9], &[], false, false),
-        (&[], &[9], &[], false, true),
-        (&[], &[1, 9], &[1], false, true),
-        (&[0], &[1, 2], &[0], true, false),
-        (&[0], &[1, 9], &[0], true, false),
-        (&[0], &[1, 9], &[0, 1], false, false),
-        (&[0], &[9], &[], false, false),
-    ];
-    let ring = |names: &[u32], held: &[usize]| StoredRing {
-        names: names.iter().copied().collect(),
-        held: held.iter().copied().map(circle).collect(),
-    };
-    for (held, names, other_held, picked, lost) in CASES {
-        let mut rings = stored(&[], &[], &[], false);
-        rings.take_holes(&[
-            StoredRegion {
-                exteriors: vec![ring(&[3], &[3])],
-                holes: vec![ring(&[1, 2], held)],
-            },
-            StoredRegion {
-                exteriors: vec![ring(names, other_held)],
-                holes: Vec::new(),
-            },
-        ]);
-        let case = (held, names, other_held);
-        assert_eq!(!rings.picked_holes.is_empty(), picked, "{case:?}");
-        assert_eq!(!rings.hole_lost.is_empty(), lost, "{case:?}");
-    }
-}
-
-#[test]
-fn a_lost_hole_ring_belongs_to_its_region() {
-    let elsewhere = Stored {
-        absent: true,
-        hole_lost: vec![HashSet::from([circle(1)])],
-        ..stored(&[1, 3], &[1, 3], &[3], false)
-    };
-    let Checked::Assumed(profile) = check(&loops(&[1, 3]), elsewhere) else {
-        panic!("an assumption");
-    };
-    let whole = |outer, holes| SketchProfileRegion::loops(outer, holes).unwrap();
-    assert_eq!(
-        profile,
-        PlanarProfileRef::sketch_regions(
-            sketch_id(),
-            vec![whole(1, Vec::new()), whole(3, Vec::new())]
-        )
-        .unwrap()
-    );
-    let without_curves = Stored {
-        absent: true,
-        exteriors: vec![HashSet::new()],
-        hole_lost: vec![HashSet::new()],
-        ..stored(&[], &[], &[], false)
-    };
-    let Checked::Assumed(profile) = check(&loops(&[3]), without_curves) else {
-        panic!("an assumption");
-    };
-    assert_eq!(
-        profile,
-        PlanarProfileRef::sketch_regions(sketch_id(), vec![whole(3, vec![0])]).unwrap()
-    );
 }

@@ -129,7 +129,6 @@ impl<T> Measured<T> {
         self
     }
 
-    /// The value as a candidate under `reading`.
     pub(crate) fn into_candidate(self, reading: Reading) -> Candidate<T> {
         Candidate {
             reading,
@@ -141,8 +140,6 @@ impl<T> Measured<T> {
         }
     }
 
-    /// The value measured under `reading`, with the other readings as
-    /// candidates.
     pub(crate) fn under_reading(mut self, reading: Reading, candidates: Vec<Candidate<T>>) -> Self {
         self.reading = Some(reading);
         self.candidates = candidates;
@@ -194,9 +191,6 @@ impl<T> Unavailable<T> {
         &self.candidates
     }
 
-    /// An unavailable value with the reason's own category. An aggregate
-    /// reason has no category of its own and is built with
-    /// [`Self::aggregate`]; given here, it counts as `input`.
     pub(crate) fn new(
         reason: UnavailableReason,
         entity: Option<&str>,
@@ -211,13 +205,11 @@ impl<T> Unavailable<T> {
         }
     }
 
-    /// The value with the readings that remain available.
     pub(crate) fn with_candidates(mut self, candidates: Vec<Candidate<T>>) -> Self {
         self.candidates = candidates;
         self
     }
 
-    /// An aggregate that cites an unavailable member of `category`.
     pub(crate) fn aggregate(category: Category, entity: &str, message: impl Into<String>) -> Self {
         Self {
             reason: UnavailableReason::AggregateMemberUnavailable,
@@ -228,7 +220,6 @@ impl<T> Unavailable<T> {
         }
     }
 
-    /// The same reason with a value of another shape.
     pub(crate) fn recast<U>(&self) -> Unavailable<U> {
         Unavailable {
             reason: self.reason,

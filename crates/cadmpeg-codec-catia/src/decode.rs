@@ -470,10 +470,7 @@ struct FinishDecodeInputs<'input0, 'input1, 'input2, 'input3> {
     report: DecodeBody,
     annotations: Annotations,
     unknowns: Vec<UnknownRecord>,
-    /// Parts the route gave up.
     given_up: Vec<GivenUpPart>,
-    /// Classes every retained unknown holds undecoded; empty when a route
-    /// decoded their bytes.
     untyped: BTreeSet<ArenaClass>,
     admitted_model_entities: u64,
     standard_face_population: bool,
@@ -2687,11 +2684,8 @@ fn knowledge_losses(
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum ModelingGraphScope {
-    /// No outer container declarations: every object graph is in modeling scope.
     Unscoped,
-    /// Outer declarations exist, but no single part graph is resolvable.
     Unresolved,
-    /// The uniquely resolved part object graph.
     Scoped(String),
 }
 
@@ -2915,10 +2909,8 @@ struct PresentationSource<'a, 'n> {
     named: &'a NamedRecords<'n>,
     displays: &'a [BlockDisplay<'a>],
     scope: &'a ModelingGraphScope,
-    /// The first face of each standard face population.
     face_starts: &'a [usize],
     product: Option<&'a Structure>,
-    /// The faces that the selection records of the part name.
     selected: &'a crate::appearance::SelectedFaces,
 }
 

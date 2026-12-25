@@ -234,7 +234,6 @@ const BOM: &[u8] = &[0xef, 0xbb, 0xbf];
 struct Source<'a> {
     document: Value,
     image: &'a [u8],
-    /// The container that holds the document; `None` for a bare document.
     package: Option<Package<'a>>,
 }
 

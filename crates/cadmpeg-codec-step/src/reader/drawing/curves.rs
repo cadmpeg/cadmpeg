@@ -246,7 +246,6 @@ impl Conic {
 struct Trims<'a> {
     exchange: &'a Exchange,
     unit: f64,
-    /// Whether the parameter is the master representation, or neither is.
     by_parameter: bool,
 }
 

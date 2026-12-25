@@ -15,8 +15,6 @@ pub(crate) enum FaceFamily {
     PointRun {
         ordinal: u32,
     },
-    /// Face `ordinal` of the face rows at `face_start`, whose loops come from
-    /// the display triangles of those rows.
     MeshBound {
         face_start: usize,
         ordinal: u32,

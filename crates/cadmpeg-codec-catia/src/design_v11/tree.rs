@@ -52,25 +52,17 @@ pub(super) struct Set<'a> {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum SetKind {
-    /// A `MechanicalTool`, the `HybridBody` that `MainTool` selects, or a
-    /// `HybridBody` that lists a feature only a body holds or that a Boolean
-    /// absorbs.
     Body,
-    /// A `UdfFeatureSet`, which holds user-feature records without an order.
     Group,
-    /// Any other set: whether it is a body, an ordered geometrical set, or
-    /// a geometrical set is unread.
     KindUnread,
 }
 
 pub(super) enum Item<'a> {
     Feature {
         entity_id: u32,
-        /// The object record.
         record: &'a str,
         class: &'a str,
     },
-    /// A member whose record the decoder cannot read; it keeps its place.
     Unread {
         member: &'a CatiaFeatureMember,
         reason: &'static str,
@@ -445,9 +437,7 @@ struct Selected<'s, 'a> {
     listed: &'s HashMap<u32, u32>,
     skipped: &'s HashMap<u32, u32>,
     entered: HashSet<u32>,
-    /// The records that define a datum. Such a record is no feature.
     definitions: HashSet<u32>,
-    /// The entered records, each after the ones that it selects.
     order: Vec<u32>,
 }
 
@@ -786,18 +776,12 @@ fn order_components<'a>(
 
 struct Walk<'a, 'm> {
     containers: &'m HashMap<&'a str, &'a CatiaFeatureContainer>,
-    /// The features that list the results they state, by object record.
     result_lists: &'m HashMap<&'a str, &'a CatiaFeatureContainer>,
-    /// The entities that the read list of a set holds.
     listed: &'m BTreeSet<u32>,
-    /// The display names of the containers, by entity record.
     names: HashMap<&'a str, &'a str>,
     main: Option<&'a str>,
-    /// The records that Boolean features select as tools.
     absorbed: HashSet<&'a str>,
-    /// The first parent of each placed entity.
     placed: HashMap<u32, u32>,
-    /// Result lists that were already scanned once.
     read_results: HashSet<&'a str>,
     unstated: Vec<Unstated>,
     unread_lists: Vec<&'a str>,

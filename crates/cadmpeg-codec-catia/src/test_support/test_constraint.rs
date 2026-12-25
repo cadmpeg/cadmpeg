@@ -41,28 +41,24 @@ pub(crate) const PROXIES: (u32, u32) = (50, 51);
 
 #[derive(Clone, Copy)]
 pub(crate) enum Carrier {
-    /// The normal is Z.
-    Plane { origin: [f64; 3], side: i32 },
+    Plane {
+        origin: [f64; 3],
+        side: i32,
+    },
     Line {
         origin: [f64; 3],
         direction: [f64; 3],
     },
-    /// The proxy has a row that names no carrier record.
     Missing,
-    /// The row of a proxy that is not stored names a plane with the normal Z.
-    Row { origin: [f64; 3] },
-    /// The family links no proxy.
+    Row {
+        origin: [f64; 3],
+    },
     Unlinked,
-    /// The family links no proxy. Its connector repeats a connector of the same
-    /// document, whose family links the proxy of a plane with the normal Z.
-    Copied { origin: [f64; 3] },
-    /// The family links an entity of another document. A row names the
-    /// identity of that entity.
+    Copied {
+        origin: [f64; 3],
+    },
     Foreign,
-    /// The family links no proxy and names a published element.
     Published(&'static str),
-    /// The family links no proxy, and its list of published names has one unset
-    /// item.
     Unnamed,
 }
 

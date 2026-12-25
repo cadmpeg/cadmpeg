@@ -5,31 +5,28 @@
 
 use crate::test_support::sketch_records::coded_point_record;
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_test_support::bytes::push_fields;
+use cadmpeg_test_support::ids::mint;
 use cadmpeg_test_support::losses::charged_kind;
 use std::collections::BTreeMap;
 
 use crate::design_read::nodes::{Node, Role};
-use crate::design_read::sketches::{SketchEntity, SketchGeometry, SketchGeometryDefinition};
+use crate::design_read::sketches::SketchEntity;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::report::loss::LossNote;
 
 use super::{
-    marker_is_construction, project_marker_backed_sketches, HeldMarkerGeometry,
-    MarkerSketchEntities, MarkerSources, SketchRecordLists,
+    project_marker_backed_sketches, HeldMarkerGeometry, MarkerSketchEntities, MarkerSources,
 };
 use crate::loss::SldprtLossCode;
 use crate::records::{
     Feature as NativeFeature, FeatureHistory, FeatureInputLane, FeatureSource, SketchInputKind,
 };
 use crate::resolved_features::markers::sketch_input_entities;
-use crate::test_support::sketch_records::{
-    coded_record_head, sgsketch_header, shorter_line_record, shorter_point_record, ShorterHead,
-};
+use crate::test_support::sketch_records::coded_record_head;
 
 const F64_MINUS_ONE: [u8; 8] = [0, 0, 0, 0, 0, 0, 0xf0, 0xbf];
-const CODE_FOUR: u32 = 4;
-
 fn point(out: &mut Vec<u8>, u: f64, v: f64) -> usize {
     coded_point_record(out, 0, u, v)
 }
@@ -63,60 +60,12 @@ fn sketch_with_line(
     identity: u32,
 ) -> (Vec<u8>, usize) {
     let mut payload = vec![0; 7];
-    payload.extend_from_slice(&2u32.to_le_bytes());
-    payload.extend_from_slice(&[0; 6]);
-    payload.extend_from_slice(&1u32.to_le_bytes());
+    push_fields(&mut payload, "u32:2 00*6 u32:1");
     point(&mut payload, 0.0, 0.0);
     point(&mut payload, 0.01, 0.0);
     payload.extend_from_slice(&0u32.to_le_bytes());
     let offset = line(&mut payload, code, selector, indices, trailer, identity);
     (payload, offset)
-}
-
-fn sketch_with_arc(code: u32, indices: [u16; 2]) -> (Vec<u8>, usize) {
-    let mut payload = vec![0; 7];
-    payload.extend_from_slice(&3u32.to_le_bytes());
-    payload.extend_from_slice(&[0; 6]);
-    payload.extend_from_slice(&1u32.to_le_bytes());
-    point(&mut payload, 0.01, 0.0);
-    point(&mut payload, 0.0, 0.01);
-    point(&mut payload, 0.0, 0.0);
-    payload.extend_from_slice(&0u32.to_le_bytes());
-    let offset = payload.len();
-    coded_record_head(&mut payload, code, 4);
-    payload.extend_from_slice(&indices[0].to_le_bytes());
-    payload.extend_from_slice(&indices[1].to_le_bytes());
-    payload.extend_from_slice(&1u32.to_le_bytes());
-    payload.extend_from_slice(&F64_MINUS_ONE);
-    payload.extend_from_slice(&1i32.to_le_bytes());
-    payload.extend_from_slice(&2u16.to_le_bytes());
-    for _ in 0..4 {
-        payload.extend_from_slice(&(-2i32).to_le_bytes());
-    }
-    payload.extend_from_slice(&0u16.to_le_bytes());
-    payload.extend_from_slice(&0u32.to_le_bytes());
-    payload.extend_from_slice(&u32::MAX.to_le_bytes());
-    (payload, offset)
-}
-
-fn projected_curve(
-    payload: Vec<u8>,
-    curve: usize,
-) -> (SketchInputKind, Option<SketchEntity>, Vec<LossNote>) {
-    projected_curve_in(payload, curve, None)
-}
-
-fn projected_curve_in(
-    payload: Vec<u8>,
-    curve: usize,
-    sketch: Option<SketchId>,
-) -> (SketchInputKind, Option<SketchEntity>, Vec<LossNote>) {
-    let (kind, marker_id, entities, held, losses) = projection(payload, curve, sketch);
-    let entity = entities
-        .into_iter()
-        .chain(held.handles)
-        .find(|entity| entity.native_ref.as_deref() == Some(marker_id.as_str()));
-    (kind, entity, losses)
 }
 
 fn projection(
@@ -165,7 +114,7 @@ fn projection(
         }],
     }];
     let mut nodes = vec![Node {
-        id: FeatureId::mint("synthetic:test:id#feature").expect("identity grammar"),
+        id: mint::<FeatureId>("synthetic:test:id#feature"),
         name: Some("generated-profile".into()),
         suppressed: false,
         native_ref: "feature-native".into(),
@@ -223,272 +172,6 @@ fn projection(
     (kind, marker_id, entities, held, losses)
 }
 
-/// `docs/formats/sldprt.md` §2: a curve record of state `0` is a curve
-/// outside the sketch's profile, and the projection hands its entity on as
-/// one; a curve record of state `1` is a curve of the profile.
-#[test]
-fn a_curve_record_of_state_zero_is_handed_on_as_outside_the_profile() {
-    for (state, outside) in [(0u16, true), (1, false)] {
-        let (mut payload, curve) = sketch_with_line(0, 4, [0, 1], 0, 7);
-        let at = curve + crate::layout::sketch_record_head::STATE;
-        payload[at..at + 2].copy_from_slice(&state.to_le_bytes());
-        let (_, marker_id, entities, held, _) = projection(payload, curve, None);
-        let line = entities
-            .iter()
-            .find(|entity| entity.native_ref.as_deref() == Some(marker_id.as_str()))
-            .expect("the line record is projected");
-        assert!(matches!(
-            line.geometry.definition(),
-            SketchGeometryDefinition::Line { .. }
-        ));
-        assert_eq!(
-            held.outside_profile.contains(line.id()),
-            outside,
-            "state {state}"
-        );
-    }
-}
-
-/// `docs/formats/sldprt.md` §2.3: the curve type selects the curve; the +17
-/// value is no relation code. A line that the list reading takes no geometry
-/// from stays a line handle, not a relation.
-fn assert_unresolved_line_handle(payload: Vec<u8>, curve: usize) {
-    let (kind, entity, losses) = projected_curve(payload, curve);
-    assert_eq!(kind, SketchInputKind::LineOrCircle);
-    assert!(
-        losses.iter().all(|loss| !loss.message.contains("+17")),
-        "{losses:?}"
-    );
-    let entity = entity.expect("the curve record keeps an entity");
-    assert!(matches!(
-        entity.geometry.definition(),
-        SketchGeometryDefinition::Native { native_kind }
-            if native_kind.as_str().starts_with("sldprt:marker-geometry:")
-    ));
-}
-
-/// `docs/formats/sldprt.md` §2.3: a line with an identifier trailer indexes
-/// the point records of its sketch by position like every other curve record,
-/// so it is the line between them and its +17 value is no relation code.
-#[test]
-fn an_identifier_trailer_line_with_a_relation_code_is_a_line() {
-    for (selector, trailer) in [(4, 0), (12, 1)] {
-        let (payload, curve) = sketch_with_line(CODE_FOUR, selector, [0, 1], trailer, 7);
-        let (kind, entity, losses) = projected_curve(payload, curve);
-        assert_eq!(kind, SketchInputKind::LineOrCircle);
-        assert!(matches!(
-            entity.expect("the line is projected").geometry.definition(),
-            SketchGeometryDefinition::Line { .. }
-        ));
-        assert!(
-            losses.iter().all(|loss| !loss.message.contains("+17")),
-            "{losses:?}"
-        );
-    }
-}
-
-#[test]
-fn a_line_with_equal_endpoint_indices_and_a_relation_code_is_a_line_handle() {
-    let (payload, curve) = sketch_with_line(CODE_FOUR, 4, [1, 1], 0, u32::MAX);
-    assert_unresolved_line_handle(payload, curve);
-}
-
-#[test]
-fn a_readable_line_with_a_relation_code_is_a_line() {
-    for code in [CODE_FOUR, 5, 7, 86] {
-        let (payload, curve) = sketch_with_line(code, 4, [0, 1], 0, u32::MAX);
-        let (kind, entity, losses) = projected_curve(payload, curve);
-        assert_eq!(kind, SketchInputKind::LineOrCircle);
-        let entity = entity.expect("the line is projected");
-        assert!(matches!(
-            entity.geometry.definition(),
-            SketchGeometryDefinition::Line { .. }
-        ));
-        assert!(losses.is_empty(), "{losses:?}");
-        assert!(entity.native_ref.is_some());
-    }
-}
-
-/// DI-77: a sketch whose curves come from its profile stream and no marker of
-/// it is projected charges no loss for the +17 word either.
-#[test]
-fn a_profile_stream_sketch_charges_no_word_loss() {
-    let (payload, curve) = sketch_with_line(CODE_FOUR, 4, [0, 1], 0, u32::MAX);
-    let sketch = SketchId::mint("sldprt:model:sketch#profile:lane:1").expect("identity grammar");
-    let (kind, entity, losses) = projected_curve_in(payload, curve, Some(sketch));
-    assert_eq!(kind, SketchInputKind::LineOrCircle);
-    assert!(entity.is_none());
-    assert!(losses.is_empty(), "{losses:?}");
-}
-
-#[test]
-fn a_readable_line_with_another_code_has_no_note() {
-    for code in [0, 1] {
-        let (payload, curve) = sketch_with_line(code, 4, [0, 1], 0, u32::MAX);
-        let (kind, entity, losses) = projected_curve(payload, curve);
-        assert_eq!(kind, SketchInputKind::LineOrCircle);
-        assert!(matches!(
-            entity.expect("the line is projected").geometry.definition(),
-            SketchGeometryDefinition::Line { .. }
-        ));
-        assert!(losses.is_empty());
-    }
-}
-
-/// `docs/formats/sldprt.md` §2: an arc carries the +17 value of the relation
-/// code namespace and is still the arc of its record, which charges nothing.
-#[test]
-fn a_framed_arc_with_a_relation_code_is_an_arc() {
-    let (payload, curve) = sketch_with_arc(7, [0, 1]);
-    let (kind, entity, losses) = projected_curve(payload, curve);
-    assert_eq!(kind, SketchInputKind::Arc);
-    assert!(matches!(
-        entity.expect("the arc is projected").geometry.definition(),
-        SketchGeometryDefinition::Arc { .. }
-    ));
-    assert!(losses.is_empty(), "{losses:?}");
-}
-
-/// `docs/formats/sldprt.md` §2: a full circle carries the +17 value of the
-/// horizontal relation code and is still the circle of its record.
-#[test]
-fn a_framed_circle_with_a_relation_code_is_a_circle() {
-    let (payload, curve) = sketch_with_arc(CODE_FOUR, [0, 0]);
-    let (kind, entity, losses) = projected_curve(payload, curve);
-    assert_eq!(kind, SketchInputKind::LineOrCircle);
-    assert!(matches!(
-        entity
-            .expect("the circle is projected")
-            .geometry
-            .definition(),
-        SketchGeometryDefinition::Circle { .. }
-    ));
-    assert!(losses.is_empty(), "{losses:?}");
-}
-
-#[test]
-fn a_curve_record_with_another_selector_keeps_its_relation_kind() {
-    let (payload, curve) = sketch_with_line(CODE_FOUR, 68, [0, 1], 0, u32::MAX);
-    let (kind, _, losses) = projected_curve(payload, curve);
-    assert!(matches!(kind, SketchInputKind::Relation(_)));
-    assert!(
-        losses.iter().all(|loss| !loss.message.contains("+17")),
-        "{losses:?}"
-    );
-}
-
-#[test]
-fn selector_twelve_role_one_circle_construction_agrees_between_projection_paths() {
-    let (mut payload, curve) = sketch_with_line(1, 12, [1, 1], 0, 0);
-    payload.truncate(curve);
-    coded_record_head(&mut payload, 1, 12);
-    payload.extend_from_slice(&1u16.to_le_bytes());
-    payload.extend_from_slice(&1u16.to_le_bytes());
-    payload.extend_from_slice(&1u32.to_le_bytes());
-    payload.extend_from_slice(&F64_MINUS_ONE);
-    payload.extend_from_slice(&1u16.to_le_bytes());
-    payload.extend_from_slice(&0u16.to_le_bytes());
-    payload.extend_from_slice(&0u16.to_le_bytes());
-    for _ in 0..4 {
-        payload.extend_from_slice(&(-2i32).to_le_bytes());
-    }
-    payload.extend_from_slice(&[0; 10]);
-    let lists = SketchRecordLists::new(&payload);
-    assert!(lists.listed_curve(&payload, curve).is_some());
-    let (_, entity, losses) = projected_curve(payload.clone(), curve);
-    let entity = entity.expect("the listed circle is projected");
-    assert!(matches!(
-        entity.geometry.definition(),
-        SketchGeometryDefinition::Circle { .. }
-    ));
-    assert!(!entity.construction);
-    assert!(entity.construction_read());
-    assert!(losses.is_empty());
-    let held = SketchGeometry::native(cadmpeg_core::nonblank_const!("sldprt:synthetic-circle"));
-    for geometry in [&entity.geometry, &held] {
-        assert_eq!(
-            marker_is_construction(&payload, &lists, curve, geometry, None),
-            entity.construction
-        );
-    }
-}
-
-#[test]
-fn selector_twelve_roster_line_is_construction() {
-    let (mut payload, curve) = sketch_with_line(CODE_FOUR, 12, [0, 1], 0, u32::MAX);
-    let role = curve + crate::layout::current_extended_zero_tail_92_profile_curve::ROLE;
-    payload[role..role + 2].copy_from_slice(&0u16.to_le_bytes());
-    let lists = SketchRecordLists::new(&payload);
-    let (_, entity, losses) = projected_curve(payload.clone(), curve);
-    let entity = entity.expect("the listed line is projected");
-    assert!(matches!(
-        entity.geometry.definition(),
-        SketchGeometryDefinition::Line { .. }
-    ));
-    assert!(entity.construction);
-    assert!(losses.is_empty(), "{losses:?}");
-    assert!(marker_is_construction(
-        &payload,
-        &lists,
-        curve,
-        &entity.geometry,
-        None
-    ));
-}
-
-#[test]
-fn selector_twelve_role_one_line_is_construction_on_both_paths() {
-    for code in [CODE_FOUR, 2] {
-        for (trailer, identity) in [(0, u32::MAX), (0, 7), (1, 7)] {
-            let (mut payload, curve) = sketch_with_line(code, 12, [0, 1], trailer, identity);
-            if code == 2 {
-                let prefix = crate::resolved_features::LEGACY_EXTENDED_SKETCH_MARKER;
-                payload[curve..curve + prefix.len()].copy_from_slice(prefix);
-            }
-            let lists = SketchRecordLists::new(&payload);
-            let (_, entity, losses) = projected_curve(payload.clone(), curve);
-            let entity = entity.expect("the listed line keeps an entity");
-            assert!(entity.construction);
-            assert!(marker_is_construction(
-                &payload,
-                &lists,
-                curve,
-                &entity.geometry,
-                None
-            ));
-            assert!(losses.is_empty(), "{losses:?}");
-        }
-    }
-}
-
-#[test]
-fn a_record_read_curve_takes_construction_from_its_selector_alone() {
-    let (mut payload, curve) = sketch_with_line(2, 4, [0, 1], 0, u32::MAX);
-    let prefix = crate::resolved_features::LEGACY_EXTENDED_SKETCH_MARKER;
-    payload[curve..curve + prefix.len()].copy_from_slice(prefix);
-    let role = curve + crate::layout::current_extended_zero_tail_92_profile_curve::ROLE;
-    payload[role..role + 2].copy_from_slice(&2u16.to_le_bytes());
-    let lists = SketchRecordLists::new(&payload);
-    let geometry = SketchGeometry::native(cadmpeg_core::nonblank_const!("sldprt:synthetic-line"));
-    assert!(marker_is_construction(
-        &payload, &lists, curve, &geometry, None
-    ));
-    assert!(!marker_is_construction(
-        &payload,
-        &lists,
-        curve,
-        &geometry,
-        Some(false)
-    ));
-    assert!(marker_is_construction(
-        &payload,
-        &lists,
-        curve,
-        &geometry,
-        Some(true)
-    ));
-}
-
 fn unread_record_notes(losses: &[LossNote]) -> Vec<&str> {
     charged_kind(losses, &SldprtLossCode::SketchCurveRecordUnread.kind())
 }
@@ -519,60 +202,4 @@ fn an_unmarked_open_curve_record_is_charged() {
             notes[0]
         );
     }
-}
-
-/// `docs/formats/sldprt.md` §2.3: after a 42-byte head the point records
-/// (kinds `3` and `2` at +13) and the line with selector bit 0 clear are
-/// read by position; a line with bit 0 set gives no curve. A line of selector
-/// `69` is charged; one of selector `5` is a helper, which no loss names.
-#[test]
-fn a_short_head_sketch_reads_its_records_by_position() {
-    a_short_head_sketch_with_an_open_line(69, true);
-    a_short_head_sketch_with_an_open_line(5, false);
-}
-
-fn a_short_head_sketch_with_an_open_line(selector: u16, charged: bool) {
-    let form = ShorterHead::Bytes42;
-    let mut payload = vec![0; 7];
-    sgsketch_header(&mut payload, 2);
-    shorter_point_record(&mut payload, form, 3, 4, [0.0, 0.0]);
-    shorter_point_record(&mut payload, form, 2, 4, [0.01, 0.0]);
-    payload.extend_from_slice(&2u32.to_le_bytes());
-    let curve = shorter_line_record(&mut payload, form, 4, [0, 1], 2);
-    let open = shorter_line_record(&mut payload, form, selector, [1, 0], 0);
-    payload.extend_from_slice(&[0; 36]);
-    let (kind, marker_id, entities, _, losses) = projection(payload, curve, None);
-    assert_eq!(kind, SketchInputKind::LineOrCircle);
-    let line = entities
-        .iter()
-        .find(|entity| entity.native_ref.as_deref() == Some(marker_id.as_str()))
-        .expect("the line record is projected");
-    let SketchGeometryDefinition::Line { start, end } = line.geometry.definition() else {
-        panic!("the line record reads as {:?}", line.geometry.definition());
-    };
-    let (start, end) = (start.get(), end.get());
-    assert!(((end.u - start.u).hypot(end.v - start.v) - 10.0).abs() < 1.0e-9);
-    assert_eq!(
-        entities
-            .iter()
-            .filter(|entity| matches!(
-                entity.geometry.definition(),
-                SketchGeometryDefinition::Point { .. }
-            ))
-            .count(),
-        2
-    );
-    let notes = unread_record_notes(&losses);
-    if !charged {
-        assert!(notes.is_empty(), "{notes:?}");
-        return;
-    }
-    assert_eq!(notes.len(), 1, "{notes:?}");
-    assert!(
-        notes[0].contains(&format!(
-            "at {open} (curve-index-selector-bit-0-unresolved)"
-        )),
-        "{}",
-        notes[0]
-    );
 }

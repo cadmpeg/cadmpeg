@@ -239,7 +239,6 @@ pub(crate) enum Property {
     Octets(Vec<u8>),
     Text(&'static str),
     Texts(Vec<&'static str>),
-    /// A list of fields without an item.
     NoFields,
 }
 
@@ -260,7 +259,6 @@ pub(crate) enum Named {
     One(u8),
     List(Vec<u8>),
     Roster(Vec<u8>),
-    /// A list of one member with its persistent identity.
     Member(u8, u32),
     FieldOf(u8, &'static str),
 }
@@ -526,7 +524,6 @@ const MM_ALIAS: u8 = 0x45;
 pub(crate) const VP_GLOBAL: u8 = 0x46;
 pub(crate) const VP_MESH: u8 = 0x47;
 pub(crate) const VP_LINE: u8 = 0x48;
-pub(crate) const VP_ASM: u8 = 0x50;
 pub(crate) const VP_EDGE: u8 = 0x51;
 const MATERIAL_LITERAL: u8 = 0x49;
 const STRING: u8 = 0x4a;
@@ -544,11 +541,6 @@ pub(crate) fn display_value(key: u8, bytes: &[u8]) -> Vec<u8> {
     [&[key, 0x8e, code, 0x84], bytes].concat()
 }
 
-/// A part whose root lists the main body 3 (alias `Rotor`), the geometrical
-/// set 7 (second field `Wall`), and the unnamed body 8. Body 3 lists the
-/// import 5 and body 8 the import 6, each with the second field `Import1`.
-/// Set 7 lists the unnamed set 9. `material_owner` selects record 11, the
-/// material name `Steel`. `properties` holds the display values of an entity.
 pub(crate) fn displayed_part(
     material_owner: Option<u32>,
     properties: &[(u32, &[Vec<u8>])],

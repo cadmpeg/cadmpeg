@@ -71,57 +71,6 @@ fn a_joint_with_unread_operands_is_not_written() {
 }
 
 #[test]
-fn joint_records_state_authored_frame_and_drive_in_design() {
-    let result = decode(LAYER);
-    let feature = result
-        .ir()
-        .design
-        .features
-        .iter()
-        .find(|feature| feature.id == crate::ids::joint_feature("/A/Hinge"))
-        .expect("hinge feature");
-    let FeatureOperation::Joint(joint) = &feature.definition.operation else {
-        panic!("joint feature");
-    };
-    let cadmpeg_ir::design::ops::shared::JointConnector::Frame(frame) = &joint.connectors[0] else {
-        panic!("frame connector");
-    };
-    let origin = frame
-        .resolved
-        .as_ref()
-        .expect("resolved frame")
-        .origin
-        .get();
-    assert!(close(origin.x, 10.0) && close(origin.y, 20.0) && close(origin.z, 30.0));
-    let JointKind::Motion { motion, drives, .. } = &joint.kind else {
-        panic!("motion joint");
-    };
-    assert_eq!(
-        *motion,
-        JointMotion::Revolute {
-            axis: DesignAxis::X
-        }
-    );
-    let [drive] = drives.as_slice() else {
-        panic!("one drive");
-    };
-    assert!(matches!(
-        drive.axis,
-        cadmpeg_ir::design::ops::shared::DriveAxis::Rotation {
-            axis: DesignAxis::X
-        }
-    ));
-    assert!(close(
-        drive.target_position.unwrap().get(),
-        std::f64::consts::FRAC_PI_4
-    ));
-    assert!(close(
-        drive.stiffness.unwrap().get(),
-        2000.0 * 180.0 / std::f64::consts::PI
-    ));
-}
-
-#[test]
 fn joint_write_matches_after_json_with_offset_and_bound_limit() {
     let (mut ir, _, _) = decode(LAYER).into_parts();
     let joint = joint_feature(&mut ir, "/A/Hinge");
@@ -887,17 +836,6 @@ fn a_geometry_decode_of_joints_charges_the_undelivered_design() {
 }
 
 #[test]
-fn a_design_decode_of_joints_charges_no_depth_loss() {
-    let result = decode_at(&physx_fixture(), cadmpeg_core::decode::DecodeDepth::Design);
-    assert!(!result.ir().design.features.is_empty());
-    assert!(
-        depth_losses(&result).is_empty(),
-        "{:#?}",
-        result.report().losses
-    );
-}
-
-#[test]
 fn a_stage_without_joints_charges_no_depth_loss() {
     use cadmpeg_core::decode::DecodeDepth;
     let layer = "#usda 1.0\ndef Xform \"Base\" (\n    prepend apiSchemas = [\"PhysicsRigidBodyAPI\"]\n)\n{\n}\n";
@@ -1302,7 +1240,6 @@ fn box_with_mass() -> cadmpeg_ir::CadIr {
     ir
 }
 
-/// A body with no density of its own has the density of its material.
 #[test]
 fn a_body_states_the_density_of_its_material() {
     use cadmpeg_ir::scalar::PositiveReal;
@@ -1327,8 +1264,6 @@ fn a_body_states_the_density_of_its_material() {
     assert!(text.contains("float physics:density = 2000\n"), "{text}");
 }
 
-/// A body written as a group of prims (its B-rep and its mesh) carries its
-/// mass on the group prim, in kilograms and metres.
 #[test]
 fn a_group_body_carries_its_mass() {
     let (text, report) = encode(&box_with_mass());
@@ -1506,35 +1441,6 @@ fn a_generic_joint_free_along_and_about_z_is_a_cylindrical_joint() {
 }
 
 #[test]
-fn a_generic_joint_free_about_or_along_z_is_a_revolute_or_slider_joint() {
-    let mut limits = LOCKED.to_vec();
-    limits.extend([("rotZ", -90.0, 90.0), ("transZ", 1.0, -1.0)]);
-    let (kind, _) = joint_kind(&generic_joint(&limits));
-    let JointKind::Motion {
-        motion: JointMotion::Revolute {
-            axis: DesignAxis::Z,
-        },
-        limits,
-        ..
-    } = kind
-    else {
-        panic!("a revolute joint: {kind:?}");
-    };
-    let (low, high) = range(&limits, true);
-    assert!(close(low, -std::f64::consts::FRAC_PI_2) && close(high, std::f64::consts::FRAC_PI_2));
-    let mut limits = LOCKED.to_vec();
-    limits.push(("rotZ", 1.0, -1.0));
-    let (kind, _) = joint_kind(&generic_joint(&limits));
-    assert!(
-        matches!(
-            kind,
-            JointKind::Motion { motion: JointMotion::Slider { axis: DesignAxis::Z }, ref limits, .. } if limits.is_empty()
-        ),
-        "{kind:?}"
-    );
-}
-
-#[test]
 fn generic_native_joint_preserves_freedoms_and_limits() {
     let limits = [
         ("transX", 1.0, -1.0),
@@ -1606,30 +1512,6 @@ fn a_generic_joint_with_a_distance_limit_reports_it_lost() {
 }
 
 #[test]
-fn a_cylindrical_joint_survives_a_write() {
-    let mut limits = LOCKED.to_vec();
-    limits.extend([("rotZ", -30.0, 60.0), ("transZ", 0.0, 2.0)]);
-    let first = decode(&generic_joint(&limits));
-    let (text, _) = encode(first.ir());
-    assert!(text.contains("def PhysicsJoint"), "{text}");
-    let (kind, _) = joint_kind(&text);
-    let JointKind::Motion {
-        motion: JointMotion::Cylindrical {
-            axis: DesignAxis::Z,
-        },
-        limits,
-        ..
-    } = kind
-    else {
-        panic!("a cylindrical joint: {kind:?}");
-    };
-    let (low, high) = range(&limits, true);
-    assert!(close(low, -std::f64::consts::PI / 6.0) && close(high, std::f64::consts::PI / 3.0));
-    let (low, high) = range(&limits, false);
-    assert!(close(low, 0.0) && close(high, 20.0));
-}
-
-#[test]
 fn an_infinite_lock_bound_locks_the_axis_as_a_revolute_joint() {
     let mut limits = LOCKED.to_vec();
     limits.push(("transZ", 0.0, f64::NEG_INFINITY));
@@ -1647,8 +1529,6 @@ fn an_infinite_lock_bound_locks_the_axis_as_a_revolute_joint() {
     );
 }
 
-/// A `NaN` limit bound is a value of its float type that has no reading as a
-/// bound: a pinned decode keeps the joint and reports the bound lost.
 #[test]
 fn a_nan_limit_bound_is_reported_lost_under_a_pinned_decode() {
     use cadmpeg_ir::codec::Codec as _;

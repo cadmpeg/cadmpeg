@@ -24,9 +24,7 @@ use crate::dialect::Grammar;
 
 const FONT_SIZE_UNIT_OBJECT: u8 = 0;
 const FONT_SIZE_UNIT_OBJECT_METRES: u8 = 6;
-/// JPEG magic header.
 const JPEG_MAGIC: [u8; 3] = [0xff, 0xd8, 0xff];
-/// PNG magic header.
 const PNG_MAGIC: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a];
 
 #[derive(Debug, Default)]
@@ -72,13 +70,9 @@ pub(super) struct SegmentId(pub(super) usize);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum SlotKind {
-    /// A null shell placeholder.
     Shell,
-    /// A visibility record opening a text slot.
     Text,
-    /// A texture definition.
     Texture,
-    /// Anything else.
     Other,
 }
 
@@ -119,9 +113,7 @@ pub(super) struct StoredShell<'a> {
 
 #[derive(Debug, Clone, Copy)]
 pub(super) enum Object<'a> {
-    /// A shell (`S`).
     Shell(StoredShell<'a>),
-    /// A repeat-object instance (`&`).
     Instance(Instance),
 }
 

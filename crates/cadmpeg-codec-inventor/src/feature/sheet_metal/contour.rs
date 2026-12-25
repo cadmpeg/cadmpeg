@@ -286,8 +286,6 @@ pub(crate) fn operands<'a>(
     })
 }
 
-/// Whether the seven-property corner repeats the plate corner control,
-/// attachment selection, profile selection, and result collection.
 fn corner_repeats<'a>(
     plate: &PmDcFeature,
     corner: &PmDcFeature,
@@ -333,8 +331,6 @@ pub(in crate::feature) struct Projected<'a> {
     pub(in crate::feature) members: Members,
 }
 
-/// Every contour flange of the inventory, keyed by segment token and plate
-/// record ordinal. A flange whose plate is not unique has no entry.
 pub(in crate::feature) fn project_all<'a>(
     ctx: &DecodeContext<'_>,
     inventory: &'a FeatureInventory,
@@ -559,7 +555,6 @@ impl Refusals {
         self.0.contains_key(source)
     }
 
-    /// Record the refusal of the contour plate `source`.
     pub(in crate::feature) fn insert(&mut self, source: String, refusal: PlateRefusal) {
         self.0.entry(source).or_insert(refusal);
     }

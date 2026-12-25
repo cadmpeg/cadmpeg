@@ -192,13 +192,10 @@ pub(crate) fn feature_container_id(graph_offset: u64, entity_id: u32) -> String 
 }
 
 impl CatiaFeatureContainer {
-    /// Whether the record is a body or a geometrical set.
     pub(crate) fn is_body_or_set(&self) -> bool {
         BODY_CLASSES.contains(&self.class.name.as_str())
     }
 
-    /// The one member list. Empty where a complete walk holds no list, and
-    /// `None` where the list is unread.
     pub(crate) fn members(&self) -> Option<&[CatiaFeatureMember]> {
         let field = member_list_field(&self.class.name);
         let mut lists = self.segments.iter().filter(|segment| segment.name == field);
@@ -212,7 +209,6 @@ impl CatiaFeatureContainer {
         }
     }
 
-    /// The entity that the one field `name` selects.
     pub(crate) fn entity_field(&self, name: &str) -> Option<u32> {
         let mut fields = self.segments.iter().filter(|segment| segment.name == name);
         match (&fields.next()?.value, fields.next()) {
@@ -221,9 +217,6 @@ impl CatiaFeatureContainer {
         }
     }
 
-    /// Whether a complete walk holds one member list, one main body, and one
-    /// plane list. The root of a catalog that stores the part name in place of
-    /// `MechanicalPart` has these fields.
     fn has_root_fields(&self) -> bool {
         if self.unsegmented_payload_offset.is_some() {
             return false;
@@ -365,31 +358,23 @@ fn field_name(catalog: &CatiaCatalog, token: CatiaFieldToken) -> Option<&str> {
 
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum FieldValue<'b> {
-    /// The entity identities of a counted list, in stored order. Zero holds
-    /// the place of a null member and of an entity of another document.
     List(Vec<u32>),
-    /// The members of a counted list that holds a field of an entity, in
-    /// stored order. That member is `None`.
     Partial(Vec<Option<u32>>),
     /// The descriptor bytes of an entity token `E5 <length:u32le> <bytes> <identity>`.
     Identity(&'b [u8]),
-    /// The entity identity of one entity token.
     Entity(u32),
-    /// A field of an entity.
-    FieldOf { entity: u32, name: &'b str },
-    /// Any other value.
+    FieldOf {
+        entity: u32,
+        name: &'b str,
+    },
     Other,
 }
 
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct NamedFields<'a> {
     fields: Vec<(&'a str, FieldValue<'a>)>,
-    /// The number of entities of another document that each field names, for
-    /// the fields that name one.
     links: BTreeMap<&'a str, usize>,
-    /// The nonzero persistent identity of the member of each one-member list.
     identities: BTreeMap<&'a str, u32>,
-    /// No byte before the final `FE` run is outside the fields.
     complete: bool,
 }
 
@@ -544,7 +529,6 @@ impl<'a> NamedFields<'a> {
     }
 }
 
-/// The number of entity tokens of `value` that have a descriptor.
 fn linked_tokens(value: &Value<'_>) -> usize {
     match value {
         Value::List(list) => {
@@ -618,9 +602,6 @@ pub(crate) fn derive(
             let Some(payload) = object_payload(bytes, object) else {
                 continue;
             };
-            // A catalog that opens with `catalogManager` stores the part name
-            // where a longer catalog stores `MechanicalPart`. The payload
-            // shape is the part root.
             let unnamed_root = catalog
                 .entries
                 .first()

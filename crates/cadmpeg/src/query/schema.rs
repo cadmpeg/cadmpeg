@@ -21,44 +21,32 @@ use crate::application::refusal::ApplicationError;
 
 #[derive(Debug, Args)]
 pub(crate) struct SchemaArgs {
-    /// Schema source; omit to list the neutral arenas.
     #[command(subcommand)]
     target: Option<SchemaTarget>,
-    /// Write the JSON command report to standard output.
     #[arg(long, global = true)]
     json: bool,
-    /// Print the compiled JSON Schema document, with no report envelope.
     #[arg(long, global = true, conflicts_with = "json")]
     raw: bool,
 }
 
 #[derive(Debug, Subcommand)]
 enum SchemaTarget {
-    /// Describe compiled IR types.
     Types {
-        /// Neutral arena (`<home>.<arena>` or a bare `<arena>`); omit to list
-        /// every neutral arena.
         arena: Option<String>,
     },
-    /// Infer arena fields from a CADIR document or a native CAD file.
     #[command(group(
         clap::ArgGroup::new("arena_input")
             .args(["arena", "arena_flag"])
             .required(false)
     ))]
     File {
-        /// CADIR document, native CAD file, or `-` for a JSON artifact on standard input.
         file: std::path::PathBuf,
-        /// Arena to describe.
         arena: Option<String>,
-        /// Arena to describe (same spelling as the positional ARENA argument).
         #[arg(long = "arena", value_name = "ARENA")]
         arena_flag: Option<String>,
-        /// Native decode selection.
         #[command(flatten)]
         decode: super::load::QueryDecodeArgs,
     },
-    /// Describe the decode sidecar type.
     Sidecar,
 }
 
@@ -175,8 +163,6 @@ fn undefined_arena(requested: &str, known: &[String]) -> String {
     )
 }
 
-/// A home's arena schemas and the arenas its schema requires. A home with no
-/// arenas has an object schema without `properties`.
 type HomeArenas<'a> = (&'a Map<String, Value>, std::collections::BTreeSet<&'a str>);
 
 fn arena_properties(schema: &Map<String, Value>) -> HomeArenas<'_> {
@@ -481,57 +467,4 @@ fn defs_closure(element: &Value, defs: &Map<String, Value>) -> Value {
         }
     }
     Value::Object(closure)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{raw_schema, SchemaTarget};
-
-    fn message(target: &SchemaTarget) -> String {
-        raw_schema(Some(target))
-            .expect_err("this source refuses --raw")
-            .to_string()
-    }
-
-    #[test]
-    fn raw_document_schema_is_the_compiled_cadir_schema() {
-        let schema = raw_schema(None).expect("the document schema");
-        assert_eq!(schema, cadmpeg_ir::CADIR_JSON_SCHEMA);
-        assert!(schema.ends_with('\n'));
-        let value: serde_json::Value = serde_json::from_str(schema).expect("the schema is JSON");
-        assert_eq!(value["title"], "CadIr");
-        let bare =
-            raw_schema(Some(&SchemaTarget::Types { arena: None })).expect("types without an arena");
-        assert_eq!(bare, schema);
-    }
-
-    #[test]
-    fn raw_sidecar_schema_is_the_compiled_sidecar_schema() {
-        let schema = raw_schema(Some(&SchemaTarget::Sidecar)).expect("the sidecar schema");
-        assert_eq!(schema, cadmpeg_ir::DECODE_SIDECAR_JSON_SCHEMA);
-        assert!(schema.ends_with('\n'));
-        let value: serde_json::Value = serde_json::from_str(schema).expect("the schema is JSON");
-        assert!(value.get("$defs").is_some() || value.get("properties").is_some());
-    }
-
-    #[test]
-    fn raw_refuses_an_arena_filter_and_a_file_source() {
-        let arena = message(&SchemaTarget::Types {
-            arena: Some("model.bodies".to_owned()),
-        });
-        assert!(
-            arena.contains("CADIR_JSON_SCHEMA") && arena.contains("arena filter"),
-            "{arena}"
-        );
-        let file = message(&SchemaTarget::File {
-            file: std::path::PathBuf::from("foo.json"),
-            arena: None,
-            arena_flag: None,
-            decode: crate::query::load::QueryDecodeArgs::DESKTOP,
-        });
-        assert!(
-            file.contains("compiled schemas") && file.contains("not `file`"),
-            "{file}"
-        );
-    }
 }

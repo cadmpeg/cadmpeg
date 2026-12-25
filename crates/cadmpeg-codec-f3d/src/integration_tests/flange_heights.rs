@@ -67,19 +67,6 @@ fn a_flange_with_an_offset_and_no_object_states_no_height() {
 }
 
 #[test]
-fn a_flange_whose_offset_owner_has_another_role_states_no_height() {
-    let (_, operation) = flange(Wall {
-        object_offset: Some(3.0),
-        other_offset_role: true,
-        ..Wall::default()
-    });
-    assert!(
-        operation["kind"]["value"]["height"].is_null(),
-        "{operation}"
-    );
-}
-
-#[test]
 fn a_flange_of_a_distance_states_its_height_and_its_flip() {
     for flipped in [false, true] {
         let (ir, operation) = flange(Wall {

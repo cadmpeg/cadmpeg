@@ -91,9 +91,6 @@ fn writer_round_trip_keeps_measured_body_geometry() {
     assert_close(point.z, 7.0, error);
 }
 
-/// Exchanges whose faces are used through `ORIENTED_OPEN_SHELL(.F.)` or
-/// `ORIENTED_CLOSED_SHELL(.F.)` decode to faces whose sense and loop winding
-/// state one oriented normal.
 #[test]
 fn reversed_shell_exchanges_have_no_orientation_findings() {
     let sources: [(&str, &[u8]); 16] = [

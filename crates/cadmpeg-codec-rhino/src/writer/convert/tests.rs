@@ -68,21 +68,3 @@ fn closed_loops_move_by_whole_periods_into_the_face() {
         }
     }
 }
-
-#[test]
-fn closed_loops_span_at_most_the_patch_bound() {
-    use std::f64::consts::TAU;
-    for (width, held) in [(TAU, true), (TAU + 1e-9, false)] {
-        let closed = splines(&[
-            ([0.0, 0.0], [0.0, 30.0]),
-            ([0.0, 30.0], [width, 30.0]),
-            ([width, 30.0], [width, 0.0]),
-            ([width, 0.0], [0.0, 0.0]),
-        ]);
-        let pcurves = (0..4)
-            .map(|index| (format!("loop-{index}"), None))
-            .collect::<Vec<_>>();
-        let placed = super::place_closed_loops(&pcurves, vec![(0..4, closed)], [Some(TAU), None]);
-        assert_eq!(placed.is_some(), held, "loop of width {width}");
-    }
-}

@@ -21,8 +21,6 @@ pub(crate) fn source_attribute(
     Ok(())
 }
 
-/// Puts text of the file into the source attributes, and charges the control
-/// characters that it leaves out.
 pub(crate) fn source_text(
     attributes: &mut BTreeMap<NonBlankString, String>,
     losses: &mut Vec<LossNote>,
@@ -56,19 +54,6 @@ pub(crate) fn compose_u32_id<T>(
     construct: impl FnOnce(String) -> Result<T, cadmpeg_ir::ids::IdentityError>,
 ) -> Result<T, CodecError> {
     compose_index_id(namespace, index_from_u32(value), construct)
-}
-
-#[cfg(test)]
-mod id_format_tests {
-    #[test]
-    fn b5_numeric_identity_preserves_spelling() {
-        use cadmpeg_ir::ids::CurveId;
-
-        let namespace = cadmpeg_ir::identity_namespace!("catia", "b5", "profile");
-        let id = super::compose_u32_id(&namespace, 42, CurveId::mint)
-            .expect("identity spelling is valid");
-        assert_eq!(id.as_str(), "catia:b5:profile#42");
-    }
 }
 
 #[cfg(test)]

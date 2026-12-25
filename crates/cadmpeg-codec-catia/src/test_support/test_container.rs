@@ -337,8 +337,6 @@ pub(crate) fn descriptor(name: &str, phys_off: u32, phys_len: u32) -> Vec<u8> {
     b
 }
 
-/// A nameless descriptor block with one extent for each row of physical
-/// offset, length, logical offset, and trailing word.
 pub(crate) fn extent_descriptor(logical_length: u32, extents: &[[u32; 4]]) -> Vec<u8> {
     let mut block = vec![0u8; 0x50];
     block[0x0c..0x10].copy_from_slice(&be32(logical_length));
@@ -835,17 +833,6 @@ pub(crate) fn grouped_surface_alias_stream(lead: u32, tag: u32, group_id: u32) -
     alias[..4].copy_from_slice(&lead.to_le_bytes());
     alias[8..12].copy_from_slice(&tag.to_le_bytes());
     bytes.extend(alias);
-    bytes
-}
-
-pub(crate) fn finjpl_stream() -> Vec<u8> {
-    let mut bytes = vec![0xaa, 0xbb];
-    bytes.extend_from_slice(b"FINJPL  ");
-    bytes.extend_from_slice(&0x0000_008eu32.to_be_bytes());
-    bytes.extend_from_slice(&[1, 2, 3]);
-    bytes.extend_from_slice(b"FINJPL  ");
-    bytes.extend_from_slice(&0x0101_0001u32.to_be_bytes());
-    bytes.extend_from_slice(&[4, 5]);
     bytes
 }
 

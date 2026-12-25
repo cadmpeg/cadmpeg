@@ -498,7 +498,6 @@ pub fn unstated_edge_ranges(
                 (&ends.start, start, start_tolerance, first),
                 (&ends.end, end, end_tolerance, last),
             ];
-            // A range on a periodic spline that runs forward stays as inverted.
             let period = period.filter(|_| conic || last < first);
             let Some((range, sense)) = directed_range([first, last], period) else {
                 continue;
@@ -508,7 +507,6 @@ pub fn unstated_edge_ranges(
                 if !one_way || names_edge_uses(edge) {
                     continue;
                 }
-                // Across the closure the curve runs from the start to the end.
                 if let (None, Some(whole)) = (&assumed, whole_range(index, carrier)) {
                     if closes(whole)? {
                         assumed = Some((edge.id.clone(), [first, last]));

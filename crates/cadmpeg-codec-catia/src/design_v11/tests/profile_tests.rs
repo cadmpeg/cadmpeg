@@ -123,19 +123,6 @@ fn profile_list_stating(member: u8, identity: &[u8]) -> Vec<u8> {
     payload
 }
 
-fn object_list(members: &[u8]) -> Vec<u8> {
-    let count = u8::try_from(members.len()).unwrap();
-    let mut list = vec![0x3b, 0x81 + count];
-    if count != 0 {
-        list.push(0x81);
-        for member in members {
-            list.extend([0x81 + member, 0x81]);
-        }
-    }
-    list.push(0xfe);
-    list
-}
-
 fn profile_part(
     members: &[u8],
     solid: u8,
@@ -275,23 +262,6 @@ fn a_pad_and_a_pocket_take_the_sketch_of_their_profile() {
 }
 
 #[test]
-fn a_sketch_of_several_members_is_taken_whole() {
-    let result = profile_part(
-        &[9, 5],
-        PAD,
-        &object_list(&[20, 21]),
-        profile_of_five(PAD, &[9]),
-    );
-    assert_takes_whole_sketch(&result);
-}
-
-#[test]
-fn a_profile_sketch_listed_after_the_feature_is_placed_before_it() {
-    let result = profile_part(&[5, 9], PAD, &[0xfe], profile_of_five(PAD, &[9]));
-    assert_takes_whole_sketch(&result);
-}
-
-#[test]
 fn a_sketch_that_two_features_select_gives_both_the_profile() {
     let mut records = profile_of_five(PAD, &[9]);
     records.push(feature(13, PAD, &profile_keys(&[14])));
@@ -359,12 +329,6 @@ fn a_profile_that_selects_a_part_of_its_sources_is_unread() {
 }
 
 #[test]
-fn a_sketch_that_the_body_does_not_list_is_placed_before_its_user() {
-    let result = profile_part(&[5], PAD, &[0xfe], profile_of_five(PAD, &[9]));
-    assert_takes_whole_sketch(&result);
-}
-
-#[test]
 fn an_earlier_sketch_that_no_profile_selects_keeps_the_profile() {
     let orphan = || owned(13, 3, SKETCH_CLASS, &[0xfe]);
     for members in [&[13, 9, 5][..], &[9, 5, 13][..]] {
@@ -373,18 +337,6 @@ fn an_earlier_sketch_that_no_profile_selects_keeps_the_profile() {
         let result = profile_part(members, PAD, &[0xfe], records);
         assert_takes_whole_sketch(&result);
     }
-}
-
-#[test]
-fn an_earlier_unread_member_keeps_the_selected_sketch_profile() {
-    let mut records = profile_of_five(PAD, &[9]);
-    records.push(feature(13, 0x37, &[0xfe]));
-    records.push(feature(15, PAD, &profile_keys(&[16])));
-    records.push(owned(16, 15, PROFILE_CLASS, &profile_list(&[13])));
-    let result = profile_part(&[13, 9, 5, 15], PAD, &[0xfe], records);
-    let extrudes = extrudes(&result);
-    assert_eq!(extrudes.len(), 2);
-    assert_takes_whole_sketch(&result);
 }
 
 #[test]

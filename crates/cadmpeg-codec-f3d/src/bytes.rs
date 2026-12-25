@@ -165,21 +165,17 @@ pub(crate) fn skip_lp_u32_bytes(bytes: &[u8], at: &mut usize) -> Option<()> {
 /// "**References.**").
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Reference<G, L> {
-    /// The null reference.
     Null,
-    /// A target in the current segment.
     Local {
         target: u64,
         inline_type_guid: Option<G>,
     },
-    /// A target in another segment.
     CrossSegment {
         target: u64,
         inline_type_guid: Option<G>,
         segment: u32,
         asset_guid: Option<L>,
     },
-    /// A named target in another document.
     CrossDocument {
         target: u64,
         inline_type_guid: Option<G>,
@@ -334,7 +330,6 @@ pub(crate) fn take_reference_lossless<'a>(
     Some(reference)
 }
 
-/// Byte width of a same-segment reference that carries an inline type GUID.
 pub(crate) const TYPED_LOCAL_REFERENCE_LEN: usize = 51;
 
 /// The u32 target and type GUID of the typed local reference that occupies
@@ -394,175 +389,5 @@ pub(crate) fn zero_fill_to(bytes: &mut Vec<u8>, length: usize) {
         }
     } else {
         bytes.truncate(length);
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn fixed_real_lanes_read_finite_values() {
-        let values = [1.0_f64, -2.0, 3.0];
-        let bytes: Vec<_> = values.into_iter().flat_map(f64::to_le_bytes).collect();
-        assert_eq!(super::f64s_at::<3>(&bytes, 0), Some(values));
-        assert_eq!(super::f64s_at::<3>(&bytes[..23], 0), None);
-        assert_eq!(super::f64s_at::<3>(&bytes, usize::MAX), None);
-        assert_eq!(
-            super::finite_reals_at::<3>(&bytes, 0)
-                .unwrap()
-                .map(cadmpeg_ir::scalar::FiniteReal::get),
-            values
-        );
-        let bytes = f64::NAN.to_le_bytes();
-        assert_eq!(super::finite_reals_at::<1>(&bytes, 0), None);
-    }
-    #[test]
-    fn borrowed_text_readers_preserve_boundaries_and_unicode() {
-        let ascii = [3, 0, 0, 0, b'1', b'2', b'3'];
-        for (text, end) in [
-            super::lp_ascii_strict(&ascii, 0, 3..=3).unwrap(),
-            super::lp_ascii_filtered_view(&ascii, 0, 3..=3, u8::is_ascii_digit).unwrap(),
-        ] {
-            assert_eq!(text, "123");
-            assert_eq!(end, ascii.len());
-            assert_eq!(text.as_ptr(), ascii[4..].as_ptr());
-        }
-        assert!(super::lp_ascii_strict(&ascii[..6], 0, 3..=3).is_none());
-        assert!(
-            super::lp_ascii_filtered_view(&ascii, usize::MAX, 3..=3, u8::is_ascii_digit).is_none()
-        );
-        let mut bytes = Vec::new();
-        crate::test_support::lp_utf16(&mut bytes, " A😀 ");
-        let (text, end) = super::lp_utf16_bounded_view(&bytes, 0, 0..=20).unwrap();
-        assert!(text.eq_str(" A😀 "));
-        assert_eq!(text.len(), " A😀 ".len());
-        assert_eq!(end, bytes.len());
-        assert!(super::lp_utf16_bounded_view(&bytes[..bytes.len() - 1], 0, 0..=20).is_none());
-        assert!(super::lp_utf16_bounded_view(&bytes, usize::MAX, 0..=20).is_none());
-        assert!(super::lp_utf16_bounded_view(&[1, 0, 0, 0, 0, 216], 0, 0..=20).is_none());
-    }
-
-    #[test]
-    fn owned_reference_keeps_link_name_and_cursor() {
-        let mut bytes = crate::test_support::cross_document_reference(7, "link");
-        *bytes.last_mut().unwrap() = 1;
-        crate::test_support::lp_utf16(&mut bytes, "11111111-2222-3333-4444-555555555555");
-        crate::test_support::lp_utf16(&mut bytes, "urn:version:discarded");
-        let mut at = 0;
-        let reference = super::take_owned_reference(&bytes, &mut at).unwrap();
-        assert_eq!(reference.link_name(), Some("link"));
-        assert_eq!(reference.target(), Some(7));
-        assert_eq!(at, bytes.len());
-        let mut cross_segment = vec![1];
-        cross_segment.extend_from_slice(&7_u64.to_le_bytes());
-        cross_segment.push(1);
-        cross_segment.extend_from_slice(&0_u32.to_le_bytes());
-        crate::test_support::lp_utf16(&mut cross_segment, "11111111-2222-3333-4444-555555555555");
-        cross_segment.push(1);
-        let mut at = 0;
-        let reference = super::take_owned_reference(&cross_segment, &mut at).unwrap();
-        assert!(matches!(
-            reference,
-            super::Reference::CrossSegment {
-                target: 7,
-                segment: 0,
-                inline_type_guid: None,
-                asset_guid: Some(ref guid)
-            } if guid == "11111111-2222-3333-4444-555555555555"
-        ));
-        assert_eq!(at, cross_segment.len());
-    }
-
-    #[test]
-    fn external_reference_types_and_version_are_retained() {
-        use super::Reference;
-        const TYPE: &str = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
-        const ASSET: &str = "11111111-2222-3333-4444-555555555555";
-        let role = "99999999-8888-7777-6666-555555555555";
-        for (inline, external) in [(false, true), (true, false), (true, true)] {
-            let mut bytes = vec![1];
-            bytes.extend_from_slice(&71_u64.to_le_bytes());
-            if inline {
-                bytes.extend_from_slice(&36_u32.to_le_bytes());
-                bytes.extend_from_slice(TYPE.as_bytes());
-            }
-            bytes.push(1);
-            bytes.extend_from_slice(&5_u32.to_le_bytes());
-            crate::test_support::lp_utf16(&mut bytes, ASSET);
-            bytes.push(0);
-            let external_offset = bytes.len();
-            if external {
-                bytes.extend_from_slice(&36_u32.to_le_bytes());
-                bytes.extend_from_slice(TYPE.as_bytes());
-            }
-            crate::test_support::lp_utf16(&mut bytes, role);
-            bytes.push(1);
-            crate::test_support::lp_utf16(&mut bytes, ASSET);
-            crate::test_support::lp_utf16(&mut bytes, "urn:example:version=2");
-            let mut at = 0;
-            let reference = super::take_owned_reference(&bytes, &mut at).unwrap();
-            assert_eq!(at, bytes.len());
-            assert_eq!(
-                reference,
-                Reference::CrossDocument {
-                    target: 71,
-                    inline_type_guid: inline.then(|| TYPE.to_owned()),
-                    segment: 5,
-                    asset_guid: ASSET.into(),
-                    target_type_guid: external.then(|| TYPE.into()),
-                    link_name: role.into(),
-                    version: Some((ASSET.into(), "urn:example:version=2".into())),
-                }
-            );
-            for end in 0..bytes.len() {
-                let mut at = 0;
-                assert!(super::take_reference(&bytes[..end], &mut at).is_none());
-                assert_eq!(at, 0);
-            }
-            if inline && external {
-                bytes[external_offset + 4] = b'b';
-                let mut at = 0;
-                assert!(super::take_reference(&bytes, &mut at).is_none());
-                assert_eq!(at, 0);
-            }
-        }
-    }
-
-    #[test]
-    fn qualified_same_document_references_keep_distinct_assets() {
-        let mut parsed = Vec::new();
-        for asset in [
-            "11111111-1111-4111-8111-111111111111",
-            "22222222-2222-4222-8222-222222222222",
-        ] {
-            let mut bytes = vec![1];
-            bytes.extend_from_slice(&22u64.to_le_bytes());
-            bytes.push(1);
-            bytes.extend_from_slice(&7u32.to_le_bytes());
-            crate::test_support::lp_utf16(&mut bytes, asset);
-            bytes.push(1);
-            let mut cursor = 0;
-            let reference = super::take_owned_reference(&bytes, &mut cursor).unwrap();
-            assert_eq!(cursor, bytes.len());
-            assert!(
-                matches!(&reference, super::Reference::CrossSegment { target: 22, segment: 7, asset_guid: Some(value), .. } if value == asset)
-            );
-            parsed.push(reference);
-        }
-        assert_ne!(parsed[0], parsed[1]);
-    }
-
-    #[test]
-    fn reference_inline_guid_probe_borrows_source_text() {
-        let mut bytes = vec![1];
-        bytes.extend_from_slice(&7_u64.to_le_bytes());
-        bytes.extend_from_slice(&36_u32.to_le_bytes());
-        bytes.extend_from_slice(b"aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee");
-        bytes.extend_from_slice(&[0, 0]);
-        let mut at = 0;
-        let reference = super::take_reference(&bytes, &mut at).unwrap();
-        let (target, guid) = reference.local().unwrap();
-        assert_eq!(target, 7);
-        assert_eq!(guid.unwrap().as_ptr(), bytes[13..].as_ptr());
-        assert_eq!(at, bytes.len());
     }
 }

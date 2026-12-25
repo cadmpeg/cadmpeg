@@ -384,7 +384,6 @@ fn rectangle(boundary: &Boundary) -> Option<([SideSpec; 4], bool)> {
         if !sides.insert(side) {
             return None;
         }
-        // Upper and minimum-U isocurves increase opposite to the corner order.
         let increasing = ((a + 1) % 4 == b) == (side < 2);
         let (start, end) = if increasing { (i, j) } else { (j, i) };
         specs[i] = SideSpec {

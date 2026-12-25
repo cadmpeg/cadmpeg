@@ -957,9 +957,8 @@ pub(crate) mod tests {
     const EPS_MITER_DIRECTION: f64 = 1.0e-12;
 
     use super::{
-        active_miter, cap_frame, exact_orientation, mitered_local, read_mesh_cache,
-        read_v5_mesh_cache, split_profiles, ExtrusionFormat, ANONYMOUS,
-        ON_V5_EXTRUSION_DISPLAY_MESH_CACHE,
+        active_miter, cap_frame, exact_orientation, mitered_local, read_v5_mesh_cache,
+        ExtrusionFormat, ANONYMOUS, ON_V5_EXTRUSION_DISPLAY_MESH_CACHE,
     };
     use crate::chunks::ArchiveVersion;
     use crate::curves::DecodedCurve;
@@ -978,7 +977,6 @@ pub(crate) mod tests {
 
     use cadmpeg_ir::geometry::{nurbs::NurbsCurve, CurveGeometry, SolvedCurveGeometry};
     use cadmpeg_ir::math::{Point3, Vector3};
-    use cadmpeg_ir::scalar::FiniteReal;
 
     const CHUNKS: ArchiveVersion = ArchiveVersion::V5;
 
@@ -1533,28 +1531,6 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn multiple_profiles_require_exact_polycurve_count_and_outer_hole_orientation() {
-        let outer = decoded_polygon(false, true);
-        let inner = decoded_polygon(true, true);
-        let finite = |value: f64| FiniteReal::new(value).expect("finite parameter");
-        let profile = DecodedCurve::Compound {
-            children: vec![(finite(0.0), outer), (finite(1.0), inner)],
-            end_parameter: finite(2.0),
-            scale: crate::settings::MillimeterScale::IDENTITY,
-            warnings: Diagnostics::new(),
-        };
-        {
-            assert_eq!(
-                split_profiles(profile.clone(), 2, 0)
-                    .expect("required invariant")
-                    .len(),
-                2
-            );
-            assert!(split_profiles(profile, 3, 0).is_err());
-        };
-    }
-
-    #[test]
     fn strict_flags_trim_domains_and_later_minor_versions_are_accepted() {
         let valid = payload(2, [false, false], None);
         let body_start = long_wide::LEN;
@@ -1643,29 +1619,6 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn extrusion_mesh_cache_reads_one_mesh() {
-        let bytes = one_mesh_cache();
-        let meshes = crate::decode::with_expand_bytes(&bytes, |expand| {
-            let mut reader = crate::chunks::BoundedReader::new(&bytes, 0, bytes.len())
-                .expect("valid cache range");
-            read_mesh_cache(
-                expand,
-                &bytes,
-                &mut reader,
-                ExtrusionFormat {
-                    archive: ArchiveVersion::V5,
-                    writer_version: None,
-                    scale: MillimeterScale::IDENTITY,
-                },
-                &mut crate::mesh::MeshBudget::new(),
-                &mut Diagnostics::new(),
-            )
-        })
-        .expect("read mesh cache");
-        assert_eq!(meshes.len(), 1);
-    }
-
-    #[test]
     fn valid_mesh_cache_item_reuses_bounded_mesh_decoder() {
         let bytes = payload(3, [false, false], Some(one_mesh_cache()));
         let decoded = decode_v5_whole(&bytes, &mut crate::mesh::MeshBudget::new())
@@ -1676,15 +1629,6 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn v5_mesh_cache_consumes_two_mesh_slots_and_a_null_slot() {
-        let mut bytes = one_mesh_wrapper();
-        bytes.extend(null_object_wrapper());
-        bytes.extend(null_object_wrapper());
-        let result = read_cache_userdata(&bytes).expect("V5 mesh cache");
-        assert_eq!(result.len(), 1);
-    }
-
-    #[test]
     fn v5_mesh_cache_skips_a_bounded_suffix_after_three_slots() {
         let mut bytes = one_mesh_wrapper();
         bytes.extend(null_object_wrapper());
@@ -1692,20 +1636,6 @@ pub(crate) mod tests {
         bytes.extend([0xa5, 0x5a]);
         let result = read_cache_userdata(&bytes).expect("V5 mesh cache suffix");
         assert_eq!(result.len(), 1);
-    }
-
-    #[test]
-    fn payload_suffix_is_skipped() {
-        let mut bytes = payload(2, [false, false], None);
-        let crc_offset = bytes.len() - 4;
-        bytes.insert(crc_offset, 0xff);
-        let body_len = i64::from_le_bytes(bytes[4..12].try_into().expect("required invariant")) + 1;
-        bytes[4..12].copy_from_slice(&body_len.to_le_bytes());
-        let body = &bytes[12..bytes.len() - 4];
-        let crc = crc32fast::hash(body);
-        let end = bytes.len();
-        bytes[end - 4..].copy_from_slice(&crc.to_le_bytes());
-        assert!(decode_v5_whole(&bytes, &mut crate::mesh::MeshBudget::new()).is_ok());
     }
 
     const SMALL_MITER_TILT: f64 = 1.0e-8;

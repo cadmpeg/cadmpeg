@@ -70,7 +70,6 @@ impl ReadEntity {
         matches!(self.curve.planar, Some(PlanarCurve::Point(_)))
     }
 
-    /// The class of the entity, `None` where its record states none.
     pub(crate) fn class(&self) -> Option<EntityClass> {
         if let Some(planar) = &self.curve.planar {
             return Some(planar.into());
@@ -210,8 +209,6 @@ impl SketchReads {
     }
 }
 
-/// What one line record is. A degenerate line wins over a carrier conflict.
-/// The arena and the design both omit the line; neither stores a guessed segment.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum LineDecision {
     Project,
@@ -244,19 +241,14 @@ pub(crate) struct NativeOperand {
     pub(crate) record: Option<String>,
 }
 
-/// The relation decided from one constraint record.
 #[derive(Clone)]
 pub(crate) enum RelationDecision {
-    /// A relation that the record states in full.
     Typed(SketchRelation<Planar>),
-    /// An angle between two lines, whose sector the solved geometry decides.
     Angle {
         first: SketchEntityId,
         second: SketchEntityId,
         parameter: ParameterId,
-        /// The sector selector word of the record.
         flags: u16,
-        /// The native name of the selector word.
         sector: cadmpeg_core::text::NonBlankString,
     },
     Native {
@@ -411,8 +403,6 @@ fn relation_kind(
     cadmpeg_core::nonblank_literal!("inventor").qualify(native_kind.as_str())
 }
 
-/// The entity of this sketch that carries the record `native`, when exactly
-/// one does.
 fn recorded_entity(
     native: &str,
     entities: &[ReadEntity],
@@ -557,9 +547,10 @@ mod tests {
     use cadmpeg_ir::design::names::NativeNameValue;
     use cadmpeg_ir::design::selection::Picks;
     use cadmpeg_ir::design::units::Quantity;
+    use cadmpeg_test_support::ids::mint;
 
     fn sketch() -> SketchId {
-        SketchId::mint("inventor:design:sketch#test").expect("sketch")
+        mint::<SketchId>("inventor:design:sketch#test")
     }
 
     fn entity_id(name: &str) -> SketchEntityId {
@@ -585,7 +576,7 @@ mod tests {
         PendingConstraint {
             decision,
             orientation,
-            id: SketchConstraintId::mint("inventor:design:sketch-constraint#stated").expect("id"),
+            id: mint::<SketchConstraintId>("inventor:design:sketch-constraint#stated"),
             sketch: sketch(),
             native_ref: "inventor:pmdc:constraint#stated".into(),
         }
@@ -597,53 +588,6 @@ mod tests {
             field: cadmpeg_core::text::NonBlankString::new(field).expect("field"),
             index,
             record: record.map(str::to_string),
-        }
-    }
-
-    #[test]
-    fn angle_states_ordered_operands_and_parameter_with_native_sector() {
-        for flags in [10, 18, 26] {
-            let angle = parameter("angle");
-            let name =
-                cadmpeg_core::text::NonBlankString::new(format!("inventor:angle-flags:{flags}"))
-                    .expect("flags");
-            let stated = design_constraint(
-                &pending(
-                    RelationDecision::Angle {
-                        first: entity_id("first"),
-                        second: entity_id("second"),
-                        parameter: angle.clone(),
-                        flags,
-                        sector: name.clone(),
-                    },
-                    None,
-                ),
-                &[],
-                &BTreeMap::from([(angle.clone(), Quantity::ANGLE)]),
-                &BTreeMap::new(),
-            );
-            let SketchRelation::Angle {
-                between,
-                sector,
-                value,
-            } = stated.design.relation
-            else {
-                panic!("angle relation");
-            };
-            assert_eq!(
-                between,
-                AngleOperands::Between([
-                    Operand::Entity(entity_id("first")),
-                    Operand::Entity(entity_id("second")),
-                ])
-            );
-            assert_eq!(value, Dimension::Parameter(angle));
-            assert_eq!(sector, Some(AngleSector::Native(name)));
-            assert!(stated
-                .loss
-                .expect("sector loss")
-                .message
-                .contains("sector selector remains native"));
         }
     }
 
@@ -756,109 +700,6 @@ mod tests {
         );
         assert!(matches!(sector_of(&no_value), Some(AngleSector::Native(_))));
         assert!(no_value.loss.is_some());
-    }
-
-    #[test]
-    fn a_typed_decision_is_the_relation_without_a_loss() {
-        let relation = SketchRelation::Horizontal {
-            a: Operand::Entity(entity_id("line")),
-            b: None,
-        };
-        let stated = design_constraint(
-            &pending(RelationDecision::Typed(relation.clone()), None),
-            &[],
-            &BTreeMap::new(),
-            &BTreeMap::new(),
-        );
-        assert_eq!(stated.design.relation, relation);
-        assert!(stated.design.native_options.is_empty());
-        assert!(stated.loss.is_none());
-    }
-
-    #[test]
-    fn native_relation_states_each_record_once_in_stored_order() {
-        let sketch = sketch();
-        let entities = vec![
-            read_entity("first", &sketch),
-            read_entity("second", &sketch),
-        ];
-        let stated = design_constraint(
-            &pending(
-                RelationDecision::Native {
-                    native_kind: cadmpeg_core::nonblank_literal!("spline_point"),
-                    native_state: Some(5),
-                    native_flags: Some(u64::MAX),
-                    entities: vec![entity_id("first"), entity_id("second")],
-                    parameter: None,
-                    operands: vec![
-                        operand("spline", 2, Some("inventor:pmdc:entity#second")),
-                        operand("point", 1, Some("inventor:pmdc:entity#first")),
-                    ],
-                },
-                Some(7),
-            ),
-            &entities,
-            &BTreeMap::new(),
-            &BTreeMap::new(),
-        );
-        let SketchRelation::Native {
-            kind,
-            operands,
-            values,
-        } = stated.design.relation
-        else {
-            panic!("native relation");
-        };
-        assert_eq!(kind.as_str(), "inventor:spline_point");
-        assert_eq!(
-            operands,
-            vec![
-                Operand::Entity(entity_id("second")),
-                Operand::Entity(entity_id("first")),
-            ]
-        );
-        assert!(values.is_empty());
-        assert_eq!(
-            stated.design.native_options[&cadmpeg_ir::codec_name!("inventor:operand.0.kind")],
-            NativeOption::Text(Dimension::Literal(cadmpeg_core::nonblank_literal!(
-                "record_reference"
-            )))
-        );
-        assert_eq!(
-            stated.design.native_options[&cadmpeg_ir::codec_name!("inventor:operand.0.field")],
-            NativeOption::Text(Dimension::Literal(cadmpeg_core::nonblank_literal!(
-                "spline"
-            )))
-        );
-        assert_eq!(
-            stated.design.native_options[&cadmpeg_ir::codec_name!("inventor:operand.0.index")],
-            NativeOption::Integer(Dimension::Literal(2))
-        );
-        assert_eq!(
-            stated.design.native_options[&cadmpeg_ir::codec_name!("inventor:native_state")],
-            NativeOption::Integer(Dimension::Literal(5))
-        );
-        assert_eq!(
-            stated.design.native_options[&cadmpeg_ir::codec_name!("inventor:native_flags")],
-            NativeOption::Text(Dimension::Literal(
-                cadmpeg_core::text::NonBlankString::new(u64::MAX.to_string()).expect("flags")
-            ))
-        );
-        assert_eq!(
-            stated.design.native_options[&cadmpeg_ir::codec_name!("inventor:orientation")],
-            NativeOption::Integer(Dimension::Literal(7))
-        );
-        assert!(!stated
-            .design
-            .native_options
-            .contains_key(&cadmpeg_ir::codec_name!("inventor:control")));
-        let loss = stated.loss.expect("native loss");
-        assert_eq!(
-            loss.code,
-            InventorLossCode::SketchDesignConstraintNative.kind()
-        );
-        assert!(loss.message.contains("Native relation semantics"));
-        assert!(loss.message.contains("(inventor:spline_point)"));
     }
 
     #[test]

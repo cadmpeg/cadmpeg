@@ -54,7 +54,6 @@ struct Membership {
 pub struct PartitionHistory {
     created: BTreeMap<u32, MarkOrdinal>,
     memberships: BTreeMap<u32, Membership>,
-    /// The surface of each FACE of the partition.
     surfaces: BTreeMap<u32, u32>,
     redundant: BTreeSet<u32>,
 }
@@ -131,8 +130,6 @@ impl PartitionHistory {
                     .nodes
                     .get(&xmt)
                     .and_then(super::StateNode::pointer_targets);
-                // The GROUP and the owner are the first two pointer fields of
-                // every field list of the type.
                 if let Some(&[group, owner, ..]) = targets.as_deref() {
                     out.memberships.insert(
                         xmt,

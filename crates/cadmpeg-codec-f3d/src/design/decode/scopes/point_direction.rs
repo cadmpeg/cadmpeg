@@ -39,7 +39,6 @@ pub(in crate::design::decode) struct PointDirectionCarrier<'a> {
     pub(super) direction_at: usize,
     pub(super) point_parameters: Option<[FiniteReal; 2]>,
     pub(super) point_parameters_at: usize,
-    /// Bytes between the complete input run and the end of the carrier.
     pub(super) tail_length: usize,
     pub(super) reference_type: Option<u32>,
     pub(super) reference_type_at: usize,
@@ -47,7 +46,6 @@ pub(in crate::design::decode) struct PointDirectionCarrier<'a> {
     pub(super) input_count: Option<Located<u32>>,
     pub(super) inputs: Vec<Located<Reference<&'a str, Utf16View<'a>>>>,
     pub(in crate::design::decode) inputs_complete: bool,
-    /// The two nullable references after a complete input run.
     frame_references: Option<[Option<u32>; 2]>,
 }
 
@@ -64,9 +62,6 @@ impl PointDirectionCarrier<'_> {
         })
     }
 
-    /// The frame of the position and vector of this carrier of type version
-    /// `version`. `locate` gives the header offset and the registered type of a
-    /// record.
     pub(super) fn frame<'t>(
         &self,
         bytes: &[u8],
@@ -108,8 +103,6 @@ impl PointDirectionCarrier<'_> {
     }
 }
 
-/// What an operand-path locator states of its component: the pose in the root
-/// component, or none where a wide locator names no operation table.
 struct LocatorFrame {
     pose: Option<SketchPlacementMatrix>,
     /// The locator is not a wide version-5 locator, or it stores a pose without
@@ -160,7 +153,6 @@ fn locator_at(
     })
 }
 
-/// The two nullable local references at `cursor`.
 fn frame_references(bytes: &[u8], mut cursor: usize) -> Option<[Option<u32>; 2]> {
     let mut next = || {
         let reference = take_reference(bytes, &mut cursor)?;

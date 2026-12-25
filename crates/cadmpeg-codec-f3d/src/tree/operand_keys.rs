@@ -85,7 +85,6 @@ impl<'a> OperandKeys<'a> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Named<C> {
     Child(C),
-    /// Two children have the key.
     Shared,
 }
 
@@ -116,7 +115,6 @@ impl<P: Eq + Hash, C: Copy + Eq> KeyedChildren<P, C> {
         self.0.get(parent)?.get(&key.to_ascii_lowercase()).copied()
     }
 
-    /// What `key` names below any parent; `None` where no child has the key.
     pub(crate) fn anywhere(&self, key: &str) -> Option<Named<C>> {
         let key = key.to_ascii_lowercase();
         let mut named = self.0.values().filter_map(|children| children.get(&key));

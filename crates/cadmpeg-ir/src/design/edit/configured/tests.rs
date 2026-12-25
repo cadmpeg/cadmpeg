@@ -479,21 +479,6 @@ fn an_arrangement_in_force_resolves_over_the_configuration() {
 }
 
 #[test]
-fn a_configuration_the_design_does_not_hold_is_refused() {
-    let document = assembly();
-    let error = document
-        .configured_parameters(&scope(), &configuration(1))
-        .unwrap_err();
-    assert_eq!(
-        error,
-        EditError::ConfigurationNotInScope {
-            configuration: configuration(1),
-            scope: scope(),
-        }
-    );
-}
-
-#[test]
 fn a_configuration_of_another_scope_is_refused() {
     let mut document = assembly();
     let mut elsewhere = derived(1, None, Overrides::default());

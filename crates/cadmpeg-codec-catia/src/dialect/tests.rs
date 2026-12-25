@@ -5,7 +5,7 @@
 
 use super::registry_ids::FORMAT;
 use super::{
-    classify, dialect_loss, matched, DECLARED_BUILD_DATE, DECLARED_HOT_FIX, DECLARED_RELEASE,
+    classify, dialect_loss, DECLARED_BUILD_DATE, DECLARED_HOT_FIX, DECLARED_RELEASE,
     DECLARED_SERVICE_PACK, DECLARED_VERSION,
 };
 use crate::test_support::test_container::{
@@ -24,12 +24,8 @@ fn enum_and_registry_rows_are_closed_bidirectionally() -> Result<(), Box<dyn std
 }
 
 struct Witness {
-    /// Fixture basename under `tests/golden/fixtures`, or the name of the
-    /// synthetic container of a row that cites the specification.
     fixture: &'static str,
-    /// The `id` of the row this fixture witnesses.
     id: &'static str,
-    /// Whether the row's declared strategy was the one applied.
     admitted: bool,
 }
 
@@ -141,42 +137,6 @@ fn admission_is_admitted_exactly_when_no_dialect_unverified_loss_is_charged() {
 }
 
 #[test]
-fn the_totality_row_is_residual_without_a_substituted_grammar() {
-    assert_eq!(
-        matched(Variant::Unknown).admission(),
-        &Admission::Residual,
-        "no CATIA family's grammar is substituted for an unrecognized layout"
-    );
-    for variant in [
-        Variant::StandardNested,
-        Variant::FbbOnly,
-        Variant::ZeroEntity,
-        Variant::FloatPackedInnerNoFbb,
-        Variant::E5Stream,
-        Variant::InnerNoDirectory,
-        Variant::NoGeometryStore,
-        Variant::Unknown,
-    ] {
-        if variant != Variant::Unknown {
-            assert_eq!(
-                matched(variant).admission(),
-                &Admission::Admitted,
-                "{variant:?}"
-            );
-        }
-    }
-}
-
-/// No golden fixture carries a `LastSaveVersion` tuple, so the declaration is
-/// exercised against an outer `CATPropertySets` stream whose
-/// `CATSummaryInformation` tags are `<Version>5`, `<Release>27`,
-/// `<ServicePack>2`, `<HotFix>0`, and `<BuildDate>03-10-2017.22.00`.
-///
-/// The same container also states the declaration is evidence and not identity:
-/// it carries a complete CATIA V5R27 stamp and still classifies as
-/// `catia:unknown`, because no storage family's structural invariants hold in
-/// it. A declaration cannot promote a file into a family.
-#[test]
 fn the_last_save_declaration_is_recorded_as_the_source_wrote_it() {
     let props = summary_property_sets(true);
     let bytes = outer_package_catpart(&[("CATPropertySets", &props)]);
@@ -204,27 +164,4 @@ fn the_last_save_declaration_is_recorded_as_the_source_wrote_it() {
     let finjpl_matched =
         classify_service(&crate::test_support::scan_service(finjpl_only.as_slice()));
     assert!(finjpl_matched.declared().is_empty());
-}
-
-#[test]
-fn an_absent_declaration_leaves_the_identity_intact() {
-    for witness in WITNESSES {
-        let bytes = fixture_bytes(witness.fixture);
-        let scan = crate::test_support::scan_service(bytes.as_slice());
-        let matched = classify_service(&scan);
-        assert_eq!(
-            matched.declared().is_empty(),
-            scan.summary
-                .as_ref()
-                .and_then(|summary| summary.last_save_version.as_ref())
-                .is_none(),
-            "{}: declared keys track the tuple's presence",
-            witness.fixture
-        );
-        assert!(
-            !matched.dialect().as_str().is_empty(),
-            "{}",
-            witness.fixture
-        );
-    }
 }

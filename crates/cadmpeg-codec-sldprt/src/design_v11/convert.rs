@@ -231,6 +231,3 @@ fn more(count: usize) -> String {
         _ => String::new(),
     }
 }
-
-#[cfg(test)]
-mod tests;

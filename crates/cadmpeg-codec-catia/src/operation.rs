@@ -58,16 +58,11 @@ pub(crate) struct OwnedScalar {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Selected {
-    /// A face, an edge, or a vertex.
     Entity {
         name: TopoName,
-        /// The feature that makes the entity, where the state that the
-        /// selection reads does not list it.
         maker: Option<FeatureId>,
     },
-    /// A sketch, or an element of one.
     Sketch(SketchPick),
-    /// A plane, an axis, or the origin of an axis system.
     Frame {
         feature: FeatureId,
         entity: PrincipalEntity,
@@ -123,16 +118,13 @@ impl Target {
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Pick {
     Record(Target),
-    /// An element of the part's own frame, which no record selects.
     Principal(PrincipalEntity),
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Reference {
     Picks(Vec<Pick>),
-    /// A direction that its own inputs define.
     Direction(Vec<Input>),
-    /// A frame that its own inputs define.
     Frame(Vec<Input>),
 }
 
@@ -207,7 +199,6 @@ impl Drawn {
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum End {
     Limit(Limit<Length>),
-    /// The element that the feature runs up to, and the offset from it.
     Element {
         target: Target,
         offset: Option<ParameterId>,
@@ -266,7 +257,6 @@ pub(crate) struct EdgeSet<S> {
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum BallRadius {
     Constant(ParameterId),
-    /// The radius at each of two or more points of the edges.
     Variable(Vec<RadiusAt>),
 }
 
@@ -323,10 +313,8 @@ pub(crate) enum Layout {
     Mirror {
         plane: Target,
     },
-    /// An instance at each point.
     Points {
         points: Vec<Target>,
-        /// The point of the seed that lies on each point.
         anchor: Option<Target>,
     },
 }
@@ -521,11 +509,8 @@ pub(crate) enum Curve {
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Operation {
-    /// The feature owns this sketch.
     Sketch(Box<SketchRecord>),
-    /// A sketch record the decoder admits no sketch for.
     UnreadSketch,
-    /// An origin plane, coincident with one principal plane.
     Origin {
         plane: PrincipalPlane,
     },
@@ -558,13 +543,10 @@ pub(crate) enum Operation {
     Thread,
     Pattern,
     Template,
-    /// The target is the body that lists the feature. `tool` is the body it
-    /// absorbs; `None` where that body is stored and not read.
     Boolean {
         kind: BooleanKind,
         tool: Option<ToolBody>,
     },
-    /// A body cut by a surface. The target is the body that lists the feature.
     Split,
     SurfaceSplit,
     Trim,
@@ -576,19 +558,14 @@ pub(crate) enum Operation {
     Extract,
     Extrapolate,
     Transform,
-    /// A surface or wireframe feature that its operands state.
     Shape(OperationFamily),
-    /// The stored geometry of a surface, a curve, or a point.
     Stored,
-    /// The stored geometry of a solid.
     StoredSolid,
     Wall,
     SheetMetal,
-    /// A class with no known family. The file does not establish an operand.
     Native {
         class: String,
     },
-    /// A member whose record is not read.
     Unread,
 }
 

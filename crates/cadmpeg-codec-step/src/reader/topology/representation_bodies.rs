@@ -18,9 +18,7 @@ const OPERATION: &str = "STEP bodies of a representation";
 
 #[derive(Clone, Copy)]
 pub(in crate::reader) enum RepresentationLink {
-    /// A mapped item places the representation.
     Mapped(u64),
-    /// A shape representation relationship names it.
     Related(u64),
 }
 
@@ -70,7 +68,6 @@ pub(in crate::reader) fn visit_representation(
 
 #[derive(Default)]
 pub(in crate::reader) struct RepresentationBodies {
-    /// Each representation of a finished group, with the place in `sets`.
     finished: BTreeMap<u64, usize>,
     sets: Vec<Rc<[BodyId]>>,
 }
@@ -160,13 +157,9 @@ impl RepresentationBodies {
 struct Walk {
     groups: Vec<GroupStart>,
     representations: Vec<u64>,
-    /// The place of each representation in `representations`.
     places: BTreeMap<u64, usize>,
     bodies: Vec<BodyId>,
-    /// The finished sets that the groups lead to.
     sets: Vec<usize>,
-    /// The representations that the groups lead to and the walk has not
-    /// followed.
     links: Vec<u64>,
 }
 

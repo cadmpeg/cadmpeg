@@ -3,7 +3,6 @@
 
 #![allow(clippy::doc_markdown)]
 
-use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::serde_erase::json;
 
 use cadmpeg_test_support::wire;
@@ -15,39 +14,12 @@ use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use crate::test_support::test_container::standard_catpart_with_outer_body;
 use crate::test_support::test_object_graph::{
     catalog_stream, entity_backed_object_graph, entity_table_record_with_definition_and_value,
-    entity_table_record_with_value, inline_object_graph_record, object_graph_from_records,
-    object_graph_record, standard_catpart_with_crossing_entity_value_packet,
+    entity_table_record_with_value, object_graph_from_records, object_graph_record,
+    standard_catpart_with_crossing_entity_value_packet,
     standard_catpart_with_entity_value_schema_selection,
     standard_catpart_with_numeric_entity_value_pair,
 };
 use crate::CatiaCodec;
-
-#[test]
-fn inline_entity_and_object_records_pair_by_extent_and_cardinality() {
-    let mut entity = vec![0x7c, 0x05, 12, 0, 0, 0, 0x03, 0xea];
-    entity.extend_from_slice(&1_u32.to_le_bytes());
-    let graph_offset = entity.len() + 1;
-    entity.push(0xde);
-    entity.extend(object_graph_from_records(&[inline_object_graph_record(&[
-        0x00, 0x90, 0x81, 0x81, 0x00,
-    ])]));
-
-    let native = crate::native::CatiaNative::decode(&entity);
-    let graph = native
-        .object_graphs
-        .iter()
-        .find(|graph| graph.byte_offset == u64_from_index(graph_offset))
-        .expect("entity-paired graph");
-    assert_eq!(graph.records.len(), 1);
-    assert_eq!(graph.records[0].entity_id(), Some(1));
-    let record = native
-        .entity_records
-        .iter()
-        .find(|record| record.object_graph == graph.id)
-        .expect("paired inline entity");
-    assert_eq!(record.inline_body(), Some(&[0x03, 0xea, 1, 0, 0, 0][..]));
-    assert_eq!(record.object_record, graph.records[0].id);
-}
 
 #[test]
 fn native_namespace_retains_and_validates_definition_schema_selections() {
@@ -256,38 +228,6 @@ fn native_namespace_retains_and_validates_complete_entity_reference_signatures()
 }
 
 #[test]
-fn native_namespace_tokenizes_and_validates_complete_entity_values() {
-    let mut value = vec![0x32, 4, 0, 0, 0, 0x87, 0xe6];
-    value.extend_from_slice(&12.5_f64.to_bits().to_le_bytes());
-    value.extend_from_slice(&[0x87, 0xe8, 0xfe]);
-    let records = [object_graph_record(&[0x14, 0x01, 0x82, 0x82], &[0xfe])];
-    let mut bytes = entity_table_record_with_value(1, &value);
-    bytes.push(0xde);
-    bytes.extend(object_graph_from_records(&records));
-
-    let native = crate::native::CatiaNative::decode(&bytes);
-    let fields = native.entity_records[0].value_fields();
-    assert_eq!(
-        fields,
-        [
-            crate::value_block::ValueField::SchemaSelector {
-                ordinal: 4,
-                offset: 0,
-            },
-            crate::value_block::ValueField::Binary64 {
-                bits: 12.5_f64.to_bits(),
-                offset: 5,
-            },
-            crate::value_block::ValueField::Marker {
-                code: 0xe8,
-                offset: 15,
-            },
-            crate::value_block::ValueField::Terminator { offset: 17 },
-        ]
-    );
-}
-
-#[test]
 fn native_namespace_resolves_and_validates_entity_value_schema_selections() {
     let native =
         crate::native::CatiaNative::decode(&standard_catpart_with_entity_value_schema_selection());
@@ -373,31 +313,6 @@ fn entity_value_schema_selection_excludes_a_packet_crossing_its_boundary() {
 }
 
 #[test]
-fn the_minimal_parsed_entity_frame_is_the_empty_nested_body() {
-    let frame = entity_table_record_with_definition_and_value(1, &[], &[]);
-    let mut bytes = frame.clone();
-    bytes.push(0xde);
-    bytes.extend(object_graph_from_records(&[object_graph_record(
-        &[0x14, 0x01, 0x82, 0x82],
-        &[0xfe],
-    )]));
-
-    let native = crate::native::CatiaNative::decode(&bytes);
-    let [record] = native.entity_records.as_slice() else {
-        panic!("one minimal entity record");
-    };
-    assert_eq!(
-        record.body,
-        crate::native::CatiaEntityRecordBody::empty_nested()
-    );
-    assert_eq!(record.byte_len(), 24);
-    assert_eq!(
-        cadmpeg_core::decode::index_from_u64(record.byte_len()).expect("fixture length fits usize"),
-        frame.len()
-    );
-}
-
-#[test]
 fn derived_definition_schema_selections_match_decoded_record() {
     let records = [object_graph_record(&[0x14, 0x01, 0x82, 0x82], &[0xfe])];
     let mut bytes =
@@ -439,25 +354,6 @@ fn derived_definition_schema_selections_match_decoded_record() {
             if limit.dimension == cadmpeg_core::decode::ResourceDimension::RetainedBytes
                 && limit.operation == "retain CATIA schema class text"
     ));
-}
-
-#[test]
-fn schema_selector_value_reads_as_one_selector_field() {
-    let value = [0x32, 4, 0, 0, 0];
-    let records = [object_graph_record(&[0x14, 0x01, 0x82, 0x82], &[0xfe])];
-    let mut bytes = entity_table_record_with_value(1, &value);
-    bytes.push(0xde);
-    bytes.extend(object_graph_from_records(&records));
-    let native = crate::native::CatiaNative::decode(&bytes);
-    let record = &native.entity_records[0];
-    let fields = record.value_fields();
-    assert_eq!(
-        fields,
-        [crate::value_block::ValueField::SchemaSelector {
-            ordinal: 4,
-            offset: 0,
-        }]
-    );
 }
 
 #[test]

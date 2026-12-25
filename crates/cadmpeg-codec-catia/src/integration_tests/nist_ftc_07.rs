@@ -918,9 +918,6 @@ fn nist_ftc_07_transfers_the_semantic_step_geometric_tolerances(decoded: &Editab
 
     const MM_PER_INCH: f64 = 25.4;
     const MAGNITUDE_TOLERANCE_MM: f64 = 1e-9;
-    // STEP twin geometric tolerances (inch magnitudes, datum labels in
-    // precedence order). The general-note profile `.06 | A | B | C` of the
-    // whole part has no semantic CATIA tolerance record and is not listed.
     const STEP: [(Kind, f64, &[&str]); 26] = [
         (Kind::Flatness, 0.01, &[]),
         (Kind::Parallelism, 0.03, &["A"]),

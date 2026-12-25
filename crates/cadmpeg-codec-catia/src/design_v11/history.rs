@@ -209,13 +209,9 @@ pub(super) fn project(
 
 #[derive(Default)]
 struct Nested {
-    /// The sketches stated right before each user.
     before: BTreeMap<FeatureId, Vec<FeatureId>>,
-    /// The body that states each sketch.
     body: BTreeMap<FeatureId, ContainerId>,
-    /// Each expanded member's owning template instance.
     member_of: BTreeMap<FeatureId, FeatureId>,
-    /// Each template instance's expanded member features, in execution order.
     template_members: BTreeMap<FeatureId, Vec<FeatureId>>,
 }
 
@@ -402,19 +398,12 @@ fn ordered_sets<'s, 'a>(set: &'s Set<'a>, bodies: &mut Vec<&'s Set<'a>>) {
 
 #[derive(Default)]
 struct Charges {
-    /// Members kept in place whose record is unread.
     members: Vec<String>,
     boolean_tools: Vec<String>,
-    /// Sets stated unordered because their kind is unread.
     sets: Vec<String>,
-    /// In-work objects no stated rollback holds, and stated rollbacks
-    /// before an unread member.
     rollbacks: Vec<String>,
-    /// Sketches stated without their entities.
     sketches: Vec<String>,
-    /// Splines stated through their fit points without a curve.
     splines: Vec<String>,
-    /// Sketches that still hold a `ConstraintDYS` record that did not transfer.
     constraints: Vec<String>,
     /// Solid features stated as suppressed via `Activity` false and bypass.
     suppressed: Vec<String>,
@@ -486,21 +475,14 @@ struct Statements<'c, 'l, 'n> {
     ctx: &'c DecodeContext<'c>,
     named: &'l NamedRecords<'n>,
     stale: &'l StaleRecords,
-    /// Operations the decoder admitted, by feature id.
     operation_records: &'l BTreeMap<&'l FeatureId, &'l OperationRecord>,
-    /// Constraints the decoder admitted for those sketches.
     constraint_records: &'l [ConstraintRecord],
-    /// Values, stored names, and operands, by feature identity.
     facts: &'l BTreeMap<FeatureId, FeatureFacts>,
     nested: &'l Nested,
     homes: &'l Homes,
-    /// Internal section sketch feature of each hole that owns one.
     hole_sections: &'l BTreeMap<FeatureId, FeatureId>,
-    /// The in-work object's entity.
     current: Option<u32>,
-    /// The tool set of each Boolean feature, by the Boolean's entity.
     tools: Option<&'l BooleanTools<'l>>,
-    /// Whether a stated body's rollback holds the in-work object.
     rollback_stated: bool,
     restated: BTreeSet<FeatureId>,
     features: Vec<Feature>,

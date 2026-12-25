@@ -12,7 +12,6 @@ const ENTITY_NAME: u8 = 0x09;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct StoredIdentity<'a> {
     pub(crate) document: [u8; 16],
-    /// Counted names, the outermost first.
     names: &'a [u8],
     pub(crate) in_document: bool,
     pub(crate) time: Option<u32>,

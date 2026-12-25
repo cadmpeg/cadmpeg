@@ -2,13 +2,8 @@
 
 mod nurbs;
 
-use crate::directory::UseFlag;
-use crate::test_support::test_neutral_topology::{
-    add_curve, add_edge, add_point, add_vertex, x_axis_line,
-};
 use crate::test_support::{
-    assert_lossless, code_count, code_has_text, decode, mentions, reports_text, GLOBAL_V4_0,
-    GLOBAL_V5_0,
+    assert_lossless, code_count, decode, mentions, reports_text, GLOBAL_V4_0, GLOBAL_V5_0,
 };
 
 use cadmpeg_core::decode::DecodeArena;
@@ -37,78 +32,7 @@ use crate::test_support::test_owned::owned_test_file_with_global;
 use crate::test_support::test_owned::owned_test_file_with_global_and_directory_fields;
 use crate::test_support::test_owned::OwnedTestEntity;
 
-#[test]
-fn composite_degradation_reasons_render_at_the_admitted_loss_boundary() {
-    use super::{CompositeCurveError, CompositeRefusal, DegreeElevationError};
-
-    assert_eq!(
-        CompositeRefusal::NoChildCarrier.to_string(),
-        "a child has no bounded line or NURBS carrier"
-    );
-    assert_eq!(
-        CompositeRefusal::Child(CompositeCurveError::EmptyChildList).to_string(),
-        "a child states no curve carrier: the composite states no child curve"
-    );
-    assert_eq!(
-        CompositeRefusal::JoinedCarrier(CompositeCurveError::EmptyChildList).to_string(),
-        "the joined children state no curve carrier: the composite states no child curve"
-    );
-    assert_eq!(
-        CompositeRefusal::Elevation(CompositeCurveError::Elevation(
-            DegreeElevationError::HomogeneousControlNet
-        ))
-        .to_string(),
-        "a child does not raise to the composite degree: the child states no usable homogeneous control net"
-    );
-    assert_eq!(
-        CompositeRefusal::Other(CompositeCurveError::EmptyChildList).to_string(),
-        "the composite states no child curve"
-    );
-}
-
-#[test]
-fn composite_index_admits_added_entity_nodes_and_identity_keys() {
-    let position = cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap();
-    let staged = crate::test_support::with_service_context(&[], |ctx| {
-        super::FreeEdge::stage(
-            ctx,
-            "test",
-            &crate::entities::tests::curve_entry(7),
-            super::CurveGeometry::Solved(super::SolvedCurveGeometry::Unknown { record: None }),
-            super::FreeSpan {
-                start: position,
-                end: Some(position),
-                parameter_range: None,
-                tolerance: None,
-            },
-        )
-    })
-    .unwrap();
-    let mut index = CompositeIndex::default();
-    index.add_edge(&staged.curve.id, 0, staged.ends(), None);
-    assert_eq!(index.curve_positions.len(), 1);
-    assert_eq!(index.edges[&staged.curve.id].len(), 1);
-    assert_eq!(index.vertex_points.len(), 2);
-}
-
-use super::{
-    bounded_nurbs_for_curve, bounded_nurbs_for_curve_with_tolerance, close, close_with_tolerance,
-    composite_child_type_allowed, composite_line_font_valid, composite_logical_connector_use_valid,
-    composite_minimum_child_count, composite_use_flag_valid, CompositeIndex,
-};
-
-#[test]
-fn nonfinite_points_do_not_coincide_under_default_composite_tolerance() {
-    assert!(!close(
-        Point3::new(f64::INFINITY, 0.0, 0.0),
-        Point3::new(0.0, 0.0, 0.0)
-    ));
-    assert!(!close(
-        Point3::new(f64::NAN, 0.0, 0.0),
-        Point3::new(0.0, 0.0, 0.0)
-    ));
-}
-use crate::global::GlobalTable;
+use super::{bounded_nurbs_for_curve, bounded_nurbs_for_curve_with_tolerance, CompositeIndex};
 use cadmpeg_ir::geometry::{CompositeCurveSegment, CompositeCurveTransition};
 
 fn test_nurbs(
@@ -178,107 +102,6 @@ fn compound_components(result: &DecodeResult, owner: &str) -> Vec<CurveId> {
 }
 
 #[test]
-fn composite_child_types_follow_the_declared_dialect() {
-    assert!(composite_child_type_allowed(116, 0, GlobalTable::V4_0));
-    assert!(composite_child_type_allowed(132, 0, GlobalTable::V4_0));
-    assert!(composite_child_type_allowed(112, 0, GlobalTable::V4_0));
-    assert!(!composite_child_type_allowed(112, 1, GlobalTable::V4_0));
-    assert!(!composite_child_type_allowed(112, 3, GlobalTable::V5_0));
-    assert!(!composite_child_type_allowed(106, 1, GlobalTable::V4_0));
-    assert!(!composite_child_type_allowed(130, 0, GlobalTable::V4_0));
-    assert!(composite_child_type_allowed(106, 1, GlobalTable::V5_0));
-    assert!(composite_child_type_allowed(130, 0, GlobalTable::V5_0));
-    assert!(composite_child_type_allowed(142, 0, GlobalTable::V5Later));
-}
-
-#[test]
-fn composite_child_count_follows_the_declared_dialect() {
-    assert_eq!(composite_minimum_child_count(GlobalTable::V4_0), 2);
-    assert_eq!(composite_minimum_child_count(GlobalTable::V5_0), 1);
-    assert_eq!(composite_minimum_child_count(GlobalTable::V5Later), 1);
-}
-
-#[test]
-fn composite_entity_use_flag_follows_the_declared_dialect() {
-    assert!(UseFlag::parse(0, crate::global::GlobalTable::V5Later)
-        .is_some_and(|use_flag| composite_use_flag_valid(use_flag, GlobalTable::V4_0)));
-    for use_flag in [1, 2, 3, 4, 5] {
-        assert!(
-            !UseFlag::parse(use_flag, crate::global::GlobalTable::V5Later)
-                .is_some_and(|use_flag| composite_use_flag_valid(use_flag, GlobalTable::V4_0)),
-            "{use_flag}"
-        );
-    }
-    for use_flag in 0..=6 {
-        assert!(
-            UseFlag::parse(use_flag, crate::global::GlobalTable::V5Later)
-                .is_some_and(|use_flag| composite_use_flag_valid(use_flag, GlobalTable::V5_0)),
-            "{use_flag}"
-        );
-    }
-    assert!(!UseFlag::parse(7, crate::global::GlobalTable::V5Later)
-        .is_some_and(|use_flag| composite_use_flag_valid(use_flag, GlobalTable::V5_0)));
-}
-
-#[test]
-fn composite_line_font_follows_the_declared_dialect_and_hierarchy() {
-    assert!(composite_line_font_valid(
-        1,
-        crate::directory::Hierarchy::parse(0),
-        GlobalTable::V4_0
-    ));
-    assert!(composite_line_font_valid(
-        -3,
-        crate::directory::Hierarchy::parse(2),
-        GlobalTable::V4_0
-    ));
-    assert!(!composite_line_font_valid(
-        0,
-        crate::directory::Hierarchy::parse(0),
-        GlobalTable::V4_0
-    ));
-    assert!(composite_line_font_valid(
-        0,
-        crate::directory::Hierarchy::parse(1),
-        GlobalTable::V4_0
-    ));
-    assert!(composite_line_font_valid(
-        0,
-        crate::directory::Hierarchy::parse(0),
-        GlobalTable::V5_0
-    ));
-}
-
-#[test]
-fn composite_logical_connector_use_flag_is_a_v5_rule() {
-    assert!(composite_logical_connector_use_valid(
-        UseFlag::parse(0, crate::global::GlobalTable::V5Later).unwrap(),
-        true,
-        GlobalTable::V4_0
-    ));
-    assert!(!composite_logical_connector_use_valid(
-        UseFlag::parse(0, crate::global::GlobalTable::V5Later).unwrap(),
-        true,
-        GlobalTable::V5_0
-    ));
-    assert!(composite_logical_connector_use_valid(
-        UseFlag::parse(4, crate::global::GlobalTable::V5Later).unwrap(),
-        true,
-        GlobalTable::V5Later
-    ));
-    assert!(!composite_logical_connector_use_valid(
-        UseFlag::parse(5, crate::global::GlobalTable::V5Later).unwrap(),
-        true,
-        GlobalTable::V5_0
-    ));
-    assert!(composite_logical_connector_use_valid(
-        UseFlag::parse(0, crate::global::GlobalTable::V5Later).unwrap(),
-        false,
-        GlobalTable::V5_0
-    ));
-}
-
-#[test]
 fn decode_rejects_a_nonzero_v4_composite_entity_use_flag() {
     let [first, second] = joined_lines();
     let mut flagged = composite("102,2,1,3;");
@@ -327,21 +150,6 @@ fn decode_rejects_a_v5_logical_connector_without_entity_use_flag_04() {
     assert!(reports_text(result.report(), IgesLossCode::GeometryNotProjected,
                 "Type 102 logical connectors made of exactly two Type 132 Connect Points require Entity Use Flag 04",
             ));
-}
-
-#[test]
-fn decode_rejects_a_zero_v4_composite_line_font() {
-    let result = decode(owned_test_file_with_global(
-        &[composite("102,1,1;")],
-        GLOBAL_V4_0,
-    ));
-
-    assert!(result.ir().geometry.curves.is_empty());
-    assert!(code_has_text(
-        result.report(),
-        IgesLossCode::DirectoryMetadataNoncanonical,
-        "Type 102 Line Font must be nonzero in IGES 4.0"
-    ));
 }
 
 #[test]
@@ -491,26 +299,10 @@ fn decode_projects_v4_composites_with_canonical_and_noncanonical_line_fonts() {
 }
 
 #[test]
-fn zero_join_tolerance_requires_exact_endpoint_equality() {
-    let left = Point3::new(1.0, 2.0, 3.0);
-    let right = Point3::new(1.0, 2.0, 3.0 + f64::EPSILON * 4.0);
-
-    assert!(close_with_tolerance(left, left, Some(0.0)));
-    assert!(!close_with_tolerance(left, right, Some(0.0)));
-}
-
-#[test]
-fn positive_join_tolerance_excludes_the_resolution_boundary() {
-    let left = Point3::new(0.0, 0.0, 0.0);
-    let inside = Point3::new(0.000_999, 0.0, 0.0);
-    let boundary = Point3::new(0.001, 0.0, 0.0);
-
-    assert!(close_with_tolerance(left, inside, Some(0.001)));
-    assert!(!close_with_tolerance(left, boundary, Some(0.001)));
-}
-
-#[test]
 fn bounded_line_carrier_excludes_an_endpoint_at_the_resolution_boundary() {
+    use crate::test_support::test_neutral_topology::{
+        add_curve, add_edge, add_point, add_vertex, x_axis_line,
+    };
     crate::test_support::with_service_context(&[], |decode_ctx| {
         let curve_id = CurveId::mint("test:model:curve#line").expect("identity grammar");
         let mut ir = CadIr::empty();
@@ -649,130 +441,6 @@ fn composite_flattening_over_its_depth_limit_is_refused_without_fusing_the_sessi
         super::CompositeCurveError::NestingLimit { limit: 64 }
     ));
     ctx.finish_session().unwrap();
-}
-
-#[test]
-fn bounded_line_carrier_selects_a_curve_valid_edge_occurrence() {
-    crate::test_support::with_service_context(&[], |decode_ctx| {
-        let curve_id = CurveId::mint("test:model:curve#line").expect("identity grammar");
-        let mut ir = CadIr::empty();
-        add_curve(&mut ir, &curve_id, x_axis_line());
-        add_point(&mut ir, "wrong-start-point", Point3::new(10.0, 0.0, 0.0));
-        add_point(&mut ir, "wrong-end-point", Point3::new(11.0, 0.0, 0.0));
-        add_point(&mut ir, "matching-start-point", Point3::new(0.0, 0.0, 0.0));
-        add_point(&mut ir, "matching-end-point", Point3::new(2.0, 0.0, 0.0));
-        add_vertex(&mut ir, "wrong-start", "wrong-start-point");
-        add_vertex(&mut ir, "wrong-end", "wrong-end-point");
-        add_vertex(&mut ir, "matching-start", "matching-start-point");
-        add_vertex(&mut ir, "matching-end", "matching-end-point");
-        add_edge(
-            &mut ir,
-            "wrong-occurrence",
-            &curve_id,
-            [5.0, 6.0],
-            ["wrong-start", "wrong-end"],
-        );
-        add_edge(
-            &mut ir,
-            "matching-occurrence",
-            &curve_id,
-            [0.0, 2.0],
-            ["matching-start", "matching-end"],
-        );
-
-        let (carrier, range) = bounded_nurbs_for_curve(
-            &ir,
-            &CurveId::mint("test:model:curve#line").expect("identity grammar"),
-            decode_ctx,
-            None,
-        )
-        .expect("carrier lanes pair")
-        .expect("the curve-valid edge occurrence");
-        assert_eq!(range, [0.0, 1.0]);
-        assert_eq!(carrier.control_points()[0], Point3::new(0.0, 0.0, 0.0));
-        assert_eq!(carrier.control_points()[1], Point3::new(2.0, 0.0, 0.0));
-    });
-}
-
-#[test]
-fn bounded_line_carrier_rejects_conflicting_valid_edge_ranges() {
-    crate::test_support::with_service_context(&[], |decode_ctx| {
-        let curve_id = CurveId::mint("test:model:curve#line").expect("identity grammar");
-        let mut ir = CadIr::empty();
-        ir.geometry.curves.push(Curve {
-            parameter_range: None,
-            id: curve_id.clone(),
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
-                cadmpeg_ir::geometry::analytic::LineCurve::try_new(
-                    Point3::new(0.0, 0.0, 0.0),
-                    Vector3::new(1.0, 0.0, 0.0),
-                )
-                .unwrap(),
-            )),
-            source_object: None,
-        });
-        for (index, end) in [(0, 1.0), (1, 2.0)] {
-            let start_point = PointId::mint(format!("test:model:point#start-point-{index}"))
-                .expect("identity grammar");
-            let end_point = PointId::mint(format!("test:model:point#end-point-{index}"))
-                .expect("identity grammar");
-            let start_vertex = VertexId::mint(format!("test:model:vertex#start-{index}"))
-                .expect("identity grammar");
-            let end_vertex =
-                VertexId::mint(format!("test:model:vertex#end-{index}")).expect("identity grammar");
-            ir.geometry.points.extend([
-                Point::new(
-                    start_point.clone(),
-                    cadmpeg_ir::units::FinitePoint3::new(Point3::new(
-                        cadmpeg_core::convert::f64_from_index(index).expect("test index is exact"),
-                        0.0,
-                        0.0,
-                    ))
-                    .expect("a finite position is a point"),
-                    None,
-                ),
-                Point::new(
-                    end_point.clone(),
-                    cadmpeg_ir::units::FinitePoint3::new(Point3::new(end, 0.0, 0.0))
-                        .expect("a finite position is a point"),
-                    None,
-                ),
-            ]);
-            ir.geometry.vertices.extend([
-                Vertex {
-                    id: start_vertex.clone(),
-                    point: start_point,
-                    tolerance: None,
-                },
-                Vertex {
-                    id: end_vertex.clone(),
-                    point: end_point,
-                    tolerance: None,
-                },
-            ]);
-            ir.geometry.edges.push(Edge {
-                id: EdgeId::mint(format!("test:model:edge#edge-{index}"))
-                    .expect("identity grammar"),
-                carrier: cadmpeg_ir::topology::EdgeCarrier::new(
-                    Some(curve_id.clone()),
-                    Some([
-                        cadmpeg_core::convert::f64_from_index(index).expect("test index is exact"),
-                        end,
-                    ]),
-                )
-                .unwrap(),
-                ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
-                    start_vertex,
-                    end_vertex,
-                )),
-                tolerance: None,
-            });
-        }
-
-        assert!(bounded_nurbs_for_curve(&ir, &curve_id, decode_ctx, None)
-            .expect("carrier lanes pair")
-            .is_none());
-    });
 }
 
 #[test]

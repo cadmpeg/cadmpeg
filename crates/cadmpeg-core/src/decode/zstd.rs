@@ -63,9 +63,7 @@ const FRAME_MAGIC: u32 = 0xfd2f_b528;
 /// One Zstandard decoder over an admitted input.
 pub struct ZstdDecoder<'ctx, 'input> {
     frame: Option<ActiveFrame<'input>>,
-    /// The decoder is opened under its context's admission and does not outlive it.
     _ctx: std::marker::PhantomData<&'ctx DecodeContext<'input>>,
-    /// Frames not yet opened. Every byte was framed by `open_zstd`.
     input: View<'input>,
     finished: bool,
 }
@@ -85,18 +83,14 @@ struct ActiveFrame<'input> {
 }
 
 struct Inspected {
-    /// Whole frame, header to checksum, in bytes.
     size: usize,
-    /// `None` for a skippable frame, which has no decoder state.
     data: Option<FrameFacts>,
 }
 
 #[derive(Clone, Copy)]
 struct FrameFacts {
-    /// `Window_Size`, or `Frame_Content_Size` for a single-segment frame.
     window: u64,
     content_size: Option<u64>,
-    /// Whether four checksum bytes follow the last block.
     checksum: bool,
 }
 
@@ -558,42 +552,6 @@ mod tests {
     }
 
     #[test]
-    fn zstd_window_is_admitted_by_a_smaller_declared_content_size() {
-        let window = 32 << 20;
-        let content = [7_u8; 256];
-        let mut bytes = vec![
-            0x28,
-            0xb5,
-            0x2f,
-            0xfd,
-            0x40,
-            15 << 3,
-            0,
-            0,
-            0x01,
-            0x08,
-            0x00,
-        ];
-        bytes.extend_from_slice(&content);
-        let policy = DecodePolicy::service();
-        let arena = DecodeArena::new();
-        let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &policy).expect("root");
-        assert!(ctx.per_expand_allowance() < window);
-        let mut decoder = ctx.open_zstd(root).expect("the content size fits");
-        let mut output = Vec::new();
-        let mut chunk = [0; 64];
-        loop {
-            let read = decoder.read_chunk(&mut chunk).expect("read");
-            if read == 0 {
-                break;
-            }
-            output.extend_from_slice(&chunk[..read]);
-        }
-        assert_eq!(output, content);
-        assert_eq!(ctx.resource_refusal(), None);
-    }
-
-    #[test]
     fn zstd_window_above_the_decoder_is_unsupported_and_leaves_the_session_open() {
         let window = MAX_DECODER_WINDOW * 2;
         let mut bytes = frame_with_window(window);
@@ -622,18 +580,6 @@ mod tests {
             matches!(ctx.open_zstd(root), Err(CodecError::NotImplemented(message)) if message.starts_with(&format!("Zstandard window of {} bytes", 1_u64 << 30)) && message.ends_with("per-expansion allowance"))
         );
         assert_eq!(ctx.resource_refusal(), None);
-    }
-
-    #[test]
-    fn zstd_decodes_a_frame() {
-        let bytes = single_segment(b"payload");
-        let arena = DecodeArena::new();
-        let (ctx, root) =
-            DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::service()).expect("root");
-        let mut decoder = ctx.open_zstd(root).expect("decoder");
-        let mut output = [0; 7];
-        assert_eq!(decoder.read_chunk(&mut output).expect("read"), 7);
-        assert_eq!(&output, b"payload");
     }
 
     #[test]

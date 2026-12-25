@@ -69,9 +69,6 @@ pub(in crate::design::profile_select) fn profiles_agree(
         && face_outlines_cover_caps(&caps, &faces, tolerance)
 }
 
-/// The closed boundary of one spatial profile as a cap in `frame`. `None`
-/// when a boundary curve is not a line, circle or circular arc on the frame
-/// plane, or when the boundary does not close.
 fn profile_cap(
     frame: &PlaneFrame,
     sketch: &SpatialSketch,
@@ -178,7 +175,6 @@ fn boundary_piece(
     }
 }
 
-/// A model-space circular arc from `start` to `end` radians.
 #[derive(Clone, Copy)]
 struct ArcCurve {
     center: cadmpeg_ir::math::Point3,

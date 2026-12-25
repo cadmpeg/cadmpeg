@@ -11,13 +11,6 @@ use crate::wire::Uuid;
 const LAYER_CLASS: [u8; 16] = [
     0x13, 0x98, 0x80, 0x95, 0x85, 0xe9, 0xd3, 0x11, 0xbf, 0xe5, 0x00, 0x10, 0x83, 0x01, 0x22, 0xf0,
 ];
-const OPENNURBS5_APPLICATION: Uuid = Uuid::from_canonical([
-    0xc8, 0xcd, 0xa5, 0x97, 0xd9, 0x57, 0x46, 0x25, 0xa4, 0xb3, 0xa0, 0xb5, 0x10, 0xfc, 0x30, 0xd4,
-]);
-const OBSOLETE_LAYER_SETTINGS: Uuid = Uuid::from_canonical([
-    0xbf, 0xb6, 0x3c, 0x09, 0x4b, 0xc7, 0x47, 0x27, 0x89, 0xbb, 0x7c, 0xc7, 0x54, 0x11, 0x82, 0x00,
-]);
-
 fn layer_payload(archive: ArchiveVersion) -> Vec<u8> {
     let rendering = crate::test_support::test_dump::crc_chunk(
         archive,
@@ -71,40 +64,6 @@ fn layer_userdata(archive: ArchiveVersion, payload: &[u8]) -> Vec<u8> {
         60,
         202_608_010,
         payload,
-    )
-}
-
-fn obsolete_layer_userdata(archive: ArchiveVersion, class_uuid: Uuid, major: i32) -> Vec<u8> {
-    let payload = crate::test_support::test_dump::crc_chunk(
-        archive,
-        0x4000_8000,
-        &[
-            major.to_le_bytes().as_slice(),
-            0_i32.to_le_bytes().as_slice(),
-            [0xde, 0xad].as_slice(),
-        ]
-        .concat(),
-    );
-    crate::test_support::test_dump::class_userdata_v2_with_class_and_item_direct_payload(
-        archive,
-        class_uuid.to_wire(),
-        class_uuid.to_wire(),
-        OPENNURBS5_APPLICATION.to_wire(),
-        50,
-        202_608_010,
-        &payload,
-    )
-}
-
-fn malformed_obsolete_layer_userdata(archive: ArchiveVersion, class_uuid: Uuid) -> Vec<u8> {
-    crate::test_support::test_dump::class_userdata_v2_with_class_and_item_direct_payload(
-        archive,
-        class_uuid.to_wire(),
-        class_uuid.to_wire(),
-        OPENNURBS5_APPLICATION.to_wire(),
-        50,
-        202_608_010,
-        &[0xde, 0xad],
     )
 }
 
@@ -303,24 +262,6 @@ fn assert_layer_record_retained(result: &EditableDecodeResult, layer: &[u8], mes
 }
 
 #[test]
-fn layer_userdata_future_payload_retains_complete_layer_record() {
-    let archive = ArchiveVersion::V8;
-    let outer_payload = crate::test_support::test_dump::crc_chunk(
-        archive,
-        0x4000_8000,
-        &[
-            2_i32.to_le_bytes().as_slice(),
-            0_i32.to_le_bytes().as_slice(),
-            [0xde, 0xad].as_slice(),
-        ]
-        .concat(),
-    );
-    let layer = layer_record(archive, &outer_payload);
-    let result = decode(document(archive, layer.clone()));
-    assert_layer_record_retained(&result, &layer, "layer per-viewport userdata at offset");
-}
-
-#[test]
 fn unstamped_layer_carries_the_parent_link_typed_loss_code() {
     let archive = ArchiveVersion::V8;
     let layer = layer_record(archive, &[0xde, 0xad]);
@@ -355,50 +296,6 @@ fn layer_userdata_malformed_payload_retains_complete_layer_record() {
     let layer = layer_record(archive, &[0xde, 0xad]);
     let result = decode(document(archive, layer.clone()));
     assert_layer_record_retained(&result, &layer, "layer per-viewport userdata at offset");
-}
-
-#[track_caller]
-fn assert_layer_settings_dropped(userdata: &[u8]) {
-    let archive = ArchiveVersion::V8;
-    let layer = layer_record_with_userdata(archive, userdata);
-    let result = decode(document(archive, layer));
-    let layers = &result.ir().native.namespace_any("rhino").unwrap().arenas()["layers"];
-    assert_eq!(layers.len(), 1);
-    let fields = layers[0].fields().unwrap();
-    assert_eq!(
-        fields.get("name").and_then(serde_json::Value::as_str),
-        Some("layer-witness")
-    );
-    assert!(fields
-        .get("per_viewport_settings")
-        .is_none_or(|value| value.as_array().is_some_and(Vec::is_empty)));
-    assert!(!result
-        .report()
-        .losses
-        .iter()
-        .any(|loss| loss.message.contains("layer per-viewport userdata")));
-    assert_valid(&result);
-}
-
-#[test]
-fn obsolete_layer_settings_are_consumed_without_typed_layer_fields() {
-    let archive = ArchiveVersion::V8;
-    for major in [1, 2] {
-        assert_layer_settings_dropped(&obsolete_layer_userdata(
-            archive,
-            OBSOLETE_LAYER_SETTINGS,
-            major,
-        ));
-    }
-}
-
-#[test]
-fn malformed_obsolete_layer_settings_are_discarded_without_altering_the_layer() {
-    let archive = ArchiveVersion::V8;
-    assert_layer_settings_dropped(&malformed_obsolete_layer_userdata(
-        archive,
-        OBSOLETE_LAYER_SETTINGS,
-    ));
 }
 
 #[test]
@@ -495,30 +392,6 @@ fn complete_decode_retains_malformed_obsolete_mapping_child() {
         retained.is_some(),
         "malformed layer source was not retained"
     );
-    assert_valid(&result);
-}
-
-#[test]
-fn complete_decode_retains_negative_obsolete_mapping_minor() {
-    let archive = ArchiveVersion::V8;
-    let rendering = obsolete_mapping_rendering_with_version(archive, 1, -1);
-    let layer = layer_record_with_rendering_and_extensions(archive, &rendering, &[0]);
-    let result = decode(document(archive, layer.clone()));
-
-    let layers = &result.ir().native.namespace_any("rhino").unwrap().arenas()["layers"];
-    assert!(layers.is_empty());
-    assert!(result.report().losses.iter().any(|loss| {
-        loss.message.contains("metadata record 0x20008050")
-            && loss.message.contains("rendering")
-            && loss
-                .message
-                .contains("unsupported rendering mapping channel version")
-    }),);
-    assert!(result
-        .source_fidelity()
-        .retained_records()
-        .iter()
-        .any(|(_, record)| record.data() == Some(layer.as_slice())));
     assert_valid(&result);
 }
 

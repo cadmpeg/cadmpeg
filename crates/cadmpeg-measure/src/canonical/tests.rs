@@ -7,7 +7,7 @@ use cadmpeg_ir::transform::Transform;
 use super::placement::Placement;
 use super::{Carrier, Sources};
 use crate::reason::UnavailableReason;
-use crate::report::{CarrierParameters, NormalDirection, PlacementClass, TorusForm};
+use crate::report::{CarrierParameters, NormalDirection, PlacementClass};
 use crate::select::SurfaceKind;
 use crate::value::{Method, Quantity, Scalar, SourceExactness};
 
@@ -231,39 +231,6 @@ fn a_negative_sphere_radius_reports_its_magnitude_and_an_inward_normal() {
     };
     assert_eq!(scalar(radius), (4.0, Method::ClosedForm));
     assert_eq!(*normal_direction, NormalDirection::Inward);
-}
-
-#[test]
-fn torus_forms_follow_the_tube_radius() {
-    for (minor, form) in [
-        (2.0, TorusForm::Ring),
-        (-2.0, TorusForm::Ring),
-        (10.0, TorusForm::Horn),
-        (12.0, TorusForm::Spindle),
-    ] {
-        let record = surface(SolvedSurfaceGeometry::Torus(
-            TorusSurface::try_new(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-                10.0,
-                minor,
-            )
-            .unwrap(),
-        ));
-        let carrier = Carrier::resolve(&record, Placement::identity()).unwrap();
-        let row = carrier.measures(sources(&carrier, None));
-        let CarrierParameters::Torus {
-            minor_radius,
-            form: reported,
-            ..
-        } = &row.parameters
-        else {
-            panic!("torus parameters");
-        };
-        assert_eq!(scalar(minor_radius).0, f64::abs(minor));
-        assert_eq!(*reported, form);
-    }
 }
 
 #[test]

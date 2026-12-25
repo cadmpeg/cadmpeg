@@ -76,14 +76,9 @@ const NAME_NODE_FLOOR: usize = 64 * MAX_NAME_NODES;
 
 struct Entity {
     name: TopoName,
-    /// The name without the features that changed the entity later.
     origin: TopoName,
-    /// The kind of the entity. `None` where the parts of the name have several.
     kind: Option<NameKind>,
-    /// The name leaves out a part of the stored name. Several entities can have
-    /// it.
     partial: bool,
-    /// The form of the stored name, or of a part of it, has an assumed reading.
     assumed: bool,
     nodes: usize,
     depth: usize,
@@ -91,24 +86,17 @@ struct Entity {
 
 #[derive(Clone)]
 struct Element {
-    /// The entity record of the sketch.
     sketch: u32,
-    /// The entity record of the element.
     entity: u32,
     pick: SketchPick,
 }
 
 enum Cell {
-    /// An element of a sketch. `None` where no sketch states it.
     Element(Option<Element>),
     Entity(Entity),
-    /// A plane of an axis system.
     Plane(FeatureId, PrincipalEntity),
-    /// A face that no feature makes, by the body that has it and its key.
     Unmade(u32, String),
-    /// The element that a record puts in place for a sweep.
     Placed(Rc<Cell>),
-    /// An entity whose stored name has no neutral form.
     Unnamed,
 }
 
@@ -123,7 +111,6 @@ impl Cell {
         }
     }
 
-    /// The cell as one whose name leaves out a part, where `partial`.
     fn leaving_out(self, partial: bool) -> Self {
         match self {
             Self::Entity(entity) => Self::Entity(Entity {
@@ -137,30 +124,21 @@ impl Cell {
 
 #[derive(PartialEq, Eq, Hash)]
 enum Identity {
-    /// The number of the origin.
     Origin(usize),
-    /// The body and the key of a face that no feature makes.
     Unmade(u32, String),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum State {
-    /// The state that enters the feature.
     Entering(u32),
     Current,
-    /// The state of a body feature in a report that does not tell which
-    /// solids a feature reads.
     Unread,
 }
 
 #[derive(Clone, Copy)]
 enum Shared {
-    /// Every matching member is an unassumed face with the name of this member.
     One(u32),
-    /// At least one matching member is not an unassumed face; holds the first
-    /// unassumed face member so a later disagreement becomes `Conflict`.
     Unusable(Option<u32>),
-    /// Two unassumed face members with the same origin have different names.
     Conflict,
 }
 
@@ -189,56 +167,34 @@ pub(super) struct Names<'r, 'a> {
     named: &'r NamedRecords<'a>,
     graph: &'a str,
     stated: Stated,
-    /// The elements of each sketch, by the number that a name has.
     elements: HashMap<(u32, i32), Element>,
-    /// The elements of all sketches by their entity record.
     recorded: HashMap<u32, Element>,
     /// The unique element of each projected, intersected, or offset sketch set.
     projected_sets: HashMap<u32, Element>,
     /// The unique feature whose `_FtrList` holds each `CATSHM_FeatForTopoStorage`.
     shm_owners: HashMap<u32, Option<u32>>,
     report: Option<Report<'r>>,
-    /// The stored solid of each body. `None` where the body has several.
     solids: HashMap<u32, Option<FeatureId>>,
-    /// The segments that store a report without a reading, or the reports
-    /// beside which no report is the part's one.
     unread: usize,
-    /// The cells of the report's members. `None` where a member has no name.
     cells: HashMap<u32, Option<Rc<Cell>>>,
-    /// The number of each origin of the report's members.
     origins: BTreeMap<TopoName, usize>,
-    /// The origin of each named member.
     origin_of: HashMap<u32, usize>,
-    /// The number of members that have each origin and no source with it.
     makers: HashMap<usize, usize>,
-    /// Whether each member of the report has a cell. `None` before a full walk.
     whole: Option<bool>,
-    /// The nodes that further cells of the report may have.
     room: usize,
-    /// The member of a body whose entering state each member of that body
-    /// reads: itself, or the first later member with a solid.
     entering: HashMap<u32, u32>,
-    /// The first body member whose records select each record.
     readers: HashMap<u32, u32>,
-    /// The faces of the current geometry with their tag and their member.
     current: Vec<(FaceId, u32, u32)>,
     faces: Option<Faces>,
-    /// Selections with a label that is not stated.
     unnamed: BTreeSet<String>,
-    /// Selections whose stored limits are not stated.
     limited: BTreeSet<String>,
-    /// Selections with a partial or an assumed name, and faces with a partial
-    /// name.
     assumed: BTreeSet<String>,
 }
 
 struct Report<'r> {
     stored: &'r NamingReport,
-    /// The entity of each result.
     entities: HashMap<u32, u32>,
-    /// The solids by their identity.
     solids: HashMap<u32, &'r ReportResult>,
-    /// The last solid of each feature.
     last: HashMap<u32, &'r ReportResult>,
 }
 
@@ -283,7 +239,6 @@ impl<'r> Report<'r> {
 
 struct Picked {
     selected: Selected,
-    /// The selection also stores the elements that limit it.
     limited: bool,
     assumed: bool,
 }
@@ -296,12 +251,9 @@ struct Side {
 enum Sides {
     Faces {
         names: BTreeSet<TopoName>,
-        /// The feature that makes all of them, where the state that the
-        /// selection reads lists none.
         maker: Option<FeatureId>,
         assumed: bool,
     },
-    /// Planes of one axis system.
     Planes(FeatureId, BTreeSet<PrincipalEntity>),
 }
 
@@ -562,9 +514,6 @@ impl<'r, 'a> Names<'r, 'a> {
         Ok(self.origin_of.get(&id).copied())
     }
 
-    /// The number of the origin of `label` in the report. A partial name has one
-    /// only where every member of the report is read and one member makes all
-    /// entities of the report with this name.
     fn origin_of_label(&mut self, label: &Entity) -> Result<Option<usize>, CodecError> {
         if label.partial && self.whole.is_none() {
             let members = self.report.iter().flat_map(|it| it.stored.members.keys());
@@ -1939,8 +1888,6 @@ fn sketched(element: Option<&Element>) -> Option<Generator> {
     }
 }
 
-/// The entity of `feature` that `element` generates. The name is partial where
-/// no element of a sketch is known.
 fn of_element(
     kind: NameKind,
     feature: &FeatureId,
@@ -2087,9 +2034,7 @@ fn mentioned(name: &TopoName) -> Vec<&FeatureId> {
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Kind {
-    /// A node of the next listed entity.
     Entity,
-    /// A face that the node's children merge into.
     Merged,
     /// A thickness face wrapper of a sheet-metal node, with key `0`, `1`, or `2`.
     Thickness,
@@ -2099,9 +2044,7 @@ enum Kind {
 struct Node<'t> {
     kind: Kind,
     key: Cow<'t, str>,
-    /// The nodes that this one derives from.
     children: Vec<usize>,
-    /// The place of the node in the order in which the nodes close.
     closed: usize,
 }
 

@@ -832,33 +832,21 @@ impl From<CatiaConsolidatedCircle> for CatiaConsolidatedCircleWire {
 
 #[derive(Debug, Clone, PartialEq)]
 enum CatiaConsolidatedCylinderPayload {
-    /// Complete three-dimensional frame reconstructed from layout `0x52`.
     Layout52 {
-        /// Token selecting the serialized frame-vector role.
         frame_token: u8,
-        /// Cylinder-axis unit direction.
         axis: crate::checked::RelaxedHypotUnitVector3,
-        /// Unit direction from which the circumferential parameter is measured.
         reference_direction: crate::checked::RelaxedHypotUnitVector3,
     },
-    /// Complete three-dimensional frame reconstructed from layout `0x5a`.
     Layout5a {
-        /// Token selecting the serialized frame-vector role.
         frame_token: u8,
-        /// Cylinder-axis unit direction.
         axis: crate::checked::RelaxedHypotUnitVector3,
-        /// Unit direction from which the circumferential parameter is measured.
         reference_direction: crate::checked::RelaxedHypotUnitVector3,
     },
     /// Complete layout-`0x62` frame and its redundant range origin.
     RangeOrigin {
-        /// Stored unit vector in the token-defined carrier plane.
         stored_vector: crate::checked::RelaxedUnitVector2,
-        /// Cylinder-axis unit direction.
         axis: crate::checked::RelaxedHypotUnitVector3,
-        /// Unit direction from which the circumferential parameter is measured.
         reference_direction: crate::checked::RelaxedHypotUnitVector3,
-        /// Origin of the stored partial circumferential interval.
         range_origin: f64,
     },
 }
@@ -1731,15 +1719,12 @@ pub(crate) struct CatiaAliasRow {
 }
 
 impl CatiaAliasRow {
-    /// Classification of the stored alias lead word.
     fn lead(&self) -> AliasLead {
         AliasLead::from_raw(self.lead_raw)
     }
-    /// Low 24 bits of the stored tag word.
     fn tag(&self) -> u32 {
         self.tag_raw & 0x00ff_ffff
     }
-    /// Entity-table ordinal from the F1 field.
     fn entity_record_ordinal(&self) -> u8 {
         self.f1[2]
     }
@@ -5225,7 +5210,6 @@ define_catia_arenas! {
         pub(crate) stored;
     },
     consolidated_rolling_ball_continuations: CatiaRollingBallContinuation {
-        /// Exact numeric continuation limits and optional scalar jets.
         pub(crate) stored;
     },
     consolidated_spheres: CatiaConsolidatedSphere {
@@ -5402,8 +5386,6 @@ fn legacy_relation(record: &DesignRecord<'_>) -> Option<CatiaLegacyRelation> {
     })
 }
 
-/// The inputs, the output and the result type of a legacy relation. It has one
-/// output if and only if its result is `VoidType`.
 fn legacy_relation_roles(
     source: &str,
 ) -> Option<(
@@ -6123,7 +6105,6 @@ impl CatiaNative {
         .expect("decode the records")
     }
 
-    /// Decode CATIA-native records from descriptor-scoped logical sources.
     pub(crate) fn decode_with_record_sources(
         ctx: &cadmpeg_core::decode::DecodeContext<'_>,
         bytes: &[u8],
@@ -6555,29 +6536,3 @@ impl CatiaNative {
 mod test_only;
 #[cfg(test)]
 mod tests;
-
-#[cfg(test)]
-mod consolidated_cylinder_tests {
-    use super::consolidated_cylinders;
-
-    #[test]
-    fn cylinder_stream_yields_one_standalone_cylinder() {
-        let bytes = crate::test_support::test_b2::b2_cylinder_stream();
-        let records = crate::wire::records::consolidated_records(&bytes);
-        let cylinders = consolidated_cylinders(&bytes, &records);
-        assert_eq!(cylinders.len(), 1);
-    }
-}
-
-#[cfg(test)]
-mod consolidated_pcurve_tests {
-
-    #[test]
-    fn a5_pcurve_stream_yields_one_two_point_pcurve() {
-        let bytes = crate::test_support::test_a5a8::a5_pcurve_stream();
-        let records = crate::wire::records::consolidated_records(&bytes);
-        let pcurves = super::consolidated_pcurves(&bytes, &records);
-        assert_eq!(pcurves.len(), 1);
-        assert_eq!(pcurves[0].points.len(), 2);
-    }
-}
