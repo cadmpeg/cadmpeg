@@ -200,8 +200,6 @@ pub(super) fn type_record(
     Ok(false)
 }
 
-/// Read the ACIS base extension separately from the shared entity fields.
-/// Later ACIS records also carry class-specific tails after those fields.
 pub(super) fn type_extended_record(
     ctx: &DecodeContext<'_>,
     head: &str,

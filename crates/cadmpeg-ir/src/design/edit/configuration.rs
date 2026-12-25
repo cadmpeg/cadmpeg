@@ -32,12 +32,8 @@ use crate::process::state::{ProcessBase, ProcessContent};
 use crate::CadIr;
 
 struct Exchange {
-    /// The current state's index in its scope.
     index: usize,
-    /// The outgoing extent.
     outgoing: State,
-    /// The incoming configuration's evaluation at the state's position, and
-    /// its resolved state.
     incoming: Option<(EvaluationId, ResolvedState)>,
 }
 

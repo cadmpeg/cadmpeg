@@ -180,7 +180,6 @@ pub(crate) fn parameters(
     super::parameters::project(ctx, ir, &selected, records, &BTreeSet::new(), losses)
 }
 
-/// Charges the design scope of `root` where the document has none yet.
 fn charge_scope(
     ctx: &DecodeContext<'_>,
     ir: &CadIr,
@@ -193,7 +192,6 @@ fn charge_scope(
     ctx.charge_entities(1, "project Inventor assembly design scope")
 }
 
-/// Charges a group of assembly records and the scope of `root` that lists it.
 fn charge_group(
     ctx: &DecodeContext<'_>,
     ir: &CadIr,

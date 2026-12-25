@@ -455,8 +455,6 @@ fn reports_feature_output_only_when_no_design_state_names_it() {
     assert!(losses[0].message.contains("members"));
 }
 
-/// A user work item datum states the inputs its label lists and its shown
-/// state; a coordinate system frame states neither.
 #[test]
 fn a_work_item_datum_states_its_inputs_and_shown_state() {
     use cadmpeg_ir::design::construction::InputReference;

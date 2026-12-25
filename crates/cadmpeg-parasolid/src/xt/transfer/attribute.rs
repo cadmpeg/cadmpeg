@@ -336,12 +336,8 @@ pub fn attach_attributes(
 }
 
 struct FieldRow {
-    /// Declared field index, absent for the class row of a record that
-    /// states no field value.
     field: Option<usize>,
-    /// Row name.
     name: String,
-    /// Field values.
     values: Vec<AttributeValue>,
 }
 
@@ -394,10 +390,6 @@ fn field_name(class_name: &str, class: Option<&AttributeClass>, index: usize) ->
     format!("field{index}")
 }
 
-/// The owner entity targets of one type-81 owner reference.
-///
-/// A compound body that the decomposition replaced yields one target per
-/// derived region body; every other resolvable owner yields one target.
 pub(crate) fn attribute_owner_targets(
     ir: &CadIr,
     positions: &TopologyPositions,
@@ -492,9 +484,7 @@ pub(crate) fn owner_target_for_kind(
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum MonikerOwner {
-    /// The row belongs to a body.
     Body,
-    /// The row belongs to a face.
     Face,
 }
 

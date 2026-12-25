@@ -88,9 +88,6 @@ fn a_formula_of_the_product_graph_transfers() {
     );
 }
 
-/// The input has a descriptor. The number after it is zero, or equal to the
-/// identity of the user's value 6, which transfers without a formula that reads
-/// it.
 #[test]
 fn a_formula_that_reads_a_parameter_of_another_document_is_counted() {
     for number in [0, 6] {

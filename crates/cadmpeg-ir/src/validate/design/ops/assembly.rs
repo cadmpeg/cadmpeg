@@ -1253,11 +1253,8 @@ fn container_chain<'a>(index: &DesignRecords<'a>, feature: &str) -> Option<Vec<(
 /// order (§5.3).
 #[derive(PartialEq, Eq)]
 enum CommonOrder {
-    /// It is ordered.
     Ordered(Ordering),
-    /// It is unordered, or the features have none.
     Unordered,
-    /// It states no order, or the containers above a feature are not known.
     Unknown,
 }
 

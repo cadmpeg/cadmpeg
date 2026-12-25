@@ -281,9 +281,6 @@ fn entity<'a>(
         .ok_or_else(|| refuse("missing pattern entity"))
 }
 
-/// Joins the points of each copy as the points of its seeds are joined, and
-/// those of the seeds as the points of a copy are: a copy moves its seeds as one
-/// body, so one joint states the other. Points that lie apart stay as they are.
 pub(super) fn join_copies(
     patterns: &[&SketchPattern<Planar>],
     map: &SketchEntityMap,
@@ -298,7 +295,6 @@ pub(super) fn join_copies(
         let ([x, y], [u, v]) = (points[a], points[b]);
         (x - u).hypot(y - v) <= POINT_AGREEMENT_MM && weld(welds, a, b)
     };
-    // A copy can be the seed of another pattern, so one join can ask for the next.
     let mut changed = true;
     while changed {
         changed = false;

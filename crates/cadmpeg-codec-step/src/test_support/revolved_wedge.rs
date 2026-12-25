@@ -16,16 +16,11 @@ use cadmpeg_test_support::model::{id, push_edge, push_vertex};
 
 pub(crate) type Meridian = [f64; 2];
 
-/// One piece of a profile that runs counterclockwise in `(rho, z)` around the
-/// material. Each piece starts where the previous one ends.
 #[derive(Clone, Copy)]
 pub(crate) enum Piece {
-    /// A line of constant `rho` or constant `z`, from its start to `to`.
-    Line { to: Meridian },
-    /// A circular arc about `center`, from its start to `to`.
-    /// `material_inside` states that the material lies inside the circle.
-    /// A concave arc gives a torus of negative minor radius, or a sphere of
-    /// negative radius when `center` lies on the axis.
+    Line {
+        to: Meridian,
+    },
     Arc {
         to: Meridian,
         center: Meridian,

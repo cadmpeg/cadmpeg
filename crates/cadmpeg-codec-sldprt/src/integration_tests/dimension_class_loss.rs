@@ -80,10 +80,7 @@ fn a_refused_sketch_dimension_reaches_the_decode_report() {
 
 #[derive(Clone, Copy)]
 enum LaneStream {
-    /// `Contents/Config-0-ResolvedFeatures`.
     ResolvedFeatures,
-    /// `Contents/Config-0`, which declares `sgSketch`, beside a
-    /// `ResolvedFeatures` stream that holds no dimension.
     Configuration,
 }
 

@@ -48,10 +48,8 @@ pub(super) fn proxy_class(proxy: &PropertyRecord) -> Option<Class<'_>> {
 
 pub(super) struct Graph<'a> {
     pub(super) names: Names<'a>,
-    /// The properties of each object, by the object's id.
     properties: HashMap<&'a str, Vec<&'a PropertyRecord>>,
     entries: HashMap<&'a str, &'a EntryRecord<'a>>,
-    /// The feature or container of each object, by the object's key.
     design: HashMap<String, NativeOwner>,
 }
 

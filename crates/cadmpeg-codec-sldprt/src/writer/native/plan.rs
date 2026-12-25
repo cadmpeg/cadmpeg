@@ -63,16 +63,13 @@ pub(in crate::writer) struct Plan<'a> {
     pub(in crate::writer) features: Vec<Feature>,
     pub(in crate::writer) configuration: String,
     pub(in crate::writer) stale: bool,
-    /// Each feature of the root scope, in its order.
     rows: Vec<Row<'a>>,
     losses: Losses<'a>,
 }
 
 struct Row<'a> {
     feature: &'a DesignFeature,
-    /// The name of the feature in the tree, where the tree writes it.
     name: Option<String>,
-    /// Whether the geometry of the design holds a result of the feature.
     held: bool,
 }
 
@@ -395,13 +392,9 @@ fn states_in_force(
 
 struct Step<'a> {
     feature: &'a DesignFeature,
-    /// What the active configuration states of the feature.
     state: ConfiguredFeature,
-    /// Whether the design states no place for the feature among the others.
     unordered: bool,
-    /// Whether the feature lies after a stated rollback.
     rolled_back: bool,
-    /// Why the tree writes no feature at the place.
     barred: Option<&'static str>,
 }
 
@@ -505,9 +498,7 @@ fn bar(container: &Container, member: usize) -> Option<&'static str> {
 
 #[derive(Clone, Copy)]
 enum State {
-    /// The current geometry is that state.
     Current,
-    /// No statement ties the current geometry to it.
     Unstated,
 }
 
@@ -594,8 +585,6 @@ fn extrudable<'s, 'a>(
     Ok((sketch, state))
 }
 
-/// The written sketch that `extrude` picks: its picks take the faces that a
-/// pick of the sketch takes.
 fn whole_sketch<'s, 'a>(
     ir: &CadIr,
     extrude: &Extrude,
@@ -649,8 +638,6 @@ fn depth(ir: &CadIr, extrude: &Extrude) -> Result<f64, String> {
     Ok(depth)
 }
 
-/// Whether a blind extrusion of positive depth runs against its sketch's
-/// normal, which the default plane of the written sketch fixes.
 fn against(ir: &CadIr, extrude: &Extrude, sketch: &DesignSketch) -> Result<bool, String> {
     let (_, against) = blind(extrude)?;
     let reversed = extrude
@@ -674,15 +661,10 @@ fn resolve<T: Clone + serde::de::DeserializeOwned>(
 
 #[derive(Default)]
 struct Losses<'a> {
-    /// The design records the tree writes, or whose loss names them.
     written: BTreeSet<&'a str>,
-    /// The features the tree does not write, each with why.
     features: Vec<(&'a FeatureId, String)>,
-    /// The constraints written sketches leave out, each with why.
     constraints: Vec<String>,
-    /// The fields of written records the tree does not hold.
     fields: Vec<String>,
-    /// The written features whose state the design does not state.
     missing: Vec<&'a str>,
     flattened: BTreeSet<&'a str>,
     renamed: BTreeSet<String>,

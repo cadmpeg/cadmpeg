@@ -425,10 +425,6 @@ fn linked_component_binding(
     Some((component_record_index, context_uuid, uuid_offset))
 }
 
-/// Component naming spaces decoded from one document, with the count of
-/// registered component entities that bind no context UUID in this document.
-/// A component registered locally whose binding lives in another document
-/// stays unbound; its occurrences stay unplaced downstream.
 #[derive(Debug)]
 pub(crate) struct DecodedComponentNamingSpaces {
     pub(crate) spaces: Vec<DesignComponentNamingSpace>,
@@ -694,10 +690,7 @@ pub(crate) const ASSET_SETTINGS_TYPE_GUID: &str = "23FD63FB-4EBE-4c85-A42B-5D980
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum AssetSettingsRegistration {
-    /// The one type-table row of `AssetSettings` registers one record.
     Record(u32),
-    /// The stream has no type table, or no row of `AssetSettings` that
-    /// registers one record.
     Unregistered,
 }
 
@@ -770,12 +763,6 @@ pub(crate) fn collect_cached_design_primary_frames(
         .map(|(_, cached)| cached)
 }
 
-/// Resolve every live sibling record from the primary index. The primary
-/// header must repeat the indexed entity ID and select a type-table row that
-/// registers that entity. A secondary entry supplies the exact end of the
-/// primary class-member sequence and must point to a nested header for the same
-/// entity.
-/// The prerequisite pass reports unread bounded headers once.
 pub(super) fn design_primary_frames<'a>(
     bytes: &[u8],
     meta: &'a crate::metastream::MetaStream,
@@ -825,9 +812,6 @@ pub(super) fn scan_design_primary_frames<'a>(
         .collect()
 }
 
-/// Resolve the frames as `design_primary_frames` does, and give up each frame
-/// whose header is unread. A caller that discards `given_up` leaves the
-/// give-up to the prerequisite pass, which gives up each frame once.
 fn collect_design_primary_frames_with_cache<'a>(
     bytes: &[u8],
     meta: &'a crate::metastream::MetaStream,
@@ -1068,9 +1052,6 @@ pub(super) fn typed_primary_frames_from<'a>(
     Ok(frames)
 }
 
-/// Locate the unique indexed header frame for `record_index` whose class tag
-/// resolves in `meta_types` to `expected_guid` at a version that `accepts`
-/// takes; also returns that version.
 pub(crate) fn unique_typed_frame_where(
     offsets: &IndexedRecordOffsets,
     meta_types: &[(String, u32)],
@@ -1099,7 +1080,6 @@ pub(crate) fn unique_typed_frame_where(
     found
 }
 
-/// The types that the `MetaStream` sibling of `bulk_entry_name` declares.
 pub(crate) fn bulk_stream_types<'a, 'b>(
     types: &'a [SegmentType],
     bulk_entry_name: &'b str,
@@ -1225,10 +1205,6 @@ pub(crate) fn stream_types_by_entity<'a>(
 const ORIGIN_AXIS_TYPE_GUID: &str = "19031004-3AB6-4D13-ABBF-C51EE214688D";
 const ORIGIN_PLANE_TYPE_GUID: &str = "8D424E29-DE23-4B1F-A3AD-84C52A497D1A";
 
-/// The Design Geometry origin axis or plane that a stored identity names.
-///
-/// One origin stores six consecutive entities: three of the axis type, then
-/// three of the plane type. The returned ordinal selects X, Y, Z or XY, XZ, YZ.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum OriginEntity {
     Axis(usize),
@@ -1245,12 +1221,8 @@ enum OriginRole {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum OriginClassification {
-    /// The identity is a member of one complete origin run.
     Origin(OriginEntity),
-    /// The table rules out every origin run that could hold the identity.
     NotOrigin,
-    /// The table has no complete origin run, or an incomplete run can still
-    /// hold the identity. A selection with this class stays unresolved.
     Unknown,
 }
 
@@ -1469,11 +1441,6 @@ pub(crate) fn sole_origin(types: &[SegmentType], stream: &str) -> HashMap<u64, O
     })
 }
 
-/// The origin entities of each component in a multi-component stream, keyed by
-/// the lowercased component context UUID. Requires every component naming space
-/// in `spaces` and every complete origin run in `types` to match in count and
-/// strictly interleave (`component_i < origin_i` and `origin_i + 5 < component_{i+1}`),
-/// with distinct component indices and context UUIDs.
 pub(crate) fn component_origins(
     types: &[SegmentType],
     stream: &str,

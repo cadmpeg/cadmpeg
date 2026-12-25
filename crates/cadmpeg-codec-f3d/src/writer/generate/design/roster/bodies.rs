@@ -328,18 +328,14 @@ enum Side {
 
 struct Reference<'g> {
     record: u32,
-    /// The body-presentation property and the other body-reference record
-    /// of the body; `None` in the presentation-owner form.
     property: Option<(&'static str, u32)>,
     owner: u32,
-    /// The record's Scene node.
     scene: u32,
     guid: &'g str,
     mass_guid: String,
     accuracy: f64,
     sheet: bool,
     ordinal: u32,
-    /// Whether it is a design body-reference record.
     design: bool,
 }
 

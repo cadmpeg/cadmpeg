@@ -346,12 +346,8 @@ struct Projection<'a> {
     parameters: Vec<ParameterId>,
     sketches: BTreeMap<usize, SketchId>,
     scope: ProductDefinitionId,
-    /// The faces that the topology signatures select, where the part stores
-    /// them.
     selections: Option<Selections>,
     stored: StoredShapes,
-    /// What the blend of each variable fillet proves, or why it proves
-    /// nothing, by the position of the fillet.
     radii: BTreeMap<usize, Result<Radius, &'static str>>,
 }
 

@@ -400,10 +400,7 @@ fn valid_pattern_index(
 }
 
 pub(super) struct LayoutCoordinates<'a> {
-    /// One per run, in index order.
     coordinates: Vec<Coordinate<'a>>,
-    /// The position of the first coordinate of each two-run `Linear` with a
-    /// literal `seed_only: true`.
     seed_only: Vec<usize>,
 }
 
@@ -433,10 +430,7 @@ impl LayoutCoordinates<'_> {
 }
 
 enum Coordinate<'a> {
-    /// Every value from the first to the second, both included; `None`
-    /// bounds nothing on its side.
     Range(Option<i64>, Option<i64>),
-    /// A row's `instance` of a table.
     Row(&'a DimensionTable),
 }
 

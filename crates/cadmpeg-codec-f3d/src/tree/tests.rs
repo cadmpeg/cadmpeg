@@ -288,7 +288,6 @@ fn a_scope_does_not_merge_two_placements_that_fold_to_one_occurrence() {
         && loss.message.contains(&scopes[0].id)));
 }
 
-/// A joint whose second operand is `selected`.
 fn bolt_joint(selected: &str, path: &[&str]) -> Vec<ScopeJoint> {
     let mut bolt = Operand::occurrence(occurrence_id(selected), "bolt".to_owned(), Vec::new());
     if let OperandContainer::Occurrence {
@@ -808,7 +807,6 @@ fn owner_records_end_at_the_first_owner_without_a_record() {
     );
     assert_eq!(owners(&occurrences, Some(0), &["b"]), ("b".into(), true));
     assert_eq!(owners(&occurrences, Some(1), &[]), (String::new(), true));
-    // The occurrence of the root component has no native record.
     assert_eq!(owners(&occurrences, None, &["b"]), ("b".into(), true));
     assert_eq!(owners(&occurrences, None, &["a"]), (String::new(), false));
 

@@ -212,7 +212,6 @@ fn every_capacity_field_is_cut_at_a_character_boundary() {
     }
 }
 
-/// The document `configuration` at `index` as `plan` writes it.
 fn written_by(
     plan: &super::Plan,
     index: usize,
@@ -226,7 +225,6 @@ fn written_by(
     .unwrap()
 }
 
-/// `document` with the stated active row `row_id` of table `table_id`.
 fn stating(mut document: DesignConfiguration, table_id: &str, row_id: &str) -> DesignConfiguration {
     document
         .set_active_row(DesignConfigurationActiveRow {

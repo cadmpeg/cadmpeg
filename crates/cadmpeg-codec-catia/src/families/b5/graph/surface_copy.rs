@@ -24,9 +24,7 @@ pub(in crate::families) struct SurfaceCopy {
 
 #[derive(Debug, Clone, PartialEq)]
 pub(in crate::families) enum CopiedBase {
-    /// The object id of a surface record.
     Surface(u32),
-    /// The ruled surface over the guide that a copy maps.
     Ruled(Box<NurbsSurface>),
 }
 

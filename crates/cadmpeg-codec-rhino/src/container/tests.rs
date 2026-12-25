@@ -109,8 +109,6 @@ pub(crate) fn scans_metadata_tables_and_reports_offsets() {
     );
 }
 
-/// A version `version` document with empty tables decodes to an empty document
-/// at container depth.
 #[track_caller]
 fn assert_container_only_is_empty(version: &str) {
     let archive = parse_header(&header(version))

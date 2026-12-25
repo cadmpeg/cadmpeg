@@ -252,7 +252,6 @@ fn a_part_that_is_not_written_is_charged() {
     }
 }
 
-/// A semantic annotation that is marked, and one whose visibility is stated.
 #[test]
 fn a_mark_and_a_visibility_are_charged() {
     let definition = cadmpeg_core::json!({"kind": "datum", "identification": "A"});

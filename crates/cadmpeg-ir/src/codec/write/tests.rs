@@ -597,8 +597,6 @@ fn coverage_losses(ir: &CadIr, coverage: ArenaCoverage) -> Vec<crate::report::lo
         .clone()
 }
 
-/// An omitted sketch arena of the design home is charged as an omitted
-/// parametric record, and a written one is not.
 #[test]
 fn an_omitted_design_sketch_arena_is_charged() {
     use crate::design::evaluation::EvaluationStatus;
@@ -1185,7 +1183,6 @@ fn the_wrapper_charges_each_carried_error_of_the_validation() {
     assert!(rejection.loss().message.contains("error"));
 }
 
-/// A writer that enters one nesting level.
 struct NestingEncoder;
 
 impl EncoderBackend for NestingEncoder {

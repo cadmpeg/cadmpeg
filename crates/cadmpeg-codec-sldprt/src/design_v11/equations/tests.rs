@@ -96,8 +96,6 @@ fn relations(lines: &[&str]) -> Vec<Relation> {
         .collect()
 }
 
-/// The declarations of the classes a relation's sides hold, which the first
-/// relation of a stream declares and later ones repeat by token.
 const DIMENSION_DECLARATION: &[u8] = b"\xff\xff\x01\x00\x10\x00moRelDimension_c";
 const WRAPPER_DECLARATION: &[u8] = b"\xff\xff\x01\x00\x11\x00moDimRefWrapper_c";
 const OPERATOR_DECLARATION: &[u8] = b"\xff\xff\x01\x00\x0f\x00moRelOperator_c";
@@ -108,12 +106,8 @@ const HANDLE_TOKEN: u16 = 0x8113;
 const EXPRESSION_SIDE_TOKEN: u16 = 0x8107;
 
 enum Token<'a> {
-    /// An operator or a number: its text and kind word.
     Plain(&'a str, u32),
-    /// A dimension reference: its name and stored value.
     Dimension(&'a str, f64),
-    /// A global-variable reference: its name and its evaluated number as
-    /// text. It declares its classes, so a stream holds one.
     Global(&'a str, &'a str),
 }
 
@@ -1087,8 +1081,6 @@ fn the_manager_types_a_dimension_of_unread_kind_as_the_length_it_stores() {
     ));
 }
 
-/// The relation of a line that assigns a global variable: its sides hold no
-/// token.
 fn unstored() -> Vec<u8> {
     vec![0, 0]
 }

@@ -122,8 +122,6 @@ impl Space for Spatial {
 
 struct Entities<'a, S: Space> {
     by_id: BTreeMap<&'a str, &'a SketchEntity<S>>,
-    /// Each (of, role) pair, by the role's spelling, with the role and the
-    /// entities that hold it.
     roles: BTreeMap<(&'a str, String), (&'a DefiningRole, Vec<&'a str>)>,
 }
 

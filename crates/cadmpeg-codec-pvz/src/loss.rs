@@ -22,50 +22,35 @@ const NAMESPACE: LossNamespace<'static> = cadmpeg_ir::loss_namespace!("pvz");
 cadmpeg_ir::loss_codes! {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) enum PvzLossCode {
-    /// The structure member carries no signature of a declared dialect row.
     SourceDialectUnverified,
     /// The ZIP central directory was unreadable and members were recovered
     /// from local headers.
     ContainerDirectoryRecovered,
-    /// A structure-member stream of an undefined type was not decoded.
     StructureStreamUndecoded,
-    /// Structure elements outside the decoded model were not transferred.
     StructureElementUndecoded,
     /// Bytes after a typed definition's name (PVZ-04) were not transferred.
     StructureDefinitionAttributes,
     /// Placement flags and occurrence extension bytes (PVZ-05) were not
     /// transferred.
     StructureOccurrenceAttributes,
-    /// An occurrence with an undefined placement encoding was not placed.
     StructureOccurrenceUndecoded,
-    /// Geometry-element bounds were not transferred.
     StructureBoundsNotTransferred,
     /// Bytes after a typed property's value (PVZ-09) were not transferred.
     StructurePropertyAttributes,
-    /// The definitions do not have exactly one root.
     StructureRootAmbiguous,
-    /// A placement basis is not a uniformly scaled rotation; the placement
-    /// was kept as a general affine transform.
     StructurePlacementNotSimilarity,
-    /// A placement holds non-finite values, so its occurrence states none.
     StructurePlacementInvalid,
-    /// A geometry element names a member that the package does not hold.
     GeometryMemberMissing,
-    /// A geometry member that no definition names was not transferred.
     GeometryMemberUnreferenced,
-    /// A geometry-member stream was not decoded.
     GeometryStreamUndecoded,
     /// The OL preamble block (PVZ-11) was not transferred.
     GeometryPreambleUndecoded,
     /// Attribute-stream records outside the appearance records (PVZ-13) were
     /// not transferred.
     AttributeRecordsUndecoded,
-    /// An appearance definition or reference did not resolve.
     AttributeAppearanceUnresolved,
     /// Appearance-reference tails (PVZ-12) were not transferred.
     AttributeAppearanceTail,
-    /// An appearance colour or shading value outside its range was not
-    /// transferred.
     AttributeAppearanceColorRejected,
     /// Patch-header face references, flags, and references (PVZ-14) were not
     /// transferred.
@@ -75,39 +60,19 @@ pub(crate) enum PvzLossCode {
     TessellationRecordsUndecoded,
     /// Vertex texture coordinates (PVZ-17) were not transferred.
     TessellationTextureCoordinates,
-    /// Decoded edge tessellation was not transferred.
     TessellationEdgesNotTransferred,
-    /// Exact-stream records with a frame and no settled meaning were not
-    /// transferred.
     ExactRecordUninterpreted,
-    /// A face carrier has no neutral surface form.
     ExactSurfaceUntyped,
-    /// An analytic face carrier was written as its embedded B-spline.
     ExactSurfaceAsBspline,
-    /// An edge curve has no neutral curve form; the edge has no carrier.
     ExactCurveUntyped,
-    /// A coedge pcurve has no neutral pcurve form or domain.
     ExactPcurveUntransferred,
-    /// Secondary pcurves of analytic faces lie in the embedded B-spline
-    /// domain and were not written onto the analytic carrier.
     ExactSecondaryPcurveOmitted,
-    /// Coedge pcurve images miss their edge-curve ends by more than the
-    /// endpoint tolerance; the face tolerance admits the measured residual.
     ExactEndpointMismatch,
-    /// A loop does not close, or a loop junction joins no vertex.
     ExactLoopOpen,
-    /// A face side came from a gauge, not from an outward test.
     ExactFaceSideGauge,
-    /// A derived search ran out of work: a face kept one unclassified region,
-    /// or coincident edge records stayed unpaired.
     ExactTopologyWorkExhausted,
-    /// Two edge records that one model edge stores once per use were written
-    /// as one neutral edge on the curve of the first record.
     ExactEdgeUsesMerged,
-    /// A face record with no loop bounds no region and was not transferred.
     ExactFaceUnboundedOmitted,
-    /// A coedge on a collapsed singular edge away from a chart singularity was
-    /// left out of its loop.
     ExactCoedgeDegenerateOmitted,
 }
 }

@@ -68,8 +68,6 @@ pub(super) fn transfer_assembly_members(
     let mut unplaced = Vec::new();
     let mut identifiers = BTreeSet::new();
     for member in components.members() {
-        // The component identifier, with the row's offset where an earlier
-        // row stores the same one.
         let key = if identifiers.insert(member.id) {
             format!("member-{}", member.id)
         } else {

@@ -1083,8 +1083,6 @@ fn invalid_edge_tolerance_has_a_loss_and_retains_its_source_record() {
     }
 }
 
-/// A support side without a neutral surface and a blend whose native fields
-/// have no neutral place are losses of the document.
 #[test]
 fn constructions_with_native_fields_have_sat_loss_codes() {
     let mut graph = cadmpeg_asm::brep::AsmBrep::default();

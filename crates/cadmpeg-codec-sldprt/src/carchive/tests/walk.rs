@@ -117,9 +117,6 @@ fn a_restored_snapshot_rolls_back_the_map_counter_and_records() {
     });
 }
 
-/// A class map that ends at the count of the `ResolvedFeatures` stream and
-/// places `moThing_c` one index above `moFirst_c`, closer than a declaration
-/// allows, is unconfirmed. One that ends at another count gives no map.
 #[test]
 fn a_configuration_map_that_only_matches_the_count_is_unconfirmed() {
     let tag = |index: u16| (0x8000 | index).to_le_bytes();
@@ -157,12 +154,10 @@ fn a_configuration_map_that_only_matches_the_count_is_unconfirmed() {
     assert_eq!(map(13).err(), Some(12));
 }
 
-/// The map index of the class the jump tests tag, and the counter they start at.
 const TAGGED_INDEX: u16 = 9;
 
 const START_COUNTER: u32 = 31;
 
-/// A reader at 0 of `bytes` that knows one class, `mxTagged_c`, at [`TAGGED_INDEX`].
 fn jump_reader<'b>(ctx: &'b DecodeContext<'b>, bytes: &'b [u8]) -> Reader<'b> {
     let known = HashMap::from([(
         u32::from(TAGGED_INDEX),
@@ -175,7 +170,6 @@ fn tagged_word() -> [u8; 2] {
     (0x8000 | TAGGED_INDEX).to_le_bytes()
 }
 
-/// A speculative read that a rule undoes leaves no record that the walk passed over bytes.
 #[test]
 fn a_snapshot_restores_whether_the_walk_passed_over_bytes() {
     let mut bytes = declaration("mxAhead_c");
@@ -191,8 +185,6 @@ fn a_snapshot_restores_whether_the_walk_passed_over_bytes() {
     assert!(!reader.jumped, "a read that was undone passed over nothing");
 }
 
-/// The map index the declaration of the passing tests takes, and the count the
-/// stream opens with.
 const DECLARED_INDEX: u16 = 40;
 
 #[test]

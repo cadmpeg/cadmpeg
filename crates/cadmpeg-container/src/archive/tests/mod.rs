@@ -206,7 +206,6 @@ fn descriptor_crc_equal_to_optional_signature_keeps_unsigned_layout() {
     );
 }
 
-/// DEFLATE `plain` the way a ZIP writer would: raw deflate, no zlib wrapper.
 fn deflate(plain: &[u8]) -> Vec<u8> {
     let mut encoder =
         flate2::write::DeflateEncoder::new(Vec::new(), flate2::Compression::default());

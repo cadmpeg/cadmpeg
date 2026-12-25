@@ -43,42 +43,28 @@ const DOCUMENT_EXTENSIONS: [&str; 4] = [".catpart", ".catproduct", ".catshape", 
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ProductAdmission {
-    /// The document states no product structure that this decode reads.
     NotTransferred,
-    /// The root product and the instances below it were transferred.
     Transferred(ProductLosses),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct ProductLosses {
     placements: PlacementLosses,
-    /// At least one stored component instance was not transferred.
     unread_instances: bool,
-    /// At least one instance names its component by an unread link.
     unread_components: bool,
-    /// At least one component takes the part number its instance recorded.
     recorded_part_number: bool,
-    /// Components whose path is the first of several stored filenames.
     assumed_paths: u64,
-    /// Instances that state that they, or their entries in the bill of
-    /// materials, are not active.
     inactive: u64,
     connections: ConnectionLosses,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 struct ConnectionLosses {
-    /// Stored constraints between components that were not transferred.
     unread: u64,
-    /// Connections that hold the inputs of an assembly feature.
     feature_inputs: u64,
-    /// Transferred constraints with an unread attribute.
     unread_attributes: u64,
-    /// Transferred constraints with an assumed relation.
     assumed_kinds: u64,
-    /// Elements whose stored geometry has no reading.
     unread_geometry: u64,
-    /// Faces without a stored side.
     assumed_senses: u64,
 }
 
@@ -148,14 +134,9 @@ impl ConnectionLosses {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct PlacementLosses {
-    /// At least one transferred instance has no placement.
     unread: bool,
-    /// At least one transferred instance stores no position and takes the frame
-    /// of its assembly.
     assumed: bool,
-    /// Positions of instances inside the component of another instance.
     contextual: u64,
-    /// Instances inside a component with a state that no override holds.
     unread_contextual: u64,
 }
 
@@ -424,7 +405,6 @@ pub(crate) struct ColorTarget {
 pub(crate) struct ColorTargets<'s> {
     graph: &'s str,
     targets: HashMap<u32, ColorTarget>,
-    /// The instances inside a component of another document.
     inner: HashSet<u32>,
 }
 
@@ -706,19 +686,11 @@ fn document_id(link: &DocumentLink) -> String {
     format!("{document}-{:08x}", link.time)
 }
 
-/// The stored filename of a component.
 struct LinkedPath<'a> {
     name: &'a str,
-    /// Other stored filenames fit the component as well.
     assumed: bool,
 }
 
-/// The stored filename whose stem equals the stem of `part_number`.
-///
-/// Of different filenames with that stem, the path is the one that gives the
-/// kind that the component states, or without a stated kind the one that gives
-/// a kind at all. Where this selects no single filename, the first one is
-/// assumed. The file's own save-time name is never the path of a component.
 fn linked_path<'a>(
     part_number: &'a str,
     stated_kind: Option<ProductDefinitionKind>,
@@ -772,7 +744,6 @@ fn definition_kind(filename: &str) -> Option<ProductDefinitionKind> {
     }
 }
 
-/// The last component of a path, in lower case.
 fn file_name(path: &str) -> String {
     path.rsplit(['/', '\\'])
         .next()

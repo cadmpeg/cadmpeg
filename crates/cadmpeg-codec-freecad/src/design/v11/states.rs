@@ -103,36 +103,24 @@ macro_rules! with_arenas {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Home {
-    /// A definition lists one of its bodies: it stays in the geometry.
     Listed,
-    /// The `Tip`'s shape where the current state of Body `.0` holds no body:
-    /// it is that current state.
     Current(usize),
-    /// The state after member `member` of Body `body`.
     State { body: usize, member: usize },
-    /// The tool body of a feature.
     Tool(FeatureId),
-    /// No typed record: the object's native record keeps it.
     Native,
 }
 
 struct BodyStates {
     members: Vec<FeatureId>,
-    /// The index of its current state in the scope's `current`. `None` for a
-    /// flat pattern, which is no part of the current model.
     current: Option<usize>,
-    /// The member at whose position that current state is, the `Tip`.
     tip: Option<usize>,
 }
 
 struct Design {
     scope: ProductDefinitionId,
     bodies: Vec<BodyStates>,
-    /// Each Body member's Body and position.
     member_of: HashMap<FeatureId, (usize, usize)>,
     no_tool_body: HashSet<FeatureId>,
-    /// The feature of each object the design states one for. An object with a
-    /// derived unfold stores the shape after that unfold.
     feature_of: HashMap<String, FeatureId>,
 }
 
@@ -1298,10 +1286,8 @@ fn append_carriers(topology: &mut Topology, mut extra: Topology) {
 struct Snapshot {
     records: Topology,
     removed: Vec<RecordRef>,
-    /// Each body's id in the payload and in the state, in body order.
     renamed: Vec<(String, String)>,
     selection_ids: Vec<(String, String)>,
-    /// Each face, edge, and vertex's id in the payload and in the state.
     bound_ids: Vec<(String, String)>,
     id_map: IdMap,
     resolved: Resolved,
@@ -1398,7 +1384,6 @@ struct Restate<'s, 'c> {
     identities: IdentityMap<'s>,
     in_state: &'s (dyn Fn(&str) -> String + Sync),
     owners: &'s [Owners; 2],
-    /// The base records that no row shares or replaces.
     removed: Vec<RecordRef>,
 }
 

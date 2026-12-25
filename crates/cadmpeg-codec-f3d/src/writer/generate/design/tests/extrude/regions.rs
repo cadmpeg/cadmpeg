@@ -228,7 +228,6 @@ fn a_rolled_back_extrude_holds_its_picked_region_only() {
     assert!(missing.contains(SEVERAL), "{missing}");
 }
 
-/// A parabola about `center` that `regions` does not read.
 fn parabola(center: (f64, f64)) -> PlanarCurve {
     PlanarCurve::Parabola {
         vertex: point2(center.0, center.1),

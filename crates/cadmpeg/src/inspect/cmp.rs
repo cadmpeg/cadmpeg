@@ -152,7 +152,6 @@ fn push_runs(out: &mut String, indent: &str, summary: &DiffSummary) -> std::fmt:
     Ok(())
 }
 
-/// Hex windows of `context` bytes of both inputs around `first`.
 fn push_context(out: &mut String, a: &[u8], b: &[u8], first: u64, context: u64) -> Result<()> {
     let start = first - (context / 2).min(first);
     writeln!(out, "a @ 0x{start:x}:")?;
@@ -182,11 +181,8 @@ struct Member<'a> {
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum MemberKind {
-    /// ZIP entry, including a directory entry.
     Entry,
-    /// CFB stream.
     Stream,
-    /// CFB storage other than the root.
     Storage,
 }
 
@@ -218,7 +214,6 @@ struct Changed {
     sha256_a: Option<String>,
     sha256_b: Option<String>,
     summary: DiffSummary,
-    /// Hex windows of both payloads around the first difference.
     context: Option<String>,
 }
 
@@ -791,7 +786,6 @@ mod tests {
         );
     }
 
-    /// Adds an empty `Notes` storage as the left sibling of `Payload`.
     fn cfb_with_notes_storage() -> Vec<u8> {
         cfb_with_notes_entry(1)
     }

@@ -27,15 +27,11 @@ use super::sketch_ids::sketch_feature_id;
 use super::sketch_transfer::constraints::reconcile_constraint_parameter_reference;
 use super::uniqueness::exactly_one;
 
-/// The stored record that gives a model surface.
 #[derive(Clone, Copy)]
 pub(super) struct SurfaceRecord<'a> {
-    /// The section that holds the record.
     pub(super) section: &'a str,
     pub(super) offset: usize,
-    /// What the annotation calls the record.
     pub(super) tag: &'a str,
-    /// The identity of the surface in the file.
     pub(super) object: std::fmt::Arguments<'a>,
 }
 
@@ -258,8 +254,6 @@ impl SourceUnitCarriers {
         Ok(())
     }
 
-    /// Adds the model surface that one stored record gives, with its source
-    /// annotation and its source object. The caller skips an id that exists.
     pub(super) fn admit_row_surface(
         &mut self,
         ctx: &DecodeContext<'_>,

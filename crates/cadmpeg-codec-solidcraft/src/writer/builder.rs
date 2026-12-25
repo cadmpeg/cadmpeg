@@ -58,9 +58,7 @@ const DEFAULT_NAME: &str = "Design";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Encoding {
-    /// A version 1 container.
     Container,
-    /// A plain JSON document.
     Json,
 }
 
@@ -710,7 +708,6 @@ type GeneratedDocument = (
 struct FeatureWrite<'a> {
     start: usize,
     omitted: BTreeSet<FeatureId>,
-    /// The members of `omitted` that suppressed occurrences leave out.
     suppressed: BTreeSet<FeatureId>,
     independent: Option<IndependentResults<'a>>,
     failed_at: &'a std::cell::Cell<usize>,

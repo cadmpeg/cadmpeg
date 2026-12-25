@@ -109,9 +109,7 @@ pub(crate) enum FormatKind {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum OutputPhysics {
-    /// Text output.
     Text,
-    /// A binary container.
     #[cfg(any(
         feature = "fcstd",
         feature = "f3d",

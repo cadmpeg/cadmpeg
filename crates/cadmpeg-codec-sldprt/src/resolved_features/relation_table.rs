@@ -69,7 +69,6 @@ pub(crate) enum HandleTag {
     Class(u16),
     /// `ff 7f` and a `u32` class index.
     Wide(u32),
-    /// An inline declaration of the named class.
     Declared(String),
 }
 
@@ -254,14 +253,6 @@ fn rows_between(payload: &[u8], start: usize, end: usize) -> Vec<RelationRow> {
     rows
 }
 
-/// Every sketch block of a lane, with the relation rows that follow it.
-///
-/// Arrays chain while each record's count field names a run of records that
-/// stays inside the marker list; a point array starts a new sketch, and every
-/// later array of the chain (of any kind) belongs to it. A sketch's rows are
-/// read from after its last record to the next marker record of the lane: a
-/// block this reading does not segment must not lend its rows to the sketch
-/// before it.
 pub(crate) fn lane_tables(payload: &[u8]) -> Vec<SketchTable> {
     let markers = marker_offsets(payload);
     let mut sketches: Vec<SketchTable> = Vec::new();
@@ -764,9 +755,6 @@ impl Tolerance for SolvedRow {
     }
 }
 
-/// Whether the IR geometry satisfies a typed definition: a row whose operands
-/// resolved into the wrong records, or whose stored solution does not hold it,
-/// stays native rather than becoming a constraint the IR contradicts.
 fn holds(
     definition: &SketchConstraintDefinitionInput,
     entities: &HashMap<&SketchEntityId, &SketchEntity>,

@@ -60,9 +60,6 @@ pub(super) fn with_circles<'a>(
     planned
 }
 
-/// Two loops whose boundaries cross or touch bound a region whose boundary
-/// is no loop of whole curves, so "Profile with circular holes" does not
-/// describe it.
 #[test]
 fn loops_that_cross_or_touch_are_refused() {
     const MEET: &str = "loops of its profile meet";

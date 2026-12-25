@@ -137,9 +137,6 @@ fn red() -> Option<Color> {
     Color::new(1.0, 0.0, 0.0, 1.0)
 }
 
-/// The entries of two bodies name two appearances by tokens that differ in
-/// letter case alone. The face takes the one of its own body, and no colour of
-/// the other entry.
 #[test]
 fn an_own_entry_holds_over_one_whose_token_differs_in_letter_case() {
     let lower = "abcdef01-2222-3333-4444-555555555555";

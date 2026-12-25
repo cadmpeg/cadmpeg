@@ -119,7 +119,6 @@ pub(super) struct ProductPlan<'a> {
     occ_to_def: HashMap<&'a str, &'a ProductDefinitionId>,
     idef_members: HashMap<&'a str, Vec<[u8; 16]>>,
     idef_boxes: HashMap<&'a str, BBox>,
-    /// Which instances stand in the current product.
     presence: Presence<'a>,
     suppressed_occurrences: Vec<String>,
     rolled_back_occurrences: Vec<String>,

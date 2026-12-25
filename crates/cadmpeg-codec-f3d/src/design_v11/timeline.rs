@@ -46,9 +46,6 @@ use crate::records::feature::timeline_group::DesignTimelineGroup;
 
 #[derive(Default)]
 pub(super) struct Projected {
-    /// One ordered timeline per timeline record that lists an item, in
-    /// stream and `MetaStream` order, with the timelines of a flat pattern
-    /// after those of the design.
     pub(super) containers: Vec<Container>,
     pub(super) features: Vec<Feature>,
     pub(super) items: BTreeMap<FeatureId, (String, u64)>,
@@ -322,13 +319,6 @@ fn rollback(
         .map_or(Rollback::End, Rollback::Before)
 }
 
-/// The folders of the timeline `id` whose members of each item record, the
-/// item and the linked scopes that follow it, are the run `positions`: one per
-/// group of `groups` whose members are items of this
-/// timeline, outermost first. A group whose members are not one run of the
-/// timeline, or whose run crosses the run of another group, charges a loss
-/// and has no folder. A group that no item of the timeline (`listed`) names
-/// charges the nesting assumption.
 fn folders(
     id: &ContainerId,
     groups: &[&DesignTimelineGroup],
@@ -390,8 +380,6 @@ fn folders(
     folders
 }
 
-/// One entry of a timeline's member run: an item, or a linked scope that is no
-/// item, which stands before the item that follows it.
 enum Entry {
     Item(u64),
     Follower(u64),
@@ -407,13 +395,9 @@ impl Entry {
 
 struct StreamOrder<'a> {
     scopes: HashMap<u64, &'a DesignParameterScope>,
-    /// The feature of each scope record.
     features: HashMap<u64, &'a Stored<'a>>,
-    /// The position of each item or follower record.
     records: HashMap<u64, u64>,
-    /// The item of each follower that repeats the operation of the item.
     leaders: HashMap<u64, u64>,
-    /// The features placed at each position, in record order.
     placed: HashMap<u64, Vec<&'a Stored<'a>>>,
 }
 
@@ -423,7 +407,6 @@ impl<'a> StreamOrder<'a> {
             .iter()
             .map(|scope| (scope.record_index, *scope))
             .collect::<HashMap<_, _>>();
-        // A stream whose items state no order places no feature either.
         let TimelineRun {
             ordinals: records,
             leaders,

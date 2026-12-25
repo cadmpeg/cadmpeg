@@ -13,13 +13,11 @@ pub(crate) type Measure<T> = Result<T, MeasureFailure>;
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum MeasureFailure {
-    /// The value is unavailable for a pinned reason.
     Unavailable {
         reason: UnavailableReason,
         entity: Option<String>,
         message: String,
     },
-    /// The decode session refused. The measurement ends.
     Refusal(ResourceLimit),
 }
 

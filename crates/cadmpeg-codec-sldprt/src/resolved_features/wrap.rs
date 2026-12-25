@@ -107,8 +107,6 @@ mod tests {
         bytes
     }
 
-    /// The retained scalar and the loss code of one wrap feature whose object
-    /// each of `values` states in its own lane.
     fn enriched(values: &[f64]) -> (Option<String>, String) {
         let history: FeatureHistory =
             cadmpeg_core::serde_erase::json::from_value(cadmpeg_core::json!({

@@ -85,8 +85,6 @@ pub(super) fn mirror_plane_ref(
     Ok(plane_ref(ir, plane, lineage, None)?.plane)
 }
 
-/// The resolved value of a plane whose only statement is that it coincides
-/// with one native record or with one entity of another component.
 fn unlinked_plane(plane: &Construction<kinds::Plane>) -> Option<&PlaneValue> {
     let [input] = plane.inputs.as_slice() else {
         return None;
@@ -253,7 +251,6 @@ fn base_plane(
     let [pick] = picks.as_slice() else {
         return Err(refuse("reference is not one pick"));
     };
-    // The caller compares an offset plane with its resolved frame.
     let compared = offset.is_some() && plane.resolved.is_some();
     if pick.domain.is_some() || (pick.context.is_some() && !compared) {
         return Err(refuse("reference pick has unsupported fields"));
@@ -635,7 +632,6 @@ mod tests {
             .map(|loss| loss.code.to_string())
             .collect::<Vec<_>>();
         assert_eq!(codes, ["solidcraft/writer.plane-component-omitted"]);
-        // The parent is elsewhere, or no frame shows where it is.
         for refused in [offset_plane(9.0, true), offset_plane(7.0, false)] {
             assert!(lower(&refused, &Lineage::default()).is_err());
         }

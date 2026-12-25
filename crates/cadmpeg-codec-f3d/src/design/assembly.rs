@@ -64,11 +64,6 @@ impl AssemblyOperandFrameVariant {
     }
 }
 
-/// Whether a scope belongs to the variable-reference `Assemble` generation.
-///
-/// This generation keeps the standard operand and locator prefix while its
-/// owner and reference trailers grow with additional placement and limit
-/// groups. The class pair, rather than the total frame length, admits it.
 pub(crate) fn variable_reference_assembly_generation(
     class_tag: &str,
     paired_class_tag: &str,
@@ -222,12 +217,6 @@ impl AssemblyScopeGeneration {
     }
 }
 
-/// Inserted-design occurrences that store the identity while a joint places
-/// them. A joint names an occurrence directly, or names an inserted design
-/// through an external operand container, which the neutral model cannot tie
-/// to one occurrence: each distinct external document then accounts for at
-/// most one identity occurrence. Their pose is the one their joints define,
-/// which is not solved.
 pub(crate) fn joint_placed_identity_occurrences<'a>(
     occurrences: &[cadmpeg_ir::products::Occurrence],
     containers: impl IntoIterator<Item = &'a OperandContainer>,
@@ -283,9 +272,6 @@ fn joint_placed_count(note: &cadmpeg_ir::report::loss::LossNote) -> Option<usize
     note.message.split(' ').next()?.parse().ok()
 }
 
-/// Remove `placed` occurrences from the joint-placed note: they left the
-/// identity because their component-path carriers state a pose, so no joint
-/// has to place them. A note whose count reaches zero is dropped.
 pub(crate) fn release_joint_placed(
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
     placed: usize,
@@ -546,9 +532,7 @@ pub(crate) enum RigidAsBuilt {
     /// read as a joint.
     JointAssumed,
     Group,
-    /// Two members and no known kind code, read as a group.
     PairAssumed,
-    /// More than two members with a kind code other than the code of a group.
     GroupAgainstCode,
 }
 
@@ -936,9 +920,6 @@ pub(crate) fn legacy_as_built_421_generation(
 pub(crate) struct AssemblyJointProjection {
     pub(crate) joints: Vec<ScopeJoint>,
     pub(crate) losses: Vec<LossNote>,
-    /// The losses of the values that the joint features of the design layer
-    /// state or charge: an enabled rest position, and the suppression, the
-    /// lock, and the light bulb.
     design_stated: Vec<LossNote>,
 }
 
@@ -955,16 +936,6 @@ impl AssemblyJointProjection {
     }
 }
 
-/// Project assembly scopes whose connector frames and operand qualifiers are complete.
-///
-/// Each connector frame is in its operand's own space: the prototype of an
-/// occurrence operand, the external document of an external operand, or the
-/// document root. It is not composed with the occurrence placement.
-///
-/// Joints are product structure. They read scopes, local occurrence carriers,
-/// and the `Component Insert` occurrences, and no features. A joint scope
-/// whose operands, frames, limits, or alignment values do not project is
-/// skipped and counted in one loss.
 #[cfg(test)]
 pub(crate) fn project_assembly_joints(
     scopes: &[DesignParameterScope],
@@ -1268,8 +1239,6 @@ pub(crate) fn project_assembly_joints_with_paths(
     }
 }
 
-/// The limits of a scope's two limit owners: an angular limit in radians, a
-/// linear limit converted from centimetres to millimetres.
 fn scope_limits(
     limits: Option<&crate::records::feature::assembly::DesignAssemblyLimits>,
 ) -> Result<Option<ScopeLimits>, CodecError> {
@@ -1549,11 +1518,6 @@ struct RigidGroupMemberJoints {
     unprojected: usize,
 }
 
-/// The fixed joints that tie each rigid-group member after the first two to
-/// the group's first member, at their as-built relative pose. Every such joint
-/// names the group's scope as its native record, as the joint between the
-/// first two members does. A member whose operand or frame does not project is
-/// counted and skipped; the group's other joints still project.
 fn rigid_group_member_joints(
     scope: &DesignParameterScope,
     stream: &str,

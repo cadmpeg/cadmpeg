@@ -26,8 +26,6 @@ const MEDIUM: DesignScale = DesignScale {
     faces_per_body: 1,
     updates_per_state: 2,
 };
-/// About 30,000 entities, a few megabytes of SMBH content, in a hundred
-/// twenty-face sheet bodies built over a short history.
 const MODERATE: DesignScale = DesignScale {
     states: 10,
     bodies: 100,

@@ -9,7 +9,6 @@ use crate::test_support::{decode, encode};
 
 const MESH: &str = "int[] faceVertexCounts = [3]\n        int[] faceVertexIndices = [0, 1, 2]\n        point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]\n        uniform token subdivisionScheme = \"none\"";
 
-/// Relative error of one binary32 rounding.
 const EPS_BINARY32: f64 = 1e-7;
 
 fn has_loss(report: &cadmpeg_ir::report::export::ExportReport, code: UsdLossCode) -> bool {

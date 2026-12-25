@@ -123,8 +123,6 @@ impl Inputs<'_> {
         Some(bind::angle_link(self.scope, value).unwrap_or(Dimension::Literal(literal)))
     }
 
-    /// The operation of a feature record of `kind`; `None` for a kind
-    /// without neutral semantics or inputs that do not resolve.
     pub(super) fn operation(&self, kind: &str, record: &Value) -> Option<FeatureOperation> {
         match kind {
             "fillet" => self.fillet(record),

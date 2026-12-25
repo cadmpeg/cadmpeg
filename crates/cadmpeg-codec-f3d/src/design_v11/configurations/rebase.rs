@@ -47,8 +47,6 @@ impl Rebased {
 
 struct Taken<'a> {
     id: &'a ParameterId,
-    /// The expression the active configuration gives it, where that is
-    /// another expression than its own.
     expression: Option<Expression>,
     value: Option<ParameterValue>,
     own: Own,

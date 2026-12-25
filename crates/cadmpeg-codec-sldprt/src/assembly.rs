@@ -68,22 +68,12 @@ pub(crate) struct AssemblyProjection {
     links: Vec<native::AssemblyLink>,
     occurrences: Vec<Occurrence>,
     losses: Vec<LossNote>,
-    /// The component tree sections the decode gives up.
     given_up: Vec<GivenUpPart>,
-    /// The mate records, which the native namespace keeps.
     mates: Vec<mates::MateRecord>,
-    /// The joint features of the active configuration's mates, in list
-    /// order.
     joints: Vec<Feature>,
-    /// Whether a section outside the embedded documents carries a Parasolid
-    /// stream, or a capped probe left that open.
     carries_parasolid: bool,
-    /// Each virtual component definition, the site key of its section, and
-    /// its name.
     virtual_sites: Vec<(ProductDefinitionId, String, String)>,
-    /// The component instances that the root model places.
     root_instances: Vec<mirror::RootInstance>,
-    /// The component mirror features of the assembly.
     mirrors: Vec<mirror::ProjectedMirror>,
 }
 
@@ -286,9 +276,6 @@ fn state_mirrors(
     Ok(())
 }
 
-/// The bodies that the scope of `root` states as unproduced: each body that no
-/// definition outside the scope owns, the bodies the root takes later among
-/// them.
 fn scope_bodies(ir: &CadIr, root: &ProductDefinitionId) -> BTreeSet<BodyId> {
     let spanned = ir.spanned_definitions(root);
     let outside = ir
@@ -649,11 +636,6 @@ fn project_joints(
     Ok(())
 }
 
-/// Add the scope of the root definition that holds `joints`: one ordered
-/// timeline whose members are the joints, in one mates folder. The scope
-/// states no other member of the assembly's history, so it is marked
-/// `unstated`, and every body of the scope is unproduced. A scope that the
-/// component mirrors of the root state takes the timeline as one more root.
 fn state_joints(decoded: &mut Decoded, joints: Vec<Feature>) -> Result<(), CodecError> {
     let Some(root) = decoded
         .ir
@@ -1024,16 +1006,12 @@ struct GivenUpInstance {
 
 #[derive(Default)]
 struct Tally {
-    /// Sub-assembly definitions whose document link the native records keep.
     linked: Vec<String>,
-    /// Sub-assembly definitions without a readable document path.
     unlinked: Vec<String>,
     external: usize,
     external_documents: BTreeSet<String>,
     virtual_components: Vec<String>,
-    /// Instances without an identity that names an occurrence.
     unnamed: Vec<String>,
-    /// Instances whose identity an earlier instance holds.
     repeated: Vec<String>,
     flexible: Vec<String>,
 }
@@ -1108,23 +1086,13 @@ struct Walk<'w, 'a> {
     files: &'w BTreeMap<&'a str, File<'a>>,
     models: &'w BTreeMap<&'a str, Model<'a>>,
     virtual_sections: &'w BTreeMap<String, Option<String>>,
-    /// The stem of the document being decoded, which holds the
-    /// `VirtualComp` sections.
     holder_stem: Option<String>,
     definitions: BTreeSet<&'a str>,
-    /// Models whose component instances are already projected.
     expanded: BTreeSet<&'a str>,
-    /// Occurrence identities already placed.
     occurrences: BTreeSet<OccurrenceId>,
-    /// Occurrence identities placed or given up: a later instance with one
-    /// of them repeats it.
     claimed: BTreeSet<OccurrenceId>,
-    /// The instances given up, in walk order.
     given_up: Vec<GivenUpInstance>,
-    /// Each sub-assembly model with a definition, and that definition, in
-    /// walk order.
     subassemblies: Vec<(&'a str, ProductDefinitionId)>,
-    /// Models that an instance marks as virtual components.
     virtual_models: BTreeSet<&'a str>,
     native: &'w mut NativeAssembly,
     tally: &'w mut Tally,
@@ -1570,11 +1538,6 @@ fn instance_name(reference: roxmltree::Node<'_, '_>) -> String {
     }
 }
 
-/// Convert an `swTransform` value to a placement in millimetres.
-///
-/// The value is a row-vector 4x4 matrix: rows 0-2 hold the rotation rows of
-/// `M` with a zero fourth column, and row 3 holds the translation and `1`. The
-/// neutral transform is the column-vector form, so the rotation is transposed.
 pub(crate) fn placement(text: &str) -> Option<Transform> {
     let mut values = [0.0_f64; 16];
     let mut count = 0;

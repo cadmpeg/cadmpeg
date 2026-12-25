@@ -49,11 +49,8 @@ const FINJPL_MARKER: &[u8; 8] = &crate::layout::token::NAMED_STREAM_BLOCK;
 /// Semantic family of a FINJPL segment's big-endian type word.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum FinjplKind {
-    /// `CATStorageProperty` carrier.
     Storage,
-    /// `CATProjectFlags` or `CATSummaryInformation` carrier.
     ProjectFlags,
-    /// Manufacturer, OSMX, preview, or other named block.
     Other,
 }
 
@@ -847,11 +844,8 @@ pub(crate) const E5_MARKER: &[u8; 3] = &[0xe5, 0x0d, 0x03];
 
 #[derive(Debug, Clone)]
 struct Extent {
-    /// Physical byte offset from the storage base.
     phys_off: u32,
-    /// Physical byte length of this extent.
     phys_len: u32,
-    /// Raw ordinal/reserved word; stream reconstruction does not use it.
     trailing_word: u32,
 }
 
@@ -866,9 +860,7 @@ impl Extent {
 pub(crate) struct Descriptor {
     /// UTF-16LE ASCII name (`MainDataStream`, `SurfacicReps`, …).
     name: String,
-    /// Offset of the descriptor header within the directory region.
     desc_offset: usize,
-    /// Physical extents, in `log_off` order.
     extents: Vec<Extent>,
 }
 
@@ -909,12 +901,9 @@ pub(crate) struct ContainerScan<'a> {
     pub(crate) outer_dir_offset: u32,
     /// Outer directory length (big-endian, from `+12`).
     outer_dir_length: u32,
-    /// Parsed outer stream directory. Its descriptor physical offsets are
-    /// absolute because `inner == 0`.
     pub(crate) outer: Option<InnerDir>,
     pub(crate) inner: Option<InnerDir>,
     pub(crate) brep: Option<Vec<u8>>,
-    /// Reconstructed canonical `MainDataStream`, which owns the standard FBB spine.
     main_data_stream: Option<MainDataStream>,
     pub(crate) previews: Vec<PreviewImage>,
     pub(crate) last_save_version: Option<LastSaveVersion>,
@@ -934,16 +923,13 @@ pub(crate) struct ContainerScan<'a> {
 
 #[derive(Debug)]
 pub(crate) struct E5RecordStream {
-    /// File ranges of the stream, in logical order.
     extents: Vec<Range<usize>>,
     content: E5Content,
 }
 
 #[derive(Debug)]
 enum E5Content {
-    /// The file stores the stream in one range.
     InFile,
-    /// The concatenated extents.
     Assembled(Vec<u8>),
     /// The records of an early stream form, in the `e5 0d` form.
     Early(EarlyRecords),
@@ -1196,15 +1182,6 @@ fn record_descriptors<'scan>(
         .chain(scan.inner.iter().flat_map(entries))
 }
 
-/// Return the logical record sources that can carry consolidated A/B records.
-///
-/// Each stream of [`record_descriptors`] is one source. Its physical extents
-/// remain in logical-offset order. When a
-/// file has no outer directory, the bytes after the outer header and before a
-/// nested container (or the outer directory) are the unnamed outer-preamble
-/// source. The nested directory itself and all directory headers stay outside
-/// the inventory. Records can establish ordered relationships across extents
-/// of one descriptor, but never across descriptors.
 pub(crate) fn consolidated_record_sources(scan: &ContainerScan<'_>) -> Vec<Vec<SourceExtent>> {
     let mut sources = Vec::new();
     let mut distinct = HashSet::new();
@@ -1245,8 +1222,6 @@ pub(crate) fn consolidated_record_sources(scan: &ContainerScan<'_>) -> Vec<Vec<S
     sources
 }
 
-/// Flatten the descriptor-scoped source inventory without changing logical
-/// source or extent order.
 #[cfg(test)]
 pub(crate) fn consolidated_record_ranges(scan: &ContainerScan<'_>) -> Vec<Range<usize>> {
     consolidated_record_sources(scan)
@@ -1326,7 +1301,6 @@ fn contiguous_descriptor_range(
     (end <= file_len).then_some(start..end)
 }
 
-/// The stream offset and the file range of each extent of `descriptor`.
 fn logical_extents(descriptor: &Descriptor, inner: usize) -> Option<Vec<(usize, Range<usize>)>> {
     let mut logical = 0usize;
     descriptor
@@ -1344,7 +1318,6 @@ fn logical_extents(descriptor: &Descriptor, inner: usize) -> Option<Vec<(usize, 
 pub(crate) struct FragmentedStream {
     name: String,
     bytes: Vec<u8>,
-    /// The stream offset and the file range of each extent, in logical order.
     extents: Vec<(usize, Range<usize>)>,
 }
 
@@ -1821,11 +1794,6 @@ pub(crate) fn stores_no_boundary_representation(scan: &ContainerScan<'_>) -> boo
     }
 }
 
-/// The file has no nested stream store, no reconstructed `MainDataStream`, no
-/// recognized `a9 03` family, and none of the stored B-rep markers: an FBB
-/// face run, a counted `05 08 01` vertex table, an `e5 0d 03` marker, a
-/// framed `00 33` analytic marker, or a visualization-table token. No outer
-/// stream starts with the header of an early geometry stream.
 fn unknown_stores_no_boundary_representation(scan: &ContainerScan<'_>) -> bool {
     scan.census.a9_records == 0
         && count_subslice(&scan.data, E5_MARKER) == 0
@@ -1929,9 +1897,6 @@ fn directory_descriptors(
     })
 }
 
-/// Read the extents of the descriptor at `desc_offset` in `log_off` order.
-///
-/// The extents tile the stored logical length from offset zero.
 fn parse_extents(
     directory: &[u8],
     desc_offset: usize,
@@ -2368,7 +2333,6 @@ fn main_data_stream(
     Ok(Some(stream))
 }
 
-/// The logical stream of the unique largest `MainDataStream` descriptor.
 fn reconstruct_main_data_stream(data: &[u8], dir: &InnerDir) -> Option<Vec<u8>> {
     let main = unique_largest_descriptor(
         dir.descriptors

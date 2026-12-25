@@ -88,7 +88,6 @@ fn body(name: &str, label: Option<&str>) -> Body {
     }
 }
 
-/// The tails of the items `records` that store no state id.
 fn stateless_tails(records: &[u64]) -> Tails<'static> {
     records
         .iter()
@@ -638,9 +637,7 @@ struct Outcome {
     evaluations: Vec<Evaluation>,
     carried: Vec<UnknownRecord>,
     losses: Vec<LossNote>,
-    /// The decode context holds a resource refusal after the walk.
     refused: bool,
-    /// The number of steps of each walk.
     steps: Vec<usize>,
 }
 

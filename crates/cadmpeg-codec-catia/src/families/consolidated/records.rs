@@ -334,8 +334,6 @@ fn class23_affine_map_payload(payload: &[u8]) -> Option<ConsolidatedEdgeDefiniti
 #[derive(Debug, Clone)]
 #[cfg(test)]
 struct ConsolidatedNativeEdgeGraph {
-    /// Edge runs in serialization order, with endpoints indexing
-    /// the first-incidence vertex table built during construction.
     pub(super) edges: Vec<ConsolidatedNativeGraphEdge>,
     pub(super) components: Vec<Vec<usize>>,
 }
@@ -350,39 +348,30 @@ struct ConsolidatedNativeGraphEdge {
 pub(crate) enum ConsolidatedSupportBinding {
     /// Standalone `b2 03 28` cylinder record.
     Cylinder {
-        /// Carrier record byte offset.
         pos: usize,
     },
     /// `b2 03 19` circle selected by constant-V and exact arc range.
     Circle {
-        /// Carrier record byte offset.
         pos: usize,
     },
     /// `b2 03 29` cone selected by endpoint lifts.
     Cone {
-        /// Carrier record byte offset.
         pos: usize,
     },
     /// `b2 03 2a` sphere selected by endpoint lifts.
     Sphere {
-        /// Carrier record byte offset.
         pos: usize,
     },
     /// `b2 03 2b` torus selected by endpoint lifts through its scaled chart.
     Torus {
-        /// Carrier record byte offset.
         pos: usize,
     },
-    /// Direction-bearing `b2/b3/b4 03 27` plane carrier selected by endpoint lifts.
     Plane {
-        /// Carrier record byte offset.
         pos: usize,
     },
     /// Consolidated `a5 03 34` NURBS carrier, optionally at a constant normal offset.
     NurbsCarrier {
-        /// Carrier record byte offset.
         pos: usize,
-        /// Signed normal offset from the stored carrier to the shared 3D edge.
         offset: FiniteReal,
     },
 }
@@ -1702,7 +1691,6 @@ impl ResolvedEdgeBlocks {
 pub(crate) struct EdgeBlockCache(std::sync::OnceLock<CachedEdgeBlocks>);
 
 struct CachedEdgeBlocks {
-    /// Address and length of the resolved image.
     image: (usize, usize),
     records: Vec<ConsolidatedRecord>,
     resolved: ResolvedEdgeBlocks,
@@ -2054,9 +2042,6 @@ fn support_points_at(
     Ok(points)
 }
 
-/// The point of `geometry` at the neutral chart point `[u, v]`. A non-finite
-/// point is returned as the evaluation reached it; the loci comparisons read
-/// it as a disagreement.
 fn chart_point(
     ctx: &DecodeContext<'_>,
     geometry: &SurfaceGeometry,
@@ -2456,7 +2441,6 @@ mod tests {
         );
     }
 
-    /// The pair search that lifts both pcurves in full on every carrier.
     fn exhaustive_nurbs_pair(
         ctx: &cadmpeg_core::decode::DecodeContext<'_>,
         block: &super::ConsolidatedEdgeBlock,

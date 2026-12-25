@@ -67,9 +67,6 @@ pub(super) fn history(bodies: usize, evaluations: usize) -> CadIr {
     ir
 }
 
-/// The document, annotations, and losses of the pass on `ir`, each vertex
-/// of its current geometry annotated as read from offset 11 of a stream,
-/// measuring each resolved state as `measured`.
 fn widened(mut ir: CadIr, measured: Measured) -> (CadIr, Annotations, Vec<LossNote>) {
     let stream = StreamHandle::new(crate::stream_name!("source"));
     let mut builder = AnnotationBuilder::new();

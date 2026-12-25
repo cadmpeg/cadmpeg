@@ -40,18 +40,14 @@ const NORMAL_TOLERANCE: f64 = 1.0e-9;
 struct Named {
     face: FaceId,
     name: TopoName,
-    /// The text of the records, as `#<n>` for each.
     native: String,
-    /// The origin and normal of the face, where the face is planar.
     plane: Option<([f64; 3], [f64; 3])>,
 }
 
 struct FilletFace {
     record: u32,
     face: FaceId,
-    /// The fillet that made the face.
     fillet: FeatureId,
-    /// The two face records beside the edge that the fillet replaced.
     edge: (u32, u32),
 }
 
@@ -62,12 +58,8 @@ pub(crate) struct Blend<'a> {
 
 pub(crate) struct Selections {
     autograph: Autograph,
-    /// The faces by the records they carry: the face record, then the piece
-    /// records of the splits that made the face.
     named: BTreeMap<Vec<u32>, Named>,
     fillet_faces: Vec<FilletFace>,
-    /// For each face record that a later feature split: the number of faces
-    /// that carry it as the face they were split from.
     split: BTreeMap<u32, usize>,
 }
 

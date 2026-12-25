@@ -12,7 +12,6 @@ use crate::test_support::variable_row;
 
 use crate::scalar;
 
-/// A variable row that states a value and no guess or solver attributes.
 fn unguessed_row(variable_type: u32, key: u32, value: f64, offset: usize) -> FeatureVariableRow {
     FeatureVariableRow {
         guess: ScalarLane::Undefined,

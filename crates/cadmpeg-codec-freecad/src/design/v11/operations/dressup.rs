@@ -99,10 +99,6 @@ pub(super) fn chamfer(
     (operation, false)
 }
 
-/// The sets of a chamfer of `size` on the edges of `read`: one set, or, where
-/// its two sizes differ, one for each direction that the first face goes along
-/// its edges in. `flip` exchanges the two faces. The set states no side where
-/// `against`, the direction at each edge, is not known.
 pub(super) fn chamfer_sets(
     read: &ReadEdges,
     against: Option<&[bool]>,
@@ -136,9 +132,6 @@ pub(super) fn chamfer_sets(
         .collect()
 }
 
-/// The design shell of `read`, and whether a stored operand is not in it. A
-/// `PartDesign` thickness shells its base feature. A Part thickness shells the
-/// object its faces are in.
 pub(super) fn thickness(
     read: &ReadThickness,
     stating: &Stating<'_>,
@@ -182,8 +175,6 @@ pub(super) fn thickness(
     (operation, false)
 }
 
-/// The corner law of an offset. Open CASCADE runs a tangent join on to the
-/// intersection of the neighbours.
 pub(super) fn offset_join(join: ReadOffsetJoin) -> OffsetJoin {
     match join {
         ReadOffsetJoin::Arc => OffsetJoin::Round,

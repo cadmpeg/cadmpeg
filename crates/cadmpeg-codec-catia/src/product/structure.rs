@@ -255,15 +255,9 @@ impl Instance {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) enum Placement {
-    /// The transform that the representation stores.
     Stored(Transform),
-    /// No representation of the instance states a position. The component
-    /// stands at the frame of its assembly.
     AssemblyFrame,
-    /// The representation of a legacy instance stores no position. The
-    /// component takes the frame of its assembly.
     AssumedFrame,
-    /// The instance states no rigid position.
     Unread,
 }
 
@@ -279,26 +273,18 @@ impl Placement {
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(super) enum Component {
-    /// The definition of this document with this entity identity.
     Embedded(u32),
-    /// A definition of another document.
     Document(DocumentLink),
-    /// The instance names no definition. Instances of one component class
-    /// and recorded part number place one component.
     Unlinked {
         class: Option<String>,
         part_number: Option<String>,
     },
-    /// The instance names a component that this decode does not find.
-    /// Instances with equal links place one component.
     Unread(UnreadLink),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(super) enum UnreadLink {
-    /// An entity of the document that is not a definition.
     Entity(u32),
-    /// A stored identity that is not a [`DocumentLink`].
     Identity(Vec<u8>),
 }
 

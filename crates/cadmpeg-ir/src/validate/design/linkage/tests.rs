@@ -22,7 +22,6 @@ use crate::validate::design::fixture::{
 };
 use crate::NativeRecord;
 
-/// The rules of the scope findings.
 const SCOPE_RULES: [&str; 3] = [
     "design.scope-holds-class-without-required-class",
     "design.scope-excluded-arena-holds-records",

@@ -134,11 +134,8 @@ const NO_CORNER: &str = "its edges are not where two perpendicular bends of its 
 const NO_MATCH: &str = "its stored shape does not agree with its properties";
 
 struct Corner<'a> {
-    /// The common end of the two lines.
     at: Point3,
-    /// The direction of each line away from the corner.
     along: [Vector3; 2],
-    /// The length of each line.
     length: [f64; 2],
     bends: [Bend<'a>; 2],
 }

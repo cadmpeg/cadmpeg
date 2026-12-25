@@ -77,7 +77,6 @@ fn a_cut_through_all_on_both_sides_ends_through_all_on_each() {
     }
 }
 
-/// The literal integer that `extrude` keeps as the native option `name`.
 fn option(extrude: &Value, name: &str) -> Option<i64> {
     extrude["native_options"][name]["value"]["value"].as_i64()
 }

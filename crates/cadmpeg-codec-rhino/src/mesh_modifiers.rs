@@ -147,13 +147,9 @@ pub(crate) struct CurvePipingModifier {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum CapType {
-    /// No cap.
     None,
-    /// Flat cap.
     Flat,
-    /// Box cap.
     Box,
-    /// Dome cap.
     Dome,
 }
 

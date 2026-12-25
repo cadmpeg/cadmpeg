@@ -8,7 +8,6 @@ pub(super) const FIXTURE_LAYOUT: CompactFixtureLayout = CompactFixtureLayout {
     nurbs: fixture_nurbs,
 };
 
-/// The descriptor and payload offsets of the NURBS fixtures.
 fn fixture_nurbs() -> NurbsLayout {
     NurbsLayout {
         surface_u_periodic: 4,

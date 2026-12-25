@@ -157,10 +157,6 @@ fn sketch_derivation(projected: bool, kind: u32, results: &[Option<u32>]) -> Ske
     }
 }
 
-/// Whether a derivation gives solved results to compare. Record 30 is a
-/// line on the sketch plane, record 31 a line off it, record 32 a line of
-/// another sketch, record 33 two lines, record 40 a point, and record 41 a
-/// point of another sketch.
 fn solved(
     derivation: &SketchDerivation,
     placements: &[DesignSketchPlacement],

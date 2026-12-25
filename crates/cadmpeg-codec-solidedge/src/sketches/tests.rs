@@ -435,8 +435,6 @@ fn an_arc_runs_in_its_stored_direction() {
     }
 }
 
-/// The decoded profile whose member tables are `first` and `second`. The
-/// objects of `members` have the identifiers 200 and up.
 fn with_tables(members: &[Member2d], first: &[u32], second: &[u32]) -> DecodeResult {
     with_marked_tables(members, first, second, 1)
 }
@@ -558,8 +556,6 @@ fn curve_role_word_sets_construction_and_centerline_without_loss() {
     assert!(messages(&axis_result, CURRENT).is_empty());
 }
 
-/// The profile group whose profile is object 111 and whose own members start at
-/// object 210.
 fn second_group(members: &[Member2d]) -> Vec<crate::test_support::Object> {
     profile_group(110, &XY, 1, 210, members)
 }

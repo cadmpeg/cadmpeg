@@ -46,7 +46,6 @@ pub(crate) fn slot_roles_hold(
     mask == expected
 }
 
-/// The bytes that an inline type GUID adds to a local reference.
 const INLINE_TYPE_WIDTH: u64 = 40;
 
 /// The version fixes the number of optional input references.
@@ -92,14 +91,12 @@ impl DesignSheetMetalSettingsInputs {
             Self::V3 { slots, .. } => slots,
         }
     }
-    /// Bytes of the optional reference run.
     pub(crate) fn optional_width(&self) -> u64 {
         self.slots()
             .iter()
             .map(|slot| if slot.is_some() { 11 } else { 1 })
             .sum()
     }
-    /// Bytes of the inline type GUIDs that the primary frame holds.
     pub(crate) fn inline_type_width(&self) -> u64 {
         match self {
             Self::V1 { inline_types, .. } => u64::from(*inline_types) * INLINE_TYPE_WIDTH,
@@ -261,12 +258,10 @@ pub(crate) struct DesignSheetMetalSettingsWire {
 }
 
 impl DesignSheetMetalSettings {
-    /// Whether the feature overrides the bend radius of its rule.
     pub(crate) fn overrides_bend_radius(&self) -> bool {
         let bundle = self.inputs.slots().get(BEND_RADIUS_SLOT);
         self.mask & BEND_RADIUS_MASK != 0 || bundle.is_some_and(Option::is_some)
     }
-    /// The conversion that made the sheet-metal body of the feature.
     pub(crate) fn converted_by(&self) -> Option<u64> {
         self.inputs.slots().get(CONVERT_SLOT).copied().flatten()
     }

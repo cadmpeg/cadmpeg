@@ -15,7 +15,6 @@ fn fits(value: usize) -> u32 {
     u32::try_from(value).expect("fixture value fits u32")
 }
 
-/// A nested store of `streams` with the entry-0 value `entry0`.
 fn store(streams: &[(&str, &[u8])], entry0: u32) -> Vec<u8> {
     let mut body = Vec::new();
     let mut directory = DIR_MAGIC.to_vec();

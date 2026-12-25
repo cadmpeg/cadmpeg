@@ -80,19 +80,12 @@ fn rectangle(left: f64) -> Vec<Line> {
 }
 
 struct Turn {
-    /// The origin and the direction of the stored axis.
     axis: Option<([f64; 3], [f64; 3])>,
     sense: Option<TurnSense>,
     op: Option<BooleanOp>,
-    /// The `x` of the axis, along the model y axis, that the records of the
-    /// profile give.
     derived: Option<f64>,
-    /// The source id of the profile.
     profile: Option<u32>,
-    /// The position of the axis line among the line records of the sketch.
     line: Option<u16>,
-    /// The end of the axis line, whose start is the axis origin, that the
-    /// axis reference states.
     end: Option<[f64; 3]>,
 }
 
@@ -762,8 +755,6 @@ fn axis_unread(revolve: &Revolve) -> bool {
                 if selection.picks == Picks::Unread))
 }
 
-/// A cylinder of radius 5 about the axis through `origin` along
-/// `direction`.
 fn cylinder(key: &str, origin: [f64; 3], direction: [f64; 3]) -> cadmpeg_ir::geometry::Surface {
     use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
     let axis = Vector3::from(direction);
@@ -1055,7 +1046,6 @@ fn state_end_condition(part: &mut Part, condition: &str) {
     );
 }
 
-/// A configuration can set the angle to zero.
 #[test]
 fn an_angle_of_zero_is_the_extent_of_the_revolve() {
     let part = part(
@@ -1145,7 +1135,6 @@ fn a_two_sided_turn_keeps_a_first_side_whose_value_is_not_read() {
         .is_some());
 }
 
-/// A turn to both sides of the profile is the same solid in either sense.
 #[test]
 fn a_symmetric_turn_states_its_whole_angle() {
     for turn in [about_y(), sensed(about_y(), TurnSense::Stored)] {
@@ -1167,8 +1156,6 @@ fn a_symmetric_turn_states_its_whole_angle() {
     }
 }
 
-/// A revolve whose stored axis lies outside the plane of its sketch by more
-/// than the linear resolution states no axis, and the loss names it.
 #[test]
 fn an_axis_outside_the_profile_plane_is_named_and_not_stated() {
     let resolution = cadmpeg_parasolid::xt::emitted::carrier::LINEAR_RESOLUTION_MM;

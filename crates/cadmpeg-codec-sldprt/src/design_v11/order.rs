@@ -105,9 +105,6 @@ fn order<'a>(
     moved.then_some(order)
 }
 
-/// The members in the order of `priority` that puts the source of each edge,
-/// given with its consumer, before the consumer; `None` where they form a
-/// cycle.
 fn sorted<'a>(
     edges: impl IntoIterator<Item = &'a (usize, usize)>,
     priority: &[usize],

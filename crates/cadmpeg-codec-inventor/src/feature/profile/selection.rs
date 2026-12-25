@@ -44,7 +44,6 @@ pub(crate) enum SweepCurve {
         start: Point3,
         end: Point3,
     },
-    /// An arc or full circle about `center`, in the plane with `normal`.
     Arc {
         center: Point3,
         radius: f64,

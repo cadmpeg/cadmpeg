@@ -431,16 +431,12 @@ pub(super) fn exact_move_face_operation(
     Some(operation)
 }
 
-/// One frame of a transform record.
 struct TransformFrame<'a> {
     class: u32,
     registration: Option<&'a SegmentType>,
-    /// The motion of a frame with a readable grammar, and the rigid-transform
-    /// rules that the frame breaks.
     reading: Option<(DesignMoveOperation, Vec<String>)>,
 }
 
-/// The frames of transform record `record_index` in stream order.
 fn transform_frames<'a>(
     bytes: &'a [u8],
     records: &'a IndexedRecordOffsets,
@@ -474,7 +470,6 @@ fn transform_frames<'a>(
         })
 }
 
-/// The items that share the lowest rank.
 fn lowest_ranked<T>(ranked: impl Iterator<Item = (u8, T)>) -> Vec<T> {
     let mut lowest = u8::MAX;
     let mut items = Vec::new();
@@ -490,10 +485,6 @@ fn lowest_ranked<T>(ranked: impl Iterator<Item = (u8, T)>) -> Vec<T> {
     items
 }
 
-/// The motion of the transform record that a marked reference names, with the
-/// rigid-transform version of its class. A frame that keeps every
-/// rigid-transform rule comes before one of a rigid-transform class, and that
-/// before any other readable frame.
 fn marked_transform(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
@@ -731,8 +722,6 @@ fn unique_move_transform<'a>(
     candidates.next().is_none().then_some(candidate)
 }
 
-/// The version of a class registered as a rigid-transform type that the
-/// transform grammar covers.
 fn rigid_transform_version(registration: Option<&SegmentType>) -> Option<u32> {
     registration
         .filter(|row| {
@@ -1277,7 +1266,6 @@ pub(super) fn exact_axis_owner_scale(
     }
     let [&x, &y, &z, &group, _, _, &center] = scope.reference_members().values_array()?;
     let start = usize::try_from(scope.byte_offset()).ok()?;
-    // The modern form stores factor kind one and an unused factor before the center, which moves every later field.
     let modern = View::u32_le_at(bytes, start + scale_axis_modern::FACTOR_KIND)?
         == scale_axis_modern::FACTOR_KIND_VALUE;
     let (head_closes, shift) = if modern {

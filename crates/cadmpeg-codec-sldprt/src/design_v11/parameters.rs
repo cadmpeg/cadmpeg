@@ -109,7 +109,6 @@ const UNREAD_KIND: &str = "sldprt:dimension";
 
 const EPS_DISPLAY_READING: f64 = 1.0e-12;
 
-/// Millimetres in a metre: a length scalar stores metres.
 const MM_PER_M: f64 = 1000.0;
 
 pub(super) struct Decoded<'a> {
@@ -118,8 +117,6 @@ pub(super) struct Decoded<'a> {
     pub(super) stated: HashMap<&'a str, Statement>,
     pub(super) named: HashMap<(&'a str, &'a str), Vec<NamedScalar>>,
     pub(super) numbered: HashSet<(&'a str, &'a str)>,
-    /// The dimensions whose scalars are the lengths that the display objects
-    /// of their feature show.
     pub(super) shown: HashSet<(&'a str, &'a str)>,
 }
 
@@ -453,8 +450,6 @@ struct Typed {
     kind: ValueKind,
     value: Option<ParameterValue>,
     assumed: bool,
-    /// The scalars that the feature holds under the dimension's name gave the
-    /// value.
     by_scalar: bool,
 }
 
@@ -468,8 +463,6 @@ fn stored(parameter: &Parameter, display: Option<f64>) -> bool {
         })
 }
 
-/// A bare number Keywords shows for a length, and the millimetres in one of
-/// the unit it is in.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct DisplayedLength {
     pub(crate) number: f64,
@@ -578,11 +571,6 @@ fn agrees(
     Some(display.shows(shown))
 }
 
-/// Whether the real `value` of a scalar whose record states no parameter
-/// class shows the display `display` in exactly one class reading: as metres
-/// in the part's length unit `unit` at its length precision `places`, as
-/// radians in degrees, or as itself. That one reading states the class of
-/// the scalar's cell.
 fn sole_reading(
     value: f64,
     display: DisplayNumber,
@@ -657,17 +645,13 @@ pub(crate) fn typed_cache(
     }
 }
 
-/// One parameter of the source, before its expression is read.
 struct Entry<'a> {
     feature: &'a Feature,
     owner: Option<FeatureId>,
     name: NonBlankString,
     id: ParameterId,
-    /// The parameter's place in its feature's dimension list.
     position: Option<u32>,
     text: &'a str,
-    /// The history names no such dimension: the decoder's own readings of
-    /// the feature's records hold it, and `text` is the decoder's rendering.
     added: bool,
 }
 
@@ -708,23 +692,17 @@ impl<'a> Readings<'a> {
 
 pub(super) struct Entries<'a> {
     list: Vec<Entry<'a>>,
-    /// The decoder's parameters of the features outside the timeline that
-    /// are no equations folder.
     outside: Vec<Outside>,
     by_owner: HashMap<(FeatureId, String), ParameterId>,
     ids: HashSet<ParameterId>,
-    /// The kind of each parameter before an operand binds it, and its value
-    /// where it is a number.
     held: HashMap<ParameterId, (ValueKind, Option<f64>)>,
     pub(super) length_unit: Option<UnitSymbol>,
-    /// Dimensions seen only in another configuration have no active value.
     configuration_only: HashSet<ParameterId>,
     pub(super) shown: HashMap<&'a str, Vec<&'a str>>,
 }
 
 struct Outside {
     id: ParameterId,
-    /// The feature lies under a tree node that is no member.
     beneath: bool,
 }
 
@@ -1382,19 +1360,10 @@ struct Reading {
     expression: Expression,
     value: Option<ParameterValue>,
     display: Option<DimensionDisplay>,
-    /// Where the value comes from.
     origin: Origin,
-    /// The kind is a class a compound-file lane's own declarations alone
-    /// give the scalar's class token.
     assumed: bool,
-    /// The scalars that the feature holds under the dimension's name gave the
-    /// value.
     by_scalar: bool,
-    /// The decoder's class sources name different classes for the
-    /// dimension's scalars, and the length the equation manager stores
-    /// beside it gave its value.
     decided: bool,
-    /// Why a dimension whose text is a bare number has no value.
     unvalued: Option<Unvalued>,
 }
 
@@ -1425,39 +1394,19 @@ impl Reading {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Origin {
-    /// The records the reading names, or no value.
     Records,
-    /// The literal and value are a display's rounded number.
     Rounded,
-    /// The value is the real of a scalar whose record states no parameter
-    /// class the decoder reads, which shows the display in more than one
-    /// class reading (see [`Decoded::unclassed`]).
     ClassUnread,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Unvalued {
-    /// No record types the dimension, or binds it to a stored value of its
-    /// kind.
     Kind,
-    /// Its feature holds no scalar under its name.
     NoScalar,
-    /// No record of a scalar under its name states a parameter class the
-    /// decoder reads.
     ClassUnread,
-    /// The decoder's sources of the parameter class of its bound scalar, or
-    /// of a scalar under its name, name different classes: the sources of a
-    /// class token, or a bound scalar's archive class and the class its record
-    /// states.
     ClassesDisagree,
-    /// The dimension is a length and the part's length unit is not read.
     LengthUnit,
-    /// The stored values of the scalars under its name differ from its
-    /// display or from each other.
     Disagrees,
-    /// The line that drives it gives the length the equation manager stores,
-    /// and its display rounds that length at fewer decimal places than the
-    /// document's length precision.
     Coarse,
 }
 

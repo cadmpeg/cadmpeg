@@ -96,12 +96,6 @@ fn loss_count(
         .count()
 }
 
-/// The intersection of a plane and a NURBS surface has an isoline in the plane
-/// through both chart witnesses, and its chart does not project. The isoline
-/// does not reach the edge vertex, so it stays as the fallback carrier and
-/// charges the isoline loss. The chart gives the curve direction, and the NURBS
-/// poles are not coplanar, so no other assumption loss applies. With the plane
-/// moved off the isoline the edge has no carrier.
 #[test]
 fn a_support_isoline_that_misses_the_vertices_is_the_fallback_carrier() {
     use crate::loss::SolidEdgeLossCode as Code;

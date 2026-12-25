@@ -37,7 +37,6 @@ pub(crate) enum Termination {
     Blind {
         depth_m: Option<f64>,
     },
-    /// Blind first direction of an end spec whose second direction is enabled.
     BlindTwoDirections {
         depth_m: Option<f64>,
         second: SecondDirection,
@@ -48,20 +47,14 @@ pub(crate) enum Termination {
     ThroughNext,
     ToVertex {
         reference: String,
-        /// The model position of the vertex in metres, where the point
-        /// reference stores it.
         point: Option<[f64; 3]>,
-        /// The vertex that the archive walk read, by the faces that meet at it.
         entity: Option<WalkedEntity>,
-        /// The vertex of another document that the archive walk read.
         foreign: Option<ForeignVertex>,
     },
-    /// The reference plane of a feature, by the feature's number.
     Plane {
         condition: FaceCondition,
         feature: u32,
     },
-    /// A body, by the `FACE_ID_2001` list of a face of it.
     Body {
         condition: FaceCondition,
         list: Vec<u32>,
@@ -69,10 +62,7 @@ pub(crate) enum Termination {
     Face {
         condition: FaceCondition,
         reference: FaceReference,
-        /// The surface selection that holds the face.
         selection: Option<String>,
-        /// The face that the archive walk read: a face of another document, or a face that the compact
-        /// scan does not reach.
         walked: Option<WalkedFace>,
         identity: String,
     },
@@ -297,8 +287,6 @@ struct EndSpecs {
     start_offsets: HashMap<String, Vec<StartOffset>>,
     start_faces: HashMap<String, Vec<Option<WalkedFace>>>,
     start_entities: HashMap<String, Vec<Option<StartEntity>>>,
-    /// The second end that each lane's walk read, none for a lane whose end has one direction or
-    /// was read from the bytes.
     seconds: HashMap<String, Vec<Option<SecondEnd>>>,
 }
 
@@ -335,13 +323,7 @@ pub(crate) struct EndSpec {
     pub(crate) reversed: Option<bool>,
     pub(crate) outside: bool,
     pub(crate) travel: Option<[f64; 3]>,
-    /// The unit vector, in model coordinates, of the face or line that the end
-    /// spec names as the direction of the extrusion, the same in every lane
-    /// that names one. `None` for an extrusion along its profile normal.
     pub(crate) direction: Option<[f64; 3]>,
-    /// The dimension of an offset start, where every lane that holds one
-    /// names the same dimension; its span where every lane that writes one
-    /// puts it on the same side.
     pub(crate) start_offset: Option<StartOffset>,
     pub(crate) start_face: Option<WalkedFace>,
     pub(crate) start_entity: Option<StartEntity>,
@@ -1256,10 +1238,8 @@ pub(crate) struct CombineSelection {
     pub(crate) tools: String,
 }
 
-/// What one lane states for a combine.
 struct CombineVote {
     selection: CombineSelection,
-    /// The body paths of the target and of the last tool.
     paths: [Vec<FeatureInputComponentPathEntry>; 2],
 }
 
@@ -1270,7 +1250,6 @@ impl CombineVote {
     }
 }
 
-/// Add target and tool body paths carried by compact combine objects.
 pub(crate) fn enrich_history_combine_selections(
     histories: &mut [crate::records::FeatureHistory],
     lanes: &[FeatureInputLane],
@@ -1297,9 +1276,6 @@ pub(crate) fn enrich_history_combine_selections(
     Ok(ambiguous)
 }
 
-/// The operands of each combine, by its history record, where every lane
-/// that holds its object names the same two bodies, and the number of combines whose object
-/// holds an ambiguous body path.
 pub(crate) fn combine_selections(
     histories: &[crate::records::FeatureHistory],
     lanes: &[FeatureInputLane],
@@ -1531,8 +1507,6 @@ pub(crate) fn combine_path(
 pub(crate) struct SweepReferencePath {
     pub(crate) native: String,
     pub(crate) records: Vec<String>,
-    /// The source feature and the identity of each curve that the component
-    /// lists, and the local identifier of a curve that states one.
     curves: Vec<([u8; 8], Option<u32>)>,
 }
 
@@ -1540,7 +1514,6 @@ struct ReferenceCurveClass {
     offset: usize,
     /// The child prefix of the component that the declaration opens.
     body: usize,
-    /// The class token that repeats the declaration's wrapper.
     wrapper: [u8; 2],
 }
 
@@ -2000,8 +1973,6 @@ fn walked_face(
     vote
 }
 
-/// Whether the compact scan took for `vote` a face reference that stands after the end spec `end`,
-/// such as that of the extrusion's start. It passes over a target whose reference it cannot read.
 fn after_end(vote: &Termination, lane_key: &str, end: &WalkedEndSpec) -> bool {
     let Termination::Face {
         reference: FaceReference::Lane { reference, .. },
@@ -2015,9 +1986,6 @@ fn after_end(vote: &Termination, lane_key: &str, end: &WalkedEndSpec) -> bool {
     marker.is_some_and(|marker| marker.parse::<usize>().is_ok_and(|at| at >= end.end))
 }
 
-/// Gives the vote `vote` of the compact scan what the archive walk read at the same reference: the
-/// face or the vertex. The surface selection of a reference to a face of another document holds the
-/// identity of that face, which names no face of this part.
 fn walked_target(vote: &mut Termination, lane_key: &str, end: &WalkedEndSpec) {
     match (&end.target, vote) {
         (
@@ -2058,7 +2026,6 @@ fn walked_target(vote: &mut Termination, lane_key: &str, end: &WalkedEndSpec) {
     }
 }
 
-/// The reference of the face reference whose marker stands at `marker` in the lane `lane_key`.
 fn single_face_reference(lane_key: &str, marker: impl std::fmt::Display) -> String {
     format!("sldprt:feature-input:single-face-ref:{lane_key}:{marker}")
 }
@@ -2105,11 +2072,7 @@ fn compact_extrusion_dimension_child_at(payload: &[u8], child: usize) -> Option<
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(in crate::resolved_features) enum CompactPointReferenceKind {
-    /// Direct vertex reference; the final path entry's component id is the
-    /// feature-local vertex id.
     Point,
-    /// Edge endpoint reference; the path selects an edge and the endpoint
-    /// selector stays native.
     EdgeEndpoint { selector: u32 },
 }
 
@@ -2537,9 +2500,7 @@ fn compact_end_spec_identity_at(payload: &[u8], offset: usize) -> bool {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum EndSpecDirections {
-    /// `1`: the extrusion travels in the first direction only.
     One,
-    /// `0`: the second direction is enabled.
     Two,
 }
 
@@ -2591,8 +2552,6 @@ struct LegacyFacePathSearch<'a, 'b> {
     entries: Vec<FeatureInputComponentPathEntry>,
     complete: Option<Vec<FeatureInputComponentPathEntry>>,
     ambiguous: bool,
-    /// The cursor, remaining entry count and slot form of each state from
-    /// which no terminal is reachable.
     failed: HashSet<(usize, usize, bool)>,
 }
 

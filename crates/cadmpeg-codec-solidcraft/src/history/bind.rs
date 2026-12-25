@@ -26,8 +26,6 @@ struct Bare {
     kind: Kind,
 }
 
-/// The parameter an expression names as its whole text. A sign may stand
-/// before the name or before parentheses round it.
 fn bare(scope: &Scope, value: &Value) -> Option<Bare> {
     let mut name = value.as_str()?.trim();
     let mut negated = false;
@@ -81,26 +79,22 @@ pub(super) fn length_link<T>(scope: &Scope, expr: &Value, stored: f64) -> Option
     Some(Dimension::Parameter(bare.id))
 }
 
-/// The positive length of an expression: its length link, or its value.
 pub(super) fn positive_length(scope: &Scope, expr: &Value) -> Option<Dimension<PositiveLength>> {
     let stored = scope.eval_json(expr, Kind::Length)?;
     let literal = make::positive(stored)?;
     Some(length_link(scope, expr, stored).unwrap_or(literal))
 }
 
-/// The signed length of an expression: its signed link, or its value.
 pub(super) fn signed_length(scope: &Scope, expr: &Value) -> Option<Dimension<Length>> {
     let literal = make::length(scope.eval_json(expr, Kind::Length)?)?;
     Some(signed_link(scope, expr, Kind::Length).unwrap_or(literal))
 }
 
-/// The signed angle of an expression: its signed link, or its value.
 pub(super) fn signed_angle(scope: &Scope, expr: &Value) -> Option<Dimension<Angle>> {
     let literal = make::angle(scope.eval_json(expr, Kind::Angle)?)?;
     Some(signed_link(scope, expr, Kind::Angle).unwrap_or(literal))
 }
 
-/// The link of a signed expression of `kind`: the parameter, or its negation.
 pub(super) fn signed_link<T>(scope: &Scope, expr: &Value, kind: Kind) -> Option<Dimension<T>> {
     let bare = bare(scope, expr)?;
     if bare.kind != kind {
@@ -122,7 +116,6 @@ pub(super) fn signed_link<T>(scope: &Scope, expr: &Value, kind: Kind) -> Option<
     })
 }
 
-/// An angle link of a non-negative angle parameter.
 pub(super) fn angle_link<T>(scope: &Scope, expr: &Value) -> Option<Dimension<T>> {
     let bare = bare(scope, expr)?;
     if bare.negated || bare.kind != Kind::Angle || bare.value < 0.0 {

@@ -168,9 +168,6 @@ fn the_one_feature_that_consumes_a_section_owns_it() {
     assert!(extrude.profile.native.is_some());
 }
 
-/// Every committed fixture with a feature list decodes to one scope over the
-/// root definition, a fixture with none to no design records, and the design
-/// records pass the part 10 design checks.
 #[test]
 fn fixture_decodes_state_a_scope_that_passes_the_design_checks() {
     let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/golden/fixtures");

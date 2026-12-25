@@ -85,8 +85,6 @@ fn an_opacity_that_the_material_does_not_hold_is_named() {
     assert!(materials_payload(&ir).unwrap().opaque.is_none());
 }
 
-/// The part material is what the body shows: its own colour before a bound
-/// appearance, and no appearance of one instance alone.
 #[test]
 fn the_part_material_is_the_colour_the_body_shows() {
     let mut ir = source_less_cube();

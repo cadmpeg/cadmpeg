@@ -78,10 +78,7 @@ pub(super) fn retire(
 
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
 enum Owner {
-    /// The configuration whose evaluation states it.
     Configuration(ConfigurationId),
-    /// The partition, by its index, that holds it and that no stated
-    /// configuration joins.
     Partition(usize),
 }
 

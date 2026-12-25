@@ -30,9 +30,6 @@ fn bend_scope(references: &[u32], links: &[(u32, u32, u32)]) -> DesignParameterS
     bend
 }
 
-/// A two-line bend whose first line group picks the record that sorts last. Its
-/// angle owners, one parameter each, stand at `owners` of the reference table.
-/// Each link names a line group and an angle owner.
 fn two_line_bend(
     references: &[u32],
     owners: [(u32, f64); 2],
