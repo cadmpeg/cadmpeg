@@ -2,11 +2,11 @@
 //! Read-only decoder for `Shapr3D` workspace archives (`.shapr`) into
 //! [`cadmpeg_ir::CadIr`].
 //!
-//! [`Shapr3dCodec`] detects `Shapr3D` ZIP archives, inspects their container
-//! layout, validates the embedded `workspace` `SQLite` 3 database, reads schema
-//! metadata and `Settings` entries, transfers Parasolid bodies through the
-//! shared `cadmpeg_parasolid` XT layer, and reports pending losses for
-//! parametric history and sketches.
+//! [`Shapr3dCodec`] detects `Shapr3D` ZIP archives and raw `SQLite` 3 files,
+//! inspects their container layout, reads workspace tables and `Settings`
+//! entries, transfers Parasolid bodies through the shared `cadmpeg_parasolid`
+//! XT layer, decodes sketches, constraints, and legacy construction geometry,
+//! and reports pending losses for parametric history.
 //!
 //! <!-- generated: capability shapr3d -->
 //! Support: L0 ([ladder](https://github.com/cadmpeg/cadmpeg/blob/main/docs/format-support.md#shapr3d-shapr)).
@@ -17,6 +17,7 @@ mod container;
 mod decode;
 mod dialect;
 mod loss;
+mod sketch;
 mod sqlite;
 
 use cadmpeg_core::decode::{DecodeContext, View, WholeInput};

@@ -1,0 +1,926 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Public-decode-path tests for `Shapr3D` sketches, constraints, and datums.
+
+use std::io::Cursor;
+
+use cadmpeg_core::decode::DecodeDepth;
+use cadmpeg_ir::codec::{Codec, DecodeOptions};
+use cadmpeg_ir::design::feature::FeatureOperation;
+use cadmpeg_ir::design::ops::datum::DatumElement;
+use cadmpeg_ir::design::ops::sketch::{
+    AngleOperands, DefiningRole, DistanceAxis, EntityDefinition, EntityForm, Operand, PlanarCurve,
+    RadialMeasure, SketchPlane, SketchRelation,
+};
+use cadmpeg_ir::design::selection::PrincipalEntity;
+use cadmpeg_ir::validate_neutral;
+
+use crate::loss::Shapr3dLossCode;
+use crate::test_support::{sqlite_db_with_tables, zip_archive, Field, TableData};
+use crate::Shapr3dCodec;
+
+const CTRL_SQL: &str = "CREATE TABLE SketchControllers(SketchID BLOB PRIMARY KEY, Name BLOB, IsHidden INT, OrderInList INT, PlaneCenterX DOUBLE, PlaneCenterY DOUBLE, PlaneCenterZ DOUBLE, PlaneNormX DOUBLE, PlaneNormY DOUBLE, PlaneNormZ DOUBLE, PlaneUDirX DOUBLE, PlaneUDirY DOUBLE, PlaneUDirZ DOUBLE)";
+const CURVES_SQL: &str =
+    "CREATE TABLE SketchCurves(CurveID BLOB PRIMARY KEY, SketchID BLOB, Data BLOB, IsMissingReference INT)";
+const CONSTR_SQL: &str =
+    "CREATE TABLE Constraints(ConstraintID BLOB PRIMARY KEY, SketchID BLOB, Data BLOB, IsBroken INT)";
+const CPP_SQL: &str = "CREATE TABLE ConstraintPointProperties(SketchID BLOB, Data BLOB)";
+const CS_SQL: &str =
+    "CREATE TABLE ConstructionSketches(SketchID BLOB PRIMARY KEY, ConstructionCurves BLOB)";
+const SCP_SQL: &str =
+    "CREATE TABLE StandaloneConstraintPoints(PointID BLOB PRIMARY KEY, SketchID BLOB, Data BLOB, Type INT)";
+const SYM_SQL: &str = "CREATE TABLE Symbols(SymbolID BLOB PRIMARY KEY, SketchID BLOB, Data BLOB)";
+
+fn decode_tables(tables: &[TableData<'_>]) -> cadmpeg_ir::codec::DecodeResult {
+    let db = sqlite_db_with_tables(tables);
+    let archive = zip_archive(&[("workspace", &db)], true);
+    let options = DecodeOptions {
+        demand: DecodeDepth::Design.into(),
+        ..DecodeOptions::default()
+    };
+    let decoded = Shapr3dCodec
+        .decode(&mut Cursor::new(&archive), &options)
+        .expect("decode synthetic shapr archive");
+    let findings = validate_neutral(decoded.ir()).expect("validate neutral IR");
+    let errors: Vec<_> = findings
+        .findings
+        .iter()
+        .filter(|f| f.severity == cadmpeg_ir::report::Severity::Error)
+        .collect();
+    assert!(
+        errors.is_empty(),
+        "unexpected validation errors: {errors:?}"
+    );
+    decoded
+}
+
+fn controller_row<'a>(
+    rowid: u64,
+    id: Field<'a>,
+    name: &'a str,
+    hidden: i64,
+    origin_z_m: f64,
+) -> (u64, Vec<Field<'a>>) {
+    (
+        rowid,
+        vec![
+            id,
+            Field::Text(name),
+            Field::Int(hidden),
+            Field::Int(0),
+            Field::Float(0.0),
+            Field::Float(0.0),
+            Field::Float(origin_z_m),
+            Field::Float(0.0),
+            Field::Float(1.0),
+            Field::Float(6.123_233_995_736_766e-17),
+            Field::Float(1.0),
+            Field::Float(0.0),
+            Field::Float(0.0),
+        ],
+    )
+}
+
+#[test]
+fn decodes_all_json_curve_types_and_validates_frames() {
+    let line_json =
+        r#"{"type":0,"start":{"id":1,"x":0.0,"y":0.0},"end":{"id":2,"x":0.01,"y":0.0}}"#;
+    let arc_json = r#"{"type":1,"center":{"id":3,"x":0.0,"y":0.0},"start":{"id":4,"x":0.01,"y":0.0},"end":{"id":5,"x":0.0,"y":-0.01}}"#;
+    let circle_json = r#"{"type":2,"center":{"id":6,"x":0.02,"y":0.0},"radius":0.005}"#;
+    let nurbs_json = r#"{"type":3,"degree":2,"periodic":false,"weights":[1.0,0.7071067811865476,1.0],"knots":[0.0,1.0],"multiplicities":[3,3],"controlPoints":[{"id":7,"x":0.0,"y":0.0},{"id":8,"x":0.01,"y":0.0},{"id":9,"x":0.01,"y":0.01}]}"#;
+    let periodic_json = r#"{"type":3,"degree":2,"periodic":true,"weights":[],"knots":[0.0,1.0,2.0,3.0],"multiplicities":[1,1,1,1],"controlPoints":[{"id":10,"x":0.0,"y":0.0},{"id":11,"x":0.01,"y":0.0},{"id":12,"x":0.01,"y":0.01}]}"#;
+    let fit_json = r#"{"type":4,"degree":2,"periodic":false,"parametrization":0,"weights":[],"knots":[0.0,1.0],"multiplicities":[3,3],"interpolatingPoints":[{"id":13,"x":0.0,"y":0.0},{"id":14,"x":0.01,"y":0.005}],"controlPointPositions":[{"x":0.0,"y":0.0},{"x":0.005,"y":0.005},{"x":0.01,"y":0.005}],"derivativeVectors":[{"x":1.0,"y":0.0,"forced":true},{"x":1.0,"y":0.0,"forced":false}]}"#;
+    let ellipse_json = r#"{"type":5,"center":{"id":15,"x":0.0,"y":0.0},"direction":{"x":1.0,"y":0.0},"majorRadius":0.002,"minorRadius":0.004}"#;
+
+    let decoded = decode_tables(&[
+        TableData {
+            name: "SketchControllers",
+            sql: CTRL_SQL,
+            without_rowid: false,
+            rows: vec![controller_row(1, Field::Int(100), "Sketch 01", 1, 0.025)],
+        },
+        TableData {
+            name: "ConstructionSketches",
+            sql: CS_SQL,
+            without_rowid: false,
+            rows: vec![(
+                1,
+                vec![Field::Int(100), Field::Text(r#"{"elements":[{"id":1}]}"#)],
+            )],
+        },
+        TableData {
+            name: "ConstraintPointProperties",
+            sql: CPP_SQL,
+            without_rowid: false,
+            rows: vec![(
+                1,
+                vec![
+                    Field::Int(100),
+                    Field::Text(
+                        r#"{"locked":[],"groups":[{"id":1,"points":[1,13],"isBroken":false}]}"#,
+                    ),
+                ],
+            )],
+        },
+        TableData {
+            name: "SketchCurves",
+            sql: CURVES_SQL,
+            without_rowid: false,
+            rows: vec![
+                (
+                    1,
+                    vec![
+                        Field::Int(1),
+                        Field::Int(100),
+                        Field::Text(line_json),
+                        Field::Int(0),
+                    ],
+                ),
+                (
+                    2,
+                    vec![
+                        Field::Int(2),
+                        Field::Int(100),
+                        Field::Text(arc_json),
+                        Field::Int(1),
+                    ],
+                ),
+                (
+                    3,
+                    vec![
+                        Field::Int(3),
+                        Field::Int(100),
+                        Field::Text(circle_json),
+                        Field::Int(0),
+                    ],
+                ),
+                (
+                    4,
+                    vec![
+                        Field::Int(4),
+                        Field::Int(100),
+                        Field::Text(nurbs_json),
+                        Field::Int(0),
+                    ],
+                ),
+                (
+                    5,
+                    vec![
+                        Field::Int(5),
+                        Field::Int(100),
+                        Field::Text(periodic_json),
+                        Field::Int(0),
+                    ],
+                ),
+                (
+                    6,
+                    vec![
+                        Field::Int(6),
+                        Field::Int(100),
+                        Field::Text(fit_json),
+                        Field::Int(0),
+                    ],
+                ),
+                (
+                    7,
+                    vec![
+                        Field::Int(7),
+                        Field::Int(100),
+                        Field::Text(ellipse_json),
+                        Field::Int(0),
+                    ],
+                ),
+            ],
+        },
+    ]);
+
+    let ir = decoded.ir();
+    assert_eq!(ir.design.sketches.len(), 1);
+    let sketch = &ir.design.sketches[0];
+    assert!(sketch.name.is_none());
+    assert!(sketch.id.as_str().ends_with("#100"));
+    assert!(sketch.native_ref.is_none());
+    let SketchPlane::Placed(plane) = &sketch.plane else {
+        panic!("expected placed sketch plane");
+    };
+    let frame = plane.resolved.as_ref().expect("resolved plane frame");
+    assert!((frame.origin.get().z - 25.0).abs() < 1e-9);
+    assert!(frame.is_orthonormal(&ir.tolerances));
+
+    let entities = &ir.design.sketch_entities;
+    let line = entities
+        .iter()
+        .find(|e| e.id.as_str().ends_with("#100-c-1"))
+        .expect("line entity");
+    assert_eq!(line.construction, Some(true));
+    assert!(matches!(
+        &line.definition,
+        EntityDefinition::Free(PlanarCurve::Line { end, .. }) if (end.get().u - 10.0).abs() < 1e-9
+    ));
+
+    let arc = entities
+        .iter()
+        .find(|e| e.id.as_str().ends_with("#100-c-2"))
+        .expect("arc entity");
+    assert!(matches!(
+        &arc.definition,
+        EntityDefinition::Free(PlanarCurve::Arc { start, end, .. }) if end.get() < start.get()
+    ));
+
+    let circle = entities
+        .iter()
+        .find(|e| e.id.as_str().ends_with("#100-c-3"))
+        .expect("circle entity");
+    assert!(matches!(
+        &circle.definition,
+        EntityDefinition::Free(PlanarCurve::Circle { radius, .. }) if (radius.get() - 5.0).abs() < 1e-9
+    ));
+
+    let nurbs = entities
+        .iter()
+        .find(|e| e.id.as_str().ends_with("#100-c-4"))
+        .expect("nurbs entity");
+    assert!(matches!(
+        &nurbs.definition,
+        EntityDefinition::Free(PlanarCurve::Nurbs(curve)) if curve.pole_rows().weights().is_some()
+    ));
+
+    let periodic = entities
+        .iter()
+        .find(|e| e.id.as_str().ends_with("#100-c-5"))
+        .expect("periodic nurbs entity");
+    assert!(matches!(
+        &periodic.definition,
+        EntityDefinition::Free(PlanarCurve::Nurbs(curve)) if !curve.periodic() && curve.control_points().len() == 5
+    ));
+
+    let fit = entities
+        .iter()
+        .find(|e| e.id.as_str().ends_with("#100-c-6"))
+        .expect("fit spline entity");
+    assert!(matches!(
+        &fit.definition,
+        EntityDefinition::Defined { form, solved: Some(PlanarCurve::Nurbs(_)) }
+            if matches!(form.as_ref(), EntityForm::Interpolated(_))
+    ));
+    let fit_roles: Vec<_> = entities
+        .iter()
+        .flat_map(|e| e.roles.iter())
+        .filter(|r| r.of == fit.id && matches!(r.role, DefiningRole::Fit(_)))
+        .collect();
+    assert_eq!(fit_roles.len(), 2);
+
+    let ellipse = entities
+        .iter()
+        .find(|e| e.id.as_str().ends_with("#100-c-7"))
+        .expect("ellipse entity");
+    assert!(matches!(
+        &ellipse.definition,
+        EntityDefinition::Free(PlanarCurve::Ellipse { radii: [maj, min], .. })
+            if (maj.get() - 4.0).abs() < 1e-9 && (min.get() - 2.0).abs() < 1e-9
+    ));
+
+    let losses = &decoded.report().losses;
+    assert!(losses
+        .iter()
+        .any(|l| Shapr3dLossCode::SketchVisibilityNotTransferred.matches(l)));
+    assert!(losses
+        .iter()
+        .any(|l| Shapr3dLossCode::SketchCurveMissingRef.matches(l)));
+    assert!(losses
+        .iter()
+        .any(|l| Shapr3dLossCode::SketchPeriodicUnrolled.matches(l)));
+    assert!(losses
+        .iter()
+        .any(|l| Shapr3dLossCode::SketchCurveUnverified.matches(l)));
+}
+
+#[test]
+fn decodes_coincidence_chain_interior_pole_origin_symbol_and_locked_point() {
+    let line_json =
+        r#"{"type":0,"start":{"id":1,"x":0.0,"y":0.0},"end":{"id":2,"x":0.01,"y":0.0}}"#;
+    let nurbs_json = r#"{"type":3,"degree":2,"periodic":false,"weights":[],"knots":[0.0,0.5,1.0],"multiplicities":[3,2,3],"controlPoints":[{"id":10,"x":0.0,"y":0.0},{"id":11,"x":0.005,"y":0.005},{"id":12,"x":0.01,"y":0.0},{"id":13,"x":0.015,"y":-0.005},{"id":14,"x":0.02,"y":0.0}]}"#;
+    let scp_json = r#"{"x":0.0,"y":0.0}"#;
+    let sym_json = r#"{"type":0,"lines":[1],"center":{"id":99,"x":0.01,"y":0.0},"subtype":0}"#;
+    let cpp_json = r#"{"locked":[1],"groups":[{"id":1,"points":[2,12,99],"isBroken":false},{"id":2,"points":[1,50],"isBroken":false},{"id":3,"points":[1,2],"isBroken":true}]}"#;
+
+    let decoded = decode_tables(&[
+        TableData {
+            name: "SketchControllers",
+            sql: CTRL_SQL,
+            without_rowid: false,
+            rows: vec![controller_row(1, Field::Int(200), "Chain", 0, 0.0)],
+        },
+        TableData {
+            name: "SketchCurves",
+            sql: CURVES_SQL,
+            without_rowid: false,
+            rows: vec![
+                (
+                    1,
+                    vec![
+                        Field::Int(1),
+                        Field::Int(200),
+                        Field::Text(line_json),
+                        Field::Int(0),
+                    ],
+                ),
+                (
+                    2,
+                    vec![
+                        Field::Int(2),
+                        Field::Int(200),
+                        Field::Text(nurbs_json),
+                        Field::Int(0),
+                    ],
+                ),
+            ],
+        },
+        TableData {
+            name: "StandaloneConstraintPoints",
+            sql: SCP_SQL,
+            without_rowid: false,
+            rows: vec![(
+                1,
+                vec![
+                    Field::Int(50),
+                    Field::Int(200),
+                    Field::Text(scp_json),
+                    Field::Int(1),
+                ],
+            )],
+        },
+        TableData {
+            name: "Symbols",
+            sql: SYM_SQL,
+            without_rowid: false,
+            rows: vec![(
+                1,
+                vec![Field::Text("s1"), Field::Int(200), Field::Text(sym_json)],
+            )],
+        },
+        TableData {
+            name: "ConstraintPointProperties",
+            sql: CPP_SQL,
+            without_rowid: false,
+            rows: vec![(1, vec![Field::Int(200), Field::Text(cpp_json)])],
+        },
+    ]);
+
+    let ir = decoded.ir();
+    let constraints = &ir.design.sketch_constraints;
+    let coincident_count = constraints
+        .iter()
+        .filter(|c| matches!(c.relation, SketchRelation::Coincident { .. }))
+        .count();
+    assert_eq!(coincident_count, 3);
+    assert!(constraints.iter().any(|c| matches!(
+        &c.relation,
+        SketchRelation::Coincident {
+            b: Operand::Frame(PrincipalEntity::Origin),
+            ..
+        }
+    )));
+    assert!(constraints
+        .iter()
+        .any(|c| matches!(c.relation, SketchRelation::Fixed { .. })));
+    assert!(ir.design.sketch_entities.iter().any(|e| {
+        e.roles
+            .iter()
+            .any(|r| matches!(r.role, DefiningRole::Pole(2)))
+    }));
+    assert!(decoded
+        .report()
+        .losses
+        .iter()
+        .any(|l| Shapr3dLossCode::SketchConstraintNative.matches(l)));
+    assert!(decoded
+        .report()
+        .losses
+        .iter()
+        .any(|l| Shapr3dLossCode::SketchAuxTablesPending.matches(l)));
+}
+
+#[test]
+fn decodes_confirmed_constraint_families_and_keeps_unknown_native() {
+    let l1 = r#"{"type":0,"start":{"id":1,"x":0.0,"y":0.0},"end":{"id":2,"x":0.01,"y":0.0}}"#;
+    let l2 = r#"{"type":0,"start":{"id":3,"x":0.0,"y":0.02},"end":{"id":4,"x":0.01,"y":0.02}}"#;
+    let l3 = r#"{"type":0,"start":{"id":5,"x":0.0,"y":0.0},"end":{"id":6,"x":0.0,"y":0.02}}"#;
+    let c1 = r#"{"type":2,"center":{"id":7,"x":0.005,"y":0.01},"radius":0.003}"#;
+    let c2 = r#"{"type":2,"center":{"id":8,"x":0.02,"y":0.01},"radius":0.004}"#;
+    let a1 = r#"{"type":1,"center":{"id":9,"x":0.0,"y":0.0},"start":{"id":10,"x":0.01,"y":0.0},"end":{"id":11,"x":0.0,"y":0.01}}"#;
+
+    let decoded = decode_tables(&[
+        TableData {
+            name: "SketchControllers",
+            sql: CTRL_SQL,
+            without_rowid: false,
+            rows: vec![controller_row(1, Field::Int(300), "Constraints", 0, 0.0)],
+        },
+        TableData {
+            name: "SketchCurves",
+            sql: CURVES_SQL,
+            without_rowid: false,
+            rows: vec![
+                (
+                    1,
+                    vec![
+                        Field::Int(1),
+                        Field::Int(300),
+                        Field::Text(l1),
+                        Field::Int(0),
+                    ],
+                ),
+                (
+                    2,
+                    vec![
+                        Field::Int(2),
+                        Field::Int(300),
+                        Field::Text(l2),
+                        Field::Int(0),
+                    ],
+                ),
+                (
+                    3,
+                    vec![
+                        Field::Int(3),
+                        Field::Int(300),
+                        Field::Text(l3),
+                        Field::Int(0),
+                    ],
+                ),
+                (
+                    4,
+                    vec![
+                        Field::Int(4),
+                        Field::Int(300),
+                        Field::Text(c1),
+                        Field::Int(0),
+                    ],
+                ),
+                (
+                    5,
+                    vec![
+                        Field::Int(5),
+                        Field::Int(300),
+                        Field::Text(c2),
+                        Field::Int(0),
+                    ],
+                ),
+                (
+                    6,
+                    vec![
+                        Field::Int(6),
+                        Field::Int(300),
+                        Field::Text(a1),
+                        Field::Int(0),
+                    ],
+                ),
+            ],
+        },
+        TableData {
+            name: "Constraints",
+            sql: CONSTR_SQL,
+            without_rowid: false,
+            rows: vec![
+                (
+                    1,
+                    vec![
+                        Field::Text("k1"),
+                        Field::Int(300),
+                        Field::Text(r#"{"type":2,"circle":4,"radius":0.003}"#),
+                        Field::Int(0),
+                    ],
+                ),
+                (
+                    2,
+                    vec![
+                        Field::Text("k2"),
+                        Field::Int(300),
+                        Field::Text(r#"{"type":21,"curve":5,"radius":0.004}"#),
+                        Field::Int(0),
+                    ],
+                ),
+                (
+                    3,
+                    vec![
+                        Field::Text("k3"),
+                        Field::Int(300),
+                        Field::Text(
+                            r#"{"type":3,"point1":1,"point2":2,"distance":0.01,"distanceType":2}"#,
+                        ),
+                        Field::Int(0),
+                    ],
+                ),
+                (
+                    4,
+                    vec![
+                        Field::Text("k4"),
+                        Field::Int(300),
+                        Field::Text(r#"{"type":5,"curve":1,"point":7}"#),
+                        Field::Int(0),
+                    ],
+                ),
+                (
+                    5,
+                    vec![
+                        Field::Text("k5"),
+                        Field::Int(300),
+                        Field::Text(r#"{"type":6,"line1":1,"line2":2}"#),
+                        Field::Int(0),
+                    ],
+                ),
+                (
+                    6,
+                    vec![
+                        Field::Text("k6"),
+                        Field::Int(300),
+                        Field::Text(r#"{"type":7,"line1":1,"line2":3}"#),
+                        Field::Int(0),
+                    ],
+                ),
+                (
+                    7,
+                    vec![
+                        Field::Text("k7"),
+                        Field::Int(300),
+                        Field::Text(r#"{"type":8,"line":1,"axis":0}"#),
+                        Field::Int(0),
+                    ],
+                ),
+                (
+                    8,
+                    vec![
+                        Field::Text("k8"),
+                        Field::Int(300),
+                        Field::Text(r#"{"type":8,"line":3,"axis":1}"#),
+                        Field::Int(0),
+                    ],
+                ),
+                (
+                    9,
+                    vec![
+                        Field::Text("k9"),
+                        Field::Int(300),
+                        Field::Text(r#"{"type":12,"line":1,"point":7}"#),
+                        Field::Int(0),
+                    ],
+                ),
+                (
+                    10,
+                    vec![
+                        Field::Text("k10"),
+                        Field::Int(300),
+                        Field::Text(r#"{"type":16,"line1":1,"line2":2,"distance":0.02}"#),
+                        Field::Int(0),
+                    ],
+                ),
+                (
+                    11,
+                    vec![
+                        Field::Text("k11"),
+                        Field::Int(300),
+                        Field::Text(r#"{"type":99,"curve":4,"radius":0.003}"#),
+                        Field::Int(0),
+                    ],
+                ),
+                (
+                    12,
+                    vec![
+                        Field::Text("k12"),
+                        Field::Int(300),
+                        Field::Text(r#"{"type":21,"curve":5,"radius":0.004}"#),
+                        Field::Int(1),
+                    ],
+                ),
+                (
+                    13,
+                    vec![
+                        Field::Text("k13"),
+                        Field::Int(300),
+                        Field::Text(r#"{"type":17,"arc":6,"angle":1.5707963267948966}"#),
+                        Field::Int(0),
+                    ],
+                ),
+            ],
+        },
+    ]);
+
+    let rels: Vec<_> = decoded
+        .ir()
+        .design
+        .sketch_constraints
+        .iter()
+        .map(|c| &c.relation)
+        .collect();
+    assert_eq!(rels.len(), 13);
+    assert!(rels.iter().any(|r| matches!(
+        r,
+        SketchRelation::Angle {
+            between: AngleOperands::Sweep(_),
+            ..
+        }
+    )));
+    assert_eq!(
+        rels.iter()
+            .filter(|r| matches!(
+                r,
+                SketchRelation::Radial {
+                    measure: RadialMeasure::Radius,
+                    ..
+                }
+            ))
+            .count(),
+        2
+    );
+    assert_eq!(
+        rels.iter()
+            .filter(|r| matches!(
+                r,
+                SketchRelation::Distance {
+                    along: Some(DistanceAxis::Aligned),
+                    ..
+                }
+            ))
+            .count(),
+        2
+    );
+    assert!(rels
+        .iter()
+        .any(|r| matches!(r, SketchRelation::Coincident { .. })));
+    assert!(rels
+        .iter()
+        .any(|r| matches!(r, SketchRelation::Parallel { .. })));
+    assert!(rels
+        .iter()
+        .any(|r| matches!(r, SketchRelation::Perpendicular { .. })));
+    assert!(rels
+        .iter()
+        .any(|r| matches!(r, SketchRelation::Horizontal { .. })));
+    assert!(rels
+        .iter()
+        .any(|r| matches!(r, SketchRelation::Vertical { .. })));
+    assert!(rels
+        .iter()
+        .any(|r| matches!(r, SketchRelation::Midpoint { .. })));
+    assert_eq!(
+        rels.iter()
+            .filter(|r| matches!(r, SketchRelation::Native { .. }))
+            .count(),
+        2
+    );
+    assert!(decoded
+        .report()
+        .losses
+        .iter()
+        .any(|l| Shapr3dLossCode::SketchConstraintNative.matches(l)));
+}
+
+#[test]
+fn damaged_rows_cost_only_themselves() {
+    let good_line =
+        r#"{"type":0,"start":{"id":1,"x":0.0,"y":0.0},"end":{"id":2,"x":0.01,"y":0.0}}"#;
+    let zero_line = r#"{"type":0,"start":{"id":3,"x":0.0,"y":0.0},"end":{"id":4,"x":0.0,"y":0.0}}"#;
+    let unknown_curve = r#"{"type":77,"foo":1}"#;
+
+    let decoded = decode_tables(&[
+        TableData {
+            name: "SketchControllers",
+            sql: CTRL_SQL,
+            without_rowid: false,
+            rows: vec![controller_row(1, Field::Int(400), "Damage", 0, 0.0)],
+        },
+        TableData {
+            name: "SketchCurves",
+            sql: CURVES_SQL,
+            without_rowid: false,
+            rows: vec![
+                (
+                    1,
+                    vec![
+                        Field::Int(1),
+                        Field::Int(400),
+                        Field::Text(good_line),
+                        Field::Int(0),
+                    ],
+                ),
+                (
+                    2,
+                    vec![
+                        Field::Int(2),
+                        Field::Int(400),
+                        Field::Text("{bad json"),
+                        Field::Int(0),
+                    ],
+                ),
+                (
+                    3,
+                    vec![
+                        Field::Int(3),
+                        Field::Int(400),
+                        Field::Text(zero_line),
+                        Field::Int(0),
+                    ],
+                ),
+                (
+                    4,
+                    vec![
+                        Field::Int(4),
+                        Field::Int(400),
+                        Field::Text(unknown_curve),
+                        Field::Int(0),
+                    ],
+                ),
+                (
+                    5,
+                    vec![
+                        Field::Int(5),
+                        Field::Int(999),
+                        Field::Text(good_line),
+                        Field::Int(0),
+                    ],
+                ),
+            ],
+        },
+    ]);
+
+    assert_eq!(decoded.ir().design.sketch_entities.len(), 1);
+    assert!(decoded
+        .report()
+        .losses
+        .iter()
+        .any(|l| Shapr3dLossCode::SketchRowUnreadable.matches(l)));
+    assert!(decoded
+        .report()
+        .losses
+        .iter()
+        .any(|l| Shapr3dLossCode::SketchCurveUnsupported.matches(l)));
+}
+
+#[test]
+fn decodes_legacy_typed_curves_and_construction_geometry() {
+    let spline_json = r#"{"degree":2,"periodic":false,"weights":[],"knots":[0.0,1.0],"multiplicities":[3,3],"controlPoints":[{"x":0.0,"y":0.0},{"x":0.01,"y":0.01},{"x":0.02,"y":0.0}]}"#;
+    let decoded = decode_tables(&[
+        TableData {
+            name: "SketchControllers",
+            sql: CTRL_SQL,
+            without_rowid: false,
+            rows: vec![controller_row(1, Field::Blob(b"sk1"), "Legacy", 0, 0.0)],
+        },
+        TableData {
+            name: "SketchCurves",
+            sql: "CREATE TABLE SketchCurves(CurveID BLOB PRIMARY KEY, SketchID BLOB, CurveType INT)",
+            without_rowid: false,
+            rows: vec![
+                (1, vec![Field::Blob(b"l1"), Field::Blob(b"sk1"), Field::Int(0)]),
+                (2, vec![Field::Blob(b"a1"), Field::Blob(b"sk1"), Field::Int(1)]),
+                (3, vec![Field::Blob(b"c1"), Field::Blob(b"sk1"), Field::Int(2)]),
+                (4, vec![Field::Blob(b"s1"), Field::Blob(b"sk1"), Field::Int(3)]),
+            ],
+        },
+        TableData {
+            name: "ConstraintPoints",
+            sql: "CREATE TABLE ConstraintPoints(PointID BLOB PRIMARY KEY, SketchID BLOB, XPosition DOUBLE, YPosition DOUBLE)",
+            without_rowid: false,
+            rows: vec![
+                (1, vec![Field::Blob(b"p0"), Field::Blob(b"sk1"), Field::Float(0.0), Field::Float(0.0)]),
+                (2, vec![Field::Blob(b"p1"), Field::Blob(b"sk1"), Field::Float(0.01), Field::Float(0.0)]),
+                (3, vec![Field::Blob(b"p2"), Field::Blob(b"sk1"), Field::Float(0.0), Field::Float(0.01)]),
+                (4, vec![Field::Blob(b"pm"), Field::Blob(b"sk1"), Field::Float(0.007_071_067_811_865_476), Field::Float(0.007_071_067_811_865_476)]),
+            ],
+        },
+        TableData {
+            name: "SketchLines",
+            sql: "CREATE TABLE SketchLines(LineID BLOB PRIMARY KEY, StartPointID BLOB, EndPointID BLOB)",
+            without_rowid: false,
+            rows: vec![(1, vec![Field::Blob(b"l1"), Field::Blob(b"p0"), Field::Blob(b"p1")])],
+        },
+        TableData {
+            name: "SketchArcs",
+            sql: "CREATE TABLE SketchArcs(ArcID BLOB PRIMARY KEY, StartPointID BLOB, MidPointID BLOB, EndPointID BLOB, CenterPointID BLOB)",
+            without_rowid: false,
+            rows: vec![(1, vec![Field::Blob(b"a1"), Field::Blob(b"p2"), Field::Blob(b"pm"), Field::Blob(b"p1"), Field::Blob(b"p0")])],
+        },
+        TableData {
+            name: "SketchCircles",
+            sql: "CREATE TABLE SketchCircles(CircleID BLOB PRIMARY KEY, CenterPointID BLOB, StartPointID BLOB)",
+            without_rowid: false,
+            rows: vec![(1, vec![Field::Blob(b"c1"), Field::Blob(b"p0"), Field::Blob(b"p1")])],
+        },
+        TableData {
+            name: "SketchSplines",
+            sql: "CREATE TABLE SketchSplines(SplineID BLOB PRIMARY KEY, SplineData BLOB)",
+            without_rowid: false,
+            rows: vec![(1, vec![Field::Blob(b"s1"), Field::Text(spline_json)])],
+        },
+        TableData {
+            name: "ConstraintMidpointOnLine",
+            sql: "CREATE TABLE ConstraintMidpointOnLine(ConstraintID BLOB PRIMARY KEY, SketchID BLOB)",
+            without_rowid: false,
+            rows: vec![(1, vec![Field::Blob(b"m1"), Field::Blob(b"sk1")])],
+        },
+        TableData {
+            name: "ConstructionGeometryPlanes",
+            sql: "CREATE TABLE ConstructionGeometryPlanes(GeometryID BLOB PRIMARY KEY, Name BLOB, IsHidden INT, CenterXPosition DOUBLE, CenterYPosition DOUBLE, CenterZPosition DOUBLE, NormalXValue DOUBLE, NormalYValue DOUBLE, NormalZValue DOUBLE, Size DOUBLE, OrderInList INT)",
+            without_rowid: false,
+            rows: vec![(1, vec![
+                Field::Blob(b"pl1"), Field::Text("Plane 01"), Field::Int(0),
+                Field::Float(0.0), Field::Float(0.0), Field::Float(0.01),
+                Field::Float(0.0), Field::Float(0.0), Field::Float(1.0),
+                Field::Float(0.1), Field::Int(0),
+            ])],
+        },
+        TableData {
+            name: "ConstructionGeometryLines",
+            sql: "CREATE TABLE ConstructionGeometryLines(GeometryID BLOB PRIMARY KEY, Name BLOB, IsHidden INT, StartXPosition DOUBLE, StartYPosition DOUBLE, StartZPosition DOUBLE, VectorX DOUBLE, VectorY DOUBLE, VectorZ DOUBLE, OrderInList INT)",
+            without_rowid: false,
+            rows: vec![(1, vec![
+                Field::Blob(b"ax1"), Field::Text("Axis 01"), Field::Int(0),
+                Field::Float(0.0), Field::Float(0.0), Field::Float(0.0),
+                Field::Float(0.0), Field::Float(0.0), Field::Float(0.05),
+                Field::Int(0),
+            ])],
+        },
+    ]);
+
+    let ir = decoded.ir();
+    assert_eq!(ir.design.sketch_entities.len(), 4);
+    let arc = ir
+        .design
+        .sketch_entities
+        .iter()
+        .find(|e| e.id.as_str().ends_with("#sk1-c-a1"))
+        .expect("legacy arc");
+    assert!(matches!(
+        &arc.definition,
+        EntityDefinition::Free(PlanarCurve::Arc { start, end, .. }) if start.get() < end.get()
+    ));
+    let datums: Vec<_> = ir
+        .design
+        .features
+        .iter()
+        .filter_map(|f| match &f.definition.operation {
+            FeatureOperation::Datum(d) => Some(&d.element),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(datums.len(), 2);
+    assert!(datums.iter().any(|d| matches!(d, DatumElement::Plane(_))));
+    assert!(datums.iter().any(|d| matches!(d, DatumElement::Axis(_))));
+    assert!(decoded
+        .report()
+        .losses
+        .iter()
+        .any(|l| Shapr3dLossCode::SketchLegacyConstraintsPending.matches(l)));
+}
+
+#[test]
+fn emits_sketch_scan_capped_when_sketch_table_exceeds_btree_depth() {
+    let page_size = 512_usize;
+    let page_count = 36_u32;
+    let mut db = vec![0_u8; page_size * usize::try_from(page_count).unwrap()];
+    db[..16].copy_from_slice(b"SQLite format 3\0");
+    db[16..18].copy_from_slice(&u16::try_from(page_size).unwrap().to_be_bytes());
+    db[18] = 1;
+    db[19] = 1;
+    db[21] = 64;
+    db[22] = 32;
+    db[23] = 32;
+    db[28..32].copy_from_slice(&page_count.to_be_bytes());
+    db[56..60].copy_from_slice(&1_u32.to_be_bytes());
+
+    let sql = CTRL_SQL;
+    let master_db = crate::test_support::sqlite_db_with_options(
+        page_size,
+        0,
+        &[TableData {
+            name: "SketchControllers",
+            sql,
+            without_rowid: false,
+            rows: vec![controller_row(1, Field::Int(1), "S", 0, 0.0)],
+        }],
+    );
+    db[..page_size].copy_from_slice(&master_db[..page_size]);
+    db[28..32].copy_from_slice(&page_count.to_be_bytes());
+
+    for page_no in 2..page_count {
+        let base = usize::try_from(page_no - 1).unwrap() * page_size;
+        db[base] = 0x05;
+        db[base + 8..base + 12].copy_from_slice(&(page_no + 1).to_be_bytes());
+    }
+    let last_base = usize::try_from(page_count - 1).unwrap() * page_size;
+    db[last_base] = 0x0d;
+
+    let archive = zip_archive(&[("workspace", &db)], false);
+    let options = DecodeOptions {
+        demand: DecodeDepth::Design.into(),
+        ..DecodeOptions::default()
+    };
+    let decoded = Shapr3dCodec
+        .decode(&mut Cursor::new(&archive), &options)
+        .unwrap();
+    assert!(decoded
+        .report()
+        .losses
+        .iter()
+        .any(|l| Shapr3dLossCode::SketchScanCapped.matches(l)));
+}
