@@ -228,7 +228,10 @@ impl<'a> Reader<'a> {
         Some((target, tools))
     }
 
-    fn body_picks<O: MemberOrder>(&mut self, bodies: &[&Vec<u32>]) -> Option<Selection<O>> {
+    pub(super) fn body_picks<O: MemberOrder>(
+        &mut self,
+        bodies: &[&Vec<u32>],
+    ) -> Option<Selection<O>> {
         let picks = bodies
             .iter()
             .map(|list| self.entity(&WalkedEntity::Body(Some((*list).clone()))));

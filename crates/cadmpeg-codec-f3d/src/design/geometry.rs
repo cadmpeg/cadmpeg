@@ -1410,7 +1410,7 @@ impl ProfileGeometryWork {
         self.polyline_side_assumed.set(true);
     }
 
-    /// Drop the island assumptions of the open selection, whose profile took
+    /// Drop the island assumptions of the open selection, whose profile states
     /// no sketch regions.
     pub(crate) fn discard_island_assumptions(&self) {
         self.island_absence_assumed.set(false);
