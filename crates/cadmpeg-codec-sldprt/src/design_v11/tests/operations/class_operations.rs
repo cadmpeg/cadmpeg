@@ -727,6 +727,7 @@ fn the_options_of_a_sweep_state_its_wall_its_circle_and_its_law() {
         let (diameter_m, thin) = options.unwrap_or_default();
         let mut exact = ExactProfiles::default();
         let sweep = WalkedSweep {
+            chain: None,
             name: "Sweep1".to_owned(),
             section: None,
             path,
