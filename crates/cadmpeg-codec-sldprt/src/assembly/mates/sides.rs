@@ -57,12 +57,8 @@ impl Tag {
 
 pub(super) struct SideReader {
     marker: [u8; 2],
-    /// The class-map index the header states for the first class, or `None`
-    /// for a compact header that leaves it unstated.
     base: Option<u32>,
-    /// The declared classes by the offset where their tag ends.
     declarations: BTreeMap<usize, (usize, String)>,
-    /// The wrapper classes the list declares, in order of appearance.
     wrappers: Vec<String>,
 }
 

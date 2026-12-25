@@ -83,7 +83,6 @@ pub(crate) fn elliptical_cone_net(
     cone: &ConeSurface,
     extent: &ConeNetExtent,
 ) -> Option<NurbsSurface> {
-    /// A section radius within rounding of zero states the apex, not a side.
     const APEX_RADIUS_ROUNDING: f64 = 1.0e-9;
     let [low, high] = extent.heights;
     if !low.is_finite() || !high.is_finite() || low >= high || !extent.start.is_finite() {
@@ -244,9 +243,6 @@ fn transformation_operator_2d(e: &mut impl StepEmit, transform: Transform2) -> O
     }))
 }
 
-/// Whether the record of a conic with the axes `x` and `y` has its points at
-/// the same parameters. The record states `x` alone, by its direction, and `y`
-/// is a quarter turn counterclockwise from it.
 fn is_step_frame(x: &FinitePoint2, y: &FinitePoint2) -> bool {
     let gap = (y.u + x.v).hypot(y.v - x.u);
     gap <= EPS_CONIC_FRAME && (x.u.hypot(x.v) - 1.0).abs() <= EPS_CONIC_FRAME
@@ -475,10 +471,6 @@ pub(crate) fn pcurve_record_runs_back(geometry: &PcurveGeometry) -> bool {
     written_range(geometry, [0.0; 2]).1
 }
 
-/// Whether `geometry` is a conic that no conic record states at the same
-/// parameters: one with another frame than the record gives, such as a circle
-/// that runs clockwise, one with skew axes, or one under a placement that is no
-/// proper rigid motion.
 pub(crate) fn is_conic_without_record(geometry: &PcurveGeometry) -> bool {
     match geometry {
         PcurveGeometry::Circle(circle) => !is_step_frame(circle.x_axis(), circle.y_axis()),
@@ -613,11 +605,6 @@ pub(crate) fn transformation_operator(e: &mut impl StepEmit, transform: Transfor
     )
 }
 
-/// Emit an analytic or NURBS surface carrier.
-///
-/// A placed carrier is written in its own placed record when
-/// [`SolvedSurfaceGeometry::flattened`] can place it, and otherwise as
-/// `SURFACE_REPLICA` records over its basis.
 pub(crate) fn surface(e: &mut impl StepEmit, g: &SolvedSurfaceGeometry) -> Option<Ref> {
     if let Some(flattened) = g.flattened() {
         return basis_surface(e, &flattened);
@@ -734,12 +721,6 @@ fn basis_surface(e: &mut impl StepEmit, g: &SolvedSurfaceGeometry) -> Option<Ref
     })
 }
 
-/// Emit a cone of semi-angle 0, which `conical_surface` cannot hold.
-///
-/// The cone is a cylinder over its origin section, in the same `(u, v)` chart:
-/// a circular section is a `CYLINDRICAL_SURFACE`, and an elliptical one the
-/// `SURFACE_OF_LINEAR_EXTRUSION` of its `ELLIPSE` along the unit axis vector.
-/// [`cone_is_writable`] holds: both section radii are positive.
 fn zero_angle_cone(e: &mut impl StepEmit, cone: &ConeSurface) -> Ref {
     let origin = cone.origin().get();
     let axis = *cone.frame().axis();
@@ -778,11 +759,6 @@ fn zero_angle_cone(e: &mut impl StepEmit, cone: &ConeSurface) -> Ref {
     })
 }
 
-/// Emit an analytic or NURBS 3D curve carrier.
-///
-/// A placed carrier is written in its own placed record when
-/// [`SolvedCurveGeometry::flattened`] can place it, and otherwise as
-/// `CURVE_REPLICA` records over its basis.
 pub(crate) fn curve(e: &mut impl StepEmit, g: &SolvedCurveGeometry) -> Option<Ref> {
     if let Some(flattened) = g.flattened() {
         return basis_curve(e, &flattened);

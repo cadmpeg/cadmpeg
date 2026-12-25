@@ -8,9 +8,7 @@ const CATALOG_TIME: u32 = 1;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Target {
-    /// The document that types each catalog class.
     Catalog,
-    /// The component document of this time.
     Document(u32),
     Entity(u32),
 }
@@ -31,9 +29,7 @@ impl Target {
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Position {
-    /// No field.
     Absent,
-    /// A field without a value.
     Empty,
     Reals(Vec<f64>),
 }

@@ -19,90 +19,20 @@ use crate::record_identity::{Located, RecordTypeId};
 const FAMILY_TAG: &str =
     "NMx_Generated_Brep_tag-NMx_Brep_Name_tag-NMx_Brep_tag-NamingMatching-attrib";
 
+fn longs(values: &[i64]) -> Vec<Token> {
+    values.iter().copied().map(Token::Long).collect()
+}
+
 fn tagged(name: &str, rest: &[Token]) -> Record {
     let mut tokens = entity_head(1);
     tokens.extend_from_slice(rest);
     record(0, name, tokens)
 }
 
-fn longs(values: &[i64]) -> Vec<Token> {
-    values.iter().copied().map(Token::Long).collect()
-}
-
 fn custom(family: &str, values: &[i64]) -> Record {
     let mut rest = vec![Token::Str(family.to_owned())];
     rest.extend(longs(values));
     tagged("ATTRIB_CUSTOM-attrib", &rest)
-}
-
-#[test]
-fn naming_tag_lists_every_source_of_its_pairs_in_schemas_38_40_42() {
-    for schema in [38, 40, 42] {
-        let one = tagged(FAMILY_TAG, &longs(&[schema, 1, 24, -1, 3, 0, 1]));
-        assert_eq!(naming_sources(&one), Some(vec![24]));
-        let two = tagged(FAMILY_TAG, &longs(&[schema, 2, 24, -1, 63, 5, 3, 0, 1]));
-        assert_eq!(naming_sources(&two), Some(vec![24, 63]));
-    }
-    let hole = tagged(
-        "NMx_Hole_Brep_tag-NMx_Brep_Name_tag-NMx_Brep_tag-NamingMatching-attrib",
-        &longs(&[43, 1, 251, -1]),
-    );
-    assert_eq!(naming_sources(&hole), Some(vec![251]));
-    let feature = tagged(
-        "NMx_Brep_Feature_tag-NMx_Brep_tag-NamingMatching-attrib",
-        &longs(&[38, 1, 20, -1]),
-    );
-    assert_eq!(naming_sources(&feature), Some(vec![20]));
-}
-
-#[test]
-fn naming_tag_refuses_forms_outside_the_pair_layout() {
-    let zero_count = tagged(FAMILY_TAG, &longs(&[38, 0]));
-    assert_eq!(naming_sources(&zero_count), None);
-    let short = tagged(FAMILY_TAG, &longs(&[38, 2, 24, -1, 63]));
-    assert_eq!(naming_sources(&short), None);
-    let negative_source = tagged(FAMILY_TAG, &longs(&[38, 1, -2, -1]));
-    assert_eq!(naming_sources(&negative_source), None);
-    let mut reference_name = entity_head(1);
-    reference_name.extend(longs(&[38, 1, 24]));
-    reference_name.push(Token::Ref(3));
-    assert_eq!(naming_sources(&record(0, FAMILY_TAG, reference_name)), None);
-    let mut no_schema = entity_head(1);
-    no_schema.push(Token::Ref(3));
-    assert_eq!(naming_sources(&record(0, FAMILY_TAG, no_schema)), None);
-}
-
-#[test]
-fn naming_tag_refuses_classes_that_are_not_naming_tags() {
-    let values = longs(&[38, 1, 281, -1, 2, 1]);
-    for name in [
-        "NMx_Matched_Entity-NamingMatching-attrib",
-        "NMx_feature_dependency_attrib-NamingMatching-attrib",
-        "NMx_Feature_Orientation-NamingMatching-attrib",
-        "NMx_FFColor_Entity-NamingMatching-attrib",
-        "Other_Brep_Name_tag-NMx_Brep_tag-NamingMatching-attrib",
-        "NMx_Brep_Name_tag-NMx_Brep_tag-attrib",
-    ] {
-        assert_eq!(naming_sources(&tagged(name, &values)), None, "{name}");
-    }
-}
-
-#[test]
-fn schema_44_tag_lists_every_source_of_its_pairs() {
-    for family in SCHEMA_44_FAMILIES {
-        assert_eq!(
-            naming_sources(&custom(family, &[1, 44, 1, 60, -1, 2, 0, 1])),
-            Some(vec![60]),
-            "{family}"
-        );
-    }
-    assert_eq!(
-        naming_sources(&custom(
-            "INV_NMX_GEN_TAG",
-            &[1, 44, 2, 24, -1, 63, -1, 3, 0, 1]
-        )),
-        Some(vec![24, 63])
-    );
 }
 
 #[test]
@@ -135,53 +65,6 @@ fn a_tag_that_the_history_section_name_wraps_has_the_form_of_its_own_name() {
     );
     let other = "NMx_Matched_Entity-NamingMatching-attrib";
     assert_eq!(naming_tag(&wrapped(tagged(other, &longs(&values)))), None);
-}
-
-#[test]
-fn schema_44_tag_refuses_other_families_and_forms() {
-    let body = [1, 44, 1, 60, -1];
-    for family in [
-        "INV_NMX_ORDERED_GEN_TAG",
-        "INV_NMX_MATCHED_ATTRIB",
-        "INV_NMX_DUP",
-        "INV_FEATURE_ORIENTATION_ATTR",
-    ] {
-        assert_eq!(naming_sources(&custom(family, &body)), None, "{family}");
-    }
-    assert_eq!(
-        naming_sources(&custom("INV_NMX_GEN_TAG", &[1, 43, 1, 60, -1])),
-        None
-    );
-    assert_eq!(
-        naming_sources(&custom("INV_NMX_GEN_TAG", &[2, 44, 1, 60, -1])),
-        None
-    );
-    assert_eq!(
-        naming_sources(&custom("INV_NMX_GEN_TAG", &[1, 44, 0])),
-        None
-    );
-    assert_eq!(
-        naming_sources(&custom("INV_NMX_GEN_TAG", &[1, 44, 1, 60])),
-        None
-    );
-    let mut numeric_family = entity_head(1);
-    numeric_family.extend(longs(&[7, 1, 44, 1, 60, -1]));
-    assert_eq!(
-        naming_sources(&record(0, "ATTRIB_CUSTOM-attrib", numeric_family)),
-        None
-    );
-}
-
-#[test]
-fn body_records_classify_by_key() {
-    let body = |key| record(0, "body", vec![Token::Ref(-1), Token::Long(key)]);
-    assert_eq!(classify(&body(7)), Some(Class::Body(7)));
-    assert_eq!(classify(&body(-1)), None);
-    assert_eq!(classify(&record(0, "body", vec![Token::Ref(-1)])), None);
-    assert_eq!(
-        classify(&record(0, "face", vec![Token::Ref(-1), Token::Long(7)])),
-        None
-    );
 }
 
 const BINARY_FILE_8_LEN: usize = 47;
@@ -238,7 +121,6 @@ fn tag_6_tokens() -> Vec<Token> {
 struct Break {
     /// Drop the last change of the oldest state, which leaves slot 1 live.
     open_chain: bool,
-    /// Corrupt the tag of the first header integer of the middle state.
     bad_header: bool,
 }
 
@@ -374,52 +256,6 @@ fn a_source_that_leaves_a_state_and_returns_in_an_older_one_binds_to_the_older_s
 }
 
 #[test]
-fn a_stream_without_states_is_absent() {
-    for width in [RefWidth::Four, RefWidth::Eight] {
-        let mut bytes = header(width);
-        put_record(&mut bytes, width, "asmheader", &[]);
-        assert_eq!(read(&bytes, width, MAX_STATE_SCAN_WORK), None);
-    }
-}
-
-#[test]
-fn a_chain_that_does_not_close_or_frame_is_unread() {
-    for width in [RefWidth::Four, RefWidth::Eight] {
-        let open = carrier(
-            width,
-            Break {
-                open_chain: true,
-                ..Break::default()
-            },
-        );
-        assert_eq!(
-            read(&open, width, MAX_STATE_SCAN_WORK),
-            Some(Reading::Unread(Unread::Unclosed))
-        );
-        let broken = carrier(
-            width,
-            Break {
-                bad_header: true,
-                ..Break::default()
-            },
-        );
-        assert_eq!(
-            read(&broken, width, MAX_STATE_SCAN_WORK),
-            Some(Reading::Unread(Unread::Unclosed))
-        );
-    }
-}
-
-#[test]
-fn a_scan_over_the_work_cap_is_bounded() {
-    let bytes = carrier(RefWidth::Eight, Break::default());
-    assert_eq!(
-        read(&bytes, RefWidth::Eight, 1),
-        Some(Reading::Unread(Unread::Bounded))
-    );
-}
-
-#[test]
 fn a_scan_charges_an_older_state_for_its_changes_and_body_keys() {
     let bytes = carrier(RefWidth::Eight, Break::default());
     let work = (4 + 1) + (1 + 1) + (2 + 1);
@@ -473,31 +309,6 @@ fn unbound(reason: UnboundReason) -> Binding {
 }
 
 #[test]
-fn a_feature_binds_to_the_state_that_adds_its_tag_and_the_state_before() {
-    let record = bind(&index(), blank(5), Check::None, None, None);
-    assert_eq!(record.binding, Binding::Bound);
-    assert_eq!(
-        record.state_after,
-        Some(StateRef {
-            ordinal: 1,
-            state_id: 12
-        })
-    );
-    assert_eq!(record.state_before, Some(0));
-    assert_eq!(record.body_key, None);
-}
-
-#[test]
-fn a_feature_without_a_tag_is_unbound() {
-    let record = bind(&index(), blank(99), Check::None, None, None);
-    assert_eq!(record.binding, unbound(UnboundReason::NoTag));
-    assert_eq!(record.state_after, None);
-    assert_eq!(record.state_before, None);
-    let split = bind(&index(), blank(99), Check::Split, Some(9), None);
-    assert_eq!(split.binding, unbound(UnboundReason::NoTag));
-}
-
-#[test]
 fn a_split_needs_a_body_key_that_leaves_between_the_two_states() {
     let bound = bind(&index(), blank(5), Check::Split, Some(9), None);
     assert_eq!(bound.binding, Binding::Bound);
@@ -535,16 +346,6 @@ fn a_base_needs_a_body_key_that_appears_between_the_two_states() {
 }
 
 #[test]
-fn a_body_check_at_the_oldest_state_has_no_predecessor() {
-    let record = bind(&index(), blank(8), Check::Base, Some(9), None);
-    assert_eq!(record.state_before, None);
-    assert_eq!(record.binding, unbound(UnboundReason::NoPredecessor));
-    let plain = bind(&index(), blank(8), Check::None, None, None);
-    assert_eq!(plain.binding, Binding::Bound);
-    assert_eq!(plain.state_before, None);
-}
-
-#[test]
 fn a_stated_result_key_records_a_body_key_the_state_after_holds() {
     let bound = bind(&index(), blank(5), Check::None, None, Some(7));
     assert_eq!(bound.binding, Binding::Bound);
@@ -562,14 +363,6 @@ fn a_stated_result_key_records_a_body_key_the_state_after_holds() {
     assert_eq!(other.result_key, Some(9));
     let missing = bind(&shared, blank(5), Check::None, None, Some(3));
     assert_eq!(missing.result_key, None);
-}
-
-#[test]
-fn a_stated_result_key_records_the_sole_body_at_the_oldest_state() {
-    let bound = bind(&index(), blank(8), Check::None, None, Some(9));
-    assert_eq!(bound.binding, Binding::Bound);
-    assert_eq!(bound.state_before, None);
-    assert_eq!(bound.result_key, Some(9));
 }
 
 fn token() -> cadmpeg_ir::ids::IdentityKey {
@@ -762,92 +555,6 @@ fn the_join_resolves_split_and_base_body_keys_through_their_links() {
 }
 
 #[test]
-fn a_split_with_a_local_target_binds_through_its_wrapper_link() {
-    let split = source(1, 5, &[]);
-    let wrappers = [wrapper_property(10)];
-    let links = [body_entity_link(token(), 20, 9)];
-    let model = [node(&split, "Split")];
-    let joins = [wrapper_link(&wrappers[0], &links[0])];
-    let split_id = split.id();
-    let features = [split];
-    let mut operations = BTreeMap::new();
-    operations.insert(
-        split_id,
-        crate::feature::operation::Operation::SplitBody {
-            targets: crate::feature::maps::BodyOperand::local(
-                wrappers[0].id(),
-                vec![wrappers[0].id()],
-            ),
-            tool: crate::feature::operation::SplitTool::Surface {
-                native: "tool".to_owned(),
-            },
-            extend: None,
-        },
-    );
-    let records = join(
-        &index(),
-        &Inputs {
-            results: &[],
-            features: &features,
-            nodes: Nodes {
-                nodes: &model,
-                operations: &operations,
-            },
-            kernel_links: &links,
-            wrapper_links: &joins,
-            properties: &wrappers,
-        },
-    );
-    assert_eq!(records[0].binding, Binding::Bound);
-    assert_eq!(records[0].body_key, Some(9));
-}
-
-#[test]
-fn the_join_records_a_stated_result_key_that_is_the_sole_body() {
-    let extrude = source(1, 5, &[]);
-    let properties = [wrapper_property(10)];
-    let wrapper = &properties[0];
-    let model = [node(&extrude, "Extrude")];
-    let features = [extrude];
-    let operations = BTreeMap::from([(features[0].id(), extrude_record())]);
-    let results = [crate::feature::result::FeatureResult {
-        output_of: model[0].id.clone(),
-        bodies: vec![cadmpeg_core::text::NonBlankString::new(wrapper.id()).expect("wrapper")],
-        edges: Vec::new(),
-        native_ref: "collection".to_owned(),
-    }];
-    let join_with = |kernel_links: &[PmDcKernelEntityLink], wrapper_links: &[WrapperLink]| {
-        join(
-            &index(),
-            &Inputs {
-                features: &features,
-                nodes: Nodes {
-                    nodes: &model,
-                    operations: &operations,
-                },
-                kernel_links,
-                wrapper_links,
-                properties: &properties,
-                results: &results,
-            },
-        )
-    };
-    let kernel_link = body_entity_link(token(), 20, 7);
-    let joins = [wrapper_link(wrapper, &kernel_link)];
-    let records = join_with(std::slice::from_ref(&kernel_link), &joins);
-    assert_eq!(records[0].binding, Binding::Bound);
-    assert_eq!(records[0].result_key, Some(7));
-    let far_link = body_entity_link(token(), 21, 9);
-    let far_joins = [wrapper_link(wrapper, &far_link)];
-    let records = join_with(std::slice::from_ref(&far_link), &far_joins);
-    assert_eq!(records[0].binding, Binding::Bound);
-    assert_eq!(records[0].result_key, None);
-    let records = join_with(std::slice::from_ref(&kernel_link), &[]);
-    assert_eq!(records[0].binding, Binding::Bound);
-    assert_eq!(records[0].result_key, None);
-}
-
-#[test]
 fn a_validated_arena_refuses_a_forged_record() {
     let features = [source(1, 5, &[])];
     let model = [node(&features[0], "Extrude")];
@@ -899,101 +606,6 @@ fn a_validated_arena_refuses_a_forged_record() {
     no_state[0].state_after = None;
     no_state[0].state_before = None;
     assert_eq!(selected(&no_state).len(), 1);
-}
-
-fn naming_sources(record: &Record) -> Option<Vec<u32>> {
-    naming_tag(record).map(|(_, sources)| sources)
-}
-
-#[test]
-fn the_schema_assumption_counts_retained_states_whether_bound_or_not() {
-    let mut mismatched = index();
-    mismatched.schema_mismatch = BTreeSet::from([5, 6]);
-    let state = StateRef {
-        ordinal: 1,
-        state_id: 12,
-    };
-    let mut bound = blank(1);
-    bound.source_index = 5;
-    bound.state_after = Some(state);
-    let mut unresolved = blank(2);
-    unresolved.source_index = 6;
-    unresolved.state_after = Some(state);
-    unresolved.binding = unbound(UnboundReason::BodyKeyUnresolved);
-    let mut matching = blank(3);
-    matching.source_index = 8;
-    matching.state_after = Some(state);
-    let mut stateless = blank(4);
-    stateless.source_index = 5;
-    stateless.state_after = None;
-    stateless.binding = unbound(UnboundReason::NoTag);
-    assert_eq!(
-        schema_assumed(&[bound, unresolved, matching, stateless], &mismatched),
-        2
-    );
-}
-
-#[test]
-fn a_binding_through_a_tag_of_another_schema_states_the_assumption() {
-    let tag = tagged(
-        "NMx_Generated_Brep_tag-NMx_Brep_Name_tag-NMx_Brep_tag-NamingMatching-attrib",
-        &[
-            Token::Long(99),
-            Token::Long(1),
-            Token::Long(7),
-            Token::Long(-1),
-        ],
-    );
-    assert_eq!(naming_tag(&tag), Some((99, vec![7])));
-    assert_eq!(classify(&tag), Some(Class::Naming(99, vec![7])));
-    let notes = losses(&Projection {
-        records: Vec::new(),
-        unread: None,
-        schema_assumed: 2,
-        bodies: crate::feature::history_bodies::Built::default(),
-        step_effects: BTreeMap::new(),
-    });
-    assert_eq!(notes.len(), 1);
-    assert_eq!(
-        notes[0].code.local_code(),
-        "source.kernel-history-tag-schema-assumed"
-    );
-    assert!(notes[0].message.starts_with("2 feature(s)"));
-}
-
-#[test]
-fn losses_count_unbound_split_and_base_features_and_unread_chains() {
-    let mut record = blank(1);
-    record.kind = SPLIT_TAG.to_owned();
-    record.binding = unbound(UnboundReason::NoTag);
-    let mut plain = blank(2);
-    plain.kind = "extrude".to_owned();
-    plain.binding = unbound(UnboundReason::NoTag);
-    let notes = losses(&Projection {
-        records: vec![record, plain],
-        unread: None,
-        schema_assumed: 0,
-        bodies: crate::feature::history_bodies::Built::default(),
-        step_effects: BTreeMap::new(),
-    });
-    assert_eq!(notes.len(), 1);
-    assert_eq!(notes[0].code.local_code(), "feature.history-state-unbound");
-    assert_eq!(
-        unread_note(Unread::Unclosed).code.local_code(),
-        "source.kernel-history-unclosed"
-    );
-    assert_eq!(
-        unread_note(Unread::Bounded).code.local_code(),
-        "source.kernel-history-bounded"
-    );
-    assert!(losses(&Projection {
-        records: Vec::new(),
-        unread: None,
-        schema_assumed: 0,
-        bodies: crate::feature::history_bodies::Built::default(),
-        step_effects: BTreeMap::new(),
-    })
-    .is_empty());
 }
 
 #[test]

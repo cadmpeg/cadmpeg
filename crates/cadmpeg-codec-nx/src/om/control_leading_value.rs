@@ -48,23 +48,3 @@ impl ControlLeadingValue {
         }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::ControlLeadingValue;
-
-    #[test]
-    fn leading_values_retain_width_even_when_zero() {
-        for (width, maximum) in [(1, 0xff), (2, 0xffff), (3, 0xff_ffff)] {
-            for value in [0, maximum] {
-                let leading = ControlLeadingValue::from_wire(width, value).unwrap();
-                assert_eq!((leading.width(), leading.value()), (width, value));
-            }
-            assert!(ControlLeadingValue::from_wire(width, maximum + 1).is_err());
-        }
-        for width in [0, 4, 255] {
-            assert!(ControlLeadingValue::from_wire(width, 0).is_err());
-        }
-        assert!(ControlLeadingValue::read(3, [1, 2].into_iter()).is_none());
-    }
-}

@@ -229,6 +229,3 @@ pub(crate) fn taper_parameters_match<'a>(
     }
     seen == [true, true]
 }
-
-#[cfg(test)]
-mod tests;

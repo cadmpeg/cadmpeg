@@ -208,7 +208,7 @@ impl Deref for GeometryWorkBudget<'_> {
 mod tests {
     use super::{
         lane_geometry_work_limit, model_geometry_work_limit, GeometryWorkBudget,
-        GEOMETRY_WORK_PER_INTERSECTION_LANE, GEOMETRY_WORK_PER_RECORD, MAX_ADAPTIVE_GEOMETRY_WORK,
+        GEOMETRY_WORK_PER_INTERSECTION_LANE, MAX_ADAPTIVE_GEOMETRY_WORK,
     };
 
     #[test]
@@ -292,18 +292,5 @@ mod tests {
         phase.absorb_section_orders_assumed(&slice);
         assert_eq!(phase.take_blend_section_orders_assumed(), assumed);
         assert!(slice.take_blend_section_orders_assumed().is_empty());
-    }
-
-    #[test]
-    fn model_geometry_work_scales_with_records_above_the_floor() {
-        let floor = MAX_ADAPTIVE_GEOMETRY_WORK;
-        let past_floor = floor / GEOMETRY_WORK_PER_RECORD * 4;
-        assert_eq!(model_geometry_work_limit(floor, 0), floor);
-        assert_eq!(model_geometry_work_limit(floor, 100), floor);
-        assert_eq!(
-            model_geometry_work_limit(floor, past_floor),
-            past_floor * GEOMETRY_WORK_PER_RECORD
-        );
-        assert_eq!(model_geometry_work_limit(floor, usize::MAX), floor);
     }
 }

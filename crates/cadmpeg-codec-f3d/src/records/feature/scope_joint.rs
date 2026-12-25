@@ -36,8 +36,6 @@ impl ScopeJoint {
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum JointForm {
     Motion(ScopeMotion),
-    /// A coupling of two revolute joints: the turn of the second per turn of
-    /// the first.
     Gears {
         ratio: FiniteReal,
         joints: [JointId; 2],
@@ -53,7 +51,6 @@ pub(crate) enum JointForm {
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ScopeMotion {
     pub(crate) kind: JointMotion,
-    /// In radians.
     pub(crate) angle: FiniteReal,
     pub(crate) offset: [FiniteReal; 3],
     pub(crate) limits: Option<ScopeLimits>,
@@ -68,8 +65,6 @@ impl ScopeMotion {
     };
 }
 
-/// The limits a scope's limit owners store, in order: radians, or
-/// millimetres for a linear limit.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct ScopeLimits {
     pub(crate) kind: DesignAssemblyLimitKind,
@@ -108,16 +103,14 @@ pub(crate) struct Operand {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum OperandContainer {
-    /// The definition that owns the joint.
     Root,
-    /// An occurrence, and the final identity segments of the occurrences
-    /// nested below it, outermost first.
     Occurrence {
         occurrence: OccurrenceId,
         occurrence_path: Vec<String>,
     },
-    /// An external document, by the identity the file stores of it.
-    External { document: Option<NonBlankString> },
+    External {
+        document: Option<NonBlankString>,
+    },
 }
 
 impl Operand {

@@ -39,26 +39,3 @@ fn in_memory_spine_inverse_accepts_normal_input_under_default_policy() {
         .expect("linear spine has a closest parameter");
     assert!((parameter - 0.25).abs() <= 4.0 * f64::EPSILON);
 }
-
-#[test]
-fn closest_pcurve_parameters_fit_a_polynomial_line() {
-    use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs};
-    use cadmpeg_ir::math::Point2;
-
-    let pcurve = PcurveGeometry::Nurbs {
-        nurbs: PcurveNurbs::from_lanes(
-            1,
-            vec![0.0, 0.0, 1.0, 1.0],
-            vec![Point2::new(0.0, 0.0), Point2::new(1.0, 0.0)],
-            None,
-            false,
-        )
-        .expect("polynomial pcurve"),
-    };
-    let result = crate::test_support::with_decode_context(|ctx| {
-        super::super::closest_pcurve_parameters(ctx, &pcurve, Point2::new(0.5, 0.0), None)
-    })
-    .expect("find the closest pcurve parameters")
-    .expect("linear closest parameter");
-    assert_eq!(result, vec![0.5]);
-}

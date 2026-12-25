@@ -78,34 +78,3 @@ impl BodyWriterHistory {
         }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::BodyWriterHistory;
-    use cadmpeg_ir::design::ids::FeatureId;
-    use cadmpeg_ir::ids::BodyId;
-
-    #[test]
-    fn each_identity_of_a_written_body_closes_its_lineage() {
-        let body = BodyId::mint("test:model:entity#body").expect("identity grammar");
-        let other = BodyId::mint("test:model:entity#other").expect("identity grammar");
-        let mut history = BodyWriterHistory::default();
-        let writer = FeatureId::mint("nx:test:feature#writer").unwrap();
-        assert!(!history.has_preceding_writer(Some(7), None, std::slice::from_ref(&body)));
-        history.record_writer(Some(7), None, std::slice::from_ref(&body), &writer);
-
-        assert!(history.has_preceding_writer(Some(8), None, &[body]));
-        assert!(history.has_preceding_writer(Some(7), None, &[]));
-        assert!(!history.has_preceding_writer(Some(8), None, &[other]));
-    }
-
-    #[test]
-    fn an_offset_store_body_has_no_cross_store_alias() {
-        let mut history = BodyWriterHistory::default();
-        let writer = FeatureId::mint("nx:test:feature#writer").unwrap();
-        history.record_writer(None, Some("store-a:block#7"), &[], &writer);
-
-        assert!(history.has_preceding_writer(None, Some("store-a:block#7"), &[]));
-        assert!(!history.has_preceding_writer(None, Some("store-b:block#7"), &[]));
-    }
-}

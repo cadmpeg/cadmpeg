@@ -254,12 +254,7 @@ pub(super) fn rectangular(
         )
     {
         if let Some(distribution) = stored.distribution() {
-            native_options.insert(
-                cadmpeg_ir::codec_name!("f3d:compute_option"),
-                NativeOption::Integer(Dimension::Literal(i64::from(
-                    distribution.compute_option.value,
-                ))),
-            );
+            insert_compute_option(&mut native_options, distribution.compute_option.value);
         } else {
             source.unstated("the sides of the runs");
         }
@@ -291,12 +286,7 @@ pub(super) fn rectangular(
     let mut source_settings = NativeOptions::new();
     match stored.distribution() {
         Some(distribution) => {
-            let kind = match &seeds {
-                PatternSeeds::Faces(_) => Some(FACE_SEED),
-                PatternSeeds::Features { .. } => Some(FEATURE_SEED),
-                PatternSeeds::Bodies { .. } => Some(BODY_SEED),
-            };
-            if let Some(conflicts) = payload_conflicts(distribution, kind) {
+            if let Some(conflicts) = payload_conflicts(distribution, Some(seed_kind(&seeds))) {
                 source.assume(
                     F3dLossCode::FeaturePatternPayloadSeedUnconfirmed,
                     format_args!(
@@ -330,6 +320,14 @@ pub(super) fn rectangular(
     Some(operation)
 }
 
+pub(super) fn seed_kind(seeds: &PatternSeeds) -> u32 {
+    match seeds {
+        PatternSeeds::Faces(_) => FACE_SEED,
+        PatternSeeds::Features { .. } => FEATURE_SEED,
+        PatternSeeds::Bodies { .. } => BODY_SEED,
+    }
+}
+
 pub(super) fn state_compute_option(
     option: u32,
     seeds: &mut PatternSeeds,
@@ -354,14 +352,16 @@ pub(super) fn state_compute_option(
         (PatternSeeds::Bodies { .. }, _) => source_settings,
         _ => native_options,
     };
+    insert_compute_option(options, option);
+}
+
+pub(super) fn insert_compute_option(options: &mut NativeOptions, option: u32) {
     options.insert(
         cadmpeg_ir::codec_name!("f3d:compute_option"),
         NativeOption::Integer(Dimension::Literal(i64::from(option))),
     );
 }
 
-/// The instance that a stored key names: an odd position of a symmetric
-/// direction lies along it, and an even one lies against it.
 fn keyed_instance(
     stored: &DesignRectangularPatternConstruction,
     key: u32,

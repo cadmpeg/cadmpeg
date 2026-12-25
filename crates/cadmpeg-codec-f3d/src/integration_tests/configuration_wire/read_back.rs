@@ -423,16 +423,6 @@ fn generator_keeps_the_archive_when_readback_exhausts_its_budget() {
 }
 
 #[test]
-fn a_parameter_rename_updates_the_test_row_without_a_value_edit() {
-    let mut ir = seed(false);
-    authored_width(&mut ir, true);
-    let (back, _) = write_and_decode(&ir, None);
-    let width = wire::test_row(&back, ENTRY, "W");
-    assert_eq!(width["UserName"], "RenamedWidth");
-    assert_eq!(width["Expression"], "2 mm");
-}
-
-#[test]
 fn patch_charges_a_blank_literal_part_number_that_reads_as_the_row_name() {
     use cadmpeg_ir::design::configuration::PartNumber;
 

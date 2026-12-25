@@ -11,12 +11,10 @@ const VALUE_LEAD: u8 = 2;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum StoredValue<'c> {
-    /// An `ANGLE` is in degrees, a `LENGTH` in millimetres.
     Real(f64),
     Integer(i32),
     Boolean(bool),
     Text(&'c str),
-    /// A value with no reading, or no value.
     Unread,
 }
 

@@ -28,8 +28,6 @@ use crate::sab::{Token, TokenSlice};
 /// records of its record tables.
 pub struct StreamCarriers<'t> {
     table: &'t SubtypeTable,
-    /// The reaches of the definitions of `table` that the decoded tables
-    /// reference.
     reach: RefCell<ReferenceReach>,
     tables: Cell<u64>,
     reach_only: bool,

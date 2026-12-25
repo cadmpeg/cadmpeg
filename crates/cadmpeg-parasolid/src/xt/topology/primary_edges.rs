@@ -15,8 +15,6 @@ use crate::xt::record::{limit_term_use, FixedLayout, RecordStarts};
 pub(super) struct PrimaryFrames {
     pub(super) edges: Vec<EdgeFrame>,
     records: Vec<Range<usize>>,
-    /// Whether a terminator ends the node sequence, so every node of the
-    /// stream is in `records`.
     terminated: bool,
 }
 

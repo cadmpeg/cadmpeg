@@ -111,7 +111,6 @@ fn units(archive: &mut Archive) {
     archive.u32s(&[0, 0, 1, 0, 1]);
 }
 
-/// The flag-0 `moPMarkRecord_c` with no lists, object or GUID.
 fn mark(archive: &mut Archive) {
     archive.object("moPMarkRecord_c");
     archive.u32(MARK_X);

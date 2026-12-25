@@ -77,19 +77,11 @@ pub(super) const MARKED_ACTIVE_FLAG: usize = companion_tail::FLAGS + marked_flag
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum ThreadRefusal {
-    /// The scope is not a Thread scope.
     NotThread,
-    /// The reference table has fewer than two references or an odd count.
     ReferenceCount(usize),
-    /// No admitted prefix layout matches the record.
     NoPrefix,
-    /// More than one admitted prefix layout matches the record.
     SeveralPrefixes,
-    /// The prefix matches, but its designation payload, construction marker,
-    /// scalar block, or trailer is not admitted.
     Payload,
-    /// The trailer references, owner records, or designation offset disagree
-    /// with the scope.
     References,
 }
 
@@ -318,11 +310,6 @@ fn thread_references_hold(
     .then_some(())
 }
 
-/// The face-selection groups of an extended standard scope.
-///
-/// The trailer's length and offset references each name one scope reference,
-/// the owner with local ordinal `1` and `0`. The other references are the
-/// ordered `(group, member)` pairs.
 fn extended_standard_face_groups(
     bytes: &[u8],
     scope: &DesignParameterScope,
@@ -421,13 +408,10 @@ pub(super) fn thread_modeled_flag_loss(
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum ThreadPrefix {
-    /// Side byte `1`: the standard form of the class.
     Standard(String),
-    /// Side byte `0`: the compact form of the class.
     Compact(String),
     CompactOwned(String),
     CompactHoleOwners(String),
-    /// The extended prefix and the fields it states before the designation.
     Extended(ExtendedThreadPrefix),
 }
 
@@ -457,7 +441,6 @@ const EXTENDED_PREFIX_ENTRY_LIMIT: usize = 4096;
 
 const EXTENDED_PREFIX_ENTRY_LEN: usize = 16;
 
-/// Longest thread class, in UTF-16 code units, that the extended prefix admits.
 const THREAD_CLASS_UNITS: usize = 16;
 
 fn exact_thread_prefix(bytes: &[u8]) -> Result<(ThreadPrefix, usize), ThreadRefusal> {
@@ -513,8 +496,6 @@ fn exact_thread_prefix(bytes: &[u8]) -> Result<(ThreadPrefix, usize), ThreadRefu
     }
 }
 
-/// The extended prefix: the external flag, the counted entries, the LP-UTF16
-/// thread class, and the LP-UTF16 designation copy before the designation.
 fn extended_thread_prefix(bytes: &[u8]) -> Option<(ThreadPrefix, usize)> {
     let (external_at, count_at, entries_at) = if owner_prologue(bytes) {
         (
@@ -584,8 +565,6 @@ fn owner_prologue(bytes: &[u8]) -> bool {
         && thread_angle_at(bytes, thread_owner::FIXED_SCALAR).is_some()
 }
 
-/// The side byte at `side_at` and the LP-UTF16 thread class after it, and the
-/// offset of the designation that follows the class.
 fn thread_form(bytes: &[u8], side_at: usize) -> Option<(ThreadPrefix, usize)> {
     let (class, designation_at) =
         lp_utf16_bounded(bytes, side_at.checked_add(1)?, 1..=THREAD_CLASS_UNITS)?;
@@ -842,10 +821,6 @@ pub(super) fn parse_thread_payload(
     })()
 }
 
-/// Admit a counted face-group trailer: a run of zero bytes, the byte `01`,
-/// an optional block of forty zero bytes, a u32 count equal to the count of
-/// face-selection groups, and a marked reference to the first group whose
-/// u32 record index four zero bytes follow.
 fn counted_group_trailer(
     bytes: &[u8],
     trailer_offset: usize,
@@ -881,8 +856,6 @@ fn counted_group_trailer(
 
 const REFERENCE_PADDING: usize = 4;
 
-/// Zero bytes between the trailer `01` and the group count in the forms that
-/// store the block.
 const GROUP_LIST_ZERO_BLOCK: usize = 40;
 
 const STANDARD_COMPACT_ZERO_RUNS: std::ops::RangeInclusive<usize> = 2..=3;

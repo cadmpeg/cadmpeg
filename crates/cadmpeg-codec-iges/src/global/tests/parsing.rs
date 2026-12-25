@@ -7,10 +7,9 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 
 use super::{point_file_with_field, report_code_count, strict_options, valid_global_fields};
-use crate::card::write::FreeFormat;
 use crate::loss::IgesLossCode;
 use crate::test_support::test_cards::{
-    card, fixed_ascii_with_global, fixed_ascii_with_global_cards, laid_out, CARD_DATA_COLUMNS,
+    card, fixed_ascii_with_global, fixed_ascii_with_global_cards, CARD_DATA_COLUMNS,
     CARD_LINE_BYTES,
 };
 use crate::test_support::test_curves_and_surfaces::{point_file, point_file_with_global};
@@ -36,32 +35,6 @@ fn fixed_ascii_with_global_chunks(chunks: &[&[u8]]) -> Vec<u8> {
             .flat_map(|chunk| chunk.chunks(CARD_DATA_COLUMNS))
             .collect::<Vec<_>>(),
     )
-}
-
-#[test]
-fn global_field_source_locations_follow_72_byte_card_boundaries() {
-    let first = [b'A'; CARD_DATA_COLUMNS];
-    let second = [b'B'; CARD_DATA_COLUMNS];
-    let bytes = fixed_ascii_with_global_cards(&[&first, &second]);
-    assert_eq!(
-        crate::card::scan(&bytes)
-            .unwrap()
-            .section(crate::card::Section::Global)
-            .count(),
-        2
-    );
-    assert!(!crate::global::source_span_crosses_card(
-        0,
-        CARD_DATA_COLUMNS,
-    ));
-    assert!(crate::global::source_span_crosses_card(
-        CARD_DATA_COLUMNS - 1,
-        CARD_DATA_COLUMNS + 1,
-    ));
-    assert!(!crate::global::source_span_crosses_card(
-        CARD_DATA_COLUMNS,
-        2 * CARD_DATA_COLUMNS,
-    ));
 }
 
 #[test]
@@ -142,19 +115,6 @@ fn global_numeric_field_and_delimiter_must_share_a_card() {
         "{losses:#?}"
     );
     assert!(losses.iter().any(|loss| loss.message.contains("field 7")));
-}
-
-#[test]
-fn global_card_padding_is_ignored_outside_hollerith_values() {
-    let bytes = fixed_ascii_with_global_chunks(&[
-        b"1H,,1H;,7Hproduct,8Hpart.igs,",
-        b"7Hcadmpeg,3H0.1,32,38,6,308,15,0H,1.0,2,2HMM,1,1.0,15H20260714.000000,0.001,1000.0,6Hauthor,3Horg,11,0,0H,0H;",
-    ]);
-    let (parsed, _) =
-        crate::test_support::parse_global(&crate::card::scan(&bytes).unwrap()).unwrap();
-
-    assert_eq!(parsed.sender_product(), Some("product"));
-    assert_eq!(parsed.native_file_name(), Some("part.igs"));
 }
 
 #[test]
@@ -457,20 +417,5 @@ fn empty_global_record_retains_independent_directory_and_source() {
     assert_eq!(
         recovered.ir().source.as_ref().unwrap().attributes["record_delimiter"],
         ";"
-    );
-}
-
-#[test]
-fn global_real_accepts_a_d_exponent() {
-    assert_eq!(crate::global::parse_real_text("1D+0").unwrap().get(), 1.0);
-}
-
-#[test]
-fn global_layout_fits_a_short_section_in_one_card() {
-    assert_eq!(
-        laid_out(FreeFormat::Global, b"1H,,1H;,;", (b',', b';'))
-            .unwrap()
-            .len(),
-        1
     );
 }

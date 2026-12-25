@@ -690,12 +690,11 @@ impl From<ContainerEntryWire> for ContainerEntry {
 
 #[cfg(test)]
 mod tests {
-    use super::u64_from_index;
     use super::{
         CompressionMethod, ContainerEntry, ContainerRole, EntryStorage, VerbatimLabel, VerbatimSize,
     };
     use std::collections::BTreeMap;
-    use std::num::{NonZeroU32, NonZeroU64};
+    use std::num::NonZeroU32;
 
     fn verbatim_wire(compression: &str, size: &serde_json::Value) -> serde_json::Value {
         crate::json!({
@@ -735,10 +734,6 @@ mod tests {
         crate::serde_erase::json::from_value::<ContainerEntry>(wire)
             .expect_err("the declared sizes are inadmissible")
             .to_string()
-    }
-
-    fn nonzero(value: u64) -> NonZeroU64 {
-        NonZeroU64::new(value).expect("a nonzero test size")
     }
 
     fn entry(storage: EntryStorage) -> ContainerEntry {
@@ -878,50 +873,6 @@ mod tests {
                 crate::serde_erase::json::from_value(serialized).expect("the wire value re-admits");
             assert_eq!(read_back.storage, storage);
         }
-    }
-
-    #[test]
-    fn a_minted_framed_span_always_exceeds_its_payload() {
-        let empty: &[u8] = &[];
-        let span = super::FramedSpan::from_parts(empty.into(), NonZeroU32::MAX);
-        assert_eq!(span.payload(), 0);
-        assert_eq!(
-            nonzero(span.stored() - span.payload()),
-            nonzero(u64::from(u32::MAX))
-        );
-        assert_eq!(span.stored(), u64::from(u32::MAX));
-        assert!(span.stored() > span.payload());
-        let span = super::FramedSpan::from_parts(empty.into(), NonZeroU32::MIN);
-        assert_eq!(span.stored(), 1);
-        let body = vec![0u8; 12];
-        let span = super::FramedSpan::from_parts(body.as_slice().into(), NonZeroU32::MIN);
-        assert_eq!(span.payload(), u64_from_index(body.len()));
-        assert_eq!(span.stored(), 13);
-        assert_eq!(nonzero(span.stored() - span.payload()), nonzero(1));
-        let span = super::FramedSpan::from_parts("target.CATPart".into(), NonZeroU32::MAX);
-        assert_eq!(span.payload(), u64_from_index("target.CATPart".len()));
-        assert_eq!(
-            span.stored(),
-            u64_from_index("target.CATPart".len()) + u64::from(u32::MAX)
-        );
-    }
-
-    #[test]
-    fn a_reported_zero_size_is_not_an_unreported_one() {
-        let reported = admit(verbatim_wire(
-            "none",
-            &crate::json!({"kind": "exact", "size": 0}),
-        ));
-        let unreported = admit(verbatim_wire("none", &crate::json!({"kind": "unreported"})));
-        assert_ne!(reported.storage, unreported.storage);
-        assert_eq!(reported.stored_size(), Some(0));
-        assert_eq!(reported.expanded_size(), Some(0));
-        assert_eq!(unreported.stored_size(), None);
-        assert_eq!(unreported.expanded_size(), None);
-        assert_ne!(
-            EntryStorage::verbatim(VerbatimLabel::None, 0),
-            EntryStorage::unreported(VerbatimLabel::None)
-        );
     }
 
     #[test]

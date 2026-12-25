@@ -16,7 +16,6 @@ use cadmpeg_ir::math::{Point2, Point3, Vector3};
 
 use super::EPS_TOPOLOGY_READ_EXACT_GEOMETRY;
 
-/// The image of a pcurve, with the sense of the pcurve.
 enum Image {
     Line {
         direction: Vector3,
@@ -28,8 +27,6 @@ enum Image {
     },
 }
 
-/// Whether the image of `pcurve` on `surface` is `curve` within `bound` and has
-/// the sense of `curve`, over an edge whose two ends are on both.
 pub(super) fn is_curve(
     surface: &SurfaceGeometry,
     pcurve: &PcurveGeometry,
@@ -40,7 +37,6 @@ pub(super) fn is_curve(
         return false;
     };
     match (image(surface, pcurve), curve) {
-        // Two segments whose ends are within the bound are within it.
         (Some(Image::Line { direction }), SolvedCurveGeometry::Line(line)) => {
             direction.dot(*line.direction().as_raw()) > 0.0
         }
@@ -109,8 +105,6 @@ fn image(surface: &SolvedSurfaceGeometry, pcurve: &PcurveGeometry) -> Option<Ima
     }
 }
 
-/// The surface parameter that is constant along `line`, its value, and the
-/// speed of the other parameter.
 fn constant_parameter(line: &LinePcurve) -> Option<(SurfaceParameterAxis, f64, f64)> {
     let origin: Point2 = line.origin().get();
     let direction = line.direction().as_raw();

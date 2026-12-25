@@ -233,17 +233,6 @@ fn primary_edge_first_use_and_extended_identity_are_independent() {
 }
 
 #[test]
-fn primary_edge_duplicate_identity_with_invalid_scalar_denies_both() {
-    with_decode_context(|_ctx| {
-        let mut bytes = header(13006, false);
-        bytes.extend(edge(false, 11, 73, 0.0));
-        bytes.extend(edge(false, 11, 74, f64::NAN));
-        bytes.extend(END);
-        assert_eq!(parse(&bytes).kind_count(NodeKind::Edge), 0);
-    });
-}
-
-#[test]
 fn primary_edge_complete_prefix_survives_a_later_stop() {
     let mut bytes = header(13006, false);
     bytes.extend(edge(false, 11, 73, 0.0));

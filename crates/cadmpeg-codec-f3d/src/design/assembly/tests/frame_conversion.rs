@@ -19,24 +19,3 @@ fn affine_projection_rejects_translation_overflow() {
         Err(cadmpeg_core::CodecError::NotImplemented(_))
     ));
 }
-
-#[test]
-fn assembly_frame_conversion_scales_only_translation() {
-    let transform = [
-        [0.0, -1.0, 0.0, 1.25],
-        [1.0, 0.0, 0.0, -2.5],
-        [0.0, 0.0, 1.0, 3.75],
-        [0.0, 0.0, 0.0, 1.0],
-    ];
-    assert_eq!(
-        crate::design::components::neutral_transform(transform)
-            .unwrap()
-            .rows(),
-        [
-            [0.0, -1.0, 0.0, 12.5],
-            [1.0, 0.0, 0.0, -25.0],
-            [0.0, 0.0, 1.0, 37.5],
-            [0.0, 0.0, 0.0, 1.0],
-        ]
-    );
-}

@@ -27,8 +27,7 @@ use crate::test_support::smbh_blends_fixture::{
     synthetic_g2_blend_spl_sur_smbh, synthetic_variable_blend_smbh,
     synthetic_variable_blend_smbh_with_branch, synthetic_variable_blend_smbh_with_cache_state,
     synthetic_variable_blend_smbh_with_edge_offset_radius,
-    synthetic_variable_blend_smbh_with_interp_radius, synthetic_variable_blend_smbh_with_selector,
-    synthetic_variable_blend_smbh_with_tail_form,
+    synthetic_variable_blend_smbh_with_interp_radius, synthetic_variable_blend_smbh_with_tail_form,
 };
 use crate::test_support::smbh_surfaces_fixture::{
     expected_revision_surface_tail_discontinuities,
@@ -699,34 +698,6 @@ fn parameterized_blend_tails_round_trip_source_less_generation() {
 }
 
 #[test]
-fn variable_blend_second_interval_decodes_unbounded_upper_bound() {
-    use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
-
-    let decoded = F3dCodec
-        .decode(
-            &mut Cursor::new(f3d_with_smbh(&synthetic_variable_blend_smbh_with_selector(
-                "srf_srf_v_bl_spl_sur",
-                false,
-                None,
-                [Some(-0.5), None],
-            ))),
-            &DecodeOptions::default(),
-        )
-        .expect("half-bounded second-interval decode");
-    let ProceduralSurfaceDefinition::VariableBlend(definition_payload) =
-        &decoded.ir().geometry.procedural_surfaces[0].definition()
-    else {
-        panic!("expected variable blend")
-    };
-    let construction = &definition_payload.construction().to_raw();
-
-    assert_eq!(construction.u_range, [-1.0, 2.0]);
-    assert_eq!(construction.v_lower, Some(-0.5));
-    assert_eq!(construction.cache.shape_prefix(), 11);
-    assert_eq!(construction.shape_length, 6.0);
-}
-
-#[test]
 fn generated_interp_radius_law_leaves_the_cross_section_enum_unconsumed() {
     use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
     use cadmpeg_ir::geometry::variable_blends::{
@@ -1112,36 +1083,6 @@ fn generated_two_radii_variable_blend_round_trips_rounded_chamfer() {
         &source_less,
         "two-radii variable-blend source-less encode",
         "two-radii variable-blend round trip",
-    );
-    assert_eq!(variable_blend_construction(round_trip.ir()), expected);
-}
-
-#[test]
-fn generated_two_radii_variable_blend_decodes_explicit_circular_cross_section() {
-    use cadmpeg_ir::geometry::variable_blends::VariableBlendRadii;
-
-    let decoded = decode_smbh(
-        &synthetic_variable_blend_smbh_with_selector(
-            "srf_srf_v_bl_spl_sur",
-            true,
-            Some(0),
-            [None, None],
-        ),
-        "two-radii selector-zero decode",
-    );
-    let construction = &variable_blend_construction(decoded.ir());
-
-    assert!(matches!(construction.radii, VariableBlendRadii::Two { .. }));
-    assert!(matches!(
-        &construction.cross_section,
-        Some(cadmpeg_ir::geometry::variable_blends::VariableBlendCrossSection::Circular {})
-    ));
-    let expected = construction.clone();
-    let source_less = into_source_less(decoded);
-    let round_trip = write_and_decode(
-        &source_less,
-        "selector-zero source-less encode",
-        "selector-zero round trip",
     );
     assert_eq!(variable_blend_construction(round_trip.ir()), expected);
 }

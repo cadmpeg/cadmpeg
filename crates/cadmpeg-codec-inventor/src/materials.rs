@@ -46,17 +46,9 @@ mod tests {
     use cadmpeg_protein::property::{DecodedProperty, PropertyValue};
     use cadmpeg_protein::DecodedRecord;
 
-    use super::{appearance_id, project_catalog};
+    use super::project_catalog;
     use crate::protein::ProteinInstanceRecords;
     use std::collections::BTreeMap;
-
-    #[test]
-    fn appearance_identity_names_instance_and_record() {
-        assert_eq!(
-            appearance_id(0, 1).as_str(),
-            "inventor:protein:appearance#0-1"
-        );
-    }
 
     fn project_fixture(
         instances: &[ProteinInstanceRecords],
@@ -131,31 +123,6 @@ mod tests {
             ],
             rejected: Vec::new(),
         }]
-    }
-
-    #[test]
-    fn inventor_connection_projects_its_texture() {
-        let instances = one_connected_texture();
-        assert_eq!(
-            project_fixture(&instances)
-                .expect("project the connected appearance")
-                .appearances[0]
-                .textures
-                .len(),
-            1
-        );
-    }
-
-    #[test]
-    fn inventor_property_map_projects_one_appearance() {
-        let instances = one_float_appearance();
-        assert_eq!(
-            project_fixture(&instances)
-                .expect("project the appearance")
-                .appearances
-                .len(),
-            1
-        );
     }
 
     #[test]

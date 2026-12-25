@@ -87,38 +87,15 @@ use self::registry_ids::{
 #[cfg(test)]
 const PARASOLID_FORMAT: &str = "parasolid";
 
-/// The one dialect this writer synthesizes.
-///
-/// `writer::generated_solidworks_xml` emits a `swSolidWorks` block with no
-/// `swVersion` attribute, so a synthesized part carries no version declaration
-/// and classifies into the registry's totality row. Every versioned row is
-/// reachable only by preserving a retained part.
 pub(crate) const TARGETS: &[TargetDescriptor] = &[TargetDescriptor {
     id: SldprtDialect::Unknown.id(),
     aliases: &[],
 }];
 
-/// Key of the `swSolidWorks` `swVersion` attribute in
-/// [`DialectMatch::declared`].
-///
-/// Absent when the document declares no `swVersion`, which is every document
-/// carrying no `swSolidWorks` XML payload at all. The value is the attribute
-/// text exactly as written, including declarations that do not read as a
-/// number.
 const DECLARED_SW_VERSION: &str = "sw_version";
 
-/// Key of the version number the `_MO_VERSION_<n>` section names state, in
-/// [`DialectMatch::declared`].
-///
-/// Present when the storage tokens select one usable row. The envelope takes
-/// precedence over this value.
 const DECLARED_STORAGE_VERSION: &str = "storage_version";
 
-/// One row of `crates/cadmpeg-registry/docs/dialects.toml` under the `sldprt` namespace.
-///
-/// Three rows, and the classification is total over them: the two grammar
-/// classes selected by the padding boundary, plus the mandatory `unknown` row that
-/// absorbs every declaration it cannot use.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum SldprtDialect {
     SwVersionPre12000,
@@ -130,7 +107,6 @@ pub(crate) struct LayerClassification {
     host: SldprtDialect,
     layers: DialectLayers,
     losses: Vec<LossNote>,
-    /// The given-up sections that can hold the `swSolidWorks` envelope.
     unread_envelopes: Vec<String>,
 }
 
@@ -218,13 +194,6 @@ impl SldprtDialect {
         }
     }
 
-    /// The row a `swVersion` declaration selects.
-    ///
-    /// The padding this row owns is the discriminant, so a classification bug
-    /// and a decode bug cannot be different bugs. The
-    /// boundary value 12000 belongs to the `Eight` arm, and every declaration
-    /// the padding rule cannot use — absent, non-numeric, negative,
-    /// wider than `u32`, or zero — lands on [`Self::Unknown`].
     pub(crate) fn from_declaration(sw_version: Option<&str>) -> Self {
         match sw_version.and_then(|value| value.parse::<u32>().ok()) {
             Some(1..12_000) => Self::SwVersionPre12000,

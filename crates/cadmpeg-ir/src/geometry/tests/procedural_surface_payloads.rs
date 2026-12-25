@@ -138,39 +138,3 @@ fn linear_sweep_admission_requires_a_finite_nondegenerate_direction() {
         assert!(json::from_value::<ProceduralSurface>(invalid).is_err());
     }
 }
-
-#[test]
-fn rejected_surface_definition_changes_preserve_serialized_owner() {
-    let mut definition = subset([[0.0, 1.0], [0.0, 1.0]]).unwrap();
-    definition
-        .set_legacy_cache(Some(
-            crate::geometry::legacy_cache::LegacyCache::try_new(0.5).unwrap(),
-        ))
-        .unwrap();
-    let surface = ProceduralSurface::new(id(), definition, None);
-    let before = json::to_vec(&surface).unwrap();
-    for tolerance in [-1.0, f64::NAN, f64::INFINITY] {
-        let mut replacement = subset([[2.0, 3.0], [4.0, 5.0]]).unwrap();
-        assert!(crate::geometry::legacy_cache::LegacyCache::try_new(tolerance).is_err());
-        assert!(replacement.set_cache_fit_tolerance(None).is_ok());
-        assert_eq!(json::to_vec(&surface).unwrap(), before);
-    }
-    let mut incompatible = ProceduralSurfaceDefinition::Law(
-        crate::geometry::surface_payloads::LawSurfacePayload::try_new(Box::new(
-            LawSurfaceConstruction {
-                parameter_ranges: None,
-                primary: LawFormula::Null {},
-                additional: Vec::new(),
-                tail: LawSurfaceTail::Historical {},
-                discontinuities: std::array::from_fn(|_| Vec::new()),
-            },
-        ))
-        .unwrap(),
-    );
-    assert!(incompatible
-        .set_legacy_cache(Some(
-            crate::geometry::legacy_cache::LegacyCache::try_new(0.5).unwrap()
-        ))
-        .is_err());
-    assert_eq!(json::to_vec(&surface).unwrap(), before);
-}

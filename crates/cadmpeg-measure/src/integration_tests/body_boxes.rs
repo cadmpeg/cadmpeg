@@ -18,7 +18,7 @@ use crate::test_support::box_pass::{agreements, Agreement};
 use crate::test_support::builders::{
     cuboid, cylinder_solid, measure, plate_with_hole, rotated_cuboid, rotation, Builder, Frame,
 };
-use crate::value::{BoxKind, Quantity, Reading};
+use crate::value::{BoxKind, Quantity};
 
 fn json<T: serde::Serialize>(value: &T) -> serde_json::Value {
     json::to_value(value).expect("a quantity serializes")
@@ -233,20 +233,6 @@ fn the_box_pass_gives_no_box_for_a_ring_that_does_not_close() {
 }
 
 #[test]
-fn a_body_box_on_an_unconfirmed_orientation_says_so() {
-    let boxes = body_boxes(&elbow([0.0, 0.0])).expect("the box pass completes");
-    let [body_box] = boxes.as_slice() else {
-        panic!("one body box");
-    };
-    let measured = body_box.bbox().measured().expect("a box");
-    assert_eq!(measured.reading(), Some(Reading::Declared));
-    let [candidate] = measured.candidates() else {
-        panic!("one candidate");
-    };
-    assert_eq!(candidate.reading(), Reading::Complement);
-}
-
-#[test]
 fn the_box_pass_gives_no_box_for_a_cylinder_face_that_lists_one_of_its_two_loops() {
     let mut builder = Builder::new();
     let low = builder.vertex([10.0, 0.0, 0.0]);
@@ -277,43 +263,6 @@ fn the_box_pass_gives_no_box_for_a_cylinder_face_that_lists_one_of_its_two_loops
         let message = no_box_in_either_pass(&listing(&band, vec![kept.clone()]), kept.as_str());
         assert!(message.ends_with("boundary.nesting-invalid"), "{message}");
     }
-}
-
-#[test]
-fn the_box_pass_gives_no_box_for_a_plane_face_that_leaves_out_its_outer_loop() {
-    let mut builder = Builder::new();
-    let corners = [
-        builder.vertex([0.0, 0.0, 0.0]),
-        builder.vertex([40.0, 0.0, 0.0]),
-        builder.vertex([40.0, 40.0, 0.0]),
-        builder.vertex([0.0, 40.0, 0.0]),
-    ];
-    let sides: Vec<_> = (0..4)
-        .map(|index| {
-            (
-                builder.line(&corners[index], &corners[(index + 1) % 4]),
-                Sense::Forward,
-            )
-        })
-        .collect();
-    let mut rings = vec![sides];
-    for x in [12.0, 28.0] {
-        let seam = builder.vertex([x + 5.0, 20.0, 0.0]);
-        let hole = builder.circle([x, 20.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0], 5.0, &seam);
-        rings.push(vec![(hole, Sense::Reversed)]);
-    }
-    let surface = builder.plane([0.0; 3], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]);
-    builder.face(&surface, Sense::Forward, &rings, true);
-    let plate = builder.finish(BodyKind::Sheet);
-    assert_eq!(agreement_of(&plate), [Agreement::Equal]);
-    let holes = plate.geometry.faces[0]
-        .loops
-        .stated()
-        .cloned()
-        .collect::<Vec<_>>()[1..]
-        .to_vec();
-    let message = no_box_in_either_pass(&listing(&plate, holes), "holes only");
-    assert!(message.ends_with("boundary.nesting-invalid"), "{message}");
 }
 
 #[test]

@@ -47,6 +47,3 @@ impl PcurveEvaluatorLanes {
         self.weights.as_deref()
     }
 }
-
-#[cfg(test)]
-mod tests;

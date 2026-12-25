@@ -6,9 +6,8 @@ use crate::test_support::test_a5a8::{
     a5_pcurve_stream_with_uv, a5_surface_stream_with_poles,
 };
 use crate::test_support::test_b2::{
-    b2_circle_stream, b2_cone_stream, b2_cylinder_stream, b2_edge_node_stream,
-    b2_edge_parameter_stream_for, b2_sphere_stream, b2_sphere_stream_with_chart_radius,
-    b2_torus_stream,
+    b2_circle_stream, b2_cone_stream, b2_cylinder_stream, b2_edge_parameter_stream_for,
+    b2_sphere_stream, b2_sphere_stream_with_chart_radius, b2_torus_stream,
 };
 
 pub(crate) fn a5_circle_bound_edge_stream() -> Vec<u8> {
@@ -74,8 +73,6 @@ pub(crate) fn a5_sphere_bound_edge_stream() -> Vec<u8> {
     sphere_bound_edge_stream(u, [[6.0, 2.0, 3.0], [1.0, 7.0, 3.0]], &b2_sphere_stream())
 }
 
-/// The quarter turn of `a5_sphere_bound_edge_stream` on an offset sphere, whose
-/// angles are stored times `chart_radius`.
 pub(crate) fn a5_offset_sphere_bound_edge_stream(chart_radius: f64) -> Vec<u8> {
     let u = [0.0, chart_radius * std::f64::consts::FRAC_PI_2];
     sphere_bound_edge_stream(
@@ -123,14 +120,6 @@ pub(crate) fn a5_edge_block_stream() -> Vec<u8> {
     let mut bytes = a5_pcurve_stream();
     bytes.extend_from_slice(&a5_pcurve_stream());
     bytes.extend_from_slice(&b2_edge_parameter_stream_for(0.0, 1.0));
-    bytes
-}
-
-pub(crate) fn a5_topology_edge_run_stream() -> Vec<u8> {
-    let mut bytes = a5_edge_block_stream();
-    bytes.extend_from_slice(&[0xb2, 0x03, 0x06, 0x04, 0x05, 0x82, 5, 9, 0x84]);
-    bytes.extend_from_slice(&[0xb2, 0x03, 0x06, 0x04, 0x05, 0x82, 9, 13, 0x88]);
-    bytes.extend_from_slice(&b2_edge_node_stream());
     bytes
 }
 
@@ -212,31 +201,6 @@ pub(crate) fn a5_nurbs_bound_edge_stream(offset: f64) -> Vec<u8> {
                     .to_le_bytes(),
             );
         }
-    }
-    bytes
-}
-
-pub(crate) fn a5_nurbs_pair_bound_edge_stream(duplicate_first_surface: bool) -> Vec<u8> {
-    let p0 = [1.0, 2.0, 3.0];
-    let p1 = [4.0, 5.0, 6.0];
-    let mut bytes = a5_pcurve_stream_with_uv([0.0, 1.0], [0.0, 0.0]);
-    bytes.extend_from_slice(&a5_pcurve_stream_with_uv([0.0, 0.0], [0.0, 1.0]));
-    bytes.extend_from_slice(&b2_edge_parameter_stream_for(0.0, 1.0));
-    let first_surface = a5_surface_stream_with_poles([
-        p0,
-        [p0[0], p0[1], p0[2] + 1.0],
-        p1,
-        [p1[0], p1[1], p1[2] + 1.0],
-    ]);
-    bytes.extend_from_slice(&first_surface);
-    bytes.extend_from_slice(&a5_surface_stream_with_poles([
-        p0,
-        p1,
-        [p0[0], p0[1] + 1.0, p0[2]],
-        [p1[0], p1[1] + 1.0, p1[2]],
-    ]));
-    if duplicate_first_surface {
-        bytes.extend_from_slice(&first_surface);
     }
     bytes
 }

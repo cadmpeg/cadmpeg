@@ -259,7 +259,7 @@ fn patch_asm_geometry(
         let Some(color) = entity_colors.get(&id) else {
             continue;
         };
-        let carrier = attribute_chain_color_carrier(entity, records_by_index.len(), |index| {
+        let carrier = attribute_chain_color_carrier(entity, |index| {
             usize::try_from(index)
                 .ok()
                 .and_then(|index| records_by_index.get(&index).copied())
@@ -675,8 +675,6 @@ fn patch_asm_geometry(
                     asm_edits.required_payload_field(bytes, record, field_indices[1], 0x14)?,
                     asm_edits.required_payload_field(bytes, record, field_indices[2], 0x14)?,
                 ];
-                // The reference-vector length scales the plane's pcurve
-                // coordinates, so the patched vector keeps the stored length.
                 let (_, [x, y, z]) =
                     asm_edits.required_payload_vector(bytes, record, field_indices[2])?;
                 let scale = x.hypot(y).hypot(z);

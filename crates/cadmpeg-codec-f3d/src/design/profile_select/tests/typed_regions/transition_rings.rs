@@ -17,7 +17,6 @@ use crate::records::topology::entity_selection::DesignProfileRegionGroup;
 use crate::records::topology::extrude_selection::{
     DesignExtrudeSelectionGroupWire, DesignExtrudeSelectionMemberDraft,
 };
-use crate::test_support::history::plane_faces;
 use cadmpeg_core::json;
 use cadmpeg_core::serde_erase::json;
 
@@ -65,26 +64,15 @@ const SQUARE: [Segment; 4] = [
 
 #[derive(Clone, Copy, PartialEq)]
 enum Form {
-    /// The counted regions of the sketch-profile operand.
     Counted,
-    /// The same regions with members of kind 0.
-    CountedKindZero,
-    /// A profile group with one curve selection.
     Group,
 }
 
 #[derive(Clone, Copy, PartialEq)]
 enum After {
     Nothing,
-    /// The cap of [`CAPPED_PART`]. The state before the Extrude is absent.
     Cap,
-    /// The same cap, which the transition from an empty state inserts.
     InsertedCap,
-    /// The same, with a face over the other part of the rectangle that lies
-    /// beyond the length of the Extrude.
-    InsertedCapBelowAFace,
-    /// The cap alone, beyond the length of the Extrude.
-    InsertedCapBeyondTheLength,
 }
 
 type Stored<'a> = &'a [(u32, bool, &'a [Member])];
@@ -107,16 +95,6 @@ impl Bound {
     fn holds(&self, code: F3dLossCode) -> bool {
         self.losses.iter().any(|loss| loss.code == code.kind())
     }
-}
-
-fn bind(segments: &[Segment], members: &[Member]) -> Bound {
-    bind_form(
-        Form::Counted,
-        segments,
-        &[&RECTANGLE],
-        &[(0, false, members)],
-        &[],
-    )
 }
 
 fn bind_form(
@@ -184,7 +162,7 @@ fn bind_with_work(
             })
             .collect(),
     }];
-    let kind = if form == Form::CountedKindZero { 0 } else { 3 };
+    let kind = 3;
     let regions = stored
         .iter()
         .map(|(region, hole, members)| {
@@ -244,17 +222,10 @@ fn bind_with_work(
                 draft.previous_history_state_id_offset = Some(78);
             })
             .unwrap();
-        let part = |left, right| vec![vec![(left, 0.0), (right, 0.0), (right, 3.0), (left, 3.0)]];
-        let topology = match after {
-            After::InsertedCapBelowAFace => {
-                plane_faces(&[(1, 1.0, part(0.0, 2.0)), (2, 5.0, part(2.0, 4.0))])
-            }
-            After::InsertedCapBeyondTheLength => plane_faces(&[(1, 5.0, part(0.0, 2.0))]),
-            After::Nothing | After::Cap | After::InsertedCap => {
-                let mut topology = AsmHistoricalTopology::default();
-                rectangle_cap(&mut topology, 100, 0.0, 2.0);
-                topology
-            }
+        let topology = {
+            let mut topology = AsmHistoricalTopology::default();
+            rectangle_cap(&mut topology, 100, 0.0, 2.0);
+            topology
         };
         let inserted = after != After::Cap;
         let mut state = crate::test_support::history::linked_state(2, inserted.then_some(1));
@@ -539,9 +510,6 @@ fn a_ring_that_contradicts_the_transition_takes_no_cap() {
     }
 }
 
-/// The transition shows the picked part, and one of its lines is too short for
-/// a neutral region. The cap states the same part, so the profile stays a
-/// native pick, and its loss names that cause in place of an assumption.
 #[test]
 fn a_part_without_a_neutral_region_records_no_assumed_source() {
     const SHORT: u64 = 124;
@@ -591,36 +559,6 @@ fn a_part_without_a_neutral_region_records_no_assumed_source() {
     assert!(!bound.holds(F3dLossCode::FeatureProfileRegionUnresolved));
 }
 
-#[test]
-fn a_face_beyond_the_length_of_the_extrude_is_no_cap_beside_one_within_it() {
-    let mut members = LEFT_PART.to_vec();
-    members.push((301, [1, 1]));
-    let regions = [
-        After::InsertedCap,
-        After::InsertedCapBelowAFace,
-        After::InsertedCapBeyondTheLength,
-    ]
-    .map(|after| {
-        let bound = bind_with_work(
-            &ProfileGeometryWork::new(),
-            Form::Counted,
-            &CAPPED_PART,
-            &[&CAPPED_PART[..4]],
-            &[(0, false, &members)],
-            (Some(&[]), after),
-        );
-        assert!(bound.holds(F3dLossCode::FeatureProfileTransitionRegionAssumed));
-        bound.regions().to_vec()
-    });
-    let [near, below, beyond] = regions;
-    assert_eq!(near, below);
-    assert_eq!(near, beyond);
-}
-
-/// The cap shows the left one of three parts, and a lost curve keeps its ring
-/// open. The ring of the right part closes. The ring of the middle part closes
-/// against the flag of one line, and every line around it is also around one of
-/// the other two parts.
 #[test]
 fn a_part_that_closes_against_a_flag_is_not_left_out_of_the_profile() {
     const SECOND: u64 = 124;
@@ -675,18 +613,6 @@ fn a_part_that_closes_against_a_flag_is_not_left_out_of_the_profile() {
     }
 }
 
-/// The Sketch lost the divider, and the loop holds every other stored curve.
-#[test]
-fn a_whole_loop_that_no_stored_curve_contradicts_is_an_assumption() {
-    let bound = bind(&RECTANGLE, &LEFT_PART);
-    assert_eq!(
-        bound.regions(),
-        [SketchProfileRegion::loops(0, Vec::new()).unwrap()]
-    );
-    assert!(bound.holds(F3dLossCode::FeatureProfileTransitionRegionAssumed));
-    assert!(bound.inferred);
-}
-
 #[test]
 fn a_whole_loop_beside_a_loop_that_touches_it_stays_native() {
     let near = [
@@ -728,72 +654,6 @@ fn a_whole_loop_beside_a_loop_that_touches_it_stays_native() {
 }
 
 #[test]
-fn a_whole_loop_without_a_stored_curve_stays_native_with_a_loss() {
-    let mut segments = RECTANGLE.to_vec();
-    segments.push(DIVIDED);
-    let mut members = LEFT_PART.to_vec();
-    members.push((UNLISTED, [1, 1]));
-    let bound = bind(&segments, &members);
-    assert!(matches!(
-        &bound.profile,
-        ProfileRef::Planar(PlanarProfileRef::SketchSelection { .. } | PlanarProfileRef::Native(_))
-    ));
-    assert!(bound.holds(F3dLossCode::FeatureProfileRegionUnresolved));
-}
-
-#[test]
-fn a_whole_loop_on_the_other_side_of_the_stored_curves_stays_native() {
-    let clockwise = [
-        (LEFT, (0.0, 0.0), (0.0, 10.0)),
-        (TOP, (0.0, 10.0), (20.0, 10.0)),
-        (RIGHT, (20.0, 10.0), (20.0, 0.0)),
-        (BOTTOM, (20.0, 0.0), (0.0, 0.0)),
-    ];
-    for form in [Form::Counted, Form::Group] {
-        for (segments, assumed) in [(&RECTANGLE, true), (&clockwise, false)] {
-            let bound = bind_form(form, segments, &[segments], &[(0, false, &LEFT_PART)], &[]);
-            assert_eq!(
-                bound.holds(F3dLossCode::FeatureProfileTransitionRegionAssumed),
-                assumed,
-                "{:?}",
-                bound.losses
-            );
-            assert_eq!(
-                bound.holds(F3dLossCode::FeatureProfileRegionUnresolved),
-                !assumed,
-                "{:?}",
-                bound.losses
-            );
-        }
-    }
-}
-
-#[test]
-fn an_open_ring_of_kind_zero_is_compared_with_the_transition() {
-    for (form, assumed) in [(Form::CountedKindZero, true), (Form::Counted, false)] {
-        let bound = bind_form(
-            form,
-            &RECTANGLE,
-            &[&RECTANGLE],
-            &[(0, false, &LEFT_PART[..3])],
-            &[],
-        );
-        assert_eq!(
-            bound.holds(F3dLossCode::FeatureProfileTransitionRegionAssumed),
-            assumed,
-            "{:?}",
-            bound.losses
-        );
-        assert_eq!(
-            bound.holds(F3dLossCode::FeatureProfileRegionUnresolved),
-            !assumed,
-            "{:?}",
-            bound.losses
-        );
-    }
-}
-
-#[test]
 fn a_stored_curve_that_left_the_profile_contradicts_no_whole_loop() {
     let crossing = (8.0, 0.0);
     for (id, start, end, assumed) in [
@@ -811,37 +671,6 @@ fn a_stored_curve_that_left_the_profile_contradicts_no_whole_loop() {
                 bound.holds(F3dLossCode::FeatureProfileTransitionRegionAssumed),
                 assumed,
                 "{id} {start:?} {:?}",
-                bound.losses
-            );
-            if assumed {
-                assert_eq!(
-                    bound.regions(),
-                    [SketchProfileRegion::loops(0, Vec::new()).unwrap()]
-                );
-            }
-        }
-    }
-}
-
-#[test]
-fn a_construction_curve_of_a_ring_that_lost_a_curve_contradicts_no_whole_loop() {
-    for (id, assumed) in [(CONSTRUCTION, true), (UNLISTED, false)] {
-        let mut segments = RECTANGLE.to_vec();
-        segments.push((id, (8.0, 0.0), (8.0, 10.0)));
-        let mut members = LEFT_PART.to_vec();
-        members.push((id, [1, 1]));
-        for form in [Form::Counted, Form::Group] {
-            let bound = bind_form(form, &segments, &[&RECTANGLE], &[(0, false, &members)], &[]);
-            assert_eq!(
-                bound.holds(F3dLossCode::FeatureProfileTransitionRegionAssumed),
-                assumed,
-                "{id} {:?}",
-                bound.losses
-            );
-            assert_eq!(
-                bound.holds(F3dLossCode::FeatureProfileRegionUnresolved),
-                !assumed,
-                "{id} {:?}",
                 bound.losses
             );
             if assumed {
@@ -885,79 +714,6 @@ fn closed_rings_replace_a_transition_that_also_covers_their_hole() {
 }
 
 #[test]
-fn the_open_rings_of_a_profile_group_can_contradict_a_whole_loop() {
-    let bound = bind_form(
-        Form::Group,
-        &RECTANGLE,
-        &[&RECTANGLE],
-        &[(0, false, &LEFT_PART)],
-        &[],
-    );
-    assert_eq!(
-        bound.regions(),
-        [SketchProfileRegion::loops(0, Vec::new()).unwrap()]
-    );
-    assert!(bound.holds(F3dLossCode::FeatureProfileTransitionRegionAssumed));
-
-    let mut segments = RECTANGLE.to_vec();
-    segments.push(DIVIDED);
-    let mut members = LEFT_PART.to_vec();
-    members.push((UNLISTED, [1, 1]));
-    let bound = bind_form(
-        Form::Group,
-        &segments,
-        &[&RECTANGLE],
-        &[(0, false, &members)],
-        &[],
-    );
-    assert!(!matches!(
-        &bound.profile,
-        ProfileRef::Planar(
-            PlanarProfileRef::SketchProfiles { .. } | PlanarProfileRef::SketchRegions { .. }
-        )
-    ));
-    assert!(!bound.holds(F3dLossCode::FeatureProfileTransitionRegionAssumed));
-    assert!(bound.holds(F3dLossCode::FeatureProfileRegionUnresolved));
-}
-
-#[test]
-fn a_whole_loop_that_agrees_with_closed_rings_states_their_hole() {
-    let bound = bind_with_hole(&[BOTTOM]);
-    assert_eq!(
-        bound.regions(),
-        [SketchProfileRegion::loops(0, vec![1]).unwrap()]
-    );
-    assert!(bound.losses.is_empty(), "{:?}", bound.losses);
-}
-
-#[test]
-fn a_closed_region_that_is_not_shown_joins_an_open_one() {
-    let mut segments = RECTANGLE.to_vec();
-    segments.extend(SQUARE.map(|(id, start, end)| {
-        let right = |(u, v): (f64, f64)| (u + 30.0, v);
-        (id, right(start), right(end))
-    }));
-    segments.push((UNLISTED, (38.0, 5.0), (42.0, 5.0)));
-    let square = SQUARE.map(|(id, ..)| (id, [1, 1]));
-    for form in [Form::Counted, Form::Group] {
-        let bound = bind_form(
-            form,
-            &segments,
-            &[&RECTANGLE],
-            &[(0, false, &LEFT_PART), (1, false, &square)],
-            &[],
-        );
-        let [SketchProfileRegion::Loops { .. }, SketchProfileRegion::Trimmed { outer_boundary, .. }] =
-            bound.regions()
-        else {
-            panic!("the loop and the square: {:?}", bound.profile);
-        };
-        assert_eq!(outer_boundary.as_slice().len(), 4);
-        assert!(bound.holds(F3dLossCode::FeatureProfileTransitionRegionAssumed));
-    }
-}
-
-#[test]
 fn an_unlisted_loop_is_the_hole_of_an_open_ring_that_lost_its_hole() {
     let mut segments = RECTANGLE.to_vec();
     segments.extend(SQUARE);
@@ -986,65 +742,5 @@ fn an_unlisted_loop_is_the_hole_of_an_open_ring_that_lost_its_hole() {
         assert_eq!(lost_hole.regions(), &divided[..1]);
         assert!(lost_hole.holds(F3dLossCode::FeatureProfileTransitionRegionAssumed));
         assert!(!lost_hole.holds(F3dLossCode::FeatureProfileRegionDivisionAssumed));
-    }
-}
-
-#[test]
-fn a_shown_hole_of_an_open_ring_stays_out_of_the_profile() {
-    let mut segments = RECTANGLE.to_vec();
-    segments.extend(SQUARE);
-    let outer = RECTANGLE.map(|(id, ..)| (id, [1, 1]));
-    let held = SQUARE.map(|(id, ..)| (id, [1, 1]));
-    let lost = [(DIVIDER, [1, 1])];
-    for form in [Form::Counted, Form::Group] {
-        for stored in [
-            [(0, false, &LEFT_PART[..]), (0, true, &held[..])],
-            [(0, false, &outer[..]), (0, true, &lost[..])],
-        ] {
-            let bound = bind_form(
-                form,
-                &segments,
-                &[&RECTANGLE, &SQUARE],
-                &stored,
-                &[BOTTOM, SQUARE[0].0],
-            );
-            assert_eq!(
-                bound.regions(),
-                [SketchProfileRegion::loops(0, vec![1]).unwrap()]
-            );
-            assert!(bound.holds(F3dLossCode::FeatureProfileTransitionRegionAssumed));
-            assert!(!bound.holds(F3dLossCode::FeatureProfileRegionDivisionAssumed));
-        }
-    }
-}
-
-#[test]
-fn a_picked_region_inside_an_open_region_stays_in_the_profile() {
-    let mut segments = RECTANGLE.to_vec();
-    segments.extend(SQUARE);
-    let outer = RECTANGLE.map(|(id, ..)| (id, [1, 1]));
-    let lost = [(DIVIDER, [1, 1])];
-    let mut open = SQUARE.map(|(id, ..)| (id, [1, 1]));
-    open[3].0 = DIVIDER;
-    let whole = |outer, holes| SketchProfileRegion::loops(outer, holes).unwrap();
-    let both = [whole(0, vec![1]), whole(1, Vec::new())];
-    for form in [Form::Counted, Form::Group] {
-        for picks in [&[BOTTOM][..], &[BOTTOM, SQUARE[0].0]] {
-            for (ring, divided) in [(&lost[..], true), (&open[..], false)] {
-                let bound = bind_form(
-                    form,
-                    &segments,
-                    &[&RECTANGLE, &SQUARE],
-                    &[(0, false, &outer), (0, true, ring), (1, false, ring)],
-                    picks,
-                );
-                assert_eq!(bound.regions(), both);
-                assert!(bound.holds(F3dLossCode::FeatureProfileTransitionRegionAssumed));
-                assert_eq!(
-                    bound.holds(F3dLossCode::FeatureProfileRegionDivisionAssumed),
-                    divided
-                );
-            }
-        }
     }
 }

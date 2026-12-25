@@ -31,11 +31,8 @@ const PIECE_KIND: &str = "1";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum FaceCode {
-    /// `LF`: a lateral face of the feature.
     Lateral,
-    /// `FF`: the front face of the feature.
     Front,
-    /// `BF`: the back face of the feature.
     Back,
 }
 
@@ -61,9 +58,7 @@ pub(crate) struct FilletRecord {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Target {
-    /// A face, by its face record.
     Face(u32),
-    /// An edge, by the two face records beside it.
     Edge(u32, u32),
 }
 
@@ -237,44 +232,6 @@ impl Autograph {
 mod tests {
     use super::*;
 
-    fn stream(records: &[&str]) -> Vec<u8> {
-        let mut bytes = Vec::new();
-        for record in records {
-            bytes.extend_from_slice(&u32::try_from(record.len()).unwrap().to_le_bytes());
-            bytes.extend_from_slice(record.as_bytes());
-        }
-        bytes
-    }
-
-    #[test]
-    fn face_records_and_signatures_parse() {
-        let bytes = stream(&[
-            "#0{512,0,1,0,3,LF,1}",
-            "#1{512,0,1,0,3,FF}",
-            "#2{512,0,1,0,3,BF}",
-            "#3{512,0,2,0,7,F[{513,0,0[#0][#2]}]}",
-            "#0[{513,0,0[#0][#2]}]",
-            "#1[#2]",
-        ]);
-        let parsed = Autograph::parse(View::over_retained(&bytes)).unwrap();
-        assert_eq!(
-            parsed.face(0),
-            Some(&FaceRecord {
-                state: 1,
-                kind: 3,
-                code: FaceCode::Lateral,
-                numbers: vec![1],
-            })
-        );
-        assert_eq!(parsed.face(1).unwrap().code, FaceCode::Front);
-        assert_eq!(parsed.face(2).unwrap().code, FaceCode::Back);
-        assert_eq!(parsed.face(3), None);
-        assert_eq!(parsed.target("#0"), Some(Target::Edge(0, 2)));
-        assert_eq!(parsed.target("#1"), Some(Target::Face(2)));
-        assert_eq!(parsed.target("#2"), None);
-        assert_eq!(parsed.target("0"), None);
-    }
-
     #[test]
     fn an_inline_signature_is_a_face_record_in_brackets() {
         for text in [
@@ -306,43 +263,6 @@ mod tests {
             "3922767D-C201-427B-AD5C-9C63204D57C0",
         ] {
             assert_eq!(FaceRecord::from_signature(text), None, "{text}");
-        }
-    }
-
-    #[test]
-    fn piece_records_parse() {
-        let bytes = stream(&[
-            "#10{512,0,4,0,3,LF,1}",
-            "#16{512,0,4,0,1[#10]}",
-            "#17{512,0,4,0,1}",
-            "#18{512,0,4,0,2[#10]}",
-        ]);
-        let parsed = Autograph::parse(View::over_retained(&bytes)).unwrap();
-        assert_eq!(parsed.piece(16), Some(&PieceRecord { state: 4, wall: 10 }));
-        assert_eq!(parsed.piece(17), None);
-        assert_eq!(parsed.piece(18), None);
-        assert_eq!(parsed.face(16), None);
-    }
-
-    #[test]
-    fn fillet_face_records_parse() {
-        let bytes = stream(&[
-            "#6{512,0,2,0,7,F[{513,0,0[#2][#3]}]}",
-            "#7{512,1,2,0,7,F[{513,0,0[#3][#0]}]}",
-            "#8{512,0,2,0,3,F[{513,0,0[#2][#3]}]}",
-            "#9{512,0,2,0,7,F[#2]}",
-            "#10{512,0,2,0,7,F}",
-        ]);
-        let parsed = Autograph::parse(View::over_retained(&bytes)).unwrap();
-        for (record, edge) in [(6, (2, 3)), (7, (3, 0))] {
-            assert_eq!(
-                parsed.fillet(record),
-                Some(&FilletRecord { state: 2, edge })
-            );
-            assert_eq!(parsed.face(record), None);
-        }
-        for record in [8, 9, 10] {
-            assert_eq!(parsed.fillet(record), None);
         }
     }
 

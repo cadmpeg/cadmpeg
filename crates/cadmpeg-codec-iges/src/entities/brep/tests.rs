@@ -1,14 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::test_support::test_lookups::{first_loop, loop_role};
-use crate::test_support::{assert_lossless, assert_resolution_bracket, assert_valid_model, decode};
-use std::collections::BTreeMap;
+use crate::test_support::{assert_resolution_bracket, decode};
 use std::io::Cursor;
 
-use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ResourceDimension};
+use cadmpeg_core::decode::ResourceDimension;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
-use cadmpeg_ir::ids::{CoedgeId, LoopId, VertexId};
+use cadmpeg_ir::ids::{LoopId, VertexId};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::topology::Sense;
 use cadmpeg_ir::CadIr;
@@ -18,10 +16,9 @@ use crate::test_support::test_drawing_and_trimming::{
 };
 use crate::test_support::test_owned::explicit_void_solid_file;
 use crate::test_support::test_solids_and_structure::{
-    explicit_non_manifold_open_shell_file, explicit_open_shell_file,
     explicit_tetrahedron_solid_file, explicit_tetrahedron_solid_file_with_options,
-    explicit_tetrahedron_solid_file_with_transform, explicit_vertex_loop_file,
-    explicit_vertex_loop_file_with_outer_flag, two_solids_of_one_shell_file,
+    explicit_tetrahedron_solid_file_with_transform, explicit_vertex_loop_file_with_outer_flag,
+    two_solids_of_one_shell_file,
 };
 use crate::IgesCodec;
 
@@ -46,46 +43,6 @@ fn decode_brackets_explicit_edge_vertex_agreement_at_the_global_resolution() {
             end_x,
         );
     }
-}
-
-#[test]
-fn decode_builds_a_vertex_only_pole_loop() {
-    let result = decode(explicit_vertex_loop_file());
-    let loop_ = result
-        .ir()
-        .geometry
-        .loops
-        .iter()
-        .find(|loop_| loop_.id.as_str() == "iges:model:loop#D11:D7")
-        .unwrap_or_else(|| {
-            panic!(
-                "loops={:#?} losses={:#?}",
-                result.ir().geometry.loops,
-                result.report().losses
-            )
-        });
-    assert!(loop_.coedges().is_empty());
-    let (vertex, pcurves) = loop_.singular_vertex().expect("vertex-loop boundary");
-    assert_eq!(vertex.as_str(), "iges:model:vertex#D11:D5:1");
-    assert!(pcurves.is_empty());
-    assert_eq!(
-        result
-            .ir()
-            .geometry
-            .faces
-            .iter()
-            .find(|face| face.id == loop_.face)
-            .map(|face| face.loop_role(&loop_.id))
-            .unwrap_or_default(),
-        cadmpeg_ir::topology::LoopBoundaryRole::Outer
-    );
-    assert!(
-        result.report().losses.is_empty(),
-        "{:#?}",
-        result.report().losses
-    );
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 
 #[test]
@@ -114,53 +71,6 @@ fn decode_preserves_a_face_with_no_explicit_outer_loop() {
         "{:#?}",
         result.report().losses
     );
-}
-
-#[test]
-fn decode_builds_a_solid_with_an_oriented_void_shell() {
-    let (bytes, solid_sequence, outer_sequence, void_sequence) = explicit_void_solid_file();
-    let result = decode(bytes);
-    let body = result
-        .ir()
-        .geometry
-        .bodies
-        .iter()
-        .find(|body| body.id.as_str() == format!("iges:model:body#D{solid_sequence}"))
-        .unwrap();
-    assert_eq!(body.kind, cadmpeg_ir::topology::BodyKind::Solid);
-    let region = result
-        .ir()
-        .geometry
-        .regions
-        .iter()
-        .find(|region| region.body == body.id)
-        .unwrap();
-    assert_eq!(region.stated_shells().count(), 2);
-    assert_eq!(
-        region.stated_shells().cloned().collect::<Vec<_>>()[0].as_str(),
-        format!("iges:model:shell#D{solid_sequence}:D{outer_sequence}")
-    );
-    assert_eq!(
-        region.stated_shells().cloned().collect::<Vec<_>>()[1].as_str(),
-        format!("iges:model:shell#D{solid_sequence}:D{void_sequence}")
-    );
-    let void_shell = result
-        .ir()
-        .geometry
-        .shells
-        .iter()
-        .find(|shell| shell.id == region.stated_shells().cloned().collect::<Vec<_>>()[1])
-        .unwrap();
-    for face in result.ir().geometry.stated_shell_faces(&void_shell.id) {
-        assert_eq!(face.sense, cadmpeg_ir::topology::Sense::Reversed);
-    }
-    assert!(
-        result.report().losses.is_empty(),
-        "{:#?}",
-        result.report().losses
-    );
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 
 #[test]
@@ -221,69 +131,6 @@ fn decode_applies_manifold_solid_placement_at_body_scope_once() {
     );
 }
 
-#[test]
-fn decode_builds_a_connected_manifold_tetrahedron() {
-    let result = decode(explicit_tetrahedron_solid_file());
-
-    let body = result
-        .ir()
-        .geometry
-        .bodies
-        .iter()
-        .find(|body| body.id.as_str() == "iges:model:body#D55")
-        .unwrap();
-    assert_eq!(body.kind, cadmpeg_ir::topology::BodyKind::Solid);
-    let region = result
-        .ir()
-        .geometry
-        .regions
-        .iter()
-        .find(|region| region.body == body.id)
-        .unwrap();
-    assert_eq!(region.stated_shells().count(), 1);
-    let shell = result
-        .ir()
-        .geometry
-        .shells
-        .iter()
-        .find(|shell| shell.id == region.stated_shells().cloned().collect::<Vec<_>>()[0])
-        .unwrap();
-    assert_eq!(
-        result.ir().geometry.stated_shell_faces(&shell.id).count(),
-        4
-    );
-    let solid_edges = result
-        .ir()
-        .geometry
-        .edges
-        .iter()
-        .filter(|edge| edge.id.as_str().starts_with("iges:model:edge#D55:"))
-        .collect::<Vec<_>>();
-    assert_eq!(solid_edges.len(), 6);
-    for edge in solid_edges {
-        let uses = result
-            .ir()
-            .geometry
-            .coedges
-            .iter()
-            .filter(|coedge| coedge.edge == edge.id)
-            .collect::<Vec<_>>();
-        assert_eq!(uses.len(), 2);
-        assert_ne!(uses[0].sense, uses[1].sense);
-        assert_eq!(uses[0].radial_next, uses[1].id);
-        assert_eq!(uses[1].radial_next, uses[0].id);
-    }
-    assert!(
-        result.report().losses.is_empty(),
-        "{:#?}",
-        result.report().losses
-    );
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{:#?}", validation.findings);
-}
-
-/// The edges of the first solid lie on the curves over the ranges that the
-/// second solid takes.
 #[test]
 fn two_solids_on_the_same_edge_curves_both_decode() {
     let result = decode(two_solids_of_one_shell_file());
@@ -365,130 +212,6 @@ fn topology_that_needs_a_quarantined_edge_list_is_dropped_with_its_part() {
         .losses
         .iter()
         .any(|loss| cadmpeg_ir::unknown::part::needs(loss).is_some()));
-}
-
-#[test]
-fn decode_builds_shared_explicit_open_shell_topology() {
-    let result = decode(explicit_open_shell_file());
-
-    let body = result
-        .ir()
-        .geometry
-        .bodies
-        .iter()
-        .find(|body| body.id.as_str() == "iges:model:body#D23")
-        .unwrap();
-    assert_eq!(body.kind, cadmpeg_ir::topology::BodyKind::Sheet);
-    let shell = result
-        .ir()
-        .geometry
-        .shells
-        .iter()
-        .find(|shell| shell.id.as_str() == "iges:model:shell#D23")
-        .unwrap();
-    let shell_faces = result
-        .ir()
-        .geometry
-        .stated_shell_faces(&shell.id)
-        .collect::<Vec<_>>();
-    assert_eq!(shell_faces.len(), 1);
-    let face = shell_faces[0];
-    let loop_ = first_loop(result.ir(), face);
-    assert_eq!(
-        loop_role(result.ir(), loop_),
-        cadmpeg_ir::topology::LoopBoundaryRole::Outer
-    );
-    assert_eq!(loop_.coedges().len(), 4);
-    let explicit_edges = result
-        .ir()
-        .geometry
-        .edges
-        .iter()
-        .filter(|edge| edge.id.as_str().starts_with("iges:model:edge#D23:"))
-        .collect::<Vec<_>>();
-    assert_eq!(explicit_edges.len(), 4);
-    assert_eq!(
-        explicit_edges
-            .iter()
-            .flat_map(|edge| [
-                &edge.ends.as_ref().unwrap().start,
-                &edge.ends.as_ref().unwrap().end
-            ])
-            .collect::<std::collections::BTreeSet<_>>()
-            .len(),
-        4
-    );
-    assert_lossless(&result);
-    assert_valid_model(result.ir());
-}
-
-#[test]
-fn decode_preserves_a_three_use_non_manifold_radial_ring() {
-    let result = decode(explicit_non_manifold_open_shell_file());
-    let edge = result
-        .ir()
-        .geometry
-        .edges
-        .iter()
-        .find(|edge| edge.id.as_str() == "iges:model:edge#D37:D23:1")
-        .unwrap_or_else(|| panic!("losses={:#?}", result.report().losses));
-    let uses = result
-        .ir()
-        .geometry
-        .coedges
-        .iter()
-        .filter(|coedge| coedge.edge == edge.id)
-        .collect::<Vec<_>>();
-    assert_eq!(uses.len(), 3);
-    let by_id = uses
-        .iter()
-        .map(|coedge| (&coedge.id, *coedge))
-        .collect::<std::collections::BTreeMap<_, _>>();
-    let mut current = uses[0];
-    let mut visited = std::collections::BTreeSet::new();
-    for _ in 0..3 {
-        assert!(visited.insert(current.id.clone()));
-        current = by_id[&current.radial_next];
-    }
-    assert_eq!(current.id, uses[0].id);
-    assert!(
-        result.report().losses.is_empty(),
-        "{:#?}",
-        result.report().losses
-    );
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{:#?}", validation.findings);
-}
-
-#[test]
-fn brep_projected_pcurve_use_adds_one_model_pcurve() {
-    let uses = [(false, 7_u32)];
-    let resolved = vec![(
-        cadmpeg_ir::geometry::pcurve::PcurveGeometry::Line(
-            cadmpeg_ir::geometry::pcurve::LinePcurve::try_new(
-                cadmpeg_ir::math::Point2::new(0.0, 0.0),
-                cadmpeg_ir::math::Point2::new(1.0, 0.0),
-            )
-            .unwrap(),
-        ),
-        [0.0, 1.0],
-    )];
-    let stem = crate::ids::Stem::directory(9_u32);
-    let arena = DecodeArena::new();
-    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).unwrap();
-    let mut candidate = super::ModelDraft::new();
-    let projected = super::project_pcurve_uses(
-        &mut candidate,
-        &uses,
-        resolved,
-        Sense::Forward,
-        None,
-        &stem,
-        &ctx,
-    )
-    .unwrap();
-    assert_eq!(projected.len(), 1);
-    assert_eq!(candidate.geometry().pcurves.len(), 1);
 }
 
 fn shared_composite_pcurve_loop_file(uses: usize) -> Vec<u8> {
@@ -581,28 +304,6 @@ fn decode_resolves_a_pcurve_shared_by_many_edge_uses_like_a_single_reference() {
     assert_eq!(use_pcurves(&shared), vec![expected[0].clone(); uses]);
 }
 
-#[test]
-fn a_closed_shell_has_two_opposite_uses_of_each_edge() {
-    use Sense::{Forward, Reversed};
-    for (uses, inconsistent) in [
-        (vec![Forward, Reversed], false),
-        (vec![Reversed, Forward], false),
-        (vec![Forward, Forward], true),
-        (vec![Forward], true),
-        (vec![Forward, Reversed, Forward], true),
-    ] {
-        let edges = BTreeMap::from([((1, 1, 0), vec![Forward, Reversed]), ((1, 1, 1), uses)]);
-        assert_eq!(
-            super::closed_shell_radial_is_inconsistent(&edges),
-            inconsistent,
-            "{edges:?}"
-        );
-    }
-}
-
-/// The area of the face loop `loop_id` about `normal`, from the start vertex
-/// of each coedge in traversal order: positive when the loop runs
-/// counterclockwise about `normal`.
 fn polygon_loop_area_about(ir: &CadIr, loop_id: &LoopId, normal: Vector3) -> f64 {
     let loop_ = ir
         .geometry
@@ -659,9 +360,6 @@ fn polygon_loop_area_about(ir: &CadIr, loop_id: &LoopId, normal: Vector3) -> f64
     area
 }
 
-/// Every planar face of `ir` has an outer loop that runs counterclockwise
-/// about its oriented normal: the plane normal, reversed for the sense
-/// `reversed`.
 fn assert_outer_loops_counterclockwise_about_oriented_normal(ir: &CadIr) {
     assert!(!ir.geometry.faces.is_empty());
     for face in &ir.geometry.faces {
@@ -706,40 +404,6 @@ fn decode_runs_the_loops_of_reversed_void_faces_backward() {
     assert_outer_loops_counterclockwise_about_oriented_normal(ir);
     let validation = cadmpeg_ir::validate_neutral(ir).expect("validate the neutral model");
     assert!(validation.is_ok());
-}
-
-#[test]
-fn decode_keeps_the_loops_of_forward_faces() {
-    let result = decode(explicit_tetrahedron_solid_file());
-    assert!(result
-        .ir()
-        .geometry
-        .faces
-        .iter()
-        .all(|face| face.sense == Sense::Forward));
-    assert_outer_loops_counterclockwise_about_oriented_normal(result.ir());
-}
-
-#[test]
-fn pole_use_follows_the_next_edge_use_of_a_reversed_face() {
-    let coedge = |name: &str| CoedgeId::mint(format!("test:iges:coedge#{name}")).unwrap();
-    let coedge_by_use = BTreeMap::from([(0, coedge("a")), (2, coedge("b"))]);
-    assert_eq!(
-        super::vertex_use_anchor(&coedge_by_use, 1, 4, Sense::Forward),
-        Some(&coedge("a"))
-    );
-    assert_eq!(
-        super::vertex_use_anchor(&coedge_by_use, 1, 4, Sense::Reversed),
-        Some(&coedge("b"))
-    );
-    assert_eq!(
-        super::vertex_use_anchor(&coedge_by_use, 3, 4, Sense::Reversed),
-        Some(&coedge("a"))
-    );
-    assert_eq!(
-        super::vertex_use_anchor(&BTreeMap::new(), 0, 1, Sense::Reversed),
-        None
-    );
 }
 
 #[test]

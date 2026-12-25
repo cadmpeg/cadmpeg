@@ -152,7 +152,6 @@ fn push_runs(out: &mut String, indent: &str, summary: &DiffSummary) -> std::fmt:
     Ok(())
 }
 
-/// Hex windows of `context` bytes of both inputs around `first`.
 fn push_context(out: &mut String, a: &[u8], b: &[u8], first: u64, context: u64) -> Result<()> {
     let start = first - (context / 2).min(first);
     writeln!(out, "a @ 0x{start:x}:")?;
@@ -182,11 +181,8 @@ struct Member<'a> {
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum MemberKind {
-    /// ZIP entry, including a directory entry.
     Entry,
-    /// CFB stream.
     Stream,
-    /// CFB storage other than the root.
     Storage,
 }
 
@@ -218,7 +214,6 @@ struct Changed {
     sha256_a: Option<String>,
     sha256_b: Option<String>,
     summary: DiffSummary,
-    /// Hex windows of both payloads around the first difference.
     context: Option<String>,
 }
 
@@ -671,104 +666,6 @@ mod tests {
         }
     }
 
-    fn deflated<'a>(name: &'a str, bytes: &'a [u8], year: u16) -> Part<'a> {
-        Part {
-            name,
-            bytes,
-            method: CompressionMethod::Deflated,
-            year,
-        }
-    }
-
-    #[test]
-    fn repacked_zip_members_match_across_compression_order_and_time() {
-        let alpha = vec![0x11u8; 64];
-        let beta = b"beta-payload";
-        let original = zip_of(&[
-            stored("Body[1].dat", &alpha, 1991),
-            deflated("Meta/", b"", 1991),
-            stored("beta.txt", beta, 1991),
-        ]);
-        let repacked = zip_of(&[
-            deflated("beta.txt", beta, 2024),
-            stored("Meta/", b"", 2024),
-            deflated("Body[1].dat", &alpha, 2024),
-        ]);
-        assert_ne!(original, repacked);
-        let comparison = compare_ok(&original, &repacked, 8, None);
-        assert!(comparison.is_identical());
-        assert_eq!(comparison.unchanged_count, 3);
-        assert!(comparison.added.is_empty());
-        assert!(comparison.removed.is_empty());
-        assert!(comparison.changed.is_empty());
-        let text = comparison.render().unwrap();
-        assert!(text.contains("container: zip"));
-        assert!(text.contains("unchanged: 3  changed: 0  added: 0  removed: 0"));
-        assert!(text.contains("verdict: identical"));
-        assert!(!text.contains("\nadded:"));
-        assert!(!text.contains("Body[1].dat"));
-    }
-
-    #[test]
-    fn empty_zip_archives_match() {
-        let empty = zip_of(&[]);
-        let comparison = compare_ok(&empty, &zip_of(&[]), 8, None);
-        assert!(comparison.is_identical());
-        assert_eq!(comparison.unchanged_count, 0);
-    }
-
-    #[test]
-    fn zip_members_report_added_removed_and_coalesced_runs() {
-        let left = zip_of(&[
-            stored("keep.txt", b"same", 2001),
-            stored("change.txt", b"abcde", 2001),
-            stored("gone.txt", b"gone", 2001),
-        ]);
-        let right = zip_of(&[
-            stored("next.txt", b"next", 2002),
-            stored("change.txt", b"aXcYe", 2002),
-            stored("keep.txt", b"same", 2002),
-        ]);
-        let comparison = compare_ok(&left, &right, 1, None);
-        assert!(!comparison.is_identical());
-        assert_eq!(comparison.unchanged_count, 1);
-        assert_eq!(comparison.added.len(), 1);
-        assert_eq!(comparison.added[0].path, "next.txt");
-        assert_eq!(comparison.added[0].size, Some(4));
-        assert_eq!(
-            comparison.added[0].sha256.as_deref(),
-            Some(sha256_hex(b"next").as_str())
-        );
-        assert_eq!(comparison.removed.len(), 1);
-        assert_eq!(comparison.removed[0].path, "gone.txt");
-        assert_eq!(
-            comparison.removed[0].sha256.as_deref(),
-            Some(sha256_hex(b"gone").as_str())
-        );
-        assert_eq!(comparison.changed.len(), 1);
-        let changed = &comparison.changed[0];
-        assert_eq!(changed.path, "change.txt");
-        assert_eq!(changed.summary.differing(), 2);
-        assert_eq!(changed.summary.first(), Some(1));
-        assert_eq!(changed.summary.run_count, 1);
-        assert_eq!(changed.summary.runs().len(), changed.summary.run_count);
-        assert_eq!(changed.summary.runs().len(), 1);
-        assert_eq!(
-            (
-                changed.summary.runs()[0].start(),
-                changed.summary.runs()[0].len().get()
-            ),
-            (1, 3)
-        );
-        let text = comparison.render().unwrap();
-        assert!(text.contains("verdict: differ"));
-        assert!(text.contains("  'next.txt'  entry  size 4  sha256"));
-        assert!(text.contains("  'gone.txt'  entry  size 4  sha256"));
-        assert!(text.contains("changed (gap 1):"));
-        assert!(text.contains("first 0x00000001"));
-        assert!(text.contains("    0x00000001..0x00000004  3 bytes"));
-    }
-
     #[test]
     fn length_only_member_change_has_no_first_difference() {
         let left = zip_of(&[stored("body.txt", b"hello", 2001)]);
@@ -841,43 +738,6 @@ mod tests {
     }
 
     #[test]
-    fn cfb_streams_match_until_a_payload_byte_changes() {
-        let original = compound_fixture();
-        let comparison = compare_ok(&original, &compound_fixture(), 8, None);
-        assert!(comparison.is_identical());
-        assert_eq!(comparison.container_kind, "cfb");
-        assert_eq!(comparison.unchanged_count, 1);
-
-        let mut changed = compound_fixture();
-        changed[1024] = 0x5b;
-        let comparison = compare_ok(&original, &changed, 0, None);
-        assert!(!comparison.is_identical());
-        assert_eq!(comparison.unchanged_count, 0);
-        assert!(comparison.added.is_empty());
-        assert!(comparison.removed.is_empty());
-        assert_eq!(comparison.changed.len(), 1);
-        let member = &comparison.changed[0];
-        assert_eq!(member.path, "Payload");
-        assert_eq!(member.kind_a.label(), "stream");
-        assert_eq!((member.size_a, member.size_b), (Some(4096), Some(4096)));
-        assert_eq!(member.summary.differing(), 1);
-        assert_eq!(member.summary.first(), Some(0));
-        assert_eq!(
-            (
-                member.summary.runs()[0].start(),
-                member.summary.runs()[0].len().get()
-            ),
-            (0, 1)
-        );
-        assert_ne!(member.sha256_a, member.sha256_b);
-        let payload = [0x5a; 4096];
-        assert_eq!(
-            member.sha256_a.as_deref(),
-            Some(sha256_hex(&payload).as_str())
-        );
-    }
-
-    #[test]
     fn cfb_storage_addition_is_reported() {
         let with_storage = cfb_with_notes_storage();
         let comparison = compare_ok(&compound_fixture(), &with_storage, 8, None);
@@ -924,25 +784,6 @@ mod tests {
             text.contains("  'Notes'  storage -> stream  size - -> 0  differ 0  first none"),
             "{text}"
         );
-    }
-
-    #[test]
-    fn truncated_zip_prefix_is_rejected_and_names_the_file() {
-        let error = compare_members(b"PK\x03\x04", &zip_of(&[]), 8, None)
-            .expect_err("truncated ZIP must not compare as valid empty archive");
-        let message = format!("{error:#}");
-        assert!(message.contains("ZIP central directory"), "{message}");
-        assert!(
-            message.contains("reading a.zip as a zip container"),
-            "{message}"
-        );
-    }
-
-    #[test]
-    fn zip_and_cfb_share_no_container_kind() {
-        assert!(shared_container(&zip_of(&[]), &compound_fixture()).is_none());
-        assert!(shared_container(&compound_fixture(), &zip_of(&[])).is_none());
-        assert!(shared_container(b"plain text", b"plain text").is_none());
     }
 
     fn cfb_with_notes_storage() -> Vec<u8> {

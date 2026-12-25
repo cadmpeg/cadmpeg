@@ -21,12 +21,9 @@ pub(crate) struct CopyPattern {
 }
 
 pub(crate) enum CopyLayout {
-    /// The directions that place copies, in the order X, Y, Z. The last one
-    /// varies fastest in the order of the copies.
     Ortho(Vec<CopyRun>),
     Polar {
         count: u32,
-        /// The angle from the first copy to the last, or 360 for a full turn.
         degrees: f64,
         axis: Vector3,
         center: Vector3,

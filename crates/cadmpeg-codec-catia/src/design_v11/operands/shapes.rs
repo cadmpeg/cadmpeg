@@ -1227,7 +1227,6 @@ impl<'r, 'a> Reader<'r, 'a> {
         ))
     }
 
-    /// The blend of the two faces that the fields `names` select.
     fn blend_of_pair(
         &self,
         record: &NamedRecord<'a>,
