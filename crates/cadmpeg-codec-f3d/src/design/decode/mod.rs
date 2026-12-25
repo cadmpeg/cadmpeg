@@ -19,7 +19,7 @@ pub(crate) mod dimension_frames;
 mod entity_offsets;
 pub(crate) mod external_derive;
 pub(crate) mod hidden_occurrences;
-mod image;
+pub(crate) mod image;
 pub(crate) mod inline_mesh;
 mod item_tail;
 pub(crate) mod joint_motion;

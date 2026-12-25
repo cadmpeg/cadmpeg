@@ -413,6 +413,14 @@ fn mesh_texture_file_derives_basename_and_offset_without_wire_changes() {
         };
         assert!(parse(bad).is_err());
     }
+    let mut missing = wire.clone();
+    missing
+        .as_object_mut()
+        .unwrap()
+        .remove("archive_entry_name");
+    let table = parse(missing.clone()).unwrap();
+    assert_eq!(table.resources()[0].file.archive_entry_name(), None);
+    assert_eq!(json::to_value(&table.into_wire().3[0]).unwrap(), missing);
     let mut bad = wire.clone();
     bad["filename_record"]["frame_length"] = 38.into();
     assert!(parse(bad).is_err());

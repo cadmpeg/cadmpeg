@@ -3,7 +3,8 @@
 //! earlier mesh states, of consumed bodies or of bodies that do not join.
 
 use crate::test_support::mesh_design_fixture::{
-    f3d_with_mesh_bodies, f3d_with_mesh_bodies_and_inline_mesh, BodyScene, BodyScope, MeshBodyCase,
+    f3d_with_mesh_bodies, f3d_with_mesh_bodies_and_inline_mesh, f3d_with_textured_mesh, BodyScene,
+    BodyScope, MeshBodyCase,
 };
 use cadmpeg_ir::design::feature::FeatureOperation;
 
@@ -45,6 +46,40 @@ fn assert_boxes(bytes: &'static [u8], expected: &[[[f64; 3]; 2]]) {
         for (actual, expected) in actual.iter().flatten().zip(expected.iter().flatten()) {
             assert!((actual - expected).abs() < 1e-4, "{actual} {expected}");
         }
+    }
+}
+
+/// A mesh whose texture file is not one readable image keeps its triangles and
+/// names the file as an external image.
+#[test]
+fn a_mesh_with_a_missing_texture_file_transfers() {
+    use cadmpeg_ir::assets::AssetContent;
+
+    let unresolved = crate::loss::F3dLossCode::MeshTextureUnresolved.kind();
+    for (image, embedded) in [
+        (Some(&b"PNG"[..]), true),
+        (Some(&[][..]), false),
+        (None, false),
+    ] {
+        let archive = f3d_with_textured_mesh("wood.png", image);
+        let decoded = crate::test_support::native_fixture::decode_full(&archive);
+        assert_eq!(decoded.ir().model.tessellations.len(), 1);
+        let [asset] = decoded.ir().model.assets.as_slice() else {
+            panic!("one texture asset: {:?}", decoded.ir().model.assets);
+        };
+        assert_eq!(asset.media_type.as_ref().unwrap().as_str(), "image/png");
+        match &asset.content {
+            AssetContent::Embedded { data } => {
+                assert!(embedded);
+                assert_eq!(data.as_bytes(), b"PNG");
+            }
+            AssetContent::External { uri } => {
+                assert!(!embedded);
+                assert_eq!(uri.as_str(), "wood.png");
+            }
+        }
+        let losses = &decoded.report().losses;
+        assert_eq!(losses.iter().any(|loss| loss.code == unresolved), !embedded);
     }
 }
 

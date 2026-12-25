@@ -3801,6 +3801,24 @@ fn collect_mesh_outcome(
     Ok(())
 }
 
+/// The asset of an image file that the document names and does not hold.
+fn external_image(
+    id: cadmpeg_ir::assets::AssetId,
+    filename: &str,
+) -> Result<cadmpeg_ir::assets::Asset, CodecError> {
+    cadmpeg_ir::assets::Asset::try_new(
+        id,
+        Some(filename.to_owned()),
+        cadmpeg_ir::assets::image_media_type(filename).map(str::to_owned),
+        cadmpeg_ir::assets::AssetContent::External {
+            uri: cadmpeg_core::text::NonBlankString::new(filename)
+                .ok_or_else(|| CodecError::malformed("a mesh texture file has a blank name"))?,
+        },
+        None,
+    )
+    .map_err(CodecError::Malformed)
+}
+
 fn insert_mesh_texture_table(
     tables: &mut std::collections::HashMap<String, Vec<(String, cadmpeg_ir::assets::AssetId)>>,
     tessellation_id: &str,
@@ -3815,42 +3833,6 @@ fn insert_mesh_texture_table(
     let key = tessellation_id.to_owned();
     tables.insert(key, table.to_vec());
     Ok(())
-}
-
-/// Embed the archive entry of one mesh texture file as a neutral asset.
-fn mesh_texture_asset(
-    ctx: &DecodeContext<'_>,
-    scan: &ContainerScan,
-    file: &crate::records::mesh::DesignMeshTextureFile,
-    asset: &cadmpeg_ir::assets::AssetId,
-) -> Result<cadmpeg_ir::assets::Asset, CodecError> {
-    let media_type = std::path::Path::new(file.filename())
-        .extension()
-        .and_then(|extension| extension.to_str())
-        .and_then(|extension| {
-            if extension.eq_ignore_ascii_case("jpg") || extension.eq_ignore_ascii_case("jpeg") {
-                Some("image/jpeg")
-            } else if extension.eq_ignore_ascii_case("png") {
-                Some("image/png")
-            } else {
-                None
-            }
-        })
-        .map(str::to_owned);
-    let bytes = scan.entry_bytes(file.archive_entry_name())?;
-    // The asset keeps a decoded copy of the source texture bytes.
-    ctx.retain_bytes(u64_from_index(bytes.len()), "retain F3D mesh texture bytes")?;
-    cadmpeg_ir::assets::Asset::try_new(
-        asset.clone(),
-        Some(file.filename().to_owned()),
-        media_type,
-        cadmpeg_ir::assets::AssetContent::Embedded {
-            data: cadmpeg_ir::assets::AssetData::new(bytes.to_vec())
-                .ok_or_else(|| CodecError::Malformed("asset data must not be empty".into()))?,
-        },
-        None,
-    )
-    .map_err(CodecError::Malformed)
 }
 
 /// The meshes that `Mesh` scopes store in the Design streams, each a triangle
@@ -4007,6 +3989,7 @@ fn project_mesh_bodies(
             &native.design_mesh_features,
         ));
     let mut texture_assets = Vec::new();
+    let mut unresolved_textures = Vec::new();
     for texture in native
         .design_mesh_features
         .iter()
@@ -4021,12 +4004,26 @@ fn project_mesh_bodies(
         {
             continue;
         }
-        texture_assets.push(mesh_texture_asset(
-            ctx,
-            scan,
-            &texture.file,
-            &texture.asset,
-        )?);
+        let filename = texture.file.filename();
+        texture_assets.push(
+            match crate::design::decode::image::embedded_image_asset(ctx, scan, filename)? {
+                Some(asset) => asset,
+                None => {
+                    unresolved_textures.push(filename);
+                    external_image(texture.asset.clone(), filename)?
+                }
+            },
+        );
+    }
+    if !unresolved_textures.is_empty() {
+        push_loss_vec(
+            &mut report.losses,
+            F3dLossCode::MeshTextureUnresolved,
+            format_args!(
+                "the archive has no single readable image for the mesh texture file(s) {}; the meshes keep the names as external images",
+                unresolved_textures.join(", ")
+            ),
+        );
     }
     extend_unique_assets(&[], &mut ir.model.assets, texture_assets)?;
     let mut texture_tables = std::collections::HashMap::new();

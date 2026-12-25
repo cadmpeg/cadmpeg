@@ -1546,6 +1546,8 @@ pub(crate) enum F3dLossCode {
     MeshContainerUndecoded,
     /// A Design mesh body names a container that did not uniquely join.
     MeshContainerMissing,
+    /// A mesh names a texture file for which the archive has no single readable image.
+    MeshTextureUnresolved,
     /// A mesh body or collection of the current model does not join its records.
     MeshBodyUnjoined,
     /// A mesh Design record that the current mesh bodies do not use.
@@ -2854,6 +2856,7 @@ impl F3dLossCode {
             Self::MeshContainerUnjoined => "mesh.container-unjoined",
             Self::MeshContainerUndecoded => "mesh.container-undecoded",
             Self::MeshContainerMissing => "mesh.container-missing",
+            Self::MeshTextureUnresolved => "mesh.texture-unresolved",
             Self::MeshBodyUnjoined => "mesh.body-unjoined",
             Self::MeshRecordUnjoined => "mesh.record-unjoined",
             Self::MeshInlineFrameAssumed => "mesh.inline-frame-assumed",
@@ -3332,6 +3335,7 @@ impl F3dLossCode {
             | Self::DecalPlacementNormalAssumed
             | Self::DecalPlacementOrientationAssumed
             | Self::DecalImageUnresolved
+            | Self::MeshTextureUnresolved
             | Self::DecalDefinitionUnresolved
             | Self::EdgeReferenceLostUnrepaired
             | Self::FeatureEdgeGroupMembersLost
@@ -4615,6 +4619,7 @@ impl F3dLossCode {
             | Self::DecalPlacementNormalAssumed
             | Self::DecalPlacementOrientationAssumed
             | Self::DecalImageUnresolved
+            | Self::MeshTextureUnresolved
             | Self::DecalDefinitionUnresolved
             | Self::EdgeReferenceLostUnrepaired
             | Self::FeatureEdgeGroupMembersLost
