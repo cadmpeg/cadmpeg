@@ -6513,6 +6513,7 @@ pub(crate) fn comprefplane(r: &mut Reader<'_>) -> Res<V> {
         if r.st.sk.end_direction() && r.zeros(r.p, END_DIRECTION_PLANE_TAIL) {
             // An end specification's direction plane: its zero bytes, then the end
             // specification's own bytes.
+            r.end_direction = frame_vector(&pn);
             r.skip(END_DIRECTION_PLANE_TAIL);
             return Ok(V::map([
                 ("fid", V::from(fid)),
@@ -6827,6 +6828,44 @@ pub(crate) fn box_plane(r: &mut Reader<'_>) -> Res<V> {
     }
     Ok(pn)
 }
+
+/// The vector of `frame`, a point and a unit vector.
+pub(crate) fn frame_vector(frame: &V) -> Option<[f64; 3]> {
+    let V::List(values) = frame else {
+        return None;
+    };
+    let [_, _, _, V::F(x), V::F(y), V::F(z)] = values.as_slice() else {
+        return None;
+    };
+    Some([*x, *y, *z])
+}
+
+/// The unit direction of the line whose handle block starts within
+/// [`PLANE_LINE_REACH`] bytes, before any object, and where the line's
+/// range, point and direction end.
+pub(crate) fn line_after_handle(r: &Reader<'_>) -> Option<([f64; 3], usize)> {
+    let run = (r.p..r.p + PLANE_LINE_REACH).find(|&q| {
+        r.eq(q, &M12345)
+            && r.zeros(q + 12, 4)
+            && isver(r, q + 16)
+            && r.zeros(q + 20, 12)
+            && r.ffs(q + 32, 4)
+    })?;
+    let at = run + PLANE_LINE_HANDLE;
+    let value = |index: usize| {
+        r.pf64(at + 8 * index)
+            .ok()
+            .filter(|value| value.is_finite())
+    };
+    let line = [value(5)?, value(6)?, value(7)?];
+    let length = line.iter().map(|value| value * value).sum::<f64>();
+    ((length - 1.0).abs() <= EPS_UNIT_LINE).then_some((line, at + LINE_RANGE_AND_FRAME))
+}
+
+/// The bytes of a line's range (two f64), point and direction.
+const LINE_RANGE_AND_FRAME: usize = 64;
+/// The largest departure of a line direction's squared length from `1`.
+const EPS_UNIT_LINE: f64 = 1.0e-9;
 
 /// Where a box-form plane starts when its handle block holds three values in
 /// place of the i32 `-12345` run.
