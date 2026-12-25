@@ -56,6 +56,7 @@ use crate::native::{ObjectRecord, ProductNode, ProductNodeRecord, PropertyRecord
 use crate::product::{ProductNodes, UnresolvedLink};
 
 mod agreement;
+mod attached_geometry;
 mod bindings;
 mod build_order;
 mod component_mirror;
@@ -350,6 +351,18 @@ pub(crate) fn project(
         bodies: body_objects,
         grouped: &grouped,
         containers: &containers,
+        attached_geometry: properties
+            .iter()
+            .filter(|property| property.name == "MapMode")
+            .filter_map(crate::attachment::map_mode_name)
+            .any(attached_geometry::needs_geometry)
+            .then(|| {
+                attached_geometry::AttachedGeometry::of(
+                    &ir.geometry,
+                    assembly.topology,
+                    ir.tolerances,
+                )
+            }),
     };
     let mut texts = text_outlines::read(ctx, ir, &source, &history, losses)?;
     let mut sketches = sketches::project(&scope, &mut texts, &mut features, losses)?;

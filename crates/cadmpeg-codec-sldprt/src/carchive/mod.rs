@@ -92,6 +92,8 @@ pub(crate) struct Walk {
     pub(crate) flat_faces: Vec<(String, Vec<u32>)>,
     /// The sketch lines that references name and hold.
     pub(crate) lines: Vec<reader::WalkedLine>,
+    /// The values of the cosmetic threads read, in stream order.
+    pub(crate) thread_values: Vec<reader::ThreadValues>,
     /// Where each thin wall spec starts, and its wall type.
     pub(crate) thin_walls: Vec<(usize, u32)>,
     /// The counted lists of references read, in stream order.
@@ -103,6 +105,9 @@ pub(crate) struct Walk {
     /// The macro features that take the mesh of another feature, with the number of that feature,
     /// and those that hold a mesh of their own.
     pub(crate) mesh_sources: Vec<(u32, reader::MeshSource)>,
+    /// The lengths that `moDisplayDistanceDim_c` objects show, in metres, each with the position of its
+    /// object, and none for a display object of another class.
+    pub(crate) displayed: Vec<(usize, Option<f64>)>,
     /// The body mirrors whose plane names one entity, in stream order.
     pub(crate) mirrors: Vec<reader::WalkedMirror>,
     /// Every `moFromEndSpec_c` object read that starts at a named entity, in stream order.
@@ -484,11 +489,13 @@ fn read<'b>(
         threads: r.threads,
         flat_faces: r.flat_faces,
         lines: r.lines,
+        thread_values: r.thread_values,
         reference_lists,
         thin_walls: r.thin_walls,
         chamfers: r.chamfers,
         combine_words: r.combine_words,
         mesh_sources: r.mesh_sources,
+        displayed: r.displayed,
         mirrors: r.mirrors,
         starts: r.starts,
         start_types: r.start_types,

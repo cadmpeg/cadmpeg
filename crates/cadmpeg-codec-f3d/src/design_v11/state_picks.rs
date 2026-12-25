@@ -29,7 +29,7 @@ use cadmpeg_ir::design::ops::body::{
 use cadmpeg_ir::design::ops::datum::DatumElement;
 use cadmpeg_ir::design::ops::dressup::{FilletSet, HolePositions, RoundSide};
 use cadmpeg_ir::design::ops::shared::{Limit, Locus, PatternLayout, Span};
-use cadmpeg_ir::design::ops::sheet_metal::{FlangeHeight, SheetMetalKind};
+use cadmpeg_ir::design::ops::sheet_metal::{FlangeHeight, Rip, RipPath, SheetMetalKind};
 use cadmpeg_ir::design::ops::surface::{
     CircleMode, FaceReference, ImplicitSection, LineMode, PatchBounds, PatchEdge,
 };
@@ -6243,11 +6243,40 @@ impl FeatureWalker<'_, '_> {
                         self.selection("kind.value.body", &mut convert.body, ExpectedKind::Body);
                         self.selection("kind.value.fixed", &mut convert.fixed, ExpectedKind::Face);
                     }
+                    SheetMetalKind::Rip(rip) => self.rip(rip),
+                    SheetMetalKind::CornerSeam { corners, .. } => {
+                        for (at, corner) in corners.iter_mut().enumerate() {
+                            for (side, edge) in corner.iter_mut().enumerate() {
+                                self.selection(
+                                    &format!("kind.value.corners.{at}.{side}"),
+                                    edge,
+                                    ExpectedKind::Edge,
+                                );
+                            }
+                        }
+                    }
                     _ => {}
                 }
                 self.native_options(&mut sheet.native_options);
             }
             _ => {}
+        }
+    }
+
+    fn rip(&mut self, rip: &mut Rip) {
+        match rip {
+            Rip::Faces { faces } => {
+                self.selection("kind.value.faces", faces, ExpectedKind::Face);
+            }
+            Rip::Along {
+                path: RipPath::Line { face, from, to },
+                ..
+            } => {
+                self.selection("kind.value.path.face", face, ExpectedKind::Face);
+                self.construction("kind.value.path.from", from, ExpectedKind::Any);
+                self.construction("kind.value.path.to", to, ExpectedKind::Any);
+            }
+            Rip::Along { .. } => {}
         }
     }
 

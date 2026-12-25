@@ -1,0 +1,71 @@
+{
+  "container_kind": "zip",
+  "entries": [
+    {
+      "attributes": {
+        "central_header_offset": "4693",
+        "crc32": "e236e7ba",
+        "data_offset": "42",
+        "header_offset": "0"
+      },
+      "expanded": 46014,
+      "kind": "deflate",
+      "name": "Document.xml",
+      "role": "document",
+      "stored": 3782
+    },
+    {
+      "attributes": {
+        "central_header_offset": "4751",
+        "crc32": "e21b7c49",
+        "data_offset": "3869",
+        "header_offset": "3824"
+      },
+      "expanded": 6202,
+      "kind": "deflate",
+      "name": "Plate.Shape.brp",
+      "role": "brep",
+      "stored": 624
+    },
+    {
+      "attributes": {
+        "central_header_offset": "4812",
+        "crc32": "c9d1f5b0",
+        "data_offset": "4553",
+        "header_offset": "4493"
+      },
+      "expanded": 190,
+      "kind": "deflate",
+      "name": "techdraw-cosmetic-template.svg",
+      "role": "auxiliary",
+      "stored": 140
+    }
+  ],
+  "identity": {
+    "dialects": {
+      "extra": [],
+      "primary": {
+        "admission": {
+          "kind": "admitted"
+        },
+        "declared": {
+          "file_version": "1",
+          "program_version": "1.1R20260928 (Git shallow)",
+          "schema_version": "4"
+        },
+        "dialect": "fcstd:schema-4"
+      }
+    },
+    "kind": "classified"
+  },
+  "losses": [],
+  "notes": [
+    "SchemaVersion=4",
+    "FileVersion=1",
+    "document root=Document",
+    "document kind=drawing",
+    "object count=4",
+    "physical ledger spans=22 coverage=exact",
+    "ProgramVersion=1.1R20260928 (Git shallow)"
+  ]
+}
