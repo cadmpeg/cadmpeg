@@ -6,12 +6,12 @@ use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::feature::{FeatureOperation, OperationFamily};
 use cadmpeg_ir::design::ops::body::{MoveFaces, TransformStep, Transformation};
 use cadmpeg_ir::design::ops::surface::{
-    BoundaryFill, CurveDefinition, CurveFeature, ImplicitSection, ImplicitSweep, MeshFeature,
-    MeshKind,
+    BoundaryFill, CombineOperand, CurveDefinition, CurveFeature, ImplicitSection, ImplicitSweep,
+    MeshFeature, MeshKind,
 };
 use cadmpeg_ir::design::ops::swept::SpineLimits;
 use cadmpeg_ir::design::options::{
-    BodyForm, Boolean, BooleanOp, NativeOption, NativeOptions, ProjectionDirection, SolidOutput,
+    BodyForm, Boolean, BooleanOp, NativeOptions, ProjectionDirection, SolidOutput,
 };
 use cadmpeg_ir::design::selection::{
     Anchor, Members, NativeOwner, PickTarget, Picked, Picks, Selection, SetSelection,
@@ -269,8 +269,8 @@ fn implicit_sweep(name: NonBlankString, output: SolidOutput) -> FeatureOperation
 }
 
 /// A projected curve: a sketch projected along its normal onto the faces that
-/// the object names, or the curve whose projections onto the planes of two
-/// sketches are those sketches. CADIR has no form for the second.
+/// the object names, or the curve where the extrusions of two sketches along
+/// their normals meet.
 fn projected_curve(mut reader: Reader<'_>, name: NonBlankString) -> FeatureOperation {
     let read = reader.context.read;
     let sketches = read.children(reader.record);
@@ -280,7 +280,6 @@ fn projected_curve(mut reader: Reader<'_>, name: NonBlankString) -> FeatureOpera
     });
     let picks = picks.collect::<Option<Vec<_>>>().unwrap_or_default();
     let faces = read.walked_faces(reader.record);
-    let mut native_options = NativeOptions::new();
     let definition = match &picks[..] {
         [_] if faces.as_ref().is_some_and(|faces| !faces.is_empty()) => {
             let faces = faces.into_iter().flatten();
@@ -296,16 +295,22 @@ fn projected_curve(mut reader: Reader<'_>, name: NonBlankString) -> FeatureOpera
                 direction: Some(ProjectionDirection::SketchNormal),
             }
         }
-        [_, _] if faces.as_ref().is_none_or(Vec::is_empty) => {
+        [first, second] if faces.as_ref().is_none_or(Vec::is_empty) => {
             if faces.is_none() {
                 reader.unread("what a projected curve names beside its sketches");
             }
-            let sketches = picks::named(picks.into_iter().map(Some)).unwrap_or(Picks::Unread);
-            native_options.insert(
-                cadmpeg_ir::codec_name!("sldprt:projected_sketches"),
-                NativeOption::OrderedSelection(reader.selection(sketches)),
-            );
-            CurveDefinition::Native(name)
+            let mut operand = |sketch: &Picked| {
+                let sketch = picks::named(std::iter::once(Some(sketch.clone())));
+                CombineOperand {
+                    curve: reader.selection(sketch.unwrap_or(Picks::Unread)),
+                    direction: None,
+                }
+            };
+            CurveDefinition::Combined {
+                first: operand(first),
+                second: operand(second),
+                nearest: None,
+            }
         }
         _ => {
             reader.unread("the edges or the points of a curve");
@@ -314,7 +319,7 @@ fn projected_curve(mut reader: Reader<'_>, name: NonBlankString) -> FeatureOpera
     };
     FeatureOperation::Curve(Box::new(CurveFeature {
         definition,
-        native_options,
+        native_options: NativeOptions::new(),
         source_settings: NativeOptions::new(),
     }))
 }
