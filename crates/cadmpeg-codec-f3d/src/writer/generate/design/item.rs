@@ -9,6 +9,7 @@
 use std::cell::OnceCell;
 
 use cadmpeg_ir::design::container::{Container, Rollback, UnorderedKind};
+use cadmpeg_ir::design::edit::state_view::CurrentResult;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ids::SketchId;
@@ -615,33 +616,20 @@ impl<'a, 'p> Rows<'a, 'p> {
     /// of the run, and holds the design's `bodies`.
     fn current(&self, bodies: &[cadmpeg_ir::topology::Body]) -> Result<(), &'static str> {
         const NOT_ITS_RESULT: &str = "the current state is not its result";
-        let [state] = self.scope.current.as_slice() else {
-            return Err(NOT_ITS_RESULT);
+        let positions = self.features[self.position..]
+            .iter()
+            .map(|&feature| Position::After(Member::Feature(feature.clone())))
+            .collect::<Vec<_>>();
+        let mut results = self.target.current_results_at(self.scope, &positions);
+        let state = match (self.scope.current.len(), results.next()) {
+            (1, Some(CurrentResult::Stated(state))) => state,
+            // §3.4: the current geometry is the result of the last feature.
+            (1, Some(CurrentResult::RollbackUnstated(state))) if !self.ends => state,
+            _ => return Err(NOT_ITS_RESULT),
         };
-        let later = match &state.at {
-            Position::After(Member::Feature(at)) => self
-                .features
-                .iter()
-                .position(|feature| *feature == at)
-                .is_some_and(|at| at >= self.position),
-            // The state at an unstated rollback, read as built through the
-            // end of the timeline that holds the feature, where no feature
-            // follows the run: §3.4 makes it no member's state.
-            Position::After(Member::Container(timeline)) if !self.ends => {
-                self.target.design.containers.iter().any(|container| {
-                    matches!(
-                        container,
-                        Container::Ordered { id, members, rollback: None, .. }
-                            if id == timeline
-                                && members.contains(&Member::Feature(self.feature.clone()))
-                    )
-                })
-            }
-            Position::After(Member::Container(_)) | Position::Start(_) => false,
-        };
-        let holds = state.bodies.len() == bodies.len()
-            && bodies.iter().all(|body| state.bodies.contains(&body.id));
-        if !later || !holds {
+        if state.bodies.len() != bodies.len()
+            || !bodies.iter().all(|body| state.bodies.contains(&body.id))
+        {
             return Err(NOT_ITS_RESULT);
         }
         Ok(())

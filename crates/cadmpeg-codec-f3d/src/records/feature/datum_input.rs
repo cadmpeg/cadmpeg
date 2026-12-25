@@ -59,6 +59,3 @@ pub(crate) struct DesignDatumInput {
 cadmpeg_core::named_optional_field!(deserialize_brep_source, String, "brep_source");
 cadmpeg_core::named_optional_field!(deserialize_datum_entity, DesignDatumEntity, "entity");
 cadmpeg_core::named_optional_field!(deserialize_point_native_id, String, "point_native_id");
-
-rewrite_native_scalar!(DesignDatumEntity);
-rewrite_native_record!(DesignDatumInput, []; {record_index, entity, point_native_id});

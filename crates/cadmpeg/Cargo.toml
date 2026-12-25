@@ -41,6 +41,7 @@ default = [
   "usd",
   "onshape",
   "solidcraft",
+  "shapr3d",
   "xt",
 ]
 #
@@ -66,6 +67,7 @@ alibre = ["cadmpeg-registry/alibre"]
 onshape = ["cadmpeg-registry/onshape", "step"]
 usd = ["cadmpeg-registry/usd"]
 solidcraft = ["cadmpeg-registry/solidcraft"]
+shapr3d = ["cadmpeg-registry/shapr3d"]
 xt = ["cadmpeg-registry/xt"]
 
 [dependencies]

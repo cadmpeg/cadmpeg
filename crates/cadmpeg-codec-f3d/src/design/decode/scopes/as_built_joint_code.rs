@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The kind code and the ordinal in a joint record.
+//! The walk of a joint record, and the kind code and the ordinal in it.
 
 use cadmpeg_core::decode::{u64_from_index, View};
 
@@ -60,18 +60,7 @@ pub(super) fn members(
         // Version 4 stores one byte after the ordinal.
         view.skip(usize::from(version == 4))?;
     }
-    let mut moves = false;
-    for _ in 0..SLOTS {
-        match view.u32_le()? {
-            0 => {}
-            1 => {
-                moves = true;
-                skip_reference(record, &mut view)?;
-                view.skip(LANE_AFTER_SELF_REFERENCE_LEN)?;
-            }
-            _ => return None,
-        }
-    }
+    let moves = !filled_slots(record, &mut view)?.is_empty();
     if version > 4 {
         let code = word(&mut view)?;
         // Version 6 stores one zero byte before the ordinal.
@@ -101,6 +90,18 @@ pub(super) fn after_properties<'a>(
     records: &IndexedRecordOffsets,
     index: u32,
 ) -> Option<(&'a [u8], View<'a>)> {
+    let (record, mut view) = after_parents(bytes, records, index)?;
+    skip_properties(record, &mut view)?;
+    Some((record, view))
+}
+
+/// The bytes up to the end of the record `index`, and the cursor after its
+/// parent run.
+pub(super) fn after_parents<'a>(
+    bytes: &'a [u8],
+    records: &IndexedRecordOffsets,
+    index: u32,
+) -> Option<(&'a [u8], View<'a>)> {
     let start = *records.offsets(index).first()?;
     let record = bytes.get(..records.next_offset(start + 1).unwrap_or(bytes.len()))?;
     let mut view = View::over_retained(record);
@@ -115,8 +116,24 @@ pub(super) fn after_properties<'a>(
             view.skip(size_of::<u32>())?;
         }
     }
-    skip_properties(record, &mut view)?;
     Some((record, view))
+}
+
+/// Move past the six freedom slots. Gives the target of the self-reference of
+/// each filled slot, where it is a record of the same segment.
+pub(super) fn filled_slots(record: &[u8], view: &mut View<'_>) -> Option<Vec<Option<u64>>> {
+    let mut filled = Vec::new();
+    for _ in 0..SLOTS {
+        match view.u32_le()? {
+            0 => {}
+            1 => {
+                filled.push(skip_reference(record, view)?.local);
+                view.skip(LANE_AFTER_SELF_REFERENCE_LEN)?;
+            }
+            _ => return None,
+        }
+    }
+    Some(filled)
 }
 
 /// The u32 at the cursor.
@@ -129,16 +146,18 @@ pub(super) fn word(view: &mut View<'_>) -> Option<Located<u32>> {
 
 /// Move past a connector: its identity flag with the matrix that a clear flag
 /// has, the counted references of its occurrence path, and the reference to
-/// the component where that path starts.
-fn connector(record: &[u8], view: &mut View<'_>) -> Option<()> {
+/// the component where that path starts. Gives the target of each reference of
+/// the path, where it is a record of the same segment.
+pub(super) fn connector(record: &[u8], view: &mut View<'_>) -> Option<Vec<Option<u64>>> {
     if !flag(view)? {
         view.skip(FRAME_MATRIX_LEN)?;
     }
+    let mut path = Vec::new();
     for _ in 0..view.u32_le()? {
-        skip_reference(record, view)?;
+        path.push(skip_reference(record, view)?.local);
     }
     skip_reference(record, view)?;
-    Some(())
+    Some(path)
 }
 
 /// Whether the record ends after its LP-UTF16 name, a zero byte, and one
@@ -153,7 +172,7 @@ fn ends(record: &[u8], view: &mut View<'_>) -> Option<bool> {
     Some(view.position() == record.len())
 }
 
-fn flag(view: &mut View<'_>) -> Option<bool> {
+pub(super) fn flag(view: &mut View<'_>) -> Option<bool> {
     match view.u8()? {
         0 => Some(false),
         1 => Some(true),
