@@ -5,12 +5,9 @@ use super::body_closures::stable_ref;
 use super::topology_cache::BoundaryEdges;
 use super::topology_rows::{sole_owners, unique_rows};
 use super::treatment_index::TreatmentCache;
+use crate::history_records::fast_map::{FastMap, FastSet};
 use crate::history_records::keyed_rows::KeyedRows;
 use crate::history_records::AsmHistoricalTopology;
-use std::collections::{HashMap, HashSet};
-
-type FastMap<K, V> = HashMap<K, V, cadmpeg_ir::index::FastBuildHasher>;
-type FastSet<T> = HashSet<T, cadmpeg_ir::index::FastBuildHasher>;
 
 pub(super) fn terminal_edge_recipe_faces(
     primary: &[cadmpeg_ir::ids::FaceId],

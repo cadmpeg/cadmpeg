@@ -44,50 +44,28 @@ pub(super) fn state(
     let against = travel.map(|travel| travel.scale(-1.0));
     let (span, first_draft, second_draft) = match &read.extent {
         ReadExtent::OneSided { side } => (
-            Some(Span::Between {
-                start: Box::new(Limit::AtOrigin),
-                end: Box::new(side_limit(
-                    side,
-                    stating,
-                    first_length,
-                    travel,
-                    &mut dropped,
-                )),
-            }),
+            Some(Span::one_side(side_limit(
+                side,
+                stating,
+                first_length,
+                travel,
+                &mut dropped,
+            ))),
             side.draft,
             None,
         ),
         ReadExtent::TwoSided { first, second } => (
-            Some(Span::Between {
-                start: Box::new(side_limit(
-                    second,
-                    stating,
-                    second_length,
-                    against,
-                    &mut dropped,
-                )),
-                end: Box::new(side_limit(
-                    first,
-                    stating,
-                    first_length,
-                    travel,
-                    &mut dropped,
-                )),
-            }),
+            Some(Span::between(
+                side_limit(second, stating, second_length, against, &mut dropped),
+                side_limit(first, stating, first_length, travel, &mut dropped),
+            )),
             first.draft,
             second.draft,
         ),
         ReadExtent::Symmetric { side } => (
             match side_limit(side, stating, first_length, travel, &mut dropped) {
-                Limit::Amount(amount) => Some(Span::Symmetric {
-                    amount: Some(amount),
-                    measure: Some(SymmetricMeasure::Total),
-                    limit: None,
-                }),
-                Limit::ThroughAll => Some(Span::Between {
-                    start: Box::new(Limit::ThroughAll),
-                    end: Box::new(Limit::ThroughAll),
-                }),
+                Limit::Amount(amount) => Some(Span::symmetric(amount, SymmetricMeasure::Total)),
+                Limit::ThroughAll => Some(Span::each_side(Limit::ThroughAll)),
                 _ => {
                     dropped.push("mirrored termination");
                     None
@@ -212,14 +190,7 @@ fn stated_direction(
                 ReadDirectionSource::Custom | ReadDirectionSource::ProfileNormal => Vec::new(),
             };
             ExtrudeDirection::Along {
-                direction: Box::new(Construction::<kinds::Direction> {
-                    inputs,
-                    resolved: Some(*vector),
-                    after: Vec::new(),
-                    solution: None,
-                    mode: None,
-                    resolved_in: BTreeMap::new(),
-                }),
+                direction: Box::new(Construction::new(inputs, Some(*vector))),
                 lengths_along_normal: read.along_profile_normal.map(Dimension::Literal),
             }
         }

@@ -16,6 +16,7 @@ use crate::records::feature::chamfer_set::{
     DesignChamferSetSpec,
 };
 use crate::records::feature::scope::DesignParameterScope;
+use crate::records::feature::scope_layout::sole;
 use crate::records::parameters::DesignParameterOwner;
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::report::loss::LossNote;
@@ -127,12 +128,6 @@ impl ListLayout {
     }
 }
 
-/// The one value of `values`.
-fn only<T>(mut values: impl Iterator<Item = T>) -> Option<T> {
-    let value = values.next()?;
-    values.next().is_none().then_some(value)
-}
-
 /// The set list that the prefix of `scope` names, when the prefix and every set
 /// record have the layout of their versions, or when one other layout fits them.
 /// A reading by an assumed layout adds a loss.
@@ -162,7 +157,7 @@ pub(super) fn chamfer_set_list(
     let fits_versions = known.is_some();
     let list = match known {
         Some(list) => list,
-        None => only([0, 1].into_iter().filter_map(|zero_bytes| {
+        None => sole([0, 1].into_iter().filter_map(|zero_bytes| {
             set_list(
                 bytes,
                 records,
@@ -313,7 +308,7 @@ fn set_list(
             ),
             None => (0, 0),
         };
-        let set = only(layouts.iter().filter_map(|layout| {
+        let set = sole(layouts.iter().filter_map(|layout| {
             chamfer_set(
                 bytes,
                 records,
@@ -371,7 +366,7 @@ fn chamfer_set(
     scope: &DesignParameterScope,
     layout: ChamferSetLayout,
 ) -> Option<DesignChamferSet> {
-    let (start, end) = only(records.frames(record_index))?;
+    let (start, end) = sole(records.frames(record_index))?;
     let mut view = View::over_retained(bytes).child(start, end)?;
     view.seek(start.checked_add(head::ZERO_RUN_10)?)?;
     let mut members = Members(view);

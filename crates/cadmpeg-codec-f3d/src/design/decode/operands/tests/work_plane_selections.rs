@@ -121,6 +121,36 @@ fn a_work_plane_input_refuses_another_registration_identity_or_end() {
     }
 }
 
+#[test]
+fn a_line_plane_input_reads_the_selection_that_its_identity_type_states() {
+    use crate::design::decode::operands::work_constructions::work_plane_line_input;
+    use crate::records::feature::scope::DesignWorkPlaneInput;
+    const CURVE_IDENTITY: &str = "E2CEFD18-D755-4E09-8E7F-953A2F6D43F8";
+    let entity = selection(&single(503), INPUT + 4);
+    let mut pair = single(0);
+    pair.extend_from_slice(&300u64.to_le_bytes());
+    pair.extend_from_slice(&11u64.to_le_bytes());
+    let curve = selection(&pair, INPUT + 4);
+    let named_twice = selection(&expanded(300), INPUT + 4);
+    let read = |bytes: &[u8], identity: &'static str| {
+        work_plane_line_input(bytes, &types((SELECTION, 1), (identity, 0)), &header())
+    };
+    let Some(DesignWorkPlaneInput::Entity(read_entity)) = read(&entity, IDENTITY) else {
+        panic!("an entity selection")
+    };
+    assert_eq!(read_entity.primary_identity, 503);
+    let Some(DesignWorkPlaneInput::SketchCurve(read_curve)) = read(&curve, CURVE_IDENTITY) else {
+        panic!("a sketch-curve selection")
+    };
+    assert_eq!(read_curve.record_index, INPUT);
+    assert_eq!(read_curve.sketch_placement_record, 300);
+    assert_eq!(read_curve.curve_identity, 11);
+    assert!(read(&entity, CURVE_IDENTITY).is_none());
+    assert!(read(&curve, IDENTITY).is_none());
+    assert!(read(&curve, RECIPE_GUID).is_none());
+    assert!(read(&named_twice, CURVE_IDENTITY).is_none());
+}
+
 /// A recipe selection 200 whose envelope holds one recipe of each family in
 /// `families`, in record 203 or, with `later_record`, in a record 204 after
 /// it, closed by the header of record `next`, with the recipe records it
