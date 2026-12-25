@@ -22,8 +22,8 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::{Codec, DecodeOptions};
 
 use crate::loss::FreecadLossCode;
-use crate::test_support::feature_of;
 use crate::test_support::test_archive::{assert_valid_document, rewrite_entry};
+use crate::test_support::{feature_of, recipe};
 use crate::FcstdCodec;
 
 const EPS: f64 = 1.0e-12;
@@ -32,13 +32,6 @@ const VERSIONS: [&str; 3] = ["0.21.2", "1.0.2", "1.1.4"];
 type Turn = (f64, [f64; 3]);
 const NO_TURN: Turn = (0.0, [0.0, 0.0, 1.0]);
 const DOWN: Turn = (180.0, [0.0, 1.0, 0.0]);
-
-fn recipe(file: &str) -> Vec<u8> {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../corpus/freecad_fcstd/fixtures/recipes")
-        .join(format!("{file}.FCStd"));
-    std::fs::read(path).expect("CC0 recipe")
-}
 
 fn placement(at: [f64; 3], (degrees, axis): Turn) -> String {
     format!(

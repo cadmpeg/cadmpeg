@@ -603,3 +603,46 @@ pub fn cube_with_extrusion() -> CadIr {
     push_extrusion(&mut ir, "Boss", "Rectangle", Boolean::NewBody, 10.0);
     ir
 }
+
+/// Returns the first design parameter in `ir` whose name equals `name`.
+///
+/// # Panics
+///
+/// Panics if no parameter in `ir` has that name.
+#[track_caller]
+#[must_use]
+pub fn parameter_named<'a>(ir: &'a CadIr, name: &str) -> &'a DesignParameter {
+    ir.design
+        .parameters
+        .iter()
+        .find(|parameter| {
+            parameter
+                .name
+                .as_ref()
+                .is_some_and(|stated| stated.as_str() == name)
+        })
+        .unwrap_or_else(|| panic!("missing parameter {name}"))
+}
+
+/// Returns the first design configuration in `ir` whose name equals `name`.
+///
+/// # Panics
+///
+/// Panics if no configuration in `ir` has that name.
+#[track_caller]
+#[must_use]
+pub fn configuration_named<'a>(
+    ir: &'a CadIr,
+    name: &str,
+) -> &'a cadmpeg_ir::design::configuration::DesignConfiguration {
+    ir.design
+        .configurations
+        .iter()
+        .find(|configuration| {
+            configuration
+                .name
+                .as_ref()
+                .is_some_and(|stored| stored == name)
+        })
+        .unwrap_or_else(|| panic!("missing configuration {name}"))
+}

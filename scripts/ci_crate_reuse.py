@@ -19,13 +19,18 @@ import subprocess
 import sys
 from pathlib import Path
 
-import ci_cargo
+try:
+    from . import ci_cargo, ci_codec_families
+except ImportError:
+    import ci_cargo
+    import ci_codec_families
 
 # What the build reads outside the directories of the upstream crates.
 SHARED = ('.cargo/config.toml', '.gitattributes', 'Cargo.lock', 'Cargo.toml', 'crates/*/Cargo.toml',
           'crates/cadmpeg-registry/docs/dialects.toml', 'rust-toolchain.toml',
           # Cargo does not see what the rustc wrapper does to a unit's arguments.
-          'scripts/ci_cargo.py', 'scripts/ci_crate_reuse.py', 'scripts/ci_rustc_lock.py')
+          'scripts/ci_cargo.py', 'scripts/ci_codec_families.py',
+          'scripts/ci_crate_reuse.py', 'scripts/ci_rustc_lock.py')
 CODECS = (
     'alibre', 'catia', 'creo', 'edrawings', 'f3d', 'freecad', 'iges',
     'inventor', 'ironcad', 'nx', 'onshape', 'pvz', 'rhino', 'sat',
@@ -34,12 +39,19 @@ CODECS = (
 # Both build loops span every shared non-codec upstream crate with identical
 # features across all 19 CODECS.
 BUILD_CODECS = ('f3d', 'sldprt')
+
+
+def under_test() -> set[str]:
+    """Return every package compiled fresh outside the shared upstream save."""
+    return {
+        'cadmpeg', 'cadmpeg-registry', 'cadmpeg-codec-usd',
+        *(crate for codec in CODECS for crate in ci_codec_families.family_crates(codec)),
+    }
+
+
 # Include `cadmpeg-codec-usd` unconditionally so `freecad`'s dependency on it
 # does not enter `upstream()` and invalidate saves for unrelated codecs.
-UNDER_TEST = {
-    'cadmpeg', 'cadmpeg-registry', 'cadmpeg-codec-usd',
-    *(f'cadmpeg-codec-{codec}' for codec in CODECS),
-}
+UNDER_TEST = under_test()
 DEBUG = Path('target/debug')
 OLD = 946684800  # 2000-01-01
 
@@ -50,16 +62,17 @@ def output(*argv: str) -> str:
 
 def selection(codec: str) -> list[str]:
     """Return the packages that ci_scope.py selects for a change to one codec."""
-    return ['cadmpeg', f'cadmpeg-codec-{codec}', 'cadmpeg-registry']
+    return sorted({'cadmpeg', *ci_codec_families.family_crates(codec), 'cadmpeg-registry'})
 
 
 def upstream() -> set[str]:
     """Return the directories of the workspace crates that the codecs' test jobs build and do not test."""
+    excluded = under_test()
     tree = ''.join(output(*ci_cargo.command(
         ['tree', '--edges', 'normal,build,dev', '--prefix', 'none', '--format', '{p}'],
         selection(codec), codecs=[codec])) for codec in BUILD_CODECS)
     crates = re.findall(r'^(\S+) v\S+ (?:\(proc-macro\) )?\((/[^)]+)\)', tree, re.M)
-    return {os.path.relpath(path) for name, path in crates if name not in UNDER_TEST}
+    return {os.path.relpath(path) for name, path in crates if name not in excluded}
 
 
 def keyed() -> dict[str, str]:
@@ -105,8 +118,9 @@ def prune() -> None:
 
     CI_RUSTC_EMPTY_HARNESS gives a harness without tests the unit hash of the real one.
     """
+    excluded = under_test()
     for unit in [*DEBUG.glob('.fingerprint/*'), *DEBUG.glob('build/*')]:
-        if unit.name[:-17] in UNDER_TEST or any(unit.glob('test-*')):
+        if unit.name[:-17] in excluded or any(unit.glob('test-*')):
             shutil.rmtree(unit)
             for artifact in DEBUG.glob(f'deps/*-{unit.name[-16:]}*'):
                 artifact.unlink()

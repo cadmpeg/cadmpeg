@@ -212,3 +212,61 @@ pub(crate) fn on_a_default_thread<T: Send + 'static>(
         .join()
         .unwrap()
 }
+
+pub(crate) fn xy_plane_at(origin: crate::math::Point3) -> SolvedSurfaceGeometry {
+    SolvedSurfaceGeometry::Plane(
+        crate::geometry::analytic::PlaneSurface::try_new(
+            origin,
+            crate::math::Vector3::new(0.0, 0.0, 1.0),
+            crate::math::Vector3::new(1.0, 0.0, 0.0),
+        )
+        .expect("valid plane fixture"),
+    )
+}
+
+pub(crate) fn xy_circle(radius: f64) -> crate::geometry::SolvedCurveGeometry {
+    crate::geometry::SolvedCurveGeometry::Circle(
+        crate::geometry::analytic::CircleCurve::try_new(
+            crate::math::Point3::new(0.0, 0.0, 0.0),
+            crate::math::Vector3::new(0.0, 0.0, 1.0),
+            crate::math::Vector3::new(1.0, 0.0, 0.0),
+            radius,
+        )
+        .expect("valid circle fixture"),
+    )
+}
+
+pub(crate) fn xy_ellipse(
+    origin: crate::math::Point3,
+    major: f64,
+    minor: f64,
+) -> crate::geometry::SolvedCurveGeometry {
+    crate::geometry::SolvedCurveGeometry::Ellipse(
+        crate::geometry::analytic::EllipseCurve::try_new(
+            origin,
+            crate::math::Vector3::new(0.0, 0.0, 1.0),
+            crate::math::Vector3::new(1.0, 0.0, 0.0),
+            major,
+            minor,
+        )
+        .expect("valid ellipse fixture"),
+    )
+}
+
+pub(crate) fn translate(x: f64, y: f64, z: f64) -> crate::transform::Transform {
+    crate::transform::Transform::affine([
+        [1.0, 0.0, 0.0, x],
+        [0.0, 1.0, 0.0, y],
+        [0.0, 0.0, 1.0, z],
+    ])
+    .expect("finite translation")
+}
+
+pub(crate) fn quarter_turn_z(x: f64, y: f64, z: f64) -> crate::transform::Transform {
+    crate::transform::Transform::affine([
+        [0.0, -1.0, 0.0, x],
+        [1.0, 0.0, 0.0, y],
+        [0.0, 0.0, 1.0, z],
+    ])
+    .expect("finite quarter turn")
+}
