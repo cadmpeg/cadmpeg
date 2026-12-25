@@ -956,7 +956,6 @@ fn standard(
                 *defaulted = true;
                 Hand::Right
             });
-            let owned = |role| context.owned(source, role);
             let length = |key, role| positive_length(source, context, key, role);
             option(options, "thread_cosmetic", NativeOption::Bool(cosmetic))?;
             let pitch = get("pitch")
