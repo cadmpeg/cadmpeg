@@ -80,17 +80,18 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 
 ### DI-22. Sketch constraints
 
-**Question.** What are the operand and value fields of each dimensional and non-dimensional sketch constraint?
+**Question.** What are the operand and value fields of each remaining dimensional and non-dimensional sketch constraint?
 
-**Known.** `catia.md` §7.3 states the named fields of a compact `ConstraintDYS` payload, both stored-identity forms of `ftype` (the entity name and the `09 DC 64 11 00 00 01 1E 35 DC 47 A9` prefixed name whose number is three greater than the constraint type), the owner of the record, its operands and value, and the relations of types 33 through 38, 40, 42, 44, 45, 46, and 49 through 51. A compact type 33 record with a circle operand stores the distance to an edge of the circle: the distance to the center is the value plus or minus the radius. A compact payload can also hold `mode` and `Activity` fields. A record that holds one of these fields can agree with the stored geometry.
+**Known.** `catia.md` §7.3 states the named fields of a compact `ConstraintDYS` payload, both stored-identity forms of `ftype` (the entity name and the `09 DC 64 11 00 00 01 1E 35 DC 47 A9` prefixed name whose number is three greater than the constraint type), the owner of the record, its operands and value, the `mode_integer` property (`1` for driving and `2` for driven), the `CstAttr_Orientation` and `CstAttr_Side` sector attributes of type 38, the `CstAttr_Crv1Param` and `CstAttr_Crv2Param` edge-parameter attributes of type 33 with circular operands, and the relations of types 32 through 38, 40, 42, 44, 45, 46, and 49 through 53. A compact payload can also hold `mode` and `Activity` fields and an `activity_boolean` property.
 
 **Need.** We must identify:
 
-- The relations of compact types 32, 52, 53, and 90, and of a compact record that has no `ftype` field.
+- The relations of compact type 90, of types 34 `(ellipse, ellipse)`, 35 `(circle, ellipse)`, 40 and 42 `(ellipse, line)`, and 45 `(ellipse, ellipse, line)`, and of a compact record that has no `ftype` field.
 - The constraint types of three prefixed names of `ConstraintDYS.ftype` outside the standard sequence: document `09 DC 64 11 00 00 01 1E 35 DC 47 A1 00 00 00 01` with prefix `AC 96 17 E5 00 00 00 DB 38 3B E9 D3` and number `20` (with two `elts` operands, `values`, and `CstAttr_Dimension`); document `B9 7F 45 76 00 00 1B B0 4E CA 68 E1 00 00 00 03` with prefix `B9 7F 45 76 00 00 09 C4 4E CA 6C 37` and number `517`; and document `B9 7F 45 76 00 00 1B B0 4E CA 68 E1 00 00 00 03` with prefix `9D F1 C8 A2 00 00 2C E8 58 6C D1 AF` and number `49`.
-- The relations of constraints with an ellipse, spline, or imported three-dimensional operand that is no point, line, or circle.
-- The field that states which side of a circle a type 33 distance uses.
-- The values of the `mode` and `Activity` fields that state a driving, driven, active, or inactive constraint.
+- The relations of constraints with a spline or imported three-dimensional operand that is no point, line, circle, or ellipse, and the role of `CstAttr_Crv1Param` and `CstAttr_Crv2Param` on type 36.
+- A neutral representation for the side of a circle in a type 33 distance (the format stores `CstAttr_Crv1Param` and `CstAttr_Crv2Param`, and the neutral distance relation has no side field).
+- A second native statement (such as a differential save pair) confirming that type 32 locks its operand, so `design.sketch-fixed-assumed` can clear.
+- The values of the `mode` and `Activity` fields and the `activity_boolean` property that state an active or inactive constraint (note that `Activity` stores `0` and `activity_boolean` stores `1`, unlike the `Boolean` convention in `catia.md` §7.3).
 
 Each assignment requires exact source identities and independently calibrated values.
 

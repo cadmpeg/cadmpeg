@@ -402,6 +402,9 @@ pub(crate) enum CatiaLossCode {
     DesignProfileIdentityMismatch,
     /// A compact sketch still holds a ConstraintDYS record that did not transfer.
     DesignSketchConstraintsUnstated,
+    /// A compact sketch type 32 constraint transfers as Fixed without a second
+    /// statement in the file confirming the lock (DI-22).
+    DesignSketchFixedAssumed,
     /// A limit kind other than a length is read as the last material, as a
     /// selected element, or as the stored depth of a hole. Open item DI-4565.
     DesignLimitKindAssumed,
@@ -935,6 +938,7 @@ impl CatiaLossCode {
             Self::DesignProfileUnread => "design.profile-unread",
             Self::DesignProfileIdentityMismatch => "design.profile-identity-mismatch",
             Self::DesignSketchConstraintsUnstated => "design.sketch-constraints-unstated",
+            Self::DesignSketchFixedAssumed => "design.sketch-fixed-assumed",
             Self::DesignLimitKindAssumed => "design.limit-kind-assumed",
             Self::DesignLimitUnread => "design.limit-unread",
             Self::DesignBlendSizeUnread => "design.blend-size-unread",
@@ -1231,6 +1235,7 @@ impl CatiaLossCode {
             | Self::DesignSketchEntitiesUnread
             | Self::DesignSketchSplineConditionsUnread
             | Self::DesignSketchConstraintsUnstated
+            | Self::DesignSketchFixedAssumed
             | Self::DesignLimitKindAssumed
             | Self::DesignLimitUnread
             | Self::DesignProfileUnread
@@ -1433,6 +1438,7 @@ mod tests {
                 "design.profile-unread",
                 "design.profile-identity-mismatch",
                 "design.sketch-constraints-unstated",
+                "design.sketch-fixed-assumed",
                 "design.limit-kind-assumed",
                 "design.limit-unread",
                 "design.blend-size-unread",

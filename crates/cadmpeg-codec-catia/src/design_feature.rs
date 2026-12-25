@@ -362,12 +362,15 @@ fn admit_compact_features(
             Operation::Sketch(Box::new(SketchRecord {
                 id: SketchId::from(id),
                 feature: feature.clone(),
+                name: None,
                 native_ref: record.clone(),
                 compact: true,
                 frame: None,
                 curves: Vec::new(),
                 splines: Vec::new(),
                 projections: Vec::new(),
+                roles: Vec::new(),
+                centers: Vec::new(),
                 unstated_constraints: false,
                 unread_entities: true,
             }))

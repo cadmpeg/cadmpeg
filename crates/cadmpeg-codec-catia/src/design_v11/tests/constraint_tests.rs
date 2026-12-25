@@ -4,8 +4,10 @@
 use cadmpeg_ir::codec::DecodeOptions;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::ops::sketch::{
-    AngleOperands, DistanceAxis, EntityDefinition, Operand, Planar, PlanarCurve, SketchRelation,
+    AngleOperands, AngleSector, DefiningRole, DistanceAxis, EntityDefinition, Operand, Planar,
+    PlanarCurve, RadialMeasure, SketchRelation,
 };
+use cadmpeg_ir::design::parameter::ParameterDefinition;
 use cadmpeg_ir::design::selection::PrincipalEntity;
 use cadmpeg_test_support::EditableDecodeResult;
 
@@ -16,7 +18,8 @@ use super::{
 use crate::loss::CatiaLossCode;
 use crate::test_support::test_container::outer_container_catpart;
 use crate::test_support::test_feature_tree::{
-    compact, escaped, part, stream_with_catalog_values, ValuedEntity, CATALOG, FTR_LIST, SKETCH,
+    compact, escaped, part, stream_with_catalog_values_and_heads, ValuedEntity, CATALOG, FTR_LIST,
+    SKETCH,
 };
 use crate::test_support::test_product::{linked_identity, prefixed_identity};
 
@@ -27,7 +30,7 @@ const CONSTRAINT_TYPE_PREFIX: [u8; 12] = [
     0x09, 0xdc, 0x64, 0x11, 0x00, 0x00, 0x01, 0x1e, 0x35, 0xdc, 0x47, 0xa9,
 ];
 
-const CLASSES: [&str; 14] = [
+const CLASSES: [&str; 20] = [
     "2DPoint",
     "2DLine",
     "2DCircle",
@@ -42,6 +45,12 @@ const CLASSES: [&str; 14] = [
     "values",
     "father",
     "SolveManager",
+    "2DEllipse",
+    "Integer",
+    "Center",
+    "CstAttr_Orientation",
+    "CstAttr_Side",
+    "mode_integer",
 ];
 const POINT: u8 = 0x45;
 const LINE: u8 = 0x46;
@@ -57,6 +66,12 @@ const ELTS: u8 = 0x4f;
 const VALUES: u8 = 0x50;
 const FATHER: u8 = 0x51;
 const SOLVE_MANAGER: u8 = 0x52;
+const ELLIPSE: u8 = 0x53;
+const INTEGER: u8 = 0x54;
+const CENTER: u8 = 0x55;
+const CST_ORIENTATION: u8 = 0x56;
+const CST_SIDE: u8 = 0x57;
+const MODE_INTEGER: u8 = 0x58;
 
 /// Entity identities of the fixture sketch's support, its axes, and its first
 /// curve.
@@ -124,6 +139,136 @@ fn circle(u: f64, v: f64, radius: f64) -> Curve {
     }
     bytes.extend([0xe7, 0xfe]);
     (CIRCLE, bytes)
+}
+
+fn ellipse(u: f64, v: f64, r0: f64, r1: f64) -> Curve {
+    let mut bytes = vec![0xe8, 0xe4, 0x07, 0x37, 0x89, 0x81];
+    for value in [u, v, 0.0, r0, r1, 0.0, std::f64::consts::TAU] {
+        real(&mut bytes, value);
+    }
+    bytes.extend([0xe7, 0xfe]);
+    (ELLIPSE, bytes)
+}
+
+struct ConstraintSpec<'a> {
+    kind: u32,
+    operands: &'a [u8],
+    value: Option<f64>,
+    sector: Option<(u8, u8)>,
+    mode_integer: Option<u8>,
+}
+
+fn decode_specs(
+    curves: Vec<(Curve, Option<u8>)>,
+    specs: &[ConstraintSpec<'_>],
+) -> EditableDecodeResult {
+    let mut catalog = CATALOG.to_vec();
+    catalog.extend(["PRTSketch", "Sketch"]);
+    catalog.extend(CLASSES);
+    let catalog = with_data_bloc(catalog);
+    let mut records = part()
+        .into_iter()
+        .map(|(entity_id, prefix, payload)| ValuedEntity {
+            entity_id,
+            prefix,
+            payload,
+            value: Vec::new(),
+            suffix: Vec::new(),
+        })
+        .collect::<Vec<_>>();
+    let mut heads = vec![vec![0x12, 0x85, 0x83]; records.len()];
+    records[4] = solver(SOLVE_MANAGER);
+    let mut support = list_field(FTR_LIST, &[ORIGIN, H, V]);
+    support.push(0xfe);
+    records.push(record(SUPPORT_ID, SUPPORT, support));
+    heads.push(vec![0x12, 0x85, 0x83]);
+    for (id, tag) in [(ORIGIN, AXIS_ORIGIN), (H, AXIS_H), (V, AXIS_V)] {
+        records.push(record(id, tag, vec![0xfe]));
+        heads.push(vec![0x12, 0x85, 0x83]);
+    }
+    let mut roster = vec![SUPPORT_ID];
+    let mut next = A;
+    for ((tag, packet), center) in curves {
+        let mut payload = Vec::new();
+        if let Some(center) = center {
+            payload.extend([CENTER, 0x81 + center]);
+        }
+        payload.push(0xfe);
+        records.push(ValuedEntity {
+            value: field_packet(packet),
+            ..record(next, tag, payload)
+        });
+        heads.push(vec![0x12, 0x85, 0x83]);
+        roster.push(next);
+        next += 1;
+    }
+    for spec in specs {
+        let value_id = spec.value.map(|value| {
+            let mut suffix = vec![0x84, 0x96, 0x82, VALUE];
+            real(&mut suffix, value);
+            records.push(ValuedEntity {
+                suffix,
+                ..record(next, VALUE, vec![0xfe])
+            });
+            // Owned by the sketch (entity 5) so feature parameter ownership admits it.
+            heads.push(vec![0x12, 0x85, 0x81 + 5]);
+            next += 1;
+            next - 1
+        });
+        let sector_ids = spec.sector.map(|(ori, side)| {
+            let mut push_int = |val: u8| {
+                let id = next;
+                records.push(ValuedEntity {
+                    suffix: vec![0x84, 0x9d, 0x82, INTEGER, 0x81 + val, 0x81, 0xdb],
+                    ..record(id, INTEGER, vec![0xfe])
+                });
+                heads.push(vec![0x12, 0x85, 0x83]);
+                next += 1;
+                id
+            };
+            (push_int(ori), push_int(side))
+        });
+        let mut payload = vec![FTYPE];
+        payload.extend(linked_identity([7; 16], spec.kind, 0));
+        payload.extend(list_field(ELTS, spec.operands));
+        if let Some(value_id) = value_id {
+            payload.extend([VALUES, 0x82, 0x81, 0x81 + value_id]);
+            payload.extend(escaped(0x3000));
+        }
+        if let Some((ori_id, side_id)) = sector_ids {
+            payload.extend([CST_ORIENTATION, 0x81 + ori_id, CST_SIDE, 0x81 + side_id]);
+        }
+        payload.extend([FATHER, 0x86, 0xfe]);
+        let value = match spec.mode_integer {
+            Some(mode) => vec![
+                MODE_INTEGER,
+                0x81,
+                0xe8,
+                0x00,
+                0x1c,
+                0x37,
+                0x81 + mode,
+                0xfe,
+            ],
+            None => Vec::new(),
+        };
+        records.push(ValuedEntity {
+            value,
+            ..record(next, CONSTRAINT, payload)
+        });
+        heads.push(vec![0x12, 0x85, 0x83]);
+        roster.push(next);
+        next += 1;
+    }
+    records[3].prefix = vec![0x00, 0x08, SKETCH, SKETCH + 1];
+    records[3].payload = roster_field(&roster);
+    super::decode(
+        outer_container_catpart(&stream_with_catalog_values_and_heads(
+            &records, &heads, &catalog,
+        ))
+        .0,
+        &DecodeOptions::default(),
+    )
 }
 
 fn record(entity_id: u8, tag: u8, payload: Vec<u8>) -> ValuedEntity {
@@ -194,8 +339,12 @@ fn decode_with_axes(
     roster.push(next);
     records[3].prefix = vec![0x00, 0x08, SKETCH, SKETCH + 1];
     records[3].payload = roster_field(&roster);
+    let heads = vec![vec![0x12, 0x85, 0x83]; records.len()];
     super::decode(
-        outer_container_catpart(&stream_with_catalog_values(&records, &catalog)).0,
+        outer_container_catpart(&stream_with_catalog_values_and_heads(
+            &records, &heads, &catalog,
+        ))
+        .0,
         &DecodeOptions::default(),
     )
 }
@@ -374,12 +523,25 @@ fn a_type_34_constraint_puts_a_point_on_an_operand_or_a_line_on_a_line() {
             ..
         }
     ));
-    native(&decode_constraint(
+    let two_circles = decode_constraint(
         vec![circle(0.0, 0.0, 2.0), circle(0.0, 0.0, 2.0)],
         34,
         &[A, B],
         None,
+    );
+    let [first, second] = two_circles.ir().design.sketch_constraints.as_slice() else {
+        panic!("two constraints for type 34 on two circles");
+    };
+    assert!(matches!(first.relation, SketchRelation::Concentric { .. }));
+    assert!(matches!(
+        &second.relation,
+        SketchRelation::Equal { members } if members.len() == 2
     ));
+    assert_ne!(first.id, second.id);
+    assert!(second.id.as_str().ends_with(":equal"));
+    assert_eq!(first.native_ref, second.native_ref);
+    assert!(!unstated(&two_circles));
+    assert_eq!(design_findings(&two_circles), Vec::<String>::new());
 }
 
 #[test]
@@ -485,10 +647,39 @@ fn a_type_51_constraint_is_the_midpoint_of_its_line() {
     }
 }
 
+fn dimension_scalar<T: Copy>(
+    result: &EditableDecodeResult,
+    dimension: &Dimension<T>,
+    get: fn(T) -> f64,
+) -> f64 {
+    match dimension {
+        Dimension::Literal(value) => get(*value),
+        Dimension::Parameter(id) => result
+            .ir()
+            .design
+            .parameters
+            .iter()
+            .find(|parameter| parameter.id == *id)
+            .and_then(|parameter| match parameter.value {
+                Some(cadmpeg_ir::design::parameter::ParameterValue::Number(value)) => {
+                    Some(value.get())
+                }
+                _ => None,
+            })
+            .expect("bound parameter value"),
+        Dimension::Negated(_) => panic!("unexpected dimension variant"),
+    }
+}
+
 #[test]
 fn a_dimension_transfers_with_its_stored_value() {
-    let literal = |value: &Dimension<cadmpeg_ir::scalar::Length>, expected: f64| {
-        assert!(matches!(value, Dimension::Literal(value) if value.get() == expected));
+    let literal = |result: &EditableDecodeResult,
+                   value: &Dimension<cadmpeg_ir::scalar::Length>,
+                   expected: f64| {
+        assert_eq!(
+            dimension_scalar(result, value, cadmpeg_ir::scalar::Length::get),
+            expected
+        );
     };
     let distance = decode_constraint(
         vec![point(1.0, 5.0), line([0.0, 1.0], [1.0, 0.0], 3.0)],
@@ -502,7 +693,7 @@ fn a_dimension_transfers_with_its_stored_value() {
     else {
         panic!("a distance");
     };
-    literal(value, 4.0);
+    literal(&distance, value, 4.0);
     let directed = decode_constraint(
         vec![point(1.0, 5.0), point(4.0, 9.0)],
         33,
@@ -517,17 +708,17 @@ fn a_dimension_transfers_with_its_stored_value() {
     else {
         panic!("a distance along the horizontal axis");
     };
-    literal(value, 3.0);
+    literal(&directed, value, 3.0);
     let length = decode_constraint(vec![line([0.0, 0.0], [1.0, 0.0], 7.0)], 37, &[A], Some(7.0));
     let SketchRelation::Length { value, .. } = stated(&length) else {
         panic!("a length");
     };
-    literal(value, 7.0);
+    literal(&length, value, 7.0);
     let radius = decode_constraint(vec![circle(0.0, 0.0, 2.5)], 44, &[A], Some(2.5));
     let SketchRelation::Radial { value, .. } = stated(&radius) else {
         panic!("a radius");
     };
-    literal(value, 2.5);
+    literal(&radius, value, 2.5);
     let angle = decode_constraint(
         vec![line([0.0, 0.0], [0.0, 1.0], 3.0)],
         38,
@@ -536,13 +727,18 @@ fn a_dimension_transfers_with_its_stored_value() {
     );
     let SketchRelation::Angle {
         between: AngleOperands::Between(_),
-        value: Dimension::Literal(value),
+        value,
         ..
     } = stated(&angle)
     else {
         panic!("an angle");
     };
-    assert!((value.get() - std::f64::consts::FRAC_PI_2).abs() < 1e-12);
+    assert!(
+        (dimension_scalar(&angle, value, cadmpeg_ir::scalar::Angle::get)
+            - std::f64::consts::FRAC_PI_2)
+            .abs()
+            < 1e-12
+    );
     native(&decode_constraint(
         vec![circle(0.0, 0.0, 2.5)],
         44,
@@ -551,13 +747,326 @@ fn a_dimension_transfers_with_its_stored_value() {
     ));
 }
 
-/// A type without a stated relation and an operand that is no transferred
-/// curve leave the constraint native (DI-22).
+/// Type 32 transfers as `Fixed` with `design.sketch-fixed-assumed`. An operand
+/// that is no transferred curve and a distance to a circle stay native (DI-22).
 #[test]
 fn a_constraint_without_a_stated_production_stays_unstated() {
     let lines = || vec![line([0.0, 0.0], [1.0, 0.0], 3.0)];
-    native(&decode_constraint(lines(), 32, &[A], None));
+    let fixed = decode_constraint(lines(), 32, &[A], None);
+    let [constraint] = fixed.ir().design.sketch_constraints.as_slice() else {
+        panic!("one fixed constraint");
+    };
+    assert!(matches!(constraint.relation, SketchRelation::Fixed { .. }));
+    assert!(!unstated(&fixed));
+    assert!(has_loss(
+        &fixed,
+        CatiaLossCode::DesignSketchFixedAssumed,
+        constraint.id.as_str()
+    ));
+    assert_eq!(design_findings(&fixed), Vec::<String>::new());
     native(&decode_constraint(lines(), 34, &[A, SUPPORT_ID], None));
+    native(&decode_constraint(
+        vec![point(5.0, 0.0), circle(0.0, 0.0, 2.0)],
+        33,
+        &[A, B],
+        Some(3.0),
+    ));
+}
+
+#[test]
+fn angle_constraint_reads_orientation_and_side_sector() {
+    for (ori, side, expected) in [
+        (
+            0,
+            0,
+            Some(AngleSector::Directed {
+                second_reversed: false,
+                clockwise: false,
+            }),
+        ),
+        (
+            2,
+            1,
+            Some(AngleSector::Directed {
+                second_reversed: true,
+                clockwise: false,
+            }),
+        ),
+        (
+            1,
+            2,
+            Some(AngleSector::Directed {
+                second_reversed: false,
+                clockwise: true,
+            }),
+        ),
+        (3, 0, None),
+    ] {
+        let result = decode_specs(
+            vec![
+                (line([0.0, 0.0], [1.0, 0.0], 3.0), None),
+                (line([0.0, 0.0], [0.0, 1.0], 3.0), None),
+            ],
+            &[ConstraintSpec {
+                kind: 38,
+                operands: &[A, B],
+                value: Some(90.0),
+                sector: Some((ori, side)),
+                mode_integer: None,
+            }],
+        );
+        let SketchRelation::Angle { sector, .. } = stated(&result) else {
+            panic!("an angle");
+        };
+        assert_eq!(*sector, expected, "ori={ori} side={side}");
+    }
+}
+
+#[test]
+fn point_at_center_uses_named_center_or_mints_one() {
+    // Missing Center: two constraints on the same circle share one minted `:center`.
+    let minted = decode_specs(
+        vec![
+            (circle(1.0, 2.0, 3.0), None),
+            (point(1.0, 2.0), None),
+            (point(1.0, 2.0), None),
+        ],
+        &[
+            ConstraintSpec {
+                kind: 35,
+                operands: &[B, A],
+                value: None,
+                sector: None,
+                mode_integer: None,
+            },
+            ConstraintSpec {
+                kind: 35,
+                operands: &[A, C],
+                value: None,
+                sector: None,
+                mode_integer: None,
+            },
+        ],
+    );
+    let centers = minted
+        .ir()
+        .design
+        .sketch_entities
+        .iter()
+        .filter(|entity| entity.id.as_str().ends_with(":center"))
+        .collect::<Vec<_>>();
+    let [center] = centers.as_slice() else {
+        panic!("one deduplicated minted center");
+    };
+    assert_eq!(center.construction, None);
+    assert_eq!(center.centerline, None);
+    assert_eq!(center.native_ref, None);
+    assert_eq!(center.roles.len(), 1);
+    assert_eq!(center.roles[0].role, DefiningRole::Center);
+    assert_eq!(minted.ir().design.sketch_constraints.len(), 2);
+    for constraint in &minted.ir().design.sketch_constraints {
+        assert!(matches!(
+            &constraint.relation,
+            SketchRelation::Coincident { b: Operand::Entity(id), .. } if *id == center.id
+        ));
+    }
+    assert!(!unstated(&minted));
+    assert_eq!(design_findings(&minted), Vec::<String>::new());
+
+    // Named Center distinct from point -> Coincident with named Center, no minting.
+    let named = decode_specs(
+        vec![
+            (point(1.0, 2.0), None),
+            (circle(1.0, 2.0, 3.0), Some(A)),
+            (point(1.0, 2.0), None),
+        ],
+        &[ConstraintSpec {
+            kind: 35,
+            operands: &[C, B],
+            value: None,
+            sector: None,
+            mode_integer: None,
+        }],
+    );
+    assert!(named
+        .ir()
+        .design
+        .sketch_entities
+        .iter()
+        .all(|entity| !entity.id.as_str().ends_with(":center")));
+    assert!(matches!(stated(&named), SketchRelation::Coincident { .. }));
+
+    // Named Center == Origin -> Coincident with Frame(Origin).
+    let at_origin = decode_specs(
+        vec![
+            (circle(0.0, 0.0, 3.0), Some(ORIGIN)),
+            (point(0.0, 0.0), None),
+        ],
+        &[ConstraintSpec {
+            kind: 35,
+            operands: &[B, A],
+            value: None,
+            sector: None,
+            mode_integer: None,
+        }],
+    );
+    assert!(matches!(
+        stated(&at_origin),
+        SketchRelation::Coincident {
+            b: Operand::Frame(PrincipalEntity::Origin),
+            ..
+        }
+    ));
+
+    // Named Center == constrained point -> redundant self-coincidence omitted.
+    let self_center = decode_specs(
+        vec![(point(1.0, 2.0), None), (circle(1.0, 2.0, 3.0), Some(A))],
+        &[ConstraintSpec {
+            kind: 35,
+            operands: &[A, B],
+            value: None,
+            sector: None,
+            mode_integer: None,
+        }],
+    );
+    assert!(self_center.ir().design.sketch_constraints.is_empty());
+    assert!(!unstated(&self_center));
+    assert_eq!(design_findings(&self_center), Vec::<String>::new());
+
+    // Ellipse with named Center -> Coincident.
+    let ellipse_center = decode_specs(
+        vec![
+            (point(1.0, 2.0), None),
+            (ellipse(1.0, 2.0, 3.0, 2.0), Some(A)),
+            (point(1.0, 2.0), None),
+        ],
+        &[ConstraintSpec {
+            kind: 35,
+            operands: &[C, B],
+            value: None,
+            sector: None,
+            mode_integer: None,
+        }],
+    );
+    assert!(matches!(
+        stated(&ellipse_center),
+        SketchRelation::Coincident { .. }
+    ));
+
+    // Unread named Center -> constraint stays unstated.
+    native(&decode_specs(
+        vec![
+            (circle(1.0, 2.0, 3.0), Some(SUPPORT_ID)),
+            (point(1.0, 2.0), None),
+        ],
+        &[ConstraintSpec {
+            kind: 35,
+            operands: &[B, A],
+            value: None,
+            sector: None,
+            mode_integer: None,
+        }],
+    ));
+}
+
+#[test]
+fn constraint_value_binds_parameter_and_respects_mode_integer() {
+    for (mode, expect_driven) in [(1, false), (2, true)] {
+        let result = decode_specs(
+            vec![(line([0.0, 0.0], [1.0, 0.0], 7.0), None)],
+            &[ConstraintSpec {
+                kind: 37,
+                operands: &[A],
+                value: Some(7.0),
+                sector: None,
+                mode_integer: Some(mode),
+            }],
+        );
+        let SketchRelation::Length {
+            value: Dimension::Parameter(param_id),
+            ..
+        } = stated(&result)
+        else {
+            panic!("length must bind its owned parameter");
+        };
+        let parameter = result
+            .ir()
+            .design
+            .parameters
+            .iter()
+            .find(|parameter| parameter.id == *param_id)
+            .expect("bound parameter");
+        if expect_driven {
+            assert_eq!(parameter.definition, ParameterDefinition::Driven);
+        } else {
+            assert!(matches!(
+                parameter.definition,
+                ParameterDefinition::Expression(_)
+            ));
+        }
+    }
+}
+
+#[test]
+fn ellipse_constraints_map_major_minor_tangent_and_coincident() {
+    for (r0, r1, kind, expected) in [
+        (3.0, 2.0, 52, (RadialMeasure::MinorRadius, 2.0)),
+        (3.0, 2.0, 53, (RadialMeasure::MajorRadius, 3.0)),
+        (2.0, 3.0, 52, (RadialMeasure::MajorRadius, 3.0)),
+        (2.0, 3.0, 53, (RadialMeasure::MinorRadius, 2.0)),
+    ] {
+        let result = decode_specs(
+            vec![(ellipse(0.0, 0.0, r0, r1), None)],
+            &[ConstraintSpec {
+                kind,
+                operands: &[A],
+                value: Some(expected.1),
+                sector: None,
+                mode_integer: None,
+            }],
+        );
+        let SketchRelation::Radial { measure, value, .. } = stated(&result) else {
+            panic!("a radial constraint");
+        };
+        assert_eq!(*measure, expected.0);
+        assert_eq!(
+            dimension_scalar(&result, value, cadmpeg_ir::scalar::Length::get),
+            expected.1
+        );
+    }
+    let coincident = decode_specs(
+        vec![(point(3.0, 0.0), None), (ellipse(0.0, 0.0, 3.0, 2.0), None)],
+        &[ConstraintSpec {
+            kind: 34,
+            operands: &[A, B],
+            value: None,
+            sector: None,
+            mode_integer: None,
+        }],
+    );
+    assert!(matches!(
+        stated(&coincident),
+        SketchRelation::Coincident { .. }
+    ));
+    for operands in [[A, B], [B, A]] {
+        let tangent = decode_specs(
+            vec![
+                (ellipse(0.0, 0.0, 3.0, 2.0), None),
+                (line([3.0, 0.0], [0.0, 1.0], 2.0), None),
+            ],
+            &[ConstraintSpec {
+                kind: 36,
+                operands: &operands,
+                value: None,
+                sector: None,
+                mode_integer: None,
+            }],
+        );
+        assert!(matches!(
+            stated(&tangent),
+            SketchRelation::Tangent { contact: None, .. }
+        ));
+    }
 }
 
 #[test]
@@ -569,13 +1078,13 @@ fn prefixed_ftype_constraints_transfer_through_public_decode() {
         &[A, B],
         Some(4.0),
     );
-    assert!(matches!(
-        stated(&distance),
-        SketchRelation::Distance {
-            value: Dimension::Literal(value),
-            ..
-        } if value.get() == 4.0
-    ));
+    let SketchRelation::Distance { value, .. } = stated(&distance) else {
+        panic!("a distance");
+    };
+    assert_eq!(
+        dimension_scalar(&distance, value, cadmpeg_ir::scalar::Length::get),
+        4.0
+    );
 
     let parallel = decode_prefixed_constraint(
         vec![

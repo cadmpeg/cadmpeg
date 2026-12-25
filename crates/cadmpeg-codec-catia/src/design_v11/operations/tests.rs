@@ -58,12 +58,15 @@ fn a_sketch_is_typed_and_its_unread_entities_mark_the_feature() {
     let stated = stated(&Operation::Sketch(Box::new(SketchRecord {
         id: sketch.clone(),
         feature: feature_id("sketch"),
+        name: None,
         native_ref: "catia:outer:design-object#sketch".to_owned(),
         compact: true,
         frame: None,
         curves: Vec::new(),
         splines: Vec::new(),
         projections: Vec::new(),
+        roles: Vec::new(),
+        centers: Vec::new(),
         unstated_constraints: false,
         unread_entities: true,
     })));

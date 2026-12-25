@@ -8,9 +8,11 @@
 use cadmpeg_ir::design::construction::FrameValue;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ids::{SketchConstraintId, SketchEntityId, SketchId};
-use cadmpeg_ir::design::ops::sketch::{DerivationMode, Planar, PlanarCurve, SketchRelation};
+use cadmpeg_ir::design::ops::sketch::{
+    DerivationMode, EntityRole, Planar, PlanarCurve, SketchRelation,
+};
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
+use cadmpeg_ir::units::{FinitePoint2, FinitePoint3, FiniteVector3};
 
 /// The placement a sketch's support record states: origin, normal, and the
 /// in-plane u axis.
@@ -74,12 +76,24 @@ pub(crate) struct SketchProjection {
     pub(crate) piece: Option<u32>,
 }
 
+/// A center point synthesized for a circle or ellipse that names no `Center`
+/// point record, so a point-at-center constraint can state coincidence.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct SketchCenter {
+    pub(crate) id: SketchEntityId,
+    /// The circle, arc, or ellipse whose center this point represents.
+    pub(crate) of: SketchEntityId,
+    pub(crate) position: FinitePoint2,
+}
+
 /// One sketch the decoder admits.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct SketchRecord {
     pub(crate) id: SketchId,
     /// The feature that owns the sketch.
     pub(crate) feature: FeatureId,
+    /// The user's alias of the sketch record, where it is nonblank.
+    pub(crate) name: Option<String>,
     /// The design object, or the paired object record of a compact sketch.
     pub(crate) native_ref: String,
     /// Established by a compact entity definition. Only a
@@ -92,6 +106,10 @@ pub(crate) struct SketchRecord {
     pub(crate) splines: Vec<SketchSpline>,
     /// Elements that the sketch computes from model geometry.
     pub(crate) projections: Vec<SketchProjection>,
+    /// Defining roles that curve fields state for transferred points.
+    pub(crate) roles: Vec<(SketchEntityId, EntityRole<Planar>)>,
+    /// Synthesized center points for point-at-center constraints.
+    pub(crate) centers: Vec<SketchCenter>,
     /// A `ConstraintDYS` record of the sketch did not transfer as a typed constraint.
     pub(crate) unstated_constraints: bool,
     /// An element of the sketch, or the mark of one, is unread.
@@ -122,4 +140,8 @@ pub(crate) struct ConstraintRecord {
     pub(crate) sketch: SketchId,
     pub(crate) relation: SketchRelation<Planar>,
     pub(crate) native_ref: Option<String>,
+    /// The entity record identity of `values[0]` for a dimensional constraint.
+    pub(crate) value_ref: Option<String>,
+    /// Whether `mode_integer` on the constraint is `2` (driven / reference).
+    pub(crate) driven: bool,
 }

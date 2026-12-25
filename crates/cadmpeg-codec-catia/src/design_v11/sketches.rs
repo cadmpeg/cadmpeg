@@ -36,7 +36,7 @@ pub(super) fn sketch(
         loops: Vec::new(),
         id: record.id.clone(),
         owner: record.feature.clone(),
-        name: None,
+        name: record.name.clone(),
         plane: SketchPlane::Placed(Box::new(Construction {
             inputs,
             after: Vec::new(),

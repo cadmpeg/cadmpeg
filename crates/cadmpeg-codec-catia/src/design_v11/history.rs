@@ -12,8 +12,8 @@ use cadmpeg_ir::design::ids::ContainerId;
 use cadmpeg_ir::design::ids::{FeatureId, SketchId};
 use cadmpeg_ir::design::ops::body::{Template, TemplateInstance};
 use cadmpeg_ir::design::ops::sketch::{
-    DefiningRole, Derivation, EntityDefinition, EntityForm, EntityRole, Planar, Sketch,
-    SketchConstraint, SketchEntity,
+    DefiningRole, Derivation, EntityDefinition, EntityForm, EntityRole, Planar, PlanarCurve,
+    Sketch, SketchConstraint, SketchEntity, SketchRelation,
 };
 use cadmpeg_ir::design::options::NativeOptions;
 use cadmpeg_ir::design::refs::Member;
@@ -412,6 +412,8 @@ struct Charges {
     splines: Vec<String>,
     /// Sketches that still hold a `ConstraintDYS` record that did not transfer.
     constraints: Vec<String>,
+    /// Type 32 constraints stated as `Fixed` without a confirming statement.
+    fixed_constraints: Vec<String>,
 }
 
 impl Charges {
@@ -451,6 +453,11 @@ impl Charges {
                 self.constraints,
                 CatiaLossCode::DesignSketchConstraintsUnstated,
                 "sketch(es) still hold a ConstraintDYS record that did not transfer as a typed constraint",
+            ),
+            (
+                self.fixed_constraints,
+                CatiaLossCode::DesignSketchFixedAssumed,
+                "sketch constraint(s) of type 32 are stated as Fixed without a second statement in the file confirming the lock",
             ),
         ] {
             if !records.is_empty() {
@@ -723,16 +730,19 @@ impl Statements<'_, '_> {
         if record.unstated_constraints {
             self.charges.constraints.push(record.id.as_str().to_owned());
         }
-        let mut fit_roles = BTreeMap::<_, Vec<_>>::new();
+        let mut roles = BTreeMap::<_, Vec<_>>::new();
         for spline in &record.splines {
             for (index, fit) in spline.fits.iter().enumerate() {
                 let index = u32::try_from(index)
                     .map_err(|_| CodecError::malformed("CATIA sketch spline fit index"))?;
-                fit_roles.entry(fit).or_default().push(EntityRole {
+                roles.entry(fit).or_default().push(EntityRole {
                     of: spline.id.clone(),
                     role: DefiningRole::Fit(index),
                 });
             }
+        }
+        for (holder, role) in &record.roles {
+            roles.entry(holder).or_default().push(role.clone());
         }
         let free = record.curves.iter().map(|curve| {
             (
@@ -790,13 +800,32 @@ impl Statements<'_, '_> {
                 id: id.clone(),
                 sketch: record.id.clone(),
                 definition,
-                roles: fit_roles.remove(id).unwrap_or_default(),
+                roles: roles.remove(id).unwrap_or_default(),
                 construction,
                 centerline,
                 native: None,
                 native_options: NativeOptions::new(),
                 source_settings: NativeOptions::new(),
                 native_ref: native_record_id(native_ref.clone()),
+            });
+        }
+        for center in &record.centers {
+            self.ctx
+                .charge_entities(1, "project a CATIA sketch entity")?;
+            self.sketch_entities.push(SketchEntity {
+                id: center.id.clone(),
+                sketch: record.id.clone(),
+                definition: EntityDefinition::Free(PlanarCurve::Point(center.position)),
+                roles: vec![EntityRole {
+                    of: center.of.clone(),
+                    role: DefiningRole::Center,
+                }],
+                construction: None,
+                centerline: None,
+                native: None,
+                native_options: NativeOptions::new(),
+                source_settings: NativeOptions::new(),
+                native_ref: None,
             });
         }
         self.charges.splines.extend(
@@ -812,6 +841,11 @@ impl Statements<'_, '_> {
         {
             self.ctx
                 .charge_entities(1, "project a CATIA sketch constraint")?;
+            if matches!(constraint.relation, SketchRelation::Fixed { .. }) {
+                self.charges
+                    .fixed_constraints
+                    .push(constraint.id.as_str().to_owned());
+            }
             self.constraints.push(sketches::constraint(constraint));
         }
         Ok(())
