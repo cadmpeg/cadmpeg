@@ -12,7 +12,6 @@ use std::f64::consts::TAU;
 const EPS_GENERATOR_POSITION: f64 = 1.0e-9;
 const EPS_GENERATOR_ANGLE: f64 = 1.0e-10;
 
-/// A stored cylinder patch: its frame, and its angular and axial bounds.
 #[derive(Clone, Copy)]
 pub(in crate::decode) struct CylinderPatch {
     pub(in crate::decode) frame: PositionalCylinderFrame,
@@ -20,14 +19,11 @@ pub(in crate::decode) struct CylinderPatch {
 }
 
 impl CylinderPatch {
-    /// Whether the angular bounds leave a part of the full turn open. Only then
-    /// is an angular bound the edge of the patch.
     pub(in crate::decode) fn is_partial(&self) -> bool {
         let span = self.bounds[0][1] - self.bounds[0][0];
         span > EPS_GENERATOR_ANGLE && span < TAU - EPS_GENERATOR_ANGLE
     }
 
-    /// The unit directions of the frame: reference, its quarter turn and axis.
     fn directions(&self) -> [[f64; 3]; 3] {
         let axis = self.frame.frame().axis();
         let reference = self.frame.frame().ref_direction();
@@ -35,7 +31,6 @@ impl CylinderPatch {
         [reference, quarter.into(), axis]
     }
 
-    /// The model point at an angle and a height.
     fn point(&self, [angle, height]: [f64; 2]) -> [f64; 3] {
         let [u, v, axis] = self.directions();
         let (origin, radius) = (self.frame.frame().origin(), self.frame.radius().get());
@@ -44,8 +39,6 @@ impl CylinderPatch {
         })
     }
 
-    /// Whether the patch holds a chart point to within the length `tolerance`,
-    /// around the cylinder and along it.
     fn holds(&self, [angle, height]: [f64; 2], tolerance: f64) -> bool {
         let [angular, axial] = self.bounds;
         let turn = (angle - angular[0]).rem_euclid(TAU);
@@ -55,7 +48,6 @@ impl CylinderPatch {
             && height <= axial[0].max(axial[1]) + tolerance
     }
 
-    /// The unit tangent that leads from an angular bound into the patch.
     fn inward(&self, bound: usize) -> [f64; 3] {
         let [u, v, _] = self.directions();
         let (sin, cos) = self.bounds[0][bound].sin_cos();
@@ -64,10 +56,6 @@ impl CylinderPatch {
     }
 }
 
-/// The two chart paths of an edge: for each face, the first and the last point.
-///
-/// The record states the eight coordinates directly, or as a counted two-row
-/// chart.
 pub(in crate::decode) fn chart_paths(body: &[u8]) -> Option<[[[f64; 2]; 2]; 2]> {
     let body = if body.first() == Some(&0xfc) {
         let (count, start) = crate::psb::compact_int(body, 1);
@@ -85,13 +73,6 @@ pub(in crate::decode) fn chart_paths(body: &[u8]) -> Option<[[[f64; 2]; 2]; 2]> 
     ])
 }
 
-/// The generator line that two neighbouring patches of one cylinder share.
-///
-/// Both patches have one axis line and radius. Exactly one angular bound of each
-/// patch contains both edge vertices, and the patches lie on opposite sides of
-/// that line. Each path keeps its angle, stays inside its patch and maps to the
-/// two vertices in one order, which is the same for both. The line starts at the
-/// first point of the path whose angle is exactly constant.
 pub(in crate::decode) fn shared_generator(
     patches: &[CylinderPatch; 2],
     paths: [[[f64; 2]; 2]; 2],

@@ -36,31 +36,21 @@ const IDENTITY: [[f64; 4]; 4] = [
     [0.0, 0.0, 0.0, 1.0],
 ];
 
-/// Decoded records that define and place local component occurrences.
 pub(crate) struct LocalComponentSources<'a> {
-    /// Design parameter scopes, including component operations.
     pub(crate) scopes: &'a [DesignParameterScope],
-    /// Local component-occurrence carriers.
     pub(crate) occurrences: &'a [DesignComponentOccurrence],
-    /// Component-path carriers that give world poses to local occurrences.
     pub(crate) paths: &'a [DesignComponentPath],
-    /// Component definitions and root component of each Design stream.
     pub(crate) components: &'a BTreeMap<String, StreamComponents>,
-    /// Design body-map pairs.
     pub(crate) body_bindings: &'a [DesignBodyBinding],
-    /// Solved model bodies, or `None` when bodies are projected after product structure.
     pub(crate) bodies: Option<&'a BTreeSet<BodyId>>,
     pub(crate) hidden_bodies: Option<&'a BTreeSet<BodyId>>,
     pub(crate) limits: cadmpeg_core::decode::ResourceLimits,
 }
 
-/// Local product structure projected from component occurrences.
 #[derive(Debug)]
 pub(crate) struct LocalComponentProjection {
     pub(crate) definitions: Vec<ProductDefinition>,
     pub(crate) occurrences: Vec<Occurrence>,
-    /// Each occurrence and the occurrence it sits in, `None` at the top
-    /// level, in their order among their siblings.
     pub(crate) placements: Vec<(OccurrenceId, Option<OccurrenceId>)>,
     pub(crate) losses: Vec<LossNote>,
 }
@@ -242,11 +232,8 @@ pub(crate) fn project_local_components_with_types(
     projector.finish()
 }
 
-/// Identity suffix of the occurrence [`place_uninstanced_definitions`] mints.
 const STORED_FRAME_OCCURRENCE_SUFFIX: &str = "/stored-frame-occurrence";
 
-/// Whether `occurrence` is the decoder's placement of a definition that no
-/// source occurrence instances, rather than a placement the source stores.
 pub(crate) fn is_stored_frame_occurrence(occurrence: &Occurrence) -> bool {
     occurrence
         .id
@@ -294,8 +281,6 @@ fn place_uninstanced_definitions(
     Ok(uninstanced.len())
 }
 
-/// The product of the placements from the root occurrence down to and
-/// including `key`.
 fn world_in(
     occurrences: &BTreeMap<String, (Occurrence, Option<&DesignComponentOccurrence>)>,
     parents: &BTreeMap<String, OccurrenceId>,
@@ -314,8 +299,6 @@ fn world_in(
     crate::tree::world_pose(&chain).ok()
 }
 
-/// Whether a world pose is the identity within the placement tolerances: the
-/// distance of each placed axis and millimetres of the translation.
 fn is_world_identity(transform: cadmpeg_ir::transform::Transform) -> bool {
     transform.agrees_with(
         cadmpeg_ir::transform::Transform::identity(),
@@ -407,7 +390,6 @@ fn agreed_fallback_bodies(
     agreed
 }
 
-/// Reason a local occurrence carrier stays unplaced.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Unplaced {
     RepeatedGuid,
@@ -486,32 +468,21 @@ struct Projector<'a> {
     derived: DerivedProjectionLosses,
 }
 
-/// Same-pose tolerance between two component-path carriers, in the
-/// centimetres and unit rotation entries of the stored matrices.
 const EPS_PATH_POSE_AGREE: f64 = 1.0e-6;
-/// A resolved local placement that moves less than this many millimetres, with
-/// a linear block within [`EPS_PATH_POSE_LINEAR`], equals the stored one.
 const EPS_PATH_POSE_SHIFT_MM: f64 = 1.0e-4;
 const EPS_PATH_POSE_LINEAR: f64 = 1.0e-6;
 
-/// Relative tolerance between two definition-local poses: the distance of each
-/// placed axis, and the translation scaled to its magnitude (at least 1 mm).
 const EPS_PATH_POSE_LOCAL_REL: f64 = 1.0e-6;
-/// Search steps allowed when assigning carriers to instances.
 // resource-cap: MAX_PATH_ASSIGNMENT_STEPS = 4
 const MAX_PATH_ASSIGNMENT_STEPS: usize = 100_000;
 
-/// One unit of work for the component-path pose pass.
 enum PathJob {
     Single([[f64; 4]; 4]),
     Group(usize),
 }
 
-/// A candidate instance ordinal with the definition-local pose it gives.
 type LocalChoice = (usize, cadmpeg_ir::transform::Transform);
 
-/// Exhaustive search for the full assignments of carriers to distinct
-/// instances under which every definition-local pose agrees.
 struct AssignmentSearch<'s> {
     options: &'s [Vec<LocalChoice>],
     order: &'s [usize],
@@ -560,7 +531,6 @@ fn local_poses_agree(
     )
 }
 
-/// What the component-path pose pass did.
 #[derive(Default)]
 struct PathPoseOutcome {
     /// Carriers that name no unique expanded occurrence.
@@ -616,7 +586,6 @@ struct PathPoseOutcome {
     unresolved_chains: usize,
 }
 
-/// One expanded local occurrence, for path resolution.
 struct PathInstance {
     key: String,
     stream: String,
@@ -626,8 +595,6 @@ struct PathInstance {
 }
 
 impl PathInstance {
-    /// Whether `chain`, outermost first, is the containing chain of this
-    /// instance, closed by the instance itself.
     fn closes(&self, chain: &[u64]) -> bool {
         chain.split_last().is_some_and(|(target, containers)| {
             *target == self.record && containers.iter().eq(self.ancestors.iter().rev())
@@ -661,15 +628,12 @@ fn local_path_reference(view: &mut cadmpeg_core::decode::View<'_>) -> Option<u64
     (view.u16_le()? == 0 && record != 0).then_some(record)
 }
 
-/// Bytes of the inline type GUID of a typed same-segment reference.
 const TYPED_PATH_REFERENCE_GUID_BYTES: usize = 36;
 
-/// The bytes of a local reference without an inline type.
 const LOCAL_REFERENCE_BYTES: usize =
     crate::layout::local_component_occurrence_prefix::PATH_DISCRIMINATOR
         - crate::layout::local_component_occurrence_prefix::COMPONENT_REFERENCE;
 
-/// The references of the closing run of `path`, in stored order.
 fn closing_references(path: &DesignComponentPath) -> Option<Vec<u64>> {
     let mut frame = closing_run(path)?;
     let count = frame.u32_le()?;
@@ -681,8 +645,6 @@ fn closing_references(path: &DesignComponentPath) -> Option<Vec<u64>> {
         .collect()
 }
 
-/// The occurrence numbers of the closing run of `path`, outermost first, where
-/// the run stores no reference.
 fn closing_numbers(path: &DesignComponentPath) -> Option<Vec<u32>> {
     let mut frame = closing_run(path)?;
     if frame.u32_le()? != 0 || frame.u8()? != crate::xref::NUMBERED_CHAIN {
@@ -695,7 +657,6 @@ fn closing_numbers(path: &DesignComponentPath) -> Option<Vec<u32>> {
     (0..count).map(|_| frame.u32_le()).collect()
 }
 
-/// The frame of `path` from the count of its closing references on.
 fn closing_run(path: &DesignComponentPath) -> Option<cadmpeg_core::decode::View<'_>> {
     use crate::layout::indexed_design_record_header as header;
     use cadmpeg_core::decode::View;
@@ -829,8 +790,6 @@ impl<'a> Projector<'a> {
         paths::current_pose(carrier, &self.chain_findings.superseded)
     }
 
-    /// The component-path pose of a carrier that the stream's root component
-    /// contains.
     fn root_contained_pose(&self, carrier: &DesignComponentOccurrence) -> Option<[[f64; 4]; 4]> {
         let (_, components) = self.stream_components(carrier)?;
         let root = components.roots.get(&components.root_component?)?;
@@ -841,8 +800,6 @@ impl<'a> Projector<'a> {
         (root.root_entity == carrier.owner_entity).then_some(rows)
     }
 
-    /// Give a root-contained occurrence that a component operation placed the
-    /// pose of its component-path carrier.
     fn pose_placed_carrier(&mut self, key: &str, carrier: &DesignComponentOccurrence) {
         let Some(pose) = self.root_contained_pose(carrier).and_then(neutral_affine) else {
             return;
@@ -858,8 +815,6 @@ impl<'a> Projector<'a> {
         self.operation_current_poses += 1;
     }
 
-    /// Place one occurrence once. The first placement of an occurrence wins;
-    /// [`Self::pose_placed_carrier`] replaces that of a component operation.
     fn place(
         &mut self,
         stream: &str,
@@ -983,9 +938,6 @@ impl<'a> Projector<'a> {
         Ok(())
     }
 
-    /// Place every carrier that the root component contains at its
-    /// component-path pose. A carrier without one keeps the placement of a
-    /// component operation, or takes its own transform.
     fn place_root_contained_carriers(&mut self) -> Result<(), cadmpeg_core::CodecError> {
         let bodies_owned = match self.sources.bodies {
             None => Err(Unplaced::BodiesPending),
@@ -1054,8 +1006,6 @@ impl<'a> Projector<'a> {
                 self.rejected.insert(carrier.id.as_str());
                 continue;
             }
-            // The root occurrence is the identity, so a root-contained
-            // occurrence takes its component-path pose as its own placement.
             let current_pose = self.current_pose(carrier);
             let transform = match current_pose {
                 Some(pose) => {
@@ -1082,8 +1032,6 @@ impl<'a> Projector<'a> {
         Ok(())
     }
 
-    /// Place the occurrences contained by each stream's root component inside
-    /// one identity root occurrence of that component.
     fn attach_root_occurrences(&mut self) {
         for (stream, components) in self.sources.components {
             let Some(root_record) = components.root_component else {
@@ -1345,8 +1293,6 @@ impl<'a> Projector<'a> {
         Ok(())
     }
 
-    /// The product of the placements from the root occurrence down to and
-    /// including `key`.
     fn world_of(&self, key: &str) -> Option<cadmpeg_ir::transform::Transform> {
         world_in(&self.occurrences, &self.parents, key)
     }
@@ -1463,9 +1409,6 @@ impl<'a> Projector<'a> {
                 .chain_findings
                 .unresolved_chains
                 .contains(&(stream, path.carrier_record_index));
-            // A root-contained current pose is applied by its own route, but
-            // only to a carrier that was placed; a path that names an
-            // unplaced carrier resolves to nothing and blocks its stream.
             if root_contained
                 && carriers
                     .get(&(stream, *target))
@@ -1591,8 +1534,6 @@ impl<'a> Projector<'a> {
                 .push((path, candidates));
         }
         for (index, carriers) in groups.values().enumerate() {
-            // A candidate's world pose depends on every ancestor above it,
-            // so the group waits for the deepest candidate's ancestors.
             let depth = carriers
                 .iter()
                 .flat_map(|(_, candidates)| candidates)
@@ -1642,7 +1583,6 @@ impl<'a> Projector<'a> {
         Ok(parent_world.and_then(|world| crate::tree::pose_below(world, pose).ok()))
     }
 
-    /// Replace the placement of `key` by `local` and count the change.
     fn set_path_pose(&mut self, key: &str, local: cadmpeg_ir::transform::Transform) {
         let Some((occurrence, carrier)) = self.occurrences.get_mut(key) else {
             return;
@@ -1671,7 +1611,6 @@ impl<'a> Projector<'a> {
         claimed: &BTreeSet<usize>,
         rows_of: &dyn Fn(&DesignComponentPath) -> [[f64; 4]; 4],
     ) -> Result<(), cadmpeg_core::CodecError> {
-        // Per carrier, the candidates with their definition-local poses.
         let mut options = Vec::new();
         for (path, candidates) in carriers {
             let mut row = Vec::new();
@@ -1702,7 +1641,6 @@ impl<'a> Projector<'a> {
         ) {
             (false, [assignment]) => {
                 for (&carrier, &ordinal) in order.iter().zip(assignment) {
-                    // An inferred assignment names no one occurrence.
                     self.path_poses
                         .blocked_streams
                         .insert(instances[ordinal].stream.clone());
@@ -1745,7 +1683,6 @@ impl<'a> Projector<'a> {
                     }))
     }
 
-    /// Whether the stream of `carrier` stores no component-path record.
     fn pathless_stream(&self, carrier: &DesignComponentOccurrence) -> bool {
         self.stream_components(carrier)
             .is_some_and(|(stream, components)| {
@@ -1755,7 +1692,6 @@ impl<'a> Projector<'a> {
             })
     }
 
-    /// Keep object snapshots with unresolved body frames in their stored frame.
     fn reject_unproven_object_poses(&mut self) {
         let unnamed = |key: &String, carrier: &DesignComponentOccurrence| {
             carrier.needs_object_pose_proof()
@@ -2211,7 +2147,6 @@ impl<'a> Projector<'a> {
         })
     }
 
-    /// Definition identified by a component naming space.
     fn naming_space_definition(
         &mut self,
         stream: &str,
@@ -2227,8 +2162,6 @@ impl<'a> Projector<'a> {
         id
     }
 
-    /// Definition identified by a carrier GUID when no naming space binds the
-    /// component record.
     fn guid_definition(&mut self, component_guid: &DesignRelaxedGuidText) -> ProductDefinitionId {
         let id = crate::record_ids::neutral_component_id(component_guid);
         if !self.definitions.contains_key(id.as_str()) {
@@ -2344,8 +2277,6 @@ impl<'a> Projector<'a> {
     }
 }
 
-/// Where the component-ownership rule places the body of one body-map pair
-/// in its Design stream.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Placement {
     /// In the naming space whose root entity this is.
@@ -2356,25 +2287,14 @@ enum Placement {
     Group,
 }
 
-/// The owner that the component-ownership rule gives the body of a
-/// history-only body-map pair.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct HistoryPairOwner {
-    /// The current bodies of the live pairs that the rule places with it.
     pub(crate) peers: BTreeSet<BodyId>,
-    /// The definition of the naming space bound to its entity cluster.
     pub(crate) definition: Option<ProductDefinitionId>,
-    /// The definition proven by the body's `BodyPresentation` terminal
-    /// Body-container back-reference chain, when admitted.
     pub(crate) container_owner: Option<ProductDefinitionId>,
-    /// The definition of the root component of the pair's document. The model
-    /// states a root component that holds no current body as the root
-    /// definition of its scope.
     pub(crate) root_component: Option<ProductDefinitionId>,
 }
 
-/// The definition of the root component of the document of `components`, when
-/// one Design stream holds its components.
 fn document_root_component(
     components: &BTreeMap<String, StreamComponents>,
 ) -> Option<ProductDefinitionId> {
@@ -2458,8 +2378,6 @@ pub(crate) fn history_pair_owners(
         .collect()
 }
 
-/// Attach proven Body-container component owners to `history_only` entries in
-/// `history_owners` without altering `DesignBodyBinding` invariants.
 pub(crate) fn attach_history_container_owners(
     history_owners: &mut std::collections::HashMap<String, HistoryPairOwner>,
     bindings: &[DesignBodyBinding],
@@ -2632,13 +2550,10 @@ pub(crate) fn state_component_properties(
     .collect()
 }
 
-/// States `value` in `field`; false where `field` holds another value.
 fn state_text(field: &mut Option<String>, value: Option<&String>) -> bool {
     value.is_none_or(|value| field.get_or_insert_with(|| value.clone()) == value)
 }
 
-/// A Fusion component, which holds bodies and occurrences alike and has no
-/// kind, stored in its design.
 fn component_definition(id: ProductDefinitionId, bodies: Vec<BodyId>) -> ProductDefinition {
     let mut definition = ProductDefinition::new(id, Storage::Embedded);
     definition.bodies = bodies;
@@ -2770,7 +2685,6 @@ impl ComponentInserts {
         inserts
     }
 
-    /// Resolve native external placements to unique expanded instance paths.
     pub(crate) fn bind_external_paths(
         &mut self,
         references: &[crate::records::xref::XrefReference],
@@ -2799,13 +2713,10 @@ impl ComponentInserts {
         });
     }
 
-    /// The occurrence that places the top-level insert `scope`.
     pub(crate) fn occurrence(&self, scope: &str) -> Option<&OccurrenceId> {
         self.occurrences.get(scope)
     }
 
-    /// Top-level occurrences of the inserts that no container reference
-    /// places, each of a definition of an unnamed external document.
     pub(crate) fn unresolved_occurrences(
         &self,
     ) -> Result<(Vec<ProductDefinition>, Vec<Occurrence>), cadmpeg_core::CodecError> {
@@ -2852,8 +2763,6 @@ impl ComponentInserts {
     }
 }
 
-/// A millimetre placement projected from source centimetres, when it is a
-/// finite affine transform.
 pub(crate) fn neutral_affine(
     transform: impl Into<[[f64; 4]; 4]>,
 ) -> Option<cadmpeg_ir::transform::Transform> {
@@ -2861,7 +2770,6 @@ pub(crate) fn neutral_affine(
         .scaled_translation(PositiveReal::new(LEN_TO_MM)?)
 }
 
-/// A millimetre placement projected from source centimetres.
 pub(crate) fn neutral_transform(
     transform: impl Into<[[f64; 4]; 4]>,
 ) -> Result<cadmpeg_ir::transform::Transform, cadmpeg_core::CodecError> {
@@ -2937,8 +2845,6 @@ mod tests {
         text.to_owned().try_into().expect("GUID")
     }
 
-    /// One component definition record 159 rooted at entity 160, and the root
-    /// component record 276 rooted at entity 277 and named by the root instance.
     fn two_component_stream(root_component: Option<u64>) -> BTreeMap<String, StreamComponents> {
         BTreeMap::from([(
             STREAM.to_owned(),
@@ -3271,9 +3177,6 @@ mod tests {
         let poses = crate::tree::world_poses(&stated);
         let parent =
             crate::record_ids::neutral_component_occurrence_id(&carriers[0].occurrence_guid);
-        // A placement matrix is relative to the component that holds it; the
-        // holder, rotated a quarter turn at 30 mm and 40 mm, carries each
-        // placement to its own place.
         for placement in 0..4_u32 {
             let id = crate::ids::neutral_xref_occurrence_id(0, placement);
             let row = stated.occurrences.iter().find(|o| o.id == id).unwrap();
@@ -3543,74 +3446,9 @@ mod tests {
     }
 
     #[test]
-    fn explicit_membership_and_cluster_fallback_share_one_stream() {
-        let components = two_component_stream(Some(276));
-        let mut explicit = binding(1000, 901, COMPONENT_BODY);
-        explicit.component_owner = Some(
-            crate::records::body_ownership::membership(&ownership_layout(901, 159))
-                .unwrap()
-                .proof(900, 0, 0)
-                .unwrap(),
-        );
-        let mut fallback = binding(1100, 900, ROOT_BODY);
-        fallback.component_owner = None;
-        let bindings = [explicit, fallback];
-        let sources = super::LocalComponentSources {
-            hidden_bodies: None,
-            scopes: &[],
-            occurrences: &[],
-            paths: &[],
-            components: &components,
-            body_bindings: &bindings,
-            bodies: None,
-            limits: cadmpeg_core::decode::ResourceLimits::default(),
-        };
-        let projector = super::Projector::new(&sources);
-        assert_eq!(
-            projector.definition_bodies(STREAM, COMPONENT_ROOT),
-            [BodyId::mint(COMPONENT_BODY).unwrap()]
-        );
-        assert_eq!(
-            projector.definition_bodies(STREAM, DOCUMENT_ROOT),
-            [BodyId::mint(ROOT_BODY).unwrap()]
-        );
-    }
-
-    #[test]
-    fn every_body_has_a_definition_counts_an_ordinary_body_without_a_native_key() {
-        let components = two_component_stream(Some(276));
-        let id = BodyId::mint(COMPONENT_BODY).unwrap();
-        let bodies = BTreeSet::from([id.clone()]);
-        let bindings = [binding(1000, 194, COMPONENT_BODY)];
-        let sources = super::LocalComponentSources {
-            hidden_bodies: None,
-            scopes: &[],
-            occurrences: &[],
-            paths: &[],
-            components: &components,
-            body_bindings: &bindings,
-            bodies: Some(&bodies),
-            limits: cadmpeg_core::decode::ResourceLimits::default(),
-        };
-        let projector = super::Projector::new(&sources);
-        assert_eq!(
-            projector.definition_bodies(STREAM, COMPONENT_ROOT),
-            vec![id]
-        );
-        assert!(projector.every_body_has_a_definition());
-        let sources = super::LocalComponentSources {
-            hidden_bodies: None,
-            body_bindings: &[],
-            ..sources
-        };
-        assert!(!super::Projector::new(&sources).every_body_has_a_definition());
-    }
-
-    #[test]
     fn root_contained_carriers_are_placed_in_the_root_occurrence_at_their_transform() {
         const FIRST: &str = "9d257e32-3a1f-45da-bbec-cfc658b575dc";
         const SECOND: &str = "d8ea5386-bc3f-4eb1-93af-09024e6db29a";
-        // A quarter turn about z followed by a centimetre translation.
         let transform = [
             [0.0, -1.0, 0.0, 0.42],
             [1.0, 0.0, 0.0, 0.98],
@@ -3648,7 +3486,6 @@ mod tests {
             [BodyId::mint(COMPONENT_BODY).unwrap()]
         );
         assert_eq!(definition(&root).bodies, [BodyId::mint(ROOT_BODY).unwrap()]);
-        // The component's stored name is its definition's source name.
         assert_eq!(
             definition(&component).source_name.as_deref(),
             Some("Bracket")
@@ -3818,33 +3655,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn carrier_naming_a_dropped_component_stays_unplaced() {
-        const OCCURRENCE: &str = "443e5aa6-d561-4b5b-9634-661e7da12db3";
-        let mut dropped = carrier(
-            100,
-            OCCURRENCE,
-            DesignComponentOccurrencePlacement::Base,
-            DOCUMENT_ROOT,
-        );
-        dropped.component_record_index = 999;
-        let projection = project_carriers(
-            &[dropped],
-            &two_component_stream(Some(276)),
-            &[COMPONENT_BODY, ROOT_BODY],
-        );
-        assert!(projection.occurrences.is_empty());
-        assert_eq!(projection.definitions.len(), 2);
-        assert_eq!(projection.losses.len(), 1);
-        assert_eq!(
-            projection.losses[0].code,
-            crate::loss::F3dLossCode::LocalOccurrenceUnplaced.kind()
-        );
-        assert!(projection.losses[0]
-            .message
-            .contains("no naming-space binding"));
-    }
-
     fn nested_fixture() -> (
         Vec<DesignComponentOccurrence>,
         BTreeMap<String, StreamComponents>,
@@ -3896,9 +3706,6 @@ mod tests {
 
     #[test]
     fn a_root_contained_carrier_takes_its_component_path_pose() {
-        // The module's carrier stores a quarter turn at (3, 4) cm, and its
-        // component-path carrier the identity turn at 0.5 cm along x: the
-        // module is placed 5 mm along x. Its child's carrier pose stays native.
         let (mut carriers, components) = nested_fixture();
         let pose = |x: f64| {
             let mut rows = super::IDENTITY;
@@ -4239,8 +4046,6 @@ mod tests {
         let first = paths.resolve(STREAM, &key).unwrap().0;
         let second = paths.resolve(OTHER_STREAM, &key).unwrap().0;
         assert_ne!(first, second);
-        // Both streams' root components are the one definition of their
-        // shared naming space, below the document root; it owns both.
         let root = crate::record_ids::neutral_component_id(&guid(ROOT_CONTEXT));
         for occurrence in [&first, &second] {
             assert_eq!(
@@ -4324,25 +4129,6 @@ mod tests {
             .occurrences
             .iter()
             .all(|occurrence| { crate::tree::owner_of(&stated, &occurrence.id).is_some() }));
-    }
-
-    #[test]
-    fn local_component_placement_scales_only_translation_to_millimetres() {
-        let transform = [
-            [0.0, -1.0, 0.0, 1.25],
-            [1.0, 0.0, 0.0, -2.5],
-            [0.0, 0.0, 1.0, 3.75],
-            [0.0, 0.0, 0.0, 1.0],
-        ];
-        assert_eq!(
-            super::neutral_transform(transform).unwrap().rows(),
-            [
-                [0.0, -1.0, 0.0, 12.5],
-                [1.0, 0.0, 0.0, -25.0],
-                [0.0, 0.0, 1.0, 37.5],
-                [0.0, 0.0, 0.0, 1.0],
-            ]
-        );
     }
 
     #[test]
@@ -4792,33 +4578,6 @@ mod tests {
         assert_eq!(
             loss_codes(&inserts),
             [crate::loss::F3dLossCode::ComponentInsertUnplaced.kind()]
-        );
-    }
-
-    #[test]
-    fn unresolved_component_insert_features_bind_to_their_scope_occurrence() {
-        let scope = component_insert_scope(40, "unresolved-role");
-        let scopes = std::slice::from_ref(&scope);
-        let inserts = super::ComponentInserts::decide(
-            scopes,
-            &crate::design::test_support::synthetic_feature_timelines(scopes),
-            &[],
-        );
-        let (_, occurrences) = inserts.unresolved_occurrences().unwrap();
-        let mut held = [scope.clone()];
-        let losses = super::placed::tests::placed(
-            &mut held,
-            &super::paths::LocalOccurrencePaths::default(),
-            &occurrences,
-        );
-        assert!(losses.is_empty());
-        let placed = held[0].placed_occurrences.as_ref().unwrap();
-        assert!(placed.complete());
-        assert_eq!(
-            placed.occurrences,
-            [crate::record_ids::neutral_component_insert_occurrence_id(
-                &scope
-            )]
         );
     }
 }

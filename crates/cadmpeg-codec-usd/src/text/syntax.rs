@@ -5,14 +5,11 @@
 //! composition. Values stay untyped: [`Value`] is the value syntax of §7.1,
 //! and the declared type name beside it gives the type (§7.2).
 
-/// One parsed layer.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct Layer {
     /// Layer metadata items in source order (§4.3).
     pub(crate) metadata: Vec<MetaItem>,
-    /// Root prims in source order.
     pub(crate) prims: Vec<PrimSpec>,
-    /// The `reorder rootPrims` name list, when stated.
     pub(crate) root_order: Option<Vec<String>>,
 }
 
@@ -28,12 +25,10 @@ pub(crate) enum Specifier {
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct PrimSpec {
     pub(crate) specifier: Specifier,
-    /// Dot-joined schema type name, when stated.
     pub(crate) type_name: Option<String>,
     pub(crate) name: String,
     pub(crate) metadata: Vec<MetaItem>,
     pub(crate) body: PrimBody,
-    /// Byte offset of the specifier keyword.
     pub(crate) offset: usize,
 }
 
@@ -43,9 +38,7 @@ pub(crate) struct PrimBody {
     pub(crate) properties: Vec<PropertySpec>,
     pub(crate) children: Vec<PrimSpec>,
     pub(crate) variant_sets: Vec<VariantSet>,
-    /// `reorder nameChildren` lists in source order.
     pub(crate) child_orders: Vec<Vec<String>>,
-    /// `reorder properties` lists in source order.
     pub(crate) property_orders: Vec<Vec<String>>,
 }
 
@@ -56,7 +49,6 @@ pub(crate) struct VariantSet {
     pub(crate) variants: Vec<Variant>,
 }
 
-/// One variant of a variant set.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Variant {
     pub(crate) name: String,
@@ -65,8 +57,6 @@ pub(crate) struct Variant {
 }
 
 impl PrimSpec {
-    /// Visits every metadata list of this prim, its descendants and their
-    /// variants, in source order of each body.
     pub(crate) fn visit_metadata(&self, visit: &mut impl FnMut(&[MetaItem])) {
         visit(&self.metadata);
         self.body.visit_metadata(visit);
@@ -135,7 +125,6 @@ pub(crate) enum Variability {
 /// One attribute statement (§6.2).
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct AttributeSpec {
-    /// The list-op prefix of a `.connect` statement.
     pub(crate) list_op: Option<ListOp>,
     pub(crate) custom: bool,
     pub(crate) variability: Variability,
@@ -147,7 +136,6 @@ pub(crate) struct AttributeSpec {
     pub(crate) offset: usize,
 }
 
-/// The field one attribute statement sets.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum AttributeField {
     /// A declaration with no assignment.
@@ -162,7 +150,6 @@ pub(crate) enum AttributeField {
     Spline(String),
 }
 
-/// The right side of an attribute assignment.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum AttributeValue {
     /// `None`: no default value.
@@ -181,7 +168,6 @@ pub(crate) struct TimeSample {
     pub(crate) value: AttributeValue,
 }
 
-/// A path-valued right side: `None`, one path, or a bracketed list.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum PathList {
     None,
@@ -200,7 +186,6 @@ pub(crate) struct RelationshipSpec {
     pub(crate) offset: usize,
 }
 
-/// The field one relationship statement sets.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum RelationshipField {
     /// A declaration with no assignment.
@@ -217,12 +202,10 @@ pub(crate) enum RelationshipField {
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct MetaItem {
     pub(crate) list_op: Option<ListOp>,
-    /// The key; a bare documentation string has the key `documentation`.
     pub(crate) key: String,
     pub(crate) value: MetaValue,
 }
 
-/// The value of one metadata item.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum MetaValue {
     None,
@@ -263,14 +246,12 @@ pub(crate) struct Dictionary {
     pub(crate) entries: Vec<DictionaryEntry>,
 }
 
-/// One dictionary entry.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct DictionaryEntry {
     pub(crate) key: String,
     pub(crate) value: DictionaryValue,
 }
 
-/// A dictionary entry value: a typed value or a nested dictionary.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum DictionaryValue {
     Typed {
@@ -304,16 +285,12 @@ pub(crate) enum Value {
     Packed(Packed),
 }
 
-/// A list whose elements are numbers or tuples of numbers, held as the
-/// components of each element in order: `width` components per element,
-/// the rows of a matrix in turn.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Packed {
     pub(crate) numbers: Numbers,
     pub(crate) width: usize,
 }
 
-/// The components of a packed list.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Numbers {
     DirectU32(Vec<u32>),
@@ -337,8 +314,6 @@ pub(crate) enum Numbers {
     },
 }
 
-/// The numbers of a list packed so far, as [`Packed`] holds them: the
-/// exact integer of each is kept while every number is an integer literal.
 #[derive(Debug)]
 pub(crate) struct Packing {
     floats: Vec<f64>,
@@ -363,7 +338,6 @@ impl Packing {
         }
     }
 
-    /// The numbers pushed, in order.
     pub(crate) fn into_numbers(self) -> Vec<Number> {
         let integers = self.integers;
         self.floats
@@ -378,7 +352,6 @@ impl Packing {
             .collect()
     }
 
-    /// The packed list of the numbers pushed, `width` per element.
     pub(crate) fn finish(self, width: usize) -> Packed {
         let numbers = match self.integers {
             Some(integers) => Numbers::Literals {

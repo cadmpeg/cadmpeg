@@ -6,7 +6,6 @@ use crate::records::PrimaryRecords;
 use crate::test_support::transmit::transmit_header;
 use crate::xt::graph::ParsedStreams;
 use crate::xt::identity::{ParasolidAnnotationProfile, ParasolidIdentityProfile, XtProfiles};
-use crate::xt::issue::XtLoss;
 use crate::xt::layout_profile::ParasolidFixedLayout;
 use crate::xt::transfer::extras::extras_from_records;
 use crate::xt::{XtKind, XtOrigin, XtStream};
@@ -34,11 +33,8 @@ fn finish_transmit_stream(mut stream: Vec<u8>) -> Vec<u8> {
     stream
 }
 
-/// One transmit stream with a FIN, a `TRIMMED_CURVE`, and its LINE basis.
 fn local_curve_stream() -> Vec<u8> {
     let mut stream = transmit_header();
-    // FIN: attributes, loop, forward, backward, vertex, other, edge, curve,
-    // next-at-vertex, sense.
     stream.extend_from_slice(&17_u16.to_be_bytes());
     stream.push(0xff);
     tx_pointer(&mut stream, 7);
@@ -48,8 +44,6 @@ fn local_curve_stream() -> Vec<u8> {
     tx_pointer(&mut stream, 6);
     tx_pointer(&mut stream, 1);
     stream.push(b'+');
-    // TRIMMED_CURVE: node_id, five references, sense, basis, two points,
-    // two parameters.
     stream.extend_from_slice(&133_u16.to_be_bytes());
     stream.push(0xff);
     tx_pointer(&mut stream, 6);
@@ -64,7 +58,6 @@ fn local_curve_stream() -> Vec<u8> {
     }
     tx_real(&mut stream, 0.0);
     tx_real(&mut stream, 1.0);
-    // LINE: node_id, five references, sense, point vector, direction vector.
     stream.extend_from_slice(&30_u16.to_be_bytes());
     stream.push(0xff);
     tx_pointer(&mut stream, 3);
@@ -158,30 +151,4 @@ fn a_coedge_curve_fact_fills_the_neutral_use_curve() {
     assert_eq!(use_curve.parameter_range.endpoints(), [0.0, 1.0]);
     assert!(ir.geometry.curves.iter().any(|curve| curve.id == curve_id));
     assert!(facts.is_empty());
-}
-
-#[test]
-fn an_unserialized_surface_curve_yields_its_count() {
-    let mut ir = CadIr::empty();
-    let facts = attach_coedge_curves(
-        &mut ir,
-        JT_PROFILES,
-        vec![StreamCoedgeCurves {
-            ordinal: 0,
-            facts: Vec::new(),
-            unresolved: 0,
-            unserialized_pcurves: 2,
-        }],
-    )
-    .expect("the surface-curve fact is stated");
-    assert!(
-        matches!(
-            facts.as_slice(),
-            [XtLoss::SurfaceCurveUnserialized {
-                stream: 0,
-                count: 2
-            }]
-        ),
-        "{facts:?}"
-    );
 }

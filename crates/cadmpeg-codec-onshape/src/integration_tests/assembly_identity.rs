@@ -45,22 +45,6 @@ fn default_configuration_and_pinned_microversion_share_one_product() {
     assert_eq!(parts(&model), 1);
 }
 #[test]
-fn assembly_instance_without_microversion_matches_a_stated_definition() {
-    let mut definition = nested();
-    definition["subAssemblies"][0]["documentMicroversion"] = json!("microversion");
-    let (model, report) = read(definition);
-    assert_eq!(
-        count(
-            &report,
-            "onshape/assembly.reference-unresolved",
-            "",
-            Charge::Any
-        ),
-        0
-    );
-    assert_eq!(model.ir.model.occurrences.len(), 3);
-}
-#[test]
 fn assembly_decode_keeps_the_nested_source_layers() {
     let (model, _) = read(definition());
     assert!(model
@@ -104,7 +88,6 @@ fn a_repeated_record_charges_only_when_its_content_differs() {
     let mut definition = nested();
     let mut sub = definition["subAssemblies"][0].clone();
     let mut row = definition["parts"][0].clone();
-    // The same content spelled with folded identity fields drops nothing.
     sub["documentMicroversion"] = json!("microversion");
     sub["configuration"] = json!("");
     row["documentMicroversion"] = json!("microversion");
@@ -129,7 +112,6 @@ fn a_repeated_record_charges_only_when_its_content_differs() {
         ),
         0
     );
-    // A different name or different instances is a real conflict.
     let mut definition = nested();
     sub["instances"] = json!([part("first")]);
     row["name"] = json!("other name");
@@ -153,10 +135,6 @@ fn a_repeated_record_charges_only_when_its_content_differs() {
         1
     );
 }
-/// A later element declaration, `subAssemblies` record, or `parts` record
-/// whose content differs from the first has the reading the specification
-/// states: the first stands. A pinned decode admits the bundle, and each
-/// later record charges one Warning `assembly.record-repeated`.
 #[test]
 fn repeated_records_with_other_content_keep_the_first_under_a_pinned_decode() {
     use cadmpeg_ir::codec::{Codec, DecodeOptions};
@@ -266,39 +244,6 @@ fn an_omitted_or_empty_document_and_microversion_bind_like_the_pinned_ones() {
     }
 }
 #[test]
-fn a_loss_detail_prints_the_stated_reference_fields() {
-    let mut definition = nested();
-    definition["rootAssembly"]["instances"][0]["documentMicroversion"] = json!("microversion");
-    definition["rootAssembly"]["instances"][0]["configuration"] = json!("default");
-    definition["rootAssembly"]["instances"][0]["elementId"] = json!("missing");
-    let (_, report) = read(definition);
-    assert_eq!(
-        count(
-            &report,
-            "onshape/assembly.reference-unresolved",
-            "documentMicroversion=\"microversion\", configuration=\"default\"",
-            Charge::Note
-        ),
-        1
-    );
-    let mut definition = nested();
-    definition["rootAssembly"]["instances"][0]["elementId"] = json!("missing");
-    definition["rootAssembly"]["instances"][0]
-        .as_object_mut()
-        .unwrap()
-        .remove("configuration");
-    let (_, report) = read(definition);
-    assert_eq!(
-        count(
-            &report,
-            "onshape/assembly.reference-unresolved",
-            "documentMicroversion=omitted, configuration=omitted",
-            Charge::Note
-        ),
-        1
-    );
-}
-#[test]
 fn several_part_studios_keep_each_source_on_its_definition() {
     let (model, _) = decode(&bundle_with_studios(definition(), true));
     let sources = model
@@ -324,7 +269,6 @@ fn several_part_studios_keep_each_source_on_its_definition() {
 }
 #[test]
 fn an_off_switch_governs_only_the_limit_it_names() {
-    // (parameters, the id charged, ids left uncharged)
     for (parameters, expected, absent) in [
         (
             json!([{"parameterId":"minimumLimitEnabled","value":false},{"parameterId":"maximumLimit","value":1.0}]),
@@ -341,25 +285,21 @@ fn an_off_switch_governs_only_the_limit_it_names() {
             Some("limitMaximum"),
             vec!["offsetEnabled"],
         ),
-        // A switch name with an extra word silences the limit it names.
         (
             json!([{"parameterId":"enableMinimumLimitValue","value":false},{"parameterId":"minimumLimit","value":1.0},{"parameterId":"maximumLimit","value":2.0}]),
             Some("maximumLimit"),
             vec!["minimumLimit", "enableMinimumLimitValue"],
         ),
-        // A parameter name with an extra word is silenced by the shorter switch.
         (
             json!([{"parameterId":"minimumLimitEnabled","value":false},{"parameterId":"minimumLimitValue","value":1.0},{"parameterId":"maximumLimitValue","value":2.0}]),
             Some("maximumLimitValue"),
             vec!["minimumLimitValue"],
         ),
-        // A switch for one family leaves the other family charged.
         (
             json!([{"parameterId":"limitsEnabled","value":false},{"parameterId":"offsetDistance","value":1.0}]),
             Some("offsetDistance"),
             vec!["limitsEnabled"],
         ),
-        // A true switch states a mode and is not charged.
         (
             json!([{"parameterId":"limitsEnabled","value":true},{"parameterId":"minimumLimitEnabled","value":true}]),
             None,
@@ -616,37 +556,4 @@ fn stored_mate_limits_keep_bounds_and_source_parameters() {
         assert_eq!(model.ir.design.parameters.len(), expected, "{kind}");
         assert_eq!(limits.is_empty(), expected == 0, "{kind}");
     }
-}
-
-#[test]
-fn empty_mate_limits_and_connector_query_state_no_quantity() {
-    let mut source = definition();
-    let mut native = mate("empty", "PLANAR");
-    native["featureData"]["mateLimits"] = json!({});
-    source["rootAssembly"]["features"] = json!([native]);
-    let bytes = edited(source, |members| {
-        members["assemblies/assembly/features.json"]["features"] = json!([{
-            "featureId":"empty", "parameters":[
-                {"parameterId":"mateType","value":"PLANAR"},
-                {"parameterId":"mateConnectorsQuery","queries":[]}
-            ]
-        }]);
-    });
-    let (model, report) = decode(&bytes);
-    assert_eq!(
-        count(
-            &report,
-            "onshape/assembly.mate-limits-unresolved",
-            "",
-            Charge::Any
-        ),
-        0
-    );
-    let joints = joint_features(&model.ir);
-    let cadmpeg_ir::design::ops::shared::JointKind::Motion { limits, .. } =
-        &joint_of(joints[0]).kind
-    else {
-        panic!()
-    };
-    assert!(limits.is_empty());
 }

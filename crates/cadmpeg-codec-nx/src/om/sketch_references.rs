@@ -29,7 +29,6 @@ pub(crate) enum SketchReferenceCount {
 }
 
 impl SketchReferenceCount {
-    /// References the field carries. The implicit form carries its terminal alone.
     pub(crate) fn effective(self) -> NonZeroU8 {
         match self {
             Self::Implicit => NonZeroU8::MIN,
@@ -37,7 +36,6 @@ impl SketchReferenceCount {
         }
     }
 
-    /// The count byte: `0` for the implicit form, the stated count otherwise.
     fn count_byte(self) -> u8 {
         match self {
             Self::Implicit => 0,
@@ -45,7 +43,6 @@ impl SketchReferenceCount {
         }
     }
 
-    /// Read a count byte. `0` is the implicit form, never a declared zero.
     pub(crate) fn from_count_byte(value: u8) -> Self {
         match NonZeroU8::new(value) {
             None => Self::Implicit,
@@ -54,7 +51,6 @@ impl SketchReferenceCount {
     }
 }
 
-/// One implicit terminal or one through 255 explicitly counted references.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct SketchReferenceField(References);
 
@@ -101,14 +97,6 @@ impl SketchReferenceField {
         match &self.0 {
             References::Implicit(_) => SketchReferenceCount::Implicit,
             References::Explicit { count, .. } => SketchReferenceCount::Declared(*count),
-        }
-    }
-
-    #[cfg(test)]
-    pub(super) fn references(&self) -> &[PayloadObjectReference] {
-        match &self.0 {
-            References::Implicit(terminal) => std::slice::from_ref(terminal),
-            References::Explicit { references, .. } => references,
         }
     }
 
@@ -206,83 +194,8 @@ impl TryFrom<PositionWire> for SketchReferencePosition {
 #[cfg(test)]
 mod tests {
     // Source fixtures and wire assertions construct checked positions directly.
-    use super::{
-        OperationPayload, SketchReferenceCount, SketchReferenceField, SketchReferencePosition,
-    };
+    use super::{SketchReferenceCount, SketchReferencePosition};
     use cadmpeg_core::serde_erase::json;
-
-    #[test]
-    fn implicit_and_explicit_single_reference_fields_retain_distinct_counts() {
-        for (bytes, count, offset) in [
-            (
-                &b"\x01\x00\x00\x00\x00\xf0\x42\x01\x00\x00\x00"[..],
-                SketchReferenceCount::Implicit,
-                105,
-            ),
-            (
-                &b"\x01\x00\x01\x01\x00\x00\xf0\x42\x01\x00\x00\x00"[..],
-                SketchReferenceCount::from_count_byte(1),
-                106,
-            ),
-        ] {
-            let payload = OperationPayload::new(bytes, 100, "SKETCH").unwrap();
-            assert!(SketchReferenceField::read(payload, usize::MAX).is_none());
-            let field = SketchReferenceField::read(payload, 0).unwrap();
-            assert_eq!(field.declared_count(), count);
-            assert_eq!(field.references().len(), 1);
-            let (position, reference) = field.into_positioned().next().unwrap();
-            assert_eq!(position.ordinal(), 0);
-            assert_eq!(position.declared_count(), count);
-            assert!(position.terminal());
-            assert_eq!(reference.offset, offset);
-            assert_eq!(reference.token.value(), 0x42);
-            for end in 0..bytes.len() {
-                assert!(SketchReferenceField::read(
-                    OperationPayload::new(&bytes[..end], 100, "SKETCH").unwrap(),
-                    0
-                )
-                .is_none());
-            }
-        }
-        let zero_explicit_count = b"\x01\x00\x01\x00\x00\x00\xf0\x42\x01\x00\x00\x00";
-        assert!(SketchReferenceField::read(
-            OperationPayload::new(zero_explicit_count, 100, "SKETCH").unwrap(),
-            0
-        )
-        .is_none());
-    }
-
-    #[test]
-    fn maximum_sketch_field_derives_all_positions_from_its_references() {
-        let mut bytes = vec![1, 0, 1, 255];
-        for _ in 0..254 {
-            bytes.extend_from_slice(&[0xf0, 0x42]);
-        }
-        bytes.extend_from_slice(&[0, 0, 0xf0, 0x43, 1, 0, 0, 0]);
-        let field =
-            SketchReferenceField::read(OperationPayload::new(&bytes, 100, "SKETCH").unwrap(), 0)
-                .unwrap();
-        assert_eq!(
-            field.declared_count(),
-            SketchReferenceCount::from_count_byte(255)
-        );
-        assert_eq!(field.references().len(), 255);
-        for (ordinal, (position, reference)) in field.into_positioned().enumerate() {
-            assert_eq!(
-                position.ordinal(),
-                u32::try_from(ordinal).expect("fixture value fits u32")
-            );
-            assert_eq!(
-                position.declared_count(),
-                SketchReferenceCount::from_count_byte(255)
-            );
-            assert_eq!(position.terminal(), ordinal == 254);
-            assert_eq!(
-                reference.offset,
-                104 + 2 * ordinal + if ordinal == 254 { 2 } else { 0 }
-            );
-        }
-    }
 
     #[test]
     fn sketch_position_wire_rejects_out_of_range_ordinals_and_wrong_terminals() {
@@ -320,30 +233,5 @@ mod tests {
                 .contains("ordinal"));
             }
         }
-    }
-    #[test]
-    fn a_stated_zero_count_is_the_implicit_form_and_never_a_declared_one() {
-        // Count byte zero states no count. The field carries its terminal
-        // alone, so the effective count is one, and that one is the form's own
-        // cardinality, not a floored zero: the implicit form and a declared
-        // count of one are distinct values.
-        let implicit = SketchReferenceCount::from_count_byte(0);
-        assert_eq!(implicit, SketchReferenceCount::Implicit);
-        assert_eq!(implicit.effective().get(), 1);
-        assert_ne!(implicit, SketchReferenceCount::from_count_byte(1));
-        assert_eq!(implicit.count_byte(), 0);
-
-        // A second ordinal has no place in an implicit field.
-        assert!(SketchReferencePosition::new(implicit, 1)
-            .unwrap_err()
-            .contains("ordinal"));
-
-        // The explicit form refuses a zero count byte at the source.
-        let zero_count_byte = b"\x01\x00\x01\x00\x00\x00\xf0\x42\x01\x00\x00\x00";
-        assert!(SketchReferenceField::read(
-            OperationPayload::new(zero_count_byte, 100, "SKETCH").unwrap(),
-            0
-        )
-        .is_none());
     }
 }

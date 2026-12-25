@@ -33,9 +33,6 @@ pub(crate) const MESH_TESSELLATE_TYPE_GUID: &str = "86133A9B-B604-4283-B9BA-C5D3
 pub(crate) const SURFACE_STITCH_TYPE_GUID: &str = "16722593-7399-4963-9EB3-656FE1949577";
 pub(crate) const EXTRUDE_TYPE_GUID: &str = "DD405BC2-D673-44F0-8833-5CB2A1C186C7";
 const EXTRUDE_TYPE_VERSION: u32 = 8;
-/// The `BoxPrimitive`, `CylinderPrimitive`, `SpherePrimitive`,
-/// `TorusPrimitive`, `CoilPrimitive`, and `Pipe` scopes, which name the bodies
-/// that they consume in their consumed-node run alone.
 const RUN_CONSUMER_TYPE_GUIDS: [&str; 6] = [
     "F193B033-8CB7-4CC9-B18E-D1E06A07D72E",
     "6AA4C36C-52A2-48D2-A062-69FE123B84D1",
@@ -46,8 +43,6 @@ const RUN_CONSUMER_TYPE_GUIDS: [&str; 6] = [
 ];
 pub(super) const OPERAND_GROUP_TYPE_GUID: &str = "2CA5A1CD-C99B-4C9B-91AF-57989148E841";
 const BOUNDARY_FILL_TYPE_GUID: &str = "49004167-470D-4892-B50E-5C589B1486D2";
-/// The paste and body-to-component objects, each of which owns a `Base
-/// Feature` scope.
 const BODY_PLACEMENT_TYPE_GUIDS: [&str; 2] = [PASTE_BODIES_TYPE_GUID, BODY_TO_COMPONENT_TYPE_GUID];
 const BASE_FEATURE_TYPE_GUID: &str = "D7015B81-AB4D-4C89-BED7-AA4411E1964A";
 const LOCAL_REFERENCE_LEN: usize = 11;
@@ -73,9 +68,6 @@ pub(super) fn consumed_body_entities(
     Ok(consumed)
 }
 
-/// Record on each `Extrude` scope the bodies whose hidden browser nodes it
-/// names as consumed and whose body-map pairs name it as a consumer. Give the
-/// loss of each history-only body whose consumer is assumed.
 pub(crate) fn mark_join_consumed_bodies(
     scan: &ContainerScan,
     bindings: &[DesignBodyBinding],
@@ -155,8 +147,6 @@ pub(crate) fn mark_join_consumed_bodies(
     Ok(losses)
 }
 
-/// The loss of the body `entity` that is assumed to end at the first of
-/// `scopes`, each with the item at which it stands.
 fn assumed_end(stream: &str, entity: u64, scopes: &BTreeMap<u64, Option<u64>>) -> LossNote {
     let scopes = scopes
         .iter()
@@ -171,7 +161,6 @@ fn assumed_end(stream: &str, entity: u64, scopes: &BTreeMap<u64, Option<u64>>) -
     ))
 }
 
-/// One hidden browser node that a consuming scope selects.
 #[derive(Clone, Copy)]
 struct ConsumedNode {
     /// Entity of the consuming scope.
@@ -373,7 +362,6 @@ fn consumed_nodes(
         });
     consumed.extend(ended);
     let items = removal_items(bytes, meta, &frames, &timeline);
-    // A removal scope with an owner stands where its owner stands.
     for named in &mut consumed {
         named.item = named.item.filter(|_| !items.contains_key(&named.scope));
     }
@@ -426,8 +414,6 @@ fn consumed_nodes(
     Ok(with_creating_items(consumed))
 }
 
-/// The `RemoveBody` scopes that no timeline lists and whose owner stands at a
-/// timeline item of its own ([`removal_items`]), or is linked to one.
 pub(super) fn removals_of_listed_items(
     bytes: &[u8],
     meta: &MetaStream,
@@ -449,8 +435,6 @@ pub(super) fn removals_of_listed_items(
         .collect())
 }
 
-/// The item of the `timeline` to which the document links each scope that is
-/// none of its items.
 fn linking_items(
     bytes: &[u8],
     meta: &MetaStream,
@@ -469,7 +453,6 @@ fn linking_items(
         .collect())
 }
 
-/// The records that the timelines of the stream list.
 fn timeline_records(
     bytes: &[u8],
     meta: &MetaStream,
@@ -483,7 +466,6 @@ fn timeline_records(
     .collect()
 }
 
-/// `consumed`, and each node again for the item at which its scope stands.
 fn with_creating_items(mut consumed: Vec<ConsumedNode>) -> Vec<ConsumedNode> {
     let created = consumed
         .iter()
@@ -501,9 +483,6 @@ fn with_creating_items(mut consumed: Vec<ConsumedNode>) -> Vec<ConsumedNode> {
     consumed
 }
 
-/// The `stitches` that made no body: a suppressed, rolled-back, or failed
-/// `SurfaceStitch` keeps its body runs, and no body map pairs the bodies of its
-/// `created` nodes.
 fn idle_stitches(
     root: View<'_>,
     meta: &MetaStream,
@@ -628,7 +607,6 @@ fn removal_items(
         .collect()
 }
 
-/// The browser nodes of the bodies that a scope creates and consumes.
 struct BodyRuns {
     created: Vec<u64>,
     consumed: Vec<u64>,
@@ -658,8 +636,6 @@ fn body_runs(record: &[u8], nodes: &HashSet<u64>, groups: &HashSet<u64>) -> Opti
     runs.next().filter(|_| runs.next().is_none())
 }
 
-/// Whether the counted ordered-reference table of a scope follows the counted
-/// GUID that ends at `guid_end`.
 fn reference_table_follows(record: &[u8], guid_end: usize) -> bool {
     [TABLE_ZERO_RUN, TYPED_TABLE_ZERO_RUN]
         .into_iter()
@@ -682,8 +658,6 @@ fn reference_table_follows(record: &[u8], guid_end: usize) -> bool {
         })
 }
 
-/// The counted run of local references to `members` that ends at `end`, and
-/// the offset of its count.
 fn reference_run_before(
     record: &[u8],
     end: usize,
@@ -724,7 +698,6 @@ fn browser_node(
     })
 }
 
-/// A join or cut `Extrude` scope prologue whose result operation is join.
 fn is_join_extrude(bytes: &[u8], frame: PrimaryRecordFrame) -> bool {
     let Some(record) = bytes.get(frame.start..frame.member_end) else {
         return false;
@@ -757,8 +730,6 @@ pub(super) fn entities_of(meta: &MetaStream, selected: impl Fn(&str) -> bool) ->
         .collect()
 }
 
-/// The scope among `owners` that owns a selection record: the record ends
-/// with a local reference to it, in the plain or the inline-typed spelling.
 fn owner(bytes: &[u8], frame: PrimaryRecordFrame, owners: &HashSet<u64>) -> Option<u64> {
     [LOCAL_REFERENCE_LEN, TYPED_LOCAL_REFERENCE_LEN]
         .into_iter()
@@ -772,8 +743,6 @@ fn owner(bytes: &[u8], frame: PrimaryRecordFrame, owners: &HashSet<u64>) -> Opti
         })
 }
 
-/// The references of a browser node: its hidden flag, its body entity, and
-/// the creating scope that it names next.
 pub(super) struct NodeReferences {
     hidden: bool,
     pub(super) entity: u64,

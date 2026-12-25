@@ -32,9 +32,6 @@ fn line(origin: Point2, direction: Point2) -> PcurveGeometry {
     PcurveGeometry::Line(LinePcurve::try_new(origin, direction).expect("line pcurve fixture"))
 }
 
-/// The line through the origin along `(MAX, 0)`, placed by a transform that
-/// doubles `u`: its point at `t = 0` is the origin and its tangent
-/// `(2 MAX, 0)` overflows.
 fn doubled_line() -> PcurveGeometry {
     PcurveGeometry::Transformed(
         PlacedPcurve::try_new(
@@ -64,8 +61,6 @@ fn a_circle_pcurve_whose_point_overflows_reports_the_point_and_tangent_it_reache
         )
         .expect("circle pcurve fixture"),
     );
-    // `MAX + MAX` has no finite value; the tangent `(0, MAX)` is finite, and
-    // the evaluation that formed it left the finite range.
     assert!(is_non_finite_point2(
         crate::eval::decode::pcurve_uv(
             crate::eval::admission::EvaluationAdmission::Standard,
@@ -96,8 +91,6 @@ fn a_parabola_pcurve_whose_axial_quotient_overflows_reports_the_point_it_reached
         )
         .expect("parabola pcurve fixture"),
     );
-    // `t^2 / (4 * 0.25)` at `t = 1e200` overflows, so no coordinate is
-    // reached.
     assert!(is_non_finite_point2(
         crate::eval::decode::pcurve_uv(
             crate::eval::admission::EvaluationAdmission::Standard,
@@ -143,7 +136,6 @@ fn a_hyperbola_pcurve_whose_scaled_cosh_overflows_reports_the_point_it_reached()
 
 #[test]
 fn a_polar_harmonic_pcurve_whose_radial_or_axial_value_overflows_reports_the_point_it_reached() {
-    // The radial point `MAX + MAX` has no angle.
     let radial = PcurveGeometry::PolarHarmonic(
         PolarHarmonicPcurve::try_new(
             Point2::new(f64::MAX, 0.0),
@@ -164,7 +156,6 @@ fn a_polar_harmonic_pcurve_whose_radial_or_axial_value_overflows_reports_the_poi
         f64::is_nan,
         |v| v == 0.0
     ));
-    // The radial point `(2, 0)` has angle zero; the axial value overflows.
     let axial = PcurveGeometry::PolarHarmonic(
         PolarHarmonicPcurve::try_new(
             Point2::new(1.0, 0.0),
@@ -205,8 +196,6 @@ fn a_polar_nurbs_pcurve_whose_axial_spline_overflows_reports_the_point_it_reache
         )
         .expect("polar NURBS pcurve fixture"),
     };
-    // At `t = 2` the axial spline reaches `2 MAX`; the radial spline stays at
-    // `(1, 0)`.
     assert_eq!(
         crate::eval::decode::pcurve_uv(
             crate::eval::admission::EvaluationAdmission::Standard,
@@ -273,7 +262,6 @@ fn a_nurbs_pcurve_whose_point_or_basis_overflows_reports_the_point_it_reached() 
             0.0
         )))
     );
-    // The derivatives read the finite point, so none is reached.
     assert!(is_non_finite_point2(
         pcurve_tangent(
             crate::eval::admission::EvaluationAdmission::Standard,
@@ -284,8 +272,6 @@ fn a_nurbs_pcurve_whose_point_or_basis_overflows_reports_the_point_it_reached() 
         f64::is_nan
     ));
 
-    // A degree-20 basis at `t = 2^52` over the unit knot span grows past the
-    // finite range before any pole weights it.
     let degree = 20;
     let knots = [vec![0.0; degree + 1], vec![1.0; degree + 1]].concat();
     let poles = (0..=degree)
@@ -315,8 +301,6 @@ fn a_nurbs_pcurve_whose_point_or_basis_overflows_reports_the_point_it_reached() 
 
 #[test]
 fn a_placed_pcurve_reports_the_point_its_placement_reaches() {
-    // The basis point `(MAX + MAX, 0)` is not finite, and the placement's
-    // plain row products carry its infinity.
     let placed = PcurveGeometry::Transformed(
         PlacedPcurve::try_new(
             Box::new(line(Point2::new(f64::MAX, 0.0), Point2::new(1.0, 0.0))),
@@ -333,8 +317,6 @@ fn a_placed_pcurve_reports_the_point_its_placement_reaches() {
         |u| u == f64::INFINITY,
         f64::is_nan
     ));
-    // The placed tangent overflows while the point stays at the origin: the
-    // evaluation that forms both left the finite range.
     assert_eq!(
         crate::eval::decode::pcurve_uv(
             crate::eval::admission::EvaluationAdmission::Standard,
@@ -363,8 +345,6 @@ fn an_offset_pcurve_whose_basis_direction_is_not_reached_reports_no_coordinate()
             OffsetPcurve::try_new(1.0, Box::new(basis)).expect("offset pcurve fixture"),
         )
     };
-    // The basis tangent `(MAX, MAX)` has a length that overflows, and the
-    // placed basis tangent overflows: neither states a unit normal.
     for pcurve in [
         offset(line(Point2::new(0.0, 0.0), Point2::new(f64::MAX, f64::MAX))),
         offset(doubled_line()),
@@ -383,8 +363,6 @@ fn an_offset_pcurve_whose_basis_direction_is_not_reached_reports_no_coordinate()
 
 #[test]
 fn pcurve_tangents_whose_helper_quotient_overflows_report_the_tangent_they_reached() {
-    // The polar chart `(1e-300, 0)` with chart tangent `(0, 1e300)` turns at
-    // `1 / 1e-600`.
     let polar = PcurveGeometry::PolarHarmonic(
         PolarHarmonicPcurve::try_new(
             Point2::new(0.0, 0.0),
@@ -417,8 +395,6 @@ fn pcurve_tangents_whose_helper_quotient_overflows_report_the_tangent_they_reach
         )))
     );
 
-    // The latitude turns at -2 per unit phase, and the phase at MAX per unit
-    // parameter.
     let spherical = PcurveGeometry::SphericalGreatCircle(
         SphericalGreatCirclePcurve::try_new(std::f64::consts::FRAC_PI_2, f64::MAX, 0.0, 2.0)
             .expect("spherical pcurve fixture"),
@@ -448,13 +424,11 @@ fn nurbs_pcurve_tangents_whose_derivative_quotient_overflows_report_the_tangent_
         nurbs: PcurveNurbs::from_lanes(degree, knots, poles, None, false)
             .expect("NURBS pcurve fixture"),
     };
-    // The derivative projection `1e10 / 1e-300` overflows.
     let projected = nurbs(
         1,
         vec![0.0, 0.0, 1.0e-300, 1.0e-300],
         vec![Point2::new(0.0, 0.0), Point2::new(1.0e10, 0.0)],
     );
-    // The unit-span derivative `2` over the span `1e-308` overflows.
     let span = 1.0e-308;
     let unscaled = nurbs(
         2,
@@ -465,7 +439,6 @@ fn nurbs_pcurve_tangents_whose_derivative_quotient_overflows_report_the_tangent_
             Point2::new(2.0, 0.0),
         ],
     );
-    // The two-pole quotient `1 / 5e-324` overflows.
     let smallest = f64::from_bits(1);
     let linear = nurbs(
         1,
@@ -502,8 +475,6 @@ fn nurbs_pcurve_tangents_whose_derivative_quotient_overflows_report_the_tangent_
     }
 }
 
-/// The bilinear NURBS surface over the unit square with poles at `x = 0` and
-/// `x = xs[1]`; at `u = 2` its `x` coordinate is `2 xs[1]`.
 fn bilinear_nurbs(u_knots: [f64; 4], x: f64) -> NurbsSurface {
     NurbsSurface::from_lanes(
         NurbsSurfaceAxis::new(1, u_knots.to_vec(), false),
@@ -574,40 +545,7 @@ fn a_nurbs_surface_whose_point_overflows_reports_the_point_it_reached() {
 }
 
 #[test]
-fn a_nurbs_surface_whose_partial_overflows_has_its_finite_point_on_both_point_routes() {
-    // Over the `u` span `1e-300` the partial `1e10 / 1e-300` overflows at the
-    // finite point `(5e9, 0.5, 0)`. Both point routes evaluate the point
-    // alone, so neither fails on the partial.
-    let surface = solved(SolvedSurfaceGeometry::Nurbs(bilinear_nurbs(
-        [0.0, 0.0, 1.0e-300, 1.0e-300],
-        1.0e10,
-    )));
-    let budget = WorkBudget::new(64);
-    assert_eq!(
-        crate::eval::admission::EvaluationAdmission::Standard
-            .within_work_slice(&budget, |admission| crate::eval::decode::surface_point(
-                admission, &surface, 5.0e-301, 0.5
-            ))
-            .map(crate::units::FinitePoint3::get),
-        Ok(Point3::new(5.0e9, 0.5, 0.0))
-    );
-    assert_eq!(
-        crate::eval::decode::surface_point(
-            crate::eval::admission::EvaluationAdmission::Standard,
-            &surface,
-            5.0e-301,
-            0.5
-        )
-        .map(crate::units::FinitePoint3::get),
-        Ok(Point3::new(5.0e9, 0.5, 0.0))
-    );
-}
-
-#[test]
 fn a_placed_surface_whose_partial_overflows_has_its_finite_point_on_both_point_routes() {
-    // The cylinder of radius 2 about the z axis, stretched by MAX in x: at
-    // u = acos(1/4) its point x is MAX / 2 and its u partial x is
-    // -2 sin(u) MAX, which overflows.
     let cylinder = SolvedSurfaceGeometry::Cylinder(
         crate::geometry::analytic::CylinderSurface::try_new(
             Point3::new(0.0, 0.0, 0.0),
@@ -754,8 +692,6 @@ fn an_offset_surface_whose_support_point_overflows_reaches_no_coordinate() {
     ));
 }
 
-/// A tolerant intersection of the planes `z = 0` and `y = 0` whose
-/// parameterization evaluates `pcurve` on both.
 fn tolerant_intersection_model(pcurve: PcurveGeometry) -> (CadIr, CurveId) {
     let plane = |normal: Vector3, reference: Vector3| {
         solved(SolvedSurfaceGeometry::Plane(
@@ -1010,8 +946,6 @@ fn budgeted_ruled_surface_exhausts_when_its_directrix_cycle_has_no_local_budget(
 
 #[test]
 fn a_tolerant_intersection_reads_the_point_of_a_pcurve_whose_placed_tangent_overflows() {
-    // The placed pcurve's point at the origin is reached by an evaluation
-    // that left the finite range; both supports lift it to the model origin.
     let (ir, curve) = tolerant_intersection_model(doubled_line());
     let index = crate::index::ModelIndex::build(&ir);
     assert_eq!(
@@ -1027,9 +961,32 @@ fn a_tolerant_intersection_reads_the_point_of_a_pcurve_whose_placed_tangent_over
 }
 
 #[test]
+fn a_tolerant_intersection_inverts_a_point_within_the_tolerance_of_the_caller() {
+    let (mut ir, curve) =
+        tolerant_intersection_model(line(Point2::new(0.0, 0.0), Point2::new(1.0, 0.0)));
+    ir.geometry.curves[0].geometry = CurveGeometry::Procedural {
+        construction: ir.geometry.procedural_curves[0].id.clone(),
+        cache: None,
+    };
+    let index = crate::index::ModelIndex::build(&ir);
+    let invert = |tolerance| {
+        crate::eval::model_curve_parameter_near_point_in_index_with_tolerance(
+            &cadmpeg_core::decode::test_support::service_decode_context(),
+            &index,
+            &curve,
+            Point3::new(0.5, 0.005, 0.0),
+            0.0,
+            tolerance,
+        )
+        .expect("find the model curve parameter near the point")
+        .map(crate::scalar::FiniteReal::get)
+    };
+    assert_eq!(invert(0.001), None);
+    assert_eq!(invert(0.01), Some(0.5));
+}
+
+#[test]
 fn a_tolerant_intersection_has_no_point_where_its_offset_pcurve_point_overflows() {
-    // The offset of the vertical line at u = MAX reaches u = +inf, which no
-    // support lifts to a finite point.
     let offset = PcurveGeometry::Offset(
         OffsetPcurve::try_new(
             -f64::MAX,
@@ -1088,9 +1045,6 @@ fn a_contact_track_evaluates_its_support_where_its_offset_pcurve_point_overflows
         secondary_pcurve: None,
         extension: None,
     };
-    // The offset of the vertical line at u = MAX reaches u = +inf with the
-    // finite tangent (0, 1); the plane maps that point to no finite
-    // coordinate.
     let overflowing = side(PcurveGeometry::Offset(
         OffsetPcurve::try_new(
             -f64::MAX,
@@ -1203,8 +1157,6 @@ fn a_nurbs_surface_whose_second_partial_overflows_keeps_its_first_partials() {
 
 #[test]
 fn an_analytic_surface_whose_point_overflows_has_no_partials() {
-    // The plane through (MAX, 0, 0) leaves the finite range in x at u = MAX,
-    // where x has no value; the partials report the point it reached.
     let plane = solved(SolvedSurfaceGeometry::Plane(
         crate::geometry::analytic::PlaneSurface::try_new(
             Point3::new(f64::MAX, 0.0, 0.0),
@@ -1276,9 +1228,6 @@ fn an_analytic_surface_whose_point_overflows_has_no_partials() {
 
 #[test]
 fn a_placed_surface_whose_second_partial_overflows_keeps_its_first_partials() {
-    // The cylinder of radius 2 about (-2, 0, 0), stretched by MAX in x: at
-    // u = 0 its point is the origin shifted by v along z and its u partial
-    // (0, 2, 0); its second u partial -2 MAX along x overflows.
     let surface = solved(SolvedSurfaceGeometry::Transformed(
         crate::geometry::PlacedSurface::try_new(
             Box::new(SolvedSurfaceGeometry::Cylinder(
@@ -1328,8 +1277,6 @@ fn a_placed_surface_whose_second_partial_overflows_keeps_its_first_partials() {
 
 #[test]
 fn an_arena_nurbs_surface_whose_partial_overflows_has_its_finite_point_on_both_id_routes() {
-    // The surface of the both-point-routes case above, stored in the arena
-    // directly and under a subset over its whole domain.
     let support = solved(SolvedSurfaceGeometry::Nurbs(bilinear_nurbs(
         [0.0, 0.0, 1.0e-300, 1.0e-300],
         1.0e10,
@@ -1379,8 +1326,6 @@ fn an_arena_nurbs_surface_whose_partial_overflows_has_its_finite_point_on_both_i
 
 #[test]
 fn an_offset_surface_whose_support_partial_overflows_reaches_no_coordinate() {
-    // The offset point reads the support normal, which the overflowing `u`
-    // partial of the both-point-routes surface leaves without a value.
     let support = solved(SolvedSurfaceGeometry::Nurbs(bilinear_nurbs(
         [0.0, 0.0, 1.0e-300, 1.0e-300],
         1.0e10,

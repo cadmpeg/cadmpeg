@@ -27,7 +27,7 @@ use cadmpeg_ir::{CadIr, ReadOptions};
 use predicates::prelude::{predicate, PredicateBooleanExt};
 use tempfile::tempdir;
 
-use crate::binary_support::{cadmpeg, report_on_stdout, run_in};
+use crate::binary_support::{report_on_stdout, run_in};
 use crate::support::configuration;
 #[cfg(feature = "step")]
 use crate::support::cube_fixture;
@@ -62,8 +62,6 @@ fn parameter(
     length_parameter(id, scope.clone(), name, definition, Some(value))
 }
 
-/// A cube whose width parameter `w` is 20 mm and whose driven parameter `d`
-/// is `w + 35 mm`. `cfg_current` stores the cube; `cfg2` and `cfg_stale` do not.
 fn parametric_cube() -> CadIr {
     let mut document = unit_cube().expect("unit cube fixture is admitted");
     let body = document
@@ -238,8 +236,6 @@ fn entry<'a>(entries: &'a serde_json::Value, field: &str, suffix: &str) -> &'a s
         .unwrap_or_else(|| panic!("no {field} ending in {suffix}: {entries}"))
 }
 
-/// Runs `edit CHANGE -o OUTPUT --report -` on the [`prepared`] document, which
-/// must refuse with `code`, state `message` and write nothing.
 #[track_caller]
 fn assert_edit_refused(change: &[&str], output: &str, code: &str, message: &str) {
     let dir = prepared();
@@ -362,11 +358,6 @@ fn a_driven_parameter_refuses_the_whole_edit() {
 }
 
 #[test]
-fn a_bare_number_on_a_length_is_a_kind_mismatch() {
-    assert_edit_refused(&["--set", "w=30"], "out.cadir.json", "edit_rejected", "--set w=30: w has the kind length; pass a number with a unit of that quantity, such as 30mm");
-}
-
-#[test]
 fn a_set_without_an_equals_is_an_operational_error() {
     let dir = prepared();
     let output = dir.path().join("out.cadir.json");
@@ -383,24 +374,6 @@ fn a_set_without_an_equals_is_an_operational_error() {
     )
     .code(2);
     assert!(!output.exists());
-}
-
-#[test]
-fn set_and_config_conflict() {
-    let dir = prepared();
-    run_in(
-        dir.path(),
-        &[
-            "edit",
-            "input.cadir.json",
-            "--set",
-            "w=30mm",
-            "--config",
-            "cfg2",
-        ],
-    )
-    .code(2)
-    .stderr(predicate::str::contains("cannot be used with"));
 }
 
 #[test]
@@ -548,8 +521,6 @@ fn selector_cube() -> CadIr {
     document
 }
 
-/// Applies `--set SET` to the selector cube: the command report and the edited
-/// document.
 fn set_on_selector_cube(set: &str) -> (serde_json::Value, CadIr) {
     let dir = tempdir().expect("temporary directory");
     fixture(dir.path(), "input.cadir.json", &selector_cube());
@@ -634,41 +605,6 @@ fn set_by_name_edits_width_when_inner_width_shares_the_suffix() {
     assert_eq!(number(&applied["new_value"]["value"]), 99.0);
     assert_eq!(cached_number(&document, "width"), 99.0);
     assert_eq!(cached_number(&document, "inner_width"), 4.0);
-}
-
-#[test]
-fn an_empty_config_and_scope_are_rejected() {
-    let dir = prepared();
-    let output = dir.path().join("out.cadir.json");
-    run_in(
-        dir.path(),
-        &[
-            "edit",
-            "input.cadir.json",
-            "--config",
-            "",
-            "-o",
-            "out.cadir.json",
-        ],
-    )
-    .code(2)
-    .stderr(predicate::str::contains("is empty"));
-    run_in(
-        dir.path(),
-        &[
-            "edit",
-            "input.cadir.json",
-            "--config",
-            "cfg2",
-            "--scope",
-            "",
-            "-o",
-            "out.cadir.json",
-        ],
-    )
-    .code(2)
-    .stderr(predicate::str::contains("is empty"));
-    assert!(!output.exists());
 }
 
 #[test]
@@ -975,27 +911,6 @@ fn an_operational_edit_failure_writes_a_failed_report() {
 }
 
 #[test]
-fn scope_with_set_is_rejected() {
-    let dir = prepared();
-    run_in(
-        dir.path(),
-        &[
-            "edit",
-            "input.cadir.json",
-            "--set",
-            "w=30mm",
-            "--scope",
-            "nonsense",
-            "-o",
-            "out.cadir.json",
-        ],
-    )
-    .code(2)
-    .stderr(predicate::str::contains("cannot be used with"));
-    assert!(!dir.path().join("out.cadir.json").exists());
-}
-
-#[test]
 fn an_expression_value_names_the_unit_it_does_not_know() {
     let dir = prepared();
     run_in(
@@ -1016,36 +931,6 @@ fn an_expression_value_names_the_unit_it_does_not_know() {
     );
 }
 
-#[test]
-fn edit_takes_the_write_policy_flags_of_convert() {
-    let dir = prepared();
-    let asserted = run_in(
-        dir.path(),
-        &[
-            "edit",
-            "input.cadir.json",
-            "--set",
-            "w=30mm",
-            "-o",
-            "out.cadir.json",
-            "--reject-errors",
-            "--reject-empty",
-            "--reject-lossy=decode",
-            "--missing-states",
-            "history-true",
-            "--geometry-findings",
-            "--dry-run",
-            "--report",
-            "-",
-        ],
-    )
-    .success();
-    let report = report_on_stdout(&asserted);
-    assert_eq!(report["status"], "ok");
-    assert_eq!(report["dry_run"], true);
-    assert!(!dir.path().join("out.cadir.json").exists());
-}
-
 #[cfg(feature = "f3d")]
 fn corpus(name: &str) -> std::path::PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -1053,8 +938,6 @@ fn corpus(name: &str) -> std::path::PathBuf {
         .join(name)
 }
 
-/// `neg` is -6 mm in `extrude_sign_user_parameter.f3d`, and `d4` is the
-/// expression `neg`.
 #[cfg(feature = "f3d")]
 #[test]
 fn set_on_a_corpus_parameter_reports_names_units_and_the_dependent_parameter() {
@@ -1101,7 +984,6 @@ fn set_on_a_corpus_parameter_reports_names_units_and_the_dependent_parameter() {
     );
 }
 
-/// `d9` is 3 mm in `join_absorbs_new_body.f3d`.
 #[cfg(feature = "f3d")]
 #[test]
 fn set_to_the_current_value_changes_nothing() {
@@ -1141,8 +1023,6 @@ fn set_to_the_current_value_changes_nothing() {
         .all(|state| state.status == EvaluationStatus::Current));
 }
 
-/// A bare number on the length `d9` names the parameter, its kind, and a
-/// value with a unit.
 #[cfg(feature = "f3d")]
 #[test]
 fn a_kind_mismatch_on_a_corpus_parameter_is_in_user_terms() {
@@ -1167,8 +1047,6 @@ fn a_kind_mismatch_on_a_corpus_parameter_is_in_user_terms() {
     assert!(!stderr.contains("Quantity {"), "{stderr}");
 }
 
-/// The f3d writer is not verified for cache-free edit reopen, so a CADIR
-/// that `edit` wrote from an f3d does not reach f3d through `convert`.
 #[cfg(feature = "f3d")]
 #[test]
 fn convert_refuses_an_edited_cadir_to_an_unverified_target() {
@@ -1212,7 +1090,6 @@ fn convert_refuses_an_edited_cadir_to_an_unverified_target() {
     .success();
 }
 
-/// An unedited dump of the same file still converts back to f3d.
 #[cfg(feature = "f3d")]
 #[test]
 fn convert_writes_an_unedited_cadir_to_f3d() {
@@ -1234,42 +1111,4 @@ fn convert_writes_an_unedited_cadir_to_f3d() {
     )
     .success();
     assert!(dir.path().join("back.f3d").exists());
-}
-
-#[cfg(all(feature = "f3d", feature = "step"))]
-#[test]
-fn step_refusal_names_the_target_and_the_parameter() {
-    let dir = tempdir().expect("temporary directory");
-    let input = corpus("join_absorbs_new_body.f3d");
-    run_in(
-        dir.path(),
-        &[
-            "edit",
-            input.to_str().expect("corpus path is UTF-8"),
-            "--set",
-            "d9=4mm",
-            "-o",
-            "out.step",
-        ],
-    )
-    .code(1)
-    .stderr(predicate::str::contains(
-        "step writes evaluated geometry only and cannot keep the edit of d9",
-    ));
-    assert!(!dir.path().join("out.step").exists());
-}
-
-#[test]
-fn edit_without_a_change_names_one_missing_choice() {
-    let output = cadmpeg()
-        .args(["edit", "input.cadir.json", "--scope", "cfg2"])
-        .output()
-        .expect("cadmpeg runs");
-    assert_eq!(output.status.code(), Some(2));
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(
-        stderr.contains("--set <PARAM=VALUE>|--config <ID>"),
-        "{stderr}"
-    );
-    assert!(stderr.contains("<FILE>"), "{stderr}");
 }

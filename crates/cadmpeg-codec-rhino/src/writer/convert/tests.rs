@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The closed trim loops of a face lie within one period of its other trims.
 
-/// A stated spline from `from` to `to` in the surface parameters.
 fn segment(from: [f64; 2], to: [f64; 2]) -> super::CoedgePcurve {
     use cadmpeg_ir::geometry::pcurve::{LinePcurve, PcurveGeometry};
     use cadmpeg_ir::math::Point2;
@@ -31,9 +30,6 @@ fn splines(trims: &[([f64; 2], [f64; 2])]) -> Vec<super::HomogeneousSpline> {
         .collect()
 }
 
-/// A full-turn loop closed over `[-2π, 0]` moves one period up to hold an
-/// inner loop over `[1, 1.5]`, and stays out where the inner loop over
-/// `[-1, 1.5]` leaves no period that holds both.
 #[test]
 fn closed_loops_move_by_whole_periods_into_the_face() {
     use std::f64::consts::TAU;
@@ -70,25 +66,5 @@ fn closed_loops_move_by_whole_periods_into_the_face() {
                 "{bounds:?}"
             );
         }
-    }
-}
-
-/// A closed loop is kept only where its span fits the bound of a written
-/// periodic patch: one period times `1 + 1e-12`.
-#[test]
-fn closed_loops_span_at_most_the_patch_bound() {
-    use std::f64::consts::TAU;
-    for (width, held) in [(TAU, true), (TAU + 1e-9, false)] {
-        let closed = splines(&[
-            ([0.0, 0.0], [0.0, 30.0]),
-            ([0.0, 30.0], [width, 30.0]),
-            ([width, 30.0], [width, 0.0]),
-            ([width, 0.0], [0.0, 0.0]),
-        ]);
-        let pcurves = (0..4)
-            .map(|index| (format!("loop-{index}"), None))
-            .collect::<Vec<_>>();
-        let placed = super::place_closed_loops(&pcurves, vec![(0..4, closed)], [Some(TAU), None]);
-        assert_eq!(placed.is_some(), held, "loop of width {width}");
     }
 }

@@ -34,7 +34,6 @@ fn hole_label(
     }
 }
 
-/// The design hole of `read`, and whether a stored operand is not in it.
 pub(super) fn state(
     read: &ReadHole,
     stating: &Stating<'_>,
@@ -161,8 +160,6 @@ pub(super) fn state(
     (operation, false)
 }
 
-/// The size or the thread `read` states of the bore. The thread properties a
-/// clearance hole keeps are native options.
 fn thread(
     read: &ReadThread,
     stating: &Stating<'_>,

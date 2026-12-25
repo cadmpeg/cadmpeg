@@ -106,14 +106,12 @@ pub(crate) enum AllocationReferenceEncoding {
     TaggedU24,
 }
 
-/// One allocation reference with its addressing form retained.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct AllocationReference {
     pub(crate) value: u32,
     pub(crate) encoding: AllocationReferenceEncoding,
 }
 
-/// Read one allocation reference without discarding its addressing form.
 pub(crate) fn allocation_reference(bytes: &[u8], at: &mut usize) -> Option<AllocationReference> {
     match *bytes.get(*at)? {
         0x06 => {

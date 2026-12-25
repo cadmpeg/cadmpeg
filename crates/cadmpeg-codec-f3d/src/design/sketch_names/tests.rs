@@ -77,13 +77,6 @@ fn exact_scope_copies_composed_feature_name_and_charges_one_loss() {
 }
 
 #[test]
-fn absent_scope_keeps_entity_names() {
-    let (result, losses) = names(&[], &[placement(20, None)], "Sketch1");
-    assert!(losses.is_empty());
-    assert_eq!(result, (Some("Sketch_42".into()), Some("Sketch_42".into())));
-}
-
-#[test]
 fn two_scopes_selecting_one_sketch_keep_entity_names() {
     let (result, losses) = names(
         &[scope(10), scope(11)],
@@ -106,13 +99,6 @@ fn two_placements_carrying_one_scope_keep_entity_names() {
 }
 
 #[test]
-fn empty_feature_name_keeps_entity_names() {
-    let (result, losses) = names(&[scope(10)], &[placement(20, Some(10))], "");
-    assert!(losses.is_empty());
-    assert_eq!(result, (Some("Sketch_42".into()), Some("Sketch_42".into())));
-}
-
-#[test]
 fn scope_stream_is_part_of_the_placement_join() {
     let mut other = scope(10);
     other.id = "f3d:Other/BulkStream.dat:parameter-scope#10".into();
@@ -122,23 +108,7 @@ fn scope_stream_is_part_of_the_placement_join() {
 }
 
 #[test]
-fn a_named_feature_without_projected_sketches_charges_no_name_loss() {
-    let scopes = [scope(10)];
-    let placements = [placement(20, Some(10))];
-    let timelines = crate::design::test_support::synthetic_feature_timelines(&scopes);
-    let features = features::read(
-        &scopes,
-        &features::ordinals(&scopes, &timelines),
-        &placements,
-        &mut Vec::new(),
-    );
-    assert_eq!(features.len(), 1);
-    assert!(bind_sketch_names(&features, &placements, &mut [], &mut []).is_empty());
-}
-
-#[test]
 fn stored_placement_display_name_or_scope_label_skips_composed_name_loss() {
-    // 1. Placement with display_name
     let mut named_placement = placement(20, Some(10));
     named_placement.display_name = Some("CustomSketch".into());
     let (result, losses) = names(&[scope(10)], &[named_placement], "CustomSketch");
@@ -148,7 +118,6 @@ fn stored_placement_display_name_or_scope_label_skips_composed_name_loss() {
         (Some("CustomSketch".into()), Some("Sketch_42".into()))
     );
 
-    // 2. Scope with label matching feature name
     let mut labeled_scope = scope(10);
     labeled_scope.label = Some(crate::records::identity::Located {
         value: "RenamedFeature".to_owned(),

@@ -23,9 +23,6 @@ use crate::chunks::{
 use crate::objects::ClassUserdata;
 use crate::settings::MillimeterScale;
 
-/// `cage` with its vertices placed by `placement`. A placement that reverses
-/// orientation reverses the boundary of each face, so the front of a face
-/// stays on its side.
 pub(crate) fn placed(
     cage: &SubdCage,
     placement: Transform,
@@ -60,7 +57,6 @@ pub(crate) fn placed(
     )
 }
 
-/// `face` with its boundary in the opposite direction.
 fn turned_over(face: &SubdFace) -> Result<SubdFace, cadmpeg_ir::subd::SubdError> {
     let turned = |side: &SubdFaceSide| SubdFaceSide {
         edges: side
@@ -76,12 +72,10 @@ fn turned_over(face: &SubdFace) -> Result<SubdFace, cadmpeg_ir::subd::SubdError>
     SubdFace::new(face.sides().iter().rev().map(turned).collect())
 }
 
-/// Canonical `ON_SubD` class UUID.
 pub(crate) const ON_SUBD: crate::wire::Uuid = crate::wire::Uuid::from_canonical([
     0xf0, 0x9b, 0xa4, 0xd9, 0x45, 0x5b, 0x42, 0xc3, 0xba, 0x3b, 0xe6, 0xcc, 0xac, 0xef, 0x85, 0x3b,
 ]);
 
-/// `ON_SubDMeshProxyUserData` class and item UUID.
 pub(crate) const SUBD_MESH_PROXY_USERDATA: crate::wire::Uuid = crate::wire::Uuid::from_canonical([
     0x28, 0x68, 0xb9, 0xcd, 0x28, 0xae, 0x4e, 0xa7, 0x80, 0x73, 0xbd, 0x39, 0x0b, 0x3e, 0x97, 0xc8,
 ]);
@@ -100,33 +94,22 @@ const MAX_INCIDENT_COMPONENTS: usize = 65_535;
 // resource-cap: MAX_SAVED_LIMIT_POINTS = 1
 const MAX_SAVED_LIMIT_POINTS: usize = 65_535;
 
-/// A validated level-zero Catmull-Clark control cage and its decode metadata.
 #[derive(Debug, Clone)]
 pub(crate) struct DecodedSubd {
-    /// Materialized level-zero cage.
     pub(crate) surface: SubdSurface,
-    /// Whether valid non-cage metadata was retained without neutral-IR mapping.
     pub(crate) neutral_metadata: bool,
-    /// Unknown symmetry enumeration values mapped to their neutral values.
     pub(crate) enum_diagnostics: Vec<SubdEnumDiagnostic>,
-    /// Recoverable nested checksum warnings.
     pub(crate) warnings: Diagnostics,
 }
 
-/// Native mesh-array identity saved beside a `SubD` proxy.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct MeshProxyFingerprint {
-    /// Number of `ON_MeshFace` records in the parent mesh.
     pub(crate) face_count: usize,
-    /// Number of `ON_3fPoint` records in the parent mesh.
     pub(crate) vertex_count: usize,
-    /// SHA-1 of the parent mesh face array in native memory order.
     pub(crate) face_sha1: [u8; 20],
-    /// SHA-1 of the parent mesh float vertex array in native memory order.
     pub(crate) vertex_sha1: [u8; 20],
 }
 
-/// A `SubD` symmetry enum value that has no known neutral-IR variant.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SubdEnumDiagnostic {
     /// An unknown symmetry type was mapped to `Unset`.
@@ -151,7 +134,6 @@ impl std::fmt::Display for SubdEnumDiagnostic {
     }
 }
 
-/// A bounded `SubD` payload failure.
 #[derive(Debug, Clone)]
 pub(crate) enum SubdError {
     /// The payload or nested record uses a future version.
@@ -294,12 +276,10 @@ enum Addition {
     End,
 }
 
-/// Returns whether `class_uuid` names `ON_SubD`.
 pub(crate) fn supported_class(class_uuid: crate::wire::Uuid) -> bool {
     class_uuid == ON_SUBD
 }
 
-/// Decodes one bounded `ON_SubD` class payload.
 pub(crate) fn decode(
     data: &[u8],
     range: Range<usize>,
@@ -352,7 +332,6 @@ pub(crate) fn decode(
     }
 }
 
-/// Decodes and admits one `ON_SubDMeshProxyUserData` payload.
 pub(crate) fn decode_mesh_proxy(
     data: &[u8],
     extra: &ClassUserdata,
@@ -1408,7 +1387,6 @@ fn read_mapping_tag(
     finish_direct_chunk(parent, &chunk, reader, warnings)
 }
 
-/// One `SubD` symmetry construction, with the layout its transform chunk carries.
 #[derive(Debug, Clone, Copy)]
 enum SubdSymmetryType {
     Reflect,
@@ -1417,7 +1395,6 @@ enum SubdSymmetryType {
     Transform,
 }
 
-/// The symmetry byte of a `SubD` symmetry chunk, parsed once.
 #[derive(Debug, Clone, Copy)]
 enum SubdSymmetry {
     Absent,
@@ -1575,8 +1552,6 @@ fn anonymous_chunk(
     Ok(chunk)
 }
 
-/// Frames the anonymous chunk at the reader position and reads its version,
-/// which holds major 1 and a minor of at least `minimum`.
 fn versioned_chunk<'a>(
     parent: &BoundedReader<'a>,
     archive: ArchiveVersion,

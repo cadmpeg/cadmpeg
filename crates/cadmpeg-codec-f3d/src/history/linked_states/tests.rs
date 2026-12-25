@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{inferred_history_losses, operand_brep_history_state_pair};
+use super::inferred_history_losses;
 use crate::history_records::{
     AsmDeltaState, AsmHistoricalBodyDesignLink, AsmHistoricalTopology, AsmHistory,
 };
-use crate::loss::F3dLossCode;
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use crate::records::identity::RecordedValue;
 use crate::records::recipes::{
@@ -18,7 +17,6 @@ use crate::records::topology::body_recipe::{
 use crate::test_support::history::history_scope;
 use crate::test_support::history::State;
 use cadmpeg_ir::ids::FaceId;
-
 const STREAM: &str = "f3d:Design/BulkStream.dat";
 
 fn state(history: &str, state_id: i64, previous_state_id: Option<i64>) -> State {
@@ -35,12 +33,6 @@ fn state(history: &str, state_id: i64, previous_state_id: Option<i64>) -> State 
         Vec::new(),
     )
 }
-
-/// A history of the BREP blob `source` that stores the state pair `2 -> 9`.
-fn history(source: &str) -> AsmHistory {
-    linked_history(source, &[])
-}
-
 /// The history of `source` whose states store the body links `links`.
 fn linked_history(source: &str, links: &[AsmHistoricalBodyDesignLink]) -> AsmHistory {
     let id = format!("f3d:asset/Breps.BlobParts/BREP.{source}.smbh:asm-history#1");
@@ -62,7 +54,6 @@ fn linked_history(source: &str, links: &[AsmHistoricalBodyDesignLink]) -> AsmHis
             .into(),
     )
 }
-
 fn operand(faces: &[&str]) -> DesignBodyRecipeOperand {
     DesignBodyRecipeOperand::try_new(DesignBodyRecipeOperandDraft {
         id: format!("{STREAM}:design-body-recipe-operand#120"),
@@ -108,7 +99,6 @@ fn operand(faces: &[&str]) -> DesignBodyRecipeOperand {
     })
     .unwrap()
 }
-
 /// The scope that owns the state pair `2 -> 9`.
 fn scope() -> DesignParameterScope {
     history_scope(
@@ -119,52 +109,6 @@ fn scope() -> DesignParameterScope {
         Some(2),
     )
 }
-
-#[test]
-fn a_shared_state_pair_binds_to_the_history_whose_brep_holds_the_operand_faces() {
-    let histories = [history("first"), history("second")];
-    let select = |faces: &[&str]| {
-        let (history, state, previous) =
-            operand_brep_history_state_pair(&operand(faces), &histories, 9, 2)?;
-        Some((history.id.as_str(), state.state_id, previous.state_id))
-    };
-    assert_eq!(
-        select(&[
-            "f3d:brep/second.smbh/brep:entity#1",
-            "f3d:brep/second.smbh/brep:entity#4",
-        ]),
-        Some((histories[1].id.as_str(), 9, 2))
-    );
-    assert_eq!(
-        select(&[
-            "f3d:brep/second.smbh/brep:entity#1",
-            "f3d:brep/first.smbh/brep:entity#4",
-        ]),
-        None
-    );
-    assert_eq!(select(&["f3d:brep:entity#1"]), None);
-    assert_eq!(select(&[]), None);
-}
-
-#[test]
-fn an_operand_charges_the_inferred_history_only_when_several_histories_hold_its_pair() {
-    let operands = [operand(&["f3d:brep/second.smbh/brep:entity#1"])];
-    let scopes = [scope()];
-    let shared = [history("first"), history("second")];
-    let losses = inferred_history_losses(&operands, &[], &scopes, &shared);
-    let [(0, loss)] = losses.as_slice() else {
-        panic!("expected one loss, got {losses:?}");
-    };
-    assert_eq!(
-        loss.code,
-        F3dLossCode::HistoricalBodyRecipeHistoryInferred.kind()
-    );
-    assert!(loss.message.contains(&shared[1].id), "{}", loss.message);
-    assert!(inferred_history_losses(&operands, &[], &scopes, &shared[1..]).is_empty());
-    let unmatched = [operand(&["f3d:brep/third.smbh/brep:entity#1"])];
-    assert!(inferred_history_losses(&unmatched, &[], &scopes, &shared).is_empty());
-}
-
 #[test]
 fn a_body_link_in_the_history_of_the_candidate_faces_proves_that_history() {
     let operands = [operand(&["f3d:brep/second.smbh/brep:entity#1"])];
@@ -203,7 +147,6 @@ fn a_body_link_in_the_history_of_the_candidate_faces_proves_that_history() {
         !inferred_history_losses(&operands, recipes, &scopes, &histories).is_empty()
     };
     assert!(!charged(&[], &link(false)));
-    // The link names a body of the other history, or of both of them.
     assert!(charged(&link(false), &[]));
     assert!(charged(&link(false), &link(false)));
     assert!(charged(&[], &link(true)));

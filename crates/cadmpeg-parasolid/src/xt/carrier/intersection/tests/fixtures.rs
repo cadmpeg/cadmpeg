@@ -4,7 +4,6 @@
 use crate::test_support::fixed_layout::CompactFixtureLayout;
 use crate::xt::layout::NurbsLayout;
 
-/// The host layout of the intersection fixtures.
 pub(super) const FIXTURE_LAYOUT: CompactFixtureLayout = CompactFixtureLayout {
     nurbs: NurbsLayout::default,
 };

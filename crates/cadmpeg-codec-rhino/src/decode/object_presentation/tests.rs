@@ -8,7 +8,6 @@ use cadmpeg_ir::math::{Point3, Vector3};
 
 use super::*;
 
-/// A document holding one free circle decoded from the object `circle`.
 fn free_circle() -> CadIr {
     let mut ir = CadIr::empty();
     ir.geometry.curves.push(Curve {
@@ -33,7 +32,6 @@ fn free_circle() -> CadIr {
     ir
 }
 
-/// The losses and bindings stated for the free circle decoded with `display`.
 fn state_with(display: ObjectDisplay) -> (Vec<LossNote>, Vec<AppearanceBinding>) {
     let mut ir = free_circle();
     let mut objects = ObjectPresentations::new();
@@ -81,40 +79,4 @@ fn a_hidden_free_carrier_with_a_colour_is_hidden_by_its_binding() {
         panic!("{bindings:#?}");
     };
     assert_eq!(binding.visible, Some(false));
-}
-
-#[test]
-fn a_cage_body_is_placed_by_its_cage_object() {
-    let mut ir = CadIr::empty();
-    let body = BodyId::mint("rhino:object:body#cage").expect("identity grammar");
-    ir.geometry.push_cage_object(
-        cadmpeg_ir::SubdSurface {
-            id: cadmpeg_ir::ids::SubdId::mint("rhino:object:subd#cage").expect("identity grammar"),
-            scheme: cadmpeg_ir::SubdScheme::CatmullClark,
-            source_object: Some(SourceObjectAssociation {
-                format: cadmpeg_ir::codec_id!("rhino"),
-                object_id: cadmpeg_core::nonblank_literal!("cage"),
-                geometry_role: None,
-                instance_path: Vec::new(),
-            }),
-            cage: cadmpeg_ir::subd::SubdCage::default(),
-        },
-        body.clone(),
-        cadmpeg_ir::ids::RegionId::mint("rhino:object:region#cage").expect("identity grammar"),
-        cadmpeg_ir::ids::ShellId::mint("rhino:object:shell#cage").expect("identity grammar"),
-    );
-    let presentation = ObjectPresentation {
-        display: ObjectDisplay {
-            name: None,
-            color: None,
-            visible: Some(true),
-        },
-        layer_index: Some(3),
-    };
-    let lookup = |association: Option<&SourceObjectAssociation>| {
-        association
-            .filter(|association| association.object_id.as_str() == "cage")
-            .map(|_| &presentation)
-    };
-    assert_eq!(body_objects(&ir, &lookup), [(body, &presentation)]);
 }

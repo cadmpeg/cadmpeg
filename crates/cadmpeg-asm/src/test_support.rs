@@ -11,7 +11,6 @@ use crate::stream_error::{StreamError, StreamFailure};
 #[cfg(test)]
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 
-/// Run a fixture with the service decode policy.
 #[cfg(test)]
 pub(crate) fn with_service_context<T>(
     bytes: &[u8],
@@ -22,8 +21,6 @@ pub(crate) fn with_service_context<T>(
     Ok(use_context(&ctx))
 }
 
-/// The result of a stream reader over a fixture, which must not fail on the
-/// context or on a resource.
 #[cfg(test)]
 pub(crate) fn stream_outcome<T>(outcome: Result<T, StreamFailure>) -> Result<T, StreamError> {
     match outcome {
@@ -43,28 +40,6 @@ pub(crate) fn stream_outcome<T>(outcome: Result<T, StreamFailure>) -> Result<T, 
             )
         }
     }
-}
-
-/// A degree-one `nubs` curve block with two poles.
-#[cfg(test)]
-pub(crate) fn curve_nubs_tokens() -> Vec<crate::sab::Token> {
-    use crate::sab::Token;
-    vec![
-        Token::Ident("nubs".into()),
-        Token::Long(1),
-        Token::Enum(0),
-        Token::Long(2),
-        Token::Double(0.0),
-        Token::Long(1),
-        Token::Double(1.0),
-        Token::Long(1),
-        Token::Double(0.0),
-        Token::Double(0.0),
-        Token::Double(0.0),
-        Token::Double(1.0),
-        Token::Double(0.0),
-        Token::Double(0.0),
-    ]
 }
 
 /// The native token of a codec of format `test`.

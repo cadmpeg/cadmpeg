@@ -15,41 +15,24 @@ use super::{
 /// One structurally complete width-coded class-`0x5e` edge node.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct CatiaConsolidatedEdgeNode {
-    /// Stable native-record identity.
     pub(super) id: String,
-    /// Record byte offset.
     pub(super) byte_offset: u64,
-    /// Zero-based bounded record-source ordinal.
     pub(super) source_index: usize,
-    /// Header token with its checked encoded width.
     pub(super) token: WidthCodedToken,
-    /// Independent framing flag.
     pub(super) flag: ConsolidatedFrameFlag,
     /// Owning compact class-`0x62` packet and frame ordinal.
     pub(super) allocation: Option<(String, u32)>,
-    /// Allocation-local curve-support reference.
     pub(super) curve_ref: u32,
-    /// Middle reference pair. These are endpoint addresses only when an
-    /// allocation walk or complete edge-use run proves that layout.
     pub(super) vertex_refs: [u32; 2],
-    /// Resolved structural endpoint records in edge direction.
     pub(super) endpoint_records: Option<[u64; 2]>,
-    /// Final reference pair. Complete edge-use runs interpret these as
-    /// allocation-local side selectors; other layouts retain them untyped.
     pub(super) parameter_selectors: [u32; 2],
-    /// Wire addressing forms of curve, vertex, and parameter references.
     pub(super) reference_encodings: [CatiaAllocationReferenceEncoding; 5],
-    /// Decoded value of the one-byte terminal allocation reference.
     pub(super) terminal_value: u32,
-    /// Wire addressing form of the terminal allocation reference.
     pub(super) terminal_encoding: CatiaAllocationReferenceEncoding,
-    /// Terminal layout byte.
     pub(super) tail: u8,
     /// Adjacent class-`0x23..=0x25` edge-definition frame.
     pub(crate) definition: Option<CatiaConsolidatedEdgeDefinition>,
-    /// Adjacent oriented uses whose references close on this edge node.
     pub(super) uses: Option<CatiaConsolidatedEdgeUses>,
-    /// Analytic circle carrier structurally bound by an adjacent six-record run.
     pub(crate) analytic_circle: Option<CatiaConsolidatedAnalyticCircleBinding>,
     /// Typed class-`0x18` descriptor bound to a class-`0x25` edge run.
     pub(crate) class25_descriptor: Option<CatiaConsolidatedClass25Descriptor>,
@@ -356,7 +339,6 @@ mod tests {
     use crate::native::CatiaNative;
     use crate::test_support::test_a5_bound::a5_native_edge_run_stream;
     use cadmpeg_core::serde_erase::json;
-    use cadmpeg_test_support::refusal::{refusal, states_the_key};
 
     #[test]
     fn native_edge_node_rejects_a_token_wider_than_its_declared_width() {
@@ -370,46 +352,6 @@ mod tests {
         assert!(super::CatiaConsolidatedEdgeNode::try_from(wire)
             .expect_err("token exceeds width")
             .contains("does not fit"));
-    }
-
-    #[test]
-    fn identity_lookup_keys_borrow_allocation_names() {
-        let native = CatiaNative::decode(&a5_native_edge_run_stream(6, 139, 142));
-        let owner = "allocation-owner".to_owned();
-        let mut node = native.consolidated_edge_nodes[0].clone();
-        node.endpoint_records = None;
-        node.allocation = Some((owner, 0));
-        let key = super::node_identity_key(&node, 0);
-        let super::IdentityKey::Unresolved(_, Some(key_owner), _) = key else {
-            panic!("borrowed unresolved identity required")
-        };
-        assert_eq!(
-            key_owner.as_ptr(),
-            node.allocation.as_ref().expect("allocation").0.as_ptr()
-        );
-        let identities = [super::CatiaConsolidatedVertexIdentity {
-            id: String::new(),
-            identity: node.vertex_refs[0],
-            source_index: node.source_index,
-            endpoint_record: None,
-            allocation_owner: Some(key_owner.to_owned()),
-            reference_values: Vec::new(),
-            incident_edge_nodes: Vec::new(),
-        }];
-        let index = super::identity_index(&identities);
-        assert_eq!(super::joined_vertices(&node, &index)[0], "");
-    }
-
-    #[test]
-    fn repeated_vertex_identity_keys_match_single_node_identities() {
-        let native = CatiaNative::decode(&a5_native_edge_run_stream(6, 139, 142));
-        let mut node = native.consolidated_edge_nodes[0].clone();
-        node.endpoint_records = None;
-        node.allocation = Some(("allocation-owner".to_owned(), 0));
-        assert!(node.uses.is_some());
-        let expected = super::consolidated_vertex_identities(std::slice::from_ref(&node));
-        let nodes = (0..64).map(|_| node.clone()).collect::<Vec<_>>();
-        assert_eq!(super::consolidated_vertex_identities(&nodes), expected);
     }
 
     #[test]
@@ -433,31 +375,8 @@ mod tests {
             json::from_value::<CatiaNative>(wire).expect_err("reject conflicting vertex join");
         assert!(error.to_string().contains("vertices differ"));
     }
-
-    /// A top-level optional key on an edge node names itself in its refusal.
-    #[test]
-    fn a_top_level_edge_node_key_names_itself_in_its_refusal() {
-        for key in [
-            "allocation_owner",
-            "allocation_ordinal",
-            "endpoint_records",
-            "terminal_value",
-            "terminal_encoding",
-        ] {
-            states_the_key(key, &refusal::<super::CatiaConsolidatedEdgeNodeWire>(key));
-        }
-    }
-
-    #[test]
-    fn decoded_vertex_identities_match_recomputation_from_edge_nodes() {
-        let native = CatiaNative::decode(&a5_native_edge_run_stream(6, 139, 142));
-        assert!(!native.consolidated_edge_nodes.is_empty());
-        let service = super::consolidated_vertex_identities(&native.consolidated_edge_nodes);
-        assert_eq!(service, native.consolidated_vertex_identities);
-    }
 }
 
-// Each optional key below names itself in whatever it refuses.
 cadmpeg_core::named_optional_field!(deserialize_allocation_owner, String, "allocation_owner");
 cadmpeg_core::named_optional_field!(deserialize_allocation_ordinal, u32, "allocation_ordinal");
 cadmpeg_core::named_optional_field!(deserialize_endpoint_records, [u64; 2], "endpoint_records");

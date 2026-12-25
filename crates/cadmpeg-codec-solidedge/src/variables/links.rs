@@ -287,9 +287,6 @@ struct LinkCtx<'a> {
     set_index: usize,
 }
 
-/// Binds each feature input listed in `PARAM_LINKS` whose stored slot names
-/// an emitted variable object and whose literal matches that variable's
-/// canonical value.
 pub(super) fn link_feature_inputs(
     cluster: &Cluster<'_>,
     types: &TypeTable,

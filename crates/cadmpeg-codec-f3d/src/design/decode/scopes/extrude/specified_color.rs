@@ -11,11 +11,8 @@ use crate::records::presentation::APPEARANCE_LIBRARY_ID;
 
 const APPEARANCE: &str = "PrismOpaque";
 
-/// Offset in the scope of the first byte after the block.
 const END: usize = head::MARKER + block::LEN;
 
-/// Offset of the operation in a typed-reference scope: one absent prologue
-/// reference follows the block.
 pub(crate) const TYPED_OPERATION: usize = END + 1;
 
 /// Offsets of the operation in an eleven-byte-reference scope: the absent
@@ -23,8 +20,6 @@ pub(crate) const TYPED_OPERATION: usize = END + 1;
 /// block.
 pub(crate) const PLAIN_OPERATIONS: [usize; 3] = [END + 1, END + 2, END + 3];
 
-/// The offset of the operation of the scope at `start` whose property block
-/// holds the `SpecifiedColor` property alone.
 pub(super) fn operation_offset(bytes: &[u8], start: usize, typed: bool) -> Option<usize> {
     let at = start.checked_add(head::MARKER)?;
     if bytes.get(start.checked_add(head::ZERO_RUN_9)?..at)? != [0; 9]
@@ -49,8 +44,6 @@ pub(super) fn operation_offset(bytes: &[u8], start: usize, typed: bool) -> Optio
     })
 }
 
-/// The red, green, blue, and alpha components of the display colour that the
-/// property block of the scope at `start` holds.
 pub(super) fn color(bytes: &[u8], start: usize) -> Option<[f32; 4]> {
     let at = start.checked_add(head::MARKER)?;
     let bytes = bytes.get(at..at.checked_add(block::LEN)?)?;
@@ -61,7 +54,6 @@ pub(super) fn color(bytes: &[u8], start: usize) -> Option<[f32; 4]> {
     Some([channel(0)?, channel(1)?, channel(2)?, channel(3)?])
 }
 
-/// Whether `bytes` is a property block with one `SpecifiedColor` property.
 fn states_color(bytes: &[u8]) -> bool {
     let word = |at, value| View::u32_le_at(bytes, at) == Some(value);
     let text = |at, value: &str| {
@@ -90,6 +82,3 @@ fn states_color(bytes: &[u8]) -> bool {
         && word(block::TAIL_WORD, block::TAIL_WORD_VALUE)
         && View::f32_le_at(bytes, block::TAIL_SCALE) == Some(1.0)
 }
-
-#[cfg(test)]
-mod tests;

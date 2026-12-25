@@ -84,9 +84,6 @@ impl<R> Node<R> {
         })
     }
 
-    /// The value `pick` takes from each node of this tree that has one, in
-    /// reading order, walked without recursion. A node with a value is not
-    /// entered.
     pub(crate) fn picked<'a, T>(&'a self, pick: impl Fn(&'a Self) -> Option<&'a T>) -> Vec<&'a T> {
         let mut found = Vec::new();
         let mut pending = vec![self];
@@ -103,7 +100,6 @@ impl<R> Node<R> {
         found
     }
 
-    /// The node's operands, left to right, to change in place.
     pub(crate) fn operands_mut(&mut self) -> impl Iterator<Item = &mut Self> {
         let mut lead: [Option<&mut Self>; 2] = [None, None];
         let mut list: &mut [Self] = &mut [];
@@ -155,14 +151,11 @@ impl<R> Node<R> {
     }
 }
 
-/// A leaf that stands in an operand's place until the operand is cloned in,
-/// or after it is moved out to be dropped.
 const fn placeholder<R>() -> Node<R> {
     Node::LawParameter
 }
 
 impl<R: Clone> Node<R> {
-    /// The node with a placeholder in place of each operand.
     fn shallow(&self) -> Self {
         let operand = || Box::new(placeholder());
         match self {
@@ -212,8 +205,6 @@ impl<R: Clone> Node<R> {
 }
 
 impl<R: Clone> Clone for Node<R> {
-    /// Clones each node with placeholder operands, then clones each operand
-    /// into its placeholder.
     fn clone(&self) -> Self {
         let mut root = self.shallow();
         let mut work: Vec<_> = self.operands().zip(root.operands_mut()).collect();
@@ -295,8 +286,6 @@ impl<R: PartialEq> PartialEq for Node<R> {
 }
 
 impl<R> Drop for Node<R> {
-    /// Moves each operand out to a work stack before the node drops, so no
-    /// node drops with an operand that is not a leaf.
     fn drop(&mut self) {
         let mut work: Vec<_> = self
             .operands_mut()

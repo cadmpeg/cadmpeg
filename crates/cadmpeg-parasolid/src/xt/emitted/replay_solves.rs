@@ -47,8 +47,6 @@ use crate::xt::emitted::project::{nurbs_parameter_at_point, InverseResolution};
 use crate::xt::emitted::{fit, support};
 use crate::xt::flight::{lock, Claim, Flights, Landing};
 
-/// The range of an edge on a chart, whether it reverses, and its larger
-/// vertex distance from the chart.
 type ChartEdgeRange = ([f64; 2], bool, f64);
 
 const CACHE_BYTES: u64 = 16 * 1024 * 1024;
@@ -186,8 +184,6 @@ impl Default for SharedSolves {
     }
 }
 
-/// The cache of one blend surface and what it states about each face on the
-/// surface, by the position of the face among them.
 type FaceFit = (
     Option<BlendCache>,
     Vec<(usize, super::project::site::BlendCacheIssue)>,
@@ -269,7 +265,6 @@ pub(crate) struct StateVersion {
     step: usize,
 }
 
-/// Wrapper distinguishing a cached `Option` hit from a cache miss.
 #[repr(transparent)]
 pub(crate) struct MemoHit<T>(pub(crate) T);
 
@@ -354,11 +349,6 @@ impl StateVersion {
     }
 }
 
-/// The entries and accounted bytes that a group of memos holds.
-///
-/// States decode on several threads at once, so the memos and their budget
-/// are shared. A solve runs outside every lock; a hit gives the stored result
-/// and trace, and the caller replays the trace against its own decode.
 struct Budget {
     max_bytes: u64,
     max_entries: usize,
@@ -478,7 +468,6 @@ impl<T, K> Default for Memo<T, K> {
     }
 }
 
-/// A solve's result and the decode operations it recorded.
 type Shared<T> = (T, Arc<DecodeTrace>);
 
 struct Entry<T> {
@@ -490,12 +479,10 @@ struct Entry<T> {
     used: AtomicU64,
 }
 
-/// The shared value behind `rw`, also after a thread panicked while it held it.
 fn read_lock<T>(rw: &RwLock<T>) -> RwLockReadGuard<'_, T> {
     rw.read().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// The exclusive value behind `rw`, also after a thread panicked while it held it.
 fn write_lock<T>(rw: &RwLock<T>) -> RwLockWriteGuard<'_, T> {
     rw.write().unwrap_or_else(PoisonError::into_inner)
 }
@@ -614,8 +601,6 @@ struct SupportDevKey {
     surface: SupportStamp,
 }
 
-/// A chart, one of its support surfaces, and one support pcurve of that
-/// surface.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 struct SideDepartureKey {
     chart: SupportStamp,
@@ -761,11 +746,6 @@ impl ReplaySolves {
         FitWorkers(self.blend_workers(requested))
     }
 
-    #[cfg(test)]
-    pub(super) fn fit_workers_within(&self, requested: usize, limit: usize) -> FitWorkers<'_> {
-        FitWorkers(self.blend_workers_within(requested, limit))
-    }
-
     /// Reserve `requested` active state-decode threads against the shared worker budget.
     #[must_use]
     pub fn reserve_state_workers(&self, requested: usize) -> StateWorkers<'_> {
@@ -876,8 +856,6 @@ impl ReplaySolves {
         self.compact_measurement(&self.shared.side_departures, key, run)
     }
 
-    /// The measurement that `memo` holds for `key`; else what `run` states,
-    /// kept for later states.
     fn compact_measurement<K: Eq + std::hash::Hash>(
         &self,
         memo: &RwLock<CompactMemo<K, (u64, bool)>>,
@@ -1051,12 +1029,6 @@ impl ReplaySolves {
         )
     }
 
-    /// Read rail orders in input order, sharing worker capacity with blend fits.
-    /// A refused fork and the remaining items run on the caller.
-    ///
-    /// # Errors
-    ///
-    /// Propagates the refusal of `read`.
     pub(crate) fn rail_starts<I: Sync>(
         solves: Option<&Self>,
         ctx: &DecodeContext<'_>,
@@ -1064,9 +1036,6 @@ impl ReplaySolves {
         items: &[I],
         read: impl Fn(&DecodeContext<'_>, &I) -> Result<Option<usize>, ResourceLimit> + Sync,
     ) -> Result<Vec<Option<usize>>, ResourceLimit> {
-        // Forks draw from one pool. A later rail can otherwise spend the
-        // last entity before an earlier cached rail replays its charge.
-        // Limit speculation only; unstarted items still run in input order.
         let speculative = usize::try_from(ctx.policy().limits.max_entities)
             .map_or(items.len(), |limit| items.len().min(limit));
         let leased = workers.min(speculative);
@@ -1146,8 +1115,6 @@ impl ReplaySolves {
         });
     }
 
-    /// Each budget that follows the replay states: those of the version
-    /// baseline, then the shared ones.
     fn for_each_state_budget(&self, visit: impl Fn(&Budget)) {
         if let Some(version) = self.version() {
             visit(&version.baseline.rail_budget);
@@ -1227,12 +1194,6 @@ impl ReplaySolves {
             .solve(ctx, &group, memo, key, run, |_| Some(0))
     }
 
-    /// The parameter of `point` on `curve`, reused where `solves` holds the
-    /// same inversion.
-    ///
-    /// # Errors
-    ///
-    /// Propagates an evaluator's resource refusal.
     pub(crate) fn curve_parameter(
         solves: Option<&Self>,
         ctx: &DecodeContext<'_>,
@@ -1276,12 +1237,6 @@ impl ReplaySolves {
         self.compact_edge(ctx, &self.shared.surface_residuals, key, run)
     }
 
-    /// The cache [`blend_surface::solve`] gives for `inputs`, reused from an
-    /// earlier state where `solves` holds it.
-    ///
-    /// # Errors
-    ///
-    /// Propagates an evaluator's resource refusal.
     pub(crate) fn fit_sections(
         solves: Option<&Self>,
         ctx: &DecodeContext<'_>,
@@ -1336,12 +1291,6 @@ impl ReplaySolves {
         )
     }
 
-    /// The cache [`blend_fit::fit`] gives for a rolling ball between `sides`,
-    /// reused from an earlier state where `solves` holds it.
-    ///
-    /// # Errors
-    ///
-    /// Propagates an evaluator's resource refusal.
     pub(crate) fn fit_rolling(
         solves: Option<&Self>,
         ctx: &DecodeContext<'_>,
@@ -1375,8 +1324,6 @@ impl ReplaySolves {
         )
     }
 
-    /// Reuse a blend-face fit across Current and Saved States on a pure
-    /// geometry key (without `face.id`). Callers restamp `issue.face` on hit.
     pub(crate) fn face_shared(
         &self,
         ctx: &DecodeContext<'_>,
@@ -1423,9 +1370,6 @@ impl ReplaySolves {
         write_lock(&self.shared.offset_fits).insert(key, value, state, min_active);
     }
 
-    /// Reuse a refined chart (or `None` when stored chord accuracy already holds)
-    /// across equal keys on the site's shared chart memo for both Current and
-    /// Saved States.
     pub(crate) fn chart_arc_shared(
         &self,
         ctx: &DecodeContext<'_>,
@@ -1596,13 +1540,6 @@ impl ReplaySolves {
         }
     }
 
-    /// Whether every point lies within `allowed` of `cache`, as
-    /// [`blend_surface::covers`] answers, reused from an earlier state where
-    /// `solves` holds it.
-    ///
-    /// # Errors
-    ///
-    /// Propagates an evaluator's resource refusal.
     pub(crate) fn covers(
         solves: Option<&Self>,
         ctx: &DecodeContext<'_>,
@@ -1626,13 +1563,6 @@ impl ReplaySolves {
         solves.edge(ctx, &solves.shared.covers, key, run, |_| Some(0))
     }
 
-    /// The largest distance of a vertex from `cache`, or `None` when one does
-    /// not project onto `spine`, as [`blend_surface::vertex_miss`] answers,
-    /// reused from an earlier state where `solves` holds it.
-    ///
-    /// # Errors
-    ///
-    /// Propagates an evaluator's resource refusal.
     pub(crate) fn vertex_miss(
         solves: Option<&Self>,
         ctx: &DecodeContext<'_>,
@@ -1654,8 +1584,6 @@ impl ReplaySolves {
         solves.edge(ctx, &solves.shared.vertex_misses, key, run, |_| Some(0))
     }
 
-    /// The pcurve of an edge on a NURBS face, or the carrier error that
-    /// stops it.
     pub(crate) fn edge_pcurve(
         solves: Option<&Self>,
         ctx: &DecodeContext<'_>,
@@ -1693,13 +1621,6 @@ impl ReplaySolves {
         )
     }
 
-    /// The cubic B-curve [`fit::fit_curve`] fits to `pcurve` on `support`
-    /// over `range`, split at `breaks`, reused from an earlier state where
-    /// `solves` holds it.
-    ///
-    /// # Errors
-    ///
-    /// Propagates an evaluator's resource refusal.
     pub(crate) fn fit_surface_curve(
         solves: Option<&Self>,
         ctx: &DecodeContext<'_>,
@@ -1853,9 +1774,6 @@ impl Budget {
         Ok(result)
     }
 
-    /// Whether an entry of `bytes` fits once the budget evicts the entries
-    /// that earlier states used, preferring retired states below `min_active`
-    /// before active sibling states.
     fn make_room(&self, held: &mut Held, group: &[&dyn Generations], bytes: u64) -> bool {
         if bytes > self.max_bytes {
             return false;
@@ -1919,8 +1837,6 @@ fn surface_bytes(surface: Option<&NurbsSurface>) -> Option<u64> {
     nurbs_surface_bytes(surface.u_count(), surface.v_count(), knots)
 }
 
-/// The heap a NURBS pcurve holds: its knots and, at most, as many
-/// homogeneous poles.
 fn pcurve_bytes(geometry: &PcurveGeometry) -> Option<u64> {
     match geometry {
         PcurveGeometry::Nurbs { nurbs } => std::mem::size_of_val(nurbs.knots().as_slice())
@@ -2275,7 +2191,6 @@ impl KeySink for CompactInputKey {
     }
 }
 
-/// Exact solve inputs, including the sign of zero on every floating lane.
 #[cfg(test)]
 #[derive(Clone, Default, PartialEq, Eq, Hash)]
 pub(crate) struct InputKey(Vec<u64>);

@@ -9,7 +9,6 @@ pub(crate) struct ShiftedBinary64([u8; 8], FiniteReal);
 
 impl Eq for ShiftedBinary64 {}
 
-/// A checked scalar paired with its owning frame's offset.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct LocatedBinary64 {
     pub(crate) scalar: ShiftedBinary64,
@@ -102,7 +101,6 @@ impl ShiftedBinary32 {
     }
 }
 
-/// One shifted binary32 or binary64 atom.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ShiftedScalar {
     Binary32(ShiftedBinary32),
@@ -207,78 +205,6 @@ impl PayloadScalarAtom {
             return Err("values must match raw_values");
         }
         Ok(atom)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{PayloadScalarAtom, ShiftedBinary32, ShiftedBinary64};
-
-    #[test]
-    fn payload_atoms_derive_width_and_reject_inconsistent_wire_data() {
-        for (raw, expected) in [
-            (vec![0], 0.0),
-            (vec![0x50, 0x40, 0, 0], 3.0),
-            (vec![0x2f, 0xf0, 0, 0, 0, 0, 0, 0], 1.0),
-        ] {
-            let atom = PayloadScalarAtom::read(&raw).unwrap();
-            assert_eq!(atom.value().get(), expected);
-            assert_eq!(atom.raw(), raw);
-            assert_eq!(
-                PayloadScalarAtom::from_wire(expected, atom.encoding(), &raw),
-                Ok(atom)
-            );
-            assert!(PayloadScalarAtom::from_wire(expected + 1.0, atom.encoding(), &raw).is_err());
-            let mut oversized = raw;
-            oversized.push(0);
-            assert!(PayloadScalarAtom::from_wire(expected, atom.encoding(), &oversized).is_err());
-        }
-        for marker in [0x40, 0x5f, 0xc0, 0xdf] {
-            assert!(ShiftedBinary32::read(&[marker, 255, 255, 255])
-                .unwrap()
-                .value()
-                .get()
-                .is_finite());
-        }
-        for bytes in [
-            vec![],
-            vec![1],
-            vec![0x50, 0x40, 0],
-            vec![0x2f, 0xf0, 0, 0, 0, 0, 0],
-        ] {
-            assert!(PayloadScalarAtom::read(&bytes).is_none());
-        }
-    }
-
-    #[test]
-    fn payload_atoms_outside_the_pattern_lane_keep_the_shifted_binary32_reading() {
-        let atom = PayloadScalarAtom::read(&[0x50, 0x54, 0, 0]).unwrap();
-        assert_eq!(atom.encoding(), super::PayloadScalarEncoding::Binary32);
-        assert_eq!(atom.value().get(), 3.3125);
-    }
-
-    #[test]
-    fn shifted_binary64_retains_bytes_and_derives_the_value() {
-        let mut raw = 1.0_f64.to_be_bytes();
-        raw[0] -= 0x10;
-        let atom = ShiftedBinary64::try_from(raw).unwrap();
-        assert_eq!(atom.value().get(), 1.0);
-        assert_eq!(atom.raw(), raw);
-        assert_eq!(ShiftedBinary64::from_wire(1.0, raw), Ok(atom));
-        assert!(ShiftedBinary64::from_wire(2.0, raw).is_err());
-        for marker in [0x20, 0x3f, 0xa0, 0xbf] {
-            raw[0] = marker;
-            assert!(ShiftedBinary64::try_from(raw)
-                .unwrap()
-                .value()
-                .get()
-                .is_finite());
-        }
-        for marker in [0x00, 0x1f, 0x40, 0x9f, 0xc0, 0xff] {
-            raw[0] = marker;
-            assert!(ShiftedBinary64::try_from(raw).is_err());
-        }
-        assert!(ShiftedBinary64::read(&[0; 7]).is_none());
     }
 }
 

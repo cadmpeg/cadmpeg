@@ -10,14 +10,12 @@ use cadmpeg_ir::math::{Point3, Vector3};
 use crate::test_support::lp_utf16;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 
-/// Run a test with a decode context that has the default resource policy.
 pub(crate) fn with_test_decode_context<T>(f: impl FnOnce(&DecodeContext<'_>) -> T) -> T {
     let arena = DecodeArena::new();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::default()).unwrap();
     f(&ctx)
 }
 
-/// An empty sketch `id` on the XY plane at the origin.
 pub(crate) fn empty_sketch(id: SketchId) -> Sketch {
     Sketch {
         id,
@@ -35,7 +33,6 @@ pub(crate) fn empty_sketch(id: SketchId) -> Sketch {
     }
 }
 
-/// The frame of the plane z = 0 whose `u` axis is x.
 pub(crate) fn sketch_frame() -> crate::design::sketches::SketchFrame {
     use cadmpeg_ir::math::{Point3, Vector3};
     crate::design::sketches::SketchFrame::new(
@@ -46,7 +43,6 @@ pub(crate) fn sketch_frame() -> crate::design::sketches::SketchFrame {
     .unwrap()
 }
 
-/// A sketch on the plane z = 0 whose profiles are `loops`, each use forward.
 pub(crate) fn sketch_of_loops(
     id: cadmpeg_ir::design::ids::SketchId,
     loops: Vec<Vec<cadmpeg_ir::design::ids::SketchEntityId>>,
@@ -74,7 +70,6 @@ pub(crate) fn sketch_of_loops(
     }
 }
 
-/// [`sketch_of_loops`] over the entities of `loops`.
 pub(crate) fn sketch_with_loops(
     id: cadmpeg_ir::design::ids::SketchId,
     loops: &[&[crate::design::sketches::SketchEntity]],
@@ -86,7 +81,6 @@ pub(crate) fn sketch_with_loops(
     sketch_of_loops(id, loops)
 }
 
-/// The planar sketches of `inputs` with their profiles closed.
 pub(crate) fn project_sketch_design(
     ctx: &DecodeContext<'_>,
     inputs: &crate::design::sketch_project::SketchProjectInputs<'_>,
@@ -104,14 +98,12 @@ pub(crate) fn project_sketch_design(
     Ok((sketches, entities))
 }
 
-/// Build a record index under the default test decode policy.
 pub(crate) fn indexed_record_offsets_for_test(
     bytes: &[u8],
 ) -> crate::metastream::IndexedRecordOffsets {
     crate::metastream::IndexedRecordOffsets::build(bytes)
 }
 
-/// The parameter scope `record_index` of class `class_tag` at `byte_offset`.
 #[track_caller]
 pub(crate) fn parse_scope_record(
     bytes: &[u8],
@@ -125,18 +117,6 @@ pub(crate) fn parse_scope_record(
         record_index,
         &class_tag.to_owned().try_into().unwrap(),
         u64_from_index(byte_offset),
-    )
-    .unwrap()
-}
-
-/// A `Fusion` segment type row of the design metadata stream.
-pub(crate) fn fusion_segment_type(
-    guid: &str,
-    version: u32,
-) -> crate::records::entity_header::SegmentType {
-    crate::records::entity_header::SegmentType::try_new(
-        "f3d:Design/MetaStream.dat:design-type#0".into(),
-        design_type(guid, None, version, "Fusion", vec![]),
     )
     .unwrap()
 }
@@ -245,44 +225,6 @@ pub(super) fn primary_record(
     }
 }
 
-/// Appends a class `282` point record that spans 208 bytes and reads `inputs`,
-/// then the second header that closes it. Returns the offsets of the point
-/// record, its position, and its input count.
-pub(super) fn append_point_data(
-    bytes: &mut Vec<u8>,
-    record_index: u32,
-    position: [f64; 3],
-    reference_type: u32,
-    inputs: [u32; 2],
-) -> [usize; 3] {
-    let point_at = bytes.len();
-    bytes.extend_from_slice(&3u32.to_le_bytes());
-    bytes.extend_from_slice(b"282");
-    bytes.extend_from_slice(&record_index.to_le_bytes());
-    bytes.extend_from_slice(&0u32.to_le_bytes());
-    bytes.extend_from_slice(&[0; 27]);
-    let position_at = bytes.len();
-    for value in position {
-        bytes.extend_from_slice(&value.to_le_bytes());
-    }
-    bytes.extend_from_slice(&reference_type.to_le_bytes());
-    for _ in 0..3 {
-        bytes.extend_from_slice(&(-1.0f64).to_le_bytes());
-    }
-    let count_at = bytes.len();
-    bytes.extend_from_slice(&2u32.to_le_bytes());
-    for target in inputs {
-        bytes.push(1);
-        bytes.extend_from_slice(&u64::from(target).to_le_bytes());
-        bytes.extend_from_slice(&[0, 0]);
-    }
-    bytes.resize(point_at + 208, 0);
-    bytes.extend_from_slice(&3u32.to_le_bytes());
-    bytes.extend_from_slice(b"259");
-    bytes.extend_from_slice(&record_index.to_le_bytes());
-    [point_at, position_at, count_at]
-}
-
 pub(super) fn push_reference(out: &mut Vec<u8>, reference: u32) {
     out.push(1);
     out.extend_from_slice(&reference.to_le_bytes());
@@ -296,50 +238,6 @@ pub(super) fn push_genesis_block(out: &mut Vec<u8>, genesis: u64) {
     out.extend_from_slice(&23u32.to_le_bytes());
     out.extend_from_slice(b"IntrinsicMetaTypeuint64");
     out.extend_from_slice(&genesis.to_le_bytes());
-}
-
-pub(super) fn assembly_operand_frame_fixture(scope_record_index: u32) -> Vec<u8> {
-    let mut bytes = vec![0_u8; 648];
-    bytes[0..4].copy_from_slice(&3_u32.to_le_bytes());
-    bytes[4..7].copy_from_slice(b"273");
-    bytes[7..11].copy_from_slice(&scope_record_index.to_le_bytes());
-    bytes[20] = 1;
-    bytes[25] = 1;
-    for (reference_at, transform_at, reference, translation) in [
-        (28, 40, 70_u32, [1.0_f64, 2.0, 3.0]),
-        (168, 180, 80_u32, [4.0, 5.0, 6.0]),
-    ] {
-        bytes[reference_at] = 1;
-        bytes[reference_at + 1..reference_at + 5].copy_from_slice(&reference.to_le_bytes());
-        for (ordinal, value) in [
-            1.0,
-            0.0,
-            0.0,
-            translation[0],
-            0.0,
-            1.0,
-            0.0,
-            translation[1],
-            0.0,
-            0.0,
-            1.0,
-            translation[2],
-            0.0,
-            0.0,
-            0.0,
-            1.0,
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            bytes[transform_at + ordinal * 8..transform_at + ordinal * 8 + 8]
-                .copy_from_slice(&value.to_le_bytes());
-        }
-    }
-    bytes[637..641].copy_from_slice(&3_u32.to_le_bytes());
-    bytes[641..644].copy_from_slice(b"259");
-    bytes[644..648].copy_from_slice(&scope_record_index.to_le_bytes());
-    bytes
 }
 
 /// The placement of the sketch `suffix` by the Sketch scope `scope`, and the
@@ -385,7 +283,6 @@ pub(crate) fn placed_sketch(
     (placement, sketch)
 }
 
-/// A timeline that lists the item records `items`.
 pub(crate) fn timeline_of(items: &[u64]) -> crate::records::entity_header::DesignFeatureTimeline {
     crate::records::entity_header::DesignFeatureTimeline::try_new(
         crate::ids::native_design_feature_timeline_id_in_stream(
@@ -407,7 +304,6 @@ pub(crate) fn timeline_of(items: &[u64]) -> crate::records::entity_header::Desig
     .unwrap()
 }
 
-/// Build exact timeline frames for fixture scopes in their supplied order.
 pub(crate) fn synthetic_feature_timelines(
     scopes: &[crate::records::feature::scope::DesignParameterScope],
 ) -> Vec<crate::records::entity_header::DesignFeatureTimeline> {
@@ -443,8 +339,6 @@ pub(crate) fn synthetic_feature_timelines(
         .collect::<Vec<_>>()
 }
 
-/// Lengthen a synthetic scope's frame to `frame_length`, keeping its
-/// reference table, kind, and ordinal at their distance from the frame end.
 pub(crate) fn lengthen_scope_frame(
     draft: &mut crate::records::feature::scope::DesignParameterScopeDraft,
     frame_length: u64,
@@ -467,8 +361,6 @@ pub(crate) fn lengthen_scope_frame(
     draft.paired_byte_offset += shift;
 }
 
-/// Append `records` to the ordered reference table of `scope`, as a scope
-/// names the parameter owners that belong to it.
 pub(crate) fn name_scope_references(
     scope: &mut crate::records::feature::scope::DesignParameterScope,
     records: impl IntoIterator<Item = u32>,
@@ -487,18 +379,14 @@ pub(crate) fn name_scope_references(
         .expect("the scope fixture admits its extended reference table");
 }
 
-/// The references and counterparts of one synthetic dimension annotation
-/// frame with the null locus and one measured member.
 pub(crate) struct AnnotationFrameSpec<'a> {
     pub(crate) stream: &'a str,
     /// The frame stores 51-byte typed references in place of eleven-byte
     /// references.
     pub(crate) typed: bool,
-    /// The companion whose payload holds the frame.
     pub(crate) container: u32,
     pub(crate) governed_companion: u32,
     pub(crate) governing_owner: u32,
-    /// The Sketch container that the paired part names.
     pub(crate) sketch: u32,
     pub(crate) member: u32,
 }
@@ -560,95 +448,6 @@ pub(crate) fn annotation_frame(
     } else {
         DesignDimensionAnnotationFrame::try_new(draft).unwrap()
     }
-}
-
-/// A `BaseFeature` scope of `frame_length` bytes whose one-entry reference
-/// table names `metadata_record`. `classes` are the class tag and the paired
-/// class tag.
-pub(crate) fn base_feature_scope(
-    id: &str,
-    record_index: u32,
-    classes: (&str, &str),
-    kind_offset: usize,
-    frame_length: usize,
-    metadata_record: u32,
-) -> crate::records::feature::scope::DesignParameterScope {
-    use crate::records::references::DesignClassTag;
-
-    let mut scope = crate::records::feature::scope::DesignParameterScope::empty(
-        id,
-        crate::records::feature::scope::DesignFeatureKind::BaseFeature,
-        record_index,
-    );
-    scope.class_tag = DesignClassTag::try_from(classes.0.to_owned()).unwrap();
-    scope.paired_class_tag = DesignClassTag::try_from(classes.1.to_owned()).unwrap();
-    scope
-        .try_edit(|draft| {
-            draft.frame_length = u64_from_index(frame_length);
-            draft.kind_offset = u64_from_index(kind_offset);
-            draft.paired_byte_offset = u64_from_index(frame_length);
-            draft.reference_members =
-                crate::records::identity::ReferenceRun::unlocated(vec![metadata_record]);
-            draft.reference_count_offset =
-                draft.kind_offset - 12 - 11 * u64_from_index(draft.reference_members.len());
-            draft.layout_fixture_references();
-            draft.layout_fixture_tail();
-        })
-        .unwrap();
-    scope
-}
-
-/// A result-body frame of `body_count` bodies with entities `101..`, passive
-/// references `201..`, metadata record 301 and results `401..`, and its scope.
-pub(crate) fn base_feature_result_body_frame(
-    body_count: usize,
-    id: &str,
-    record_index: u32,
-    classes: (&str, &str),
-) -> (
-    Vec<u8>,
-    crate::records::feature::scope::DesignParameterScope,
-) {
-    let count = u32::try_from(body_count).expect("fixture value fits u32");
-    let frame_length = 262 + 52 * body_count;
-    let mut bytes = vec![0u8; frame_length];
-    bytes[19] = 1;
-    bytes[20..24].copy_from_slice(&(2 * count).to_le_bytes());
-    let mut cursor = 24;
-    for base in [101u64, 201] {
-        for ordinal in 0..u64::from(count) {
-            bytes[cursor] = 1;
-            bytes[cursor + 1..cursor + 9].copy_from_slice(&(base + ordinal).to_le_bytes());
-            cursor += 15;
-        }
-    }
-    bytes[cursor] = 1;
-    bytes[cursor + 7..cursor + 11].copy_from_slice(&count.to_le_bytes());
-    cursor += 11;
-    for ordinal in 0..count {
-        crate::test_support::write_marked_reference(&mut bytes, cursor, 201 + ordinal);
-        cursor += 11;
-    }
-    cursor += 1;
-    bytes[cursor] = 1;
-    bytes[cursor + 1..cursor + 9].copy_from_slice(&301u64.to_le_bytes());
-    cursor += 11;
-    bytes[cursor..cursor + 4].copy_from_slice(&count.to_le_bytes());
-    cursor += 4;
-    for ordinal in 0..count {
-        crate::test_support::write_marked_reference(&mut bytes, cursor, 401 + ordinal);
-        cursor += 11;
-    }
-    assert!(cursor <= frame_length);
-    let scope = base_feature_scope(
-        id,
-        record_index,
-        classes,
-        frame_length - 102,
-        frame_length,
-        301,
-    );
-    (bytes, scope)
 }
 
 /// The history-state lanes of a named scope tail: three marked lanes that share
@@ -729,7 +528,6 @@ pub(crate) fn typed_annotation_of(
 
 pub(crate) mod typed_dimension_frame;
 
-/// An unnamed component naming space at `record` for the context `uuid`.
 pub(crate) fn component_naming_space(
     record: u64,
     uuid: &str,
@@ -746,9 +544,6 @@ pub(crate) fn component_naming_space(
     }
 }
 
-/// The head of a typed selection record: the indexed header, the record it
-/// targets, the optional type identifier, the presence word and the two context
-/// identifiers. The child records follow it.
 pub(crate) fn selection_envelope_head(
     class_tag: [u8; 3],
     record_index: u32,

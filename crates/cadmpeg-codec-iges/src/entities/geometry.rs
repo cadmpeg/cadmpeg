@@ -34,13 +34,11 @@ use std::fmt;
 
 // resource-cap: MAX_TRANSFORM_DEPTH = 4
 const MAX_TRANSFORM_DEPTH: usize = 64;
-/// The operation that the entity charges of this module name.
 const GEOMETRY_OPERATION: &str = "iges_geometry_primitives";
 const COMPUTATION_TOLERANCE: f64 = 64.0 * f64::EPSILON;
 const CURVE_PLANE_NORMAL_EPSILON: f64 = 1.0e-10;
 
 pub(crate) fn curve_is_line(curve: &Curve) -> bool {
-    // PlacedCurve construction bounds the transformed basis chain.
     fn is_line(geometry: &SolvedCurveGeometry) -> bool {
         match geometry {
             SolvedCurveGeometry::Line(_) => true,
@@ -116,18 +114,9 @@ pub(super) fn closed_polyline_has_duplicate<T>(
     false
 }
 
-/// Point pairs that the planar polyline checks of one projection pass compare.
-///
-/// The duplicate, self-intersection, ring-intersection and containment checks
-/// compare every pair of their points, and many items may name one boundary.
-/// An item whose pairs do not fit the remainder is not checked; its caller
-/// drops that item and reports a geometry loss naming this limit.
 // resource-cap: MAX_PLANAR_POINT_PAIRS = 4
 pub(super) const MAX_PLANAR_POINT_PAIRS: usize = 1 << 30;
 
-/// The caps a geometry projection applies: [`MAX_PLANAR_POINT_PAIRS`] and
-/// the trimming pass's `MAX_BOUNDARY_CLUSTER_ENDPOINTS` unless a test lowers
-/// them.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct ProjectionLimits {
     pub(crate) planar_point_pairs: usize,
@@ -141,7 +130,6 @@ impl ProjectionLimits {
     };
 }
 
-/// The point-pair allowance of one projection pass's planar polyline checks.
 pub(super) struct PlanarPairBudget(cadmpeg_core::decode::WorkBudget);
 
 impl PlanarPairBudget {
@@ -155,8 +143,6 @@ impl PlanarPairBudget {
         self.0.remaining()
     }
 
-    /// Charges the pairs of `points` points, or charges nothing and answers
-    /// `false` when they do not fit the remainder, so later items still fit.
     pub(super) fn admit(&self, points: usize) -> bool {
         points
             .checked_mul(points)
@@ -196,8 +182,6 @@ pub(super) fn plane_coordinates(
         .then_some(coordinates)
 }
 
-/// The points of a degree-one curve at the parameters that fix its polyline over
-/// `range`. A pole weight that `rejects_weight` accepts gives `None`.
 pub(super) fn linear_nurbs_points(
     nurbs: &NurbsCurve,
     range: [f64; 2],
@@ -431,12 +415,6 @@ fn clamped_spline_ends(record: &ParameterRecord) -> Option<CurveEnds> {
     ))
 }
 
-/// The start and end points of a curve entity in its own definition space.
-/// `None` where the entity is no curve of a kind that this reads, or where a
-/// value needed is not a finite number.
-///
-/// `members` holds the ends of each composite member read so far, by its
-/// sequence and depth.
 fn curve_ends(
     sequence: u32,
     entries: &BTreeMap<u32, &DirectoryEntry>,
@@ -658,8 +636,6 @@ fn control_point_extent(points: &[Point3]) -> f64 {
         .fold(0.0_f64, f64::max)
 }
 
-/// Whether the active-range endpoints of a Type 126 curve coincide, which its
-/// `PROP2` states.
 pub(crate) fn spline_endpoints_coincide(distance: f64, minimum_resolution: f64) -> bool {
     distance == 0.0 || distance < minimum_resolution
 }
@@ -895,7 +871,6 @@ fn is_finite_nonzero_vector(vector: Vector3) -> bool {
     vector.is_finite() && (vector.x != 0.0 || vector.y != 0.0 || vector.z != 0.0)
 }
 
-/// The normalized finite vector, when its length is nonzero and finite.
 pub(super) fn unit_vector(vector: Vector3) -> Option<Vector3> {
     let norm = vector.norm();
     (norm.is_finite() && norm > 0.0).then(|| vector.scale(1.0 / norm))
@@ -907,8 +882,6 @@ pub(super) fn declared_unit_vector(
     vector: Vector3,
     precision: RealPrecision,
 ) -> Option<Vector3> {
-    // CADIR admission for an IGES unit-vector field uses its declared-real
-    // interval; IGES defines no separate receiver epsilon.
     let normalized = unit_vector(vector)?;
     let values = [vector.x, vector.y, vector.z];
     let components = std::array::from_fn::<_, 3, _>(|offset| {
@@ -930,8 +903,6 @@ pub(super) fn declared_orthogonal_vectors(
     right: Vector3,
     precision: RealPrecision,
 ) -> bool {
-    // The same CADIR policy admits an orthogonal pair when its dot-product
-    // interval contains zero.
     let left_values = [left.x, left.y, left.z];
     let right_values = [right.x, right.y, right.z];
     let left = std::array::from_fn::<_, 3, _>(|offset| {
@@ -959,8 +930,6 @@ fn validate_declared_transform_frame(
     coefficient_intervals: [DeclaredInterval; 9],
     expected_determinant: f64,
 ) -> Result<(), DeclaredTransformFrameError> {
-    // CADIR admission for the IGES Type 124 invariants uses declared-real
-    // intervals; IGES does not define a separate receiver epsilon.
     let columns = std::array::from_fn::<_, 3, _>(|column| {
         [
             coefficient_intervals[column],
@@ -1151,8 +1120,6 @@ impl From<CodecError> for TransformResolutionError {
 }
 
 impl TransformFailure {
-    /// The transformation entity that has no Directory Entry in the
-    /// projection.
     pub(crate) fn needs(&self) -> Option<u32> {
         match self {
             Self::MissingEntry(sequence) => Some(*sequence),
@@ -1201,7 +1168,6 @@ impl TransformResolutionError {
     }
 }
 
-/// [`resolve_transform`] of the matrix that `entry` names, on a fresh path.
 pub(crate) fn entry_transform(
     entry: &DirectoryEntry,
     entries: &BTreeMap<u32, &DirectoryEntry>,
@@ -1342,10 +1308,6 @@ pub(crate) fn resolve_transform(
     result
 }
 
-/// One sub-projector's result: the directory sequences whose records emitted
-/// a neutral entity, and the losses the pass charged. The generic retention
-/// pass spares a record only when it is decoded, consumed, or already
-/// attributed, so membership in `decoded` is what marks projection success.
 pub(super) struct ProjectionOutcome {
     pub(super) decoded: BTreeSet<u32>,
     pub(super) losses: Vec<LossNote>,
@@ -1369,7 +1331,6 @@ pub(crate) enum BoundaryEndpoint {
     End,
 }
 
-/// The complete derivation of one neutral vertex created by boundary sewing.
 #[derive(Debug, Clone)]
 pub(crate) struct BoundaryVertexDerivation {
     pub(crate) source_entity: String,
@@ -1379,10 +1340,6 @@ pub(crate) struct BoundaryVertexDerivation {
     pub(crate) source_endpoints: Vec<BoundaryVertexSourceEndpoint>,
 }
 
-// The `merge_into` drains on the outcome types take `self` by value: every
-// field a sub-projector returns has to be handed to an accumulator, so an
-// outcome field cannot be dropped silently at the merge site. The accumulator
-// element types are pairwise distinct, so arguments cannot be transposed.
 impl ProjectionOutcome {
     fn merge_into(self, decoded: &mut BTreeSet<u32>, losses: &mut Vec<LossNote>) {
         for sequence in self.decoded {
@@ -1393,8 +1350,6 @@ impl ProjectionOutcome {
     }
 }
 
-/// A curve projector's result: the two-field outcome extended with the edges
-/// the caller collects into the free-geometry wire shell.
 pub(super) struct WireProjectionOutcome {
     pub(super) decoded: BTreeSet<u32>,
     pub(super) losses: Vec<LossNote>,
@@ -1422,23 +1377,12 @@ impl WireProjectionOutcome {
 pub(crate) struct Projection {
     pub(crate) placement_rejections: BTreeMap<u32, super::structure::PlacementRejection>,
     pub(crate) decoded: BTreeSet<u32>,
-    /// Source records consumed as construction data without a standalone
-    /// neutral entity. The generic retention pass suppresses its loss for
-    /// these records; membership here is the only suppression channel.
     pub(crate) consumed: BTreeSet<u32>,
     pub(crate) losses: Vec<LossNote>,
     pub(crate) boundary_vertex_derivations: Vec<BoundaryVertexDerivation>,
-    /// The Directory sequence each projected record was decoded from.
     pub(crate) sequences: SourceSequences,
-    /// For each parsed explicit B-rep input entity, the entities that read
-    /// it. An input that a given-up entity reads is dropped with it.
     pub(crate) supports: BTreeMap<u32, BTreeSet<u32>>,
-    /// The view and sheet records of the drawing pass, views first, for
-    /// [`super::drawing::admit`] once every other record is charged.
     pub(crate) drawings: Vec<super::drawing::PendingDrawing>,
-    /// The note presentations of the annotation pass, for
-    /// [`super::annotation::notes::admit`] once every other record is
-    /// charged.
     pub(crate) notes: Vec<super::annotation::notes::PendingNote>,
 }
 
@@ -1587,10 +1531,8 @@ pub(super) fn curve_geometry_coplanar(
     .holds(geometry, transform, active, 0)
 }
 
-/// A curve under a placement, with the placement rows by their bits.
 type PlacedCurve = (CurveId, [[u64; 4]; 3]);
 
-/// One [`curve_geometry_coplanar`] test.
 struct CoplanarCheck<'a, 'ir, 'c> {
     index: &'a ModelIndex<'ir>,
     plane: (Point3, Vector3),
@@ -1728,7 +1670,6 @@ impl CoplanarCheck<'_, '_, '_> {
     }
 }
 
-/// Records an entity loss when geometry admission fails.
 pub(super) fn admit<T>(
     result: Result<T, &str>,
     entry: &DirectoryEntry,
@@ -1743,37 +1684,27 @@ pub(super) fn admit<T>(
     }
 }
 
-/// The Directory sequence a source-object association names, spelled
-/// `D{sequence}` in the object-id text.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct SourceObjectId(u32);
 
 impl SourceObjectId {
-    /// Names the Directory entry a projected record was decoded from.
     pub(crate) const fn new(sequence: u32) -> Self {
         Self(sequence)
     }
 
-    /// The id an object-id text `D{sequence}` names.
     pub(crate) fn parse(text: &str) -> Option<Self> {
         text.strip_prefix('D')?.parse().ok().map(Self)
     }
 
-    /// The object-id text every source association carries.
     pub(crate) fn text(self) -> String {
         format!("D{}", self.0)
     }
 
-    /// The Directory sequence of the entry.
     pub(crate) const fn sequence(self) -> u32 {
         self.0
     }
 }
 
-/// The Directory sequence each projected body and face was decoded from.
-///
-/// Recorded where the id is minted, so appearance binding reads the sequence
-/// the decoder held rather than parsing it back out of the identity.
 #[derive(Debug, Default, Clone)]
 pub(crate) struct SourceSequences {
     bodies: BTreeMap<BodyId, u32>,
@@ -1786,8 +1717,6 @@ pub(crate) struct SourceSequences {
 }
 
 impl SourceSequences {
-    /// Records the entry a body was decoded from, and -- when the body's key is
-    /// rooted at that entry -- that the body is its neutral form.
     pub(super) fn record_body(&mut self, id: &BodyId, sequence: u32, stem: &crate::ids::Stem) {
         self.bodies.insert(id.clone(), sequence);
         if let Some(origin) = stem.origin() {
@@ -1815,8 +1744,6 @@ impl SourceSequences {
         self.surfaces.insert(id.clone(), sequence);
     }
 
-    /// Records the entry a point is the neutral form of, when its key is rooted
-    /// at one.
     pub(super) fn record_point(&mut self, id: &PointId, stem: &crate::ids::Stem) {
         if let Some(sequence) = stem.origin() {
             self.points.insert(id.clone(), sequence);
@@ -1831,22 +1758,18 @@ impl SourceSequences {
         self.faces.get(id).copied()
     }
 
-    /// The Directory sequence this curve was decoded from.
     pub(crate) fn curve(&self, id: &CurveId) -> Option<u32> {
         self.curves.get(id).copied()
     }
 
-    /// The Directory sequence this surface was decoded from.
     pub(crate) fn surface(&self, id: &SurfaceId) -> Option<u32> {
         self.surfaces.get(id).copied()
     }
 
-    /// The Directory sequence this point is the neutral form of.
     pub(crate) fn point(&self, id: &PointId) -> Option<u32> {
         self.points.get(id).copied()
     }
 
-    /// The Directory sequence that `carrier` was decoded from.
     pub(super) fn carrier(&self, carrier: CarrierRef<'_>) -> Option<u32> {
         match carrier {
             CarrierRef::Curve(id) => self.curve(id),
@@ -1855,7 +1778,6 @@ impl SourceSequences {
         }
     }
 
-    /// The points recorded from any of `sequences`.
     fn points_at(&self, sequences: &BTreeSet<u32>) -> HashSet<&PointId> {
         if sequences.is_empty() {
             return HashSet::new();
@@ -1867,7 +1789,6 @@ impl SourceSequences {
             .collect()
     }
 
-    /// The Directory sequence this body is the neutral form of.
     pub(crate) fn body_neutral_form(&self, id: &BodyId) -> Option<u32> {
         self.body_neutral_forms.get(id).copied()
     }
@@ -3013,8 +2934,6 @@ pub(crate) fn project_geometry(
     for (entry, staged) in type126_entries.iter().zip(staged) {
         commit_type126(entry, staged);
     }
-    // The stanza sequence keeps source order in losses, wire edges, and free
-    // vertices. Each projection admits its model entities before creation.
     super::conics::project(ir, directory, parameters, global, ctx, &mut sequences)?.merge_into(
         &mut decoded,
         &mut losses,
@@ -3055,9 +2974,6 @@ pub(crate) fn project_geometry(
         &mut wire_edges,
     );
 
-    // A valid V5 Type 130 constituent is deferred until its exact offset
-    // carrier has been projected above. The second composite pass consumes
-    // that carrier while retaining each entity's ordered child list.
     super::composite::project_type_130_children(
         ir,
         directory,
@@ -3135,8 +3051,6 @@ pub(crate) fn project_geometry(
         free_geometry::retain_independent(ir, &shell, &entries, &mut sequences);
     }
 
-    // A point recorded from an analytic surface's location stays only where
-    // a vertex stands on it; every other point stays.
     let locations = sequences.points_at(&analytic_surface_locations);
     if !locations.is_empty() {
         let mut vertex_points = HashSet::new();

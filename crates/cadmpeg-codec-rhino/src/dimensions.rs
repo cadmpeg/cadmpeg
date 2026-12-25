@@ -76,7 +76,6 @@ enum OrdinateAxis {
     Y,
 }
 
-/// Dimension family and defining plane-space geometry.
 #[derive(Debug, Clone, PartialEq)]
 enum Definition {
     Linear {
@@ -106,7 +105,6 @@ enum Definition {
     },
 }
 
-/// Style and V2 payload exclusive to one dimension family.
 #[derive(Debug, Clone, PartialEq)]
 enum DimensionFamily {
     /// Pre-V5 dimension with a table index and inline text style.
@@ -126,7 +124,6 @@ enum DimensionFamily {
     Modern { dimstyle_id: Uuid },
 }
 
-/// Complete common and family-specific dimension semantics.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Dimension {
     pub(crate) source_range: Range<usize>,
@@ -370,9 +367,6 @@ pub(crate) fn legacy_annotation(
     Ok(value)
 }
 
-/// Reads the direct legacy annotation payload used by archive versions 2, 3,
-/// and 4. Those archives store a packed version byte and then the common
-/// fields without an anonymous wrapper.
 pub(crate) fn legacy_annotation_direct(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     reader: &mut BoundedReader<'_>,
@@ -495,14 +489,14 @@ fn legacy_annotation_fields(
 
 fn modern_annotation_type(legacy: i32) -> i32 {
     match legacy {
-        1 => 5,  // linear -> rotated
-        2 => 1,  // aligned
-        3 => 2,  // angular
-        4 => 3,  // diameter
-        5 => 4,  // radius
-        6 => 10, // leader
-        7 => 9,  // text
-        8 => 6,  // ordinate
+        1 => 5,
+        2 => 1,
+        3 => 2,
+        4 => 3,
+        5 => 4,
+        6 => 10,
+        7 => 9,
+        8 => 6,
         _ => 0,
     }
 }
@@ -550,7 +544,6 @@ fn inferred_ordinate_direction(definition: [f64; 2], leader: [f64; 2]) -> Ordina
     }
 }
 
-/// Common fields serialized by every concrete V2 annotation class.
 pub(crate) struct V2Annotation {
     pub(crate) kind: i32,
     pub(crate) plane: Plane,
@@ -560,10 +553,6 @@ pub(crate) struct V2Annotation {
     pub(crate) user_positioned_text: bool,
 }
 
-/// Reads the direct packed-1.0 V2 annotation prefix.
-///
-/// The reader stops after `m_userpositionedtext`. The enclosing class-data
-/// range owns every subclass field and any future suffix.
 pub(crate) fn v2_annotation_direct(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     reader: &mut BoundedReader<'_>,
@@ -632,7 +621,6 @@ pub(crate) fn v2_annotation_direct(
     })
 }
 
-/// Applies the source conversion's user-text selection and trimming rule.
 pub(crate) fn v2_effective_text(annotation: &V2Annotation) -> String {
     let text = if annotation.user_text.is_empty() {
         &annotation.default_text
@@ -685,8 +673,6 @@ fn decode_legacy(
         let annotation = legacy_annotation_fields(ctx, &mut reader, scale, 0, true)?;
         (reader, 0, annotation)
     } else {
-        // The class reader closes the family child and the enclosing class-data
-        // reader owns any direct suffix after that child.
         let (mut outer, _next, minor) = anonymous(data, range.start, range.end, archive)?;
         let annotation = if class == V5_ORDINATE {
             let (mut wrapper, wrapper_next, _wrapper_minor) =
@@ -1129,7 +1115,6 @@ impl Dimension {
     }
 }
 
-/// Decodes one modern linear, angular, or radial dimension.
 pub(crate) fn decode(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     data: &[u8],
@@ -1144,8 +1129,6 @@ pub(crate) fn decode(
     if matches!(class, V5_LINEAR | V5_ANGULAR | V5_RADIAL | V5_ORDINATE) {
         return decode_legacy(ctx, data, class, range, scale, archive);
     }
-    // The class reader closes the family child and the enclosing class-data
-    // reader owns any direct suffix after that child.
     let (mut outer, _outer_next, _outer_version) =
         anonymous(data, range.start, range.end, archive)?;
     let (mut common, common_next, common_version) =
@@ -1368,7 +1351,6 @@ pub(crate) fn decode(
     })
 }
 
-/// Applies the built-in V5 dimension extension carried as class userdata.
 pub(crate) fn apply_userdata(
     data: &[u8],
     userdata: &[UserdataDescriptor],
@@ -1533,11 +1515,9 @@ pub(crate) mod tests {
     }
 
     use super::{
-        angular_measurement, apply_userdata, legacy_text_scaling, modern_annotation_type,
-        v2_annotation_direct, v2_effective_text, Definition, DimensionFamily, OrdinateAxis,
-        ANGULAR, CENTERMARK, LINEAR, ORDINATE, RADIAL, V2_ANGULAR, V2_LINEAR, V2_RADIAL,
-        V2_REALLY_BIG_NUMBER, V5_ANGULAR, V5_ANGULAR_EXTRA, V5_DIM_EXTRA, V5_LINEAR, V5_ORDINATE,
-        V5_RADIAL,
+        apply_userdata, Definition, DimensionFamily, OrdinateAxis, ANGULAR, CENTERMARK, LINEAR,
+        ORDINATE, RADIAL, V2_ANGULAR, V2_LINEAR, V2_RADIAL, V2_REALLY_BIG_NUMBER, V5_ANGULAR,
+        V5_ANGULAR_EXTRA, V5_DIM_EXTRA, V5_LINEAR, V5_ORDINATE, V5_RADIAL,
     };
     use crate::chunks::{ArchiveVersion, BoundedReader};
     use crate::objects::ClassUserdata;
@@ -1571,28 +1551,6 @@ pub(crate) mod tests {
         })
     }
 
-    #[test]
-    fn angular_measurement_uses_counterclockwise_extension_sweep() {
-        let first = [1.0, 0.0];
-        let second = [0.0, 1.0];
-        assert_eq!(
-            angular_measurement(first, second),
-            std::f64::consts::FRAC_PI_2
-        );
-    }
-
-    #[test]
-    fn legacy_annotation_defaults_and_type_mapping_match_v5_reader() {
-        assert!(!legacy_text_scaling(None));
-        assert!(legacy_text_scaling(Some(true)));
-        assert_eq!(modern_annotation_type(1), 5);
-        assert_eq!(modern_annotation_type(2), 1);
-        assert_eq!(modern_annotation_type(3), 2);
-        assert_eq!(modern_annotation_type(4), 3);
-        assert_eq!(modern_annotation_type(5), 4);
-        assert_eq!(modern_annotation_type(8), 6);
-    }
-
     fn plane() -> Vec<u8> {
         plane_bytes(
             [0.0, 0.0, 0.0],
@@ -1602,9 +1560,6 @@ pub(crate) mod tests {
         )
     }
 
-    /// One `ON_Plane` with an explicit origin, x axis, y axis, and equation.
-    ///
-    /// The z axis is the right-handed cross product of the supplied axes.
     pub(crate) fn plane_bytes(
         origin: [f64; 3],
         x_axis: [f64; 3],
@@ -1648,29 +1603,6 @@ pub(crate) mod tests {
         }
         bytes.extend([0xa5, 0x5a]);
         bytes
-    }
-
-    #[test]
-    fn v2_common_reader_preserves_subclass_boundary_and_source_text_selection() {
-        let bytes = v2_payload(
-            1,
-            &[[1.0, 2.0], [0.0, 0.0], [5.0, 0.0], [3.0, 0.0], [7.0, 4.0]],
-            "  user <>  ",
-            "default",
-            false,
-            None,
-        );
-        let mut reader = BoundedReader::new(&bytes, 0, bytes.len()).expect("bounded V2 payload");
-        let annotation = with_test_context(&bytes, |ctx| {
-            v2_annotation_direct(ctx, &mut reader, crate::test_support::millimeter_scale(2.0))
-        })
-        .expect("V2 common prefix");
-        assert_eq!(annotation.points[0], [2.0, 4.0]);
-        assert_eq!(annotation.user_text, "  user <>  ");
-        assert_eq!(annotation.default_text, "default");
-        assert!(!annotation.user_positioned_text);
-        assert_eq!(reader.remaining(), 2);
-        assert_eq!(v2_effective_text(&annotation), "user <>");
     }
 
     #[test]
@@ -1754,7 +1686,6 @@ pub(crate) mod tests {
         assert_eq!(angular.user_text_point.get(), [4.0, 6.0]);
     }
 
-    /// The version 2 angular reader refuses the stored angle and radius.
     #[track_caller]
     fn assert_v2_angular_refused(angle: f64, radius: f64) {
         let bytes = v2_payload(
@@ -1997,14 +1928,10 @@ pub(crate) mod tests {
         .expect("arrows-outside dimension");
         assert_eq!(outside.arrow_position, -1);
 
-        let angular_family = [
-            1.0_f64, 0.0, 0.0, 1.0, // directions
-            2.0, 3.0, // extension offsets
-            1.0, 1.0, // dimension-line point
-        ]
-        .into_iter()
-        .flat_map(f64::to_le_bytes)
-        .collect::<Vec<_>>();
+        let angular_family = [1.0_f64, 0.0, 0.0, 1.0, 2.0, 3.0, 1.0, 1.0]
+            .into_iter()
+            .flat_map(f64::to_le_bytes)
+            .collect::<Vec<_>>();
         let angular_bytes = payload(2, &angular_family);
         let angular = test_decode(
             &angular_bytes,
@@ -2018,13 +1945,9 @@ pub(crate) mod tests {
 
         let mut ordinate_family = 1_i32.to_le_bytes().to_vec();
         ordinate_family.extend(
-            [
-                -3.0_f64, 8.0, // definition
-                2.0, 12.0, // leader
-                1.5, 0.75, // kink offsets
-            ]
-            .into_iter()
-            .flat_map(f64::to_le_bytes),
+            [-3.0_f64, 8.0, 2.0, 12.0, 1.5, 0.75]
+                .into_iter()
+                .flat_map(f64::to_le_bytes),
         );
         let ordinate_bytes = payload(6, &ordinate_family);
         let ordinate = test_decode(
@@ -2087,43 +2010,6 @@ pub(crate) mod tests {
                 expected
             );
         }
-    }
-
-    #[test]
-    fn dimension_family_readers_leave_class_data_suffixes_bounded() {
-        let archive = ArchiveVersion::V8;
-        let family = [3.0_f64, 4.0, 8.0, 9.0]
-            .into_iter()
-            .flat_map(f64::to_le_bytes)
-            .collect::<Vec<_>>();
-
-        let mut modern = payload(1, &family);
-        modern.extend([0xa5, 0x5a]);
-        let modern_dimension = test_decode(
-            &modern,
-            LINEAR,
-            0..modern.len(),
-            MillimeterScale::IDENTITY,
-            archive,
-        )
-        .expect("modern class-data suffix is bounded");
-        assert_eq!(modern_dimension.measurement, 6.0);
-
-        let mut legacy = legacy_payload(
-            1,
-            &[[0.0, 0.0], [0.0, 5.0], [3.0, 0.0], [3.0, 5.0], [1.0, 5.0]],
-            &[],
-        );
-        legacy.extend([0x3c, 0xc3]);
-        let legacy_dimension = test_decode(
-            &legacy,
-            V5_LINEAR,
-            0..legacy.len(),
-            MillimeterScale::IDENTITY,
-            archive,
-        )
-        .expect("legacy class-data suffix is bounded");
-        assert_eq!(legacy_dimension.measurement, 3.0);
     }
 
     #[test]

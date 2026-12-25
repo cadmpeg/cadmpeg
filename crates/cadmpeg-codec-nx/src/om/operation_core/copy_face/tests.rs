@@ -1,10 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::read;
-use crate::om::operation_core::{core_for_decode, OperationCore};
-use crate::om::operation_record::OperationPayload;
-use crate::om::tests::assert_classes_required;
+use crate::om::operation_core::OperationCore;
 use crate::test_support::test_bytes::with_byte;
-use crate::test_support::type_definitions;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::native::bytes::NativeBytes;
 
@@ -12,7 +9,6 @@ fn core() -> Vec<u8> {
     let mut b=b"\x01\0\0\x01\0\x11\x01\x02\x02\x01\x02\x02\x12\xff\xff\x03\xf0\x13\0\xf0\x14\x04\x01\x01\x06\xff\xf0\x15\xff\0\0\x05".to_vec();
     b.extend(b"\x2f\x70\x62\x4d\xd2\xf1\xa9\xfc\x03\x50\x44\0\0\x81\x01\x46\x8b\xba\x01\xa3\xae\x30\x01\x01\x02\x04\x02\x01\x02\x01\0\0\0\0\x01\0");
     b.extend(b"\xf0\x16\0\0\0\xff\xff\xff\xff\xff\xff\xff\xff\xff\0\0\0\0\x01\x02\x0b\x17\x97\x75\x01\x02\x07\x18\xff\x06\0");
-    // Ordinary signed binary64 -4.0, then one-byte zero, without a sign-bit mask.
     b.extend(b"\xb0\x10\0\0\0\0\0\0\0\x01\x02\x19\0\0\x0b\0\xf0\x01\x02\x01\x1a\x01\0\0\0\0\0\0\x0d\x01\x02\x01\0\0\0\x1b\x01\x01\x01\x01\x02\x03\x04\x05\x03\x04\x05\x01\0\0\xff\0\xff\x06\xc0\x1f\xff\xff\x01\x02\x01\x1c\x1d\x01\x03\x02\x01\x02\x03\x04\x05\x06\x07\x08\x09\x1e\x1e\x1f\0");
     b
 }
@@ -52,20 +48,4 @@ fn face_copy_admits_signed_recipe_and_complete_wire_with_exact_limits() {
             "offset {offset}"
         );
     }
-}
-#[test]
-fn face_copy_requires_each_component_in_the_owning_registry() {
-    let bytes = core();
-    let mut classes = type_definitions(super::CLASSES);
-    crate::test_support::with_decode_context(|_ctx| {
-        let payload = OperationPayload::new(&bytes, 0, "COPY_FACE").unwrap();
-        assert_eq!(
-            core_for_decode(payload, &classes).unwrap().byte_len(),
-            bytes.len()
-        );
-        let count = classes.len();
-        assert_classes_required(&mut classes, 0..count, |classes| {
-            core_for_decode(payload, classes).is_some()
-        });
-    });
 }

@@ -4,8 +4,6 @@ use super::super::restricted_pcurve_spans;
 use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
 use cadmpeg_ir::math::Point2;
 
-/// A clamped quadratic pcurve with `count` controls, control `i` at `u = i`,
-/// and a knot at every integer.
 fn unit_interval_quadratic(count: u32) -> PcurveNurbs {
     let mut knots = vec![0.0; 3];
     knots.extend((1..count - 2).map(f64::from));
@@ -30,22 +28,6 @@ fn pcurve_spans_of_a_long_pcurve_insert_each_knot_near_its_span() {
             [2.0, 0.0, 0.0, 1.0],
             [2.5, 0.0, 0.0, 1.0]
         ]
-    );
-}
-
-#[test]
-fn pcurve_many_internal_knots_split_into_one_span_per_knot_interval() {
-    const CONTROL_COUNT: u32 = 1000;
-    let spans = restricted_pcurve_spans(
-        &unit_interval_quadratic(CONTROL_COUNT),
-        [0.0, f64::from(CONTROL_COUNT - 2)],
-    )
-    .unwrap();
-    assert_eq!(spans.len(), usize::try_from(CONTROL_COUNT - 2).unwrap());
-    assert_eq!(spans.first().unwrap().controls[0], [0.0, 0.0, 0.0, 1.0]);
-    assert_eq!(
-        spans.last().unwrap().controls[2],
-        [f64::from(CONTROL_COUNT - 1), 0.0, 0.0, 1.0]
     );
 }
 

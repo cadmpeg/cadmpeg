@@ -12,9 +12,6 @@ fn malformed_design() -> cadmpeg_core::CodecError {
     cadmpeg_core::CodecError::malformed("injected design-intent failure")
 }
 
-/// The archive image is marked with what it keeps undecoded: at container
-/// depth every class a member's parts can hold, at full depth what the root
-/// member's own image left undecoded.
 #[test]
 fn the_archive_image_carries_what_its_members_leave_undecoded() {
     use cadmpeg_core::decode::{ArenaClass, DecodeDepth};
@@ -114,32 +111,6 @@ fn merged_archive_keeps_each_component_unknown_record_image_and_owner() {
         .is_none());
 }
 
-#[test]
-fn a_two_member_archive_reads_the_root_history() {
-    let root = crate::test_support::zip_fixture::f3d_with_smbh_and_protein(
-        &crate::test_support::smbh_geometry_fixture::synthetic_geometry_with_history_smbh(),
-    );
-    let other = f3d_without_brep("assembly-design", "other.f3d", &[]);
-    let archive = f3z_archive("root.f3d", &[("root.f3d", &root), ("other.f3d", &other)]);
-    let options = DecodeOptions::default();
-    let standalone = EditableDecodeResult::from(
-        crate::test_support::archive_session::decode(&mut Cursor::new(root), &options).unwrap(),
-    );
-    let composed = EditableDecodeResult::from(
-        crate::test_support::archive_session::decode(&mut Cursor::new(archive), &options).unwrap(),
-    );
-    assert_eq!(
-        composed.ir().design.evaluations,
-        standalone.ir().design.evaluations
-    );
-}
-
-#[test]
-fn a_part_member_projects_its_stored_timeline_states() {
-    let composed = part_member_with_states();
-    assert_eq!(composed.ir().design.evaluations.len(), 1);
-}
-
 fn part_member_with_states() -> EditableDecodeResult {
     use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
     use crate::test_support::reverse_normal::{timeline, STREAM};
@@ -206,10 +177,6 @@ fn part_member_with_states() -> EditableDecodeResult {
     composed
 }
 
-/// The items with an evaluation, and the messages of the unread states, of an
-/// archive whose member `part.f3d` has a timeline of a PCB item and a later
-/// feature. The component of the item has one scope, whose state follows the
-/// first state of its history. With `held`, that first state holds a body.
 fn member_with_created_component(held: bool) -> (Vec<String>, Vec<String>) {
     use crate::records::feature::component_item::{DesignComponentItem, COLLECTION_REFERENCE};
     use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};

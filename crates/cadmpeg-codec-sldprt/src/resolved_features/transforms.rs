@@ -18,7 +18,6 @@ const EPS_TRANSFORMS_AXIS_ALIGNED_SKETCH_FRAME_MARKER_TRANSFORM_E8: f64 = 1.0e-8
 const EPS_TRANSFORMS_AFFINE_SKETCH_FRAME_MARKER_TRANSFORM_E8: f64 = 1.0e-8;
 const EPS_TRANSFORMS_DIMENSIONED_CIRCLE_SURFACE_TRANSFORMS_E8: f64 = 1.0e-8;
 
-/// The origin, the normal and the u axis of a sketch in model space.
 pub(crate) type Frame = (FinitePoint3, FiniteVector3, FiniteVector3);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -55,7 +54,6 @@ pub(super) enum ProfileAxis {
 }
 
 impl ProfileAxis {
-    /// The distance between two points along this axis.
     pub(super) fn separation(self, first: Point2, second: Point2) -> f64 {
         match self {
             Self::U => (second.u - first.u).abs(),
@@ -237,18 +235,10 @@ fn axis_aligned_sketch_frame_marker_transform(
     })
 }
 
-/// The sketch-id kind of a marker profile sketch.
 pub(super) const MARKER_SKETCH_KIND: &str = "markers";
-/// The sketch-id kind of a compact profile sketch.
 pub(super) const COMPACT_SKETCH_KIND: &str = "compact";
-/// The sketch-id kind of a legacy-configuration profile sketch.
 pub(super) const LEGACY_CONFIG_SKETCH_KIND: &str = "legacy-config";
 
-/// Whether the sketch comes from a path that places it on the frame of its
-/// support plane: the marker and compact sketches (`feature_input_sketch_frame`)
-/// and the legacy-configuration sketches (the same table, or the unique frame of
-/// their lane). `bore:` sketches take their frame from the same table but project
-/// their points from model space, so their pair is not a sketch coordinate.
 fn support_plane_sketch_kind(sketch: &cadmpeg_ir::design::ids::SketchId) -> bool {
     sketch
         .as_str()
@@ -283,8 +273,6 @@ fn affine_sketch_frame_marker_transform(
         normal[0] * u_axis[1] - normal[1] * u_axis[0],
     ];
     let origin = [origin.x, origin.y, origin.z];
-    // The resolved frame holds finite axes and origin; the product axis is
-    // computed and can overflow.
     if !(v_axis.into_iter().all(f64::is_finite) && quantum.is_finite() && quantum > 0.0) {
         return None;
     }
@@ -554,30 +542,6 @@ fn unique_marker_transform(
     zero_translation.next().is_none().then_some(first)
 }
 
-#[cfg(test)]
-fn unique_compatible_marker_transform(
-    compatible_locus_points: &HashMap<(i64, i64), HashSet<(i64, i64)>>,
-) -> Option<MarkerTransform> {
-    let candidates = compatible_marker_transform_candidates(
-        &compatible_locus_points
-            .iter()
-            .map(|(point, loci)| {
-                (
-                    GridPoint::from(*point),
-                    loci.iter()
-                        .copied()
-                        .map(GridPoint::from)
-                        .collect::<HashSet<_>>(),
-                )
-            })
-            .collect::<HashMap<_, _>>(),
-    );
-    let [transform] = candidates.as_slice() else {
-        return None;
-    };
-    Some(*transform)
-}
-
 pub(super) fn compatible_marker_transform_candidates<V, S, VS>(
     compatible_locus_points: &HashMap<GridPoint, V, S>,
 ) -> Vec<MarkerTransform>
@@ -731,8 +695,6 @@ fn unique_transform_translation(
     })
 }
 
-/// The points of `entity`, each with its role on a curve, or with none where
-/// the entity is the point.
 pub(super) fn sketch_entity_locus_points(
     entity: &SketchEntity,
 ) -> [Option<(Point2, Option<CurvePoint>)>; 3] {
@@ -794,22 +756,13 @@ pub(super) fn marker_entities<'a>(
     Ok(result)
 }
 
-/// The entities one marker resolves to, and whether the walk met a marker
-/// already on its path.
 struct MarkerEntities<'loci> {
     entities: HashSet<&'loci SketchEntityId>,
     cut_by_path: bool,
 }
 
-/// Marker expansions one linked-entity walk performs before it stops.
 const MARKER_ENTITY_WALK_EXPANSIONS: usize = 1 << 16;
 
-/// One depth-first walk over marker links.
-///
-/// A result whose walk met no marker on its path does not depend on the
-/// path, so `settled` reuses it for every later visit of that marker. After
-/// [`MARKER_ENTITY_WALK_EXPANSIONS`] expansions, each further marker
-/// contributes no entities.
 struct MarkerEntityWalk<'a, 'loci, 'm, 'f, 'c> {
     ctx: &'m cadmpeg_core::decode::DecodeContext<'c>,
     markers_by_id: &'m HashMap<&'m str, &'a SketchInputEntity>,

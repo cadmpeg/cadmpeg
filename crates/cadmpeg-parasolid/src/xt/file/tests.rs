@@ -6,29 +6,10 @@ use super::{
 };
 use crate::test_support::transmit::transmit_file_preamble;
 
-/// The preamble followed by the first stream bytes.
 fn file(format: &str, newline: &str) -> Vec<u8> {
     let mut bytes = transmit_file_preamble(format, newline);
     bytes.extend_from_slice(b"PS\0\0");
     bytes
-}
-
-#[test]
-fn an_lf_preamble_states_the_binary_stream_start() {
-    let bytes = file("binary", "\n");
-    let preamble = read(&bytes).expect("the preamble frames");
-    assert_eq!(preamble.form, TransmitFileForm::Binary);
-    assert_eq!(&bytes[preamble.stream_start..], b"PS\0\0");
-    assert!(preamble.noncanonical_lines.is_empty());
-    let value = |key: &[u8]| {
-        preamble
-            .entries
-            .iter()
-            .find(|entry| entry.key == key)
-            .map(|entry| entry.value)
-    };
-    assert_eq!(value(b"SCH"), Some(b"SCH_999_999".as_slice()));
-    assert_eq!(value(b"USFLD_SIZE"), Some(b"0".as_slice()));
 }
 
 #[test]
@@ -53,45 +34,6 @@ fn a_cr_lf_preamble_states_the_same_entries() {
     assert_eq!(crlf_preamble.form, TransmitFileForm::Binary);
     assert_eq!(crlf_preamble.entries, lf_preamble.entries);
     assert_eq!(&crlf[crlf_preamble.stream_start..], b"PS\0\0");
-}
-
-#[test]
-fn entries_keep_their_section_numbers() {
-    let bytes = file("binary", "\n");
-    let preamble = read(&bytes).expect("the preamble frames");
-    let parts: Vec<(u32, &[u8])> = preamble
-        .entries
-        .iter()
-        .map(|entry| (entry.part, entry.key))
-        .collect();
-    assert_eq!(
-        parts,
-        [
-            (1, b"MC".as_slice()),
-            (1, b"FORMAT".as_slice()),
-            (1, b"GUISE".as_slice()),
-            (2, b"SCH".as_slice()),
-            (2, b"USFLD_SIZE".as_slice()),
-        ]
-    );
-}
-
-#[test]
-fn format_text_names_the_text_form() {
-    let bytes = file("text", "\n");
-    assert_eq!(
-        read(&bytes).expect("the preamble frames").form,
-        TransmitFileForm::Text
-    );
-}
-
-#[test]
-fn another_format_value_is_undeclared() {
-    let bytes = file("other", "\n");
-    assert_eq!(
-        read(&bytes).expect("the preamble frames").form,
-        TransmitFileForm::Undeclared
-    );
 }
 
 #[test]

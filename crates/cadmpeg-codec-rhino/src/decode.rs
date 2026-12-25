@@ -136,7 +136,6 @@ struct ClassOutcome<'a> {
     first_object: &'a ObjectRecord,
 }
 
-/// Outcome of resolving one foreign object UUID against the object table.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ObjectReference {
     /// Exactly one record owns the UUID; the value is its source order.
@@ -154,7 +153,6 @@ enum GeometryOutcome {
     Failed(Failure),
 }
 
-/// Why the decoder gave up a framed object record.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Failure {
     cause: Cause,
@@ -198,10 +196,6 @@ const MAX_INSTANCE_REFERENCES: usize = 1 << 20;
 const MAX_INSTANCE_MEMBERS: usize = 1 << 20;
 // resource-cap: MAX_INSTANCE_ENTITIES = 4
 const MAX_INSTANCE_ENTITIES: usize = 1 << 20;
-/// Member visits, copied entities, and the points, control points, mesh
-/// vertices and triangles, and cage vertices that instance expansion copies in
-/// one document. Rejected expansions stay charged, so the copy work of the
-/// document is bounded even when every reference is rolled back.
 // resource-cap: MAX_INSTANCE_COPY_ELEMENTS = 4
 const MAX_INSTANCE_COPY_ELEMENTS: usize = 1 << 26;
 const ENTITY_BUDGET_EXCEEDED: &str =
@@ -235,8 +229,6 @@ impl ExpansionBudget {
         }
     }
 
-    /// Charges one local expansion counter. `false` means the local cap
-    /// rejects this item; the caller skips it and the decode continues.
     fn charge(value: &mut usize, amount: usize, limit: usize) -> bool {
         match value.checked_add(amount) {
             Some(requested) if requested <= limit => {
@@ -267,13 +259,10 @@ impl ExpansionBudget {
         }
     }
 
-    /// `false` means the local entity cap rejects this item.
     fn entities(&mut self, amount: usize) -> bool {
         Self::charge(&mut self.entities, amount, self.limits[2])
     }
 
-    /// Exhausts the copy budget at the limit, so later references fail before
-    /// they decode another member.
     fn copy_elements(&mut self, amount: usize) -> Result<(), ReferenceFailure> {
         if Self::charge(&mut self.copied_elements, amount, self.copy_element_limit) {
             Ok(())
@@ -294,10 +283,6 @@ impl ExpansionBudget {
     }
 }
 
-/// Source-record links and object outcomes that one top-level instance
-/// expansion added. A rejected expansion removes exactly these, so rollback
-/// work follows the expansion, not the document. `capped` lists the members
-/// that the instance entity cap refused.
 #[derive(Debug, Default)]
 struct ExpansionUndo {
     links: Vec<(usize, String)>,
@@ -362,7 +347,6 @@ struct InstanceDisplay {
 mod annotations;
 mod object_presentation;
 
-/// Mutable decode state shared by metadata and geometry phases.
 pub(crate) struct DecodeContext<'a> {
     token: NativeToken,
     scan: &'a Scan<'a>,
@@ -403,7 +387,6 @@ pub(crate) struct DecodeContext<'a> {
     dimension_styles: Vec<(usize, crate::wire::Uuid)>,
 }
 
-/// A mesh object's own display name, colour, and visibility flag.
 struct MeshBody {
     name: Option<cadmpeg_core::text::NonBlankString>,
     color: Option<Color>,
@@ -411,7 +394,6 @@ struct MeshBody {
 }
 
 impl<'a> DecodeContext<'a> {
-    /// Starts a transaction from a completed Rhino scan.
     pub(crate) fn new(
         token: NativeToken,
         scan: &'a Scan<'a>,
@@ -494,28 +476,23 @@ impl<'a> DecodeContext<'a> {
         self.retain_opaque_records()
     }
 
-    /// Returns the document mesh budget's retained-byte count.
     #[cfg(test)]
     pub(crate) fn mesh_budget_used(&self) -> usize {
         self.mesh_budget.used()
     }
 
-    /// Returns the source archive version.
     fn archive(&self) -> ArchiveVersion {
         self.scan.archive
     }
 
-    /// Returns the source coordinate binding.
     fn unit_binding(&self) -> crate::settings::UnitBinding {
         crate::settings::UnitBinding::from_units(self.scan.metadata.settings.units.as_ref())
     }
 
-    /// Returns the scale that is safe for canonical millimetre geometry.
     fn neutral_scale(&self) -> Option<MillimeterScale> {
         self.unit_binding().neutral_scale()
     }
 
-    /// Looks up a scanned object by deterministic source order.
     #[cfg(test)]
     fn object(&self, source_order: usize) -> Option<&ObjectDescriptor> {
         self.scan
@@ -524,7 +501,6 @@ impl<'a> DecodeContext<'a> {
             .and_then(|object| object.framed())
     }
 
-    /// Looks up the retained unknown record for a source-order object.
     #[cfg(test)]
     fn unknown(&self, source_order: usize) -> Option<&UnknownRecord> {
         self.session.unknowns().get(source_order)
@@ -536,11 +512,6 @@ impl<'a> DecodeContext<'a> {
             .unknown_links_mut(source_order)
             .expect("test link mutation")
             .map(|(_, links)| links)
-    }
-
-    #[cfg(test)]
-    fn unknown_count(&self) -> usize {
-        self.session.unknowns().len()
     }
 
     /// The bodies each object committed, for the objects whose UUID no other
@@ -570,7 +541,6 @@ impl<'a> DecodeContext<'a> {
             .collect()
     }
 
-    /// Appends a later geometry-phase link to an object record.
     fn append_link(
         &mut self,
         source_order: usize,
@@ -579,9 +549,6 @@ impl<'a> DecodeContext<'a> {
         self.append_links(source_order, &[link])
     }
 
-    /// Merges links into an object record's sorted, duplicate-free link list.
-    /// Each new copy is retained output; an active expansion logs it for
-    /// rollback.
     fn append_links<S: AsRef<str>>(
         &mut self,
         source_order: usize,
@@ -608,7 +575,6 @@ impl<'a> DecodeContext<'a> {
             ctx.retain_bytes(u64_from_index(link.len()), "Rhino source record link")?;
         }
         links.extend(added.iter().map(|link| (*link).to_owned()));
-        // Two sorted runs: the stable sort merges them in linear time.
         links.sort();
         if let Some(undo) = &mut self.expansion_undo {
             undo.links.extend(
@@ -681,41 +647,9 @@ impl<'a> DecodeContext<'a> {
         Ok(value)
     }
 
-    /// Returns mutable IR for the current decode transaction.
     #[cfg(test)]
     fn ir_mut(&mut self) -> &mut CadIr {
         self.session.document_mut().expect("test document mutation")
-    }
-
-    #[cfg(test)]
-    fn reject_duplicate_entity_candidate(&mut self) -> String {
-        self.session
-            .document_mut()
-            .expect("test document mutation")
-            .geometry
-            .points
-            .push(Point::new(
-                "rhino:test:point#duplicate"
-                    .try_into()
-                    .expect("valid identity"),
-                cadmpeg_ir::units::FinitePoint3::new(Point3::new(1.0, 2.0, 3.0))
-                    .expect("a finite position is a point"),
-                None,
-            ));
-        let result = self.validate_candidate(|candidate, _annotations| {
-            let point = Point::new(
-                "rhino:test:point#duplicate"
-                    .try_into()
-                    .expect("valid identity"),
-                cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
-                    .expect("a finite position is a point"),
-                None,
-            );
-            candidate.geometry.points.push(point);
-        });
-        result
-            .expect_err("duplicate entity ID must fail validation")
-            .to_string()
     }
 
     /// Marks one retained object as successfully decoded.
@@ -723,8 +657,6 @@ impl<'a> DecodeContext<'a> {
         self.transition(source_order, GeometryOutcome::Decoded)
     }
 
-    /// Marks one framed object as given up for `cause` after a skippable
-    /// payload error, which `reason` states.
     fn mark_failed(
         &mut self,
         source_order: usize,
@@ -740,14 +672,10 @@ impl<'a> DecodeContext<'a> {
         )
     }
 
-    /// Marks one object as read but retained as native passthrough.
-    ///
-    /// Class totals are derived from the object outcomes when building the report.
     fn mark_native_retained(&mut self, source_order: usize, code: RhinoLossCode) -> bool {
         self.transition(source_order, GeometryOutcome::NativeRetained(code))
     }
 
-    /// Resolves one foreign object UUID to the single record that owns it.
     fn resolve_object(&self, id: crate::wire::Uuid) -> ObjectReference {
         match self
             .object_candidates
@@ -760,8 +688,6 @@ impl<'a> DecodeContext<'a> {
         }
     }
 
-    /// Charges a non-nil object UUID that names no object, or several,
-    /// against `role`.
     fn charge_unresolved_object(&mut self, source_order: usize, role: &str, id: crate::wire::Uuid) {
         if id.is_nil() {
             return;
@@ -781,7 +707,6 @@ impl<'a> DecodeContext<'a> {
             return Ok(());
         }
         let objects = self.scan.objects.len();
-        // An instance member decode visits only the selected object.
         let orders = match &self.instance_selection {
             Some(selected) if selected.source_order < objects => {
                 selected.source_order..selected.source_order + 1
@@ -1133,8 +1058,6 @@ impl<'a> DecodeContext<'a> {
         Ok(())
     }
 
-    /// The decoded payload of a retained object, or `None` after its failure is
-    /// recorded on the object.
     fn decoded_payload<T>(
         &mut self,
         source_order: usize,
@@ -1405,7 +1328,6 @@ impl<'a> DecodeContext<'a> {
         Ok(())
     }
 
-    /// The object a native feature states, at the insert being expanded.
     fn native_object(
         &self,
         source_order: usize,
@@ -1427,7 +1349,6 @@ impl<'a> DecodeContext<'a> {
         }
     }
 
-    /// The native feature of an object, or the object's failure.
     fn built_native(
         &mut self,
         source_order: usize,
@@ -1453,11 +1374,6 @@ impl<'a> DecodeContext<'a> {
         self.scan.definitions.contains_member(identity.object_id)
     }
 
-    /// Admit the source-derived object key before composing any typed identity.
-    ///
-    /// Object and instance keys are source data. A malformed key rejects the
-    /// owning object through the normal decode outcome instead of aborting the
-    /// whole document.
     fn checked_object_key(
         &mut self,
         identity: &crate::objects::SourceIdentity,
@@ -1493,8 +1409,6 @@ impl<'a> DecodeContext<'a> {
         )
     }
 
-    /// Records the display state `identity` is decoded with at the current
-    /// instance path.
     fn record_presentation(&mut self, identity: &crate::objects::SourceIdentity) {
         let path = self
             .instance_selection
@@ -1511,9 +1425,6 @@ impl<'a> DecodeContext<'a> {
         );
     }
 
-    /// The display of `identity` at the current instance path. No layer can
-    /// list an object that shares its UUID with another one of a different
-    /// display, so the flag of an object with a shared UUID holds its layer's.
     fn object_display(&self, identity: &crate::objects::SourceIdentity) -> ObjectDisplay {
         let mut display = object_display(
             identity,
@@ -1567,7 +1478,6 @@ impl<'a> DecodeContext<'a> {
         let parent = Transform::identity();
         let outcome = self.expand_reference_inner(source_order, parent, &mut traversal, &mut stack);
         self.instance_selection = original_selection;
-        // Mesh buffers stay charged in the session arena even on rollback.
         let rejection_warning = match outcome {
             Ok(links) => {
                 let validation = self
@@ -1618,9 +1528,6 @@ impl<'a> DecodeContext<'a> {
         Ok(false)
     }
 
-    /// Removes the links this expansion added to source records that point at entities the
-    /// expansion omitted again. A link to an omitted entity cannot resolve, and the dangling
-    /// link made IR admission reject the whole instance.
     fn drop_expansion_links(
         &mut self,
         omitted: &std::collections::HashSet<String>,
@@ -1652,9 +1559,6 @@ impl<'a> DecodeContext<'a> {
         Ok(())
     }
 
-    /// Removes the links and outcomes a rejected expansion added. Links were
-    /// only inserted, each once, into sorted lists, so removing them restores
-    /// every touched record exactly.
     fn undo_expansion(&mut self, undo: ExpansionUndo) -> Result<(), cadmpeg_core::CodecError> {
         let mut links = undo.links;
         links.sort_unstable();
@@ -1698,8 +1602,6 @@ impl<'a> DecodeContext<'a> {
         let _nested = self.expand.ctx().enter_nested("rhino_instance_nesting")?;
         self.expansion_budget.reference()?;
 
-        // Session recursion depth refuses through `enter_nested`; the local
-        // nesting cap retains this one reference.
         if stack.len() >= MAX_INSTANCE_DEPTH {
             return Err(ReferenceFailure::Semantic(
                 "instance nesting exceeds 64 levels".to_owned(),
@@ -1973,9 +1875,6 @@ impl<'a> DecodeContext<'a> {
         if ir.geometry.procedural_curves.len() > procedural_curve_start
             || ir.geometry.procedural_surfaces.len() > procedural_surface_start
         {
-            // A rigid placement keeps revolution and sum surfaces what they are: move their
-            // axis or base point and re-attach them. Other constructions are not re-derived;
-            // their exact solved carrier is retained instead.
             let kept = if transform.is_proper_rigid() {
                 let mut kept = Vec::new();
                 for procedure in &ir.geometry.procedural_surfaces[procedural_surface_start..] {
@@ -2241,8 +2140,6 @@ impl<'a> DecodeContext<'a> {
         Ok(())
     }
 
-    /// Gives up the framed object record at `source_order`, of class
-    /// `class`, that no decoder transferred, for `failure`.
     fn give_up_object(
         &self,
         source_order: usize,
@@ -2260,7 +2157,6 @@ impl<'a> DecodeContext<'a> {
         )
     }
 
-    /// Commits the transaction and produces canonical IR and report state.
     pub(crate) fn commit(mut self) -> Result<Decoded, cadmpeg_core::CodecError> {
         self.state_layouts()?;
         for (source_order, failure) in std::mem::take(&mut self.failed_members) {
@@ -2478,7 +2374,6 @@ impl<'a> DecodeContext<'a> {
             .iter()
             .map(|record| record.id().clone())
             .collect::<Vec<_>>();
-        // The records are the file's own bytes, so their owner is the root.
         source_fidelity.retain_unknown_records("", self.opaque_records)?;
         for id in untyped {
             source_fidelity.mark_untyped(id.as_str(), [cadmpeg_core::decode::ArenaClass::Model])?;
@@ -2491,8 +2386,6 @@ impl<'a> DecodeContext<'a> {
             given_up,
         )?);
         let primary = crate::container::dialect_match(self.scan);
-        // Charged from the admission the source records, so the document-level
-        // residual admission and its loss cannot be reported apart.
         if let Some(loss) = crate::dialect::admission_loss(&primary) {
             losses.push(loss);
         }
@@ -2519,7 +2412,6 @@ impl<'a> DecodeContext<'a> {
         })
     }
 
-    /// States the history records and the native features in the design.
     fn state_design(&mut self) -> Result<(), cadmpeg_core::CodecError> {
         let natives = std::mem::take(&mut self.pending_natives);
         if self.history.is_empty() && natives.is_empty() {
@@ -2601,9 +2493,6 @@ impl<'a> DecodeContext<'a> {
         Ok(())
     }
 
-    /// Retains complete history records whose embedded geometry cannot enter
-    /// canonical millimetre IR.  The feature projection still keeps the
-    /// scalar history values and points to this source boundary by ID.
     fn retain_unbound_history_geometry(&mut self) -> Result<(), cadmpeg_core::CodecError> {
         if self.neutral_scale().is_some() {
             return Ok(());
@@ -2693,9 +2582,6 @@ impl<'a> DecodeContext<'a> {
             .push(format_args!("{class}: {message}"));
     }
 
-    /// Charges entities for one object. Inside an instance expansion they also
-    /// count toward `MAX_INSTANCE_ENTITIES`; `false` means that cap rejects the
-    /// object, which is reported and skipped.
     fn charge_entities(
         &mut self,
         source_order: usize,
@@ -2714,8 +2600,6 @@ impl<'a> DecodeContext<'a> {
         Ok(true)
     }
 
-    /// Records that the instance entity cap refused the selected member, so a
-    /// rejected expansion does not give it up.
     fn note_entity_cap(&mut self) {
         if let (Some(undo), Some(selected)) = (&mut self.expansion_undo, &self.instance_selection) {
             undo.capped.insert(selected.source_order);
@@ -3518,8 +3402,6 @@ impl<'a> DecodeContext<'a> {
         true
     }
 
-    /// The outcome of each object class. An object record at an offset in
-    /// `given_up` is given up as a part, and no outcome counts it.
     fn class_outcomes(
         &self,
         given_up: &HashSet<u64>,
@@ -3537,7 +3419,6 @@ impl<'a> DecodeContext<'a> {
                 failed_framed: Vec::new(),
                 first_object: object,
             });
-            // Keep the first framed source, or the last degraded source if none was framed.
             if outcome.first_object.is_degraded() {
                 outcome.first_object = object;
             }
@@ -4077,7 +3958,6 @@ struct BrepStageContext<'a> {
 }
 
 impl BrepDraft {
-    /// Records the loss for one unreadable Brep display-mesh cache slot.
     fn mesh_cache_slot_dropped(
         &mut self,
         kind: &str,
@@ -4561,8 +4441,6 @@ pub(crate) fn stage_brep(
                     .then(index),
             ))
         }?;
-        // The face's non-loop fields are held until its loops resolve, so the
-        // face is constructed once with its complete boundary.
         pending_faces.push((
             id.clone(),
             {
@@ -4864,11 +4742,6 @@ fn finish_brep_fallback(mut staged: BrepDraft, cause: impl std::fmt::Display) ->
     staged.free_carrier_fallback(cause)
 }
 
-/// Rhino trim curves live in the surface's native parameter space. A plane's
-/// parameters are lengths, so a unit-scaled document moves the plane's
-/// parameterization to millimeters while the trims stay in native units;
-/// the UV poles of pcurves on plane faces scale to match. NURBS surface
-/// parameters are knot-domain values and do not scale.
 fn scale_plane_pcurves(
     staged: &mut BrepDraft,
     scale: MillimeterScale,
@@ -5021,7 +4894,6 @@ fn stage_brep_procedural_surface(
     Ok(surface_id)
 }
 
-/// Adds the model curves of `curve` to the Brep's draft and links.
 fn stage_curve_tree(
     staged: &mut BrepDraft,
     curve: crate::curves::DecodedCurve,
@@ -5247,7 +5119,6 @@ fn scaled_tolerance(
     ))
 }
 
-/// The edge-connected group of each face of `resolved`.
 fn face_components(resolved: &crate::brep::ResolvedBrep) -> Vec<usize> {
     let uses = resolved
         .edges
@@ -5333,7 +5204,6 @@ fn region_shell_groups(
     }
     let mut face_groups =
         ctx.alloc_filled(components.len(), 0usize, "Rhino Brep region face groups")?;
-    // Temporarily store the unique bounded region until shell IDs are assigned.
     face_groups.fill(usize::MAX);
     for side in &resolved.face_sides {
         let Some(region) = side.region.filter(|&index| {
@@ -5435,7 +5305,6 @@ fn append_curve_warnings<P: std::fmt::Display + Copy>(
     Ok(())
 }
 
-/// The object that a curve comes from, and the place of the curve in it.
 #[derive(Clone, Copy)]
 struct CurveTreeSource<'a> {
     key: &'a str,
@@ -5443,8 +5312,6 @@ struct CurveTreeSource<'a> {
     path: &'a str,
 }
 
-/// Pushes the model curves of `curve` to `curves`: the pieces of a polycurve,
-/// each at a path below it, and then the curve itself, whose identity it gives.
 fn push_curve_tree(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     curves: &mut Vec<Curve>,
@@ -5518,7 +5385,6 @@ fn push_curve_tree(
     Ok(id)
 }
 
-/// Adds the model curves of `curve` to the document.
 fn commit_curve_tree(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     ir: &mut CadIr,
@@ -5545,7 +5411,6 @@ fn hatch_loop_ids(
         .collect()
 }
 
-/// The identity key of a carrier, by which a native feature picks it.
 fn carrier_name(id: &str) -> String {
     id.split_once('#').map_or(id, |(_, key)| key).to_owned()
 }
@@ -5554,11 +5419,6 @@ fn hatch_source_links(loop_ids: Vec<(crate::hatch::LoopKind, String)>) -> Vec<St
     loop_ids.into_iter().map(|(_, id)| id).collect()
 }
 
-/// The hatch plane's placement, scaled into millimetres.
-///
-/// Both the plane axes and `scale` come off the document, so a scale that
-/// drives a coefficient non-finite is a source the transform carrier refuses,
-/// not an impossible state. `record` names the hatch the plane came from.
 fn hatch_plane_transform(
     plane: &crate::settings::Plane,
     scale: MillimeterScale,
@@ -5602,16 +5462,12 @@ fn transform_decoded_curve(
 
 const NON_FINITE_PLACEMENT: &str = "instance transform produced a non-finite coordinate";
 
-/// Places an admitted point, refusing a placement the transform sends out of
-/// the finite range. The placed point stays admitted.
 fn placed_finite_point(transform: Transform, point: FinitePoint3) -> Result<FinitePoint3, String> {
     transform
         .apply_point(point.get())
         .ok_or_else(|| NON_FINITE_PLACEMENT.to_string())
 }
 
-/// Places a decoded curve. A circle under a placement that is not a rigid
-/// motion becomes its exact NURBS form.
 fn transform_curve(
     geometry: &mut CurveGeometry,
     transform: Transform,
@@ -5656,8 +5512,6 @@ fn transform_curve(
     Ok(())
 }
 
-/// Moves a revolution or sum surface by a proper rigid transform: the directrix and base
-/// curves are copies the instance already moved, so only the axis or base point is left.
 fn place_procedural_surface(
     procedure: &ProceduralSurface,
     transform: Transform,
@@ -5693,8 +5547,6 @@ fn place_procedural_surface(
     ))
 }
 
-/// Places a decoded surface. Returns the map from the old parameters to the
-/// new ones where the placement changes the parameters of a plane.
 fn transform_surface(
     geometry: &mut SurfaceGeometry,
     transform: Transform,
@@ -5722,8 +5574,6 @@ fn transform_surface(
     Ok(chart)
 }
 
-/// Restates the pcurves of the faces after `before` on the placed planes of
-/// `charts`, each by the map from its old parameters to its new ones.
 fn transform_pcurves(
     ir: &mut CadIr,
     before: &ModelCheckpoint,
@@ -5756,9 +5606,6 @@ fn transform_pcurves(
     Ok(())
 }
 
-/// Turns each face after `before` over, with its loops. A reflection keeps the
-/// parameters of a surface, so it takes the normal of the surface against the
-/// image of the normal, and turns each loop about that image.
 fn turn_faces_over(ir: &mut CadIr, before: &ModelCheckpoint) {
     let ranges: HashMap<_, _> = ir.geometry.pcurves[before.arena_len::<Pcurve>()..]
         .iter()
@@ -5801,10 +5648,6 @@ fn source_association(
     })
 }
 
-/// The display name, colour, and visibility that the bodies and faces made
-/// from one Rhino object state. The visibility is the flag of the object and
-/// the display of the instance references it is decoded through. The layer of
-/// the object is a gate of its own: the presentation layer that lists it.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct ObjectDisplay {
     name: Option<String>,
@@ -5828,7 +5671,6 @@ fn color(value: [u8; 4]) -> Color {
     Color::from_rgba8(value[0], value[1], value[2], value[3]).invert_alpha()
 }
 
-/// Adds the body of the points of one object, as the object displays it.
 fn push_point_body(
     geometry: &mut cadmpeg_ir::document::Topology,
     ids: WireBodyIds,
@@ -5860,7 +5702,6 @@ fn loss_provenance(
     .with_tag(tag)
 }
 
-/// Builds the metadata-only Rhino decode transaction.
 pub(crate) fn decode(
     token: NativeToken,
     scan: &Scan<'_>,
@@ -5988,7 +5829,6 @@ pub(crate) fn seal_for_test(
     .expect("test decode result satisfies the sealed codec contract")
 }
 
-/// Admits an archive tolerance with a recorded default repair.
 pub(crate) fn admitted_tolerance<T: Copy + Into<f64>>(
     admitted: Option<T>,
     value: f64,
@@ -6040,9 +5880,6 @@ impl std::fmt::Display for LayerAttributePrefix {
     }
 }
 
-/// Builds the path-specific facts available after full decoding, and charges
-/// the control characters that a source text loses and the length unit that a
-/// document without one is read in.
 fn full_source_attributes(
     scan: &Scan<'_>,
     losses: &mut Vec<LossNote>,

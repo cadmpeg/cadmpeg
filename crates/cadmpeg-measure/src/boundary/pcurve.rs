@@ -41,28 +41,22 @@ use crate::reason::UnavailableReason;
 /// Newton steps of one pcurve endpoint recovery from one seed.
 // resource-cap: MAX_PCURVE_RECOVERY_STEPS = 4
 const MAX_PCURVE_RECOVERY_STEPS: usize = 32;
-/// Trials of one of those steps: the full step and its halvings.
 const PCURVE_RECOVERY_TRIALS: usize = 8;
 
-/// One pcurve use on its interval, in traversal order.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Span<'ir> {
     pub(crate) geometry: &'ir PcurveGeometry,
     pub(crate) t0: f64,
     pub(crate) t1: f64,
-    /// The pcurve's model-space fit tolerance.
     pub(crate) fit: f64,
 }
 
 impl Span<'_> {
-    /// The parameter-plane point at `t`.
     pub(crate) fn uv(&self, eval: &Eval<'_, '_>, t: f64) -> Measure<[f64; 2]> {
         let mut cache = None;
         self.uv_cached(eval, t, &mut cache)
     }
 
-    /// The parameter-plane point at `t`, reusing a cached [`PcurveSpanPower`]
-    /// across samples in the same knot span.
     pub(crate) fn uv_cached(
         &self,
         eval: &Eval<'_, '_>,
@@ -82,14 +76,11 @@ impl Span<'_> {
         Ok([point.u, point.v])
     }
 
-    /// The parameter-plane point and velocity at `t`, from one evaluation.
     pub(crate) fn uv_duv(&self, eval: &Eval<'_, '_>, t: f64) -> Measure<([f64; 2], [f64; 2])> {
         let mut cache = None;
         self.uv_duv_cached(eval, t, &mut cache)
     }
 
-    /// The parameter-plane point and velocity at `t`, reusing a cached
-    /// [`PcurveSpanPower`] across samples in the same knot span.
     pub(crate) fn uv_duv_cached(
         &self,
         eval: &Eval<'_, '_>,
@@ -112,13 +103,10 @@ impl Span<'_> {
         Ok(([point.u, point.v], [tangent.u, tangent.v]))
     }
 
-    /// The address of the pcurve geometry, which names it while the item
-    /// slice that keeps its evaluations lives.
     fn address(&self) -> usize {
         std::ptr::from_ref(self.geometry).addr()
     }
 
-    /// Breakpoints of the pcurve strictly inside the span.
     pub(crate) fn breaks(&self) -> Vec<f64> {
         let (low, high) = (self.t0.min(self.t1), self.t0.max(self.t1));
         let breaks = self.geometry.breaks().iter().copied();
@@ -126,30 +114,20 @@ impl Span<'_> {
     }
 }
 
-/// What the resolution of one coedge's pcurve uses reads.
 pub(crate) struct UseFrame<'a, 'ir> {
     pub(crate) owners: &'a Owners<'a, 'ir>,
     pub(crate) chart: &'a Chart<'ir>,
     pub(crate) alpha: f64,
-    /// The model points the coedge starts and ends at, in traversal order.
     pub(crate) start: Point3,
     pub(crate) end: Point3,
-    /// Whether the coedge starts and ends at one vertex.
     pub(crate) closed: bool,
-    /// The coedge's 3D curve and its interval in traversal order.
     pub(crate) curve: Option<(&'a CurveChart<'ir>, [f64; 2])>,
-    /// The edge's stored interval, in edge order.
     pub(crate) edge_range: Option<[f64; 2]>,
 }
 
-/// The resolved uses of a coedge.
 pub(crate) struct Resolved<'ir> {
     pub(crate) spans: Vec<Span<'ir>>,
-    /// Whether the traversal direction is known. A closed pcurve-only use
-    /// with no stored range has none.
     pub(crate) directed: bool,
-    /// Whether the uses form their chain from the coedge's end to its start
-    /// in listed order.
     pub(crate) listed_backward: bool,
 }
 
@@ -157,8 +135,6 @@ fn failure(reason: UnavailableReason, message: &str) -> MeasureFailure {
     MeasureFailure::unavailable(reason, None, message.to_owned())
 }
 
-/// An evaluation whose unavailability is a candidate's failure, not the
-/// face's: `None` for an unavailable value; a session refusal propagates.
 fn soft<T>(result: Measure<T>) -> Measure<Option<T>> {
     match result {
         Ok(value) => Ok(Some(value)),
@@ -167,7 +143,6 @@ fn soft<T>(result: Measure<T>) -> Measure<Option<T>> {
     }
 }
 
-/// A candidate interval and whether it is the use's own stored range.
 #[derive(Debug, Clone, Copy)]
 struct Candidate {
     range: [f64; 2],
@@ -185,12 +160,10 @@ impl<'ir> UseFrame<'_, 'ir> {
         })
     }
 
-    /// The model point of a pcurve point.
     fn map(&self, eval: &Eval<'_, '_>, uv: [f64; 2]) -> Measure<Point3> {
         Ok(self.chart.partials(eval, uv[0], uv[1])?.point)
     }
 
-    /// The model-space point and velocity of the mapped pcurve at `t`.
     fn mapped_jet(
         &self,
         eval: &Eval<'_, '_>,
@@ -203,9 +176,6 @@ impl<'ir> UseFrame<'_, 'ir> {
         Ok((partials.point, velocity))
     }
 
-    /// Resolve the uses of a coedge. With `direction_optional`, a closed use
-    /// whose direction nothing decides resolves undirected instead of
-    /// failing.
     pub(crate) fn resolve(
         &self,
         eval: &Eval<'_, '_>,
@@ -333,10 +303,6 @@ impl<'ir> UseFrame<'_, 'ir> {
         }
     }
 
-    /// The order in which a span meets the coedge's ends, or `None` when it
-    /// does not. Only a closed coedge leaves the order open: a side no longer
-    /// than twice the allowance can meet its ends both ways round, and the
-    /// order whose ends lie nearer the vertices is the side's.
     fn qualify(&self, eval: &Eval<'_, '_>, span: &Span<'_>) -> Measure<Option<EndOrder>> {
         if span.t0 == span.t1 {
             return Ok(None);
@@ -358,8 +324,6 @@ impl<'ir> UseFrame<'_, 'ir> {
         })
     }
 
-    /// Among qualifying candidates whose images differ, the one the 3D
-    /// curve's midpoint picks.
     fn disambiguate(
         &self,
         eval: &Eval<'_, '_>,
@@ -398,11 +362,6 @@ impl<'ir> UseFrame<'_, 'ir> {
         Ok(best.1)
     }
 
-    /// The direction of a closed span: the reading whose image leaves the
-    /// vertex along the 3D tangent at the traversal start, else the stored
-    /// use range. The span read forward leaves along its image tangent at
-    /// `t0`; read backward, it leaves against its image tangent at `t1`, which
-    /// differs from the first at a corner of the image.
     fn closed_direction(
         &self,
         eval: &Eval<'_, '_>,
@@ -426,8 +385,6 @@ impl<'ir> UseFrame<'_, 'ir> {
         Ok(declared.then_some(Sense::Forward))
     }
 
-    /// An interval recovered by a search along the mapped pcurve toward each
-    /// traversal end.
     fn recover(
         &self,
         eval: &Eval<'_, '_>,
@@ -487,20 +444,11 @@ impl<'ir> UseFrame<'_, 'ir> {
         Ok(None)
     }
 
-    /// A chain of uses, each on its own stored range, in stated order or in
-    /// reverse. A chain that joins only in reverse is listed backward.
     fn chain(&self, eval: &Eval<'_, '_>, uses: &'ir [PcurveUse]) -> Measure<Resolved<'ir>> {
         let mut spans = Vec::with_capacity(uses.len());
         for use_ in uses {
             let pcurve = self.pcurve(use_)?;
-            let range = match use_
-                .parameter_range
-                .map(cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::endpoints)
-                .or_else(|| {
-                    pcurve
-                        .parameter_range()
-                        .map(cadmpeg_ir::units::FiniteVector::get)
-                }) {
+            let range = match pcurve.stated_range_of(use_) {
                 Some(range) => Some(range),
                 None => pcurve.geometry.trim_range(eval.ctx)?,
             };
@@ -553,8 +501,6 @@ impl<'ir> UseFrame<'_, 'ir> {
         })
     }
 
-    /// Whether spans run from the traversal start to its end and join within
-    /// the allowance.
     fn joins(&self, eval: &Eval<'_, '_>, spans: &[Span<'_>]) -> Measure<bool> {
         let mut previous = self.start;
         for span in spans {
@@ -573,8 +519,6 @@ impl<'ir> UseFrame<'_, 'ir> {
         Ok(previous.distance(self.end) <= self.alpha)
     }
 
-    /// The witness of a pcurve image against the 3D curve: the largest
-    /// accepted distance, or `boundary.pcurve-curve-mismatch`.
     pub(crate) fn witness(&self, eval: &Eval<'_, '_>, spans: &[Span<'_>]) -> Measure<f64> {
         let Some((curve, [c0, c1])) = self.curve else {
             return Ok(0.0);
@@ -648,7 +592,6 @@ impl<'ir> UseFrame<'_, 'ir> {
     }
 }
 
-/// Whether the chart's region rule orients a lone loop by its role.
 pub(crate) fn nesting_domain(chart: &Chart) -> bool {
     matches!(chart, Chart::Plane(_) | Chart::Cylinder(_) | Chart::Cone(_))
 }

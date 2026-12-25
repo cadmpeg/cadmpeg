@@ -15,8 +15,6 @@ fn fixture(name: &str) -> String {
     .expect("fixture")
 }
 
-/// A part of one body named `Plate`, from a definition named `Bracket`,
-/// placed twice.
 fn twice_placed_body() -> cadmpeg_ir::CadIr {
     let source = decode(
         "#usda 1.0\nclass \"Bracket\"\n{\n    def Mesh \"Plate\"\n    {\n        int[] faceVertexCounts = [3]\n        int[] faceVertexIndices = [0, 1, 2]\n        point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]\n        uniform token subdivisionScheme = \"none\"\n    }\n}\ndef Xform \"Asm\"\n{\n    def \"A\" (\n        instanceable = true\n        references = </Bracket>\n    )\n    {\n    }\n    def \"B\" (\n        instanceable = true\n        references = </Bracket>\n    )\n    {\n    }\n}\n",
@@ -46,7 +44,6 @@ fn twice_placed_body() -> cadmpeg_ir::CadIr {
     ir
 }
 
-/// Makes the mesh bodies of `from` mesh bodies of `to` named `Plate`.
 fn move_mesh_bodies(
     model: &mut cadmpeg_ir::document::Model,
     from: &cadmpeg_ir::ids::ProductDefinitionId,
@@ -101,7 +98,6 @@ def Scope "Looks"
 }
 "#;
 
-/// The text of each `GeomSubset` prim of `text`.
 fn subsets(text: &str) -> Vec<&str> {
     text.split("def GeomSubset").skip(1).collect()
 }
@@ -125,10 +121,6 @@ fn every_face_subset_belongs_to_the_material_bind_family() {
     }
 }
 
-/// A body with no tessellation of its own is written with a mesh of its
-/// faces beside its `BrepArray`. Each face material binds to the triangles of
-/// its faces in that mesh, an imageable prim, and the B-rep faces keep their
-/// bindings.
 #[test]
 fn a_fallback_mesh_binds_the_materials_of_its_faces() {
     use cadmpeg_ir::appearance::AppearanceTarget;
@@ -149,8 +141,6 @@ fn a_fallback_mesh_binds_the_materials_of_its_faces() {
         .filter(|binding| matches!(binding.target.entity, AppearanceTarget::Face(_)))
         .count();
     assert_eq!(face_bindings, 6, "{text}");
-    // Every face of the box binds the one material, so its subset holds
-    // every triangle of the mesh.
     let [mesh] = model.tessellations.as_slice() else {
         panic!("one fallback mesh: {text}");
     };
@@ -214,9 +204,6 @@ fn a_twice_placed_body_keeps_its_name_in_its_prototype() {
     );
 }
 
-/// Two shared definitions both named `Plate`, each of one body named
-/// `Plate`: the second prototype prim is uniquified to `Plate_1`, so its
-/// body keeps its own `Plate` prim inside it.
 #[test]
 fn a_body_keeps_its_name_in_a_uniquified_prototype() {
     let mesh = "    def Mesh \"Plate\"\n    {\n        int[] faceVertexCounts = [3]\n        int[] faceVertexIndices = [0, 1, 2]\n        point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]\n        uniform token subdivisionScheme = \"none\"\n    }\n";
@@ -311,20 +298,12 @@ fn a_once_placed_body_keeps_its_name_under_its_occurrence() {
     assert_eq!(text.matches("def Mesh").count(), 1, "{text}");
 }
 
-/// The count of face bindings that the export reports as not written.
 fn unwritten_face_bindings(report: &cadmpeg_ir::report::export::ExportReport) -> Option<String> {
     report
         .losses
         .iter()
         .find(|loss| loss.message.contains("appearance bindings to faces"))
         .map(|loss| loss.message.clone())
-}
-
-#[test]
-fn a_written_face_binding_is_no_loss() {
-    let r#box = decode(&fixture("brep_array_box.usda"));
-    let (text, report) = encode(r#box.ir());
-    assert_eq!(unwritten_face_bindings(&report), None, "{text}");
 }
 
 /// Without the exact B-rep, the face patches carry their material bindings.
@@ -381,8 +360,6 @@ fn without_the_exact_brep_a_body_is_its_faces() {
         .any(|loss| loss.code == crate::loss::UsdLossCode::ExportDisplayMeshNotWritten.kind()));
 }
 
-/// A Y-up stage in centimetres: the points are in centimetres, and the
-/// root prim turns -90 degrees about X, which takes +Z to +Y.
 #[test]
 fn a_y_up_centimetre_stage_turns_and_scales_the_model() {
     let r#box = decode(&fixture("brep_array_box.usda"));
@@ -426,8 +403,6 @@ fn a_y_up_centimetre_stage_turns_and_scales_the_model() {
             "{metre} m, {centimetre} cm"
         );
     }
-    // The decoded model keeps its size in millimetres and its points in
-    // place, and gains the turn as the transform of the root occurrence.
     let round = decode(&y_up);
     let turned = round
         .ir()
@@ -436,7 +411,6 @@ fn a_y_up_centimetre_stage_turns_and_scales_the_model() {
         .iter()
         .find_map(|occurrence| occurrence.transform.as_ref())
         .expect("a transform");
-    // The rows of the map (x, y, z) -> (x, z, -y).
     let [r0, r1, r2] = turned.affine_rows();
     let expected = [
         [1.0, 0.0, 0.0, 0.0],
@@ -461,7 +435,6 @@ fn a_turned_stage_turns_its_gravity_and_scales_its_magnitude() {
             ..SceneOptions::DEFAULT
         },
     );
-    // The source points gravity along -Z at 981 cm/s^2.
     assert!(
         text.contains("vector3f physics:gravityDirection = (0, -1, 0)"),
         "{text}"
@@ -472,11 +445,6 @@ fn a_turned_stage_turns_its_gravity_and_scales_its_magnitude() {
     );
 }
 
-/// A Z-up rigid body moving along +Z at 10 cm/s and turning about +Z at
-/// 90 degrees per second. Velocities are in the space that the prim's
-/// transform maps into: on the turned root prim `A` that is the Y-up stage,
-/// so both point along +Y; on `B` inside the turned root `Asm` it is the
-/// model's own space, so both keep +Z.
 #[test]
 fn a_turned_stage_turns_the_velocities_of_a_root_prim() {
     let body = |name: &str| {

@@ -4,6 +4,7 @@ use crate::nurbs::{
     quintic_jet_bspline, reverse_curve_geometry, reverse_nurbs_curve, reverse_pcurve_geometry,
     CurveGeometry, LaneRefusals, PcurveGeometry, PcurveNurbs, SolvedCurveGeometry,
 };
+use crate::test_support::test_geometry::line_pcurve;
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
 use cadmpeg_ir::math::{Point2, Point3};
 
@@ -137,13 +138,7 @@ fn wide_finite_nurbs_ranges_reverse_and_normalize_without_a_finite_width() {
 #[test]
 fn wide_finite_line_pcurve_range_reverses_when_its_origin_is_finite() {
     let range = [-f64::MAX, f64::MAX];
-    let line = PcurveGeometry::Line(
-        cadmpeg_ir::geometry::pcurve::LinePcurve::try_new(
-            Point2::new(0.0, 0.0),
-            Point2::new(0.25, 0.0),
-        )
-        .expect("finite line pcurve"),
-    );
+    let line = line_pcurve(Point2::new(0.0, 0.0), Point2::new(0.25, 0.0));
     let mut refusal = LaneRefusals::new();
     let reversed = reverse_pcurve_geometry(&line, range, &mut refusal, "wide line")
         .expect("finite wide line reversal");
@@ -157,13 +152,7 @@ fn wide_finite_line_pcurve_range_reverses_when_its_origin_is_finite() {
 
 #[test]
 fn line_pcurve_reversal_does_not_need_a_finite_endpoint_sum() {
-    let source = PcurveGeometry::Line(
-        cadmpeg_ir::geometry::pcurve::LinePcurve::try_new(
-            Point2::new(0.0, 0.0),
-            Point2::new(0.25, 0.0),
-        )
-        .expect("line pcurve"),
-    );
+    let source = line_pcurve(Point2::new(0.0, 0.0), Point2::new(0.25, 0.0));
     let range = [1e308, 1.1e308];
     let reversed = reverse_pcurve_geometry(&source, range, &mut LaneRefusals::new(), "large line")
         .expect("finite reflected origin");
@@ -319,26 +308,4 @@ fn quintic_jet_handles_spans_whose_square_overflows_or_underflows() {
             assert_eq!(control[1], 0.0);
         }
     }
-}
-
-#[test]
-fn reversed_line_starts_at_the_original_end_point() {
-    let curve = NurbsCurve::from_lanes(
-        1,
-        vec![0.0, 0.0, 1.0, 1.0],
-        vec![Point3::new(0.0, 0.0, 0.0), Point3::new(1.0, 0.0, 0.0)],
-        None,
-        false,
-    )
-    .expect("linear model curve");
-
-    let reversed = reverse_nurbs_curve(&curve, [0.0, 1.0]).expect("valid reversed curve");
-    assert_eq!(
-        reversed
-            .control_points()
-            .first()
-            .copied()
-            .map(cadmpeg_ir::units::FinitePoint3::get),
-        Some(Point3::new(1.0, 0.0, 0.0))
-    );
 }

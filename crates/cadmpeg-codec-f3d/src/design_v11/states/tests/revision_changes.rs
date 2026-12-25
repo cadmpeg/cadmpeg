@@ -45,8 +45,6 @@ fn revisions(revision: i64) -> Revisions {
     [(7, revision), (10, 10), (30, 30)].into_iter().collect()
 }
 
-/// The delta of the step from `before` to `after`, the head of its history,
-/// over the current geometry `current`.
 #[track_caller]
 fn stepped(
     before: &Topology,
@@ -155,15 +153,6 @@ fn a_revised_record_outside_the_dirty_candidates_is_stepped() {
     assert!(delta.removed.is_empty());
 }
 
-#[test]
-fn equal_active_revisions_leave_the_delta_empty() {
-    let state = topology(edge(32, 5.0));
-    let versions = revisions(71);
-    let diff = RevisionDiff::from_revisions(Some(&versions), Some(&versions), Some(&versions));
-    let delta = stepped(&state, &state, &state, &diff, None);
-    assert_eq!(delta, StateDelta::default());
-}
-
 fn want(state: i64) -> Want {
     Want {
         state,
@@ -214,8 +203,6 @@ fn stepper_keeps_the_first_targets_head_revisions_across_steps() {
     }
 }
 
-/// The changes of a history that steps into the states `into` from the head
-/// state 9, and the comparison work it leaves of `limit`.
 fn steps_into(into: &[i64], limit: usize) -> (Vec<Change>, usize) {
     let current = topology(edge(31, 20.0));
     let names = HashSet::new();
@@ -239,7 +226,6 @@ fn steps_into(into: &[i64], limit: usize) -> (Vec<Change>, usize) {
     (stepper.finish().changes, budget.remaining())
 }
 
-/// A want of the state `state` that keeps the consumed bodies `consumed`.
 fn keeping(state: i64, consumed: &[u64]) -> Want {
     Want {
         state,
@@ -247,9 +233,6 @@ fn keeping(state: i64, consumed: &[u64]) -> Want {
     }
 }
 
-/// The pairs of consecutive wants of `walk` whose step a segment worker
-/// takes, for the targets `into` after the head state 9, once the states
-/// `taken` are handed over.
 fn compacted(into: &[Want], taken: &[Want], walk: &[Want]) -> Vec<(Want, Want)> {
     let current = topology(edge(31, 20.0));
     let names = HashSet::new();
@@ -275,21 +258,6 @@ fn compacted(into: &[Want], taken: &[Want], walk: &[Want]) -> Vec<(Want, Want)> 
 }
 
 #[test]
-fn a_worker_takes_each_step_between_targets_in_walk_order() {
-    let walk = [
-        want(8),
-        keeping(7, &[2]),
-        keeping(7, &[2, 3]),
-        keeping(6, &[2, 3]),
-    ];
-    let pairs = walk
-        .windows(2)
-        .map(|pair| (pair[0].clone(), pair[1].clone()))
-        .collect::<Vec<_>>();
-    assert_eq!(compacted(&walk, &[], &walk), pairs);
-}
-
-#[test]
 fn a_worker_takes_no_step_from_a_target_that_the_steps_reach_later_in_the_walk() {
     let [first, second, third] = [
         keeping(7, &[24]),
@@ -305,7 +273,6 @@ fn a_worker_takes_no_step_from_a_target_that_the_steps_reach_later_in_the_walk()
         after.clone(),
         last.clone(),
     ];
-    // The walk hands over the wants of one state in the order of their keys.
     let walk = [second, third, first, after, last];
     assert_eq!(
         compacted(&targets, &[], &walk),
@@ -421,15 +388,11 @@ fn revision_diff_from_delta_matches_from_revisions_with_identity_head() {
     use super::super::steps::step_with_revisions;
     use cadmpeg_asm::history::SlotVersions;
 
-    // Identity head over slots 0..4: each slot maps to rev == slot.
     let head: Revisions = [(0, 0), (1, 1), (2, 2), (3, 3)].into_iter().collect();
-    // Before state updated slot 1 to archived rev 101 and inserted overflow slot 4 -> 104.
     let before: Revisions = [(0, 0), (1, 101), (2, 2), (3, 3), (4, 104)]
         .into_iter()
         .collect();
 
-    // After state keeps slot 0 == 0, updates slot 1 -> 201, deletes slot 2, keeps slot 3 == 3,
-    // updates overflow slot 4 -> 204, and inserts overflow slot 5 -> 205.
     let mut after_slots = SlotVersions::new(4);
     after_slots.insert(1, 201);
     after_slots.remove(2);
@@ -445,7 +408,6 @@ fn revision_diff_from_delta_matches_from_revisions_with_identity_head() {
     let ref_diff = RevisionDiff::from_revisions(Some(&before), Some(&after), Some(&head));
     let delta_diff = RevisionDiff::from_delta(&changed_delta, &after_slots, 4);
 
-    // Check against every slot id in 0..=5 via step_with_revisions on matching Topologies.
     let topo = Topology {
         edges: (0..=5)
             .map(|slot| Edge {

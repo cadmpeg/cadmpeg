@@ -10,7 +10,7 @@
 //! neutral family is a native relation that keeps its scalar fields and its
 //! operands.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_ir::design::construction::ScalarDimension;
 use cadmpeg_ir::design::ids::{ParameterId, SketchEntityId, SketchId};
@@ -31,14 +31,14 @@ use super::make;
 /// The entities of a sketch's points and curves, by index.
 #[derive(Debug)]
 pub(super) struct Loci {
-    /// The point entity of each point.
     pub(super) points: BTreeMap<u64, SketchEntityId>,
-    /// The entity of each curve.
     pub(super) curves: BTreeMap<u64, SketchEntityId>,
     /// The class of each curve.
     pub(super) classes: BTreeMap<SketchEntityId, EntityClass>,
     /// The point entity at each point of a curve.
     pub(super) roles: BTreeMap<(SketchEntityId, CurvePoint), SketchEntityId>,
+    /// The curves that are infinite lines.
+    pub(super) endless: BTreeSet<u64>,
     /// The name that a relation has for the origin of a sketch without a
     /// point there. No entity has it.
     origin: SketchEntityId,
@@ -52,6 +52,7 @@ impl Loci {
             curves: BTreeMap::new(),
             classes: BTreeMap::new(),
             roles: BTreeMap::new(),
+            endless: BTreeSet::new(),
             origin: make::entity_id(&format!("{key}:0:origin")),
         }
     }
@@ -93,6 +94,37 @@ impl SketchPlaces<Planar> for &Loci {
     }
 }
 
+/// The fields of a constraint that index a point.
+const POINT_FIELDS: [&str; 3] = ["p", "q", "center"];
+
+/// The points that the constraints of the sketch record `body` refer to.
+pub(super) fn point_operands(body: &Value) -> BTreeSet<u64> {
+    body.get("constraints")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .flat_map(|constraint| POINT_FIELDS.map(|field| constraint.get(field)?.as_u64()))
+        .flatten()
+        .collect()
+}
+
+/// The points that a constraint of the sketch record `body` puts on one of `curves`.
+pub(super) fn points_on(body: &Value, curves: &BTreeSet<u64>) -> BTreeSet<u64> {
+    body.get("constraints")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|constraint| {
+            constraint.get("type").and_then(Value::as_str) == Some("point_on_curve")
+                && constraint
+                    .get("c")
+                    .and_then(Value::as_u64)
+                    .is_some_and(|curve| curves.contains(&curve))
+        })
+        .filter_map(|constraint| constraint.get("p")?.as_u64())
+        .collect()
+}
+
 /// A parameter that a dimension of the sketch states for itself.
 #[derive(Debug)]
 pub(super) struct DimensionParameter {
@@ -103,45 +135,36 @@ pub(super) struct DimensionParameter {
     pub(super) driven: bool,
 }
 
-/// The relations of one sketch.
 #[derive(Debug, Default)]
 pub(super) struct Relations {
-    /// The neutral and native constraints.
     pub(super) constraints: Vec<SketchConstraint<Planar>>,
-    /// The parameters of dimensions without a design parameter.
     pub(super) parameters: Vec<DimensionParameter>,
-    /// The design parameters that a dimension binds.
     pub(super) driven: Vec<String>,
-    /// The count of native relations.
     pub(super) native: usize,
-    /// The count of relations that neither a neutral nor a native record
-    /// admits.
     pub(super) dropped: usize,
-    /// The native relations with fields that no option states, by name.
     pub(super) omitted: Vec<(String, Vec<String>)>,
 }
 
-/// The sketch whose relations are decoded.
 pub(super) struct SketchScope<'s> {
-    /// The key of the sketch feature.
     pub(super) key: &'s str,
-    /// The neutral sketch id.
     pub(super) sketch: &'s SketchId,
-    /// The entities of the sketch.
     pub(super) loci: &'s Loci,
-    /// The parameter scope.
     pub(super) scope: &'s Scope,
 }
 
-/// Dimensions whose value is an angle.
 const ANGULAR: &[&str] = &["angle", "line_angle", "arc_sweep"];
 
 impl SketchScope<'_> {
     /// The relations of the sketch record `body`. `origin` is the entity of
-    /// the origin point, where the sketch holds one.
-    pub(super) fn relations(&self, body: &Value, origin: Option<&SketchEntityId>) -> Relations {
-        let known_curves: std::collections::BTreeSet<_> =
-            self.loci.curves.values().cloned().collect();
+    /// the origin point, where the sketch holds one. `placing` pairs each
+    /// infinite line with a point that it passes through.
+    pub(super) fn relations(
+        &self,
+        body: &Value,
+        origin: Option<&SketchEntityId>,
+        placing: &[(u64, u64)],
+    ) -> Relations {
+        let known_curves: BTreeSet<_> = self.loci.curves.values().cloned().collect();
         let mut relations = Relations::default();
         for curve in body
             .get("curves")
@@ -172,6 +195,20 @@ impl SketchScope<'_> {
             .map_or(&[][..], Vec::as_slice)
         {
             self.constraint(record, &mut relations);
+        }
+        for (curve, index) in placing {
+            let line = self.loci.curves.get(curve);
+            if let Some((point, line)) = self.loci.point(*index).zip(line) {
+                self.push(
+                    &mut relations,
+                    &format!("through:{curve}:{index}"),
+                    SketchRelation::Coincident {
+                        a: self.loci.entity(point),
+                        b: self.loci.entity(line),
+                    },
+                    NativeOptions::new(),
+                );
+            }
         }
         if let Some(origin) = origin {
             self.push(
@@ -219,8 +256,6 @@ impl SketchScope<'_> {
         }
     }
 
-    /// The parameter a dimension binds: the design parameter its `param`
-    /// names, where that is of the dimension's quantity, or one of its own.
     fn bind(
         &self,
         record: &Value,
@@ -261,8 +296,6 @@ impl SketchScope<'_> {
         ScalarDimension::bound(parameter, quantity)
     }
 
-    /// A native relation of `kind`: the operands its fields index, its bound
-    /// value, and its other scalar fields.
     fn native(
         &self,
         kind: cadmpeg_core::text::NonBlankString,
@@ -275,12 +308,11 @@ impl SketchScope<'_> {
             let Some(index) = record.get(field).and_then(Value::as_u64) else {
                 continue;
             };
-            let operand = if matches!(field, "p" | "q" | "center") {
+            let operand = if POINT_FIELDS.contains(&field) {
                 self.loci.point(index)
             } else {
                 self.loci.curves.get(&index)
             };
-            // An index that names no entity stays a scalar field.
             if let Some(operand) = operand {
                 operands.push(self.loci.entity(operand));
                 skip.push(field);
@@ -321,6 +353,14 @@ impl SketchScope<'_> {
 fn stated<'l>(kind: &str, record: &Value, loci: &'l Loci) -> Option<StatedRelation<'l, Planar>> {
     use StatedRelation as Stated;
     let index = |field: &str| record.get(field)?.as_u64();
+    // An infinite line has no length and no middle.
+    if matches!(kind, "equal" | "length" | "midpoint")
+        && ["l", "a", "b"]
+            .iter()
+            .any(|field| index(field).is_some_and(|curve| loci.endless.contains(&curve)))
+    {
+        return None;
+    }
     let point = |field: &str| Some((loci.point(index(field)?)?, None));
     let curve = |field: &str| loci.curves.get(&index(field)?);
     let whole = |field: &str| Some((curve(field)?, None));

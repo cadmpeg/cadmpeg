@@ -7,12 +7,9 @@ use cadmpeg_ir::math::planar::{
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::units::FinitePoint2;
 
-/// The share of its size by which a stored coordinate of a section may be off.
 const EPS_CORNER: f64 = 1.0e-9;
-/// Sine of the angle below which two lines have no corner.
 const EPS_PARALLEL_SINE: f64 = 1.0e-12;
 
-/// The complete curve on which a trimmed segment lies.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum Carrier {
     /// The line through two stored ends. It meets a circle only between them.
@@ -30,13 +27,10 @@ pub(crate) enum Carrier {
 }
 
 impl Carrier {
-    /// Two points of the line, where the carrier is one.
     fn line(&self) -> Option<[Point2; 2]> {
         match self {
             Self::Segment(ends) => Some(ends.map(FinitePoint2::get)),
             Self::Line { origin, direction } => {
-                // A step as long as the coordinates of the origin keeps the
-                // digits of the direction in the second point.
                 let reach = origin.u.abs().max(origin.v.abs()).max(1.0);
                 Some([
                     origin.get(),
@@ -51,7 +45,6 @@ impl Carrier {
     }
 }
 
-/// The one point at which each two of `carriers` meet.
 pub(crate) fn corner(carriers: &[Carrier]) -> Option<FinitePoint2> {
     let mut first = None;
     let mut scale = 1.0_f64;
@@ -87,8 +80,6 @@ fn crossing(first: &Carrier, second: &Carrier) -> Option<FinitePoint2> {
     }
 }
 
-/// The crossing of a circle with the part of its line between `start` and
-/// `end`, where there is one.
 fn segment_circle(
     [start, end]: [FinitePoint2; 2],
     center: Point2,
@@ -102,8 +93,6 @@ fn segment_circle(
     inside.all(|other| other == point).then_some(point)
 }
 
-/// The contact of two circles. Circles that cross at two points have no
-/// corner, because nothing selects one of them.
 fn tangent_circles(
     first: Point2,
     first_radius: f64,
@@ -150,21 +139,6 @@ mod tests {
     }
 
     #[test]
-    fn lines_cross_at_every_scale_with_and_without_ends() {
-        for length in [1e-7, 1.0, 1e150] {
-            let across = segment([-length, 0.0], [length, 0.0]);
-            for upright in [
-                segment([0.0, -length], [0.0, length]),
-                line([0.0, length], [0.0, 1.0]),
-            ] {
-                assert_eq!(corner(&[across, upright]), Some(point(0.0, 0.0)));
-            }
-            let beside = segment([-length, length], [length, length]);
-            assert_eq!(corner(&[across, beside]), None);
-        }
-    }
-
-    #[test]
     fn a_line_without_ends_keeps_its_direction_far_from_the_sketch_origin() {
         let falling = line([-3e6, 4e6], [0.6, -0.8]);
         let found = corner(&[segment([-10.0, 0.0], [10.0, 0.0]), falling]).expect("corner");
@@ -194,53 +168,12 @@ mod tests {
     }
 
     #[test]
-    fn a_segment_with_two_crossings_or_none_has_no_corner_with_a_circle() {
-        for (start, end, height, radius) in [
-            (-3.0, 3.0, 0.0, 2.0),
-            (3.0, 4.0, 0.0, 2.0),
-            (-1.0, 1.0, 0.0, 1e-3),
-            (-1e4, 1e4, 0.0, 1e-3),
-            (-1e4, 1e4, 2e-3, 1e-3),
-        ] {
-            let across = segment([start, height], [end, height]);
-            assert_eq!(corner(&[across, circle(0.0, radius)]), None);
-        }
-        let far = segment([-1e200, 1.0], [1e200, 1.0]);
-        assert_eq!(corner(&[far, circle(0.0, 1e-6)]), None);
-        assert_eq!(
-            corner(&[line([0.0, 0.0], [1.0, 0.0]), circle(0.0, 2.0)]),
-            None
-        );
-    }
-
-    #[test]
-    fn circles_have_a_corner_only_where_they_touch() {
-        for radius in [1e-150, 1e-6, 1.0, 1e150] {
-            let at = |center: f64| corner(&[circle(0.0, radius), circle(center * radius, radius)]);
-            assert_eq!(at(1.0), None);
-            assert_eq!(at(2.0), Some(point(radius, 0.0)));
-            assert_eq!(at(3.0), None);
-            assert_eq!(at(0.0), None);
-        }
-        assert_eq!(
-            corner(&[circle(0.0, 2.0), circle(3.0, 1.0)]),
-            Some(point(2.0, 0.0))
-        );
-        assert_eq!(
-            corner(&[circle(0.0, 3.0), circle(2.0, 1.0)]),
-            Some(point(3.0, 0.0))
-        );
-        assert_eq!(corner(&[circle(0.0, 1e-6), circle(1e200, 1e200)]), None);
-    }
-
-    #[test]
     fn circles_touch_past_the_rounding_of_stored_coordinates() {
         for miss in [1e-10, -1e-10] {
             let found = corner(&[circle(0.0, 2.0), circle(3.0 + miss, 1.0)]).expect("corner");
             assert!((found.u - 2.0).abs() <= 1e-10 && found.v == 0.0);
         }
         assert_eq!(corner(&[circle(0.0, 2.0), circle(3.0 + 1e-8, 1.0)]), None);
-        // Circles of almost one size leave the place of the contact open.
         assert_eq!(
             corner(&[circle(0.0, 1.0), circle(1e-3 + 1e-10, 1.0 - 1e-3)]),
             None

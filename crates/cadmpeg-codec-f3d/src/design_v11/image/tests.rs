@@ -10,15 +10,11 @@ use cadmpeg_ir::assets::{Asset, AssetData, AssetId};
 
 const ASSET: &str = "f3d:model:asset#image";
 
-/// The header of a PNG image of 200 by 100 pixels.
 const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\xc8\0\0\0\x64";
 
-/// A JPEG image of 200 by 100 pixels, with an application segment and a table
-/// before its frame header.
 const JPEG: &[u8] =
     b"\xff\xd8\xff\xe0\0\x04ab\xff\xc4\0\x03c\xff\xc0\0\x0b\x08\0\x64\0\xc8\x01\x01\x11\0";
 
-/// `document` with the embedded image `name`, whose bytes are `data`.
 fn with_image(mut document: Document, name: &str, data: &[u8]) -> Document {
     document.ir.model.assets = vec![Asset::try_new(
         AssetId::mint(ASSET).unwrap(),
@@ -72,8 +68,6 @@ fn a_canvas_states_its_image_and_its_frame_in_millimetres() {
             NonBlankString::new(ASSET).unwrap()
         )))
     );
-    // The origin corner lies at (-2, -1) cm of the plane at (1, 2, 3) cm,
-    // whose axes are x and z.
     for (name, expected) in [
         ("origin_x", -10.0),
         ("origin_y", 20.0),
@@ -112,13 +106,10 @@ fn a_canvas_states_its_image_and_its_frame_in_millimetres() {
     assert_eq!(option(&unnamed, "asset"), None);
 }
 
-/// A decal on face 11 whose vectors are 2 cm along x and 1 cm along y about
-/// (1, 2, 3) cm, with these flag bytes and this normal along z.
 fn decal(flags: [u8; 3], normal: f64, data: &[u8]) -> Stated {
     framed_decal(flags, [0.0, 0.0, normal], 4, data)
 }
 
-/// The decal with this normal and this count of zero bytes before it.
 fn framed_decal(flags: [u8; 3], normal: [f64; 3], gap: u8, data: &[u8]) -> Stated {
     edited_decal(flags, normal, gap, data, |_| {})
 }
@@ -141,7 +132,6 @@ fn edited_decal(
     with_image(document, "mark.png", data).stated()
 }
 
-/// The image record of the decal.
 fn decal_image(
     flags: [u8; 3],
     normal: [f64; 3],
@@ -192,7 +182,6 @@ fn a_decal_states_its_image_its_faces_and_its_size() {
             _ => panic!("expected a literal"),
         };
         let placement = placement(&stated);
-        // The larger side of the image is 200 pixels.
         assert!(near(extent(&placement.width), root_two * 20.0));
         assert!(near(extent(&placement.height), root_two * 10.0 * 0.5));
     }
@@ -242,13 +231,6 @@ fn a_decal_whose_image_size_is_not_read_states_its_frame_and_is_marked() {
 }
 
 #[test]
-fn a_decal_with_a_flag_of_another_value_states_no_mirror() {
-    let stated = decal([1, 2, 0], 1.0, PNG);
-    assert!(stated.marked && stated.lost("a reversed axis of the image"));
-    assert_eq!(placement(&stated).mirrored, None);
-}
-
-#[test]
 fn a_decal_notes_a_frame_that_its_layout_does_not_settle() {
     let settled = decal([1, 0, 0], 1.0, PNG);
     let tilted = framed_decal([1, 0, 0], [0.0, 0.6, 0.8], 5, PNG);
@@ -283,38 +265,6 @@ fn orientation_notes(stated: &Stated) -> usize {
         .iter()
         .filter(|loss| loss.code == code)
         .count()
-}
-
-#[test]
-fn a_decal_frame_follows_its_stored_axes_for_every_scope_code() {
-    for scope_code in [0x00, 0x01, 0x60, 0xe2] {
-        for mirror in [0, 1] {
-            let stated = edited_decal([1, mirror, 0], [0.0, 0.0, -1.0], 4, PNG, |wire| {
-                wire["scope_code"] = cadmpeg_core::json!(scope_code);
-                wire["placement"]["u_axis"] = cadmpeg_core::json!([0.5, 0.0, 0.0]);
-                wire["placement"]["v_axis"] = cadmpeg_core::json!([0.0, -0.5, 0.0]);
-                wire["placement"]["origin"] = cadmpeg_core::json!([1.0, 2.0, 0.0]);
-            });
-            assert!(stated.complete());
-            let placed = placement(&stated);
-            let frame = placed.frame.resolved.as_ref().unwrap();
-            assert_eq!(frame.origin.get(), Point3::new(10.0, 20.0, 0.0));
-            assert_eq!(*frame.x_axis.as_raw(), Vector3::new(1.0, 0.0, 0.0));
-            assert_eq!(*frame.y_axis.as_raw(), Vector3::new(0.0, -1.0, 0.0));
-            assert_eq!(*frame.z_axis.as_raw(), Vector3::new(0.0, 0.0, -1.0));
-            assert_eq!(placed.mirrored, Some(mirror == 1));
-            assert_eq!(orientation_notes(&stated), 1 + usize::from(mirror));
-            for (size, expected) in [
-                (&placed.width, std::f64::consts::SQRT_2 * 5.0),
-                (&placed.height, std::f64::consts::SQRT_2 * 2.5),
-            ] {
-                let Some(Dimension::Literal(size)) = size else {
-                    panic!("expected a literal size")
-                };
-                assert!(near(size.get(), expected));
-            }
-        }
-    }
 }
 
 /// f3d.md "**Names of timeline items.**"

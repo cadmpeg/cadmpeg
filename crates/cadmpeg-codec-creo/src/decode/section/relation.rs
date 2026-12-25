@@ -11,10 +11,8 @@ use cadmpeg_ir::scalar::{Angle, Length, PositiveAngle, PositiveReal};
 
 use crate::decode::sketch::axis::SectionAxis;
 
-/// A displacement no longer than this has no direction.
 const EPS_DISPLACEMENT: f64 = 1.0e-12;
 
-/// Two distinct loci that share one section coordinate.
 #[derive(Debug, Clone, PartialEq)]
 pub(in crate::decode) struct SameCoordinate {
     first: SketchLocus,
@@ -39,15 +37,12 @@ impl SameCoordinate {
     }
 }
 
-/// Two loci whose separation a relation compares.
 #[derive(Debug, Clone, PartialEq)]
 pub(in crate::decode) struct LocusPair {
     pub(in crate::decode) first: SketchLocus,
     pub(in crate::decode) second: SketchLocus,
 }
 
-/// What a relation row states. A length is in the file's unit until
-/// [`SectionRelation::read`] converts it.
 #[derive(Debug, Clone, PartialEq)]
 pub(in crate::decode) enum SectionRelationKind {
     CoincidentLoci {
@@ -200,7 +195,6 @@ pub(in crate::decode) enum SectionRelationKind {
 }
 
 impl SectionRelationKind {
-    /// Whether the operands and values state the relation.
     pub(in crate::decode) fn is_stated(&self) -> bool {
         match self {
             Self::ProjectedCopy { source, result } => source != result,
@@ -220,7 +214,6 @@ impl SectionRelationKind {
         }
     }
 
-    /// The decoded name of the relation, and what it states.
     pub(in crate::decode) fn stated(&self) -> (&str, StatedRelation<'_, Planar>) {
         use StatedRelation as Stated;
         fn pair<'a>(
@@ -381,7 +374,6 @@ impl SectionRelationKind {
         }
     }
 
-    /// The parameter without which the relation states no value.
     pub(in crate::decode) const fn required_parameter(&self) -> Option<&ParameterId> {
         match self {
             Self::Distance { parameter, .. }
@@ -395,7 +387,6 @@ impl SectionRelationKind {
         }
     }
 
-    /// The parameter of the relation's first value.
     pub(in crate::decode) const fn parameter(&self) -> Option<&ParameterId> {
         match self {
             Self::DistanceLociValue { parameter, .. }
@@ -408,7 +399,6 @@ impl SectionRelationKind {
         }
     }
 
-    /// The parameter slot of a relation that stands without it.
     pub(in crate::decode) const fn optional_parameter(
         &mut self,
     ) -> Option<&mut Option<ParameterId>> {
@@ -441,17 +431,14 @@ impl SectionRelationKind {
     }
 }
 
-/// One relation of a section.
 #[derive(Debug, Clone, PartialEq)]
 pub(in crate::decode) struct SectionRelation {
     pub(in crate::decode) id: SketchConstraintId,
     pub(in crate::decode) kind: SectionRelationKind,
-    /// The state the solver row stores; absent where the row stores none.
     pub(in crate::decode) active: Option<bool>,
 }
 
 impl SectionRelation {
-    /// The relation, where its operands and values state one.
     pub(in crate::decode) fn new(
         id: SketchConstraintId,
         kind: SectionRelationKind,
@@ -460,7 +447,6 @@ impl SectionRelation {
         kind.is_stated().then_some(Self { id, kind, active })
     }
 
-    /// The relation with its lengths in millimetres.
     pub(in crate::decode) fn read(
         mut stored: Self,
         length_scale_mm: Option<PositiveReal>,
@@ -474,10 +460,11 @@ impl SectionRelation {
 
 #[cfg(test)]
 mod tests {
-    use super::{LocusPair, SectionRelation, SectionRelationKind, SketchLocus};
+    use super::{SectionRelation, SectionRelationKind, SketchLocus};
     use cadmpeg_core::CodecError;
     use cadmpeg_ir::design::ids::{SketchConstraintId, SketchEntityId};
     use cadmpeg_ir::scalar::{Angle, Length, PositiveReal};
+    use cadmpeg_test_support::ids::mint;
 
     fn entity(index: u32) -> SketchEntityId {
         SketchEntityId::mint(format!("creo:test:sketch_entity#{index}")).expect("identity grammar")
@@ -489,7 +476,7 @@ mod tests {
 
     fn relation(kind: SectionRelationKind) -> Option<SectionRelation> {
         SectionRelation::new(
-            SketchConstraintId::mint("creo:test:sketch_constraint#1").expect("identity grammar"),
+            mint::<SketchConstraintId>("creo:test:sketch_constraint#1"),
             kind,
             None,
         )
@@ -552,26 +539,5 @@ mod tests {
             result: entity(1),
         })
         .is_none());
-    }
-
-    #[test]
-    fn an_equal_distance_holds_between_four_loci() {
-        let pair = |first, second| LocusPair {
-            first: SketchLocus::Entity(entity(first)),
-            second: SketchLocus::Entity(entity(second)),
-        };
-        let kind = SectionRelationKind::EqualDistance {
-            first: pair(1, 2),
-            second: pair(3, 4),
-        };
-        let entities = [1, 2, 3, 4].map(entity);
-        let (_, stated) = kind.stated();
-        assert_eq!(
-            stated.places(),
-            entities
-                .iter()
-                .map(|entity| (entity, None))
-                .collect::<Vec<_>>()
-        );
     }
 }

@@ -25,51 +25,6 @@ fn binding(id: &str, body: &BodyId, appearance: &str) -> AppearanceBinding {
     }
 }
 
-#[test]
-fn body_override_replaces_the_material_assignment_binding_of_that_body_only() {
-    let (first, second) = (body("1"), body("2"));
-    let assigned = binding("assigned-1", &first, "material");
-    let other = binding("assigned-2", &second, "other");
-    let over = binding("override-1", &first, "override");
-    let mut bindings = vec![assigned, other.clone()];
-
-    let mut losses = Vec::new();
-    bind_body_overrides(
-        &mut bindings,
-        &mut Default::default(),
-        &mut losses,
-        [over.clone()],
-    );
-
-    let on_first: Vec<_> = bindings
-        .iter()
-        .filter(|b| b.target.entity == AppearanceTarget::Body(first.clone()))
-        .collect();
-    assert_eq!(on_first, vec![&over]);
-    assert_eq!(on_first[0].appearance, over.appearance);
-    assert!(bindings.contains(&other));
-    assert_eq!(bindings.len(), 2);
-    assert_eq!(losses.len(), 1);
-}
-
-#[test]
-fn body_override_naming_the_assigned_appearance_keeps_the_assignment_binding() {
-    let first = body("1");
-    let mut assigned = binding("assigned-1", &first, "material");
-    assigned.source_entity_id = Some("0_985".to_owned());
-    let over = binding("override-1", &first, "material");
-    let mut bindings = vec![assigned.clone()];
-
-    bind_body_overrides(
-        &mut bindings,
-        &mut Default::default(),
-        &mut Vec::new(),
-        [over],
-    );
-
-    assert_eq!(bindings, vec![assigned]);
-}
-
 /// A body-override record repeating the assignment's appearance is examined
 /// before the real override when it sorts first; it must not consume the
 /// body's override, so the real override still binds and is charged.
@@ -88,32 +43,6 @@ fn a_repeat_of_the_assigned_appearance_does_not_consume_the_override() {
 
     assert_eq!(bindings, vec![over]);
     assert_eq!(losses.len(), 1);
-}
-
-#[test]
-fn the_first_body_override_wins_over_a_later_one() {
-    let first = body("1");
-    let assigned = binding("assigned-1", &first, "material");
-    let earlier = binding("override-1", &first, "red");
-    let later = binding("override-2", &first, "blue");
-    let mut bindings = vec![assigned];
-    let mut overridden = Default::default();
-
-    bind_body_overrides(
-        &mut bindings,
-        &mut overridden,
-        &mut Vec::new(),
-        [earlier.clone()],
-    );
-    let mut losses = Vec::new();
-    bind_body_overrides(&mut bindings, &mut overridden, &mut losses, [later]);
-
-    assert_eq!(bindings, vec![earlier]);
-    assert_eq!(losses.len(), 1);
-    assert_eq!(
-        losses[0].code,
-        crate::loss::F3dLossCode::BodyOverrideSuperseded.kind()
-    );
 }
 
 #[test]

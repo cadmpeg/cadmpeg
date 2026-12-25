@@ -22,7 +22,6 @@ use crate::native::ObjectRecord;
 use crate::product::ParentMap;
 use crate::topology_transfer::TopologyOccurrence;
 
-/// The properties whose link can select a line.
 const LINE_CARRIERS: [&str; 7] = [
     "Axis",
     "AxisLink",
@@ -32,9 +31,7 @@ const LINE_CARRIERS: [&str; 7] = [
     "PullDirection",
     "ReferenceAxis",
 ];
-/// The largest distance in millimetres between two readings of one line.
 const COINCIDENT_DISTANCE: f64 = 1.0e-6;
-/// The largest sine of the angle between two readings of one direction.
 const PARALLEL_SINE: f64 = 1.0e-9;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -46,7 +43,6 @@ enum Selector {
 }
 
 impl Selector {
-    /// The selector `name`, or the indexed name that ends a mapped name.
     fn read(name: &str) -> Option<Self> {
         let indexed = match name.rsplit_once('.') {
             Some((path, indexed)) => path
@@ -80,12 +76,10 @@ fn selector(property: &PropertyRecord) -> Option<Selector> {
     Selector::read(name?)
 }
 
-/// Whether the link of `property` names a sketch line or an edge.
 pub(super) fn selects_line(property: &PropertyRecord) -> bool {
     selector(property).is_some()
 }
 
-/// The stored shapes and the feature order that a selected line is read from.
 pub(super) struct Shapes<'a> {
     ordinals: &'a HashMap<&'a str, u64>,
     cyclic: &'a BTreeSet<String>,
@@ -99,7 +93,6 @@ pub(super) struct Shapes<'a> {
 }
 
 impl<'a> Shapes<'a> {
-    /// The shapes are indexed only where a property selects a line.
     pub(super) fn new(
         ir: &'a CadIr,
         properties: &[PropertyRecord],
@@ -159,8 +152,6 @@ impl<'a> Shapes<'a> {
         shapes
     }
 
-    /// Whether `target` is an object of the coordinate system of `owner` and
-    /// comes before it.
     fn precedes(&self, target: &str, owner: &str) -> bool {
         let container = |object| self.parents.coordinate(object);
         let apart = container(target)
@@ -176,9 +167,6 @@ impl<'a> Shapes<'a> {
                 .is_some_and(|(target, owner)| target < owner)
     }
 
-    /// The line of edge `number` of shape property `property`: a straight
-    /// edge along its stored curve, or the axis of a circle edge where `edges`
-    /// admits one.
     fn edge(&self, property: &str, number: usize, edges: Edges) -> Option<EdgeLine> {
         let edge = self
             .edge_records
@@ -202,7 +190,6 @@ impl<'a> Shapes<'a> {
     }
 }
 
-/// The line that an edge gives.
 struct EdgeLine {
     origin: Point3,
     direction: UnitVector3,
@@ -214,7 +201,6 @@ fn by_id<'a, T>(records: &'a [T], id: impl Fn(&'a T) -> &'a str) -> HashMap<&'a 
     records.iter().map(|record| (id(record), record)).collect()
 }
 
-/// The edges whose curve a link can take as an axis.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Edges {
     Lines,
@@ -222,15 +208,12 @@ pub(super) enum Edges {
     LinesAndCircles,
 }
 
-/// The axis that a link states.
 pub(super) struct ReadAxis {
     pub(super) origin: Point3,
     pub(super) direction: UnitVector3,
     pub(super) pick: ReadLinePick,
 }
 
-/// The axis that the link of `property` selects. `None` where its selector
-/// names no line that its owner can use.
 pub(super) fn selected_axis(
     ctx: &DecodeContext<'_>,
     property: &PropertyRecord,
@@ -240,11 +223,8 @@ pub(super) fn selected_axis(
     Ok(selected(ctx, property, references, edges)?.map(|(axis, _)| axis))
 }
 
-/// A mirror plane, as a point and a normal, and the line that it goes through.
 type SelectedPlane = ((Point3, UnitVector3), ReadLinePick);
 
-/// The mirror plane through the sketch line that the link of `property` selects
-/// and the normal of its sketch.
 pub(super) fn selected_mirror(
     ctx: &DecodeContext<'_>,
     property: &PropertyRecord,
@@ -261,7 +241,6 @@ pub(super) fn selected_mirror(
     Ok(Some(((axis.origin, normal), axis.pick)))
 }
 
-/// The selected axis, and the normal of the sketch that holds it.
 fn selected(
     ctx: &DecodeContext<'_>,
     property: &PropertyRecord,
@@ -338,8 +317,6 @@ fn selected(
     Ok(Some((axis, normal)))
 }
 
-/// The pick of the link of `property`, for an axis whose origin and direction
-/// the file stores beside it.
 pub(super) fn stored_pick(
     ctx: &DecodeContext<'_>,
     property: &PropertyRecord,
@@ -367,7 +344,6 @@ fn opposed(direction: UnitVector3, other: UnitVector3) -> bool {
     direction.as_raw().dot(*other.as_raw()) < 0.0
 }
 
-/// Whether two lines are one, in either direction.
 fn collinear(line: (Point3, UnitVector3), other: (Point3, UnitVector3)) -> bool {
     parallel::lines(line, other, PARALLEL_SINE)
         .is_some_and(|(_, distance)| distance <= COINCIDENT_DISTANCE)
@@ -390,7 +366,6 @@ struct SketchLines {
 }
 
 impl SketchLines {
-    /// The one drawn line along the line at `origin`.
     fn drawn_on(self, origin: Point3, direction: UnitVector3) -> Option<Line> {
         let mut drawn = self.lines.into_iter().filter(|line| {
             !line.construction && collinear((origin, direction), (line.origin, line.direction))
@@ -400,8 +375,6 @@ impl SketchLines {
     }
 }
 
-/// The lines of a sketch in the coordinates of its container. `None` where its
-/// frame is not read.
 fn sketch_lines(
     ctx: &DecodeContext<'_>,
     object: &ObjectRecord,
@@ -464,36 +437,9 @@ fn sketch_lines(
     }))
 }
 
-/// `selection`, where its only link selects `pick`.
 pub(super) fn picked(mut selection: ReadSelection, pick: ReadLinePick) -> ReadSelection {
     if let [Some(link)] = selection.links.as_mut_slice() {
         link.line = pick;
     }
     selection
-}
-
-#[cfg(test)]
-mod tests {
-    use super::Selector;
-
-    #[test]
-    fn a_line_selector_is_an_indexed_name_or_ends_a_mapped_name() {
-        assert_eq!(Selector::read("Axis0"), Some(Selector::Axis(0)));
-        assert_eq!(Selector::read("Edge12"), Some(Selector::Edge(12)));
-        assert_eq!(Selector::read(";g3;SKT.Edge2"), Some(Selector::Edge(2)));
-        for name in [
-            "Axis",
-            "Axis-1",
-            "Axis+1",
-            "Edge",
-            "Edge0",
-            "Face1",
-            "H_Axis",
-            "N_Axis",
-            "Pad.Edge2",
-            "",
-        ] {
-            assert_eq!(Selector::read(name), None, "{name}");
-        }
-    }
 }

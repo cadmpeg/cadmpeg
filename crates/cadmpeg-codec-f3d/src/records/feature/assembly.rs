@@ -99,7 +99,6 @@ pub(crate) struct DesignAssemblySolvedFrame {
     pub(crate) transform_offset: u64,
 }
 
-/// A construction and its face selection in a legacy assembly operand.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct DesignAssemblyLegacyOperand<C> {
     pub(crate) construction_class_tag: DesignClassTag,
@@ -108,7 +107,6 @@ pub(crate) struct DesignAssemblyLegacyOperand<C> {
     pub(crate) reference_offset: u64,
 }
 
-/// The ordered point and hole constructions of a legacy 421-byte assembly.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct DesignAssemblyLegacyOperands {
     point: DesignAssemblyLegacyOperand<Box<DesignWorkPointConstruction>>,
@@ -116,8 +114,6 @@ pub(crate) struct DesignAssemblyLegacyOperands {
 }
 
 impl DesignAssemblyLegacyOperands {
-    /// Pair the point and hole operand carriers. Their solved positions are
-    /// finite reals.
     pub(crate) fn new(
         point: DesignAssemblyLegacyOperand<Box<DesignWorkPointConstruction>>,
         hole: DesignAssemblyLegacyOperand<Box<DesignHoleConstruction>>,
@@ -337,14 +333,12 @@ pub(crate) enum DesignJointFrameSense {
     Aligned,
 }
 
-/// One assembly operand frame and its source qualifier.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct DesignQualifiedAssemblyOperand {
     pub(crate) frame: DesignAssemblyOperandFrame,
     pub(crate) qualifier: DesignAssemblyOperandQualifier,
 }
 
-/// Native evidence retained by an assembly-alignment form.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum DesignAssemblyAlignmentForm {
     DatumEnvelope {
@@ -418,7 +412,6 @@ impl DesignAssemblyAlignment {
             additional_members: Vec::new(),
         })
     }
-    /// This alignment with the rigid-group members after its first two.
     pub(crate) fn with_additional_members(
         mut self,
         members: Vec<DesignQualifiedAssemblyOperand>,
@@ -431,7 +424,6 @@ impl DesignAssemblyAlignment {
         self.additional_members = members;
         Ok(self)
     }
-    /// This alignment with the mate sense its scope stores.
     pub(crate) fn with_frame_sense(mut self, sense: Option<DesignJointFrameSense>) -> Self {
         self.frame_sense = sense;
         self
@@ -477,13 +469,6 @@ impl DesignAssemblyAlignment {
             }
             _ => None,
         }
-    }
-
-    /// Return both occurrence paths when every operand uses that qualifier form.
-    #[cfg(test)]
-    pub(crate) fn operand_paths(&self) -> Option<[DesignAssemblyOperandPath; 2]> {
-        self.operand_path_refs()
-            .map(|paths| paths.map(Clone::clone))
     }
 
     /// Borrow both occurrence paths when every operand uses that qualifier form.
@@ -1303,7 +1288,6 @@ impl From<DesignAssemblyAxialSelectorIdentity> for DesignAssemblyAxialSelectorId
 }
 
 impl DesignAssemblyAxialSelectorIdentity {
-    /// Report whether two axis selectors carry the same persistent connector identity.
     pub(crate) fn selects_same_object(&self, other: &Self) -> bool {
         self.selector_asset_id
             .as_str()
@@ -1906,7 +1890,6 @@ pub(crate) enum DesignAssemblyOperandQualifier {
 }
 
 impl DesignAssemblyOperandQualifier {
-    /// Return the occurrence path when this qualifier carries one.
     pub(crate) fn occurrence_path(&self) -> Option<&DesignAssemblyOperandPath> {
         match self {
             Self::OccurrencePath { path } => Some(path),
@@ -1931,7 +1914,6 @@ pub(crate) struct DesignAssemblyOperandFrame {
 #[cfg(test)]
 mod tests;
 
-// Each optional key below names itself in whatever it refuses.
 cadmpeg_core::named_optional_field!(
     deserialize_path_type_guid,
     DesignRelaxedGuidText,

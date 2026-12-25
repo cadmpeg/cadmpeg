@@ -17,8 +17,6 @@ use crate::FcstdCodec;
 
 const LENGTH: &str = "fcstd:design:parameter#Box:Length";
 
-/// A box whose length stores `stored` and is bound to `formula`, beside a
-/// sheet of the cells `(address, content)`.
 fn document(stored: f64, formula: &str, cells: &[(String, String)]) -> String {
     let count = cells.len();
     let cells = cells
@@ -48,7 +46,6 @@ fn cells(cells: &[(&str, &str)]) -> Vec<(String, String)> {
         .collect()
 }
 
-/// The decoded document, and the messages of its disagreement losses.
 fn decode(document: &str) -> (CadIr, Vec<String>) {
     let decoded = FcstdCodec
         .decode(
@@ -157,8 +154,6 @@ fn two_cells_that_read_each_other_have_no_value() {
         ("A3", "=2 mm"),
         ("A4", "=A3 * 2"),
     ]);
-    // FreeCAD computes no kind for the cells of a cycle, so their formulas and
-    // the property bound to one are the source's text.
     let (ir, losses) = decode(&document(5.0, "Sheet.A1", &sheet));
     let cell = |address: &str| format!("fcstd:design:parameter#Sheet:cell:{address}");
     for id in [cell("A1"), cell("A2"), LENGTH.to_owned()] {
@@ -166,7 +161,6 @@ fn two_cells_that_read_each_other_have_no_value() {
     }
     assert!(losses.is_empty(), "{losses:?}");
 
-    // Neutral trees that read each other end the walk too.
     let mut parameters = ir.design.parameters.clone();
     let reader = parameter(&ir, &cell("A4")).id.clone();
     let read = parameters

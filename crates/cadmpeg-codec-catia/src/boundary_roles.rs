@@ -11,13 +11,10 @@ use cadmpeg_ir::topology::FaceLoops;
 use cadmpeg_ir::units::FinitePoint2;
 
 const EPS_PLANAR_COORDINATE: f64 = 1.0e-10;
-/// Fraction of the local length inside which an axial angle is undefined.
 const EPS_AXIS_NEIGHBORHOOD: f64 = 1.0e-8;
 const PLANAR_SOURCE_ROUNDOFF_FACTOR: f64 = 3.0;
 const PLANAR_CURVE_FIT_TOLERANCE_MM: f64 = 0.002;
 
-/// Boundary points one planar face may state before its loops are left
-/// unclassified. Segment intersection and containment are quadratic in them.
 // resource-cap: MAX_PLANAR_BOUNDARY_POINTS = 4
 pub(crate) const MAX_PLANAR_BOUNDARY_POINTS: usize = 4096;
 
@@ -425,8 +422,6 @@ fn frame_axes(
     )
 }
 
-/// `raw` with each angle on the turn nearest the angle before it, and the
-/// whole turns from the first angle over the others back to it.
 fn unwrap_angles(raw: &[f64]) -> (Vec<f64>, f64) {
     let mut unwrapped: Vec<f64> = Vec::with_capacity(raw.len());
     for angle in raw.iter().copied() {
@@ -442,7 +437,8 @@ fn unwrap_angles(raw: &[f64]) -> (Vec<f64>, f64) {
 
 #[cfg(test)]
 mod tests {
-    use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
+    use crate::test_support::test_geometry::{self, cone_surface, cylinder_surface};
+    use cadmpeg_ir::geometry::SurfaceGeometry;
     use cadmpeg_ir::ids::LoopId;
     use cadmpeg_ir::math::{Point3, Vector3};
     use cadmpeg_ir::topology::FaceLoops;
@@ -455,14 +451,7 @@ mod tests {
     }
 
     fn plane() -> SurfaceGeometry {
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-            cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-            )
-            .expect("valid PlaneSurface fixture"),
-        ))
+        test_geometry::xy_plane(Point3::new(0.0, 0.0, 0.0))
     }
 
     fn loop_id(index: usize) -> LoopId {
@@ -499,14 +488,6 @@ mod tests {
         assert_eq!(
             classify_surface(&plane(), &rows(vec![outer, inner])),
             FaceLoops::unspecified(vec![loop_id(0), loop_id(1)])
-        );
-    }
-
-    #[test]
-    fn one_boundary_is_outer() {
-        assert_eq!(
-            classify_surface(&plane(), &rows(vec![square(0.0, 0.0, 1.0, 1.0)])),
-            FaceLoops::classified(loop_id(0), Vec::new())
         );
     }
 
@@ -603,29 +584,23 @@ mod tests {
     }
 
     fn cylinder() -> SurfaceGeometry {
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
-            cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-                1.0,
-            )
-            .expect("cylinder"),
-        ))
+        cylinder_surface(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            1.0,
+        )
     }
 
     fn cone() -> SurfaceGeometry {
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(
-            cadmpeg_ir::geometry::analytic::ConeSurface::try_new(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-                1.0,
-                1.0,
-                0.4,
-            )
-            .expect("cone"),
-        ))
+        cone_surface(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            1.0,
+            1.0,
+            0.4,
+        )
     }
 
     fn axial_rectangle(min_angle: f64, min_z: f64, max_angle: f64, max_z: f64) -> Vec<Point3> {

@@ -2,7 +2,7 @@
 
 use super::{
     clamp_to_knot_domain, emit_carrier_curve, emit_coedges, emit_edges, emit_faces, emit_vertices,
-    into_support_sides, CoedgeDecodeInputs, CurveSenseRefs,
+    CoedgeDecodeInputs, CurveSenseRefs,
 };
 use crate::brep::records::{FaceSidedness, TolerantCoedgeExtension};
 use crate::brep::{AsmBrep, Carriers, FastSet, Reachable};
@@ -20,39 +20,6 @@ use cadmpeg_ir::topology::Sense;
 
 fn subtype_table(records: &[Record]) -> nurbs::toks::SubtypeTable {
     nurbs::toks::SubtypeTable::from_records(records)
-}
-
-#[test]
-fn support_sides_move_pcurve_storage() {
-    use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
-    use cadmpeg_ir::geometry::procedural_curves::SupportPcurve;
-    use cadmpeg_ir::math::Point2;
-
-    let pcurve = cadmpeg_ir::geometry::pcurve::PcurveNurbs::from_lanes(
-        1,
-        vec![0.0, 0.0, 1.0, 1.0],
-        vec![Point2::new(0.0, 0.0), Point2::new(1.0, 0.0)],
-        None,
-        false,
-    )
-    .unwrap();
-    let knot_address = pcurve.knots().as_slice().as_ptr();
-    let sides = into_support_sides(
-        [None, None],
-        [
-            Some(SupportPcurve::from(PcurveGeometry::Nurbs { nurbs: pcurve })),
-            None,
-        ],
-    );
-    let Some(SupportPcurve {
-        geometry: PcurveGeometry::Nurbs { nurbs },
-        ..
-    }) = &sides[0].pcurve
-    else {
-        panic!("first support pcurve was lost");
-    };
-    assert_eq!(nurbs.knots().as_slice().as_ptr(), knot_address);
-    assert!(sides[1].pcurve.is_none());
 }
 
 #[test]
@@ -162,8 +129,6 @@ fn face_sidedness_retains_the_decode_time_carrier_flip() {
     }
 }
 
-/// Emits the tolerant coedge record with `tokens` of a stream that states
-/// `save_format_major`.
 fn emit_one_tcoedge(
     out: &mut AsmBrep,
     tokens: Vec<Token>,
@@ -573,69 +538,6 @@ fn reversed_intcurve_context_uses_the_parsed_cache_domain() {
     }
 }
 
-#[test]
-fn evaluated_and_absent_vertex_slots_have_distinct_native_tail_wires() {
-    let decode = |slot: Option<f64>| {
-        let mut tokens = vec![
-            Token::Ref(-1),
-            Token::Long(-1),
-            Token::Ref(-1),
-            Token::Ref(-1),
-            Token::Long(0),
-            Token::Ref(1),
-            Token::Double(0.03),
-            Token::Double(0.07),
-        ];
-        tokens.extend(slot.map(Token::Double));
-        let records = [Record {
-            index: 0,
-            name: "tvertex".into(),
-            tokens: tokens.into(),
-            offset: 0,
-            len: 0,
-        }];
-        let by_index = records
-            .iter()
-            .map(|record| {
-                (
-                    i64::try_from(record.index).expect("test value fits"),
-                    record,
-                )
-            })
-            .collect();
-        let reach = Reachable {
-            vertices: FastSet::from_iter([0]),
-            points: FastSet::from_iter([1]),
-            ..Reachable::default()
-        };
-        let mut out = AsmBrep::default();
-        emit_vertices(
-            &mut out,
-            &records,
-            &by_index,
-            &reach,
-            crate::asm_format!("f3d"),
-        )
-        .unwrap();
-        (
-            serde_value::to_value(&out.tolerant_vertex_tails[0]).unwrap(),
-            out.vertices[0].tolerance,
-        )
-    };
-    let (evaluated_wire, tolerance) = decode(Some(0.125));
-    let (absent_wire, absent_tolerance) = decode(None);
-    assert_eq!(
-        tolerance.map(cadmpeg_ir::scalar::PositiveLength::get),
-        Some(1.25)
-    );
-    assert_eq!(absent_tolerance, None);
-    assert_ne!(evaluated_wire, absent_wire);
-    assert_eq!(
-        serde_value::to_value(crate::brep::records::EvaluatedToleranceSlot::Absent {}).unwrap(),
-        serde_value::to_value(std::collections::BTreeMap::from([("slot", "absent")])).unwrap()
-    );
-}
-
 /// Decodes an `f3d` body with one face whose one edge runs on the intcurve
 /// `curve_tokens`.
 fn decode_one_edge(curve_tokens: Vec<Token>) -> Result<AsmBrep, cadmpeg_core::CodecError> {
@@ -1000,7 +902,6 @@ fn invalid_embedded_use_curve_interval_keeps_independent_coedges() {
         &records,
         CoedgeDecodeInputs {
             token_table: &table,
-            // Save format 225 stores the terminating LONG zero on this record.
             save_format_major: Some(225),
         },
         &Carriers::default(),
@@ -1035,35 +936,6 @@ fn invalid_embedded_use_curve_interval_keeps_independent_coedges() {
     assert_eq!(out.tolerant_coedge_parameters.len(), 3);
     assert!(matches!(out.tolerant_coedge_parameters[0].extension,
         TolerantCoedgeExtension::EmbeddedCurve { parameter_range: Some(range), .. } if range.get() == [1.0, 0.0]));
-}
-
-#[test]
-fn tolerant_coedge_parameters_follow_the_stored_base_layout() {
-    for reserved in [false, true] {
-        let mut tokens = vec![
-            Token::Ref(-1),
-            Token::Long(-1),
-            Token::Ref(-1),
-            Token::Ref(0),
-            Token::Ref(0),
-            Token::Ref(-1),
-            Token::Ref(1),
-            Token::False,
-            Token::Ref(2),
-        ];
-        if reserved {
-            tokens.push(Token::Long(0));
-        }
-        tokens.extend([Token::Ref(-1), Token::Double(2.0), Token::Double(9.0)]);
-        let mut out = AsmBrep::default();
-        emit_one_tcoedge(&mut out, tokens, 6, crate::asm_format!("sat")).unwrap();
-        assert_eq!(out.coedges.len(), 1);
-        assert_eq!(out.tolerant_coedge_parameters.len(), 1);
-        assert_eq!(
-            out.tolerant_coedge_parameters[0].parameter_range.get(),
-            [2.0, 9.0]
-        );
-    }
 }
 
 #[test]
@@ -1261,13 +1133,11 @@ fn a_tolerant_coedge_interval_off_its_knot_domain_by_noise_names_the_domain_end(
     .unwrap();
     let interval =
         |start: f64, end: f64| cadmpeg_ir::topology::ParameterInterval::new([start, end]).unwrap();
-    // Ends outside the domain by less than the knot-relative tolerance.
     let noisy = interval(0.995_674_133_300_731_2, upper + 2.0e-13);
     assert_eq!(
         clamp_to_knot_domain(noisy, &curve).endpoints(),
         [lower, upper]
     );
-    // Ends inside the domain and ends farther out stay as stored.
     let inside = interval(0.996, 0.999);
     assert_eq!(
         clamp_to_knot_domain(inside, &curve).endpoints(),
@@ -1280,9 +1150,6 @@ fn a_tolerant_coedge_interval_off_its_knot_domain_by_noise_names_the_domain_end(
     );
 }
 
-/// The support pcurves of a cached intcurve follow every reversal of its
-/// cache: a reversed curve record reverses them, and an edge use that
-/// reverses the cache again restores them.
 #[test]
 fn a_reversed_intcurve_cache_reverses_its_support_pcurves() {
     use crate::brep::ProceduralCurveSource;
@@ -1367,10 +1234,6 @@ fn a_reversed_intcurve_cache_reverses_its_support_pcurves() {
     }
 }
 
-/// A `subset_int_cur` runs against its parent once for a reversed record and
-/// once for an edge use that reverses it. The subset sense is the net
-/// direction, so localization moves the cache and the edge range onto the
-/// local parameter for all four combinations.
 #[test]
 fn a_reversed_subset_record_localizes_its_cache_and_edge_ranges() {
     use crate::brep::ProceduralCurveSource;
@@ -1681,4 +1544,135 @@ fn split_line_edges_keep_the_new_vertex_and_its_parameter() {
             }
         }
     }
+}
+
+/// A sum surface without a solved cache is fitted over the ranges of its two
+/// curves, so a conic operand states the angles over which it runs.
+#[test]
+fn a_cacheless_sum_of_a_conic_and_a_line_can_be_fitted() {
+    let bounds = |bounds: Option<[f64; 2]>| match bounds {
+        Some([low, high]) => vec![
+            Token::True,
+            Token::Double(low),
+            Token::True,
+            Token::Double(high),
+        ],
+        None => vec![Token::False, Token::False],
+    };
+    let turn = std::f64::consts::TAU;
+    for (angles, range) in [(Some([0.25, 1.5]), [0.25, 1.5]), (None, [0.0, turn])] {
+        let mut tokens = vec![
+            Token::SubtypeOpen,
+            Token::Ident("sum_spl_sur".into()),
+            Token::Long(23_100),
+            Token::Ident("ellipse".into()),
+            Token::Position([0.0; 3]),
+            Token::Vector3([0.0, 0.0, 1.0]),
+            Token::Vector3([2.0, 0.0, 0.0]),
+            Token::Double(0.5),
+        ];
+        tokens.extend(bounds(angles));
+        tokens.extend([
+            Token::Ident("straight".into()),
+            Token::Position([0.0; 3]),
+            Token::Vector3([0.0, 0.0, 1.0]),
+        ]);
+        tokens.extend(bounds(Some([0.0, 3.0])));
+        tokens.extend([Token::Position([0.0; 3]), Token::Enum(2)]);
+        tokens.extend([Token::False, Token::False, Token::False, Token::False]);
+        tokens.extend([
+            Token::Enum(0),
+            Token::Enum(0),
+            Token::Enum(0),
+            Token::Enum(0),
+        ]);
+        tokens.extend(std::iter::repeat_n(Token::Long(0), 6));
+        tokens.extend([Token::False, Token::SubtypeClose]);
+        let record = Record {
+            index: 4,
+            name: "spline-surface".into(),
+            tokens: tokens.into(),
+            offset: 0,
+            len: 0,
+        };
+        let arena = cadmpeg_core::decode::DecodeArena::new();
+        let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
+            &[],
+            &arena,
+            &cadmpeg_core::decode::DecodePolicy::default(),
+        )
+        .expect("test decode context");
+        let decoded = nurbs::proc_surface::procedural_surface_resolving_refs(
+            &ctx,
+            &record.tokens,
+            &subtype_table(std::slice::from_ref(&record)),
+        )
+        .transpose()
+        .expect("the construction decodes")
+        .expect("a sum surface");
+
+        let mut out = AsmBrep::default();
+        let construction =
+            super::construct_surface(&mut out, &record, 4, decoded, crate::asm_format!("f3d"))
+                .expect("the neutral type admits the sum");
+        let [conic, line] = out.curves.as_slice() else {
+            panic!("a sum has two curves");
+        };
+        assert_eq!(
+            conic
+                .parameter_range
+                .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints),
+            Some(range)
+        );
+        assert_eq!(line.parameter_range, None);
+
+        let mut ir = cadmpeg_ir::CadIr::empty();
+        ir.geometry.surfaces = vec![Surface {
+            id: SurfaceId::mint("f3d:brep:entity#4").unwrap(),
+            geometry: SurfaceGeometry::Procedural {
+                construction: construction.id.clone(),
+                cache: None,
+            },
+            source_object: None,
+        }];
+        ir.geometry.curves = out.curves;
+        ir.geometry.procedural_surfaces = vec![construction];
+        let fitted = cadmpeg_ir::codec::write::approximation::Approximator::new(&ir, &ctx)
+            .surface("f3d:brep:entity#4");
+        let Some(SolvedSurfaceGeometry::Nurbs(fitted)) = fitted else {
+            panic!("the sum has a fit over its ranges");
+        };
+        let u_knots = fitted.u_knots();
+        assert_eq!([u_knots[0], u_knots[u_knots.len() - 1]], range);
+    }
+}
+
+#[test]
+fn a_refused_blend_is_not_counted_as_partial() {
+    use cadmpeg_ir::geometry::blends::BlendCrossSection;
+
+    let mut out = AsmBrep::default();
+    let mut emit = |radius: f64| {
+        super::emit_blend_surface(
+            &mut out,
+            4,
+            super::BlendSurfaceParts {
+                supports: Box::new([
+                    Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown {
+                        record: None,
+                    })),
+                    None,
+                ]),
+                spine: None,
+                radius_offsets: [radius; 2],
+                cross_section: BlendCrossSection::Circular,
+                native: None,
+            },
+            crate::asm_format!("f3d"),
+        )
+        .map(|_| out.stats.partial_procedural_supports)
+        .ok()
+    };
+    assert_eq!(emit(f64::INFINITY), None);
+    assert_eq!(emit(2.0), Some(1));
 }

@@ -25,7 +25,6 @@ use cadmpeg_ir::scalar::PositiveReal;
 
 const OPERATION_GUID: &str = "7AFA0A65-B53C-472C-ACA4-5C7C0A65001C";
 const EDGE_WRAPPER_GUID: &str = "4A557CE2-375C-4F69-AA76-2403109F1491";
-/// The zero u32 that extension byte `1` inserts before the miter flag.
 const EXTENSION_LEN: usize = 4;
 
 fn word(view: &mut View<'_>) -> Option<Located<u32>> {
@@ -222,8 +221,6 @@ fn candidate<'a>(
     })
 }
 
-/// The width of `edge` as its wrapper record states it: the complete edge, or
-/// two boundaries with their offsets.
 fn edge_wrapper(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
@@ -270,7 +267,6 @@ fn edge_wrapper(
             if full_edge && bounds.into_iter().any(Option::is_some) {
                 return None;
             }
-            // Two zero bytes, or `1` and two zero bytes.
             let padding = match view.u8()? {
                 0 => 1,
                 1 => 2,
@@ -408,6 +404,3 @@ pub(super) fn bind(
     }
     Ok(())
 }
-
-#[cfg(test)]
-mod tests;

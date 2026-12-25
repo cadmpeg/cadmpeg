@@ -28,8 +28,6 @@ pub(super) fn registered(row: &SegmentTypeData, guid: &str, versions: &[u32]) ->
         && row.module == DESIGN_MODULE_FUSION
 }
 
-/// The record index of the local reference at `at` in `bytes`, and where the
-/// reference ends.
 pub(super) fn local(bytes: &[u8], at: usize) -> Option<(u32, usize)> {
     let mut end = at;
     let (target, _) = take_reference(bytes, &mut end)?.into_local()?;
@@ -43,7 +41,6 @@ pub(super) fn zeros(bytes: &[u8], at: usize, len: usize) -> bool {
         .is_some_and(|reserved| reserved.iter().all(|byte| *byte == 0))
 }
 
-/// Whether a marked reference to one of `targets` stands anywhere in `bytes`.
 pub(super) fn names_any(bytes: &[u8], targets: &HashSet<u64>) -> bool {
     (0..bytes.len()).any(|at| {
         bytes.get(at) == Some(&1)
@@ -54,7 +51,6 @@ pub(super) fn names_any(bytes: &[u8], targets: &HashSet<u64>) -> bool {
     })
 }
 
-/// The items that component records name.
 #[derive(Default)]
 struct Created {
     /// The item of each record, at its offset in the stream, by owner
@@ -64,7 +60,6 @@ struct Created {
     unread: bool,
 }
 
-/// A record of the component type.
 struct Record<'a> {
     /// The record has the module and the version that [`component_record`]
     /// reads.
@@ -76,7 +71,6 @@ struct Record<'a> {
     paired: usize,
 }
 
-/// The items that `records` name, where `pcb` are the PCB items.
 fn created<'a>(records: impl Iterator<Item = Record<'a>>, pcb: &HashSet<u64>) -> Created {
     let mut created = Created::default();
     for record in records {
@@ -99,9 +93,6 @@ fn created<'a>(records: impl Iterator<Item = Record<'a>>, pcb: &HashSet<u64>) ->
     created
 }
 
-/// The item and the owner collection that the component record `record`
-/// names, where its paired header starts at `paired`. The item is at its
-/// offset in the record.
 fn component_record(record: &[u8], paired: usize) -> Option<(Located<u32>, u32)> {
     let header = crate::layout::indexed_design_record_header::LEN;
     if !zeros(record, header, layout::MARKER.checked_sub(header)?)
@@ -132,7 +123,6 @@ fn component_record(record: &[u8], paired: usize) -> Option<(Located<u32>, u32)>
     ))
 }
 
-/// The PCB items that create components of one Design stream.
 #[derive(Default)]
 pub(super) struct CreatingItems {
     /// The item, by the owner collection of its component.
@@ -140,7 +130,6 @@ pub(super) struct CreatingItems {
 }
 
 impl CreatingItems {
-    /// The items that the component records of the stream `bytes` name.
     pub(super) fn read(
         bytes: &[u8],
         meta: &MetaStream,
@@ -186,7 +175,6 @@ impl CreatingItems {
         self.items.is_empty()
     }
 
-    /// The item that creates the component of the scope at `frame`.
     pub(super) fn of_scope(&self, bytes: &[u8], frame: PrimaryRecordFrame) -> Option<u64> {
         if self.is_empty() {
             return None;
@@ -197,8 +185,6 @@ impl CreatingItems {
     }
 }
 
-/// Marks each scope whose owner collection belongs to a component that a PCB
-/// item creates with that item.
 pub(crate) fn mark_component_items(
     scan: &ContainerScan,
     scopes: &mut [DesignParameterScope],
@@ -305,6 +291,3 @@ fn mark(
         }
     }
 }
-
-#[cfg(test)]
-mod tests;

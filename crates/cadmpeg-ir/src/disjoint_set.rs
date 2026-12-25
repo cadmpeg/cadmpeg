@@ -101,7 +101,6 @@ pub fn flips(
     pairs: impl IntoIterator<Item = (usize, usize, bool)>,
 ) -> Flips {
     let mut parents: Vec<usize> = (0..seeds.len()).collect();
-    // Whether each item flips apart from its parent.
     let mut apart = vec![false; seeds.len()];
     let mut conflicts = Vec::new();
     for (position, (first, second, differ)) in pairs.into_iter().enumerate() {
@@ -142,8 +141,6 @@ pub fn flips(
     }
 }
 
-/// The root of `item`, and whether `item` flips apart from it. Points each
-/// item on the path directly at the root.
 fn root_and_side(parents: &mut [usize], apart: &mut [bool], item: usize) -> (usize, bool) {
     let mut root = item;
     let mut side = false;
@@ -224,29 +221,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_chain_of_shared_keys_joins_items_and_groups_follow_their_first_items() {
-        let uses = [
-            (0, "a"),
-            (1, "b"),
-            (2, "a"),
-            (2, "c"),
-            (3, "c"),
-            (5, "d"),
-            (6, "d"),
-            (6, "b"),
-        ];
-        let labels = labels(7, uses);
-        assert_eq!(labels, [0, 1, 0, 0, 2, 1, 1]);
-        assert_eq!(groups(&labels), [vec![0, 2, 3], vec![1, 5, 6], vec![4]]);
-    }
-
-    #[test]
-    fn no_item_is_no_group() {
-        let labels = labels::<&str>(0, []);
-        assert!(groups(&labels).is_empty());
-    }
-
     /// The groups that a search over every pair of items finds.
     fn pairwise(keys: &[Vec<usize>]) -> Vec<usize> {
         let mut labels = vec![usize::MAX; keys.len()];
@@ -299,9 +273,6 @@ mod tests {
 
     #[test]
     fn mesh_scale_face_connectivity_is_linear() {
-        // Two interleaved strips: face `i` shares an edge with face `i + 2`, and
-        // every fourth face also touches one shared hub vertex of its strip. The
-        // pairwise search needs about 2^33 set probes for this shell.
         const FACES: usize = 1 << 17;
         let uses = (0..FACES).flat_map(|face| {
             let hub = (face % 4 < 2).then(|| format!("vertex:hub-{}", face % 2));

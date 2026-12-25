@@ -25,19 +25,19 @@ fn definition_record(
     let mut class_data = if archive == ArchiveVersion::V5 {
         let mut prefix = vec![0x16];
         prefix.extend(id);
-        prefix.extend(0_i32.to_le_bytes()); // empty member list
+        prefix.extend(0_i32.to_le_bytes());
         prefix.extend(bytes::utf16_bytes("unit proof"));
         for _ in 0..3 {
             prefix.extend(bytes::utf16_bytes(""));
         }
         prefix.extend(bounds);
-        prefix.extend(0_u32.to_le_bytes()); // static definition
-        prefix.extend(bytes::utf16_bytes("")); // no linked path
-        prefix.extend([0_u8; 48]); // empty legacy file checksum
+        prefix.extend(0_u32.to_le_bytes());
+        prefix.extend(bytes::utf16_bytes(""));
+        prefix.extend([0_u8; 48]);
         prefix.extend(legacy_unit.to_le_bytes());
         prefix.extend(legacy_scale.to_le_bytes());
-        prefix.push(0); // legacy relative-path flag
-        let tail = [0_u8; 8]; // linked depth and appearance
+        prefix.push(0);
+        let tail = [0_u8; 8];
         let direct = [prefix.as_slice(), &tail].concat();
         let mut payload = prefix;
         payload.extend(units);
@@ -54,12 +54,12 @@ fn definition_record(
             tail.extend(bytes::utf16_bytes(""));
         }
         tail.extend(bounds);
-        tail.extend([0, 0]); // no member list or linked payload
+        tail.extend([0, 0]);
         let direct = [versions.as_slice(), &kind, &tail].concat();
         let mut payload = [versions, component, kind.to_vec(), units, tail].concat();
         payload.extend(crc32fast::hash(&direct).to_le_bytes());
         let mut class_data = bytes::long_chunk(archive, 0x4000_8000, &payload);
-        class_data.extend(0_u32.to_le_bytes()); // child-only class data
+        class_data.extend(0_u32.to_le_bytes());
         class_data
     };
     class_data = bytes::long_chunk(archive, 0x0002_fffc, &class_data);
@@ -70,7 +70,7 @@ fn definition_record(
     ]
     .concat();
     let mut record = bytes::long_chunk(archive, 0x0002_7ffa, &class);
-    record.extend(0_u32.to_le_bytes()); // child-only definition record
+    record.extend(0_u32.to_le_bytes());
     bytes::long_chunk(archive, 0x2000_8076, &record)
 }
 

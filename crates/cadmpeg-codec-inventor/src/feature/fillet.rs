@@ -194,9 +194,6 @@ pub(crate) fn operands<'a>(
         let radius = length(*radius)
             .and_then(|value| PositiveLength::new(value.get()))
             .ok_or(NativeReason::Radius)?;
-        // An edge item that stores an empty index-reference list selects no
-        // edge. An edge set whose items all store empty lists selects no edge
-        // and adds no blend.
         if counts.listed == 0 {
             continue;
         }
@@ -213,7 +210,6 @@ pub(crate) fn operands<'a>(
     Ok(operands)
 }
 
-/// Number of edge sets of a fillet whose items all store empty index-reference lists.
 pub(crate) fn empty_sets<'a>(
     source: &PmDcFeature,
     property: impl Fn(PmDcReference) -> Option<&'a PmDcFeatureProperty>,
@@ -246,8 +242,6 @@ pub(crate) fn empty_sets<'a>(
         .count()
 }
 
-/// For each edge set of a fillet that lists at least one item, in operand
-/// order, whether the set also stores items with empty index-reference lists.
 pub(crate) fn listed_set_forms<'a>(
     source: &PmDcFeature,
     property: impl Fn(PmDcReference) -> Option<&'a PmDcFeatureProperty>,

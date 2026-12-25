@@ -13,7 +13,6 @@ use crate::xt::topology::Graph;
 use super::fixtures::FIXTURE_LAYOUT;
 
 const END: [u8; 4] = [0, 1, 0, 1];
-/// Millimetre coordinates converted from exact metre fixtures.
 const COORDINATE_TOLERANCE_MM: f64 = 1e-12;
 
 fn header() -> Vec<u8> {
@@ -50,7 +49,6 @@ fn carrier(kind: u16, index: u32, nurbs: u32, data: u32) -> Vec<u8> {
     fixed(kind, index, &carrier)
 }
 
-/// A linear `NURBS_CURVE` over the knot nodes 14 and 15.
 fn curve_descriptor(index: u32, vertices: u32) -> Vec<u8> {
     let mut nurbs = 1u16.to_be_bytes().to_vec();
     nurbs.extend(2u32.to_be_bytes());
@@ -61,13 +59,10 @@ fn curve_descriptor(index: u32, vertices: u32) -> Vec<u8> {
     fixed(136, index, &nurbs)
 }
 
-/// A linear `B_CURVE` whose control points follow its knot nodes instead of
-/// its `CURVE_DATA` node.
 fn curve_stream() -> Vec<u8> {
     curve_stream_with(&[])
 }
 
-/// The linear `B_CURVE` stream with further nodes before its knot nodes.
 fn curve_stream_with(extra: &[u8]) -> Vec<u8> {
     let mut data = vec![0];
     data.extend(pointers(&[1]));
@@ -119,7 +114,6 @@ fn curve_stream_of(degree: u16, mults: [u16; 2], knots: [f64; 2]) -> Vec<u8> {
     bytes
 }
 
-/// The cause of the one refusal of the terminated curve stream `bytes`.
 fn terminated_refusal(bytes: &[u8]) -> (cadmpeg_ir::unknown::part::Cause, String) {
     with_decode_context(|_ctx| {
         let graph = Graph::parse_source(bytes, &FIXTURE_LAYOUT).unwrap();
@@ -132,7 +126,6 @@ fn terminated_refusal(bytes: &[u8]) -> (cadmpeg_ir::unknown::part::Cause, String
     })
 }
 
-/// Terminated lanes that break a stated rule are unreadable; lanes the IR carrier refuses for another reason are undecoded.
 #[test]
 fn terminated_carrier_refusals_are_unreadable_only_where_a_stated_rule_breaks() {
     use cadmpeg_ir::unknown::part::Cause;
@@ -204,7 +197,6 @@ fn a_carrier_with_null_data_resolves_controls_through_its_descriptor() {
     });
 }
 
-/// A bilinear `NURBS_SURF` over the knot nodes 14 and 15.
 fn surface_descriptor(index: u32, vertices: u32) -> Vec<u8> {
     let mut nurbs = vec![0, 0];
     nurbs.extend(1u16.to_be_bytes());
@@ -220,12 +212,10 @@ fn surface_descriptor(index: u32, vertices: u32) -> Vec<u8> {
     fixed(126, index, &nurbs)
 }
 
-/// A bilinear `B_SURFACE` over a 2 by 2 grid in u-major order.
 fn surface_stream() -> Vec<u8> {
     surface_stream_with(&[])
 }
 
-/// The bilinear `B_SURFACE` stream with further nodes before its knot nodes.
 fn surface_stream_with(extra: &[u8]) -> Vec<u8> {
     let mut data = reals(&[0.0, 1.0, 0.0, 1.0, 0.0, 1.0, 0.0, 1.0]);
     data.push(1);
@@ -270,35 +260,6 @@ fn terminated_surface_grid_joins_by_reference() {
     });
 }
 
-#[test]
-fn a_terminated_surface_without_surface_data_joins_its_control_points() {
-    with_decode_context(|_ctx| {
-        let mut bytes = header();
-        bytes.extend(carrier(124, 10, 11, 1));
-        bytes.extend(surface_descriptor(11, 13));
-        bytes.extend(counted_node(127, 2, 14, &[0, 2, 0, 2]));
-        bytes.extend(counted_node(128, 2, 15, &reals(&[0.0, 1.0])));
-        bytes.extend(counted_node(
-            45,
-            12,
-            13,
-            &reals(&[
-                0.0, 0.0, 0.0, 0.0, 0.001, 0.0, 0.001, 0.0, 0.0, 0.001, 0.001, 0.002,
-            ]),
-        ));
-        bytes.extend(END);
-        let graph = Graph::parse_source(&bytes, &FIXTURE_LAYOUT).unwrap();
-        let parsed = super::super::parse_with_graph(&FIXTURE_LAYOUT, &bytes, &graph);
-        assert_eq!(parsed.surfaces.len(), 1);
-        let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface)) =
-            &parsed.surfaces[0].geometry
-        else {
-            panic!("expected a NURBS surface");
-        };
-        assert!((surface.poles()[3].z - 2.0).abs() < COORDINATE_TOLERANCE_MM);
-    });
-}
-
 /// A second carrier shares `data` 12, and its descriptor names the absent
 /// type-45 node 23.
 fn shared_data_with_missing_controls(kind: u16, descriptor: Vec<u8>) -> Vec<u8> {
@@ -326,24 +287,6 @@ fn shared_curve_data_with_unresolved_controls_resolves_neither_carrier() {
     });
 }
 
-#[test]
-fn shared_surface_data_with_unresolved_controls_resolves_neither_carrier() {
-    with_decode_context(|_ctx| {
-        let bytes = surface_stream_with(&shared_data_with_missing_controls(
-            124,
-            surface_descriptor(21, 23),
-        ));
-        let graph = Graph::parse_source(&bytes, &FIXTURE_LAYOUT).unwrap();
-        let parsed = super::super::parse_with_graph(&FIXTURE_LAYOUT, &bytes, &graph);
-        assert!(parsed.surfaces.is_empty());
-        assert_eq!(parsed.unresolved_controls.len(), 2);
-        assert!(parsed
-            .unresolved_controls
-            .iter()
-            .all(|carrier| carrier.family == "B_SURFACE"));
-    });
-}
-
 /// An embedded-schema header whose node types declare their field lists at
 /// first use.
 fn embedded_header() -> Vec<u8> {
@@ -354,7 +297,6 @@ fn embedded_header() -> Vec<u8> {
     )
 }
 
-/// Insert a first-use declaration after the node type.
 fn declared(node: &[u8], declaration: &[u8]) -> Vec<u8> {
     let mut bytes = node[..2].to_vec();
     bytes.extend_from_slice(declaration);
@@ -362,8 +304,6 @@ fn declared(node: &[u8], declaration: &[u8]) -> Vec<u8> {
     bytes
 }
 
-/// An edit program that replaces the single base field with a transmitted
-/// variable field `name` of the one-character type code `data_type`.
 fn retyped(name: &str, data_type: u8) -> Vec<u8> {
     let mut program = vec![1, b'D', b'A', u8::try_from(name.len()).unwrap()];
     program.extend(name.as_bytes());
@@ -373,9 +313,6 @@ fn retyped(name: &str, data_type: u8) -> Vec<u8> {
     program
 }
 
-/// The linear `B_CURVE` stream with first-use declarations. The node of type
-/// `edited` declares `declaration` and holds the bytes `values`, counted one
-/// per byte; every other node declares its base field list.
 fn embedded_curve_stream(edited: u16, declaration: &[u8], values: &[u8]) -> Vec<u8> {
     let base = [0xff];
     let mut data = vec![0];

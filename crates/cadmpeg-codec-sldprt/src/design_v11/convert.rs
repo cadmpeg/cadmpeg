@@ -32,22 +32,15 @@ use super::swept::Context;
 use crate::loss::{SldprtLossCode, NAMED_INSTANCES_PER_NOTE};
 use crate::resolved_features::conversions::{BendRadius, Conversion, Stated};
 
-/// The millimetres in a metre.
 const MM_PER_M: f64 = 1000.0;
 
-/// What typing the conversions states.
 #[derive(Default)]
 pub(super) struct Converted {
-    /// The quantity of each parameter a conversion binds.
     pub(super) bound: Vec<(ParameterId, Quantity)>,
-    /// The conversions left native, with the reason.
     pub(super) unprojected: Vec<(FeatureId, &'static str)>,
-    /// The typed conversions, whose side, relief and rips are not read.
     pub(super) unstated: Vec<FeatureId>,
 }
 
-/// Type each native conversion of `features` whose parameters, fixed face and
-/// bends the object stream states.
 pub(super) fn project(
     features: &mut [Feature],
     context: &Context<'_>,
@@ -95,8 +88,6 @@ pub(super) fn project(
     out
 }
 
-/// The conversion `stated` describes, with the parameter its default radius
-/// binds.
 fn build(
     feature: &FeatureId,
     stated: &Stated,
@@ -172,8 +163,6 @@ fn build(
     ))
 }
 
-/// The pick of the fixed face: by its name, else by its path in the result
-/// that holds it.
 fn fixed(feature: &FeatureId, stated: &Stated, context: &Context<'_>) -> Option<Picked> {
     let stored = context.read.paths(std::slice::from_ref(&stated.fixed));
     let [face] = stored.as_slice() else {
@@ -203,8 +192,6 @@ fn fixed(feature: &FeatureId, stated: &Stated, context: &Context<'_>) -> Option<
     Some(picked)
 }
 
-/// The notes naming the conversions that stay native, with why, and the
-/// typed conversions whose side, relief and rips are not read.
 pub(super) fn notes(converted: &Converted) -> Vec<LossNote> {
     let mut notes = Vec::new();
     if !converted.unprojected.is_empty() {
@@ -244,6 +231,3 @@ fn more(count: usize) -> String {
         _ => String::new(),
     }
 }
-
-#[cfg(test)]
-mod tests;

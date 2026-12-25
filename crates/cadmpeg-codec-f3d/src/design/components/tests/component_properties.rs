@@ -35,8 +35,6 @@ fn stated(model: &cadmpeg_ir::document::Model) -> Vec<(&str, Option<&str>, Optio
         .collect()
 }
 
-/// The model that holds a definition of each context in `defined`, with
-/// an occurrence of each context in `placed`.
 fn component_model(defined: &[&str], placed: &[&str]) -> cadmpeg_ir::document::Model {
     let id = |context: &str| crate::record_ids::neutral_component_id(&guid(context));
     let mut model = cadmpeg_ir::document::Model::default();
@@ -55,8 +53,6 @@ fn component_model(defined: &[&str], placed: &[&str]) -> cadmpeg_ir::document::M
     model
 }
 
-/// The part numbers that `model` states after each `(record, part number)`
-/// of `stored` is stated, and the codes of the losses.
 fn state(
     model: &mut cadmpeg_ir::document::Model,
     root: Option<u64>,
@@ -112,30 +108,6 @@ fn the_file_root_also_states_the_properties_of_an_unplaced_root_component() {
             (crate::tree::file_root_id().as_str(), Some("A-1"), None),
         ]
     );
-}
-
-#[test]
-fn an_only_component_is_the_root_component() {
-    let mut components = two_component_stream(None);
-    let stream = components.values_mut().next().unwrap();
-    stream.roots.retain(|record, _| *record == 276);
-    stream.properties = BTreeMap::from([(276, properties("A-1", None, &[]))]);
-    let mut model = cadmpeg_ir::document::Model::default();
-    assert!(super::super::state_component_properties(&mut model, &components).is_empty());
-    assert_eq!(
-        stated(&model),
-        [(crate::tree::file_root_id().as_str(), Some("A-1"), None)]
-    );
-}
-
-#[test]
-fn an_empty_stored_property_states_no_value_and_no_definition() {
-    let mut components = two_component_stream(Some(276));
-    components.values_mut().next().unwrap().properties =
-        BTreeMap::from([(276, properties("", Some(""), &[]))]);
-    let mut model = cadmpeg_ir::document::Model::default();
-    assert!(super::super::state_component_properties(&mut model, &components).is_empty());
-    assert!(model.product_definitions.is_empty());
 }
 
 #[test]

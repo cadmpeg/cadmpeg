@@ -59,7 +59,6 @@ pub(crate) const SUM_SURFACE_LEGACY: Uuid = Uuid::from_canonical([
     0x66, 0x5f, 0x63, 0x31, 0x2a, 0x66, 0x4c, 0xce, 0x81, 0xd0, 0xb5, 0xee, 0xbd, 0x9b, 0x54, 0x17,
 ]);
 
-/// Returns whether a class is one of the native procedural surfaces.
 pub(crate) fn is_procedural_class(uuid: Uuid) -> bool {
     matches!(
         uuid,
@@ -114,8 +113,6 @@ pub(crate) enum DecodedSurface {
     },
 }
 
-/// Affine map from a plane surface's source parameter domain to its physical
-/// plane extents.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct PlaneParameterization {
     u_domain: [f64; 2],
@@ -125,7 +122,6 @@ pub(crate) struct PlaneParameterization {
 }
 
 impl PlaneParameterization {
-    /// Each axis, its parameter domain, and its extents in file units.
     pub(crate) fn axes(&self) -> [(&'static str, [f64; 2], [f64; 2]); 2] {
         [
             ("u", self.u_domain, self.u_extents),
@@ -141,7 +137,6 @@ impl PlaneParameterization {
     }
 }
 
-/// Native procedural fields and their fixed-cardinality child curves.
 #[derive(Debug, Clone)]
 pub(crate) enum DecodedProceduralSurface {
     /// Revolution of the first child.
@@ -227,8 +222,6 @@ impl DecodedProceduralSurface {
                         angles,
                         (parameters != angles).then_some(parameters),
                         None,
-                        // The source turns along the first parameter unless it
-                        // is transposed, and the construction along the second.
                         !transposed,
                         None,
                     )
@@ -253,11 +246,6 @@ impl DecodedProceduralSurface {
     }
 }
 
-/// The parameters of `point` on the plane through `origin` with `normal` and
-/// `u_axis`: its offsets along `u_axis` and along `normal × u_axis`. The
-/// decoder states extrusion cap pcurves and the writer projects planar trims
-/// with this one computation, so the writer's projection reproduces a decoded
-/// cap pcurve exactly.
 pub(crate) fn plane_parameters(
     point: Point3,
     origin: Point3,
@@ -615,8 +603,6 @@ fn read_sum(
     })
 }
 
-/// The carrier of a revolution: the revolution parameter is `u` unless the
-/// source states the surface `transposed`.
 fn revolution_nurbs(
     profile: &NurbsCurve,
     axis_origin: Point3,
@@ -702,7 +688,6 @@ fn copy_rows<T: Copy>(values: &[T], row_len: usize) -> Result<Vec<Vec<T>>, Geome
     Ok(values.chunks(row_len).map(<[T]>::to_vec).collect())
 }
 
-/// Constructs the exact degree-one tensor interpolation between two profile curves.
 pub(crate) fn extrusion_nurbs(
     start: &NurbsCurve,
     end: &NurbsCurve,
@@ -789,7 +774,6 @@ pub(crate) fn read_nurbs_curve(
     read_nurbs_curve_inner(reader, scale, None)
 }
 
-/// Reads a Rhino NURBS curve whose poles are two-dimensional UV values.
 pub(crate) fn read_nurbs_curve_2d(
     reader: &mut BoundedReader<'_>,
 ) -> Result<NurbsCurve, GeometryError> {
@@ -883,7 +867,6 @@ pub(crate) fn read_nurbs_surface(
     Ok(surface)
 }
 
-/// Reads one NURBS surface without consuming bytes after its final pole.
 pub(crate) fn read_nurbs_surface_prefix(
     reader: &mut BoundedReader<'_>,
     scale: MillimeterScale,
@@ -1186,7 +1169,6 @@ fn read_poles(
     Ok((points, weights))
 }
 
-/// Reconstruct the omitted endpoints. The indexes below are zero-based.
 pub(crate) fn reconstruct_knots(
     knots: &[f64],
     order: usize,
