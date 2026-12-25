@@ -32,6 +32,7 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
 
 use super::sketches::Owners;
+use crate::curve::neutral_unit;
 use crate::decode::parameter::{Parameter, ParameterReading, ParameterSource};
 use crate::feature::definitions::DimensionUnit;
 use crate::loss::{CreoLossCode, NAMED_INSTANCES_PER_NOTE};
@@ -353,34 +354,9 @@ fn declared_unit(parameter: &Parameter) -> Option<Unit> {
         ParameterSource::Assignment { assignment, .. } => assignment
             .parameter_target()
             .and_then(|(_, unit)| unit)
-            .and_then(creo_symbol)
+            .and_then(|name| neutral_unit(name.trim()))
             .map(Unit::from),
     }
-}
-
-/// A Creo unit name of one vocabulary symbol.
-fn creo_symbol(name: &str) -> Option<UnitSymbol> {
-    Some(match name.trim().to_ascii_lowercase().as_str() {
-        "nm" => UnitSymbol::Nm,
-        "um" | "micron" => UnitSymbol::Um,
-        "mm" => UnitSymbol::Mm,
-        "cm" => UnitSymbol::Cm,
-        "m" => UnitSymbol::M,
-        "km" => UnitSymbol::Km,
-        "in" | "inch" => UnitSymbol::In,
-        "ft" | "foot" => UnitSymbol::Ft,
-        "yd" => UnitSymbol::Yd,
-        "mi" => UnitSymbol::Mi,
-        "rad" | "radian" => UnitSymbol::Rad,
-        "deg" | "degree" => UnitSymbol::Deg,
-        "s" | "sec" => UnitSymbol::S,
-        "min" => UnitSymbol::Min,
-        "h" | "hr" => UnitSymbol::H,
-        "g" => UnitSymbol::G,
-        "kg" => UnitSymbol::Kg,
-        "lbm" => UnitSymbol::Lb,
-        _ => return None,
-    })
 }
 
 fn quantity(unit: &Unit) -> Option<Quantity> {
@@ -460,7 +436,7 @@ fn literal(
     let (number, written) = match unsigned.split_once('[') {
         Some((number, unit)) => (
             number.trim_end(),
-            Some(creo_symbol(unit.strip_suffix(']')?)?),
+            Some(neutral_unit(unit.strip_suffix(']')?.trim())?),
         ),
         None => (unsigned, None),
     };

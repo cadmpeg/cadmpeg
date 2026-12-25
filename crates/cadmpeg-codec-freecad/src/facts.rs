@@ -204,6 +204,43 @@ impl<'a, 'ctx> Facts<'a, 'ctx> {
         Ok(shown)
     }
 
+    /// The picture of a symbol whose `Symbol` text is SVG markup, as an asset.
+    pub(crate) fn symbol_picture(
+        &mut self,
+        stated: &mut BTreeMap<AssetId, Asset>,
+    ) -> Result<Option<AssetId>, CodecError> {
+        let markup = self
+            .stored("Symbol")?
+            .filter(|property| property.type_name == "App::PropertyString")
+            .and_then(|property| Some((property, attribute(property, "String")?)))
+            .filter(|(_, text)| text.contains('<'));
+        let Some((property, text)) = markup else {
+            return Ok(None);
+        };
+        match self.ctx.parse_xml(text, "drawing symbol SVG") {
+            Ok(xml) if xml.root_element().has_tag_name("svg") => {}
+            Err(CodecError::ResourceLimit(limit)) => return Err(CodecError::ResourceLimit(limit)),
+            _ => return Ok(None),
+        }
+        self.ctx
+            .retain_bytes(u64_from_index(text.len()), "retain FreeCAD symbol picture")?;
+        let Some(data) = AssetData::new(text.as_bytes().to_vec()) else {
+            return Ok(None);
+        };
+        let id = AssetId::mint(model_id("asset", &property.id, "text"))
+            .map_err(CodecError::malformed)?;
+        let asset = Asset::try_new(
+            id.clone(),
+            None,
+            Some("image/svg+xml".to_owned()),
+            AssetContent::Embedded { data },
+            native_record_id(property.id.clone()),
+        );
+        stated.insert(id.clone(), asset.map_err(CodecError::malformed)?);
+        self.consumed.insert("Symbol");
+        Ok(Some(id))
+    }
+
     /// Gives `place` every property no member states, under its own name, or
     /// names it as unstated.
     pub(crate) fn rest(&mut self, mut place: impl FnMut(&str, CodecName, NativeOption)) {
@@ -280,14 +317,6 @@ pub(crate) fn attribute<'a>(property: &'a PropertyRecord, tag: &str) -> Option<&
         .attributes
         .get("value")
         .map(String::as_str)
-}
-
-/// The value element of a property that has one.
-fn sole_value(property: &PropertyRecord) -> Option<&ValueRecord> {
-    match property.values() {
-        [value] => Some(value),
-        _ => None,
-    }
 }
 
 /// The object a link names, then each sub-element it selects after it and a
@@ -405,14 +434,19 @@ pub(crate) fn option(property: &PropertyRecord) -> Option<NativeOption> {
             Some(NativeOption::text(attribute(property, tag)?))
         }
         "App::PropertyVector" | "App::PropertyVectorDistance" | "App::PropertyDirection" => {
-            let vector = vector_value(sole_value(property)?)?;
+            let vector = vector_value(property.sole_value("PropertyVector")?)?;
             let [x, y, z] = vector.get();
             FiniteVector3::new(cadmpeg_ir::math::Vector3 { x, y, z }).map(NativeOption::Vector)
         }
         "App::PropertyPosition" => {
-            point(vector_value(sole_value(property)?)?).map(NativeOption::Point)
+            point(vector_value(property.sole_value("PropertyVector")?)?).map(NativeOption::Point)
         }
-        "App::PropertyColor" => integer(sole_value(property)?.attributes.get("value")?),
+        "App::PropertyColor" => integer(
+            property
+                .sole_value("PropertyColor")?
+                .attributes
+                .get("value")?,
+        ),
         "App::PropertyStringList" => items("String", "value", &|text: &str| {
             Some(NativeOption::text(text))
         }),

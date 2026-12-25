@@ -3,13 +3,14 @@
 
 use std::io::Cursor;
 
+use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::{Codec, DecodeOptions};
 use serde_json::Value;
 
 use crate::loss::F3dLossCode;
 use crate::test_support::design_facts::{rows, scalar, wire};
 use crate::test_support::fillet_set_fixture::{
-    f3d_with_fillet, f3d_with_fillet_edge_past_a_position, Law, Set,
+    f3d_with_clear_run_flag, f3d_with_fillet, f3d_with_fillet_edge_past_a_position, Law, Set,
 };
 use crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh;
 use crate::F3dCodec;
@@ -25,9 +26,18 @@ fn fillet(sets: &[Set]) -> (Value, Vec<Value>) {
 /// The document, the sets of its one Fillet, and the number of flags that are
 /// read under an assumption.
 fn decoded(sets: &[Set]) -> (Value, Vec<Value>, usize) {
-    let bytes = f3d_with_fillet(&synthetic_geometry_smbh(), sets);
+    let (ir, stated, losses) = read(&f3d_with_fillet(&synthetic_geometry_smbh(), sets));
+    let assumed = losses
+        .iter()
+        .filter(|loss| loss.code == F3dLossCode::FeatureFilletSetFlagAssumed.kind())
+        .count();
+    (ir, stated, assumed)
+}
+
+/// The document, the sets of its one Fillet, and every loss.
+fn read(bytes: &[u8]) -> (Value, Vec<Value>, Vec<LossNote>) {
     let result = F3dCodec
-        .decode(&mut Cursor::new(&bytes[..]), &DecodeOptions::default())
+        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
         .expect("decode the generated design");
     let ir = wire(result.ir());
     assert!(
@@ -44,13 +54,7 @@ fn decoded(sets: &[Set]) -> (Value, Vec<Value>, usize) {
         .unwrap_or_else(|| panic!("a fillet: {}", ir["design"]["features"]));
     assert!(fillets.next().is_none(), "one fillet");
     let stated = rows(&fillet["value"]["sets"]).to_vec();
-    let assumed = result
-        .report()
-        .losses
-        .iter()
-        .filter(|loss| loss.code == F3dLossCode::FeatureFilletSetFlagAssumed.kind())
-        .count();
-    (ir, stated, assumed)
+    (ir, stated, result.report().losses.clone())
 }
 
 #[test]
@@ -219,4 +223,32 @@ fn one_fillet_states_the_law_of_each_of_its_sets() {
     assert_set(&ir, chord, "chord", &[2.0], Some("circular"));
     assert_set(&ir, variable, "variable", &[1.0, 2.0], Some("circular"));
     assert_set(&ir, reversed, "offsets", &[4.0, 2.0], None);
+}
+
+#[test]
+fn a_clear_run_flag_is_a_loss_and_the_sets_are_still_read() {
+    let sets = [Set::new(Law::Radius(0.1)), Set::new(Law::Chord(0.2))];
+    let unread = |losses: &[LossNote]| {
+        losses
+            .iter()
+            .filter(|loss| loss.code == F3dLossCode::FeatureFilletRunFlagUnread.kind())
+            .map(|loss| loss.message.clone())
+            .collect::<Vec<_>>()
+    };
+    let (ir, stated, losses) = read(&f3d_with_clear_run_flag(&synthetic_geometry_smbh(), &sets));
+    let messages = unread(&losses);
+    assert_eq!(messages.len(), 1, "{losses:#?}");
+    assert!(
+        messages[0].contains(":design-parameter-scope#"),
+        "{}",
+        messages[0]
+    );
+    let [radius, chord] = stated.as_slice() else {
+        panic!("two sets: {stated:?}")
+    };
+    assert_set(&ir, radius, "radius", &[1.0], Some("circular"));
+    assert_set(&ir, chord, "chord", &[2.0], Some("circular"));
+
+    let (_, _, losses) = read(&f3d_with_fillet(&synthetic_geometry_smbh(), &sets));
+    assert!(unread(&losses).is_empty(), "{losses:#?}");
 }

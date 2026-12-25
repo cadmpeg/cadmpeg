@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The text of a quantity expression.
 
-use std::fmt::Write;
 use std::ops::Range;
 
+use cadmpeg_core::text::number_length;
 use cadmpeg_ir::design::edit::{self, EvalError};
-use cadmpeg_ir::design::expr::{self, format_number, Node};
+use cadmpeg_ir::design::expr::{CanonicalText, Node};
 use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::units::{Quantity, UnitSymbol, ValueKind};
 use cadmpeg_ir::scalar::FiniteReal;
@@ -192,29 +192,6 @@ fn word(text: &str) -> &str {
     &text[..end.unwrap_or(text.len())]
 }
 
-/// The unsigned number that `text` starts with, and the text after it.
-fn split_number(text: &str) -> Reading<(f64, &str)> {
-    let digits = |text: &str| {
-        text.find(|c: char| !c.is_ascii_digit())
-            .unwrap_or(text.len())
-    };
-    let mut end = text
-        .find(|c: char| !(c.is_ascii_digit() || c == '.'))
-        .unwrap_or(text.len());
-    if let Some(exponent) = text[end..].strip_prefix(['e', 'E']) {
-        let unsigned = exponent.strip_prefix(['+', '-']).unwrap_or(exponent);
-        if digits(unsigned) == 0 {
-            return Err(refused());
-        }
-        end = text.len() - unsigned.len() + digits(unsigned);
-    }
-    let number = text[..end].parse::<f64>().map_err(|_| refused())?;
-    if !number.is_finite() {
-        return Err("the variable expression exceeds the finite range".into());
-    }
-    Ok((number, &text[end..]))
-}
-
 /// The tree of an expression of numbers with an optional unit, unit words,
 /// variables, signs, `+ - * /`, and parentheses. `variable` gives the reference
 /// for the name of a variable.
@@ -225,23 +202,15 @@ pub(super) fn parse<R: Clone>(
     if source.len() > 65_536 {
         return Err("the variable expression exceeds the size limit".into());
     }
-    let mut text = String::with_capacity(source.len());
-    let mut references = Vec::new();
+    let mut text = CanonicalText::default();
     let mut operands = 0;
-    let mut at_operand = true;
     let mut rest = source.trim_start();
     while let Some(first) = rest.chars().next() {
-        text.push(' ');
         if matches!(first, '+' | '-' | '*' | '/' | '(' | ')') {
             rest = rest[1..].trim_start();
-            // Canonical text states no positive sign.
-            if first != '+' || !at_operand {
-                text.push(first);
-                at_operand = first != ')';
-            }
+            text.mark(first);
             continue;
         }
-        at_operand = false;
         operands += 1;
         if operands > super::ROWS {
             return Err("the variable expression exceeds the row limit".into());
@@ -250,26 +219,28 @@ pub(super) fn parse<R: Clone>(
             rest = rest[1..].trim_start();
             let name = variable_name(rest).ok_or_else(refused)?;
             rest = rest[name.len()..].trim_start();
-            write!(text, "${}", references.len()).map_err(|_| refused())?;
-            references.push(variable(name)?);
+            text.reference(variable(name)?);
             continue;
         }
         let mut number = 1.0;
-        if first.is_ascii_digit() || first == '.' {
-            (number, rest) = split_number(rest)?;
-            rest = rest.trim_start();
+        if let Some(length) = number_length(rest.as_bytes()) {
+            number = rest[..length].parse::<f64>().map_err(|_| refused())?;
+            if !number.is_finite() {
+                return Err("the variable expression exceeds the finite range".into());
+            }
+            rest = rest[length..].trim_start();
         } else if !first.is_ascii_alphabetic() {
             return Err(refused());
         }
-        text.push_str(&format_number(number).map_err(|_| refused())?);
+        let mut symbol = None;
         if rest.starts_with(|c: char| c.is_ascii_alphabetic()) {
             let word = word(rest);
-            let (_, _, symbol) = unit(word).ok_or_else(refused)?;
-            write!(text, "[{}]", symbol.name()).map_err(|_| refused())?;
+            symbol = Some(unit(word).ok_or_else(refused)?.2);
             rest = rest[word.len()..].trim_start();
         }
+        text.number(number, symbol).map_err(|_| refused())?;
     }
-    expr::parse(&text, &references, &[]).map_err(|_| refused())
+    text.tree().map_err(|_| refused())
 }
 
 /// The variable `name` in force, whose value the reader has.

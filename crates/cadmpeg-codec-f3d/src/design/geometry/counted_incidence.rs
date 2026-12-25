@@ -39,7 +39,8 @@ pub(super) const COVERAGE_GAP_TOLERANCE: f64 = 1.0e-4;
 
 /// Whether each member `(use, [k, n])` names a distinct fragment of `ring`
 /// with its curve and direction, and that fragment is piece `k` of the `n`
-/// pieces into which the other curves of the ring cut the curve. Pieces
+/// pieces into which the other curves of the ring cut the curve. An end point
+/// of one curve on another curve cuts that curve. Pieces
 /// follow the curve's parameter direction. The first piece of a circle
 /// holds angle zero, or ends there.
 pub(super) fn ring_holds(
@@ -199,6 +200,11 @@ fn ring_holds_with_seams(
             }
             if !entries[curve_index].meet(other, tolerance, &mut cuts) {
                 return Ok(false);
+            }
+            if let (ArrangementCurveKind::Analytic(left), ArrangementCurveKind::Analytic(right)) =
+                (&entries[curve_index], other)
+            {
+                cuts.extend(end_points_on(left, right, tolerance));
             }
         }
         let Some(mut pieces) = CurvePieces::of(curves[curve_index], &cuts, tolerance) else {
@@ -476,6 +482,25 @@ fn full_segment(entity: &SketchEntity) -> Option<PlanarSegment> {
         ArrangementCurveKind::Analytic(segment) => Some(segment),
         ArrangementCurveKind::Nurbs { .. } => None,
     }
+}
+
+/// The end points of `other` that lie on `curve` within `tolerance`. A full
+/// circle has no end point.
+fn end_points_on(
+    curve: &PlanarSegment,
+    other: &PlanarSegment,
+    tolerance: f64,
+) -> impl Iterator<Item = Point2> {
+    let closed = matches!(
+        other,
+        PlanarSegment::Arc { start_angle, end_angle, .. }
+            if (end_angle - start_angle).abs() >= TAU - FULL_CIRCLE_SPAN_TOLERANCE
+    );
+    let (start, end) = other.ends();
+    [start, end]
+        .map(|point| (!closed && curve.distance(point) <= tolerance).then_some(point))
+        .into_iter()
+        .flatten()
 }
 
 fn collect_coincident_cuts(

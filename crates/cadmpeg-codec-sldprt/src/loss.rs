@@ -323,6 +323,8 @@ pub(crate) enum SldprtLossCode {
     SplitBodySourceValueKept,
     /// Thin revolve dimensions use the wall-length reading; wall controls remain native.
     FeatureThinRevolveRetained,
+    /// The length that a thin extrusion gives for the corners of its wall is a native option.
+    FeatureThinCornerRadiusRetained,
     /// Native feature-input operation object does not bind uniquely to a feature.
     FeatureInputObjectUnbound,
     /// A solid-body transmit remains in its native feature-input or stock-body section.
@@ -1332,6 +1334,7 @@ impl SldprtLossCode {
             Self::SplitBodyDocumentsInferred => "feature.split-body-documents-inferred",
             Self::SplitBodySourceValueKept => "feature.split-body-source-value-kept",
             Self::FeatureThinRevolveRetained => "feature.thin-revolve-retained",
+            Self::FeatureThinCornerRadiusRetained => "feature.thin-corner-radius-retained",
             Self::FeatureInputObjectUnbound => "feature.input-object-unbound",
             Self::FeatureInputSolidBodyRetained => "feature.input-solid-body-retained",
             Self::FeatureInputSupportFaceRetained => "feature.input-support-face-retained",
@@ -1819,6 +1822,7 @@ impl SldprtLossCode {
             | Self::SplitBodyDocumentsInferred
             | Self::SplitBodySourceValueKept
             | Self::FeatureThinRevolveRetained
+            | Self::FeatureThinCornerRadiusRetained
             | Self::FeatureInputSolidBodyRetained
             | Self::FeatureInputSupportFaceRetained
             | Self::FeatureInputObjectUnbound
@@ -2440,6 +2444,7 @@ impl SldprtLossCode {
             | Self::SplitBodyDocumentsInferred
             | Self::SplitBodySourceValueKept
             | Self::FeatureThinRevolveRetained
+            | Self::FeatureThinCornerRadiusRetained
             | Self::FeatureInputSolidBodyRetained
             | Self::FeatureInputSupportFaceRetained
             | Self::FeatureInputObjectUnbound
@@ -2759,6 +2764,7 @@ mod tests {
                 "feature.split-body-documents-inferred",
                 "feature.split-body-source-value-kept",
                 "feature.thin-revolve-retained",
+                "feature.thin-corner-radius-retained",
                 "feature.input-object-unbound",
                 "feature.input-solid-body-retained",
                 "feature.input-support-face-retained",

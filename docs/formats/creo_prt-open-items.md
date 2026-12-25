@@ -1984,8 +1984,10 @@ edge's face that the other edge does not bound, and a type-1 tolerance uses
 the targets of its dimension; it records both inferences. A dimension link
 whose identifier names a `VisibGeom` surface with faces and also an
 `ActDatums` surface selects no target, as in the plane-lookup rule of
-`creo_prt.md` §6. A tolerance link with such an identifier uses the unique
-`VisibGeom` face. The decoder records each such link with
+`creo_prt.md` §6. A tolerance link or a datum leader with such an identifier
+uses the unique `VisibGeom` face. A tolerance link and a datum leader also use
+the one visible face on the carrier of an `ActDatums` cylinder. The decoder
+records each ambiguous link with
 `pmi.target-namespace-ambiguous`. Attachments of type
 `16`, tolerance attachments of type `1`, a dimension whose two links name one
 edge, and placements of type `5` remain unresolved.

@@ -2926,6 +2926,22 @@ pub(crate) fn parse_bool(value: &str) -> Option<bool> {
     }
 }
 
+/// The finite number that `text` states.
+pub(crate) fn parse_finite(text: &str) -> Option<f64> {
+    text.parse::<f64>().ok().filter(|value| value.is_finite())
+}
+
+/// One entry of an `ExpressionEngine`.
+#[derive(Clone, Copy)]
+pub(crate) struct Binding<'a> {
+    /// The path of the bound value below its object, without the `.` that
+    /// `FreeCAD` writes before the path of a component.
+    pub(crate) path: &'a str,
+    /// Whether that `.` is there. It is part of the path of a named constraint.
+    pub(crate) dotted: bool,
+    pub(crate) expression: Option<&'a str>,
+}
+
 impl PropertyRecord {
     fn payload_error(&self) -> Option<&str> {
         match &self.body {
@@ -2958,6 +2974,45 @@ impl PropertyRecord {
             PropertyBody::Persisted { values, .. } => values,
             PropertyBody::Transient | PropertyBody::Unreadable(_) => &[],
         }
+    }
+
+    /// The value element of a property that stores one element, `tag`.
+    pub(crate) fn sole_value(&self, tag: &str) -> Option<&ValueRecord> {
+        match self.values() {
+            [value] if value.tag == tag => Some(value),
+            _ => None,
+        }
+    }
+
+    /// The entries of an `ExpressionEngine` that name a path.
+    pub(crate) fn bindings(&self) -> impl Iterator<Item = Binding<'_>> {
+        self.values()
+            .iter()
+            .filter(|value| value.tag == "Expression")
+            .filter_map(|value| {
+                let stated = value.attributes.get("path")?;
+                let component = stated.strip_prefix('.');
+                Some(Binding {
+                    path: component.unwrap_or(stated),
+                    dotted: component.is_some(),
+                    expression: value.attributes.get("expression").map(String::as_str),
+                })
+            })
+    }
+
+    /// Whether this is the `Proxy` of an object of the Python class `class` of
+    /// `module`.
+    pub(crate) fn is_python_class(&self, module: &str, class: &str) -> bool {
+        self.type_name == "App::PropertyPythonObject"
+            && self.values().iter().any(|value| {
+                value.attributes.get("class").map(String::as_str) == Some(class)
+                    && value.attributes.get("module").map(String::as_str) == Some(module)
+            })
+    }
+
+    /// The flag of a property that stores one `Bool` element.
+    pub(crate) fn sole_flag(&self) -> Option<bool> {
+        parse_bool(self.sole_value("Bool")?.attributes.get("value")?)
     }
 
     /// Recovered link targets; empty for a transient declaration.
