@@ -77,8 +77,21 @@ pub(crate) struct SceneUnits {
     pub(crate) conflicts: Vec<String>,
 }
 
+const LEGACY_VERSION_CM: u32 = 0x11;
+const LEGACY_VERSION_M: u32 = 0x14;
+const LEGACY_HEADER_LEN: usize = 48;
+const LEGACY_ENTRY_COUNT: usize = 4;
+const CM_PER_M: f64 = 100.0;
+
 pub(crate) fn scene_units(payload: &[u8]) -> SceneUnits {
-    let entries = entries(payload);
+    let modern = entries(payload);
+    let (entries, length_in_cm) = if !modern.is_empty() {
+        (modern, false)
+    } else if let Some((version, legacy)) = legacy_entries(payload) {
+        (legacy, version == LEGACY_VERSION_CM)
+    } else {
+        (Vec::new(), false)
+    };
     let mut scene = SceneUnits::default();
     if entries.is_empty() {
         scene
@@ -95,7 +108,14 @@ pub(crate) fn scene_units(payload: &[u8]) -> SceneUnits {
             .iter()
             .find(|(name, of, _)| *name == entry.name && *of == quantity)
             .map(|(.., symbol)| *symbol);
-        let by_scale = entry.scale.and_then(|scale| unit_of_scale(scale, quantity));
+        let scale = entry.scale.map(|scale| {
+            if length_in_cm && quantity == Quantity::Length {
+                scale / CM_PER_M
+            } else {
+                scale
+            }
+        });
+        let by_scale = scale.and_then(|scale| unit_of_scale(scale, quantity));
         if let Some(symbol) = by_name {
             *slot = by_name;
             if by_scale != Some(symbol) {
@@ -103,9 +123,7 @@ pub(crate) fn scene_units(payload: &[u8]) -> SceneUnits {
                     "the {} entry names `{}` and stores the SI scale {}; the name selects `{}`",
                     quantity.label(),
                     entry.name,
-                    entry
-                        .scale
-                        .map_or_else(|| "none".to_owned(), |scale| scale.to_string()),
+                    scale.map_or_else(|| "none".to_owned(), |scale| scale.to_string()),
                     symbol.name()
                 ));
             }
@@ -181,6 +199,49 @@ fn close_run(payload: &[u8], run: &mut Vec<(usize, String)>, entries: &mut Vec<E
         entries.push(Entry { scale, name });
     }
     run.clear();
+}
+
+fn legacy_entries(payload: &[u8]) -> Option<(u32, Vec<Entry>)> {
+    if payload.len() < LEGACY_HEADER_LEN {
+        return None;
+    }
+    let version = View::u32_le_at(payload, 0)?;
+    if version != LEGACY_VERSION_CM && version != LEGACY_VERSION_M {
+        return None;
+    }
+    let mut at = LEGACY_HEADER_LEN;
+    let mut entries = Vec::with_capacity(LEGACY_ENTRY_COUNT);
+    for _ in 0..LEGACY_ENTRY_COUNT {
+        let scale =
+            View::f64_le_at(payload, at).filter(|scale| scale.is_finite() && *scale > 0.0)?;
+        at += std::mem::size_of::<f64>();
+        let name = ascii_string(payload, &mut at)?;
+        if name.is_empty() {
+            return None;
+        }
+        let _abbrev = ascii_string(payload, &mut at)?;
+        let _precision = ascii_string(payload, &mut at)?;
+        entries.push(Entry {
+            scale: Some(scale),
+            name,
+        });
+    }
+    Some((version, entries))
+}
+
+fn ascii_string(payload: &[u8], at: &mut usize) -> Option<String> {
+    let length = usize::from(*payload.get(*at)?);
+    let start = *at + 1;
+    let end = start.checked_add(length)?;
+    let raw = payload.get(start..end)?;
+    if !raw
+        .iter()
+        .all(|byte| byte.is_ascii() && !byte.is_ascii_control())
+    {
+        return None;
+    }
+    *at = end;
+    std::str::from_utf8(raw).ok().map(str::to_owned)
 }
 
 #[cfg(test)]
