@@ -26,6 +26,8 @@ pub(crate) enum SatLossCode {
     GeometryFramedWithoutCarriers,
     /// A face rests on a procedural surface construction without a decoded carrier.
     GeometryProceduralSurfaceUntyped,
+    /// A blend construction has native fields with no neutral projection.
+    GeometryProceduralSurfaceFieldsUnprojected,
     /// A tolerant-coedge use curve has decreasing carrier endpoints.
     GeometryUseCurveIntervalInvalid,
     /// An edge rests on a procedural curve record without a decoded carrier.
@@ -82,6 +84,9 @@ impl SatLossCode {
         match self {
             Self::GeometryFramedWithoutCarriers => "geometry.framed-without-carriers",
             Self::GeometryProceduralSurfaceUntyped => "geometry.procedural-surface-untyped",
+            Self::GeometryProceduralSurfaceFieldsUnprojected => {
+                "geometry.procedural-surface-fields-unprojected"
+            }
             Self::GeometryUseCurveIntervalInvalid => "geometry.use-curve-interval-invalid",
             Self::GeometryProceduralCurveUndecoded => "geometry.procedural-curve-undecoded",
             Self::GeometryProceduralCurveApproximated => "geometry.procedural-curve-approximated",
@@ -112,6 +117,7 @@ impl SatLossCode {
             Self::GeometryFramedWithoutCarriers => Severity::Blocking,
             Self::TopologyFacesNotEmitted => Severity::Error,
             Self::GeometryProceduralSurfaceUntyped
+            | Self::GeometryProceduralSurfaceFieldsUnprojected
             | Self::GeometryUseCurveIntervalInvalid
             | Self::GeometryProceduralCurveUndecoded
             | Self::GeometryProceduralCurveApproximated
@@ -139,6 +145,7 @@ impl SatLossCode {
         match self {
             Self::GeometryFramedWithoutCarriers
             | Self::GeometryProceduralSurfaceUntyped
+            | Self::GeometryProceduralSurfaceFieldsUnprojected
             | Self::HeaderToleranceUnresolved
             | Self::GeometryUseCurveIntervalInvalid
             | Self::GeometryPcurveUndecoded
@@ -245,6 +252,7 @@ mod tests {
             [
                 "geometry.framed-without-carriers",
                 "geometry.procedural-surface-untyped",
+                "geometry.procedural-surface-fields-unprojected",
                 "geometry.use-curve-interval-invalid",
                 "geometry.procedural-curve-undecoded",
                 "geometry.procedural-curve-approximated",

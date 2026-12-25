@@ -1535,6 +1535,87 @@ fn cacheless_two_cylinder_intcurve_fits_approximation_and_names_edge() {
 }
 
 #[test]
+fn a_fit_without_a_surface_pair_states_its_distance_from_the_parameter_curve() {
+    // A half circle of radius 100 mm on a plane, as the only support. The
+    // height of one fitted interval over its chord is 0.12 mm. The tangent at
+    // each end is the chord of the last interval, so the fit leaves the arc by
+    // the radius times the square of the interval over 16 there.
+    const SEGMENTS: u16 = 256;
+    let turn = std::f64::consts::PI;
+    let mut tokens = vec![
+        Token::Ref(-1),
+        Token::Long(-1),
+        Token::Ref(-1),
+        Token::False,
+        Token::SubtypeOpen,
+        Token::Ident("par_int_cur".into()),
+        Token::Long(22800),
+        Token::Enum(2),
+        Token::True,
+        Token::Double(0.0),
+        Token::True,
+        Token::Double(turn),
+        Token::Enum(1),
+        Token::Ident("plane".into()),
+        Token::Position([0.0, 0.0, 0.0]),
+        Token::Vector3([0.0, 0.0, 1.0]),
+        Token::Vector3([1.0, 0.0, 0.0]),
+        Token::False,
+        Token::False,
+        Token::False,
+        Token::False,
+        Token::False,
+        Token::Ident("null_surface".into()),
+        Token::Ident("nubs".into()),
+        Token::Long(1),
+        Token::Enum(0),
+        Token::Long(i64::from(SEGMENTS) + 1),
+    ];
+    let angles: Vec<f64> = (0..=SEGMENTS)
+        .map(|index| turn * f64::from(index) / f64::from(SEGMENTS))
+        .collect();
+    for &angle in &angles {
+        tokens.extend([Token::Double(angle), Token::Long(1)]);
+    }
+    for &angle in &angles {
+        let (sin, cos) = angle.sin_cos();
+        tokens.extend([Token::Double(10.0 * cos), Token::Double(10.0 * sin)]);
+    }
+    tokens.extend([
+        Token::Ident("nullbs".into()),
+        Token::False,
+        Token::False,
+        Token::Long(0),
+        Token::Long(0),
+        Token::Long(0),
+        Token::Long(0),
+        Token::True,
+        Token::False,
+        Token::SubtypeClose,
+    ]);
+    // The two faces name surfaces that are not decoded.
+    let (out, _, reach) = two_face_shared_edge_walk(
+        ref_record(8, "unread", &[-1]),
+        ref_record(9, "unread", &[-1]),
+        record(7, "intcurve-curve", tokens),
+        [10.0, 0.0, 0.0],
+        [-10.0, 0.0, 0.0],
+        [0.0, turn],
+    );
+    assert!(reach.curves.contains(&7));
+    let [approximated] = out.approximated_procedural_curve_edges.as_slice() else {
+        panic!("expected one fitted edge");
+    };
+    let interval = turn / 32.0;
+    let distance = 100.0 * interval * interval / 16.0;
+    assert!(
+        (approximated.max_residual - distance).abs() < 1e-3,
+        "{} is not {distance}",
+        approximated.max_residual
+    );
+}
+
+#[test]
 fn unrecoverable_cacheless_intcurve_records_edge_identity() {
     let (out, _carriers, reach) = two_face_shared_edge_walk(
         plane_record(8, [0.0, 0.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]),

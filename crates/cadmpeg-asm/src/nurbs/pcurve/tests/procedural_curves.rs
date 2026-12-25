@@ -2,18 +2,14 @@
 
 use crate::kernel_header::RefWidth;
 use crate::nurbs::pcurve::tests::curve_block;
-use crate::nurbs::pcurve::tests::f64_at;
+use crate::nurbs::pcurve::tests::number_at;
 use crate::nurbs::pcurve::tests::push_f64;
 use crate::nurbs::pcurve::tests::push_ident;
 use crate::nurbs::pcurve::tests::push_position;
 use crate::nurbs::pcurve::tests::push_string;
 use crate::nurbs::pcurve::tests::push_vector;
 use crate::nurbs::pcurve::tests::surface_block;
-use crate::nurbs::proc_curve::compound_patch_layout;
-use crate::nurbs::proc_curve::extrusion_patch_layout;
-use crate::nurbs::proc_curve::helix_patch_layout;
-use crate::nurbs::proc_curve::subset_patch_layout;
-use crate::nurbs::proc_curve::vector_offset_patch_layout;
+use crate::nurbs::pcurve::tests::tokens;
 use crate::nurbs::proc_surface::DecodedProceduralSurfaceDefinition;
 use crate::nurbs::reader::NUBS_MARKER;
 use crate::nurbs::toks::lex_test_span;
@@ -40,14 +36,13 @@ fn extrusion_layout_walks_modern_and_legacy_names_at_both_widths() {
             bytes.extend_from_slice(&surface_block(int_width));
             bytes.push(0x10);
 
-            let layout = extrusion_patch_layout(&bytes, int_width)
-                .unwrap_or_else(|| panic!("extrusion layout {name} at width {int_width}"));
-            let interval = layout
-                .parameter_interval
-                .map(|offset| f64_at(&bytes, offset));
-            assert_eq!(interval, [-2.0, 3.0]);
-            assert_eq!(f64_at(&bytes, layout.direction), 4.0);
-            assert_eq!(f64_at(&bytes, layout.native_position), 7.0);
+            let tokens = tokens(&bytes, int_width);
+            let fields = crate::nurbs::blend::extrusion_fields(&tokens)
+                .unwrap_or_else(|| panic!("extrusion fields {name} at width {int_width}"));
+            let number = |position| number_at(&tokens, position);
+            assert_eq!(fields.parameter_interval.map(number), [-2.0, 3.0]);
+            assert_eq!(number(fields.direction), 4.0);
+            assert_eq!(number(fields.native_position), 7.0);
         }
     }
 }
@@ -225,17 +220,17 @@ fn helix_layout_walks_optional_range_flags_at_both_widths() {
         bytes.extend_from_slice(&curve_block(int_width));
         bytes.push(0x10);
 
-        assert!(crate::nurbs::proc_curve::helix_definition(
-            &lex_test_span(&bytes, int_width).expect("valid single-record byte fixture")
-        )
-        .is_some());
-        let layout = helix_patch_layout(&bytes, int_width)
-            .unwrap_or_else(|| panic!("helix layout at width {int_width}"));
-        let range = layout.angle_range.map(|offset| f64_at(&bytes, offset));
-        assert_eq!(range, [-1.0, 2.0]);
-        assert_eq!(f64_at(&bytes, layout.frame_vectors[0]), 3.0);
-        assert_eq!(f64_at(&bytes, layout.apex_factor), 15.0);
-        assert_eq!(f64_at(&bytes, layout.axis), 16.0);
+        let tokens = tokens(&bytes, int_width);
+        let (_, fields) = crate::nurbs::proc_curve::helix_definition(&tokens)
+            .unwrap_or_else(|| panic!("helix fields at width {int_width}"));
+        let number = |position| number_at(&tokens, position);
+        assert_eq!(fields.angle_range.map(number), [-1.0, 2.0]);
+        assert_eq!(
+            fields.frame_vectors.map(number).collect::<Vec<_>>(),
+            [3.0, 6.0, 9.0, 12.0]
+        );
+        assert_eq!(number(fields.apex_factor), 15.0);
+        assert_eq!(number(fields.axis), 16.0);
     }
 }
 
@@ -252,7 +247,7 @@ fn decodes_current_cacheless_helix_record() {
         .expect("valid complete helix record")
         .try_into()
         .expect("one helix record");
-    let definition = crate::nurbs::proc_curve::helix_definition(&record.tokens)
+    let (definition, _) = crate::nurbs::proc_curve::helix_definition(&record.tokens)
         .expect("current cache-less helix definition");
     let crate::nurbs::proc_curve::HelixDefinition {
         angle_range,
@@ -333,11 +328,12 @@ fn vector_offset_layout_ignores_outer_vectors_at_both_widths() {
         bytes.extend_from_slice(&curve_block(int_width));
         bytes.push(0x10);
 
-        let layout = vector_offset_patch_layout(&bytes, int_width)
-            .unwrap_or_else(|| panic!("vector-offset layout at width {int_width}"));
-        let range = layout.parameter_range.map(|offset| f64_at(&bytes, offset));
-        assert_eq!(range, [-2.0, 5.0]);
-        assert_eq!(f64_at(&bytes, layout.offset), 0.5);
+        let tokens = tokens(&bytes, int_width);
+        let (_, fields) = crate::nurbs::proc_curve::vector_offset_definition(&tokens)
+            .unwrap_or_else(|| panic!("vector-offset fields at width {int_width}"));
+        let number = |position| number_at(&tokens, position);
+        assert_eq!(fields.parameter_range.map(number), [-2.0, 5.0]);
+        assert_eq!(number(fields.offset), 0.5);
     }
 }
 
@@ -354,10 +350,13 @@ fn subset_layout_ignores_outer_curve_cache_at_both_widths() {
         bytes.extend_from_slice(&curve_block(int_width));
         bytes.push(0x10);
 
-        let layout = subset_patch_layout(&bytes, int_width)
-            .unwrap_or_else(|| panic!("subset layout at width {int_width}"));
-        let range = layout.parameter_range.map(|offset| f64_at(&bytes, offset));
-        assert_eq!(range, [-1.5, 3.5]);
+        let tokens = tokens(&bytes, int_width);
+        let (_, fields) = crate::nurbs::proc_curve::subset_definition(&tokens)
+            .unwrap_or_else(|| panic!("subset fields at width {int_width}"));
+        assert_eq!(
+            fields.map(|position| number_at(&tokens, position)),
+            [-1.5, 3.5]
+        );
     }
 }
 
@@ -383,18 +382,16 @@ fn compound_layout_requires_framed_subtype_at_both_widths() {
         bytes.extend_from_slice(&curve_block(int_width));
         bytes.push(0x10);
 
-        let layout = compound_patch_layout(&bytes, int_width)
-            .unwrap_or_else(|| panic!("compound layout at width {int_width}"));
-        let parameters = layout
-            .parameters
-            .iter()
-            .map(|offset| f64_at(&bytes, *offset))
-            .collect::<Vec<_>>();
-        let component_parameters = layout
-            .component_parameters
-            .iter()
-            .map(|offset| f64_at(&bytes, *offset))
-            .collect::<Vec<_>>();
+        let tokens = tokens(&bytes, int_width);
+        let (_, fields) = crate::nurbs::proc_curve::compound_definition(&tokens)
+            .unwrap_or_else(|| panic!("compound fields at width {int_width}"));
+        let numbers = |positions: std::ops::Range<usize>| {
+            positions
+                .map(|position| number_at(&tokens, position))
+                .collect::<Vec<_>>()
+        };
+        let parameters = numbers(fields.parameters);
+        let component_parameters = numbers(fields.component_parameters);
         assert_eq!(parameters, [0.0, 0.5, 1.0]);
         assert_eq!(component_parameters, [-2.0, 4.0]);
     }

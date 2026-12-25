@@ -27,6 +27,7 @@ use crate::test_support::smbh_geometry_fixture::{
     append_generated_record_tail, replace_generated_record_head, synthetic_geometry_smbh,
 };
 use crate::test_support::smbh_header_fixture::with_save_format;
+use crate::test_support::smbh_revision_fixture::construction_scope;
 use crate::test_support::smbh_revision_fixture::{
     assert_parameterized_tail, decoded_revision_loft_member,
     push_parameterized_revision_surface_tail, push_revision_loft_body, push_revision_surface_tail,
@@ -748,15 +749,7 @@ fn stamped_law_intcurve_round_trips_byte_exactly() {
         false,
     )
     .expect("regenerate stamped law curve");
-    let inner = regenerated.iter().position(|&b| b == 0x0f).unwrap();
-    let span = cadmpeg_asm::nurbs::subtypes::subtype_span(
-        &regenerated,
-        inner,
-        cadmpeg_asm::kernel_header::RefWidth::Eight,
-    )
-    .unwrap()
-    .bytes();
-    assert_eq!(span, subtype.as_slice());
+    assert_eq!(construction_scope(&regenerated), subtype.as_slice());
 }
 
 #[test]
@@ -782,21 +775,11 @@ fn legacy_law_intcurve_round_trips_byte_exactly() {
     };
     assert!(version.is_none());
 
-    let original = {
-        let marker = smbh
-            .windows(b"law_int_cur".len())
-            .position(|window| window == b"law_int_cur")
-            .unwrap()
-            - 3;
-        cadmpeg_asm::nurbs::subtypes::subtype_span(
-            &smbh,
-            marker,
-            cadmpeg_asm::kernel_header::RefWidth::Eight,
-        )
+    let marker = smbh
+        .windows(b"law_int_cur".len())
+        .position(|window| window == b"law_int_cur")
         .unwrap()
-        .bytes()
-        .to_vec()
-    };
+        - 3;
     let solved = decoded
         .ir()
         .geometry
@@ -825,15 +808,7 @@ fn legacy_law_intcurve_round_trips_byte_exactly() {
         false,
     )
     .expect("regenerate legacy law curve");
-    let inner = regenerated.iter().position(|&b| b == 0x0f).unwrap();
-    let span = cadmpeg_asm::nurbs::subtypes::subtype_span(
-        &regenerated,
-        inner,
-        cadmpeg_asm::kernel_header::RefWidth::Eight,
-    )
-    .unwrap()
-    .bytes();
-    assert_eq!(span, original.as_slice());
+    assert!(smbh[marker..].starts_with(construction_scope(&regenerated)));
 }
 
 #[test]

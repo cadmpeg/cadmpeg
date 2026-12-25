@@ -323,10 +323,11 @@ impl Subtypes {
             if !matches!(token, Token::SubtypeOpen) {
                 continue;
             }
+            if cadmpeg_asm::nurbs::toks::definition_name(&record.tokens, pos).is_some() {
+                definitions.push(pos);
+                continue;
+            }
             match record.tokens.get(pos + 1) {
-                Some(Token::Ident(name) | Token::SubIdent(name)) if name != "ref" => {
-                    definitions.push(pos);
-                }
                 Some(Token::Ident(name) | Token::SubIdent(name)) if name == "ref" => {
                     references.push(match record.tokens.get(pos + 2) {
                         Some(Token::Long(index)) => usize::try_from(*index).ok(),

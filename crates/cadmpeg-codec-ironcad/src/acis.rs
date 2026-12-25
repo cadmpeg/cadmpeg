@@ -29,7 +29,9 @@ impl AcisFailure {
 
 pub(crate) struct DecodedAcis {
     pub(crate) brep: AsmBrep,
-    pub(crate) reduced_records: usize,
+    /// What the integers of the extended entity prefix stored and the graph
+    /// does not state.
+    pub(crate) extensions: Option<String>,
     pub(crate) unread: Option<usize>,
 }
 
@@ -77,7 +79,7 @@ pub(crate) fn decode(
     })?;
     Ok(DecodedAcis {
         brep,
-        reduced_records: solved.removed.base_integers,
+        extensions: solved.removed.loss_text(),
         unread: solved.unread(),
     })
 }
