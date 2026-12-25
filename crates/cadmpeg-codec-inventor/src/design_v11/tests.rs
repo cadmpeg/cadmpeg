@@ -4,7 +4,6 @@ use crate::test_support::design_node;
 use crate::test_support::root_part_ir;
 use cadmpeg_core::decode::{DecodeArena, DecodePolicy};
 use cadmpeg_core::serde_erase::json;
-use cadmpeg_ir::design::container::UnorderedKind;
 use cadmpeg_ir::design::ids::FeatureId;
 
 use super::*;
@@ -67,7 +66,7 @@ fn project_part(ir: &mut Fixture) {
         ..Reads::EMPTY
     };
     project_history(&ctx, &mut ir.ir, reads, false, &mut Vec::new()).expect("projection");
-    place_current_bodies(&mut ir.ir).expect("placement");
+    place_current_bodies(&mut ir.ir);
 }
 
 fn timeline(ir: &CadIr) -> (&Vec<Member>, Option<&Rollback>) {
@@ -391,18 +390,6 @@ fn members_after_the_rollback_or_suppressed_produce_no_current_body() {
         assert!(scope.current[0].bodies.is_empty());
         assert_eq!(scope.unproduced.len(), 2);
     }
-}
-
-#[test]
-fn timeline_production_reads_only_ordered_containers() {
-    let ir = part(Vec::new());
-    let group = Container::Unordered {
-        name: None,
-        id: ContainerId::mint("inventor:document:group#blocks").expect("id"),
-        kind: UnorderedKind::Group,
-        members: BTreeSet::new(),
-    };
-    assert!(!timeline_produces(&ir, &group).expect("group"));
 }
 
 #[test]

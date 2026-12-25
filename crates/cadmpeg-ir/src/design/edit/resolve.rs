@@ -21,6 +21,7 @@ use crate::design::parameter::{DesignParameter, ParameterValue};
 use crate::design::program::ParameterProgram;
 use crate::design::refs::ConfigurationRef;
 use crate::design::scope::DesignScope;
+use crate::design::timeline::Timelines;
 use crate::document::Design;
 use crate::ids::{OccurrenceId, ProductDefinitionId};
 use crate::CadIr;
@@ -468,6 +469,35 @@ impl CadIr {
             }
         }
         Ok(None)
+    }
+
+    /// Moves the bodies of the current states of a scope to its unproduced
+    /// bodies where its history cannot have made them (§5.5): no feature that
+    /// is built can change a state. This is for a source that stores its
+    /// bodies beside a history and names no maker for each, and it runs when
+    /// the operations are final. A scope that is marked, or whose features or
+    /// configuration do not resolve, keeps what it states.
+    pub fn separate_unproduced_bodies(&mut self) {
+        let timelines = Timelines::new(&self.design);
+        let unproducing = |scope: &DesignScope| {
+            let timeline = timelines.of(scope);
+            let built = timeline.features.iter().filter(|held| !held.rolled_back);
+            let configuration = scope.active_configuration.as_ref();
+            scope.unstated.is_none()
+                && matches!(
+                    self.last_state_change(built.map(|held| held.feature), configuration),
+                    Ok(None)
+                )
+        };
+        let separate: Vec<bool> = self.design.scopes.iter().map(unproducing).collect();
+        for (scope, separate) in self.design.scopes.iter_mut().zip(separate) {
+            if separate {
+                let current = scope.current.iter_mut();
+                scope
+                    .unproduced
+                    .extend(current.flat_map(|state| state.bodies.drain(..)));
+            }
+        }
     }
 }
 

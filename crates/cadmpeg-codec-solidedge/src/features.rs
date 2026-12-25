@@ -1382,6 +1382,7 @@ pub(crate) fn state_current_bodies(ir: &mut CadIr) {
         }
     }
     ir.design.scopes[index].unproduced = unproduced;
+    ir.separate_unproduced_bodies();
 }
 
 /// Preserve assembly copy definitions independently of the part navigator.
