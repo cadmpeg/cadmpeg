@@ -31,11 +31,6 @@ fn number_at(tokens: &[crate::sab::Token], position: usize) -> f64 {
     }
 }
 
-/// The little-endian `f64` at `offset` of a record.
-fn f64_at(bytes: &[u8], offset: usize) -> f64 {
-    f64::from_le_bytes(bytes[offset..offset + 8].try_into().expect("f64 payload"))
-}
-
 fn push_f64(out: &mut Vec<u8>, value: f64) {
     out.push(0x06);
     out.extend_from_slice(&value.to_le_bytes());

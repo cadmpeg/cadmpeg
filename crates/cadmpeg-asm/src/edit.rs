@@ -4,7 +4,7 @@
 use std::mem::discriminant;
 
 use crate::kernel_header::RefWidth;
-use cadmpeg_core::decode::{index_from_u32, View};
+use cadmpeg_core::decode::index_from_u32;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface};
 use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
@@ -2154,10 +2154,9 @@ mod tests {
                     ProjectionTail::EarlyClose { flag: true }
                 };
                 let before = bytes.clone();
-                let error = super::patch_projection_definition(
-                    &mut bytes, width, &record, &context, false, &tail,
-                )
-                .unwrap_err();
+                let mut fields = super::FieldWriter::new(&mut bytes, &record, width).unwrap();
+                let error = super::patch_projection_definition(&mut fields, &context, false, &tail)
+                    .unwrap_err();
                 assert!(matches!(error, cadmpeg_core::CodecError::NotImplemented(_)));
                 assert_eq!(bytes, before);
             }
@@ -2171,10 +2170,9 @@ mod tests {
             let context = sideless_context(std::array::from_fn(|_| Vec::new()));
             let tail = ranged_surf2_tail([7.0, 8.0]);
             let before = bytes.clone();
-            let error = super::patch_projection_definition(
-                &mut bytes, width, &record, &context, false, &tail,
-            )
-            .unwrap_err();
+            let mut fields = super::FieldWriter::new(&mut bytes, &record, width).unwrap();
+            let error = super::patch_projection_definition(&mut fields, &context, false, &tail)
+                .unwrap_err();
             assert!(
                 matches!(error, cadmpeg_core::CodecError::Malformed(ref message) if message == "projection context is incomplete")
             );

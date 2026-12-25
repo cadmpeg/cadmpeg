@@ -3198,7 +3198,7 @@ pub(crate) fn nurbs_curve_parameter_domain(curve: &NurbsCurve) -> Option<[f64; 2
 
 #[cfg(test)]
 mod cache_form_tests {
-    use super::{cache_first_curve_context, nurbs_curve_parameter_domain, ProjectionRoleSlot};
+    use super::{cache_first_curve_context, nurbs_curve_parameter_domain};
     use crate::kernel_header::RefWidth;
     use crate::nurbs::toks::Cur;
     use crate::sab::Token;
@@ -3572,22 +3572,6 @@ mod cache_form_tests {
                 }
             }
         }
-    }
-
-    #[test]
-    fn projection_role_slot_rejects_a_truncated_payload() {
-        let original = b"\x07\x05surf1";
-        let slot = ProjectionRoleSlot::parse(original, 0).unwrap();
-        let mut bytes = original[..6].to_vec();
-        let before = bytes.clone();
-        let error = slot
-            .write(
-                &mut bytes,
-                cadmpeg_ir::geometry::surface_curves::ProjectionRole::Surf2,
-            )
-            .unwrap_err();
-        assert!(matches!(error, cadmpeg_core::CodecError::Malformed(_)));
-        assert_eq!(bytes, before);
     }
 
     /// A native identifier.
