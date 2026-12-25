@@ -2206,7 +2206,7 @@ of `type` have no defined meaning.
 distance with a known offset, angle with a known value, and fixed) and compare
 the assembly sections outside `NeuAsmSld.members`.
 
-### AS-4065B. Legacy components that are not placed
+### AS-4895. Legacy components that are not placed
 
 **Question.** What does a legacy ASCII component feature with
 `dat_ptr(comp_data).placed_flag = 0` state about its position and its use in the
