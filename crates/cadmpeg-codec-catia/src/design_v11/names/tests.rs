@@ -1620,6 +1620,44 @@ fn a_report_without_solid_results_is_admitted_through_decode() {
     assert_eq!(picked(ir).1, edge_of(expected_side, expected_start));
 }
 
+/// A part with one valid report that has a `Solid` result and one without uses
+/// the report that has the `Solid` result, regardless of order.
+#[test]
+fn one_solid_report_and_one_without_uses_the_solid_report() {
+    let single = decoded(part(side(FIRST), end(SECOND)), Some(drafted()));
+    let expected = picked(single.ir()).1;
+    let no_report = decoded(part(side(FIRST), end(SECOND)), None);
+    assert_ne!(expected, picked(no_report.ir()).1);
+    let non_solid = synthetic::report(
+        12,
+        &[result(1, SKETCH, &[11], &[])],
+        &[member(11, 1, "3", &[], &[])],
+    );
+    for reports in [
+        vec![non_solid.clone(), drafted()],
+        vec![drafted(), non_solid],
+    ] {
+        let mut stream = named_part(
+            &[PAD, DRAFT, FILLET, PATTERN],
+            part(side(FIRST), end(SECOND)),
+        );
+        for report in &reports {
+            stream.extend(synthetic::segment(report));
+        }
+        let result = decode(
+            outer_container_catpart(&stream).0,
+            &DecodeOptions::default(),
+        );
+        assert_eq!(design_findings(&result), Vec::<String>::new());
+        assert!(!has_loss(
+            &result,
+            CatiaLossCode::DesignNamesUnstated,
+            "naming report(s)"
+        ));
+        assert_eq!(picked(result.ir()).1, expected);
+    }
+}
+
 /// Sheet-metal `T` label wrappers resolve wall and flange faces through
 /// `CATSHM_FeatForTopoStorage` without consuming `_SpecList` entries.
 #[test]

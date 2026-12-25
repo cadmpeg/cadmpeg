@@ -381,13 +381,22 @@ impl<'r, 'a> Names<'r, 'a> {
             assumed: BTreeSet::new(),
         };
         names.solids = names.stored_solids();
-        let mut found = reports.read.iter().map(|it| names.report_of(it));
-        let first = found.next();
-        let others = found.count();
-        if others == 0 {
-            names.report = first;
+        let mut all = reports
+            .read
+            .iter()
+            .map(|it| names.report_of(it))
+            .collect::<Vec<_>>();
+        let solid_count = all.iter().filter(|it| !it.solids.is_empty()).count();
+        if solid_count == 1 {
+            names.report = all.into_iter().find(|it| !it.solids.is_empty());
+        } else if solid_count == 0 && all.len() == 1 {
+            names.report = all.pop();
         } else {
-            names.unread += others + 1;
+            names.unread += if solid_count > 1 {
+                solid_count
+            } else {
+                all.len()
+            };
         }
         let Some(report) = &names.report else {
             return names;

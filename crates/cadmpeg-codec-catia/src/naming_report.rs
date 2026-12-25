@@ -58,7 +58,7 @@ pub(crate) enum ReportKey {
     Text(String),
     Integer(u32),
     /// A list of integers.
-    Numbers(Vec<u32>),
+    Numbers,
 }
 
 impl ReportKey {
@@ -78,10 +78,7 @@ impl ReportKey {
             let text = std::str::from_utf8(value.unread()).ok()?;
             return Some(Self::Text(text.to_owned()));
         }
-        (Some(value.remaining()) == len.checked_mul(4))
-            .then(|| words(&mut value, count))
-            .flatten()
-            .map(Self::Numbers)
+        (Some(value.remaining()) == len.checked_mul(4)).then_some(Self::Numbers)
     }
 
     /// The key as a label has it. `None` for a list of integers, which no
@@ -91,7 +88,7 @@ impl ReportKey {
             Self::None => Cow::Borrowed(""),
             Self::Text(key) => Cow::Borrowed(key),
             Self::Integer(key) => Cow::Owned(format!("*{key:X}")),
-            Self::Numbers(_) => return None,
+            Self::Numbers => return None,
         })
     }
 }

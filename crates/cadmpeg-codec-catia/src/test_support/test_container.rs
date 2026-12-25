@@ -355,19 +355,6 @@ pub(crate) fn standard_catpart_with_outer_body(body: impl IntoIterator<Item = u8
 }
 
 pub(crate) fn standard_catpart_from_streams(main: &[u8], surf: &[u8]) -> Vec<u8> {
-    let inner = inner_brep_store(main, surf);
-    // Outer header: magic + a big-endian directory offset/length pair whose sum
-    // is the file size (the directory here is the inner container's tail).
-    let mut f = Vec::new();
-    f.extend_from_slice(OUTER_MAGIC);
-    let outer_dir_off = 16u32 + u32::try_from(inner.len()).expect("fixture value fits u32"); // placed at EOF (zero-length)
-    f.extend_from_slice(&be32(outer_dir_off));
-    f.extend_from_slice(&be32(0));
-    f.extend_from_slice(&inner);
-    f
-}
-
-fn inner_brep_store(main: &[u8], surf: &[u8]) -> Vec<u8> {
     // Physical stream layout, relative to the inner magic:
     //   [0..16]  inner header (magic, A, B)
     //   [16..]   MainDataStream, then SurfacicReps
@@ -398,7 +385,16 @@ fn inner_brep_store(main: &[u8], surf: &[u8]) -> Vec<u8> {
     inner.extend_from_slice(main);
     inner.extend_from_slice(surf);
     inner.extend_from_slice(&dir);
-    inner
+
+    // Outer header: magic + a big-endian directory offset/length pair whose sum
+    // is the file size (the directory here is the inner container's tail).
+    let mut f = Vec::new();
+    f.extend_from_slice(OUTER_MAGIC);
+    let outer_dir_off = 16u32 + u32::try_from(inner.len()).expect("fixture value fits u32"); // placed at EOF (zero-length)
+    f.extend_from_slice(&be32(outer_dir_off));
+    f.extend_from_slice(&be32(0));
+    f.extend_from_slice(&inner);
+    f
 }
 
 pub(crate) fn outer_directory_catpart() -> Vec<u8> {
@@ -416,15 +412,6 @@ pub(crate) fn outer_directory_catpart() -> Vec<u8> {
 }
 
 pub(crate) fn outer_container_catpart(stream: &[u8]) -> (Vec<u8>, u64) {
-    outer_container_with_extra_streams(stream, &[])
-}
-
-pub(crate) fn outer_container_with_streams(stream: &[u8], main: &[u8], surf: &[u8]) -> Vec<u8> {
-    let inner = inner_brep_store(main, surf);
-    outer_container_with_extra_streams(stream, &[("Brep", inner.as_slice())]).0
-}
-
-fn outer_container_with_extra_streams(stream: &[u8], extra: &[(&str, &[u8])]) -> (Vec<u8>, u64) {
     let declaration = framed_container_declaration(
         [0x01, 0x00, 0x03, 0x00],
         2,
@@ -484,21 +471,14 @@ fn outer_container_with_extra_streams(stream: &[u8], extra: &[(&str, &[u8])]) ->
         frame[16..80].fill(0);
         dir.extend(frame);
     }
-    let mut body = declaration;
-    body.extend(metadata);
-    body.extend(stream);
-    for (name, payload) in extra {
-        let offset = 16u32 + u32::try_from(body.len()).unwrap();
-        let size = u32::try_from(payload.len()).unwrap();
-        body.extend_from_slice(payload);
-        dir.extend_from_slice(&descriptor(name, offset, size));
-    }
     dir.extend_from_slice(b"CB__END");
-    let directory_offset = 16u32 + u32::try_from(body.len()).unwrap();
+    let directory_offset = graph_offset + u32::try_from(stream.len()).unwrap();
     let mut file = OUTER_MAGIC.to_vec();
     file.extend_from_slice(&be32(directory_offset));
     file.extend_from_slice(&be32(u32::try_from(dir.len()).unwrap()));
-    file.extend(body);
+    file.extend(declaration);
+    file.extend(metadata);
+    file.extend(stream);
     file.extend(dir);
     (file, u64::from(graph_offset))
 }
