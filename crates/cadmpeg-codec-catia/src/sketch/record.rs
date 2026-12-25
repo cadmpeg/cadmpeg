@@ -9,7 +9,7 @@ use cadmpeg_ir::design::construction::FrameValue;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ids::{SketchConstraintId, SketchEntityId, SketchId};
 use cadmpeg_ir::design::ops::sketch::{
-    DerivationMode, Planar, PlanarCurve, SketchEntity, SketchRelation,
+    DerivationMode, EntityRole, Planar, PlanarCurve, SketchEntity, SketchRelation,
 };
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
@@ -39,6 +39,8 @@ pub(crate) struct SketchCurve {
     pub(crate) curve: PlanarCurve,
     pub(crate) construction: Option<bool>,
     pub(crate) centerline: Option<bool>,
+    /// Defining roles that curve fields state for this point.
+    pub(crate) roles: Vec<EntityRole<Planar>>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -58,20 +60,24 @@ pub(crate) struct SketchProjection {
     pub(crate) mode: DerivationMode,
     pub(crate) source: Option<u32>,
     pub(crate) piece: Option<u32>,
+    /// Defining roles that curve fields state for this point.
+    pub(crate) roles: Vec<EntityRole<Planar>>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct SketchRecord {
     pub(crate) id: SketchId,
     pub(crate) feature: FeatureId,
+    pub(crate) name: Option<String>,
     pub(crate) native_ref: String,
     pub(crate) compact: bool,
     pub(crate) frame: Option<SketchFrame>,
     pub(crate) curves: Vec<SketchCurve>,
     pub(crate) splines: Vec<SketchSpline>,
     pub(crate) projections: Vec<SketchProjection>,
-    /// The ends of the lines whose length a constraint states.
-    pub(crate) line_ends: Vec<SketchEntity<Planar>>,
+    /// Points minted for constraints that name a curve end or center where no
+    /// transferred point entity stands.
+    pub(crate) minted_points: Vec<SketchEntity<Planar>>,
     /// A `ConstraintDYS` record of the sketch did not transfer as a typed constraint.
     pub(crate) unstated_constraints: bool,
     pub(crate) unread_entities: bool,
@@ -99,4 +105,8 @@ pub(crate) struct ConstraintRecord {
     pub(crate) sketch: SketchId,
     pub(crate) relation: SketchRelation<Planar>,
     pub(crate) native_ref: Option<String>,
+    /// The entity record identity of `values[0]` for a dimensional constraint.
+    pub(crate) value_ref: Option<String>,
+    /// Whether `mode_integer` on the constraint is `2` (driven / reference).
+    pub(crate) driven: bool,
 }

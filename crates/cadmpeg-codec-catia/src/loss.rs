@@ -410,6 +410,9 @@ pub(crate) enum CatiaLossCode {
     DesignStateStale,
     /// A compact sketch still holds a ConstraintDYS record that did not transfer.
     DesignSketchConstraintsUnstated,
+    /// A compact sketch type 32 constraint transfers as Fixed without a second
+    /// statement in the file confirming the lock (DI-22).
+    DesignSketchFixedAssumed,
     /// A limit of a kind with no reading, or a hole whose stored depth is kept
     /// because its limit kind is unknown.
     DesignLimitKindAssumed,
@@ -951,6 +954,7 @@ impl CatiaLossCode {
             Self::DesignSuppressionAssumed => "design.suppression-assumed",
             Self::DesignStateStale => "design.state-stale",
             Self::DesignSketchConstraintsUnstated => "design.sketch-constraints-unstated",
+            Self::DesignSketchFixedAssumed => "design.sketch-fixed-assumed",
             Self::DesignLimitKindAssumed => "design.limit-kind-assumed",
             Self::DesignLimitUnread => "design.limit-unread",
             Self::DesignBlendSizeUnread => "design.blend-size-unread",
@@ -1250,6 +1254,7 @@ impl CatiaLossCode {
             | Self::DesignSuppressionAssumed
             | Self::DesignStateStale
             | Self::DesignSketchConstraintsUnstated
+            | Self::DesignSketchFixedAssumed
             | Self::DesignLimitKindAssumed
             | Self::DesignLimitUnread
             | Self::DesignProfileUnread
@@ -1450,6 +1455,7 @@ mod tests {
                 "design.suppression-assumed",
                 "design.state-stale",
                 "design.sketch-constraints-unstated",
+                "design.sketch-fixed-assumed",
                 "design.limit-kind-assumed",
                 "design.limit-unread",
                 "design.blend-size-unread",

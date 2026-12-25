@@ -9,11 +9,17 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::AnnotationBuilder;
+use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::evaluation::EvaluationStatus;
+use cadmpeg_ir::design::expr::{Expression, Neutral, Node, UnaryOp};
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ids::{ContainerId, FeatureId, ParameterId};
-use cadmpeg_ir::design::parameter::{DesignParameter, ParameterOwner};
+use cadmpeg_ir::design::ops::sketch::SketchRelation;
+use cadmpeg_ir::design::parameter::{
+    DesignParameter, ParameterDefinition, ParameterOwner, ParameterValue,
+};
 use cadmpeg_ir::design::scope::DesignScope;
+use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::products::ExternalDocument;
 use cadmpeg_ir::report::loss::LossNote;
@@ -24,6 +30,7 @@ use crate::container::scene_tree::Symbol;
 use crate::decode::ModelingGraphScope;
 use crate::families::stored_elements::StoredElement;
 use crate::formula::record::{Parameter, Program, Table};
+use crate::ids::neutral_history_id;
 use crate::loss::{identity_statement, CatiaLossCode};
 use crate::naming_report::NamingReports;
 use crate::native::feature_tree::{feature_container_id, BODY_CLASSES};
@@ -162,6 +169,7 @@ pub(crate) fn project<'n>(
         owners,
     );
     parameters::own(&mut ir.design, records.parameters);
+    bind_constraint_parameters(&mut ir.design, records.constraints, &definition);
     let tolerance_option = cadmpeg_ir::design::names::CodecName::new(
         &cadmpeg_ir::codec_id!("catia"),
         crate::formula::domain::TOLERANCE_OPTION,
@@ -194,6 +202,93 @@ pub(crate) fn project<'n>(
         ..DesignScope::new(definition)
     });
     Ok(selected)
+}
+
+/// Relative tolerance when matching a constraint dimension's canonical value to
+/// its emitted parameter.
+const CONSTRAINT_VALUE_REL_TOL: f64 = 1e-12;
+
+fn bind_constraint_parameters(
+    design: &mut cadmpeg_ir::document::Design,
+    records: &[ConstraintRecord],
+    scope: &ProductDefinitionId,
+) {
+    let by_id = records
+        .iter()
+        .filter_map(|record| {
+            let value_ref = record.value_ref.as_deref()?;
+            Some((record.id.as_str(), (value_ref, record.driven)))
+        })
+        .collect::<BTreeMap<_, _>>();
+    let param_index = design
+        .parameters
+        .iter()
+        .enumerate()
+        .map(|(index, parameter)| (parameter.id.clone(), index))
+        .collect::<BTreeMap<_, _>>();
+    for constraint in &mut design.sketch_constraints {
+        let Some(&(value_ref, driven)) = by_id.get(constraint.id.as_str()) else {
+            continue;
+        };
+        let Ok(param_id) =
+            neutral_history_id(value_ref, &cadmpeg_ir::identity_component!("parameter"))
+        else {
+            continue;
+        };
+        let param_id = ParameterId::from(param_id);
+        let Some(&index) = param_index.get(&param_id) else {
+            continue;
+        };
+        let Some(parameter) = design.parameters.get_mut(index) else {
+            continue;
+        };
+        if parameter.scope != *scope {
+            continue;
+        }
+        let Some(ParameterValue::Number(stored)) = parameter.value else {
+            continue;
+        };
+        let matches = |expected_kind: Quantity, lit: f64| {
+            parameter.kind.as_ref() == Some(&ValueKind::Quantity(expected_kind))
+                && (stored.get() - lit).abs() <= CONSTRAINT_VALUE_REL_TOL * lit.abs().max(1.0)
+        };
+        let bound = match &mut constraint.relation {
+            SketchRelation::Distance { value, .. }
+            | SketchRelation::Length { value, .. }
+            | SketchRelation::Radial { value, .. } => match value {
+                Dimension::Literal(lit) if matches(Quantity::LENGTH, lit.get()) => {
+                    *value = Dimension::Parameter(param_id);
+                    true
+                }
+                _ => false,
+            },
+            SketchRelation::Angle { value, .. } => match value {
+                Dimension::Literal(lit) if matches(Quantity::ANGLE, lit.get()) => {
+                    *value = Dimension::Parameter(param_id);
+                    true
+                }
+                _ => false,
+            },
+            _ => false,
+        };
+        if bound && driven && is_literal_expression(&parameter.definition) {
+            parameter.definition = ParameterDefinition::Driven;
+        }
+    }
+}
+
+fn is_literal_expression(definition: &ParameterDefinition) -> bool {
+    match definition {
+        ParameterDefinition::Expression(Expression::Neutral(Neutral(node))) => match node {
+            Node::Number { .. } => true,
+            Node::Unary {
+                op: UnaryOp::Negate,
+                operand,
+            } => matches!(**operand, Node::Number { .. }),
+            _ => false,
+        },
+        _ => false,
+    }
 }
 
 fn state_owned(

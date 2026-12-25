@@ -14,11 +14,13 @@ use cadmpeg_ir::design::curve_points::CurvePoints;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::ids::{SketchConstraintId, SketchEntityId, SketchId};
 use cadmpeg_ir::design::ops::sketch::{
-    AngleOperands, DistanceAxis, Operand, Planar, PlanarCurve, RadialMeasure, SketchRelation,
+    AngleOperands, AngleSector, DistanceAxis, Operand, Planar, PlanarCurve, RadialMeasure,
+    SketchRelation,
 };
 use cadmpeg_ir::design::selection::PrincipalEntity;
 use cadmpeg_ir::design::stated_relation::CurvePoint;
 use cadmpeg_ir::scalar::{Angle, Length};
+use cadmpeg_ir::units::Tolerances;
 
 use super::geometry::projection_mode;
 use super::record::{ConstraintRecord, SketchRecord};
@@ -31,6 +33,7 @@ use crate::native::feature_tree::NamedFields;
 use crate::native::named_records::{NamedRecord, NamedRecords};
 use crate::wire::stored_identity::StoredIdentity;
 
+const FIXED: u32 = 32;
 const DISTANCE: u32 = 33;
 const COINCIDENT: u32 = 34;
 const CONCENTRIC: u32 = 35;
@@ -45,6 +48,8 @@ const EQUIDISTANT: u32 = 46;
 const HORIZONTAL: u32 = 49;
 const VERTICAL: u32 = 50;
 const MIDPOINT: u32 = 51;
+const ELLIPSE_SECOND_RADIUS: u32 = 52;
+const ELLIPSE_FIRST_RADIUS: u32 = 53;
 
 /// The document that defines the compact sketch constraint types.
 const CONSTRAINT_DOCUMENT: [u8; 16] = [
@@ -87,40 +92,80 @@ pub(super) fn transfer(
     }
     let mut transferred = Vec::new();
     let mut results = Vec::with_capacity(sketches.len());
-    for owned in sketches {
+    for (sketch, owned) in feature_transfer.sketches().zip(sketches) {
         let Some(mut owned) = owned else {
-            results.push((false, Vec::new()));
+            results.push(None);
             continue;
         };
         let mut leftover = false;
         for member in std::mem::take(&mut owned.members) {
-            let record = if owners.get(member.entity.id.as_str()) == Some(&1) {
+            let recorded = if owners.get(member.entity.id.as_str()) == Some(&1) {
                 owned.record(ctx, member)?
             } else {
-                None
+                Recorded::Unstated
             };
-            match record {
-                Some(record) => {
+            match recorded {
+                Recorded::Unstated => leftover = true,
+                Recorded::Redundant => {}
+                Recorded::One(record) => {
                     ctx.charge_entities(1, "admit CATIA sketch constraint")?;
                     transferred.push(record);
                 }
-                None => leftover = true,
+                Recorded::Two(first, second) => {
+                    ctx.charge_entities(2, "admit CATIA sketch constraint")?;
+                    transferred.push(first);
+                    transferred.push(second);
+                }
             }
         }
-        results.push((leftover, owned.points.minted(&owned.sketch).collect()));
+        let curve_roles = sketch
+            .curves
+            .iter()
+            .map(|curve| owned.points.roles(&curve.id))
+            .collect::<Vec<_>>();
+        let projection_roles = sketch
+            .projections
+            .iter()
+            .map(|element| owned.points.roles(&element.id))
+            .collect::<Vec<_>>();
+        let minted_points = owned.points.minted(&owned.sketch).collect::<Vec<_>>();
+        results.push(Some((
+            leftover,
+            minted_points,
+            curve_roles,
+            projection_roles,
+        )));
     }
     feature_transfer.constraints.extend(transferred);
-    for (sketch, (leftover, line_ends)) in feature_transfer.sketches_mut().zip(results) {
+    for (sketch, result) in feature_transfer.sketches_mut().zip(results) {
+        let Some((leftover, minted_points, curve_roles, projection_roles)) = result else {
+            continue;
+        };
         sketch.unstated_constraints = leftover;
-        sketch.line_ends = line_ends;
+        sketch.minted_points = minted_points;
+        for (curve, roles) in sketch.curves.iter_mut().zip(curve_roles) {
+            curve.roles = roles;
+        }
+        for (element, roles) in sketch.projections.iter_mut().zip(projection_roles) {
+            element.roles = roles;
+        }
     }
     Ok(())
+}
+
+enum Recorded {
+    Unstated,
+    Redundant,
+    One(ConstraintRecord),
+    Two(ConstraintRecord, ConstraintRecord),
 }
 
 struct SketchConstraints<'n, 'a> {
     named: &'n NamedRecords<'a>,
     sketch: SketchId,
     points: CurvePoints<'n>,
+    /// Curves whose `Center` field names the sketch origin.
+    origin_centers: HashSet<&'n SketchEntityId>,
     members: Vec<&'n NamedRecord<'a>>,
     /// The operand of each member entity identity.
     operands: HashMap<u32, Member<'n>>,
@@ -129,8 +174,11 @@ struct SketchConstraints<'n, 'a> {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Shape {
     Point,
-    Line,
+    /// `true` when the second bound is smaller than the first (`sense == -1`).
+    Line(bool),
     Circle,
+    /// `true` when the stored first radius is strictly smaller than the second.
+    Ellipse(bool),
 }
 
 #[derive(Clone)]
@@ -144,7 +192,7 @@ impl<'n> Member<'n> {
         match self {
             Self::Curve(_, shape) => *shape,
             Self::Frame(PrincipalEntity::Origin) => Shape::Point,
-            Self::Frame(_) => Shape::Line,
+            Self::Frame(_) => Shape::Line(false),
         }
     }
 
@@ -170,16 +218,23 @@ impl<'n, 'a> SketchConstraints<'n, 'a> {
         sketch: &'n SketchRecord,
         named: &'n NamedRecords<'a>,
     ) -> Result<Self, CodecError> {
-        let curves = sketch
-            .drawn()
+        let drawn_entities = sketch.drawn().collect::<Vec<_>>();
+        let entity_index = drawn_entities
+            .iter()
+            .enumerate()
+            .map(|(index, (id, _, _))| (*id, index))
+            .collect::<HashMap<_, _>>();
+        let curves = drawn_entities
+            .iter()
             .filter_map(|(id, native_ref, curve)| {
                 let shape = match curve {
                     PlanarCurve::Point(_) => Shape::Point,
-                    PlanarCurve::Line { .. } => Shape::Line,
+                    PlanarCurve::Line { .. } => Shape::Line(false),
                     PlanarCurve::Circle { .. } | PlanarCurve::Arc { .. } => Shape::Circle,
+                    PlanarCurve::Ellipse { .. } => Shape::Ellipse(false),
                     _ => return None,
                 };
-                Some((native_ref, (id, shape)))
+                Some((*native_ref, (*id, shape)))
             })
             .collect::<HashMap<_, _>>();
         let mut seen = HashSet::new();
@@ -205,20 +260,73 @@ impl<'n, 'a> SketchConstraints<'n, 'a> {
                 _ => drawn.push(member),
             }
         }
+        let mut matched_drawn = Vec::new();
         for member in drawn {
             let entity = member.entity;
             if let Some((id, shape)) = curves.get(entity.id.as_str()) {
-                operands.insert(entity.entity_id, Member::Curve(id, *shape));
+                let shape = match shape {
+                    Shape::Line(_) => {
+                        let reversed = member.properties().reals("DataBloc").is_some_and(
+                            |reals| matches!(reals.as_slice(), [_, _, _, _, b0, b1, _] if b1 < b0),
+                        );
+                        Shape::Line(reversed)
+                    }
+                    Shape::Ellipse(_) => {
+                        let minor_first = member.properties().reals("DataBloc").is_some_and(
+                            |reals| matches!(reals.as_slice(), [_, _, _, r0, r1, _, _, _] if r0 < r1),
+                        );
+                        Shape::Ellipse(minor_first)
+                    }
+                    other => *other,
+                };
+                operands.insert(entity.entity_id, Member::Curve(id, shape));
+                matched_drawn.push((*id, shape, member));
             }
         }
+        let mut named_points = HashMap::<(usize, CurvePoint), usize>::new();
+        let mut origin_centers = HashSet::new();
+        for (curve_id, shape, member) in matched_drawn {
+            let fields: &[(&str, CurvePoint)] = match shape {
+                Shape::Line(_) => &[
+                    ("StartPoint", CurvePoint::Start),
+                    ("EndPoint", CurvePoint::End),
+                ],
+                Shape::Circle | Shape::Ellipse(_) => &[("Center", CurvePoint::Center)],
+                Shape::Point => &[],
+            };
+            for &(field, place) in fields {
+                let Some(target) = named.target(member, field) else {
+                    continue;
+                };
+                match operands.get(&target.entity.entity_id) {
+                    Some(Member::Curve(point_id, Shape::Point)) => {
+                        if let (Some(&curve_idx), Some(&point_idx)) =
+                            (entity_index.get(curve_id), entity_index.get(point_id))
+                        {
+                            named_points.insert((curve_idx, place), point_idx);
+                        }
+                    }
+                    Some(Member::Frame(PrincipalEntity::Origin)) if place == CurvePoint::Center => {
+                        origin_centers.insert(curve_id);
+                    }
+                    _ => {}
+                }
+            }
+        }
+        let mut points = CurvePoints::new(
+            drawn_entities
+                .into_iter()
+                .map(|(id, _, curve)| (id, Some(Cow::Borrowed(curve)))),
+        );
+        let linear = Tolerances::default().linear.get();
+        let _ambiguous = points.stand(ctx, linear, |curve, place, point| {
+            (named_points.get(&(curve, place)) == Some(&point)).then_some(())
+        })?;
         Ok(Self {
             named,
             sketch: sketch.id.clone(),
-            points: CurvePoints::new(
-                sketch
-                    .drawn()
-                    .map(|(id, _, curve)| (id, Some(Cow::Borrowed(curve)))),
-            ),
+            points,
+            origin_centers,
             members,
             operands,
         })
@@ -228,37 +336,189 @@ impl<'n, 'a> SketchConstraints<'n, 'a> {
         &mut self,
         ctx: &DecodeContext<'_>,
         constraint: &NamedRecord<'_>,
-    ) -> Result<Option<ConstraintRecord>, CodecError> {
+    ) -> Result<Recorded, CodecError> {
         let entity = constraint.entity;
         let Some(stored) = StoredConstraint::read(constraint.fields()) else {
-            return Ok(None);
+            return Ok(Recorded::Unstated);
         };
         let operands = stored.operands.iter().map(|id| self.operands.get(id));
         let Some(operands) = operands.collect::<Option<Vec<_>>>() else {
-            return Ok(None);
+            return Ok(Recorded::Unstated);
         };
-        let value = stored
+        if stored.kind == CONCENTRIC {
+            let pair = match operands.as_slice() {
+                [point, Member::Curve(curve_id, Shape::Circle | Shape::Ellipse(_))]
+                | [Member::Curve(curve_id, Shape::Circle | Shape::Ellipse(_)), point]
+                    if point.shape() == Shape::Point =>
+                {
+                    Some((point.operand(), *curve_id))
+                }
+                _ => None,
+            };
+            if let Some((point_op, curve_id)) = pair {
+                return Ok(
+                    match point_at_center(
+                        ctx,
+                        &mut self.points,
+                        &self.origin_centers,
+                        point_op,
+                        curve_id,
+                    )? {
+                        CenterRelation::Coincident(relation) => constraint_record(
+                            &entity.id,
+                            &self.sketch,
+                            relation,
+                            &entity.id,
+                            None,
+                            false,
+                        )
+                        .map_or(Recorded::Unstated, Recorded::One),
+                        CenterRelation::Redundant => Recorded::Redundant,
+                        CenterRelation::Unstated => Recorded::Unstated,
+                    },
+                );
+            }
+        }
+        if let (COINCIDENT, [first, second]) = (stored.kind, operands.as_slice()) {
+            if first.shape() == Shape::Circle && second.shape() == Shape::Circle {
+                let (a, b) = (first.operand(), second.operand());
+                let equal_id = format!("{}/equal", entity.id);
+                let first_rec = constraint_record(
+                    &entity.id,
+                    &self.sketch,
+                    SketchRelation::Concentric {
+                        a: a.clone(),
+                        b: b.clone(),
+                    },
+                    &entity.id,
+                    None,
+                    false,
+                );
+                let second_rec = constraint_record(
+                    &equal_id,
+                    &self.sketch,
+                    SketchRelation::Equal {
+                        members: vec![a, b],
+                    },
+                    &entity.id,
+                    None,
+                    false,
+                );
+                return Ok(first_rec
+                    .zip(second_rec)
+                    .map_or(Recorded::Unstated, |(first, second)| {
+                        Recorded::Two(first, second)
+                    }));
+            }
+        }
+        let value_record = stored
             .value
-            .and_then(|id| self.named.record(&entity.object_graph, id)?.value()?.real());
+            .and_then(|id| self.named.record(&entity.object_graph, id));
+        let value = value_record.and_then(|record| record.value()?.real());
+        let sector = if stored.kind == ANGLE {
+            let attr = |name: &str| self.named.target(constraint, name)?.value()?.integer();
+            let reversed =
+                |member: &Member<'_>| matches!(member, Member::Curve(_, Shape::Line(true)));
+            let flip = match operands.as_slice() {
+                [first, second] => reversed(first) ^ reversed(second),
+                _ => false,
+            };
+            match (attr("CstAttr_Orientation"), attr("CstAttr_Side")) {
+                (Some(ori @ 0..=2), Some(side @ 0..=2)) => Some(AngleSector::Directed {
+                    second_reversed: (ori == 2) ^ flip,
+                    clockwise: side == 2,
+                }),
+                _ => None,
+            }
+        } else {
+            None
+        };
         let relation = match (stored.kind, operands.as_slice(), value) {
-            (LENGTH, [Member::Curve(line, Shape::Line)], Some(value)) => {
+            (LENGTH, [Member::Curve(line, Shape::Line(_))], Some(value)) => {
                 line_length(ctx, &mut self.points, line, value)?
             }
-            _ => relation(stored.kind, &operands, value),
+            _ => relation(stored.kind, &operands, value, sector),
         };
-        let id = neutral_history_id(
-            &entity.id,
-            &cadmpeg_ir::identity_component!("sketch-constraint"),
+        let Some(relation) = relation else {
+            return Ok(Recorded::Unstated);
+        };
+        let dimensional = matches!(
+            &relation,
+            SketchRelation::Distance { .. }
+                | SketchRelation::Length { .. }
+                | SketchRelation::Angle { .. }
+                | SketchRelation::Radial { .. }
         );
-        Ok(relation
-            .zip(id.ok())
-            .map(|(relation, id)| ConstraintRecord {
-                id: SketchConstraintId::from(id),
-                sketch: self.sketch.clone(),
-                relation,
-                native_ref: Some(entity.id.clone()),
-            }))
+        let value_ref = dimensional
+            .then_some(value_record)
+            .flatten()
+            .map(|record| record.entity.id.clone());
+        let driven = dimensional && constraint.properties().integer("mode_integer") == Some(2);
+        Ok(constraint_record(
+            &entity.id,
+            &self.sketch,
+            relation,
+            &entity.id,
+            value_ref,
+            driven,
+        )
+        .map_or(Recorded::Unstated, Recorded::One))
     }
+}
+
+enum CenterRelation {
+    Unstated,
+    Redundant,
+    Coincident(SketchRelation<Planar>),
+}
+
+fn point_at_center<'n>(
+    ctx: &DecodeContext<'_>,
+    points: &mut CurvePoints<'n>,
+    origin_centers: &HashSet<&'n SketchEntityId>,
+    point_op: Operand<Planar>,
+    curve_id: &'n SketchEntityId,
+) -> Result<CenterRelation, CodecError> {
+    let target = if origin_centers.contains(curve_id) {
+        Operand::Frame(PrincipalEntity::Origin)
+    } else {
+        points.locate(ctx, [(curve_id, Some(CurvePoint::Center))])?;
+        let Some((center_id, _)) = points.at(curve_id, CurvePoint::Center) else {
+            return Ok(CenterRelation::Unstated);
+        };
+        Operand::Entity(center_id.clone())
+    };
+    if point_op == target {
+        return Ok(CenterRelation::Redundant);
+    }
+    Ok(CenterRelation::Coincident(SketchRelation::Coincident {
+        a: point_op,
+        b: target,
+    }))
+}
+
+fn constraint_record(
+    id_source: &str,
+    sketch: &SketchId,
+    relation: SketchRelation<Planar>,
+    native_ref: &str,
+    value_ref: Option<String>,
+    driven: bool,
+) -> Option<ConstraintRecord> {
+    let id = neutral_history_id(
+        id_source,
+        &cadmpeg_ir::identity_component!("sketch-constraint"),
+    )
+    .map(SketchConstraintId::from)
+    .ok()?;
+    Some(ConstraintRecord {
+        id,
+        sketch: sketch.clone(),
+        relation,
+        native_ref: Some(native_ref.to_owned()),
+        value_ref,
+        driven,
+    })
 }
 
 fn frame_members(
@@ -331,23 +591,49 @@ fn line_length<'n>(
         }))
 }
 
-/// The relation of one constraint type other than a line length over its
-/// operands. A dimension without
-/// a stored value, and an operand list that `catia.md` §7.3 does not state
-/// for the type, have none.
-fn relation(kind: u32, operands: &[&Member], value: Option<f64>) -> Option<SketchRelation<Planar>> {
-    use Shape::{Circle, Line, Point};
+/// The relation of one constraint type other than a line length, a
+/// point-at-center, or two coincident circles over its operands. A dimension
+/// without a stored value, and an operand list that `catia.md` §7.3 does not
+/// state for the type, have none.
+fn relation(
+    kind: u32,
+    operands: &[&Member],
+    value: Option<f64>,
+    sector: Option<AngleSector>,
+) -> Option<SketchRelation<Planar>> {
+    use Shape::{Circle, Ellipse, Line, Point};
     let shapes = operands
         .iter()
         .map(|member| member.shape())
         .collect::<Vec<_>>();
     let length = || value.and_then(Length::new).map(Dimension::Literal);
     if let [only] = operands {
+        if kind == FIXED {
+            return Some(SketchRelation::Fixed { of: only.operand() });
+        }
         let of = only.curve()?.clone();
         return match (kind, shapes.as_slice()) {
             (RADIUS, [Circle]) => Some(SketchRelation::Radial {
                 of,
                 measure: RadialMeasure::Radius,
+                value: length()?,
+            }),
+            (ELLIPSE_SECOND_RADIUS, [Ellipse(minor_first)]) => Some(SketchRelation::Radial {
+                of,
+                measure: if *minor_first {
+                    RadialMeasure::MajorRadius
+                } else {
+                    RadialMeasure::MinorRadius
+                },
+                value: length()?,
+            }),
+            (ELLIPSE_FIRST_RADIUS, [Ellipse(minor_first)]) => Some(SketchRelation::Radial {
+                of,
+                measure: if *minor_first {
+                    RadialMeasure::MinorRadius
+                } else {
+                    RadialMeasure::MajorRadius
+                },
                 value: length()?,
             }),
             _ => None,
@@ -357,52 +643,56 @@ fn relation(kind: u32, operands: &[&Member], value: Option<f64>) -> Option<Sketc
     let (a, b) = (first.operand(), second.operand());
     Some(match (kind, shapes.as_slice()) {
         (COINCIDENT, [Point, _] | [_, Point]) => SketchRelation::Coincident { a, b },
-        (COINCIDENT, [Line, Line]) => SketchRelation::Collinear { a, b },
+        (COINCIDENT, [Line(_), Line(_)]) => SketchRelation::Collinear { a, b },
         (CONCENTRIC, [Circle, Circle]) => SketchRelation::Concentric { a, b },
-        (TANGENT, [Circle, Circle | Line] | [Line, Circle]) => SketchRelation::Tangent {
+        (
+            TANGENT,
+            [Circle, Circle | Line(_)] | [Line(_), Circle | Ellipse(_)] | [Ellipse(_), Line(_)],
+        ) => SketchRelation::Tangent {
             a,
             b,
             contact: None,
         },
-        (PARALLEL, [Line, Line]) => SketchRelation::Parallel { a, b },
-        (PERPENDICULAR, [Line, Line]) => SketchRelation::Perpendicular { a, b },
-        (HORIZONTAL, [Line, Line]) => SketchRelation::Horizontal {
+        (PARALLEL, [Line(_), Line(_)]) => SketchRelation::Parallel { a, b },
+        (PERPENDICULAR, [Line(_), Line(_)]) => SketchRelation::Perpendicular { a, b },
+        (HORIZONTAL, [Line(_), Line(_)]) => SketchRelation::Horizontal {
             a: beside(operands, PrincipalEntity::XAxis)?,
             b: None,
         },
-        (VERTICAL, [Line, Line]) => SketchRelation::Vertical {
+        (VERTICAL, [Line(_), Line(_)]) => SketchRelation::Vertical {
             a: beside(operands, PrincipalEntity::YAxis)?,
             b: None,
         },
-        (MIDPOINT, [Point, Line]) => midpoint(first, second)?,
-        (MIDPOINT, [Line, Point]) => midpoint(second, first)?,
-        (ANGLE, [Line, Line]) => SketchRelation::Angle {
+        (MIDPOINT, [Point, Line(_)]) => midpoint(first, second)?,
+        (MIDPOINT, [Line(_), Point]) => midpoint(second, first)?,
+        (ANGLE, [Line(_), Line(_)]) => SketchRelation::Angle {
             between: AngleOperands::Between([a, b]),
-            sector: None,
+            sector,
             value: Dimension::Literal(Angle::new(degrees_to_radians(value?))?),
         },
-        (DISTANCE, [Point | Line, Point | Line]) => SketchRelation::Distance {
+        (DISTANCE, [Point | Line(_), Point | Line(_)]) => SketchRelation::Distance {
             a,
             b,
             along: Some(DistanceAxis::Aligned),
             doubled: None,
             value: length()?,
         },
-        (DISTANCE, [Point, Point, Line]) => SketchRelation::Distance {
+        (DISTANCE, [Point, Point, Line(_)]) => SketchRelation::Distance {
             a,
             b,
             along: Some(DistanceAxis::Along(operands.get(2)?.operand())),
             doubled: None,
             value: length()?,
         },
-        (SYMMETRIC, [Point, Point, Line] | [Line, Line, Line] | [Circle, Circle, Line]) => {
-            SketchRelation::Symmetric {
-                a,
-                b,
-                about: operands.get(2)?.operand(),
-            }
-        }
-        (EQUIDISTANT, [Point, Point, Point] | [Line, Line, Point]) => {
+        (
+            SYMMETRIC,
+            [Point, Point, Line(_)] | [Line(_), Line(_), Line(_)] | [Circle, Circle, Line(_)],
+        ) => SketchRelation::Symmetric {
+            a,
+            b,
+            about: operands.get(2)?.operand(),
+        },
+        (EQUIDISTANT, [Point, Point, Point] | [Line(_), Line(_), Point]) => {
             let from = operands.get(2)?.operand();
             SketchRelation::EqualDistance {
                 first: [a, from.clone()],

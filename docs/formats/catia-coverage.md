@@ -404,13 +404,17 @@ current levels require those matrices and representative fixtures.
   of `catia.md` §7.3. An expression with `round`, a measure of geometry, a text
   function, or a method transfers as its source text with its resolved inputs.
 - A compact entity definition that selects `PRTSketch` and then `Sketch`
-  transfers one sketch. The sketch's native record is the entity's design
+  transfers one sketch, taking its name from a nonblank `MMAlias` text
+  property. The sketch's native record is the entity's design
   object, or the paired object record when the graph holds none. The
   `_FtrList` list of the paired object record is the roster. The `DataBloc`
   property of the record that `AbsoluteAxis` selects places the sketch. A
   roster `2DPoint`, `2DCstPoint`, `2DLine`, `2DCircle`, `2DEllipse`, or
   `2DPolyline` whose `DataBloc` holds the scalars of its class transfers one
-  sketch entity in sketch coordinates. A `2DSplineCurve` whose bounds span its
+  sketch entity in sketch coordinates. Line `StartPoint` and `EndPoint` fields
+  and circle, arc, and ellipse `Center` fields assign start, end, and center
+  defining roles to transferred sketch points whose positions agree within the
+  document linear tolerance. A `2DSplineCurve` whose bounds span its
   control points transfers one native form with those points as its ordered
   fit points and no curve, and reports
   `design.sketch-spline-conditions-unread`. Any other `2D` class except an
@@ -419,18 +423,27 @@ current levels require those matrices and representative fixtures.
   selects its support transfers in the same way. An element of a set of
   projected elements transfers as a derived entity with its operation, its
   source, and its stored curve; the operation of an offset stays native. A
-  compact `ConstraintDYS` record
-  of the roster transfers one coincident, collinear, concentric, tangent,
-  parallel, perpendicular, symmetric, equal-distance, horizontal, vertical,
-  or midpoint constraint, or one distance, length, angle, or radius with its
-  stored value, whether `ftype` uses an entity name or the stated prefixed
-  name. `catia.md` §7.3 states the types and their operands. The
-  operands are transferred points, lines, circles, and arcs of the roster and
+  compact `ConstraintDYS` record of the roster transfers one fixed (reporting
+  `design.sketch-fixed-assumed`), coincident, collinear, concentric (with equal
+  keyed with `/equal` for two circles, and point-at-center using the standing
+  `Center` point, the sketch origin, or a minted `:center` point, omitting
+  self-coincidence), tangent (including ellipse and line), parallel,
+  perpendicular, symmetric, equal-distance, horizontal, vertical, or midpoint
+  constraint, or one aligned or directed distance (including line length as the
+  aligned distance between its standing or minted end points), angle (with its
+  directed sector from `CstAttr_Orientation` and `CstAttr_Side`), circle
+  radius, or ellipse major or minor radius, whether `ftype` uses an entity name
+  or the stated prefixed name. Each transferred dimensional constraint binds its
+  `values` parameter when present in the same scope with the matching quantity
+  kind and value, and marks a bound literal parameter driven when `mode_integer`
+  is `2`. `catia.md` §7.3 states the types and their operands. The
+  operands are transferred points, lines, circles, arcs, and ellipses of the roster and
   of its projected elements,
   and the axes that the `SketchSupport` lists. Any other compact constraint
   stays native, and the sketch reports `design.sketch-constraints-unstated`.
   The first octet of the `MngFlgs` property states the construction and axis
-  marks of a curve.
+  marks of a curve, and `CurrentCenterLine` also marks its line as a
+  centerline.
 - A body, a set, and a feature transfer with the display name of their record
   (`catia.md` §7.3.2). A body transfers with the visibility that the scene tree
   or its `VPGlobal` value states (`catia.md` §3.6 and §7.4).

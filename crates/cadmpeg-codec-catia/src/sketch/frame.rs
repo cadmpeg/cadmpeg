@@ -16,6 +16,7 @@ pub(super) fn transfer(
 ) {
     for sketch in feature_transfer.sketches_mut() {
         if let Some(record) = records.sketch(sketch) {
+            sketch.name = record.alias().map(str::to_owned);
             sketch.frame = records
                 .named
                 .target(record, "AbsoluteAxis")

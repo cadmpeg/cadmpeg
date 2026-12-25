@@ -15,7 +15,7 @@ use cadmpeg_ir::design::ids::{FeatureId, SketchId};
 use cadmpeg_ir::design::ops::body::{Template, TemplateInstance};
 use cadmpeg_ir::design::ops::sketch::{
     DefiningRole, Derivation, EntityDefinition, EntityForm, EntityRole, Planar, Sketch,
-    SketchConstraint, SketchEntity,
+    SketchConstraint, SketchEntity, SketchRelation,
 };
 use cadmpeg_ir::design::options::NativeOptions;
 use cadmpeg_ir::design::refs::Member;
@@ -418,6 +418,8 @@ struct Charges {
     constraints: Vec<String>,
     /// Solid features stated as suppressed via `Activity` false and bypass.
     suppressed: Vec<String>,
+    /// Type 32 constraints stated as `Fixed` without a confirming statement.
+    fixed_constraints: Vec<String>,
 }
 
 impl Charges {
@@ -462,6 +464,11 @@ impl Charges {
                 self.suppressed,
                 CatiaLossCode::DesignSuppressionAssumed,
                 "solid feature(s) are stated as suppressed from Activity=false and a ResultOUT pass-through (DI-23)",
+            ),
+            (
+                self.fixed_constraints,
+                CatiaLossCode::DesignSketchFixedAssumed,
+                "sketch constraint(s) of type 32 are stated as Fixed without a second statement in the file confirming the lock",
             ),
         ] {
             if !records.is_empty() {
@@ -756,6 +763,7 @@ impl Statements<'_, '_, '_> {
                 &curve.native_ref,
                 EntityDefinition::Free(curve.curve.clone()),
                 (curve.construction, curve.centerline),
+                curve.roles.as_slice(),
             )
         });
         let splines = record.splines.iter().map(|spline| {
@@ -769,6 +777,7 @@ impl Statements<'_, '_, '_> {
                     solved: None,
                 },
                 (None, None),
+                &[][..],
             )
         });
         let mut projections = Vec::with_capacity(record.projections.len());
@@ -795,18 +804,21 @@ impl Statements<'_, '_, '_> {
                     solved: element.curve.clone(),
                 },
                 (element.construction, element.centerline),
+                element.roles.as_slice(),
             ));
         }
-        for (id, native_ref, definition, (construction, centerline)) in
+        for (id, native_ref, definition, (construction, centerline), stored_roles) in
             free.chain(splines).chain(projections)
         {
             self.ctx
                 .charge_entities(1, "project a CATIA sketch entity")?;
+            let mut roles = fit_roles.remove(id).unwrap_or_default();
+            roles.extend(stored_roles.iter().cloned());
             self.sketch_entities.push(SketchEntity {
                 id: id.clone(),
                 sketch: record.id.clone(),
                 definition,
-                roles: fit_roles.remove(id).unwrap_or_default(),
+                roles,
                 construction,
                 centerline,
                 native: None,
@@ -815,10 +827,10 @@ impl Statements<'_, '_, '_> {
                 native_ref: native_record_id(native_ref.clone()),
             });
         }
-        for end in &record.line_ends {
+        for point in &record.minted_points {
             self.ctx
                 .charge_entities(1, "project a CATIA sketch entity")?;
-            self.sketch_entities.push(end.clone());
+            self.sketch_entities.push(point.clone());
         }
         self.charges.splines.extend(
             record
@@ -833,6 +845,11 @@ impl Statements<'_, '_, '_> {
         {
             self.ctx
                 .charge_entities(1, "project a CATIA sketch constraint")?;
+            if matches!(constraint.relation, SketchRelation::Fixed { .. }) {
+                self.charges
+                    .fixed_constraints
+                    .push(constraint.id.as_str().to_owned());
+            }
             self.constraints.push(sketches::constraint(constraint));
         }
         Ok(())
