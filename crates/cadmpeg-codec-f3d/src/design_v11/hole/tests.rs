@@ -650,10 +650,11 @@ fn a_point_record_on_an_edge_states_the_edge_and_the_place_on_it() {
 /// f3d.md: the Hole enters at the carrier position, and the axis of the edge
 /// goes through it.
 #[test]
-fn an_edge_center_behind_the_face_states_the_axis_of_its_edge() {
-    for (height, relation, assumed) in [
-        (3.0, Relation::Center, false),
-        (2.5, Relation::AxisOf, true),
+fn an_edge_center_off_the_face_states_the_axis_of_its_edge() {
+    for (height, relation) in [
+        (3.0, Relation::Center),
+        (2.5, Relation::AxisOf),
+        (3.5, Relation::AxisOf),
     ] {
         let mut document = edge_document(5, None);
         let DesignScopePayloadMut::Hole(slot) =
@@ -665,10 +666,6 @@ fn an_edge_center_behind_the_face_states_the_axis_of_its_edge() {
             crate::test_support::reals([1.0, 2.0, height]);
         let stated = document.stated();
         assert!(stated.complete());
-        assert_eq!(
-            stated.noted(F3dLossCode::HoleEntryOnEdgeAxisAssumed),
-            assumed
-        );
         let HolePositions::Placed(points) = &hole(&stated).positions else {
             panic!("expected a placed point")
         };

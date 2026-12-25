@@ -290,10 +290,6 @@ fn edge_places(
             let relation = if point.is_some_and(|point| point.enters_at(location)) {
                 Relation::Center
             } else {
-                source.assume(
-                    F3dLossCode::HoleEntryOnEdgeAxisAssumed,
-                    "its position is read as the point where the axis of its edge meets its face, because the center of the edge does not lie on the face (DR-220)",
-                );
                 Relation::AxisOf
             };
             inputs.push(input(picks, Some((Subject::Whole, relation))));

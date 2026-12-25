@@ -1265,11 +1265,12 @@ mod tests {
     }
 
     #[test]
-    fn a_face_point_carrier_enters_on_the_axis_of_an_edge_behind_its_face() {
+    fn a_face_point_carrier_enters_on_the_axis_of_an_edge_off_its_face() {
         // The carrier normal is +z and its plane is z = 2.
         const BEHIND: [f64; 3] = [1.0, 1.5, 1.9];
-        for face in [A, B] {
-            for points in [[(17, face), (5, BEHIND)], [(5, BEHIND), (17, face)]] {
+        const IN_FRONT: [f64; 3] = [1.0, 1.5, 2.4];
+        for (face, edge) in [(A, BEHIND), (B, BEHIND), (A, IN_FRONT), (B, IN_FRONT)] {
+            for points in [[(17, face), (5, edge)], [(5, edge), (17, face)]] {
                 let hole = carrier(19, A, &points);
                 assert_eq!(entry_points(&hole), Some(vec![A]));
                 for location in &hole.locations {
