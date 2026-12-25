@@ -13,6 +13,7 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{BodyId, EdgeId, FaceId};
 use cadmpeg_ir::index::FastBuildHasher;
 
+use super::chamfer_side::EdgeUses;
 use super::feature::ReadFeature;
 use super::operand::{ReadEdges, Resolvable};
 use super::PropertyRecord;
@@ -121,10 +122,21 @@ pub(crate) fn resolve_operation_selections(
         edges,
         outputs: &outputs,
     };
-    for feature in read {
+    for feature in read.iter_mut() {
         for selection in feature.operation.selections() {
             resolver.resolve(selection);
         }
+    }
+    let mut uneven = read
+        .iter_mut()
+        .flat_map(|feature| feature.operation.uneven_edges())
+        .peekable();
+    if uneven.peek().is_none() {
+        return;
+    }
+    let uses = EdgeUses::new(&ir.geometry, occurrences);
+    for (edges, against) in uneven {
+        *against = resolver.against(edges, &uses);
     }
 }
 
@@ -152,7 +164,7 @@ struct Resolver<'a> {
     outputs: &'a dyn Fn(&str) -> Option<Vec<BodyId>>,
 }
 
-impl Resolver<'_> {
+impl<'a> Resolver<'a> {
     /// Resolves one selection, where it names current entities.
     fn resolve(&self, selection: Resolvable<'_>) {
         match selection {
@@ -220,8 +232,21 @@ impl Resolver<'_> {
         indexed_name: &'static str,
         entities: &FastMap<&str, &T>,
     ) -> Option<Vec<T>> {
+        self.subelements(property, indexed_name)?
+            .into_iter()
+            .map(|(shape, index)| self.entity(shape, indexed_name, index, entities))
+            .collect()
+    }
+
+    /// The shape and the index of each sub-element that selection property
+    /// `property` names.
+    fn subelements(
+        &self,
+        property: &str,
+        indexed_name: &'static str,
+    ) -> Option<Vec<(&'a PropertyRecord, usize)>> {
         let selection = self.by_id.get(property)?;
-        let mut ids = Vec::new();
+        let mut named = Vec::new();
         for link in selection.links() {
             let link = link.as_ref()?;
             let object = link.object()?;
@@ -231,19 +256,32 @@ impl Resolver<'_> {
             {
                 return None;
             }
-            let shape = self.shapes.get(object)?;
+            let shape = *self.shapes.get(object)?;
             for subelement in link.subelements() {
                 // A mapped name ends with its indexed name after the last `.`.
                 let indexed = subelement.rsplit('.').next()?;
                 let index = indexed.strip_prefix(indexed_name)?.parse::<usize>().ok()?;
-                ids.push(self.entity(shape, indexed_name, index, entities)?);
+                named.push((shape, index));
             }
         }
-        (!ids.is_empty()).then_some(ids)
+        (!named.is_empty()).then_some(named)
     }
 
     /// The edges a Part treatment numbers on the object its `Base` links.
     fn numbered(&self, base: &str, numbers: &[i32]) -> Option<Vec<EdgeId>> {
+        self.numbered_subelements(base, numbers)?
+            .into_iter()
+            .map(|(shape, index)| self.entity(shape, "Edge", index, &self.edges))
+            .collect()
+    }
+
+    /// The shape and the index of each edge a Part treatment numbers on the
+    /// object its `Base` links.
+    fn numbered_subelements(
+        &self,
+        base: &str,
+        numbers: &[i32],
+    ) -> Option<Vec<(&'a PropertyRecord, usize)>> {
         let distinct = numbers.iter().collect::<BTreeSet<_>>();
         if numbers.is_empty()
             || distinct.len() != numbers.len()
@@ -269,7 +307,25 @@ impl Resolver<'_> {
         let shape = self.unique.get(&(target, "Shape")).copied().flatten()?;
         numbers
             .iter()
-            .map(|number| self.entity(shape, "Edge", usize::try_from(*number).ok()?, &self.edges))
+            .map(|number| Some((shape, usize::try_from(*number).ok()?)))
+            .collect()
+    }
+
+    /// Whether the first face of each edge of `edges` goes along the edge
+    /// against the edge's own direction. The shape can be an intermediate one:
+    /// the result names no entity of it.
+    fn against(&self, edges: &ReadEdges, uses: &EdgeUses<'_>) -> Option<Vec<bool>> {
+        let ReadEdges::Named { base, numbers, .. } = edges else {
+            return None;
+        };
+        let numbered = || self.numbered_subelements(&base.property, &numbers.as_ref()?.1);
+        self.subelements(&base.property, "Edge")
+            .or_else(numbered)?
+            .into_iter()
+            .map(|(shape, index)| {
+                let edge = (*self.occurrences.get(&(shape.id.as_str(), "Edge", index))?)?;
+                uses.first_face_is_against(&shape.id, edge)
+            })
             .collect()
     }
 

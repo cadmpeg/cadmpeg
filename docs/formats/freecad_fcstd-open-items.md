@@ -204,13 +204,51 @@ that identify the side of the travel.
 
 **Note.** Where both paths store the same expression text, the parameter takes it. Where the texts differ, the neutral projection reports a conflict and retains both native records. No sketch under `corpus/` stores both paths for one constraint.
 
-## EX-4065. Expression dependencies lacking source reference tokens
+## EX-02. Evaluation of formula functions and operators with no stored result
 
-**Question.** How should parameter dependencies resolve when an `ExpressionEngine` formula references a property (such as a `VarSet` member) without a matching source reference token?
+**Question.** Does each formula function and operator give the value that its neutral form gives, at every operand?
 
-**Known.** `crates/cadmpeg-codec-freecad/src/design/v11/parameters.rs:1242` keeps the source text, drops the structured dependency link, and emits `fcstd/parameter.dependency-dropped`.
+**Known.** Bound properties store the results of `+`, `-`, `*`, `/`, a sign, parentheses, `pi`, and `atan`, which the neutral forms give. The neutral forms of the other functions, `^`, the comparisons, and `? :` follow CADIR §5.13. The decoder tests each bound expression against the stored value.
 
-**Need.** A saved document with expressions referencing `VarSet` or dynamic properties, showing how FreeCAD stores the object and property target tokens in the expression tree.
+**Need.** A saved document that binds a property to each other function, to `^`, to each comparison, and to `? :`, with a negative operand, an operand halfway between two integers for `round`, and an operand with a unit for each rounding function.
+
+**Conflict.** None.
+
+**Note.** `==` and `!=` are exact in the neutral form. A stored result of two numbers that differ by a rounding error shows whether the source's comparison is exact.
+
+## EX-03. Formula constructs that stay source text
+
+**Question.** Which neutral expression has the value of `%`, `mod`, `count`, `stddev`, an aggregate of a range, and a comparison of a quantity with a plain number?
+
+**Known.** The grammar reads each construct, and the kind of its result is known. The sign of a remainder with a negative operand, the cells that an aggregate passes over, and the unit in which a plain number compares with a quantity have no stored result.
+
+**Need.** A saved document that binds a property to each construct, with each sign of the operands of `%` and `mod`, with an empty cell and a text cell in the range, and with a length and an angle against a plain number.
+
+**Conflict.** None.
+
+**Note.** Such an expression keeps the source's text and each reference that has a parameter.
+
+## EX-05. Configuration tables
+
+**Question.** Which cells does a configuration table bind for each row, and which stored values does each row give?
+
+**Known.** A configuration table is a dynamic `App::PropertyEnumeration` of a Body whose `.Enum` path is bound to a range of a sheet. The rows and columns that the sheet's cells read have no example. The decoder keeps the property and the binding native and emits `parameter.configuration-table-not-transferred`.
+
+**Need.** A document with a configuration table of at least two rows and two driven columns, saved once with each row active. The files must hold the enumeration, the `.Enum` binding, the bindings of the sheet's cells to the selected row, and a feature dimension that reads each column.
+
+**Conflict.** None.
+
+**Note.** CADIR §5.14 states an independent table selector as a parameter, and each value that it drives as an `if` expression.
+
+## EX-4065. References of a formula with no parameter
+
+**Question.** Which record holds the value of a formula reference to a `VarSet` member, an indexed constraint, a component of a vector property, or a property of another document?
+
+**Known.** The formula text states the reference. The decoder keeps the text, drops the dependency, and emits `parameter.dependency-dropped` with the reference and the reason. `Constraints[i]` occurs as the target path of a binding. The formula form of each of these references has no example.
+
+**Need.** A saved document with an `App::VarSet` that has a length, an angle, an integer, and a Boolean property, and one bound feature property for each of them. Formulas that read `Sketch.Constraints[0]`, `.x` of a vector property, and `Document#Object.Property`, with the second document. Each file must hold the stored result.
+
+**Conflict.** None.
 
 ## EX-4065A. Sketch constraints at positions that a curve does not store
 
@@ -232,7 +270,7 @@ that identify the side of the travel.
 
 **Question.** Which bits of the external geometry flags mark defining, frozen, detached, and missing geometry, and which carriers does a link to an edge, a vertex, a face, or another sketch store?
 
-**Known.** The decoder reads bit 0 as defining, bit 1 as frozen, and bit 3 as missing. It keeps each stored carrier with its link, and one link can own several carriers. No sketch under `corpus/` stores external geometry past the two axes, so no stored file confirms the bits or the carriers.
+**Known.** The decoder reads bit 0 as defining, bit 1 as frozen, and bit 3 as missing. It keeps the number where another bit is set. It keeps each stored carrier with its link, and one link can own several carriers. No sketch under `corpus/` stores external geometry past the two axes, so no stored file confirms the bits or the carriers.
 
 **Need.** Saved sketches with external geometry to an edge, a vertex, a face, and another sketch, and one sketch for each flag.
 
@@ -240,7 +278,7 @@ that identify the side of the travel.
 
 **Question.** Which points and curves does a perpendicular constraint at one point of two curves, a tangent constraint at a spline knot, or an angle at a point of two curves hold?
 
-**Known.** A perpendicular constraint between the ends of a line and an arc holds the ends together and puts the line through the arc center. The other forms stay native with `fcstd/design.sketch-relation-native`. A refraction constraint stays the native relation `fcstd:snells_law` with its three operands and its ratio, because no typed relation states a ratio of refractive indices.
+**Known.** A perpendicular constraint between the ends of a line and an arc holds the ends together and puts the line through the arc center. The other forms, and an angle between curves that are not lines, stay native with `fcstd/design.sketch-relation-native`. A refraction constraint stays the native relation `fcstd:snells_law` with its three operands and its ratio, because no typed relation states a ratio of refractive indices.
 
 **Need.** Saved sketches with each form, solved, with three operands where the form has them.
 
@@ -337,6 +375,20 @@ its linked files, at solved positions.
 
 **Note.** These joints remain native and emit `fcstd/feature.joint-distance-unresolved`. The type is in
 the linked file, which the decoder does not open (`freecad_fcstd-coverage.md`).
+
+---
+
+## CL-4800. Draft clone with a scale, with several sources, or with a fused result
+
+**Question.** Which neutral operation states a Draft clone whose `Scale` is not 1, whose `Objects` links more than one object, or whose `Fuse` or `ForceCompound` is true?
+
+**Known.** In `draft_clones.FCStd`, the clone with `Scale` (2, 1, 1) is twice as long as its source along the source's own X axis, and the clone of two objects is a compound of both. The clone of one object with a `Scale` of 1 is that object at the placement of the clone.
+
+**Need.** Saved clones with `Fuse` and `ForceCompound` true, and one of several sources that have placements of their own and a `Scale`.
+
+**Conflict.** None.
+
+**Note.** These clones remain native and emit `fcstd/feature.clone-not-transferred`.
 
 ---
 

@@ -96,6 +96,7 @@ fn walk_of(parameters: Vec<ParameterRecord>, marks: Vec<MarkOwner>) -> Walk {
         jumped: false,
         native_body_lists: Vec::new(),
         hole_scopes: Vec::new(),
+        hole_targets: Vec::new(),
         cabinet_tails: Vec::new(),
         block_flags: Vec::new(),
         scale_tails: Vec::new(),

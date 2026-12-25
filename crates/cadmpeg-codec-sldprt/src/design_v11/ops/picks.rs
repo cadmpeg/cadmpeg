@@ -3,12 +3,15 @@
 
 use std::collections::BTreeSet;
 
+use cadmpeg_core::decode::View;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::construction::{
     Construction, ConstructionInput, ConstructionKind, InputReference, InputRole, Relation, Subject,
 };
 use cadmpeg_ir::design::ids::{FeatureId, SketchId};
-use cadmpeg_ir::design::names::{NameKind, NativeName, NativeNameValue, TopoName};
+use cadmpeg_ir::design::names::{
+    CodecName, GenerationRole, Generator, NameKind, NativeName, NativeNameValue, TopoName,
+};
 use cadmpeg_ir::design::ops::sketch::{EntityDefinition, PlanarCurve};
 use cadmpeg_ir::design::refs::ConfigurationRef;
 use cadmpeg_ir::design::selection::{
@@ -20,10 +23,9 @@ use cadmpeg_ir::math::{Point2, Point3, Vector3};
 
 use super::super::names::native;
 use super::super::read::selections::Stored;
-use super::super::sketch::pick;
 use super::Reader;
 use crate::carchive::reader::{
-    ComponentPath, ForeignEntity, ForeignVertex, WalkedEntity, WalkedLine,
+    ComponentPath, ForeignEntity, ForeignVertex, WalkedEntity, WalkedFaceHop, WalkedLine,
 };
 use crate::classification::{classify, FeatureClass};
 use crate::records;
@@ -61,7 +63,7 @@ impl<'a> Reader<'a> {
             }
             let target = bounded_edge(edge.hops, |list| self.name(list))
                 .map_or(PickTarget::Native { within: None }, PickTarget::Entity);
-            let mut picked = pick(target);
+            let mut picked = Picked::new(target);
             picked.native = Some(native(&edge.hops.concat()));
             Some(picked)
         });
@@ -75,14 +77,14 @@ impl<'a> Reader<'a> {
     /// The pick of `edge` by the names of its faces.
     pub(super) fn bounded(&self, edge: &Stored<'_>) -> Option<Picked> {
         let name = bounded_edge(edge.hops, |list| self.name(list))?;
-        let mut picked = pick(PickTarget::Entity(name));
+        let mut picked = Picked::new(PickTarget::Entity(name));
         picked.native = Some(native(&edge.hops.concat()));
         Some(picked)
     }
 
     /// The pick of the face of `list` by its name.
     pub(super) fn named_face(&self, list: &[u32]) -> Option<Picked> {
-        let mut picked = pick(PickTarget::Entity(self.name(list)?));
+        let mut picked = Picked::new(PickTarget::Entity(self.name(list)?));
         picked.native = Some(native(list));
         Some(picked)
     }
@@ -109,7 +111,7 @@ impl<'a> Reader<'a> {
                     Some(FeatureClass::ReferencePlane | FeatureClass::ReferenceAxis)
                 )
                 .then(|| {
-                    pick(PickTarget::Datum {
+                    Picked::new(PickTarget::Datum {
                         feature: feature.clone(),
                         part: None,
                     })
@@ -120,12 +122,12 @@ impl<'a> Reader<'a> {
             WalkedEntity::SketchPoint { .. } => return None,
             WalkedEntity::Sketch(source) => {
                 let (record, _) = self.preceding(*source)?;
-                return Some(pick(PickTarget::Sketch(self.sketch_of(&record.id)?)));
+                return Some(Picked::new(PickTarget::Sketch(self.sketch_of(&record.id)?)));
             }
             WalkedEntity::Body(list) => {
                 let list = list.as_ref()?;
                 let (_, feature) = self.preceding(*list.get(1)?)?;
-                let mut picked = pick(PickTarget::Entity(TopoName::Generated {
+                let mut picked = Picked::new(PickTarget::Entity(TopoName::Generated {
                     kind: NameKind::Body,
                     feature: feature.clone(),
                     role: None,
@@ -136,6 +138,24 @@ impl<'a> Reader<'a> {
                 return Some(picked);
             }
             WalkedEntity::Edge(lists) => (bounded_edge(lists, |list| self.name(list))?, lists),
+            WalkedEntity::Identity(hop) => {
+                let mut picked = Picked::new(PickTarget::Entity(self.identity_name(hop)?));
+                let stored = NonBlankString::new(identity_text(hop))?;
+                picked.native = Some(NativeName {
+                    codec: cadmpeg_ir::codec_id!("sldprt"),
+                    value: NativeNameValue::Text(stored),
+                });
+                return Some(picked);
+            }
+            WalkedEntity::Beside(hops) => {
+                let mut picked = Picked::new(PickTarget::Entity(self.between_faces(hops)?));
+                let texts = hops.iter().map(identity_text).collect::<Vec<_>>();
+                picked.native = Some(NativeName {
+                    codec: cadmpeg_ir::codec_id!("sldprt"),
+                    value: NativeNameValue::Text(NonBlankString::new(texts.join(";"))?),
+                });
+                return Some(picked);
+            }
             WalkedEntity::Vertex(lists) => {
                 let names = lists.iter().map(|list| self.name(list));
                 let faces = names.collect::<Option<BTreeSet<_>>>()?;
@@ -145,9 +165,45 @@ impl<'a> Reader<'a> {
                 (TopoName::Meeting { faces, index: None }, lists)
             }
         };
-        let mut picked = pick(PickTarget::Entity(name));
+        let mut picked = Picked::new(PickTarget::Entity(name));
         picked.native = Some(native(&native_lists.concat()));
         Some(picked)
+    }
+
+    /// The name of the edge between the faces of the first two of `hops`. The rest name its ends:
+    /// a face there is stated where it has a name, and an edge is not.
+    fn between_faces(&self, hops: &[WalkedFaceHop]) -> Option<TopoName> {
+        let (sides, ends) = hops.split_at_checked(2)?;
+        let sides = sides.iter().map(|hop| self.identity_name(hop));
+        let ends = ends.iter().filter(|hop| !hop.names_edge());
+        Some(TopoName::Bounded {
+            faces: sides.collect::<Option<_>>()?,
+            ends: ends.filter_map(|hop| self.identity_name(hop)).collect(),
+            index: None,
+        })
+    }
+
+    /// The name of the edge or the face of the identity `hop`: an entity that its feature
+    /// generates, by the class of the hop and its first word, from the entity of the hop that it
+    /// wraps. `None` where a feature of the identity does not precede this one.
+    fn identity_name(&self, hop: &WalkedFaceHop) -> Option<TopoName> {
+        let edge = hop.names_edge();
+        if !edge && !hop.unlisted() {
+            return self.name(&hop.list()?);
+        }
+        let (_, feature) = self.preceding(hop.fid)?;
+        let generator = match &hop.wraps {
+            Some((inner, _)) => Some(Generator::Entity(Box::new(self.identity_name(inner)?))),
+            None => None,
+        };
+        Some(TopoName::Generated {
+            kind: if edge { NameKind::Edge } else { NameKind::Face },
+            feature: feature.clone(),
+            role: CodecName::new(&cadmpeg_ir::codec_id!("sldprt"), &hop.class)
+                .map(GenerationRole::Other),
+            generator,
+            index: identity_words(hop).first().copied(),
+        })
     }
 
     /// The selection of the bodies that the object of the record names.
@@ -172,7 +228,10 @@ impl<'a> Reader<'a> {
         Some((target, tools))
     }
 
-    fn body_picks<O: MemberOrder>(&mut self, bodies: &[&Vec<u32>]) -> Option<Selection<O>> {
+    pub(super) fn body_picks<O: MemberOrder>(
+        &mut self,
+        bodies: &[&Vec<u32>],
+    ) -> Option<Selection<O>> {
         let picks = bodies
             .iter()
             .map(|list| self.entity(&WalkedEntity::Body(Some((*list).clone()))));
@@ -230,7 +289,7 @@ impl<'a> Reader<'a> {
                 )
         });
         let line = lines.next().filter(|_| lines.next().is_none())?;
-        Some(pick(PickTarget::SketchEntity(line.id.clone())))
+        Some(Picked::new(PickTarget::SketchEntity(line.id.clone())))
     }
 
     /// The pick of the one point of the sketch whose feature has the number
@@ -248,7 +307,7 @@ impl<'a> Reader<'a> {
                 )
         });
         let point = points.next().filter(|_| points.next().is_none())?;
-        Some(pick(PickTarget::SketchEntity(point.id.clone())))
+        Some(Picked::new(PickTarget::SketchEntity(point.id.clone())))
     }
 
     /// The picks of `faces`: each by its name, else by its path in the result
@@ -276,7 +335,7 @@ impl<'a> Reader<'a> {
             .map_or(PickTarget::Native { within: None }, |faces| {
                 PickTarget::Entity(TopoName::Meeting { faces, index: None })
             });
-        let mut picked = pick(target);
+        let mut picked = Picked::new(target);
         picked.native = Some(native(&faces.concat()));
         let picks = named(std::iter::once(Some(picked)))?;
         Some(self.selection(picks))
@@ -339,7 +398,7 @@ impl<'a> Reader<'a> {
             .as_deref()
             .filter(|own| own.assembly == target.assembly)
             .and_then(path);
-        let mut picked = pick(PickTarget::Native { within: None });
+        let mut picked = Picked::new(PickTarget::Native { within: None });
         picked.native = Some(name);
         picked.context = Some(PickContext::InContext {
             assembly: DefinitionRef {
@@ -389,7 +448,7 @@ impl<'a> Reader<'a> {
     pub(super) fn picked<O: MemberOrder>(target: PickTarget) -> Selection<O> {
         Selection {
             at: Anchor::Input,
-            picks: Members::new(vec![pick(target)]).map_or(Picks::Unread, Picks::Named),
+            picks: Members::new(vec![Picked::new(target)]).map_or(Picks::Unread, Picks::Named),
             native: None,
         }
     }
@@ -493,12 +552,38 @@ impl<'a> Reader<'a> {
 
 /// The pick whose native name is the text `name` in the result of `within`.
 pub(super) fn text(name: &str, within: Option<NativeOwner>) -> Option<Picked> {
-    let mut picked = pick(PickTarget::Native { within });
+    let mut picked = Picked::new(PickTarget::Native { within });
     picked.native = Some(NativeName {
         codec: cadmpeg_ir::codec_id!("sldprt"),
         value: NativeNameValue::Text(NonBlankString::new(name)?),
     });
     Some(picked)
+}
+
+/// The words of the identity `hop` after its feature, or after the hop that it
+/// wraps.
+fn identity_words(hop: &WalkedFaceHop) -> Vec<u32> {
+    match &hop.wraps {
+        Some((_, words)) => words.clone(),
+        None => (0..hop.own.len() / 4)
+            .filter_map(|index| View::u32_le_at(&hop.own, 4 * index))
+            .collect(),
+    }
+}
+
+/// The classes and the words of the identity `hop`, from the outermost hop to
+/// the innermost: the native text of its pick.
+fn identity_text(hop: &WalkedFaceHop) -> String {
+    let mut parts = vec!["sldprt:identity".to_owned()];
+    let mut next = Some(hop);
+    while let Some(hop) = next {
+        let words = identity_words(hop).into_iter();
+        let words = [hop.fid, hop.ts].into_iter().chain(words);
+        let words = words.map(|word| word.to_string()).collect::<Vec<_>>();
+        parts.push(format!("{}={}", hop.class, words.join(",")));
+        next = hop.wraps.as_ref().map(|(inner, _)| &**inner);
+    }
+    parts.join(":")
 }
 
 /// The construction through `reference`, whose role is `role`.
@@ -663,6 +748,28 @@ mod tests {
     }
     use cadmpeg_ir::design::ids::FeatureId;
     use cadmpeg_ir::design::names::NameKind;
+
+    #[test]
+    fn the_text_of_an_identity_holds_each_hop_and_its_words() {
+        let hop = |class: &str, fid, own: &[u32], wraps| WalkedFaceHop {
+            class: class.to_owned(),
+            fid,
+            ts: 7,
+            own: own.iter().flat_map(|word| word.to_le_bytes()).collect(),
+            wraps,
+        };
+        let top = hop("moTopEdgeIdRep_c", 61, &[2], None);
+        let derived = hop(
+            "moDerivedEdgeIdRep_c",
+            90,
+            &[],
+            Some((Box::new(top), vec![4])),
+        );
+        assert_eq!(
+            identity_text(&derived),
+            "sldprt:identity:moDerivedEdgeIdRep_c=90,7,4:moTopEdgeIdRep_c=61,7,2"
+        );
+    }
 
     #[test]
     fn an_edge_that_a_record_repeats_is_one_edge() {

@@ -174,7 +174,11 @@ impl<'t> BodyClosures<'t> {
     /// Visit every entity of the topological closure of each of `bodies`,
     /// one body after another. `None` when the closure reads a relation or
     /// carrier the topology lacks.
-    pub(super) fn walk(&mut self, bodies: &[i64], mut reach: impl FnMut(i64, i64)) -> Option<()> {
+    pub(super) fn walk(
+        &mut self,
+        bodies: &crate::history_records::PagedSlots,
+        mut reach: impl FnMut(i64, i64),
+    ) -> Option<()> {
         let Self {
             body_regions,
             region_shells,
@@ -467,7 +471,7 @@ impl EntityBodyCache {
         if !complete {
             return cache;
         }
-        let seed_rel = |rows: &[AsmHistoricalRelation],
+        let seed_rel = |rows: &crate::history_records::SharedVec<AsmHistoricalRelation>,
                         fw: &mut FastMap<i64, Vec<i64>>,
                         rev: &mut FastMap<i64, Vec<i64>>| {
             fw.reserve(rows.len());
@@ -968,18 +972,18 @@ mod tests {
     #[test]
     fn entity_body_cache_matches_bodies_touching_across_transitions_and_incomplete_fallback() {
         let mut t0 = AsmHistoricalTopology {
-            bodies: vec![101],
-            regions: vec![102],
-            shells: vec![103],
-            faces: vec![104],
-            loops: vec![105],
-            coedges: vec![106],
-            edges: vec![107],
-            vertices: vec![108],
-            surfaces: vec![109],
-            points: vec![110],
-            curves: vec![700],
-            pcurves: vec![800],
+            bodies: vec![101].into(),
+            regions: vec![102].into(),
+            shells: vec![103].into(),
+            faces: vec![104].into(),
+            loops: vec![105].into(),
+            coedges: vec![106].into(),
+            edges: vec![107].into(),
+            vertices: vec![108].into(),
+            surfaces: vec![109].into(),
+            points: vec![110].into(),
+            curves: vec![700].into(),
+            pcurves: vec![800].into(),
             body_regions: vec![AsmHistoricalRelation {
                 owner_ref: 101,
                 member_refs: vec![102],

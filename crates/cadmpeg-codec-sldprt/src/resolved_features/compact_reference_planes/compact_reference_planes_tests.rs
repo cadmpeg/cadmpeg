@@ -444,33 +444,37 @@ fn each_profile_reads_the_inward_mark_of_its_own_frame_record() {
 }
 
 /// A matrix-free component record with translation `t` places the sketch on
-/// the Front axes at the origin `-t`.
+/// the Front axes at the origin `-t`, with or without the handle of the plane
+/// after its time stamp. A class token is no handle.
 #[test]
 fn compact_offset_front_record_places_a_front_parallel_sketch_plane() {
-    let mut payload = 0x7du32.to_le_bytes().to_vec();
-    payload.extend(0x54b0_d60bu32.to_le_bytes());
-    payload.extend([0; 7]);
-    for value in [0.0, 0.0, 0.012, 1.0] {
-        payload.extend(f64::to_le_bytes(value));
+    for (word, read) in [(0u16, true), (0x115c, true), (0x815c, false)] {
+        let mut payload = 0x7du32.to_le_bytes().to_vec();
+        payload.extend(0x54b0_d60bu32.to_le_bytes());
+        payload.extend(word.to_le_bytes());
+        payload.extend([0; 5]);
+        for value in [0.0, 0.0, 0.012, 1.0] {
+            payload.extend(f64::to_le_bytes(value));
+        }
+        payload.extend([
+            0x00, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00,
+            0x00, 0x67,
+        ]);
+        payload.extend([0; 4]);
+        let index = CompactReferencePlaneIndex::new(&payload);
+        assert_eq!(
+            index.profile_source([0, 0, payload.len()], &HashMap::new()),
+            read.then_some(PlaneSource::Feature(0x7d))
+        );
+        assert_eq!(
+            index.profile_component_frame(0, 0, payload.len()),
+            read.then_some((
+                Point3::new(0.0, 0.0, -12.0),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0)
+            ))
+        );
     }
-    payload.extend([
-        0x00, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00,
-        0x67,
-    ]);
-    payload.extend([0; 4]);
-    let index = CompactReferencePlaneIndex::new(&payload);
-    assert_eq!(
-        index.profile_source([0, 0, payload.len()], &HashMap::new()),
-        Some(PlaneSource::Feature(0x7d))
-    );
-    assert_eq!(
-        index.profile_component_frame(0, 0, payload.len()),
-        Some((
-            Point3::new(0.0, 0.0, -12.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0)
-        ))
-    );
 }
 
 #[test]

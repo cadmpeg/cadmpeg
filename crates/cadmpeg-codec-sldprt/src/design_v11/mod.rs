@@ -926,6 +926,12 @@ pub(crate) fn project(
                 &between.blend_unavailable,
             ));
             let mut unread = typed.unread.clone();
+            let alone = if stale {
+                HashSet::new()
+            } else {
+                let makers = names.lone_makers(&ir.geometry.faces);
+                states::booleans::sole_makers(&ir.geometry, &bodies, &makers)
+            };
             let settled = states::booleans::settle(
                 &mut timeline.features,
                 &states::booleans::Settled {
@@ -937,6 +943,8 @@ pub(crate) fn project(
                         .collect(),
                     configuration: configurations.active.as_ref(),
                     current: (&at, &bodies),
+                    faces: &ir.geometry.faces,
+                    alone,
                 },
                 &ctx.policy().limits,
                 &mut unread,

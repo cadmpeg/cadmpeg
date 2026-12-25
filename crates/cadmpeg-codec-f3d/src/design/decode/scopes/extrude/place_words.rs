@@ -91,6 +91,12 @@ pub(crate) fn exact_extrude_target_words(
     words.is_stated().then_some(words)
 }
 
+/// Whether the meaning of the target words `1` and `2` is settled for
+/// `prologue`.
+pub(crate) fn settles_target_words(prologue: DesignExtrudePrologue, typed: bool) -> bool {
+    !typed && matches!(prologue, DesignExtrudePrologue::ReferenceAware { .. })
+}
+
 /// Whether [`exact_extrude_target_words`] can state `words` for `prologue`.
 pub(crate) fn extrude_target_words_admitted(
     words: DesignExtrudeTargetWords,

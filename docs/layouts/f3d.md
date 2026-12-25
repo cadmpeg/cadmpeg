@@ -3750,13 +3750,28 @@ The member repeats within each selected region. Region and member counts and the
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 4 | `kind` | `u32` | little | spec | u32 kind `2` or `3` |
+| 0 | 4 | `kind` | `u32` | little | spec | u32 kind `0`, `2`, or `3` |
 | 4 | 4 | `curve_primary_id` | `u32` | little | spec | the nonzero u32 primary persistent Sketch-curve identity |
 | 8 | 4 | `zero_word_after_primary` | `u32` | little | spec | a zero u32 |
 | 12 | 4 | `curve_secondary_id` | `u32` | little | spec | the u32 secondary persistent Sketch-curve identity |
 | 16 | 4 | `zero_word_after_secondary` | `u32` | little | spec | a second zero u32 |
 | 20 | 12 | `incidence_words` | `u32[3]` | little | spec | three incidence values |
 | 32 | 8 | `zero_words_2` | `u32[2]` | little | spec | two zero u32 values |
+
+## `sketch_profile_short_region_member`
+
+Spec §3.1 · layout: byte offsets · size: 32 B
+
+The fields have the offsets of the 40-byte member. The kind is `0`.
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `kind` | `u32` | little | spec | u32 kind `0`, `2`, or `3` |
+| 4 | 4 | `curve_primary_id` | `u32` | little | spec | the nonzero u32 primary persistent Sketch-curve identity |
+| 8 | 4 | `zero_word_after_primary` | `u32` | little | spec | a zero u32 |
+| 12 | 4 | `curve_secondary_id` | `u32` | little | spec | the u32 secondary persistent Sketch-curve identity |
+| 16 | 4 | `zero_word_after_secondary` | `u32` | little | spec | a second zero u32 |
+| 20 | 12 | `incidence_words` | `u32[3]` | little | spec | three incidence values |
 
 ## `base_feature_class_377_prefix`
 
@@ -9269,6 +9284,32 @@ Unstated regions:
 - `0..20` (20 B): The indexed header and the preceding Revolve envelope are outside this field run.
 - `39..49` (10 B): The marked reference stores the u32 opposite-angle owner record index followed by six zero bytes.
 - `50..60` (10 B): The marked reference stores the u32 angle-owner record index followed by six zero bytes.
+
+## `unmarked_symmetric_revolve_prologue`
+
+Spec §3.1 · layout: byte offsets · size: 56 B
+
+Offsets are relative to the Revolve primary indexed header.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/path_feature.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 11 | 10 | `zero_run` | `bytes[10]` | little | spec | Offsets 11 through 20 of that prologue are zero, offset 21 stores the result operation, offset 25 stores extent kind `2`, and offset 29 stores direction kind `0` |
+| 21 | 4 | `operation` | `u32` | little | spec | Offsets 11 through 20 of that prologue are zero, offset 21 stores the result operation, offset 25 stores extent kind `2`, and offset 29 stores direction kind `0` |
+| 25 | 4 | `extent_kind` | `u32` | little | spec | Offsets 11 through 20 of that prologue are zero, offset 21 stores the result operation, offset 25 stores extent kind `2`, and offset 29 stores direction kind `0` · value `2` |
+| 29 | 1 | `direction_kind` | `u8` | little | spec | Offsets 11 through 20 of that prologue are zero, offset 21 stores the result operation, offset 25 stores extent kind `2`, and offset 29 stores direction kind `0` · value `0` |
+| 30 | 1 | `project_axis` | `u8` | little | spec | Offset 30 of that prologue stores the Project Axis flag, offset 31 the solid flag, offset 32 the Symmetric flag `1`, and offset 33 the Two Sides flag `0` |
+| 31 | 1 | `solid` | `u8` | little | spec | Offset 30 of that prologue stores the Project Axis flag, offset 31 the solid flag, offset 32 the Symmetric flag `1`, and offset 33 the Two Sides flag `0` |
+| 32 | 1 | `symmetric` | `u8` | little | spec | Offset 30 of that prologue stores the Project Axis flag, offset 31 the solid flag, offset 32 the Symmetric flag `1`, and offset 33 the Two Sides flag `0` · value `1` |
+| 33 | 1 | `two_sides` | `u8` | little | spec | Offset 30 of that prologue stores the Project Axis flag, offset 31 the solid flag, offset 32 the Symmetric flag `1`, and offset 33 the Two Sides flag `0` · value `0` |
+| 34 | 11 | `opposite_angle_reference` | `bytes[11]` | little | spec | The marked opposite-angle reference of that prologue starts at offset 34, and its marked angle-owner reference starts at offset 45 |
+| 45 | 11 | `angle_reference` | `bytes[11]` | little | spec | The marked opposite-angle reference of that prologue starts at offset 34, and its marked angle-owner reference starts at offset 45 |
+
+Unstated regions:
+
+- `0..11` (11 B): The indexed Design record header (indexed_design_record_header).
 
 ## `typed_reference_parameter_scope_tail`
 

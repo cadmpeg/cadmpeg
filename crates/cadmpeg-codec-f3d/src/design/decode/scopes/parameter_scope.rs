@@ -401,7 +401,7 @@ fn read_streams(
             {
                 for frame in crate::metastream::primary_record_frames(&meta, bytes.len())? {
                     if stream_types
-                        .get(&frame.entity_id)
+                        .get(frame.entity_id)
                         .is_some_and(|(registered, _)| {
                             crate::records::feature::mesh_face_groups::SCOPE_TYPES
                                 .iter()
@@ -680,7 +680,7 @@ fn decode_header_chunk(
         if scope.companion_suppressed.is_some() {
             losses.extend(reciprocal_hole_suppression_loss(bytes, &scope));
         }
-        let type_info = stream_types.get(&u64::from(scope.record_index)).copied();
+        let type_info = stream_types.get(u64::from(scope.record_index));
         if scope.kind() == scope::DesignFeatureKind::BoundaryFill {
             let construction =
                 super::boundary_fill::decode(ctx, stream_view, &scope, stream_types)?;
@@ -3801,18 +3801,19 @@ pub(crate) fn parameter_scope_payload_length(scope: &DesignParameterScope) -> Op
     let kind_bytes = u64::try_from(scope.source_kind_name().encode_utf16().count())
         .ok()?
         .checked_mul(2)?;
-    let label_bytes = u64::try_from(
-        scope
-            .label
-            .as_ref()
-            .map_or(0, |label| label.value.encode_utf16().count()),
-    )
-    .ok()?
-    .checked_mul(2)?;
     scope
         .frame_length()
         .checked_sub(kind_bytes)?
-        .checked_sub(label_bytes)
+        .checked_sub(parameter_scope_label_bytes(scope)?)
+}
+
+/// Byte length of the text of the custom label in the tail of `scope`.
+pub(super) fn parameter_scope_label_bytes(scope: &DesignParameterScope) -> Option<u64> {
+    let units = scope
+        .label
+        .as_ref()
+        .map_or(0, |label| label.value.encode_utf16().count());
+    u64::try_from(units).ok()?.checked_mul(2)
 }
 
 fn extrude_extent_native_loss(

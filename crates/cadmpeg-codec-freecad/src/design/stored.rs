@@ -32,13 +32,14 @@ pub(crate) struct StoredParameter {
     pub(crate) native_ref: Option<String>,
 }
 
-/// The number a property or a cell stores.
+/// The value a property or a cell stores.
 #[derive(Clone)]
 pub(crate) enum StoredValue {
     Length(Length),
     Angle(Angle),
     Real(FiniteReal),
     Integer(i64),
+    Boolean(bool),
     String(String),
 }
 

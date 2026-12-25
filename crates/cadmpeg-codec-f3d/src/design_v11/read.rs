@@ -43,8 +43,8 @@ use super::records::Records;
 use super::unresolved_reason;
 use super::{selections, sketch};
 use crate::design::decode::meta::{
-    classify_origin_entity, component_origins, is_construction_plane_entity, sole_origin,
-    OriginClassification, OriginEntity,
+    classify_origin_entity, component_origins, is_construction_axis_entity,
+    is_construction_plane_entity, sole_origin, OriginClassification, OriginEntity,
 };
 use crate::design::decode::operands::work_constructions::TRACKED_ENTITY_IDENTITY_TYPE_GUID;
 use crate::design::face_resolve::placement_origin;
@@ -1725,6 +1725,32 @@ impl<'a> Read<'a> {
         self.sketch_entity(&curve.id)
     }
 
+    /// The start and the end, in model space, of the planar sketch line that
+    /// `target` names.
+    pub(super) fn sketch_line(&self, target: &PickTarget) -> Option<[cadmpeg_ir::math::Point3; 2]> {
+        let PickTarget::SketchEntity(id) = target else {
+            return None;
+        };
+        let curves = self.planar_curves(&[id])?;
+        let [PlanarCurve::Line { start, end }] = curves.as_slice() else {
+            return None;
+        };
+        let entity = self
+            .planar_entities
+            .iter()
+            .find(|entity| &entity.id == id)?;
+        let frame = self.sketch_planes.get(&entity.sketch)?.as_ref()?;
+        let (x, y) = (Vector3::from(frame.x_axis), Vector3::from(frame.y_axis));
+        Some([start, end].map(|point| {
+            let point = point.get();
+            frame
+                .origin
+                .get()
+                .translated(x, point.u)
+                .translated(y, point.v)
+        }))
+    }
+
     /// The one unit normal of the stored planes of the spatial sketches that
     /// hold the curves `picks`.
     pub(super) fn spatial_curves_normal(&self, picks: &[Picked]) -> Option<UnitVector3> {
@@ -1761,14 +1787,12 @@ impl<'a> Read<'a> {
             return None;
         };
         let sketch = &self.spatial_entities_by_id.get(entity)?.sketch;
-        let placement = self
-            .index
+        self.index
             .sketch_placements
             .values()
             .flatten()
-            .find(|placement| crate::record_ids::neutral_spatial_sketch_id(placement) == *sketch)?;
-        let rows = placement.transform();
-        UnitVector3::normalized(Vector3::new(rows[0][2], rows[1][2], rows[2][2]))
+            .find(|placement| crate::record_ids::neutral_spatial_sketch_id(placement) == *sketch)?
+            .normal()
     }
 
     /// The free and derived planar curves of the sketch entities `ids`, in
@@ -2092,6 +2116,26 @@ impl<'a> Read<'a> {
         self.datum(plane)
     }
 
+    /// The `WorkAxis` scope whose axis entity `identity` is: the scope at the
+    /// record after it, where the type table lists `identity` as an axis and as
+    /// no origin entity.
+    pub(super) fn work_axis(
+        &self,
+        scope: &'a DesignParameterScope,
+        identity: u64,
+    ) -> Option<&'a DesignParameterScope> {
+        let stream = native_stream(&scope.id)?;
+        if classify_origin_entity(self.index.design_types, stream, identity)
+            != OriginClassification::NotOrigin
+            || !is_construction_axis_entity(self.index.design_types, stream, identity)
+        {
+            return None;
+        }
+        let record = u32::try_from(identity).ok()?.checked_add(1)?;
+        self.scope(scope, record)
+            .filter(|axis| axis.kind() == DesignFeatureKind::WorkAxis)
+    }
+
     /// The sketch id, feature id, and resolved frame of the planar sketch
     /// whose scope record in `scope`'s stream is `sketch_scope_record`.
     pub(super) fn sketch_for_scope(
@@ -2370,6 +2414,20 @@ impl<'a> Read<'a> {
         entities.get(held.ok()?)
     }
 
+    /// What the resolvers show that `scope` selects. A text selection picks its
+    /// text alone, so no other part of the Sketch replaces it.
+    pub(super) fn resolved_profile(
+        &self,
+        scope: &'a DesignParameterScope,
+    ) -> Option<&'a DesignSelectedProfile> {
+        let profile = scope.swept_selection.as_ref()?.profile.as_ref()?;
+        let replaces_text = !matches!(profile, DesignSelectedProfile::Entities(_))
+            && self
+                .profile_operands(scope)
+                .any(|operand| operand.text_record_index.is_some());
+        (!replaces_text).then_some(profile)
+    }
+
     /// The profile of an extrusion or a revolution that its records and the
     /// states of the design show together. A part of a sketch has an exactness
     /// of its own.
@@ -2377,8 +2435,8 @@ impl<'a> Read<'a> {
         &self,
         scope: &'a DesignParameterScope,
     ) -> Option<(OrderedSelection, Option<Exactness>)> {
+        let profile = self.resolved_profile(scope)?;
         let selected = scope.swept_selection.as_ref()?;
-        let profile = selected.profile.as_ref()?;
         let exactness = match profile {
             DesignSelectedProfile::Sketch(_) => None,
             _ if selected.inferred => Some(Exactness::Inferred),
@@ -2580,8 +2638,7 @@ impl<'a> Read<'a> {
         scope: &'a DesignParameterScope,
     ) -> Option<(Point3, Vector3)> {
         let placement = self.profile_placement(scope)?;
-        let rows = placement.transform();
-        let normal = Vector3::new(rows[0][2], rows[1][2], rows[2][2]).unit()?;
+        let normal = *placement.normal()?.as_raw();
         Some((placement_origin(placement, false), normal))
     }
 
@@ -2705,6 +2762,77 @@ impl<'a> Read<'a> {
         }
     }
 
+    /// The sketch-profile operands that `scope` and its groups hold, and those
+    /// of its source pairs.
+    pub(super) fn profile_operands(
+        &self,
+        scope: &'a DesignParameterScope,
+    ) -> impl Iterator<Item = &'a DesignSketchProfileOperand> {
+        let grouped = self
+            .groups(scope)
+            .iter()
+            .filter_map(|group| group.sketch_profile.as_ref())
+            .collect::<Vec<_>>();
+        let sources = self.face_sources(scope);
+        scope
+            .sketch_profiles()
+            .chain(grouped)
+            .chain(sources.into_iter().filter_map(|(_, profile)| profile))
+    }
+
+    /// Whether `scope` holds curve selections, or a sketch-profile operand with
+    /// an unread selection record.
+    pub(super) fn selects_part_of_sketch(&self, scope: &'a DesignParameterScope) -> bool {
+        let stream = native_stream(&scope.id);
+        self.profile_operands(scope)
+            .any(|operand| operand.selection_unread)
+            || self
+                .index
+                .records
+                .design_profile_curve_selections
+                .iter()
+                .any(|selection| {
+                    native_stream(&selection.id) == stream
+                        && selection.scope_record_index == scope.record_index
+                })
+    }
+
+    /// The planar Sketch that `profile` of `stream` selects in.
+    pub(super) fn profile_sketch(
+        &self,
+        stream: &str,
+        profile: &DesignSketchProfileOperand,
+    ) -> Option<SketchId> {
+        match self.within(stream, profile.entity_id.suffix())? {
+            PickTarget::Native {
+                within: Some(NativeOwner::Sketch(sketch)),
+            } => Some(sketch),
+            _ => None,
+        }
+    }
+
+    /// The Sketch text that the text selection of `profile` names, or why the
+    /// Sketch states no such entity. `None` for another selection.
+    pub(super) fn profile_text(
+        &self,
+        stream: &str,
+        profile: &DesignSketchProfileOperand,
+    ) -> Option<Result<PickTarget, &'static str>> {
+        let record = profile.text_record_index?;
+        let mut texts = self.index.records.sketch_texts.iter().filter(|text| {
+            text.record_index == record
+                && native_stream(&text.id) == Some(stream)
+                && u64::from(text.owner_reference) == profile.entity_id.suffix()
+        });
+        let (Some(text), None) = (texts.next(), texts.next()) else {
+            return Some(Err("which is no one read text of the Sketch"));
+        };
+        Some(
+            self.sketch_entity(&text.id)
+                .ok_or("whose stored orientation or style no neutral Sketch entity states"),
+        )
+    }
+
     /// A native pick of the Extrude operand `profile`, where it selects a part
     /// of a spatial sketch.
     fn within_spatial_sketch<O: MemberOrder>(
@@ -2740,6 +2868,15 @@ impl<'a> Read<'a> {
         let NativeOwner::Sketch(sketch) = &within else {
             return None;
         };
+        if profile.text_record_index.is_some() {
+            let target = match self.profile_text(stream, profile) {
+                Some(Ok(text)) => text,
+                _ => PickTarget::Native {
+                    within: Some(within.clone()),
+                },
+            };
+            return selections::selection(vec![named(target, profile.record_index)]).ok();
+        }
         if profile.region_selection.is_none() {
             let whole = PickTarget::Sketch(sketch.clone());
             return selections::selection(vec![named(whole, profile.record_index)]).ok();
