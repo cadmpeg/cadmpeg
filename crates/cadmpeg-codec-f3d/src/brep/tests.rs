@@ -390,7 +390,7 @@ fn body_key_retention_preserves_derived_links_for_reachable_targets() {
                 unix_microseconds: cadmpeg_ir::scalar::FiniteReal::new(3.0).unwrap(),
             },
         ],
-        sketch_region_bodies_omitted: 0,
+        sketch_region_bodies_omitted: crate::loss::named_records::NamedRecords::default(),
         ordinal_blobs: std::collections::BTreeSet::new(),
     };
 
@@ -611,10 +611,9 @@ fn a_body_with_an_ordinary_lump_beside_a_sketch_region_is_a_model_body() {
         for region in &mut brep.asm.regions {
             region.body = body.clone();
         }
-        assert_eq!(
-            with_context(|ctx| brep.omit_sketch_region_bodies(ctx, 0)).unwrap(),
-            0
-        );
+        assert!(with_context(|ctx| brep.omit_sketch_region_bodies(ctx, 0))
+            .unwrap()
+            .is_empty());
         assert_eq!(brep.asm.bodies.len(), 1);
     }
 }

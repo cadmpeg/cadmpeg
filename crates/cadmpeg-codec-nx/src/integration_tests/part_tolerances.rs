@@ -41,13 +41,9 @@ fn tolerances(depth: DecodeDepth) -> (usize, f64, f64) {
 }
 
 fn messages(decoded: &cadmpeg_ir::codec::DecodeResult, code: NxLossCode) -> Vec<String> {
-    let kind = code.kind();
-    decoded
-        .report()
-        .losses
-        .iter()
-        .filter(|loss| loss.code == kind)
-        .map(|loss| loss.message.clone())
+    cadmpeg_test_support::losses::charged_kind(&decoded.report().losses, &code.kind())
+        .into_iter()
+        .map(str::to_owned)
         .collect()
 }
 

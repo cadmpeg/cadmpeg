@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
-use crate::geometry::analytic::{EllipseCurve, LineCurve};
+use crate::geometry::analytic::LineCurve;
 use crate::ids::CurveId;
 use crate::math::{Point3, Vector3};
 
@@ -24,16 +24,7 @@ fn two_spans() -> SolvedCurveGeometry {
 }
 
 fn ellipse() -> SolvedCurveGeometry {
-    SolvedCurveGeometry::Ellipse(
-        EllipseCurve::try_new(
-            Point3::new(1.0, 2.0, 3.0),
-            UP,
-            Vector3::new(1.0, 0.0, 0.0),
-            6.0,
-            2.0,
-        )
-        .unwrap(),
-    )
+    crate::test_support::xy_ellipse(Point3::new(1.0, 2.0, 3.0), 6.0, 2.0)
 }
 
 fn fit(

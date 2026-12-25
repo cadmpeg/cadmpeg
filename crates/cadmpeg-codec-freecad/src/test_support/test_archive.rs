@@ -130,11 +130,16 @@ pub(crate) fn decode_shape(brep: &[u8]) -> Result<DecodeResult, DecodeFailure> {
 }
 
 #[track_caller]
+pub(crate) fn malformed_document_message(case: &str, document: &str) -> String {
+    match decode_document(document) {
+        Err(DecodeFailure::Codec(cadmpeg_core::CodecError::Malformed(message))) => message,
+        other => panic!("{case}: expected CodecError::Malformed, got {other:?}"),
+    }
+}
+
+#[track_caller]
 pub(crate) fn assert_malformed_document(document: &str) {
-    assert!(matches!(
-        decode_document(document),
-        Err(DecodeFailure::Codec(cadmpeg_core::CodecError::Malformed(_)))
-    ));
+    let _ = malformed_document_message("malformed document", document);
 }
 
 pub(crate) fn streaming_archive(document: &str) -> Vec<u8> {

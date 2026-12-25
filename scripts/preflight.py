@@ -73,6 +73,7 @@ class Context:
         self.options = options or Options()
         self.check = ""
         self._paths: list[str] | None = None
+        self._statuses: dict[str, str] | None = None
         self._rev_mismatch: str | None = None
         self._rev_mismatch_checked = False
 
@@ -135,17 +136,38 @@ class Context:
         return self._rev_mismatch
 
     # Content.
+    def changed_statuses(self) -> dict[str, str]:
+        """Git status codes for paths that differ between the merge base and the tree under test."""
+        if self._statuses is None:
+            arguments = ["diff", "--no-renames", "--name-status", "-z", self.base]
+            if self.rev:
+                arguments.append(self.rev)
+            fields = self.git(*arguments, check=True).stdout.split("\0")
+            if fields and fields[-1] == "":
+                fields.pop()
+            statuses: dict[str, str] = {}
+            index = 0
+            while index < len(fields):
+                status = fields[index]
+                index += 1
+                if status.startswith(("R", "C")) and index + 1 < len(fields):
+                    statuses[fields[index]] = status
+                    statuses[fields[index + 1]] = status
+                    index += 2
+                elif index < len(fields):
+                    statuses[fields[index]] = status
+                    index += 1
+            if self.worktree:
+                untracked = self.git("ls-files", "--others", "--exclude-standard", "-z").stdout
+                for path in filter(None, untracked.split("\0")):
+                    statuses.setdefault(path, "A")
+            self._statuses = dict(sorted(statuses.items()))
+        return self._statuses
+
     def changed_paths(self) -> list[str]:
         """Paths that differ between the merge base and the tree under test."""
         if self._paths is None:
-            arguments = ["diff", "--no-renames", "--name-only", "-z", self.base]
-            if self.rev:
-                arguments.append(self.rev)
-            paths = set(filter(None, self.git(*arguments, check=True).stdout.split("\0")))
-            if self.worktree:
-                untracked = self.git("ls-files", "--others", "--exclude-standard", "-z").stdout
-                paths |= set(filter(None, untracked.split("\0")))
-            self._paths = sorted(paths)
+            self._paths = list(self.changed_statuses())
         return self._paths
 
     def show(self, revision: str, path: str) -> str | None:

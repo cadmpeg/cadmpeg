@@ -16,8 +16,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 try:
-    from . import ci_rustc_lock
+    from . import ci_codec_families, ci_rustc_lock
 except ImportError:
+    import ci_codec_families
     import ci_rustc_lock
 
 
@@ -463,7 +464,7 @@ def main() -> int:
         if shard == 'codec':
             # `cadmpeg` has no library, so it adds no test binary here. It
             # keeps the shared dependencies on the features the CLI enables.
-            packages, targets = ['cadmpeg', f'cadmpeg-codec-{codec}'], ['--lib']
+            packages, targets = ['cadmpeg', *ci_codec_families.family_crates(codec)], ['--lib']
         arguments = ['test', '--no-run', *targets, *arguments[1:]]
     argv = command(arguments, packages, full=full, codecs=codecs)
     is_test_build = arguments[:2] == ['test', '--no-run']
@@ -486,7 +487,7 @@ def main() -> int:
             env['CI_RUSTC_LOG'] = str(log_path)
             env['CI_TEST_SHARD'] = log_shard
             if shard == 'CLI':
-                env['CI_RUSTC_EMPTY_HARNESS'] = f'cadmpeg_codec_{codec}'
+                env['CI_RUSTC_EMPTY_HARNESS'] = ','.join(ci_codec_families.crate_identifiers(codec))
     tailer: TelemetryTailer | None = None
     try:
         if tests:

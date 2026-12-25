@@ -2,7 +2,6 @@
 //! Base walls and folds of CC0 recipe sheets.
 
 use std::io::Cursor;
-use std::path::Path;
 
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::dimension::Dimension;
@@ -16,18 +15,11 @@ use cadmpeg_ir::design::parameter::ParameterValue;
 use cadmpeg_ir::design::selection::{PickTarget, Picks};
 use cadmpeg_ir::{CadIr, Codec, DecodeOptions, DecodeResult};
 
-use crate::test_support::of_object;
 use crate::test_support::test_archive::{assert_valid_document, rewrite_entry};
+use crate::test_support::{of_object, recipe};
 use crate::FcstdCodec;
 
 const NOT_TRANSFERRED: &str = "feature.sheet-metal-not-transferred";
-
-fn recipe(file: &str) -> Vec<u8> {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../corpus/freecad_fcstd/fixtures/recipes")
-        .join(format!("{file}.FCStd"));
-    std::fs::read(path).expect("CC0 recipe")
-}
 
 fn decode(bytes: Vec<u8>) -> DecodeResult {
     FcstdCodec
