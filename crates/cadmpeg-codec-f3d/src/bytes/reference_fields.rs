@@ -372,18 +372,21 @@ mod tests {
         }
         bytes.push(1);
         bytes.extend_from_slice(&7u32.to_le_bytes());
-        crate::test_support::lp_utf16(&mut bytes, ASSET);
+        cadmpeg_test_support::bytes::push_lp_utf16(&mut bytes, ASSET);
         bytes.push(0);
         if separate {
             bytes.extend_from_slice(&36u32.to_le_bytes());
             bytes.extend_from_slice(SEPARATE.as_bytes());
         }
         let link_at = bytes.len();
-        crate::test_support::lp_utf16(&mut bytes, "12345678-1234-1234-1234-123456789012");
+        cadmpeg_test_support::bytes::push_lp_utf16(
+            &mut bytes,
+            "12345678-1234-1234-1234-123456789012",
+        );
         bytes.push(1);
-        crate::test_support::lp_utf16(&mut bytes, ASSET);
+        cadmpeg_test_support::bytes::push_lp_utf16(&mut bytes, ASSET);
         let urn_at = bytes.len();
-        crate::test_support::lp_utf16(&mut bytes, "urn:test:version");
+        cadmpeg_test_support::bytes::push_lp_utf16(&mut bytes, "urn:test:version");
         (bytes, link_at, urn_at)
     }
     #[test]
@@ -475,19 +478,19 @@ mod tests {
             let mut qualified = head.clone();
             qualified.push(1);
             qualified.extend_from_slice(&7u32.to_le_bytes());
-            crate::test_support::lp_utf16(&mut qualified, ASSET);
+            cadmpeg_test_support::bytes::push_lp_utf16(&mut qualified, ASSET);
             qualified.push(1);
             forms.push(qualified);
             let mut unversioned = head;
             unversioned.push(1);
             unversioned.extend_from_slice(&7u32.to_le_bytes());
-            crate::test_support::lp_utf16(&mut unversioned, ASSET);
+            cadmpeg_test_support::bytes::push_lp_utf16(&mut unversioned, ASSET);
             unversioned.push(0);
             if !inline {
                 unversioned.extend_from_slice(&36u32.to_le_bytes());
                 unversioned.extend_from_slice(SEPARATE.as_bytes());
             }
-            crate::test_support::lp_utf16(&mut unversioned, "Rôle 1");
+            cadmpeg_test_support::bytes::push_lp_utf16(&mut unversioned, "Rôle 1");
             unversioned.push(0);
             forms.push(unversioned);
         }

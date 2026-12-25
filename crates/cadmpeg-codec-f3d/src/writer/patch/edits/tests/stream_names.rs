@@ -19,14 +19,14 @@ const ESCAPED_FOLDER: &str = "Fusion Asset: 100%[Active]";
 fn design_native_in(folder: &str) -> F3dNative {
     let generated = crate::manifest::GENERATED_DESIGN_ASSET_FOLDER;
     let source = f3d_with_smbh_and_protein(&synthetic_geometry_smbh());
-    let native = serde_json::to_string(&f3d_native(decode_full(&source).ir()))
+    let native = crate::native::native_to_json_string(&f3d_native(decode_full(&source).ir()))
         .unwrap()
         .replace(
             &crate::ids::native_scope(generated),
             &crate::ids::native_scope(folder),
         )
         .replace(generated, folder);
-    serde_json::from_str(&native).unwrap()
+    crate::native::native_from_json_str(&native).unwrap()
 }
 
 #[test]

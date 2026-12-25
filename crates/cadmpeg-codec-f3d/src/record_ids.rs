@@ -270,11 +270,12 @@ mod tests {
         let stream = "f3d:FusionAssetName[Active]/Design1/BulkStream.dat";
         let key = "0574d3e0-934b-4a4e-a78b-7f54f53c2287.f3d/xref/b";
         let ids = |stream: &str| {
-            let scope = crate::records::feature::scope::DesignParameterScope::empty(
+            let scope = crate::records::feature::scope::DesignParameterScope::try_empty(
                 &format!("{stream}:design-parameter-scope#10"),
                 crate::records::feature::scope::DesignFeatureKind::AsBuilt,
                 10,
-            );
+            )
+            .unwrap();
             let placement: DesignSketchPlacement = json::from_value(json!({
                 "id": format!("{stream}:sketch-placement#0"), "entity_id": "0_35",
                 "byte_offset": 100, "class_tag": "305", "record_index": 5, "frame_length": 201,
