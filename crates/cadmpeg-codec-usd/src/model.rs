@@ -19,7 +19,7 @@ use cadmpeg_ir::appearance::{
     Appearance, AppearanceBinding, AppearancePrecedence, AppearanceTarget, BumpMap, TextureAssetId,
     TextureMap2d, TextureRef,
 };
-use cadmpeg_ir::assets::{Asset, AssetContent, AssetData};
+use cadmpeg_ir::assets::{image_media_type, Asset, AssetContent, AssetData};
 use cadmpeg_ir::codec::DecodeBody;
 use cadmpeg_ir::geometry::nurbs::{
     NurbsCurve, NurbsPoleGrid, NurbsPoles3, NurbsSurface, NurbsSurfaceAxis,
@@ -1929,24 +1929,6 @@ fn surface_appearance(surface: &SurfaceShader) -> Appearance {
         properties,
         textures: Vec::new(),
     }
-}
-
-/// The media type of an image file, by its extension.
-fn image_media_type(path: &str) -> Option<&'static str> {
-    let extension = path.rsplit_once('.')?.1.to_ascii_lowercase();
-    Some(match extension.as_str() {
-        "png" => "image/png",
-        "jpg" | "jpeg" => "image/jpeg",
-        "exr" => "image/x-exr",
-        "hdr" => "image/vnd.radiance",
-        "tif" | "tiff" => "image/tiff",
-        "tga" => "image/x-tga",
-        "bmp" => "image/bmp",
-        "dds" => "image/vnd-ms.dds",
-        "ktx2" => "image/ktx2",
-        "webp" => "image/webp",
-        _ => return None,
-    })
 }
 
 fn joined(items: impl IntoIterator<Item = String>) -> String {

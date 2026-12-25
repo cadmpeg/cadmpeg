@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::assets::{Asset, AssetContent, AssetData, AssetId};
+use cadmpeg_ir::assets::{image_media_type, Asset, AssetContent, AssetData, AssetId};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::options::NativeOption;
@@ -189,7 +189,7 @@ impl<'a, 'ctx> Facts<'a, 'ctx> {
                     let asset = Asset::try_new(
                         id.clone(),
                         Some(name.clone()).filter(|name| !name.trim().is_empty()),
-                        media_type(name),
+                        image_media_type(name).map(str::to_owned),
                         AssetContent::Embedded { data },
                         native_record_id(entry),
                     );
@@ -219,19 +219,6 @@ impl<'a, 'ctx> Facts<'a, 'ctx> {
             }
         }
     }
-}
-
-fn media_type(name: &str) -> Option<String> {
-    let (_, extension) = name.rsplit_once('.')?;
-    let media_type = match extension.to_ascii_lowercase().as_str() {
-        "svg" => "image/svg+xml",
-        "png" => "image/png",
-        "jpg" | "jpeg" => "image/jpeg",
-        "bmp" => "image/bmp",
-        "gif" => "image/gif",
-        _ => return None,
-    };
-    Some(media_type.to_owned())
 }
 
 fn is_link_type(type_name: &str) -> bool {
