@@ -91,7 +91,7 @@ fn state(
         let mut sketch = match &operation.definition {
             Definition::Sketch(record) => {
                 let (sketch, entities) = sketches::state(&operation.id, record)?;
-                if entities.is_empty() {
+                if entities.is_empty() && record.entities_unprojected {
                     losses.push(NxLossCode::SketchDesignUnprojected.note(format!(
                         "The decoder reads no entity of the sketch of NX feature {}.",
                         operation.id
