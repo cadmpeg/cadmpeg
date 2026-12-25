@@ -41,8 +41,50 @@ impl<'a> BodyRows<'a> {
 
 #[cfg(test)]
 mod tests {
-    use super::BodyRows;
-    use crate::design::feature_project::paste_copy::tests::component_body;
+    use super::{BodyRows, DesignBodyBinding};
+
+    fn component_body(suffix: u64, body: &str, component: u64) -> DesignBodyBinding {
+        use super::super::DesignBodyBindingWire;
+        use crate::records::body_ownership::{BodyOwnership, BodyOwnershipReferences};
+        let reference = |target: u64| {
+            let mut bytes = [0; 11];
+            bytes[0] = 1;
+            bytes[1..9].copy_from_slice(&target.to_le_bytes());
+            cadmpeg_ir::native::bytes::NativeBytes::new(bytes)
+        };
+        let mut binding = DesignBodyBinding::try_from(DesignBodyBindingWire {
+            component_owner: None,
+            component_owner_unresolved: false,
+            history_only: false,
+            selector_ordinal: false,
+            consumers: Vec::new(),
+            id: "f3d:Design/BulkStream.dat:design-body-binding#10".to_owned(),
+            stream: "Design/BulkStream.dat".to_owned(),
+            pair_count: 1,
+            pair_ordinal: 0,
+            asm_body_key: 7,
+            asm_body_key_offset: 10,
+            entity_suffix: suffix,
+            entity_suffix_offset: 18,
+            blob_name: "BREP.body".to_owned(),
+            blob_name_offset: 30,
+            body: Some(cadmpeg_ir::ids::BodyId::try_from(body).unwrap()),
+        })
+        .unwrap();
+        binding.component_owner = Some(BodyOwnership {
+            container_record_index: 7,
+            byte_offset: 0,
+            byte_end: 26,
+            body_count: 1,
+            body_ordinal: 0,
+            references: BodyOwnershipReferences::LocalSingle {
+                body: reference(suffix),
+                owner: reference(component),
+            },
+            roster: None,
+        });
+        binding
+    }
 
     #[test]
     fn an_entity_has_one_row_where_its_rows_name_one_body() {

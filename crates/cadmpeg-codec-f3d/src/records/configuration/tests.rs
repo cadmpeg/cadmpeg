@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::{encode_configuration_payload, DesignConfiguration};
-use crate::test_support::configuration_table::{object_target, table_document};
+use crate::records::test_support::{object_target, table_document};
 use cadmpeg_core::json;
 use cadmpeg_core::serde_erase::json;
 use serde_json::Value;

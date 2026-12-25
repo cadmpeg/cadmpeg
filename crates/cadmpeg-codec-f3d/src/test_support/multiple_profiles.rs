@@ -177,11 +177,12 @@ pub(crate) fn fixture_with_nested_records(
             .unwrap(),
         });
     }
-    let mut scope = DesignParameterScope::empty(
+    let mut scope = DesignParameterScope::try_empty(
         &format!("{stream}:design-parameter-scope#1"),
         DesignFeatureKind::Extrude,
         1,
-    );
+    )
+    .unwrap();
     scope
         .try_edit(|draft| {
             draft.reference_members =

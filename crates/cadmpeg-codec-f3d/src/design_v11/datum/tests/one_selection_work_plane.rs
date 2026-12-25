@@ -607,14 +607,15 @@ fn add_work_axis(
     use crate::records::feature::work_axes::{DesignWorkAxisCandidate, DesignWorkAxisConstruction};
 
     let real = |value| ReadField::Value(FiniteReal::new(value).unwrap());
-    let mut scope = DesignParameterScope::empty(
+    let mut scope = DesignParameterScope::try_empty(
         &format!(
             "f3d:Design/BulkStream.dat:design-parameter-scope#{}",
             identity + 1
         ),
         DesignFeatureKind::WorkAxis,
         identity + 1,
-    );
+    )
+    .unwrap();
     let DesignScopePayloadMut::WorkAxis(slot) = scope.payload_mut() else {
         panic!("axis payload")
     };

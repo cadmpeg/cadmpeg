@@ -21,11 +21,12 @@ fn face(slot: i64) -> FaceId {
 }
 
 fn scope(kind: DesignFeatureKind, record: u32, state: Option<i64>) -> DesignParameterScope {
-    let mut scope = DesignParameterScope::empty(
+    let mut scope = DesignParameterScope::try_empty(
         &format!("{STREAM}:design-parameter-scope#{record}"),
         kind,
         record,
-    );
+    )
+    .unwrap();
     scope
         .try_edit(|draft| draft.history_state_id = state)
         .unwrap();
