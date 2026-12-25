@@ -81,21 +81,31 @@ pub(crate) fn is_elsewhere(group: &str, places: &HashMap<String, LimitPlaces>) -
 
 /// Clear the faces that operands select in the occurrence of the Extrude for a
 /// group that selects elsewhere, before a rule charges or uses them. The body
-/// holds the same faces in each occurrence, so [`bind`] can place them.
+/// holds the same faces in each occurrence, so [`bind`] can place them. A face
+/// that an operand of a group of another component selects without a reference
+/// to it is a face of the wrong body, and the result does not hold it. A start
+/// keeps such a face, for a pick whose occurrence the design does not hold.
 pub(crate) fn withdraw(
     operands: &mut [DesignFaceOperand],
     groups: &[DesignConstructionOperandGroup],
     places: &HashMap<String, LimitPlaces>,
 ) -> Withdrawn {
     let mut withdrawn = Withdrawn::new();
-    for group in groups
-        .iter()
-        .filter(|group| is_elsewhere(&group.id, places))
-    {
+    for group in groups {
+        let Some(places) = places.get(&group.id) else {
+            continue;
+        };
         for operand in operands
             .iter_mut()
             .filter(|operand| selects_for(operand, group))
         {
+            if !places.same_component() {
+                let is_start = group.extrude_face_role() == Some(DesignExtrudeFaceRole::Start);
+                if !is_start && !names_own_face(operand) {
+                    clear(operand);
+                }
+                continue;
+            }
             let selected = match operand.resolved_face_slots[..] {
                 [slot] => Some(slot),
                 [] => operand
@@ -119,6 +129,15 @@ fn clear(operand: &mut DesignFaceOperand) {
     operand.resolved_active_face = None;
 }
 
+/// Whether a reference of the recipe of `operand` names a face of the history
+/// of the Extrude.
+fn names_own_face(operand: &DesignFaceOperand) -> bool {
+    operand
+        .recipe_references
+        .iter()
+        .any(|reference| !effective_faces(reference).is_empty())
+}
+
 /// Whether `operand` is a member of `group`.
 fn selects_for(operand: &DesignFaceOperand, group: &DesignConstructionOperandGroup) -> bool {
     operand.scope_record_index == group.scope_record_index
@@ -128,9 +147,9 @@ fn selects_for(operand: &DesignFaceOperand, group: &DesignConstructionOperandGro
 
 /// The face in another occurrence that each start or termination group of
 /// `extrusions` selects. A face of another component is read where no reference
-/// of its recipe names a face of the history of the Extrude. The operand of such
-/// an end keeps no face of that history, and neither does one that selects in
-/// another occurrence of the component of the Extrude.
+/// of its recipe names a face of the history of the Extrude. The operand of an
+/// end with such a recipe keeps no face of that history, and neither does one
+/// that selects in another occurrence of the component of the Extrude.
 pub(crate) fn bind(
     extrusions: &[Extrusion<'_>],
     operands: &mut [DesignFaceOperand],
@@ -168,7 +187,7 @@ pub(crate) fn bind(
             // A start in another component keeps the face of its own one, for a
             // pick whose occurrence the design does not hold.
             let is_end = matches!(limit, FaceLimit::End(_));
-            if face.is_some() && is_end || places.same_component() {
+            if places.same_component() || is_end && !names_own_face(operand) {
                 clear(operand);
             }
             if let Some(face) = face {
@@ -217,11 +236,7 @@ impl Inputs<'_> {
         operand: &DesignFaceOperand,
         ordinals: &ScopeOrder<'_>,
     ) -> Result<Option<DesignExtrudeLimitFace>, CodecError> {
-        let names_own_face = operand
-            .recipe_references
-            .iter()
-            .any(|reference| !effective_faces(reference).is_empty());
-        if names_own_face && !places.same_component() {
+        if names_own_face(operand) && !places.same_component() {
             return Ok(None);
         }
         if places.same_component() {
@@ -364,7 +379,8 @@ impl Inputs<'_> {
     /// scopes at one position is the state after it. The state is open where a
     /// scope at that position can commit to several histories, and where a scope
     /// that is no timeline item stores no state or no current result, or has no
-    /// known position.
+    /// known position. A history to which no scope commits has its one state with
+    /// faces.
     fn entered_state<'h>(
         &self,
         scope: &DesignParameterScope,
@@ -413,13 +429,37 @@ impl Inputs<'_> {
                 _ => (at, state),
             });
         }
-        let state_id = last?.1?;
+        let Some((_, state_id)) = last else {
+            return self.unedited_state(stream, history);
+        };
+        let state_id = state_id?;
         sole(
             history
                 .states()
                 .iter()
                 .filter(|state| state.state_id == state_id),
         )
+    }
+
+    /// The one state with faces of `history`, to which no scope of `stream`
+    /// commits: the state of a body that the design holds without an edit.
+    fn unedited_state<'h>(
+        &self,
+        stream: &str,
+        history: &'h AsmHistory,
+    ) -> Option<&'h AsmDeltaState> {
+        let state = sole(history.states().iter().filter(|state| {
+            history
+                .topology(state)
+                .is_some_and(|topology| !topology.faces.is_empty())
+        }))?;
+        let edited = self
+            .in_stream(stream)
+            .any(|scope| match self.history_of(stream, scope) {
+                Some(bound) => bound == history.id,
+                None => scope.history_state_id() == Some(state.state_id),
+            });
+        (!edited).then_some(state)
     }
 
     fn in_stream<'s>(&'s self, stream: &'s str) -> impl Iterator<Item = &'s DesignParameterScope> {

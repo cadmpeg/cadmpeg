@@ -353,7 +353,68 @@ fn a_component_without_a_state_before_the_extrude_gives_no_face() {
     let mut operand = operand();
     let faces = run(&mut operand, (7.0, 0.0), [EXTRUDE_RECORD, SOURCE_RECORD]);
     assert!(faces.is_empty());
-    assert!(operand.resolved_active_face.is_some());
+    assert_eq!(operand.resolved_active_face, None);
+}
+
+/// No feature commits to the history of the other component. Its one state with
+/// faces is then the state before the Extrude; of two, neither is.
+#[test]
+fn a_component_that_no_feature_edits_has_its_one_state() {
+    let unedited = other_component();
+    let topology = unedited.topology(&unedited.states()[0]).unwrap();
+    let two_states = history(
+        "a",
+        vec![state(4, (*topology).clone()), state(3, (*topology).clone())],
+    );
+    for (component, count) in [(other_component(), 1), (two_states, 0)] {
+        let mut operand = operand();
+        operand.resolved_active_face = None;
+        operand.resolved_face_slots = vec![500];
+        let histories = [component, own_component(7.0)];
+        let faces = run_after(&[], &histories, &mut operand, 0.0, AUTHORED);
+        assert_eq!(faces.len(), count);
+        for (_, face) in &faces {
+            assert_eq!((face.brep_source.as_str(), face.state_id), ("a.smbh", 3));
+            assert_eq!((face.face.slot, face.by_own_name), (100, false));
+        }
+        assert!(operand.resolved_face_slots.is_empty());
+    }
+}
+
+/// The references of the recipe name no face of the history of the Extrude, so
+/// a face of that history has its tokens by chance. A start keeps the face.
+#[test]
+fn a_face_of_the_own_history_that_no_reference_names_is_withdrawn() {
+    let termination = DesignExtrudeFaceRole::Termination;
+    for (named, usage, slots) in [
+        (false, termination, &[][..]),
+        (true, termination, &[500]),
+        (false, DesignExtrudeFaceRole::Start, &[500]),
+    ] {
+        let mut operand = operand();
+        operand.resolved_active_face = None;
+        operand.resolved_face_slots = vec![500];
+        if named {
+            operand.recipe_references[0].candidate_faces = vec![crate::ids::brep_face_id(500)];
+        }
+        let mut group: DesignConstructionOperandGroup =
+            json::from_value(operand_group_wire(GROUP, EXTRUDE_RECORD, &[110])).unwrap();
+        group.record_index = 100;
+        group.operand_role = DesignConstructionOperandRole::ExtrudeFaces {
+            encoding: DesignExtrudeFaceEncoding::Faces,
+            usage,
+        };
+        let places = HashMap::from([(
+            GROUP.to_owned(),
+            LimitPlaces {
+                own: place(OWN, 1.0),
+                target: place(TARGET, 1.7),
+            },
+        )]);
+        let withdrawn = withdraw(std::slice::from_mut(&mut operand), &[group], &places);
+        assert!(withdrawn.is_empty());
+        assert_eq!(operand.resolved_face_slots, slots, "{named}");
+    }
 }
 
 #[test]
