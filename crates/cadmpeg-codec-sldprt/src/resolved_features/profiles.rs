@@ -468,6 +468,7 @@ impl ExactProfiles {
         lane: &str,
         span: &std::ops::Range<usize>,
     ) -> Option<Vec<&crate::carchive::reader::WalkedEntity>> {
+<<<<<<< ours
         use crate::carchive::reader::WalkedEntity;
         let edges = self.entities_in(lane, span)?;
         let edge = |entity: &&WalkedEntity| match entity {
@@ -485,6 +486,10 @@ impl ExactProfiles {
         lane: &str,
         span: &std::ops::Range<usize>,
     ) -> Option<Vec<&crate::carchive::reader::WalkedEntity>> {
+||||||| base
+        use crate::carchive::reader::WalkedEntity;
+=======
+>>>>>>> theirs
         if self.stopped_in(lane, span) {
             return None;
         }
@@ -493,6 +498,7 @@ impl ExactProfiles {
         let held = entities[first..].iter();
         held.take_while(|(end, _)| *end <= span.end)
             .map(|(_, entity)| entity.as_ref())
+            .map(|entity| entity.filter(|entity| entity.is_edge()))
             .collect()
     }
 

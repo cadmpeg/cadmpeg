@@ -815,6 +815,17 @@ pub(crate) enum WalkedEntity {
     Sketch(u32),
 }
 
+impl WalkedEntity {
+    /// Whether the entity is an edge.
+    pub(crate) fn is_edge(&self) -> bool {
+        match self {
+            Self::Edge(_) | Self::Beside(_) => true,
+            Self::Identity(hop) => hop.names_edge(),
+            _ => false,
+        }
+    }
+}
+
 /// An object list whose members the walk read.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct WalkedList {

@@ -152,7 +152,7 @@ fn walked_edges(reader: &mut Reader<'_>) -> Option<OrderedSelection> {
         return None;
     }
     let edges = edges.iter().map(|member| match member {
-        Some(edge @ WalkedEntity::Edge(_)) => reader.entity(edge),
+        Some(edge) if edge.is_edge() => reader.entity(edge),
         _ => None,
     });
     let faces = faces.iter().map(|member| match member {

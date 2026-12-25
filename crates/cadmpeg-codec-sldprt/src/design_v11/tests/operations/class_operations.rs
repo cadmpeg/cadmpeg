@@ -823,7 +823,7 @@ fn the_options_of_a_sweep_state_its_wall_its_circle_and_its_law() {
 /// edges the fillet rounds.
 #[test]
 fn the_lists_of_a_fillet_state_its_edges_or_its_face_sets() {
-    use crate::carchive::reader::{WalkedEntity, WalkedList};
+    use crate::carchive::reader::{WalkedEntity, WalkedFaceHop, WalkedList};
     use crate::resolved_features::profiles::ExactProfiles;
     use cadmpeg_ir::design::ops::dressup::{FilletSet, RoundSide};
 
@@ -883,6 +883,19 @@ fn the_lists_of_a_fillet_state_its_edges_or_its_face_sets() {
         panic!("a full round")
     };
     assert_eq!([&center, &first, &second].map(named), [1, 1, 2]);
+    // An edge can stand by the identities of its faces or by one of its own; a face cannot.
+    let hop = |class: &str| WalkedFaceHop {
+        class: class.to_owned(),
+        fid: 42,
+        ts: 7,
+        own: 1_u32.to_le_bytes().to_vec(),
+        wraps: None,
+    };
+    let sides = ["moExtensionSurfIdRep_c", "moFromSktEntSurfIdRep_c"].map(hop);
+    let beside = || Some(WalkedEntity::Beside(sides.to_vec()));
+    let identity = |class| Some(WalkedEntity::Identity(Box::new(hop(class))));
+    let own = || identity("moStartEdgeIdRep_c");
+    let bare_face = || identity("moExtensionSurfIdRep_c");
     // A face stands for its edges, so it is the seed of a rule and no member of the edges.
     for (edges, faces, others, picked) in [
         (vec![edge(1)], vec![], vec![], Some((1, 0))),
@@ -890,6 +903,8 @@ fn the_lists_of_a_fillet_state_its_edges_or_its_face_sets() {
         (vec![], vec![face(5), face(6)], vec![], Some((0, 2))),
         (vec![edge(1)], vec![], vec![None], None),
         (vec![edge(1)], vec![None], vec![], None),
+        (vec![edge(1), beside(), own()], vec![], vec![], Some((3, 0))),
+        (vec![edge(1), bare_face()], vec![], vec![], None),
     ] {
         let lists = vec![edges, faces, others, vec![], vec![None]];
         let FilletSet::Edges { edges, .. } = read(lists) else {
