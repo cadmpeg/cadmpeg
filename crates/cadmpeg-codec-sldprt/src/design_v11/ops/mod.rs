@@ -93,6 +93,8 @@ pub(super) struct Out {
     pub(super) inferred: Vec<(FeatureId, &'static str)>,
     planar_boundaries: Vec<FeatureId>,
     extension_methods: Vec<FeatureId>,
+    /// The fillets of two distances, whose sides the order gives.
+    fillet_distances: Vec<FeatureId>,
 }
 
 impl Out {
@@ -255,6 +257,16 @@ impl Out {
                 self.extension_methods.len(),
                 NamedCount::of(&self.extension_methods),
             )));
+        }
+        if !self.fillet_distances.is_empty() {
+            notes.push(
+                SldprtLossCode::DesignFilletDistanceSideAssumed.note(format!(
+                    "{} fillets have two distances and do not tell which face each lies on: {}. \
+                 Assumed: the first distance lies on the face whose loop runs with the edge.",
+                    self.fillet_distances.len(),
+                    NamedCount::of(&self.fillet_distances),
+                )),
+            );
         }
         for feature in &self.planar_boundaries {
             notes.push(
