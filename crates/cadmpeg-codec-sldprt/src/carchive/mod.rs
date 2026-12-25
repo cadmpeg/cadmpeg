@@ -92,6 +92,8 @@ pub(crate) struct Walk {
     pub(crate) flat_faces: Vec<(String, Vec<u32>)>,
     /// The sketch lines that references name and hold.
     pub(crate) lines: Vec<reader::WalkedLine>,
+    /// The values of the cosmetic threads read, in stream order.
+    pub(crate) thread_values: Vec<reader::ThreadValues>,
     /// Where each thin wall spec starts, and its wall type.
     pub(crate) thin_walls: Vec<(usize, u32)>,
     /// The counted lists of references read, in stream order.
@@ -103,6 +105,9 @@ pub(crate) struct Walk {
     /// The macro features that take the mesh of another feature, with the number of that feature,
     /// and those that hold a mesh of their own.
     pub(crate) mesh_sources: Vec<(u32, reader::MeshSource)>,
+    /// The lengths that `moDisplayDistanceDim_c` objects show, in metres, each with the position of its
+    /// object, and none for a display object of another class.
+    pub(crate) displayed: Vec<(usize, Option<f64>)>,
     /// The body mirrors whose plane names one entity, in stream order.
     pub(crate) mirrors: Vec<reader::WalkedMirror>,
     /// Every `moFromEndSpec_c` object read that starts at a named entity, in stream order.
@@ -124,6 +129,9 @@ pub(crate) struct Walk {
     pub(crate) native_body_lists: Vec<reader::V>,
     /// The body identifiers each hole wizard cuts, by its object id.
     pub(crate) hole_scopes: Vec<(u32, Vec<u32>)>,
+    /// The object identifier of each hole whose scope lists bodies, where the list starts, and
+    /// its count.
+    pub(crate) hole_targets: Vec<(u32, usize, usize)>,
     pub(crate) cabinet_tails: Vec<reader::CabinetTail>,
     /// The offset of the suppression flag of each feature block read whose
     /// twelve bytes follow its inputs, with the object identifier of its named
@@ -481,11 +489,13 @@ fn read<'b>(
         threads: r.threads,
         flat_faces: r.flat_faces,
         lines: r.lines,
+        thread_values: r.thread_values,
         reference_lists,
         thin_walls: r.thin_walls,
         chamfers: r.chamfers,
         combine_words: r.combine_words,
         mesh_sources: r.mesh_sources,
+        displayed: r.displayed,
         mirrors: r.mirrors,
         starts: r.starts,
         start_types: r.start_types,
@@ -502,6 +512,7 @@ fn read<'b>(
         jumped: r.jumped,
         native_body_lists: Arc::unwrap_or_clone(r.native_body_lists),
         hole_scopes: r.hole_scopes,
+        hole_targets: r.hole_targets,
         cabinet_tails: r.cabinet_tails,
         block_flags: r.block_flags,
         scale_tails: r.scale_tails,

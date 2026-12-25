@@ -122,11 +122,19 @@ pub(crate) struct MirrorIndex<'a> {
     /// Sheet-metal parent records (flange, contour flange, face) by ordinal.
     parents: HashMap<(&'a str, u32), Option<&'a super::sheet_metal::flange::Flange>>,
     generated_nodes: Option<(&'a [super::PmDcFeature], &'a [PmDcFeatureLabel])>,
+    /// Label class by segment token and owner ordinal.
+    label_classes: HashMap<(&'a str, u32), Option<ClassId>>,
 }
 
 struct ResolvedMirror {
     operation: Operation,
-    result_native: String,
+    /// `None` where every seed is a fillet, whose reflection names no body.
+    result: Option<MirrorResult>,
+}
+
+/// The collection or map that names the result bodies, and those bodies.
+struct MirrorResult {
+    native: String,
     bodies: Vec<NonBlankString>,
 }
 
@@ -160,6 +168,7 @@ impl<'a> MirrorIndex<'a> {
     ) -> Self {
         Self {
             generated_nodes: None,
+            label_classes: HashMap::new(),
             parents: HashMap::new(),
             properties: unique_index(properties.iter().map(|r| {
                 (
@@ -221,7 +230,20 @@ impl<'a> MirrorIndex<'a> {
         labels: &'a [PmDcFeatureLabel],
     ) -> Self {
         self.generated_nodes = Some((features, labels));
+        self.label_classes = unique_index(labels.iter().filter_map(|label| {
+            Some((
+                (
+                    label.identity.segment_token.as_str(),
+                    label.header.owner.record_ordinal()?,
+                ),
+                label.class_id(),
+            ))
+        }));
         self
+    }
+
+    fn is_fillet(&self, token: &str, ordinal: u32) -> bool {
+        self.label_classes.get(&(token, ordinal)) == Some(&Some(super::FILLET_CLASS_ID))
     }
 
     /// Source of a body-mode mirror: the surface-body wrappers that the
@@ -282,7 +304,7 @@ impl<'a> MirrorIndex<'a> {
         &self,
         source: &PmDcPatternFeature,
         label: &PmDcFeatureLabel,
-        mut seed_feature: impl FnMut(u32) -> Option<FeatureId>,
+        seed_feature: impl FnMut(u32) -> Option<FeatureId>,
         mut refused: impl FnMut(Refusal),
     ) -> Option<ResolvedMirror> {
         let extension_count = match source.save_version_major {
@@ -430,6 +452,22 @@ impl<'a> MirrorIndex<'a> {
             normal,
             record: plane.id(),
         };
+        if !bodies_mode && slot(9)?.index() == 0 {
+            let mut seeds = source.participants.references().iter();
+            if !seeds.all(|seed| {
+                seed.record_ordinal()
+                    .is_some_and(|ordinal| self.is_fillet(token, ordinal))
+            }) {
+                return None;
+            }
+            return Some(ResolvedMirror {
+                operation: Operation::Pattern {
+                    seeds: self.feature_seeds(source, seed_feature)?,
+                    law: PatternLaw::Mirror(mirror_plane),
+                },
+                result: None,
+            });
+        }
         let collection = self.property(token, slot(if bodies_mode { 10 } else { 9 })?)?;
         let PmDcFeaturePropertyKind::References {
             family: PmDcFeatureReferenceFamily::ObjectCollection,
@@ -448,8 +486,10 @@ impl<'a> MirrorIndex<'a> {
                     source: self.body_operand(token, collection, items.references())?,
                     plane: mirror_plane,
                 },
-                result_native: collection.id(),
-                bodies,
+                result: Some(MirrorResult {
+                    native: collection.id(),
+                    bodies,
+                }),
             });
         }
         if new_body {
@@ -470,8 +510,10 @@ impl<'a> MirrorIndex<'a> {
                     source: self.body_operand(token, collection, items.references())?,
                     plane: mirror_plane,
                 },
-                result_native: map.id(),
-                bodies,
+                result: Some(MirrorResult {
+                    native: map.id(),
+                    bodies,
+                }),
             });
         }
         let mut bodies = Vec::new();
@@ -485,7 +527,6 @@ impl<'a> MirrorIndex<'a> {
         if bodies.is_empty() || bodies.iter().collect::<HashSet<_>>().len() != bodies.len() {
             return None;
         }
-        let result_native = collection.id();
         let seeds = if bodies_mode {
             if !source.participants.references().is_empty() {
                 return None;
@@ -495,42 +536,55 @@ impl<'a> MirrorIndex<'a> {
                     .unwrap_or_else(|| super::maps::BodyOperand::one(collection.id())),
             )]
         } else {
-            if source.participants.references().is_empty() {
-                return None;
-            }
-            let mut seen = HashSet::new();
-            let mut seeds = Vec::new();
-            for reference in source.participants.references() {
-                let ordinal = reference.record_ordinal()?;
-                if !seen.insert(ordinal) {
-                    return None;
-                }
-                let Some(parent) = self.parents.get(&(token, ordinal)) else {
-                    seeds.push(Seed::Feature(seed_feature(ordinal)?));
-                    continue;
-                };
-                let children = parent.as_ref()?.children.references();
-                if children.is_empty() {
-                    return None;
-                }
-                for child in children {
-                    let child = child.record_ordinal()?;
-                    if !seen.insert(child) {
-                        return None;
-                    }
-                    seeds.push(Seed::Feature(seed_feature(child)?));
-                }
-            }
-            seeds
+            self.feature_seeds(source, seed_feature)?
         };
         Some(ResolvedMirror {
             operation: Operation::Pattern {
                 seeds,
                 law: PatternLaw::Mirror(mirror_plane),
             },
-            result_native,
-            bodies,
+            result: Some(MirrorResult {
+                native: collection.id(),
+                bodies,
+            }),
         })
+    }
+
+    /// The ordered seeds of a feature-mode mirror: each participant, or the
+    /// children of a sheet-metal parent in its place.
+    fn feature_seeds(
+        &self,
+        source: &PmDcPatternFeature,
+        mut seed_feature: impl FnMut(u32) -> Option<FeatureId>,
+    ) -> Option<Vec<Seed>> {
+        let token = source.identity.segment_token.as_str();
+        if source.participants.references().is_empty() {
+            return None;
+        }
+        let mut seen = HashSet::new();
+        let mut seeds = Vec::new();
+        for reference in source.participants.references() {
+            let ordinal = reference.record_ordinal()?;
+            if !seen.insert(ordinal) {
+                return None;
+            }
+            let Some(parent) = self.parents.get(&(token, ordinal)) else {
+                seeds.push(Seed::Feature(seed_feature(ordinal)?));
+                continue;
+            };
+            let children = parent.as_ref()?.children.references();
+            if children.is_empty() {
+                return None;
+            }
+            for child in children {
+                let child = child.record_ordinal()?;
+                if !seen.insert(child) {
+                    return None;
+                }
+                seeds.push(Seed::Feature(seed_feature(child)?));
+            }
+        }
+        Some(seeds)
     }
 
     fn extension_options(&self, source: &PmDcPatternFeature) -> bool {
@@ -562,6 +616,8 @@ impl<'a> MirrorIndex<'a> {
         }
     }
 
+    /// The result bodies of the mirror, or `None` inside where the mirror
+    /// names none.
     pub(crate) fn project(
         &self,
         ctx: &DecodeContext<'_>,
@@ -570,10 +626,14 @@ impl<'a> MirrorIndex<'a> {
         seed_feature: impl FnMut(u32) -> Option<FeatureId>,
         refused: impl FnMut(Refusal),
         note: impl FnOnce(Operation),
-    ) -> Option<Result<FeatureResult, CodecError>> {
+    ) -> Option<Result<Option<FeatureResult>, CodecError>> {
         let resolved = self.resolve_with_refusal(source, label, seed_feature, refused)?;
-        let result = FeatureResult::new(&source.identity, resolved.bodies, resolved.result_native)
-            .transpose()?;
+        let result = match resolved.result {
+            Some(result) => FeatureResult::new(&source.identity, result.bodies, result.native)
+                .transpose()?
+                .map(Some),
+            None => Ok(None),
+        };
         if let Err(error) = super::charge_history_feature(ctx)
             .and_then(|()| ctx.charge_entities(1, "project Inventor mirror result topology"))
         {

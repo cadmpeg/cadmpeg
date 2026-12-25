@@ -483,14 +483,3 @@ pub(crate) fn parse_guid_ascii(raw: &[u8]) -> Option<[u8; GUID_BYTES]> {
     }
     Some(out)
 }
-
-/// Format a 16-byte mixed-endian binary GUID as lowercase hyphenated text.
-pub(crate) fn format_guid(guid: &[u8; GUID_BYTES]) -> String {
-    let d1 = View::u32_le_at(guid, 0).unwrap_or(0);
-    let d2 = View::u16_le_at(guid, 4).unwrap_or(0);
-    let d3 = View::u16_le_at(guid, 6).unwrap_or(0);
-    format!(
-        "{d1:08x}-{d2:04x}-{d3:04x}-{:02x}{:02x}-{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}",
-        guid[8], guid[9], guid[10], guid[11], guid[12], guid[13], guid[14], guid[15]
-    )
-}

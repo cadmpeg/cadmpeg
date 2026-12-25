@@ -368,3 +368,47 @@ fn hops_between_a_vertex_and_the_next_edge_belong_to_the_edge_that_holds_the_ver
     let (bytes, further, _) = vertex_then("moEdgeRef_c");
     assert_eq!(read(&bytes), Ok((further, 4)));
 }
+
+/// An edge reference can hold a vertex before its own hops, or a pointer to the vertex of an
+/// earlier one. The counted hops of the vertex are not the edge's.
+#[test]
+fn an_edge_reference_leaves_out_the_hops_of_the_vertex_that_it_holds() {
+    let declare = crate::test_support::carchive::inline_declaration;
+    let words = |words: &[u32]| words.iter().flat_map(|word| word.to_le_bytes()).collect();
+    let hop = |local: u32| {
+        let own: Vec<u8> = words(&[7, 11, local]);
+        let class = [&declare("moSimpleSurfIdRep_c")[..], &[0, 0]].concat();
+        [&class[..], &declare("moFR_c"), &[0, 0], &own].concat()
+    };
+    let reference = |kind: u32, vertex: &[u8]| {
+        let head: Vec<u8> = words(&[kind, 0, 2, 0x200, 7]);
+        let own = [hop(2), hop(3)].concat();
+        [&head, &super::MARKER[..], vertex, &own, &[0; 8]].concat()
+    };
+    let vertex = [
+        &declare("moVertexRef_c")[..],
+        &[0xff; 8],
+        &1_u32.to_le_bytes(),
+        &[0; 26],
+        &hop(1),
+        &[0; 12],
+    ];
+    let mut bytes = declare("moEdgeRef_c");
+    bytes.extend(reference(1, &vertex.concat()));
+    let second = bytes.len();
+    // The class of the first reference, then the vertex, the fourth object from zero.
+    bytes.extend([0, 0x80]);
+    bytes.extend(reference(2, &[3, 0]));
+    bytes.extend(declare("moEdgeRef_c"));
+    read_with(&bytes, Some(13000), |reader| {
+        reader.ptr(None).expect("the reference reads");
+        reader.p = second;
+        reader.ptr(None).expect("the second reference reads");
+        let locals = reader.edge_refs.iter().map(|(_, lists)| {
+            let locals = lists.iter().map(|list| list.last().copied());
+            locals.collect::<Vec<_>>()
+        });
+        let own = vec![Some(2), Some(3)];
+        assert_eq!(locals.collect::<Vec<_>>(), [own.clone(), own]);
+    });
+}

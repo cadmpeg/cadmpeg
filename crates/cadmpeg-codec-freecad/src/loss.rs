@@ -101,6 +101,8 @@ pub(crate) enum FreecadLossCode {
     /// A wall of the `SheetMetal` add-on whose shape is absent or does not
     /// follow from its properties, or whose options have no neutral form.
     FeatureSheetMetalWallNotTransferred,
+    /// A `Draft` clone that is not its one source at another place.
+    FeatureCloneNotTransferred,
     /// A corner relief of the `SheetMetal` add-on whose shape is absent or does
     /// not follow from its properties, or whose options have no neutral form.
     FeatureSheetMetalCornerReliefNotTransferred,
@@ -165,6 +167,9 @@ pub(crate) enum FreecadLossCode {
     /// No design parameter holds the target of an `ExpressionEngine` entry;
     /// the entry stays in the native record.
     ParameterBindingUnheld,
+    /// A bound expression gives another value than its property stores; it is
+    /// stated as the source's text.
+    ParameterExpressionDisagrees,
     /// Sketch geometry record retains a native kind without solved geometry.
     SketchNativeGeometry,
     /// A sketch B-spline has no admitted finite neutral representation.
@@ -320,6 +325,7 @@ impl FreecadLossCode {
             Self::FeatureOutputNotStated => "feature.output-not-stated",
             Self::FeatureRevolutionNotTransferred => "feature.revolution-not-transferred",
             Self::FeatureSheetMetalWallNotTransferred => "feature.sheet-metal-wall-not-transferred",
+            Self::FeatureCloneNotTransferred => "feature.clone-not-transferred",
             Self::FeatureSheetMetalCornerReliefNotTransferred => {
                 "feature.sheet-metal-corner-relief-not-transferred"
             }
@@ -338,6 +344,7 @@ impl FreecadLossCode {
                 "parameter.configuration-table-not-transferred"
             }
             Self::ParameterBindingUnheld => "parameter.binding-unheld",
+            Self::ParameterExpressionDisagrees => "parameter.expression-disagrees",
             Self::FeatureRemovalWithoutBase => "feature.removal-without-base",
             Self::SketchNativeGeometry => "sketch.native-geometry",
             Self::SketchConicNormalAssumed => "sketch.conic-normal-assumed",
@@ -405,6 +412,7 @@ impl FreecadLossCode {
             | Self::FeatureNativeKindRetained
             | Self::FeatureRevolutionNotTransferred
             | Self::FeatureSheetMetalWallNotTransferred
+            | Self::FeatureCloneNotTransferred
             | Self::FeatureSheetMetalCornerReliefNotTransferred
             | Self::FeatureSheetMetalFlatPatternNotTransferred
             | Self::FeatureRemovalWithoutBase
@@ -445,6 +453,7 @@ impl FreecadLossCode {
             | Self::ParameterStageNotTransferred
             | Self::ParameterConfigurationTableNotTransferred
             | Self::ParameterBindingUnheld
+            | Self::ParameterExpressionDisagrees
             | Self::FeatureLinkPlacementUnresolved
             | Self::FeatureJointUnresolved
             | Self::FeatureJointDistanceUnresolved
@@ -531,6 +540,7 @@ impl FreecadLossCode {
             | Self::FeatureNativeKindRetained
             | Self::FeatureRevolutionNotTransferred
             | Self::FeatureSheetMetalWallNotTransferred
+            | Self::FeatureCloneNotTransferred
             | Self::FeatureSheetMetalCornerReliefNotTransferred
             | Self::FeatureSheetMetalFlatPatternNotTransferred
             | Self::FeatureRemovalWithoutBase
@@ -565,6 +575,7 @@ impl FreecadLossCode {
             | Self::ParameterStageNotTransferred
             | Self::ParameterConfigurationTableNotTransferred
             | Self::ParameterBindingUnheld
+            | Self::ParameterExpressionDisagrees
             | Self::ElementMapMetadataUnresolved
             | Self::ElementMapStringReferenceDangling
             | Self::PcurveNotTransferred
@@ -685,6 +696,7 @@ mod tests {
                 "feature.output-not-stated",
                 "feature.revolution-not-transferred",
                 "feature.sheet-metal-wall-not-transferred",
+                "feature.clone-not-transferred",
                 "feature.sheet-metal-corner-relief-not-transferred",
                 "feature.sheet-metal-flat-pattern-not-transferred",
                 "feature.sheet-metal-unfold-derived",
@@ -706,6 +718,7 @@ mod tests {
                 "parameter.stage-not-transferred",
                 "parameter.configuration-table-not-transferred",
                 "parameter.binding-unheld",
+                "parameter.expression-disagrees",
                 "sketch.native-geometry",
                 "sketch.nurbs-native",
                 "sketch.conic-normal-assumed",

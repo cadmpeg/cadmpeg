@@ -172,6 +172,9 @@ pub(crate) fn decode_edge_operands(
                 member_indices.extend(location.edge.as_ref().map(|edge| edge.record_index));
             }
         }
+        if let Some(cut) = scope.rip_operation().and_then(|rip| rip.cut.as_ref()) {
+            member_indices.extend(cut.points.iter().map(|point| point.selection));
+        }
         if let Some(construction) = scope.rectangular_pattern_construction() {
             for direction in construction.directions() {
                 member_indices.insert(direction.selection_record_index);
@@ -415,6 +418,8 @@ pub(crate) fn has_edge_recipe_operands(
         kind,
         Kind::EdgeFlange
             | Kind::Hem
+            | Kind::Rip
+            | Kind::CornerClosure
             | Kind::Hole
             | Kind::RPattern
             | Kind::RectangularPattern
@@ -442,7 +447,7 @@ pub(crate) fn edge_recipe_terminal_delta(
     match design_feature_family(kind) {
         Some(DesignFeatureFamily::Sweep) => 7,
         Some(DesignFeatureFamily::RectangularPattern) => 5,
-        _ if matches!(kind, Kind::WorkPoint | Kind::Hole) => 5,
+        _ if matches!(kind, Kind::WorkPoint | Kind::Hole | Kind::Rip) => 5,
         _ => 4,
     }
 }

@@ -527,16 +527,7 @@ mod tests {
             bodies: Selection {
                 at: Anchor::Input,
                 picks: Picks::Named(
-                    Members::new(vec![Picked {
-                        target: PickTarget::Native { within: None },
-                        context: None,
-                        native: None,
-                        domain: None,
-                        witness: None,
-                        resolved: None,
-                        resolution: None,
-                    }])
-                    .unwrap(),
+                    Members::new(vec![Picked::new(PickTarget::Native { within: None })]).unwrap(),
                 ),
                 native: None,
             },

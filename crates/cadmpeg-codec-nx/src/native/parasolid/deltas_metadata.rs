@@ -221,6 +221,8 @@ impl ParasolidDeltasMetadata {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct StoredState {
     pub(crate) id: String,
+    pub(crate) stream_ordinal: u32,
+    pub(crate) xmt: u32,
     pub(crate) identifier: u32,
     pub(crate) forward: bool,
 }
@@ -238,6 +240,8 @@ pub(crate) fn stored_states(
         .filter_map(|record| match record.production {
             Production::Pmark { state } => Some(StoredState {
                 id: record.id,
+                stream_ordinal: record.stream_ordinal,
+                xmt: state.xmt(),
                 identifier: state.identifier(),
                 forward: state.delta_is_forward(),
             }),

@@ -170,7 +170,7 @@ fn walked_face_references_record_hops_and_pointer_scopes_and_restore() {
     reader.positions.insert(12, 250);
     reader.begin_face_ref(250, 272);
     reader.note_id_rep("moSurfaceIdRep_c", 43, 0x1234_5679, Vec::new());
-    reader.note_ref_pointer(10);
+    reader.note_ref_pointer(10).expect("the pointer is kept");
     reader.p = 320;
     reader.end_face_ref(true);
     reader.open.pop();
@@ -187,7 +187,7 @@ fn walked_face_references_record_hops_and_pointer_scopes_and_restore() {
 
     // A second moCompRefPlane_c (400) referencing the earlier plane (index 11) via Ptr::Ref.
     reader.open.push((PLANE_CLASS.into(), 400));
-    reader.note_ref_pointer(11);
+    reader.note_ref_pointer(11).expect("the pointer is kept");
     reader.open.pop();
     assert_eq!(reader.plane_face_refs.get(&400), Some(&vec![0]));
 
@@ -383,7 +383,7 @@ fn lists_keep_a_hop_that_an_entry_refers_back_to_in_its_place() {
     let start = 20;
     let snapshot = reader.snapshot();
     reader.p = 24;
-    reader.note_ref_pointer(10);
+    reader.note_ref_pointer(10).expect("the pointer is kept");
     write(&mut reader, 26, 11, 43);
     let producers = |lists: Option<Vec<Vec<u32>>>| {
         let lists = lists.expect("every hop has a list");
@@ -441,4 +441,156 @@ fn a_sketch_line_reference_keeps_the_line_after_its_handle_block() {
     assert!(read(&held_line(empty)).is_empty());
     let bytes = held_line(held);
     assert!(read(&bytes[..bytes.len() - 1]).is_empty());
+}
+
+/// The identity that an edge component takes from a reference with the hops `entries`, each a
+/// class and a feature number, where `None` is a null entry.
+fn own_edge(entries: &[Option<(&str, u32)>]) -> Option<WalkedFaceHop> {
+    use crate::test_support::carchive::inline_declaration;
+    let words = |bytes: &mut Vec<u8>, words: &[u32]| {
+        for word in words {
+            bytes.extend_from_slice(&word.to_le_bytes());
+        }
+    };
+    let mut bytes = inline_declaration("moEdgeRef_c");
+    let count = u32::try_from(entries.len()).expect("a count");
+    words(&mut bytes, &[1, 0, count, 0x200, 7]);
+    let marker = bytes.len();
+    bytes.extend_from_slice(&[0x7d, 0xc3, 0x94, 0x25, 0xad, 0x49, 0xb2, 0x54].repeat(2));
+    bytes.extend_from_slice(&[0, 0]);
+    for entry in entries {
+        if let Some((class, feature)) = entry {
+            bytes.extend(inline_declaration(class));
+            bytes.extend_from_slice(&[0, 0]);
+            bytes.extend(inline_declaration("moFR_c"));
+            bytes.extend_from_slice(&[0, 0]);
+            words(&mut bytes, &[*feature, 11, 3]);
+        } else {
+            bytes.extend_from_slice(&[0, 0]);
+        }
+    }
+    bytes.extend_from_slice(&[0; 8]);
+    let end = bytes.len();
+    // A pointer to the reference, the first object.
+    bytes.extend_from_slice(&[1, 0, 0x42, 0x82, 1, 0, 0, 0]);
+    crate::test_support::carchive::read_with(&bytes, Some(11000), |reader| {
+        reader.ptr(None).expect("the reference reads");
+        reader.p = end;
+        reader.ptr(None).expect("the pointer reads");
+        let own = reader.edge_identity_in(marker..marker + 1).cloned();
+        assert_eq!(reader.edge_identity_in(end..end + 2), own.as_ref());
+        own
+    })
+}
+
+/// An edge reference counts the two faces beside the edge, what lies at its two ends and, where
+/// the edge has one, the identity of the edge itself. An edge of a sheet has no second face.
+#[test]
+fn the_fifth_entry_of_an_edge_reference_names_the_edge_itself() {
+    let face = Some(("moFromSktEntSurfIdRep_c", 61));
+    let [bottom, top] = ["moBottomEdgeIdRep_c", "moTopEdgeIdRep_c"].map(|class| Some((class, 62)));
+    let start = Some(("moStartEdgeIdRep_c", 63));
+    let own = own_edge(&[face, None, bottom, top, start]).expect("an identity");
+    assert_eq!((&own.class[..], own.fid), ("moStartEdgeIdRep_c", 63));
+    assert!(own.names_edge());
+    assert_eq!(own_edge(&[face, face, bottom, top]), None);
+    assert_eq!(own_edge(&[face, None, bottom, top, None]), None);
+    // A fifth entry that names a face is no identity of the edge.
+    assert_eq!(own_edge(&[face, None, bottom, top, face]), None);
+}
+
+/// A fifth entry that reads no hop leaves the edge without an identity, and does not take the
+/// hop before it.
+#[test]
+fn an_entry_without_a_hop_gives_the_edge_no_identity() {
+    crate::test_support::carchive::read_with(&[0; 64], None, |reader| {
+        reader.p = 40;
+        reader.note_id_rep("moTopEdgeIdRep_c", 62, 7, Vec::new());
+        let [before, _] = reader.hop_marks();
+        reader.note_edge_identity(20, before);
+        assert_eq!(reader.edge_identity_in(20..21), None);
+        reader.note_id_rep("moStartEdgeIdRep_c", 63, 7, Vec::new());
+        reader.note_edge_identity(20, before);
+        assert!(reader.edge_identity_in(20..21).is_some());
+    });
+}
+
+/// The entity beside an extended surface is an edge where it wraps the identity of an edge.
+#[test]
+fn an_extension_neighbor_names_an_edge_where_it_wraps_one() {
+    let neighbor = |class: &str| {
+        crate::test_support::carchive::read_with(&[0; 64], None, |reader| {
+            let marks = reader.hop_marks();
+            reader.note_id_rep(class, 62, 7, Vec::new());
+            reader.note_wrapping_id_rep("moSurfExtNeighborIdRep_c", Some((63, 7)), marks, &[]);
+            reader.hop_reads.last().expect("the hop").1.names_edge()
+        })
+    };
+    assert!(neighbor("moTopEdgeIdRep_c"));
+    assert!(!neighbor("moEndFaceSurfIdRep_c"));
+}
+
+/// An edge component takes the identity of its edge where no lists of the faces are read.
+#[test]
+fn an_edge_component_takes_the_faces_beside_it_before_its_identity() {
+    let named = |entries: u32| {
+        crate::test_support::carchive::read_with(&[0; 64], None, |reader| {
+            reader.p = 40;
+            for feature in [61, 62] {
+                let own = 2_u32.to_le_bytes().to_vec();
+                reader.note_id_rep("moFromSktEntSurfIdRep_c", feature, 7, own);
+            }
+            reader.note_edge_ref(20, entries, 0);
+            let [before, _] = reader.hop_marks();
+            reader.note_id_rep("moStartEdgeIdRep_c", 63, 7, Vec::new());
+            reader.note_edge_identity(20, before);
+            reader.entity("moCompEdge_c", 8, &V::None)
+        })
+    };
+    let faces = named(2);
+    assert!(matches!(faces, Some(WalkedEntity::Edge(_))), "{faces:?}");
+    let own = named(5);
+    assert!(matches!(own, Some(WalkedEntity::Identity(_))), "{own:?}");
+}
+
+/// An edge between two faces whose reference has a hop without a list keeps the identities of its
+/// hops. A null entry in place of a face leaves no such edge.
+#[test]
+fn an_edge_component_keeps_its_hops_where_one_has_no_list() {
+    let named = |classes: [&str; 4], entries: u32| {
+        crate::test_support::carchive::read_with(&[0; 64], None, |reader| {
+            reader.p = 40;
+            for (feature, class) in (61..).zip(classes) {
+                reader.note_id_rep(class, feature, 7, 2_u32.to_le_bytes().to_vec());
+            }
+            reader.note_edge_ref(20, entries, 0);
+            reader.entity("moCompEdge_c", 8, &V::None)
+        })
+    };
+    let (face, edge) = ("moFromSktEntSurfIdRep_c", "moTopEdgeIdRep_c");
+    let Some(WalkedEntity::Beside(hops)) = named([face, face, edge, edge], 4) else {
+        panic!("an edge between two faces")
+    };
+    assert_eq!(hops.len(), 4);
+    let listed = named([face; 4], 4);
+    assert!(matches!(listed, Some(WalkedEntity::Edge(_))), "{listed:?}");
+    assert_eq!(named([face, edge, face, face], 4), None);
+    assert_eq!(named([face, face, edge, edge], 5), None);
+}
+
+/// A face component takes the list of its first hop. A hop of a class without
+/// a code has no list, and the component then takes its identity.
+#[test]
+fn a_face_component_takes_its_identity_where_its_class_has_no_list() {
+    let named = |class: &str| {
+        crate::test_support::carchive::read_with(&[0; 64], None, |reader| {
+            reader.p = 40;
+            reader.note_id_rep(class, 61, 7, [2_u32, 0].map(u32::to_le_bytes).concat());
+            reader.entity("moCompFace_c", 8, &V::None)
+        })
+    };
+    let listed = named("moEndFaceSurfIdRep_c");
+    assert!(matches!(listed, Some(WalkedEntity::Face(_))), "{listed:?}");
+    let own = named("moExtensionSurfIdRep_c");
+    assert!(matches!(own, Some(WalkedEntity::Identity(_))), "{own:?}");
 }

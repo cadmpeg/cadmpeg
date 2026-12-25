@@ -76,6 +76,8 @@ const SQUARE: [Segment; 4] = [
 enum Form {
     /// The counted regions of the sketch-profile operand.
     Counted,
+    /// The same regions with members of kind 0.
+    CountedKindZero,
     /// A profile group with one curve selection.
     Group,
 }
@@ -202,6 +204,7 @@ fn bind_with_work(
             })
             .collect(),
     }];
+    let kind = if form == Form::CountedKindZero { 0 } else { 3 };
     let regions = stored
         .iter()
         .map(|(region, hole, members)| {
@@ -210,7 +213,7 @@ fn bind_with_work(
                 .iter()
                 .map(|(id, [piece, pieces])| {
                     json!({
-                        "kind": 3, "kind_offset": 0, "curve_primary_id": id,
+                        "kind": kind, "kind_offset": 0, "curve_primary_id": id,
                         "curve_primary_id_offset": 4,
                         "incidence_words": [0, secondary(*id), 0, direction, piece, pieces, 0, 0],
                         "incidence_words_offset": 8,
@@ -238,7 +241,7 @@ fn bind_with_work(
     let mut scope = DesignParameterScope::empty(
         "stream:scope#7",
         DesignScopePayload::Extrude(Some(DesignExtrudeScope {
-            extrude_profile: (form == Form::Counted).then_some(operand),
+            extrude_profile: (form != Form::Group).then_some(operand),
             ..Default::default()
         })),
         7,
@@ -574,10 +577,10 @@ fn a_ring_that_contradicts_the_transition_takes_no_cap() {
 }
 
 /// The transition shows the picked part, and one of its lines is too short for
-/// a neutral region. The cap states the same part, so its two losses name the
-/// source of the profile.
+/// a neutral region. The cap states the same part, so the profile stays a
+/// native pick, and its loss names that cause in place of an assumption.
 #[test]
-fn a_cap_in_place_of_transition_regions_replaces_their_loss() {
+fn a_part_without_a_neutral_region_records_no_assumed_source() {
     const SHORT: u64 = 124;
     let bend = (0.0, 5.0e-6);
     let segments = [
@@ -604,9 +607,10 @@ fn a_cap_in_place_of_transition_regions_replaces_their_loss() {
     ));
     assert!(bound.inferred);
     for (code, held) in [
-        (F3dLossCode::FeatureProfileArrangementRegionAssumed, true),
-        (F3dLossCode::FeatureProfileAfterStateCapAssumed, true),
+        (F3dLossCode::FeatureProfileArrangementRegionAssumed, false),
+        (F3dLossCode::FeatureProfileAfterStateCapAssumed, false),
         (F3dLossCode::FeatureProfileTransitionRegionAssumed, false),
+        (F3dLossCode::FeatureProfileRegionUnresolved, true),
     ] {
         assert_eq!(bound.holds(code), held, "{:?}", bound.losses);
     }
@@ -622,6 +626,7 @@ fn a_cap_in_place_of_transition_regions_replaces_their_loss() {
     );
     assert!(bound.holds(F3dLossCode::FeatureProfileTransitionRegionAssumed));
     assert!(!bound.holds(F3dLossCode::FeatureProfileAfterStateCapAssumed));
+    assert!(!bound.holds(F3dLossCode::FeatureProfileRegionUnresolved));
 }
 
 /// A Boolean can insert a face of a target body beyond the end of the Extrude.
@@ -749,6 +754,33 @@ fn a_whole_loop_on_the_other_side_of_the_stored_curves_stays_native() {
                 bound.losses
             );
         }
+    }
+}
+
+/// One ring without a secondary identity is compared with the transition when
+/// its members have kind 0.
+#[test]
+fn an_open_ring_of_kind_zero_is_compared_with_the_transition() {
+    for (form, assumed) in [(Form::CountedKindZero, true), (Form::Counted, false)] {
+        let bound = bind_form(
+            form,
+            &RECTANGLE,
+            &[&RECTANGLE],
+            &[(0, false, &LEFT_PART[..3])],
+            &[],
+        );
+        assert_eq!(
+            bound.holds(F3dLossCode::FeatureProfileTransitionRegionAssumed),
+            assumed,
+            "{:?}",
+            bound.losses
+        );
+        assert_eq!(
+            bound.holds(F3dLossCode::FeatureProfileRegionUnresolved),
+            !assumed,
+            "{:?}",
+            bound.losses
+        );
     }
 }
 

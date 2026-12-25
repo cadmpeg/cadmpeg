@@ -152,6 +152,8 @@ Built through the Fusion API in Fusion `2706.1.17`. `Extrude1` creates a `20 × 
 
 Built through the Fusion API in Fusion `2706.1.17`. `extrude_to_cylinder_face.f3d` extrudes a `6 × 10 mm` rectangle from `z = 20 mm` down to the side face of a radius-`10 mm` cylinder about the line `x = 20`, `z = 0`, as a new body of `609.1256 mm³`. Its cylinder-face end carries two equal generic-tag attributes.
 
+`extrude_to_cylinder_far_side.f3d` extrudes an `8 × 8 mm` square about the origin from `z = 30 mm` down to the side face of a radius-`10 mm` cylinder about the X axis, as a new body, with `isMinimumSolution` off. The profile meets the cylinder twice, and the new body ends at its far side: it spans `z = −10..30 mm` and has `2000.0575 mm³`.
+
 ### Extrude by a distance and to a face
 
 Built through the Fusion API in Fusion `2706.1.17`. `extrude_distance_then_face.f3d` holds a `40 × 30 × 10 mm` block from `z = 0..10 mm` and a two-sided New Body Extrude of a `10 × 10 mm` rectangle on its top face. Side one travels `3 mm` along `+Z`, and side two ends at the bottom face of the block. The new body spans `z = 0..13 mm` and has `1300 mm³`.
@@ -194,6 +196,18 @@ Built through the Fusion API in Fusion `2706.1.17` and exported without a cloud 
 | File | Target object | Removed |
 | --- | --- | --- |
 | `extrude_cut_to_bottom_face.f3d` | Bottom face, `z = 0`, offset `0 mm` | `z = 0..10 mm` |
+
+### Operations on several components
+
+Built through the Fusion API in Fusion `2706.1.17` and exported without a cloud save. Component `A` holds a `40 × 30 × 10 mm` box at the root origin. Component `B` holds a `20 × 10 × 10 mm` box and is turned by `+90°` about `Z` and placed at `(70, 0, 0) mm`. In `extrude_cut_three_components.f3d`, component `C` holds a `10 × 10 × 10 mm` box and is placed at `(80, 0, 0) mm`, and `Extrude2` cuts the rectangle `x = 30..85`, `y = 2..6 mm` of a root Sketch from `z = 0` to `5 mm` out of the three boxes. In `fillet_two_components.f3d`, `Fillet1` rounds the vertical edges at `(40, 30)` and `(70, 20) mm` with radius `2 mm`. Each operation is one timeline item, and each component has its own feature with its own parameters.
+
+| File | Body | Volume (mm³) | Faces | Parameters of the feature |
+| --- | --- | ---: | ---: | --- |
+| `extrude_cut_three_components.f3d` | `ABox` | `11800` | 10 | `d7`, `d8` |
+| `extrude_cut_three_components.f3d` | `BBox` | `1800` | 10 | `d9`, `d10` |
+| `extrude_cut_three_components.f3d` | `CBox` | `900` | 10 | `d11`, `d12` |
+| `fillet_two_components.f3d` | `ABox` | `11991.415927` | 7 | `d5`, `d6` |
+| `fillet_two_components.f3d` | `BBox` | `1991.415927` | 7 | `d7`, `d8` |
 
 ### Extrude to construction planes
 
@@ -380,6 +394,10 @@ Built through the Fusion API in Fusion `2706.1.17` for the values of a sheet-met
 
 Built through the Fusion API in Fusion `2706.1.17` for the width and the miter flag of an edge flange (DR-160, DR-564). `edge_flange_two_mitered.f3d` is a `60 × 40 × 2 mm` plate converted to sheet metal, with one `20 mm` edge flange along the full edges at x = 60 mm and y = 40 mm and mitered corners. It yields `1 body` of `8979.97 mm³`.
 
+### Rips and corner closures
+
+Built through the Fusion API in Fusion `2706.1.17` from a `60 × 40 × 2 mm` plate converted to sheet metal. `rip_between_points.f3d` cuts the plate with a `1 mm` gap from the edge at x = 0 mm, `5 mm` from its end at y = 40 mm, to the edge at x = 60 mm at y = 0 mm. It yields `2 bodies` of `2031.11 mm³` and `2630.54 mm³`. `corner_closure_square_relief.f3d` has a `15 mm` edge flange at x = 60 mm and another at y = 40 mm, and a Corner Closure between them with a `6 mm` square corner relief. It yields `1 body` of `7949.34 mm³`.
+
 ### Ribs and webs
 
 Built through the Fusion API in Fusion `2706.1.17` for the curve list of a `Rib` or `Web` scope (DR-1250). Each wall is symmetric and grows to the next material. Every fixture yields `1 body`.
@@ -528,6 +546,10 @@ Built through the Fusion API in Fusion `2706.1.17`. Each file pastes `10 × 10 m
 
 `cut_paste_body_into_component.f3d` moves the `20 × 20 × 10 mm` box `P2` of the root into the component `K` with one `Cut/Paste Bodies`. The occurrence `K:1` is at `y = +40 mm`. `P2` keeps its place in the root and is a body of `K` after the paste; the box `P1` stays in the root.
 
+### Revolve of a root Sketch in a component that moves
+
+Built through the Fusion API in Fusion `2706.1.17`. In `revolve_root_sketch_moved.f3d`, component `B` holds a `10 mm` box at `x = 50 mm`. A Revolve in `B` cuts a `4 × 4 mm` rectangle of a Sketch of the root component in a full turn about the side `y = 2 mm` of the rectangle. `B` then moves to `x = 60 mm`. The cut spans `x = 2..6 mm`, `y = 0..6 mm` and `z = 0..4 mm` in `B`, which keeps `919.123 mm³`.
+
 ### Revolve of two sides with a negative angle
 
 Built through the Fusion API in Fusion `2706.1.17` and exported without a cloud save. `revolve_two_sides_negative.f3d` revolves a closed rectangle (`x = 5..10 mm`, `z = 0..8 mm`) on the `XZ` origin plane about the `Z` origin axis as a new body, with Two Sides of `90°` and `−30°`. Fusion read back one body of `314.1593 mm³` with the box `(0, 2.5, 0)..(8.660254, 10, 8) mm`: the body lies between `30°` and `90°` from `+x` toward `+y`.
@@ -619,6 +641,16 @@ Placed through the Fusion UI in Fusion `2706.1.17`; the dialog `Length` is `Dist
 | `box_neg.f3d` | root `XY`, `Height -10`, new body | `x 0..30, y 0..20, z −10..0` | `6000` |
 | `join_box.f3d` | top face of a `40 × 30 × 10` block, `10 × 8 × 5`, join | block `z 0..15` | `12400` |
 | `box_edited.f3d` | root `XY`, `30 × 20 × 10`, then `DistanceX 24`, `DistanceY 36`, `DistanceZ 12` | `x −6..30, y 0..24, z 0..12` | `10368` |
+| `box_join_two.f3d` | root `XY`, corners `(15, 5)` and `(35, 25)`, `Height 10`, join of two `20 × 30 × 10` blocks at `x 0..20` and `30..50` | body `x 0..50, y 0..30, z 0..10` | `14000` |
+
+### Pipes
+
+Built through the Fusion API in Fusion `2706.1.17`.
+
+| File | Pipe | Volume (mm³) |
+| --- | --- | ---: |
+| `pipe_cut.f3d` | circular section `6 mm` along a straight `30 mm` path through a `40 × 30 × 10` block, cut | block `11717.2567` |
+| `pipe_intersect.f3d` | circular section `6 mm` along a straight `30 mm` path through a `40 × 30 × 10` block, intersect | block `282.7433` |
 
 ### Cylinder primitives
 

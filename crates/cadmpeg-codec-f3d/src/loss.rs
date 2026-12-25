@@ -963,6 +963,10 @@ pub(crate) enum F3dLossCode {
     /// head that the current geometry omits and that no timeline item
     /// consumes.
     HistoryStateBodyOmitted,
+    /// A body of a history head with a null body key is read as a working
+    /// body of the modeling kernel, which is no body of the design; the
+    /// evaluations of the timeline's states leave it out.
+    HistoryKernelWorkingBodyOmitted,
     /// The evaluations of a timeline's states keep a body that consuming
     /// scopes select, because no timeline item is known to own these scopes.
     HistoryStateBodyConsumerUnresolved,
@@ -1146,8 +1150,7 @@ pub(crate) enum F3dLossCode {
     FeatureExtrudeSymmetricMeasureUnstated,
     FeatureExtrudeAuxiliarySelectionNative,
     FeatureExtrudeFaceControlAssumed,
-    /// The place that a nonzero target word selects on a target other than one
-    /// plane face is unstated (DR-329).
+    /// The place that an unsettled target word selects is assumed (DR-329).
     FeatureExtrudeTargetWordAssumed,
     FeatureExtrudeTargetOptionAssumed,
     /// The through-all control reading assumes independent side taper laws (DR-1197).
@@ -1258,7 +1261,9 @@ pub(crate) enum F3dLossCode {
     /// `PROFILE_REFERENCE_LOST` record. The member contributes a region only
     /// when its complete group resolves.
     FeatureProfileMemberReferenceLost,
-    /// A typed profile selection stores curve entries of kind `0`, which are read as entries of kind `2`.
+    /// A typed profile selection stores curve entries of kind `0`, or the region
+    /// selection of a sketch-profile operand stores members of kind `0`. They
+    /// are read as entries or members of kind `2`.
     FeatureProfileEntryKindAssumed,
     /// Extrude profile picks that exceed the carried regions of their Sketch
     /// name its text on the reading that each pick is one glyph.
@@ -1374,9 +1379,6 @@ pub(crate) enum F3dLossCode {
     /// A linked Reverse Normal scope takes no timeline position: several
     /// timeline items carry its link GUID.
     FeatureReverseNormalLinkShared,
-    /// A linked Reverse Normal scope takes its timeline position by record
-    /// order among the other linked scopes of its timeline item.
-    FeatureReverseNormalLinkOrderAssumed,
     /// A Combine tool in an inserted design is read as that design's final
     /// body in the frame of the inserting occurrence.
     FeatureCombineToolExternalFinalStateAssumed,
@@ -2413,6 +2415,7 @@ impl F3dLossCode {
             Self::HistoryStateUnread => "history.state-unread",
             Self::HistoryStatesUnread => "history.states-unread",
             Self::HistoryStateBodyOmitted => "history.state-body-omitted",
+            Self::HistoryKernelWorkingBodyOmitted => "history.kernel-working-body-omitted",
             Self::HistoryStateBodyConsumerUnresolved => "history.state-body-consumer-unresolved",
             Self::HistoricalFaceSlotIdentityAssumed => "history.face-slot-identity-assumed",
             Self::HistoryStateTailAssumed => "history.state-tail-assumed",
@@ -2703,9 +2706,6 @@ impl F3dLossCode {
             }
             Self::FeatureReverseNormalLinkUnplaced => "feature.reverse-normal-link-unplaced",
             Self::FeatureReverseNormalLinkShared => "feature.reverse-normal-link-shared",
-            Self::FeatureReverseNormalLinkOrderAssumed => {
-                "feature.reverse-normal-link-order-assumed"
-            }
             Self::FeatureCombineToolExternalFinalStateAssumed => {
                 "feature.combine-tool-external-final-state-assumed"
             }
@@ -3480,6 +3480,7 @@ impl F3dLossCode {
             | Self::HistoryStateUnread
             | Self::HistoryStatesUnread
             | Self::HistoryStateBodyOmitted
+            | Self::HistoryKernelWorkingBodyOmitted
             | Self::HistoryStateBodyConsumerUnresolved
             | Self::HistoricalFaceSlotIdentityAssumed
             | Self::HistoryStateTailAssumed
@@ -3660,7 +3661,6 @@ impl F3dLossCode {
             | Self::FeatureExtrudeParticipantBodyUnverified
             | Self::FeatureReverseNormalLinkUnplaced
             | Self::FeatureReverseNormalLinkShared
-            | Self::FeatureReverseNormalLinkOrderAssumed
             | Self::FeatureCombineToolExternalFinalStateAssumed
             | Self::FeatureSilhouetteSplitPrefixUnparsed
             | Self::FeatureRibWallFinishNative
@@ -4221,6 +4221,7 @@ impl F3dLossCode {
             | Self::HistoryStateUnread
             | Self::HistoryStatesUnread
             | Self::HistoryStateBodyOmitted
+            | Self::HistoryKernelWorkingBodyOmitted
             | Self::HistoryStateBodyConsumerUnresolved
             | Self::HistoricalFaceSlotIdentityAssumed
             | Self::HistoryStateTailAssumed
@@ -4396,7 +4397,6 @@ impl F3dLossCode {
             | Self::FeatureExtrudeParticipantBodyUnverified
             | Self::FeatureReverseNormalLinkUnplaced
             | Self::FeatureReverseNormalLinkShared
-            | Self::FeatureReverseNormalLinkOrderAssumed
             | Self::FeatureCombineToolExternalFinalStateAssumed
             | Self::FeatureSilhouetteSplitPrefixUnparsed
             | Self::FeatureRibWallFinishNative
@@ -5168,6 +5168,7 @@ mod tests {
                 "history.state-unread",
                 "history.states-unread",
                 "history.state-body-omitted",
+                "history.kernel-working-body-omitted",
                 "history.state-body-consumer-unresolved",
                 "history.face-slot-identity-assumed",
                 "history.state-tail-assumed",
@@ -5350,7 +5351,6 @@ mod tests {
                 "feature.extrude-participant-body-unverified",
                 "feature.reverse-normal-link-unplaced",
                 "feature.reverse-normal-link-shared",
-                "feature.reverse-normal-link-order-assumed",
                 "feature.combine-tool-external-final-state-assumed",
                 "feature.silhouette-split-prefix-unparsed",
                 "feature.rib-wall-finish-native",

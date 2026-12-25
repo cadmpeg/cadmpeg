@@ -23,6 +23,7 @@ use crate::resolved_features::projections::{
 use crate::resolved_features::scalars::{FeatureObjectNames, FeatureObjects};
 use crate::resolved_features::side_generators::LaneTagClasses;
 use crate::resolved_features::terminations::{compact_surface_selection_value, WalkedFace};
+use crate::sole;
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_ir::report::loss::LossNote;
 
@@ -267,6 +268,16 @@ impl Read<'_> {
         exact.thread(&lane.id, &record.name)
     }
 
+    /// The pitch in millimetres that the object of the cosmetic thread
+    /// `record` states. One thread on a millimetre is also written for other
+    /// pitches, and states none.
+    pub(in crate::design_v11) fn thread_pitch(&self, record: &records::Feature) -> Option<f64> {
+        let (lane, span) = self.object_span(record)?;
+        let exact = self.objects.witnessed.exact_profiles;
+        let values = exact.thread_values(&lane.id, &span)?;
+        (values.per_mm.to_bits() != 1.0_f64.to_bits()).then(|| values.per_mm.recip())
+    }
+
     /// The wall type that the object of the thin feature `record` states.
     pub(in crate::design_v11) fn thin_wall(&self, record: &records::Feature) -> Option<u32> {
         let (lane, span) = self.object_span(record)?;
@@ -436,7 +447,7 @@ impl Read<'_> {
         record: &records::Feature,
         name: &str,
     ) -> Option<f64> {
-        let mut values = self.lanes.iter().flat_map(|lane| {
+        let values = self.lanes.iter().flat_map(|lane| {
             let named = |scalar: &&records::FeatureInputScalar| {
                 let mut names = lane.names.iter();
                 names.any(|held| held.id == scalar.name && held.value == name)
@@ -448,10 +459,7 @@ impl Read<'_> {
             let scalars = lane.scalars.iter().filter(owned).filter(named);
             scalars.filter_map(|scalar| Some(scalar.value?.get()))
         });
-        let first = values.next()?;
-        values
-            .all(|value| value.to_bits() == first.to_bits())
-            .then_some(first)
+        sole::unanimous_by(values, |value, first| value.to_bits() == first.to_bits())
     }
 
     /// The lane that holds the edge vectors of `record`, and those vectors.

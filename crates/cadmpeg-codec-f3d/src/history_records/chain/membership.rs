@@ -1,13 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Validate transition membership without materializing geometry rows.
 use super::{check_delta_order, intersects, ordered_keys, strictly_sorted};
+use crate::history_records::fast_map::FastSet;
 use crate::history_records::{
     AsmHistoricalEntityDelta, AsmHistoricalRow, AsmHistoricalRowDelta, AsmHistoricalTransition,
     AsmTransitionError,
 };
-use std::collections::HashSet;
-
-type FastSet<T> = HashSet<T, cadmpeg_ir::index::FastBuildHasher>;
 
 #[derive(Default)]
 pub(super) struct Memberships {

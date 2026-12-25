@@ -2,15 +2,16 @@
 //! Linear and circular Part Studio patterns.
 
 use super::{
-    axis_construction, bound, features, kinds, pick, picks, selection, Angle, Construction,
-    Context, Dimension, FeatureOperation, FiniteVector3, Length, NativeOptions, PickTarget,
-    Reading, Source, UnitVector3, Value,
+    axis_construction, bound, features, kinds, picks, selection, Angle, Construction, Context,
+    Dimension, FeatureOperation, FiniteVector3, Length, NativeOptions, PickTarget, Reading, Source,
+    UnitVector3, Value,
 };
 use cadmpeg_ir::design::ops::body::{Pattern, PatternInstances, PatternMethod, PatternSeeds};
 use cadmpeg_ir::design::ops::shared::{
     CircularLayout, InstanceOrientation, LinearLayout, LinearRun, PatternLayout, PatternRun,
     RunSides, Spacing,
 };
+use cadmpeg_ir::design::selection::Picked;
 
 pub(super) fn project(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOperation> {
     let seeds = match source
@@ -261,7 +262,7 @@ pub(super) fn feature_seeds(
             )
             .into());
         }
-        selected.push(pick(PickTarget::FeatureResult(id)));
+        selected.push(Picked::new(PickTarget::FeatureResult(id)));
     }
     source.usage.account(&["instanceFunction"]);
     let method = if source.flag("reapplyFeatures")? {

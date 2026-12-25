@@ -578,7 +578,9 @@ when export or import changes object names. A nonnegative index takes precedence
 key. Absence or `-1` denotes no ordinal reference. Both index spellings, when present, are equal.
 Reserved axis records have no nonnegative reference index. One link may own zero, one, or multiple
 cached carriers. Carrier order remains `ExternalGeo` order; each associated carrier belongs to
-that link's single selector. The `Missing` flag marks a carrier whose referenced source is
+that link's single selector. CADIR decision: where the flags set a bit other than bits 0, 1, and 3, the
+source setting `external_geometry_flags` of the entity keeps the stored number. The `Missing` flag
+marks a carrier whose referenced source is
 unavailable. A cached carrier can outlive its live link; its solved geometry remains distinct
 from reference resolution. An empty key with no nonnegative reference index is detached and has
 no link. A short prefix, wrong reserved id, duplicate current link match, or any `GeometryList`
@@ -627,6 +629,13 @@ for two lines, or a line and a circular arc, this constraint is a `Perpendicular
 and a `Coincident` relation of the ends, whose id is the id of the first with `:ends`. The stored `Value`
 angle is the source option `value` of the first. At other points or on other curves the constraint stays
 native. Loss `design.sketch-relation-native` names the fact that a native constraint lacks.
+CADIR decision: a constraint is a typed relation only where its operands have the shapes that the
+relation needs. An equality of other than two lines or two circles or arcs, a radius or a diameter of
+other than a circle or an arc, an angle between curves that are not lines, an orientation of other than
+one line or two points, and a tangency of a point or at the center of a curve stay native with their
+operands and their parameter. A tangency at the center position of a parabola is one at its vertex. It is
+typed where the other operand is a whole curve, and stays native where that is a point too, because a vertex does
+not bound its curve.
 CADIR decision: a missing or malformed `Type` is retained as a native constraint with kind
 `missing_type` or `malformed_type`; a numeric code outside the known family range is retained as
 `unknown_future_constraint`. None of these cases is projected as `Disabled`.
@@ -650,19 +659,65 @@ enters the neutral parameter. Exact expression records remain native.
 
 An expression binding is retained independently from its target property's cached scalar. The
 neutral parameter carries the exact decoded expression, evaluated canonical value, scalar-property
-identity, expression-engine identity, and dependencies on other decoded parameters when qualified
-or same-owner identifiers resolve unambiguously. Unresolved symbols remain expression text and do
-not create fabricated parameter identities. A path of a bound expression that names no object and
-property also emits `parameter.dependency-dropped`.
+identity, expression-engine identity, and dependencies on other decoded parameters when qualified or
+same-owner identifiers resolve unambiguously. Unresolved symbols remain expression text and do not
+create fabricated parameter identities. A path of a bound expression that names no object and
+property also emits `parameter.dependency-dropped`. The loss names each reference that has no
+parameter and why: a property that no parameter holds, another document or a sub-object, an indexed
+value, no single property of the document, no cell, or the interior cells of a range.
+
+A formula is a neutral expression where each of its constructs has the neutral form of [CADIR
+§5.13](../cadir-v11.md) for the quantities of its operands: `+`, `-`, `*`, `/`, `^`, signs,
+parentheses, comparisons, `? :`, constants, unit words, `<<…>>` strings without an escape, `href`,
+and the functions `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2`, `sinh`, `cosh`, `tanh`,
+`exp`, `log`, `log10`, `sqrt`, `cbrt`, `pow`, `abs`, `round`, `trunc`, `ceil`, `floor`, `hypot`,
+`cath`, `min`, `max`, `sum`, `average`, `and`, `or`, and `not`. A Boolean operand of arithmetic is 1
+or 0. The formula stays the source's text with `%`, `mod`, a range, `count`, `stddev`, a text
+function or a text sum, a vector, a comparison of two different quantities, or a neutral text of
+more than 65536 bytes. An `atan` of a quotient of two lengths can bind the
+`.AttachmentOffset.Rotation.Angle` of a sketch, and the stored angle is the arctangent in radians.
+
+An `App::PropertyBool` target of a design object takes a number as the Boolean rule below states: a
+`LeftHanded` bound to a cell stores `false` for the cell value `0` and `true` for `1`.
+
+CADIR decision: the decoder evaluates each neutral expression that an `ExpressionEngine` binds, with
+the stored values of the parameters that it reads and the formulas of the cells that it reads. The
+result agrees with the stored value within the document's linear tolerance for a length, within its
+angular tolerance for an angle, within 1e-9 of the larger magnitude for another number (1e-9
+absolute where both magnitudes are at most 1), and exactly for a Boolean and a text.
+`AttachmentOffset.Rotation.Angle` agrees modulo whole turns. Where the values disagree, or where the
+expression has no value, the parameter keeps its stored value, states the source's text as its
+expression, and emits `parameter.expression-disagrees`. An expression that reads a parameter without
+a value is not tested, and neither is a yaw, pitch, or roll of an `AttachmentOffset`, because the
+file stores the rotation as an axis and an angle.
 
 A parameter holds a binding when the binding's path names a scalar property of a design feature, a
-`Placement.Base` or `AttachmentOffset` component, a dimensional sketch constraint, or a length or
-angle property of a joint. CADIR decision: each other binding, such as the placement of an
-`App::Part` or a component of a vector property, stays in the native record, and its object emits
-`parameter.binding-unheld` with each such path and expression. Joint entries and a sketch's
-`AttachmentOffset` entries have their own loss codes. A CAM object that the process records read
-does not emit this loss: a process field or a process parameter holds each of its bindings, or
-`process.operand-not-transferred` names the binding. A job or step that they do not read emits it.
+`Placement.Base` or `AttachmentOffset` component, an `App::PropertyBool` of a design object, a
+dimensional sketch constraint, or a length or angle property of a joint. The `AttachmentOffset`
+components of any attached design object, such as
+a datum plane or a sketch, have parameters: `Base.x`, `.y`, and `.z`, and `Rotation.Yaw`, `.Pitch`,
+`.Roll`, and `.Angle`. The offset step of a component names its parameter. An `.Angle` has a step
+only where the stored axis is X, Y, or Z and no expression binds another rotation component. A
+component with no binding has no parameter, and its step holds the stored number. CADIR decision:
+each other binding, such as the placement of an `App::Part` or a component of a vector property,
+stays in the native record, and its object emits `parameter.binding-unheld` with each such path and
+expression. Joint entries and a sketch's `AttachmentOffset` entries have their own loss codes. A CAM
+object that the process records read does not emit this loss: a process field or a process parameter
+holds each of its bindings, or `process.operand-not-transferred` names the binding. A job or step
+that they do not read emits it.
+
+CADIR decision: an operation reads the parameter of an `App::PropertyBool` where its field takes a
+binding. A `Flip` step takes `Reversed` of a helix, a draft, a linear or polar pattern, and a hole,
+and `MapReversed` of an attachment, and it is present also where the property stores false. A hole
+drills against the profile's normal unless `Reversed` is true, so its step takes the complement. The
+sense of an extrusion along its profile normal takes `Reversed` or its complement, and `suppressed`
+takes `Suppressed`. Where the parameter has no place in the operation, such as `Midplane` of a Pad,
+the feature keeps the stored value and emits `feature.operand-not-transferred` with the property,
+its expression, and the parameter.
+
+A formula can name a stored value that has no parameter of its own. CADIR decision: an
+`App::PropertyBool` of a design object, and a `Base` component of the `AttachmentOffset` of a sketch
+or a datum, then becomes a parameter whose expression is its stored value.
 
 A binding whose expression text is empty or blank
 emits `parameter.expression-empty`; the v11 parameter states the target property's stored value as
@@ -811,6 +866,39 @@ value root. Each value root is an immediate child of its property element; a nes
 not a carrier. Each root's `Count` equals its direct records. Duplicate matching properties or
 value roots are malformed. A vendor-qualified runtime type or another property name does not
 select a spreadsheet carrier.
+
+### Attachment roles
+
+An attached sketch or datum has one construction input for each fact that its map mode gives. The
+resolved frame is the stored `Placement`. The attached frame is `Placement × AttachmentOffset⁻¹`,
+with its normal negated where `MapReversed` is true; `MapReversed` and `AttachmentOffset` are later
+steps of the construction. For the two modes below the decoder states a role only where the attached
+frame agrees with the stored shapes of the references, within the document tolerances. Edge, face,
+and vertex are placed by the `Placement` of the object that stores the shape.
+
+| Mode | References | Roles of the whole plane |
+|---|---|---|
+| `NormalToEdge` | one edge on a line or a circle | `AtParameter` the edge, with ratio `MapPathParameter`; `Perpendicular` to the edge |
+| `TangentPlane` | a cylindrical face, then a vertex on the face | `Tangent` to the face; `Coincident` with the vertex |
+
+`F16h`, saved by FreeCAD 0.21.2, 1.0.2, and 1.1.4, shows `NormalToEdge`. `Edge5` of its `Pad` is the
+line from (10, 15, 0) to (10, 15, 10), `MapPathParameter` is 0.5, and the plane has origin
+(10, 15, 5) and normal (0, 0, −1). `MapPathParameter` is thus a fraction of the edge, and the plane
+normal is parallel to the edge. The normal is against the stored direction of the edge there, so the
+`Perpendicular` input is reversed; the decoder reads this sense from each stored frame. The fraction
+0.5 does not show the end that it is measured from. The decoder accepts a frame at the fraction from
+the start of the stored edge, and leaves the end unstated where both ends give the same point.
+
+`F16f`, saved by the same versions, shows `TangentPlane`. `Face1` of its `Pad` is a cylinder of radius
+10 about Z, the vertex is at (0, −10, 0), and the plane has that origin and normal (0, −1, 0). The
+normal is along the outward normal of the face, so the `Tangent` input is not reversed. The object
+that owns the vertex comes after the plane in the `Group` of the Body. The input picks the vertex by
+its name within that object, as each element of a reference.
+
+Where the frame does not agree, or a reference is of another kind, the support is one input with no
+role. The loss `feature.operand-not-transferred`, or `design.sketch-support-unread` for a sketch,
+gives the reason. A decode without stored states reads no shape of an earlier feature and has the same
+result. Open item EX-4065B lists what no stored file shows.
 
 ### Sheet-metal walls
 
@@ -1307,7 +1395,8 @@ motion composed before the placement of copy 0:
   four at -360 at 0, -120, -240, and -360, and four at 180 at 0, 60, 120, and 180.
 
 An array is a `ComponentPattern` only where these motions give the stored placement of each copy, in
-order, within 1e-9 in each rotation entry and 1e-7 mm in each position. Copy 0 is the seed. It is an occurrence of the
+order: the positions stand within 1e-7 mm of each other, and the image of each axis within 1e-9.
+Copy 0 is the seed. It is an occurrence of the
 definition of the array that no feature creates, as `Base` stays an object of its own. The other
 copies are the instances, and the feature names the definition of the array as its `component`, so
 that the layout is in the frame of the copies. Each ortho direction with more than one copy, or with
@@ -1589,6 +1678,16 @@ properties are read has a sheet metal operation, or `feature.sheet-metal-not-tra
 The sheet-metal wall, corner relief, and flat pattern are the exceptions: §8 gives their neutral
 operations. A flat pattern that the decoder states is not a member of its Body.
 
+A Draft clone is a `Part::FeaturePython` whose Proxy is class `Clone` of module `draftobjects.clone`.
+`Objects` links the objects it copies, `Scale` is a factor for each axis, and `Shape` holds the
+shape of the one source with the clone's `Placement` in place of the source's. A clone with a
+`PathResource` is a resource of a CAM job (§11, CAM objects) and no design feature. Any other clone
+is a stored feature with a link to its source; the transform of the link is the clone's placement
+after the inverse of the source's. The decoder states the link only where `Objects` links one
+design object, each factor of `Scale` is 1, `Fuse` and `ForceCompound` are false, and the stored
+shape has the face count of the source and its moved vertices. Otherwise the clone is a native
+operation, and `feature.clone-not-transferred` names the cause.
+
 A Draft text outline is a `Part::Part2DObjectPython` object whose `Proxy` property is an
 `App::PropertyPythonObject` with `module` `draftobjects.shapestring` and `class` `ShapeString`.
 The object stores the text in `String`, `FontFile`, `Size`, and `Tracking`, and the filled faces
@@ -1701,6 +1800,20 @@ edge selection in `Base`; `false` uses the edge selection in `Base`. PartDesign 
 carries `FlipDirection` as an `App::PropertyBool` with absent value `false`; a direct `Bool=true`
 reverses the chamfer direction. Part `Fillet` and `Chamfer` do not use these PartDesign carriers;
 their `Base` and `Edges` properties provide the source edge selection and dimensions.
+The rows of `Edges` with the same two values are one set of the feature, in the order of their first
+row. A `Part::Fillet` row with two different radii is a set by itself: `radius1` is at the start of
+the edge's curve and `radius2` at its end, whichever way the faces go along the edge
+(`part_edge_sizes.FCStd`). An `Edges` property that repeats an edge, or that has a value that is not
+positive, states no sets. The feature is then a stored shape, and the decoder emits
+`feature.operand-not-transferred`.
+The first size of a chamfer with two sizes, and the distance of one with a distance and an angle, is
+on the first face of the edge in the order of the shape, for `Part::Chamfer` and for
+`PartDesign::Chamfer` without `FlipDirection`; `FlipDirection` puts it on the other face
+(`part_edge_sizes.FCStd`, `chamfer_sides.FCStd`). A neutral chamfer has it on the face whose loop
+goes along the edge in the edge's own direction. The edges whose first face goes along them against
+that direction are therefore a set of their own, with the opposite `flip`. Where the shape does not
+show the first face of each edge, the set has no `flip`, the native option `fcstd:FlipDirection`
+holds a true flag, and the decoder emits `feature.operand-not-transferred`.
 For a PartDesign chamfer with `ChamferType` index `1` or `2`, a `ProgramVersion` attribute whose
 value begins with `0` inverts the stored `FlipDirection` during restore. The stored value is
 used directly for index `0`, for `ProgramVersion` values beginning with `1`, and when the
@@ -2699,7 +2812,10 @@ center at the pole and the weight of the pole as its radius. The knot index coun
 records, not their multiplicities: in `corpus/freecad_fcstd/fixtures/sketch_constraints.FCStd` the cubic
 of sketch `SplineWeightRelation` stores two knots of multiplicity 4, and the point aligned to knot 1 is at
 the end of the curve. The neutral role `Knot(i)` names the first entry of the neutral knot vector with the
-value of that knot. An index past the stored poles or knots leaves the alignment native.
+value of that knot. CADIR decision: an index past the stored poles or knots, or an
+`InternalAlignmentType` that the decoder does not know, leaves the alignment native. The native relation
+keeps both numbers as the options `alignment_type` and `alignment_index`. The poles that the periodic
+extension appends are not stored poles.
 A declared count or multiplicity sum that disagrees with these relations is malformed.
 A record with no admitted finite planar neutral representation remains native with a loss.
 
@@ -2985,13 +3101,21 @@ pitch/height/turn/growth/angle law, handedness, reversal, tolerance, and multipl
 policy. `Mode` is an `App::PropertyEnumeration` carrier with one direct `Integer`: indices `0`
 through `3` mean pitch-height-angle, pitch-turns-angle, height-turns-angle, and height-turns-growth.
 An absent `Mode` means index `0`. `LeftHanded`, `Reversed`, and `AllowMultiFace` are exact
-`App::PropertyBool` carriers with absent value `false`. `Tolerance` is an exact
+`App::PropertyBool` carriers with absent value `false`. CADIR decision: where an expression binds
+`LeftHanded`, the helix takes its hand from the derived text parameter `LeftHanded.hand`, whose
+expression is `if($0, "left", "right")` of the `LeftHanded` parameter. `Tolerance` is an exact
 `App::PropertyFloatConstraint` carrier with one direct `Float`; its absent value is `0.1`.
 `SubtractiveHelix` carries `Outside` as an exact `App::PropertyBool` with absent value `false`;
 `false` selects subtraction and `true` selects intersection. Additive helices always select Join,
 and their hidden `Outside` property has no operation effect. A present selector with another
 runtime type, without exactly one direct value, or with an unsupported value leaves the helix
 attributable and native. An absent or unresolved profile also leaves it native.
+
+Each value that the law of a helix states is a parameter: `Pitch` and `Height` of a Part helix,
+`Growth` and `Rotations` of a Part spiral, and those that `Mode` selects of `Pitch`, `Height`,
+`Turns`, and `Growth` of a PartDesign helix. `Turns` and `Rotations` are plain numbers. A PartDesign
+helix value that `Mode` does not select is a parameter only where an expression binds it. The radius
+of a Part helix or spiral and the cone angle are parameters in each case.
 
 Part projection-on-surface operations retain the complete ordered source-subelement property, one
 support face, normalized projection direction, all-shapes, faces-only, or edges-only result mode,
@@ -3105,7 +3229,7 @@ Standalone Part revolutions create a new body, PartDesign revolutions join, and 
 subject to the first-feature rule of the extrusion section.
 
 Part and PartDesign fillets distinguish an explicit edge selection from the persisted all-edges
-mode and require a finite positive constant radius. Chamfers retain equal-distance,
+mode and require finite positive radii. Chamfers retain equal-distance,
 two-distance, and distance-angle dimensions plus the persisted reference-side reversal. Their
 linear dimensions must be finite and positive, and their angle must lie strictly between zero and
 180 degrees. An absent selection or invalid dimensional law remains an attributable native
