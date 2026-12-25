@@ -409,12 +409,25 @@ fn generated_source_less_planar_triangle_writes_native_f3d() {
         .unwrap()];
     }
     let mut encoded = Vec::new();
-    crate::native::reset_load_count();
+    thread_local! {
+        static LOAD_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+    struct LoadHookGuard(Option<fn()>);
+    impl Drop for LoadHookGuard {
+        fn drop(&mut self) {
+            crate::native::set_load_hook(self.0);
+        }
+    }
+    fn record_load() {
+        LOAD_COUNT.set(LOAD_COUNT.get() + 1);
+    }
+    LOAD_COUNT.set(0);
+    let _hook = LoadHookGuard(crate::native::set_load_hook(Some(record_load)));
     F3dCodec
         .plan(EncodeInput::new(&source_less, None))
         .and_then(|plan| plan.write_to(&mut encoded))
         .expect("source-less F3D encode");
-    assert_eq!(crate::native::load_count(), 1);
+    assert_eq!(LOAD_COUNT.get(), 1);
     let mut archive = zip::ZipArchive::new(Cursor::new(&encoded)).expect("generated F3D ZIP");
     let mut properties = Vec::new();
     archive

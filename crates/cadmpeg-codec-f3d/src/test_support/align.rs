@@ -30,11 +30,12 @@ pub(crate) fn align_prefix_fixture(form: DesignAlignForm) -> (Vec<u8>, DesignPar
     let mut identity = Vec::new();
     super::lp_utf16(&mut identity, "00000000-0000-0000-0000-000000000000");
     bytes[compact::IDENTITY_LENGTH + shift..compact::TAIL_ZERO + shift].copy_from_slice(&identity);
-    let mut scope = DesignParameterScope::empty(
+    let mut scope = DesignParameterScope::try_empty(
         "f3d:Design/BulkStream.dat:design-parameter-scope#800",
         DesignFeatureKind::Align,
         800,
-    );
+    )
+    .unwrap();
     scope
         .try_edit(|draft| {
             draft.reference_count_offset = u64_from_index(length);

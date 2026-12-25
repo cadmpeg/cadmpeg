@@ -811,7 +811,7 @@ fn stream_point(stream: &str, record_index: u32, owner_reference: Option<u32>) -
             incident_curves: Vec::new(),
         },
         record_form: crate::records::sketch_geometry::SketchPointRecordForm::version11(
-            u64::from(record_index),
+            std::num::NonZeroU64::new(u64::from(record_index)).unwrap(),
             crate::records::sketch_geometry::SketchPointClosure::Selector0State0,
             None,
             0.0,

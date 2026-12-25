@@ -10,11 +10,12 @@ fn split_face_collector_retains_metadata_selected_carrier_header_for_native_admi
     let bulk_name = "FusionAssetName[Active]/Design1/BulkStream.dat";
     let meta_name = "FusionAssetName[Active]/Design1/MetaStream.dat";
     let stream = crate::ids::native_scope(bulk_name);
-    let mut scope = DesignParameterScope::empty(
+    let mut scope = DesignParameterScope::try_empty(
         &format!("{stream}:design-parameter-scope#1"),
         DesignFeatureKind::SplitFace,
         1,
-    );
+    )
+    .unwrap();
     scope.try_edit(|draft| {
         draft.byte_offset = 1000;
         draft.frame_length = 408;

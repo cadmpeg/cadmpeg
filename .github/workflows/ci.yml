@@ -64,6 +64,8 @@ jobs:
       static: ${{ steps.scope.outputs.static }}
       prose_only: ${{ steps.scope.outputs.prose_only }}
       audit: ${{ steps.scope.outputs.audit }}
+      package_check: ${{ steps.scope.outputs.package_check }}
+      package_verify: ${{ steps.scope.outputs.package_verify }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7.0.1
@@ -193,6 +195,9 @@ jobs:
           # Keep committed `corpus/` fixtures within the size budget; bulk
           # datasets and systematic control sets live in `cadmpeg/corpus`.
           python3 scripts/check-corpus-budget.py
+          # Verify Cargo.toml excludes and check non-excluded sources do not
+          # reference excluded paths.
+          python3 scripts/check-crate-package.py
           CHECKS
           if [ "$PROSE_ONLY" = true ]; then
             launch <<'CHECKS'
@@ -224,7 +229,7 @@ jobs:
   # job instead of the sum of every step.
   lint:
     needs: changes
-    if: ${{ !cancelled() && needs.changes.result != 'cancelled' && (needs.changes.result != 'success' || needs.changes.outputs.rust == 'true') }}
+    if: ${{ !cancelled() && needs.changes.result != 'cancelled' && (needs.changes.result != 'success' || needs.changes.outputs.rust == 'true' || (needs.changes.outputs.package_check == 'true' && github.event.pull_request.draft != true)) }}
     name: fmt / clippy (stable)
     env:
       CI_PACKAGES: ${{ needs.changes.outputs.packages }}
@@ -259,6 +264,7 @@ jobs:
         uses: ./.github/actions/cargo-job-count
 
       - name: Format check and clippy
+        if: needs.changes.outputs.rust == 'true'
         # rustfmt takes one core for most of a minute; it runs beside clippy
         # instead of before it.
         # Lint levels come from `[workspace.lints]` in Cargo.toml, so no
@@ -287,8 +293,22 @@ jobs:
           [ "$lint" = 0 ] && [ "$format" = 0 ]
 
       - name: Compare per-crate and workspace compile plans
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && needs.changes.outputs.rust == 'true' }}
         run: python3 scripts/check-build-reuse.py
+
+      - name: Check package archive sizes and members
+        if: ${{ !cancelled() && needs.changes.outputs.package_check == 'true' && needs.changes.outputs.package_verify != 'true' && github.event_name != 'schedule' && github.event_name != 'workflow_dispatch' && github.event.pull_request.draft != true }}
+        run: |
+          set -euo pipefail
+          cargo fetch --locked
+          python3 scripts/check-crate-package.py package --skip-fetch
+
+      - name: Verify unpacked packages offline
+        if: ${{ !cancelled() && (needs.changes.outputs.package_verify == 'true' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.event.pull_request.draft != true }}
+        run: |
+          set -euo pipefail
+          cargo fetch --locked
+          python3 scripts/check-crate-package.py check --skip-fetch --scope-non-golden-excludes
 
       - name: Upload rustc telemetry
         if: ${{ always() }}
