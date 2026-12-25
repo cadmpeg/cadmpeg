@@ -185,6 +185,31 @@ fn fanned_assembly(chain: u64, fan: u64) -> Vec<u8> {
     format!("ISO-10303-21;HEADER;FILE_DESCRIPTION(('test'),'2;1');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('AP242'));ENDSEC;DATA;{data}ENDSEC;END-ISO-10303-21;").into_bytes()
 }
 
+/// A usage of a cycle that no root product reaches does not vanish beside a
+/// good root.
+#[test]
+fn a_cycle_beside_a_root_is_given_up() {
+    let source = String::from_utf8(assembly_chain(4)).unwrap();
+    // P1 places P2 no more, and P3 places P2.
+    let source = source.replace("'u2','','',#22,#32", "'u2','','',#42,#32");
+    with_decoded_carriers(
+        source.as_bytes(),
+        &DecodePolicy::service(),
+        |exchange, mut ir, _, expand| {
+            expand(&mut ir, MAX_OCCURRENCES).expect("the assembly expands");
+            assert_eq!(ir.model.occurrences.len(), 1);
+            let cyclic = given_up(exchange)
+                .into_iter()
+                .filter(|(_, cause, error)| {
+                    *cause == Cause::Unreadable && error.contains("no root product definition")
+                })
+                .map(|(id, _, _)| id)
+                .collect::<Vec<_>>();
+            assert_eq!(cyclic, [33, 43]);
+        },
+    );
+}
+
 #[test]
 fn deep_occurrence_paths_keep_depth_and_cycle_checks() {
     let source = fanned_assembly(100, 10);

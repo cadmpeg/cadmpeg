@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The default color and size of the lines and points of a view provider.
 
-use std::collections::BTreeMap;
-
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::appearance::{Appearance, AppearanceBinding, AppearanceTarget};
 use cadmpeg_ir::document::CadIr;
@@ -130,32 +128,24 @@ pub(super) fn transfer_primitive_appearance(
         return Ok(());
     }
     plan.appearances.push(Appearance {
-        id: appearance_id.clone(),
         name: Some(format!("{provider_name} {label} appearance")),
-        asset_guid: None,
-        library_id: None,
-        visual_guid: None,
-        physical_token: None,
         schema: Some(format!("FCStd ViewProvider {label} style")),
-        category: None,
         base_color,
-        textures: Vec::new(),
         properties: admitted_size
             .map(|width| [(property, width)].into())
             .unwrap_or_default(),
+        ..Appearance::new(appearance_id.clone())
     });
     for (index, target) in targets.into_iter().enumerate() {
         plan.bindings.push(AppearanceBinding {
-            id: binding_id(format_args!(
-                "fcstd:appearance:binding#{binding_key}:{provider_key}:{index}"
-            ))?,
-            target: target.into(),
-            appearance: appearance_id.clone(),
-            precedence: None,
             source_entity_id: Some(object_id.to_owned()),
-            visible: None,
-            channels: BTreeMap::new(),
-            native_ref: None,
+            ..AppearanceBinding::new(
+                binding_id(format_args!(
+                    "fcstd:appearance:binding#{binding_key}:{provider_key}:{index}"
+                ))?,
+                target,
+                appearance_id.clone(),
+            )
         });
     }
     Ok(())

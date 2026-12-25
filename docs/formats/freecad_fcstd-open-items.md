@@ -284,14 +284,13 @@ that identify the side of the travel.
 
 ## EX-4065B. Attachment references and modes with no stored example
 
-**Question.** From which end of an edge does `NormalToEdge` measure `MapPathParameter`, which rules give the in-plane X axis, and which input roles do the attachment modes and references with no stored example have?
+**Question.** Which rules give the in-plane X axis of an attached frame, and which input roles do the attachment modes and references with no stored example have?
 
-**Known.** `F16h` establishes `NormalToEdge` for one line edge at the fraction 0.5, and `F16f` establishes `TangentPlane` for a cylindrical face and then a vertex on it (`freecad_fcstd.md` §8, Attachment roles). The decoder tests a circle, and a fraction other than 0.5 from the start of the edge, against the stored frame. `support` in `crates/cadmpeg-codec-freecad/src/design/v11/sketches.rs` gives every other case one input with no role and emits `fcstd/design.sketch-support-unread` for a sketch or `fcstd/feature.operand-not-transferred` for a datum.
+**Known.** `F16h` and `normal_planes.FCStd` establish `NormalToEdge` for one edge, and `F16f` establishes `TangentPlane` for a cylindrical face and then a vertex on it (`freecad_fcstd.md` §8, Attachment roles). `support` in `crates/cadmpeg-codec-freecad/src/design/v11/sketches.rs` gives every other case one input with no role and emits `fcstd/design.sketch-support-unread` for a sketch or `fcstd/feature.operand-not-transferred` for a datum.
 
 **Need.** Saved objects of these kinds, each with its resolved `Placement`:
 
-- `NormalToEdge` at a fraction other than 0.5, on a line and on a circle, each also on an edge with reversed orientation.
-- `NormalToEdge` on an ellipse, a B-spline, and another curve whose parameter is not proportional to its length.
+- `NormalToEdge` at a fraction below 0 or above 1.
 - `NormalToEdge` with a vertex as a second reference, and with a whole object or a datum line as the reference.
 - `TangentPlane` on a cone, a sphere, a torus, and a B-spline face, with a vertex that is not on the face, and with the vertex as the first reference.
 - `InertialCS` and the other modes that have no role in the decoder.
@@ -368,14 +367,14 @@ lists.
 shape is in a linked file, where the saved connector frames fit more than one type?
 
 **Known.** `freecad_fcstd.md` §9 gives the sub-name, the mapped name, and the connector frames, and
-reads the `:G0;XTR` and `FAC` operations as planes. Other operations do not give the type: `:G;XTR`
-names planes and a cylinder in `design_history.FCStd`, and the face of the revolution in
-`recipes/1.1.4-A02a.FCStd` has the name `;#17:4;:H-c24,F`, whose `#17` is a string-table id of the
-linked file.
+reads the `:G0;XTR` and `FAC` operations as planes. `:G;XTR` names planes and a cylinder in
+`design_history.FCStd`, so that it leaves three types. Other names do not limit the type: the face of
+the revolution in `recipes/1.1.4-A02a.FCStd` has the name `;#17:4;:H-c24,F`, whose `#17` is a
+string-table id of the linked file.
 
 **Need.** Saved assemblies of linked files with a distance joint for each other pair of the table in §9:
-plane and cylinder, plane and sphere, two cylinders, cylinder and sphere, and two circles, each with
-its linked files, at solved positions.
+plane and sphere, two cylinders, cylinder and sphere, and two circles, each with its linked files, at
+solved positions.
 
 **Conflict.** None.
 
@@ -458,4 +457,4 @@ the linked file, which the decoder does not open (`freecad_fcstd-coverage.md`).
 
 **Conflict.** None.
 
-**Note.** Each of these objects is a native feature and emits `fcstd/feature.native-kind-retained`.
+**Note.** Each of these objects is a native feature and emits `fcstd/feature.native-kind-retained`. A filled object that a step takes as its profile is a sketch of its stored curves, which do not follow these values, and emits `fcstd/design.draft-outline-as-curves`.

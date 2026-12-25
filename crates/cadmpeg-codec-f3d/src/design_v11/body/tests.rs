@@ -206,10 +206,12 @@ pub(in crate::design_v11) struct Document {
     pub(in crate::design_v11) sketches: super::super::sketch::Sketches,
     pub(in crate::design_v11) body_tails:
         Vec<crate::design::decode::body_reference_tails::TailBodyNodes>,
-    definitions: Vec<ProductDefinition>,
+    pub(in crate::design_v11) definitions: Vec<ProductDefinition>,
     pub(in crate::design_v11) occurrences: Vec<Occurrence>,
     /// The component of the first feature.
     pub(in crate::design_v11) component: Option<ProductDefinitionId>,
+    pub(in crate::design_v11) sketch_components:
+        HashMap<cadmpeg_ir::design::ids::SketchId, ProductDefinitionId>,
 }
 
 pub(in crate::design_v11) struct Stated {
@@ -244,6 +246,7 @@ impl Document {
             definitions: Vec::new(),
             occurrences: Vec::new(),
             component: None,
+            sketch_components: HashMap::new(),
         }
     }
 
@@ -389,7 +392,8 @@ impl Document {
             .collect::<BTreeSet<_>>();
         let root = crate::tree::file_root_id();
         let definitions = BTreeMap::from([(String::new(), root.clone())]);
-        let spanned = BTreeSet::from([root.clone()]);
+        let mut spanned = BTreeSet::from([root.clone()]);
+        spanned.extend(self.definitions.iter().map(|held| held.id.clone()));
         let places = Places::new(
             &self.definitions,
             &self.occurrences,
@@ -421,6 +425,7 @@ impl Document {
             ));
         }
         read.tolerances = self.ir.tolerances;
+        read.sketch_components = self.sketch_components.clone();
         let mut features = [Feature {
             unstated: None,
             id: self.id(),

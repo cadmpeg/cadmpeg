@@ -3,14 +3,11 @@
 
 use cadmpeg_ir::report::check::{Check, Finding};
 
-use super::{finding, unique, NativeData};
+use super::records::{repeated_records, StoredTypes};
+use super::{finding, NativeData};
 use crate::feature::sheet_metal::unfold;
 
-pub(super) fn records(
-    data: &NativeData,
-    raw: &std::collections::HashMap<(&str, u32), &str>,
-    findings: &mut Vec<Finding>,
-) {
+pub(super) fn records(data: &NativeData, stored: &StoredTypes<'_>, findings: &mut Vec<Finding>) {
     if data.pm_dc_sheet_metal_styles.is_empty()
         && data.pm_dc_sheet_metal_flanges.is_empty()
         && data.pm_dc_sheet_metal_faces.is_empty()
@@ -19,45 +16,34 @@ pub(super) fn records(
     {
         return;
     }
-    unique(
+    repeated_records(
         findings,
-        data.pm_dc_sheet_metal_styles
-            .iter()
-            .map(|r| (r.identity.segment_token.as_str(), r.identity.record_ordinal)),
+        &data.pm_dc_sheet_metal_styles,
         "Inventor sheet-metal style",
     );
-    unique(
+    repeated_records(
         findings,
-        data.pm_dc_sheet_metal_flanges
-            .iter()
-            .map(|r| (r.identity.segment_token.as_str(), r.identity.record_ordinal)),
+        &data.pm_dc_sheet_metal_flanges,
         "Inventor sheet-metal flange",
     );
-    unique(
+    repeated_records(
         findings,
-        data.pm_dc_sheet_metal_faces
-            .iter()
-            .map(|r| (r.identity.segment_token.as_str(), r.identity.record_ordinal)),
+        &data.pm_dc_sheet_metal_faces,
         "Inventor sheet-metal face",
     );
-    unique(
+    repeated_records(
         findings,
-        data.pm_app_sheet_metal_unfold_rules
-            .iter()
-            .map(|r| (r.identity.segment_token.as_str(), r.identity.record_ordinal)),
+        &data.pm_app_sheet_metal_unfold_rules,
         "Inventor unfold rule",
     );
-    unique(
+    repeated_records(
         findings,
-        data.pm_app_sheet_metal_unfold_selections
-            .iter()
-            .map(|r| (r.identity.segment_token.as_str(), r.identity.record_ordinal)),
+        &data.pm_app_sheet_metal_unfold_selections,
         "Inventor unfold-rule selection",
     );
     for style in &data.pm_dc_sheet_metal_styles {
         if !crate::feature::sheet_metal::style::valid(style, |ordinal| {
-            raw.get(&(style.identity.segment_token.as_str(), ordinal))
-                .copied()
+            stored.type_at(style.identity.segment_token.as_str(), ordinal)
         }) {
             findings.push(finding(
                 Check::NativeLinks,
@@ -77,10 +63,7 @@ pub(super) fn records(
         );
     for (identity, id, expected) in unfold_records {
         let expected = crate::pmdc::type_id_string(expected);
-        let raw_type = raw
-            .get(&(identity.segment_token.as_str(), identity.record_ordinal))
-            .copied();
-        if identity.type_id.as_str() != expected || raw_type != Some(expected.as_str()) {
+        if identity.type_id.as_str() != expected || !stored.stores(identity) {
             findings.push(finding(
                 Check::NativeLinks,
                 "Inventor unfold-rule record has an invalid type".into(),
@@ -94,8 +77,7 @@ pub(super) fn records(
         .chain(&data.pm_dc_sheet_metal_faces)
     {
         if !crate::feature::sheet_metal::flange::valid(flange, |ordinal| {
-            raw.get(&(flange.identity.segment_token.as_str(), ordinal))
-                .copied()
+            stored.type_at(flange.identity.segment_token.as_str(), ordinal)
         }) {
             findings.push(finding(
                 Check::NativeLinks,
