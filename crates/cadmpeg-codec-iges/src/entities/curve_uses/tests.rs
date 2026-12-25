@@ -6,8 +6,8 @@ use crate::test_support::with_service_context;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::units::FiniteVector;
 
-fn on_axis(ends: [f64; 2]) -> Option<[Point3; 2]> {
-    Some(ends.map(|x| Point3::new(x, 0.0, 0.0)))
+fn on_axis(ends: [f64; 2]) -> [Point3; 2] {
+    ends.map(|x| Point3::new(x, 0.0, 0.0))
 }
 
 fn agreed(edges: &[([f64; 2], Option<[Point3; 2]>)]) -> AgreedRange<usize> {
@@ -23,7 +23,7 @@ fn agreed(edges: &[([f64; 2], Option<[Point3; 2]>)]) -> AgreedRange<usize> {
 fn edges_with_one_range_are_one_answer() {
     let range = [0.0, 2.0];
     assert_eq!(
-        agreed(&[(range, on_axis(range)), (range, None)]),
+        agreed(&[(range, Some(on_axis(range))), (range, None)]),
         AgreedRange::Stated(FiniteVector::new(range).expect("range"), 0)
     );
     assert_eq!(
@@ -34,8 +34,8 @@ fn edges_with_one_range_are_one_answer() {
 
 #[test]
 fn an_edge_that_misses_its_points_states_no_range() {
-    let missed = ([5.0, 6.0], on_axis([10.0, 11.0]));
-    let met = ([0.0, 2.0], on_axis([0.0, 2.0]));
+    let missed = ([5.0, 6.0], Some(on_axis([10.0, 11.0])));
+    let met = ([0.0, 2.0], Some(on_axis([0.0, 2.0])));
     assert_eq!(agreed(&[missed]), AgreedRange::Unstated);
     assert_eq!(
         agreed(&[missed, met]),

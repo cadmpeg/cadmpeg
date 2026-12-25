@@ -38,8 +38,8 @@ use cadmpeg_ir::tessellation::{Meshed, Tessellation, TessellationId, Tessellatio
 use cadmpeg_ir::topology::edge_balance::EdgeBalance;
 use cadmpeg_ir::topology::loop_order::loop_order;
 use cadmpeg_ir::topology::{
-    radial_rings, Body, BodyKind, Coedge, Edge, Face, Loop, PcurveUse, Point, Region, Sense, Shell,
-    ShellMember, Unstated, Vertex,
+    radial_rings, Body, BodyKind, Coedge, Edge, Face, IncreasingParameterInterval, Loop, PcurveUse,
+    Point, Region, Sense, Shell, ShellMember, Unstated, Vertex,
 };
 use cadmpeg_ir::transform::{Transform, Transform2};
 use cadmpeg_ir::units::FinitePoint3;
