@@ -4,7 +4,6 @@ use super::*;
 
 const PLANE: &str = "inventor:pmdc:plane#synthetic";
 
-/// A mirror of features states its plane as a mirror of bodies does.
 #[test]
 fn mirrored_features_keep_the_plane_record() {
     let FeatureOperation::Pattern(value) = admit(&operation::Operation::Pattern {

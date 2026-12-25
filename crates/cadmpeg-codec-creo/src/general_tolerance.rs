@@ -15,18 +15,12 @@ use crate::loss::CreoLossCode;
 use crate::psb::{expect, framing};
 
 const RECORD: &str = "tol_default_ptr";
-/// The objects that own the record: the model object of an older text file,
-/// and the basic-data section of a later one.
 const OWNERS: [&str; 2] = ["Solid", "Sld_BasicData"];
 const RECORD_TYPE: i32 = 10;
-/// Entries of each array, one for each number of decimal places from 0.
 const ENTRIES: usize = 7;
 const ISO_RANGES: usize = 8;
-/// The unit code of a table in millimetres.
 const MILLIMETRES: i32 = 11;
 
-/// A cell of the standard is stored as a rounded binary fraction, so the stored
-/// and the decimal value differ by less than this.
 const CELL_ROUNDING_MM: f64 = 1e-12;
 
 /// The nominal ranges of ISO 2768-1 table 1, in millimetres.
@@ -40,8 +34,6 @@ const RANGES: [[f64; 2]; ISO_RANGES] = [
     [1000.0, 2000.0],
     [2000.0, 4000.0],
 ];
-/// The deviations of table 1 for each class in stored order; 0 is an empty
-/// cell.
 const CLASSES: [(LinearGeneralClass, [f64; ISO_RANGES]); 4] = [
     (
         LinearGeneralClass::Fine,
@@ -61,7 +53,6 @@ const CLASSES: [(LinearGeneralClass, [f64; ISO_RANGES]); 4] = [
     ),
 ];
 
-/// The rule in force for lengths.
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Linear {
     /// The array by decimal places, in model length units.
@@ -70,7 +61,6 @@ enum Linear {
     Iso2768(LinearGeneralClass),
 }
 
-/// One complete general tolerance record.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Record {
     linear: Result<Linear, &'static str>,
@@ -78,8 +68,6 @@ pub(crate) struct Record {
     angular: [f64; ENTRIES],
 }
 
-/// Reads the general tolerance record of a text model. `None` is a model that
-/// stores none.
 pub(crate) fn from_text(persistence: &Persistence) -> Option<Result<Record, &'static str>> {
     let owners: BTreeSet<usize> = persistence
         .objects
@@ -105,7 +93,6 @@ fn text_record(persistence: &Persistence, record: &ObjectRecord) -> Option<Recor
     (persistence.unique_integer_scalar(at, "type")? == RECORD_TYPE).then_some(())?;
     let array = numbers::<ENTRIES>(only(reals(persistence, at, "value"))?)?;
     let angular = numbers::<ENTRIES>(only(reals(persistence, at, "ang_value"))?)?;
-    // A record older than the two fields has no standard.
     let older = ["standard", "iso_tol_tbls_ptr"]
         .iter()
         .all(|field| persistence.lacks_field(record, field));
@@ -117,7 +104,6 @@ fn text_record(persistence: &Persistence, record: &ObjectRecord) -> Option<Recor
     Some(Record { linear, angular })
 }
 
-/// The rule that the standard of the record at `record` puts in force.
 fn text_linear(
     persistence: &Persistence,
     record: usize,
@@ -133,7 +119,6 @@ fn text_linear(
                 })
                 .ok_or("its class does not read")?;
             match tables {
-                // A class of -1 is no class: the array is in force.
                 (_, -1) => Ok(Linear::ByDecimals(array)),
                 (tables, class) => text_class(persistence, tables, class)
                     .map(Linear::Iso2768)
@@ -172,7 +157,6 @@ fn equal(stored: [[f64; 2]; ISO_RANGES], standard: [[f64; 2]; ISO_RANGES]) -> bo
         .all(|(stored, standard)| (stored - standard).abs() <= CELL_ROUNDING_MM)
 }
 
-/// The two values of each cell of one table row.
 fn cells(persistence: &Persistence, row: usize) -> Option<[[f64; 2]; ISO_RANGES]> {
     let cells = elements(persistence, row, "class_array")?;
     (cells.len() == ISO_RANGES).then_some(())?;
@@ -211,7 +195,6 @@ fn reals<'a>(
         .filter(move |record| record.parent == Some(parent) && record.name == name)
 }
 
-/// The elements of the unique complete one-dimensional object array `name`.
 fn elements<'a>(
     persistence: &'a Persistence,
     parent: usize,
@@ -225,7 +208,6 @@ fn elements<'a>(
     Some(objects(persistence, array.offset, name).collect())
 }
 
-/// The elements of a one-dimensional array of exactly `N` values.
 fn numbers<const N: usize>(record: &RealRecord) -> Option<[f64; N]> {
     let NumericPayload::Array(array) = &record.payload else {
         return None;
@@ -241,8 +223,6 @@ fn numbers<const N: usize>(record: &RealRecord) -> Option<[f64; N]> {
     slots.next().is_none().then_some(values)
 }
 
-/// Reads the general tolerance record of a binary model from its `BasicData`
-/// sections. `None` is a model that stores none.
 pub(crate) fn from_binary<'a>(
     sections: impl IntoIterator<Item = &'a [u8]>,
 ) -> Option<Result<Record, &'static str>> {
@@ -292,9 +272,6 @@ fn binary_by_decimals(view: &mut View<'_>) -> Option<()> {
     }
 }
 
-/// An array `f8 07` of seven elements. `e4`, `e5`, and `e6` repeat the
-/// preceding element one, two, or three times, and `e7 <count>` repeats it
-/// `count` times.
 fn array<T: Copy + Default>(
     view: &mut View<'_>,
     element: impl Fn(&mut View<'_>) -> Option<T>,
@@ -334,7 +311,6 @@ fn real(view: &mut View<'_>) -> Option<f64> {
     }
 }
 
-/// Passes over one decimal-places element: a compact integer, or `f6` for none.
 fn digits(view: &mut View<'_>) -> Option<()> {
     let length = match view.unread().first()? {
         0xf6 => 1,
@@ -345,8 +321,6 @@ fn digits(view: &mut View<'_>) -> Option<()> {
 }
 
 impl Record {
-    /// The general tolerance the record states, and why a part of it is not
-    /// stated. `length_scale_mm` converts model lengths to millimetres.
     fn state(
         &self,
         length_scale_mm: Option<PositiveReal>,
@@ -387,8 +361,6 @@ impl Record {
     }
 }
 
-/// The entries of `values` by decimal places. A zero entry states no
-/// deviation. `None` is an array with a negative or overflowing entry.
 fn by_decimals(
     values: [f64; ENTRIES],
     canonical: impl Fn(f64) -> f64,
@@ -410,8 +382,6 @@ fn by_decimals(
     Some(map)
 }
 
-/// The general tolerance that the scanned record states, and a note for each
-/// part that it does not.
 pub(crate) fn state(
     scanned: Option<&Result<Record, &'static str>>,
     length_scale_mm: Option<PositiveReal>,

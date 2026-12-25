@@ -12,10 +12,6 @@ use crate::F3dCodec;
 
 use super::document_with_placement;
 
-/// An insert dragged and then moved by a joint: its carrier repeats the
-/// insertion matrix, and the legacy attributed external carrier of the same
-/// record and role keeps the moved pose. The insert binds that reference only
-/// while it holds its own frame's placement, for that carrier and role.
 #[test]
 fn a_component_insert_binds_a_legacy_carrier_that_kept_its_moved_pose() {
     let role = "aaaabbbb-cccc-dddd-eeee-ffff00001111";
@@ -70,8 +66,6 @@ fn a_component_insert_binds_a_legacy_carrier_that_kept_its_moved_pose() {
     };
     assert!(!bound(&references, &other_carrier));
 
-    // A reference that holds neither the scope transform nor its own frame's
-    // placement stays unbound.
     let mut overridden = references.clone();
     overridden[0].transform = Some(
         [

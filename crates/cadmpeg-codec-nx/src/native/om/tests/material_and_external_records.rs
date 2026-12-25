@@ -192,7 +192,6 @@ fn assembly_metadata_lists_external_child_paths() {
     assert!(references[0].source_offset < references[1].source_offset);
 }
 
-/// Run `read` over the scanned external-reference fixture.
 fn with_external_reference_container<T>(
     read: impl FnOnce(&crate::container::Container<'_>) -> T,
 ) -> T {
@@ -644,8 +643,6 @@ fn decode_selects_dominant_rmfastload_body() {
         .all(|surface| surface.id.as_str().starts_with("nx:s0:")));
     let validation =
         cadmpeg_ir::validate::validate_neutral(result.ir()).expect("validate the neutral model");
-    // The fixture's FACE records state no loop on a PLANE, so each face is
-    // partial and reported once as such, and nothing else is reported.
     let faces: Vec<&str> = result
         .ir()
         .geometry

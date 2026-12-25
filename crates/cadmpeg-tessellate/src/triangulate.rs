@@ -14,7 +14,6 @@ use crate::plane::{cross, cross2, signed_area, sub, Uv};
 /// rounding of collinear vertices.
 const OVERLAP_SHARE: f64 = 1e-9;
 
-/// The rings of one region by vertex index: the outer ring and its holes.
 pub(crate) struct Rings<'a> {
     pub(crate) points: &'a [Uv],
     pub(crate) outer: Vec<usize>,
@@ -25,8 +24,6 @@ fn ring_area(points: &[Uv], ring: &[usize]) -> f64 {
     signed_area(&ring.iter().map(|at| points[*at]).collect::<Vec<_>>())
 }
 
-/// Whether the segments `a`–`b` and `c`–`d` cross at a point interior to
-/// both.
 fn segments_cross(a: Uv, b: Uv, c: Uv, d: Uv) -> bool {
     if (0..2).any(|i| a[i].max(b[i]) < c[i].min(d[i]) || c[i].max(d[i]) < a[i].min(b[i])) {
         return false;
@@ -39,7 +36,6 @@ fn segments_cross(a: Uv, b: Uv, c: Uv, d: Uv) -> bool {
         && ((d3 > 0.0 && d4 < 0.0) || (d3 < 0.0 && d4 > 0.0))
 }
 
-/// Whether `p` lies on the segment `a`–`b` strictly between its ends.
 fn on_segment(a: Uv, b: Uv, p: Uv) -> bool {
     if p == a || p == b || cross2(a, b, p) != 0.0 {
         return false;
@@ -49,8 +45,6 @@ fn on_segment(a: Uv, b: Uv, p: Uv) -> bool {
     along > 0.0 && along < length
 }
 
-/// Whether the bridge `from`–`to` crosses no ring segment and passes
-/// through no ring vertex, which would make the joined ring touch itself.
 fn visible(points: &[Uv], from: usize, to: usize, rings: &[&[usize]]) -> bool {
     let (a, b) = (points[from], points[to]);
     for ring in rings {
@@ -84,13 +78,11 @@ fn in_wedge(at: Uv, next: Uv, previous: Uv, point: Uv) -> bool {
     }
 }
 
-/// Joins each hole to `outer` with a bridge.
 fn bridge(
     points: &[Uv],
     mut outer: Vec<usize>,
     holes: Vec<Vec<usize>>,
 ) -> Result<Vec<usize>, Refusal> {
-    // Holes farthest to the right join first, so later bridges see them.
     let rightmost = |ring: &[usize]| -> usize {
         ring.iter()
             .enumerate()
@@ -132,8 +124,6 @@ fn bridge(
             .into_iter()
             .find(|position| visible(points, from, outer[*position], &rings))
             .ok_or_else(|| Refusal::new("an inner loop has no bridge to the outer loop"))?;
-        // A vertex that earlier bridges repeat appears once per visit; the
-        // bridge joins the visit whose interior wedge holds its direction.
         let target = (0..outer.len())
             .filter(|position| outer[*position] == outer[target])
             .find(|position| {
@@ -165,8 +155,6 @@ fn inside(points: &[Uv], a: usize, b: usize, c: usize, p: usize) -> bool {
     cross2(pa, pb, pp) >= 0.0 && cross2(pb, pc, pp) >= 0.0 && cross2(pc, pa, pp) >= 0.0
 }
 
-/// A repeated vertex or crossing needs explicit diagonal tests. Sweep the
-/// segments by their left ends so that disjoint ranges cost no tests.
 fn simple(points: &[Uv], ring: &[usize]) -> bool {
     let mut segments: Vec<_> = (0..ring.len())
         .map(|i| {

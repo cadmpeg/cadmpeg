@@ -14,10 +14,6 @@ fn id<T: From<crate::ids::Identity>>(kind: &str, index: usize) -> T {
         .into()
 }
 
-/// One face for each ring of vertices, `(shell, ring)`, with one edge for each
-/// pair of vertices that follow each other. A ring of one vertex is a vertex
-/// loop, and an empty ring is a face without a loop. One region lists the
-/// shells.
 fn model(faces: &[(usize, &[usize])]) -> Topology {
     let mut geometry = Topology::default();
     let mut edges: Vec<[usize; 2]> = Vec::new();
@@ -109,7 +105,6 @@ fn groups(faces: &[(usize, &[usize])], join: Join) -> Vec<usize> {
     )
 }
 
-/// Splits every shell of `geometry` whose position in `shells` is listed.
 fn split(geometry: &mut Topology, shells: &[usize]) {
     let shells: Vec<ShellId> = shells.iter().map(|shell| id("shell", *shell)).collect();
     ShellArenas {

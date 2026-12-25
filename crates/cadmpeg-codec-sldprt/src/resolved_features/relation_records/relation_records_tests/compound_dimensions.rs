@@ -33,8 +33,6 @@ fn compound_refused_dimension_lane(display: f64, reach: f64) -> (FeatureInputLan
         .find(|name| name.id == lane.scalars[1].name)
         .unwrap()
         .offset;
-    // The declaration ends at prefix +2, where the relation-class token
-    // would end; it is the marker, the u16 length and the name.
     let prefix = crate::layout::feature_input_scalar_class_prefix::LEN
         - crate::layout::feature_input_scalar_class_prefix::ZERO;
     let end = name - u64::try_from(prefix).unwrap();
@@ -63,23 +61,16 @@ fn compound_refused_dimension_lane(display: f64, reach: f64) -> (FeatureInputLan
     (lane, angle.id)
 }
 
-/// The display value of the refused dimension in
-/// [`compound_refused_dimension_lane`] where it differs from the driving value.
 const DISPLAY_METRES: f64 = 0.0176;
 
-/// The driving value of the refused dimension in
-/// [`compound_refused_dimension_lane`].
 const DRIVING_METRES: f64 = 0.025;
 
-/// Whether a relation of `instances` holds `scalar`.
 fn holds(instances: &[crate::records::FeatureInputRelationInstance], scalar: &str) -> bool {
     instances
         .iter()
         .any(|relation| relation.scalar_refs().iter().any(|id| id == scalar))
 }
 
-/// The code of each note of `notes` and the identities it names in
-/// backticks.
 fn named_notes(
     notes: &[cadmpeg_ir::report::loss::LossNote],
 ) -> Vec<(cadmpeg_ir::report::loss::LossKind, BTreeSet<&str>)> {
@@ -94,7 +85,6 @@ fn named_notes(
         .collect()
 }
 
-/// The `sketch.dimension-class-unknown` note that names `ids`.
 fn unknown_class<'a>(ids: &[&'a str]) -> (cadmpeg_ir::report::loss::LossKind, BTreeSet<&'a str>) {
     (
         crate::loss::SldprtLossCode::SketchDimensionClassUnknown.kind(),
@@ -102,8 +92,6 @@ fn unknown_class<'a>(ids: &[&'a str]) -> (cadmpeg_ir::report::loss::LossKind, BT
     )
 }
 
-/// The `sketch.dimension-repeated` note that names the dropped scalars
-/// `ids` and the kept relation `relation`.
 fn repeated<'a>(
     ids: &[&'a str],
     relation: &'a str,
@@ -114,10 +102,6 @@ fn repeated<'a>(
     )
 }
 
-/// In a compound-file lane, a refused dimension takes the relation class
-/// its relation-class token names where the sketch points that its relation
-/// binds measure the relation's driving value, also when its display scalar
-/// stores another value.
 #[test]
 fn a_refused_dimension_of_a_compound_lane_forms_where_its_sketch_points_measure_it() {
     let (lane, angle) = compound_refused_dimension_lane(DISPLAY_METRES, DRIVING_METRES);
@@ -150,10 +134,6 @@ fn a_refused_dimension_of_a_compound_lane_forms_where_its_sketch_points_measure_
     assert!(relations.notes.is_empty());
 }
 
-/// In a compound-file lane, the relation of a refused dimension takes its
-/// value from the driving scalar: the dimension forms where its sketch
-/// points measure the driving value, and stays native where they measure
-/// the display value.
 #[test]
 fn a_refused_dimension_of_a_compound_lane_is_measured_by_its_driving_value() {
     for (reach, forms) in [(DRIVING_METRES, true), (DISPLAY_METRES, false)] {
@@ -169,10 +149,6 @@ fn a_refused_dimension_of_a_compound_lane_is_measured_by_its_driving_value() {
     }
 }
 
-/// In a compound-file lane, a refused dimension forms where its sketch
-/// points measure its value within the part's linear tolerance. Beyond it
-/// the dimension stays native, and one loss note names its scalars and
-/// states that their class is unknown.
 #[test]
 fn a_refused_dimension_of_a_compound_lane_is_measured_within_the_linear_tolerance() {
     const TOLERANCE_MM: f64 = 1.0e-3;
@@ -196,10 +172,6 @@ fn a_refused_dimension_of_a_compound_lane_is_measured_within_the_linear_toleranc
     );
 }
 
-/// In a compound-file lane, a refused dimension whose sketch points measure
-/// its value forms also where a driving scalar after it, with the same
-/// operands, takes its class and measures no value of those points. The
-/// loss note names that driving scalar alone.
 #[test]
 fn a_measured_refused_dimension_forms_beside_a_following_driving_value_that_does_not() {
     let (mut lane, _) = compound_refused_dimension_lane(DISPLAY_METRES, DRIVING_METRES);
@@ -218,12 +190,6 @@ fn a_measured_refused_dimension_forms_beside_a_following_driving_value_that_does
     );
 }
 
-/// In a compound-file lane, a driving scalar after a measured refused
-/// dimension, with the same operands and value, takes that dimension's
-/// class and measures the same two sketch points. The lane keeps the first
-/// relation in lane order, forms no second relation on those points, and
-/// one `sketch.dimension-repeated` note names the driving scalar and the
-/// kept relation.
 #[test]
 fn a_following_driving_value_that_repeats_a_measured_refused_dimension_forms_no_second_relation() {
     let (mut lane, _) = compound_refused_dimension_lane(DISPLAY_METRES, DRIVING_METRES);
@@ -259,11 +225,6 @@ fn a_following_driving_value_that_repeats_a_measured_refused_dimension_forms_no_
     );
 }
 
-/// In a compound-file lane, a refused dimension whose relation measures the
-/// two sketch points of a relation of the same family that the lane
-/// declares, in either order, forms no second relation on them, and one
-/// `sketch.dimension-repeated` note names its scalars and the declared
-/// relation.
 #[test]
 fn a_refused_dimension_on_the_points_of_a_declared_relation_forms_no_second_relation() {
     for indices in [[1, 3], [3, 1]] {
@@ -303,11 +264,6 @@ fn a_refused_dimension_on_the_points_of_a_declared_relation_forms_no_second_rela
     }
 }
 
-/// In a compound-file lane, a refused dimension whose relation-class token
-/// names a class outside the point-distance families stays native, and the
-/// loss note names its display and driving scalars. The two relation
-/// classes of [`compound_refused_dimension_lane`] trade names, and each
-/// declaration keeps its end.
 #[test]
 fn a_refused_dimension_of_a_compound_lane_whose_token_names_another_family_stays_native() {
     let (mut lane, _) = compound_refused_dimension_lane(DISPLAY_METRES, DRIVING_METRES);
@@ -342,8 +298,6 @@ fn a_refused_dimension_of_a_compound_lane_whose_token_names_another_family_stays
     );
 }
 
-/// In a compound-file lane, a refused dimension that stores only a display
-/// scalar forms where its sketch points measure the display value.
 #[test]
 fn a_display_only_refused_dimension_of_a_compound_lane_forms_where_its_points_measure_it() {
     let (mut lane, _) = compound_refused_dimension_lane(DISPLAY_METRES, DISPLAY_METRES);
@@ -369,11 +323,6 @@ fn a_display_only_refused_dimension_of_a_compound_lane_forms_where_its_points_me
     assert!(relations.notes.is_empty());
 }
 
-/// In a compound-file lane, a driving scalar with no operands that carries
-/// the name of a refused dimension's display scalar gives that dimension's
-/// relation its value. Where the sketch points measure that value the
-/// relation forms and holds the driving scalar; elsewhere the loss note
-/// names the display scalar and the driving scalar.
 #[test]
 fn a_detached_driving_value_of_a_refused_dimension_is_held_or_named_in_the_loss_note() {
     for (reach, forms) in [(DRIVING_METRES, true), (0.03, false)] {
@@ -402,11 +351,6 @@ fn a_detached_driving_value_of_a_refused_dimension_is_held_or_named_in_the_loss_
     }
 }
 
-/// In a compound-file lane, a refused dimension whose sketch points measure
-/// its value leaves the relations of the lane's declarations as they are
-/// without it: a driving scalar with no operands that carries the display
-/// name of both stays with the declared relation. The scalar that
-/// `sgPntPntDist` claims is a display scalar `D1` here.
 #[test]
 fn a_measured_refused_dimension_of_a_compound_lane_leaves_the_declared_relations_unchanged() {
     let (mut lane, _) = compound_refused_dimension_lane(DISPLAY_METRES, DISPLAY_METRES);

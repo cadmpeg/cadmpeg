@@ -8,7 +8,6 @@ use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
 use cadmpeg_ir::report::Severity;
 use cadmpeg_ir::CadIr;
 
-/// The feature that the derived-component record of the fixture projects to.
 fn derived_feature(ir: &CadIr) -> &Feature {
     ir.design
         .features
@@ -239,7 +238,6 @@ fn unsupported_derived_forms_keep_native_features_and_valid_native_links() {
         }
         let (ir, report, _) = decoded(&design, &base).into_parts();
         let feature = derived_feature(&ir);
-        // Version 18 uses the same source and component body as version 19.
         let stored = change == 0;
         assert_eq!(
             matches!(

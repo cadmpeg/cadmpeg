@@ -310,7 +310,6 @@ fn loft_admits_sections_beyond_two_in_list_order() {
             .collect::<Vec<_>>(),
         [6, 7, 11]
     );
-    // A single section and a repeated section keep the loft native.
     prop_mut(&mut properties, 0).edit(|record| {
         record.kind = PmDcFeaturePropertyKind::References {
             family: PmDcFeatureReferenceFamily::LoftSections,
@@ -330,7 +329,6 @@ fn loft_admits_sections_beyond_two_in_list_order() {
 #[test]
 fn loft_guide_rails_and_centre_line_follow_the_construction_value() {
     let (_, mut properties) = loft_fixture();
-    // Two guide rails under construction value 0.
     properties.push(test_property(
         20,
         PmDcFeaturePropertyKind::References {
@@ -360,7 +358,6 @@ fn loft_guide_rails_and_centre_line_follow_the_construction_value() {
         [21, 22]
     );
     assert!(partial.centerline.is_none());
-    // Construction value 1 takes one entry as the centre line.
     set_enum(
         &mut properties,
         4,
@@ -383,10 +380,8 @@ fn loft_guide_rails_and_centre_line_follow_the_construction_value() {
             .map(|record| record.identity.record_ordinal),
         Some(21)
     );
-    // A centre-line value without an auxiliary list keeps the loft native.
     let plain = test_feature(20, 14, &[(0, 0), (1, 1), (2, 2), (9, 3), (10, 4), (13, 5)]);
     assert!(loft_sections(&plain, lookup(&properties)).is_none());
-    // Construction value 2 keeps the loft native.
     set_enum(
         &mut properties,
         4,
@@ -408,10 +403,8 @@ fn loft_closed_loop_and_point_map_slots_are_retained() {
     );
     let partial = loft_sections(&slotted, lookup(&properties)).expect("closed loop");
     assert!(partial.closed);
-    // Slot 8 names no record in the fixture, so the operand stays native.
     assert!(partial.point_map_native);
     assert!(partial.point_map.is_empty());
-    // A true slot 2 Boolean keeps the loft native.
     prop_mut(&mut properties, 2).edit(|record| record.kind = boolean(true));
     assert!(loft_sections(&slotted, lookup(&properties)).is_none());
 }
@@ -459,7 +452,6 @@ fn loft_point_map_members_decode_and_project_as_retained_options() {
     assert_eq!(partial.point_map[0].endpoint.get(), 0.0);
     assert_eq!(partial.point_map[1].endpoint.get(), 1.0);
 
-    // A slot-8 record that is not a point-map list stays native.
     prop_mut(&mut properties, 30).edit(|record| {
         record.kind = PmDcFeaturePropertyKind::References {
             family: PmDcFeatureReferenceFamily::LoftSections,
@@ -651,7 +643,6 @@ fn resolved_sections_rails_and_centre_line_emit_sketch_picks() {
     use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 
     let (_, mut properties) = loft_fixture();
-    // One centre-line entry under construction value 1.
     properties.push(test_property(
         20,
         PmDcFeaturePropertyKind::References {
@@ -750,18 +741,15 @@ fn loft_point_map_member_failure_keeps_the_whole_operand_native() {
         &[(0, 0), (1, 1), (2, 2), (8, 30), (9, 3), (10, 4), (13, 5)],
     );
 
-    // A member that resolves to no record keeps the whole operand native.
     let partial = loft_sections(&source, lookup(&properties)).expect("point map");
     assert!(partial.point_map_native);
     assert!(partial.point_map.is_empty());
 
-    // A member that is not a mapped-point record does the same.
     properties.push(test_property(32, boolean(false)));
     let partial = loft_sections(&source, lookup(&properties)).expect("point map");
     assert!(partial.point_map_native);
     assert!(partial.point_map.is_empty());
 
-    // A selector other than 0 or 1 does the same.
     prop_mut(&mut properties, 32).edit(|record| {
         record.kind = PmDcFeaturePropertyKind::MappedPoint {
             curve: reference(41),
@@ -776,7 +764,6 @@ fn loft_point_map_member_failure_keeps_the_whole_operand_native() {
     assert!(partial.point_map_native);
     assert!(partial.point_map.is_empty());
 
-    // Two read members present the map.
     prop_mut(&mut properties, 32).edit(|record| {
         record.kind = PmDcFeaturePropertyKind::MappedPoint {
             curve: reference(41),
@@ -800,7 +787,6 @@ fn partial_body_requires_one_owned_solid_loft_label() {
     assert_eq!(partial_body(&source, &inventory), None);
     inventory.labels.push(test_label(20, 2, LOFT_CLASS, &[]));
     assert_eq!(partial_body(&source, &inventory), Some(BodyForm::Solid));
-    // The qualifier does not change the record that the owner selects.
     inventory.labels[1]
         .edit(|label| label.header.owner = crate::pmdc::PmDcReference::from_packed(21));
     assert!(!inventory.labels[1].header.owner.qualified());

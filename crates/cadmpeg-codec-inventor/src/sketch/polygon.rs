@@ -18,17 +18,11 @@ use super::{
     PmDcSketchEntityKind, SketchInventory,
 };
 
-/// Kernel linear tolerance, in internal centimetres. Central-angle steps
-/// compare as arc length at the circumradius against the same bound.
 const TOLERANCE_CM: f64 = 1e-6;
 
-/// Polygon records and relations that the regular-boundary rule admits.
 pub(crate) struct EstablishedPolygons<'a> {
-    /// Polygon entity records whose sides are stored lines.
     pub(crate) entities: HashSet<(&'a str, u32)>,
-    /// Line-to-line relations that transfer as equal length.
     pub(crate) line_relations: HashSet<(&'a str, u32)>,
-    /// Vertex-to-vertex relations that add no constraint.
     pub(crate) point_relations: HashSet<(&'a str, u32)>,
 }
 
@@ -135,7 +129,6 @@ pub(crate) fn classify(inventory: &SketchInventory) -> EstablishedPolygons<'_> {
     established
 }
 
-/// Whether a transferred sketch lists `ordinal` as a member.
 pub(crate) fn listed_on_closed_sketch(
     inventory: &SketchInventory,
     closed: &HashSet<(&str, u32)>,
@@ -214,7 +207,6 @@ fn regular_sides(
         .map(|index| vertices[*index])
         .collect::<Vec<_>>();
     let count = ordered.len();
-    // Angles compare as arc length at the circumradius.
     let radius = radii[0];
     let mut edges = Vec::with_capacity(count);
     let mut steps = Vec::with_capacity(count);

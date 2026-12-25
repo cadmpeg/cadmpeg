@@ -163,9 +163,6 @@ fn from_to_plane_sources_have_independent_polarity() {
     }
 }
 
-/// Asserts that a to-face surface extrusion needs the record class of its
-/// input at `position`: a work-point class in that place keeps the feature
-/// native and leaves the operands unstated. `class` names the case.
 #[track_caller]
 fn assert_extent_requires_the_class_of(position: usize, class: &str) {
     let inputs = || {

@@ -18,11 +18,6 @@ use serde_json::{Map, Value};
 /// The key inserted into every swept shape.
 pub const UNKNOWN_KEY: &str = "zz_bogus";
 
-/// The values the key is probed with, one per JSON value kind. A node refuses
-/// only when it refuses all seven: a free-form map typed by its value kind
-/// accepts one spelling and refuses the others, and one probe value alone
-/// cannot see that. A map whose values are arrays, for one, is visible only to
-/// the `[]` probe.
 pub(crate) fn probe_values() -> [Value; 7] {
     [
         Value::Null,
@@ -35,7 +30,6 @@ pub(crate) fn probe_values() -> [Value; 7] {
     ]
 }
 
-/// One step of a concrete JSON path.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) enum Step {
     /// Object member.
@@ -90,10 +84,8 @@ pub fn accepting_shapes(ir: &Value) -> Result<SweptShapes, serde_json::Error> {
     )
 }
 
-/// The documents [`accepting_shapes`] has read in this process.
 static PROBED: LazyLock<Mutex<Probed>> = LazyLock::new(Mutex::default);
 
-/// The documents a sweep has read, by their text.
 #[derive(Default)]
 struct Probed {
     /// The documents that do not read back.
@@ -104,8 +96,6 @@ struct Probed {
 }
 
 impl Probed {
-    /// Whether the document stated by `text` reads back, read through `read`
-    /// the first time only.
     fn reads_back(&mut self, text: &str, read: impl FnOnce() -> bool) -> bool {
         if self.read.contains_key(text) {
             return true;
@@ -175,8 +165,6 @@ fn sweep(
     })
 }
 
-/// The part of `path` that selects its graft: the steps through its first
-/// array index, or its first step when it holds no index.
 pub(crate) fn origin(path: &[Step]) -> &[Step] {
     let end = path
         .iter()
@@ -185,8 +173,6 @@ pub(crate) fn origin(path: &[Step]) -> &[Step] {
     &path[..end.min(path.len())]
 }
 
-/// `path` with its first array index set to 0, the path that reaches the
-/// shape in its element graft.
 pub(crate) fn rebase(path: &[Step]) -> Vec<Step> {
     let mut path = path.to_vec();
     if let Some(step) = path.iter_mut().find(|step| matches!(step, Step::Index(_))) {
@@ -195,7 +181,6 @@ pub(crate) fn rebase(path: &[Step]) -> Vec<Step> {
     path
 }
 
-/// The document the shapes of one origin are probed in.
 struct Lifted {
     document: Value,
     /// The document's text, which keys its probes in [`Probed`].
@@ -207,7 +192,6 @@ struct Lifted {
     whole: bool,
 }
 
-/// The documents that the origins of one sweep share.
 #[derive(Default)]
 struct SharedDocuments<'a> {
     /// The graft of each top-level member, `None` for one that does not read
@@ -217,8 +201,6 @@ struct SharedDocuments<'a> {
     whole: Option<Rc<Lifted>>,
 }
 
-/// The first document of the shape at `path` that reads back: its element
-/// graft, the graft of its top-level member, or else `ir` itself.
 fn lift<'a>(
     ir: &Value,
     empty: &Value,
@@ -238,7 +220,6 @@ fn lift<'a>(
             })
         })
     };
-    // The graft of a path with no array index is its member's graft.
     let in_element = path.is_empty() || path.iter().any(|step| matches!(step, Step::Index(_)));
     let element = in_element
         .then(|| grafted_document(ir, empty, path))
@@ -264,8 +245,6 @@ fn lift<'a>(
         })
 }
 
-/// Whether the object at `path` of `document` reads back with
-/// [`UNKNOWN_KEY`] set to any of the probe values.
 fn accepts_key(
     document: &Value,
     path: &[Step],
@@ -273,9 +252,6 @@ fn accepts_key(
 ) -> Result<bool, serde_json::Error> {
     let mut document = document.clone();
     let key = probe_key(object_at_mut(&mut document, path)?);
-    // Keep every value probe independent by replacing the one key this
-    // sweep added. The callback only borrows the document, so no other
-    // field can carry state from the preceding value.
     for value in probe_values() {
         object_at_mut(&mut document, path)?.insert(key.clone(), value);
         if accepts(&document) {
@@ -298,12 +274,6 @@ pub(crate) fn probe_key(fields: &Map<String, Value>) -> String {
     candidate
 }
 
-/// The document one shape is probed in, with the path that reaches the shape
-/// inside it.
-///
-/// The graft is `empty` carrying the shape's own array element, or its own
-/// top-level subtree when the shape sits in no array. `None` states a path the
-/// graft cannot carry.
 pub(crate) fn grafted_document(
     ir: &Value,
     empty: &Value,
@@ -330,9 +300,6 @@ pub(crate) fn grafted_document(
     }
 }
 
-/// `empty` carrying the top-level member of `ir` that `path` starts in. The
-/// path that reaches the shape inside it is `path` itself. `None` states the
-/// empty path.
 pub(crate) fn member_graft(ir: &Value, empty: &Value, path: &[Step]) -> Option<Value> {
     let member = path.get(..1)?;
     let mut graft = empty.clone();
@@ -340,7 +307,6 @@ pub(crate) fn member_graft(ir: &Value, empty: &Value, path: &[Step]) -> Option<V
     Some(graft)
 }
 
-/// The value `path` names, or `None` when the document does not carry it.
 pub(crate) fn value_at<'v>(value: &'v Value, path: &[Step]) -> Option<&'v Value> {
     let mut node = value;
     for step in path {
@@ -365,9 +331,6 @@ pub(crate) fn value_at_mut<'v>(value: &'v mut Value, path: &[Step]) -> Option<&'
     Some(node)
 }
 
-/// Writes `value` at `path`, which every step of names an object member, and
-/// creates the objects the path needs. `None` states a step the document
-/// carries as something other than an object.
 fn set_member(document: &mut Value, path: &[Step], value: Value) -> Option<()> {
     let (Step::Key(member), parents) = path.split_last()? else {
         return None;
@@ -386,7 +349,6 @@ fn set_member(document: &mut Value, path: &[Step], value: Value) -> Option<()> {
     Some(())
 }
 
-/// Records every object, including equal key sets under different readers.
 fn collect_shapes(value: &Value, path: &mut Vec<Step>, found: &mut Vec<Vec<Step>>) {
     match value {
         Value::Object(fields) => {
@@ -411,8 +373,6 @@ fn collect_shapes(value: &Value, path: &mut Vec<Step>, found: &mut Vec<Vec<Step>
     }
 }
 
-/// The path with every array index replaced by `#` and every key that is an
-/// entity id, a key of a map keyed by id, replaced by `{id}`.
 pub(crate) fn normalise(path: &[Step]) -> String {
     let mut text = String::new();
     for step in path {
@@ -426,7 +386,6 @@ pub(crate) fn normalise(path: &[Step]) -> String {
     text
 }
 
-/// Whether `key` has the `<format>:<scope>:<kind>#<key>` form of an entity id.
 fn is_entity_id(key: &str) -> bool {
     key.split_once('#').is_some_and(|(head, tail)| {
         !tail.is_empty() && head.split(':').filter(|part| !part.is_empty()).count() >= 3

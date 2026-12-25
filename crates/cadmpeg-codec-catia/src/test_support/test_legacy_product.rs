@@ -4,10 +4,8 @@
 use crate::test_support::test_legacy_run::Run;
 use crate::test_support::test_product::external_identity;
 
-/// The time in the document identity that types the catalog classes.
 const CATALOG_TIME: u32 = 1;
 
-/// What a type or a prototype names.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Target {
     /// The document that types each catalog class.
@@ -31,7 +29,6 @@ impl Target {
     }
 }
 
-/// What the representation of an instance stores in `_Position`.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Position {
     /// No field.
@@ -41,14 +38,12 @@ pub(crate) enum Position {
     Reals(Vec<f64>),
 }
 
-/// One entity after identity one.
 #[derive(Debug, Clone)]
 pub(crate) struct Entity {
     pub(crate) class: &'static str,
     pub(crate) typed: Target,
     pub(crate) texts: Vec<(&'static str, &'static str)>,
     pub(crate) position: Position,
-    /// Whether the entity has the `_Reps` role in its schema.
     pub(crate) shapes: bool,
     pub(crate) prototype: Option<Target>,
     pub(crate) owner: Option<u32>,
@@ -73,7 +68,6 @@ pub(crate) fn definition(entity_id: u32, name: &'static str, components: &[u32])
     (entity_id, entity)
 }
 
-/// An instance of `owner` whose representation is the entity after it.
 pub(crate) fn instance(
     entity_id: u32,
     name: &'static str,
@@ -108,7 +102,6 @@ pub(crate) fn representation(entity_id: u32, position: Position) -> (u32, Entity
     (entity_id, entity)
 }
 
-/// The run of `entities` and its object records.
 pub(crate) fn product(version: u8, big_endian: bool, entities: &[(u32, Entity)]) -> Vec<u8> {
     let stores_types = version >= 6;
     let mut types = Vec::new();
@@ -196,7 +189,6 @@ pub(crate) fn product(version: u8, big_endian: bool, entities: &[(u32, Entity)])
 }
 
 impl Run {
-    /// The reference token of `target`.
     pub(crate) fn link_target(&mut self, target: Target) -> &mut Self {
         match (target.link(), target) {
             (Some(mut link), _) => {
@@ -213,7 +205,6 @@ impl Run {
 
 pub(crate) const IDENTITY: [f64; 12] = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0];
 
-/// The structure of [`crate::test_support::test_product::frame`].
 pub(crate) fn legacy_frame(version: u8) -> Vec<u8> {
     let mut raised = IDENTITY;
     raised[11] = 5.0;

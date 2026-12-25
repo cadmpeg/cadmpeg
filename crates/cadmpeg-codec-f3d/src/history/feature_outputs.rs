@@ -20,8 +20,6 @@ use std::collections::{BTreeSet, HashMap};
 
 mod output_steps;
 
-/// Whether a Combine transition deletes a solid body. None means its
-/// history, transition, or deleted body topology cannot be read.
 pub(crate) fn combine_deletes_solid(
     scope: &DesignParameterScope,
     histories: &[AsmHistory],
@@ -56,9 +54,6 @@ pub(crate) fn combine_deletes_solid(
         .then_some(false)
 }
 
-/// State the kind of the inserted bodies on each new-body `Loft` or `Sweep` of
-/// `scopes` whose solid flag states no form. The histories must still hold the
-/// region and shell rows that [`super::discard_projection_caches`] releases.
 pub(crate) fn state_inserted_body_kinds(
     scopes: &mut [DesignParameterScope],
     histories: &[AsmHistory],
@@ -71,8 +66,6 @@ pub(crate) fn state_inserted_body_kinds(
     }
 }
 
-/// Whether `scope` is a new-body `Loft` or `Sweep` whose solid flag states no
-/// form.
 fn makes_bodies_of_unstated_form(scope: &DesignParameterScope) -> bool {
     let (operation, solid) = match scope.payload() {
         DesignScopePayload::Loft(Some(loft)) => (loft.operation, loft.solid_flag),
@@ -85,9 +78,6 @@ fn makes_bodies_of_unstated_form(scope: &DesignParameterScope) -> bool {
     operation == DesignExtrudeOperation::NewBody && solid.and_then(DesignStoredFlag::set).is_none()
 }
 
-/// The one kind of all bodies with faces that the history transition of
-/// `scope` inserts. `None` where it inserts none, where their kinds differ, or
-/// where its history, transition, or inserted body topology cannot be read.
 fn inserted_body_kind(
     scope: &DesignParameterScope,
     histories: &[AsmHistory],
@@ -115,18 +105,14 @@ fn inserted_body_kind(
     kinds.all(|other| other == Some(kind)).then_some(kind)
 }
 
-/// The output bindings that the source histories state for timeline scopes.
 pub(crate) struct SourceOutputs {
     pub(crate) losses: Vec<cadmpeg_ir::report::loss::LossNote>,
     pub(crate) placements: Vec<Option<PlacedState>>,
     pub(crate) intervals: Vec<Vec<PlacedState>>,
     pub(crate) bodies: HashMap<String, Vec<cadmpeg_ir::ids::BodyId>>,
-    /// The scopes that make or change bodies of which none is active.
     pub(crate) inactive: BTreeSet<String>,
 }
 
-/// The bodies that each producer makes or changes and the state that places
-/// it, as the source histories state them.
 pub(crate) fn bind_source_outputs(
     producers: &[Producer<'_>],
     histories: &mut [AsmHistory],
@@ -371,22 +357,17 @@ pub(crate) fn bind_source_outputs(
     })
 }
 
-/// Whether a stored snapshot of the body history states the result.
 fn holds_snapshot(producer: &Producer<'_>) -> bool {
     let source = producer.scope.derived_base_source.as_ref();
     source.is_some_and(|source| source.snapshot.is_some())
 }
 
-/// The bodies that a producer makes or changes.
 struct ProducerOutputs {
     bodies: cadmpeg_ir::members::DistinctMembers<cadmpeg_ir::ids::BodyId>,
     /// Whether the producer makes or changes bodies of which none is active.
     inactive: bool,
 }
 
-/// The outputs of `producer` in the history and states of `chain`, where its
-/// records do not state its results. `held` is whether a history holds its
-/// state interval.
 fn producer_outputs(
     producer: &Producer<'_>,
     placement: FeaturePlacement<'_>,
@@ -455,7 +436,6 @@ fn producer_outputs(
     }))
 }
 
-/// Where a feature's scopes place it in the body history.
 #[derive(Clone, Copy)]
 struct FeaturePlacement<'a> {
     state_id: i64,
@@ -483,9 +463,6 @@ impl FeaturePlacement<'_> {
     }
 }
 
-/// The history state a producer's scope produces and the states of the scope
-/// whose previous state it follows. A derived base group produces the state
-/// of its last scope from the previous state of its first.
 fn feature_placements<'a>(
     producers: &[Producer<'a>],
     histories: &[AsmHistory],
@@ -532,7 +509,6 @@ fn feature_placements<'a>(
         .collect()
 }
 
-/// Why the histories give a held scope state no previous state.
 fn unlinked_reason(previous: PreviousState) -> Option<String> {
     match previous {
         PreviousState::Linked(..) | PreviousState::Unheld => None,

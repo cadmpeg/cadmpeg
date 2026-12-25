@@ -123,7 +123,6 @@ fn tolerance_reads_deviations_in_canonical_units_and_keeps_other_values_native()
     let tol = |values: &[f64], kind| read_tolerance(&reals(TOLERANCE, values), kind);
     let real = |v: f64| FiniteReal::new(v).expect("finite");
 
-    // Empty list, unset, and [0.0, 0.0] state no tolerance.
     let empty = [TOLERANCE, 0x81, 0xe8, 0xe0, 0x07, CLASS, 0x81, 0xfe];
     assert_eq!(
         read_tolerance(&empty, ValueType::Length),
@@ -138,7 +137,6 @@ fn tolerance_reads_deviations_in_canonical_units_and_keeps_other_values_native()
         ToleranceReading::default()
     );
 
-    // Valid LENGTH (mm) and ANGLE (degrees -> radians).
     assert_eq!(
         tol(&[-0.05, 0.05], ValueType::Length),
         ToleranceReading {
@@ -157,7 +155,6 @@ fn tolerance_reads_deviations_in_canonical_units_and_keeps_other_values_native()
     assert!((dev.lower.get() - (-1.0_f64).to_radians()).abs() < 1e-12);
     assert!((dev.upper.get() - 2.0_f64.to_radians()).abs() < 1e-12);
 
-    // Reversed, equal nonzero, single-element, and non-quantity pairs stay native.
     assert_eq!(
         tol(&[0.1, -0.1], ValueType::Length),
         ToleranceReading {

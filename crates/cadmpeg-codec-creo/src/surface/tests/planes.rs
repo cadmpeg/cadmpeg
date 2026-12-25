@@ -63,7 +63,6 @@ use crate::surface::outline_planes;
 fn plane_envelopes(payload: &[u8]) -> Vec<PlaneEnvelopeRecord> {
     super::with_decode_ctx(payload, |ctx| crate::surface::plane_envelopes(ctx, payload))
 }
-/// The envelopes of one compound-closed plane row that holds `body`.
 fn envelopes_of_plane_row(body: &[u8]) -> Vec<PlaneEnvelopeRecord> {
     let mut payload = vec![7, 0x22, 4, 0x01, 0, 0];
     payload.extend_from_slice(body);
@@ -911,12 +910,7 @@ fn positional_plane_frame_decodes_terminal_zero_before_null_tail() {
 
 #[test]
 fn explicit_plane_frame_uses_the_stored_normal_triple() {
-    let slots = [
-        0.6, 0.0, 0.8, // parameter direction
-        0.0, 0.0, 0.0, // zero rank
-        0.8, 0.0, -0.6, // stored plane normal
-        2.0, 3.0, 4.0,
-    ];
+    let slots = [0.6, 0.0, 0.8, 0.0, 0.0, 0.0, 0.8, 0.0, -0.6, 2.0, 3.0, 4.0];
 
     let frame = plane_direct_frame(&slots.map(Some));
     assert_eq!(frame.origin, Some([2.0, 3.0, 4.0]));
@@ -954,12 +948,9 @@ fn outline_separator_precedes_compact_integer_alias_of_compound_close() {
 #[test]
 fn plane_local_system_close_validates_past_an_e0_numeric_byte() {
     let mut payload = vec![
-        0x4e, 0xf0, 0, 0, 0, 0, 0xe0, // finite first support coordinate
-        0x18, // zero second coordinate
-        0x4c, 0xf0, 0, 0, 0, 0, 0, // finite third coordinate
-        0x10, 0x10, 0x10, // zero-rank triple
-        0x10, 0x10, 0x4c, 0xf0, 0, 0, 0, 0, 0, // second support triple
-        0x10, 0x10, 0x18, // origin
+        0x4e, 0xf0, 0, 0, 0, 0, 0xe0, 0x18, 0x4c, 0xf0, 0, 0, 0, 0, 0, 0x10, 0x10,
+        0x10, // zero-rank triple
+        0x10, 0x10, 0x4c, 0xf0, 0, 0, 0, 0, 0, 0x10, 0x10, 0x18,
     ];
     let close = payload.len();
     payload.push(psb::token::COMPOUND_CLOSE);
@@ -1052,9 +1043,8 @@ fn positional_plane_frame_decodes_compact_rotation_before_null_tail() {
 #[test]
 fn positional_plane_frame_classifies_compact_rotation_before_null_tail() {
     let payload = [
-        7, 0x22, 4, 0x01, 0, 0, // plane row
-        0xe4, 0xe4, 0xe4, 0xe4, 0x0f, 0x0f, 0x0f, 0xe4, 0x0f, 0xe4, 0xe3, // envelope
-        0x18, 0xe4, 0x0f, 0xe4, 0x18, 0xe5, 0x0f, 0x18, 0xe6, 0xe1, 0xe3, // local system
+        7, 0x22, 4, 0x01, 0, 0, 0xe4, 0xe4, 0xe4, 0xe4, 0x0f, 0x0f, 0x0f, 0xe4, 0x0f, 0xe4, 0xe3,
+        0x18, 0xe4, 0x0f, 0xe4, 0x18, 0xe5, 0x0f, 0x18, 0xe6, 0xe1, 0xe3,
     ];
 
     let systems = plane_local_systems(&payload);
@@ -1136,12 +1126,7 @@ fn positional_plane_frame_refuses_overflowed_cross_component() {
 
 #[test]
 fn matrix_plane_frame_uses_stored_direction_and_normal_columns() {
-    let slots = [
-        1.0, 0.0, 0.0, // x components of the three columns
-        0.0, 0.0, 0.0, // zero-rank column
-        0.0, 0.0, 1.0, // z components of the three columns
-        2.0, 3.0, 4.0,
-    ];
+    let slots = [1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 2.0, 3.0, 4.0];
 
     let frame = plane_matrix_frame(&slots.map(Some));
     assert_eq!(frame.origin, Some([2.0, 3.0, 4.0]));
@@ -1173,21 +1158,16 @@ fn signed_surface_dict_slots_decode_as_mirrors() {
 #[test]
 fn a_surface_row_slot_table_states_no_slot_it_did_not_decode() {
     let cache = scalar::ScalarCache::default();
-    // A byte the surface-row lane defines no scalar form for ends the table.
     assert_eq!(
         scalar_slots_with_tokens_and_end(&[0xe4, 0x01, 0xe4], 3, &cache)
             .map(|table| (table.slots, table.consumed)),
         None
     );
-    // A body that runs out before its declared count states fewer slots than
-    // it declares.
     assert_eq!(
         scalar_slots_with_tokens_and_end(&[0xe4, 0x18], 3, &cache)
             .map(|table| (table.slots, table.consumed)),
         None
     );
-    // A complete table states every slot with the bytes it was decoded from,
-    // and those bytes run from zero to the returned offset.
     let (slots, consumed) = {
         scalar_slots_with_tokens_and_end(&[0xe4, 0xe4, 0x18], 3, &cache)
             .map(|table| (table.slots, table.consumed))
@@ -1501,8 +1481,6 @@ fn named_torus_local_system_decodes_general_rotation_matrix() {
 
 #[test]
 fn named_prototype_radius_decodes_lattice_form() {
-    // Lattice prefix `23` is form 0 for leading byte `3e`; its seven payload
-    // bytes complete the double `1e-5`, as in the inline radius suffix lane.
     let lattice = [0x23, 0xe4, 0xf8, 0xb5, 0x88, 0xe3, 0x68, 0xf1];
     let cache = scalar::ScalarCache::default();
     assert_eq!(
@@ -1659,7 +1637,6 @@ fn a_compact_integer_array_holding_fewer_values_than_it_declares_is_not_an_array
     let cache = scalar::ScalarCache::default();
     let family = SurfacePrototypeFamily::Spline(crate::surface::SplineLabel::Spline);
 
-    // `f8 02` declares two values and the body states two.
     assert_eq!(
         named_surface_value(
             &family,
@@ -1671,7 +1648,6 @@ fn a_compact_integer_array_holding_fewer_values_than_it_declares_is_not_an_array
         ),
         SurfaceNamedValue::CompactIntArray(vec![7, 8])
     );
-    // `f8 03` declares three and the body still states two.
     assert_eq!(
         named_surface_value(
             &family,
@@ -1705,9 +1681,6 @@ fn a_parent_feature_array_that_states_fewer_values_than_it_declares_states_no_tr
         SurfaceNamedValue::CompactIntArray(vec![7, 8])
     );
 
-    // `compact_int` advances on every byte inside the body, so an array that
-    // holds fewer values than it declares ran out of body: the cursor is on
-    // the end and no bytes remain to state a trailer.
     let short = vec![0xf8u8, 0x03, 0x07, 0x08];
     assert_eq!(
         named_surface_value(
@@ -1721,8 +1694,6 @@ fn a_parent_feature_array_that_states_fewer_values_than_it_declares_states_no_tr
         SurfaceNamedValue::Opaque(short.clone())
     );
 
-    // A body that does hold three values reads the trailer's first byte as the
-    // third, so the trailer no longer begins at the cursor.
     let mut three = vec![0xf8u8, 0x03, 0x07, 0x08];
     three.extend_from_slice(&trailer);
     assert_eq!(
@@ -1738,15 +1709,11 @@ fn a_parent_feature_array_that_states_fewer_values_than_it_declares_states_no_tr
     );
 }
 
-/// A scalar body declaring more slots than the positional table is wide and
-/// fewer value bytes than slots states more slots than its bytes can carry, so
-/// the guard in `admitted_scalar_body` refuses it before the decode runs.
 #[test]
 fn a_surface_scalar_body_with_fewer_bytes_than_slots_above_twelve_is_refused() {
     let family = SurfacePrototypeFamily::Plane;
     let cache = scalar::ScalarCache::default();
 
-    // `f9 0d 01`: thirteen dimensions, one entry, no value bytes.
     let body = [0xf9u8, 0x0d, 0x01];
     assert_eq!(
         named_surface_value(
@@ -1765,16 +1732,12 @@ fn a_surface_scalar_body_with_fewer_bytes_than_slots_above_twelve_is_refused() {
 fn a_counted_parameter_body_whose_values_start_past_the_body_is_refused() {
     let body = [0xf8u8, 0x03, 0xe6];
 
-    // One byte past the body states no value bytes at all. The record is
-    // refused rather than read as "zero bytes remain".
     assert_eq!(
         admitted_counted_parameter_body(&body, body.len() + 1, 0),
         None
     );
     assert_eq!(admitted_counted_parameter_body(&body, usize::MAX, 0), None);
 
-    // The values start on the last byte of the body, so one byte remains and
-    // states at most three slots.
     assert_eq!(
         admitted_counted_parameter_body(&body, body.len() - 1, 3),
         Some(&body[body.len() - 1..])
@@ -1787,8 +1750,6 @@ fn a_counted_parameter_body_whose_values_start_past_the_body_is_refused() {
 
 #[test]
 fn a_counted_parameter_body_admits_three_slots_per_remaining_byte() {
-    // `f8 09` declares nine slots; the three `e6` run tokens state three zero
-    // slots each.
     const VALUES_START: usize = 2;
     const SLOTS: usize = 9;
     let body = [0xf8u8, 0x09, 0xe6, 0xe6, 0xe6];
@@ -1798,7 +1759,6 @@ fn a_counted_parameter_body_admits_three_slots_per_remaining_byte() {
         admitted_counted_parameter_body(&body, VALUES_START, 9),
         Some(&body[VALUES_START..])
     );
-    // One slot above the densest parse the walk can answer.
     assert_eq!(
         admitted_counted_parameter_body(&body, VALUES_START, 10),
         None
@@ -1808,8 +1768,6 @@ fn a_counted_parameter_body_admits_three_slots_per_remaining_byte() {
         None
     );
 
-    // The bound is the density `counted_parameter_scalar_slots` reaches over
-    // those same bytes.
     let cache = scalar::ScalarCache::default();
     let slots = counted_parameter_scalar_slots(&body[VALUES_START..], SLOTS, &cache);
     assert_eq!(

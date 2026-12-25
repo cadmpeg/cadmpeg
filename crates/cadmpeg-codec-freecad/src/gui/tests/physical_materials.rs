@@ -8,7 +8,6 @@ use cadmpeg_ir::appearance::AppearanceTarget;
 
 const STORED: &str = "7f9fd73b-50c9-41d8-b7b2-575a030c1eeb";
 
-/// The name and the physical material of each shape material.
 fn shape_materials(source: Vec<u8>) -> Vec<(String, Option<String>)> {
     let decoded = FcstdCodec
         .decode(&mut Cursor::new(source), &DecodeOptions::default())
@@ -46,7 +45,6 @@ fn an_object_material_is_on_the_appearances_of_that_object_only() {
     };
     assert_eq!(named("Body face"), [Some(STORED)]);
     assert_eq!(named("Pad face"), [Some(STORED); 6]);
-    // A datum plane stores no material.
     assert_eq!(named("XY_Plane face"), [None]);
 }
 
@@ -66,7 +64,6 @@ fn an_empty_material_identity_names_no_material() {
 const BODY_MATERIAL: &str = "00000000-0000-4000-8000-000000000001";
 const TIP_MATERIAL: &str = "00000000-0000-4000-8000-000000000002";
 
-/// The physical material of the appearance on each face.
 fn face_materials(source: Vec<u8>) -> Vec<Option<String>> {
     let decoded = FcstdCodec
         .decode(&mut Cursor::new(source), &DecodeOptions::default())
@@ -96,7 +93,6 @@ fn face_materials(source: Vec<u8>) -> Vec<Option<String>> {
         .collect()
 }
 
-/// Gives the material of `object`, which must store one, another identity.
 fn with_material(document: &str, object: &str, uuid: &str) -> String {
     let (before, data) = document
         .split_once(&format!(r#"<Object name="{object}""#))
@@ -132,8 +128,6 @@ fn faces_that_show_the_tip_have_the_material_of_the_body() {
     }
 }
 
-/// The Body of this version stores a color for each face. It stores no
-/// material, so the test adds one.
 #[test]
 fn a_face_color_has_the_material_of_its_object() {
     let source = rewrite_entry(&recipe("0.21.2-F11b"), "Document.xml", |bytes| {

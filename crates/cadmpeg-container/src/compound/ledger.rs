@@ -170,7 +170,6 @@ pub fn unopened<'a>(
     })
 }
 
-/// `part` with the digest of the bytes that the sector chain of `entry` reaches.
 fn stored<'a>(
     snapshot: &CompoundSnapshot<'a>,
     entry: &CompoundStreamEntry,
@@ -197,7 +196,6 @@ mod tests {
         Part::at("test", "stream", 0, bytes, [ArenaClass::Model])
     }
 
-    /// Runs `test` on the stream `Payload` of `file`.
     fn with_payload(
         file: &[u8],
         test: impl for<'a> FnOnce(&DecodeContext<'a>, &CompoundSnapshot<'a>, &CompoundStreamEntry),
@@ -252,8 +250,6 @@ mod tests {
     #[test]
     fn a_broken_stream_states_the_digest_of_the_sectors_its_chain_reaches() {
         let mut file = compound_fixture();
-        // The chain of `Payload` runs from sector 1 to sector 8. Sector 3 now
-        // leads back to sector 2.
         put_u32(&mut file, 10 * SECTOR + 3 * 4, 2);
         with_payload(&file, |ctx, snapshot, entry| {
             let mut read = StreamLedger::default();

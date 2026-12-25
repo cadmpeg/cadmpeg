@@ -24,11 +24,8 @@ use cadmpeg_ir::scalar::PositiveLength;
 use crate::history::{Curve, Sketch, Vec2};
 use crate::stored_body::{height, placed, StoredFace, Unproven};
 
-/// The number of equal parts of the border of a side face whose ends are
-/// compared with the curves of the section.
 const BORDER_PARTS: u32 = 16;
 
-/// How the side faces leave one section.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum End {
     /// Straight to the other section, in directions that differ along the
@@ -49,36 +46,23 @@ pub(crate) enum End {
     Other,
 }
 
-/// The shape of the side faces of a loft of two sections.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct LoftShape {
-    /// Whether every side face is straight from one section to the other.
     pub(crate) straight: bool,
-    /// How the faces leave the first and the last section.
     pub(crate) ends: [End; 2],
-    /// The two ends of each edge between two side faces, on the first and on
-    /// the last section.
     pub(crate) joints: Vec<[Point3; 2]>,
-    /// The number of joint ends that are no end of a curve of their section.
     pub(crate) inside: usize,
-    /// The number of joints between two curve ends where another curve end of
-    /// the last section is nearer, with the two sections centred on each other.
     pub(crate) shifted: usize,
-    /// The distance between the planes of the sections, where they are parallel
-    /// and apart.
     pub(crate) distance: Option<f64>,
-    /// The total length of the curves of each section.
     pub(crate) outlines: [f64; 2],
 }
 
-/// One section, with its curves in the plane of its sketch.
 struct Section<'a> {
     sketch: &'a Sketch,
     curves: Vec<PlanarSegment>,
 }
 
 impl<'a> Section<'a> {
-    /// `None` where a curve has no finite angle or no positive radius.
     fn new(sketch: &'a Sketch) -> Option<Self> {
         let point = |[u, v]: Vec2| Point2::new(u, v);
         let curves = sketch
@@ -118,7 +102,6 @@ impl<'a> Section<'a> {
         Some(Self { sketch, curves })
     }
 
-    /// The total length of the curves.
     fn outline(&self) -> f64 {
         self.curves
             .iter()
@@ -136,7 +119,6 @@ impl<'a> Section<'a> {
             .sum()
     }
 
-    /// Whether `point` lies within `tolerance` of a curve.
     fn holds(&self, point: Point3, tolerance: f64) -> bool {
         let frame = &self.sketch.frame;
         let offset = point.vector_from(Point3::from(frame.origin));
@@ -150,8 +132,6 @@ impl<'a> Section<'a> {
     }
 }
 
-/// One side face: the rows of its poles from the first section to the last
-/// one.
 struct Side {
     rows: Vec<Vec<Point3>>,
     /// The position of each pole of a row between the sections, for a surface
@@ -163,9 +143,6 @@ struct Side {
     tolerance: f64,
 }
 
-/// Compares the stored faces with the two `sections`. Two lengths within
-/// `resolution` of each other are equal, and the fit tolerance of a face adds to
-/// that for its own lengths.
 pub(crate) fn prove(
     ctx: &DecodeContext<'_>,
     faces: &[StoredFace<'_>],
@@ -265,7 +242,6 @@ pub(crate) fn prove(
     })
 }
 
-/// The mean of `points`.
 fn middle(points: &[Point3]) -> Option<Point3> {
     let first = points.first()?;
     let count = f64::from(u32::try_from(points.len()).ok()?);
@@ -277,8 +253,6 @@ fn middle(points: &[Point3]) -> Option<Point3> {
     Some(*first + sum.scale(1.0 / count))
 }
 
-/// The distance between the planes of `sections`, where they are parallel and
-/// apart.
 fn distance_between([first, last]: [&Sketch; 2], resolution: f64) -> Option<f64> {
     let [origin, x, y] = [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]]
         .map(|at| height(&first.frame, placed(&last.frame, at)));
@@ -286,17 +260,12 @@ fn distance_between([first, last]: [&Sketch; 2], resolution: f64) -> Option<f64>
     (parallel && origin.abs() > resolution).then_some(origin.abs())
 }
 
-/// Whether the flat `face` lies on the plane of `section`.
 fn is_plane_of(face: &StoredFace<'_>, section: &Sketch, resolution: f64) -> bool {
-    // Points one millimetre from the origin bound the angle between the
-    // planes.
     [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]]
         .iter()
         .all(|at| face.holds(placed(&section.frame, *at), resolution))
 }
 
-/// The side face of `nurbs`, where its two borders across the loft are clamped
-/// and run along the two sections.
 fn side(
     ctx: &DecodeContext<'_>,
     nurbs: &NurbsSurface,
@@ -376,7 +345,6 @@ fn side(
     })
 }
 
-/// The domain of a clamped knot vector.
 struct Clamped {
     start: f64,
     end: f64,
@@ -388,8 +356,6 @@ struct Clamped {
     rates: [f64; 2],
 }
 
-/// The domain of `knots`, where the first and the last knot each repeat so
-/// that the first and the last pole lie on the curve.
 fn clamped(knots: &[f64], degree: u32) -> Option<Clamped> {
     let order = usize::try_from(degree).ok()?.checked_add(1)?;
     let poles = knots.len().checked_sub(order)?;
@@ -410,8 +376,6 @@ fn clamped(knots: &[f64], degree: u32) -> Option<Clamped> {
             Some((sum / degree - start) / width)
         })
         .collect::<Option<_>>()?;
-    // The first knot after the start and the last one before the end that a
-    // pole beside the border sees.
     let first = knots.get(order)? - start;
     let last = end - knots.get(poles.checked_sub(1)?)?;
     (first > 0.0 && last > 0.0).then(|| Clamped {
@@ -423,9 +387,6 @@ fn clamped(knots: &[f64], degree: u32) -> Option<Clamped> {
 }
 
 impl Side {
-    /// Whether every row of poles is the straight line between its two ends,
-    /// so that the face is straight between the sections at each parameter
-    /// along them.
     fn is_straight(&self) -> bool {
         self.rows.iter().all(|row| {
             let Some(chord) = chord(row) else {
@@ -439,8 +400,6 @@ impl Side {
         })
     }
 
-    /// The differences of the two poles beside the border on the first section
-    /// (`end` 0) or the last one (`end` 1), directed to the last section.
     fn departures(&self, end: usize) -> impl Iterator<Item = Option<Vector3>> + '_ {
         self.rows
             .iter()
@@ -452,12 +411,10 @@ impl Side {
     }
 }
 
-/// The vector from the first pole of `row` to the last.
 fn chord(row: &[Point3]) -> Option<Vector3> {
     Some(row.last()?.vector_from(*row.first()?))
 }
 
-/// Whether the straight lines of every side have one direction.
 fn one_direction(sides: &[Side]) -> bool {
     let mut chords = sides.iter().flat_map(|side| {
         side.rows
@@ -474,8 +431,6 @@ fn one_direction(sides: &[Side]) -> bool {
     })
 }
 
-/// How sides that are not straight leave `section`, which is the first one
-/// (`end` 0) or the last one (`end` 1).
 fn departure(sides: &[Side], section: &Sketch, end: usize) -> End {
     let normal = Vector3::from(section.frame.z);
     let mut first: Option<Vector3> = None;
@@ -513,9 +468,6 @@ fn departure(sides: &[Side], section: &Sketch, end: usize) -> End {
     }
 }
 
-/// The edges between the side faces, where the faces close round the sections:
-/// each edge is the border of two faces, or the two borders of one face that
-/// closes on itself.
 fn joints(sides: &[Side]) -> Result<Vec<[Point3; 2]>, Unproven> {
     let open = Unproven::Reason("the side faces do not close round the sections");
     let mut joints: Vec<([Point3; 2], usize)> = Vec::new();
@@ -540,8 +492,6 @@ fn joints(sides: &[Side]) -> Result<Vec<[Point3; 2]>, Unproven> {
     Ok(joints.into_iter().map(|(joint, _)| joint).collect())
 }
 
-/// The ends of the curves of `section`. A circle has one, where its angle is
-/// zero.
 fn curve_ends(section: &Sketch) -> Vec<Point3> {
     section
         .primitives
@@ -556,13 +506,10 @@ fn curve_ends(section: &Sketch) -> Vec<Point3> {
 }
 
 impl LoftShape {
-    /// Whether the joints do not follow from the curves of the sections, so
-    /// that another rule that matches them gives another shape.
     pub(crate) fn is_unmatched(&self) -> bool {
         self.inside > 0 || self.shifted > 0
     }
 
-    /// What the faces show, as the end of the sentence of the loss.
     pub(crate) fn describe(&self) -> String {
         let straight = if self.straight {
             "are straight between the two sections"

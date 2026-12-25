@@ -10,19 +10,11 @@ use crate::history_records::{
 };
 use cadmpeg_ir::math::{Point3, Vector3};
 
-/// Millimetres between a circle centre and the torus axis line that holds it.
 const BLEND_SPINE_POSITION_TOLERANCE: f64 = 1.0e-6;
-/// Cross or dot product of two unit directions that are parallel or
-/// perpendicular.
 const BLEND_SPINE_DIRECTION_TOLERANCE: f64 = 1.0e-9;
-/// Millimetres between a distance from a cylinder axis line and the cylinder
-/// radius that equals it.
 const BLEND_RADIUS_DISTANCE_TOLERANCE: f64 = 1.0e-6;
-/// Millimetres between the radius of a cylinder row and the radius row of
-/// its carrier.
 const CYLINDER_ROW_RADIUS_TOLERANCE: f64 = 1.0e-6;
 
-/// The edge geometry that a blend carrier admits as its replaced edge.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum BlendSpine {
     /// A cylinder blend replaces a straight edge parallel to the cylinder axis.
@@ -31,7 +23,6 @@ pub(super) enum BlendSpine {
     Circle { origin: Point3, direction: Vector3 },
 }
 
-/// The axis row and midpoint tangent of one edge.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(super) struct EdgeGeometry {
     axis: Option<(Point3, Vector3)>,
@@ -39,13 +30,10 @@ pub(super) struct EdgeGeometry {
 }
 
 impl EdgeGeometry {
-    /// The midpoint tangent of the edge.
     pub(super) fn tangent(self) -> Option<Vector3> {
         self.tangent
     }
 
-    /// Whether the edge has the finite axis row and the finite nonzero
-    /// directions that `BlendSpine::admits` compares.
     pub(super) fn is_classified(self) -> bool {
         self.axis
             .is_some_and(|(origin, direction)| finite(origin) && direction.unit().is_some())
@@ -53,7 +41,6 @@ impl EdgeGeometry {
     }
 }
 
-/// The axis line and row radius of a cylinder blend carrier.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct CylinderAxis {
     origin: Point3,
@@ -62,36 +49,26 @@ pub(super) struct CylinderAxis {
 }
 
 impl CylinderAxis {
-    /// The distance of `point` from the axis line.
     pub(super) fn distance(self, point: Point3) -> f64 {
         point.vector_from(self.origin).cross(self.direction).norm()
     }
 
-    /// Whether `point` lies farther than `radius` from the axis line.
     pub(super) fn clears(self, radius: f64, point: Point3) -> bool {
         self.distance(point) > radius + BLEND_RADIUS_DISTANCE_TOLERANCE
     }
 
-    /// Whether `point` lies on the cylinder of `radius` about the axis.
     pub(super) fn meets(self, radius: f64, point: Point3) -> bool {
         (self.distance(point) - radius).abs() <= BLEND_RADIUS_DISTANCE_TOLERANCE
     }
 
-    /// The position of `point` along the axis.
     pub(super) fn position(self, point: Point3) -> f64 {
         point.vector_from(self.origin).dot(self.direction)
     }
 
-    /// Whether the cylinder row's radius is within
-    /// `CYLINDER_ROW_RADIUS_TOLERANCE` of `radius`.
     pub(super) fn has_radius(self, radius: f64) -> bool {
         (self.radius - radius).abs() <= CYLINDER_ROW_RADIUS_TOLERANCE
     }
 
-    /// Whether a plane touches the cylinder of `radius` about the axis: its
-    /// normal is perpendicular to the axis and its distance from the axis
-    /// line equals the radius. `None` when the plane has a non-finite origin
-    /// or a zero or non-finite normal.
     pub(super) fn touches(self, radius: f64, (origin, normal): (Point3, Vector3)) -> Option<bool> {
         let normal = normal.unit().filter(|_| finite(origin))?;
         Some(
@@ -102,8 +79,6 @@ impl CylinderAxis {
     }
 }
 
-/// The axis line of each surface with one cylinder row whose origin is
-/// finite and whose direction is finite and nonzero.
 pub(super) fn cylinder_axes(result: &AsmHistoricalTopology) -> FastMap<i64, CylinderAxis> {
     unique_rows(
         result
@@ -127,8 +102,6 @@ pub(super) fn cylinder_axes(result: &AsmHistoricalTopology) -> FastMap<i64, Cyli
     .collect()
 }
 
-/// The interior point of each sampled edge, or `None` for an edge with two
-/// samples or a non-finite point.
 pub(super) fn edge_points(topology: &AsmHistoricalTopology) -> FastMap<i64, Option<Point3>> {
     unique_rows(
         topology
@@ -141,9 +114,6 @@ pub(super) fn edge_points(topology: &AsmHistoricalTopology) -> FastMap<i64, Opti
     .collect()
 }
 
-/// The start and end points of each edge with a vertex row, or `None` for an
-/// edge with two vertex rows, a vertex without one point row, or a point
-/// without one finite position.
 pub(super) fn edge_ends(topology: &AsmHistoricalTopology) -> FastMap<i64, Option<[Point3; 2]>> {
     let vertices = unique_rows(
         topology
@@ -177,8 +147,6 @@ pub(super) fn edge_ends(topology: &AsmHistoricalTopology) -> FastMap<i64, Option
         .collect()
 }
 
-/// The origin and normal of each plane carrier, or `None` for a carrier with
-/// two plane rows or with a cylinder, axis, or radius row.
 pub(super) fn plane_rows(
     topology: &AsmHistoricalTopology,
 ) -> FastMap<i64, Option<(Point3, Vector3)>> {
@@ -211,9 +179,6 @@ fn unique<V: Copy>(rows: &FastMap<i64, Option<V>>, slot: i64) -> Option<V> {
     rows.get(&slot).copied().flatten()
 }
 
-/// The spine of each new carrier in a result state. A carrier with a cylinder
-/// row is a cylinder. A carrier with an axis and a radius and without a
-/// cylinder row is a torus. Other carriers have no spine.
 pub(super) fn blend_spines(result: &AsmHistoricalTopology) -> FastMap<i64, BlendSpine> {
     let cylinders = unique_rows(
         result
@@ -253,8 +218,6 @@ pub(super) fn blend_spines(result: &AsmHistoricalTopology) -> FastMap<i64, Blend
     spines
 }
 
-/// The rows of one state that hold the axis and the midpoint tangent of its
-/// edges.
 pub(super) struct EdgeRows<'a> {
     curves: KeyedRows<'a, AsmHistoricalOptionalCarrierBinding>,
     axes: KeyedRows<'a, AsmHistoricalCurveAxis>,
@@ -270,8 +233,6 @@ impl<'a> EdgeRows<'a> {
         }
     }
 
-    /// The axis row and midpoint tangent of `edge`, each absent where the
-    /// state lacks or repeats a row that leads to it.
     pub(super) fn geometry(&self, edge: i64) -> EdgeGeometry {
         let axis = self
             .curves
@@ -295,9 +256,6 @@ fn perpendicular(left: Vector3, right: Vector3) -> bool {
 }
 
 impl BlendSpine {
-    /// Whether the edge's midpoint tangent shows that the blend cannot
-    /// replace it: a line spine needs a tangent along its axis, and a circle
-    /// spine a tangent perpendicular to its axis.
     pub(super) fn rules_out(self, edge: EdgeGeometry) -> bool {
         let Some(tangent) = edge.tangent.filter(|tangent| tangent.unit().is_some()) else {
             return false;
@@ -308,9 +266,6 @@ impl BlendSpine {
         }
     }
 
-    /// Whether the blend can replace an edge with this geometry. A line edge
-    /// runs along its axis row; a circle edge has its tangent perpendicular
-    /// to its axis row.
     pub(super) fn admits(self, edge: EdgeGeometry) -> bool {
         let (Some((origin, axis)), Some(tangent)) = (edge.axis, edge.tangent) else {
             return false;
@@ -330,11 +285,7 @@ impl BlendSpine {
     }
 }
 
-/// Millimetres between two points of one plane, between the radii of two
-/// cylinders of one surface, and between the offsets of two parallel axis
-/// lines of one cylinder.
 const SAME_SURFACE_POSITION_TOLERANCE: f64 = 1.0e-9;
-/// Cross product of the unit directions of two carriers of one surface.
 const SAME_SURFACE_DIRECTION_TOLERANCE: f64 = 1.0e-9;
 
 /// Whether two surfaces of different states are one plane or cylinder.

@@ -35,13 +35,10 @@ use super::super::sketch::{
 use super::operation::picks;
 use super::options;
 
-/// The design constraints of one sketch, with the point entities they mint.
 #[derive(Default)]
 pub(super) struct Projected {
     pub(super) relations: Vec<SketchConstraint<Planar>>,
     pub(super) points: Vec<SketchEntity<Planar>>,
-    /// The constraints the reader read that are stated `Native`, with the
-    /// reason.
     pub(super) native: Vec<(SketchConstraintId, String)>,
 }
 

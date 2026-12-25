@@ -492,7 +492,6 @@ impl AppearanceBinding {
 #[cfg(test)]
 mod tests;
 
-// Each optional key below names itself in whatever it refuses.
 cadmpeg_core::named_optional_field!(deserialize_name, String, "name");
 cadmpeg_core::named_optional_field!(deserialize_asset_guid, String, "asset_guid");
 cadmpeg_core::named_optional_field!(deserialize_library_id, String, "library_id");

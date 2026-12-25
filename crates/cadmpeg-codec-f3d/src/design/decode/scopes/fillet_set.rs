@@ -27,27 +27,18 @@ use cadmpeg_core::decode::View;
 
 const INDEXED_HEADER_LEN: usize = 11;
 const ENTITY_GUID_CODE_UNITS: u32 = 36;
-/// Offset from the rolling-ball corner byte of the zero byte of the current
-/// flag run. The byte after it is a flag whose meaning is open.
 const CURRENT_FLAG_RUN_ZERO: usize = 1;
-/// Offset from the corner byte of the reserved byte of the current run. The
-/// eight bytes after it are unset.
 const CURRENT_FLAG_RUN_RESERVED: usize = 3;
 const CURRENT_FLAG_RUN_LEN: usize = 12;
 const COMPACT_FLAG_RUN_HEAD: [u8; 2] = [1, 1];
 const COMPACT_FLAG_RUN_LEN: usize = 11;
 
-/// What a fillet set list holds beside the settings it states.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct FilletSetNotes {
-    /// The reserved byte of the flag run is nonzero.
     pub(super) padding_assumed: bool,
-    /// The flag of the current flag run whose meaning is open is zero.
     pub(super) run_flag_clear: bool,
 }
 
-/// The fillet set list of `scope`, admitted when the prefix, every set frame,
-/// and every owner reference match their forms.
 pub(super) fn fillet_set_list(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
@@ -153,7 +144,6 @@ pub(super) fn fillet_set_list(
     ))
 }
 
-/// A set with a stored ordinal, as its frame stores it.
 struct StoredSet {
     len: usize,
     group_record_index: u32,
@@ -256,8 +246,6 @@ fn current_set(bytes: &[u8], start: usize) -> Option<StoredSet> {
     })
 }
 
-/// Whether the owners of a set are distinct and each owns a parameter of the
-/// kind that its place in the set requires.
 fn owners_hold(
     law: &DesignFilletSetLaw,
     weight: Option<u32>,
@@ -274,8 +262,6 @@ fn owners_hold(
         })
 }
 
-/// The compact constant form, with its stored ordinal. The fields that the
-/// writer leaves unset can hold any bytes.
 fn compact_constant_set(bytes: &[u8], start: usize) -> Option<StoredSet> {
     let end = start.checked_add(compact::LEN)?;
     let frame = bytes.get(start..end)?;
@@ -328,8 +314,6 @@ fn compact_constant_set(bytes: &[u8], start: usize) -> Option<StoredSet> {
     })
 }
 
-/// Whether `ordinals` holds each of `0..ordinals.len()` exactly once and is
-/// not empty.
 pub(super) fn ordinals_are_a_permutation(ordinals: &[u32]) -> bool {
     let mut seen = vec![false; ordinals.len()];
     !ordinals.is_empty()
@@ -341,8 +325,6 @@ pub(super) fn ordinals_are_a_permutation(ordinals: &[u32]) -> bool {
         })
 }
 
-/// The fillet set record `record_index` of a prefix list of `count` sets,
-/// admitted in exactly one form, with its stored set ordinal.
 fn fillet_set(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
@@ -468,7 +450,6 @@ fn short_constant_set(
     })
 }
 
-/// The two-offset form without a tangency weight.
 fn unweighted_offsets_set(
     bytes: &[u8],
     start: usize,
@@ -532,8 +513,6 @@ fn asymmetric_set(frame: &[u8]) -> Option<(u32, DesignFilletSetLaw)> {
     ))
 }
 
-/// Source kind of the one Design parameter that owner `owner_record_index`
-/// of `scope` references and that references the owner back.
 fn owned_source_kind<'a>(
     scope: &DesignParameterScope,
     owner_record_index: u32,
@@ -551,9 +530,6 @@ fn owned_source_kind<'a>(
     owned.next().is_none().then(|| parameter.source_kind_str())
 }
 
-/// Whether radius group `group` uses the parameters that the owners of `set`
-/// reference; `owned_parameter` maps an owner record to its parameter record.
-/// A set that names no weight states nothing of the weight of its group.
 pub(crate) fn fillet_set_matches_radius_group(
     set: &DesignFilletSet,
     group: &DesignFilletRadiusGroup,
@@ -566,11 +542,8 @@ pub(crate) fn fillet_set_matches_radius_group(
         })
 }
 
-/// Construction-operand groups decoded for each scope, keyed by stream, scope
-/// record, and group record.
 pub(crate) type DecodedGroupKeys = std::collections::HashSet<(String, u32, u32)>;
 
-/// Keys of `groups` before any group retention pass.
 pub(crate) fn decoded_group_keys(groups: &[DesignConstructionOperandGroup]) -> DecodedGroupKeys {
     groups
         .iter()
@@ -672,8 +645,6 @@ pub(crate) fn settle_fillet_sets(
     conflicts
 }
 
-/// The loss that names the Fillet scopes whose sets differ from the radius
-/// groups that the order of the owners gives.
 pub(crate) fn fillet_set_conflict_loss(
     conflicts: &[String],
 ) -> Option<cadmpeg_ir::report::loss::LossNote> {

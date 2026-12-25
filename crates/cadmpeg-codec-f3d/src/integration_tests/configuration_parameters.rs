@@ -244,9 +244,6 @@ fn configuration_parameter_refusal_reports_unparsed_record() {
     assert_configuration_valid(&decoded);
 }
 
-/// A frame whose plain tail names a registered parameter-tail record but
-/// whose prefix matches no parameter grammar reports the unparsed-record
-/// loss through the full decode.
 #[test]
 fn configuration_registered_tail_refusal_reports_unparsed_record() {
     const TAIL_TYPE_GUID: &str = "B0556F58-EE09-46A7-B18F-E296F48E5B13";

@@ -30,7 +30,6 @@ use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::CodecError;
 use std::collections::{HashMap, HashSet};
 
-/// Native records a Pipe binding joins.
 pub(crate) struct PipeSources<'a> {
     pub(crate) types: &'a [SegmentType],
     pub(crate) headers: &'a [DesignRecordHeader],
@@ -248,8 +247,6 @@ fn point_data(
     })
 }
 
-/// Bind every Pipe scope whose source framing and complete native relation
-/// are exact. Other Pipe scopes keep no construction.
 pub(crate) fn bind_constructions(
     scan: &ContainerScan,
     sources: &PipeSources<'_>,
@@ -282,7 +279,6 @@ pub(crate) fn bind_constructions(
         let Ok(frames) = scan_design_primary_frames(scan, &entry.name, &meta) else {
             continue;
         };
-        // A record repeated in the primary index has no unique frame.
         let mut indexed = HashMap::new();
         for frame in &frames {
             indexed
@@ -409,8 +405,6 @@ impl PipePrefix {
     }
 }
 
-/// Read the section shape when the section frame after the prefix names
-/// exactly the scalar owners and settings record, then the path group.
 fn section_frame_shape(
     bytes: &[u8],
     table: usize,

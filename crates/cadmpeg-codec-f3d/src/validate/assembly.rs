@@ -44,8 +44,6 @@ pub(super) fn body_recipe_reference_table_is_admitted(
         || boundary_fill_path_member_is_admitted(scope, group, operand)
 }
 
-/// The sole member of a `BoundaryFill` role-`0x5` group whose two optional
-/// references are present can store an empty table.
 fn boundary_fill_path_member_is_admitted(
     scope: Option<&DesignParameterScope>,
     group: Option<&records::topology::construction::DesignConstructionOperandGroup>,
@@ -60,9 +58,6 @@ fn boundary_fill_path_member_is_admitted(
     })
 }
 
-/// An operand-list `Combine` stores its operation after the presence byte, or
-/// after an empty property block, and its keep-tools Boolean after the
-/// companion list. A `Combine` with a companion consumes its tools.
 pub(super) fn operand_list_combine_offsets_hold(
     scope_offset: u64,
     operation: &records::feature::combine::DesignCombineOperation,
@@ -92,8 +87,6 @@ pub(super) fn operand_list_combine_offsets_hold(
         })
 }
 
-/// A rigid `As-built` alignment has no parameter owners, so its angle and
-/// offset are zero.
 pub(super) fn rigid_alignment_scalars_hold(
     alignment: &records::feature::assembly::DesignAssemblyAlignment,
     rigid_as_built: bool,
@@ -114,11 +107,6 @@ pub(super) fn valid_component_insert_role(role: &str) -> bool {
                     .is_some_and(|suffix| suffix.starts_with("urn:"))))
 }
 
-/// A rigid group whose operands were read keeps one member after its first
-/// two for each locator its frame stores, each taking the locator reference
-/// that follows the previous one, with the frame its locator carries. A
-/// group whose operands were not read, and every other scope, has no further
-/// members.
 pub(super) fn rigid_group_members_link(
     scope: &records::feature::scope::DesignParameterScope,
     alignment: &records::feature::assembly::DesignAssemblyAlignment,
@@ -331,8 +319,6 @@ pub(super) fn valid_assembly_operand_path_link(
     };
     link.locator_reference_offset == locator_reference_offset
         && link.locator_record_index.checked_add(1) == Some(path.record_index)
-        // A variable-reference or wide locator's path can continue over
-        // further records before its wrapper.
         && if design::decode::scopes::assembly_v3::registered(scope, stream_types) {
             typed_path_record_count(path, stream_types)
                 .and_then(|count| link.locator_record_index.checked_add(1)?.checked_add(count))
@@ -353,10 +339,6 @@ pub(super) fn valid_assembly_operand_path_link(
         && link.path_reference_offset == path_reference_offset
 }
 
-/// The number of typed path records that `path` joins after its locator:
-/// each stores four identity GUIDs. A path that stores at most four identity
-/// GUIDs counts as one record. Every record of a path over more than one
-/// record is a version-4 typed path record.
 fn typed_path_record_count(
     path: &records::feature::assembly::DesignAssemblyOperandPath,
     stream_types: &crate::design::decode::meta::StreamTypes<'_>,
@@ -733,10 +715,6 @@ pub(super) fn validate_component_occurrences(ctx: &Ctx<'_, '_>, findings: &mut V
         let unique_identity = identities.insert((stream, key));
         let unique_record = record_indices.insert((stream, occurrence.record_index));
         let placement_admitted = !occurrence.is_class_256_first_matrix();
-        // The duplicated references must agree within one carrier, which
-        // the decoder checks. The component-record reference names the
-        // definition; carriers of one definition can store different
-        // carrier GUIDs.
         for (holds, message) in [
             (
                 unique_identity,
@@ -814,10 +792,6 @@ pub(super) fn valid_component_pattern_occurrences(
         })
 }
 
-/// A joint motion's activation bytes sit where its layout places them: the
-/// lock byte before the first freedom code, and the suppression and light-bulb
-/// bytes after the last entry, or before the first one in a version-2 record.
-/// A motion without freedoms stores no lock.
 pub(super) fn joint_activation_offsets_hold(
     motion: &records::feature::joint_motion::DesignJointMotion,
 ) -> bool {
@@ -843,8 +817,6 @@ pub(super) fn joint_activation_offsets_hold(
         motion.freedoms.last(),
     ) {
         (None, None, None) => true,
-        // The expression of a driven entry stands between the lock byte and
-        // the code.
         (Some(locked), Some(first), Some(last)) => {
             locked
                 .offset
@@ -865,9 +837,6 @@ pub(super) fn joint_activation_offsets_hold(
     entries_hold && motion.freedoms.len() <= 3 && (after_slots || before_slots)
 }
 
-/// A joint motion holds one entry word, and one lane, for each freedom, or
-/// none. Each further instance is another motion record, holds its entry words
-/// by the same rule, and differs in them from the motion.
 pub(super) fn joint_freedom_columns_hold(
     motion: &records::feature::joint_motion::DesignJointMotion,
 ) -> bool {
@@ -882,8 +851,6 @@ pub(super) fn joint_freedom_columns_hold(
         })
 }
 
-/// Validate the freedom columns and the activation offsets of each joint
-/// motion.
 pub(super) fn validate_joint_activations(ctx: &Ctx<'_, '_>, findings: &mut Vec<Finding>) {
     for motion in &ctx.native.design_joint_motions {
         if !joint_activation_offsets_hold(motion) {

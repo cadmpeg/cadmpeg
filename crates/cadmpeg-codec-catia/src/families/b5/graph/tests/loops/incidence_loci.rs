@@ -260,7 +260,6 @@ fn sphere_great_circle_pcurve_binds_native_incidence_coordinates() {
         [B5IncidenceLane {
             curve: 2,
             parameter: crate::test_support::test_b5::finite(parameter),
-            // The compact token 0x01 encodes 4 * 0 + 1.
             control: 0,
         }]
     );
@@ -335,7 +334,6 @@ fn sphere_great_circle_pcurve_binds_native_incidence_coordinates() {
     assert!(conflicting.is_empty());
 
     drop(conflicting_by_id);
-    // Two of the three stations meet, and the third ends 0.05 mm along the circle.
     let gapped = [parameter - chart_scale * 0.05 / 5.0, parameter, parameter];
     let gapped_records = std::iter::once(B5Record {
         payload: vec![0x83, 0x9e, 0x9f, 0xa0],

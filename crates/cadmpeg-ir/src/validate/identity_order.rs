@@ -12,7 +12,6 @@ use crate::report::{
     Severity,
 };
 
-/// `seen` is absent when every visited identity is known to be distinct.
 fn push_identity<'a>(
     seen: &mut Option<BorrowedIdentities<'a, bool>>,
     file_keys: &BTreeSet<&str>,
@@ -149,19 +148,12 @@ macro_rules! define_model_identity_checks {
 }
 crate::document::arena_registry!(define_model_identity_checks);
 
-/// Check model and native identities and preserve arena-ordered findings.
-/// `file_keys` are the keys of the `File` definitions of the document that
-/// holds the records.
 pub(super) fn check_identity_and_order(
     ids: &crate::index::ModelIndex<'_>,
     file_keys: &BTreeSet<&str>,
     findings: &mut Vec<Finding>,
 ) -> Result<(), CodecError> {
     let view = ids.native_view();
-    // Build the complete identity table once. Ordered insertion for each visit
-    // would shift the existing slots quadratically on large models. Every
-    // occurrence of an identity updates the same last slot, preserving which
-    // visit first reports a duplicate and the original finding order.
     let distinct = ids.entity_identities_distinct();
     let workers = cadmpeg_core::parallelism();
     if distinct && workers > 1 {

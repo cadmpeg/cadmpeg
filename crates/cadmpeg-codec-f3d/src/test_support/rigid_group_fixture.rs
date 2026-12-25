@@ -15,7 +15,6 @@ use crate::records::identity::Located;
 
 const COMP_GUID: &str = "11111111-1111-4111-8111-111111111111";
 
-/// The `As-built` scope `id` of a rigid group of three members.
 pub(crate) fn rigid_scope(id: &str, flags: Option<DesignScopeTailFlags>) -> DesignParameterScope {
     let qualifier = |locator: u32| {
         let link = DesignAssemblyOperandPathLink {

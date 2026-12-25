@@ -8,7 +8,6 @@ use crate::history_records::fast_map::{FastMap, FastSet};
 use crate::history_records::{AsmHistoricalTopology, AsmHistory};
 use std::collections::HashSet;
 
-/// The rows of `surface`: all rows where they are not `sorted` by surface.
 fn surface_rows_for<T>(
     rows: &crate::history_records::SharedVec<T>,
     surface: i64,
@@ -28,7 +27,6 @@ fn surface_rows_for<T>(
     out
 }
 
-/// The plane or cylinder geometry that `topology` states once for `surface`.
 fn historical_surface_geometry(
     topology: &AsmHistoricalTopology,
     surface: i64,

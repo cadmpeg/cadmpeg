@@ -42,7 +42,6 @@ const MAX_COMPOSITE_CHILDREN: usize = 100_000;
 const MAX_COMPOSITE_DEGREE: usize = 1024;
 // resource-cap: MAX_COMPOSITE_DEPTH = 4
 const MAX_COMPOSITE_DEPTH: usize = 64;
-/// The poles that the children of one composite may hold together.
 // resource-cap: MAX_COMPOSITE_POLES = 4
 const MAX_COMPOSITE_POLES: usize = 1 << 22;
 
@@ -237,8 +236,6 @@ pub(super) fn curve_carrier_id(
         .map(|carrier| crate::ids::curve(&crate::ids::Stem::directory(carrier)))
 }
 
-/// The Directory sequence of the entity whose curve record is the
-/// model-space carrier of the curve entity `sequence`.
 pub(super) fn curve_carrier_sequence(
     sequence: u32,
     entries: &BTreeMap<u32, &DirectoryEntry>,
@@ -264,8 +261,6 @@ struct CompositeEdge {
     param_range: Option<FiniteVector<2>>,
 }
 
-/// Curve positions, bounded edges by carrier, and vertex positions of one
-/// model. Every lookup is by identity, so each map hashes its ids.
 #[derive(Default)]
 pub(super) struct CompositeIndex {
     curve_positions: HashMap<CurveId, usize>,
@@ -489,8 +484,6 @@ fn reverse_nurbs(
     Ok((curve, reversed_range))
 }
 
-/// Trim a curve to `interval`. `Ok(None)` states an interval the curve cannot
-/// be trimmed to; `Err` states a trimmed curve the carrier refuses.
 fn trim_nurbs_to_interval(
     curve: &NurbsCurve,
     interval: [f64; 2],
@@ -502,7 +495,6 @@ fn trim_nurbs_to_interval(
     }
 }
 
-/// Why a child curve could not be raised to the composite's degree.
 #[derive(Debug, thiserror::Error)]
 pub(super) enum DegreeElevationError {
     /// The composite degree is above the supported bound.
@@ -518,7 +510,6 @@ pub(super) enum DegreeElevationError {
     HomogeneousControlNet,
 }
 
-/// Why a composite curve states no joined carrier.
 #[derive(Debug, thiserror::Error)]
 pub(super) enum CompositeCurveError {
     /// A carrier the IR refuses.
@@ -653,7 +644,6 @@ impl From<cadmpeg_core::decode::ResourceLimit> for CompositeCurveError {
 }
 
 impl CompositeCurveError {
-    /// Return a decode resource refusal before a caller considers geometric fallback.
     pub(super) fn non_resource(self) -> Result<Self, CodecError> {
         match self {
             Self::Resource(error) => Err(error),
@@ -662,7 +652,6 @@ impl CompositeCurveError {
     }
 }
 
-/// One child of a composite, raised to the composite degree over its interval.
 struct ComposedChild<T> {
     spline: HomogeneousSpline,
     ends: [Option<FinitePoint3>; 2],
@@ -670,8 +659,6 @@ struct ComposedChild<T> {
     child: T,
 }
 
-/// Reads child `position` with its stated interval at the composite `degree`.
-/// Each refusal names what the child states.
 fn composed_child<T>(
     position: usize,
     (curve, [start, end], child): (NurbsCurve, [f64; 2], T),
@@ -725,9 +712,6 @@ fn composed_child<T>(
     })
 }
 
-/// Joins the children into one curve that starts at the parameter zero.
-/// `Ok(None)` states that two children do not meet within `join_tolerance`,
-/// and only that.
 fn concatenate_nurbs<T>(
     ctx: &DecodeContext<'_>,
     children: Vec<(NurbsCurve, [f64; 2], T)>,
@@ -805,9 +789,6 @@ fn concatenate_nurbs<T>(
         segments.preceding.push(preceding);
     }
     let nurbs = joined.without_equal_weights().into_curve()?;
-    // The joined carrier evaluates at both of its own endpoints: reading the
-    // two points is the statement, and each names its own parameter when the
-    // carrier does not answer.
     let endpoint = |t: f64| -> Result<FinitePoint3, CompositeCurveError> {
         finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
             cadmpeg_ir::eval::decode::nurbs_curve_point_at(ctx, &nurbs, t),
@@ -872,11 +853,8 @@ fn bounded_edge_for_curve(
     )
 }
 
-/// The flattened carrier of each nested composite, with the deepest nesting at
-/// which it flattened.
 type FlattenedComposites = HashMap<CurveId, (usize, (NurbsCurve, [f64; 2]))>;
 
-/// Add the poles of one more child to the `poles` that a composite holds.
 fn add_child_poles(poles: &mut usize, child: &NurbsCurve) -> Result<(), CompositeCurveError> {
     *poles = poles
         .checked_add(child.pole_count())
@@ -1249,7 +1227,6 @@ fn project_native_composite(
     Ok(Some(staged.push(ir, sequences)))
 }
 
-/// The degraded carrier, if one was built, and the loss it charges either way.
 #[derive(Clone, Copy)]
 struct CompositeCarrier<'a> {
     entry: &'a DirectoryEntry,
@@ -1403,8 +1380,6 @@ fn project_with_type_130_policy(
     }
     let records = crate::parameter::by_directory(parameters);
     let entries = crate::directory::by_sequence(directory);
-    // Each policy pass projects only its own composites. A pass with none
-    // returns before indexing the document's curves, edges and vertices.
     let composites = directory
         .iter()
         .filter(|entry| {
@@ -1421,7 +1396,6 @@ fn project_with_type_130_policy(
             wire_edges,
         });
     }
-    // This scope appends carriers and preserves their identity and construction links.
     let mut procedural_admission =
         cadmpeg_ir::document::procedural::ProceduralAdmission::new(&ir.geometry);
 
@@ -1735,9 +1709,6 @@ fn project_with_type_130_policy(
                     ir,
                     &mut index,
                     carrier,
-                    // The error names its own cause: a carrier the IR
-                    // refuses, or a child that does not raise to the
-                    // composite degree.
                     match error {
                         error @ CompositeCurveError::Carrier(_) => {
                             CompositeRefusal::JoinedCarrier(error)

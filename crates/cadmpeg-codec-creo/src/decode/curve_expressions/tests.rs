@@ -36,7 +36,6 @@ fn assignments_that_read_each_other_have_cyclic_edges() {
         \xe0\x0aexpression\0\xf8\x05a=e\0b=c+d\0c=d\0d=c\0e=1\0";
     let record = expression_record(payload);
     let indices = super::curve_expression_assignment_indices(&record);
-    // `b` leads to the cycle of `c` and `d`, and `a` to no cycle.
     assert_eq!(
         super::curve_expression_cyclic_edges(&record, &indices.unique),
         std::collections::HashSet::from([(2, 3), (3, 2)])
