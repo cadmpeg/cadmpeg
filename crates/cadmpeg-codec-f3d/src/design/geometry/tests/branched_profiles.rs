@@ -41,235 +41,182 @@ fn profiles_of(sketch: &SketchId, entities: &[SketchEntity]) -> ClosedSketchProf
 }
 
 #[track_caller]
-fn assert_one_unprofiled(profiles: &ClosedSketchProfiles, id: &str) {
-    assert_eq!(profiles.unprofiled.len(), 1);
-    assert_eq!(profiles.unprofiled[0].0.as_str(), id);
+fn assert_one_unprofiled(case: &str, profiles: &ClosedSketchProfiles, id: &str) {
+    assert_eq!(
+        profiles.unprofiled.len(),
+        1,
+        "{case}: expected one unprofiled curve"
+    );
+    assert_eq!(
+        profiles.unprofiled[0].0.as_str(),
+        id,
+        "{case}: unprofiled curve id"
+    );
     assert_eq!(
         profiles.unprofiled[0].1.code,
-        F3dLossCode::SketchCurveUnprofiled.kind()
+        F3dLossCode::SketchCurveUnprofiled.kind(),
+        "{case}: unprofiled loss code"
     );
-    assert!(profiles.unprofiled[0].1.message.contains(id));
+    assert!(
+        profiles.unprofiled[0].1.message.contains(id),
+        "{case}: loss message {:?} did not name {id}",
+        profiles.unprofiled[0].1.message
+    );
 }
 
 #[track_caller]
-fn assert_one_in_each(profiles: &ClosedSketchProfiles, first: &str, second: &str) {
+fn assert_one_in_each(case: &str, profiles: &ClosedSketchProfiles, first: &str, second: &str) {
     let has = |profile: usize, id: &str| {
         profiles[profile]
             .iter()
             .any(|entity_use| entity_use.entity.as_str() == id)
     };
-    assert!((has(0, first) && has(1, second)) || (has(0, second) && has(1, first)));
-}
-
-#[test]
-fn branched_arc_loop() {
-    let sketch = SketchId::mint("f3d:model:sketch#branched-arc-loop").expect("valid sketch ID");
-
-    let entities = vec![
-        arc_entity(
-            &sketch,
-            "synthetic:test:id#arc-right",
-            (0.0, 0.0),
-            10.0,
-            0.0,
-            FRAC_PI_2,
-        ),
-        arc_entity(
-            &sketch,
-            "synthetic:test:id#arc-left",
-            (0.0, 0.0),
-            10.0,
-            FRAC_PI_2,
-            PI,
-        ),
-        line_entity(
-            &sketch,
-            "synthetic:test:id#divider",
-            (0.0, 10.0),
-            (0.0, 0.0),
-        ),
-        line_entity(
-            &sketch,
-            "synthetic:test:id#bottom-right",
-            (0.0, 0.0),
-            (10.0, 0.0),
-        ),
-        line_entity(
-            &sketch,
-            "synthetic:test:id#bottom-left",
-            (-10.0, 0.0),
-            (0.0, 0.0),
-        ),
-    ];
-
-    let profiles = profiles_of(&sketch, &entities);
-
-    assert_eq!(profiles.len(), 2);
-    assert!(profiles.iter().all(|profile| profile.len() == 3));
-    assert!(profiles.iter().all(|profile| profile
-        .iter()
-        .any(|entity_use| entity_use.entity.as_str() == "synthetic:test:id#divider")));
-}
-
-#[test]
-fn duplicate_shared_wall_yielding_two_profiles() {
-    let sketch = SketchId::mint("f3d:model:sketch#duplicate-wall").expect("valid sketch ID");
-
-    let entities = vec![
-        line_entity(
-            &sketch,
-            "synthetic:test:id#left-bottom",
-            (0.0, 0.0),
-            (1.0, 0.0),
-        ),
-        line_entity(
-            &sketch,
-            "synthetic:test:id#shared-wall-1",
-            (1.0, 0.0),
-            (1.0, 1.0),
-        ),
-        line_entity(
-            &sketch,
-            "synthetic:test:id#left-top",
-            (1.0, 1.0),
-            (0.0, 1.0),
-        ),
-        line_entity(
-            &sketch,
-            "synthetic:test:id#left-outer",
-            (0.0, 1.0),
-            (0.0, 0.0),
-        ),
-        line_entity(
-            &sketch,
-            "synthetic:test:id#shared-wall-2",
-            (1.0, 0.0),
-            (1.0, 1.0),
-        ),
-        line_entity(
-            &sketch,
-            "synthetic:test:id#right-bottom",
-            (1.0, 0.0),
-            (2.0, 0.0),
-        ),
-        line_entity(
-            &sketch,
-            "synthetic:test:id#right-outer",
-            (2.0, 0.0),
-            (2.0, 1.0),
-        ),
-        line_entity(
-            &sketch,
-            "synthetic:test:id#right-top",
-            (2.0, 1.0),
-            (1.0, 1.0),
-        ),
-    ];
-
-    let profiles = profiles_of(&sketch, &entities);
-
-    assert_eq!(profiles.len(), 2);
-    assert_eq!(profiles[0].len(), 4);
-    assert_eq!(profiles[1].len(), 4);
-
-    assert_one_in_each(
-        &profiles,
-        "synthetic:test:id#shared-wall-1",
-        "synthetic:test:id#shared-wall-2",
+    assert!(
+        (has(0, first) && has(1, second)) || (has(0, second) && has(1, first)),
+        "{case}: expected {first} and {second} one in each profile"
     );
 }
 
-#[test]
-fn dangling_spur_pruned_to_one_loop() {
-    let sketch = SketchId::mint("f3d:model:sketch#dangling-spur").expect("valid sketch ID");
+type LineSpec<'a> = (&'a str, (f64, f64), (f64, f64));
+type ArcSpec<'a> = (&'a str, (f64, f64), f64, f64, f64);
 
-    let entities = vec![
-        line_entity(
-            &sketch,
-            "synthetic:test:id#tri-bottom",
-            (0.0, 0.0),
-            (1.0, 0.0),
-        ),
-        line_entity(
-            &sketch,
-            "synthetic:test:id#tri-hypot",
-            (1.0, 0.0),
-            (0.0, 1.0),
-        ),
-        line_entity(
-            &sketch,
-            "synthetic:test:id#tri-left",
-            (0.0, 1.0),
-            (0.0, 0.0),
-        ),
-        line_entity(
-            &sketch,
-            "synthetic:test:id#dangling-spur",
-            (1.0, 0.0),
-            (2.0, 0.0),
-        ),
-    ];
-
-    let profiles = profiles_of(&sketch, &entities);
-
-    assert_eq!(profiles.len(), 1);
-    assert_eq!(profiles[0].len(), 3);
-    assert!(!profiles[0]
+fn test_lines(sketch: &SketchId, segments: &[LineSpec<'_>]) -> Vec<SketchEntity> {
+    segments
         .iter()
-        .any(|u| u.entity.as_str() == "synthetic:test:id#dangling-spur"));
-
-    assert_one_unprofiled(&profiles, "synthetic:test:id#dangling-spur");
+        .map(|&(name, start, end)| {
+            line_entity(sketch, &format!("synthetic:test:id#{name}"), start, end)
+        })
+        .collect()
 }
 
 #[test]
-fn bridge_input_producing_only_closed_loops() {
-    let sketch = SketchId::mint("f3d:model:sketch#bridge-input").expect("valid sketch ID");
-
-    let entities = vec![
-        line_entity(
-            &sketch,
-            "synthetic:test:id#t1-bottom",
-            (0.0, 0.0),
-            (1.0, 0.0),
-        ),
-        line_entity(
-            &sketch,
-            "synthetic:test:id#t1-hypot",
-            (1.0, 0.0),
-            (0.0, 1.0),
-        ),
-        line_entity(&sketch, "synthetic:test:id#t1-left", (0.0, 1.0), (0.0, 0.0)),
-        line_entity(
-            &sketch,
-            "synthetic:test:id#bridge-edge",
-            (1.0, 0.0),
-            (3.0, 0.0),
-        ),
-        line_entity(
-            &sketch,
-            "synthetic:test:id#t2-bottom",
-            (3.0, 0.0),
-            (4.0, 0.0),
-        ),
-        line_entity(
-            &sketch,
-            "synthetic:test:id#t2-hypot",
-            (4.0, 0.0),
-            (3.0, 1.0),
-        ),
-        line_entity(&sketch, "synthetic:test:id#t2-left", (3.0, 1.0), (3.0, 0.0)),
+fn branched_profile_topologies_resolve_expected_loops() {
+    enum Expectation {
+        AllContain(&'static str),
+        OneInEach(&'static str, &'static str),
+        ExcludedUnprofiled(&'static str),
+    }
+    struct Case {
+        name: &'static str,
+        sketch: &'static str,
+        arcs: &'static [ArcSpec<'static>],
+        lines: &'static [LineSpec<'static>],
+        lens: &'static [usize],
+        check: Expectation,
+    }
+    let cases = [
+        Case {
+            name: "branched_arc_loop",
+            sketch: "f3d:model:sketch#branched-arc-loop",
+            arcs: &[
+                ("arc-right", (0.0, 0.0), 10.0, 0.0, FRAC_PI_2),
+                ("arc-left", (0.0, 0.0), 10.0, FRAC_PI_2, PI),
+            ],
+            lines: &[
+                ("divider", (0.0, 10.0), (0.0, 0.0)),
+                ("bottom-right", (0.0, 0.0), (10.0, 0.0)),
+                ("bottom-left", (-10.0, 0.0), (0.0, 0.0)),
+            ],
+            lens: &[3, 3],
+            check: Expectation::AllContain("synthetic:test:id#divider"),
+        },
+        Case {
+            name: "duplicate_shared_wall_yielding_two_profiles",
+            sketch: "f3d:model:sketch#duplicate-wall",
+            arcs: &[],
+            lines: &[
+                ("left-bottom", (0.0, 0.0), (1.0, 0.0)),
+                ("shared-wall-1", (1.0, 0.0), (1.0, 1.0)),
+                ("left-top", (1.0, 1.0), (0.0, 1.0)),
+                ("left-outer", (0.0, 1.0), (0.0, 0.0)),
+                ("shared-wall-2", (1.0, 0.0), (1.0, 1.0)),
+                ("right-bottom", (1.0, 0.0), (2.0, 0.0)),
+                ("right-outer", (2.0, 0.0), (2.0, 1.0)),
+                ("right-top", (2.0, 1.0), (1.0, 1.0)),
+            ],
+            lens: &[4, 4],
+            check: Expectation::OneInEach(
+                "synthetic:test:id#shared-wall-1",
+                "synthetic:test:id#shared-wall-2",
+            ),
+        },
+        Case {
+            name: "dangling_spur_pruned_to_one_loop",
+            sketch: "f3d:model:sketch#dangling-spur",
+            arcs: &[],
+            lines: &[
+                ("tri-bottom", (0.0, 0.0), (1.0, 0.0)),
+                ("tri-hypot", (1.0, 0.0), (0.0, 1.0)),
+                ("tri-left", (0.0, 1.0), (0.0, 0.0)),
+                ("dangling-spur", (1.0, 0.0), (2.0, 0.0)),
+            ],
+            lens: &[3],
+            check: Expectation::ExcludedUnprofiled("synthetic:test:id#dangling-spur"),
+        },
+        Case {
+            name: "bridge_input_producing_only_closed_loops",
+            sketch: "f3d:model:sketch#bridge-input",
+            arcs: &[],
+            lines: &[
+                ("t1-bottom", (0.0, 0.0), (1.0, 0.0)),
+                ("t1-hypot", (1.0, 0.0), (0.0, 1.0)),
+                ("t1-left", (0.0, 1.0), (0.0, 0.0)),
+                ("bridge-edge", (1.0, 0.0), (3.0, 0.0)),
+                ("t2-bottom", (3.0, 0.0), (4.0, 0.0)),
+                ("t2-hypot", (4.0, 0.0), (3.0, 1.0)),
+                ("t2-left", (3.0, 1.0), (3.0, 0.0)),
+            ],
+            lens: &[3, 3],
+            check: Expectation::ExcludedUnprofiled("synthetic:test:id#bridge-edge"),
+        },
     ];
 
-    let profiles = profiles_of(&sketch, &entities);
-
-    assert_eq!(profiles.len(), 2);
-    assert_eq!(profiles[0].len(), 3);
-    assert_eq!(profiles[1].len(), 3);
-    assert!(!profiles.iter().any(|p| p
-        .iter()
-        .any(|u| u.entity.as_str() == "synthetic:test:id#bridge-edge")));
-
-    assert_one_unprofiled(&profiles, "synthetic:test:id#bridge-edge");
+    for case in cases {
+        let sketch = SketchId::mint(case.sketch)
+            .unwrap_or_else(|e| panic!("{}: valid sketch ID: {e}", case.name));
+        let mut entities: Vec<SketchEntity> = case
+            .arcs
+            .iter()
+            .map(|&(name, center, r, a0, a1)| {
+                arc_entity(
+                    &sketch,
+                    &format!("synthetic:test:id#{name}"),
+                    center,
+                    r,
+                    a0,
+                    a1,
+                )
+            })
+            .collect();
+        entities.extend(test_lines(&sketch, case.lines));
+        let profiles = profiles_of(&sketch, &entities);
+        let actual_lens: Vec<usize> = profiles.iter().map(Vec::len).collect();
+        assert_eq!(actual_lens, case.lens, "{}: profile loop counts", case.name);
+        match case.check {
+            Expectation::AllContain(id) => {
+                assert!(
+                    profiles
+                        .iter()
+                        .all(|profile| profile.iter().any(|u| u.entity.as_str() == id)),
+                    "{}: every profile should contain {id}",
+                    case.name
+                );
+            }
+            Expectation::OneInEach(first, second) => {
+                assert_one_in_each(case.name, &profiles, first, second);
+            }
+            Expectation::ExcludedUnprofiled(id) => {
+                assert!(
+                    !profiles
+                        .iter()
+                        .any(|p| p.iter().any(|u| u.entity.as_str() == id)),
+                    "{}: {id} must not appear in a closed profile",
+                    case.name
+                );
+                assert_one_unprofiled(case.name, &profiles, id);
+            }
+        }
+    }
 }
 
 #[test]
@@ -308,6 +255,7 @@ fn complementary_half_arcs_not_deduplicated() {
     assert_eq!(profiles[1].len(), 2);
 
     assert_one_in_each(
+        "complementary_half_arcs_not_deduplicated",
         &profiles,
         "synthetic:test:id#upper-arc",
         "synthetic:test:id#lower-arc",

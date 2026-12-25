@@ -89,30 +89,45 @@ fn an_unplaced_item_that_steps_a_history_keeps_the_states_before_it() {
     );
 }
 
-#[test]
-fn an_item_whose_state_several_histories_store_lies_in_the_one_the_walk_stands_at_that_state_in() {
-    let design = design(&["c", "a", "u", "b", "d"], "d", Vec::new());
-    let stored = [
+fn two_histories(x: &'static [i64], y: &'static [i64]) -> [Stored; 2] {
+    [
         Stored {
             name: "BREP.x",
-            states: &[1, 3, 5],
+            states: x,
         },
         Stored {
             name: "BREP.y",
-            states: &[2, 3, 4],
+            states: y,
         },
-    ];
+    ]
+}
+
+fn planned_pairs(planned: &[Planned]) -> Vec<(usize, Vec<Option<i64>>)> {
+    planned
+        .iter()
+        .map(|item| (item.entry, item.targets.clone()))
+        .collect()
+}
+
+fn ambiguous_two(state: i64) -> Kind {
+    Kind::Ambiguous {
+        state,
+        stored: vec![0, 1],
+        previous: None,
+        contested: None,
+    }
+}
+
+#[test]
+fn an_item_whose_state_several_histories_store_lies_in_the_one_the_walk_stands_at_that_state_in() {
+    let design = design(&["c", "a", "u", "b", "d"], "d", Vec::new());
+    let stored = two_histories(&[1, 3, 5], &[2, 3, 4]);
     let (entries, inferred) = walk(
         &design,
         vec![
             bound(0, 1, None),
             bound(1, 2, None),
-            Kind::Ambiguous {
-                state: 3,
-                stored: vec![0, 1],
-                previous: None,
-                contested: None,
-            },
+            ambiguous_two(3),
             bound(1, 4, Some(2)),
             bound(0, 5, Some(3)),
         ],
@@ -122,24 +137,12 @@ fn an_item_whose_state_several_histories_store_lies_in_the_one_the_walk_stands_a
     let Plan { planned, stop, .. } = plan_of(&entries, &stored);
     assert_eq!(stop, None);
     assert_eq!(
-        planned,
+        planned_pairs(&planned),
         [
-            Planned {
-                entry: 3,
-                targets: vec![Some(3), Some(4)],
-            },
-            Planned {
-                entry: 2,
-                targets: vec![Some(3), Some(2)],
-            },
-            Planned {
-                entry: 1,
-                targets: vec![Some(1), Some(2)],
-            },
-            Planned {
-                entry: 0,
-                targets: vec![Some(1), None],
-            },
+            (3, vec![Some(3), Some(4)]),
+            (2, vec![Some(3), Some(2)]),
+            (1, vec![Some(1), Some(2)]),
+            (0, vec![Some(1), None]),
         ]
     );
     let histories = histories(&stored);
@@ -161,27 +164,13 @@ fn an_item_whose_state_several_histories_store_lies_in_the_one_the_walk_stands_a
 #[test]
 fn an_item_whose_state_several_histories_stand_at_commits_no_state_and_the_walk_goes_on() {
     let design = design(&["c", "e", "u", "b", "d"], "d", Vec::new());
-    let stored = [
-        Stored {
-            name: "BREP.x",
-            states: &[3, 5],
-        },
-        Stored {
-            name: "BREP.y",
-            states: &[3, 4],
-        },
-    ];
+    let stored = two_histories(&[3, 5], &[3, 4]);
     let (entries, inferred) = walk(
         &design,
         vec![
             bound(0, 3, None),
             bound(1, 3, None),
-            Kind::Ambiguous {
-                state: 3,
-                stored: vec![0, 1],
-                previous: None,
-                contested: None,
-            },
+            ambiguous_two(3),
             bound(1, 4, Some(3)),
             bound(0, 5, Some(3)),
         ],
@@ -191,20 +180,11 @@ fn an_item_whose_state_several_histories_stand_at_commits_no_state_and_the_walk_
     let Plan { planned, stop, .. } = plan_of(&entries, &stored);
     assert_eq!(stop, None);
     assert_eq!(
-        planned,
+        planned_pairs(&planned),
         [
-            Planned {
-                entry: 3,
-                targets: vec![Some(3), Some(4)],
-            },
-            Planned {
-                entry: 1,
-                targets: vec![Some(3), Some(3)],
-            },
-            Planned {
-                entry: 0,
-                targets: vec![Some(3), None],
-            },
+            (3, vec![Some(3), Some(4)]),
+            (1, vec![Some(3), Some(3)]),
+            (0, vec![Some(3), None]),
         ]
     );
     let [loss] = unresolved(&design.scope.definition, &entries, &histories(&stored))
@@ -224,16 +204,7 @@ fn an_item_whose_state_several_histories_stand_at_commits_no_state_and_the_walk_
 #[test]
 fn items_of_other_histories_between_two_unmet_states_take_the_later_state() {
     let design = design(&["a", "b", "c", "d"], "d", Vec::new());
-    let stored = [
-        Stored {
-            name: "BREP.x",
-            states: &[1, 2, 3, 4],
-        },
-        Stored {
-            name: "BREP.y",
-            states: &[5],
-        },
-    ];
+    let stored = two_histories(&[1, 2, 3, 4], &[5]);
     let (entries, inferred) = walk(
         &design,
         vec![
@@ -252,20 +223,11 @@ fn items_of_other_histories_between_two_unmet_states_take_the_later_state() {
     } = plan_of(&entries, &stored);
     assert_eq!(stop, None);
     assert_eq!(
-        planned,
+        planned_pairs(&planned),
         [
-            Planned {
-                entry: 2,
-                targets: vec![Some(3), Some(5)],
-            },
-            Planned {
-                entry: 1,
-                targets: vec![Some(2), Some(5)],
-            },
-            Planned {
-                entry: 0,
-                targets: vec![Some(1), None],
-            },
+            (2, vec![Some(3), Some(5)]),
+            (1, vec![Some(2), Some(5)]),
+            (0, vec![Some(1), None]),
         ]
     );
     let [gap] = gaps.as_slice() else {
