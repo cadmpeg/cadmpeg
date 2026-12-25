@@ -1228,7 +1228,7 @@ impl Graph {
                     direction[2],
                 ))?;
                 let scale = View::f64_be_at(&node.bytes, at + 24)?;
-                (section > 1).then_some(())?;
+                (section > 1 && scale.is_finite()).then_some(())?;
                 Some(SweptSurface {
                     xmt: node.xmt(),
                     section,

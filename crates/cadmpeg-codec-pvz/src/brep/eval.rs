@@ -13,8 +13,9 @@ use super::model::{BsplineCurve, BsplineSurface, CurveGeometry, SurfaceGeometry,
 const NEAREST_SAMPLES: u32 = 16;
 /// Golden-section steps that refine the nearest-point search.
 const NEAREST_REFINEMENT_STEPS: u32 = 24;
-/// Curve evaluations of one [`nearest_distance`] search.
-pub(crate) const NEAREST_POINT_WORK: u32 = NEAREST_SAMPLES + 1 + 2 + NEAREST_REFINEMENT_STEPS;
+/// Most curve evaluations of one [`nearest_distance`] search, which refines at
+/// both ends of a closed curve.
+pub(crate) const NEAREST_POINT_WORK: u32 = NEAREST_SAMPLES + 1 + 2 * (2 + NEAREST_REFINEMENT_STEPS);
 
 /// `a + b`.
 pub(crate) fn add<const N: usize>(a: [f64; N], b: [f64; N]) -> [f64; N] {

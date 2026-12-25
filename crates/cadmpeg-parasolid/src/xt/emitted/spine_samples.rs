@@ -51,8 +51,6 @@ pub(super) struct SpineSamples {
 
 struct SpineSample {
     parameter: f64,
-    /// The parameter step to the samples beside it.
-    step: f64,
     point: Point3,
 }
 
@@ -85,16 +83,12 @@ impl SpineSamples {
         let steps = steps.max(STEPS_PER_DEGREE * degree.min(SPINE_STEPS));
         let mut samples = Vec::new();
         for span in spans {
-            let step = (span[1] - span[0]) / f64::from(steps);
-            for index in 0..=steps {
+            // The start of a later span is the end of the one before it.
+            for index in u32::from(span[0] > first)..=steps {
                 let fraction = f64::from(index) / f64::from(steps);
                 let parameter = span[0] * (1.0 - fraction) + span[1] * fraction;
                 if let Some(point) = point_at(parameter)? {
-                    samples.push(SpineSample {
-                        parameter,
-                        step,
-                        point,
-                    });
+                    samples.push(SpineSample { parameter, point });
                 }
             }
         }
@@ -131,31 +125,49 @@ impl SpineSamples {
         // The two ends of a closed spine that does not wrap are one place.
         let last = self.samples.len() - 1;
         let other = match index {
+            _ if self.wraps || last == 0 => None,
             0 => Some((last, 1)),
             _ if index == last => Some((0, last - 1)),
             _ => None,
         }
-        .filter(|&(other, beside)| {
-            !self.wraps && gap(&self.samples[other]) < gap(&self.samples[beside])
-        })
+        .filter(|&(other, beside)| gap(&self.samples[other]) < gap(&self.samples[beside]))
         .map(|(other, _)| other);
         let mut least = Minimum {
             parameter: self.samples[index].parameter,
             value,
         };
         for index in std::iter::once(index).chain(other) {
-            let SpineSample {
-                parameter, step, ..
-            } = self.samples[index];
-            let mut bracket = [parameter - step, parameter + step];
-            if !self.wraps {
-                bracket = bracket.map(|end| end.clamp(self.domain[0], self.domain[1]));
-            }
-            least = narrowed(bracket, least, SPINE_SECTION_STEPS, 0.0, |parameter| {
-                Ok(point_at(parameter)?.map_or(f64::INFINITY, |at| gap_squared(at, point)))
-            })?;
+            least = narrowed(
+                self.beside(index),
+                least,
+                SPINE_SECTION_STEPS,
+                0.0,
+                |parameter| {
+                    Ok(point_at(parameter)?.map_or(f64::INFINITY, |at| gap_squared(at, point)))
+                },
+            )?;
         }
         Ok(Some(least.parameter))
+    }
+
+    /// The parameters of the samples before and after one sample. Past an end of
+    /// a spine that wraps they go on by the step at its other end; otherwise the
+    /// domain ends them.
+    fn beside(&self, index: usize) -> [f64; 2] {
+        let at = |index: usize| self.samples.get(index).map(|sample| sample.parameter);
+        let here = self.samples[index].parameter;
+        let last = self.samples.len() - 1;
+        let step = |from: Option<usize>, to: usize| Some(at(to)? - from.and_then(at)?);
+        let past = |step: Option<f64>| step.filter(|_| self.wraps && last > 0);
+        let before = index
+            .checked_sub(1)
+            .and_then(at)
+            .or_else(|| past(step(last.checked_sub(1), last)).map(|step| here - step));
+        let after = at(index + 1).or_else(|| past(step(Some(0), 1)).map(|step| here + step));
+        [
+            before.unwrap_or(self.domain[0]),
+            after.unwrap_or(self.domain[1]),
+        ]
     }
 }
 
@@ -207,5 +219,29 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(open.nearest(point, circle()).unwrap(), Some(0.0));
+    }
+
+    #[test]
+    fn a_spine_with_one_evaluated_place_has_that_place_or_a_nearer_one() {
+        for wraps in [false, true] {
+            let only_start =
+                |at: f64| Ok::<_, Infallible>((at <= 0.0).then_some(Point3::new(1.0, 0.0, 0.0)));
+            let spine = SpineSamples::new(&[0.0, 1.0], 1, wraps, only_start)
+                .unwrap()
+                .unwrap();
+            let found = spine.nearest(Point3::new(0.0, 0.0, 0.0), only_start);
+            assert_eq!(found, Ok(Some(0.0)));
+        }
+    }
+
+    #[test]
+    fn a_minimum_just_after_the_knot_between_a_short_and_a_long_span_is_found() {
+        let line = |at: f64| Ok::<_, Infallible>(Some(Point3::new(at, 0.0, 0.0)));
+        let spine = SpineSamples::new(&[0.0, 1.0e-6, 1.0], 1, false, line)
+            .unwrap()
+            .unwrap();
+        let target = 1.0e-3;
+        let found = spine.nearest(Point3::new(target, 1.0, 0.0), line);
+        assert!((found.unwrap().unwrap() - target).abs() < 1.0e-7);
     }
 }

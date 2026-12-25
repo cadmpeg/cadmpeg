@@ -94,6 +94,8 @@ pub(crate) fn project(
     for (point, metres) in points.iter_mut().zip(raw) {
         *point = millimetres(metres);
     }
+    // A repeated point has no chord; its knot would only stop the refinement.
+    points.dedup();
     let samples = ChartSamples::along_chords(points, preamble)
         .ok_or_else(|| invalid("intersection chart points or parameters are invalid"))?;
     let (mut points, mut parameters) = (samples.points(), samples.parameters());
@@ -178,7 +180,7 @@ mod tests {
     }
 
     #[test]
-    fn a_repeated_chart_point_keeps_the_parameter_of_the_point_before_it() {
+    fn a_repeated_chart_point_adds_no_knot() {
         let mut bytes = crate::test_support::chart_partition(1.0);
         let records = PrimaryRecords::read(&bytes)
             .expect("header")
@@ -202,8 +204,9 @@ mod tests {
         let policy = DecodePolicy::default();
         let (ctx, _) = DecodeContext::from_root_bytes(&bytes, &arena, &policy).expect("context");
         let chart = project(&ctx, &nodes, source).expect("chart");
-        assert_eq!(chart.curve.knots().as_slice()[1..=2], [0.0, 0.0]);
-        assert_eq!(chart.curve.control_points().len(), 5);
+        assert_eq!(chart.curve.control_points().len(), 4);
+        assert_eq!(chart.curve.knots().as_slice()[..2], [0.0, 0.0]);
+        assert!(chart.curve.knots().as_slice()[2] > 0.0);
         ctx.finish_session().expect("session");
     }
 

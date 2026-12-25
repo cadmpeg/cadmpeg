@@ -1255,6 +1255,10 @@ fn graph_reads_the_swept_surface_section_and_direction() {
 
     put_f64(&mut stream, 45, 0.5);
     assert!(read(&stream)[0].scale_stated);
+    for scale in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        put_f64(&mut stream, 45, scale);
+        assert!(read(&stream).is_empty());
+    }
 }
 
 /// The graph of one spun surface whose first parameter bound is `first_bound`
