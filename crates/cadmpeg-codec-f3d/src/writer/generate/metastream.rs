@@ -10,24 +10,19 @@ use super::presentation::GeneratedDesignType;
 use super::records::{native_lp_ascii, native_lp_utf16};
 use crate::metastream::RecordIndexEntry;
 
-/// The asset GUID of a segment that names no asset.
 const NO_ASSET_GUID: &str = "00000000-0000-0000-0000-000000000000";
 
 const SERIALIZER_MAGIC: u32 = 1234;
 
-/// What the header of a segment states.
 pub(super) struct SegmentHeader {
-    /// The segment's short name.
     pub(super) name: &'static str,
     pub(super) id: u32,
     /// The three words after the serializer magic.
     pub(super) generation: [u32; 3],
-    /// The segment's full type name.
     pub(super) type_name: &'static str,
     pub(super) type_code: u32,
 }
 
-/// The parts of a `MetaStream`, with each index in ascending offset order.
 pub(super) struct GeneratedMetaStream<'a> {
     pub(super) header: SegmentHeader,
     pub(super) types: &'a [GeneratedDesignType],
@@ -38,8 +33,6 @@ pub(super) struct GeneratedMetaStream<'a> {
 }
 
 impl GeneratedMetaStream<'_> {
-    /// The stream, with an empty version-context list and an empty property
-    /// block.
     pub(super) fn encode(&self) -> Result<Vec<u8>, CodecError> {
         let mut out = Vec::new();
         native_lp_ascii(&mut out, self.header.name)?;
@@ -97,8 +90,6 @@ impl GeneratedMetaStream<'_> {
     }
 }
 
-/// Write one record index and return the records it holds. Each record is one
-/// of `admitted`, whose second part names what the others lack.
 fn write_index(
     out: &mut Vec<u8>,
     entries: &[RecordIndexEntry],

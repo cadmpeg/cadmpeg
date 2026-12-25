@@ -49,9 +49,6 @@ fn cadir_encoder_streams_the_canonical_json_shape() {
     assert_eq!(encoded, canonical.as_bytes());
 }
 
-/// The CADIR writer drops a record nested past the document bound and
-/// removes the stub link that names it; the record at the bound stays. The
-/// dropped native record is charged only as an omitted native record.
 #[test]
 fn cadir_encoder_drops_a_record_past_the_document_bound() {
     const WITHIN: &str = "test:native:within#1";
@@ -240,10 +237,6 @@ fn cadir_encoder_drops_the_records_its_scope_excludes() {
     assert_eq!(written.geometry.points.len(), ir.geometry.points.len());
 }
 
-/// A CADIR write states each id of an arena once: equal copies write once
-/// with no loss, and of copies that differ the first in arena order is
-/// written, with an `export:record.invalid` naming the id. The strict reader
-/// reads the output.
 #[test]
 fn cadir_encoder_writes_a_repeated_id_once() {
     let mut ir = unit_cube().expect("valid unit cube fixture");
@@ -296,7 +289,6 @@ fn cadir_encoder_census_matches_validation_counts() {
     assert_eq!(plan.report().census.counts, validation_counts);
 }
 
-/// The dialect-free encoder that carries every arena.
 const NEUTRAL_ENCODER: CoverageEncoder = CoverageEncoder(ArenaCoverage::Complete);
 
 #[test]
@@ -750,7 +742,6 @@ fn design_parameter(key: &str) -> crate::design::parameter::DesignParameter {
     }
 }
 
-/// `omitted` names the arenas the `arena.omitted` losses name.
 #[test]
 fn omitted_names_the_arenas_the_omission_losses_name() {
     let mut ir = CadIr::empty();
@@ -761,7 +752,6 @@ fn omitted_names_the_arenas_the_omission_losses_name() {
     assert_eq!(dispositions.omitted(&ir), ["design.parameters"]);
 }
 
-/// An omitted design-home arena that holds a record is charged.
 #[test]
 fn an_omitted_design_arena_is_charged() {
     let mut ir = CadIr::empty();
@@ -775,8 +765,6 @@ fn an_omitted_design_arena_is_charged() {
     );
 }
 
-/// An omitted sketch arena of the design home is charged as an omitted
-/// parametric record, and a written one is not.
 #[test]
 fn an_omitted_design_sketch_arena_is_charged() {
     use crate::design::evaluation::EvaluationStatus;
@@ -832,7 +820,6 @@ fn an_omitted_design_sketch_arena_is_charged() {
     );
 }
 
-/// The unnamed method group `test:process:group#<ordinal>`.
 fn method_group(ordinal: u32) -> crate::process::groups::ProcessGroup {
     crate::process::groups::ProcessGroup {
         id: crate::design::ids::ProcessGroupId::try_from(format!("test:process:group#{ordinal}"))
@@ -1510,7 +1497,6 @@ fn a_writer_plans_under_the_callers_session_ceilings() {
     assert_eq!(encoder.0.get(), Some(limits));
 }
 
-/// A writer that enters one nesting level.
 struct NestingEncoder;
 
 impl EncoderBackend for NestingEncoder {
@@ -1558,8 +1544,6 @@ fn a_write_refusal_has_session_scope() {
     assert_eq!(limit.scope, cadmpeg_core::decode::LimitScope::Session);
 }
 
-/// A writer with a patch path: it patches where `patch` holds and
-/// otherwise synthesizes, stating `cause` where it is given one.
 struct ReusingEncoder {
     patch: bool,
     cause: Option<crate::report::export::SynthesisCause>,
@@ -1643,8 +1627,6 @@ fn a_same_format_synthesis_with_no_stated_cause_records_the_fidelity_reason() {
     );
 }
 
-/// A catalog writer with a patch path that synthesizes every file and states
-/// no cause.
 struct ReusingCatalogEncoder;
 
 impl EncoderBackend for ReusingCatalogEncoder {
@@ -1774,8 +1756,6 @@ fn a_failed_write_to_the_destination_is_io() {
     ));
 }
 
-/// A Boolean parameter whose expression is `depth - 1` negations of `true`:
-/// a tree `depth` levels deep.
 fn negated_parameter(key: &str, depth: usize) -> crate::design::parameter::DesignParameter {
     use crate::design::expr::{Expression, Neutral, Node, UnaryOp};
     crate::design::parameter::DesignParameter {

@@ -28,23 +28,15 @@ use cadmpeg_ir::CadIr;
 use crate::reason::UnavailableReason;
 use crate::{fast_map_with_capacity, FastMap};
 
-/// Largest number of instances one document's enumeration produces.
 // resource-cap: MAX_COMPARE_INSTANCES = N
 const MAX_COMPARE_INSTANCES: usize = 1 << 20;
 
-/// One placed instance of a body in the document.
 pub(crate) struct PlacedInstance<'ir> {
-    /// The placed body ID.
     pub(crate) body: &'ir BodyId,
-    /// Occurrence IDs from the root to the prototype, empty for a root-owned
-    /// or unlisted body.
     pub(crate) chain: Vec<&'ir OccurrenceId>,
-    /// The composed occurrence placement `T(o₁) ∘ … ∘ T(oₙ)`, identity when
-    /// `chain` is empty.
     pub(crate) placement: Transform,
 }
 
-/// Why instance enumeration could not complete.
 #[derive(Debug, Clone)]
 pub(crate) struct EnumerationFailure {
     pub(crate) reason: UnavailableReason,
@@ -52,8 +44,6 @@ pub(crate) struct EnumerationFailure {
     pub(crate) message: &'static str,
 }
 
-/// Enumerate every placed body instance of `ir` in root-assembly source
-/// order, or return why enumeration failed.
 pub(crate) fn enumerate_instances<'ir>(
     ir: &'ir CadIr,
 ) -> Result<Vec<PlacedInstance<'ir>>, EnumerationFailure> {
@@ -85,7 +75,6 @@ pub(crate) fn enumerate_instances<'ir>(
                      placement: Transform,
                      cause_entity: Option<&str>|
      -> Result<(), EnumerationFailure> {
-        // A body the geometry does not hold places nothing.
         let Some(&key) = bodies.get(body) else {
             return Ok(());
         };
@@ -131,9 +120,6 @@ pub(crate) fn enumerate_instances<'ir>(
         for body in &root.bodies {
             place(body.as_str(), Vec::new(), Transform::identity(), None)?;
         }
-        // Each entry: the path of occurrences from `root`, and the composed
-        // placement above the last one. Push children in reverse order so
-        // `pop()` visits occurrences in source order.
         let mut pending: Vec<(Vec<&Occurrence>, Transform)> = owned(root, &occurrences)
             .into_iter()
             .rev()
@@ -185,7 +171,6 @@ pub(crate) fn enumerate_instances<'ir>(
     Ok(placed)
 }
 
-/// The occurrences `definition` owns, in its order.
 fn owned<'ir>(
     definition: &'ir ProductDefinition,
     occurrences: &FastMap<&str, &'ir Occurrence>,

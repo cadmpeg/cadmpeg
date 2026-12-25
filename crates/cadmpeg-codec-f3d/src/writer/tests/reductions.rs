@@ -411,15 +411,12 @@ fn an_open_edge_whose_vertex_misses_its_spline_is_written_with_record_invalid() 
         .find(|row| row.id == point)
         .expect("the end point");
     let position = row.position().get();
-    // The fixture's line runs along x; the vertex moves 1 mm off it.
     *row = cadmpeg_ir::topology::Point::new(
         point,
         cadmpeg_ir::units::FinitePoint3::new(Point3::new(position.x, position.y + 1.0, position.z))
             .expect("finite"),
         None,
     );
-    // The writer states a range from the vertices' feet on a line or conic
-    // only; on a spline the edge keeps no range.
     ir.geometry
         .curves
         .iter_mut()
@@ -490,8 +487,6 @@ fn a_body_without_a_retained_key_takes_a_key_no_other_body_holds() {
     );
 }
 
-/// The unit cube with the surface of each face not named in `kept` replaced
-/// by an undecoded carrier, which F3D has no form for.
 fn cube_with_unknown_surfaces(kept: &[&str]) -> CadIr {
     let mut ir = cadmpeg_ir::examples::unit_cube().expect("unit cube fixture");
     let replaced = ir
@@ -521,8 +516,6 @@ fn cube_with_unknown_surfaces(kept: &[&str]) -> CadIr {
     ir
 }
 
-/// Face `face` of the unit cube on a rolling-ball blend with no solved cache,
-/// whose construction F3D cannot write without one.
 fn cube_with_cacheless_blend(face: usize) -> CadIr {
     use cadmpeg_ir::geometry::blends::{BlendCrossSection, BlendRadiusLaw, BlendSupport};
     use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;

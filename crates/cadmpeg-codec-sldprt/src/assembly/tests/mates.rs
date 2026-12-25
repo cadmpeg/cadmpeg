@@ -7,8 +7,6 @@ use crate::loss::SldprtLossCode;
 use crate::test_support::cstring;
 use cadmpeg_ir::report::loss::LossNote;
 
-/// A one-mate list: a coincident mate between the instances `Sub-1` and
-/// `Sub-2` of an assembly with another name.
 fn mate_list() -> Vec<u8> {
     let mut bytes = vec![0xc8, 0, 0, 0, 1, 0, 0xff, 0xff, 1, 0, 16, 0];
     bytes.extend(b"moMateCoincident");
@@ -24,7 +22,6 @@ fn mate_list() -> Vec<u8> {
     bytes
 }
 
-/// The projection of the assembly document that holds the component tree and `blocks`.
 fn tree_and<const N: usize>(blocks: [Block; N]) -> AssemblyProjection {
     let tree = named_block(crate::assembly::TREE_SECTION, tree().into_bytes());
     projection_of(&synthetic_scan(
@@ -33,7 +30,6 @@ fn tree_and<const N: usize>(blocks: [Block; N]) -> AssemblyProjection {
     ))
 }
 
-/// The losses of `losses` that have the code `code`.
 fn losses_of(losses: &[LossNote], code: SldprtLossCode) -> Vec<&LossNote> {
     losses
         .iter()
@@ -100,7 +96,6 @@ fn the_mates_of_a_list_that_is_not_walked_are_joint_features_that_name_their_com
 #[test]
 fn a_read_dimension_flip_names_its_assumption() {
     let mut list = mate_list();
-    // The same record as a distance mate, with its flip word and close.
     let class = b"moMateDistanceDim_c";
     list.splice(10..28, [19, 0].into_iter().chain(*class));
     list.extend([1, 0, 1, 0, 3, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0]);
@@ -114,7 +109,6 @@ fn a_read_dimension_flip_names_its_assumption() {
     ));
 }
 
-/// The losses of a one-mate list whose mate record has class `class`.
 fn mate_class_losses(class: &str) -> Vec<LossNote> {
     let mut list = mate_list();
     let length = u8::try_from(class.len()).expect("short class name");

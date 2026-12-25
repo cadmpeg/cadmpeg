@@ -16,8 +16,6 @@ use super::{
     FrameValue, InputReference, LossNote, NativeOption, PickTarget, Picks, Stating, UnitVector3,
 };
 
-/// The design datum of `read`, and whether a stored operand is not in it. Its
-/// attachment builds it, and its placement is its resolved value.
 pub(super) fn state(
     read: &ReadDatum,
     stating: &Stating<'_>,
@@ -108,7 +106,6 @@ pub(super) fn state(
     (operation, false)
 }
 
-/// The construction that `frame` gives for an element of kind `K`.
 pub(super) fn of_kind<K: ConstructionKind>(
     frame: Construction<kinds::Frame>,
     resolved: Option<K::Value>,
@@ -133,7 +130,6 @@ pub(super) fn of_kind<K: ConstructionKind>(
     }
 }
 
-/// An axis and a point have the roles of a frame on no input.
 fn no_roles(
     frame: &mut Construction<kinds::Frame>,
     stating: &Stating<'_>,
@@ -149,7 +145,6 @@ fn no_roles(
     }
 }
 
-/// A plane is not coincident with a whole frame.
 fn roles_of_a_plane(
     frame: &mut Construction<kinds::Frame>,
     stating: &Stating<'_>,

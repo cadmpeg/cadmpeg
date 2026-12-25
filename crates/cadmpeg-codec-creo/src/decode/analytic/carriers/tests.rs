@@ -445,8 +445,6 @@ fn placed_carriers_admits_unique_rowless_model_surface() {
 
 #[test]
 fn placed_carriers_resolve_each_row_namespace_once() {
-    // Selecting the row namespace again for every candidate surface would
-    // visit about ROWS * ROWS * ROWS / 2 = 4e9 surface rows here.
     const ROWS: u32 = 2_000;
     let mut scan = crate::test_support::empty_container_scan();
     scan.surfaces
@@ -856,8 +854,6 @@ fn a_geometry_section_holds_every_offset_up_to_its_end_and_none_past_it() {
     let end = section.end();
     scan.framing.sections.push(section);
 
-    // The last byte the section states is inside it; the byte one past its end
-    // is not, and no other section states it either.
     let record =
         |offset| super::geometry_section_record(&scan, offset).expect("section identity is minted");
     assert!(record(end - 1).is_some());

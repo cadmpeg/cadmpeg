@@ -15,23 +15,16 @@ use cadmpeg_ir::products::{ProductDefinition, Storage};
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::StreamName;
 
-/// Rotation of +90 degrees about z, written for row vectors as `SolidWorks`
-/// stores it, with a translation of 20 mm along y.
 const ROTATED: &str = "0 1 0 0 -1 0 0 0 0 0 1 0 0 0.02 0 1";
 const SHIFTED_X: &str = "1 0 0 0 0 1 0 0 0 0 1 0 0.003 0 0 1";
 const SHIFTED_X_10: &str = "1 0 0 0 0 1 0 0 0 0 1 0 0.01 0 0 1";
 const IDENTITY: &str = "1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 1";
 
-/// The projection of the tree of [`tree_with`].
 #[track_caller]
 fn project_of(references: &str, models: &str) -> super::AssemblyProjection {
     super::project(&ctx(), &tree_with(references, models)).expect("project")
 }
 
-/// A top assembly (model 2) that places sub-assembly model 5 twice, a
-/// suppressed part, and a hidden virtual part. Model 5 places part model 8 in
-/// its `Long` configuration. Model 15 is an inactive flexible configuration of
-/// the top assembly and is not walked.
 fn tree() -> String {
     format!(
         r#"<?xml version="1.0" encoding="UTF-8"?>
@@ -97,16 +90,12 @@ fn synthetic_scan(
         configuration_bodies: false,
     }
 }
-/// The projection of the assembly document in `scan`.
 #[track_caller]
 fn projection_of(scan: &ContainerScan<'_>) -> super::AssemblyProjection {
     crate::assembly::read(&ctx(), scan)
         .expect("read")
         .expect("an assembly document")
 }
-/// One part for each component tree stream of `streams` that gives the
-/// stream up as `cause` and states `message`, and no other loss: the
-/// give-ups are the one loss of the structure.
 fn assert_structure_given_up(
     projection: &super::AssemblyProjection,
     message: &str,
@@ -145,11 +134,9 @@ fn definition<'p>(projection: &'p super::AssemblyProjection, id: &str) -> &'p Pr
         .find(|definition| definition.id.as_str() == id)
         .unwrap_or_else(|| panic!("definition {id}"))
 }
-/// The definition the occurrence `id` places.
 fn prototype<'p>(projection: &'p super::AssemblyProjection, id: &str) -> &'p ProductDefinition {
     definition(projection, occurrence(projection, id).prototype.as_str())
 }
-/// The identities of the occurrences the definition `id` owns, in order.
 fn owned<'p>(projection: &'p super::AssemblyProjection, id: &str) -> Vec<&'p str> {
     definition(projection, id)
         .occurrences
@@ -180,8 +167,6 @@ fn codes(projection: &super::AssemblyProjection) -> Vec<String> {
 fn affine(rows: [[f64; 4]; 3]) -> Transform {
     Transform::affine(rows).expect("finite affine rows")
 }
-/// A component tree whose root model 2 places the given `swReference`
-/// elements, with part model 8 and the extra models given.
 fn tree_with(references: &str, models: &str) -> String {
     format!(
         r#"<swSolidWorks>
@@ -201,13 +186,11 @@ fn tree_with(references: &str, models: &str) -> String {
 </swSolidWorks>"#
     )
 }
-/// One `swReference` to `model` with the identity `id`.
 fn reference(id: &str, model: &str, transform: &str) -> String {
     format!(
         r#"<swReference id="{id}" swName="Pin" swReferenceNumber="{id}" swModelRef="{model}" swTransform="{transform}"/>"#
     )
 }
-/// The give-ups of the projection that name `id` given up.
 fn charges<'p>(projection: &'p super::AssemblyProjection, id: &str) -> Vec<&'p str> {
     let head = format!("record {id} ");
     projection
@@ -224,11 +207,8 @@ fn placed(projection: &super::AssemblyProjection, id: &str) -> bool {
         .iter()
         .any(|occurrence| occurrence.id.as_str() == id)
 }
-/// Column-vector rows of a rotation of +90 degrees about z.
 pub(super) const TURN_Z: [[f64; 3]; 3] = [[0.0, -1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]];
-/// Column-vector rows of a rotation of +90 degrees about x.
 const TURN_X: [[f64; 3]; 3] = [[1.0, 0.0, 0.0], [0.0, 0.0, -1.0], [0.0, 1.0, 0.0]];
-/// `TURN_Z` times `TURN_X`.
 const TURN_ZX: [[f64; 3]; 3] = [[0.0, 0.0, 1.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
 /// One display data instance record as `sldprt.md` §11.6 states it, after a
 /// class reference tag. The translation is in metres.

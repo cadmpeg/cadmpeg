@@ -19,7 +19,6 @@ use serde_json::Value;
 use super::make;
 use super::sketch;
 
-/// The cap names and sketch of one decoded extrude, matching the written record.
 pub(super) struct ExtrudeFace {
     start: &'static str,
     end: &'static str,
@@ -69,7 +68,6 @@ impl ExtrudeFace {
     }
 }
 
-/// The face catalog entry of a decoded extrude.
 pub(super) fn extrude_face(record: &Value, operation: &FeatureOperation) -> Option<ExtrudeFace> {
     let FeatureOperation::Extrude(extrude) = operation else {
         return None;
@@ -99,17 +97,12 @@ pub(super) fn extrude_face(record: &Value, operation: &FeatureOperation) -> Opti
     ))
 }
 
-/// Extrude faces decoded so far, and each feature's place in the timeline.
-///
-/// A split bracket is a sorted set, so the text order is not the order the
-/// splits were applied. `order` is the timeline index of each feature id.
 #[derive(Clone, Copy)]
 pub(super) struct FaceCatalog<'a> {
     pub(super) faces: &'a BTreeMap<u64, ExtrudeFace>,
     pub(super) order: &'a BTreeMap<u64, usize>,
 }
 
-/// The neutral name of a `SolidCraft` face name, when it is one this decoder stores.
 pub(super) fn parse_face(name: &str, catalog: FaceCatalog<'_>) -> Option<TopoName> {
     let body = trailing_tie(name).0;
     if let Some((stem, items)) = peel_qualifiers(body) {
@@ -121,7 +114,6 @@ pub(super) fn parse_face(name: &str, catalog: FaceCatalog<'_>) -> Option<TopoNam
             markers.push((index, feature, side));
         }
         markers.sort_by_key(|(index, _, _)| *index);
-        // The earliest split wraps the base face. The latest split is outermost.
         for (_, feature, side) in markers {
             parsed = TopoName::Split {
                 feature: Some(make::feature_id(&feature.to_string())),
@@ -135,7 +127,6 @@ pub(super) fn parse_face(name: &str, catalog: FaceCatalog<'_>) -> Option<TopoNam
     generated(body, catalog.faces)
 }
 
-/// The face a sketch plane names, as one coincident pick.
 pub(super) fn face_selection(
     plane: &Value,
     catalog: FaceCatalog<'_>,
@@ -161,7 +152,6 @@ pub(super) fn face_selection(
     make::selection(vec![pick])
 }
 
-/// Named face picks of a split, when every name parses and every face has a point.
 pub(super) fn face_picks<O: MemberOrder>(
     names: &Value,
     points: &Value,
@@ -248,7 +238,6 @@ fn split_marker(item: &str) -> Option<(u64, SplitSide)> {
     Some((id.parse().ok()?, side))
 }
 
-/// Splits the `#<digits>` tie suffix from a topology name.
 pub(crate) fn trailing_tie(name: &str) -> (&str, Option<&str>) {
     let Some(index) = name.rfind('#') else {
         return (name, None);
@@ -311,8 +300,6 @@ mod tests {
             for symmetric in flags {
                 for start_offset in flags {
                     for two_sided in flags {
-                        // A symmetric extrude is written with direction
-                        // `symmetric`, so its reversed flag is clear.
                         if symmetric && reversed && !start_offset {
                             continue;
                         }
@@ -347,7 +334,6 @@ mod tests {
         faces.insert(2, face((false, false, false, false)));
         let order = timeline(&[2, 4, 6]);
         let catalog = face_catalog(&faces, &order);
-        // One bracket is lexical. F4 was applied before F6, so F6 is outermost.
         let name = parse_face("F2:top#[F4:split:+,F6:split:-]#2", catalog).unwrap();
         let TopoName::Split {
             feature,
@@ -392,7 +378,6 @@ mod tests {
             panic!("nested inner");
         };
         assert_eq!(side, Some(SplitSide::Positive));
-        // F10 sorts before F4 in the bracket, and F4 is still the earlier split.
         let later = timeline(&[4, 10]);
         let lexical = parse_face(
             "F2:top#[F10:split:-,F4:split:+]",

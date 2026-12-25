@@ -56,7 +56,6 @@ fn rectangular_instance_fixture() -> (
     (bytes, records, scope, construction)
 }
 
-/// The instance search over `bytes` under the caps that `limit` gives.
 fn instance_search(
     bytes: &[u8],
     scope: &DesignParameterScope,
@@ -69,7 +68,6 @@ fn instance_search(
 
 #[test]
 fn rectangular_pattern_local_search_ceilings_cap_the_search() {
-    // The fixture's records span 139 bytes or fewer.
     const RECORD_BYTES: usize = 256;
     let record_bytes = |cap: RectangularPatternSearchCap| match cap {
         RectangularPatternSearchCap::RecordBytes => RECORD_BYTES,
@@ -166,7 +164,6 @@ fn rectangular_pattern_run_search_stops_at_its_work_cap() {
         ),
         "one endpoint pair spans the extent"
     );
-    // Nine candidates at each end make 81 endpoint pairs.
     assert_eq!(
         decoyed_instances(8, |cap| match cap {
             RectangularPatternSearchCap::RunWork => 16,
@@ -212,8 +209,6 @@ fn rectangular_pattern_aggregate_search_span_caps_the_search() {
     let construction =
         crate::records::feature::patterns::DesignRectangularPatternConstruction::try_from(wire)
             .unwrap();
-    // Each of the 17 instance records spans RECORD_SPAN bytes, and 16 of
-    // them fill the aggregate ceiling.
     assert_eq!(
         instance_search(&bytes, &scope, &construction, |cap| match cap {
             RectangularPatternSearchCap::RecordBytes => RECORD_SPAN,

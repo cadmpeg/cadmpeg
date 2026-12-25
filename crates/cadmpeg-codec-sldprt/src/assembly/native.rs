@@ -22,19 +22,14 @@ use crate::loss::SldprtLossCode;
 use super::mates::InstanceNames;
 use super::AssemblyProjection;
 
-/// The kind of a component tree section the decode gives up.
 const TREE_PART: &str = "component-tree";
 
-/// A component tree section an assembly reads: its stream and its bytes as
-/// the file stores them.
 #[derive(Debug, Clone)]
 pub(crate) struct TreeSection<'a> {
     pub(crate) stream: cadmpeg_ir::StreamName,
     pub(crate) stored: &'a [u8],
 }
 
-/// Definitions and placements in native order, before neutral product
-/// structure is projected.
 #[derive(Debug, Default)]
 pub(super) struct NativeAssembly {
     definitions: Vec<NativeDefinition>,
@@ -55,8 +50,6 @@ pub(super) struct AssemblyLink {
 }
 
 impl NativeAssembly {
-    /// An assembly that transferred no structure because the document holds
-    /// no component tree section, with its blocking loss.
     pub(super) fn structure_lost(message: String) -> Self {
         let mut assembly = Self::default();
         assembly
@@ -65,10 +58,6 @@ impl NativeAssembly {
         assembly
     }
 
-    /// An assembly that transferred no structure from its component tree
-    /// sections `trees`, which hold at least one section. Each stream of the
-    /// sections is given up once, for `cause`, and the give-up is the one loss
-    /// of the structure. The section records retain the bytes.
     pub(super) fn structure_given_up(
         ctx: &DecodeContext<'_>,
         trees: &[TreeSection<'_>],
@@ -114,8 +103,6 @@ impl NativeAssembly {
         self.losses.push(loss);
     }
 
-    /// The occurrence of each instance name that the root definition places,
-    /// or `None` where two of its instances share the name.
     pub(super) fn root_instance_names(&self) -> InstanceNames {
         let mut names = InstanceNames::new();
         let Some(root) = self.definitions.iter().find(|definition| definition.root) else {
@@ -132,10 +119,6 @@ impl NativeAssembly {
         names
     }
 
-    /// Map the native structure to the neutral product projection. Each
-    /// placement is an occurrence of the definition that owns it; a placement
-    /// of a document this one does not hold places a definition of external
-    /// storage, one per document and configuration.
     pub(super) fn into_projection(self) -> AssemblyProjection {
         let virtual_sites = self
             .definitions
@@ -225,7 +208,6 @@ impl NativeAssembly {
     }
 }
 
-/// One product definition in native terms.
 #[derive(Debug)]
 pub(super) struct NativeDefinition {
     id: ProductDefinitionId,
@@ -239,8 +221,6 @@ pub(super) struct NativeDefinition {
 }
 
 impl NativeDefinition {
-    /// A `swModel` definition of the component instance tree, or `None` when
-    /// the model identity is not a valid identity key.
     pub(super) fn tree_model(model: &str, source_name: Option<String>) -> Option<Self> {
         let id = ProductDefinitionId::compose(
             &definition_namespace(),
@@ -255,9 +235,6 @@ impl NativeDefinition {
         })
     }
 
-    /// The definition of the `swModel` `model` that holds the placements
-    /// solved for the occurrence `occurrence`, or `None` when the model
-    /// identity is not a valid identity key.
     pub(super) fn solved_model(
         model: &str,
         occurrence: &IdentityKey,
@@ -273,14 +250,12 @@ impl NativeDefinition {
         })
     }
 
-    /// The definition that owns the bodies decoded from the site `site`.
     pub(super) fn with_bodies_from(mut self, site: String) -> Self {
         self.bodies_site = Some(site);
         self.kind = ProductDefinitionKind::Part;
         self
     }
 
-    /// The model of the document being decoded, the root definition.
     pub(super) fn into_root(mut self) -> Self {
         self.root = true;
         self
@@ -307,7 +282,6 @@ impl NativeDefinition {
     }
 }
 
-/// The prototype of one native placement.
 #[derive(Debug, Clone)]
 pub(super) enum NativePrototype {
     /// A definition in this document.
@@ -323,8 +297,6 @@ pub(super) enum NativePrototype {
 }
 
 impl NativePrototype {
-    /// An external reference to `document`, naming `configuration` as the
-    /// object when the source supplies a nonblank one.
     pub(super) fn external(document: impl Into<String>, configuration: Option<&str>) -> Self {
         Self::External {
             document: document.into(),
@@ -335,7 +307,6 @@ impl NativePrototype {
     }
 }
 
-/// One placed occurrence in native terms.
 #[derive(Debug, Clone)]
 pub(super) struct NativePlacement {
     id: OccurrenceId,
@@ -351,19 +322,12 @@ pub(super) struct NativePlacement {
 }
 
 impl NativePlacement {
-    /// The key and identity of a component instance: its `swReference` id,
-    /// the source's stable instance key.
-    ///
-    /// `None` when the reference identity is not a valid identity key.
     pub(super) fn tree_occurrence_id(reference: &str) -> Option<(IdentityKey, OccurrenceId)> {
         let key = IdentityKey::try_new(reference).ok()?;
         let occurrence = OccurrenceId::compose(&occurrence_namespace(), key.clone());
         Some((key, occurrence))
     }
 
-    /// The key and identity of a component instance in the definition that
-    /// only the occurrence `owner` places. One `swReference` places such an
-    /// instance and the instance of its model's definition.
     pub(super) fn solved_occurrence_id(
         reference: &str,
         owner: &IdentityKey,
@@ -373,7 +337,6 @@ impl NativePlacement {
         Some((key, occurrence))
     }
 
-    /// A component instance that the definition `owner` places.
     pub(super) fn tree_child(
         (key, occurrence): (IdentityKey, OccurrenceId),
         prototype: NativePrototype,
@@ -393,7 +356,6 @@ impl NativePlacement {
         }
     }
 
-    /// Set the placement fields of a native occurrence.
     pub(super) fn placed(
         mut self,
         ordinal: u32,
@@ -408,14 +370,11 @@ impl NativePlacement {
         self
     }
 
-    /// Set whether the source leaves the occurrence out of the bill of
-    /// materials.
     pub(super) fn with_bom_exclusion(mut self, excluded_from_bom: Option<bool>) -> Self {
         self.excluded_from_bom = excluded_from_bom;
         self
     }
 
-    /// State whether the source holds the instance out of the product.
     pub(super) fn with_suppression(mut self, suppressed: Option<bool>) -> Self {
         self.suppressed = suppressed;
         self
@@ -474,7 +433,6 @@ fn solved_occurrence_namespace() -> cadmpeg_ir::ids::IdentityNamespace {
     cadmpeg_ir::identity_namespace!("sldprt", "assembly", "solved-occurrence")
 }
 
-/// The definition of the external `document`, or of the configuration `object` of it.
 pub(crate) fn external_definition(document: &str, object: Option<&str>) -> ProductDefinition {
     let mut key = IdentityKey::encode_segment(document);
     if let Some(object) = object {
@@ -505,7 +463,6 @@ fn occurrence_namespace() -> cadmpeg_ir::ids::IdentityNamespace {
     cadmpeg_ir::identity_namespace!("sldprt", "assembly", "occurrence")
 }
 
-/// The file stem of a document path.
 pub(super) fn document_stem(name: &str) -> Option<String> {
     let file = name.rsplit(['\\', '/']).next().unwrap_or(name);
     let stem = file.rsplit_once('.').map_or(file, |(stem, _)| stem);

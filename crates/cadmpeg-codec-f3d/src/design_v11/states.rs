@@ -157,23 +157,16 @@ pub(crate) mod steps;
 use super::stored::consumed;
 use steps::{Change, Current, Source, StepStop, Stepper, Steps, Target};
 
-/// The root scope whose stored states are read.
 pub(crate) struct Scope {
     pub(crate) definition: ProductDefinitionId,
-    /// The position of its current state.
     pub(super) at: Position,
-    /// The bodies of its current state.
     pub(super) bodies: BTreeSet<BodyId>,
-    /// The members of its first timeline.
     pub(super) members: Vec<Member>,
-    /// The stream and scope record of the item of each feature.
     pub(super) items: BTreeMap<FeatureId, (String, u64)>,
 }
 
 #[cfg(test)]
 impl Scope {
-    /// The scope of `definition` with the timeline `members`, whose current
-    /// state is after the last member and holds no body.
     pub(super) fn of_items(
         definition: ProductDefinitionId,
         members: Vec<Member>,
@@ -189,21 +182,15 @@ impl Scope {
     }
 }
 
-/// The state fields of the scope tail of one timeline item.
 #[derive(Clone, Copy)]
 pub(crate) struct Tail<'a> {
-    /// The id of the history state after the item.
     pub(crate) state: Option<i64>,
-    /// The id of the history state before the item.
     pub(crate) previous: Option<i64>,
     pub(crate) flags: Option<DesignScopeTailFlags>,
-    /// The ASM history that the item's parameter scope binds.
     pub(crate) history: Option<&'a str>,
-    /// The records of the scopes that the document links to the item.
     pub(crate) linked: &'a [u32],
 }
 
-/// The scope tails of the timeline items, keyed by stream and record index.
 pub(crate) type Tails<'a> = HashMap<(&'a str, u64), Tail<'a>>;
 
 #[derive(Default)]
@@ -213,7 +200,6 @@ pub(crate) struct Projection {
     pub(crate) marks: Vec<super::exactness::Mark>,
     pub(crate) head_consumed: BTreeMap<(String, u64), BodyId>,
     pub(crate) pose_gap: Option<PoseGap>,
-    /// The Base Features whose bodies the stored states give.
     pub(crate) restated: consumed::Restated,
 }
 
@@ -233,8 +219,6 @@ pub(crate) enum PreparedScope {
 }
 
 impl PreparedScope {
-    /// A bound of the retained bytes that the document is charged for the
-    /// native records of the states, or `None` where it exceeds `u64`.
     pub(crate) fn owed(&self) -> Option<u64> {
         match self {
             PreparedScope::Projected(projection) => attach_bound(&projection.carried),
@@ -267,8 +251,6 @@ pub(crate) fn prepare_projection(
     )
 }
 
-/// Compact byte-packed exact string set with no lifetime link to the source
-/// [`CadIr`], built lazily once across concurrent projection waves.
 struct PackedIdSet {
     bytes: Vec<u8>,
     starts: Vec<usize>,
@@ -346,8 +328,6 @@ impl PackedIdSet {
     }
 }
 
-/// Shared lazy id sets for the document's native unknown records and geometry
-/// records so concurrent projection workers index the document at most once.
 pub(crate) struct SharedDocumentIds {
     token: NativeToken,
     native: std::sync::OnceLock<PackedIdSet>,
@@ -372,9 +352,6 @@ impl SharedDocumentIds {
     }
 }
 
-/// The states of `scope` that its items commit by their own scope tails. The
-/// states that items take from the scopes they own are not among them
-/// ([`add_owned_states`]).
 pub(crate) fn prepare_projection_with_workers_and_ids(
     ctx: &DecodeContext<'_>,
     ir: &CadIr,
@@ -395,8 +372,6 @@ pub(crate) fn prepare_projection_with_workers_and_ids(
     })
 }
 
-/// Whether an item of `scope` takes states from scopes it owns, which bind
-/// `histories`.
 pub(crate) fn owns_states(
     records: &Records,
     histories: &HashMap<String, String>,
@@ -407,11 +382,6 @@ pub(crate) fn owns_states(
         .is_empty()
 }
 
-/// `prepared`, the states of `scope` that its items commit by their own scope
-/// tails, or in its place the states of a walk in which the items also take
-/// the states of the scopes they own. `ctx` holds the charges of `prepared`,
-/// and the decode owes it `owed` more retained bytes for the native records
-/// of the states of other scopes.
 pub(crate) fn add_owned_states(
     ctx: &DecodeContext<'_>,
     ir: &CadIr,
@@ -427,10 +397,6 @@ pub(crate) fn add_owned_states(
     })
 }
 
-/// `prepared`, or in its place the projection that `read` gives with the
-/// states `owned`, where it leaves out no state of `prepared` and `ctx` can
-/// pay for it and for `owed` and keeps a reserve for the later steps
-/// ([`OWNED_STATES_SHARE`], [`OWNED_STATES_RESERVE`]).
 fn with_owned<'a>(
     ctx: &DecodeContext<'_>,
     owned: owned::Items<'a>,
@@ -462,7 +428,6 @@ fn with_owned<'a>(
     })
 }
 
-/// Whether each evaluation of `found` has one of the same item in `read`.
 fn keeps(found: &[Evaluation], read: &[Evaluation]) -> bool {
     let stated = read
         .iter()
@@ -473,7 +438,6 @@ fn keeps(found: &[Evaluation], read: &[Evaluation]) -> bool {
         .all(|evaluation| stated.contains(evaluation.id.as_str()))
 }
 
-/// Takes the charges of a walk into `ctx`, or says why it states no state.
 fn accept(ctx: &DecodeContext<'_>, outcome: &Result<DecodeTrace, String>) -> Result<(), String> {
     match outcome {
         Ok(trace) if ctx.accept_trace(trace) => Ok(()),
@@ -486,19 +450,10 @@ fn unfit() -> String {
     "the walk does not fit the decode's resource limits left".to_owned()
 }
 
-/// A decode takes the owned states only while it has charged no more than one
-/// part in this number of its entity limit, and only where they charge no more
-/// than one part in this number of the retained bytes left. The steps after
-/// them charge the states of the later members of an archive, one entity for
-/// each evaluation, Base Feature and derive source at most, and the text of
-/// the native records of the states.
 const OWNED_STATES_SHARE: u64 = 8;
 
-/// The retained bytes that a decode has left at least where it takes the owned
-/// states, for the native record text that the steps after them charge.
 const OWNED_STATES_RESERVE: u64 = 8 << 20;
 
-/// One walk of a scope, whose charges the decode has not taken.
 struct Attempt {
     /// The charges of the walk, or why it states no state.
     outcome: Result<DecodeTrace, String>,
@@ -510,9 +465,6 @@ struct Attempt {
     projection: PreparedScopeProjection,
 }
 
-/// Walks the stored states of `scope`, where its items take the states
-/// `owned` of the scopes they own. Returns also why a history that owned
-/// states bind is not read, by index.
 fn attempt(
     ctx: &DecodeContext<'_>,
     ir: &CadIr,
@@ -687,14 +639,6 @@ fn current_base(
     Ok(())
 }
 
-/// Pushes to `ir` the evaluations of the stored states of `scope`, read from
-/// `records` and `walk`, and to `losses` a note for each state it does not
-/// state. Returns the native records that the evaluations reference and the
-/// document does not hold, the number of line endpoints projected in their
-/// stored snapshots, and the exactness of the input faces it resolves.
-/// The walk runs as a task of `ctx`: where it fails, or its charges reach a
-/// limit of the decode, `ir` and `ctx` are unchanged and one loss names the
-/// scope.
 pub(crate) fn project(
     ctx: &DecodeContext<'_>,
     token: NativeToken,
@@ -708,11 +652,6 @@ pub(crate) fn project(
     commit_projection(ctx, ir, scope, prepared, losses)
 }
 
-/// The identity prefix of the records of the document whose stored
-/// histories the scope of `definition` reads: the archive member's own
-/// prefix where `definition` is that member's `File` definition, which is a
-/// record of the document that places the member, and else the document of
-/// `definition`.
 fn history_prefix(definition: &str) -> String {
     match crate::ids::member_definition_key(definition) {
         Some(key) => format!("{key}@"),
@@ -720,8 +659,6 @@ fn history_prefix(definition: &str) -> String {
     }
 }
 
-/// The state `state` of history `history` after a timeline item, and the
-/// state `previous` of that history before the item.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Part {
     history: usize,
@@ -729,7 +666,6 @@ struct Part {
     previous: Option<i64>,
 }
 
-/// Where the state after a timeline item lies.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Kind {
     /// The item stores no state id.
@@ -765,7 +701,6 @@ enum Kind {
 }
 
 impl Kind {
-    /// The state of each history that the item commits.
     fn parts(&self) -> impl Iterator<Item = Part> + '_ {
         let (one, several) = match self {
             Kind::Bound {
@@ -786,7 +721,6 @@ impl Kind {
         one.into_iter().chain(several.iter().copied())
     }
 
-    /// The item can commit a state that the walk does not place.
     fn unplaced(&self) -> bool {
         matches!(
             self,
@@ -798,7 +732,6 @@ impl Kind {
     }
 }
 
-/// What the operation of a timeline item changes in a state.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Role {
     /// The geometry, or what it changes is not known.
@@ -832,8 +765,6 @@ pub(super) enum Role {
 }
 
 impl Role {
-    /// The role of an item, where `stored` says whether its tail stores a
-    /// state id, and is `None` where the item has no read tail.
     fn settled(self, stored: Option<bool>) -> Self {
         match (self, stored) {
             (Role::Frame, Some(true)) | (Role::Context, None) => Role::Geometry,
@@ -843,9 +774,6 @@ impl Role {
         }
     }
 
-    /// An item of this role whose state lies at `kind` changes occurrences or
-    /// records outside the ASM histories, and stores no history state of that
-    /// change.
     fn moves(self, kind: &Kind) -> bool {
         self == Role::Assembly
             || matches!(self, Role::Move | Role::Removal | Role::Outside) && *kind == Kind::NoState
@@ -853,11 +781,8 @@ impl Role {
     }
 }
 
-/// The type of the `Remove` of a component. The native kind of an item with no
-/// parameter scope is its record type.
 const COMPONENT_REMOVE_TYPE: &str = "D3DC9613-9714-4DBE-99C4-0A76DB3327F1";
 
-/// What the operation `operation` of a v11 timeline item changes.
 fn role(operation: &FeatureOperation) -> Role {
     match operation {
         FeatureOperation::RigidGroup(_) | FeatureOperation::Decal(_) => Role::Inert,
@@ -949,9 +874,6 @@ pub(super) fn eligibility(
     Ok((stateless || role == Role::Inert, role))
 }
 
-/// Whether the feature `feature` places occurrences and creates each of them:
-/// none is in `placed`, which holds those that the earlier features of the
-/// timeline place and takes those of this one. An insert that keeps members
 /// it does not join to occurrences does not state all that it creates, and a
 /// cut-and-paste gives an occurrence another owner. The `Remove` of a
 /// component, a derive context, and a mesh import place none and move none.
@@ -982,7 +904,6 @@ fn creates<'a>(
     }
 }
 
-/// A built timeline item of a feature of the root document.
 #[derive(Debug)]
 struct Entry<'a> {
     feature: &'a FeatureId,
@@ -1016,7 +937,6 @@ struct Entry<'a> {
     creates: bool,
 }
 
-/// Whose state an entry holds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum StateOf {
     /// The timeline item.
@@ -1026,7 +946,6 @@ enum StateOf {
     Scope,
 }
 
-/// What a timeline item does to occurrences.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Moves {
     /// It stores a history state, or changes no occurrence.
@@ -1043,8 +962,6 @@ enum Moves {
 }
 
 impl Moves {
-    /// What an item of `role` whose state lies at `kind` changes of the
-    /// occurrences, in a scope that has histories when `histories` holds.
     fn of(role: Role, kind: &Kind, histories: bool) -> Self {
         if !role.moves(kind) {
             Moves::No
@@ -1057,14 +974,10 @@ impl Moves {
 }
 
 impl Entry<'_> {
-    /// The item deletes bodies and stores no state id: the one such item
-    /// after the last item of a history can hold a state that the history
-    /// stores above it.
     fn deletes(&self) -> bool {
         self.role == Role::Delete && self.kind == Kind::NoState
     }
 
-    /// The item has an evaluation of the state after it.
     fn evaluated(&self) -> bool {
         self.state_of == StateOf::Item
             && !self.stateless
@@ -1072,13 +985,10 @@ impl Entry<'_> {
             && (matches!(self.kind, Kind::Bound { .. } | Kind::Owned { .. }) || self.keeps_states())
     }
 
-    /// The item stores no state id, and its evaluation holds the state of
-    /// every history at it.
     fn keeps_states(&self) -> bool {
         matches!(self.moves, Moves::Holds | Moves::Removes)
     }
 
-    /// The item changes a state that the walk does not read.
     fn unstated(&self) -> bool {
         !self.stateless && !self.current && self.kind == Kind::NoState
     }
@@ -1276,11 +1186,6 @@ fn left_open(
         .map(|record| format!("the scope {record} stores no history state"))
 }
 
-/// The entries of the item `entry` whose linked scopes, by record, store
-/// their own states: one part for each scope, in the order of the states of
-/// each history, and then the item, which stands at the last state of its
-/// history. An item whose own scope stores no state id stands in the last
-/// history of `linked`. `linked` holds only states that lie in one history.
 fn parts(mut entry: Entry<'_>, linked: Vec<(u64, Kind)>) -> Vec<Entry<'_>> {
     if linked.is_empty() {
         return vec![entry];
@@ -1329,23 +1234,18 @@ fn parts(mut entry: Entry<'_>, linked: Vec<(u64, Kind)>) -> Vec<Entry<'_>> {
         .collect()
 }
 
-/// An item with an evaluation, and the state of each history after it.
 #[derive(Debug, PartialEq, Eq)]
 struct Planned {
     entry: usize,
     targets: Vec<Option<i64>>,
 }
 
-/// Why the walk leaves the states after some features unstated, and those
-/// features.
 #[derive(Debug, PartialEq, Eq)]
 struct Stop {
     reason: String,
     features: Vec<FeatureId>,
 }
 
-/// The items with evaluations, latest first, the gaps that the items between
-/// two items of a history take, and where the walk stops.
 #[derive(Debug, PartialEq, Eq)]
 struct Plan {
     planned: Vec<Planned>,
@@ -1353,8 +1253,6 @@ struct Plan {
     stop: Option<Stop>,
 }
 
-/// The state after the last item of each of `histories` that
-/// `entries` bind, by index, with that item.
 fn last_items<'e, H>(
     entries: &'e [Entry<'e>],
     histories: &[H],
@@ -1368,19 +1266,12 @@ fn last_items<'e, H>(
     last
 }
 
-/// The stored state of `states` before the state `state` of an item whose
-/// scope tail stores the preceding state id `previous`. An item whose
-/// preceding state id is its state id changes no state of the history: the
-/// state before it is its state.
 fn before(states: &BTreeMap<i64, String>, state: i64, previous: Option<i64>) -> Option<i64> {
     previous
         .filter(|previous| *previous <= state && states.contains_key(previous))
         .or_else(|| states.range(..state).next_back().map(|(found, _)| *found))
 }
 
-/// Whether the state `previous` before an item can follow the last item of
-/// `earlier` bound to the history `history`: where there is such an item,
-/// `previous` is a state that is not below the state of that item.
 fn meets(earlier: &[Entry<'_>], history: usize, previous: Option<i64>) -> bool {
     let last = earlier.iter().rev().find_map(|entry| {
         entry
@@ -1396,12 +1287,6 @@ fn meets(earlier: &[Entry<'_>], history: usize, previous: Option<i64>) -> bool {
     }
 }
 
-/// Releases the binding of each item of `entries` whose parameter scope binds
-/// a state of one of `histories` that the parameter scope of another item
-/// binds, where both items change that history and several histories store
-/// that state. Each such item then lies in
-/// one of the histories that store its state id and that no other item binds
-/// at that state, or in the history its parameter scope binds.
 fn contest(entries: &mut [Entry<'_>], histories: &[History<'_>]) {
     let mut binders = BTreeMap::<(usize, i64), Vec<usize>>::new();
     for (index, entry) in entries.iter().enumerate() {
@@ -1441,7 +1326,6 @@ fn contest(entries: &mut [Entry<'_>], histories: &[History<'_>]) {
     }
 }
 
-/// The number of `histories` that store the state `state`.
 fn storing(histories: &[History<'_>], state: i64) -> usize {
     histories
         .iter()
@@ -1449,9 +1333,6 @@ fn storing(histories: &[History<'_>], state: i64) -> usize {
         .count()
 }
 
-/// Why an item whose parameter scope binds the state `state` of the history
-/// `contested` of `histories`, which another item also binds, lies in none of
-/// them by that binding.
 fn contested_binding(histories: &[History<'_>], contested: usize, state: i64) -> String {
     format!(
         "its parameter scope binds state {state} of {}, which the parameter scope of another item also binds",
@@ -1459,31 +1340,11 @@ fn contested_binding(histories: &[History<'_>], contested: usize, state: i64) ->
     )
 }
 
-/// Binds to one of `histories`, whose heads are `heads`, the state of each
-/// item of `entries` that its scope tail does not place, walking latest
-/// first from the last state of each history: its head, or the state before
-/// a head of identity `0`. An item with no scope tail that is the one such
-/// item between two items of a history whose stored states do not meet, or
-/// between the last item of a history and a last state above its state,
-/// takes that gap. An item whose state id several histories store takes a unique
-/// compatible history. A later cursor at the item's state takes precedence
-/// over a forward gap, also for an item whose contested binding keeps its
-/// history. The walk
-/// goes on past a gap that no single such item takes, and stops a history
-/// where the state before a later item of it is below the state of an earlier
-/// one, or is none. Where a stopped history stores the state id of an item,
-/// the item takes another history only where the walk stands at that state
-/// there. An item with no scope tail that lies in no gap, and that removes an
-/// occurrence or changes no history, stores no state id. Several items with no
-/// scope tail in one gap keep it: one of them can store the state of the gap.
-/// Returns each item so bound, by index, with why.
 fn resolve(
     entries: &mut [Entry<'_>],
     heads: &[Option<i64>],
     histories: &[History<'_>],
 ) -> Vec<(usize, String)> {
-    // An item stores the identity of the state that it commits, so a head
-    // without one is the state of no item.
     let mut at = histories
         .iter()
         .zip(heads)
@@ -1526,8 +1387,6 @@ fn resolve(
             } if !entry.stateless => {
                 let mut exact = Vec::new();
                 let mut forward = Vec::new();
-                // The state can be that of a stopped history, so a forward
-                // gap in another one proves nothing.
                 let unproven = stored.iter().any(|history| stopped.contains(history));
                 for &history in stored {
                     if stopped.contains(&history) {
@@ -1669,22 +1528,11 @@ fn resolve(
     out
 }
 
-/// The states after `entries`, walking back through the histories named
-/// `names` from the state after the last item of each, or from its head in
-/// `heads` where no item stores one of its states. Where the state of an
-/// item of a history is below the state before the next item of that
-/// history, the items between the two take the state before the later item
-/// in that history, and the walk goes on from the earlier item's state. It
-/// stops a history where the state before the later item is below the earlier
-/// item's state, or is none, and goes on in the others.
 #[cfg(test)]
 fn plan(entries: &[Entry<'_>], heads: &[Option<i64>], names: &[&str]) -> Plan {
     plan_histories(entries, heads, names, &vec![BTreeSet::new(); heads.len()]).0
 }
 
-/// The plan of the walk, where a history stops with each history that `links`
-/// joins to it, directly or through others, and why the walk stops each
-/// history that it stops, by index.
 fn plan_histories(
     entries: &[Entry<'_>],
     heads: &[Option<i64>],
@@ -1760,9 +1608,6 @@ fn plan_histories(
                     }
                 }
             }
-            // The items since this history last advanced have no state of it.
-            // One of an affected history, or that holds the state of every
-            // history, has no evaluation.
             let from = set[history];
             let mut removed = Vec::new();
             for (offset, mut item) in (from..).zip(planned.split_off(from)) {
@@ -1818,7 +1663,6 @@ fn plan_histories(
             }
         }
     }
-    // A gap names only the features that still state its history.
     let gaps = {
         let stated = planned
             .iter()
@@ -1849,8 +1693,6 @@ fn plan_histories(
     )
 }
 
-/// The number of bodies that the body removal `feature` selects, where it
-/// lists them.
 fn selected_bodies(
     ir: &CadIr,
     feature: &FeatureId,
@@ -1866,14 +1708,6 @@ fn selected_bodies(
     Some(picks.as_slice().len())
 }
 
-/// Marks each item of `entries` that stores no state id and removes a body
-/// of `consumed`, where the stored states show that it changes none of the
-/// histories of its bodies, whose heads are `heads`, and where each body that
-/// it selects leaves the states at it. `others` holds the positions of the
-/// members that have no entry and can change a state. `selected` gives the
-/// number of bodies that an item selects, where it is known. `keeps` says
-/// whether each state of a history after one of its states holds the records
-/// of that state.
 fn mark_removals(
     entries: &mut [Entry<'_>],
     heads: &[Option<i64>],
@@ -1882,7 +1716,6 @@ fn mark_removals(
     selected: impl Fn(&FeatureId) -> Option<usize>,
     keeps: impl Fn(usize, i64) -> Result<bool, CodecError>,
 ) -> Result<(), CodecError> {
-    // Each history is compared from its last item alone.
     let mut compared = BTreeMap::<usize, bool>::new();
     let mut keeps = |history: usize, state: i64| match compared.get(&history) {
         Some(&kept) => Ok(kept),
@@ -1917,15 +1750,6 @@ fn mark_removals(
     Ok(())
 }
 
-/// Whether the stored states show that the item `at` of `entries` leaves the
-/// history `history` with the head `head` at the state before the next item of
-/// that history, or at the head where none is after it. The state after the
-/// last item of the history before `at` is then that state, or, where none is
-/// after `at`, one whose records each later state holds, as `keeps` says of a
-/// history and one of its states. Where no item of the history is before `at`,
-/// no item before the next one can be the unread maker of a state: none has an
-/// unplaced state, none is at a position of `others`, and no further such
-/// removal is after `at`.
 fn meet_at(
     entries: &[Entry<'_>],
     at: usize,
@@ -1966,16 +1790,6 @@ fn meet_at(
     Ok(!unplaced && !removal && !other)
 }
 
-/// Marks the items of `entries` whose state is the current state: the item
-/// at the current position and the items after it. The current position is
-/// the last item that commits a state, or the member at the last position of
-/// `others` where that is later; every item is current where none commits
-/// one. An item is taken to commit no state where it is stateless, or where
-/// the walk does not place its state and every history's head is the state
-/// of its last item. Where a history's head is above the state of its last
-/// item and no item after that one leaves its state unplaced, the current
-/// position is `end`, the scope's current position. A stateless suffix also
-/// keeps the current position at `end` to retain the preceding feature key.
 fn mark_current(entries: &mut [Entry<'_>], heads: &[Option<i64>], others: &[usize], end: usize) {
     let mut last = vec![None; heads.len()];
     for entry in entries.iter() {
@@ -2033,7 +1847,6 @@ fn mark_current(entries: &mut [Entry<'_>], heads: &[Option<i64>], others: &[usiz
     }
 }
 
-/// How a body of a state takes an owner that the file does not state for it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Rule {
     /// The owner proven by the body's `BodyPresentation` terminal Body-container
@@ -2047,7 +1860,6 @@ enum Rule {
     Assumed,
 }
 
-/// The consumed bodies of the head of one history.
 #[derive(Default)]
 struct Consumed {
     /// The timeline index of the first consumer of each body, by body-map
@@ -2074,11 +1886,6 @@ struct Consumed {
     unlisted_scope: bool,
 }
 
-/// For each of the histories whose blobs have the basenames `names`, by
-/// index, whether a body that stores a null key can be a body of the Design:
-/// the body maps of the document `prefix` select the bodies of the blob by
-/// ordinal, or an item of `entries` whose state lies in the history is a Base
-/// Feature with one body entity suffix that no body-map pair names.
 fn design_null_keys(
     ir: &CadIr,
     bindings: &[DesignBodyBinding],
@@ -2189,7 +1996,6 @@ fn history_links(
     links
 }
 
-/// The one owner of the current bodies of each history in `held`, if any.
 fn history_owners(
     held: &[BTreeSet<BodyId>],
     current: &ResolvedStateView<'_>,
@@ -2208,19 +2014,11 @@ fn history_owners(
 }
 
 impl Consumed {
-    /// Records the history-only body-map pair `id` of `key`, whose selector
-    /// is a body ordinal when `ordinal`.
     fn pair(&mut self, key: u64, id: String, ordinal: bool) {
         self.ordinal_keys |= ordinal;
         self.pairs.entry(key).or_default().insert(id);
     }
 
-    /// Gives each placed body the one owner in `current` of the live bodies
-    /// that `pairs` places with it, by key. Where `current` holds none of
-    /// them, it takes the definition that `pairs` binds to its entity
-    /// cluster where `defined` holds it, and else the owner `history` of the
-    /// current bodies of its history. A placed body with no such owner
-    /// becomes unowned.
     fn own(
         &mut self,
         pairs: &BTreeMap<u64, HistoryPairOwner>,
@@ -2264,8 +2062,6 @@ impl Consumed {
         self.placed.retain(|key, _| !unowned.contains(key));
     }
 
-    /// The entity suffixes of the body browser nodes whose bodies leave the
-    /// states at the item at the timeline index `position`.
     fn leaving(&self, position: usize) -> BTreeSet<u64> {
         self.nodes
             .iter()
@@ -2276,12 +2072,10 @@ impl Consumed {
             .collect()
     }
 
-    /// The keys of every consumed body of the head.
     fn keys(&self) -> BTreeSet<u64> {
         self.placed.keys().chain(&self.unowned).copied().collect()
     }
 
-    /// The keys of the consumed bodies that no timeline item consumes.
     fn unconsumed(&self) -> BTreeSet<u64> {
         self.placed
             .iter()
@@ -2291,10 +2085,6 @@ impl Consumed {
     }
 }
 
-/// The state of each history after each item of `planned`, with the
-/// consumed bodies whose consumer is later in the timeline. The states keep
-/// the consumed bodies that no item consumes through the read of their
-/// history.
 fn wants(
     entries: &[Entry<'_>],
     planned: &[Planned],
@@ -2326,9 +2116,6 @@ fn wants(
         .collect()
 }
 
-/// The loss of the items of `entries` that change a state the walk does not
-/// read, if any: the items with no evaluation in `planned` that store no
-/// history state.
 fn unstated(
     definition: &ProductDefinitionId,
     entries: &[Entry<'_>],
@@ -2351,9 +2138,6 @@ fn unstated(
     })
 }
 
-/// How many leading entries of `planned` have an emitted evaluation in `out`.
-/// Forwarding evaluations emitted for non-stateless inert items do not belong
-/// to `planned`, so `out.len()` can exceed `planned.len()`.
 fn emitted_planned(planned: &[Planned], entries: &[Entry<'_>], out: &[Evaluation]) -> usize {
     let emitted: HashSet<&FeatureId> = out
         .iter()
@@ -2368,9 +2152,6 @@ fn emitted_planned(planned: &[Planned], entries: &[Entry<'_>], out: &[Evaluation
         .count()
 }
 
-/// The loss of the items of `emitted` that store no history state and
-/// create, move, or re-own occurrences, if any: the walk gives each the
-/// state that every history holds at it.
 fn holding(
     definition: &ProductDefinitionId,
     entries: &[Entry<'_>],
@@ -2390,8 +2171,6 @@ fn holding(
     })
 }
 
-/// The loss of the items of `entries` that remove an occurrence, if any, where
-/// `emitted` states a state: each state takes the current occurrences.
 fn removals_unread(
     definition: &ProductDefinitionId,
     entries: &[Entry<'_>],
@@ -2410,10 +2189,6 @@ fn removals_unread(
     })
 }
 
-/// One loss for each item of `entries` before the current position whose
-/// state the walk does not place. The walk takes such an item to commit no
-/// state, and the check between the items of each history gives up the
-/// states between two of them whose stored states do not meet.
 fn unresolved(
     definition: &ProductDefinitionId,
     entries: &[Entry<'_>],
@@ -2459,9 +2234,6 @@ fn unresolved(
         .collect()
 }
 
-/// One loss for each item of `entries` that links a scope which another item
-/// leaves to it and whose state is not placed, also where the item is
-/// suppressed or its state is the current one.
 fn unplaced_links(definition: &ProductDefinitionId, entries: &[Entry<'_>]) -> Vec<LossNote> {
     entries
         .iter()
@@ -2476,8 +2248,6 @@ fn unplaced_links(definition: &ProductDefinitionId, entries: &[Entry<'_>]) -> Ve
         .collect()
 }
 
-/// One loss for each item of `inferred`, an index into `entries` with why
-/// the walk bound its state to a history of `histories`.
 fn placed(
     definition: &ProductDefinitionId,
     entries: &[Entry<'_>],
@@ -2505,7 +2275,6 @@ fn placed(
 /// The evaluated items of a scope and its items that move, create, or re-own
 /// occurrences, each with its timeline position. An item that only creates the
 /// occurrences it places is none of them: its position states that no earlier
-/// state holds them, and it moves no other occurrence.
 #[derive(Debug)]
 pub(crate) struct PoseGap {
     definition: ProductDefinitionId,
@@ -2600,8 +2369,6 @@ impl PoseGap {
     }
 }
 
-/// Whether an item after `entries[last]` that changes a state lies unplaced,
-/// or a scope that is linked to such an item, which can be suppressed.
 fn open_after(entries: &[Entry<'_>], last: usize) -> bool {
     entries[last + 1..].iter().any(|entry| {
         entry.open.is_some()
@@ -2609,10 +2376,6 @@ fn open_after(entries: &[Entry<'_>], last: usize) -> bool {
     })
 }
 
-/// The index in `entries` of the last item of each history whose head `heads`
-/// is above its state, where no later item that changes a state lies
-/// unplaced: no timeline item can hold the states above, so the head is the
-/// state after that item.
 fn assumed_tails(entries: &[Entry<'_>], heads: &[Option<i64>]) -> Vec<Option<usize>> {
     let mut last = vec![None::<(usize, i64)>; heads.len()];
     for (index, entry) in entries.iter().enumerate() {
@@ -2629,16 +2392,6 @@ fn assumed_tails(entries: &[Entry<'_>], heads: &[Option<i64>]) -> Vec<Option<usi
         .collect()
 }
 
-/// The loss of the states that each of `histories` stores after the state
-/// of its last item in `entries`, which the walk takes the current state to
-/// hold, with the index of the history. Where no later item that changes a
-/// state lies unplaced after that item, no timeline item can hold the
-/// states, and `held` says whether the head of the history equals the
-/// current geometry: the stored head then is the state after the last item,
-/// and the states between are the steps of that item, so no loss names them.
-/// Nor does one where `same` says that the head of the history holds the
-/// geometry of the state of its last item: no geometry then depends on what
-/// holds the states.
 fn tails_assumed(
     definition: &ProductDefinitionId,
     entries: &[Entry<'_>],
@@ -2679,7 +2432,6 @@ fn tails_assumed(
     Ok(losses)
 }
 
-/// The state before the first item of `entries` in one history.
 struct Start {
     /// The index of the item in the entries.
     entry: usize,
@@ -2687,8 +2439,6 @@ struct Start {
     state: i64,
 }
 
-/// The state before the first item of `entries` that each of `histories`
-/// binds, where that state is one of `body_states`.
 fn body_starts(
     entries: &[Entry<'_>],
     histories: &[History<'_>],
@@ -2723,7 +2473,6 @@ fn body_starts(
     starts
 }
 
-/// One loss for each state of `starts`, in their order.
 fn unstated_starts(
     definition: &ProductDefinitionId,
     entries: &[Entry<'_>],
@@ -2743,8 +2492,6 @@ fn unstated_starts(
         .collect()
 }
 
-/// What the states of the timeline items before the first item of a history
-/// hold of that history.
 struct EarlierStates<'a> {
     /// The features before that item whose evaluation, of the state after the
     /// feature, holds one of `bodies`.
@@ -2753,13 +2500,6 @@ struct EarlierStates<'a> {
     bodies: BTreeSet<&'a str>,
 }
 
-/// The states of `evaluations`, those of the items of `emitted` and of the
-/// inert items between them, before the item of `start`, where they state the
-/// state of `start`. `space` is the record space of its history. The evaluation
-/// after the nearest earlier item that changes a state is that state, unless
-/// one of `others`, the positions of the members with no entry, lies between.
-/// `current` holds the current bodies. The bodies of saved free edges are not
-/// counted: they are no bodies of the history.
 fn earlier_states<'a>(
     entries: &'a [Entry<'_>],
     others: &[usize],
@@ -2820,9 +2560,6 @@ fn earlier_states<'a>(
     stated.then_some(states)
 }
 
-/// The loss of the bodies that `states`, the states before the item of
-/// `start`, hold of its history, if any: no timeline item is known to make
-/// them.
 fn held_start(
     definition: &ProductDefinitionId,
     entries: &[Entry<'_>],
@@ -2842,8 +2579,6 @@ fn held_start(
     })
 }
 
-/// The loss of `code` for the states after the features of `stop`, which are
-/// `outcome`, if `stop` names a feature.
 fn stop_note(
     definition: &ProductDefinitionId,
     stop: &Stop,
@@ -2866,8 +2601,6 @@ fn stop_note(
     })
 }
 
-/// The loss of the states that the items of `gap` take across a gap of a
-/// history, if any.
 fn bridged(definition: &ProductDefinitionId, gap: &Stop) -> Option<LossNote> {
     stop_note(
         definition,
@@ -2877,7 +2610,6 @@ fn bridged(definition: &ProductDefinitionId, gap: &Stop) -> Option<LossNote> {
     )
 }
 
-/// The loss of the states that `stop` leaves unstated, if any.
 fn stopped(definition: &ProductDefinitionId, stop: &Stop) -> Option<LossNote> {
     stop_note(
         definition,
@@ -2887,9 +2619,6 @@ fn stopped(definition: &ProductDefinitionId, stop: &Stop) -> Option<LossNote> {
     )
 }
 
-/// The loss of what the states of the earlier items omit of the history
-/// `stream`, which the walk stops for `reason`: the `bodies` of its head, or,
-/// where the head names none, its states.
 fn omitted_stop(
     definition: &ProductDefinitionId,
     stream: &str,
@@ -2909,11 +2638,6 @@ fn omitted_stop(
     ))
 }
 
-/// The losses of the bodies of the head of the history `stream` that the
-/// states omit: the consumed bodies whose owner is not known, and, where
-/// `owner` is `None`, the bodies that no body-map pair names and the working
-/// bodies that store a key in an earlier state; of the body-map pairs whose
-/// keys select no body of the head; and of the other working bodies.
 fn omitted(
     definition: &ProductDefinitionId,
     stream: &str,
@@ -2971,11 +2695,6 @@ fn omitted(
     out
 }
 
-/// The loss of the hidden bodies of the head of the history `stream` that
-/// no state of `evaluations` holds, if any: the consumed bodies that no
-/// timeline item consumes, and, where `owner` is known, the working bodies
-/// that store a key in an earlier state and, where the head state with them
-/// is read, the bodies that no body-map pair names.
 fn unheld(
     definition: &ProductDefinitionId,
     stream: &str,
@@ -3004,9 +2723,6 @@ fn unheld(
     )
 }
 
-/// The loss of the bodies of the head of the history `stream` that an item at
-/// one of `creating` consumes and that no state of `evaluations` holds, if
-/// any: the item can make such a body too, and then no item stands between.
 fn ended_unheld(
     definition: &ProductDefinitionId,
     stream: &str,
@@ -3048,9 +2764,6 @@ fn omitted_from_head<'b>(
     })
 }
 
-/// The losses of the bodies of the head of the history `stream` that the
-/// states of `evaluations` hold although consuming scopes select them, one
-/// for each set of scopes: no timeline item is known to own these scopes.
 fn unresolved_consumers(
     definition: &ProductDefinitionId,
     stream: &str,
@@ -3087,7 +2800,6 @@ fn unresolved_consumers(
         .collect()
 }
 
-/// The bodies that the states of `evaluations` insert.
 fn stated_bodies(evaluations: &[Evaluation]) -> HashSet<&BodyId> {
     evaluations
         .iter()
@@ -3097,11 +2809,8 @@ fn stated_bodies(evaluations: &[Evaluation]) -> HashSet<&BodyId> {
         .collect()
 }
 
-/// The bodies that the states give an owner the file does not state for
-/// them, by history index, rule, and owner.
 type Marks = BTreeMap<(usize, Rule, ProductDefinitionId), BTreeSet<BodyId>>;
 
-/// The losses of `marks`.
 fn marked(
     definition: &ProductDefinitionId,
     histories: &[History<'_>],
@@ -3125,8 +2834,6 @@ fn marked(
         .collect()
 }
 
-/// The current bodies of each history, whose record space is the entry of
-/// `spaces` at its index, and the current bodies in no history.
 fn held<'b>(
     bodies: &'b BTreeSet<BodyId>,
     spaces: &[&str],
@@ -3149,9 +2856,6 @@ fn held<'b>(
     (held, inherited)
 }
 
-/// The losses of the current bodies `inherited` of the scope `definition`,
-/// which lie in no history of its document: those of the other documents of
-/// its archive, and the others.
 fn inherited_bodies(definition: &ProductDefinitionId, inherited: &BTreeSet<&str>) -> Vec<LossNote> {
     let (members, own): (Vec<&str>, Vec<&str>) = inherited
         .iter()
@@ -3172,19 +2876,16 @@ fn inherited_bodies(definition: &ProductDefinitionId, inherited: &BTreeSet<&str>
     out
 }
 
-/// `items`, separated by commas.
 fn join<'a>(items: impl IntoIterator<Item = &'a str>) -> String {
     items.into_iter().collect::<Vec<_>>().join(", ")
 }
 
-/// Source bytes for one model blob with a history partition.
 enum BlobSource<'s> {
     Bytes(&'s [u8]),
     Owned(std::sync::Arc<[u8]>),
     Deferred(&'s crate::container::BrepSource<'s>),
 }
 
-/// Metadata and on-demand byte source for one history-bearing model blob.
 struct HistoryBlob<'s> {
     stream: &'s str,
     width: cadmpeg_asm::kernel_header::RefWidth,
@@ -3234,7 +2935,6 @@ impl HistoryBlob<'_> {
     }
 }
 
-/// One model blob with a history partition.
 struct History<'s> {
     blob: HistoryBlob<'s>,
     /// The basename of the blob.
@@ -3246,7 +2946,6 @@ struct History<'s> {
     states: BTreeMap<i64, String>,
 }
 
-/// The items of a timeline, their states, and the stored states read.
 struct Chain<'c, 'e> {
     entries: &'c [Entry<'e>],
     planned: &'c [Planned],
@@ -3263,8 +2962,6 @@ struct Chain<'c, 'e> {
 }
 
 impl Chain<'_, '_> {
-    /// The stop at the item `index` of the plan, which leaves its state and
-    /// the states of the earlier items unstated.
     fn stop(&self, index: usize, reason: String) -> Stop {
         Stop {
             reason,
@@ -3276,13 +2973,11 @@ impl Chain<'_, '_> {
     }
 }
 
-/// The head of one history and its steps along the plan.
 struct Walk {
     read: Read,
     steps: Steps,
 }
 
-/// What reads the stored states of one scope.
 struct Reader<'r, 'c> {
     workers: usize,
     projected_ends: usize,
@@ -3310,8 +3005,6 @@ struct Reader<'r, 'c> {
     head_consumed: &'r mut BTreeMap<(String, u64), BodyId>,
 }
 
-/// Those of the histories `contradicted`, by index, in which an item of
-/// `entries` takes an owned state, with why the walk stops them.
 fn contradicted_owned(
     entries: &[Entry<'_>],
     contradicted: &BTreeMap<usize, String>,
@@ -3324,8 +3017,6 @@ fn contradicted_owned(
         .collect()
 }
 
-/// The histories that only the owned states of items of `entries` bind and
-/// whose walk in `reads` fails, by index, with why.
 fn unread_owned(
     entries: &[Entry<'_>],
     reads: &[Result<Walk, String>],
@@ -3344,7 +3035,6 @@ fn unread_owned(
         .difference(&bound(false))
         .filter_map(|&at| {
             let reason = match &reads[at] {
-                // The current geometry holds each state that the plan wants.
                 Err(_)
                     if last_items(entries, heads)[at].map(|(state, _)| state) == heads[at]
                         && wants.iter().all(|wants| {
@@ -3368,9 +3058,6 @@ fn unread_owned(
 }
 
 impl<'r> Reader<'r, '_> {
-    /// Pushes to `out` the evaluations of the scope's stored states, and to
-    /// `carried` the native records they reference that the document does
-    /// not hold. The inner error says why no state of the scope is stated.
     fn read(
         &mut self,
         source: HistorySource<'_>,
@@ -3672,9 +3359,6 @@ impl<'r> Reader<'r, '_> {
         Ok(Ok(()))
     }
 
-    /// Whether `member`, which has no entry, changes no state: a feature
-    /// that is stateless in `configuration`. A container, or a feature with
-    /// no stateless reading, is taken to change one.
     fn stateless(&self, member: &Member, configuration: Option<&ConfigurationId>) -> bool {
         match member {
             Member::Feature(feature) => self
@@ -3685,7 +3369,6 @@ impl<'r> Reader<'r, '_> {
         }
     }
 
-    /// The entry of a member that is a feature of the root document.
     fn entry(
         &self,
         member: &'r Member,
@@ -3882,8 +3565,6 @@ impl<'r> Reader<'r, '_> {
         out
     }
 
-    /// The head of each of `histories` and its steps into the states that
-    /// `wants` names, or why they are not read.
     fn reads(
         &self,
         histories: &[History<'_>],
@@ -4015,9 +3696,6 @@ impl<'r> Reader<'r, '_> {
         };
         let mut out = Vec::with_capacity(histories.len());
         let mut reach = Reach::default();
-        // A trailing stream larger than the light window needs the
-        // committed prefix's exact reach. Otherwise a shortened timeline
-        // can force a second walk of the entire stream.
         let parallel = histories
             .iter()
             .rposition(|history| u64_from_index(history.blob.len()) <= WINDOW)
@@ -4291,7 +3969,6 @@ impl<'r> Reader<'r, '_> {
                         });
                         let projected =
                             owners[index].is_some() || !consumed[index].unconsumed().is_empty();
-                        // The item indices identify the exact prefix of this history's target sequence.
                         if attempt.cancelled
                             || attempt.items
                                 != reach.targets(head.as_ref(), wants, index, projected).1
@@ -4347,13 +4024,6 @@ impl<'r> Reader<'r, '_> {
         Ok(out)
     }
 
-    /// Pushes to `out` the evaluation of the state after each item of the
-    /// plan, latest first, each based on the one before it, and to `marks`
-    /// each body that takes an owner the file does not state for it. The
-    /// chain stops before an evaluation whose native records, with those of
-    /// the evaluations after it, can cost more retained bytes to attach to
-    /// the document than the allowance left, and before an evaluation whose
-    /// records exceed the entity limit left. Returns where the chain stops.
     fn emit(
         &mut self,
         chain: &Chain<'_, '_>,
@@ -4445,13 +4115,6 @@ impl<'r> Reader<'r, '_> {
         inert_entries.sort_by_key(|&(pos, entry_idx)| (pos, std::cmp::Reverse(entry_idx)));
         for (index, planned) in chain.planned.iter().enumerate() {
             let entry = &chain.entries[planned.entry];
-            // Inert items that CADIR does not treat as stateless (RigidGroup, Ground,
-            // MotionLink, Canvas) carry no ASM state change of their own, yet a
-            // downstream feature anchored at Input stops at them when they have no
-            // evaluation. Forward the preceding entry's state through each such
-            // non-current, non-suppressed inert item strictly between this entry and
-            // the previously emitted (later) entry so the delta lands at the highest
-            // inert item and every lower item down to `entry` shares that state.
             let inerts: Vec<_> = match prev_position {
                 Some(upper) if !inert_entries.is_empty() => {
                     let start = inert_entries.partition_point(|&(pos, _)| pos <= entry.position);
@@ -4689,14 +4352,6 @@ impl<'r> Reader<'r, '_> {
         }
     }
 
-    /// Adds to the records `carrying` carries each native record of
-    /// `sources` that a record of `delta` references and that neither the
-    /// document nor `carrying` holds. When a historical state stores different
-    /// bytes under an existing record id (as when an ASM history overwrites an
-    /// undecoded spline slot in place), the historical copy is carried under a
-    /// deterministic content-qualified id and references to it inside
-    /// `delta.records` are rewritten to match. The inner error names a native
-    /// record whose conflict cannot be disambiguated or whose links are absent.
     fn carry(
         &self,
         delta: &mut StateDelta,
@@ -4772,10 +4427,6 @@ impl<'r> Reader<'r, '_> {
         Ok(Ok(()))
     }
 
-    /// Sets in `delta` the current name of each entity that the state holds
-    /// and its base does not name, and removes the name of each entity that
-    /// the base names and the state does not hold. A loss names each named
-    /// entity whose record the state changes.
     fn names(
         &mut self,
         delta: &mut StateDelta,
@@ -4806,8 +4457,6 @@ impl<'r> Reader<'r, '_> {
     }
 }
 
-/// The native records that the evaluations carry, and the ids of the
-/// document that a carried record is checked against, each read once.
 struct Carrying<'r, 'c> {
     ir: &'r CadIr,
     carried: &'c mut Vec<UnknownRecord>,
@@ -4843,7 +4492,6 @@ impl<'r, 'c> Carrying<'r, 'c> {
     }
 }
 
-/// The ids of the document's native unknown records.
 fn native_ids(token: NativeToken, ir: &CadIr) -> PackedIdSet {
     PackedIdSet::from_iter(
         ir.native
@@ -4855,7 +4503,6 @@ fn native_ids(token: NativeToken, ir: &CadIr) -> PackedIdSet {
     )
 }
 
-/// The record ids of `topology` packed for shared membership checks.
 fn geometry_id_set(topology: &Topology) -> PackedIdSet {
     let mut ids = Vec::new();
     macro_rules! collect {
@@ -4985,8 +4632,6 @@ fn solved_curve_has_unknown_rewrite(
     }
 }
 
-/// Rewrites only `UnknownId` reference fields in `records`, matching
-/// `Topology::rewrite_identities` without visiting unrelated arenas.
 fn rewrite_unknown_references(
     records: &mut Topology,
     rewrites: &FastMap<&str, UnknownId>,
@@ -5041,8 +4686,6 @@ fn rewrite_unknown_references(
     Ok(())
 }
 
-/// The ids of `held` that a record of `records` references (restricted to
-/// the five arenas that can hold an `UnknownId`).
 fn referenced(
     ctx: &DecodeContext<'_>,
     records: &Topology,
@@ -5071,9 +4714,6 @@ fn referenced(
     Ok(referenced)
 }
 
-/// The checks of [`Reader::carry`] on the native records that the steps of
-/// one history reference, against the document and against the records
-/// that the earlier steps of the history carry.
 struct CarryStop<'r, 'c, 'task> {
     ctx: &'task DecodeContext<'c>,
     ir: &'r CadIr,
@@ -5126,8 +4766,6 @@ impl StepStop for CarryStop<'_, '_, '_> {
     }
 }
 
-/// The last plan item whose evaluation the chain can reach, as the walks
-/// so far show it.
 struct Reach(usize);
 
 impl Default for Reach {
@@ -5137,8 +4775,6 @@ impl Default for Reach {
 }
 
 impl Reach {
-    /// The [`targets`] of the history `at` that the evaluations the chain
-    /// can reach step into, with their plan items.
     fn targets(
         &self,
         head: Option<&Want>,
@@ -5152,10 +4788,6 @@ impl Reach {
         (targets, items)
     }
 
-    /// Takes the plan item at which the chain stops for `walk`, the walk of
-    /// the history `at` along the targets of `items`: the item of the change
-    /// the walk shows the evaluations stop at, or for a history that is not
-    /// walked, the first item that steps it.
     fn walked(
         &mut self,
         walk: &Result<Walk, String>,
@@ -5174,11 +4806,6 @@ impl Reach {
     }
 }
 
-/// The targets that the plan steps the history `at` through: `head`, then
-/// each state of `wants` that differs from the one before it. Where the
-/// states keep the `unnamed` bodies of the head and the first want is the
-/// head, that want is a target of its own. With them, the index of the
-/// plan item whose evaluation takes the step into each later target.
 fn targets(
     head: Option<Want>,
     wants: &[Vec<Option<Want>>],
@@ -5200,7 +4827,6 @@ fn targets(
     (out, items)
 }
 
-/// Adds the records and removals of `change` to `delta`.
 fn merge(delta: &mut StateDelta, change: &mut StateDelta) {
     fn append<T>(into: &mut Vec<T>, from: &mut Vec<T>) {
         if into.is_empty() {
@@ -5218,10 +4844,6 @@ fn merge(delta: &mut StateDelta, change: &mut StateDelta) {
     append(&mut delta.removed, &mut change.removed);
 }
 
-/// A bound of the retained bytes that attaching `records` to a document
-/// charges: the compact JSON text of each record's id and links, with each
-/// character escaped to at most six bytes.
-/// `None` where the bound exceeds `u64`.
 pub(crate) fn attach_bound(records: &[UnknownRecord]) -> Option<u64> {
     let text = |length: usize| u64_from_index(length).checked_mul(6);
     records.iter().try_fold(0_u64, |total, record| {
@@ -5362,8 +4984,6 @@ fn bind(histories: &[History<'_>], tail: &Tail<'_>, state: i64) -> Kind {
     }
 }
 
-/// A member is walked while its archive is open. A standalone document
-/// can release the design streams before the first walk.
 #[derive(Clone, Copy)]
 pub(crate) enum HistorySource<'a> {
     Member(&'a ContainerScan<'a>),
@@ -5465,8 +5085,6 @@ fn selected_blobs<'a>(scan: &'a ContainerScan<'_>) -> Result<(bool, Vec<Blob<'a>
     Ok((qualified, out))
 }
 
-/// The model blobs of the document that hold a history partition. The inner
-/// error says why one of them is not read.
 fn histories(source: HistorySource<'_>) -> Result<Result<Vec<History<'_>>, String>, CodecError> {
     let mut known = None;
     let (qualified, mut blobs) = match source {
@@ -5568,15 +5186,12 @@ fn histories(source: HistorySource<'_>) -> Result<Result<Vec<History<'_>>, Strin
     Ok(Ok(out))
 }
 
-/// The evaluation of the state after the timeline item whose scope record is
-/// `record` in `stream`.
 fn evaluation_id(stream: &str, record: u64) -> Result<EvaluationId, CodecError> {
     Identity::new(format!("{stream}:evaluation#after-{record}"))
         .map(EvaluationId::from)
         .map_err(CodecError::malformed)
 }
 
-/// The record ids of `topology` that begin with `space`, or all of them.
 fn ids(topology: &Topology) -> BTreeSet<&str> {
     let mut found = BTreeSet::new();
     macro_rules! collect {
@@ -5599,8 +5214,6 @@ fn len(topology: &Topology) -> usize {
     count
 }
 
-/// The ids of `noted` whose record `delta` holds and `current` does not
-/// hold as it is.
 fn stated<'t>(delta: &'t Topology, current: &Topology, noted: &HashSet<&str>) -> HashSet<&'t str> {
     let mut out = HashSet::new();
     macro_rules! find {

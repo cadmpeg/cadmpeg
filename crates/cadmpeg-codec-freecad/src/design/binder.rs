@@ -13,7 +13,6 @@ use super::operand::Links;
 use super::PropertyRecord;
 use crate::native::LinkTarget;
 
-/// The object a binder links.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum ReadBinderTarget {
     Feature(FeatureId),
@@ -24,35 +23,28 @@ pub(super) enum ReadBinderTarget {
     Native(NonBlankString),
 }
 
-/// One `Support` link.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct ReadBinderSource {
     pub(super) target: ReadBinderTarget,
     pub(super) subelements: Vec<NonBlankString>,
 }
 
-/// The object that a sub-shape binder is placed in.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct ReadBinderContext {
     pub(super) target: ReadBinderTarget,
     pub(super) object: NonBlankString,
-    /// The path from the object to the binder, which ends in a point.
     pub(super) path: Option<NonBlankString>,
 }
 
-/// The offset of a sub-shape binder and its controls. A distance of nothing is
-/// no offset.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct ReadBinderOffset {
     pub(super) distance: FiniteReal,
-    /// The index of `OffsetJoinType`, at most 2 where there is an offset.
     pub(super) join: u64,
     pub(super) fill: bool,
     pub(super) open_result: bool,
     pub(super) intersection: bool,
 }
 
-/// `BindMode`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum ReadBindMode {
     Synchronized,
@@ -60,7 +52,6 @@ pub(super) enum ReadBindMode {
     Detached,
 }
 
-/// `BindCopyOnChange`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum ReadCopyOnChange {
     Disabled,
@@ -68,7 +59,6 @@ pub(super) enum ReadCopyOnChange {
     Mutated,
 }
 
-/// What a sub-shape binder makes of the shapes it copies.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct ReadBinderResult {
     pub(super) fuse: bool,
@@ -76,7 +66,6 @@ pub(super) struct ReadBinderResult {
     pub(super) refine: bool,
 }
 
-/// What the `Placement` of a sub-shape binder does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum ReadBinderPlacement {
     /// It moves the copy.
@@ -88,11 +77,9 @@ pub(super) enum ReadBinderPlacement {
     Replaces,
 }
 
-/// What a sub-shape binder states beside its sources.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct ReadSubShape {
     pub(super) mode: ReadBindMode,
-    /// What `Placement` does to the copy.
     pub(super) placement: ReadBinderPlacement,
     pub(super) relative: bool,
     pub(super) copy_on_change: ReadCopyOnChange,
@@ -109,7 +96,6 @@ pub(super) enum ReadBinderForm {
     SubShape(Box<ReadSubShape>),
 }
 
-/// One binder.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ReadBinder {
     pub(super) sources: Vec<ReadBinderSource>,
@@ -154,8 +140,6 @@ pub(super) fn read(
     Ok(Some(ReadBinder { sources, form }))
 }
 
-/// The controls of a sub-shape binder that copies `shapes` shapes. `grouped`
-/// tells whether a group holds the binder.
 fn read_sub_shape(
     ctx: &DecodeContext<'_>,
     properties: &[&PropertyRecord],

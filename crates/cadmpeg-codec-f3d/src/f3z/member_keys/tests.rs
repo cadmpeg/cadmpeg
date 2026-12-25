@@ -24,8 +24,6 @@ fn decode(bytes: Vec<u8>) -> EditableDecodeResult {
     )
 }
 
-/// The ids of a member's bodies as the member states them alone, each with
-/// its scope qualified by `key`.
 fn qualified_bodies(alone: &EditableDecodeResult, key: &str) -> BTreeSet<String> {
     body_ids(alone)
         .iter()

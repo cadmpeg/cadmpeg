@@ -290,8 +290,6 @@ fn eval_snapshot(id_num: u32, pos: Position, topo: Topology) -> Evaluation {
     }
 }
 
-/// The timeline of `features`, sketched on the plane through `origin` with
-/// `normal`, whose feature 2 starts from `before` and leaves `after`.
 fn span_doc(
     features: Vec<Feature>,
     origin: Point3,
@@ -320,7 +318,6 @@ fn resolves_total_and_per_side_from_cap_planes_with_same_positive_amount() {
     let n = unit(0.0, 0.0, 1.0);
     let origin = Point3::new(0.0, 0.0, 0.0);
 
-    // Case 1: amount = 10.0, caps at ±5.0 -> Total
     let mut before = Topology::default();
     add_box_caps_to_topology(
         &mut before,
@@ -361,7 +358,6 @@ fn resolves_total_and_per_side_from_cap_planes_with_same_positive_amount() {
         Some(SymmetricMeasure::Total)
     );
 
-    // Case 2: same positive amount = 10.0, caps at ±10.0 -> PerSide
     let mut after_per_side = before;
     add_box_caps_to_topology(
         &mut after_per_side,
@@ -403,7 +399,6 @@ fn ignores_preexisting_parallel_planes_and_later_changed_state() {
     let n = unit(0.0, 0.0, 1.0);
     let origin = Point3::new(0.0, 0.0, 0.0);
 
-    // Input state has pre-existing parallel planes at ±10.0 AND ±5.0 on unrelated bodies!
     let mut before = Topology::default();
     add_box_caps_to_topology(
         &mut before,
@@ -415,7 +410,6 @@ fn ignores_preexisting_parallel_planes_and_later_changed_state() {
         &[(1, -10.0), (2, 10.0), (3, -5.0), (4, 5.0)],
     );
 
-    // Immediate after state of extrude adds caps ONLY at ±5.0 (Total for amount=10.0)
     let mut after = before.clone();
     add_box_caps_to_topology(
         &mut after,
@@ -427,7 +421,6 @@ fn ignores_preexisting_parallel_planes_and_later_changed_state() {
         &[(10, -5.0), (11, 5.0)],
     );
 
-    // Later changed feature state alters/replaces caps at ±10.0!
     let mut later = before.clone();
     add_box_caps_to_topology(
         &mut later,
@@ -484,7 +477,6 @@ fn rejects_missing_duplicate_and_stale_evaluations() {
         &[(10, -5.0), (11, 5.0)],
     );
 
-    // Missing input evaluation
     let missing_input = build_doc(
         vec![symmetric_extrude_feature(
             2,
@@ -508,7 +500,6 @@ fn rejects_missing_duplicate_and_stale_evaluations() {
         None
     );
 
-    // Missing after evaluation
     let missing_after = build_doc(
         vec![symmetric_extrude_feature(
             2,
@@ -532,7 +523,6 @@ fn rejects_missing_duplicate_and_stale_evaluations() {
         None
     );
 
-    // Duplicate after evaluation
     let dup_after = build_doc(
         vec![symmetric_extrude_feature(
             2,
@@ -564,7 +554,6 @@ fn rejects_missing_duplicate_and_stale_evaluations() {
         None
     );
 
-    // Duplicate input evaluation
     let dup_before = build_doc(
         vec![symmetric_extrude_feature(
             2,
@@ -592,7 +581,6 @@ fn rejects_missing_duplicate_and_stale_evaluations() {
         None
     );
 
-    // Stale after evaluation
     let mut stale_eval = eval_snapshot(2, Position::After(Member::Feature(feature(2))), after);
     stale_eval.status = EvaluationStatus::Stale;
     let stale_doc = build_doc(
@@ -683,7 +671,6 @@ fn rejects_off_center_caps_and_conflicting_evidence() {
     let n = unit(0.0, 0.0, 1.0);
     let origin = Point3::new(0.0, 0.0, 0.0);
 
-    // Off-center caps [-4.0, +6.0] with total travel 10.0
     let mut off_center = Topology::default();
     add_box_caps_to_topology(
         &mut off_center,
@@ -714,7 +701,6 @@ fn rejects_off_center_caps_and_conflicting_evidence() {
         None
     );
 
-    // Extra off-center cap [-5.0, +5.0, +7.0]
     let mut extra_cap = Topology::default();
     add_box_caps_to_topology(
         &mut extra_cap,
@@ -745,7 +731,6 @@ fn rejects_off_center_caps_and_conflicting_evidence() {
         None
     );
 
-    // Conflicting evidence: Apply operation creating new caps at BOTH ±5 and ±10
     let mut conflict = Topology::default();
     add_box_caps_to_topology(
         &mut conflict,
@@ -786,7 +771,6 @@ fn explicit_measures_survive_unchanged_and_renaming_preserves_result() {
     let n = unit(0.0, 0.0, 1.0);
     let origin = Point3::new(0.0, 0.0, 0.0);
 
-    // Explicit PerSide survives even with NO evaluations at all, and Total survives even with ±10 caps!
     let mut caps_per_side = Topology::default();
     add_box_caps_to_topology(
         &mut caps_per_side,
@@ -832,7 +816,6 @@ fn explicit_measures_survive_unchanged_and_renaming_preserves_result() {
         Some(SymmetricMeasure::PerSide)
     );
 
-    // Renaming every feature and body produces identical results.
     let mut named_after = Topology::default();
     add_box_caps_to_topology(
         &mut named_after,
@@ -898,14 +881,6 @@ fn batch_resolve_matches_single_feature_across_branches_ambiguity_and_tight_budg
     let origin = Point3::new(0.0, 0.0, 0.0);
     let cfg_alt = ConfigurationId::mint("test:edit:configuration#2").unwrap();
 
-    // Features:
-    // 2: NewBody symmetric extrude (Total: amount=10, caps ±5)
-    // 3: stateless suppressed feature between 2 and 4
-    // 4: Boolean::Apply join symmetric extrude (PerSide: amount=6, caps ±6 + split plane at +5 from before!)
-    // 5: Boolean::Apply join symmetric extrude with off-center conflicting cap (None)
-    // 7: chain depth 4 -> resolves under default limits, fails under tight limit=3
-    // 6: duplicate After state (ambiguous -> None) at the end so it does not block 7
-    // 8: alt configuration branch in second scope rooted at StateBase::Empty (Total: amount=8, caps ±4)
     let mut f3 =
         symmetric_extrude_feature(3, Some("Suppressed"), 1, 10.0, None, None, Boolean::NewBody);
     f3.suppressed = Some(Dimension::Literal(true));
@@ -1011,7 +986,6 @@ fn batch_resolve_matches_single_feature_across_branches_ambiguity_and_tight_budg
         removed: vec![RecordRef::Face(face_id(21))],
         ..StateDelta::default()
     };
-    // Re-add face_id(21) in the same delta so remove-before-upsert is also exercised.
     e2_removal.records.faces.push(Face {
         id: face_id(21),
         shell: shell_id(2),
@@ -1233,18 +1207,10 @@ fn batch_resolve_matches_single_feature_on_backward_chains() {
     let n = unit(0.0, 0.0, 1.0);
     let origin = Point3::new(0.0, 0.0, 0.0);
 
-    // Backward chain rooted at Current(After(f6)) -> eval(f5) -> eval(f4) -> eval(f3) -> eval(f2) -> Empty:
-    // - f2: NewBody (Total: amount=10, caps ±5 in eval(f2); before is Empty)
-    // - f3: stateless suppressed feature between f2 and f4
-    // - f4: Boolean::Apply Join (PerSide: amount=6, caps ±6 + split plane +5 from f2!)
-    // - f5: Boolean::Apply Join (off-center cap 99.0 -> None)
-    // - f6: NewBody with multi-step gap before -> after (eval(f6) has base eval(f5), and an intermediate eval(60) sits in between)
     let mut f3 =
         symmetric_extrude_feature(3, Some("Suppressed"), 1, 10.0, None, None, Boolean::NewBody);
     f3.suppressed = Some(Dimension::Literal(true));
 
-    // Construct full snapshots at each step (backward chains undo from Current toward Empty).
-    // Empty -> after(f2): body 2 with ±5
     let mut topo_2 = Topology::default();
     add_box_caps_to_topology(
         &mut topo_2,
@@ -1255,7 +1221,6 @@ fn batch_resolve_matches_single_feature_on_backward_chains() {
         n,
         &[(20, -5.0), (21, 5.0)],
     );
-    // after(f4) = topo_2 + body 4 with ±6 and split plane +5
     let mut topo_4 = topo_2.clone();
     add_box_caps_to_topology(
         &mut topo_4,
@@ -1266,7 +1231,6 @@ fn batch_resolve_matches_single_feature_on_backward_chains() {
         n,
         &[(40, -6.0), (41, 6.0), (42, 5.0)],
     );
-    // after(f5) = topo_4 + body 5 with off-center 99.0
     let mut topo_5 = topo_4.clone();
     add_box_caps_to_topology(
         &mut topo_5,
@@ -1277,9 +1241,7 @@ fn batch_resolve_matches_single_feature_on_backward_chains() {
         n,
         &[(50, -4.0), (51, 4.0), (52, 99.0)],
     );
-    // intermediate eval 60 (stateless/extra step between f5 and f6)
     let topo_60 = topo_5.clone();
-    // current at After(f6) = topo_5 + body 6 with ±7 (amount = 14.0 -> Total)
     let mut current_topo = topo_5.clone();
     add_box_caps_to_topology(
         &mut current_topo,
@@ -1291,7 +1253,6 @@ fn batch_resolve_matches_single_feature_on_backward_chains() {
         &[(60, -7.0), (61, 7.0)],
     );
 
-    // Undo delta from topo_4 -> topo_2 removes body/region/shell/faces/surfaces of Ext4.
     let undo_4_to_2 = StateDelta {
         records: Topology::default(),
         removed: vec![
@@ -1346,10 +1307,6 @@ fn batch_resolve_matches_single_feature_on_backward_chains() {
         native_ref: None,
     };
 
-    // Note: in a backward chain, `eval_after` is nearer Current (ancestor of `eval_before`),
-    // so `eval_before.base = Evaluation(eval_after)`!
-    // Build exact backward chain:
-    // Current(After(f6)) -> eval(60, pos=Start(c2_unused)) -> eval(5, After(f5)) -> eval(4, After(f4)) -> eval(2, After(f2)) -> eval(1, Start(c1))
     let _ = (topo_60, topo_2, topo_4, topo_5);
     let evaluations = vec![
         eval_entry(
@@ -1473,7 +1430,6 @@ fn batch_resolve_matches_single_feature_on_backward_chains() {
         ]
     );
 
-    // Tight chain limit: f2 (depth 5) exceeds limit=4 and refuses, while f4..f6 (depths <= 4) still match.
     let mut tight = DecodeLimits::desktop();
     tight.max_state_chain_depth = 4;
     let batch_tight = doc.resolve_symmetric_extrude_measures_with_policy(&requests, &tight);

@@ -15,8 +15,6 @@ use crate::test_support::exchange::{decode_inline, decode_source};
 const EPS: f64 = 1.0e-12;
 const DISTANCE: f64 = 0.5;
 
-/// A line, a circle, an ellipse and a parabolic spline (#10 to #13), each
-/// offset by [`DISTANCE`] about Z (#20 to #23), then `extra`.
 fn offsets(extra: &str) -> DecodeResult {
     decode_inline(&format!(
         "#1=CARTESIAN_POINT('',(1.,2.,3.));
@@ -42,8 +40,6 @@ fn offsets(extra: &str) -> DecodeResult {
     ))
 }
 
-/// The curves on an offset of the line or the circle are exact. The others
-/// have a fitted spline, which keeps to the tolerance of the document.
 fn assert_point(decoded: &DecodeResult, curve: u64, parameter: f64, expected: Point3) {
     let tolerance = match curve {
         20 | 21 | 26 => EPS,
@@ -63,13 +59,11 @@ fn assert_point(decoded: &DecodeResult, curve: u64, parameter: f64, expected: Po
     );
 }
 
-/// The point [`DISTANCE`] to the left of `tangent` at `[x, y]`.
 fn beside([x, y]: [f64; 2], tangent: [f64; 2], z: f64) -> Point3 {
     let scale = DISTANCE / tangent[0].hypot(tangent[1]);
     Point3::new(x - tangent[1] * scale, y + tangent[0] * scale, z)
 }
 
-/// The offset of the parabolic spline (2t, 2t²).
 fn beside_spline(t: f64, z: f64) -> Point3 {
     beside([2.0 * t, 2.0 * t * t], [1.0, 2.0 * t], z)
 }
@@ -133,8 +127,6 @@ fn the_offset_of_an_ellipse_or_a_spline_has_a_fitted_spline_and_its_rule() {
     }
 }
 
-/// A spline with a corner has two offsets there, apart from each other. No
-/// solved curve joins them, so the rule stands alone.
 #[test]
 fn the_offset_of_a_spline_with_a_corner_has_its_rule_alone() {
     let decoded = offsets(

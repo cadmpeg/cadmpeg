@@ -62,8 +62,6 @@ impl SegmentRow {
     }
 }
 
-/// An ID resolves only while its source row is unique across all families.
-/// Conflicting rows remain available for the native record projection.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct SegmentRows {
     rows: Vec<SegmentRow>,
@@ -96,13 +94,10 @@ impl SegmentRows {
         }
     }
 
-    /// Byte offset in the original stream of the first row the reader did
-    /// not read, or of the end of the rows it read.
     pub(crate) fn rows_end(&self) -> usize {
         self.rows_end
     }
 
-    /// Byte offsets in the original stream of the rows the reader read.
     pub(crate) fn offsets(&self) -> impl Iterator<Item = usize> + '_ {
         self.rows.iter().map(SegmentRow::offset)
     }

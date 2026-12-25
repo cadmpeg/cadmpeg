@@ -51,9 +51,6 @@ impl<'a> RepresentationOwnership<'a> {
         }
     }
 
-    /// The bodies that `representation` gives to `definition`. The links that
-    /// lead there depend on `definition`, so each call walks them again and is
-    /// charged for the walk.
     pub(super) fn bodies(
         &self,
         definition: u64,
@@ -80,7 +77,6 @@ impl<'a> RepresentationOwnership<'a> {
                 },
                 |link| {
                     let (next, follows) = match link {
-                        // A mapped child with an assembly usage is placed by that occurrence.
                         RepresentationLink::Mapped(next) => {
                             let follows = match self.owners.get(&next) {
                                 None => true,
@@ -94,8 +90,6 @@ impl<'a> RepresentationOwnership<'a> {
                             };
                             (next, follows)
                         }
-                        // Links within one definition may lead from a placement-only shape
-                        // to a geometric representation. A different definition owns its own bodies.
                         RepresentationLink::Related(next) => (
                             next,
                             self.owners
@@ -113,7 +107,6 @@ impl<'a> RepresentationOwnership<'a> {
         Ok(bodies)
     }
 
-    /// The definitions that assembly usages place under `definition`.
     fn descendants(
         &self,
         definition: u64,

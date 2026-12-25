@@ -3,14 +3,12 @@
 
 use super::OperationLabel;
 
-/// One operation record bounded by consecutive validated operation headers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct OperationRecord<'a> {
     bytes: &'a [u8],
     label: OperationLabel<'a>,
 }
 
-/// A named payload fragment with its source position, independent of a record header.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct OperationPayload<'a> {
     payload: &'a [u8],
@@ -40,7 +38,6 @@ impl<'a> OperationPayload<'a> {
     }
 }
 
-/// Byte range scanned for body clauses, with a bounded post-label payload suffix.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct OperationBodyInput<'a> {
     bytes: &'a [u8],
@@ -148,7 +145,6 @@ impl<'a> OperationRecord<'a> {
 
 #[cfg(test)]
 mod tests {
-    // Fixture constructors deliberately require valid checked spans.
 
     use super::{OperationBodyInput, OperationPayload, OperationRecord};
     use crate::om::header_references::{HeaderReferences, OperationHeader};

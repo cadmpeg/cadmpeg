@@ -20,8 +20,6 @@ const ROLE: &str = "aaaabbbb-cccc-dddd-eeee-ffff00001111";
 const ROOT_COMPONENT: &str = "E03784ED-5E19-4E14-B9F2-3B07017018CD";
 const PLACEMENT: &str = "CE2913AA-CFE0-4F04-9102-24424ED3BCFA";
 
-/// The path elements that name record 8506 and then each of `owners`, numbered
-/// from zero.
 fn owner_elements(owners: &[u64]) -> impl Iterator<Item = Vec<u8>> + '_ {
     std::iter::once(8506)
         .chain(owners.iter().copied())
@@ -29,8 +27,6 @@ fn owner_elements(owners: &[u64]) -> impl Iterator<Item = Vec<u8>> + '_ {
         .map(|(target, discriminator)| element(local_reference(target), discriminator))
 }
 
-/// A component-path carrier: the referenced design's root component and its
-/// placement `contained`, this document's placement 8506, then `owners`.
 fn carrier(
     entity_id: u64,
     first_type: &str,
@@ -56,8 +52,6 @@ fn carrier(
     )
 }
 
-/// A component-path carrier of the external occurrence itself: the referenced
-/// design's root component, this document's placement 8506, then `owners`.
 fn owned_carrier(entity_id: u64, owners: &[u64], transform: [[f64; 4]; 4]) -> Vec<u8> {
     let locals = std::iter::once(8506)
         .chain(owners.iter().copied())
@@ -65,8 +59,6 @@ fn owned_carrier(entity_id: u64, owners: &[u64], transform: [[f64; 4]; 4]) -> Ve
     owned_path_carrier(entity_id, &locals, &[8506], transform)
 }
 
-/// [`owned_carrier`] with the local path elements and the closing occurrence
-/// chain given in their stored order.
 fn owned_path_carrier(
     entity_id: u64,
     locals: &[u64],
@@ -189,12 +181,10 @@ fn a_contained_component_path_carrier_names_its_external_placement_and_owners() 
         (11, 250, 496, 8506, &[9222][..], ROLE)
     );
     assert_eq!(pose.transform, Some(world));
-    // The first element names a root component and both carry one role.
     let wrong_type = carrier(11, PLACEMENT, ROLE, 496, &[9222], world);
     assert!(crate::xref::contained_component_path_pose(&wrong_type, magic).is_none());
     let other_role = carrier(11, ROOT_COMPONENT, "other", 496, &[9222], world);
     assert!(crate::xref::contained_component_path_pose(&other_role, magic).is_none());
-    // A component-path carrier of an external occurrence itself is not one.
     assert!(crate::xref::component_path_pose(&bytes, magic).is_none());
 
     let reference = reference(vec![retained(11, 496, &[9222], world)]);
@@ -214,8 +204,6 @@ fn a_contained_component_path_carrier_names_its_external_placement_and_owners() 
     assert!(!crate::xref::contained_poses_match(&placement));
 }
 
-/// The instance tree of a model: each occurrence and the occurrence it sits
-/// in, `None` at the top level.
 type Parents = Vec<(String, Option<String>)>;
 
 fn occurrence(id: &str, native_ref: Option<&str>, x: f64) -> Occurrence {
@@ -232,9 +220,6 @@ fn occurrence(id: &str, native_ref: Option<&str>, x: f64) -> Occurrence {
     occurrence
 }
 
-/// States `parents` as the decoder builds the expanded tree: each occurrence
-/// places a definition of its own, which lists the occurrences that sit in
-/// it.
 fn own(model: &mut cadmpeg_ir::document::Model, parents: &Parents) {
     for occurrence in &model.occurrences {
         model.product_definitions.push(ProductDefinition::new(
@@ -282,9 +267,6 @@ fn local_carrier(id: &str, record_index: u32) -> DesignComponentOccurrence {
     .unwrap()
 }
 
-/// An owner at x = 5 mm holding the external instance (stored at 10 mm), whose
-/// member root holds parts 496 at x = 30 mm and 497 at x = -30 mm, with these
-/// contained poses. Returns the instance's placement and the loss codes.
 fn place(poses: Vec<XrefContainedPose>) -> (Transform, Vec<cadmpeg_ir::report::loss::LossKind>) {
     place_reference(reference(poses))
 }
@@ -296,8 +278,6 @@ fn place_reference(
     (transform, losses)
 }
 
-/// [`place_reference`] with the instance stored at `stored_x` millimetres, and
-/// the number of instances that left the identity.
 fn place_reference_stored_at(
     reference: XrefReference,
     stored_x: f64,
@@ -415,8 +395,6 @@ fn placed_reference_edit(
 
 #[test]
 fn an_external_occurrence_takes_the_pose_its_contained_occurrences_give() {
-    // The parts' world poses put the instance at x = 200 mm, y = 40 mm: below
-    // the owner at 5 mm that is 195 mm, in place of its stored 10 mm.
     let poses = || {
         vec![
             retained(11, 496, &[9222], translation(23.0, 4.0, 0.0)),
@@ -431,8 +409,6 @@ fn an_external_occurrence_takes_the_pose_its_contained_occurrences_give() {
     );
     assert_eq!(losses, [F3dLossCode::XrefContainedPose.kind()]);
 
-    // A carrier that lists fewer owners and agrees changes nothing; one that disagrees,
-    // as when it keeps a pose from before an owner moved, yields to those that list more.
     for x in [23.0, 25.0] {
         let mut shorter = poses();
         shorter.push(retained(13, 496, &[], translation(x, 4.0, 0.0)));
@@ -445,14 +421,12 @@ fn an_external_occurrence_takes_the_pose_its_contained_occurrences_give() {
         assert_eq!(losses, [F3dLossCode::XrefContainedPose.kind()]);
     }
 
-    // Parts that give two poses leave the stored placement.
     let mut disagreeing = poses();
     disagreeing[1] = retained(12, 497, &[9222], translation(18.0, 4.0, 0.0));
     let (transform, losses) = place(disagreeing);
     assert!((transform.rows()[0][3] - 10.0).abs() < 1e-9);
     assert_eq!(losses, [F3dLossCode::XrefContainedPoseDisagrees.kind()]);
 
-    // A carrier whose owner chain is not the instance's binds nothing.
     let (transform, losses) = place(vec![retained(
         11,
         496,
@@ -472,20 +446,15 @@ fn an_own_pose_whose_path_lists_the_owners_first_places_the_external_occurrence(
         let pose = crate::xref::owned_component_path_pose(&bytes, magic).unwrap();
         (pose.placement_record_index, pose.owner_record_indices)
     };
-    // The closing chain runs from the outermost owner to the placement, in
-    // whichever order the path lists them.
     assert_eq!(read(&[9222, 8506], &[9222, 8506]), (8506, vec![9222]));
     assert_eq!(read(&[8506, 9222], &[9222, 8506]), (8506, vec![9222]));
     assert_eq!(
         read(&[9300, 9222, 8506], &[9300, 9222, 8506]),
         (8506, vec![9222, 9300])
     );
-    // A chain of other elements leaves the placement-first reading.
     assert_eq!(read(&[8506, 9222], &[8506]), (8506, vec![9222]));
     assert_eq!(read(&[8506, 9222], &[9300, 8506]), (8506, vec![9222]));
 
-    // The instance is stored at 10 mm below an owner at 5 mm; its own world
-    // pose of 200 mm is 195 mm below that owner.
     for locals in [&[9222, 8506][..], &[9300, 9222, 8506][..]] {
         let bytes = owned_path_carrier(11, locals, locals, world);
         let pose = crate::xref::owned_component_path_pose(&bytes, magic).unwrap();
@@ -521,7 +490,6 @@ fn an_owned_external_occurrence_takes_its_own_pose_unless_a_contained_pose_place
         ),
         (8506, &[9222][..], ROLE)
     );
-    // A two-element carrier whose chain names the placement alone has no owner.
     assert!(crate::xref::owned_component_path_pose(
         &owned_carrier(11, &[], translation(20.0, 4.0, 0.0)),
         magic
@@ -537,7 +505,6 @@ fn an_owned_external_occurrence_takes_its_own_pose_unless_a_contained_pose_place
     moved.owned_poses[0].transform = Some(translation(21.0, 4.0, 0.0).try_into().unwrap());
     assert!(!crate::xref::owned_poses_match(&moved));
 
-    // The instance's own world pose, 200 mm, is 195 mm below the owner at 5 mm.
     let (transform, losses) = place_reference(reference);
     assert!(
         (transform.rows()[0][3] - 195.0).abs() < 1e-9,
@@ -546,7 +513,6 @@ fn an_owned_external_occurrence_takes_its_own_pose_unless_a_contained_pose_place
     );
     assert_eq!(losses, [F3dLossCode::XrefOwnedPose.kind()]);
 
-    // Own carriers that list the most owners and disagree leave the placement.
     let (transform, losses) = place_reference(with_owned(
         Vec::new(),
         vec![
@@ -561,7 +527,6 @@ fn an_owned_external_occurrence_takes_its_own_pose_unless_a_contained_pose_place
     );
     assert_eq!(losses, [F3dLossCode::XrefOwnedPoseDisagrees.kind()]);
 
-    // An own carrier that lists fewer owners yields to the one that lists more.
     let (transform, losses) = place_reference(with_owned(
         Vec::new(),
         vec![
@@ -576,7 +541,6 @@ fn an_owned_external_occurrence_takes_its_own_pose_unless_a_contained_pose_place
     );
     assert_eq!(losses, [F3dLossCode::XrefOwnedPose.kind()]);
 
-    // A matrix that is not a rigid motion is not an own carrier at all.
     let mut scaled = translation(20.0, 4.0, 0.0);
     scaled[0][0] = 2.0;
     assert!(
@@ -584,7 +548,6 @@ fn an_owned_external_occurrence_takes_its_own_pose_unless_a_contained_pose_place
             .is_none()
     );
 
-    // Independent carriers place the insertion and the contained instance.
     let (transform, losses) = place_reference(with_owned(
         vec![retained(12, 496, &[9222], translation(33.0, 4.0, 0.0))],
         vec![owned(11, &[9222], translation(20.0, 4.0, 0.0))],
@@ -605,7 +568,6 @@ fn an_owned_external_occurrence_takes_its_own_pose_unless_a_contained_pose_place
 
 const NESTED_ROLE: &str = "ccccdddd-eeee-ffff-0000-111122223333";
 
-/// An inline-typed cross-document element, as the nested generation stores it.
 fn inline_cross_document(target: u64, type_guid: &str, link_name: &str) -> Vec<u8> {
     use crate::test_support::{lp_ascii, lp_utf16};
     let mut bytes = vec![1];
@@ -620,7 +582,6 @@ fn inline_cross_document(target: u64, type_guid: &str, link_name: &str) -> Vec<u
     bytes
 }
 
-/// A same-document element that carries its inline type.
 fn inline_local(target: u64, type_guid: &str) -> Vec<u8> {
     use crate::test_support::lp_ascii;
     let mut bytes = vec![1];
@@ -630,10 +591,6 @@ fn inline_local(target: u64, type_guid: &str) -> Vec<u8> {
     bytes
 }
 
-/// A nested-design component-path carrier: the root component of the design
-/// that the referenced design places, this document's placement 8506 and that
-/// nested occurrence's placement `contained` in the referenced design. The
-/// document placement follows the root component unless `placement_first`.
 fn nested_carrier(
     entity_id: u64,
     placement_first: bool,
@@ -705,11 +662,9 @@ fn a_nested_design_carrier_names_its_placement_and_the_nested_occurrence() {
             (11, 152, 166, 8506, &[][..], ROLE)
         );
         assert_eq!(pose.transform, Some(world));
-        // The carrier is not the external occurrence's own pose.
         assert!(crate::xref::component_path_pose(&bytes, magic).is_none());
         assert!(crate::xref::owned_component_path_pose(&bytes, magic).is_none());
 
-        // Every proper prefix and a trailing byte leave no carrier.
         for length in 0..bytes.len() {
             assert!(
                 crate::xref::contained_component_path_pose(&bytes[..length], magic).is_none(),
@@ -750,10 +705,8 @@ fn a_nested_design_carrier_distinguishes_target_types_and_role_forms() {
     let ordered = crate::xref::contained_component_path_pose(&same_role, magic).unwrap();
     assert_eq!(ordered.contained_record_index, 166);
     assert_eq!(ordered.placement_record_index, 8506);
-    // The component element is not a root component.
     let not_root = replace(ROOT_COMPONENT.as_bytes(), PLACEMENT.as_bytes());
     assert!(crate::xref::contained_component_path_pose(&not_root, magic).is_none());
-    // The document element is neither an untyped nor a placement-typed reference.
     let mut other_local = nested_carrier(11, false, 166, world);
     let at = other_local
         .windows(PLACEMENT.len())
@@ -761,10 +714,8 @@ fn a_nested_design_carrier_distinguishes_target_types_and_role_forms() {
         .unwrap();
     other_local[at..at + ROOT_COMPONENT.len()].copy_from_slice(ROOT_COMPONENT.as_bytes());
     assert!(crate::xref::contained_component_path_pose(&other_local, magic).is_none());
-    // A zero placement target names no record.
     let zero_target = nested_carrier(11, false, 0, world);
     assert!(crate::xref::contained_component_path_pose(&zero_target, magic).is_none());
-    // A matrix that is not a rigid motion is no pose.
     let mut scaled = world;
     scaled[0][0] = 2.0;
     assert!(crate::xref::contained_component_path_pose(
@@ -783,7 +734,6 @@ fn nested_design_carriers_place_an_external_occurrence_off_the_identity() {
         ]
     };
     assert!(crate::xref::contained_poses_match(&reference(poses())));
-    // The parts' world poses put the instance at 200 mm, 40 mm: 195 mm below the owner at 5 mm.
     let (transform, losses, left_identity) = place_reference_stored_at(reference(poses()), 0.0);
     let rows = transform.rows();
     assert!(
@@ -793,11 +743,9 @@ fn nested_design_carriers_place_an_external_occurrence_off_the_identity() {
     assert_eq!(losses, [F3dLossCode::XrefContainedPose.kind()]);
     assert_eq!(left_identity, 1);
 
-    // An instance stored away from the identity is not counted as having left it.
     let (_, _, left_identity) = place_reference_stored_at(reference(poses()), 10.0);
     assert_eq!(left_identity, 0);
 
-    // Carriers that give two poses leave the stored placement.
     let mut disagreeing = poses();
     disagreeing[1] = nested_retained(12, 497, translation(18.0, 4.0, 0.0));
     let (transform, losses, left_identity) = place_reference_stored_at(reference(disagreeing), 0.0);
@@ -805,7 +753,6 @@ fn nested_design_carriers_place_an_external_occurrence_off_the_identity() {
     assert_eq!(losses, [F3dLossCode::XrefContainedPoseDisagrees.kind()]);
     assert_eq!(left_identity, 0);
 
-    // A moved matrix no longer matches its retained carrier bytes.
     let mut moved = reference(poses());
     moved.contained_poses[0].transform = Some(translation(24.0, 4.0, 0.0).try_into().unwrap());
     assert!(!crate::xref::contained_poses_match(&moved));
@@ -962,8 +909,6 @@ fn conflicting_contained_carriers_keep_the_child_and_place_the_insertion() {
     );
 }
 
-/// Adds a copy of occurrence `source` as `id`, with its own definition and the
-/// parent of `source`.
 fn repeat_occurrence(ir: &mut cadmpeg_ir::CadIr, parents: &mut Parents, source: usize, id: &str) {
     let mut repeated = ir.model.occurrences[source].clone();
     repeated.id = OccurrenceId::mint(id).unwrap();
@@ -1406,10 +1351,6 @@ fn component_path_chain_requires_the_nested_target_in_a_mixed_reference() {
     assert!(losses.contains(&F3dLossCode::XrefContainedPoseNative.kind()));
 }
 
-/// Four placements of one external document below one local owner share the
-/// member definition. Each placement's contained occurrences sit in the
-/// member instance scope the placement names, so each placement takes its own
-/// pose.
 #[test]
 fn placements_of_one_shared_member_each_take_their_own_contained_pose() {
     const OWNER: &str = "f3d:Design/BulkStream.dat:design-component-occurrence#9222";
@@ -1486,8 +1427,6 @@ fn placements_of_one_shared_member_each_take_their_own_contained_pose() {
         },
     )
     .unwrap();
-    // The part sits 30 mm inside the member and the owner at 5 mm, so a part
-    // pose of x cm gives the placement 10 x - 30 - 5 mm below the owner.
     for placement in 0..4_usize {
         let x = ir.model.occurrences[1 + placement]
             .transform
@@ -1498,12 +1437,6 @@ fn placements_of_one_shared_member_each_take_their_own_contained_pose() {
     }
 }
 
-/// A holder member placed `holders` times, each instance holding one
-/// insertion of a nested member that a top-level occurrence also places. The
-/// nested member's leaf part sits at 7 mm. The holder's carrier stores the
-/// part at (3, 4, 5) cm in the holder's frame. Returns the model, the
-/// holder's reference table with the occurrences that place the holder, and
-/// the member instance scopes.
 fn nested_member_placed_several_times(
     holders: usize,
 ) -> (
@@ -1614,10 +1547,6 @@ fn nested_member_placed_several_times(
     (ir, tables, scopes)
 }
 
-/// Places the holder boundaries of [`nested_member_placed_several_times`] and
-/// checks that each holder instance's part takes the carrier's pose in that
-/// holder's frame, while the top-level placement of the nested member keeps
-/// its part.
 fn assert_each_holder_places_its_nested_part(holders: usize) {
     let (mut ir, tables, scopes) = nested_member_placed_several_times(holders);
     let mut losses = Vec::new();
@@ -1673,16 +1602,11 @@ fn assert_each_holder_places_its_nested_part(holders: usize) {
     );
 }
 
-/// A holder member placed once holds an insertion of a member that a
-/// top-level occurrence also places: the nested member's part sits in the
-/// insertion whose instance scope names it.
 #[test]
 fn a_member_boundary_places_a_nested_member_that_another_occurrence_also_places() {
     assert_each_holder_places_its_nested_part(1);
 }
 
-/// A holder member placed twice: each holder placement places the part of its
-/// own nested member instance in its own frame.
 #[test]
 fn a_member_boundary_places_the_nested_member_in_each_placement_of_its_holder() {
     assert_each_holder_places_its_nested_part(2);
@@ -1762,8 +1686,6 @@ fn legacy_locals_first_contained_and_owned_carriers_place_shared_instances() {
         transform: parsed.transform.map(|m| m.try_into().unwrap()),
     }]);
     let (ir, losses, _) = placed_reference(ref0, 10.0);
-    // Owner sits at x = +5 mm; child 496 is at +30 mm local, world pose has Rz(+90 deg) and T = (-135.798, 5.0, -278.0) mm.
-    // Instance world T = (-135.798, 5.0 - 30.0, -278.0) = (-135.798, -25.0, -278.0); relative to owner at x = 5: (-140.798, -25.0, -278.0).
     let placed_rows = ir.model.occurrences[3].transform.unwrap().rows();
     assert!((placed_rows[0][3] + 140.798).abs() < 1e-6);
     assert!((placed_rows[1][3] + 25.0).abs() < 1e-6);

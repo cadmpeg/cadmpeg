@@ -23,9 +23,6 @@ fn feature_id(key: &str) -> FeatureId {
     FeatureId::mint(format!("inventor:design:feature#{key}")).expect("feature id")
 }
 
-/// A feature that stays native states its step's class as the option
-/// `inventor:step_effect` exactly when the reader classified the step; a
-/// feature whose step is not classified carries no option.
 #[test]
 fn native_features_state_the_class_of_a_classified_step() {
     let keys = [
@@ -65,8 +62,6 @@ fn native_features_state_the_class_of_a_classified_step() {
     };
     let mut effects = BTreeMap::new();
     effects.insert(native_ref(keys[0]), StepEffect::ChangesSolid);
-    // keys[1] and keys[2] have no entry: the reader did not classify their
-    // steps.
 
     project(&ctx, &mut ir, &effects).expect("step effects");
 

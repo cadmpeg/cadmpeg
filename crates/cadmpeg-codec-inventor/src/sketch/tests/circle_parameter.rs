@@ -6,18 +6,11 @@ use super::projection;
 use crate::test_support::located;
 
 use super::*;
-/// The sketch record ordinal of the square fixture.
 const SKETCH_ORDINAL: u32 = 2;
-/// The sketch reference that entity records of the square fixture store.
 const SKETCH_REFERENCE: u32 = 3;
-/// The ordinal of the circle that the fixture adds.
 const CIRCLE_ORDINAL: u32 = 11;
-/// The ordinal of the circle parameter that the fixture adds.
 const PARAMETER_ORDINAL: u32 = 12;
 
-/// A circle parameter body after a constraint header with the parameter
-/// reference `parameter`: `state:u32`, the entity reference, and four u32
-/// values.
 fn parameter_bytes(parameter: u32, entity: u32) -> Vec<u8> {
     let mut bytes = constraint_header(PARAMETER_ORDINAL, parameter);
     bytes.extend_from_slice(&0u32.to_le_bytes());
@@ -34,8 +27,6 @@ fn parameter(bytes: &[u8]) -> PmDcSketchConstraint {
     located(parsed, CIRCLE_PARAMETER_TYPE, PARAMETER_ORDINAL)
 }
 
-/// The square fixture with a full circle of record `CIRCLE_ORDINAL`, in sketch
-/// `circle_sketch`, and a sketch that lists the circle and the constraint.
 fn inventory_with(circle_sketch: u32, constraint: PmDcSketchConstraint) -> SketchInventory {
     let (mut inventory, _) = closed_square_inventory();
     let circle = parse(
@@ -103,7 +94,6 @@ fn a_circle_parameter_is_reported_with_its_own_loss() {
 
 #[test]
 fn a_circle_parameter_of_a_line_keeps_the_sketch_open() {
-    // Ordinal 7 is the first square side.
     let constraint = parameter(&parameter_bytes(0x8000_0020, 8));
     let inventory = inventory_with(SKETCH_REFERENCE, constraint);
     assert!(circle_parameter::admitted_keys(&inventory).is_empty());
@@ -148,7 +138,6 @@ fn a_circle_parameter_with_a_constraint_map_keeps_the_sketch_open() {
     let mut bytes = content(PARAMETER_ORDINAL);
     bytes.extend_from_slice(&(-1i32).to_le_bytes());
     bytes.extend_from_slice(&0x8000_000cu32.to_le_bytes());
-    // A scalar map of one entry, then an empty reference map.
     bytes.extend_from_slice(&6u16.to_le_bytes());
     bytes.extend_from_slice(&0x3000u16.to_le_bytes());
     bytes.extend_from_slice(&1u32.to_le_bytes());

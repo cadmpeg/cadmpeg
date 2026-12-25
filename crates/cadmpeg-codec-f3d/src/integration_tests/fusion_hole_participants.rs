@@ -8,7 +8,6 @@ use crate::test_support::design_facts::{
     feature, operation, pick_records, resolved_bodies, rows, wire,
 };
 
-/// The owner that the record `id` of the geometry list `list` names in `field`.
 fn owner<'a>(ir: &'a Value, list: &str, id: &Value, field: &str) -> &'a Value {
     let record = rows(&ir["geometry"][list])
         .iter()
@@ -17,7 +16,6 @@ fn owner<'a>(ir: &'a Value, list: &str, id: &Value, field: &str) -> &'a Value {
     &record[field]
 }
 
-/// The count of the faces of `body` in the final model.
 fn face_count(ir: &Value, body: &str) -> usize {
     rows(&ir["geometry"]["faces"])
         .iter()
@@ -30,8 +28,6 @@ fn face_count(ir: &Value, body: &str) -> usize {
 
 #[test]
 fn a_role_0x8_group_names_the_chosen_bodies_of_a_hole() {
-    // Fusion: participantBodies = [P1, P2, P3]. The hole goes through P1 (7
-    // faces), ends in P2 (8 faces), and does not reach the box P3 (6 faces).
     let result = super::corpus_decode(include_bytes!(
         "../../../../corpus/f3d/hole_participants_edited.f3d"
     ));

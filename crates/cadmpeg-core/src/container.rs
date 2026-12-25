@@ -165,7 +165,6 @@ pub enum VerbatimSize {
 #[serde(try_from = "u64", into = "u64")]
 pub struct AllocatedLen(usize);
 
-/// Rejection for a declared length no allocation can reach.
 const LENGTH_OVER_ALLOCATION: &str = "declared length exceeds the largest live allocation";
 
 impl AllocatedLen {
@@ -211,12 +210,7 @@ impl From<&str> for AllocatedLen {
     }
 }
 
-/// The widening in [`FramedSpan::from_parts`] is exact on this target, so a
-/// payload length reaches the span unchanged.
 const _: () = assert!(usize::BITS <= 64);
-/// A live allocation is at most `isize::MAX` bytes and a framing at most
-/// `u32::MAX`, so their sum is inside `u64`. This is what justifies the
-/// unchecked `+` in [`FramedSpan::stored`], and it justifies nothing else.
 const _: () = assert!(isize::BITS <= 64);
 
 /// A verbatim payload inside a strictly larger stored span.
@@ -991,6 +985,5 @@ mod tests {
     }
 }
 
-// Each optional key below names itself in whatever it refuses.
 crate::named_optional_field!(deserialize_stored, u64, "stored");
 crate::named_optional_field!(deserialize_expanded, u64, "expanded");

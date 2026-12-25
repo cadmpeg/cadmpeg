@@ -9,19 +9,13 @@ use super::{
 };
 use cadmpeg_ir::math::array::cross;
 
-/// Welded, non-degenerate triangles. Half-edge `3 * t + k` runs from corner
-/// `k` of triangle `t` to corner `(k + 1) % 3`.
 pub(super) struct Mesh {
     pub(super) pos: Vec<V3>,
     pub(super) tris: Vec<[u32; 3]>,
-    /// Optional group number aligned with `tris`. Empty when ungrouped.
     pub(super) groups: Vec<u32>,
     /// Unit normal per triangle (right-hand rule).
     pub(super) normal: Vec<V3>,
     pub(super) area: Vec<f64>,
-    /// Smallest admissible dot product between a region normal and this
-    /// triangle's normal. Thin triangles get a looser bound because their
-    /// computed normal is poorly conditioned.
     pub(super) min_cos: Vec<f64>,
     pub(super) dropped: usize,
     pub(super) signed_volume: f64,
@@ -62,8 +56,6 @@ impl Mesh {
         Ok(mesh)
     }
 
-    /// Append triangle `ids` unless it is degenerate: a repeated or missing
-    /// vertex, or an area below `min_area` (a zero area is always degenerate).
     fn push(&mut self, ids: [u32; 3], min_area: f64) -> Result<bool, MeshBrepError> {
         let [a, b, c] = ids;
         if a == b || b == c || a == c || a == NONE || b == NONE || c == NONE {
@@ -101,10 +93,6 @@ impl Mesh {
         Ok(true)
     }
 
-    /// Replace the triangles in place while keeping `self.pos` without copying.
-    /// When `groups` is `Some`, keeps the group of each surviving triangle.
-    /// Only triangles with a repeated vertex or zero area are dropped. Returns
-    /// whether any triangle was dropped.
     pub(super) fn replace_triangles(
         &mut self,
         tris: &[[u32; 3]],
@@ -136,18 +124,15 @@ impl Mesh {
         Ok(dropped_any)
     }
 
-    /// Start vertex of half-edge `he`.
     pub(super) fn from(&self, he: usize) -> Result<u32, MeshBrepError> {
         corner(self.tris.slot(he / 3)?, he % 3)
     }
 
-    /// End vertex of half-edge `he`.
     pub(super) fn to(&self, he: usize) -> Result<u32, MeshBrepError> {
         corner(self.tris.slot(he / 3)?, (he % 3 + 1) % 3)
     }
 }
 
-/// Next half-edge around the same triangle.
 pub(super) const fn next_in_triangle(he: usize) -> usize {
     3 * (he / 3) + (he % 3 + 1) % 3
 }

@@ -17,28 +17,18 @@ use cadmpeg_ir::units::FinitePoint3;
 use super::decode::E5Carriers;
 use super::graph::{E5Body, E5Face, E5Graph, E5Rosters, E5Topology};
 
-/// Largest distance between a lifted vertex and the coordinate it accounts for.
 const RESULT_VERTEX_TOLERANCE: f64 = 2.0e-3;
 
-/// The result bodies of one stream.
 #[derive(Default)]
 pub(super) struct E5Selection {
-    /// The resolved result graph.
     pub(super) topology: Option<E5Topology>,
-    /// Stored vertex positions in `vertex_refs` order, when counted tables
-    /// select more than the record evidence does.
     pub(super) points: Option<Vec<FinitePoint3>>,
-    /// No stored coordinates select the roster among the longest ones.
     pub(super) stage_tie: bool,
-    /// Faces of the result whose records do not resolve.
     pub(super) unread_faces: Vec<u32>,
     pub(super) unread_results: UnreadResults,
-    /// The transferred roster accounts for no stored table, and other rosters
-    /// account for every table.
     pub(super) unstored_body: bool,
 }
 
-/// The stored result populations that the result does not account for.
 pub(super) enum UnreadResults {
     /// The vertices of the result that the record evidence selects decide.
     Tables(StoredResults),
@@ -53,8 +43,6 @@ impl Default for UnreadResults {
 }
 
 impl UnreadResults {
-    /// For a result that the record evidence selects. `unread` counts the
-    /// display meshes that select no roster.
     fn of_records(stored: StoredResults, unread: usize) -> Self {
         if stored.exact {
             Self::Tables(stored)
@@ -63,7 +51,6 @@ impl UnreadResults {
         }
     }
 
-    /// The number of populations, for a result with `vertices`.
     pub(super) fn count(&self, vertices: &[FinitePoint3]) -> usize {
         match self {
             Self::Tables(stored) => stored.unaccounted(vertices),
@@ -72,13 +59,11 @@ impl UnreadResults {
     }
 }
 
-/// One roster resolved alone, with its vertex positions in `vertex_refs` order.
 struct Lifted {
     topology: E5Topology,
     points: Option<Vec<Point3>>,
 }
 
-/// How the lifted vertices of one roster meet the stored positions.
 #[derive(Debug, PartialEq, Eq)]
 enum Placement {
     /// The roster has no lifted vertices.
@@ -114,7 +99,6 @@ impl Lifter<'_, '_> {
 }
 
 impl E5Selection {
-    /// The faces of `bodies` that resolve.
     fn of(graph: &E5Graph<'_>, bodies: Vec<E5Body>) -> Self {
         let resolved = graph.resolve_readable(bodies);
         let (topology, unread_faces) = resolved.unzip();
@@ -126,8 +110,6 @@ impl E5Selection {
     }
 }
 
-/// Whether two rosters store one result: equal records, or face by face one
-/// carrier, one root sense, and loops through the same vertices.
 fn same_result(graph: &E5Graph<'_>, left: &Lifted, right: &Lifted) -> bool {
     if graph.same_shape(&left.topology, &right.topology) {
         return true;
@@ -165,7 +147,6 @@ fn same_result(graph: &E5Graph<'_>, left: &Lifted, right: &Lifted) -> bool {
         })
 }
 
-/// The faces of one roster, and the vertex positions of their loops.
 struct PlacedFaces<'a> {
     topology: &'a E5Topology,
     faces: HashMap<u32, &'a E5Face>,
@@ -203,7 +184,6 @@ impl<'a> PlacedFaces<'a> {
     }
 }
 
-/// Whether two sets of positions pair off within the selection tolerance.
 fn same_positions(left: &[Point3], right: &[Point3]) -> bool {
     let mut free = right.to_vec();
     left.len() == right.len()
@@ -218,9 +198,6 @@ fn same_positions(left: &[Point3], right: &[Point3]) -> bool {
         })
 }
 
-/// Select the result bodies of `stream`, a record stream of `file`.
-///
-/// `carriers` are the direct carriers of the stream.
 pub(super) fn select(
     ctx: &DecodeContext<'_>,
     stream: &[u8],
@@ -324,8 +301,6 @@ pub(super) fn select(
     })
 }
 
-/// The result by record evidence, one of several equal results, or the last of
-/// the longest rosters.
 fn without_coordinates(
     graph: &E5Graph<'_>,
     rosters: &E5Rosters,
@@ -363,7 +338,6 @@ fn without_coordinates(
     })
 }
 
-/// The stored coordinates of the result populations.
 pub(super) struct StoredResults {
     /// Distinct positions.
     positions: PointGrid<Point3, 3>,
@@ -377,7 +351,6 @@ pub(super) struct StoredResults {
     exact: bool,
 }
 
-/// The rosters that account for the stored results.
 #[derive(Debug, PartialEq, Eq)]
 struct Cover {
     /// Selected rosters in record order.
@@ -388,7 +361,6 @@ struct Cover {
     shorter: bool,
 }
 
-/// Rosters that lift onto the same positions.
 struct Group<'a> {
     positions: &'a [usize],
     rosters: Vec<usize>,
@@ -397,8 +369,6 @@ struct Group<'a> {
 }
 
 impl StoredResults {
-    /// The counted vertex tables, or the compact display meshes of a file that
-    /// stores no table and `meshes` admits them.
     fn read(file: &[u8], meshes: bool) -> Option<Self> {
         let tables = crate::container::counted_vertex_tables(file);
         if !tables.is_empty() {
@@ -452,8 +422,6 @@ impl StoredResults {
             .map(|(class, _)| class)
     }
 
-    /// How many populations have a row without a vertex. A population with a
-    /// vertex for each row uses these vertices up, the shortest one first.
     fn unaccounted(&self, vertices: &[FinitePoint3]) -> usize {
         let mut free = vec![0usize; self.multiplicity.len()];
         for vertex in vertices {
@@ -497,14 +465,6 @@ impl StoredResults {
         classes.map_or(Placement::Unstored, Placement::Stored)
     }
 
-    /// Select the rosters that account for the stored positions.
-    ///
-    /// `placed[i]` and `faces[i]`, a number of faces, belong to roster `i`. A
-    /// roster with the vertices of one whole table is that result. The other
-    /// populations take the rosters of [`Self::covering`]. A mesh does not
-    /// count its vertices: it takes the roster with the most faces of those on
-    /// the same positions, and no roster shorter than one without lifted
-    /// vertices.
     fn cover(
         &self,
         placed: &[Placement],
@@ -595,12 +555,6 @@ impl StoredResults {
         }
     }
 
-    /// The rosters of `held` that together account for one population.
-    ///
-    /// A roster whose positions a longer roster contains is an earlier stage,
-    /// unless the population repeats those positions. One of several rosters
-    /// with one shape is enough. The rosters account for every row of a table;
-    /// on a mesh they are the longest rosters and share no vertex.
     fn covering(
         &self,
         population: &[usize],
@@ -657,7 +611,6 @@ impl StoredResults {
     }
 }
 
-/// Whether sorted `longer` contains sorted `shorter` with repetitions.
 fn contains_all(longer: &[usize], shorter: &[usize]) -> bool {
     let mut rest = longer.iter();
     shorter

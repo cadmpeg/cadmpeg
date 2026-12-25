@@ -10,8 +10,6 @@ use crate::test_support::sketch_records::{
 
 const F64_MINUS_ONE: [u8; 8] = [0, 0, 0, 0, 0, 0, 0xf0, 0xbf];
 const I32_MINUS_TWO: [u8; 4] = [0xfe, 0xff, 0xff, 0xff];
-/// A +17 code that reads as a distance relation under a layout without
-/// coordinates.
 const DISTANCE_CODE: u32 = 1;
 
 fn point(out: &mut Vec<u8>, u: f64, v: f64) {
@@ -37,8 +35,6 @@ fn curve(out: &mut Vec<u8>, start: u16, end: u16, center: Option<u16>) -> usize 
     at
 }
 
-/// The sketch header, points 0 (the centre), 1 and 2, and the curve list;
-/// with `listed` false, the header is absent and no list is framed.
 fn payload(listed: bool) -> (Vec<u8>, [usize; 3]) {
     let mut out = vec![0; 7];
     if listed {
@@ -88,9 +84,6 @@ fn an_unlisted_arc_record_keeps_the_relation_code_of_its_layout() {
     }
 }
 
-/// Points of kinds `3` and `2` at +13, a point with selector bit 0 set and a
-/// line of kind `2` between the first two, all after 42-byte heads; the line
-/// writes no curve type.
 fn short_payload() -> (Vec<u8>, [usize; 4]) {
     let form = ShorterHead::Bytes42;
     let mut out = vec![0; 7];
@@ -104,10 +97,6 @@ fn short_payload() -> (Vec<u8>, [usize; 4]) {
     (out, [first, second, helper, line])
 }
 
-/// Every point record and every curve record with selector bit 0 clear after
-/// a 42-byte head is a marker, whatever its kind at +13; the point records,
-/// the one with selector bit 0 set among them, are points and the line record
-/// a curve.
 #[test]
 fn records_after_a_short_head_are_markers() {
     let (payload, [first, second, helper, line]) = short_payload();

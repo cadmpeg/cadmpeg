@@ -47,8 +47,6 @@ pub(crate) fn studio_post_branch_references(
             return None;
         }
         at += SUFFIX.len();
-        // The lane ends exactly where the admitted envelope's trailing prefix
-        // starts. Its fixed prefix and suffix cannot float inside other data.
         if origin.checked_add(u64_from_index(at))?.checked_add(10)? != envelope.references()[11].1 {
             return None;
         }

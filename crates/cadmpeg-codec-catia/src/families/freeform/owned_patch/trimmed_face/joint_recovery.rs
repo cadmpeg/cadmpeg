@@ -376,9 +376,6 @@ pub(super) fn primary_spline_join(
         _ => return None,
     };
     let other = 1 - primary;
-    // An indirect station may select the same endpoint of both the full
-    // spline and its mapped interval. Keep that endpoint; do not project an
-    // interior station or replace a second primary station.
     let indirect = sides[other].stations[endpoints[other]];
     if let Some(station) = indirect {
         let side = sides[other];
