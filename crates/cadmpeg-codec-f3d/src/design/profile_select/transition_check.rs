@@ -2,7 +2,8 @@
 //! Compare the regions that a stored transition shows with the rings of the
 //! stored profile.
 
-use super::own_rings::{self, Coincident, Ring};
+use super::own_rings::{self, Coincident};
+use super::stored_rings::{member_selections, Ring};
 use super::{
     native_stream, profile_curve_selection_candidates, DesignOperandRole, DesignParameterScope,
     ScopedExtrudeProfileResolution, SketchCurveSelectionResolution,
@@ -402,14 +403,8 @@ fn of_open_group(
         absent: false,
     };
     let mut selected_rings = Vec::new();
-    for (ordinal, member) in group.members().iter().enumerate() {
-        let Some(member) = selection.profile_curves.iter().find(|curves| {
-            native_stream(&curves.id) == stream
-                && curves.scope_record_index == group.scope_record_index
-                && curves.group_record_index == group.record_index
-                && usize::try_from(curves.group_member_ordinal).ok() == Some(ordinal)
-                && curves.record_index == member.value
-        }) else {
+    for member in member_selections(group, selection.profile_curves) {
+        let Some(member) = member else {
             return Ok(None);
         };
         for group in &member.groups {

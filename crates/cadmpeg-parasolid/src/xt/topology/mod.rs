@@ -14,16 +14,17 @@
 #![deny(clippy::disallowed_methods)]
 
 use cadmpeg_core::decode::View;
-use cadmpeg_ir::ids::BodyId;
+use cadmpeg_ir::geometry::surface_payloads::AxisRevolutionSurfaceConstruction;
+use cadmpeg_ir::ids::{BodyId, CurveId};
 use cadmpeg_ir::index::FastBuildHasher;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::topology::Sense;
-use cadmpeg_ir::units::FinitePoint3;
-use cadmpeg_ir::units::SumSquaresUnitVector3;
+use cadmpeg_ir::units::{FinitePoint3, SumSquaresUnitVector3, UnitVector3};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use crate::pointer;
+use crate::precision::MM_PER_METRE;
 use crate::xmt::{NonNullXmt, XmtTarget};
 use crate::xt::framing::{
     first_schema_declaration, fixed_record_boundary, fixed_record_frames, read_sequence_at,
@@ -880,6 +881,8 @@ pub struct SweptSurface {
     pub section: u32,
     /// Unit sweep direction.
     pub direction: SumSquaresUnitVector3,
+    /// Whether the record states a scale, which the sweep does not apply.
+    pub scale_stated: bool,
     /// Record type-tag offset in the inflated stream.
     pub pos: usize,
 }
@@ -1091,6 +1094,39 @@ impl Graph {
     }
 }
 
+/// Whether `value` is the null real of the format.
+fn is_null_real(value: f64) -> bool {
+    value.to_bits() == crate::xt::driver::MISSING_TOLERANCE.to_bits()
+}
+
+/// Whether the limits of a `SPUN_SURF` select a full revolution: the first
+/// components of `start` and `end`, then `start_param` and `end_param`.
+#[must_use]
+pub fn is_full_revolution(limits: [f64; 4]) -> bool {
+    limits.into_iter().all(is_null_real)
+}
+
+/// The full revolution of `profile` about the unit `axis` through `base`, a
+/// point in metres. `None` where the axis is not a unit vector or the point is
+/// not finite.
+#[must_use]
+pub fn spun_construction(
+    profile: CurveId,
+    base: [f64; 3],
+    axis: [f64; 3],
+) -> Option<AxisRevolutionSurfaceConstruction> {
+    let origin = FinitePoint3::new(Point3::new(
+        base[0] * MM_PER_METRE,
+        base[1] * MM_PER_METRE,
+        base[2] * MM_PER_METRE,
+    ))?;
+    let axis = SumSquaresUnitVector3::new(Vector3::new(axis[0], axis[1], axis[2]))?;
+    let direction = UnitVector3::new(*axis.as_raw())?;
+    Some(AxisRevolutionSurfaceConstruction::from_parts(
+        profile, origin, direction,
+    ))
+}
+
 impl Graph {
     /// Decode validated type-67 swept-surface records.
     pub fn swept_surfaces(&self) -> Vec<SweptSurface> {
@@ -1104,11 +1140,13 @@ impl Graph {
                     direction[1],
                     direction[2],
                 ))?;
-                (section > 1).then_some(())?;
+                let scale = View::f64_be_at(&node.bytes, at + 24)?;
+                (section > 1 && scale.is_finite()).then_some(())?;
                 Some(SweptSurface {
                     xmt: node.xmt(),
                     section,
                     direction,
+                    scale_stated: !is_null_real(scale),
                     pos: node.pos(),
                 })
             })
@@ -1125,7 +1163,6 @@ impl Graph {
                 let profile = pointer::read_at(&node.bytes, &mut at)?;
                 let base = vec3_be_at(&node.bytes, at)?;
                 let axis = vec3_be_at(&node.bytes, at + 24)?;
-                let null = crate::xt::driver::MISSING_TOLERANCE.to_bits();
                 let limits = [
                     View::f64_be_at(&node.bytes, at + 48)?,
                     View::f64_be_at(&node.bytes, at + 72)?,
@@ -1139,7 +1176,7 @@ impl Graph {
                     profile,
                     base,
                     axis,
-                    full_revolution: limits.iter().all(|value| value.to_bits() == null),
+                    full_revolution: is_full_revolution(limits),
                     pos: node.pos(),
                 })
             })

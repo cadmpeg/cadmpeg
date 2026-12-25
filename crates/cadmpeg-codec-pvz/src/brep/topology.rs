@@ -40,7 +40,6 @@ const SIDE_DECISION: f64 = 0.1;
 pub(crate) const MAX_TOPOLOGY_WORK: usize = 1 << 24;
 const TOPOLOGY_WORK_PER_RECORD: usize = 1 << 10;
 const PARTNER_FRACTIONS: [f64; 3] = [0.25, 0.5, 0.75];
-const PARTNER_COINCIDENCE_WORK: usize = 2 * PARTNER_FRACTIONS.len() * NEAREST_POINT_WORK;
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct LoopTopology {
@@ -414,7 +413,10 @@ fn coincident_partners(
             let gap = if matched <= ENDPOINT_TOLERANCE {
                 matched
             } else {
-                if !budget.charge_by(PARTNER_COINCIDENCE_WORK) {
+                // The searches from the samples of both curves.
+                let charged = usize::try_from(NEAREST_POINT_WORK)
+                    .is_ok_and(|search| budget.charge_by(2 * PARTNER_FRACTIONS.len() * search));
+                if !charged {
                     break 'edges;
                 }
                 let Some(gap) = coincidence_gap(model, (*edge, shape), (*other, other_shape))
