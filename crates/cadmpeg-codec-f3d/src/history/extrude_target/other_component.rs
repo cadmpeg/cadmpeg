@@ -19,7 +19,7 @@ use crate::history::body_closures::stable_ref;
 use crate::history::brep_source::historical_brep_source;
 use crate::history::combine_tools::component_of_context;
 use crate::history::face_operand_history::bind_historical_recipe_reference_candidates;
-use crate::history::face_recipe::own_name::named_faces;
+use crate::history::face_recipe::own_name::{faces_with_full_name, named_faces};
 use crate::history::face_recipe::{FaceRecipeIndex, MAX_FACE_RECIPE_MATCH_WORK};
 use crate::history::face_resolution::effective_faces;
 use crate::history::face_selections::extrude_selection_state;
@@ -226,8 +226,16 @@ impl Inputs<'_> {
         let named = named_faces(&named_operand, &topology);
         let placement = places.target.place.placement_in(&places.own.place);
         let caps = self.caps(extrusion);
+        // The names stand in front of the nodes, so they read where the nodes
+        // do not.
+        let fully_named = if named.is_empty() && !places.same_component() {
+            let work = WorkBudget::new(MAX_FACE_RECIPE_MATCH_WORK);
+            faces_with_full_name(&named_operand, &topology, &work).unwrap_or_default()
+        } else {
+            BTreeSet::new()
+        };
         let candidates = if named.is_empty() {
-            withdrawn.into_iter().collect()
+            fully_named.iter().copied().chain(withdrawn).collect()
         } else {
             named.clone()
         };
@@ -242,17 +250,17 @@ impl Inputs<'_> {
             let target = moved((plane.origin, normal), placement)?;
             Some(self.ends_at(&caps, target, offset))
         };
-        let confirmed = sole(
-            candidates
-                .iter()
-                .copied()
-                .filter(|slot| agrees(*slot).unwrap_or_default()),
-        );
+        let agreeing = candidates
+            .iter()
+            .copied()
+            .filter(|slot| agrees(*slot).unwrap_or_default())
+            .collect::<BTreeSet<_>>();
+        let confirmed = sole(agreeing.iter().copied());
         let recipe_index = std::cell::OnceCell::new();
         let recipes = || recipe_index.get_or_init(|| FaceRecipeIndex::new(&topology));
         let slot = confirmed
             .or_else(|| withdrawn.filter(|slot| candidates.contains(slot)))
-            .or_else(|| sole(named.iter().copied()))
+            .or_else(|| sole(named.iter().chain(&fully_named).copied()))
             .or_else(|| {
                 let work = WorkBudget::new(MAX_FACE_RECIPE_MATCH_WORK);
                 recipes()
@@ -260,13 +268,18 @@ impl Inputs<'_> {
                     .ok()?
             })
             .or_else(|| {
-                if !places.same_component() {
-                    return None;
-                }
                 let work = WorkBudget::new(MAX_FACE_RECIPE_MATCH_WORK);
-                let closest = recipes()
-                    .closest_named_faces(&named_operand, &named, &work)
+                let equal = if agreeing.is_empty() {
+                    &named
+                } else {
+                    &agreeing
+                };
+                let mut closest = recipes()
+                    .closest_named_faces(&named_operand, equal, &work)
                     .ok()?;
+                if closest.is_empty() {
+                    closest.extend(&agreeing);
+                }
                 let tolerances = (self.linear_tolerance, self.angular_tolerance);
                 equal_target(&closest, &BTreeSet::new(), &topology, tolerances)
             })
