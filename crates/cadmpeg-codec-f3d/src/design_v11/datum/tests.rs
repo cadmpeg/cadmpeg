@@ -53,6 +53,7 @@ fn codes(losses: &[LossNote]) -> Vec<&str> {
 }
 
 mod compact_angle_plane;
+mod one_selection_work_plane;
 mod path_work_plane;
 mod sketch_points;
 mod work_point_origin_plane;

@@ -144,18 +144,6 @@ pub(super) fn plane(value: &Frame) -> Option<Construction<kinds::Plane>> {
     })
 }
 
-pub(super) fn picked(target: PickTarget) -> Picked {
-    Picked {
-        target,
-        context: None,
-        native: None,
-        domain: None,
-        witness: None,
-        resolved: None,
-        resolution: None,
-    }
-}
-
 /// A selection of `picks` at the state entering the feature; `None` for a
 /// list that names one target twice.
 pub(super) fn selection<O: MemberOrder>(picks: Vec<Picked>) -> Option<Selection<O>> {
@@ -163,7 +151,7 @@ pub(super) fn selection<O: MemberOrder>(picks: Vec<Picked>) -> Option<Selection<
 }
 
 pub(super) fn named<O: MemberOrder>(targets: Vec<PickTarget>) -> Option<Selection<O>> {
-    selection(targets.into_iter().map(picked).collect())
+    selection(targets.into_iter().map(Picked::new).collect())
 }
 
 /// A selection the decoder does not resolve, kept as the source's own text.
@@ -240,7 +228,7 @@ fn body_targets(record: &Value, bodies: &std::collections::BTreeMap<String, u64>
         let Some(id) = bodies.get(name) else {
             return Targets::unread(Anchor::Input);
         };
-        picks.push(picked(PickTarget::FeatureResult(feature_id(
+        picks.push(Picked::new(PickTarget::FeatureResult(feature_id(
             &id.to_string(),
         ))));
     }

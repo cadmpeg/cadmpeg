@@ -6448,7 +6448,7 @@ pub(super) fn region_containing_points(
     } = &*layout;
     let mut projected = Vec::new();
     for point in points {
-        let projected_point = project_to_sketch(sketch, *point);
+        let projected_point = sketch.frame.project(*point);
         projected.push(projected_point);
     }
     let mut incidences = Vec::new();
@@ -8257,17 +8257,6 @@ fn historical_vertex_positions(
                 .find(|point| point.point == binding.carrier)
                 .map(|point| point.position)
         })
-}
-
-pub(super) fn project_to_sketch(sketch: &crate::design::sketches::Sketch, point: Point3) -> Point2 {
-    let crate::design::sketches::SketchFrame {
-        origin,
-        normal,
-        u_axis,
-    } = sketch.frame;
-    let offset = point.vector_from(origin.get());
-    let v_axis = normal.cross(u_axis.get());
-    Point2::new(offset.dot(u_axis.get()), offset.dot(v_axis))
 }
 
 /// Whether `point` lies within `tolerance` of the bounded curve of `geometry`.

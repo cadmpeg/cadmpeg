@@ -994,14 +994,14 @@ mod tests {
 
     use cadmpeg_ir::design::feature::FeatureOperation;
     use cadmpeg_ir::design::options::Boolean;
-    use cadmpeg_ir::design::selection::{BoundaryUse, PickTarget, SketchRegion};
+    use cadmpeg_ir::design::selection::{BoundaryUse, PickTarget, Picked, SketchRegion};
     use cadmpeg_ir::units::UnitVector3;
     use cadmpeg_test_support::design::{
         cube, feature_id, frame, line, polygon, push_extrusion, push_sketch, sketch_id,
     };
 
     use super::super::profile_check::Difference;
-    use super::super::sketch::{pick, selection};
+    use super::super::sketch::selection;
     use super::Sketches;
     use crate::loss::SldprtLossCode;
 
@@ -1063,7 +1063,7 @@ mod tests {
         let FeatureOperation::Extrude(extrude) = &mut boss.definition.operation else {
             panic!("an extrusion");
         };
-        extrude.profile = selection(vec![pick(PickTarget::SketchRegion {
+        extrude.profile = selection(vec![Picked::new(PickTarget::SketchRegion {
             sketch: sketch_id("Profile"),
             region: SketchRegion {
                 outer: square,

@@ -98,50 +98,24 @@ pub(crate) fn read(
             None => spatial_profile_curves(&extrusion.profile, sources.spatial_sketches)
                 .map(StagedProfile::Ready),
         };
-        let face_pick = match planar {
-            Some(PlanarProfileRef::HistoricalFaces {
-                state_id,
-                slots,
-                native,
-            }) if native.len() == 1 => Some((
-                native[0].as_str(),
-                *state_id,
-                slots.as_slice(),
-                extrusion.inferred,
-            )),
-            _ => None,
-        };
         staged.push((
             extrusion.scope,
             prof,
             (None, None),
             extrusion.inferred,
-            face_pick,
+            face_pick(planar),
         ));
     }
     for revolution in revolutions {
         let planar = revolution.profile.as_ref();
         let prof =
             planar.and_then(|planar| profile_staged(planar, sources, &sketches, &mut pending));
-        let face_pick = match planar {
-            Some(PlanarProfileRef::HistoricalFaces {
-                state_id,
-                slots,
-                native,
-            }) if native.len() == 1 => Some((
-                native[0].as_str(),
-                *state_id,
-                slots.as_slice(),
-                revolution.inferred,
-            )),
-            _ => None,
-        };
         staged.push((
             revolution.scope,
             prof,
             (revolution.axis.clone(), revolution.axis_sense),
             revolution.inferred,
-            face_pick,
+            face_pick(planar),
         ));
     }
     let resolve = |index: usize| {
@@ -173,7 +147,7 @@ pub(crate) fn read(
             inferred,
         };
         selected.scope(scope, selection);
-        if let Some((group, state_id, slots, inferred)) = face_pick {
+        if let Some((group, state_id, slots)) = face_pick {
             selected.faces(sources, group, state_id, slots, inferred);
         }
     }
@@ -190,6 +164,23 @@ pub(crate) fn read(
         }
     }
     selected
+}
+
+/// The group, the state and the face slots of a profile that is the faces of
+/// one group in a stored state.
+fn face_pick(profile: Option<&PlanarProfileRef>) -> Option<(&str, i64, &[i64])> {
+    let Some(PlanarProfileRef::HistoricalFaces {
+        state_id,
+        slots,
+        native,
+    }) = profile
+    else {
+        return None;
+    };
+    let [group] = native.as_slice() else {
+        return None;
+    };
+    Some((group, *state_id, slots.as_slice()))
 }
 
 impl Selected {
@@ -393,14 +384,11 @@ impl OperandSources<'_> {
         stream: &str,
         operand: &DesignSketchProfileOperand,
     ) -> Option<DesignProfileRegions> {
-        let mut placements = self.placements.iter().filter(|placement| {
-            native_stream(&placement.id) == Some(stream)
-                && placement.entity_id.suffix() == operand.entity_id.suffix()
-        });
-        let id = crate::record_ids::neutral_sketch_id(placements.next()?);
-        if placements.next().is_some() {
-            return None;
-        }
+        let id = crate::record_ids::neutral_sketch_id(DesignSketchPlacement::sole_of_suffix(
+            self.placements,
+            stream,
+            operand.entity_id.suffix(),
+        )?);
         let sketch = self.sketches.iter().find(|sketch| sketch.id == id)?;
         let loops = stated_regions(
             stream,

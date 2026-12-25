@@ -1,6 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Owners named by `srf_array` rows through `topol_ref_data`.
 
+use std::collections::{BTreeSet, HashMap};
+use std::ops::ControlFlow;
+
+use cadmpeg_core::decode::unique_index;
+use cadmpeg_core::graph::follow;
+
 use crate::psb::exactly_one_match;
 use crate::psb::token;
 
@@ -170,63 +176,34 @@ fn named_identifier_value(record: &[u8], label: &[u8]) -> Option<u32> {
 /// Visible rows are resolved first; an active-datum row is followed only when
 /// its identifier is absent from the visible rows, and it is traversed without
 /// being reported. A complete chain must end on a visible row.
-pub(crate) fn quilt_geometry_ids(
+pub(crate) fn quilt_geometry_ids<'a>(
     roots: &[u32],
-    surface_rows: &[SurfaceRow],
-    active_datum_rows: &[SurfaceRow],
-) -> std::collections::BTreeSet<u32> {
-    fn counts(rows: &[SurfaceRow]) -> std::collections::BTreeMap<u32, usize> {
-        let mut counts = std::collections::BTreeMap::<u32, usize>::new();
-        for row in rows {
-            *counts.entry(row.id).or_default() += 1;
-        }
-        counts
-    }
-    fn unique<'a>(
-        rows: &'a [SurfaceRow],
-        counts: &std::collections::BTreeMap<u32, usize>,
-    ) -> std::collections::BTreeMap<u32, &'a SurfaceRow> {
-        rows.iter()
-            .filter(|row| counts.get(&row.id) == Some(&1))
-            .map(|row| (row.id, row))
-            .collect()
-    }
-    let surface_counts = counts(surface_rows);
-    let active_datum_counts = counts(active_datum_rows);
-    let unique_surface = unique(surface_rows, &surface_counts);
-    let unique_active_datum = unique(active_datum_rows, &active_datum_counts);
-    let mut ids = std::collections::BTreeSet::new();
+    surface_rows: &'a [SurfaceRow],
+    active_datum_rows: &'a [SurfaceRow],
+) -> BTreeSet<u32> {
+    let by_id = |rows: &'a [SurfaceRow]| unique_index(rows.iter().map(|row| (row.id, row)));
+    let visible = by_id(surface_rows);
+    let datums = by_id(active_datum_rows);
+    // The rows of the complete chains have an answer.
+    let mut complete = HashMap::new();
     for root in roots {
-        let mut chain = Vec::new();
-        let mut seen = std::collections::BTreeSet::new();
-        let mut next = *root;
-        let mut complete = false;
-        while next != 0 {
-            if !seen.insert(next) {
-                break;
-            }
-            if let Some(count) = surface_counts.get(&next) {
-                if *count != 1 {
-                    break;
-                }
-                let row = unique_surface[&next];
-                chain.push(next);
-                next = row.next_surface;
-                if next == 0 {
-                    complete = true;
-                }
-                continue;
-            }
-            let Some(row) = unique_active_datum.get(&next) else {
-                break;
+        follow(*root, &mut complete, |id| {
+            let (row, ends) = match visible.get(&id) {
+                Some(row) => (*row, true),
+                None => (datums.get(&id).copied().flatten(), false),
             };
-            next = row.next_surface;
-        }
-        if complete {
-            ids.extend(chain);
-        }
+            match row {
+                Some(row) if row.next_surface != 0 => ControlFlow::Continue(row.next_surface),
+                Some(_) if ends => ControlFlow::Break(Some(())),
+                _ => ControlFlow::Break(None),
+            }
+        });
     }
-    ids
+    complete
+        .into_iter()
+        .filter(|(id, ends)| ends.is_some() && visible.contains_key(id))
+        .map(|(id, _)| id)
+        .collect()
 }
 
 /// `list_id`: a compact integer, a three-byte `f5 <XX> <YY>` identifier, or
