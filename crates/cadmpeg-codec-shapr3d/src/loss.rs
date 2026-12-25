@@ -12,12 +12,27 @@ pub(crate) enum Shapr3dLossCode {
     MetadataUnreadable,
     WorkspaceUnreadable,
     WorkspaceScanCapped,
-    BodiesPending,
+    BodyUnreadable,
+    BodyPartial,
+    BodyDeltaUnverified,
+    BodyChunkIncomplete,
+    BodyRevisionUncommitted,
+    BodyTransformUnreadable,
+    BodySourceUnsupported,
     HistoryNodeDamaged,
     HistoryStepNative,
     HistoryTreeIncomplete,
     HistoryVariablesPending,
-    SketchesPending,
+    SketchRowUnreadable,
+    SketchCurveUnsupported,
+    SketchCurveUnverified,
+    SketchCurveMissingRef,
+    SketchPeriodicUnrolled,
+    SketchConstraintNative,
+    SketchVisibilityNotTransferred,
+    SketchAuxTablesPending,
+    SketchLegacyConstraintsPending,
+    SketchScanCapped,
 }
 }
 
@@ -35,7 +50,23 @@ impl Shapr3dLossCode {
                 ("workspace.unreadable", LossTaxonomy::MissingGeometryStream)
             }
             Self::WorkspaceScanCapped => ("workspace.scan-capped", LossTaxonomy::DecodeDiagnostic),
-            Self::BodiesPending => ("body.decode-pending", LossTaxonomy::GeometryNotTransferred),
+            Self::BodyUnreadable => ("body.unreadable", LossTaxonomy::MissingGeometryStream),
+            Self::BodyPartial => ("body.partial", LossTaxonomy::GeometryNotTransferred),
+            Self::BodyDeltaUnverified => ("body.delta-unverified", LossTaxonomy::DecodeDiagnostic),
+            Self::BodyChunkIncomplete => {
+                ("body.chunk-incomplete", LossTaxonomy::MissingGeometryStream)
+            }
+            Self::BodyRevisionUncommitted => {
+                ("body.revision-uncommitted", LossTaxonomy::DecodeDiagnostic)
+            }
+            Self::BodyTransformUnreadable => (
+                "body.transform-unreadable",
+                LossTaxonomy::BodyTransformNotApplied,
+            ),
+            Self::BodySourceUnsupported => (
+                "body.source-unsupported",
+                LossTaxonomy::GeometryNotTransferred,
+            ),
             Self::HistoryNodeDamaged => ("history.node-damaged", LossTaxonomy::DecodeDiagnostic),
             Self::HistoryStepNative => {
                 ("history.step-native", LossTaxonomy::FeatureHistoryRetained)
@@ -47,10 +78,40 @@ impl Shapr3dLossCode {
                 "history.variables-pending",
                 LossTaxonomy::FeatureHistoryRetained,
             ),
-            Self::SketchesPending => (
-                "sketch.decode-pending",
+            Self::SketchRowUnreadable => ("sketch.row-unreadable", LossTaxonomy::DecodeDiagnostic),
+            Self::SketchCurveUnsupported => (
+                "sketch.curve-unsupported",
                 LossTaxonomy::FeatureHistoryRetained,
             ),
+            Self::SketchCurveUnverified => (
+                "sketch.curve-unverified",
+                LossTaxonomy::FeatureHistoryRetained,
+            ),
+            Self::SketchCurveMissingRef => (
+                "sketch.curve-missing-ref",
+                LossTaxonomy::FeatureHistoryRetained,
+            ),
+            Self::SketchPeriodicUnrolled => (
+                "sketch.periodic-unroll-assumed",
+                LossTaxonomy::NoncanonicalSourceSyntax,
+            ),
+            Self::SketchConstraintNative => (
+                "sketch.constraint-native",
+                LossTaxonomy::FeatureHistoryRetained,
+            ),
+            Self::SketchVisibilityNotTransferred => (
+                "sketch.visibility-not-transferred",
+                LossTaxonomy::MetadataNotTransferred,
+            ),
+            Self::SketchAuxTablesPending => (
+                "sketch.aux-tables-pending",
+                LossTaxonomy::FeatureHistoryRetained,
+            ),
+            Self::SketchLegacyConstraintsPending => (
+                "sketch.legacy-constraints-pending",
+                LossTaxonomy::FeatureHistoryRetained,
+            ),
+            Self::SketchScanCapped => ("sketch.scan-capped", LossTaxonomy::DecodeDiagnostic),
         }
     }
 
@@ -68,11 +129,45 @@ impl Shapr3dLossCode {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use std::collections::BTreeSet;
+
+    use super::Shapr3dLossCode;
 
     #[test]
-    fn pins_history_loss_code_names() {
-        let cases = [
+    fn loss_codes_match_contract() {
+        let expected = [
+            (
+                Shapr3dLossCode::ContainerNoncanonical,
+                "container.noncanonical",
+            ),
+            (Shapr3dLossCode::MetadataUnreadable, "metadata.unreadable"),
+            (Shapr3dLossCode::WorkspaceUnreadable, "workspace.unreadable"),
+            (
+                Shapr3dLossCode::WorkspaceScanCapped,
+                "workspace.scan-capped",
+            ),
+            (Shapr3dLossCode::BodyUnreadable, "body.unreadable"),
+            (Shapr3dLossCode::BodyPartial, "body.partial"),
+            (
+                Shapr3dLossCode::BodyDeltaUnverified,
+                "body.delta-unverified",
+            ),
+            (
+                Shapr3dLossCode::BodyChunkIncomplete,
+                "body.chunk-incomplete",
+            ),
+            (
+                Shapr3dLossCode::BodyRevisionUncommitted,
+                "body.revision-uncommitted",
+            ),
+            (
+                Shapr3dLossCode::BodyTransformUnreadable,
+                "body.transform-unreadable",
+            ),
+            (
+                Shapr3dLossCode::BodySourceUnsupported,
+                "body.source-unsupported",
+            ),
             (Shapr3dLossCode::HistoryNodeDamaged, "history.node-damaged"),
             (Shapr3dLossCode::HistoryStepNative, "history.step-native"),
             (
@@ -83,12 +178,52 @@ mod tests {
                 Shapr3dLossCode::HistoryVariablesPending,
                 "history.variables-pending",
             ),
+            (
+                Shapr3dLossCode::SketchRowUnreadable,
+                "sketch.row-unreadable",
+            ),
+            (
+                Shapr3dLossCode::SketchCurveUnsupported,
+                "sketch.curve-unsupported",
+            ),
+            (
+                Shapr3dLossCode::SketchCurveUnverified,
+                "sketch.curve-unverified",
+            ),
+            (
+                Shapr3dLossCode::SketchCurveMissingRef,
+                "sketch.curve-missing-ref",
+            ),
+            (
+                Shapr3dLossCode::SketchPeriodicUnrolled,
+                "sketch.periodic-unroll-assumed",
+            ),
+            (
+                Shapr3dLossCode::SketchConstraintNative,
+                "sketch.constraint-native",
+            ),
+            (
+                Shapr3dLossCode::SketchVisibilityNotTransferred,
+                "sketch.visibility-not-transferred",
+            ),
+            (
+                Shapr3dLossCode::SketchAuxTablesPending,
+                "sketch.aux-tables-pending",
+            ),
+            (
+                Shapr3dLossCode::SketchLegacyConstraintsPending,
+                "sketch.legacy-constraints-pending",
+            ),
+            (Shapr3dLossCode::SketchScanCapped, "sketch.scan-capped"),
         ];
-        for (code, expected) in cases {
-            let note = code.note("pin");
+        assert_eq!(Shapr3dLossCode::ALL.len(), expected.len());
+        let mut seen = BTreeSet::new();
+        for (variant, text) in expected {
+            let note = variant.note("detail");
             assert_eq!(note.code.namespace(), "shapr3d");
-            assert_eq!(note.code.local_code(), expected);
-            assert!(code.matches(&note));
+            assert_eq!(note.code.local_code(), text);
+            assert!(variant.matches(&note));
+            assert!(seen.insert(text), "duplicate loss code {text}");
         }
     }
 }

@@ -851,7 +851,7 @@ See [`formats/parasolid.md`](formats/parasolid.md#31-transmit-files) (§3.1 and 
 
 ## Shapr3D `.shapr`
 
-**Container and kernel:** ZIP archive holding a `workspace` SQLite 3 database (with Parasolid neutral-binary transmit payloads in `BodyRevisionBlocks`, `BodyRevisionPartitions`, or `Shapes`) and an optional `.metadata` JSON sidecar.
+**Container and kernel:** ZIP archive holding a `workspace` SQLite 3 database (and optional `.metadata` JSON sidecar) or a raw SQLite 3 database in earliest schemas, with Parasolid neutral-binary transmit payloads in `BodyRevisionBlocks`, `BodyRevisionPartitions`, `Shapes`, or `HistoryImportedBodies` / `HistoryImportedPrototypes`.
 
 <!-- generated: dialects shapr3d -->
 
@@ -864,11 +864,13 @@ See [`formats/parasolid.md`](formats/parasolid.md#31-transmit-files) (§3.1 and 
 
 <!-- /generated: dialects shapr3d -->
 
-Content detection, ZIP container inspection, SQLite 3 header validation, `sqlite_master` catalog and `Settings` extraction, and `.metadata` parsing establish L0. Parasolid body partition decoding, parametric history, and sketch decoding remain open.
+Content detection, container inspection, streaming SQLite 3 table reading, `Settings` and `.metadata` extraction, Parasolid B-rep body transfer (through the shared Parasolid driver), and sketch, constraint, and legacy construction geometry decoding are implemented; parametric history and a golden fixture domain for dialect scoring remain open.
 
 ### Read profile
 
-- **Container and workspace metadata (Partial):** Detects `.shapr` archives via the `workspace` SQLite 3 signature, lists container members, parses the SQLite 3 header, `sqlite_master` catalog, `Settings` table (both two- and three-column layouts), and optional `.metadata` sidecar into `SourceMeta` attributes, and charges explicit pending losses (`shapr3d/body.decode-pending`, `shapr3d/sketch.decode-pending`).
+- **Container and workspace metadata:** Detects both ZIP and raw SQLite 3 `.shapr` files, lists container members, parses all SQLite 3 page sizes, overflow chains, DDL defaults, rowid aliases, and `WITHOUT ROWID` tables, extracts `Settings` (two- and three-column layouts) and `.metadata` into `SourceMeta` attributes.
+- **Bodies (Partial):** Transfers Parasolid bodies from `BodyRevisionBlocks` (paired with `BodyRevisionDeltas`), `BodyRevisionPartitions` (filtering `IsDeleted` or `PersistedCalls` / `ModelerEffects` `-1` removals, and skipping metadata-only emptied partitions), `Shapes` (mapping `Hidden` to visibility and stripping zero `user_fields` trailers), and fallback `HistoryImportedBodies` / `HistoryImportedPrototypes` (applying MessagePack transforms converted from meters to millimeters). States a root `ProductDefinition` owning decoded bodies and sketch containers. Emits explicit losses (`shapr3d:body.unreadable`, `shapr3d:body.partial`, `shapr3d:body.delta-unverified`, `shapr3d:body.chunk-incomplete`, `shapr3d:body.revision-uncommitted`, `shapr3d:body.transform-unreadable`, `shapr3d:body.source-unsupported`).
+- **Sketches, constraints, and legacy construction geometry (Partial):** Decodes `SketchControllers` plane frames (meters to millimeters, orthonormalized right-handed), `ConstructionSketches` flags, JSON `SketchCurves` (lines, arcs, circles, polynomial/rational/periodic NURBS with interior control point roles, fit splines, and ellipses), legacy typed curve tables (`SketchLines`, `SketchArcs`, `SketchCircles`, `SketchSplines`, `ConstraintPoints`), `ConstraintPointProperties` coincidence chains and locked points, `StandaloneConstraintPoints` origin references, `Symbols` center points, confirmed `Constraints` families (`2`, `3` aligned, `5`, `6`, `7`, `8`, `12`, `16`, `17`, `21`), and legacy `ConstructionGeometryPlanes` / `ConstructionGeometryLines` datums. Unverified, broken, or unknown constraints stay `SketchRelation::Native` with `shapr3d:sketch.constraint-native`; hidden flags, missing references, auxiliary tables, legacy constraint tables, unsupported curves, unreadable rows, and scan caps emit precise `shapr3d:sketch.*` losses.
 - **Modeling history (Partial):** Reads `HistoryTreeNodes` in JSON and MessagePack encodings in DFS display order, applies `Settings.HistorySuppressedNodes`, decodes variables and expression ASTs as design parameters, lowers `MaterializeSketchPlane`, `Extrude` (including start offset, symmetric per-side span, and to-face target), `MaterializeImportedBodies`, `Delete`, and `Transform`, attributes outputs from cached call records, and retains other operations as `Native` features with typed parameters and explicit loss codes.
 - **Write:** None.
 

@@ -8,14 +8,25 @@ use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::{DecodeBody, Decoded};
 use cadmpeg_ir::document::SourceMeta;
+use cadmpeg_ir::ids::ProductDefinitionId;
+use cadmpeg_ir::products::ExternalDocument;
 use cadmpeg_ir::report::decode::DecodeTransfer;
 use cadmpeg_ir::{CadIr, SourceFidelity};
 
-use crate::container::{self, insert_attribute, WORKSPACE_MEMBER};
+use crate::bodies;
+use crate::container::{self, insert_attribute, OpenedSource, WORKSPACE_MEMBER};
 use crate::dialect;
 use crate::history;
 use crate::loss::Shapr3dLossCode;
-use crate::sqlite::{BodyStorageKind, SqliteDb, WorkspaceSummary};
+use crate::sketch;
+use crate::sqlite::{SqliteDb, WorkspaceSummary};
+
+pub(crate) fn root_definition_id() -> ProductDefinitionId {
+    ProductDefinitionId::compose(
+        &cadmpeg_ir::identity_namespace!("shapr3d", "model", "product-definition"),
+        cadmpeg_ir::identity_key!("root"),
+    )
+}
 
 pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded, CodecError> {
     let opened = container::open(ctx, root)?;
@@ -61,33 +72,79 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
         }
     }
 
-    let mut body = DecodeBody::new(DecodeTransfer::at(ctx.depth(), false));
     let mut ir = CadIr::empty();
+    let mut source_fidelity = SourceFidelity::for_root(root);
+    let mut model_transferred = false;
+    let mut holds_design = false;
 
     if !ctx.container_only() {
-        let workspace_summary =
-            open_and_read_workspace(ctx, &opened.snapshot, &mut ir, &mut body, &mut losses)?;
-        if let Some(summary) = workspace_summary {
-            record_workspace_metadata(&summary, &mut attributes, &mut declared);
-            if summary.scan_capped {
-                losses.push(Shapr3dLossCode::WorkspaceScanCapped.note(
-                    "SQLite catalog or table scan reached its work bound; metadata may be incomplete",
-                ));
-            }
-            if summary.body_storage != BodyStorageKind::None {
-                losses.push(Shapr3dLossCode::BodiesPending.note(format!(
-                    "Shapr3D Parasolid body decoding ({}) is pending",
-                    summary.body_storage.as_str()
-                )));
-            }
-            if summary.has_sketch_tables {
-                if ctx.depth().scope().holds(ArenaClass::Design) {
-                    losses.push(
-                        Shapr3dLossCode::SketchesPending
-                            .note("Shapr3D sketch and constraint decoding is pending"),
-                    );
-                } else {
-                    body.source_holds(ArenaClass::Design);
+        let workspace = match &opened.source {
+            OpenedSource::Zip(snapshot) => open_workspace(ctx, snapshot, &mut losses)?,
+            OpenedSource::RawSqlite(view) => Some(*view),
+        };
+        if let Some(workspace) = workspace {
+            match SqliteDb::open(workspace, ctx)
+                .and_then(|db| db.summarize().map(|summary| (db, summary)))
+            {
+                Ok((db, summary)) => {
+                    record_workspace_metadata(&summary, &mut attributes, &mut declared);
+                    let mut scan_capped = summary.scan_capped;
+                    if ctx.depth().scope().holds(ArenaClass::Model) {
+                        let outcome = bodies::decode_bodies(
+                            ctx,
+                            &db,
+                            &mut ir,
+                            &mut source_fidelity,
+                            &mut losses,
+                        )?;
+                        model_transferred = outcome.transferred;
+                        scan_capped |= outcome.scan_capped;
+                    }
+                    if model_transferred {
+                        if let Some(root) = ir.state_root_definition(
+                            ctx,
+                            root_definition_id(),
+                            ExternalDocument::default(),
+                        )? {
+                            let root = root.id.clone();
+                            ir.display_unresolved_meshes(&root);
+                        }
+                    }
+                    if scan_capped {
+                        losses.push(Shapr3dLossCode::WorkspaceScanCapped.note(
+                            "SQLite catalog or table scan reached its work bound; output may be incomplete",
+                        ));
+                    }
+                    let has_construction_tables = db.has_table("ConstructionGeometryPlanes")
+                        || db.has_table("ConstructionGeometryLines");
+                    if summary.has_sketch_tables || has_construction_tables {
+                        if ctx.depth().scope().holds(ArenaClass::Design) {
+                            sketch::decode_into(ctx, &db, &mut ir, &mut losses)?;
+                        } else {
+                            holds_design = true;
+                        }
+                    }
+                    if summary.has_history_tables {
+                        if ctx.depth().scope().holds(ArenaClass::Design) {
+                            let loaded =
+                                history::decode_into(&db, &summary.settings, &mut ir, &mut losses)?;
+                            if !loaded {
+                                losses.push(Shapr3dLossCode::HistoryTreeIncomplete.note(
+                                    "workspace carries history tables without a HistoryTreeNodes table",
+                                ));
+                            }
+                        } else {
+                            holds_design = true;
+                        }
+                    }
+                }
+                Err(error @ (CodecError::ResourceLimit(_) | CodecError::Io(_))) => {
+                    return Err(error);
+                }
+                Err(error) => {
+                    losses.push(Shapr3dLossCode::WorkspaceUnreadable.note(format!(
+                        "`workspace` SQLite catalog could not be read: {error}"
+                    )));
                 }
             }
         }
@@ -97,21 +154,23 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
         dialect::layers(declared),
         attributes,
     ));
-    body.losses = losses;
+    let mut final_body = DecodeBody::new(DecodeTransfer::at(ctx.depth(), model_transferred));
+    final_body.losses = losses;
+    if holds_design {
+        final_body.source_holds(ArenaClass::Design);
+    }
     Ok(Decoded {
         ir,
-        body,
-        source_fidelity: SourceFidelity::for_root(root),
+        body: final_body,
+        source_fidelity,
     })
 }
 
-fn open_and_read_workspace(
-    ctx: &DecodeContext<'_>,
-    snapshot: &cadmpeg_container::ArchiveSnapshot<'_>,
-    ir: &mut CadIr,
-    body: &mut DecodeBody,
+fn open_workspace<'a>(
+    ctx: &DecodeContext<'a>,
+    snapshot: &cadmpeg_container::ArchiveSnapshot<'a>,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
-) -> Result<Option<WorkspaceSummary>, CodecError> {
+) -> Result<Option<View<'a>>, CodecError> {
     let Some(entry) = snapshot.entry(WORKSPACE_MEMBER) else {
         return Ok(None);
     };
@@ -122,51 +181,17 @@ fn open_and_read_workspace(
         )));
         return Ok(None);
     }
-    let workspace = match snapshot.open(ctx, WORKSPACE_MEMBER) {
-        Ok(view) => view,
-        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
+    match snapshot.open(ctx, WORKSPACE_MEMBER) {
+        Ok(view) => Ok(Some(view)),
+        Err(error @ CodecError::ResourceLimit(_)) => Err(error),
         Err(error) => {
             losses.push(
                 Shapr3dLossCode::WorkspaceUnreadable
                     .note(format!("`workspace` could not be expanded: {error}")),
             );
-            return Ok(None);
-        }
-    };
-    let db = match SqliteDb::open(workspace, ctx) {
-        Ok(db) => db,
-        Err(error @ (CodecError::ResourceLimit(_) | CodecError::Io(_))) => return Err(error),
-        Err(error) => {
-            losses.push(Shapr3dLossCode::WorkspaceUnreadable.note(format!(
-                "`workspace` SQLite catalog could not be read: {error}"
-            )));
-            return Ok(None);
-        }
-    };
-    let summary = match db.summarize() {
-        Ok(summary) => summary,
-        Err(error @ (CodecError::ResourceLimit(_) | CodecError::Io(_))) => return Err(error),
-        Err(error) => {
-            losses.push(Shapr3dLossCode::WorkspaceUnreadable.note(format!(
-                "`workspace` SQLite catalog could not be read: {error}"
-            )));
-            return Ok(None);
-        }
-    };
-    if summary.has_history_tables {
-        if ctx.depth().scope().holds(ArenaClass::Design) {
-            let loaded = history::decode_into(&db, &summary.settings, ir, losses)?;
-            if !loaded {
-                losses.push(
-                    Shapr3dLossCode::HistoryTreeIncomplete
-                        .note("workspace carries history tables without a HistoryTreeNodes table"),
-                );
-            }
-        } else {
-            body.source_holds(ArenaClass::Design);
+            Ok(None)
         }
     }
-    Ok(Some(summary))
 }
 
 fn record_workspace_metadata(
