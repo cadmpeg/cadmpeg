@@ -2521,7 +2521,6 @@ fn try_decode_standard_population<'a>(
     let journal_planes = crate::families::freeform::standard_carriers::recover_missing_plane_normals(
         &scan.data,
         sources,
-        consolidated_records,
         shared_journal,
         &shared.face_carriers,
         (brep, &records),

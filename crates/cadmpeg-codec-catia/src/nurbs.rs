@@ -489,10 +489,24 @@ impl LaneRefusals {
         )));
     }
 
-    pub(crate) fn push_nurbs_degree4_interior_inferred(&mut self, source: usize) {
-        self.notes.push(crate::loss::CatiaLossCode::GeometryNurbsDegree4InteriorInferred.note(format!(
-            "u32le A_34 surface at offset {source} expands a degree-4 multi-span axis with interior multiplicity 2."
-        )));
+    /// Charge the interior multiplicities that the axes of these degrees assume.
+    pub(crate) fn push_nurbs_interiors_inferred(
+        &mut self,
+        source: usize,
+        [u, v]: [Option<u32>; 2],
+    ) {
+        use crate::loss::CatiaLossCode;
+        for degree in [u, v.filter(|_| v != u)].into_iter().flatten() {
+            let code = if degree == 4 {
+                CatiaLossCode::GeometryNurbsDegree4InteriorInferred
+            } else {
+                CatiaLossCode::GeometryNurbsInteriorMultiplicityInferred
+            };
+            self.notes.push(code.note(format!(
+                "NURBS surface at offset {source} expands a degree-{degree} multi-span axis with interior multiplicity {}.",
+                degree - 2
+            )));
+        }
     }
 
     pub(crate) fn push_plane_pcurve_projected(&mut self, source: usize, gap: f64) {
