@@ -99,16 +99,39 @@ Two layouts exist:
 - `StandaloneConstraintPoints(PointID, SketchID, Data, Type)` stores standalone point records (`Data = {"x", "y"}` in meters); entries at `(0, 0)` reference the sketch plane origin.
 - `Symbols(SymbolID, SketchID, Data)` stores compound sketch symbols (for example rectangle symbols with `type: 0`, `lines`, `center: {"id", "x", "y"}`, `subtype`). The `center.id` point is a valid reference target for coincidences and constraints.
 - `Constraints(ConstraintID, SketchID, Data, IsBroken)` stores JSON objects discriminated by integer `type`. Settled type numbers:
+  - Type `0`: Angle between lines (`curve1`, `curve2`, `p1End`, `p2End`, optional `hasShared`, `angle` in radians). `p1End`/`p2End` select the direction pointing inward from the start (`false`) or end (`true`); the angle is measured counterclockwise from the first selected direction to the second.
+  - Type `1`: Arc radius (`arc`, `radius` in meters).
   - Type `2`: Circle radius (`circle`, `radius` in meters).
   - Type `3`: Point-to-point distance (`point1`, `point2`, `distance` in meters, `distanceType = 2` for Euclidean aligned distance).
+  - Type `4`: Point-to-line distance (`point`, `line`, `distance` in meters).
   - Type `5`: Point on curve (`point`, `curve`, optional `curveParam`).
   - Type `6`: Parallel lines (`line1`, `line2`).
   - Type `7`: Perpendicular lines (`line1`, `line2`).
   - Type `8`: Horizontal/vertical line (`line`, `axis`: `0` horizontal, `1` vertical).
+  - Type `9`: Equal length lines (`line1`, `line2`).
+  - Type `11`: Tangent (`curve1`, `curve2`, optional `curveParam1`/`curveParam2` endpoint parameters `0.0`/`1.0`, or optional `sharedPoint1`/`sharedPoint2` endpoint identifiers).
   - Type `12`: Midpoint (`line`, `point`).
   - Type `16`: Line-to-line distance (`line1`, `line2`, `distance` in meters).
   - Type `17`: Arc sweep angle (`arc`, `angle` in radians, counterclockwise).
-  - Type `21`: Unified radius (`curve`, `radius` in meters).
+  - Type `21`: Unified radius for circles and arcs (`curve`, `radius` in meters).
+- Legacy typed constraint tables (present alongside `SketchCurves.CurveType`, sharing `ConstraintPoints`):
+  - `ConstraintAngleBetweenCurves(ConstraintID, SketchID, CurveID1, CurveID2, PointOfCurve1IsEndPoint, PointOfCurve2IsEndPoint, Angle)` (angle in radians; matches JSON type `0`).
+  - `ConstraintArcRadius(ConstraintID, SketchID, ArcID, Radius)` and `ConstraintCircleRadius(ConstraintID, SketchID, CircleID, Radius)` (radius in meters; match JSON types `1`, `2`, `21`).
+  - `ConstraintDistanceBetweenPointAndLine(ConstraintID, SketchID, LineID, PointID, Distance)` (matches JSON type `4`).
+  - `ConstraintDistanceBetweenPoints(ConstraintID, SketchID, PointID1, PointID2, Distance, TypeOfConstraint)` (`TypeOfConstraint = 2` matches JSON type `3` aligned Euclidean distance).
+  - `ConstraintEqualLengthLines(ConstraintID, SketchID, Line1ID, Line2ID)` (matches JSON type `9`).
+  - `ConstraintHorizontalOrVerticalLine(ConstraintID, SketchID, LineID, Type)` (`0` horizontal, `1` vertical; matches JSON type `8`).
+  - `ConstraintMidpointOnLine(ConstraintID, SketchID, LineID, PointID)` (matches JSON type `12`).
+  - `ConstraintParallelLine(ConstraintID, SketchID, Line1ID, Line2ID)` and `ConstraintPerpendicularLine(ConstraintID, SketchID, Line1ID, Line2ID)` (match JSON types `6`, `7`).
+  - `ConstraintPointOnArc(ConstraintID, SketchID, CircleID, PointID)` (the arc foreign-key column is named `CircleID`), `ConstraintPointOnCircle`, `ConstraintPointOnLine`, and `ConstraintPointOnSpline` (match JSON type `5`).
+  - `ConstraintTangentArcOrCircle`, `ConstraintTangentLineAndArcOrCircle`, `ConstraintTangentLineAndLine`, and `ConstraintTangentSplineOnCurve(ConstraintID, SketchID, Curve1ID, Curve2ID, PointID)` (match JSON type `11`).
+  - `ConstraintConcentricCirclesOrArcs`, `ConstraintEqualRadiusCirclesOrArcs`, `ConstraintSymmetryArcOrCircle`, `ConstraintSymmetryLineLine`, and `ConstraintSymmetryPointPoint` are retained as native sketch relations.
+  - `ConstraintParameters` stores cached solver parameter values (referenced by `SketchArcs.{RadiusID,StartAngleID,EndAngleID}`), and `ConstraintVisuals` stores display label offsets `(LabelOffsetX, LabelOffsetY)`.
+- Auxiliary sketch tables:
+  - `ConstraintVisualMementos(ConstraintID, SketchID, Data)` stores display label offsets (`offsetX`, `offsetY`, optional `offsetRelativeTo`).
+  - `HistorySketchConstraints` carries constraint descriptors (including parametric `expressionNodeID` links); `HistorySketchDescriptorOrder` stores descriptor order; `HistorySketchPointCoincidences` stores coincidence descriptors; `SketchPatternCurveTracking` tracks patterned curves against their constraint descriptor.
+  - `HistoryManagedSketchCurves`, `HistoryManagedSketchPoints`, `MaterializedCurveNameToCurveID`, `MaterializedPointNameToPointID`, `MissingReferenceNamesToCurves`, `BrokenCurveIDToSourceName`, and `SketchCurveSuccessors` store persistent-name, external-anchor, and curve-lineage references for parametric history.
+  - `SketchCurveProperties` and `ConstraintsToMissingReferencePoints` define optional extension tables.
 
 ### 3.4 Legacy construction geometry
 
