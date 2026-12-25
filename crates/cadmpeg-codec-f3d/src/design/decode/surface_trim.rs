@@ -3,13 +3,11 @@
 
 use cadmpeg_core::container::ContainerRole;
 
-use crate::bytes::lp_ascii_filtered_view;
 use crate::container::ContainerScan;
 use crate::design::decode::deleted_members::timestamp_table_spans_by_owner;
 use crate::design::decode::scopes::shared_frames::exact_indexed_header_at;
 use crate::design::decode::scopes::shared_frames::marked_record_reference;
 use crate::design::decode::text::design_record_id;
-use crate::ids::native_stream;
 use crate::layout::indexed_design_record_header as header;
 use crate::layout::surface_trim_cell_entry as cell_entry;
 use crate::layout::surface_trim_cell_table_prefix as cell_table;
@@ -18,15 +16,17 @@ use crate::layout::surface_trim_scope_header as scope_header;
 use crate::metastream::{
     indexed_record_header_at, next_indexed_record_offset, IndexedRecordOffsets,
 };
-use crate::records::feature::{
+use cadmpeg_core::decode::View;
+use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::bytes::lp_ascii_filtered_view;
+use cadmpeg_f3d_native::ids::native_stream;
+use cadmpeg_f3d_native::records::feature::{
     scope::DesignParameterScope,
     surface_ops::{
         DesignSurfaceTrimCellEntry, DesignSurfaceTrimChainRecord, DesignSurfaceTrimOperation,
         DesignSurfaceTrimPiece,
     },
 };
-use cadmpeg_core::decode::View;
-use cadmpeg_core::CodecError;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
@@ -145,7 +145,7 @@ fn exact_surface_trim_operation(
     timestamp_tables: &HashMap<u32, Option<Range<usize>>>,
     scope: &DesignParameterScope,
 ) -> Option<DesignSurfaceTrimOperation> {
-    if scope.kind() != crate::records::feature::scope::DesignFeatureKind::SurfaceTrim {
+    if scope.kind() != cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::SurfaceTrim {
         return None;
     }
     let timestamp_table = timestamp_tables.get(&scope.record_index)?.clone()?;
@@ -215,7 +215,7 @@ fn exact_surface_trim_operation(
         });
     }
     DesignSurfaceTrimOperation::try_from(
-        crate::records::feature::surface_ops::DesignSurfaceTrimOperationWire {
+        cadmpeg_f3d_native::records::feature::surface_ops::DesignSurfaceTrimOperationWire {
             id: String::new(),
             scope_record_index: scope.record_index,
             chain_records,
@@ -243,7 +243,7 @@ pub(crate) fn decode_surface_trim_operations(
     let mut timestamp_tables = HashMap::<String, HashMap<u32, Option<Range<usize>>>>::new();
     let mut out = Vec::new();
     for scope in scopes.iter().filter(|scope| {
-        scope.kind() == crate::records::feature::scope::DesignFeatureKind::SurfaceTrim
+        scope.kind() == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::SurfaceTrim
     }) {
         let Some(stream) = native_stream(&scope.id) else {
             continue;

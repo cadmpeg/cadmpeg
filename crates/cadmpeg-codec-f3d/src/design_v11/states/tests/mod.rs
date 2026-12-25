@@ -32,8 +32,8 @@ use cadmpeg_ir::SourceFidelity;
 use crate::geometry_admission::Note;
 use crate::history::stored_states::{Read, Sink, StateRecords, Want};
 use crate::loss::F3dLossCode;
-use crate::records::feature::scope::DesignScopeTailFlags;
 use crate::test_support::zip_fixture::f3d_with_smbh;
+use cadmpeg_f3d_native::records::feature::scope::DesignScopeTailFlags;
 
 use super::steps::{step, Current, Stepper, Versions};
 use super::{

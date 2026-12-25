@@ -20,14 +20,14 @@ use crate::design::configurations::{
 use crate::design::decode::record::is_fatal;
 use crate::design_v11::configurations::rebase::Rebased;
 use crate::design_v11::parameters::formula::Vocabulary;
-use crate::native::F3dNative;
-use crate::records::configuration::table::{ColumnTarget, ConfigurationColumn};
-use crate::records::configuration::DesignConfiguration;
-use crate::records::parameters::{DesignParameter as Record, DesignParameterOwner};
 use crate::writer::generate::design::parameters::printed_expression;
 use crate::writer::generate::renames::Renames;
 use crate::writer::patch::parameters::Written;
 use crate::writer::primitives::Bases;
+use cadmpeg_f3d_native::native::F3dNative;
+use cadmpeg_f3d_native::records::configuration::table::{ColumnTarget, ConfigurationColumn};
+use cadmpeg_f3d_native::records::configuration::DesignConfiguration;
+use cadmpeg_f3d_native::records::parameters::{DesignParameter as Record, DesignParameterOwner};
 
 pub(in crate::writer) struct Columns<'a> {
     pub(super) records: ConfigurationTargets<'a>,
@@ -224,10 +224,10 @@ impl<'a> Columns<'a> {
     /// where the target names another parameter.
     pub(super) fn parameter_column(&self, id: &ParameterId) -> Option<ColumnTarget> {
         let record = self.record(id)?;
-        let stream = crate::ids::native_stream(&record.id);
+        let stream = cadmpeg_f3d_native::ids::native_stream(&record.id);
         let mut owners = self.records.owners.iter().filter(|owner| {
             owner.parameter_record_index() == record.record_index
-                && crate::ids::native_stream(owner.id()) == stream
+                && cadmpeg_f3d_native::ids::native_stream(owner.id()) == stream
         });
         let target = owners.next().map_or(
             ColumnTarget::Parameter(record.record_index),

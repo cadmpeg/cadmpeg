@@ -4,11 +4,13 @@
 use crate::layout::{
     emboss_counted_suffix as suffix, emboss_native_pair as pair, emboss_two_control_head as head,
 };
-use crate::records::feature::emboss::{DesignEmbossConstruction, DesignEmbossControlWords};
-use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
-use crate::records::identity::Located;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::records::feature::emboss::{
+    DesignEmbossConstruction, DesignEmbossControlWords,
+};
+use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use cadmpeg_f3d_native::records::identity::Located;
 
 struct ParsedEmboss<'a> {
     construction: DesignEmbossConstruction,

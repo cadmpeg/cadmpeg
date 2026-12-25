@@ -3,14 +3,14 @@
 
 use super::super::path_feature::exact_path_feature_construction;
 use crate::design::test_support::indexed_record_offsets_for_test;
-use crate::records::feature::extrude::DesignExtrudeOperation;
-use crate::records::feature::path_features::{
-    DesignPathFeatureConstruction, DesignRevolveConstruction, DesignRevolveTravel,
-};
-use crate::records::parameters::DesignParameterOwner;
 use crate::test_support::lp_utf16;
 use crate::test_support::typed_reference_scopes::{parse, typed_reference, typed_scope_frame};
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
+use cadmpeg_f3d_native::records::feature::path_features::{
+    DesignPathFeatureConstruction, DesignRevolveConstruction, DesignRevolveTravel,
+};
+use cadmpeg_f3d_native::records::parameters::DesignParameterOwner;
 use cadmpeg_ir::scalar::PositiveAngle;
 use std::f64::consts::FRAC_PI_3;
 
@@ -56,7 +56,7 @@ fn frame(operation: u32, table: &[u32]) -> Vec<u8> {
         typed_reference(&mut body, *record);
     }
     let mut bytes = typed_scope_frame(5, "Revolve");
-    let two_references = 4 + 2 * crate::bytes::TYPED_LOCAL_REFERENCE_LEN;
+    let two_references = 4 + 2 * cadmpeg_f3d_native::bytes::TYPED_LOCAL_REFERENCE_LEN;
     bytes.splice(11..21 + two_references, body);
     bytes
 }

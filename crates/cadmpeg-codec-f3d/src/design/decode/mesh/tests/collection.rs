@@ -35,7 +35,8 @@ fn flagged_collection_direct_owner_joins_all_imported_bodies() {
         if count == 2 {
             assert_eq!(feature.bodies()[1].placement.record().record_index(), 117);
         }
-        let decoded: crate::records::mesh::DesignMeshFeature = json::from_value(wire).unwrap();
+        let decoded: cadmpeg_f3d_native::records::mesh::DesignMeshFeature =
+            json::from_value(wire).unwrap();
         assert_eq!(*feature, decoded);
     }
 }
@@ -214,7 +215,7 @@ fn mesh_collection_joins_bodies_from_two_scopes() {
     assert_eq!(wire["bodies"][1]["scope_record_index"], 122);
     assert_eq!(wire["bodies"][1]["scope_body_ordinal"], 0);
     assert_eq!(
-        json::from_value::<crate::records::mesh::DesignMeshFeature>(wire).unwrap(),
+        json::from_value::<cadmpeg_f3d_native::records::mesh::DesignMeshFeature>(wire).unwrap(),
         *feature
     );
 }
@@ -246,7 +247,7 @@ fn with_received_count(mut graph: SyntheticMeshGraph, count: u32) -> SyntheticMe
 
 fn parse(
     graph: &SyntheticMeshGraph,
-) -> Result<Vec<crate::records::mesh::DesignMeshFeature>, CodecError> {
+) -> Result<Vec<cadmpeg_f3d_native::records::mesh::DesignMeshFeature>, CodecError> {
     parse_mesh_design_records(
         &graph.bytes,
         &graph.meta,
@@ -266,7 +267,8 @@ fn collection_prefix_count_records_bodies_that_the_list_no_longer_holds() {
     assert_eq!(feature.collection().received_count(), Some(2));
     let wire = json::to_value(feature).unwrap();
     assert_eq!(wire["collection_received_count"], 2);
-    let decoded: crate::records::mesh::DesignMeshFeature = json::from_value(wire).unwrap();
+    let decoded: cadmpeg_f3d_native::records::mesh::DesignMeshFeature =
+        json::from_value(wire).unwrap();
     assert_eq!(*feature, decoded);
 }
 
@@ -332,7 +334,9 @@ fn push_state_scope_of_version(
     );
 }
 
-fn geometry_scopes(feature: &crate::records::mesh::DesignMeshFeature) -> Vec<Option<u32>> {
+fn geometry_scopes(
+    feature: &cadmpeg_f3d_native::records::mesh::DesignMeshFeature,
+) -> Vec<Option<u32>> {
     feature
         .bodies()
         .iter()
@@ -340,7 +344,9 @@ fn geometry_scopes(feature: &crate::records::mesh::DesignMeshFeature) -> Vec<Opt
         .collect()
 }
 
-fn unsettled_scopes(feature: &crate::records::mesh::DesignMeshFeature) -> Vec<Option<u32>> {
+fn unsettled_scopes(
+    feature: &cadmpeg_f3d_native::records::mesh::DesignMeshFeature,
+) -> Vec<Option<u32>> {
     feature
         .bodies()
         .iter()
@@ -370,7 +376,7 @@ fn an_operation_scope_changes_the_older_bodies_to_the_first_state_that_it_names(
         assert_eq!(unsettled_scopes(feature), [None, None], "{states:?}");
         let wire = json::to_value(feature).unwrap();
         assert_eq!(
-            json::from_value::<crate::records::mesh::DesignMeshFeature>(wire).unwrap(),
+            json::from_value::<cadmpeg_f3d_native::records::mesh::DesignMeshFeature>(wire).unwrap(),
             *feature
         );
     }
@@ -384,7 +390,7 @@ fn only_a_mesh_operation_that_makes_a_state_changes_a_body() {
         let feature = parse_mesh_graph(&graph).features.remove(0);
         let wire = json::to_value(&feature).unwrap();
         assert_eq!(
-            json::from_value::<crate::records::mesh::DesignMeshFeature>(wire).unwrap(),
+            json::from_value::<cadmpeg_f3d_native::records::mesh::DesignMeshFeature>(wire).unwrap(),
             feature
         );
         (geometry_scopes(&feature), unsettled_scopes(&feature))
@@ -466,7 +472,7 @@ fn register(graph: &mut SyntheticMeshGraph, type_guid: &str, index: u64) {
         .unwrap();
     let mut entities = row.entities.values().copied().collect::<Vec<_>>();
     entities.push(index);
-    row.entities = crate::records::identity::ReferenceRun::unlocated(entities);
+    row.entities = cadmpeg_f3d_native::records::identity::ReferenceRun::unlocated(entities);
 }
 
 #[test]
@@ -508,7 +514,7 @@ fn a_body_that_reuses_a_scene_auxiliary_costs_only_its_own_mesh() {
     assert_eq!(loss_codes(&parsed), ["mesh.body-unjoined"]);
     let wire = json::to_value(feature).unwrap();
     assert_eq!(
-        json::from_value::<crate::records::mesh::DesignMeshFeature>(wire).unwrap(),
+        json::from_value::<cadmpeg_f3d_native::records::mesh::DesignMeshFeature>(wire).unwrap(),
         *feature
     );
 }

@@ -5,25 +5,25 @@ use super::point_data::{exact_point_data, POINT_DATA_TYPE_GUID};
 use super::point_direction::{
     point_direction_carrier_at, point_direction_input_loss, PointDirectionBoundary,
 };
-use crate::bytes::finite_reals_at;
-use crate::bytes::lp_ascii_filtered_view;
-use crate::bytes::lp_utf16_bounded;
-use crate::bytes::property_block::{Property, PropertyBlock, PropertyValue};
 use crate::design::decode::operands::entity_selections::parse_entity_selection_frame;
 use crate::metastream::IndexedRecordOffsets;
-use crate::records::feature::hole;
-use crate::records::feature::hole::DesignHoleConstruction;
-use crate::records::feature::hole::DesignHoleEdge;
-use crate::records::feature::hole::DesignHoleFaceSelection;
-use crate::records::feature::hole::DesignHoleLocation;
-use crate::records::feature::hole::DesignHolePlane;
-use crate::records::feature::scope;
-use crate::records::feature::scope::DesignParameterScope;
-use crate::records::feature::work_geometry::DesignWorkPointRuleForm;
-use crate::records::feature::work_geometry::POINT_DIRECTION_TYPE_GUID;
-use crate::records::identity::Located;
 use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::bytes::finite_reals_at;
+use cadmpeg_f3d_native::bytes::lp_ascii_filtered_view;
+use cadmpeg_f3d_native::bytes::lp_utf16_bounded;
+use cadmpeg_f3d_native::bytes::property_block::{Property, PropertyBlock, PropertyValue};
+use cadmpeg_f3d_native::records::feature::hole;
+use cadmpeg_f3d_native::records::feature::hole::DesignHoleConstruction;
+use cadmpeg_f3d_native::records::feature::hole::DesignHoleEdge;
+use cadmpeg_f3d_native::records::feature::hole::DesignHoleFaceSelection;
+use cadmpeg_f3d_native::records::feature::hole::DesignHoleLocation;
+use cadmpeg_f3d_native::records::feature::hole::DesignHolePlane;
+use cadmpeg_f3d_native::records::feature::scope;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::feature::work_geometry::DesignWorkPointRuleForm;
+use cadmpeg_f3d_native::records::feature::work_geometry::POINT_DIRECTION_TYPE_GUID;
+use cadmpeg_f3d_native::records::identity::Located;
 use cadmpeg_ir::report::loss::LossNote;
 
 const HOLE_FACE_SELECTION_TYPE_GUID: &str = "5A1BF548-241F-46FD-9FB5-E4B05126EB9D";
@@ -98,7 +98,7 @@ pub(in crate::design::decode) fn exact_hole_construction(
             let local_input_count = carrier.local_inputs().count();
             let mut input_records = ctx.alloc_filled(
                 local_input_count,
-                crate::records::identity::Located {
+                cadmpeg_f3d_native::records::identity::Located {
                     value: 0,
                     offset: 0,
                 },
@@ -278,7 +278,7 @@ fn reconstructed_plane_at(
     let [origin, u_axis, v_axis] = [0, 24, 48].map(|delta| {
         frame_at
             .checked_add(delta)
-            .and_then(|at| crate::bytes::finite_reals_at::<3>(bytes, at))
+            .and_then(|at| cadmpeg_f3d_native::bytes::finite_reals_at::<3>(bytes, at))
     });
     Some(DesignHolePlane {
         selection_record_index: selection,
@@ -340,7 +340,7 @@ fn hole_extent_payload(
             value: PropertyValue::Real(depth),
             value_at,
             ..
-        }) => Some(crate::records::identity::Located {
+        }) => Some(cadmpeg_f3d_native::records::identity::Located {
             value: cadmpeg_ir::scalar::FiniteReal::try_from(depth).ok()?,
             offset: u64::try_from(value_at).ok()?,
         }),
@@ -352,7 +352,7 @@ fn hole_extent_payload(
         let value = View::u32_le_at(bytes, cursor)?;
         let offset = u64::try_from(cursor).ok()?;
         cursor = cursor.checked_add(4)?;
-        Some(crate::records::identity::Located { value, offset })
+        Some(cadmpeg_f3d_native::records::identity::Located { value, offset })
     } else {
         None
     };
@@ -399,8 +399,8 @@ fn hole_extent_payload(
 
 struct HoleStandardBlock {
     standard: Option<hole::DesignHoleStandard>,
-    direction_control: Option<crate::records::identity::Located<u8>>,
-    hole_type: crate::records::identity::Located<u32>,
+    direction_control: Option<cadmpeg_f3d_native::records::identity::Located<u8>>,
+    hole_type: cadmpeg_f3d_native::records::identity::Located<u32>,
 }
 
 /// Read the block after the extent controls at `controls`: u32 `1`, four
@@ -420,7 +420,7 @@ fn hole_standard_block(bytes: &[u8], controls: usize, flag: u8) -> Option<HoleSt
         names.push(name);
         at = end;
     }
-    let hole_type = crate::records::identity::Located {
+    let hole_type = cadmpeg_f3d_native::records::identity::Located {
         value: View::u32_le_at(bytes, at)?,
         offset: u64::try_from(at).ok()?,
     };
@@ -429,11 +429,12 @@ fn hole_standard_block(bytes: &[u8], controls: usize, flag: u8) -> Option<HoleSt
     }
     at = at.checked_add(4)?;
     let value = *bytes.get(at)?;
-    let direction_control =
-        hole::valid_hole_direction_control(value).then_some(crate::records::identity::Located {
+    let direction_control = hole::valid_hole_direction_control(value).then_some(
+        cadmpeg_f3d_native::records::identity::Located {
             value,
             offset: u64::try_from(at).ok()?,
-        });
+        },
+    );
     let standard = match (flag, names.as_slice()) {
         (0, [standard, fit, size, fastener])
             if standard.is_empty() && fit.is_empty() && size.is_empty() && fastener.is_empty() =>
@@ -496,13 +497,13 @@ fn exact_hole_face_selection(
                 continue;
             };
             let Ok(asset_id) =
-                crate::records::mesh::DesignRelaxedGuidText::try_from(frame.asset_id)
+                cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText::try_from(frame.asset_id)
             else {
                 continue;
             };
-            let Ok(context_id) =
-                crate::records::mesh::DesignRelaxedGuidText::try_from(frame.context_id)
-            else {
+            let Ok(context_id) = cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText::try_from(
+                frame.context_id,
+            ) else {
                 continue;
             };
             let next = DesignHoleFaceSelection {

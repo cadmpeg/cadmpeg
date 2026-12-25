@@ -2,22 +2,22 @@ use super::parameter_scope::payload_prologue;
 use super::point_direction::{
     point_direction_carrier_at, PointDirectionBoundary, PointDirectionCarrier,
 };
-use crate::bytes::utf16::Utf16View;
-use crate::bytes::{take_reference_lossless, Reference};
 use crate::design::decode::meta::DesignPrimaryFrame;
 use crate::design::decode::operands::entity_selections::sole_identity_selection;
 use crate::layout::split_face_method_flags as flags;
 use crate::layout::split_face_scope_prefix as prefix;
-use crate::records::feature::direction_frame::DesignDirectionFrame;
-use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
-use crate::records::feature::split_face::{
+use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
+use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::bytes::utf16::Utf16View;
+use cadmpeg_f3d_native::bytes::{take_reference_lossless, Reference};
+use cadmpeg_f3d_native::records::feature::direction_frame::DesignDirectionFrame;
+use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use cadmpeg_f3d_native::records::feature::split_face::{
     DesignSplitFaceCarrierFrame, DesignSplitFaceDirectionReference, DesignSplitFaceMethodControl,
     DesignSplitFaceOperation,
 };
-use crate::records::feature::work_geometry::POINT_DIRECTION_TYPE_GUID;
-use crate::records::identity::Located;
-use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
-use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::records::feature::work_geometry::POINT_DIRECTION_TYPE_GUID;
+use cadmpeg_f3d_native::records::identity::Located;
 
 pub(super) fn split_face_operation(
     ctx: &DecodeContext<'_>,

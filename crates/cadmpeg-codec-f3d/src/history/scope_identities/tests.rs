@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
-use crate::history_records::{AsmHistoricalPersistentSubentityTag, AsmHistoricalTopology};
-use crate::records::feature::scope::DesignFeatureKind;
-use crate::records::topology::body_recipe::AsmHistoricalEntityKind;
+use cadmpeg_f3d_native::history_records::{
+    AsmHistoricalPersistentSubentityTag, AsmHistoricalTopology,
+};
+use cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind;
+use cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind;
 
 const STREAM: &str = "f3d:Design/BulkStream.dat";
 

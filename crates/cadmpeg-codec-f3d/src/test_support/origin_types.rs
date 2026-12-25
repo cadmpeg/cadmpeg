@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::records::entity_header::{BaseTypeGuid, SegmentType, SegmentTypeData};
-use crate::records::identity::{Located, ReferenceRun};
+use cadmpeg_f3d_native::records::entity_header::{BaseTypeGuid, SegmentType, SegmentTypeData};
+use cadmpeg_f3d_native::records::identity::{Located, ReferenceRun};
 
 pub(crate) fn origin_design_types(meta_stream: &str, first: u64) -> Vec<SegmentType> {
     vec![
@@ -41,7 +41,9 @@ pub(crate) fn persistent_selection_row(
     meta_stream: &str,
     identities: impl IntoIterator<Item = u64>,
 ) -> SegmentType {
-    use crate::records::feature::path_features::pipe::{PERSISTENT_GUID, SELECTION_BASE};
+    use cadmpeg_f3d_native::records::feature::path_features::pipe::{
+        PERSISTENT_GUID, SELECTION_BASE,
+    };
     let mut row = registered_row(
         meta_stream,
         PERSISTENT_GUID,

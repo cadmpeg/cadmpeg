@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::{owned, xml, Index, XmlNode};
-use crate::records::cam::ManufacturingParameter;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::records::cam::ManufacturingParameter;
 
 const ATTRIBUTE_ELEMENTS: [&str; 4] = ["nc", "body", "motion", "holder"];
 

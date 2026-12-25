@@ -3,7 +3,7 @@ use crate::design::dimensions::{counted_role_relation, counted_role_relation_at_
 use crate::design::sketches::{
     SketchAxis, SketchConstraintDefinition, SketchEntity, SketchGeometry,
 };
-use crate::records::sketch_relations::SketchConstraintKind;
+use cadmpeg_f3d_native::records::sketch_relations::SketchConstraintKind;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::design::stated_relation::SketchLocus;
 use cadmpeg_ir::math::Point2;

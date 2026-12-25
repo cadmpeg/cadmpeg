@@ -10,9 +10,11 @@ use sha2::{Digest, Sha256};
 use crate::design::body::{
     BODY_MAP_CARRIER_BASE_TYPE_GUID, BODY_MAP_CARRIER_TYPE_GUID, BODY_MAP_CARRIER_TYPE_VERSION,
 };
-use crate::native::F3dNative;
-use crate::records::entity_header::{SegmentType, DESIGN_MODULE_BODY, DESIGN_MODULE_FUSION};
-use crate::records::presentation::{
+use cadmpeg_f3d_native::native::F3dNative;
+use cadmpeg_f3d_native::records::entity_header::{
+    SegmentType, DESIGN_MODULE_BODY, DESIGN_MODULE_FUSION,
+};
+use cadmpeg_f3d_native::records::presentation::{
     BROWSER_NODE_BASE_TYPE_GUID, BROWSER_NODE_TYPE_GUID, BROWSER_NODE_TYPE_VERSION,
 };
 
@@ -134,12 +136,12 @@ impl GeneratedBodyMapEntries {
 pub(in crate::writer::generate) struct GeneratedBodyMap {
     pub(super) entries: GeneratedBodyMapEntries,
     pub(super) record_index: u32,
-    pub(super) class_tag: crate::records::references::DesignClassTag,
+    pub(super) class_tag: cadmpeg_f3d_native::records::references::DesignClassTag,
 }
 
 pub(in crate::writer::generate) struct GeneratedBrowserNodes {
     pub(super) nodes: Vec<GeneratedBrowserNode>,
-    pub(super) class_tag: crate::records::references::DesignClassTag,
+    pub(super) class_tag: cadmpeg_f3d_native::records::references::DesignClassTag,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -329,8 +331,8 @@ impl GeneratedDesignRegistry {
                 && matches!(
                     curve.geometry,
                     Some(
-                        crate::records::sketch_geometry::SketchCurveGeometry::Line { .. }
-                            | crate::records::sketch_geometry::SketchCurveGeometry::Arc { .. }
+                        cadmpeg_f3d_native::records::sketch_geometry::SketchCurveGeometry::Line { .. }
+                            | cadmpeg_f3d_native::records::sketch_geometry::SketchCurveGeometry::Arc { .. }
                     )
                 )
         }) && !types.iter().any(|row| {
@@ -416,7 +418,7 @@ impl GeneratedDesignRegistry {
         &mut self,
         row: TypeRow,
         entity_ids: &[u32],
-    ) -> Result<crate::records::references::DesignClassTag, CodecError> {
+    ) -> Result<cadmpeg_f3d_native::records::references::DesignClassTag, CodecError> {
         let ordinal = register_generated_type(
             &mut self.types,
             row,
@@ -430,7 +432,7 @@ impl GeneratedDesignRegistry {
         source: u32,
         entity_id: u32,
         unless: &str,
-    ) -> Result<Option<crate::records::references::DesignClassTag>, CodecError> {
+    ) -> Result<Option<cadmpeg_f3d_native::records::references::DesignClassTag>, CodecError> {
         let source = u64::from(source);
         let Some(ordinal) = self.types.iter().position(|design_type| {
             design_type.entity_ids.contains(&source)
@@ -528,8 +530,8 @@ fn register_generated_type(
 
 pub(super) fn dynamic_class_tag(
     type_ordinal: usize,
-) -> Result<crate::records::references::DesignClassTag, CodecError> {
-    crate::records::references::row_tag(type_ordinal).ok_or_else(|| {
+) -> Result<cadmpeg_f3d_native::records::references::DesignClassTag, CodecError> {
+    cadmpeg_f3d_native::records::references::row_tag(type_ordinal).ok_or_else(|| {
         CodecError::NotImplemented(
             "source-less F3D Design type registry exceeds three-digit class tags".into(),
         )
@@ -561,24 +563,27 @@ mod tests {
         version: u32,
         module: &str,
         entity_ids: Vec<u64>,
-    ) -> crate::records::entity_header::SegmentType {
-        crate::records::entity_header::SegmentType::try_new(
+    ) -> cadmpeg_f3d_native::records::entity_header::SegmentType {
+        cadmpeg_f3d_native::records::entity_header::SegmentType::try_new(
             "f3d:generated/MetaStream.dat:design-type#0".into(),
-            crate::records::entity_header::SegmentTypeData {
+            cadmpeg_f3d_native::records::entity_header::SegmentTypeData {
                 byte_offset: 0,
                 type_guid: type_guid.to_owned().try_into().expect("type GUID"),
                 type_guid_offset: 0,
-                base_type_guid: crate::records::entity_header::BaseTypeGuid::Guid {
+                base_type_guid: cadmpeg_f3d_native::records::entity_header::BaseTypeGuid::Guid {
                     value: base_type_guid.to_owned().try_into().expect("base GUID"),
                     offset: 0,
                 },
                 version,
                 version_offset: 0,
                 module: module.into(),
-                entities: crate::records::identity::ReferenceRun::located(
+                entities: cadmpeg_f3d_native::records::identity::ReferenceRun::located(
                     entity_ids
                         .into_iter()
-                        .map(|value| crate::records::identity::Located { value, offset: 0 })
+                        .map(|value| cadmpeg_f3d_native::records::identity::Located {
+                            value,
+                            offset: 0,
+                        })
                         .collect(),
                 ),
             },
@@ -586,12 +591,14 @@ mod tests {
         .unwrap()
     }
 
-    fn browser_node_type(entity_ids: Vec<u64>) -> crate::records::entity_header::SegmentType {
+    fn browser_node_type(
+        entity_ids: Vec<u64>,
+    ) -> cadmpeg_f3d_native::records::entity_header::SegmentType {
         generated_type(
-            crate::records::presentation::BROWSER_NODE_TYPE_GUID,
-            crate::records::presentation::BROWSER_NODE_BASE_TYPE_GUID,
-            crate::records::presentation::BROWSER_NODE_TYPE_VERSION,
-            crate::records::entity_header::DESIGN_MODULE_FUSION,
+            cadmpeg_f3d_native::records::presentation::BROWSER_NODE_TYPE_GUID,
+            cadmpeg_f3d_native::records::presentation::BROWSER_NODE_BASE_TYPE_GUID,
+            cadmpeg_f3d_native::records::presentation::BROWSER_NODE_TYPE_VERSION,
+            cadmpeg_f3d_native::records::entity_header::DESIGN_MODULE_FUSION,
             entity_ids,
         )
     }
@@ -612,7 +619,7 @@ mod tests {
             vec![first.clone(), second.clone()]
         };
 
-        let native = crate::native::F3dNative {
+        let native = cadmpeg_f3d_native::native::F3dNative {
             body_native_keys: vec![
                 cadmpeg_asm::brep::records::BodyNativeKey {
                     source_namespace:
@@ -638,8 +645,8 @@ mod tests {
                 },
             ],
             body_visibilities: vec![
-                crate::records::bodies::BodyVisibility::try_from(
-                    crate::records::bodies::BodyVisibilityWire {
+                cadmpeg_f3d_native::records::bodies::BodyVisibility::try_from(
+                    cadmpeg_f3d_native::records::bodies::BodyVisibilityWire {
                         id: "f3d:generated:body-visibility#11".into(),
                         body: first.id,
                         stream: "generated/Design1/BulkStream.dat".into(),
@@ -653,8 +660,8 @@ mod tests {
                     },
                 )
                 .unwrap(),
-                crate::records::bodies::BodyVisibility::try_from(
-                    crate::records::bodies::BodyVisibilityWire {
+                cadmpeg_f3d_native::records::bodies::BodyVisibility::try_from(
+                    cadmpeg_f3d_native::records::bodies::BodyVisibilityWire {
                         id: "f3d:generated:body-visibility#22".into(),
                         body: second.id,
                         stream: "generated/Design1/BulkStream.dat".into(),
@@ -689,7 +696,7 @@ mod tests {
     #[test]
     fn full_record_index_space_is_irrelevant_without_generated_nodes() {
         let target = cadmpeg_ir::examples::unit_cube().expect("unit cube fixture is admitted");
-        let native = crate::native::F3dNative {
+        let native = cadmpeg_f3d_native::native::F3dNative {
             design_types: vec![browser_node_type(vec![u64::from(u32::MAX)])],
             ..Default::default()
         };

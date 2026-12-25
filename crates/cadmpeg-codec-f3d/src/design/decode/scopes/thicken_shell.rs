@@ -9,11 +9,11 @@ use crate::layout::shell_scope_options as shell_options;
 use crate::layout::shell_scope_prefix as shell_prefix;
 use crate::layout::thicken_scope_prologue as thicken;
 use crate::metastream::IndexedRecordOffsets;
-use crate::records::feature::direct_face;
-use crate::records::feature::direct_face::DesignDirectFaceOperation;
-use crate::records::feature::direct_face::DesignThickenOperation;
-use crate::records::feature::scope::DesignParameterScope;
 use cadmpeg_core::decode::View;
+use cadmpeg_f3d_native::records::feature::direct_face;
+use cadmpeg_f3d_native::records::feature::direct_face::DesignDirectFaceOperation;
+use cadmpeg_f3d_native::records::feature::direct_face::DesignThickenOperation;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 use cadmpeg_ir::report::loss::LossNote;
 
 const WALL_SLOT_LEN: usize = 11;
@@ -30,7 +30,7 @@ struct ThickenFrame<'a> {
     typed: bool,
     thickness_record_index: u32,
     flags: [u8; 2],
-    boolean: Option<crate::records::feature::direct_face::DesignThickenBoolean>,
+    boolean: Option<cadmpeg_f3d_native::records::feature::direct_face::DesignThickenBoolean>,
     rounded_corners: Option<bool>,
 }
 
@@ -75,7 +75,7 @@ pub(super) fn exact_thicken_operation(
 }
 
 fn thicken_frame<'a>(bytes: &'a [u8], scope: &DesignParameterScope) -> Option<ThickenFrame<'a>> {
-    use crate::records::feature::direct_face::{
+    use cadmpeg_f3d_native::records::feature::direct_face::{
         DesignThickenBoolean, DesignThickenBooleanOperation,
     };
 
@@ -115,8 +115,11 @@ fn thicken_frame<'a>(bytes: &'a [u8], scope: &DesignParameterScope) -> Option<Th
     if View::u32_le_at(bytes, cursor)? == 0 {
         return None;
     }
-    let typed =
-        crate::bytes::typed_local_reference_target(bytes, cursor.checked_add(U32_LEN)?).is_some();
+    let typed = cadmpeg_f3d_native::bytes::typed_local_reference_target(
+        bytes,
+        cursor.checked_add(U32_LEN)?,
+    )
+    .is_some();
     let width = thicken_reference_width(typed);
     let groups = counted_thicken_references(bytes, &mut cursor, typed)?;
     let flags_end = cursor.checked_add(2)?;
@@ -124,7 +127,8 @@ fn thicken_frame<'a>(bytes: &'a [u8], scope: &DesignParameterScope) -> Option<Th
     if flags.iter().any(|flag| *flag > 1) {
         return None;
     }
-    let thickness_record_index = crate::bytes::local_reference_target(bytes, flags_end, typed)?;
+    let thickness_record_index =
+        cadmpeg_f3d_native::bytes::local_reference_target(bytes, flags_end, typed)?;
     cursor = flags_end.checked_add(width)?;
     let members = scope.reference_members();
     let scalar_first = members.values().next().copied() == Some(thickness_record_index);
@@ -139,12 +143,12 @@ fn thicken_frame<'a>(bytes: &'a [u8], scope: &DesignParameterScope) -> Option<Th
             .take(operand_count)
     };
     let mut remaining = operands();
-    let first_group = crate::bytes::local_reference_target(groups, 0, typed)?;
+    let first_group = cadmpeg_f3d_native::bytes::local_reference_target(groups, 0, typed)?;
     if first_group == thickness_record_index || remaining.next().copied() != Some(first_group) {
         return None;
     }
     for chunk in groups.chunks_exact(width).skip(1) {
-        let group = crate::bytes::local_reference_target(chunk, 0, typed)?;
+        let group = cadmpeg_f3d_native::bytes::local_reference_target(chunk, 0, typed)?;
         if group == thickness_record_index {
             return None;
         }
@@ -161,7 +165,7 @@ fn thicken_frame<'a>(bytes: &'a [u8], scope: &DesignParameterScope) -> Option<Th
     let boolean = match operation {
         4 if runs[2].is_empty() => None,
         1..=3 if runs[2].len() == width => {
-            let target = crate::bytes::local_reference_target(runs[2], 0, typed)?;
+            let target = cadmpeg_f3d_native::bytes::local_reference_target(runs[2], 0, typed)?;
             if target == thickness_record_index || !operands().any(|reference| *reference == target)
             {
                 return None;
@@ -191,7 +195,7 @@ fn thicken_frame<'a>(bytes: &'a [u8], scope: &DesignParameterScope) -> Option<Th
 
 fn thicken_reference_width(typed: bool) -> usize {
     if typed {
-        crate::bytes::TYPED_LOCAL_REFERENCE_LEN
+        cadmpeg_f3d_native::bytes::TYPED_LOCAL_REFERENCE_LEN
     } else {
         MARKED_REFERENCE_LEN
     }
@@ -209,7 +213,7 @@ fn counted_thicken_references<'a>(
     let window = view.take(count.checked_mul(width)?)?;
     if window
         .chunks_exact(width)
-        .any(|chunk| crate::bytes::local_reference_target(chunk, 0, typed).is_none())
+        .any(|chunk| cadmpeg_f3d_native::bytes::local_reference_target(chunk, 0, typed).is_none())
     {
         return None;
     }
@@ -243,7 +247,8 @@ fn materialize_thicken_references(
     };
     let mut values = ctx.alloc_filled_bounded(count, 0u32, "F3D Thicken references")?;
     for (value, chunk) in values.iter_mut().zip(bytes.chunks_exact(width)) {
-        let Some(reference) = crate::bytes::local_reference_target(chunk, 0, typed) else {
+        let Some(reference) = cadmpeg_f3d_native::bytes::local_reference_target(chunk, 0, typed)
+        else {
             return Ok(None);
         };
         *value = reference;
@@ -308,7 +313,7 @@ struct WallSlotFrame {
 
 fn reference_len(typed: bool) -> usize {
     if typed {
-        crate::bytes::TYPED_LOCAL_REFERENCE_LEN
+        cadmpeg_f3d_native::bytes::TYPED_LOCAL_REFERENCE_LEN
     } else {
         WALL_SLOT_LEN
     }
@@ -318,7 +323,10 @@ fn wall_slot(bytes: &[u8], at: usize, typed: bool) -> Option<(Option<(u32, usize
     match bytes.get(at)? {
         0 => Some((None, at.checked_add(1)?)),
         1 => Some((
-            Some((crate::bytes::local_reference_target(bytes, at, typed)?, at)),
+            Some((
+                cadmpeg_f3d_native::bytes::local_reference_target(bytes, at, typed)?,
+                at,
+            )),
             at.checked_add(reference_len(typed))?,
         )),
         _ => None,
@@ -341,7 +349,7 @@ fn auxiliary_references(bytes: &[u8], count_at: usize, typed: bool) -> Option<(V
     let references = bytes
         .get(first..end)?
         .chunks_exact(reference_len(typed))
-        .map(|entry| crate::bytes::local_reference_target(entry, 0, typed))
+        .map(|entry| cadmpeg_f3d_native::bytes::local_reference_target(entry, 0, typed))
         .collect::<Option<Vec<_>>>()?;
     Some((references, zero_run_end(bytes, end, AUXILIARY_ZERO_RUN)?))
 }
@@ -374,7 +382,7 @@ fn wall_slot_frame(
         ShellOptions::TangentChainAndCorners => after_zero_run()?,
     };
     let group_at = group_count_at.checked_add(U32_LEN)?;
-    let group = crate::bytes::local_reference_target(bytes, group_at, typed)?;
+    let group = cadmpeg_f3d_native::bytes::local_reference_target(bytes, group_at, typed)?;
     let guid_end = fixed_guid_end(bytes, group_at.checked_add(reference_len(typed))?)?;
     let table_at = usize::try_from(scope.reference_count_offset()).ok()?;
     let gap = table_at.checked_sub(guid_end)?;
