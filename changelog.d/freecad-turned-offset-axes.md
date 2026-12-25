@@ -1,0 +1,1 @@
+Formats: the bound angle of a FreeCAD attachment offset now stays live about every stored axis. Before, only a turn about X, Y, or Z named its parameter, and a turn about another axis or about the opposite direction kept the saved number with a loss. An angle whose stored axis does not give the saved rotation keeps the saved number, with that loss. No saved number changes.

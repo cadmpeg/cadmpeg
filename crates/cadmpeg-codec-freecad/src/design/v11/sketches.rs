@@ -56,6 +56,7 @@ use crate::design::{
 };
 use crate::loss::FreecadLossCode;
 use crate::native::{LinkTarget, ObjectRecord, PropertyRecord};
+use crate::placement::TurnAxis;
 
 /// The `ExternalGeometryExtension` flags that the definition of an external
 /// geometry states.
@@ -2249,12 +2250,18 @@ struct OffsetBindings {
     /// The rotation is one about the axis whose rotation `rotation` binds:
     /// a bound `Rotation.Angle` about X, Y, or Z.
     about_axis: bool,
+    /// That turn is about the opposite direction of its axis.
+    reversed: bool,
+    /// A bound `Rotation.Angle` about another axis: the rotation that turns Z
+    /// onto the axis, the inverse, and the parameter of the angle.
+    other_axis: Option<(Box<[Transform; 2]>, ParameterId)>,
 }
 
 /// The parameter that binds each component of the `AttachmentOffset`
 /// `offset` of the attached object `object`: `Base.x`, `.y`, and
 /// `.z` bind the translations, `Rotation.Yaw`, `.Pitch`, and `.Roll` the
-/// rotations, and `Rotation.Angle` the rotation about the axis the property
+/// rotations. `Rotation.Angle` binds one turn: `other_axis` where the property
+/// stores another axis than X, Y, or Z, and the rotation about the axis it
 /// stores where that axis is X, Y, or Z and no other rotation component is
 /// bound. Every other bound component stays a literal, charged. A translation
 /// that no expression binds takes the parameter that holds it, if any.
@@ -2307,17 +2314,17 @@ fn offset_bindings(
             "Rotation.Yaw" | "Rotation.Pitch" | "Rotation.Roll"
         )
     });
-    let axis = match rotations.as_slice() {
-        ["Rotation.Angle"] => offset
-            .and_then(crate::placement::placement_axis_angle)
-            .and_then(|(axis, _)| match axis {
-                [0.0, 0.0, 1.0] => Some(0),
-                [0.0, 1.0, 0.0] => Some(1),
-                [1.0, 0.0, 0.0] => Some(2),
-                _ => None,
-            }),
+    let turn = match rotations.as_slice() {
+        ["Rotation.Angle"] => offset.and_then(crate::placement::turn_axis),
         _ => None,
     };
+    let (axis, reversed, other) = match turn {
+        // The rotations are in the order Z, Y, X.
+        Some(TurnAxis::Frame { axis, reversed }) => (Some(2 - axis), reversed, None),
+        Some(TurnAxis::Other(turns)) => (None, false, Some(turns)),
+        None => (None, false, None),
+    };
+    let mut other_angle = None;
     for (path, component, expression) in &paths {
         let slot = match *component {
             "Base.x" => Some(&mut bindings.base[0]),
@@ -2326,7 +2333,11 @@ fn offset_bindings(
             "Rotation.Yaw" if euler => Some(&mut bindings.rotation[0]),
             "Rotation.Pitch" if euler => Some(&mut bindings.rotation[1]),
             "Rotation.Roll" if euler => Some(&mut bindings.rotation[2]),
-            "Rotation.Angle" => axis.map(|axis| &mut bindings.rotation[axis]),
+            "Rotation.Angle" => match axis {
+                Some(axis) => Some(&mut bindings.rotation[axis]),
+                None if other.is_some() => Some(&mut other_angle),
+                None => None,
+            },
             _ => None,
         };
         // The parameter of a component that no step states keeps the
@@ -2347,6 +2358,8 @@ fn offset_bindings(
         }
     }
     bindings.about_axis = axis.is_some() && bindings.rotation.iter().any(Option::is_some);
+    bindings.reversed = reversed;
+    bindings.other_axis = other.zip(other_angle);
     if !unbound.is_empty() {
         losses.push(attached.code(FreecadLossCode::DesignSketchOffsetUnbound).note(format!(
             "{} binds AttachmentOffset {} by an expression that no offset step states; each step holds its stored value",
@@ -2361,7 +2374,8 @@ fn offset_bindings(
 /// and whose components `bindings` binds: `Translate` along X, Y, and Z,
 /// then `Rotate` about Z (yaw), Y (pitch), and X (roll), each the
 /// parameter that binds it or the stored value, a zero value left out where
-/// no step of its kind is bound (§5.9).
+/// no step of its kind is bound. A bound turn about another axis is a `Fixed`
+/// rotation of Z onto the axis, the `Rotate` about Z, and the inverse (§5.9).
 fn offset_steps(rows: [[f64; 4]; 4], bindings: &OffsetBindings) -> Vec<PostStep> {
     let mut steps = Vec::new();
     let translated = bindings.base.iter().any(Option::is_some);
@@ -2383,6 +2397,18 @@ fn offset_steps(rows: [[f64; 4]; 4], bindings: &OffsetBindings) -> Vec<PostStep>
             steps.push(PostStep::Translate { axis, distance });
         }
     }
+    if let Some((turns, angle)) = &bindings.other_axis {
+        let [onto, back] = **turns;
+        steps.extend([
+            PostStep::Fixed(onto),
+            PostStep::Rotate {
+                axis: FrameAxis::Z,
+                angle: Dimension::Parameter(angle.clone()),
+            },
+            PostStep::Fixed(back),
+        ]);
+        return steps;
+    }
     let rotated = bindings.rotation.iter().any(Option::is_some);
     let (yaw, pitch, roll) = if bindings.about_axis {
         (0.0, 0.0, 0.0)
@@ -2398,6 +2424,7 @@ fn offset_steps(rows: [[f64; 4]; 4], bindings: &OffsetBindings) -> Vec<PostStep>
     .zip(&bindings.rotation)
     {
         let angle = match parameter {
+            Some(parameter) if bindings.reversed => Some(Dimension::Negated(parameter.clone())),
             Some(parameter) => Some(Dimension::Parameter(parameter.clone())),
             None => Angle::new(angle)
                 .filter(|_| rotated || angle != 0.0)
