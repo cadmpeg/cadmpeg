@@ -178,9 +178,10 @@ fn an_edge_radius_object_names_its_dimension_and_its_edge() {
             index: 9,
             class: Some("moCompEdge_c".into()),
         };
-        reader.note_edge_radius(34, &earlier);
+        reader.note_edge_radius(RadiusForm::Edge, 34, &earlier);
         let radius = WalkedRadius {
             at: 10,
+            form: RadiusForm::Edge,
             name: "D2".to_owned(),
             edge: Some(edge),
         };
