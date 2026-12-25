@@ -2718,7 +2718,8 @@ mod tests {
     fn v1_entity_limit_refusals_before_topology_creation() {
         let mut curve_data = archive(&[]);
         curve_data.extend(legacy_line([0.0, 0.0, 0.0], [1.0, 0.0, 0.0], 3));
-        let cases: [(&str, Vec<u8>, u64, fn(&cadmpeg_ir::CadIr) -> usize); 3] = [
+        type Case = (&'static str, Vec<u8>, u64, fn(&cadmpeg_ir::CadIr) -> usize);
+        let cases: [Case; 3] = [
             (
                 "v1_point_refuses_entity_limit_before_topology_creation",
                 archive(&[[1.0, 2.0, 3.0]]),
