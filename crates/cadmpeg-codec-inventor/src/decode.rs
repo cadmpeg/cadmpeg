@@ -332,22 +332,13 @@ fn decode_container<'a>(
         dialects,
         cadmpeg_core::text::named_entries("the inventor document", attributes)?,
     ));
-    if matches!(document_kind, DocumentKind::Part | DocumentKind::Assembly) {
-        let entity_count = ir.entity_count();
-        ir.model.product_definitions.push(project_root_product(
-            ctx,
-            &document_kind,
-            &metadata,
-            entity_count,
-            &mut admitted_entities,
-        )?);
-        project_named_properties(
-            ctx,
-            &mut ir,
-            std::mem::take(&mut metadata.named),
-            &mut admitted_entities,
-        )?;
-    }
+    project_document_properties(
+        ctx,
+        &mut ir,
+        &document_kind,
+        &mut metadata,
+        &mut admitted_entities,
+    )?;
     let storage_bands = container
         .rse
         .databases
@@ -2815,13 +2806,33 @@ fn project_root_product(
     Ok(definition)
 }
 
-/// States each named property as an attribute of the root definition.
-fn project_named_properties(
+/// States the document properties. A part or an assembly has a root definition,
+/// which holds the summary fields and the named properties. Every other
+/// document holds its named properties itself.
+fn project_document_properties(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
-    named: Vec<NamedProperty>,
+    document_kind: &DocumentKind,
+    metadata: &mut MetadataProjection,
     admitted_entities: &mut u64,
 ) -> Result<(), CodecError> {
+    let target = if matches!(document_kind, DocumentKind::Part | DocumentKind::Assembly) {
+        let entity_count = ir.entity_count();
+        ir.model.product_definitions.push(project_root_product(
+            ctx,
+            document_kind,
+            metadata,
+            entity_count,
+            admitted_entities,
+        )?);
+        AttributeTarget::ProductDefinition(root_product_id())
+    } else {
+        // The source attributes of the document hold every summary field but
+        // the category.
+        metadata.unmapped += usize::from(metadata.category.is_some());
+        AttributeTarget::Document
+    };
+    let named = std::mem::take(&mut metadata.named);
     ctx.admit_entities(
         cadmpeg_core::decode::u64_from_index(ir.entity_count() + named.len()),
         admitted_entities,
@@ -2834,7 +2845,7 @@ fn project_named_properties(
                 &cadmpeg_ir::identity_namespace!("inventor", "property", "attribute"),
                 property.key,
             ),
-            target: AttributeTarget::ProductDefinition(root_product_id()).into(),
+            target: target.clone().into(),
             name: property.name,
             values: vec![Some(property.value)],
         }));
