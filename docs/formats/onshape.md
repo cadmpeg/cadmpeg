@@ -1696,7 +1696,12 @@ fields resolve as local or same-document references; external references
 require a pinned version and captured snapshot (`external.reference-mismatch`
 or `external.member-missing`), projecting `RefTarget::External` against a
 `Storage::External` product definition and reference metadata in
-`source_settings`. Duplicate or cross-source ambiguous variable names record
+`source_settings`. A row whose value is not a length, an angle or a number, a row
+of another type, and a row without a name charge `record.malformed`; the other
+rows project. A variable that a reference names and its table does not list
+charges `external.member-missing`. A name that charges either loss has no
+readable binding at that point. A reference that binds none of its variables
+charges the loss for the feature too. Duplicate or cross-source ambiguous variable names record
 `history.variable-ambiguous` and block downstream binding. Final snapshots in
 `variables.json` and `featurescript.json` never satisfy an earlier unavailable
 forward reference.
