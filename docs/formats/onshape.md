@@ -1701,7 +1701,7 @@ or `external.member-missing`), projecting `RefTarget::External` against a
 of another type, and a row without a name charge `record.malformed`; the other
 rows project. A variable that a reference names and its table does not list
 charges `external.member-missing`. A name that charges either loss has no
-readable binding at that point. A reference that binds none of its variables
+readable binding until a later feature binds it. A reference that binds none of its variables
 charges the loss for the feature too. Duplicate or cross-source ambiguous variable names record
 `history.variable-ambiguous` and block downstream binding. Final snapshots in
 `variables.json` and `featurescript.json` never satisfy an earlier unavailable

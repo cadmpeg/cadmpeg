@@ -50,6 +50,8 @@ struct ParsedTable {
 
 /// A table row that states no variable the reader admits.
 struct UnreadRow {
+    /// The position of the row in the table.
+    row: usize,
     /// The name the row states.
     name: Option<String>,
     reason: String,
@@ -131,13 +133,19 @@ pub(super) fn load_local_table(
             );
         }
     }
-    for UnreadRow { name, reason } in parsed.unread {
+    for UnreadRow { row, name, reason } in parsed.unread {
         report.push_coded(
             name.as_deref().unwrap_or(&path),
             OnshapeLossCode::RecordMalformed,
             format!("{path}: {reason}; omitted the row"),
         );
-        if let Some(name) = name.filter(|name| !timeline_names.contains_key(name)) {
+        let Some(name) = name else {
+            continue;
+        };
+        if !parsed.ambiguous.contains(&name) {
+            sources.variable_rows.insert(name.clone(), row);
+        }
+        if !timeline_names.contains_key(&name) {
             history.unresolved.insert(name.clone());
             sources.unbound_variables.entry(name).or_insert(None);
         }
@@ -277,7 +285,7 @@ pub(super) fn map_reference(
             format!("variable studio reference {feature_native} names variable {name:?}, which the captured table does not list"),
         );
     }
-    for UnreadRow { name, reason } in &parsed.unread {
+    for UnreadRow { name, reason, .. } in &parsed.unread {
         let Some(name) = name.as_deref().filter(|name| spec.selects(name)) else {
             continue;
         };
@@ -313,6 +321,9 @@ pub(super) fn map_reference(
         let Ok(param_id) = parameter::mint(&format!("{feature_native}:{bound_name}")) else {
             continue;
         };
+        if !suppressed {
+            history.unresolved.remove(&bound_name);
+        }
         let parameter = Parameter {
             id: param_id,
             owner: Some(owner.clone()),
@@ -667,6 +678,7 @@ fn parse_table(response: &Value) -> Result<ParsedTable, String> {
             .filter(|s| !s.is_empty());
         let Some(name) = name else {
             unread.push(UnreadRow {
+                row: index,
                 name: None,
                 reason: format!("variable table row {index} has no name"),
             });
@@ -679,6 +691,7 @@ fn parse_table(response: &Value) -> Result<ParsedTable, String> {
         match parse_entry(name.to_owned(), index, row) {
             Ok(entry) => entries.push(entry),
             Err(reason) => unread.push(UnreadRow {
+                row: index,
                 name: Some(name.to_owned()),
                 reason,
             }),
