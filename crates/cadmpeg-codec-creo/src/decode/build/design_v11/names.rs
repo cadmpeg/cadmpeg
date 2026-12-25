@@ -114,7 +114,11 @@ impl Names {
             let Some(surface) = surfaces.get(&face.surface) else {
                 continue;
             };
-            let witness = Witness::of_face(face, surface);
+            // The stored carrier does not establish a point of the face.
+            let witness = Witness {
+                point: None,
+                ..Witness::of_face(face, surface)
+            };
             if witness != Witness::default() {
                 self.witnesses.insert((NameKind::Face, id), witness);
             }

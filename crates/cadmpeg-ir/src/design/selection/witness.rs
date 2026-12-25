@@ -45,7 +45,7 @@ impl Witness {
 
     /// The witness of `face` on `surface`: the surface, the origin or center
     /// of an analytic one, and its axis. The axis of a plane is the outward
-    /// normal of the face.
+    /// normal of the face. The origin need not lie on the face.
     #[must_use]
     pub fn of_face(face: &Face, surface: &SurfaceGeometry) -> Self {
         let Some(solved) = surface.solved() else {

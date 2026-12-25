@@ -5001,7 +5001,9 @@ repeated identifier, or no edge in the body, stays a native selection. A
 member with no topology row has no join to a model edge.
 A picked edge with a decoded carrier holds
 that carrier in `Picked.witness.curves`. A picked face of the transferred body
-holds its decoded carrier in `Picked.witness.surface`. Carrier geometry alone
+holds its decoded carrier in `Picked.witness.surface` and the axis of an
+analytic carrier in `Picked.witness.direction`. The axis of a plane is the
+outward normal of the face. Carrier geometry alone
 does not establish input-state trim limits, points, or endpoints.
 The roster lists affected edges and is not proven to contain the edge that a round or chamfer replaces (DE-53). The decoder reads the roster as the selection and does not replace it with an edge chosen by face adjacency.
 The bodies containing those selected edges are the feature's modified outputs.

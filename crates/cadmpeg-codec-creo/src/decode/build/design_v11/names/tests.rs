@@ -151,6 +151,7 @@ fn stored_carriers_supply_witnesses_without_input_extents() {
         .witness
         .expect("face carrier");
     assert!(face.surface.is_some());
+    assert_eq!(face.direction, Some(cadmpeg_ir::units::UnitVector3::Z_AXIS));
     assert!(face.point.is_none());
     assert!(names
         .pick(NameKind::Edge, 12, &feature(11))
