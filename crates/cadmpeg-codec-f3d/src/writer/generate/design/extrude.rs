@@ -20,7 +20,7 @@ use super::expression;
 use super::item::body_faces::BodyFaces;
 use super::item::{new_solid, Profiled, Rows};
 use super::parameters::{OwnedParameter, ParameterPlan};
-use super::sketch::{CurveGeometry, OriginPlane, PlannedSketch};
+use super::sketch::{CurveGeometry, PlannedSketch};
 
 use profile::{ProfileLoop, ProfileRegion};
 
@@ -187,7 +187,9 @@ pub(super) fn plan<'a>(
 }
 
 fn direction(extrude: &Extrude, sketch: &PlannedSketch<'_>) -> Result<bool, &'static str> {
-    let normal = sketch.origin_plane().and_then(OriginPlane::normal);
+    let normal = sketch
+        .origin_plane()
+        .and_then(|plane| plane.entity().plane_normal());
     let reversed = match extrude.normal_reversal(normal) {
         Some(Dimension::Literal(reversed)) => Some(reversed),
         _ => None,

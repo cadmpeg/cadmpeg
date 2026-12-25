@@ -2,7 +2,7 @@
 //! The spline of a solved curve has the points of the curve over the range.
 
 use super::super::arc::RationalArc;
-use super::super::NurbsCurve;
+use super::super::{index_knots, linear_knots, NurbsCurve};
 use super::SplineFormError;
 use crate::eval::admission::EvaluationAdmission::Standard;
 use crate::eval::decode::{curve_point_solved, nurbs_curve_point_at};
@@ -295,4 +295,11 @@ fn a_curve_without_a_spline_over_the_range_is_refused() {
     for curve in [point, SolvedCurveGeometry::Unknown { record: None }] {
         assert_eq!(curve.to_nurbs(turn, 4), Err(SplineFormError::Kind));
     }
+}
+
+#[test]
+fn the_knots_of_degree_one_double_both_ends() {
+    assert_eq!(linear_knots([2.0, 3.0, 7.0]), [2.0, 2.0, 3.0, 7.0, 7.0]);
+    assert_eq!(index_knots(3), [0.0, 0.0, 1.0, 2.0, 2.0]);
+    assert!(linear_knots([]).is_empty());
 }

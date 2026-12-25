@@ -9,7 +9,7 @@ use cadmpeg_ir::eval::arc_chart::{ArcChart, CoordinateArcs};
 use cadmpeg_ir::geometry::{
     nurbs::{
         arc::RationalArc, KnotVector, NurbsCurve, NurbsPoleGrid, NurbsPoles3, NurbsSurface,
-        NurbsSurfaceAxis, NurbsSurfaceLanes,
+        NurbsSurfaceAxis,
     },
     SolvedSurfaceGeometry, SurfaceGeometry,
 };
@@ -55,8 +55,15 @@ pub(crate) const SUM_SURFACE: Uuid = Uuid::from_canonical([
     0xc4, 0xcd, 0x53, 0x59, 0x44, 0x6d, 0x46, 0x90, 0x9f, 0xf5, 0x29, 0x05, 0x97, 0x32, 0x47, 0x2b,
 ]);
 
+pub(crate) const SUM_SURFACE_LEGACY: Uuid = Uuid::from_canonical([
+    0x66, 0x5f, 0x63, 0x31, 0x2a, 0x66, 0x4c, 0xce, 0x81, 0xd0, 0xb5, 0xee, 0xbd, 0x9b, 0x54, 0x17,
+]);
+
 pub(crate) fn is_procedural_class(uuid: Uuid) -> bool {
-    matches!(uuid, REV_SURFACE | REV_SURFACE_LEGACY | SUM_SURFACE)
+    matches!(
+        uuid,
+        REV_SURFACE | REV_SURFACE_LEGACY | SUM_SURFACE | SUM_SURFACE_LEGACY
+    )
 }
 
 #[derive(Debug, Clone)]
@@ -260,7 +267,7 @@ pub(crate) fn decode(
         read_clipping_plane_surface(data, &mut reader, scale, archive)?
     } else if matches!(class, REV_SURFACE | REV_SURFACE_LEGACY) {
         read_revolution(ctx, data, &mut reader, scale, archive, depth)?
-    } else if class == SUM_SURFACE {
+    } else if matches!(class, SUM_SURFACE | SUM_SURFACE_LEGACY) {
         read_sum(ctx, data, &mut reader, scale, archive, depth)?
     } else {
         return Err(GeometryError::unsupported(
@@ -544,7 +551,7 @@ fn read_sum(
         ));
     }
     let native = native_vector(reader)?;
-    let basepoint = Vector3::new(
+    let offset = Vector3::new(
         crate::wire::scaled_coordinate(native.0[0], scale)
             .map_err(|unscaled| {
                 unscaled.charge(error(reader.position(), "scaled sum basepoint is invalid"))
@@ -566,7 +573,11 @@ fn read_sum(
     let mut second = decode_embedded_curve(ctx, data, reader, scale, archive, depth + 1)?;
     let first_nurbs = child_nurbs(&mut first, version_offset)?;
     let second_nurbs = child_nurbs(&mut second, version_offset)?;
-    let geometry = sum_nurbs(ctx, &first_nurbs, &second_nurbs, basepoint, version_offset)?;
+    // The record adds its base vector to the two curves, and the neutral
+    // construction subtracts its base point.
+    let basepoint = Vector3::new(0.0, 0.0, 0.0) - offset;
+    let geometry = NurbsSurface::sum(&first_nurbs, &second_nurbs, basepoint)
+        .map_err(|error| GeometryError::malformed(version_offset, error.to_string()))?;
     reader.skip_remaining()?;
     Ok(DecodedSurface::Procedural {
         geometry,
@@ -593,75 +604,6 @@ fn revolution_nurbs(
     Ok(surface)
 }
 
-fn sum_nurbs(
-    ctx: &DecodeContext<'_>,
-    first: &NurbsCurve,
-    second: &NurbsCurve,
-    basepoint: Vector3,
-    offset: usize,
-) -> Result<NurbsSurface, GeometryError> {
-    let u_count = first.pole_count();
-    let v_count = second.pole_count();
-    let first_rational = matches!(first.pole_rows(), NurbsPoles3::Rational { .. });
-    let second_rational = matches!(second.pole_rows(), NurbsPoles3::Rational { .. });
-    let rational = first_rational || second_rational;
-
-    let first_points = first.control_points();
-    let second_points = second.control_points();
-    let first_weights = match first.pole_rows().weights() {
-        Some(weights) => weights,
-        None => ctx.alloc_filled(u_count, 1.0, "Rhino sum-surface first weights")?,
-    };
-    let second_weights = match second.pole_rows().weights() {
-        Some(weights) => weights,
-        None => ctx.alloc_filled(v_count, 1.0, "Rhino sum-surface second weights")?,
-    };
-    let mut control_points = Vec::new();
-
-    let mut weights = if rational { Some(Vec::new()) } else { None };
-    for (first_point, first_weight) in first_points.iter().zip(first_weights.iter().copied()) {
-        for (second_point, second_weight) in
-            second_points.iter().zip(second_weights.iter().copied())
-        {
-            let Some(product) = NonZeroReal::new(first_weight * second_weight) else {
-                return Err(error(offset, "sum surface weight is invalid"));
-            };
-            control_points.push(Point3::new(
-                first_point.x + second_point.x + basepoint.x,
-                first_point.y + second_point.y + basepoint.y,
-                first_point.z + second_point.z + basepoint.z,
-            ));
-            if let Some(values) = &mut weights {
-                values.push(product);
-            }
-        }
-    }
-    let row_len = v_count;
-    let point_rows = copy_rows(&control_points, row_len)?;
-    let weight_rows = weights
-        .as_deref()
-        .map(|values| copy_rows(values, row_len))
-        .transpose()?;
-    let u_knots = first.knots().clone();
-    let v_knots = second.knots().clone();
-    NurbsSurface::from_checked_lanes(
-        NurbsSurfaceAxis::new(first.degree(), u_knots, first.periodic()),
-        NurbsSurfaceAxis::new(second.degree(), v_knots, second.periodic()),
-        NurbsSurfaceLanes::new(point_rows, weight_rows),
-        false,
-    )
-    .map_err(|error| GeometryError::malformed(offset, error.to_string()))
-}
-
-fn copy_rows<T: Copy>(values: &[T], row_len: usize) -> Result<Vec<Vec<T>>, GeometryError> {
-    if row_len == 0 || !values.len().is_multiple_of(row_len) {
-        return Err(GeometryError::unpositioned(
-            "Rhino surface grid has inconsistent rows",
-        ));
-    }
-    Ok(values.chunks(row_len).map(<[T]>::to_vec).collect())
-}
-
 pub(crate) fn extrusion_nurbs(
     start: &NurbsCurve,
     end: &NurbsCurve,
@@ -669,76 +611,12 @@ pub(crate) fn extrusion_nurbs(
     transposed: bool,
     offset: usize,
 ) -> Result<NurbsSurface, GeometryError> {
-    if start.degree() != end.degree()
-        || start.knots() != end.knots()
-        || start.pole_count() != end.pole_count()
-        || !matching_pole_weights(start.pole_rows(), end.pole_rows())
-        || start.periodic() != end.periodic()
-        || path_domain[0] >= path_domain[1]
-    {
-        return Err(error(offset, "extrusion tensor inputs are incompatible"));
-    }
-    let profile_count = start.pole_count();
-    profile_count
-        .checked_mul(2)
-        .ok_or_else(|| error(offset, "extrusion surface control count overflow"))?;
-    let poles = match (start.pole_rows(), end.pole_rows()) {
-        (
-            NurbsPoles3::Polynomial {
-                points: start_points,
-            },
-            NurbsPoles3::Polynomial { points: end_points },
-        ) => NurbsPoleGrid::Polynomial {
-            rows: extrusion_rows(start_points, end_points),
-        },
-        (
-            NurbsPoles3::Rational {
-                points: start_points,
-            },
-            NurbsPoles3::Rational { points: end_points },
-        ) => NurbsPoleGrid::Rational {
-            rows: extrusion_rows(start_points, end_points),
-        },
-        _ => return Err(error(offset, "extrusion tensor inputs are incompatible")),
-    };
-    let u_knots = start.knots().clone();
-    let [path_start, path_end] = path_domain.finite_components();
-    let path_knots =
-        KnotVector::from_finite_lanes(vec![path_start, path_start, path_end, path_end])
-            .map_err(|error| GeometryError::malformed(offset, error.to_string()))?;
-    let mut surface = NurbsSurface::new(
-        NurbsSurfaceAxis::new(start.degree(), u_knots, start.periodic()),
-        NurbsSurfaceAxis::new(1, path_knots, false),
-        poles,
-        false,
-    )
-    .map_err(|error| GeometryError::malformed(offset, error.to_string()))?;
+    let mut surface = NurbsSurface::ruled(start, end, path_domain.get())
+        .map_err(|error| GeometryError::malformed(offset, error.to_string()))?;
     if transposed {
         surface.transpose_parameter_axes();
     }
     Ok(surface)
-}
-
-fn matching_pole_weights(
-    start: &NurbsPoles3<FinitePoint3>,
-    end: &NurbsPoles3<FinitePoint3>,
-) -> bool {
-    match (start, end) {
-        (NurbsPoles3::Polynomial { .. }, NurbsPoles3::Polynomial { .. }) => true,
-        (NurbsPoles3::Rational { points: start }, NurbsPoles3::Rational { points: end }) => start
-            .iter()
-            .zip(end)
-            .all(|(first, second)| first.weight == second.weight),
-        _ => false,
-    }
-}
-
-fn extrusion_rows<T: Copy>(start: &[T], end: &[T]) -> Vec<Vec<T>> {
-    start
-        .iter()
-        .zip(end)
-        .map(|(first, second)| vec![*first, *second])
-        .collect()
 }
 
 pub(crate) fn read_nurbs_curve(
@@ -907,6 +785,16 @@ pub(crate) fn read_nurbs_surface_prefix(
         poles,
         reader.position(),
     )
+}
+
+/// The rows of `row_len` values that `values` holds one after the other.
+fn copy_rows<T: Copy>(values: &[T], row_len: usize) -> Result<Vec<Vec<T>>, GeometryError> {
+    if row_len == 0 || !values.len().is_multiple_of(row_len) {
+        return Err(GeometryError::unpositioned(
+            "Rhino surface grid has inconsistent rows",
+        ));
+    }
+    Ok(values.chunks(row_len).map(<[T]>::to_vec).collect())
 }
 
 pub(crate) fn nurbs_surface(

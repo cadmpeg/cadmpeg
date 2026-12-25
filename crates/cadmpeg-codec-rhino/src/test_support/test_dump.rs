@@ -373,6 +373,16 @@ enum DefinitionPayloadForm {
     Anonymous,
 }
 
+impl DefinitionPayload {
+    /// A packed payload whose nested chunks lie at `children`.
+    pub(crate) fn packed(bytes: Vec<u8>, children: Vec<std::ops::Range<usize>>) -> Self {
+        Self {
+            bytes,
+            form: DefinitionPayloadForm::Legacy { children },
+        }
+    }
+}
+
 impl std::ops::Deref for DefinitionPayload {
     type Target = Vec<u8>;
 
@@ -491,10 +501,7 @@ pub(crate) fn v5_definition_payload_with_paths(
         }
         payload.push(0);
     }
-    DefinitionPayload {
-        bytes: payload,
-        form: DefinitionPayloadForm::Legacy { children },
-    }
+    DefinitionPayload::packed(payload, children)
 }
 
 pub(crate) fn v6_definition_payload(

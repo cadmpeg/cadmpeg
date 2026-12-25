@@ -170,20 +170,34 @@ fn errors_report_offset_opcode_and_flag() {
 fn segments_and_geometry_attributes_must_balance() {
     let mut s = Stream::new();
     s.close().raw(b"z");
+    let err = walk(s.bytes()).unwrap_err();
     assert_eq!(
-        walk(s.bytes()).unwrap_err().reason,
-        "unbalanced segment close"
+        (err.offset, err.opcode, err.flag, err.cause),
+        (0, b')', None, Cause::Unreadable)
     );
     let mut s = Stream::new();
     s.open("a").raw(b"z");
+    let err = walk(s.bytes()).unwrap_err();
     assert_eq!(
-        walk(s.bytes()).unwrap_err().reason,
-        "end record inside an open segment"
+        (err.offset, err.opcode, err.flag, err.cause),
+        (3, b'z', None, Cause::Unreadable)
     );
     assert!(walk(b":\0z").is_ok());
-    assert!(walk(b"::z").is_err());
-    assert!(walk(b":z").is_err());
-    assert!(walk(b"z\0").is_err());
+    let err = walk(b"::z").unwrap_err();
+    assert_eq!(
+        (err.offset, err.opcode, err.cause),
+        (1, b':', Cause::Unreadable)
+    );
+    let err = walk(b":z").unwrap_err();
+    assert_eq!(
+        (err.offset, err.opcode, err.cause),
+        (1, b'z', Cause::Unreadable)
+    );
+    let err = walk(b"z\0").unwrap_err();
+    assert_eq!(
+        (err.offset, err.opcode, err.cause),
+        (0, b'z', Cause::Unreadable)
+    );
     assert!(walk(b"z").is_ok());
 }
 
@@ -193,9 +207,10 @@ fn segment_depth_is_capped() {
     for _ in 0..=MAX_SEGMENT_DEPTH {
         s.open("a");
     }
+    let err = walk(s.bytes()).unwrap_err();
     assert_eq!(
-        walk(s.bytes()).unwrap_err().reason,
-        "segment nesting exceeds the cap"
+        (err.opcode, err.flag, err.cause),
+        (b'(', None, Cause::Undecoded)
     );
     let mut s = Stream::new();
     for _ in 0..MAX_SEGMENT_DEPTH {
@@ -356,8 +371,16 @@ fn shell_attributes_order_is_free_but_duplicates_fail() {
     let tag = face_tag("swfaceid=12", false);
     assert!(walk(&shell(&[range.clone(), tag.clone()].concat())).is_ok());
     assert!(walk(&shell(&[tag.clone(), range.clone()].concat())).is_ok());
-    assert!(walk(&shell(&[range.clone(), range].concat())).is_err());
-    assert!(walk(&shell(&[0x7f])).is_err());
+    let dup = walk(&shell(&[range.clone(), range].concat())).unwrap_err();
+    assert_eq!(
+        (dup.opcode, dup.flag, dup.cause),
+        (b'S', Some(3), Cause::Undecoded)
+    );
+    let bad = walk(&shell(&[0x7f])).unwrap_err();
+    assert_eq!(
+        (bad.opcode, bad.flag, bad.cause),
+        (b'S', Some(0x7f), Cause::Undecoded)
+    );
 }
 
 #[test]
@@ -487,12 +510,14 @@ fn image_format_width_follows_stream_version() {
     let mut old = Stream::of(Grammar::new(18, 0));
     old.side_image(1, b"jpeg").close().raw(b"z");
     assert!(walk_as(Grammar::new(18, 0), old.bytes()).is_ok());
-    assert!(walk_as(Grammar::new(19, 10), old.bytes()).is_err());
+    let err = walk_as(Grammar::new(19, 10), old.bytes()).unwrap_err();
+    assert_eq!((err.opcode, err.cause), (b'i', Cause::Undecoded));
 
     let mut modern = Stream::of(Grammar::new(19, 10));
     modern.side_image(1, b"jpeg").close().raw(b"z");
     assert!(walk_as(Grammar::new(19, 10), modern.bytes()).is_ok());
-    assert!(walk_as(Grammar::new(18, 0), modern.bytes()).is_err());
+    let err = walk_as(Grammar::new(18, 0), modern.bytes()).unwrap_err();
+    assert_eq!((err.opcode, err.cause), (b'i', Cause::Unreadable));
 }
 
 #[test]
@@ -500,9 +525,10 @@ fn poly_polyline_checks_lengths() {
     let mut bad = vec![0x10, 0x00, 0x0c];
     bad.extend(3_u32.to_le_bytes());
     bad.extend(1_u32.to_le_bytes());
+    let err = walk(&bad).unwrap_err();
     assert_eq!(
-        walk(&bad).unwrap_err().reason,
-        "poly-polyline lengths do not sum to point count"
+        (err.offset, err.opcode, err.flag, err.cause),
+        (0, 0x10, Some(1), Cause::Unreadable)
     );
     let mut bad_flag = vec![0x10, 0x40, 0x00];
     bad_flag.push(b'z');

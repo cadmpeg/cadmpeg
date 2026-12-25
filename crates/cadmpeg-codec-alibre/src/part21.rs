@@ -16,6 +16,7 @@ use std::ops::Range;
 
 use cadmpeg_core::bytes::{find, find_iter};
 use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::text::NamedCount;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::part21::lex::{LexError, Lexer, LiteralAdmission, Token, TokenKind};
 use cadmpeg_ir::part21::strings::{decode, DirectText};
@@ -130,30 +131,28 @@ impl Instance {
     }
 }
 
-#[derive(Debug, Default)]
-pub(crate) struct Unread {
-    count: usize,
-    examples: Vec<String>,
+/// The statements that do not read and that the reader leaves out, each with
+/// its reason.
+#[derive(Debug)]
+pub(crate) struct Unread(NamedCount);
+
+impl Default for Unread {
+    fn default() -> Self {
+        Self(NamedCount::showing(MAX_UNREAD_EXAMPLES))
+    }
 }
 
 impl Unread {
     fn leave_out(&mut self, statement: &str, reason: &str) {
-        self.count += 1;
-        if self.examples.len() < MAX_UNREAD_EXAMPLES {
-            self.examples.push(format!("{statement} ({reason})"));
-        }
+        self.0.push(format_args!("{statement} ({reason})"));
     }
 
     pub(crate) fn message(&self) -> Option<String> {
-        let more = match self.count - self.examples.len() {
-            0 => String::new(),
-            more => format!(" and {more} more"),
-        };
-        (self.count > 0).then(|| {
+        (!self.0.is_empty()).then(|| {
             format!(
-                "{} statement(s) of the STEP_DATA stream do not read and are left out: {}{more}",
-                self.count,
-                self.examples.join("; ")
+                "{} statement(s) of the STEP_DATA stream do not read and are left out: {}",
+                self.0.count(),
+                self.0.separated("; ")
             )
         })
     }
@@ -590,7 +589,7 @@ mod tests {
         assert_eq!(part.of(8, "AFTER").unwrap().arg(0), Some(&Value::Ref(1)));
         let read = part.get(1).is_some();
         assert_eq!(part.instances.len(), 2 + usize::from(read));
-        assert_eq!(part.unread.count, usize::from(!read));
+        assert_eq!(part.unread.0.count(), usize::from(!read));
         assert_eq!(
             part.unread
                 .message()
@@ -606,7 +605,7 @@ mod tests {
             let part = parse(ctx, b"DATA;#1=A();#1=B();#2=C();ENDSEC;").unwrap();
             assert!(part.of(1, "A").is_some());
             assert!(part.of(2, "C").is_some());
-            assert_eq!(part.unread.count, 1);
+            assert_eq!(part.unread.0.count(), 1);
             let deep = format!("#1=A({}{});", "(".repeat(40), ")".repeat(40));
             assert!(!reads(ctx, &deep));
         });
@@ -630,7 +629,7 @@ mod tests {
             let part = parse(ctx, b"DATA;#0=A();?;WORD;#2=C();ENDSEC;").unwrap();
             assert!(part.of(2, "C").is_some());
             assert_eq!(part.instances.len(), 1);
-            assert_eq!(part.unread.count, 3);
+            assert_eq!(part.unread.0.count(), 3);
             assert!(parse(ctx, b"DATA;#1=A('x);#2=C();ENDSEC;").is_err());
             assert!(parse(ctx, b"DATA;#1=A();/* #2=C();ENDSEC;").is_err());
         });
@@ -640,8 +639,7 @@ mod tests {
     fn names_a_bounded_number_of_the_statements_it_leaves_out() {
         let text = format!("DATA;{}ENDSEC;", "#1=;".repeat(MAX_UNREAD_EXAMPLES + 3));
         let part = with_ctx(|ctx| parse(ctx, text.as_bytes()).unwrap());
-        assert_eq!(part.unread.count, MAX_UNREAD_EXAMPLES + 3);
-        assert_eq!(part.unread.examples.len(), MAX_UNREAD_EXAMPLES);
+        assert_eq!(part.unread.0.count(), MAX_UNREAD_EXAMPLES + 3);
         assert!(part.unread.message().unwrap().ends_with(" and 3 more"));
     }
 

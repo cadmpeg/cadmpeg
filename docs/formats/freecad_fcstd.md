@@ -591,6 +591,14 @@ no link. A short prefix, wrong reserved id, duplicate current link match, or any
 count/direct-child mismatch is malformed. Constraints address entity, endpoint, and center loci
 independently of cached coordinates.
 
+A `LinkSubList` child with no matching `ExternalGeo` entry still carries an external geometry
+link. When the linked object is in the same coordinate container and stores a decoded `Shape`, the
+decoder projects the selected `VertexN` or analytic `EdgeN` (straight line, circle, or circular arc
+whose plane is parallel to the sketch plane) orthogonally onto the sketch plane as the entity's
+solved planar curve. A line perpendicular to the sketch plane projects to a point. A subelement
+whose shape is absent, in another coordinate container, or not of these analytic kinds leaves the
+solved curve absent.
+
 A `Construction` child with a `value` other than `0` marks construction geometry. FreeCAD 0.21 writes no
 `Construction` child. There the `geometryModeFlags` of the `Sketcher::SketchGeometryExtension` states it:
 the attribute is a bit set written most significant bit first, and the second bit from the end is set for
@@ -727,9 +735,23 @@ its expression, and the parameter.
 
 A formula can name, or an expression can bind, a stored value that has no parameter of its own.
 CADIR decision: an `App::PropertyBool` of an object that the design reads as a feature, a clone
-included, a `Base` component of its `Placement` or `AttachmentOffset`, and a `Rotation` component of
-its `AttachmentOffset` then becomes a parameter. Its expression is the binding, or the stored value
-where nothing binds it.
+included, a dynamic scalar property (`App::PropertyLength`, `App::PropertyDistance`,
+`App::PropertyAngle`, `App::PropertyFloat`, `App::PropertyFloatConstraint`,
+`App::PropertyPrecision`, `App::PropertyInteger`, `App::PropertyIntegerConstraint`,
+`App::PropertyPercent`, or `App::PropertyString`) of such an object, a `Base` component of its
+`Placement` or `AttachmentOffset`, and a `Rotation` component of its `AttachmentOffset` then
+becomes a parameter. Its expression is the binding, or the stored value where nothing binds it. A
+dynamic Boolean property is a user parameter rather than an unread operation flag.
+
+An `App::VarSet` object holds user parameters as dynamic properties (`group` attribute present).
+Each dynamic scalar property of an `App::VarSet` (`App::PropertyLength`, `App::PropertyDistance`,
+`App::PropertyAngle`, `App::PropertyFloat`, `App::PropertyFloatConstraint`,
+`App::PropertyPrecision`, `App::PropertyInteger`, `App::PropertyIntegerConstraint`,
+`App::PropertyPercent`, `App::PropertyBool`, or `App::PropertyString`) projects as a scope-level
+design parameter (`owner` unset, named `<Object>.<Property>`) in its stored unit, holding its
+`ExpressionEngine` binding when bound or its stored value otherwise. Formulas in feature properties,
+spreadsheet cells, and `App::VarSet` expressions resolve `VarSet.<Property>` and
+`<<Label>>.<Property>` to that parameter.
 
 A binding whose expression text is empty or blank
 emits `parameter.expression-empty`; the v11 parameter states the target property's stored value as
@@ -1716,9 +1738,11 @@ properties are read has a sheet metal operation, or `feature.sheet-metal-not-tra
 The sheet-metal wall, corner relief, and flat pattern are the exceptions: §8 gives their neutral
 operations. A flat pattern that the decoder states is not a member of its Body.
 
-A Draft clone is a `Part::FeaturePython` whose Proxy is class `Clone` of module `draftobjects.clone`.
+A Draft clone is a `Part::FeaturePython` or `Part::Part2DObjectPython` whose Proxy is class `Clone`
+of module `draftobjects.clone`.
 `Objects` links the objects it copies, `Scale` is a factor for each axis, and `Shape` holds the
-shape of the one source with the clone's `Placement` in place of the source's. A clone with a
+shape of the one source with the clone's `Placement` in place of the source's. A clone whose
+`Objects` list is empty and that stores a `Shape` projects as a `Stored` feature. A clone with a
 `PathResource` is a resource of a CAM job (§11, CAM objects) and no design feature. Any other clone
 is a stored feature with a link to its source; the transform of the link is the clone's placement
 after the inverse of the source's. The decoder states the link only where `Objects` links one
@@ -1819,13 +1843,16 @@ full-snapshot matching leaves unpaired is the face or edge of the body's shape w
 and the same vertex positions, where each shape has only one. The `AddSubShape` of `Pad`, `Pocket`, `Revolution`, `Groove`,
 `Hole`, and every `Additive` and `Subtractive` feature holds the feature's tool body, an
 evaluation of its own; a document that names the tool shape by the feature's effect stores it as
-`AddShape` or `SubShape`. Every other intermediate shape (a sketch's or a datum's shape, a binder's
-copy, a suppressed member's shape, a dress-up's or a pattern's `AddSubShape`) stays in the side
-entry of its shape property. An appearance binding that the GUI document states on a body, face,
+`AddShape` or `SubShape`. A `PartDesign::CoordinateSystem` datum has no neutral topology (§6.2)
+and stores boundless display planes; its display `Shape` stays in its native property and side
+entry without decoding topology or charging boundary losses. Every other intermediate shape (a
+sketch's or another datum's shape inside a Body, a binder's copy, a suppressed member's shape, a
+dress-up's or a pattern's `AddSubShape`) stays in the side entry of its shape property. An appearance
+binding that the GUI document states on a body, face,
 edge, or vertex of a shape held as a state names that record in the state: the target carries the
-state's `StateRef` and the record's id in that state. A binding on any other intermediate record
-stays in the GUI document, and the decoder charges `appearance.state-not-transferred` with the
-count. A decode below `DecodeDepth::Design` keeps the current geometry
+state's `StateRef` and the record's id in that state, and so does a triangulation of the shape. A
+binding on any other intermediate record stays in the GUI document and a triangulation of it in the
+side entry, and the decoder charges `appearance.state-not-transferred` with the count. A decode below `DecodeDepth::Design` keeps the current geometry
 only: it neither parses the payload of an intermediate shape that no product definition lists
 nor builds topology or an appearance asset for it, and reports the appearance state of those
 shapes as not transferred. A
@@ -2356,7 +2383,8 @@ An object with a shape can store `ShapeMaterial`, a `Materials::PropertyMaterial
 application properties. It is not the `ShapeMaterial` of the view provider. Its value is only the
 `uuid` of a material; the document stores no name, density, or other value of that material. The UUID
 is the physical-material token of each shape appearance of the same object, the colors of its single
-faces included. The faces of a Body that show the materials of its `Tip` have the token of the Body,
+faces included. On a native feature whose `ShapeMaterial` stores no image or image path, the UUID is
+also stated as native option `fcstd:ShapeMaterial`. The faces of a Body that show the materials of its `Tip` have the token of the Body,
 not that of the `Tip`. The UUID in a material list belongs to the visual material and can be empty
 while the object names a material.
 
@@ -2989,7 +3017,10 @@ Design dispatch uses exact runtime names. `PartDesign::Pad`, `PartDesign::Pocket
 `Part::Extrusion` are extrusions; `PartDesign::Revolution`, `PartDesign::Groove`, and
 `Part::Revolution` are revolutions; `PartDesign::Body` is a body container; and
 `Spreadsheet::Sheet` is a spreadsheet. Substrings and vendor-qualified variants do not select
-these families.
+these families. A `PartDesign::Pad` or `PartDesign::Pocket` whose `Profile` names a whole
+`Part::Part2DObject` or `Part::Part2DObjectPython` feature derives its extrusion normal from that
+profile's `Placement` Z axis. A `Part::Compound` or `Part::Compound2` whose `Links` property is
+absent or empty and that stores a `Shape` projects as a `Stored` feature.
 
 Named design values use the exact runtime type and one direct value root owned by the property.
 `App::PropertyBool` uses `Bool`; `App::PropertyEnumeration`, `App::PropertyInteger`,

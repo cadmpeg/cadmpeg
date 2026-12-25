@@ -20,6 +20,7 @@ mod extrude_start_block;
 mod extrude_start_offset;
 mod extrude_to_vertex;
 mod extrusion_block_74;
+mod member_offsets;
 mod mesh_bodies;
 mod native_skeleton;
 mod part_tolerances;

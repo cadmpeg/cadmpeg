@@ -347,7 +347,7 @@ pub(super) fn measured_until_weighted<'i, I: Sync, T: Send, C: Cut<I, T> + Clone
             }
         } else if C::ALWAYS_FULL {
             measured.reserve(items.len());
-            let forks = ctx.fork_each(workers, items, |ctx, item| {
+            let slices = ctx.fork_prefix(workers, items, |ctx, item| {
                 let local_pass = PassAllowance::with_limits(remaining, face_limit, edge_limit);
                 let (result, slice_exhausted) = in_slice(ctx, &local_pass, item).ok()?;
                 let item_used = local_pass.used();
@@ -366,11 +366,7 @@ pub(super) fn measured_until_weighted<'i, I: Sync, T: Send, C: Cut<I, T> + Clone
                 }
                 Some((result, slice_exhausted, item_used))
             });
-            for forked in forks {
-                if !ctx.commit_fork(&forked) {
-                    break;
-                }
-                let (result, slice_exhausted, item_used) = forked.value;
+            for (result, slice_exhausted, item_used) in slices {
                 // discarded-value: the forks left at least a full slice of the pass.
                 let _ = pass.charge_committed(item_used);
                 measured.push((result, slice_exhausted));
