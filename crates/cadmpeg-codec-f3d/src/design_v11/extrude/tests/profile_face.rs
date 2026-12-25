@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Profiles that select a face of a body in another component.
 
-use cadmpeg_ir::design::selection::PickContext;
+use cadmpeg_ir::design::selection::{PickContext, Picked};
 
 use super::profile_place::{component, path, place, raised};
 use super::*;
@@ -64,6 +64,14 @@ fn placement(stated: &Stated) -> Option<&NativeOption> {
     Some(option)
 }
 
+fn plane(pick: &Picked) -> &PlaneSurface {
+    let surface = pick.witness.as_ref().and_then(|held| held.surface.as_ref());
+    let Some(InlineSurface::Plane(plane)) = surface else {
+        panic!("a plane witness: {pick:?}")
+    };
+    plane
+}
+
 #[test]
 fn a_profile_face_in_another_component_states_its_occurrence_and_its_plane() {
     let stated = of_other_component(17.0).stated();
@@ -81,13 +89,32 @@ fn a_profile_face_in_another_component_states_its_occurrence_and_its_plane() {
         panic!("two paths from the root: {pick:?}")
     };
     assert_eq!((own, target), (&path(&["1"]), &path(&["2"])));
-    let surface = pick.witness.as_ref().and_then(|held| held.surface.as_ref());
-    let Some(InlineSurface::Plane(plane)) = surface else {
-        panic!("a plane witness: {pick:?}")
-    };
+    let plane = plane(pick);
     assert_eq!(plane.origin().get(), Point3::new(0.0, 0.0, 8.0));
     assert_eq!(placement(&stated), None);
     assert!(noted_with(&stated, ASSUMED, "[7] of state 3"));
+}
+
+/// The profile normal is the outward normal of the face, and the pick names no
+/// face that tells it.
+#[test]
+fn a_reversed_profile_face_in_another_component_states_its_outward_plane() {
+    for (reversed, normal) in [(false, UP), (true, Vector3::new(0.0, 0.0, -1.0))] {
+        let mut document = of_other_component(17.0);
+        document.records.design_parameter_scopes[0]
+            .extrude_mut()
+            .unwrap()
+            .extrude_profile_faces[0]
+            .face
+            .reversed = reversed;
+        let stated = document.stated();
+        let [pick] = picks(&extrude(&stated).profile) else {
+            panic!("one pick")
+        };
+        let plane = plane(pick);
+        assert_eq!(*plane.frame().axis().as_raw(), normal, "{reversed}");
+        assert_eq!(plane.origin().get(), Point3::new(0.0, 0.0, 8.0));
+    }
 }
 
 #[test]

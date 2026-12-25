@@ -5,7 +5,11 @@
 use cadmpeg_ir::design::construction::{ConstructionInput, InputReference};
 use cadmpeg_ir::design::names::NativeNameValue;
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
-use cadmpeg_ir::design::selection::{Members, OrderedSelection, PickContext, Picked, Picks};
+use cadmpeg_ir::design::selection::{
+    Members, OrderedSelection, PickContext, Picked, Picks, Witness,
+};
+use cadmpeg_ir::geometry::analytic::PlaneSurface;
+use cadmpeg_ir::geometry::InlineSurface;
 use cadmpeg_ir::transform::Transform;
 
 use super::super::body::Source;
@@ -15,6 +19,7 @@ use crate::design::decode::operands::limit_places::selects_profile;
 use crate::loss::F3dLossCode;
 use cadmpeg_f3d_native::ids::document_prefix;
 use cadmpeg_f3d_native::records::feature::extrude::profile_places::DesignProfilePlaces;
+use cadmpeg_f3d_native::records::feature::input_state::DesignInputEntity;
 use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
 
 const HOLDER: &str = "the component that holds the profile selection";
@@ -64,8 +69,19 @@ fn picked_record(pick: &Picked) -> Option<u32> {
     u32::try_from(*record).ok()
 }
 
+/// The witness of `face`, whose plane has the outward normal of the face.
+fn outward_witness(face: &DesignInputEntity) -> Witness {
+    let mut witness = face.witness.clone();
+    if let Some(InlineSurface::Plane(plane)) = &mut witness.surface {
+        if face.reversed {
+            *plane = PlaneSurface::new(plane.origin(), plane.frame().with_axis_reversed());
+        }
+    }
+    witness
+}
+
 /// State the faces of another component that the picks of `profile` select: the
-/// occurrence that holds them, and their surfaces in its frame. Returns whether
+/// occurrence that holds them, and their outward surfaces in its frame. Returns whether
 /// each pick has one.
 pub(super) fn state_faces(
     profile: &mut OrderedSelection,
@@ -91,7 +107,7 @@ pub(super) fn state_faces(
             let face = faces.iter().find(|face| face.record_index == record)?;
             Some(Picked {
                 context: context.clone(),
-                witness: Some(face.face.witness.clone()),
+                witness: Some(outward_witness(&face.face)),
                 ..pick.clone()
             })
         })
