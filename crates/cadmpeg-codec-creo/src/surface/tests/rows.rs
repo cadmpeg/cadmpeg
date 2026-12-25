@@ -689,6 +689,19 @@ fn named_prototype_parameter_body_cannot_start_a_surface_row() {
 }
 
 #[test]
+fn a_header_inside_a_prototype_parameter_does_not_repeat_the_id_of_a_row() {
+    let payload = b"srf_array\0\xf8\x01srf_prim_ptr(torus)\0\xe3\
+        \xe0\x02radius1\0\x07\x26\x04\x01\x00\x00\
+        \xe0\x02radius2\0\xe4\xe3\x07\x26\x05\x01\x00\x00";
+
+    let ids_and_features: Vec<_> = rows(payload)
+        .iter()
+        .map(|row| (row.id, row.feature_id))
+        .collect();
+    assert_eq!(ids_and_features, [(7, 5)]);
+}
+
+#[test]
 fn signed_surface_dict_scalar_owns_its_tail() {
     let body = [0x73, 0xe4, 0x2f, 0x43, 0, 0xe3, 0xe0];
     let tokens = {

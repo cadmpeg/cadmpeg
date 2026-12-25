@@ -19,7 +19,7 @@ use crate::decode::sketch_transfer::constraints::{
 use crate::decode::sketch_transfer::recipe::{
     current_feature_operation, current_feature_recipe, current_feature_recipe_parent,
     feature_is_first_material_operation, first_material_feature_by_definition_order,
-    resolved_feature_schema_class_from_classes, unique_feature_revolution_extent,
+    unique_feature_revolution_extent,
 };
 use crate::decode::sweep::extent::{generated_nurbs_translation_extent, nurbs_translation_span};
 use crate::decode::uniqueness::{
@@ -1063,51 +1063,6 @@ fn section_axis_line_carrier_uses_equal_decoded_ordinates() {
         });
         assert_eq!(
             current_feature_recipe_parent(&[parented_operation, conflicting_parent], 6),
-            None
-        );
-        let row = |schema_class, offset| crate::feature::rows::FeatureRow {
-            feature_id: 6,
-            root_schema_class: Some(crate::feature::schema::SchemaClass::from(schema_class)),
-            stream_offset: 0,
-            body: vec![0; 2].try_into().expect("row body"),
-            body_offset: offset + 1,
-            offset,
-        };
-        let checked_classes = |rows: &[crate::feature::rows::FeatureRow]| {
-            rows.iter()
-                .filter_map(|row| row.root_schema_class)
-                .collect::<BTreeSet<_>>()
-        };
-        assert_eq!(
-            resolved_feature_schema_class_from_classes(
-                &[],
-                checked_classes(&[row(917, 20), row(917, 30)]),
-                6,
-            ),
-            Some(crate::feature::schema::SchemaClass::Protrusion)
-        );
-        assert_eq!(
-            resolved_feature_schema_class_from_classes(
-                &[],
-                checked_classes(&[row(913, 20), row(914, 30)]),
-                6,
-            ),
-            None
-        );
-        assert_eq!(
-            resolved_feature_schema_class_from_classes(
-                std::slice::from_ref(&operation),
-                checked_classes(&[row(913, 20), row(914, 30)]),
-                6,
-            ),
-            None
-        );
-        assert_eq!(
-            resolved_feature_schema_class_from_classes(
-                std::slice::from_ref(&operation),
-                checked_classes(&[row(913, 20), row(913, 30)]),
-                6,
-            ),
             None
         );
         let extent = |feature_id, offset| crate::feature::rows::FeatureRevolutionExtent {

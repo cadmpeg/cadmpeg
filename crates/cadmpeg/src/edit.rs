@@ -6,6 +6,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use anyhow::anyhow;
+use cadmpeg_core::text::number_length;
 use cadmpeg_ir::design::configuration::ParameterOverride;
 use cadmpeg_ir::design::dimension::{Dimension, RefTarget};
 use cadmpeg_ir::design::edit::{DependencyNode, EditError, Literal, ParameterDrivers};
@@ -1081,38 +1082,8 @@ fn parse_literal(name: &str, value: &str) -> Result<Literal, ApplicationError> {
 fn parse_number(name: &str, text: &str) -> Result<Literal, ApplicationError> {
     let syntax = || value_syntax(name, text, None);
     let bytes = text.as_bytes();
-    let mut index = 0;
-    if matches!(bytes.first(), Some(b'+' | b'-')) {
-        index = 1;
-    }
-    let mut digits = false;
-    while index < bytes.len() && bytes[index].is_ascii_digit() {
-        digits = true;
-        index += 1;
-    }
-    if index < bytes.len() && bytes[index] == b'.' {
-        index += 1;
-        while index < bytes.len() && bytes[index].is_ascii_digit() {
-            digits = true;
-            index += 1;
-        }
-    }
-    if !digits {
-        return Err(syntax());
-    }
-    if index < bytes.len() && matches!(bytes[index], b'e' | b'E') {
-        index += 1;
-        if index < bytes.len() && matches!(bytes[index], b'+' | b'-') {
-            index += 1;
-        }
-        let exponent = index;
-        while index < bytes.len() && bytes[index].is_ascii_digit() {
-            index += 1;
-        }
-        if index == exponent {
-            return Err(syntax());
-        }
-    }
+    let sign = usize::from(matches!(bytes.first(), Some(b'+' | b'-')));
+    let index = sign + number_length(&bytes[sign..]).ok_or_else(syntax)?;
     let number = &text[..index];
     let rest = text[index..].trim();
     let parsed: f64 = number.parse().map_err(|_| syntax())?;

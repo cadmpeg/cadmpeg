@@ -11,6 +11,7 @@ use cadmpeg_ir::ids::{BodyId, FaceId, SurfaceId};
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::NonNegativeReal;
 use cadmpeg_ir::tessellation::{Meshed, Tessellation};
+use cadmpeg_ir::Annotations;
 
 use crate::display_mesh::TopologyIndex;
 use crate::face_carrier::{Carriers, FaceCarrier};
@@ -51,11 +52,18 @@ pub(crate) fn group_vertices(triangles: impl Iterator<Item = [usize; 3]>) -> Vec
 /// absent when a group shows several faces or two groups show one face.
 type ShownBody = (BodyId, Vec<FaceId>);
 
-/// Bind each unresolved mesh, then direct the shells. A binding names the faces
-/// of the triangle groups, and those faces give the shell its direction.
-pub(crate) fn bind_and_orient(ctx: &DecodeContext<'_>, ir: &mut CadIr) -> Result<(), CodecError> {
+/// Bind each unresolved mesh, then direct the shells and nest the void shells.
+/// A binding names the faces of the triangle groups, and those faces give the
+/// shell its direction.
+pub(crate) fn bind_and_orient(
+    ctx: &DecodeContext<'_>,
+    ir: &mut CadIr,
+    annotations: &mut Annotations,
+) -> Result<(), CodecError> {
     bind(ctx, ir)?;
-    crate::families::standard::shell_gauge::orient_shells(ctx, ir)
+    crate::families::standard::shell_gauge::orient_shells(ctx, ir)?;
+    crate::cavity_shells::nest(ir, annotations);
+    Ok(())
 }
 
 /// Bind each unresolved mesh to the one body that it shows.
@@ -344,6 +352,7 @@ mod tests {
     use crate::test_support::test_sheet::{add_mesh, add_mesh_turned, add_sheet};
     use cadmpeg_ir::document::CadIr;
     use cadmpeg_ir::math::{Point3, Vector3};
+    use cadmpeg_ir::Annotations;
 
     /// The body and the group face that each mesh names after the pass.
     fn owners(ir: &mut CadIr) -> Vec<Option<(String, Option<String>)>> {
@@ -411,8 +420,10 @@ mod tests {
             let mut ir = CadIr::empty();
             add_sheet(&mut ir, "low", 0.0);
             add_mesh_turned(&mut ir, 0.0, 0.0, reversed);
-            crate::test_support::with_service_context(|ctx| super::bind_and_orient(ctx, &mut ir))
-                .expect("bind and orient");
+            crate::test_support::with_service_context(|ctx| {
+                super::bind_and_orient(ctx, &mut ir, &mut Annotations::default())
+            })
+            .expect("bind and orient");
             assert_eq!(ir.geometry.faces[0].sense, expected);
             assert!(ir
                 .geometry

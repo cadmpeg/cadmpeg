@@ -269,13 +269,7 @@ fn outer_region(
         return None;
     };
     simple_polygon(polygon).then_some(())?;
-    let mut bounds = [[f64::INFINITY; 2], [f64::NEG_INFINITY; 2]];
-    for point in polygon {
-        for axis in 0..2 {
-            bounds[0][axis] = bounds[0][axis].min(point[axis]);
-            bounds[1][axis] = bounds[1][axis].max(point[axis]);
-        }
-    }
+    let mut bounds = cadmpeg_ir::math::planar::bounds(polygon);
     let edge_curves: Vec<_> = lp
         .half_edges()
         .iter()
@@ -416,13 +410,7 @@ fn region_strictly_contains_circle(region: &OuterRegion, circle: Circle) -> bool
 fn chord_arc_outer_region(polygon: &[[f64; 2]], conservative: &[[f64; 2]]) -> Option<OuterRegion> {
     crate::decode::sweep::revolution_cap::convex_polygon_contains_circles(polygon, &[])
         .then_some(())?;
-    let mut bounds = [[f64::INFINITY; 2], [f64::NEG_INFINITY; 2]];
-    for point in conservative {
-        for axis in 0..2 {
-            bounds[0][axis] = bounds[0][axis].min(point[axis]);
-            bounds[1][axis] = bounds[1][axis].max(point[axis]);
-        }
-    }
+    let bounds = cadmpeg_ir::math::planar::bounds(conservative);
     let edges = polygon
         .iter()
         .enumerate()

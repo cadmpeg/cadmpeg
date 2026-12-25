@@ -12,12 +12,15 @@ use cadmpeg_ir::design::ops::sketch::{
     SketchRelation,
 };
 use cadmpeg_ir::design::ops::sketch::{
-    DefiningRole, EntityDefinition, EntityForm, PlanarCurve, SketchPlane, SketchText, TextLayout,
+    DefiningRole, EntityDefinition, EntityForm, PlanarCurve, Sketch, SketchPlane, SketchText,
+    TextLayout,
 };
 use cadmpeg_ir::design::parameter::ParameterValue;
 use cadmpeg_ir::design::selection::{PickTarget, PrincipalEntity};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::math::planar::segment::{angle_in_sweep, counterclockwise_sweep};
+use cadmpeg_ir::math::Vector3;
+use cadmpeg_ir::units::UnitVector3;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -1460,6 +1463,19 @@ fn principal_origin_plane(
         | PrincipalEntity::Frame => return None,
     };
     Some(json!({"type": "origin", "name": name}))
+}
+
+/// The normal of the plane of `sketch`, where the plane is a principal plane
+/// or is built from its value, so that no edit turns it.
+pub(super) fn fixed_normal(sketch: &Sketch) -> Option<UnitVector3> {
+    let SketchPlane::Placed(plane) = &sketch.plane else {
+        return None;
+    };
+    if plane.built_from_value().is_none() && principal_plane(plane).is_none() {
+        return None;
+    }
+    let (_, [x, y, z]) = sketch_plane_frame(plane)?;
+    UnitVector3::new(Vector3::new(x, y, z))
 }
 
 pub(super) fn sketch_plane_frame(

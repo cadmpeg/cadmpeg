@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-use super::construction_curve;
+use super::{construction_curve, ConstructionCurve};
 use crate::parasolid::stream_header;
 use crate::test_support::parasolid::construction_curve::{stream, stream_spline};
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
@@ -13,25 +13,19 @@ fn points() -> [[f64; 3]; 3] {
     ]
 }
 fn decode(bytes: &[u8]) -> Option<Vec<Point3>> {
-    let arena = DecodeArena::new();
-    let (ctx, _) =
-        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::service()).expect("context");
-    let header = stream_header(bytes)
-        .expect("valid header")
-        .expect("header present");
-    construction_curve(&ctx, bytes, &header)
-        .expect("bounded control decode")
-        .map(|curve| curve.vertices)
+    Some(
+        match construction_curve(bytes).expect("a curve or no curve")? {
+            ConstructionCurve::Spline(curve) => curve.pole_rows().raw_points(),
+            ConstructionCurve::Vertices(vertices) => vertices,
+        },
+    )
 }
-fn decode_sample(bytes: &[u8], per_span: u32) -> Option<Vec<Point3>> {
+fn decode_sample(bytes: &[u8], per_span: u32) -> Vec<Point3> {
     let arena = DecodeArena::new();
     let (ctx, _) =
         DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::service()).expect("context");
-    let header = stream_header(bytes)
-        .expect("valid header")
-        .expect("header present");
-    construction_curve(&ctx, bytes, &header)
-        .expect("bounded control decode")
+    construction_curve(bytes)
+        .expect("a curve or no curve")
         .expect("complete path")
         .sample(&ctx, per_span)
         .expect("bounded sampling")
@@ -239,53 +233,6 @@ fn append_before_base_end_and_insert_after_base_end_abstain() {
 }
 
 #[test]
-fn wide_pointer_encoding_requires_a_negative_remainder_and_positive_quotient() {
-    for (bytes, expected) in [
-        (&[0, 1][..], Some(1)),
-        (&[0, 0][..], None),
-        (&[255, 255, 0, 1][..], Some(32768)),
-        (&[128, 1, 0, 1][..], Some(65534)),
-        (&[128, 1, 127, 255][..], Some(32768 * 32767)),
-        (&[128, 0, 0, 1][..], None),
-        (&[255, 255, 0, 0][..], None),
-        (&[255, 255, 128, 0][..], None),
-    ] {
-        let mut cursor = super::Cursor { bytes, at: 0 };
-        assert_eq!(cursor.reference(), expected);
-    }
-}
-
-#[test]
-fn duplicated_selector_names_with_different_types_abstain() {
-    let bytes = stream(&points());
-    let body = stream_header(&bytes).unwrap().unwrap().body_offset + 6;
-    let curve = record(&bytes, 134);
-    let payload = &bytes[body + 3..curve];
-    for wrong_body_kind in [true, false] {
-        let mut schema = vec![24];
-        schema.extend([b'C'; 23]);
-        schema.push(b'A');
-        let extra = if wrong_body_kind {
-            pointer_field(&mut schema, "body_type", 12);
-            vec![0, 1]
-        } else {
-            let name = b"boundary_curve";
-            schema.push(u8::try_from(name.len()).unwrap());
-            schema.extend(name);
-            schema.extend([0, 0, 0, 1, 1, b'u']);
-            vec![1]
-        };
-        schema.push(b'Z');
-        let mut edited = bytes[..body + 2].to_vec();
-        edited.extend(schema);
-        edited.extend(payload);
-        edited.extend(extra);
-        edited.extend(&bytes[curve..]);
-        assert!(decode(&edited).is_none());
-    }
-}
-
-#[test]
 fn another_wire_body_with_a_complete_curve_path_abstains() {
     let bytes = stream(&points());
     let body = stream_header(&bytes).unwrap().unwrap().body_offset + 6;
@@ -377,7 +324,7 @@ fn close(actual: Point3, expected: [f64; 3]) {
 
 #[test]
 fn samples_lie_on_the_curve_the_knots_define_not_on_the_control_polygon() {
-    let samples = decode_sample(&quadratic(&[3, 3], &[0.0, 1.0]), 2).expect("valid knots");
+    let samples = decode_sample(&quadratic(&[3, 3], &[0.0, 1.0]), 2);
     assert_eq!(samples.len(), 3);
     close(samples[0], BEZIER[0]);
     close(samples[1], [1000.0, 1000.0, 0.0]);
@@ -393,7 +340,7 @@ fn a_knot_span_of_a_longer_vector_is_evaluated_with_its_own_knots() {
         [3000.0, 1000.0, 0.0],
     ];
     let bytes = stream_spline(&points, 2, &[3, 1, 3], &[0.0, 1.0, 2.0]);
-    let samples = decode_sample(&bytes, 2).expect("valid knots");
+    let samples = decode_sample(&bytes, 2);
     assert_eq!(samples.len(), 5);
     close(samples[0], points[0]);
     close(samples[2], [1500.0, 500.0, 0.0]);
@@ -401,7 +348,7 @@ fn a_knot_span_of_a_longer_vector_is_evaluated_with_its_own_knots() {
 }
 
 #[test]
-fn knot_vectors_that_the_stream_cannot_state_supply_no_samples() {
+fn control_vertices_stand_in_for_knot_vectors_that_define_no_spline() {
     let cases: [(&[u16], &[f64]); 5] = [
         (&[3, 2], &[0.0, 1.0]),
         (&[3, 3, 1], &[0.0, 1.0, 2.0]),
@@ -411,14 +358,9 @@ fn knot_vectors_that_the_stream_cannot_state_supply_no_samples() {
     ];
     for (multiplicities, knots) in cases {
         let bytes = quadratic(multiplicities, knots);
-        assert!(decode(&bytes).is_some(), "{multiplicities:?} {knots:?}");
-        let arena = DecodeArena::new();
-        let (ctx, _) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::service())
-            .expect("context");
-        let header = stream_header(&bytes).unwrap().unwrap();
-        let curve = construction_curve(&ctx, &bytes, &header).unwrap().unwrap();
-        assert!(
-            curve.sample(&ctx, 2).unwrap().is_none(),
+        assert_eq!(
+            decode_sample(&bytes, 2),
+            BEZIER.map(|p| Point3::new(p[0], p[1], p[2])),
             "{multiplicities:?} {knots:?}"
         );
     }

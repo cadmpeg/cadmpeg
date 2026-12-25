@@ -72,6 +72,9 @@ fn relation_unit_symbols_match_ascii_case_insensitively() {
     for (expression, expected) in [
         ("2[cM]", Some(20.0)),
         ("1[mSeC]", Some(0.001)),
+        ("2[km]", Some(2_000_000.0)),
+        ("1[yd]", Some(914.4)),
+        ("2[h]", Some(7_200.0)),
         ("0[c]", Some(273.15)),
         ("1[MpA]", Some(1_000.0)),
         ("1[Kelvin]", None),
