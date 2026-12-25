@@ -151,7 +151,7 @@ fn absent(findings: &mut Vec<Finding>, entity: &str, marked: bool, operand: &str
 #[cfg(test)]
 mod tests {
     use super::super::fixture::{
-        assert_error, assert_no_process_finding, constant, document, lit, process_findings,
+        assert_no_process_finding, constant, document, lit, process_findings,
     };
     use crate::document::CadIr;
     use crate::process::settings::{Lead, LeadAngleFrom, Leads, LineTurn};
@@ -172,10 +172,11 @@ mod tests {
         StockPlacement::Aligned([side.clone(), side.clone(), side])
     }
 
-    fn absent(ir: &CadIr, fragment: &str) -> bool {
-        process_findings(ir)
-            .iter()
-            .any(|finding| finding.message.contains(fragment))
+    fn absent(ir: &CadIr, operand: &str) -> bool {
+        process_findings(ir).iter().any(|finding| {
+            finding.rule.as_str() == "process.operand-absent-record-not-marked-unstated"
+                && finding.message.contains(operand)
+        })
     }
 
     #[test]
@@ -191,9 +192,9 @@ mod tests {
             },
             placement: aligned(),
         }));
-        assert_error(&ir, "StockShape::Box.size is absent");
+        assert!(absent(&ir, "StockShape::Box.size"));
         ir.process.setups[0].unstated = Some(Unstated::Members);
-        assert!(!absent(&ir, "StockShape::Box.size is absent"));
+        assert!(!absent(&ir, "StockShape::Box.size"));
         let json = ir.to_canonical_json().expect("JSON");
         assert_eq!(
             CadIr::from_json(&json).expect("CADIR").process.setups[0].stock,
@@ -208,8 +209,8 @@ mod tests {
             },
             placement: aligned(),
         }));
-        assert_error(&ir, "StockShape::Cylinder.diameter is absent");
-        assert!(!absent(&ir, "StockShape::Cylinder.length is absent"));
+        assert!(absent(&ir, "StockShape::Cylinder.diameter"));
+        assert!(!absent(&ir, "StockShape::Cylinder.length"));
     }
 
     #[test]
@@ -219,9 +220,9 @@ mod tests {
             count: None,
             step: Some(lit(length(0.2))),
         });
-        assert_error(&ir, "FinishingSteps.count is absent");
+        assert!(absent(&ir, "FinishingSteps.count"));
         ir.process.operations[2].unstated = Some(Unstated::Members);
-        assert!(!absent(&ir, "FinishingSteps.count is absent"));
+        assert!(!absent(&ir, "FinishingSteps.count"));
 
         let mut ir = document();
         ir.process.presets[0].technology.chamfer = Some(ChamferCut {
@@ -234,10 +235,12 @@ mod tests {
             shape: constant(TabShape::Rectangular),
             placement: TabPlacement::PerContour(lit(2)),
         });
-        assert_error(&ir, "ChamferCut.tip_offset is absent");
-        assert_error(&ir, "Tabs.height is absent");
+        assert!(absent(&ir, "ChamferCut.tip_offset"));
+        assert!(absent(&ir, "Tabs.height"));
         ir.process.presets[0].unstated = Some(Unstated::Members);
-        assert!(!absent(&ir, "is absent"));
+        assert!(!process_findings(&ir).iter().any(|finding| {
+            finding.rule.as_str() == "process.operand-absent-record-not-marked-unstated"
+        }));
         let json = ir.to_canonical_json().expect("JSON");
         assert_eq!(
             CadIr::from_json(&json).expect("CADIR").process.presets[0].technology,
@@ -266,8 +269,8 @@ mod tests {
             }),
             exit: None,
         });
-        assert_error(&ir, "LineTurn::Angle.angle is absent");
+        assert!(absent(&ir, "LineTurn::Angle.angle"));
         ir.process.operations[2].unstated = Some(Unstated::Members);
-        assert!(!absent(&ir, "LineTurn::Angle.angle is absent"));
+        assert!(!absent(&ir, "LineTurn::Angle.angle"));
     }
 }

@@ -24,6 +24,7 @@ use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use cadmpeg_ir::geometry::procedural_curves::{
     CompoundCurveConstruction, ProceduralCurveDefinition,
 };
+use cadmpeg_ir::geometry::revolved::RevolvedForm;
 use cadmpeg_ir::geometry::{
     CompositeCurveSegments, Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry,
     SurfaceGeometry,
@@ -33,9 +34,9 @@ use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::topology::{Coedge, Edge, PcurveUse, Sense};
 
-use super::exact::{self, ParameterMap};
+use super::exact::{self, PatchChart};
 use super::trims::{pcurve_knots, refine_closest};
-use super::EPS_WRITE_DEGENERATE;
+use super::{stated_write_tolerance, EPS_WRITE_DEGENERATE};
 use ring_band::RingBand;
 
 pub(super) struct ConvertedScope {
@@ -671,7 +672,8 @@ fn written_as_is(use_: &PcurveUse, pcurve: &Pcurve, edge_range: Option<[f64; 2]>
 enum FaceSurface {
     AsIs,
     Same(SolvedSurfaceGeometry),
-    Mapped(Box<SolvedSurfaceGeometry>, ParameterMap, ParameterMap),
+    /// A NURBS patch whose parameters the chart gives from the stated ones.
+    Mapped(Box<SolvedSurfaceGeometry>, PatchChart),
 }
 
 fn parameter_hull(splines: &[HomogeneousSpline]) -> Option<([f64; 2], [f64; 2])> {
@@ -742,11 +744,12 @@ fn face_surface(
         | SolvedSurfaceGeometry::Sphere(_)
         | SolvedSurfaceGeometry::Torus(_) => {
             let (u, v) = hull()?;
-            let patch = exact::analytic_patch(solved, u, v)?;
+            let form = RevolvedForm::of(solved)
+                .ok_or("the surface is not a cylinder, cone, sphere, or torus")?;
+            let patch = exact::analytic_patch(&form, u, v)?;
             Ok(FaceSurface::Mapped(
                 Box::new(SolvedSurfaceGeometry::Nurbs(patch.surface)),
-                patch.u,
-                patch.v,
+                patch.chart,
             ))
         }
         SolvedSurfaceGeometry::Transformed(placed) => {
@@ -787,8 +790,10 @@ fn face_surface(
             match basis {
                 FaceSurface::AsIs => Err("its placed surface has no NURBS form".into()),
                 FaceSurface::Same(geometry) => Ok(FaceSurface::Same(place(geometry)?)),
-                FaceSurface::Mapped(geometry, u, v) => {
-                    Ok(FaceSurface::Mapped(Box::new(place(*geometry)?), u, v))
+                FaceSurface::Mapped(geometry, mut chart) => {
+                    let stretch = transform.largest_stretch();
+                    chart.speeds = chart.speeds.map(|speed| speed * stretch);
+                    Ok(FaceSurface::Mapped(Box::new(place(*geometry)?), chart))
                 }
             }
         }
@@ -1350,16 +1355,16 @@ fn trim_cuts(
                     .iter()
                     .map(|parameter| distance(*parameter))
                     .collect::<Result<Vec<_>, _>>()?;
-                let Some((parameter, distance)) =
+                let Some(closest) =
                     refine_closest(&samples, &distances, f64::NEG_INFINITY, distance)?
                 else {
                     return Ok(None);
                 };
-                if !distance.is_finite() {
+                if !closest.value.is_finite() {
                     return Ok(None);
                 }
-                apart[number] = apart[number].max(distance);
-                cut.push(parameter);
+                apart[number] = apart[number].max(closest.value);
+                cut.push(closest.parameter);
             }
             cut.push(along[1]);
             parameters.insert((coedge.id.as_str().to_owned(), index), cut);
@@ -1974,15 +1979,15 @@ pub(super) fn convert_scope(
         let Some(plan) = plans.remove(face.id.as_str()) else {
             continue;
         };
-        let maps = match plan.surface {
+        let chart = match plan.surface {
             FaceSurface::AsIs => None,
             FaceSurface::Same(geometry) => {
                 new_surfaces.insert(face.surface.as_str().to_owned(), geometry);
                 None
             }
-            FaceSurface::Mapped(geometry, u, v) => {
+            FaceSurface::Mapped(geometry, chart) => {
                 new_surfaces.insert(face.surface.as_str().to_owned(), *geometry);
-                Some((u, v))
+                Some(chart)
             }
         };
         for (coedge, pcurve) in plan.pcurves {
@@ -1993,11 +1998,14 @@ pub(super) fn convert_scope(
             kept_pcurves.insert(pcurve.id.clone());
             let written = match pcurve.form {
                 PcurveForm::AsIs => None,
-                PcurveForm::Stated(spline) => Some(match &maps {
-                    Some((u, v)) => exact::composed_pcurve(spline, u, v),
+                PcurveForm::Stated(spline) => Some(match &chart {
+                    Some(chart) => {
+                        let tolerance = stated_write_tolerance(face.tolerance, ir);
+                        exact::composed_pcurve(ctx, spline, chart, tolerance)?
+                    }
                     None => exact::pcurve_geometry(spline),
                 }),
-                PcurveForm::Patch(spline) => match &maps {
+                PcurveForm::Patch(spline) => match &chart {
                     Some(_) => match exact::pcurve_geometry(spline) {
                         Ok(geometry) => {
                             added_pcurves.push((

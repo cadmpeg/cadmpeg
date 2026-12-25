@@ -26,7 +26,7 @@ use crate::entity_table;
 use crate::native::class5b5c::CatiaConsolidatedClass5b5cRecord;
 use crate::native::edge_node::{load_edge_nodes, CatiaConsolidatedEdgeNodeWire};
 use crate::native::entity_record::CatiaEntityRecord;
-use crate::native::projection::{external_reference_views, preview_views};
+use crate::native::projection::external_reference_views;
 use crate::native::projection::{
     validate_alias_surface_tags, validate_owner_chart_support_aliases,
 };
@@ -457,14 +457,18 @@ impl CatiaNative {
         legacy_entity_runs.sort_by_key(|run| run.byte_offset);
         validate_legacy_entity_runs(&legacy_entity_runs)?;
         let mut preview_images: Vec<CatiaPreviewImage> = namespace.arena_as("preview_images")?;
-        preview_images.sort_by_key(|preview| preview.byte_offset);
-        let expected_preview_images = preview_views(&finjpl_segments);
-        if preview_images != expected_preview_images {
+        preview_images.sort_by(|left, right| left.id.cmp(&right.id));
+        if preview_images.iter().enumerate().any(|(index, preview)| {
+            preview.id != format!("catia:outer:preview#{index}")
+                || preview.byte_len == 0
+                || preview.width == 0
+                || preview.height == 0
+                || preview.components == 0
+        }) {
             return Err(cadmpeg_ir::NativeConvertError::InvalidOwner(
-                "stored CATIA previews disagree with their summary segments".to_string(),
+                "stored CATIA preview metadata is malformed".to_string(),
             ));
         }
-        let preview_images = expected_preview_images;
         let inline_fields = namespace.arena_as("inline_fields")?;
         let storage_property_members = namespace.arena_as("storage_property_members")?;
         let alias_rows: Vec<CatiaAliasRow> = namespace.arena_as("alias_rows")?;

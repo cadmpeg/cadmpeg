@@ -312,17 +312,8 @@ fn fset_construction_payload_from_group(
 
 #[cfg(test)]
 mod tests {
-    use super::{FeatureFsetReferenceGraph, FeatureFsetReferenceGraphWire};
-    use crate::test_support::test_wire::assert_borrowed_wire_and_limit;
+    use super::FeatureFsetReferenceGraph;
     use cadmpeg_core::serde_erase::json;
-
-    #[test]
-    fn fset_reference_borrowed_wire_matches_owned_bytes_and_retained_limit() {
-        let json = r#"{"id":"nx:feature:fset-reference#0","operation_label":"o","selector":"s","first_object_indices":[1,2],"raw_first_object_indices":["900001","900002"],"first_data_blocks":["a",null],"second_object_indices":[3,4,5],"raw_second_object_indices":["900003","900004","900005"],"second_data_blocks":[null,"d","e"],"source_offset":10,"first_source_offsets":[14,17],"second_source_offsets":[21,24,27]}"#;
-        assert_borrowed_wire_and_limit::<FeatureFsetReferenceGraph, FeatureFsetReferenceGraphWire>(
-            json,
-        );
-    }
 
     #[test]
     fn fset_wire_requires_fixed_words_and_selector_framed_positions(

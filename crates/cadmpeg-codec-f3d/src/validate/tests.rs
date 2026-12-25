@@ -32,6 +32,7 @@ mod extrude_limit_faces;
 mod extrude_profile_places;
 mod extrude_prologue_offsets;
 mod face_operand;
+mod full_round;
 mod history_transitions;
 mod inline_meshes;
 mod operand_group_carrier;

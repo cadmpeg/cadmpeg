@@ -2634,6 +2634,389 @@ source = "spec"
 anchor = "Every byte that the form does not name is zero"
 
 [[record]]
+name = "fillet_set_full_round"
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/full_round.rs"
+kind = "byte"
+section = "3.1"
+anchor = "A full-round set record is 77 bytes"
+size = 77
+note = "Offsets are relative to the set record indexed header; the frame ends at the indexed header of the group."
+
+[[record.field]]
+name = "indexed_header"
+offset = 0
+type = "bytes[11]"
+source = "spec"
+anchor = "Offsets are relative to the indexed header of each record"
+
+[[record.field]]
+name = "zero_run_40"
+offset = 11
+type = "bytes[40]"
+source = "spec"
+anchor = "Forty zero bytes follow its header"
+
+[[record.field]]
+name = "group_reference"
+offset = 51
+type = "bytes[11]"
+source = "spec"
+anchor = "a marked reference to the group is at offset 51"
+
+[[record.field]]
+name = "zero_run_15"
+offset = 62
+type = "bytes[15]"
+source = "spec"
+anchor = "fifteen zero bytes at offset 62 end the record"
+
+[[record]]
+name = "full_round_group_prefix"
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/full_round.rs"
+kind = "byte"
+section = "3.1"
+anchor = "The group of a full-round set names one member"
+size = 36
+note = "Offsets are relative to the primary indexed header of the record."
+
+[[record.field]]
+name = "indexed_header"
+offset = 0
+type = "bytes[11]"
+source = "spec"
+anchor = "Offsets are relative to the indexed header of each record"
+
+[[record.field]]
+name = "zero_run_10"
+offset = 11
+type = "bytes[10]"
+source = "spec"
+anchor = "its prologue is ten zero bytes"
+
+[[record.field]]
+name = "member_count"
+offset = 21
+type = "u32"
+source = "spec"
+anchor = "`u32 1` at offset 21"
+value = 1
+
+[[record.field]]
+name = "member_reference"
+offset = 25
+type = "bytes[11]"
+source = "spec"
+anchor = "the member reference at offset 25"
+
+[[record]]
+name = "full_round_selection_prefix"
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/full_round.rs"
+kind = "byte"
+section = "3.1"
+anchor = "The member, selection record `M`, starts with a 200-byte prefix"
+size = 200
+note = "Offsets are relative to the primary indexed header of the record."
+
+[[record.field]]
+name = "indexed_header"
+offset = 0
+type = "bytes[11]"
+source = "spec"
+anchor = "Offsets are relative to the indexed header of each record"
+
+[[record.field]]
+name = "zero_run_10"
+offset = 11
+type = "bytes[10]"
+source = "spec"
+anchor = "| 11 | ten zero bytes |"
+
+[[record.field]]
+name = "face_list_reference"
+offset = 21
+type = "bytes[11]"
+source = "spec"
+anchor = "| 21 | marked reference to record `M + 9` |"
+
+[[record.field]]
+name = "first_word"
+offset = 32
+type = "u32"
+source = "spec"
+anchor = "| 32 | `u32 1` |"
+value = 1
+
+[[record.field]]
+name = "asset_length"
+offset = 36
+type = "u32"
+source = "spec"
+anchor = "| 36 | `u32 36`, the code-unit count of the asset UUID |"
+value = 36
+
+[[record.field]]
+name = "asset_uuid"
+offset = 40
+type = "bytes[72]"
+source = "spec"
+anchor = "| 40 | asset UUID in UTF-16LE |"
+
+[[record.field]]
+name = "context_length"
+offset = 112
+type = "u32"
+source = "spec"
+anchor = "| 112 | `u32 36`, the code-unit count of the context UUID |"
+value = 36
+
+[[record.field]]
+name = "context_uuid"
+offset = 116
+type = "bytes[72]"
+source = "spec"
+anchor = "| 116 | context UUID in UTF-16LE |"
+
+[[record.field]]
+name = "second_word"
+offset = 188
+type = "u32"
+source = "spec"
+anchor = "| 188 | `u32 2` |"
+value = 2
+
+[[record.field]]
+name = "zero_word"
+offset = 192
+type = "u32"
+source = "spec"
+anchor = "| 192 | `u32 0` |"
+value = 0
+
+[[record.field]]
+name = "identity_count"
+offset = 196
+type = "u32"
+source = "spec"
+anchor = "| 196 | u32 count `K` |"
+
+[[record]]
+name = "full_round_selection_tail"
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/full_round.rs"
+kind = "byte"
+section = "3.1"
+anchor = "An 82-byte tail follows the `K` marked references"
+size = 82
+note = "Offsets are relative to the end of the counted references of the selection. The paired indexed header follows this tail."
+
+[[record.field]]
+name = "first_word"
+offset = 0
+type = "u32"
+source = "spec"
+anchor = "| 0 | `u32 1` that opens the tail |"
+value = 1
+
+[[record.field]]
+name = "open_reference"
+offset = 4
+type = "bytes[11]"
+source = "spec"
+anchor = "| 4 | marked reference whose role is open |"
+
+[[record.field]]
+name = "role_word"
+offset = 15
+type = "u64"
+source = "spec"
+anchor = "| 15 | `u64 8` |"
+value = 8
+
+[[record.field]]
+name = "zero_run_6"
+offset = 23
+type = "bytes[6]"
+source = "spec"
+anchor = "| 23 | six zero bytes |"
+
+[[record.field]]
+name = "word"
+offset = 29
+type = "u32"
+source = "spec"
+anchor = "| 29 | u32 word whose meaning is open |"
+
+[[record.field]]
+name = "scalar"
+offset = 33
+type = "f64"
+source = "spec"
+anchor = "| 33 | finite f64 whose meaning is open |"
+
+[[record.field]]
+name = "word_repeat"
+offset = 41
+type = "u32"
+source = "spec"
+anchor = "| 41 | the word of offset 29 again |"
+
+[[record.field]]
+name = "second_record_reference"
+offset = 45
+type = "bytes[11]"
+source = "spec"
+anchor = "| 45 | marked reference to record `M + 2` |"
+
+[[record.field]]
+name = "flag_run"
+offset = 56
+type = "bytes[3]"
+source = "spec"
+anchor = "| 56 | `01 00 00` |"
+value = [1, 0, 0]
+
+[[record.field]]
+name = "first_record_reference"
+offset = 59
+type = "bytes[11]"
+source = "spec"
+anchor = "| 59 | marked reference to record `M + 1` |"
+
+[[record.field]]
+name = "zero_byte"
+offset = 70
+type = "u8"
+source = "spec"
+anchor = "| 70 | zero byte |"
+value = 0
+
+[[record.field]]
+name = "scope_reference"
+offset = 71
+type = "bytes[11]"
+source = "spec"
+anchor = "| 71 | marked reference to the Fillet scope |"
+
+[[record]]
+name = "full_round_face_pick"
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/full_round.rs"
+kind = "byte"
+section = "3.1"
+anchor = "A face pick is 72 bytes"
+size = 72
+note = "Offsets are relative to the primary indexed header of the record."
+
+[[record.field]]
+name = "indexed_header"
+offset = 0
+type = "bytes[11]"
+source = "spec"
+anchor = "Offsets are relative to the indexed header of each record"
+
+[[record.field]]
+name = "zero_run_10"
+offset = 11
+type = "bytes[10]"
+source = "spec"
+anchor = "ten zero bytes, two finite f64 surface parameters at offset 21"
+
+[[record.field]]
+name = "parameters"
+offset = 21
+type = "f64[2]"
+source = "spec"
+anchor = "two finite f64 surface parameters at offset 21"
+
+[[record.field]]
+name = "point"
+offset = 37
+type = "f64[3]"
+source = "spec"
+anchor = "the picked model-space point as three finite f64 in centimetres at offset 37"
+
+[[record.field]]
+name = "recipe_reference"
+offset = 61
+type = "bytes[11]"
+source = "spec"
+anchor = "a marked reference at offset 61 to the bounded-face recipe record that precedes the pick"
+
+[[record]]
+name = "full_round_face_list"
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/full_round.rs"
+kind = "byte"
+section = "3.1"
+anchor = "The face list is 67 bytes"
+size = 67
+note = "Offsets are relative to the primary indexed header of the record."
+
+[[record.field]]
+name = "indexed_header"
+offset = 0
+type = "bytes[11]"
+source = "spec"
+anchor = "Offsets are relative to the indexed header of each record"
+
+[[record.field]]
+name = "zero_run_10"
+offset = 11
+type = "bytes[10]"
+source = "spec"
+anchor = "ten zero bytes, `u8 1` at offset 21"
+
+[[record.field]]
+name = "marker"
+offset = 21
+type = "u8"
+source = "spec"
+anchor = "ten zero bytes, `u8 1` at offset 21"
+value = 1
+
+[[record.field]]
+name = "first_side_count"
+offset = 22
+type = "u32"
+source = "spec"
+anchor = "three runs of `u32 1` and one marked reference"
+value = 1
+
+[[record.field]]
+name = "first_side_reference"
+offset = 26
+type = "bytes[11]"
+source = "spec"
+anchor = "The run at offset 22 names pick `M + 6`"
+
+[[record.field]]
+name = "second_side_count"
+offset = 37
+type = "u32"
+source = "spec"
+anchor = "three runs of `u32 1` and one marked reference"
+value = 1
+
+[[record.field]]
+name = "second_side_reference"
+offset = 41
+type = "bytes[11]"
+source = "spec"
+anchor = "the run at offset 37 names pick `M + 8`"
+
+[[record.field]]
+name = "center_count"
+offset = 52
+type = "u32"
+source = "spec"
+anchor = "three runs of `u32 1` and one marked reference"
+value = 1
+
+[[record.field]]
+name = "center_reference"
+offset = 56
+type = "bytes[11]"
+source = "spec"
+anchor = "the run at offset 52 names pick `M + 4`"
+
+[[record]]
 name = "fillet_set_asymmetric"
 parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/fillet_set.rs"
 kind = "byte"
@@ -34180,96 +34563,6 @@ source = "spec"
 anchor = "Marked references to the total-angle owner and the axis record start at offsets 22 and 33."
 
 [[record]]
-name = "circular_pattern_payload_distribution"
-parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/pattern.rs"
-kind = "byte"
-section = "Assembly operands"
-anchor = "The circular distribution block comes next"
-size = 25
-note = "Offsets are relative to the byte after the counted reference run."
-
-[[record.field]]
-name = "zero_run"
-offset = 0
-type = "bytes[8]"
-source = "spec"
-anchor = "The circular distribution block comes next"
-
-[[record.field]]
-name = "compute_option"
-offset = 8
-type = "u32"
-source = "spec"
-anchor = "The circular distribution block comes next"
-
-[[record.field]]
-name = "seed_kind"
-offset = 12
-type = "u32"
-source = "spec"
-anchor = "The circular distribution block comes next"
-
-[[record.field]]
-name = "sentinel"
-offset = 16
-type = "u32"
-source = "spec"
-anchor = "The circular distribution block comes next"
-
-[[record.field]]
-name = "fixed_one"
-offset = 20
-type = "u8"
-value = 1
-source = "spec"
-anchor = "The circular distribution block comes next"
-
-[[record.field]]
-name = "entry_count"
-offset = 21
-type = "u32"
-source = "spec"
-anchor = "A u32 entry count, that many sixteen-byte entries, a u32 instance count equal to the pattern count"
-
-[[record]]
-name = "circular_pattern_older_payload_distribution"
-parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/pattern.rs"
-kind = "byte"
-section = "Assembly operands"
-anchor = "the u32 Compute option, the u32 seed kind, and byte `1` without a zero run and without a sentinel"
-size = 13
-note = "Offsets are relative to the byte after the counted reference run."
-
-[[record.field]]
-name = "compute_option"
-offset = 0
-type = "u32"
-source = "spec"
-anchor = "the u32 Compute option, the u32 seed kind, and byte `1` without a zero run and without a sentinel"
-
-[[record.field]]
-name = "seed_kind"
-offset = 4
-type = "u32"
-source = "spec"
-anchor = "the u32 Compute option, the u32 seed kind, and byte `1` without a zero run and without a sentinel"
-
-[[record.field]]
-name = "fixed_one"
-offset = 8
-type = "u8"
-value = 1
-source = "spec"
-anchor = "the u32 Compute option, the u32 seed kind, and byte `1` without a zero run and without a sentinel"
-
-[[record.field]]
-name = "entry_count"
-offset = 9
-type = "u32"
-source = "spec"
-anchor = "the u32 Compute option, the u32 seed kind, and byte `1` without a zero run and without a sentinel"
-
-[[record]]
 name = "rectangular_pattern_payload_prefix"
 parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/pattern.rs"
 kind = "byte"
@@ -34396,7 +34689,7 @@ kind = "byte"
 section = "Assembly operands"
 anchor = "The payload has a distribution block after the prefix."
 size = 29
-note = "Offsets are relative to the byte after the leading zero byte or V-direction reference. Each body reference moves every field after `body_count` eleven bytes later."
+note = "Offsets are relative to the byte after the leading zero byte or V-direction reference. Each body reference moves every field after `body_count` eleven bytes later. The block of a circular pattern payload starts directly after the prefix."
 
 [[record.field]]
 name = "body_count"
@@ -62926,6 +63219,177 @@ type = "bytes[11]"
 source = "spec"
 anchor = "The linked circular-pattern axis frame has 241 bytes."
 
+
+[[record]]
+name = "circular_pattern_typed_linked_axis_record"
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/pattern.rs"
+kind = "byte"
+section = "Assembly operands"
+anchor = "The typed linked circular-pattern axis frame has 495 bytes."
+size = 495
+note = "The paired header starts at offset 495."
+
+[[record.field]]
+name = "indexed_header"
+offset = 0
+type = "bytes[11]"
+source = "spec"
+anchor = "The typed linked circular-pattern axis frame has 495 bytes."
+
+[[record.field]]
+name = "zero_run_10"
+offset = 11
+type = "bytes[10]"
+source = "spec"
+anchor = "The typed linked circular-pattern axis frame has 495 bytes."
+
+[[record.field]]
+name = "selection_kind"
+offset = 21
+type = "u32"
+value = 8
+source = "spec"
+anchor = "The typed linked circular-pattern axis frame has 495 bytes."
+
+[[record.field]]
+name = "origin"
+offset = 25
+type = "f64[3]"
+source = "spec"
+anchor = "The typed linked circular-pattern axis frame has 495 bytes."
+
+[[record.field]]
+name = "displacement"
+offset = 49
+type = "f64[3]"
+source = "spec"
+anchor = "The typed linked circular-pattern axis frame has 495 bytes."
+
+[[record.field]]
+name = "zero_run_16"
+offset = 73
+type = "bytes[16]"
+source = "spec"
+anchor = "The typed linked circular-pattern axis frame has 495 bytes."
+
+[[record.field]]
+name = "entity_kind"
+offset = 89
+type = "u32"
+source = "spec"
+anchor = "The typed linked circular-pattern axis frame has 495 bytes."
+
+[[record.field]]
+name = "selection_count"
+offset = 93
+type = "u32"
+source = "spec"
+anchor = "The typed linked circular-pattern axis frame has 495 bytes."
+
+[[record.field]]
+name = "selection_reference"
+offset = 97
+type = "bytes[51]"
+source = "spec"
+anchor = "The typed linked circular-pattern axis frame has 495 bytes."
+
+[[record.field]]
+name = "selection_link_one"
+offset = 148
+type = "bytes[51]"
+source = "spec"
+anchor = "The typed linked circular-pattern axis frame has 495 bytes."
+
+[[record.field]]
+name = "selection_link_two"
+offset = 199
+type = "bytes[51]"
+source = "spec"
+anchor = "The typed linked circular-pattern axis frame has 495 bytes."
+
+[[record.field]]
+name = "auxiliary_count"
+offset = 250
+type = "u32"
+source = "spec"
+anchor = "The typed linked circular-pattern axis frame has 495 bytes."
+
+[[record.field]]
+name = "auxiliary_reference"
+offset = 254
+type = "bytes[51]"
+source = "spec"
+anchor = "The typed linked circular-pattern axis frame has 495 bytes."
+
+[[record.field]]
+name = "role"
+offset = 305
+type = "u64"
+source = "spec"
+anchor = "The typed linked circular-pattern axis frame has 495 bytes."
+
+[[record.field]]
+name = "zero_run_after_role"
+offset = 313
+type = "bytes[10]"
+source = "spec"
+anchor = "The typed linked circular-pattern axis frame has 495 bytes."
+
+[[record.field]]
+name = "opaque_index"
+offset = 323
+type = "u32"
+source = "spec"
+anchor = "The typed linked circular-pattern axis frame has 495 bytes."
+
+[[record.field]]
+name = "opaque_scalar"
+offset = 327
+type = "f64"
+source = "spec"
+anchor = "The typed linked circular-pattern axis frame has 495 bytes."
+
+[[record.field]]
+name = "opaque_index_repeat"
+offset = 335
+type = "u32"
+source = "spec"
+anchor = "The typed linked circular-pattern axis frame has 495 bytes."
+
+[[record.field]]
+name = "index_plus_two_reference"
+offset = 339
+type = "bytes[51]"
+source = "spec"
+anchor = "The typed linked circular-pattern axis frame has 495 bytes."
+
+[[record.field]]
+name = "separator_zero_run"
+offset = 390
+type = "bytes[2]"
+source = "spec"
+anchor = "The typed linked circular-pattern axis frame has 495 bytes."
+
+[[record.field]]
+name = "index_plus_one_reference"
+offset = 392
+type = "bytes[51]"
+source = "spec"
+anchor = "The typed linked circular-pattern axis frame has 495 bytes."
+
+[[record.field]]
+name = "scope_separator"
+offset = 443
+type = "u8"
+source = "spec"
+anchor = "The typed linked circular-pattern axis frame has 495 bytes."
+
+[[record.field]]
+name = "scope_reference"
+offset = 444
+type = "bytes[51]"
+source = "spec"
+anchor = "The typed linked circular-pattern axis frame has 495 bytes."
 
 [[record]]
 name = "assembly_ownerless_as_built_scope"

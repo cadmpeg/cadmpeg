@@ -37,7 +37,7 @@ cadmpeg_core::named_optional_field!(deserialize_second_reference, u32, "second_r
 cadmpeg_core::named_optional_field!(deserialize_vertical_alignment, u32, "vertical_alignment");
 cadmpeg_core::named_optional_field!(deserialize_width_factor, f64, "width_factor");
 /// One text entity in a Fusion sketch coordinate system.
-#[derive(Debug, PartialEq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(try_from = "SketchTextSerde")]
 pub(crate) struct SketchText {
     /// Globally unique deterministic identifier for this native record.
@@ -80,36 +80,6 @@ pub(crate) struct SketchText {
     pub(crate) layout: SketchTextLayout,
     /// Complete source record bytes for native replay and rewrite.
     pub(crate) raw_bytes: NativeBytes<Vec<u8>>,
-}
-
-#[cfg(test)]
-thread_local! {
-    static SKETCH_TEXT_CLONE_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-impl Clone for SketchText {
-    fn clone(&self) -> Self {
-        #[cfg(test)]
-        SKETCH_TEXT_CLONE_COUNT.with(|count| count.set(count.get() + 1));
-        Self {
-            id: self.id.clone(),
-            record_index: self.record_index,
-            owner_reference: self.owner_reference,
-            class_tag: self.class_tag.clone(),
-            class_version: self.class_version,
-            byte_offset: self.byte_offset,
-            entity_genesis: self.entity_genesis,
-            persistent_id: self.persistent_id,
-            base_id: self.base_id,
-            text: self.text.clone(),
-            font_family: self.font_family.clone(),
-            font_weight: self.font_weight,
-            height: self.height,
-            color: self.color,
-            layout: self.layout.clone(),
-            raw_bytes: (self.raw_bytes.clone()),
-        }
-    }
 }
 
 impl Serialize for SketchText {
@@ -898,7 +868,7 @@ fn sketch_point_flags_are_zero<T: AsRef<[u8]>>(flags: &T) -> bool {
 }
 
 /// One point in a Fusion sketch coordinate system.
-#[derive(Debug, PartialEq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(try_from = "SketchPointSerde")]
 pub(crate) struct SketchPoint {
     /// Globally unique deterministic identifier for this native record.
@@ -923,31 +893,6 @@ pub(crate) struct SketchPoint {
     pub(crate) paired_reference: u32,
     /// First two sketch coordinates in millimetres.
     coordinates: FinitePoint2,
-}
-
-#[cfg(test)]
-thread_local! {
-    static SKETCH_POINT_CLONE_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-impl Clone for SketchPoint {
-    fn clone(&self) -> Self {
-        #[cfg(test)]
-        SKETCH_POINT_CLONE_COUNT.with(|count| count.set(count.get() + 1));
-        Self {
-            id: self.id.clone(),
-            record_index: self.record_index,
-            owner_reference: self.owner_reference,
-            geometry_group: self.geometry_group,
-            class_tag: self.class_tag.clone(),
-            byte_offset: self.byte_offset,
-            coordinate_offset: self.coordinate_offset,
-            record_form: self.record_form.clone(),
-            companion: self.companion.clone(),
-            paired_reference: self.paired_reference,
-            coordinates: self.coordinates,
-        }
-    }
 }
 
 impl Serialize for SketchPoint {
@@ -1730,7 +1675,7 @@ impl SketchDerivation {
 }
 
 /// One persistent tensor-product surface owned by a spatial Fusion sketch.
-#[derive(Debug, PartialEq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(try_from = "SketchSurfaceWire")]
 pub(crate) struct SketchSurface {
     /// Globally unique deterministic identifier for this native record.
@@ -1749,28 +1694,6 @@ pub(crate) struct SketchSurface {
     pub(crate) persistent_id: std::num::NonZeroU64,
     /// Admitted tensor-product geometry.
     pub(crate) geometry: SketchSurfaceGeometry,
-}
-
-#[cfg(test)]
-thread_local! {
-    static SKETCH_SURFACE_CLONE_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-impl Clone for SketchSurface {
-    fn clone(&self) -> Self {
-        #[cfg(test)]
-        SKETCH_SURFACE_CLONE_COUNT.with(|count| count.set(count.get() + 1));
-        Self {
-            id: self.id.clone(),
-            record_index: self.record_index,
-            owner_reference: self.owner_reference,
-            class_tag: self.class_tag.clone(),
-            byte_offset: self.byte_offset,
-            entity_genesis: self.entity_genesis,
-            persistent_id: self.persistent_id,
-            geometry: self.geometry.clone(),
-        }
-    }
 }
 
 struct SurfaceControlRow<'a>(&'a [FinitePoint3]);
@@ -2007,7 +1930,7 @@ impl From<SketchSurface> for SketchSurfaceWire {
 }
 
 /// Exact analytic geometry carried by a source sketch-curve record.
-#[derive(Debug, PartialEq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(try_from = "SketchCurveGeometryWire")]
 pub(crate) enum SketchCurveGeometry {
     /// A straight line segment.
@@ -2079,78 +2002,6 @@ pub(crate) enum SketchCurveGeometry {
         /// Degree-2 rational poles start, apex and end, in millimetres.
         geometry: SketchNurbsGeometry,
     },
-}
-
-#[cfg(test)]
-thread_local! {
-    static SKETCH_CURVE_GEOMETRY_CLONE_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-impl Clone for SketchCurveGeometry {
-    fn clone(&self) -> Self {
-        #[cfg(test)]
-        SKETCH_CURVE_GEOMETRY_CLONE_COUNT.with(|count| count.set(count.get() + 1));
-        match self {
-            Self::Line {
-                start,
-                end,
-                direction,
-                normal,
-            } => Self::Line {
-                start: *start,
-                end: *end,
-                direction: *direction,
-                normal: *normal,
-            },
-            Self::Arc {
-                center,
-                normal,
-                reference_direction,
-                radius,
-                start_angle,
-                end_angle,
-            } => Self::Arc {
-                center: *center,
-                normal: *normal,
-                reference_direction: *reference_direction,
-                radius: *radius,
-                start_angle: *start_angle,
-                end_angle: *end_angle,
-            },
-            Self::Ellipse {
-                center,
-                major_direction,
-                minor_direction,
-                major_radius,
-                minor_radius,
-                start_parameter,
-                end_parameter,
-            } => Self::Ellipse {
-                center: *center,
-                major_direction: *major_direction,
-                minor_direction: *minor_direction,
-                major_radius: *major_radius,
-                minor_radius: *minor_radius,
-                start_parameter: *start_parameter,
-                end_parameter: *end_parameter,
-            },
-            Self::Nurbs {
-                carrier_reference,
-                subtype_class_tag,
-                subtype_record_index,
-                geometry,
-            } => Self::Nurbs {
-                carrier_reference: *carrier_reference,
-                subtype_class_tag: subtype_class_tag.clone(),
-                subtype_record_index: *subtype_record_index,
-                geometry: geometry.clone(),
-            },
-            Self::Conic { rho, geometry } => Self::Conic {
-                rho: *rho,
-                geometry: geometry.clone(),
-            },
-        }
-    }
 }
 
 struct NurbsPoints<'a>(&'a SketchNurbsPoles);
@@ -2933,43 +2784,9 @@ pub(crate) struct TextPlacement<P> {
 
 #[cfg(test)]
 mod tests {
-    use super::{SketchCurveGeometry, SketchPoint, SketchSurface, SketchText};
+    use super::{SketchCurveGeometry, SketchPoint};
     use cadmpeg_core::json;
     use cadmpeg_core::serde_erase::json;
-
-    fn native_surface_wire() -> serde_json::Value {
-        json!({
-            "id": "surface", "record_index": 1, "class_tag": "306",
-            "byte_offset": 0, "persistent_id": 29,
-            "u_degree": 1, "v_degree": 1,
-            "u_knots": [0.0, 0.0, 1.0, 1.0],
-            "v_knots": [0.0, 0.0, 1.0, 1.0],
-            "control_points": [
-                [{"x":0.0,"y":0.0,"z":0.0},{"x":0.0,"y":1.0,"z":0.0}],
-                [{"x":1.0,"y":0.0,"z":0.0},{"x":1.0,"y":1.0,"z":0.0}]
-            ]
-        })
-    }
-
-    fn native_text_wire(extended: bool) -> serde_json::Value {
-        let mut wire = json!({
-            "id": "text", "record_index": 1, "owner_reference": 2,
-            "class_tag": "000", "class_version": 4, "byte_offset": 0,
-            "text": "text", "font_family": "Arial", "font_weight": 400,
-            "height": 10.0, "color": {"r": 0.0, "g": 0.0, "b": 0.0, "a": 1.0},
-            "raw_bytes": "010203"
-        });
-        if extended {
-            wire["width_factor"] = json!(1.0);
-            wire["horizontal_alignment"] = json!(3);
-            wire["vertical_alignment"] = json!(7);
-            wire["first_reference"] = json!(12);
-            wire["second_reference"] = json!(13);
-        }
-        wire["anchor"] = json!({"u": 2.0, "v": 3.0});
-        wire["rotation"] = json!(0.5);
-        wire
-    }
 
     fn native_point_wire(form: &serde_json::Value) -> serde_json::Value {
         let mut wire = json!({
@@ -3021,151 +2838,6 @@ mod tests {
         wire["closure"] = json!({"selector": 4, "state": 0});
         let wrong_closure: SketchPoint = json::from_value(wire).unwrap();
         assert!(wrong_closure.validate_for_write(&[curve]).is_err());
-    }
-
-    #[test]
-    fn sketch_point_borrowed_wire_matches_owned_wire_bytes() {
-        for form in [
-            json!({"kind": "version0"}),
-            json!({"kind": "version8"}),
-            json!({"kind": "version10"}),
-            json!({"kind": "version10_inline_typed", "trailing_reference": 3}),
-            json!({"kind": "version11", "padded_paired_reference": false, "companion_prefix_present_zero": false}),
-            json!({"kind": "version11_inline_typed", "trailing_reference": 3, "companion_prefix_present_zero": false}),
-        ] {
-            let point: SketchPoint = json::from_value(native_point_wire(&form)).unwrap();
-            let owned = super::SketchPointSerde::from(point.clone());
-            assert_eq!(json::to_vec(&point).unwrap(), json::to_vec(&owned).unwrap());
-        }
-    }
-
-    #[test]
-    fn sketch_point_native_retained_limit_refuses_before_clone() {
-        let point: SketchPoint = json::from_value(native_point_wire(&json!({
-            "kind": "version11", "padded_paired_reference": false,
-            "companion_prefix_present_zero": false
-        })))
-        .unwrap();
-        crate::test_support::native_fixture::assert_nested_native_retained_limit(
-            "f3d:native:sketch-point#0",
-            &point,
-            "sketch_points",
-            &super::SKETCH_POINT_CLONE_COUNT,
-        );
-    }
-
-    #[test]
-    fn sketch_text_borrowed_wire_matches_owned_wire_bytes() {
-        for extended in [false, true] {
-            let text: SketchText = json::from_value(native_text_wire(extended)).unwrap();
-            let owned = super::SketchTextSerde::from(text.clone());
-            assert_eq!(json::to_vec(&text).unwrap(), json::to_vec(&owned).unwrap());
-        }
-    }
-
-    #[test]
-    fn sketch_text_native_retained_limit_refuses_before_clone() {
-        let text: SketchText = json::from_value(native_text_wire(true)).unwrap();
-        crate::test_support::native_fixture::assert_nested_native_retained_limit(
-            "f3d:native:sketch-text#0",
-            &text,
-            "sketch_texts",
-            &super::SKETCH_TEXT_CLONE_COUNT,
-        );
-    }
-
-    fn native_arc_wire() -> serde_json::Value {
-        json!({
-            "kind": "arc",
-            "center": {"x": 0.0, "y": 0.0, "z": 0.0},
-            "normal": {"x": 0.0, "y": 0.0, "z": 1.0},
-            "reference_direction": {"x": 1.0, "y": 0.0, "z": 0.0},
-            "radius": 1.0,
-            "start_angle": 0.0,
-            "end_angle": 1.0
-        })
-    }
-
-    fn native_nurbs_wire(weights: &[f64]) -> serde_json::Value {
-        json!({
-            "kind": "nurbs", "subtype_class_tag": "306", "subtype_record_index": 4,
-            "degree": 1, "fit_tolerance": 0.0, "scalar_width": 8,
-            "knots": [0.0, 0.0, 1.0, 1.0], "weights": weights,
-            "control_points": [
-                {"x": 0.0, "y": 0.0, "z": 0.0},
-                {"x": 1.0, "y": 0.0, "z": 0.0}
-            ]
-        })
-    }
-
-    #[test]
-    fn sketch_curve_geometry_borrowed_wire_matches_owned_wire_bytes() {
-        let line = json!({
-            "kind": "line", "start": {"x": 0.0, "y": 0.0, "z": 0.0},
-            "end": {"x": 10.0, "y": 0.0, "z": 0.0},
-            "direction": {"x": 1.0, "y": 0.0, "z": 0.0},
-            "normal": {"x": 0.0, "y": 0.0, "z": 1.0}
-        });
-        for wire in [
-            line,
-            native_arc_wire(),
-            native_ellipse_wire(),
-            native_nurbs_wire(&[]),
-            native_nurbs_wire(&[1.0, 2.0]),
-        ] {
-            let geometry: SketchCurveGeometry = json::from_value(wire).unwrap();
-            let owned = super::SketchCurveGeometryWire::from(geometry.clone());
-            assert_eq!(
-                json::to_vec(&geometry).unwrap(),
-                json::to_vec(&owned).unwrap()
-            );
-        }
-    }
-
-    #[test]
-    fn sketch_curve_geometry_native_retained_limit_refuses_before_clone() {
-        let geometry: SketchCurveGeometry =
-            json::from_value(native_nurbs_wire(&[1.0, 2.0])).unwrap();
-        crate::test_support::native_fixture::assert_nested_native_retained_limit(
-            "f3d:native:sketch-curve#0",
-            &geometry,
-            "sketch_curves",
-            &super::SKETCH_CURVE_GEOMETRY_CLONE_COUNT,
-        );
-    }
-
-    fn native_ellipse_wire() -> serde_json::Value {
-        json!({
-            "kind": "ellipse",
-            "center": {"x": 0.0, "y": 0.0, "z": 0.0},
-            "major_direction": {"x": 1.0, "y": 0.0, "z": 0.0},
-            "minor_direction": {"x": 0.0, "y": -1.0, "z": 0.0},
-            "major_radius": 20.0,
-            "minor_radius": 10.0,
-            "start_parameter": 0.0,
-            "end_parameter": std::f64::consts::TAU
-        })
-    }
-
-    #[test]
-    fn sketch_surface_borrowed_wire_matches_owned_wire_bytes() {
-        let surface: SketchSurface = json::from_value(native_surface_wire()).unwrap();
-        let owned = super::SketchSurfaceWire::from(surface.clone());
-        assert_eq!(
-            json::to_vec(&surface).unwrap(),
-            json::to_vec(&owned).unwrap()
-        );
-    }
-
-    #[test]
-    fn sketch_surface_native_retained_limit_refuses_before_clone() {
-        let surface: SketchSurface = json::from_value(native_surface_wire()).unwrap();
-        crate::test_support::native_fixture::assert_nested_native_retained_limit(
-            "f3d:native:sketch-surface#0",
-            &surface,
-            "sketch_surfaces",
-            &super::SKETCH_SURFACE_CLONE_COUNT,
-        );
     }
 
     fn native_conic_wire() -> serde_json::Value {

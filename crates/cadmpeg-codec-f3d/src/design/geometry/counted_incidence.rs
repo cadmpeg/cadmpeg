@@ -13,9 +13,8 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::geometry::nurbs::crossings::PlanarSpans;
-use cadmpeg_ir::math::planar::line_projection_parameter;
-use cadmpeg_ir::math::planar::segment::PlanarSegment;
-
+use cadmpeg_ir::math::planar::segment::{spans_cover, PlanarSegment};
+use cadmpeg_ir::math::planar::{line_circle_touch, line_projection_parameter};
 use std::collections::HashSet;
 use std::f64::consts::TAU;
 
@@ -346,11 +345,9 @@ fn ring_holds_with_seams(
         }
     }
     Ok(frag_covered
-        .iter()
-        .all(|spans| unit_interval_covered(spans, COVERAGE_GAP_TOLERANCE))
-        && member_covered
-            .iter()
-            .all(|spans| unit_interval_covered(spans, COVERAGE_GAP_TOLERANCE)))
+        .iter_mut()
+        .chain(&mut member_covered)
+        .all(|spans| spans_cover(spans, [0.0, 1.0], COVERAGE_GAP_TOLERANCE)))
 }
 
 pub(in crate::design) fn members_of_lengthened_lines(
@@ -489,6 +486,51 @@ fn collect_touching_ends(
                 .filter(|point| left.distance(*point) <= tolerance),
         );
     }
+}
+
+/// Collect the points where `right` divides `left` when distances up to
+/// `tolerance` count as none: the one point where a line touches a circle, else
+/// the crossings and the ends of `right` on `left`.
+fn collect_near_cuts(
+    left: &PlanarSegment,
+    right: &PlanarSegment,
+    tolerance: f64,
+    cuts: &mut Vec<Point2>,
+) {
+    if let Some(point) = whole_circle_touch(left, right, tolerance) {
+        cuts.push(point);
+        return;
+    }
+    collect_crossing_cuts(left, right, tolerance, cuts);
+    collect_touching_ends(left, right, tolerance, cuts);
+}
+
+/// Where a line touches a whole circle within `tolerance`. By the rounding of
+/// the circle the line can miss it or cross it at two points near each other.
+fn whole_circle_touch(
+    left: &PlanarSegment,
+    right: &PlanarSegment,
+    tolerance: f64,
+) -> Option<Point2> {
+    let ((PlanarSegment::Line { start, end }, circle)
+    | (circle, PlanarSegment::Line { start, end })) = (left, right)
+    else {
+        return None;
+    };
+    let PlanarSegment::Arc {
+        center,
+        radius,
+        start_angle,
+        end_angle,
+    } = circle
+    else {
+        return None;
+    };
+    if (end_angle - start_angle).abs() < TAU - FULL_CIRCLE_SPAN_TOLERANCE {
+        return None;
+    }
+    let (along, point) = line_circle_touch(*start, *end, *center, radius.get(), tolerance)?;
+    (0.0..=1.0).contains(&along.get()).then(|| point.get())
 }
 
 fn full_segment(entity: &SketchEntity) -> Option<PlanarSegment> {
@@ -741,20 +783,4 @@ pub(super) fn coincident_interval_overlap(
         }
         _ => Ok(Vec::new()),
     }
-}
-
-pub(super) fn unit_interval_covered(spans: &[[f64; 2]], eps: f64) -> bool {
-    if spans.is_empty() {
-        return false;
-    }
-    let mut sorted = spans.to_vec();
-    sorted.sort_by(|a, b| a[0].total_cmp(&b[0]));
-    let mut reach = 0.0f64;
-    for [lo, hi] in sorted {
-        if lo > reach + eps {
-            return false;
-        }
-        reach = reach.max(hi);
-    }
-    reach >= 1.0 - eps
 }

@@ -38,23 +38,23 @@ pub(crate) fn project_sketch_constraints(
     (points, curves, texts): (&[SketchPoint], &[SketchCurveIdentity], &[SketchText]),
     relations: &[SketchRelation],
     entities: &[crate::design::sketches::SketchEntity],
+    linear_tolerance: f64,
 ) -> Result<Vec<crate::design::sketches::SketchConstraint>, CodecError> {
     use crate::design::sketches::SketchConstraintDefinition as Definition;
 
+    let with_entities = entities
+        .iter()
+        .map(|entity| &entity.sketch)
+        .collect::<HashSet<_>>();
     let mut sketches = HashMap::new();
     for placement in placements {
         let id = crate::record_ids::neutral_sketch_id(placement);
-        {}
-        if !entities.iter().any(|entity| entity.sketch == id) {
-            continue;
+        if let Some(owner) = placement
+            .owner_key()
+            .filter(|_| with_entities.contains(&id))
+        {
+            sketches.insert(owner, id);
         }
-        let (Some(scope), Ok(entity_id)) = (
-            native_stream(&placement.id),
-            u32::try_from(placement.entity_id.suffix()),
-        ) else {
-            continue;
-        };
-        sketches.insert((scope, entity_id), id);
     }
     let mut record_keys_by_native_ref = HashMap::new();
     for point in points {
@@ -181,7 +181,7 @@ pub(crate) fn project_sketch_constraints(
             let definition = if definition.is_some() {
                 definition
             } else {
-                exact_offset_constraint(relation, scope, &projected)
+                exact_offset_constraint(relation, scope, &projected, linear_tolerance)
             };
             let definition = match definition {
                 Some(definition) => Some(definition),

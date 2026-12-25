@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use super::{assert_finding, design_findings, with};
+use super::{design_findings, with};
 use crate::design::feature::FeatureOperation;
 use crate::design::ops::surface::Form;
 use crate::document::Topology;
@@ -36,23 +36,23 @@ fn a_form_cage_meets_the_subdivision_scheme_rules() {
                 Ok(())
             })
             .unwrap();
-        let message = format!(
-            "Form.cage: record {}: Catmull-Clark cage edges state different knot intervals",
-            subd.id.as_str()
-        );
+        let subd_id = subd.id.as_str().to_owned();
         cage.subds.push(subd);
         let ir = with(FeatureOperation::Form(Box::new(Form {
             cage,
             native_options: BTreeMap::new(),
             source_settings: BTreeMap::new(),
         })));
-        (ir, message)
+        (ir, subd_id)
     };
-    let (ir, message) = form([1.0, 1.0]);
-    assert!(design_findings(&ir)
-        .iter()
-        .all(|finding| !finding.message.starts_with("Form.cage")));
-    let (ir, message_two) = form([1.0, 2.0]);
-    assert_eq!(message, message_two);
-    assert_finding(&ir, &message);
+    let (ir, subd_id) = form([1.0, 1.0]);
+    assert!(design_findings(&ir).iter().all(|finding| {
+        finding.rule.as_str() != "topology.catmull-clark-cage-edges-state-different"
+    }));
+    let (ir, subd_id_two) = form([1.0, 2.0]);
+    assert_eq!(subd_id, subd_id_two);
+    assert!(design_findings(&ir).iter().any(|finding| {
+        finding.rule.as_str() == "topology.catmull-clark-cage-edges-state-different"
+            && finding.message.contains(&subd_id)
+    }));
 }

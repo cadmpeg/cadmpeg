@@ -199,9 +199,29 @@ fn native_validation_accepts_decoded_external_references() {
     let arena = DecodeArena::new();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
         .expect("build the decode context");
-    assert!(InventorCodec
+    let findings = InventorCodec
         .validate_native(&ctx, decoded.ir(), None)
-        .is_ok());
+        .expect("Inventor native validation succeeds");
+    // `external_references_stream()` deliberately includes an empty external
+    // identity at ordinal 0 (`("", 7)`), which surfaces as a
+    // `ufrx-external-reference-0` / `document_id` finding (also asserted below),
+    // and omits the `segment_registry` stream.
+    let unexpected = findings
+        .iter()
+        .filter(|finding| {
+            let expected_external_ref = finding.message.contains("ufrx-external-reference-0")
+                && finding.message.contains("document_id");
+            let expected_missing_registry = finding.rule.as_str()
+                == "inventor/validate.native-records"
+                && finding.entity.as_deref()
+                    == Some("inventor:rse:structural-issue#segment_registry");
+            !(expected_external_ref || expected_missing_registry)
+        })
+        .collect::<Vec<_>>();
+    assert!(
+        unexpected.is_empty(),
+        "unexpected native validation findings: {unexpected:#?}"
+    );
 }
 
 #[test]

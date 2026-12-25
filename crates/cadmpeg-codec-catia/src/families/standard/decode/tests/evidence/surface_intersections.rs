@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::super::{edge_curve, edge_curve_in};
-use crate::families::standard::decode::edge_geometry::standard_spline_line;
+use crate::families::standard::decode::edge_geometry::standard_support_section;
 use crate::families::standard::decode::StandardEdgeSupport;
 use crate::families::standard::decode::CYLINDER_PLANE_CONIC_TOLERANCE;
 use crate::families::standard::decode::SPHERE_SECTION_ENDPOINT_TOLERANCE;
@@ -449,7 +449,7 @@ fn same_surface_spline_requires_an_exact_ruled_surface_generator() {
                     None,
                 )
             }));
-        standard_spline_line(
+        standard_support_section(
             &cadmpeg_core::decode::test_support::service_decode_context(),
             &ir,
             &[(
@@ -502,11 +502,9 @@ fn same_surface_spline_requires_an_exact_ruled_surface_generator() {
         )
         .is_none());
     }
-    assert!(solve(
-        cylinder,
-        [Point3::new(2.0, 0.0, 0.0), Point3::new(0.0, 2.0, 0.0)]
-    )
-    .is_none());
+    for end in [Point3::new(0.0, 2.0, 0.0), Point3::new(-2.0, 0.0, 2100.0)] {
+        assert!(solve(cylinder.clone(), [Point3::new(2.0, 0.0, 0.0), end]).is_none());
+    }
 
     let cone = cone_surface(
         Point3::new(2.0, 0.0, 2.0),
@@ -529,8 +527,75 @@ fn same_surface_spline_requires_an_exact_ruled_surface_generator() {
 }
 
 #[test]
+fn a_plane_along_the_axis_cuts_a_cylinder_in_a_line() {
+    let cylinder = cylinder_surface(
+        Point3::new(0.0, 0.0, 0.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+        2.0,
+    );
+    let solve = |depth: f64, ends: [Point3; 2]| {
+        let plane = test_geometry::plane(
+            Point3::new(0.0, depth, 0.0),
+            Vector3::new(0.0, 1.0, 0.0),
+            Vector3::new(1.0, 0.0, 0.0),
+        );
+        let mut ir = CadIr::empty();
+        let mut bindings = Vec::new();
+        let mut indices = HashMap::new();
+        for (index, geometry) in [plane, cylinder.clone()].into_iter().enumerate() {
+            let id = SurfaceId::mint(format!("catia:test:surface#{index}")).expect("surface id");
+            indices.insert(id.clone(), index);
+            bindings.push((id.clone(), true, 0));
+            ir.geometry.surfaces.push(Surface {
+                id,
+                geometry,
+                source_object: None,
+            });
+        }
+        for (index, end) in ends.into_iter().enumerate() {
+            ir.geometry.points.push(Point::new(
+                PointId::mint(format!("catia:test:point#{index}")).expect("point id"),
+                cadmpeg_ir::units::FinitePoint3::new(end).expect("an end"),
+                None,
+            ));
+        }
+        let support = StandardCurveSupport {
+            pos: 0,
+            tag: 7,
+            faces: [0, 1],
+            geometry: StandardCurveGeometry::Bspline,
+        };
+        crate::test_support::with_service_context(|ctx| {
+            standard_support_section(ctx, &ir, &bindings, &indices, &support, [0, 1])
+        })
+        .expect("intersection resources")
+    };
+    let (curve, range) = solve(
+        1.2,
+        [Point3::new(1.6, 1.2, -1.0), Point3::new(1.6, 1.2, 4.0)],
+    )
+    .expect("the ruling between the ends");
+    let Some(SolvedCurveGeometry::Line(line)) = curve.solved() else {
+        panic!("a line");
+    };
+    assert_eq!(line.origin().get(), Point3::new(1.6, 1.2, -1.0));
+    assert_eq!(*line.direction().as_raw(), Vector3::new(0.0, 0.0, 1.0));
+    assert_eq!(range, Some([0.0, 5.0]));
+    // The two ends lie on different rulings.
+    for height in [0.0, 1700.0] {
+        let ends = [Point3::new(1.6, 1.2, 0.0), Point3::new(-1.6, 1.2, height)];
+        assert!(solve(1.2, ends).is_none(), "{height}");
+    }
+    // The plane touches the cylinder, and rounding puts the rulings 2e-3 to
+    // both sides of the edge.
+    let depth = 2.0 - 1.0e-6;
+    let ends = [Point3::new(0.0, depth, 0.0), Point3::new(0.0, depth, 5.0)];
+    assert!(solve(depth, ends).is_some());
+}
+
+#[test]
 fn equal_intersecting_cylinders_have_conic_sections_at_oblique_angles() {
-    use crate::families::standard::decode::edge_geometry::standard_spline_intersecting_cylinders;
     let radius = 2.0;
     for angle in [
         std::f64::consts::FRAC_PI_3,
@@ -581,10 +646,11 @@ fn equal_intersecting_cylinders_have_conic_sections_at_oblique_angles() {
             geometry: StandardCurveGeometry::Bspline,
         };
         let curve = crate::test_support::with_service_context(|ctx| {
-            standard_spline_intersecting_cylinders(ctx, &ir, &bindings, &indices, &support, [0, 1])
+            standard_support_section(ctx, &ir, &bindings, &indices, &support, [0, 1])
         })
         .expect("intersection resources")
-        .expect("one ellipse branch");
+        .expect("one ellipse branch")
+        .0;
         let Some(SolvedCurveGeometry::Ellipse(ellipse)) = curve.solved() else {
             panic!("ellipse carrier");
         };

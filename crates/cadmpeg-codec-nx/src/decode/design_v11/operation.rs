@@ -206,10 +206,18 @@ pub(super) fn state(
         }),
         Definition::Datum(kind) => Stated::input_unread(FeatureOperation::Datum(Box::new(Datum {
             element: match kind {
-                DatumKind::Plane => DatumElement::Plane(unread_construction()),
-                DatumKind::Axis => DatumElement::Axis(unread_construction()),
-                DatumKind::Point => DatumElement::Points(vec![unread_construction()]),
-                DatumKind::CoordinateSystem => DatumElement::Frame(unread_construction()),
+                DatumKind::Plane(resolved) => {
+                    DatumElement::Plane(resolved_construction(resolved.clone()))
+                }
+                DatumKind::Axis(resolved) => {
+                    DatumElement::Axis(resolved_construction(resolved.clone()))
+                }
+                DatumKind::Point(resolved) => {
+                    DatumElement::Points(vec![resolved_construction(*resolved)])
+                }
+                DatumKind::CoordinateSystem(resolved) => {
+                    DatumElement::Frame(resolved_construction(resolved.clone()))
+                }
             },
             link: None,
             native_options: NativeOptions::new(),

@@ -302,7 +302,7 @@ fn the_first_of_several_walked_lines_is_the_axis() {
         at,
         sketch: 23,
         slot: 0,
-        held,
+        held: crate::axis_tail::AxisTail::of(held),
     };
     let first = [0.01, 0.0, length(9), 0.0, 0.0, 0.0, -1.0];
     let other = [0.01, 0.0, length(9), 0.0, 0.0, 1.0, 0.0];
@@ -322,7 +322,7 @@ fn the_first_of_several_walked_lines_is_the_axis() {
 #[test]
 fn the_data_of_a_revolved_surface_state_its_turn_sense() {
     use crate::resolved_features::turn_sense::TurnSense;
-    let held = [0.01, 0.0, length(9), 0.0, 0.0, 0.0, -1.0];
+    let held = crate::axis_tail::AxisTail::of([0.01, 0.0, length(9), 0.0, 0.0, 0.0, -1.0]);
     let (mut histories, lane) =
         revolution_with_tail_records(&[(300, [0.0, length(9), 0.0], [0.0, 0.0, -1.0])]);
     let revolution = histories[0].features.iter_mut();
