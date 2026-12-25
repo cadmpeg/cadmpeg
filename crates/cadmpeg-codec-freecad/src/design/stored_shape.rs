@@ -28,30 +28,17 @@ impl<'a> StoredShapes<'a> {
             .iter()
             .map(|body| (body.id.as_str(), StoredShape::default()))
             .collect::<HashMap<_, _>>();
-        let regions = geometry
-            .regions
-            .iter()
-            .map(|region| (region.id.as_str(), region.body.as_str()))
-            .collect::<HashMap<_, _>>();
-        let shells = geometry
-            .shells
-            .iter()
-            .filter_map(|shell| Some((shell.id.as_str(), *regions.get(shell.region.as_str())?)))
-            .collect::<HashMap<_, _>>();
-        let mut faces = HashMap::new();
-        for face in &geometry.faces {
-            let Some(body) = shells.get(face.shell.as_str()) else {
-                continue;
-            };
-            faces.insert(face.id.as_str(), *body);
-            if let Some(shape) = shapes.get_mut(body) {
+        let owners = geometry.body_owners();
+        let faces = owners.of_faces(&geometry.faces);
+        for body in faces.values() {
+            if let Some(shape) = shapes.get_mut(body.as_str()) {
                 shape.faces += 1;
             }
         }
         let loops = geometry
             .loops
             .iter()
-            .filter_map(|ring| Some((ring.id.as_str(), *faces.get(ring.face.as_str())?)))
+            .filter_map(|ring| Some((ring.id.as_str(), faces.get(&ring.face)?.as_str())))
             .collect::<HashMap<_, _>>();
         let edges = geometry
             .edges
@@ -79,7 +66,7 @@ impl<'a> StoredShapes<'a> {
             Some((body, coedge.edge.as_str()))
         });
         let of_wires = geometry.shells.iter().flat_map(|shell| {
-            let body = shells.get(shell.id.as_str()).copied();
+            let body = owners.of_shell(&shell.id).map(BodyId::as_str);
             shell
                 .wire_edges()
                 .filter_map(move |edge| Some((body?, edge.as_str())))
@@ -92,7 +79,7 @@ impl<'a> StoredShapes<'a> {
                 .map(move |vertex| (body, vertex.as_str()))
         });
         let free = geometry.shells.iter().flat_map(|shell| {
-            let body = shells.get(shell.id.as_str()).copied();
+            let body = owners.of_shell(&shell.id).map(BodyId::as_str);
             shell
                 .free_vertices()
                 .filter_map(move |vertex| Some((body?, vertex.as_str())))

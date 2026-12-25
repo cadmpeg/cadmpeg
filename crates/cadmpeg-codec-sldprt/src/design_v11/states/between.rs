@@ -46,7 +46,7 @@ use cadmpeg_parasolid::records::deltas::{EventContent, Metadata};
 use cadmpeg_parasolid::records::PrimaryRecords;
 use cadmpeg_parasolid::xt::emitted::replay_solves::{ReplaySolves, StateBaseline};
 
-use super::{resolved_stateless, take_state, topology_ids, topology_len, Reach, Scope};
+use super::{resolved_stateless, state_records, take_state, topology_ids, topology_len, Scope};
 use crate::brep::attrib::NativeIdentity;
 use crate::container::{contains_ascii_case_insensitive, ContainerScan, Section};
 use crate::design_v11::break_corner::{carriers, prove, Carrier, JoinedCorners};
@@ -454,7 +454,7 @@ pub(in crate::design_v11) fn states(
         let unread = reader.site(&site, stored, &end, joined, &mut output)?;
         output.losses.extend(unread.note(end.configuration));
         if has_current && !latest.corner_breaks.is_empty() {
-            current_carriers = Some(carriers(&end.held.state(ctx)?));
+            current_carriers = Some(carriers(&end.held.state()?));
         }
     }
 
@@ -659,14 +659,14 @@ enum Held<'a> {
 }
 
 impl Held<'_> {
-    fn state(&self, ctx: &DecodeContext<'_>) -> Result<HeldState, CodecError> {
+    fn state(&self) -> Result<HeldState, CodecError> {
         Ok(match self {
             Self::Current {
                 geometry,
                 names,
                 bodies,
             } => HeldState {
-                records: Reach::new(ctx, geometry)?.state(bodies),
+                records: state_records(geometry, bodies)?,
                 names: (*names).clone(),
             },
             Self::Evaluation { records, names } => HeldState {
@@ -1037,7 +1037,7 @@ impl Reader<'_, '_> {
                     Some(chain) => chain,
                     None => {
                         identities = end.held.identities(self.names);
-                        chain.insert(HeldChain::new(bases.clone(), end.held.state(self.ctx)?))
+                        chain.insert(HeldChain::new(bases.clone(), end.held.state()?))
                     }
                 };
                 let content = chain.push(id.clone(), state.held)?;
@@ -1051,7 +1051,7 @@ impl Reader<'_, '_> {
                     Some(chain) => chain,
                     None => {
                         identities = end.held.identities(self.names);
-                        chain.insert(HeldChain::new(bases.clone(), end.held.state(self.ctx)?))
+                        chain.insert(HeldChain::new(bases.clone(), end.held.state()?))
                     }
                 };
                 let generated = generated
@@ -1349,7 +1349,7 @@ fn read_state_written(
         }
         Err(error) => return Ok(Err(error)),
     };
-    let records = match take_state(ctx, decoded.geometry, &decoded.bodies) {
+    let records = match take_state(decoded.geometry, &decoded.bodies) {
         Ok(records) => records,
         Err(error) => return Ok(Err(error)),
     };
