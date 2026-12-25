@@ -315,27 +315,6 @@ impl<'a> FeatureSchemaClasses<'a> {
     }
 }
 
-pub(in super::super) fn resolved_feature_schema_class_from_classes(
-    operations: &[crate::feature::operations::FeatureOperation],
-    classes: impl IntoIterator<Item = SchemaClass>,
-    feature_id: u32,
-) -> Option<SchemaClass> {
-    let operation_class = current_feature_operation(operations, feature_id)
-        .and_then(crate::feature::operations::FeatureOperation::root_schema_class);
-    let mut row_class = RowClass::Missing;
-    for class in classes {
-        row_class = match row_class {
-            RowClass::Missing => RowClass::Known(class),
-            RowClass::Known(previous) if previous == class => RowClass::Known(class),
-            _ => RowClass::Conflicting,
-        };
-    }
-    if material_schema_disagreement(operation_class, row_class) {
-        return None;
-    }
-    operation_class.or_else(|| row_class.class())
-}
-
 pub(in super::super) fn feature_row_schema_classes(
     scan: &ContainerScan,
     feature_id: u32,
