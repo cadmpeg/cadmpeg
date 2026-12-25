@@ -19,6 +19,7 @@
 use cadmpeg_ir::math::array::cross;
 use std::f64::consts::TAU;
 
+use cadmpeg_ir::eval::edge_range::{canonical_conic_range, seam_allowance};
 use cadmpeg_ir::eval::SpanBasis;
 use cadmpeg_ir::geometry::analytic::{
     CircleCurve, ConeSurface, CylinderSurface, EllipseCurve, LineCurve, PlaneSurface,
@@ -31,6 +32,7 @@ use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs, PcurveNurbsPoles
 use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::topology::IncreasingParameterInterval;
 
 use super::brep::{Curve, Curve2, Edge, Face, Frame, Surface};
 
@@ -236,6 +238,12 @@ pub(super) fn edge_carrier(
         interval,
         approximated: false,
     };
+    // A stored interval can start anywhere on a periodic curve.
+    let conic = |geometry, interval| {
+        canonical_conic_range(interval, seam_allowance(IncreasingParameterInterval::TURN))
+            .map(|interval| carrier(geometry, interval))
+            .ok_or("a conic edge has no finite angle range")
+    };
     match &edge.curve {
         Curve::Line { start, end } => {
             let direction = unit(sub(*end, *start)).ok_or("a line has equal ends")?;
@@ -255,7 +263,7 @@ pub(super) fn edge_carrier(
                     vector(frame.x_axis),
                     *radius,
                 )?;
-                return Ok(carrier(SolvedCurveGeometry::Circle(circle), edge.interval));
+                return conic(SolvedCurveGeometry::Circle(circle), edge.interval);
             }
             let middle = middle().ok_or("a circle's NURBS form does not evaluate")?;
             // The reference direction runs to the start vertex, so the edge
@@ -277,7 +285,7 @@ pub(super) fn edge_carrier(
                 vector(reference),
                 *radius,
             )?;
-            Ok(carrier(SolvedCurveGeometry::Circle(circle), [0.0, sweep]))
+            conic(SolvedCurveGeometry::Circle(circle), [0.0, sweep])
         }
         Curve::Ellipse { frame, radii } => {
             let axis = frame_axis(frame);
@@ -288,10 +296,10 @@ pub(super) fn edge_carrier(
                 *radii,
             )?;
             if form.is_none() {
-                return Ok(carrier(
+                return conic(
                     SolvedCurveGeometry::Ellipse(ellipse),
                     edge.interval.map(|end| end + shift),
-                ));
+                );
             }
             let middle = middle().ok_or("an ellipse's NURBS form does not evaluate")?;
             let major: V3 = (*ellipse.frame().reference().as_raw()).into();
@@ -315,10 +323,10 @@ pub(super) fn edge_carrier(
                 radii[0],
                 radii[1],
             )?;
-            Ok(carrier(
+            conic(
                 SolvedCurveGeometry::Ellipse(ellipse),
                 [start, start + sweep],
-            ))
+            )
         }
         Curve::Polyline { .. } | Curve::Spline { .. } | Curve::RationalSpline { .. } => {
             Ok(carrier(nurbs_curve(&edge.curve)?, edge.interval))
@@ -744,6 +752,60 @@ mod tests {
         let middle = curve_point(&form, 0.5).unwrap();
         assert!((norm(middle) - 1.0).abs() < 1e-12);
         assert!((middle[0] - middle[1]).abs() < 1e-12);
+    }
+
+    /// The range of an ellipse of semi-axes 2 and 1 from `ends`, with the
+    /// form's middle point at `middle`.
+    fn ellipse_range(ends: [V3; 2], middle: V3) -> [f64; 2] {
+        let edge: Edge = cadmpeg_core::serde_erase::json::from_value(cadmpeg_core::json!({
+            "curve": {"kind": "ellipse", "radii": [2.0, 1.0],
+                "frame": {"origin": [0.0, 0.0, 0.0], "x_axis": [1.0, 0.0, 0.0],
+                    "y_axis": [0.0, 1.0, 0.0]}},
+            "nurbs": {"kind": "spline", "knots": [0.0, 0.0, 1.0, 2.0, 2.0],
+                "points": [ends[0], middle, ends[1]]},
+            "interval": [0.0, 2.0], "vertices": [0, 1], "tolerance": 0.0, "uses": []
+        }))
+        .unwrap();
+        edge_carrier(&edge, ends, false).unwrap().interval
+    }
+
+    #[test]
+    fn an_ellipse_edge_that_starts_just_below_the_seam_starts_at_zero() {
+        let quarter = std::f64::consts::FRAC_PI_2;
+        let s = std::f64::consts::FRAC_1_SQRT_2;
+        let middle = [2.0 * s, s, 0.0];
+        for below in [1.0e-17, 1.0e-12] {
+            let [start, end] = ellipse_range([[2.0, -below, 0.0], [0.0, 1.0, 0.0]], middle);
+            assert_eq!(start, 0.0);
+            assert!((end - quarter).abs() < 1.0e-9);
+        }
+    }
+
+    #[test]
+    fn a_circle_interval_across_the_seam_starts_within_the_first_turn() {
+        for (interval, expected) in [
+            ([-1.0, 1.0], [TAU - 1.0, TAU + 1.0]),
+            ([7.0, 8.0], [7.0 - TAU, 8.0 - TAU]),
+            ([1.0, 2.0], [1.0, 2.0]),
+            ([-1.0, TAU - 1.0], [-1.0, TAU - 1.0]),
+        ] {
+            let edge: Edge = cadmpeg_core::serde_erase::json::from_value(cadmpeg_core::json!({
+                "curve": {"kind": "circle", "radius": 1.0,
+                    "frame": {"origin": [0.0, 0.0, 0.0], "x_axis": [1.0, 0.0, 0.0],
+                        "y_axis": [0.0, 1.0, 0.0]}},
+                "interval": interval, "vertices": [0, 1], "tolerance": 0.0, "uses": []
+            }))
+            .unwrap();
+            let at = |t: f64| [t.cos(), t.sin(), 0.0];
+            let found = edge_carrier(&edge, interval.map(at), false)
+                .unwrap()
+                .interval;
+            assert!(
+                (found[0] - expected[0]).abs() < 1.0e-12
+                    && (found[1] - expected[1]).abs() < 1.0e-12,
+                "{found:?} expected {expected:?}"
+            );
+        }
     }
 
     #[test]
