@@ -5,8 +5,8 @@ fn align_scopes_retain_typed_prefix_or_emit_exact_refusal_loss() {
     use crate::design::decode::scopes::parameter_scope::{
         decode_parameter_scopes, ParameterScopeSources,
     };
-    use crate::records::feature::align::DesignAlignForm;
-    use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+    use cadmpeg_f3d_native::records::feature::align::DesignAlignForm;
+    use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
     for form in [DesignAlignForm::Compact, DesignAlignForm::Extended] {
         for refusal in 0..3 {
             let refused = refusal == 1;
@@ -26,19 +26,26 @@ fn align_scopes_retain_typed_prefix_or_emit_exact_refusal_loss() {
                 if let Some(envelope) = result.scopes[0].align_envelope() {
                     assert_eq!(envelope.construction.is_none(), constructor_refused);
                 }
-                let wire = crate::native::parameter_scope_to_json_value(&result.scopes[0]).unwrap();
+                let wire =
+                    cadmpeg_f3d_native::native::parameter_scope_to_json_value(&result.scopes[0])
+                        .unwrap();
                 let back: DesignParameterScope =
-                    crate::native::parameter_scope_from_json_value(wire.clone()).unwrap();
+                    cadmpeg_f3d_native::native::parameter_scope_from_json_value(wire.clone())
+                        .unwrap();
                 assert_eq!(back, result.scopes[0]);
                 if !refused {
                     let mut wrong_kind = wire.clone();
                     wrong_kind["kind"] = "Move".into();
-                    assert!(crate::native::parameter_scope_from_json_value(wrong_kind).is_err());
+                    assert!(cadmpeg_f3d_native::native::parameter_scope_from_json_value(
+                        wrong_kind
+                    )
+                    .is_err());
                     let mut null_construction = wire;
                     null_construction["align_envelope"]["construction"] = serde_json::Value::Null;
-                    assert!(
-                        crate::native::parameter_scope_from_json_value(null_construction).is_err()
-                    );
+                    assert!(cadmpeg_f3d_native::native::parameter_scope_from_json_value(
+                        null_construction
+                    )
+                    .is_err());
                 }
                 assert_eq!(result.losses.len(), 1);
                 assert_eq!(

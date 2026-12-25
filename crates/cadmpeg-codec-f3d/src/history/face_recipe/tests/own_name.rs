@@ -4,14 +4,14 @@
 
 use super::FaceRecipeIndex;
 use crate::history::face_recipe::own_name::repeated_names;
-use crate::history_records::AsmHistoricalTopology;
-use crate::ids::brep_face_id;
-use crate::records::topology::face::DesignFaceOperand;
 use crate::test_support::history::{
     changed_boundary_operand, face_name_tag, face_operand_21, tetrahedron_topology,
     unlocated_recipe_reference,
 };
 use cadmpeg_core::decode::{BudgetExhausted, WorkBudget};
+use cadmpeg_f3d_native::history_records::AsmHistoricalTopology;
+use cadmpeg_f3d_native::ids::brep_face_id;
+use cadmpeg_f3d_native::records::topology::face::DesignFaceOperand;
 use std::collections::BTreeSet;
 
 fn own_name(operand: &DesignFaceOperand, topology: &AsmHistoricalTopology) -> Option<i64> {

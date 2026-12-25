@@ -9,12 +9,12 @@ use cadmpeg_ir::ids::BodyId;
 
 use crate::design::decode::body_reference_tails::TailBodyNodes;
 use crate::history::brep_source::{historical_brep_source, is_history_of_blob};
-use crate::ids::{document_prefix, native_stream};
-use crate::records::feature::base_feature::DesignBaseFeatureConstruction;
-use crate::records::feature::body_ops::DesignCopyPasteBodiesOperation;
-use crate::records::feature::scope::DesignParameterScope;
-use crate::records::feature::scope_layout::sole;
-use crate::records::sketch_links::current_persistent_design_links;
+use cadmpeg_f3d_native::ids::{document_prefix, native_stream};
+use cadmpeg_f3d_native::records::feature::base_feature::DesignBaseFeatureConstruction;
+use cadmpeg_f3d_native::records::feature::body_ops::DesignCopyPasteBodiesOperation;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::feature::scope_layout::sole;
+use cadmpeg_f3d_native::records::sketch_links::current_persistent_design_links;
 
 use super::super::records::{BodySlotIndex, Records};
 use super::{entity_matches_slot, EntityPool, LiveState};
@@ -88,7 +88,7 @@ pub(super) fn collect(
         let Some(selector) = design.selector else {
             continue;
         };
-        if recipe.kind != crate::records::recipes::ConstructionRecipeKind::Body {
+        if recipe.kind != cadmpeg_f3d_native::records::recipes::ConstructionRecipeKind::Body {
             continue;
         }
         let candidates = current.linked(stream, &design.id.value, i64::from(selector.value));
@@ -203,7 +203,9 @@ pub(super) fn creators(
         let Some((history, index)) = held else {
             continue;
         };
-        if crate::ids::document_prefix(&history.id) != crate::ids::document_prefix(&tail.tail_id) {
+        if cadmpeg_f3d_native::ids::document_prefix(&history.id)
+            != cadmpeg_f3d_native::ids::document_prefix(&tail.tail_id)
+        {
             continue;
         }
         if matches!(body, StoredBody::Unread { blob, .. }
@@ -218,7 +220,7 @@ pub(super) fn creators(
         let confirmed = matches!(body, StoredBody::Held(body)
         if entity_matches_slot(
             body.as_str(),
-            crate::ids::document_prefix(&history.id),
+            cadmpeg_f3d_native::ids::document_prefix(&history.id),
             source,
             *inserted,
         )) && records.design_body_bindings.iter().any(|pair| {

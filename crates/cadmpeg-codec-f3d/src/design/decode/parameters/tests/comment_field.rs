@@ -87,7 +87,8 @@ fn comment_discriminated_document_parameter_keeps_comment_and_flag() {
     assert!(parameter.flags().favorite);
     let wire = json::to_value(&parameter).unwrap();
     assert_eq!(wire["comment_offset"], 30);
-    let round_trip: crate::records::parameters::DesignParameter = json::from_value(wire).unwrap();
+    let round_trip: cadmpeg_f3d_native::records::parameters::DesignParameter =
+        json::from_value(wire).unwrap();
     assert_eq!(round_trip.kind(), DesignParameterKind::User);
     assert_eq!(round_trip.comment(), Some("note"));
 }

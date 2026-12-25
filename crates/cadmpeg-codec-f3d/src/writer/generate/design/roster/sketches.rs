@@ -323,23 +323,23 @@ const fn relation_row(kind: RelationKind) -> TypeRow {
 }
 
 pub(super) struct Classes {
-    pub(super) object: crate::records::references::DesignClassTag,
-    scope: crate::records::references::DesignClassTag,
-    container: crate::records::references::DesignClassTag,
-    member: crate::records::references::DesignClassTag,
-    frame: crate::records::references::DesignClassTag,
-    point: crate::records::references::DesignClassTag,
-    companion: crate::records::references::DesignClassTag,
-    pub(super) stamps: crate::records::references::DesignClassTag,
-    pub(super) item_companion: crate::records::references::DesignClassTag,
-    tracked: crate::records::references::DesignClassTag,
-    path: crate::records::references::DesignClassTag,
-    identity: crate::records::references::DesignClassTag,
-    pub(super) placement: crate::records::references::DesignClassTag,
-    pub(super) tracking_flag: crate::records::references::DesignClassTag,
-    transform: crate::records::references::DesignClassTag,
-    target: crate::records::references::DesignClassTag,
-    root: crate::records::references::DesignClassTag,
+    pub(super) object: cadmpeg_f3d_native::records::references::DesignClassTag,
+    scope: cadmpeg_f3d_native::records::references::DesignClassTag,
+    container: cadmpeg_f3d_native::records::references::DesignClassTag,
+    member: cadmpeg_f3d_native::records::references::DesignClassTag,
+    frame: cadmpeg_f3d_native::records::references::DesignClassTag,
+    point: cadmpeg_f3d_native::records::references::DesignClassTag,
+    companion: cadmpeg_f3d_native::records::references::DesignClassTag,
+    pub(super) stamps: cadmpeg_f3d_native::records::references::DesignClassTag,
+    pub(super) item_companion: cadmpeg_f3d_native::records::references::DesignClassTag,
+    tracked: cadmpeg_f3d_native::records::references::DesignClassTag,
+    path: cadmpeg_f3d_native::records::references::DesignClassTag,
+    identity: cadmpeg_f3d_native::records::references::DesignClassTag,
+    pub(super) placement: cadmpeg_f3d_native::records::references::DesignClassTag,
+    pub(super) tracking_flag: cadmpeg_f3d_native::records::references::DesignClassTag,
+    transform: cadmpeg_f3d_native::records::references::DesignClassTag,
+    target: cadmpeg_f3d_native::records::references::DesignClassTag,
+    root: cadmpeg_f3d_native::records::references::DesignClassTag,
 }
 
 impl Classes {
@@ -1082,7 +1082,7 @@ struct PointRecord {
 
 pub(super) fn item_companion(
     out: &mut DesignRecords,
-    class: &crate::records::references::DesignClassTag,
+    class: &cadmpeg_f3d_native::records::references::DesignClassTag,
     record: u32,
 ) {
     out.record(class, record).zeros(9).byte(1).zeros(8).u32(0);

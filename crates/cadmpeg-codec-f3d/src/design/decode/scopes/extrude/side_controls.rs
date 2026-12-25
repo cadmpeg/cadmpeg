@@ -7,7 +7,7 @@ use super::frame_layouts::Shifted;
 use super::reference_slots;
 use crate::layout::current_extrude_non_target_extent_pair as extent_pair;
 use crate::layout::current_extrude_tapered_through_all_tail as tapered_all;
-use crate::records::feature::extrude::{
+use cadmpeg_f3d_native::records::feature::extrude::{
     DesignExtrudePrologue, DesignExtrudeSideControls, DesignExtrudeTargetOrdinal,
 };
 use std::num::NonZeroU32;

@@ -8,14 +8,14 @@ use crate::design::sketches::{
     SketchConstraint, SketchConstraintDefinition, SketchEntity, SketchGeometry, SketchOffsetPair,
 };
 use crate::record_ids::neutral_sketch_id;
-use crate::records::dimensions::{
+use crate::test_support::sketch_curve_identity;
+use cadmpeg_f3d_native::records::dimensions::{
     DesignDimensionAnnotationFrame, DesignDimensionAnnotationFrameDraft,
     DesignDimensionAnnotationOperand, DesignDimensionLocus, DesignDimensionLocusGroup,
 };
-use crate::records::identity::Located;
-use crate::records::parameters::{DesignCompanionPayload, DesignParameter};
-use crate::records::sketch_geometry::SketchCurveIdentity;
-use crate::test_support::sketch_curve_identity;
+use cadmpeg_f3d_native::records::identity::Located;
+use cadmpeg_f3d_native::records::parameters::{DesignCompanionPayload, DesignParameter};
+use cadmpeg_f3d_native::records::sketch_geometry::SketchCurveIdentity;
 use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::math::Point2;
 

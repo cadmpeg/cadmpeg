@@ -1,21 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Decode local component-occurrence carriers and their stored placements.
 
-use crate::bytes::lp_utf16_bounded;
 use cadmpeg_core::container::ContainerRole;
+use cadmpeg_f3d_native::bytes::lp_utf16_bounded;
 
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::unknown::part::{Cause, GivenUpRecord};
 
-use crate::bytes::lp_ascii_filtered_view;
-use crate::bytes::property_block::{PropertyBlock, PropertyValue};
 use crate::container::ContainerScan;
 use crate::design::decode::record::{GivenUpFrame, RecordFrame};
 use crate::metastream::{next_indexed_record_offset, RecordIndex};
-use crate::records::scene::ROOT_INSTANCE_NAME;
+use cadmpeg_f3d_native::bytes::lp_ascii_filtered_view;
+use cadmpeg_f3d_native::bytes::property_block::{PropertyBlock, PropertyValue};
+use cadmpeg_f3d_native::records::scene::ROOT_INSTANCE_NAME;
 
-use crate::records::feature::assembly_features::{
+use cadmpeg_f3d_native::records::feature::assembly_features::{
     DesignComponentOccurrence, OCCURRENCE_OWNER_TYPE_GUID as OWNER_TYPE_GUID,
     OCCURRENCE_PLACEMENT_TYPE_GUID,
 };
@@ -53,7 +53,7 @@ pub(crate) struct DecodedComponentOccurrences {
     pub(crate) losses: Vec<cadmpeg_ir::report::loss::LossNote>,
     pub(crate) given_up: Vec<GivenUpFrame>,
     pub(crate) ambiguous_current_poses: usize,
-    pub(crate) paths: Vec<crate::records::component_path::DesignComponentPath>,
+    pub(crate) paths: Vec<cadmpeg_f3d_native::records::component_path::DesignComponentPath>,
 }
 
 pub(crate) fn decode_component_occurrences(
@@ -72,7 +72,7 @@ pub(crate) fn decode_component_occurrences(
         .filter(|entry| scan.is_design_stream(entry, ContainerRole::Bulkstream))
     {
         let bytes = scan.entry_bytes(&entry.name)?;
-        let scope = crate::ids::native_scope(&entry.name);
+        let scope = cadmpeg_f3d_native::ids::native_scope(&entry.name);
         let (frames, typed_frames, poses, path_carriers, source_entities, unadmitted_paths) =
             if let Some(meta) = super::meta::metadata_for_bulk_stream(scan, &entry.name)? {
                 let meta_name = meta_stream_name(&entry.name);
@@ -204,7 +204,12 @@ fn admitted_stream_occurrences(
     let DiscoveredOccurrences {
         mut occurrences,
         ends,
-    } = discover_occurrences(ctx, bytes, &crate::ids::native_scope(stream), frame_ends);
+    } = discover_occurrences(
+        ctx,
+        bytes,
+        &cadmpeg_f3d_native::ids::native_scope(stream),
+        frame_ends,
+    );
     let frame = |occurrence: &DesignComponentOccurrence| {
         let start = usize::try_from(occurrence.byte_offset()).ok()?;
         Some(RecordFrame::new(stream, start, *ends.get(&start)?))
@@ -282,8 +287,8 @@ fn component_paths(
     scope: &str,
     occurrences: &[DesignComponentOccurrence],
     carriers: Vec<crate::xref::ComponentPathCarrier>,
-) -> Vec<crate::records::component_path::DesignComponentPath> {
-    use crate::records::component_path::{
+) -> Vec<cadmpeg_f3d_native::records::component_path::DesignComponentPath> {
+    use cadmpeg_f3d_native::records::component_path::{
         ComponentPathTransform, DesignComponentPath, DesignComponentPathElement,
         DesignComponentPathElementKind as Kind,
     };
@@ -348,7 +353,7 @@ fn occurrence_source_entities(
         .iter()
         .filter(|row| {
             row.type_guid.as_str().eq_ignore_ascii_case(
-                crate::records::feature::assembly_features::OCCURRENCE_SOURCE_TYPE_GUID,
+                cadmpeg_f3d_native::records::feature::assembly_features::OCCURRENCE_SOURCE_TYPE_GUID,
             )
         })
         .flat_map(|row| row.entities.values().copied())
@@ -391,12 +396,12 @@ pub(crate) fn bind_current_poses(
         };
         let Ok(transform) = pose
             .transform
-            .map(crate::records::xref::XrefPlacementTransform::try_from)
+            .map(cadmpeg_f3d_native::records::xref::XrefPlacementTransform::try_from)
             .transpose()
         else {
             continue;
         };
-        occurrence.current_pose = Some(crate::records::xref::XrefCurrentPose {
+        occurrence.current_pose = Some(cadmpeg_f3d_native::records::xref::XrefCurrentPose {
             carrier_record_index: pose.carrier_record_index,
             frame_bytes: pose.frame_bytes.clone().into(),
             transform,
@@ -643,7 +648,7 @@ fn parse_attributed_component_occurrence_frame(
     stream: &str,
     ordinal_prefix_bytes: usize,
 ) -> Option<DesignComponentOccurrence> {
-    use crate::records::feature::assembly_features::{
+    use cadmpeg_f3d_native::records::feature::assembly_features::{
         DesignAttributedOccurrenceFrame, DesignComponentOccurrenceDraft,
         DesignComponentOccurrencePlacement, DesignOccurrenceAttribute,
         DesignOccurrenceAttributeValue,
@@ -774,18 +779,18 @@ fn parse_attributed_component_occurrence_frame(
     let (occurrence_key, after_key) = lp_utf16_bounded(
         frame,
         occurrence_key_at,
-        1..=crate::records::mesh::OCCURRENCE_KEY_UNIT_LIMIT,
+        1..=cadmpeg_f3d_native::records::mesh::OCCURRENCE_KEY_UNIT_LIMIT,
     )?;
     let mut key_end = after_key;
     let (key_record_index, key_segment_index) =
-        match crate::bytes::take_owned_reference(frame, &mut key_end)? {
-            crate::bytes::Reference::CrossSegment {
+        match cadmpeg_f3d_native::bytes::take_owned_reference(frame, &mut key_end)? {
+            cadmpeg_f3d_native::bytes::Reference::CrossSegment {
                 target,
                 inline_type_guid: None,
                 segment,
                 ..
             } => (target, segment),
-            crate::bytes::Reference::Null => (0, 0),
+            cadmpeg_f3d_native::bytes::Reference::Null => (0, 0),
             _ => return None,
         };
     let mut repeat_end = key_end;
@@ -795,7 +800,7 @@ fn parse_attributed_component_occurrence_frame(
         repeat_end += 1;
         None
     } else {
-        match crate::bytes::take_reference(frame, &mut repeat_end)?.local()? {
+        match cadmpeg_f3d_native::bytes::take_reference(frame, &mut repeat_end)?.local()? {
             (target, None) if target != 0 => Some(target),
             _ => return None,
         }
@@ -827,7 +832,7 @@ fn parse_attributed_component_occurrence_frame(
     }
     let marker_at = after_name + 5;
     let mut owner_end = marker_at;
-    let owner_reference = crate::bytes::take_reference(frame, &mut owner_end)?;
+    let owner_reference = cadmpeg_f3d_native::bytes::take_reference(frame, &mut owner_end)?;
     let (owner_entity, owner_type) = owner_reference.local()?;
     if owner_type.is_some() != component.1.is_some()
         || owner_end != frame.len()
@@ -843,10 +848,14 @@ fn parse_attributed_component_occurrence_frame(
             record_index,
             byte_offset: u64::try_from(start).ok()?,
             component_record_index,
-            component_guid: crate::records::mesh::DesignRelaxedGuidText::try_from(component_guid)
-                .ok()?,
-            occurrence_guid: crate::records::mesh::DesignOccurrenceKey::try_from(occurrence_key)
-                .ok()?,
+            component_guid: cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText::try_from(
+                component_guid,
+            )
+            .ok()?,
+            occurrence_guid: cadmpeg_f3d_native::records::mesh::DesignOccurrenceKey::try_from(
+                occurrence_key,
+            )
+            .ok()?,
             placement,
             owner_entity,
         },
@@ -889,7 +898,7 @@ fn leading_flag_component_occurrence(
     end: usize,
     stream: &str,
 ) -> Option<DesignComponentOccurrence> {
-    use crate::records::feature::assembly_features::{
+    use cadmpeg_f3d_native::records::feature::assembly_features::{
         DesignComponentOccurrenceDraft, DesignComponentOccurrencePlacement,
         DesignLeadingFlagOccurrenceFrame,
     };
@@ -969,7 +978,7 @@ fn leading_flag_component_occurrence(
         _ => return None,
     };
     let source_placement = (source_placement != placement).then_some(
-        crate::records::feature::assembly_features::DesignOccurrenceSourcePlacement {
+        cadmpeg_f3d_native::records::feature::assembly_features::DesignOccurrenceSourcePlacement {
             transform: match source_placement {
                 DesignComponentOccurrencePlacement::Explicit { transform, .. } => Some(transform),
                 _ => None,
@@ -990,11 +999,15 @@ fn leading_flag_component_occurrence(
             record_index,
             byte_offset: u64::try_from(start).ok()?,
             component_record_index,
-            component_guid: crate::records::mesh::DesignRelaxedGuidText::try_from(component_guid)
-                .ok()?,
-            occurrence_guid: crate::records::mesh::DesignRelaxedGuidText::try_from(occurrence_guid)
-                .ok()?
-                .into(),
+            component_guid: cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText::try_from(
+                component_guid,
+            )
+            .ok()?,
+            occurrence_guid: cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText::try_from(
+                occurrence_guid,
+            )
+            .ok()?
+            .into(),
             placement,
             owner_entity,
         },
@@ -1046,11 +1059,13 @@ fn occurrence_property_prelude(
         return None;
     }
     at += 1;
-    if crate::bytes::take_reference(frame, &mut at)?.local()? != (u64::from(record_index), None) {
+    if cadmpeg_f3d_native::bytes::take_reference(frame, &mut at)?.local()?
+        != (u64::from(record_index), None)
+    {
         return None;
     }
-    let map_record_index = match crate::bytes::take_owned_reference(frame, &mut at)? {
-        crate::bytes::Reference::Null => None,
+    let map_record_index = match cadmpeg_f3d_native::bytes::take_owned_reference(frame, &mut at)? {
+        cadmpeg_f3d_native::bytes::Reference::Null => None,
         reference => match reference.into_local()? {
             (target, None) if target != 0 => Some(target),
             _ => return None,
@@ -1230,9 +1245,9 @@ fn fixed_component_occurrence_frame(
                 }
                 (
                     if occurrence_ordinal.get() == 1 {
-                        crate::records::feature::assembly_features::DesignComponentOccurrencePlacement::Base
+                        cadmpeg_f3d_native::records::feature::assembly_features::DesignComponentOccurrencePlacement::Base
                     } else {
-                        crate::records::feature::assembly_features::DesignComponentOccurrencePlacement::Identity { ordinal: occurrence_ordinal }
+                        cadmpeg_f3d_native::records::feature::assembly_features::DesignComponentOccurrencePlacement::Identity { ordinal: occurrence_ordinal }
                     },
                     View::u64_le_at(bytes, tail + identity_tail::OWNER_ENTITY + name_bytes)?,
                     name_at,
@@ -1257,7 +1272,7 @@ fn fixed_component_occurrence_frame(
                 }
                 let transform = super::scopes::shared_frames::rigid_transform_at(bytes, tail)?;
                 (
-                    crate::records::feature::assembly_features::DesignComponentOccurrencePlacement::Explicit {
+                    cadmpeg_f3d_native::records::feature::assembly_features::DesignComponentOccurrencePlacement::Explicit {
                         ordinal: occurrence_ordinal,
                         transform,
                     },
@@ -1305,17 +1320,19 @@ fn fixed_component_occurrence_frame(
     {
         return None;
     }
-    let Ok(component_guid) = crate::records::mesh::DesignRelaxedGuidText::try_from(component_guid)
+    let Ok(component_guid) =
+        cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText::try_from(component_guid)
     else {
         return None;
     };
-    let Ok(occurrence_guid) = crate::records::mesh::DesignOccurrenceKey::try_from(occurrence_key)
+    let Ok(occurrence_guid) =
+        cadmpeg_f3d_native::records::mesh::DesignOccurrenceKey::try_from(occurrence_key)
     else {
         return None;
     };
     let id = format!("{stream}{SUFFIX}{start}");
     let mut occurrence = DesignComponentOccurrence::try_new(
-        crate::records::feature::assembly_features::DesignComponentOccurrenceDraft {
+        cadmpeg_f3d_native::records::feature::assembly_features::DesignComponentOccurrenceDraft {
             id,
             class_tag,
             record_index,
@@ -1340,15 +1357,17 @@ fn fixed_component_occurrence_frame(
 }
 
 fn component_reference<'a>(bytes: &'a [u8], at: &mut usize) -> Option<(u64, Option<&'a str>)> {
-    let crate::bytes::Reference::Local {
+    let cadmpeg_f3d_native::bytes::Reference::Local {
         target,
         inline_type_guid: inline_type,
-    } = crate::bytes::take_reference(bytes, at)?
+    } = cadmpeg_f3d_native::bytes::take_reference(bytes, at)?
     else {
         return None;
     };
     if inline_type.is_some_and(|guid| {
-        !guid.eq_ignore_ascii_case(crate::records::feature::occurrence_transfer::COMPONENT_TYPE)
+        !guid.eq_ignore_ascii_case(
+            cadmpeg_f3d_native::records::feature::occurrence_transfer::COMPONENT_TYPE,
+        )
     }) {
         return None;
     }
@@ -1360,7 +1379,7 @@ fn typed_component_occurrence(
     start: usize,
     stream: &str,
 ) -> Option<DesignComponentOccurrence> {
-    use crate::records::feature::assembly_features::{
+    use cadmpeg_f3d_native::records::feature::assembly_features::{
         DesignComponentOccurrenceDraft, DesignComponentOccurrencePlacement,
     };
     // A zero byte at the separator offset selects the separated frame. The
@@ -1441,10 +1460,10 @@ fn typed_component_occurrence(
         return None;
     }
     at += 1;
-    let crate::bytes::Reference::Local {
+    let cadmpeg_f3d_native::bytes::Reference::Local {
         target: owner_entity,
         inline_type_guid: Some(owner_type),
-    } = crate::bytes::take_reference(frame, &mut at)?
+    } = cadmpeg_f3d_native::bytes::take_reference(frame, &mut at)?
     else {
         return None;
     };
@@ -1458,11 +1477,15 @@ fn typed_component_occurrence(
             record_index,
             byte_offset: u64::try_from(start).ok()?,
             component_record_index: component.0,
-            component_guid: crate::records::mesh::DesignRelaxedGuidText::try_from(component_guid)
-                .ok()?,
-            occurrence_guid: crate::records::mesh::DesignRelaxedGuidText::try_from(occurrence_guid)
-                .ok()?
-                .into(),
+            component_guid: cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText::try_from(
+                component_guid,
+            )
+            .ok()?,
+            occurrence_guid: cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText::try_from(
+                occurrence_guid,
+            )
+            .ok()?
+            .into(),
             placement,
             owner_entity,
         },
@@ -1482,7 +1505,7 @@ fn typed_component_occurrence(
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ComponentDefinition {
     pub(crate) root_entity: u64,
-    pub(crate) context_uuid: crate::records::mesh::DesignRelaxedGuidText,
+    pub(crate) context_uuid: cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText,
     pub(crate) name: Option<String>,
 }
 
@@ -1571,7 +1594,10 @@ impl StreamComponents {
     fn bind_definitions<'a>(
         &mut self,
         definitions: impl IntoIterator<
-            Item = (u64, &'a crate::records::recipes::DesignComponentNamingSpace),
+            Item = (
+                u64,
+                &'a cadmpeg_f3d_native::records::recipes::DesignComponentNamingSpace,
+            ),
         >,
     ) {
         let mut root_offsets = std::collections::BTreeMap::<u64, u64>::new();
@@ -1631,7 +1657,7 @@ pub(crate) fn unbound_roots_loss(
 
 pub(crate) fn decode_local_components(
     scan: &ContainerScan,
-    naming_spaces: &[crate::records::recipes::DesignComponentNamingSpace],
+    naming_spaces: &[cadmpeg_f3d_native::records::recipes::DesignComponentNamingSpace],
 ) -> Result<std::collections::BTreeMap<String, StreamComponents>, CodecError> {
     let mut out = std::collections::BTreeMap::new();
     for entry in scan
@@ -1639,10 +1665,12 @@ pub(crate) fn decode_local_components(
         .iter()
         .filter(|entry| scan.is_design_stream(entry, ContainerRole::Bulkstream))
     {
-        let scope = crate::ids::native_scope(&entry.name);
+        let scope = cadmpeg_f3d_native::ids::native_scope(&entry.name);
         let spaces = naming_spaces
             .iter()
-            .filter(|space| crate::ids::native_stream(&space.id) == Some(scope.as_str()))
+            .filter(|space| {
+                cadmpeg_f3d_native::ids::native_stream(&space.id) == Some(scope.as_str())
+            })
             .collect::<Vec<_>>();
         if spaces.is_empty() {
             continue;
@@ -1676,11 +1704,9 @@ pub(crate) fn decode_local_components(
             frames
                 .iter()
                 .filter(|frame| {
-                    frame
-                        .design_type
-                        .type_guid
-                        .as_str()
-                        .eq_ignore_ascii_case(crate::records::body_ownership::COMPONENT_GUID)
+                    frame.design_type.type_guid.as_str().eq_ignore_ascii_case(
+                        cadmpeg_f3d_native::records::body_ownership::COMPONENT_GUID,
+                    )
                 })
                 .map(|frame| {
                     (
@@ -1764,8 +1790,8 @@ fn root_instance_component(bytes: &[u8], start: usize, end: usize) -> Option<u64
             lp_utf16_bounded(frame, empty_root_frame::CARRIER_GUID, 36..=36)?;
         let (occurrence_guid, after_occurrence) =
             lp_utf16_bounded(frame, empty_root_frame::OCCURRENCE_GUID, 36..=36)?;
-        crate::records::mesh::DesignRelaxedGuidText::try_from(carrier_guid).ok()?;
-        crate::records::mesh::DesignRelaxedGuidText::try_from(occurrence_guid).ok()?;
+        cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText::try_from(carrier_guid).ok()?;
+        cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText::try_from(occurrence_guid).ok()?;
         if after_carrier != empty_root_frame::OCCURRENCE_GUID
             || after_occurrence != empty_root_frame::COMPONENT_REFERENCE
         {
@@ -1819,7 +1845,8 @@ mod tests {
         bytes: &[u8],
         start: usize,
         stream: &str,
-    ) -> Option<crate::records::feature::assembly_features::DesignComponentOccurrence> {
+    ) -> Option<cadmpeg_f3d_native::records::feature::assembly_features::DesignComponentOccurrence>
+    {
         let end = super::next_indexed_record_offset(bytes, start.checked_add(1)?)?;
         super::exact_component_occurrence_frame(bytes, start, end, stream)
     }
@@ -1956,7 +1983,7 @@ mod tests {
         );
         let wire = json::to_value(&occurrence).unwrap();
         assert_eq!(wire["attributed"]["source_record_index"], 90);
-        let round_trip: crate::records::feature::assembly_features::DesignComponentOccurrence =
+        let round_trip: cadmpeg_f3d_native::records::feature::assembly_features::DesignComponentOccurrence =
             json::from_value(wire).unwrap();
         assert_eq!(round_trip, occurrence);
 
@@ -1972,7 +1999,7 @@ mod tests {
         let mut zero = json::to_value(&occurrence).unwrap();
         zero["attributed"]["source_record_index"] = cadmpeg_core::json!(0);
         assert!(json::from_value::<
-            crate::records::feature::assembly_features::DesignComponentOccurrence,
+            cadmpeg_f3d_native::records::feature::assembly_features::DesignComponentOccurrence,
         >(zero)
         .is_err());
 
@@ -2005,26 +2032,32 @@ mod tests {
     fn attributed_occurrence_with_an_unregistered_source_projects_with_a_loss() {
         use crate::metastream::MetaStream;
         let bytes = attributed_with_source_record();
-        let row = |guid: &str, entities: &[u64]| crate::records::entity_header::SegmentTypeData {
-            byte_offset: 0,
-            type_guid: guid.to_owned().try_into().unwrap(),
-            type_guid_offset: 0,
-            base_type_guid: crate::records::entity_header::BaseTypeGuid::Absent,
-            version: 0,
-            version_offset: 0,
-            module: "Component".to_owned(),
-            entities: crate::records::identity::ReferenceRun::unlocated(entities.to_vec()),
+        let row = |guid: &str, entities: &[u64]| {
+            cadmpeg_f3d_native::records::entity_header::SegmentTypeData {
+                byte_offset: 0,
+                type_guid: guid.to_owned().try_into().unwrap(),
+                type_guid_offset: 0,
+                base_type_guid: cadmpeg_f3d_native::records::entity_header::BaseTypeGuid::Absent,
+                version: 0,
+                version_offset: 0,
+                module: "Component".to_owned(),
+                entities: cadmpeg_f3d_native::records::identity::ReferenceRun::unlocated(
+                    entities.to_vec(),
+                ),
+            }
         };
-        let meta_with = |source: &[u64], other: &[u64]| MetaStream {
+        let meta_with = |source: &[u64], other: &[u64]| {
+            MetaStream {
             types: vec![
                 row(
-                    crate::records::feature::assembly_features::OCCURRENCE_SOURCE_TYPE_GUID,
+                    cadmpeg_f3d_native::records::feature::assembly_features::OCCURRENCE_SOURCE_TYPE_GUID,
                     source,
                 ),
                 row("00112233-4455-4677-8899-AABBCCDDEEFF", other),
             ],
             records: Vec::new(),
             secondary_records: Vec::new(),
+        }
         };
         let scan = |meta: &MetaStream| {
             let admitted = crate::test_support::with_decode_context(|ctx| {
@@ -2116,7 +2149,7 @@ mod tests {
                 {"name":"SelfGated","value":{"type":"bool","value":false}}
             ])
         );
-        let decoded: crate::records::feature::assembly_features::DesignComponentOccurrence =
+        let decoded: cadmpeg_f3d_native::records::feature::assembly_features::DesignComponentOccurrence =
             json::from_value(wire).unwrap();
         assert_eq!(decoded, occurrence);
     }
@@ -2134,13 +2167,13 @@ mod tests {
     #[test]
     fn earliest_definition_binding_defines_the_component() {
         let space = |byte_offset: u64, context_uuid: &str| {
-            crate::records::recipes::DesignComponentNamingSpace {
+            cadmpeg_f3d_native::records::recipes::DesignComponentNamingSpace {
                 id: format!(
                     "f3d:Design/BulkStream.dat:design-component-naming-space#{byte_offset}"
                 ),
                 byte_offset,
                 component_record_index: 17,
-                context_uuid: crate::records::mesh::DesignRelaxedGuidText::try_from(
+                context_uuid: cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText::try_from(
                     context_uuid.to_owned(),
                 )
                 .unwrap(),
@@ -2187,7 +2220,7 @@ mod tests {
         bytes.extend_from_slice(&[0; 8]);
         bytes.push(1);
         bytes.extend_from_slice(&1_u32.to_le_bytes());
-        let kind = crate::records::feature::occurrence_transfer::COMPONENT_TYPE;
+        let kind = cadmpeg_f3d_native::records::feature::occurrence_transfer::COMPONENT_TYPE;
         typed_reference(&mut bytes, 10, kind);
         bytes.extend_from_slice(&[0; 5]);
         bytes.extend_from_slice(&1_u32.to_le_bytes());
@@ -2225,7 +2258,7 @@ mod tests {
             assert_eq!(occurrence.owner_entity, 277);
             assert!(occurrence.transform().is_none());
             let wire = json::to_value(&occurrence).unwrap();
-            let restored: crate::records::feature::assembly_features::DesignComponentOccurrence =
+            let restored: cadmpeg_f3d_native::records::feature::assembly_features::DesignComponentOccurrence =
                 json::from_value(wire).unwrap();
             assert_eq!(restored, occurrence);
         }

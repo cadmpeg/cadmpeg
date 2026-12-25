@@ -6,9 +6,9 @@
 use cadmpeg_asm::brep::units::TableDelta;
 use cadmpeg_asm::sab::{Record, Token, TokenSlice};
 
-use crate::history_records::archive::HistoricalRecordArchive;
-use crate::history_records::fast_map::FastMap;
 use cadmpeg_asm::history::{DeltaStateView, SlotVersions};
+use cadmpeg_f3d_native::history_records::archive::HistoricalRecordArchive;
+use cadmpeg_f3d_native::history_records::fast_map::FastMap;
 
 pub(super) trait VersionMap {
     fn is_empty(&self) -> bool;
@@ -488,10 +488,10 @@ mod tests;
 #[cfg(test)]
 mod persistent_tests {
     use super::{Identity, RecordTable};
-    use crate::history_records::archive::HistoricalRecordArchive;
-    use crate::history_records::fast_map::FastMap;
     use cadmpeg_asm::history::{DeltaStateView, EntityChange};
     use cadmpeg_asm::sab::{Record, Token};
+    use cadmpeg_f3d_native::history_records::archive::HistoricalRecordArchive;
+    use cadmpeg_f3d_native::history_records::fast_map::FastMap;
 
     fn make_record(slot: i64, revision: i64, targets: &[i64]) -> Record {
         Record {

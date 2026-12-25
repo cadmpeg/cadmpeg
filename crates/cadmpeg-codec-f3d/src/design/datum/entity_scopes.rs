@@ -3,8 +3,8 @@
 
 use std::collections::HashMap;
 
-use crate::ids::native_stream;
-use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use cadmpeg_f3d_native::ids::native_stream;
+use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 
 /// The records of scopes by the identities that name them, in each Design
 /// stream.
@@ -85,10 +85,10 @@ fn named(
 #[cfg(test)]
 mod tests {
     use super::EntityScopes;
-    use crate::records::feature::scope::{
+    use cadmpeg_f3d_native::records::feature::scope::{
         DesignFeatureKind, DesignParameterScope, DesignScopePayload,
     };
-    use crate::records::feature::work_axes::DesignWorkAxisConstruction;
+    use cadmpeg_f3d_native::records::feature::work_axes::DesignWorkAxisConstruction;
 
     const STREAM: &str = "f3d:Design/BulkStream.dat";
 

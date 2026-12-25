@@ -3,12 +3,12 @@
 use crate::layout::{
     boundary_fill_scope_prefix_plain as plain, boundary_fill_scope_prefix_property as property,
 };
-use crate::records::feature::boundary_fill::{
-    DesignBoundaryFill, DesignBoundaryFillOperands, DesignBoundaryFillRemoval,
-};
-use crate::records::feature::scope::DesignParameterScope;
 use cadmpeg_core::decode::{BoundedCount, DecodeContext, View};
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::records::feature::boundary_fill::{
+    DesignBoundaryFill, DesignBoundaryFillOperands, DesignBoundaryFillRemoval,
+};
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 use std::num::NonZeroU32;
 
 const CELL_TYPE_GUID: &str = "233D4E1B-1C2F-4622-96A0-0027622078CB";

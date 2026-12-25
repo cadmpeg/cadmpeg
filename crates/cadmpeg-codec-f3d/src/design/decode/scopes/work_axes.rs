@@ -1,19 +1,21 @@
 use super::point_data::{PointDataVersion, POINT_DATA_TYPE_GUID};
-use crate::bytes::property_block::{PropertyBlock, PropertyType};
-use crate::bytes::reference_fields::{read_reference_fields, ReadField};
-use crate::bytes::take_reference;
 use crate::design::decode::meta::ORIGIN_AXIS_TYPE_GUID;
 use crate::layout::{work_axis_scope_body as scope_body, work_axis_scope_prefix as scope_prefix};
 use crate::metastream::{next_indexed_record_offset, IndexedRecordOffsets};
-use crate::records::feature::scope::DesignParameterScope;
-use crate::records::feature::work_axes::{
+use cadmpeg_core::decode::{u64_from_index, ArenaClass, DecodeContext, View};
+use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::bytes::property_block::{PropertyBlock, PropertyType};
+use cadmpeg_f3d_native::bytes::reference_fields::{read_reference_fields, ReadField};
+use cadmpeg_f3d_native::bytes::take_reference;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::feature::work_axes::{
     AxisCarrierPrefix, AxisCarrierProperty, AxisCarrierPropertyValue, AxisEndpoint,
     AxisEndpointReading, AxisReference, AxisReferenceRun, DesignWorkAxisCandidate,
     DesignWorkAxisConstruction, DesignWorkAxisSource,
 };
-use crate::records::feature::work_geometry::{PointDirectionVersion, POINT_DIRECTION_TYPE_GUID};
-use cadmpeg_core::decode::{u64_from_index, ArenaClass, DecodeContext, View};
-use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::records::feature::work_geometry::{
+    PointDirectionVersion, POINT_DIRECTION_TYPE_GUID,
+};
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, Part};
 use std::collections::{HashMap, HashSet};

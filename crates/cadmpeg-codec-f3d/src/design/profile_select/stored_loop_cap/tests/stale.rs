@@ -7,28 +7,28 @@ use crate::design::extrude_travel::{ExtrudeTravel, TravelEnd, TravelSides, Trave
 use crate::design::geometry::ProfileGeometryWork;
 use crate::design::profile_select::tests::placement;
 use crate::design::profiles::PlanarProfileRef;
-use crate::history_records::{AsmDeltaState, AsmEntityVersion, AsmHistoricalTopology};
 use crate::loss::F3dLossCode;
-use crate::records::feature::extrude::DesignExtrudeOperation;
-use crate::records::sketch_geometry::SketchCurveIdentity;
-use crate::records::topology::construction::DesignConstructionOperandGroup;
-use crate::records::topology::entity_selection::{
+use crate::test_support::stream_sketch_curve;
+use cadmpeg_f3d_native::history_records::{AsmDeltaState, AsmEntityVersion, AsmHistoricalTopology};
+use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
+use cadmpeg_f3d_native::records::sketch_geometry::SketchCurveIdentity;
+use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
+use cadmpeg_f3d_native::records::topology::entity_selection::{
     DesignProfileCurveEntry, DesignProfileCurveLoop, DesignProfileCurveSelection,
     DesignProfileRegionGroup,
 };
-use crate::records::topology::extrude_selection::DesignOperandRole;
-use crate::test_support::stream_sketch_curve;
+use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
 
 fn group() -> DesignConstructionOperandGroup {
     DesignConstructionOperandGroup::try_from(
-        crate::records::topology::construction::DesignConstructionOperandGroupDraft {
+        cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroupDraft {
             paired_class_tag: "277".to_owned().try_into().unwrap(),
             ..crate::design::test_support::operand_group_draft(
                 "stream:group".into(),
                 7,
                 9,
                 crate::design::test_support::located_members(&[10, 11], 0),
-                crate::records::topology::construction::DesignConstructionOperandRole::Other(
+                cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandRole::Other(
                     DesignOperandRole::ROLE_0X5,
                 ),
             )
@@ -159,7 +159,7 @@ fn select_through(
 ) -> Option<(PlanarProfileRef, Vec<F3dLossCode>)> {
     let mut group = group();
     group
-        .try_set_members(vec![crate::records::identity::Located {
+        .try_set_members(vec![cadmpeg_f3d_native::records::identity::Located {
             value: 10,
             offset: 0,
         }])
@@ -193,9 +193,9 @@ fn select_through(
                 .count()
                 > 1;
             let id = if shared {
-                crate::ids::neutral_sketch_record_id(&sketch.id, curve.record_index)
+                cadmpeg_f3d_native::ids::neutral_sketch_record_id(&sketch.id, curve.record_index)
             } else {
-                crate::ids::neutral_sketch_curve_id(
+                cadmpeg_f3d_native::ids::neutral_sketch_curve_id(
                     &sketch.id,
                     curve.primary_id.get(),
                     curve.secondary_id,

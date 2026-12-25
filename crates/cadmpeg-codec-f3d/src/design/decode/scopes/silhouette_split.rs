@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::point_direction::{point_direction_carrier_at, PointDirectionBoundary};
-use crate::bytes::local_reference_target;
 use crate::design::decode::operands::entity_selections::sole_identity_selection;
 use crate::design::decode::text::fixed_guid_end;
 use crate::layout::{
@@ -9,11 +8,14 @@ use crate::layout::{
 };
 use crate::loss::F3dLossCode;
 use crate::metastream::IndexedRecordOffsets;
-use crate::records::feature::scope::DesignParameterScope;
-use crate::records::feature::silhouette_split::{DesignSilhouetteDirection, DesignSilhouetteSplit};
-use crate::records::feature::work_geometry::POINT_DIRECTION_TYPE_GUID;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::bytes::local_reference_target;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::feature::silhouette_split::{
+    DesignSilhouetteDirection, DesignSilhouetteSplit,
+};
+use cadmpeg_f3d_native::records::feature::work_geometry::POINT_DIRECTION_TYPE_GUID;
 use cadmpeg_ir::report::loss::LossNote;
 
 pub(super) const TYPE_GUID: &str = "D1C361B7-FA73-4D59-9406-066780667135";

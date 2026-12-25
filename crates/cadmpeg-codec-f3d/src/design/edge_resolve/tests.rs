@@ -11,12 +11,12 @@ use super::resolved_edge_operand;
 use super::surface_patch_grouped_recipe_edges;
 use super::treatment_edges;
 use super::SurfacePatchRecipeEdges;
-use crate::records::dimensions::DesignRecipeReference;
-use crate::records::feature::scope::DesignParameterScope;
-use crate::records::topology::construction::DesignConstructionOperandGroup;
-use crate::records::topology::edge_identity::DesignEdgeIdentityOperand;
-use crate::records::topology::edge_identity::DesignEdgeOperand;
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_f3d_native::records::dimensions::DesignRecipeReference;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
+use cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeIdentityOperand;
+use cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeOperand;
 use cadmpeg_ir::ids::EdgeId;
 use std::collections::HashMap;
 
@@ -52,7 +52,7 @@ fn identity(record_index: u32, candidates: &[(i64, f64)]) -> DesignEdgeIdentityO
 }
 
 fn fixed_scope() -> DesignParameterScope {
-    crate::native::parameter_scope_from_json_value(cadmpeg_core::json!({
+    cadmpeg_f3d_native::native::parameter_scope_from_json_value(cadmpeg_core::json!({
         "id": "f3d:test:scope",
         "byte_offset": 0,
         "class_tag": "300",
@@ -165,11 +165,15 @@ fn only_edge_treatments_use_single_member_transition_chains() {
     let group = group(2, 10);
     let mut generic_identity = identity(10, &[(17, 3.0), (19, 3.0)]);
     let mut draft = generic_identity.into_draft();
-    draft.layout = crate::records::topology::edge_identity::DesignEdgeIdentityLayout::Full;
+    draft.layout =
+        cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeIdentityLayout::Full;
     draft.asset_id_offset = draft.byte_offset + draft.layout.local_id_offset() + 18;
     draft.context_id_offset = draft.asset_id_offset + 76;
     generic_identity =
-        crate::records::topology::edge_identity::DesignEdgeIdentityOperand::try_new(draft).unwrap();
+        cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeIdentityOperand::try_new(
+            draft,
+        )
+        .unwrap();
     generic_identity.treatment_radius_candidates.clear();
 
     assert!(matches!(
@@ -184,11 +188,15 @@ fn only_edge_treatments_use_single_member_transition_chains() {
     ));
     let mut identity = identity(10, &[(17, 3.0), (19, 3.0)]);
     let mut draft = identity.into_draft();
-    draft.layout = crate::records::topology::edge_identity::DesignEdgeIdentityLayout::Full;
+    draft.layout =
+        cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeIdentityLayout::Full;
     draft.asset_id_offset = draft.byte_offset + draft.layout.local_id_offset() + 18;
     draft.context_id_offset = draft.asset_id_offset + 76;
     identity =
-        crate::records::topology::edge_identity::DesignEdgeIdentityOperand::try_new(draft).unwrap();
+        cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeIdentityOperand::try_new(
+            draft,
+        )
+        .unwrap();
     identity.treatment_radius_candidates.clear();
     assert!(matches!(
         treatment_edges(
@@ -230,10 +238,10 @@ fn unresolved_standard_recipe_is_not_replaced_by_identity_or_transition_context(
     let mut operand = recipe_edge_operand(10, &[], &[]);
     operand.recipe_state_id = Some(7);
     operand.recipe_structure = Some(
-        crate::records::topology::edge_recipe::DesignEdgeRecipeStructure {
+        cadmpeg_f3d_native::records::topology::edge_recipe::DesignEdgeRecipeStructure {
             root: 1,
             sides: vec![
-                crate::records::topology::edge_recipe::DesignTopologyRecipeSide {
+                cadmpeg_f3d_native::records::topology::edge_recipe::DesignTopologyRecipeSide {
                     header_value: 1,
                     scalars: Vec::new(),
                     payload_prefix: Vec::new(),
@@ -275,27 +283,29 @@ fn unresolved_standard_recipe_is_not_replaced_by_identity_or_transition_context(
 
 #[test]
 fn treatment_corner_context_admits_only_edge_endpoints_and_collapses_recipe_repeats() {
-    use crate::history_records::{AsmDeltaState, AsmHistoricalEdge, AsmHistoricalTopology};
-    use crate::records::feature::work_geometry::{
+    use cadmpeg_f3d_native::history_records::{
+        AsmDeltaState, AsmHistoricalEdge, AsmHistoricalTopology,
+    };
+    use cadmpeg_f3d_native::records::feature::work_geometry::{
         DesignEdgeTreatmentVertexOperand, DesignVertexRecipe,
     };
 
     let mut selection_group = group(2, 10);
     selection_group
         .try_set_members(vec![
-            crate::records::identity::Located {
+            cadmpeg_f3d_native::records::identity::Located {
                 value: 10,
                 offset: 0,
             },
-            crate::records::identity::Located {
+            cadmpeg_f3d_native::records::identity::Located {
                 value: 11,
                 offset: 11,
             },
-            crate::records::identity::Located {
+            cadmpeg_f3d_native::records::identity::Located {
                 value: 12,
                 offset: 22,
             },
-            crate::records::identity::Located {
+            cadmpeg_f3d_native::records::identity::Located {
                 value: 13,
                 offset: 33,
             },
@@ -307,20 +317,21 @@ fn treatment_corner_context_admits_only_edge_endpoints_and_collapses_recipe_repe
     let mut repeated_edge = recipe_edge_operand(13, &[], &[]);
     repeated_edge.recipe_state_id = Some(7);
     repeated_edge.resolved_edge_slot = Some(17);
-    let corner = |record_index, group_member_ordinal, vertex| DesignEdgeTreatmentVertexOperand {
+    let corner = |record_index, group_member_ordinal, vertex| {
+        DesignEdgeTreatmentVertexOperand {
         id: format!("f3d:test:edge-treatment-vertex-operand#{record_index}"),
         scope_record_index: 1,
         scope_reference_ordinal: group_member_ordinal,
         group_record_index: 2,
         group_member_ordinal,
         recipe: DesignVertexRecipe::try_new(
-            crate::records::feature::work_geometry::DesignVertexRecipeDraft {
+            cadmpeg_f3d_native::records::feature::work_geometry::DesignVertexRecipeDraft {
                 record_index,
                 byte_offset: u64::from(record_index),
-                class_tag: crate::records::references::DesignClassTag::try_from("306".to_owned())
+                class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from("306".to_owned())
                     .unwrap(),
                 paired_byte_offset: u64::from(record_index) + 16,
-                paired_class_tag: crate::records::references::DesignClassTag::try_from(
+                paired_class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
                     "261".to_owned(),
                 )
                 .unwrap(),
@@ -333,7 +344,7 @@ fn treatment_corner_context_admits_only_edge_endpoints_and_collapses_recipe_repe
                 recipe_program_offset: 4,
                 recipe_program: vec![0],
                 resolution: Some(
-                    crate::records::feature::work_geometry::DesignVertexResolution::new(7, vertex)
+                    cadmpeg_f3d_native::records::feature::work_geometry::DesignVertexResolution::new(7, vertex)
                         .expect("valid vertex slot"),
                 ),
                 next_record_index: record_index + 5,
@@ -341,6 +352,7 @@ fn treatment_corner_context_admits_only_edge_endpoints_and_collapses_recipe_repe
             },
         )
         .unwrap(),
+    }
     };
     let state = (
         AsmDeltaState {
@@ -451,10 +463,10 @@ fn standard_patch_operand(
     let mut operand = recipe_edge_operand(record, &[], &[]);
     operand.recipe_references = references;
     operand.recipe_structure = Some(
-        crate::records::topology::edge_recipe::DesignEdgeRecipeStructure {
+        cadmpeg_f3d_native::records::topology::edge_recipe::DesignEdgeRecipeStructure {
             root: 1,
             sides: vec![
-                crate::records::topology::edge_recipe::DesignTopologyRecipeSide {
+                cadmpeg_f3d_native::records::topology::edge_recipe::DesignTopologyRecipeSide {
                     header_value: header,
                     scalars,
                     payload_prefix: vec![0],
@@ -471,11 +483,11 @@ fn grouped_surface_patch_recipe_projects_historical_edges() {
     let mut group = group(2, 10);
     group
         .try_set_members(vec![
-            crate::records::identity::Located {
+            cadmpeg_f3d_native::records::identity::Located {
                 value: 10,
                 offset: 0,
             },
-            crate::records::identity::Located {
+            cadmpeg_f3d_native::records::identity::Located {
                 value: 11,
                 offset: 11,
             },
@@ -525,9 +537,9 @@ fn contradictory_surface_patch_references_suppress_generic_resolution() {
 
 fn alternate_patch_operand() -> (
     DesignEdgeOperand,
-    crate::records::topology::historical_context::AsmFaceBoundary,
+    cadmpeg_f3d_native::records::topology::historical_context::AsmFaceBoundary,
 ) {
-    use crate::records::topology::edge_recipe::{
+    use cadmpeg_f3d_native::records::topology::edge_recipe::{
         DesignSurfacePatchRecipeClause, DesignSurfacePatchRecipeStructure,
     };
     let mut operand = recipe_edge_operand(10, &[], &[]);
@@ -558,7 +570,7 @@ fn alternate_patch_operand() -> (
             },
         ),
     });
-    let boundary = crate::records::topology::historical_context::AsmFaceBoundary {
+    let boundary = cadmpeg_f3d_native::records::topology::historical_context::AsmFaceBoundary {
         id: "f3d:test:asm-face-boundary#7:91".into(),
         parent: "f3d:test:asm-delta-state#7".into(),
         face_slot: 91,
@@ -616,7 +628,7 @@ fn primary_terminal_support_references_resolve_one_shared_edge() {
     };
     let mut operand = recipe_edge_operand(10, &[], &[]);
     operand.recipe_structure = Some(
-        crate::records::topology::edge_recipe::DesignEdgeRecipeStructure {
+        cadmpeg_f3d_native::records::topology::edge_recipe::DesignEdgeRecipeStructure {
             root: 2,
             sides: vec![side(0, [2, 1]), side(0, [1, 3])],
         },
@@ -662,7 +674,7 @@ fn primary_terminal_support_references_resolve_one_shared_edge() {
 
 #[test]
 fn primary_side_changed_reference_edges_resolve_one_deleted_edge() {
-    use crate::records::topology::edge_recipe::{
+    use cadmpeg_f3d_native::records::topology::edge_recipe::{
         DesignEdgeRecipeSelectorClause, DesignEdgeRecipeSelectorContext, DesignEdgeRecipeStructure,
         DesignTopologyRecipeSide,
     };
@@ -817,11 +829,11 @@ fn compact_identity_group_uses_selected_recipe_context_boundaries() {
     let mut selection_group = group(2, 10);
     selection_group
         .try_set_members(vec![
-            crate::records::identity::Located {
+            cadmpeg_f3d_native::records::identity::Located {
                 value: 10,
                 offset: 0,
             },
-            crate::records::identity::Located {
+            cadmpeg_f3d_native::records::identity::Located {
                 value: 11,
                 offset: 11,
             },
@@ -873,11 +885,11 @@ fn lost_references_preserve_a_complete_compact_transition_chain() {
     let mut selection_group = group(2, 10);
     selection_group
         .try_set_members(vec![
-            crate::records::identity::Located {
+            cadmpeg_f3d_native::records::identity::Located {
                 value: 10,
                 offset: 0,
             },
-            crate::records::identity::Located {
+            cadmpeg_f3d_native::records::identity::Located {
                 value: 11,
                 offset: 11,
             },
@@ -938,11 +950,11 @@ fn compact_edge_treatment_group_selects_exact_deleted_edge_cardinality() {
     let mut selection_group = group(2, 10);
     selection_group
         .try_set_members(vec![
-            crate::records::identity::Located {
+            cadmpeg_f3d_native::records::identity::Located {
                 value: 10,
                 offset: 0,
             },
-            crate::records::identity::Located {
+            cadmpeg_f3d_native::records::identity::Located {
                 value: 11,
                 offset: 11,
             },

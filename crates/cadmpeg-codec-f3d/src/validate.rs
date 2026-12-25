@@ -9,12 +9,13 @@
 //! [`Finding`] values in a fixed emission order; callers append them to the
 //! generic IR validation report.
 
-use crate::history_records::fast_map::{FastMap, FastSet};
-use crate::{history, ids, native, records};
+use crate::history;
 use assembly::{validate_component_occurrences, validate_joint_activations};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
+use cadmpeg_f3d_native::{ids, native, records};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::report::check::{Check, Finding};
@@ -411,7 +412,7 @@ pub(crate) fn has_retained_source_image(source: Option<&cadmpeg_ir::SourceFideli
         return false;
     };
     source
-        .retained_record(crate::ids::FILE_SOURCE_IMAGE_ID)
+        .retained_record(cadmpeg_f3d_native::ids::FILE_SOURCE_IMAGE_ID)
         .is_some_and(|record| record.data().is_some())
         || source.retained_records().iter().any(|(id, record)| {
             record.data().is_some()
@@ -423,13 +424,13 @@ pub(crate) fn has_retained_source_image(source: Option<&cadmpeg_ir::SourceFideli
 }
 
 fn has_compacted_member(namespace: &cadmpeg_ir::NativeNamespace) -> bool {
-    let mut all_members = crate::history_records::fast_map::FastSet::default();
-    let mut full_members = crate::history_records::fast_map::FastSet::default();
+    let mut all_members = cadmpeg_f3d_native::history_records::fast_map::FastSet::default();
+    let mut full_members = cadmpeg_f3d_native::history_records::fast_map::FastSet::default();
     for (arena, records) in namespace.arenas() {
         let never_linked = native::F3dNative::is_never_linked_source_backed(arena.as_str())
             && !native::F3dNative::is_standalone_only_source_backed(arena.as_str());
         for record in records {
-            if let Some(key) = crate::ids::member_key(record.id()) {
+            if let Some(key) = cadmpeg_f3d_native::ids::member_key(record.id()) {
                 all_members.insert(key);
                 if never_linked {
                     full_members.insert(key);
@@ -544,7 +545,7 @@ fn validate_loaded(
         let Some(namespace) = ir.native.own(token) else {
             return Ok(Vec::new());
         };
-        crate::native::load_face_operands_for_validate(decode, namespace, true)?
+        cadmpeg_f3d_native::native::load_face_operands_for_validate(decode, namespace, true)?
     } else {
         native.design_face_operands.clone()
     };

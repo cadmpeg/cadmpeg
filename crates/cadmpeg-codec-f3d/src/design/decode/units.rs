@@ -10,7 +10,6 @@ use cadmpeg_core::decode::index_from_u32;
 
 use cadmpeg_core::container::ContainerRole;
 
-use crate::bytes::{local_reference_target, lp_ascii_filtered_view, typed_local_reference};
 use crate::container::ContainerScan;
 use crate::design::decode::meta::{asset_settings_registration, AssetSettingsRegistration};
 use crate::design::decode::scopes::shared_frames::marked_record_reference;
@@ -18,6 +17,9 @@ use crate::design::decode::scopes::shared_frames::MARKED_REFERENCE_LEN;
 use crate::design::decode::up_axis::unit_system_at;
 use crate::metastream::IndexedRecordOffsets;
 use cadmpeg_core::decode::View;
+use cadmpeg_f3d_native::bytes::{
+    local_reference_target, lp_ascii_filtered_view, typed_local_reference,
+};
 use cadmpeg_ir::report::loss::LossNote;
 
 use crate::loss::F3dLossCode;

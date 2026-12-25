@@ -13,17 +13,17 @@ use crate::design_v11::body::tests::{
     group, names, noted_with, reference, referring, scope, Document, Stated,
 };
 use crate::loss::F3dLossCode;
-use crate::records::feature::extrude::DesignExtrudeOperation;
-use crate::records::feature::primitives::{
+use crate::test_support::placement_construction::placement;
+use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
+use cadmpeg_f3d_native::records::feature::primitives::{
     DesignBoxPrimitive, DesignCylinderBodies, DesignCylinderConstruction, DesignCylinderPrimitive,
     DesignTorusPosition, DesignTorusPrimitive,
 };
-use crate::records::feature::scope::{DesignFeatureKind, DesignScopePayloadMut};
-use crate::records::identity::Located;
-use crate::records::placement_construction::DesignPlacementConstruction;
-use crate::records::sketch_placement::SketchPlacementMatrix;
-use crate::records::topology::extrude_selection::DesignOperandRole;
-use crate::test_support::placement_construction::placement;
+use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignScopePayloadMut};
+use cadmpeg_f3d_native::records::identity::Located;
+use cadmpeg_f3d_native::records::placement_construction::DesignPlacementConstruction;
+use cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix;
+use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
 
 fn matrix() -> SketchPlacementMatrix {
     [
@@ -307,7 +307,7 @@ fn a_box_reads_its_placement_before_its_owners_whatever_the_target_group_positio
         box_scope
             .try_edit(|draft| {
                 draft.reference_members =
-                    crate::records::identity::ReferenceRun::unlocated(members.clone());
+                    cadmpeg_f3d_native::records::identity::ReferenceRun::unlocated(members.clone());
                 draft.layout_fixture_frame();
             })
             .unwrap();

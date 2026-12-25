@@ -7,9 +7,9 @@ use cadmpeg_core::CodecError;
 
 use super::super::frames::DesignRecords;
 use crate::metastream::RecordIndexEntry;
-use crate::records::references::DesignClassTag;
 use crate::writer::generate::metastream::{GeneratedMetaStream, SegmentHeader};
 use crate::writer::generate::presentation::{dynamic_class_tag, GeneratedDesignRegistry, TypeRow};
+use cadmpeg_f3d_native::records::references::DesignClassTag;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(in crate::writer::generate) enum SegmentKind {

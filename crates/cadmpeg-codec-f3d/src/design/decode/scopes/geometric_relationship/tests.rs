@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
-use crate::records::feature::scope::DesignScopePayloadMut;
-use crate::records::identity::ReferenceRun;
+use cadmpeg_f3d_native::records::feature::scope::DesignScopePayloadMut;
+use cadmpeg_f3d_native::records::identity::ReferenceRun;
 const SCOPE: u32 = 100;
 const ROOT_TABLE: u32 = 200;
 const TABLE_A: u32 = 201;
@@ -353,14 +353,14 @@ fn payload_survives_serialization_and_rejects_an_empty_constraint_run() {
         panic!("GeometricRelationship scope");
     };
     *slot = Some(relationship);
-    let saved = crate::native::parameter_scope_to_json_value(&scope).unwrap();
+    let saved = cadmpeg_f3d_native::native::parameter_scope_to_json_value(&scope).unwrap();
     assert_eq!(
-        crate::native::parameter_scope_from_json_value(saved.clone()).unwrap(),
+        cadmpeg_f3d_native::native::parameter_scope_from_json_value(saved.clone()).unwrap(),
         scope
     );
     let mut malformed = saved;
     malformed["geometric_relationship"]["constraints"] = cadmpeg_core::json!([]);
-    assert!(crate::native::parameter_scope_from_json_value(malformed).is_err());
+    assert!(cadmpeg_f3d_native::native::parameter_scope_from_json_value(malformed).is_err());
 }
 
 fn table_of_locator(write: impl FnOnce(&mut Stream)) -> Option<u32> {

@@ -56,7 +56,8 @@ fn named_collection_owner_keeps_its_frame() {
             panic!("one feature")
         };
         let wire = json::to_value(feature).unwrap();
-        let decoded: crate::records::mesh::DesignMeshFeature = json::from_value(wire).unwrap();
+        let decoded: cadmpeg_f3d_native::records::mesh::DesignMeshFeature =
+            json::from_value(wire).unwrap();
         assert_eq!(
             decoded.collection_owner.native_frame().unwrap().as_ref(),
             expected.as_slice()
@@ -97,6 +98,7 @@ fn mesh_graph_joins_a_version_twenty_one_collection_owner() {
     let wire = json::to_value(feature).unwrap();
     assert_eq!(wire["collection_owner_name_count"], 3);
     assert_eq!(wire["collection_owner_backlink_offset"], start + 272);
-    let decoded: crate::records::mesh::DesignMeshFeature = json::from_value(wire).unwrap();
+    let decoded: cadmpeg_f3d_native::records::mesh::DesignMeshFeature =
+        json::from_value(wire).unwrap();
     assert_eq!(decoded, *feature);
 }

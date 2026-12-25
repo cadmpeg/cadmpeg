@@ -18,10 +18,12 @@ use super::body::{output, Source};
 use super::extrude::{body_form, plane, profile, profile_place, targets};
 use super::read::Read;
 use crate::loss::F3dLossCode;
-use crate::records::feature::path_features::{DesignRevolveConstruction, DesignRevolveTravel};
-use crate::records::feature::swept_selection::DesignAxisSense;
-use crate::records::topology::construction::DesignConstructionOperandGroup;
-use crate::records::topology::extrude_selection::DesignOperandRole;
+use cadmpeg_f3d_native::records::feature::path_features::{
+    DesignRevolveConstruction, DesignRevolveTravel,
+};
+use cadmpeg_f3d_native::records::feature::swept_selection::DesignAxisSense;
+use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
+use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
 
 const TARGET: &str = "the target of the extent";
 const BETWEEN_TARGETS: &str = "the span between the two targets of the extent";

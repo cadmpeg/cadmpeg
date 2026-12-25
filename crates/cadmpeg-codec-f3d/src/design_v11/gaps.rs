@@ -14,8 +14,8 @@ use cadmpeg_ir::report::loss::LossNote;
 use super::records::Records;
 use crate::design::features::Feature;
 use crate::design::parameters::expression_identifiers;
-use crate::ids::native_stream;
 use crate::loss::F3dLossCode;
+use cadmpeg_f3d_native::ids::native_stream;
 
 pub(super) fn report(
     records: &Records,
@@ -207,7 +207,9 @@ mod tests {
 
     #[test]
     fn feature_counts_follow_design_and_positioned_scope_records() {
-        use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+        use cadmpeg_f3d_native::records::feature::scope::{
+            DesignFeatureKind, DesignParameterScope,
+        };
         let scope = DesignParameterScope::try_empty(
             "f3d:Design/BulkStream.dat:design-parameter-scope#1",
             DesignFeatureKind::Extrude,

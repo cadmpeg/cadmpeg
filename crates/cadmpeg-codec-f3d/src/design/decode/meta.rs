@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Parse Design segment metadata and the ordered feature timeline.
 
-use crate::bytes::lp_utf16_bounded;
 use cadmpeg_core::container::{ContainerEntry, ContainerRole};
+use cadmpeg_f3d_native::bytes::lp_utf16_bounded;
 
-use crate::history_records::fast_map::{FastMap, FastSet};
+use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
 use cadmpeg_ir::index::IdentityHasher;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -171,14 +171,14 @@ impl<'a> Iterator for StreamTypesIter<'_, 'a> {
 use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
 
-use crate::bytes::lp_ascii_filtered_view;
-use crate::bytes::{take_reference, Reference};
 use crate::container::ContainerScan;
 use crate::design::decode::sampled_fingerprint;
 use crate::design::decode::text::design_record_id;
-use crate::ids::native_stream;
 use crate::metastream::IndexedRecordOffsets;
-use crate::records::{
+use cadmpeg_f3d_native::bytes::lp_ascii_filtered_view;
+use cadmpeg_f3d_native::bytes::{take_reference, Reference};
+use cadmpeg_f3d_native::ids::native_stream;
+use cadmpeg_f3d_native::records::{
     entity_header::{DesignFeatureTimeline, SegmentType, SegmentTypeData, DESIGN_MODULE_FUSION},
     recipes::DesignComponentNamingSpace,
 };
@@ -199,7 +199,7 @@ pub(crate) fn is_supported_feature_timeline_type(design_type: &SegmentTypeData) 
         && design_type
             .base_type_guid
             .value()
-            .map(crate::records::mesh::DesignRelaxedGuidText::as_str)
+            .map(cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText::as_str)
             .is_some_and(|base| base.eq_ignore_ascii_case(FEATURE_TIMELINE_BASE_TYPE_GUID))
 }
 
@@ -278,7 +278,7 @@ fn insert_component_naming_space(
     bulk_name: &str,
     site: BindingSite,
     component_record_index: u64,
-    context_uuid: crate::records::mesh::DesignRelaxedGuidText,
+    context_uuid: cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText,
     context_uuid_offset: usize,
     name: Option<(String, usize)>,
 ) -> Result<(), CodecError> {
@@ -405,7 +405,11 @@ fn linked_component_binding(
     marker: usize,
     component_entities: &HashSet<u64>,
     link_entities: &LinkEntities,
-) -> Option<(u64, crate::records::mesh::DesignRelaxedGuidText, usize)> {
+) -> Option<(
+    u64,
+    cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText,
+    usize,
+)> {
     let reference_len = 1 + 8 + COMPONENT_BINDING_LINK_RESERVED_LEN;
     let reference = |at: usize, target: &dyn Fn(u64) -> bool| {
         let entity = View::u64_le_at(bytes, at.checked_add(1)?)?;
@@ -421,7 +425,8 @@ fn linked_component_binding(
     reference(link, &|entity| link_entities.admits(entity))?;
     let uuid_offset = link.checked_add(reference_len)?;
     let (context_uuid, _) = lp_utf16_bounded(bytes, uuid_offset, 36..=36)?;
-    let context_uuid = crate::records::mesh::DesignRelaxedGuidText::try_from(context_uuid).ok()?;
+    let context_uuid =
+        cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText::try_from(context_uuid).ok()?;
     Some((component_record_index, context_uuid, uuid_offset))
 }
 
@@ -437,7 +442,7 @@ fn is_component_naming_space_type(design_type: &SegmentTypeData) -> bool {
         && design_type
             .base_type_guid
             .value()
-            .map(crate::records::mesh::DesignRelaxedGuidText::as_str)
+            .map(cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText::as_str)
             .is_some_and(|base| base.eq_ignore_ascii_case(COMPONENT_NAMING_SPACE_BASE_TYPE_GUID))
 }
 
@@ -461,7 +466,7 @@ fn registered_components<'a>(
 ) -> impl Iterator<Item = u64> + 'a {
     stream
         .strip_prefix("f3d:")
-        .and_then(crate::ids::decode_identity_key_component)
+        .and_then(cadmpeg_f3d_native::ids::decode_identity_key_component)
         .into_iter()
         .flat_map(move |entry| {
             types
@@ -532,7 +537,9 @@ pub(crate) fn decode_component_naming_spaces(
                     continue;
                 };
                 let Ok(context_uuid) =
-                    crate::records::mesh::DesignRelaxedGuidText::try_from(context_uuid)
+                    cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText::try_from(
+                        context_uuid,
+                    )
                 else {
                     continue;
                 };
@@ -617,7 +624,7 @@ pub(crate) fn decode_component_naming_spaces(
                     && design_type
                         .base_type_guid
                         .value()
-                        .map(crate::records::mesh::DesignRelaxedGuidText::as_str)
+                        .map(cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText::as_str)
                         .is_some_and(|base| {
                             base.eq_ignore_ascii_case(COMPONENT_NAMING_SPACE_BASE_TYPE_GUID)
                         })
@@ -638,7 +645,7 @@ pub(crate) fn decode_component_naming_spaces(
                 continue;
             };
             let Ok(context_uuid) =
-                crate::records::mesh::DesignRelaxedGuidText::try_from(context_uuid)
+                cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText::try_from(context_uuid)
             else {
                 continue;
             };
@@ -728,7 +735,7 @@ pub(crate) fn registered_asset_settings(
 #[derive(Clone)]
 pub(crate) struct DesignPrimaryFrame<'a> {
     pub(crate) entity_id: u64,
-    pub(super) class_tag: crate::records::references::DesignClassTag,
+    pub(super) class_tag: cadmpeg_f3d_native::records::references::DesignClassTag,
     pub(super) start: usize,
     pub(super) member_end: usize,
     pub(super) end: usize,
@@ -740,7 +747,7 @@ pub(super) fn record_header_class_tag(
     at: usize,
     end: usize,
     expected_entity_id: u64,
-) -> Option<crate::records::references::DesignClassTag> {
+) -> Option<cadmpeg_f3d_native::records::references::DesignClassTag> {
     let class_tag = crate::metastream::indexed_header_tag(bytes, at, end, expected_entity_id)?;
     crate::design::decode::text::class_tag_from_view(class_tag).ok()
 }
@@ -748,7 +755,7 @@ pub(super) fn record_header_class_tag(
 #[derive(Clone)]
 pub(crate) struct CachedDesignPrimaryFrame {
     pub(crate) entity_id: u64,
-    pub(crate) class_tag: crate::records::references::DesignClassTag,
+    pub(crate) class_tag: cadmpeg_f3d_native::records::references::DesignClassTag,
     pub(crate) start: usize,
     pub(crate) member_end: usize,
     pub(crate) end: usize,
@@ -1334,7 +1341,7 @@ pub(crate) fn classify_origin_entity(
 ) -> OriginClassification {
     let Some(entry) = stream
         .strip_prefix("f3d:")
-        .and_then(crate::ids::decode_identity_key_component)
+        .and_then(cadmpeg_f3d_native::ids::decode_identity_key_component)
     else {
         return OriginClassification::Unknown;
     };
@@ -1423,7 +1430,7 @@ fn origin_run_entries(first: u64) -> Option<HashMap<u64, OriginEntity>> {
 pub(crate) fn sole_origin(types: &[SegmentType], stream: &str) -> HashMap<u64, OriginEntity> {
     let Some(entry) = stream
         .strip_prefix("f3d:")
-        .and_then(crate::ids::decode_identity_key_component)
+        .and_then(cadmpeg_f3d_native::ids::decode_identity_key_component)
     else {
         return HashMap::new();
     };
@@ -1448,7 +1455,7 @@ pub(crate) fn component_origins(
 ) -> HashMap<String, HashMap<u64, OriginEntity>> {
     let Some(entry) = stream
         .strip_prefix("f3d:")
-        .and_then(crate::ids::decode_identity_key_component)
+        .and_then(cadmpeg_f3d_native::ids::decode_identity_key_component)
     else {
         return HashMap::new();
     };
@@ -1525,7 +1532,7 @@ pub(crate) fn is_construction_axis_entity(
 fn has_origin_role(types: &[SegmentType], stream: &str, identity: u64, role: OriginRole) -> bool {
     stream
         .strip_prefix("f3d:")
-        .and_then(crate::ids::decode_identity_key_component)
+        .and_then(cadmpeg_f3d_native::ids::decode_identity_key_component)
         .is_some_and(|entry| {
             with_origin_summary(types, &entry, |summary| {
                 summary.roles.get(&identity) == Some(&role)
@@ -1539,7 +1546,7 @@ pub(super) fn stream_types_by_class_tag<'a>(
 ) -> HashMap<u32, &'a SegmentType> {
     let mut by_class_tag = HashMap::new();
     for (ordinal, design_type) in bulk_stream_types(types, bulk_entry_name).enumerate() {
-        let Some(class_tag) = crate::records::references::row_tag(ordinal) else {
+        let Some(class_tag) = cadmpeg_f3d_native::records::references::row_tag(ordinal) else {
             break;
         };
         by_class_tag.insert(class_tag.code(), design_type);
@@ -1582,7 +1589,7 @@ pub(crate) fn meta_scope_matches_bulk(scope: &str, bulk_entry_name: &str) -> boo
 }
 
 pub(crate) fn local_reference(
-    reference: &Reference<&str, crate::bytes::utf16::Utf16View<'_>>,
+    reference: &Reference<&str, cadmpeg_f3d_native::bytes::utf16::Utf16View<'_>>,
     type_guids_by_entity: &HashMap<u64, Vec<&str>>,
 ) -> Option<u64> {
     let (target, inline_type_guid) = reference.local()?;
@@ -1669,7 +1676,7 @@ pub(crate) fn parse_feature_timeline_record(
         }
         let target = local_reference(&reference, type_guids_by_entity)?;
         let target_offset = u64::try_from(target_offset).ok()?;
-        items.push(crate::records::identity::Located {
+        items.push(cadmpeg_f3d_native::records::identity::Located {
             value: target,
             offset: target_offset,
         });
@@ -1686,7 +1693,7 @@ pub(crate) fn parse_feature_timeline_record(
         .and_then(|value| u64::try_from(value).ok())?;
     let context_reference_offset = u64::try_from(context_reference_offset).ok()?;
     let item_count_offset = u64::try_from(item_count_offset).ok()?;
-    let Ok(frame) = crate::records::entity_header::DesignTimelineFrame::new(
+    let Ok(frame) = cadmpeg_f3d_native::records::entity_header::DesignTimelineFrame::new(
         frame_start,
         frame_length,
         context_reference_offset,
@@ -1721,7 +1728,7 @@ impl TimelineStream<'_> {
     fn timeline(
         &self,
         type_ordinal: usize,
-        design_type: &crate::records::entity_header::SegmentTypeData,
+        design_type: &cadmpeg_f3d_native::records::entity_header::SegmentTypeData,
         entity_id: u64,
         source_ordinal: u32,
     ) -> Result<(DesignFeatureTimeline, bool), CodecError> {
@@ -1735,8 +1742,8 @@ impl TimelineStream<'_> {
                 "Design feature-timeline type has incompatible registration metadata".into(),
             ));
         }
-        let expected_class_tag =
-            crate::records::references::row_tag(type_ordinal).ok_or_else(|| {
+        let expected_class_tag = cadmpeg_f3d_native::records::references::row_tag(type_ordinal)
+            .ok_or_else(|| {
                 CodecError::Malformed(
                     "Design feature-timeline class tag is not three digits".into(),
                 )

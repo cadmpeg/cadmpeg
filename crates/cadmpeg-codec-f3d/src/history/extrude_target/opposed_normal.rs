@@ -19,17 +19,17 @@ use crate::design::extrude_travel::{TravelEnd, TravelSides, TravelStart};
 use crate::design::extrusions::Extrusion;
 use crate::design::sketches::{Sketch, SketchFrame};
 use crate::history::face_selections::extrude_selection_state;
-use crate::history_records::AsmHistory;
-use crate::ids::native_stream;
 use crate::metastream::IndexedRecordOffsets;
-use crate::records::feature::extrude::opposed_normal::{
+use cadmpeg_f3d_native::history_records::AsmHistory;
+use cadmpeg_f3d_native::ids::native_stream;
+use cadmpeg_f3d_native::records::feature::extrude::opposed_normal::{
     DesignExtrudeCapSide, DesignExtrudeOpposedNormal,
 };
-use crate::records::feature::extrude::{DesignExtrudeExtent, DesignExtrudeOperation};
-use crate::records::feature::scope::{DesignParameterScope, DesignScopePayloadMut};
-use crate::records::sketch_placement::{DesignSketchPlacement, SketchPlacementMatrix};
-use crate::records::topology::construction::DesignConstructionOperandGroup;
-use crate::records::topology::extrude_selection::DesignOperandRole;
+use cadmpeg_f3d_native::records::feature::extrude::{DesignExtrudeExtent, DesignExtrudeOperation};
+use cadmpeg_f3d_native::records::feature::scope::{DesignParameterScope, DesignScopePayloadMut};
+use cadmpeg_f3d_native::records::sketch_placement::{DesignSketchPlacement, SketchPlacementMatrix};
+use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
+use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
 
 const EPS_OPPOSITE: f64 = 1.0e-9;
 

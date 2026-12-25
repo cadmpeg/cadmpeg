@@ -17,8 +17,8 @@ use super::configuration_table::Written;
 use super::presentation::{GeneratedDesignRegistry, TypeRow};
 use super::records::{encode_configuration_root, EncodedDesignBulkStream};
 use crate::design::configurations::{root_document, Configuration};
-use crate::records::configuration::table::{rename_ids, ConfigurationTable};
-use crate::records::configuration::{DesignConfiguration, ID_WIDTH};
+use cadmpeg_f3d_native::records::configuration::table::{rename_ids, ConfigurationTable};
+use cadmpeg_f3d_native::records::configuration::{DesignConfiguration, ID_WIDTH};
 
 /// The type the record is registered under when the source registers none
 /// for it (f3d-open-items.md DR-1063). The writer generates the type GUID,
@@ -109,9 +109,11 @@ pub(super) fn plan(
     let rows = crate::design::configurations::table_at(documents, written.projection.table)
         .map(|(index, table)| {
             table.rows.iter().map(move |row| {
-                let id =
-                    crate::ids::neutral_configuration_id(documents[index].entry_name(), &row.id)
-                        .to_string();
+                let id = cadmpeg_f3d_native::ids::neutral_configuration_id(
+                    documents[index].entry_name(),
+                    &row.id,
+                )
+                .to_string();
                 Candidate {
                     configuration: written.generated.get(&id).cloned().unwrap_or(id),
                     document: index,

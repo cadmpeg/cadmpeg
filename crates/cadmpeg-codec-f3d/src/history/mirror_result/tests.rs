@@ -3,12 +3,12 @@
 
 use super::plane;
 use crate::history::selection::bind_mirror_selection_planes;
-use crate::history_records::{
+use crate::loss::F3dLossCode;
+use cadmpeg_core::serde_erase::json;
+use cadmpeg_f3d_native::history_records::{
     AsmDeltaState, AsmHistoricalCarrierBinding, AsmHistoricalPlane, AsmHistoricalTopology,
 };
-use crate::loss::F3dLossCode;
-use crate::records::feature::scope::{DesignFeatureKind, DesignScopePayloadMut};
-use cadmpeg_core::serde_erase::json;
+use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignScopePayloadMut};
 use cadmpeg_ir::math::{Point3, Vector3};
 use std::collections::HashMap;
 

@@ -12,24 +12,26 @@ use crate::design::decode::placement_construction::work_planes::{
     TANGENT_REF_TYPE, THREE_POINT_REF_TYPE,
 };
 use crate::design::decode::record::{recover, DesignRecord};
-use crate::ids::native_stream;
-use crate::records::decal::DesignRecordHeader;
-use crate::records::feature::hole::DesignHoleConstruction;
-use crate::records::feature::scope::{
+use cadmpeg_core::container::ContainerRole;
+use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::ids::native_stream;
+use cadmpeg_f3d_native::records::decal::DesignRecordHeader;
+use cadmpeg_f3d_native::records::feature::hole::DesignHoleConstruction;
+use cadmpeg_f3d_native::records::feature::scope::{
     DesignParameterScope, DesignScopePayloadMut, DesignWorkPlaneTransform,
 };
-use crate::records::feature::work_geometry::{
+use cadmpeg_f3d_native::records::feature::work_geometry::{
     DesignWorkPlaneConstruction, DesignWorkPointInputCarrier, DesignWorkPointOriginPlaneSelection,
     DesignWorkPointOriginPlaneSelectionDraft, DesignWorkPointPlaneSelection, DesignWorkPointRule,
     DesignWorkPointSketchPointSelection,
 };
-use crate::records::parameters::{DesignParameter, DesignParameterOwner};
-use crate::records::placement_construction::{DesignPlacementConstruction, PlacementReference};
-use crate::records::recipes::ConstructionRecipe;
-use crate::records::sketch_geometry::SketchPoint;
-use crate::records::topology::edge_identity::DesignEdgeOperand;
-use cadmpeg_core::container::ContainerRole;
-use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::records::parameters::{DesignParameter, DesignParameterOwner};
+use cadmpeg_f3d_native::records::placement_construction::{
+    DesignPlacementConstruction, PlacementReference,
+};
+use cadmpeg_f3d_native::records::recipes::ConstructionRecipe;
+use cadmpeg_f3d_native::records::sketch_geometry::SketchPoint;
+use cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeOperand;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::unknown::part::Cause;
 use std::collections::HashMap;
@@ -40,7 +42,7 @@ pub(crate) struct WorkPointCarrierInputs<'a> {
     pub(crate) recipes: &'a [ConstructionRecipe],
     pub(crate) edge_operands: &'a [DesignEdgeOperand],
     pub(crate) sketch_points: &'a [SketchPoint],
-    pub(crate) types: &'a [crate::records::entity_header::SegmentType],
+    pub(crate) types: &'a [cadmpeg_f3d_native::records::entity_header::SegmentType],
 }
 
 pub(crate) fn bind_work_point_input_carriers(
@@ -66,7 +68,7 @@ pub(crate) fn bind_work_point_input_carriers(
     }
     let entity_scopes = EntityScopes::new(scopes);
     for scope in scopes.iter_mut().filter(|scope| {
-        scope.kind() == crate::records::feature::scope::DesignFeatureKind::WorkPoint
+        scope.kind() == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::WorkPoint
     }) {
         let Some(stream) = native_stream(&scope.id) else {
             continue;
@@ -161,8 +163,12 @@ pub(crate) fn bind_work_point_input_carriers(
                 let work_plane_scope_record_index =
                     entity_scopes.work_plane(&stream, selection.primary_identity);
                 let (Ok(asset_id), Ok(context_id)) = (
-                    crate::records::mesh::DesignRelaxedGuidText::try_from(selection.asset_id),
-                    crate::records::mesh::DesignRelaxedGuidText::try_from(selection.context_id),
+                    cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText::try_from(
+                        selection.asset_id,
+                    ),
+                    cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText::try_from(
+                        selection.context_id,
+                    ),
                 ) else {
                     return Ok(());
                 };
@@ -171,7 +177,7 @@ pub(crate) fn bind_work_point_input_carriers(
                         .try_set_carrier(Some(Box::new(DesignWorkPointInputCarrier::WorkPlane {
                             selection: DesignWorkPointPlaneSelection::try_new(
                                 input_index,
-                                crate::records::feature::work_geometry::DesignWorkPointPlaneSelectionDraft {
+                                cadmpeg_f3d_native::records::feature::work_geometry::DesignWorkPointPlaneSelectionDraft {
                                     class_tag: header.class_tag.clone(),
                                     asset_id,
                                     asset_id_offset: selection.asset_id_offset,
@@ -263,8 +269,8 @@ pub(crate) fn bind_work_plane_input_selections(
     scan: &ContainerScan,
     scopes: &mut [DesignParameterScope],
     headers: &[DesignRecordHeader],
-    types: &[crate::records::entity_header::SegmentType],
-    placements: &[crate::records::placement_construction::DesignPlacementConstruction],
+    types: &[cadmpeg_f3d_native::records::entity_header::SegmentType],
+    placements: &[cadmpeg_f3d_native::records::placement_construction::DesignPlacementConstruction],
     recipes: &[ConstructionRecipe],
 ) -> Result<(), CodecError> {
     let mut header_index = HashMap::new();
@@ -275,7 +281,7 @@ pub(crate) fn bind_work_plane_input_selections(
         header_index.insert((stream, header.record_index), header);
     }
     for scope in scopes.iter_mut() {
-        if scope.kind() != crate::records::feature::scope::DesignFeatureKind::WorkPlane
+        if scope.kind() != cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::WorkPlane
             || scope.work_plane_frame().is_none()
         {
             continue;
@@ -319,10 +325,10 @@ pub(crate) fn bind_work_plane_input_selections(
             .filter_map(|header| {
                 if ref_type == ANGLE_REF_TYPE {
                     return work_plane_input_selection(bytes, &registrations, header)
-                        .map(crate::records::feature::scope::DesignWorkPlaneInput::Entity)
+                        .map(cadmpeg_f3d_native::records::feature::scope::DesignWorkPlaneInput::Entity)
                         .or_else(|| {
                             work_plane_path_curve_selection(bytes, &registrations, header).map(
-                                crate::records::feature::scope::DesignWorkPlaneInput::SketchCurve,
+                                cadmpeg_f3d_native::records::feature::scope::DesignWorkPlaneInput::SketchCurve,
                             )
                         });
                 }
@@ -333,7 +339,7 @@ pub(crate) fn bind_work_plane_input_selections(
                     == crate::design::decode::placement_construction::work_planes::PATH_REF_TYPE
                 {
                     return work_plane_path_curve_selection(bytes, &registrations, header)
-                        .map(crate::records::feature::scope::DesignWorkPlaneInput::SketchCurve);
+                        .map(cadmpeg_f3d_native::records::feature::scope::DesignWorkPlaneInput::SketchCurve);
                 }
                 let limit = member_headers
                     .iter()
@@ -349,7 +355,7 @@ pub(crate) fn bind_work_plane_input_selections(
                     (recipes, &registrations),
                     limit,
                 )
-                .map(crate::records::feature::scope::DesignWorkPlaneInput::Recipe)
+                .map(cadmpeg_f3d_native::records::feature::scope::DesignWorkPlaneInput::Recipe)
             })
             .collect::<Vec<_>>();
         if let Some(frame) = scope.work_plane_frame_mut() {
@@ -374,7 +380,7 @@ pub(crate) fn registered_recipe_selection(registrations: &Registrations<'_>, rec
     };
     registered(
         0,
-        crate::records::feature::path_features::pipe::RECIPE_GUID,
+        cadmpeg_f3d_native::records::feature::path_features::pipe::RECIPE_GUID,
         &[2, 3],
     ) && registered(1, RECIPE_SELECTION_FIRST_TYPE_GUID, &[1])
         && registered(2, RECIPE_SELECTION_SECOND_TYPE_GUID, &[0])
@@ -422,8 +428,8 @@ pub(in crate::design::decode) fn work_plane_recipe_input(
     header: &DesignRecordHeader,
     (recipes, registrations): (&[ConstructionRecipe], &Registrations<'_>),
     limit: u64,
-) -> Option<crate::records::feature::scope::DesignWorkPlaneRecipeInput> {
-    use crate::records::recipes::ConstructionRecipeKind;
+) -> Option<cadmpeg_f3d_native::records::feature::scope::DesignWorkPlaneRecipeInput> {
+    use cadmpeg_f3d_native::records::recipes::ConstructionRecipeKind;
     if !registered_recipe_selection(registrations, header.record_index) {
         return None;
     }
@@ -464,19 +470,19 @@ pub(in crate::design::decode) fn work_plane_recipe_input(
             .map(|parsed| (kind, parsed.recipe_id))
         });
     let (recipe_kind, recipe_id) = read.next()?;
-    read.next()
-        .is_none()
-        .then_some(crate::records::feature::scope::DesignWorkPlaneRecipeInput {
+    read.next().is_none().then_some(
+        cadmpeg_f3d_native::records::feature::scope::DesignWorkPlaneRecipeInput {
             record_index: header.record_index,
             recipe_id,
             recipe_kind,
-        })
+        },
+    )
 }
 
 pub(crate) type Registrations<'a> = HashMap<u64, Vec<(&'a str, u32)>>;
 
 pub(crate) fn stream_registrations<'a>(
-    types: &'a [crate::records::entity_header::SegmentType],
+    types: &'a [cadmpeg_f3d_native::records::entity_header::SegmentType],
     bulk_entry_name: &str,
 ) -> Registrations<'a> {
     let mut registrations = Registrations::new();
@@ -507,7 +513,7 @@ fn registered_selection(
     };
     registered(
         record,
-        crate::records::feature::path_features::pipe::PERSISTENT_GUID,
+        cadmpeg_f3d_native::records::feature::path_features::pipe::PERSISTENT_GUID,
         1,
     ) && record
         .checked_add(3)
@@ -524,7 +530,7 @@ pub(in crate::design::decode) fn work_plane_input_selection(
     bytes: &[u8],
     registrations: &Registrations<'_>,
     header: &DesignRecordHeader,
-) -> Option<crate::records::feature::scope::DesignWorkPlaneInputSelection> {
+) -> Option<cadmpeg_f3d_native::records::feature::scope::DesignWorkPlaneInputSelection> {
     let record_index = header.record_index;
     if !registered_input_selection(registrations, record_index) {
         return None;
@@ -541,7 +547,7 @@ pub(in crate::design::decode) fn work_plane_input_selection(
                 || frame.primary_identity_offset.checked_add(8) == Some(frame.next_byte_offset))
     })?;
     Some(
-        crate::records::feature::scope::DesignWorkPlaneInputSelection {
+        cadmpeg_f3d_native::records::feature::scope::DesignWorkPlaneInputSelection {
             record_index,
             primary_identity: frame.primary_identity,
             primary_identity_offset: frame.primary_identity_offset,
@@ -564,8 +570,8 @@ pub(in crate::design::decode) fn work_plane_line_input(
     bytes: &[u8],
     registrations: &Registrations<'_>,
     header: &DesignRecordHeader,
-) -> Option<crate::records::feature::scope::DesignWorkPlaneInput> {
-    use crate::records::feature::scope::DesignWorkPlaneInput;
+) -> Option<cadmpeg_f3d_native::records::feature::scope::DesignWorkPlaneInput> {
+    use cadmpeg_f3d_native::records::feature::scope::DesignWorkPlaneInput;
     work_plane_input_selection(bytes, registrations, header)
         .map(DesignWorkPlaneInput::Entity)
         .or_else(|| {
@@ -582,7 +588,7 @@ fn work_plane_path_curve_selection(
     bytes: &[u8],
     registrations: &Registrations<'_>,
     header: &DesignRecordHeader,
-) -> Option<crate::records::feature::scope::DesignWorkPlaneSketchCurveInput> {
+) -> Option<cadmpeg_f3d_native::records::feature::scope::DesignWorkPlaneSketchCurveInput> {
     let record_index = header.record_index;
     if !registered_path_curve_selection(registrations, record_index) {
         return None;
@@ -602,7 +608,7 @@ fn work_plane_path_curve_selection(
         return None;
     }
     Some(
-        crate::records::feature::scope::DesignWorkPlaneSketchCurveInput {
+        cadmpeg_f3d_native::records::feature::scope::DesignWorkPlaneSketchCurveInput {
             record_index,
             sketch_placement_record: frame.primary_identity,
             curve_identity: secondary.identity.value,
@@ -716,8 +722,8 @@ pub(super) fn resolve_sketch_point_selection(
     sketch_points: &[SketchPoint],
 ) -> Result<Option<DesignWorkPointSketchPointSelection>, CodecError> {
     let (Ok(asset_id), Ok(context_id)) = (
-        crate::records::mesh::DesignRelaxedGuidText::try_from(frame.asset_id),
-        crate::records::mesh::DesignRelaxedGuidText::try_from(frame.context_id),
+        cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText::try_from(frame.asset_id),
+        cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText::try_from(frame.context_id),
     ) else {
         return Ok(None);
     };
@@ -731,7 +737,7 @@ pub(super) fn resolve_sketch_point_selection(
     };
     DesignWorkPointSketchPointSelection::try_new(
         record_index,
-        crate::records::feature::work_geometry::DesignWorkPointSketchPointSelectionDraft {
+        cadmpeg_f3d_native::records::feature::work_geometry::DesignWorkPointSketchPointSelectionDraft {
             class_tag: header.class_tag.clone(),
             asset_id,
             asset_id_offset: frame.asset_id_offset,
@@ -819,7 +825,7 @@ pub(crate) fn bind_work_plane_constructions(
         header_index.insert(key, header);
     }
     for scope in scopes.iter_mut().filter(|scope| {
-        scope.kind() == crate::records::feature::scope::DesignFeatureKind::WorkPlane
+        scope.kind() == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::WorkPlane
     }) {
         if let Some(frame) = scope.work_plane_frame_mut() {
             frame.work_plane_construction = None;
@@ -922,7 +928,7 @@ fn work_plane_sketch_profile_input(
     records: &crate::metastream::IndexedRecordOffsets,
     registrations: &Registrations<'_>,
     header: &DesignRecordHeader,
-) -> Option<crate::records::feature::scope::DesignWorkPlaneSketchProfileInput> {
+) -> Option<cadmpeg_f3d_native::records::feature::scope::DesignWorkPlaneSketchProfileInput> {
     const PREFIX: [u8; 20] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 0, 0, 0];
     let record_index = header.record_index;
     if !registered_sketch_profile(registrations, record_index) {
@@ -954,13 +960,13 @@ fn work_plane_sketch_profile_input(
     }
     let mut cursor = n1_at + 31;
     let (sketch_target, sketch_guid) =
-        crate::bytes::take_reference(bytes, &mut cursor)?.into_local()?;
+        cadmpeg_f3d_native::bytes::take_reference(bytes, &mut cursor)?.into_local()?;
     if sketch_guid.is_some() || cursor != n1_at + 42 {
         return None;
     }
     let mut backlink_cursor = n1_at + 50;
     let (backlink_target, backlink_guid) =
-        crate::bytes::take_reference(bytes, &mut backlink_cursor)?.into_local()?;
+        cadmpeg_f3d_native::bytes::take_reference(bytes, &mut backlink_cursor)?.into_local()?;
     if backlink_guid.is_some()
         || backlink_cursor != n1_at + 61
         || backlink_target != u64::from(record_index)
@@ -969,7 +975,7 @@ fn work_plane_sketch_profile_input(
     }
     let sketch_record_index = u32::try_from(sketch_target).ok().filter(|idx| *idx != 0)?;
     Some(
-        crate::records::feature::scope::DesignWorkPlaneSketchProfileInput {
+        cadmpeg_f3d_native::records::feature::scope::DesignWorkPlaneSketchProfileInput {
             record_index,
             sketch_record_index,
             sketch_record_offset: u64::try_from(n1_at + 32).ok()?,
@@ -985,11 +991,11 @@ pub(crate) fn bind_offset_plane_parent_selections(
     scan: &ContainerScan,
     scopes: &mut [DesignParameterScope],
     headers: &[DesignRecordHeader],
-    types: &[crate::records::entity_header::SegmentType],
-    placements: &[crate::records::placement_construction::DesignPlacementConstruction],
+    types: &[cadmpeg_f3d_native::records::entity_header::SegmentType],
+    placements: &[cadmpeg_f3d_native::records::placement_construction::DesignPlacementConstruction],
 ) -> Result<(), CodecError> {
     use crate::design::decode::placement_construction::work_planes::OFFSET_REF_TYPE;
-    use crate::records::feature::scope::DesignWorkPlaneInput;
+    use cadmpeg_f3d_native::records::feature::scope::DesignWorkPlaneInput;
     let mut header_index = HashMap::new();
     for header in headers {
         let Some(stream) = native_stream(&header.id) else {
@@ -998,7 +1004,7 @@ pub(crate) fn bind_offset_plane_parent_selections(
         header_index.insert((stream, header.record_index), header);
     }
     for scope in scopes.iter_mut() {
-        if scope.kind() != crate::records::feature::scope::DesignFeatureKind::WorkPlane
+        if scope.kind() != cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::WorkPlane
             || scope.work_plane_frame().is_none()
             || unique_placement(scope, placements)
                 .is_none_or(|placement| placement.fields.ref_type.value != OFFSET_REF_TYPE)

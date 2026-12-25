@@ -11,13 +11,15 @@ use super::Owned;
 use crate::design::datum::{entity_scopes::EntityScopes, work_point_input_history_state_id};
 use crate::design::sketches::Sketches;
 use crate::history::scope_graph::{ScopeHistoryGraph, ScopeHistoryPredecessor};
-use crate::ids::native_stream;
-use crate::native::F3dNative;
 use crate::record_ids::{neutral_sketch_id, neutral_spatial_sketch_id};
-use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
-use crate::records::feature::swept_selection::DesignSelectedProfile;
-use crate::records::feature::work_geometry::{DesignWorkPointInput, DesignWorkPointInputCarrier};
-use crate::records::topology::entity_selection::DesignEntitySelectionOperand;
+use cadmpeg_f3d_native::ids::native_stream;
+use cadmpeg_f3d_native::native::F3dNative;
+use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use cadmpeg_f3d_native::records::feature::swept_selection::DesignSelectedProfile;
+use cadmpeg_f3d_native::records::feature::work_geometry::{
+    DesignWorkPointInput, DesignWorkPointInputCarrier,
+};
+use cadmpeg_f3d_native::records::topology::entity_selection::DesignEntitySelectionOperand;
 
 struct Index<'a> {
     scopes: HashMap<(&'a str, u32), (usize, &'a DesignParameterScope)>,

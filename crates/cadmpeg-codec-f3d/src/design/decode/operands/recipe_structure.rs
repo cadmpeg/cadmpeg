@@ -2,18 +2,21 @@
 //! Edge, surface patch, and face recipe structure.
 
 use super::FaceRecipeProgramKind;
-use crate::records::topology::edge_recipe::{
-    DesignTopologyRecipeEntry, DesignTopologyRecipeSide, DesignTopologyRecipeTriplet,
-};
 use cadmpeg_core::decode::{DecodeContext, WorkBudget};
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::records::topology::edge_recipe::{
+    DesignTopologyRecipeEntry, DesignTopologyRecipeSide, DesignTopologyRecipeTriplet,
+};
 
 pub(crate) const RECIPE_SIDE_SEARCH_WORK: usize = 1 << 22;
 
 pub(crate) fn edge_recipe_structure(
     ctx: &DecodeContext<'_>,
     program: &[i32],
-) -> Result<Option<crate::records::topology::edge_recipe::DesignEdgeRecipeStructure>, CodecError> {
+) -> Result<
+    Option<cadmpeg_f3d_native::records::topology::edge_recipe::DesignEdgeRecipeStructure>,
+    CodecError,
+> {
     edge_recipe_structure_within(ctx, &WorkBudget::new(RECIPE_SIDE_SEARCH_WORK), program)
 }
 
@@ -21,7 +24,10 @@ pub(crate) fn edge_recipe_structure_within(
     ctx: &DecodeContext<'_>,
     budget: &WorkBudget,
     program: &[i32],
-) -> Result<Option<crate::records::topology::edge_recipe::DesignEdgeRecipeStructure>, CodecError> {
+) -> Result<
+    Option<cadmpeg_f3d_native::records::topology::edge_recipe::DesignEdgeRecipeStructure>,
+    CodecError,
+> {
     let Some(prelude_length) = edge_recipe_prelude_length(program, budget) else {
         return Ok(None);
     };
@@ -77,7 +83,7 @@ pub(super) fn clause_face_count(word: i32, words: usize) -> Option<usize> {
 pub(crate) fn surface_patch_recipe_structure(
     program: &[i32],
     reference_count: usize,
-) -> Option<crate::records::topology::edge_recipe::DesignSurfacePatchRecipeStructure> {
+) -> Option<cadmpeg_f3d_native::records::topology::edge_recipe::DesignSurfacePatchRecipeStructure> {
     let mut remaining = program.get(7..)?;
     let mut clauses = Vec::new();
     for _ in 0..2 {
@@ -150,7 +156,7 @@ pub(crate) fn surface_patch_recipe_structure(
         let edge_reference_ordinals = [ordinal_word(third[1])?, ordinal_word(fifth[0])?];
         fields.extend(trailing_fields);
         clauses.push(
-            crate::records::topology::edge_recipe::DesignSurfacePatchRecipeClause {
+            cadmpeg_f3d_native::records::topology::edge_recipe::DesignSurfacePatchRecipeClause {
                 fields,
                 face_reference_ordinals,
                 edge_reference_ordinals,
@@ -168,12 +174,14 @@ pub(crate) fn surface_patch_recipe_structure(
         return None;
     }
     clauses.try_into().ok().map(|clauses| {
-        crate::records::topology::edge_recipe::DesignSurfacePatchRecipeStructure { clauses }
+        cadmpeg_f3d_native::records::topology::edge_recipe::DesignSurfacePatchRecipeStructure {
+            clauses,
+        }
     })
 }
 
 pub(super) fn edge_recipe_local_topology_references(
-    structure: &crate::records::topology::edge_recipe::DesignEdgeRecipeStructure,
+    structure: &cadmpeg_f3d_native::records::topology::edge_recipe::DesignEdgeRecipeStructure,
     reference_count: usize,
 ) -> Option<Vec<std::num::NonZeroU32>> {
     topology_recipe_references(
@@ -189,7 +197,10 @@ pub(super) fn edge_recipe_structure_tail(
     ctx: &DecodeContext<'_>,
     budget: &WorkBudget,
     program: &[i32],
-) -> Result<Option<crate::records::topology::edge_recipe::DesignEdgeRecipeStructure>, CodecError> {
+) -> Result<
+    Option<cadmpeg_f3d_native::records::topology::edge_recipe::DesignEdgeRecipeStructure>,
+    CodecError,
+> {
     let Some((&root, mut remaining)) = program.split_first() else {
         return Ok(None);
     };
@@ -216,8 +227,12 @@ pub(super) fn edge_recipe_structure_tail(
         if structure.is_some() {
             return Ok(None);
         }
-        structure =
-            Some(crate::records::topology::edge_recipe::DesignEdgeRecipeStructure { root, sides });
+        structure = Some(
+            cadmpeg_f3d_native::records::topology::edge_recipe::DesignEdgeRecipeStructure {
+                root,
+                sides,
+            },
+        );
     }
     Ok(structure)
 }
@@ -457,7 +472,10 @@ pub(super) fn edge_recipe_counted_side_candidates<'w>(
 pub(crate) fn face_recipe_structure(
     ctx: &DecodeContext<'_>,
     program: &[i32],
-) -> Result<Option<crate::records::topology::face::DesignFaceRecipeStructure>, CodecError> {
+) -> Result<
+    Option<cadmpeg_f3d_native::records::topology::face::DesignFaceRecipeStructure>,
+    CodecError,
+> {
     face_recipe_structure_within(ctx, &WorkBudget::new(RECIPE_SIDE_SEARCH_WORK), program)
 }
 
@@ -465,7 +483,10 @@ pub(crate) fn face_recipe_structure_within(
     ctx: &DecodeContext<'_>,
     budget: &WorkBudget,
     program: &[i32],
-) -> Result<Option<crate::records::topology::face::DesignFaceRecipeStructure>, CodecError> {
+) -> Result<
+    Option<cadmpeg_f3d_native::records::topology::face::DesignFaceRecipeStructure>,
+    CodecError,
+> {
     let Some((&root, remaining)) = program.split_first() else {
         return Ok(None);
     };
@@ -504,12 +525,14 @@ pub(crate) fn face_recipe_structure_within(
         if structure.is_some() {
             return Ok(None);
         }
-        structure = Some(crate::records::topology::face::DesignFaceRecipeStructure {
-            root,
-            prelude: [first_prelude, second_prelude],
-            sides,
-            postlude_value: postlude,
-        });
+        structure = Some(
+            cadmpeg_f3d_native::records::topology::face::DesignFaceRecipeStructure {
+                root,
+                prelude: [first_prelude, second_prelude],
+                sides,
+                postlude_value: postlude,
+            },
+        );
     }
     Ok(structure.filter(|_| !budget.exhausted()))
 }
@@ -518,7 +541,10 @@ pub(crate) fn scan_face_recipe_node(
     ctx: &DecodeContext<'_>,
     program: &[i32],
     exhausted: &mut u32,
-) -> Result<Option<crate::records::topology::face::DesignFaceRecipeStructure>, CodecError> {
+) -> Result<
+    Option<cadmpeg_f3d_native::records::topology::face::DesignFaceRecipeStructure>,
+    CodecError,
+> {
     let Some(tail) = program.get(3..) else {
         return Ok(None);
     };
@@ -534,7 +560,10 @@ pub(super) fn face_recipe_nodes(
     recipe_program_at: usize,
     program_kind: FaceRecipeProgramKind,
     exhausted: &mut u32,
-) -> Result<Option<Vec<crate::records::topology::face::DesignFaceRecipeNode>>, CodecError> {
+) -> Result<
+    Option<Vec<cadmpeg_f3d_native::records::topology::face::DesignFaceRecipeNode>>,
+    CodecError,
+> {
     let mut recipe_node_indices = Vec::new();
     for (index, values) in recipe_program.windows(3).enumerate() {
         if values != [-1, -1, 2] {
@@ -576,12 +605,14 @@ pub(super) fn face_recipe_nodes(
         };
         let recipe_structure = scan_face_recipe_node(ctx, program, exhausted)?;
         let program = program.to_vec();
-        recipe_nodes.push(crate::records::topology::face::DesignFaceRecipeNode {
-            byte_offset,
-            end_byte_offset,
-            program,
-            recipe_structure,
-        });
+        recipe_nodes.push(
+            cadmpeg_f3d_native::records::topology::face::DesignFaceRecipeNode {
+                byte_offset,
+                end_byte_offset,
+                program,
+                recipe_structure,
+            },
+        );
     }
     Ok(Some(recipe_nodes))
 }
@@ -656,12 +687,12 @@ pub(super) fn edge_recipe_topology_triplet(
     let vertex_ordinal = outer.get().checked_sub(1)?;
     let incident = if *middle == i32::try_from(outer.get()).ok()? {
         Some((
-            crate::records::topology::edge_recipe::DesignTopologyIncidentSide::Following,
+            cadmpeg_f3d_native::records::topology::edge_recipe::DesignTopologyIncidentSide::Following,
             vertex_ordinal,
         ))
     } else if *middle >= 0 && middle.checked_add(1) == i32::try_from(outer.get()).ok() {
         Some((
-            crate::records::topology::edge_recipe::DesignTopologyIncidentSide::Preceding,
+            cadmpeg_f3d_native::records::topology::edge_recipe::DesignTopologyIncidentSide::Preceding,
             vertex_ordinal
                 .checked_add(boundary_edge_count.get())?
                 .checked_sub(1)?
@@ -674,7 +705,10 @@ pub(super) fn edge_recipe_topology_triplet(
         outer,
         middle: *middle,
         incident: incident.map(|(side, ordinal)| {
-            crate::records::topology::edge_recipe::DesignTopologyIncident { ordinal, side }
+            cadmpeg_f3d_native::records::topology::edge_recipe::DesignTopologyIncident {
+                ordinal,
+                side,
+            }
         }),
     })
 }
