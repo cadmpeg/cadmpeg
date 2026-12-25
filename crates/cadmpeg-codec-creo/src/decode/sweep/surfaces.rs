@@ -1322,16 +1322,15 @@ fn circle_on_surface(circle: &CircleCurve, surface: &SurfaceGeometry) -> bool {
     let radius = circle.radius().get();
     let vector = |v: &Vector3| [v.x, v.y, v.z];
     let length = |v: [f64; 3]| v[0].hypot(v[1]).hypot(v[2]);
+    let cross_len = |a: [f64; 3], b: [f64; 3]| {
+        length(<[f64; 3]>::from(Vector3::from(a).cross(Vector3::from(b))))
+    };
     let relative = |origin: Point3| {
         let origin: [f64; 3] = origin.into();
         let offset: [f64; 3] = std::array::from_fn(|i| center[i] - origin[i]);
         offset.into_iter().all(f64::is_finite).then_some(offset)
     };
-    let parallel = |other: [f64; 3]| {
-        length(<[f64; 3]>::from(
-            cadmpeg_ir::math::Vector3::from(axis).cross(cadmpeg_ir::math::Vector3::from(other)),
-        )) <= EPS_SAMPLE_ANGLE
-    };
+    let parallel = |other: [f64; 3]| cross_len(axis, other) <= EPS_SAMPLE_ANGLE;
     let tolerance = |offset: [f64; 3], scale: f64| {
         EPS_SAMPLE_POINT
             * offset
@@ -1354,11 +1353,24 @@ fn circle_on_surface(circle: &CircleCurve, surface: &SurfaceGeometry) -> bool {
             };
             let tolerance = tolerance(offset, cylinder.radius().get());
             parallel(other_axis)
-                && length(<[f64; 3]>::from(
-                    cadmpeg_ir::math::Vector3::from(offset)
-                        .cross(cadmpeg_ir::math::Vector3::from(other_axis)),
-                )) <= tolerance
+                && cross_len(offset, other_axis) <= tolerance
                 && (radius - cylinder.radius().get()).abs() <= tolerance
+        }
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(cone)) => {
+            if (cone.ratio().get() - 1.0).abs() > EPS_SAMPLE_POINT {
+                return false;
+            }
+            let other_axis = vector(cone.frame().axis().as_raw());
+            let Some(offset) = relative(cone.origin().get()) else {
+                return false;
+            };
+            let axial = dot(offset, other_axis);
+            let expected_radius = cone.radius().get() + axial * cone.half_angle().get().tan();
+            let tolerance = tolerance(offset, expected_radius.abs());
+            expected_radius > 0.0
+                && parallel(other_axis)
+                && cross_len(offset, other_axis) <= tolerance
+                && (radius - expected_radius).abs() <= tolerance
         }
         SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(torus)) => {
             let other_axis = vector(torus.frame().axis().as_raw());
@@ -1370,10 +1382,7 @@ fn circle_on_surface(circle: &CircleCurve, surface: &SurfaceGeometry) -> bool {
             let tolerance = tolerance(offset, major.max(minor));
             let height = dot(offset, other_axis);
             if parallel(other_axis) {
-                length(<[f64; 3]>::from(
-                    cadmpeg_ir::math::Vector3::from(offset)
-                        .cross(cadmpeg_ir::math::Vector3::from(other_axis)),
-                )) <= tolerance
+                cross_len(offset, other_axis) <= tolerance
                     && ((radius - major).hypot(height) - minor).abs() <= tolerance
             } else {
                 dot(axis, other_axis).abs() <= EPS_SAMPLE_ANGLE
@@ -1396,7 +1405,9 @@ fn chart_circle(
         || !matches!(
             surface,
             SurfaceGeometry::Solved(
-                SolvedSurfaceGeometry::Cylinder(_) | SolvedSurfaceGeometry::Torus(_)
+                SolvedSurfaceGeometry::Cylinder(_)
+                    | SolvedSurfaceGeometry::Cone(_)
+                    | SolvedSurfaceGeometry::Torus(_)
             )
         )
     {
@@ -1676,48 +1687,48 @@ pub(in crate::decode) fn sampled_hole_circle_range(
                 .unique(id)
                 .map(|surface| source_carriers.surface_geometry(surface))
         });
-        let cylinder = match kinds {
+        let (revolved_face, is_cone) = match kinds {
             [Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(_))), Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(_)))] => {
-                record.faces[0]
+                (record.faces[0], false)
             }
             [Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(_))), Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(_)))] => {
-                record.faces[1]
+                (record.faces[1], false)
+            }
+            [Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(_))), Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(_)))] => {
+                (record.faces[0], true)
+            }
+            [Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(_))), Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(_)))] => {
+                (record.faces[1], true)
             }
             _ => return Ok(None),
         };
-        let Some(cylinder_surface) = index.unique(cylinder) else {
+        let Some(revolved_surface) = index.unique(revolved_face) else {
             return Ok(None);
         };
-        let bounded_owner = if cylinder_surface
-            .id
-            .as_str()
-            .starts_with("creo:visibgeom:surface#")
-        {
-            let mut owners = scan
-                .surfaces
-                .rows
-                .iter()
-                .filter(|surface| surface.id == cylinder);
-            let parameter =
-                crate::surface::unique_surface_parameter(&scan.surfaces.parameters, cylinder);
-            matches!((owners.next(), owners.next()), (Some(owner), None)
-                if owner.feature_id == row.feature_id && owner.kind == crate::surface::SurfaceKind::Cylinder)
-                && parameter
+        let sid = revolved_surface.id.as_str();
+        let bounded_owner = if sid.starts_with("creo:visibgeom:surface#") {
+            let mut owners = scan.surfaces.rows.iter().filter(|s| s.id == revolved_face);
+            let expected = if is_cone {
+                crate::surface::SurfaceKind::Cone
+            } else {
+                crate::surface::SurfaceKind::Cylinder
+            };
+            matches!((owners.next(), owners.next()), (Some(o), None) if o.feature_id == row.feature_id && o.kind == expected)
+                && (is_cone
+                    || crate::surface::unique_surface_parameter(
+                        &scan.surfaces.parameters,
+                        revolved_face,
+                    )
                     .and_then(crate::surface::SurfaceParameterRecord::positional_cylinder_frame)
                     .and_then(|frame| frame.length())
-                    .is_some()
-        } else if cylinder_surface
-            .id
-            .as_str()
-            .starts_with("creo:actdatums:surface#")
-        {
+                    .is_some())
+        } else if !is_cone && sid.starts_with("creo:actdatums:surface#") {
             let mut owners = scan
                 .planes
                 .datum_cylinders
                 .iter()
-                .filter(|surface| surface.id == cylinder);
-            matches!((owners.next(), owners.next()), (Some(owner), None)
-                if owner.feature_id == row.feature_id && owner.frame.length().is_some())
+                .filter(|s| s.id == revolved_face);
+            matches!((owners.next(), owners.next()), (Some(o), None) if o.feature_id == row.feature_id && o.frame.length().is_some())
         } else {
             false
         };

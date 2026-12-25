@@ -855,6 +855,38 @@ to a trim or intersection curve; the spline surface therefore supplies no
 pcurve endpoint witness or face-loop admission witness until that join is
 present.
 
+In legacy ASCII persistence, three additional surface primitives also define
+model-space NURBS carriers when their fields are complete and finite:
+
+- A `geom_type = 0x29` row with direct `srf_prim_ptr(fillet_srf)`, complete
+  `envlp [2][2]`, `offset_type = 0`, `par_v_0 < par_v_1`, and `pnt_spline`,
+  `ctr_spline`, and `tan_spline` children (`type = 12`, `tan_cond` in
+  `{0, 3, 4}`, matching strictly increasing `params`, matching `i_pnts`, and
+  `tangts` or `end_tangts`, with nonzero orthogonal radial vectors at every
+  station) defines a rolling-ball NURBS surface through the same construction
+  as binary `fillet_srf`.
+- A `geom_type = 0x2a` or `0x2c` row with direct `srf_prim_ptr(tab_cyl)`,
+  complete `envlp [2][2]` with `v_max > v_min`, a right-handed orthonormal
+  `local_sys [4][3]`, and a `curve(spline)` child (`type = 12`, strictly
+  increasing `params`, and matching `i_pnts` and `tangts` of length at least
+  two) defines a degree-(3, 1) NURBS surface formed by extruding the piecewise
+  cubic Hermite directrix (reparameterized onto `u` in `[0, 1]`) along the
+  local-system axis over `[v_min, v_max]`.
+- A `geom_type = 0x2a` or `0x2c` row with direct `srf_prim_ptr(ruled_srf)`,
+  complete `envlp [2][2]`, a right-handed orthonormal `local_sys [4][3]`,
+  `height = 0`, and `curve_1(spline)` and `curve_2(spline)` children
+  (`type = 12`, strictly increasing `params`, and matching `i_pnts` and
+  `tangts` of length at least two) defines a degree-(3, 1) NURBS surface formed
+  by linearly lofting `(1 - v) * C1(u) + v * C2(u)` in local coordinates over
+  the merged normalized `u` knots in `[0, 1]` and `v` in
+  `[min(v_min, 0), max(v_max, 1)]`.
+
+When an edge incident on an extrusion NURBS surface supplies pcurve endpoints
+on its incident faces, an untrimmed surface boundary iso-curve is admitted as
+the edge carrier and endpoint witness only when every mapped pcurve endpoint
+pair agrees with the untrimmed boundary endpoints within stored-sample
+tolerance; trimmed sub-intervals stay off the untrimmed boundary witness path.
+
 Named `i_pnts` and `c_pnts` fields inside a nested curve record following a
 torus prototype belong to that curve, not to the analytic torus prototype.
 
@@ -2133,12 +2165,22 @@ right-handed orthonormal frame; the axis equals the cross product of the first
 two columns. Slots 9 through 11 are the model-space surface center. In the
 twelve slots, `18` is zero, `0e` is positive one half, `0f` is positive one,
 `10` is negative one, and `e4` through `e6` repeat the preceding scalar one,
-two, or three additional times. `41 <tail7>` reconstructs `bf <tail7>`. Other
-slot tokens use the first-coordinate lane before the positional row lane. The
-two terminal radius slots use the type-26 radius-slot lane (`0d` for `0.25`).
-Nonnegative `radius1` and positive `radius2` define a torus when `radius1 > 0`,
-and a sphere of radius `radius2` when `radius1 = 0`. The local system and both
-radius slots consume the remainder of the bounded body. A local system in the
+two, or three additional times. `19 <tail7>` reconstructs `3c <tail7>`,
+`32 <tail7>` reconstructs `bc <tail7>`, `41 <tail7>` reconstructs `bf <tail7>`,
+and positive DICT prefixes `4b` through `59` use their positive DICT high
+bytes. Surface-row tiny literals precede the first-coordinate lane before the
+positional row lane. The two terminal radius slots use the type-26 radius-slot
+lane (`0d` for `0.25`). Nonnegative `radius1` and positive `radius2` define a
+torus when `radius1 > 0`, and a sphere of radius `radius2` when `radius1 = 0`.
+The local system and both radius slots consume the remainder of the bounded
+body, and this placement-complete reading takes precedence over an unverified
+local-system-suffix reading. Named `srf_prim_ptr(torus)` prototypes accept the
+same twelve-slot right-handed orthonormal local system. Positional type-25
+cones (with negative half-angle) and positional type-24 cylinders (with
+positive radius) whose envelope-closing `e3` is followed uniquely by this
+twelve-slot right-handed orthonormal local system and terminal parameter
+before `e3` establish their analytic carriers through the same column-major
+frame. A local system in the
 general orthonormal rotation-matrix production of §3.3 also completes this
 row: its columns supply the reference direction and signed axis, its final
 three slots supply the center, and the two terminal radius slots follow the
@@ -3665,8 +3707,21 @@ to material bodies.
 A source-owned solid geometry root and its complete `next_geom_ptr` roster
 can span several disconnected face components. Those components need not be
 separate bodies. Legacy `frst_geom_ptr` and `first_quilt_ptr` have distinct
-roles. A modern `body_array` row likewise separates `body_id` from its
-`first_geom_ptr` material-geometry reference. Establish the complete root,
+roles. In legacy ASCII persistence, when `Sld_GeomDepend.frst_geom_ptr` is
+positive and its `next_geom_ptr` chain over unique visible `srf_array` rows
+terminates at zero, that chain owns the solid body; complete `next_geom_ptr`
+chains from active `Sld_VisGeom.active_geom.qlt_array` entries
+(`data_type = 57`, `used_by_feat_id = -1`, positive `first_geom_ptr`) outside
+that solid chain name quilt-owned faces and are excluded as non-body components
+before body admission. A modern `body_array` row likewise separates `body_id` from its
+`first_geom_ptr` material-geometry reference.
+
+On a class-911 hole feature, a `type = 0` boundary curve between a plane and a
+same-feature circular cylinder or circular cone resolves its oriented circle
+parameter interval from its complete paired two-chart sample path when the
+constant-parameter isoline circle lies on both incident surfaces, all paired
+chart points agree within stored-sample tolerance, and the ordered samples
+select one arc between the solved edge endpoints. Establish the complete root,
 body identity, same-model scope, and material roster before joining shells.
 A missing target, repeated identity, incomplete chain, or unresolved owner
 leaves that membership unresolved; a count or the first component does not
