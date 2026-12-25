@@ -291,7 +291,12 @@ fn consumed_of(
             losses: &mut Vec::new(),
             head_consumed: &mut BTreeMap::new(),
         };
-        reader.consumed(&[history_blob], &[history], &current)
+        reader.consumed(
+            &[history_blob],
+            &[history],
+            &std::collections::HashMap::new(),
+            &current,
+        )
     });
     let [consumed] = consumed.try_into().ok().expect("one history");
     consumed

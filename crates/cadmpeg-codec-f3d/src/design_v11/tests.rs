@@ -1741,6 +1741,7 @@ fn an_owned_parameter_is_placed_by_its_owner_record() {
 mod active_configuration;
 mod definition_incomplete;
 pub(super) mod joint_origin_parameters;
+mod linked_items;
 mod member_component;
 mod parameter_display;
 mod parameter_only;

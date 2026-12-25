@@ -1050,18 +1050,6 @@ option `2`, and side extents `[1, 0]`.
 
 **Note.** When several timeline items carry one link GUID, the decoder leaves the linked scopes that are not timeline items without a timeline position and reports `feature.reverse-normal-link-shared` for each. A linked scope whose link GUID no timeline item carries takes no position and is reported as `feature.reverse-normal-link-unplaced`.
 
-### DR-894. Order of the linked Reverse Normal scopes after their timeline item
-
-**Question.** In what order do the linked scopes of a `Reverse Normal` timeline item that the timeline does not name follow the named scope?
-
-**Known.** `f3d.md` §3.1 "A `Reverse Normal` scope reverses" gives the timeline positions directly after the named scope to the other linked scopes of the item. Each linked scope selects the bodies of its own component.
-
-**Need.** A save with a Reverse Normal of three or more components, and the order of the linked scopes that Fusion applies or shows.
-
-**Conflict.** None.
-
-**Note.** The decoder places these scopes in record order and reports `feature.reverse-normal-link-order-assumed` for each scope when an item has two or more of them.
-
 ### DR-1250. Rib and Web wall finish and side
 
 **Question.** What do wall-control bytes 0, 2, and 4 of a `Rib` or `Web` scope select, what does the flag byte of a curve entry select, how does a nonzero draft angle or root fillet radius change the wall, on which side of the curves does a one-side wall lie, and what prefix does a `Rib` of type version `4` store?
@@ -1270,7 +1258,7 @@ The version-5 `Assemble` tail stores a reference or a null slot after its first 
 
 **Question.** A `.smbh` history can store states whose identities are above the current history-state identity of the last timeline item that commits a state to it, and states whose identities lie above the current identity of an item and up to the preceding identity of the next later item of that history. Which timeline position, if any, holds each such state, and does the current geometry of the blob equal the last of them or the state of the last item? Where the state of a history before its first item holds a body, which timeline item makes that body?
 
-**Known.** `f3d.md` §3.1 "**States of a document.**" gives the state after a timeline item: the stored state whose identity is the item's current history-state identity, and the tiling of a history's chain by the states of its items. The `delta_state` chain of a history numbers its states on a counter of its own. Its head is the state with the largest identity, or the state of identity `0` that the links put after that state. A history stores the states `2` to `7`, and its last item stores the current identity `6`. An item stores the current identity `4`, and the next later item of its history stores the preceding identity `9`. The linked-scope table (`f3d.md` "**Linked-scope table.**") joins to a timeline item the other scopes of the item, and their states are states of the item. The component that a component-mirror item creates can own later scopes that no timeline item names and that commit further states to its history. Each state after the root state has one bulletin board (DR-1054). The current geometry of the blob holds the records that its head state holds.
+**Known.** `f3d.md` §3.1 "**States of a document.**" gives the state after a timeline item: the stored state whose identity is the item's current history-state identity, and the tiling of a history's chain by the states of its items. The `delta_state` chain of a history numbers its states on a counter of its own. Its head is the state with the largest identity, or the state of identity `0` that the links put after that state. A history stores the states `2` to `7`, and its last item stores the current identity `6`. An item stores the current identity `4`, and the next later item of its history stores the preceding identity `9`. The linked-scope table (`f3d.md` "**Linked-scope table.**") joins to a timeline item the other scopes of the item. The states of the scopes of another kind than the item are states of the item, and each scope of the kind of the item is a feature with a state of its own. The component that a component-mirror item creates can own later scopes that no timeline item names and that commit further states to its history. Each state after the root state has one bulletin board (DR-1054). The current geometry of the blob holds the records that its head state holds.
 
 **Need.** A Sketch and a new-body `Extrude`, then a `Fillet` of one edge, saved once with the timeline marker at the end and once after a `Move` of the body that stores no history-state identity: for each save, the identity of the head compared with the current identity of the last item, the bulletin boards of the states above that identity, and the records of each such state compared with the current geometry. A design in which the state before the first item of a history holds a model body, with the bodies of the design at each earlier position of the timeline marker.
 
@@ -2129,6 +2117,16 @@ A Form scope that fails a condition keeps the membership that the other cage rul
 **Need.** One design with two conversions of bodies of different thickness, with the second face and the rule of each body. One design whose sheet-metal rule changes between a conversion and a later flange, with the rule of the conversion after the change.
 
 **Note.** The decoder keeps the second face in the source setting `f3d:convert_second_face` and leaves the body unread. It takes the face of the first group as the face that stays in place, and reports `feature.convert-face-order-assumed` when the point pick does not repeat its recipe. It takes the one rule whose name ends in `(Convert)` as the rule of the one conversion, states the thickness of that rule as the thickness of the conversion, and reports `feature.convert-rule-assumed`. Where the design holds several conversions or several such rules, the name of a rule does not read, or a settings record that names the conversion names another rule, it leaves the rule and the thickness unstated and reports `feature.design-operand-omitted`.
+
+### DR-4618. Rip along an edge, and the closure types and alignments of a Corner Closure
+
+**Question.** Which frame does a `Rip` scope of mode `2` store? Which closure types beside `1` does a `Corner Closure` scope store, where does it name the owner of an overlap, and what do the first word of its operation and the two bytes after its settings reference select? Which corner reliefs do shapes `0` and above `3` select, and what does the u32 before the shape state?
+
+**Known.** `f3d.md` §3.1 "A `Rip` scope has type GUID" and "A `Corner Closure` scope closes the corner" define both frames for modes `1` and `3` and for closure type `1` with the default alignment. The word before the shape of a corner relief is `0`.
+
+**Need.** One rip along an edge. Corner closures that differ from one another in the closure type, the overlap, the flip of the overlap, the alignment or the width alignment alone. Corner reliefs of a round shape and of no relief, and two that differ in their placement alone.
+
+**Note.** A frame outside the two definitions stays a native feature. Other alignment controls report `feature.design-operand-omitted`. Another relief shape is the native relief `f3d:corner_relief` with its shape word and its size as native options.
 
 ### DR-160. EdgeFlange corner controls
 
@@ -3467,7 +3465,7 @@ DR-481 tracks a Chamfer group with two bounded-face members and a nonempty trans
 
 **Question.** Which span does a Two Sides `Revolve` scope store when the travel of side one is negative, or when the sum of the two travels is zero or negative?
 
-**Known.** `f3d.md` §3.1 "A Symmetric or Two Sides fixed-angle `Revolve` scope" gives the two angle owners and a negative opposite travel. The decoder reads a scope whose side-one travel and sum are positive, and records `feature.revolve-frame-unmatched` for the other scopes.
+**Known.** `f3d.md` §3.1 "A marked Symmetric or Two Sides fixed-angle `Revolve` scope" gives the two angle owners and a negative opposite travel. The decoder reads a scope whose side-one travel and sum are positive, and records `feature.revolve-frame-unmatched` for the other scopes.
 
 **Need.** A Two Sides `Revolve` with a negative side-one angle, and one whose negative side-two angle is larger in magnitude than the side-one angle, each with the resulting body geometry.
 
@@ -3475,11 +3473,11 @@ DR-481 tracks a Chamfer group with two bounded-face members and a nonempty trans
 
 ### DR-657. Referenced-angle Revolve direction kind 1 and second tail reference
 
-**Question.** What does direction kind `1` at offset 33 of a referenced-angle `Revolve` scope select? What does the second marked reference of the 88-byte tail of a 361-, 379-, or 383-byte referenced-angle frame name?
+**Question.** What does direction kind `1` at offset 33 of a referenced-angle `Revolve` scope select? What does the second marked reference of the 88-byte tail of a 361-, 379-, or 383-byte referenced-angle frame name? Which frame does an unmarked Symmetric `Revolve` scope have when its fixed tail stores a null byte in place of the second reference, and which frame does an unmarked Two Sides scope have?
 
-**Known.** `f3d.md` §3.1 gives the referenced-angle form direction kind `0` or `1`, and the 361-, 379-, and 383-byte frames the 88-byte fixed tail. Direction kind `1` occurs with a full turn, where the swept solid is the same for each direction. The decoder reads direction kind `1` only for a full turn and leaves a partial-turn scope with direction kind `1` unresolved. The second tail reference names a record index of the same Design stream that is not an ordered scope reference. The decoder reads the 361-byte frame with the 351-byte fields, the 379-byte frame with the unmarked-revolve 369-byte fields (not the referenced-angle layout, although the loss message names referenced-angle), the 383-byte frame with the 373-byte fields, and shorter 350- and 372-byte referenced-angle frames, recording `feature.revolve-layout-assumed` with the target.
+**Known.** `f3d.md` §3.1 gives the referenced-angle form direction kind `0` or `1`, and the 361-, 379-, and 383-byte frames the 88-byte fixed tail. Direction kind `1` occurs with a full turn, where the swept solid is the same for each direction. The decoder reads direction kind `1` only for a full turn and leaves a partial-turn scope with direction kind `1` unresolved. The second tail reference names a record index of the same Design stream that is not an ordered scope reference. The decoder reads the 361-byte frame with the 351-byte fields, the 379-byte frame with the unmarked-revolve 369-byte fields (not the referenced-angle layout, although the loss message names referenced-angle), the 383-byte frame with the 373-byte fields, and shorter 350- and 372-byte referenced-angle frames, recording `feature.revolve-layout-assumed` with the target. `f3d.md` §3.1 gives the 400-byte frame of an unmarked Symmetric scope. The null byte is ten bytes shorter than the reference, and the decoder reads a 390-byte frame with nine ordered references at the offsets of the 400-byte frame and records `feature.revolve-layout-assumed`. An unmarked scope with the Two Sides flag stays undecoded with `feature.revolve-frame-unmatched`.
 
-**Need.** One referenced-angle `Revolve` saved with a partial turn in each direction, once with direction kind `0` and once with direction kind `1`, and 361-, 379-, and 383-byte referenced-angle scopes with the records that their second tail references name.
+**Need.** One referenced-angle `Revolve` saved with a partial turn in each direction, once with direction kind `0` and once with direction kind `1`, and 361-, 379-, and 383-byte referenced-angle scopes with the records that their second tail references name. One Symmetric and one Two Sides `Revolve` that cut a body, each with its profile and its axis in the component of the `Revolve`.
 
 **Conflict.** None.
 

@@ -1288,8 +1288,8 @@ mod tests;
 
 use super::super::declaration::{declaration_at, Declaration, LONGEST_NAME};
 use super::super::reader::{
-    bad, MarkOwner, ParameterRecord, Ptr, Reader, Res, Stop, WalkedMirror, WalkedSweep,
-    WalkedThread, WalkedThreadEnd, V,
+    bad, MarkOwner, ParameterRecord, Ptr, Reader, Res, Stop, ThreadValues, WalkedMirror,
+    WalkedSweep, WalkedThread, WalkedThreadEnd, V,
 };
 use super::endspec::{
     up_to_body_handle, uptoface, uptoface_at, UPTOFACE_LEAD, UP_TO_BODY_SHORT_ZEROS,
@@ -7073,6 +7073,9 @@ pub(crate) fn threaddata(r: &mut Reader<'_>) -> Res<V> {
     let Some(next) = next_object_tag(r, from)? else {
         return Err(bad("thread data: no next object"));
     };
+    if let Some(per_mm) = thread::per_mm(r, from) {
+        r.thread_values.push(ThreadValues { at: r.p, per_mm });
+    }
     r.p = next;
     Ok(V::None)
 }
@@ -8039,6 +8042,7 @@ pub(crate) fn holewzd(reader: &mut Reader<'_>) -> Res<V> {
     if hd_x_is_1(&hd) {
         units(reader)?;
     }
+    let scope_at = reader.p;
     let scope = hole_data::read_body_scope(reader)?;
     let oid = count_
         .get("oid")
@@ -8051,6 +8055,9 @@ pub(crate) fn holewzd(reader: &mut Reader<'_>) -> Res<V> {
     });
     if let (Some(oid), Some(ids)) = (oid, ids) {
         reader.hole_scopes.push((oid, ids));
+    }
+    if let (Some(oid), Some(bodies)) = (oid, scope.get("bodies").as_list()) {
+        reader.hole_targets.push((oid, scope_at, bodies.len()));
     }
     if let Some(at) = (reader.p..reader.p + HOLE_BODY_FLAGS_REACH)
         .find(|&q| isclass(reader, q, PMARK).unwrap_or(false))

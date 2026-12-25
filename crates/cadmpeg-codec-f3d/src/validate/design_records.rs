@@ -425,6 +425,17 @@ pub(super) fn validate_feature_timelines(
         &native.asm_histories,
         &native.design_feature_timelines,
     );
+    let leaders = crate::design::features::ordinals(
+        &native.design_parameter_scopes,
+        &native.design_feature_timelines,
+    )
+    .leaders;
+    let item_of = |scope: &crate::records::feature::scope::DesignParameterScope| {
+        leaders
+            .get(&(design_stream(&scope.id), scope.record_index))
+            .copied()
+            .unwrap_or(scope.record_index)
+    };
     for scope in &native.design_parameter_scopes {
         let Some(position) = scope_positions.get(scope.id.as_str()).copied() else {
             continue;
@@ -436,6 +447,9 @@ pub(super) fn validate_feature_timelines(
                 if scope_positions
                     .get(predecessor.id.as_str())
                     .is_some_and(|predecessor| *predecessor >= position)
+                    && (item_of(predecessor) != item_of(scope)
+                        || design_stream(&predecessor.id) != design_stream(&scope.id)
+                        || predecessor.id == scope.id)
                 {
                     push_constant_finding(
                         findings,
