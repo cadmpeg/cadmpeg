@@ -16,8 +16,8 @@
 use super::cap_regions::spatial::profiles_agree;
 use super::{coincident_spatial_profile_geometry, spatial_profile_member_entity};
 use crate::design::sketches::{SpatialSketch, SpatialSketchEntity, SpatialSketchGeometry};
-use crate::records::sketch_geometry::SketchCurveIdentity;
-use crate::records::topology::sketch_profile::{
+use cadmpeg_f3d_native::records::sketch_geometry::SketchCurveIdentity;
+use cadmpeg_f3d_native::records::topology::sketch_profile::{
     DesignSketchProfileOperand, DesignSketchProfileRegion, DesignSketchProfileRegionSelection,
 };
 use cadmpeg_ir::design::ids::SpatialSketchEntityId;
@@ -28,7 +28,7 @@ pub(super) struct SpatialFrame<'a> {
     pub(super) sketch: &'a SpatialSketch,
     pub(super) curve_identities: &'a [SketchCurveIdentity],
     pub(super) entities: &'a [SpatialSketchEntity],
-    pub(super) histories: &'a [crate::history_records::AsmHistory],
+    pub(super) histories: &'a [cadmpeg_f3d_native::history_records::AsmHistory],
     pub(super) state_ids: Option<(i64, i64)>,
     pub(super) linear_tolerance: f64,
     pub(super) angular_tolerance: f64,

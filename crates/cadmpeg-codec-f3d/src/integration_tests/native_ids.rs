@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::ids::{
+use cadmpeg_f3d_native::ids::{
     decode_identity_key_component, native_design_feature_timeline_id_in_stream,
     native_design_type_id, native_scope, SCHEME_PREFIX,
 };

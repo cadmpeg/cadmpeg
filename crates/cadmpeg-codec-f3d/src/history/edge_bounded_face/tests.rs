@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::unique_edge_bounded_face;
 use crate::history::topology_cache::TopologyQueryCache;
-use crate::history_records::AsmHistoricalTopology;
-use crate::records::dimensions::DesignRecipeReference;
-use crate::records::topology::face::DesignFaceOperand;
+use cadmpeg_f3d_native::history_records::AsmHistoricalTopology;
+use cadmpeg_f3d_native::records::dimensions::DesignRecipeReference;
+use cadmpeg_f3d_native::records::topology::face::DesignFaceOperand;
 
 const WALL: i64 = 9;
 const FAR_CAP: i64 = 13;
@@ -39,10 +39,10 @@ fn operand(cap: i64, edge: i64, wall: i64, fallback: i64) -> DesignFaceOperand {
     ];
     operand.candidate_faces = [wall, FAR_CAP, NEAR_CAP]
         .into_iter()
-        .map(crate::ids::brep_face_id)
+        .map(cadmpeg_f3d_native::ids::brep_face_id)
         .collect();
-    operand.unreferenced_candidate_faces = vec![crate::ids::brep_face_id(fallback)];
-    operand.preceding_candidate_faces = vec![crate::ids::brep_face_id(fallback)];
+    operand.unreferenced_candidate_faces = vec![cadmpeg_f3d_native::ids::brep_face_id(fallback)];
+    operand.preceding_candidate_faces = vec![cadmpeg_f3d_native::ids::brep_face_id(fallback)];
     operand
 }
 
@@ -76,7 +76,7 @@ fn the_edge_bounded_face_wins_over_a_first_reference_face_on_the_named_edge() {
     assert_eq!(operand.resolved_face_slots, [NEAR_CAP]);
     assert_eq!(
         operand.preceding_candidate_faces,
-        [crate::ids::brep_face_id(NEAR_CAP)]
+        [cadmpeg_f3d_native::ids::brep_face_id(NEAR_CAP)]
     );
 }
 
@@ -87,11 +87,11 @@ fn bound_start(
 ) -> (DesignFaceOperand, Vec<cadmpeg_ir::report::loss::LossNote>) {
     use crate::history::binding_histories::BindingHistories;
     use crate::history::face_operand_history::bind_face_operand_history_candidates;
-    use crate::history_records::{
+    use cadmpeg_f3d_native::history_records::{
         AsmDeltaState, AsmEntityVersion, AsmHistoricalPersistentSubentityTag,
     };
-    use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
-    use crate::records::topology::body_recipe::AsmHistoricalEntityKind;
+    use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+    use cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind;
     use std::collections::HashMap;
 
     let state = |state_id, mut topology: AsmHistoricalTopology, versions| {
@@ -192,7 +192,7 @@ fn bound_start(
             "opaque_index": 1, "opaque_index_offset": 18, "opaque_scalar": 0.0,
             "opaque_scalar_offset": 22, "variant": false
         },
-        "role": crate::records::topology::extrude_selection::DesignOperandRole::FACES.raw(),
+        "role": cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole::FACES.raw(),
         "extrude_role": "faces", "extrude_face_role": "start", "role_offset": 0,
         "paired_class_tag": "261", "paired_byte_offset": 0
     }))

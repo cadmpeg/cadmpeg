@@ -4,15 +4,17 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use super::scope_graph::ScopeHistoryGraph;
-use crate::history_records::fast_map::FastMap;
-use crate::history_records::states::{effective_scope_previous_history_state_id, scope_state_pair};
+use cadmpeg_f3d_native::history_records::fast_map::FastMap;
+use cadmpeg_f3d_native::history_records::states::{
+    effective_scope_previous_history_state_id, scope_state_pair,
+};
 #[cfg(test)]
-use crate::history_records::states::{inserts_body, updates_body};
-use crate::history_records::{AsmDeltaState, AsmHistory};
-use crate::ids::native_stream;
-use crate::native::F3dNative;
-use crate::records::feature::combine::DesignCombineForm;
-use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use cadmpeg_f3d_native::history_records::states::{inserts_body, updates_body};
+use cadmpeg_f3d_native::history_records::{AsmDeltaState, AsmHistory};
+use cadmpeg_f3d_native::ids::native_stream;
+use cadmpeg_f3d_native::native::F3dNative;
+use cadmpeg_f3d_native::records::feature::combine::DesignCombineForm;
+use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 
 #[derive(Clone, Copy)]
 enum OneOrMany<T> {
@@ -577,7 +579,7 @@ fn created_body(history: &AsmHistory, state: i64, previous: Option<i64>) -> Opti
                     .map(|transition| transition.topology.bodies.inserted.clone()),
             )
         })
-        .collect::<crate::history_records::fast_map::FastMap<_, _>>();
+        .collect::<cadmpeg_f3d_native::history_records::fast_map::FastMap<_, _>>();
     match chain.outputs(&outputs)?.as_slice() {
         [slot] => Some(*slot),
         _ => None,
@@ -663,8 +665,8 @@ pub(super) fn combine_recipe_family_tool_slots(
     tool_record_indices: &[u32],
     previous_state_id: i64,
     target_body: i64,
-    operands: &[crate::records::topology::body_recipe::DesignBodyRecipeOperand],
-    recipes: &[crate::records::recipes::ConstructionRecipe],
+    operands: &[cadmpeg_f3d_native::records::topology::body_recipe::DesignBodyRecipeOperand],
+    recipes: &[cadmpeg_f3d_native::records::recipes::ConstructionRecipe],
 ) -> Option<Vec<i64>> {
     macro_rules! required {
         ($value:expr) => {
@@ -675,8 +677,8 @@ pub(super) fn combine_recipe_family_tool_slots(
         };
     }
     type FamilyKey<'a> = (
-        &'a crate::records::mesh::DesignRelaxedGuidText,
-        &'a crate::records::mesh::DesignRelaxedGuidText,
+        &'a cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText,
+        &'a cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText,
         u64,
         u32,
         &'a str,
@@ -694,10 +696,10 @@ pub(super) fn combine_recipe_family_tool_slots(
         }
     }
     let mut recipes_by_id =
-        HashMap::<&str, Option<&crate::records::recipes::ConstructionRecipe>>::new();
+        HashMap::<&str, Option<&cadmpeg_f3d_native::records::recipes::ConstructionRecipe>>::new();
     for recipe in recipes.iter().filter(|recipe| {
-        recipe.kind == crate::records::recipes::ConstructionRecipeKind::Body
-            && crate::ids::native_stream(&recipe.id) == Some(stream)
+        recipe.kind == cadmpeg_f3d_native::records::recipes::ConstructionRecipeKind::Body
+            && cadmpeg_f3d_native::ids::native_stream(&recipe.id) == Some(stream)
     }) {
         recipes_by_id
             .entry(recipe.id.as_str())
@@ -707,11 +709,11 @@ pub(super) fn combine_recipe_family_tool_slots(
     let mut families = BTreeMap::<FamilyKey<'_>, Vec<FamilyMember<'_>>>::new();
     for record_index in tool_record_indices {
         let mut matching = operands.iter().filter(|operand| {
-            crate::ids::native_stream(&operand.id) == Some(stream)
+            cadmpeg_f3d_native::ids::native_stream(&operand.id) == Some(stream)
                 && operand.scope_record_index == scope_record_index
                 && matches!(
                     operand.owner,
-                    crate::records::topology::body_recipe::DesignOperandOwner::ScopeReference { .. }
+                    cadmpeg_f3d_native::records::topology::body_recipe::DesignOperandOwner::ScopeReference { .. }
                 )
                 && operand.record_index() == *record_index
         });

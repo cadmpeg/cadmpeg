@@ -2,11 +2,15 @@
 
 use super::{face_at, group, noted_with, picks, referring, scope, state, unextended, Document};
 use crate::loss::F3dLossCode;
-use crate::records::feature::direct_face::{DesignShellOperation, DesignShellOutsideWall};
-use crate::records::feature::scope::{DesignFeatureKind, DesignScopePayloadMut};
-use crate::records::identity::ReferenceRun;
-use crate::records::topology::construction::{DesignGroupEntity, DesignGroupSelection};
-use crate::records::topology::extrude_selection::DesignOperandRole;
+use cadmpeg_f3d_native::records::feature::direct_face::{
+    DesignShellOperation, DesignShellOutsideWall,
+};
+use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignScopePayloadMut};
+use cadmpeg_f3d_native::records::identity::ReferenceRun;
+use cadmpeg_f3d_native::records::topology::construction::{
+    DesignGroupEntity, DesignGroupSelection,
+};
+use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::shared::OffsetJoin;

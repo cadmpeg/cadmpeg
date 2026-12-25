@@ -8,7 +8,7 @@ use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 const LOOP_UNION_TOLERANCE: f64 = 1.0e-7;
 
 fn circle_piece_losses(work: &ProfileGeometryWork) -> Vec<cadmpeg_ir::report::loss::LossNote> {
-    let feature = crate::ids::neutral_feature_id_parts("f3d:design", "Extrude", 1, 10);
+    let feature = cadmpeg_f3d_native::ids::neutral_feature_id_parts("f3d:design", "Extrude", 1, 10);
     let mut losses = work.losses();
     losses.extend(work.coincident_losses([0; 2], &format!("Feature {feature}")));
     losses

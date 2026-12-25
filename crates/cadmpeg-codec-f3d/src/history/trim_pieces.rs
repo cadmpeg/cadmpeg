@@ -2,16 +2,16 @@
 //! The faces that `SurfaceTrim` operations divide, and the numbers of their
 //! pieces.
 
-use crate::history_records::states::{histories_of_scope, scope_state_pair};
-use crate::history_records::{
+use cadmpeg_f3d_native::history_records::states::{histories_of_scope, scope_state_pair};
+use cadmpeg_f3d_native::history_records::{
     AsmHistoricalPersistentSubentityTag, AsmHistoricalTopology, AsmHistory,
 };
-use crate::ids::native_stream;
-use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
-use crate::records::feature::surface_ops::{
+use cadmpeg_f3d_native::ids::native_stream;
+use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use cadmpeg_f3d_native::records::feature::surface_ops::{
     DesignSurfaceTrimOperation, DesignSurfaceTrimPartition, DesignSurfaceTrimPiece,
 };
-use crate::records::topology::body_recipe::AsmHistoricalEntityKind;
+use cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind;
 use std::collections::{BTreeSet, HashMap};
 
 pub(super) struct TrimPieceJob {

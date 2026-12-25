@@ -10,13 +10,13 @@ use std::io::Cursor;
 use cadmpeg_ir::{Codec, DecodeOptions};
 
 use crate::loss::F3dLossCode;
-use crate::records::feature::extrude::opposed_normal::DesignExtrudeCapSide;
-use crate::records::feature::scope::DesignParameterScope;
 use crate::test_support::design_facts::{
     feature, operation, picks, rows, scalar, sole_operation, wire,
 };
 use crate::test_support::native_fixture::f3d_native;
 use crate::F3dCodec;
+use cadmpeg_f3d_native::records::feature::extrude::opposed_normal::DesignExtrudeCapSide;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 
 const SOURCE_VOLUME_TOLERANCE: f64 = 1e-3;
 

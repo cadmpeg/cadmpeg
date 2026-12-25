@@ -7,9 +7,9 @@ use crate::design::geometry::ProfileGeometryWork;
 use crate::design::profiles::PlanarProfileRef;
 use crate::design::sketch_curves::SketchCurveIndex;
 use crate::design::sketches::{Sketch, SketchEntity, SketchGeometry};
-use crate::ids::neutral_sketch_curve_id;
 use crate::record_ids::neutral_sketch_id;
-use crate::records::topology::sketch_profile::{
+use cadmpeg_f3d_native::ids::neutral_sketch_curve_id;
+use cadmpeg_f3d_native::records::topology::sketch_profile::{
     DesignSketchProfileOperand, DesignSketchProfileOperandDraft, DesignSketchProfileRegion,
     DesignSketchProfileRegionSelection,
 };
@@ -37,8 +37,9 @@ impl Default for Later {
 }
 
 fn operand(rings: &[&[u32]]) -> DesignSketchProfileOperand {
-    let tag =
-        |text: &str| crate::records::references::DesignClassTag::try_from(text.to_owned()).unwrap();
+    let tag = |text: &str| {
+        cadmpeg_f3d_native::records::references::DesignClassTag::try_from(text.to_owned()).unwrap()
+    };
     DesignSketchProfileOperand::try_new(DesignSketchProfileOperandDraft {
         sketch_absent: false,
         text_record_index: None,
@@ -47,7 +48,7 @@ fn operand(rings: &[&[u32]]) -> DesignSketchProfileOperand {
         record_index: 10,
         byte_offset: 0,
         class_tag: tag("300"),
-        asset_id: crate::records::mesh::DesignRelaxedGuidText::try_from(
+        asset_id: cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText::try_from(
             "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d".to_owned(),
         )
         .unwrap(),

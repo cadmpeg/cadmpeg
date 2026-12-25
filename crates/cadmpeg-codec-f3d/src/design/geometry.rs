@@ -2,23 +2,23 @@
 //! Sketch-arrangement and profile-containment computational geometry.
 
 use crate::design::sketches::{neutral_curve, SketchEntityUse, SketchGeometry};
-use crate::history_records::sole_relation_members;
 use cadmpeg_core::convert::{f64_from_index, truncate_f64_to_usize};
 use cadmpeg_core::decode::index_from_u32;
+use cadmpeg_f3d_native::history_records::sole_relation_members;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 
 use crate::design::trimmed_regions::TrimmedRegions;
-use crate::history_records::face_points::FacePoints;
-use crate::history_records::fast_map::FastMap;
 use crate::loss::F3dLossCode;
-use crate::records::{
-    sketch_relations::SketchRelationOperand,
-    topology::extrude_selection::DesignExtrudeSelectionMember,
-};
 use cadmpeg_core::decode::AtomicWorkPool;
 use cadmpeg_core::decode::{DecodeContext, WorkBudget};
 use cadmpeg_core::matching;
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::history_records::face_points::FacePoints;
+use cadmpeg_f3d_native::history_records::fast_map::FastMap;
+use cadmpeg_f3d_native::records::{
+    sketch_relations::SketchRelationOperand,
+    topology::extrude_selection::DesignExtrudeSelectionMember,
+};
 use cadmpeg_ir::design::regions::chains::{bounds_area, chains, Chain};
 use cadmpeg_ir::design::regions::linear_form::{LinearForm, Side};
 use cadmpeg_ir::design::regions::nesting::Nesting;
@@ -3760,7 +3760,7 @@ fn sketch_arrangement_faces_with_nodes(
     use crate::design::profiles::SketchProfileBoundaryUse;
 
     let intersection_count = nodes.points().len();
-    let mut endpoint_nodes = crate::history_records::fast_map::FastSet::default();
+    let mut endpoint_nodes = cadmpeg_f3d_native::history_records::fast_map::FastSet::default();
     let mut pending = Vec::<(SketchProfileBoundaryUse, usize)>::new();
     let mut circles = Vec::new();
     let mut closed_nurbs = Vec::new();
@@ -5282,7 +5282,7 @@ fn arrangement_cycle_work(edge_count: usize, node_count: usize) -> Option<usize>
 fn interior_crossing_nodes(
     edges: &[SketchArrangementEdge],
     intersection_count: usize,
-    endpoints: &crate::history_records::fast_map::FastSet<usize>,
+    endpoints: &cadmpeg_f3d_native::history_records::fast_map::FastSet<usize>,
     entities: &[crate::design::sketches::SketchEntity],
 ) -> HashSet<usize> {
     let mut incident = FastMap::<usize, Vec<&SketchArrangementEdge>>::default();
@@ -7400,9 +7400,9 @@ fn arcs_intersect(
 
 pub(super) fn historical_member_points_in_state(
     member: &DesignExtrudeSelectionMember,
-    topology: &crate::history_records::AsmHistoricalTopology,
+    topology: &cadmpeg_f3d_native::history_records::AsmHistoricalTopology,
 ) -> Option<Vec<Point3>> {
-    use crate::records::topology::body_recipe::AsmHistoricalEntityKind;
+    use cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind;
 
     let (kind, entity_ref) = match &member.historical {
         Some(binding) => (binding.kind, binding.entity_ref),
@@ -7425,11 +7425,11 @@ pub(super) fn historical_member_points_in_state(
 }
 
 fn historical_entity_positions(
-    kind: crate::records::topology::body_recipe::AsmHistoricalEntityKind,
+    kind: cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind,
     local_id: i64,
-    topology: &crate::history_records::AsmHistoricalTopology,
+    topology: &cadmpeg_f3d_native::history_records::AsmHistoricalTopology,
 ) -> Option<Vec<Point3>> {
-    use crate::records::topology::body_recipe::AsmHistoricalEntityKind;
+    use cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind;
 
     let mut positions = Vec::new();
     let mut edge_refs = Vec::new();
@@ -7548,11 +7548,11 @@ fn historical_entity_positions(
 }
 
 fn historical_owned_faces(
-    kind: crate::records::topology::body_recipe::AsmHistoricalEntityKind,
+    kind: cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind,
     local_id: i64,
-    topology: &crate::history_records::AsmHistoricalTopology,
+    topology: &cadmpeg_f3d_native::history_records::AsmHistoricalTopology,
 ) -> Option<Vec<i64>> {
-    use crate::records::topology::body_recipe::AsmHistoricalEntityKind;
+    use cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind;
 
     let mut faces = Vec::new();
     match kind {
@@ -7589,7 +7589,7 @@ fn historical_owned_faces(
 
 fn append_historical_shell_faces(
     shell: i64,
-    topology: &crate::history_records::AsmHistoricalTopology,
+    topology: &cadmpeg_f3d_native::history_records::AsmHistoricalTopology,
     faces: &mut Vec<i64>,
 ) -> bool {
     let Some(members) = sole_relation_members(&topology.shell_faces, shell) else {
@@ -7602,7 +7602,7 @@ fn append_historical_shell_faces(
 }
 
 fn historical_vertex_positions(
-    topology: &crate::history_records::AsmHistoricalTopology,
+    topology: &cadmpeg_f3d_native::history_records::AsmHistoricalTopology,
     vertex_ref: i64,
 ) -> impl Iterator<Item = Point3> + '_ {
     topology

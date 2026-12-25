@@ -7,11 +7,11 @@ use crate::design::feature_project::thread_companions;
 
 use crate::design::decode::scopes::position::has_no_references;
 use crate::design::design_feature_family;
-use crate::ids;
-use crate::ids::native_stream;
-use crate::records::entity_header::DesignFeatureTimeline;
-use crate::records::feature::scope::DesignParameterScope;
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::ids;
+use cadmpeg_f3d_native::ids::native_stream;
+use cadmpeg_f3d_native::records::entity_header::DesignFeatureTimeline;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 #[derive(Clone, Default)]
@@ -130,7 +130,7 @@ pub(crate) fn authored_scope_ordinals_for_stream<'a>(
     for scope in scopes {
         let Some(target_record_index) = scope
             .assembly_alignment()
-            .and_then(crate::records::feature::assembly::DesignAssemblyAlignment::joint_origin_scope_record_index)
+            .and_then(cadmpeg_f3d_native::records::feature::assembly::DesignAssemblyAlignment::joint_origin_scope_record_index)
         else {
             continue;
         };
@@ -139,8 +139,9 @@ pub(crate) fn authored_scope_ordinals_for_stream<'a>(
                 "Design assembly datum envelope has no JointOrigin target".into(),
             ));
         };
-        if scope.kind() != crate::records::feature::scope::DesignFeatureKind::Assemble
-            || target.kind() != crate::records::feature::scope::DesignFeatureKind::JointOrigin
+        if scope.kind() != cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Assemble
+            || target.kind()
+                != cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::JointOrigin
             || target.joint_origin_transform().is_none()
         {
             return Err(CodecError::Malformed(
@@ -247,7 +248,7 @@ pub(crate) fn authored_scope_ordinals_for_stream<'a>(
     }
     for scope in scopes {
         let Some(owner) = scope.base_feature_construction().and_then(
-            crate::records::feature::base_feature::DesignBaseFeatureConstruction::timeline_owner,
+            cadmpeg_f3d_native::records::feature::base_feature::DesignBaseFeatureConstruction::timeline_owner,
         ) else {
             continue;
         };
@@ -258,7 +259,7 @@ pub(crate) fn authored_scope_ordinals_for_stream<'a>(
             let _ = out.insert((stream, scope.record_index), ordinal);
         }
     }
-    crate::records::feature::derived_base::take_owner_positions(
+    cadmpeg_f3d_native::records::feature::derived_base::take_owner_positions(
         stream,
         scopes,
         &item_ordinals,
@@ -267,7 +268,7 @@ pub(crate) fn authored_scope_ordinals_for_stream<'a>(
     for scope in scopes {
         let Some(target_record_index) = scope
             .assembly_alignment()
-            .and_then(crate::records::feature::assembly::DesignAssemblyAlignment::joint_origin_scope_record_index)
+            .and_then(cadmpeg_f3d_native::records::feature::assembly::DesignAssemblyAlignment::joint_origin_scope_record_index)
         else {
             continue;
         };

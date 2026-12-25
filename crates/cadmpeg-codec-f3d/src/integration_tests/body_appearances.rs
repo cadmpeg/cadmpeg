@@ -6,7 +6,6 @@ use cadmpeg_ir::appearance::AppearanceTarget;
 use cadmpeg_test_support::EditableDecodeResult;
 
 use super::decode;
-use crate::records::presentation::{APPEARANCE_LIBRARY_ID, PHYSICAL_MATERIAL_LIBRARY_ID};
 use crate::test_support::appearance_fixture::{
     f3d_with_appearance_record_and_assets, f3d_with_body_entry, f3d_with_body_visual,
     f3d_with_body_visual_and_assets, f3d_with_painted_face, FaceEntry, BODY_VISUAL,
@@ -14,6 +13,9 @@ use crate::test_support::appearance_fixture::{
 };
 use crate::test_support::push_reference_u64;
 use crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh;
+use cadmpeg_f3d_native::records::presentation::{
+    APPEARANCE_LIBRARY_ID, PHYSICAL_MATERIAL_LIBRARY_ID,
+};
 
 const OTHER_VISUAL: &str = "00000000-2222-3333-4444-555555555555";
 const ASSUMED: &str = "material.body-presentation-version-assumed";

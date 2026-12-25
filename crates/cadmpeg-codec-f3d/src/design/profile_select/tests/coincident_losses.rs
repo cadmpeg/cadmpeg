@@ -13,19 +13,19 @@ use crate::design::revolutions::Revolution;
 use crate::design::sketches::{Sketch, SketchEntity, SketchGeometry};
 use crate::loss::F3dLossCode;
 use crate::record_ids::{neutral_feature_id, neutral_sketch_id};
-use crate::records::feature::scope::{DesignParameterScope, DesignScopePayload};
-use crate::records::identity::{DesignEntityId, Located};
-use crate::records::sketch_geometry::SketchCurveIdentity;
-use crate::records::sketch_placement::DesignSketchPlacement;
-use crate::records::topology::construction::{
-    DesignConstructionOperandGroup, DesignConstructionOperandRole,
-};
-use crate::records::topology::entity_selection::DesignProfileCurveSelection;
-use crate::records::topology::extrude_selection::DesignOperandRole;
 use crate::test_support::multiple_profiles::fixture_with_member_ring;
 use crate::test_support::stream_sketch_curve;
 use crate::test_support::zip_fixture::with_scan;
 use cadmpeg_core::container::ContainerRole;
+use cadmpeg_f3d_native::records::feature::scope::{DesignParameterScope, DesignScopePayload};
+use cadmpeg_f3d_native::records::identity::{DesignEntityId, Located};
+use cadmpeg_f3d_native::records::sketch_geometry::SketchCurveIdentity;
+use cadmpeg_f3d_native::records::sketch_placement::DesignSketchPlacement;
+use cadmpeg_f3d_native::records::topology::construction::{
+    DesignConstructionOperandGroup, DesignConstructionOperandRole,
+};
+use cadmpeg_f3d_native::records::topology::entity_selection::DesignProfileCurveSelection;
+use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::{Angle, Length};
 
@@ -55,7 +55,7 @@ fn sketch_of(
             curve.id = format!("{STREAM}:curve-{primary}");
             curve.owner_reference = Some(OWNER);
             let entity = SketchEntity::new(
-                crate::ids::neutral_sketch_curve_id(&id, u64::from(primary), 0),
+                cadmpeg_f3d_native::ids::neutral_sketch_curve_id(&id, u64::from(primary), 0),
                 id.clone(),
                 shape,
             );
