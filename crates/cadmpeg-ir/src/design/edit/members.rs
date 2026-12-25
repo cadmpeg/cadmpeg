@@ -11,7 +11,7 @@ use serde_json::Value as Json;
 
 use super::history::{currents, Graph, History};
 use super::{malformed, EditError};
-use crate::design::container::{Container, Folder};
+use crate::design::container::Container;
 use crate::design::feature::FeatureOperation;
 use crate::design::ids::ContainerId;
 use crate::design::parameter::ParameterOwner;
@@ -199,9 +199,8 @@ impl CadIr {
                         index,
                     });
                 }
-                let at = u32::try_from(index).map_err(malformed)?;
                 for folder in folders.iter_mut() {
-                    shift_for_insert(folder, at)?;
+                    folder.insert_member(index);
                 }
                 members.insert(index, member.clone());
             }
@@ -233,36 +232,5 @@ impl CadIr {
         let features = self.features_after_edit(&history, &member)?;
         self.mark_states_stale(&history, &features);
         Ok(())
-    }
-}
-
-fn shift_for_insert(folder: &mut Folder, at: u32) -> Result<(), EditError> {
-    let next = |value: u32| {
-        value
-            .checked_add(1)
-            .ok_or_else(|| malformed("a folder index overflows"))
-    };
-    if folder.first >= at {
-        folder.first = next(folder.first)?;
-        folder.last = next(folder.last)?;
-    } else if folder.last >= at {
-        folder.last = next(folder.last)?;
-    }
-    Ok(())
-}
-
-pub(super) fn shift_for_remove(folder: &mut Folder, at: u32) -> bool {
-    if folder.first > at {
-        folder.first -= 1;
-        folder.last -= 1;
-        true
-    } else if folder.last >= at {
-        if folder.first == folder.last {
-            return false;
-        }
-        folder.last -= 1;
-        true
-    } else {
-        true
     }
 }

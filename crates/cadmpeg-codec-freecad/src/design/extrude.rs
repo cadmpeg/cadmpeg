@@ -430,8 +430,12 @@ fn pad(
             source: ReadDirectionSource::Edge(links.selection(reference_axis)),
         }
     } else {
+        let uses_part_2d_object = super::profile_target(properties)
+            .and_then(|(_, target)| links.kinds.get(target).copied())
+            .is_some_and(|kind| matches!(kind, "Part::Part2DObject" | "Part::Part2DObjectPython"));
         let normal = match profile.whole() {
             ReadProfile::Sketch(_) | ReadProfile::Native(_) => *profile_normal,
+            ReadProfile::Feature(_) if uses_part_2d_object => *profile_normal,
             ReadProfile::Feature(_) | ReadProfile::Unresolved(_) | ReadProfile::Elements { .. } => {
                 return Ok(None)
             }

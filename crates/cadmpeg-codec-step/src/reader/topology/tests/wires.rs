@@ -95,6 +95,78 @@ fn shell_wire_edge_applies_edge_and_occurrence_sense() {
     );
 }
 
+/// A wire edge has no sense of its own: its ends follow its curve, so a use
+/// against the curve does not name the other part of a circle.
+#[test]
+fn a_reversed_use_in_a_wire_shell_keeps_the_arc_of_the_edge() {
+    let mut source = include_str!("../../../../tests/fixtures/ap214_sheet.p21")
+        .replace("#17=LINE('',#4,#14);", "#17=CIRCLE('',#27,10.);")
+        .replace(
+            "#31=SHELL_BASED_SURFACE_MODEL('',(#33));",
+            "#31=SHELL_BASED_WIREFRAME_MODEL('',(#33));",
+        )
+        .replace(
+            "#33=ORIENTED_OPEN_SHELL('',*,#30,.F.);",
+            "#33=WIRE_SHELL('',(#25));",
+        )
+        .replace("(#22,#23,#24)", "(#24,#23,#22)");
+    for (use_, edge) in [(22, 19), (23, 20), (24, 21)] {
+        source = source.replace(
+            &format!("#{use_}=ORIENTED_EDGE('',*,*,#{edge},.T.);"),
+            &format!("#{use_}=ORIENTED_EDGE('',*,*,#{edge},.F.);"),
+        );
+    }
+    let decoded = decode_source(source);
+
+    let arc = (decoded.ir().geometry.edges.iter())
+        .find(|edge| edge.id.as_str().contains("#20-wire"))
+        .expect("the arc");
+    let ends = arc.ends.as_ref().expect("two ends");
+    assert!(ends.start.as_str().contains("#7-"), "{ends:?}");
+    assert!(ends.end.as_str().contains("#8-"), "{ends:?}");
+    let [start, end] = arc.param_range().expect("a range").get();
+    assert!((end - start - std::f64::consts::FRAC_PI_2).abs() < 1.0e-12);
+    assert_valid(decoded.ir());
+}
+
+/// An oriented edge that an edge set lists, also one of an oriented edge, turns
+/// the direction of the edge and not that of its curve.
+#[test]
+fn a_reversed_use_in_an_edge_set_keeps_the_arc_of_the_edge() {
+    let source = include_str!("../../../../tests/fixtures/ap214_sheet.p21")
+        .replace("#17=LINE('',#4,#14);", "#17=CIRCLE('',#27,10.);")
+        .replace(
+            "#31=SHELL_BASED_SURFACE_MODEL('',(#33));",
+            "#31=EDGE_BASED_WIREFRAME_MODEL('',(#70));",
+        );
+    for (members, listed) in [
+        ("#71=ORIENTED_EDGE('',*,*,#20,.F.);", 71),
+        (
+            "#71=ORIENTED_EDGE('',*,*,#20,.F.);\n#72=ORIENTED_EDGE('',*,*,#71,.T.);",
+            72,
+        ),
+        (
+            "#71=ORIENTED_EDGE('',*,*,#20,.F.);\n#72=ORIENTED_EDGE('',*,*,#71,.F.);",
+            72,
+        ),
+    ] {
+        let decoded = decode_source(source.replace(
+            "#33=ORIENTED_OPEN_SHELL('',*,#30,.F.);",
+            &format!("#70=CONNECTED_EDGE_SET('',(#{listed}));\n{members}"),
+        ));
+
+        let [arc] = &decoded.ir().geometry.edges[..] else {
+            panic!("one edge: {:?}", decoded.ir().geometry.edges);
+        };
+        let ends = arc.ends.as_ref().expect("two ends");
+        assert!(ends.start.as_str().contains("#7-"), "{members}: {ends:?}");
+        assert!(ends.end.as_str().contains("#8-"), "{members}: {ends:?}");
+        let [start, end] = arc.param_range().expect("a range").get();
+        assert!((end - start - std::f64::consts::FRAC_PI_2).abs() < 1.0e-12);
+        assert_valid(decoded.ir());
+    }
+}
+
 #[test]
 fn disconnected_edge_loop_is_not_committed() {
     let source = include_str!("../../../../tests/fixtures/ap214_sheet.p21").replace(
@@ -385,14 +457,14 @@ fn connected_edge_set_resolves_direct_oriented_and_seam_members() {
         .unwrap()
         .start
         .as_str()
-        .contains("vertex#7"));
+        .contains("vertex#6"));
     assert!(reversed
         .ends
         .as_ref()
         .unwrap()
         .end
         .as_str()
-        .contains("vertex#6"));
+        .contains("vertex#7"));
     assert_valid(decoded.ir());
 }
 

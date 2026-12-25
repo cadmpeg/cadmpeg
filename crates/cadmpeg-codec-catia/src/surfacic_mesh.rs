@@ -478,10 +478,10 @@ fn displays(body: &BodyId, faces: &[&Face]) -> Meshed {
 }
 
 fn faces_by_body<'a>(ir: &'a CadIr, faces: &[&Face]) -> Option<Vec<(&'a BodyId, Vec<usize>)>> {
-    let topology = TopologyIndex::new(ir);
+    let owners = ir.geometry.body_owners();
     let mut bodies: Vec<(&BodyId, Vec<usize>)> = Vec::new();
     for (index, face) in faces.iter().enumerate() {
-        let owner = topology.body(face)?;
+        let owner = owners.of_face(face)?;
         match bodies.iter_mut().find(|(body, _)| *body == owner) {
             Some((_, members)) => members.push(index),
             None => bodies.push((owner, vec![index])),

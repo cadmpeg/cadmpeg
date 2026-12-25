@@ -378,21 +378,6 @@ fn unit_detail<'a>(
     let unit = payload.u32()?;
     let meters_per_unit = payload.f64()?;
     let custom_name = utf16_retained(ctx, &mut payload, "Rhino instance unit name")?;
-    let standard_scale = if unit == 0 {
-        Some(1.0)
-    } else {
-        i32::try_from(unit)
-            .ok()
-            .and_then(crate::settings::standard_scale)
-            .map(|scale| scale / 1000.0)
-    };
-    if unit != 11
-        && (!custom_name.is_empty() || standard_scale.is_some_and(|scale| scale != meters_per_unit))
-    {
-        warnings.push_coded(RhinoLossCode::RedundantFieldRepaired, format_args!(
-            "redundant instance unit detail contradicts unit {unit}; meters-per-unit {meters_per_unit} and custom name {custom_name:?} retained"
-        ));
-    }
     payload.skip_remaining()?;
     UnitDetail::new(unit, meters_per_unit, custom_name)
         .map_err(|message| FramingError::structural(payload.position(), message))

@@ -7,9 +7,7 @@ use std::num::NonZeroU32;
 
 use cadmpeg_core::text::NonBlankString;
 
-use crate::design::construction::{
-    kinds, AxisValue, Construction, ConstructionKind, FrameAxis, FrameValue,
-};
+use crate::design::construction::{kinds, AxisValue, Construction, ConstructionKind, FrameAxis};
 use crate::design::dimension::{Dimension, ParamRef, ParameterRef, RefTarget};
 use crate::design::expr::{AddOp, Expression, ExpressionDialect, ExpressionToken, Neutral, Node};
 use crate::design::ids::{FeatureId, ParameterId};
@@ -19,16 +17,13 @@ use crate::design::ids::{
 };
 use crate::design::names::{NameKind, NativeName, NativeNameValue, TopoName};
 use crate::design::ops::shared::RadialDimension;
-use crate::design::ops::sketch::BoundedCurve;
 use crate::design::options::Hand;
 use crate::design::selection::{
     Anchor, MemberOrder, Members, PickTarget, Picked, Picks, Selection,
 };
 use crate::design::units::{AngularSpeed, Duration, Feed, UnitSymbol};
-use crate::geometry::analytic::LineCurve;
-use crate::geometry::InlineCurve;
-use crate::math::{Point3, Vector3};
-use crate::process::cycle::{Cycle, CycleKind, CycleReturn, PlaneAxis, ProbeTarget};
+use crate::math::Point3;
+use crate::process::cycle::{Cycle, CycleKind, CycleReturn};
 use crate::process::feature::{MachiningFeature, MachiningFeatureClass};
 use crate::process::groups::{GroupKind, ProcessGroup};
 use crate::process::limits::{
@@ -37,19 +32,18 @@ use crate::process::limits::{
 };
 use crate::process::operation::{
     GeometryCombine, GeometryRole, GeometrySource, MillingClass, ModifierKind, Operation,
-    OperationClass, OperationKind, Phase, ProcessGeometry, ProfileCurve, ToolAxisControl, Tooling,
+    OperationClass, OperationKind, Phase, ProcessGeometry, ToolAxisControl, Tooling,
 };
 use crate::process::settings::{
-    CycleSettings, HoleDepth, Lead, LeadAlong, LeadAngleFrom, Leads, LineTurn, Linking,
-    PassClearance, PlungeKind, PlungeStrategy, ProbeAt, RetractPolicy,
+    CycleSettings, HoleDepth, Lead, Leads, LineTurn, Linking, PassClearance, PlungeKind,
+    PlungeStrategy, ProbeAt, RetractPolicy,
 };
 use crate::process::setup::{
     AxisClass, FunctionStep, JobKind, NcFunction, Program, ProgramOutput, ProgramStep, Setup, Step,
     WorkOffset, WorkpieceSetup,
 };
 use crate::process::stock::{
-    AxisSpec, BoxAlignment, BoxOffsets, BoxPoint, BoxSide, CylinderOffsets, StockPlacement,
-    StockRule, StockShape, Wcs, WcsOrientation, WcsOrigin,
+    BoxOffsets, BoxPoint, BoxSide, StockRule, Wcs, WcsOrientation, WcsOrigin,
 };
 use crate::process::technology::{
     ChamferCut, Compensation, Coolant, CornerMode, CutMode, FeedRate, FeedRole, FinishingSteps,
@@ -63,7 +57,6 @@ use crate::process::tool::{
 use crate::process::toolpath::{Heater, Motion, MotionClass, MotionValue, MovementClass};
 use crate::process::{Choice, ProcessConstruction, ProcessDimension, WorkpieceSelection};
 use crate::scalar::{Angle, FiniteReal, Fraction, Length};
-use crate::topology::IncreasingParameterInterval;
 use crate::transform::Transform;
 use crate::units::FinitePoint3;
 use crate::units::UnitVector3;
@@ -271,15 +264,6 @@ pub(super) fn process_constructions<K: ConstructionKind>(
     ]
 }
 
-pub(super) fn frame_value() -> FrameValue {
-    FrameValue {
-        origin: point(1.0, 2.0, 3.0),
-        x_axis: UnitVector3::X_AXIS,
-        y_axis: UnitVector3::Y_AXIS,
-        z_axis: UnitVector3::Z_AXIS,
-    }
-}
-
 pub(super) fn axis_value() -> AxisValue {
     AxisValue {
         origin: point(0.0, 0.0, 0.0),
@@ -287,20 +271,8 @@ pub(super) fn axis_value() -> AxisValue {
     }
 }
 
-pub(super) fn point_constructions() -> Vec<ProcessConstruction<kinds::Point>> {
-    process_constructions(point(1.0, 2.0, 3.0))
-}
-
-pub(super) fn direction_construction() -> ProcessConstruction<kinds::Direction> {
-    process_constructions(UnitVector3::X_AXIS).remove(0)
-}
-
 pub(super) fn axis_construction() -> ProcessConstruction<kinds::Axis> {
     process_constructions(axis_value()).remove(0)
-}
-
-pub(super) fn frame_construction() -> ProcessConstruction<kinds::Frame> {
-    process_constructions(frame_value()).remove(0)
 }
 
 pub(super) fn process_expressions() -> Vec<Expression<ParamRef>> {
@@ -321,10 +293,6 @@ pub(super) fn process_expressions() -> Vec<Expression<ParamRef>> {
     ]
 }
 
-pub(super) fn work_offsets() -> Vec<WorkOffset> {
-    vec![WorkOffset::Default, WorkOffset::Number(count(54))]
-}
-
 pub(super) fn function_steps() -> Vec<FunctionStep> {
     vec![
         FunctionStep {
@@ -342,17 +310,6 @@ pub(super) fn function_steps() -> Vec<FunctionStep> {
             suppressed: Some(Dimension::Negated(ParamRef::Process(parameter(1)))),
             native_ref: None,
         },
-    ]
-}
-
-pub(super) fn nc_functions() -> Vec<NcFunction> {
-    vec![
-        NcFunction::Stop,
-        NcFunction::OptionalStop,
-        NcFunction::Message("check part".to_owned()),
-        NcFunction::WorkOffset(WorkOffset::Number(count(2))),
-        NcFunction::Code("M8".to_owned()),
-        NcFunction::Native(text("f3d:pass-through")),
     ]
 }
 
@@ -436,130 +393,12 @@ pub(super) fn box_offsets() -> BoxOffsets {
     }
 }
 
-pub(super) fn cylinder_offsets() -> Vec<CylinderOffsets> {
-    vec![
-        CylinderOffsets {
-            axis: Some(axis_construction()),
-            radial: Some(lit(length(1.0))),
-            front: Some(lit(length(0.5))),
-            back: Some(lengths().remove(1)),
-        },
-        CylinderOffsets {
-            axis: None,
-            radial: None,
-            front: None,
-            back: None,
-        },
-    ]
-}
-
-pub(super) fn stock_shapes() -> Vec<StockShape> {
-    vec![
-        StockShape::Box {
-            size: [
-                Some(lit(length(100.0))),
-                Some(lit(length(50.0))),
-                Some(lengths().remove(1)),
-            ],
-        },
-        StockShape::Cylinder {
-            diameter: Some(lit(length(40.0))),
-            length: Some(lit(length(80.0))),
-        },
-        StockShape::Tube {
-            outer: Some(lit(length(40.0))),
-            inner: Some(lit(length(20.0))),
-            length: Some(lengths().remove(2)),
-        },
-    ]
-}
-
-pub(super) fn box_alignments() -> Vec<BoxAlignment> {
-    vec![
-        BoxAlignment {
-            side: Some(BoxSide::Center),
-            offset: Some(lit(length(1.5))),
-        },
-        BoxAlignment {
-            side: None,
-            offset: None,
-        },
-    ]
-}
-
-pub(super) fn stock_placements() -> Vec<StockPlacement> {
-    let [aligned, open] = <[BoxAlignment; 2]>::try_from(box_alignments()).unwrap();
-    vec![
-        StockPlacement::Aligned([aligned.clone(), open, aligned]),
-        StockPlacement::Transform(Transform::identity()),
-    ]
-}
-
-pub(super) fn stock_rules() -> Vec<StockRule> {
-    vec![
-        StockRule::Relative(box_offsets()),
-        StockRule::RelativeCylinder(cylinder_offsets().remove(0)),
-        StockRule::Fixed {
-            shape: stock_shapes().remove(0),
-            placement: stock_placements().remove(0),
-        },
-        StockRule::Solid {
-            selection: selection(),
-            placement: None,
-        },
-        StockRule::Solid {
-            selection: selection(),
-            placement: Some(Transform::identity()),
-        },
-        StockRule::PreviousSetup(setup_id(1)),
-        StockRule::Native(text("f3d:from-mesh")),
-    ]
-}
-
 pub(super) fn box_point() -> BoxPoint {
     BoxPoint {
         x: BoxSide::Low,
         y: BoxSide::Center,
         z: BoxSide::High,
     }
-}
-
-pub(super) fn axis_specs() -> Vec<AxisSpec> {
-    vec![
-        AxisSpec {
-            axis: FrameAxis::Z,
-            direction: direction_construction(),
-        },
-        AxisSpec {
-            axis: FrameAxis::X,
-            direction: process_constructions(UnitVector3::Y_AXIS).remove(1),
-        },
-    ]
-}
-
-pub(super) fn wcs_orientations() -> Vec<WcsOrientation> {
-    let [primary, secondary] = <[AxisSpec; 2]>::try_from(axis_specs()).unwrap();
-    vec![
-        WcsOrientation::Model,
-        WcsOrientation::Axes {
-            primary: Box::new(primary),
-            secondary: Box::new(secondary),
-            flips: [Some(lit(true)), None, Some(dims(false).remove(2))],
-        },
-        WcsOrientation::Frame(frame_construction()),
-        WcsOrientation::Native(text("f3d:view")),
-    ]
-}
-
-pub(super) fn wcs_origins() -> Vec<WcsOrigin> {
-    vec![
-        WcsOrigin::ModelOrigin,
-        WcsOrigin::FrameOrigin,
-        WcsOrigin::StockPoint(box_point()),
-        WcsOrigin::ModelPoint(box_point()),
-        WcsOrigin::Point(point_constructions().remove(0)),
-        WcsOrigin::Native(text("f3d:selected-point")),
-    ]
 }
 
 pub(super) fn wcses() -> Vec<Wcs> {
@@ -641,46 +480,6 @@ pub(super) fn tool_axis_controls() -> Vec<ToolAxisControl> {
     ]
 }
 
-pub(super) fn profile_curves() -> Vec<ProfileCurve> {
-    let line = InlineCurve::Line(
-        LineCurve::try_new(Point3::new(0.0, 0.0, 0.0), Vector3::new(1.0, 0.0, 0.0)).unwrap(),
-    );
-    vec![
-        ProfileCurve {
-            geometry: Some(BoundedCurve {
-                carrier: line.clone(),
-                range: IncreasingParameterInterval::new([0.0, 2.5]),
-            }),
-            source: Some(selection()),
-        },
-        ProfileCurve {
-            geometry: Some(BoundedCurve {
-                carrier: line,
-                range: IncreasingParameterInterval::new([-1.0, 1.0]),
-            }),
-            source: None,
-        },
-        ProfileCurve {
-            geometry: None,
-            source: Some(selection()),
-        },
-    ]
-}
-
-pub(super) fn geometry_sources() -> Vec<GeometrySource> {
-    vec![
-        GeometrySource::Selection(workpiece_selections()),
-        GeometrySource::Points(point_constructions()),
-        GeometrySource::Direction(direction_construction()),
-        GeometrySource::Axis(axis_construction()),
-        GeometrySource::Profile(crate::process::operation::ProfileGeometry {
-            workpiece: Some(0),
-            plane: construction(Some(frame_value())),
-            curves: profile_curves(),
-        }),
-    ]
-}
-
 pub(super) fn process_geometries() -> Vec<ProcessGeometry> {
     vec![
         ProcessGeometry {
@@ -708,21 +507,6 @@ pub(super) fn heights() -> Vec<Height> {
             from: None,
             offset: None,
         },
-    ]
-}
-
-pub(super) fn radius_froms() -> Vec<RadiusFrom> {
-    vec![
-        RadiusFrom::StockOuter,
-        RadiusFrom::StockInner,
-        RadiusFrom::SelectionMin(text("turning")),
-        RadiusFrom::SelectionMax(text("turning")),
-        RadiusFrom::Positions {
-            slot: text("limits"),
-            side: constant(AxialRole::Front),
-        },
-        RadiusFrom::Limit(RadiusRole::Outer),
-        RadiusFrom::Native(text("f3d:tool-radius")),
     ]
 }
 
@@ -781,23 +565,6 @@ pub(super) fn leads() -> Vec<Lead> {
             line_turn: None,
             from_axis: None,
             helical: None,
-        },
-    ]
-}
-
-pub(super) fn line_turns() -> Vec<LineTurn> {
-    vec![
-        LineTurn::Tangent,
-        LineTurn::Perpendicular,
-        LineTurn::Angle {
-            angle: Some(lit(angle(0.5))),
-            from: Some(constant(LeadAngleFrom::SpindleAxis)),
-            along: Some(LeadAlong::Backward),
-        },
-        LineTurn::Angle {
-            angle: Some(dims(angle(0.5)).remove(1)),
-            from: None,
-            along: None,
         },
     ]
 }
@@ -895,42 +662,11 @@ pub(super) fn cycle_settings() -> Vec<CycleSettings> {
     ]
 }
 
-pub(super) fn feed_rates() -> Vec<FeedRate> {
-    vec![
-        FeedRate::PerTime(lit(feed(16.6))),
-        FeedRate::PerRevolution(lit(length(0.1))),
-        FeedRate::PerTooth(lengths().remove(1)),
-    ]
-}
-
-pub(super) fn spindles() -> Vec<Spindle> {
-    vec![
-        Spindle::Rotation(lit(speed(1047.2))),
-        Spindle::SurfaceSpeed {
-            speed: lit(feed(3000.0)),
-            limit: Some(lit(speed(400.0))),
-        },
-        Spindle::SurfaceSpeed {
-            speed: dims(feed(3000.0)).remove(1),
-            limit: None,
-        },
-    ]
-}
-
 pub(super) fn finishing_steps() -> FinishingSteps {
     FinishingSteps {
         count: Some(lit(2)),
         step: Some(lit(length(0.25))),
     }
-}
-
-pub(super) fn tab_placements() -> Vec<TabPlacement> {
-    vec![
-        TabPlacement::PerContour(lit(4)),
-        TabPlacement::AtPoints(point_constructions()),
-        TabPlacement::Spacing(lit(length(50.0))),
-        TabPlacement::Native(text("f3d:by-distance")),
-    ]
 }
 
 pub(super) fn tabs() -> Tabs {
@@ -947,10 +683,6 @@ pub(super) fn chamfer_cut() -> ChamferCut {
         width: Some(lit(length(0.5))),
         tip_offset: Some(lit(length(0.2))),
     }
-}
-
-pub(super) fn technologies() -> Vec<Technology> {
-    vec![full_technology(), crate::test_support::empty_technology()]
 }
 
 pub(super) fn full_technology() -> Technology {
@@ -1306,87 +1038,6 @@ pub(super) fn process_groups() -> Vec<ProcessGroup> {
             name: None,
             parent: None,
         },
-    ]
-}
-
-pub(super) fn motion_values() -> Vec<MotionValue> {
-    vec![
-        MotionValue::Integer(-1),
-        MotionValue::Real(real(0.25)),
-        MotionValue::Text("contour".to_owned()),
-        MotionValue::Point(point(1.0, 2.0, 3.0)),
-    ]
-}
-
-pub(super) fn probe_targets() -> Vec<ProbeTarget> {
-    vec![
-        ProbeTarget::Face {
-            axis: FrameAxis::Z,
-            reversed: true,
-        },
-        ProbeTarget::Wall {
-            axis: FrameAxis::X,
-            width: length(20.0),
-        },
-        ProbeTarget::Channel {
-            axis: FrameAxis::Y,
-            width: length(10.0),
-            island: false,
-        },
-        ProbeTarget::RectangularPocket {
-            widths: [length(30.0), length(20.0)],
-            island: true,
-        },
-        ProbeTarget::RectangularBoss {
-            widths: [length(30.0), length(20.0)],
-        },
-        ProbeTarget::CircularPocket {
-            diameter: length(25.0),
-            island: false,
-        },
-        ProbeTarget::CircularBoss {
-            diameter: length(25.0),
-        },
-        ProbeTarget::Corner {
-            inner: true,
-            reversed: [false, true],
-        },
-        ProbeTarget::FaceAngle {
-            axis: PlaneAxis::X,
-            reversed: false,
-            spacing: length(20.0),
-            nominal: Some(angle(1.2)),
-        },
-        ProbeTarget::FaceAngle {
-            axis: PlaneAxis::Y,
-            reversed: true,
-            spacing: length(20.0),
-            nominal: None,
-        },
-        ProbeTarget::PartialCircularPocket {
-            diameter: length(40.0),
-            island: true,
-            angles: [angle(0.0), angle(2.0), angle(4.0)],
-        },
-        ProbeTarget::PartialCircularBoss {
-            diameter: length(40.0),
-            angles: [angle(0.0), angle(2.0), angle(4.0)],
-        },
-        ProbeTarget::Native(text("f3d:probing-xy-pcd-hole")),
-    ]
-}
-
-pub(super) fn cycle_kinds() -> Vec<CycleKind> {
-    vec![
-        CycleKind::Drill,
-        CycleKind::Deep,
-        CycleKind::ChipBreak,
-        CycleKind::Bore,
-        CycleKind::Ream,
-        CycleKind::Tap,
-        CycleKind::Groove,
-        CycleKind::Probe(probe_targets().remove(0)),
-        CycleKind::Native(text("f3d:gun-drilling")),
     ]
 }
 

@@ -1,9 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Strict round trips, wire forms, and schemas of the sketch, datum, and
-//! shared operation types.
+//! Strict round trips, wire forms, and schemas of the sketch operation types.
 
-mod datum;
-mod shared;
 pub(in crate::design) mod sketch;
 mod unit_variants;
 

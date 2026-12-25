@@ -424,7 +424,8 @@ fn losses<'a>(
 }
 
 /// Keeps the source `records` that a kernel decode of a `format` document did
-/// not type, and marks each one whose content no typed arena states.
+/// not type. A record that states no class of its content yet, and whose content
+/// no typed arena states, is marked to hold model content.
 ///
 /// # Errors
 ///
@@ -437,16 +438,17 @@ pub fn retain_records(
     format: &str,
     records: Vec<UnknownRecord>,
 ) -> Result<(), CodecError> {
-    let untyped = records
-        .iter()
-        .filter(|record| RetainedKind::of(record).is_untyped())
-        .map(|record| record.id().clone())
-        .collect::<Vec<_>>();
-    fidelity.attach_native_unknown_records(ir, format, records, ctx)?;
-    for id in untyped {
-        fidelity.mark_untyped(id.as_str(), [ArenaClass::Model])?;
-    }
-    Ok(())
+    let records = records
+        .into_iter()
+        .map(|record| {
+            if record.untyped().is_empty() && RetainedKind::of(&record).is_untyped() {
+                record.with_untyped([ArenaClass::Model])
+            } else {
+                record
+            }
+        })
+        .collect();
+    fidelity.attach_native_unknown_records(ir, format, records, ctx)
 }
 
 #[cfg(test)]

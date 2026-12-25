@@ -175,9 +175,8 @@ fn tessellation_triangle_groups_and_texture_assignments_validate() {
         report
             .findings
             .iter()
-            .filter(|finding| finding
-                .message
-                .contains("missing tessellation texture asset"))
+            .filter(|finding| finding.rule.as_str()
+                == "geometry_payloads.references-missing-tessellation-texture-asset")
             .count(),
         1
     );
@@ -254,10 +253,21 @@ fn tessellation_errors(ir: &mut crate::document::CadIr) -> Vec<String> {
 }
 
 #[track_caller]
-fn assert_tessellation_error(ir: &mut crate::document::CadIr, fragment: &str) {
-    let errors = tessellation_errors(ir);
+fn assert_tessellation_error(ir: &mut crate::document::CadIr, rule: &str, fragment: &str) {
+    use crate::report::{check::Check, Severity};
+    ir.finalize();
+    let errors: Vec<_> = validate_neutral(ir)
+        .expect("validate the neutral model")
+        .findings
+        .into_iter()
+        .filter(|finding| {
+            finding.check == Check::Tessellation && finding.severity == Severity::Error
+        })
+        .collect();
     assert!(
-        errors.iter().any(|message| message.contains(fragment)),
+        errors
+            .iter()
+            .any(|finding| finding.rule.as_str() == rule && finding.message.contains(fragment)),
         "{errors:?}"
     );
 }
@@ -276,7 +286,11 @@ fn a_triangle_group_face_needs_a_tessellation_body() {
     let mut ir = unit_cube().expect("valid unit cube fixture");
     let face = ir.geometry.faces[0].id.clone();
     ir.model.tessellations.push(face_grouped(&ir, face, false));
-    assert_tessellation_error(&mut ir, "triangle group face and no tessellation body");
+    assert_tessellation_error(
+        &mut ir,
+        "geometry_payloads.tessellation-triangle-group-faces",
+        "triangle group face and no tessellation body",
+    );
 }
 
 #[test]
@@ -284,7 +298,11 @@ fn a_triangle_group_face_is_a_face_of_the_tessellation_body() {
     let mut ir = unit_cube().expect("valid unit cube fixture");
     let face = crate::ids::FaceId::mint("synthetic:test:face#elsewhere").expect("valid identity");
     ir.model.tessellations.push(face_grouped(&ir, face, true));
-    assert_tessellation_error(&mut ir, "triangle group face outside the tessellation body");
+    assert_tessellation_error(
+        &mut ir,
+        "geometry_payloads.tessellation-triangle-group-faces",
+        "triangle group face outside the tessellation body",
+    );
 }
 
 #[test]
@@ -296,6 +314,7 @@ fn a_triangle_group_face_is_one_of_the_tessellation_faces() {
     ir.model.tessellations.push(mesh);
     assert_tessellation_error(
         &mut ir,
+        "geometry_payloads.tessellation-triangle-group-faces",
         "triangle group face outside the tessellation faces",
     );
 }

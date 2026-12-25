@@ -209,9 +209,6 @@ pub trait XtHostHooks {
         unknowns: &mut Vec<UnknownRecord>,
     ) -> Result<(), CodecError>;
 
-    /// The arena classes the bytes of a retained stream record can hold.
-    fn retained_stream_classes(&self) -> &'static [ArenaClass];
-
     /// Retain the bytes of one stream in its unknown record.
     fn retain_stream_data(
         &mut self,
@@ -534,7 +531,6 @@ struct DecodeState {
     annotations: AnnotationBuilder,
     unknowns: Vec<UnknownRecord>,
     stream_unknowns: Vec<(usize, usize)>,
-    untyped: Vec<(UnknownId, BTreeSet<ArenaClass>)>,
     counts: XtCarrierCensus,
     native_facts: Vec<XtLoss>,
     projection_issues: Vec<XtProjectIssue>,
@@ -660,7 +656,6 @@ fn decode_parsed<'a>(
         annotations: AnnotationBuilder::new(),
         unknowns: Vec::new(),
         stream_unknowns: Vec::new(),
-        untyped: Vec::new(),
         counts: XtCarrierCensus::default(),
         native_facts: Vec::new(),
         projection_issues: Vec::new(),
@@ -903,7 +898,6 @@ fn retain_stream(
         annotations,
         unknowns,
         stream_unknowns,
-        untyped,
         ..
     } = state;
     let unknown_index = unknowns.len();
@@ -931,15 +925,7 @@ fn retain_stream(
         XtProjectionSite::RetainedStream,
         unknown.id(),
     );
-    untyped.push((
-        unknown.id().clone(),
-        host.hooks
-            .retained_stream_classes()
-            .iter()
-            .copied()
-            .collect(),
-    ));
-    unknowns.push(unknown);
+    unknowns.push(unknown.with_untyped([ArenaClass::Model]));
     stream_unknowns.push((si, unknown_index));
     Ok(())
 }
@@ -3381,7 +3367,6 @@ fn finish_decode(
         mut annotations,
         mut unknowns,
         stream_unknowns,
-        untyped,
         counts,
         mut native_facts,
         mut projection_issues,
@@ -3578,7 +3563,6 @@ fn finish_decode(
         ir,
         annotations,
         unknowns,
-        untyped,
         remainder: Vec::new(),
         projection_issues,
         losses: XtLossFacts {

@@ -24,13 +24,15 @@ use cadmpeg_ir::design::parameter::{
     DeviationPair, FitDeviations, LimitSide, Tolerance as DimensionTolerance,
 };
 use cadmpeg_ir::ids::{EdgeId, FaceId, PmiId};
+use cadmpeg_ir::pmi::modifiers::{DatumModifier, ToleranceModifier};
+use cadmpeg_ir::pmi::zones::{ToleranceZone, ToleranceZoneForm};
 use cadmpeg_ir::pmi::{
     DatumReference, DimensionModifier, FitZone, GeometricToleranceKind, LimitsAndFits,
     PmiAnnotation, PmiDefinition, PmiDimension, PmiDimensionKind as DimensionKind, PmiMagnitude,
-    PmiQuantity, PmiTarget, PmiValue,
+    PmiQuantity, PmiTarget, PmiValue, Presentation, PresentationForm,
 };
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::FiniteReal;
+use cadmpeg_ir::scalar::{FiniteReal, PositiveLength};
 use cadmpeg_ir::topology::Unstated;
 
 use crate::design::PmDcParameter;
@@ -45,12 +47,14 @@ use names::{
     EDGE_SKETCH_NAME, EDGE_SKETCH_NAME_ALT,
 };
 use records::{
-    datum_feature, edge_selector, face_selector, frame_row, geometry_link, naming_table, owner,
-    relation, relation_intent_offset, tolerance_feature, tolerance_owner, trailing_reference,
-    value, Measure, Record, Segment, Selector, ToleranceFeature, Value, DATUM_FEATURE, DATUM_OWNER,
-    EDGE_ITEM, EDGE_SELECTOR, FACE_RELATION, FACE_SELECTOR, FEATURE_FACE_SELECTOR, FRAME_OWNER,
-    FRAME_ROW, GEOMETRY, GEOMETRY_LINK, INTENT, LEADER_OWNER, NAMING_TABLE, PAIR_RELATION,
-    SIZE_RELATION, TOLERANCE_DEVIATION, TOLERANCE_FEATURE, TOLERANCE_SYMMETRIC, WORK_AXIS,
+    datum_feature, datum_frame, edge_selector, face_selector, frame_row, geometry_link, leader_box,
+    leader_owner, leader_text, naming_table, owner, relation, relation_intent_offset,
+    tolerance_feature, tolerance_owner, trailing_reference, value, Measure, Record, Segment,
+    Selector, ToleranceFeature, Value, DATUM_FEATURE, DATUM_FRAME, DATUM_OWNER, EDGE_ITEM,
+    EDGE_SELECTOR, FACE_RELATION, FACE_SELECTOR, FEATURE_FACE_SELECTOR, FRAME_OWNER, FRAME_ROW,
+    GEOMETRY, GEOMETRY_LINK, INTENT, LEADER_BOX, LEADER_OWNER, NAMING_TABLE, PAIR_RELATION,
+    SIZE_RELATION, TEXT_TYPE, TOLERANCE_DEVIATION, TOLERANCE_FEATURE, TOLERANCE_SYMMETRIC,
+    WORK_AXIS,
 };
 
 const MILLIMETRES_PER_CENTIMETRE: f64 = 10.0;
@@ -487,16 +491,18 @@ fn project_segment(
         .map(|label| (label.owner, label.name.clone()))
         .collect::<HashMap<_, _>>();
     let (mut annotations, datum_ids) = datums(ctx, &scope, &names_by_owner, outcome)?;
+    let mut leaders = Vec::new();
     for label in labels {
         let Some(record) = segment.records.get(&label.owner) else {
             continue;
         };
         if record.type_id == LEADER_OWNER {
-            outcome.leaders_native += 1;
+            leaders.push((record.payload, label));
             continue;
         }
         if record.type_id == FRAME_OWNER {
             annotations.extend(frame(
+                ctx,
                 &scope,
                 &datum_ids,
                 (record.payload, label.owner),
@@ -513,6 +519,19 @@ fn project_segment(
             &scope,
             measure,
             (record.payload, label.owner),
+            label.name.as_deref(),
+            outcome,
+        )? {
+            annotations.push(annotation);
+        }
+    }
+    let emitted_ids: HashSet<PmiId> = annotations.iter().map(|item| item.id.clone()).collect();
+    for (payload, label) in leaders {
+        if let Some(annotation) = leader(
+            ctx,
+            &scope,
+            &emitted_ids,
+            (payload, label.owner),
             label.name.as_deref(),
             outcome,
         )? {
@@ -1033,7 +1052,9 @@ fn characteristic(code: u32) -> Option<GeometricToleranceKind> {
         2 => GeometricToleranceKind::Flatness,
         3 => GeometricToleranceKind::Roundness,
         5 => GeometricToleranceKind::SurfaceProfile,
+        6 => GeometricToleranceKind::Angularity,
         7 => GeometricToleranceKind::Perpendicularity,
+        8 => GeometricToleranceKind::Parallelism,
         9 => GeometricToleranceKind::Position,
         10 => GeometricToleranceKind::Concentricity,
         11 => GeometricToleranceKind::CircularRunout,
@@ -1043,7 +1064,123 @@ fn characteristic(code: u32) -> Option<GeometricToleranceKind> {
     })
 }
 
+const ZONE_SHAPE_CYLINDRICAL: u32 = 23;
+const ZONE_SHAPE_SPHERICAL: u32 = 42;
+const MATERIAL_LMC: u32 = 15;
+const MATERIAL_MMC: u32 = 16;
+const ZONE_FLAG_STATISTICAL: u32 = 4;
+const ZONE_FLAG_PROJECTED: u32 = 8;
+const DATUM_FRAME_MATERIAL_NONE: u32 = 1;
+const DATUM_FRAME_MATERIAL_MMC: u32 = 2;
+
+fn decode_zone_modifiers(
+    zone_modifiers: [u32; 3],
+    second_value: Option<f64>,
+    third_value: Option<f64>,
+) -> Option<(Vec<ToleranceZone>, Vec<ToleranceModifier>)> {
+    if third_value.is_some_and(|value| value != 0.0) {
+        return None;
+    }
+    let zones = match zone_modifiers[0] {
+        0 => Vec::new(),
+        ZONE_SHAPE_CYLINDRICAL => vec![ToleranceZone {
+            form: ToleranceZoneForm::CylindricalOrCircular,
+            projections: Vec::new(),
+        }],
+        ZONE_SHAPE_SPHERICAL => vec![ToleranceZone {
+            form: ToleranceZoneForm::Spherical,
+            projections: Vec::new(),
+        }],
+        _ => return None,
+    };
+    let mut modifiers = Vec::new();
+    match zone_modifiers[1] {
+        0 => {}
+        MATERIAL_LMC => modifiers.push(ToleranceModifier::LeastMaterialRequirement),
+        MATERIAL_MMC => modifiers.push(ToleranceModifier::MaximumMaterialRequirement),
+        _ => return None,
+    }
+    match zone_modifiers[2] {
+        0 => {
+            if second_value.is_some_and(|value| value != 0.0) {
+                return None;
+            }
+        }
+        ZONE_FLAG_STATISTICAL => {
+            if second_value.is_some_and(|value| value != 0.0) {
+                return None;
+            }
+            modifiers.push(ToleranceModifier::StatisticalTolerance);
+        }
+        ZONE_FLAG_PROJECTED => {
+            if let Some(value) = second_value {
+                let length = PositiveLength::new(value * MILLIMETRES_PER_CENTIMETRE)?;
+                modifiers.push(ToleranceModifier::ProjectedZone {
+                    length: Some(length),
+                });
+            }
+        }
+        _ => return None,
+    }
+    Some((zones, modifiers))
+}
+
+fn v25_datum_modifier(code: u32) -> Option<Vec<DatumModifier>> {
+    match code {
+        0 => Some(Vec::new()),
+        MATERIAL_LMC => Some(vec![DatumModifier::LeastMaterialRequirement]),
+        MATERIAL_MMC => Some(vec![DatumModifier::MaximumMaterialRequirement]),
+        _ => None,
+    }
+}
+
+fn v28_datum_modifier(code: u32) -> Option<Vec<DatumModifier>> {
+    match code {
+        DATUM_FRAME_MATERIAL_NONE => Some(Vec::new()),
+        DATUM_FRAME_MATERIAL_MMC => Some(vec![DatumModifier::MaximumMaterialRequirement]),
+        _ => None,
+    }
+}
+
+fn datum_references(
+    ctx: &DecodeContext<'_>,
+    scope: &Scope<'_, '_, '_>,
+    datum_ids: &HashMap<u32, PmiId>,
+    row: &records::FrameRow,
+) -> Option<Vec<DatumReference>> {
+    if let Some(frame_ord) = row.frame_reference {
+        let payload = scope.segment.record(frame_ord, DATUM_FRAME)?;
+        let slots = datum_frame(ctx, scope.segment, payload).ok()?;
+        return slots
+            .into_iter()
+            .zip(1_u32..)
+            .map(|((datum, material_code), precedence)| {
+                let modifiers = v28_datum_modifier(material_code)?;
+                Some(DatumReference {
+                    datum: datum_ids.get(&datum)?.clone(),
+                    precedence: std::num::NonZeroU32::new(precedence)?,
+                    modifiers,
+                })
+            })
+            .collect();
+    }
+    row.datums
+        .iter()
+        .zip(row.datum_modifiers)
+        .zip(1_u32..)
+        .map(|((datum, material_code), precedence)| {
+            let modifiers = v25_datum_modifier(material_code)?;
+            Some(DatumReference {
+                datum: datum_ids.get(datum)?.clone(),
+                precedence: std::num::NonZeroU32::new(precedence)?,
+                modifiers,
+            })
+        })
+        .collect()
+}
+
 fn frame(
+    ctx: &DecodeContext<'_>,
     scope: &Scope<'_, '_, '_>,
     datum_ids: &HashMap<u32, PmiId>,
     (payload, owner_ordinal): (View<'_>, u32),
@@ -1075,29 +1212,35 @@ fn frame(
         PmiValue::new(value * MILLIMETRES_PER_CENTIMETRE, PmiQuantity::Length)
             .and_then(PmiMagnitude::new)
     });
+    let second_value = scope.parameters.get(&row.secondary[0]).copied();
+    let third_value = scope.parameters.get(&row.secondary[1]).copied();
+    let decoded_zone = decode_zone_modifiers(row.zone_modifiers, second_value, third_value);
+    let datum_modifiers_supported = if row.frame_reference.is_some() {
+        row.datums.is_empty() && row.datum_modifiers == [0; 3] && row.compound_plain
+    } else {
+        row.compound_plain
+            && row
+                .datum_modifiers
+                .iter()
+                .all(|&code| v25_datum_modifier(code).is_some())
+    };
     let native = kind.is_none()
-        || !row.plain
-        || matches!(magnitude, Some(None))
-        || row.secondary.iter().any(|parameter| {
-            scope
-                .parameters
-                .get(parameter)
-                .is_some_and(|value| *value != 0.0)
-        });
+        || !datum_modifiers_supported
+        || decoded_zone.is_none()
+        || matches!(magnitude, Some(None));
     let missing = std::iter::once(row.magnitude)
         .chain(row.secondary.iter().copied())
         .filter(|parameter| !scope.parameters.contains_key(parameter))
         .collect::<Vec<_>>();
-    let (false, true, Some(kind), Some(Some(magnitude))) =
-        (native, missing.is_empty(), kind, magnitude)
+    let (false, true, Some(kind), Some(Some(magnitude)), Some((zones, modifiers))) =
+        (native, missing.is_empty(), kind, magnitude, decoded_zone)
     else {
         if native {
             outcome.frames_native += 1;
         } else {
             let mut dropped = vec![annotation_id(segment, owner_ordinal)?];
-            if row.frame_reference.is_none()
-                && !row.datums.is_empty()
-                && row.datums.iter().all(|datum| datum_ids.contains_key(datum))
+            if datum_references(ctx, scope, datum_ids, &row)
+                .is_some_and(|references| !references.is_empty())
             {
                 dropped.push(datum_system_id(segment, owner_ordinal)?);
             }
@@ -1114,21 +1257,7 @@ fn frame(
         return Ok(Vec::new());
     };
     let mut annotations = Vec::new();
-    let references: Option<Vec<DatumReference>> = if row.frame_reference.is_some() {
-        None
-    } else {
-        row.datums
-            .iter()
-            .zip(1_u32..)
-            .map(|(datum, precedence)| {
-                Some(DatumReference {
-                    datum: datum_ids.get(datum)?.clone(),
-                    precedence: std::num::NonZeroU32::new(precedence)?,
-                    modifiers: Vec::new(),
-                })
-            })
-            .collect()
-    };
+    let references = datum_references(ctx, scope, datum_ids, &row);
     let unstated = references.is_none().then_some(Unstated::Members);
     outcome.datum_systems_unresolved += usize::from(unstated.is_some());
     let datum_system = match references.filter(|datums| !datums.is_empty()) {
@@ -1159,11 +1288,11 @@ fn frame(
             defined_area_unit: None,
             defined_area_second_unit: None,
             datum_system,
-            modifiers: Vec::new(),
+            modifiers,
             displacement: None,
             maximum_upper: None,
             composite_of: None,
-            zones: Vec::new(),
+            zones,
         },
         native_ref: None,
         native_options: NativeOptions::new(),
@@ -1171,6 +1300,55 @@ fn frame(
     });
     outcome.frames += 1;
     Ok(annotations)
+}
+
+fn leader(
+    ctx: &DecodeContext<'_>,
+    scope: &Scope<'_, '_, '_>,
+    emitted_ids: &HashSet<PmiId>,
+    (payload, owner_ordinal): (View<'_>, u32),
+    name: Option<&str>,
+    outcome: &mut Outcome,
+) -> Result<Option<PmiAnnotation>, CodecError> {
+    let segment = scope.segment;
+    let parsed = (|| -> Option<(records::LeaderOwner, String)> {
+        let owner = leader_owner(segment, payload).ok()?;
+        let box_payload = segment.record(owner.leader_box, LEADER_BOX)?;
+        let text_ordinal = leader_box(segment, box_payload).ok()?;
+        let text_payload = segment.record(text_ordinal, TEXT_TYPE)?;
+        let raw_text = leader_text(ctx, segment, text_payload).ok()?;
+        let text = raw_text.replace("\r\n", "\n").replace('\r', "\n");
+        (!text.trim().is_empty()).then_some((owner, text))
+    })();
+    let Some((owner, text)) = parsed else {
+        outcome.leaders_native += 1;
+        return Ok(None);
+    };
+    let mut semantics = Vec::new();
+    if let Some(attached) = owner.attached {
+        let id = annotation_id(segment, attached)?;
+        if emitted_ids.contains(&id) {
+            semantics.push(id);
+        }
+    }
+    let resolved_targets = if let Some(intent) = owner.intent.filter(|intent| {
+        scope.joins.items.contains_key(intent) || scope.joins.failed_intents.contains(intent)
+    }) {
+        owner_targets(scope, owner_ordinal, &[intent], outcome)
+    } else if let Some(Some(feature)) = scope.features.get(&owner_ordinal) {
+        feature_faces(scope, *feature, None, outcome)
+    } else {
+        Vec::new()
+    };
+    let mut presentation = Presentation::new(Some(text), None, semantics);
+    presentation.form = Some(PresentationForm::Leader { path: Vec::new() });
+    let mut annotation = PmiAnnotation::new(
+        annotation_id(segment, owner_ordinal)?,
+        resolved_targets.into_iter().map(Into::into).collect(),
+        PmiDefinition::Presentation(presentation),
+    );
+    annotation.name = name.map(str::to_owned);
+    Ok(Some(annotation))
 }
 
 fn losses(outcome: &Outcome) -> Vec<LossNote> {

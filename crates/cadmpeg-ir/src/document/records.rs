@@ -232,7 +232,7 @@ where
     let floats = walk.floats();
     let chunks = build_chunks(records, workers, cfg, weight_of);
     let pool_cap = workers.min(chunks.len());
-    let pool = std::sync::Mutex::new(Vec::<Vec<u8>>::with_capacity(pool_cap));
+    let pool = std::sync::Mutex::new(Vec::<String>::with_capacity(pool_cap));
     let mut written = Ok(());
     stream(
         chunks.len(),
@@ -354,7 +354,7 @@ fn render<T: Serialize>(
     records: &[T],
     level: usize,
     floats: JsonFloats,
-    mut text: Vec<u8>,
+    mut text: String,
 ) -> Option<Rendered> {
     crate::bounds::take_expression_past();
     text.clear();
@@ -362,21 +362,20 @@ fn render<T: Serialize>(
     let mut nesting = 0;
     for (at, record) in records.iter().enumerate() {
         if at > 0 {
-            text.extend_from_slice(b",\n");
-            text.resize(text.len() + 2 * level, b' ');
+            let Ok(()) = cadmpeg_core::finite_json::line_break_str(level, true, |part| {
+                text.push_str(part);
+                Ok::<(), std::convert::Infallible>(())
+            });
         }
         let deepest = batch
-            .render_at(level, &mut text, &|serializer| record.serialize(serializer))
+            .render_serialize_str_at(level, &mut text, record)
             .ok()?;
         if crate::bounds::take_expression_past() {
             return None;
         }
         nesting = nesting.max(deepest);
     }
-    Some(Rendered {
-        text: String::from_utf8(text).ok()?,
-        nesting,
-    })
+    Some(Rendered { text, nesting })
 }
 
 fn write<Q: SerializeSeq, T: Serialize>(
@@ -384,20 +383,20 @@ fn write<Q: SerializeSeq, T: Serialize>(
     walk: &CurrentWalkView,
     records: &[T],
     rendered: Option<Rendered>,
-) -> (Result<(), Q::Error>, Option<Vec<u8>>) {
+) -> (Result<(), Q::Error>, Option<String>) {
     match rendered {
         Some(rendered) if rendered.nesting >= 2 && walk.admits(rendered.nesting) => {
             walk.charge_next(rendered.nesting - 1);
             crate::bounds::note_records(rendered.text.len(), rendered.nesting, records.len());
             let written = seq.serialize_element(&crate::hash::RawJsonChunk(&rendered.text));
             crate::bounds::clear_balanced();
-            (written, Some(rendered.text.into_bytes()))
+            (written, Some(rendered.text))
         }
         other => (
             records
                 .iter()
                 .try_for_each(|record| seq.serialize_element(record)),
-            other.map(|r| r.text.into_bytes()),
+            other.map(|r| r.text),
         ),
     }
 }

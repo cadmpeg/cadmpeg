@@ -1,27 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use cadmpeg_core::serde_erase::json;
-
-use super::{state_profiles, GroupPlaces, LimitPlaces, Reader, PATH_WRAPPER_TYPE_GUID};
+use super::{LimitPlace, LimitPlaces, Reader, PATH_WRAPPER_TYPE_GUID};
 use crate::layout::{
     assembly_typed_rigid_group_identity_locator as identity_locator,
     assembly_typed_rigid_group_matrix_locator as matrix_locator,
 };
 use crate::metastream::IndexedRecordOffsets;
 use crate::records::feature::assembly::TYPED_OCCURRENCE_PATH_TYPE_GUID;
+use crate::records::feature::extrude::limit_face::DesignOccurrencePlace;
 use crate::records::feature::geometric_relationship::{LOCATOR_TYPE, SELECTION_TYPE};
-use crate::records::feature::scope::{
-    DesignExtrudeScope, DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
-};
-use crate::records::identity::Located;
-use crate::records::mesh::DesignOccurrenceKey;
 use crate::records::sketch_placement::SketchPlacementMatrix;
-use crate::records::topology::construction::DesignConstructionOperandGroup;
 use crate::test_support::lp_utf16;
 
 const NIL: &str = "00000000-0000-0000-0000-000000000000";
 const ASSET: &str = "11111111-1111-1111-1111-111111111111";
 const ROOT: &str = "22222222-2222-2222-2222-222222222222";
+
 const COMPONENT: &str = "33333333-3333-3333-3333-333333333333";
 const KEYS: [&str; 2] = [
     "44444444-4444-4444-4444-444444444444",
@@ -139,43 +133,6 @@ fn reader(bytes: &[u8]) -> Reader<'_> {
 }
 
 #[test]
-fn a_locator_of_each_version_names_the_component_at_the_end_of_its_path() {
-    for version in [2, 3, 5] {
-        for z in [None, Some(0.7)] {
-            let bytes = locator(version, z, &KEYS);
-            let found = reader(&bytes).place(SCOPE, 100).expect("a component");
-            assert_eq!(found.context.as_str(), COMPONENT);
-            let keys: Vec<_> = found
-                .place
-                .keys
-                .iter()
-                .map(DesignOccurrenceKey::as_str)
-                .collect();
-            assert_eq!(keys, KEYS);
-            let height = found.place.placement.rows()[2][3];
-            assert_eq!(height.to_bits(), z.unwrap_or(0.0).to_bits());
-        }
-    }
-}
-
-#[test]
-fn a_path_without_occurrences_names_the_root_component() {
-    let bytes = locator(5, None, &[]);
-    let found = reader(&bytes).place(SCOPE, 100).expect("a component");
-    assert_eq!(found.context.as_str(), ROOT);
-    assert!(found.place.keys.is_empty());
-}
-
-#[test]
-fn a_locator_of_another_scope_or_with_another_flag_names_no_component() {
-    let mut bytes = locator(5, None, &KEYS);
-    assert_eq!(reader(&bytes).place(SCOPE + 1, 100), None);
-    assert_eq!(bytes[67], 1);
-    bytes[67] = 2;
-    assert_eq!(reader(&bytes).place(SCOPE, 100), None);
-}
-
-#[test]
 fn a_locator_of_version_two_stores_no_zero_byte_before_its_scope_reference() {
     for (z, scope_reference) in [
         (None, identity_locator::SCOPE_BACKLINK),
@@ -192,164 +149,13 @@ fn a_locator_of_version_two_stores_no_zero_byte_before_its_scope_reference() {
 }
 
 #[test]
-fn a_recipe_selection_of_each_version_names_its_context() {
-    for (class, prefix) in [("260", 11), ("261", 12)] {
-        let mut bytes = Vec::new();
-        header(&mut bytes, class, 110);
-        bytes.extend(std::iter::repeat_n(0, prefix));
-        reference(&mut bytes, 113);
-        bytes.extend(1_u32.to_le_bytes());
-        lp_utf16(&mut bytes, ASSET);
-        lp_utf16(&mut bytes, COMPONENT);
-        let context = reader(&bytes).member_context(110).expect("a context");
-        assert_eq!(context.as_str(), COMPONENT);
-    }
-}
-
-fn profile_places(role: u64, source: &[&str]) -> (DesignConstructionOperandGroup, GroupPlaces) {
-    group_places(role, source, false)
-}
-
-fn group_places(
-    role: u64,
-    source: &[&str],
-    operand: bool,
-) -> (DesignConstructionOperandGroup, GroupPlaces) {
-    let mut bytes = locator_at(100, 5, Some(0.7), &KEYS);
-    bytes.extend(locator_at(103, 5, None, source));
-    let mut wire =
-        crate::test_support::history::operand_group_wire("f3d:test:group#43", SCOPE, &[110]);
-    wire["role"] = role.into();
-    let mut group: DesignConstructionOperandGroup = json::from_value(wire).unwrap();
-    group.frame.auxiliary_records = [100, 103]
-        .map(|value| Located { value, offset: 0 })
-        .to_vec();
-    let mut places = GroupPlaces::default();
-    reader(&bytes).group(&group, operand, &mut places);
-    (group, places)
-}
-
-#[test]
-fn a_profile_group_names_the_component_of_its_extrude_and_the_one_of_its_sketch() {
-    let (group, places) = profile_places(0x41 << 32, &[]);
-    assert!(places.limits.is_empty());
-    let mut scopes = [DesignParameterScope::empty(
-        "f3d:test:scope#40",
-        DesignFeatureKind::Extrude,
-        SCOPE,
-    )];
-    let DesignScopePayloadMut::Extrude(payload) = scopes[0].payload_mut() else {
-        panic!("an Extrude scope");
-    };
-    *payload = Some(DesignExtrudeScope::default());
-    state_profiles(&mut scopes, &[group], places.profiles);
-    let [held] = scopes[0].extrude_profile_places() else {
-        panic!("the places of one group")
-    };
-    assert_eq!(held.group_record_index, 43);
-    let keys: Vec<_> = held
-        .own
-        .keys
-        .iter()
-        .map(DesignOccurrenceKey::as_str)
-        .collect();
-    assert_eq!(keys, KEYS);
-    assert_eq!(held.own.placement.rows()[2][3].to_bits(), 0.7_f64.to_bits());
-    assert!(held.source.keys.is_empty());
-    assert_eq!(held.source.placement, SketchPlacementMatrix::IDENTITY);
-}
-
-#[test]
-fn a_profile_of_the_component_of_its_extrude_and_a_body_group_name_no_places() {
-    for (role, source) in [(0x41 << 32, &KEYS[..]), (0x8 << 32, &[][..])] {
-        let (_, places) = profile_places(role, source);
-        assert!(places.limits.is_empty() && places.profiles.is_empty());
-    }
-}
-
-#[test]
-fn an_axis_group_names_its_components_on_a_revolve_alone() {
-    let axis = 0x21 << 32;
-    let (group, places) = group_places(axis, &[], true);
-    let states = |kind: DesignFeatureKind| {
-        let mut scopes = [DesignParameterScope::empty(
-            "f3d:test:scope#40",
-            kind,
-            SCOPE,
-        )];
-        let profiles = places.profiles.clone();
-        state_profiles(&mut scopes, std::slice::from_ref(&group), profiles);
-        scopes[0].operand_places.clone()
-    };
-    let held = states(DesignFeatureKind::Revolve);
-    let [held] = held.as_slice() else {
-        panic!("the places of one group")
-    };
-    assert_eq!(held.group_record_index, 43);
-    assert_eq!((held.own.keys.len(), held.source.keys.len()), (2, 0));
-    assert!(states(DesignFeatureKind::Fillet).is_empty());
-    assert!(profile_places(axis, &[]).1.profiles.is_empty());
-}
-
-#[test]
-fn two_locators_of_one_occurrence_path_name_no_places() {
-    let mut bytes = locator_at(100, 5, Some(0.7), &KEYS);
-    let own = reader(&bytes).place(SCOPE, 100).unwrap();
-    let mut second = locator_at(103, 5, None, &KEYS);
-    let [old, new] = [COMPONENT, ROOT].map(|text| {
-        let mut held = Vec::new();
-        lp_utf16(&mut held, text);
-        held
-    });
-    let at = second
-        .windows(old.len())
-        .position(|held| held == old)
-        .unwrap();
-    second[at..at + new.len()].copy_from_slice(&new);
-    bytes.extend(second);
-    let source = reader(&bytes).place(SCOPE, 103).unwrap();
-    assert_ne!(own.context, source.context);
-    assert_eq!(own.place.keys, source.place.keys);
-
-    let (mut group, _) = profile_places(0x41 << 32, &[]);
-    group.frame.auxiliary_records = [100, 103]
-        .map(|value| Located { value, offset: 0 })
-        .to_vec();
-    let mut places = GroupPlaces::default();
-    reader(&bytes).group(&group, false, &mut places);
-    assert!(places.limits.is_empty() && places.profiles.is_empty());
-}
-
-#[test]
-fn two_occurrences_of_one_component_are_two_places() {
-    let place = |context: &str, key: &str| {
-        let mut found = reader(&locator(5, None, &[key]))
-            .place(SCOPE, 100)
-            .expect("a component");
-        found.context = context.to_owned().try_into().unwrap();
-        found
-    };
-    let own = || place(COMPONENT, KEYS[0]);
-    for (target, same_component, apart) in [
-        (own(), true, false),
-        (place(COMPONENT, KEYS[1]), true, true),
-        (place(ROOT, KEYS[1]), false, true),
-    ] {
-        let places = LimitPlaces { own: own(), target };
-        assert_eq!(
-            (places.same_component(), places.apart()),
-            (same_component, apart),
-            "{places:?}"
-        );
-    }
-}
-
-#[test]
 fn the_letter_case_of_a_key_makes_no_other_occurrence() {
-    let place = |key: &str| {
-        reader(&locator(5, None, &[key]))
-            .place(SCOPE, 100)
-            .expect("a component")
+    let place = |key: &str| LimitPlace {
+        context: COMPONENT.to_owned().try_into().unwrap(),
+        place: DesignOccurrencePlace {
+            keys: vec![key.to_owned().try_into().unwrap()],
+            placement: SketchPlacementMatrix::IDENTITY,
+        },
     };
     let places = LimitPlaces {
         own: place("aaaaaaaa-1111-1111-1111-111111111111"),

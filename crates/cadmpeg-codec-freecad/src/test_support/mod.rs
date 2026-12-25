@@ -96,23 +96,6 @@ pub(crate) fn cached_full_decode(
     .clone()
 }
 
-pub(crate) fn assert_retained_refusal_at<T>(
-    input: &[u8],
-    operation: &str,
-    decode: impl Fn(&cadmpeg_core::decode::DecodeContext<'_>) -> Result<T, cadmpeg_core::CodecError>,
-) {
-    use cadmpeg_core::decode::{DecodePolicy, ResourceDimension};
-    cadmpeg_test_support::refusal::resource_limit_at(
-        ResourceDimension::RetainedBytes,
-        operation,
-        |cap| {
-            let mut policy = DecodePolicy::default();
-            policy.limits.max_retained_bytes = cap;
-            cadmpeg_core::decode::test_support::with_decode_context(input, &policy, &decode)
-        },
-    );
-}
-
 pub(crate) fn validate_native(
     ir: &cadmpeg_ir::document::CadIr,
 ) -> Vec<cadmpeg_ir::report::check::Finding> {
