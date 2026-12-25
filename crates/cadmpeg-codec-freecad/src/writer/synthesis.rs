@@ -15,6 +15,7 @@ use cadmpeg_ir::codec::write::{
 use cadmpeg_ir::products::{Absence, Occurrence, Presence};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::transform::Transform;
+use cadmpeg_ir::units::ProperRigidTransform;
 
 use crate::builder::{FcstdDocumentBuilder, FcstdPropertyValue};
 use crate::loss::FreecadLossCode;
@@ -88,51 +89,14 @@ pub(super) fn placement(
     property: &str,
     transform: Transform,
 ) -> Result<(), CodecError> {
-    if !transform.is_proper_rigid() {
-        return Err(CodecError::NotImplemented(
-            "FCStd placement requires a proper rigid transform".to_owned(),
-        ));
-    }
-    let rows = transform.affine_rows();
-    let trace = rows[0][0] + rows[1][1] + rows[2][2];
-    let quaternion = if trace > 0.0 {
-        let scale = (trace + 1.0).sqrt() * 2.0;
-        [
-            (rows[2][1] - rows[1][2]) / scale,
-            (rows[0][2] - rows[2][0]) / scale,
-            (rows[1][0] - rows[0][1]) / scale,
-            scale / 4.0,
-        ]
-    } else {
-        let dominant = if rows[0][0] > rows[1][1] && rows[0][0] > rows[2][2] {
-            0
-        } else if rows[1][1] > rows[2][2] {
-            1
-        } else {
-            2
-        };
-        let next = (dominant + 1) % 3;
-        let last = (dominant + 2) % 3;
-        let scale =
-            (1.0 + rows[dominant][dominant] - rows[next][next] - rows[last][last]).sqrt() * 2.0;
-        let mut quaternion = [0.0; 4];
-        quaternion[dominant] = scale / 4.0;
-        quaternion[next] = (rows[next][dominant] + rows[dominant][next]) / scale;
-        quaternion[last] = (rows[last][dominant] + rows[dominant][last]) / scale;
-        quaternion[3] = (rows[last][next] - rows[next][last]) / scale;
-        quaternion
-    };
+    let rigid = ProperRigidTransform::new(transform).ok_or_else(|| {
+        CodecError::NotImplemented("FCStd placement requires a proper rigid transform".to_owned())
+    })?;
+    let [[.., px], [.., py], [.., pz]] = transform.affine_rows();
+    let [real, i, j, k] = rigid.quaternion();
     let attributes = ["Px", "Py", "Pz", "Q0", "Q1", "Q2", "Q3"]
         .into_iter()
-        .zip([
-            rows[0][3],
-            rows[1][3],
-            rows[2][3],
-            quaternion[0],
-            quaternion[1],
-            quaternion[2],
-            quaternion[3],
-        ])
+        .zip([px, py, pz, i, j, k, real])
         .map(|(key, number)| (key, number.to_string()))
         .collect::<Vec<_>>();
     builder.add_property(

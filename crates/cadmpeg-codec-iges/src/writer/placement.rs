@@ -13,6 +13,7 @@ use super::{
 use crate::loss::IgesLossCode;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::codec::write::value_unwritable;
 use cadmpeg_ir::geometry::analytic::{
     CircleCurve, ConeSurface, CylinderSurface, DegenerateCurve, EllipseCurve, HyperbolaCurve,
     LineCurve, ParabolaCurve, PrincipalAxes, SphereSurface, TorusSurface,
@@ -27,7 +28,9 @@ use cadmpeg_ir::geometry::{
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::topology::body_placement::{placed_records, BodyCopies, SharedRecord};
+use cadmpeg_ir::topology::body_placement::{
+    placed_records, stretch_tolerances, BodyCopies, SharedRecord,
+};
 use cadmpeg_ir::topology::reversal::reverse_uses;
 use cadmpeg_ir::topology::{
     Body, BodyKind, IncreasingParameterInterval, LoopBoundary, ParameterInterval, PcurveUse, Sense,
@@ -308,6 +311,15 @@ fn placed(
             use_curve.parameter_range = range;
         }
     }
+
+    losses.extend(value_unwritable(
+        "IGES",
+        "drops the tolerance of these records, which the body transform scales out of the finite \
+         range",
+        stretch_tolerances(&mut placed.geometry, |id| {
+            moved_by(id).map(|(transform, _)| transform)
+        }),
+    ));
 
     let mut surface_maps = BTreeMap::new();
     for surface in &mut placed.geometry.surfaces {

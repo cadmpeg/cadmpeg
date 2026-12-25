@@ -6,7 +6,10 @@ use std::collections::HashMap;
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
-use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
+use cadmpeg_ir::eval::admission::EvaluationAdmission;
+use cadmpeg_ir::eval::decode::pcurve_uv;
+use cadmpeg_ir::eval::nurbs_pcurve_parameter_domain;
+use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs};
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::FiniteReal;
 use serde::{Deserialize, Serialize};
@@ -269,39 +272,58 @@ impl SplineRecord {
             *self.primary.poles.first().ok_or(CurveRefusal::Controls)?,
             *self.primary.poles.last().ok_or(CurveRefusal::Controls)?,
         ];
-        for (index, pole) in [(first, poles[0]), (last, poles[1])] {
-            let reference = &references[index];
-            let ordinal = reference
-                .record_ordinal()
-                .ok_or(CurveRefusal::EndpointJoin)?;
-            let endpoint = entities
-                .get(&(entity.identity.segment_token.as_str(), ordinal))
-                .and_then(Option::as_ref)
-                .ok_or(CurveRefusal::EndpointJoin)?;
-            if endpoint.identity.type_id
-                != crate::record_identity::RecordTypeId::from_bytes(super::POINT_TYPE)
-                || endpoint.sketch.index() != entity.sketch.index()
-                || endpoint.save_version_major != entity.save_version_major
-            {
-                return Err(CurveRefusal::EndpointJoin);
-            }
-            let PmDcSketchEntityKind::Point { position, .. } = &endpoint.kind else {
-                return Err(CurveRefusal::EndpointJoin);
-            };
-            if !position
-                .iter()
-                .zip(pole.iter())
-                .all(|(a, b)| (a.get() - b.get()).abs() <= EPS_SPLINE_END_ON_POLE_CM)
-            {
-                return Err(CurveRefusal::EndpointPosition);
-            }
-        }
+        verify_endpoint_points(
+            entity,
+            [references[first], references[last]],
+            poles,
+            curve.periodic(),
+            entities,
+        )?;
         Ok(curve)
     }
 }
 
+pub(super) fn verify_endpoint_points(
+    entity: &PmDcSketchEntity,
+    ends: [PmDcReference; 2],
+    poles: [[FiniteReal; 2]; 2],
+    periodic: bool,
+    entities: &HashMap<(&str, u32), Option<&PmDcSketchEntity>>,
+) -> Result<(), CurveRefusal> {
+    if ends[0] == ends[1] && !periodic {
+        return Err(CurveRefusal::EndpointJoin);
+    }
+    for (reference, pole) in ends.into_iter().zip(poles) {
+        let ordinal = reference
+            .record_ordinal()
+            .ok_or(CurveRefusal::EndpointJoin)?;
+        let endpoint = entities
+            .get(&(entity.identity.segment_token.as_str(), ordinal))
+            .and_then(Option::as_ref)
+            .ok_or(CurveRefusal::EndpointJoin)?;
+        if endpoint.identity.type_id
+            != crate::record_identity::RecordTypeId::from_bytes(super::POINT_TYPE)
+            || endpoint.sketch.index() != entity.sketch.index()
+            || endpoint.save_version_major != entity.save_version_major
+        {
+            return Err(CurveRefusal::EndpointJoin);
+        }
+        let PmDcSketchEntityKind::Point { position, .. } = &endpoint.kind else {
+            return Err(CurveRefusal::EndpointJoin);
+        };
+        if !position
+            .iter()
+            .zip(pole.iter())
+            .all(|(a, b)| (a.get() - b.get()).abs() <= EPS_SPLINE_END_ON_POLE_CM)
+        {
+            return Err(CurveRefusal::EndpointPosition);
+        }
+    }
+    Ok(())
+}
+
 impl SplineCurve {
-    fn domain_curve(&self) -> Result<PcurveNurbs, CurveRefusal> {
+    pub(super) fn domain_curve(&self) -> Result<PcurveNurbs, CurveRefusal> {
         let curve = self;
         let degree = usize::try_from(curve.degree).map_err(|_| CurveRefusal::Controls)?;
         let poles = curve.poles.len();
@@ -387,7 +409,7 @@ impl SplineCurve {
 }
 
 #[derive(Debug, Clone, Copy)]
-enum CurveRefusal {
+pub(super) enum CurveRefusal {
     SourceType,
     UnequalArrays,
     Controls,
@@ -480,6 +502,28 @@ pub(super) fn native_reason(
 }
 
 pub(super) const EPS_SPLINE_POINT_ON_CURVE_MM: f64 = 1.0e-5;
+
+pub(super) fn point_matches_polynomial_at(
+    curve: &PcurveNurbs,
+    parameter: f64,
+    point: Point2,
+) -> bool {
+    let domain =
+        nurbs_pcurve_parameter_domain(curve.degree(), curve.knots(), curve.pole_rows().count());
+    if curve.weights().is_some()
+        || !domain.is_some_and(|domain| {
+            let [start, end] = domain.endpoints();
+            (start..=end).contains(&parameter)
+        })
+    {
+        return false;
+    }
+    let curve = PcurveGeometry::Nurbs {
+        nurbs: curve.clone(),
+    };
+    pcurve_uv(EvaluationAdmission::Standard, &curve, parameter)
+        .is_ok_and(|at| (at.u - point.u).hypot(at.v - point.v) <= EPS_SPLINE_POINT_ON_CURVE_MM)
+}
 
 pub(crate) fn point_relation_loss(count: usize) -> Option<cadmpeg_ir::report::loss::LossNote> {
     (count != 0).then(|| crate::loss::InventorLossCode::SketchSplinePointNative.note(format!(

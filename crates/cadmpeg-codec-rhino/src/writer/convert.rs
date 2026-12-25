@@ -36,7 +36,7 @@ use cadmpeg_ir::topology::{Coedge, Edge, PcurveUse, Sense};
 
 use super::exact::{self, PatchChart};
 use super::trims::{pcurve_knots, refine_closest};
-use super::{largest_stretch, stated_write_tolerance, EPS_WRITE_DEGENERATE};
+use super::{stated_write_tolerance, EPS_WRITE_DEGENERATE};
 use ring_band::RingBand;
 
 pub(super) struct ConvertedScope {
@@ -791,7 +791,7 @@ fn face_surface(
                 FaceSurface::AsIs => Err("its placed surface has no NURBS form".into()),
                 FaceSurface::Same(geometry) => Ok(FaceSurface::Same(place(geometry)?)),
                 FaceSurface::Mapped(geometry, mut chart) => {
-                    let stretch = largest_stretch(transform.affine_rows());
+                    let stretch = transform.largest_stretch();
                     chart.speeds = chart.speeds.map(|speed| speed * stretch);
                     Ok(FaceSurface::Mapped(Box::new(place(*geometry)?), chart))
                 }

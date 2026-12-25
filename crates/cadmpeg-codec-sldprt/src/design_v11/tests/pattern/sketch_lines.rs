@@ -2,6 +2,7 @@
 //! The directions of a linear pattern whose references hold sketch lines.
 
 use super::*;
+use crate::axis_tail::AxisTail;
 use crate::carchive::reader::WalkedLine;
 use crate::records::FeatureInputLane;
 use crate::resolved_features::profiles::ExactProfiles;
@@ -15,7 +16,7 @@ pub(super) fn exact(lane: &FeatureInputLane, held: &[[f64; 7]]) -> ExactProfiles
             at,
             sketch: 8,
             slot: 0,
-            held: *held,
+            held: AxisTail::of(*held),
         };
         exact.insert_lines(&lane.id, held.iter().map(line).collect());
     }
