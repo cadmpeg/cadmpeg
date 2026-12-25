@@ -292,6 +292,18 @@ sha256 = "922f7c9ed827bae7173feecb6dea227a78c06708b98b5550f83a2051a46e3a00"
 notes = "Blank-document PartDesign box with a two-distance chamfer (1.5 and 2.5) on its four vertical edges, two of which the first face goes along backward."
 
 [[file]]
+filename = "freecad_fcstd/fixtures/normal_planes.FCStd"
+format = "fcstd"
+dialect = "fcstd:schema-4"
+author = "cadmpeg project contributors"
+authoring_app = "FreeCAD"
+authoring_app_version = "1.1.4"
+generator = "freecad_fcstd/author_normal_planes_fixture.py"
+license = "CC0-1.0"
+sha256 = "dcd89784453107951836d9d115f2f4d2b11cbe390bf740d6d3fd94c93b3ee578"
+notes = "Blank-document planes normal to an arc, an ellipse, a parabola, a hyperbola, a B-spline, and two box edges, away from the middle. The generator compares each plane with its curve at the stated fraction of the parameter range."
+
+[[file]]
 filename = "freecad_fcstd/fixtures/draft_objects.FCStd"
 format = "fcstd"
 dialect = "fcstd:schema-4"
@@ -6189,6 +6201,54 @@ acquisition_date = "2026-12-23"
 license = "CC0-1.0"
 sha256 = "7ecbc46a1cff5d8c8998cbd40c86f2104ab151746e0270c7bf3e8e2af37d9859"
 notes = "CC0 recipe F05a. Grid of 3 by 2 holes, a MultiTransform of two linear patterns."
+
+[[file]]
+filename = "freecad_fcstd/fixtures/recipes/1.0.2-A06a.FCStd"
+format = "fcstd"
+dialect = "fcstd:schema-4"
+author = "CAD Fixture Recipes contributors"
+authoring_app = "FreeCAD"
+authoring_app_version = "1.0.2"
+acquisition_date = "2026-12-23"
+license = "CC0-1.0"
+sha256 = "630134c3badedd68cc7e9f160669252e20af765469a830d8f749cf56c10042ae"
+notes = "CC0 recipe A06a. An assembly of two linked files that are not in the corpus, with a Distance joint between the end face of a pad and the cylindrical side face of another pad, radius 2.5 mm, distance 0; the references start at the assembly."
+
+[[file]]
+filename = "freecad_fcstd/fixtures/recipes/1.0.2-A06b.FCStd"
+format = "fcstd"
+dialect = "fcstd:schema-4"
+author = "CAD Fixture Recipes contributors"
+authoring_app = "FreeCAD"
+authoring_app_version = "1.0.2"
+acquisition_date = "2026-12-23"
+license = "CC0-1.0"
+sha256 = "c3077011ee700484fbd3707c796aef93e2b8bfe27eb239415322d81b891c56cd"
+notes = "CC0 recipe A06b. As A06a, with the cylinder below the end face; the stored mapped name of the cylinder gives no operation."
+
+[[file]]
+filename = "freecad_fcstd/fixtures/recipes/1.1.4-A06b.FCStd"
+format = "fcstd"
+dialect = "fcstd:schema-4"
+author = "CAD Fixture Recipes contributors"
+authoring_app = "FreeCAD"
+authoring_app_version = "1.1.4"
+acquisition_date = "2026-12-23"
+license = "CC0-1.0"
+sha256 = "c08766404a9116c123aca535433dae7f2f50a88be92a4c4e01e60495b19f3f0a"
+notes = "CC0 recipe A06b. An assembly of two linked files that are not in the corpus, with a Distance joint between the end face of a pad, frame reversed, and the cylindrical side face of another pad, radius 2.5 mm, distance 0."
+
+[[file]]
+filename = "freecad_fcstd/fixtures/recipes/1.1.4-A03b.FCStd"
+format = "fcstd"
+dialect = "fcstd:schema-4"
+author = "CAD Fixture Recipes contributors"
+authoring_app = "FreeCAD"
+authoring_app_version = "1.1.4"
+acquisition_date = "2026-12-23"
+license = "CC0-1.0"
+sha256 = "aacd17bcc258ae7cdfaa4e31070c24d6a6b2559137c3b047b4521de464cd7692"
+notes = "CC0 recipe A03b. An assembly of two linked files that are not in the corpus, with a Distance joint between the first face of a pad and a face of a revolution, distance 5 mm."
 
 [[file]]
 filename = "freecad_fcstd/fixtures/recipes/0.21.2-S02f.FCStd"
