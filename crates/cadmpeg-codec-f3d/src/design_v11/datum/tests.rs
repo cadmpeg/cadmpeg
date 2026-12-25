@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::super::body::tests::{scope, Document};
 use super::*;
-use crate::records::feature::scope::{
+use cadmpeg_f3d_native::records::feature::scope::{
     DesignFeatureKind, DesignJointOriginReference, DesignScopePayloadMut,
 };
-use crate::records::identity::ReferenceRun;
-use crate::records::sketch_placement::SketchPlacementMatrix;
+use cadmpeg_f3d_native::records::identity::ReferenceRun;
+use cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix;
 use cadmpeg_ir::design::construction::InputReference;
 use cadmpeg_ir::design::names::NativeNameValue;
 use cadmpeg_ir::design::selection::{PickTarget, Picks};
@@ -151,10 +151,12 @@ fn a_bound_work_plane_states_its_frame_and_an_unbound_one_stays_unresolved() {
 fn an_angle_work_plane_states_its_origin_axis_and_its_angle_to_the_origin_plane() {
     use crate::design::decode::placement_construction::work_planes::bind;
     use crate::design_v11::parameters::OwnerPlace;
-    use crate::records::entity_header::{BaseTypeGuid, SegmentType, SegmentTypeData};
-    use crate::records::feature::path_features::pipe::{RECIPE_GUID, SELECTION_BASE};
-    use crate::records::feature::scope::{DesignWorkPlaneInput, DesignWorkPlaneInputSelection};
-    use crate::records::placement_construction::PlacementReference;
+    use cadmpeg_f3d_native::records::entity_header::{BaseTypeGuid, SegmentType, SegmentTypeData};
+    use cadmpeg_f3d_native::records::feature::path_features::pipe::{RECIPE_GUID, SELECTION_BASE};
+    use cadmpeg_f3d_native::records::feature::scope::{
+        DesignWorkPlaneInput, DesignWorkPlaneInputSelection,
+    };
+    use cadmpeg_f3d_native::records::placement_construction::PlacementReference;
     use cadmpeg_ir::design::construction::InputRole;
     use cadmpeg_ir::design::parameter::ParameterValue;
     use cadmpeg_ir::design::units::{Quantity, ValueKind};
@@ -614,11 +616,12 @@ fn an_angle_work_plane_states_its_origin_axis_and_its_angle_to_the_origin_plane(
         let mut scopes = vec![crate::test_support::work_plane::scope_referencing(&members)];
         assert!(bind(&mut scopes, std::slice::from_ref(&placement)).is_empty());
         if case.alter == Alter::FrameReference {
-            scopes[0].work_plane_frame_mut().unwrap().reference =
-                Some(crate::records::feature::scope::DesignWorkPlaneReference {
+            scopes[0].work_plane_frame_mut().unwrap().reference = Some(
+                cadmpeg_f3d_native::records::feature::scope::DesignWorkPlaneReference {
                     work_plane_reference: 99,
                     work_plane_reference_offset: 0,
-                });
+                },
+            );
         }
         if case.alter == Alter::Flip {
             placement.fields.z_flip.value = 1;
@@ -648,7 +651,9 @@ fn an_angle_work_plane_states_its_origin_axis_and_its_angle_to_the_origin_plane(
             scopes[0].work_plane_frame_mut().unwrap().input_selections = Some(selections);
         }
         let list = (
-            crate::ids::native_stream(&scopes[0].id).unwrap().to_owned(),
+            cadmpeg_f3d_native::ids::native_stream(&scopes[0].id)
+                .unwrap()
+                .to_owned(),
             scopes[0].record_index,
         );
         let mut document = Document::new(scopes);
@@ -680,7 +685,9 @@ fn an_angle_work_plane_states_its_origin_axis_and_its_angle_to_the_origin_plane(
                     version,
                     version_offset: 0,
                     module: module.into(),
-                    entities: crate::records::identity::ReferenceRun::unlocated(entities),
+                    entities: cadmpeg_f3d_native::records::identity::ReferenceRun::unlocated(
+                        entities,
+                    ),
                 },
             )
             .unwrap()

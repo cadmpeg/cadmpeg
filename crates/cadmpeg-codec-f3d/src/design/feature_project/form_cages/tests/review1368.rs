@@ -578,7 +578,7 @@ fn review1368_qualified_asset_text_obeys_retained_byte_limit() {
     policy.limits.max_retained_bytes = 0;
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
     let scope = form_scope(201, vec![]);
-    let reference = crate::bytes::Reference::CrossSegment {
+    let reference = cadmpeg_f3d_native::bytes::Reference::CrossSegment {
         target: 22,
         inline_type_guid: None,
         segment: 7,

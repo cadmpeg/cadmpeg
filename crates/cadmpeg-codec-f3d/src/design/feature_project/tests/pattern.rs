@@ -5,7 +5,7 @@ fn a_payload_seed_kind_or_body_reference_that_disagrees_with_the_seeds_conflicts
     use crate::design::feature_project::pattern_seeds::{
         payload_conflicts, BODY_SEED, FACE_SEED, FEATURE_SEED,
     };
-    use crate::records::{
+    use cadmpeg_f3d_native::records::{
         feature::patterns::DesignRectangularPatternDistribution, identity::Located,
     };
 

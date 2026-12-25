@@ -657,7 +657,8 @@ fn rejects_pointer_type_null_and_reciprocity_errors() {
         assert!(
             matches!(
                 error,
-                SubdError::Malformed { ref message, .. } if message.contains(cause)
+                SubdError::Malformed { ref message, .. } | SubdError::Unpositioned { ref message }
+                    if message.contains(cause)
             ),
             "{cause}: {error:?}"
         );

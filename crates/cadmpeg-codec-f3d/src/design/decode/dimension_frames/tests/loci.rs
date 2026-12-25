@@ -8,7 +8,7 @@ use super::{TEST_LINEAR_TOLERANCE, UNREGISTERED};
 use crate::design::dimensions::{
     null_locus_dimension_definition, remove_dimension_frame_relations,
 };
-use crate::records::sketch_relations::SketchRelation;
+use cadmpeg_f3d_native::records::sketch_relations::SketchRelation;
 
 use crate::design::sketches::{
     SketchAxis, SketchConstraintDefinition, SketchEntity, SketchGeometry,
@@ -73,7 +73,8 @@ fn dimension_null_locus_pair_preserves_null_and_typed_roles() {
     axis_pair.loci[0].role = 14;
     axis_pair.loci[1].role = 3;
     let mut axis_pair =
-        crate::records::dimensions::DesignDimensionLocusPair::try_new(axis_pair).unwrap();
+        cadmpeg_f3d_native::records::dimensions::DesignDimensionLocusPair::try_new(axis_pair)
+            .unwrap();
     let entity = SketchEntity::new(
         SketchEntityId::mint("f3d:model:sketch-entity#line").unwrap(),
         SketchId::mint("f3d:model:sketch#axis-angle").unwrap(),
@@ -119,7 +120,8 @@ fn dimension_null_locus_pair_preserves_null_and_typed_roles() {
     .is_none());
     let mut draft = axis_pair.into_draft();
     draft.loci[0].role = 13;
-    axis_pair = crate::records::dimensions::DesignDimensionLocusPair::try_new(draft).unwrap();
+    axis_pair =
+        cadmpeg_f3d_native::records::dimensions::DesignDimensionLocusPair::try_new(draft).unwrap();
     assert!(null_locus_dimension_definition(
         &axis_pair,
         &entity,
@@ -213,22 +215,22 @@ fn dimension_locus_group_preserves_roles_owner_state_and_return_order() {
     assert_eq!(group.next_record_index, 250);
 
     let relation_at = |stream: &str, byte_offset| {
-        SketchRelation::try_new(crate::records::sketch_relations::SketchRelationDraft {
+        SketchRelation::try_new(cadmpeg_f3d_native::records::sketch_relations::SketchRelationDraft {
             id: format!("f3d:{stream}:sketch-relation#{byte_offset}"),
             record_index: 249,
-            class_tag: crate::records::references::DesignClassTag::try_from("286".to_owned())
+            class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from("286".to_owned())
                 .unwrap(),
             byte_offset,
             state_offset: 66,
             owner_reference: 172,
             owner_entity_id: Some(cadmpeg_core::text::NonBlankString::new("0_172").unwrap()),
-            auxiliary_references: crate::records::identity::ReferenceRun::located(Vec::new()),
+            auxiliary_references: cadmpeg_f3d_native::records::identity::ReferenceRun::located(Vec::new()),
             rectangular_counted_reference_count: None,
             members: ([(175, 25), (217, 40)]
                 .into_iter()
                 .map(|(record_index, offset)| {
-                    crate::records::sketch_relations::SketchRelationMember {
-                        reference: crate::records::sketch_relations::SketchRelationReference::Index(
+                    cadmpeg_f3d_native::records::sketch_relations::SketchRelationMember {
+                        reference: cadmpeg_f3d_native::records::sketch_relations::SketchRelationReference::Index(
                             record_index,
                         ),
                         offset,
@@ -239,14 +241,14 @@ fn dimension_locus_group_preserves_roles_owner_state_and_return_order() {
             .try_into()
             .expect("uniform member resolution"),
             owner_reference_offset: 56,
-            definition: crate::records::sketch_relations::SketchRelationDefinition::new(0, None)
+            definition: cadmpeg_f3d_native::records::sketch_relations::SketchRelationDefinition::new(0, None)
                 .expect("valid relation definition"),
             entity_genesis: None,
             return_members: ([(217, 79), (175, 90)]
                 .into_iter()
                 .map(|(record_index, offset)| {
-                    crate::records::sketch_relations::SketchRelationReturnMember {
-                        reference: crate::records::sketch_relations::SketchRelationReference::Index(
+                    cadmpeg_f3d_native::records::sketch_relations::SketchRelationReturnMember {
+                        reference: cadmpeg_f3d_native::records::sketch_relations::SketchRelationReference::Index(
                             record_index,
                         ),
                         offset,

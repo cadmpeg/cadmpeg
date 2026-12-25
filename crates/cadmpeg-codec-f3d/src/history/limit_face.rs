@@ -11,11 +11,11 @@ use super::face_recipe::{own_name::named_faces, FaceRecipeIndex, MAX_FACE_RECIPE
 use crate::design::extrude_travel::{TravelEnd, TravelSides, TravelStart};
 use crate::design::extrusions::Extrusion;
 use crate::design::sketches::Sketch;
-use crate::history_records::{AsmHistoricalPlane, AsmHistoricalTopology};
 use crate::loss::F3dLossCode;
-use crate::records::feature::scope_layout::sole;
-use crate::records::topology::face::DesignFaceOperand;
 use cadmpeg_core::decode::WorkBudget;
+use cadmpeg_f3d_native::history_records::{AsmHistoricalPlane, AsmHistoricalTopology};
+use cadmpeg_f3d_native::records::feature::scope_layout::sole;
+use cadmpeg_f3d_native::records::topology::face::DesignFaceOperand;
 use cadmpeg_ir::geometry::parallel;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
@@ -225,11 +225,11 @@ fn bind_limit(
     let Some(group) = sole(input.groups.iter().filter(|group| group.id == limit.group)) else {
         return;
     };
-    let stream = crate::ids::native_stream(&group.id);
+    let stream = cadmpeg_f3d_native::ids::native_stream(&group.id);
     let is_member = |operand: &DesignFaceOperand| {
         operand.scope_record_index == group.scope_record_index
             && operand.group_record_index() == Some(group.record_index)
-            && crate::ids::native_stream(&operand.id) == stream
+            && cadmpeg_f3d_native::ids::native_stream(&operand.id) == stream
             && operand.resolved_active_face.is_none()
             && operand.resolved_face_slots.len() == 1
             && names_several_faces(operand)

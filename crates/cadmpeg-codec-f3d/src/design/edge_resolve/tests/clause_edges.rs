@@ -2,7 +2,7 @@
 //! Treatment groups whose members' endpoint clauses bind several edges.
 
 use super::{group, recipe_edge_operand, treatment_edges, GroupEdges};
-use crate::records::topology::edge_identity::DesignEdgeOperand;
+use cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeOperand;
 
 fn member(record_index: u32, clause_edges: &[i64]) -> DesignEdgeOperand {
     let mut operand = recipe_edge_operand(record_index, &[], &[]);
@@ -51,7 +51,7 @@ fn a_member_with_several_edges_stays_open_beside_a_member_with_one() {
         .try_set_members(
             [10, 11]
                 .into_iter()
-                .map(|value| crate::records::identity::Located {
+                .map(|value| cadmpeg_f3d_native::records::identity::Located {
                     value,
                     offset: u64::from(value) * 11,
                 })

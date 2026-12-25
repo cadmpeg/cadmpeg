@@ -15,11 +15,11 @@ use cadmpeg_ir::Exactness;
 
 use super::body::{expanded, Source};
 use crate::loss::F3dLossCode;
-use crate::records::feature::direct_face::{
+use cadmpeg_f3d_native::records::feature::direct_face::{
     DesignDraftOperation, DesignDraftParting, DesignDraftTwoSided,
 };
-use crate::records::topology::construction::DesignConstructionOperandGroup;
-use crate::records::topology::extrude_selection::DesignOperandRole;
+use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
+use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
 
 const PARTING_CONTROLS: &str = "the anchor controls are read as a pull direction, a parting tool and drafted faces, the draft does not state which side of the line a single angle drafts, and the other controls are native options";
 const FLIPPED_PARTING_CONTROLS: &str = "the anchor controls are read as a pull direction, a parting tool and drafted faces, the angles of the two sides are read with the flipped pull as those of a neutral plane, and the other controls are native options";

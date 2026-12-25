@@ -7,8 +7,8 @@ use crate::design::extrude_travel::TravelSides;
 use crate::design::profile_select::cap_regions::compact::tests::prism_over;
 use crate::design::profiles::{PlanarProfileRef, ProfileRef};
 use crate::loss::F3dLossCode;
-use crate::records::feature::scope::DesignParameterScope;
 use cadmpeg_core::json;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 
 type SketchPoint = (f64, f64);
 

@@ -8,10 +8,10 @@
 use cadmpeg_ir::math::{Point3, Vector3};
 
 use crate::design::face_resolve::placement_origin;
-use crate::history_records::AsmHistoricalTopology;
-use crate::records::feature::scope_layout::sole;
-use crate::records::sketch_geometry::SketchCurveGeometry;
-use crate::records::sketch_placement::DesignSketchPlacement;
+use cadmpeg_f3d_native::history_records::AsmHistoricalTopology;
+use cadmpeg_f3d_native::records::feature::scope_layout::sole;
+use cadmpeg_f3d_native::records::sketch_geometry::SketchCurveGeometry;
+use cadmpeg_f3d_native::records::sketch_placement::DesignSketchPlacement;
 
 const EPS_PROJECTION: f64 = 1.0e-5;
 const EPS_DIRECTION: f64 = 1.0e-9;
@@ -249,7 +249,7 @@ fn same(left: Point3, right: Point3) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::history_records::{
+    use cadmpeg_f3d_native::history_records::{
         AsmHistoricalCarrierBinding, AsmHistoricalCurveAxis, AsmHistoricalEdge,
         AsmHistoricalEdgeSample, AsmHistoricalOptionalCarrierBinding, AsmHistoricalPoint,
     };

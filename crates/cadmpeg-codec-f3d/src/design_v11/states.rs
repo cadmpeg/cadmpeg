@@ -135,16 +135,16 @@ use crate::design::components::HistoryPairOwner;
 use crate::geometry_admission::Note;
 use crate::history::brep_source::is_history_of_blob;
 use crate::history::stored_states::{self, Blob, Read, Want};
-use crate::history_records::fast_map::{FastMap, FastSet};
 use crate::loss::F3dLossCode;
-use crate::records::bodies::by_entity::BodyRows;
-use crate::records::bodies::DesignBodyBinding;
-use crate::records::feature::derived_base;
-use crate::records::feature::scope::DesignScopeTailFlags;
+use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
+use cadmpeg_f3d_native::records::bodies::by_entity::BodyRows;
+use cadmpeg_f3d_native::records::bodies::DesignBodyBinding;
+use cadmpeg_f3d_native::records::feature::derived_base;
+use cadmpeg_f3d_native::records::feature::scope::DesignScopeTailFlags;
 
 use super::records::Records;
 use super::Walk as Inputs;
-use crate::ids::{document_prefix, history_prefix};
+use cadmpeg_f3d_native::ids::{document_prefix, history_prefix};
 
 #[cfg(test)]
 mod tests;
@@ -1782,7 +1782,7 @@ fn design_null_keys(
     let bindings = bindings
         .iter()
         .filter_map(|binding| {
-            let stream = crate::ids::native_stream(binding.id())?;
+            let stream = cadmpeg_f3d_native::ids::native_stream(binding.id())?;
             (document_prefix(stream) == prefix).then_some((stream, binding))
         })
         .collect::<Vec<_>>();
@@ -1848,7 +1848,7 @@ fn history_links(
     };
     let mut entities = BTreeMap::new();
     for binding in bindings {
-        let Some(stream) = crate::ids::native_stream(binding.id()) else {
+        let Some(stream) = cadmpeg_f3d_native::ids::native_stream(binding.id()) else {
             continue;
         };
         if document_prefix(stream) != prefix {
@@ -3260,10 +3260,10 @@ impl<'r> Reader<'r, '_> {
                 let (stream, record) = self.scope.items.get(feature)?;
                 Some(((stream.as_str(), *record), position))
             })
-            .collect::<crate::history_records::fast_map::FastMap<_, _>>();
+            .collect::<cadmpeg_f3d_native::history_records::fast_map::FastMap<_, _>>();
         let mut root_component = None;
         for binding in self.bindings.iter().filter(|binding| binding.history_only) {
-            let Some(stream) = crate::ids::native_stream(binding.id()) else {
+            let Some(stream) = cadmpeg_f3d_native::ids::native_stream(binding.id()) else {
                 continue;
             };
             if document_prefix(stream) != history_prefix(self.scope.definition.as_str()) {
@@ -3846,7 +3846,7 @@ impl<'r> Reader<'r, '_> {
                     unnamed.push(walk.steps.unnamed);
                     consumed.push({
                         let mut map =
-                            crate::history_records::fast_map::FastMap::with_capacity_and_hasher(
+                            cadmpeg_f3d_native::history_records::fast_map::FastMap::with_capacity_and_hasher(
                                 owners.owners.len().min(walk.read.head_consumed.len()),
                                 std::hash::BuildHasherDefault::default(),
                             );
@@ -3862,7 +3862,8 @@ impl<'r> Reader<'r, '_> {
                     changes.push(Err(reason.as_str()));
                     previous.push((target, Target::default()));
                     unnamed.push(false);
-                    consumed.push(crate::history_records::fast_map::FastMap::default());
+                    consumed
+                        .push(cadmpeg_f3d_native::history_records::fast_map::FastMap::default());
                 }
             }
         }
@@ -3906,8 +3907,8 @@ impl<'r> Reader<'r, '_> {
             .map(|(entry_idx, candidate)| (candidate.position, entry_idx))
             .collect();
         inert_entries.sort_by_key(|&(pos, entry_idx)| (pos, std::cmp::Reverse(entry_idx)));
-        let mut after_scratch = crate::history_records::fast_map::FastSet::default();
-        let mut earlier_scratch = crate::history_records::fast_map::FastSet::default();
+        let mut after_scratch = cadmpeg_f3d_native::history_records::fast_map::FastSet::default();
+        let mut earlier_scratch = cadmpeg_f3d_native::history_records::fast_map::FastSet::default();
         for (index, planned) in chain.planned.iter().enumerate() {
             let entry = &chain.entries[planned.entry];
             let inerts: Vec<_> = match prev_position {
@@ -5016,7 +5017,7 @@ fn stated<'t>(delta: &'t Topology, current: &Topology, noted: &HashSet<&str>) ->
                 let present = current.$field.iter()
                     .filter(|record| noted.contains(record.record_identity()))
                     .map(|record| (record.record_identity(), record))
-                    .collect::<crate::history_records::fast_map::FastMap<_, _>>();
+                    .collect::<cadmpeg_f3d_native::history_records::fast_map::FastMap<_, _>>();
                 for record in held {
                     if present.get(record.record_identity()) != Some(&record) {
                         out.insert(record.record_identity());

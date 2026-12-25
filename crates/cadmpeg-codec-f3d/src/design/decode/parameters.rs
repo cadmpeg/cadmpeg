@@ -1,16 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Parse Design parameter, owner, and companion frames.
 
-use crate::bytes::lp_utf16_bounded;
 use cadmpeg_core::container::ContainerRole;
+use cadmpeg_f3d_native::bytes::lp_utf16_bounded;
 
-use crate::bytes::lp_ascii_filtered_view;
 use crate::container::ContainerScan;
 use crate::design::decode::body::decode_stream;
 use crate::design::decode::dimension_frames::CompanionBounds;
 use crate::design::decode::scopes::sheet_metal_rule::rule_values;
 use crate::design::decode::text::design_record_id;
-use crate::ids::{self, native_stream};
 use crate::layout::design_parameter_comment_discriminated_prefix as comment_prefix;
 use crate::layout::design_parameter_comment_expression_trailer as comment_trailer;
 use crate::layout::design_parameter_compact_null_owner_prefix as null_owner;
@@ -30,7 +28,12 @@ use crate::layout::indexed_companion_record_prefix as companion_prefix;
 use crate::layout::indexed_design_record_header as indexed_header;
 use crate::layout::typed_reference_companion_prefix as typed_companion;
 use crate::metastream::{next_indexed_record_offset, IndexedRecordOffsets};
-use crate::records::{
+use cadmpeg_core::decode::u64_from_index;
+use cadmpeg_core::decode::View;
+use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::bytes::lp_ascii_filtered_view;
+use cadmpeg_f3d_native::ids::{self, native_stream};
+use cadmpeg_f3d_native::records::{
     decal::DesignRecordHeader,
     entity_header::DesignEntityHeader,
     feature::scope::DesignParameterScope,
@@ -39,9 +42,6 @@ use crate::records::{
     },
     recipes::ConstructionRecipe,
 };
-use cadmpeg_core::decode::u64_from_index;
-use cadmpeg_core::decode::View;
-use cadmpeg_core::CodecError;
 use cadmpeg_ir::scalar::FiniteReal;
 use std::collections::{HashMap, HashSet};
 
@@ -239,13 +239,14 @@ fn rule_thickness_parameters(
 }
 
 pub(in crate::design) struct ParsedDesignParameter {
-    class_tag: crate::records::references::DesignClassTag,
+    class_tag: cadmpeg_f3d_native::records::references::DesignClassTag,
     record_index: u32,
     source_ordinal: u32,
     source_kind: String,
     document: Option<bool>,
     owner_record_index: Option<u32>,
-    family_discriminator: Option<crate::records::parameters::DesignParameterDiscriminator>,
+    family_discriminator:
+        Option<cadmpeg_f3d_native::records::parameters::DesignParameterDiscriminator>,
     discriminator_offset: u64,
     expression: String,
     expression_offset: FrameRelative,
@@ -256,7 +257,7 @@ pub(in crate::design) struct ParsedDesignParameter {
     evaluated_value: f64,
     evaluated_value_offset: FrameRelative,
     comment: Option<ParsedParameterUnit>,
-    flags: crate::records::parameters::DesignParameterFlags,
+    flags: cadmpeg_f3d_native::records::parameters::DesignParameterFlags,
     text_value: Option<ParsedParameterUnit>,
     trailer_flags: TrailerFlagNotes,
     compact_null_owner: bool,
@@ -288,7 +289,7 @@ impl ParsedDesignParameter {
         frame_start: u64,
     ) -> Option<DesignParameter> {
         let family_discriminator = match self.family_discriminator {
-            Some(value) => Some(crate::records::identity::Located {
+            Some(value) => Some(cadmpeg_f3d_native::records::identity::Located {
                 value,
                 offset: FrameRelative(i128::from(self.discriminator_offset))
                     .absolute(frame_start)?,
@@ -296,34 +297,34 @@ impl ParsedDesignParameter {
             None => None,
         };
         let unit = match self.unit {
-            Some(unit) => Some(crate::records::identity::RecordedValue {
+            Some(unit) => Some(cadmpeg_f3d_native::records::identity::RecordedValue {
                 value: unit.value,
                 offset: unit.offset.absolute(frame_start)?,
             }),
             None => None,
         };
         let comment = match self.comment {
-            Some(comment) => Some(crate::records::identity::RecordedValue {
+            Some(comment) => Some(cadmpeg_f3d_native::records::identity::RecordedValue {
                 value: comment.value,
                 offset: comment.offset.absolute(frame_start)?,
             }),
             None => None,
         };
         let text_value = match self.text_value {
-            Some(text) => Some(crate::records::identity::RecordedValue {
+            Some(text) => Some(cadmpeg_f3d_native::records::identity::RecordedValue {
                 value: text.value,
                 offset: text.offset.absolute(frame_start)?,
             }),
             None => None,
         };
-        crate::records::parameters::DesignParameter::try_from(
-            crate::records::parameters::DesignParameterDraft {
+        cadmpeg_f3d_native::records::parameters::DesignParameter::try_from(
+            cadmpeg_f3d_native::records::parameters::DesignParameterDraft {
                 id: ids::native_design_parameter_id(stream, frame_start),
                 byte_offset: frame_start,
                 class_tag: self.class_tag,
                 record_index: self.record_index,
                 source_ordinal: self.source_ordinal,
-                source: crate::records::parameters::DesignParameterSource::from_document_flag(
+                source: cadmpeg_f3d_native::records::parameters::DesignParameterSource::from_document_flag(
                     self.source_kind,
                     self.owner_record_index,
                     family_discriminator,
@@ -393,7 +394,7 @@ pub(in crate::design) fn parse_design_parameter(
         if !raw_tag.iter().all(u8::is_ascii_graphic) {
             return None;
         }
-        let class_tag = crate::records::references::DesignClassTag::try_from(
+        let class_tag = cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
             std::str::from_utf8(raw_tag).ok()?.to_owned(),
         )
         .ok()?;
@@ -489,7 +490,7 @@ const DETACHED_FLAG: usize = 3;
 struct DiscriminatedTrailer {
     len: usize,
     text: bool,
-    record: crate::records::parameters::DesignParameterFlags,
+    record: cadmpeg_f3d_native::records::parameters::DesignParameterFlags,
     notes: TrailerFlagNotes,
     document: bool,
 }
@@ -532,7 +533,7 @@ fn discriminated_trailer(
             Some(at) => trailer_flag(bytes, at)?,
             None => false,
         },
-        record: crate::records::parameters::DesignParameterFlags {
+        record: cadmpeg_f3d_native::records::parameters::DesignParameterFlags {
             driven: driven && !document,
             ..Default::default()
         },
@@ -555,7 +556,7 @@ fn trailer_flag(bytes: &[u8], at: usize) -> Option<bool> {
 
 #[derive(Clone, Copy)]
 struct WideTrailerFlags {
-    record: crate::records::parameters::DesignParameterFlags,
+    record: cadmpeg_f3d_native::records::parameters::DesignParameterFlags,
     text: bool,
     /// The first flag byte (f3d-open-items.md DR-144) and the detached flag.
     notes: TrailerFlagNotes,
@@ -569,7 +570,7 @@ fn wide_expression_trailer_flags(bytes: &[u8]) -> Option<WideTrailerFlags> {
         return None;
     }
     Some(WideTrailerFlags {
-        record: crate::records::parameters::DesignParameterFlags {
+        record: cadmpeg_f3d_native::records::parameters::DesignParameterFlags {
             driven: trailer_flag(bytes, wide_trailer::DRIVEN)?,
             favorite: trailer_flag(bytes, wide_trailer::FAVORITE)?,
             ..Default::default()
@@ -606,7 +607,7 @@ fn compact_owned_trailer_flags(trailer: &[u8]) -> Option<(bool, TrailerFlagNotes
 /// without the wide expression trailer.
 fn parse_header_form(
     payload: &[u8],
-    class_tag: crate::records::references::DesignClassTag,
+    class_tag: cadmpeg_f3d_native::records::references::DesignClassTag,
     record_index: u32,
     discriminated: bool,
     shift: usize,
@@ -623,8 +624,10 @@ fn parse_header_form(
     {
         let discriminator = u64::from(View::u32_le_at(payload, discriminator_at)?);
         let discriminator =
-            crate::records::parameters::DesignParameterDiscriminator::try_from(discriminator)
-                .ok()?;
+            cadmpeg_f3d_native::records::parameters::DesignParameterDiscriminator::try_from(
+                discriminator,
+            )
+            .ok()?;
         let owner = match payload.get(35 + field_shift)? {
             0 => (None, 36 + field_shift),
             1 if payload.get(40 + field_shift..46 + field_shift) == Some(&[0; 6]) => (
@@ -692,12 +695,14 @@ fn parse_header_form(
     }
     let flags = match (wide_flags, compact_flags) {
         (Some(wide), _) => wide.record,
-        (None, Some((driven, _))) => crate::records::parameters::DesignParameterFlags {
-            driven,
-            ..Default::default()
-        },
+        (None, Some((driven, _))) => {
+            cadmpeg_f3d_native::records::parameters::DesignParameterFlags {
+                driven,
+                ..Default::default()
+            }
+        }
         (None, None) => flagged.map_or_else(
-            crate::records::parameters::DesignParameterFlags::default,
+            cadmpeg_f3d_native::records::parameters::DesignParameterFlags::default,
             |flagged| flagged.record,
         ),
     };
@@ -779,7 +784,7 @@ fn parse_header_form(
 
 fn parse_comment_discriminated_parameter(
     payload: &[u8],
-    class_tag: crate::records::references::DesignClassTag,
+    class_tag: cadmpeg_f3d_native::records::references::DesignClassTag,
     record_index: u32,
 ) -> Option<Result<ParsedDesignParameter, CodecError>> {
     if payload.get(comment_prefix::ZERO_RUN_11..comment_prefix::FAMILY_DISCRIMINATOR)
@@ -788,10 +793,11 @@ fn parse_comment_discriminated_parameter(
         return None;
     }
     let discriminator = View::u32_le_at(payload, comment_prefix::FAMILY_DISCRIMINATOR)?;
-    let family_discriminator = crate::records::parameters::DesignParameterDiscriminator::try_from(
-        u64::from(discriminator),
-    )
-    .ok()?;
+    let family_discriminator =
+        cadmpeg_f3d_native::records::parameters::DesignParameterDiscriminator::try_from(u64::from(
+            discriminator,
+        ))
+        .ok()?;
     let (comment, comment_end) =
         lp_utf16_bounded(payload, comment_prefix::COMMENT_LENGTH, 0..=4096)?;
     let source_ordinal = View::u32_le_at(payload, comment_end)?;
@@ -817,7 +823,7 @@ fn parse_comment_discriminated_parameter(
     {
         return None;
     }
-    let flags = crate::records::parameters::DesignParameterFlags {
+    let flags = cadmpeg_f3d_native::records::parameters::DesignParameterFlags {
         driven: trailer_flag(trailer, comment_trailer::DRIVEN)?,
         favorite: trailer_flag(trailer, comment_trailer::FAVORITE)?,
         ..Default::default()
@@ -890,8 +896,10 @@ fn wide_discriminated_parameter(payload: &[u8]) -> bool {
         && payload.get(prefix::FAMILY_DISCRIMINATOR..discriminator_at)
             == Some(&[0; WIDE_DISCRIMINATED_SHIFT])
         && View::u32_le_at(payload, discriminator_at).is_some_and(|value| {
-            crate::records::parameters::DesignParameterDiscriminator::try_from(u64::from(value))
-                .is_ok()
+            cadmpeg_f3d_native::records::parameters::DesignParameterDiscriminator::try_from(
+                u64::from(value),
+            )
+            .is_ok()
         })
         && parameter_comment(payload, WIDE_DISCRIMINATED_SHIFT).is_some()
 }
@@ -912,7 +920,7 @@ fn parameter_comment(payload: &[u8], shift: usize) -> Option<(String, usize)> {
 /// of the two fixed five-byte trailers.
 fn parse_legacy_287_design_parameter(
     payload: &[u8],
-    class_tag: crate::records::references::DesignClassTag,
+    class_tag: cadmpeg_f3d_native::records::references::DesignClassTag,
     record_index: u32,
 ) -> Result<Option<ParsedDesignParameter>, CodecError> {
     let parsed = (|| {
@@ -939,7 +947,7 @@ fn parse_legacy_287_design_parameter(
 
 fn parse_compact_null_owner_design_parameter(
     payload: &[u8],
-    class_tag: crate::records::references::DesignClassTag,
+    class_tag: cadmpeg_f3d_native::records::references::DesignClassTag,
     record_index: u32,
 ) -> Result<Option<ParsedDesignParameter>, CodecError> {
     let parsed = (|| {
@@ -974,7 +982,7 @@ enum CompactTrailers {
 /// the twelve-byte parameter tail at the frame end.
 fn compact_trailer_parameter(
     payload: &[u8],
-    class_tag: crate::records::references::DesignClassTag,
+    class_tag: cadmpeg_f3d_native::records::references::DesignClassTag,
     record_index: u32,
     source_ordinal: u32,
     owner_record_index: Option<u32>,
@@ -1018,7 +1026,8 @@ fn compact_trailer_parameter(
     let tail_start = name_end.checked_add(8)?;
     if !is_parameter_tail(payload.get(tail_start..)?)
         || source_kind.is_empty()
-        || (document && !crate::records::parameters::is_document_source_kind(&source_kind))
+        || (document
+            && !cadmpeg_f3d_native::records::parameters::is_document_source_kind(&source_kind))
     {
         return None;
     }
@@ -1040,7 +1049,7 @@ fn compact_trailer_parameter(
         evaluated_value,
         evaluated_value_offset: FrameRelative(i128::try_from(name_end).ok()?),
         comment: None,
-        flags: crate::records::parameters::DesignParameterFlags::default(),
+        flags: cadmpeg_f3d_native::records::parameters::DesignParameterFlags::default(),
         text_value: None,
         trailer_flags: TrailerFlagNotes {
             detached,
@@ -1156,7 +1165,7 @@ fn typed_parameter_tail_start(payload: &[u8]) -> Option<usize> {
         return None;
     }
     let mut cursor = start + 1;
-    let reference = crate::bytes::take_reference(payload, &mut cursor)?;
+    let reference = cadmpeg_f3d_native::bytes::take_reference(payload, &mut cursor)?;
     let (_, guid) = reference.local()?;
     (guid == Some(PARAMETER_TAIL_TYPE_GUID) && cursor == payload.len()).then_some(start)
 }
@@ -1168,7 +1177,7 @@ pub(in crate::design) fn is_typed_parameter_frame(payload: &[u8]) -> bool {
 
 fn parse_typed_design_parameter(
     payload: &[u8],
-    class_tag: crate::records::references::DesignClassTag,
+    class_tag: cadmpeg_f3d_native::records::references::DesignClassTag,
     record_index: u32,
 ) -> Result<Option<ParsedDesignParameter>, CodecError> {
     match parse_typed_compact_design_parameter(payload, class_tag.clone(), record_index)? {
@@ -1179,7 +1188,7 @@ fn parse_typed_design_parameter(
 
 fn parse_typed_legacy_design_parameter(
     payload: &[u8],
-    class_tag: crate::records::references::DesignClassTag,
+    class_tag: cadmpeg_f3d_native::records::references::DesignClassTag,
     record_index: u32,
 ) -> Result<Option<ParsedDesignParameter>, CodecError> {
     let parsed = (|| {
@@ -1190,7 +1199,7 @@ fn parse_typed_legacy_design_parameter(
         }
         let source_ordinal = View::u32_le_at(payload, typed_legacy::SOURCE_ORDINAL)?;
         let (owner_record_index, _) =
-            crate::bytes::typed_local_reference(payload, typed_legacy::OWNER_MARKER)?;
+            cadmpeg_f3d_native::bytes::typed_local_reference(payload, typed_legacy::OWNER_MARKER)?;
         let expression_at = typed_legacy::EXPRESSION_LENGTH;
         let (expression, expression_end) = parameter_text!(payload, expression_at, 1..=256);
         let trailer_end = expression_end.checked_add(TYPED_OWNED_EXPRESSION_TRAILER.len())?;
@@ -1199,7 +1208,7 @@ fn parse_typed_legacy_design_parameter(
         }
         let source_kind_at = trailer_end;
         let (source_kind, source_kind_end) = parameter_text!(payload, source_kind_at, 1..=256);
-        if crate::records::parameters::is_document_source_kind(&source_kind) {
+        if cadmpeg_f3d_native::records::parameters::is_document_source_kind(&source_kind) {
             return None;
         }
         let unit_at = source_kind_end;
@@ -1231,7 +1240,7 @@ fn parse_typed_legacy_design_parameter(
             evaluated_value,
             evaluated_value_offset: FrameRelative(i128::from(u64_from_index(scalar_at))),
             comment: None,
-            flags: crate::records::parameters::DesignParameterFlags::default(),
+            flags: cadmpeg_f3d_native::records::parameters::DesignParameterFlags::default(),
             text_value: None,
             trailer_flags: TrailerFlagNotes::default(),
             compact_null_owner: false,
@@ -1243,7 +1252,7 @@ fn parse_typed_legacy_design_parameter(
 
 fn parse_typed_compact_design_parameter(
     payload: &[u8],
-    class_tag: crate::records::references::DesignClassTag,
+    class_tag: cadmpeg_f3d_native::records::references::DesignClassTag,
     record_index: u32,
 ) -> Result<Option<ParsedDesignParameter>, CodecError> {
     let parsed = (|| {
@@ -1254,10 +1263,10 @@ fn parse_typed_compact_design_parameter(
         let scalar_at = tail_start.checked_sub(8)?;
         let source_ordinal = View::u32_le_at(payload, typed::SOURCE_ORDINAL)?;
         let mut cursor = typed::OWNER_MARKER;
-        let owner = crate::bytes::take_reference(payload, &mut cursor)?;
+        let owner = cadmpeg_f3d_native::bytes::take_reference(payload, &mut cursor)?;
         let (owner_record_index, trailer) = match owner {
-            crate::bytes::Reference::Null => (None, TYPED_DOCUMENT_EXPRESSION_TRAILER),
-            crate::bytes::Reference::Local {
+            cadmpeg_f3d_native::bytes::Reference::Null => (None, TYPED_DOCUMENT_EXPRESSION_TRAILER),
+            cadmpeg_f3d_native::bytes::Reference::Local {
                 target,
                 inline_type_guid,
             } if (inline_type_guid.is_some()
@@ -1304,7 +1313,7 @@ fn parse_typed_compact_design_parameter(
         let evaluated_value = View::f64_le_at(payload, name_end)?;
         if source_kind.is_empty()
             || owner_record_index.is_none()
-                != crate::records::parameters::is_document_source_kind(&source_kind)
+                != cadmpeg_f3d_native::records::parameters::is_document_source_kind(&source_kind)
         {
             return None;
         }
@@ -1326,7 +1335,7 @@ fn parse_typed_compact_design_parameter(
             evaluated_value,
             evaluated_value_offset: FrameRelative(i128::from(u64_from_index(name_end))),
             comment: None,
-            flags: crate::records::parameters::DesignParameterFlags::default(),
+            flags: cadmpeg_f3d_native::records::parameters::DesignParameterFlags::default(),
             text_value: None,
             trailer_flags: TrailerFlagNotes::default(),
             compact_null_owner: false,
@@ -1338,7 +1347,7 @@ fn parse_typed_compact_design_parameter(
 
 fn parse_legacy_design_parameter(
     payload: &[u8],
-    class_tag: crate::records::references::DesignClassTag,
+    class_tag: cadmpeg_f3d_native::records::references::DesignClassTag,
     record_index: u32,
 ) -> Result<Option<ParsedDesignParameter>, CodecError> {
     let parsed = (|| {
@@ -1386,7 +1395,7 @@ fn parse_legacy_design_parameter(
             evaluated_value,
             evaluated_value_offset: FrameRelative(i128::from(u64_from_index(name_end))),
             comment: None,
-            flags: crate::records::parameters::DesignParameterFlags::default(),
+            flags: cadmpeg_f3d_native::records::parameters::DesignParameterFlags::default(),
             text_value: None,
             trailer_flags: TrailerFlagNotes::default(),
             compact_null_owner: false,
@@ -1464,7 +1473,7 @@ pub(crate) fn decode_parameter_owners(
         .iter()
         .filter(|entry| scan.is_design_stream(entry, ContainerRole::Bulkstream))
     {
-        let stream = crate::ids::native_scope(&entry.name);
+        let stream = cadmpeg_f3d_native::ids::native_scope(&entry.name);
         if streams.contains_key(&stream) {
             return Err(CodecError::Malformed(
                 "F3D contains duplicate Design BulkStream identities".into(),
@@ -1553,7 +1562,7 @@ pub(crate) fn decode_parameter_owners(
         let frame = bytes
             .get(at..end)
             .ok_or_else(|| malformed("frame lies outside its Design BulkStream"))?;
-        let evaluated = crate::records::identity::Located {
+        let evaluated = cadmpeg_f3d_native::records::identity::Located {
             value: parameter.evaluated_value().get(),
             offset: parameter.evaluated_value_offset(),
         };
@@ -1610,10 +1619,12 @@ pub(crate) fn decode_parameter_owners(
     })
 }
 
-fn is_standalone_scalar_scope(data: &crate::records::entity_header::SegmentTypeData) -> bool {
-    crate::records::feature::path_features::pipe::is_pipe(data)
+fn is_standalone_scalar_scope(
+    data: &cadmpeg_f3d_native::records::entity_header::SegmentTypeData,
+) -> bool {
+    cadmpeg_f3d_native::records::feature::path_features::pipe::is_pipe(data)
         || super::scopes::parameter_scope::scan_kind(data.type_guid.as_str())
-            == Some(crate::records::feature::scope::DesignFeatureKind::Thread)
+            == Some(cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Thread)
 }
 
 fn has_standalone_scalar_scope(scan: &ContainerScan) -> Result<bool, CodecError> {
@@ -1645,7 +1656,7 @@ fn standalone_scalar_owners(
     entry_name: &str,
     records: &IndexedRecordOffsets,
 ) -> Result<Vec<(DesignParameterOwner, bool)>, CodecError> {
-    use crate::records::feature::path_features::pipe;
+    use cadmpeg_f3d_native::records::feature::path_features::pipe;
     let Some(meta) = super::meta::metadata_for_bulk_stream(scan, entry_name)? else {
         return Ok(Vec::new());
     };
@@ -1670,7 +1681,8 @@ fn standalone_scalar_owners(
     {
         let slot = scope_frames.entry(frame.entity_id).or_default();
         slot.0 += 1;
-        slot.1 = !crate::records::feature::path_features::pipe::is_pipe(frame.design_type);
+        slot.1 =
+            !cadmpeg_f3d_native::records::feature::path_features::pipe::is_pipe(frame.design_type);
     }
     let mut out = Vec::new();
     for frame in frames
@@ -1719,7 +1731,7 @@ impl FrameRelative {
 
 pub(crate) struct ParsedParameterOwner {
     pub(super) frame_length: u64,
-    pub(super) class_tag: crate::records::references::DesignClassTag,
+    pub(super) class_tag: cadmpeg_f3d_native::records::references::DesignClassTag,
     pub(super) record_index: u32,
     pub(super) scope_record_index: u32,
     pub(super) local_ordinal: u32,
@@ -1739,7 +1751,7 @@ impl ParsedParameterOwner {
         stream: &str,
         frame_start: u64,
     ) -> Option<DesignParameterOwner> {
-        let wire = crate::records::parameters::DesignParameterOwnerWire {
+        let wire = cadmpeg_f3d_native::records::parameters::DesignParameterOwnerWire {
             id: ids::native_design_parameter_owner_id(stream, frame_start),
             byte_offset: frame_start,
             frame_length: self.frame_length,
@@ -1757,7 +1769,7 @@ impl ParsedParameterOwner {
         match self.text_value {
             Some((value, offset)) => DesignParameterOwner::from_text_parts(
                 wire,
-                crate::records::identity::RecordedValue {
+                cadmpeg_f3d_native::records::identity::RecordedValue {
                     value,
                     offset: offset.absolute(frame_start)?,
                 },
@@ -1777,7 +1789,7 @@ pub(crate) fn parse_parameter_owner(frame: &[u8]) -> Option<ParsedParameterOwner
 fn parse_text_parameter_owner(
     frame: &[u8],
     text: &str,
-    evaluated: crate::records::identity::Located<f64>,
+    evaluated: cadmpeg_f3d_native::records::identity::Located<f64>,
     frame_start: u64,
 ) -> Option<ParsedParameterOwner> {
     let scalar = OwnerScalar::Text {
@@ -1796,7 +1808,7 @@ enum OwnerScalar<'a> {
     /// a two-code-unit text has the length of `00 + f64`.
     Text {
         text: &'a str,
-        evaluated: crate::records::identity::Located<f64>,
+        evaluated: cadmpeg_f3d_native::records::identity::Located<f64>,
         frame_start: u64,
     },
 }
@@ -1817,7 +1829,7 @@ impl OwnerReferenceForm {
 
     fn target_at(self, frame: &[u8], at: usize) -> Option<u32> {
         let mut cursor = at;
-        let reference = crate::bytes::take_reference(frame, &mut cursor)?;
+        let reference = cadmpeg_f3d_native::bytes::take_reference(frame, &mut cursor)?;
         let (target, guid) = reference.local()?;
         let typed = guid.is_some();
         (cursor == at.checked_add(self.width())? && typed == (self == Self::Typed))
@@ -1987,7 +1999,7 @@ fn parse_parameter_owner_with(
 #[cfg(test)]
 fn parse_legacy_parameter_owner_68(
     frame: &[u8],
-    evaluated: crate::records::identity::Located<f64>,
+    evaluated: cadmpeg_f3d_native::records::identity::Located<f64>,
     frame_start: u64,
 ) -> Option<ParsedParameterOwner> {
     parse_admitted_legacy_parameter_owner_68(frame, evaluated, frame_start, false)
@@ -2010,7 +2022,7 @@ fn legacy_owner_68_scalar_lane(frame: &[u8], evaluated: f64) -> bool {
 /// parameter-owner type (`owner_typed`) or one of the listed class tags.
 fn parse_admitted_legacy_parameter_owner_68(
     frame: &[u8],
-    evaluated: crate::records::identity::Located<f64>,
+    evaluated: cadmpeg_f3d_native::records::identity::Located<f64>,
     frame_start: u64,
     owner_typed: bool,
 ) -> Option<ParsedParameterOwner> {
@@ -2066,7 +2078,7 @@ fn parse_admitted_legacy_parameter_owner_68(
 #[cfg(test)]
 fn parse_legacy_parameter_owner_88(
     frame: &[u8],
-    evaluated: crate::records::identity::Located<f64>,
+    evaluated: cadmpeg_f3d_native::records::identity::Located<f64>,
     frame_start: u64,
 ) -> Option<ParsedParameterOwner> {
     parse_admitted_legacy_parameter_owner_88(frame, evaluated, frame_start, false)
@@ -2076,7 +2088,7 @@ fn parse_legacy_parameter_owner_88(
 /// parameter-owner type (`owner_typed`) or one of the listed class tags.
 fn parse_admitted_legacy_parameter_owner_88(
     frame: &[u8],
-    evaluated: crate::records::identity::Located<f64>,
+    evaluated: cadmpeg_f3d_native::records::identity::Located<f64>,
     frame_start: u64,
     owner_typed: bool,
 ) -> Option<ParsedParameterOwner> {
@@ -2185,7 +2197,7 @@ pub(crate) fn decode_parameter_companions(
 }
 
 struct ParsedParameterCompanion {
-    class_tag: crate::records::references::DesignClassTag,
+    class_tag: cadmpeg_f3d_native::records::references::DesignClassTag,
     record_index: u32,
     owner_record_index: u32,
     timestamp_micros: std::num::NonZeroU64,
@@ -2225,8 +2237,10 @@ fn parse_typed_parameter_companion(prefix: &[u8]) -> Option<ParsedParameterCompa
     {
         return None;
     }
-    let owner_record_index =
-        crate::bytes::typed_local_reference_target(prefix, typed_companion::OWNER_REFERENCE)?;
+    let owner_record_index = cadmpeg_f3d_native::bytes::typed_local_reference_target(
+        prefix,
+        typed_companion::OWNER_REFERENCE,
+    )?;
     let timestamp_micros = std::num::NonZeroU64::new(View::u64_le_at(prefix, timestamp_at)?)?;
     Some(ParsedParameterCompanion {
         class_tag,
@@ -2450,7 +2464,7 @@ fn companion_payload<S: std::hash::BuildHasher>(
     stream_lengths: &HashMap<String, usize, S>,
     bounds: &CompanionBounds<'_>,
     owned: &CompanionOwnedRecords<'_>,
-) -> Option<crate::records::parameters::DesignCompanionPayload> {
+) -> Option<cadmpeg_f3d_native::records::parameters::DesignCompanionPayload> {
     let stream = native_stream(companion.id())?;
     let stream_length = stream_lengths.get(stream).copied()?;
     let (start, mut end) = bounds.interval(companion, stream_length)?;
@@ -2472,11 +2486,13 @@ fn companion_payload<S: std::hash::BuildHasher>(
         .iter()
         .map(|recipe| recipe.id.clone())
         .collect();
-    Some(crate::records::parameters::DesignCompanionPayload::new(
-        byte_offset,
-        byte_length,
-        owned_ids,
-    ))
+    Some(
+        cadmpeg_f3d_native::records::parameters::DesignCompanionPayload::new(
+            byte_offset,
+            byte_length,
+            owned_ids,
+        ),
+    )
 }
 
 #[cfg(test)]

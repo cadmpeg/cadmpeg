@@ -12,9 +12,9 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
-use crate::history_records::fast_map::{FastMap, FastSet};
 use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
 
 use cadmpeg_ir::design::anchored::AnchoredStates;
 use cadmpeg_ir::design::construction::{Construction, ConstructionKind, InputReference};
@@ -62,15 +62,15 @@ use super::records::Records;
 use super::unresolved_reason;
 use crate::design::decode::body_reference_tails::TailBodyNodes;
 use crate::history::brep_source::{entity_brep_source, historical_brep_source};
-use crate::ids::native_stream;
 use crate::loss::F3dLossCode;
-use crate::records::feature::datum_input::{DesignDatumEntity, DesignDatumEntityKind};
-use crate::records::topology::construction::{
+use cadmpeg_core::collections::insert_consistent;
+use cadmpeg_core::decode::unique_index;
+use cadmpeg_f3d_native::ids::native_stream;
+use cadmpeg_f3d_native::records::feature::datum_input::{DesignDatumEntity, DesignDatumEntityKind};
+use cadmpeg_f3d_native::records::topology::construction::{
     DesignConstructionOperandGroup, DesignGroupEntity, DesignMemberEvidence,
     DesignUnresolvedMember, DesignUnresolvedMemberReason,
 };
-use cadmpeg_core::collections::insert_consistent;
-use cadmpeg_core::decode::unique_index;
 
 mod body_identity;
 mod consumed_slots;
@@ -415,7 +415,7 @@ impl<'a: 'b, 'b> ScopeWalk<'a, 'b> {
             body_tails,
             ..
         } = request.inputs;
-        let prefix = crate::ids::history_prefix(request.scope_definition.as_str());
+        let prefix = cadmpeg_f3d_native::ids::history_prefix(request.scope_definition.as_str());
         let identities = body_identity::collect(records, body_tails, head_consumed);
         Self {
             document,
@@ -621,7 +621,7 @@ type OccurrenceBreps<'a> = HashMap<(&'a str, u32), Option<HashSet<&'a str>>>;
 
 fn build_occurrence_brep_sources<'a>(
     model: &'a cadmpeg_ir::document::Model,
-    local_occurrences: &'a [crate::records::feature::assembly_features::DesignComponentOccurrence],
+    local_occurrences: &'a [cadmpeg_f3d_native::records::feature::assembly_features::DesignComponentOccurrence],
 ) -> OccurrenceBreps<'a> {
     let mut occ_records: HashMap<&str, (&str, u32)> = HashMap::new();
     for occ in local_occurrences {
@@ -1278,9 +1278,9 @@ impl DerivationSlot<'_> {
 impl<'a> DerivationSlot<'a> {
     fn new(
         derivation: &'a str,
-        source: &'a crate::records::sketch_geometry::SketchDerivationResolvedSource,
+        source: &'a cadmpeg_f3d_native::records::sketch_geometry::SketchDerivationResolvedSource,
     ) -> Self {
-        use crate::records::sketch_geometry::SketchDerivationEntityKind;
+        use cadmpeg_f3d_native::records::sketch_geometry::SketchDerivationEntityKind;
         Self {
             brep_source: source.brep_source.as_deref(),
             entity_kind: match source.entity_kind {
@@ -1489,8 +1489,8 @@ impl<'a> OperandSlots<'a> {
             .filter(|scope| {
                 matches!(
                     scope.kind(),
-                    crate::records::feature::scope::DesignFeatureKind::WorkPlane
-                        | crate::records::feature::scope::DesignFeatureKind::WorkAxis
+                    cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::WorkPlane
+                        | cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::WorkAxis
                 )
             })
             .filter_map(|scope| Some((native_stream(&scope.id)?, scope.record_index)))
@@ -1502,7 +1502,8 @@ impl<'a> OperandSlots<'a> {
                 continue;
             };
             if !datum_scopes.contains(&(stream, operand.scope_record_index))
-                || operand.recipe_kind != crate::records::recipes::ConstructionRecipeKind::Face
+                || operand.recipe_kind
+                    != cadmpeg_f3d_native::records::recipes::ConstructionRecipeKind::Face
                 || !operand.historical_support_contexts.is_empty()
                 || operand.group_record_index().is_some()
             {
@@ -1804,7 +1805,7 @@ impl<'a> OperandSlots<'a> {
             if let Some(construction) = scope.work_point_construction() {
                 for input in construction.rule.inputs() {
                     if let Some(
-                        crate::records::feature::work_geometry::DesignWorkPointInputCarrier::VertexRecipe {
+                        cadmpeg_f3d_native::records::feature::work_geometry::DesignWorkPointInputCarrier::VertexRecipe {
                             recipe,
                         },
                     ) = input.carrier()

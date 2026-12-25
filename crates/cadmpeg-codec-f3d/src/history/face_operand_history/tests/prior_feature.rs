@@ -3,15 +3,15 @@ use super::super::{
     bind_historical_face_operand_candidates, FaceOperandCaches, FaceOperandTransition, OwnNameFace,
 };
 use crate::history::fallback_face::Withdrawals;
-use crate::history_records::{
-    AsmDeltaState, AsmHistoricalPersistentSubentityTag, AsmHistoricalTopology,
-};
 use crate::loss::F3dLossCode;
-use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
-use crate::records::topology::body_recipe::AsmHistoricalEntityKind;
-use crate::records::topology::face::DesignFaceOperand;
 use crate::test_support::history::four_face_bounded_operand;
 use crate::test_support::history::tetrahedron_topology;
+use cadmpeg_f3d_native::history_records::{
+    AsmDeltaState, AsmHistoricalPersistentSubentityTag, AsmHistoricalTopology,
+};
+use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind;
+use cadmpeg_f3d_native::records::topology::face::DesignFaceOperand;
 fn state(state_id: i64) -> AsmDeltaState {
     AsmDeltaState {
         version_flag: 0,
@@ -72,7 +72,7 @@ pub(super) fn without_face(
 }
 pub(super) fn transition_case(
     kind: DesignFeatureKind,
-    group: &crate::records::topology::construction::DesignConstructionOperandGroup,
+    group: &cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup,
     deleted: i64,
     flags: (bool, bool),
     edit: impl FnOnce(&mut DesignFaceOperand),
@@ -83,7 +83,7 @@ pub(super) fn transition_case(
 /// [`transition_case`] for an operation that turns `previous` into `result`.
 pub(super) fn transition_between(
     kind: DesignFeatureKind,
-    group: &crate::records::topology::construction::DesignConstructionOperandGroup,
+    group: &cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup,
     (previous, result): (AsmHistoricalTopology, AsmHistoricalTopology),
     (complete, linked): (bool, bool),
     edit: impl FnOnce(&mut DesignFaceOperand),
@@ -93,12 +93,12 @@ pub(super) fn transition_between(
         operand.recipe_nodes.pop();
         operand.recipe_references.truncate(3);
     }
-    operand.candidate_faces = vec![crate::ids::brep_face_id(103)];
+    operand.candidate_faces = vec![cadmpeg_f3d_native::ids::brep_face_id(103)];
     operand.unreferenced_candidate_faces = operand.candidate_faces.clone();
     edit(&mut operand);
     let scope = DesignParameterScope::try_empty("f3d:test:scope#10", kind, 10).unwrap();
     let versions = |record_ref| {
-        vec![crate::history_records::AsmEntityVersion {
+        vec![cadmpeg_f3d_native::history_records::AsmEntityVersion {
             entity_ref: 101,
             record_ref,
         }]
@@ -120,7 +120,7 @@ pub(super) fn transition_between(
     );
     let unlinked = state(3);
     let histories = Vec::new();
-    let held = crate::history_records::HeldTopologies::new(&histories);
+    let held = cadmpeg_f3d_native::history_records::HeldTopologies::new(&histories);
     let mut withdrawals = Withdrawals::default();
     bind_historical_face_operand_candidates(
         &mut operand,
@@ -137,7 +137,7 @@ pub(super) fn transition_between(
             held: &held,
         },
         std::slice::from_ref(group),
-        &crate::history_records::fast_map::FastMap::default(),
+        &cadmpeg_f3d_native::history_records::fast_map::FastMap::default(),
         &mut FaceOperandCaches::default(),
         &mut withdrawals,
     )

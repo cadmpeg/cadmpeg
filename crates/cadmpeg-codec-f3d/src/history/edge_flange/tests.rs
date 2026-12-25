@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::common_inside_radius;
-use crate::history_records::AsmHistoricalCylinder;
+use cadmpeg_f3d_native::history_records::AsmHistoricalCylinder;
 use cadmpeg_ir::math::{Point3, Vector3};
 
 const RADIUS_ASSERT_TOLERANCE: f64 = 1.0e-10;
