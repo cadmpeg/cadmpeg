@@ -118,12 +118,14 @@ fn identity_texts<'a>(value: &'a serde_json::Value, found: &mut Vec<&'a str>) {
     match value {
         serde_json::Value::String(text) if text.starts_with("f3d:") => found.push(text),
         serde_json::Value::Array(values) => {
-            values.iter().for_each(|value| identity_texts(value, found));
+            for value in values {
+                identity_texts(value, found);
+            }
         }
         serde_json::Value::Object(fields) => {
-            fields
-                .values()
-                .for_each(|value| identity_texts(value, found));
+            for value in fields.values() {
+                identity_texts(value, found);
+            }
         }
         _ => {}
     }

@@ -1175,7 +1175,7 @@ impl<T> SharedVec<T> {
     where
         T: Ord + Clone,
     {
-        self.sort_with(|rows| rows.sort_unstable());
+        self.sort_with(<[T]>::sort_unstable);
     }
 
     pub(crate) fn sort_by_key<K: Ord>(&mut self, f: impl FnMut(&T) -> K)
