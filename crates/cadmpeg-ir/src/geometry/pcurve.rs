@@ -2562,6 +2562,28 @@ impl Pcurve {
         self.metadata.parameter_range()
     }
 
+    /// The interval that the document states for `use_`, a use of this pcurve:
+    /// that of the use, which runs in the direction of its coedge, else that of
+    /// the pcurve, which does not depend on the coedge.
+    pub fn stated_range_of(&self, use_: &crate::topology::PcurveUse) -> Option<[f64; 2]> {
+        use_.parameter_range
+            .map(super::procedural_curves::DirectedParameterRange::endpoints)
+            .or_else(|| self.parameter_range().map(FiniteVector::get))
+    }
+
+    /// [`Self::stated_range_of`], else the domain of a spline.
+    pub fn range_of(&self, use_: &crate::topology::PcurveUse) -> Option<[f64; 2]> {
+        self.stated_range_of(use_).or_else(|| match &self.geometry {
+            PcurveGeometry::Nurbs { nurbs } => crate::eval::nurbs_pcurve_parameter_domain(
+                nurbs.degree(),
+                nurbs.knots(),
+                nurbs.pole_rows().count(),
+            )
+            .map(crate::topology::IncreasingParameterInterval::endpoints),
+            _ => None,
+        })
+    }
+
     /// Translation in the support native chart.
     pub fn uv_offset(&self) -> Option<FiniteVector<2>> {
         self.metadata.uv_offset()
