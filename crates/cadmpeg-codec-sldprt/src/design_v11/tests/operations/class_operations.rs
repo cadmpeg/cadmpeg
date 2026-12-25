@@ -980,3 +980,46 @@ fn a_hole_scope_of_identifiers_names_the_body_that_they_run_back_to() {
         assert_eq!(assumed, cuts);
     }
 }
+
+/// The last identifier is that of the feature that made the body, which no cut
+/// did. Each feature stands once.
+#[test]
+fn a_hole_scope_that_runs_back_to_no_maker_keeps_its_identifiers() {
+    use cadmpeg_ir::design::options::Targets;
+    use cadmpeg_ir::design::selection::PickTarget;
+
+    let ir = part_with_history(
+        br#"<Keywords Name="Part"><Extrusion Name="Boss" id="42"/><Extrusion Name="Cut" id="43" Operation="Cut"/><Hole Name="Hole1" id="44"/></Keywords>"#,
+        &[("moICE_c", "Boss", 42), ("moICE_c", "Cut", 43), ("moHoleWzd_c", "Hole1", 44)],
+    );
+    let native = crate::test_support::native::sldprt_native(&ir);
+    let id = |name: &str| {
+        let mut records = native.feature_histories[0].features.iter();
+        let record = records.find(|record| record.name == name);
+        record.unwrap().id.clone()
+    };
+    for (makers, named) in [
+        (["Cut", "Boss"], true),
+        (["Boss", "Cut"], false),
+        (["Boss", "Boss"], false),
+    ] {
+        let mut objects = objects(&native.feature_histories, &native.feature_input_lanes);
+        objects.hole_bodies.insert(id("Hole1"), vec![102, 101]);
+        objects
+            .hole_makers
+            .insert(id("Hole1"), makers.map(id).into());
+        let (timeline, _, _) = typed_timeline_with(&ir, &native, None, objects);
+        let Operation::Hole(hole) = &timeline_feature(&timeline, "Hole1").definition.operation
+        else {
+            panic!("expected hole")
+        };
+        let Some(Targets::Selected(bodies)) = &hole.targets else {
+            panic!("the hole selects bodies")
+        };
+        let Picks::Named(picks) = &bodies.picks else {
+            panic!("the bodies are named")
+        };
+        let entity = matches!(picks.as_slice()[0].target, PickTarget::Entity(_));
+        assert_eq!(entity, named, "{makers:?}");
+    }
+}

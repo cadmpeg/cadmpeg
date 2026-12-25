@@ -1066,15 +1066,20 @@ pub(super) fn hole(mut reader: Reader<'_>) -> FeatureOperation {
 /// made its body identifiers. Each feature gives the body that it changes an
 /// identifier of its own, so the identifiers of one body run back from the last
 /// feature that changes it to the one that makes it. `None` where a feature
-/// before that one states no Boolean.
+/// before that one states no Boolean, and where the last one is a cut.
 fn chained_bodies<O: MemberOrder>(reader: &Reader<'_>, makers: &[String]) -> Option<Picks<O>> {
     use super::swept::{source_boolean, SourceBoolean};
     use cadmpeg_ir::design::names::{NameKind, TopoName};
+    use cadmpeg_ir::design::options::BooleanOp;
 
     let context = reader.context;
-    let (base, _) = makers.split_last()?;
     let mut bodies = Vec::new();
-    for maker in makers {
+    for (index, maker) in makers.iter().enumerate() {
+        if makers[..index].contains(maker) {
+            // A feature gives one body one identifier.
+            return None;
+        }
+        let last = index + 1 == makers.len();
         let mut records = context
             .read
             .histories
@@ -1087,7 +1092,11 @@ fn chained_bodies<O: MemberOrder>(reader: &Reader<'_>, makers: &[String]) -> Opt
         }
         let makes = match source_boolean(record) {
             Some(SourceBoolean::NewBody) => true,
-            _ if maker == base => true,
+            // A cut makes no body, so the feature that made it is missing.
+            Some(SourceBoolean::Apply(BooleanOp::Cut | BooleanOp::Intersect)) if last => {
+                return None;
+            }
+            _ if last => true,
             Some(SourceBoolean::Apply(_)) => false,
             None if context.read.objects.operations.contains_key(maker) => false,
             None => return None,
