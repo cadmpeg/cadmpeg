@@ -38,6 +38,15 @@ impl From<CodecError> for ReadError {
 
 type ReadResult<T> = Result<T, ReadError>;
 
+/// What was read, or none where the bytes have another form.
+fn of_form<T>(read: ReadResult<T>) -> Result<Option<T>, CodecError> {
+    match read {
+        Ok(value) => Ok(Some(value)),
+        Err(ReadError::Form) => Ok(None),
+        Err(ReadError::Codec(error)) => Err(error),
+    }
+}
+
 pub(super) fn construction(
     ctx: &DecodeContext<'_>,
     bytes: &[u8],
@@ -48,11 +57,7 @@ pub(super) fn construction(
     if scope.kind() != DesignFeatureKind::DerivedInstance {
         return Ok(None);
     }
-    match read_construction(ctx, bytes, records, scope, occurrences) {
-        Ok(value) => Ok(Some(value)),
-        Err(ReadError::Form) => Ok(None),
-        Err(ReadError::Codec(error)) => Err(error),
-    }
+    of_form(read_construction(ctx, bytes, records, scope, occurrences))
 }
 
 fn read_construction(
@@ -417,11 +422,7 @@ pub(in crate::design::decode) fn occurrence_step(
     owner: u32,
     owner_type: &str,
 ) -> Result<Option<OccurrenceStep>, CodecError> {
-    match step_frame(ctx, frame, owner, owner_type) {
-        Ok(step) => Ok(Some(step)),
-        Err(ReadError::Form) => Ok(None),
-        Err(ReadError::Codec(error)) => Err(error),
-    }
+    of_form(step_frame(ctx, frame, owner, owner_type))
 }
 
 fn step_frame(

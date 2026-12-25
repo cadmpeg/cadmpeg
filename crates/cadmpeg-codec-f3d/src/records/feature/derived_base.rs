@@ -52,9 +52,6 @@ impl DesignDerivedBaseSource {
     }
 }
 
-rewrite_native_record!(DesignDerivedBaseSource, []; {parameter_body, result_body, owner_record, source_body, result_repeat_offset, snapshot});
-rewrite_native_record!(DesignDerivedBaseSnapshot, []; {body_slot});
-
 /// The record of the timeline object that owns the derived base `scope`. A
 /// source-pair scope names it where a history captures its result body, or
 /// where the scope stores the states after and before it.
@@ -235,8 +232,6 @@ impl DesignDerivedBaseRun {
     }
 }
 
-rewrite_native_record!(DesignDerivedBaseRun, []; {owner, results});
-
 /// The saved result bodies that the frame of the derived base `scope` names.
 pub(crate) fn derived_base_results(scope: &super::scope::DesignParameterScope) -> Vec<u64> {
     if let Some(run) = &scope.derived_base_run {
@@ -282,8 +277,6 @@ pub(crate) fn is_derived_base(scope: &super::scope::DesignParameterScope) -> boo
 pub(crate) fn is_derived_base_kind(kind: &str) -> bool {
     matches!(kind, FAMILY | "DerivedBaseFeature")
 }
-
-rewrite_native_record!(DesignDerivedBaseOwner, []; {record_index, repeat_offset, result_body});
 
 /// The derived base scopes among `scopes` that name one owner, keyed by
 /// stream and owner record index, in record-index order. A group holds only

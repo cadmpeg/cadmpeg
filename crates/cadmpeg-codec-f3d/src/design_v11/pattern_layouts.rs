@@ -8,6 +8,7 @@ use cadmpeg_ir::design::construction::{
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::names::InstanceIndex;
+use cadmpeg_ir::design::ops::assembly::ComponentInstance;
 use cadmpeg_ir::design::ops::body::{
     InstanceChange, InstanceOverride, Pattern, PatternInstances, PatternSeeds,
 };
@@ -32,9 +33,9 @@ use crate::history_records::same_axis_line_within;
 use crate::loss::F3dLossCode;
 use crate::records::feature::mirror::DesignMirrorConstruction;
 use crate::records::feature::patterns::{
-    DesignCircularPatternAxis, DesignCircularPatternConstruction, DesignPathPatternSettings,
-    DesignPlane, AXIS_ALONG_LINEAR_EDGE, AXIS_ALONG_SKETCH_LINE, AXIS_ENTITY,
-    AXIS_OF_CIRCULAR_EDGE, AXIS_OF_CIRCULAR_SKETCH_CURVE, AXIS_OF_FACE,
+    DesignCircularPatternAxis, DesignCircularPatternConstruction, DesignComponentPatternRun,
+    DesignPathPatternSettings, DesignPlane, AXIS_ALONG_LINEAR_EDGE, AXIS_ALONG_SKETCH_LINE,
+    AXIS_ENTITY, AXIS_OF_CIRCULAR_EDGE, AXIS_OF_CIRCULAR_SKETCH_CURVE, AXIS_OF_FACE,
 };
 use crate::records::feature::scope::DesignFeatureKind;
 use crate::records::identity::Located;
@@ -174,9 +175,14 @@ fn group_seeds(
 
 /// A rectangular pattern whose construction is not read.
 pub(super) fn unread(source: &mut Source<'_>) -> Option<FeatureOperation> {
+    let layout = PatternLayout::Native(cadmpeg_core::nonblank_literal!("f3d:rectangular"));
+    if source.scope.component_pattern.is_some() {
+        source.unstated("the runs");
+        let options = NativeOptions::new();
+        return Some(super::place::pattern(layout, Vec::new(), options, source));
+    }
     let seeds = read_seeds(source)?;
     source.unstated("the runs");
-    let layout = PatternLayout::Native(cadmpeg_core::nonblank_literal!("f3d:rectangular"));
     Some(pattern(seeds, layout, Vec::new(), NativeOptions::new()))
 }
 
@@ -194,29 +200,13 @@ pub(super) fn circular(
     stored: Option<&DesignCircularPatternConstruction>,
     source: &mut Source<'_>,
 ) -> Option<FeatureOperation> {
+    if let Some(run) = source.scope.component_pattern.as_ref() {
+        return Some(circular_components(stored, run, source));
+    }
     let mut instances = Vec::new();
     let (seeds, layout) = match stored {
-        Some(stored) => (seeds(source), circle(stored, &mut instances, source)),
-        None => {
-            let seeds = read_seeds(source)?;
-            let axis = source.unread("the axis");
-            source.unstated("the angular run");
-            (
-                seeds,
-                CircularLayout {
-                    axis: Construction::new(vec![input(axis, None)], None),
-                    angular: PatternRun::new(
-                        Spacing::Span {
-                            count: None,
-                            span: None,
-                        },
-                        None,
-                    ),
-                    radial: None,
-                    orientation: None,
-                },
-            )
-        }
+        Some(stored) => (seeds(source), circle(stored, &[], &mut instances, source)),
+        None => (read_seeds(source)?, unread_circle(source)),
     };
     Some(pattern(
         seeds,
@@ -224,6 +214,59 @@ pub(super) fn circular(
         instances,
         NativeOptions::new(),
     ))
+}
+
+fn unread_circle(source: &mut Source<'_>) -> CircularLayout {
+    let axis = source.unread("the axis");
+    source.unstated("the angular run");
+    CircularLayout {
+        axis: Construction::new(vec![input(axis, None)], None),
+        angular: PatternRun::new(
+            Spacing::Span {
+                count: None,
+                span: None,
+            },
+            None,
+        ),
+        radial: None,
+        orientation: None,
+    }
+}
+
+/// A circular pattern of the component occurrences of `run`.
+fn circular_components(
+    stored: Option<&DesignCircularPatternConstruction>,
+    run: &DesignComponentPatternRun,
+    source: &mut Source<'_>,
+) -> FeatureOperation {
+    let mut skipped = Vec::new();
+    let instances =
+        super::place::instances(|position| keyed_step(stored?, run.key(position)?), source);
+    let layout = match stored {
+        Some(stored) => circle(stored, &instances, &mut skipped, source),
+        None => unread_circle(source),
+    };
+    let held = |key: &u32| run.instances.iter().any(|instance| instance.key == *key);
+    let suppressed = stored.and_then(|stored| stored.suppressed.as_ref());
+    if suppressed.is_some_and(|keys| keys.value.iter().any(held)) {
+        source.unstated("a suppressed instance");
+    }
+    let symmetric = stored
+        .and_then(|stored| stored.symmetric.as_ref())
+        .is_some_and(|symmetric| symmetric.value);
+    // The layout charges the same assumption for a skipped instance.
+    if symmetric && skipped.is_empty() && !instances.is_empty() {
+        source.assume(
+            F3dLossCode::FeatureCircularPatternControlsAssumed,
+            "the keys of the instances are assumed to alternate between the two sides of the seed (DR-925)",
+        );
+    }
+    super::place::pattern(
+        PatternLayout::Circular(layout),
+        instances,
+        NativeOptions::new(),
+        source,
+    )
 }
 
 pub(super) fn mirror(
@@ -305,9 +348,21 @@ fn open_sense(stored: &DesignCircularPatternConstruction) -> Option<&'static str
 }
 
 /// Whether the reversed sense of travel places other instances. It places the
-/// same ones where no instance is suppressed and the instances close a full
-/// turn or lie evenly on both sides of the seed.
-fn sense_decides(stored: &DesignCircularPatternConstruction, angle: f64, full: bool) -> bool {
+/// same ones where no instance is suppressed, the instances close a full turn or
+/// lie evenly on both sides of the seed, and it moves none of `occurrences`,
+/// which the pattern tells apart.
+fn sense_decides(
+    stored: &DesignCircularPatternConstruction,
+    angle: f64,
+    full: bool,
+    occurrences: &[ComponentInstance],
+) -> bool {
+    if occurrences
+        .iter()
+        .any(|instance| moves_with_sense(stored, angle, full, &instance.index))
+    {
+        return true;
+    }
     if stored
         .suppressed
         .as_ref()
@@ -326,6 +381,29 @@ fn sense_decides(stored: &DesignCircularPatternConstruction, angle: f64, full: b
         && !stored.count.get().is_multiple_of(2);
     let seed_alone = stored.count.get() == 1;
     !(full || closed || balanced || seed_alone)
+}
+
+/// Whether the reversed sense of travel moves the instance at `index`. The seed
+/// and an instance half a turn from it keep their places.
+fn moves_with_sense(
+    stored: &DesignCircularPatternConstruction,
+    angle: f64,
+    full: bool,
+    index: &InstanceIndex,
+) -> bool {
+    let count = f64::from(stored.count.get());
+    let gaps = if full || stored.count.get() == 1 {
+        count
+    } else {
+        count - 1.0
+    };
+    let step = angle / gaps;
+    index.0.iter().any(|steps| {
+        // The angle between the places of the instance in the two senses.
+        let between = 2.0 * step * f64::from(*steps);
+        let turns = (between / std::f64::consts::TAU).round();
+        (between - std::f64::consts::TAU * turns).abs() > EPS_FULL_TURN * count
+    })
 }
 
 /// Whether a symmetric pattern has a negative total angle.
@@ -481,13 +559,44 @@ fn face_axis(surface: &InlineSurface) -> Option<AxisValue> {
     Some(AxisValue { origin, direction })
 }
 
+/// Whether the angle closes a full turn.
+fn full_turn(stored: &DesignCircularPatternConstruction) -> bool {
+    (stored.angle.abs().get() - std::f64::consts::TAU).abs() <= EPS_FULL_TURN
+}
+
+/// Whether the axis of the layout points against the direction of travel. A
+/// symmetric partial turn of an even count has one more instance against its
+/// direction of travel, and a run with `SymmetricMeasure::Total` has it along
+/// its axis.
+fn against_travel(stored: &DesignCircularPatternConstruction) -> bool {
+    stored
+        .symmetric
+        .as_ref()
+        .is_some_and(|symmetric| symmetric.value)
+        && !full_turn(stored)
+        && stored.count.get().is_multiple_of(2)
+}
+
+/// The instance of the layout that the stored `key` names.
+fn keyed_step(stored: &DesignCircularPatternConstruction, key: u32) -> Option<InstanceIndex> {
+    let step = travelled(stored, full_turn(stored), key)?;
+    Some(InstanceIndex(vec![if against_travel(stored) {
+        -step
+    } else {
+        step
+    }]))
+}
+
+/// The layout of `stored`, which places the component instances `occurrences`.
+/// The suppressed instances go to `instances`.
 fn circle(
     stored: &DesignCircularPatternConstruction,
+    occurrences: &[ComponentInstance],
     instances: &mut Vec<InstanceOverride>,
     source: &mut Source<'_>,
 ) -> CircularLayout {
     let angle = stored.angle.abs().get();
-    let full = (angle - std::f64::consts::TAU).abs() <= EPS_FULL_TURN;
+    let full = full_turn(stored);
     let separator = separator_decides(stored, full);
     if !equal_spacing_stated(stored, angle, full) {
         let travel = if separator {
@@ -507,7 +616,7 @@ fn circle(
             ),
         );
     }
-    let decides = sense_decides(stored, angle, full);
+    let decides = sense_decides(stored, angle, full, occurrences);
     if let Some(axis) = open_sense(stored).filter(|_| decides) {
         source.assume(
             F3dLossCode::FeatureCircularPatternControlsAssumed,
@@ -517,11 +626,7 @@ fn circle(
         );
     }
     let symmetric = stored.symmetric.as_ref().map(|value| value.value);
-    // A symmetric partial turn of an even count has one more instance against
-    // its direction of travel, and a run with `SymmetricMeasure::Total` has it
-    // along its axis.
-    let against_travel = symmetric == Some(true) && !full && stored.count.get().is_multiple_of(2);
-    let reversed = against_travel != (stored.angle.get() < 0.0);
+    let reversed = against_travel(stored) != (stored.angle.get() < 0.0);
     let sides = match symmetric {
         Some(true) => Some(RunSides::Symmetric {
             count: Some(SymmetricMeasure::Total),
@@ -537,9 +642,9 @@ fn circle(
     };
     if let Some(suppressed) = &stored.suppressed {
         for key in &suppressed.value {
-            match travelled(stored, full, *key) {
+            match keyed_step(stored, *key) {
                 Some(index) => instances.push(InstanceOverride {
-                    index: InstanceIndex(vec![if against_travel { -index } else { index }]),
+                    index,
                     change: InstanceChange::Skipped,
                 }),
                 None => source.unstated("a suppressed instance"),

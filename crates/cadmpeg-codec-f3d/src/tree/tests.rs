@@ -985,3 +985,40 @@ fn owners_that_hold_each_other_have_no_owner_world() {
         Err(super::OwnerPoseError::Cycle)
     );
 }
+
+#[test]
+fn owner_records_end_at_the_first_owner_without_a_record() {
+    let definitions = [
+        root(&["f3d:model:occurrence#a"]),
+        component("f3d:model:component#a", &["f3d:model:occurrence#b"]),
+        component("f3d:model:component#b", &["f3d:model:occurrence#c"]),
+        component("f3d:model:component#c", &[]),
+    ];
+    let mut occurrences = [
+        occurrence("f3d:model:occurrence#a", "f3d:model:component#a", 1.0),
+        occurrence("f3d:model:occurrence#b", "f3d:model:component#b", 2.0),
+        occurrence("f3d:model:occurrence#c", "f3d:model:component#c", 4.0),
+    ];
+    let tree = super::InstanceTree::new(&definitions, &occurrences, &BTreeMap::new());
+    let owners = |occurrences: &[Occurrence], outer, known: &[&str]| {
+        let owners = tree.owner_records(occurrences, 2, outer, |owner| {
+            let name = owner.id.as_str().rsplit('#').next()?;
+            known.contains(&name).then(|| name.to_owned())
+        });
+        (owners.records.join(" "), owners.complete)
+    };
+
+    assert_eq!(
+        owners(&occurrences, None, &["a", "b"]),
+        ("b a".into(), true)
+    );
+    assert_eq!(owners(&occurrences, Some(0), &["b"]), ("b".into(), true));
+    assert_eq!(owners(&occurrences, Some(1), &[]), (String::new(), true));
+    // The occurrence of the root component has no native record.
+    assert_eq!(owners(&occurrences, None, &["b"]), ("b".into(), true));
+    assert_eq!(owners(&occurrences, None, &["a"]), (String::new(), false));
+
+    occurrences[0].native_ref =
+        cadmpeg_ir::native::native_record_id("f3d:Design/BulkStream.dat:occurrence#1");
+    assert_eq!(owners(&occurrences, None, &["b"]), ("b".into(), false));
+}
