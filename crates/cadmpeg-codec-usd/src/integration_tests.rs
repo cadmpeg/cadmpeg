@@ -323,6 +323,7 @@ mod losses;
 mod patches;
 mod physics;
 mod placed_trims;
+mod ring_edges;
 mod scene;
 mod seam_turns;
 mod solvers;

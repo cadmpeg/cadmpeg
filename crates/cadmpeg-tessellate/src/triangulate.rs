@@ -5,8 +5,14 @@
 //! the region becomes one ring that repeats the bridge ends. Ears are then
 //! clipped until three vertices remain.
 
+use cadmpeg_ir::math::Point3;
+
 use crate::face::Refusal;
-use crate::plane::{cross2, signed_area, Uv};
+use crate::plane::{cross, cross2, signed_area, sub, Uv};
+
+/// Share of the area of a polygon that its triangles may cover twice, for the
+/// rounding of collinear vertices.
+const OVERLAP_SHARE: f64 = 1e-9;
 
 /// The rings of one region by vertex index: the outer ring and its holes.
 pub(crate) struct Rings<'a> {
@@ -205,9 +211,85 @@ pub(crate) fn triangulate(rings: Rings<'_>) -> Result<Vec<[usize; 3]>, Refusal> 
     while ring.len() > 3 && points[ring[0]] == points[ring[ring.len() - 1]] {
         ring.pop();
     }
-    Ok(clip(points, &ring))
+    let mut triangles = clip(points, &ring);
+    triangles.retain(|[a, b, c]| cross2(points[*a], points[*b], points[*c]) > 0.0);
+    Ok(triangles)
 }
 
+/// Appends to `out` the `n - 2` triangles of the polygon `ring` of `n`
+/// vertices as ring positions, each in the direction of the ring. Every side of
+/// the ring is a side of one triangle, so a vertex that repeats the one before
+/// it gives a triangle with no area. The result is whether the triangles cover
+/// the inside of the ring and no more.
+///
+/// The ring is seen along the axis nearest its normal. A ring that is a fan
+/// about its first vertex there gives that fan, and another ring gives the ears
+/// that are clipped from it. A ring that encloses no area gives the fan.
+///
+/// The work of clipping grows with the square of the vertex count, so a ring of
+/// more than `limit` vertices that is no fan gives the fan too.
+pub fn polygon(ring: &[Point3], limit: usize, out: &mut Vec<[usize; 3]>) -> bool {
+    let (Some(first), Some(last)) = (ring.first(), ring.len().checked_sub(1)) else {
+        return true;
+    };
+    let fan = (1..last).map(|at| [0, at, at + 1]);
+    let mut normal = [0.0; 3];
+    for [_, b, c] in fan.clone() {
+        let turn = cross(sub(ring[b], *first), sub(ring[c], *first));
+        for (sum, part) in normal.iter_mut().zip([turn.x, turn.y, turn.z]) {
+            *sum += part;
+        }
+    }
+    let axis = (0..3).fold(0, |best, axis| {
+        if normal[axis].abs() > normal[best].abs() {
+            axis
+        } else {
+            best
+        }
+    });
+    let flat = |point: &Point3| -> Uv {
+        let at = [point.x, point.y, point.z];
+        let uv = [at[(axis + 1) % 3], at[(axis + 2) % 3]];
+        if normal[axis] < 0.0 {
+            [uv[1], uv[0]]
+        } else {
+            uv
+        }
+    };
+    let origin = flat(first);
+    let is_fan = |[_, b, c]: [usize; 3]| cross2(origin, flat(&ring[b]), flat(&ring[c])) >= 0.0;
+    let covered = normal[axis] == 0.0 || fan.clone().all(is_fan);
+    if covered || ring.len() > limit {
+        out.extend(fan);
+        return covered;
+    }
+    let points: Vec<Uv> = ring.iter().map(flat).collect();
+    let count = points.len();
+    let kept: Vec<usize> = (0..count)
+        .filter(|at| points[*at] != points[(at + count - 1) % count])
+        .collect();
+    let mut triangles = clip(&points, &kept);
+    let reversed: f64 = triangles
+        .iter()
+        .map(|[a, b, c]| cross2(points[*a], points[*b], points[*c]).min(0.0))
+        .sum();
+    for (at, start) in kept.iter().enumerate() {
+        let end = kept[(at + 1) % kept.len()];
+        let mut previous = *start;
+        let mut copy = (start + 1) % count;
+        while copy != end {
+            triangles.push([previous, copy, end]);
+            (previous, copy) = (copy, (copy + 1) % count);
+        }
+    }
+    out.extend(triangles);
+    -reversed <= OVERLAP_SHARE * normal[axis].abs()
+}
+
+/// The `n - 2` triangles of a counterclockwise ring of `n` vertices. A ring
+/// that touches or crosses itself can give triangles with no area or a
+/// negative one.
+///
 /// Ring positions distinguish the visits to each end of a bridge.
 fn clip(points: &[Uv], ring: &[usize]) -> Vec<[usize; 3]> {
     let size = ring.len();
@@ -281,11 +363,9 @@ fn clip(points: &[Uv], ring: &[usize]) -> Vec<[usize; 3]> {
             }
             i = next[i];
         }
-        let (i, area) = best;
+        let (i, _) = best;
         let (before, after) = (prev[i], next[i]);
-        if area > 0.0 {
-            triangles.push([ring[before], ring[i], ring[after]]);
-        }
+        triangles.push([ring[before], ring[i], ring[after]]);
         if i == head {
             head = after;
         }
@@ -298,9 +378,7 @@ fn clip(points: &[Uv], ring: &[usize]) -> Vec<[usize; 3]> {
             update(j, prev[j], next[j], &mut reflex);
         }
     }
-    if turn(head, next[head], prev[head]) > 0.0 {
-        triangles.push([ring[head], ring[next[head]], ring[prev[head]]]);
-    }
+    triangles.push([ring[head], ring[next[head]], ring[prev[head]]]);
     triangles
 }
 
