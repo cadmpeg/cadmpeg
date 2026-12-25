@@ -2733,75 +2733,74 @@ fn brep_entities(
                 face_indices.insert(face_id.as_str().to_owned(), index);
             }
 
-            if body.kind == BodyKind::Sheet && shells.len() > 1 {
-                losses.push(IgesLossCode::WriterShellSplit.note(format!(
-                    "sheet body {} was written as its {} shells, which no entity joins; each reads back as a sheet body of its own",
-                    body.id,
-                    shells.len()
-                )));
-            }
-            let mut shell_indices = BTreeMap::new();
-            for shell in &shells {
-                let shell_faces = ir
-                    .geometry
-                    .stated_shell_faces(&shell.id)
-                    .collect::<Vec<_>>();
-                if body.kind != BodyKind::Solid && !version.defines_open_shells() {
+            let parts: Vec<Vec<_>> = if body.kind == BodyKind::Solid {
+                shells
+                    .iter()
+                    .map(|shell| {
+                        ir.geometry
+                            .stated_shell_faces(&shell.id)
+                            .collect::<Vec<_>>()
+                    })
+                    .collect()
+            } else {
+                if !version.defines_open_shells() {
                     return Err(Unwritten {
                         error: CodecError::NotImplemented(format!(
                             "IGES {} does not define emitted entity Type 514 Form 2",
                             version.name()
                         )),
-                        records: shell_faces
+                        records: body_face_ids
                             .iter()
-                            .map(|face| face.id.as_str().to_owned())
+                            .map(|face| face.as_str().to_owned())
                             .collect(),
                     });
                 }
-                let groups = if body.kind == BodyKind::Solid {
-                    vec![shell_faces]
-                } else {
-                    shell_groups::joined_groups(&ir.geometry.faces, &face_groups, &shell.id)
-                };
-                if groups.len() > 1 {
-                    losses.push(IgesLossCode::WriterShellSplit.note(format!(
-                        "shell {} of body {} was written as {} shells, one for each group of faces that shared edges or vertices join; each reads back as a sheet body of its own",
-                        shell.id,
-                        body.id,
-                        groups.len()
-                    )));
+                let groups = shell_groups::joined_groups(&ir.geometry.faces, &face_groups, &shells);
+                if let Some(note) = shell_groups::regrouped(body, &shells, groups.len()) {
+                    losses.push(IgesLossCode::WriterShellSplit.note(note));
                 }
-                for group in groups {
-                    let mut parameters = group.len().to_string();
-                    for face in group {
-                        write!(
-                            parameters,
-                            ",{},{}",
-                            reference_marker(face_indices[face.id.as_str()]),
-                            brep_sense(face.sense)
-                        )
-                        .map_err(CodecError::malformed)?;
+                groups
+            };
+            let mut shell_indices = BTreeMap::new();
+            for part in parts {
+                let mut parameters = part.len().to_string();
+                let mut restated = Vec::<&ShellId>::new();
+                for face in part {
+                    write!(
+                        parameters,
+                        ",{},{}",
+                        reference_marker(face_indices[face.id.as_str()]),
+                        brep_sense(face.sense)
+                    )
+                    .map_err(CodecError::malformed)?;
+                    if !restated.contains(&&face.shell) {
+                        restated.push(&face.shell);
                     }
-                    parameters.push(';');
-                    let index = entities.len();
-                    entities.push(Entity {
-                        type_code: 514,
-                        form: if body.kind == BodyKind::Solid { 1 } else { 2 },
-                        label: "SHELL",
-                        status: if body.kind == BodyKind::Solid {
-                            EntityStatus::PhysicallyDependent
-                        } else {
-                            EntityStatus::Independent
-                        },
-                        parameter_body: parameters.into_bytes(),
-                        transform: None,
-                        restates: vec![shell.id.as_str().to_owned()],
-                        spline_claims: None,
-                    });
-                    if body.kind == BodyKind::Sheet {
-                        presentations.insert(index, body_presentation(token, ir, &display, body));
-                    }
-                    shell_indices.insert(shell.id.as_str(), index);
+                }
+                parameters.push(';');
+                let index = entities.len();
+                entities.push(Entity {
+                    type_code: 514,
+                    form: if body.kind == BodyKind::Solid { 1 } else { 2 },
+                    label: "SHELL",
+                    status: if body.kind == BodyKind::Solid {
+                        EntityStatus::PhysicallyDependent
+                    } else {
+                        EntityStatus::Independent
+                    },
+                    parameter_body: parameters.into_bytes(),
+                    transform: None,
+                    restates: restated
+                        .iter()
+                        .map(|shell| shell.as_str().to_owned())
+                        .collect(),
+                    spline_claims: None,
+                });
+                if body.kind == BodyKind::Sheet {
+                    presentations.insert(index, body_presentation(token, ir, &display, body));
+                }
+                for shell in restated {
+                    shell_indices.insert(shell.as_str(), index);
                 }
             }
             if body.kind == BodyKind::Solid {

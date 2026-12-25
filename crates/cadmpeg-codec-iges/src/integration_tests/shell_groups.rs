@@ -42,7 +42,7 @@ fn strip() -> CadIr {
     ir
 }
 
-/// Puts the face `face` on its own plane under a uniform scale about the
+/// Puts the face `face` on a copy of its plane under a uniform scale about the
 /// origin. The writer writes no face on that placed surface, so it drops it.
 fn scale_surface_of(ir: &mut CadIr, face: usize) {
     let scaled = ir.geometry.faces[face].surface.clone();
@@ -80,9 +80,25 @@ fn cube_corners(low: f64, high: f64) -> [[f64; 3]; 8] {
     ]
 }
 
+/// Moves the faces from `first` on to a second shell of the one region.
+fn split_shell(ir: &mut CadIr, first: usize) {
+    let kept = ir.geometry.shells[0].id.clone();
+    let added = ShellId::try_from("test:brep:shell#second".to_owned()).expect("a shell id");
+    let region = &mut ir.geometry.regions[0];
+    *region = Region::new(
+        region.id.clone(),
+        region.body.clone(),
+        vec![kept, added.clone()],
+    );
+    let shell = Shell::new(added.clone(), region.id.clone());
+    ir.geometry.shells.push(shell);
+    for face in &mut ir.geometry.faces[first..] {
+        face.shell = added.clone();
+    }
+}
+
 /// A cube of side 4 about the origin with a cubic cavity of side 2, whose
-/// faces are the second shell of the one region. The first face lies on
-/// `z = -2`.
+/// faces are the second shell of the one region.
 fn hollow_cube() -> CadIr {
     let corners = [cube_corners(-2.0, 2.0), cube_corners(-1.0, 1.0)].concat();
     let mut ir = polyhedron(
@@ -103,19 +119,7 @@ fn hollow_cube() -> CadIr {
         ],
     )
     .expect("a hollow cube");
-    let outer = ir.geometry.shells[0].id.clone();
-    let cavity = ShellId::try_from("test:brep:shell#cavity".to_owned()).expect("a shell id");
-    let region = &mut ir.geometry.regions[0];
-    *region = Region::new(
-        region.id.clone(),
-        region.body.clone(),
-        vec![outer, cavity.clone()],
-    );
-    let shell = Shell::new(cavity.clone(), region.id.clone());
-    ir.geometry.shells.push(shell);
-    for face in &mut ir.geometry.faces[6..] {
-        face.shell = cavity.clone();
-    }
+    split_shell(&mut ir, 6);
     ir
 }
 
@@ -195,4 +199,38 @@ fn a_hollow_solid_that_loses_a_face_is_written_as_one_shell_for_each_of_its_shel
         .collect::<Vec<_>>();
     faces.sort_unstable();
     assert_eq!(faces, [5, 6]);
+}
+
+#[test]
+fn shells_of_one_sheet_that_share_an_edge_are_written_as_one_shell() {
+    // Two squares that meet along one edge, each in a shell of its own.
+    let mut ir = polyhedron(
+        &[
+            [0.0, 0.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [1.0, 1.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [1.0, 0.0, 1.0],
+            [1.0, 1.0, 1.0],
+        ],
+        &[&[0, 1, 2, 3], &[1, 4, 5, 2]],
+    )
+    .expect("two squares");
+    ir.geometry.bodies[0].kind = BodyKind::Sheet;
+    split_shell(&mut ir, 1);
+    let plan = plan_at(IgesVersion::V5_3, &ir, None).expect("plan the squares");
+    let mut output = Vec::new();
+    let report = plan.write_to(&mut output).expect("write the squares");
+    assert_eq!(
+        count(&report.losses, IgesLossCode::WriterShellSplit),
+        1,
+        "{:?}",
+        report.losses
+    );
+    let decoded = IgesCodec
+        .decode(&mut Cursor::new(output), &DecodeOptions::default())
+        .expect("decode the written squares");
+    let geometry = &decoded.ir().geometry;
+    assert_eq!(geometry.bodies.len(), 1);
+    assert_eq!(geometry.faces.len(), 2);
 }
