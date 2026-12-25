@@ -2,6 +2,7 @@
 
 use cadmpeg_codec_step::{ShellRoles, StepCodec};
 use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
+use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::ids::ShellId;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::PositiveLength;
@@ -246,6 +247,30 @@ fn one_uncertain_shell_around_every_cavity_is_the_outer_shell() {
     ] {
         let reason = decided(shells).expect_err("the uncertain shell has no certain role");
         assert!(reason.contains("has no certain sign"), "{reason}");
+    }
+}
+
+#[test]
+fn an_outer_shell_with_a_face_without_a_surface_is_undecided() {
+    for open in [false, true] {
+        let mut ir = region_of(&[MAIN, CAVITY]);
+        let main = ir.geometry.regions[0].stated_shells().next().cloned();
+        let faces: Vec<_> = (0..ir.geometry.faces.len())
+            .filter(|index| Some(&ir.geometry.faces[*index].shell) == main.as_ref())
+            .collect();
+        let unread = ir.geometry.faces[faces[0]].surface.clone();
+        ir.geometry
+            .surfaces
+            .iter_mut()
+            .find(|surface| surface.id == unread)
+            .expect("the surface of the face")
+            .geometry = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None });
+        if open {
+            ir.geometry.faces.remove(faces[1]);
+        }
+        let reason = roles(&ir).expect_err("the outer shell has no box or is open");
+        assert!(reason.contains("has no certain sign"), "{reason}");
+        assert_eq!(reason.contains("is open"), open, "{reason}");
     }
 }
 

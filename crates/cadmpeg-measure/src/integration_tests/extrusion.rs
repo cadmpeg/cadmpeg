@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use cadmpeg_ir::geometry::legacy_cache::CacheContract;
+use cadmpeg_ir::geometry::analytic::PlaneSurface;
+use cadmpeg_ir::geometry::legacy_cache::{CacheContract, FitTolerance, LegacyCache};
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoles3};
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::revision_forms::{
@@ -200,6 +201,50 @@ fn an_extrusion_with_a_mapped_directrix_parameter_measures_its_face() {
         };
         assert_measured(face.measures().area(), 12.0, 12.0);
     }
+}
+
+#[test]
+fn a_mapped_extrusion_with_a_solved_cache_is_measured_on_the_cache() {
+    let mut ir = mapped_extrusion([0.0, 1.0], None, false);
+    let ProceduralSurfaceDefinition::Extrusion(extrusion) =
+        ir.geometry.procedural_surfaces[0].definition()
+    else {
+        panic!("extrusion")
+    };
+    let cached = ExtrusionSurfaceConstruction::legacy(
+        extrusion.directrix().clone(),
+        extrusion.parameter_interval(),
+        *extrusion.direction(),
+        extrusion.native_position(),
+        Some(LegacyCache::new(FitTolerance::ZERO)),
+    );
+    let id = ir.geometry.procedural_surfaces[0].id.clone();
+    ir.geometry.procedural_surfaces[0] =
+        ProceduralSurface::new(id, ProceduralSurfaceDefinition::Extrusion(cached), None);
+    let plane = PlaneSurface::try_new(
+        Point3::new(0.0, 0.0, 0.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+    )
+    .unwrap();
+    for surface in &mut ir.geometry.surfaces {
+        if let SurfaceGeometry::Procedural { cache, .. } = &mut surface.geometry {
+            *cache = Some(SolvedSurfaceGeometry::Plane(plane));
+        }
+    }
+    ir.finalize();
+    let report = measure(
+        &ir,
+        &Selection {
+            all_faces: true,
+            ..Selection::default()
+        },
+    );
+    let [face] = report.faces().as_slice() else {
+        panic!("one face")
+    };
+    assert_eq!(*face.carrier().chain(), ["procedural", "cache:plane"]);
+    assert_measured(face.measures().area(), 12.0, 12.0);
 }
 
 #[test]

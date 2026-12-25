@@ -2373,9 +2373,10 @@ the writer reports `topology.region-void-owner-assumed`. A volume gives a role
 only where its magnitude exceeds its numeric error plus its model uncertainty.
 A positive shell whose box lies in the box of another positive shell has no
 certain role unless the box of a negative shell lies between the two boxes: it
-can be a cavity whose faces are stated outward. A single closed shell without a
-measured volume is the outer shell where every other shell of the region is
-negative and lies in its box. Where a shell gives no role, no
+can be a cavity whose faces are stated outward. A single closed shell with a
+measured box and a face without a measured volume contribution is the outer
+shell where the region has other shells, each is negative, and each lies in its
+box. Where a shell gives no role, no
 shell is positive, or a negative shell has no single container, the writer
 keeps the stated order, writes the first shell as `outer` and each later shell
 as a void, and reports
