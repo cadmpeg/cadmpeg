@@ -154,8 +154,7 @@ impl CompositePointContext<'_, '_, '_, '_> {
             entry,
             self.entries,
             self.records,
-            self.global.length_factor_mm(),
-            self.global.real_precision(),
+            self.global.matrix_context(),
             self.ctx,
         ) {
             Ok(transform) => transform,
@@ -1571,14 +1570,7 @@ fn project_with_type_130_policy(
             continue;
         }
         let composite_transform = if entry.transform != 0 {
-            match entry_transform(
-                entry,
-                &entries,
-                &records,
-                global.length_factor_mm(),
-                global.real_precision(),
-                ctx,
-            ) {
+            match entry_transform(entry, &entries, &records, global.matrix_context(), ctx) {
                 Ok(transform) => Some(transform),
                 Err(error) => {
                     let message = error.non_resource()?;
