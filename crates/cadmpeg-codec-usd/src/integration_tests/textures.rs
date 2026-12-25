@@ -152,8 +152,7 @@ fn coordinates_and_textures_are_read_and_written_back() {
     let (written, _) = encode(first.ir());
     assert!(written.contains("info:id = \"UsdUVTexture\""), "{written}");
     assert!(
-        written.contains("info:id = \"ND_image_color3\"")
-            || written.contains("ND_tiledimage_color3"),
+        written.contains("info:id = \"ND_image_color3\""),
         "{written}"
     );
     let second = decode_with(&written, &files());
@@ -182,8 +181,9 @@ fn a_mapping_that_states_nothing_writes_no_mapping_input() {
         "inputs:wrapS",
         "inputs:wrapT",
         "addressmode",
-        "uvtiling",
-        "uvoffset",
+        "ND_multiply_vector2",
+        "ND_rotate2d_vector2",
+        "ND_add_vector2",
     ] {
         assert!(!written.contains(input), "{input}: {written}");
     }
@@ -193,6 +193,60 @@ fn a_mapping_that_states_nothing_writes_no_mapping_input() {
     let (written, _) = encode(&ir);
     assert!(written.contains("inputs:rotation = 180"), "{written}");
     assert!(!written.contains("inputs:translation"), "{written}");
+}
+
+/// The `MaterialX` network states the whole mapping: read with no preview
+/// surface, it gives the scale, the rotation, the translation, and the wrap
+/// modes of the texture.
+#[test]
+fn the_materialx_network_keeps_the_mapping_of_a_texture() {
+    let source = QUAD
+        .replace(
+            "float2 inputs:scale = (2, 2)",
+            "float2 inputs:scale = (2, 3)\nfloat inputs:rotation = 30\nfloat2 inputs:translation = (0.5, 0.25)",
+        )
+        .replace(
+            "asset inputs:file = @./wood.png@",
+            "asset inputs:file = @./wood.png@\ntoken inputs:wrapS = \"clamp\"\ntoken inputs:wrapT = \"repeat\"",
+        );
+    let first = decode_with(&source, &files());
+    let (written, _) = encode(first.ir());
+    let network = written.replace(
+        "token outputs:surface.connect",
+        "token outputs:unused.connect",
+    );
+    assert_ne!(network, written);
+    let second = decode_with(&network, &files());
+    let mapping = |result: &cadmpeg_ir::codec::DecodeResult| {
+        let texture = result.ir().model.appearances[0]
+            .textures
+            .iter()
+            .find(|texture| texture.slot.contains("olor"))
+            .expect("the color texture")
+            .mapping
+            .clone();
+        let numbers = [
+            texture.u_scale,
+            texture.v_scale,
+            texture.u_offset,
+            texture.v_offset,
+        ]
+        .map(|value| value.expect("stated").get());
+        let rotation = texture.rotation.expect("stated").get();
+        (numbers, rotation, [texture.repeat_u, texture.repeat_v])
+    };
+    let (numbers, rotation, repeat) = mapping(&second);
+    let (first_numbers, first_rotation, first_repeat) = mapping(&first);
+    assert_eq!(first_numbers, [2.0, 3.0, 0.5, 0.25]);
+    assert_eq!(first_repeat, [Some(false), Some(true)]);
+    assert_eq!(repeat, first_repeat, "{written}");
+    for (left, right) in numbers.iter().zip(&first_numbers) {
+        assert!((left - right).abs() <= EPS_BINARY32, "{written}");
+    }
+    assert!(
+        (rotation - first_rotation).abs() <= EPS_BINARY32,
+        "{written}"
+    );
 }
 
 /// A stretch after a turn shears the image, which no texture mapping states.
