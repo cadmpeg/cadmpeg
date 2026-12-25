@@ -2,6 +2,10 @@
 use cadmpeg_core::serde_erase::json;
 
 use super::{state_profiles, GroupPlaces, LimitPlaces, Reader, PATH_WRAPPER_TYPE_GUID};
+use crate::layout::{
+    assembly_typed_rigid_group_identity_locator as identity_locator,
+    assembly_typed_rigid_group_matrix_locator as matrix_locator,
+};
 use crate::metastream::IndexedRecordOffsets;
 use crate::records::feature::assembly::TYPED_OCCURRENCE_PATH_TYPE_GUID;
 use crate::records::feature::geometric_relationship::{LOCATOR_TYPE, SELECTION_TYPE};
@@ -23,13 +27,14 @@ const KEYS: [&str; 2] = [
     "55555555-5555-5555-5555-555555555555",
 ];
 /// The types of the record classes 256, 257 and so on.
-const TYPES: [(&str, u32); 6] = [
+const TYPES: [(&str, u32); 7] = [
     (LOCATOR_TYPE, 3),
     (LOCATOR_TYPE, 5),
     (PATH_WRAPPER_TYPE_GUID, 1),
     (TYPED_OCCURRENCE_PATH_TYPE_GUID, 4),
     (SELECTION_TYPE, 2),
     (SELECTION_TYPE, 3),
+    (LOCATOR_TYPE, 2),
 ];
 const SCOPE: u32 = 40;
 
@@ -45,7 +50,21 @@ fn reference(bytes: &mut Vec<u8>, index: u32) {
     bytes.extend([0; 2]);
 }
 
-/// The locator 100 of type version 3 or 5, its wrapper 102 and its path 101
+/// A reference in the spelling of the records beside a locator of `version`: with
+/// the type of its target for version 2.
+fn versioned_reference(bytes: &mut Vec<u8>, version: u32, index: u32, guid: &str) {
+    if version != 2 {
+        reference(bytes, index);
+        return;
+    }
+    bytes.push(1);
+    bytes.extend(u64::from(index).to_le_bytes());
+    bytes.extend(36_u32.to_le_bytes());
+    bytes.extend(guid.as_bytes());
+    bytes.extend([0; 2]);
+}
+
+/// The locator 100 of type version 2, 3 or 5, its wrapper 102 and its path 101
 /// through the occurrences `keys`.
 fn locator(version: u32, z: Option<f64>, keys: &[&str]) -> Vec<u8> {
     locator_at(100, version, z, keys)
@@ -54,14 +73,14 @@ fn locator(version: u32, z: Option<f64>, keys: &[&str]) -> Vec<u8> {
 /// The locator `index`, its path `index + 1` and its wrapper `index + 2`.
 fn locator_at(index: u32, version: u32, z: Option<f64>, keys: &[&str]) -> Vec<u8> {
     let mut bytes = Vec::new();
-    let (class, prefix) = if version == 3 {
-        ("256", 10)
-    } else {
-        ("257", 45)
+    let (class, prefix) = match version {
+        2 => ("262", 10),
+        3 => ("256", 10),
+        _ => ("257", 45),
     };
     header(&mut bytes, class, index);
     bytes.extend(std::iter::repeat_n(0, prefix));
-    reference(&mut bytes, 415);
+    versioned_reference(&mut bytes, version, 415, ASSET);
     match z {
         None => bytes.push(1),
         Some(z) => {
@@ -73,9 +92,11 @@ fn locator_at(index: u32, version: u32, z: Option<f64>, keys: &[&str]) -> Vec<u8
             }
         }
     }
-    bytes.push(0);
-    reference(&mut bytes, SCOPE);
-    reference(&mut bytes, index + 2);
+    if version != 2 {
+        bytes.push(0);
+    }
+    versioned_reference(&mut bytes, version, SCOPE, ASSET);
+    versioned_reference(&mut bytes, version, index + 2, PATH_WRAPPER_TYPE_GUID);
     bytes.extend([0; 6]);
     header(&mut bytes, "259", index + 1);
     bytes.extend([0; 10]);
@@ -99,7 +120,12 @@ fn locator_at(index: u32, version: u32, z: Option<f64>, keys: &[&str]) -> Vec<u8
     header(&mut bytes, "258", index + 2);
     bytes.extend([0; 11]);
     bytes.extend(1_u32.to_le_bytes());
-    reference(&mut bytes, index + 1);
+    versioned_reference(
+        &mut bytes,
+        version,
+        index + 1,
+        TYPED_OCCURRENCE_PATH_TYPE_GUID,
+    );
     bytes
 }
 
@@ -116,7 +142,7 @@ fn reader(bytes: &[u8]) -> Reader<'_> {
 
 #[test]
 fn a_locator_of_each_version_names_the_component_at_the_end_of_its_path() {
-    for version in [3, 5] {
+    for version in [2, 3, 5] {
         for z in [None, Some(0.7)] {
             let bytes = locator(version, z, &KEYS);
             let found = reader(&bytes).place(SCOPE, 100).expect("a component");
@@ -149,6 +175,22 @@ fn a_locator_of_another_scope_or_with_another_flag_names_no_component() {
     assert_eq!(bytes[67], 1);
     bytes[67] = 2;
     assert_eq!(reader(&bytes).place(SCOPE, 100), None);
+}
+
+#[test]
+fn a_locator_of_version_two_stores_no_zero_byte_before_its_scope_reference() {
+    for (z, scope_reference) in [
+        (None, identity_locator::SCOPE_BACKLINK),
+        (Some(0.7), matrix_locator::SCOPE_BACKLINK),
+    ] {
+        let mut bytes = locator(2, z, &KEYS);
+        assert_eq!(
+            bytes[scope_reference..scope_reference + 5],
+            [1, 40, 0, 0, 0]
+        );
+        bytes.insert(scope_reference, 0);
+        assert_eq!(reader(&bytes).place(SCOPE, 100), None);
+    }
 }
 
 #[test]
