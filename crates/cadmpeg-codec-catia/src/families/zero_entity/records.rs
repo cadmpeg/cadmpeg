@@ -2103,11 +2103,11 @@ mod tests {
         zero_entity_records, zero_entity_support_occurrence, zero_entity_support_runs,
         zero_entity_surface_point, zero_entity_surfaces, ZeroEntityLoopMembers,
     };
+    use crate::test_support::test_geometry::{cone_surface, cylinder_surface, torus_surface};
     use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
     use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
     use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
     use cadmpeg_ir::geometry::CurveGeometry;
-    use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
     use cadmpeg_ir::geometry::SurfaceGeometry;
     use cadmpeg_ir::math::Point2;
     use cadmpeg_ir::math::Point3;
@@ -2318,17 +2318,14 @@ mod tests {
         use cadmpeg_ir::math::Vector3;
 
         let half_angle = 0.25;
-        let surface = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(
-            cadmpeg_ir::geometry::analytic::ConeSurface::try_new(
-                Point3::new(1.0, 2.0, 3.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-                2.0,
-                1.0,
-                half_angle,
-            )
-            .expect("valid ConeSurface fixture"),
-        ));
+        let surface = cone_surface(
+            Point3::new(1.0, 2.0, 3.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            2.0,
+            1.0,
+            half_angle,
+        );
         let pcurve = test_pcurve(vec![Point2::new(0.0, 1.0), Point2::new(0.5, 2.0)]);
         let Some(ProceduralCurveDefinition::Helix(helix_payload)) =
             zero_entity_model_curve_construction(&surface, &pcurve)
@@ -2396,17 +2393,14 @@ mod tests {
     fn negative_cone_latitude_radius_flips_the_circle_reference_direction() {
         use cadmpeg_ir::math::Vector3;
 
-        let surface = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(
-            cadmpeg_ir::geometry::analytic::ConeSurface::try_new(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-                1.0,
-                1.0,
-                std::f64::consts::FRAC_PI_4,
-            )
-            .expect("valid ConeSurface fixture"),
-        ));
+        let surface = cone_surface(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            1.0,
+            1.0,
+            std::f64::consts::FRAC_PI_4,
+        );
         let endpoints = [[0.0, -2.0], [1.0, -2.0]];
         let pcurve = test_pcurve(
             endpoints
@@ -2444,15 +2438,12 @@ mod tests {
     fn zero_entity_model_curve_refuses_unrepresentable_circle_parameters() {
         use cadmpeg_ir::math::Vector3;
 
-        let surface = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
-            cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-                f64::from_bits(1),
-            )
-            .expect("finite positive radius"),
-        ));
+        let surface = cylinder_surface(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            f64::from_bits(1),
+        );
         let endpoints = [[0.0, 0.0], [1.0, 0.0]];
         let pcurve = test_pcurve(vec![Point2::new(0.0, 0.0), Point2::new(1.0, 0.0)]);
         assert!(zero_entity_model_curve(
@@ -2472,25 +2463,9 @@ mod tests {
         let origin = Point3::new(0.0, 0.0, 0.0);
         let x = Vector3::new(1.0, 0.0, 0.0);
         let z = Vector3::new(0.0, 0.0, 1.0);
-        let cylinder = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
-            cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(origin, z, x, 2.0)
-                .expect("valid CylinderSurface fixture"),
-        ));
-        let cone = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(
-            cadmpeg_ir::geometry::analytic::ConeSurface::try_new(
-                origin,
-                z,
-                x,
-                2.0,
-                1.0,
-                std::f64::consts::FRAC_PI_4,
-            )
-            .expect("valid ConeSurface fixture"),
-        ));
-        let torus = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(
-            cadmpeg_ir::geometry::analytic::TorusSurface::try_new(origin, z, x, 4.0, 2.0)
-                .expect("valid TorusSurface fixture"),
-        ));
+        let cylinder = cylinder_surface(origin, z, x, 2.0);
+        let cone = cone_surface(origin, z, x, 2.0, 1.0, std::f64::consts::FRAC_PI_4);
+        let torus = torus_surface(origin, z, x, 4.0, 2.0);
 
         let cylinder_point = crate::test_support::with_service_context(|ctx| {
             zero_entity_surface_point(ctx, &cylinder, [std::f64::consts::PI, 3.0])
@@ -2528,15 +2503,12 @@ mod tests {
         use cadmpeg_ir::math::Vector3;
 
         let pcurve = test_pcurve(vec![Point2::new(2.0, 3.0), Point2::new(4.0, 5.0)]);
-        let cylinder = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
-            cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-                2.0,
-            )
-            .expect("valid CylinderSurface fixture"),
-        ));
+        let cylinder = cylinder_surface(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            2.0,
+        );
         assert_eq!(
             zero_entity_neutral_pcurve(
                 &cylinder,
@@ -2550,17 +2522,14 @@ mod tests {
             ]))
         );
 
-        let cone = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(
-            cadmpeg_ir::geometry::analytic::ConeSurface::try_new(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-                2.0,
-                1.0,
-                0.25,
-            )
-            .expect("valid ConeSurface fixture"),
-        ));
+        let cone = cone_surface(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            2.0,
+            1.0,
+            0.25,
+        );
         let Some(PcurveGeometry::Nurbs { nurbs }) = zero_entity_neutral_pcurve(
             &cone,
             &pcurve,
@@ -2572,16 +2541,13 @@ mod tests {
         assert_eq!(nurbs.control_points()[0].u, 2.0);
         assert_eq!(nurbs.control_points()[0].v, 3.0 * 0.25_f64.cos());
 
-        let torus = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(
-            cadmpeg_ir::geometry::analytic::TorusSurface::try_new(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-                4.0,
-                2.0,
-            )
-            .expect("valid TorusSurface fixture"),
-        ));
+        let torus = torus_surface(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            4.0,
+            2.0,
+        );
         let Some(PcurveGeometry::Nurbs { nurbs }) = zero_entity_neutral_pcurve(
             &torus,
             &pcurve,

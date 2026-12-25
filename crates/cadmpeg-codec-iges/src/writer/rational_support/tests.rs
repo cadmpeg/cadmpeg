@@ -203,6 +203,20 @@ fn a_cap_reaches_the_pole_that_the_sense_of_its_face_states() {
 }
 
 #[test]
+fn two_loops_of_a_torus_at_one_height_bound_the_whole_tube() {
+    let form = circular_form(20.0, 5.0);
+    for rise in [0.0, 1e-12, -1e-12] {
+        let loops = [parallel_loop(1, 0.5), parallel_loop(-1, 0.5 + rise)];
+        let (shifts, _) = face_sides(&form, Sense::Forward, &loops).expect("one band");
+        assert_eq!(
+            shifts,
+            [Point2::new(0.0, 0.0), Point2::new(0.0, TAU)],
+            "rise {rise}"
+        );
+    }
+}
+
+#[test]
 fn a_band_on_a_torus_lies_between_its_loops_for_either_parameter_frame() {
     for offset in [20.0, -20.0] {
         let form = circular_form(offset, 5.0);

@@ -6,6 +6,7 @@ use super::composite::{
     curve_carrier_sequence, CompositeIndex,
 };
 use super::curve_conversion::turn_arc;
+use super::directrix_file_interval;
 use super::geometry::{
     declared_unit_vector, entry_transform, source_object, unit_vector, DeclaredInterval,
     ProjectionOutcome,
@@ -430,11 +431,8 @@ fn is_line_carrier(geometry: &SolvedCurveGeometry) -> bool {
 }
 
 fn source_parameter_interval(geometry: &CurveGeometry, carrier_interval: [f64; 2]) -> [f64; 2] {
-    if geometry.solved().is_some_and(is_line_carrier) {
-        [0.0, 1.0]
-    } else {
-        carrier_interval
-    }
+    let is_line = geometry.solved().is_some_and(is_line_carrier);
+    directrix_file_interval(is_line, None).unwrap_or(carrier_interval)
 }
 
 fn curve_geometry<'a>(ir: &'a CadIr, curve_id: &CurveId) -> Option<&'a CurveGeometry> {

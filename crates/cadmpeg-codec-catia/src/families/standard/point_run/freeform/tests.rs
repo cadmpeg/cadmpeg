@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::test_support::test_geometry::cylinder_surface;
 use std::collections::HashMap;
 
-use cadmpeg_ir::geometry::analytic::CylinderSurface;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::topology::Sense;
@@ -12,15 +12,12 @@ use crate::families::standard::records::StandardSurfaceRecord;
 use crate::test_support::test_point_run::CylinderStore;
 
 fn cylinder(radius: f64) -> SurfaceGeometry {
-    SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
-        CylinderSurface::try_new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            radius,
-        )
-        .expect("cylinder"),
-    ))
+    cylinder_surface(
+        Point3::new(0.0, 0.0, 0.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+        radius,
+    )
 }
 
 /// The store of one cylinder whose `+y` face names `radius` by its tag.

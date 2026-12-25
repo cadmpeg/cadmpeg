@@ -14,7 +14,8 @@ use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::StreamHandle;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::eval::edge_range::{canonical_periodic_range, seam_allowance};
+use cadmpeg_ir::eval::degree_one::DegreeOneSpline;
+use cadmpeg_ir::eval::edge_range::{canonical_periodic_range, seam_allowance, within_domain};
 use cadmpeg_ir::eval::end_order::{EndMisses, EndOrder};
 use cadmpeg_ir::eval::finite_or_refusal;
 use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveMetadata};
@@ -3522,18 +3523,19 @@ pub(crate) fn canonical_pcurve_trim_range(geometry: &PcurveGeometry, raw: [f64; 
 /// modeler floating-point noise.
 fn clamped_to_domain(domain: [f64; 2], raw: [f64; 2]) -> Option<[f64; 2]> {
     let epsilon = EPS_EMIT_CANONICAL_TRIM_RANGE_E6 * (1.0 + domain[0].abs().max(domain[1].abs()));
-    if raw
-        .iter()
-        .any(|value| *value < domain[0] - epsilon || *value > domain[1] + epsilon)
-    {
-        None
-    } else {
-        Some([
-            raw[0].clamp(domain[0], domain[1]),
-            raw[1].clamp(domain[0], domain[1]),
-        ])
-    }
+    range_within_domain(raw, IncreasingParameterInterval::new(domain)?, epsilon)
 }
+
+/// `range` with each end in `domain`, by [`within_domain`].
+fn range_within_domain(
+    range: [f64; 2],
+    domain: IncreasingParameterInterval,
+    allowance: f64,
+) -> Option<[f64; 2]> {
+    let end = |parameter| within_domain(parameter, domain, allowance);
+    Some([end(range[0])?, end(range[1])?])
+}
+
 // resource-cap: MAX_CURVE_POINT_CACHE_ENTRIES = N
 const MAX_CURVE_POINT_CACHE_ENTRIES: usize = 131_072;
 
@@ -3888,23 +3890,11 @@ fn snap_pcurve_use_range(geometry: &PcurveGeometry, range: [f64; 2]) -> Option<[
         return Some(range);
     };
     let tolerance = PCURVE_DOMAIN_SNAP_RELATIVE * (upper - lower).abs().max(1.0);
-    let mut snapped = range;
-    for value in &mut snapped {
-        if *value < lower {
-            if *value >= lower - tolerance {
-                *value = lower;
-            } else {
-                return None;
-            }
-        } else if *value > upper {
-            if *value <= upper + tolerance {
-                *value = upper;
-            } else {
-                return None;
-            }
-        }
-    }
-    Some(snapped)
+    range_within_domain(
+        range,
+        IncreasingParameterInterval::new([lower, upper])?,
+        tolerance,
+    )
 }
 
 /// Inputs to orienting an edge's curve range against its endpoint vertices.
@@ -4117,22 +4107,21 @@ pub(crate) fn orient_range_by_ends(
     Some((range, order == EndOrder::Against))
 }
 
-/// The sub-range of a degree-1 polynomial B-curve between the edge vertex
-/// positions, and whether the edge runs against it.
+/// The sub-range of a degree-1 B-curve between the edge vertex positions, and
+/// whether the edge runs against it.
 ///
-/// Each vertex maps to its closest point on the control polyline. The spans
-/// within `allowance` of a vertex form one consecutive run, so the vertex has
-/// one parameter. A closed polyline and coincident vertex parameters give
+/// Each vertex maps to its [only foot](DegreeOneSpline::only_foot) on the
+/// control polyline within `allowance`. A closed polyline and coincident vertex parameters give
 /// `None`.
 pub(crate) fn polyline_vertex_range(
     geometry: &CurveGeometry,
     positions: [Point3; 2],
     allowance: f64,
 ) -> Option<([f64; 2], bool)> {
-    let polyline = DegreeOnePolyline::of(geometry)?;
+    let polyline = open_polyline(geometry)?;
     let parameter = |target: Point3| {
         polyline
-            .closest_within(target, |_| allowance)
+            .only_foot(target, |_| allowance)
             .map(|foot| foot.parameter)
     };
     let (start, end) = (parameter(positions[0])?, parameter(positions[1])?);
@@ -4143,98 +4132,12 @@ pub(crate) fn polyline_vertex_range(
     }
 }
 
-/// The control polyline of an open, non-periodic, degree-1 polynomial B-curve.
-struct DegreeOnePolyline<'curve> {
-    /// Control points.
-    poles: Vec<Point3>,
-    /// Knot vector, with one knot more at each end than the control points.
-    knots: &'curve [f64],
-}
-
-/// The closest point of a control polyline to a target.
-#[derive(Debug, Clone, Copy)]
-struct PolylineFoot {
-    /// The closest point.
-    point: Point3,
-    /// Its B-curve parameter.
-    parameter: f64,
-    /// Its distance from the target, in millimetres.
-    distance: f64,
-    /// The midpoint of the span that holds it.
-    span_midpoint: Point3,
-}
-
-impl<'curve> DegreeOnePolyline<'curve> {
-    /// The control polyline of `geometry`, or `None` for another curve or a
-    /// closed polyline.
-    fn of(geometry: &'curve CurveGeometry) -> Option<Self> {
-        let SolvedCurveGeometry::Nurbs(nurbs) = geometry.solved()? else {
-            return None;
-        };
-        if nurbs.degree() != 1 || nurbs.periodic() {
-            return None;
-        }
-        let cadmpeg_ir::geometry::nurbs::NurbsPoles3::Polynomial { points } = nurbs.pole_rows()
-        else {
-            return None;
-        };
-        let knots = nurbs.knots().as_slice();
-        let poles = points.iter().map(|point| point.get()).collect::<Vec<_>>();
-        if poles.len() < 2 || knots.len() != poles.len() + 2 || poles.first() == poles.last() {
-            return None;
-        }
-        Some(Self { poles, knots })
-    }
-
-    /// The closest point of the polyline to `target`. The spans within
-    /// `allowance(closest distance)` of `target` form one consecutive run;
-    /// otherwise `None`.
-    fn closest_within(
-        &self,
-        target: Point3,
-        allowance: impl Fn(f64) -> f64,
-    ) -> Option<PolylineFoot> {
-        let feet = self
-            .poles
-            .windows(2)
-            .enumerate()
-            .filter_map(|(index, pair)| {
-                let (start, end) = (self.knots[index + 1], self.knots[index + 2]);
-                if end <= start {
-                    return None;
-                }
-                let chord = pair[1].vector_from(pair[0]);
-                let length_squared = chord.dot(chord);
-                let fraction = if length_squared > 0.0 {
-                    (target.vector_from(pair[0]).dot(chord) / length_squared).clamp(0.0, 1.0)
-                } else {
-                    0.0
-                };
-                let point = pair[0].translated(chord, fraction);
-                Some(PolylineFoot {
-                    point,
-                    parameter: start + (end - start) * fraction,
-                    distance: point.distance(target),
-                    span_midpoint: pair[0].translated(chord, 0.5),
-                })
-            })
-            .collect::<Vec<_>>();
-        let nearest = feet
-            .iter()
-            .copied()
-            .min_by(|left, right| left.distance.total_cmp(&right.distance))?;
-        let bound = allowance(nearest.distance);
-        let mut runs = 0_usize;
-        let mut previous_within = false;
-        for foot in &feet {
-            let within = foot.distance <= bound;
-            if within && !previous_within {
-                runs += 1;
-            }
-            previous_within = within;
-        }
-        (runs == 1).then_some(nearest)
-    }
+/// The chords of an open degree-1 B-curve.
+fn open_polyline(geometry: &CurveGeometry) -> Option<DegreeOneSpline<'_>> {
+    let SolvedCurveGeometry::Nurbs(nurbs) = geometry.solved()? else {
+        return None;
+    };
+    DegreeOneSpline::of(nurbs).filter(|polyline| !polyline.is_closed())
 }
 
 /// The analytic support surfaces of an intersection curve carrier.
@@ -4293,10 +4196,9 @@ fn off_chart_edge_range_with_budget(
         document_tolerance,
         procedural_curve: _,
     } = edge_geometry_range;
-    let (Some(polyline), Some(supports)) = (
-        DegreeOnePolyline::of(geometry),
-        intersection_supports(ir, geometry),
-    ) else {
+    let (Some(polyline), Some(supports)) =
+        (open_polyline(geometry), intersection_supports(ir, geometry))
+    else {
         return Ok(None);
     };
     let range = if range[0] > range[1] {
@@ -4320,8 +4222,8 @@ fn off_chart_edge_range_with_budget(
         document_tolerance,
     );
     let positions = [start_position, end_position];
-    let [Some(start_foot), Some(end_foot)] = positions
-        .map(|position| polyline.closest_within(position, |distance| distance + allowance))
+    let [Some(start_foot), Some(end_foot)] =
+        positions.map(|position| polyline.only_foot(position, |distance| distance + allowance))
     else {
         return Ok(None);
     };
@@ -4347,7 +4249,7 @@ fn off_chart_edge_range_with_budget(
             if on_vertex.distance(position) > allowance {
                 return Ok(None);
             }
-            for chart_point in [foot.point, foot.span_midpoint] {
+            for chart_point in [foot.point, foot.chord_middle] {
                 let Some((on_support, _)) = analytic_surface_foot(support, chart_point) else {
                     return Ok(None);
                 };

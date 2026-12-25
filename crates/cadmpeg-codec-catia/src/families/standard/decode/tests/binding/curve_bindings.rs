@@ -6,21 +6,21 @@ use super::{
     standard_analytic_curve_parameter_range, standard_oriented_analytic_curve_parameter_range,
     standard_pcurve_geometry, witness_arc_end, AnnotationBuilder, CadIr, Curve, CurveGeometry,
     FinitePoint3, HashMap, PcurveGeometry, Point, Point2, Point3, PointId, SolvedCurveGeometry,
-    SolvedSurfaceGeometry, StandardCurveGeometry, StandardCurveSupport, Surface, SurfaceGeometry,
-    SurfaceId, Vector3,
+    StandardCurveGeometry, StandardCurveSupport, Surface, SurfaceId, Vector3,
+};
+use crate::test_support::test_geometry::{
+    circle_curve, cone_surface, cylinder_surface, ellipse_curve, line_pcurve, sphere_surface,
+    torus_surface, xy_plane,
 };
 
 #[test]
 fn tilted_spherical_circle_rejects_chord_outside_circle_plane() {
-    let surface = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(
-        cadmpeg_ir::geometry::analytic::SphereSurface::try_new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            1.0,
-        )
-        .expect("valid sphere"),
-    ));
+    let surface = sphere_surface(
+        Point3::new(0.0, 0.0, 0.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+        1.0,
+    );
     let support = StandardCurveSupport {
         pos: 0,
         tag: 1,
@@ -28,15 +28,12 @@ fn tilted_spherical_circle_rejects_chord_outside_circle_plane() {
         geometry: super::super::checked_circle(Point3::new(0.0, 0.0, 0.0), 1.0),
     };
     let coordinate = std::f64::consts::FRAC_1_SQRT_2;
-    let carrier = CurveGeometry::Solved(SolvedCurveGeometry::Circle(
-        cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, -coordinate, coordinate),
-            Vector3::new(1.0, 0.0, 0.0),
-            1.0,
-        )
-        .expect("valid great circle"),
-    ));
+    let carrier = circle_curve(
+        Point3::new(0.0, 0.0, 0.0),
+        Vector3::new(0.0, -coordinate, coordinate),
+        Vector3::new(1.0, 0.0, 0.0),
+        1.0,
+    );
     let mut refusal = crate::nurbs::LaneRefusals::new();
     assert!(standard_pcurve_geometry(
         &surface,
@@ -70,14 +67,7 @@ fn standard_full_circle_edge_uses_vertex_seam_and_radian_domain() {
     let surface_id = SurfaceId::mint("catia:test:surface#surface-0").expect("identity grammar");
     ir.geometry.surfaces.push(Surface {
         id: surface_id.clone(),
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-            cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-            )
-            .expect("valid PlaneSurface fixture"),
-        )),
+        geometry: xy_plane(Point3::new(0.0, 0.0, 0.0)),
         source_object: None,
     });
     let support = StandardCurveSupport {
@@ -128,14 +118,7 @@ fn standard_full_circle_edge_uses_vertex_seam_and_radian_domain() {
 
 #[test]
 fn standard_plane_circle_pcurve_preserves_the_witnessed_long_arc() {
-    let surface = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-        cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        )
-        .expect("valid plane"),
-    ));
+    let surface = xy_plane(Point3::new(0.0, 0.0, 0.0));
     let support = StandardCurveSupport {
         pos: 0,
         tag: 1,
@@ -168,14 +151,7 @@ fn standard_plane_circle_pcurve_preserves_the_witnessed_long_arc() {
 
 #[test]
 fn standard_plane_circle_pcurve_rejects_tilted_carrier() {
-    let surface = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-        cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        )
-        .expect("valid PlaneSurface fixture"),
-    ));
+    let surface = xy_plane(Point3::new(0.0, 0.0, 0.0));
     let center = Point3::new(0.0, 0.0, 0.0);
     let radius = 2.0;
     let support = StandardCurveSupport {
@@ -184,15 +160,12 @@ fn standard_plane_circle_pcurve_rejects_tilted_carrier() {
         faces: [0, 1],
         geometry: super::super::checked_circle(center, radius),
     };
-    let carrier = CurveGeometry::Solved(SolvedCurveGeometry::Circle(
-        cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
-            center,
-            Vector3::new(1.0, 0.0, 0.0),
-            Vector3::new(0.0, 1.0, 0.0),
-            radius,
-        )
-        .expect("valid CircleCurve fixture"),
-    ));
+    let carrier = circle_curve(
+        center,
+        Vector3::new(1.0, 0.0, 0.0),
+        Vector3::new(0.0, 1.0, 0.0),
+        radius,
+    );
     assert!(standard_pcurve_geometry(
         &surface,
         &support,
@@ -208,17 +181,14 @@ fn standard_plane_circle_pcurve_rejects_tilted_carrier() {
 #[test]
 fn standard_cone_apex_uses_the_other_endpoint_angular_gauge() {
     for half_angle in [0.25f64, 1e-200] {
-        let surface = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(
-            cadmpeg_ir::geometry::analytic::ConeSurface::try_new(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-                0.0,
-                1.0,
-                half_angle,
-            )
-            .expect("valid ConeSurface fixture"),
-        ));
+        let surface = cone_surface(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            0.0,
+            1.0,
+            half_angle,
+        );
         let support = StandardCurveSupport {
             pos: 0,
             tag: 1,
@@ -240,12 +210,9 @@ fn standard_cone_apex_uses_the_other_endpoint_angular_gauge() {
         assert_eq!(range, [0.0, 1.0]);
         assert_eq!(
             geometry,
-            PcurveGeometry::Line(
-                cadmpeg_ir::geometry::pcurve::LinePcurve::try_new(
-                    cadmpeg_ir::math::Point2::new(std::f64::consts::FRAC_PI_2, 0.0),
-                    cadmpeg_ir::math::Point2::new(0.0, height)
-                )
-                .expect("valid LinePcurve fixture")
+            line_pcurve(
+                cadmpeg_ir::math::Point2::new(std::f64::consts::FRAC_PI_2, 0.0),
+                cadmpeg_ir::math::Point2::new(0.0, height)
             )
         );
     }
@@ -255,17 +222,14 @@ fn standard_cone_apex_uses_the_other_endpoint_angular_gauge() {
 fn standard_cone_latitude_inverts_to_isoparametric_line() {
     let half_angle = 0.25f64;
     let radius = 3.0 + 2.0 * half_angle.tan();
-    let surface = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(
-        cadmpeg_ir::geometry::analytic::ConeSurface::try_new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            3.0,
-            1.0,
-            half_angle,
-        )
-        .expect("valid ConeSurface fixture"),
-    ));
+    let surface = cone_surface(
+        Point3::new(0.0, 0.0, 0.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+        3.0,
+        1.0,
+        half_angle,
+    );
     let support = StandardCurveSupport {
         pos: 0,
         tag: 1,
@@ -285,27 +249,21 @@ fn standard_cone_latitude_inverts_to_isoparametric_line() {
     assert_eq!(range, [0.0, 1.0]);
     assert_eq!(
         geometry,
-        PcurveGeometry::Line(
-            cadmpeg_ir::geometry::pcurve::LinePcurve::try_new(
-                cadmpeg_ir::math::Point2::new(0.0, 2.0),
-                cadmpeg_ir::math::Point2::new(std::f64::consts::FRAC_PI_2, 0.0)
-            )
-            .expect("valid LinePcurve fixture")
+        line_pcurve(
+            cadmpeg_ir::math::Point2::new(0.0, 2.0),
+            cadmpeg_ir::math::Point2::new(std::f64::consts::FRAC_PI_2, 0.0)
         )
     );
 }
 
 #[test]
 fn standard_cylinder_witness_selects_complementary_arc() {
-    let surface = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
-        cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            2.0,
-        )
-        .expect("valid CylinderSurface fixture"),
-    ));
+    let surface = cylinder_surface(
+        Point3::new(0.0, 0.0, 0.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+        2.0,
+    );
     let support = StandardCurveSupport {
         pos: 0,
         tag: 1,
@@ -324,27 +282,21 @@ fn standard_cylinder_witness_selects_complementary_arc() {
     .expect("witnessed cylinder section");
     assert_eq!(
         geometry,
-        PcurveGeometry::Line(
-            cadmpeg_ir::geometry::pcurve::LinePcurve::try_new(
-                cadmpeg_ir::math::Point2::new(0.0, 3.0),
-                cadmpeg_ir::math::Point2::new(-3.0 * std::f64::consts::FRAC_PI_2, 0.0,)
-            )
-            .expect("valid LinePcurve fixture")
+        line_pcurve(
+            cadmpeg_ir::math::Point2::new(0.0, 3.0),
+            cadmpeg_ir::math::Point2::new(-3.0 * std::f64::consts::FRAC_PI_2, 0.0,)
         )
     );
 }
 
 #[test]
 fn standard_cylinder_endpoint_witness_preserves_geometric_arc() {
-    let surface = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
-        cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            2.0,
-        )
-        .expect("valid CylinderSurface fixture"),
-    ));
+    let surface = cylinder_surface(
+        Point3::new(0.0, 0.0, 0.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+        2.0,
+    );
     let support = StandardCurveSupport {
         pos: 0,
         tag: 1,
@@ -363,28 +315,22 @@ fn standard_cylinder_endpoint_witness_preserves_geometric_arc() {
     .expect("endpoint-aligned witness does not reject the arc");
     assert_eq!(
         geometry,
-        PcurveGeometry::Line(
-            cadmpeg_ir::geometry::pcurve::LinePcurve::try_new(
-                cadmpeg_ir::math::Point2::new(std::f64::consts::PI, 3.0),
-                cadmpeg_ir::math::Point2::new(std::f64::consts::FRAC_PI_2, 0.0)
-            )
-            .expect("valid LinePcurve fixture")
+        line_pcurve(
+            cadmpeg_ir::math::Point2::new(std::f64::consts::PI, 3.0),
+            cadmpeg_ir::math::Point2::new(std::f64::consts::FRAC_PI_2, 0.0)
         )
     );
 }
 
 #[test]
 fn standard_torus_witness_selects_complementary_latitude_arc() {
-    let surface = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(
-        cadmpeg_ir::geometry::analytic::TorusSurface::try_new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            5.0,
-            2.0,
-        )
-        .expect("valid TorusSurface fixture"),
-    ));
+    let surface = torus_surface(
+        Point3::new(0.0, 0.0, 0.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+        5.0,
+        2.0,
+    );
     let support = StandardCurveSupport {
         pos: 0,
         tag: 1,
@@ -436,16 +382,13 @@ fn standard_torus_witness_selects_complementary_latitude_arc() {
 /// the seam of the tube angle, which keeps one value along the pcurve.
 #[test]
 fn standard_torus_witness_selects_a_half_turn_on_the_tube_seam() {
-    let surface = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(
-        cadmpeg_ir::geometry::analytic::TorusSurface::try_new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            5.0,
-            2.0,
-        )
-        .expect("valid TorusSurface fixture"),
-    ));
+    let surface = torus_surface(
+        Point3::new(0.0, 0.0, 0.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+        5.0,
+        2.0,
+    );
     let support = StandardCurveSupport {
         pos: 0,
         tag: 1,
@@ -474,16 +417,13 @@ fn standard_torus_witness_selects_a_half_turn_on_the_tube_seam() {
 
 #[test]
 fn standard_torus_witness_selects_complementary_meridian_arc() {
-    let surface = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(
-        cadmpeg_ir::geometry::analytic::TorusSurface::try_new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            5.0,
-            2.0,
-        )
-        .expect("valid TorusSurface fixture"),
-    ));
+    let surface = torus_surface(
+        Point3::new(0.0, 0.0, 0.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+        5.0,
+        2.0,
+    );
     let support = StandardCurveSupport {
         pos: 0,
         tag: 1,
@@ -542,30 +482,24 @@ fn arc_witness_selects_tiny_nonzero_sweep() {
 #[test]
 fn standard_sphere_meridian_through_pole_inverts_to_isoparametric_line() {
     let radius = 5.0;
-    let surface = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(
-        cadmpeg_ir::geometry::analytic::SphereSurface::try_new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            radius,
-        )
-        .expect("valid SphereSurface fixture"),
-    ));
+    let surface = sphere_surface(
+        Point3::new(0.0, 0.0, 0.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+        radius,
+    );
     let support = StandardCurveSupport {
         pos: 0,
         tag: 1,
         faces: [0, 1],
         geometry: super::super::checked_circle(Point3::new(0.0, 0.0, 0.0), radius),
     };
-    let carrier = CurveGeometry::Solved(SolvedCurveGeometry::Circle(
-        cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 1.0, 0.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            radius,
-        )
-        .expect("valid meridian circle"),
-    ));
+    let carrier = circle_curve(
+        Point3::new(0.0, 0.0, 0.0),
+        Vector3::new(0.0, 1.0, 0.0),
+        Vector3::new(1.0, 0.0, 0.0),
+        radius,
+    );
     let mut refusal = crate::nurbs::LaneRefusals::new();
     let (geometry, _) = standard_pcurve_geometry(
         &surface,
@@ -595,15 +529,12 @@ fn standard_sphere_latitude_inverts_to_isoparametric_line() {
     let radius = 5.0;
     let ring = radius * latitude.cos();
     let height = radius * latitude.sin();
-    let surface = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(
-        cadmpeg_ir::geometry::analytic::SphereSurface::try_new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            radius,
-        )
-        .expect("valid SphereSurface fixture"),
-    ));
+    let surface = sphere_surface(
+        Point3::new(0.0, 0.0, 0.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+        radius,
+    );
     let support = StandardCurveSupport {
         pos: 0,
         tag: 1,
@@ -635,16 +566,13 @@ fn standard_sphere_latitude_inverts_to_isoparametric_line() {
 fn generated_analytic_curve_ranges_use_angular_parameters() {
     const ANGLE_TOLERANCE: f64 = 1e-12;
 
-    let geometry = CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(
-        cadmpeg_ir::geometry::analytic::EllipseCurve::try_new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            4.0,
-            2.0,
-        )
-        .expect("valid EllipseCurve fixture"),
-    ));
+    let geometry = ellipse_curve(
+        Point3::new(0.0, 0.0, 0.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+        4.0,
+        2.0,
+    );
     let start = cadmpeg_ir::eval::decode::curve_point(
         cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
         &geometry,

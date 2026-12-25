@@ -26,6 +26,7 @@ use crate::families::standard::topology::StandardTopology;
 use crate::native::owner_numeric_tail::CatiaOwnerNumericTail;
 use crate::test_support::test_b5::point;
 use crate::test_support::test_e5::{append_e5_record, e5_d8_rolling_ball_stream, e5_torus_stream};
+use crate::test_support::test_geometry::{circle_curve, xy_plane};
 use cadmpeg_core::decode::WorkBudget;
 use cadmpeg_ir::document::CadIr;
 
@@ -51,29 +52,7 @@ use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::AnnotationBuilder;
 use std::collections::HashMap;
 
-fn standard_pcurve_geometry(
-    surface: &SurfaceGeometry,
-    support: &StandardCurveSupport,
-    start: Point3,
-    end: Point3,
-    witness: Option<FinitePoint3>,
-    edge_curve: Option<&CurveGeometry>,
-    refusal: &mut crate::nurbs::LaneRefusals,
-) -> Option<(PcurveGeometry, [f64; 2])> {
-    crate::test_support::with_service_context(|ctx| {
-        crate::families::standard::decode::edge_geometry::standard_pcurve_geometry(
-            ctx,
-            surface,
-            support,
-            (start, end),
-            witness,
-            edge_curve,
-            refusal,
-        )
-    })
-    .expect("compute the standard pcurve geometry")
-}
-
+use super::standard_pcurve_geometry;
 use cadmpeg_test_support::model::unit_square_surface;
 
 fn owner_tail(lower: [f64; 2], upper: [f64; 2], bounds: [[f32; 2]; 3]) -> CatiaOwnerNumericTail {
@@ -478,14 +457,7 @@ fn standard_emission_reverses_face_pcurve_range() {
         ]);
         ir.geometry.surfaces.push(Surface {
             id: SurfaceId::mint("catia:test:surface#surface-0").expect("identity grammar"),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-                cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                    Point3::new(0.0, 0.0, 0.0),
-                    Vector3::new(0.0, 0.0, 1.0),
-                    Vector3::new(1.0, 0.0, 0.0),
-                )
-                .expect("valid PlaneSurface fixture"),
-            )),
+            geometry: xy_plane(Point3::new(0.0, 0.0, 0.0)),
             source_object: None,
         });
         ir.geometry.faces.push(Face {
@@ -582,14 +554,7 @@ fn standard_planar_solid_emission_preserves_native_face_sense() {
     let surface_id = SurfaceId::mint("catia:test:surface#0").expect("fixture surface id");
     ir.geometry.surfaces.push(Surface {
         id: surface_id.clone(),
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-            cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-            )
-            .expect("fixture plane"),
-        )),
+        geometry: xy_plane(Point3::new(0.0, 0.0, 0.0)),
         source_object: None,
     });
     ir.geometry.bodies.push(Body {
@@ -655,14 +620,7 @@ fn standard_planar_solid_emission_preserves_native_face_sense() {
 
 #[test]
 fn standard_plane_full_circle_pcurve_preserves_closed_carrier() {
-    let surface = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-        cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        )
-        .expect("valid PlaneSurface fixture"),
-    ));
+    let surface = xy_plane(Point3::new(0.0, 0.0, 0.0));
     let center = Point3::new(0.0, 0.0, 0.0);
     let radius = 2.0;
     let start = Point3::new(radius, 0.0, 0.0);
@@ -672,15 +630,12 @@ fn standard_plane_full_circle_pcurve_preserves_closed_carrier() {
         faces: [0, 1],
         geometry: super::checked_circle(center, radius),
     };
-    let carrier = CurveGeometry::Solved(SolvedCurveGeometry::Circle(
-        cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
-            center,
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            radius,
-        )
-        .expect("valid CircleCurve fixture"),
-    ));
+    let carrier = circle_curve(
+        center,
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+        radius,
+    );
     let (geometry, range) = standard_pcurve_geometry(
         &surface,
         &support,

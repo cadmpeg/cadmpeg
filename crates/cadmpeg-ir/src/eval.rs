@@ -66,6 +66,8 @@ pub mod blend_rails;
 
 /// Evaluation under the caller decode resource limits.
 pub mod decode;
+/// The place of a point on a spline of degree one.
+pub mod degree_one;
 /// The parameter range of an edge on its curve.
 pub mod edge_range;
 
@@ -5320,8 +5322,13 @@ fn model_curve_parameter_near_point_with_tolerance(
     };
     let supports = intersection.supports();
     // The intersection tolerance bounds model-space distances, so it is a
-    // length.
-    let admitted_tolerance = NonNegativeLength::from_assigned_real(intersection.tolerance());
+    // length. A caller that admits a larger residual keeps its bound.
+    let own_tolerance = NonNegativeLength::from_assigned_real(intersection.tolerance());
+    let admitted_tolerance = if own_tolerance.get() < tolerance.get() {
+        tolerance
+    } else {
+        own_tolerance
+    };
     let tolerance = admitted_tolerance.get();
 
     let range = parameterization.parameter_range().endpoints();

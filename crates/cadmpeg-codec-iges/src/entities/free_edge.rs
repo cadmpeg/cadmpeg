@@ -10,7 +10,7 @@ use cadmpeg_ir::geometry::{Curve, CurveGeometry};
 use cadmpeg_ir::ids::{EdgeId, VertexId};
 use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::topology::{Edge, EdgeCarrier, EdgeEnds, Point, Vertex};
-use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_ir::units::{FinitePoint3, FiniteVector};
 use cadmpeg_ir::CadIr;
 
 /// Where one curve entity starts and ends on its carrier.
@@ -93,6 +93,10 @@ impl FreeEdge {
     pub(super) fn ends(&self) -> [(&VertexId, FinitePoint3); 2] {
         [&self.start, self.end.as_ref().unwrap_or(&self.start)]
             .map(|(point, vertex)| (&vertex.id, point.position()))
+    }
+
+    pub(super) fn param_range(&self) -> Option<FiniteVector<2>> {
+        self.edge.param_range()
     }
 
     /// Adds the records to the model, and their Directory entry to

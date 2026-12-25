@@ -1,14 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::test_support::test_neutral_topology::{add_curve, add_edge};
 use crate::test_support::{assert_resolution_bracket, decode};
 use std::io::Cursor;
 
 use cadmpeg_core::decode::ResourceDimension;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
-use cadmpeg_ir::geometry::SolvedCurveGeometry;
-use cadmpeg_ir::ids::{CurveId, LoopId, VertexId};
+use cadmpeg_ir::ids::{LoopId, VertexId};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::topology::Sense;
 use cadmpeg_ir::CadIr;
@@ -20,59 +18,11 @@ use crate::test_support::test_owned::explicit_void_solid_file;
 use crate::test_support::test_solids_and_structure::{
     explicit_tetrahedron_solid_file, explicit_tetrahedron_solid_file_with_options,
     explicit_tetrahedron_solid_file_with_transform, explicit_vertex_loop_file_with_outer_flag,
+    two_solids_of_one_shell_file,
 };
 use crate::IgesCodec;
 
 const EPS_EDGE_ENDPOINT_MATCH: f64 = 1.0e-9;
-
-#[test]
-fn source_edge_selection_rejects_multiple_matching_occurrences() {
-    let curve_id = CurveId::mint("test:model:curve#curve").expect("identity grammar");
-    let mut ir = CadIr::empty();
-    add_curve(
-        &mut ir,
-        &curve_id,
-        SolvedCurveGeometry::Circle(
-            cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-                1.0,
-            )
-            .unwrap(),
-        ),
-    );
-    add_edge(
-        &mut ir,
-        "first-occurrence",
-        &curve_id,
-        [0.0, std::f64::consts::TAU],
-        ["first-start", "first-end"],
-    );
-    add_edge(
-        &mut ir,
-        "second-occurrence",
-        &curve_id,
-        [std::f64::consts::TAU, 2.0 * std::f64::consts::TAU],
-        ["second-start", "second-end"],
-    );
-
-    let result = crate::test_support::with_service_context(&[], |ctx| {
-        super::source_edge_for_vertices(
-            ctx,
-            &ir,
-            &[0, 1],
-            &ir.geometry.curves[0].geometry,
-            Point3::new(1.0, 0.0, 0.0),
-            Point3::new(1.0, 0.0, 0.0),
-            EPS_EDGE_ENDPOINT_MATCH,
-        )
-    });
-    assert!(matches!(
-        result,
-        Err(super::SourceEdgeSelectionError::Ambiguous)
-    ));
-}
 
 #[test]
 fn decode_brackets_explicit_edge_vertex_agreement_at_the_global_resolution() {
@@ -179,6 +129,27 @@ fn decode_applies_manifold_solid_placement_at_body_scope_once() {
         "{:#?}",
         result.report().losses
     );
+}
+
+/// The edges of the first solid lie on the curves over the ranges that the
+/// second solid takes.
+#[test]
+fn two_solids_on_the_same_edge_curves_both_decode() {
+    let result = decode(two_solids_of_one_shell_file());
+    assert!(
+        result.report().losses.is_empty(),
+        "{:#?}",
+        result.report().losses
+    );
+    for solid in ["D55", "D57"] {
+        let prefix = format!("iges:model:edge#{solid}:");
+        let edges = result.ir().geometry.edges.iter();
+        let ranges = edges
+            .filter(|edge| edge.id.as_str().starts_with(&prefix))
+            .filter_map(cadmpeg_ir::topology::Edge::param_range)
+            .count();
+        assert_eq!(ranges, 6, "{solid}");
+    }
 }
 
 #[test]

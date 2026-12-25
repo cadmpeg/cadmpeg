@@ -1374,7 +1374,9 @@ pub(super) fn refined_chart_pcurve(
     [lower, upper]: [f64; 2],
 ) -> Result<Option<cadmpeg_ir::geometry::pcurve::PcurveGeometry>, CodecError> {
     use super::super::chart_refine::REFINED_CHORD_TOLERANCE_MM;
-    use cadmpeg_ir::geometry::pcurve::trace::{spline, trace, TraceLimits, TraceNode, TraceSpan};
+    use cadmpeg_ir::geometry::pcurve::trace::{
+        parameter_rate, spline, trace, TraceLimits, TraceNode, TraceSpan,
+    };
     use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs, PcurveNurbsPoles};
     use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
     use cadmpeg_ir::math::Point2;
@@ -1438,24 +1440,16 @@ pub(super) fn refined_chart_pcurve(
         };
         let (du, dv) = (partials.du.get(), partials.dv.get());
         let target = tangent.get();
-        let (uu, uv_cross, vv) = (du.dot(du), du.dot(dv), dv.dot(dv));
-        let (along_u, along_v) = (du.dot(target), dv.dot(target));
         if let Some(collapsed) = collapsed_parameter(du, dv) {
             let at_end = (t == low && ends[0] == Some(collapsed))
                 || (t == high && ends[1] == Some(collapsed));
             let rate = match collapsed {
-                SurfaceParameter::U => Point2::new(0.0, along_v / vv),
-                SurfaceParameter::V => Point2::new(along_u / uu, 0.0),
+                SurfaceParameter::U => Point2::new(0.0, dv.dot(target) / dv.dot(dv)),
+                SurfaceParameter::V => Point2::new(du.dot(target) / du.dot(du), 0.0),
             };
             return Ok((at_end && rate.is_finite()).then_some(rate));
         }
-        let det = uu * vv - uv_cross * uv_cross;
-        if !(det > 0.0 && det.is_finite()) {
-            return Ok(None);
-        }
-        let du_dt = (vv * along_u - uv_cross * along_v) / det;
-        let dv_dt = (uu * along_v - uv_cross * along_u) / det;
-        Ok(Some(Point2::new(du_dt, dv_dt)).filter(Point2::is_finite))
+        Ok(parameter_rate([du, dv], target))
     };
     let widths = parameter_widths(surface);
     let hermite_attempt = || -> Result<Option<PcurveGeometry>, CodecError> {
@@ -4745,21 +4739,12 @@ pub(super) fn align_periodic_loop_pcurves(
             };
             let pcurve = &brep.pcurves[slot];
             let coedge_directed = used.parameter_range.is_some();
-            let range = used
-                .parameter_range
-                .map(cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::endpoints)
-                .or_else(|| {
-                    pcurve
-                        .parameter_range()
-                        .map(cadmpeg_ir::units::FiniteVector::get)
-                })
-                .or_else(|| crate::xt::carrier::pcurves::pcurve_parameter_range(&pcurve.geometry))
-                .or_else(|| {
-                    edges
-                        .get(&coedge.edge)?
-                        .param_range()
-                        .map(cadmpeg_ir::units::FiniteVector::get)
-                });
+            let range = pcurve.range_of(used).or_else(|| {
+                edges
+                    .get(&coedge.edge)?
+                    .param_range()
+                    .map(cadmpeg_ir::units::FiniteVector::get)
+            });
             let Some(range) = range else {
                 chain.push(None);
                 continue;

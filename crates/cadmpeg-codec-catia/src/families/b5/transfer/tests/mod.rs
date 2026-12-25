@@ -3,14 +3,26 @@
 mod closure;
 mod decode;
 
-#[test]
-fn b5_topology_entity_limit_refuses_before_first_model_append() {
+use crate::families::b5::graph::B5Graph;
+use cadmpeg_ir::ids::UnknownId;
+
+/// The graph of the closed triangle stream.
+fn closed_triangle() -> B5Graph {
     let bytes = crate::test_support::test_b5::b5_closed_triangle_stream();
-    let graph = crate::test_support::with_service_context(|ctx| {
+    crate::test_support::with_service_context(|ctx| {
         crate::families::b5::graph::parse(ctx, &bytes, &mut crate::nurbs::LaneRefusals::new())
     })
     .expect("parse the graph")
-    .expect("closed B5 triangle graph");
+    .expect("closed B5 triangle graph")
+}
+
+fn payload_id() -> UnknownId {
+    UnknownId::mint("catia:payload:unknown#test".to_string()).expect("identity grammar")
+}
+
+#[test]
+fn b5_topology_entity_limit_refuses_before_first_model_append() {
+    let graph = closed_triangle();
     crate::test_support::with_entity_limit(0, |ctx| {
         let mut ir = cadmpeg_ir::CadIr::empty();
         let mut annotations = cadmpeg_ir::AnnotationBuilder::new();
@@ -19,8 +31,7 @@ fn b5_topology_entity_limit_refuses_before_first_model_append() {
             &mut ir,
             &mut annotations,
             &graph,
-            &cadmpeg_ir::ids::UnknownId::mint("catia:payload:unknown#test".to_string())
-                .expect("identity grammar"),
+            &payload_id(),
             &mut crate::nurbs::LaneRefusals::new(),
             &mut admission,
         )
@@ -38,12 +49,7 @@ fn b5_topology_entity_limit_refuses_before_first_model_append() {
 #[test]
 fn b5_unsupported_face_carrier_reports_the_withheld_face() {
     use crate::families::b5::graph::B5Surface;
-    let bytes = crate::test_support::test_b5::b5_closed_triangle_stream();
-    let mut graph = crate::test_support::with_service_context(|ctx| {
-        crate::families::b5::graph::parse(ctx, &bytes, &mut crate::nurbs::LaneRefusals::new())
-    })
-    .expect("parse the graph")
-    .expect("closed B5 triangle graph");
+    let mut graph = closed_triangle();
     let face = graph.faces[0].object_id;
     let surface = graph.faces[0].surface;
     let Some(B5Surface::Plane { direction_v, .. }) = graph.surfaces.get_mut(&surface) else {
@@ -58,8 +64,7 @@ fn b5_unsupported_face_carrier_reports_the_withheld_face() {
             &mut cadmpeg_ir::CadIr::empty(),
             &mut cadmpeg_ir::AnnotationBuilder::new(),
             &graph,
-            &cadmpeg_ir::ids::UnknownId::mint("catia:payload:unknown#test".to_string())
-                .expect("identity grammar"),
+            &payload_id(),
             &mut refusal,
             &mut admission,
         )

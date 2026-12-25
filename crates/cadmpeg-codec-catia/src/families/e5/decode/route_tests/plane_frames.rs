@@ -9,6 +9,7 @@ use crate::families::e5::tests::e5_loop_members;
 use crate::test_support::test_b5::finite;
 use crate::test_support::test_b5::finite_pair;
 use crate::test_support::test_e5::affine_support;
+use crate::test_support::test_geometry::{self};
 use cadmpeg_ir::math::Vector3;
 use std::collections::BTreeMap;
 
@@ -347,19 +348,11 @@ fn e5_conflicting_vertex_candidates_refuse_without_poisoning_valid_faces() {
 }
 
 fn xy_plane() -> E5Surface {
-    use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
     use cadmpeg_ir::math::Point3;
     E5Surface {
         pos: 0,
         record_id: 100,
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-            cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-            )
-            .expect("valid plane fixture"),
-        )),
+        geometry: test_geometry::xy_plane(Point3::new(0.0, 0.0, 0.0)),
         uv_scale: finite_pair([1.0, 1.0]),
         procedure: None,
         assumed_form: false,

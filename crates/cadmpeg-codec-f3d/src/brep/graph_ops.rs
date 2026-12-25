@@ -442,6 +442,79 @@ impl Brep {
             .map_err(CodecError::malformed)
     }
 
+    /// Qualify only the F3D link records and ASM-native namespace records derived
+    /// from an already-qualified ASM graph.
+    pub(crate) fn qualify_f3d_links(
+        &mut self,
+        ctx: &DecodeContext<'_>,
+        format: IdFormat,
+        namespace: &str,
+    ) -> Result<(), CodecError> {
+        let qualifier = Qualifier::new(format, namespace);
+        for link in &mut self.sketch_curve_links {
+            link.id = qualifier.id(&link.id);
+        }
+        for link in &mut self.persistent_design_links {
+            link.id = qualifier.id(&link.id);
+        }
+        for tag in &mut self.persistent_subentity_tags {
+            tag.id = qualifier.id(&tag.id);
+        }
+        for timestamp in &mut self.creation_timestamps {
+            timestamp.id = qualifier.id(&timestamp.id);
+        }
+        let asm_prefix = format!("{format}:asm:");
+        let qualified_asm = format!("{format}:brep/{namespace}/asm:");
+        let mut map = IdentityMap::new(|source: &str| {
+            if let Some(rest) = source.strip_prefix(&asm_prefix) {
+                let mut out = String::with_capacity(qualified_asm.len() + rest.len());
+                out.push_str(&qualified_asm);
+                out.push_str(rest);
+                Ok(out)
+            } else {
+                Ok(source.to_owned())
+            }
+        });
+        macro_rules! qualify_asm_vec {
+            ($($field:ident),* $(,)?) => {
+                $(
+                    if !self.asm.$field.is_empty() {
+                        let taken = std::mem::take(&mut self.asm.$field);
+                        self.asm.$field = taken.rewrite_identities(ctx, &mut map)?;
+                    }
+                )*
+            };
+        }
+        qualify_asm_vec!(
+            edge_continuities,
+            edge_ownerships,
+            vertex_ownerships,
+            face_sidedness,
+            face_native_keys,
+            tolerant_coedge_parameters,
+            tolerant_edge_tails,
+            tolerant_vertex_tails,
+            mesh_surface_sentinels,
+            transform_hints,
+            body_native_keys,
+            wire_topologies,
+        );
+        map.finish()?;
+        let qualified_prefix = format!("{format}:brep/{namespace}/");
+        let unqualified_prefix = format!("{format}:");
+        for attribute in &mut self.asm.attributes {
+            for value in attribute.values.iter_mut().flatten() {
+                if let cadmpeg_ir::attributes::AttributeValue::Reference(reference) = value {
+                    if reference.starts_with(&qualified_prefix) {
+                        reference
+                            .replace_range(unqualified_prefix.len()..qualified_prefix.len(), "");
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// Qualify identity fields while preserving ordinary text and numeric payloads.
     pub(crate) fn qualify_ids(
         &mut self,
@@ -517,6 +590,22 @@ fn tag_name(tag: &PersistentSubentityTag, reference: i64) -> (bool, &str, u32, u
         tag.discriminator,
         reference,
     )
+}
+
+/// Qualify only the `.id` field of tag groups whose targets were already
+/// minted under `namespace`.
+pub(crate) fn qualify_tag_ids(
+    tags: &mut [PersistentSubentityTag],
+    format: IdFormat,
+    namespace: &str,
+) {
+    if tags.is_empty() {
+        return;
+    }
+    let qualifier = Qualifier::new(format, namespace);
+    for tag in tags {
+        tag.id = qualifier.id(&tag.id);
+    }
 }
 
 /// The tag groups `tags` with the ids that [`Brep::qualify_ids`] gives the
@@ -845,5 +934,69 @@ mod tests {
             .iter()
             .any(|surface| surface.id == support));
         ctx.finish_session().unwrap();
+    }
+
+    #[test]
+    fn direct_namespace_matches_qualify_ids() {
+        let format = crate::ids::ID_FORMAT;
+        let namespace = "blob-42";
+        let records = vec![cadmpeg_asm::sab::Record {
+            index: 1,
+            name: "point".to_owned(),
+            tokens: cadmpeg_asm::sab::TokenSlice::from_vec(vec![
+                cadmpeg_asm::sab::Token::Ref(-1),
+                cadmpeg_asm::sab::Token::Double(1.0),
+                cadmpeg_asm::sab::Token::Double(2.0),
+                cadmpeg_asm::sab::Token::Double(3.0),
+            ]),
+            offset: 0,
+            len: 0,
+        }];
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::service();
+        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+        let mut unqualified = crate::brep::decode_with_workers(&ctx, &records, &[], "s", format, 1)
+            .expect("unqualified decode");
+        let mut direct = cadmpeg_asm::ids::with_brep_namespace(Some(namespace), || {
+            let mut part = crate::brep::decode_with_workers(&ctx, &records, &[], "s", format, 1)
+                .expect("direct decode");
+            part.asm
+                .body_native_keys
+                .push(cadmpeg_asm::brep::records::BodyNativeKey {
+                    source_namespace:
+                        cadmpeg_asm::brep::records::identity::NativeRecordNamespace::new(format),
+                    record_index: 1,
+                    body: cadmpeg_ir::ids::BodyId::mint(format!(
+                        "{format}:brep/{namespace}/brep:entity#1"
+                    ))
+                    .unwrap(),
+                    body_ordinal: 0,
+                    source_brep: None,
+                    asm_body_key: Some(7),
+                });
+            part
+        });
+        unqualified
+            .asm
+            .body_native_keys
+            .push(cadmpeg_asm::brep::records::BodyNativeKey {
+                source_namespace: cadmpeg_asm::brep::records::identity::NativeRecordNamespace::new(
+                    format,
+                ),
+                record_index: 1,
+                body: cadmpeg_ir::ids::BodyId::mint(format!("{format}:brep:entity#1")).unwrap(),
+                body_ordinal: 0,
+                source_brep: None,
+                asm_body_key: Some(7),
+            });
+        unqualified
+            .qualify_ids(&ctx, format, namespace)
+            .expect("qualify_ids");
+        direct
+            .qualify_f3d_links(&ctx, format, namespace)
+            .expect("qualify_f3d_links");
+        let q_json = serde_json::to_string(&unqualified).unwrap();
+        let d_json = serde_json::to_string(&direct).unwrap();
+        assert_eq!(d_json, q_json);
     }
 }

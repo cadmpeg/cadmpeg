@@ -4,7 +4,9 @@
 //! edge curve.
 
 use cadmpeg_ir::eval::{curve_tangent_solved, finite_or_refusal};
-use cadmpeg_ir::geometry::pcurve::trace::{spline, trace, TraceLimits, TraceNode, TraceSpan};
+use cadmpeg_ir::geometry::pcurve::trace::{
+    parameter_rate, spline, trace, TraceLimits, TraceNode, TraceSpan,
+};
 use cadmpeg_ir::geometry::SolvedCurveGeometry;
 use cadmpeg_ir::ids::CurveId;
 use cadmpeg_ir::index::StandardIndex;
@@ -207,27 +209,16 @@ impl Derivation<'_, '_, '_, '_, '_> {
         let Some(partials) = self.carrier.partials(uv)? else {
             return Ok(None);
         };
-        let (a, b, c) = (
-            dot(partials.du, partials.du),
-            dot(partials.du, partials.dv),
-            dot(partials.dv, partials.dv),
-        );
-        let determinant = a * c - b * b;
-        if !(determinant.is_finite() && determinant > METRIC_CONDITION * a * c) {
+        let area = partials.du.cross(partials.dv);
+        let square = dot(partials.du, partials.du) * dot(partials.dv, partials.dv);
+        let stable = dot(area, area) > METRIC_CONDITION * square;
+        if !stable {
             return Ok(None);
         }
-        let Some(along) = self.curve_tangent(t)? else {
-            return Ok(None);
-        };
-        let (r1, r2) = (dot(partials.du, along), dot(partials.dv, along));
-        let tangent = [
-            (c * r1 - b * r2) / determinant,
-            (a * r2 - b * r1) / determinant,
-        ];
-        Ok(tangent
-            .iter()
-            .all(|value| value.is_finite())
-            .then_some(tangent))
+        let along = self.curve_tangent(t)?;
+        Ok(along
+            .and_then(|along| parameter_rate([partials.du, partials.dv], along))
+            .map(|rate| [rate.u, rate.v]))
     }
 
     fn node(&self, t: f64, uv: Uv) -> Result<TraceNode, Refusal> {
