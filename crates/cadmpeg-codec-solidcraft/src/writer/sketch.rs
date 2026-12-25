@@ -3124,8 +3124,8 @@ mod tests {
         let doc = write_sketch(&ir, "Sketch").unwrap();
         let sketch = &doc["sketch"];
         assert_eq!(sketch["curves"][2]["b"], sketch["curves"][3]["a"]);
-        assert_eq!(sketch["constraints"].as_array().unwrap().len(), 1);
-        assert_eq!(sketch["constraints"][0]["type"], "offset_distance");
+        // The source does not join the corner of the first two lines.
+        assert_eq!(constraint_kinds(&ir), ["offset_distance", "coincident"]);
 
         design::push_constraint(
             &mut ir,
@@ -3456,7 +3456,13 @@ mod tests {
         );
         assert_eq!(
             constraint_kinds(&ir),
-            ["perpendicular", "perpendicular", "point_line_distance"]
+            [
+                "perpendicular",
+                "perpendicular",
+                "point_line_distance",
+                "coincident",
+                "coincident"
+            ]
         );
     }
 

@@ -51,6 +51,23 @@ pub(super) fn point_operands(body: &Value) -> BTreeSet<u64> {
         .collect()
 }
 
+/// The points that a constraint of the sketch record `body` puts on one of `curves`.
+pub(super) fn points_on(body: &Value, curves: &BTreeSet<u64>) -> BTreeSet<u64> {
+    body.get("constraints")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|constraint| {
+            constraint.get("type").and_then(Value::as_str) == Some("point_on_curve")
+                && constraint
+                    .get("c")
+                    .and_then(Value::as_u64)
+                    .is_some_and(|curve| curves.contains(&curve))
+        })
+        .filter_map(|constraint| constraint.get("p")?.as_u64())
+        .collect()
+}
+
 /// A parameter that a dimension of the sketch states for itself.
 #[derive(Debug)]
 pub(super) struct DimensionParameter {

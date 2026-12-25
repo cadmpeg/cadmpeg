@@ -2,7 +2,7 @@
 //! Regressions for nested split-face names, emitted plane frames, and body lineage.
 
 use super::*;
-use crate::test_support::solidcraft_cli;
+use crate::test_support::{solidcraft_cli, without_assumed_joints};
 
 fn yz_origin() -> PickTarget {
     PickTarget::Principal {
@@ -378,6 +378,7 @@ fn nested_split_names_follow_timeline_order_through_a_source_free_round_trip() {
         let (ir, piece) = nested_band(fillers);
         let (output, _, imported, _, losses) = document(&ir, Encoding::Json, None).unwrap();
         assert!(!imported);
+        let losses = without_assumed_joints(losses);
         assert!(losses.is_empty(), "{losses:?}");
         assert_eq!(feature(&output, "Sketch2")["plane"]["name"], piece);
         eval_cli(label, &output);
@@ -437,6 +438,7 @@ fn a_reversed_offset_normal_flips_the_emitted_plane_and_the_split_side() {
         [-20.0, 10.0, 10.0],
     );
     let (output, _, _, _, losses) = document(&ir, Encoding::Json, None).unwrap();
+    let losses = without_assumed_joints(losses);
     assert_eq!(losses.len(), 1);
     assert_eq!(
         feature(&output, "SplitPlane")["plane"],
@@ -526,6 +528,7 @@ fn a_sketch_on_a_datum_keeps_the_emitted_solidcraft_basis() {
     design::push_extrusion(&mut ir, "Boss", "Sketch1", Boolean::NewBody, 10.0);
     let (output, _, imported, _, losses) = document(&ir, Encoding::Json, None).unwrap();
     assert!(!imported);
+    let losses = without_assumed_joints(losses);
     assert!(losses.is_empty(), "{losses:?}");
     assert_eq!(feature(&output, "DatumXZ")["plane"]["type"], "offset");
     assert_eq!(feature(&output, "Sketch1")["plane"]["type"], "custom");

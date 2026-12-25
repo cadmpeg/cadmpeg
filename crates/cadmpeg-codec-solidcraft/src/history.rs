@@ -541,6 +541,7 @@ impl Walk<'_, '_> {
                 })
             });
         let constrained = constraints::point_operands(body);
+        let on_endless = constraints::points_on(body, &loci.endless);
         let mut placed_lines = BTreeMap::new();
         for &(_, point) in &placing {
             *placed_lines.entry(point).or_insert(0_usize) += 1;
@@ -580,7 +581,9 @@ impl Walk<'_, '_> {
             if is_origin {
                 origin = Some(entity_id.clone());
             }
-            let helper = is_origin || (held.is_empty() && placed_lines.contains_key(&index));
+            let helper = is_origin
+                || (held.is_empty()
+                    && (placed_lines.contains_key(&index) || on_endless.contains(&index)));
             self.ir.design.sketch_entities.push(entity_record(
                 entity_id,
                 &sketch_id,

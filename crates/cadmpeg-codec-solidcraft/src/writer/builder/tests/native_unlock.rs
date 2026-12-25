@@ -5,7 +5,7 @@
 //! binary is present, and fails when `SOLIDCRAFT_CLI` names a missing file.
 
 use super::*;
-use crate::test_support::{run_eval, solidcraft_cli};
+use crate::test_support::{run_eval, solidcraft_cli, without_assumed_joints};
 use cadmpeg_ir::design::ops::sketch::{
     DefiningRole, EntityRole, Operand, PlanarCurve, SketchRelation,
 };
@@ -70,6 +70,7 @@ fn symmetric_measures_write_both_conventions_and_edit() {
         let (output, _, imported, _, losses) =
             document(&symmetric_plate(4.0, measure), Encoding::Json, None).unwrap();
         assert!(!imported);
+        let losses = without_assumed_joints(losses);
         assert!(losses.is_empty(), "{losses:?}");
         let extent = &output["features"][1]["extent"];
         assert_eq!(extent["direction"], "symmetric");
@@ -203,6 +204,7 @@ fn unstated_symmetric_measure_requires_evaluation_proof() {
     let (output, _, imported_resolved, _, losses_resolved) =
         document(&unstated, Encoding::Json, None).unwrap();
     assert!(!imported_resolved);
+    let losses_resolved = without_assumed_joints(losses_resolved);
     assert!(losses_resolved.is_empty(), "{losses_resolved:?}");
     let extent = &output["features"][1]["extent"];
     assert_eq!(extent["direction"], "symmetric");

@@ -5,8 +5,8 @@
 //! binary is present, and fails when `SOLIDCRAFT_CLI` names a missing file.
 
 use super::*;
-use crate::test_support::solidcraft_cli;
 use crate::test_support::with_expr;
+use crate::test_support::{solidcraft_cli, without_assumed_joints};
 use cadmpeg_ir::design::feature::StoredOrigin;
 use cadmpeg_ir::design::ops::sketch::DefiningRole;
 use cadmpeg_ir::design::options::{NativeOption, Targets};
@@ -677,6 +677,7 @@ fn face_offset_plate() -> Value {
     design::push_extrusion(&mut ir, "Extrude2", "Sketch2", Boolean::NewBody, 2.0);
     let (output, _, imported, _, losses) = document(&ir, Encoding::Json, None).unwrap();
     assert!(!imported);
+    let losses = without_assumed_joints(losses);
     assert!(losses.is_empty(), "{losses:?}");
     let plane = &feature(&output, "Plane")["plane"];
     assert_eq!(plane["type"], "offset");

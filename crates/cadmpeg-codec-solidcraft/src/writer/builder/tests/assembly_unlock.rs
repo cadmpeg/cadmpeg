@@ -2,7 +2,7 @@
 //! Assembly visibility, marker omissions, and component-scoped STEP imports.
 
 use super::*;
-use crate::test_support::solidcraft_cli;
+use crate::test_support::{solidcraft_cli, without_assumed_joints};
 use crate::writer::import::test_step_exporter;
 use cadmpeg_ir::appearance::{Appearance, AppearanceBinding, AppearanceTarget};
 use cadmpeg_ir::codec::Codec;
@@ -369,6 +369,7 @@ fn represented_timeline_markers_omit_with_structured_losses() {
     if let Some(report) = eval_cli("live-markers", &output) {
         check_live_instances("live-markers", &report);
     }
+    let losses = without_assumed_joints(losses);
     assert_eq!(losses.len(), 3);
     for (name, code, severity) in [
         (
