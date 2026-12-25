@@ -31,9 +31,11 @@ use cadmpeg_ir::design::selection::{
 };
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::ids::ProductDefinitionId;
+use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::{Length, PositiveLength};
+use cadmpeg_ir::scalar::{FiniteReal, Length, PositiveLength};
 use cadmpeg_ir::topology::Unstated;
+use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::UnitVector3;
 use cadmpeg_ir::Exactness;
 
@@ -45,8 +47,10 @@ use super::{bodies, pattern, selections, sheet_metal, stored, surfaces};
 use crate::design::feature_project::delete_face::known_delete_face_frame;
 use crate::loss::F3dLossCode;
 use crate::records::feature::derived_base::is_derived_base;
+use crate::records::feature::direction_frame::DesignDirectionFrame;
 use crate::records::feature::extrude::DesignExtrudeOperation;
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope, DesignScopePayload};
+use crate::records::sketch_placement::SketchPlacementMatrix;
 use crate::records::topology::construction::DesignConstructionOperandGroup;
 use crate::records::topology::extrude_selection::DesignOperandRole;
 use crate::records::topology::face::DesignFaceOperand;
@@ -86,6 +90,19 @@ pub(super) struct Source<'a> {
     /// Whether the reading takes each limit face that lacks a name of its
     /// recipe as absent from the input state.
     absent_limits: bool,
+}
+
+/// `vector` of the component with the pose `source`, in the frame of the
+/// component with the pose `owner`.
+fn turned(
+    owner: SketchPlacementMatrix,
+    source: SketchPlacementMatrix,
+    vector: UnitVector3,
+) -> Option<UnitVector3> {
+    let [owner, source] = [owner, source].map(|pose| Transform::from_matrix(pose.rows()));
+    let in_root = source?.apply_vector(Vector3::from(vector))?.get();
+    let inverse = owner?.try_inverse_affine().ok()?;
+    UnitVector3::normalized(inverse.apply_vector(in_root)?.get())
 }
 
 impl<'a> Source<'a> {
@@ -138,6 +155,50 @@ impl<'a> Source<'a> {
     pub(super) fn assume(&mut self, code: F3dLossCode, text: impl std::fmt::Display) {
         self.assumed
             .push(code.note(format!("feature {}: {text}.", self.feature)));
+    }
+
+    /// The unit vector of the solved direction `vector`, stored in `frame`, in
+    /// the frame of the component that owns the feature.
+    pub(super) fn owner_vector(
+        &mut self,
+        vector: [FiniteReal; 3],
+        frame: &DesignDirectionFrame,
+    ) -> Option<UnitVector3> {
+        const UNREAD: &str = "the vector of the direction is stated as stored, in the frame of the component that owns the feature, although the locators of its record are not read (DR-4642)";
+        const UNSTATED: &str = "the vector of the direction is stated as stored, in the frame of the component that owns the feature, although its record names no locators (DR-4642)";
+        const UNPLACED: &str = "the vector of the direction is stated as stored, in the frame of the component that owns the feature, although the locator of that component names no operation table (DR-4642)";
+        const TURNED: &str = "the vector of the direction is turned from the frame of the component that its record names into that of the component that owns the feature (DR-4642)";
+        let [x, y, z] = vector.map(FiniteReal::get);
+        let stored = UnitVector3::normalized(Vector3::new(x, y, z))?;
+        let split_face = self.scope.kind() == DesignFeatureKind::SplitFace;
+        let (resolved, assumed) = match frame {
+            DesignDirectionFrame::Owner => (stored, None),
+            DesignDirectionFrame::Unplaced { .. } => (stored, (!split_face).then_some(UNPLACED)),
+            DesignDirectionFrame::Located {
+                owner,
+                source,
+                assumed,
+            } => match turned(owner.pose, source.pose, stored) {
+                Some(resolved) => {
+                    let turn = (Vector3::from(resolved) - Vector3::from(stored)).norm();
+                    if turn > self.read.tolerances.angular.get() {
+                        (resolved, (split_face || *assumed).then_some(TURNED))
+                    } else {
+                        (stored, None)
+                    }
+                }
+                None => (stored, Some(UNREAD)),
+            },
+            DesignDirectionFrame::Unstated => {
+                let one_frame = self.read.has_sole_origin(self.scope);
+                (stored, (!one_frame).then_some(UNSTATED))
+            }
+            DesignDirectionFrame::Unread => (stored, Some(UNREAD)),
+        };
+        if let Some(text) = assumed {
+            self.assume(F3dLossCode::FeatureDirectionFrameAssumed, text);
+        }
+        Some(resolved)
     }
 
     /// Other stored facts than the record of `field`, a path in the operation,
@@ -955,6 +1016,10 @@ fn operation(
         DesignScopePayload::ConvertToSheetMetal(stored) => {
             Some(sheet_metal::convert(stored.as_ref(), source))
         }
+        DesignScopePayload::Rip(Some(stored)) => Some(sheet_metal::seams::rip(stored, source)),
+        DesignScopePayload::CornerClosure(Some(stored)) => {
+            Some(sheet_metal::seams::corner_closure(stored, source))
+        }
         DesignScopePayload::WorkPlane(Some(_)) => super::datum::plane(source),
         DesignScopePayload::WorkAxis(Some(_)) => super::datum::axis(ctx, source)?,
         DesignScopePayload::WorkPoint(Some(stored)) => super::datum::point(stored, source),
@@ -1469,19 +1534,47 @@ fn split_face(source: &mut Source<'_>) -> Option<FeatureOperation> {
             .direction
             .as_ref()
             .and_then(|direction| direction.value)
-            .and_then(|[x, y, z]| {
-                UnitVector3::normalized(cadmpeg_ir::math::Vector3::new(x.get(), y.get(), z.get()))
-            });
+            .and_then(|vector| source.owner_vector(vector, &stored.direction_frame));
+        // A complete input run gives the selections of the direction. Otherwise
+        // the carrier of the vector stands beside the inputs that are read.
+        let count = stored
+            .inputs
+            .iter()
+            .filter(|input| !matches!(input.value, DesignSplitFaceDirectionReference::Null))
+            .count();
+        let selected = stored.inputs_complete && count != 0;
         let references = std::iter::once(&stored.direction_reference)
+            .filter(|_| !selected)
             .chain(stored.inputs.iter().map(|input| &input.value))
             .filter(|reference| !matches!(reference, DesignSplitFaceDirectionReference::Null));
+        // One input is parallel to the direction. Several inputs, such as two
+        // points, give it together.
+        let sole = selected && count == 1;
+        let role = sole.then_some((Subject::Whole, Relation::Parallel));
         let inputs = references
             .map(|reference| {
+                let mut reversed = None;
                 let selection = match reference.local_record_index() {
+                    Some(record) if sole => {
+                        let selection = stored
+                            .input_selections
+                            .iter()
+                            .find(|selection| selection.record_index == record);
+                        let (pick, against) =
+                            source
+                                .read
+                                .direction_pick(source.scope, record, selection, resolved);
+                        reversed = against;
+                        source.selection(vec![pick], "the split direction")
+                    }
+                    Some(record) if selected => source.records([record], "the split direction"),
                     Some(record) => read::record(record),
                     None => source.unread("a reference of the split direction"),
                 };
-                input(selection, None)
+                ConstructionInput {
+                    reversed,
+                    ..input(selection, role.clone())
+                }
             })
             .collect();
         Some(SplitMethod::Project(Box::new(ProjectionDirection::Along(

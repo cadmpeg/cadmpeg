@@ -1321,6 +1321,10 @@ pub(super) fn thread(mut reader: Reader<'_>) -> FeatureOperation {
     if pitch.is_some() {
         reader.inferred("definition.operation.value.spec.pitch");
     }
+    let pitch = pitch.or_else(|| {
+        let stored = context.read.thread_pitch(reader.record)?;
+        PositiveLength::new(stored).map(Dimension::Literal)
+    });
     reader.unread(match (standard.is_some(), pitch.is_some()) {
         (false, false) => "the standard, the pitch and the hand of a thread",
         (false, true) => "the standard and the hand of a thread",
