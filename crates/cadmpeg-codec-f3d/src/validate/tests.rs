@@ -21,6 +21,7 @@ use crate::F3dCodec;
 
 mod arithmetic;
 mod body_ownership;
+mod combine_forms;
 mod compaction;
 mod component_occurrences;
 mod configurations;

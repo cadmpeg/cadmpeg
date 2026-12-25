@@ -6,6 +6,7 @@
     clippy::uninlined_format_args
 )]
 
+mod combine_list_prologue;
 mod derived_instance;
 mod flange;
 mod full_rounds;

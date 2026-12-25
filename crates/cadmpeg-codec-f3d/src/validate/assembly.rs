@@ -10,6 +10,7 @@ use crate::layout::{
     assembly_variable_reference_operand_path_locator as variable_path_locator,
     combine_operand_list_operation_prefix as combine_lists,
 };
+use crate::records::feature::combine::DesignCombineForm;
 use crate::records::feature::scope::DesignParameterScope;
 use crate::{design, native, records};
 use cadmpeg_core::decode::u64_from_index;
@@ -56,6 +57,28 @@ fn boundary_fill_path_member_is_admitted(
             && matches!(group.members(), [member] if member.value == operand.record_index())
             && group.frame.auxiliary_records.len() == 2
     })
+}
+
+/// Whether the frame of a `Combine` scope can store the prologue `form`. The
+/// operand-list prologue has no frame length of its own.
+pub(super) fn combine_form_frame_holds(
+    scope: &DesignParameterScope,
+    form: DesignCombineForm,
+) -> bool {
+    let unnamed = scope.combine_named_tail().is_none();
+    let compact = unnamed
+        && design::decode::scopes::parameter_scope::parameter_scope_payload_length(scope)
+            == Some(314);
+    let extended_reference = unnamed
+        && scope.class_tag.as_str() == "329"
+        && scope.paired_class_tag.as_str() == "261"
+        && scope.canonical_name_frame_length() == Some(363);
+    match form {
+        DesignCombineForm::Standard => !compact && !extended_reference,
+        DesignCombineForm::Compact => compact,
+        DesignCombineForm::ExtendedReference => extended_reference,
+        DesignCombineForm::OperandLists => true,
+    }
 }
 
 pub(super) fn operand_list_combine_offsets_hold(
