@@ -1331,7 +1331,11 @@ XMT records remain distinct source records. A tag inside an owned Deltas field d
 The chart-backed carrier's hard-point admission requires each resolved hard
 limit (`ref[3]` start, `ref[4]` end) to lie within CHART_s `chordal_error` of the
 corresponding chart endpoint. A branch selector alone does not satisfy this
-hard-point admission. When a terminator's singularity lies outside
+hard-point admission. The hard limit takes the place of that endpoint. Where it
+lies past the endpoint of an `xyz3` chart, its parameter goes on from the
+parameter of the endpoint by their distance in metres times the scale of the
+terminal chord, down at the start and up at the end. A TRIMMED_CURVE stores this
+parameter with the limit as its point. When a terminator's singularity lies outside
 `chordal_error` of the chart endpoint and its branch point lies within it, the
 singularity is the hard limit beyond that chart endpoint: an `xyz3` chart gains
 the singularity as its new terminal point, with the parameter that the rule for

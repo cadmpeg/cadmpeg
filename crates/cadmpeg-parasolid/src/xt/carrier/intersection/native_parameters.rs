@@ -27,6 +27,7 @@ use cadmpeg_ir::index::{ModelIndex, StandardIndex};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 
+use super::chart_samples::distance_past;
 use crate::xt::carrier::geometry_work::{GeometryWorkBudget, CHART_POINT_GEOMETRY_WORK};
 use crate::xt::carrier::offset::{
     coarse_model_surface_parameters, model_surface_foot, model_surface_jet,
@@ -174,7 +175,8 @@ fn chart_key(
     let mut key = CompactInputKey::default();
     let flags = chart.extended.map(u64::from);
     key.add([flags[0], flags[1], u64_from_index(chart.seam)].into_iter())?;
-    key.numbers(&[chart.base_parameter, chart.base_scale])?;
+    let [before, after] = chart.past;
+    key.numbers(&[chart.base_parameter, chart.base_scale, before, after])?;
     let points = chart.points.iter().map(|point| point.get());
     key.points(&points.collect::<Vec<_>>())?;
     let mut stated = Vec::new();
@@ -865,6 +867,9 @@ pub(crate) struct PointChart {
     /// Whether the first point, and the last, extend the stored chart to a
     /// terminator singularity.
     extended: [bool; 2],
+    /// How far, in metres, the first point of the decoded chart, and the last,
+    /// lie past the stored one.
+    past: [f64; 2],
     /// The point that the decoded chart starts from.
     seam: usize,
 }
@@ -876,6 +881,7 @@ impl PointChart {
             base_parameter,
             base_scale,
             extended: [false, false],
+            past: [0.0; 2],
             seam: 0,
         }
     }
@@ -890,6 +896,19 @@ impl PointChart {
         }
         *self.extended.get_mut(end)? = true;
         Some(self)
+    }
+
+    /// The chart whose decoded first point (`end == 0`) or last is `limit`.
+    pub(crate) fn ended_at(mut self, end: usize, limit: Point3) -> Self {
+        let (stored, beside) = if end == 0 {
+            (self.points.first(), self.points.get(1))
+        } else {
+            (self.points.last(), self.points.iter().rev().nth(1))
+        };
+        if let (Some(stored), Some(beside), Some(past)) = (stored, beside, self.past.get_mut(end)) {
+            *past = distance_past(beside.get(), stored.get(), limit);
+        }
+        self
     }
 
     /// The closed chart read from its point `seam`.
@@ -968,6 +987,12 @@ impl PointChart {
         for step in after {
             parameter += step * self.base_scale;
             parameters.push(parameter);
+        }
+        // The scale goes on past the first point and the last.
+        *parameters.first_mut()? -= self.past[0] * self.base_scale;
+        if let [.., beside, last] = self.points.as_slice() {
+            let chord = beside.get().distance(last.get()) / 1000.0;
+            *parameters.last_mut()? += self.past[1] * self.base_scale * steps.last()? / chord;
         }
         let period = parameters.last()? - parameters.first()?;
         let turned = parameters

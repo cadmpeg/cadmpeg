@@ -267,6 +267,29 @@ fn assert_native(model: &Model, supports: [&SurfaceId; 2], curve: &[(Point3, Vec
     assert!((parameters[parameters.len() - 1] - chord).abs() > 1.0e-5);
 }
 
+/// A limit past an end of the chart goes on at the scale of the chord there. A
+/// limit before the end leaves the parameter as it is.
+#[test]
+fn a_limit_past_an_end_goes_on_at_the_scale_of_that_end() {
+    let points = [(0.0, 0.0), (3.0, 4.0), (9.0, 4.0)].map(|(x, y)| Point3::new(x, y, 0.0));
+    // The scale after the inner point is 1.5 times the ratio of the cosines
+    // 0.8 and 0.96 of the tangent with the two chords.
+    let tangents = [Vector3::new(0.96, 0.28, 0.0)];
+    let stated = |chart: PointChart| chart.parameters(&tangents).expect("parameters");
+    let plain = stated(chart(points.to_vec()));
+    let scale = (plain[2] - plain[1]) / 0.006;
+    assert!((scale - 1.5 * 0.8 / 0.96).abs() <= 1.0e-12);
+    let past = chart(points.to_vec())
+        .ended_at(0, Point3::new(-0.3, -0.4, 0.0))
+        .ended_at(1, Point3::new(9.2, 4.0, 0.0));
+    let moved = stated(past);
+    assert!((moved[0] - (plain[0] - 0.0005 * 1.5)).abs() <= 1.0e-15);
+    assert!((moved[1] - plain[1]).abs() <= 1.0e-15);
+    assert!((moved[2] - (plain[2] + 0.0002 * scale)).abs() <= 1.0e-15);
+    let before = chart(points.to_vec()).ended_at(1, Point3::new(8.8, 4.0, 0.0));
+    assert_eq!(stated(before), plain);
+}
+
 #[test]
 fn crossing_supports_state_the_tangent_by_their_normals() {
     let mut model = Model::new();

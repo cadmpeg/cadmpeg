@@ -793,7 +793,9 @@ fn enrich(
 /// The chart samples bounded by the serialized hard limits.
 ///
 /// A terminator within the chart's allowance of its chart endpoint replaces
-/// that approximate endpoint at the endpoint's parameter. A terminator whose
+/// that approximate endpoint. Past the endpoint, its parameter is the
+/// endpoint's plus its distance at the scale of the chart there, which is the
+/// parameter that a trimmed curve stores for the terminator. A terminator whose
 /// singularity misses its chart endpoint but whose branch point lies on it
 /// extends a chord-parameterized chart by the singularity.
 fn terminated_samples(
@@ -817,8 +819,9 @@ fn terminated_samples(
         };
         if Point3::distance(witness.point, endpoints[end]) <= tolerance {
             samples = samples
-                .with_endpoint(end, witness.point)
+                .with_endpoint(end, witness.point, chart.chord_scale)
                 .ok_or(Rejection::EndpointMismatch)?;
+            point_chart = point_chart.map(|chart| chart.ended_at(end, witness.point));
             continue;
         }
         samples = witness

@@ -1021,6 +1021,24 @@ fn a_terminator_within_the_chart_allowance_replaces_its_endpoint() {
     assert_eq!(curve.samples.parameters(), stored.samples.parameters());
 }
 
+/// A terminator 6e-8 m past the last chart point takes its place, at the
+/// parameter that the chord scale gives over that distance.
+#[test]
+fn a_terminator_past_its_endpoint_carries_the_parameter_on() {
+    let term = [0.01 + 6.0e-8, 0.0, 0.0];
+    let stream = stream_with_end_terminator(term, term);
+    let stored = scan_partition(&charted_intersection_curve_topology_partition_stream());
+    let scan = scan_partition(&stream);
+    let ([stored], [curve]) = (stored.curves.as_slice(), scan.curves.as_slice()) else {
+        panic!("one charted intersection")
+    };
+    assert_eq!(curve.terminator_extended, [false, false]);
+    let [start, end] = stored.samples.parameter_range();
+    let range = curve.samples.parameter_range();
+    assert!((range[0] - start).abs() <= 1.0e-15);
+    assert!((range[1] - (end + 6.0e-8)).abs() <= 1.0e-15, "{range:?}");
+}
+
 #[test]
 fn terminator_branch_point_off_the_chart_rejects_the_endpoint() {
     let stream = stream_with_end_terminator([0.0105, 0.0, 0.0], [0.0102, 0.0, 0.0]);
