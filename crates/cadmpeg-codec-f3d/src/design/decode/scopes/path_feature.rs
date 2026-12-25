@@ -16,6 +16,7 @@ use crate::layout::compact_sweep_prologue as compact_sweep;
 use crate::layout::direction_pair_revolve_scope_frame as direction_pair_revolve;
 use crate::layout::loft_rail_list_trailer as loft_trailer;
 use crate::layout::loft_scope_body_head as loft_body;
+use crate::layout::marked_symmetric_revolve_prologue as marked_symmetric;
 use crate::layout::marked_to_object_revolve_prologue as marked_to_object;
 use crate::layout::marker_one_revolve_prologue as revolve;
 use crate::layout::referenced_angle_revolve_prologue as referenced_revolve;
@@ -60,7 +61,8 @@ struct TwoAnglePrologue {
     operation: usize,
     extent_kind: usize,
     direction_kind: usize,
-    project_axis: usize,
+    /// `None` where the prologue has no Project Axis flag.
+    project_axis: Option<usize>,
     solid: usize,
     symmetric: usize,
     two_sides: usize,
@@ -72,7 +74,7 @@ const MARKED_TWO_ANGLES: TwoAnglePrologue = TwoAnglePrologue {
     operation: two_sided_revolve::OPERATION,
     extent_kind: two_sided_revolve::EXTENT_KIND,
     direction_kind: two_sided_revolve::DIRECTION_KIND,
-    project_axis: two_sided_revolve::PROJECT_AXIS,
+    project_axis: Some(two_sided_revolve::PROJECT_AXIS),
     solid: two_sided_revolve::SOLID,
     symmetric: two_sided_revolve::SYMMETRIC,
     two_sides: two_sided_revolve::TWO_SIDES,
@@ -80,11 +82,23 @@ const MARKED_TWO_ANGLES: TwoAnglePrologue = TwoAnglePrologue {
     angle_reference: two_sided_revolve::ANGLE_REFERENCE_MARKER,
 };
 
+const MARKED_SYMMETRIC: TwoAnglePrologue = TwoAnglePrologue {
+    operation: marked_symmetric::OPERATION,
+    extent_kind: marked_symmetric::EXTENT_KIND,
+    direction_kind: marked_symmetric::DIRECTION_KIND,
+    project_axis: None,
+    solid: marked_symmetric::SOLID,
+    symmetric: marked_symmetric::SYMMETRIC,
+    two_sides: marked_symmetric::TWO_SIDES,
+    opposite_reference: marked_symmetric::OPPOSITE_ANGLE_REFERENCE_MARKER,
+    angle_reference: marked_symmetric::ANGLE_REFERENCE_MARKER,
+};
+
 const UNMARKED_SYMMETRIC: TwoAnglePrologue = TwoAnglePrologue {
     operation: unmarked_symmetric::OPERATION,
     extent_kind: unmarked_symmetric::EXTENT_KIND,
     direction_kind: unmarked_symmetric::DIRECTION_KIND,
-    project_axis: unmarked_symmetric::PROJECT_AXIS,
+    project_axis: Some(unmarked_symmetric::PROJECT_AXIS),
     solid: unmarked_symmetric::SOLID,
     symmetric: unmarked_symmetric::SYMMETRIC,
     two_sides: unmarked_symmetric::TWO_SIDES,
@@ -116,6 +130,17 @@ fn two_angle_prologue(
                 && View::u32_le_at(bytes, start + two_sided_revolve::ZERO_VALUE) == Some(0) =>
         {
             Some(MARKED_TWO_ANGLES)
+        }
+        (388, 9)
+            if bytes.get(start + marked_symmetric::MARKER) == Some(&1)
+                && View::u32_le_at(bytes, start + marked_symmetric::ZERO_VALUE) == Some(0)
+                && matches!(
+                    View::u32_le_at(bytes, start + marked_symmetric::OPERATION),
+                    Some(1..=3)
+                )
+                && bytes.get(start + marked_symmetric::SYMMETRIC) == Some(&1) =>
+        {
+            Some(MARKED_SYMMETRIC)
         }
         (length @ (UNMARKED_SYMMETRIC_LENGTH | UNMARKED_SYMMETRIC_NULL_SLOT_LENGTH), 9)
             if (length == UNMARKED_SYMMETRIC_NULL_SLOT_LENGTH
@@ -162,7 +187,9 @@ fn two_sided_revolve_construction(
     };
     if View::u32_le_at(bytes, start + prologue.extent_kind) != Some(2)
         || bytes.get(start + prologue.direction_kind) != Some(&0)
-        || !matches!(bytes.get(start + prologue.project_axis), Some(0 | 1))
+        || prologue
+            .project_axis
+            .is_some_and(|at| !matches!(bytes.get(start + at), Some(0 | 1)))
     {
         return None;
     }
@@ -176,31 +203,44 @@ fn two_sided_revolve_construction(
     let angle_record_index = marked_record_reference(bytes, start + prologue.angle_reference)?;
     let angle = unique_revolve_angle_owner(scope, parameter_owners, Some(angle_record_index), 0)?;
     let opposite = two_sides_revolve_angle_owner(scope, parameter_owners, opposite_record_index)?;
+    let travel = cadmpeg_ir::scalar::PositiveAngle::new(angle.evaluated_value().get())?;
+    // The form without a Project Axis flag stores a full turn as `2π` and zero.
+    let full_turn = prologue.project_axis.is_none()
+        && opposite.evaluated_value().get() == 0.0
+        && (travel.get() - std::f64::consts::TAU).abs() <= FULL_TURN_TOLERANCE;
     // Symmetric mirrors one angle; both owners then hold the same value.
-    if symmetric && angle.evaluated_value() != opposite.evaluated_value() {
+    if symmetric && !full_turn && angle.evaluated_value() != opposite.evaluated_value() {
         return None;
     }
     // A negative side-two angle ends side two within the travel of side one.
     if angle.evaluated_value().get() + opposite.evaluated_value().get() <= 0.0 {
         return None;
     }
+    let (opposite_angle, second_side) = if full_turn {
+        let zero = Located {
+            value: opposite_record_index,
+            offset: opposite.evaluated_value_offset(),
+        };
+        (Some(zero), None)
+    } else {
+        let side = path_features::DesignRevolveSecondSide {
+            symmetric,
+            angle: cadmpeg_ir::scalar::NonZeroAngle::new(opposite.evaluated_value().get())?,
+            angle_record_index: opposite_record_index,
+            angle_offset: opposite.evaluated_value_offset(),
+        };
+        (None, Some(side))
+    };
     let operation_offset = start + prologue.operation;
     Some(DesignPathFeatureConstruction::Revolve(
         path_features::DesignRevolveConstruction {
             operation: extrude_operation_at(bytes, operation_offset)?,
             operation_offset: u64::try_from(operation_offset).ok()?,
-            travel: path_features::DesignRevolveTravel::Angle(
-                cadmpeg_ir::scalar::PositiveAngle::new(angle.evaluated_value().get())?,
-            ),
+            travel: path_features::DesignRevolveTravel::Angle(travel),
             angle_record_index,
             angle_offset: angle.evaluated_value_offset(),
-            opposite_angle: None,
-            second_side: Some(path_features::DesignRevolveSecondSide {
-                symmetric,
-                angle: cadmpeg_ir::scalar::NonZeroAngle::new(opposite.evaluated_value().get())?,
-                angle_record_index: opposite_record_index,
-                angle_offset: opposite.evaluated_value_offset(),
-            }),
+            opposite_angle,
+            second_side,
             solid: Some(solid),
             reversed: false,
         },

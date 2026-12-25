@@ -682,17 +682,16 @@ fn canonical_face_pcurve_endpoints<'a>(
             pcurve.face_1_endpoints,
         )
     });
-    let legacy = scan.curves.legacy_two_chart_paths().filter_map(|pcurve| {
+    // A sampled path is already in the charts of the emitted carriers.
+    let sampled = scan.curves.legacy_two_chart_paths().filter_map(|pcurve| {
         let (first, last) = (pcurve.samples.first()?, pcurve.samples.last()?);
         Some((
             pcurve.faces.map(NonZeroU32::new),
-            [first[0], last[0]],
-            [first[1], last[1]],
+            [[first[0], last[0]], [first[1], last[1]]],
         ))
     });
     stored
         .chain(bound)
-        .chain(legacy)
         .map(|(faces, face_0_endpoints, face_1_endpoints)| {
             (
                 faces,
@@ -704,6 +703,7 @@ fn canonical_face_pcurve_endpoints<'a>(
                 ),
             )
         })
+        .chain(sampled)
 }
 
 fn stored_frame_branch_constraints(

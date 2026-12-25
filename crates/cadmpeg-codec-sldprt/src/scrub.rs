@@ -2,10 +2,8 @@
 //! Conservative compound property-value scrubbing.
 
 use cadmpeg_container::compound::{CompoundEntry, CompoundSnapshot};
-use cadmpeg_container::property_set::frame::{PropertySetStream, Section};
-use cadmpeg_container::property_set::value::{
-    code_page, reads_code_page, unit_width, Form, StoredText, Value, ValueHeader,
-};
+use cadmpeg_container::property_set::frame::Section;
+use cadmpeg_container::property_set::value::{unit_width, Form, StoredText, Value, ValueHeader};
 use cadmpeg_container::property_set::{
     DOCUMENT_SUMMARY_INFORMATION, PID_CODE_PAGE, PID_DICTIONARY, SUMMARY_INFORMATION,
     USER_DEFINED_PROPERTIES,
@@ -13,6 +11,8 @@ use cadmpeg_container::property_set::{
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, View};
 use cadmpeg_core::CodecError;
 use serde::Serialize;
+
+use crate::property_sections::{open, stated_code_page};
 
 /// An audit that deliberately excludes source values.
 #[derive(Debug, Serialize)]
@@ -96,19 +96,7 @@ fn properties(
     name: &str,
     report: &mut ScrubReport,
 ) -> Result<(), CodecError> {
-    let header = PropertySetStream::read(stream)?;
-    if header.version > 1 || !(1..=2).contains(&header.section_count()) {
-        return Err(CodecError::malformed(
-            "property-set version or section count",
-        ));
-    }
-    let mut previous_end = header.list_end();
-    for (index, entry) in header.sections().enumerate() {
-        let extent = Section::extent(stream, entry.offset)?;
-        if entry.offset < previous_end {
-            return Err(CodecError::malformed("overlapping property-set sections"));
-        }
-        previous_end = extent.end() - stream.start();
+    for (index, entry) in open(stream)?.sections().enumerate() {
         if !matches!(
             entry.fmtid,
             SUMMARY_INFORMATION | DOCUMENT_SUMMARY_INFORMATION | USER_DEFINED_PROPERTIES
@@ -119,13 +107,7 @@ fn properties(
             continue;
         }
         let slots = Section::read(stream, entry.offset)?.slots(ctx)?;
-        let mut controls = slots.iter().filter(|slot| slot.id == PID_CODE_PAGE);
-        let (Some(control), None) = (controls.next(), controls.next()) else {
-            return Err(CodecError::malformed("property-set code page identity"));
-        };
-        let Some(code_page) = code_page(control.view)?.filter(|page| reads_code_page(*page)) else {
-            return Err(CodecError::malformed("property-set code page"));
-        };
+        let code_page = stated_code_page(&slots)?;
         for slot in slots.iter() {
             let field = format!("{name}: section {index}: PID {}", slot.id);
             if slot.id == PID_DICTIONARY {

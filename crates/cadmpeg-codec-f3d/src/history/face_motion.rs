@@ -41,7 +41,6 @@ pub(crate) fn offset_face_selection(
     binding::selected_in_topologies(
         members,
         &FaceMotion::Offset { distance },
-        std::slice::from_ref(history),
         history,
         states,
         topologies,
