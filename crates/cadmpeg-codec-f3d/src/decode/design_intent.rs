@@ -1442,7 +1442,12 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
                 &mut pre_group_losses,
             );
             let edge_groups = edge_groups.into_groups();
-            let ordinals = crate::design::features::ordinals(scopes_ref, timelines);
+            let mut ordinals = crate::design::features::ordinals(scopes_ref, timelines);
+            crate::design::feature_project::linked_items::release_parts(
+                &mut ordinals,
+                scopes_ref,
+                &scope_histories,
+            );
             let producers = crate::design::stored_results::read(
                 scopes_ref,
                 timelines,
