@@ -211,14 +211,6 @@ fn samples() -> Vec<(&'static str, Value)> {
                 "preceding_candidate_faces": ["f3d:brep:entity#43"],
                 "changed_candidate_faces": ["f3d:brep:entity#44"],
                 "resolved_active_face": "f3d:brep:entity#45",
-                "historical_support_contexts": [{
-                    "result_faces": ["f3d:brep:entity#46"],
-                    "preceding_faces": ["f3d:brep:entity#47"]
-                }],
-                "first_reference_support_contexts": [{
-                    "result_faces": ["f3d:brep:entity#48"],
-                    "preceding_faces": ["f3d:brep:entity#49"]
-                }],
                 "recipe_id": "f3d:Design/BulkStream.dat:recipe#5"
             }),
         ),

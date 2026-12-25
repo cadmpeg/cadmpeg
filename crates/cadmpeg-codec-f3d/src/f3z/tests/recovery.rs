@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Optional archive recovery and required-member admission boundaries.
 
-use crate::test_support::assembly_fixture::{
-    f3d_with_text_brep_stream, f3d_without_brep, f3z_archive, XREF_ROLE,
+use crate::test_support::assembly_fixture::{f3d_without_brep, f3z_archive, XREF_ROLE};
+use crate::test_support::body_map_fixture::{
+    f3d_with_model_breps_and_zero_pair_carrier, ModelBlob,
 };
 use crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh;
 use crate::test_support::zip_fixture::f3d_with_smbh;
@@ -383,11 +384,18 @@ fn a_model_root_part_keeps_its_bytes_when_the_root_source_image_is_replaced() {
 
 #[test]
 fn failed_member_placed_by_two_parents_is_given_up_once() {
-    // An invalid text BREP stream passes the archive scan and fails inside
-    // member decode.
-    let component = f3d_with_text_brep_stream(
-        &["FusionAssetName[Active]/Breps.BlobParts/BREP0.sat"],
-        b"invalid SAT stream",
+    // A B-rep entry that no body map names passes the archive scan and fails
+    // inside member decode.
+    let geometry = synthetic_geometry_smbh();
+    let model = ModelBlob {
+        basename: "BREP.model.smbh",
+        smbh: &geometry,
+        selector: 0,
+    };
+    let component = f3d_with_model_breps_and_zero_pair_carrier(
+        &[model],
+        "BREP.other.smbh",
+        &[("BREP.third.smbh", &geometry)],
     );
     let root = f3d_without_brep(
         "assembly-design",
