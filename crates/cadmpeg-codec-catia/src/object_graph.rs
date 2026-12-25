@@ -3,13 +3,15 @@
 
 use cadmpeg_ir::native::bytes::NativeBytes;
 
-use cadmpeg_core::decode::View;
+use cadmpeg_core::decode::{View, WorkBudget};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+use std::ops::Range;
 
 use crate::checked::Extents;
 use crate::layout::outer_alias_row as alias_row;
 use crate::native::feature_tree::CatiaFieldToken;
+use crate::wire::source_frame::blocks;
 use crate::wire::tokens::{catalog_entry, entity_identity};
 use crate::{catalog, entity_table, value_block};
 
@@ -818,9 +820,21 @@ pub(crate) fn parse_all(data: &[u8]) -> Vec<ObjectGraph> {
     scan(data, &std::collections::HashMap::new()).graphs
 }
 
+/// Record bytes an object-graph scan may walk per input byte, across every
+/// candidate.
+///
+/// Graphs in a real image do not overlap, so the scan walks each record once,
+/// or twice in a graph with opaque records. A candidate inside a refused
+/// candidate walks the same bytes again; the scan reads no candidate past the
+/// allowance.
+// resource-cap: MAX_GRAPH_WALK_BYTES_PER_INPUT_BYTE = 4
+pub(crate) const MAX_GRAPH_WALK_BYTES_PER_INPUT_BYTE: usize = 16;
+
 /// The object graphs of one document.
 pub(crate) struct Scan {
     pub(crate) graphs: Vec<ObjectGraph>,
+    /// `7C08` candidates skipped at `MAX_GRAPH_WALK_BYTES_PER_INPUT_BYTE`.
+    pub(crate) bounded_candidates: usize,
     /// Heads that both head grammars cover, in a document whose other heads
     /// do not settle the form.
     pub(crate) assumed_heads: usize,
@@ -853,42 +867,23 @@ pub(crate) fn scan_with_inventory(
         .rev()
         .map(|block| (block.pos, block.pos.checked_add(block.total_len())))
         .collect::<HashMap<_, _>>();
-    let mut roots = Vec::<FramedGraph<'_>>::new();
-    let mut enclosing_end = 0usize;
-    for pos in memchr::memchr_iter(0x7c, data) {
-        let Some(marker_tail) = pos.checked_add(1) else {
-            continue;
-        };
-        if data.get(marker_tail) != Some(&0x08) {
-            continue;
-        }
-        let declared_end = pos
-            .checked_add(2)
-            .and_then(|length_offset| View::u32_le_at(data, length_offset))
-            .and_then(|length| usize::try_from(length).ok())
-            .and_then(|length| pos.checked_add(length));
-        if pos < enclosing_end && declared_end.is_some_and(|end| end <= enclosing_end) {
-            continue;
-        }
-        let entry_count = declared_end
-            .and_then(|end| following_catalog(end, &catalogs, &block_ends))
-            .map(|schema| schema.entries.len());
-        let graph = if let Some(graph) = parse_candidate(data, pos, false, entry_count) {
-            Some(graph)
-        } else if let Some(expected_count) = paired_roots.get(&pos) {
-            parse_candidate(data, pos, true, entry_count)
+    let walk = WorkBudget::new(
+        data.len()
+            .checked_mul(MAX_GRAPH_WALK_BYTES_PER_INPUT_BYTE)
+            .unwrap_or(data.len()),
+    );
+    let mut bounded_candidates = 0;
+    let roots = blocks(data, 0x08, 0, |frame| {
+        let entry_count =
+            following_catalog(frame.end, &catalogs, &block_ends).map(|schema| schema.entries.len());
+        let graph = parse_candidate(data, &frame, false, entry_count, &walk).or_else(|| {
+            let expected_count = paired_roots.get(&frame.start)?;
+            parse_candidate(data, &frame, true, entry_count, &walk)
                 .filter(|graph| graph.records.len() == *expected_count)
-        } else {
-            None
-        };
-        let Some(graph) = graph else {
-            continue;
-        };
-        if let Some(graph_end) = graph.pos.checked_add(graph.total_len) {
-            enclosing_end = enclosing_end.max(graph_end);
-        }
-        roots.push(graph);
-    }
+        });
+        bounded_candidates += usize::from(graph.is_none() && walk.exhausted());
+        graph
+    });
     let forms = HeadForms::of(roots.iter().flat_map(|graph| &graph.records));
     let mut graphs = roots
         .into_iter()
@@ -903,6 +898,7 @@ pub(crate) fn scan_with_inventory(
     }
     Scan {
         graphs,
+        bounded_candidates,
         assumed_heads: forms.assumed(),
     }
 }
@@ -965,15 +961,17 @@ fn following_catalog<'c>(
     catalogs.get(&graph_end).or_else(at_block_end).copied()
 }
 
-fn parse_candidate(
-    data: &[u8],
-    pos: usize,
+/// Parse one `7C08` candidate, charging the bytes of each record to `walk`.
+fn parse_candidate<'d>(
+    data: &'d [u8],
+    frame: &Range<usize>,
     allow_opaque_childless_records: bool,
     entry_count: Option<usize>,
-) -> Option<FramedGraph<'_>> {
-    let total_len = usize::try_from(View::u32_le_at(data, pos + 2)?).ok()?;
-    let end = pos.checked_add(total_len)?;
-    if total_len < 15 || end > data.len() {
+    walk: &WorkBudget,
+) -> Option<FramedGraph<'d>> {
+    let Range { start: pos, end } = *frame;
+    let total_len = frame.len();
+    if total_len < 15 {
         return None;
     }
     let mut at = pos + 6;
@@ -981,7 +979,7 @@ fn parse_candidate(
     while at + 6 <= end && data.get(at..at + 2) == Some(&[0x7c, 0x09]) {
         let record_len = usize::try_from(View::u32_le_at(data, at + 2)?).ok()?;
         let record_end = at.checked_add(record_len)?;
-        if record_len < 6 || record_end > end {
+        if record_len < 6 || record_end > end || !walk.charge_by(record_len) {
             return None;
         }
         let head_start = at + 6;

@@ -14,7 +14,9 @@ pub(crate) mod piece;
 use crate::FastMap;
 use std::sync::Arc;
 
+use cadmpeg_ir::geometry::periods::{joint, pole_travel};
 use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::topology::loop_order::LoopOrderError;
 use cadmpeg_ir::topology::{Coedge, Face, Loop, LoopBoundary, Sense};
 
 use crate::canonical::curve::{CurveChart, CurveShape};
@@ -27,7 +29,7 @@ use crate::orientation::declared_normal;
 use crate::owners::Owners;
 use crate::reason::UnavailableReason;
 use crate::report::{DeclaredRole, ListedOrder, NormalReading, UvSource};
-use crate::traversal::{traverse, TraversalError};
+use crate::traversal::traverse;
 use pcurve::UseFrame;
 use piece::{CoedgeUse, Piece};
 
@@ -115,7 +117,7 @@ enum CoedgePieces<'ir> {
 
 /// What the resolver needs to know about the face.
 pub(crate) struct FaceFrame<'a, 'ir> {
-    pub(crate) owners: &'a Owners<'ir>,
+    pub(crate) owners: &'a Owners<'a, 'ir>,
     pub(crate) edges: &'a FastMap<&'ir str, EdgeGeometry<'ir>>,
     pub(crate) face: &'ir Face,
     pub(crate) chart: &'a Chart<'ir>,
@@ -229,15 +231,15 @@ impl<'ir> FaceFrame<'_, 'ir> {
             Ok(traversal) => traversal,
             Err(error) => {
                 let (reason, message) = match error {
-                    TraversalError::Failed => (
+                    LoopOrderError::Failed => (
                         UnavailableReason::BoundaryRingChainFailed,
                         "the ring's coedges form no closed traversal by vertex identity",
                     ),
-                    TraversalError::Ambiguous => (
+                    LoopOrderError::Ambiguous => (
                         UnavailableReason::BoundaryRingChainAmbiguous,
                         "the ring's coedges form several closed traversals",
                     ),
-                    TraversalError::Exhausted => (
+                    LoopOrderError::Exhausted => (
                         UnavailableReason::EvaluationWorkExhausted,
                         "the ring traversal search ran out of steps",
                     ),
@@ -333,7 +335,7 @@ impl<'ir> FaceFrame<'_, 'ir> {
     }
 
     /// Whether another coedge of the same edge belongs to this face.
-    pub(crate) fn is_seam(owners: &Owners<'_>, face: &Face, coedge: &Coedge) -> bool {
+    pub(crate) fn is_seam(owners: &Owners<'_, '_>, face: &Face, coedge: &Coedge) -> bool {
         owners
             .edge_coedges(coedge.edge.as_str())
             .iter()
@@ -408,7 +410,7 @@ impl<'ir> FaceFrame<'_, 'ir> {
                 if let Some(previous) = pieces.last() {
                     let from = previous.end_uv(eval, self.chart)?;
                     let to = piece.start_uv(eval, self.chart)?;
-                    piece.shift = lift(periods, from, to);
+                    piece.shift = joint(from, to, periods).shift;
                     let to = piece.start_uv(eval, self.chart)?;
                     let end = previous.end_point(eval)?;
                     let ends = JunctionEnds {
@@ -579,12 +581,11 @@ impl<'ir> FaceFrame<'_, 'ir> {
             arrival > 0.0
         };
         let period = std::f64::consts::TAU;
-        let keeping = match declared_normal(self.face, Some(self.chart)) {
-            NormalReading::Reversed => -1.0,
-            _ => 1.0,
-        };
-        let direction = if upper { -keeping } else { keeping };
-        let amount = (direction * jump).rem_euclid(period);
+        let reversed = matches!(
+            declared_normal(self.face, Some(self.chart)),
+            NormalReading::Reversed
+        );
+        let (direction, amount) = pole_travel(0.0, jump, upper, reversed);
         let allowance = self
             .owners
             .ir
@@ -905,12 +906,4 @@ fn close_through_singular_line(pieces: &mut [Piece<'_>], net_shift: &mut [i32; 2
         }
     }
     net_shift[0] = 0;
-}
-
-/// The period multiples that bring `to` nearest `from`.
-fn lift(periods: [Option<f64>; 2], from: [f64; 2], to: [f64; 2]) -> [f64; 2] {
-    std::array::from_fn(|direction| match periods[direction] {
-        Some(period) => ((from[direction] - to[direction]) / period).round() * period,
-        None => 0.0,
-    })
 }

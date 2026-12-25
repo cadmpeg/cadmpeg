@@ -65,7 +65,7 @@ fn equivalent_scope_json_refuses_nested_depth_limit() {
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ResourceDimension};
     use cadmpeg_core::CodecError;
     let dimension = ResourceDimension::RecursionDepth;
-    let operation = "f3d configuration JSON depth";
+    let operation = "f3d scope variant provenance depth";
     let arena = DecodeArena::new();
     let error = cadmpeg_test_support::refusal::resource_limit_at(dimension, operation, |cap| {
         let mut scopes = vec![scope(42, 100, 7, 6), scope(42, 200, 9, 8)];
@@ -1008,4 +1008,73 @@ fn primary_indexed_scope_variant_is_admitted_without_a_history_binding() {
         with_test_ctx(|ctx| admit_history_bound_scope_variants(ctx, &mut both, &[], &primary))
             .is_err()
     );
+}
+
+/// Two Position envelopes without ordered references that differ and that
+/// nothing selects are not decoded, and an envelope with references stays.
+#[test]
+fn unresolved_position_envelopes_without_references_do_not_end_the_decode() {
+    let position = |byte_offset: u64, ordinal: u32, members: Vec<u32>| {
+        let mut scope = DesignParameterScope::empty(
+            &format!("f3d:stream:design-parameter-scope#{byte_offset}"),
+            DesignFeatureKind::native("Position"),
+            42,
+        );
+        scope
+            .try_edit(|draft| {
+                draft.byte_offset = byte_offset;
+                draft.feature_ordinal = std::num::NonZeroU32::new(ordinal).unwrap();
+                draft.reference_count_offset = draft.byte_offset + 9;
+                draft.reference_members =
+                    crate::records::identity::ReferenceRun::unlocated(members);
+                draft.paired_byte_offset = draft.byte_offset + draft.frame_length;
+                draft.layout_fixture_frame();
+            })
+            .unwrap();
+        scope
+    };
+    for (variants, kept, left_out) in [
+        (
+            vec![position(100, 1, Vec::new()), position(300, 2, Vec::new())],
+            Vec::new(),
+            "2 duplicate",
+        ),
+        (
+            vec![position(100, 1, vec![7]), position(300, 2, Vec::new())],
+            vec![100],
+            "1 duplicate",
+        ),
+        (
+            vec![
+                position(100, 1, vec![7]),
+                position(300, 2, Vec::new()),
+                position(500, 1, vec![7]),
+            ],
+            vec![500],
+            "1 duplicate",
+        ),
+    ] {
+        let mut scopes = variants;
+        let superseded = with_test_ctx(|ctx| {
+            admit_history_bound_scope_variants(ctx, &mut scopes, &[], &Default::default())
+        })
+        .unwrap();
+        assert_eq!(
+            scopes
+                .iter()
+                .map(DesignParameterScope::byte_offset)
+                .collect::<Vec<_>>(),
+            kept
+        );
+        let losses = superseded.losses().collect::<Vec<_>>();
+        assert!(
+            matches!(losses.as_slice(), [loss] if loss.message.starts_with(left_out)),
+            "{losses:?}"
+        );
+    }
+    let mut with_references = vec![position(100, 1, vec![7]), position(300, 2, vec![7])];
+    assert!(with_test_ctx(|ctx| {
+        admit_history_bound_scope_variants(ctx, &mut with_references, &[], &Default::default())
+    })
+    .is_err());
 }

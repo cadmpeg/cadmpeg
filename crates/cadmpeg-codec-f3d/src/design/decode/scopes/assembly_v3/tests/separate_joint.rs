@@ -2,6 +2,7 @@
 //! A version-3 `Assemble` scope whose joint record stands at another index
 //! than the one before the scope, from its stored records to its joint.
 
+use super::fixed_spans::{fixed_span, Fixture};
 use super::short_closing::{short_closing_fixture_with_owners, SCOPE, SECOND_CONSTRUCTION};
 use super::*;
 use crate::design::assembly::separate_joint::withhold_unprojected;
@@ -17,10 +18,12 @@ use crate::records::feature::assembly_features::{
     DesignComponentOccurrence, DesignComponentOccurrenceDraft, DesignComponentOccurrencePlacement,
 };
 use crate::records::feature::joint_motion::DesignJointMotion;
-use crate::records::feature::scope_joint::{JointForm, OperandContainer, ScopeJoint};
+use crate::records::feature::scope_joint::{OperandContainer, ScopeJoint};
 use crate::records::feature::scope_layout::OptionalTailReference;
 use crate::test_support::zip_fixture::{f3d_with_configuration, with_scan};
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_ir::design::construction::FrameAxis;
+use cadmpeg_ir::design::ops::shared::JointMotion;
 use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
 
@@ -34,6 +37,7 @@ const MOTION_TYPE_GUID: &str = "8C188F11-5D1B-4E1C-8E87-AF7214CA3C83";
 const WRAPPER_TYPE_GUID: &str = "FF415D89-A1DB-44AC-B824-E9A772B86ED4";
 const ROOT_KEY: &str = "00000000-0000-0000-0000-000000000000";
 const TRANSLATE_Z: u32 = 8;
+const SLIDER: JointMotion = JointMotion::Slider { axis: FrameAxis::Z };
 const MAXIMUM: f64 = 5.08;
 
 /// The occurrences of the design: the second is in the component of the first.
@@ -233,7 +237,7 @@ fn type_rows(types: &StreamTypes<'static>) -> Vec<SegmentType> {
     for (entity, row) in types {
         let order =
             u8::from(row.0 != OTHER_GUID) + u8::from(!matches!(row.0, OTHER_GUID | TYPE_GUID));
-        rows.entry((order, *row)).or_default().push(*entity);
+        rows.entry((order, row)).or_default().push(entity);
     }
     rows.into_iter()
         .enumerate()
@@ -259,6 +263,14 @@ struct Design {
     carriers: Vec<DesignComponentOccurrence>,
     owners: Vec<DesignParameterOwner>,
     types: StreamTypes<'static>,
+    losses: Vec<cadmpeg_ir::report::loss::LossNote>,
+}
+
+impl Design {
+    fn assumes_its_motion_binding(&self) -> bool {
+        let code = F3dLossCode::AssemblyMotionBindingAssumed.kind();
+        self.losses.iter().any(|loss| loss.code == code)
+    }
 }
 
 fn carriers() -> Vec<DesignComponentOccurrence> {
@@ -290,10 +302,33 @@ fn carriers() -> Vec<DesignComponentOccurrence> {
 }
 
 fn decode(stored: &Stored, carriers: Vec<DesignComponentOccurrence>) -> Design {
-    let (mut bytes, scope, owners, mut types) = short_closing_fixture_with_owners(
+    let (bytes, scope, owners, types) = short_closing_fixture_with_owners(
         [SCOPE, SECOND_CONSTRUCTION],
         OptionalTailReference::Null,
     );
+    let base = Fixture {
+        bytes,
+        scope,
+        owners,
+        types,
+    };
+    decode_base(base, stored, carriers)
+}
+
+/// Decode a scope of 633 bytes, a span that also selects a fixed layout.
+fn decode_fixed_span(stored: &Stored) -> Design {
+    let base = fixed_span(false, true, false);
+    assert_eq!(base.scope.frame_length(), 633);
+    decode_base(base, stored, carriers())
+}
+
+fn decode_base(base: Fixture, stored: &Stored, carriers: Vec<DesignComponentOccurrence>) -> Design {
+    let Fixture {
+        mut bytes,
+        scope,
+        owners,
+        mut types,
+    } = base;
     let grammar = parse(&bytes, &scope, &types).unwrap();
     let joint_at = grammar.locator_offsets[1] + grammar.stride;
     bytes[joint_at + 1..joint_at + 9].copy_from_slice(&u64::from(JOINT).to_le_bytes());
@@ -343,8 +378,8 @@ fn decode(stored: &Stored, carriers: Vec<DesignComponentOccurrence>) -> Design {
         .collect::<Vec<_>>();
     let rows = type_rows(&types);
     let archive = f3d_with_configuration(&[], BULK, &bytes);
-    let (scope, motions) = with_scan(&archive, |scan| {
-        let scopes = decode_parameter_scopes(
+    let (scope, motions, losses) = with_scan(&archive, |scan| {
+        let decoded = decode_parameter_scopes(
             &cadmpeg_core::decode::test_support::service_decode_context(),
             scan,
             &ParameterScopeSources {
@@ -354,14 +389,14 @@ fn decode(stored: &Stored, carriers: Vec<DesignComponentOccurrence>) -> Design {
                 ..Default::default()
             },
         )
-        .unwrap()
-        .scopes;
+        .unwrap();
+        let (scopes, losses) = (decoded.scopes, decoded.losses);
         let motions = decode_joint_motions(scan, &scopes, &rows).unwrap().motions;
         let scope = scopes
             .into_iter()
             .find(|scope| scope.record_index == SCOPE)
             .unwrap();
-        (scope, motions)
+        (scope, motions, losses)
     });
     Design {
         scope,
@@ -369,6 +404,7 @@ fn decode(stored: &Stored, carriers: Vec<DesignComponentOccurrence>) -> Design {
         carriers,
         owners,
         types,
+        losses,
     }
 }
 
@@ -404,14 +440,16 @@ fn project(design: &Design, projected: &[u32]) -> (AssemblyJointProjection, Desi
     let mut scopes = [design.scope.clone()];
     let paths =
         LocalOccurrencePaths::new(&design.carriers, &[], &definitions, &occurrences, &scopes);
-    withhold_unprojected(&mut scopes, &paths);
-    let projection = project_assembly_joints_with_paths(
+    let withheld = withhold_unprojected(&mut scopes, &paths);
+    let mut projection = project_assembly_joints_with_paths(
         &scopes,
         &design.carriers,
         &crate::design::components::ComponentInserts::decide(&[], &[], &[]),
         &design.motions,
         &paths,
+        &[],
     );
+    projection.losses.extend(withheld);
     let [scope] = scopes;
     (projection, scope)
 }
@@ -451,7 +489,7 @@ fn assert_unbound(projection: &AssemblyJointProjection, scope: &DesignParameterS
         "{what}"
     );
     let joint = one_joint(projection);
-    assert!(matches!(joint.form, JointForm::Fixed { .. }), "{what}");
+    assert_eq!(joint.motion().kind, JointMotion::Rigid, "{what}");
     for connector in &joint.connectors {
         assert_eq!(
             connector.operand.container,
@@ -500,10 +538,9 @@ fn a_joint_record_that_names_both_paths_binds_its_scope_and_motion() {
     assert_eq!(scope, design.scope);
     assert_bound(&projection, [&occurrence(301), &occurrence(302)]);
     let joint = one_joint(&projection);
-    let JointForm::Slider { offset } = &joint.form else {
-        panic!("a slider: {:?}", joint.form);
-    };
-    for (actual, expected) in offset.iter().zip([20.0, -30.0, 40.0]) {
+    let motion = joint.motion();
+    assert_eq!(motion.kind, SLIDER);
+    for (actual, expected) in motion.offset.iter().zip([20.0, -30.0, 40.0]) {
         assert!((actual.get() - expected).abs() < EPS_ALIGNMENT);
     }
     assert!(!charges(
@@ -583,10 +620,7 @@ fn the_optional_members_of_the_joint_record_do_not_change_the_binding() {
         let design = decode(&stored, carriers());
         let (projection, _) = project(&design, &ALL);
         assert_bound(&projection, [&occurrence(301), &occurrence(302)]);
-        assert!(matches!(
-            one_joint(&projection).form,
-            JointForm::Slider { .. }
-        ));
+        assert_eq!(one_joint(&projection).motion().kind, SLIDER);
     }
 }
 
@@ -629,10 +663,7 @@ fn a_joint_record_without_a_motion_record_states_its_freedom_in_its_lane() {
     );
     let (projection, _) = project(&design, &ALL);
     assert_bound(&projection, [&occurrence(301), &occurrence(302)]);
-    assert!(matches!(
-        one_joint(&projection).form,
-        JointForm::Slider { .. }
-    ));
+    assert_eq!(one_joint(&projection).motion().kind, SLIDER);
 }
 
 #[test]
@@ -646,10 +677,7 @@ fn a_joint_record_without_a_freedom_binds_a_fixed_joint() {
     );
     let (projection, _) = project(&design, &ALL);
     assert_bound(&projection, [&occurrence(301), &occurrence(302)]);
-    assert!(matches!(
-        one_joint(&projection).form,
-        JointForm::Fixed { .. }
-    ));
+    assert_eq!(one_joint(&projection).motion().kind, JointMotion::Rigid);
 }
 
 #[test]
@@ -761,21 +789,103 @@ fn a_withheld_scope_keeps_the_freedom_of_the_joint_record_before_it() {
     let (projection, scope) = project(&design, &ALL);
     assert_eq!(joint_reference(&scope), Some(JOINT));
     assert_bound(&projection, [&occurrence(301), &occurrence(302)]);
-    assert!(matches!(
-        one_joint(&projection).form,
-        JointForm::Fixed { .. }
-    ));
+    assert_eq!(one_joint(&projection).motion().kind, JointMotion::Rigid);
 
     let (projection, scope) = project(&design, &[300, 302]);
     assert_eq!(joint_reference(&scope), None);
-    assert!(matches!(
-        one_joint(&projection).form,
-        JointForm::Slider { .. }
-    ));
+    assert_eq!(one_joint(&projection).motion().kind, SLIDER);
     for code in [
         F3dLossCode::AssemblyConnectorOperandsAssumed,
         F3dLossCode::AssemblyMotionBindingAssumed,
     ] {
         assert!(charges(&projection, code), "{code:?}");
     }
+}
+
+#[test]
+fn a_fixed_span_scope_binds_the_joint_record_that_names_both_paths() {
+    let design = decode_fixed_span(&stored());
+    assert_eq!(joint_reference(&design.scope), Some(JOINT));
+    let alignment = design.scope.assembly_alignment().unwrap();
+    assert!(alignment.paths_place_occurrences);
+    assert_eq!(alignment.frame_sense, Some(DesignJointFrameSense::Opposed));
+    assert!(valid_alignment(
+        &design.scope,
+        alignment,
+        &design.types,
+        &design.owners
+    ));
+    assert!(!design.assumes_its_motion_binding());
+    let (projection, scope) = project(&design, &ALL);
+    assert_eq!(scope, design.scope);
+    assert_bound(&projection, [&occurrence(301), &occurrence(302)]);
+    assert_eq!(one_joint(&projection).motion().kind, SLIDER);
+    let stream = native_stream(&scope.id).unwrap();
+    let motion =
+        crate::design::assembly::scope_joint_motion(&scope, stream, &design.motions).unwrap();
+    assert_eq!(motion.joint_record_index, JOINT);
+}
+
+#[test]
+fn an_unbound_fixed_span_scope_keeps_its_paths_and_names_the_binding() {
+    let design = decode_fixed_span(&Stored {
+        lists: [vec![302], vec![300, 301]],
+        ..stored()
+    });
+    assert_eq!(joint_reference(&design.scope), None);
+    assert!(design.assumes_its_motion_binding());
+    let (projection, scope) = project(&design, &ALL);
+    assert_eq!(scope, design.scope);
+    let joint = one_joint(&projection);
+    for (connector, record) in joint.connectors.iter().zip([301, 302]) {
+        assert_eq!(connector.operand.container, occurrence(record));
+    }
+    assert_eq!(joint.motion().kind, JointMotion::Rigid);
+    assert!(!charges(
+        &projection,
+        F3dLossCode::AssemblyConnectorOperandsAssumed
+    ));
+}
+
+#[test]
+fn a_rolled_back_fixed_span_scope_does_not_bind_a_separate_joint_record() {
+    let mut base = fixed_span(false, true, false);
+    base.set_flags([0, 1]);
+    let design = decode_base(base, &stored(), carriers());
+    assert_eq!(joint_reference(&design.scope), None);
+    let alignment = design.scope.assembly_alignment().unwrap();
+    assert!(alignment.operand_path_refs().is_some());
+    assert_eq!(alignment.frame_sense, Some(DesignJointFrameSense::Opposed));
+    for code in [
+        F3dLossCode::AssemblyMotionBindingAssumed,
+        F3dLossCode::AssemblyNoResultPathsAssumed,
+    ] {
+        let charged = design.losses.iter().filter(|loss| loss.code == code.kind());
+        assert_eq!(charged.count(), 1, "{code:?}");
+    }
+}
+
+#[test]
+fn a_fixed_span_scope_with_an_unprojected_key_keeps_its_paths() {
+    let design = decode_fixed_span(&stored());
+    let (projection, scope) = project(&design, &[300, 302]);
+    assert_eq!(joint_reference(&scope), None);
+    assert_eq!(
+        scope.assembly_alignment().unwrap().form,
+        design.scope.assembly_alignment().unwrap().form
+    );
+    let joint = one_joint(&projection);
+    for (connector, record) in joint.connectors.iter().zip([300, 302]) {
+        assert_eq!(connector.operand.container, occurrence(record));
+    }
+    assert_eq!(joint.connectors[0].operand.subelements, [key(301)]);
+    assert_eq!(joint.motion().kind, JointMotion::Rigid);
+    assert!(charges(
+        &projection,
+        F3dLossCode::AssemblyMotionBindingAssumed
+    ));
+    assert!(!charges(
+        &projection,
+        F3dLossCode::AssemblyConnectorOperandsAssumed
+    ));
 }

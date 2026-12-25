@@ -9,10 +9,11 @@ use cadmpeg_ir::geometry::{
 use cadmpeg_ir::math::Point2;
 
 use crate::curve::TwoChartPcurveSamples;
+use crate::decode::analytic::stored_samples::paired_points;
 use crate::decode::sweep::nurbs::interpolation_nurbs_curve;
 use crate::vecmath::points_agree_within;
 
-const EPS_STORED_SAMPLE: f64 = 2.0e-5;
+const EPS_INTERPOLATED_SAMPLE: f64 = 2.0e-5;
 const EPS_VALIDATION: f64 = 1.0e-4;
 const VALIDATION_STEPS: usize = 8;
 
@@ -119,22 +120,16 @@ fn pcurve_nurbs(
 
 pub(super) fn chart_pcurve(
     ctx: &DecodeContext<'_>,
-    scan: &crate::container::ContainerScan<'_>,
     record: &TwoChartPcurveSamples,
     face_index: usize,
-    face_id: u32,
 ) -> Result<Option<PcurveGeometry>, CodecError> {
     if record.samples.len() < 3 {
         return Ok(None);
     }
-    let sign = scan
-        .surfaces
-        .legacy_pcurve_v_signs
-        .canonicalize(face_id, [[0.0, 1.0], [0.0, 1.0]])[0][1];
     let samples: Vec<_> = record
         .samples
         .iter()
-        .map(|sample| [sample[face_index][0], sample[face_index][1] * sign])
+        .map(|sample| sample[face_index])
         .collect();
     let chart_points: Vec<[f64; 3]> = samples
         .iter()
@@ -183,40 +178,36 @@ pub(super) fn carrier(
         .fold(1.0, f64::max);
     let mut points = Vec::with_capacity(record.samples.len());
     for sample in &record.samples {
-        let mut pair = [[0.0; 3]; 2];
-        for index in 0..2 {
-            let Some(point) = cadmpeg_ir::eval::finite_or_refusal(
-                cadmpeg_ir::eval::decode::outer_refusal(cadmpeg_ir::eval::decode::surface_point(
-                    ctx,
-                    surfaces[index],
-                    sample[index][0],
-                    sample[index][1],
-                ))?,
-            )?
-            else {
-                return Ok(None);
-            };
-            pair[index] = [point.x, point.y, point.z];
-        }
-        if !agrees_within_scaled(pair[0], pair[1], EPS_STORED_SAMPLE, chart_scale) {
+        let Some([first, second]) = paired_points(ctx, surfaces, *sample)? else {
+            return Ok(None);
+        };
+        if !agrees_within_scaled(first, second, EPS_INTERPOLATED_SAMPLE, chart_scale) {
             return Ok(None);
         }
-        points.push(pair[0]);
+        points.push(first);
     }
-    let forward = agrees_within_scaled(points[0], endpoints[0], EPS_STORED_SAMPLE, chart_scale)
-        && agrees_within_scaled(
-            points[points.len() - 1],
-            endpoints[1],
-            EPS_STORED_SAMPLE,
-            chart_scale,
-        );
-    let reverse = agrees_within_scaled(points[0], endpoints[1], EPS_STORED_SAMPLE, chart_scale)
-        && agrees_within_scaled(
-            points[points.len() - 1],
-            endpoints[0],
-            EPS_STORED_SAMPLE,
-            chart_scale,
-        );
+    let forward = agrees_within_scaled(
+        points[0],
+        endpoints[0],
+        EPS_INTERPOLATED_SAMPLE,
+        chart_scale,
+    ) && agrees_within_scaled(
+        points[points.len() - 1],
+        endpoints[1],
+        EPS_INTERPOLATED_SAMPLE,
+        chart_scale,
+    );
+    let reverse = agrees_within_scaled(
+        points[0],
+        endpoints[1],
+        EPS_INTERPOLATED_SAMPLE,
+        chart_scale,
+    ) && agrees_within_scaled(
+        points[points.len() - 1],
+        endpoints[0],
+        EPS_INTERPOLATED_SAMPLE,
+        chart_scale,
+    );
     let reversed = match (forward, reverse) {
         (true, false) => false,
         (false, true) => true,
@@ -404,11 +395,9 @@ mod tests {
     fn sampled_chart_pcurve_demands_a_complete_sample_path() {
         let mut record = quarter_circle_samples();
         record.samples.truncate(2);
-        let scan = crate::test_support::empty_container_scan();
-        let result = crate::decode::with_service_context(|ctx| {
-            super::chart_pcurve(ctx, &scan, &record, 0, 10)
-        })
-        .expect("chart pcurve evaluation");
+        let result =
+            crate::decode::with_service_context(|ctx| super::chart_pcurve(ctx, &record, 0))
+                .expect("chart pcurve evaluation");
         assert!(result.is_none());
     }
 }

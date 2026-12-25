@@ -4,7 +4,8 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ops::Range;
 
-use super::{B5Record, ObjectFrame};
+use super::B5Record;
+use crate::families::object_frames::{object_stream_frames, object_stream_run_ranges, ObjectFrame};
 
 /// The surface records that a set of faces names, with every geometry record
 /// that they reference.
@@ -25,8 +26,8 @@ pub(in crate::families) fn surface_closure(
 ) -> Option<SurfaceClosure> {
     let mut frames = HashMap::<u32, Option<ObjectFrame>>::new();
     let mut faces = Vec::new();
-    for Range { start, end } in super::object_stream_run_ranges(stream) {
-        for mut frame in super::object_stream_frames(&stream[start..end]) {
+    for Range { start, end } in object_stream_run_ranges(stream) {
+        for mut frame in object_stream_frames(&stream[start..end]) {
             frame.start += start;
             frame.end += start;
             if frame.family == 0xb5 && frame.class == 0x5f && tags.contains(&frame.object_id) {

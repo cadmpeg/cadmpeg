@@ -51,7 +51,7 @@ use crate::MIN_PARALLEL_ITEMS;
 
 /// What the witness passes read.
 pub(crate) struct WitnessInput<'a, 'ir> {
-    pub(crate) owners: &'a Owners<'ir>,
+    pub(crate) owners: &'a Owners<'a, 'ir>,
     pub(crate) edges: &'a FastMap<&'ir str, EdgeGeometry<'ir>>,
     pub(crate) pass: &'a PassAllowance,
     pub(crate) eval: Eval<'a, 'ir>,
@@ -68,7 +68,7 @@ fn sign(reading: NormalReading) -> f64 {
 }
 
 /// Whether a face's reading is established.
-fn established(result: &FaceResult<'_>) -> bool {
+pub(crate) fn established(result: &FaceResult<'_>) -> bool {
     match result.verdict {
         Verdict::Confirmed => true,
         Verdict::Settled => {

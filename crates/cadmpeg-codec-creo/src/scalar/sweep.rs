@@ -13,6 +13,7 @@ pub(crate) fn angle(token: u8) -> Option<f64> {
         0x14 => Some(3.0 * FRAC_PI_2),
         0x15 => Some(-PI),
         0x16 => Some(-FRAC_PI_2),
+        0x17 => Some(-2.0 * PI),
         _ => None,
     }
 }
@@ -109,6 +110,11 @@ mod tests {
         }
         assert!(run(&[0x33, 0xd3], 0, None, &cache).is_none());
         assert!(run(&[0xea, 0x39, 0xa6], 0, None, &cache).is_none());
+    }
+
+    #[test]
+    fn angular_stream_reads_negative_full_turn_constant() {
+        assert_eq!(super::angle(0x17), Some(-2.0 * std::f64::consts::PI));
     }
 
     #[test]

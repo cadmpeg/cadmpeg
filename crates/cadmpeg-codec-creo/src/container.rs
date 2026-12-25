@@ -48,6 +48,7 @@ use crate::feature::rows::{
 };
 use crate::layout::cmnm_model_name_record as cmnm;
 use crate::legacy;
+use crate::legacy::compressed::{DirectoryRow, StoredRegion};
 use crate::legacy::type_code::LegacyTypeCode;
 use crate::loop_array::{self, LoopArrayScan};
 use crate::placement::{self, FeatureSectionTransform};
@@ -102,6 +103,8 @@ const VISIBGEOM: &str = "VisibGeom";
 /// systems, so this selector, rather than another unit-name string, is
 /// authoritative.
 const PRINCIPAL_UNIT_ID: &[u8] = b"_principal_sys_units_id\0";
+const EPS_UNIT_SCALE_AGREEMENT: f64 = 1.0e-12;
+const EPS_UNIT_HEAP_NAME_SCALE: f64 = 1.0e-9;
 
 /// The persistence layout families ([spec §1](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/creo_prt.md#1-container)). Dispatched structurally, not per-file.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -178,6 +181,9 @@ pub(crate) struct Section {
     length: usize,
     /// Expanded payload length from the TOC, excluding the section header.
     expanded_length: Option<usize>,
+    /// The compressed region of the stored file whose expansion the section
+    /// is, in a legacy file with a compressed body.
+    stored: Option<StoredRegion>,
 }
 
 /// One declared section together with the bytes it was admitted against.
@@ -221,6 +227,7 @@ impl Section {
                 offset,
                 length: region.len(),
                 expanded_length,
+                stored: None,
             },
             region,
             scalars: std::sync::OnceLock::new(),
@@ -351,8 +358,8 @@ pub(crate) struct ContainerScan<'a> {
     pub(crate) primitives: PrimitiveScan,
     /// Model-space reference entities decoded from `MdlRefInfo`.
     pub(crate) references: ReferenceScan,
-    /// The `NeuAsmSld` component table, when the file holds one.
-    pub(crate) assembly: Option<assembly::MemberTable>,
+    /// The component records of an assembly, when the file holds them.
+    pub(crate) assembly: Option<assembly::Components>,
     /// Typed surface rows, parameter bodies, and prototypes across the model,
     /// non-visible, and cross-section namespaces.
     pub(crate) surfaces: SurfaceScan,
@@ -414,6 +421,9 @@ pub(crate) struct FramingScan<'a> {
     /// Active Creo principal coordinate unit system, when its selector is
     /// present and unambiguous.
     pub(crate) principal_unit: Option<legacy::PrincipalUnitSystem>,
+    /// Conflicting length name and heap scale in an expanded `UnitSystemDef_L03`
+    /// section, when both are present and disagree beyond tolerance.
+    pub(crate) unit_heap_conflict: Option<UnitHeapConflict>,
     /// Configuration driver-table pointer from `FamilyInf`.
     pub(crate) family_table: Option<FamilyTableRecord>,
     /// Complete legacy ASCII family-table root and ordered rows, when joined.
@@ -425,6 +435,29 @@ pub(crate) struct FramingScan<'a> {
     /// `Geomlists.first_quilt_ptr`: zero denotes the single-quilt form;
     /// nonzero is a multi-quilt discriminator rather than a body count.
     pub(crate) first_quilt_ptr: Option<u32>,
+}
+
+/// Conflicting length unit readings inside one expanded `UnitSystemDef_L03`
+/// section: the `string_xar` name after `Offset` maps to `name_mm`
+/// millimetres per unit while the first heap scalar states `scale_metres`
+/// metres per unit.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct UnitHeapConflict {
+    pub(crate) name: String,
+    pub(crate) name_mm: f64,
+    pub(crate) scale_metres: f64,
+}
+
+impl UnitHeapConflict {
+    pub(crate) fn disagreement(&self) -> String {
+        format!(
+            "the UnitSystemDef_L03 length name `{}` states {} mm per unit while its stored scale is {} m ({} mm per unit)",
+            self.name,
+            self.name_mm,
+            self.scale_metres,
+            self.scale_metres * 1000.0
+        )
+    }
 }
 
 /// Named products from expanded primitive-data sections.
@@ -506,8 +539,8 @@ pub(crate) struct SurfaceScan {
     pub(crate) nonvisible_prototype_field_refusals: Vec<String>,
     /// Complete analytic carriers from legacy visible surface prototypes.
     pub(crate) legacy_carriers: Vec<crate::legacy_geometry::LegacySurfaceCarrier>,
-    /// The pcurve `v` sign of each face of `legacy_carriers`.
-    pub(crate) legacy_pcurve_v_signs: crate::legacy_geometry::LegacyPcurveVSigns,
+    /// The pcurve parameter sign of each face of `legacy_carriers`.
+    pub(crate) legacy_chart_signs: crate::legacy_geometry::LegacyChartSigns,
 }
 
 impl SurfaceScan {
@@ -641,6 +674,14 @@ impl CurveScan {
         } else {
             VISIBLE
         }
+    }
+
+    /// Whether the file stores samples between the endpoints of `curve_id`. The
+    /// chord between the endpoints of such a path is not the path.
+    pub(crate) fn stores_interior_samples(&self, curve_id: u32) -> bool {
+        self.two_chart_pcurves
+            .iter()
+            .any(|path| path.curve_id == curve_id && path.samples.len() > 2)
     }
 
     pub(crate) fn legacy_two_chart_paths(&self) -> impl Iterator<Item = &TwoChartPcurveSamples> {
@@ -932,40 +973,46 @@ fn toc_sections<'a>(
             ) else {
                 continue;
             };
-            let Some(offset) = header_base.checked_add(relative_offset) else {
-                continue;
-            };
-            let Some(marker_len) = raw_name.len().checked_add(2) else {
-                continue;
-            };
-            let Some(marker_end) = offset.checked_add(marker_len) else {
-                continue;
-            };
-            let Some(end) = offset.checked_add(length) else {
-                continue;
-            };
-            let Some(marker) = data.get(offset..marker_end) else {
-                continue;
-            };
-            if length < marker_len
-                || marker.first() != Some(&b'#')
-                || marker.get(1..1 + raw_name.len()) != Some(raw_name.as_bytes())
-                || marker.last() != Some(&b'\n')
-            {
-                continue;
-            }
-            sections.extend(Section::scan(
-                raw_name,
-                offset,
-                end,
-                Some(expanded_length),
+            sections.extend(directory_row_section(
                 data,
+                raw_name,
+                header_base,
+                relative_offset,
+                length,
+                Some(expanded_length),
             ));
         }
     }
-    sections
-        .as_mut_slice()
-        .sort_by_key(|left| left.section.offset());
+    sorted_by_offset(sections)
+}
+
+/// The section a directory row names: `length` bytes at `base +
+/// relative_offset`, which start with the `#name` line of the row.
+fn directory_row_section(
+    data: &[u8],
+    raw_name: String,
+    base: usize,
+    relative_offset: usize,
+    length: usize,
+    expanded_length: Option<usize>,
+) -> Option<ScannedSection<'_>> {
+    let offset = base.checked_add(relative_offset)?;
+    let marker_len = raw_name.len().checked_add(2)?;
+    let marker = data.get(offset..offset.checked_add(marker_len)?)?;
+    let end = offset.checked_add(length)?;
+    if length < marker_len
+        || marker.first() != Some(&b'#')
+        || marker.get(1..1 + raw_name.len()) != Some(raw_name.as_bytes())
+        || marker.last() != Some(&b'\n')
+    {
+        return None;
+    }
+    Section::scan(raw_name, offset, end, expanded_length, data)
+}
+
+/// Sections in file order, one for each offset.
+fn sorted_by_offset(mut sections: Vec<ScannedSection<'_>>) -> Vec<ScannedSection<'_>> {
+    sections.sort_by_key(|left| left.section.offset());
     sections.dedup_by_key(|section| section.section.offset());
     sections
 }
@@ -980,7 +1027,7 @@ fn toc_scan_capped_loss(
     ))
 }
 
-fn legacy_toc_sections(data: &[u8], banner_offset: usize) -> Vec<ScannedSection<'_>> {
+fn legacy_directory_rows(data: &[u8], banner_offset: usize) -> Vec<DirectoryRow> {
     let Some(toc_offset) = find(data, b"\n@Toc ", banner_offset).map(|offset| offset + 1) else {
         return Vec::new();
     };
@@ -1052,7 +1099,7 @@ fn legacy_toc_sections(data: &[u8], banner_offset: usize) -> Vec<ScannedSection<
     {
         return Vec::new();
     }
-    let mut sections = Vec::new();
+    let mut rows = Vec::new();
     for _ in 0..count {
         let Some((entry, after_entry)) = legacy::line(data, next) else {
             break;
@@ -1090,33 +1137,40 @@ fn legacy_toc_sections(data: &[u8], banner_offset: usize) -> Vec<ScannedSection<
         let Some(offset) = banner_offset.checked_add(relative_offset) else {
             continue;
         };
-        let Some(marker_len) = raw_name.len().checked_add(2) else {
-            continue;
-        };
-        let Some(marker_end) = offset.checked_add(marker_len) else {
-            continue;
-        };
-        let Some(end) = offset.checked_add(length) else {
-            continue;
-        };
-        let Some(marker) = data.get(offset..marker_end) else {
-            continue;
-        };
-        if length < marker_len
-            || marker.first() != Some(&b'#')
-            || marker.get(1..1 + raw_name.len()) != Some(raw_name.as_bytes())
-            || marker.last() != Some(&b'\n')
-        {
-            continue;
-        }
-        let raw_name = raw_name.to_owned();
-        sections.extend(Section::scan(raw_name, offset, end, None, data));
+        rows.push(DirectoryRow {
+            raw_name: raw_name.to_owned(),
+            offset,
+            length,
+            stored: None,
+        });
     }
-    sections
-        .as_mut_slice()
-        .sort_by_key(|left| left.section.offset());
-    sections.dedup_by_key(|section| section.section.offset());
-    sections
+    rows
+}
+
+/// The sections that `rows` bound. A row whose region is still compressed
+/// after expansion states no section header.
+fn legacy_sections(data: &[u8], rows: Vec<DirectoryRow>) -> Vec<ScannedSection<'_>> {
+    let mut sections = Vec::new();
+    for DirectoryRow {
+        raw_name,
+        offset,
+        length,
+        stored,
+    } in rows
+    {
+        let section = if legacy::compressed::is_compressed(data, offset) {
+            offset
+                .checked_add(length)
+                .and_then(|end| Section::scan(raw_name, offset, end, None, data))
+        } else {
+            directory_row_section(data, raw_name, 0, offset, length, None)
+        };
+        sections.extend(section.map(|mut section| {
+            section.section.stored = stored;
+            section
+        }));
+    }
+    sorted_by_offset(sections)
 }
 
 fn expanded_sections(
@@ -1164,7 +1218,7 @@ fn expanded_sections(
                 ),
             ))
         } else {
-            match crate::compress::decode(ctx, payload, expected_length) {
+            match crate::compress::decode(ctx, payload, Some(expected_length)) {
                 Ok(Some(expanded)) => Ok(expanded),
                 Ok(None) => Err((
                     Cause::Unreadable,
@@ -1490,6 +1544,33 @@ enum BinaryUnitSelection {
     Selected(legacy::PrincipalUnitSystem),
     Unsupported,
     Conflicting,
+}
+
+fn unit_length_name_mm(name: &str) -> Option<f64> {
+    Some(match name.to_ascii_lowercase().as_str() {
+        "mm" => 1.0,
+        "cm" => 10.0,
+        "m" => 1000.0,
+        "in" | "inch" => 25.4,
+        "ft" | "foot" => 304.8,
+        "um" | "micron" => 0.001,
+        _ => return None,
+    })
+}
+
+fn unit_system_from_length_scale_mm(
+    scale: cadmpeg_ir::scalar::PositiveReal,
+) -> legacy::PrincipalUnitSystem {
+    let millimetres = scale.get();
+    if (millimetres - 1.0).abs() <= EPS_UNIT_SCALE_AGREEMENT {
+        legacy::PrincipalUnitSystem::MillimeterNewtonSecond
+    } else if (millimetres - 10.0).abs() <= EPS_UNIT_SCALE_AGREEMENT {
+        legacy::PrincipalUnitSystem::CentimeterGramSecond
+    } else if (millimetres - 25.4).abs() <= EPS_UNIT_SCALE_AGREEMENT {
+        legacy::PrincipalUnitSystem::InchPoundMassSecond
+    } else {
+        legacy::PrincipalUnitSystem::LegacyLengthScale(scale)
+    }
 }
 
 fn binary_principal_unit(data: &[u8]) -> BinaryUnitSelection {
@@ -2853,14 +2934,25 @@ fn reference_scan(
     })
 }
 
-/// The unique component table across `NeuAsmSld` sections.
-fn assembly_scan(sections: &[ScannedSection<'_>]) -> Option<assembly::MemberTable> {
+/// The unique component table across `NeuAsmSld` sections, or the component
+/// features of a legacy ASCII file.
+fn assembly_scan(
+    sections: &[ScannedSection<'_>],
+    legacy_ascii: Option<&LegacyAsciiFraming>,
+) -> Option<assembly::Components> {
+    if let Some(framing) = legacy_ascii {
+        return assembly::features::component_features(&framing.persistence)
+            .map(assembly::Components::Features);
+    }
     let mut tables = sections
         .iter()
         .filter(|section| section.section.name() == "NeuAsmSld")
         .filter_map(|section| assembly::member_table(section.region)?.at(section.section.offset()));
     let table = tables.next()?;
-    tables.next().is_none().then_some(table)
+    tables
+        .next()
+        .is_none()
+        .then_some(assembly::Components::Table(table))
 }
 
 /// Copy outline planes and append positional planes without a matching outline.
@@ -2907,11 +2999,25 @@ pub(crate) fn scan_bytes<'a>(
     ctx: &DecodeContext<'_>,
     data: impl Into<Cow<'a, [u8]>>,
 ) -> Result<ContainerScan<'a>, CodecError> {
-    let data = data.into();
+    let mut data = data.into();
     if !looks_like_creo(&data) {
         return Err(CodecError::WrongFormat(
             "missing Creo #UGC:1 or #UGC:2 signature".into(),
         ));
+    }
+
+    let mut legacy_ascii = legacy_ascii_framing(&data)?;
+    let mut expansion_losses = Vec::new();
+    let mut directory_rows = Vec::new();
+    if let Some(framing) = &legacy_ascii {
+        directory_rows = legacy_directory_rows(&data, framing.banner_offset);
+        if let Some(file) =
+            legacy::compressed::expand(ctx, &data, framing.banner_offset, directory_rows.clone())?
+        {
+            directory_rows = file.rows;
+            expansion_losses = file.losses;
+            data = Cow::Owned(file.bytes);
+        }
     }
 
     let version_line = line_at(&data, 0);
@@ -2929,9 +3035,8 @@ pub(crate) fn scan_bytes<'a>(
     let body_start = toc_end.or(header_end).unwrap_or(0);
 
     let mut local_work_cap_losses = Vec::new();
-    let mut legacy_ascii = legacy_ascii_framing(&data)?;
-    let sections = if let Some(legacy) = legacy_ascii.as_ref() {
-        legacy_toc_sections(&data, legacy.banner_offset)
+    let sections = if legacy_ascii.is_some() {
+        legacy_sections(&data, directory_rows)
     } else {
         toc_sections(&data, header_end.unwrap_or(0), &mut local_work_cap_losses)
     };
@@ -2957,14 +3062,20 @@ pub(crate) fn scan_bytes<'a>(
         }
     }
     if model_name.is_none() {
-        if let Some((name, offset)) = legacy_ascii
-            .as_ref()
-            .and_then(|framing| framing.persistence.first_source_model_name())
-        {
+        if let Some((name, offset)) = legacy_ascii.as_ref().and_then(|framing| {
+            let manufacturing = version_line
+                .split_ascii_whitespace()
+                .nth(1)
+                .is_some_and(|kind| kind.split('/').next() == Some("MFG_ASSEM"));
+            framing.persistence.first_source_model_name().or_else(|| {
+                manufacturing
+                    .then(|| framing.persistence.sole_dependency_name())
+                    .flatten()
+            })
+        }) {
             model_name = Some(ModelName { name, offset });
         }
     }
-    let mut expansion_losses = Vec::new();
     let expanded_sections = expanded_sections(ctx, &data, &sections, &mut expansion_losses)?;
     let all_sections = sections;
     let mut readable_sections = Vec::new();
@@ -2985,7 +3096,7 @@ pub(crate) fn scan_bytes<'a>(
     };
     let primitives = scan_primitives(ctx, &expanded_sections)?;
     let references = reference_scan(sections, &mut local_work_cap_losses)?;
-    let assembly = assembly_scan(sections);
+    let assembly = assembly_scan(sections, legacy_ascii.as_ref());
     let layout = identify_layout(&data, &all_sections, legacy_ascii);
     if model_name.is_none() && !matches!(layout, Layout::LegacyAscii(_)) {
         if let Some((name, offset)) = native_model_name(sections) {
@@ -3008,12 +3119,56 @@ pub(crate) fn scan_bytes<'a>(
     let mut unowned_physical_geometry = BTreeSet::new();
     let model_geometry_sections = model_geometry_sections(sections, &mut unowned_physical_geometry);
     let census = geom_census(sections)?;
+    let unit_heap_name = expanded_sections
+        .iter()
+        .find(|section| section.name.contains("UnitSystemDef_L03"))
+        .and_then(|section| crate::double_xar::unit_length_name(&section.data));
+    let unit_heap_name_mm = unit_heap_name.as_deref().and_then(unit_length_name_mm);
+    let unit_heap_scale_metres = primitives
+        .double_xar_tables
+        .iter()
+        .find(|table| table.section_name.contains("UnitSystemDef_L03"))
+        .and_then(|table| table.entries.first())
+        .and_then(crate::double_xar::DoubleXarSlot::value)
+        .filter(|metres| metres.is_finite() && *metres > 0.0);
+    let unit_heap_scale_mm = unit_heap_scale_metres
+        .map(|metres| metres * 1000.0)
+        .filter(|millimetres| millimetres.is_finite() && *millimetres > 0.0);
+    let mut heap_conflict = None;
+    let unit_heap_scale = match (unit_heap_name_mm, unit_heap_scale_mm) {
+        (Some(name_mm), Some(scale_mm)) => {
+            let largest = name_mm.abs().max(scale_mm.abs()).max(1.0);
+            if (name_mm - scale_mm).abs() > EPS_UNIT_HEAP_NAME_SCALE * largest {
+                heap_conflict = Some(UnitHeapConflict {
+                    name: unit_heap_name.unwrap_or_default(),
+                    name_mm,
+                    scale_metres: unit_heap_scale_metres.unwrap_or(scale_mm / 1000.0),
+                });
+            }
+            Some(scale_mm)
+        }
+        (Some(name_mm), None) => Some(name_mm),
+        (None, Some(scale_mm)) => Some(scale_mm),
+        (None, None) => None,
+    }
+    .filter(|millimetres| millimetres.is_finite() && *millimetres > 0.0)
+    .and_then(cadmpeg_ir::scalar::PositiveReal::new);
+    let mut unit_heap_conflict = None;
     let principal_unit = match binary_principal_unit(&data) {
         BinaryUnitSelection::Selected(unit) => Some(unit),
-        BinaryUnitSelection::Absent => {
-            legacy_ascii.and_then(|framing| framing.persistence.principal_unit_system())
+        BinaryUnitSelection::Absent | BinaryUnitSelection::Unsupported => {
+            if let Some(unit) =
+                legacy_ascii.and_then(|framing| framing.persistence.principal_unit_system())
+            {
+                Some(unit)
+            } else if let Some(scale) = unit_heap_scale {
+                unit_heap_conflict = heap_conflict;
+                Some(unit_system_from_length_scale_mm(scale))
+            } else {
+                None
+            }
         }
-        BinaryUnitSelection::Unsupported | BinaryUnitSelection::Conflicting => None,
+        BinaryUnitSelection::Conflicting => None,
     };
     let family_table = family_table(&data, sections);
     let legacy_family_table =
@@ -3054,8 +3209,22 @@ pub(crate) fn scan_bytes<'a>(
         .iter()
         .flat_map(|section| crate::surface::owners::quilt_geometry_roots(section.region))
         .collect();
+    // A quilt's next-surface chain can cross an active-datum row before returning to visible rows.
+    let active_datum_rows: Vec<SurfaceRow> = sections
+        .iter()
+        .filter(|section| section.section.name() == "ActDatums")
+        .flat_map(|section| {
+            let base = section.section.offset();
+            surface::rows(section.region)
+                .into_iter()
+                .map(move |mut row| {
+                    row.offset += base;
+                    row
+                })
+        })
+        .collect();
     let quilt_geometry_ids =
-        crate::surface::owners::quilt_geometry_ids(&quilt_roots, &surface_rows);
+        crate::surface::owners::quilt_geometry_ids(&quilt_roots, &surface_rows, &active_datum_rows);
     let (cross_rows_per_section, cross_section_surface_rows) =
         cross_section_surface_rows_per_section(sections, &mut local_work_cap_losses);
     let (_, nonvisible_surface_parameters) = surface_parameters_for_section_rows(
@@ -3211,7 +3380,7 @@ pub(crate) fn scan_bytes<'a>(
         &curve_topology_rows,
         &mut local_work_cap_losses,
     );
-    let two_chart_scan =
+    let mut two_chart_scan =
         two_chart_pcurves_with_modes(ctx, &model_curve_sections, &mut local_work_cap_losses)?;
     if matches!(layout, Layout::LegacyAscii(_)) {
         append_legacy_curve_witnesses(
@@ -3220,6 +3389,7 @@ pub(crate) fn scan_bytes<'a>(
             &legacy_geometry.topology_rows,
             &legacy_geometry.pcurves,
         );
+        two_chart_scan.samples = legacy_geometry.two_chart_pcurves;
     }
     let fc_curve_coordinates = curve::fc_coordinates(&curve_parameters);
     let fc05_circles = curve::fc05_circles(&curve_parameters);
@@ -3407,6 +3577,7 @@ pub(crate) fn scan_bytes<'a>(
             layout,
             census,
             principal_unit,
+            unit_heap_conflict,
             family_table,
             legacy_family_table,
             general_tolerance,
@@ -3437,7 +3608,7 @@ pub(crate) fn scan_bytes<'a>(
             nonvisible_prototype_records: nonvisible_surface_prototype_records,
             prototype_field_refusals: prototype_refusals.take_records(),
             nonvisible_prototype_field_refusals: nonvisible_prototype_refusals.take_records(),
-            legacy_pcurve_v_signs: crate::legacy_geometry::LegacyPcurveVSigns::new(
+            legacy_chart_signs: crate::legacy_geometry::LegacyChartSigns::new(
                 &legacy_geometry.carriers,
             ),
             legacy_carriers: legacy_geometry.carriers,
@@ -3659,7 +3830,8 @@ pub(crate) fn summarize(
     let mut entries = Vec::new();
     for s in &scan.framing.sections {
         let mut attributes = BTreeMap::new();
-        attributes.insert("offset".to_owned(), format!("{}", s.offset()));
+        let offset = s.stored.map_or(s.offset(), |stored| stored.offset);
+        attributes.insert("offset".to_owned(), format!("{offset}"));
         if s.raw_name != s.name() {
             attributes.insert("raw_name".to_owned(), s.raw_name.clone());
         }
@@ -3677,7 +3849,13 @@ pub(crate) fn summarize(
         entries.push(ContainerEntry {
             name,
             role: s.role().into(),
-            storage: if compressed {
+            storage: if let Some(stored) = s.stored {
+                EntryStorage::Compressed {
+                    method: CompressionMethod::UnixCompress,
+                    stored: Some(cadmpeg_core::decode::u64_from_index(stored.length)),
+                    expanded: Some(cadmpeg_core::decode::u64_from_index(s.length())),
+                }
+            } else if compressed {
                 EntryStorage::Compressed {
                     method: CompressionMethod::UnixCompress,
                     stored: Some(cadmpeg_core::decode::u64_from_index(s.length())),

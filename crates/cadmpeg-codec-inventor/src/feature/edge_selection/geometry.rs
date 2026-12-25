@@ -19,7 +19,7 @@ use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::UnitVector3;
 
-use super::{generated, is_edge, matched_qualified, EdgeName, Selector};
+use super::{is_edge, EdgeName, Selector};
 
 const CM_TO_MM: f64 = 10.0;
 const EPS_EDGE_REVISION_POINT_MM: f64 = 1.0e-5;
@@ -396,51 +396,37 @@ pub(super) fn line(edge: &Record, records: &HashMap<i64, &Record>) -> Option<Edg
     })
 }
 
+/// The straight edge of each selector that `names` joins to one generated
+/// name, when every matched owner has the same line.
 pub(super) fn selected(
     records: &[Record],
     selectors: &[Selector],
     names: &HashMap<u32, Option<EdgeName>>,
     schema: u32,
 ) -> HashMap<u32, EdgeGeometry> {
-    let by_index = records
-        .iter()
-        .filter_map(|r| Some((i64::try_from(r.index).ok()?, r)))
-        .collect::<HashMap<_, _>>();
-    let mut matches = HashMap::<(u32, u32), std::collections::HashSet<i64>>::new();
-    let mut generated_names = HashMap::<i64, std::collections::HashSet<EdgeName>>::new();
-    for record in records {
-        if let Some((source, key, owner, _qualifier)) = matched_qualified(record, schema) {
-            if by_index.get(&owner).is_some_and(|record| is_edge(record)) {
-                matches.entry((source, key)).or_default().insert(owner);
-            }
-        }
-        if let Some((owner, name, _tail_assumed)) = generated(record, schema) {
-            generated_names.entry(owner).or_default().insert(name);
-        }
-    }
+    let by_index = super::records_by_index(records);
+    let matches = super::MatchedOwners::of(records, schema, 0, |owner| {
+        by_index.get(&owner).is_some_and(|record| is_edge(record))
+    });
     let mut out = HashMap::new();
     for selector in selectors {
-        let Some(Some(name)) = names.get(&selector.source) else {
+        if !matches!(names.get(&selector.source), Some(Some(_))) {
+            continue;
+        }
+        let Some(owners) = matches.get(selector.source, selector.key) else {
             continue;
         };
-        let Some(owners) = matches.get(&(selector.source, selector.key)) else {
-            continue;
-        };
+        let mut owners = owners.keys().copied().collect::<Vec<_>>();
+        owners.sort_unstable();
         let samples = owners
             .iter()
-            .map(|owner| {
-                let generated = generated_names.get(owner)?;
-                if generated.len() != 1 || !generated.contains(name) {
-                    return None;
-                }
-                line(by_index.get(owner)?, &by_index)
-            })
+            .map(|owner| line(by_index.get(owner)?, &by_index))
             .collect::<Option<Vec<_>>>();
         let Some(samples) = samples else {
             continue;
         };
         if let Some(first) = samples.first() {
-            if samples.iter().all(|sample| sample == first) {
+            if samples.iter().all(|sample| first.same_as(sample)) {
                 out.insert(selector.source, first.clone());
             }
         }
@@ -449,4 +435,4 @@ pub(super) fn selected(
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

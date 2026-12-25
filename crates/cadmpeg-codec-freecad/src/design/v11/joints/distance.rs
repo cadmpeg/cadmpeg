@@ -61,6 +61,16 @@ pub(super) enum Element {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct Unresolved;
 
+/// A face that a linear extrusion made, by its mapped name.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) enum Extruded {
+    /// An end face: a plane.
+    End,
+    /// The face an edge sweeps: a plane, a cylinder, or another extruded
+    /// surface.
+    Side,
+}
+
 /// One element of a `Distance` joint.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct Side {
@@ -70,6 +80,9 @@ pub(super) struct Side {
     /// The face or edge. `None` where the reference names no shape feature,
     /// so that `FreeCAD` reads no surface or curve type.
     pub(super) element: Result<Option<Element>, Unresolved>,
+    /// The face of an extrusion that a mapped name the joint stores of the
+    /// element names.
+    pub(super) extruded: Option<Extruded>,
 }
 
 /// The joint `FreeCAD` solves, by `getDistanceType` case. `extra` is the sum
@@ -513,9 +526,10 @@ impl<'a> Shapes<'a> {
         }
     }
 
-    /// The element reference `reference` names: the last segment of its first
-    /// sub-name, on the shape `getLinkedObjFromRef` reaches.
-    pub(super) fn side(&self, reference: &LinkTarget) -> Side {
+    /// The element reference `reference`, stored in `property`, names: the
+    /// last segment of its first sub-name, on the shape `getLinkedObjFromRef`
+    /// reaches.
+    pub(super) fn side(&self, reference: &LinkTarget, property: Option<&PropertyRecord>) -> Side {
         let sub = reference.subelements().first().map(String::as_str);
         let element = sub
             .and_then(|sub| sub.rsplit('.').next())
@@ -524,13 +538,20 @@ impl<'a> Shapes<'a> {
             .chars()
             .filter(char::is_ascii_alphabetic)
             .collect::<String>();
+        let extruded = property
+            .filter(|_| kind == "Face")
+            .and_then(|property| mapped_names(property).find_map(|name| extruded(name, element)));
         let element = match kind.as_str() {
             "Face" | "Edge" => self
                 .shape(reference, sub)
                 .and_then(|shape| shape.map(|shape| self.element(shape, element)).transpose()),
             _ => Ok(None),
         };
-        Side { kind, element }
+        Side {
+            kind,
+            element,
+            extruded,
+        }
     }
 
     /// The `Shape` property of the object reference `reference` and its first
@@ -714,6 +735,66 @@ impl<'a> Shapes<'a> {
             }
         }
     }
+}
+
+/// The spellings that reference property `property` stores of its first
+/// sub-name.
+fn mapped_names(property: &PropertyRecord) -> impl Iterator<Item = &str> {
+    property
+        .values()
+        .iter()
+        .find(|value| {
+            value.tag == "Sub" || (value.tag == "XLink" && value.attributes.contains_key("sub"))
+        })
+        .into_iter()
+        .flat_map(|value| {
+            ["shadowed", "shadow", "value", "sub"]
+                .into_iter()
+                .filter_map(move |name| value.attributes.get(name))
+        })
+        .map(String::as_str)
+}
+
+/// The face of an extrusion that sub-name `name` of face `element` names, by
+/// the last operation of its mapped name: the face maker (`FAC`) or the
+/// extrusion of its face (`:G0;XTR`) for an end face, and the extrusion of an
+/// edge (`:G;XTR`) for a side face. Only the tags of objects that hold the
+/// same face may follow.
+fn extruded(name: &str, element: &str) -> Option<Extruded> {
+    let mapped = name
+        .strip_suffix(element)?
+        .strip_suffix('.')?
+        .rsplit('.')
+        .next()?
+        .strip_prefix(';')?;
+    let mut fields = mapped.split(';');
+    fields.next().filter(|base| !base.is_empty())?;
+    let made = match fields.next()? {
+        "FAC" => Extruded::End,
+        ":G0" if fields.next() == Some("XTR") => Extruded::End,
+        ":G" if fields.next() == Some("XTR") => Extruded::Side,
+        _ => return None,
+    };
+    (fields.next().is_some_and(is_face_tag) && fields.all(is_face_tag)).then_some(made)
+}
+
+/// Whether mapped-name field `field` is the tag of an object that holds a
+/// face: `:H`, a hexadecimal id, an optional `:` and hexadecimal length, and
+/// `,F`.
+fn is_face_tag(field: &str) -> bool {
+    let hexadecimal =
+        |digits: &str| !digits.is_empty() && digits.chars().all(|digit| digit.is_ascii_hexdigit());
+    let Some(tag) = field
+        .strip_prefix(":H")
+        .and_then(|field| field.strip_suffix(",F"))
+    else {
+        return false;
+    };
+    let (id, length) = match tag.split_once(':') {
+        Some((id, length)) => (id, Some(length)),
+        None => (tag, None),
+    };
+    hexadecimal(id.strip_prefix('-').unwrap_or(id)) && length.is_none_or(hexadecimal)
 }
 
 /// The type and radius of solved surface `geometry`.

@@ -13,6 +13,7 @@ use crate::ids::{document_prefix, native_stream};
 use crate::records::feature::base_feature::DesignBaseFeatureConstruction;
 use crate::records::feature::body_ops::DesignCopyPasteBodiesOperation;
 use crate::records::feature::scope::DesignParameterScope;
+use crate::records::feature::scope_layout::sole;
 use crate::records::sketch_links::current_persistent_design_links;
 
 use super::super::records::{BodySlotIndex, Records};
@@ -66,7 +67,7 @@ pub(super) fn collect(
             if candidates.is_some_and(|bodies| bodies.len() > 1) {
                 rejected.insert(key.clone());
             }
-            candidates.and_then(sole).cloned()
+            candidates.and_then(|bodies| sole(bodies.iter())).cloned()
         } else {
             None
         };
@@ -98,7 +99,10 @@ pub(super) fn collect(
         let candidates = current.linked(stream, &design.id.value, i64::from(selector.value));
         bodies.insert(
             key,
-            sole(&candidates).copied().cloned().map(StoredBody::Held),
+            sole(candidates.iter())
+                .copied()
+                .cloned()
+                .map(StoredBody::Held),
         );
     }
     let mut by_scope = BTreeMap::<_, Vec<_>>::new();
@@ -194,17 +198,15 @@ pub(super) fn creators(
                 .iter()
                 .filter(|history| &history.id == bound);
             match (histories.next(), histories.next()) {
-                (Some(history), None) => history.unique_state(state).map(|index| (history, index)),
+                (Some(history), None) => history.links.state(state).map(|index| (history, index)),
                 _ => None,
             }
         } else {
-            slots
-                .effective_scope_previous_history_state_id(creator)
-                .and_then(|previous| {
-                    slots
-                        .unique_history_state_pair(state, previous)
-                        .map(|(history, index, _)| (history, index))
-                })
+            slots.previous_state(creator, None).and_then(|previous| {
+                slots
+                    .unique_history_state_pair(state, previous)
+                    .map(|(history, index, _)| (&slots.histories[history], index))
+            })
         };
         let Some((history, index)) = held else {
             continue;
@@ -301,8 +303,10 @@ pub(super) fn copy_sources<'a>(
             .into_iter()
             .filter(|suffix| !open.contains(&(stream, *suffix)))
             .filter_map(|suffix| {
-                let StoredBody::Held(body) =
-                    held.by_entity.get(&(stream, suffix)).and_then(sole)?
+                let StoredBody::Held(body) = held
+                    .by_entity
+                    .get(&(stream, suffix))
+                    .and_then(|bodies| sole(bodies.iter()))?
                 else {
                     return None;
                 };
@@ -326,7 +330,12 @@ fn source_suffixes(scope: &DesignParameterScope) -> BTreeSet<u64> {
         .base_feature_construction()
         .into_iter()
         .flat_map(DesignBaseFeatureConstruction::copy_source_suffixes);
-    relation.chain(owned).collect()
+    let moved = scope
+        .base_feature_construction()
+        .into_iter()
+        .flat_map(DesignBaseFeatureConstruction::moved_bodies)
+        .map(|body| body.source.value);
+    relation.chain(owned).chain(moved).collect()
 }
 
 /// The current model bodies, and the bodies that a later item consumes, by the
@@ -405,14 +414,6 @@ pub(super) fn bound(body: &BodyId, pool: &EntityPool, stored: &[&LiveState]) -> 
         .iter()
         .all(|state| state.bodies.contains(index))
         .then(|| body.clone())
-}
-
-fn sole<T>(bodies: &BTreeSet<T>) -> Option<&T> {
-    let mut bodies = bodies.iter();
-    match (bodies.next(), bodies.next()) {
-        (Some(body), None) => Some(body),
-        _ => None,
-    }
 }
 
 #[cfg(test)]

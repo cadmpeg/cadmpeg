@@ -9,6 +9,7 @@ pub(crate) mod joint;
 pub(crate) mod object_identity;
 
 use crate::attachment::MapModeIndex;
+use cadmpeg_container::MemberPath;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::units::FiniteVector;
 use frame::FiniteFrame;
@@ -32,12 +33,14 @@ pub(crate) fn keeps_native(ctx: &cadmpeg_core::decode::DecodeContext<'_>) -> boo
 pub(crate) fn collect_named<'a>(
     value: &impl Serialize,
     ids: &HashSet<&'a str>,
-    named: &mut HashSet<&'a str>,
+    named: &mut impl Extend<&'a str>,
 ) -> Result<(), CodecError> {
     let mut pending = vec![json::to_value(value).map_err(CodecError::malformed)?];
     while let Some(value) = pending.pop() {
         match value {
-            serde_json::Value::String(text) => named.extend(ids.get(text.as_str())),
+            serde_json::Value::String(text) => {
+                named.extend(ids.get(text.as_str()).copied());
+            }
             serde_json::Value::Array(values) => pending.extend(values),
             serde_json::Value::Object(fields) => {
                 pending.extend(fields.into_iter().map(|(_, value)| value));
@@ -3171,7 +3174,7 @@ struct ArchiveEntryName(String);
 impl TryFrom<String> for ArchiveEntryName {
     type Error = &'static str;
     fn try_from(value: String) -> Result<Self, Self::Error> {
-        if is_safe_entry_name(&value) {
+        if MemberPath::of(&value) == MemberPath::File {
             Ok(Self(value))
         } else {
             Err("unsafe ZIP entry path")
@@ -3194,14 +3197,6 @@ impl TryFrom<Vec<String>> for EntryReferences {
             Err("entry reference identity is invalid".into())
         }
     }
-}
-
-/// Check the exact ZIP name used by source scans and retained entry records.
-pub(crate) fn is_safe_entry_name(name: &str) -> bool {
-    !name.contains('\\')
-        && !name
-            .split('/')
-            .any(|component| component.is_empty() || component == "." || component == "..")
 }
 
 impl<'a> EntryRecord<'a> {

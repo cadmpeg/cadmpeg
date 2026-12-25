@@ -11,10 +11,13 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue};
 use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
+use cadmpeg_ir::design::regions::chains::{chains, Chain};
+use cadmpeg_ir::design::regions::nesting::Nesting;
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoles3};
 use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use cadmpeg_ir::geometry::SolvedCurveGeometry;
 use cadmpeg_ir::ids::IdentityKey;
+use cadmpeg_ir::math::point_grid::PointGrid;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::topology::EdgeCarrier;
 
@@ -24,7 +27,7 @@ use super::{PmDcEntityStyleLink, PmDcKernelEntityLink};
 mod islands;
 mod membership;
 pub(crate) mod selection;
-use crate::rse::{RecordFrameState, RseInventory, SegmentBulkState, SegmentKind};
+use crate::rse::{RseInventory, SegmentKind};
 use crate::sketch::read::{CurveUse, ReadCurve, ReadEntity, ReadSketch};
 use crate::sketch::{PmDcSketchEntity, PmDcSketchEntityKind};
 
@@ -104,16 +107,10 @@ pub(crate) fn decode_profile_bodies(
         if segment.kind != SegmentKind::PmDc {
             continue;
         }
-        let Some(version) = segment.registry.map(|join| join.version_major) else {
+        let Some(version) = segment.readable_version() else {
             continue;
         };
-        if !crate::pmdc::record_version_supported(version) {
-            continue;
-        }
-        let SegmentBulkState::Framed(bulk) = &segment.bulk else {
-            continue;
-        };
-        let RecordFrameState::Framed(table) = &bulk.records else {
+        let Some(table) = segment.record_table() else {
             continue;
         };
         for record in table
@@ -940,7 +937,7 @@ impl<'a> ProfileIndex<'a> {
                     .iter()
                     .map(|index| self.loop_curves(table.get(*index)?))
                     .collect::<Option<Vec<_>>>()?;
-                inner_rings(&geometry, marks)?
+                inner_rings(&ring_nesting(&geometry)?, marks)
             }
             None => vec![false; ring_loops.len()],
         };
@@ -963,9 +960,13 @@ impl<'a> ProfileIndex<'a> {
             .iter()
             .map(|index| self.loop_curves(table.get(*index)?))
             .collect::<Option<Vec<_>>>()?;
+        let nesting = ring_nesting(&geometry)?;
         let nested = match marks {
-            Some(_) => nest_marked(&geometry, &inner)?,
-            None => nest(&geometry)?,
+            Some(_) => nest_marked(&nesting, &inner)?,
+            None => nesting
+                .alternating()
+                .map(|(outer, holes)| (outer, holes.to_vec()))
+                .collect(),
         };
         let mut regions = Vec::new();
         for (outer, holes) in &nested {
@@ -1139,7 +1140,7 @@ fn trimmed_regions(sketch: &ReadSketch, rings: &[Vec<Piece<'_>>]) -> Option<Prof
             .collect::<Option<Vec<_>>>()
     };
     let mut regions = Vec::new();
-    for (outer, holes) in nest(&geometry)? {
+    for (outer, holes) in ring_nesting(&geometry)?.alternating() {
         let hole_pieces = holes
             .iter()
             .map(|hole| pieces(&rings[*hole]))
@@ -1155,27 +1156,6 @@ fn trimmed_regions(sketch: &ReadSketch, rings: &[Vec<Piece<'_>>]) -> Option<Prof
     })
 }
 
-/// Selected rings nested by containment: a ring inside an odd number of
-/// other selected rings is a hole of the innermost ring that contains it.
-/// Each result pairs an outer ring with its holes, in source order.
-fn nest(rings: &[Vec<LoopCurve>]) -> Option<Vec<(usize, Vec<usize>)>> {
-    let contains = containment(rings)?;
-    let depth = (0..rings.len())
-        .map(|inner| contains.iter().filter(|row| row[inner]).count())
-        .collect::<Vec<_>>();
-    let mut regions = Vec::new();
-    for (outer, outer_depth) in depth.iter().enumerate() {
-        if outer_depth % 2 != 0 {
-            continue;
-        }
-        let holes = (0..rings.len())
-            .filter(|hole| depth[*hole] == outer_depth + 1 && contains[outer][*hole])
-            .collect();
-        regions.push((outer, holes));
-    }
-    Some(regions)
-}
-
 /// The selection that a ring comes from, and whether that selection is an
 /// inner loop.
 struct RingMark {
@@ -1186,22 +1166,19 @@ struct RingMark {
 /// Whether each ring is an inner loop. A ring of an inner-loop selection is
 /// one. A ring of a region selection is one when an odd number of the other
 /// rings of that selection contain it.
-fn inner_rings(rings: &[Vec<LoopCurve>], marks: &[RingMark]) -> Option<Vec<bool>> {
-    let contains = containment(rings)?;
-    Some(
-        marks
-            .iter()
-            .enumerate()
-            .map(|(ring, mark)| {
-                let around = marks
-                    .iter()
-                    .zip(&contains)
-                    .filter(|(other, row)| other.selection == mark.selection && row[ring])
-                    .count();
-                mark.inner || around % 2 == 1
-            })
-            .collect(),
-    )
+fn inner_rings(nesting: &Nesting, marks: &[RingMark]) -> Vec<bool> {
+    marks
+        .iter()
+        .enumerate()
+        .map(|(ring, mark)| {
+            let around = nesting
+                .around(ring)
+                .iter()
+                .filter(|other| marks[**other].selection == mark.selection)
+                .count();
+            mark.inner || around % 2 == 1
+        })
+        .collect()
 }
 
 /// Selected rings nested by their selection marks. A ring that `inner` marks
@@ -1210,59 +1187,33 @@ fn inner_rings(rings: &[Vec<LoopCurve>], marks: &[RingMark]) -> Option<Vec<bool>
 /// is also a hole of the innermost ring that contains it. Each result pairs a
 /// region ring with its holes, in source order. A marked ring without a
 /// region ring as its innermost container has no result.
-fn nest_marked(rings: &[Vec<LoopCurve>], inner: &[bool]) -> Option<Vec<(usize, Vec<usize>)>> {
-    let contains = containment(rings)?;
-    let count = rings.len();
-    let parent = (0..count)
-        .map(|ring| {
-            let around = (0..count)
-                .filter(|outer| contains[*outer][ring])
-                .collect::<Vec<_>>();
-            around.iter().copied().find(|candidate| {
-                around
-                    .iter()
-                    .all(|other| other == candidate || contains[*other][*candidate])
-            })
+fn nest_marked(nesting: &Nesting, inner: &[bool]) -> Option<Vec<(usize, Vec<usize>)>> {
+    let (holes, regions): (Vec<_>, Vec<_>) = (0..inner.len()).partition(|ring| inner[*ring]);
+    holes
+        .iter()
+        .all(|ring| nesting.parent(*ring).is_some_and(|outer| !inner[outer]))
+        .then(|| {
+            regions
+                .into_iter()
+                .map(|outer| (outer, nesting.inside(outer).to_vec()))
+                .collect()
         })
-        .collect::<Vec<_>>();
-    for ring in (0..count).filter(|ring| inner[*ring]) {
-        if parent[ring].is_none_or(|outer| inner[outer]) {
-            return None;
-        }
-    }
-    Some(
-        (0..count)
-            .filter(|ring| !inner[*ring])
-            .map(|outer| {
-                let holes = (0..count)
-                    .filter(|ring| parent[*ring] == Some(outer))
-                    .collect();
-                (outer, holes)
-            })
-            .collect(),
-    )
 }
 
-/// Whether each ring lies inside each other ring: `result[outer][inner]`.
-/// Rings that cross have no containment, and the result is unspecified for
-/// them.
-fn containment(rings: &[Vec<LoopCurve>]) -> Option<Vec<Vec<bool>>> {
-    let mut contains = vec![vec![false; rings.len()]; rings.len()];
-    for (inner, inner_curves) in rings.iter().enumerate() {
-        for (outer, outer_curves) in rings.iter().enumerate() {
-            if outer == inner {
-                continue;
-            }
-            // A ring that shares a boundary with another is tested at a
-            // point of its own boundary off the other ring.
-            let point = inner_curves
-                .iter()
-                .map(|curve| curve.middle())
-                .find(|point| !outer_curves.iter().any(|curve| curve.touches(*point)))?;
-            contains[outer][inner] = encloses(outer_curves, point)?;
-        }
-    }
-    Some(contains)
+/// Which ring lies inside which other. Rings that cross have no containment,
+/// and the result is unspecified for them.
+fn ring_nesting(rings: &[Vec<LoopCurve>]) -> Option<Nesting> {
+    Nesting::try_new(rings.len(), |outer, inner| {
+        // A ring that shares a boundary with another is tested at a point of
+        // its own boundary off the other ring.
+        rings[inner]
+            .iter()
+            .map(|curve| curve.middle())
+            .find(|point| !rings[outer].iter().any(|curve| curve.touches(*point)))
+            .and_then(|point| encloses(&rings[outer], point))
+            .ok_or(())
+    })
+    .ok()
 }
 
 /// The part of one sketch curve that one wire edge runs along.
@@ -1437,19 +1388,11 @@ fn orient(pieces: &mut [Piece<'_>]) -> Option<()> {
     if count < 2 {
         return None;
     }
-    let touches = |point: Point2, piece: &Piece<'_>| piece.ends.iter().any(|end| near(point, *end));
-    if !touches(pieces[0].ends[1], &pieces[1]) {
-        pieces[0].ends.swap(0, 1);
+    let ends: Vec<_> = pieces.iter().map(|piece| piece.ends).collect();
+    let run = runs(&ends, near).find(|run| closes(run, near))?;
+    for (piece, ends) in pieces.iter_mut().zip(run) {
+        piece.ends = ends;
     }
-    for index in 1..count {
-        let at = pieces[index - 1].ends[1];
-        let piece = &mut pieces[index];
-        if near(piece.ends[1], at) && !near(piece.ends[0], at) {
-            piece.ends.swap(0, 1);
-        }
-        near(piece.ends[0], at).then_some(())?;
-    }
-    near(pieces[count - 1].ends[1], pieces[0].ends[0]).then_some(())?;
     for piece in pieces.iter_mut() {
         let [low, high] = piece.range;
         // A traversal start at the upper end runs the piece backwards. The
@@ -1502,71 +1445,70 @@ fn chain(curves: &[&ReadEntity]) -> Option<Vec<CurveUse>> {
         };
         return closed.then(|| vec![use_(first, false)]);
     }
-    let start = LoopCurve::new(first, false)?;
-    let (origin, mut at) = start.ends();
-    let mut uses = vec![use_(first, false)];
-    let mut remaining = rest
+    let mut joints = PointGrid::<_, 2>::new(EPS_PROFILE_WIRE_POINT_MM);
+    let ends = curves
         .iter()
-        .map(|entity| Some((*entity, LoopCurve::new(entity, false)?.ends())))
+        .map(|entity| {
+            Some(
+                LoopCurve::new(entity, false)?
+                    .ends()
+                    .map(|end| joints.weld(end)),
+            )
+        })
         .collect::<Option<Vec<_>>>()?;
-    while !remaining.is_empty() {
-        let next = remaining
+    let [Chain::Closed(links)] = &chains(&ends)[..] else {
+        return None;
+    };
+    Some(
+        links
             .iter()
-            .enumerate()
-            .filter_map(|(index, (_, ends))| {
-                if near(ends.0, at) {
-                    Some((index, false))
-                } else if near(ends.1, at) {
-                    Some((index, true))
-                } else {
-                    None
-                }
-            })
-            .collect::<Vec<_>>();
-        let [(index, reversed)] = next[..] else {
-            return None;
-        };
-        let (entity, ends) = remaining.swap_remove(index);
-        at = if reversed { ends.0 } else { ends.1 };
-        uses.push(use_(entity, reversed));
-    }
-    near(at, origin).then_some(uses)
+            .map(|link| use_(curves[link.curve], link.reversed))
+            .collect(),
+    )
 }
 
 /// Whether `curves`, in this order, form one open path: each curve shares an
 /// end with the next, and the two free ends differ.
 fn open_chain(curves: &[&ReadEntity]) -> bool {
-    let Some(ends) = curves
+    curves
         .iter()
         .map(|entity| Some(LoopCurve::new(entity, false)?.ends()))
         .collect::<Option<Vec<_>>>()
-    else {
-        return false;
-    };
-    let Some((first, rest)) = ends.split_first() else {
-        return false;
-    };
-    let Some(second) = rest.first() else {
-        return !near(first.0, first.1);
-    };
-    let touches = |point: Point2| near(point, second.0) || near(point, second.1);
-    let (start, mut at) = if touches(first.1) {
-        (first.0, first.1)
-    } else if touches(first.0) {
-        (first.1, first.0)
-    } else {
-        return false;
-    };
-    for next in rest {
-        at = if near(next.0, at) {
-            next.1
-        } else if near(next.1, at) {
-            next.0
-        } else {
-            return false;
-        };
-    }
-    !near(start, at)
+        .is_some_and(|ends| runs(&ends, near).any(|run| !closes(&run, near)))
+}
+
+/// The ends of `curves` in the direction of travel, where each curve starts at
+/// the end of the one before it: from the start of the first curve, then from
+/// its end.
+fn runs<P: Copy>(
+    curves: &[[P; 2]],
+    near: fn(P, P) -> bool,
+) -> impl Iterator<Item = Vec<[P; 2]>> + '_ {
+    let first = curves.first().copied();
+    first.into_iter().flatten().filter_map(move |from| {
+        let mut at = from;
+        curves
+            .iter()
+            .map(|&[start, end]| {
+                let ends = if near(at, start) {
+                    [start, end]
+                } else if near(at, end) {
+                    [end, start]
+                } else {
+                    return None;
+                };
+                at = ends[1];
+                Some(ends)
+            })
+            .collect()
+    })
+}
+
+/// Whether a run ends where it starts.
+fn closes<P: Copy>(run: &[[P; 2]], near: fn(P, P) -> bool) -> bool {
+    run.first()
+        .zip(run.last())
+        .is_some_and(|(first, last)| near(last[1], first[0]))
 }
 
 fn near(left: Point2, right: Point2) -> bool {
@@ -1685,21 +1627,21 @@ impl LoopCurve {
         })
     }
 
-    fn ends(self) -> (Point2, Point2) {
+    fn ends(self) -> [Point2; 2] {
         match self {
-            Self::Line { start, end } => (start, end),
+            Self::Line { start, end } => [start, end],
             Self::Arc {
                 center,
                 radius,
                 start_angle,
                 sweep,
-            } => (
+            } => [
                 polar(center, radius, start_angle),
                 polar(center, radius, start_angle + sweep),
-            ),
+            ],
             Self::Circle { center, radius } => {
                 let point = polar(center, radius, 0.0);
-                (point, point)
+                [point, point]
             }
         }
     }
@@ -1774,7 +1716,7 @@ impl LoopCurve {
                 start_angle,
                 sweep,
             } => {
-                let (start, end) = self.ends();
+                let [start, end] = self.ends();
                 let side = |at: Point2| {
                     (end.u - start.u)
                         .mul_add(at.v - start.v, -((end.v - start.v) * (at.u - start.u)))

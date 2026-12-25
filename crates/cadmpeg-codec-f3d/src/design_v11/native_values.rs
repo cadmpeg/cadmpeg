@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The parameters of operations that remain native or unresolved in the design
-//! layer.
+//! layer, and of couplings, whose ratio is the quotient of two parameters.
 
 use std::collections::BTreeMap;
 
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::names::CodecName;
+use cadmpeg_ir::design::ops::shared::JointKind;
 use cadmpeg_ir::design::options::NativeOption;
 use cadmpeg_ir::design::parameter::{DesignParameter, ParameterOwner};
 use cadmpeg_ir::report::loss::LossNote;
@@ -27,10 +28,13 @@ pub(super) fn project(
         }
     }
     for feature in features {
-        let (FeatureOperation::Native { native_options, .. }
-        | FeatureOperation::Unresolved { native_options, .. }) = &mut feature.definition.operation
-        else {
-            continue;
+        let native_options = match &mut feature.definition.operation {
+            FeatureOperation::Native { native_options, .. }
+            | FeatureOperation::Unresolved { native_options, .. } => native_options,
+            FeatureOperation::Joint(joint) if matches!(joint.kind, JointKind::Coupling { .. }) => {
+                &mut joint.native_options
+            }
+            _ => continue,
         };
         let mut unstated = Vec::new();
         for parameter in owned.get(&feature.id).into_iter().flatten() {
@@ -44,13 +48,11 @@ pub(super) fn project(
             let key = parameter
                 .name
                 .as_ref()
-                .and_then(|name| CodecName::new(&cadmpeg_ir::codec_id!("f3d"), name.as_str()))
-                .filter(|key| !native_options.contains_key(key));
-            match (key, option) {
-                (Some(key), Some(option)) => {
-                    native_options.insert(key, option);
-                }
-                _ => unstated.push(parameter.id.as_str()),
+                .and_then(|name| CodecName::new(&cadmpeg_ir::codec_id!("f3d"), name.as_str()));
+            if !key.zip(option).is_some_and(|(key, option)| {
+                cadmpeg_ir::design::options::state_option(native_options, key, option)
+            }) {
+                unstated.push(parameter.id.as_str());
             }
         }
         if !unstated.is_empty() {

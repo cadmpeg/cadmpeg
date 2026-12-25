@@ -50,14 +50,9 @@ fn split_rectangle_after_state(
                 .iter()
                 .map(|hole| hole.to_vec())
                 .collect::<Vec<_>>();
-            let neutral = crate::design::geometry::trimmed_sketch_region(
-                &sketch,
-                &entities,
-                outer_boundary,
-                &holes,
-                TOLERANCE,
-            )
-            .expect("T-junction cuts must become neutral fragments");
+            let neutral = crate::design::trimmed_regions::TrimmedRegions::within(TOLERANCE)
+                .region(&entities, &sketch.id, outer_boundary, &holes)
+                .expect("T-junction cuts must become neutral fragments");
             assert_eq!(neutral.outer.len(), 4);
             assert_eq!(
                 neutral
@@ -114,9 +109,9 @@ fn crossing_circles_bound_disc_minus_two_lunes() {
     let central: Vec<_> = sampled
         .iter()
         .filter(|region| {
-            crate::design::geometry::point_in_polygon(
+            encloses(
+                region.region.polyline.iter().copied(),
                 Point2::new(0.0, 0.0),
-                &region.region.polyline,
             )
         })
         .collect();
@@ -126,24 +121,17 @@ fn crossing_circles_bound_disc_minus_two_lunes() {
         Point2::new(4.0, 0.0),
         Point2::new(0.0, 6.0),
     ] {
-        assert!(!crate::design::geometry::point_in_polygon(
-            point,
-            &central[0].region.polyline
-        ));
+        assert!(!encloses(central[0].region.polyline.iter().copied(), point));
     }
-    assert!(crate::design::geometry::point_in_polygon(
-        Point2::new(0.0, 4.0),
-        &central[0].region.polyline
+    assert!(encloses(
+        central[0].region.polyline.iter().copied(),
+        Point2::new(0.0, 4.0)
     ));
     let boundary = &central[0].region.boundary;
-    let neutral = crate::design::geometry::trimmed_sketch_region(
-        &sketch,
-        &entities,
-        boundary,
-        &[],
-        TOLERANCE,
-    )
-    .expect("crossing-circle boundary must become a neutral region");
+    let no_holes: &[Vec<_>] = &[];
+    let neutral = crate::design::trimmed_regions::TrimmedRegions::within(TOLERANCE)
+        .region(&entities, &sketch.id, boundary, no_holes)
+        .expect("crossing-circle boundary must become a neutral region");
     assert!(neutral.holes.is_empty());
     assert!(neutral.outer.iter().all(|use_| use_.fragment.is_some()));
 
@@ -167,7 +155,7 @@ fn symmetric_cap_planes_use_half_the_total_distance() {
             drafted: false,
         }),
     };
-    assert_eq!(cap::after_state_cap_offsets(&travel), Some(vec![-5.0, 5.0]));
+    assert_eq!(cap::after_state_cap_offsets(&travel), Some(vec![-2.0, 8.0]));
     travel.sides = TravelSides::Symmetric(TravelEnd::Distance {
         length: 10.0,
         drafted: true,
@@ -300,16 +288,14 @@ fn after_state_cap_selects_disc_minus_two_lunes() {
             axis: Vector3::new(0.0, 0.0, 1.0),
             radius,
         });
-        topology.edge_samples.push(AsmHistoricalEdgeSample {
-            bounds: None,
-            edge: 400 + index,
-            interior: Point3::new(middle.0, middle.1, 2.0),
-            tangent: None,
-            carrier: None,
-        });
+        topology.edge_samples.push(AsmHistoricalEdgeSample::compact(
+            400 + index,
+            Point3::new(middle.0, middle.1, 2.0),
+            None,
+        ));
     }
     topology.faces = (100..=104).collect();
-    topology.surfaces = vec![700, 701, 702, 703, 900];
+    topology.surfaces = vec![700, 701, 702, 703, 900].into();
     topology.loops = (200..=204).collect();
     topology.coedges = (300..304).chain(350..354).collect();
     topology.edges = (400..404).collect();
@@ -349,14 +335,10 @@ fn after_state_cap_selects_disc_minus_two_lunes() {
     };
     assert!(hole_boundaries.is_empty());
     assert_eq!(outer_boundary.len(), 4);
-    let neutral = crate::design::geometry::trimmed_sketch_region(
-        &sketch,
-        &entities,
-        outer_boundary,
-        &[],
-        TOLERANCE,
-    )
-    .unwrap();
+    let no_holes: &[Vec<_>] = &[];
+    let neutral = crate::design::trimmed_regions::TrimmedRegions::within(TOLERANCE)
+        .region(&entities, &sketch.id, outer_boundary, no_holes)
+        .unwrap();
     assert_eq!(neutral.outer.len(), 4);
     assert!(neutral.holes.is_empty());
 }

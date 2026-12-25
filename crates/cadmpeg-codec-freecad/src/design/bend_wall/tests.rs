@@ -25,6 +25,8 @@ fn wall(degrees: f64, datum: HeightDatum, position: BendPosition) -> ReadWall {
         relief: None,
         k_factor: None,
         corner: None,
+        unfold: false,
+        flat: None,
     }
 }
 

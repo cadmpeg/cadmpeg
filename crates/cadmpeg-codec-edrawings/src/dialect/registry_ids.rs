@@ -17,5 +17,7 @@ pub(crate) const EDRAWINGS_HSF_19_10: DialectId = cadmpeg_core::dialect_id!("edr
 pub(crate) const EDRAWINGS_HSF_18_00: DialectId = cadmpeg_core::dialect_id!("edrawings:hsf-18-00");
 /// Registry-owned dialect id `edrawings:hsf-19-00`.
 pub(crate) const EDRAWINGS_HSF_19_00: DialectId = cadmpeg_core::dialect_id!("edrawings:hsf-19-00");
+/// Registry-owned dialect id `edrawings:hsf-20-90`.
+pub(crate) const EDRAWINGS_HSF_20_90: DialectId = cadmpeg_core::dialect_id!("edrawings:hsf-20-90");
 /// Registry-owned dialect id `edrawings:unknown`.
 pub(crate) const EDRAWINGS_UNKNOWN: DialectId = cadmpeg_core::dialect_id!("edrawings:unknown");

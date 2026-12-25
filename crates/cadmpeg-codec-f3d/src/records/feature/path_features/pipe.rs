@@ -14,6 +14,7 @@ use crate::records::feature::scope::{DesignParameterScope, DesignScopePayload};
 use crate::records::parameters::DesignParameterOwner;
 use crate::records::topology::construction::DesignConstructionOperandGroup;
 use crate::records::topology::extrude_selection::DesignOperandRole;
+use cadmpeg_core::decode::{extend_unique, unique_index};
 use std::collections::{HashMap, HashSet};
 
 pub(crate) const PIPE_GUID: &str = "73615646-8752-4EE6-AD02-0B90804B7CD7";
@@ -64,26 +65,6 @@ pub(crate) fn is_recipe(data: &SegmentTypeData) -> bool {
     has_type(data, RECIPE_GUID, SELECTION_BASE, &[2, 3])
 }
 
-/// Whether a Pipe's operation has an assigned construction-group role sequence.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum PipeRoleAssessment {
-    /// `NewBody`, `Join` or `Cut` groups follow their assigned role sequence.
-    Assigned,
-    /// Intersect keeps its generic group relations.
-    UnassignedIntersect,
-}
-
-/// Insert a value under `key`, or mark the key ambiguous when it repeats.
-fn insert_unique<'a, T>(
-    map: &mut HashMap<(&'a str, u32), Option<&'a T>>,
-    key: (&'a str, u32),
-    value: &'a T,
-) {
-    map.entry(key)
-        .and_modify(|slot| *slot = None)
-        .or_insert(Some(value));
-}
-
 /// Native records a Pipe relation joins, keyed by Design segment and record index.
 pub(crate) struct PipeIndex<'a> {
     types: HashMap<(&'a str, u32), Option<&'a SegmentType>>,
@@ -103,8 +84,12 @@ impl<'a> PipeIndex<'a> {
         let mut index = Self {
             types: HashMap::new(),
             classes: HashMap::new(),
-            headers: HashMap::new(),
-            owners: HashMap::new(),
+            headers: unique_index(headers.iter().filter_map(|header| {
+                Some(((design_segment(&header.id)?, header.record_index), header))
+            })),
+            owners: unique_index(owners.iter().filter_map(|owner| {
+                Some(((design_segment(owner.id())?, owner.record_index()), owner))
+            })),
             groups: HashMap::new(),
         };
         // Dynamic class tags number each segment's type rows from 256 in
@@ -127,18 +112,8 @@ impl<'a> PipeIndex<'a> {
             }
             for entity in data.entities.values() {
                 if let Ok(entity) = u32::try_from(*entity) {
-                    insert_unique(&mut index.types, (segment, entity), data);
+                    extend_unique(&mut index.types, [((segment, entity), data)]);
                 }
-            }
-        }
-        for header in headers {
-            if let Some(segment) = design_segment(&header.id) {
-                insert_unique(&mut index.headers, (segment, header.record_index), header);
-            }
-        }
-        for owner in owners {
-            if let Some(segment) = design_segment(owner.id()) {
-                insert_unique(&mut index.owners, (segment, owner.record_index()), owner);
             }
         }
         for group in groups {
@@ -188,12 +163,13 @@ impl<'a> PipeIndex<'a> {
     /// Check the complete native relation of one Pipe scope.
     ///
     /// Returns `None` when any reference, type, owner, group, member, or point
-    /// relation is missing, ambiguous, or out of place.
+    /// relation is missing, ambiguous, or out of place, or when the groups do
+    /// not have the role sequence of the operation.
     pub(crate) fn check_relation(
         &self,
         scope: &DesignParameterScope,
         pipe: &DesignPipeConstruction,
-    ) -> Option<PipeRoleAssessment> {
+    ) -> Option<()> {
         let segment = design_segment(&scope.id)?;
         let (data, header) = self.typed(segment, scope.record_index)?;
         if !is_pipe(data)
@@ -331,16 +307,15 @@ impl<'a> PipeIndex<'a> {
             DesignExtrudeOperation::NewBody => {
                 matches!(groups.as_slice(), [path] if role(path) == DesignOperandRole::ROLE_0X5)
             }
-            DesignExtrudeOperation::Join | DesignExtrudeOperation::Cut => matches!(
+            DesignExtrudeOperation::Join
+            | DesignExtrudeOperation::Cut
+            | DesignExtrudeOperation::Intersect => matches!(
                 groups.as_slice(),
                 [body, path] if matches!(role(body), DesignOperandRole::BODIES_A | DesignOperandRole::BODIES_B)
                     && role(path) == DesignOperandRole::ROLE_0X5
             ),
-            DesignExtrudeOperation::Intersect => {
-                return Some(PipeRoleAssessment::UnassignedIntersect)
-            }
         };
-        assigned.then_some(PipeRoleAssessment::Assigned)
+        assigned.then_some(())
     }
 }
 

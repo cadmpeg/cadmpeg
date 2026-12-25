@@ -12,7 +12,7 @@ use cadmpeg_ir::design::ops::sketch::{
     PlanarCurve, RadialMeasure, SketchLoop, SketchRelation,
 };
 use cadmpeg_ir::design::options::LoopNesting;
-use cadmpeg_ir::design::selection::{BoundaryUse, SketchRegion};
+use cadmpeg_ir::design::selection::{BoundaryUse, Picked, SketchRegion};
 use cadmpeg_ir::scalar::{Angle, Length};
 use cadmpeg_test_support::design::push_defining_point;
 use cadmpeg_test_support::solidcraft::feature;
@@ -187,18 +187,7 @@ fn face_regions(ir: &CadIr, sketch: &str) -> Vec<PickTarget> {
 }
 
 fn set_profile(ir: &mut CadIr, feature_name: &str, targets: Vec<PickTarget>) {
-    let picks = targets
-        .into_iter()
-        .map(|target| Picked {
-            target,
-            context: None,
-            native: None,
-            domain: None,
-            witness: None,
-            resolved: None,
-            resolution: None,
-        })
-        .collect::<Vec<_>>();
+    let picks = targets.into_iter().map(Picked::new).collect::<Vec<_>>();
     design::extrude(ir, feature_name).profile.picks = Picks::Named(Members::new(picks).unwrap());
 }
 
@@ -1169,7 +1158,7 @@ fn push_angle_param(
     use cadmpeg_ir::design::parameter::{
         DesignParameter, ParameterDefinition, ParameterOwner, ParameterValue,
     };
-    use cadmpeg_ir::design::units::{Quantity, Unit, UnitFactor, UnitSymbol, ValueKind};
+    use cadmpeg_ir::design::units::{Quantity, Unit, UnitSymbol, ValueKind};
     use cadmpeg_ir::scalar::{FiniteReal, NonNegativeReal};
 
     let id: cadmpeg_ir::design::ids::ParameterId = format!("test:angle:parameter#{key}")
@@ -1178,10 +1167,7 @@ fn push_angle_param(
         .unwrap();
     let mag = Node::Number {
         value: NonNegativeReal::new(rad.abs()).unwrap(),
-        unit: Unit(vec![UnitFactor {
-            symbol: UnitSymbol::Rad,
-            power: std::num::NonZeroI8::new(1).unwrap(),
-        }]),
+        unit: Unit::from(UnitSymbol::Rad),
     };
     let node = if rad < 0.0 {
         Node::Unary {

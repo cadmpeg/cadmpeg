@@ -33,6 +33,7 @@ pub(crate) mod ref_plane;
 mod revolve_head;
 mod short_head;
 mod sketched_bend;
+mod sweep_options;
 mod thread;
 
 /// Version preference for the named-object header (DR-1245).
@@ -150,13 +151,11 @@ fn bbox_bodies(r: &mut Reader<'_>) -> Res<V> {
     let mut selectors = Vec::new();
     for index in 0..count {
         bodies.push(r.ptr(Some(&["moCompSolidBody_c"]))?);
-        selectors.push(
-            if bounding_box::body_selector_len(r, index + 1 == count).is_some() {
-                bounding_box::body_selector(r)?
-            } else {
-                V::None
-            },
-        );
+        selectors.push(if bounding_box::body_selector_at(r, index + 1 == count) {
+            bounding_box::body_selector(r)?
+        } else {
+            V::None
+        });
     }
     let count = r.u32()?;
     if count > 4096 {
@@ -637,13 +636,11 @@ fn named_object_start(reader: &Reader<'_>, cursor: usize, declared: bool) -> Res
 /// Whether the named object whose name `CString` starts at `cursor` has an object identifier other than
 /// `0xffffffff`, the identifier of a dimension's parameter object.
 fn named_object_has_id(reader: &Reader<'_>, cursor: usize) -> bool {
-    let Ok(length) = reader.byte(cursor + 3) else {
-        return false;
-    };
-    length != 0xff
-        && reader
-            .pu32(cursor + 4 + 2 * usize::from(length) + NAME_TO_OBJECT_ID)
+    reader.cstring_end(cursor).is_some_and(|end| {
+        reader
+            .pu32(end + NAME_TO_OBJECT_ID)
             .is_ok_and(|id| id != u32::MAX)
+    })
 }
 
 /// The first part of a bend table that starts at `at`: u16 `0`, u8 `1`, three axes, the `CString` of the bend table
@@ -681,7 +678,7 @@ fn bend_table_axes(reader: &Reader<'_>, at: usize) -> Option<(usize, usize)> {
             return None;
         }
     }
-    let end = unicode_cstring_end(reader, cursor)?;
+    let end = reader.cstring_end(cursor)?;
     (reader.eq(
         end + table_axes_end::AXIS_COUNT,
         &table_axes_end::AXIS_COUNT_VALUE.to_le_bytes(),
@@ -755,20 +752,17 @@ fn flange_edge_data(reader: &mut Reader<'_>) -> Res<bool> {
     {
         return Ok(false);
     }
-    let snapshot = reader.snapshot();
-    reader.skip(edge_lead::LEN);
-    for _ in 0..count {
-        if reader.ptr(Some(&[FLANGE_EDGE_CLASS])).is_err() {
-            reader.restore(snapshot);
-            return Ok(false);
+    let edges = reader.attempt(|reader| {
+        reader.skip(edge_lead::LEN);
+        for _ in 0..count {
+            reader.ptr(Some(&[FLANGE_EDGE_CLASS]))?;
         }
-    }
-    if display_object_within(reader, reader.p)? {
-        Ok(true)
-    } else {
-        reader.restore(snapshot);
-        Ok(false)
-    }
+        if !display_object_within(reader, reader.p)? {
+            return Err(bad("flange edge list: no display object"));
+        }
+        Ok(())
+    })?;
+    Ok(edges.is_ok())
 }
 
 /// `moMultiEdgeFlangeDataPerEdge_c`: a u16 back-reference, a `moCompEdge_c` object, 66 zero bytes, a
@@ -896,15 +890,17 @@ pub(crate) fn break_corner(reader: &mut Reader<'_>) -> Res<V> {
         .ok_or_else(|| bad("break corner: no next object"))?;
     let mut objects = Vec::new();
     while reader.p < end && isclass(reader, reader.p, BREAK_CORNER_CLASSES)? {
-        let snapshot = reader.snapshot();
-        match reader.ptr(Some(BREAK_CORNER_CLASSES)) {
-            Ok(object) if reader.p <= end => objects.push(object),
-            Err(error @ (Stop::Refused(_) | Stop::DepthLimit)) => return Err(error),
-            _ => {
-                reader.restore(snapshot);
-                break;
+        let object = reader.attempt(|reader| {
+            let object = reader.ptr(Some(BREAK_CORNER_CLASSES))?;
+            if reader.p > end {
+                return Err(bad("break corner: object past the next object"));
             }
-        }
+            Ok(object)
+        })?;
+        let Ok(object) = object else {
+            break;
+        };
+        objects.push(object);
     }
     let complete = reader.p == end;
     reader.jump(end)?;
@@ -1147,24 +1143,6 @@ fn named_object_within(
     Ok(None)
 }
 
-/// The end of the `CString` that starts at `at`, or `None` where none starts there.
-fn unicode_cstring_end(reader: &Reader<'_>, at: usize) -> Option<usize> {
-    if !reader.eq(at, &FFFEFF) {
-        return None;
-    }
-    let length_at = at + FFFEFF.len();
-    let short = reader.byte(length_at).ok()?;
-    let (start, units) = if short == 0xff {
-        (
-            length_at + 1 + U16_LEN,
-            usize::from(reader.pu16(length_at + 1).ok()?),
-        )
-    } else {
-        (length_at + 1, usize::from(short))
-    };
-    start.checked_add(units.checked_mul(U16_LEN)?)
-}
-
 /// The lengths of a zero run in front of a block's fixed bytes that the listed lengths do not cover.
 const LONG_HEAD_ZEROS: std::ops::RangeInclusive<usize> = 17..=32;
 
@@ -1287,9 +1265,10 @@ pub(crate) fn split_item(r: &mut Reader<'_>) -> Res<V> {
 #[cfg(test)]
 mod tests;
 
+use super::super::declaration::{declaration_at, Declaration, LONGEST_NAME};
 use super::super::reader::{
-    bad, MarkOwner, ParameterRecord, Ptr, Reader, Res, Stop, WalkedSweep, WalkedThread,
-    WalkedThreadEnd, V,
+    bad, MarkOwner, ParameterRecord, Ptr, Reader, Res, Stop, ThreadValues, WalkedMirror,
+    WalkedThread, WalkedThreadEnd, V,
 };
 use super::endspec::{
     up_to_body_handle, uptoface, uptoface_at, UPTOFACE_LEAD, UP_TO_BODY_SHORT_ZEROS,
@@ -1374,8 +1353,14 @@ pub(crate) const PROFILE_OWNERS: &[&str] = &[
     "moExtruThin_c",
     "moICE_c",
     "moCut_c",
+    "moBossThin_c",
+    "moCutThin_c",
+    "moExtruRefSurface_c",
     "moRevolution_c",
     "moRevCut_c",
+    "moRevolutionThin_c",
+    "moRevCutThin_c",
+    "moRevolvRefSurf_c",
     "moHelix_c",
 ];
 
@@ -1465,6 +1450,7 @@ pub(crate) fn named(r: &mut Reader<'_>) -> Res<V> {
     };
     if let (V::Str(text), Some(&(_, at))) = (&name, r.open.last()) {
         r.names.insert(at, text.clone());
+        r.feature_numbers.insert(at, oid);
     }
     Ok(V::map([
         ("name", name),
@@ -1937,10 +1923,7 @@ pub(crate) fn block(reader: &mut Reader<'_>, class: &str, endtag: bool) -> Res<V
         }
         reader.p = kind + length;
         let supports = if class == "moDetailCabinet_c" {
-            let snapshot = reader.snapshot();
-            let valid = cabinettail(reader, V::None).is_ok();
-            reader.restore(snapshot);
-            valid
+            reader.look_ahead(|reader| cabinettail(reader, V::None).is_ok())
         } else {
             objat(reader, reader.p)
                 || ownnext(reader, class)
@@ -2073,6 +2056,7 @@ pub(crate) fn feature(r: &mut Reader<'_>, c: &str) -> Res<V> {
     r.st.part.message_at = None;
     r.st.part.block_flag = None;
     let kids = block(r, c, et)?;
+    r.note_children(&kids);
     n.set("kids", kids);
     if let (Some(at), Some(oid)) = (
         r.st.part.block_flag.take(),
@@ -2183,24 +2167,7 @@ pub(crate) fn bodyhead(reader: &mut Reader<'_>, class: &str) -> Res<V> {
         return Err(bad(format!("{class} head t={kind} g={groups}")));
     }
     if groups != 0 {
-        let found = reader.u16()?;
-        let mut bodies = Vec::new();
-        for i in 0..found {
-            if i != 0 {
-                let raw = reader.pu32(reader.p)?;
-                let ns = usize::try_from(raw)
-                    .map_err(|_| bad("body selector count exceeds address space"))?;
-                let len = 4 + 4 * ns + 12;
-                if 0 < raw
-                    && raw <= BODY_SELECTOR_IDS
-                    && objat(reader, reader.p + len)
-                    && !objat(reader, reader.p)
-                {
-                    reader.skip(len);
-                }
-            }
-            bodies.push(reader.ptr(None)?);
-        }
+        let bodies = bodies_with_selectors(reader)?;
         let mut head = V::map([
             ("h", V::from(head_)),
             ("n", V::from(count_)),
@@ -2301,31 +2268,8 @@ pub(crate) fn objat(r: &Reader<'_>, q: usize) -> bool {
     let Ok(w) = r.pu16(q) else {
         return false;
     };
-    (w == 0xffff
-        && ((r.eq(q + 2, &[1, 0]) && declaration_name_at(r, q)) || schema_zero_declaration(r, q)))
-        || r.tagged_class_at(q).is_some()
-}
-
-/// Whether the declaration at `q` carries a class name: a name length from two to
-/// [`DECLARATION_NAME_MAX`] and that many letters, digits and `_`.
-fn declaration_name_at(r: &Reader<'_>, q: usize) -> bool {
-    let Ok(len) = r.pu16(q + 4) else {
-        return false;
-    };
-    let len = usize::from(len);
-    let name = r.slice(q + 6, len);
-    (2..=DECLARATION_NAME_MAX).contains(&len)
-        && name.len() == len
-        && name.iter().all(|&b| b.is_ascii_alphanumeric() || b == b'_')
-}
-
-/// The longest class name a schema-0 declaration carries.
-const DECLARATION_NAME_MAX: usize = 64;
-
-/// Whether a class declaration with schema `0` stands at `q`: `ff ff`,
-/// u16 `0`, a name length and a class name of letters, digits and `_`.
-fn schema_zero_declaration(r: &Reader<'_>, q: usize) -> bool {
-    r.eq(q + 2, &[0, 0]) && declaration_name_at(r, q)
+    let declared = |found: Declaration<'_>| found.schema <= 1 && found.is_distinct();
+    (w == 0xffff && declaration_at(r.b, q).is_some_and(declared)) || r.tagged_class_at(q).is_some()
 }
 
 /// The f64 values of a cone reference's geometry: one more than a cylinder's.
@@ -2774,19 +2718,6 @@ pub(crate) fn weldment(r: &mut Reader<'_>) -> Res<V> {
     }
     r.p = end;
     Ok(n)
-}
-
-/// `moWeldmentFeature_c` in the walk: the own bytes of [`weldment`], or the
-/// block of [`framedfeature`] up to the next named object.
-pub(crate) fn weldmentfeature(r: &mut Reader<'_>) -> Res<V> {
-    let snapshot = r.snapshot();
-    match weldment(r) {
-        Ok(n) => Ok(n),
-        Err(_) => {
-            r.restore(snapshot);
-            framedfeature(r)
-        }
-    }
 }
 
 /// `moSolidBodyFolder_c`.
@@ -3445,8 +3376,7 @@ fn counted_profile_tail(r: &mut Reader<'_>) -> Res<bool> {
     {
         return Ok(false);
     }
-    let snapshot = r.snapshot();
-    let result = (|| -> Res<()> {
+    let chains = r.attempt(|r| {
         r.u32()?;
         r.u32()?;
         for _ in 0..count {
@@ -3457,23 +3387,15 @@ fn counted_profile_tail(r: &mut Reader<'_>) -> Res<bool> {
         if isclass(r, r.p, &["moSketchChain_c"])? {
             return Err(bad("profile chain count"));
         }
-        sketch::sktail(r)?;
-        Ok(())
-    })();
-    match result {
-        Ok(()) => {
-            r.layout_assumptions.push(
-                "referenced sketch: assume the equal leading words count the following sketch chains"
-                    .to_owned(),
-            );
-            Ok(true)
-        }
-        Err(stop @ (Stop::Refused(_) | Stop::DepthLimit)) => Err(stop),
-        Err(_) => {
-            r.restore(snapshot);
-            Ok(false)
-        }
+        sketch::sktail(r)
+    })?;
+    if chains.is_ok() {
+        r.layout_assumptions.push(
+            "referenced sketch: assume the equal leading words count the following sketch chains"
+                .to_owned(),
+        );
     }
+    Ok(chains.is_ok())
 }
 
 /// The bytes of a feature dimension placement's repeated value block: u32 `1`, u32 `1` and an f64.
@@ -3813,20 +3735,43 @@ fn body_ids(r: &mut Reader<'_>) -> Res<u16> {
     r.u16()
 }
 
+/// The bytes of a body selector after its identifiers: three u32 words.
+const BODY_SELECTOR_TAIL: usize = 12;
+
 /// A body's selector after its reference: a little-endian u32 count, that
-/// many u32 identifiers and three u32 (the first i32 `-1` or an identifier).
-pub(crate) fn body_selector(r: &mut Reader<'_>) -> Res<()> {
-    let n = r.u32()?;
-    if n > BODY_SELECTOR_IDS {
+/// many u32 identifiers and three u32 words, the first the i32 `-1`, `0` or an
+/// identifier. Gives the identifiers and the words.
+pub(crate) fn body_selector(r: &mut Reader<'_>) -> Res<(Vec<V>, [V; 3])> {
+    let count = r.u32()?;
+    if count > BODY_SELECTOR_IDS {
         return Err(bad("body selector count"));
     }
-    for _ in 0..n {
-        r.u32()?;
+    let ids = u32s(r, count)?;
+    let mut word = || r.u32().map(V::from);
+    Ok((ids, [word()?, word()?, word()?]))
+}
+
+/// The bytes of the body selector at `at`, where its count is from one to
+/// `most`.
+pub(crate) fn body_selector_len(r: &Reader<'_>, at: usize, most: u32) -> Option<usize> {
+    let count = r.pu32(at).ok().filter(|count| (1..=most).contains(count))?;
+    Some(4 + 4 * usize::try_from(count).ok()? + BODY_SELECTOR_TAIL)
+}
+
+/// A u16 count and that many bodies, with a body selector before a body after
+/// the first where that body follows it.
+pub(crate) fn bodies_with_selectors(r: &mut Reader<'_>) -> Res<Vec<Ptr>> {
+    let count = r.u16()?;
+    let mut bodies = Vec::new();
+    for index in 0..count {
+        if index != 0 && !objat(r, r.p) {
+            let selector =
+                body_selector_len(r, r.p, BODY_SELECTOR_IDS).filter(|len| objat(r, r.p + len));
+            r.skip(selector.unwrap_or(0));
+        }
+        bodies.push(r.ptr(None)?);
     }
-    for _ in 0..3 {
-        r.u32()?;
-    }
-    Ok(())
+    Ok(bodies)
 }
 
 /// The most zero bytes between a solid reference and its body selector.
@@ -3842,7 +3787,8 @@ fn selector_after_zeros(r: &mut Reader<'_>) -> Res<()> {
             r.skip(z);
         }
     }
-    body_selector(r)
+    body_selector(r)?;
+    Ok(())
 }
 
 /// The bytes before a feature scope's bodies: eight zero bytes, u32 `1`
@@ -3906,7 +3852,7 @@ pub(crate) fn sweepthread(r: &mut Reader<'_>) -> Res<V> {
             let lists = r.lists_from(end);
             WalkedThreadEnd::Face(lists.and_then(|lists| lists.into_iter().next()))
         }
-        Some(_) => WalkedThreadEnd::Edge,
+        Some(_) => WalkedThreadEnd::Edge(r.lists_from(end)),
         None => WalkedThreadEnd::Stated,
     };
     if face.obj_class() == Some("moSingleFaceRef_w") {
@@ -4264,35 +4210,6 @@ fn turn_block_after_zeros(reader: &Reader<'_>, at: usize) -> Res<Option<usize>> 
     Ok(None)
 }
 
-/// Notes the features of the `section` and the `path` of the sweep whose feature head is `head`,
-/// where it has a name.
-fn note_sweep(reader: &mut Reader<'_>, head: &V, section: Option<&Ptr>, path: &Ptr) {
-    if let V::Str(name) = head.get("name") {
-        let source = |curve: &Ptr| curve.value().and_then(curve_source);
-        reader.sweeps.push(WalkedSweep {
-            name: name.clone(),
-            section: section.and_then(source),
-            path: source(path),
-        });
-    }
-}
-
-/// The feature number of the profile or the reference curve that a general curve reference holds
-/// at its first place.
-fn curve_source(value: &V) -> Option<u32> {
-    match value {
-        V::Map(_) => value
-            .get("fid")
-            .as_int()
-            .and_then(|fid| u32::try_from(fid).ok())
-            .filter(|fid| *fid != 0)
-            .or_else(|| curve_source(value.get("entry"))),
-        V::List(values) => curve_source(values.first()?),
-        V::Ptr(pointer) => curve_source(pointer.value()?),
-        _ => None,
-    }
-}
-
 /// The extrusion family (`moExtrusion_c`, `moRevolution_c`, `moSweepCut_c`,
 /// `moSMBaseFlange_c`, ...).
 pub(crate) fn extrusion(reader: &mut Reader<'_>, class: &str) -> Res<V> {
@@ -4393,8 +4310,11 @@ pub(crate) fn extrusion(reader: &mut Reader<'_>, class: &str) -> Res<V> {
         let section = reader.ptr(None)?;
         reader.expect_bytes(&[1, 0], "sweep u16 1")?;
         reader.ptr(Some(&["moWireContact_c"]))?;
+        let path_at = reader.p;
         let path = reader.ptr(Some(&["moGeneralCurveRef_w"]))?;
-        note_sweep(reader, &count, Some(&section), &path);
+        let options = sweep_options::at(reader, reader.p).map(|(_, options)| options);
+        let sweep =
+            sweep_options::note_sweep(reader, &count, Some(&section), (&path, path_at), options);
         let mark = reader
             .find(&SWEEP_GUIDE_MARK, reader.p, reader.p + SWEEP_GUIDE_REACH)
             .filter(|&mark| {
@@ -4404,11 +4324,13 @@ pub(crate) fn extrusion(reader: &mut Reader<'_>, class: &str) -> Res<V> {
         let guide = if let Some(mark) = mark {
             reader.p = mark - SWEEP_GUIDE_LEAD;
             let guide = reader.ptr(None)?;
+            sweep_options::note_curve(reader, sweep, &guide);
             reader.p = mark + SWEEP_GUIDE_MARK.len();
             guide
         } else {
             reader.skip(105);
             let guide = reader.ptr(None)?;
+            sweep_options::note_curve(reader, sweep, &guide);
             reader.skip(17);
             guide
         };
@@ -4528,8 +4450,10 @@ pub(crate) fn extrusion(reader: &mut Reader<'_>, class: &str) -> Res<V> {
     if reader.eq(reader.p, &[1, 0]) && isclass(reader, reader.p + 2, &["moWireContact_c"])? {
         reader.skip(2);
         reader.ptr(Some(&["moWireContact_c"]))?;
+        let path_at = reader.p;
         let profile = reader.ptr(Some(&["moGeneralCurveRef_w"]))?;
-        note_sweep(reader, &count, None, &profile);
+        let options = sweep_options::at(reader, reader.p).map(|(_, options)| options);
+        let sweep = sweep_options::note_sweep(reader, &count, None, (&profile, path_at), options);
         let end = if let Some(mark) =
             reader.find(&SWEEP_GUIDE_MARK, reader.p, reader.p + SWEEP_GUIDE_REACH)
         {
@@ -4548,6 +4472,7 @@ pub(crate) fn extrusion(reader: &mut Reader<'_>, class: &str) -> Res<V> {
         };
         reader.p = end;
         let guide = reader.ptr(None)?;
+        sweep_options::note_curve(reader, sweep, &guide);
         return Ok(V::map([
             ("n", count),
             ("profile", V::from(profile)),
@@ -4816,7 +4741,7 @@ fn sew_keeper_names_at(r: &Reader<'_>, outputs: &[V]) -> Option<(usize, usize)> 
                 if r.pu32(at).ok()? != id {
                     return None;
                 }
-                at = super::config::cstring_end(r, at + 4).ok()??;
+                at = r.cstring_end(at + 4)?;
             }
             Some((q, n))
         })
@@ -7115,6 +7040,9 @@ pub(crate) fn threaddata(r: &mut Reader<'_>) -> Res<V> {
     let Some(next) = next_object_tag(r, from)? else {
         return Err(bad("thread data: no next object"));
     };
+    if let Some(per_mm) = thread::per_mm(r, from) {
+        r.thread_values.push(ThreadValues { at: r.p, per_mm });
+    }
     r.p = next;
     Ok(V::None)
 }
@@ -7215,16 +7143,13 @@ pub(crate) fn framedfeature(r: &mut Reader<'_>) -> Res<V> {
         // object.
         r.p = q;
         loop {
-            let snapshot = r.snapshot();
-            let count = r.u16()?;
-            let mut list = Vec::new();
-            if (0..count)
-                .try_for_each(|_| r.ptr(None).map(|p| list.push(p)))
-                .is_err()
-            {
-                r.restore(snapshot);
+            let list = r.attempt(|r| {
+                let count = r.u16()?;
+                (0..count).map(|_| r.ptr(None)).collect::<Res<Vec<_>>>()
+            })?;
+            let Ok(list) = list else {
                 break;
-            }
+            };
             parts.extend(list);
             if !(r
                 .pu16(r.p)
@@ -7243,6 +7168,50 @@ pub(crate) fn framedfeature(r: &mut Reader<'_>) -> Res<V> {
         FRAME_REACH,
     )?;
     n.set("parts", V::from(parts));
+    Ok(n)
+}
+
+/// `moSweepRefSurface_c`: a framed feature. Its block holds the section, a `moWireContact_c`, the
+/// path and the options of a sweep.
+pub(crate) fn surfacesweep(r: &mut Reader<'_>) -> Res<V> {
+    let start = r.p;
+    let n = framedfeature(r)?;
+    let parts = n.get("parts").as_list().unwrap_or_default();
+    let parts = parts.iter().filter_map(|part| match part {
+        V::Ptr(part) => Some(&**part),
+        _ => None,
+    });
+    let parts = parts.collect::<Vec<_>>();
+    let is = |part: &&Ptr, class: &str| part.obj_class() == Some(class);
+    let Some(contact) = parts.iter().rposition(|part| is(part, "moWireContact_c")) else {
+        return Ok(n);
+    };
+    let (before, after) = parts.split_at(contact);
+    let curve = |part: &&&Ptr| is(part, "moGeneralCurveRef_w");
+    let mut sections = before.iter().filter(curve);
+    let section = sections.next().filter(|_| sections.next().is_none());
+    let Some(path) = after.iter().find(curve) else {
+        return Ok(n);
+    };
+    let read = r.trace.iter().rev().take_while(|object| object.at > start);
+    let contact_at = read
+        .filter(|object| &*object.class == "moWireContact_c")
+        .map(|object| object.at)
+        .next();
+    let end = r.p;
+    let options = contact_at.and_then(|at| sweep_options::after(r, at..end));
+    let no_curve = matches!(options, Some((start, _)) if sweep_options::null_curve(r, start, end));
+    let options = options.map(|(_, options)| options);
+    let sweep = sweep_options::note_sweep(
+        r,
+        &n,
+        section.copied(),
+        (path, contact_at.unwrap_or(end)),
+        options,
+    );
+    if no_curve {
+        sweep_options::note_curve(r, sweep, &Ptr::Null);
+    }
     Ok(n)
 }
 
@@ -7725,9 +7694,16 @@ pub(crate) fn mirrorsolid(r: &mut Reader<'_>) -> Res<V> {
         return Err(bad("mirror body flag"));
     }
     r.st.sk.set_mirror(true);
+    let plane_at = r.p;
     let plane = r.ptr(None);
     r.st.sk.set_mirror(false);
     let plane = plane?;
+    if let (V::Str(name), Some(plane)) = (n.get("name"), r.entity_from(plane_at)) {
+        r.mirrors.push(WalkedMirror {
+            name: name.clone(),
+            plane,
+        });
+    }
     if plane.obj_class() == Some("moSingleFaceRef_w")
         && !isclass(r, r.p, &["moMatrixIndexHelper_c"])?
     {
@@ -8003,16 +7979,10 @@ pub(crate) fn wordarray(r: &mut Reader<'_>) -> Res<V> {
     Ok(list(words))
 }
 
-/// A mirrored body's identifiers: a little-endian u32 count and that many
-/// u32, then three little-endian u32, the first i32 `-1` or an identifier.
+/// A mirrored body's selector.
 fn mirror_body_ids(r: &mut Reader<'_>) -> Res<V> {
-    let c = r.u32()?;
-    if c > 64 {
-        return Err(bad("mirror body id count"));
-    }
-    let ids = u32s(r, c)?;
-    let words = u32s(r, 3)?;
-    Ok(list(vec![list(ids), list(words)]))
+    let (ids, words) = body_selector(r)?;
+    Ok(list(vec![list(ids), list(words.into())]))
 }
 
 /// Array pairs of a matrix index helper.
@@ -8077,6 +8047,7 @@ pub(crate) fn holewzd(reader: &mut Reader<'_>) -> Res<V> {
     if hd_x_is_1(&hd) {
         units(reader)?;
     }
+    let scope_at = reader.p;
     let scope = hole_data::read_body_scope(reader)?;
     let oid = count_
         .get("oid")
@@ -8089,6 +8060,9 @@ pub(crate) fn holewzd(reader: &mut Reader<'_>) -> Res<V> {
     });
     if let (Some(oid), Some(ids)) = (oid, ids) {
         reader.hole_scopes.push((oid, ids));
+    }
+    if let (Some(oid), Some(bodies)) = (oid, scope.get("bodies").as_list()) {
+        reader.hole_targets.push((oid, scope_at, bodies.len()));
     }
     if let Some(at) = (reader.p..reader.p + HOLE_BODY_FLAGS_REACH)
         .find(|&q| isclass(reader, q, PMARK).unwrap_or(false))
@@ -8109,14 +8083,16 @@ pub(crate) fn holewzd(reader: &mut Reader<'_>) -> Res<V> {
     } else {
         Some(hole_data::read_header(reader)?)
     };
-    reader.cstring()?;
-    reader.cstring()?;
+    // The names, the words and the designation that
+    // [`crate::resolved_features::holes::catalog`] reads.
+    reader.skip_cstring()?;
+    reader.skip_cstring()?;
     reader.u32()?;
     reader.u32()?;
     reader.u32()?;
-    let std = reader.cstring()?;
-    let ftype = reader.cstring()?;
-    let size = reader.cstring()?;
+    reader.skip_cstring()?;
+    reader.skip_cstring()?;
+    reader.skip_cstring()?;
     f64s(reader, 5)?;
     reader.cstring()?;
     reader.u32()?;
@@ -8142,9 +8118,6 @@ pub(crate) fn holewzd(reader: &mut Reader<'_>) -> Res<V> {
     };
     Ok(V::map([
         ("n", count_),
-        ("standard", V::from(std)),
-        ("type", V::from(ftype)),
-        ("size", V::from(size)),
         ("description", V::from(desc)),
         (
             "depth",
@@ -8254,12 +8227,12 @@ pub(crate) fn onebend(reader: &mut Reader<'_>) -> Res<V> {
         reader.jump(end)?;
         return Ok(V::map([("n", count), ("cf", V::from(cf))]));
     }
-    let snapshot = reader.snapshot();
     let framed = dims.len();
-    if framed_tail(reader, &mut dims, "bend tail: no next object").is_ok() {
+    let tail =
+        reader.attempt(|reader| framed_tail(reader, &mut dims, "bend tail: no next object"))?;
+    if tail.is_ok() {
         return Ok(V::map([("n", count), ("cf", V::from(cf))]));
     }
-    reader.restore(snapshot);
     dims.truncate(framed);
     if let Some(end) = named_object_within(reader, reader.p, BEND_WINDOW, false)? {
         reader.jump(end)?;
@@ -8665,7 +8638,7 @@ fn framed_id_map_end(r: &Reader<'_>) -> Option<usize> {
             if r.pu32(q).ok()? != id {
                 return None;
             }
-            q = super::config::cstring_end(r, q + 4).ok()??;
+            q = r.cstring_end(q + 4)?;
         }
         Some(q)
     })
@@ -8772,10 +8745,8 @@ pub(crate) fn next_object_within(r: &Reader<'_>, from: usize, reach: usize) -> R
         }) {
             return Ok(Some(j));
         }
-        if w == 0xffff
-            && (r.eq(j + 2, &[1, 0]) || schema_zero_declaration(r, j))
-            && declared_rule(r, j)?
-        {
+        let schema_zero = || declaration_at(r.b, j).is_some_and(|found| found.schema == 0);
+        if w == 0xffff && (r.eq(j + 2, &[1, 0]) || schema_zero()) && declared_rule(r, j)? {
             return Ok(Some(j));
         }
         j += 1;
@@ -8939,17 +8910,11 @@ fn long_tag_at(r: &Reader<'_>, at: usize) -> bool {
 
 /// The start of a class declaration whose name ends at `end`.
 fn declaration_ending(reader: &Reader<'_>, end: usize) -> Option<usize> {
-    (DECLARED_NAME_MIN..=DECLARED_NAME_MAX).find_map(|len| {
-        let at = end.checked_sub(len + 6)?;
-        (reader.eq(at, &[0xff, 0xff, 1, 0]) && reader.pu16(at + 4).ok() == u16::try_from(len).ok())
-            .then_some(at)
+    (1..=LONGEST_NAME).find_map(|len| {
+        let found = declaration_at(reader.b, end.checked_sub(len + 6)?)?;
+        (found.schema == 1 && found.is_distinct() && found.body() == end).then_some(found.offset)
     })
 }
-
-/// The shortest class name a declaration carries.
-const DECLARED_NAME_MIN: usize = 3;
-/// The longest class name a declaration carries.
-const DECLARED_NAME_MAX: usize = 64;
 
 /// The next object within `FLAG_RUN_REACH` bytes when every byte before it
 /// is zero or a flag byte `1`, with at most `FLAG_RUN_FLAGS` flags.
@@ -9175,14 +9140,16 @@ fn combine_tool_head(r: &mut Reader<'_>) -> Res<()> {
     Ok(())
 }
 
-/// Reads a combine feature's closing word (u32 `0` or `1`, and an optional zero byte) when the next
-/// object follows it.
+/// Reads a combine feature's closing word (u32 `0` or `1`, its operation, and an optional zero
+/// byte) when the next object follows it.
 fn combine_end(r: &mut Reader<'_>) -> bool {
     for l in [4_usize, 5] {
-        let head = r.eq(r.p, &[1, 0, 0, 0]) || r.zeros(r.p, 4);
+        let word = u32::from(r.eq(r.p, &[1, 0, 0, 0]));
+        let head = word == 1 || r.zeros(r.p, 4);
         // The bytes from 4 to `l` are zero; none where `l` is 4.
         let pad = l == 4 || r.zeros(r.p + 4, l - 4);
         if head && pad && (r.p + l == r.len() || objat(r, r.p + l)) {
+            r.combine_words.push((r.p, word));
             r.skip(l);
             return true;
         }

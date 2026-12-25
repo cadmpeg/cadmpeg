@@ -4,12 +4,16 @@
 //! Regions, the design sketch builder, and sketch-entity selections read this
 //! record.
 
+use std::collections::BTreeMap;
+
 use cadmpeg_core::json;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::construction::FrameValue;
-use cadmpeg_ir::design::ids::ParameterId;
+use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::design::ids::{SketchConstraintId, SketchEntityId, SketchId};
-use cadmpeg_ir::design::ops::sketch::{EntityDefinition, EntityForm, Planar, PlanarCurve};
+use cadmpeg_ir::design::ops::sketch::{
+    EntityDefinition, EntityForm, Planar, PlanarCurve, SketchEntity,
+};
 use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::Point2;
@@ -17,6 +21,8 @@ use cadmpeg_ir::scalar::{Angle, PositiveLength};
 use cadmpeg_ir::units::{FinitePoint2, UnitVector2, UnitVector3};
 use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 use serde_json::Value;
+
+use crate::reader::topology::EdgeSample;
 
 use super::super::{id, topology, Mapping};
 
@@ -60,19 +66,12 @@ impl SketchFrame {
         let origin =
             FinitePoint3::new(self.origin.into()).ok_or("the sketch frame is unresolved")?;
         let axis = |value: [f64; 3]| {
-            let vector = FiniteVector3::new(value.into()).ok_or("the sketch axis is degenerate")?;
-            UnitVector3::normalized_nonzero(vector).ok_or("the sketch axis is degenerate")
+            FiniteVector3::new(value.into())
+                .and_then(UnitVector3::normalized_nonzero)
+                .ok_or("the sketch axis is degenerate")
         };
-        let x_axis = axis(self.u_axis)?;
-        let z_axis = axis(self.normal)?;
-        let y_axis = UnitVector3::normalized(z_axis.as_raw().cross(*x_axis.as_raw()))
-            .ok_or("the sketch frame is degenerate")?;
-        Ok(FrameValue {
-            origin,
-            x_axis,
-            y_axis,
-            z_axis,
-        })
+        FrameValue::from_axes(origin, axis(self.normal)?, axis(self.u_axis)?)
+            .ok_or_else(|| "the sketch frame is degenerate".to_owned())
     }
 }
 
@@ -335,6 +334,22 @@ impl SolvedEntity {
             "geometry": self.geometry.json(),
         })
     }
+
+    /// The entity as the design states it in `sketch`.
+    pub(in crate::reader) fn planar(&self, sketch: &SketchId) -> Mapping<SketchEntity<Planar>> {
+        Ok(SketchEntity {
+            id: self.id.clone(),
+            sketch: sketch.clone(),
+            definition: self.geometry.design()?,
+            roles: Vec::new(),
+            construction: Some(self.construction),
+            centerline: None,
+            native: None,
+            native_options: BTreeMap::new(),
+            source_settings: BTreeMap::new(),
+            native_ref: None,
+        })
+    }
 }
 
 /// A point on a solved entity: the entity itself, or an end or centre.
@@ -359,6 +374,13 @@ pub(in crate::reader) enum Aligned {
     Locus(Locus),
     /// The model origin.
     Origin,
+}
+
+/// A vertex of the state before the sketch, in millimetres.
+#[derive(Debug, Clone, PartialEq)]
+pub(in crate::reader) struct ModelVertex {
+    pub(in crate::reader) id: String,
+    pub(in crate::reader) at: [f64; 3],
 }
 
 /// What one relation of a solved sketch states.
@@ -411,6 +433,30 @@ pub(in crate::reader) enum Relation {
     Midpoint {
         point: Locus,
         carrier: SketchEntityId,
+    },
+    /// The point lies on a vertex of the model the sketch is drawn on.
+    OnModelVertex {
+        point: Locus,
+        vertex: ModelVertex,
+        /// The feature that made the vertex's body.
+        maker: Option<FeatureId>,
+    },
+    /// The point lies on the middle of a straight edge of the model the sketch is drawn on.
+    AtModelMidpoint {
+        point: Locus,
+        edge: EdgeSample,
+        /// The feature that made the edge's body.
+        maker: Option<FeatureId>,
+    },
+    /// The middle of the line lies on the model origin, at the sketch origin.
+    CenteredOnOrigin {
+        line: SketchEntityId,
+    },
+    /// `first` and `second` mirror each other about the line `axis`.
+    Symmetric {
+        first: Locus,
+        second: Locus,
+        axis: SketchEntityId,
     },
     Length {
         of: SketchEntityId,

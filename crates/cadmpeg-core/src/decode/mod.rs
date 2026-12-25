@@ -40,7 +40,7 @@ pub use arena::DecodeArena;
 pub use budget::{
     work_units, AtomicWorkPool, BudgetExhausted, DepthGuard, WorkBudget, WorkBudgetRecursionGuard,
 };
-pub use companion::{Companion, CompanionLoad, Companions};
+pub use companion::{Companion, CompanionError, CompanionLoad, Companions};
 pub use context::{DecodeContext, ExpandSpec, ExpandWriter};
 pub use demand::{DecodeDemand, NativeDemand, Omissions, Omitted, Product};
 pub use depth::DecodeDepth;
@@ -53,7 +53,7 @@ pub use scratch::ScratchContext;
 pub use space::{ByteRange, SpaceId};
 pub use spool::Spool;
 pub use transaction::{DecodeCheckpoint, DecodeSpaceRebinding, DecodeTrace, Rollback};
-pub use unique::unique_index;
+pub use unique::{extend_unique, unique_index};
 pub use view::{
     bounded_count, bounded_len, id_from_index, index_from_u32, index_from_u64, u64_from_index,
     BoundedCount, View,

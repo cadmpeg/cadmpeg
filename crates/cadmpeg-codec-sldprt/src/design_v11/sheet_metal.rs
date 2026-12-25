@@ -14,12 +14,14 @@ use cadmpeg_ir::design::ops::sheet_metal::{
 };
 use cadmpeg_ir::design::ops::sketch::{Sketch, SpatialSketch};
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
-use cadmpeg_ir::design::refs::Member;
+use cadmpeg_ir::design::refs::{Member, Position};
+use cadmpeg_ir::design::selection::{Anchor, Members, PickTarget, Picked, Picks, SetSelection};
 use cadmpeg_ir::ids::ProductDefinitionId;
 
 use cadmpeg_ir::design::units::Quantity;
 use cadmpeg_ir::report::loss::LossNote;
 
+use super::order::keep_folders;
 use super::parameters::Entries;
 use super::swept::Context;
 use super::tree::Timeline;
@@ -67,6 +69,7 @@ pub(super) fn restate_native(operation: &mut FeatureOperation, kind: SheetMetalK
     };
     *operation = FeatureOperation::SheetMetal(Box::new(SheetMetal {
         kind,
+        allowance: None,
         native_options: std::mem::take(native_options),
         source_settings: std::mem::take(source_settings),
     }));
@@ -131,33 +134,26 @@ pub(super) fn project(
     out
 }
 
+/// The operation that applies `rule` to the sheet-metal bodies of the state.
+fn apply_rule(rule: &SheetMetalRule) -> SheetMetalKind {
+    SheetMetalKind::ApplyRule {
+        rule: rule.id.clone(),
+        bodies: None,
+    }
+}
+
 fn project_templates(features: &mut [Feature], rules: &[SheetMetalRule]) -> Vec<LossNote> {
     let mut notes = Vec::new();
     for feature in features {
-        let FeatureOperation::Native {
-            native_options,
-            source_settings,
-            ..
-        } = &mut feature.definition.operation
-        else {
-            continue;
-        };
         let Some(rule) = rules
             .iter()
             .find(|rule| rule.native_ref.is_some() && rule.native_ref == feature.native_ref)
         else {
             continue;
         };
-        let native_options = std::mem::take(native_options);
-        let source_settings = std::mem::take(source_settings);
-        feature.definition.operation = FeatureOperation::SheetMetal(Box::new(SheetMetal {
-            kind: SheetMetalKind::ApplyRule {
-                rule: rule.id.clone(),
-                bodies: None,
-            },
-            native_options,
-            source_settings,
-        }));
+        if !restate_native(&mut feature.definition.operation, apply_rule(rule)) {
+            continue;
+        }
         notes.push(SldprtLossCode::DesignSheetTemplateFieldsUnread.note(
             "the sheet-metal template retains body selection, relief and remaining settings in its native record",
         ));
@@ -188,24 +184,9 @@ fn project_restatements(
         else {
             continue;
         };
-        let FeatureOperation::Native {
-            native_options,
-            source_settings,
-            ..
-        } = &mut feature.definition.operation
-        else {
+        if !restate_native(&mut feature.definition.operation, apply_rule(rule)) {
             continue;
-        };
-        let native_options = std::mem::take(native_options);
-        let source_settings = std::mem::take(source_settings);
-        feature.definition.operation = FeatureOperation::SheetMetal(Box::new(SheetMetal {
-            kind: SheetMetalKind::ApplyRule {
-                rule: rule.id.clone(),
-                bodies: None,
-            },
-            native_options,
-            source_settings,
-        }));
+        }
         notes.push(SldprtLossCode::DesignSheetTemplateFieldsUnread.note(
             "the body sheet-metal record restates its template's rule; its body selection and remaining settings stay in its native record",
         ));
@@ -534,6 +515,52 @@ pub(super) fn is_flat(feature: &Feature) -> bool {
         if matches!(sheet.kind, SheetMetalKind::FlatPattern { .. }))
 }
 
+/// States the fixed face of each flat pattern that its object names, a face of
+/// the folded state after the folded timeline, and gives a loss for each flat
+/// pattern without one. `named` gives the stored list of the face that the
+/// object of a flat pattern names.
+pub(super) fn fix_faces(
+    timeline: &mut Timeline,
+    named: impl Fn(&Feature) -> Option<Vec<u32>>,
+    names: &super::names::Names<'_>,
+) -> Vec<LossNote> {
+    let folded = folded_members(timeline);
+    let folded = |feature: &FeatureId| {
+        let mut members = folded.iter();
+        members.any(|member| matches!(member, Member::Feature(id) if id == feature))
+    };
+    let mut losses = Vec::new();
+    for feature in timeline
+        .features
+        .iter_mut()
+        .filter(|feature| is_flat(feature))
+    {
+        let picked = named(feature).and_then(|list| {
+            let mut picked = Picked::new(PickTarget::Entity(names.face(&list, folded)?));
+            picked.native = Some(super::names::native(&list));
+            Members::new(vec![picked]).ok()
+        });
+        let Some(picked) = picked else {
+            losses.push(SldprtLossCode::DesignFlatPatternFixedUnread.note(format!(
+                "feature {}: the flat-pattern fixed face is not resolved.",
+                feature.id
+            )));
+            continue;
+        };
+        if let FeatureOperation::SheetMetal(sheet) = &mut feature.definition.operation {
+            let after = super::container_id(cadmpeg_ir::identity_key!("timeline"));
+            sheet.kind = SheetMetalKind::FlatPattern {
+                fixed: Some(SetSelection {
+                    at: Anchor::Pinned(Position::After(Member::Container(after))),
+                    picks: Picks::Named(picked),
+                    native: None,
+                }),
+            };
+        }
+    }
+    losses
+}
+
 pub(super) fn folded_members(timeline: &Timeline) -> Vec<Member> {
     timeline
         .features
@@ -552,35 +579,17 @@ pub(super) fn folded_count(timeline: &Timeline, built: usize) -> usize {
         .count()
 }
 
+/// The folders over the folded members. A folder that holds a flat-pattern
+/// member spans both timelines and is absent.
 pub(super) fn folded_folders(timeline: &Timeline) -> Vec<Folder> {
-    let positions = timeline
-        .features
-        .iter()
-        .enumerate()
-        .filter(|(_, feature)| !is_flat(feature))
-        .map(|(index, _)| index)
-        .collect::<Vec<_>>();
-    timeline
-        .folders
-        .iter()
-        .filter_map(|folder| {
-            if folder_has_flat(timeline, folder) {
-                return None;
-            }
-            let start = usize::try_from(folder.first).ok()?;
-            let end = usize::try_from(folder.last).ok()?;
-            let first = positions.iter().position(|index| *index >= start)?;
-            let last = positions.iter().rposition(|index| *index <= end)?;
-            if first > last {
-                return None;
-            }
-            Some(Folder {
-                name: folder.name.clone(),
-                first: u32::try_from(first).ok()?,
-                last: u32::try_from(last).ok()?,
-            })
-        })
-        .collect()
+    let (folders, _) = keep_folders(
+        timeline
+            .folders
+            .iter()
+            .filter(|folder| !folder_has_flat(timeline, folder)),
+        timeline.features.iter().map(|feature| !is_flat(feature)),
+    );
+    folders
 }
 
 pub(super) fn flat_timeline(timeline: &Timeline) -> Option<Container> {
@@ -687,6 +696,45 @@ mod tests {
         assert_eq!(found.len(), 2);
         assert_eq!(found.get(&id(3)), Some(&id(5)));
         assert_eq!(found.get(&id(4)), Some(&id(5)));
+    }
+
+    /// The object of a flat pattern names its fixed face, a face of the folded
+    /// state. A face of a feature outside the folded timeline is not fixed.
+    #[test]
+    fn a_flat_pattern_states_its_fixed_face_after_the_folded_timeline() {
+        use cadmpeg_ir::design::ops::sheet_metal::SheetMetalKind;
+        use cadmpeg_ir::design::selection::{Anchor, Picks};
+
+        let histories = history(vec![
+            record(1, 10, "Base-Flange", Some("moSMBaseFlange_c")),
+            record(2, 11, "Flat-Pattern", Some("moTemplateFlatPattern_c")),
+            record(3, 12, "Flat-Pattern", Some("moFlatPattern_c")),
+        ]);
+        let records = by_record(&histories);
+        let names = crate::design_v11::names::Names::new(
+            crate::design_v11::tests::no_ids(),
+            &histories,
+            &records,
+        );
+        for (producer, stated) in [(10, true), (11, false), (99, false)] {
+            let mut timeline = crate::design_v11::tree::timeline(&histories).unwrap();
+            let named =
+                |feature: &Feature| (feature.id == id(3)).then(|| vec![40, producer, 7, 0, 0, 0]);
+            let losses = super::fix_faces(&mut timeline, named, &names);
+            assert_eq!(losses.len(), if stated { 1 } else { 2 });
+            let flat = timeline.features.iter().find(|row| row.id == id(3));
+            let FeatureOperation::SheetMetal(sheet) = &flat.unwrap().definition.operation else {
+                panic!("a sheet-metal feature")
+            };
+            let SheetMetalKind::FlatPattern { fixed } = &sheet.kind else {
+                panic!("a flat pattern")
+            };
+            assert_eq!(fixed.is_some(), stated);
+            if let Some(fixed) = fixed {
+                assert!(matches!(fixed.at, Anchor::Pinned(_)));
+                assert!(matches!(&fixed.picks, Picks::Named(picks) if picks.as_slice().len() == 1));
+            }
+        }
     }
 
     #[test]

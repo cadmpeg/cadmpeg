@@ -8,7 +8,8 @@ use crate::history::face_operand_history::{
 use crate::history::fallback_face::Withdrawals;
 use crate::history_records::fast_map::FastMap;
 use crate::history_records::{
-    AsmDeltaState, AsmEntityVersion, AsmHistoricalCarrierBinding, HeldTopologies,
+    AsmDeltaState, AsmEntityVersion, AsmHistoricalCarrierBinding, AsmHistoricalFaceSense,
+    HeldTopologies,
 };
 use crate::records::dimensions::DesignRecipeReference;
 use crate::records::feature::extrude::DesignExtrudeOperation;
@@ -16,6 +17,8 @@ use crate::records::feature::scope::DesignParameterScope;
 use crate::test_support::extrusion::{extrusion, travel};
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::design::ids::SketchId;
+
+mod across_travel;
 
 const LINEAR_TOLERANCE: f64 = 1.0e-8;
 const ANGULAR_TOLERANCE: f64 = 1.0e-9;
@@ -26,13 +29,13 @@ const GROUP: &str = "f3d:test:group#1448";
 fn to_face(offset: f64) -> TravelSides {
     TravelSides::One(TravelEnd::Faces {
         group: GROUP.into(),
-        offset,
+        offset: Some(offset),
     })
 }
 
 /// The fixture starts at 7.5 above the plane of the sketch and ends 1.5 below
 /// its face.
-fn fixture() -> (
+pub(super) fn fixture() -> (
     ExtrudeTravel,
     Sketch,
     DesignParameterScope,
@@ -73,6 +76,7 @@ fn fixture() -> (
         selector_offset: 0,
         token: "2".into(),
         token_integer: 0,
+        discriminator: 0,
         token_offset: 0,
         design_reference: 305,
         design_reference_offset: 0,
@@ -107,7 +111,7 @@ fn fixture() -> (
     (travel, sketch, scope, group, operand)
 }
 
-fn add_plane(topology: &mut AsmHistoricalTopology, face: i64, z: f64) {
+pub(super) fn add_plane(topology: &mut AsmHistoricalTopology, face: i64, z: f64) {
     topology.faces.push(face);
     topology.surfaces.push(face + 10000);
     topology.face_surfaces.push(AsmHistoricalCarrierBinding {
@@ -121,7 +125,10 @@ fn add_plane(topology: &mut AsmHistoricalTopology, face: i64, z: f64) {
     });
 }
 
-fn state(id: i64, mut topology: AsmHistoricalTopology) -> crate::test_support::history::State {
+pub(super) fn state(
+    id: i64,
+    mut topology: AsmHistoricalTopology,
+) -> crate::test_support::history::State {
     topology.faces.sort_unstable();
     topology.surfaces.sort_unstable();
     topology.face_surfaces.sort_by_key(|binding| binding.entity);
@@ -234,10 +241,13 @@ fn run_steps(
         mut own_names,
         ..
     } = withdrawals;
+    let normals = HashMap::from([(scope.id.clone(), sketch.frame.normal.get())]);
     let (mut targets, target_losses) = bind(
         std::slice::from_ref(&extrusion),
         &[sketch],
+        &normals,
         &mut Inputs {
+            places: &HashMap::new(),
             groups: &groups,
             operands: std::slice::from_mut(&mut operand),
             own_names: &mut own_names,
@@ -336,6 +346,38 @@ fn recipe_target_planes_match_stored_signed_offset_caps() {
             ),
             Some(10)
         );
+    }
+}
+
+/// The offset runs along the outward normal of the target face, also when that
+/// normal runs against the travel.
+#[test]
+fn a_target_offset_runs_along_the_outward_normal_of_its_face() {
+    for (forward, cap) in [(true, 24.0), (false, 16.0)] {
+        for up in [1.0, -1.0] {
+            let mut before = AsmHistoricalTopology::default();
+            add_plane(&mut before, 10, 20.0);
+            before
+                .face_senses
+                .push(AsmHistoricalFaceSense { face: 10, forward });
+            let cap_plane = AsmHistoricalPlane {
+                surface: 20,
+                origin: Point3::new(0.0, 0.0, cap),
+                normal: Vector3::new(0.0, 0.0, 1.0),
+            };
+            assert_eq!(
+                select_target(
+                    &BTreeSet::from([10]),
+                    &before,
+                    &[&cap_plane],
+                    None,
+                    Vector3::new(0.0, 0.0, up),
+                    4.0,
+                    (LINEAR_TOLERANCE, ANGULAR_TOLERANCE)
+                ),
+                Some(10)
+            );
+        }
     }
 }
 
@@ -743,6 +785,8 @@ fn equally_named_faces_in_different_planes_keep_a_derived_face_of_the_recipe() {
         false,
         |extrusion, operand, before| {
             name_faces(&APART, extrusion, operand, before);
+            // A plane along the travel cannot end it.
+            plane_of(before, 101).normal = Vector3::new(0.6, 0.0, 0.8);
             operand.resolved_active_face = Some(crate::ids::brep_face_id(101));
         },
     );
@@ -812,7 +856,9 @@ fn a_target_cap_from_an_earlier_link_of_the_state_chain_selects_the_recipe_face(
     let (mut targets, losses) = bind(
         std::slice::from_ref(&extrusion),
         &[sketch],
+        &HashMap::new(),
         &mut Inputs {
+            places: &HashMap::new(),
             groups: &[group],
             operands: std::slice::from_mut(&mut operand),
             own_names: &mut Vec::new(),

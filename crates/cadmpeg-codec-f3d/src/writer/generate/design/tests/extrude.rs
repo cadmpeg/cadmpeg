@@ -7,6 +7,8 @@
 use cadmpeg_test_support::design::{self, resolved_length};
 use std::collections::BTreeSet;
 
+use cadmpeg_ir::codec::write::MissingStateForm;
+use cadmpeg_ir::design::configuration::FeatureStateOverride;
 use cadmpeg_ir::design::construction::Construction;
 use cadmpeg_ir::design::container::Container;
 use cadmpeg_ir::design::dimension::Dimension;
@@ -36,6 +38,7 @@ use super::super::extrude::profile::{profile, LoopEntry, ProfileLoop};
 use super::super::sketch::{
     CurveGeometry, Entity, OriginPlane, PlannedCurve, PlannedSketch, Support,
 };
+use super::configurations::configuration;
 use super::roster::segment;
 use super::sketch::{
     datum, entity_id, feature, feature_id, fixed_clock_tables, frame, picked, point2, principal,
@@ -43,7 +46,7 @@ use super::sketch::{
 };
 use super::{
     loss, neutral, number, parameter, parameter_id, residual_note, scoped_cube, utf16_at, write,
-    write_bytes, EXTRUDE, SKETCH,
+    write_bytes, write_bytes_as, EXTRUDE, SKETCH,
 };
 
 mod arcs;
@@ -55,6 +58,7 @@ mod holes;
 mod owned;
 mod regions;
 mod reversed;
+mod stored_sketch_shape;
 
 const TOLERANCE: f64 = 1e-9;
 /// The distance within which the arrangement lets two curves touch, in cm.
@@ -364,6 +368,64 @@ fn a_decoded_design_is_rewritten_from_its_neutral_records() {
         "{omitted}"
     );
     assert!(!kinds(&rewritten).is_empty(), "{:#?}", report.losses);
+}
+
+/// The Design stream stores the state of the active row (f3d.md §1.2), so a
+/// timeline written in place of a native Design holds the definition that the
+/// active configuration gives a feature.
+#[test]
+fn a_rewritten_design_holds_the_active_configurations_definition() {
+    let (_, mut decoded) = write(&sketch_and_extrude(blind(), false));
+    decoded.source = None;
+    let scope = decoded.design.scopes[0].definition.clone();
+    let id = decoded_extrude(&decoded).id.clone();
+    let feature = decoded
+        .design
+        .features
+        .iter_mut()
+        .find(|feature| feature.id == id)
+        .unwrap();
+    let mut active = configuration("Active");
+    active.scope = scope.clone();
+    active.overrides.features.insert(
+        id.clone(),
+        FeatureStateOverride {
+            suppressed: None,
+            definition: Some(feature.definition.clone()),
+        },
+    );
+    let mut other = configuration("Other");
+    other.scope = scope;
+    let FeatureOperation::Extrude(extrude) = &mut feature.definition.operation else {
+        panic!("unexpected branch")
+    };
+    extrude.span = Some(Span::Between {
+        start: Box::new(Limit::AtOrigin),
+        end: Box::new(Limit::Amount(Dimension::Literal(
+            Length::new(SIDE / 2.0).unwrap(),
+        ))),
+    });
+    decoded.design.scopes[0].active_configuration = Some(active.id.clone());
+    decoded.design.configurations = vec![active, other];
+    for form in [
+        MissingStateForm::GeometryTrue,
+        MissingStateForm::HistoryTrue,
+    ] {
+        let (report, rewritten, _) = write_bytes_as(&decoded, form);
+        assert_eq!(
+            kinds(&rewritten),
+            ["sketch", "extrude"],
+            "{:#?}",
+            report.losses
+        );
+        assert!((decoded_depth(&rewritten) - SIDE).abs() <= TOLERANCE);
+        let edits = loss(&report, "export/edit.dropped").join("\n");
+        assert!(
+            edits.contains("Other") && edits.contains(&format!("features[{id}].definition")),
+            "{:#?}",
+            report.losses
+        );
+    }
 }
 
 /// The regenerated Design stream names the result body and its faces, so
@@ -920,6 +982,34 @@ fn the_records_follow_fusions_sketch_and_extrude_design() {
         ]
     );
     assert_eq!(u64_at(context, at), 2);
+}
+
+/// f3d.md §3.1, "Start record" and "Profile group": the record after each is
+/// its record-timestamp table, and the record after that is its item-tail
+/// companion. The group closes, and the decoded Extrude states every operand.
+#[test]
+fn the_profile_group_and_the_start_record_have_their_own_records_after_them() {
+    let (_, decoded, bytes) = write_bytes(&sketch_and_extrude(blind(), false));
+    let design = segment(&bytes, "FusionDesignSegmentType1");
+    for guid in [
+        "2CA5A1CD-C99B-4C9B-91AF-57989148E841",
+        "0897AF07-EF1B-42E5-BDD9-1C746A085CBC",
+    ] {
+        let [(record, _)] = design.records_of(guid)[..] else {
+            panic!("one record of type {guid}");
+        };
+        let table = design.type_of(record + 1).0;
+        assert_eq!(table, "6CCF41D5-40BE-48ED-A834-18F3EAED6C57", "{guid}");
+        let companion = design.type_of(record + 2).0;
+        assert_eq!(companion, "5FBE538E-139B-46D4-BCAF-CC796D1E1F78", "{guid}");
+    }
+    let native = super::f3d_native(&decoded);
+    assert_eq!(native.design_construction_operand_groups.len(), 1);
+    assert!(native
+        .design_parameter_scopes
+        .iter()
+        .all(|scope| scope.unclosed_construction_operand_groups.is_empty()));
+    assert_eq!(decoded_extrude(&decoded).unstated, None);
 }
 
 #[test]

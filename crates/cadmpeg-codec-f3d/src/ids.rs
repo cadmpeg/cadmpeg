@@ -269,6 +269,19 @@ pub(crate) fn document_prefix(stream: &str) -> &str {
         .map_or("", |(key, _)| &local[..=key.len()])
 }
 
+/// The folder of the flat-pattern asset, which stores a Design segment of its
+/// own beside the Design asset.
+pub(crate) const FLAT_PATTERN_FOLDER: &str = "FlatPatternAssetSubType/";
+
+/// Whether the native stream `stream` lies in the flat-pattern asset of its
+/// document.
+pub(crate) fn is_flat_pattern_stream(stream: &str) -> bool {
+    let local = stream.strip_prefix("f3d:").unwrap_or(stream);
+    local
+        .strip_prefix(document_prefix(stream))
+        .is_some_and(|scope| scope.starts_with(FLAT_PATTERN_FOLDER))
+}
+
 /// Build a T-spline identity from its source entry key.
 #[cfg(test)]
 pub(crate) fn subd_id(
@@ -382,6 +395,18 @@ pub(crate) fn neutral_component_record_id(
         &cadmpeg_ir::identity_namespace!("f3d", "model", "component"),
         stream_scoped_key(stream, cadmpeg_ir::ids::IdentityKey::from(record_index)),
     )
+}
+
+/// Identity suffix of the definition that groups the fallback-owned bodies of a
+/// Design stream without a component definition.
+pub(crate) const STORED_FRAME_GROUP_SUFFIX: &str = ":product-definition#stored-frame";
+
+/// Whether `id` names a group of fallback-owned bodies in their stored frame:
+/// that of a Design stream or that of a component definition.
+pub(crate) fn is_stored_frame_group(id: &cadmpeg_ir::ids::ProductDefinitionId) -> bool {
+    [STORED_FRAME_GROUP_SUFFIX, "/stored-frame"]
+        .iter()
+        .any(|suffix| id.as_str().ends_with(suffix))
 }
 
 /// One instance of the nested occurrence `own`, identified by the instance

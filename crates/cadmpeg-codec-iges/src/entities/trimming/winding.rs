@@ -4,6 +4,7 @@
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::eval::finite_or_refusal;
+use cadmpeg_ir::geometry::nurbs::bezier::value;
 use cadmpeg_ir::geometry::nurbs::SurfaceParameterAxis;
 use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
@@ -100,38 +101,6 @@ pub(super) fn polygon_signed_area_twice(points: &[[f64; 2]]) -> f64 {
     area
 }
 
-/// The parameter period of each axis of `support`, from its canonical
-/// parameterization: the azimuth of a cylinder, cone, sphere, or torus, the
-/// minor azimuth of a torus, and the knot domain of a periodic NURBS axis.
-fn support_parameter_periods(support: &SolvedSurfaceGeometry) -> [Option<f64>; 2] {
-    match support {
-        SolvedSurfaceGeometry::Nurbs(nurbs) => {
-            let length = |periodic: bool, degree: u32, knots: &[f64], count: usize| {
-                periodic
-                    .then(|| cadmpeg_ir::eval::nurbs_pcurve_parameter_domain(degree, knots, count))
-                    .flatten()
-                    .map(|domain| domain.upper() - domain.lower())
-            };
-            [
-                length(
-                    nurbs.u_periodic(),
-                    nurbs.u_degree(),
-                    nurbs.u_knots().as_slice(),
-                    nurbs.u_count(),
-                ),
-                length(
-                    nurbs.v_periodic(),
-                    nurbs.v_degree(),
-                    nurbs.v_knots().as_slice(),
-                    nurbs.v_count(),
-                ),
-            ]
-        }
-        SolvedSurfaceGeometry::Transformed(placed) => support_parameter_periods(placed.basis()),
-        analytic => analytic_periods(analytic),
-    }
-}
-
 /// The one axis on which `support` closes, with the parameter length of one
 /// turn around it, or none where the support closes on no axis or on both.
 /// An analytic periodic axis closes over its period. A NURBS axis closes
@@ -157,7 +126,6 @@ fn support_turn(
                     continue;
                 };
                 if super::super::surfaces::surface_boundary_is_closed(
-                    ctx,
                     cadmpeg_ir::eval::admission::EvaluationAdmission::Decode(ctx),
                     nurbs,
                     fixed_axis,
@@ -171,29 +139,13 @@ fn support_turn(
             }
             lengths
         }
-        analytic => analytic_periods(analytic),
+        other => other.parameter_periods(),
     };
     Ok(match lengths {
         [Some(length), None] => Some((0, length)),
         [None, Some(length)] => Some((1, length)),
         _ => None,
     })
-}
-
-/// The period of each periodic axis of an analytic `support`.
-fn analytic_periods(support: &SolvedSurfaceGeometry) -> [Option<f64>; 2] {
-    const TAU: f64 = std::f64::consts::TAU;
-    match support {
-        SolvedSurfaceGeometry::Cylinder(_)
-        | SolvedSurfaceGeometry::Cone(_)
-        | SolvedSurfaceGeometry::Sphere(_) => [Some(TAU), None],
-        SolvedSurfaceGeometry::Torus(_) => [Some(TAU), Some(TAU)],
-        SolvedSurfaceGeometry::Plane(_)
-        | SolvedSurfaceGeometry::Polygonal(_)
-        | SolvedSurfaceGeometry::Nurbs(_)
-        | SolvedSurfaceGeometry::Transformed(_)
-        | SolvedSurfaceGeometry::Unknown { .. } => [None, None],
-    }
 }
 
 /// The signed area of a closed parameter-space sample polygon, or `None`
@@ -311,19 +263,13 @@ struct Turning {
 
 /// The extremes on `axis` of the parameter curves of a boundary, or `None`
 /// where a curve has no certain extremes.
-fn boundary_extremes(
-    items: &[BoundaryItem],
-    axis: usize,
-    ctx: &DecodeContext<'_>,
-) -> Result<Option<Extremes>, CodecError> {
+fn boundary_extremes(items: &[BoundaryItem], axis: usize) -> Option<Extremes> {
     let mut joined: Option<Extremes> = None;
     for (geometry, range) in items.iter().flat_map(|item| &item.pcurves) {
-        let Some(extremes) = pcurve_extremes(geometry, *range, axis, ctx)? else {
-            return Ok(None);
-        };
+        let extremes = pcurve_extremes(geometry, *range, axis)?;
         joined = Some(joined.map_or(extremes, |joined| joined.join(extremes)));
     }
-    Ok(joined)
+    joined
 }
 
 /// The extremes on `axis` of a parameter curve over `range`, from the Bézier
@@ -334,54 +280,35 @@ fn boundary_extremes(
 /// its derivative on `axis` is zero. A span of higher degree has each
 /// extreme between its control extreme and the extreme of its points at the
 /// span ends and at [`BRACKET_SPAN_SAMPLES`] steps.
-fn pcurve_extremes(
-    geometry: &PcurveGeometry,
-    range: [f64; 2],
-    axis: usize,
-    ctx: &DecodeContext<'_>,
-) -> Result<Option<Extremes>, CodecError> {
+fn pcurve_extremes(geometry: &PcurveGeometry, range: [f64; 2], axis: usize) -> Option<Extremes> {
     let PcurveGeometry::Nurbs { nurbs } = geometry else {
-        return Ok(None);
+        return None;
     };
-    let Ok(degree) = usize::try_from(nurbs.degree()) else {
-        return Ok(None);
-    };
+    let degree = usize::try_from(nurbs.degree()).ok()?;
     let range = [range[0].min(range[1]), range[0].max(range[1])];
     let knots = nurbs.knots();
     if bezier_blends(bezier_span_count(knots, range), degree)
         .is_none_or(|blends| blends > MAX_BEZIER_BLENDS)
     {
-        return Ok(None);
+        return None;
     }
-    let Some(controls) = super::homogeneous_pcurve_controls(nurbs) else {
-        return Ok(None);
-    };
-    let Some(nets) = super::restricted_pcurve_spans(degree, knots, &controls, range, ctx)? else {
-        return Ok(None);
-    };
     let mut joined: Option<Extremes> = None;
-    for net in &nets {
-        let Some(extremes) = span_extremes(net, axis) else {
-            return Ok(None);
-        };
+    for span in &super::restricted_pcurve_spans(nurbs, range)? {
+        let extremes = span_extremes(&span.controls, axis)?;
         joined = Some(joined.map_or(extremes, |joined| joined.join(extremes)));
     }
-    Ok(joined)
+    joined
 }
 
 /// The extremes on `axis` of the homogeneous Bézier span `net`.
 fn span_extremes(net: &[[f64; 4]], axis: usize) -> Option<Extremes> {
     let coordinate = |control: &[f64; 4]| {
-        let value = control[axis + 1] / control[0];
-        (control[0].is_finite() && control[0] > 0.0 && value.is_finite()).then_some(value)
+        let value = control[axis] / control[3];
+        (control[3].is_finite() && control[3] > 0.0 && value.is_finite()).then_some(value)
     };
     let values = net.iter().map(coordinate).collect::<Option<Vec<_>>>()?;
     let ends = Extremes::at(*values.first()?).join(Extremes::at(*values.last()?));
-    let at = |parameter: f64| {
-        super::split_homogeneous_pcurve(net, parameter)
-            .and_then(|(left, _)| left.last().and_then(coordinate))
-            .map(Extremes::at)
-    };
+    let at = |parameter: f64| coordinate(&value(net, parameter)).map(Extremes::at);
     match values.len() {
         0 | 1 => None,
         2 => Some(ends),
@@ -419,8 +346,8 @@ fn quadratic_stationary(net: &[[f64; 4]], axis: usize) -> [Option<f64>; 2] {
             2.0f64.mul_add(-bernstein[1], bernstein[0]) + bernstein[2],
         ]
     };
-    let weight = power([first[0], middle[0], last[0]]);
-    let value = power([first[axis + 1], middle[axis + 1], last[axis + 1]]);
+    let weight = power([first[3], middle[3], last[3]]);
+    let value = power([first[axis], middle[axis], last[axis]]);
     let constant = value[1].mul_add(weight[0], -value[0] * weight[1]);
     let linear = 2.0 * value[2].mul_add(weight[0], -value[0] * weight[2]);
     let quadratic = value[2].mul_add(weight[1], -value[1] * weight[2]);
@@ -561,7 +488,7 @@ pub(super) fn trimmed_boundary_windings<'a>(
     ctx: &DecodeContext<'_>,
 ) -> Result<Vec<BoundaryWinding>, CodecError> {
     let solved = support.solved();
-    let periods = solved.map_or([None, None], support_parameter_periods);
+    let periods = solved.map_or([None, None], SolvedSurfaceGeometry::parameter_periods);
     let mut windings = Vec::new();
     let mut open = Vec::new();
     let mut imaged = true;
@@ -604,7 +531,7 @@ pub(super) fn trimmed_boundary_windings<'a>(
         let Some(turn) = turn_of(&points, axis, length) else {
             continue;
         };
-        let Some(extremes) = boundary_extremes(items, 1 - axis, ctx)? else {
+        let Some(extremes) = boundary_extremes(items, 1 - axis) else {
             return Ok(windings);
         };
         turns.push(Turning {

@@ -1,18 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
+use crate::design_v11::body::tests::unclosed_groups::with_unclosed;
 use crate::design_v11::body::tests::{
     assert_splits_by_the_origin_xz_plane, entity, face_operand, group, names, picks, reference,
     referring, scope, work_plane, Document, Stated, SCOPE, STREAM,
 };
 use crate::loss::F3dLossCode;
+use crate::records::feature::direction_frame::DesignDirectionFrame;
 use crate::records::feature::scope::{
     DesignFeatureKind, DesignParameterScope, DesignScopePayload, DesignScopePayloadMut,
 };
 use crate::records::feature::silhouette_split::DesignSilhouetteDirection;
 use crate::records::feature::surface_ops::{
     DesignRuledSurfaceDirection, DesignSurfaceTrimCellEntry, DesignSurfaceTrimChainRecord,
-    DesignSurfaceTrimOperation, DesignSurfaceTrimOperationWire,
+    DesignSurfaceTrimOperation, DesignSurfaceTrimOperationWire, DesignSurfaceTrimPartition,
+    DesignSurfaceTrimPiece,
 };
 use crate::records::identity::{Located, ReferenceRun};
 use crate::records::topology::edge_identity::DesignEdgeOperand;
@@ -20,7 +23,9 @@ use crate::test_support::real;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::design::names::NativeNameValue;
 use cadmpeg_ir::design::selection::{MemberOrder, Selection};
-use cadmpeg_ir::scalar::PositiveReal;
+use cadmpeg_ir::ids::ProductDefinitionId;
+use cadmpeg_ir::math::Vector3;
+use cadmpeg_ir::scalar::{FiniteReal, PositiveReal};
 
 const BODIES: DesignOperandRole = DesignOperandRole::BODIES_A;
 const FACES: DesignOperandRole = DesignOperandRole::ROLE_0X10;
@@ -492,6 +497,8 @@ fn ruling(method: DesignRuledSurfaceMethod, direction: bool) -> DesignRuledSurfa
             carrier_record_index: 130,
             selector_record_index: 131,
             vector: [0.0, 2.0, 0.0].map(crate::test_support::real),
+            frame: DesignDirectionFrame::Owner,
+            selection: None,
         }),
     }
 }
@@ -635,6 +642,184 @@ fn a_ruled_surface_along_a_direction_names_the_entity_that_gives_it() {
 }
 
 #[test]
+fn a_ruled_surface_turns_its_direction_into_the_frame_of_its_component() {
+    use crate::test_support::direction_frame::{
+        assumed_direction, located_direction, root_direction,
+    };
+    let unplaced = DesignDirectionFrame::Unplaced {
+        owner: 140,
+        source: 141,
+    };
+    for (frame, expected, assumed) in [
+        (DesignDirectionFrame::Owner, [0.0, 0.0, 1.0], false),
+        (located_direction(), [1.0, 0.0, 0.0], false),
+        (root_direction(), [0.0, 1.0, 0.0], false),
+        (assumed_direction(), [1.0, 0.0, 0.0], true),
+        (unplaced, [0.0, 0.0, 1.0], true),
+        (DesignDirectionFrame::Unstated, [0.0, 0.0, 1.0], true),
+        (DesignDirectionFrame::Unread, [0.0, 0.0, 1.0], true),
+    ] {
+        let mut stored = ruling(DesignRuledSurfaceMethod::Direction, true);
+        let direction = stored.direction.as_mut().unwrap();
+        direction.vector = [0.0, 0.0, 2.0].map(real);
+        direction.frame = frame;
+        let stated = ruled_surface(stored, true);
+        let (LineMode::Direction { direction, .. }, _) = line(&stated) else {
+            panic!("expected a direction")
+        };
+        let resolved = Vector3::from(direction.resolved.unwrap());
+        let turn = resolved - Vector3::from(expected);
+        assert!(turn.norm() < 1.0e-12, "{resolved:?}");
+        assert_eq!(
+            stated.noted(F3dLossCode::FeatureDirectionFrameAssumed),
+            assumed
+        );
+    }
+}
+
+#[test]
+fn a_ruled_surface_keeps_the_stored_vector_that_no_turn_changes() {
+    let vector = [0.3, 0.4, 0.5];
+    let mut stored = ruling(DesignRuledSurfaceMethod::Direction, true);
+    let direction = stored.direction.as_mut().unwrap();
+    direction.vector = vector.map(real);
+    direction.frame = crate::test_support::direction_frame::own_direction();
+    let stated = ruled_surface(stored, true);
+    let (LineMode::Direction { direction, .. }, _) = line(&stated) else {
+        panic!("expected a direction")
+    };
+    let [x, y, z] = vector;
+    let expected = UnitVector3::normalized(Vector3::new(x, y, z));
+    assert_eq!(direction.resolved, expected);
+    assert!(!stated.noted(F3dLossCode::FeatureDirectionFrameAssumed));
+}
+
+/// The target of the direction pick of a ruled surface along `vector` whose
+/// selector stores the persistent identity `identity`, and the stated sense.
+/// The origin has its axes at the identities 40 to 42 and its planes at 43 to
+/// 45. The Work Plane of identity 899 has the normal Z, and the Work Axis of
+/// identity 949 has the direction Z.
+fn direction_target(identity: u64, vector: [f64; 3]) -> (PickTarget, Option<bool>) {
+    owned_direction_target(identity, vector, None)
+}
+
+/// [`direction_target`] in a design with two components, where `owners` are
+/// the owner of the ruled surface and that of the Work Plane and Work Axis.
+fn owned_direction_target(
+    identity: u64,
+    vector: [f64; 3],
+    owners: Option<[&str; 2]>,
+) -> (PickTarget, Option<bool>) {
+    use crate::bytes::reference_fields::ReadField;
+    use crate::design_v11::body::tests::{scope_at, work_plane};
+    use crate::records::feature::owner::DesignScopeOwner;
+    use crate::records::feature::work_axes::{DesignWorkAxisCandidate, DesignWorkAxisConstruction};
+    use crate::test_support::origin_types::{
+        axis_row, component_row, origin_design_types, plane_row,
+    };
+    let mut stored = ruling(DesignRuledSurfaceMethod::Direction, true);
+    let direction = stored.direction.as_mut().unwrap();
+    direction.vector = vector.map(real);
+    direction.selection = Some(DesignWorkPlaneInputSelection {
+        record_index: 131,
+        primary_identity: identity,
+        primary_identity_offset: 0,
+    });
+    let axis = DesignScopePayload::WorkAxis(Some(DesignWorkAxisConstruction {
+        candidates: vec![DesignWorkAxisCandidate {
+            displacement: [0.0, 0.0, 3.0].map(|value| ReadField::Value(real(value))),
+            ..Default::default()
+        }],
+        ..Default::default()
+    }));
+    let mut document = Document::new([
+        scope(DesignScopePayload::SurfaceRuled(stored)),
+        work_plane(900),
+        scope_at(axis, 950),
+    ]);
+    let meta_stream = "f3d:Design/MetaStream.dat";
+    document.records.design_types = origin_design_types(meta_stream, 40);
+    let mut components = vec![1];
+    if let Some([ruled, datum]) = owners {
+        for (scope, owner) in document
+            .records
+            .design_parameter_scopes
+            .iter_mut()
+            .zip([ruled, datum, datum])
+        {
+            scope.product_owner = Some(DesignScopeOwner::Component(
+                ProductDefinitionId::mint(format!("f3d:model:component#{owner}")).unwrap(),
+            ));
+        }
+        document
+            .records
+            .design_types
+            .extend(origin_design_types(meta_stream, 70));
+        components.push(60);
+    }
+    document.records.design_types.extend([
+        component_row(meta_stream, components),
+        plane_row(meta_stream, 899),
+        axis_row(meta_stream, 949),
+    ]);
+    let stated = document.stated();
+    let (LineMode::Direction { direction, .. }, _) = line(&stated) else {
+        panic!("expected a direction")
+    };
+    let [input] = direction.inputs.as_slice() else {
+        panic!("expected one input")
+    };
+    let [pick] = picks(reference(input)) else {
+        panic!("expected one pick")
+    };
+    (pick.target.clone(), input.reversed)
+}
+
+#[test]
+fn a_direction_selector_names_an_origin_entity_that_agrees_with_the_vector() {
+    use cadmpeg_ir::design::selection::PrincipalEntity;
+    let principal = |entity| PickTarget::Principal {
+        entity,
+        container: None,
+    };
+    for (y, reversed) in [(2.0, None), (-2.0, Some(true))] {
+        let target = |identity| direction_target(identity, [0.0, y, 0.0]);
+        assert_eq!(target(41), (principal(PrincipalEntity::YAxis), reversed));
+        assert_eq!(target(44), (principal(PrincipalEntity::XzPlane), reversed));
+        for across in [40, 43] {
+            assert_eq!(target(across), (PickTarget::Native { within: None }, None));
+        }
+    }
+}
+
+#[test]
+fn a_direction_selector_names_a_construction_plane_or_axis_that_agrees_with_the_vector() {
+    use crate::design_v11::body::tests::scope_at;
+    for (identity, kind) in [
+        (899, DesignFeatureKind::WorkPlane),
+        (949, DesignFeatureKind::WorkAxis),
+    ] {
+        let record = u32::try_from(identity).unwrap() + 1;
+        let datum = PickTarget::Datum {
+            feature: crate::record_ids::neutral_feature_id(&scope_at(kind, record)),
+            part: None,
+        };
+        let target = |vector| direction_target(identity, vector);
+        assert_eq!(target([0.0, 0.0, 1.0]), (datum.clone(), None));
+        assert_eq!(target([0.0, 0.0, -1.0]), (datum.clone(), Some(true)));
+        let native = (PickTarget::Native { within: None }, None);
+        assert_eq!(target([0.0, 1.0, 0.0]), native);
+
+        // The frame of the vector is that of the component of the feature.
+        for (z, reversed) in [(1.0, None), (-1.0, Some(true))] {
+            let owned = |owners| owned_direction_target(identity, [0.0, 0.0, z], Some(owners));
+            assert_eq!(owned(["a", "a"]), (datum.clone(), reversed));
+            assert_eq!(owned(["a", "b"]), native);
+        }
+    }
+}
+
+#[test]
 fn selection_inputs_that_do_not_start_with_the_first_ruled_edge_charge_their_assumed_reading() {
     use DesignRuledSurfaceMethod::{Direction, Normal};
     let read = |method, inputs: &[u32], members: &[u32], edges: Vec<DesignEdgeOperand>| {
@@ -708,7 +893,9 @@ fn a_ruled_surface_marks_an_angle_and_a_distance_that_are_not_read() {
     assert!(stated.lost("the angle, the distance") && stated.marked);
 }
 
-fn cells(ordinals: &[u64], trailing_value: u32) -> DesignSurfaceTrimOperation {
+/// A trim that removes `pieces`, each by its number and the piece count of its
+/// face.
+fn cells(pieces: &[(u32, Option<u32>)]) -> DesignSurfaceTrimOperation {
     let chain = |record_index, byte_offset| DesignSurfaceTrimChainRecord {
         record_index,
         byte_offset,
@@ -726,19 +913,32 @@ fn cells(ordinals: &[u64], trailing_value: u32) -> DesignSurfaceTrimOperation {
         cell_table_paired_class_tag: "266".to_owned().try_into().unwrap(),
         cell_table_paired_byte_offset: 0,
         cell_count_offset: 0,
-        cell_entries: ordinals
-            .iter()
-            .zip(4..)
-            .map(|(ordinal, record_index)| DesignSurfaceTrimCellEntry {
-                record_index,
-                record_reference_offset: 0,
-                ordinal: *ordinal,
-                ordinal_offset: 0,
-            })
-            .collect(),
-        trailing_value,
+        cell_entries: vec![DesignSurfaceTrimCellEntry {
+            record_index: 4,
+            record_reference_offset: 0,
+            ordinal: 1,
+            ordinal_offset: 0,
+        }],
+        trailing_value: 3,
         trailing_value_offset: 0,
         trailing_zero_offset: 0,
+        removed_pieces: pieces
+            .iter()
+            .zip(200..)
+            .map(
+                |(&(number, piece_count), record_index)| DesignSurfaceTrimPiece {
+                    region_ordinal: 0,
+                    record_index,
+                    token: "6".into(),
+                    number: number.try_into().unwrap(),
+                    design_references: vec![304],
+                    partition: piece_count.map(|piece_count| DesignSurfaceTrimPartition {
+                        face_slot: 75,
+                        piece_count,
+                    }),
+                },
+            )
+            .collect(),
     })
     .unwrap()
 }
@@ -765,9 +965,49 @@ fn a_trim_by_an_origin_plane_alone_is_a_split_by_that_plane() {
     assert_splits_by_the_origin_xz_plane(document);
 }
 
+/// The index and the count of each fragment that `removed` picks.
+fn fragments(removed: &SetSelection) -> Vec<(u32, u32)> {
+    picks(removed)
+        .iter()
+        .map(|pick| match &pick.domain {
+            Some(PickDomain::Fragment(fragment)) => (fragment.index, fragment.count),
+            _ => panic!("expected a fragment"),
+        })
+        .collect()
+}
+
+#[test]
+fn the_tool_of_a_trim_does_not_take_the_place_of_an_unclosed_target_group() {
+    for (unclosed, first) in [(100, false), (120, true)] {
+        let scope = with_unclosed(
+            scope(DesignFeatureKind::SurfaceTrim),
+            &[100, 101, 110, 111, 120],
+            &[unclosed],
+        );
+        let stated = Document::new([scope])
+            .groups([group(2, 110, &[111], BODIES)])
+            .stated();
+        let FeatureOperation::Split(split) = &stated.operation else {
+            panic!("expected a split")
+        };
+        let SplitMode::ByTools {
+            targets: Some(targets),
+            tools: SplitTool::Geometry { tools, .. },
+            ..
+        } = &split.mode
+        else {
+            panic!("expected a split by geometry")
+        };
+        assert_eq!(matches!(targets.picks, Picks::Unread), !first);
+        assert_eq!(matches!(tools.picks, Picks::Unread), first);
+        assert_eq!(names(if first { targets } else { tools }), [111]);
+        assert!(stated.marked);
+    }
+}
+
 #[test]
 fn a_trim_removes_the_numbered_pieces_of_its_target() {
-    let stated = trimmed(Some(cells(&[1, 3], 4)));
+    let stated = trimmed(Some(cells(&[(1, Some(4)), (3, Some(4))])));
     assert!(stated.noted(F3dLossCode::FeatureTrimMemberTypeAssumed));
     assert!(stated.complete());
     let FeatureOperation::Split(split) = &stated.operation else {
@@ -788,30 +1028,49 @@ fn a_trim_removes_the_numbered_pieces_of_its_target() {
     };
     assert_eq!(names(targets), [101]);
     assert_eq!(names(tools), [111]);
-    let removed = picks(remove)
-        .iter()
-        .map(|pick| match &pick.domain {
-            Some(PickDomain::Fragment(fragment)) => (fragment.index, fragment.count),
-            _ => panic!("expected a fragment"),
-        })
-        .collect::<Vec<_>>();
-    assert_eq!(removed, [(0, 4), (2, 4)]);
+    assert_eq!(fragments(remove), [(0, 4), (2, 4)]);
+}
+
+/// A trim of two faces, of two pieces and of three pieces.
+#[test]
+fn a_trim_states_each_removed_piece_with_the_piece_count_of_its_face() {
+    let mut table = cells(&[(2, Some(2)), (1, Some(3)), (3, Some(3))]);
+    for piece in &mut table.removed_pieces[1..] {
+        piece.token = "7".into();
+        piece.partition.as_mut().unwrap().face_slot = 76;
+    }
+    let stated = trimmed(Some(table));
+    assert!(stated.complete());
+    let FeatureOperation::Split(split) = &stated.operation else {
+        panic!("expected a split")
+    };
+    let SplitMode::ByTools {
+        kept: Some(Kept::Pieces {
+            remove: Some(remove),
+            ..
+        }),
+        ..
+    } = &split.mode
+    else {
+        panic!("expected removed pieces")
+    };
+    assert_eq!(fragments(remove), [(1, 2), (0, 3), (2, 3)]);
 }
 
 #[test]
-fn a_trim_marks_pieces_that_its_cell_table_does_not_number() {
+fn a_trim_marks_pieces_without_a_partition_of_their_face() {
     for table in [
         None,
-        Some(cells(&[1, 2], 2)),
-        Some(cells(&[1, 1], 4)),
-        Some(cells(&[5], 4)),
+        Some(cells(&[])),
+        Some(cells(&[(1, None)])),
+        Some(cells(&[(1, Some(2)), (1, None)])),
     ] {
         let stated = trimmed(table);
         assert!(stated.lost("the removed pieces") && stated.marked);
     }
 }
 
-fn outlined(mode_word: u32, body_ordinal: u32) -> Stated {
+fn outlined(mode_word: u32, planar_cut: bool, body_ordinal: u32) -> Stated {
     let mut split = referring(
         scope(DesignFeatureKind::SilhouetteSplit),
         &[120, 121, 100, 101],
@@ -819,10 +1078,13 @@ fn outlined(mode_word: u32, body_ordinal: u32) -> Stated {
     if let DesignScopePayloadMut::SilhouetteSplit(stored) = split.payload_mut() {
         *stored = Some(DesignSilhouetteSplit {
             mode_word,
+            planar_cut,
             carrier: Some(DesignSilhouetteDirection {
                 position: [FiniteReal::ZERO; 3],
                 direction: [0.0, 0.0, 2.0].map(real),
                 reference_type: 7,
+                frame: DesignDirectionFrame::Owner,
+                selection: None,
             }),
         });
     }
@@ -836,23 +1098,33 @@ fn outlined(mode_word: u32, body_ordinal: u32) -> Stated {
 /// selector and whose `resolved` is the stored vector, and no method.
 #[test]
 fn a_silhouette_split_is_a_split_along_its_direction() {
-    for (word, kept) in [
+    for (word, planar_cut, kept) in [
         (
             0,
+            false,
             Kept::All {
                 form: Some(PieceForm::Faces),
             },
         ),
         (
             1,
+            true,
             Kept::Native(NonBlankString::new("f3d:silhouette_split_shelled_body").unwrap()),
         ),
         (
             2,
+            true,
+            Kept::All {
+                form: Some(PieceForm::Bodies),
+            },
+        ),
+        (
+            2,
+            false,
             Kept::Native(NonBlankString::new("f3d:silhouette_split_solid_body").unwrap()),
         ),
     ] {
-        let stated = outlined(word, 2);
+        let stated = outlined(word, planar_cut, 2);
         assert!(stated.complete());
         let FeatureOperation::Split(split) = &stated.operation else {
             panic!("expected a split")
@@ -886,9 +1158,9 @@ fn a_silhouette_split_is_a_split_along_its_direction() {
 
 #[test]
 fn a_silhouette_split_does_not_state_another_mode_or_another_body_group() {
-    let stated = outlined(3, 2);
+    let stated = outlined(3, false, 2);
     assert!(stated.lost("the result mode") && stated.marked);
-    assert!(outlined(0, 1).lost("the split body"));
+    assert!(outlined(0, false, 1).lost("the split body"));
 }
 
 #[test]

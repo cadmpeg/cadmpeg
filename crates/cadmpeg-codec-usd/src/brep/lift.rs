@@ -13,6 +13,7 @@
 //! as the curve allows.
 
 use cadmpeg_core::convert::f64_from_index;
+use cadmpeg_ir::geometry::nurbs::bezier::{split, HomogeneousBezierSpan};
 use cadmpeg_ir::math::portable::Portable;
 
 use super::convert::{surface_homogeneous, surface_point};
@@ -48,27 +49,10 @@ fn weight_curve(curve: &Nurbs<2>) -> Nurbs<1> {
     }
 }
 
-/// Splits Bernstein coefficients at the middle of their interval.
-fn halves(coefficients: &[f64]) -> (Vec<f64>, Vec<f64>) {
-    let mut work = coefficients.to_vec();
-    let mut left = Vec::with_capacity(work.len());
-    let mut right = Vec::with_capacity(work.len());
-    while let Some(first) = work.first() {
-        left.push(*first);
-        right.push(*work.last().unwrap_or(first));
-        work = work
-            .windows(2)
-            .map(|pair| 0.5 * (pair[0] + pair[1]))
-            .collect();
-    }
-    right.reverse();
-    (left, right)
-}
-
 /// Pushes to `out` the parameters in `[low, high]` where the polynomial of
 /// Bernstein coefficients `coefficients` vanishes or changes sign.
-fn sign_changes(coefficients: &[f64], low: f64, high: f64, depth: usize, out: &mut Vec<f64>) {
-    let (Some(first), Some(last)) = (coefficients.first(), coefficients.last()) else {
+fn sign_changes(coefficients: &[[f64; 1]], low: f64, high: f64, depth: usize, out: &mut Vec<f64>) {
+    let (Some([first]), Some([last])) = (coefficients.first(), coefficients.last()) else {
         return;
     };
     if *first == 0.0 {
@@ -77,7 +61,7 @@ fn sign_changes(coefficients: &[f64], low: f64, high: f64, depth: usize, out: &m
     if *last == 0.0 {
         out.push(high);
     }
-    let signed = || coefficients.iter().filter(|value| **value != 0.0);
+    let signed = || coefficients.iter().flatten().filter(|value| **value != 0.0);
     if signed().all(|value| *value > 0.0) || signed().all(|value| *value < 0.0) {
         return;
     }
@@ -86,7 +70,7 @@ fn sign_changes(coefficients: &[f64], low: f64, high: f64, depth: usize, out: &m
         out.push(middle);
         return;
     }
-    let (left, right) = halves(coefficients);
+    let [left, right] = split(coefficients, 0.5);
     sign_changes(&left, low, middle, depth - 1, out);
     sign_changes(&right, middle, high, depth - 1, out);
 }
@@ -112,32 +96,25 @@ fn breaks(
     curve: &Nurbs<2>,
     [start, end]: [f64; 2],
 ) -> Option<Vec<f64>> {
-    let mut values = vec![start, end];
-    values.extend(
-        curve
-            .knots
-            .iter()
-            .copied()
-            .filter(|knot| start < *knot && *knot < end),
-    );
-    let mut spans: Vec<f64> = values.clone();
-    spans.sort_by(f64::total_cmp);
-    spans.dedup();
+    let spans = curve.bezier_spans(start, end)?;
+    let mut values = vec![start];
+    values.extend(spans.iter().map(|span| span.domain[1]));
     let lines = [
         interior_knots(&surface.u_knots, surface.u_order, surface.u_count),
         interior_knots(&surface.v_knots, surface.v_order, surface.v_count),
     ];
-    for pair in spans.windows(2) {
-        let bezier = curve.segment(pair[0], pair[1])?;
+    for HomogeneousBezierSpan {
+        domain: [from, to],
+        controls,
+    } in &spans
+    {
         for (axis, knots) in lines.iter().enumerate() {
             for knot in knots {
-                let coefficients: Vec<f64> = bezier
-                    .points
+                let coefficients: Vec<[f64; 1]> = controls
                     .iter()
-                    .zip(&bezier.weights)
-                    .map(|(point, weight)| weight * (point[axis] - knot))
+                    .map(|row| [row[3] * (row[axis] / row[3] - knot)])
                     .collect();
-                sign_changes(&coefficients, pair[0], pair[1], CROSSING_DEPTH, &mut values);
+                sign_changes(&coefficients, *from, *to, CROSSING_DEPTH, &mut values);
                 if values.len() > MAX_PIECES {
                     return None;
                 }

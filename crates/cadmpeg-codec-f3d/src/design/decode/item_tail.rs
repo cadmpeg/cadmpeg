@@ -4,13 +4,20 @@
 
 use std::collections::HashMap;
 
-use cadmpeg_core::decode::u64_from_index;
+use cadmpeg_core::decode::{u64_from_index, View};
 
-use crate::bytes::{take_reference, Reference};
+use crate::bytes::{lp_utf16_bounded_view_no_control, take_reference, Reference};
+use crate::design::decode::parameters::PARAMETER_OWNER_TYPE_GUID;
+use crate::design::decode::scopes::parameter_scope::tail_label;
+use crate::layout::named_parameter_scope_tail as tail;
 use crate::metastream::{primary_record_frames, MetaStream};
 use crate::records::body_ownership::roster::OWNER_GUID;
 use crate::records::entity_header::{DesignFeatureTimeline, DesignTimelineItemTail};
+use crate::records::feature::derived_base::CONTEXT_TYPE_GUID;
 use crate::records::feature::scope::DesignScopeTailFlags;
+
+mod paste;
+mod pin;
 
 const RESULTS_TYPE_GUID: &str = "B7F34D7B-DAC4-41A5-B67D-D672537C3BFA";
 const COMPANION_TYPE_GUID: &str = "5FBE538E-139B-46D4-BCAF-CC796D1E1F78";
@@ -18,6 +25,12 @@ const TIMESTAMPS_TYPE_GUID: &str = "6CCF41D5-40BE-48ED-A834-18F3EAED6C57";
 const LOCAL_REFERENCE_LEN: usize = 11;
 /// The preceding history state, the evaluation epoch and the duration.
 const ONE_EPOCH: usize = 4 + 4 + 8;
+/// The history-state identity between the ordered reference table and the kind.
+const STATE_LEN: usize = 4;
+/// The kind of the context of a derive.
+const CONTEXT_KIND: &str = "DerivedContext";
+/// The most code units of a kind.
+const KIND_UNITS: usize = 256;
 /// `ONE_EPOCH` and the second evaluation epoch.
 const TWO_EPOCHS: usize = ONE_EPOCH + 4;
 
@@ -84,17 +97,87 @@ impl<'a> ItemTails<'a> {
             .items()
             .iter()
             .filter_map(|item| {
+                let (flags, preceding) = self.flags(item.value)?;
                 Some(DesignTimelineItemTail {
                     record_index: item.value,
-                    flags: self.flags(item.value)?,
+                    flags,
+                    parameter_owner_record_indices: self.parameter_owners(item.value),
+                    unlinked_derive: self.registers(item.value, CONTEXT_TYPE_GUID)
+                        && View::u32_le_at(self.bytes, preceding) == Some(u32::MAX)
+                        && self.context_links_nothing(item.value, flags.state_offset),
                 })
             })
             .collect()
     }
 
-    /// The state of the only tail form that fits the end of the record. A
-    /// record that fits two forms states nothing.
-    fn flags(&self, item: u64) -> Option<DesignScopeTailFlags> {
+    /// Whether the associated-reference list before the state bytes at
+    /// `state` of the derive context `item` is empty: a null history-state
+    /// identity, the kind, the ordinal, the zero word, the label, and a zero
+    /// count.
+    fn context_links_nothing(&self, item: u64, state: u64) -> bool {
+        let Some(&(start, _)) = self.frames.get(&item) else {
+            return false;
+        };
+        let Some(count) = usize::try_from(state)
+            .ok()
+            .and_then(|state| state.checked_sub(tail::STATE_BYTES - tail::ASSOCIATED_COUNT))
+        else {
+            return false;
+        };
+        View::u32_le_at(self.bytes, count) == Some(0)
+            && (start..count)
+                .filter(|at| View::u32_le_at(self.bytes, *at) == Some(u32::MAX))
+                .filter_map(|at| {
+                    let kind = at.checked_add(STATE_LEN)?;
+                    lp_utf16_bounded_view_no_control(self.bytes, kind, 1..=KIND_UNITS)
+                })
+                .any(|(kind, kind_end)| {
+                    kind.chars().eq(CONTEXT_KIND.chars()) && self.count_at(kind_end) == Some(count)
+                })
+    }
+
+    /// The offset of the associated count in the tail after the kind that
+    /// ends at `kind_end`.
+    fn count_at(&self, kind_end: usize) -> Option<usize> {
+        if let Some((_, label_end)) = tail_label(self.bytes, kind_end) {
+            return kind_end.checked_add(label_end);
+        }
+        let word = |field: usize| View::u32_le_at(self.bytes, kind_end.checked_add(field)?);
+        (word(0)? != 0 && word(tail::ZERO_WORD)? == 0 && word(tail::LABEL_LENGTH)? == 0)
+            .then(|| kind_end.checked_add(tail::ASSOCIATED_COUNT))?
+    }
+
+    /// The parameter owners that the ordered reference table of `item` names:
+    /// a u32 count and that many references, before a history-state identity
+    /// and an LP-UTF16 kind. A record with several tables that name an owner
+    /// states none.
+    fn parameter_owners(&self, item: u64) -> Vec<u64> {
+        let Some(record) = self
+            .frames
+            .get(&item)
+            .and_then(|(start, end)| self.bytes.get(*start..*end))
+        else {
+            return Vec::new();
+        };
+        let mut tables = (0..record.len())
+            .filter_map(|at| reference_table(record, at))
+            .map(|table| {
+                table
+                    .into_iter()
+                    .filter(|target| self.registers(*target, PARAMETER_OWNER_TYPE_GUID))
+                    .collect::<Vec<_>>()
+            })
+            .filter(|owners| !owners.is_empty());
+        match (tables.next(), tables.next()) {
+            (Some(owners), None) => owners,
+            _ => Vec::new(),
+        }
+    }
+
+    /// The state of the only tail form that fits the end of the record, and
+    /// the offset of its preceding history-state identity. A record that fits
+    /// two forms states nothing.
+    fn flags(&self, item: u64) -> Option<(DesignScopeTailFlags, usize)> {
         let (start, end) = *self.frames.get(&item)?;
         let mut state = None;
         for slot in [1, LOCAL_REFERENCE_LEN] {
@@ -142,14 +225,15 @@ impl<'a> ItemTails<'a> {
     }
 
     /// The state of a tail of `form` with its companion reference at
-    /// `companion` and its no-result flag at `lanes`.
+    /// `companion` and its no-result flag at `lanes`, and the offset of its
+    /// preceding history-state identity.
     fn state(
         &self,
         start: usize,
         lanes: usize,
         companion: usize,
         form: ResultsForm,
-    ) -> Option<DesignScopeTailFlags> {
+    ) -> Option<(DesignScopeTailFlags, usize)> {
         let preceding = companion.checked_sub(form.preceding_to_companion)?;
         let slot = preceding.checked_sub(form.slot)?;
         match form.slot {
@@ -170,7 +254,7 @@ impl<'a> ItemTails<'a> {
         if !no_result && stored != [0; 3] {
             return None;
         }
-        Some(DesignScopeTailFlags {
+        let flags = DesignScopeTailFlags {
             suppression: [stored[0] != 0, stored[1] != 0],
             unevaluated: stored[2] != 0,
             wide_state: stored
@@ -182,7 +266,8 @@ impl<'a> ItemTails<'a> {
             rolled_back: bit(lanes + 1)?,
             no_result_offset: u64_from_index(lanes),
             envelope_offset: None,
-        })
+        };
+        Some((flags, preceding))
     }
 
     /// Whether an eleven-byte local reference at `at` names a record of type
@@ -190,14 +275,33 @@ impl<'a> ItemTails<'a> {
     fn names(&self, mut at: usize, type_guid: &str) -> Option<()> {
         let end = at.checked_add(LOCAL_REFERENCE_LEN)?;
         let target = take_reference(self.bytes, &mut at)?.into_local()?.0;
-        (at == end
-            && self
-                .types
-                .get(&target)?
-                .iter()
-                .any(|registered| registered.eq_ignore_ascii_case(type_guid)))
-        .then_some(())
+        (at == end && self.registers(target, type_guid)).then_some(())
     }
+
+    /// Whether the type table registers `record` with `type_guid`.
+    fn registers(&self, record: u64, type_guid: &str) -> bool {
+        self.types.get(&record).is_some_and(|registered| {
+            registered
+                .iter()
+                .any(|registered| registered.eq_ignore_ascii_case(type_guid))
+        })
+    }
+}
+
+/// The local references of the ordered reference table whose count is at
+/// `at`: a u32 count, that many references, a history-state identity, and an
+/// LP-UTF16 kind.
+fn reference_table(record: &[u8], at: usize) -> Option<Vec<u64>> {
+    let count = usize::try_from(View::u32_le_at(record, at)?).ok()?;
+    let mut cursor = at.checked_add(4)?;
+    let room = record.len().checked_sub(cursor)?;
+    (count != 0 && count <= room / LOCAL_REFERENCE_LEN).then_some(())?;
+    let mut targets = Vec::new();
+    for _ in 0..count {
+        targets.push(take_reference(record, &mut cursor)?.into_local()?.0);
+    }
+    lp_utf16_bounded_view_no_control(record, cursor.checked_add(STATE_LEN)?, 1..=KIND_UNITS)?;
+    Some(targets)
 }
 
 #[cfg(test)]

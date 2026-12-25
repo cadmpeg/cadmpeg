@@ -397,43 +397,31 @@ fn marker_block(r: &mut Reader<'_>) -> Res<()> {
 }
 
 /// A `moVisualProperties_c` body (written in place or as the object).
-/// The end of a Unicode `CString` at `at` with a one-byte length.
-pub(crate) fn cstring_end(r: &Reader<'_>, at: usize) -> Res<Option<usize>> {
-    if !r.eq(at, &[0xff, 0xfe, 0xff]) || at + 4 > r.len() {
-        return Ok(None);
-    }
-    let n = r.byte(at + 3)?;
-    Ok((n != 0xff).then_some(at + 4 + 2 * usize::from(n)))
-}
-
 /// Whether a visual-properties tail with its second u32 starts at `at`: a
 /// `CString`, two u32, a `CString`, two u32, a `CString` and 20 bytes, then
 /// an object from the version that adds the closing u32.
-fn visual_tail_at(r: &Reader<'_>, at: usize, v: u32) -> Res<bool> {
+fn visual_tail_at(r: &Reader<'_>, at: usize, v: u32) -> bool {
     let mut q = at;
     for words in [2_usize, 2, 0] {
-        let Some(end) = cstring_end(r, q)? else {
-            return Ok(false);
+        let Some(end) = r.cstring_end(q) else {
+            return false;
         };
         q = end + 4 * words;
     }
-    Ok(v < VISUAL_TAIL_SINCE || super::feature::objat(r, q + VISUAL_TAIL_BYTES))
+    v < VISUAL_TAIL_SINCE || super::feature::objat(r, q + VISUAL_TAIL_BYTES)
 }
 
 /// The end of an extended visual-properties block at `at` that stops after
 /// its five `CString` values and four bytes, where the next object follows.
-fn short_visual_tail_end(r: &Reader<'_>, at: usize) -> Res<Option<usize>> {
+fn short_visual_tail_end(r: &Reader<'_>, at: usize) -> Option<usize> {
     let mut q = at;
     for _ in 0..5 {
-        let Some(end) = cstring_end(r, q)? else {
-            return Ok(None);
-        };
-        q = end;
+        q = r.cstring_end(q)?;
     }
     if super::feature::objat(r, q + 4) {
-        return Ok(Some(q + 4));
+        return Some(q + 4);
     }
-    Ok(fold_identities_after(r, q + 4))
+    fold_identities_after(r, q + 4)
 }
 
 /// The most zero bytes between a fold's visual properties and the fold's identity list.
@@ -508,7 +496,7 @@ pub(crate) fn visual_body(r: &mut Reader<'_>) -> Res<V> {
         r.skip(12);
         r.cstring()?;
         r.skip(76);
-        if visual_tail_at(r, r.p, v)? {
+        if visual_tail_at(r, r.p, v) {
             visual_tail(r, true)?;
             return Ok(V::map([
                 ("colour", V::from(colour)),
@@ -542,7 +530,7 @@ pub(crate) fn visual_body(r: &mut Reader<'_>) -> Res<V> {
     r.skip(20);
     if v >= VISUAL_TAIL_SINCE && r.u32()? != 0 {
         r.skip(192);
-        if let Some(end) = short_visual_tail_end(r, r.p)? {
+        if let Some(end) = short_visual_tail_end(r, r.p) {
             r.p = end;
             return Ok(V::map([
                 ("colour", V::from(colour)),
@@ -621,10 +609,11 @@ pub(crate) fn part_component(r: &mut Reader<'_>) -> Res<V> {
     r.u8()?;
     let n = count(r, "face appearance")?;
     for left in (0..n).rev() {
-        let saved = r.snapshot();
-        let padded = appearance(r, false).and_then(|()| appearance_follows(r, left));
+        let padded = r.attempt(|r| {
+            appearance(r, false)?;
+            appearance_follows(r, left)
+        })?;
         if padded.is_err() {
-            r.restore(saved);
             appearance(r, true)?;
         }
     }
@@ -654,20 +643,17 @@ fn appearance(r: &mut Reader<'_>, unpadded: bool) -> Res<()> {
 /// next entry's flag and its visual-properties body or non-null face pointer,
 /// or the list's closing u32 `0` and zero byte.
 fn appearance_follows(r: &mut Reader<'_>, left: u32) -> Res<()> {
-    let saved = r.snapshot();
-    let follows = if left == 0 {
-        r.expect_zeros(5, "part component u32 0 and zero byte")
-    } else {
-        match r.u32() {
-            Ok(0) if r.pu16(r.p)? != 0 => Ok(()),
-            Ok(0) => Err(bad("face appearance: null face")),
-            Ok(1) => visual_body(r).map(|_| ()),
-            Ok(_) => Err(bad("face appearance flag")),
-            Err(stop) => Err(stop),
+    r.look_ahead(|r| {
+        if left == 0 {
+            return r.expect_zeros(5, "part component u32 0 and zero byte");
         }
-    };
-    r.restore(saved);
-    follows
+        match r.u32()? {
+            0 if r.pu16(r.p)? != 0 => Ok(()),
+            0 => Err(bad("face appearance: null face")),
+            1 => visual_body(r).map(|_| ()),
+            _ => Err(bad("face appearance flag")),
+        }
+    })
 }
 
 /// `gcCurvatureObject_c`: five f64 and a FILETIME.
@@ -805,16 +791,19 @@ pub(crate) fn relmgr(r: &mut Reader<'_>) -> Res<V> {
                 || (class.ends_with("Parameter_c") && parameter_header_at(r, at + 2))
         });
         if declared || unit {
-            let saved = r.snapshot();
-            let outer = std::mem::replace(&mut r.st.part.settings, true);
-            let read = r.ptr(None);
-            r.st.part.settings = outer;
-            if read.is_ok() && r.p <= end {
+            let read = r.attempt(|r| {
+                let outer = std::mem::replace(&mut r.st.part.settings, true);
+                r.ptr(None)?;
+                r.st.part.settings = outer;
+                if r.p > end {
+                    return Err(bad("settings object past the end of its block"));
+                }
+                Ok(())
+            })?;
+            if read.is_ok() {
                 objects += 1;
                 continue;
             }
-            r.restore(saved);
-            r.p = at;
         }
         r.p = at + 1;
     }
@@ -851,7 +840,7 @@ fn in_place_name_end(r: &Reader<'_>, at: usize) -> Option<usize> {
     } else {
         return None;
     };
-    cstring_end(r, name).ok().flatten()
+    r.cstring_end(name)
 }
 
 /// The most zero bytes after a stored form-tool part before its configuration name.

@@ -75,39 +75,8 @@ not charged.
 ### 1.4 Document properties
 
 The streams `\x05SummaryInformation` and `\x05DocumentSummaryInformation` each
-hold one OLE property-set stream. The fields are little-endian. The stream
-starts with a 28-byte header:
-
-| Offset | Size | Field | Meaning |
-|---|---|---|---|
-| 0 | 2 | `byte_order` | `FFFE`. |
-| 2 | 2 | `version` | |
-| 4 | 4 | `system_identifier` | |
-| 8 | 16 | `clsid` | |
-| 24 | 4 | `section_count` | The number of section entries after the header. |
-
-Each section entry is 20 bytes: the 16-byte format identifier (FMTID) of the
-section, then the `u32` offset of the section from the start of the stream. A
-section starts with an 8-byte header: its `u32` byte size and its `u32`
-property count. One 8-byte property entry follows for each property: the `u32`
-property identifier, then the `u32` offset of the value from the start of the
-section. A value starts with a 4-byte header: its `u16` type and two padding
-bytes. The value follows the header:
-
-| Type | Name | Value |
-|---|---|---|
-| `0x0002` | `VT_I2` | `i16`. |
-| `0x0013` | `VT_UI4` | `u32`. |
-| `0x001f` | `VT_LPWSTR` | A `u32` count of UTF-16LE code units, the terminating NUL included, then the code units. |
-| `0x0040` | `VT_FILETIME` | `u64`, stored as two `u32` words, low word first. |
-
-Property `1` is the code page of the section, a `VT_I2`. Under code page
-`1200`, the dictionary names are UTF-16LE. Property `0` is the dictionary of
-the section: a `u32` entry count, then one entry for each
-named property. A dictionary entry starts with an 8-byte prefix: the `u32`
-property identifier and the `u32` name length in code units, the terminating
-NUL included. The UTF-16LE name follows, padded with zero bytes to a multiple
-of four bytes.
+hold one property-set stream (see [OLE property sets](property_set.md)).
+`FMTID` is the format identifier of a section.
 
 The decoder states these properties as source attributes:
 
@@ -233,7 +202,14 @@ version, for example `: TRANSMIT FILE created by modeller version 3401176`. The
 schema token has the form `SCH_<modeller>_<schema>_<base>`, for example
 `SCH_3401176_34101_13006`. Lengths are metres.
 
-The bodies of the transmit transfer by the rules of [`parasolid.md`](parasolid.md). Their neutral boundary is then completed as that of a SolidWorks partition ([`sldprt.md`](sldprt.md) §6, §7): a complete cylindrical or spherical face receives its derived seam, a coedge whose face and edge carriers determine a parameter-space curve receives it, and a coedge that holds the pcurve of its FIN keeps only that pcurve. A vertexless ring EDGE also follows the partner rule of [`sldprt.md`](sldprt.md) §6.
+The bodies of the transmit transfer by the rules of [`parasolid.md`](parasolid.md). Their neutral boundary is then completed as that of a SolidWorks partition ([`sldprt.md`](sldprt.md) §6, §7): a complete cylindrical, conical or spherical face receives its derived seam, a coedge whose face and edge carriers determine a parameter-space curve receives it, and a coedge that holds the pcurve of its FIN keeps only that pcurve. A vertexless ring EDGE also follows the partner rule of [`sldprt.md`](sldprt.md) §6.
+
+The attributes of the bodies, faces, loops, edges, and vertices of the transmit
+transfer as source attributes. The system colour attribute
+([`parasolid.md`](parasolid.md) §10) states the colour of its FACE, and the
+attribute `SDL/TYSA_NAME` states the name of its BODY or FACE. An attribute record
+or field that does not resolve reports
+`ironcad/metadata.attribute-unresolved`.
 
 ### 3.2 ACIS kernel bytes
 
@@ -312,6 +288,14 @@ unset property. Type `3` is an i32. Type `0` holds no value. The properties incl
 `SizeboxHeight`, `SizeboxLength`, `SizeboxWidth`, `StartTaper`, `EndTaper`,
 and `ModelGUID`. Values are SI: lengths are metres, masses are kilograms, and
 `MassDensity` is kilograms per cubic metre.
+
+The decoder states the texts `PartName`, `Part Number`, `Description`, and
+`Title` as the label, the part number, the description, and the title of the
+product definition, and a positive `PartMass` and a positive `MassDensity` in its
+mass record. Every other set property is a source attribute of the definition
+with the stored number or text. When a property set repeats a name, the first
+value is that of the field or the mass record, and each other value is an
+attribute.
 
 The `ModelGUID` value is a brace-enclosed GUID string. The record matrix
 follows the end of that string and a flag byte `1`. In a class `0x3de1004a`
@@ -414,7 +398,7 @@ The decoder gives up a part (CADIR §3.3) in these cases:
 | `kernel-record` | The kernel bytes of an ACIS result record whose save stream does not frame. | `record.unreadable` |
 | `kernel-record` | The kernel bytes of an ACIS record whose header does not read, of a result record whose framed ACIS records or Parasolid transmit the decode does not read, or of a result record whose identities do not move into its record namespace. | `record.undecoded` |
 
-Container depth and inspect check stream extents and hash the accessible bytes directly. A joined copy is made for a fragmented stream whose contents the scene reader uses.
+Container depth and inspect check stream extents and hash the accessible bytes of a stream that they give up. A joined copy is made for a fragmented stream whose contents the scene reader uses.
 
 The digest is bounded by the declared stream length. A chain that reaches
 no available sector gives the empty digest. A session-wide resource refusal

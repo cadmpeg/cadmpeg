@@ -230,6 +230,7 @@ pub(super) fn thicken(
                     ThickenSide::Reverse => WallSide::Inside,
                 }),
             }),
+            join: None,
             boolean: None,
             native_options,
             source_settings: NativeOptions::new(),
@@ -248,7 +249,8 @@ pub(super) fn shell(
 ) -> Projected {
     let selection = selections::faces(removed, holder, stated);
     Projected {
-        partial: matches!(removed, Faces::Unread | Faces::Native(_))
+        partial: *removed == Faces::Unread
+            || removed.is_native()
             || thickness.is_none()
             || side.is_none(),
         operation: FeatureOperation::Shell(Box::new(

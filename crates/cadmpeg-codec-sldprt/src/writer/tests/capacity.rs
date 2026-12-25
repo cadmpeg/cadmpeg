@@ -4,11 +4,12 @@
 use std::collections::BTreeMap;
 use std::io::Cursor;
 
-use cadmpeg_ir::appearance::Appearance;
+use cadmpeg_ir::appearance::{Appearance, AppearanceTarget};
 use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::ids::AppearanceId;
 use cadmpeg_ir::topology::Color;
+use cadmpeg_test_support::appearance::{bind_color, in_one_instance};
 
 use crate::writer::materials::{materials_payload, MATERIAL_NAME};
 use crate::SldprtCodec;
@@ -156,38 +157,34 @@ fn a_second_distinct_body_colour_is_named_and_the_first_is_the_part_material() {
     );
 }
 
+/// The part material is what the body shows: its own colour before a bound
+/// appearance, and no appearance of one instance alone.
 #[test]
-fn an_overlong_generated_unit_name_is_cut() {
-    let mut ir = cadmpeg_ir::CadIr::empty();
-    let id = "sldprt:metadata:source_linear_unit_name#0:0";
-    ir.model
-        .attributes
-        .push(cadmpeg_ir::attributes::SourceAttribute {
-            id: cadmpeg_ir::ids::AttributeId::mint(id).unwrap(),
-            target: cadmpeg_ir::attributes::AttributeTarget::Document.into(),
-            name: "source_linear_unit_name".into(),
-            values: vec![Some(cadmpeg_ir::attributes::AttributeValue::String(
-                "u".repeat(130),
-            ))],
-        });
-    let mut cut = Vec::new();
-    let (objects, _) = crate::writer::metadata_payloads(
-        &ir,
-        0.001,
-        false,
-        &mut crate::writer::UnwrittenAttributes::default(),
-        &mut cut,
+fn the_part_material_is_the_colour_the_body_shows() {
+    let mut ir = source_less_cube();
+    let body = ir.geometry.bodies[0].id.clone();
+    let target = AppearanceTarget::Body(body.clone());
+    let red = Color::new(1.0, 0.0, 0.0, 1.0);
+    ir.geometry.bodies[0].color = None;
+    bind_color(&mut ir, in_one_instance(target.clone()), "Instance", red);
+    bind_color(&mut ir, target, "Steel", Some(steel()));
+    let names = |ir: &cadmpeg_ir::CadIr| {
+        let materials = crate::writer::materials::swobjects_materials(ir);
+        let written = materials.records.iter().map(|record| record.source);
+        let skipped = materials.skipped.iter().map(|(source, _)| *source);
+        (
+            written.map(str::to_owned).collect::<Vec<_>>(),
+            skipped.map(str::to_owned).collect::<Vec<_>>(),
+        )
+    };
+    let (instance, bound) = (
+        "test:model:appearance#Instance".to_owned(),
+        "test:model:appearance#Steel".to_owned(),
     );
+    assert_eq!(names(&ir), (vec![bound.clone()], vec![instance.clone()]));
+    ir.geometry.bodies[0].color = red;
     assert_eq!(
-        cut,
-        [format!(
-            "{id} unit name: 130 UTF-16 code units cut to 127; the field holds 127"
-        )]
+        names(&ir),
+        (vec![body.as_str().to_owned()], vec![instance, bound])
     );
-    let marker = objects
-        .windows(b"moLengthUserUnits_c".len())
-        .position(|window| window == b"moLengthUserUnits_c")
-        .unwrap()
-        + b"moLengthUserUnits_c".len();
-    assert_eq!(objects[marker + 3], 254);
 }

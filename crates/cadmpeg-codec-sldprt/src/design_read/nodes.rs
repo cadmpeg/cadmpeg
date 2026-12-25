@@ -14,8 +14,7 @@ use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::{FinitePoint3, OrthogonalPlaneFrame};
 
 use crate::classification::{classify, FeatureClass};
-use crate::history::classify::{principal_plane_in_history, HistoryMetadata, HistoryRoles};
-use crate::history::literals::parse_vector3;
+use crate::history::classify::{HistoryMetadata, HistoryRoles, PrincipalPlanes};
 use crate::history::project::{
     neutral_feature_id,
     pattern::{pattern_form, NativePatternClass},
@@ -23,9 +22,9 @@ use crate::history::project::{
     sketch::sketch_block_placement,
     source_lookup_key, unique_source_bindings,
 };
-use crate::records::{Feature, FeatureHistory, FeatureInputLane, FeatureSource};
+use crate::records::{Feature, FeatureHistory, FeatureInputLane};
 use crate::resolved_features::component_paths::{adjacent_extrusion_profiles, sketch_block_hosts};
-use crate::resolved_features::datums::{Datums, OffsetReference};
+use crate::resolved_features::datums::{Datums, OffsetReference, Plane as DatumPlane};
 use crate::resolved_features::terminations::sweep_reference_paths;
 
 /// A history record that states a feature.
@@ -162,11 +161,6 @@ pub(crate) fn read(
         for feature in &history.features {
             ids.insert(feature.id.clone(), neutral_feature_id(&feature.id)?);
         }
-        let by_source = history
-            .features
-            .iter()
-            .filter_map(|feature| Some((feature.source_id?, feature)))
-            .collect();
         let metadata = HistoryMetadata::new(&history.features);
         let lookup = Lookup {
             roles: HistoryRoles::new(&history.features),
@@ -175,7 +169,7 @@ pub(crate) fn read(
             lanes,
             natives,
             ids,
-            by_source,
+            principal_planes: PrincipalPlanes::new(&history.features),
         };
         for feature in &history.features {
             if metadata.contains(feature) {
@@ -225,7 +219,7 @@ struct Lookup<'a> {
     lanes: &'a [FeatureInputLane],
     natives: HashMap<String, &'a str>,
     ids: HashMap<String, FeatureId>,
-    by_source: HashMap<FeatureSource, &'a Feature>,
+    principal_planes: PrincipalPlanes<'a>,
 }
 
 impl Lookup<'_> {
@@ -318,24 +312,13 @@ impl Lookup<'_> {
                 Some(OffsetReference::Face(_)) => Some(PlaneReference::Face),
                 None => None,
             };
-            let property = |name: &str| {
-                feature
-                    .properties
-                    .get(name)
-                    .and_then(|value| parse_vector3(value))
-            };
             return Ok(Some(Plane::Offset {
                 reference,
                 distance: offset.distance,
-                stored: object
-                    .and_then(|object| object.frame)
-                    .map(|(_, normal, u_axis)| (normal, u_axis))
-                    .or_else(|| Some((property("Normal")?, property("UAxis")?))),
+                stored: object.and_then(DatumPlane::axes),
             }));
         }
-        if let Some(plane) =
-            principal_plane_in_history(feature, &self.by_source, &self.history.features)
-        {
+        if let Some(plane) = self.principal_planes.of(feature) {
             return Ok(Some(Plane::Principal(plane)));
         }
         if class != Some(FeatureClass::ReferencePlane) {

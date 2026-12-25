@@ -22,9 +22,10 @@ use cadmpeg_ir::topology::{Edge, Face};
 use cadmpeg_ir::validate::validate_neutral;
 use cadmpeg_ir::Exactness;
 
-use super::{entity_matches_slot, id_names_brep, resolve, resolve_with_head_consumed, Inputs};
+use self::marked_fields::{resolve, resolve_with_head_consumed};
+use super::{entity_matches_slot, id_names_brep, Inputs};
 use crate::design_v11::body::tests::{face_operand_draft, group, scope_at, SCOPE, STREAM};
-use crate::design_v11::exactness::Mark;
+use crate::design_v11::exactness::{Mark, MarkOwner};
 use crate::design_v11::records::Records;
 use crate::loss::F3dLossCode;
 use crate::records::feature::scope::DesignFeatureKind;
@@ -1349,6 +1350,7 @@ mod tail_bodies {
 }
 
 mod loft_sections;
+mod marked_fields;
 mod remove_body_tail;
 mod reverse_normal;
 mod stored_body_identity;
@@ -1356,6 +1358,7 @@ mod unstored;
 
 mod extrude_extents {
     use super::*;
+    use crate::test_support::history::recipe_operand_reference;
     use cadmpeg_ir::design::ops::shared::{Limit, Span};
     use cadmpeg_ir::design::ops::swept::ExtrudeOrigin;
     use cadmpeg_ir::design::selection::Picked;
@@ -1363,14 +1366,28 @@ mod extrude_extents {
     use cadmpeg_test_support::losses::charged_kind;
 
     fn faces(records: &[u32]) -> serde_json::Value {
-        let picks: Vec<_> = records.iter().map(|&record| native(record)).collect();
+        let picks: Vec<_> = records
+            .iter()
+            .map(|&record| {
+                let mut pick = native(record);
+                pick["witness"] = cadmpeg_core::json!({"curves": [], "surface": {
+                    "kind": "plane",
+                    "origin": {"x": 0.0, "y": 0.0, "z": 5.0},
+                    "normal": {"x": 0.0, "y": 0.0, "z": 1.0},
+                    "u_axis": {"x": 1.0, "y": 0.0, "z": 0.0}
+                }});
+                pick
+            })
+            .collect();
         cadmpeg_core::json!({"at": {"kind": "input"}, "picks": {"kind": "named", "value": picks}})
     }
 
     /// Resolve an Extrude whose start face is operand 101, whose span starts
     /// at the body of operand 104 and ends at operands 102 and 103. The state
-    /// before it, when `stored`, holds faces 7, 8 and 9 and body 1.
-    fn extrude(stored: bool) -> (Vec<Picked>, Vec<LossNote>) {
+    /// before it, when `stored`, holds faces 7, 8 and 9 and body 1. The recipe
+    /// of operand 103 has one name with two references. Face 99 carries the
+    /// first one, and the faces `second` carry the second one.
+    fn extrude(stored: bool, second: &[i64]) -> (Vec<Picked>, Vec<LossNote>) {
         let base = feature(
             "f3d:model:feature#extrude-1",
             None,
@@ -1422,11 +1439,14 @@ mod extrude_extents {
         records.design_parameter_scopes.push(scope);
         let mut multiple = face_operand(102, 1, Vec::new());
         multiple.recipe_face_bindings = Some(vec![8, 9]);
-        records.design_face_operands.extend([
-            face_operand(101, 0, vec![7]),
-            multiple,
-            face_operand(103, 2, vec![99]),
-        ]);
+        let mut absent = face_operand(103, 2, vec![99]);
+        absent.recipe_references = vec![
+            recipe_operand_reference(0, "12", 301, &[99]),
+            recipe_operand_reference(0, "12", 310, second),
+        ];
+        records
+            .design_face_operands
+            .extend([face_operand(101, 0, vec![7]), multiple, absent]);
         records
             .design_body_recipe_operands
             .push(body_recipe(104, 3, Some(1)));
@@ -1482,7 +1502,7 @@ mod extrude_extents {
 
     #[test]
     fn start_and_end_picks_bind_the_one_matching_entity_of_the_input_state() {
-        let (picks, losses) = extrude(true);
+        let (picks, losses) = extrude(true, &[99]);
         let resolved: Vec<_> = picks.iter().map(|pick| pick.resolved.clone()).collect();
         assert_eq!(
             resolved,
@@ -1498,6 +1518,7 @@ mod extrude_extents {
             ]
         );
         assert!(picks.iter().all(|pick| pick.native.is_some()));
+        assert!(picks.iter().all(|pick| pick.witness.is_some()));
         assert_eq!(
             unresolved(&losses),
             [
@@ -1508,9 +1529,26 @@ mod extrude_extents {
     }
 
     #[test]
+    fn a_limit_face_outside_the_input_state_without_every_name_states_no_witness() {
+        for second in [Vec::new(), vec![98]] {
+            let (picks, losses) = extrude(true, &second);
+            let witnessed: Vec<_> = picks.iter().map(|pick| pick.witness.is_some()).collect();
+            assert_eq!(witnessed, [true, true, true, false]);
+            assert_eq!(
+                unresolved(&losses)[1..],
+                [
+                    "feature f3d:model:feature#extrude-2: its span end pick 103 keeps its native identity: face slot 99 matches 0 faces of the input state.",
+                    "feature f3d:model:feature#extrude-2: its span end pick 103 states no witness geometry: its face is outside the input state and lacks a name of its recipe.",
+                ]
+            );
+        }
+    }
+
+    #[test]
     fn picks_without_a_stored_input_state_keep_their_native_identity() {
-        let (picks, losses) = extrude(false);
+        let (picks, losses) = extrude(false, &[]);
         assert!(picks.iter().all(|pick| pick.resolved.is_none()));
+        assert!(picks.iter().all(|pick| pick.witness.is_some()));
         let messages = unresolved(&losses);
         assert_eq!(messages.len(), 4);
         assert!(messages
@@ -1661,17 +1699,20 @@ mod extrude_extents {
         let shared_base = super::super::SharedBaseGeometry::new(&shared_ir.geometry);
         let mut shared_marks = Vec::new();
         let mut shared_losses = Vec::new();
-        for scope_def in &scope_defs {
-            super::super::resolve_with_base(
-                &mut shared_ir,
-                &shared_base,
-                &records,
-                scope_def,
-                &inputs,
-                &mut shared_marks,
-                &mut shared_losses,
-            )
-            .unwrap();
+        let head_consumed = BTreeMap::new();
+        let requests: Vec<_> = scope_defs
+            .iter()
+            .map(|scope_definition| super::super::ScopePickRequest {
+                scope_definition,
+                inputs,
+                head_consumed: &head_consumed,
+            })
+            .collect();
+        for picks in
+            super::super::resolve_scopes(&mut shared_ir, Some(&shared_base), &records, &requests)
+                .unwrap()
+        {
+            picks.settle(&mut shared_marks, &mut shared_losses);
         }
 
         assert_eq!(fresh_ir.design, shared_ir.design);
@@ -1907,7 +1948,11 @@ mod body_tail_resolution;
 mod consumed_face_slots;
 mod copied_bodies;
 mod datum_elements;
-mod ordered_feature_paths;
+mod datum_face_blob;
+mod datum_faces;
+mod other_component_limit;
 mod paged_bits;
 mod pattern_edge_source;
 mod sketch_derivation_candidates;
+mod surface_extend_tail;
+mod tangent_chain_set;

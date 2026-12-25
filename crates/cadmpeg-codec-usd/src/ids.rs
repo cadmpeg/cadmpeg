@@ -130,11 +130,17 @@ pub(crate) fn point(definition: &str, ordinal: usize, end: usize) -> PointId {
     )
 }
 
-/// The asset of the image with identity `identity`.
-pub(crate) fn asset(identity: &str) -> cadmpeg_ir::assets::AssetId {
+/// The asset of the image that the stage names `name`: image `ordinal`,
+/// counted from 0, of the images that it names so.
+pub(crate) fn asset(name: &str, ordinal: usize) -> cadmpeg_ir::assets::AssetId {
+    let name = key(name);
     cadmpeg_ir::assets::AssetId::compose(
         &cadmpeg_ir::identity_namespace!("usd", "stage", "asset"),
-        key(identity),
+        if ordinal == 0 {
+            name
+        } else {
+            name.colon(ordinal)
+        },
     )
 }
 

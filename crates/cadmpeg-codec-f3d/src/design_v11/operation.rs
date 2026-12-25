@@ -27,7 +27,7 @@ const ITEM_TYPES: &[(&str, &str, Option<TimelineMarker>)] = &[
         Some(TimelineMarker::ComponentCreation),
     ),
     (
-        "21E03EC1-0E53-406D-A852-6D088D4D1E95",
+        crate::records::entity_header::PIN_TYPE_GUID,
         "Ground",
         Some(TimelineMarker::Grounding),
     ),
@@ -110,6 +110,8 @@ pub(super) fn family(kind: &Kind) -> Family {
         | Kind::Hem
         | Kind::Bend
         | Kind::ConvertToSheetMetal
+        | Kind::Rip
+        | Kind::CornerClosure
         | Kind::Unfold
         | Kind::Refold => OperationFamily::SheetMetal,
         Kind::GenerateFaceGroups | Kind::CombineFaceGroups => OperationFamily::Mesh,

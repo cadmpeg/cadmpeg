@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Native record writers for surfaces, curves, and pcurves.
 
-use cadmpeg_core::convert::{f64_from_index, truncate_f64_to_usize};
-
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::blends::BlendRadiusLaw;
+use cadmpeg_ir::geometry::helix::{HelixSurfaceConstruction, HelixSurfaceProfile};
+use cadmpeg_ir::geometry::nurbs::solved::SplineFormError;
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoleGrid, NurbsPoles3, NurbsSurface};
 use cadmpeg_ir::geometry::pcurve::{
     PcurveGeometry, PcurveInlineForm, PcurveNurbs, PcurveNurbsPoles,
@@ -17,7 +17,9 @@ use cadmpeg_ir::geometry::{
 };
 use cadmpeg_ir::ids::{CurveId, SurfaceId};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::topology::IncreasingParameterInterval;
+use cadmpeg_ir::units::FiniteVector;
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::hash::Hash;
@@ -114,9 +116,7 @@ pub(crate) fn native_procedural_surface(
     Ok(written)
 }
 
-/// The procedural constructions each carrier of one document owns: those its
-/// geometry names, where no other carrier names the same construction. A
-/// carrier id selects the first carrier with that id.
+/// The procedural constructions that each carrier of one document owns.
 pub(crate) struct ProceduralOwners<'a> {
     surfaces: HashMap<&'a SurfaceId, Vec<&'a ProceduralSurface>>,
     curves: HashMap<&'a CurveId, Vec<&'a ProceduralCurve>>,
@@ -125,26 +125,20 @@ pub(crate) struct ProceduralOwners<'a> {
 impl<'a> ProceduralOwners<'a> {
     pub(crate) fn new(target: &'a CadIr) -> Self {
         let geometry = &target.geometry;
+        let surface_owners = geometry.procedural_surface_owners();
+        let curve_owners = geometry.procedural_curve_owners();
         Self {
-            surfaces: owned_constructions(
-                geometry
-                    .surfaces
-                    .iter()
-                    .map(|surface| (&surface.id, surface.geometry.procedural_construction())),
+            surfaces: rows_by_owner(
                 geometry
                     .procedural_surfaces
                     .iter()
-                    .map(|procedural| (&procedural.id, procedural)),
+                    .map(|row| (surface_owners.get(row.id.as_str()), row)),
             ),
-            curves: owned_constructions(
-                geometry
-                    .curves
-                    .iter()
-                    .map(|curve| (&curve.id, curve.geometry.procedural_construction())),
+            curves: rows_by_owner(
                 geometry
                     .procedural_curves
                     .iter()
-                    .map(|procedural| (&procedural.id, procedural)),
+                    .map(|row| (curve_owners.get(row.id.as_str()), row)),
             ),
         }
     }
@@ -160,41 +154,17 @@ impl<'a> ProceduralOwners<'a> {
     }
 }
 
-/// Each carrier's owned construction rows, from the carriers with the
-/// construction each names and the construction rows with their ids.
-fn owned_constructions<'a, Carrier, Construction, Row>(
-    carriers: impl Iterator<Item = (&'a Carrier, Option<&'a Construction>)> + Clone,
-    rows: impl Iterator<Item = (&'a Construction, &'a Row)>,
-) -> HashMap<&'a Carrier, Vec<&'a Row>>
-where
-    Carrier: Eq + Hash + 'a,
-    Construction: Eq + Hash + 'a,
-    Row: 'a,
-{
-    let mut carrier_counts = HashMap::<&Construction, usize>::new();
-    for construction in carriers
-        .clone()
-        .filter_map(|(_, construction)| construction)
-    {
-        *carrier_counts.entry(construction).or_default() += 1;
+/// The rows that each owner holds, in row order.
+fn rows_by_owner<'a, Owner: Eq + Hash, Row>(
+    rows: impl Iterator<Item = (Option<&'a Owner>, &'a Row)>,
+) -> HashMap<&'a Owner, Vec<&'a Row>> {
+    let mut held = HashMap::<_, Vec<_>>::new();
+    for (owner, row) in rows {
+        if let Some(owner) = owner {
+            held.entry(owner).or_default().push(row);
+        }
     }
-    let mut rows_by_construction = HashMap::<&Construction, Vec<&Row>>::new();
-    for (construction, row) in rows {
-        rows_by_construction
-            .entry(construction)
-            .or_default()
-            .push(row);
-    }
-    let mut owned = HashMap::new();
-    for (carrier, construction) in carriers {
-        owned.entry(carrier).or_insert_with(|| {
-            construction
-                .filter(|construction| carrier_counts.get(construction) == Some(&1))
-                .and_then(|construction| rows_by_construction.remove(construction))
-                .unwrap_or_default()
-        });
-    }
-    owned
+    held
 }
 
 /// Emit the four optional record-level U/V bound fields retained on the
@@ -229,6 +199,27 @@ fn native_procedural_surface_definition(
             )));
         }
     };
+    let directrix_interval = match procedural.definition() {
+        ProceduralSurfaceDefinition::Extrusion(extrusion) => {
+            extrusion.parameter_interval().map(FiniteVector::get)
+        }
+        ProceduralSurfaceDefinition::Revolution(revolution) => revolution
+            .parameter_interval()
+            .map(IncreasingParameterInterval::endpoints),
+        _ => None,
+    };
+    let carrier_interval = procedural
+        .directrix_carrier_interval()
+        .map(|interval| interval.map(FiniteReal::get));
+    if directrix_interval
+        .zip(carrier_interval)
+        .is_some_and(|(directrix, carrier)| directrix != carrier)
+    {
+        return Err(CodecError::NotImplemented(
+            "F3D swept surface records cannot encode a surface parameter that differs from the directrix parameter"
+                .into(),
+        ));
+    }
     match procedural.definition() {
         ProceduralSurfaceDefinition::Deformable(definition_payload) => {
             use cadmpeg_ir::geometry::deformable_surfaces::DeformableSurfaceData;
@@ -688,14 +679,16 @@ fn native_procedural_surface_definition(
                     .ok_or_else(|| {
                         CodecError::Malformed("taper reference curve is missing".into())
                     })?;
-                let reference = native_spline_field_curve(
-                    reference.geometry.solved().ok_or_else(|| {
-                        cadmpeg_core::CodecError::NotImplemented(
-                            "carrier has no solved geometry".into(),
-                        )
-                    })?,
-                    native_pcurve_knot_domain(pcurve.as_ref())?,
-                )?;
+                let solved_reference = || -> Result<NurbsCurve, CodecError> {
+                    native_spline_field_curve(
+                        reference.geometry.solved().ok_or_else(|| {
+                            cadmpeg_core::CodecError::NotImplemented(
+                                "carrier has no solved geometry".into(),
+                            )
+                        })?,
+                        native_pcurve_knot_domain(pcurve.as_ref())?,
+                    )
+                };
                 let subtype = match taper {
                     cadmpeg_ir::geometry::procedural_surfaces::TaperSurfaceKind::Standard {} => {
                         "taper_spl_sur"
@@ -735,7 +728,14 @@ fn native_procedural_surface_definition(
                         &support.geometry,
                         &form.support_bounds,
                     )?;
-                    native_nurbs_curve(bytes, &reference)?;
+                    if matches!(
+                        reference.geometry,
+                        CurveGeometry::Procedural { cache: None, .. }
+                    ) {
+                        native_embedded_cacheless_helix(bytes, owners, &reference.id)?;
+                    } else {
+                        native_nurbs_curve(bytes, &solved_reference()?)?;
+                    }
                     for value in form.reference_endpoints {
                         native_optional_f64(bytes, value);
                     }
@@ -754,7 +754,7 @@ fn native_procedural_surface_definition(
                 bytes.push(0x0f);
                 native_ident(bytes, subtype)?;
                 native_embedded_surface(bytes, &support.geometry)?;
-                native_nurbs_curve(bytes, &reference)?;
+                native_nurbs_curve(bytes, &solved_reference()?)?;
                 native_optional_support_pcurve(bytes, &support.geometry, pcurve.as_ref())?;
                 native_f64(bytes, parameter.get());
                 native_nurbs_surface(bytes, solved_cache)?;
@@ -1151,7 +1151,7 @@ fn native_procedural_surface_definition(
                             procedural.id
                         ))
                     })?;
-                let directrix = native_increasing_interval_curve(
+                let directrix = native_restricted_curve(
                     directrix.geometry.solved().ok_or_else(|| {
                         CodecError::NotImplemented(
                             "source-less F3D carrier has no solved geometry".into(),
@@ -2137,9 +2137,13 @@ fn native_cacheless_procedural_surface_definition(
     };
     if let ProceduralSurfaceDefinition::Extrusion(definition_payload) = procedural.definition() {
         let directrix = definition_payload.directrix();
-        let parameter_interval = definition_payload.parameter_interval();
+        let (Some(parameter_interval), Some(native_position)) = (
+            definition_payload.parameter_interval(),
+            definition_payload.native_position(),
+        ) else {
+            return Ok(false);
+        };
         let direction = definition_payload.direction();
-        let native_position = definition_payload.native_position();
         let revision_form = definition_payload
             .revision_form()
             .map(cadmpeg_ir::geometry::revision_forms::RevisionSurfaceForm::to_raw);
@@ -2149,21 +2153,9 @@ fn native_cacheless_procedural_surface_definition(
             procedural,
             crate::writer::generate::native_geometry::ExtrusionSurfaceRecord {
                 directrix,
-                parameter_interval: parameter_interval
-                    .ok_or_else(|| {
-                        CodecError::Malformed(
-                            "source-less F3D extrusion lacks its native interval".into(),
-                        )
-                    })?
-                    .get(),
+                parameter_interval: parameter_interval.get(),
                 direction: direction.get(),
-                native_position: native_position
-                    .ok_or_else(|| {
-                        CodecError::Malformed(
-                            "source-less F3D extrusion lacks its native position".into(),
-                        )
-                    })?
-                    .get(),
+                native_position: native_position.get(),
                 revision_form: revision_form.as_ref(),
                 solved_cache: None,
             },
@@ -2171,74 +2163,8 @@ fn native_cacheless_procedural_surface_definition(
         return Ok(true);
     }
     if let ProceduralSurfaceDefinition::Helix { construction } = procedural.definition() {
-        use cadmpeg_ir::geometry::helix::HelixSurfaceProfile;
-        let angle_range = *construction.angle_range();
-        let dimension_range = *construction.dimension_range();
-        let path = construction.path();
-        let profile = *construction.profile();
-        let path_angle_range = *path.angle_range();
-        let center = *path.center();
-        let major = *path.major();
-        let minor = *path.minor();
-        let pitch = *path.pitch();
-        let apex_factor = path.apex_factor();
-        let axis = *path.axis();
         native_surface_base(bytes, "spline")?;
-        bytes.push(0x0f);
-        let circular = matches!(profile, HelixSurfaceProfile::Circle(_));
-        native_ident(
-            bytes,
-            if circular {
-                "helix_spl_circ"
-            } else {
-                "helix_spl_line"
-            },
-        )?;
-        for value in angle_range {
-            native_f64(bytes, value);
-        }
-        for value in dimension_range {
-            native_f64(bytes, value);
-        }
-        if let HelixSurfaceProfile::Circle(circle) = profile {
-            native_f64(bytes, circle.angle().get());
-        }
-        for value in path_angle_range {
-            native_f64(bytes, value);
-        }
-        native_point(
-            bytes,
-            [
-                center.x / LEN_TO_MM,
-                center.y / LEN_TO_MM,
-                center.z / LEN_TO_MM,
-            ],
-        );
-        for vector in [major, minor, pitch] {
-            native_point(
-                bytes,
-                [
-                    vector.x / LEN_TO_MM,
-                    vector.y / LEN_TO_MM,
-                    vector.z / LEN_TO_MM,
-                ],
-            );
-        }
-        native_f64(bytes, apex_factor.get());
-        native_vector(bytes, [axis.x, axis.y, axis.z]);
-        for sentinel in ["null_surface", "null_surface", "nullbs", "nullbs"] {
-            native_ident(bytes, sentinel)?;
-        }
-        match profile {
-            HelixSurfaceProfile::Circle(circle) => {
-                native_f64(bytes, circle.radius().get() / LEN_TO_MM);
-            }
-            HelixSurfaceProfile::Line(line) => {
-                let direction = line.direction();
-                native_point(bytes, [direction.x, direction.y, direction.z / LEN_TO_MM]);
-            }
-        }
-        bytes.push(0x10);
+        native_helix_surface_subtype(bytes, construction)?;
         return Ok(true);
     }
     if let ProceduralSurfaceDefinition::Ruled { first, second, .. } = procedural.definition() {
@@ -4661,6 +4587,8 @@ fn native_pcurve_knot_domain(
     ]))
 }
 
+/// `geometry` as a spline whose domain holds `parameter_range`. A spline stays
+/// whole: its record states the range apart from it.
 fn native_interval_curve(
     geometry: &SolvedCurveGeometry,
     parameter_range: [f64; 2],
@@ -4670,156 +4598,28 @@ fn native_interval_curve(
             "source-less F3D interval curve requires a finite ordered range".into(),
         )
     })?;
-    native_increasing_interval_curve(geometry, parameter_range)
+    match geometry {
+        SolvedCurveGeometry::Nurbs(curve) => Ok(curve.clone()),
+        _ => native_restricted_curve(geometry, parameter_range),
+    }
 }
 
-fn native_increasing_interval_curve(
+/// `geometry` as a spline with `parameter_range` as its domain.
+fn native_restricted_curve(
     geometry: &SolvedCurveGeometry,
     parameter_range: IncreasingParameterInterval,
 ) -> Result<NurbsCurve, CodecError> {
-    let parameter_range = parameter_range.endpoints();
-    match geometry {
-        SolvedCurveGeometry::Nurbs(curve) => Ok(curve.clone()),
-        SolvedCurveGeometry::Line(line_curve) => {
-            let origin = line_curve.origin().get();
-            let direction = *line_curve.direction().as_raw();
-            let point = |parameter: f64| {
-                Point3::new(
-                    origin.x + parameter * direction.x,
-                    origin.y + parameter * direction.y,
-                    origin.z + parameter * direction.z,
-                )
-            };
-            NurbsCurve::from_lanes(
-                1,
-                vec![
-                    parameter_range[0],
-                    parameter_range[0],
-                    parameter_range[1],
-                    parameter_range[1],
-                ],
-                vec![point(parameter_range[0]), point(parameter_range[1])],
-                None,
-                false,
-            )
-            .map_err(|error| CodecError::NotImplemented(error.to_string()))
-        }
-        SolvedCurveGeometry::Circle(circle_curve) => {
-            let center = circle_curve.center().get();
-            let axis = circle_curve.frame().axis().as_raw();
-            let ref_direction = circle_curve.frame().reference().as_raw();
-            let radius = circle_curve.radius().get();
-            native_conic_interval_curve(
-                center,
-                *axis,
-                *ref_direction,
-                radius,
-                radius,
-                parameter_range,
-            )
-        }
-        SolvedCurveGeometry::Ellipse(ellipse_curve) => {
-            let center = ellipse_curve.center().get();
-            let axis = ellipse_curve.frame().axis().as_raw();
-            let major_direction = ellipse_curve.frame().reference().as_raw();
-            let major_radius = ellipse_curve.major_radius().get();
-            let minor_radius = ellipse_curve.minor_radius().get();
-            native_conic_interval_curve(
-                center,
-                *axis,
-                *major_direction,
-                major_radius,
-                minor_radius,
-                parameter_range,
-            )
-        }
-        _ => Err(CodecError::NotImplemented(
-            "source-less F3D interval construction requires a NURBS, line, circle, or ellipse source curve".into(),
-        )),
-    }
+    geometry
+        .to_nurbs(parameter_range.endpoints(), MAX_GENERATED_CONIC_SPANS)
+        .map_err(|error| {
+            CodecError::NotImplemented(format!("source-less F3D interval curve: {error}"))
+        })
 }
 
 /// Quarter-turn spans one generated conic NURBS may carry. Each span adds two
 /// control points, so this bounds the generated curve before it is built.
 // resource-cap: MAX_GENERATED_CONIC_SPANS = N
-const MAX_GENERATED_CONIC_SPANS: usize = 1 << 16;
-
-fn native_conic_interval_curve(
-    center: Point3,
-    axis: Vector3,
-    major_direction: Vector3,
-    major_radius: f64,
-    minor_radius: f64,
-    parameter_range: [f64; 2],
-) -> Result<NurbsCurve, CodecError> {
-    let axis_norm = axis.norm();
-    let axis = axis.scale(1.0 / axis_norm);
-    let major_norm = major_direction.norm();
-    let major_direction = major_direction.scale(1.0 / major_norm);
-    let minor_direction = axis.cross(major_direction);
-    let minor_norm = minor_direction.norm();
-    if !minor_norm.is_finite() || minor_norm == 0.0 {
-        return Err(CodecError::NotImplemented(
-            "source-less F3D conic axis and major direction must not be parallel".into(),
-        ));
-    }
-    let minor_direction = minor_direction.scale(1.0 / minor_norm);
-    // `native_interval_curve`, the only caller, refuses a range that is not
-    // finite and ordered before it reaches either conic arm, so `delta` is
-    // positive and the quarter-turn count is at least one span. No floor
-    // stands here.
-    let delta = parameter_range[1] - parameter_range[0];
-    let span_count = (delta / std::f64::consts::FRAC_PI_2).ceil();
-    let too_large = || {
-        CodecError::NotImplemented(
-            "source-less F3D conic interval exceeds addressable NURBS cardinality".into(),
-        )
-    };
-    let spans = truncate_f64_to_usize(span_count)
-        .filter(|spans| *spans <= MAX_GENERATED_CONIC_SPANS)
-        .ok_or_else(too_large)?;
-    let step = delta / f64_from_index(spans).ok_or_else(too_large)?;
-
-    let mut control_points = Vec::new();
-    let mut weights = Vec::new();
-    let mut knots = Vec::new();
-    let point = |angle: f64, scale: f64| {
-        let major_scale = major_radius * angle.cos() * scale;
-        let minor_scale = minor_radius * angle.sin() * scale;
-        Point3::new(
-            center.x + major_direction.x * major_scale + minor_direction.x * minor_scale,
-            center.y + major_direction.y * major_scale + minor_direction.y * minor_scale,
-            center.z + major_direction.z * major_scale + minor_direction.z * minor_scale,
-        )
-    };
-    for span in 0..spans {
-        let start = parameter_range[0] + step * f64_from_index(span).ok_or_else(too_large)?;
-        let end = start + step;
-        let middle = (start + end) * 0.5;
-        let weight = (step * 0.5).cos();
-        if !weight.is_finite() || weight <= 0.0 {
-            return Err(CodecError::NotImplemented(
-                "source-less F3D conic interval has an invalid rational span".into(),
-            ));
-        }
-        if span == 0 {
-            control_points.push(point(start, 1.0));
-            weights.push(1.0);
-            knots.extend([start, start, start]);
-        } else {
-            knots.extend([start, start]);
-        }
-        control_points.push(point(middle, 1.0 / weight));
-        weights.push(weight);
-        control_points.push(point(end, 1.0));
-        weights.push(1.0);
-        if span + 1 == spans {
-            knots.extend([end, end, end]);
-        }
-    }
-    NurbsCurve::from_lanes(2, knots, control_points, Some(weights), false)
-        .map_err(|error| CodecError::NotImplemented(error.to_string()))
-}
+const MAX_GENERATED_CONIC_SPANS: u32 = 1 << 16;
 
 #[cfg(test)]
 mod native_interval_curve_tests {
@@ -5414,11 +5214,35 @@ pub(crate) fn native_procedural_curve(
         native_intcurve_base(bytes, reversed)?;
         bytes.push(0x0f);
         native_ident(bytes, "int_int_cur")?;
-        native_intcurve_support_context(bytes, target, context)?;
         // The Fusion record always carries the boolean. An unstated ASM form is that record with false.
-        bytes.push(native_bool(asm.is_some_and(|form| form.discontinuity_flag)));
-        native_nurbs_curve(bytes, solved_cache)?;
-        write_cache_fit_tolerance(bytes);
+        let discontinuity_flag = asm.is_some_and(|form| form.discontinuity_flag);
+        if has_helix_line_support(target, context) {
+            // A support without a cache reads only in the cache-first layout,
+            // whose closing integer is the boolean.
+            refuse_support_pcurve_intervals(context)?;
+            let fit_tolerance = procedural.cache_fit_tolerance().ok_or_else(|| {
+                CodecError::NotImplemented(
+                    "F3D intersection writing requires a fit tolerance on a helix surface support"
+                        .into(),
+                )
+            })?;
+            let form = cadmpeg_ir::geometry::surface_curves::CacheFirstCurveForm {
+                revision: cadmpeg_ir::scalar::PositiveI64::try_from(1)
+                    .map_err(CodecError::malformed)?,
+                cache: cadmpeg_ir::geometry::revision_forms::RevisionCacheForm::SolvedCache {
+                    fit_tolerance,
+                },
+                support_bounds: [[None; 4]; 2],
+                solved_range: context.parameter_range().endpoints().map(Some),
+                extension: i64::from(discontinuity_flag),
+            };
+            native_cache_first_curve_context(bytes, target, context, &form, Some(solved_cache))?;
+        } else {
+            native_intcurve_support_context(bytes, target, context)?;
+            bytes.push(native_bool(discontinuity_flag));
+            native_nurbs_curve(bytes, solved_cache)?;
+            write_cache_fit_tolerance(bytes);
+        }
         bytes.push(0x10);
         return Ok(true);
     }
@@ -5980,11 +5804,43 @@ pub(super) fn native_cacheless_procedural_curve(
     let cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition::Helix(helix_payload) =
         procedural.definition()
     else {
-        return Err(CodecError::NotImplemented(format!(
-            "source-less F3D cannot serialize cacheless procedural curve {}",
-            procedural.id
-        )));
+        return Ok(false);
     };
+    native_intcurve_base(bytes, false)?;
+    native_helix_scope(bytes, helix_payload)?;
+    Ok(true)
+}
+
+/// Write a cacheless helix into an embedded curve field: `intcurve`, the
+/// forward sense, and the inline `helix_int_cur` scope.
+fn native_embedded_cacheless_helix(
+    bytes: &mut Vec<u8>,
+    owners: &ProceduralOwners<'_>,
+    curve_id: &CurveId,
+) -> Result<(), CodecError> {
+    let helix_payload = match owners.curve(curve_id) {
+        [procedural] => match procedural.definition() {
+            cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition::Helix(helix) => {
+                Some(helix)
+            }
+            _ => None,
+        },
+        _ => None,
+    }
+    .ok_or_else(|| {
+        CodecError::NotImplemented(format!(
+            "source-less F3D cannot serialize embedded cacheless curve {curve_id}"
+        ))
+    })?;
+    native_ident(bytes, "intcurve")?;
+    bytes.push(native_bool(false));
+    native_helix_scope(bytes, helix_payload)
+}
+
+fn native_helix_scope(
+    bytes: &mut Vec<u8>,
+    helix_payload: &cadmpeg_ir::geometry::helix::HelixCurveConstruction,
+) -> Result<(), CodecError> {
     let angle_range = helix_payload.angle_range();
     let center = helix_payload.center().as_raw();
     let major = helix_payload.major();
@@ -5993,7 +5849,6 @@ pub(super) fn native_cacheless_procedural_curve(
     let apex_factor = helix_payload.apex_factor();
     let axis = helix_payload.axis();
 
-    native_intcurve_base(bytes, false)?;
     bytes.push(0x0f);
     native_ident(bytes, "helix_int_cur")?;
     for value in *angle_range {
@@ -6021,7 +5876,125 @@ pub(super) fn native_cacheless_procedural_curve(
     native_f64(bytes, apex_factor.get());
     native_vector(bytes, [axis.x, axis.y, axis.z]);
     bytes.push(0x10);
-    Ok(true)
+    Ok(())
+}
+
+/// Write the `helix_spl_circ` or `helix_spl_line` subtype of `construction`.
+fn native_helix_surface_subtype(
+    bytes: &mut Vec<u8>,
+    construction: &HelixSurfaceConstruction,
+) -> Result<(), CodecError> {
+    let angle_range = *construction.angle_range();
+    let dimension_range = *construction.dimension_range();
+    let path = construction.path();
+    let profile = *construction.profile();
+    let path_angle_range = *path.angle_range();
+    let center = *path.center();
+    let major = *path.major();
+    let minor = *path.minor();
+    let pitch = *path.pitch();
+    let apex_factor = path.apex_factor();
+    let axis = *path.axis();
+    bytes.push(0x0f);
+    let circular = matches!(profile, HelixSurfaceProfile::Circle(_));
+    native_ident(
+        bytes,
+        if circular {
+            "helix_spl_circ"
+        } else {
+            "helix_spl_line"
+        },
+    )?;
+    for value in angle_range {
+        native_f64(bytes, value);
+    }
+    for value in dimension_range {
+        native_f64(bytes, value);
+    }
+    if let HelixSurfaceProfile::Circle(circle) = profile {
+        native_f64(bytes, circle.angle().get());
+    }
+    for value in path_angle_range {
+        native_f64(bytes, value);
+    }
+    native_point(
+        bytes,
+        [
+            center.x / LEN_TO_MM,
+            center.y / LEN_TO_MM,
+            center.z / LEN_TO_MM,
+        ],
+    );
+    for vector in [major, minor, pitch] {
+        native_point(
+            bytes,
+            [
+                vector.x / LEN_TO_MM,
+                vector.y / LEN_TO_MM,
+                vector.z / LEN_TO_MM,
+            ],
+        );
+    }
+    native_f64(bytes, apex_factor.get());
+    native_vector(bytes, [axis.x, axis.y, axis.z]);
+    for sentinel in ["null_surface", "null_surface", "nullbs", "nullbs"] {
+        native_ident(bytes, sentinel)?;
+    }
+    match profile {
+        HelixSurfaceProfile::Circle(circle) => {
+            native_f64(bytes, circle.radius().get() / LEN_TO_MM);
+        }
+        HelixSurfaceProfile::Line(line) => {
+            let direction = line.direction();
+            native_point(bytes, [direction.x, direction.y, direction.z / LEN_TO_MM]);
+        }
+    }
+    bytes.push(0x10);
+    Ok(())
+}
+
+/// The construction of `surface` when it is a `helix_spl_line` without a
+/// solved cache, a support that only the cache-first curve context holds.
+fn helix_line_support<'a>(
+    target: &'a CadIr,
+    surface: &cadmpeg_ir::geometry::Surface,
+) -> Option<&'a HelixSurfaceConstruction> {
+    if surface.geometry.solved().is_some() {
+        return None;
+    }
+    let id = surface.geometry.procedural_construction()?;
+    let procedural = target
+        .geometry
+        .procedural_surfaces
+        .iter()
+        .find(|procedural| procedural.id == *id)?;
+    match procedural.definition() {
+        ProceduralSurfaceDefinition::Helix { construction }
+            if matches!(construction.profile(), HelixSurfaceProfile::Line(_)) =>
+        {
+            Some(construction)
+        }
+        _ => None,
+    }
+}
+
+/// Whether a support of `context` is a `helix_spl_line`.
+fn has_helix_line_support(
+    target: &CadIr,
+    context: &cadmpeg_ir::geometry::intersection_curves::IntcurveSupportContext,
+) -> bool {
+    context
+        .sides()
+        .iter()
+        .filter_map(|side| side.surface.as_ref())
+        .any(|id| {
+            target
+                .geometry
+                .surfaces
+                .iter()
+                .find(|surface| surface.id == *id)
+                .is_some_and(|surface| helix_line_support(target, surface).is_some())
+        })
 }
 
 fn native_embedded_surface(
@@ -6958,13 +6931,20 @@ fn native_cache_first_curve_context(
                         "cache-first intcurve references missing support {surface_id}"
                     ))
                 })?;
-            native_embedded_surface(bytes, &surface.geometry)?;
-            if matches!(
-                surface.geometry,
-                SurfaceGeometry::Solved(
-                    SolvedSurfaceGeometry::Nurbs(_) | SolvedSurfaceGeometry::Plane(_)
+            let spline = if let Some(construction) = helix_line_support(target, surface) {
+                native_ident(bytes, "spline")?;
+                native_helix_surface_subtype(bytes, construction)?;
+                true
+            } else {
+                native_embedded_surface(bytes, &surface.geometry)?;
+                matches!(
+                    surface.geometry,
+                    SurfaceGeometry::Solved(
+                        SolvedSurfaceGeometry::Nurbs(_) | SolvedSurfaceGeometry::Plane(_)
+                    )
                 )
-            ) {
+            };
+            if spline {
                 for bound in bounds {
                     native_optional_f64(bytes, *bound);
                 }
@@ -7031,6 +7011,8 @@ fn native_embedded_cone(
 pub(super) enum NativePcurveForm<'a> {
     Inline(Cow<'a, PcurveInlineForm>),
     Reference {
+        /// Whether the pcurve runs against its companion.
+        reversed: bool,
         uv_offset: [f64; 2],
         companion_ref: i64,
     },
@@ -7044,6 +7026,7 @@ pub(super) fn native_pcurve(
 ) -> Result<(), CodecError> {
     let inline = match form {
         NativePcurveForm::Reference {
+            reversed,
             uv_offset,
             companion_ref,
         } => {
@@ -7051,7 +7034,7 @@ pub(super) fn native_pcurve(
             native_ref(bytes, -1);
             native_i64(bytes, -1);
             native_ref(bytes, -1);
-            native_i64(bytes, 2);
+            native_i64(bytes, if *reversed { -2 } else { 2 });
             native_ref(bytes, *companion_ref);
             native_f64(bytes, uv_offset[0]);
             native_f64(bytes, uv_offset[1]);
@@ -7098,6 +7081,9 @@ pub(super) fn native_ref_pcurve_companion(
 
 /// NURBS form the source-less writer states for `geometry` over `range`.
 ///
+/// The form keeps the parameter of the edge, which the rational arc of a conic
+/// does not.
+///
 /// The recursion over a trimmed basis is bounded by the carrier: each pcurve
 /// nesting constructor refuses a chain past
 /// [`MAX_GEOMETRY_NESTING`](cadmpeg_ir::geometry::MAX_GEOMETRY_NESTING).
@@ -7106,70 +7092,32 @@ fn native_pcurve_geometry(
     range: [f64; 2],
 ) -> Result<Cow<'_, PcurveNurbs>, CodecError> {
     match geometry {
-        PcurveGeometry::Line(line_pcurve) => {
-            let origin = line_pcurve.origin().as_raw();
-            let direction = line_pcurve.direction().as_raw();
-            if !range.iter().all(|value| value.is_finite()) || range[0] >= range[1] {
-                return Err(CodecError::NotImplemented(
-                    "source-less F3D line pcurve requires an ordered finite range".into(),
-                ));
-            }
-            PcurveNurbs::from_lanes(
-                1,
-                vec![range[0], range[0], range[1], range[1]],
-                vec![
-                    cadmpeg_ir::math::Point2::new(
-                        origin.u + range[0] * direction.u,
-                        origin.v + range[0] * direction.v,
-                    ),
-                    cadmpeg_ir::math::Point2::new(
-                        origin.u + range[1] * direction.u,
-                        origin.v + range[1] * direction.v,
-                    ),
-                ],
-                None,
-                false,
-            )
-            .map(Cow::Owned)
-            .map_err(|error| CodecError::NotImplemented(error.to_string()))
-        }
-        PcurveGeometry::Circle(_) => Err(CodecError::NotImplemented(
-            "F3D analytic pcurve writing is not supported".into(),
-        )),
-        PcurveGeometry::Ellipse(_) => Err(CodecError::NotImplemented(
-            "F3D analytic pcurve writing is not supported".into(),
-        )),
-        PcurveGeometry::Harmonic(_) => Err(CodecError::NotImplemented(
-            "F3D analytic pcurve writing is not supported".into(),
-        )),
-        PcurveGeometry::Hyperbolic(_) => Err(CodecError::NotImplemented(
-            "F3D analytic pcurve writing is not supported".into(),
-        )),
-        PcurveGeometry::PolarHarmonic(_) => Err(CodecError::NotImplemented(
-            "F3D analytic pcurve writing is not supported".into(),
-        )),
-        PcurveGeometry::PolarNurbs { .. } => Err(CodecError::NotImplemented(
-            "F3D analytic pcurve writing is not supported".into(),
-        )),
-        PcurveGeometry::SphericalGreatCircle(_) => Err(CodecError::NotImplemented(
-            "F3D analytic pcurve writing is not supported".into(),
-        )),
+        PcurveGeometry::Line(_) => match geometry.to_nurbs(range, 0) {
+            Ok(nurbs) => Ok(Cow::Owned(nurbs)),
+            Err(SplineFormError::EmptyRange { .. }) => Err(CodecError::NotImplemented(
+                "source-less F3D line pcurve requires an ordered finite range".into(),
+            )),
+            Err(error) => Err(CodecError::NotImplemented(error.to_string())),
+        },
         PcurveGeometry::Nurbs { nurbs } => Ok(Cow::Borrowed(nurbs)),
         PcurveGeometry::Trimmed(trimmed_pcurve) => {
             let parameter_range = trimmed_pcurve.parameter_range();
             let basis = trimmed_pcurve.basis();
             native_pcurve_geometry(basis, parameter_range.endpoints())
         }
-        PcurveGeometry::Parabola(_) => Err(CodecError::NotImplemented(
-            "F3D writing of this exact pcurve family is not implemented".into(),
+        PcurveGeometry::Circle(_)
+        | PcurveGeometry::Ellipse(_)
+        | PcurveGeometry::Harmonic(_)
+        | PcurveGeometry::Hyperbolic(_)
+        | PcurveGeometry::PolarHarmonic(_)
+        | PcurveGeometry::PolarNurbs { .. }
+        | PcurveGeometry::SphericalGreatCircle(_) => Err(CodecError::NotImplemented(
+            "F3D analytic pcurve writing is not supported".into(),
         )),
-        PcurveGeometry::Hyperbola(_) => Err(CodecError::NotImplemented(
-            "F3D writing of this exact pcurve family is not implemented".into(),
-        )),
-        PcurveGeometry::Offset(_) => Err(CodecError::NotImplemented(
-            "F3D writing of this exact pcurve family is not implemented".into(),
-        )),
-        PcurveGeometry::Transformed(_) => Err(CodecError::NotImplemented(
+        PcurveGeometry::Parabola(_)
+        | PcurveGeometry::Hyperbola(_)
+        | PcurveGeometry::Offset(_)
+        | PcurveGeometry::Transformed(_) => Err(CodecError::NotImplemented(
             "F3D writing of this exact pcurve family is not implemented".into(),
         )),
     }

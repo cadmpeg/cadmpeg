@@ -18,7 +18,6 @@ use std::num::NonZeroU32;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec_id;
-use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::ids::{ProgramId, SetupId};
 use cadmpeg_ir::design::names::{NativeName, NativeNameValue};
 use cadmpeg_ir::document::CadIr;
@@ -65,7 +64,9 @@ fn is_job(class: &str) -> bool {
     class == "ObjectJob"
 }
 
-/// Reads jobs, tools, and operations into `ir.process`.
+/// Reads jobs, tools, and operations into `ir.process`. Returns the objects
+/// whose expression bindings it reads: a record or a parameter holds each, or a
+/// loss names it.
 ///
 /// A design-depth caller has already projected design features, so a pick can
 /// name one. Geometry depth does not call this.
@@ -75,9 +76,9 @@ pub(crate) fn project(
     properties: &[PropertyRecord],
     entries: &[EntryRecord],
     losses: &mut Vec<LossNote>,
-) -> Result<(), CodecError> {
+) -> Result<HashSet<String>, CodecError> {
     if !holds_manufacturing(objects, properties) {
-        return Ok(());
+        return Ok(HashSet::new());
     }
     let mut parameters = Parameters::new(Graph::new(ir, objects, properties, entries), ir);
     let scope = crate::product::document_definition_id()?;
@@ -143,10 +144,11 @@ pub(crate) fn project(
             give(&mut parameters, object, "the step is in no job");
         }
     }
+    let read = parameters.read_expressions();
     let (held, notes) = parameters.finish();
     ir.process.parameters.extend(held);
     losses.extend(notes);
-    Ok(())
+    Ok(read)
 }
 
 /// The most groups, or modifiers, that nest in one another. A group is three
@@ -179,7 +181,7 @@ struct Steps<'a> {
 /// The objects an operation takes the path of, where it is a modifier: one
 /// whose `Base` links whole objects.
 fn inputs<'a>(graph: &Graph<'a>, object: &ObjectRecord) -> Option<Vec<&'a ObjectRecord>> {
-    let base = graph.property(object, "Base")?;
+    let base = graph.names.property(object, "Base")?;
     let whole = base.type_name.starts_with("App::PropertyLink")
         && !base.type_name.starts_with("App::PropertyLinkSub");
     whole.then(|| graph.links(object, "Base"))
@@ -606,11 +608,8 @@ fn function(fields: &mut Fields<'_, '_>) -> Option<FunctionStep> {
 
 /// The negation of `Active`.
 fn suppressed(fields: &mut Fields<'_, '_>) -> Option<ProcessDimension<bool>> {
-    fields.boolean("Active").map(|active| match active {
-        Dimension::Literal(active) => Dimension::Literal(!active),
-        Dimension::Parameter(active) => Dimension::Negated(active),
-        Dimension::Negated(inactive) => Dimension::Parameter(inactive),
-    })
+    let active = fields.boolean("Active")?;
+    Some(active.opposite(|active| !active))
 }
 
 /// A loss that no record's fields charge.

@@ -112,50 +112,12 @@ fn spatial_ends(piece: &BoundedCurve) -> Option<Ends> {
 }
 
 fn planar_ends(curve: &PlanarCurve) -> Option<Ends> {
-    match curve {
-        PlanarCurve::Line { start, end } => Some(Ends::Two(at(*start), at(*end))),
-        PlanarCurve::Arc {
-            center,
-            radius,
-            start,
-            end,
-        } => {
-            let center = center.get();
-            let on = |angle: f64| {
-                Point3::new(
-                    radius.get().mul_add(angle.portable_cos(), center.u),
-                    radius.get().mul_add(angle.portable_sin(), center.v),
-                    0.0,
-                )
-            };
-            Some(Ends::Two(on(start.get()), on(end.get())))
-        }
-        PlanarCurve::Circle { .. } | PlanarCurve::Ellipse { range: None, .. } => Some(Ends::Closed),
-        PlanarCurve::Ellipse {
-            center,
-            major,
-            radii,
-            range: Some(range),
-        } => {
-            let (center, [x, y]) = (center.get(), major.get());
-            let [start, end] = range.map(|angle| {
-                let along = radii[0].get() * angle.get().portable_cos();
-                let across = radii[1].get() * angle.get().portable_sin();
-                Point3::new(
-                    center.u + along * x - across * y,
-                    center.v + along * y + across * x,
-                    0.0,
-                )
-            });
-            Some(Ends::Two(start, end))
-        }
-        PlanarCurve::Nurbs(nurbs) if !nurbs.periodic() => {
-            clamped(nurbs.knots().as_slice(), nurbs.degree())?;
-            let points = nurbs.control_points();
-            Some(Ends::Two(at(*points.first()?), at(*points.last()?)))
-        }
-        _ => None,
+    if curve.closes() {
+        return Some(Ends::Closed);
     }
+    curve
+        .ends()
+        .map(|[start, end]| Ends::Two(at(start), at(end)))
 }
 
 /// The curve a sketch entity's solve gives it.

@@ -228,8 +228,8 @@ pub(crate) struct ObjectAttributes {
     pub(crate) name: String,
     /// Raw object URL.
     pub(crate) url: String,
-    /// Bounded rendering-attributes payload range.
-    pub(crate) rendering_range: Option<Range<usize>>,
+    /// Rendering attributes.
+    pub(crate) rendering: Option<settings::RenderingAttributes>,
     /// Referenced group indexes.
     pub(crate) groups: Vec<i32>,
     /// Viewport/display-material pairs.
@@ -545,13 +545,7 @@ fn scan_class_wrapper(
         );
     }
     let class_uuid = Uuid::from_wire(class_uuid_bytes);
-    if class_uuid == Uuid::nil() {
-        if uuid_chunk.next_offset() != wrapper.body().end {
-            return Err(FramingError::structural(
-                uuid_chunk.next_offset(),
-                "null class wrapper has trailing bytes",
-            ));
-        }
+    if class_uuid == Uuid::nil() && uuid_chunk.next_offset() == wrapper.body().end {
         return Ok(ClassDescriptor {
             class_uuid,
             class_data_range: uuid_chunk.next_offset()..uuid_chunk.next_offset(),
@@ -1041,7 +1035,7 @@ pub(crate) fn parse_attributes(
         } else {
             (0, Uuid::nil(), Vec::new())
         };
-        let rendering_range = if version.1 >= 7 {
+        let rendering = if version.1 >= 7 {
             Some(settings::parse_rendering_attributes(
                 bytes,
                 &mut reader,
@@ -1086,7 +1080,7 @@ pub(crate) fn parse_attributes(
             wire_density,
             name,
             url,
-            rendering_range,
+            rendering,
             groups,
             display_materials: if explicit_display_materials.is_empty() {
                 display_materials
@@ -1161,7 +1155,7 @@ pub(crate) fn parse_attributes(
         wire_density: 1,
         name: String::new(),
         url: String::new(),
-        rendering_range: None,
+        rendering: None,
         groups: Vec::new(),
         display_materials: Vec::new(),
         active_space: 0,
@@ -1230,7 +1224,7 @@ pub(crate) fn parse_attributes(
             AttributeItem::LinetypeIndex => attributes.linetype_index = reader.i32()?,
             AttributeItem::MaterialIndex => attributes.material_index = reader.i32()?,
             AttributeItem::RenderingAttributes => {
-                attributes.rendering_range = Some(settings::parse_rendering_attributes(
+                attributes.rendering = Some(settings::parse_rendering_attributes(
                     bytes,
                     &mut reader,
                     archive,
@@ -1803,47 +1797,17 @@ pub(crate) fn parse_object_record(
         .map_err(|_| FramingError::structural(type_chunk.header_start, "negative object type"))?;
     offset = type_chunk.next_offset();
     let class = chunk_at(bytes, offset, record.body().end, archive, false)?;
-    require_long(&class, OPENNURBS_CLASS)?;
-    offset = class.body().start;
-    let uuid_chunk = chunk_at(bytes, offset, class.body().end, archive, true)?;
-    require_long(&uuid_chunk, CLASS_UUID)?;
-    let class_uuid_bytes = class_uuid_wire(bytes, &uuid_chunk)?;
-    if let Some(note) = checksum_note(bytes, &uuid_chunk)? {
-        warnings.push_coded(
-            crate::loss::RhinoLossCode::IntegrityFailure,
-            format_args!("{note}"),
-        );
-    }
-    let class_uuid = Uuid::from_wire(class_uuid_bytes);
-    offset = uuid_chunk.next_offset();
-    let data_chunk = chunk_at(bytes, offset, class.body().end, archive, false)?;
-    require_long(&data_chunk, CLASS_DATA)?;
-    // CLASS_DATA is mixed by definition. Its concrete family reader owns
-    // checksum validation because only that grammar identifies direct bytes.
-    let class_data_range = data_chunk.body().clone();
-    offset = data_chunk.next_offset();
-    let mut userdata = Vec::new();
-    let mut class_end_seen = false;
-    while offset < class.body().end {
-        let item = chunk_at(bytes, offset, class.body().end, archive, false)?;
-        if item.typecode == CLASS_USERDATA {
-            require_long(&item, CLASS_USERDATA)?;
-
-            userdata.push(parse_userdata(bytes, &item, archive, &mut warnings)?);
-            offset = item.next_offset();
-        } else {
-            require_short_zero(&item, CLASS_END)?;
-            offset = item.next_offset();
-            class_end_seen = true;
-            break;
-        }
-    }
-    if !class_end_seen || offset != class.body().end {
-        return Err(FramingError::structural(
-            class.body().end,
-            "class wrapper has trailing bytes",
-        ));
-    }
+    let (descriptor, userdata) = parse_class_wrapper_with_userdata(
+        bytes,
+        offset..class.next_offset(),
+        archive,
+        &mut warnings,
+    )?;
+    let ClassDescriptor {
+        class_uuid,
+        class_data_range,
+    } = descriptor;
+    offset = class.next_offset();
     let mut attributes_chunk = None;
     let mut attributes_userdata_body_range = None;
     let mut history = None;
@@ -1938,7 +1902,8 @@ pub(crate) fn parse_object_record(
     if let Some(item) = attributes_chunk.as_ref() {
         let rendering_range = attributes
             .parsed()
-            .and_then(|value| value.rendering_range.clone());
+            .and_then(|value| value.rendering.as_ref())
+            .map(|value| value.range.clone());
         let children = rendering_range.as_slice();
         if let Some(note) = direct_checksum_note(bytes, item, children)? {
             warnings.push_coded(

@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::convert::f64_from_index;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::disjoint_set::flips;
 use cadmpeg_ir::geometry::analytic::{CircleCurve, LineCurve, PlaneSurface};
 use cadmpeg_ir::geometry::sampled::{PolylineCurve, PolylineSamples};
 use cadmpeg_ir::geometry::{
@@ -19,8 +20,8 @@ use cadmpeg_ir::ids::{
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::{FiniteReal, NonNegativeLength};
 use cadmpeg_ir::topology::{
-    Body, BodyKind, Coedge, Edge, EdgeCarrier, EdgeEnds, Face, FaceLoops, Loop, LoopBoundary,
-    LoopRing, Point, Region, Sense, Shell, Vertex,
+    radial_rings, Body, BodyKind, Coedge, Edge, EdgeCarrier, EdgeEnds, Face, FaceLoops, Loop,
+    LoopBoundary, LoopRing, Point, Region, Sense, Shell, Vertex,
 };
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::CadIr;
@@ -353,55 +354,7 @@ fn on_carrier(point: [f64; 3], face: &FaceCarrier) -> bool {
         return plane_gap(point, origin, [normal.x, normal.y, normal.z]) <= CARRIER_TOL
             || (normal.x == 0.0 && normal.y == 0.0 && normal.z == 1.0);
     }
-    carrier_gap(point, &face.geometry).is_some_and(|gap| gap <= CARRIER_TOL)
-}
-
-/// Distance from `point` to an emitted analytic carrier, in millimetres.
-pub(crate) fn carrier_gap(point: [f64; 3], geometry: &SurfaceGeometry) -> Option<f64> {
-    let point = Point3::new(point[0], point[1], point[2]);
-    match geometry {
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane)) => {
-            let origin = plane.origin().get();
-            let normal = plane.frame().axis().as_raw();
-            Some(
-                ((point.x - origin.x) * normal.x
-                    + (point.y - origin.y) * normal.y
-                    + (point.z - origin.z) * normal.z)
-                    .abs(),
-            )
-        }
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cylinder)) => {
-            let origin = cylinder.origin().get();
-            let axis = cylinder.frame().axis().as_raw();
-            let axial = point.vector_from(origin).dot(*axis);
-            let radial = (point.vector_from(origin) - axis.scale(axial)).norm();
-            Some((radial - cylinder.radius().get()).abs())
-        }
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(cone)) => {
-            let origin = cone.origin().get();
-            let axis = cone.frame().axis().as_raw();
-            let axial = point.vector_from(origin).dot(*axis);
-            let radial = (point.vector_from(origin) - axis.scale(axial)).norm();
-            let section = (cone.radius().get() + axial * cone.half_angle().get().tan()).abs();
-            Some((radial - section).abs())
-        }
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(sphere)) => {
-            let center = sphere.center().get();
-            Some((point.distance(center) - sphere.radius().get().abs()).abs())
-        }
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(torus)) => {
-            let center = torus.center().get();
-            let axis = torus.frame().axis().as_raw();
-            let axial = point.vector_from(center).dot(*axis);
-            let radial = (point.vector_from(center) - axis.scale(axial)).norm();
-            Some(
-                ((radial - torus.major_radius().get()).hypot(axial)
-                    - torus.minor_radius().get().abs())
-                .abs(),
-            )
-        }
-        _ => None,
-    }
+    on_surface(point, &face.geometry)
 }
 
 fn plane_gap(point: [f64; 3], origin: [f64; 3], normal: [f64; 3]) -> f64 {
@@ -728,38 +681,21 @@ fn orient_shell(faces: &mut [FaceCycles], ends: &[(usize, usize)]) -> Option<()>
             }
         }
     }
-    if uses.iter().any(|pair| pair.len() != 2) {
-        return None;
-    }
-    let mut flip = vec![false; faces.len()];
-    let mut seen = vec![false; faces.len()];
-    let mut stack = vec![0usize];
-    seen[0] = true;
-    while let Some(face) = stack.pop() {
-        for ring in &faces[face] {
-            for &(edge, forward) in ring {
-                let directed = forward ^ flip[face];
-                let pair = uses.get(edge)?;
-                let other = if pair[0].0 == face { pair[1] } else { pair[0] };
-                let other_directed = other.1 ^ flip[other.0];
-                if directed == other_directed {
-                    if seen[other.0] {
-                        return None;
-                    }
-                    flip[other.0] = !flip[other.0];
-                }
-                if !seen[other.0] {
-                    seen[other.0] = true;
-                    stack.push(other.0);
-                }
-            }
-        }
-    }
-    if seen.iter().any(|flag| !*flag) {
+    // Two uses of an edge in one direction ask for a flip of one of the faces.
+    let pairs = uses
+        .iter()
+        .map(|uses| match uses[..] {
+            [(first, along), (second, other)] => Some((first, second, along == other)),
+            _ => None,
+        })
+        .collect::<Option<Vec<_>>>()?;
+    let unfixed = faces.iter().map(|_| None).collect::<Vec<_>>();
+    let found = flips(&unfixed, pairs);
+    if !found.conflicts.is_empty() || found.groups.iter().any(|group| *group != 0) {
         return None;
     }
     for (face, loops) in faces.iter_mut().enumerate() {
-        if !flip[face] {
+        if !found.flipped[face] {
             continue;
         }
         for ring in loops {
@@ -1013,7 +949,6 @@ fn emit_faces(
 ) -> Result<Option<()>, CodecError> {
     let shell_id = point_run_id::<ShellId>("shell", body)?;
     let first_coedge = ir.geometry.coedges.len();
-    let mut partners: BTreeMap<usize, Vec<CoedgeId>> = BTreeMap::new();
     for (ordinal, (face, loops)) in solid.faces.iter().zip(&solid.loops).enumerate() {
         let face_index = before.faces + ordinal;
         let surface_id = point_run_id::<SurfaceId>("surface", face_index)?;
@@ -1041,7 +976,7 @@ fn emit_faces(
                     id: coedge_id.clone(),
                     owner_loop: loop_id.clone(),
                     edge: point_run_id::<EdgeId>("edge", before.edges + edge)?,
-                    radial_next: coedge_id.clone(),
+                    radial_next: coedge_id,
                     sense: if *forward {
                         Sense::Forward
                     } else {
@@ -1050,7 +985,6 @@ fn emit_faces(
                     pcurves: Vec::new(),
                     use_curve: None,
                 });
-                partners.entry(*edge).or_default().push(coedge_id);
             }
             ir.geometry.loops.push(Loop {
                 id: loop_id.clone(),
@@ -1079,23 +1013,7 @@ fn emit_faces(
             tolerance: None,
         });
     }
-    let partner_of: BTreeMap<String, CoedgeId> = partners
-        .values()
-        .filter_map(|coedges| {
-            let first = coedges.first()?;
-            let second = coedges.get(1)?;
-            Some([
-                (first.as_str().to_owned(), second.clone()),
-                (second.as_str().to_owned(), first.clone()),
-            ])
-        })
-        .flatten()
-        .collect();
-    for coedge in ir.geometry.coedges.iter_mut().skip(first_coedge) {
-        if let Some(partner) = partner_of.get(coedge.id.as_str()) {
-            coedge.radial_next = partner.clone();
-        }
-    }
+    radial_rings::link(&mut ir.geometry.coedges[first_coedge..]);
     Ok(Some(()))
 }
 
@@ -1141,7 +1059,10 @@ fn classify_loops(
     FaceLoops::classified(outer, inner)
 }
 
-/// Whether every coordinate of `point` lies on `geometry` within 2e-3 mm.
+/// Whether `point` lies on `geometry` within [`CARRIER_TOL`].
 pub(crate) fn on_surface(point: [f64; 3], geometry: &SurfaceGeometry) -> bool {
-    carrier_gap(point, geometry).is_some_and(|gap| gap <= CARRIER_TOL)
+    geometry
+        .solved()
+        .and_then(|solved| solved.signed_distance(Point3::from(point)))
+        .is_some_and(|gap| gap.abs() <= CARRIER_TOL)
 }

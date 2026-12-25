@@ -18,12 +18,11 @@ mod dressup;
 mod options;
 pub(in crate::validate) mod picks;
 mod sheet_metal;
-mod sketches;
+pub(super) mod sketches;
 mod surface;
 mod swept;
 #[cfg(test)]
 mod tests;
-mod wire_walk;
 
 use super::{error, warning};
 use std::collections::BTreeSet;
@@ -55,14 +54,7 @@ pub(super) struct Site<'s, 'a> {
 /// Check the sketches and every stated operation of `index` against the
 /// rules of §6.1 to §6.7.
 pub(super) fn check_operations(index: &DesignRecords<'_>, findings: &mut Vec<Finding>) {
-    let wire = wire_walk::walk_design(&index.ir.design);
-    sketches::check_sketches(
-        index,
-        &wire.sketch_regions,
-        &wire.sketch_loop_regions,
-        findings,
-    );
-    options::check_native_keys(&wire.native_keys, findings);
+    sketches::check_sketches(index, findings);
     for (site, definition) in definitions(index) {
         check_operation(index, site, &definition.operation, findings);
         if let Some(context) = &definition.assembly {
@@ -102,6 +94,22 @@ pub(super) fn check_unread(
                     ),
                 );
             }
+        }
+    }
+}
+
+/// No key is in both `native_options` and `source_settings` of one record.
+pub(super) fn check_native_keys(held: &[super::Held<'_>], findings: &mut Vec<Finding>) {
+    for record in held {
+        for key in &record.repeated_keys {
+            error(
+                findings,
+                record.holder.record(),
+                crate::rule!(
+                    "design.key-both-native-options-source-settings",
+                    "key {key:?} is in both native_options and source_settings of one record"
+                ),
+            );
         }
     }
 }
@@ -262,25 +270,6 @@ fn check_feature(index: &DesignRecords<'_>, feature: &Feature, findings: &mut Ve
     assembly::check_component(index, feature, findings);
     assembly::check_driven_by(index, feature, findings);
     assembly::check_driven_definition(index, feature, findings);
-}
-
-/// Every object of `value` that is an adjacently tagged arm with tag `kind`.
-fn tagged<'v>(value: &'v Value, kind: &str) -> Vec<&'v Value> {
-    let mut found = Vec::new();
-    let mut pending = vec![value];
-    while let Some(value) = pending.pop() {
-        match value {
-            Value::Object(map) => {
-                if map.get("kind").and_then(Value::as_str) == Some(kind) {
-                    found.push(value);
-                }
-                pending.extend(map.values());
-            }
-            Value::Array(items) => pending.extend(items),
-            _ => {}
-        }
-    }
-    found
 }
 
 /// Every string `value` holds, at any depth.

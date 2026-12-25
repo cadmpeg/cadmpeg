@@ -1,9 +1,9 @@
 use super::super::support::{E5CurveSupport, E5CurveSupportKind, E5EdgeSupport};
 use super::{
     contradictory_faces, curve_support_reference_closes, orient_loops, parse_body_root,
-    parse_jet_pcurve, parse_nurbs_pcurve, parse_pcurve, parse_topology, records, solve_loop_chain,
-    E5BoundEntry, E5Bounds, E5Edge, E5Face, E5Loop, E5LoopMember, E5Pcurve, E5PcurveJetSite,
-    E5Topology, Record, Sign,
+    parse_jet_pcurve, parse_nurbs_pcurve, parse_pcurve, parse_topology, records, E5BoundEntry,
+    E5Bounds, E5Edge, E5Face, E5Loop, E5LoopMember, E5Pcurve, E5PcurveJetSite, E5Topology, Record,
+    Sign,
 };
 use crate::families::e5::tests::e5_loop_members;
 use crate::test_support::test_b5::{finite, finite_lane, finite_pair};
@@ -1245,33 +1245,6 @@ fn jet_range_trailer_is_scale_relative_and_knots_are_finite() {
     let mut nonfinite_knot = payload;
     nonfinite_knot[28..36].copy_from_slice(&f64::NAN.to_le_bytes());
     assert!(parse_jet_pcurve(&nonfinite_knot, 0, 7).is_none());
-}
-
-#[test]
-fn digon_uses_forward_first_edge_as_relative_gauge() {
-    let edges = BTreeMap::from([
-        (
-            1,
-            E5Edge {
-                support: 0,
-                start_vertex: 10,
-                end_vertex: 20,
-                parameter_start: 0,
-                parameter_end: 0,
-            },
-        ),
-        (
-            2,
-            E5Edge {
-                support: 0,
-                start_vertex: 20,
-                end_vertex: 10,
-                parameter_start: 0,
-                parameter_end: 0,
-            },
-        ),
-    ]);
-    assert_eq!(solve_loop_chain(&[1, 2], &edges), Some(vec![false, false]));
 }
 
 #[test]

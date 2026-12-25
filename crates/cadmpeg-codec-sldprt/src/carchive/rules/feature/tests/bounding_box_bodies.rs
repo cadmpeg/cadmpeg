@@ -55,7 +55,7 @@ fn bounding_box_body_lists_end_before_the_mark_and_keep_native_values() {
                 &V::List(vec![V::None; usize::from(count)])
             );
             let snapshot = reader.snapshot();
-            reader.native_body_lists.clear();
+            std::sync::Arc::make_mut(&mut reader.native_body_lists).clear();
             reader.restore(snapshot);
             assert_eq!(reader.native_body_lists.len(), 1);
         });
@@ -113,7 +113,9 @@ fn selector_then(ids: &[u32], next: &[u8]) -> Vec<u8> {
 
 fn selector_len(bytes: &[u8], last: bool) -> Option<usize> {
     read_with_classes(bytes, HashMap::new(), 2, Some(16000), |reader| {
-        crate::carchive::rules::feature::bounding_box::body_selector_len(reader, last)
+        crate::carchive::rules::feature::bounding_box::body_selector_at(reader, last)
+            .then(|| crate::carchive::rules::feature::body_selector_len(reader, reader.p, 64))
+            .flatten()
     })
 }
 

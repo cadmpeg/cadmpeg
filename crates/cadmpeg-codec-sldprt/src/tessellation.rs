@@ -1,14 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 //! `DisplayLists` descriptor tables.
 
-use cadmpeg_ir::math::planar::{point_segment_distance, segments_intersect};
+use cadmpeg_ir::math::planar::{point_segment_distance, ray_crosses, segments_intersect};
 use cadmpeg_ir::units::FinitePoint2;
 use cadmpeg_parasolid::xt::emitted::evaluate;
 
 use crate::brep::feature_source::FeatureSourceId;
 use crate::brep::PersistentFaceIdentity;
+use crate::carchive::declaration::schema_one_declarations;
 use crate::container::{ContainerScan, Section};
+use crate::framed_string::text_range;
+use cadmpeg_core::collections::insert_consistent;
 use cadmpeg_core::decode::{DecodeContext, View, WorkBudget};
+use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
@@ -18,7 +22,7 @@ use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::PositiveReal;
 use cadmpeg_ir::tessellation::{TessellationChannel, TessellationMesh};
-use cadmpeg_ir::topology::{FaceBoundary, Sense};
+use cadmpeg_ir::topology::FaceBoundary;
 use cadmpeg_ir::units::OrthonormalFrame3;
 use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::CadIr;
@@ -29,7 +33,6 @@ use crate::layout::display_lists_extended_face_header as extended_face;
 use crate::layout::display_lists_extended_metadata as extended_meta;
 use crate::layout::display_lists_scene_source_binding as scene_src;
 
-const CLASS_MARKER: &[u8] = &[0xff, 0xff, 0x01, 0x00];
 const SCENE_SOURCE_MARKER: &[u8] = &scene_src::MARKER_VALUE;
 const EPS_DISPLAY_QUANTIZATION: f64 = 1.0e-9;
 const EPS_AXIS_ALIGNMENT: f64 = 1.0e-9;
@@ -111,24 +114,18 @@ pub(crate) fn display_parse_calls() -> usize {
 
 /// The evaluation tolerance of one face in the display lane.
 ///
-/// The display lane quantizes coordinates to `f32`, so a tolerance below
-/// [`EPS_DISPLAY_QUANTIZATION`] states a resolution the lane does not carry.
-/// [`FaceEvaluationTolerance::of`] is the only constructor: a stated tolerance
-/// under that bound is refused, so no stated value is floored, and a face that
-/// states no tolerance evaluates at the bound.
+/// The display lane quantizes coordinates to `f32`. It holds no detail finer
+/// than [`EPS_DISPLAY_QUANTIZATION`], so a face that states a finer tolerance,
+/// or none, evaluates at that bound. The face keeps the tolerance it states.
 #[derive(Debug, Clone, Copy)]
 struct FaceEvaluationTolerance(f64);
 
 impl FaceEvaluationTolerance {
-    /// The evaluation tolerance of `face`, or `None` when its stated
-    /// tolerance is finer than the display lane resolves. Callers validate
-    /// every face before evaluating any trim, so this `None` cannot silently
-    /// discard a source face during assignment.
-    fn of(face: &cadmpeg_ir::topology::Face) -> Option<Self> {
-        let Some(stated) = face.tolerance else {
-            return Some(Self(EPS_DISPLAY_QUANTIZATION));
-        };
-        (stated.get() >= EPS_DISPLAY_QUANTIZATION).then_some(Self(stated.get()))
+    /// The evaluation tolerance of `face`.
+    fn of(face: &cadmpeg_ir::topology::Face) -> Self {
+        Self(face.tolerance.map_or(EPS_DISPLAY_QUANTIZATION, |stated| {
+            stated.get().max(EPS_DISPLAY_QUANTIZATION)
+        }))
     }
 
     /// The tolerance value.
@@ -560,35 +557,14 @@ pub(crate) struct ClassInterval {
 }
 
 pub(crate) fn class_intervals(payload: &[u8]) -> Vec<ClassInterval> {
-    let mut declarations = Vec::new();
-    for offset in memchr::memmem::find_iter(payload, CLASS_MARKER) {
-        let Some(length) = View::u16_le_at(payload, offset + 4).map(usize::from) else {
-            continue;
-        };
-        if !(1..=128).contains(&length) {
-            continue;
-        }
-        let Some(name_bytes) = payload.get(offset + 6..offset + 6 + length) else {
-            continue;
-        };
-        if !name_bytes
-            .iter()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
-        {
-            continue;
-        }
-        let Ok(name_text) = std::str::from_utf8(name_bytes) else {
-            continue;
-        };
-        let name = name_text.to_owned();
-        declarations.push((offset, name));
-    }
     let scene_finder = memchr::memmem::Finder::new(SCENE_SOURCE_MARKER);
-    let mut declarations = declarations.into_iter().peekable();
+    let mut declarations = schema_one_declarations(payload).peekable();
     let mut intervals = Vec::new();
-    while let Some((offset, name)) = declarations.next() {
-        let start = offset + 6 + name.len();
-        let end = declarations.peek().map_or(payload.len(), |(next, _)| *next);
+    while let Some(declaration) = declarations.next() {
+        let start = declaration.body();
+        let end = declarations
+            .peek()
+            .map_or(payload.len(), |next| next.offset);
         let Some(content) = ByteRange::new(start, end) else {
             continue;
         };
@@ -611,8 +587,8 @@ pub(crate) fn class_intervals(payload: &[u8]) -> Vec<ClassInterval> {
             source_ids.push(source);
         }
         intervals.push(ClassInterval {
-            name,
-            class_offset: offset,
+            name: declaration.name.to_owned(),
+            class_offset: declaration.offset,
             content,
             source_ids,
         });
@@ -1108,28 +1084,17 @@ fn persistent_surface_references(
     payload: &[u8],
     range: ByteRange,
 ) -> Result<Vec<PersistentSurfaceReference>, cadmpeg_core::CodecError> {
-    const MARKER: &[u8] = &[0xff, 0xfe, 0xff];
+    let payload = &payload[..range.end().min(payload.len())];
     let mut references = Vec::new();
     let mut at = range.start();
-    while at + 4 <= range.end() && at + 4 <= payload.len() {
-        if payload.get(at..at + MARKER.len()) != Some(MARKER) {
-            at += 1;
-            continue;
-        }
-        let count = usize::from(payload[at + 3]);
-        let start = at + 4;
-        let Some(end) = count
-            .checked_mul(2)
-            .and_then(|length| start.checked_add(length))
-            .filter(|end| *end <= range.end())
-        else {
+    while at < payload.len() {
+        let Some(text) = text_range(payload, at) else {
             at += 1;
             continue;
         };
-        let Some(raw) = payload.get(start..end) else {
-            at += 1;
-            continue;
-        };
+        let end = text.end;
+        let raw = &payload[text];
+        let count = raw.len() / 2;
         let text = match ctx.utf16le_text(raw, count, false, "decode display-list reference text") {
             Ok(text) => text,
             Err(cadmpeg_core::CodecError::Malformed(_)) => {
@@ -1350,18 +1315,6 @@ fn assign_unique_surface_owners_with_workers(
     work_limit: usize,
     workers: usize,
 ) -> Result<Vec<cadmpeg_ir::tessellation::TessellationId>, cadmpeg_core::CodecError> {
-    for face in &ir.geometry.faces {
-        if let Some(stated) = face.tolerance {
-            if stated.get() < EPS_DISPLAY_QUANTIZATION {
-                return Err(cadmpeg_core::CodecError::malformed(format_args!(
-                    "sldprt face {} evaluation tolerance {} is below display quantization floor {}",
-                    face.id,
-                    stated.get(),
-                    EPS_DISPLAY_QUANTIZATION
-                )));
-            }
-        }
-    }
     if !ir.model.tessellations.iter().any(needs_surface_owner) {
         return Ok(Vec::new());
     }
@@ -1467,33 +1420,16 @@ fn assign_unique_surface_owners_with_workers(
             candidates.push(candidate);
         }
     }
-    if candidates.len() >= 64 {
-        let ordered = cadmpeg_core::parallelism::Schedule::default().ordered(
-            candidates.len(),
-            |idx| {
-                candidates[idx]
-                    .surface
-                    .solved()
-                    .and_then(NurbsPatchBoxes::of)
-            },
-            || Some(()),
-            |(), idx| {
-                candidates[idx]
-                    .surface
-                    .solved()
-                    .and_then(NurbsPatchBoxes::of)
-            },
-        );
-        for (candidate, boxes) in candidates
-            .iter_mut()
-            .zip(ordered.serial.into_iter().chain(ordered.parallel))
-        {
-            candidate.patch_boxes = boxes;
-        }
-    } else {
-        for candidate in &mut candidates {
-            candidate.patch_boxes = candidate.surface.solved().and_then(NurbsPatchBoxes::of);
-        }
+    let boxes = Schedule::default()
+        .when(candidates.len() >= 64)
+        .map(candidates.len(), |at| {
+            candidates[at]
+                .surface
+                .solved()
+                .and_then(NurbsPatchBoxes::of)
+        });
+    for (candidate, boxes) in candidates.iter_mut().zip(boxes) {
+        candidate.patch_boxes = boxes;
     }
 
     let solves = cadmpeg_parasolid::xt::emitted::replay_solves::ReplaySolves::default();
@@ -1944,61 +1880,21 @@ pub(crate) fn assign_persistent_owners(
     stored: &HashSet<BodyId>,
 ) -> Vec<cadmpeg_ir::tessellation::TessellationId> {
     let face_bodies = face_bodies(&ir.geometry);
-    let mut faces_by_identity = HashMap::<&PersistentFaceIdentity, Option<&FaceId>>::new();
-    for (target, identity) in face_identities
-        .iter()
-        .filter(|(face, _)| owns_display(&face_bodies, face, stored))
-    {
-        match faces_by_identity.entry(identity) {
-            std::collections::hash_map::Entry::Vacant(entry) => {
-                entry.insert(Some(target));
-            }
-            std::collections::hash_map::Entry::Occupied(mut entry) => {
-                if entry.get().as_ref().is_some_and(|face| face != &target) {
-                    *entry.get_mut() = None;
-                }
-            }
-        }
-    }
-
-    let mut bindings_by_mesh = HashMap::<&str, Option<&PersistentFaceIdentity>>::new();
-    for binding in bindings {
-        let key = binding.tessellation.as_str();
-        let identity = &binding.identity;
-        match bindings_by_mesh.entry(key) {
-            std::collections::hash_map::Entry::Vacant(entry) => {
-                entry.insert(Some(identity));
-            }
-            std::collections::hash_map::Entry::Occupied(mut entry) => {
-                if entry.get() != &Some(identity) {
-                    *entry.get_mut() = None;
-                }
-            }
-        }
-    }
-
-    let mut assigned = Vec::new();
-    for mesh in &mut ir.model.tessellations {
-        if !matches!(mesh.of, cadmpeg_ir::tessellation::Meshed::Unresolved) {
-            continue;
-        }
-        let Some(Some(identity)) = bindings_by_mesh.get(mesh.id.as_str()) else {
-            continue;
-        };
-        let Some(Some(face)) = faces_by_identity.get(identity) else {
-            continue;
-        };
-        let Some(body) = face_bodies.get(*face) else {
-            continue;
-        };
-        let assigned_id = mesh.id.clone();
-        mesh.of = cadmpeg_ir::tessellation::Meshed::Body {
-            body: body.clone(),
-            faces: vec![(*face).clone()],
-        };
-        assigned.push(assigned_id);
-    }
-    assigned
+    let faces_by_identity = unique_by_key(
+        face_identities
+            .iter()
+            .filter(|(face, _)| owns_display(&face_bodies, face, stored))
+            .map(|(face, identity)| (identity, face)),
+    );
+    let identities_by_table = unique_by_key(
+        bindings
+            .iter()
+            .map(|binding| (binding.tessellation.as_str(), &binding.identity)),
+    );
+    assign_owners(&mut ir.model.tessellations, &face_bodies, |table| {
+        let identity = (*identities_by_table.get(table)?)?;
+        *faces_by_identity.get(identity)?
+    })
 }
 
 /// Bind `DisplayLists` tables to faces through the face key at `M+0x64`.
@@ -2025,26 +1921,38 @@ pub(crate) fn assign_face_key_owners(
             .iter()
             .map(|binding| (binding.key, binding.tessellation.as_str())),
     );
-    let mut owners = HashMap::new();
+    let mut faces_by_table = HashMap::new();
     for (key, table) in &tables_by_key {
-        let (Some(table), Some(Some(face))) = (table, faces_by_key.get(key)) else {
-            continue;
-        };
-        if let Some(body) = face_bodies.get(*face) {
-            owners.insert(*table, (*face, body));
+        if let (Some(table), Some(Some(face))) = (table, faces_by_key.get(key)) {
+            faces_by_table.insert(*table, *face);
         }
     }
+    assign_owners(&mut ir.model.tessellations, &face_bodies, |table| {
+        faces_by_table.get(table).copied()
+    })
+}
+
+/// Gives each mesh without an owner the face that `face_of` states for its
+/// table, with the body of that face. Returns the meshes that gain an owner.
+fn assign_owners<'a>(
+    meshes: &mut [cadmpeg_ir::tessellation::Tessellation],
+    face_bodies: &HashMap<FaceId, BodyId>,
+    face_of: impl Fn(&str) -> Option<&'a FaceId>,
+) -> Vec<cadmpeg_ir::tessellation::TessellationId> {
     let mut assigned = Vec::new();
-    for mesh in &mut ir.model.tessellations {
+    for mesh in meshes {
         if !matches!(mesh.of, cadmpeg_ir::tessellation::Meshed::Unresolved) {
             continue;
         }
-        let Some((face, body)) = owners.get(mesh.id.as_str()) else {
+        let Some(face) = face_of(mesh.id.as_str()) else {
+            continue;
+        };
+        let Some(body) = face_bodies.get(face) else {
             continue;
         };
         mesh.of = cadmpeg_ir::tessellation::Meshed::Body {
-            body: (*body).clone(),
-            faces: vec![(*face).clone()],
+            body: body.clone(),
+            faces: vec![face.clone()],
         };
         assigned.push(mesh.id.clone());
     }
@@ -2055,22 +1963,9 @@ pub(crate) fn assign_face_key_owners(
 fn unique_by_key<K: Eq + std::hash::Hash, V: PartialEq>(
     pairs: impl IntoIterator<Item = (K, V)>,
 ) -> HashMap<K, Option<V>> {
-    let mut found = HashMap::<K, Option<V>>::new();
+    let mut found = HashMap::new();
     for (key, value) in pairs {
-        match found.entry(key) {
-            std::collections::hash_map::Entry::Vacant(entry) => {
-                entry.insert(Some(value));
-            }
-            std::collections::hash_map::Entry::Occupied(mut entry) => {
-                if entry
-                    .get()
-                    .as_ref()
-                    .is_some_and(|previous| *previous != value)
-                {
-                    *entry.get_mut() = None;
-                }
-            }
-        }
+        insert_consistent(&mut found, key, value);
     }
     found
 }
@@ -2552,8 +2447,8 @@ fn closed_planar_circle(
     let end_point = *points.get(&vertices.get(edge.end()?)?.point)?;
     if radius <= tolerance
         || axis.dot(frame.normal).abs() < 1.0 - EPS_AXIS_ALIGNMENT
-        || analytic_surface_residual(surface.solved()?, center)? > tolerance
-        || analytic_surface_residual(surface.solved()?, boundary_point)? > tolerance
+        || surface.solved()?.signed_distance(center)?.abs() > tolerance
+        || surface.solved()?.signed_distance(boundary_point)?.abs() > tolerance
         || boundary_point.distance(end_point) > tolerance
         || (boundary_point.distance(center) - radius).abs() > tolerance
     {
@@ -2594,7 +2489,7 @@ fn planar_boundary_samples(
             let radius = circle_curve.radius().get();
             if axis.dot(frame.normal).abs() < 1.0 - EPS_AXIS_ALIGNMENT
                 || radius <= tolerance
-                || analytic_surface_residual(surface.solved()?, center)? > tolerance
+                || surface.solved()?.signed_distance(center)?.abs() > tolerance
             {
                 return None;
             }
@@ -2648,7 +2543,7 @@ fn planar_boundary_samples(
             if axis.dot(frame.normal).abs() < 1.0 - EPS_AXIS_ALIGNMENT
                 || major_radius <= tolerance
                 || minor_radius <= tolerance
-                || analytic_surface_residual(surface.solved()?, center)? > tolerance
+                || surface.solved()?.signed_distance(center)?.abs() > tolerance
             {
                 return None;
             }
@@ -2734,8 +2629,9 @@ impl PlanarArc {
                 .center
                 .translated(self.first_direction, self.first_radius * parameter.cos())
                 .translated(self.second_direction, self.second_radius * parameter.sin());
-            if analytic_surface_residual(solved_surface, point)
-                .is_none_or(|residual| residual > tolerance)
+            if solved_surface
+                .signed_distance(point)
+                .is_none_or(|distance| distance.abs() > tolerance)
             {
                 return None;
             }
@@ -2824,7 +2720,7 @@ fn planar_trim(
         coordinate_scale,
     } = *topology;
     let frame = plane_frame(surface.solved()?)?;
-    let tolerance = FaceEvaluationTolerance::of(face)?.get();
+    let tolerance = FaceEvaluationTolerance::of(face).get();
     let sampling_tolerance = tolerance.max(
         coordinate_scale * f64::from(f32::EPSILON) * DISPLAY_QUANTIZATION_ULPS
             + EPS_DISPLAY_QUANTIZATION,
@@ -2853,15 +2749,11 @@ fn planar_trim(
             if coedge.owner_loop != loop_.id {
                 return None;
             }
-            let ends = edge.ends.as_ref()?;
-            let (start, end) = match coedge.sense {
-                Sense::Forward => (&ends.start, &ends.end),
-                Sense::Reversed => (&ends.end, &ends.start),
-            };
+            let (start, end) = edge.ends.as_ref()?.along(coedge.sense);
             let start = *points.get(&vertices.get(start)?.point)?;
             let end = *points.get(&vertices.get(end)?.point)?;
-            if analytic_surface_residual(surface.solved()?, start)? > tolerance
-                || analytic_surface_residual(surface.solved()?, end)? > tolerance
+            if surface.solved()?.signed_distance(start)?.abs() > tolerance
+                || surface.solved()?.signed_distance(end)?.abs() > tolerance
                 || previous_end.is_some_and(|previous: Point3| previous.distance(start) > tolerance)
             {
                 return None;
@@ -2995,7 +2887,7 @@ fn planar_hole_trim(
 ) -> Option<PlanarTrim> {
     let loops = topology.loops;
     let frame = plane_frame(surface.solved()?)?;
-    let tolerance = FaceEvaluationTolerance::of(face)?.get();
+    let tolerance = FaceEvaluationTolerance::of(face).get();
     let mut has_polygon_loop = false;
     for loop_id in face.loops.boundary()? {
         let loop_ = loops.get(loop_id)?;
@@ -3060,7 +2952,7 @@ fn cylindrical_trim(
     if loop_.face != face.id || loop_.coedges().is_empty() || loop_.vertices().next().is_some() {
         return None;
     }
-    let tolerance = FaceEvaluationTolerance::of(face)?.get();
+    let tolerance = FaceEvaluationTolerance::of(face).get();
     let mut axial_bounds = None::<(f64, f64)>;
     for coedge_id in loop_.coedges() {
         let coedge = *coedges.get(coedge_id)?;
@@ -3090,7 +2982,7 @@ fn cylindrical_trim(
         for vertex_id in edge.vertices() {
             let vertex = vertices.get(vertex_id)?;
             let point = *points.get(&vertex.point)?;
-            if analytic_surface_residual(surface.solved()?, point)? > tolerance {
+            if surface.solved()?.signed_distance(point)?.abs() > tolerance {
                 return None;
             }
             let axial = point.vector_from(origin).dot(axis);
@@ -3168,7 +3060,7 @@ fn conical_trim(
     if loop_.face != face.id || loop_.coedges().is_empty() || loop_.vertices().next().is_some() {
         return None;
     }
-    let tolerance = FaceEvaluationTolerance::of(face)?.get();
+    let tolerance = FaceEvaluationTolerance::of(face).get();
     let mut axial_bounds = None::<(f64, f64)>;
     let mut angles = Vec::new();
     for coedge_id in loop_.coedges() {
@@ -3191,8 +3083,9 @@ fn conical_trim(
                     || nurbs.pole_rows().count() != 2
                     || nurbs.control_points().iter().any(|point| {
                         surface.solved().is_none_or(|surface| {
-                            analytic_surface_residual(surface, point.get())
-                                .is_none_or(|residual| residual > tolerance)
+                            surface
+                                .signed_distance(point.get())
+                                .is_none_or(|distance| distance.abs() > tolerance)
                         })
                     })
                 {
@@ -3254,7 +3147,7 @@ fn conical_trim(
         for vertex_id in edge.vertices() {
             let vertex = vertices.get(vertex_id)?;
             let point = *points.get(&vertex.point)?;
-            if analytic_surface_residual(surface.solved()?, point)? > tolerance {
+            if surface.solved()?.signed_distance(point)?.abs() > tolerance {
                 return None;
             }
             let axial = point.vector_from(origin).dot(axis);
@@ -3326,6 +3219,8 @@ fn cone_angle(
         .then_some(angle.rem_euclid(std::f64::consts::TAU))
 }
 
+/// The start and the span of the smallest arc that holds `angles`, each in
+/// `[0, 2π)`: a full turn where they are one direction, on either side of zero.
 fn circular_interval(angles: &mut Vec<f64>) -> Option<(f64, f64)> {
     angles.retain(|angle| angle.is_finite());
     if angles.is_empty() {
@@ -3333,6 +3228,11 @@ fn circular_interval(angles: &mut Vec<f64>) -> Option<(f64, f64)> {
     }
     angles.sort_by(f64::total_cmp);
     angles.dedup_by(|left, right| (*left - *right).abs() <= EPS_CYLINDER_ANGLE);
+    if let [first, .., last] = angles[..] {
+        if first + std::f64::consts::TAU - last <= EPS_CYLINDER_ANGLE {
+            angles.pop();
+        }
+    }
     if angles.len() == 1 {
         return Some((angles[0], std::f64::consts::TAU));
     }
@@ -3653,19 +3553,10 @@ fn crossings_odd(
     edges: impl IntoIterator<Item = usize>,
     point: Point2,
 ) -> bool {
-    let mut inside = false;
-    for index in edges {
-        let start = polygon[index];
+    edges.into_iter().fold(false, |inside, index| {
         let end = polygon[(index + 1) % polygon.len()];
-        if (start.v > point.v) == (end.v > point.v) {
-            continue;
-        }
-        let crossing = start.u + (point.v - start.v) * (end.u - start.u) / (end.v - start.v);
-        if crossing > point.u {
-            inside = !inside;
-        }
-    }
-    inside
+        inside ^ ray_crosses(point, polygon[index], end)
+    })
 }
 
 /// Polygons with fewer edges are scanned whole.
@@ -4449,152 +4340,6 @@ fn circle_overlaps_polygon(circle: CircularHole, polygon: &[Point2], tolerance: 
         })
 }
 
-fn analytic_surface_normal(surface: &SolvedSurfaceGeometry, point: Point3) -> Option<Vector3> {
-    let subtract = |left: Point3, right: Point3| {
-        Vector3::new(left.x - right.x, left.y - right.y, left.z - right.z)
-    };
-    match surface {
-        SolvedSurfaceGeometry::Plane(plane_surface) => Some(*plane_surface.frame().axis().as_raw()),
-        SolvedSurfaceGeometry::Cylinder(cylinder_surface) => {
-            let origin = cylinder_surface.origin().get();
-            let axis = *cylinder_surface.frame().axis().as_raw();
-            let delta = subtract(point, origin);
-            let radial = delta - axis.scale(delta.dot(axis));
-            radial.unit()
-        }
-        SolvedSurfaceGeometry::Sphere(sphere_surface) => {
-            let center = sphere_surface.center().get();
-            subtract(point, center).unit()
-        }
-        SolvedSurfaceGeometry::Torus(torus_surface) => {
-            let center = torus_surface.center().get();
-            let axis = *torus_surface.frame().axis().as_raw();
-            let major_radius = torus_surface.major_radius().get();
-            let delta = subtract(point, center);
-            let axial = delta.dot(axis);
-            let radial = delta - axis.scale(axial);
-            let radial_unit = radial.unit()?;
-            (radial_unit.scale(radial.norm() - major_radius) + axis.scale(axial)).unit()
-        }
-        SolvedSurfaceGeometry::Cone(cone_surface) => {
-            let origin = cone_surface.origin().get();
-            let axis = *cone_surface.frame().axis().as_raw();
-            let (reference, transverse) = perpendicular_basis(cone_surface.frame());
-            let radius = cone_surface.radius().get();
-            let ratio = cone_surface.ratio().get();
-            let half_angle = cone_surface.half_angle().get();
-            let slope = half_angle.tan();
-            if !slope.is_finite() {
-                return None;
-            }
-            let delta = point.vector_from(origin);
-            let axial = delta.dot(axis);
-            let major = delta.dot(reference);
-            let minor = delta.dot(transverse);
-            let elliptical_radius = major.hypot(minor / ratio);
-            if elliptical_radius <= f64::EPSILON {
-                return None;
-            }
-            let local_radius = radius + axial * slope;
-            (reference.scale(major / elliptical_radius)
-                + transverse.scale(minor / (ratio * ratio * elliptical_radius))
-                - axis.scale(slope * local_radius.signum()))
-            .unit()
-        }
-        SolvedSurfaceGeometry::Transformed(placed) if placed.transform().is_proper_rigid() => {
-            let transform = placed.transform();
-            transform
-                .apply_vector(analytic_surface_normal(
-                    placed.basis(),
-                    transform
-                        .try_inverse_affine()
-                        .ok()?
-                        .apply_point(point)?
-                        .get(),
-                )?)?
-                .unit()
-        }
-        SolvedSurfaceGeometry::Nurbs(_)
-        | SolvedSurfaceGeometry::Polygonal(_)
-        | SolvedSurfaceGeometry::Transformed(_)
-        | SolvedSurfaceGeometry::Unknown { .. } => None,
-    }
-}
-
-fn analytic_surface_residual(surface: &SolvedSurfaceGeometry, point: Point3) -> Option<f64> {
-    let subtract = |left: Point3, right: Point3| {
-        Vector3::new(left.x - right.x, left.y - right.y, left.z - right.z)
-    };
-    match surface {
-        SolvedSurfaceGeometry::Plane(plane_surface) => {
-            let origin = plane_surface.origin().get();
-            let normal = plane_surface.frame().axis().as_raw();
-            Some(subtract(point, origin).dot(*normal).abs())
-        }
-        SolvedSurfaceGeometry::Cylinder(cylinder_surface) => {
-            let origin = cylinder_surface.origin().get();
-            let axis = *cylinder_surface.frame().axis().as_raw();
-            let radius = cylinder_surface.radius().get();
-            let delta = subtract(point, origin);
-            let radial = delta - axis.scale(delta.dot(axis));
-            Some((radial.norm() - radius).abs())
-        }
-        SolvedSurfaceGeometry::Sphere(sphere_surface) => {
-            let center = sphere_surface.center().get();
-            let radius = sphere_surface.radius().get();
-            Some((subtract(point, center).norm() - radius).abs())
-        }
-        SolvedSurfaceGeometry::Torus(torus_surface) => {
-            let center = torus_surface.center().get();
-            let axis = *torus_surface.frame().axis().as_raw();
-            let major_radius = torus_surface.major_radius().get();
-            let minor_radius = torus_surface.minor_radius().get();
-            let delta = subtract(point, center);
-            let axial = delta.dot(axis);
-            let radial = delta - axis.scale(axial);
-            Some(
-                (((radial.norm() - major_radius).powi(2) + axial.powi(2)).sqrt() - minor_radius)
-                    .abs(),
-            )
-        }
-        SolvedSurfaceGeometry::Cone(cone_surface) => {
-            let origin = cone_surface.origin().get();
-            let axis = *cone_surface.frame().axis().as_raw();
-            let (reference, transverse) = perpendicular_basis(cone_surface.frame());
-            let radius = cone_surface.radius().get();
-            let ratio = cone_surface.ratio().get();
-            let half_angle = cone_surface.half_angle().get();
-            let slope = half_angle.tan();
-            if !slope.is_finite() {
-                return None;
-            }
-            let delta = subtract(point, origin);
-            let axial = delta.dot(axis);
-            let major = delta.dot(reference);
-            let minor = delta.dot(transverse);
-            let local_radius = radius + axial * slope;
-            let elliptical_radius = major.hypot(minor / ratio);
-            Some((elliptical_radius - local_radius.abs()).abs())
-        }
-        SolvedSurfaceGeometry::Transformed(placed) if placed.transform().is_proper_rigid() => {
-            analytic_surface_residual(
-                placed.basis(),
-                placed
-                    .transform()
-                    .try_inverse_affine()
-                    .ok()?
-                    .apply_point(point)?
-                    .get(),
-            )
-        }
-        SolvedSurfaceGeometry::Nurbs(_)
-        | SolvedSurfaceGeometry::Polygonal(_)
-        | SolvedSurfaceGeometry::Transformed(_)
-        | SolvedSurfaceGeometry::Unknown { .. } => None,
-    }
-    .filter(|residual| residual.is_finite())
-}
-
 #[derive(Debug, Clone, Copy)]
 struct SurfaceMeasure {
     residual: f64,
@@ -4735,14 +4480,15 @@ fn surface_measure_with(
             return Ok(Some(measure));
         }
     }
-    let Some(residual) = analytic_surface_residual(surface, point) else {
+    let Some(distance) = surface.signed_distance(point) else {
         return Ok(None);
     };
     Ok(Some(SurfaceMeasure {
-        residual,
+        residual: distance.abs(),
         normal: with_normal
-            .then(|| analytic_surface_normal(surface, point))
-            .flatten(),
+            .then(|| surface.normal_at(point))
+            .flatten()
+            .map(|normal| *normal.as_raw()),
     }))
 }
 

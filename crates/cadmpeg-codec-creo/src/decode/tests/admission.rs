@@ -73,7 +73,7 @@ fn decode_keeps_section_and_model_entity_admission_additive() {
         matches!(
             &error,
             cadmpeg_ir::DecodeFailure::Codec(cadmpeg_core::CodecError::ResourceLimit(limit))
-                if limit.operation == "admit Creo model product_definitions"
+                if limit.operation == "root product definition"
         ),
         "{error:?}"
     );

@@ -2,7 +2,7 @@
 
 use super::super::{declared_solver_rows, section_skamp_constraints, synchronize_skamp_count};
 use super::fixtures::base_definition;
-use crate::decode::section::relation::{SectionLocus, SectionRelationKind};
+use crate::decode::section::relation::SectionRelationKind;
 use crate::decode::section::SectionGeometry;
 use crate::decode::sketch::coordinates::resolved_section_points;
 use crate::decode::sketch::geometry::{
@@ -24,6 +24,7 @@ use crate::decode::sketch_transfer::skamp_constraints::section_skamp_constraints
 use crate::feature::definitions::test_support::append_points;
 use crate::feature::definitions::FeatureSkampItem;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
+use cadmpeg_ir::design::stated_relation::SketchLocus;
 use cadmpeg_ir::math::Point2;
 use std::collections::BTreeMap;
 
@@ -136,15 +137,15 @@ fn section_solver_entity_identity_and_loci_require_unique_semantics() {
         .0
         .kind,
         SectionRelationKind::PointSymmetric {
-            first: SectionLocus::Start(
+            first: SketchLocus::Start(
                 SketchEntityId::mint("creo:featdefs:sketch_entity#917:12".to_string())
                     .expect("valid test fixture")
             ),
-            second: SectionLocus::Start(
+            second: SketchLocus::Start(
                 SketchEntityId::mint("creo:featdefs:sketch_entity#917:13".to_string())
                     .expect("valid test fixture")
             ),
-            center: SectionLocus::Entity(
+            center: SketchLocus::Entity(
                 SketchEntityId::mint("creo:featdefs:sketch_entity#917:14".to_string())
                     .expect("valid test fixture")
             ),
@@ -187,15 +188,15 @@ fn section_solver_entity_identity_and_loci_require_unique_semantics() {
         .0
         .kind,
         SectionRelationKind::PointSymmetric {
-            first: SectionLocus::Center(
+            first: SketchLocus::Center(
                 SketchEntityId::mint("creo:featdefs:sketch_entity#917:13".to_string())
                     .expect("valid test fixture")
             ),
-            second: SectionLocus::Center(
+            second: SketchLocus::Center(
                 SketchEntityId::mint("creo:featdefs:sketch_entity#917:16".to_string())
                     .expect("valid test fixture")
             ),
-            center: SectionLocus::Entity(
+            center: SketchLocus::Entity(
                 SketchEntityId::mint("creo:featdefs:sketch_entity#917:14".to_string())
                     .expect("valid test fixture")
             ),
@@ -381,14 +382,14 @@ fn section_solver_entity_identity_and_loci_require_unique_semantics() {
                 sense: 4,
                 ..opaque_point_item.clone()
             }),
-        Some(SectionLocus::Entity(entity)) if entity.as_str().ends_with(":99")
+        Some(SketchLocus::Entity(entity)) if entity.as_str().ends_with(":99")
     ));
     assert!(matches!(
         section_skamp_midpoint(&opaque_point, &SketchId::mint("creo:model:sketch#917").expect("valid test fixture"), &FeatureSkampItem {
                 entity_id: 12,
                 sense: 0,
             }, &opaque_point_item, None),
-        Some((SectionLocus::Entity(entity), target))
+        Some((SketchLocus::Entity(entity), target))
             if entity.as_str().ends_with(":99") && target.as_str().ends_with(":12")
     ));
     assert_eq!(
@@ -605,7 +606,7 @@ fn section_solver_entity_identity_and_loci_require_unique_semantics() {
                 sense: 2,
                 ..opaque_line_item
             }),
-        Some(SectionLocus::Start(entity)) if entity.as_str().ends_with(":100")
+        Some(SketchLocus::Start(entity)) if entity.as_str().ends_with(":100")
     ));
     let mut solver_only_point_midpoint = opaque_line.clone();
     let midpoint_relations = solver_only_point_midpoint
@@ -648,7 +649,7 @@ fn section_solver_entity_identity_and_loci_require_unique_semantics() {
         .0
         .kind,
         SectionRelationKind::Midpoint {
-            point: SectionLocus::Entity(
+            point: SketchLocus::Entity(
                 SketchEntityId::mint("creo:featdefs:sketch_entity#917:101".to_string())
                     .expect("valid test fixture")
             ),
@@ -871,7 +872,7 @@ fn section_solver_entity_identity_and_loci_require_unique_semantics() {
         .expect("midpoint row")
         .items;
     let expected = Some((
-        SectionLocus::Center(
+        SketchLocus::Center(
             SketchEntityId::mint("creo:featdefs:sketch_entity#917:100".to_string())
                 .expect("valid test fixture"),
         ),

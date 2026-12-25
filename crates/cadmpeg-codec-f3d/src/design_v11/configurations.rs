@@ -36,7 +36,7 @@ use cadmpeg_ir::design::dimension::{ParameterRef, RefTarget};
 use cadmpeg_ir::design::edit::{cache_value, evaluate, kind_value};
 use cadmpeg_ir::design::expr::{Expression, Neutral};
 use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId, ParameterId};
-use cadmpeg_ir::design::parameter::{DesignParameter, ParameterDefinition, ParameterValue};
+use cadmpeg_ir::design::parameter::{DesignParameter, ParameterValue};
 use cadmpeg_ir::design::units::Unit;
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::native::native_record_id;
@@ -124,6 +124,33 @@ pub(crate) fn rows(
         all.extend(rows);
     }
     Ok(all)
+}
+
+/// The loss of the rows whose cell toggles a timeline item that has linked
+/// features (`linked`): the cell toggles these features too, and the row states
+/// it only for the item.
+pub(crate) fn linked_features_unstated(
+    rows: &[Configuration],
+    linked: &BTreeMap<FeatureId, BTreeSet<FeatureId>>,
+) -> Option<LossNote> {
+    let unstated = rows
+        .iter()
+        .filter(|row| !row.active)
+        .flat_map(|row| {
+            row.features
+                .keys()
+                .filter_map(|item| linked.get(item))
+                .flatten()
+                .map(move |feature| format!("{feature} in {}", row.id))
+        })
+        .collect::<Vec<_>>();
+    (!unstated.is_empty()).then(|| {
+        F3dLossCode::ConfigurationOverrideUnstated.note(format!(
+            "{} linked feature(s) take the suppression of a timeline item that a configuration cell toggles, and their rows state it only for the item: {}",
+            unstated.len(),
+            unstated.join("; ")
+        ))
+    })
 }
 
 /// Each row takes its place in the one table that holds rows. A document in
@@ -730,23 +757,19 @@ fn states_row(record: &DesignConfiguration, row: &Configuration, input: &Scoped<
         ) == record.overrides
 }
 
-/// `record` and the configurations it inherits from, nearest first: its
-/// parent, that one's parent, and so on, while each is a configuration of
-/// `record`'s scope that the chain does not hold yet.
-fn chain<'a>(
+/// `record` and the configurations of its scope that it inherits from, nearest
+/// first. A parent of another scope ends the chain.
+pub(crate) fn chain<'a>(
     record: &'a DesignConfiguration,
     records: &BTreeMap<&ConfigurationId, &'a DesignConfiguration>,
 ) -> Vec<&'a DesignConfiguration> {
-    let mut chain = vec![record];
-    let mut next = record.parent.as_ref();
-    while let Some(parent) = next.and_then(|id| records.get(id).copied()) {
-        if parent.scope != record.scope || chain.iter().any(|held| held.id == parent.id) {
-            break;
-        }
-        chain.push(parent);
-        next = parent.parent.as_ref();
-    }
-    chain
+    let mut levels = record.chain(|id| records.get(id).copied()).levels;
+    let own = levels
+        .iter()
+        .take_while(|level| level.scope == record.scope)
+        .count();
+    levels.truncate(own);
+    levels
 }
 
 /// The overrides that the first configuration of `chain` resolves: each
@@ -1072,11 +1095,6 @@ fn overlay(
 /// parameter's value.
 const REFERENCE_DEPTH: usize = 64;
 
-/// The relative tolerance within which a cache that is neither a length nor
-/// an angle agrees with its expression's value, as validation compares
-/// caches.
-const CACHE_RELATIVE_TOLERANCE: f64 = 1e-9;
-
 /// The values of a scope's parameters in a configuration that resolves
 /// `overrides` (cadir-v11.md §5.11, Resolution).
 struct Values<'a> {
@@ -1118,10 +1136,7 @@ impl<'a> Values<'a> {
             .and_then(|stated| stated.expression.as_ref())
         {
             Some(expression) => Some(expression),
-            None => match &parameter.definition {
-                ParameterDefinition::Expression(expression) => Some(expression),
-                _ => None,
-            },
+            None => parameter.definition.expression(),
         };
         let value = match expression {
             Some(Expression::Neutral(Neutral(node))) => {
@@ -1155,21 +1170,11 @@ impl<'a> Values<'a> {
     }
 }
 
-/// Whether the cache `left` agrees with `right`: a length within the linear
-/// tolerance, an angle within the angular tolerance, a real within
-/// [`CACHE_RELATIVE_TOLERANCE`], another value exactly.
+/// Whether the cache `left` agrees with `right`: a length, an angle or a real
+/// as a cache agrees with its expression (part 10), another value exactly.
 pub(crate) fn agree(left: &CellValue, right: &CellValue, tolerances: &Tolerances) -> bool {
-    match (left, right) {
-        (CellValue::Length(left), CellValue::Length(right)) => {
-            (left.get() - right.get()).abs() <= tolerances.linear.get()
-        }
-        (CellValue::Angle(left), CellValue::Angle(right)) => {
-            (left.get() - right.get()).abs() <= tolerances.angular.get()
-        }
-        (CellValue::Real(left), CellValue::Real(right)) => {
-            (left.get() - right.get()).abs()
-                <= CACHE_RELATIVE_TOLERANCE * left.get().abs().max(right.get().abs())
-        }
+    match (left.number(), right.number()) {
+        (Some(left), Some(right)) => left.agrees(&right, tolerances, false),
         _ => left == right,
     }
 }

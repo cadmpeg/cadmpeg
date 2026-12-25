@@ -48,9 +48,11 @@ mod edge_treatment_vertex;
 mod entity_bindings;
 mod extrude_extent;
 mod extrude_group;
+mod extrude_limit_faces;
 mod extrude_member;
 mod extrude_omitted_offset;
 mod extrude_operation_state;
+mod extrude_profile_places;
 mod extrude_prologue_offsets;
 mod face_boundary;
 mod face_group;
@@ -64,6 +66,7 @@ mod move_transform;
 mod operand_group_carrier;
 mod parameter_owner;
 mod parameter_scope;
+mod primitive_target_roles;
 mod repro_fragments;
 mod revolve_target_roles;
 mod ruled_surface;
@@ -259,13 +262,22 @@ fn validation_accepts_only_the_class_397_symmetric_extent_frame() {
         decal::DesignRecordHeader,
         feature::{
             extrude::{
-                DesignExtrudeExtent, DesignExtrudeOperation, DesignExtrudePrologue,
-                DesignExtrudeStart,
+                DesignExtrudeDistanceTail, DesignExtrudeExtent, DesignExtrudeMeasurement,
+                DesignExtrudeOperation, DesignExtrudePrologue, DesignExtrudeStart,
             },
             scope::{DesignExtrudeScope, DesignFeatureKind, DesignParameterScope},
         },
         identity::ReferenceRun,
     };
+
+    fn tail(measurement_offset: u64) -> DesignExtrudeDistanceTail {
+        DesignExtrudeDistanceTail {
+            target_option: 0,
+            target_option_offset: 135,
+            measurement: DesignExtrudeMeasurement::EachSide,
+            measurement_offset,
+        }
+    }
 
     let stream = "f3d:Design/BulkStream.dat";
     let scope_id = format!("{stream}:design-parameter-scope#0");
@@ -294,6 +306,7 @@ fn validation_accepts_only_the_class_397_symmetric_extent_frame() {
                     side_extent_discriminators: [1, 1],
                     side_extent_discriminator_offsets: [126, 139],
                     extent: Some(DesignExtrudeExtent::SymmetricDistance),
+                    distance_tail: None,
                     direction_face_extend_offsets: [31, 35],
                     direction_reversed: false,
                     direction_reversed_offset: 39,
@@ -325,6 +338,15 @@ fn validation_accepts_only_the_class_397_symmetric_extent_frame() {
                 && finding.message == "Fusion Design parameter scope has an invalid paired frame"
         })
     };
+    assert!(!has_invalid_frame(&ir));
+
+    let mut measured = scope.clone();
+    if let Some(DesignExtrudePrologue::LegacyShifted { distance_tail, .. }) =
+        measured.extrude_prologue_mut()
+    {
+        *distance_tail = Some(tail(151));
+    }
+    f3d_native_mut(&mut ir).design_parameter_scopes[0] = measured;
     assert!(!has_invalid_frame(&ir));
 
     let mutations: &[fn(&mut DesignParameterScope)] = &[
@@ -362,6 +384,13 @@ fn validation_accepts_only_the_class_397_symmetric_extent_frame() {
                 scope.extrude_prologue_mut()
             {
                 *extent = Some(DesignExtrudeExtent::TwoSidedDistance);
+            }
+        },
+        |scope| {
+            if let Some(DesignExtrudePrologue::LegacyShifted { distance_tail, .. }) =
+                scope.extrude_prologue_mut()
+            {
+                *distance_tail = Some(tail(152));
             }
         },
     ];
@@ -1350,6 +1379,8 @@ fn validation_accepts_grouped_and_direct_extrude_profiles() {
     let profile = DesignSketchProfileOperand::try_new(
         crate::records::topology::sketch_profile::DesignSketchProfileOperandDraft {
             sketch_absent: false,
+            text_record_index: None,
+            selection_unread: false,
             scope_reference_ordinal: 0,
             record_index: 20,
             byte_offset: 200,
@@ -1760,7 +1791,9 @@ mod rigid_alignment;
 mod work_plane;
 
 mod loft_lists;
+mod past_subentity_tags;
 mod sketch_point_frames;
+mod two_clause_edge_recipe;
 mod unclosed_operand_group;
 
 mod profile_curves;

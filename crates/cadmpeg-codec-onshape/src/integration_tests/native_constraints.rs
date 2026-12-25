@@ -84,16 +84,51 @@ fn constraint(result: &cadmpeg_ir::codec::DecodeResult, name: &str) -> serde_jso
         .clone()
 }
 
+/// The cubic spline `wave` from the parameter 0 to 2, whose first knot is
+/// `first_knot`.
+fn wave(poles: [f64; 8], first_knot: f64) -> serde_json::Value {
+    json!({
+        "btType":"BTMSketchCurveSegment-155","entityId":"wave","startPointId":"wave.start","endPointId":"wave.end",
+        "startParam":0.0,"endParam":2.0,
+        "geometry":{"btType":"BTCurveGeometrySpline-118","isPeriodic":false,"isRational":false,"dimension":2,"degree":3,
+            "controlPointCount":4,"controlPoints":poles,
+            "knots":[first_knot,0.0,0.0,0.0,2.0,2.0,2.0,2.0]}})
+}
+
+#[test]
+fn a_relation_at_a_spline_end_names_its_outer_pole() {
+    let bytes = changed(|response| {
+        let sketch = &mut response["features"][0];
+        let poles = [0.02, 0.0, 0.025, 0.005, 0.03, 0.0, 0.035, 0.005];
+        sketch["entities"]
+            .as_array_mut()
+            .unwrap()
+            .push(wave(poles, 0.0));
+        sketch["constraints"] = json!([
+            {"constraintType":"COINCIDENT","entityId":"joined","parameters":[
+                {"parameterId":"localFirst","value":"line0.end"},
+                {"parameterId":"localSecond","value":"wave.start"}]}
+        ]);
+    });
+    let result = crate::test_support::review::decode(&bytes);
+    let point = |name: &str| json!({"kind":"entity","value":id("entity", &format!("drawn-profile/{name}"))});
+    assert_eq!(
+        constraint(&result, "joined")["relation"],
+        json!({"kind":"coincident","value":{"a":point("outline.side0.end"),"b":point("wave.start")}})
+    );
+    crate::test_support::review::validate(result);
+}
+
 #[test]
 fn a_relation_at_a_spline_end_keeps_its_other_operand_and_its_dimension() {
     let bytes = changed(|response| {
         let sketch = &mut response["features"][0];
-        sketch["entities"].as_array_mut().unwrap().push(json!({
-            "btType":"BTMSketchCurveSegment-155","entityId":"wave","startPointId":"wave.start","endPointId":"wave.end",
-            "startParam":0.0,"endParam":2.0,
-            "geometry":{"btType":"BTCurveGeometrySpline-118","isPeriodic":false,"isRational":false,"dimension":2,"degree":3,
-                "controlPointCount":4,"controlPoints":[0.0,0.03,0.005,0.035,0.01,0.03,0.015,0.035],
-                "knots":[0.0,0.0,0.0,0.0,2.0,2.0,2.0,2.0]}}));
+        // The first pole is not the start of a spline whose first knot is below it.
+        let poles = [0.0, 0.03, 0.005, 0.035, 0.01, 0.03, 0.015, 0.035];
+        sketch["entities"]
+            .as_array_mut()
+            .unwrap()
+            .push(wave(poles, -1.0));
         sketch["constraints"] = json!([
             {"constraintType":"COINCIDENT","entityId":"joined","parameters":[
                 {"parameterId":"localFirst","value":"line0.end"},

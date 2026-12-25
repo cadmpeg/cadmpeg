@@ -11,6 +11,7 @@ use crate::test_support::parasolid::triangle_body;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ResourceDimension};
 use cadmpeg_core::CodecError;
 use cadmpeg_parasolid::test_support::parasolid::world_point;
+use cadmpeg_parasolid::xt::stream::DescriptionKind;
 use flate2::{write::ZlibEncoder, Compression};
 
 fn zlib_member(bytes: &[u8]) -> Vec<u8> {
@@ -102,8 +103,9 @@ fn declared_frame_above_local_cap_is_skipped_without_allocation() {
     let arena = DecodeArena::new();
     let (ctx, _) =
         DecodeContext::from_root_bytes(&payload, &arena, &DecodePolicy::service()).unwrap();
+    let frame = super::ZlibFrame::at(&payload, WRAPPED_MAGIC.len()).unwrap();
     let (result, allocations) = crate::test_support::allocation::count_allocations(|| {
-        super::inflate_zlib_frame(&ctx, &member, usize::try_from(declared).unwrap())
+        super::inflate_kernel_frame(&ctx, &payload, &frame)
     });
     assert!(result.unwrap().is_none());
     assert_eq!(allocations, 0);
@@ -588,6 +590,7 @@ fn body_stream_identity_follows_the_partition_deltas_descriptions() {
         ("PARTITION", true),
         ("my deltas stream", true),
         ("DELTAS", true),
+        (": TRANSMIT FILE created by the deltas modeller", false),
         ("construction curve", false),
         ("boundary_polyline mesh", false),
         ("", false),
@@ -646,9 +649,11 @@ fn mesh_file_stream_pairs_with_preceding_body_stream() {
         .streams;
     assert_eq!(streams.len(), 4);
     assert!(crate::parasolid::is_body_stream(&streams[0].header));
-    assert!(!crate::parasolid::is_mesh_file_stream(&streams[0].header));
     assert!(!crate::parasolid::is_body_stream(&streams[1].header));
-    assert!(crate::parasolid::is_mesh_file_stream(&streams[1].header));
+    assert_eq!(
+        crate::parasolid::stream_kind(&streams[1].header),
+        DescriptionKind::Mesh
+    );
 
     assert_eq!(
         crate::parasolid::following_mesh_file(&streams, streams[0].offset),

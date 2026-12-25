@@ -483,9 +483,10 @@ pub fn compare(
     b: &MeasureReport,
     options: &CompareOptions,
 ) -> Result<Comparison, ResourceLimit> {
+    let worlds = [a_ir, b_ir].map(instances::world_instances);
     let placement = Placements {
-        a: placement::class(a_ir),
-        b: placement::class(b_ir),
+        a: placement::class(a_ir, worlds[0].as_ref()),
+        b: placement::class(b_ir, worlds[1].as_ref()),
     };
     let context = Context {
         floor: options.relative_floor,
@@ -598,8 +599,9 @@ pub fn compare(
     let instances = (placement.a == PlacementClass::Occurrences
         || placement.b == PlacementClass::Occurrences)
         .then(|| {
-            let world_a = instances::world_instances(a_ir)?;
-            let world_b = instances::world_instances(b_ir)?;
+            let [Some(world_a), Some(world_b)] = &worlds else {
+                return None;
+            };
             let paired: Vec<(&str, &str)> = pairs
                 .iter()
                 .map(|pair| (pair.a.as_str(), pair.b.as_str()))
@@ -608,8 +610,8 @@ pub fn compare(
                 + a_ir.tolerances.linear.get()
                 + b_ir.tolerances.linear.get();
             Some(instances::instance_rows(
-                &world_a,
-                &world_b,
+                world_a,
+                world_b,
                 &paired,
                 context.scale,
                 tolerance,

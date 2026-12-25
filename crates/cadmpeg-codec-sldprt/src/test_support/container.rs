@@ -147,8 +147,6 @@ pub(crate) fn sldprt_with_body_and_envelope(body: &[u8]) -> Vec<u8> {
     configuration[107] = 3;
     configuration[117..125].copy_from_slice(&132_537_600_000_000_000u64.to_le_bytes());
     payload.extend_from_slice(&configuration);
-    payload.extend_from_slice(b"moLengthUserUnits_c");
-    payload.extend_from_slice(&[0xff, 0xfe, 0xff, 4, b'I', 0, b'N', 0]);
     f.extend(make_block(0x43, "SWObjects", &payload));
     let mut part = vec![255, 255, 1, 0, 8, 0];
     part.extend_from_slice(b"moPart_c");
@@ -420,7 +418,7 @@ pub(crate) fn scrub_property_fixture(codepage: u16, text: &[u8]) -> Vec<u8> {
     stream[72..76].copy_from_slice(&2_u32.to_le_bytes());
     stream[76..78].copy_from_slice(&codepage.to_le_bytes());
     stream[80..84].copy_from_slice(&30_u32.to_le_bytes());
-    stream[84..88].copy_from_slice(&8_u32.to_le_bytes());
+    stream[84..88].copy_from_slice(&u32::try_from(text.len()).unwrap().to_le_bytes());
     stream[88..88 + text.len()].copy_from_slice(text);
     source
 }

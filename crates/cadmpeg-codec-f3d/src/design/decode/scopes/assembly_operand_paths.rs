@@ -8,6 +8,7 @@ use crate::bytes::lp_ascii_filtered_view;
 use crate::design::assembly::{
     path_keys_allow_wrapper_gap, typed_path_wrapper_gap, RigidGroupLocatorLayout,
 };
+use crate::design::decode::meta::StreamTypes;
 use crate::design::decode::text::fixed_relaxed_guid_text;
 use crate::layout::assembly_operand_path_locator as path_locator;
 use crate::layout::assembly_operand_path_locator_reference_run as path_locator_run;
@@ -29,10 +30,6 @@ pub(super) const WIDE_PATH_LOCATOR_TYPE_GUID: &str = "2E3AC990-483D-4A55-8662-C0
 use crate::records::feature::scope::DesignParameterScope;
 use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
-use std::collections::HashMap;
-
-/// Record types of one Design stream by entity id: type GUID and version.
-pub(super) type StreamTypes<'a> = HashMap<u64, (&'a str, u32)>;
 
 const RETAINED_BYTES_PER_SOURCE_BYTE: u64 = 16;
 pub(super) const POSITION_PATH_WRAPPER_TYPE_GUID: &str = "FF415D89-A1DB-44AC-B824-E9A772B86ED4";
@@ -45,9 +42,6 @@ pub(super) fn exact_assembly_operand_paths(
 ) -> Result<Option<[DesignAssemblyOperandPath; 2]>, CodecError> {
     (|| {
         let scope_at = usize::try_from(scope.byte_offset()).ok()?;
-        let search_start = usize::try_from(scope.paired_byte_offset())
-            .ok()?
-            .checked_add(11)?;
         let rigid = crate::records::feature::scope_layout::RigidGroupLayout::for_scope(scope);
         let v3 = super::assembly_v3::parse(bytes, scope, stream_types);
         let locator_offsets = v3
@@ -69,63 +63,113 @@ pub(super) fn exact_assembly_operand_paths(
         if usize::try_from(View::u32_le_at(bytes, count_at)?).ok()? != expected {
             return None;
         }
-        let mut paths = [None, None];
-        for (ordinal, relative_offset) in locator_offsets.into_iter().enumerate() {
-            let locator_reference_at = scope_at.checked_add(relative_offset)?;
-            let (locator_record_index, locator_reference_offset) =
-                local_record_reference(bytes, locator_reference_at, typed_references)?;
-            let candidates = records
-                .offsets(locator_record_index)
-                .iter()
-                .copied()
-                .filter(|locator_at| *locator_at >= search_start);
-            let mut candidate = None;
-            for locator_at in candidates {
-                let parsed = match exact_assembly_operand_path_envelope(
-                    bytes,
-                    scope,
-                    stream_types,
-                    locator_record_index,
-                    locator_reference_offset,
-                    locator_at,
-                    |_| Ok(()),
-                ) {
-                    Ok(parsed) => parsed,
-                    Err(error) => return Some(Err(error)),
-                };
-                if let Some(parsed) = parsed {
-                    if candidate.replace(parsed).is_some() {
-                        return None;
-                    }
-                }
-            }
-            paths[ordinal] = Some(candidate?);
-        }
-        let [Some(first), Some(second)] = paths else {
-            return None;
+        let [first, second] = locator_offsets.map(|relative_offset| {
+            referenced_operand_path(
+                bytes,
+                records,
+                scope,
+                stream_types,
+                scope_at.checked_add(relative_offset)?,
+                typed_references,
+            )
+            .transpose()
+        });
+        let paths = match (first?, second?) {
+            (Ok(first), Ok(second)) => [first, second],
+            (Err(error), _) | (_, Err(error)) => return Some(Err(error)),
         };
-        let first_start = usize::try_from(first.link().locator_byte_offset).ok()?;
-        let first_end = next_indexed_record_offset(
-            bytes,
-            usize::try_from(first.link().wrapper_byte_offset)
-                .ok()?
-                .checked_add(1)?,
-        )?;
-        let second_start = usize::try_from(second.link().locator_byte_offset).ok()?;
-        let second_end = next_indexed_record_offset(
-            bytes,
-            usize::try_from(second.link().wrapper_byte_offset)
-                .ok()?
-                .checked_add(1)?,
-        )?;
-        if first.link().locator_record_index == second.link().locator_record_index
-            || (first_start < second_end && second_start < first_end)
-        {
-            return None;
-        }
-        Some(Ok([first, second]))
+        separate_envelopes(bytes, &paths).then_some(Ok(paths))
     })()
     .transpose()
+}
+
+/// The offset after the paired header of `scope`, where the envelopes of its
+/// operand paths can start.
+pub(super) fn envelope_search_start(scope: &DesignParameterScope) -> Option<usize> {
+    usize::try_from(scope.paired_byte_offset())
+        .ok()?
+        .checked_add(crate::layout::indexed_design_record_header::LEN)
+}
+
+/// The path of the one record `record_index` at or after `start` that `parse`
+/// reads as a path envelope.
+pub(super) fn unique_envelope(
+    records: &IndexedRecordOffsets,
+    record_index: u32,
+    start: usize,
+    mut parse: impl FnMut(usize) -> Result<Option<DesignAssemblyOperandPath>, CodecError>,
+) -> Result<Option<DesignAssemblyOperandPath>, CodecError> {
+    let mut found = None;
+    for &at in records.offsets(record_index) {
+        if at < start {
+            continue;
+        }
+        if let Some(path) = parse(at)? {
+            if found.replace(path).is_some() {
+                return Ok(None);
+            }
+        }
+    }
+    Ok(found)
+}
+
+/// Whether the paths have distinct locator records and no two of their
+/// envelopes, each from its locator to the end of its wrapper, overlap.
+pub(super) fn separate_envelopes<'p>(
+    bytes: &[u8],
+    paths: impl IntoIterator<Item = &'p DesignAssemblyOperandPath>,
+) -> bool {
+    let span = |path: &DesignAssemblyOperandPath| {
+        let link = path.link();
+        let wrapper_at = usize::try_from(link.wrapper_byte_offset).ok()?;
+        Some((
+            link.locator_record_index,
+            usize::try_from(link.locator_byte_offset).ok()?,
+            next_indexed_record_offset(bytes, wrapper_at.checked_add(1)?)?,
+        ))
+    };
+    let mut spans = Vec::new();
+    for path in paths {
+        let Some((index, start, end)) = span(path) else {
+            return false;
+        };
+        if spans.iter().any(|&(other, other_start, other_end)| {
+            index == other || (start < other_end && other_start < end)
+        }) {
+            return false;
+        }
+        spans.push((index, start, end));
+    }
+    true
+}
+
+/// The path that the locator reference at `reference_at` of an assembly scope
+/// names.
+fn referenced_operand_path(
+    bytes: &[u8],
+    records: &IndexedRecordOffsets,
+    scope: &DesignParameterScope,
+    stream_types: &StreamTypes<'_>,
+    reference_at: usize,
+    typed_references: bool,
+) -> Result<Option<DesignAssemblyOperandPath>, CodecError> {
+    let Some(((locator_record_index, locator_reference_offset), start)) =
+        local_record_reference(bytes, reference_at, typed_references)
+            .zip(envelope_search_start(scope))
+    else {
+        return Ok(None);
+    };
+    unique_envelope(records, locator_record_index, start, |locator_at| {
+        exact_assembly_operand_path_envelope(
+            bytes,
+            scope,
+            stream_types,
+            locator_record_index,
+            locator_reference_offset,
+            locator_at,
+            |_| Ok(()),
+        )
+    })
 }
 
 /// The operand paths of a rigid group's members after its first two, in
@@ -143,61 +187,26 @@ pub(super) fn exact_rigid_group_member_paths(
         let layout = crate::records::feature::scope_layout::RigidGroupLayout::for_scope(scope)?;
         let typed_references = layout.stride == crate::bytes::TYPED_LOCAL_REFERENCE_LEN;
         let scope_at = usize::try_from(scope.byte_offset()).ok()?;
-        let search_start = usize::try_from(scope.paired_byte_offset())
-            .ok()?
-            .checked_add(11)?;
         let mut paths = Vec::new();
         for member in 2..layout.members {
             let locator_reference_at = scope_at
                 .checked_add(layout.first_reference)?
                 .checked_add(member.checked_mul(layout.stride)?)?;
-            let (locator_record_index, locator_reference_offset) =
-                local_record_reference(bytes, locator_reference_at, typed_references)?;
-            let mut candidate = None;
-            for locator_at in records
-                .offsets(locator_record_index)
-                .iter()
-                .copied()
-                .filter(|locator_at| *locator_at >= search_start)
-            {
-                let parsed = match exact_assembly_operand_path_envelope(
-                    bytes,
-                    scope,
-                    stream_types,
-                    locator_record_index,
-                    locator_reference_offset,
-                    locator_at,
-                    |_| Ok(()),
-                ) {
-                    Ok(parsed) => parsed,
-                    Err(error) => return Some(Err(error)),
-                };
-                if let Some(parsed) = parsed {
-                    if candidate.replace(parsed).is_some() {
-                        return None;
-                    }
-                }
-            }
-            paths.push(candidate?);
-        }
-        let mut spans = Vec::new();
-        for path in leading.iter().chain(&paths) {
-            let start = usize::try_from(path.link().locator_byte_offset).ok()?;
-            let end = next_indexed_record_offset(
+            match referenced_operand_path(
                 bytes,
-                usize::try_from(path.link().wrapper_byte_offset)
-                    .ok()?
-                    .checked_add(1)?,
-            )?;
-            if spans.iter().any(|(index, other_start, other_end)| {
-                *index == path.link().locator_record_index
-                    || (start < *other_end && *other_start < end)
-            }) {
-                return None;
+                records,
+                scope,
+                stream_types,
+                locator_reference_at,
+                typed_references,
+            )
+            .transpose()?
+            {
+                Ok(path) => paths.push(path),
+                Err(error) => return Some(Err(error)),
             }
-            spans.push((path.link().locator_record_index, start, end));
         }
-        Some(Ok(paths))
+        separate_envelopes(bytes, leading.iter().chain(&paths)).then_some(Ok(paths))
     })()
     .transpose()
 }
@@ -210,32 +219,26 @@ pub(super) fn exact_position_operand_path(
     types: &StreamTypes<'_>,
     target: &crate::records::identity::Located<u32>,
 ) -> Result<Option<DesignAssemblyOperandPath>, CodecError> {
-    let Some(layout) = super::position::registered(scope, types) else {
+    let Some(position) = super::position::registered(scope, types) else {
         return Ok(None);
     };
     if !types
-        .get(&u64::from(target.value))
+        .get(u64::from(target.value))
         .is_some_and(|(guid, version)| {
-            *version == layout.locator_version()
+            super::position::admits_locator_version(position, version)
                 && guid.eq_ignore_ascii_case(WIDE_PATH_LOCATOR_TYPE_GUID)
         })
     {
         return Ok(None);
     }
-    let Some(start) = usize::try_from(scope.paired_byte_offset())
-        .ok()
-        .and_then(|at| at.checked_add(crate::layout::indexed_design_record_header::LEN))
-    else {
+    let Some(start) = envelope_search_start(scope) else {
         return Ok(None);
     };
-    let mut candidate = None;
-    for at in records
-        .offsets(target.value)
-        .iter()
-        .copied()
-        .filter(|at| *at >= start)
-    {
-        let path = match exact_assembly_operand_path_envelope(
+    unique_envelope(
+        records,
+        target.value,
+        start,
+        |at| match exact_assembly_operand_path_envelope(
             bytes,
             scope,
             types,
@@ -244,17 +247,11 @@ pub(super) fn exact_position_operand_path(
             at,
             |retained| ctx.retain_bytes(retained, "retain F3D Position locator path"),
         ) {
-            Ok(path) => path,
-            Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-            Err(_) => None,
-        };
-        if let Some(path) = path.filter(DesignAssemblyOperandPath::admitted_by_type) {
-            if candidate.replace(path).is_some() {
-                return Ok(None);
-            }
-        }
-    }
-    Ok(candidate)
+            Err(error @ CodecError::ResourceLimit(_)) => Err(error),
+            Err(_) => Ok(None),
+            Ok(path) => Ok(path.filter(DesignAssemblyOperandPath::admitted_by_type)),
+        },
+    )
 }
 
 pub(super) fn version_four_wide_prefix_loss(
@@ -263,8 +260,8 @@ pub(super) fn version_four_wide_prefix_loss(
     types: &StreamTypes<'_>,
 ) -> Option<cadmpeg_ir::report::loss::LossNote> {
     let link = path.link();
-    let (guid, version) = types.get(&u64::from(link.locator_record_index))?;
-    if *version != 4
+    let (guid, version) = types.get(u64::from(link.locator_record_index))?;
+    if version != 4
         || !guid.eq_ignore_ascii_case(WIDE_PATH_LOCATOR_TYPE_GUID)
         || path.byte_offset().checked_sub(link.locator_byte_offset)?
             != cadmpeg_core::decode::u64_from_index(
@@ -321,7 +318,7 @@ fn exact_assembly_operand_path_envelope(
             .is_some_and(crate::design::assembly::AssemblyOperandFrameVariant::is_wide_family)
             || crate::design::assembly::wide_as_built_scope(scope);
         let registered_locator = stream_types
-            .get(&u64::from(locator_record_index))
+            .get(u64::from(locator_record_index))
             .filter(|(guid, _)| guid.eq_ignore_ascii_case(WIDE_PATH_LOCATOR_TYPE_GUID));
         let locator_end = next_indexed_record_offset(bytes, locator_at.checked_add(1)?)?;
         let assemble = position.is_some()
@@ -330,17 +327,17 @@ fn exact_assembly_operand_path_envelope(
         let group_layout = if rigid_as_built || compact_as_built || assemble {
             Some(if assemble {
                 RigidGroupLocatorLayout::admit_assemble(
-                    registered_locator.copied(),
+                    registered_locator,
                     locator_end.checked_sub(locator_at)?,
                 )?
             } else if compact_as_built {
                 RigidGroupLocatorLayout::admit_compact_as_built(
-                    registered_locator.copied(),
+                    registered_locator,
                     locator_end.checked_sub(locator_at)?,
                 )?
             } else {
                 RigidGroupLocatorLayout::admit(
-                    registered_locator.copied(),
+                    registered_locator,
                     locator_end.checked_sub(locator_at)?,
                 )?
             })
@@ -537,9 +534,11 @@ fn exact_assembly_operand_path_envelope(
         // further path records before its wrapper.
         let counted_wrapper = variable_reference || wide || group_layout.is_some();
         let discriminator = View::u32_le_at(bytes, locator_at.checked_add(constant_two)?)?;
-        let earlier_identity = matches!(position, Some(super::position::PositionLayout::V4))
-            && locator_length == v4_identity::LEN
-            && registered_locator.is_some_and(|(_, version)| *version == 3)
+        let earlier_identity = matches!(
+            position,
+            Some(crate::records::feature::position::DesignPositionVersion::V4)
+        ) && locator_length == v4_identity::LEN
+            && registered_locator.is_some_and(|(_, version)| version == 3)
             && discriminator == v4_identity::DISCRIMINATOR_VALUE;
         if scope_record_index != scope.record_index
             || if counted_wrapper {
@@ -600,9 +599,9 @@ fn exact_assembly_operand_path_envelope(
             && bytes.get(wrapper_at.checked_add(v4_wrapper::MARKER)?)
                 == Some(&v4_wrapper::MARKER_VALUE)
             && stream_types
-                .get(&u64::from(wrapper_record_index))
+                .get(u64::from(wrapper_record_index))
                 .is_some_and(|(guid, version)| {
-                    *version == 1 && guid.eq_ignore_ascii_case(POSITION_PATH_WRAPPER_TYPE_GUID)
+                    version == 1 && guid.eq_ignore_ascii_case(POSITION_PATH_WRAPPER_TYPE_GUID)
                 });
         if variable_reference && wrapper_class_tag != "397"
             || bytes.get(
@@ -665,16 +664,16 @@ fn exact_assembly_operand_path_envelope(
         let mut paths = path_spans.into_iter().map(|(record_index, start, limit)| {
             if (compact_as_built || super::assembly_v3::registered(scope, stream_types))
                 && !stream_types
-                    .get(&u64::from(record_index))
+                    .get(u64::from(record_index))
                     .is_some_and(|(guid, version)| {
-                        guid.eq_ignore_ascii_case(TYPED_OCCURRENCE_PATH_TYPE_GUID) && *version == 4
+                        guid.eq_ignore_ascii_case(TYPED_OCCURRENCE_PATH_TYPE_GUID) && version == 4
                     })
             {
                 return Ok(None);
             }
             let type_guid = stream_types
-                .get(&u64::from(record_index))
-                .map(|(guid, _)| *guid)
+                .get(u64::from(record_index))
+                .map(|(guid, _)| guid)
                 .filter(|guid| guid.eq_ignore_ascii_case(TYPED_OCCURRENCE_PATH_TYPE_GUID));
             exact_assembly_operand_path(bytes, start, record_index, limit, link.clone(), type_guid)
         });

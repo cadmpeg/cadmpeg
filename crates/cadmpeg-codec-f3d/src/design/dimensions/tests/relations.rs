@@ -10,7 +10,6 @@ use crate::design::sketches::SketchAxis;
 use crate::design::sketches::SketchConstraintDefinition;
 use crate::design::sketches::SketchEntity;
 use crate::design::sketches::SketchGeometry;
-use crate::design::sketches::SketchLocus;
 use crate::design::test_support::parameter_record;
 use crate::ids::neutral_parameter_id_parts;
 use crate::record_ids::neutral_sketch_id;
@@ -29,6 +28,7 @@ use crate::records::sketch_relations::SketchRelationOperand;
 use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::design::ids::SketchId;
+use cadmpeg_ir::design::stated_relation::SketchLocus;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::math::Vector3;
@@ -82,8 +82,8 @@ fn three_member_symmetry_states_project_unique_reflection_axis() {
         assert!(matches!(
             definition,
             SketchConstraintDefinition::Symmetric {
-                first: crate::design::sketches::SketchLocus::Entity(ref first_id),
-                second: crate::design::sketches::SketchLocus::Entity(ref second_id),
+                first: cadmpeg_ir::design::stated_relation::SketchLocus::Entity(ref first_id),
+                second: cadmpeg_ir::design::stated_relation::SketchLocus::Entity(ref second_id),
                 axis: ref axis_id,
             } if first_id == first.id()
                 && second_id == second.id()
@@ -236,8 +236,8 @@ fn coincident_relation_projects_one_unique_shared_locus_per_member() {
         .unwrap(),
         Some(SketchConstraintDefinition::CoincidentLoci {
             loci: vec![
-                crate::design::sketches::SketchLocus::Start(line.id().clone()),
-                crate::design::sketches::SketchLocus::Entity(point.id().clone()),
+                cadmpeg_ir::design::stated_relation::SketchLocus::Start(line.id().clone()),
+                cadmpeg_ir::design::stated_relation::SketchLocus::Entity(point.id().clone()),
             ],
         })
     );
@@ -257,6 +257,36 @@ fn coincident_relation_projects_one_unique_shared_locus_per_member() {
     .unwrap()
     .is_none());
     assert!(exact_atomic_constraint(SketchConstraintKind::Coincident, &[&line, &line]).is_none());
+}
+
+#[test]
+fn a_point_at_an_ellipse_center_coincides_with_the_center() {
+    let ellipse = sketch_entity(
+        "generated:test:ellipse#0",
+        SketchGeometry::Curve(cadmpeg_ir::design::ops::sketch::PlanarCurve::Ellipse {
+            center: cadmpeg_ir::units::FinitePoint2::new(Point2::new(1.0, 2.0)).unwrap(),
+            major: cadmpeg_ir::units::UnitVector2::new([1.0, 0.0]).unwrap(),
+            radii: [4.0, 3.0]
+                .map(|radius| cadmpeg_ir::scalar::PositiveLength::new(radius).unwrap()),
+            range: None,
+        }),
+    );
+    let point = sketch_entity(
+        "generated:test:point#0",
+        SketchGeometry::point(Point2::new(1.0, 2.0)).unwrap(),
+    );
+    assert_eq!(
+        crate::test_support::with_decode_context(|decode_ctx| {
+            crate::design::dimensions::exact_coincident_loci(&[&ellipse, &point], decode_ctx)
+        })
+        .unwrap(),
+        Some(SketchConstraintDefinition::CoincidentLoci {
+            loci: vec![
+                SketchLocus::Center(ellipse.id().clone()),
+                SketchLocus::Entity(point.id().clone()),
+            ],
+        })
+    );
 }
 
 #[test]

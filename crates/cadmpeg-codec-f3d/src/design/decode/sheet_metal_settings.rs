@@ -2,16 +2,16 @@
 //! Decode MetaStream-bounded common sheet-metal settings frames.
 
 use super::sheet_metal_rule_record;
-use crate::bytes::lp_ascii_filtered_view;
+use crate::bytes::{lp_ascii_filtered_view, take_reference, Reference};
 use crate::container::ContainerScan;
 use crate::layout::sheet_metal_settings_prefix as settings_prefix;
 use crate::loss::F3dLossCode;
 use crate::metastream::{primary_record_frames, PrimaryRecordFrame};
 use crate::records::identity::Located;
 use crate::records::sheet_metal_settings::{
-    slot_roles_hold, DesignSheetMetalSettings, DesignSheetMetalSettingsInputs,
+    slot_roles_hold, DesignRuleReliefs, DesignSheetMetalSettings, DesignSheetMetalSettingsInputs,
     DesignSheetMetalSettingsWire, V3RuleReferenceTail, PAIRED_GUID, PRESENTATION_GUID, RULE_GUID,
-    SETTINGS_GUID,
+    SETTINGS_GUID, SETTINGS_VERSIONS,
 };
 use cadmpeg_core::container::{ContainerEntry, ContainerRole};
 use cadmpeg_core::decode::{u64_from_index, View};
@@ -36,13 +36,17 @@ pub(super) fn is_settings_stream(
         _ => return false,
     };
     entry.role == role
-        && entry.name.strip_prefix("FlatPatternAssetSubType/Design1/") == Some(member)
+        && entry
+            .name
+            .strip_prefix(crate::ids::FLAT_PATTERN_FOLDER)
+            .and_then(|name| name.strip_prefix("Design1/"))
+            == Some(member)
 }
 
 pub(super) fn has_supported_settings(meta: &crate::metastream::MetaStream) -> bool {
     meta.types.iter().any(|row| {
         row.type_guid.as_str().eq_ignore_ascii_case(SETTINGS_GUID)
-            && matches!(row.version, 2 | 3)
+            && SETTINGS_VERSIONS.contains(&row.version)
             && row.entities.values().len() != 0
     })
 }
@@ -102,10 +106,10 @@ pub(crate) fn decode_settings(
         if !has_supported_settings(&meta) {
             continue;
         }
-        let mut by_entity = HashMap::new();
+        let mut by_entity = crate::design::decode::meta::StreamTypes::default();
         for row in &meta.types {
             for &id in row.entities.values() {
-                if by_entity.contains_key(&id) {
+                if by_entity.contains_key(id) {
                     return Err(CodecError::Malformed(
                         "F3D settings type registration repeats an entity ID".into(),
                     ));
@@ -131,14 +135,14 @@ pub(crate) fn decode_settings(
         };
         let mut rules = HashMap::new();
         for frame in &frames {
-            let Some((guid, version)) = by_entity.get(&frame.entity_id) else {
+            let Some((guid, version)) = by_entity.get(frame.entity_id) else {
                 continue;
             };
-            if !guid.eq_ignore_ascii_case(SETTINGS_GUID) || !matches!(version, 2 | 3) {
+            if !guid.eq_ignore_ascii_case(SETTINGS_GUID) || !SETTINGS_VERSIONS.contains(&version) {
                 continue;
             }
             let Some(record) = super::record::recover_frame(
-                stream.record(frame, *version, &mut rules),
+                stream.record(frame, version, &mut rules),
                 given_up,
                 cadmpeg_ir::unknown::part::Cause::Undecoded,
                 super::record::RecordFrame::new(&entry.name, frame.start, frame.end),
@@ -156,7 +160,7 @@ pub(crate) fn decode_settings(
 fn rule_thickness(
     mut view: View<'_>,
     version: u32,
-    types: &HashMap<u64, (&str, u32)>,
+    types: &crate::design::decode::meta::StreamTypes<'_>,
 ) -> Option<(PositiveReal, u64)> {
     use crate::layout::sheet_metal_rule_prefix as rule;
     view.skip(rule::ZERO_RUN_11)?;
@@ -168,7 +172,7 @@ fn rule_thickness(
         let count = view.counted(u64::from(count), 11)?;
         for _ in 0..count.get() {
             let target = local(&mut view).ok()??;
-            let (guid, _) = types.get(&target)?;
+            let (guid, _) = types.get(target)?;
             if !guid.eq_ignore_ascii_case(SETTINGS_GUID) {
                 return None;
             }
@@ -211,12 +215,40 @@ fn local(view: &mut View<'_>) -> Result<Option<u64>, ()> {
         _ => Err(()),
     }
 }
+/// The target of the nullable local reference at `view`, and whether the
+/// reference carries an inline type GUID. The GUID is that of the target's
+/// registration.
+fn typed_local(
+    view: &mut View<'_>,
+    types: &crate::design::decode::meta::StreamTypes<'_>,
+) -> Option<(Option<u64>, bool)> {
+    let mut end = 0;
+    let read = match take_reference(view.unread(), &mut end)? {
+        Reference::Null => (None, false),
+        Reference::Local {
+            target,
+            inline_type_guid,
+        } => {
+            if let Some(inline) = inline_type_guid {
+                let (registered, _) = types.get(target)?;
+                registered.eq_ignore_ascii_case(inline).then_some(())?;
+            }
+            (Some(target), inline_type_guid.is_some())
+        }
+        Reference::CrossSegment { .. } | Reference::CrossDocument { .. } => return None,
+    };
+    view.skip(end)?;
+    Some(read)
+}
+
 /// What the settings of a rule repeat from its record.
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Default)]
 struct Rule {
     thickness: Option<(PositiveReal, u64)>,
     bend_radius: Option<Located<NonNegativeReal>>,
     k_factor: Option<Located<FiniteReal>>,
+    name: Option<String>,
+    reliefs: Option<DesignRuleReliefs>,
     assumed: bool,
 }
 
@@ -227,7 +259,7 @@ struct SettingsStream<'a> {
     bytes: &'a [u8],
     registrations: &'a [crate::records::entity_header::SegmentTypeData],
     primary: &'a HashSet<u64>,
-    by_entity: &'a HashMap<u64, (&'a str, u32)>,
+    by_entity: &'a crate::design::decode::meta::StreamTypes<'a>,
     frames_by_entity: &'a HashMap<u64, &'a PrimaryRecordFrame>,
 }
 
@@ -238,28 +270,30 @@ impl SettingsStream<'_> {
     }
 
     fn rule(&self, entity: u64) -> Option<Rule> {
-        let (_, version) = self.by_entity.get(&entity)?;
+        let (_, version) = self.by_entity.get(entity)?;
         let view = self.primary_view(entity)?;
-        let values = sheet_metal_rule_record::read(view, *version, self.by_entity, |index| {
+        let values = sheet_metal_rule_record::read(view, version, self.by_entity, |index| {
             self.primary_view(u64::from(index))
         });
-        let thickness = rule_thickness(view, *version, self.by_entity).or_else(|| {
+        let thickness = rule_thickness(view, version, self.by_entity).or_else(|| {
             let thickness = values.as_ref()?.thickness?;
             Some((thickness.value, thickness.offset))
         });
         let bend_radius = values.as_ref().and_then(|values| values.bend_radius);
         let k_factor = values.as_ref().and_then(|values| values.k_factor);
         let assumed = match version {
-            0 | 1 => {
-                (bend_radius.is_some() || k_factor.is_some())
-                    && values.is_some_and(|values| values.assumed)
-            }
+            0 | 1 => values
+                .as_ref()
+                .is_some_and(|values| values.assumed && values.any_from_version_one()),
             _ => thickness.is_some(),
         };
+        let reliefs = values.as_ref().and_then(|values| values.reliefs);
         Some(Rule {
             thickness,
             bend_radius,
             k_factor,
+            name: values.and_then(|values| values.name),
+            reliefs,
             assumed,
         })
     }
@@ -282,9 +316,10 @@ impl SettingsStream<'_> {
         .ok_or_else(|| {
             CodecError::malformed("F3D sheet-metal settings frame or typed link is invalid")
         })?;
-        let rule = *rules
+        let rule = rules
             .entry(fields.rule)
-            .or_insert_with(|| self.rule(fields.rule).unwrap_or_default());
+            .or_insert_with(|| self.rule(fields.rule).unwrap_or_default())
+            .clone();
         let id = super::text::design_record_id(
             self.entry_name,
             ":design-sheet-metal-settings#",
@@ -292,7 +327,7 @@ impl SettingsStream<'_> {
         );
         let slot_roles = slot_roles_hold(fields.mask, fields.inputs.slots(), |record, guid| {
             self.by_entity
-                .get(&record)
+                .get(record)
                 .is_some_and(|(found, _)| found.eq_ignore_ascii_case(guid))
         });
         DesignSheetMetalSettings::try_from(DesignSheetMetalSettingsWire {
@@ -310,6 +345,8 @@ impl SettingsStream<'_> {
             rule_thickness_offset: rule.thickness.map(|(_, offset)| offset),
             rule_bend_radius: rule.bend_radius,
             rule_k_factor: rule.k_factor,
+            rule_name: rule.name,
+            rule_reliefs: rule.reliefs,
             rule_values_assumed: rule.assumed,
             mask_order_assumed: fields.mask_order_assumed,
             slot_roles_assumed: !slot_roles,
@@ -318,23 +355,25 @@ impl SettingsStream<'_> {
     }
 }
 
-fn optional_slots<const N: usize>(view: &mut View<'_>) -> Option<[Option<u64>; N]> {
+fn optional_slots<const N: usize>(
+    mut reference: impl FnMut() -> Option<Option<u64>>,
+) -> Option<[Option<u64>; N]> {
     let mut slots = [None; N];
     for slot in &mut slots {
-        *slot = local(view).ok()?;
+        *slot = reference()?;
     }
     Some(slots)
 }
 
-/// Version 2 stores the override mask before its optional references, and
-/// version 3 stores it after them. A version-3 frame that closes only in the
-/// order of version 2 is read in that order as an assumption.
+/// Versions 1 and 2 store the override mask before their optional references,
+/// and version 3 stores it after them. A version-3 frame that closes only in
+/// the order of the earlier versions is read in that order as an assumption.
 fn parse_settings(
     bytes: &[u8],
     frame: PrimaryRecordFrame,
     version: u32,
     primary: &HashSet<u64>,
-    types: &HashMap<u64, (&str, u32)>,
+    types: &crate::design::decode::meta::StreamTypes<'_>,
     registrations: &[crate::records::entity_header::SegmentTypeData],
 ) -> Option<SettingsFields> {
     let read = |mask_first| {
@@ -349,7 +388,7 @@ fn parse_settings(
         )
     };
     match version {
-        2 => read(true),
+        1 | 2 => read(true),
         3 => read(false).or_else(|| {
             Some(SettingsFields {
                 mask_order_assumed: true,
@@ -365,7 +404,7 @@ fn parse_order(
     frame: PrimaryRecordFrame,
     version: u32,
     primary: &HashSet<u64>,
-    types: &HashMap<u64, (&str, u32)>,
+    types: &crate::design::decode::meta::StreamTypes<'_>,
     registrations: &[crate::records::entity_header::SegmentTypeData],
     mask_first: bool,
 ) -> Option<SettingsFields> {
@@ -389,10 +428,31 @@ fn parse_order(
     } else {
         None
     };
-    let (mask, inputs, rule) = match version {
+    let mut inline_types = 0;
+    let mut reference = |view: &mut View<'_>| -> Option<Option<u64>> {
+        if version != 1 {
+            return local(view).ok();
+        }
+        let (target, inline_type) = typed_local(view, types)?;
+        inline_types += u32::from(inline_type);
+        Some(target)
+    };
+    let (mask, mut inputs, rule) = match version {
+        1 => {
+            let slots = optional_slots(|| reference(&mut view))?;
+            let rule = reference(&mut view)??;
+            if view.take(4)? != [0; 4] {
+                return None;
+            }
+            let inputs = DesignSheetMetalSettingsInputs::V1 {
+                slots,
+                inline_types: 0,
+            };
+            (leading_mask?, inputs, rule)
+        }
         2 => {
-            let slots = optional_slots(&mut view)?;
-            let rule = local(&mut view).ok()??;
+            let slots = optional_slots(|| reference(&mut view))?;
+            let rule = reference(&mut view)??;
             if view.take(4)? != [0; 4] {
                 return None;
             }
@@ -403,12 +463,12 @@ fn parse_order(
             )
         }
         3 => {
-            let slots = optional_slots(&mut view)?;
+            let slots = optional_slots(|| reference(&mut view))?;
             let mask = match leading_mask {
                 Some(mask) => mask,
                 None => view.u32_le()?,
             };
-            let rule = local(&mut view).ok()??;
+            let rule = reference(&mut view)??;
             let rule_reference_tail = match view.u8()? {
                 0 if view.u8()? == 0 => V3RuleReferenceTail::ZeroPair,
                 1 if view.take(2)? == [0, 0] => V3RuleReferenceTail::OneZeroPair,
@@ -430,22 +490,28 @@ fn parse_order(
     {
         return None;
     }
-    if !primary.contains(&rule) || !types.get(&rule)?.0.eq_ignore_ascii_case(RULE_GUID) {
+    if !primary.contains(&rule) || !types.get(rule)?.0.eq_ignore_ascii_case(RULE_GUID) {
         return None;
     }
-    let presentation = local(&mut view).ok()??;
+    let presentation = reference(&mut view)??;
     if !primary.contains(&presentation)
         || !types
-            .get(&presentation)?
+            .get(presentation)?
             .0
             .eq_ignore_ascii_case(PRESENTATION_GUID)
         || view.u8()? != 0
     {
         return None;
     }
-    let owner = local(&mut view).ok()??;
+    let owner = reference(&mut view)??;
     if !primary.contains(&owner) || frame.start.checked_add(view.position())? != frame.member_end {
         return None;
+    }
+    if let DesignSheetMetalSettingsInputs::V1 {
+        inline_types: held, ..
+    } = &mut inputs
+    {
+        *held = inline_types;
     }
     let paired_class = header(&mut view, frame.entity_id)?;
     let ordinal = paired_class.parse::<usize>().ok()?.checked_sub(256)?;
@@ -460,7 +526,11 @@ fn parse_order(
     if view.take(8)? != [0; 8] {
         return None;
     }
-    let context = local(&mut view).ok()??;
+    let context = if version == 1 {
+        typed_local(&mut view, types)?.0?
+    } else {
+        local(&mut view).ok()??
+    };
     if !primary.contains(&context) || view.remaining() != 0 {
         return None;
     }

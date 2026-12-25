@@ -2,15 +2,16 @@
 //! Certify a Join whose blind end is buried in existing material.
 
 use super::{
-    face_cap_indexed, oriented_loops_indexed, outlines_agree, parallel_plane_indexed,
-    sample_regions, trimmed_selection, unique_state_pair_with_envelopes, Agreement, Cap,
-    HistoricalTopologyIndex, ParallelPlane, Piece, PlaneFrame, PARALLEL_CAP,
+    face_cap, oriented_loops, outlines_agree, parallel_plane, sample_regions, trimmed_selection,
+    unique_state_pair_with_envelopes, Agreement, Cap, HistoricalTopologyIndex, ParallelPlane,
+    Piece, PlaneFrame, PARALLEL_CAP,
 };
 use crate::design::extrude_travel::ExtrudeTravel;
 use crate::design::geometry::{atomic_sketch_regions, atomic_sketch_regions_cached};
 use crate::design::profile_select::{ResolvedProfileSelection, ScopedExtrudeProfileResolution};
 use crate::design::profiles::PlanarProfileRef;
 use crate::design::sketches::{Sketch, SketchGeometry};
+use crate::history_records::fast_map::{FastMap, FastSet};
 use crate::history_records::sole_relation_members;
 use crate::history_records::{
     AsmHistoricalEnvelope, AsmHistoricalTopology, AsmHistoricalTransition,
@@ -21,10 +22,6 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
-use std::collections::{HashMap, HashSet};
-
-type FastMap<K, V> = HashMap<K, V, cadmpeg_ir::index::FastBuildHasher>;
-type FastSet<T> = HashSet<T, cadmpeg_ir::index::FastBuildHasher>;
 
 const STRAIGHT_EDGE: f64 = 1.0e-9;
 // resource-cap: MAX_JOIN_ENVELOPE_COMPARISONS = 4
@@ -165,7 +162,7 @@ fn closed(topology: &AsmHistoricalTopology, body: i64) -> bool {
     let index = HistoricalTopologyIndex::new(topology);
     let mut edges = FastMap::default();
     for face in faces {
-        let Some(loops) = oriented_loops_indexed(&index, face) else {
+        let Some(loops) = oriented_loops(&index, face) else {
             return false;
         };
         if loops.is_empty() {
@@ -247,14 +244,14 @@ fn same_edge_geometry(
         let read = |index: &HistoricalTopologyIndex<'_>, cache: &mut FaceLoopCache| {
             let loops = cache
                 .entry(relation.owner_ref)
-                .or_insert_with(|| oriented_loops_indexed(index, relation.owner_ref))
+                .or_insert_with(|| oriented_loops(index, relation.owner_ref))
                 .as_ref()?;
             let mut matching = loops.iter().flatten().filter(|(id, _, _)| *id == edge);
             let &(_, from, to) = matching.next()?;
             if matching.next().is_some() {
                 return None;
             }
-            let (piece, measured) = super::edge_piece_indexed(
+            let (piece, measured) = super::edge_piece(
                 &frame,
                 index,
                 relation.owner_ref,
@@ -283,7 +280,10 @@ fn unchanged_faces_agree(
     tolerance: f64,
 ) -> bool {
     // Preserve duplicate rows and source order for exact geometry comparisons.
-    fn grouped<T>(rows: &[T], key: impl Fn(&T) -> i64) -> FastMap<i64, Vec<&T>> {
+    fn grouped<T>(
+        rows: &crate::history_records::SharedVec<T>,
+        key: impl Fn(&T) -> i64,
+    ) -> FastMap<i64, Vec<&T>> {
         let mut groups = FastMap::<_, Vec<_>>::default();
         for row in rows {
             groups.entry(key(row)).or_default().push(row);
@@ -300,7 +300,7 @@ fn unchanged_faces_agree(
     let deleted = set(&transition.topology.faces.deleted);
     let inserted = set(&transition.topology.faces.inserted);
     let updated = set(&transition.topology.faces.updated);
-    let remaining = set(&after.faces);
+    let remaining: FastSet<_> = after.faces.iter().copied().collect();
     let original = faces.iter().copied().collect::<FastSet<_>>();
     let result = result_faces.iter().copied().collect::<FastSet<_>>();
     if original
@@ -489,7 +489,7 @@ fn face_envelope<'a>(
             .iter()
             .filter(|row| row.entity == face),
     )?;
-    let mut boundary: Vec<_> = oriented_loops_indexed(index, face)?
+    let mut boundary: Vec<_> = oriented_loops(index, face)?
         .into_iter()
         .flatten()
         .map(|(edge, _, _)| edge)
@@ -545,7 +545,7 @@ fn filled(
         {
             return false;
         }
-        let Some(loops) = oriented_loops_indexed(&index, face) else {
+        let Some(loops) = oriented_loops(&index, face) else {
             return false;
         };
         if loops.is_empty() {
@@ -736,7 +736,7 @@ fn outside_agrees(
                 }
             };
             let target = &mut planes[index];
-            let Some(loops) = oriented_loops_indexed(&topology_index, *face) else {
+            let Some(loops) = oriented_loops(&topology_index, *face) else {
                 return false;
             };
             for (edge, from, to) in loops.into_iter().flatten() {
@@ -779,7 +779,7 @@ fn outside_agrees(
                     {
                         return false;
                     }
-                    let Some((piece, measured)) = super::edge_piece_indexed(
+                    let Some((piece, measured)) = super::edge_piece(
                         &target.frame,
                         &topology_index,
                         *face,
@@ -1012,11 +1012,11 @@ pub(in crate::design::profile_select) fn candidate(
     let mut attempted = false;
     let index = HistoricalTopologyIndex::new(after);
     for face in &after_changed {
-        if !matches!(parallel_plane_indexed(&index, *face, frame.normal), ParallelPlane::At(point) if (frame.height(point) - span.0).abs() <= tolerance)
+        if !matches!(parallel_plane(&index, *face, frame.normal), ParallelPlane::At(point) if (frame.height(point) - span.0).abs() <= tolerance)
         {
             continue;
         }
-        let Some(cap) = face_cap_indexed(&frame, &index, *face, tolerance) else {
+        let Some(cap) = face_cap(&frame, &index, *face, tolerance) else {
             continue;
         };
         let Some((prism, outline)) = rectangle(&cap, span, tolerance) else {
