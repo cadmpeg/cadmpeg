@@ -739,10 +739,11 @@ pub struct SphereSeams {
 ///
 /// A four-coedge sphere face with three circle edges and one curve-less edge
 /// whose vertices lie at one pole, within the tolerances of the edge and the
-/// vertex, gets a degenerate curve at that pole for that edge. A three-circle sphere face whose ring has a vertex at a pole gets a
-/// closed seam edge at that vertex, one coedge, and one pcurve from the angle
-/// at which the ring arrives at the pole to the one at which it leaves, with
-/// the face ring extended; a ring with no vertex at a pole gets none.
+/// vertex, gets a degenerate curve at that pole for that edge. A three-circle
+/// sphere face whose ring has a vertex at a pole gets a closed seam edge at
+/// that vertex, one coedge, and one pcurve from the angle at which the ring
+/// arrives at the pole to the one at which it leaves, with the face ring
+/// extended; a ring with no vertex at a pole gets none.
 ///
 /// # Errors
 ///
