@@ -452,6 +452,10 @@ fn annotation(result: &DecodeResult, name: &str, role: &str) -> serde_json::Valu
     json::to_value(&annotation.definition).expect("definition")
 }
 
+/// A pair of references: the name of its dimensions, the distance, its parts
+/// along the sheet in the upright and the turned view, and the anchors.
+type Pair<'a> = (&'a str, f64, [f64; 2], [f64; 2], &'a [[f64; 2]]);
+
 #[test]
 fn a_distance_with_two_references_has_the_value_and_the_points_that_freecad_measures() {
     let result = decode(DISTANCES.to_vec());
@@ -462,7 +466,7 @@ fn a_distance_with_two_references_has_the_value_and_the_points_that_freecad_meas
     let slanted = [[-22.5, -20.0], [-34.956_747, 3.356_401]];
     let foot = [[-15.233_564, 13.875_433], [-2.5, -10.0]];
     let vertices = [[-22.5, -20.0], [-2.5, -10.0]];
-    let cases: [(&str, f64, [f64; 2], [f64; 2], &[[f64; 2]]); 8] = [
+    let cases: [Pair; 8] = [
         (
             "OneEdge",
             17.0,
