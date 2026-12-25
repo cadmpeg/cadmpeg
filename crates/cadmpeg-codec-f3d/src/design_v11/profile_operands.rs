@@ -5,10 +5,10 @@
 use std::collections::BTreeSet;
 
 use super::body::Source;
-use crate::ids::native_stream;
 use crate::loss::F3dLossCode;
-use crate::records::feature::scope::DesignScopePayload;
-use crate::records::feature::swept_selection::DesignSelectedProfile;
+use cadmpeg_f3d_native::ids::native_stream;
+use cadmpeg_f3d_native::records::feature::scope::DesignScopePayload;
+use cadmpeg_f3d_native::records::feature::swept_selection::DesignSelectedProfile;
 
 pub(super) fn charge(source: &mut Source<'_>) {
     let (scope, read) = (source.scope, source.read);

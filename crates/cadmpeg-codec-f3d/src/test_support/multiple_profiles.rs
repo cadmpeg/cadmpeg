@@ -2,13 +2,13 @@
 
 use std::io::{Cursor, Write};
 
-use crate::records::decal::DesignRecordHeader;
-use crate::records::entity_header::{
+use crate::test_support::{indexed_header, lp_utf16};
+use cadmpeg_f3d_native::records::decal::DesignRecordHeader;
+use cadmpeg_f3d_native::records::entity_header::{
     DesignEntityHeader, DesignEntityRegistration, SketchHeaderReferences, DESIGN_MODULE_SKETCH,
 };
-use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
-use crate::records::identity::ReferenceRun;
-use crate::test_support::{indexed_header, lp_utf16};
+use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use cadmpeg_f3d_native::records::identity::ReferenceRun;
 
 pub(crate) fn fixture(
     count: u32,

@@ -37,7 +37,7 @@ pub(crate) fn embedded_image_asset(
     Asset::embed(
         ctx,
         "retain F3D embedded image",
-        crate::ids::neutral_asset_id(entry),
+        cadmpeg_f3d_native::ids::neutral_asset_id(entry),
         Some(file_name),
         image_media_type(file_name),
         bytes,
@@ -46,12 +46,12 @@ pub(crate) fn embedded_image_asset(
 
 pub(super) fn decode_scoped_images<T>(
     scan: &ContainerScan,
-    scopes: &[crate::records::feature::scope::DesignParameterScope],
-    kind: &crate::records::feature::scope::DesignFeatureKind,
+    scopes: &[cadmpeg_f3d_native::records::feature::scope::DesignParameterScope],
+    kind: &cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind,
     mut parse: impl FnMut(
         &[u8],
         &str,
-        &crate::records::feature::scope::DesignParameterScope,
+        &cadmpeg_f3d_native::records::feature::scope::DesignParameterScope,
     ) -> Result<Option<T>, CodecError>,
     id: impl Fn(&T) -> &str,
 ) -> Result<Vec<T>, CodecError> {
@@ -62,10 +62,10 @@ pub(super) fn decode_scoped_images<T>(
         .filter(|entry| scan.is_design_stream(entry, ContainerRole::Bulkstream))
     {
         let bytes = scan.entry_bytes(&entry.name)?;
-        let stream = crate::ids::native_scope(&entry.name);
+        let stream = cadmpeg_f3d_native::ids::native_scope(&entry.name);
         for scope in scopes.iter().filter(|scope| {
             scope.kind().as_str() == kind.as_str()
-                && crate::ids::native_stream(&scope.id) == Some(stream.as_str())
+                && cadmpeg_f3d_native::ids::native_stream(&scope.id) == Some(stream.as_str())
         }) {
             if let Some(image) = parse(bytes, &entry.name, scope)? {
                 images.push(image);

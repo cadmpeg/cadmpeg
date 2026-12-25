@@ -10,12 +10,14 @@ use super::{
     is_common_visual_token, is_lowercase_guid, lp_utf16_string_at, stated_face_color, EntryOwner,
     FaceAppearanceAssignment,
 };
-use crate::bytes::{lp_utf16_bounded, take_reference, Reference, TYPED_LOCAL_REFERENCE_LEN};
-use crate::records::feature::assembly_features::PLAIN_LOCAL_REFERENCE_LEN;
-use crate::records::presentation::{
+use cadmpeg_f3d_native::bytes::{
+    lp_utf16_bounded, take_reference, Reference, TYPED_LOCAL_REFERENCE_LEN,
+};
+use cadmpeg_f3d_native::records::feature::assembly_features::PLAIN_LOCAL_REFERENCE_LEN;
+use cadmpeg_f3d_native::records::presentation::{
     APPEARANCE_LIBRARY_ID, GUID_LEN, PROTEIN_ASSET_MANAGER_TYPE_GUID,
 };
-use crate::records::references::DesignVisualToken;
+use cadmpeg_f3d_native::records::references::DesignVisualToken;
 
 const TYPED_VERSIONS: [u32; 3] = [15, 16, 17];
 

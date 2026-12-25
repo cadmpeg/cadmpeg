@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Seed selections of rectangular, circular, and Mirror pattern scopes.
 
-use crate::records::identity::Located;
+use cadmpeg_f3d_native::records::identity::Located;
 
 /// Seed kinds of the distribution block of a pattern payload.
 pub(crate) const FACE_SEED: u32 = 0;
@@ -35,7 +35,7 @@ pub(crate) fn seed_kind_conflicts(stored: Located<u32>, seed_kind: Option<u32>) 
 /// How the payload of a rectangular pattern breaks the rules of its
 /// distribution block or disagrees with seeds of `seed_kind`.
 pub(crate) fn payload_conflicts(
-    distribution: &crate::records::feature::patterns::DesignRectangularPatternDistribution,
+    distribution: &cadmpeg_f3d_native::records::feature::patterns::DesignRectangularPatternDistribution,
     seed_kind: Option<u32>,
 ) -> Option<String> {
     let stored = distribution.seed_kind.value;

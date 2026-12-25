@@ -23,11 +23,11 @@ use crate::design_v11::body::Source;
 use crate::design_v11::extrude::chain;
 use crate::design_v11::{read, selections};
 use crate::loss::F3dLossCode;
-use crate::records::feature::sheet_metal::contour::{
+use cadmpeg_f3d_native::records::feature::sheet_metal::contour::{
     DesignContourCurrentFrame, DesignContourExtent, DesignContourFlangeOperation,
     DesignContourTravel,
 };
-use crate::records::feature::sheet_metal::DesignFlangeSide;
+use cadmpeg_f3d_native::records::feature::sheet_metal::DesignFlangeSide;
 
 const EPS_TRAVEL_COSINE: f64 = 1.0e-9;
 

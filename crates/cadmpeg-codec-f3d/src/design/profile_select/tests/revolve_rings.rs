@@ -10,10 +10,10 @@ use crate::design::profiles::{PlanarProfileRef, SketchProfileRegion};
 use crate::design::revolutions::Revolution;
 use crate::design::sketches::SketchGeometry;
 use crate::loss::F3dLossCode;
-use crate::records::feature::scope::{DesignParameterScope, DesignScopePayload};
-use crate::records::topology::entity_selection::DesignProfileCurveSelection;
 use crate::test_support::multiple_profiles::{fixture_with_flags, fixture_with_member_ring};
 use crate::test_support::zip_fixture::with_scan;
+use cadmpeg_f3d_native::records::feature::scope::{DesignParameterScope, DesignScopePayload};
+use cadmpeg_f3d_native::records::topology::entity_selection::DesignProfileCurveSelection;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::Length;
 

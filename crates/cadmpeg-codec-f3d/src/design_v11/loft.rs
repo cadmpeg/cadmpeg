@@ -14,9 +14,11 @@ use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use super::body::{names_bodies, output, Source, TARGET_BODIES};
 use crate::design::feature_project::sweep_loft::{loft_groups, LoftGroups};
 use crate::loss::F3dLossCode;
-use crate::records::feature::path_features::{DesignLoftConstruction, DesignLoftEndCondition};
-use crate::records::topology::construction::DesignConstructionOperandGroup;
-use crate::records::topology::extrude_selection::DesignOperandRole;
+use cadmpeg_f3d_native::records::feature::path_features::{
+    DesignLoftConstruction, DesignLoftEndCondition,
+};
+use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
+use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
 
 pub(super) fn loft(
     stored: &DesignLoftConstruction,
@@ -77,7 +79,7 @@ pub(super) fn loft(
     let body = source.stored_form(stored.operation, stored.solid_flag);
     let closed = match stored
         .closed_flag
-        .map(crate::records::feature::path_features::DesignStoredFlag::set)
+        .map(cadmpeg_f3d_native::records::feature::path_features::DesignStoredFlag::set)
     {
         Some(Some(closed)) => Some(Dimension::Literal(closed)),
         Some(None) => {

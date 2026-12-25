@@ -15,20 +15,22 @@ use crate::design::sketches::{
     Sketch, SketchEntity, SketchEntityUse, SketchGeometry, SpatialSketch, SpatialSketchEntity,
     SpatialSketchEntityUse, SpatialSketchGeometry, SpatialSketchProfile,
 };
-use crate::ids::{neutral_sketch_curve_id, neutral_spatial_sketch_curve_id};
 use crate::record_ids::{neutral_sketch_id, neutral_spatial_sketch_id};
-use crate::records::{
+use cadmpeg_f3d_native::ids::{neutral_sketch_curve_id, neutral_spatial_sketch_curve_id};
+use cadmpeg_f3d_native::records::{
     sketch_geometry::SketchCurveIdentity,
     sketch_placement::DesignSketchPlacement,
     sketch_relations::SketchRelationOperand,
     topology::{
         construction::DesignConstructionOperandGroup,
         entity_selection::DesignEntitySelectionOperand,
-        extrude_selection::DesignExtrudeSelectionGroup,
-        extrude_selection::DesignExtrudeSelectionMember, extrude_selection::DesignOperandRole,
-        sketch_profile::DesignSketchProfileOperand, sketch_profile::DesignSketchProfileRegion,
-        sketch_profile::DesignSketchProfileRegionMember,
-        sketch_profile::DesignSketchProfileRegionSelection,
+        extrude_selection::{
+            DesignExtrudeSelectionGroup, DesignExtrudeSelectionMember, DesignOperandRole,
+        },
+        sketch_profile::{
+            DesignSketchProfileOperand, DesignSketchProfileRegion, DesignSketchProfileRegionMember,
+            DesignSketchProfileRegionSelection,
+        },
     },
 };
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
@@ -56,14 +58,14 @@ mod unprofiled_curves;
 
 fn group() -> DesignConstructionOperandGroup {
     DesignConstructionOperandGroup::try_from(
-        crate::records::topology::construction::DesignConstructionOperandGroupDraft {
+        cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroupDraft {
             paired_class_tag: "277".to_owned().try_into().unwrap(),
             ..crate::design::test_support::operand_group_draft(
                 "stream:group".into(),
                 7,
                 9,
                 crate::design::test_support::located_members(&[10, 11], 0),
-                crate::records::topology::construction::DesignConstructionOperandRole::Other(
+                cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandRole::Other(
                     DesignOperandRole::ROLE_0X5,
                 ),
             )
@@ -78,33 +80,33 @@ fn operand(
     secondary_identity: u64,
 ) -> DesignEntitySelectionOperand {
     DesignEntitySelectionOperand::try_new(
-        crate::records::topology::entity_selection::DesignEntitySelectionOperandDraft {
+        cadmpeg_f3d_native::records::topology::entity_selection::DesignEntitySelectionOperandDraft {
             id: format!("stream:operand-{record_index}"),
             scope_record_index: 7,
             group_record_index: 9,
             group_member_ordinal: ordinal,
             record_index,
             byte_offset: 0,
-            class_tag: crate::records::references::DesignClassTag::try_from("277".to_owned())
+            class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from("277".to_owned())
                 .unwrap(),
-            asset_id: crate::records::mesh::DesignRelaxedGuidText::try_from(
+            asset_id: cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText::try_from(
                 "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d".to_owned(),
             )
             .unwrap(),
             asset_id_offset: 0,
-            context_id: crate::records::mesh::DesignRelaxedGuidText::try_from(
+            context_id: cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText::try_from(
                 "1b2c3d4e-5f6a-4b7c-8d9e-0f1a2b3c4d5e".to_owned(),
             )
             .unwrap(),
             context_id_offset: 0,
             serialization_form:
-                crate::records::topology::entity_selection::SelectionSerializationForm::Zero,
+                cadmpeg_f3d_native::records::topology::entity_selection::SelectionSerializationForm::Zero,
             identity_record_index: record_index + 3,
             identity_record_offset: 0,
             primary_identity: 42,
             primary_identity_offset: 29,
-            secondary: Some(crate::records::identity::DesignSecondaryIdentity {
-                identity: crate::records::identity::Located {
+            secondary: Some(cadmpeg_f3d_native::records::identity::DesignSecondaryIdentity {
+                identity: cadmpeg_f3d_native::records::identity::Located {
                     value: secondary_identity,
                     offset: 37,
                 },
@@ -122,24 +124,31 @@ fn operand(
 
 pub(super) fn placement() -> DesignSketchPlacement {
     DesignSketchPlacement {
-        frame: crate::records::sketch_placement::DesignSketchFrame::new(
+        frame: cadmpeg_f3d_native::records::sketch_placement::DesignSketchFrame::new(
             0,
-            crate::records::sketch_placement::DesignSketchFrameForm::ScopeCompact,
+            cadmpeg_f3d_native::records::sketch_placement::DesignSketchFrameForm::ScopeCompact,
         )
         .unwrap(),
         id: "stream:placement".into(),
         scope_record_index: Some(7),
-        entity_id: crate::records::identity::DesignEntityId::try_from("Sketch_42".to_owned())
-            .expect("valid entity ID"),
+        entity_id: cadmpeg_f3d_native::records::identity::DesignEntityId::try_from(
+            "Sketch_42".to_owned(),
+        )
+        .expect("valid entity ID"),
 
         visibility: None,
         display_name: None,
 
-        class_tag: crate::records::references::DesignClassTag::try_from("277".to_owned()).unwrap(),
+        class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+            "277".to_owned(),
+        )
+        .unwrap(),
         record_index: 20,
 
-        paired_class_tag: crate::records::references::DesignClassTag::try_from("277".to_owned())
-            .unwrap(),
+        paired_class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+            "277".to_owned(),
+        )
+        .unwrap(),
     }
 }
 
@@ -174,7 +183,7 @@ fn profile_region_member(curve_primary_id: u32) -> DesignSketchProfileRegionMemb
         curve_secondary_id: None,
         incidence_flag: false,
         incidence_values:
-            [crate::records::topology::sketch_profile::DesignRegionIncidence::try_from(1).unwrap();
+            [cadmpeg_f3d_native::records::topology::sketch_profile::DesignRegionIncidence::try_from(1).unwrap();
                 2],
         incidence_words_offset: 0,
     }
@@ -229,7 +238,7 @@ fn spatial_extrude_profile_uses_persistent_curve_member_without_history() {
             native_ref: None,
         };
         let group = DesignExtrudeSelectionGroup::try_from(
-            crate::records::topology::extrude_selection::DesignExtrudeSelectionGroupWire {
+            cadmpeg_f3d_native::records::topology::extrude_selection::DesignExtrudeSelectionGroupWire {
                 id: "f3d:Design/BulkStream.dat:selection-group#9".into(),
                 scope_record_index: 7,
                 scope_reference_ordinal: 0,
@@ -251,22 +260,22 @@ fn spatial_extrude_profile_uses_persistent_curve_member_without_history() {
         )
         .unwrap();
         let mut member = DesignExtrudeSelectionMember::try_new(
-            crate::records::topology::extrude_selection::DesignExtrudeSelectionMemberDraft {
+            cadmpeg_f3d_native::records::topology::extrude_selection::DesignExtrudeSelectionMemberDraft {
                 id: "f3d:Design/BulkStream.dat:selection-member#10".into(),
                 group_record_index: group.record_index,
                 group_member_ordinal: 0,
                 record_index: 10,
                 byte_offset: 0,
-                class_tag: crate::records::references::DesignClassTag::try_from("278".to_owned())
+                class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from("278".to_owned())
                     .unwrap(),
                 local_id: 200,
                 local_id_offset: 21,
-                asset_id: crate::records::mesh::DesignRelaxedGuidText::try_from(
+                asset_id: cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText::try_from(
                     "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d".to_owned(),
                 )
                 .unwrap(),
                 asset_id_offset: 33,
-                context_id: crate::records::mesh::DesignRelaxedGuidText::try_from(
+                context_id: cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText::try_from(
                     "1b2c3d4e-5f6a-4b7c-8d9e-0f1a2b3c4d5e".to_owned(),
                 )
                 .unwrap(),
@@ -324,7 +333,7 @@ fn spatial_extrude_profile_uses_persistent_curve_member_without_history() {
         draft.record_index = 11;
 
         conflicting_member =
-            crate::records::topology::extrude_selection::DesignExtrudeSelectionMember::try_new(
+            cadmpeg_f3d_native::records::topology::extrude_selection::DesignExtrudeSelectionMember::try_new(
                 draft,
             )
             .unwrap();
@@ -430,16 +439,18 @@ fn loft_spatial_profile_regions_collapse_coincident_curve_revisions() {
         native_ref: None,
     }];
     let profile_operand = DesignSketchProfileOperand::try_new(
-        crate::records::topology::sketch_profile::DesignSketchProfileOperandDraft {
+        cadmpeg_f3d_native::records::topology::sketch_profile::DesignSketchProfileOperandDraft {
             sketch_absent: false,
             text_record_index: None,
             selection_unread: false,
             scope_reference_ordinal: 0,
             record_index: 10,
             byte_offset: 0,
-            class_tag: crate::records::references::DesignClassTag::try_from("300".to_owned())
-                .unwrap(),
-            asset_id: crate::records::mesh::DesignRelaxedGuidText::try_from(
+            class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+                "300".to_owned(),
+            )
+            .unwrap(),
+            asset_id: cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText::try_from(
                 "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d".to_owned(),
             )
             .unwrap(),
@@ -451,8 +462,10 @@ fn loft_spatial_profile_regions_collapse_coincident_curve_revisions() {
                 atomic_regions: Vec::new(),
                 record_index: 13,
                 byte_offset: 0,
-                class_tag: crate::records::references::DesignClassTag::try_from("303".to_owned())
-                    .unwrap(),
+                class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+                    "303".to_owned(),
+                )
+                .unwrap(),
                 region_count_offset: 0,
                 regions: vec![
                     DesignSketchProfileRegion {
@@ -472,13 +485,14 @@ fn loft_spatial_profile_regions_collapse_coincident_curve_revisions() {
                         ],
                     },
                 ],
-                companion_class_tag: crate::records::references::DesignClassTag::try_from(
-                    "304".to_owned(),
-                )
-                .unwrap(),
+                companion_class_tag:
+                    cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+                        "304".to_owned(),
+                    )
+                    .unwrap(),
                 companion_byte_offset: 0,
             }),
-            paired_class_tag: crate::records::references::DesignClassTag::try_from(
+            paired_class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
                 "301".to_owned(),
             )
             .unwrap(),
@@ -523,8 +537,10 @@ fn loft_spatial_profile_regions_collapse_coincident_curve_revisions() {
 
     let mut partial = profile_operand.clone();
     partial.region_selection.as_mut().unwrap().regions[0].members[0].incidence_values = [
-        crate::records::topology::sketch_profile::DesignRegionIncidence::try_from(3).unwrap(),
-        crate::records::topology::sketch_profile::DesignRegionIncidence::try_from(12).unwrap(),
+        cadmpeg_f3d_native::records::topology::sketch_profile::DesignRegionIncidence::try_from(3)
+            .unwrap(),
+        cadmpeg_f3d_native::records::topology::sketch_profile::DesignRegionIncidence::try_from(12)
+            .unwrap(),
     ];
     assert!(resolved_spatial_sketch_profile_regions(
         "stream",
@@ -535,7 +551,7 @@ fn loft_spatial_profile_regions_collapse_coincident_curve_revisions() {
     .is_none());
 
     let whole_sketch_operand = DesignSketchProfileOperand::try_new(
-        crate::records::topology::sketch_profile::DesignSketchProfileOperandDraft {
+        cadmpeg_f3d_native::records::topology::sketch_profile::DesignSketchProfileOperandDraft {
             sketch_absent: false,
             text_record_index: None,
             selection_unread: false,
@@ -722,7 +738,7 @@ fn entity_selection_profile_requires_unique_profile_membership() {
     }];
     let mut group = group();
     group.operand_role =
-        crate::records::topology::construction::DesignConstructionOperandRole::Other(
+        cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandRole::Other(
             DesignOperandRole::PROFILE,
         );
     let operands = [operand(10, 0, 100), operand(11, 1, 200)];
@@ -892,7 +908,7 @@ fn historical_points_on_profile_boundaries_are_ambiguous() {
 
 #[test]
 fn inserted_cylinder_selects_its_exact_circular_sketch_profile() {
-    use crate::history_records::{
+    use cadmpeg_f3d_native::history_records::{
         AsmHistoricalCarrierBinding, AsmHistoricalCoedge, AsmHistoricalCylinder, AsmHistoricalEdge,
         AsmHistoricalPoint, AsmHistoricalRelation, AsmHistoricalTopology,
     };
@@ -1034,7 +1050,7 @@ fn inserted_cylinder_selects_its_exact_circular_sketch_profile() {
             &sketch,
             std::slice::from_ref(&circle),
             &topology,
-            &crate::history_records::face_points::FacePoints::new(&topology),
+            &cadmpeg_f3d_native::history_records::face_points::FacePoints::new(&topology),
             10,
             1.0e-6,
             1.0e-9,
@@ -1048,7 +1064,7 @@ fn inserted_cylinder_selects_its_exact_circular_sketch_profile() {
             &sketch,
             std::slice::from_ref(&circle),
             &tilted,
-            &crate::history_records::face_points::FacePoints::new(&tilted),
+            &cadmpeg_f3d_native::history_records::face_points::FacePoints::new(&tilted),
             10,
             1.0e-6,
             1.0e-9,
@@ -1064,9 +1080,9 @@ mod carrier_boundaries;
 fn linked_state(
     state_id: i64,
     previous_state_id: Option<i64>,
-    topology: crate::history_records::AsmHistoricalTopologyDelta,
-) -> crate::history_records::AsmDeltaState {
-    crate::history_records::AsmDeltaState {
+    topology: cadmpeg_f3d_native::history_records::AsmHistoricalTopologyDelta,
+) -> cadmpeg_f3d_native::history_records::AsmDeltaState {
+    cadmpeg_f3d_native::history_records::AsmDeltaState {
         id: format!("f3d:history:state#{state_id}"),
         parent: "f3d:history".into(),
         byte_offset: 0,
@@ -1081,13 +1097,13 @@ fn linked_state(
         bulletin_boards: Vec::new(),
         records: Vec::new(),
         transition: previous_state_id.map(|previous_state_id| {
-            crate::history_records::AsmHistoricalTransition {
+            cadmpeg_f3d_native::history_records::AsmHistoricalTransition {
                 geometry_unchanged: false,
                 previous_state_id: Some(previous_state_id),
-                records: crate::history_records::AsmHistoricalEntityDelta::default(),
+                records: cadmpeg_f3d_native::history_records::AsmHistoricalEntityDelta::default(),
                 topology,
                 record_revisions: Vec::new(),
-                rows: crate::history_records::AsmHistoricalRowsDelta::default(),
+                rows: cadmpeg_f3d_native::history_records::AsmHistoricalRowsDelta::default(),
             }
         }),
     }

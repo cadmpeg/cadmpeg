@@ -7,7 +7,8 @@ use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::UnitVector3;
 
 const EPS_MESH_NORMAL_ALIGNMENT: f64 = 1.0e-12;
-const PLAIN: crate::records::mesh::MeshBodyLayout = crate::records::mesh::MeshBodyLayout::of(false);
+const PLAIN: cadmpeg_f3d_native::records::mesh::MeshBodyLayout =
+    cadmpeg_f3d_native::records::mesh::MeshBodyLayout::of(false);
 
 fn mesh_body_payload(cells: [f64; 16]) -> Vec<u8> {
     let mut payload = vec![0; paramesh_mesh_body_join_prefix::FIRST_TRANSFORM];
@@ -27,7 +28,7 @@ fn a_reflected_mesh_placement_turns_each_triangle_and_its_corner_data() {
         split_streams: Vec::new(),
         face_group_metadata: None,
         fusion_uuid: "AAAAAAAA-BBBB-4CCC-8DDD-EEEEEEEEEEEE".into(),
-        mesh_uuid: crate::records::mesh::DesignMeshUuid::try_from(
+        mesh_uuid: cadmpeg_f3d_native::records::mesh::DesignMeshUuid::try_from(
             "11111111-2222-4333-8444-555555555555".to_owned(),
         )
         .unwrap(),
@@ -83,7 +84,7 @@ fn placed_corner_normals_face_the_side_of_their_triangle() {
         split_streams: Vec::new(),
         face_group_metadata: None,
         fusion_uuid: "AAAAAAAA-BBBB-4CCC-8DDD-EEEEEEEEEEEE".into(),
-        mesh_uuid: crate::records::mesh::DesignMeshUuid::try_from(
+        mesh_uuid: cadmpeg_f3d_native::records::mesh::DesignMeshUuid::try_from(
             "11111111-2222-4333-8444-555555555555".to_owned(),
         )
         .unwrap(),

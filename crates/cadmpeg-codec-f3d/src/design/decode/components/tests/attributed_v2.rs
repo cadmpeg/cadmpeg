@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
-use crate::records::feature::assembly_features::{
+use cadmpeg_core::serde_erase::json;
+use cadmpeg_f3d_native::records::feature::assembly_features::{
     DesignComponentOccurrence, DesignOccurrenceAttributeValue,
 };
-use cadmpeg_core::serde_erase::json;
 
 fn frame(attributes: &[(&str, &str, &str)], separator: bool) -> Vec<u8> {
     let plain = attributed(OCCURRENCE, 0, 1);

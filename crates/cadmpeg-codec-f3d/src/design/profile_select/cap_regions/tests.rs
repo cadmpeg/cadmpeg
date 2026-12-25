@@ -13,7 +13,7 @@ use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::Length;
 
 use crate::design::geometry::{AtomicSketchRegion, ProfileGeometryWork};
-use crate::history_records::{
+use cadmpeg_f3d_native::history_records::{
     AsmHistoricalCarrierBinding, AsmHistoricalCoedge, AsmHistoricalCurveAxis,
     AsmHistoricalCylinder, AsmHistoricalEdge, AsmHistoricalEdgeSample,
     AsmHistoricalOptionalCarrierBinding, AsmHistoricalPoint, AsmHistoricalRelation,
@@ -544,13 +544,13 @@ fn a_cut_plane_compares_the_faces_it_deleted_with_the_faces_it_inserted() {
         });
         topology
             .surface_planes
-            .push(crate::history_records::AsmHistoricalPlane {
+            .push(cadmpeg_f3d_native::history_records::AsmHistoricalPlane {
                 surface: 800,
                 origin: Point3::new(0.0, 0.0, 2.0),
                 normal: Vector3::new(0.0, 0.0, 1.0),
             });
     }
-    let faces = crate::history_records::AsmHistoricalEntityDelta {
+    let faces = cadmpeg_f3d_native::history_records::AsmHistoricalEntityDelta {
         inserted: vec![CAP],
         deleted: vec![CAP],
         updated: Vec::new(),
@@ -568,7 +568,7 @@ fn a_cut_plane_compares_the_faces_it_deleted_with_the_faces_it_inserted() {
     let mut twice = before.clone();
     twice
         .surface_planes
-        .push(crate::history_records::AsmHistoricalPlane {
+        .push(cadmpeg_f3d_native::history_records::AsmHistoricalPlane {
             surface: 800,
             origin: Point3::new(0.0, 0.0, 3.0),
             normal: Vector3::new(0.0, 0.0, 1.0),
@@ -894,8 +894,8 @@ fn compact_cut_certificate_checks_region_side_carriers_and_stored_travel() {
     use crate::design::extrude_travel::{ExtrudeTravel, TravelSides, TravelStart};
     use crate::design::profiles::{PlanarProfileRef, ProfileRef};
     use crate::design::sketches::SketchEntityUse;
-    use crate::records::feature::extrude::DesignExtrudeOperation;
     use crate::test_support::extrusion::distance;
+    use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
     let plate = vec![(-2.0, -2.0), (5.0, -2.0), (5.0, 5.0), (-2.0, 5.0)];
     let square = unit_square_corners();
     let other: Vec<_> = square.iter().map(|(x, y)| (x + 3.0, *y)).collect();
@@ -962,11 +962,17 @@ fn compact_cut_certificate_checks_region_side_carriers_and_stored_travel() {
                 Vector3::new(vector.x, 0.0, vector.y)
             }
         };
-        let loops = crate::history_records::sole_relation_members(&after.face_loops, face).unwrap();
+        let loops =
+            cadmpeg_f3d_native::history_records::sole_relation_members(&after.face_loops, face)
+                .unwrap();
         let coedges: Vec<_> = loops
             .iter()
             .flat_map(|loop_| {
-                crate::history_records::sole_relation_members(&after.loop_coedges, *loop_).unwrap()
+                cadmpeg_f3d_native::history_records::sole_relation_members(
+                    &after.loop_coedges,
+                    *loop_,
+                )
+                .unwrap()
             })
             .copied()
             .collect();

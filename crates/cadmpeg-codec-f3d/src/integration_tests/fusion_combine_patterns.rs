@@ -36,7 +36,8 @@ fn combine_operands(bytes: &[u8]) -> (serde_json::Value, Vec<String>, Vec<String
     let target = stored.target_body_node.expect("target body node");
     assert!(native.design_body_bindings.iter().any(|binding| {
         binding.entity_suffix == u64::from(target.body_entity_suffix)
-            && crate::ids::native_stream(binding.id()) == crate::ids::native_stream(&scope.id)
+            && cadmpeg_f3d_native::ids::native_stream(binding.id())
+                == cadmpeg_f3d_native::ids::native_stream(&scope.id)
             && binding.body.as_ref().is_some_and(|id| {
                 result
                     .ir()
@@ -58,8 +59,8 @@ fn combine_operands(bytes: &[u8]) -> (serde_json::Value, Vec<String>, Vec<String
             .iter()
             .find(|candidate| {
                 candidate.record_index == node.creating_scope_record_index
-                    && crate::ids::native_stream(&candidate.id)
-                        == crate::ids::native_stream(&scope.id)
+                    && cadmpeg_f3d_native::ids::native_stream(&candidate.id)
+                        == cadmpeg_f3d_native::ids::native_stream(&scope.id)
             })
             .expect("tool producer");
         let id = crate::record_ids::neutral_feature_id(producer);

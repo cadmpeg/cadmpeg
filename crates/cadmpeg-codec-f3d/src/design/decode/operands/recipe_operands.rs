@@ -7,30 +7,31 @@ use super::recipe_structure::{
     edge_recipe_local_topology_references, edge_recipe_structure_within, RECIPE_SIDE_SEARCH_WORK,
 };
 use super::tail_marker::{nested_record, NESTED_AFTER_MARKER};
-use crate::bytes::lp_ascii_filtered_view;
 use crate::design::decode::dimension_frames::{
     contiguous_i32_program, decode_recipe_references, recipe_record_prefix,
 };
-use crate::ids::native_stream;
 use crate::layout::indexed_design_record_header as indexed_header;
 use crate::metastream::{next_indexed_record_offset, IndexedRecordOffsets};
-use crate::records::decal::DesignRecordHeader;
-use crate::records::feature::scope::DesignParameterScope;
-use crate::records::feature::work_geometry::DesignVertexRecipe;
-use crate::records::recipes::{ConstructionRecipe, ConstructionRecipeKind};
-use crate::records::topology::edge_identity::DesignEdgeOperand;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::bytes::lp_ascii_filtered_view;
+use cadmpeg_f3d_native::ids::native_stream;
+use cadmpeg_f3d_native::records::decal::DesignRecordHeader;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::feature::work_geometry::DesignVertexRecipe;
+use cadmpeg_f3d_native::records::recipes::{ConstructionRecipe, ConstructionRecipeKind};
+use cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeOperand;
 
 pub(crate) struct ParsedRecipeOperand {
     pub(crate) paired_byte_offset: u64,
-    pub(crate) paired_class_tag: crate::records::references::DesignClassTag,
+    pub(crate) paired_class_tag: cadmpeg_f3d_native::records::references::DesignClassTag,
     pub(crate) recipe_record_index: u32,
     pub(crate) recipe_record_byte_offset: u64,
     pub(crate) recipe_id: String,
     pub(crate) recipe_prefix_offset: u64,
     pub(crate) recipe_prefix_bytes: Vec<u8>,
-    pub(crate) recipe_references: Vec<crate::records::dimensions::DesignRecipeReference>,
+    pub(crate) recipe_references:
+        Vec<cadmpeg_f3d_native::records::dimensions::DesignRecipeReference>,
     pub(crate) recipe_program_offset: u64,
     pub(crate) recipe_program: Vec<i32>,
     pub(crate) next_record_index: u32,
@@ -66,7 +67,7 @@ pub(crate) fn parse_vertex_recipe(
         ),
     )?;
     DesignVertexRecipe::try_new(
-        crate::records::feature::work_geometry::DesignVertexRecipeDraft {
+        cadmpeg_f3d_native::records::feature::work_geometry::DesignVertexRecipeDraft {
             record_index: header.record_index,
             byte_offset: header.byte_offset,
             class_tag: header.class_tag.clone(),
@@ -212,7 +213,8 @@ pub(super) fn parse_edge_operand(
         ),
     )
     .or_else(|| {
-        if scope.kind() != crate::records::feature::scope::DesignFeatureKind::WorkPlane {
+        if scope.kind() != cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::WorkPlane
+        {
             return None;
         }
         parse_recipe_operand(
@@ -255,12 +257,13 @@ pub(super) fn parse_edge_operand(
     let local_topology_references = recipe_structure.as_ref().and_then(|structure| {
         edge_recipe_local_topology_references(
             structure,
-            crate::records::dimensions::reference_lanes(&parsed.recipe_references).len(),
+            cadmpeg_f3d_native::records::dimensions::reference_lanes(&parsed.recipe_references)
+                .len(),
         )
     });
     let id = format!("{stream}:design-edge-operand#{}", header.byte_offset);
     DesignEdgeOperand::try_new(
-        crate::records::topology::edge_identity::DesignEdgeOperandDraft {
+        cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeOperandDraft {
             id,
             scope_record_index: scope.record_index,
             scope_reference_ordinal,

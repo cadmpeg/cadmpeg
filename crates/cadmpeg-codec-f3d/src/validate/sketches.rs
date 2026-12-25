@@ -2,7 +2,8 @@
 //! Validation of sketch placements, entity headers, relations, and geometry identities.
 
 use super::{design_stream, push_constant_finding, Ctx};
-use crate::{design, ids, records};
+use crate::design;
+use cadmpeg_f3d_native::{ids, records};
 use cadmpeg_ir::report::check::{Check, Finding};
 use cadmpeg_ir::report::Severity;
 use std::collections::HashSet;

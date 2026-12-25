@@ -3,7 +3,7 @@
 use super::*;
 
 fn with_sketch_lines(mut document: Document) -> Document {
-    use crate::records::sketch_geometry::SketchCurveIdentity;
+    use cadmpeg_f3d_native::records::sketch_geometry::SketchCurveIdentity;
     use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
     use cadmpeg_ir::design::ops::sketch::{EntityDefinition, PlanarCurve, SketchEntity};
     use cadmpeg_ir::math::Point2;
@@ -140,7 +140,7 @@ fn face_split_of(
     projection: u8,
     direction: StoredVector,
 ) -> (Stated, SplitMethod) {
-    use crate::records::feature::split_face::{
+    use cadmpeg_f3d_native::records::feature::split_face::{
         DesignSplitFaceDirectionReference, DesignSplitFaceMethodControl, DesignSplitFaceOperation,
     };
     let mut operation = DesignSplitFaceOperation::unresolved(0);

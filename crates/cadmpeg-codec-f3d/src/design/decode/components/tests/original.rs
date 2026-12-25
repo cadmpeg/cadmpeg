@@ -78,7 +78,7 @@ fn fixture_attributed_frames_retain_reference_namespaces_and_independent_ordinal
             "{}",
             case.label
         );
-        let decoded: crate::records::feature::assembly_features::DesignComponentOccurrence =
+        let decoded: cadmpeg_f3d_native::records::feature::assembly_features::DesignComponentOccurrence =
             json::from_value(wire).unwrap();
         assert_eq!(decoded, occurrence, "{}", case.label);
     }
