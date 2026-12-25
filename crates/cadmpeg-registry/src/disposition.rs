@@ -9,9 +9,7 @@ use serde::Deserialize;
 #[derive(Debug, thiserror::Error)]
 #[error("{word:?} is not a {column} disposition; expected one of: {expected}", expected = .column.vocabulary())]
 pub struct UnknownDisposition {
-    /// The registry column the word came from, `read` or `write`.
     column: Column,
-    /// The word the registry carried.
     word: String,
 }
 

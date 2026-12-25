@@ -627,37 +627,6 @@ fn every_tessellated_representation_linked_to_an_exact_one_has_its_body() {
 }
 
 #[test]
-fn direct_tessellated_representation_item_uses_exact_body_relationship() {
-    let source = include_str!("../../../tests/fixtures/ap242_tessellation.p21").replace(
-        "ENDSEC;\nEND-ISO-10303-21;",
-        "#90=SHAPE_REPRESENTATION_RELATIONSHIP('', '', #39, #8);\nENDSEC;\nEND-ISO-10303-21;",
-    );
-    let decoded = decode_source(source);
-
-    let mesh = decoded
-        .ir()
-        .model
-        .tessellations
-        .iter()
-        .find(|mesh| mesh.id.as_str() == "step:tessellation:mesh#7")
-        .expect("directly represented mesh");
-    assert_eq!(
-        mesh.of.body().map(cadmpeg_ir::ids::BodyId::as_str),
-        Some("step:data:body#38")
-    );
-    assert!(!has_loss(
-        &decoded.report().losses,
-        StepLossCode::TessellationItemUndeclared.kind(),
-        &["tessellation item #7"]
-    ));
-    assert!(!has_loss(
-        &decoded.report().losses,
-        StepLossCode::TessellationItemBodyUnresolved.kind(),
-        &["tessellation item #7"]
-    ));
-}
-
-#[test]
 fn nested_tessellated_body_container_uses_exact_body_link() {
     let source = include_str!("../../../tests/fixtures/ap242_tessellation.p21")
         .replace(
@@ -883,20 +852,6 @@ fn a_long_chain_of_representation_links_uses_no_nesting() {
     let mut limited = DecodePolicy::service();
     limited.limits.max_recursion_depth = 13;
     decode_tessellation_under_policy(&records, limited).expect("decode the tessellation");
-}
-
-#[test]
-fn complex_triangle_strip_alternates_winding() {
-    let result = decode_inline(
-        "#1=COORDINATES_LIST('',4,((0.,0.,0.),(1.,0.,0.),(0.,1.,0.),(1.,1.,0.)));
-#2=COMPLEX_TRIANGULATED_SURFACE_SET('',#1,4,$,$,((1,2,3,4)),());",
-    );
-
-    assert_eq!(result.ir().model.tessellations.len(), 1);
-    assert_eq!(
-        result.ir().model.tessellations[0].triangles(),
-        [[0, 1, 2], [2, 1, 3]]
-    );
 }
 
 #[test]

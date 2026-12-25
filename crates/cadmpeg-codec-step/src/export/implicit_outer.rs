@@ -18,20 +18,15 @@ use super::natural_bound::{NaturalBound, PatchSides};
 use super::{Builder, FastMap};
 
 enum ImplicitOuter<'a> {
-    /// The face's loops state its whole boundary.
     Stated,
-    /// The natural boundary is the parameter rectangle of a NURBS support.
     Rectangle(&'a NurbsSurface),
-    /// STEP has no bound for the natural boundary, for the stated reason.
     Unwritable(&'static str),
 }
 
 #[derive(Clone)]
 pub(super) enum OuterBound {
     Closed(Box<super::closed_surfaces::ClosedBound>),
-    /// The loop along the parameter rectangle of the support.
     Rectangle(Box<NaturalBound>),
-    /// STEP has no bound for the natural boundary, for the stated reason.
     Unwritable(&'static str),
 }
 

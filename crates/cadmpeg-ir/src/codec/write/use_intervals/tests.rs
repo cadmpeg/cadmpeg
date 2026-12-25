@@ -216,7 +216,6 @@ fn a_ring_between_two_vertices_at_one_place_takes_the_sense_in_which_it_turns() 
                 .expect("a point")
         })
     };
-    // The pcurve starts nearer the end vertex and ends nearer the start vertex.
     move_vertex(&mut ir, 0, before);
     move_vertex(&mut ir, 1, after);
     let ends = [0.01 * RESOLUTION, turn[1] - 0.01 * RESOLUTION];
@@ -410,8 +409,6 @@ fn a_vertex_parameter_on_a_plane_takes_no_period_lift() {
         )
         .expect("a plane"),
     ));
-    // The vertex lies off the line by the across distance that a lift of u
-    // by 2π cancels.
     let slope = 0.1 * RESOLUTION;
     let across = std::f64::consts::TAU * slope;
     let line = PcurveGeometry::Line(

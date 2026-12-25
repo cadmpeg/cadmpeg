@@ -68,7 +68,6 @@ impl Value {
 #[derive(Default)]
 struct Inputs {
     inputs: Vec<Input>,
-    /// A stored operand has no statement.
     unread: bool,
 }
 

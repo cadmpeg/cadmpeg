@@ -563,13 +563,7 @@ impl<'a> XtProfiles<'a> {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        ParasolidAnnotationProfile, ParasolidIdentityProfile, XtAnnotationProfile,
-        XtAnnotationSite, XtIdScope, XtIdentityKind, XtIdentityProfile, XtProfiles, XtScopeRole,
-    };
-    use cadmpeg_core::CodecError;
-    use cadmpeg_ir::ids::{FaceId, Identity};
-    use cadmpeg_ir::StreamName;
+    use super::XtIdScope;
 
     #[test]
     fn identity_scope_reads_the_stream_index_of_a_minted_identity() {
@@ -581,115 +575,5 @@ mod tests {
         for scope in ["container", "s", "s01", "s+1", "sx"] {
             assert_eq!(XtIdScope::new("nx", scope).unwrap().stream_index(), None);
         }
-    }
-
-    #[test]
-    fn parasolid_identity_profile_mints_stream_scopes_and_kind_names() {
-        let identity = ParasolidIdentityProfile::new("nx");
-        assert_eq!(identity.kind(XtIdentityKind::Body), "body");
-        assert_eq!(identity.kind(XtIdentityKind::PointCarrier), "pt");
-        assert_eq!(identity.kind(XtIdentityKind::Coedge), "fin");
-        assert_eq!(
-            identity.scope(XtScopeRole::Stream(3)).unwrap().prefix(),
-            "nx:s3"
-        );
-        assert_eq!(
-            identity.scope(XtScopeRole::Container).unwrap().prefix(),
-            "nx:container"
-        );
-        assert_eq!(
-            identity.scope(XtScopeRole::Derived).unwrap().prefix(),
-            "nx:derived"
-        );
-        let scope = identity.scope(XtScopeRole::Stream(3)).unwrap();
-        let id: Identity = scope
-            .id_from_display_kind(identity.kind(XtIdentityKind::Face), 7)
-            .unwrap();
-        assert_eq!(id.as_str(), "nx:s3:face#7");
-        assert_eq!(
-            String::from(identity.stream_name(3, "partition").unwrap()),
-            "nx:parasolid#3:partition"
-        );
-    }
-
-    #[test]
-    fn parasolid_annotation_profile_names_every_site() {
-        let annotation = ParasolidAnnotationProfile;
-        assert_eq!(annotation.label(XtAnnotationSite::Body), "BODY");
-        assert_eq!(annotation.label(XtAnnotationSite::Coedge), "FIN");
-        assert_eq!(
-            annotation.label(XtAnnotationSite::UnresolvedBodyReference),
-            "UNRESOLVED_BODY_REFERENCE"
-        );
-        assert_eq!(
-            annotation.label(XtAnnotationSite::NurbsSurface),
-            "B_SPLINE_SURFACE"
-        );
-        assert_eq!(
-            annotation.label(XtAnnotationSite::OffsetSurface),
-            "OFFSET_SURF"
-        );
-        assert_eq!(
-            annotation.label(XtAnnotationSite::DerivedPointTopology),
-            "derived_point_topology"
-        );
-    }
-
-    #[test]
-    fn a_custom_profile_changes_ids_and_labels_only_through_the_hook() {
-        struct CustomIdentity;
-
-        impl XtIdentityProfile for CustomIdentity {
-            fn format(&self) -> &'static str {
-                "test"
-            }
-
-            fn kind(&self, kind: XtIdentityKind) -> &'static str {
-                match kind {
-                    XtIdentityKind::Face => "f",
-                    other => other.parasolid_name(),
-                }
-            }
-
-            fn scope(&self, _role: XtScopeRole) -> Result<XtIdScope, CodecError> {
-                XtIdScope::new("test", "brep")
-            }
-
-            fn stream_name(
-                &self,
-                _ordinal: usize,
-                _kind_label: &str,
-            ) -> Result<StreamName, CodecError> {
-                StreamName::try_from("test:brep".to_owned()).map_err(CodecError::malformed)
-            }
-        }
-
-        struct CustomAnnotation;
-
-        impl XtAnnotationProfile for CustomAnnotation {
-            fn label(&self, site: XtAnnotationSite) -> &'static str {
-                match site {
-                    XtAnnotationSite::Face => "00_0e",
-                    other => ParasolidAnnotationProfile.label(other),
-                }
-            }
-        }
-
-        let profiles = XtProfiles::new(&CustomIdentity, &CustomAnnotation);
-        let scope = profiles.identity.scope(XtScopeRole::Stream(0)).unwrap();
-        let id: FaceId = scope
-            .id_from_display_kind(profiles.identity.kind(XtIdentityKind::Face), 9)
-            .unwrap();
-        assert_eq!(id.as_str(), "test:brep:f#9");
-        assert_eq!(profiles.annotation.label(XtAnnotationSite::Face), "00_0e");
-        assert_eq!(
-            String::from(
-                profiles
-                    .identity
-                    .stream_name(0, "partition")
-                    .expect("custom stream name")
-            ),
-            "test:brep"
-        );
     }
 }

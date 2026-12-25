@@ -59,8 +59,6 @@ pub(super) struct RelationCtx<'a, 'c> {
 }
 
 impl RelationCtx<'_, '_> {
-    /// State `relation` between entities of the sketch. `operation` names the
-    /// work in the error of a reached resource limit.
     pub(super) fn emit(
         &mut self,
         id: SketchConstraintId,
@@ -95,7 +93,6 @@ pub(super) struct SketchContext {
     pub(super) profile: u32,
     pub(super) sketch: SketchId,
     pub(super) curves: BTreeMap<u32, (SketchEntityId, PlanarCurve)>,
-    /// Arc and elliptical-arc members whose stored direction byte is clockwise.
     pub(super) cw_arcs: BTreeSet<u32>,
     pub(super) members: Vec<(u32, u32)>,
     pub(super) extra_unread: Vec<u32>,
@@ -464,7 +461,6 @@ fn project_keypoint(
     )
 }
 
-/// State the relation of two keypoints, each a member and its selector.
 fn project_points(
     rctx: &mut RelationCtx<'_, '_>,
     object: &Object<'_>,

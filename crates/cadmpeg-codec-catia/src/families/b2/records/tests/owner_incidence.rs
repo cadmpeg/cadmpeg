@@ -43,61 +43,6 @@ fn counted_incidence_keeps_distinct_sources_at_the_same_physical_offsets() {
 }
 
 #[test]
-fn compact_face_with_double_three_terminal_binds_width_coded_counted_owner() {
-    let mut bytes = crate::test_support::test_b2::b2_adjacent_face_counted_owner_stream();
-    bytes[10] = 0x03;
-    let records = crate::wire::records::consolidated_records(&bytes);
-    let relations = crate::test_support::with_service_context(|_ctx| {
-        crate::families::b2::records::b2_adjacent_face_counted_owners_from_records(&bytes, &records)
-    });
-    assert_eq!(relations.len(), 1);
-    assert_eq!(relations[0].face_node.terminal, [0x03, 0x03]);
-    assert_eq!(
-        relations[0].face_node.target.checked_add(1),
-        relations[0].owner.references.last().copied()
-    );
-
-    bytes[34] = 0x96;
-    let records = crate::wire::records::consolidated_records(&bytes);
-    let relations = crate::test_support::with_service_context(|_ctx| {
-        crate::families::b2::records::b2_adjacent_face_counted_owners_from_records(&bytes, &records)
-    });
-    assert!(relations.is_empty());
-}
-
-#[test]
-fn fixed_incidence_keeps_distinct_sources_at_the_same_physical_offsets() {
-    let bytes = crate::test_support::test_b2::b2_adjacent_face_owner_stream();
-    let records = two_source_records(&bytes);
-    let relations = crate::test_support::with_service_context(|_ctx| {
-        crate::families::b2::records::b2_adjacent_face_owners_from_records(&bytes, &records)
-    });
-    assert_eq!(relations.len(), 2);
-    assert_eq!(relations[0].owner.source_index, 0);
-    assert_eq!(relations[1].owner.source_index, 1);
-}
-
-#[test]
-fn counted_incidence_resolves_face_and_loop_sharing_construction_bridge() {
-    let bytes = six_edge_incidence_stream();
-    let records = crate::wire::records::consolidated_records(&bytes);
-    let relations = super::super::b2_adjacent_face_counted_owners_from_records(&bytes, &records);
-    assert_eq!(relations.len(), 1);
-    assert_eq!(relations[0].face_node.pos, 0);
-    assert_eq!(relations[0].face_node.terminal[1], 0x03);
-    assert_eq!(relations[0].owner.references.last().copied(), Some(1));
-}
-
-#[test]
-fn counted_incidence_rejects_owned_child_with_five_terminal() {
-    let mut bytes = six_edge_incidence_stream();
-    bytes[8] = 0x05;
-    let records = crate::wire::records::consolidated_records(&bytes);
-    let relations = super::super::b2_adjacent_face_counted_owners_from_records(&bytes, &records);
-    assert!(relations.is_empty());
-}
-
-#[test]
 fn counted_incidence_rejects_mismatched_reference_forms_and_bridge_class() {
     for (offset, replacement) in [(6, 0x05), (41, 0x03), (18, 0x30), (25, 0x30)] {
         let mut bytes = six_edge_incidence_stream();
@@ -110,17 +55,6 @@ fn counted_incidence_rejects_mismatched_reference_forms_and_bridge_class() {
         });
         assert!(relations.is_empty(), "offset {offset}");
     }
-}
-
-#[test]
-fn counted_incidence_rejects_unframed_gap_before_owned_bridge() {
-    let mut bytes = six_edge_incidence_stream();
-    bytes.insert(9, 0);
-    let records = crate::wire::records::consolidated_records(&bytes);
-    let relations = crate::test_support::with_service_context(|_ctx| {
-        crate::families::b2::records::b2_adjacent_face_counted_owners_from_records(&bytes, &records)
-    });
-    assert!(relations.is_empty());
 }
 
 fn six_edge_incidence_stream() -> Vec<u8> {

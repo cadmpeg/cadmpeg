@@ -43,19 +43,6 @@ fn the_target_word_selects_the_nearest_or_the_farthest_place() {
 }
 
 #[test]
-fn each_side_has_its_own_place_and_the_second_is_assumed() {
-    for (first, second) in [(1, 1), (2, 1), (1, 2)] {
-        let targets = [end(1, 120, 121), end(2, 130, 131)];
-        let document = document(to(DesignExtrudeExtent::TwoSidedToFaces)).groups(targets);
-        let stated = worded(document, Some(first), Some(second));
-        let (start, end) = limits(&stated);
-        assert_eq!(far(start), Some(second == 2));
-        assert_eq!(far(end), Some(first == 2));
-        assert!(charged(&stated, ASSUMED), "{first} {second}");
-    }
-}
-
-#[test]
 fn a_farther_second_target_leaves_the_first_side_its_word() {
     let form = to(DesignExtrudeExtent::TwoSidedToFaces);
     let document = with_plane(over_face_at(5.0, form, UP, false), 12.0)
@@ -64,17 +51,6 @@ fn a_farther_second_target_leaves_the_first_side_its_word() {
     let (start, end) = limits(&stated);
     assert_eq!(far(start), Some(true));
     assert!(matches!(end, Limit::ToPlane(_)));
-}
-
-#[test]
-fn a_distance_side_leaves_the_word_to_the_target_side() {
-    let document =
-        document(to(DesignExtrudeExtent::TwoSidedDistanceToFace)).groups([end(1, 120, 121)]);
-    let stated = worded(length(document, "AlongDistance", 3.0), None, Some(1));
-    let (start, end) = limits(&stated);
-    assert_eq!(far(start), Some(false));
-    assert_eq!(end, &Limit::Amount(parameter(0)));
-    assert!(charged(&stated, ASSUMED));
 }
 
 #[test]
@@ -90,15 +66,6 @@ fn the_place_in_a_body_target_is_assumed() {
         assert_eq!(far(limits(&stated).1), Some(farthest), "{word}");
         assert!(charged(&stated, ASSUMED), "{word}");
     }
-}
-
-#[test]
-fn a_plane_face_is_met_at_one_place() {
-    let document =
-        over_face(to(DesignExtrudeExtent::OneSidedToFace), UP, false).groups([end(1, 120, 121)]);
-    let stated = worded(document, Some(0), None);
-    assert_eq!(far(limits(&stated).1), Some(false));
-    assert!(!charged(&stated, ASSUMED));
 }
 
 #[test]

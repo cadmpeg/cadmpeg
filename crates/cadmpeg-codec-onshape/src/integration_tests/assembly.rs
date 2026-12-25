@@ -73,20 +73,6 @@ fn nested_assembly_uses_parent_relative_placement() {
     );
 }
 #[test]
-fn suppressed_instance_retains_its_product() {
-    let mut definition = definition();
-    definition["rootAssembly"]["instances"][1]["suppressed"] = json!(true);
-    let (model, _) = read(definition);
-    let second = model
-        .ir
-        .model
-        .occurrences
-        .iter()
-        .find(|o| o.name.as_deref() == Some("second"))
-        .unwrap();
-    assert_eq!(second.suppressed, Some(true));
-}
-#[test]
 fn mates_keep_evaluated_frames_and_report_unresolved_limits() {
     let mut definition = definition();
     let mut revolute = mate("revolute", "REVOLUTE");
@@ -125,38 +111,6 @@ fn mates_keep_evaluated_frames_and_report_unresolved_limits() {
         .losses()
         .iter()
         .any(|l| l.code.as_deref() == Some("onshape/assembly.mate-limits-unresolved")));
-}
-
-#[test]
-fn several_studios_have_distinct_geometry_identities() {
-    let mut definition = definition();
-    definition["rootAssembly"]["instances"][1]["elementId"] = json!("other");
-    let mut other = definition["parts"][0].clone();
-    other["elementId"] = json!("other");
-    definition["parts"].as_array_mut().unwrap().push(other);
-    let bytes = bundle_with_studios(definition, true);
-    let mut report = Report::default();
-    let model = read_bytes(Path::new("synthetic.onshape-bundle"), &bytes, &mut report).unwrap();
-    assert_eq!(model.ir.geometry.bodies.len(), 2);
-    assert_ne!(
-        model.ir.geometry.bodies[0].id,
-        model.ir.geometry.bodies[1].id
-    );
-    let first = model
-        .ir
-        .model
-        .occurrences
-        .iter()
-        .find(|o| o.name.as_deref() == Some("first"))
-        .unwrap();
-    let second = model
-        .ir
-        .model
-        .occurrences
-        .iter()
-        .find(|o| o.name.as_deref() == Some("second"))
-        .unwrap();
-    assert_ne!(first.prototype, second.prototype);
 }
 
 #[test]

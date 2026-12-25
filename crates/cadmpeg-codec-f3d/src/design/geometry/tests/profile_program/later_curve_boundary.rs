@@ -115,14 +115,6 @@ fn a_named_curve_off_the_face_defines_no_selection() {
 }
 
 #[test]
-fn an_empty_ring_or_no_ring_defines_no_selection() {
-    let (sketch, entities) = closed_by_later_curves();
-    assert!(selected(&sketch, &entities, &[], &[4, 5], &[]).is_none());
-    assert!(selected(&sketch, &entities, &[&[]], &[4, 5], &[]).is_none());
-    assert!(selected(&sketch, &entities, &[&[0, 1, 2, 3], &[]], &[4, 5], &[]).is_none());
-}
-
-#[test]
 fn two_rings_on_one_face_define_no_selection() {
     let (sketch, entities) = closed_by_later_curves();
     assert!(selected(

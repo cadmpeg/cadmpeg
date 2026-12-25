@@ -103,7 +103,6 @@ fn ramp(fields: &mut Fields<'_, '_>, operation: &mut Operation) {
 struct Names {
     enabled: &'static str,
     style: &'static str,
-    /// The radius, or before 1.1 the length.
     size: &'static str,
     angle: Option<&'static str>,
     extend: &'static str,

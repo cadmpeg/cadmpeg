@@ -19,7 +19,6 @@ pub(crate) fn is_non_geometric(entity: &PmDcSketchEntity) -> bool {
     )
 }
 
-/// Whether the record is a curve, which a block instance places.
 pub(super) fn is_curve(entity: &PmDcSketchEntity) -> bool {
     !is_non_geometric(entity) && !matches!(entity.kind, PmDcSketchEntityKind::Point { .. })
 }

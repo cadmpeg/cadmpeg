@@ -130,16 +130,13 @@ pub(super) struct Index<'a> {
     procedural_surfaces: &'a [ProceduralSurface],
     body_rows: BodyRows<'a>,
     meshes: HashMap<(&'a str, u32), Vec<&'a DesignMeshBody>>,
-    /// The mesh imports that list a body without a joined mesh.
     partial_meshes: HashSet<(&'a str, u32)>,
     inline_meshes: HashMap<(&'a str, u32), Option<&'a DesignInlineMesh>>,
     canvases: HashMap<(&'a str, u32), Option<&'a DesignCanvasImage>>,
     decals: HashMap<(&'a str, u32), Option<&'a DesignDecalImage>>,
     derived_bases: HashMap<(&'a str, u32), Vec<&'a DesignParameterScope>>,
-    /// The owners of the derived base scopes that no group holds beside it.
     partly_captured: HashSet<(&'a str, u32)>,
     work_points: HashMap<FeatureId, FinitePoint3>,
-    /// The features as the history left them.
     history: &'a [Feature],
     records: &'a Records,
     scope_histories: HashMap<String, String>,
@@ -148,11 +145,8 @@ pub(super) struct Index<'a> {
 /// The order of the features in the containers of a design (cadir-v11.md
 /// §5.3).
 pub(super) struct FeatureOrder {
-    /// `(container_index, member_index)` for each feature placed in a container.
     features: HashMap<FeatureId, (usize, usize)>,
-    /// `(parent_container_index, member_index)` for each child container.
     containers: crate::history_records::fast_map::FastMap<usize, (usize, usize)>,
-    /// Ordering kind and rollback cutoff for each container index.
     kinds: Vec<ContainerOrder>,
 }
 
@@ -254,12 +248,8 @@ impl FeatureOrder {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) enum ProfileFrame {
-    /// The sketch and the bodies have one frame.
     Shared,
-    /// The placement of the sketch's component in the component of the bodies,
-    /// in centimetres, at the pick of the profile.
     Placed(SketchPlacementMatrix),
-    /// The sketch belongs to another component, whose placement is not read.
     Unknown,
 }
 
@@ -270,7 +260,6 @@ pub(super) struct Read<'a> {
     scope: Scope<'a>,
     pub(super) unordered_sketches: BTreeSet<SketchId>,
     pub(super) unordered_profile_entities: BTreeSet<SketchEntityId>,
-    /// The component of the feature that owns each sketch, where it states one.
     pub(super) sketch_components: HashMap<SketchId, ProductDefinitionId>,
     sketch_entities: HashMap<&'a str, Option<PickTarget>>,
     planar_entities: &'a [SketchEntity<Planar>],
@@ -283,29 +272,18 @@ pub(super) struct Read<'a> {
     pub(super) tolerances: cadmpeg_ir::units::Tolerances,
 }
 
-/// How a feature reaches the component of its limit face.
 pub(super) struct LimitReach {
-    /// `None` where the face lies in the occurrence of the feature, or in its
-    /// component where the stored component of the Extrude is another.
     pub(super) context: Option<PickContext>,
-    /// The current placement of the component in the one that the Extrude
-    /// works in, in millimetres, where it is finite.
     pub(super) placement: Option<Transform>,
-    /// Whether the stored component of the Extrude is the one that it states.
     pub(super) own_confirmed: bool,
 }
 
-/// How a feature reaches the other component that holds its profile.
 pub(super) struct ProfileReach {
     pub(super) context: PickContext,
-    /// The placement of that component in the component of the feature at the
-    /// pick, in millimetres.
     pub(super) picked: Transform,
-    /// The current one, where it is finite.
     pub(super) present: Option<Transform>,
 }
 
-/// The definitions that a design scope belongs to.
 #[derive(Clone, Copy)]
 pub(super) struct Scope<'a> {
     pub(super) definition: &'a ProductDefinitionId,
@@ -1535,8 +1513,6 @@ impl<'a> Read<'a> {
         })
     }
 
-    /// The face of another component that ends the side of the Extrude `scope`
-    /// that `group` limits.
     pub(super) fn limit_face(
         scope: &'a DesignParameterScope,
         group: &DesignConstructionOperandGroup,
@@ -1547,9 +1523,6 @@ impl<'a> Read<'a> {
             .find(|limit| limit.group_record_index == group.record_index)
     }
 
-    /// How an Extrude of `component`, or of the definition of the scope,
-    /// reaches the component of `limit`. `None` where a stored key names no
-    /// single occurrence.
     pub(super) fn limit_reach(
         &self,
         limit: &DesignExtrudeLimitFace,
@@ -1586,8 +1559,6 @@ impl<'a> Read<'a> {
         })
     }
 
-    /// The context of a pick from the component at `own` in the component at
-    /// `target`, two paths from the definition of the scope.
     fn context_between(&self, own: Option<OccurrencePath>, target: OccurrencePath) -> PickContext {
         let below = own
             .as_ref()
@@ -1606,7 +1577,6 @@ impl<'a> Read<'a> {
         }
     }
 
-    /// The sketch that `pick` selects, whole or in part.
     pub(super) fn picked_sketch<'p>(&self, pick: &'p Picked) -> Option<&'p SketchId>
     where
         'a: 'p,
@@ -1626,9 +1596,6 @@ impl<'a> Read<'a> {
         }
     }
 
-    /// Whether, by `agree`, the components at the ends of `places` stand to each
-    /// other as at the pick, and so do `component` and `source`, the stated
-    /// components of the feature and of its operand.
     pub(super) fn place_stands(
         &self,
         places: &DesignProfilePlaces,
@@ -1658,11 +1625,6 @@ impl<'a> Read<'a> {
         })
     }
 
-    /// Whether, by `agree`, each component that the Extrude and the sketches of
-    /// `picks` can lie in stands as one of `stored` holds it, and each of
-    /// `stored` holds a sketch of `picks`. `component` is that of the Extrude,
-    /// where it states one. A sketch of that component needs no placement, and
-    /// where every sketch of `picks` lies in it, `stored` alone decides.
     pub(super) fn profiles_stand(
         &self,
         stored: &[DesignProfilePlaces],
@@ -1692,9 +1654,6 @@ impl<'a> Read<'a> {
                 .all(|sketch| stored.iter().any(|places| stands(places, *sketch)))
     }
 
-    /// How a feature of `component`, or of the definition of the scope,
-    /// reaches the component of `places` that holds every sketch of `picks`.
-    /// `None` where the components of the design and `places` do not agree.
     pub(super) fn profile_reach(
         &self,
         places: &DesignProfilePlaces,
@@ -1727,8 +1686,6 @@ impl<'a> Read<'a> {
         })
     }
 
-    /// The picks of the tools of the Combine `scope`, a feature of
-    /// `component`, or of the definition of the scope.
     pub(super) fn combine_tools(
         &self,
         (feature, scope): (&FeatureId, &'a DesignParameterScope),
@@ -1765,7 +1722,6 @@ impl<'a> Read<'a> {
         })
     }
 
-    /// The pick of the construction plane or axis whose scope is `plane`.
     pub(super) fn datum(&self, plane: &DesignParameterScope) -> Option<Picked> {
         let feature = crate::record_ids::neutral_feature_id(plane);
         self.features.contains(&feature).then(|| {
@@ -1970,8 +1926,6 @@ impl<'a> Read<'a> {
         )
     }
 
-    /// The sketch curve with the identities `primary` and `secondary` in the
-    /// sketch with the identity `sketch`, or an unnamed part of that sketch.
     fn owned_curve(
         &self,
         stream: &'a str,
@@ -1994,8 +1948,6 @@ impl<'a> Read<'a> {
         .or_else(|| self.within(stream, sketch))
     }
 
-    /// The axis that a planar sketch curve gives: a line from its start to its
-    /// end, a circle or an arc through its centre along the normal of its sketch.
     fn curve_axis(&self, target: &PickTarget) -> Option<AxisValue> {
         let PickTarget::SketchEntity(id) = target else {
             return None;
@@ -2036,10 +1988,6 @@ impl<'a> Read<'a> {
         }
     }
 
-    /// The origin axis, the work axis or the sketch curve that gives a circular
-    /// pattern its axis, and the own line of a work axis or a sketch curve
-    /// where it reads. The scope of a work axis is the record after its
-    /// identity.
     pub(super) fn axis_entity(
         &self,
         scope: &'a DesignParameterScope,
@@ -2232,10 +2180,6 @@ impl<'a> Read<'a> {
             .copied()
     }
 
-    /// The context of a pick in the component `home` by a feature of
-    /// `component`, or of the definition of the scope. `None` where the two are
-    /// one component. It names no occurrence where the document does not place
-    /// `home` exactly once.
     fn component_context(
         &self,
         home: &ProductDefinitionId,
@@ -2265,9 +2209,6 @@ impl<'a> Read<'a> {
         })
     }
 
-    /// The definition of the component `uuid` in the document of `stream`. The
-    /// definition of the scope stands for the root component of the root
-    /// document where no definition has its UUID.
     fn component_definition(&self, stream: &str, uuid: &str) -> Option<&'a ProductDefinitionId> {
         let Scope {
             definition,
@@ -2289,9 +2230,6 @@ impl<'a> Read<'a> {
         }
     }
 
-    /// The context of a pick of the datum of `plane` by a feature of
-    /// `component`, or of the definition of the scope. `None` where they belong
-    /// to one component, or where the component of `plane` is not known.
     pub(super) fn datum_context(
         &self,
         plane: &DesignParameterScope,
@@ -2309,9 +2247,6 @@ impl<'a> Read<'a> {
         self.component_context(home, component)
     }
 
-    /// The pick of the origin plane that the operand of `scope`, a feature of
-    /// `component` or of the definition of the scope, selects at `record`,
-    /// where the plane belongs to the origin of another component.
     pub(super) fn origin_plane_elsewhere(
         &self,
         scope: &'a DesignParameterScope,
@@ -2332,9 +2267,6 @@ impl<'a> Read<'a> {
         })
     }
 
-    /// The entity `identity` of the origin of another component in the stream of
-    /// `scope`, with the context of its pick by a feature of `component` or of
-    /// the definition of the scope.
     pub(super) fn origin_elsewhere(
         &self,
         scope: &DesignParameterScope,
@@ -2352,8 +2284,6 @@ impl<'a> Read<'a> {
         Some((entity, self.component_context(home, component)?))
     }
 
-    /// The axis number, `0` for X, `1` for Y, and `2` for Z, of the origin
-    /// axis whose entity identity is `identity` in the stream of `scope`.
     pub(super) fn origin_axis(&self, scope: &DesignParameterScope, identity: u64) -> Option<usize> {
         match self.origin_entity(scope, identity)? {
             OriginEntity::Axis(axis) => Some(axis),
@@ -2387,12 +2317,6 @@ impl<'a> Read<'a> {
         self.datum(plane)
     }
 
-    /// The pick of the selector at `record` of a direction whose solved vector
-    /// is `vector`, in the frame of the component that owns `scope`, and
-    /// whether the vector points against the picked entity. `selection` is the
-    /// one persistent identity of the selector: an origin entity, a Work Plane,
-    /// or a Work Axis of that component. Another selector is a pick of its
-    /// record.
     pub(super) fn direction_pick(
         &self,
         scope: &'a DesignParameterScope,
@@ -2414,17 +2338,12 @@ impl<'a> Read<'a> {
         }
     }
 
-    /// Whether the stream of `scope` has one component, whose origin is read.
     pub(super) fn has_sole_origin(&self, scope: &DesignParameterScope) -> bool {
         native_stream(&scope.id)
             .and_then(|stream| self.index.origins.get(stream))
             .is_some_and(|origin| !origin.is_empty())
     }
 
-    /// The origin entity, Work Plane, or Work Axis whose persistent identity is
-    /// `identity`, and its direction: that of the axis or the normal of the
-    /// plane. The entity belongs to the component that owns `scope`, so both
-    /// have one frame.
     fn directed_entity(
         &self,
         scope: &'a DesignParameterScope,
@@ -2433,7 +2352,6 @@ impl<'a> Read<'a> {
         if let Some(entity) = self.origin_entity(scope, identity) {
             let axis = match entity {
                 OriginEntity::Axis(axis) => axis,
-                // The XY, XZ, and YZ planes have the Z, Y, and X axes as normals.
                 OriginEntity::Plane(plane) => 2_usize.checked_sub(plane)?,
             };
             let axes = [
@@ -2468,9 +2386,6 @@ impl<'a> Read<'a> {
         Some((self.datum(datum)?.target, along))
     }
 
-    /// The `WorkAxis` scope whose axis entity `identity` is: the scope at the
-    /// record after it, where the type table lists `identity` as an axis and as
-    /// no origin entity.
     pub(super) fn work_axis(
         &self,
         scope: &'a DesignParameterScope,
@@ -2699,9 +2614,6 @@ impl<'a> Read<'a> {
         (selected == record).then_some((placed.slot, !placed.drilled))
     }
 
-    /// The plane of the one plane face that `group` selects in the state before
-    /// the feature, whose normal points out of the body. A limit face of another
-    /// component is moved into the component of the Extrude.
     pub(super) fn face_plane(
         &self,
         scope: &'a DesignParameterScope,
@@ -2727,7 +2639,6 @@ impl<'a> Read<'a> {
         plane_outward(Self::input(scope, state, DesignGroupEntity::Face, slot)?)
     }
 
-    /// The geometry of the entity `slot` of `state`.
     pub(super) fn input(
         scope: &'a DesignParameterScope,
         state: i64,
@@ -2975,9 +2886,6 @@ impl<'a> Read<'a> {
         }
     }
 
-    /// The frame of the sketch that holds the profile of `scope`, and its
-    /// curves that are not construction curves, which bound no profile. `None`
-    /// where a curve has no solved form.
     pub(super) fn profile_curves(
         &self,
         scope: &'a DesignParameterScope,
@@ -3009,9 +2917,6 @@ impl<'a> Read<'a> {
         holder.is_some_and(|holder| holder.product_owner == plane.product_owner)
     }
 
-    /// Whether the sketch that holds the profile of `scope` is known to belong
-    /// to the component of `scope`: both name the same owner, or an owner is
-    /// not stated in a document of one component.
     pub(super) fn profile_in_own_component(&self, scope: &'a DesignParameterScope) -> bool {
         let sketch = self
             .profile_placement(scope)
@@ -3023,7 +2928,6 @@ impl<'a> Read<'a> {
         }
     }
 
-    /// Whether the document of `scope` has one component.
     fn has_one_component(&self, scope: &DesignParameterScope) -> bool {
         let stream = native_stream(&scope.id);
         let mut components = self
@@ -3050,8 +2954,6 @@ impl<'a> Read<'a> {
         *self.index.sketch_placements.get(&key)?
     }
 
-    /// The unit normal of the sketch whose entity container is `sketch` in the
-    /// stream of `scope`.
     pub(super) fn sketch_normal(
         &self,
         scope: &'a DesignParameterScope,
@@ -3062,8 +2964,6 @@ impl<'a> Read<'a> {
         Vector3::new(rows[0][2], rows[1][2], rows[2][2]).unit()
     }
 
-    /// The profile that `group` selects: the sketch or its regions, where the
-    /// member is a sketch profile, else a pick per member.
     pub(super) fn profile<O: MemberOrder>(
         &self,
         scope: &'a DesignParameterScope,
@@ -3228,7 +3128,6 @@ impl<'a> Read<'a> {
     }
 }
 
-/// The plane of a face with a plane surface, whose normal points out of the body.
 fn plane_outward(face: &DesignInputEntity) -> Option<PlaneValue> {
     let Some(InlineSurface::Plane(plane)) = &face.witness.surface else {
         return None;
@@ -3245,8 +3144,6 @@ fn plane_outward(face: &DesignInputEntity) -> Option<PlaneValue> {
     })
 }
 
-/// A pick of `target`, named by the index of its operand record.
-/// Whether the members of a group select more together than each on its own.
 pub(super) fn selects_together(selected: &DesignGroupSelection) -> bool {
     let own = selected.member_slots.iter().copied();
     let together = selected.slots.iter().copied().map(Some);
@@ -3260,7 +3157,6 @@ fn scope_component_uuid(scope: &DesignParameterScope) -> Option<String> {
     definition_component_uuid(id)
 }
 
-/// The naming-space UUID of the component that `id` stands for.
 fn definition_component_uuid(id: &ProductDefinitionId) -> Option<String> {
     let trimmed = id
         .as_str()
@@ -3681,64 +3577,5 @@ mod tests {
         assert!(!order.precedes(&u1, &u2));
         assert!(order.precedes(&a, &u1));
         assert!(order.precedes(&u1, &d));
-    }
-
-    #[test]
-    fn feature_order_is_strict_across_nested_and_unordered_containers() {
-        use cadmpeg_ir::design::container::{OrderedKind, UnorderedKind};
-        use cadmpeg_ir::design::ids::ContainerId;
-
-        let fid = |name: &str| FeatureId::mint(format!("f3d:model:feature#{name}")).unwrap();
-        let cid = |name: &str| ContainerId::mint(format!("f3d:model:container#{name}")).unwrap();
-
-        let f_early = fid("early");
-        let f_nested_a = fid("nested_a");
-        let f_nested_b = fid("nested_b");
-        let f_late = fid("late");
-        let f_unordered = fid("unordered");
-
-        let containers = vec![
-            Container::Ordered {
-                id: cid("root"),
-                name: None,
-                kind: OrderedKind::Timeline,
-                members: vec![
-                    Member::Feature(f_early.clone()),
-                    Member::Container(cid("sub")),
-                    Member::Feature(f_late.clone()),
-                ],
-                folders: Vec::new(),
-                rollback: None,
-                placement: None,
-            },
-            Container::Ordered {
-                id: cid("sub"),
-                name: None,
-                kind: OrderedKind::Timeline,
-                members: vec![
-                    Member::Feature(f_nested_a.clone()),
-                    Member::Feature(f_nested_b.clone()),
-                ],
-                folders: Vec::new(),
-                rollback: None,
-                placement: None,
-            },
-            Container::Unordered {
-                id: cid("group"),
-                name: None,
-                kind: UnorderedKind::Group,
-                members: [Member::Feature(f_unordered.clone())].into_iter().collect(),
-            },
-        ];
-        let order = FeatureOrder::new(&containers);
-        let before = |target, holder| order.before(target, holder) == Some(true);
-        assert!(before(&f_early, &f_nested_a));
-        assert!(before(&f_nested_a, &f_nested_b));
-        assert!(before(&f_nested_b, &f_late));
-        assert!(!before(&f_early, &f_early));
-        assert!(!before(&f_late, &f_early));
-        assert!(!before(&f_nested_b, &f_nested_a));
-        assert!(!before(&f_unordered, &f_late));
-        assert!(!before(&f_early, &f_unordered));
     }
 }

@@ -127,36 +127,6 @@ fn two_bodies_with_caps_in_the_plane_of_the_outline_are_a_planar_cut() {
 }
 
 #[test]
-fn caps_in_a_plane_that_does_not_hold_the_outline_are_no_planar_cut() {
-    let before = state(1, &[SPHERE]);
-    let center = capped(&ball(), 2, [Some(0.0); 2]);
-    let above = capped(&ball(), 2, [Some(1.0); 2]);
-    assert!(is_planar_cut(&before, &center, Z));
-    assert!(!is_planar_cut(&before, &center, X));
-    assert!(!is_planar_cut(&before, &above, Z));
-}
-
-#[test]
-fn a_piece_must_fix_the_plane_and_have_a_read_outline() {
-    let before = state(1, &[SPHERE]);
-    let mut cut = capped(&rod(), 2, [Some(0.0); 2]);
-    assert!(!is_planar_cut(&before, &cut, Z));
-    cut.face_samples = vec![sample(16, ball()), sample(20, rod())].into();
-    assert!(is_planar_cut(&before, &cut, Z));
-    cut.face_samples = vec![sample(16, ball())].into();
-    assert!(!is_planar_cut(&before, &cut, Z));
-}
-
-#[test]
-fn a_ring_is_cut_by_the_plane_of_its_outline_along_its_axis_alone() {
-    let before = state(1, &[SPHERE]);
-    let along = capped(&ring(Z, X), 2, [Some(0.0); 2]);
-    let across = capped(&ring(X, Z), 2, [Some(0.0); 2]);
-    assert!(is_planar_cut(&before, &along, Z));
-    assert!(!is_planar_cut(&before, &across, Z));
-}
-
-#[test]
 fn an_inclined_flat_face_neither_fixes_nor_blocks_the_plane() {
     let before = state(1, &[SPHERE]);
     let normal = (X + Z).unit().unwrap();

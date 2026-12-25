@@ -32,9 +32,7 @@ pub(crate) fn probe_values() -> [Value; 7] {
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) enum Step {
-    /// Object member.
     Key(String),
-    /// Array element.
     Index(usize),
 }
 
@@ -88,10 +86,7 @@ static PROBED: LazyLock<Mutex<Probed>> = LazyLock::new(Mutex::default);
 
 #[derive(Default)]
 struct Probed {
-    /// The documents that do not read back.
     unread: HashSet<String>,
-    /// The documents that read back, each with the probed paths and whether
-    /// the object at each path accepts [`UNKNOWN_KEY`].
     read: HashMap<String, HashMap<Vec<Step>, bool>>,
 }
 
@@ -183,21 +178,14 @@ pub(crate) fn rebase(path: &[Step]) -> Vec<Step> {
 
 struct Lifted {
     document: Value,
-    /// The document's text, which keys its probes in [`Probed`].
     text: String,
-    /// Whether the document is the element graft, which moves the shapes'
-    /// array element to index 0.
     rebased: bool,
-    /// Whether the document is the full document.
     whole: bool,
 }
 
 #[derive(Default)]
 struct SharedDocuments<'a> {
-    /// The graft of each top-level member, `None` for one that does not read
-    /// back.
     members: HashMap<&'a Step, Option<Rc<Lifted>>>,
-    /// The full document.
     whole: Option<Rc<Lifted>>,
 }
 

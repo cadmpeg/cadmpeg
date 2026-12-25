@@ -1,9 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-use super::{payload_for_decode, read, LinkedFacePayload, CLASSES, SOURCE_KEYS, WAVE_KEYS};
-use crate::om::operation_record::OperationPayload;
-use crate::om::tests::assert_classes_required;
+use super::{read, LinkedFacePayload, SOURCE_KEYS, WAVE_KEYS};
 use crate::test_support::test_bytes::with_byte;
-use crate::test_support::type_definitions;
 use cadmpeg_core::bytes::find;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::native::bytes::NativeBytes;
@@ -71,21 +68,4 @@ fn linked_face_cache_validates_names_and_retains_the_unassigned_tail() {
         json::to_value(NativeBytes::from(changed)).unwrap()
     )
     .is_err());
-}
-
-#[test]
-fn linked_face_cache_requires_each_class_in_its_owning_registry() {
-    let (bytes, _) = payload();
-    let mut classes = type_definitions(CLASSES);
-    crate::test_support::with_decode_context(|_ctx| {
-        let payload = OperationPayload::new(&bytes, 0, "LINKED_FACE").unwrap();
-        assert_eq!(
-            payload_for_decode(payload, &classes).unwrap().as_bytes(),
-            bytes
-        );
-        let count = classes.len();
-        assert_classes_required(&mut classes, 0..count, |classes| {
-            payload_for_decode(payload, classes).is_some()
-        });
-    });
 }

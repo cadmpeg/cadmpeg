@@ -141,7 +141,6 @@ fn section_step(point: Point3, first: &Foot, second: &Foot) -> (Vector3, bool) {
 #[derive(Clone)]
 struct Node {
     at: SectionPoint,
-    /// The curve passes here, which is a vertex at the ends.
     point: Point3,
     tangent: Vector3,
 }

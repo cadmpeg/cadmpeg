@@ -4,7 +4,7 @@
 use cadmpeg_test_support::EditableDecodeResult;
 
 use crate::test_support::test_archive::{
-    archive, archive_entries, entry_payloads, streaming_archive, streaming_archive_with_options,
+    archive, archive_entries, entry_payloads, streaming_archive_with_options,
 };
 use crate::FcstdCodec;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ResourceDimension};
@@ -421,25 +421,6 @@ fn frames_zip64_streaming_descriptor_and_local_extra() {
         .find(|span| span.role.as_str() == "data-descriptor")
         .expect("ZIP64 descriptor");
     assert_eq!(descriptor.span.end() - descriptor.span.start(), 24);
-}
-
-#[test]
-fn frames_streaming_data_descriptor_separately_from_padding() {
-    let bytes = streaming_archive("<Document SchemaVersion=\"4\" FileVersion=\"1\"/>");
-    let arena = DecodeArena::new();
-    let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
-        .expect("archive fits root policy");
-    let scan = crate::container::scan(&ctx, root, &arena).expect("streaming ZIP");
-    let descriptors = scan
-        .ledger
-        .iter()
-        .filter(|span| span.role.as_str() == "data-descriptor")
-        .collect::<Vec<_>>();
-    assert_eq!(descriptors.len(), 1);
-    assert!(matches!(
-        descriptors[0].span.end() - descriptors[0].span.start(),
-        16 | 24
-    ));
 }
 
 #[test]

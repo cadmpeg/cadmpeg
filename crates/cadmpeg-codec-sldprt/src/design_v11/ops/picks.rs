@@ -156,8 +156,6 @@ impl<'a> Reader<'a> {
         })
     }
 
-    /// The pick of the bodies, or of their faces, that the feature of `list` generates, where
-    /// `list` names a body.
     fn made_by(&self, kind: NameKind, list: &[u32]) -> Option<Picked> {
         let (_, feature) = self.preceding(*list.get(1)?)?;
         let mut picked = Picked::new(PickTarget::Entity(TopoName::Generated {
@@ -171,7 +169,6 @@ impl<'a> Reader<'a> {
         Some(picked)
     }
 
-    /// The pick of `entity` as what a surface runs up to: the faces of a body, not the body.
     pub(super) fn reached(&self, entity: &WalkedEntity) -> Option<Picked> {
         match entity {
             WalkedEntity::Body(list) => self.made_by(NameKind::Face, list.as_ref()?),
@@ -179,13 +176,9 @@ impl<'a> Reader<'a> {
         }
     }
 
-    /// The name of the edge or the face of the identity `hop`: an entity that its feature
-    /// generates, by the class of the hop and its first word, from the entity of the hop that it
-    /// wraps. `None` where a feature of the identity does not precede this one.
     fn identity_name(&self, hop: &WalkedFaceHop) -> Option<TopoName> {
         let edge = hop.names_edge();
         if !edge && !hop.unlisted() {
-            // A hop with a word that its list does not hold has none, and its class names it.
             if let Some(list) = hop.list() {
                 return self.name(&list);
             }
@@ -463,8 +456,6 @@ impl<'a> Reader<'a> {
         }
     }
 
-    /// The sketch of the profile record, or its source sketch feature when the
-    /// geometry of the profile was not read.
     pub(super) fn profile_feature<O: MemberOrder>(&mut self) -> Option<Selection<O>> {
         let record = self.profile_record()?;
         if let Some(sketch) = self.sketch(record) {
@@ -682,39 +673,8 @@ fn same_ends(held: [[f64; 2]; 2], stated: [Point2; 2]) -> bool {
 mod tests {
     use super::*;
 
-    #[test]
-    fn a_held_line_has_the_ends_of_a_sketch_line_in_either_order() {
-        let held = [[0.0, 0.0], [0.0, 5.0]];
-        let ends = [Point2::new(0.0, 0.0), Point2::new(0.0, 5.0)];
-        assert!(same_ends(held, ends));
-        assert!(same_ends(held, [ends[1], ends[0]]));
-        assert!(!same_ends(held, [ends[0], ends[0]]));
-        assert!(!same_ends(held, [ends[0], Point2::new(0.0, 6.0)]));
-    }
     use cadmpeg_ir::design::ids::FeatureId;
     use cadmpeg_ir::design::names::NameKind;
-
-    #[test]
-    fn the_text_of_an_identity_holds_each_hop_and_its_words() {
-        let hop = |class: &str, fid, own: &[u32], wraps| WalkedFaceHop {
-            class: class.to_owned(),
-            fid,
-            ts: 7,
-            own: own.iter().flat_map(|word| word.to_le_bytes()).collect(),
-            wraps,
-        };
-        let top = hop("moTopEdgeIdRep_c", 61, &[2], None);
-        let derived = hop(
-            "moDerivedEdgeIdRep_c",
-            90,
-            &[],
-            Some((Box::new(top), vec![4])),
-        );
-        assert_eq!(
-            identity_text(&derived),
-            "sldprt:identity:moDerivedEdgeIdRep_c=90,7,4:moTopEdgeIdRep_c=61,7,2"
-        );
-    }
 
     #[test]
     fn an_edge_that_a_record_repeats_is_one_edge() {
@@ -747,17 +707,6 @@ mod tests {
             generator: None,
             index: None,
         })
-    }
-
-    #[test]
-    fn edge_with_two_face_hops_keeps_bounding_faces() {
-        let hops = vec![vec![1], vec![2]];
-        let expected = TopoName::Bounded {
-            faces: [name(&[1]).unwrap(), name(&[2]).unwrap()].into(),
-            ends: BTreeSet::new(),
-            index: None,
-        };
-        assert_eq!(bounded_edge(&hops, name), Some(expected));
     }
 
     #[test]

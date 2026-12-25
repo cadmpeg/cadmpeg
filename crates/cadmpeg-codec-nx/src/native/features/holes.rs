@@ -107,7 +107,6 @@ pub(in crate::native) struct FeatureSymbolicThread {
 }
 
 impl FeatureSymbolicThread {
-    /// The thread profile, such as `M Profile` or `UNC`.
     pub(in crate::native) fn profile(&self) -> Option<&str> {
         self.text_frames.first().map(|frame| frame.value.as_str())
     }

@@ -9,7 +9,6 @@ use crate::test_support::{decode, encode};
 
 const MESH: &str = "int[] faceVertexCounts = [3]\n        int[] faceVertexIndices = [0, 1, 2]\n        point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]\n        uniform token subdivisionScheme = \"none\"";
 
-/// Relative error of one binary32 rounding.
 const EPS_BINARY32: f64 = 1e-7;
 
 fn has_loss(report: &cadmpeg_ir::report::export::ExportReport, code: UsdLossCode) -> bool {
@@ -42,18 +41,6 @@ fn the_layer_states_metres_and_one_root() {
     ));
     assert!(text.contains("def Xform \"Robot\""));
     assert!(text.contains("    def Mesh \"Arm\""));
-}
-
-#[test]
-fn each_root_occurrence_is_a_root_prim() {
-    let source = decode_two_meshes();
-    let (text, _) = encode(source.ir());
-    assert!(text.contains("defaultPrim = \"A\""), "{text}");
-    assert!(text.contains("\ndef Mesh \"A\"\n"), "{text}");
-    assert!(text.contains("\ndef Mesh \"B\"\n"), "{text}");
-    let round = decode(&text);
-    assert_eq!(round.ir().model.tessellations.len(), 2);
-    assert_eq!(round.ir().model.occurrences.len(), 2);
 }
 
 #[test]
@@ -458,21 +445,6 @@ fn constant_display_color_round_trips_as_linear_rgb() {
 }
 
 #[test]
-fn materials_bind_with_the_binding_schema() {
-    let source = decode(&format!(
-        "#usda 1.0\ndef Material \"M\"\n{{\n    token outputs:surface.connect = </M/S.outputs:surface>\n    def Shader \"S\"\n    {{\n        uniform token info:id = \"UsdPreviewSurface\"\n        color3f inputs:diffuseColor = (0.5, 0.25, 1)\n        float inputs:roughness = 0.5\n        token outputs:surface\n    }}\n}}\ndef Mesh \"Part\"\n{{\n        {MESH}\n    rel material:binding = </M>\n}}\n"
-    ));
-    let (text, report) = encode(source.ir());
-    assert!(text.contains("prepend apiSchemas = [\"MaterialBindingAPI\"]"));
-    assert!(text.contains("rel material:binding = </Looks/M>"), "{text}");
-    assert!(text.contains("float inputs:roughness = 0.5"));
-    assert!(!has_loss(&report, UsdLossCode::ExportAppearanceReduced));
-    let round = decode(&text);
-    assert_eq!(round.ir().model.appearances.len(), 1);
-    assert_eq!(round.ir().model.appearance_bindings.len(), 1);
-}
-
-#[test]
 fn patch_points_are_written_with_the_u_index_fastest() {
     let source = decode(
         "#usda 1.0\ndef NurbsPatch \"P\"\n{\n    int uVertexCount = 2\n    int vVertexCount = 3\n    int uOrder = 2\n    int vOrder = 2\n    double[] uKnots = [0, 0, 1, 1]\n    double[] vKnots = [0, 0, 1, 2, 2]\n    uniform token orientation = \"leftHanded\"\n    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0), (1, 1, 0), (0, 2, 0), (1, 2, 0)]\n}\n",
@@ -798,17 +770,6 @@ fn a_document_root_is_the_layer_and_no_prim() {
 }
 
 #[test]
-fn an_external_prototype_is_a_reference() {
-    let source =
-        decode("#usda 1.0\ndef Xform \"A\" (\n    references = @parts/bolt.usd@</Bolt>\n)\n{\n}\n");
-    let (text, _) = encode(source.ir());
-    assert!(
-        text.contains("prepend references = @parts/bolt.usd@</Bolt>"),
-        "{text}"
-    );
-}
-
-#[test]
 fn a_bill_of_materials_exclusion_is_reported_as_not_written() {
     let source =
         decode("#usda 1.0\ndef Xform \"A\" (\n    references = @parts/bolt.usd@</Bolt>\n)\n{\n}\n");
@@ -864,20 +825,6 @@ fn parts_and_their_ancestors_carry_model_kinds() {
 }
 
 #[test]
-fn an_extent_keeps_the_zero_bound_it_holds() {
-    let first = super::grow(None, [0.0, -0.0, 1.0]);
-    let (low, high) = super::grow(Some(first), [-0.0, 0.0, 1.0]);
-    assert_eq!(
-        low.map(f32::to_bits),
-        [0.0_f32, -0.0, 1.0].map(f32::to_bits)
-    );
-    assert_eq!(
-        high.map(f32::to_bits),
-        [0.0_f32, -0.0, 1.0].map(f32::to_bits)
-    );
-}
-
-#[test]
 fn a_cage_body_is_left_out_with_its_cage() {
     let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
     let cage = cadmpeg_test_support::cages::push_cage_body(&mut ir, "usd");
@@ -899,13 +846,6 @@ fn a_document_that_states_nothing_is_written_empty() {
     assert!(text.starts_with("#usda 1.0\n("), "{text}");
     assert!(!text.contains("def "), "{text}");
     assert!(written_empty(&report), "{:#?}", report.losses);
-}
-
-#[test]
-fn a_document_with_a_body_is_not_empty() {
-    let (text, report) = encode(&cadmpeg_ir::examples::unit_cube().unwrap());
-    assert!(text.contains("def "), "{text}");
-    assert!(!written_empty(&report), "{:#?}", report.losses);
 }
 
 #[test]

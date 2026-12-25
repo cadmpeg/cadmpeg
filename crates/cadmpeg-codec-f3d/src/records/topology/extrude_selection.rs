@@ -371,13 +371,8 @@ impl DesignExtrudeSelectionGroup {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum DesignExtrudeOperandRole {
-    /// Existing bodies consumed by the Boolean operation.
     Bodies,
-    /// Sketch profile swept by the Extrude.
     Profile,
-    /// Faces used by profile-start or termination construction. The ordered
-    /// position inside the scope always resolves to one of the two uses, so
-    /// there is no unresolved face role.
     Faces(DesignExtrudeFaceRole),
 }
 
@@ -431,11 +426,8 @@ impl DesignOperandRole {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum DesignExtrudeFaceEncoding {
-    /// Standard face-group encoding.
     Faces,
-    /// Selected-face start encoding.
     SelectedStart,
-    /// Legacy termination-face encoding.
     LegacyTermination,
 }
 

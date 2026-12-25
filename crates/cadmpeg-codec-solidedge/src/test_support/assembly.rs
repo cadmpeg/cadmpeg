@@ -42,7 +42,6 @@ const PICK_FORM: u16 = 9;
 pub(crate) const RELATIONS: u32 = 2;
 pub(crate) const COLLECTION: u32 = 1;
 const OCCURRENCE_LEN: usize = 229;
-/// The file moniker CLSID in stored byte order.
 const MONIKER_CLSID: [u8; 16] = [0x03, 0x03, 0, 0, 0, 0, 0, 0, 0xc0, 0, 0, 0, 0, 0, 0, 0x46];
 
 const IDENTITY: [f64; 9] = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0];
@@ -135,17 +134,6 @@ pub(super) fn occurrence_body(spec: &OccurrenceSpec) -> Vec<u8> {
         body.truncate(keep.checked_sub(8).unwrap());
     }
     body
-}
-
-/// The `IOT/Default` stream of form 2 that states `hidden` as the hidden
-/// occurrences (§9.12). The root node has seven property records.
-pub(crate) fn visibility_stream(hidden: &[u32]) -> Vec<u8> {
-    let members: Vec<_> = hidden.iter().map(|id| vec![0x4000_0002, 0, *id]).collect();
-    let mut words = vec![2, 0x9000_0000, 0, 0, 7];
-    words.extend([0x24, 4, 1].repeat(7));
-    words.push(u32::try_from(members.len()).unwrap());
-    words.extend(members.concat());
-    words_bytes(&words)
 }
 
 /// The little-endian bytes of `words`.
@@ -282,19 +270,6 @@ pub(crate) enum RelationSpec {
         form: u16,
         bytes: Vec<u8>,
     },
-    OperandSlots {
-        id: u32,
-        form: u16,
-        len: usize,
-        words: Vec<(usize, u32)>,
-    },
-    Point {
-        id: u32,
-        operands: [u32; 2],
-        picks: [u32; 2],
-        selectors: [u8; 2],
-        flags: u32,
-    },
     Gear {
         id: u32,
         operands: [u32; 2],
@@ -306,14 +281,12 @@ pub(crate) enum RelationSpec {
         id: u32,
         reference: u32,
         rotation: [f64; 9],
-        /// In metres.
         translation: [f64; 3],
     },
     Planar {
         id: u32,
         operands: [u32; 2],
         picks: [u32; 2],
-        /// In metres.
         offset: f64,
         flags: u32,
         dimension: u32,
@@ -336,7 +309,6 @@ pub(crate) enum RelationSpec {
         id: u32,
         operands: [u32; 2],
         picks: [u32; 2],
-        /// In radians.
         angle: f64,
         flags: u32,
         dimension: u32,
@@ -345,8 +317,6 @@ pub(crate) enum RelationSpec {
         spec: Box<RelationSpec>,
         len: usize,
     },
-    /// `spec` with `bytes` written at the object offset `at`; the object grows
-    /// where they end past it.
     Patched {
         spec: Box<RelationSpec>,
         at: usize,
@@ -358,8 +328,6 @@ impl RelationSpec {
     pub(crate) fn id(&self) -> u32 {
         match self {
             Self::Raw { id, .. }
-            | Self::OperandSlots { id, .. }
-            | Self::Point { id, .. }
             | Self::Gear { id, .. }
             | Self::Ground { id, .. }
             | Self::Planar { id, .. }
@@ -383,30 +351,6 @@ impl RelationSpec {
     fn object(&self) -> Object {
         let (form, body) = match self {
             Self::Raw { form, bytes, .. } => (*form, bytes.clone()),
-            Self::OperandSlots {
-                form, len, words, ..
-            } => {
-                let mut body = vec![0; len - 8];
-                for &(at, value) in words {
-                    put_words(&mut body, at, &[value]);
-                }
-                (*form, body)
-            }
-            Self::Point {
-                operands,
-                picks,
-                selectors,
-                flags,
-                ..
-            } => {
-                let mut body = vec![0; 62 - 8];
-                for i in 0..2 {
-                    put_words(&mut body, 8 + i * 9, &[operands[i], picks[i]]);
-                    body[8 + i * 9] = selectors[i];
-                }
-                put_words(&mut body, 30, &[*flags]);
-                (10, body)
-            }
             Self::Gear {
                 id,
                 operands,
@@ -622,25 +566,6 @@ pub(crate) fn assembly_document_with_relation_classes(
         sites,
         None,
         extra,
-        None,
-        &classes,
-    ))
-}
-
-pub(crate) fn assembly_document_unprefixed(
-    listed: &[u32],
-    occurrences: &[OccurrenceSpec],
-    sites: &[SiteSpec<'_>],
-) -> Vec<u8> {
-    let mut classes = ASSEMBLY_CLASSES;
-    classes[1] = "JAsmReference";
-    classes[2] = "JSite";
-    document_of(&assembly_streams_with_classes(
-        listed,
-        occurrences,
-        sites,
-        None,
-        Vec::new(),
         None,
         &classes,
     ))
@@ -989,10 +914,6 @@ pub(crate) struct MemberSpec<'a> {
     pub(crate) occurrences: Vec<OccurrenceSpec>,
 }
 
-/// A family of assemblies: the root streams, the master storage holding the
-/// member table and one storage per member with the occurrences of its spec.
-/// `info` is the `FamilyInfo` stream; `table` replaces the member table when
-/// given.
 pub(crate) fn family_document(
     info: Vec<u8>,
     table: Option<Vec<u8>>,
@@ -1169,15 +1090,6 @@ pub(crate) fn assembly_pattern_document_named(
         ("PSMclustertable", super::cluster_table(&[0])),
         ("PSMtypetable", type_table(&names, &[])),
     ])
-}
-
-pub(crate) fn assembly_document_with_visibility(
-    listed: &[u32],
-    occurrences: &[OccurrenceSpec],
-    sites: &[SiteSpec<'_>],
-    hidden: &[u32],
-) -> Vec<u8> {
-    assembly_document_with_table(listed, occurrences, sites, Some(visibility_stream(hidden)))
 }
 
 pub(crate) fn plane_pick_bytes(point: [f64; 3], normal: [f64; 3]) -> Vec<u8> {

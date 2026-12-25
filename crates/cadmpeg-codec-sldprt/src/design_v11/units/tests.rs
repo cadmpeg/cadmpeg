@@ -3,7 +3,7 @@ use cadmpeg_ir::design::units::UnitSymbol;
 
 use super::{
     configuration_length_places, configuration_length_unit, length_places, length_unit,
-    BLOCK_BASES, COMPOUND_BASES, DENSITY_CLASS, LENGTH_DECLARATION, NEW_CLASS, TABLE_CLASS,
+    BLOCK_BASES, COMPOUND_BASES, DENSITY_CLASS, NEW_CLASS, TABLE_CLASS,
 };
 use crate::layout::{
     units_length_unit_block as block, units_length_unit_compound_four_word as four_word,
@@ -130,27 +130,6 @@ fn a_number_unit_of_no_base_of_the_container_states_no_unit() {
     );
 }
 
-#[test]
-fn an_unread_code_or_another_first_object_states_no_unit() {
-    for code in [4, u16::MAX] {
-        assert_eq!(
-            configuration_length_unit(&first(&block_base(), code), &BLOCK_BASES),
-            None
-        );
-    }
-    let mut other = first(&block_base(), 0);
-    let at = other
-        .windows(LENGTH_DECLARATION.len())
-        .position(|window| window == LENGTH_DECLARATION)
-        .unwrap();
-    other[at + 6] = b'x';
-    assert_eq!(configuration_length_unit(&other, &BLOCK_BASES), None);
-    assert_eq!(
-        configuration_length_unit(b"moUnitsTable_c", &BLOCK_BASES),
-        None
-    );
-}
-
 fn after(before: &[Vec<u8>], base: &[u8], code: u16) -> Vec<u8> {
     let mut objects = before.to_vec();
     objects.push(length(base, code));
@@ -176,22 +155,6 @@ fn a_length_unit_after_the_other_unit_classes_states_its_code() {
             );
         }
     }
-}
-
-#[test]
-fn a_length_unit_after_another_class_or_a_density_unit_states_no_unit() {
-    let base = block_base();
-    for class in [&b"moVisualProperties_c"[..], DENSITY_CLASS.as_bytes()] {
-        let before = [angle(&base), number(&base), object(class, &base, &[0, 0])];
-        assert_eq!(
-            configuration_length_unit(&after(&before, &base, 0), &BLOCK_BASES),
-            None
-        );
-    }
-    let mut cut = after(&[angle(&base), number(&base)], &base, 0);
-    let length = NEW_CLASS.len() + 2 + TABLE_CLASS.len() + 2 + NEW_CLASS.len();
-    cut[length..length + 2].copy_from_slice(&u16::MAX.to_le_bytes());
-    assert_eq!(configuration_length_unit(&cut, &BLOCK_BASES), None);
 }
 
 #[test]

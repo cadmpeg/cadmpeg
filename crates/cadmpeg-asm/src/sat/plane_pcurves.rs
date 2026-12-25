@@ -14,7 +14,7 @@ pub(super) type SegmentScales = [(usize, f64)];
 
 pub(super) fn convert(records: &mut [Record], scales: &SegmentScales) -> Result<(), usize> {
     let (on_plane, elsewhere) = face_bound_pcurves(records);
-    let definitions = definitions(records);
+    let definitions: Vec<_> = crate::nurbs::toks::definitions(records).collect();
     let blocks = |pcurves: &BTreeSet<usize>| -> BTreeSet<(usize, usize)> {
         pcurves
             .iter()
@@ -122,8 +122,6 @@ fn face_bound_pcurves(records: &[Record]) -> (BTreeSet<usize>, BTreeSet<usize>) 
     (on_plane.pcurves, elsewhere.pcurves)
 }
 
-/// The record and token index of the BS2 marker of the inline or referenced
-/// `exp_par_cur` construction of pcurve record `index`.
 fn exp_par_cur_block(
     records: &[Record],
     definitions: &[(usize, usize)],
@@ -158,24 +156,6 @@ fn exp_par_cur_block(
         }
         _ => None,
     }
-}
-
-/// The record and token index of every subtype definition, in stream order.
-fn definitions(records: &[Record]) -> Vec<(usize, usize)> {
-    records
-        .iter()
-        .enumerate()
-        .flat_map(|(owner, record)| {
-            record
-                .tokens
-                .windows(2)
-                .enumerate()
-                .filter_map(move |(pos, pair)| {
-                    matches!(pair, [Token::SubtypeOpen, Token::Ident(name) | Token::SubIdent(name)] if name != "ref")
-                        .then_some((owner, pos))
-                })
-        })
-        .collect()
 }
 
 fn scale_bs2_block(tokens: &mut [Token], marker: usize, scale: f64) -> Option<()> {

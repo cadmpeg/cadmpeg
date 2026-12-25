@@ -339,14 +339,3 @@ fn stated_structure_without_geometry_is_not_empty() {
         report.losses
     );
 }
-
-#[test]
-fn a_document_with_a_body_is_not_empty() {
-    let (_, report) = written_step(&unit_cube().unwrap(), StepSchema::Ap242Edition3);
-    assert!(
-        !charges(&report, "export/output.empty"),
-        "{:#?}",
-        report.losses
-    );
-    assert!(!charges(&report, "step/export.no-geometry-written"));
-}

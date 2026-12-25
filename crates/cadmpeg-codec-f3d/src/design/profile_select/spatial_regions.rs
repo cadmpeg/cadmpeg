@@ -43,11 +43,7 @@ pub(super) struct SpatialFrame<'a> {
 
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum SpatialFrameProfiles {
-    /// The far caps of the Extrude transition certify the union of the
-    /// profiles.
     Certified(Vec<u32>),
-    /// The stored selection, or the only profile of the Sketch, names the
-    /// profiles; the transition does not certify them.
     Assumed(Vec<u32>),
 }
 
@@ -83,13 +79,6 @@ pub(super) fn certified_profiles(
     }
 }
 
-/// The profiles that the nested region selection names, in selection order.
-///
-/// Each selected region is one boundary ring, or a set of atomic regions of
-/// one ring each that name every curve of the selected region. Each ring
-/// must name exactly the curves of one spatial profile boundary. A selected
-/// region with hole rings, a member that names no curve of the Sketch, or a
-/// ring that is not one profile boundary leaves the selection unresolved.
 pub(super) fn stored_region_profiles(frame: &SpatialFrame<'_>) -> Option<Vec<u32>> {
     let operand = frame.operand?;
     let selection = operand.region_selection.as_ref()?;
@@ -281,9 +270,6 @@ fn boundary_profile(frame: &SpatialFrame<'_>, named: &[&SpatialSketchEntity]) ->
     exact.then(|| u32::try_from(index).ok()).flatten()
 }
 
-/// `candidates` without each profile whose boundary traces the same geometry
-/// as an earlier kept candidate. `None` when a candidate index is out of
-/// range or a boundary curve is missing.
 pub(super) fn distinct_profiles(frame: &SpatialFrame<'_>, candidates: &[u32]) -> Option<Vec<u32>> {
     let mut kept: Vec<u32> = Vec::new();
     for candidate in candidates {

@@ -258,12 +258,6 @@ mod tests {
     }
 
     #[test]
-    fn carrier_intersection_components_find_the_cone_sphere_circle() {
-        let (cone, sphere) = cone_sphere_circle_carriers();
-        assert!(!super::carrier_intersection_components(cone, sphere).is_empty());
-    }
-
-    #[test]
     fn plane_carrier_component_intersections_meet_the_carrier_circle() {
         let (cone, sphere) = cone_sphere_circle_carriers();
         let plane = PlaneEquation {

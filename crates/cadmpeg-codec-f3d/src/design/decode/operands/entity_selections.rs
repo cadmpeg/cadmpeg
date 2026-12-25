@@ -314,16 +314,12 @@ fn typed_nested_selection_asset_start(
     after_type_guid.checked_add(6)
 }
 
-/// The identity record that ends a selection envelope, and the record after it.
 struct NestedIdentity {
     identity_at: usize,
     next_at: usize,
     next_record_index: u32,
 }
 
-/// Walk the records after the prefix of selection `record_index`: its paired
-/// header, then `NESTED` records numbered in sequence, the last of which holds
-/// the identity. The record that follows has any number.
 fn nested_identity<const NESTED: u32>(
     bytes: &[u8],
     after_context_id: usize,
@@ -349,7 +345,6 @@ fn nested_identity<const NESTED: u32>(
     })
 }
 
-/// Direct sketch-point identity carried by a `WorkPoint` input.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct WorkPointSketchPointFrame {
     pub(super) asset_id: String,
@@ -471,8 +466,6 @@ pub(in crate::design::decode) fn parse_entity_selection_frame(
     parse_entity_selection_frame_with(bytes, record_index, byte_offset, class_tag, false)
 }
 
-/// The entity selection at `record_index`, whose primary header is at `start`,
-/// when it stores one persistent identity alone.
 pub(in crate::design::decode) fn sole_identity_selection(
     bytes: &[u8],
     record_index: u32,
@@ -496,8 +489,6 @@ pub(in crate::design::decode) fn sole_identity_selection(
         })
 }
 
-/// `parse_entity_selection_frame`; `sketch_point` also admits the compact
-/// sketch-point identity of a Loft point member.
 pub(in crate::design::decode) fn parse_entity_selection_frame_with(
     bytes: &[u8],
     record_index: u32,

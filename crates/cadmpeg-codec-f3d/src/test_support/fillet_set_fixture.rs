@@ -48,7 +48,6 @@ pub(crate) enum Law {
     Offsets([f64; 2]),
     Variable {
         ends: [f64; 2],
-        /// The position and the radius of each midpoint.
         middle: Vec<[f64; 2]>,
     },
 }
@@ -281,8 +280,6 @@ fn edge_group(group: u32, edge: u32) -> Vec<u8> {
     out
 }
 
-/// The `Fillet` scope whose reference table is `references`. `run_flag` is the
-/// flag of its flag run whose meaning is open.
 fn scope(count: u32, references: &[u64], run_flag: bool) -> Vec<u8> {
     let column = |place: usize| {
         (0..count)
@@ -312,8 +309,6 @@ pub(crate) fn f3d_with_fillet(smbh: &[u8], sets: &[Set]) -> Vec<u8> {
     archive(smbh, sets, true, false)
 }
 
-/// [`f3d_with_fillet`] whose flag run stores zero in the flag whose meaning is
-/// open.
 pub(crate) fn f3d_with_clear_run_flag(smbh: &[u8], sets: &[Set]) -> Vec<u8> {
     archive(smbh, sets, false, false)
 }

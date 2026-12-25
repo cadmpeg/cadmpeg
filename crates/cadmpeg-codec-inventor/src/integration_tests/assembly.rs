@@ -21,8 +21,6 @@ fn push_triples(bytes: &mut Vec<u8>, triples: &[[f64; 3]]) {
     }
 }
 
-/// A version-18 work-geometry payload up to its own values: the content
-/// header, the entity flags, and two value words.
 fn work_geometry(ordinal: u32) -> Vec<u8> {
     let mut bytes = content(ordinal);
     for _ in 0..3 {

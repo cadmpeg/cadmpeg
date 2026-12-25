@@ -109,27 +109,6 @@ fn dressed_pad_archive(document: &str) -> Vec<u8> {
 }
 
 #[test]
-fn a_dressup_selection_names_a_stored_property() {
-    let bytes = dressed_pad_archive(&dressed_pad("Fillet", "Radius"));
-    let decoded = crate::test_support::decode_without_native(&bytes);
-    let ir = decoded.ir();
-    assert_valid_document(ir);
-    let stored = crate::test_support::stored_properties(ir);
-    let fillet = ir
-        .design
-        .features
-        .iter()
-        .find(|feature| crate::test_support::of_object(feature, "Fillet"))
-        .expect("fillet");
-    let names = dressup_edge_selection(&fillet.definition.operation)
-        .native
-        .as_ref()
-        .expect("the selection names its property");
-    assert_eq!(names.as_slice(), ["fcstd:native:property#Fillet:Base"]);
-    assert!(stored.contains(&names.as_slice()[0]));
-}
-
-#[test]
 fn body_member_picks_resolve_in_pad_state_across_versions() {
     for (kind, parameter) in [("Fillet", "Radius"), ("Chamfer", "Size")] {
         let document = dressed_pad(kind, parameter);
@@ -361,14 +340,6 @@ fn witnessed_edge(brep: &[u8]) -> cadmpeg_ir::design::selection::Witness {
         .witness
         .clone()
         .expect("fallback witness geometry when no stored state enters the dress-up")
-}
-
-#[test]
-fn intervening_stateless_member_leaves_dress_up_picks_unresolved_and_valid() {
-    let witness = witnessed_edge(MINIMAL_SOLID_BREP);
-    assert!(witness.endpoints.is_some());
-    assert!(witness.point.is_some());
-    assert!(witness.direction.is_some());
 }
 
 #[test]

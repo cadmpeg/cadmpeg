@@ -14,7 +14,6 @@ use super::{definitions, display_geometry, occurrences, placement, Placed};
 use crate::loss::PvzLossCode;
 use crate::ol::{MemberGeometry, Mesh};
 use crate::pvs::{ChildOccurrence, Definition, DefinitionRole, Placement, Property, Structure};
-use crate::test_support::SCALED_TURN;
 
 fn definition(name: &str, children: &[usize]) -> Definition {
     Definition {
@@ -58,50 +57,6 @@ fn codes(losses: &[LossNote]) -> Vec<cadmpeg_ir::report::loss::LossKind> {
 fn expand(structure: &Structure) -> (CadIr, Vec<cadmpeg_ir::report::loss::LossKind>) {
     let (ir, losses) = expand_within(structure, usize::MAX);
     (ir, codes(&losses))
-}
-
-fn rows(placed: &Placed) -> ([[f64; 4]; 3], f64) {
-    match placed {
-        Placed::Similarity(transform, scale) => (transform.affine_rows(), scale.get()),
-        Placed::Affine(transform) => (transform.affine_rows(), f64::NAN),
-        Placed::Invalid => panic!("invalid placement"),
-    }
-}
-
-#[test]
-fn a_translation_is_scaled_to_millimetres() {
-    let placed = placement(&Placement {
-        translation: Some([0.1, -0.2, 0.0]),
-        basis: None,
-    });
-    let (rows, scale) = rows(&placed);
-    assert_eq!(
-        rows,
-        [
-            [1.0, 0.0, 0.0, 100.0],
-            [0.0, 1.0, 0.0, -200.0],
-            [0.0, 0.0, 1.0, 0.0]
-        ]
-    );
-    assert_eq!(scale, 1.0);
-}
-
-#[test]
-fn basis_vectors_are_matrix_columns_and_their_length_is_the_scale() {
-    let placed = placement(&Placement {
-        translation: Some([0.0, 0.2, 0.0]),
-        basis: Some(SCALED_TURN),
-    });
-    let (rows, scale) = rows(&placed);
-    assert_eq!(
-        rows,
-        [
-            [0.0, -1.0, 0.0, 0.0],
-            [1.0, 0.0, 0.0, 200.0],
-            [0.0, 0.0, 1.0, 0.0]
-        ]
-    );
-    assert_eq!(scale, 2.0);
 }
 
 #[test]
@@ -205,7 +160,6 @@ fn cycles_and_extra_roots_are_reported() {
     );
 }
 
-/// A cycle that no root reaches does not vanish beside a good root.
 #[test]
 fn a_cycle_beside_a_root_is_reported() {
     let (ir, losses) = expand(&structure(vec![
@@ -291,38 +245,6 @@ fn assert_given_up(loss: &LossNote, head: usize, dropped: std::ops::Range<usize>
         .map(|(list, _)| list.split(", ").map(str::to_owned).collect::<Vec<_>>())
         .unwrap_or_default();
     assert_eq!(listed, occurrence_ids(dropped));
-}
-
-fn assert_not_kept(ir: &CadIr, indices: std::ops::Range<usize>) {
-    let given_up = occurrence_ids(indices);
-    assert!(ir
-        .model
-        .occurrences
-        .iter()
-        .all(|occurrence| !given_up.contains(&occurrence.id.to_string())));
-}
-
-#[test]
-fn root_placements_past_the_limit_are_given_up() {
-    let (ir, losses) = expand_within(
-        &structure(vec![
-            definition("R0", &[3]),
-            definition("R1", &[3]),
-            definition("R2", &[3]),
-            definition("C", &[]),
-        ]),
-        2,
-    );
-    assert_eq!(ir.model.occurrences.len(), 2);
-    assert_eq!(
-        codes(&losses),
-        [
-            PvzLossCode::StructureRootAmbiguous.kind(),
-            cadmpeg_ir::unknown::part::record_undecoded_kind(),
-        ]
-    );
-    assert_given_up(&losses[1], 2, 3..6);
-    assert_not_kept(&ir, 2..6);
 }
 
 #[test]

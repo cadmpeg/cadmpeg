@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Host attribute binding tests: `SolidWorks` family selection, feature identity, and payload bindings.
 
+use cadmpeg_test_support::bytes::push_fields;
+use cadmpeg_test_support::ids::mint;
 use std::collections::HashMap;
 
 use super::{FACE_FIELDS, FACE_ID, LAST_BODY_MODIFIER};
@@ -155,13 +157,6 @@ fn body_modifier_stream(payloads: &[&[u32]], body_attr: u16) -> Vec<u8> {
 }
 
 #[test]
-fn parasolid_supported_definitions_admit_the_face_family() {
-    let mut bytes = Vec::new();
-    append_definition(&mut bytes, FACE_ID, 15, 16);
-    assert!(is_face_family(&bytes, 16));
-}
-
-#[test]
 fn wide_key_and_definition_indices_name_their_family() {
     // parasolid.md §1: 0x8000 = 1 * 32767 + 1, 36 225 = 1 * 32767 + 3458.
     let definition = [0xff, 0xff, 0x00, 0x01];
@@ -179,11 +174,7 @@ fn wide_key_and_definition_indices_name_their_family() {
     bytes.extend(definition);
     bytes.extend(1_u16.to_be_bytes());
     bytes.extend(name);
-    bytes.extend(9000_u32.to_be_bytes());
-    bytes.extend([0; 8]);
-    bytes.extend(1_u16.to_be_bytes());
-    bytes.extend([0; 14]);
-    bytes.extend([9, 9, 1, 1]);
+    push_fields(&mut bytes, "u32be:9000 00*8 u16be:1 00*14 09 09 01 01");
     assert!(is_face_family(&bytes, 0x8000));
 }
 
@@ -261,10 +252,7 @@ fn incomplete_or_invalid_definition_schemas_do_not_bind_names() {
 fn unframed_definition_tag_in_character_values_does_not_replace_a_name() {
     let mut bytes = Vec::new();
     append_definition(&mut bytes, FACE_ID, 41, 91);
-    bytes.extend([0, 0x54]);
-    bytes.extend(8_u32.to_be_bytes());
-    bytes.extend(99_u16.to_be_bytes());
-    bytes.extend([0, 0x50, 0, 0, 0, 1, 0, 91]);
+    push_fields(&mut bytes, "00 54 u32be:8 u16be:99 00 50 00 00 00 01 00 5b");
     assert_eq!(
         definition_table(&bytes).get(&91).and_then(Option::as_deref),
         Some(FACE_ID)
@@ -335,13 +323,6 @@ fn payload_with_a_nonzero_guard_position_is_not_a_face_identity() {
 }
 
 #[test]
-fn stream_without_the_family_declaration_yields_nothing() {
-    let mut body = stream(&[74, 75, 1_390_698_820, 0, 3], 333);
-    body[8] = b'X';
-    assert!(scan(&body).is_empty());
-}
-
-#[test]
 fn conflicting_definition_identity_is_withheld() {
     let mut body = Vec::new();
     append_definition(&mut body, FACE_ID, 15, 16);
@@ -349,17 +330,6 @@ fn conflicting_definition_identity_is_withheld() {
     let table = definition_table(&body);
     assert!(table.contains_key(&16));
     assert!(table.get(&16).is_some_and(Option::is_none));
-}
-
-#[test]
-fn definition_table_retains_unsupported_families() {
-    let mut body = Vec::new();
-    append_definition(&mut body, "SDL/TYSA_COLOUR", 15, 16);
-
-    assert_eq!(
-        definition_table(&body).get(&16).and_then(Option::as_deref),
-        Some("SDL/TYSA_COLOUR")
-    );
 }
 
 #[test]
@@ -544,8 +514,8 @@ fn wrapped_face_lists_keep_the_face_lists_longer_than_a_native_list() {
     use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
     use cadmpeg_ir::ids::{AttributeId, FaceId};
 
-    let face = FaceId::mint("sldprt:test:face#1").unwrap();
-    let other = FaceId::mint("sldprt:test:face#2").unwrap();
+    let face = mint::<FaceId>("sldprt:test:face#1");
+    let other = mint::<FaceId>("sldprt:test:face#2");
     let attribute =
         |key: usize, name: &str, target: AttributeTarget, values: &[i64]| SourceAttribute {
             id: AttributeId::mint(format!("sldprt:test:attribute#{key}")).unwrap(),

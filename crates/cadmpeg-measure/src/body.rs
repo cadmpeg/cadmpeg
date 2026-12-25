@@ -397,9 +397,6 @@ impl Closure<'_> {
     }
 }
 
-/// The closure of a shell: every edge its coedges use, except degenerate
-/// edges, is used by exactly two of them with opposite senses, and no face's
-/// region reaches a natural domain edge.
 pub(crate) fn closure<'ir>(
     owners: &Owners<'_, 'ir>,
     faces: &FastMap<&'ir str, FaceResult<'_>>,

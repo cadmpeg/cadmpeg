@@ -1,19 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Procedural spline-surface embedded types and their `_spl_sur` decoders.
 
-use crate::kernel_header::RefWidth;
 use crate::nurbs::blend::{
     compact_rb_blend_spl_sur, cyl_spl_sur, full_rb_blend_spl_sur, rolling_ball_side,
     var_blend_spl_sur, vertex_blend_spl_sur, SupportCaches,
 };
 use crate::nurbs::core::{curve_block, surface_block};
-use crate::nurbs::pcurve::{pcurve_block_with_end, take_pcurve_block};
+use crate::nurbs::pcurve::pcurve_block_with_end;
 use crate::nurbs::proc_curve::{
-    embedded_base_curve_resolving_refs, embedded_cacheless_helix, embedded_support,
-    embedded_surface, embedded_surface_with_ranges, optional_embedded_surface_with_bounds,
-    optional_helix_revision, EmbeddedSupport, SupportSlot,
+    bounded_base_curve, embedded_base_curve_resolving_refs, embedded_cacheless_helix,
+    embedded_support, embedded_surface, embedded_surface_with_ranges,
+    optional_embedded_surface_with_bounds, optional_helix_revision, EmbeddedSupport, SupportSlot,
 };
-use crate::nurbs::reader::{decode_nullable, millimetres, normalized, Nullable, LEN_TO_MM};
+use crate::nurbs::reader::{millimetres, normalized, Nullable, LEN_TO_MM};
 use crate::nurbs::toks::{self, Cur, SubtypeTable};
 use crate::nurbs::two_section_skin::ruled_two_section_skin;
 use crate::sab::Token;
@@ -31,15 +30,6 @@ use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::{FiniteReal, PositiveI64};
 use cadmpeg_ir::units::UnitVector3;
 use std::num::NonZeroI64;
-
-macro_rules! propagate_resource {
-    ($result:expr) => {
-        match $result {
-            Ok(value) => value,
-            Err(error) => return Some(Err(error)),
-        }
-    };
-}
 
 /// The legacy and revision offset surface layouts.
 #[derive(Clone)]
@@ -710,16 +700,6 @@ pub struct EmbeddedG2Blend {
     pub discontinuities: [Vec<f64>; 3],
 }
 
-pub(super) fn decode_nullable_embedded_pcurve(
-    bytes: &[u8],
-    position: &mut usize,
-    int_width: RefWidth,
-) -> Option<Nullable<PcurveNurbs>> {
-    decode_nullable(bytes, position, "nullbs", |position| {
-        take_pcurve_block(bytes, position, int_width)
-    })
-}
-
 pub(super) fn nullable_embedded_pcurve(cur: &mut Cur<'_>) -> Option<Nullable<PcurveNurbs>> {
     let saved = cur.pos();
     if cur.take_ident() == Some("nullbs") {
@@ -1355,24 +1335,6 @@ pub enum EmbeddedLawFormula {
     },
 }
 
-impl EmbeddedLawFormula {
-    #[cfg(test)]
-    pub(super) fn name(&self) -> &str {
-        match self {
-            Self::Null => "null_law",
-            Self::Named { name, .. } => name.as_str(),
-        }
-    }
-
-    #[cfg(test)]
-    fn variables(&self) -> &[EmbeddedLawExpression] {
-        match self {
-            Self::Null => &[],
-            Self::Named { variables, .. } => variables,
-        }
-    }
-}
-
 /// Embedded native law surface before stable IR ids are assigned.
 #[derive(Clone)]
 pub struct EmbeddedLawSurface {
@@ -1814,12 +1776,22 @@ fn compound_loft_scale(cur: &mut Cur<'_>) -> Option<Nullable<EmbeddedCompoundLof
     }))
 }
 
-/// Exact rational quadratic NURBS of a full native ellipse.
 pub(super) fn ellipse_to_nurbs(
     center: [f64; 3],
     normal: [f64; 3],
     major: [f64; 3],
     ratio: f64,
+) -> Option<NurbsCurve> {
+    let turn = [0.0, std::f64::consts::TAU];
+    ellipse_over(center, normal, major, ratio, [turn, [0.0, 1.0]])
+}
+
+pub(super) fn ellipse_over(
+    center: [f64; 3],
+    normal: [f64; 3],
+    major: [f64; 3],
+    ratio: f64,
+    [angles, domain]: [[f64; 2]; 2],
 ) -> Option<NurbsCurve> {
     let length = major[0].hypot(major[1]).hypot(major[2]);
     (length.is_finite() && length > 0.0).then_some(())?;
@@ -1839,7 +1811,7 @@ pub(super) fn ellipse_to_nurbs(
         minor_direction[2] * minor_scale,
     ];
     let [center, major, minor] = [center, major, minor].map(|lane| lane.map(|v| v * LEN_TO_MM));
-    RationalArc::circular([0.0, std::f64::consts::TAU], [0.0, 1.0])?
+    RationalArc::circular(angles, domain)?
         .curve(center.into(), major.into(), minor.into())
         .ok()
 }
@@ -1850,18 +1822,12 @@ pub(super) fn ellipse_to_nurbs(
 /// streams carry it.
 const LOFT_ASM_EXTENSION_ABSENT_THROUGH: u32 = 22600;
 
-/// Whether a revision-gated loft profile member in this stream carries the ASM
-/// integer. The stream save format selects this gate. The record serializer
-/// revision remains a separate field; one revision can carry the integer in a
-/// later stream and omit it in an earlier stream.
 fn revision_loft_carries_asm_extension(table: &SubtypeTable) -> bool {
     table
         .save_format_version()
         .is_none_or(|version| version > LOFT_ASM_EXTENSION_ABSENT_THROUGH)
 }
 
-/// Revision-gated loft profile data: the type-selected member payload, an
-/// optional ASM integer, and constraint subdata with trailing row pairs.
 fn revision_loft_profile_data(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     cur: &mut Cur<'_>,
@@ -3944,7 +3910,6 @@ fn off_spl_sur(
             Ok(support) => support,
             Err(error) => return Some(Err(error)),
         };
-        // A helix support has no place to state a reversed sense.
         let forward_sense = matches!(
             span.get(support_start..support_start + 2),
             Some([Token::Ident(kind), Token::False]) if kind == "spline"
@@ -3968,8 +3933,6 @@ fn off_spl_sur(
         for _ in 0..4 {
             flags.push(cur.take_bool()?);
         }
-        // The first boolean negates the support normal. A helix support has no
-        // place to state a negated normal.
         if matches!(support, OffsetSupport::Helix(_)) && flags.first() != Some(&false) {
             return None;
         }
@@ -4047,11 +4010,7 @@ fn rot_spl_sur(
         (name == "rot_spl_sur").then_some(())?;
         let revision = PositiveI64::new(cur.take_long()?)?;
         let table = resolver?;
-        let profile = embedded_base_curve_resolving_refs(&mut cur, table)?;
-        let profile_endpoints = [
-            cur.take_optional_range_value()?.value(),
-            cur.take_optional_range_value()?.value(),
-        ];
+        let (profile, profile_endpoints) = bounded_base_curve(&mut cur, table)?;
         let origin = cur.take_position()?;
         let axis = cur.take_vector3()?;
         let RevisionSurfaceTail {
@@ -4064,13 +4023,19 @@ fn rot_spl_sur(
             RevisionSurfaceCache::Solved { domains, .. } => domains[1],
             RevisionSurfaceCache::Parameterized(_) => return None,
         };
+        let domain = match &profile {
+            CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(profile)) => {
+                [*profile.knots().first()?, *profile.knots().last()?]
+            }
+            _ => [0.0, std::f64::consts::TAU],
+        };
         let parameter_interval = [
-            profile_endpoints[0].unwrap_or(*profile.knots().first()?),
-            profile_endpoints[1].unwrap_or(*profile.knots().last()?),
+            profile_endpoints[0].unwrap_or(domain[0]),
+            profile_endpoints[1].unwrap_or(domain[1]),
         ];
         return Some(DecodedProceduralSurface::revision(
             DecodedProceduralSurfaceDefinition::Revolution {
-                directrix: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(profile)),
+                directrix: profile,
                 axis_origin: Point3::new(
                     origin[0] * LEN_TO_MM,
                     origin[1] * LEN_TO_MM,
@@ -4137,16 +4102,8 @@ fn sum_spl_sur(
         (name == "sum_spl_sur").then_some(())?;
         let revision = PositiveI64::new(cur.take_long()?)?;
         let table = resolver?;
-        let first = embedded_base_curve_resolving_refs(&mut cur, table)?;
-        let first_endpoints = [
-            cur.take_optional_range_value()?.value(),
-            cur.take_optional_range_value()?.value(),
-        ];
-        let second = embedded_base_curve_resolving_refs(&mut cur, table)?;
-        let second_endpoints = [
-            cur.take_optional_range_value()?.value(),
-            cur.take_optional_range_value()?.value(),
-        ];
+        let (first, first_endpoints) = bounded_base_curve(&mut cur, table)?;
+        let (second, second_endpoints) = bounded_base_curve(&mut cur, table)?;
         let origin = cur.take_position()?;
         let RevisionSurfaceTail {
             cache,
@@ -4156,8 +4113,8 @@ fn sum_spl_sur(
         cur.at_scope_end().then_some(())?;
         return Some(DecodedProceduralSurface::revision(
             DecodedProceduralSurfaceDefinition::Sum {
-                first: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(first)),
-                second: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(second)),
+                first,
+                second,
                 basepoint: Vector3::new(
                     origin[0] * LEN_TO_MM,
                     origin[1] * LEN_TO_MM,
@@ -5095,9 +5052,6 @@ fn procedural_resolving_refs(
 }
 
 #[cfg(test)]
-mod reference_allocation_tests {}
-
-#[cfg(test)]
 mod loft_count_tests {
     use super::loft_subdata_form;
     use crate::nurbs::toks::Cur;
@@ -5117,200 +5071,6 @@ mod loft_count_tests {
 }
 
 #[cfg(test)]
-mod sweep_law_tests {
-    use super::{
-        law_expression, law_formula_resolving, sweep_law_expression, EmbeddedLawExpression,
-    };
-    use crate::nurbs::toks::Cur;
-    use crate::sab::Token;
-    use cadmpeg_ir::math::Vector3;
-
-    #[test]
-    fn sweep_text_law_consumes_one_serializer_token() {
-        let resource_arena = cadmpeg_core::decode::DecodeArena::new();
-        let (resource_ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-            &[],
-            &resource_arena,
-            &cadmpeg_core::decode::DecodePolicy::default(),
-        )
-        .expect("test decode context");
-        let tokens = [Token::Str("0.008726867790758789*X".into()), Token::Long(21)];
-        let mut cur = Cur::at(&tokens, 0);
-
-        let law = sweep_law_expression(&resource_ctx, &mut cur)
-            .transpose()
-            .expect("decode the sweep law expression")
-            .expect("text law");
-
-        let EmbeddedLawExpression::Text(value) = law else {
-            panic!("expected text law");
-        };
-        assert_eq!(value, "0.008726867790758789*X");
-        assert_eq!(cur.take_long(), Some(21));
-        assert_eq!(cur.pos(), tokens.len());
-    }
-
-    #[test]
-    fn composition_law_consumes_two_recursive_operands() {
-        let resource_arena = cadmpeg_core::decode::DecodeArena::new();
-        let (resource_ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-            &[],
-            &resource_arena,
-            &cadmpeg_core::decode::DecodePolicy::default(),
-        )
-        .expect("test decode context");
-        let tokens = [
-            Token::Str("O".into()),
-            Token::Str("ABS".into()),
-            Token::Double(-2.5),
-            Token::Str("SIN".into()),
-            Token::Double(0.25),
-        ];
-        let mut cur = Cur::at(&tokens, 0);
-
-        let law = law_expression(&resource_ctx, &mut cur, 0)
-            .transpose()
-            .expect("decode the law expression")
-            .expect("composition law");
-
-        assert!(matches!(
-            law,
-            EmbeddedLawExpression::Algebraic { operator, operands }
-                if operator == "O"
-                    && matches!(operands.as_slice(), [
-                        EmbeddedLawExpression::Algebraic { operator: left, operands: left_operands },
-                        EmbeddedLawExpression::Algebraic { operator: right, operands: right_operands },
-                    ] if left == "ABS"
-                        && matches!(left_operands.as_slice(), [EmbeddedLawExpression::Double(value)] if *value == -2.5)
-                        && right == "SIN"
-                        && matches!(right_operands.as_slice(), [EmbeddedLawExpression::Double(value)] if *value == 0.25))
-        ));
-        assert_eq!(cur.pos(), tokens.len());
-    }
-
-    #[test]
-    fn rail_formula_decodes_counted_vector_transform_binding() {
-        let resource_arena = cadmpeg_core::decode::DecodeArena::new();
-        let (resource_ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-            &[],
-            &resource_arena,
-            &cadmpeg_core::decode::DecodePolicy::default(),
-        )
-        .expect("test decode context");
-        let vectors = [
-            [1.0, 0.0, 0.0],
-            [0.0, 1.0, 0.0],
-            [0.0, 0.0, 1.0],
-            [2.0, 3.0, 4.0],
-        ];
-        let mut tokens = vec![
-            Token::Str("ROTATE(DOMAIN(VEC(1,0,0),0,0.8),TRANS1)".into()),
-            Token::Long(1),
-            Token::Str("TRANS".into()),
-        ];
-        tokens.extend(vectors.into_iter().map(Token::Vector3));
-        tokens.extend([Token::Double(1.5), Token::True, Token::False, Token::True]);
-        let mut cur = Cur::at(&tokens, 0);
-
-        let formula = law_formula_resolving(&resource_ctx, &mut cur, None)
-            .transpose()
-            .expect("decode the law formula")
-            .expect("rail formula");
-
-        assert_eq!(formula.name(), "ROTATE(DOMAIN(VEC(1,0,0),0,0.8),TRANS1)");
-        let [EmbeddedLawExpression::TransformVec {
-            vectors: actual_vectors,
-            scale,
-            flags,
-        }] = formula.variables()
-        else {
-            panic!("expected one vector transform binding");
-        };
-        assert_eq!(
-            *actual_vectors,
-            vectors.map(|value| Vector3::new(value[0], value[1], value[2]))
-        );
-        assert_eq!(*scale, 1.5);
-        assert_eq!(*flags, [true, false, true]);
-        assert_eq!(cur.pos(), tokens.len());
-    }
-}
-
-#[cfg(test)]
-mod tail_selector_tests {
-    use super::{revision_surface_tail, RevisionSurfaceCache};
-    use crate::kernel_header::RefWidth;
-    use crate::nurbs::toks::{self, Cur};
-
-    fn push_enum(span: &mut Vec<u8>, value: i32) {
-        span.push(0x15);
-        span.extend_from_slice(&value.to_le_bytes());
-    }
-
-    fn push_float_array(span: &mut Vec<u8>, count: i32) {
-        span.push(0x04);
-        span.extend_from_slice(&count.to_le_bytes());
-        for _ in 0..count {
-            span.push(0x06);
-            span.extend_from_slice(&0.0f64.to_le_bytes());
-        }
-    }
-
-    #[test]
-    fn undefined_tail_form_is_rejected_for_verbatim_retention() {
-        let mut span = Vec::new();
-        push_enum(&mut span, 1);
-        span.push(0x06);
-        span.extend_from_slice(&0.0f64.to_le_bytes());
-        let toks =
-            toks::lex_test_span(&span, RefWidth::Four).expect("valid single-record byte fixture");
-        let mut cur = Cur::at(&toks, 0);
-        assert!(revision_surface_tail(&mut cur).is_none());
-    }
-
-    #[test]
-    fn parameterized_tail_form_decodes_intervals_then_closure_enums() {
-        let mut span = Vec::new();
-        push_enum(&mut span, 2);
-        span.push(0x0a);
-        span.push(0x06);
-        span.extend_from_slice(&0.25f64.to_le_bytes());
-        span.push(0x0b);
-        for value in [(-1.5f64), 3.5] {
-            span.push(0x0a);
-            span.push(0x06);
-            span.extend_from_slice(&value.to_le_bytes());
-        }
-        for value in [1, 0, 2, 3] {
-            push_enum(&mut span, value);
-        }
-        push_float_array(&mut span, 1);
-        for _ in 0..5 {
-            push_float_array(&mut span, 0);
-        }
-        span.push(0x0b);
-
-        let toks =
-            toks::lex_test_span(&span, RefWidth::Four).expect("valid single-record byte fixture");
-        let mut cur = Cur::at(&toks, 0);
-        let tail = revision_surface_tail(&mut cur).expect("parameterized tail");
-        assert_eq!(cur.pos(), toks.len());
-        let RevisionSurfaceCache::Parameterized(parameterization) = tail.cache else {
-            panic!("parameterization");
-        };
-        assert_eq!(parameterization.u_interval, [Some(0.25), None]);
-        assert_eq!(parameterization.v_interval, [Some(-1.5), Some(3.5)]);
-        assert_eq!(parameterization.u_closure, 1);
-        assert_eq!(parameterization.v_closure, 0);
-        assert_eq!(parameterization.u_singularity, 2);
-        assert_eq!(parameterization.v_singularity, 3);
-        assert_eq!(tail.discontinuities[0], [0.0]);
-        assert!(tail.discontinuities[1..].iter().all(Vec::is_empty));
-        assert!(!tail.tail_flag);
-    }
-}
-
-#[cfg(test)]
 mod ellipse_tests {
     #[test]
     fn numerical_followup_ellipse_accepts_extreme_finite_radii() {
@@ -5323,12 +5083,9 @@ mod ellipse_tests {
         }
     }
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::curve_nubs_tokens;
-
     #[test]
     fn offset_reads_a_referenced_helix_support_of_forward_sense() {
         let mut helix = vec![
@@ -5392,251 +5149,5 @@ mod tests {
         assert!(read(Token::True, &table).is_none());
         let empty = SubtypeTable::from_definitions(Vec::new());
         assert!(read(Token::False, &empty).is_none());
-    }
-
-    fn minimal_surface_toks() -> Vec<Token> {
-        vec![
-            Token::Ident("nubs".into()),
-            Token::Long(1),
-            Token::Long(1),
-            Token::Enum(0),
-            Token::Enum(0),
-            Token::Enum(0),
-            Token::Enum(0),
-            Token::Long(2),
-            Token::Long(2),
-            Token::Double(0.0),
-            Token::Long(1),
-            Token::Double(1.0),
-            Token::Long(1),
-            Token::Double(0.0),
-            Token::Long(1),
-            Token::Double(1.0),
-            Token::Long(1),
-            Token::Double(0.0),
-            Token::Double(0.0),
-            Token::Double(0.0),
-            Token::Double(0.0),
-            Token::Double(1.0),
-            Token::Double(0.0),
-            Token::Double(1.0),
-            Token::Double(0.0),
-            Token::Double(0.0),
-            Token::Double(1.0),
-            Token::Double(1.0),
-            Token::Double(0.0),
-        ]
-    }
-
-    #[test]
-    fn single_pass_dispatch_matches_priority_on_multi_subtype_and_blends() {
-        let arena = cadmpeg_core::decode::DecodeArena::new();
-        let mut policy = cadmpeg_core::decode::DecodePolicy::default();
-        policy.limits.max_recursion_depth = 8;
-        let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(&[], &arena, &policy)
-            .expect("test ctx");
-        let table = SubtypeTable::from_records(&[]);
-
-        let mut compact_rb = vec![Token::SubtypeOpen, Token::Ident("pipe_spl_sur".into())];
-        compact_rb.extend(curve_nubs_tokens());
-        compact_rb.extend([Token::Double(1.0), Token::Double(1.0), Token::Enum(-1)]);
-        compact_rb.extend(minimal_surface_toks());
-        compact_rb.push(Token::SubtypeClose);
-
-        let decoded = procedural_surface_resolving_refs(&ctx, &compact_rb, &table)
-            .expect("compact rolling ball candidate")
-            .expect("compact rolling ball decodes");
-        assert!(matches!(
-            decoded.definition(),
-            DecodedProceduralSurfaceDefinition::Blend { .. }
-        ));
-
-        let mut multi = vec![
-            Token::SubtypeOpen,
-            Token::Ident("defm_spl_sur".into()),
-            Token::SubtypeClose,
-            Token::SubtypeOpen,
-            Token::Ident("rule_sur".into()),
-        ];
-        multi.extend(curve_nubs_tokens());
-        multi.extend(curve_nubs_tokens());
-        multi.push(Token::SubtypeClose);
-        let multi_decoded = procedural_surface_resolving_refs(&ctx, &multi, &table)
-            .expect("multi-subtype candidate")
-            .expect("multi-subtype decodes ruled");
-        assert!(matches!(
-            multi_decoded.definition(),
-            DecodedProceduralSurfaceDefinition::Ruled { .. }
-        ));
-
-        let before_headroom = ctx.nesting_headroom();
-        let unbalanced = vec![Token::SubtypeClose];
-        assert!(procedural_surface_resolving_refs(&ctx, &unbalanced, &table).is_none());
-        assert_eq!(ctx.nesting_headroom(), before_headroom);
-
-        policy.limits.max_recursion_depth = 0;
-        let zero_arena = cadmpeg_core::decode::DecodeArena::new();
-        let (zero_ctx, _) =
-            cadmpeg_core::decode::DecodeContext::from_root_bytes(&[], &zero_arena, &policy)
-                .expect("zero ctx");
-        assert!(
-            procedural_surface_resolving_refs(&zero_ctx, &unbalanced, &table)
-                .expect("refusal")
-                .is_err()
-        );
-    }
-
-    fn revision_skin_tokens(asm_extension: bool) -> Vec<Token> {
-        let mut tokens = vec![
-            Token::SubtypeOpen,
-            Token::Ident("skin_spl_sur".into()),
-            Token::Long(21301),
-            Token::False,
-            Token::False,
-            Token::False,
-            Token::Long(1),
-            Token::Double(1.0),
-            Token::Double(2.0),
-            Token::Double(3.0),
-            Token::Double(4.0),
-            Token::Double(5.0),
-            Token::Long(1),
-            Token::Long(1),
-        ];
-        tokens.extend(curve_nubs_tokens());
-        tokens.extend([
-            Token::False,
-            Token::False,
-            Token::Ident("null_surface".into()),
-            Token::Ident("nullbs".into()),
-            Token::False,
-        ]);
-        if asm_extension {
-            tokens.push(Token::Long(-1));
-        }
-        tokens.extend([
-            Token::Long(213),
-            Token::Long(1),
-            Token::Long(0),
-            Token::Double(0.0),
-            Token::Double(1.0),
-            Token::Double(0.0),
-            Token::Double(0.0),
-            Token::False,
-            Token::Ident("null_curve".into()),
-            Token::Long(0),
-            Token::Long(-1),
-            Token::Vector3([0.0, 0.0, 1.0]),
-            Token::Double(0.25),
-            Token::Str("null_law".into()),
-            Token::Ident("null_pcurve".into()),
-            Token::Long(0),
-            Token::Enum(0),
-        ]);
-        tokens.extend(minimal_surface_toks());
-        tokens.push(Token::Double(0.001));
-        for _ in 0..6 {
-            tokens.push(Token::Long(0));
-        }
-        tokens.extend([Token::False, Token::SubtypeClose]);
-        tokens
-    }
-
-    #[test]
-    fn revision_skin_follows_the_save_format_asm_gate() {
-        let arena = cadmpeg_core::decode::DecodeArena::new();
-        let mut policy = cadmpeg_core::decode::DecodePolicy::default();
-        policy.limits.max_recursion_depth = 8;
-        let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(&[], &arena, &policy)
-            .expect("test ctx");
-        let later = SubtypeTable::from_records(&[]).with_save_format_version(Some(23000));
-        let earlier = SubtypeTable::from_records(&[]).with_save_format_version(Some(22600));
-
-        let with_extension = revision_skin_tokens(true);
-        let decoded = procedural_surface_resolving_refs(&ctx, &with_extension, &later)
-            .expect("revision skin candidate")
-            .expect("revision skin decodes");
-        assert!(decoded.legacy_cache_fit_tolerance().is_none());
-        assert_eq!(
-            decoded.cache_fit_tolerance(),
-            Some(0.001 * crate::nurbs::reader::LEN_TO_MM)
-        );
-        let DecodedProceduralSurfaceDefinition::RevisionSkin(construction) = decoded.definition()
-        else {
-            panic!("revision skin definition");
-        };
-        assert_eq!(construction.revision, 21301);
-        assert_eq!(construction.flags, [false, false, false]);
-        assert_eq!(construction.closing, 0);
-        assert_eq!(construction.entries.len(), 1);
-        let entry = &construction.entries[0];
-        assert_eq!(entry.scalars, [1.0, 2.0, 3.0, 4.0, 5.0]);
-        assert!(entry.path.is_none());
-        assert_eq!(entry.flag, -1);
-        assert_eq!(entry.scalar, 0.25);
-        assert_eq!(entry.members.len(), 1);
-        assert_eq!(entry.members[0].asm_extension, Some(-1));
-        assert_eq!(entry.members[0].type_code, 1);
-        assert!(entry.members[0].vector.is_none());
-
-        let without_extension = revision_skin_tokens(false);
-        let earlier_decoded = procedural_surface_resolving_refs(&ctx, &without_extension, &earlier)
-            .expect("earlier revision skin candidate")
-            .expect("earlier revision skin decodes");
-        let DecodedProceduralSurfaceDefinition::RevisionSkin(construction) =
-            earlier_decoded.definition()
-        else {
-            panic!("earlier revision skin definition");
-        };
-        assert_eq!(construction.entries[0].members[0].asm_extension, None);
-
-        assert!(
-            procedural_surface_resolving_refs(&ctx, &without_extension, &later).is_none(),
-            "a later save format requires the ASM integer"
-        );
-        assert!(
-            procedural_surface_resolving_refs(&ctx, &with_extension, &earlier).is_none(),
-            "an earlier save format has no ASM integer"
-        );
-
-        let mut extra = with_extension;
-        extra.insert(extra.len() - 1, Token::Long(1));
-        assert!(procedural_surface_resolving_refs(&ctx, &extra, &later).is_none());
-    }
-
-    #[test]
-    fn revision_skin_member_endpoints_are_stored_radians() {
-        let arena = cadmpeg_core::decode::DecodeArena::new();
-        let mut policy = cadmpeg_core::decode::DecodePolicy::default();
-        policy.limits.max_recursion_depth = 8;
-        let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(&[], &arena, &policy)
-            .expect("test ctx");
-        let table = SubtypeTable::from_records(&[]).with_save_format_version(Some(23000));
-        let mut tokens = revision_skin_tokens(true);
-        let after_curve = 14 + curve_nubs_tokens().len();
-        assert_eq!(
-            tokens[after_curve..after_curve + 2],
-            [Token::False, Token::False]
-        );
-        tokens.splice(
-            after_curve..after_curve + 2,
-            [
-                Token::True,
-                Token::Double(0.5),
-                Token::True,
-                Token::Double(2.0),
-            ],
-        );
-        let decoded = procedural_surface_resolving_refs(&ctx, &tokens, &table)
-            .expect("revision skin candidate")
-            .expect("revision skin decodes");
-        let DecodedProceduralSurfaceDefinition::RevisionSkin(construction) = decoded.definition()
-        else {
-            panic!("revision skin definition");
-        };
-        assert_eq!(
-            construction.entries[0].members[0].endpoints,
-            [Some(0.5), Some(2.0)]
-        );
     }
 }

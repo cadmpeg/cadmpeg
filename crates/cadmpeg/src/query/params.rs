@@ -33,6 +33,7 @@ const HEADER: &[&str] = &[
 
 const JSON_ONLY: &[&str] = &["expression_form", "value_form"];
 
+/// Arguments for `query params`.
 #[derive(Debug, Args)]
 pub(crate) struct ParamsArgs {
     /// CADIR document, native CAD file, or `-` for CADIR JSON on standard input.

@@ -488,11 +488,8 @@ impl MillimeterScale {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum UnitBinding {
-    /// The source declares a finite positive scale to millimetres.
     Millimeters(MillimeterScale),
-    /// The source intentionally keeps coordinates in native units.
     Native,
-    /// The source does not provide a usable coordinate scale.
     Unavailable,
 }
 
@@ -689,7 +686,6 @@ pub(crate) struct LayerPerViewportSettings {
     pub(crate) persistent_visibility: Option<LayerVisibility>,
 }
 
-/// A nonnegative per-viewport plot weight or the source's exact unset sentinel.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum LayerPlotWeight {
     Unset,
@@ -767,9 +763,7 @@ impl LayerPerViewportSettings {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct EmbeddedDescriptor {
-    /// Complete object chunk range.
     source: SourceRange,
-    /// Direct object payload version.
     version: (i32, i32),
 }
 
@@ -845,32 +839,6 @@ pub(crate) fn xform(reader: &mut BoundedReader<'_>) -> Result<Xform, FramingErro
         *value = reader.f64()?;
     }
     Ok(Xform(finite_array(offset, values, "transform")?))
-}
-
-#[cfg(test)]
-fn utf8(reader: &mut BoundedReader<'_>) -> Result<String, FramingError> {
-    let count_offset = reader.position();
-    let count = usize::try_from(reader.u32()?)
-        .map_err(|_| FramingError::structural(reader.position(), "UTF-8 count overflow"))?;
-    if count > MAX_STRING_BYTES || count > reader.remaining() {
-        return Err(FramingError::structural(
-            reader.position(),
-            format!("UTF-8 count {count} exceeds bounded string limit"),
-        ));
-    }
-    let bytes = reader.take(count)?;
-    if count == 0 {
-        return Ok(String::new());
-    }
-    if bytes.last() != Some(&0) {
-        return Err(FramingError::Structural {
-            offset: count_offset,
-            message: "UTF-8 string is missing NUL terminator".to_string(),
-        });
-    }
-    std::str::from_utf8(&bytes[..count - 1])
-        .map(str::to_owned)
-        .map_err(|_| FramingError::structural(reader.position(), "invalid UTF-8 string"))
 }
 
 pub(crate) fn utf16_payload<'a>(reader: &mut BoundedReader<'a>) -> Result<&'a [u8], FramingError> {

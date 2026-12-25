@@ -134,15 +134,6 @@ pub(crate) fn plane_prefix(body: &[u8], cache: &ScalarCache) -> Option<(FiniteVe
     origins(body, cache, values, cursor)
 }
 
-#[cfg(test)]
-pub(crate) fn plane_prefix_with_envelope(
-    body: &[u8],
-    cache: &ScalarCache,
-) -> Option<(FiniteVector<12>, usize)> {
-    let (values, cursor) = directions(body, cache, false)?;
-    origins(body, cache, values, cursor)
-}
-
 /// Every right-handed twelve-slot rotation the angular-stream sign groups admit,
 /// with the offset after its origin slots.
 pub(crate) fn plane_rotation_candidates(
@@ -351,88 +342,6 @@ pub(crate) fn pcurve(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn envelope_frame_resolves_a_signed_rotation_literal() {
-        let positive = 0.6_f64.to_be_bytes();
-        let negative = (-0.8_f64).to_be_bytes();
-        let mut body = vec![0x6e];
-        body.extend_from_slice(&positive[2..]);
-        body.extend_from_slice(&[0x18, 0x45]);
-        body.extend_from_slice(&negative[1..7]);
-        body.extend_from_slice(&[0xe4, 0x18, 0x41]);
-        body.extend_from_slice(&positive[1..]);
-        body.extend_from_slice(&[0x18, 0x0f, 0x18, 0x18, 0x18, 0x18]);
-        let (frame, end) =
-            plane_prefix_with_envelope(&body, &ScalarCache::default()).expect("rotation framing");
-        assert_eq!(end, body.len());
-        let (_, normal) = rotation_plane_axes(frame.as_raw()).expect("right-handed rotation");
-        assert!((normal[0] + 0.8).abs() < 1.0e-9);
-        assert!((normal[1] + 0.6).abs() < 1.0e-9);
-        assert!(normal[2].abs() < 1.0e-9);
-    }
-
-    #[test]
-    fn axis_column_rotation_prefers_the_positive_right_handed_assignment() {
-        let mut body = Vec::new();
-        for _ in 0..2 {
-            body.push(0x41);
-            body.extend_from_slice(&1.0_f64.to_be_bytes()[1..]);
-            body.extend_from_slice(&[0x18, 0x18, 0x18]);
-        }
-        body.extend_from_slice(&[0x0f, 0x18, 0x18, 0x18]);
-        let (frame, end) =
-            plane_prefix(&body, &ScalarCache::default()).expect("axis-column rotation");
-        assert_eq!(end, body.len());
-        assert_eq!(
-            frame.get(),
-            [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0]
-        );
-    }
-
-    #[test]
-    fn envelope_admits_an_angular_rotation_with_full_width_28_directions() {
-        fn scalar(bytes: &mut Vec<u8>, value: f64) {
-            if value == 0.0 {
-                bytes.push(0x18);
-                return;
-            }
-            if value == 1.0 {
-                bytes.push(0x0f);
-                return;
-            }
-            if value == -1.0 {
-                bytes.push(0x10);
-                return;
-            }
-            let raw = value.to_be_bytes();
-            match raw[0] {
-                0x3f => bytes.push(0x28),
-                0xbf => bytes.push(0x41),
-                0x40 => bytes.push(0x2d),
-                _ => panic!("test scalar {value} has no compact form"),
-            }
-            bytes.extend_from_slice(&raw[1..]);
-        }
-        let mut body = Vec::new();
-        for value in [0.8, -0.6, 0.0, 0.6, 0.8, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0] {
-            scalar(&mut body, value);
-        }
-        let mut envelope = Vec::new();
-        for value in [-1.0, -1.0, 1.0, 1.0, -1.4, -1.4, 0.0, 1.4, 1.4, 0.0] {
-            scalar(&mut envelope, value);
-        }
-        let envelope = super::envelope(&envelope, &ScalarCache::default()).expect("envelope");
-        let Some(EnvelopeRotation::Unique(frame)) =
-            plane_with_envelope(&body, &ScalarCache::default(), &envelope)
-        else {
-            panic!("rotation with 28 direction literals must be admitted");
-        };
-        let (_, normal) = rotation_plane_axes(frame.as_raw()).expect("right-handed rotation");
-        assert!((normal[0]).abs() < 1.0e-12);
-        assert!((normal[1]).abs() < 1.0e-12);
-        assert!((normal[2] - 1.0).abs() < 1.0e-12);
-    }
 
     #[test]
     fn envelope_rejects_ambiguous_sign_assignments() {

@@ -2,8 +2,9 @@
 //! Shared synthetic Inventor byte-fixture builders and diagnostic readers for
 //! crate tests.
 
+use cadmpeg_test_support::ids::mint;
+
 pub(crate) mod base_envelope;
-pub(crate) mod coil;
 pub(crate) mod combine;
 pub(crate) mod history_carrier;
 pub(crate) mod records;
@@ -17,8 +18,6 @@ pub(crate) mod sheet_metal;
 
 pub(crate) mod mirror;
 pub(crate) mod rectangular_pattern;
-
-pub(crate) mod surface_extrusion;
 
 pub(crate) mod sketch_curves;
 pub(crate) mod sketch_relations;
@@ -112,7 +111,7 @@ pub(crate) fn root_part_ir() -> cadmpeg_ir::CadIr {
     use cadmpeg_ir::ids::ProductDefinitionId;
     use cadmpeg_ir::products::{ExternalDocument, ProductDefinition, ProductDefinitionKind};
 
-    let id = ProductDefinitionId::mint("inventor:document:product#root").expect("root part id");
+    let id = mint::<ProductDefinitionId>("inventor:document:product#root");
     let mut definition = ProductDefinition::root(id, ExternalDocument::default());
     definition.kind = Some(ProductDefinitionKind::Part);
     let mut ir = cadmpeg_ir::CadIr::empty();
@@ -139,8 +138,7 @@ pub(crate) fn assembly_ir(record_id: &str) -> cadmpeg_ir::CadIr {
     let mut ir = root_part_ir();
     hold_native_record(&mut ir, record_id);
     ir.model.product_definitions[0].kind = Some(ProductDefinitionKind::Assembly);
-    let prototype =
-        ProductDefinitionId::mint("inventor:product:definition#part").expect("prototype");
+    let prototype = mint::<ProductDefinitionId>("inventor:product:definition#part");
     ir.model
         .product_definitions
         .push(ProductDefinition::new(prototype.clone(), Storage::Embedded));
@@ -211,8 +209,6 @@ pub(crate) fn context() -> cadmpeg_core::decode::DecodeContext<'static> {
     .0
 }
 
-/// The formula that `neutral` states over `references`. Its text names each
-/// parameter by the key of its id.
 pub(crate) fn formula(
     neutral: &str,
     references: &[&cadmpeg_ir::design::ids::ParameterId],

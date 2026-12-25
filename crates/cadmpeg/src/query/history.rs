@@ -43,6 +43,7 @@ const HEADER: &[&str] = &[
 
 const AFTER_TIMELINE: i64 = i64::MAX;
 
+/// Arguments for `query history`.
 #[derive(Debug, Args)]
 pub(crate) struct HistoryArgs {
     /// CADIR document, native CAD file, or `-` for CADIR JSON on standard input.

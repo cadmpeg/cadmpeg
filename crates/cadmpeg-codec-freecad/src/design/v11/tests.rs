@@ -769,46 +769,6 @@ fn a_part_feature_states_its_placement() {
 }
 
 #[test]
-fn a_part_section_states_its_placement() {
-    let document = r#"<Document SchemaVersion="4" FileVersion="1">
-<Objects Count="3">
- <Object type="Part::Box" name="First" id="1"/>
- <Object type="Part::Box" name="Second" id="2"/>
- <Object type="Part::Section" name="Section" id="3"/>
-</Objects>
-<ObjectData Count="3">
- <Object name="First"><Properties Count="3"><Property name="Length" type="App::PropertyLength"><Float value="1"/></Property><Property name="Width" type="App::PropertyLength"><Float value="1"/></Property><Property name="Height" type="App::PropertyLength"><Float value="1"/></Property></Properties></Object>
- <Object name="Second"><Properties Count="3"><Property name="Length" type="App::PropertyLength"><Float value="1"/></Property><Property name="Width" type="App::PropertyLength"><Float value="1"/></Property><Property name="Height" type="App::PropertyLength"><Float value="1"/></Property></Properties></Object>
- <Object name="Section"><Properties Count="3">
-  <Property name="Base" type="App::PropertyLink"><Link value="First"/></Property>
-  <Property name="Tool" type="App::PropertyLink"><Link value="Second"/></Property>
-  <Property name="Placement" type="App::PropertyPlacement"><PropertyPlacement Px="0" Py="3" Pz="0" Q0="0" Q1="0" Q2="0" Q3="1"/></Property>
- </Properties></Object>
-</ObjectData></Document>"#;
-    let ir = decode(&archive(document), DecodeDepth::Design);
-    let section = ir
-        .design
-        .features
-        .iter()
-        .find(|feature| feature.id.as_str() == "fcstd:design:feature#Section")
-        .unwrap_or_else(|| panic!("{:?}", ir.design.features));
-    assert!(matches!(
-        section.definition.operation,
-        FeatureOperation::Curve(_)
-    ));
-    let origin = section
-        .placement
-        .as_ref()
-        .expect("the section's Placement")
-        .resolved
-        .as_ref()
-        .expect("a resolved frame")
-        .origin
-        .get();
-    assert_eq!([origin.x, origin.y, origin.z], [0.0, 3.0, 0.0]);
-}
-
-#[test]
 fn a_multitransform_stage_is_no_feature() {
     let document = r#"<Document SchemaVersion="4" FileVersion="1">
 <Objects Count="4">

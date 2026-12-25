@@ -28,7 +28,6 @@ pub(super) struct Component {
     pub(super) first: u32,
     pub(super) closed: bool,
     pub(super) volume: f64,
-    /// Surface area in square millimetres.
     area: f64,
     bbox: [V3; 2],
     pub(super) depth: usize,
@@ -227,9 +226,7 @@ struct BoxTree {
 }
 
 struct BoxNode {
-    /// The union of the boxes of the node.
     bbox: [V3; 2],
-    /// The entries of the node, in `BoxTree::order`.
     members: std::ops::Range<usize>,
     children: Option<[usize; 2]>,
 }

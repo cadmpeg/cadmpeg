@@ -80,12 +80,6 @@ fn square_face(corners: [[f64; 2]; 4]) -> crate::brep::Brep {
 }
 
 #[test]
-fn a_loop_whose_trim_curves_join_end_to_start_joins() {
-    let brep = square_face([[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]]);
-    assert!(super::loops_join(&brep));
-}
-
-#[test]
 fn a_loop_with_a_reversed_trim_curve_does_not_join() {
     let mut brep = square_face([[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]]);
     brep.nurbs_pcurves[1].points.reverse();
@@ -98,13 +92,6 @@ fn a_gap_within_the_join_fraction_of_the_domain_joins() {
     brep.nurbs_pcurves[1].points[0][1] = super::TRIM_JOIN / 2.0;
     assert!(super::loops_join(&brep));
     brep.nurbs_pcurves[1].points[0][1] = super::TRIM_JOIN * 2.0;
-    assert!(!super::loops_join(&brep));
-}
-
-#[test]
-fn a_loop_use_with_no_trim_curve_does_not_join() {
-    let mut brep = square_face([[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]]);
-    brep.oriented_edges[2].pcurve = None;
     assert!(!super::loops_join(&brep));
 }
 

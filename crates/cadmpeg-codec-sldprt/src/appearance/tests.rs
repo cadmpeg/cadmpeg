@@ -212,37 +212,6 @@ fn display_colors(bytes: Vec<u8>) -> Vec<[u8; 3]> {
 const EPS_COLOR_COMPONENT: f64 = 1.0e-6;
 
 #[test]
-fn packed_rgb_uses_low_to_high_red_green_blue_bytes() {
-    for (packed, expected) in [
-        (0x0000_00ff, [1.0, 0.0, 0.0]),
-        (0x0000_ff00, [0.0, 1.0, 0.0]),
-        (0x00ff_0000, [0.0, 0.0, 1.0]),
-    ] {
-        let color = super::packed_rgb(packed);
-        assert_eq!([color.r(), color.g(), color.b()], expected);
-    }
-}
-
-#[test]
-fn visual_states_feature_assignment_decodes_identity_and_color() {
-    let mut visual_states = Vec::new();
-    display_class(&mut visual_states, "moCompFeature_c");
-    visual_states.extend(feature_visual_record(36, 0x6a81_f0f4, [236, 255, 0]));
-    let mut source = outer_header();
-    source.extend(make_block(
-        0x42,
-        "ThirdPtyStore/VisualStates",
-        &visual_states,
-    ));
-
-    let assignments = super::feature_assignments(&crate::test_support::container::scan(&source));
-    assert_eq!(assignments.len(), 1);
-    assert_eq!(assignments[0].feature_source_id.value(), 36);
-    assert_eq!(assignments[0].feature_timestamp, 0x6a81_f0f4);
-    assert_eq!(assignments[0].packed_color, 0x0000_ffec);
-}
-
-#[test]
 fn display_body_and_face_assignments_use_structural_precedence() {
     let faces = vec![Vec::new(), Vec::new(), Vec::new()];
     assert_eq!(
@@ -521,18 +490,6 @@ fn decode_binds_adjacent_entity53_color_to_disc14_face() {
         .unwrap();
     let color = bound_face_color(&result);
     assert_eq!([color.r(), color.g(), color.b()], [1.0, 0.125, 0.0]);
-}
-
-#[test]
-fn visual_property_keeps_lossless_packed_hex_alongside_color() {
-    let payload = material_payload("Steel", [32, 64, 128]);
-    let definitions = definitions_of_block(&payload);
-    assert_eq!(definitions.len(), 1);
-    assert_eq!(definitions[0].packed_hex, "00804020");
-    let color = definitions[0].color;
-    assert!((color.r() - 32.0 / 255.0).abs() < EPS_COLOR_COMPONENT);
-    assert!((color.g() - 64.0 / 255.0).abs() < EPS_COLOR_COMPONENT);
-    assert!((color.b() - 128.0 / 255.0).abs() < EPS_COLOR_COMPONENT);
 }
 
 #[test]

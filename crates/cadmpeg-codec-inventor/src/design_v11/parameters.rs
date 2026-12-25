@@ -126,7 +126,6 @@ fn kind_of(dimension: PmDcUnitDimension) -> ValueKind {
     })
 }
 
-/// The parameters that drive the instance counts of the patterns of `nodes`.
 pub(super) fn count_parameters(nodes: crate::feature::node::Nodes<'_>) -> BTreeSet<&ParameterId> {
     use crate::feature::operation::{Operation, PatternLaw};
     nodes
@@ -209,9 +208,6 @@ fn positions<'a, T: RecordPayload>(
         .collect()
 }
 
-/// The neutral tree of a formula whose parameters are all in `kinds`, whose
-/// result is of `kind` and which nests within the bound of an expression, or
-/// else its source text.
 fn expression(
     formula: &Formula,
     kinds: &BTreeMap<ParameterId, ValueKind>,

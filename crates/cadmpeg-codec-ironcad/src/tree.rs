@@ -79,12 +79,8 @@ struct Node {
 struct Level {
     start: usize,
     end: usize,
-    /// The node below the scene root that the level reads, in opening order.
     node: Option<usize>,
-    /// The node holds a record at any depth.
     holds_record: bool,
-    /// The start of the last closed item of the node, when that item is a
-    /// node that holds records.
     after_node: Option<usize>,
 }
 

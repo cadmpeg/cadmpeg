@@ -26,13 +26,8 @@ impl<K, T> Default for Flights<K, T> {
 }
 
 pub(crate) enum Claim<T> {
-    /// Run the solve and give its result to the waiting threads through a
-    /// [`Landing`].
     Run(Arc<Flight<T>>),
-    /// Wait for the thread that runs the solve.
     Wait(Arc<Flight<T>>),
-    /// Run the solve and share nothing: this thread already runs the key and
-    /// would wait for itself, or the table cannot grow.
     Direct,
 }
 
@@ -86,7 +81,6 @@ pub(crate) struct Flight<T> {
 
 enum Outcome<T> {
     Running,
-    /// The solve ended. A refusal and a panic leave nothing to share.
     Ended(Option<T>),
 }
 

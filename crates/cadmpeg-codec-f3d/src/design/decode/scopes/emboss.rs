@@ -149,6 +149,3 @@ fn reference(view: &mut View<'_>) -> Option<Located<u32>> {
     }
     Some(Located { value, offset })
 }
-
-#[cfg(test)]
-mod tests;

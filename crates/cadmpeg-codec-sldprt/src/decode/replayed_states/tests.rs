@@ -3,6 +3,7 @@
 use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::topology::{Body, BodyKind};
 use cadmpeg_ir::unknown::part::record_undecoded_kind;
+use cadmpeg_test_support::ids::mint;
 
 use super::state_records;
 use crate::brep::site::Brep;
@@ -10,7 +11,7 @@ use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, Part};
 
 fn body() -> Body {
     Body {
-        id: BodyId::mint("sldprt:brep:body#42").unwrap(),
+        id: mint::<BodyId>("sldprt:brep:body#42"),
         kind: BodyKind::Sheet,
         transform: None,
         name: None,

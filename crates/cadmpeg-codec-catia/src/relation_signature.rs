@@ -3,26 +3,21 @@
 
 use std::collections::HashSet;
 
-/// One parameter and its value type.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Clause<'a> {
     pub(crate) parameter: &'a str,
     pub(crate) value_type: &'a str,
 }
 
-/// The parameters of a relation in stored order, and the type of its result.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct RelationSignature<'a> {
     pub(crate) inputs: Vec<Clause<'a>>,
     pub(crate) outputs: Vec<Clause<'a>>,
     pub(crate) result_type: &'a str,
-    /// The text has no blanks around its result type or in an empty list.
     pub(crate) exact: bool,
 }
 
 impl<'a> RelationSignature<'a> {
-    /// The signature that `source` states. A text with an unnamed or repeated
-    /// parameter, or without a type, states none.
     pub(crate) fn parse(source: &'a str) -> Option<Self> {
         let source = source.strip_suffix('\n').unwrap_or(source);
         let (clauses, result_type) = source.rsplit_once(") : ")?;

@@ -62,9 +62,7 @@ struct RevolutionPlan {
     directrix: NurbsCurve,
     axis_origin: FinitePoint3,
     axis_direction: UnitVector3,
-    /// The arc along the native parameter of a circular or elliptical profile.
     profile_arc: Option<RationalArc>,
-    /// The angular interval over the native angular parameter interval.
     turn: RationalArc,
     parameter_interval: [f64; 2],
 }
@@ -203,29 +201,17 @@ impl OrientedLoop {
 }
 
 struct TransferPlan {
-    /// Face ownership components and body kind (read by `faces`).
     ownership: OwnershipPlan,
     face_senses: Vec<Sense>,
-    /// Neutral surface plans keyed by object id (drained by `surfaces`).
     surface_plan: BTreeMap<u32, SurfacePlan>,
-    /// Pcurve geometry, cylinder-reparameterization flag, and native range
-    /// keyed by object id (read by `pcurves` and `edges`).
     pcurve_plan: BTreeMap<u32, (PcurveGeometry, bool, [FiniteReal; 2])>,
-    /// Oriented 3D curve plans keyed by edge id (drained by `edges`).
     edge_curve_plan: HashMap<u32, CurvePlan>,
-    /// Cylinder helix procedural plans keyed by edge id (drained by `edges`).
     edge_helix_plan: HashMap<u32, HelixPlan>,
-    /// Ordered support occurrences per edge (read by `edges`).
     edge_support_plan: B5SupportPlan,
-    /// Every edge id used by a transferred loop member (drained by `edges`).
     edge_ids: BTreeSet<u32>,
-    /// Solved member order and coedge senses per loop (read by `faces`).
     loop_orientation: BTreeMap<u32, OrientedLoop>,
-    /// Edges whose supports reproduce the edge endpoints (read by `edges`).
     exact_support_edges: HashSet<u32>,
-    /// Edges whose supports reproduce the lifted curve (read by `edges`).
     exact_support_curves: HashSet<u32>,
-    /// Vertex indices referenced by a transferred edge (read by `vertices`).
     used_vertices: HashSet<usize>,
 }
 
@@ -995,13 +981,9 @@ pub(in crate::families) struct ResolvedObjectStreamPcurve {
 
 #[derive(Clone, PartialEq)]
 pub(in crate::families) enum ResolvedPcurveSurface {
-    /// Direct neutral surface geometry.
     Geometry(SurfaceGeometry),
-    /// Procedural rolling-ball carrier.
     RollingBall {
-        /// Persistent result-carrier identity.
         carrier_object_id: u32,
-        /// Exact rolling-ball definition.
         definition: Box<ProceduralSurfaceDefinition>,
     },
 }
@@ -1133,26 +1115,16 @@ pub(in crate::families) struct ResolvedExtrusionSupport {
 
 #[derive(Clone, PartialEq)]
 pub(in crate::families) enum ResolvedExtrusionDirectrix {
-    /// One pcurve lifted through its exact support surface.
     SurfaceCurve {
-        /// Exact support side.
         support: ResolvedExtrusionSupport,
-        /// Exact model-space curve lifted through the support.
         curve: CurveGeometry,
     },
-    /// Fixed-direction offset of a one-support source curve.
     Offset {
-        /// Persistent source-curve wrapper identity.
         source_object_id: u32,
-        /// Exact source support side.
         support: ResolvedExtrusionSupport,
-        /// Exact model-space source curve lifted through the support.
         source_curve: CurveGeometry,
-        /// Increasing source-curve interval.
         source_parameter_range: IncreasingParameterInterval,
-        /// Signed offset distance.
         distance: FiniteReal,
-        /// Unit direction defining the positive offset side.
         direction: UnitVector3,
     },
 }
@@ -1222,9 +1194,7 @@ pub(in crate::families) fn copy_resolved_extrusion_surface(
 
 #[derive(Clone, PartialEq)]
 pub(in crate::families) enum ResolvedOffsetSupport {
-    /// Direct neutral support geometry.
     Geometry(SurfaceGeometry),
-    /// Procedural extrusion support.
     Extrusion(Box<ResolvedExtrusionSurface>),
 }
 
@@ -1435,8 +1405,6 @@ pub(in crate::families) fn resolved_offset_surface(
     let Some(offset) = graph.offset_surfaces.get(&construction_id) else {
         return Ok(None);
     };
-    // The explicit cone carries its translated native chart. An identity-chart
-    // neutral offset would replace that chart and its stored normal orientation.
     if offset.carrier_kind == super::graph::B5OffsetCarrierKind::Cone {
         return Ok(None);
     }

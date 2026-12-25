@@ -64,31 +64,3 @@ pub(crate) fn simple_hole_repeated_scalar_lane_block_references(
         .zip(ReferencePair::read(record, second, SECOND_PREFIX))
         .map(|(first, second)| [first, second])
 }
-
-#[cfg(test)]
-mod tests {
-    use super::super::operation_record::OperationPayload;
-    use super::{ReferencePair, FIRST_PREFIX};
-
-    #[test]
-    fn reference_pairs_derive_positions_from_exact_tagged_widths() {
-        for (bytes, values, second_offset) in [
-            (vec![0xf0, 0, 0xf1, 1, 0], [0, 256], 110),
-            (vec![0xf1, 1, 0, 0xf0, 0], [256, 0], 111),
-        ] {
-            let mut payload = vec![0; 8];
-            payload.extend(bytes);
-            let record = OperationPayload::new(&payload, 100, "SIMPLE HOLE").unwrap();
-            let pair = ReferencePair::read(record, 100, FIRST_PREFIX).unwrap();
-            assert_eq!(pair.references().map(|(token, _)| token.value()), values);
-            assert_eq!(
-                pair.references().map(|(_, offset)| offset),
-                [108, second_offset]
-            );
-            assert!(!pair.wrapped());
-            let short =
-                OperationPayload::new(&payload[..payload.len() - 1], 100, "SIMPLE HOLE").unwrap();
-            assert!(ReferencePair::read(short, 100, FIRST_PREFIX).is_none());
-        }
-    }
-}

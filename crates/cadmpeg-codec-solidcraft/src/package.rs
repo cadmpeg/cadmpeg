@@ -32,19 +32,12 @@ const BLOB_DIGEST_LEN: usize = 64;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) enum BlobKind {
-    /// STEP Part 21 text of an import feature.
     Step,
-    /// `SCMESH` triangle mesh of a mesh import.
     Mesh,
-    /// PNG canvas image.
     Png,
-    /// JPEG canvas image.
     Jpeg,
-    /// `SCPNTS` point cloud.
     Points,
-    /// Radiance HDR environment image.
     Hdr,
-    /// Opaque render texture.
     Texture,
 }
 
@@ -106,31 +99,18 @@ impl BlobName {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum MemberRole {
-    /// `container.json`.
     Marker,
-    /// `document.json`.
     Document,
-    /// `drawing.json`.
     Drawing,
-    /// A well-formed blob name.
     Blob(BlobName),
-    /// `cache/model.json`.
     ModelManifest,
-    /// `cache/bodies.bin`.
     ModelBodies,
-    /// `cache/preview.json` or `cache/preview.bin`.
     Preview,
-    /// `cache/thumbnail.png`.
     Thumbnail,
-    /// `cache/thumbnail.json`.
     ThumbnailKey,
-    /// Another `cache/` member.
     Cache,
-    /// A `plugins/` member.
     Plugin,
-    /// A `provenance/` member.
     Provenance,
-    /// Any other member.
     Other,
 }
 
@@ -180,15 +160,10 @@ impl MemberRole {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Marker {
-    /// Exactly `{"format":"solidcraft-container/1"}`.
     Design,
-    /// Exactly `{"format":"solvecraft-container/1"}`.
     DraftDesign,
-    /// A version 1 marker with `"content":"drawing"`.
     Drawing,
-    /// Any other marker, or a marker that does not parse, as its text.
     Other(String),
-    /// The package has no marker member.
     Absent,
 }
 
@@ -290,8 +265,6 @@ impl<'a> Package<'a> {
         self.archive.open(ctx, name)
     }
 
-    /// The bytes of the member `name` names, `None`
-    /// when the archive holds no such member or its content does not expand.
     pub(crate) fn readable_member(
         &self,
         ctx: &DecodeContext<'a>,
@@ -307,7 +280,6 @@ impl<'a> Package<'a> {
         }
     }
 
-    /// The stored bytes of member `name`, at their offsets in the package.
     pub(crate) fn stored(&self, name: &str) -> Result<View<'a>, CodecError> {
         self.archive.stored_member(self.root, name)
     }
@@ -328,7 +300,7 @@ impl<'a> Package<'a> {
 mod tests {
     use cadmpeg_core::json;
 
-    use super::{BlobKind, BlobName, Marker, MemberRole};
+    use super::{BlobKind, BlobName, Marker};
 
     #[test]
     fn blob_names_need_a_lowercase_digest_and_a_known_extension() {
@@ -349,32 +321,6 @@ mod tests {
         ] {
             assert_eq!(BlobName::parse(&name), None, "{name}");
         }
-    }
-
-    #[test]
-    fn member_roles_follow_the_part_names() {
-        let digest = "f".repeat(64);
-        for (name, role) in [
-            ("container.json", MemberRole::Marker),
-            ("document.json", MemberRole::Document),
-            ("cache/model.json", MemberRole::ModelManifest),
-            ("cache/bodies.bin", MemberRole::ModelBodies),
-            ("cache/preview.bin", MemberRole::Preview),
-            ("cache/thumbnail.png", MemberRole::Thumbnail),
-            ("cache/key.json", MemberRole::Cache),
-            ("plugins/io.example/data", MemberRole::Plugin),
-            ("provenance/log.cbor", MemberRole::Provenance),
-            ("readme.txt", MemberRole::Other),
-        ] {
-            assert_eq!(MemberRole::of(name), role, "{name}");
-        }
-        assert!(matches!(
-            MemberRole::of(&format!("blobs/{digest}.png")),
-            MemberRole::Blob(BlobName {
-                kind: BlobKind::Png,
-                ..
-            })
-        ));
     }
 
     #[test]

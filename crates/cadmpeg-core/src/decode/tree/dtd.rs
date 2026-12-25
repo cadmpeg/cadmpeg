@@ -31,18 +31,13 @@ pub(super) struct Expanded {
 }
 
 pub(super) enum Stop<E> {
-    /// A check or admission refused.
     Refused(E),
-    /// A bound passes `u64`.
     Unbounded,
-    /// The DOCTYPE does not parse, or an entity refers to itself or holds
-    /// content that does not nest.
     Malformed(String),
 }
 
 struct Declared<'text> {
     name: &'text [u8],
-    /// The value's range in the text; none for an external entity.
     value: Option<Range<usize>>,
 }
 
@@ -76,7 +71,6 @@ enum Visit {
 #[derive(Clone, Copy)]
 struct Plan {
     counts: XmlCounts,
-    /// Its references in the shared reference list.
     references: (usize, usize),
     bytes: u64,
     nested: u64,
@@ -371,10 +365,8 @@ pub(super) struct Doctype<'text> {
     pub(super) range: Range<usize>,
     unread: Unread,
     declared: Vec<Declared<'text>>,
-    /// Declarations sorted by name, the first of each name.
     names: Vec<usize>,
     roots: Vec<Roots>,
-    /// Bytes this analysis holds.
     analysis: u64,
 }
 
