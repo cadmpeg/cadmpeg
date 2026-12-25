@@ -25,6 +25,7 @@ use cadmpeg_ir::units::FinitePoint2;
 use super::super::sketch::{
     self, Aligned, Locus, LocusKind, Relation, SolvedRelation, SolvedSketch,
 };
+use super::operation::picks;
 use super::options;
 
 /// The design constraints of one sketch, with the point entities they mint.
@@ -311,6 +312,44 @@ fn relation(
             point: points.entity(point)?,
             of: entity(points, carrier)?,
         },
+        Relation::OnModelVertex {
+            point,
+            vertex,
+            maker,
+        } => SketchRelation::Coincident {
+            a: points.operand(point)?,
+            b: Operand::Model(Box::new(picks::model_vertex(vertex, maker.as_ref())?)),
+        },
+        Relation::AtModelMidpoint { point, edge, maker } => SketchRelation::Midpoint {
+            point: points.entity(point)?,
+            of: Operand::Model(Box::new(picks::model_edge(edge, maker.as_ref())?)),
+        },
+        Relation::CenteredOnOrigin { line } => {
+            let end = |kind| Locus {
+                kind,
+                entity: line.clone(),
+            };
+            SketchRelation::Symmetric {
+                a: points.operand(&end(LocusKind::Start))?,
+                b: points.operand(&end(LocusKind::End))?,
+                about: Operand::Frame(PrincipalEntity::Origin),
+            }
+        }
+        Relation::Symmetric {
+            first,
+            second,
+            axis,
+        } => {
+            let about = entity(points, axis)?;
+            if !points.is_line_operand(&about) {
+                return Err("the mirror of a sketch constraint must be a line");
+            }
+            SketchRelation::Symmetric {
+                a: points.operand(first)?,
+                b: points.operand(second)?,
+                about,
+            }
+        }
         Relation::Length { of, value } => {
             let of = points.curve(of)?;
             let value = Dimension::Parameter(value.clone());

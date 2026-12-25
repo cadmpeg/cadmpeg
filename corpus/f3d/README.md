@@ -197,6 +197,18 @@ Built through the Fusion API in Fusion `2706.1.17` and exported without a cloud 
 | --- | --- | --- |
 | `extrude_cut_to_bottom_face.f3d` | Bottom face, `z = 0`, offset `0 mm` | `z = 0..10 mm` |
 
+### Operations on several components
+
+Built through the Fusion API in Fusion `2706.1.17` and exported without a cloud save. Component `A` holds a `40 × 30 × 10 mm` box at the root origin. Component `B` holds a `20 × 10 × 10 mm` box and is turned by `+90°` about `Z` and placed at `(70, 0, 0) mm`. In `extrude_cut_three_components.f3d`, component `C` holds a `10 × 10 × 10 mm` box and is placed at `(80, 0, 0) mm`, and `Extrude2` cuts the rectangle `x = 30..85`, `y = 2..6 mm` of a root Sketch from `z = 0` to `5 mm` out of the three boxes. In `fillet_two_components.f3d`, `Fillet1` rounds the vertical edges at `(40, 30)` and `(70, 20) mm` with radius `2 mm`. Each operation is one timeline item, and each component has its own feature with its own parameters.
+
+| File | Body | Volume (mm³) | Faces | Parameters of the feature |
+| --- | --- | ---: | ---: | --- |
+| `extrude_cut_three_components.f3d` | `ABox` | `11800` | 10 | `d7`, `d8` |
+| `extrude_cut_three_components.f3d` | `BBox` | `1800` | 10 | `d9`, `d10` |
+| `extrude_cut_three_components.f3d` | `CBox` | `900` | 10 | `d11`, `d12` |
+| `fillet_two_components.f3d` | `ABox` | `11991.415927` | 7 | `d5`, `d6` |
+| `fillet_two_components.f3d` | `BBox` | `1991.415927` | 7 | `d7`, `d8` |
+
 ### Extrude to construction planes
 
 Built through the Fusion API in Fusion `2706.1.17` and exported without a cloud save. Sketch `T` on the root `XY` plane contains a radius-`4 mm` circle at the origin, with normal `+Z`. `EXT` extrudes it as a new body to construction planes parallel to `XY`, with offset `0 mm`.
@@ -542,6 +554,10 @@ Built through the Fusion API in Fusion `2706.1.17`. Each file pastes `10 × 10 m
 | `copy_paste_three_bodies.f3d` | Three boxes from one component | 6 | `3600` | 36 |
 
 `cut_paste_body_into_component.f3d` moves the `20 × 20 × 10 mm` box `P2` of the root into the component `K` with one `Cut/Paste Bodies`. The occurrence `K:1` is at `y = +40 mm`. `P2` keeps its place in the root and is a body of `K` after the paste; the box `P1` stays in the root.
+
+### Revolve of a root Sketch in a component that moves
+
+Built through the Fusion API in Fusion `2706.1.17`. In `revolve_root_sketch_moved.f3d`, component `B` holds a `10 mm` box at `x = 50 mm`. A Revolve in `B` cuts a `4 × 4 mm` rectangle of a Sketch of the root component in a full turn about the side `y = 2 mm` of the rectangle. `B` then moves to `x = 60 mm`. The cut spans `x = 2..6 mm`, `y = 0..6 mm` and `z = 0..4 mm` in `B`, which keeps `919.123 mm³`.
 
 ### Revolve of two sides with a negative angle
 
