@@ -189,7 +189,7 @@ fn placement(
     )
 }
 
-fn coplanar(left: &PlaneValue, right: &PlaneValue) -> bool {
+pub(super) fn coplanar(left: &PlaneValue, right: &PlaneValue) -> bool {
     const EPS_NORMAL: f64 = 1.0e-9;
     const EPS_DISTANCE_MM: f64 = 1.0e-6;
     planes(
