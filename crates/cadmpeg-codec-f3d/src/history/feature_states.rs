@@ -6,7 +6,7 @@ use crate::history_records::states::StateLookup;
 use crate::history_records::AsmHistory;
 use crate::ids::native_stream;
 use crate::records::feature::scope::DesignParameterScope;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{HashMap, HashSet};
 
 #[cfg(test)]
 mod tests;
@@ -126,10 +126,17 @@ impl<'a> FeatureStates<'a> {
     }
 }
 
-/// The last known state of each history that `features` leave, by history.
-pub(super) fn last_states(features: &[FeatureState]) -> BTreeMap<usize, usize> {
-    let known = features.iter().filter_map(|feature| feature.left.known());
-    known.collect()
+/// The last known state of each history that `features`, in authored order,
+/// leave. The latest state comes first.
+pub(super) fn last_states(features: &[FeatureState]) -> Vec<StateIndex> {
+    let mut histories = HashSet::new();
+    let known = features
+        .iter()
+        .rev()
+        .filter_map(|feature| feature.left.known());
+    known
+        .filter(|(history, _)| histories.insert(*history))
+        .collect()
 }
 
 /// The state of `history` that `features`, in authored order, leave last. None

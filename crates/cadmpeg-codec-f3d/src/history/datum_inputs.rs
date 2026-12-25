@@ -6,7 +6,7 @@ use super::binding_histories::{visit_histories_with_topology, BindingHistories};
 use super::body_closures::stable_ref;
 use super::face_operand_history::bind_historical_recipe_reference_candidates;
 use super::face_resolution::historical_brep_source;
-use super::feature_states::{last_states, FeatureStates};
+use super::feature_states::{last_states, FeatureStates, StateIndex};
 use super::recipe_index::RecipeTopologyCache;
 use super::topology_cache::{endpoint_index, BoundaryEdges, EdgeEndpoints};
 use super::vertex_recipes::unique_historical_vertex_position;
@@ -67,9 +67,9 @@ pub(super) fn prepare_datum_inputs<'a>(
         };
         let states = states.entry(pick.scope).or_insert_with(|| {
             let scope = scopes.get(pick.scope);
-            scope.map_or_else(BTreeMap::new, |scope| last_states(features.before(scope)))
+            scope.map_or_else(Vec::new, |scope| last_states(features.before(scope)))
         });
-        for (&history, &state) in &*states {
+        for &(history, state) in &*states {
             jobs.push((
                 history,
                 state,
@@ -83,12 +83,12 @@ pub(super) fn prepare_datum_inputs<'a>(
     jobs
 }
 
-pub(super) fn visit_datum_input_group(
+pub(super) fn visit_datum_input_group<'a>(
     histories: &[AsmHistory],
-    history_index: usize,
-    state_index: usize,
-    topology: &AsmHistoricalTopology,
+    (history_index, state_index): StateIndex,
+    topology: &'a AsmHistoricalTopology,
     jobs: &[&DatumInputJob<'_>],
+    recipe_topologies: &mut RecipeTopologyCache<'a>,
     out: &mut Vec<Result<Found, CodecError>>,
 ) {
     let Some((held, state)) = histories
@@ -98,9 +98,8 @@ pub(super) fn visit_datum_input_group(
         return;
     };
     let surroundings = Surroundings::new(topology);
-    let mut recipe_topologies = RecipeTopologyCache::default();
     for job in jobs {
-        match surroundings.select(job.recipe, &mut recipe_topologies) {
+        match surroundings.select(job.recipe, recipe_topologies) {
             Ok(Some((kind, slot, ranked))) => out.push(Ok(Found {
                 pick: job.pick,
                 history: history_index,
@@ -177,7 +176,15 @@ pub(crate) fn bind(
         true,
         |histories, history, state, topology, group, out: &mut Vec<Result<Found, CodecError>>| {
             let refs: Vec<&DatumInputJob<'_>> = group.iter().collect();
-            visit_datum_input_group(histories, history, state, topology, &refs, out);
+            let mut names = RecipeTopologyCache::default();
+            visit_datum_input_group(
+                histories,
+                (history, state),
+                topology,
+                &refs,
+                &mut names,
+                out,
+            );
         },
     );
     finish_datum_inputs(picks, batches.into_iter().flatten(), scopes)

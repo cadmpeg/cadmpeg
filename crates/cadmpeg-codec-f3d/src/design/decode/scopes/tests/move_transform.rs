@@ -407,8 +407,15 @@ fn a_marked_move_takes_the_registered_frame_of_two_readable_frames() {
         bytes.extend_from_slice(&tail[second_at..]);
         lay_out_move_face(&mut scope, start, 126, vec![50, 60, 71]);
         let records = crate::design::test_support::indexed_record_offsets_for_test(&bytes);
-        exact_move_operation(&bytes, &records, &scope, &class_types)
-            .map(|operation| (operation.form_offset, u64::try_from(second_at).unwrap()))
+        exact_move_operation(&bytes, &records, &scope, &class_types).map(|operation| {
+            let loss =
+                marked_move_transform_loss(&bytes, &records, &scope, &operation, &class_types);
+            assert!(loss
+                .unwrap()
+                .message
+                .contains("another readable frame of the same index"));
+            (operation.form_offset, u64::try_from(second_at).unwrap())
+        })
     };
     assert_eq!(decoded("452", "999").unwrap().0, 43);
     let (form_offset, second_at) = decoded("999", "452").unwrap();

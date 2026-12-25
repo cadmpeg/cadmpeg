@@ -1265,20 +1265,22 @@ fn bind_post_related_history_sweep_workers(
                     }
                 }
             }
+            let mut recipe_topologies = super::recipe_index::RecipeTopologyCache::default();
             if !vertex_group.is_empty() {
                 super::vertex_recipes::visit_vertex_recipe_refs(
                     topology,
                     &vertex_group,
+                    &mut recipe_topologies,
                     &mut out.vertices,
                 );
             }
             if !datum_group.is_empty() {
                 super::datum_inputs::visit_datum_input_group(
                     all,
-                    history_index,
-                    previous_index,
+                    (history_index, previous_index),
                     topology,
                     &datum_group,
+                    &mut recipe_topologies,
                     &mut out.datums,
                 );
             }

@@ -4,7 +4,7 @@ use super::{last_state_in, last_states, FeatureStates, LeftState};
 use crate::history_records::AsmHistory;
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use crate::test_support::history::{delta_state, history};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 
 const STREAM: &str = "f3d:Design/BulkStream.dat";
 
@@ -66,7 +66,7 @@ fn a_feature_leaves_a_state_of_its_bound_history_or_of_the_one_holder() {
     assert_eq!(features.known(&scopes[1]), Some((1, 1)));
     assert_eq!(features.known(&scopes[4]), None);
 
-    assert_eq!(last_states(before), BTreeMap::from([(1, 1)]));
+    assert_eq!(last_states(before), [(1, 1)]);
     assert_eq!(last_state_in(before, 1), None);
     assert_eq!(last_state_in(&before[..2], 1), Some((1, 1)));
 }

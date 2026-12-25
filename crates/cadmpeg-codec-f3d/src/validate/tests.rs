@@ -42,6 +42,7 @@ mod configurations;
 mod construction_group;
 mod construction_identity;
 mod copy_paste_bodies;
+mod datum_vertex;
 mod edge_identity;
 mod edge_treatment_group;
 mod edge_treatment_vertex;

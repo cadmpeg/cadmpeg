@@ -2259,7 +2259,7 @@ pub(crate) fn resolve_vertex_source<'a>(
     caches: &mut SketchDerivationCaches<'a>,
 ) -> Result<Option<i64>, CodecError> {
     let vertex = common_recipe_vertex(
-        recipe,
+        &mut recipe.recipe_references,
         topology,
         &mut caches.recipe_topologies,
         &mut caches.topology_queries,

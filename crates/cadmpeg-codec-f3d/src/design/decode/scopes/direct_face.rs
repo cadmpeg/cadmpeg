@@ -811,7 +811,7 @@ pub(super) fn marked_move_transform_loss(
     class_types: &HashMap<u32, &SegmentType>,
 ) -> Option<cadmpeg_ir::report::loss::LossNote> {
     operation.transform_reference_offset?;
-    let (_, breaks) = transform_frames(
+    let (chosen, others): (Vec<_>, Vec<_>) = transform_frames(
         bytes,
         records,
         operation.transform_record_index,
@@ -819,7 +819,11 @@ pub(super) fn marked_move_transform_loss(
         class_types,
     )
     .filter_map(|frame| frame.reading)
-    .find(|(read, _)| read.form_offset == operation.form_offset)?;
+    .partition(|(read, _)| read.form_offset == operation.form_offset);
+    let (_, mut breaks) = chosen.into_iter().next()?;
+    if !others.is_empty() {
+        breaks.push("another readable frame of the same index".to_owned());
+    }
     (!breaks.is_empty()).then(|| {
         crate::loss::F3dLossCode::FeatureMoveTransformAssumed.note(format!(
             "{} scope {} keeps the rigid matrix of its marked transform record {}, which has {} (DR-306).",

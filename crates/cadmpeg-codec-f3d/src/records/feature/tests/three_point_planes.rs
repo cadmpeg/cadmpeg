@@ -53,14 +53,7 @@ fn three_point_planes_reject_every_partial_resolution_at_both_admission_routes()
 fn three_point_resolution_requires_one_state_and_distinct_vertex_slots() {
     let mut plane = Plane::try_new(9, inputs()).unwrap();
     let resolved = [0, 1, 2].map(|slot| Resolution::new(i64::MIN, slot).unwrap());
-    let with = |resolutions: [Resolution; 3]| {
-        let mut inputs = inputs();
-        for (input, resolution) in inputs.iter_mut().zip(resolutions) {
-            input.resolution = Some(resolution);
-        }
-        inputs
-    };
-    plane.try_set_inputs(with(resolved)).unwrap();
+    plane.try_set_resolution(resolved).unwrap();
     let before = plane.clone();
     for (replacement, field) in [
         (Resolution::new(5, 1).unwrap(), "recipe_state_id"),
@@ -72,7 +65,7 @@ fn three_point_resolution_requires_one_state_and_distinct_vertex_slots() {
         let mut invalid = resolved;
         invalid[1] = replacement;
         assert!(plane
-            .try_set_inputs(with(invalid))
+            .try_set_resolution(invalid)
             .unwrap_err()
             .contains(field));
         assert_eq!(plane, before);
