@@ -38,7 +38,7 @@ fn edge_definition_recursion_refuses_depth_limit() {
         source.as_bytes(),
         1,
         "step_edge_definition_recursion",
-        |exchange, ctx| super::super::edge_defs(exchange, ctx),
+        super::super::edge_defs,
     );
 }
 

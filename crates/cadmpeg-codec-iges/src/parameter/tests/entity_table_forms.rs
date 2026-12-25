@@ -54,12 +54,12 @@ fn type212_and_213_note_boundaries_and_recovery() {
     // type213_form0_follows_string_count
     let entries = boundary_entries(3, 5, directory_target(7, 213));
     let directory = by_sequence(&entries);
-    const P213: &str = "213, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0";
-    const BLK_A: &str = "1, 1, 1, 1, 0, 1, 0, '', 1, 1, 1, 1, FRAC_PI_2, 0, 0, 0, 0, 0, 0, 'A'";
-    const BLK_BC: &str = "1, 1, 1, 1, 0, 1, 0, '', 2, 1, 1, 1, FRAC_PI_2, 0, 0, 0, 0, 0, 0, 'BC'";
+    let p213 = "213, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0";
+    let blk_a = "1, 1, 1, 1, 0, 1, 0, '', 1, 1, 1, 1, FRAC_PI_2, 0, 0, 0, 0, 0, 0, 'A'";
+    let blk_bc = "1, 1, 1, 1, 0, 1, 0, '', 2, 1, 1, 1, FRAC_PI_2, 0, 0, 0, 0, 0, 0, 'BC'";
     for (spec, expected_start) in [
-        (format!("{P213}, 1, {BLK_A}, 1, 3, 1, 5"), 33_usize),
-        (format!("{P213}, 2, {BLK_A}, {BLK_BC}, 1, 3, 1, 5"), 53),
+        (format!("{p213}, 1, {blk_a}, 1, 3, 1, 5"), 33_usize),
+        (format!("{p213}, 2, {blk_a}, {blk_bc}, 1, 3, 1, 5"), 53),
     ] {
         assert_case_sole_groups(
             "type213_form0_follows_string_count",
@@ -76,7 +76,7 @@ fn type212_and_213_note_boundaries_and_recovery() {
     let directory = by_sequence(&entries);
     let record = parsed_record(
         7,
-        &format!("{P213}, 1, 1, 1, 1, 1, 0, 1, 0, '', 1, 1, 1, 1, FRAC_PI_2, 0, 0, 0, 0, 0, 0, 2, 1, 3, 1, 5"),
+        &format!("{p213}, 1, 1, 1, 1, 1, 0, 1, 0, '', 1, 1, 1, 1, FRAC_PI_2, 0, 0, 0, 0, 0, 0, 2, 1, 3, 1, 5"),
     );
     assert_eq!(valid_generic_starts(&record, &directory), [32, 33]);
     assert_case_sole_groups(
@@ -91,30 +91,29 @@ fn type212_and_213_note_boundaries_and_recovery() {
     // type213_complete_wrong_fields_keep_boundary_and_malformed_spans_do_not_recover
     let entries = boundary_entries(3, 5, directory_target(7, 213));
     let directory = by_sequence(&entries);
-    let blk = parse_tokens(BLK_A);
+    let blk = parse_tokens(blk_a);
     for spec in [
-        format!("{P213}, 1, 9, 1, 1, 1, 0, 1, 0, '', 1, 1, 1, 1, FRAC_PI_2, 0, 0, 0, 0, 0, 0, 'A', 1, 3, 1, 5"),
-        format!("{P213}, 1, 1, 1, 1, 1, 0, 'bad', 0, '', 1, 1, 1, 1, FRAC_PI_2, 0, 0, 0, 0, 0, 0, 'A', 1, 3, 1, 5"),
+        format!("{p213}, 1, 9, 1, 1, 1, 0, 1, 0, '', 1, 1, 1, 1, FRAC_PI_2, 0, 0, 0, 0, 0, 0, 'A', 1, 3, 1, 5"),
+        format!("{p213}, 1, 1, 1, 1, 1, 0, 'bad', 0, '', 1, 1, 1, 1, FRAC_PI_2, 0, 0, 0, 0, 0, 0, 'A', 1, 3, 1, 5"),
     ] {
         assert_sole_boundary(&parsed_record(7, &spec), &directory, 33);
     }
     let mut malformed = vec![
-        parse_tokens(&format!("{P213}, 1.5, 1, 3, 1, 5")),
-        parse_tokens(&format!("{P213}, , 1, 3, 1, 5")),
-        parse_tokens(&format!("{P213}, 0, 1, 3, 1, 5")),
-        parse_tokens(&format!("{P213}, -1, 1, 3, 1, 5")),
-        parse_tokens(&format!("{P213}, i64::MAX, 1, 3, 1, 5")),
+        parse_tokens(&format!("{p213}, 1.5, 1, 3, 1, 5")),
+        parse_tokens(&format!("{p213}, , 1, 3, 1, 5")),
+        parse_tokens(&format!("{p213}, 0, 1, 3, 1, 5")),
+        parse_tokens(&format!("{p213}, -1, 1, 3, 1, 5")),
+        parse_tokens(&format!("{p213}, i64::MAX, 1, 3, 1, 5")),
         parse_tokens("213, 1, 1, 0"),
     ];
-    let mut trunc_blk = parse_tokens(&format!("{P213}, 1"));
+    let mut trunc_blk = parse_tokens(&format!("{p213}, 1"));
     trunc_blk.extend(blk.iter().take(19).cloned());
     malformed.push(trunc_blk);
-    let mut partial_blk = parse_tokens(&format!("{P213}, 2"));
+    let mut partial_blk = parse_tokens(&format!("{p213}, 2"));
     partial_blk.extend(blk.iter().cloned());
     partial_blk.extend(blk.iter().take(9).cloned());
     malformed.push(partial_blk);
-    let mut trunc_grp = parse_tokens(&format!("{P213}, 1, {BLK_A}, 1"));
-    malformed.push(trunc_grp.drain(..).collect());
+    malformed.push(parse_tokens(&format!("{p213}, 1, {blk_a}, 1")));
     for values in malformed {
         assert_case_no_groups(
             "type213_complete_wrong_fields_keep_boundary_and_malformed_spans_do_not_recover",
@@ -270,6 +269,15 @@ fn entity_table_forms_boundaries_precede_valid_generic_alternatives() {
 
 #[test]
 fn entity_table_forms_wrong_fields_keep_boundary_and_malformed_spans_do_not_recover() {
+    type Row<'a> = (
+        &'a str,
+        u32,
+        &'a [(u32, i64, i64)],
+        usize,
+        &'a str,
+        &'a [&'a str],
+    );
+
     // type228_malformed_counts_or_spans_do_not_enable_generic_recovery
     let entries = dir_entries(&[(1, 212, 0), (3, 212, 0), (5, 406, 0), (17, 228, 0)]);
     let directory = by_sequence(&entries);
@@ -291,14 +299,6 @@ fn entity_table_forms_wrong_fields_keep_boundary_and_malformed_spans_do_not_reco
         );
     }
 
-    type Row<'a> = (
-        &'a str,
-        u32,
-        &'a [(u32, i64, i64)],
-        usize,
-        &'a str,
-        &'a [&'a str],
-    );
     let cases: &[Row<'_>] = &[
         ("type410_complete_wrong_fields_keep_boundary_and_truncated_spans_do_not_recover (0)", 9,
             &[(3, 212, 0), (9, 410, 0)], 9,

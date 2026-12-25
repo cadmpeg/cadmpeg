@@ -239,7 +239,7 @@ fn envelope_fixed_field_table_boundaries_precede_valid_generic_alternatives() {
         assert_eq!(starts, expected_generic, "{name}");
         match groups {
             Some((assocs, props)) => {
-                assert_case_sole_groups(name, &record, &directory, start, assocs, props)
+                assert_case_sole_groups(name, &record, &directory, start, assocs, props);
             }
             None => {
                 assert_sole_boundary(&record, &directory, start);

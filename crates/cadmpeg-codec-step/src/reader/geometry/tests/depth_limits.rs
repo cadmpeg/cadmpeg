@@ -57,14 +57,17 @@ fn surface_scale_refusal(depth_limit: u64) -> CodecError {
 #[test]
 fn surface_parameter_scale_walk_refuses_depth_limit() {
     assert_recursion_limit(
-        surface_scale_refusal(0),
+        &surface_scale_refusal(0),
         "step_surface_parameter_scale_walk",
     );
 }
 
 #[test]
 fn surface_geometry_scale_walk_refuses_depth_limit() {
-    assert_recursion_limit(surface_scale_refusal(1), "step_surface_geometry_scale_walk");
+    assert_recursion_limit(
+        &surface_scale_refusal(1),
+        "step_surface_geometry_scale_walk",
+    );
 }
 
 #[test]
@@ -77,7 +80,7 @@ fn directrix_geometry_scale_walk_refuses_depth_limit() {
             ctx,
         )
         .expect_err("directrix scale exceeds limit");
-        assert_recursion_limit(error, "step_directrix_geometry_scale_walk");
+        assert_recursion_limit(&error, "step_directrix_geometry_scale_walk");
     });
 }
 
@@ -100,6 +103,6 @@ fn trim_parameter_value_walk_refuses_depth_limit() {
         };
         let error = super::super::trim_parameter_value(&crate::parse::Value::Integer(1), &context)
             .expect_err("trim parameter walk exceeds limit");
-        assert_recursion_limit(error, "step_trim_parameter_value_walk");
+        assert_recursion_limit(&error, "step_trim_parameter_value_walk");
     });
 }

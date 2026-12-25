@@ -95,15 +95,14 @@ fn type126_and_112_boundaries_precede_valid_generic_alternatives_and_reject_malf
         );
     }
 
-    const DIR_112: &[(u32, i64, i64)] = &[
+    let entries_112 = dir_entries(&[
         (1, 402, 0),
         (7, 402, 0),
         (15, 402, 0),
         (17, 402, 0),
         (39, 402, 0),
         (41, 112, 0),
-    ];
-    let entries_112 = dir_entries(DIR_112);
+    ]);
     let dir_112 = by_sequence(&entries_112);
     let base_112 = [
         112, 3, 0, 3, 1, 1, 3, 25, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 39, 17, 7, 1, 15, 17, 7, 1, 15,

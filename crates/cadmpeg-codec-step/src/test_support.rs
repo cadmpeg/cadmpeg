@@ -164,10 +164,10 @@ pub(crate) fn with_depth_limit<T>(
 
 /// Fail unless `error` is a recursion-depth refusal for `operation`.
 #[track_caller]
-pub(crate) fn assert_recursion_limit(error: cadmpeg_core::CodecError, operation: &str) {
+pub(crate) fn assert_recursion_limit(error: &cadmpeg_core::CodecError, operation: &str) {
     assert!(
         matches!(
-            &error,
+            error,
             cadmpeg_core::CodecError::ResourceLimit(refusal)
                 if refusal.dimension == cadmpeg_core::decode::ResourceDimension::RecursionDepth
                     && refusal.operation == operation
@@ -205,7 +205,7 @@ pub(crate) fn assert_depth_refusal<T>(
         &DecodeContext<'_>,
     ) -> Result<T, cadmpeg_core::CodecError>,
 ) {
-    assert_recursion_limit(depth_refusal(source, depth_limit, walk), operation);
+    assert_recursion_limit(&depth_refusal(source, depth_limit, walk), operation);
 }
 
 pub(crate) fn has_loss(

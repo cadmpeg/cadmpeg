@@ -161,51 +161,53 @@ fn later_entity_boundaries_follow_declared_counts_and_precede_generic_alternativ
         }
     }
 
-    type GenericRow<'a> = (
-        &'a str,
-        u32,
-        &'a [(u32, i64, i64)],
-        &'a str,
-        &'a [usize],
-        usize,
-    );
-    let generic_cases: &[GenericRow<'_>] = &[
-        (
-            "type302_table_boundary_precedes_valid_generic_alternative",
-            11,
-            &[(1, 212, 0), (3, 212, 0), (5, 406, 0), (11, 302, 5001)],
-            "302, 1, 1, 1, 2, 1, 2, 1, 3, 1, 5",
-            &[6, 7],
-            7,
-        ),
-        (
-            "type316_table_boundary_precedes_valid_generic_alternative",
-            9,
-            &[(1, 212, 0), (3, 212, 0), (5, 406, 0), (9, 316, 0)],
-            "316, 1, 'LENGTH', 'M', 2, 1, 3, 1, 5",
-            &[4, 5],
-            5,
-        ),
-        (
-            "type322_table_boundary_precedes_valid_generic_alternative",
-            11,
-            &[(1, 212, 0), (3, 212, 0), (5, 406, 0), (11, 322, 1)],
-            "322, 'ATTR', 1, 1, 10, 1, 2, 1, 2, 1, 3, 1, 5",
-            &[8, 9],
-            9,
-        ),
-    ];
-
-    for &(name, seq, dir, spec, expected_generic, start) in generic_cases {
-        let entries = dir_entries(dir);
-        let directory = by_sequence(&entries);
-        let record = parsed_record(seq, spec);
-        assert_eq!(
-            valid_generic_starts(&record, &directory),
-            expected_generic,
-            "{name}"
+    {
+        type GenericRow<'a> = (
+            &'a str,
+            u32,
+            &'a [(u32, i64, i64)],
+            &'a str,
+            &'a [usize],
+            usize,
         );
-        assert_case_sole_groups(name, &record, &directory, start, &[3], &[5]);
+        let generic_cases: &[GenericRow<'_>] = &[
+            (
+                "type302_table_boundary_precedes_valid_generic_alternative",
+                11,
+                &[(1, 212, 0), (3, 212, 0), (5, 406, 0), (11, 302, 5001)],
+                "302, 1, 1, 1, 2, 1, 2, 1, 3, 1, 5",
+                &[6, 7],
+                7,
+            ),
+            (
+                "type316_table_boundary_precedes_valid_generic_alternative",
+                9,
+                &[(1, 212, 0), (3, 212, 0), (5, 406, 0), (9, 316, 0)],
+                "316, 1, 'LENGTH', 'M', 2, 1, 3, 1, 5",
+                &[4, 5],
+                5,
+            ),
+            (
+                "type322_table_boundary_precedes_valid_generic_alternative",
+                11,
+                &[(1, 212, 0), (3, 212, 0), (5, 406, 0), (11, 322, 1)],
+                "322, 'ATTR', 1, 1, 10, 1, 2, 1, 2, 1, 3, 1, 5",
+                &[8, 9],
+                9,
+            ),
+        ];
+
+        for &(name, seq, dir, spec, expected_generic, start) in generic_cases {
+            let entries = dir_entries(dir);
+            let directory = by_sequence(&entries);
+            let record = parsed_record(seq, spec);
+            assert_eq!(
+                valid_generic_starts(&record, &directory),
+                expected_generic,
+                "{name}"
+            );
+            assert_case_sole_groups(name, &record, &directory, start, &[3], &[5]);
+        }
     }
 }
 

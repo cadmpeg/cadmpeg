@@ -517,11 +517,18 @@ fn repositioned_annotation_mesh_rejects_conflicting_placements() {
 
 #[test]
 fn tessellated_exact_body_ownership_links_resolve() {
+    type OwnershipCase<'a> = (
+        &'a str,
+        &'a [(&'a str, &'a str)],
+        &'a str,
+        &'a str,
+        &'a [(StepLossCode, &'a str)],
+    );
     let drop_shell_body = (
         "#40=TESSELLATED_SHELL('sheet mesh',(#4),#37);",
         "#40=TESSELLATED_SHELL('sheet mesh',(#4),$);",
     );
-    let cases: &[(&str, &[(&str, &str)], &str, &str, &[(StepLossCode, &str)])] = &[
+    let cases: &[OwnershipCase<'_>] = &[
         (
             "tessellated_shape_relationship_supplies_exact_body_owner",
             &[drop_shell_body],

@@ -305,76 +305,78 @@ fn later_drawing_wrong_fields_keep_boundary_and_malformed_spans_do_not_recover()
         }
     }
 
-    type WrongRow<'a> = (
-        &'a str,
-        u32,
-        &'a [(u32, i64, i64)],
-        usize,
-        &'a [&'a str],
-        &'a [&'a str],
-    );
-    let wrong_cases: &[WrongRow<'_>] = &[
-        (
-            "type142_complete_wrong_fields_keep_boundary_and_truncated_spans_do_not_recover",
-            13,
-            &[
-                (3, 108, 0),
-                (5, 106, 0),
-                (7, 106, 0),
-                (9, 212, 0),
-                (11, 406, 0),
-                (13, 142, 0),
-            ],
-            6,
-            &[
-                "142, 1, 3, 7, 5, 'bad', 1, 9, 1, 11",
-                "142, 1, 3, 7, 5, 2.5, 1, 9, 1, 11",
-            ],
-            &["142, 1, 3, 7, 5", "142, 1, 3, 7, 5, 1, 1, 9, 1"],
-        ),
-        (
-            "type208_complete_wrong_fields_keep_boundary_and_truncated_spans_do_not_recover",
-            13,
-            &[(3, 212, 0), (9, 212, 0), (11, 406, 0), (13, 208, 0)],
-            7,
-            &[
-                "208, 0, 0, 0, 'bad', 3, 0, 1, 9, 1, 11",
-                "208, 0, 0, 0, 2.5, 3, 0, 1, 9, 1, 11",
-            ],
-            &[
-                "208, 0, 0, 0, 0, 3",
-                "208, 0, 0, 0, 0, 3, 0, 1, 9, 1",
-                "208, 0, 0, 0, 0, 3, -1, 1, 9, 1, 11",
-            ],
-        ),
-        (
-            "type210_complete_wrong_fields_keep_boundary_and_malformed_spans_do_not_recover",
-            13,
-            &[
-                (3, 212, 0),
-                (5, 214, 1),
-                (9, 212, 0),
-                (11, 406, 0),
-                (13, 210, 0),
-            ],
-            4,
-            &[
-                "210, 'bad', 1, 5, 1, 9, 1, 11",
-                "210, 3.5, 1, 5, 1, 9, 1, 11",
-            ],
-            &[
-                "210, 3, 1.5, 5, 1, 9, 1, 11",
-                "210, 3, 1, 5, 1, 9, 1",
-                "210, 3, 0, 1, 9, 1, 11",
-                "210, 3, -1, 1, 9, 1, 11",
-                "210, 3",
-            ],
-        ),
-    ];
+    {
+        type WrongRow<'a> = (
+            &'a str,
+            u32,
+            &'a [(u32, i64, i64)],
+            usize,
+            &'a [&'a str],
+            &'a [&'a str],
+        );
+        let wrong_cases: &[WrongRow<'_>] = &[
+            (
+                "type142_complete_wrong_fields_keep_boundary_and_truncated_spans_do_not_recover",
+                13,
+                &[
+                    (3, 108, 0),
+                    (5, 106, 0),
+                    (7, 106, 0),
+                    (9, 212, 0),
+                    (11, 406, 0),
+                    (13, 142, 0),
+                ],
+                6,
+                &[
+                    "142, 1, 3, 7, 5, 'bad', 1, 9, 1, 11",
+                    "142, 1, 3, 7, 5, 2.5, 1, 9, 1, 11",
+                ],
+                &["142, 1, 3, 7, 5", "142, 1, 3, 7, 5, 1, 1, 9, 1"],
+            ),
+            (
+                "type208_complete_wrong_fields_keep_boundary_and_truncated_spans_do_not_recover",
+                13,
+                &[(3, 212, 0), (9, 212, 0), (11, 406, 0), (13, 208, 0)],
+                7,
+                &[
+                    "208, 0, 0, 0, 'bad', 3, 0, 1, 9, 1, 11",
+                    "208, 0, 0, 0, 2.5, 3, 0, 1, 9, 1, 11",
+                ],
+                &[
+                    "208, 0, 0, 0, 0, 3",
+                    "208, 0, 0, 0, 0, 3, 0, 1, 9, 1",
+                    "208, 0, 0, 0, 0, 3, -1, 1, 9, 1, 11",
+                ],
+            ),
+            (
+                "type210_complete_wrong_fields_keep_boundary_and_malformed_spans_do_not_recover",
+                13,
+                &[
+                    (3, 212, 0),
+                    (5, 214, 1),
+                    (9, 212, 0),
+                    (11, 406, 0),
+                    (13, 210, 0),
+                ],
+                4,
+                &[
+                    "210, 'bad', 1, 5, 1, 9, 1, 11",
+                    "210, 3.5, 1, 5, 1, 9, 1, 11",
+                ],
+                &[
+                    "210, 3, 1.5, 5, 1, 9, 1, 11",
+                    "210, 3, 1, 5, 1, 9, 1",
+                    "210, 3, 0, 1, 9, 1, 11",
+                    "210, 3, -1, 1, 9, 1, 11",
+                    "210, 3",
+                ],
+            ),
+        ];
 
-    for &(name, seq, dir, start, wrong, truncated) in wrong_cases {
-        let entries = dir_entries(dir);
-        let directory = by_sequence(&entries);
-        assert_case_wrong_and_truncated(name, seq, &directory, start, wrong, truncated);
+        for &(name, seq, dir, start, wrong, truncated) in wrong_cases {
+            let entries = dir_entries(dir);
+            let directory = by_sequence(&entries);
+            assert_case_wrong_and_truncated(name, seq, &directory, start, wrong, truncated);
+        }
     }
 }
