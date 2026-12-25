@@ -528,22 +528,22 @@ fn same_surface_spline_requires_an_exact_ruled_surface_generator() {
 
 #[test]
 fn a_plane_along_the_axis_cuts_a_cylinder_in_a_line() {
-    let plane = test_geometry::plane(
-        Point3::new(0.0, 1.2, 0.0),
-        Vector3::new(0.0, 1.0, 0.0),
-        Vector3::new(1.0, 0.0, 0.0),
-    );
     let cylinder = cylinder_surface(
         Point3::new(0.0, 0.0, 0.0),
         Vector3::new(0.0, 0.0, 1.0),
         Vector3::new(1.0, 0.0, 0.0),
         2.0,
     );
-    let solve = |ends: [Point3; 2]| {
+    let solve = |depth: f64, ends: [Point3; 2]| {
+        let plane = test_geometry::plane(
+            Point3::new(0.0, depth, 0.0),
+            Vector3::new(0.0, 1.0, 0.0),
+            Vector3::new(1.0, 0.0, 0.0),
+        );
         let mut ir = CadIr::empty();
         let mut bindings = Vec::new();
         let mut indices = HashMap::new();
-        for (index, geometry) in [plane.clone(), cylinder.clone()].into_iter().enumerate() {
+        for (index, geometry) in [plane, cylinder.clone()].into_iter().enumerate() {
             let id = SurfaceId::mint(format!("catia:test:surface#{index}")).expect("surface id");
             indices.insert(id.clone(), index);
             bindings.push((id.clone(), true, 0));
@@ -571,8 +571,11 @@ fn a_plane_along_the_axis_cuts_a_cylinder_in_a_line() {
         })
         .expect("intersection resources")
     };
-    let (curve, range) = solve([Point3::new(1.6, 1.2, -1.0), Point3::new(1.6, 1.2, 4.0)])
-        .expect("the ruling between the ends");
+    let (curve, range) = solve(
+        1.2,
+        [Point3::new(1.6, 1.2, -1.0), Point3::new(1.6, 1.2, 4.0)],
+    )
+    .expect("the ruling between the ends");
     let Some(SolvedCurveGeometry::Line(line)) = curve.solved() else {
         panic!("a line");
     };
@@ -582,8 +585,13 @@ fn a_plane_along_the_axis_cuts_a_cylinder_in_a_line() {
     // The two ends lie on different rulings.
     for height in [0.0, 1700.0] {
         let ends = [Point3::new(1.6, 1.2, 0.0), Point3::new(-1.6, 1.2, height)];
-        assert!(solve(ends).is_none(), "{height}");
+        assert!(solve(1.2, ends).is_none(), "{height}");
     }
+    // The plane touches the cylinder, and rounding puts the rulings 2e-3 to
+    // both sides of the edge.
+    let depth = 2.0 - 1.0e-6;
+    let ends = [Point3::new(0.0, depth, 0.0), Point3::new(0.0, depth, 5.0)];
+    assert!(solve(depth, ends).is_some());
 }
 
 #[test]

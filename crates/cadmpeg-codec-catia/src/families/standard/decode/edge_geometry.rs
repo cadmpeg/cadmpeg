@@ -493,7 +493,10 @@ pub(super) fn standard_support_section(
     let [start, end] = [start, end].map(FinitePoint3::get);
     let chord = end.vector_from(start);
     let is_line = matches!(section, SolvedCurveGeometry::Line(_));
-    // A chord inside a cylinder is farthest from it in the middle.
+    // A long chord from one ruling of a cylinder to another has almost the
+    // direction of the axis, and is farthest from the surface in the middle.
+    // The distance to a ruling does not decide: where a plane touches the
+    // cylinder, rounding of the radius moves the rulings far apart.
     let middle = is_line.then(|| start.translated(chord, 0.5));
     for point in [start, end].into_iter().chain(middle) {
         for surface in [left, right] {
@@ -580,21 +583,7 @@ fn support_section(
                 },
             )?;
             match section {
-                CylinderSection::Rulings { middle, across } => {
-                    // A long chord from one ruling to the other has almost the
-                    // direction of the axis.
-                    let on_ruling = |ruling: Point3| {
-                        [start, end].into_iter().all(|point| {
-                            let offset = axis.perpendicular_part(point.vector_from(ruling));
-                            offset.norm() <= STANDARD_SURFACE_POINT_TOLERANCE
-                        })
-                    };
-                    [1.0, -1.0]
-                        .into_iter()
-                        .any(|side| on_ruling(middle.translated(across, side)))
-                        .then(|| line(*axis.as_raw()))
-                        .flatten()
-                }
+                CylinderSection::Rulings { .. } => line(*axis.as_raw()),
                 CylinderSection::Circle { center } => section_circle(center, normal, radius),
                 CylinderSection::Ellipse {
                     center,
