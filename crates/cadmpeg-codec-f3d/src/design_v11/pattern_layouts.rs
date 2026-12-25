@@ -387,18 +387,18 @@ fn moves_with_sense(
     full: bool,
     index: &InstanceIndex,
 ) -> bool {
-    let count = stored.count.get();
-    let gaps = if full {
+    let count = f64::from(stored.count.get());
+    let gaps = if full || stored.count.get() == 1 {
         count
     } else {
-        count.saturating_sub(1).max(1)
+        count - 1.0
     };
-    let step = angle / f64::from(gaps);
+    let step = angle / gaps;
     index.0.iter().any(|steps| {
         // The angle between the places of the instance in the two senses.
         let between = 2.0 * step * f64::from(*steps);
         let turns = (between / std::f64::consts::TAU).round();
-        (between - std::f64::consts::TAU * turns).abs() > EPS_FULL_TURN * f64::from(count)
+        (between - std::f64::consts::TAU * turns).abs() > EPS_FULL_TURN * count
     })
 }
 
