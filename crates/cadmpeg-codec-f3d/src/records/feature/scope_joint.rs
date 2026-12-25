@@ -253,6 +253,7 @@ rewrite_enum!(JointForm; {
     RackPinion {ratio, joints},
 });
 rewrite_scalar!(ScopeMotion);
+rewrite_scalar!(DesignJointFrameSense);
 rewrite_record!(Connector; {operand, frame, member_root, origin});
 rewrite_record!(Operand; {container, object, subelements});
 rewrite_enum!(OperandContainer; {

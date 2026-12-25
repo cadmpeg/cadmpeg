@@ -142,7 +142,7 @@ pub(crate) fn rescope_record(
     let id = scope(record.id()).unwrap_or_else(|| record.id().to_owned());
     let id = Identity::new(id).map_err(CodecError::malformed)?;
     let text = to_json_string(record).map_err(CodecError::malformed)?;
-    let (text, depth) = rename(&text, &id, identity_fields(arena), scope)?;
+    let (text, depth) = rename(&text, id.as_str(), identity_fields(arena), scope)?;
     NativeRecord::from_canonical_identity(ctx, id, text, depth).map_err(CodecError::from)
 }
 
