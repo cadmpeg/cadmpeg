@@ -640,6 +640,68 @@ fn many_charts_keep_within_the_work_of_the_model_and_are_found_again() {
     }
 }
 
+/// The emission takes the steps that the admission found, and the same work.
+#[test]
+fn a_chart_that_the_write_found_is_not_searched_again() {
+    let angles = [-0.5_f64, -0.4, 0.1, 0.3, 0.9, 1.0];
+    let mut native = vec![0.25];
+    for pair in angles.windows(2) {
+        let step = 0.04 * ((pair[1] - pair[0]) / 2.0).tan() * 0.05_f64.cos();
+        native.push(native[native.len() - 1] + step);
+    }
+    let (ir, carrier) = round_intersection(&angles, &native);
+    let arena = DecodeArena::new();
+    let context = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
+    let found = super::FoundSteps::default();
+    let work_within = |limit: usize| {
+        let mut index = super::ChartIndex::new(&ir).sharing(&found);
+        index.chart_work = WorkBudget::new(limit);
+        let written = chart(&index, &carrier, &context)
+            .expect("the evaluation stays within limits")
+            .is_some();
+        (written, index.chart_work.consumed())
+    };
+    let (written, work) = work_within(usize::MAX);
+    assert!(written && work > 0);
+    assert_eq!(found.0.borrow().len(), 1);
+    assert_eq!(work_within(usize::MAX), (true, work));
+    assert!(!work_within(work - 1).0);
+    // Steps that no search gives.
+    for (steps, _) in found.0.borrow_mut().values_mut() {
+        steps[1] *= 2.0;
+    }
+    assert_eq!(work_within(usize::MAX), (false, work));
+}
+
+/// A search ends where the parameters need another scale: one scale states an
+/// open chart, and two state a closed one with a moved start.
+#[test]
+fn a_chart_with_other_parameters_ends_its_search_early() {
+    let angles = [-0.5_f64, -0.4, 0.1, 0.3, 0.9, 1.0];
+    let work_with = |changed: usize| {
+        let mut native = vec![0.25];
+        for (chord, pair) in angles.windows(2).enumerate() {
+            let step = 0.04 * ((pair[1] - pair[0]) / 2.0).tan() * 0.05_f64.cos();
+            let step = if chord == changed { step * 1.5 } else { step };
+            native.push(native[native.len() - 1] + step);
+        }
+        let (ir, carrier) = round_intersection(&angles, &native);
+        let arena = DecodeArena::new();
+        let context = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
+        let index = super::ChartIndex::new(&ir);
+        let written = chart(&index, &carrier, &context)
+            .expect("the evaluation stays within limits")
+            .is_some();
+        (written, index.chart_work.consumed())
+    };
+    let (written, whole) = work_with(angles.len());
+    assert!(written);
+    let (written, early) = work_with(1);
+    assert!(!written && early < whole);
+    let (written, late) = work_with(angles.len() - 2);
+    assert!(!written && late == whole);
+}
+
 #[test]
 fn a_cache_off_the_chord_rule_is_reduced_to_its_cache() {
     let mut ir = intersection_cube(1.0, 0.5).expect("the intersection fixture");

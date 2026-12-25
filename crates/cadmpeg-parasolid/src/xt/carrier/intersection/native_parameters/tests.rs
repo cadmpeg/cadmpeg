@@ -227,7 +227,7 @@ impl Model {
 
     fn tangents(&self, supports: [&SurfaceId; 2], points: Vec<Point3>) -> Option<Vec<Vector3>> {
         self.evaluated(|index, budget| {
-            chart_tangents(index, supports, &chart(points), budget)
+            chart_tangents(index, supports, &chart(points), budget, |_| true)
                 .expect("the evaluation stays within limits")
         })
     }

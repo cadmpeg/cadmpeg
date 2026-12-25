@@ -131,7 +131,8 @@ pub(crate) fn native_chart_parameters(
     chart: &PointChart,
     budget: &GeometryWorkBudget<'_>,
 ) -> Found<Vec<f64>> {
-    Ok(chart_tangents(index, supports, chart, budget)?
+    Ok(search(index, supports, chart, budget, |_| true)?
+        .0
         .and_then(|tangents| chart.parameters(&tangents)))
 }
 
@@ -158,7 +159,7 @@ pub(crate) fn shared_chart_parameters(
     let solved = solves.point_chart(budget.ctx, chart_key(index, supports, chart), || {
         searched = true;
         let before = budget.consumed();
-        let (tangents, orders) = search(index, supports, chart, budget).map_err(Some)?;
+        let (tangents, orders) = search(index, supports, chart, budget, |_| true).map_err(Some)?;
         let parameters = tangents.and_then(|tangents| chart.parameters(&tangents));
         let parameters = parameters.map(Arc::from);
         // The search noted the rail order of a blend for this decode, which
@@ -185,7 +186,7 @@ pub(crate) fn shared_chart_parameters(
 /// All that [`native_chart_parameters`] reads. `None` when a support has a
 /// construction other than an offset, a rolling ball, an axis revolution or a
 /// linear sweep.
-fn chart_key(
+pub(crate) fn chart_key(
     index: &ModelIndex<'_>,
     supports: [&SurfaceId; 2],
     chart: &PointChart,
@@ -301,7 +302,8 @@ fn directrix_key(
 ///
 /// The search starts from no other chart and has work of its own, so the
 /// tangents and their work depend on the supports alone. Where the chart needs
-/// more than `budget` still holds, `budget` is exhausted.
+/// more than `budget` still holds, `budget` is exhausted. The search ends at the
+/// first tangent that `go_on` refuses.
 ///
 /// # Errors
 ///
@@ -311,8 +313,9 @@ pub(crate) fn chart_tangents(
     supports: [&SurfaceId; 2],
     chart: &PointChart,
     budget: &GeometryWorkBudget<'_>,
+    go_on: impl FnMut(Vector3) -> bool,
 ) -> Found<Vec<Vector3>> {
-    Ok(search(index, supports, chart, budget)?.0)
+    Ok(search(index, supports, chart, budget, go_on)?.0)
 }
 
 /// [`chart_tangents`], and whether the search read the rail order of a blend.
@@ -321,6 +324,7 @@ fn search(
     supports: [&SurfaceId; 2],
     chart: &PointChart,
     budget: &GeometryWorkBudget<'_>,
+    mut go_on: impl FnMut(Vector3) -> bool,
 ) -> Result<(Option<Vec<Vector3>>, bool), ResourceLimit> {
     let Some(work) = CHART_POINT_GEOMETRY_WORK
         .checked_mul(chart.inner_points().count())
@@ -334,11 +338,18 @@ fn search(
     let short = budget.remaining() < work;
     let slice = budget.isolated_slice(work);
     let mut support_tangents = SupportTangents::new(index, &slice);
-    let tangents = chart
-        .inner_points()
-        .map(|point| support_tangents.tangent(supports, point).transpose())
-        .collect::<Option<Result<Vec<_>, _>>>()
-        .transpose()?;
+    let mut tangents = Some(Vec::new());
+    for point in chart.inner_points() {
+        let tangent = support_tangents.tangent(supports, point)?;
+        if let (Some(tangents), Some(tangent)) = (&mut tangents, tangent) {
+            tangents.push(tangent);
+        } else {
+            tangents = None;
+        }
+        if !tangent.is_some_and(&mut go_on) {
+            break;
+        }
+    }
     let orders = budget.absorb_section_orders_assumed(&slice);
     if budget.consume_child(&slice).is_err() || (short && slice.exhausted()) {
         budget.exhaust();
@@ -1235,12 +1246,7 @@ impl PointChart {
         let changes = chords
             .windows(2)
             .zip(tangents)
-            .map(|(pair, tangent)| {
-                let tangent = tangent.unit()?;
-                let [before, after] = [pair[0].1.dot(tangent), pair[1].1.dot(tangent)];
-                (before * after > 0.0 && before.abs().min(after.abs()) >= MIN_CHORD_COSINE)
-                    .then(|| before / after)
-            })
+            .map(|(pair, tangent)| scale_change([pair[0].1, pair[1].1], *tangent))
             .collect::<Option<Vec<_>>>()?;
         // The base scale belongs to the first stored chord.
         let origin = usize::from(self.extended[0]);
@@ -1292,6 +1298,15 @@ impl PointChart {
             .all(|parameter| parameter.is_finite())
             .then_some(parameters)
     }
+}
+
+/// The change of the scale between the unit `chords` at a point where the curve
+/// runs along `tangent`. `None` when the tangent does not run along both.
+pub(crate) fn scale_change(chords: [Vector3; 2], tangent: Vector3) -> Option<f64> {
+    let tangent = tangent.unit()?;
+    let [before, after] = chords.map(|chord| chord.dot(tangent));
+    (before * after > 0.0 && before.abs().min(after.abs()) >= MIN_CHORD_COSINE)
+        .then(|| before / after)
 }
 
 #[cfg(test)]

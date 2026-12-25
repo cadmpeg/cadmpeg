@@ -32,7 +32,7 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoles3};
 use std::cell::{OnceCell, RefCell};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
 use cadmpeg_ir::geometry::{
@@ -41,7 +41,7 @@ use cadmpeg_ir::geometry::{
     ProceduralSurface, SolvedCurveGeometry, Surface, SurfaceGeometry,
 };
 use cadmpeg_ir::ids::{CurveId, ProceduralCurveId, ProceduralSurfaceId, SurfaceId};
-use cadmpeg_ir::math::{Point2, Point3};
+use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::units::{FinitePoint3, SumSquaresUnitVector3};
 
 use super::super::construction::{surface_has_record, SurfaceRecord};
@@ -49,14 +49,20 @@ use super::super::EmitterProfile;
 use super::declaration::{declare, pointer, value, variable, Descriptor};
 use super::{kind, metres, metres_vec, node, node_with_count, Sink, NULL_REAL};
 use crate::xt::carrier::geometry_work::{GeometryWorkBudget, MAX_POINT_CHART_GEOMETRY_WORK};
-use crate::xt::carrier::intersection::native_parameters::{chart_tangents, PointChart};
+use crate::xt::carrier::intersection::native_parameters::{
+    chart_key, chart_tangents, scale_change, PointChart,
+};
 use crate::xt::carrier::support_uv::{pcurve_holds_null_parameter, serialized_lane_transfers};
 use crate::xt::driver::MISSING_TOLERANCE;
 use crate::xt::emitted::carrier::without_vertices;
+use crate::xt::emitted::replay_solves::CompactInputKey;
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit, WorkBudget};
 use cadmpeg_ir::index::ModelIndex;
 
 const CHART_PARAMETER_RELATIVE_TOLERANCE: f64 = 1.0e-12;
+
+/// Share of a scale by which two chords of one scale may differ.
+const SCALE_SLACK: f64 = 1.0e-6;
 
 const HARD_LIMIT: u8 = b'L';
 
@@ -148,17 +154,30 @@ pub(in crate::xt::encode) struct ChartIndex<'a> {
     /// The charts of each construction that took of that work, with their
     /// steps.
     steps: RefCell<BTreeMap<ProceduralCurveId, Vec<(PointChart, Steps)>>>,
+    found: Option<&'a FoundSteps>,
     /// The parameters at which the edges on each construction end.
     edge_ends: BTreeMap<&'a ProceduralCurveId, Vec<f64>>,
 }
 
 /// The parameter step of each chord of a chart. `None` when the work of the
-/// model ran out before the steps were known.
+/// model ran out before the steps were known, or when they cannot state the
+/// parameters of the chart.
 type Steps = Option<Vec<f64>>;
+
+/// The steps of the charts that one write searched, and the work of each
+/// search, by all that the search reads. The write asks for a chart again when
+/// it emits what it admitted.
+#[derive(Default)]
+pub(in crate::xt::encode) struct FoundSteps(RefCell<HashMap<CompactInputKey, (Vec<f64>, usize)>>);
 
 impl<'a> ChartIndex<'a> {
     pub(in crate::xt::encode) fn new(ir: &'a CadIr) -> Self {
         Self::evaluated_on(ir, ir)
+    }
+
+    pub(in crate::xt::encode) fn sharing(mut self, found: &'a FoundSteps) -> Self {
+        self.found = Some(found);
+        self
     }
 
     /// The index of `ir`, whose supports are written as `evaluated` holds
@@ -204,6 +223,7 @@ impl<'a> ChartIndex<'a> {
             model: OnceCell::new(),
             chart_work: WorkBudget::new(MAX_POINT_CHART_GEOMETRY_WORK),
             steps: RefCell::default(),
+            found: None,
             edge_ends,
         }
     }
@@ -261,7 +281,10 @@ fn stepped_chart(
     let Some((chart, parameters)) = unscaled_chart(index, construction, cache) else {
         return Ok(None);
     };
-    let Some(steps) = unit_steps(index, construction, &chart, context)? else {
+    // A closed chart with a moved start holds two scales.
+    let scales = 1 + usize::from(chart.points.first() == chart.points.last());
+    let Some(steps) = unit_steps(index, construction, (&chart, &parameters, scales), context)?
+    else {
         return Ok(None);
     };
     if let Some(base_scale) = base_scale(&steps, &parameters) {
@@ -275,7 +298,7 @@ fn stepped_chart(
     else {
         return Ok(None);
     };
-    let Some(steps) = unit_steps(index, construction, &chart, context)? else {
+    let Some(steps) = unit_steps(index, construction, (&chart, &parameters, 1), context)? else {
         return Ok(None);
     };
     Ok(base_scale(&steps, &parameters).map(|base_scale| Chart {
@@ -316,11 +339,12 @@ fn stored_start(steps: &[f64], parameters: &[f64]) -> Option<usize> {
 
 /// The parameter step of each chord of `chart` under a unit base scale, as
 /// the reader takes it: by the native rule where the supports give a tangent
-/// at each inner point, else the chord in metres.
+/// at each inner point, else the chord in metres. `None` when neither can state
+/// `parameters` with at most `most` base scales, one after the other.
 fn unit_steps(
     index: &ChartIndex<'_>,
     construction: &ProceduralCurveId,
-    chart: &Chart,
+    (chart, parameters, most): (&Chart, &[f64], usize),
     context: &DecodeContext<'_>,
 ) -> Result<Steps, ResourceLimit> {
     let chords = || {
@@ -349,16 +373,46 @@ fn unit_steps(
                 return Ok(None);
             }
             let budget = GeometryWorkBudget::from_context(context, index.chart_work.remaining());
-            let tangents = chart_tangents(index.model(), [first, second], &points, &budget)?;
+            let shared = index.found.and_then(|found| {
+                let key = chart_key(index.model(), [first, second], &points)?;
+                Some((&found.0, key))
+            });
+            let known = shared.and_then(|(found, key)| found.borrow().get(&key).cloned());
+            let steps = if let Some((steps, work)) = known {
+                budget.charge_by(work);
+                Some(steps)
+            } else {
+                let mut scales = ScaleRuns::new(&chart.points, parameters);
+                let may_hold = scales.chords_hold();
+                let mut stopped = false;
+                let tangents = chart_tangents(
+                    index.model(),
+                    [first, second],
+                    &points,
+                    &budget,
+                    |tangent| {
+                        stopped = !may_hold && scales.after(tangent) > most;
+                        !stopped
+                    },
+                )?;
+                let steps = (!stopped).then(|| {
+                    tangents
+                        .and_then(|tangents| points.unit_steps(&tangents))
+                        .unwrap_or_else(chords)
+                });
+                if let (Some((found, key)), Some(steps), false) =
+                    (shared, &steps, budget.exhausted())
+                {
+                    let work = budget.consumed();
+                    found.borrow_mut().insert(key, (steps.clone(), work));
+                }
+                steps
+            };
             let paid = index.chart_work.consume_child(&budget).is_ok() && !budget.exhausted();
             if !paid {
                 index.chart_work.exhaust();
             }
-            let steps = paid.then(|| {
-                tangents
-                    .and_then(|tangents| points.unit_steps(&tangents))
-                    .unwrap_or_else(chords)
-            });
+            let steps = steps.filter(|_| paid);
             index
                 .steps
                 .borrow_mut()
@@ -369,6 +423,87 @@ fn unit_steps(
         }
     }
     Ok(Some(chords()))
+}
+
+/// The scales that the chords of a chart take from its first point on, as the
+/// search finds its tangents.
+#[derive(Clone)]
+struct ScaleRuns<'a> {
+    points: &'a [Point3],
+    parameters: &'a [f64],
+    /// The scale of the native rule at the last chord seen, and its index.
+    /// `None` once a tangent does not run along the chords beside it.
+    scale: Option<f64>,
+    chord: usize,
+    /// The scales that state each chord since the last change.
+    range: [f64; 2],
+    runs: usize,
+}
+
+impl<'a> ScaleRuns<'a> {
+    fn new(points: &'a [Point3], parameters: &'a [f64]) -> Self {
+        let mut first = Self {
+            points,
+            parameters,
+            scale: Some(1.0),
+            chord: 0,
+            range: [f64::NEG_INFINITY, f64::INFINITY],
+            runs: 1,
+        };
+        first.add(0, 1.0);
+        first
+    }
+
+    /// Whether one scale can state the chart by its chords alone.
+    fn chords_hold(&self) -> bool {
+        let mut chords = self.clone();
+        for (chord, _) in self.points.windows(2).enumerate().skip(1) {
+            chords.add(chord, 1.0);
+        }
+        chords.runs == 1
+    }
+
+    /// The scales up to the chord after the next inner point, whose tangent is
+    /// `tangent`.
+    fn after(&mut self, tangent: Vector3) -> usize {
+        let unit = |at: usize| {
+            let pair = self.points.get(at..at + 2)?;
+            pair[1].vector_from(pair[0]).unit()
+        };
+        self.scale = (self.scale.zip(unit(self.chord)).zip(unit(self.chord + 1))).and_then(
+            |((scale, before), after)| Some(scale * scale_change([before, after], tangent)?),
+        );
+        self.chord += 1;
+        if let Some(scale) = self.scale {
+            self.add(self.chord, scale);
+        }
+        self.runs
+    }
+
+    fn add(&mut self, chord: usize, scale: f64) {
+        let (Some(points), Some(parameters), [first, .., last]) = (
+            self.points.get(chord..chord + 2),
+            self.parameters.get(chord..chord + 2),
+            self.parameters,
+        ) else {
+            return;
+        };
+        let step = points[0].distance(points[1]) / 1000.0 * scale;
+        if step <= 0.0 {
+            return;
+        }
+        let at = (parameters[1] - parameters[0]) / step;
+        let tolerance = CHART_PARAMETER_RELATIVE_TOLERANCE * (last - first).abs().max(1.0);
+        let slack = 4.0 * tolerance / step + SCALE_SLACK * at.abs();
+        let own = [at - slack, at + slack];
+        let shared = [self.range[0].max(own[0]), self.range[1].min(own[1])];
+        if shared[0] <= shared[1] {
+            self.range = shared;
+        } else {
+            self.range = own;
+            self.runs += 1;
+        }
+    }
 }
 
 /// The chart that [`chart`] states with a unit base scale, and the cache knot

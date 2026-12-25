@@ -20,7 +20,9 @@ use cadmpeg_ir::geometry::{
 use cadmpeg_ir::ids::{ProceduralCurveId, ProceduralSurfaceId, SurfaceId};
 
 use super::super::construction::SurfaceRecord;
-use super::super::transmit::intersection::{chart, holds_chart, written_blend, ChartIndex};
+use super::super::transmit::intersection::{
+    chart, holds_chart, written_blend, ChartIndex, FoundSteps,
+};
 
 /// `ir` with a cacheless copy of each cached blend that a chart needs, and
 /// with that copy as the support of the chart. A chart that the reader finds
@@ -29,7 +31,10 @@ use super::super::transmit::intersection::{chart, holds_chart, written_blend, Ch
 /// # Errors
 ///
 /// Returns [`ResourceLimit`] when a support evaluation refuses to continue.
-pub(super) fn with_ball_supports(ir: Cow<'_, CadIr>) -> Result<Cow<'_, CadIr>, ResourceLimit> {
+pub(super) fn with_ball_supports<'a>(
+    ir: Cow<'a, CadIr>,
+    found: &FoundSteps,
+) -> Result<Cow<'a, CadIr>, ResourceLimit> {
     let refused = {
         let mut balls = Balls::new(&ir);
         let on_balls: BTreeSet<_> = ir
@@ -44,13 +49,13 @@ pub(super) fn with_ball_supports(ir: Cow<'_, CadIr>) -> Result<Cow<'_, CadIr>, R
         if on_balls.is_empty() {
             return Ok(ir);
         }
-        let charted = charts(&ir, &on_balls)?;
+        let charted = charts(&ir, &on_balls, found)?;
         &on_balls - &charted
     };
     if refused.is_empty() {
         return Ok(ir);
     }
-    let kept = charts(&on_copies(&ir, &refused), &refused)?;
+    let kept = charts(&on_copies(&ir, &refused), &refused, found)?;
     if kept.is_empty() {
         return Ok(ir);
     }
@@ -76,6 +81,7 @@ fn supports(definition: &ProceduralCurveDefinition) -> impl Iterator<Item = &Sur
 fn charts(
     ir: &CadIr,
     asked: &BTreeSet<ProceduralCurveId>,
+    steps: &FoundSteps,
 ) -> Result<BTreeSet<ProceduralCurveId>, ResourceLimit> {
     let mut evaluated = ir.clone();
     for surface in &mut evaluated.geometry.surfaces {
@@ -86,7 +92,7 @@ fn charts(
             surface.geometry = SurfaceGeometry::Solved(cache.clone());
         }
     }
-    let index = ChartIndex::evaluated_on(ir, &evaluated);
+    let index = ChartIndex::evaluated_on(ir, &evaluated).sharing(steps);
     let arena = DecodeArena::new();
     let context = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
     let mut found = BTreeSet::new();

@@ -46,6 +46,7 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy, ResourceLimit};
+use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::write::solved_form_pcurves::with_redrawn_pcurves;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
@@ -66,8 +67,12 @@ use cadmpeg_ir::topology::{Coedge, Edge, EdgeCarrier, PcurveUse};
 
 use super::construction::{curve_has_record, surface_has_record, CarrierId, NamedCarriers};
 use super::describe;
-use super::transmit::intersection::{chart, written_surface, ChartIndex};
-use super::transmit::{restated_sweep_length, FinInterval, FinIntervals};
+use super::parts::PartStructure;
+use super::profile::EmitterProfile;
+use super::transmit::intersection::{chart, written_surface, ChartIndex, FoundSteps};
+use super::transmit::{
+    restated_sweep_length, write_stream, FinInterval, FinIntervals, TRANSMIT_DESCRIPTION,
+};
 use crate::xt::carrier::geometry_work::{
     model_geometry_work_limit, GeometryWorkBudget, MAX_ADAPTIVE_GEOMETRY_WORK,
     MAX_FIN_PCURVE_CHECK_GEOMETRY_WORK,
@@ -189,6 +194,24 @@ pub struct WritableModel<'a> {
     /// by its vertices, so the reader reads the interval between the points
     /// of the control polyline nearest the vertices.
     pub vertex_intervals: Vec<String>,
+    found: FoundSteps,
+}
+
+impl WritableModel<'_> {
+    /// Write the transmit stream of the model as
+    /// [`write_transmit_stream_with_parts`](super::write_transmit_stream_with_parts)
+    /// does, without a second search of the charts that the model keeps.
+    ///
+    /// # Errors
+    ///
+    /// Returns the errors of that function.
+    pub fn transmit_stream(
+        &self,
+        profile: &EmitterProfile<'_>,
+        parts: &PartStructure,
+    ) -> Result<Vec<u8>, CodecError> {
+        write_stream(&self.ir, profile, parts, TRANSMIT_DESCRIPTION, &self.found)
+    }
 }
 
 /// Return `ir` with placed carriers applied to their bases, procedural
@@ -205,8 +228,9 @@ pub fn writable_model(ir: &CadIr) -> Result<WritableModel<'_>, ResourceLimit> {
     let source = ir;
     let (ir, undrawn) = with_redrawn_pcurves(EvaluationAdmission::Standard, Cow::Borrowed(source))?;
     let (ir, degenerate_edge_curves) = without_degenerate_edge_curves(ir);
-    let ir = ball_supports::with_ball_supports(ir)?;
-    let (ir, mut reduced, dropped_edge_intervals) = reduced_model_of(ir)?;
+    let found = FoundSteps::default();
+    let ir = ball_supports::with_ball_supports(ir, &found)?;
+    let (ir, mut reduced, dropped_edge_intervals) = reduced_model_of(ir, &found)?;
     let rewrite = without_opaque_carriers(ir);
     let (ir, opaque, derived) = (rewrite.ir, rewrite.omission, rewrite.derived);
     reduced.extend(rewrite.reduced);
@@ -240,6 +264,7 @@ pub fn writable_model(ir: &CadIr) -> Result<WritableModel<'_>, ResourceLimit> {
         restated_offset_extensions,
         opaque,
         vertex_intervals,
+        found,
     })
 }
 
@@ -744,11 +769,14 @@ fn without_polar_pcurve_uses(ir: Cow<'_, CadIr>) -> (Cow<'_, CadIr>, Vec<PcurveU
     (Cow::Owned(owned), omitted)
 }
 
-fn reduced_model_of(ir: Cow<'_, CadIr>) -> Result<Reduction<'_>, ResourceLimit> {
+fn reduced_model_of<'a>(
+    ir: Cow<'a, CadIr>,
+    found: &FoundSteps,
+) -> Result<Reduction<'a>, ResourceLimit> {
     match ir {
-        Cow::Borrowed(ir) => reduced_model(ir),
+        Cow::Borrowed(ir) => reduced_model(ir, found),
         Cow::Owned(owned) => {
-            let (reduced_ir, reduced, dropped) = reduced_model(&owned)?;
+            let (reduced_ir, reduced, dropped) = reduced_model(&owned, found)?;
             let reduced_ir = match reduced_ir {
                 Cow::Owned(reduced_ir) => reduced_ir,
                 Cow::Borrowed(_) => owned,
@@ -762,7 +790,7 @@ type Reduction<'a> = (Cow<'a, CadIr>, Vec<ReducedProcedural>, Vec<String>);
 
 type ReducedCurve = (usize, SolvedCurveGeometry, Option<String>, Vec<String>);
 
-fn reduced_model(ir: &CadIr) -> Result<Reduction<'_>, ResourceLimit> {
+fn reduced_model<'a>(ir: &'a CadIr, found: &FoundSteps) -> Result<Reduction<'a>, ResourceLimit> {
     let surfaces: Vec<(usize, SolvedSurfaceGeometry, Option<String>)> = ir
         .geometry
         .surfaces
@@ -805,7 +833,7 @@ fn reduced_model(ir: &CadIr) -> Result<Reduction<'_>, ResourceLimit> {
     }
     // The reader evaluates the written supports.
     let evaluated = owned.clone();
-    let chart_index = ChartIndex::evaluated_on(ir, &evaluated);
+    let chart_index = ChartIndex::evaluated_on(ir, &evaluated).sharing(found);
     let mut intervals = EdgeIntervals::new(ir);
     let arena = DecodeArena::new();
     let context = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
