@@ -8,6 +8,7 @@ use cadmpeg_ir::design::construction::{
 };
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::options::{BodyForm, Boolean, BooleanOp, SolidOutput, Targets};
+use cadmpeg_ir::design::selection::Picked;
 use cadmpeg_ir::units::UnitVector3;
 use cadmpeg_ir::units::{FinitePoint3, NonzeroVector3};
 
@@ -48,7 +49,7 @@ pub(super) fn axis(
 pub(super) fn datum_plane(id: &FeatureId) -> Projected<Construction<kinds::Plane>> {
     Ok(Construction {
         inputs: vec![ConstructionInput::coincident(selections::selection(vec![
-            selections::picked(cadmpeg_ir::design::selection::PickTarget::Datum {
+            Picked::new(cadmpeg_ir::design::selection::PickTarget::Datum {
                 feature: id.clone(),
                 part: None,
             }),

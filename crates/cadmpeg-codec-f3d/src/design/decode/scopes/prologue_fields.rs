@@ -3,8 +3,8 @@
 
 use cadmpeg_core::decode::{u64_from_index, View};
 
-use super::shared_frames::{extrude_operation_at, marked_record_reference};
-use crate::bytes::f64s_at;
+use super::shared_frames::{extrude_operation_at, MARKED_REFERENCE_LEN};
+use crate::bytes::{f64s_at, local_reference_target, TYPED_LOCAL_REFERENCE_LEN};
 use crate::layout::current_extrude_operation_fields as operation_fields;
 use crate::records::feature::extrude::{
     DesignExtrudeExtent, DesignExtrudeOperation, DesignExtrudePrologue, DesignExtrudeStart,
@@ -50,47 +50,57 @@ pub(super) fn zeros_in(bytes: &[u8], range: std::ops::Range<usize>) -> bool {
         .is_some_and(|run| run.iter().all(|byte| *byte == 0))
 }
 
-/// Walk the seven nullable reference slots at `at`. Each slot is present as
-/// `presence` states, and each present slot names one of `members`. Returns the
-/// offset that follows the last slot.
+/// The targets of the seven nullable reference slots at `at`, whose references
+/// have the plain or the `typed` spelling, and the offset that follows the last
+/// slot.
+pub(super) fn nullable_slots(
+    bytes: &[u8],
+    at: usize,
+    typed: bool,
+) -> Option<([Option<u32>; 7], usize)> {
+    let width = if typed {
+        TYPED_LOCAL_REFERENCE_LEN
+    } else {
+        MARKED_REFERENCE_LEN
+    };
+    let mut cursor = at;
+    let mut slots = [None; 7];
+    for slot in &mut slots {
+        if flag_byte_at(bytes, cursor)? {
+            *slot = Some(local_reference_target(bytes, cursor, typed)?);
+            cursor = cursor.checked_add(width)?;
+        } else {
+            cursor = cursor.checked_add(1)?;
+        }
+    }
+    Some((slots, cursor))
+}
+
+/// The offset that follows the seven plain nullable reference slots at `at`,
+/// when each slot is present as `presence` states and each present slot names
+/// one of `members`.
 pub(super) fn reference_slots_end(
     bytes: &[u8],
     at: usize,
     presence: [bool; 7],
     members: &[u32],
 ) -> Option<usize> {
-    let mut cursor = at;
-    for expected_present in presence {
-        if flag_byte_at(bytes, cursor)? != expected_present {
-            return None;
-        }
-        if expected_present {
-            if !members.contains(&marked_record_reference(bytes, cursor)?) {
-                return None;
-            }
-            cursor = cursor.checked_add(11)?;
-        } else {
-            cursor = cursor.checked_add(1)?;
-        }
-    }
-    Some(cursor)
+    let (slots, end) = nullable_slots(bytes, at, false)?;
+    (slots.map(|slot| slot.is_some()) == presence && all_members(&slots, members)).then_some(end)
 }
 
-/// Walk the seven nullable reference slots at `at`, each of which is absent or
-/// names one of `members`. Returns the offset that follows the last slot.
+/// The offset that follows the seven plain nullable reference slots at `at`,
+/// when each present slot names one of `members`.
 pub(super) fn member_slots_end(bytes: &[u8], at: usize, members: &[u32]) -> Option<usize> {
-    let mut cursor = at;
-    for _ in 0..7 {
-        if flag_byte_at(bytes, cursor)? {
-            if !members.contains(&marked_record_reference(bytes, cursor)?) {
-                return None;
-            }
-            cursor = cursor.checked_add(11)?;
-        } else {
-            cursor = cursor.checked_add(1)?;
-        }
-    }
-    Some(cursor)
+    let (slots, end) = nullable_slots(bytes, at, false)?;
+    all_members(&slots, members).then_some(end)
+}
+
+fn all_members(slots: &[Option<u32>], members: &[u32]) -> bool {
+    slots
+        .iter()
+        .flatten()
+        .all(|target| members.contains(target))
 }
 
 /// The operation fields of one prologue. Each field has a fixed distance from

@@ -1349,7 +1349,8 @@ motion composed before the placement of copy 0:
   four at -360 at 0, -120, -240, and -360, and four at 180 at 0, 60, 120, and 180.
 
 An array is a `ComponentPattern` only where these motions give the stored placement of each copy, in
-order, within 1e-9 in each rotation entry and 1e-7 mm in each position. Copy 0 is the seed. It is an occurrence of the
+order: the positions stand within 1e-7 mm of each other, and the image of each axis within 1e-9.
+Copy 0 is the seed. It is an occurrence of the
 definition of the array that no feature creates, as `Base` stays an object of its own. The other
 copies are the instances, and the feature names the definition of the array as its `component`, so
 that the layout is in the frame of the copies. Each ortho direction with more than one copy, or with

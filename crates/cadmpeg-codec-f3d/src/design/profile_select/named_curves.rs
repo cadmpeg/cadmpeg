@@ -6,6 +6,7 @@ use super::{
     SketchProfileResolution,
 };
 use crate::design::sketch_curves::{CurveName, SketchCurveIndex};
+use crate::records::sketch_placement::DesignSketchPlacement;
 use crate::records::topology::construction::DesignConstructionOperandGroup;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 
@@ -24,13 +25,11 @@ pub(crate) fn named_curves(
     let Some(operand) = group.sketch_profile.as_ref() else {
         return entity_selection_curves(group, stream, resolution);
     };
-    let mut placements = resolution.placements.iter().filter(|placement| {
-        native_stream(&placement.id) == Some(stream) && placement.entity_id == operand.entity_id
-    });
-    let id = crate::record_ids::neutral_sketch_id(placements.next()?);
-    if placements.next().is_some() {
-        return None;
-    }
+    let id = crate::record_ids::neutral_sketch_id(DesignSketchPlacement::sole_of_sketch(
+        resolution.placements,
+        stream,
+        &operand.entity_id,
+    )?);
     let sketch = resolution.sketches.iter().find(|sketch| sketch.id == id)?;
     let owner = u32::try_from(operand.entity_id.suffix()).ok()?;
     let curves = operand
@@ -77,14 +76,11 @@ fn entity_selection_curves(
     if names.iter().any(|name| name.owner != owner) {
         return None;
     }
-    let mut placements = resolution.placements.iter().filter(|placement| {
-        native_stream(&placement.id) == Some(stream)
-            && placement.entity_id.suffix() == u64::from(owner)
-    });
-    let id = crate::record_ids::neutral_sketch_id(placements.next()?);
-    if placements.next().is_some() {
-        return None;
-    }
+    let id = crate::record_ids::neutral_sketch_id(DesignSketchPlacement::sole_of_suffix(
+        resolution.placements,
+        stream,
+        owner.into(),
+    )?);
     let index = SketchCurveIndex::new(resolution.curve_identities);
     let curves = resolution
         .curve_identities

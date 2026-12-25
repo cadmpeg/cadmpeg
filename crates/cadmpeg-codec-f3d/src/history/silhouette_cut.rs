@@ -9,8 +9,10 @@ use crate::records::feature::scope::{
     DesignParameterScope, DesignScopePayload, DesignScopePayloadMut,
 };
 use crate::records::topology::body_recipe::AsmHistoricalEntityKind;
+use cadmpeg_ir::geometry::parallel;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::FiniteReal;
+use cadmpeg_ir::units::UnitVector3;
 use std::collections::{BTreeSet, HashMap};
 
 /// Largest distance, in millimetres, between the planes of the new faces.
@@ -102,16 +104,17 @@ fn is_planar_cut(
     let Some([first, others @ ..]) = planes.as_deref() else {
         return false;
     };
-    let Some(normal) = first.normal.unit() else {
+    let Some(normal) = UnitVector3::normalized(first.normal) else {
         return false;
     };
+    let plane = (first.origin, normal);
     others.iter().all(|other| {
-        other
-            .normal
-            .unit()
-            .is_some_and(|along| along.cross(normal).norm() <= EPS_SILHOUETTE_CUT_SINE)
-            && other.origin.vector_from(first.origin).dot(normal).abs() <= EPS_SILHOUETTE_CUT_MM
-    }) && holds_outline(after, &caps, first.origin, normal, direction)
+        UnitVector3::normalized(other.normal)
+            .and_then(|along| {
+                parallel::planes(plane, (other.origin, along), EPS_SILHOUETTE_CUT_SINE)
+            })
+            .is_some_and(|(_, apart)| apart.abs() <= EPS_SILHOUETTE_CUT_MM)
+    }) && holds_outline(after, &caps, plane, direction)
 }
 
 /// Whether the plane of the faces `caps` holds the outline along `direction` of
@@ -120,8 +123,7 @@ fn is_planar_cut(
 fn holds_outline(
     topology: &AsmHistoricalTopology,
     caps: &BTreeSet<i64>,
-    origin: Point3,
-    normal: Vector3,
+    plane: (Point3, UnitVector3),
     direction: Vector3,
 ) -> bool {
     let loop_faces = topology
@@ -160,9 +162,8 @@ fn holds_outline(
         match outline(&sample.surface, direction) {
             Outline::Everywhere | Outline::Nowhere => {}
             Outline::Plane { through, along }
-                if along.cross(normal).norm() <= EPS_SILHOUETTE_OUTLINE_SINE
-                    && through.vector_from(origin).dot(normal).abs()
-                        <= EPS_SILHOUETTE_OUTLINE_MM =>
+                if parallel::planes(plane, (through, along), EPS_SILHOUETTE_OUTLINE_SINE)
+                    .is_some_and(|(_, apart)| apart.abs() <= EPS_SILHOUETTE_OUTLINE_MM) =>
             {
                 fixed = true;
             }
@@ -180,7 +181,7 @@ enum Outline {
     /// At no point.
     Nowhere,
     /// On one plane, given by a point and its unit normal.
-    Plane { through: Point3, along: Vector3 },
+    Plane { through: Point3, along: UnitVector3 },
     /// On curves that are not read as one plane.
     Unread,
 }
@@ -230,8 +231,7 @@ fn outline(surface: &HistoricalFaceSurface, direction: Vector3) -> Outline {
         }
         HistoricalFaceSurface::Cone(_) | HistoricalFaceSurface::Nurbs(_) => return Outline::Unread,
     };
-    along
-        .unit()
+    UnitVector3::normalized(along)
         .map_or(Outline::Unread, |along| Outline::Plane { through, along })
 }
 

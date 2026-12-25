@@ -12,11 +12,10 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::{Arc, OnceLock};
 
-use crate::history_records::fast_map::FastMap;
+use crate::history_records::fast_map::{FastMap, FastSet};
 use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::CodecError;
 
-type FastSet<T> = HashSet<T, cadmpeg_ir::index::FastBuildHasher>;
 use cadmpeg_ir::design::anchored::AnchoredStates;
 use cadmpeg_ir::design::construction::{Construction, ConstructionKind, InputReference};
 use cadmpeg_ir::design::container::Container;
@@ -49,7 +48,7 @@ use cadmpeg_ir::design::selection::{
 };
 use cadmpeg_ir::document::{CadIr, Topology};
 use cadmpeg_ir::geometry::{
-    InlineCurve, InlineSurface, SolvedCurveGeometry, SolvedSurfaceGeometry,
+    parallel, InlineCurve, InlineSurface, SolvedCurveGeometry, SolvedSurfaceGeometry,
 };
 use cadmpeg_ir::ids::{
     BodyId, CoedgeId, CurveId, EdgeId, FaceId, LoopId, PointId, ProductDefinitionId, SurfaceId,
@@ -73,6 +72,7 @@ use crate::records::topology::construction::{
     DesignConstructionOperandGroup, DesignGroupEntity, DesignMemberEvidence,
     DesignUnresolvedMember, DesignUnresolvedMemberReason,
 };
+use cadmpeg_core::collections::insert_consistent;
 use cadmpeg_core::decode::unique_index;
 
 mod body_identity;
@@ -1554,14 +1554,7 @@ impl<'a> OperandSlots<'a> {
                     .into_iter()
                     .map(|(slot, face)| (slot, body_brep_source(face)))
                     .collect::<Vec<_>>();
-                datum_face_candidates
-                    .entry(key)
-                    .and_modify(|held| {
-                        if held.as_ref() != Some(&named) {
-                            *held = None;
-                        }
-                    })
-                    .or_insert(Some(named));
+                insert_consistent(&mut datum_face_candidates, key, named);
             }
         }
 
@@ -1663,14 +1656,7 @@ impl<'a> OperandSlots<'a> {
                     DesignGroupEntity::Edge => &mut group_edges,
                 };
                 let candidate = (vec![slot], selected.inferred);
-                target
-                    .entry(key)
-                    .and_modify(|held| {
-                        if held.as_ref() != Some(&candidate) {
-                            *held = None;
-                        }
-                    })
-                    .or_insert(Some(candidate));
+                insert_consistent(target, key, candidate);
             }
         }
 
@@ -2908,15 +2894,15 @@ impl<'a> TopoIndex<'a> {
     fn face_oriented_plane(
         &self,
         face: &FaceId,
-    ) -> Option<(cadmpeg_ir::math::Point3, cadmpeg_ir::math::Vector3)> {
+    ) -> Option<(cadmpeg_ir::math::Point3, cadmpeg_ir::units::UnitVector3)> {
         let (InlineSurface::Plane(plane), sense) = self.face_surface(face)? else {
             return None;
         };
-        let normal = cadmpeg_ir::math::Vector3::from(*plane.frame().axis());
+        let normal = *plane.frame().axis();
         let outward = if sense == Sense::Forward {
             normal
         } else {
-            cadmpeg_ir::math::Vector3::new(-normal.x, -normal.y, -normal.z)
+            normal.reversed()
         };
         Some((plane.origin().get(), outward))
     }
@@ -5236,7 +5222,6 @@ impl FeatureWalker<'_, '_> {
         };
         use cadmpeg_ir::design::dimension::Dimension;
         use cadmpeg_ir::math::portable::Portable;
-        use cadmpeg_ir::math::Vector3;
 
         if plane.resolved.is_none() || plane.inputs.len() != 1 {
             return false;
@@ -5278,8 +5263,10 @@ impl FeatureWalker<'_, '_> {
             return false;
         };
 
-        let expected_origin = expected_parent.origin().get();
-        let expected_normal = Vector3::from(*expected_parent.frame().axis());
+        let expected = (
+            expected_parent.origin().get(),
+            *expected_parent.frame().axis(),
+        );
         let sin_angular = self.angular_tolerance.portable_sin();
         let stored = self.states.of_feature(self.feature).anchored(&picks.at);
         let matched_entity = if stored.is_empty() {
@@ -5287,18 +5274,13 @@ impl FeatureWalker<'_, '_> {
         } else {
             let faces = self.datum_recipe_faces(&stored, record);
             let mut parents = faces.into_iter().flatten().filter(|face| {
-                self.states.topo.face_oriented_plane(face).is_some_and(
-                    |(face_origin, face_normal)| {
-                        let delta = Vector3::new(
-                            expected_origin.x - face_origin.x,
-                            expected_origin.y - face_origin.y,
-                            expected_origin.z - face_origin.z,
-                        );
-                        face_normal.dot(expected_normal) > 0.0
-                            && face_normal.cross(expected_normal).norm() <= sin_angular
-                            && delta.dot(face_normal).abs() <= self.linear_tolerance
-                    },
-                )
+                self.states
+                    .topo
+                    .face_oriented_plane(face)
+                    .and_then(|plane| parallel::planes(plane, expected, sin_angular))
+                    .is_some_and(|(sense, distance)| {
+                        sense == Sense::Forward && distance.abs() <= self.linear_tolerance
+                    })
             });
             parents
                 .next()

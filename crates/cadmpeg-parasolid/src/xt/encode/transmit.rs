@@ -25,10 +25,14 @@ use crate::records::node_type as kind;
 use crate::xt::carrier::geometry_work::{
     model_geometry_work_limit, GeometryWorkBudget, MAX_ADAPTIVE_GEOMETRY_WORK,
 };
-use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy};
+use crate::xt::emitted::carrier::LINEAR_RESOLUTION_MM;
+use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy, ResourceLimit};
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::codec::write::use_intervals::UseIntervals;
 use cadmpeg_ir::display::DisplayIndex;
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::eval::admission::EvaluationAdmission;
+use cadmpeg_ir::eval::finite_or_refusal;
 use cadmpeg_ir::geometry::nurbs::arc::RationalArc;
 use cadmpeg_ir::geometry::nurbs::solved::SplineFormError;
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry, PcurveNurbs, PcurveNurbsPoles};
@@ -43,9 +47,10 @@ use cadmpeg_ir::ids::{
     BodyId, CoedgeId, CurveId, EdgeId, FaceId, LoopId, PcurveId, PointId, ProceduralSurfaceId,
     RegionId, ShellId, SurfaceId, VertexId,
 };
-use cadmpeg_ir::index::ModelIndex;
-use cadmpeg_ir::math::Point2;
+use cadmpeg_ir::index::{ModelIndex, StandardIndex};
+use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::topology::{BodyKind, Color, Face, LoopBoundary, PcurveUse, Sense};
+use cadmpeg_ir::units::FinitePoint3;
 
 /// The transmit description of a partition body.
 const TRANSMIT_DESCRIPTION: &str = ": TRANSMIT FILE (partition)";
@@ -171,9 +176,9 @@ enum CurvePlan {
     SurfaceCurve {
         surface: SurfaceId,
         basis: PcurveCarrier,
-        /// The `SP_CURVE` identity and the interval of a `TRIMMED_CURVE` that
+        /// The `SP_CURVE` identity and the ends of a `TRIMMED_CURVE` that
         /// states a construction range inside the B-spline domain.
-        trim: Option<(u32, [f64; 2])>,
+        trim: Option<(u32, TrimEnds)>,
     },
 }
 
@@ -257,12 +262,104 @@ struct SurfaceCurvePlan {
     tolerance: f64,
 }
 
-/// One trimmed-curve record that states the coedge interval on a basis curve.
-#[derive(Clone)]
+/// One trimmed-curve record that states an edge or coedge interval on a basis
+/// curve.
 struct TrimmedCurvePlan {
     xmt: u32,
     basis: u32,
-    endpoints: [f64; 2],
+    ends: TrimEnds,
+}
+
+/// The ends of a `TRIMMED_CURVE`: the basis parameters in native units and the
+/// points of the basis there in metres.
+#[derive(Clone, Copy)]
+struct TrimEnds {
+    parameters: [f64; 2],
+    points: [[f64; 3]; 2],
+}
+
+impl TrimEnds {
+    /// The ends at `parameters`, whose basis has the points `points`. An end
+    /// where the basis has no point takes the vertex that it reaches.
+    fn new(
+        parameters: [f64; 2],
+        points: [Option<Point3>; 2],
+        vertices: Option<[Point3; 2]>,
+        profile: &EmitterProfile<'_>,
+    ) -> Self {
+        let [start, end] = points;
+        let [from, to] = vertices.map_or([None; 2], |ends| ends.map(Some));
+        Self {
+            parameters,
+            points: [start.or(from), end.or(to)]
+                .map(|point| point.map_or([0.0; 3], |point| metres_vec(point, profile))),
+        }
+    }
+}
+
+/// The points of the solved form of `curve` at `parameters`.
+fn curve_points(
+    curve: Option<&cadmpeg_ir::geometry::Curve>,
+    parameters: [f64; 2],
+) -> Result<[Option<Point3>; 2], ResourceLimit> {
+    let mut points = [None; 2];
+    if let Some(curve) = curve {
+        for (point, parameter) in points.iter_mut().zip(parameters) {
+            *point = finite_or_refusal(cadmpeg_ir::eval::decode::curve_point(
+                EvaluationAdmission::Standard,
+                &curve.geometry,
+                parameter,
+            ))?
+            .map(FinitePoint3::get);
+        }
+    }
+    Ok(points)
+}
+
+/// The points of `surface` under `pcurve` at `parameters`.
+fn pcurve_points(
+    index: &ModelIndex<'_>,
+    surface: &SurfaceGeometry,
+    pcurve: &PcurveGeometry,
+    parameters: [f64; 2],
+) -> Result<[Option<Point3>; 2], ResourceLimit> {
+    let mut points = [None; 2];
+    for (point, parameter) in points.iter_mut().zip(parameters) {
+        let admission = EvaluationAdmission::Standard;
+        let uv = cadmpeg_ir::eval::decode::pcurve_uv(admission, pcurve, parameter);
+        let Some(uv) = finite_or_refusal(uv)? else {
+            continue;
+        };
+        let uv = uv.get();
+        *point = finite_or_refusal(cadmpeg_ir::eval::model_surface_point(
+            admission, index, surface, uv.u, uv.v,
+        ))?
+        .map(FinitePoint3::get);
+    }
+    Ok(points)
+}
+
+/// The positions of the start and end vertices of `edge`.
+fn edge_positions(
+    index: &ModelIndex<'_>,
+    edge: &cadmpeg_ir::topology::Edge,
+) -> Option<[Point3; 2]> {
+    let ends = edge.ends.as_ref()?;
+    let position = |vertex: &VertexId| Some(index.vertex_position(vertex.as_str())?.0);
+    Some([position(&ends.start)?, position(&ends.end)?])
+}
+
+/// The positions of the vertices at the start and end of the FIN of `coedge`.
+fn fin_positions(
+    index: &ModelIndex<'_>,
+    coedge: &cadmpeg_ir::topology::Coedge,
+) -> Option<[Point3; 2]> {
+    let edge = index.edges(coedge.edge.as_str(), StandardIndex)?;
+    let [start, end] = edge_positions(index, edge)?;
+    Some(match coedge.sense {
+        Sense::Forward => [start, end],
+        Sense::Reversed => [end, start],
+    })
 }
 
 /// The lists one record needs from the written model.
@@ -277,8 +374,8 @@ struct Sources<'a> {
     trimmed_curves: Vec<TrimmedCurvePlan>,
     /// The trimmed record that states the interval of a bounded edge.
     edge_trims: BTreeMap<EdgeId, TrimmedCurvePlan>,
-    coedge_pcurves: BTreeMap<CoedgeId, u32>,
-    coedge_use_curves: BTreeMap<CoedgeId, UseCurvePlan>,
+    /// The curve record that the FIN of a coedge names.
+    fin_curves: BTreeMap<CoedgeId, u32>,
     profile: &'a EmitterProfile<'a>,
     parts: &'a PartStructure,
     parts_indices: assembly::PartIndices,
@@ -358,14 +455,6 @@ impl<'a> Owners<'a> {
                 .collect(),
         }
     }
-}
-
-/// One coedge-local 3D curve and the trimmed record that states it.
-#[derive(Clone, Copy)]
-struct UseCurvePlan {
-    trimmed: u32,
-    curve: u32,
-    parameters: [f64; 2],
 }
 
 impl Sources<'_> {
@@ -591,8 +680,7 @@ fn write_stream(
         surface_curves: Vec::new(),
         trimmed_curves: Vec::new(),
         edge_trims: BTreeMap::new(),
-        coedge_pcurves: BTreeMap::new(),
-        coedge_use_curves: BTreeMap::new(),
+        fin_curves: BTreeMap::new(),
         profile,
         parts,
         parts_indices: assembly::PartIndices::default(),
@@ -816,7 +904,7 @@ fn allocate_indices(sources: &mut Sources<'_>) -> Result<(), CodecError> {
     }
     let chart_index = intersection::ChartIndex::new(sources.ir);
     let ir = sources.ir;
-    let lane_index = std::cell::OnceCell::new();
+    let index = ModelIndex::new_model_only(ir);
     let arena = DecodeArena::new();
     let context = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
     let lane_budget = GeometryWorkBudget::from_context(
@@ -864,11 +952,9 @@ fn allocate_indices(sources: &mut Sources<'_>) -> Result<(), CodecError> {
                 })?;
                 let chart_xmt = sources.take()?;
                 let limits = [sources.take()?, sources.take()?];
-                let lanes = chart.transferred_lanes(
-                    lane_index.get_or_init(|| ModelIndex::new_model_only(ir)),
-                    &lane_budget,
-                    |surface| !unattached.contains(&(&curve.id, surface)),
-                )?;
+                let lanes = chart.transferred_lanes(&index, &lane_budget, |surface| {
+                    !unattached.contains(&(&curve.id, surface))
+                })?;
                 let data = match support_lane_values(sources, &chart, lanes) {
                     Some(values) => Some(intersection::SupportData::new(sources.take()?, values)),
                     None => None,
@@ -881,7 +967,7 @@ fn allocate_indices(sources: &mut Sources<'_>) -> Result<(), CodecError> {
                 })
             }
             geometry => {
-                if let Some(plan) = surface_curve_plan(sources, geometry)? {
+                if let Some(plan) = surface_curve_plan(sources, &index, geometry)? {
                     plan
                 } else {
                     return Err(CodecError::NotImplemented(format!(
@@ -900,8 +986,8 @@ fn allocate_indices(sources: &mut Sources<'_>) -> Result<(), CodecError> {
         )?;
         sources.curve_plans.insert(curve.id.clone(), plan);
     }
-    allocate_pcurves(sources)?;
-    allocate_edge_trims(sources)?;
+    allocate_pcurves(sources, &index)?;
+    allocate_edge_trims(sources, &index)?;
     let display = DisplayIndex::of(sources.ir);
     for face in &sources.ir.geometry.faces {
         let Some(color) = display.stated(&face.id).and_then(|look| look.color) else {
@@ -1055,7 +1141,7 @@ impl FinInterval {
 /// The pcurves of a model and the intervals of their FIN uses.
 pub(super) struct FinIntervals<'a> {
     pcurves: BTreeMap<&'a PcurveId, &'a Pcurve>,
-    extent_model: pcurve_extent::ExtentModel<'a>,
+    uses: UseIntervals<'a, 'static, 'static>,
 }
 
 impl<'a> FinIntervals<'a> {
@@ -1067,7 +1153,9 @@ impl<'a> FinIntervals<'a> {
                 .iter()
                 .map(|pcurve| (&pcurve.id, pcurve))
                 .collect(),
-            extent_model: pcurve_extent::ExtentModel::new(ir),
+            // The reader attaches a pcurve whose ends evaluate to the vertices
+            // within the resolution of the modeller.
+            uses: UseIntervals::new(ir, EvaluationAdmission::Standard, LINEAR_RESOLUTION_MM),
         }
     }
 
@@ -1085,7 +1173,7 @@ impl<'a> FinIntervals<'a> {
         &self,
         coedge: &cadmpeg_ir::topology::Coedge,
         use_: &PcurveUse,
-    ) -> Result<FinInterval, cadmpeg_core::decode::ResourceLimit> {
+    ) -> Result<FinInterval, ResourceLimit> {
         let pcurve = self.pcurve(use_);
         if let Some(interval) = use_interval(use_, pcurve) {
             return Ok(FinInterval::Stated(interval));
@@ -1097,7 +1185,7 @@ impl<'a> FinIntervals<'a> {
             return Ok(FinInterval::Domain);
         }
         Ok(self
-            .extent_model
+            .uses
             .use_interval(coedge, pcurve)?
             .map_or(FinInterval::Unreached, FinInterval::Derived))
     }
@@ -1115,24 +1203,22 @@ impl<'a> FinIntervals<'a> {
         use_: &PcurveUse,
         pcurve: &Pcurve,
         interval: [f64; 2],
-    ) -> Result<[f64; 2], cadmpeg_core::decode::ResourceLimit> {
+    ) -> Result<[f64; 2], ResourceLimit> {
         if use_.parameter_range.is_some() {
             return Ok(interval);
         }
         let [first, second] = interval;
         let [low, high] = [first.min(second), first.max(second)];
-        Ok(
-            match self.extent_model.use_sense(coedge, pcurve, [low, high])? {
-                Some(Sense::Forward) => [low, high],
-                Some(Sense::Reversed) => [high, low],
-                None => interval,
-            },
-        )
+        Ok(match self.uses.use_sense(coedge, pcurve, [low, high])? {
+            Some(Sense::Forward) => [low, high],
+            Some(Sense::Reversed) => [high, low],
+            None => interval,
+        })
     }
 }
 
 /// Allocate the parameter-space curve records and their surface-curve bindings.
-fn allocate_pcurves(sources: &mut Sources<'_>) -> Result<(), CodecError> {
+fn allocate_pcurves(sources: &mut Sources<'_>, index: &ModelIndex<'_>) -> Result<(), CodecError> {
     let fin_intervals = FinIntervals::new(sources.ir);
     let surfaces: BTreeMap<&SurfaceId, &cadmpeg_ir::geometry::Surface> = sources
         .ir
@@ -1177,7 +1263,7 @@ fn allocate_pcurves(sources: &mut Sources<'_>) -> Result<(), CodecError> {
                     sources.profile.product_label, coedge.id
                 )));
             }
-            let curve = need(&sources.indices.curves, &use_curve.curve, "curve")?;
+            let basis = need(&sources.indices.curves, &use_curve.curve, "curve")?;
             let parameters = use_curve.parameter_range.endpoints();
             if parameters[0] == parameters[1] {
                 return Err(CodecError::NotImplemented(format!(
@@ -1185,15 +1271,22 @@ fn allocate_pcurves(sources: &mut Sources<'_>) -> Result<(), CodecError> {
                     sources.profile.product_label, coedge.id
                 )));
             }
-            let trimmed = sources.take()?;
-            sources.coedge_use_curves.insert(
-                coedge.id.clone(),
-                UseCurvePlan {
-                    trimmed,
-                    curve,
+            let points = curve_points(
+                index.curves(use_curve.curve.as_str(), StandardIndex),
+                parameters,
+            )?;
+            let xmt = sources.take()?;
+            sources.trimmed_curves.push(TrimmedCurvePlan {
+                xmt,
+                basis,
+                ends: TrimEnds::new(
                     parameters,
-                },
-            );
+                    points,
+                    fin_positions(index, coedge),
+                    sources.profile,
+                ),
+            });
+            sources.fin_curves.insert(coedge.id.clone(), xmt);
             continue;
         }
         let mut uses = coedge.pcurves.iter();
@@ -1285,17 +1378,23 @@ fn allocate_pcurves(sources: &mut Sources<'_>) -> Result<(), CodecError> {
         });
         let trim = interval.filter(|_| !whole || sense == Sense::Reversed);
         let fin_curve = if let Some(interval) = trim {
+            let points = pcurve_points(index, &surface.geometry, &pcurve.geometry, interval)?;
             let trimmed = sources.take()?;
             sources.trimmed_curves.push(TrimmedCurvePlan {
                 xmt: trimmed,
                 basis: xmt,
-                endpoints: interval.map(|value| parameters.written(value)),
+                ends: TrimEnds::new(
+                    interval.map(|value| parameters.written(value)),
+                    points,
+                    fin_positions(index, coedge),
+                    sources.profile,
+                ),
             });
             trimmed
         } else {
             xmt
         };
-        sources.coedge_pcurves.insert(coedge.id.clone(), fin_curve);
+        sources.fin_curves.insert(coedge.id.clone(), fin_curve);
     }
     Ok(())
 }
@@ -1306,30 +1405,39 @@ fn allocate_pcurves(sources: &mut Sources<'_>) -> Result<(), CodecError> {
 /// B-spline or chart domain. The parameters are in the native unit of the
 /// basis: knot and chart parameters unscaled, a line distance in metres, and
 /// a circle or ellipse angle in radians.
-fn allocate_edge_trims(sources: &mut Sources<'_>) -> Result<(), CodecError> {
+fn allocate_edge_trims(
+    sources: &mut Sources<'_>,
+    index: &ModelIndex<'_>,
+) -> Result<(), CodecError> {
     for edge in &sources.ir.geometry.edges {
         let cadmpeg_ir::topology::EdgeCarrier::Bounded(curve, interval) = &edge.carrier else {
             continue;
         };
-        let endpoints = interval.endpoints();
-        let endpoints = match sources.curve_plans.get(curve) {
-            Some(CurvePlan::Nurbs(_) | CurvePlan::Intersection(_)) => endpoints,
+        let interval = interval.endpoints();
+        let parameters = match sources.curve_plans.get(curve) {
+            Some(CurvePlan::Nurbs(_) | CurvePlan::Intersection(_)) => interval,
             Some(CurvePlan::Analytic { kind: kind::LINE }) if sources.profile.line_edge_trims => {
-                endpoints.map(|endpoint| metres(endpoint, sources.profile))
+                interval.map(|endpoint| metres(endpoint, sources.profile))
             }
             Some(CurvePlan::Analytic {
                 kind: kind::CIRCLE | kind::ELLIPSE,
-            }) => endpoints,
+            }) => interval,
             _ => continue,
         };
         let basis = need(&sources.indices.curves, curve, "curve")?;
+        let points = curve_points(index.curves(curve.as_str(), StandardIndex), interval)?;
         let xmt = sources.take()?;
         sources.edge_trims.insert(
             edge.id.clone(),
             TrimmedCurvePlan {
                 xmt,
                 basis,
-                endpoints,
+                ends: TrimEnds::new(
+                    parameters,
+                    points,
+                    edge_positions(index, edge),
+                    sources.profile,
+                ),
             },
         );
     }
@@ -1342,6 +1450,7 @@ fn allocate_edge_trims(sources: &mut Sources<'_>) -> Result<(), CodecError> {
 /// the B-curve domain, so the interval is written as decoded.
 fn surface_curve_plan(
     sources: &mut Sources<'_>,
+    index: &ModelIndex<'_>,
     geometry: &CurveGeometry,
 ) -> Result<Option<CurvePlan>, CodecError> {
     let CurveGeometry::Procedural {
@@ -1382,10 +1491,13 @@ fn surface_curve_plan(
     let trim = if range == interval {
         None
     } else {
-        Some((
-            sources.take()?,
+        let ends = TrimEnds::new(
             range.map(|value| basis.parameters.written(value)),
-        ))
+            pcurve_points(index, surface, pcurve, range)?,
+            None,
+            sources.profile,
+        );
+        Some((sources.take()?, ends))
     };
     Ok(Some(CurvePlan::SurfaceCurve {
         surface: surface_id.clone(),
@@ -1719,6 +1831,33 @@ fn write_pcurve_carrier(out: &mut Sink, carrier: &PcurveCarrier) -> Result<(), C
     Ok(())
 }
 
+/// Write one `TRIMMED_CURVE` record of `owner` on `basis`.
+fn write_trimmed_curve(
+    out: &mut Sink,
+    xmt: u32,
+    owner: u32,
+    basis: u32,
+    ends: &TrimEnds,
+) -> Result<(), CodecError> {
+    node(out, kind::TRIMMED_CURVE, xmt, |f| {
+        f.u32(xmt);
+        f.ptr(1)?;
+        f.ptr(owner)?;
+        f.ptr(1)?;
+        f.ptr(1)?;
+        f.ptr(1)?;
+        f.byte(b'+');
+        f.ptr(basis)?;
+        for point in ends.points {
+            f.vector(point);
+        }
+        for parameter in ends.parameters {
+            f.real(parameter);
+        }
+        Ok(())
+    })
+}
+
 /// Write the parameter-space curve, trimmed-curve, and surface-curve records.
 fn write_pcurve_families(out: &mut Sink, sources: &mut Sources<'_>) -> Result<(), CodecError> {
     for carrier in sources.pcurve_carriers.values() {
@@ -1729,38 +1868,7 @@ fn write_pcurve_families(out: &mut Sink, sources: &mut Sources<'_>) -> Result<()
         .iter()
         .chain(sources.edge_trims.values())
     {
-        node(out, kind::TRIMMED_CURVE, trimmed.xmt, |f| {
-            f.u32(trimmed.xmt);
-            f.ptr(1)?;
-            f.ptr(1)?;
-            f.ptr(1)?;
-            f.ptr(1)?;
-            f.ptr(1)?;
-            f.byte(b'+');
-            f.ptr(trimmed.basis)?;
-            f.vector([0.0; 3]);
-            f.vector([0.0; 3]);
-            f.real(trimmed.endpoints[0]);
-            f.real(trimmed.endpoints[1]);
-            Ok(())
-        })?;
-    }
-    for plan in sources.coedge_use_curves.values() {
-        node(out, kind::TRIMMED_CURVE, plan.trimmed, |f| {
-            f.u32(plan.trimmed);
-            f.ptr(1)?;
-            f.ptr(1)?;
-            f.ptr(1)?;
-            f.ptr(1)?;
-            f.ptr(1)?;
-            f.byte(b'+');
-            f.ptr(plan.curve)?;
-            f.vector([0.0; 3]);
-            f.vector([0.0; 3]);
-            f.real(plan.parameters[0]);
-            f.real(plan.parameters[1]);
-            Ok(())
-        })?;
+        write_trimmed_curve(out, trimmed.xmt, 1, trimmed.basis, &trimmed.ends)?;
     }
     for surface_curve in &sources.surface_curves {
         let surface = need(&sources.indices.surfaces, &surface_curve.surface, "surface")?;
@@ -1912,12 +2020,7 @@ fn write_fins(out: &mut Sink, sources: &mut Sources<'_>) -> Result<(), CodecErro
             Sense::Forward => need(&sources.indices.vertices, &edge_ends(edge)?.end, "vertex")?,
             Sense::Reversed => need(&sources.indices.vertices, &edge_ends(edge)?.start, "vertex")?,
         };
-        let curve = sources
-            .coedge_use_curves
-            .get(&coedge.id)
-            .map(|plan| plan.trimmed)
-            .or_else(|| sources.coedge_pcurves.get(&coedge.id).copied())
-            .unwrap_or(1);
+        let curve = sources.fin_curves.get(&coedge.id).copied().unwrap_or(1);
         node(out, kind::FIN, xmt, |f| {
             f.ptr(1)?;
             f.ptr(loop_xmt)?;
@@ -2842,22 +2945,8 @@ fn write_curves(out: &mut Sink, sources: &mut Sources<'_>) -> Result<(), CodecEr
             ) => {
                 let surface = need(&sources.indices.surfaces, &surface, "surface")?;
                 let (surface_curve, surface_curve_owner) = match trim {
-                    Some((surface_curve, endpoints)) => {
-                        node(out, kind::TRIMMED_CURVE, xmt, |f| {
-                            f.u32(xmt);
-                            f.ptr(1)?;
-                            f.ptr(owner)?;
-                            f.ptr(1)?;
-                            f.ptr(1)?;
-                            f.ptr(1)?;
-                            f.byte(b'+');
-                            f.ptr(surface_curve)?;
-                            f.vector([0.0; 3]);
-                            f.vector([0.0; 3]);
-                            f.real(endpoints[0]);
-                            f.real(endpoints[1]);
-                            Ok(())
-                        })?;
+                    Some((surface_curve, ends)) => {
+                        write_trimmed_curve(out, xmt, owner, surface_curve, &ends)?;
                         (surface_curve, 1)
                     }
                     None => (xmt, owner),
@@ -3270,7 +3359,6 @@ mod assembly;
 mod declaration;
 pub(super) mod intersection;
 mod mesh;
-mod pcurve_extent;
 mod polyline;
 
 #[cfg(test)]
