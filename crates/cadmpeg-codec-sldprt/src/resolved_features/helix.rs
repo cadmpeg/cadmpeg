@@ -33,7 +33,7 @@ pub(crate) fn fitted(
 ) -> Result<HashMap<String, Fit>, CodecError> {
     use crate::classification::{classify, FeatureClass};
     use crate::history::literals::{
-        parse_angle_rad, parse_dimension_length_mm, parse_length_mm, parse_point3_mm,
+        parse_angle_rad, parse_dimension_display_length, parse_length_mm, parse_point3_mm,
         parse_positive_length_mm, parse_vector3, valid_direction,
     };
     use crate::resolved_features::scalars::FeatureObjects;
@@ -76,7 +76,7 @@ pub(crate) fn fitted(
             continue;
         }
         let Some((rise, revolutions, start_angle)) = (|| {
-            let rise = parse_dimension_length_mm(parameters.get("D3")?)?;
+            let rise = parse_dimension_display_length(parameters.get("D3")?)?;
             let turns =
                 cadmpeg_ir::scalar::PositiveReal::new(parameters.get("D5")?.trim().parse().ok()?)?;
             let angle = parse_angle_rad(parameters.get("D7")?)?;

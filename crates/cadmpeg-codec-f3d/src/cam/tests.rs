@@ -227,6 +227,83 @@ fn has_loss(losses: &[LossNote], code: F3dLossCode) -> bool {
 }
 
 #[test]
+fn cam_notes_name_the_document_and_the_element() {
+    let text = r#"<document><object id="job" strategy="setup"><Parameters><Parameter value="v"/></Parameters></object><tool id="t"/><tool id="t"/><object parent="job" strategy="custom" toolId="absent" valid="bad"/><object parent="none" strategy="face"><Parameters><Parameter name="tool_number" value="9"/></Parameters></object></document>"#;
+    let (_, losses) = parse_text(text);
+    let at = |element: &str, from: usize| from + text[from..].find(element).unwrap();
+    let setup = at("<object", 0);
+    let second_tool = at("<tool", at("<tool", 0) + 1);
+    let operation = at("<object", second_tool);
+    let orphan = at("<object", operation + 1);
+    for (code, element, start, part) in [
+        (F3dLossCode::CamSetupUnreadable, "object", setup, "unnamed"),
+        (
+            F3dLossCode::CamToolReferenceLastAssumed,
+            "tool",
+            second_tool,
+            "last tool",
+        ),
+        (
+            F3dLossCode::CamRecordFormUnread,
+            "object",
+            operation,
+            "\"custom\"",
+        ),
+        (
+            F3dLossCode::CamOperationUnreadable,
+            "object",
+            operation,
+            "validity flag",
+        ),
+        (
+            F3dLossCode::CamToolUnreadable,
+            "object",
+            operation,
+            "tool id",
+        ),
+        (F3dLossCode::CamSetupAssumed, "object", orphan, "setup"),
+        (
+            F3dLossCode::CamToolUnreadable,
+            "object",
+            orphan,
+            "tool number 9",
+        ),
+    ] {
+        let place = format!("CAM document synthetic, <{element}> at offset {start}: ");
+        assert!(
+            losses.iter().any(|loss| loss.code == code.kind()
+                && loss.message.starts_with(&place)
+                && loss.message.contains(part)),
+            "{place}{part}: {losses:?}"
+        );
+    }
+}
+
+#[test]
+fn cam_each_operation_without_a_setup_names_the_assumed_setup() {
+    let text = r#"<document><object id="a" parent="none" strategy="face"/><object id="b" parent="none" strategy="face"/></document>"#;
+    let (target, losses) = parse_text(text);
+    assert_eq!(target.setups.len(), 1);
+    assert_eq!(target.operations.len(), 2);
+    let assumed = losses
+        .iter()
+        .filter(|loss| loss.code == F3dLossCode::CamSetupAssumed.kind())
+        .map(|loss| loss.message.as_str())
+        .collect::<Vec<_>>();
+    let second = text.rfind("<object").unwrap();
+    let starts = [text.find("<object").unwrap(), second]
+        .map(|start| format!("CAM document synthetic, <object> at offset {start}: "));
+    assert_eq!(assumed.len(), starts.len(), "{assumed:?}");
+    for (message, start) in assumed.iter().zip(&starts) {
+        assert!(message.starts_with(start), "{message}");
+    }
+    assert!(target
+        .operations
+        .iter()
+        .all(|operation| operation.setup == target.setups[0].id));
+}
+
+#[test]
 fn cam_toolpath_of_an_operation_object_is_not_an_operation() {
     let (target, losses) = parse_text(
         r#"<document><object id="job" strategy="setup"/><object id="o" parent="job" strategy="face"><toolpath valid="true"/></object></document>"#,
