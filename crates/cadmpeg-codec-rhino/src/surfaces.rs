@@ -237,7 +237,12 @@ impl DecodedProceduralSurface {
                 let second = commit_child(1, "second", second)?;
                 ProceduralSurfaceDefinition::Sum(
                     cadmpeg_ir::geometry::surface_payloads::SumSurfaceConstruction::try_new(
-                        first, second, basepoint, None,
+                        first,
+                        second,
+                        // The record adds its base vector to the curves, and the
+                        // construction subtracts its base point.
+                        Vector3::new(0.0, 0.0, 0.0) - basepoint,
+                        None,
                     )
                     .map_err(reject_payload)?,
                 )

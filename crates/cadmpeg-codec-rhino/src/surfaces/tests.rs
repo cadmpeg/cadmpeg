@@ -1240,6 +1240,61 @@ fn sum_surface_decodes_ordered_children_and_scales_once() {
     assert_eq!(second.control_points()[0].x, 4.0 * 25.4);
 }
 
+/// The construction states `first + second - basepoint`, and the record
+/// `basepoint + first + second`.
+#[test]
+fn a_sum_construction_lies_on_its_solved_surface() {
+    let bytes = valid_sum_payload();
+    let mut reader = BoundedReader::new(&bytes, 0, bytes.len()).expect("payload range");
+    let decoded = read_sum(
+        &bytes,
+        &mut reader,
+        crate::test_support::millimeter_scale(25.4),
+        ArchiveVersion::V5,
+        0,
+    )
+    .expect("sum surface");
+    let super::DecodedSurface::Procedural {
+        geometry,
+        definition,
+    } = decoded
+    else {
+        panic!("expected procedural sum");
+    };
+    let mut starts = Vec::new();
+    let definition = definition
+        .into_definition(
+            |index, _, child| {
+                let CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)) =
+                    child.reported_geometry()
+                else {
+                    panic!("expected NURBS child");
+                };
+                starts.push(curve.control_points()[0]);
+                Ok::<_, String>(
+                    cadmpeg_ir::ids::CurveId::mint(format!("rhino:model:curve#{index}"))
+                        .expect("curve id"),
+                )
+            },
+            |error| error.to_string(),
+        )
+        .expect("sum construction");
+    let cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition::Sum(sum) =
+        definition
+    else {
+        panic!("expected a sum construction");
+    };
+    let corner = geometry.poles()[0];
+    let base = sum.basepoint();
+    for (first, second, base, corner) in [
+        (starts[0].x, starts[1].x, base.x, corner.x),
+        (starts[0].y, starts[1].y, base.y, corner.y),
+        (starts[0].z, starts[1].z, base.z, corner.z),
+    ] {
+        assert!((first + second - base - corner).abs() < EPS_EXACT_GEOMETRY);
+    }
+}
+
 #[test]
 fn sum_surface_rejects_nil_child_object() {
     for (first, second) in [
