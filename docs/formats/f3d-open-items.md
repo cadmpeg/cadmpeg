@@ -4347,6 +4347,18 @@ A compact Sketch-point termination of an Extrude is tracked in DR-480.
 
 **Note.** Without a stated placement of the Sketch, the decoder reads the Sketch normal as not turned against the bodies and charges the offset. The offset from a construction plane moves the plane along its normal, and charges `feature.extrude-target-offset-assumed` where that normal is not the profile normal or the plane does not have the frame of the Sketch. The offset from a target that is not a construction plane or a planar face that crosses the profile normal is the native option `f3d:Side1Offset` or `f3d:Side2Offset`. The decoder takes the direction to a plane from the place of that plane with its offset: `f3d.md` §3.1 "In the following cases the direction is open" lists the forms that charge `feature.extrude-target-direction-assumed`. The decoder does not read the extent of a curved target face. It takes the direction-reversal byte for such a target and charges the code, also where the profile meets the face on both sides of the start plane. A sketch of another component than the Extrude stores its placement in the frame of that component, and the target face lies in the frame of the component of the Extrude. The component of a sketch without a known scope is known in a document of one component. The sign of a neutral offset from a target face is relative to the direction of its side, and the decoder charges `feature.extrude-target-offset-assumed` for a nonzero one where that direction is open.
 
+### DR-4697. Extrude caps against the z axis of the Sketch
+
+**Question.** Which stored field states that an `Extrude` with a positive `AlongDistance` runs against the z axis of the stored Sketch placement?
+
+**Known.** `f3d.md` §3.1 "**Normal of a redefined Sketch.**" gives the reading. An `Extrude` scope can store a unit profile normal opposite to the z axis of the Sketch, a positive `AlongDistance`, direction reversal `0` and the byte `1` at offset 27, while the sketch container stores the identity component placement and the caps lie on the side of the stored normal. A Sketch that was redefined onto the opposite plane gives the same pair of opposite vectors with the byte `0` at offset 27, and the caps lie on the side of the z axis of the Sketch.
+
+**Need.** An `Extrude` with the byte `1` at offset 27 whose Sketch is redefined onto the opposite plane without a new pick, by a positive and by a negative distance, with the caps of each. The same with a start offset, with a target, with a through-all extent, and with two distances.
+
+**Conflict.** None.
+
+**Note.** The decoder takes the direction of a one-sided distance from the caps and reports `feature.extrude-direction-by-caps-assumed` where they lie against the signed distance. Other extents without a target, a target with a nonzero `ProfileOffset` from the profile plane, a start at a face, a distance whose caps decide no side, and a Sketch that is not known to belong to the component of the `Extrude` keep the z axis of the Sketch and report `feature.extrude-opposed-normal-assumed`, where the direction changes the result. A start offset runs along the z axis of the Sketch in both cases. The search for the profile regions uses the direction along the z axis of the Sketch.
+
 ### DR-465. Matrix Scale prologue word
 
 **Question.** What does a nonzero matrix Scale prologue word control?

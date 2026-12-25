@@ -15412,16 +15412,32 @@ Offsets are relative to the end of the relation run. The `M` dimension-frame ref
 
 Spec §Records of a Sketch item · layout: byte offsets · size: 15 B
 
-Offsets are relative to the end of the dimension-frame run. The `X` references follow. The offsets hold when every reference is the eleven-byte same-segment form or the one-byte null reference; a fifteen-byte cross-segment reference moves every later offset by four bytes.
+The form with the identity marker `1`. Offsets are relative to the end of the dimension-frame run. The `X` references follow. The offsets hold when every reference is the eleven-byte same-segment form or the one-byte null reference; a fifteen-byte cross-segment reference moves every later offset by four bytes.
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 0 | 1 | `zero_byte` | `u8` | little | spec | Then follow a zero byte, a u32 `0` or `1`, the u32 sketch word · value `0` |
 | 1 | 4 | `word` | `u32` | little | spec | Then follow a zero byte, a u32 `0` or `1`, the u32 sketch word |
 | 5 | 4 | `sketch_word` | `u32` | little | spec | The sketch word is `6` or `7` in the `EntityGenesis` form |
-| 9 | 1 | `flag` | `u8` | little | spec | a u8 `0` or `1`, `u8 1`, the u32 count `X` |
-| 10 | 1 | `marker` | `u8` | little | spec | a u8 `0` or `1`, `u8 1`, the u32 count `X` · value `1` |
-| 11 | 4 | `x_count` | `u32` | little | spec | a u8 `0` or `1`, `u8 1`, the u32 count `X` |
+| 9 | 1 | `flag` | `u8` | little | spec | a u8 `0` or `1`, the component placement, the u32 count `X` |
+| 10 | 1 | `marker` | `u8` | little | spec | Marker `u8 1` states the identity · value `1` |
+| 11 | 4 | `x_count` | `u32` | little | spec | a u8 `0` or `1`, the component placement, the u32 count `X` |
+
+## `sketch_item_container_placed_words`
+
+Spec §Records of a Sketch item · layout: byte offsets · size: 143 B
+
+The form with the identity marker `0`. Offsets are relative to the end of the dimension-frame run. The `X` references follow. The offsets hold when every reference is the eleven-byte same-segment form or the one-byte null reference; a fifteen-byte cross-segment reference moves every later offset by four bytes.
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 1 | `zero_byte` | `u8` | little | spec | Then follow a zero byte, a u32 `0` or `1`, the u32 sketch word · value `0` |
+| 1 | 4 | `word` | `u32` | little | spec | Then follow a zero byte, a u32 `0` or `1`, the u32 sketch word |
+| 5 | 4 | `sketch_word` | `u32` | little | spec | The sketch word is `6` or `7` in the `EntityGenesis` form |
+| 9 | 1 | `flag` | `u8` | little | spec | a u8 `0` or `1`, the component placement, the u32 count `X` |
+| 10 | 1 | `identity_marker` | `u8` | little | spec | Marker `u8 0` is followed by the row-major 4×4 f64 matrix · value `0` |
+| 11 | 128 | `component_placement` | `f64[16]` | little | spec | Marker `u8 0` is followed by the row-major 4×4 f64 matrix |
+| 139 | 4 | `x_count` | `u32` | little | spec | a u8 `0` or `1`, the component placement, the u32 count `X` |
 
 ## `sketch_item_container_close_null`
 

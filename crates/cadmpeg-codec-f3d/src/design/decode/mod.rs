@@ -38,6 +38,7 @@ pub(crate) mod scopes;
 mod sheet_metal_rule_record;
 pub(crate) mod sheet_metal_settings;
 pub(crate) mod sketch;
+pub(crate) mod sketch_component_place;
 pub(crate) mod sketch_derivations;
 pub(crate) mod sketch_owners;
 pub(crate) mod surface_trim;
