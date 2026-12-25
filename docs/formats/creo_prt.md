@@ -2483,12 +2483,18 @@ preceding zero through the remaining direction and origin slots. The count
 is a positive canonical reference integer. The run completes exactly twelve slots at the field boundary. This counted zero-run production precedes the sequential
 support-triple production's inherited-slot reading.
 
-Each matrix column is a signed model basis vector. Column zero is the first
-parameter direction, column one is the second parameter direction, and column
-two is the plane normal. The normal equals the cross product of the first two
-columns. Slots nine through eleven are the parameter-chart origin. Origin
-scalars use the signed first-coordinate lane at all three positions, including
-positive `2d`, negative `46`, and the positive DICT exponent lattice.
+Each compact-rotation matrix column is a signed model basis vector. Column zero
+is the first parameter direction, column one is the second parameter direction,
+and column two is the plane normal, which equals the cross product of the
+first two columns. A compact support body whose middle column is zero and whose
+outer columns are equal-length orthogonal directions uses the matrix-column
+layout instead: column zero is its parameter direction, column one is the
+zero-rank column, and column two is its stored plane normal. Slots nine through
+eleven are the parameter-chart origin. Origin scalars use the signed
+first-coordinate lane at all three positions, including positive `2d`, negative
+`46`, and the positive DICT exponent lattice. Plane-support origin slots also
+read constant-replacement heads `00..02`; selector `0c` states 0.1 and replaces
+the low one, two, or three IEEE bytes.
 The repeat tokens keep their repeat meaning in the origin slots; `18` is an
 explicit zero there. The fixed-width `ec <tail7>` origin literal reconstructs
 the eight-byte IEEE-754 image `<tail7> 00`. Origin slots also read the
@@ -2585,12 +2591,14 @@ The plane identifier remains in the `ActDatums` namespace.
 A generic direct-normal body stores a parameter
 direction, an exact zero-rank triple, and a stored plane normal. A generic zero-rank
 coordinate-first body starts with a coordinate scalar, not one of the control
-openers `0e`, `0f`, `10`, or `18`, and contains an `18` zero-slot prefix at a
-scalar-token boundary. Its slots 0 through 8 store the first three rows of a
-3x3 matrix in row-major order. In that form, columns zero, one, and two are
-the parameter direction, zero rank, and stored plane normal. The complete
-rigid-matrix production stores a full right-handed matrix. These forms use the
-same origin slots.
+openers `0e`, `0f`, `10`, or `18`, except for a compact support body whose
+middle column is zero and whose outer columns are equal-length orthogonal
+directions; that compact form uses the matrix-column layout. The body contains
+an `18` zero-slot prefix at a scalar-token boundary. Its slots 0 through 8 store
+the first three rows of a 3x3 matrix in row-major order. In that form, columns
+zero, one, and two are the parameter direction, zero rank, and stored plane
+normal. The complete rigid-matrix production stores a full right-handed
+matrix. These forms use the same origin slots.
 
 ```text
 support-triple form:
@@ -2671,8 +2679,11 @@ a complete frame is a null row-tail marker and occupies zero scalar slots.
 
 In the coordinate-first matrix form, an `18` at a scalar-token boundary before
 the next decodable coordinate occupies one zero slot. A terminal `18` occupies
-one zero slot. The compact support images expand under their complete support-triple
-production. They do not select the generic zero-rank matrix production.
+one zero slot. The compact support images expand under their complete
+support-triple production, except a compact body whose middle matrix column is
+zero and whose outer columns are equal-length orthogonal directions, which uses
+the matrix-column layout. They do not otherwise select the generic zero-rank
+matrix production.
 
 The seven-byte compact image `A 18 e5 B 18 e5 C`, where each of `A`, `B`,
 and `C` is `0f` or `10`, names a model-Z plane-normal frame. In a positional

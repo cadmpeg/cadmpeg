@@ -1561,13 +1561,16 @@ fn decode_support_frame_productions(
     }
     let primary = decode_local_system_slot_prefix(body, cache, LocalSystemVariant::PlaneSupport)
         .map(|prefix| {
-            let layout = if matches!(body.first(), Some(0x0e | 0x0f | 0x10 | 0x18)) {
+            let layout = plane_support_layout(&prefix.values, prefix.saw_zero_slot_prefix);
+            let layout = if matches!(body.first(), Some(0x0e | 0x0f | 0x10 | 0x18))
+                && layout != PlaneSupportFrameLayout::MatrixColumns
+            {
                 // Compact support prefixes use the same numeric shape as a
                 // direct frame. Their field grammar, not the values alone,
                 // identifies the two in-plane support directions.
                 PlaneSupportFrameLayout::SupportTriples
             } else {
-                plane_support_layout(&prefix.values, prefix.saw_zero_slot_prefix)
+                layout
             };
             (prefix.values, prefix.cursor, layout)
         });
@@ -2090,6 +2093,27 @@ fn decode_local_system_slot_prefix(
         }
         let row = decode_in_row_lane(body, cursor, cache);
         let (value, next) = match (variant, count) {
+            (LocalSystemVariant::PlaneSupport, 9..=11)
+                if matches!(body.get(cursor), Some(0x00..=0x02)) =>
+            {
+                let head = *body.get(cursor)?;
+                let selector = *body.get(cursor + 1)?;
+                let base = match selector {
+                    0x0c => 0.1_f64,
+                    0x0e => 0.5,
+                    0x0f => 1.0,
+                    0x10 => -1.0,
+                    _ => return None,
+                };
+                let width = usize::from(head) + 1;
+                let tail = body.get(cursor + 2..cursor + 2 + width)?;
+                let mut raw = base.to_be_bytes();
+                raw.get_mut(8 - width..)?.copy_from_slice(tail);
+                (
+                    cadmpeg_core::decode::View::f64_be_at(&raw, 0)?,
+                    cursor + 2 + width,
+                )
+            }
             (LocalSystemVariant::PlaneSupport, 0..=8) => {
                 decode_plane_support_coordinate(body, cursor, count, cache)
                     .or_else(|| surface_row_tiny_literal(body, cursor))?

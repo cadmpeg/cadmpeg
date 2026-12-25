@@ -747,6 +747,44 @@ fn subunit_rotation_keeps_literal_components_and_rejects_incomplete_origins() {
 }
 
 #[test]
+fn plane_support_compact_matrix_columns_read_constant_replacement_origin() {
+    let body = [
+        0x18, 0x10, 0x18, 0xb9, 0xa0, 0x9e, 0x66, 0x7f, 0x3b, 0xcc, 0x18, 0xb9, 0xa0, 0x9e, 0x66,
+        0x7f, 0x3b, 0xcc, 0x71, 0xa0, 0x9e, 0x66, 0x7f, 0x3b, 0xcc, 0x18, 0xb9, 0xa0, 0x9e, 0x66,
+        0x7f, 0x3b, 0xcc, 0x2e, 0x31, 0xff, 0x2e, 0x00, 0xcc, 0x00, 0x0c, 0xa0,
+    ];
+    let (slots, layout) = crate::decode::with_service_context(|ctx| {
+        decode_plane_support_local_system(ctx, &body, &ScalarCache::default(), &mut Vec::new())
+    })
+    .expect("decode the compact matrix-column plane support")
+    .expect("complete frame");
+    assert_eq!(layout, PlaneSupportFrameLayout::MatrixColumns);
+    let values = slots.get();
+    assert!((values[9] - 18.0).abs() < 1.0e-12);
+    assert!((values[10] - 2.1).abs() < 1.0e-12);
+    assert_eq!(
+        values[11].to_bits(),
+        f64::from_bits(0x3fb9_9999_9999_99a0).to_bits()
+    );
+
+    let mut zero_origin_body = body[..39].to_vec();
+    zero_origin_body.push(0x18);
+    let (zero_slots, zero_layout) = crate::decode::with_service_context(|ctx| {
+        decode_plane_support_local_system(
+            ctx,
+            &zero_origin_body,
+            &ScalarCache::default(),
+            &mut Vec::new(),
+        )
+    })
+    .expect("decode the compact matrix-column plane support with a zero origin")
+    .expect("complete zero-origin frame");
+    assert_eq!(zero_layout, PlaneSupportFrameLayout::MatrixColumns);
+    assert_eq!(&zero_slots.get()[..9], &values[..9]);
+    assert_eq!(zero_slots.get()[11], 0.0);
+}
+
+#[test]
 fn compact_rotation_frame_prefix_transposes_a_right_handed_basis() {
     let body = [0x18, 0x0f, 0x18, 0xe5, 0x10, 0xe4, 0x18, 0xe4, 0x2f, 0, 0];
     let (slots, consumed) =
