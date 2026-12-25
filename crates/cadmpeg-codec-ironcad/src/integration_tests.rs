@@ -1542,7 +1542,7 @@ fn legacy_v14_short_block_scene_decodes_sat_units_and_placement() {
         0x9d,
         0x0014,
         43,
-        "Housing",
+        "SamplePart",
         (brep_start, brep_end),
         (brep_end, place_end),
     );
@@ -1583,5 +1583,9 @@ fn legacy_v14_short_block_scene_decodes_sat_units_and_placement() {
         root.units.as_ref().unwrap().length,
         cadmpeg_ir::design::units::UnitSymbol::In
     );
-    assert_placement(placement(&result, "Housing"), IDENTITY, [30.0, -20.0, 10.0]);
+    assert_placement(
+        placement(&result, "SamplePart"),
+        IDENTITY,
+        [30.0, -20.0, 10.0],
+    );
 }
