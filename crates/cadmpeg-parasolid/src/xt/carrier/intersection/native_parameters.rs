@@ -372,12 +372,10 @@ struct SupportTangents<'a, 'm> {
     jets: RefCell<BTreeMap<SurfaceId, VecDeque<KeptJet>>>,
 }
 
-/// One evaluation of a surface: its parameters, its result and the work that
-/// it took.
+/// One evaluation of a surface: its parameters and its result.
 struct KeptJet {
     at: [u64; 2],
     jet: Option<FootJet<2>>,
-    work: usize,
 }
 
 impl<'a, 'm> SupportTangents<'a, 'm> {
@@ -633,7 +631,7 @@ impl<'a, 'm> SupportTangents<'a, 'm> {
     ///
     /// A foot search starts where the last one ended, and the place where it
     /// ends is read again for the normal. Such a repeated evaluation is not
-    /// made again, but takes the same work.
+    /// made again and takes no work.
     fn jet(
         &self,
         surface: &SurfaceId,
@@ -646,11 +644,10 @@ impl<'a, 'm> SupportTangents<'a, 'm> {
             .borrow()
             .get(surface)
             .and_then(|kept| kept.iter().find(|kept| kept.at == place))
-            .map(|kept| (kept.jet, kept.work));
-        if let Some((jet, work)) = known {
-            return Ok(self.budget.charge_by(work).then_some(jet).flatten());
+            .map(|kept| kept.jet);
+        if let Some(jet) = known {
+            return Ok(jet);
         }
-        let before = self.budget.consumed();
         let jet = match self.past_directrix(surface, at) {
             Some((end, past)) => {
                 let jet = model_surface_jet(self.index, surface, end, domain, self.budget)?;
@@ -661,20 +658,13 @@ impl<'a, 'm> SupportTangents<'a, 'm> {
         if self.budget.exhausted() {
             return Ok(jet);
         }
-        let Some(work) = self.budget.consumed().checked_sub(before) else {
-            return Ok(jet);
-        };
         let mut jets = self.jets.borrow_mut();
         if !jets.contains_key(surface) {
             jets.insert(surface.clone(), VecDeque::with_capacity(KEPT_JETS));
         }
         if let Some(kept) = jets.get_mut(surface) {
             kept.truncate(KEPT_JETS - 1);
-            kept.push_front(KeptJet {
-                at: place,
-                jet,
-                work,
-            });
+            kept.push_front(KeptJet { at: place, jet });
         }
         Ok(jet)
     }

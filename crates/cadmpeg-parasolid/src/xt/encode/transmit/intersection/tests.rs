@@ -640,7 +640,7 @@ fn many_charts_keep_within_the_work_of_the_model_and_are_found_again() {
     }
 }
 
-/// The emission takes the steps that the admission found, and the same work.
+/// The emission takes the steps that the admission found, without more work.
 #[test]
 fn a_chart_that_the_write_found_is_not_searched_again() {
     let angles = [-0.5_f64, -0.4, 0.1, 0.3, 0.9, 1.0];
@@ -664,13 +664,14 @@ fn a_chart_that_the_write_found_is_not_searched_again() {
     let (written, work) = work_within(usize::MAX);
     assert!(written && work > 0);
     assert_eq!(found.0.borrow().len(), 1);
-    assert_eq!(work_within(usize::MAX), (true, work));
-    assert!(!work_within(work - 1).0);
+    assert_eq!(work_within(usize::MAX), (true, 0));
+    // A write with no work left still has them.
+    assert_eq!(work_within(0), (true, 0));
     // Steps that no search gives.
-    for (steps, _) in found.0.borrow_mut().values_mut() {
+    for steps in found.0.borrow_mut().values_mut() {
         steps[1] *= 2.0;
     }
-    assert_eq!(work_within(usize::MAX), (false, work));
+    assert_eq!(work_within(usize::MAX), (false, 0));
 }
 
 /// A search ends where the parameters need another scale: one scale states an

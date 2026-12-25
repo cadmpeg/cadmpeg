@@ -164,11 +164,10 @@ pub(in crate::xt::encode) struct ChartIndex<'a> {
 /// parameters of the chart.
 type Steps = Option<Vec<f64>>;
 
-/// The steps of the charts that one write searched, and the work of each
-/// search, by all that the search reads. The write asks for a chart again when
-/// it emits what it admitted.
+/// The steps of the charts that one write searched, by all that the search
+/// reads. The write asks for a chart again when it emits what it admitted.
 #[derive(Default)]
-pub(in crate::xt::encode) struct FoundSteps(RefCell<HashMap<CompactInputKey, (Vec<f64>, usize)>>);
+pub(in crate::xt::encode) struct FoundSteps(RefCell<HashMap<CompactInputKey, Vec<f64>>>);
 
 impl<'a> ChartIndex<'a> {
     pub(in crate::xt::encode) fn new(ir: &'a CadIr) -> Self {
@@ -369,19 +368,18 @@ fn unit_steps(
             if let Some(steps) = known {
                 return Ok(steps);
             }
-            if index.chart_work.exhausted() {
-                return Ok(None);
-            }
-            let budget = GeometryWorkBudget::from_context(context, index.chart_work.remaining());
             let shared = index.found.and_then(|found| {
                 let key = chart_key(index.model(), [first, second], &points)?;
                 Some((&found.0, key))
             });
             let known = shared.and_then(|(found, key)| found.borrow().get(&key).cloned());
-            let steps = if let Some((steps, work)) = known {
-                budget.charge_by(work);
-                Some(steps)
+            let steps = if known.is_some() {
+                known
+            } else if index.chart_work.exhausted() {
+                return Ok(None);
             } else {
+                let budget =
+                    GeometryWorkBudget::from_context(context, index.chart_work.remaining());
                 let mut scales = ScaleRuns::new(&chart.points, parameters);
                 let may_hold = scales.chords_hold();
                 let mut stopped = false;
@@ -403,16 +401,14 @@ fn unit_steps(
                 if let (Some((found, key)), Some(steps), false) =
                     (shared, &steps, budget.exhausted())
                 {
-                    let work = budget.consumed();
-                    found.borrow_mut().insert(key, (steps.clone(), work));
+                    found.borrow_mut().insert(key, steps.clone());
                 }
-                steps
+                let paid = index.chart_work.consume_child(&budget).is_ok() && !budget.exhausted();
+                if !paid {
+                    index.chart_work.exhaust();
+                }
+                steps.filter(|_| paid)
             };
-            let paid = index.chart_work.consume_child(&budget).is_ok() && !budget.exhausted();
-            if !paid {
-                index.chart_work.exhaust();
-            }
-            let steps = steps.filter(|_| paid);
             index
                 .steps
                 .borrow_mut()
