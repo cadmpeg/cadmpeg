@@ -130,11 +130,12 @@ impl UntrimFrame<'_> {
                 owner_at = offset;
             }
         }
-        let mut scope = DesignParameterScope::empty(
+        let mut scope = DesignParameterScope::try_empty(
             "f3d:test:surface-untrim#1",
             DesignFeatureKind::SurfaceUntrim,
             SCOPE,
-        );
+        )
+        .unwrap();
         scope
             .try_edit(|draft| {
                 draft.frame_length = u64_from_index(frame_length);

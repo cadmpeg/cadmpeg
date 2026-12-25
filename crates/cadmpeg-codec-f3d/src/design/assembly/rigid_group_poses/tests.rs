@@ -52,7 +52,7 @@ fn rotate_z_90_at(x: f64, y: f64, z: f64) -> Transform {
 }
 
 fn non_rigid_scope(id: &str) -> DesignParameterScope {
-    DesignParameterScope::empty(id, DesignFeatureKind::Assemble, 100)
+    DesignParameterScope::try_empty(id, DesignFeatureKind::Assemble, 100).unwrap()
 }
 
 fn joint_pair(id: &str, scope: &str, first: Connector, second: Connector) -> ScopeJoint {
@@ -179,8 +179,7 @@ fn rigid_group_propagates_non_identity_locator_poses_for_unplaced_and_nested_mem
     let scope_id = format!("{STREAM}:design-parameter-scope#100");
     let scope = rigid_scope(&scope_id, None);
     let ns = ir.native.namespace_any_mut(cadmpeg_ir::codec_id!("f3d"));
-    ns.set_arena(&ctx, "design_parameter_scopes", &[scope])
-        .unwrap();
+    crate::native::set_parameter_scopes_arena(&ctx, ns, &[scope]).unwrap();
     ns.set_arena(&ctx, "design_component_occurrences", &carriers)
         .unwrap();
     ns.set_arena(&ctx, "xref_references", &[xref_ref]).unwrap();
@@ -337,8 +336,7 @@ fn rigid_group_respects_explicit_poses_suppression_and_non_rigid_groups() {
         non_rigid_scope(&non_rigid_id),
     ];
     let ns = ir.native.namespace_any_mut(cadmpeg_ir::codec_id!("f3d"));
-    ns.set_arena(&ctx, "design_parameter_scopes", &scopes)
-        .unwrap();
+    crate::native::set_parameter_scopes_arena(&ctx, ns, &scopes).unwrap();
     ns.set_arena(&ctx, "design_component_occurrences", &carriers)
         .unwrap();
 
@@ -436,12 +434,7 @@ fn a_superseded_component_path_leaves_the_member_to_its_group() {
         ir.model.occurrences = vec![member];
         let scope_id = format!("{STREAM}:design-parameter-scope#100");
         let namespace = ir.native.namespace_any_mut(cadmpeg_ir::codec_id!("f3d"));
-        namespace
-            .set_arena(
-                &ctx,
-                "design_parameter_scopes",
-                &[rigid_scope(&scope_id, None)],
-            )
+        crate::native::set_parameter_scopes_arena(&ctx, namespace, &[rigid_scope(&scope_id, None)])
             .unwrap();
         namespace
             .set_arena(
@@ -483,12 +476,7 @@ fn group_moving(
     let ctx = service_decode_context();
     let scope_id = format!("{STREAM}:design-parameter-scope#100");
     let namespace = ir.native.namespace_any_mut(cadmpeg_ir::codec_id!("f3d"));
-    namespace
-        .set_arena(
-            &ctx,
-            "design_parameter_scopes",
-            &[rigid_scope(&scope_id, None)],
-        )
+    crate::native::set_parameter_scopes_arena(&ctx, namespace, &[rigid_scope(&scope_id, None)])
         .unwrap();
     namespace
         .set_arena(&ctx, "design_component_occurrences", carriers)
@@ -922,14 +910,12 @@ fn linked_group(linked: ProductDefinitionId, holder: Transform) -> (CadIr, Strin
         Occurrence::new(occ_id("child"), part, Some(translate(0.0, 7.0, 0.0))),
     ];
     let scope_id = format!("{STREAM}:design-parameter-scope#100");
-    ir.native
-        .namespace_any_mut(cadmpeg_ir::codec_id!("f3d"))
-        .set_arena(
-            &ctx,
-            "design_parameter_scopes",
-            &[rigid_scope(&scope_id, None)],
-        )
-        .unwrap();
+    crate::native::set_parameter_scopes_arena(
+        &ctx,
+        ir.native.namespace_any_mut(cadmpeg_ir::codec_id!("f3d")),
+        &[rigid_scope(&scope_id, None)],
+    )
+    .unwrap();
     (ir, scope_id)
 }
 
@@ -1230,14 +1216,12 @@ fn group_in_component(placements: &[Transform], locator: Transform) -> (CadIr, V
     let scope_id = format!("{STREAM}:design-parameter-scope#100");
     let mut scope = rigid_scope(&scope_id, None);
     scope.product_owner = Some(DesignScopeOwner::Component(def_id("sub")));
-    ir.native
-        .namespace_any_mut(cadmpeg_ir::codec_id!("f3d"))
-        .set_arena(
-            &service_decode_context(),
-            "design_parameter_scopes",
-            &[scope],
-        )
-        .unwrap();
+    crate::native::set_parameter_scopes_arena(
+        &service_decode_context(),
+        ir.native.namespace_any_mut(cadmpeg_ir::codec_id!("f3d")),
+        &[scope],
+    )
+    .unwrap();
     let origin = connector(
         Operand::root("00000000-0000-0000-0000-000000000000".into(), Vec::new()),
         locator,

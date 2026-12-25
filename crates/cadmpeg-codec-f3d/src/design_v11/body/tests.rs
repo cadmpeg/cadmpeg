@@ -80,11 +80,12 @@ where
     P: TryInto<DesignScopePayload>,
     P::Error: std::fmt::Debug,
 {
-    DesignParameterScope::empty(
+    DesignParameterScope::try_empty(
         &format!("{STREAM}:design-parameter-scope#{record}"),
         payload,
         record,
     )
+    .unwrap()
 }
 
 pub(in crate::design_v11) fn scope<P>(payload: P) -> DesignParameterScope

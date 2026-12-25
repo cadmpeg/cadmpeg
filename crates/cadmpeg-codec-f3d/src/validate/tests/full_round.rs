@@ -11,13 +11,14 @@ fn fillet_native() -> crate::native::F3dNative {
     };
     let mut native = super::construction_group::native(true, false);
     native.design_parameter_scopes.clear();
-    native
-        .design_parameter_scopes
-        .push(DesignParameterScope::empty(
+    native.design_parameter_scopes.push(
+        DesignParameterScope::try_empty(
             "f3d:Design/BulkStream.dat:design-parameter-scope#10",
             DesignFeatureKind::Fillet,
             10,
-        ));
+        )
+        .unwrap(),
+    );
     native.design_construction_operand_groups[0].operand_role =
         DesignConstructionOperandRole::Other(DesignOperandRole::BODIES_B);
     native

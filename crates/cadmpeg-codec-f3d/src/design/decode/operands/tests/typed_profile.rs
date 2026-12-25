@@ -435,11 +435,12 @@ fn sketchless_notes_require_an_extrude_profile_role_and_native_outcome() {
     );
     crate::test_support::zip_fixture::with_scan(&archive, |scan| {
         for kind in [DesignFeatureKind::Extrude, DesignFeatureKind::Revolve] {
-            let scope = DesignParameterScope::empty(
+            let scope = DesignParameterScope::try_empty(
                 &format!("{stream}:design-parameter-scope#80"),
                 kind.clone(),
                 80,
-            );
+            )
+            .unwrap();
             for native in [true, false] {
                 let profile = if native {
                     PlanarProfileRef::Native(group.id.clone())
@@ -513,11 +514,12 @@ fn a_selection_of_sketch_curves_does_not_borrow_a_later_face_recipe() {
     }
     header(&mut bytes, b"306", 204);
     bytes.extend_from_slice(&[0; 10]);
-    let mut scope = DesignParameterScope::empty(
+    let mut scope = DesignParameterScope::try_empty(
         &format!("{stream}:design-parameter-scope#80"),
         DesignFeatureKind::Extrude,
         80,
-    );
+    )
+    .unwrap();
     scope
         .try_edit(|draft| {
             draft.frame_length = 192;

@@ -48,11 +48,12 @@ fn surface_trim_carrier(
     indexed_header(&mut bytes, *b"286", 819);
     indexed_header(&mut bytes, *b"351", 820);
 
-    let mut scope = DesignParameterScope::empty(
+    let mut scope = DesignParameterScope::try_empty(
         "f3d:Design/BulkStream.dat:design-parameter-scope#800",
         crate::records::feature::scope::DesignFeatureKind::SurfaceTrim,
         800,
-    );
+    )
+    .unwrap();
     scope
         .try_edit(|draft| {
             draft.reference_members =
