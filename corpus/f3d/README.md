@@ -1,6 +1,6 @@
 # Autodesk Fusion fixtures
 
-This directory contains CC0-1.0 test fixtures for Autodesk Fusion (`.f3d` and `.f3z`), following the donation rules in [`../README.md`](../README.md). Every file was authored from a new design in Autodesk Fusion `2704.1.53` or `2706.1.17` (noted per section). Unless stated otherwise, lengths are in millimetres (`mm`) and angles are in degrees (`°`).
+This directory contains CC0-1.0 test fixtures for Autodesk Fusion (`.f3d` and `.f3z`), following the donation rules in [`../README.md`](../README.md). Every file was authored from a new design in Autodesk Fusion `2704.1.53`, `2706.1.17`, or `2707.1.38` (noted per section). Unless stated otherwise, lengths are in millimetres (`mm`) and angles are in degrees (`°`).
 
 Except where noted as UI-authored or manually saved, fixtures were built through the Fusion API, which recorded the body count, face count, surface area, volume, copy translations, occurrence transforms, or timeline state after each timeline operation.
 
@@ -682,6 +682,14 @@ Placed through the Fusion UI in Fusion `2706.1.17`. The block is `40 × 30 × 10
 | `cyl_cut.f3d` | top face of the block, `D 8`, `H -6`, cut | `(20, 15, 10)`, `-z` | `11698.4071` |
 | `cyl_on_face_sketch.f3d` | side face `x = 40` of the block, `D 6`, `H 8`, join | `(40, 14, 5)`, `+x` | `12226.1947` |
 | `cyl_join_two.f3d` | root `XY`, `D 16`, `H 10`, join of two `20 × 30 × 10` blocks at `x 0..20` and `30..50` | `(25, 15, 0)`, `+z` | `13488.6682` |
+
+### Emboss
+
+Built through the Fusion API in Fusion `2707.1.38`.
+
+| File | Description | Volume (mm³) | Area (mm²) | Faces |
+| --- | --- | ---: | ---: | ---: |
+| `emboss_raised.f3d` | `40 × 30 × 10 mm` box with a corner at the origin; Emboss of one circle, `D 8` at `(20, 15) mm`, on the top face, depth `+1 mm`, no offset, no rotation, tangent chain off | `12050.2655` | `3825.1327` | 8 |
 
 ### Torus primitives
 

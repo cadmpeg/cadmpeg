@@ -34,12 +34,12 @@ mod bodies;
 /// at the limit and reports one loss.
 // resource-cap: MAX_OCCURRENCES = 4
 pub(super) const MAX_OCCURRENCES: usize = 100_000;
-const PRODUCT_DEFINITION_FORMATION_TYPES: &[&str] = &[
+pub(super) const PRODUCT_DEFINITION_FORMATION_TYPES: &[&str] = &[
     "PRODUCT_DEFINITION_FORMATION",
     "PRODUCT_DEFINITION_FORMATION_WITH_SPECIFIED_SOURCE",
     "FINAL_SOLUTION",
 ];
-const PRODUCT_DEFINITION_TYPES: &[&str] = &[
+pub(super) const PRODUCT_DEFINITION_TYPES: &[&str] = &[
     "PRODUCT_DEFINITION",
     "PRODUCT_DEFINITION_WITH_ASSOCIATED_DOCUMENTS",
     "DUCTING_SYSTEM",
@@ -1481,7 +1481,7 @@ fn subtype_parameters<'a>(
         .map(|_| record.partials.first().parameters.as_slice())
 }
 
-fn product_definition_parameters(record: &RawRecord) -> Option<&[Value]> {
+pub(super) fn product_definition_parameters(record: &RawRecord) -> Option<&[Value]> {
     subtype_parameters(record, "PRODUCT_DEFINITION", PRODUCT_DEFINITION_TYPES)
 }
 

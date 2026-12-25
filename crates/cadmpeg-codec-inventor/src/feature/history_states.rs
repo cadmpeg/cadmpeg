@@ -140,10 +140,10 @@ fn long(record: &Record, index: usize) -> Option<i64> {
 /// The stored schema and the source indices of a naming attribute, or `None`
 /// when the record is not a naming tag of a recognized form.
 pub(crate) fn naming_tag(record: &Record) -> Option<(i64, Vec<u32>)> {
-    if !is_custom(record)
-        && !(leading_class(record)?.starts_with("NMx_")
-            && chain_ends_with(record, &NAMING_TAG_CHAIN))
-    {
+    let named = is_custom(record)
+        || (leading_class(record)?.starts_with("NMx_")
+            && chain_ends_with(record, &NAMING_TAG_CHAIN));
+    if !named {
         return None;
     }
     let naming = NamingAttribute::of_record(record)?;
