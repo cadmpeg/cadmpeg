@@ -3737,7 +3737,7 @@ fn emit_support_slot(
     let geometry = match slot {
         SupportSlot::Absent | SupportSlot::DeclaredOnly => return None,
         SupportSlot::Surface(geometry) => geometry,
-        SupportSlot::HelixLine(construction) => {
+        SupportSlot::Helix(construction) => {
             let construction_id = brep_id!(
                 format,
                 ProceduralSurfaceId,
@@ -4727,15 +4727,40 @@ pub(super) fn emit_loops_dense(
         visited,
         id_cache,
     } = state;
-    for (pos, raw) in records.iter().enumerate() {
-        if view.kinds[pos] != RecordKind::Loop {
-            continue;
+    let mut loop_positions = Vec::new();
+    if view.is_sorted_by_index {
+        for &face_pos in &view.faces {
+            if !reach.has(face_pos, R_FACE) {
+                continue;
+            }
+            let face = records[face_pos].as_ref();
+            visited.next_epoch();
+            let mut loop_ref = view.ref_at(face_pos, face, 4);
+            while let Some(li) = loop_ref {
+                let Some(lp_pos) = view.pos_of(li) else {
+                    break;
+                };
+                if !visited.insert(lp_pos) || view.kinds[lp_pos] != RecordKind::Loop {
+                    break;
+                }
+                if reach.has(lp_pos, R_LOOP) {
+                    loop_positions.push(lp_pos);
+                }
+                loop_ref = view.ref_at(lp_pos, records[lp_pos].as_ref(), 3);
+            }
         }
+        loop_positions.sort_unstable();
+        loop_positions.dedup();
+    } else {
+        for pos in 0..records.len() {
+            if view.kinds[pos] == RecordKind::Loop && reach.has(view.canon_pos(pos), R_LOOP) {
+                loop_positions.push(pos);
+            }
+        }
+    }
+    for pos in loop_positions {
+        let r = records[pos].as_ref();
         let canon = view.canon_pos(pos);
-        if !reach.has(canon, R_LOOP) {
-            continue;
-        }
-        let r = raw.as_ref();
         out.mark(super::units::Pass::Loops, r.index);
         let Some(owner) = view.ref_at(pos, r, 5) else {
             continue;

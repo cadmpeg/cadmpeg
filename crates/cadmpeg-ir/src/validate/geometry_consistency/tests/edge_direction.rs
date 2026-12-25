@@ -7,8 +7,6 @@ use crate::math::Point3;
 use crate::report::check::Check;
 use crate::validate::validate_neutral;
 
-const AGAINST_CURVE: &str = "edge runs against its curve";
-
 fn cube_with_spline_edge(poles: impl FnOnce(Point3, Point3) -> Vec<Point3>) -> CadIr {
     let mut ir = unit_cube().expect("valid unit cube fixture");
     let position = |ir: &CadIr, vertex: &crate::ids::VertexId| {
@@ -66,7 +64,8 @@ fn against_curve_findings(ir: &CadIr) -> usize {
         .filter(|finding| {
             finding.check == Check::GeometricConsistency
                 && finding.entity.as_deref() == Some(ir.geometry.edges[0].id.as_str())
-                && finding.message.contains(AGAINST_CURVE)
+                && finding.rule.as_str()
+                    == "geometry_consistency.edge-runs-against-curve-start-vertex"
         })
         .count()
 }

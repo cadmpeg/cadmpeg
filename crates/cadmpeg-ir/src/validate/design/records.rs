@@ -767,14 +767,7 @@ impl CadIr {
             .product_definitions
             .iter()
             .filter(|definition| spanned.contains(definition.id.as_str()))
-            .flat_map(|definition| {
-                definition.bodies.iter().chain(
-                    definition
-                        .instance_bodies
-                        .iter()
-                        .flat_map(|instance| &instance.bodies),
-                )
-            })
+            .flat_map(ProductDefinition::listed_bodies)
             .filter(|body| held.contains(body) && !current.contains(body))
             .cloned()
             .collect()

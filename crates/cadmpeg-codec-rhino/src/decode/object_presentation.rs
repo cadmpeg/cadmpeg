@@ -217,16 +217,7 @@ fn body_objects<'p>(
     lookup: &dyn Fn(Option<&SourceObjectAssociation>) -> Option<&'p ObjectPresentation>,
 ) -> Vec<(BodyId, &'p ObjectPresentation)> {
     let geometry = &ir.geometry;
-    let regions = geometry
-        .regions
-        .iter()
-        .map(|region| (region.id.as_str(), &region.body))
-        .collect::<HashMap<_, _>>();
-    let shells = geometry
-        .shells
-        .iter()
-        .filter_map(|shell| Some((shell.id.as_str(), *regions.get(shell.region.as_str())?)))
-        .collect::<HashMap<_, _>>();
+    let owners = geometry.body_owners();
     let surfaces = geometry
         .surfaces
         .iter()
@@ -261,14 +252,14 @@ fn body_objects<'p>(
     let mut found: BTreeMap<&BodyId, &'p ObjectPresentation> = BTreeMap::new();
     for face in &geometry.faces {
         if let (Some(body), Some(presentation)) = (
-            shells.get(face.shell.as_str()),
+            owners.of_face(face),
             lookup(surfaces.get(face.surface.as_str()).copied().flatten()),
         ) {
-            found.entry(*body).or_insert(presentation);
+            found.entry(body).or_insert(presentation);
         }
     }
     for shell in &geometry.shells {
-        let Some(body) = shells.get(shell.id.as_str()) else {
+        let Some(body) = owners.of_shell(&shell.id) else {
             continue;
         };
         for member in &shell.members {
@@ -283,7 +274,7 @@ fn body_objects<'p>(
                 ShellMember::Subd { id } => subds.get(id.as_str()).copied().flatten(),
             };
             if let Some(presentation) = lookup(association) {
-                found.entry(*body).or_insert(presentation);
+                found.entry(body).or_insert(presentation);
             }
         }
     }

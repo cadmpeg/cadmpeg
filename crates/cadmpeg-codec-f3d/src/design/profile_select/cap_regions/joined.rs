@@ -4,7 +4,7 @@
 use super::{
     face_cap, oriented_loops, outlines_agree, parallel_plane, sample_regions, trimmed_selection,
     unique_state_pair_with_envelopes, Agreement, Cap, HistoricalTopologyIndex, ParallelPlane,
-    Piece, PlaneFrame, PARALLEL_CAP,
+    PlaneFrame, PARALLEL_CAP,
 };
 use crate::design::extrude_travel::ExtrudeTravel;
 use crate::design::geometry::{atomic_sketch_regions, atomic_sketch_regions_cached};
@@ -21,6 +21,7 @@ use cadmpeg_core::decode::WorkBudget;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
+use cadmpeg_ir::math::planar::segment::PlanarSegment;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 
 const STRAIGHT_EDGE: f64 = 1.0e-9;
@@ -82,7 +83,7 @@ fn unique<'a, T: 'a>(mut rows: impl Iterator<Item = &'a T>) -> Option<&'a T> {
     rows.next().is_none().then_some(row)
 }
 
-fn rectangle(cap: &Cap, span: (f64, f64), tolerance: f64) -> Option<(Box3, Vec<Piece>)> {
+fn rectangle(cap: &Cap, span: (f64, f64), tolerance: f64) -> Option<(Box3, Vec<PlanarSegment>)> {
     let u = cap.corners.iter().map(|p| p.u);
     let v = cap.corners.iter().map(|p| p.v);
     let low = [
@@ -109,16 +110,16 @@ fn rectangle(cap: &Cap, span: (f64, f64), tolerance: f64) -> Option<(Box3, Vec<P
         Point2::new(low[0], high[1]),
     ];
     let sides: Vec<_> = (0..4)
-        .map(|i| Piece::Line(corners[i], corners[(i + 1) % 4]))
+        .map(|i| PlanarSegment::Line {
+            start: corners[i],
+            end: corners[(i + 1) % 4],
+        })
         .collect();
-    let refs: Vec<_> = sides.iter().collect();
-    let cap_refs: Vec<_> = cap.pieces.iter().collect();
-    (cap.pieces
+    (cap.pieces.iter().all(|piece| {
+        matches!(piece, PlanarSegment::Line { .. }) && piece.covered_by(&sides, tolerance)
+    }) && sides
         .iter()
-        .all(|piece| matches!(piece, Piece::Line(..)) && piece.covered_by(&refs, tolerance))
-        && sides
-            .iter()
-            .all(|piece| piece.covered_by(&cap_refs, tolerance)))
+        .all(|piece| piece.covered_by(&cap.pieces, tolerance)))
     .then_some((Box3 { low, high }, sides))
 }
 
@@ -267,7 +268,7 @@ fn same_edge_geometry(
         ) else {
             return false;
         };
-        return a.covered_by(&[&b], tolerance) && b.covered_by(&[&a], tolerance);
+        return a.covered_by([&b], tolerance) && b.covered_by([&a], tolerance);
     }
     false
 }
@@ -561,7 +562,7 @@ struct PlaneEdges {
     origin: Point3,
     normal: Vector3,
     frame: PlaneFrame,
-    pieces: [Vec<Piece>; 2],
+    pieces: [Vec<PlanarSegment>; 2],
     unchanged: [FastSet<i64>; 2],
 }
 
@@ -631,12 +632,16 @@ fn straight(
         })
 }
 
-fn parity(pieces: &[Piece], tolerance: f64, budget: &WorkBudget) -> Option<Vec<Piece>> {
+fn parity(
+    pieces: &[PlanarSegment],
+    tolerance: f64,
+    budget: &WorkBudget,
+) -> Option<Vec<PlanarSegment>> {
     let endpoints: Vec<_> = pieces
         .iter()
         .flat_map(|piece| {
-            let [a, _, b] = piece.points();
-            [a, b]
+            let (start, end) = piece.ends();
+            [start, end]
         })
         .collect();
     let mut outline = Vec::new();
@@ -650,9 +655,12 @@ fn parity(pieces: &[Piece], tolerance: f64, budget: &WorkBudget) -> Option<Vec<P
             }
             let count = pieces
                 .iter()
-                .filter(|source| fragment.covered_by(&[*source], tolerance))
+                .filter(|source| fragment.covered_by([*source], tolerance))
                 .count();
-            if count % 2 == 1 && !outline.iter().any(|other| fragment.same(other, tolerance)) {
+            let same = |other: &PlanarSegment| {
+                fragment.same_points(other, |a, b| super::distance(a, b) <= tolerance)
+            };
+            if count % 2 == 1 && !outline.iter().any(same) {
                 outline.push(fragment);
             }
         }
@@ -756,10 +764,10 @@ fn outside_agrees(
                 if straight(topology, edge, from, to, tolerance) {
                     for (a, b) in outside_segments(from, to, frame, prism, tolerance) {
                         if a.vector_from(b).norm() > tolerance {
-                            target.pieces[side].push(Piece::Line(
-                                target.frame.project(a),
-                                target.frame.project(b),
-                            ));
+                            target.pieces[side].push(PlanarSegment::Line {
+                                start: target.frame.project(a),
+                                end: target.frame.project(b),
+                            });
                         }
                     }
                 } else {
@@ -809,10 +817,8 @@ fn outside_agrees(
         let Some(b) = parity(&plane.pieces[1], tolerance, budget) else {
             return false;
         };
-        let ar: Vec<_> = a.iter().collect();
-        let br: Vec<_> = b.iter().collect();
-        a.iter().all(|piece| piece.covered_by(&br, tolerance))
-            && b.iter().all(|piece| piece.covered_by(&ar, tolerance))
+        a.iter().all(|piece| piece.covered_by(&b, tolerance))
+            && b.iter().all(|piece| piece.covered_by(&a, tolerance))
     })
 }
 
@@ -1038,19 +1044,16 @@ pub(in crate::design::profile_select) fn candidate(
             let SketchGeometry::Curve(PlanarCurve::Line { start, end }) = entity.geometry else {
                 return true;
             };
-            let piece = Piece::Line(start.get(), end.get());
+            let (start, end) = (start.get(), end.get());
+            let piece = PlanarSegment::Line { start, end };
             !outline.iter().any(|side| {
-                let points = [
-                    piece.points()[0],
-                    piece.points()[2],
-                    side.points()[0],
-                    side.points()[2],
-                ];
+                let (side_start, side_end) = side.ends();
+                let points = [start, end, side_start, side_end];
                 super::compact::split_piece(side, &points, tolerance)
                     .iter()
                     .any(|part| {
-                        let [a, _, b] = part.points();
-                        super::distance(a, b) > tolerance && part.covered_by(&[&piece], tolerance)
+                        let (a, b) = part.ends();
+                        super::distance(a, b) > tolerance && part.covered_by([&piece], tolerance)
                     })
             })
         }) {

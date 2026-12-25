@@ -39,12 +39,9 @@ impl ExtrusionSpan {
 }
 
 pub(in crate::decode) fn plane_envelope_corners(
-    envelope: &crate::surface::PlaneEnvelope,
+    envelope: &crate::surface::PlaneEnvelopeRecord,
 ) -> Option<[[f64; 3]; 2]> {
-    let corners = match envelope {
-        crate::surface::PlaneEnvelope::Standard { corners_3d, .. }
-        | crate::surface::PlaneEnvelope::Compact { corners_3d, .. } => corners_3d,
-    };
+    let corners = envelope.corners_3d();
     Some([
         [corners[0][0]?, corners[0][1]?, corners[0][2]?],
         [corners[1][0]?, corners[1][1]?, corners[1][2]?],

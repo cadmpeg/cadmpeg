@@ -2,7 +2,6 @@
 //! Hole, split, round, and positional cylinders and cones.
 
 use crate::decode::source_carriers::SurfaceRecord;
-use crate::feature::rows::agreed_feature_affected_ids;
 use crate::feature::schema::SchemaClass;
 use crate::vecmath::normalize;
 use crate::vecmath::unit_length;
@@ -16,13 +15,11 @@ use cadmpeg_ir::{AnnotationBuilder, Exactness};
 
 use crate::container::ContainerScan;
 
-use super::super::feature_history::dependencies::{
-    agreed_feature_replay_geometry_ids, has_feature_affected_ids,
-};
 use super::super::feature_history::draft::section_sweep_allows_linear_extrusion;
 use super::super::feature_history::round::{
     round_constant_radius, round_support_envelope_cylinder, slot_fillet_cylinder,
 };
+use super::super::feature_history::selections::agreed_feature_geometry_ids;
 use super::super::holes::counterbore::{
     counterbore_dimension_tuple_matches_radius, counterbore_dimensions,
     counterbore_patch_geometries,
@@ -167,22 +164,12 @@ pub(in super::super) fn transfer_constrained_slot_fillet_cylinders(
     }
     let mut transferred = 0;
     for feature_id in round_feature_ids {
-        let named = agreed_feature_affected_ids(
+        let Some(affected) = agreed_feature_geometry_ids(
             &scan.features.affected_ids,
+            &scan.features.replay_affected_ids,
             feature_id,
-            crate::feature::rows::AffectedIdKind::Geometry,
-        );
-        let named_present = has_feature_affected_ids(
-            &scan.features.affected_ids,
-            feature_id,
-            crate::feature::rows::AffectedIdKind::Geometry,
-        );
-        let replay =
-            agreed_feature_replay_geometry_ids(&scan.features.replay_affected_ids, feature_id);
-        let affected = match (named, replay) {
-            (Some(ids), _) => ids,
-            (None, Some(ids)) if !named_present => ids,
-            _ => continue,
+        ) else {
+            continue;
         };
         let Some((cap_ids, support_ids)) = affected.split_at_checked(2) else {
             continue;

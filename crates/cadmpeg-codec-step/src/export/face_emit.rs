@@ -27,6 +27,7 @@ use cadmpeg_ir::index::{FastBuildHasher, ModelIndex};
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::topology::edge_balance::EdgeBalance;
+use cadmpeg_ir::topology::loop_order::loop_order;
 use cadmpeg_ir::topology::{
     Body, ChildLists, Coedge, Edge, Face, Loop, LoopBoundary, LoopBoundaryRole, Point, Sense,
     Shell, Vertex,
@@ -1113,12 +1114,6 @@ pub(super) trait EmitStore<'a> {
     fn loss(&mut self, code: StepLossCode, message: String);
 }
 
-struct LoopSegment<'b> {
-    coedge_id: &'b str,
-    start_vertex: &'b str,
-    end_vertex: &'b str,
-}
-
 pub(super) fn map_sharing_feet<I: Sync, R: Send>(
     context: &DecodeContext<'_>,
     workers: usize,
@@ -1573,7 +1568,8 @@ fn ordered_loop_coedges_with<'a, S: EmitStore<'a>>(
     loop_id: &str,
     lp: &'a Loop,
 ) -> Option<Vec<&'a str>> {
-    let mut segments = Vec::with_capacity(lp.coedges().len());
+    let mut written = Vec::with_capacity(lp.coedges().len());
+    let mut ends = Vec::with_capacity(lp.coedges().len());
     let mut seen = BTreeSet::new();
     let has_extent = lp.coedges().iter().any(|coedge_id| {
         let tables = s.tables();
@@ -1658,97 +1654,22 @@ fn ordered_loop_coedges_with<'a, S: EmitStore<'a>>(
             (Some(ends), Sense::Forward) => (ends.start.as_str(), ends.end.as_str()),
             (Some(ends), Sense::Reversed) => (ends.end.as_str(), ends.start.as_str()),
         };
-        segments.push(LoopSegment {
-            coedge_id: coedge_key,
-            start_vertex,
-            end_vertex,
-        });
+        written.push(coedge_key);
+        ends.push((start_vertex, end_vertex));
     }
 
-    let mut outgoing: FastMap<&'a str, Vec<usize>> =
-        FastMap::with_capacity_and_hasher(segments.len(), FastBuildHasher::default());
-    let mut incoming: FastMap<&'a str, usize> =
-        FastMap::with_capacity_and_hasher(segments.len(), FastBuildHasher::default());
-    for (index, segment) in segments.iter().enumerate() {
-        outgoing
-            .entry(segment.start_vertex)
-            .or_default()
-            .push(index);
-        *incoming.entry(segment.end_vertex).or_default() += 1;
+    if ends.is_empty() {
+        return None;
     }
-    if segments.iter().any(|segment| {
-        outgoing.get(segment.start_vertex).map_or(0, Vec::len)
-            != incoming.get(segment.start_vertex).copied().unwrap_or(0)
-    }) {
+    let Ok(order) = loop_order(&ends) else {
         s.topology_relation_loss(
             format!("loop:{loop_id}:continuity"),
             StepLossCode::LoopNoContinuousOrdering,
             format!("loop {loop_id} has no continuous vertex-to-vertex coedge ordering"),
         );
         return None;
-    }
-
-    for candidates in outgoing.values_mut() {
-        candidates.reverse();
-    }
-    let first_start = segments.first()?.start_vertex;
-    let mut vertex_stack = vec![first_start];
-    let mut edge_stack = Vec::new();
-    let mut circuit = Vec::with_capacity(segments.len());
-    while let Some(&vertex) = vertex_stack.last() {
-        let next_edge = outgoing.get_mut(vertex).and_then(Vec::pop);
-        if let Some(edge_index) = next_edge {
-            vertex_stack.push(segments[edge_index].end_vertex);
-            edge_stack.push(edge_index);
-        } else {
-            vertex_stack.pop();
-            if let Some(edge_index) = edge_stack.pop() {
-                circuit.push(edge_index);
-            }
-        }
-    }
-    circuit.reverse();
-
-    if circuit.len() != segments.len() {
-        s.topology_relation_loss(
-            format!("loop:{loop_id}:continuity"),
-            StepLossCode::LoopNoContinuousOrdering,
-            format!("loop {loop_id} has no continuous vertex-to-vertex coedge ordering"),
-        );
-        return None;
-    }
-
-    if let Some(first_index) = circuit.iter().position(|index| *index == 0) {
-        circuit.rotate_left(first_index);
-    }
-    let mut current_vertex = segments.first()?.start_vertex;
-    for edge_index in &circuit {
-        let segment = &segments[*edge_index];
-        if segment.start_vertex != current_vertex {
-            s.topology_relation_loss(
-                format!("loop:{loop_id}:continuity"),
-                StepLossCode::LoopNoContinuousOrdering,
-                format!("loop {loop_id} has no continuous vertex-to-vertex coedge ordering"),
-            );
-            return None;
-        }
-        current_vertex = segment.end_vertex;
-    }
-    if current_vertex != first_start {
-        s.topology_relation_loss(
-            format!("loop:{loop_id}:continuity"),
-            StepLossCode::LoopNoContinuousOrdering,
-            format!("loop {loop_id} has no continuous vertex-to-vertex coedge ordering"),
-        );
-        return None;
-    }
-
-    Some(
-        circuit
-            .into_iter()
-            .map(|index| segments[index].coedge_id)
-            .collect(),
-    )
+    };
+    Some(order.into_iter().map(|index| written[index]).collect())
 }
 
 fn curve_is_writable_with<'a, S: EmitStore<'a>>(s: &mut S, curve: &'a Curve) -> bool {

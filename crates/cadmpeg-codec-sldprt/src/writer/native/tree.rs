@@ -4,6 +4,7 @@
 //! (`docs/formats/sldprt.md` §2.2, §2.3).
 
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::design::selection::PrincipalEntity;
 
 use super::archive::{Archive, ClassMap};
 use super::block::{
@@ -270,6 +271,16 @@ pub(in crate::writer) enum Plane {
 
 impl Plane {
     const ALL: [Self; 3] = [Self::Front, Self::Top, Self::Right];
+
+    /// The default plane that is the principal plane `entity` of the model.
+    pub(super) const fn of(entity: PrincipalEntity) -> Option<Self> {
+        match entity {
+            PrincipalEntity::XyPlane => Some(Self::Front),
+            PrincipalEntity::XzPlane => Some(Self::Top),
+            PrincipalEntity::YzPlane => Some(Self::Right),
+            _ => None,
+        }
+    }
 
     fn name(self) -> &'static str {
         match self {

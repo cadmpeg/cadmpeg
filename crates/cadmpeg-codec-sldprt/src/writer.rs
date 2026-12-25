@@ -4,6 +4,7 @@
 use cadmpeg_core::serde_erase::json;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::io::Write;
+use std::ops::ControlFlow;
 
 mod accounting;
 mod body_drop;
@@ -29,6 +30,7 @@ use crate::native::SldprtNative;
 use cadmpeg_core::convert::f32_from_f64;
 use cadmpeg_core::decode::tree::XmlDocument;
 use cadmpeg_core::decode::{index_from_u32, DecodeArena, DecodeContext};
+use cadmpeg_core::graph::follow;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::xml::{push_xml, XmlPlace};
 use cadmpeg_core::CodecError;
@@ -2902,40 +2904,46 @@ pub(crate) fn validate_feature_graph(
     if by_record.len() != features.len() {
         return Err(CodecError::Malformed("duplicate feature record id".into()));
     }
-    for feature in features {
-        let mut seen = HashSet::new();
-        let mut parent = feature.tree_parent.as_ref();
-        while let Some(link) = parent {
-            let node = match link.record_id() {
-                Some(id) => by_record.get(id).copied().ok_or_else(|| {
-                    CodecError::Malformed("feature references missing tree parent".into())
-                })?,
-                None => {
-                    let source = link.source_id().ok_or_else(|| {
-                        CodecError::Malformed("feature references missing parent".into())
-                    })?;
-                    if source == crate::records::FeatureSource::Reserved {
-                        break;
-                    }
-                    match by_source.get(&source) {
-                        Some(Some(node)) => *node,
-                        Some(None) => {
-                            return Err(CodecError::Malformed(
-                                "feature parent source id names more than one feature".into(),
-                            ));
-                        }
-                        None => {
-                            return Err(CodecError::Malformed(
-                                "feature references missing parent".into(),
-                            ));
-                        }
-                    }
-                }
+    let malformed = |reason: &str| CodecError::Malformed(reason.into());
+    let parent = |feature: &crate::records::Feature| {
+        let Some(link) = feature.tree_parent.as_ref() else {
+            return Ok(None);
+        };
+        if let Some(id) = link.record_id() {
+            return match by_record.get(id) {
+                Some(node) => Ok(Some(node.id.as_str())),
+                None => Err(malformed("feature references missing tree parent")),
             };
-            if !seen.insert(node.id.as_str()) {
-                return Err(CodecError::Malformed("feature tree cycle".into()));
+        }
+        match link.source_id() {
+            // The reserved marker names no object, so no chain runs through it.
+            Some(crate::records::FeatureSource::Reserved) => Ok(None),
+            Some(source) => match by_source.get(&source) {
+                Some(Some(node)) => Ok(Some(node.id.as_str())),
+                Some(None) => Err(malformed(
+                    "feature parent source id names more than one feature",
+                )),
+                None => Err(malformed("feature references missing parent")),
+            },
+            None => Err(malformed("feature references missing parent")),
+        }
+    };
+    let mut known = HashMap::new();
+    for feature in features {
+        let mut refused = Ok(());
+        let end = follow(feature.id.as_str(), &mut known, |id| {
+            match parent(by_record[id]) {
+                Ok(Some(next)) => ControlFlow::Continue(next),
+                Ok(None) => ControlFlow::Break(Some(())),
+                Err(error) => {
+                    refused = Err(error);
+                    ControlFlow::Break(None)
+                }
             }
-            parent = node.tree_parent.as_ref();
+        });
+        refused?;
+        if end.is_none() {
+            return Err(malformed("feature tree cycle"));
         }
     }
     Ok(())

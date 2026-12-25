@@ -1,12 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Certified offset-cache fit and offset-surface parameter inversion.
 
-use super::blend::{
-    blend_surface_parameter_grid_with_index_and_budget,
-    blend_surface_parameters_for_fit_with_grid_and_budget, BlendParameterGrid,
-};
 use super::geometry_work::GeometryWorkBudget;
 use super::nurbs_fit::fit_nurbs_surface_parameter;
+use super::pcurves::surface_parameters_for_fit_with_index_and_budget_and_grid_cache;
 use super::support_uv::{linear_knots, missing_support_parameter};
 use crate::xt::node_kind::NodeKind;
 use crate::xt::topology::{Graph, Node};
@@ -31,7 +28,7 @@ use cadmpeg_ir::geometry::{
 };
 use cadmpeg_ir::ids::SurfaceId;
 use cadmpeg_ir::math::period::nearest_turn;
-use cadmpeg_ir::math::solve::least_squares_step;
+use cadmpeg_ir::math::solve::{least_squares_step, solve_dense};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::{NonNegativeLength, PositiveLength};
 use cadmpeg_ir::units::FinitePoint2;
@@ -1679,90 +1676,16 @@ pub(super) fn continue_surface_intersection_parameters_with_index_and_seeds_and_
     {
         return Ok(None);
     }
-    let mut fit_parameters = |side: usize,
-                              point: Point3,
-                              seed: Option<Point2>|
-     -> Result<Option<Point2>, cadmpeg_core::decode::ResourceLimit> {
-        let surface = surfaces[side];
-        let Some(carrier) = index.surfaces(surface.as_str(), cadmpeg_ir::index::StandardIndex)
-        else {
-            return Ok(None);
-        };
-        let geometry = &carrier.geometry;
-        match geometry {
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(nurbs)) => {
-                fit_nurbs_surface_parameter(
-                    surface,
-                    nurbs,
-                    point,
-                    seed,
-                    fit_tolerance,
-                    geometry_budget,
-                )
-                .map(|parameter| parameter.map(FinitePoint2::get))
-            }
-            SurfaceGeometry::Procedural { .. } => {
-                let revolution =
-                    super::revolution::axis_revolution_surface_parameters_with_index_and_budget(
-                        index,
-                        surface,
-                        point,
-                        seed,
-                        fit_tolerance,
-                        geometry_budget,
-                    )?;
-                if revolution.is_some() {
-                    return Ok(revolution);
-                }
-                let sweep = super::sweep::linear_sweep_surface_parameters_with_index_and_budget(
-                    index,
-                    surface,
-                    point,
-                    seed,
-                    fit_tolerance,
-                    geometry_budget,
-                )?;
-                if sweep.is_some() {
-                    return Ok(sweep);
-                }
-                let offset = offset_surface_parameters_with_tolerance_with_index_and_budget(
-                    index,
-                    surface,
-                    point,
-                    seed,
-                    Some(fit_tolerance),
-                    geometry_budget,
-                )?;
-                if offset.is_some() {
-                    return Ok(offset);
-                }
-                if !blend_parameter_grids.contains(surface) {
-                    let grid = blend_surface_parameter_grid_with_index_and_budget(
-                        index,
-                        surface,
-                        0,
-                        geometry_budget,
-                    )?;
-
-                    blend_parameter_grids.insert(surface.clone(), grid);
-                }
-                let grid = blend_parameter_grids
-                    .get(surface)
-                    .map_or(BlendParameterGrid::Disabled, BlendParameterGrid::Provided);
-                blend_surface_parameters_for_fit_with_grid_and_budget(
-                    index,
-                    surface,
-                    point,
-                    seed,
-                    fit_tolerance,
-                    grid,
-                    geometry_budget,
-                )
-            }
-            geometry @ SurfaceGeometry::Solved(_) => {
-                Ok(analytic_surface_parameters(geometry, point).map(Point2::from))
-            }
-        }
+    let mut fit_parameters = |side: usize, point: Point3, seed: Option<Point2>| {
+        surface_parameters_for_fit_with_index_and_budget_and_grid_cache(
+            index,
+            surfaces[side],
+            point,
+            seed,
+            fit_tolerance,
+            geometry_budget,
+            blend_parameter_grids,
+        )
     };
     let (Some(first0), Some(first1)) = (
         fit_parameters(0, chart[0], seeds[0])?,
@@ -2233,38 +2156,13 @@ fn null_vector_3x4(mut matrix: [[f64; 4]; 3]) -> Option<[f64; 4]> {
     (norm.is_finite() && norm > 1.0e-14).then(|| vector.map(|value| value / norm))
 }
 
-fn solve_4x4(mut matrix: [[f64; 4]; 4], mut rhs: [f64; 4]) -> Option<[f64; 4]> {
-    for pivot in 0..4 {
-        let row = (pivot..4).max_by(|first, second| {
-            matrix[*first][pivot]
-                .abs()
-                .total_cmp(&matrix[*second][pivot].abs())
-        })?;
-        if !matrix[row][pivot].is_finite() || matrix[row][pivot].abs() <= 1.0e-14 {
-            return None;
-        }
-        matrix.swap(pivot, row);
-        rhs.swap(pivot, row);
-        let pivot_row = matrix[pivot];
-        for row in pivot + 1..4 {
-            let factor = matrix[row][pivot] / matrix[pivot][pivot];
-            for (value, pivot_value) in matrix[row][pivot..].iter_mut().zip(&pivot_row[pivot..]) {
-                *value -= factor * pivot_value;
-            }
-            rhs[row] -= factor * rhs[pivot];
-        }
-    }
-    let mut solution = [0.0; 4];
-    for row in (0..4).rev() {
-        let known = (row + 1..4)
-            .map(|column| matrix[row][column] * solution[column])
-            .sum::<f64>();
-        solution[row] = (rhs[row] - known) / matrix[row][row];
-    }
-    solution
-        .iter()
-        .all(|value| value.is_finite())
-        .then_some(solution)
+/// The pivot at and below which a parameter correction system is singular.
+const SINGULAR_PIVOT: f64 = 1.0e-14;
+
+fn solve_4x4(mut matrix: [[f64; 4]; 4], rhs: [f64; 4]) -> Option<[f64; 4]> {
+    let mut solution = rhs.map(|value| [value]);
+    solve_dense(&mut matrix, &mut solution, SINGULAR_PIVOT)?;
+    Some(solution.map(|[value]| value))
 }
 
 pub(crate) fn solve_damped_least_squares_4x4(

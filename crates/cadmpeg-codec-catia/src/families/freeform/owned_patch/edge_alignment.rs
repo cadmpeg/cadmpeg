@@ -6,6 +6,7 @@ use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface};
 use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs};
 use cadmpeg_ir::geometry::periods::lifted;
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
+use cadmpeg_ir::math::minimum::{narrowed, Minimum};
 use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::units::FinitePoint3;
 
@@ -13,7 +14,7 @@ use super::super::{parameter_cache::memoize, rolling_ball_patch::fit_edge_with_e
 use super::{curve_point, interval_parameter, Use, GAP_MM};
 
 const LOCUS_STEPS: u32 = 64;
-const PROJECTION_STEPS: usize = 48;
+const PROJECTION_STEPS: u32 = 48;
 const UV_FIT_TOLERANCE: f64 = 1.0e-6;
 const UV_FIT_FALLBACK: f64 = 1.0e-4;
 const UV_FIT_PACING_FALLBACK: f64 = 1.0e-3;
@@ -135,20 +136,17 @@ fn align_with_tolerance(
             return None;
         }
         let denominator = f64::from(LOCUS_STEPS);
+        let first = *samples.get(index)?;
         let index = f64::from(u32::try_from(index).ok()?);
-        let mut a = (index - 1.0).max(0.0) / denominator;
-        let mut b = (index + 2.0).min(denominator) / denominator;
-        for _ in 0..PROJECTION_STEPS {
-            let left = a + (b - a) / 3.0;
-            let right = b - (b - a) / 3.0;
-            if point.distance(eval_second(left)?) <= point.distance(eval_second(right)?) {
-                b = right;
-            } else {
-                a = left;
-            }
-        }
-        let fraction = a.midpoint(b);
-        (point.distance(eval_second(fraction)?) <= GAP_MM).then_some(fraction)
+        let a = (index - 1.0).max(0.0) / denominator;
+        let b = (index + 2.0).min(denominator) / denominator;
+        let from = Minimum {
+            parameter: index / denominator,
+            value: point.distance(first),
+        };
+        let gap = |fraction| eval_second(fraction).map(|at| point.distance(at)).ok_or(());
+        let nearest = narrowed([a, b], from, PROJECTION_STEPS, f64::NEG_INFINITY, gap).ok()?;
+        (nearest.value <= GAP_MM).then_some(nearest.parameter)
     };
     let project = memoize(calculate_project);
     let parameter_at =

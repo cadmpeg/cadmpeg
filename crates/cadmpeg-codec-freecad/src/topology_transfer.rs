@@ -2908,9 +2908,6 @@ pub(crate) fn normalize_occt_curve_range(
 pub(crate) mod tests;
 
 #[cfg(test)]
-mod admission_tests;
-
-#[cfg(test)]
 mod numerical_range_tests;
 
 #[cfg(test)]

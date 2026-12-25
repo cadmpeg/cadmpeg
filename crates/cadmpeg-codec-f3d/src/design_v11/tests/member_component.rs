@@ -154,6 +154,69 @@ fn held_scopes(
     BTreeMap::from([(prefix.to_owned(), (definition, projected))])
 }
 
+/// A group of timeline items holds the same items after a sketch owner that
+/// the timeline does not list takes its place in the order, and after the
+/// modeling features leave an assembly.
+#[test]
+fn a_timeline_folder_holds_its_items_after_members_enter_and_leave() {
+    use cadmpeg_ir::design::container::Folder;
+
+    let feature = |name: &str| sketch_feature(&format!("f3d:model:feature#{name}"));
+    let mut joint = feature("joint");
+    joint.definition.operation =
+        FeatureOperation::RigidGroup(Box::new(cadmpeg_ir::design::ops::assembly::RigidGroup {
+            members: BTreeSet::new(),
+            native_options: BTreeMap::new(),
+            source_settings: BTreeMap::new(),
+        }));
+    let features = vec![feature("a"), feature("b"), joint, feature("c")];
+    let member = |name: &str| Member::Feature(feature(name).id);
+    let mut projected = super::super::timeline::Projected {
+        containers: vec![Container::Ordered {
+            id: ContainerId::mint("f3d:model:container#timeline").unwrap(),
+            name: None,
+            kind: OrderedKind::Timeline,
+            members: ["a", "b", "joint", "c"].map(member).to_vec(),
+            folders: vec![Folder {
+                name: Some("group".to_owned()),
+                first: 1,
+                last: 2,
+            }],
+            rollback: Some(Rollback::End),
+            placement: None,
+        }],
+        features,
+        ..Default::default()
+    };
+    let held = |projected: &super::super::timeline::Projected| {
+        let Container::Ordered {
+            members, folders, ..
+        } = &projected.containers[0]
+        else {
+            panic!("the timeline is ordered");
+        };
+        let run = |folder: &Folder| {
+            members[folder.first.try_into().unwrap()..=folder.last.try_into().unwrap()].to_vec()
+        };
+        folders.iter().map(run).collect::<Vec<_>>()
+    };
+    crate::test_support::with_decode_context(|ctx| {
+        super::super::sketch::hold(
+            ctx,
+            "",
+            vec![feature("unlisted")],
+            &[],
+            (&HashMap::default(), &HashMap::default()),
+            &mut projected,
+            &mut Vec::new(),
+        )
+    })
+    .unwrap();
+    assert_eq!(held(&projected), [vec![member("b"), member("joint")]]);
+    assert!(projected.retain_assembly());
+    assert_eq!(held(&projected), [vec![member("joint")]]);
+}
+
 fn restricted_spans(
     ir: &cadmpeg_ir::CadIr,
     scopes: &BTreeMap<String, (ProductDefinitionId, super::super::timeline::Projected)>,

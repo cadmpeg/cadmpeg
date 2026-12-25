@@ -11,7 +11,6 @@ use crate::design::evaluation::{EvaluationStatus, StateBase, StateDelta};
 use crate::design::ids::FeatureId;
 use crate::design::ids::{ProcessStateId, ToolpathId};
 use crate::design::parameter::ParameterValue;
-use crate::design::refs::{Member, Position};
 use crate::design::units::{Quantity, ValueKind};
 use crate::document::Process;
 use crate::process::groups::{ProcessDefinition, ProcessOwner, ProcessParameter};
@@ -78,17 +77,6 @@ pub(super) fn toolpaths() -> Vec<Toolpath> {
 
 pub(super) fn state_id(key: u32) -> ProcessStateId {
     id("process-state", key)
-}
-
-pub(super) fn process_bases() -> Vec<ProcessBase> {
-    vec![
-        ProcessBase::Design(StateBase::Empty),
-        ProcessBase::Design(StateBase::Current(Position::After(Member::Feature(id(
-            "feature", 3,
-        ))))),
-        ProcessBase::Design(StateBase::Evaluation(id("evaluation", 1))),
-        ProcessBase::State(state_id(2)),
-    ]
 }
 
 fn state_delta() -> StateDelta {

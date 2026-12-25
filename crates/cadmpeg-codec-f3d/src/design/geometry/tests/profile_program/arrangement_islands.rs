@@ -118,6 +118,44 @@ fn an_outside_curve_beside_the_selected_face_keeps_the_selection() {
         "a reference line has no box"
     );
 }
+
+#[test]
+fn a_split_ring_states_that_a_possible_island_is_assumed_absent() {
+    let id = SketchId::mint("synthetic:test:id#split-near").unwrap();
+    let outer = rectangle(&id, "outer", (0.0, 0.0), (40.0, 30.0));
+    let sketch = sketch_with_loops(id.clone(), &[&outer]);
+    let ids = outer
+        .iter()
+        .map(|entity| entity.id().clone())
+        .collect::<Vec<_>>();
+    let rings = [super::super::super::SplitMemberRing {
+        concrete: ids[1..].to_vec(),
+        split_carriers: vec![vec![ids[0].clone()]],
+    }];
+    let select = |center| {
+        let mut entities = outer.clone();
+        entities.push(large_curve(&id, center));
+        crate::test_support::with_decode_context(|ctx| {
+            super::super::super::arrangement_regions_matching_split_rings(
+                &sketch,
+                &entities,
+                &rings,
+                &[entities[4].id().clone()].into(),
+                PROFILE_PROGRAM_TOLERANCE,
+                &ProfileGeometryWork::new(),
+                ctx,
+            )
+        })
+        .unwrap()
+        .expect("the split ring")
+    };
+    let (far, assumed) = select((100.0, 100.0));
+    assert_eq!((far.len(), assumed), (1, RingAssumptions::NONE));
+    let (near, assumed) = select((45.0, 15.0));
+    assert_eq!(near, far);
+    assert_eq!(assumed, RingAssumptions::ISLAND_ABSENCE);
+}
+
 fn tiny_curve(sketch: &SketchId, center: (f64, f64)) -> SketchEntity {
     outside_curve(sketch, "tiny-curve", center, (3.0e-5, 2.0e-5))
 }

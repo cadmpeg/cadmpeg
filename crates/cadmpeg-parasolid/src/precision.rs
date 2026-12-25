@@ -8,7 +8,7 @@
 use cadmpeg_ir::scalar::{Magnification, PositiveAngle, PositiveLength};
 use cadmpeg_ir::units::Tolerances;
 
-const MM_PER_METRE: f64 = Magnification::MILLIMETERS_PER_METER.get();
+pub(crate) const MM_PER_METRE: f64 = Magnification::MILLIMETERS_PER_METER.get();
 
 /// The modeller's default `res_linear`, in metres.
 pub const DEFAULT_LINEAR_RESOLUTION: f64 = 1.0e-8;

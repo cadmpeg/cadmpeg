@@ -155,7 +155,7 @@ impl Format {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, any(feature = "step", feature = "usd", feature = "xt")))]
 mod tests {
     use super::Format;
 

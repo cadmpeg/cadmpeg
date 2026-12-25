@@ -47,7 +47,7 @@ use super::appearance::{
     parse_shell_uvs, AppearanceContext, EmittedOccurrence, FinishInputs, PreparedBody,
 };
 use super::shape::{append_shell_with_attrs, MeshData};
-use super::structure::{Component, Structure};
+use super::structure::{column_transform, Component, Structure, RIGID_MATRIX_TOL};
 use super::tree::{ClaimedSide, SegmentTree};
 use crate::loss::EdrawingsLossCode;
 use crate::mesh_brep::{
@@ -280,16 +280,18 @@ fn ancestor_listing<'s>(
     None
 }
 
+/// The occurrence transform of a stream matrix, in millimetres, with a
+/// rounded rotation made exact. `None` when a value is not finite.
 fn placement(matrix: Option<&[f32; 12]>, unit_scale: f64) -> Option<Transform> {
     let Some(matrix) = matrix else {
         return Some(Transform::identity());
     };
-    let [r0, r1, r2, r3, r4, r5, r6, r7, r8, tx, ty, tz] = matrix.map(f64::from);
-    Transform::affine([
-        [r0, r3, r6, tx * unit_scale],
-        [r1, r4, r7, ty * unit_scale],
-        [r2, r5, r8, tz * unit_scale],
-    ])
+    let stored = column_transform(matrix, unit_scale)?;
+    Some(
+        stored
+            .nearest_rigid(RIGID_MATRIX_TOL)
+            .map_or(stored, Transform::from),
+    )
 }
 
 fn lead(items: &[String]) -> String {
@@ -786,24 +788,13 @@ fn emit_design(
     } else {
         active_arrangements
     };
-    let spanned = ir.spanned_definitions(root_def_id);
-    let unproduced: BTreeSet<BodyId> = ir
-        .model
-        .product_definitions
-        .iter()
-        .filter(|definition| spanned.contains(definition.id.as_str()))
-        .flat_map(|definition| definition.bodies.iter().cloned())
-        .collect();
-    ir.design.scopes.push(DesignScope {
-        definition: root_def_id.clone(),
-        roots: Vec::new(),
+    let mut scope = DesignScope {
         active_configuration: active_config_id,
         active_arrangements: scope_active_arrangements,
-        occurrences: BTreeMap::new(),
-        current: Vec::new(),
-        unproduced,
-        unstated: None,
-    });
+        ..DesignScope::new(root_def_id.clone())
+    };
+    scope.unproduced = ir.unproduced_bodies(&scope);
+    ir.design.scopes.push(scope);
 
     if dup_state_keys > 0 {
         losses.push(EdrawingsLossCode::ModelObjectInvalid.note(format!(
@@ -1619,6 +1610,7 @@ fn finish(ctx: &DecodeContext<'_>, ir: &mut CadIr, admitted: &mut u64) -> Result
 mod tests {
     use std::io::Cursor;
 
+    use cadmpeg_core::convert::f32_from_f64;
     use cadmpeg_ir::appearance::AppearanceTarget;
     use cadmpeg_ir::codec::{Codec, DecodeOptions};
 
@@ -1626,6 +1618,27 @@ mod tests {
     use crate::test_support::hsf::{box_shells, Item, Stream};
     use crate::test_support::part_package;
     use crate::EdrawingsCodec;
+
+    #[test]
+    fn an_occurrence_with_a_rounded_rotation_is_rigid_and_a_mirrored_one_stays_as_stored() {
+        let (sine, cosine) = std::f64::consts::FRAC_PI_6.sin_cos();
+        let [sine, cosine] = [sine, cosine].map(|value| f32_from_f64(value).unwrap());
+        let turned = [
+            cosine, sine, 0.0, -sine, cosine, 0.0, 0.0, 0.0, 1.0, 1.0, 2.0, 3.0,
+        ];
+        let stored = super::column_transform(&turned, 10.0).unwrap();
+        assert!(!stored.is_proper_rigid());
+        let placed = super::placement(Some(&turned), 10.0).unwrap();
+        assert!(placed.is_proper_rigid());
+        assert!(placed.agrees_with(stored, 0.0, 1.0e-6));
+
+        let mut mirrored = turned;
+        mirrored[8] = -1.0;
+        assert_eq!(
+            super::placement(Some(&mirrored), 10.0),
+            super::column_transform(&mirrored, 10.0)
+        );
+    }
 
     fn decode(
         bytes: &[u8],
