@@ -154,16 +154,16 @@ fn placed(
     // failure names the faces that use it, else its body.
     let failure = |record: &str, body: &str, reason: String| {
         let faces = face_users(ir, record);
-        Unwritten {
-            error: CodecError::NotImplemented(format!(
+        Unwritten::of(
+            CodecError::NotImplemented(format!(
                 "IGES writer places the transform of body {body} into its geometry, and {reason}"
             )),
-            records: if faces.is_empty() {
+            if faces.is_empty() {
                 BTreeSet::from([body.to_owned()])
             } else {
                 faces
             },
-        }
+        )
     };
     let mut placed = ir.clone();
     let mut losses = Vec::new();

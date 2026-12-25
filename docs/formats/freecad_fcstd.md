@@ -2715,7 +2715,9 @@ A file that an annotation includes (a picture, the files of a symbol) is an asse
 presentation names. A file that a drawing record includes (a template's file, the pattern of a
 hatch) is an asset, which the drawing names. A file that the archive does not hold, or that is
 inline, is not an asset and stays with its property. A symbol's `Symbol` text
-that holds SVG markup is named in `drawing.fact-unstated`. A text without markup, such as
+that is an SVG document, as in `techdraw-distances.FCStd`, is an `image/svg+xml` asset without a file
+name, which the presentation names. Markup that is no SVG document is named in
+`drawing.fact-unstated`. A text without markup, such as
 `cc0_template.svg` in `techdraw_annotations.FCStd`, is a native option.
 
 Neither a persisted TechDraw dimension nor its presentation has a scalar measurement property; the

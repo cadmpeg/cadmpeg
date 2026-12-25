@@ -647,6 +647,58 @@ fn coincident_triangle_with_endpoint_roundoff_resolves_and_real_gap_stays_unreso
     assert!(counted_selection(&sketch, &gapped, &[bad_ring]).is_none());
 }
 
+/// A quarter disc of radius 2 below a line that runs on past the disc. The
+/// arc stops `shortfall` radians before the line. Two coincident lines of
+/// unequal length close the disc.
+fn quarter_disc_below_long_line(shortfall: f64) -> (Sketch, Vec<SketchEntity>) {
+    let id = SketchId::mint("synthetic:test:id#coincident-quarter-disc").unwrap();
+    let entities = vec![
+        line_entity(&id, "axis", (0.0, 0.0), (4.0, 0.0)),
+        arc_entity(
+            &id,
+            "arc",
+            (0.0, 0.0),
+            2.0,
+            -std::f64::consts::FRAC_PI_2,
+            -shortfall,
+        ),
+        line_entity(&id, "side", (0.0, 0.0), (0.0, -2.0)),
+        line_entity(&id, "long-side", (0.0, 0.0), (0.0, -3.0)),
+    ];
+    (sketch_with_loops(id, &[]), entities)
+}
+
+fn quarter_disc_ring(
+    entities: &[SketchEntity],
+    axis: [u32; 2],
+) -> Vec<(&SketchEntity, bool, [u32; 2])> {
+    vec![
+        (&entities[1], false, [1, 1]),
+        (&entities[0], true, axis),
+        (&entities[2], false, [1, 1]),
+        (&entities[3], false, [1, 2]),
+    ]
+}
+
+#[test]
+fn counted_coincident_ring_cuts_a_line_at_an_arc_end_short_by_roundoff() {
+    let (sketch, entities) = quarter_disc_below_long_line(8.0 * f64::EPSILON);
+    let selected = counted_selection(&sketch, &entities, &[quarter_disc_ring(&entities, [1, 2])])
+        .expect("the arc end cuts the line into two pieces");
+    assert_eq!(selected.regions.len(), 1);
+    assert!(selected.assumptions.holds(RingAssumptions::COINCIDENT));
+    assert!(selected.identity_unique);
+
+    // The line is not whole in the ring.
+    let whole = quarter_disc_ring(&entities, [1, 1]);
+    assert!(counted_selection(&sketch, &entities, &[whole]).is_none());
+
+    // An arc end farther from the line than the tolerance cuts nothing.
+    let (sketch, entities) = quarter_disc_below_long_line(1.0e-3);
+    let ring = quarter_disc_ring(&entities, [1, 2]);
+    assert!(counted_selection(&sketch, &entities, &[ring]).is_none());
+}
+
 #[test]
 fn concentric_annulus_with_wrapped_coincident_hole_circles_resolves() {
     let id = SketchId::mint("synthetic:test:id#coincident-wrapped-hole").unwrap();
