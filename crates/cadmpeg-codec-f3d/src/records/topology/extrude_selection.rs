@@ -18,7 +18,7 @@ use std::num::NonZeroU32;
 const EXTENDED_TAIL_MAX: u64 = 1024;
 
 /// Counted selection group owned by an Extrude or Emboss parameter scope.
-#[derive(Debug, PartialEq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(try_from = "DesignExtrudeSelectionGroupWire")]
 pub(crate) struct DesignExtrudeSelectionGroup {
     /// Globally unique deterministic identifier for this native group.
@@ -47,33 +47,6 @@ pub(crate) struct DesignExtrudeSelectionGroup {
     /// Source per-file dynamic three-digit ASCII paired class tag.
     paired_class_tag: DesignClassTag,
     offsets: [u64; 4],
-}
-
-#[cfg(test)]
-thread_local! {
-    static EXTRUDE_SELECTION_GROUP_CLONE_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-impl Clone for DesignExtrudeSelectionGroup {
-    fn clone(&self) -> Self {
-        #[cfg(test)]
-        EXTRUDE_SELECTION_GROUP_CLONE_COUNT.with(|count| count.set(count.get() + 1));
-        Self {
-            id: self.id.clone(),
-            scope_record_index: self.scope_record_index,
-            scope_reference_ordinal: self.scope_reference_ordinal,
-            record_index: self.record_index,
-            byte_offset: self.byte_offset,
-            class_tag: self.class_tag.clone(),
-            members: self.members.clone(),
-            opaque_index: self.opaque_index,
-            opaque_scalar: self.opaque_scalar,
-            variant: self.variant,
-            typed_references: self.typed_references,
-            paired_class_tag: self.paired_class_tag.clone(),
-            offsets: self.offsets,
-        }
-    }
 }
 
 impl Serialize for DesignExtrudeSelectionGroup {
@@ -371,13 +344,8 @@ impl DesignExtrudeSelectionGroup {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum DesignExtrudeOperandRole {
-    /// Existing bodies consumed by the Boolean operation.
     Bodies,
-    /// Sketch profile swept by the Extrude.
     Profile,
-    /// Faces used by profile-start or termination construction. The ordered
-    /// position inside the scope always resolves to one of the two uses, so
-    /// there is no unresolved face role.
     Faces(DesignExtrudeFaceRole),
 }
 
@@ -431,16 +399,13 @@ impl DesignOperandRole {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum DesignExtrudeFaceEncoding {
-    /// Standard face-group encoding.
     Faces,
-    /// Selected-face start encoding.
     SelectedStart,
-    /// Legacy termination-face encoding.
     LegacyTermination,
 }
 
 /// One fixed-width member named by an Extrude selection group.
-#[derive(Debug, PartialEq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(try_from = "DesignExtrudeSelectionMemberDraft")]
 pub(crate) struct DesignExtrudeSelectionMember {
     frame: crate::records::frame_chain::RecordFrameChain,
@@ -483,37 +448,6 @@ pub(crate) struct DesignExtrudeSelectionMember {
     pub(crate) historical: Option<HistoricalBinding>,
     /// Identity of the indexed record immediately following this member.
     pub(crate) next_record_index: u32,
-}
-
-#[cfg(test)]
-thread_local! {
-    static EXTRUDE_SELECTION_MEMBER_CLONE_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-impl Clone for DesignExtrudeSelectionMember {
-    fn clone(&self) -> Self {
-        #[cfg(test)]
-        EXTRUDE_SELECTION_MEMBER_CLONE_COUNT.with(|count| count.set(count.get() + 1));
-        Self {
-            frame: self.frame,
-            frame_length: self.frame_length,
-            id: self.id.clone(),
-            group_record_index: self.group_record_index,
-            group_member_ordinal: self.group_member_ordinal,
-            class_tag: self.class_tag.clone(),
-            local_id: self.local_id,
-            asset_id: self.asset_id.clone(),
-            context_id: self.context_id.clone(),
-            context_id_offset: self.context_id_offset,
-            tail_slot_present: self.tail_slot_present,
-            tail_slot_offset: self.tail_slot_offset,
-            scope_tail: self.scope_tail,
-            resolved_geometry: self.resolved_geometry.clone(),
-            operand_identity_ids: self.operand_identity_ids.clone(),
-            historical: self.historical.clone(),
-            next_record_index: self.next_record_index,
-        }
-    }
 }
 
 impl Serialize for DesignExtrudeSelectionMember {
@@ -795,6 +729,3 @@ cadmpeg_core::named_optional_field!(
     "resolved_geometry"
 );
 cadmpeg_core::named_optional_field!(deserialize_variant, bool, "variant");
-
-#[cfg(test)]
-mod tests;

@@ -53,19 +53,14 @@ pub(super) const MAX_BOUNDARY_CLUSTER_ENDPOINTS: usize = 16_384;
 
 const CLOSED_EDGE_PROBE: f64 = 1.0 / 64.0;
 
-/// The representation of a boundary segment that its preference field selects.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Preference {
-    /// The model-space curve `C`; the parameter curves are an alternate.
     ModelCurve,
-    /// No selection: both representations state the segment, and must agree.
     Either,
-    /// The composition `S o B`; the model-space curve is an alternate.
     ParameterCurves,
 }
 
 impl Preference {
-    /// Whether the segment needs its parameter curves.
     fn needs_parameter_curves(self) -> bool {
         self != Self::ModelCurve
     }
@@ -109,11 +104,9 @@ impl BoundaryItem {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum PcurveDirection {
-    /// The collection runs in the boundary traversal.
     Traversal,
     /// A `SENSE=2` collection runs in the direction of its model-space curve.
     ModelCurve,
-    /// The collection does not compose the model-space curve.
     Disagrees,
 }
 
@@ -128,8 +121,6 @@ enum BoundaryEdgeSelectionError {
 }
 
 impl BoundaryEdgeSelectionError {
-    /// Why the model-space curve bounds no edge of the boundary, or the
-    /// resource error that stopped the selection.
     fn non_resource(self) -> Result<&'static str, CodecError> {
         Ok(match self {
             Self::NoBoundedEdge => "boundary model curve has no bounded edge",
@@ -366,6 +357,28 @@ pub(super) struct PcurveSupport<'a> {
     pub(super) factor: f64,
 }
 
+/// The surface whose parameters a parameter curve on `support` states: an
+/// offset has the parameters of its support.
+fn parameter_support<'a>(
+    index: &'a ModelIndex<'_>,
+    support: &PcurveSupport<'a>,
+) -> PcurveSupport<'a> {
+    let mut found = PcurveSupport { ..*support };
+    while let Some(ProceduralSurfaceDefinition::Offset(offset)) = index
+        .procedural_surface_for_surface(found.surface_id.as_str(), cadmpeg_ir::index::StandardIndex)
+        .map(ProceduralSurface::definition)
+    {
+        let Some(next) =
+            index.surfaces(offset.support().as_str(), cadmpeg_ir::index::StandardIndex)
+        else {
+            break;
+        };
+        found.surface_id = &next.id;
+        found.geometry = &next.geometry;
+    }
+    found
+}
+
 #[derive(Clone, Copy)]
 enum ProceduralSourceParameterMap {
     NotApplicable,
@@ -401,6 +414,10 @@ fn procedural_source_parameter_map(
     let directrix = match procedural.definition() {
         ProceduralSurfaceDefinition::Extrusion(definition) => definition.directrix(),
         ProceduralSurfaceDefinition::Revolution(definition) => definition.directrix(),
+        // A Type 128 states its parameters in the knots of its solved form.
+        ProceduralSurfaceDefinition::Exact(_) => {
+            return ProceduralSourceParameterMap::NotApplicable
+        }
         _ => return ProceduralSourceParameterMap::Unavailable,
     };
     let directrix_is_line = index
@@ -421,29 +438,22 @@ fn pcurve_parameter_map(
             source_parameter_map_to_neutral(parameter_map, support.factor)
         }
         ProceduralSourceParameterMap::Unavailable => None,
-        ProceduralSourceParameterMap::NotApplicable => match support.geometry {
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(_)) => Some((1.0, 0.0, 1.0, 0.0)),
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(_)) => {
-                Some((1.0 / support.factor, 0.0, 1.0, 0.0))
-            }
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(_)) => {
-                Some((1.0 / support.factor, 0.0, 1.0, 0.0))
-            }
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(_)) => {
+        ProceduralSourceParameterMap::NotApplicable => match support.geometry.solved()? {
+            SolvedSurfaceGeometry::Plane(_) => Some((1.0, 0.0, 1.0, 0.0)),
+            SolvedSurfaceGeometry::Cylinder(_) => Some((1.0 / support.factor, 0.0, 1.0, 0.0)),
+            SolvedSurfaceGeometry::Cone(_) => Some((1.0 / support.factor, 0.0, 1.0, 0.0)),
+            SolvedSurfaceGeometry::Sphere(_) => {
                 Some((1.0 / support.factor, 0.0, 1.0 / support.factor, 0.0))
             }
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(_)) => {
+            SolvedSurfaceGeometry::Torus(_) => {
                 Some((1.0 / support.factor, 0.0, 1.0 / support.factor, 0.0))
             }
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(_)) => {
+            SolvedSurfaceGeometry::Nurbs(_) => {
                 Some((1.0 / support.factor, 0.0, 1.0 / support.factor, 0.0))
             }
-            SurfaceGeometry::Procedural { .. } => None,
-            SurfaceGeometry::Solved(
-                SolvedSurfaceGeometry::Polygonal(_)
-                | SolvedSurfaceGeometry::Transformed(_)
-                | SolvedSurfaceGeometry::Unknown { .. },
-            ) => None,
+            SolvedSurfaceGeometry::Polygonal(_)
+            | SolvedSurfaceGeometry::Transformed(_)
+            | SolvedSurfaceGeometry::Unknown { .. } => None,
         },
     }
 }
@@ -508,6 +518,7 @@ fn pcurve_geometry_for_curve_id(
     else {
         return Ok(None);
     };
+    let support = &parameter_support(index, support);
     let source_map = procedural_source_parameter_map(index, support);
     let source_parameter_map = match source_map {
         ProceduralSourceParameterMap::Mapped(parameter_map) => Some(parameter_map),
@@ -580,8 +591,6 @@ struct PcurveCollection<'a, 'ir, 'c> {
     tolerance: Option<f64>,
     ctx: &'a DecodeContext<'c>,
     composite_index: Option<&'a CompositeIndex>,
-    /// The pieces of each nested composite, with the deepest nesting at which
-    /// they were read.
     collected: BTreeMap<CurveId, (usize, CollectedPcurvePieces)>,
 }
 
@@ -953,6 +962,7 @@ fn source_curve_control_polygon_within_bounds(
     let Some(bounds) = bounds else {
         return Ok(true);
     };
+    let support = &parameter_support(index, support);
     let source_map = procedural_source_parameter_map(index, support);
     let Some((u_factor, u_offset, v_factor, v_offset)) = pcurve_parameter_map(source_map, support)
     else {
@@ -1201,11 +1211,6 @@ fn linear_boundary_geometry(
 
 type UseRanges = Vec<Vec<Option<cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange>>>;
 
-/// The use interval of each parameter curve of each item when the boundary
-/// is traversed backward (`runs_backward`) or in source order: absent when
-/// the collection runs in the coedge traversal, and the reversed interval of
-/// the parameter curve when it runs against it. The error names why a
-/// reversed interval cannot be stated.
 fn use_ranges(items: &[BoundaryItem], runs_backward: bool) -> Result<UseRanges, &'static str> {
     items
         .iter()
@@ -1429,7 +1434,6 @@ type SharedPcurveGeometry = Result<Option<Vec<((PcurveGeometry, [f64; 2]), Curve
 #[derive(Default)]
 struct SharedPcurves {
     geometry: BTreeMap<(CurveId, u32), SharedPcurveGeometry>,
-    /// The support-bounds verdict after the source control-polygon fallback.
     bounds: BTreeMap<(CurveId, u32), PcurveBounds>,
 }
 
@@ -1490,10 +1494,6 @@ fn restricted_pcurve_spans(
         .bezier_spans()
 }
 
-/// The least and the greatest value that a pcurve of the support can have on
-/// each parameter: the declared bounds, and one period more on each side of a
-/// periodic parameter. `None` where a bound is not finite or a period is not
-/// positive.
 fn admitted_parameter_limits(
     bounds: [Option<DeclaredInterval>; 4],
     periodic: [bool; 2],
@@ -1557,17 +1557,10 @@ fn pcurve_within_intervals(
         .is_some_and(|hull| hull.into_iter().all(|pair| pair == clamped(pair, limits)))
 }
 
-/// The nearest parameter pair inside `limits`.
 fn clamped(pair: [f64; 2], limits: [[f64; 2]; 2]) -> [f64; 2] {
     std::array::from_fn(|axis| pair[axis].max(limits[axis][0]).min(limits[axis][1]))
 }
 
-/// Whether the part of a pcurve outside the support domain is coincident with
-/// the domain boundary in model space.
-///
-/// The support has no value outside its domain, so each control pair that
-/// leaves it is measured by the equal step on the inner side of the bound: the
-/// support must move by less than `resolution` over that step.
 fn pcurve_excess_is_coincident(
     index: &ModelIndex<'_>,
     surface_id: &SurfaceId,
@@ -1770,7 +1763,6 @@ fn select_boundary_edge_from_resolved(
         let points = [start.get(), end.get()];
         if edge_range_matches_curve(ctx, edge, carrier_index, points, tolerance)
             .map_err(|limit| BoundaryEdgeSelectionError::Resource(limit.into()))?
-            // The candidates lie on one curve, so one range is one answer.
             && !matched
                 .iter()
                 .any(|(kept, ..)| kept.param_range() == edge.param_range())
@@ -3295,7 +3287,6 @@ fn stage_trimmed_entry<'entry>(
         ctx.charge_entities(1, "iges_geometry_trimming")?;
         candidate.geometry_mut().surfaces.push(Surface {
             id: derived_surface_id.clone(),
-            // The construction of the support belongs to the support alone.
             geometry: match support_geometry {
                 SurfaceGeometry::Procedural { cache: None, .. } => SurfaceGeometry::Procedural {
                     construction: derived_construction.clone(),

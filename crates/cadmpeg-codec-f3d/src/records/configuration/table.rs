@@ -43,8 +43,10 @@ pub(crate) struct ConfigurationCell {
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum ConfiguredValue {
-    /// Value of a document property with an empty property set.
-    Property { key: String, text: String },
+    Property {
+        key: String,
+        text: String,
+    },
     /// Source expression of a document parameter record, and its evaluated
     /// value in database units.
     Parameter {
@@ -59,8 +61,10 @@ pub(crate) enum ConfiguredValue {
         expression: String,
         value: FiniteReal,
     },
-    /// Whether the feature of a parameter scope record is computed.
-    Feature { record_index: u32, computed: bool },
+    Feature {
+        record_index: u32,
+        computed: bool,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq)]

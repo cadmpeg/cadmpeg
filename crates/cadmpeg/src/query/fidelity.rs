@@ -15,16 +15,19 @@ use std::path::{Path, PathBuf};
 
 use crate::application::artifact_store::{FileDestination, OptionalFileDestination};
 use anyhow::{bail, Context, Result};
+use cadmpeg_core::text::NamedCount;
 use cadmpeg_ir::source_fidelity::arena_class_name;
 use cadmpeg_registry::InputCatalog;
 use clap::Args;
 
 use super::{print_json, read_input, sniff_kind, ArtifactKind};
 
+/// Input selection for `query fidelity`.
 #[derive(Debug, Args)]
 #[command(mut_arg("output", |arg| arg.value_name("FILE").requires("stream")),
     mut_arg("force", |arg| arg.requires("output")))]
 pub(crate) struct FidelityArgs {
+    /// Decode sidecar (`<stem>.fidelity.json`), or `-` for standard input.
     pub(super) file: PathBuf,
     /// Extract the retained bytes of this source stream instead of
     /// printing the table.
@@ -229,11 +232,9 @@ fn extract(
             .collect();
         streams.sort_unstable();
         streams.dedup();
-        let shown: Vec<&str> = streams.iter().take(SHOWN).copied().collect();
         bail!(
-            "no retained record has stream {stream:?}; retained streams: {}{}",
-            shown.join(", "),
-            if streams.len() > SHOWN { ", …" } else { "" }
+            "no retained record has stream {stream:?}; retained streams: {}",
+            NamedCount::showing(SHOWN).with(&streams)
         );
     }
     let mut matched = Vec::new();

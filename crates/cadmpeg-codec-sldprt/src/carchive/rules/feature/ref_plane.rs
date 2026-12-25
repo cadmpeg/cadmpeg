@@ -12,6 +12,7 @@ use super::{
     TWO_HANDLE_RUN, ZLIB_HEADER,
 };
 use crate::carchive::reader::{bad, Reader, Res, V};
+use crate::carchive::rules::frame::{frame, frame_end};
 use crate::carchive::rules::refs::{handle_only, handle_only_at};
 use crate::carchive::rules::{contact, sketch};
 use crate::layout::plane_geometry_handle_short as short_handle;
@@ -81,7 +82,6 @@ pub(crate) fn plndata_at(reader: &Reader<'_>, at: usize) -> Res<bool> {
     Ok(false)
 }
 
-/// `moRefPlane_c`, `moRefAxis_c` (both called with `c` = `moRefPlane_c`).
 pub(crate) fn refplane(r: &mut Reader<'_>, c: &str) -> Res<V> {
     let n = feature(r, c)?;
     bodyhead(r, c)?;
@@ -282,17 +282,8 @@ pub(crate) fn refplndata(r: &mut Reader<'_>) -> Res<V> {
                 // u32 `1`, the box and the point and normal, the frame and zero bytes before the
                 // next object.
                 r.skip(4);
-                let mut frame = Vec::new();
-                for _ in 0..PLANE_FRAME_LEAD_VALUES {
-                    frame.push(V::from(r.f64()?));
-                }
-                let fl = r.u8()?;
-                for _ in 0..if fl != 0 { 12 } else { 3 } {
-                    frame.push(V::from(r.f64()?));
-                }
-                if r.f64()? != 1.0 {
-                    return Err(bad(format!("plane transform frame scale at +{}", r.p)));
-                }
+                let mut values = f64s(r, PLANE_FRAME_LEAD_VALUES)?;
+                values.extend(frame(r, "plane transform frame")?);
                 let next = if r.len() - r.p <= PLANE_FRAME_TAIL_REACH {
                     r.len()
                 } else {
@@ -304,7 +295,7 @@ pub(crate) fn refplndata(r: &mut Reader<'_>) -> Res<V> {
                 };
                 done.set("tail", V::Bytes(r.slice(r.p, next - r.p).to_vec()));
                 r.p = next;
-                done.set("frame", list(frame));
+                done.set("frame", list(values));
                 return Ok(done);
             }
         }
@@ -531,10 +522,8 @@ pub(super) fn bare_face_end(r: &mut Reader<'_>) -> Res<Option<usize>> {
         if r.zeros(r.p, BARE_FACE_CONTEXT_ZEROS) && r.ffs(r.p + BARE_FACE_CONTEXT_ZEROS, 4) {
             r.skip(BARE_FACE_CONTEXT_ZEROS + 4);
             f64s(r, BARE_FACE_PLANE_VALUES)?;
-            let flag = r.u8()?;
-            f64s(r, if flag != 0 { 12 } else { 3 })?;
-            if flag <= 1 && r.f64()? == 1.0 {
-                let end = r.p;
+            if let Some(end) = frame_end(r, r.p) {
+                r.p = end;
                 return Ok(Some(end));
             }
         }
@@ -626,10 +615,6 @@ const PLANE_GEOM_FRAMED_LEAD: usize = 24;
 pub(crate) const PLANE_GEOM_LEAD: usize = 64;
 
 pub(crate) const PLANE_GEOM_FACE_REACH: usize = 700;
-
-/// The f64 values of a plane geometry's component transform with its flag set: a 3x3 rotation
-/// and a translation (three f64, the translation, with the flag clear).
-pub(crate) const PLANE_GEOM_TRANSFORM_VALUES: usize = 12;
 
 pub(crate) const PLANE_FRAME_LEAD_VALUES: usize = 10;
 
@@ -801,14 +786,7 @@ pub(crate) fn planegeom(r: &mut Reader<'_>) -> Res<V> {
                     ("flag", V::from(flag)),
                 ]));
             }
-            let fl = r.u8()?;
-            if fl > 1 {
-                return Err(bad(format!("plane geom flag at +{}", r.p)));
-            }
-            f64s(r, if fl != 0 { 12 } else { 3 })?;
-            if r.f64()? != 1.0 {
-                return Err(bad("plane geom scale"));
-            }
+            frame(r, "plane geom")?;
             r.expect_zeros(21, "plane geom 21 zero")?;
         }
     }
@@ -864,8 +842,6 @@ const PLANE_GEOM_FRAME: usize = 57;
 
 const PLANE_DATA_VALUES_REACH: usize = 1024;
 
-/// `moRefPlnData_c`: a reference plane's data with no references: values (frames, points and
-/// extents) up to the next named object.
 pub(crate) fn plndata(r: &mut Reader<'_>) -> Res<V> {
     let named = (r.p..r.p + PLANE_DATA_VALUES_REACH)
         .find(|&q| next_named_object(r, q, 1).is_ok_and(|named| named == Some(q)));

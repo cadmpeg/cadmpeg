@@ -133,7 +133,6 @@ fn the_document_root_lists_the_bodies_of_every_partition() {
     assert_geometry_valid(ir);
 }
 
-/// The stored span of `field` in the first `kind` node of `partition`.
 fn first_field_range(partition: &[u8], kind: u16, field: &str) -> std::ops::Range<usize> {
     cadmpeg_parasolid::records::PrimaryRecords::read(partition)
         .unwrap()
@@ -754,9 +753,6 @@ fn a_body_without_a_stored_resolution_keeps_geometry_and_reports_a_loss() {
     assert_geometry_valid(result.ir());
 }
 
-/// A swept ring face whose edge has neither a vertex nor a carrier is
-/// dropped with its loop; its surface leaves with it, and the charge names
-/// the surface's procedural construction among the records dropped.
 #[test]
 fn a_dropped_swept_face_names_the_construction_of_its_surface() {
     let kept = decode_partition(test_support::swept_ring_partition(NULL_REAL));
@@ -1120,9 +1116,47 @@ fn a_plain_transmit_supplies_body_role_name_and_display_state_without_delta_loss
     );
 }
 
+#[track_caller]
+fn assert_partition_admitted_over_transmit(
+    result: &cadmpeg_ir::DecodeResult,
+    extra_needle: Option<&str>,
+) {
+    use crate::loss::SolidEdgeLossCode::{PartitionOtherUnread, PrimaryStateAssumed};
+    assert_eq!(result.ir().geometry.bodies.len(), 1);
+    let unread: Vec<_> = result
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| loss.code == PartitionOtherUnread.note("").code)
+        .collect();
+    assert_eq!(unread.len(), 1);
+    assert!(
+        unread[0].message.contains("STREAM0.X_B"),
+        "{}",
+        unread[0].message
+    );
+    assert!(
+        !unread[0].message.contains("STREAM0.P_B"),
+        "{}",
+        unread[0].message
+    );
+    assert!(
+        result.report().losses.iter().any(|loss| {
+            loss.code == PrimaryStateAssumed.note("").code
+                && extra_needle.is_none_or(|needle| loss.message.contains(needle))
+                && loss.message.contains("STREAM0.P_B")
+                && loss.message.contains("STREAM0.X_B")
+                && loss
+                    .message
+                    .contains("assumed to hold the current body state")
+        }),
+        "{:?}",
+        result.report().losses
+    );
+}
+
 #[test]
 fn partition_is_admitted_over_transmit_sharing_its_index_in_either_order() {
-    use crate::loss::SolidEdgeLossCode::{PartitionOtherUnread, PrimaryStateAssumed};
     let transmit = plain_transmit(&test_support::sphere_partition());
     let orders = [
         vec![
@@ -1136,36 +1170,7 @@ fn partition_is_admitted_over_transmit_sharing_its_index_in_either_order() {
     ];
     for streams in orders {
         let result = test_support::decode(test_support::document(&streams));
-        assert_eq!(result.ir().geometry.bodies.len(), 1);
-        let unread: Vec<_> = result
-            .report()
-            .losses
-            .iter()
-            .filter(|loss| loss.code == PartitionOtherUnread.note("").code)
-            .collect();
-        assert_eq!(unread.len(), 1);
-        assert!(
-            unread[0].message.contains("STREAM0.X_B"),
-            "{}",
-            unread[0].message
-        );
-        assert!(
-            !unread[0].message.contains("STREAM0.P_B"),
-            "{}",
-            unread[0].message
-        );
-        assert!(
-            result.report().losses.iter().any(|loss| {
-                loss.code == PrimaryStateAssumed.note("").code
-                    && loss.message.contains("STREAM0.P_B")
-                    && loss.message.contains("STREAM0.X_B")
-                    && loss
-                        .message
-                        .contains("assumed to hold the current body state")
-            }),
-            "{:?}",
-            result.report().losses
-        );
+        assert_partition_admitted_over_transmit(&result, None);
     }
 }
 

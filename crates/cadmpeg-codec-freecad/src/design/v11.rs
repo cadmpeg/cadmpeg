@@ -84,6 +84,7 @@ pub(crate) struct Document<'a> {
     pub(crate) features: &'a [ReadFeature],
 }
 
+#[derive(Default)]
 pub(crate) struct Projection {
     pub(crate) texts: BTreeSet<FeatureId>,
     pub(crate) unheld: Vec<(String, LossNote)>,
@@ -438,6 +439,7 @@ pub(crate) fn project(
         &parameters,
         &features,
         &sketches.sketches,
+        properties,
         losses,
     );
     unfolds::insert(
@@ -738,11 +740,8 @@ pub(super) fn own_container(feature: &FeatureId) -> ContainerId {
 }
 
 pub(super) struct Source<'a> {
-    /// The objects `FreeCAD` marks `Touched`, out of date.
     touched: BTreeSet<&'a str>,
-    /// The properties each object stores, by object and name.
     properties: HashMap<(&'a str, &'a str), &'a PropertyRecord>,
-    /// The objects a `MultiTransform` lists in `Transformations`.
     stages: BTreeSet<&'a str>,
 }
 
@@ -836,9 +835,7 @@ fn multi_transform_stages<'a>(
 }
 
 struct Stage<'a> {
-    /// The feature that the parameters are listed under.
     owner: FeatureId,
-    /// The object's name, which its parameters' names start with.
     name: &'a str,
 }
 
@@ -906,8 +903,6 @@ fn stage_owners<'a>(
 pub(super) struct History<'a> {
     features: BTreeMap<&'a FeatureId, &'a ReadFeature>,
     pub(super) bodies: Vec<BodyHistory<'a>>,
-    /// The flat patterns that Bodies hold. A flat pattern is a result beside
-    /// its Body, so no Body has it as a member.
     flat_patterns: Vec<FeatureId>,
     contained: BTreeSet<FeatureId>,
 }

@@ -89,7 +89,6 @@ impl Placement {
         Self::of(composed)
     }
 
-    /// Whether radii and angles are invariant up to the uniform scale.
     pub(crate) fn is_similarity(self) -> bool {
         self.class != PlacementClass::Affine
     }

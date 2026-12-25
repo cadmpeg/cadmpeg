@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use cadmpeg_asm::kernel_header::RefWidth;
 use cadmpeg_test_support::polyhedron::cross;
 
 use crate::test_support::smbh_header_fixture::smbh_header_prefix;
@@ -12,138 +13,194 @@ use crate::test_support::tokens_fixture::{
     t_vec,
 };
 
+#[derive(Clone, Copy)]
+pub(crate) struct TriangleBodySpec {
+    pub(crate) key: i64,
+    pub(crate) region_ident: &'static str,
+    pub(crate) face_attr: i64,
+    pub(crate) points: [[f64; 3]; 3],
+    pub(crate) edge_attrs: [i64; 3],
+    pub(crate) edge_curves: [i64; 3],
+    pub(crate) edge_params: (f64, f64),
+    pub(crate) edge_senses: [u8; 3],
+    pub(crate) vertices: [(i64, i64, i64); 3],
+}
+
+impl Default for TriangleBodySpec {
+    fn default() -> Self {
+        Self {
+            key: 42,
+            region_ident: "region",
+            face_attr: -1,
+            points: [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+            edge_attrs: [-1; 3],
+            edge_curves: [-1; 3],
+            edge_params: (0.0, 1.0),
+            edge_senses: [0x0b; 3],
+            vertices: [(10, 0, 16), (10, 1, 17), (12, 0, 18)],
+        }
+    }
+}
+
+pub(crate) fn push_triangle_body(
+    r: &mut Vec<u8>,
+    first_record: i64,
+    ref_width: RefWidth,
+    spec: &TriangleBodySpec,
+) {
+    let at = |record: i64| first_record + record - 1;
+    let put_ref = |b: &mut Vec<u8>, v: i64| match ref_width {
+        RefWidth::Four => {
+            b.push(0x0c);
+            b.extend_from_slice(&i32::try_from(v).unwrap().to_le_bytes());
+        }
+        RefWidth::Eight => t_ref(b, v),
+    };
+    let put_long = |b: &mut Vec<u8>, v: i64| match ref_width {
+        RefWidth::Four => {
+            b.push(0x04);
+            b.extend_from_slice(&i32::try_from(v).unwrap().to_le_bytes());
+        }
+        RefWidth::Eight => t_long(b, v),
+    };
+    let [first, second, third] = spec.points;
+    let to_second = difference(second, first);
+    let normal = unit(cross(to_second, difference(third, first)));
+    let reference = unit(to_second);
+
+    t_ident(r, "body");
+    put_ref(r, -1);
+    put_long(r, spec.key);
+    put_ref(r, -1);
+    put_ref(r, at(2));
+    put_ref(r, -1);
+    put_ref(r, -1);
+    t_end(r);
+
+    t_ident(r, spec.region_ident);
+    put_ref(r, -1);
+    put_long(r, -1);
+    put_ref(r, -1);
+    put_ref(r, -1);
+    put_ref(r, at(3));
+    put_ref(r, at(1));
+    t_end(r);
+
+    t_ident(r, "shell");
+    put_ref(r, -1);
+    put_long(r, -1);
+    put_ref(r, -1);
+    put_ref(r, -1);
+    put_ref(r, -1);
+    put_ref(r, at(4));
+    put_ref(r, -1);
+    put_ref(r, at(2));
+    t_end(r);
+
+    t_ident(r, "face");
+    put_ref(r, spec.face_attr);
+    put_long(r, -1);
+    put_ref(r, -1);
+    put_ref(r, -1);
+    put_ref(r, at(5));
+    put_ref(r, at(3));
+    put_ref(r, -1);
+    put_ref(r, at(6));
+    r.push(0x0b);
+    r.push(0x0b);
+    t_end(r);
+
+    t_ident(r, "loop");
+    put_ref(r, -1);
+    put_long(r, -1);
+    put_ref(r, -1);
+    put_ref(r, -1);
+    put_ref(r, at(7));
+    put_ref(r, at(4));
+    t_end(r);
+
+    t_subident(r, "plane");
+    t_ident(r, "surface");
+    put_ref(r, -1);
+    put_long(r, -1);
+    put_ref(r, -1);
+    t_pos(r, first);
+    t_vec(r, normal);
+    t_vec(r, reference);
+    r.push(0x0b);
+    t_end(r);
+
+    for (next, prev, edge) in [(8, 9, 10), (9, 7, 11), (7, 8, 12)] {
+        t_ident(r, "coedge");
+        put_ref(r, -1);
+        put_long(r, -1);
+        put_ref(r, -1);
+        put_ref(r, at(next));
+        put_ref(r, at(prev));
+        put_ref(r, -1);
+        put_ref(r, at(edge));
+        r.push(0x0b);
+        put_ref(r, at(5));
+        put_long(r, 0);
+        put_ref(r, -1);
+        t_end(r);
+    }
+
+    for (idx, (start, end)) in [(13, 14), (14, 15), (15, 13)].into_iter().enumerate() {
+        t_ident(r, "edge");
+        put_ref(r, spec.edge_attrs[idx]);
+        put_long(r, -1);
+        put_ref(r, -1);
+        put_ref(r, at(start));
+        t_dbl(r, spec.edge_params.0);
+        put_ref(r, at(end));
+        t_dbl(r, spec.edge_params.1);
+        put_ref(r, -1);
+        put_ref(r, spec.edge_curves[idx]);
+        r.push(spec.edge_senses[idx]);
+        push_u8_string(r, "unknown");
+        t_end(r);
+    }
+
+    for (edge, index_flag, point) in spec.vertices {
+        t_ident(r, "vertex");
+        put_ref(r, -1);
+        put_long(r, -1);
+        put_ref(r, -1);
+        put_ref(r, at(edge));
+        put_long(r, index_flag);
+        put_ref(r, at(point));
+        t_end(r);
+    }
+
+    for p in spec.points {
+        t_ident(r, "point");
+        put_ref(r, -1);
+        put_long(r, -1);
+        put_ref(r, -1);
+        t_pos(r, p);
+        t_end(r);
+    }
+}
+
 pub(crate) fn synthetic_geometry_smbh() -> Vec<u8> {
     synthetic_geometry_smbh_with_points([[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]])
 }
 
 pub(crate) fn synthetic_geometry_smbh_with_points(points: [[f64; 3]; 3]) -> Vec<u8> {
-    let [first, second, third] = points;
-    let to_second = difference(second, first);
-    let normal = unit(cross(to_second, difference(third, first)));
-    let reference = unit(to_second);
     let mut r = Vec::new();
-
     t_ident(&mut r, "asmheader");
     push_u8_string(&mut r, "231.6.3.65535");
     t_end(&mut r);
-
-    t_ident(&mut r, "body");
-    t_ref(&mut r, -1);
-    t_long(&mut r, 42);
-    t_ref(&mut r, -1);
-    t_ref(&mut r, 2);
-    t_ref(&mut r, -1);
-    t_ref(&mut r, -1);
-    t_end(&mut r);
-
-    t_ident(&mut r, "region");
-    t_ref(&mut r, -1);
-    t_long(&mut r, -1);
-    t_ref(&mut r, -1);
-    t_ref(&mut r, -1);
-    t_ref(&mut r, 3);
-    t_ref(&mut r, 1);
-    t_end(&mut r);
-
-    t_ident(&mut r, "shell");
-    t_ref(&mut r, -1);
-    t_long(&mut r, -1);
-    t_ref(&mut r, -1);
-    t_ref(&mut r, -1);
-    t_ref(&mut r, -1);
-    t_ref(&mut r, 4);
-    t_ref(&mut r, -1);
-    t_ref(&mut r, 2);
-    t_end(&mut r);
-
-    t_ident(&mut r, "face");
-    t_ref(&mut r, -1);
-    t_long(&mut r, -1);
-    t_ref(&mut r, -1);
-    t_ref(&mut r, -1);
-    t_ref(&mut r, 5);
-    t_ref(&mut r, 3);
-    t_ref(&mut r, -1);
-    t_ref(&mut r, 6);
-    r.push(0x0b);
-    r.push(0x0b);
-    t_end(&mut r);
-
-    t_ident(&mut r, "loop");
-    t_ref(&mut r, -1);
-    t_long(&mut r, -1);
-    t_ref(&mut r, -1);
-    t_ref(&mut r, -1);
-    t_ref(&mut r, 7);
-    t_ref(&mut r, 4);
-    t_end(&mut r);
-
-    t_subident(&mut r, "plane");
-    t_ident(&mut r, "surface");
-    t_ref(&mut r, -1);
-    t_long(&mut r, -1);
-    t_ref(&mut r, -1);
-    t_pos(&mut r, first);
-    t_vec(&mut r, normal);
-    t_vec(&mut r, reference);
-    r.push(0x0b);
-    t_end(&mut r);
-
-    let coedges = [(7i64, 8, 9, 10), (8, 9, 7, 11), (9, 7, 8, 12)];
-    for (_id, next, prev, edge) in coedges {
-        t_ident(&mut r, "coedge");
-        t_ref(&mut r, -1);
-        t_long(&mut r, -1);
-        t_ref(&mut r, -1);
-        t_ref(&mut r, next);
-        t_ref(&mut r, prev);
-        t_ref(&mut r, -1);
-        t_ref(&mut r, edge);
-        r.push(0x0b);
-        t_ref(&mut r, 5);
-        t_long(&mut r, 0);
-        t_ref(&mut r, -1);
-        t_end(&mut r);
-    }
-
-    let edges = [(10i64, 13, 14), (11, 14, 15), (12, 15, 13)];
-    for (_id, start, end) in edges {
-        t_ident(&mut r, "edge");
-        t_ref(&mut r, -1);
-        t_long(&mut r, -1);
-        t_ref(&mut r, -1);
-        t_ref(&mut r, start);
-        t_dbl(&mut r, 0.0);
-        t_ref(&mut r, end);
-        t_dbl(&mut r, 1.0);
-        t_ref(&mut r, -1);
-        t_ref(&mut r, -1);
-        r.push(0x0b);
-        push_u8_string(&mut r, "unknown");
-        t_end(&mut r);
-    }
-
-    let verts = [(13i64, 10, 0, 16), (14, 10, 1, 17), (15, 12, 0, 18)];
-    for (_id, edge, index_flag, point) in verts {
-        t_ident(&mut r, "vertex");
-        t_ref(&mut r, -1);
-        t_long(&mut r, -1);
-        t_ref(&mut r, -1);
-        t_ref(&mut r, edge);
-        t_long(&mut r, index_flag);
-        t_ref(&mut r, point);
-        t_end(&mut r);
-    }
-
-    for p in points {
-        t_ident(&mut r, "point");
-        t_ref(&mut r, -1);
-        t_long(&mut r, -1);
-        t_ref(&mut r, -1);
-        t_pos(&mut r, p);
-        t_end(&mut r);
-    }
-
+    push_triangle_body(
+        &mut r,
+        1,
+        RefWidth::Eight,
+        &TriangleBodySpec {
+            points,
+            ..Default::default()
+        },
+    );
     t_ident(&mut r, "delta_state");
 
     let mut out = smbh_header_prefix();
@@ -453,9 +510,7 @@ fn synthetic_geometry_with_attribute_at(owner_record_index: usize) -> Vec<u8> {
 }
 
 pub(crate) enum SketchLinkForm<'a> {
-    /// Form `3`: the members as one tagged ASCII field.
     Tagged(&'a str),
-    /// Form `2` or `0`: the members as integers.
     Integers(i64, &'a [i64]),
 }
 
@@ -695,112 +750,17 @@ pub(crate) fn synthetic_two_body_smbh(keys: [i64; 2]) -> Vec<u8> {
     push_u8_string(&mut r, "231.6.3.65535");
     t_end(&mut r);
     for (height, (first, key)) in [(1_i64, keys[0]), (19, keys[1])].into_iter().enumerate() {
-        let at = |record: i64| first + record - 1;
-        let height = f64::from(u32::try_from(height).unwrap());
-        t_ident(&mut r, "body");
-        t_ref(&mut r, -1);
-        t_long(&mut r, key);
-        t_ref(&mut r, -1);
-        t_ref(&mut r, at(2));
-        t_ref(&mut r, -1);
-        t_ref(&mut r, -1);
-        t_end(&mut r);
-        t_ident(&mut r, "region");
-        t_ref(&mut r, -1);
-        t_long(&mut r, -1);
-        t_ref(&mut r, -1);
-        t_ref(&mut r, -1);
-        t_ref(&mut r, at(3));
-        t_ref(&mut r, at(1));
-        t_end(&mut r);
-        t_ident(&mut r, "shell");
-        t_ref(&mut r, -1);
-        t_long(&mut r, -1);
-        t_ref(&mut r, -1);
-        t_ref(&mut r, -1);
-        t_ref(&mut r, -1);
-        t_ref(&mut r, at(4));
-        t_ref(&mut r, -1);
-        t_ref(&mut r, at(2));
-        t_end(&mut r);
-        t_ident(&mut r, "face");
-        t_ref(&mut r, -1);
-        t_long(&mut r, -1);
-        t_ref(&mut r, -1);
-        t_ref(&mut r, -1);
-        t_ref(&mut r, at(5));
-        t_ref(&mut r, at(3));
-        t_ref(&mut r, -1);
-        t_ref(&mut r, at(6));
-        r.push(0x0b);
-        r.push(0x0b);
-        t_end(&mut r);
-        t_ident(&mut r, "loop");
-        t_ref(&mut r, -1);
-        t_long(&mut r, -1);
-        t_ref(&mut r, -1);
-        t_ref(&mut r, -1);
-        t_ref(&mut r, at(7));
-        t_ref(&mut r, at(4));
-        t_end(&mut r);
-        t_subident(&mut r, "plane");
-        t_ident(&mut r, "surface");
-        t_ref(&mut r, -1);
-        t_long(&mut r, -1);
-        t_ref(&mut r, -1);
-        t_pos(&mut r, [0.0, 0.0, height]);
-        t_vec(&mut r, [0.0, 0.0, 1.0]);
-        t_vec(&mut r, [1.0, 0.0, 0.0]);
-        r.push(0x0b);
-        t_end(&mut r);
-        for (next, prev, edge) in [(8, 9, 10), (9, 7, 11), (7, 8, 12)] {
-            t_ident(&mut r, "coedge");
-            t_ref(&mut r, -1);
-            t_long(&mut r, -1);
-            t_ref(&mut r, -1);
-            t_ref(&mut r, at(next));
-            t_ref(&mut r, at(prev));
-            t_ref(&mut r, -1);
-            t_ref(&mut r, at(edge));
-            r.push(0x0b);
-            t_ref(&mut r, at(5));
-            t_long(&mut r, 0);
-            t_ref(&mut r, -1);
-            t_end(&mut r);
-        }
-        for (start, end) in [(13, 14), (14, 15), (15, 13)] {
-            t_ident(&mut r, "edge");
-            t_ref(&mut r, -1);
-            t_long(&mut r, -1);
-            t_ref(&mut r, -1);
-            t_ref(&mut r, at(start));
-            t_dbl(&mut r, 0.0);
-            t_ref(&mut r, at(end));
-            t_dbl(&mut r, 1.0);
-            t_ref(&mut r, -1);
-            t_ref(&mut r, -1);
-            r.push(0x0b);
-            push_u8_string(&mut r, "unknown");
-            t_end(&mut r);
-        }
-        for (edge, index_flag, point) in [(10, 0, 16), (10, 1, 17), (12, 0, 18)] {
-            t_ident(&mut r, "vertex");
-            t_ref(&mut r, -1);
-            t_long(&mut r, -1);
-            t_ref(&mut r, -1);
-            t_ref(&mut r, at(edge));
-            t_long(&mut r, index_flag);
-            t_ref(&mut r, at(point));
-            t_end(&mut r);
-        }
-        for point in [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]] {
-            t_ident(&mut r, "point");
-            t_ref(&mut r, -1);
-            t_long(&mut r, -1);
-            t_ref(&mut r, -1);
-            t_pos(&mut r, [point[0], point[1], height]);
-            t_end(&mut r);
-        }
+        let z = f64::from(u32::try_from(height).unwrap());
+        push_triangle_body(
+            &mut r,
+            first,
+            RefWidth::Eight,
+            &TriangleBodySpec {
+                key,
+                points: [[0.0, 0.0, z], [1.0, 0.0, z], [0.0, 1.0, z]],
+                ..Default::default()
+            },
+        );
     }
     t_ident(&mut r, "delta_state");
     let mut out = smbh_header_prefix();

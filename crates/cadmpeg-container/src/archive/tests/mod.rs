@@ -99,7 +99,21 @@ fn payload_admission_is_local_to_opened_members() {
                 .window(),
             b"geometry"
         );
-        assert!(snapshot.open(&ctx, "optional").is_err(), "{kind}");
+        let opened = snapshot.open(&ctx, "optional");
+        match kind {
+            "encrypted" | "unsupported" => {
+                assert!(
+                    matches!(opened, Err(CodecError::NotImplemented(_))),
+                    "{kind}: {opened:?}"
+                );
+            }
+            _ => {
+                assert!(
+                    matches!(opened, Err(CodecError::Malformed(_))),
+                    "{kind}: {opened:?}"
+                );
+            }
+        }
         assert!(!snapshot
             .physical_ledger()
             .expect("physical framing")
@@ -127,8 +141,7 @@ fn zstd_member_with_a_window_past_the_allowance_is_skipped_without_fusing() {
         panic!("a window past the per-expansion allowance is unsupported");
     };
     assert!(
-        message.starts_with(&format!("Zstandard window of {} bytes", 1_u64 << 27))
-            && message.ends_with("per-expansion allowance"),
+        message.contains("Zstandard window") && message.contains(&(1_u64 << 27).to_string()),
         "{message}"
     );
     assert_eq!(ctx.resource_refusal(), None);
@@ -206,7 +219,6 @@ fn descriptor_crc_equal_to_optional_signature_keeps_unsigned_layout() {
     );
 }
 
-/// DEFLATE `plain` the way a ZIP writer would: raw deflate, no zlib wrapper.
 fn deflate(plain: &[u8]) -> Vec<u8> {
     let mut encoder =
         flate2::write::DeflateEncoder::new(Vec::new(), flate2::Compression::default());
@@ -342,9 +354,10 @@ fn a_stored_member_declaring_a_span_under_its_payload_is_reported() {
     );
     assert_eq!(stored.storage.stored_size(), None);
     assert_eq!(stored.storage.expanded_size(), Some(9));
-    assert_eq!(
-        stored.attributes["storage_declaration"],
-        "verbatim container entry stores fewer bytes than it expands to: 6/9"
+    assert!(
+        stored.attributes["storage_declaration"].contains("6/9"),
+        "{}",
+        stored.attributes["storage_declaration"]
     );
 
     let deflated = entries
@@ -401,7 +414,7 @@ fn zip_deflate_open_rejects_trailing_declared_payload_bytes() {
     assert!(matches!(
         archive.open(&ctx, "deflated.bin"),
         Err(CodecError::Malformed(message))
-            if message == "raw-DEFLATE member does not exhaust its declared ZIP payload"
+            if message.contains("DEFLATE") && message.contains("exhaust")
     ));
 }
 
@@ -486,7 +499,10 @@ fn the_evidence_of_a_member_is_its_stored_bytes_or_its_declaration() {
         data_start: None,
         ..member
     };
-    assert!(unframed.stored(nested).is_err());
+    assert!(matches!(
+        unframed.stored(nested),
+        Err(CodecError::Malformed(_))
+    ));
     let declaration = unframed.evidence(nested).expect("evidence");
     assert_eq!(
         declaration.start(),

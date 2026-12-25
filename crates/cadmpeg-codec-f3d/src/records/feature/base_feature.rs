@@ -57,12 +57,10 @@ impl TryFrom<u8> for DesignBaseFeatureCompactMode {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum DesignBaseFeatureBodyReferenceForm {
-    /// One output body with an encoded compact mode.
     CompactOneBody {
         mode: Located<DesignBaseFeatureCompactMode>,
         body: DesignLegacyBaseFeatureBody,
     },
-    /// Two output bodies with no mode slot.
     ExpandedTwoBody {
         bodies: [DesignLegacyBaseFeatureBody; 2],
     },
@@ -85,7 +83,7 @@ impl DesignBaseFeatureBodyReferenceForm {
 }
 
 /// Typed construction data carried by a Fusion direct-modeling Base Feature.
-#[derive(Debug, PartialEq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(try_from = "DesignBaseFeatureConstructionWire")]
 pub(crate) enum DesignBaseFeatureConstruction {
     /// Counted body, passive-reference, metadata, and result runs.
@@ -255,124 +253,8 @@ cadmpeg_core::named_optional_field!(
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct DesignPasteSource {
-    /// Design entity suffix that the source browser node names.
     pub(crate) entity_suffix: u64,
-    /// Byte offset of the first code unit of the source browser-node GUID.
     pub(crate) node_guid_offset: u64,
-}
-
-#[cfg(test)]
-thread_local! {
-    static BASE_FEATURE_CONSTRUCTION_CLONE_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-impl Clone for DesignBaseFeatureConstruction {
-    fn clone(&self) -> Self {
-        #[cfg(test)]
-        BASE_FEATURE_CONSTRUCTION_CLONE_COUNT.with(|count| count.set(count.get() + 1));
-        match self {
-            Self::ResultBodies {
-                bodies,
-                metadata_record,
-                metadata_record_offset,
-                metadata_field,
-                null_reference_flag_offset,
-                repeats_body_suffixes,
-            } => Self::ResultBodies {
-                bodies: bodies.clone(),
-                metadata_record: *metadata_record,
-                metadata_record_offset: *metadata_record_offset,
-                metadata_field: metadata_field.clone(),
-                null_reference_flag_offset: *null_reference_flag_offset,
-                repeats_body_suffixes: *repeats_body_suffixes,
-            },
-            Self::BodyBasedOnFaces {
-                body,
-                parameter_body_record,
-                parameter_body_record_offset,
-                auxiliary_record,
-                auxiliary_record_offset,
-                envelope_guid,
-                envelope_guid_offset,
-                tag_body_based_on_faces_offset,
-            } => Self::BodyBasedOnFaces {
-                body: *body,
-                parameter_body_record: *parameter_body_record,
-                parameter_body_record_offset: *parameter_body_record_offset,
-                auxiliary_record: *auxiliary_record,
-                auxiliary_record_offset: *auxiliary_record_offset,
-                envelope_guid: envelope_guid.clone(),
-                envelope_guid_offset: *envelope_guid_offset,
-                tag_body_based_on_faces_offset: *tag_body_based_on_faces_offset,
-            },
-            Self::LegacyBodyBasedOnFaces {
-                form,
-                scope_reference,
-                scope_reference_offset,
-                envelope_guid,
-                envelope_guid_offset,
-                tag_body_based_on_faces_offset,
-            } => Self::LegacyBodyBasedOnFaces {
-                form: *form,
-                scope_reference: *scope_reference,
-                scope_reference_offset: *scope_reference_offset,
-                envelope_guid: envelope_guid.clone(),
-                envelope_guid_offset: *envelope_guid_offset,
-                tag_body_based_on_faces_offset: *tag_body_based_on_faces_offset,
-            },
-            Self::BodySnapshot {
-                bodies,
-                related_guids,
-                related_guid_offsets,
-                linkage_record,
-                linkage_record_offset,
-                auxiliary_record,
-                auxiliary_record_offset,
-            } => Self::BodySnapshot {
-                bodies: bodies.clone(),
-                related_guids: related_guids.clone(),
-                related_guid_offsets: *related_guid_offsets,
-                linkage_record: *linkage_record,
-                linkage_record_offset: *linkage_record_offset,
-                auxiliary_record: *auxiliary_record,
-                auxiliary_record_offset: *auxiliary_record_offset,
-            },
-            Self::TimelineOwnedBodies {
-                parameter_bodies,
-                bodies,
-                owner_record,
-                owner_reference_offset,
-                copy_sources,
-                owner_timeline_name,
-                moved_bodies,
-            } => Self::TimelineOwnedBodies {
-                parameter_bodies: parameter_bodies.clone(),
-                bodies: bodies.clone(),
-                owner_record: *owner_record,
-                owner_reference_offset: *owner_reference_offset,
-                copy_sources: copy_sources.clone(),
-                owner_timeline_name: owner_timeline_name.clone(),
-                moved_bodies: moved_bodies.clone(),
-            },
-            Self::SuffixResultBodies {
-                bodies,
-                repeated_fields,
-                results,
-                metadata_record,
-                metadata_record_offset,
-                metadata_field,
-                null_reference_flag_offset,
-            } => Self::SuffixResultBodies {
-                bodies: bodies.clone(),
-                repeated_fields: repeated_fields.clone(),
-                results: results.clone(),
-                metadata_record: *metadata_record,
-                metadata_record_offset: *metadata_record_offset,
-                metadata_field: metadata_field.clone(),
-                null_reference_flag_offset: *null_reference_flag_offset,
-            },
-        }
-    }
 }
 
 struct ResultBodyColumn<'a, T> {
@@ -1695,6 +1577,3 @@ impl DesignBaseFeatureConstruction {
         })
     }
 }
-
-#[cfg(test)]
-mod tests;

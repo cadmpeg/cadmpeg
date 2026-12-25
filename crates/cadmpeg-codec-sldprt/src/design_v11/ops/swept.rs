@@ -71,7 +71,6 @@ impl Reader<'_> {
             || self.thin_sweep().is_some()
     }
 
-    /// The wall type of a sweep whose options state a wall.
     fn thin_sweep(&self) -> Option<u32> {
         self.context.read.walked_sweep(self.record)?.options?.thin
     }
@@ -122,9 +121,6 @@ impl Reader<'_> {
         }))
     }
 
-    /// The wall of a thin extrude with the thickness `D5` on one side of an open
-    /// profile and `D6` on the other, where the solid shows the sides. The left
-    /// side of the profile is the outside.
     fn wall_of_two_sides(&mut self) -> Option<ThinWall> {
         let mut names = ["D5", "D6"];
         let [first, second] = names.map(|name| self.value(name, &LENGTH, PositiveLength::new));
@@ -138,7 +134,6 @@ impl Reader<'_> {
         Some(ThinWall::new(Thickness::Offsets { outside, inside }))
     }
 
-    /// The form of a result that is a `sheet` or a solid.
     pub(super) fn form(&mut self, sheet: bool) -> Option<BodyForm> {
         if self.thin() {
             let wall = self.wall();
@@ -183,8 +178,6 @@ impl Reader<'_> {
         self.output(sheet, op.as_ref(), true)
     }
 
-    /// The result of a loft. The merge word of a solid loft is `0` where its
-    /// result is a body of its own, and `1` or `2` where it joins the bodies.
     fn lofted(&mut self) -> SolidOutput {
         match self.context.read.loft_merge(self.record) {
             Some(0) => SolidOutput {
@@ -195,9 +188,6 @@ impl Reader<'_> {
         }
     }
 
-    /// How the result of the feature, whose record states `op`, combines with
-    /// the bodies. A join into a part that holds no body is a new body, as is
-    /// the result of a class that `adds` material and states no operation.
     fn boolean(&mut self, op: Option<&BooleanOp>, adds: bool) -> Option<Boolean> {
         match op {
             Some(BooleanOp::Join) if !self.body => Some(self.first_body()),
@@ -251,9 +241,6 @@ pub(super) struct Profiles {
 }
 
 impl Reader<'_> {
-    /// The curves of the sketch `record`, planar or spatial, that the path of
-    /// the sweep names, in the order of the path. An alias `<base><n>` of a sketch names the
-    /// curves of its base.
     fn stated_chain(&mut self, record: &records::Feature) -> Option<OrderedSelection> {
         let context = self.context;
         let record = context.read.repeated(record).unwrap_or(record);
@@ -262,6 +249,18 @@ impl Reader<'_> {
             return None;
         }
         let chain = context.read.sweep_chain(self.record, record)?;
+        self.curves_of(record, chain)
+    }
+
+    /// The curves of the sketch `record`, planar or spatial, that the curve
+    /// records `chain` give, in their order.
+    fn curves_of(
+        &mut self,
+        record: &records::Feature,
+        chain: Vec<&str>,
+    ) -> Option<OrderedSelection> {
+        let context = self.context;
+        let feature = context.features.get(&record.id)?;
         let sketch = self.sketch_of(&record.id);
         let planar = |curve: &str| {
             let mut entities = context.entities.iter();
@@ -287,8 +286,6 @@ impl Reader<'_> {
         Some(self.selection(picks))
     }
 
-    /// The curves of the sketch `record` that are no construction, where they
-    /// make one chain, in the order of the chain.
     fn sketch_path(&mut self, record: &str) -> Option<OrderedSelection> {
         let sketch = self.sketch_of(record)?;
         let (entities, curves): (Vec<_>, Vec<_>) = self
@@ -316,8 +313,6 @@ impl Reader<'_> {
 }
 
 impl Reader<'_> {
-    /// The diameter `diameter_mm` of a generated section: the dimension `D3`
-    /// where that holds the value.
     fn section_diameter(&mut self, diameter_mm: f64) -> Option<Dimension<PositiveLength>> {
         let holds = self
             .value("D3", &LENGTH, PositiveLength::new)
@@ -331,8 +326,6 @@ impl Reader<'_> {
     }
 }
 
-/// How far the stored diameter of a generated section can lie from the
-/// dimension that holds it, in millimetres.
 const EPS_SECTION_DIAMETER_MM: f64 = 1.0e-6;
 
 pub(super) fn sweep(mut reader: Reader<'_>) -> FeatureOperation {
@@ -479,14 +472,12 @@ pub(super) fn sweep(mut reader: Reader<'_>) -> FeatureOperation {
     let helix = walked_path
         .or_else(|| context.read.record_of_id(path_record?))
         .filter(|record| classify(record) == Some(FeatureClass::Helix));
-    // A generated circle stands about the path and normal to it.
     let follows = if matches!(section, SweepSection::Generated { .. }) {
         Some(true)
     } else {
         helix.and_then(|record| super::sweep_witness::follows_helix(&reader, record))
     };
     let shown = follows == Some(true);
-    // The curve of the options is that of the path where the path is a curve feature.
     let plain = walked.is_some_and(|sweep| {
         sweep.options.is_some()
             && match &sweep.curve {
@@ -581,16 +572,10 @@ pub(super) fn member(mut reader: Reader<'_>) -> FeatureOperation {
 
 #[derive(Default)]
 pub(super) struct LoftLosses {
-    /// The lofts that keep sections unread, and which and why.
     sections: Vec<(FeatureId, String)>,
-    /// The lofts of three or more sections, with their count.
     order: Vec<(FeatureId, usize)>,
-    /// The lofts that keep no guide curves, and why.
     guides: Vec<(FeatureId, String)>,
-    /// The lofts whose sections or guides read through an unconfirmed
-    /// component-source form.
     short_forms: Vec<FeatureId>,
-    /// The lofts that name a guide sketch from a component-profile source.
     guide_profiles: Vec<FeatureId>,
 }
 
@@ -697,9 +682,15 @@ fn stored_loft(reader: &mut Reader<'_>) -> Option<(Vec<Section>, Vec<Guide>)> {
     let guides = match &stored.guides {
         Ok(records) => {
             let mut named_profile = false;
+            let mut contours = reader
+                .context
+                .read
+                .guide_contours(reader.record)
+                .into_iter();
             let guides = records
                 .iter()
                 .map(|record| {
+                    let contour = contours.next().flatten().filter(|_| record.is_none());
                     let path = match record {
                         Some(Ok(sketch)) => match reader.chain(sketch) {
                             Some(path) if names_a_sketch(&path) => {
@@ -708,7 +699,10 @@ fn stored_loft(reader: &mut Reader<'_>) -> Option<(Vec<Section>, Vec<Guide>)> {
                             }
                             _ => reader.unread_picks("the guide curves of a loft"),
                         },
-                        Some(Err(_)) | None => reader.unread_picks("the guide curves of a loft"),
+                        // A group can be one contour of a sketch.
+                        Some(Err(_)) | None => contour
+                            .and_then(|(sketch, curves)| reader.curves_of(sketch, curves))
+                            .unwrap_or_else(|| reader.unread_picks("the guide curves of a loft")),
                     };
                     Guide {
                         path,

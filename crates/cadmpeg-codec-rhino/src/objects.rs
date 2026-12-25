@@ -138,7 +138,6 @@ pub(crate) enum ColorSource {
     Object,
     Material,
     Parent,
-    /// A selector outside the documented set, retained as written.
     Invalid(u8),
 }
 
@@ -166,21 +165,15 @@ impl ColorSource {
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ObjectAttributes {
-    /// Complete source range.
     source: SourceRange,
-    /// Packed attribute version.
     version: (u8, u8),
     pub(crate) object_id: Uuid,
     pub(crate) layer_index: i32,
     pub(crate) material_index: i32,
     pub(crate) color: [u8; 4],
-    /// Obsolete line style width.
     obsolete_line_style: i16,
-    /// Obsolete line style index.
     obsolete_line_style_index: i16,
-    /// Obsolete thickness.
     obsolete_thickness: FiniteReal,
-    /// Obsolete scale.
     obsolete_scale: FiniteReal,
     pub(crate) visible: bool,
     pub(crate) color_source: ColorSource,
@@ -203,11 +196,9 @@ pub(crate) struct ObjectAttributes {
     pub(crate) model_space: bool,
     pub(crate) viewport_id: Uuid,
     pub(crate) display_order: i32,
-    /// Clipping-plane participation selector.
     clip_participation_source: u8,
     pub(crate) clipping: ObjectClippingFlags,
     pub(crate) clipping_plane_ids: Vec<Uuid>,
-    /// Section-attributes source selector.
     section_attributes_source: u8,
     pub(crate) hatch_pattern_index: i32,
     pub(crate) section_hatch_scale: FiniteReal,
@@ -215,21 +206,14 @@ pub(crate) struct ObjectAttributes {
     pub(crate) linetype_pattern_scale: FiniteReal,
     pub(crate) hatch_background: [u8; 4],
     pub(crate) display: ObjectDisplayFlags,
-    /// Object frame transform.
     object_frame: Option<Xform>,
     pub(crate) section_fill_rule: u8,
-    /// Obsolete line-cap source.
     line_cap_source: u8,
-    /// Obsolete line-cap style.
     line_cap_style: u8,
-    /// Obsolete line-join source.
     line_join_source: u8,
-    /// Obsolete line-join style.
     line_join_style: u8,
     pub(crate) clipping_plane_label_style: u8,
-    /// Direct embedded linetype.
     embedded_linetype: Option<settings::EmbeddedDescriptor>,
-    /// Direct embedded section style.
     embedded_section_style: Option<settings::EmbeddedDescriptor>,
     pub(crate) custom_render_mesh: Option<settings::MeshParameters>,
     pub(crate) mesh_modifiers: Option<crate::mesh_modifiers::MeshModifiers>,
@@ -249,12 +233,8 @@ pub(crate) struct ObjectDisplayFlags {
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct SourceIdentity {
-    /// Position in the object table.
     pub(crate) source_order: usize,
-    /// The key that names the entities of the object: its UUID where that is
-    /// not nil and no earlier object holds it, else its position and offset.
     pub(crate) key: String,
-    /// Raw object UUID.
     pub(crate) object_id: Uuid,
     pub(crate) class_uuid: Uuid,
     pub(crate) name: String,
@@ -274,7 +254,6 @@ impl SourceIdentity {
         self.own_visible.map(|_| self.effective_visible)
     }
 
-    /// The retained source record of the object.
     pub(crate) fn record_id(&self) -> cadmpeg_ir::ids::UnknownId {
         crate::container::object_record_id(self.source_order)
     }
@@ -288,13 +267,9 @@ pub(crate) struct LayerRef {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct HistoryDescriptor {
-    /// Complete history wrapper range.
     range: Range<usize>,
-    /// Packed history version.
     version: (u8, u8),
-    /// History header child range.
     header_range: Option<Range<usize>>,
-    /// History data child range.
     data_range: Option<Range<usize>>,
 }
 
@@ -332,14 +307,10 @@ pub(crate) struct ObjectDescriptor<I = SourceIdentity> {
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum ObjectRecord<I = SourceIdentity> {
-    /// Bounded inner framing was malformed; only the outer range survived.
     Degraded {
-        /// Complete object-record range.
         range: Range<usize>,
-        /// Framing failure note.
         warning: String,
     },
-    /// Fully framed object record.
     Framed(Box<ObjectDescriptor<I>>),
 }
 
@@ -1568,12 +1539,7 @@ fn resolve_identity(
     let key = if !object_id.is_nil() && seen_ids.insert(object_id) {
         format!("{object_id}")
     } else {
-        if object_id.is_nil() {
-            warnings.push(format_args!(
-                "object at {} has nil object UUID",
-                descriptor.range.start
-            ));
-        } else {
+        if !object_id.is_nil() {
             warnings.push(format_args!("duplicate object UUID {object_id}"));
         }
         format!("record-{source_order:06}-offset-{}", descriptor.range.start)

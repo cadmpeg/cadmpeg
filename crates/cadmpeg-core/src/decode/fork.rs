@@ -20,6 +20,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use crate::parallelism::pool::WorkerPool;
 use crate::parallelism::Schedule;
 
+use super::budget::{AtomicWorkPool, WorkBudget};
 use super::error::{LimitScope, ResourceDimension, ResourceFailure, ResourceLimit};
 use super::transaction::{DecodeCheckpoint, DecodeTrace};
 use super::{DecodeArena, DecodeContext};
@@ -237,6 +238,38 @@ impl DecodeContext<'_> {
             .into_iter()
             .map_while(|forked| self.commit_fork(&forked).then_some(forked.value))
             .collect()
+    }
+
+    /// [`Self::fork_prefix`] for items that also spend `work`: a fork spends
+    /// a budget of its own, and together the forks draw no more than `work`
+    /// has left. The prefix ends before the first item whose budget ran out
+    /// or whose work `work` cannot pay; `work` is charged for the prefix.
+    pub fn fork_prefix_with_work<'i, I: Sync, T: Send>(
+        &self,
+        workers: usize,
+        items: &'i [I],
+        work: &WorkBudget,
+        fork: impl Fn(&DecodeContext<'_>, &WorkBudget, &'i I) -> Option<T> + Sync,
+    ) -> Vec<T> {
+        let limit = work.remaining();
+        let pool = Arc::new(AtomicWorkPool::new(limit, workers));
+        self.fork_each(workers, items, |ctx, item| {
+            let local = WorkBudget::drawing_from(&pool, limit);
+            let value = fork(ctx, &local, item)?;
+            (!local.exhausted()).then(|| (local.consumed(), value))
+        })
+        .into_iter()
+        .map_while(|forked| {
+            if !work.affords(forked.value.0) || !self.commit_fork(&forked) {
+                return None;
+            }
+            // Another thread that empties the pool of `work` meanwhile exhausts
+            // `work` here. The item is on the session, so its value stands.
+            let (cost, value) = forked.value;
+            work.charge_by(cost);
+            Some(value)
+        })
+        .collect()
     }
 
     /// Runs `fork` for items on up to `workers` threads, each item on its
@@ -499,9 +532,7 @@ pub struct ForkSchedule {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum HeavyOrder {
-    /// Once every item of the first tier has run.
     AfterNormal,
-    /// At once, beside the first tier.
     Concurrent,
 }
 

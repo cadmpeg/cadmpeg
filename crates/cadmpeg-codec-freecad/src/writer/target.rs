@@ -51,11 +51,8 @@ pub(super) struct Resolution<'a> {
     vocabulary: Vocabulary,
     target: DialectId,
     document_xml: String,
-    /// The other retained entries that read, each name once, in arena order.
     entries: Vec<Retained>,
     omitted: Omissions,
-    /// Names of the archive members `omitted` already names by their entry
-    /// record.
     omitted_members: HashSet<String>,
 }
 
@@ -146,7 +143,7 @@ pub(crate) fn plan(
         if namespace.is_some() && !states_model(ir) {
             return Err(resolved.unavailable(BASELINE_UNAVAILABLE));
         }
-        return construct(input);
+        return construct(ctx, input);
     }
     let baseline = admit_unedited(ctx, &input)?;
     let mut unconstructed = None;
@@ -154,7 +151,7 @@ pub(crate) fn plan(
         && *resolved.target_id() == FcstdDialect::Schema4.id()
         && states_model(ir)
     {
-        match construct_complete(input) {
+        match construct_complete(ctx, input) {
             Ok(mut body) => {
                 body.write_path = WritePath::Synthesized {
                     consumption: Consumption::Degraded {
@@ -179,22 +176,20 @@ pub(crate) fn plan(
     Ok(body)
 }
 
-/// Whether `ir` states a design history or a body, which schema-4
-/// construction writes.
 fn states_model(ir: &CadIr) -> bool {
     super::parametric::has_history(ir) || !ir.geometry.bodies.is_empty()
 }
 
-/// Constructs a schema 4 document from the design history, or from the
-/// bodies of a document whose history has no `FreeCAD` form.
-fn construct(input: EncodeInput<'_>) -> Result<ExportBody, CodecError> {
+/// Constructs a schema 4 document from the design history, or from the bodies
+/// and the product structure of a document whose history has no `FreeCAD` form.
+fn construct(ctx: &DecodeContext<'_>, input: EncodeInput<'_>) -> Result<ExportBody, CodecError> {
     let ir = input.ir;
     if !super::parametric::has_history(ir) {
-        return super::synthesis::plan(input);
+        return super::synthesis::plan(ctx, input);
     }
     match super::parametric::plan(ir) {
-        Err(CodecError::NotImplemented(reason)) if !ir.geometry.bodies.is_empty() => {
-            super::synthesis::plan_without_history(input, &reason)
+        Err(CodecError::NotImplemented(reason)) => {
+            super::synthesis::plan_without_history(ctx, input, &reason)
         }
         planned => planned,
     }
@@ -202,11 +197,14 @@ fn construct(input: EncodeInput<'_>) -> Result<ExportBody, CodecError> {
 
 /// Constructs a schema 4 document from the complete design history, or from
 /// each body of a document without a history.
-fn construct_complete(input: EncodeInput<'_>) -> Result<ExportBody, CodecError> {
+fn construct_complete(
+    ctx: &DecodeContext<'_>,
+    input: EncodeInput<'_>,
+) -> Result<ExportBody, CodecError> {
     if super::parametric::has_history(input.ir) {
         super::parametric::plan(input.ir)
     } else {
-        super::synthesis::plan_every_body(input)
+        super::synthesis::plan_every_body(ctx, input)
     }
 }
 
@@ -235,14 +233,8 @@ pub(crate) fn uncarried_digest(
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Baseline {
-    /// The digest matches: nothing outside [`CARRIED_NATIVE_ARENAS`] changed.
     Unedited,
-    /// The digest differs, or does not compute for the reason held, though
-    /// the decode that recorded it computed it: an edit outside
-    /// [`CARRIED_NATIVE_ARENAS`] has no serializer here and is left as the
-    /// source stores it.
     Edited(Option<String>),
-    /// The sidecar records no digest, so the document's edits are not known.
     Unrecorded,
 }
 
@@ -417,7 +409,6 @@ pub(super) fn retained_baseline<'a>(
     }))
 }
 
-/// A retained entry whose bytes check, and the CRC-32 of its bytes.
 #[derive(Debug)]
 pub(super) struct Retained {
     entry: StoredEntry,

@@ -373,6 +373,16 @@ enum DefinitionPayloadForm {
     Anonymous,
 }
 
+impl DefinitionPayload {
+    /// A packed payload whose nested chunks lie at `children`.
+    pub(crate) fn packed(bytes: Vec<u8>, children: Vec<std::ops::Range<usize>>) -> Self {
+        Self {
+            bytes,
+            form: DefinitionPayloadForm::Legacy { children },
+        }
+    }
+}
+
 impl std::ops::Deref for DefinitionPayload {
     type Target = Vec<u8>;
 
@@ -491,10 +501,7 @@ pub(crate) fn v5_definition_payload_with_paths(
         }
         payload.push(0);
     }
-    DefinitionPayload {
-        bytes: payload,
-        form: DefinitionPayloadForm::Legacy { children },
-    }
+    DefinitionPayload::packed(payload, children)
 }
 
 pub(crate) fn v6_definition_payload(
@@ -1052,12 +1059,10 @@ fn polyedge_class_wire() -> [u8; 16] {
     crate::polyedge::CURVE_CLASS.to_wire()
 }
 
-/// Append a little-endian `i32`.
 pub(crate) fn push_i32(bytes: &mut Vec<u8>, value: i32) {
     bytes.extend(value.to_le_bytes());
 }
 
-/// Append a little-endian `f64`.
 pub(crate) fn push_f64(bytes: &mut Vec<u8>, value: f64) {
     bytes.extend(value.to_le_bytes());
 }

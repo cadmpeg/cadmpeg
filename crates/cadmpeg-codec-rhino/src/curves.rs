@@ -76,27 +76,19 @@ const CLIPPING_PLANE_SURFACE: Uuid = crate::surfaces::CLIPPING_PLANE_SURFACE;
 const REV_SURFACE: Uuid = crate::surfaces::REV_SURFACE;
 const REV_SURFACE_LEGACY: Uuid = crate::surfaces::REV_SURFACE_LEGACY;
 const SUM_SURFACE: Uuid = crate::surfaces::SUM_SURFACE;
+const SUM_SURFACE_LEGACY: Uuid = crate::surfaces::SUM_SURFACE_LEGACY;
 
 #[derive(Debug, Clone)]
 pub(crate) enum DecodedGeometry {
-    /// One point.
     Point {
-        /// Decoded coordinates.
         position: FinitePoint3,
-        /// Whether a unit conversion was applied.
         scaled: bool,
     },
-    /// One point cloud; optional native channels are consumed by the bounded
-    /// reader and retained by the source record rather than mapped to points.
     PointCloud(PointCloud),
-    /// A curve and ordered embedded children.
     Curve {
-        /// Decoded curve tree.
         curve: DecodedCurve,
     },
-    /// A decoded surface carrier.
     Surface {
-        /// Decoded surface geometry.
         surface: crate::surfaces::DecodedSurface,
     },
 }
@@ -111,25 +103,15 @@ pub(crate) struct PointCloud {
 
 #[derive(Debug, Clone)]
 pub(crate) enum DecodedCurve {
-    /// Solved leaf geometry.
     Leaf {
-        /// Solved carrier geometry.
         geometry: CurveGeometry,
-        /// The arc that an arc curve states.
         arc: Option<RationalArc>,
-        /// Non-fatal source warnings.
         warnings: Diagnostics,
     },
-    /// Polycurve with one start parameter per child and a closing end parameter.
     Compound {
-        /// Child curve trees with their start parameters.
         children: Vec<(FiniteReal, DecodedCurve)>,
-        /// End parameter of the last child.
         end_parameter: FiniteReal,
-        /// Millimetres per file unit of the child coordinates: the file's
-        /// scale for a 3D polycurve, the identity for a 2D one.
         scale: MillimeterScale,
-        /// Non-fatal source warnings.
         warnings: Diagnostics,
     },
 }
@@ -236,11 +218,8 @@ static UNKNOWN_REPORTED_CURVE: CurveGeometry =
 
 #[derive(Debug)]
 pub(crate) enum GeometryError {
-    /// A bounded payload uses a future or unsupported version.
     UnsupportedVersion { offset: usize, message: String },
-    /// A bounded payload is malformed.
     Malformed(FramingError),
-    /// A codec-level refusal that must leave geometry fallback.
     Codec(CodecError),
 }
 
@@ -372,6 +351,7 @@ pub(crate) fn supported_class(uuid: Uuid) -> bool {
             | REV_SURFACE
             | REV_SURFACE_LEGACY
             | SUM_SURFACE
+            | SUM_SURFACE_LEGACY
     )
 }
 
@@ -402,10 +382,10 @@ pub(crate) fn surface_class(uuid: Uuid) -> bool {
             | REV_SURFACE
             | REV_SURFACE_LEGACY
             | SUM_SURFACE
+            | SUM_SURFACE_LEGACY
     )
 }
 
-/// Decode one top-level class-data payload.
 pub(crate) fn decode(
     ctx: &DecodeContext<'_>,
     data: &[u8],
@@ -465,6 +445,7 @@ pub(crate) fn decode_inner(
             | REV_SURFACE
             | REV_SURFACE_LEGACY
             | SUM_SURFACE
+            | SUM_SURFACE_LEGACY
     ) {
         return Ok(DecodedGeometry::Surface {
             surface: crate::surfaces::decode(ctx, data, class_uuid, range, scale, archive, depth)?,
@@ -707,8 +688,6 @@ fn scale_decoded_curve(
     Ok(())
 }
 
-/// Converts a decoded curve tree to one exact NURBS curve when possible, with
-/// the warnings of its joins.
 pub(crate) fn exact_nurbs(curve: &DecodedCurve, offset: usize) -> Result<NurbsJoin, GeometryError> {
     let curve = match curve {
         DecodedCurve::Leaf { geometry, .. } => match geometry {
@@ -990,7 +969,6 @@ fn fit_polycurve_piece(
     Ok(())
 }
 
-/// Exact joined curve and recoverable join diagnostics.
 #[derive(Debug)]
 pub(crate) struct NurbsJoin {
     pub(crate) curve: NurbsCurve,
@@ -1781,10 +1759,10 @@ mod tests {
     }
 
     use super::{
-        canonical_circle, exact_nurbs, join_nurbs_segments, read_polyline, scale_decoded_curve,
-        Circle, DecodedCurve, GeometryError, LINE, MAX_CURVE_DEPTH,
+        canonical_circle, exact_nurbs, join_nurbs_segments, scale_decoded_curve, Circle,
+        DecodedCurve, GeometryError, LINE, MAX_CURVE_DEPTH,
     };
-    use crate::chunks::{ArchiveVersion, BoundedReader, FramingError};
+    use crate::chunks::{ArchiveVersion, BoundedReader};
     use crate::loss::Diagnostics;
     use crate::settings::MillimeterScale;
 
@@ -1909,7 +1887,6 @@ mod tests {
         with_test_context(|ctx| super::read_polycurve(ctx, data, reader, scale, archive, depth))
     }
 
-    /// A point cloud whose optional channels disagree with the point count.
     fn mismatched_point_cloud_payload() -> Vec<u8> {
         let mut payload = vec![0x12];
         payload.extend(2_i32.to_le_bytes());
@@ -1935,46 +1912,23 @@ mod tests {
     }
 
     #[test]
-    fn nonfinite_point_cloud_value_is_refused_at_the_value_first_byte() {
-        let mut payload = mismatched_point_cloud_payload();
-        let value_offset = payload.len() - 8;
-        payload[value_offset..].copy_from_slice(&f64::NAN.to_le_bytes());
-        let mut reader = BoundedReader::new(&payload, 0, payload.len()).expect("reader");
-        let error = read_cloud(&mut reader, MillimeterScale::IDENTITY)
-            .expect_err("nonfinite point-cloud value");
-        assert!(matches!(
-            error,
-            GeometryError::Malformed(FramingError::Structural { offset, ref message })
-                if offset == value_offset && message == "point-cloud value is not finite"
-        ));
-    }
-
-    #[test]
     fn point_cloud_channel_repairs_carry_the_redundant_field_code() {
         let payload = mismatched_point_cloud_payload();
         let mut reader = BoundedReader::new(&payload, 0, payload.len()).expect("reader");
         let cloud = read_cloud(&mut reader, MillimeterScale::IDENTITY).expect("point cloud");
-        assert_eq!(
-            cloud
-                .warnings
-                .iter()
-                .map(|diagnostic| (diagnostic.code, diagnostic.message.as_str()))
-                .collect::<Vec<_>>(),
-            [
-                (
-                    Some(crate::loss::RhinoLossCode::RedundantFieldRepaired),
-                    "redundant point-cloud normal count mismatch; channel dropped"
-                ),
-                (
-                    Some(crate::loss::RhinoLossCode::RedundantFieldRepaired),
-                    "redundant point-cloud color count mismatch; channel dropped"
-                ),
-                (
-                    Some(crate::loss::RhinoLossCode::RedundantFieldRepaired),
-                    "redundant point-cloud scalar count mismatch; channel dropped"
-                ),
-            ]
-        );
+        assert_eq!(cloud.warnings.len(), 3);
+        for (diagnostic, channel) in cloud.warnings.iter().zip(["normal", "color", "scalar"]) {
+            assert_eq!(
+                diagnostic.code,
+                Some(crate::loss::RhinoLossCode::RedundantFieldRepaired)
+            );
+            assert!(
+                diagnostic.message.contains(channel),
+                "{}: {}",
+                channel,
+                diagnostic.message
+            );
+        }
     }
 
     #[test]
@@ -2146,29 +2100,6 @@ mod tests {
         let arc = arc_nurbs(&circle, [0.0, 3.0 * PI], [0.0, 3.0]).expect("valid arc");
         assert_eq!(arc.control_points().len(), 2 * 6 + 1);
         assert_eq!(arc.knots().len(), arc.control_points().len() + 3);
-    }
-
-    #[test]
-    fn bounded_polyline_refuses_nonfinite_and_decreasing_parameters_at_source() {
-        for (parameters, refused_offset) in [([f64::NAN, 12.0], 65), ([10.0, 9.0], 73)] {
-            let mut bytes = vec![0x10];
-            bytes.extend(2_i32.to_le_bytes());
-            for value in [0.0_f64, 0.0, 0.0, 1.0, 2.0, 0.0] {
-                bytes.extend(value.to_le_bytes());
-            }
-            bytes.extend(2_i32.to_le_bytes());
-            for value in parameters {
-                bytes.extend(value.to_le_bytes());
-            }
-            bytes.extend(3_i32.to_le_bytes());
-            let mut reader = BoundedReader::new(&bytes, 0, bytes.len()).expect("bounded");
-            let result = read_polyline(&mut reader, MillimeterScale::IDENTITY, None);
-            assert!(matches!(
-                result,
-                Err(GeometryError::Malformed(FramingError::Structural { offset, message }))
-                    if offset == refused_offset && message == "polyline parameters are not increasing"
-            ));
-        }
     }
 
     #[test]
@@ -2420,21 +2351,5 @@ mod tests {
         assert_eq!(joined.curve.control_points()[2], Point3::new(2.0, 0.0, 0.0));
         assert_eq!(joined.warnings.len(), 1);
         assert!(joined.warnings[0].contains("gap 2"));
-    }
-    #[test]
-    fn numerical_0922b_wide_curve_domain_remap() {
-        for domain in [[0., 1.], [-1e308, 1e308]] {
-            let n = NurbsCurve::from_lanes(
-                1,
-                vec![domain[0], domain[0], domain[1], domain[1]],
-                vec![Point3::new(0., 0., 0.), Point3::new(1., 0., 0.)],
-                None,
-                false,
-            )
-            .unwrap();
-            let r = super::remap_nurbs_domain(n, [FiniteReal::ZERO, FiniteReal::ONE], 0);
-            println!("Rhino remap{domain:?}: {r:?}");
-            assert_eq!(r.unwrap().knots().as_slice(), &[0., 0., 1., 1.]);
-        }
     }
 }

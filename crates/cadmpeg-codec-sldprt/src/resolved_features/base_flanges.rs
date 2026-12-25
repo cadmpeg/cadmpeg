@@ -27,9 +27,7 @@ const OBJECT_SLACK: usize = 64;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Side {
-    /// The thickness lies along the normal.
     Forward,
-    /// The thickness lies against the normal.
     Reversed,
 }
 

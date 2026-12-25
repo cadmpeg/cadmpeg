@@ -19,9 +19,7 @@ const MIN_CELL: f64 = 1.0e-6;
 pub struct PointGrid<P, const N: usize> {
     tolerance: f64,
     points: Vec<P>,
-    /// The last point of each cell.
     cells: HashMap<[i64; N], usize, FastBuildHasher>,
-    /// For each point, the point before it in its cell.
     before: Vec<Option<usize>>,
 }
 

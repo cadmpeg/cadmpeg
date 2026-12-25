@@ -163,6 +163,13 @@
                       "value": "fcstd:design:parameter#Arc:Radius"
                     }
                   },
+                  "fcstd:ShapeMaterial": {
+                    "kind": "text",
+                    "value": {
+                      "kind": "literal",
+                      "value": "7f9fd73b-50c9-41d8-b7b2-575a030c1eeb"
+                    }
+                  },
                   "fcstd:Visibility": {
                     "kind": "bool",
                     "value": {
@@ -320,6 +327,13 @@
                     "value": {
                       "kind": "literal",
                       "value": "draftobjects.bspline"
+                    }
+                  },
+                  "fcstd:ShapeMaterial": {
+                    "kind": "text",
+                    "value": {
+                      "kind": "literal",
+                      "value": "7f9fd73b-50c9-41d8-b7b2-575a030c1eeb"
                     }
                   },
                   "fcstd:Visibility": {
@@ -562,6 +576,13 @@
                       "value": "fcstd:design:parameter#Circle:Radius"
                     }
                   },
+                  "fcstd:ShapeMaterial": {
+                    "kind": "text",
+                    "value": {
+                      "kind": "literal",
+                      "value": "7f9fd73b-50c9-41d8-b7b2-575a030c1eeb"
+                    }
+                  },
                   "fcstd:Visibility": {
                     "kind": "bool",
                     "value": {
@@ -659,6 +680,13 @@
                     "value": {
                       "kind": "literal",
                       "value": "draftobjects.point"
+                    }
+                  },
+                  "fcstd:ShapeMaterial": {
+                    "kind": "text",
+                    "value": {
+                      "kind": "literal",
+                      "value": "7f9fd73b-50c9-41d8-b7b2-575a030c1eeb"
                     }
                   },
                   "fcstd:Visibility": {
@@ -862,6 +890,13 @@
                       "value": "fcstd:design:parameter#Polygon:Radius"
                     }
                   },
+                  "fcstd:ShapeMaterial": {
+                    "kind": "text",
+                    "value": {
+                      "kind": "literal",
+                      "value": "7f9fd73b-50c9-41d8-b7b2-575a030c1eeb"
+                    }
+                  },
                   "fcstd:Visibility": {
                     "kind": "bool",
                     "value": {
@@ -1040,6 +1075,13 @@
                     "value": {
                       "kind": "parameter",
                       "value": "fcstd:design:parameter#Polygon001:Radius"
+                    }
+                  },
+                  "fcstd:ShapeMaterial": {
+                    "kind": "text",
+                    "value": {
+                      "kind": "literal",
+                      "value": "7f9fd73b-50c9-41d8-b7b2-575a030c1eeb"
                     }
                   },
                   "fcstd:Visibility": {
@@ -1308,6 +1350,13 @@
                       "value": "draftobjects.wire"
                     }
                   },
+                  "fcstd:ShapeMaterial": {
+                    "kind": "text",
+                    "value": {
+                      "kind": "literal",
+                      "value": "7f9fd73b-50c9-41d8-b7b2-575a030c1eeb"
+                    }
+                  },
                   "fcstd:Start": {
                     "kind": "vector",
                     "value": {
@@ -1512,6 +1561,13 @@
                       "value": "draftobjects.wire"
                     }
                   },
+                  "fcstd:ShapeMaterial": {
+                    "kind": "text",
+                    "value": {
+                      "kind": "literal",
+                      "value": "7f9fd73b-50c9-41d8-b7b2-575a030c1eeb"
+                    }
+                  },
                   "fcstd:Start": {
                     "kind": "vector",
                     "value": {
@@ -1714,6 +1770,13 @@
                     "value": {
                       "kind": "literal",
                       "value": "draftobjects.wire"
+                    }
+                  },
+                  "fcstd:ShapeMaterial": {
+                    "kind": "text",
+                    "value": {
+                      "kind": "literal",
+                      "value": "7f9fd73b-50c9-41d8-b7b2-575a030c1eeb"
                     }
                   },
                   "fcstd:Start": {
@@ -3599,6 +3662,13 @@
               "value": {
                 "kind": "literal",
                 "value": 1
+              }
+            },
+            "fcstd:ShapeMaterial": {
+              "kind": "text",
+              "value": {
+                "kind": "literal",
+                "value": "7f9fd73b-50c9-41d8-b7b2-575a030c1eeb"
               }
             },
             "fcstd:Visibility": {
@@ -10784,7 +10854,7 @@
             "namespace": "fcstd"
           }
         },
-        "message": "feature fcstd:design:feature#Arc: Area, Proxy, ShapeMaterial are not stated in the design operation.",
+        "message": "feature fcstd:design:feature#Arc: Area, Proxy are not stated in the design operation.",
         "severity": "warning"
       },
       {
@@ -10796,7 +10866,7 @@
             "namespace": "fcstd"
           }
         },
-        "message": "feature fcstd:design:feature#BSpline: Area, Points, Proxy, ShapeMaterial are not stated in the design operation.",
+        "message": "feature fcstd:design:feature#BSpline: Area, Points, Proxy are not stated in the design operation.",
         "severity": "warning"
       },
       {
@@ -10808,7 +10878,7 @@
             "namespace": "fcstd"
           }
         },
-        "message": "feature fcstd:design:feature#Circle: Area, Proxy, ShapeMaterial are not stated in the design operation.",
+        "message": "feature fcstd:design:feature#Circle: Area, Proxy are not stated in the design operation.",
         "severity": "warning"
       },
       {
@@ -10820,7 +10890,7 @@
             "namespace": "fcstd"
           }
         },
-        "message": "feature fcstd:design:feature#Point: Proxy, ShapeMaterial are not stated in the design operation.",
+        "message": "feature fcstd:design:feature#Point: Proxy are not stated in the design operation.",
         "severity": "warning"
       },
       {
@@ -10832,7 +10902,7 @@
             "namespace": "fcstd"
           }
         },
-        "message": "feature fcstd:design:feature#Polygon: Area, Proxy, ShapeMaterial are not stated in the design operation.",
+        "message": "feature fcstd:design:feature#Polygon: Area, Proxy are not stated in the design operation.",
         "severity": "warning"
       },
       {
@@ -10844,7 +10914,7 @@
             "namespace": "fcstd"
           }
         },
-        "message": "feature fcstd:design:feature#Polygon001: Area, Proxy, ShapeMaterial are not stated in the design operation.",
+        "message": "feature fcstd:design:feature#Polygon001: Area, Proxy are not stated in the design operation.",
         "severity": "warning"
       },
       {
@@ -10856,7 +10926,7 @@
             "namespace": "fcstd"
           }
         },
-        "message": "feature fcstd:design:feature#Rectangle: Area, Proxy, ShapeMaterial are not stated in the design operation.",
+        "message": "feature fcstd:design:feature#Rectangle: Area, Proxy are not stated in the design operation.",
         "severity": "warning"
       },
       {
@@ -10868,7 +10938,7 @@
             "namespace": "fcstd"
           }
         },
-        "message": "feature fcstd:design:feature#Wire: Area, Points, Proxy, ShapeMaterial are not stated in the design operation.",
+        "message": "feature fcstd:design:feature#Wire: Area, Points, Proxy are not stated in the design operation.",
         "severity": "warning"
       },
       {
@@ -10880,7 +10950,7 @@
             "namespace": "fcstd"
           }
         },
-        "message": "feature fcstd:design:feature#Wire001: Area, Points, Proxy, ShapeMaterial are not stated in the design operation.",
+        "message": "feature fcstd:design:feature#Wire001: Area, Points, Proxy are not stated in the design operation.",
         "severity": "warning"
       },
       {
@@ -10892,7 +10962,7 @@
             "namespace": "fcstd"
           }
         },
-        "message": "feature fcstd:design:feature#Wire002: Area, Points, Proxy, ShapeMaterial are not stated in the design operation.",
+        "message": "feature fcstd:design:feature#Wire002: Area, Points, Proxy are not stated in the design operation.",
         "severity": "warning"
       },
       {

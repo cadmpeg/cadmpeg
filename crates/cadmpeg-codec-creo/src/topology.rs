@@ -14,7 +14,7 @@ use std::num::NonZeroU32;
 
 use crate::curve::CurveTopologyRow;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) enum Side {
     /// The `F0`/`E0` suffix side.
     Zero,
@@ -53,7 +53,7 @@ impl serde::Serialize for Side {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) struct HalfEdgeId {
     pub(crate) curve_id: u32,
     pub(crate) side: Side,
@@ -68,16 +68,11 @@ pub(crate) struct HalfEdge {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Loop {
-    /// The `srf_array` face identifier this loop bounds.
     face_id: Option<NonZeroU32>,
-    /// The ring of half-edges in traversal order, starting from the first
-    /// half-edge encountered for this face.
     half_edges: Vec<HalfEdgeId>,
 }
 
 impl Loop {
-    /// Validates `half_edges` as one closed ring on `face_id`. `graph` must be
-    /// sorted by half-edge identifier.
     pub(crate) fn new(
         face_id: Option<NonZeroU32>,
         half_edges: Vec<HalfEdgeId>,
@@ -120,9 +115,7 @@ impl Loop {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FaceComponent {
-    /// Sorted nonzero face identifiers in the connected component.
     face_ids: Vec<u32>,
-    /// Sorted curve identifiers whose two sides connect component faces.
     curve_ids: Vec<u32>,
 }
 
@@ -155,7 +148,6 @@ impl FaceComponent {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct TopologicalVertex {
     pub(crate) id: NonZeroU32,
-    /// Sorted half-edges sharing this start vertex.
     half_edges: Vec<HalfEdgeId>,
 }
 

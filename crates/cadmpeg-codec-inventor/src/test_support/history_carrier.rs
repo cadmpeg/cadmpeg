@@ -3,7 +3,8 @@
 
 use cadmpeg_asm::kernel_header::RefWidth;
 use cadmpeg_asm::test_support::carrier::{
-    put_fields, put_header, put_int, put_name, put_plain, put_sphere_solid, put_state, INT, REF,
+    put_double, put_fields, put_header, put_int, put_name, put_plain, put_sphere_solid, put_state,
+    put_triple, INT, REF,
 };
 use cadmpeg_test_support::bytes::push_fields;
 
@@ -118,6 +119,84 @@ fn put_legacy_tag(
     put_plain(out, width, class, &fields);
 }
 
+/// Puts slots 13 to 20 of [`lofted_carrier_bytes`]: the loops of the faces 4
+/// and 5, which use one closed edge in opposite senses.
+fn put_shared_rim(out: &mut Vec<u8>, width: RefWidth) {
+    for side in 0..2_i64 {
+        put_plain(
+            out,
+            width,
+            "loop",
+            &[
+                (REF, -1),
+                (INT, -1),
+                (REF, -1),
+                (REF, -1),
+                (REF, 15 + side),
+                (REF, 4 + side),
+            ],
+        );
+    }
+    for side in 0..2_i64 {
+        let slot = 15 + side;
+        put_fields(
+            out,
+            width,
+            "coedge",
+            &[
+                (REF, -1),
+                (INT, -1),
+                (REF, -1),
+                (REF, slot),
+                (REF, slot),
+                (REF, 16 - side),
+                (REF, 17),
+            ],
+        );
+        out.push(if side == 0 { 0x0b } else { 0x0a });
+        put_int(out, width, REF, 13 + side);
+        put_int(out, width, INT, 0);
+        put_int(out, width, REF, -1);
+        out.push(0x11);
+    }
+    put_fields(
+        out,
+        width,
+        "edge",
+        &[(REF, -1), (INT, -1), (REF, -1), (REF, 18)],
+    );
+    put_double(out, 0.0);
+    put_int(out, width, REF, 18);
+    put_double(out, std::f64::consts::TAU);
+    put_int(out, width, REF, 15);
+    put_int(out, width, REF, 20);
+    out.extend_from_slice(&[0x0b, 0x11]);
+    put_plain(
+        out,
+        width,
+        "vertex",
+        &[
+            (REF, -1),
+            (INT, -1),
+            (REF, -1),
+            (REF, 17),
+            (INT, 0),
+            (REF, 19),
+        ],
+    );
+    let unplaced = [(REF, -1), (INT, -1), (REF, -1)];
+    put_fields(out, width, "point", &unplaced);
+    put_triple(out, 0x13, [1.0, 0.0, 0.0]);
+    out.push(0x11);
+    put_fields(out, width, "ellipse-curve", &unplaced);
+    put_triple(out, 0x13, [0.0; 3]);
+    put_triple(out, 0x14, [0.0, 0.0, 1.0]);
+    put_triple(out, 0x14, [1.0, 0.0, 0.0]);
+    put_double(out, 1.0);
+    out.extend_from_slice(&[0x0b, 0x0b, 0x11]);
+}
+
+/// The caps share one circle, because planes without loops do not close a body.
 pub(crate) fn lofted_carrier_bytes(width: RefWidth, name: &str) -> Vec<u8> {
     let mut out = Vec::new();
     put_header(&mut out, width);
@@ -172,7 +251,7 @@ pub(crate) fn lofted_carrier_bytes(width: RefWidth, name: &str) -> Vec<u8> {
                 (INT, -1),
                 (REF, -1),
                 (REF, next),
-                (REF, -1),
+                (REF, if face < 2 { 13 + face } else { -1 }),
                 (REF, 3),
                 (REF, -1),
                 (REF, 7),
@@ -243,18 +322,17 @@ pub(crate) fn lofted_carrier_bytes(width: RefWidth, name: &str) -> Vec<u8> {
         &[0, first, 260],
     );
     put_body_name(&mut out, width, name);
-    put_state(&mut out, width, (13, -1, 1, 0), &[(13, 1), (-1, 11)]);
+    put_shared_rim(&mut out, width);
+    put_state(&mut out, width, (13, -1, 1, 0), &[(21, 1), (-1, 11)]);
     put_plain(&mut out, width, "body", &body(SPHERE_BODY_KEY));
     let inserts = (1..=10)
-        .chain([12])
+        .chain(12..=20)
         .map(|slot| (-1, slot))
         .collect::<Vec<_>>();
     put_state(&mut out, width, (12, 0, -1, 1), &inserts);
     out
 }
 
-/// Naming tag that lists one source index, in the class chain of the
-/// schema-38, -40 and -42 tags with the stored schema `schema`.
 pub(crate) fn put_naming_tag(out: &mut Vec<u8>, width: RefWidth, schema: i64, source: i64) {
     put_plain(
         out,

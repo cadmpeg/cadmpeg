@@ -6,8 +6,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::{
-    add_occurrence, assert_no_finding_containing, combine, entity, feature, hole, in_context,
-    joint, named, own_occurrences, participant, pick, unread, unsolved_construction, with,
+    add_occurrence, assert_no_finding, combine, entity, feature, hole, in_context, joint, named,
+    own_occurrences, participant, pick, unread, unsolved_construction, with,
 };
 use crate::design::container::{Container, OrderedKind, Rollback, UnorderedKind};
 use crate::design::feature::{Driver, FeatureOperation, OperationFamily};
@@ -48,15 +48,15 @@ fn place(key: &str, base: PlacementBase) -> FeatureOperation {
 
 #[test]
 fn an_own_occurrence_base_needs_the_prototypes_own_occurrence() {
-    const FRAGMENT: &str = "has no occurrence of its own in the scope";
+    const FRAGMENT: &str = "design.place-base-ownoccurrence-no-occurrence-own";
     let mut ir = with(place("a", PlacementBase::OwnOccurrence));
     own_occurrences(&mut ir, &["a"]);
     assert_finding(&ir, FRAGMENT);
     own_occurrences(&mut ir, &["own"]);
-    assert_no_finding_containing(&ir, FRAGMENT);
+    assert_no_finding(&ir, FRAGMENT);
     let mut parent = with(place("a", PlacementBase::Parent));
     own_occurrences(&mut parent, &["a"]);
-    assert_no_finding_containing(&parent, FRAGMENT);
+    assert_no_finding(&parent, FRAGMENT);
 }
 
 fn placed_twice(ordered: bool) -> CadIr {
@@ -86,8 +86,8 @@ fn placed_twice(ordered: bool) -> CadIr {
 
 #[test]
 fn placements_of_one_occurrence_are_ordered() {
-    const FRAGMENT: &str = "are not ordered in one container chain";
-    assert_no_finding_containing(&placed_twice(true), FRAGMENT);
+    const FRAGMENT: &str = "design.placements-occurrence-not-ordered-one-container";
+    assert_no_finding(&placed_twice(true), FRAGMENT);
     assert_finding(&placed_twice(false), FRAGMENT);
 }
 
@@ -106,8 +106,8 @@ fn combined(ordered: bool) -> CadIr {
 
 #[test]
 fn a_combine_is_before_every_placement_of_its_new_component() {
-    const FRAGMENT: &str = "which this combine's new_component creates";
-    assert_no_finding_containing(&combined(true), FRAGMENT);
+    const FRAGMENT: &str = "design.occurrence-combine-new-component-creates-named";
+    assert_no_finding(&combined(true), FRAGMENT);
     assert_finding(&combined(false), FRAGMENT);
 }
 
@@ -134,14 +134,14 @@ fn spanned(twice: bool) -> CadIr {
 
 #[test]
 fn no_definition_is_spanned_by_two_scopes() {
-    const FRAGMENT: &str = "which the scope of";
-    assert_no_finding_containing(&spanned(false), FRAGMENT);
+    const FRAGMENT: &str = "design.scope-spans-scope-spans";
+    assert_no_finding(&spanned(false), FRAGMENT);
     assert_finding(&spanned(true), FRAGMENT);
 }
 
 #[test]
 fn a_coupling_without_joints_picks_its_members() {
-    const FRAGMENT: &str = "a Coupling with no joints has a connector that picks no member";
+    const FRAGMENT: &str = "design.coupling-no-joints-connector-picks-no";
     let coupling = JointKind::Coupling {
         coupling: Coupling::Screw { pitch: None },
         joints: None,
@@ -152,11 +152,9 @@ fn a_coupling_without_joints_picks_its_members() {
         let face = || JointConnector::Entity(named(vec![entity(NameKind::Face, 1)]));
         joint.connectors = [face(), face()];
     }
-    assert_no_finding_containing(&with(picking), FRAGMENT);
+    assert_no_finding(&with(picking), FRAGMENT);
 }
 
-/// A hole whose one series stage picks the parts `parts` and makes the part
-/// feature `fillet`, in a context whose participants are `participants`.
 fn series(parts: &[&str], participants: &[&str]) -> CadIr {
     let mut operation = hole(None, true);
     if let FeatureOperation::Hole(hole) = &mut operation {
@@ -169,10 +167,10 @@ fn series(parts: &[&str], participants: &[&str]) -> CadIr {
 
 #[test]
 fn a_series_stage_picks_participants() {
-    const FRAGMENT: &str = "picks a part that is no participant";
+    const FRAGMENT: &str = "design.series-stage-picks-part-no-participant";
     let mut ir = series(&["a"], &["a"]);
     own_occurrences(&mut ir, &["a", "b"]);
-    assert_no_finding_containing(&ir, FRAGMENT);
+    assert_no_finding(&ir, FRAGMENT);
     let mut ir = series(&["b"], &["a"]);
     own_occurrences(&mut ir, &["a", "b"]);
     assert_finding(&ir, FRAGMENT);
@@ -180,12 +178,12 @@ fn a_series_stage_picks_participants() {
 
 #[test]
 fn a_part_feature_stage_names_a_hole_of_a_part_placed_once_among_the_participants() {
-    const OTHER: &str = "which is no feature of the part's definition";
-    const ONCE: &str = "occurrences among the participants; it has one";
+    const OTHER: &str = "design.stagehole-partfeature-names-no-feature-part";
+    const ONCE: &str = "design.part-partfeature-stage-occurrences-among-participants";
     let mut ir = series(&["a"], &["a"]);
     own_occurrences(&mut ir, &["a"]);
-    assert_no_finding_containing(&ir, OTHER);
-    assert_no_finding_containing(&ir, ONCE);
+    assert_no_finding(&ir, OTHER);
+    assert_no_finding(&ir, ONCE);
     let mut ir = series(&["a"], &["a", "b"]);
     own_occurrences(&mut ir, &["a", "b"]);
     assert_finding(&ir, ONCE);
@@ -195,8 +193,6 @@ fn a_part_feature_stage_names_a_hole_of_a_part_placed_once_among_the_participant
     assert_finding(&ir, OTHER);
 }
 
-/// The fixture's extrude driven by the cut of a second scope, `assembly`,
-/// whose `Definitions` participant is `a`, an occurrence of `prototype`.
 fn driven(prototype: &str) -> CadIr {
     let mut ir = fixture::document();
     add_definition(&mut ir, "assembly");
@@ -237,8 +233,8 @@ fn driven(prototype: &str) -> CadIr {
 
 #[test]
 fn a_driven_feature_belongs_to_a_definition_its_driver_changes() {
-    const FRAGMENT: &str = "whose Definitions participants resolve in no definition";
-    assert_no_finding_containing(&driven("part"), FRAGMENT);
+    const FRAGMENT: &str = "design.feature-driven-definitions-participants-resolve-no";
+    assert_no_finding(&driven("part"), FRAGMENT);
     assert_finding(&driven("other"), FRAGMENT);
 }
 
@@ -251,7 +247,7 @@ fn an_unlisted_participant_leaves_the_operand_rules_unchecked() {
         }
     }
     own_occurrences(&mut ir, &["a", "b"]);
-    assert_no_finding_containing(&ir, "picks a part that is no participant");
+    assert_no_finding(&ir, "design.series-stage-picks-part-no-participant");
 }
 
 #[test]
@@ -269,11 +265,11 @@ fn coupling_joints_pick_joint_features() {
     ir.design
         .features
         .push(fixture::unresolved("other", OperationFamily::Extrude));
-    assert_finding(&ir, "which is no Joint feature");
+    assert_finding(&ir, "design.coupling-joints-picks-no-joint-feature");
     for feature in &mut ir.design.features[1..] {
         feature.definition.operation = FeatureOperation::unresolved(OperationFamily::Joint);
     }
-    assert_no_finding_containing(&ir, "which is no Joint feature");
+    assert_no_finding(&ir, "design.coupling-joints-picks-no-joint-feature");
 }
 
 #[test]
@@ -289,6 +285,6 @@ fn a_coupling_native_joint_pick_counts_toward_no_two() {
             pick(PickTarget::Feature(feature("fillet"))),
             pick(PickTarget::Native { within: None }),
         ]),
-        "Coupling.joints picks other than two other Joint features",
+        "design.coupling-joints-picks-other-two-other",
     );
 }

@@ -186,13 +186,11 @@ struct Header {
 enum HeaderRead {
     /// The header names base 13006 and is valid.
     Accepted(Header),
-    /// The header names a numeric base other than 13006.
     UnestablishedBase {
         base: u32,
         body_offset: usize,
         embedded: bool,
     },
-    /// The header is incomplete or invalid.
     Stopped(StopReason),
 }
 

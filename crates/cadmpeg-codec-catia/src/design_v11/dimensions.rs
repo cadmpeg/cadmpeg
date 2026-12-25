@@ -542,7 +542,6 @@ pub(crate) fn degrees_to_radians(degrees: f64) -> f64 {
     degrees * std::f64::consts::PI / 180.0
 }
 
-/// Keep the first spelling of a role and suffix each later copy.
 fn unique_names(source: &[String]) -> Vec<String> {
     let mut taken = TakenNames::default();
     for name in source {

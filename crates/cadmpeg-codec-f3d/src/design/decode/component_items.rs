@@ -53,20 +53,13 @@ pub(super) fn names_any(bytes: &[u8], targets: &HashSet<u64>) -> bool {
 
 #[derive(Default)]
 struct Created {
-    /// The item of each record, at its offset in the stream, by owner
-    /// collection. `None` for a collection that several records name.
     items: HashMap<u32, Option<Located<u32>>>,
-    /// A record that does not read names a PCB item.
     unread: bool,
 }
 
 struct Record<'a> {
-    /// The record has the module and the version that [`component_record`]
-    /// reads.
     known: bool,
     bytes: &'a [u8],
-    /// Where the record starts in the stream, and its paired header in the
-    /// record.
     start: usize,
     paired: usize,
 }
@@ -125,7 +118,6 @@ fn component_record(record: &[u8], paired: usize) -> Option<(Located<u32>, u32)>
 
 #[derive(Default)]
 pub(super) struct CreatingItems {
-    /// The item, by the owner collection of its component.
     items: HashMap<u32, u32>,
 }
 
@@ -242,12 +234,6 @@ pub(crate) fn mark_component_items(
     Ok(())
 }
 
-/// Marks each of `scopes` in `stream`, whose bytes are `view`, with the item
-/// that `created` holds for its owner collection where that is one of `pcb`.
-/// A scope whose collection does not read, or whose component can be that of
-/// a PCB item and has no one record, is marked as unread, also where its frame
-/// names an owner, which can be no timeline item. The scopes `placed` belong to
-/// timeline items of their own and are not marked.
 fn mark(
     view: View<'_>,
     stream: &str,

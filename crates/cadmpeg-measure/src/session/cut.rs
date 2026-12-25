@@ -347,7 +347,7 @@ pub(super) fn measured_until_weighted<'i, I: Sync, T: Send, C: Cut<I, T> + Clone
             }
         } else if C::ALWAYS_FULL {
             measured.reserve(items.len());
-            let forks = ctx.fork_each(workers, items, |ctx, item| {
+            let slices = ctx.fork_prefix(workers, items, |ctx, item| {
                 let local_pass = PassAllowance::with_limits(remaining, face_limit, edge_limit);
                 let (result, slice_exhausted) = in_slice(ctx, &local_pass, item).ok()?;
                 let item_used = local_pass.used();
@@ -366,11 +366,7 @@ pub(super) fn measured_until_weighted<'i, I: Sync, T: Send, C: Cut<I, T> + Clone
                 }
                 Some((result, slice_exhausted, item_used))
             });
-            for forked in forks {
-                if !ctx.commit_fork(&forked) {
-                    break;
-                }
-                let (result, slice_exhausted, item_used) = forked.value;
+            for (result, slice_exhausted, item_used) in slices {
                 // discarded-value: the forks left at least a full slice of the pass.
                 let _ = pass.charge_committed(item_used);
                 measured.push((result, slice_exhausted));
@@ -477,14 +473,12 @@ fn advance_frontier<T>(
 }
 
 struct Ahead<C, M> {
-    /// The position of the last item the cut needs; every item once unknown.
     last: Arc<AtomicUsize>,
     state: Mutex<AheadState<C, M>>,
 }
 
 struct AheadState<C, M> {
     marks: Vec<Option<M>>,
-    /// The items the copy has read, a prefix of those finished.
     read: usize,
     cut: C,
 }
@@ -547,23 +541,18 @@ impl BodyReads {
 #[derive(Debug, Clone)]
 enum VolumeNeed<'ir> {
     Decided,
-    /// The first missing flux in shell order decides the failure.
     Flux {
         positions: Arc<FastMap<&'ir str, usize>>,
         available: Vec<Option<bool>>,
         next: usize,
     },
-    /// A missing flux decides the sum, but an open shell takes precedence.
     Closure,
 }
 
 #[derive(Debug, Clone)]
 pub(super) struct FaceCut<'ir> {
     area: bool,
-    /// The faces read before the area's decision that await a witness.
     witnessed: Vec<&'ir str>,
-    /// The shells known open: by an edge, or by a face read whose region
-    /// reaches a natural domain edge.
     open: BTreeSet<&'ir str>,
     volume: VolumeNeed<'ir>,
 }
@@ -650,7 +639,6 @@ pub(super) struct FaceMark<'ir> {
     missing_flux: bool,
     verdict: Verdict,
     shell: &'ir str,
-    /// Whether the face's region reaches a natural domain edge.
     natural: bool,
 }
 

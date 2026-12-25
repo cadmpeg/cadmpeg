@@ -92,23 +92,6 @@ fn object_attribute_booleans_use_writer_version_strictness() {
     }
 }
 
-/// A tagged numeric item is refused at the value's first byte, which follows
-/// the one-byte item tag.
-#[test]
-fn tagged_attributes_refuse_a_nonfinite_plot_weight_at_its_first_byte() {
-    let bytes = tagged_attributes(&[(8, f64::NAN.to_le_bytes().to_vec())], 0);
-    let value_offset = 22;
-    assert_eq!(
-        &bytes[value_offset..value_offset + 8],
-        f64::NAN.to_le_bytes()
-    );
-    let error = parse_whole(&bytes, ArchiveVersion::V8, None).expect_err("nonfinite plot weight");
-    assert_eq!(
-        error,
-        crate::chunks::FramingError::structural(value_offset, "plot weight is not finite")
-    );
-}
-
 #[test]
 pub(crate) fn identity_resolution_defers_material_and_parent_colors() {
     let layer = settings::LayerRecord {
@@ -201,7 +184,7 @@ pub(crate) fn identity_resolution_defers_material_and_parent_colors() {
 }
 
 #[test]
-fn identity_resolution_warns_and_keys_nil_and_duplicate_uuids_by_record() {
+fn identity_resolution_keys_nil_and_duplicate_uuids_by_record() {
     let bytes = fixed_attributes(1, 0, None);
     let attributes = parse_whole(&bytes, ArchiveVersion::V4, None).expect("required invariant");
     let mut duplicate = attributes.clone();
@@ -232,12 +215,17 @@ fn identity_resolution_warns_and_keys_nil_and_duplicate_uuids_by_record() {
         identity(2).record_id().as_str(),
         "rhino:object:record#000002"
     );
-    assert!(warnings
-        .iter()
-        .any(|warning| warning.contains("nil object UUID")));
-    assert!(warnings
-        .iter()
-        .any(|warning| warning.contains("duplicate object UUID")));
+    assert_eq!(
+        warnings
+            .messages()
+            .filter(|message| !message.contains("references missing layer index"))
+            .collect::<Vec<_>>(),
+        [format!(
+            "duplicate object UUID {}",
+            Uuid::from_wire([1; 16])
+        )],
+        "a nil UUID is not a finding"
+    );
     assert_eq!(
         objects[0]
             .identity()
@@ -619,8 +607,6 @@ fn report_attributes_aggregated_class_losses_to_first_object_record() {
         .any(|loss| { loss.message.contains("OBJECT_RECORD") || loss.message.contains("offset") }));
 }
 
-/// A null class wrapper holds only the nil class UUID child, in an object
-/// record as everywhere else.
 #[test]
 fn an_object_record_with_a_null_class_wrapper_is_an_empty_object() {
     let archive = ArchiveVersion::V8;

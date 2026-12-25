@@ -17,7 +17,6 @@ pub(crate) fn exactly_one<T>(mut iter: impl Iterator<Item = T>) -> Option<T> {
 }
 
 pub(crate) struct UniqueById<'a, T> {
-    /// `None` marks an identifier that two or more rows carry.
     rows: HashMap<u32, Option<&'a T>>,
 }
 
@@ -39,7 +38,6 @@ impl<'a, T> UniqueById<'a, T> {
 
 pub(crate) struct NumberedIdentityPositions {
     prefixes: Vec<&'static str>,
-    /// `None` marks a number that two or more items carry.
     positions: HashMap<u32, Option<usize>>,
 }
 
@@ -86,9 +84,7 @@ impl NumberedIdentityPositions {
 }
 
 pub(crate) struct ExactIdPositions {
-    /// First position carrying the identity.
     first: BTreeMap<String, usize>,
-    /// Identities carried by two or more items.
     duplicates: BTreeSet<String>,
 }
 

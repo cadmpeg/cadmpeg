@@ -11,8 +11,6 @@ use crate::test_support::test_geometry::{
     self, circle_curve, cone_surface, line_curve, line_pcurve, torus_surface,
 };
 
-/// The curve of `pcurve` on `surface` over `range` between `ends`, at unit
-/// chart scales.
 fn boundary_curve(
     surface: &SurfaceGeometry,
     native: &E5Pcurve,

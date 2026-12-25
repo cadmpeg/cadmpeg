@@ -17,10 +17,7 @@ use cadmpeg_ir::CadIr;
 use crate::feature::result::FeatureResult;
 
 struct Timeline<'a> {
-    /// The timeline and position of each feature, or none when it is held more than once.
     place: BTreeMap<&'a FeatureId, Option<(usize, usize)>>,
-    /// The features that create a new body, and whether each is active: not
-    /// suppressed, and before the rollback of its container.
     new_bodies: BTreeMap<&'a FeatureId, bool>,
 }
 

@@ -21,6 +21,7 @@ use cadmpeg_ir::math::planar::segment::{loop_winding, PlanarSegment};
 use cadmpeg_ir::math::point_grid::PointGrid;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::PositiveLength;
+use cadmpeg_ir::topology::owners::BodyOwners;
 use cadmpeg_ir::topology::EdgeCarrier;
 
 use super::maps::{BoundaryPiece, ProfileRead, RegionRead};
@@ -228,25 +229,11 @@ fn profile_wires(
                 ));
         }
     }
-    let region_bodies = brep
-        .regions
-        .iter()
-        .map(|region| (region.id.as_str(), region.body.as_str()))
-        .collect::<HashMap<_, _>>();
-    let shell_bodies = brep
-        .shells
-        .iter()
-        .filter_map(|shell| {
-            Some((
-                shell.id.as_str(),
-                *region_bodies.get(shell.region.as_str())?,
-            ))
-        })
-        .collect::<HashMap<_, _>>();
+    let owners = BodyOwners::new(&brep.regions, &brep.shells);
     let keys = brep
         .body_native_keys
         .iter()
-        .filter_map(|key| Some((key.body.as_str(), key.asm_body_key?)))
+        .filter_map(|key| Some((&key.body, key.asm_body_key?)))
         .collect::<HashMap<_, _>>();
     let edges = brep
         .edges
@@ -255,10 +242,7 @@ fn profile_wires(
         .collect::<HashMap<_, _>>();
     let mut rings = Vec::new();
     for wire in &brep.wire_topologies {
-        let Some(key) = shell_bodies
-            .get(wire.shell.as_str())
-            .and_then(|body| keys.get(body))
-        else {
+        let Some(key) = owners.of_shell(&wire.shell).and_then(|body| keys.get(body)) else {
             continue;
         };
         rings.push((*key, wire.members.edges().iter().collect::<Vec<_>>()));
@@ -276,7 +260,7 @@ fn profile_wires(
     for loop_ in &brep.loops {
         let Some(key) = faces
             .get(loop_.face.as_str())
-            .and_then(|face| shell_bodies.get(face.shell.as_str()))
+            .and_then(|face| owners.of_face(face))
             .and_then(|body| keys.get(body))
         else {
             continue;
@@ -410,14 +394,11 @@ struct LoopRegion {
 pub(super) struct ProfileIndex<'a> {
     bodies: HashMap<(&'a str, u32), Option<&'a ProfileBody>>,
     kernel_links: HashMap<(&'a str, u32), &'a PmDcKernelEntityLink>,
-    /// Neutral curve entity id by segment, sketch ordinal, and associative
-    /// id; `None` when the id names more than one curve.
     curves: HashMap<(&'a str, u32, i64), Option<String>>,
     selected_curves: HashMap<(&'a str, u32), Option<(u32, String)>>,
     by_id: HashMap<&'a str, &'a ReadEntity>,
     incomplete_sketches: HashMap<(&'a str, u32), Vec<Option<LoopCurve>>>,
     non_curves: std::collections::HashSet<String>,
-    /// Loops that resolved selections append to sketch profile tables.
     added: RefCell<HashMap<String, Vec<Vec<CurveUse>>>>,
 }
 
@@ -1146,16 +1127,10 @@ fn ring_nesting(rings: &[Vec<LoopCurve>]) -> Option<Nesting> {
 #[derive(Clone, Copy)]
 struct Piece<'a> {
     entity: &'a ReadEntity,
-    /// The whole curve in its stored direction.
     curve: LoopCurve,
-    /// Ascending parameters of the piece on the curve: a normalized line
-    /// parameter or an angle.
     range: [f64; 2],
-    /// Whether the piece is the whole curve.
     whole: bool,
-    /// The piece ends in traversal order.
     ends: [Point2; 2],
-    /// Whether traversal runs from the upper parameter to the lower one.
     reversed: bool,
 }
 
@@ -1313,9 +1288,6 @@ fn orient(pieces: &mut [Piece<'_>]) -> Option<()> {
     }
     for piece in pieces.iter_mut() {
         let [low, high] = piece.range;
-        // A traversal start at the upper end runs the piece backwards. The
-        // ends are compared as points: an angle a hair below the lower end
-        // would read as nearly a full turn above it.
         let start = piece.ends[0];
         piece.reversed =
             distance(start, piece.point_at(high)) < distance(start, piece.point_at(low));
@@ -1470,8 +1442,6 @@ enum LoopCurve {
         start: Point2,
         end: Point2,
     },
-    /// Counterclockwise from `start_angle` through `sweep`, negated when the
-    /// loop runs the arc backwards.
     Arc {
         center: Point2,
         radius: PositiveLength,
@@ -1533,7 +1503,6 @@ impl LoopCurve {
         })
     }
 
-    /// The curve as a bounded segment; a circle runs one turn from angle zero.
     fn segment(self) -> PlanarSegment {
         match self {
             Self::Line { start, end } => PlanarSegment::Line { start, end },
@@ -1561,7 +1530,6 @@ impl LoopCurve {
         self.segment().ends().into()
     }
 
-    /// The point halfway along the curve.
     fn middle(self) -> Point2 {
         match self {
             Self::Line { start, end } => {
@@ -1593,7 +1561,6 @@ fn distance(left: Point2, right: Point2) -> f64 {
     (left.u - right.u).hypot(left.v - right.v)
 }
 
-/// Whether a closed loop winds around a point off the loop.
 fn encloses(curves: &[LoopCurve], point: Point2) -> bool {
     loop_winding(point, curves.iter().map(|curve| curve.segment())) != 0
 }

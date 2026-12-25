@@ -218,17 +218,13 @@ pub(crate) struct DesignMeshTextureResource {
     pub(crate) flags: u32,
     pub(crate) filename_ordinal: u32,
     pub(crate) file: DesignMeshTextureFile,
-    /// Neutral asset of the texture file.
     pub(crate) asset: AssetId,
 }
 
-/// A filename record and the archive entry with its exact basename, or the
-/// file name of the stored path where the archive has no such entry.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct DesignMeshTextureFile {
     record: DesignMeshRecordIdentity,
     filename: String,
-    /// The one image entry that holds the file, where the archive has it.
     archive_entry_name: Option<String>,
 }
 
@@ -1995,7 +1991,6 @@ pub(crate) struct DesignMeshCollection {
     record: DesignMeshRecordIdentity,
     base_class_tag: DesignClassTag,
     body_count: u32,
-    /// Bodies the collection has received, when more than it lists.
     received_count: Option<u32>,
     flagged: bool,
     pub(crate) flagged_data: Option<DesignMeshFlaggedCollection>,
@@ -2164,8 +2159,6 @@ pub(crate) struct DesignMeshUnjoinedBody {
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(try_from = "DesignMeshFeatureWire")]
 pub(crate) struct DesignMeshFeature {
-    #[cfg(test)]
-    clone_probe: MeshFeatureCloneProbe,
     /// Globally unique deterministic identity keyed by the feature-scope record.
     pub(crate) id: String,
     scopes: Vec<DesignMeshScope>,
@@ -2180,23 +2173,6 @@ pub(crate) struct DesignMeshFeature {
     /// Bodies that the collection lists and whose records do not join.
     unjoined_bodies: Vec<DesignMeshUnjoinedBody>,
     pub(crate) operation_bodies: Vec<DesignMeshOperationBody>,
-}
-
-#[cfg(test)]
-thread_local! {
-    static MESH_FEATURE_CLONE_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-#[cfg(test)]
-#[derive(Debug, PartialEq, Eq)]
-struct MeshFeatureCloneProbe;
-
-#[cfg(test)]
-impl Clone for MeshFeatureCloneProbe {
-    fn clone(&self) -> Self {
-        MESH_FEATURE_CLONE_COUNT.with(|count| count.set(count.get() + 1));
-        Self
-    }
 }
 
 impl DesignMeshFeature {
@@ -2291,8 +2267,6 @@ impl DesignMeshFeature {
             return Err("a body with a scope ordinal must name a collection scope".into());
         }
         Ok(Self {
-            #[cfg(test)]
-            clone_probe: MeshFeatureCloneProbe,
             id,
             scopes,
             collection,
@@ -2687,32 +2661,13 @@ impl From<DesignMeshFeature> for DesignMeshFeatureWire {
 }
 
 /// Exact identity and source extent of one indexed Design mesh record.
-#[derive(Debug, PartialEq, Eq, Deserialize)]
-#[cfg_attr(not(test), derive(Clone))]
+#[derive(Debug, PartialEq, Eq, Deserialize, Clone)]
 #[serde(try_from = "DesignMeshRecordIdentityWire")]
 pub(crate) struct DesignMeshRecordIdentity {
     class_tag: DesignClassTag,
     record_index: std::num::NonZeroU32,
     byte_offset: u64,
     frame_length: u64,
-}
-
-#[cfg(test)]
-thread_local! {
-    static MESH_RECORD_IDENTITY_CLONE_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-#[cfg(test)]
-impl Clone for DesignMeshRecordIdentity {
-    fn clone(&self) -> Self {
-        MESH_RECORD_IDENTITY_CLONE_COUNT.with(|count| count.set(count.get() + 1));
-        Self {
-            class_tag: self.class_tag.clone(),
-            record_index: self.record_index,
-            byte_offset: self.byte_offset,
-            frame_length: self.frame_length,
-        }
-    }
 }
 
 impl DesignMeshRecordIdentity {

@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::compact_identity;
-use crate::design::test_support::selection_envelope_head;
 use crate::records::topology::construction::{
     DesignConstructionOperandGroupFrameDraft, DesignConstructionOperandRole,
 };
@@ -608,19 +607,16 @@ fn nested_selection_with_identity(identity: &[u8]) -> Vec<u8> {
     nested_selection_with_context(identity, "2b40eee7-408c-429b-9216-8b6f7e9a62c9")
 }
 
-/// `nested_selection_with_identity` with the LP-UTF16 context text `context`.
 fn nested_selection_with_context(identity: &[u8], context: &str) -> Vec<u8> {
-    use crate::test_support::indexed_header;
-    let record_index = 100;
-    let mut bytes =
-        selection_envelope_head(*b"369", record_index, record_index + 3, None, 1, context);
-    indexed_header(&mut bytes, *b"257", record_index);
-    indexed_header(&mut bytes, *b"306", record_index + 1);
-    indexed_header(&mut bytes, *b"359", record_index + 2);
-    indexed_header(&mut bytes, *b"360", record_index + 3);
-    bytes.extend_from_slice(identity);
-    indexed_header(&mut bytes, *b"400", record_index + 4);
-    bytes
+    crate::design::test_support::nested_selection_envelope(
+        *b"369",
+        100,
+        context,
+        [*b"257", *b"306", *b"359", *b"360"],
+        identity,
+        *b"400",
+        104,
+    )
 }
 
 #[test]

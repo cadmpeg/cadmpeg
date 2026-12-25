@@ -34,9 +34,6 @@ fn a_document_reads_at_the_bound_and_is_refused_past_it() {
     );
 }
 
-/// What the measure finds in the compact JSON of `value`, which it also
-/// finds in the pretty JSON, where it reads each line's depth from its
-/// indentation.
 fn measure(value: &impl Serialize) -> Measured {
     let mut compact = Measure::new(Vec::new());
     serde_json::to_writer(&mut compact, value).unwrap();

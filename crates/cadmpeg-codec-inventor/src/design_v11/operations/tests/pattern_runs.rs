@@ -58,8 +58,6 @@ fn a_whole_length_direction_states_one_span_and_bound_counts() {
     );
 }
 
-/// A circular record states the angle of the whole run or the angle of one
-/// step, also at a full turn, and the angle and the count keep their parameters.
 #[test]
 fn a_circular_run_states_and_binds_its_angle_and_count() {
     use cadmpeg_ir::scalar::Angle;

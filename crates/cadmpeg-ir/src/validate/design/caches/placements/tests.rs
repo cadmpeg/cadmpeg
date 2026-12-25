@@ -36,12 +36,10 @@ fn fixture() -> CadIr {
     ir
 }
 
-fn warnings(ir: &CadIr, fragment: &str) -> usize {
+fn warnings(ir: &CadIr, rule: &str) -> usize {
     design_findings(ir)
         .iter()
-        .filter(|finding| {
-            finding.severity == Severity::Warning && finding.message.contains(fragment)
-        })
+        .filter(|finding| finding.severity == Severity::Warning && finding.rule.as_str() == rule)
         .count()
 }
 
@@ -92,7 +90,7 @@ fn moving(steps: Vec<TransformStep>, cached: Option<Transform>) -> CadIr {
     ir
 }
 
-const STEPS: &str = "is not its steps composed";
+const STEPS: &str = "design.transformation-resolved-not-steps-composed";
 
 #[test]
 fn a_transformation_resolved_is_its_steps_composed() {
@@ -179,7 +177,7 @@ fn placed(base: PlacementBase, transform: Transform) -> CadIr {
     ir
 }
 
-const PLACE: &str = "is not its Place.placement's resolved";
+const PLACE: &str = "design.transform-occurrence-not-place-placement-resolved";
 
 #[test]
 fn a_place_placement_resolved_is_its_occurrence_transform() {
@@ -250,7 +248,7 @@ fn mirrored(orientation: Option<MirrorOrientation>, result: Transform) -> CadIr 
     ir
 }
 
-const MIRROR: &str = "is not its seed's placement reflected";
+const MIRROR: &str = "design.transform-mirror-result-not-seed-placement";
 
 #[test]
 fn a_mirror_result_is_its_seed_reflected_across_the_plane() {
@@ -333,7 +331,7 @@ fn contained(body: Option<Transform>) -> CadIr {
     ir
 }
 
-const CONTAINER: &str = "does not have the container's placement as its transform";
+const CONTAINER: &str = "design.body-does-not-container-placement-transform";
 
 #[test]
 fn a_container_placement_is_its_bodies_transform() {

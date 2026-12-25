@@ -423,7 +423,7 @@ impl DesignEdgeFlangeEdge {
 }
 
 /// Fixed construction carried by a sheet-metal `EdgeFlange` scope.
-#[derive(Debug, PartialEq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(try_from = "DesignEdgeFlangeOperationSerde")]
 pub(crate) struct DesignEdgeFlangeOperation {
     /// Selected flange edges and their aggregate operand group.
@@ -448,30 +448,6 @@ pub(crate) struct DesignEdgeFlangeOperation {
     pub(crate) height_datum: DesignSheetMetalHeightDatum,
     /// Bend position relative to the selected edge.
     pub(crate) bend_position: DesignBendPosition,
-}
-
-#[cfg(test)]
-thread_local! {
-    static EDGE_FLANGE_OPERATION_CLONE_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-impl Clone for DesignEdgeFlangeOperation {
-    fn clone(&self) -> Self {
-        #[cfg(test)]
-        EDGE_FLANGE_OPERATION_CLONE_COUNT.with(|count| count.set(count.get() + 1));
-        Self {
-            selection: self.selection.clone(),
-            height_owner_record_index: self.height_owner_record_index,
-            angle_owner_record_index: self.angle_owner_record_index,
-            auxiliary_reference_record_indices: self.auxiliary_reference_record_indices.clone(),
-            settings_record_index: self.settings_record_index,
-            thickness_copy: self.thickness_copy,
-            thickness_copy_offset: self.thickness_copy_offset,
-            resolved_bend_radius: self.resolved_bend_radius,
-            height_datum: self.height_datum,
-            bend_position: self.bend_position,
-        }
-    }
 }
 
 struct FlangeEdgeColumn<'a, T> {
@@ -780,7 +756,6 @@ cadmpeg_core::named_optional_field!(deserialize_hem_radius, u32, "radius");
 cadmpeg_core::named_optional_field!(deserialize_hem_setback, u32, "setback");
 
 impl DesignHemParameterOwners {
-    /// The owners in the order of their slots.
     pub(crate) fn slots(&self) -> [Option<u32>; 5] {
         [self.angle, self.gap, self.length, self.radius, self.setback]
     }
@@ -935,14 +910,11 @@ struct DesignHemOperationWire {
 }
 
 impl DesignHemOperation {
-    /// Whether the parameters and the bends of the hem select its form.
     pub(crate) fn form_is_derived(&self) -> bool {
         self.form
             .is_derived(&self.parameter_owners, self.frame.is_assumed())
     }
 
-    /// Whether the bends of the hem select its form: its word names none, and
-    /// it owns a gap and a length alone.
     pub(crate) fn takes_gap_form(&self) -> bool {
         self.form_is_derived() && DesignHemForm::Flat.admits(&self.parameter_owners)
     }
@@ -1025,9 +997,6 @@ pub(crate) enum SheetMetalHemBendPosition {
     /// The bend is tangent to the side plane of the selected edge.
     Tangent,
 }
-
-#[cfg(test)]
-mod tests;
 
 pub(crate) mod contour;
 pub(crate) mod convert;

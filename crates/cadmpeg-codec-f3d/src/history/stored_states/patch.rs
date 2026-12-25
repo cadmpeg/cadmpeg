@@ -16,6 +16,7 @@
 use crate::history_records::fast_map::{FastMap, FastSet};
 use std::rc::Rc;
 
+use cadmpeg_asm::brep::identity_rewrite::Qualifier;
 use cadmpeg_asm::brep::units::{ArenaOrigins, Origins, StreamUnits, TailSegment, NEW};
 use cadmpeg_asm::brep::AsmBrep;
 use cadmpeg_core::decode::{id_from_index, index_from_u32, DecodeContext};
@@ -215,14 +216,9 @@ const SUSPECT_NODE_LIMIT: usize = 16_384;
 #[cfg_attr(test, derive(Clone))]
 struct Graph {
     nodes: FastMap<Box<str>, u32>,
-    /// Graph nodes keyed by their `#<slot>` reference for `O(|changed_slots|)`
-    /// revision lookup.
     slot_nodes: FastMap<i64, Rows<u32>>,
-    /// The nodes each node depends on, once for each row that links them.
     out: Vec<SmallAdj>,
-    /// Multiset transpose of `out`, maintained alongside `link`/`unlink`.
     in_edges: Vec<SmallAdj>,
-    /// Epoch-stamped reachability marks (`visit_marks[node] == visit_epoch`).
     visit_marks: Vec<u32>,
     visit_epoch: u32,
     last_seeds: Vec<usize>,
@@ -234,16 +230,11 @@ struct Graph {
     suspect_scratch: Vec<u32>,
     gained_scratch: Vec<u32>,
     lost_scratch: Vec<u32>,
-    /// Per-node entity arena index (`0..12`), `UNUSED_ARENA`, or `MULTI_ARENA`.
     key_arena: Vec<u8>,
-    /// Per-node key multiplicity in `key_arena[node]`.
     key_counts: Vec<u32>,
     /// Multiplicity overflow when multiple entity arenas share a node.
     multi_counts: FastMap<(u8, usize), u32>,
-    /// Number of nodes with count >= 2 in each entity arena.
     duplicate_keys: [usize; ENTITY_ARENAS],
-    /// Inline 2-slot reverse index from graph node id to `(arena_id, row)`.
-    /// Falls back to `row_overflow` only when 3+ rows map to one node.
     row_slots: Vec<[u32; 2]>,
     row_arenas: Vec<[u8; 2]>,
     row_overflow: FastMap<u32, Vec<(u8, u32)>>,
@@ -970,24 +961,14 @@ impl Row for UnknownRecord {
 #[derive(Default)]
 #[cfg_attr(test, derive(Clone))]
 struct Arena {
-    /// The node of the key of each row; [`NONE_U32`] where the row has no key.
     keys: Vec<u32>,
-    /// The edges of the retention graph that the rows add, row by row.
     edges: Vec<Link>,
-    /// The end in `edges` of the edges of each row.
     ends: Vec<u32>,
-    /// The position of each row among the kept rows; [`NONE_U32`] for a row
-    /// that retention drops.
     kept: Vec<u32>,
-    /// The arena row index of each kept row (`0..kept_count`).
     kept_rows: Vec<u32>,
-    /// The graph node of each kept row (`0..kept_count`).
     kept_nodes: Vec<u32>,
-    /// Whether each row is a subset curve.
     subsets: Vec<bool>,
-    /// Cached interned node of `edge.curve()` (arena 6) or `vertex.point` (arena 7).
     aux_nodes: Vec<u32>,
-    /// Cached interned nodes of `[edge.ends.start, edge.ends.end]` (arena 6).
     end_nodes: Vec<[u32; 2]>,
 }
 
@@ -1241,16 +1222,10 @@ impl MatchOrigins {
 }
 
 struct Kept {
-    /// Leading arena rows `0..prefix_len` whose kept status is unchanged.
     prefix_len: usize,
-    /// Leading kept positions `0..identity_prefix` that reuse `0..identity_prefix`
-    /// identically.
     identity_prefix: usize,
-    /// Kept position (or [`NONE`]) for arena rows `prefix_len..total_rows`.
     tail_at: Vec<usize>,
-    /// Arena row indices for kept positions `identity_prefix..count`.
     tail_rows: Vec<usize>,
-    /// Prior kept position (or [`NONE`]) for kept positions `identity_prefix..count`.
     tail_reused: Vec<usize>,
     count: usize,
     unchanged: bool,
@@ -2125,7 +2100,6 @@ impl Arena {
 
 struct Qualify<'q> {
     map: Option<IdentityMap<'q>>,
-    /// Whether a source id lacks the format prefix of the qualifier.
     foreign: Rc<std::cell::Cell<bool>>,
 }
 
@@ -2135,33 +2109,12 @@ impl<'q> Qualify<'q> {
         let Some(namespace) = namespace else {
             return Ok(Self { map: None, foreign });
         };
-        let qualifier = crate::brep::graph_ops::Qualifier::new(crate::ids::ID_FORMAT, namespace);
+        let qualifier = Qualifier::new(crate::ids::ID_FORMAT, namespace);
         if BodyId::mint(qualifier.id("f3d:brep:body#0")).is_err() {
             return Err(());
         }
-        let format_prefix = format!("{}:", crate::ids::ID_FORMAT);
-        let inserted = format!("brep/{namespace}/");
-        let map = {
-            let fallback_prefix = format_prefix.clone();
-            let fallback_flag = Rc::clone(&foreign);
-            let fallback_qualifier =
-                crate::brep::graph_ops::Qualifier::new(crate::ids::ID_FORMAT, namespace);
-            IdentityMap::bijective_prefix(&format_prefix, &inserted, move |source: &str| {
-                if !source.starts_with(&fallback_prefix) {
-                    fallback_flag.set(true);
-                }
-                Ok(fallback_qualifier.id(source))
-            })
-        }
-        .unwrap_or_else(|| {
-            let flag = Rc::clone(&foreign);
-            IdentityMap::new(move |source: &str| {
-                if !source.starts_with(&format_prefix) {
-                    flag.set(true);
-                }
-                Ok(qualifier.id(source))
-            })
-        });
+        let flag = Rc::clone(&foreign);
+        let map = qualifier.identity_map_watching(move || flag.set(true));
         Ok(Self {
             map: Some(map),
             foreign,
@@ -2242,11 +2195,6 @@ dirty_arenas!(
     procedural_curves
 );
 
-/// The candidates of one entity arena, from the kept rows of a graph and
-/// those of `arena`, the last graph: a kept row is one where it reuses no
-/// kept row or where `forced` names it; a kept row of the last graph is one
-/// where no other kept row reuses it.
-/// `forced` must be sorted in ascending kept-position order.
 fn candidates(arena: &Arena, kept: &Kept, forced: &[usize]) -> Candidates {
     let old_kept_len = arena.kept_rows.len();
     let old_tail_len = old_kept_len - kept.identity_prefix;
@@ -2427,22 +2375,14 @@ pub(super) struct Patch {
     pub(super) units: StreamUnits,
     graph: Graph,
     arenas: Arenas,
-    /// What the admission of the records of the last decoded graph gave.
     admitted: live::Admitted,
     lookup: live::Lookup,
-    /// Incremental procedural/carrier attachment tracker.
     admits_tracker: live::AdmitsTracker,
-    /// Epoch-stamped node marks used in `projects`.
     project_marks: Vec<u32>,
     project_epoch: u32,
-    /// The sequence number of the last decoded graph; none before the
-    /// first.
     sequence: Option<u64>,
-    /// The number of procedural surface and curve records of its records.
     procedurals: (usize, usize),
-    /// Whether no entity arena of it holds two rows with one key.
     unique: bool,
-    /// Reused link buffer across arena matches.
     scratch_added: Vec<Link>,
 }
 
@@ -2452,8 +2392,6 @@ pub(super) struct Patched {
     admitted: live::Admitted,
     procedurals: (usize, usize),
     unique: bool,
-    /// What restores the records of the last state, where the records are
-    /// built from them.
     undo: Option<live::Undo>,
 }
 

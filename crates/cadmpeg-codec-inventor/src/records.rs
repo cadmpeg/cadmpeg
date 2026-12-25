@@ -157,7 +157,6 @@ pub(crate) struct RseRecordFrame<'a> {
     pub(crate) type_id: [u8; 16],
     pub(crate) payload_offset: u64,
     pub(crate) payload: View<'a>,
-    /// The stored payload bytes when `payload` holds a derived grammar form.
     stored_payload: Option<View<'a>>,
     trailing_length_written: bool,
     pub(crate) trailer: View<'a>,

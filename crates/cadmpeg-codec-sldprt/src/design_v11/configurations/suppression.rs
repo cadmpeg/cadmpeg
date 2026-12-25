@@ -15,6 +15,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 
+use cadmpeg_core::text::NamedCount;
 use cadmpeg_ir::design::configuration::FeatureStateOverride;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::Feature;
@@ -24,26 +25,20 @@ use cadmpeg_ir::report::loss::LossNote;
 use super::Configurations;
 use crate::design_read::configurations::Configuration;
 use crate::history::configuration::configuration_lane_assignments;
-use crate::loss::{NamedCount, SldprtLossCode};
+use crate::loss::SldprtLossCode;
 use crate::records::{FeatureHistory, FeatureInputLane};
 use crate::resolved_features::suppression::{flags, Flag, WalkedFields};
 
 struct Record {
-    /// The object identifier of the feature's feature-input objects.
     object: Option<u32>,
-    /// Whether the feature tree states the feature suppressed.
     suppressed: bool,
 }
 
 pub(in crate::design_v11) struct Suppression {
     lanes: BTreeMap<ConfigurationId, BTreeMap<u32, Flag>>,
     records: HashMap<String, Record>,
-    /// Features in a configuration whose flag is not read.
     unread: NamedCount,
-    /// Configurations with no lane read.
     laneless: Vec<ConfigurationId>,
-    /// Features in a configuration whose lane states built what the feature
-    /// tree states suppressed.
     disagreeing: NamedCount,
 }
 
@@ -155,11 +150,11 @@ impl Suppression {
         let tree = record.is_some_and(|record| record.suppressed);
         match (flag, tree) {
             (Flag::Unread, _) => {
-                self.unread.push(&named());
+                self.unread.push(named());
                 None
             }
             (Flag::Built, true) => {
-                self.disagreeing.push(&named());
+                self.disagreeing.push(named());
                 None
             }
             (Flag::Suppressed, true) => None,

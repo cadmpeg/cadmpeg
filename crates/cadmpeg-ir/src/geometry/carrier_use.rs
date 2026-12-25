@@ -200,13 +200,6 @@ pub fn reach_named_carriers<'a>(
     Ok(())
 }
 
-/// Visits the identity of each carrier of `geometry` that another carrier is
-/// built from: what a construction or a parameter-space curve names, and the
-/// segments of a composite curve.
-///
-/// # Errors
-///
-/// Propagates the refusal of `visit` and of the reference walk.
 pub(crate) fn visit_supports(
     ctx: &DecodeContext<'_>,
     geometry: &Topology,
@@ -228,6 +221,72 @@ pub(crate) fn visit_supports(
         pcurve.visit_references(ctx, visit)?;
     }
     Ok(())
+}
+
+/// The uses of the records of a list, each known by its slot in the list, and
+/// the uses that each record of the list holds of the others.
+pub(crate) struct UseCounts {
+    counts: Vec<usize>,
+    /// The record at `n` holds the uses `held[ends[n - 1]..ends[n]]`.
+    held: Vec<usize>,
+    ends: Vec<usize>,
+}
+
+impl UseCounts {
+    /// No use yet, from one zero for each record of the list.
+    pub(crate) fn new(counts: Vec<usize>) -> Self {
+        Self {
+            ends: Vec::with_capacity(counts.len()),
+            held: Vec::new(),
+            counts,
+        }
+    }
+
+    /// Adds the uses that the next record of the list holds, which `visit`
+    /// gives. The records come in the order of the list.
+    pub(crate) fn record<E>(
+        &mut self,
+        visit: impl FnOnce(&mut dyn FnMut(usize)) -> Result<(), E>,
+    ) -> Result<(), E> {
+        visit(&mut |slot| {
+            self.counts[slot] += 1;
+            self.held.push(slot);
+        })?;
+        self.ends.push(self.held.len());
+        Ok(())
+    }
+
+    /// Adds a use that a record outside the list holds.
+    pub(crate) fn add(&mut self, slot: usize) {
+        self.counts[slot] += 1;
+    }
+
+    /// Gives each record of `first` that nothing uses, and then each one that
+    /// only the records given used, to `released`, with the record that held
+    /// its last use.
+    pub(crate) fn release(
+        mut self,
+        first: Vec<usize>,
+        mut released: impl FnMut(usize, Option<usize>),
+    ) {
+        let mut pending: Vec<(usize, Option<usize>)> = first
+            .into_iter()
+            .filter(|slot| self.counts[*slot] == 0)
+            .map(|slot| (slot, None))
+            .collect();
+        while let Some((slot, freed_by)) = pending.pop() {
+            released(slot, freed_by);
+            let start = slot
+                .checked_sub(1)
+                .map_or(0, |previous| self.ends[previous]);
+            for &used in &self.held[start..self.ends[slot]] {
+                self.counts[used] -= 1;
+                if self.counts[used] == 0 {
+                    pending.push((used, Some(slot)));
+                }
+            }
+        }
+    }
 }
 
 /// The arena of a carrier.
@@ -296,26 +355,24 @@ pub fn drop_unused_carriers(
                         .map(Carrier::ProceduralCurve),
                 )
         };
-        let mut uses = ctx.alloc_filled(total, 0_usize, "carrier uses")?;
         let slots: HashMap<&str, usize, FastBuildHasher> = carriers()
             .enumerate()
             .map(|(slot, carrier)| (carrier.id().as_str(), slot))
             .collect();
-        let mut targets: Vec<usize> = Vec::new();
-        let mut ends: Vec<usize> = Vec::with_capacity(total);
+        let mut uses = UseCounts::new(ctx.alloc_filled(total, 0_usize, "carrier uses")?);
         for carrier in carriers() {
-            carrier.visit_references(ctx, &mut |id| {
-                targets.extend(slots.get(id));
-                Ok(())
+            uses.record(|add| {
+                carrier.visit_references(ctx, &mut |id| {
+                    if let Some(&slot) = slots.get(id) {
+                        add(slot);
+                    }
+                    Ok(())
+                })
             })?;
-            ends.push(targets.len());
-        }
-        for &slot in &targets {
-            uses[slot] += 1;
         }
         let mut add = |id: &str| {
             if let Some(&slot) = slots.get(id) {
-                uses[slot] += 1;
+                uses.add(slot);
             }
         };
         visit_uses(ir, geometry, |use_| match use_ {
@@ -327,13 +384,11 @@ pub fn drop_unused_carriers(
         }
 
         let records: Vec<Carrier<'_>> = carriers().collect();
-        let mut pending: Vec<(usize, Option<usize>)> = records
-            .iter()
-            .enumerate()
-            .filter(|(slot, carrier)| uses[*slot] == 0 && starts(**carrier))
-            .map(|(slot, _)| (slot, None))
+        let first = (records.iter().enumerate())
+            .filter(|(_, carrier)| starts(**carrier))
+            .map(|(slot, _)| slot)
             .collect();
-        while let Some((slot, freed_by)) = pending.pop() {
+        uses.release(first, |slot, freed_by| {
             keep[slot] = false;
             dropped.push(DroppedCarrier {
                 arena: match records[slot] {
@@ -343,16 +398,9 @@ pub fn drop_unused_carriers(
                     Carrier::ProceduralCurve(_) => CarrierArena::ProceduralCurves,
                 },
                 id: records[slot].id().clone(),
-                freed_by: freed_by.map(|slot: usize| records[slot].id().clone()),
+                freed_by: freed_by.map(|slot| records[slot].id().clone()),
             });
-            let start = slot.checked_sub(1).map_or(0, |previous| ends[previous]);
-            for &target in &targets[start..ends[slot]] {
-                uses[target] -= 1;
-                if uses[target] == 0 {
-                    pending.push((target, Some(slot)));
-                }
-            }
-        }
+        });
     }
     if dropped.is_empty() {
         return Ok(dropped);

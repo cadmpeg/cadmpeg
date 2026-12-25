@@ -35,16 +35,8 @@ static NEXT_COMPOUND_SNAPSHOT_ID: AtomicU64 = AtomicU64::new(1);
 /// one stream whose sector chain cannot be followed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum CompoundDeviation {
-    /// The final DIFAT sector links to FREESECT instead of ENDOFCHAIN. Admitted
-    /// only when the chain walked exactly the header DIFAT count, that count is
-    /// the number of DIFAT sectors the declared FAT count requires, and the
-    /// walk collected exactly the declared FAT sector ids.
     DifatChainEndsWithFreeSector,
-    /// The stream's chain does not end with ENDOFCHAIN after the sectors its
-    /// size requires. The stream is read from exactly those sectors.
     StreamChainUnterminated(CompoundStreamId),
-    /// The stream's chain cannot be followed through the sectors its size
-    /// requires. The stream does not open; every other stream does.
     StreamChainBroken(CompoundStreamId),
 }
 
@@ -80,13 +72,11 @@ enum DifatEnd {
 
 struct Header {
     version: CompoundVersion,
-    /// The number of directory sectors, which version 3 does not state.
     directory_count: Option<NonZeroUsize>,
     directory_start: u32,
     mini_fat_start: u32,
     mini_fat_count: usize,
     fat_count: usize,
-    /// The ids of the FAT sectors that the header holds.
     fat_ids: Vec<u32>,
     difat_start: u32,
     difat_count: usize,
@@ -154,7 +144,6 @@ fn push_fat_ids(raw: &[u8], fat_count: usize, ids: &mut Vec<u32>) -> Result<(), 
 
 struct DifatWalk<'h> {
     header: &'h Header,
-    /// The FAT sectors, in the order of the table.
     fat: Vec<u32>,
     difat: BTreeSet<u32>,
     link: u32,
@@ -212,7 +201,6 @@ impl<'h> DifatWalk<'h> {
 }
 
 struct AllocationSectors {
-    /// The FAT sectors, in the order of the table.
     fat: Vec<u32>,
     difat: BTreeSet<u32>,
     end: DifatEnd,
@@ -362,32 +350,23 @@ struct TreeOwnership {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum SectorHolder {
-    /// A FAT, DIFAT, directory, mini FAT, root mini stream or range-lock
-    /// sector.
     Structure,
-    /// The stream at this index of the built entries.
     Stream(usize),
 }
 
 enum ChainWalk {
-    /// The walk reached the sectors the stream's size requires.
-    /// `unterminated` states that the link after the last one is not
-    /// ENDOFCHAIN.
     Complete {
         chain: SectorChain,
         unterminated: bool,
     },
-    /// The walk stopped before those sectors. `located` holds the sectors it
-    /// reached, in chain order.
-    Stopped { located: Vec<u32>, stop: ChainStop },
+    Stopped {
+        located: Vec<u32>,
+        stop: ChainStop,
+    },
 }
 
 enum ChainStop {
-    /// The chain cannot be followed.
     Broken(String),
-    /// The chain entered `sector`, which `holder` reached first. The walk
-    /// does not follow the chain past it: from there on the links are the
-    /// holder's.
     Shared { sector: u32, holder: SectorHolder },
 }
 
@@ -398,13 +377,8 @@ enum StreamData {
         logical_size: NonZeroU64,
         allocation: CompoundAllocation,
         chain: SectorChain,
-        /// The chain continued past `chain` instead of ending there.
         unterminated: bool,
     },
-    /// A stream that does not open: its chain cannot be followed through
-    /// the sectors its size requires, or it shares a sector with another
-    /// chain. `located` holds the sectors its chain reached before that
-    /// point, in chain order.
     Broken {
         logical_size: u64,
         allocation: Option<CompoundAllocation>,
@@ -1464,7 +1438,6 @@ pub enum CompoundPrefixProbe {
 #[derive(Default)]
 struct WalkPath {
     path: String,
-    /// The path length of each storage that holds the entry, and of the entry.
     ends: Vec<usize>,
 }
 
@@ -1485,14 +1458,11 @@ impl WalkPath {
 /// of nested storages written out grow with the square of the nesting depth.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CompoundPaths {
-    /// Every entry after the storage that holds it and before the next entry
-    /// beside that storage.
     entries: Vec<PathEntry>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct PathEntry {
-    /// The number of storages that hold the entry.
     depth: usize,
     name: String,
 }
@@ -2811,21 +2781,22 @@ mod tests {
         let (ctx, root) = DecodeContext::from_root_bytes(&too_large, &arena, &policy)
             .expect("synthetic CFB fits the decode policy");
         let snapshot = CompoundSnapshot::new(&ctx, root).expect("metadata still parses");
-        assert!(snapshot
-            .open(
+        assert!(matches!(
+            snapshot.open(
                 &ctx,
                 snapshot
                     .stream("Store/Large")
                     .expect("regular stream exists")
-            )
-            .is_err());
+            ),
+            Err(CodecError::Malformed(_))
+        ));
     }
 
     #[test]
     fn rejects_a_partial_structural_sector() {
         let mut file = fixture();
         file.truncate(SECTOR_SIZE * 12 + 37);
-        assert!(!snapshot_parses(&file));
+        assert_snapshot_malformed(&file);
     }
 
     #[test]
@@ -2838,7 +2809,10 @@ mod tests {
         let first = CompoundSnapshot::new(&ctx, root).expect("first CFB snapshot parses");
         let second = CompoundSnapshot::new(&ctx, root).expect("second CFB snapshot parses");
         let foreign = second.stream("Small").expect("foreign stream exists");
-        assert!(first.open(&ctx, foreign).is_err());
+        assert!(matches!(
+            first.open(&ctx, foreign),
+            Err(CodecError::Malformed(detail)) if detail.contains("does not belong to this snapshot")
+        ));
 
         let owned = first.stream("Small").expect("owned stream exists").clone();
         assert_eq!(
@@ -2861,11 +2835,11 @@ mod tests {
         })
         .expect_err("second FAT id exceeds the declared count");
         assert!(matches!(error, CodecError::Malformed(detail)
-            if detail == "CFB FAT ids exceed the declared count"));
-        assert!(
-            matches!(probe(&file), CompoundPrefixProbe::Malformed(detail)
-            if detail == "CFB FAT ids exceed the declared count")
-        );
+            if detail.contains("FAT ids")));
+        assert!(matches!(
+            probe(&file),
+            CompoundPrefixProbe::Malformed(detail) if detail.contains("FAT ids")
+        ));
     }
 
     #[test]
@@ -2878,11 +2852,12 @@ mod tests {
         })
         .expect_err("one FAT sector cannot hold two parts of the FAT");
         assert!(matches!(error, CodecError::Malformed(detail)
-            if detail == "duplicate CFB FAT sector"));
-        assert_eq!(
+            if detail.contains("duplicate") && detail.contains("FAT")));
+        assert!(matches!(
             probe(&file),
-            CompoundPrefixProbe::Malformed("duplicate CFB FAT sector".into())
-        );
+            CompoundPrefixProbe::Malformed(detail)
+                if detail.contains("duplicate") && detail.contains("FAT")
+        ));
     }
 
     #[test]
@@ -2988,11 +2963,11 @@ mod tests {
             SECTOR_SIZE - 4,
             END_OF_CHAIN,
         );
-        assert!(snapshot_parses(&canonical) && !deviations(&canonical));
+        assert!(snapshot_ok(&canonical) && !deviations(&canonical));
         put_u32(&mut file, 72, 2);
         put_u32(sector_mut(&mut file, 121), SECTOR_SIZE - 4, 122);
         put_u32(sector_mut(&mut file, 11), 122 * 4, DIFAT_SECTOR);
-        assert!(!snapshot_parses(&file));
+        assert_snapshot_malformed(&file);
         assert!(matches!(probe(&file), CompoundPrefixProbe::Malformed(_)));
     }
 
@@ -3004,7 +2979,10 @@ mod tests {
         let (ctx, root) = DecodeContext::from_root_bytes(file, &arena, &policy)
             .expect("synthetic CFB fits the decode policy");
         let snapshot = CompoundSnapshot::new(&ctx, root).expect("the snapshot builds");
-        assert!(snapshot.require_canonical().is_err());
+        assert!(matches!(
+            snapshot.require_canonical(),
+            Err(CodecError::Malformed(_))
+        ));
         let streams = snapshot
             .entries()
             .iter()
@@ -3105,7 +3083,10 @@ mod tests {
         let large = snapshot
             .stream("Store/Large")
             .expect("the stream is listed");
-        assert!(snapshot.open(&ctx, large).is_err());
+        assert!(matches!(
+            snapshot.open(&ctx, large),
+            Err(CodecError::Malformed(detail)) if detail.contains("Store/Large")
+        ));
         let located = snapshot
             .open_located(&ctx, large)
             .expect("the located sectors open")
@@ -3222,7 +3203,10 @@ mod tests {
         let policy = DecodePolicy::default();
         let (ctx, root) = DecodeContext::from_root_bytes(&file, &arena, &policy)
             .expect("synthetic CFB fits the decode policy");
-        assert!(CompoundSnapshot::new(&ctx, root).is_err());
+        assert!(matches!(
+            CompoundSnapshot::new(&ctx, root),
+            Err(CodecError::Malformed(detail)) if detail.contains("padding")
+        ));
     }
 
     #[test]
@@ -3262,7 +3246,10 @@ mod tests {
         let policy = DecodePolicy::default();
         let (ctx, root) = DecodeContext::from_root_bytes(&file, &arena, &policy)
             .expect("synthetic CFB fits the decode policy");
-        assert!(CompoundSnapshot::new(&ctx, root).is_err());
+        assert!(matches!(
+            CompoundSnapshot::new(&ctx, root),
+            Err(CodecError::Malformed(detail)) if detail.contains("unowned CFB sector")
+        ));
     }
 
     #[test]
@@ -3334,10 +3321,15 @@ mod tests {
                 parse_directory(ctx, &directory, CompoundVersion::V3)
             })
             .expect_err("empty live name has no path representation");
-            assert!(matches!(error, CodecError::NotImplemented(message)
-                if message == "CFB empty live directory names cannot be represented as paths"));
+            assert!(matches!(
+                error,
+                CodecError::NotImplemented(message) if message.contains("empty")
+            ));
         }
-        assert!(super::DirectoryName::new(String::new()).is_err());
+        assert!(matches!(
+            super::DirectoryName::new(String::new()),
+            Err(CodecError::NotImplemented(_))
+        ));
         assert_eq!(
             super::DirectoryName::new(" ".into())
                 .expect("a space is a valid live name")
@@ -3350,17 +3342,17 @@ mod tests {
     fn rejects_invalid_names_types_ordering_and_reachability() {
         let mut invalid_name = fixture();
         sector_mut(&mut invalid_name, 0)[128] = b'/';
-        assert!(!snapshot_parses(&invalid_name));
+        assert_snapshot_malformed(&invalid_name);
 
         let mut invalid_utf16 = fixture();
         put_u16(sector_mut(&mut invalid_utf16, 0), 128, 0xd800);
         put_u16(sector_mut(&mut invalid_utf16, 0), 128 + 2, 0);
         put_u16(sector_mut(&mut invalid_utf16, 0), 128 + 64, 4);
-        assert!(!snapshot_parses(&invalid_utf16));
+        assert_snapshot_malformed(&invalid_utf16);
 
         let mut invalid_type = fixture();
         sector_mut(&mut invalid_type, 0)[128 + 66] = 3;
-        assert!(!snapshot_parses(&invalid_type));
+        assert_snapshot_malformed(&invalid_type);
 
         let mut duplicate_name = fixture();
         directory_entry(
@@ -3374,21 +3366,21 @@ mod tests {
             0,
             0,
         );
-        assert!(!snapshot_parses(&duplicate_name));
+        assert_snapshot_malformed(&duplicate_name);
 
         let mut unreachable = fixture();
         put_u32(sector_mut(&mut unreachable, 0), 2 * 128 + 76, NO_STREAM);
-        assert!(!snapshot_parses(&unreachable));
+        assert_snapshot_malformed(&unreachable);
     }
 
     #[test]
     fn rejects_an_unowned_mini_allocation() {
         let mut unowned_mini = fixture();
         put_u32(sector_mut(&mut unowned_mini, 10), 4, END_OF_CHAIN);
-        assert!(!snapshot_parses(&unowned_mini));
+        assert_snapshot_malformed(&unowned_mini);
         let mut emptied = fixture();
         sector_mut(&mut emptied, 0)[128 + 120..128 + 128].fill(0);
-        assert!(!snapshot_parses(&emptied));
+        assert_snapshot_malformed(&emptied);
     }
 
     #[test]
@@ -3436,7 +3428,6 @@ mod tests {
         }
     }
 
-    /// A 16 MiB v4 file with four FAT sectors and a directory at the end.
     fn large_regular_fixture() -> Vec<u8> {
         const WIDTH: usize = 4096;
         const SECTORS: usize = 4096;
@@ -3682,13 +3673,25 @@ mod tests {
         }
     }
 
-    fn snapshot_parses(file: &[u8]) -> bool {
+    fn snapshot_ok(file: &[u8]) -> bool {
         let arena = DecodeArena::new();
         let policy = DecodePolicy::default();
-        let Ok((ctx, root)) = DecodeContext::from_root_bytes(file, &arena, &policy) else {
-            return false;
-        };
+        let (ctx, root) = DecodeContext::from_root_bytes(file, &arena, &policy)
+            .expect("synthetic CFB fits the decode policy");
         CompoundSnapshot::new(&ctx, root).is_ok()
+    }
+
+    #[track_caller]
+    fn assert_snapshot_malformed(file: &[u8]) {
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::default();
+        let (ctx, root) = DecodeContext::from_root_bytes(file, &arena, &policy)
+            .expect("synthetic CFB fits the decode policy");
+        let result = CompoundSnapshot::new(&ctx, root);
+        assert!(
+            matches!(result, Err(CodecError::Malformed(_))),
+            "expected Malformed, got {result:?}"
+        );
     }
 
     #[test]

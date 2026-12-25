@@ -128,7 +128,6 @@ fn rendering(properties: &[Vec<u8>]) -> StoredRendering {
     steel.rendering
 }
 
-/// The value that has no reading does not take the others with it.
 #[test]
 fn a_rendering_keeps_its_values_beside_one_without_a_reading() {
     let diffuse = || reals(DIFFUSE, &[0.25, 0.5, 0.75]);

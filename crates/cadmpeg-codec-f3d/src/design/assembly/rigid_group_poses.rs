@@ -27,25 +27,6 @@ use crate::tree::{pose_below, InstanceTree, OwnerPoseError};
 const POSE_TRANSLATION_MM: f64 = 1.0e-4;
 const POSE_ROTATION: f64 = 1.0e-7;
 
-/// Derive `Occurrence.transform` for unplaced identity members of active Fusion
-/// rigid groups from the group's agreed frame and each member's stored locator.
-///
-/// Explicit carriers (`current_pose`, `contained_poses`, `owned_poses`,
-/// `operation_pose`, `XrefReference.transform`, `protected`, or an already
-/// non-identity `Occurrence.transform`) take precedence and act as anchors. A
-/// carrier in `superseded` has no `current_pose`: the record is older than the
-/// present container of the occurrence.
-///
-/// A connector on the origin of the component that owns the group is an anchor
-/// at the pose of that component ([`origin_placement`]). Where several
-/// occurrences place the component, the connector of `joints` keeps the
-/// occurrence. In a group of an archive member, that connector is no anchor.
-///
-/// Where the anchors disagree, the members that share a frame carry along each
-/// member outside it ([`majority_targets`]).
-///
-/// A member whose pose cannot be computed keeps the pose that it has, is no
-/// anchor, and is charged as `assembly.rigid-group-member-unplaced`.
 pub(crate) fn state_member_poses(
     ctx: &DecodeContext<'_>,
     token: NativeToken,
@@ -360,30 +341,14 @@ pub(crate) fn state_member_poses(
 }
 
 struct Vote {
-    /// The occurrence that carries the connector's object along, or `None` for
-    /// the group's owner.
     carrier: Option<usize>,
-    /// The world pose of the occurrence that holds `carrier`.
     parent_world: Transform,
-    /// The connector's frame in `carrier`.
     locator: Transform,
-    /// The connector's frame in world coordinates.
     frame: Transform,
     explicit: bool,
-    /// Whether the pose of `carrier` is stated by an operation and `carrier`
-    /// is the member itself, not a holder that a contained member carries.
     kept: bool,
 }
 
-/// The poses that the members of a group with disagreeing anchors take from the
-/// frame that more members share than any other, and the number of members whose
-/// pose cannot be computed.
-///
-/// The sharing members number at least two and include an explicit anchor. A
-/// linked design takes part through the connectors of its contained
-/// occurrences, which carry their holder along. The holder's own connector
-/// takes part only where the group names no contained occurrence, because its
-/// locator dates from the insertion.
 fn majority_targets(
     ir: &CadIr,
     resolved: &[ResolvedMember],
@@ -557,13 +522,9 @@ fn in_host_document(occurrence: &Occurrence) -> bool {
 }
 
 struct OriginPlacement<'a> {
-    /// The occurrence that places the component, where several do.
     occurrence: Option<&'a OccurrenceId>,
-    /// Its world pose, where it gives the other members of the group a pose.
     pose: Option<Transform>,
-    /// Whether no member of the group selects `occurrence`.
     assumed: bool,
-    /// Whether the world pose of the placement cannot be computed.
     unposed: bool,
 }
 
@@ -578,11 +539,6 @@ impl OriginPlacement<'_> {
     }
 }
 
-/// The placement of the component that owns a group, among its `placements` with
-/// their world poses, `None` where the pose cannot be computed: the one that
-/// holds the occurrences `reached` that the group connects. Where none or several
-/// hold them, the first placement with the identity pose is assumed, or else the
-/// first placement, which then gives the other members no pose.
 fn origin_placement<'a>(
     placements: &[(&'a OccurrenceId, Option<Transform>)],
     reached: &[Option<OccurrenceId>],
@@ -648,7 +604,6 @@ struct ResolvedMember {
     parent_world: Transform,
     member_world: Transform,
     locator: Transform,
-    /// The connector's frame in world coordinates.
     frame: Transform,
     anchor_explicit: bool,
     unplaced_identity: bool,

@@ -305,7 +305,6 @@ fn only_canal<'ir>(
     (**canal).clone()
 }
 
-/// A loop of four segments that cross a canal's parameters slantwise.
 fn canal_quadrilateral<'ir>() -> crate::boundary::ResolvedLoop<'ir> {
     use crate::boundary::piece::Piece;
     use crate::boundary::{LoopKind, ResolvedLoop};
@@ -525,10 +524,6 @@ fn a_canal_loop_integral_evaluated_ahead_charges_refuses_and_keeps_as_in_order()
     );
 }
 
-/// The fillet of radius `BALL` between the floor `z = 0` and the inside of
-/// the cylinder of radius `RADIUS` about `+z`, over the quarter turn from
-/// `+x` to `+y`: the ball centre runs on the circle of radius
-/// `RADIUS − BALL` at height `BALL`.
 fn floor_wall_fillet() -> CadIr {
     let centre_radius = RADIUS - BALL;
     let mut builder = Builder::new();
@@ -634,15 +629,6 @@ fn a_rolling_ball_blend_along_a_circular_spine_measures_a_torus_quarter_tube() {
     assert_measured(measures.area(), expected, expected);
 }
 
-/// The round of radius `BALL` on the convex edge where the rods of radius
-/// `RADIUS` about `+z` and `+x` meet, over the spine quarter from the apex
-/// `(0, RADIUS, 0)`, where the contact directions turn parallel, to the
-/// section in the plane `y = 0`. The ball centres run on the ellipse
-/// `ρ(cos θ, sin θ, cos θ)` with `ρ = RADIUS − BALL`, and the face spans
-/// `θ ∈ [π/2, π]`, where the signed section angle has the opposite sign to
-/// that at `θ = 0`.
-/// The round between crossed rods, with its spine moved by `spine_offset`
-/// along the normal of the centre ellipse.
 fn crossed_rod_round(spine_offset: f64) -> CadIr {
     let rho = RADIUS - BALL;
     let rail_radius = RADIUS.hypot(rho);

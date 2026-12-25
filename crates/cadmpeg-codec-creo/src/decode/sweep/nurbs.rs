@@ -83,18 +83,14 @@ pub(in super::super) fn extruded_geometry_surface(
 #[derive(Debug)]
 struct InterpolationSystem {
     knots: Vec<f64>,
-    /// A third of the first and of the last parameter span: the distance from
-    /// an end control to its neighbor per unit of the endpoint derivative.
     end_thirds: [f64; 2],
     interior: Vec<InteriorRow>,
 }
 
 #[derive(Debug)]
 struct InteriorRow {
-    /// The basis value of the control before the sample's own.
     lower: f64,
     pivot: f64,
-    /// The basis value of the control after the sample's own, over the pivot.
     upper: f64,
 }
 
@@ -648,6 +644,217 @@ pub(in crate::decode) fn rolling_ball_fillet_nurbs_surface(
     Ok(Some(surface))
 }
 
+fn eval_legacy_hermite(
+    spline: &crate::legacy_geometry::LegacyHermiteSpline,
+    norm_u: f64,
+) -> Option<([f64; 3], [f64; 3])> {
+    let p0 = *spline.params.first()?;
+    let p_last = *spline.params.last()?;
+    let span = p_last - p0;
+    if !span.is_finite() || span <= 0.0 {
+        return None;
+    }
+    let param = (p0 + norm_u * span).clamp(p0, p_last);
+    let last_seg = spline.params.len().checked_sub(2)?;
+    let seg = (0..=last_seg)
+        .find(|&idx| param <= spline.params[idx + 1] || idx == last_seg)
+        .unwrap_or(last_seg);
+    let dt = spline.params[seg + 1] - spline.params[seg];
+    if !dt.is_finite() || dt <= 0.0 {
+        return None;
+    }
+    let frac = ((param - spline.params[seg]) / dt).clamp(0.0, 1.0);
+    let s2 = frac * frac;
+    let s3 = s2 * frac;
+    let h00 = 2.0 * s3 - 3.0 * s2 + 1.0;
+    let h10 = s3 - 2.0 * s2 + frac;
+    let h01 = -2.0 * s3 + 3.0 * s2;
+    let h11 = s3 - s2;
+    let d00 = 6.0 * s2 - 6.0 * frac;
+    let d10 = 3.0 * s2 - 4.0 * frac + 1.0;
+    let d01 = -6.0 * s2 + 6.0 * frac;
+    let d11 = 3.0 * s2 - 2.0 * frac;
+    let start_pt = spline.points[seg];
+    let end_pt = spline.points[seg + 1];
+    let start_tan = spline.tangents[seg];
+    let end_tan = spline.tangents[seg + 1];
+    let pos = std::array::from_fn(|axis| {
+        h00 * start_pt[axis]
+            + h10 * dt * start_tan[axis]
+            + h01 * end_pt[axis]
+            + h11 * dt * end_tan[axis]
+    });
+    let deriv_t = std::array::from_fn(|axis| {
+        (d00 * start_pt[axis] + d01 * end_pt[axis]) / dt
+            + d10 * start_tan[axis]
+            + d11 * end_tan[axis]
+    });
+    let deriv_u = deriv_t.map(|value| value * span);
+    (pos.into_iter().all(f64::is_finite) && deriv_u.into_iter().all(f64::is_finite))
+        .then_some((pos, deriv_u))
+}
+
+fn normalized_hermite_knots(
+    spline: &crate::legacy_geometry::LegacyHermiteSpline,
+) -> Option<Vec<f64>> {
+    let p0 = *spline.params.first()?;
+    let p_last = *spline.params.last()?;
+    let span = p_last - p0;
+    if !span.is_finite() || span <= 0.0 {
+        return None;
+    }
+    let mut knots = Vec::with_capacity(spline.params.len());
+    for (index, &value) in spline.params.iter().enumerate() {
+        let u = if index == 0 {
+            0.0
+        } else if index + 1 == spline.params.len() {
+            1.0
+        } else {
+            (value - p0) / span
+        };
+        if !u.is_finite() {
+            return None;
+        }
+        knots.push(u);
+    }
+    Some(knots)
+}
+
+fn hermite_bezier_poles_and_knots(
+    spline: &crate::legacy_geometry::LegacyHermiteSpline,
+    stations: &[f64],
+) -> Option<(Vec<[f64; 3]>, Vec<f64>)> {
+    let segments = stations.len().checked_sub(1)?;
+    if segments == 0 {
+        return None;
+    }
+    let mut poles = Vec::with_capacity(3 * segments + 1);
+    let mut knots = Vec::with_capacity(3 * segments + 5);
+    knots.extend([stations[0], stations[0], stations[0], stations[0]]);
+    for seg in 0..segments {
+        let u0 = stations[seg];
+        let u1 = stations[seg + 1];
+        let du = u1 - u0;
+        if !du.is_finite() || du <= 0.0 {
+            return None;
+        }
+        let (p0, d0) = eval_legacy_hermite(spline, u0)?;
+        let (p3, d1) = eval_legacy_hermite(spline, u1)?;
+        let p1 = std::array::from_fn(|c| p0[c] + (du / 3.0) * d0[c]);
+        let p2 = std::array::from_fn(|c| p3[c] - (du / 3.0) * d1[c]);
+        if seg == 0 {
+            poles.push(p0);
+        }
+        poles.push(p1);
+        poles.push(p2);
+        poles.push(p3);
+        if seg + 1 < segments {
+            knots.extend([u1, u1, u1]);
+        }
+    }
+    let end = stations[segments];
+    knots.extend([end, end, end, end]);
+    Some((poles, knots))
+}
+
+fn transform_frame_point(
+    frame: crate::surface::PositionalFrame,
+    local: [f64; 3],
+) -> Option<Point3> {
+    let origin = frame.origin();
+    let ref_dir = frame.ref_direction();
+    let axis = frame.axis();
+    let transverse = [
+        axis[1] * ref_dir[2] - axis[2] * ref_dir[1],
+        axis[2] * ref_dir[0] - axis[0] * ref_dir[2],
+        axis[0] * ref_dir[1] - axis[1] * ref_dir[0],
+    ];
+    let world: [f64; 3] = std::array::from_fn(|c| {
+        origin[c] + ref_dir[c] * local[0] + transverse[c] * local[1] + axis[c] * local[2]
+    });
+    world
+        .into_iter()
+        .all(f64::is_finite)
+        .then(|| Point3::new(world[0], world[1], world[2]))
+}
+
+pub(in crate::decode) fn legacy_tabulated_cylinder_nurbs_surface(
+    frame: crate::surface::PositionalFrame,
+    directrix: &crate::legacy_geometry::LegacyHermiteSpline,
+    v_bounds: [f64; 2],
+) -> Option<NurbsSurface> {
+    use cadmpeg_ir::geometry::nurbs::{NurbsSurfaceAxis, NurbsSurfaceLanes};
+    let [v0, v1] = v_bounds;
+    if !v0.is_finite() || !v1.is_finite() || v1 <= v0 {
+        return None;
+    }
+    let stations = normalized_hermite_knots(directrix)?;
+    let (poles, u_knots) = hermite_bezier_poles_and_knots(directrix, &stations)?;
+    let mut pole_rows = Vec::with_capacity(poles.len());
+    for pole in poles {
+        let start = transform_frame_point(frame, [pole[0], pole[1], pole[2] + v0])?;
+        let end = transform_frame_point(frame, [pole[0], pole[1], pole[2] + v1])?;
+        pole_rows.push(vec![start, end]);
+    }
+    NurbsSurface::from_lanes(
+        NurbsSurfaceAxis::new(3, u_knots, false),
+        NurbsSurfaceAxis::new(1, vec![v0, v0, v1, v1], false),
+        NurbsSurfaceLanes::new(pole_rows, None),
+        false,
+    )
+    .ok()
+}
+
+pub(in crate::decode) fn legacy_ruled_spline_nurbs_surface(
+    frame: crate::surface::PositionalFrame,
+    first: &crate::legacy_geometry::LegacyHermiteSpline,
+    second: &crate::legacy_geometry::LegacyHermiteSpline,
+    v_bounds: [f64; 2],
+) -> Option<NurbsSurface> {
+    use cadmpeg_ir::geometry::nurbs::{NurbsSurfaceAxis, NurbsSurfaceLanes};
+    const EPS_MERGED_KNOT: f64 = 1.0e-9;
+    let [v0, v1] = v_bounds;
+    if !v0.is_finite() || !v1.is_finite() || v1 <= v0 {
+        return None;
+    }
+    let mut merged = normalized_hermite_knots(first)?;
+    merged.extend(normalized_hermite_knots(second)?);
+    merged.sort_by(f64::total_cmp);
+    let mut stations = Vec::with_capacity(merged.len());
+    for knot in merged {
+        if stations
+            .last()
+            .is_none_or(|&prev: &f64| (knot - prev).abs() > EPS_MERGED_KNOT)
+        {
+            stations.push(knot);
+        }
+    }
+    if stations.len() < 2 {
+        return None;
+    }
+    *stations.first_mut()? = 0.0;
+    *stations.last_mut()? = 1.0;
+    let (poles_1, u_knots) = hermite_bezier_poles_and_knots(first, &stations)?;
+    let (poles_2, _) = hermite_bezier_poles_and_knots(second, &stations)?;
+    if poles_1.len() != poles_2.len() {
+        return None;
+    }
+    let mut pole_rows = Vec::with_capacity(poles_1.len());
+    for (p1, p2) in poles_1.into_iter().zip(poles_2) {
+        let blend = |v: f64| std::array::from_fn(|c| (1.0 - v) * p1[c] + v * p2[c]);
+        let start = transform_frame_point(frame, blend(v0))?;
+        let end = transform_frame_point(frame, blend(v1))?;
+        pole_rows.push(vec![start, end]);
+    }
+    NurbsSurface::from_lanes(
+        NurbsSurfaceAxis::new(3, u_knots, false),
+        NurbsSurfaceAxis::new(1, vec![v0, v0, v1, v1], false),
+        NurbsSurfaceLanes::new(pole_rows, None),
+        false,
+    )
+    .ok()
+}
+
 fn sketch_nurbs_curve(geometry: &SectionGeometry) -> Option<NurbsCurve> {
     use cadmpeg_ir::geometry::nurbs::{NurbsPoles3, WeightedPole3};
     use cadmpeg_ir::geometry::pcurve::PcurveNurbsPoles;
@@ -1183,5 +1390,94 @@ mod tests {
 
         assert!(translated_nurbs_curve(&curve, [f64::MAX, 0.0, 0.0]).is_none());
         assert_eq!(curve.control_points()[0], Point3::new(f64::MAX, 0.0, 0.0));
+    }
+
+    #[test]
+    fn legacy_tabulated_cylinder_and_ruled_spline_nurbs_evaluate_exact_hermite() {
+        let cubic_a = |t: f64| [t, t * t, t * t * t];
+        let deriv_a = |t: f64| [1.0, 2.0 * t, 3.0 * t * t];
+        let cubic_b = |t: f64| [t + 1.0, 2.0 - t * t, 4.0 + 0.5 * t * t * t];
+        let deriv_b = |t: f64| [1.0, -2.0 * t, 1.5 * t * t];
+
+        let params_a = vec![0.0, 0.3, 1.0];
+        let params_b = vec![0.0, 0.6, 1.0];
+        let spline_a = crate::legacy_geometry::LegacyHermiteSpline {
+            points: params_a.iter().copied().map(cubic_a).collect(),
+            tangents: params_a.iter().copied().map(deriv_a).collect(),
+            params: params_a,
+        };
+        let spline_b = crate::legacy_geometry::LegacyHermiteSpline {
+            points: params_b.iter().copied().map(cubic_b).collect(),
+            tangents: params_b.iter().copied().map(deriv_b).collect(),
+            params: params_b,
+        };
+        let frame = crate::surface::PositionalFrame::new(
+            [10.0, -2.0, 3.0],
+            [0.0, 0.0, 1.0],
+            [0.0, 1.0, 0.0],
+        )
+        .expect("valid orthonormal frame");
+        let to_world = |local: [f64; 3]| {
+            let o = frame.origin();
+            let u = frame.ref_direction();
+            let w = frame.axis();
+            let v = [
+                w[1] * u[2] - w[2] * u[1],
+                w[2] * u[0] - w[0] * u[2],
+                w[0] * u[1] - w[1] * u[0],
+            ];
+            Point3::new(
+                o[0] + local[0] * u[0] + local[1] * v[0] + local[2] * w[0],
+                o[1] + local[0] * u[1] + local[1] * v[1] + local[2] * w[1],
+                o[2] + local[0] * u[2] + local[1] * v[2] + local[2] * w[2],
+            )
+        };
+
+        let tab = super::legacy_tabulated_cylinder_nurbs_surface(frame, &spline_a, [0.0, 5.0])
+            .expect("tabulated cylinder NURBS");
+        let ruled =
+            super::legacy_ruled_spline_nurbs_surface(frame, &spline_a, &spline_b, [0.0, 1.0])
+                .expect("ruled spline NURBS");
+
+        for ui in 0..=10 {
+            let u = f64::from(ui) / 10.0;
+            let pa = cubic_a(u);
+            let pb = cubic_b(u);
+            for vi in 0..=4 {
+                let frac = f64::from(vi) / 4.0;
+                let v_tab = 5.0 * frac;
+                let expected_tab = to_world([pa[0], pa[1], pa[2] + v_tab]);
+                let got_tab = cadmpeg_ir::eval::decode::nurbs_surface_point(
+                    cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
+                    &tab,
+                    u,
+                    v_tab,
+                )
+                .expect("tab_cyl evaluation")
+                .get();
+                assert!(
+                    got_tab.distance(expected_tab) < 1.0e-12,
+                    "tab_cyl mismatch at ({u}, {v_tab})"
+                );
+
+                let expected_ruled = to_world([
+                    pa[0] + frac * (pb[0] - pa[0]),
+                    pa[1] + frac * (pb[1] - pa[1]),
+                    pa[2] + frac * (pb[2] - pa[2]),
+                ]);
+                let got_ruled = cadmpeg_ir::eval::decode::nurbs_surface_point(
+                    cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
+                    &ruled,
+                    u,
+                    frac,
+                )
+                .expect("ruled_srf evaluation")
+                .get();
+                assert!(
+                    got_ruled.distance(expected_ruled) < 1.0e-12,
+                    "ruled_srf mismatch at ({u}, {frac})"
+                );
+            }
+        }
     }
 }

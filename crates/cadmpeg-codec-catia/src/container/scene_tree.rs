@@ -35,7 +35,6 @@ pub(crate) struct SceneNode {
 struct Representation {
     span: Range<usize>,
     node: usize,
-    /// The span has the opcode of a line or of a symbol.
     auxiliary: bool,
 }
 

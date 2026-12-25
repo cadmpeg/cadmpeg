@@ -120,7 +120,6 @@ fn a_record_that_the_removal_lists_alone_name_is_charged() {
         )
     };
     assert!(charged(170));
-    // The fill states record 100 as a body tool and record 140 as a cell.
     assert!(!charged(100));
     assert!(!charged(140));
 }

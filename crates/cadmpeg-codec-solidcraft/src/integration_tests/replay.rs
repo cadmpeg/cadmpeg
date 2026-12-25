@@ -38,19 +38,16 @@ pub(super) fn replayed(bytes: &[u8], request: TargetRequest<'_>) -> Vec<u8> {
 }
 
 #[test]
-fn an_unedited_container_is_written_back_byte_for_byte() {
-    assert_eq!(
-        replayed(CACHED_DESIGN, TargetRequest::Inherit),
-        CACHED_DESIGN
-    );
+fn unedited_designs_are_written_back_byte_for_byte() {
     let plain = container(&box_document("solidcraft/57"), &[]);
-    assert_eq!(replayed(&plain, TargetRequest::Inherit), plain);
-}
-
-#[test]
-fn an_unedited_plain_json_design_is_written_back_byte_for_byte() {
     let json = serde_json::to_vec_pretty(&box_document("solidcraft/57")).unwrap();
-    assert_eq!(replayed(&json, TargetRequest::Inherit), json);
+    for (label, bytes) in [
+        ("cached container", CACHED_DESIGN),
+        ("plain container", plain.as_slice()),
+        ("plain json", json.as_slice()),
+    ] {
+        assert_eq!(replayed(bytes, TargetRequest::Inherit), bytes, "{label}");
+    }
 }
 
 #[test]
@@ -345,8 +342,6 @@ fn with_expression(bytes: &[u8], name: &str, expression: &str) -> Vec<u8> {
     edited(bytes, |ir| set_expression(ir, name, expression)).1
 }
 
-/// Writes an unedited and an edited container for the native check
-/// (`scripts/verify-solidcraft-cli.py`) into `SOLIDCRAFT_WRITE_DIR`.
 #[test]
 #[ignore = "feeds scripts/verify-solidcraft-cli.py"]
 fn write_files_for_the_native_check() {

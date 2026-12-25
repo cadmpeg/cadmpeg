@@ -399,7 +399,6 @@ parameter_range: None,
         };
         if !topology_transferred {
             if topology.is_some() {
-                // A surface without a reading belongs only to a transferred face.
                 ir.geometry.surfaces.retain(|surface| {
                     let read = !matches!(
                         surface.geometry,
@@ -410,7 +409,6 @@ parameter_range: None,
                     }
                     read
                 });
-                // A parsed result graph that does not transfer is not a wire of its vertices.
                 for point in ir.geometry.points.drain(..) {
                     annotations.remove_entity(point.id.as_str());
                 }
@@ -644,12 +642,6 @@ fn e5_face_identity(record_id: u32) -> cadmpeg_ir::ids::Identity {
     )
 }
 
-/// Coordinate roster for `vertex_count` distinct edge endpoints.
-///
-/// The governing run is the single contiguous unframed run of that length.
-/// Another run of a different length does not compete. Two runs of that
-/// length leave the binding unresolved. When no single run matches, runs
-/// whose rows concatenate to that length stay the split roster.
 pub(super) fn governing_e5_vertices(data: &[u8], vertex_count: usize) -> Vec<FinitePoint3> {
     if vertex_count == 0 {
         return Vec::new();
@@ -700,17 +692,14 @@ fn push_e5_coordinate_runs(bytes: &[u8], runs: &mut Vec<Vec<FinitePoint3>>) {
 }
 
 struct LiftedEnd {
-    /// The face whose p-curve states the points.
     face: u32,
     start: u32,
     end: u32,
     points: [Point3; 2],
-    /// Whether stored bounds state both points, from start to end.
     stated: bool,
 }
 
 pub(super) struct E5Carriers {
-    /// The loop members that results read again after they refuse a face.
     rereads: WorkBudget,
     surfaces: Vec<E5Surface>,
     by_id: HashMap<u32, usize>,
@@ -795,13 +784,9 @@ fn e5_surface_ids(
 
 struct E5Seat {
     topology: E5Topology,
-    /// Positions in `vertex_refs` order. Empty when no vertex has a position.
     points: Vec<FinitePoint3>,
-    /// Whether the occurrence p-curves state the positions.
     derived: bool,
-    /// Faces left out because an end of their boundary has no position.
     removed: Vec<u32>,
-    /// The result before a face disagreed with the stored positions.
     stored: Option<E5Topology>,
 }
 
@@ -940,9 +925,7 @@ pub(super) fn place_e5_vertices(
 
 #[derive(Debug, PartialEq, Eq)]
 enum E5Unplaced {
-    /// A p-curve of each face has no position, or disagrees with another face.
     Faces(HashSet<u32>),
-    /// No p-curve reaches these vertices.
     Vertices(HashSet<u32>),
 }
 
@@ -1000,9 +983,7 @@ fn e5_member_records<'a>(
 
 #[derive(Default)]
 struct E5FaceEnds {
-    /// Positions of the edge ends that a bound names.
     placed: HashMap<u32, Point3>,
-    /// Occurrences with an edge end that no bound names.
     pending: Vec<LiftedEnd>,
 }
 
@@ -1646,18 +1627,12 @@ impl E5MemberBoundary {
 struct E5BoundaryPlan<'a> {
     faces: Vec<E5FacePlan<'a>>,
     pcurves: BTreeMap<u32, (PcurveGeometry, [f64; 2])>,
-    /// Occurrence interval of each loop member, in the emitted pcurve parameter.
     occurrence_ranges: BTreeMap<(u32, usize), [f64; 2]>,
-    /// Whether each native pcurve occurrence runs opposite to its edge's
-    /// stored endpoint order.
     pcurve_use_reversed: BTreeMap<(u32, usize), bool>,
     edge_curves: BTreeMap<u32, (CurveGeometry, [f64; 2])>,
     surface_curves: BTreeMap<u32, (SurfaceId, PcurveGeometry, [f64; 2])>,
     intersections: BTreeMap<u32, IntcurveSupportContext>,
-    /// Edges whose curve comes from the co-facet occurrence.
     cofacet_curves: u64,
-    /// The tolerance of each vertex that an occurrence misses by more than the
-    /// endpoint tolerance.
     vertex_tolerances: HashMap<u32, f64>,
 }
 
@@ -1832,9 +1807,7 @@ struct E5MemberPlanner<'a, 'b> {
     surface_for_ref: &'a HashMap<u32, (SurfaceId, &'a E5Surface)>,
     point_for_ref: &'a HashMap<u32, Point3>,
     tolerances: E5VertexTolerances,
-    /// Native occurrence interval of each loop member.
     occurrences: HashMap<(u32, usize), [f64; 2]>,
-    /// The ordered angles that the occurrences of each arc use as an end.
     arc_breaks: BTreeMap<u32, Vec<f64>>,
 }
 
@@ -2249,8 +2222,6 @@ fn plan_e5_boundary<'a>(
         let (Some(left), Some(right)) = (sides.get(&left_ref), sides.get(&right_ref)) else {
             continue;
         };
-        // Rational UV arcs and spline facets do not have an affine angle
-        // parameterization, even when their lifted locus is a circle.
         if !matches!(left.pcurve, PcurveGeometry::Line(_))
             || !matches!(right.pcurve, PcurveGeometry::Line(_))
         {
@@ -3113,7 +3084,6 @@ struct E5OccurrenceSite {
     edge_ref: u32,
     pcurve_ref: u32,
     ends: [Point3; 2],
-    /// Largest distance between the lift of an end and `ends`.
     tolerance: f64,
 }
 
@@ -3468,7 +3438,6 @@ fn e5_within(value: f64, range: [f64; 2]) -> Option<f64> {
     ((value - clamped).abs() <= EPS_E5_DECODE_POSITION).then_some(clamped)
 }
 
-/// `parameter` on `profile`. A spline has no point outside its knots.
 fn e5_profile_parameter(profile: &SolvedCurveGeometry, parameter: f64) -> Option<f64> {
     let SolvedCurveGeometry::Nurbs(nurbs) = profile else {
         return Some(parameter);

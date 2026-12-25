@@ -9,9 +9,6 @@ use crate::report::{
     Severity,
 };
 
-/// Every `native_ref` of a model record names a native record of the document
-/// (part 10, Scope and linkage). That of an appearance binding is a finding of
-/// the rule of its own check.
 pub(super) fn check_native_links(ir: &CadIr, ids: &ModelIndex<'_>, findings: &mut Vec<Finding>) {
     native_refs::of_model(&ir.model, &mut |owner, target| {
         if !ids.native_record_owns(target.as_str()) {

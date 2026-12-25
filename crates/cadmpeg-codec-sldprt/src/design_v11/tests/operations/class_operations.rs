@@ -10,8 +10,6 @@ use super::super::dressup::unread;
 use super::super::{objects, part_with_history, timeline_feature, typed_timeline_with};
 use crate::resolved_features::profiles::ExactProfiles;
 
-/// The boolean of a loft that follows a feature of `class` in a part with
-/// no other feature.
 fn loft_after(class: &str) -> Option<cadmpeg_ir::design::options::Boolean> {
     let ir = super::super::part_with_history(
         br#"<Keywords Name="Part"><Feature Name="Before" id="9"/><Feature Name="Loft" id="10"/></Keywords>"#,
@@ -36,9 +34,6 @@ fn a_modeled_thread_changes_the_body_that_the_next_feature_reads() {
     assert_ne!(loft_after("moSweepThread_c"), Some(Boolean::NewBody));
 }
 
-/// A combine and a deletion of bodies take the bodies that their objects name.
-/// The identifiers and paths of bodies beside them stay as the native text of
-/// each selection, and a loss names the feature.
 #[test]
 fn the_named_bodies_of_a_feature_keep_the_stored_ones_as_native_text() {
     use crate::carchive::reader::WalkedEntity;
@@ -259,8 +254,6 @@ fn a_thin_revolve_states_its_wall_and_keeps_its_second_length() {
     }
 }
 
-/// The end condition `6` of a revolution's object turns the profile to both
-/// sides.
 #[test]
 fn a_revolve_takes_the_mid_plane_end_of_its_object() {
     use cadmpeg_ir::design::ops::shared::Span;
@@ -299,8 +292,6 @@ fn a_revolve_takes_the_mid_plane_end_of_its_object() {
     }
 }
 
-/// The object of a body split lists its tools and the bodies that they cut. A
-/// list that the walk read in part states neither, nor the pieces.
 #[test]
 fn a_body_split_names_its_tools_and_its_bodies() {
     use crate::carchive::reader::WalkedEntity;
@@ -470,8 +461,6 @@ fn an_operation_attribute_goes_before_the_closing_word() {
     );
 }
 
-/// A hole cuts the bodies that its scope names. The identifiers beside them
-/// stay as native text, and give the bodies only where the scope names none.
 #[test]
 fn a_hole_cuts_the_bodies_that_its_scope_names() {
     use cadmpeg_ir::design::options::Targets;
@@ -519,9 +508,6 @@ fn a_hole_cuts_the_bodies_that_its_scope_names() {
     }
 }
 
-/// A sweep of a circle takes its diameter from the dimension that holds it, and
-/// a thin one its wall from its options. A sweep that names no guide curve
-/// follows its path, by assumption where its section is a profile.
 #[test]
 fn the_options_of_a_sweep_state_its_wall_its_circle_and_its_law() {
     use crate::carchive::reader::{WalkedSweep, WalkedSweepCurve as Curve, WalkedSweepOptions};
@@ -606,9 +592,6 @@ fn the_options_of_a_sweep_state_its_wall_its_circle_and_its_law() {
     }
 }
 
-/// The object lists of a fillet tell its kind: three lists hold the sides of a
-/// face fillet or a full round, and more lists hold edges and the faces whose
-/// edges the fillet rounds.
 #[test]
 fn the_lists_of_a_fillet_state_its_edges_or_its_face_sets() {
     use crate::carchive::reader::{WalkedEntity, WalkedFaceHop, WalkedList};
@@ -662,6 +645,19 @@ fn the_lists_of_a_fillet_state_its_edges_or_its_face_sets() {
         panic!("a face fillet")
     };
     assert_eq!(named(&first.faces), 0);
+    // A face whose identity has no list.
+    let own = Some(WalkedEntity::Identity(Box::new(WalkedFaceHop {
+        class: "moExtensionSurfIdRep_c".to_owned(),
+        fid: 42,
+        ts: 7,
+        own: vec![0; 4],
+        wraps: None,
+    })));
+    let FilletSet::Faces { first, .. } = read(vec![vec![face(1), own], vec![face(3)], vec![]])
+    else {
+        panic!("a face fillet")
+    };
+    assert_eq!(named(&first.faces), 2);
     let FilletSet::FullRound {
         center,
         first: RoundSide::Faces(first),
@@ -671,7 +667,6 @@ fn the_lists_of_a_fillet_state_its_edges_or_its_face_sets() {
         panic!("a full round")
     };
     assert_eq!([&center, &first, &second].map(named), [1, 1, 2]);
-    // An edge can stand by the identities of its faces or by one of its own; a face cannot.
     let hop = |class: &str| WalkedFaceHop {
         class: class.to_owned(),
         fid: 42,
@@ -684,7 +679,6 @@ fn the_lists_of_a_fillet_state_its_edges_or_its_face_sets() {
     let identity = |class| Some(WalkedEntity::Identity(Box::new(hop(class))));
     let own = || identity("moStartEdgeIdRep_c");
     let bare_face = || identity("moExtensionSurfIdRep_c");
-    // A face stands for its edges, so it is the seed of a rule and no member of the edges.
     for (edges, faces, others, picked) in [
         (vec![edge(1)], vec![], vec![], Some((1, 0))),
         (vec![edge(1)], vec![face(5)], vec![], Some((1, 1))),
@@ -716,8 +710,6 @@ fn the_lists_of_a_fillet_state_its_edges_or_its_face_sets() {
     }
 }
 
-/// The scan of a lane can read an edge of a fillet a second time without the
-/// names of its faces. The list of the object then gives the edges.
 #[test]
 fn the_edge_list_of_a_fillet_goes_before_a_scan_with_an_unnamed_edge() {
     use crate::carchive::reader::{WalkedEntity, WalkedList};
@@ -768,10 +760,6 @@ fn the_edge_list_of_a_fillet_goes_before_a_scan_with_an_unnamed_edge() {
     }
 }
 
-/// Each identifier of a hole scope is that of a body at one feature, from the
-/// last one that changed it back to the one that made it. The identifiers of
-/// one body name that body. A feature that states no Boolean leaves them as
-/// they are.
 #[test]
 fn a_hole_scope_of_identifiers_names_the_body_that_they_run_back_to() {
     use cadmpeg_ir::design::names::TopoName;
@@ -824,8 +812,6 @@ fn a_hole_scope_of_identifiers_names_the_body_that_they_run_back_to() {
     }
 }
 
-/// The last identifier is that of the feature that made the body, which no cut
-/// did, whether its record or its object states the cut. Each feature stands once.
 #[test]
 fn a_hole_scope_that_runs_back_to_no_maker_keeps_its_identifiers() {
     use cadmpeg_ir::design::options::Targets;
@@ -883,9 +869,6 @@ fn a_hole_scope_that_runs_back_to_no_maker_keeps_its_identifiers() {
     }
 }
 
-/// A fillet that gives its edges radius objects of different dimensions has one
-/// set for each dimension, and each set has the section of the fillet. An edge
-/// without a radius object leaves one set.
 #[test]
 fn a_fillet_has_one_set_for_each_radius_dimension_of_its_edges() {
     use crate::carchive::reader::{WalkedEntity, WalkedList, WalkedRadius};
@@ -902,7 +885,6 @@ fn a_fillet_has_one_set_for_each_radius_dimension_of_its_edges() {
     let at = usize::try_from(name.unwrap().offset).unwrap() + 1;
     let list = |side| vec![74, 42, 7, 0, side];
     let edge = |side| Some(WalkedEntity::Edge(vec![list(side), list(side + 1)]));
-    // A list between the faces and the radii that has a member leaves the edges unread.
     for (names, middle, sizes) in [
         (vec!["D1", "D2", "D1"], vec![], vec![2, 1]),
         (vec!["D1", "D2", "D1"], vec![edge(7)], vec![0]),
@@ -933,7 +915,6 @@ fn a_fillet_has_one_set_for_each_radius_dimension_of_its_edges() {
                     section.size,
                     Some(FilletSize::Radius(Dimension::Parameter(_)))
                 ));
-                // The one conic ratio is that of each set.
                 assert!(matches!(section.profile, Some(FilletProfile::Conic(_))));
                 match &edges.picks {
                     Picks::Named(picks) => picks.as_slice().len(),
@@ -946,8 +927,6 @@ fn a_fillet_has_one_set_for_each_radius_dimension_of_its_edges() {
     }
 }
 
-/// A solid loft after a body states in one word whether it merges its result.
-/// Without a known word the operation is unread.
 #[test]
 fn the_merge_word_of_a_loft_states_its_operation() {
     use cadmpeg_ir::design::options::{Boolean, BooleanOp};
@@ -994,9 +973,6 @@ fn the_merge_word_of_a_loft_states_its_operation() {
     }
 }
 
-/// The scan of a lane can read an edge of a chamfer without its faces. The
-/// lists of the object then give the edges, and the faces whose edges the
-/// chamfer cuts.
 #[test]
 fn the_lists_of_a_chamfer_go_before_a_scan_with_an_unnamed_edge() {
     use crate::carchive::reader::{WalkedEntity, WalkedList};
@@ -1010,8 +986,6 @@ fn the_lists_of_a_chamfer_go_before_a_scan_with_an_unnamed_edge() {
     let edge = |producer| vec![list(producer, 1), list(producer, 2)];
     let walked = || Some(WalkedEntity::Edge(edge(42)));
     let face = || Some(WalkedEntity::Face(list(42, 5)));
-    // The lists, whether the scan names each edge, and the picks by kind: named
-    // edges, natives, and whether the selection is a rule.
     for (lists, scanned, picked) in [
         (vec![vec![walked()], vec![], vec![]], 99, (1, 0, false)),
         (vec![vec![], vec![face()], vec![]], 99, (0, 0, true)),
@@ -1027,7 +1001,6 @@ fn the_lists_of_a_chamfer_go_before_a_scan_with_an_unnamed_edge() {
         let mut native = crate::test_support::native::sldprt_native(&ir);
         let record = native.feature_histories[0].features[1].id.clone();
         let names = native.feature_input_lanes[0].names.clone();
-        // Feature 99 is not in the part. The other edge has another side.
         let second = match scanned {
             99 => edge(99),
             _ => vec![list(42, 3), list(42, 4)],
@@ -1066,9 +1039,6 @@ fn the_lists_of_a_chamfer_go_before_a_scan_with_an_unnamed_edge() {
     }
 }
 
-/// The reference face of a distance is that of an edge that the chamfer states.
-/// Where the lists of the object give the edges, they give it too, and an edge
-/// of a listed face gives none.
 #[test]
 fn the_reference_face_of_a_chamfer_comes_from_its_listed_edges() {
     use crate::carchive::reader::{WalkedChamfer, WalkedEntity, WalkedList};

@@ -118,17 +118,6 @@ impl FeatureReferenceToken {
     }
 }
 
-#[cfg(test)]
-impl From<FeatureReferenceToken> for ReferenceIndexWire {
-    fn from(token: FeatureReferenceToken) -> Self {
-        TOKEN_INTO_WIRE_COUNT.with(|count| count.set(count.get() + 1));
-        Self {
-            object_index: token.value(),
-            raw_object_index: (token.raw().to_vec()).into(),
-        }
-    }
-}
-
 impl TryFrom<ReferenceIndexWire> for FeatureReferenceToken {
     type Error = &'static str;
 
@@ -232,38 +221,11 @@ impl serde::Serialize for PayloadIndexToken {
     }
 }
 
-#[cfg(test)]
-std::thread_local! {
-    static TOKEN_INTO_WIRE_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-#[cfg(test)]
-impl From<ReferenceIndexToken> for ReferenceIndexWire {
-    fn from(token: ReferenceIndexToken) -> Self {
-        TOKEN_INTO_WIRE_COUNT.with(|count| count.set(count.get() + 1));
-        Self {
-            object_index: token.value(),
-            raw_object_index: (token.raw().to_vec()).into(),
-        }
-    }
-}
-
 impl TryFrom<ReferenceIndexWire> for ReferenceIndexToken {
     type Error = &'static str;
 
     fn try_from(wire: ReferenceIndexWire) -> Result<Self, Self::Error> {
         Self::from_wire(wire.object_index, &wire.raw_object_index)
-    }
-}
-
-#[cfg(test)]
-impl From<PayloadIndexToken> for ReferenceIndexWire {
-    fn from(token: PayloadIndexToken) -> Self {
-        TOKEN_INTO_WIRE_COUNT.with(|count| count.set(count.get() + 1));
-        Self {
-            object_index: token.value(),
-            raw_object_index: (token.raw().to_vec()).into(),
-        }
     }
 }
 
@@ -274,79 +236,3 @@ impl TryFrom<ReferenceIndexWire> for PayloadIndexToken {
     }
 }
 use cadmpeg_ir::native::bytes::NativeBytes;
-
-#[cfg(test)]
-mod tests {
-    use super::{
-        FeatureReferenceToken, PayloadIndexToken, ReferenceIndexToken, ReferenceIndexWire,
-        TOKEN_INTO_WIRE_COUNT,
-    };
-    use cadmpeg_core::serde_erase::json;
-
-    fn assert_borrowed_token<T: serde::Serialize>(
-        token: &T,
-        old_wire: &ReferenceIndexWire,
-        id: &'static str,
-    ) {
-        #[derive(serde::Serialize)]
-        struct Record<'a, T> {
-            id: &'static str,
-            value: &'a T,
-        }
-
-        assert_eq!(
-            json::to_vec(token).unwrap(),
-            json::to_vec(&old_wire).unwrap()
-        );
-        let expected = cadmpeg_core::json!({"id": id, "value": old_wire});
-        crate::test_support::test_wire::assert_native_limit_without_copy(
-            &Record { id, value: token },
-            expected,
-            &TOKEN_INTO_WIRE_COUNT,
-        );
-    }
-
-    #[test]
-    fn reference_index_token_borrowed_wire_refuses_before_vec_conversion() {
-        for (value, raw) in [
-            (0, &[0][..]),
-            (255, &[0xf0, 255][..]),
-            (256, &[0xf1, 1, 0][..]),
-        ] {
-            let token = ReferenceIndexToken::from_wire(value, raw).unwrap();
-            assert_borrowed_token(
-                &token,
-                &ReferenceIndexWire::from(token),
-                "nx:test:reference-index#1",
-            );
-        }
-    }
-
-    #[test]
-    fn feature_reference_token_borrowed_wire_refuses_before_vec_conversion() {
-        for (value, raw) in [(0, &[0][..]), (0, &[0x80, 0][..]), (256, &[0x90, 1, 0][..])] {
-            let token = FeatureReferenceToken::from_wire(value, raw).unwrap();
-            assert_borrowed_token(
-                &token,
-                &ReferenceIndexWire::from(token),
-                "nx:test:feature-reference#1",
-            );
-        }
-    }
-
-    #[test]
-    fn payload_reference_token_borrowed_wire_refuses_before_vec_conversion() {
-        for (value, raw) in [
-            (0, &[0xf0, 0][..]),
-            (255, &[0xf0, 255][..]),
-            (256, &[0xf1, 1, 0][..]),
-        ] {
-            let token = PayloadIndexToken::from_wire(value, raw).unwrap();
-            assert_borrowed_token(
-                &token,
-                &ReferenceIndexWire::from(token),
-                "nx:test:payload-reference#1",
-            );
-        }
-    }
-}

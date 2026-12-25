@@ -67,7 +67,6 @@ pub(super) fn project(
     }
 }
 
-/// Whether a layout states no count and no extent.
 fn unread(layout: &PatternLayout) -> bool {
     match layout {
         PatternLayout::Native(_) => true,

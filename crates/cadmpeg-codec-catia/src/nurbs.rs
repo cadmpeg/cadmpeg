@@ -4,13 +4,14 @@
 //! decode/transfer paths: knot expansion and pole counting, degree-5 jet to
 //! B-spline conversion, and circular interval canonicalization.
 
+use cadmpeg_core::text::NamedCount;
 use cadmpeg_ir::eval::edge_range::{self, within_domain};
 use cadmpeg_ir::geometry::nurbs::arc::{ArcPole, RationalArc};
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsError, NurbsSurface};
 use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs};
 use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
-use cadmpeg_ir::math::{Point2, Point3};
+use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::topology::IncreasingParameterInterval;
 use cadmpeg_ir::units::FinitePoint3;
@@ -61,14 +62,8 @@ fn pcurve_weights_are_positive(nurbs: &PcurveNurbs) -> bool {
 #[derive(Debug, Clone, Default)]
 pub(crate) struct LaneRefusals {
     notes: Vec<cadmpeg_ir::report::loss::LossNote>,
-    /// Refused source records not yet given up.
     given_up: Vec<RefusedFrame>,
-    /// Refusals recorded since the notes were last taken. A refusal's
-    /// give-up is the one entry for the record, so it adds no note.
     refused: usize,
-    /// The kind and offset of every frame the sink has given up or holds, so
-    /// a record two routes or the native decode read and refuse is given up
-    /// once.
     charged: std::collections::BTreeSet<(&'static str, usize)>,
 }
 
@@ -88,7 +83,6 @@ struct RefusedFrame {
     bytes: Vec<u8>,
     cause: cadmpeg_ir::unknown::part::Cause,
     why: cadmpeg_ir::report::loss::LossNote,
-    /// The records the decode drops because they need this record.
     dropped: Vec<cadmpeg_ir::ids::Identity>,
 }
 
@@ -199,7 +193,8 @@ impl LaneRefusals {
         self.notes.push(
             crate::loss::CatiaLossCode::GeometryPcurveCirclePlaneMismatch.note(format!(
                 "Withheld a derived spherical pcurve at source offset {source_offset}: its midpoint leaves the edge circle plane"
-            )),
+            ))
+            .about(source_offset),
         );
     }
 
@@ -263,17 +258,16 @@ impl LaneRefusals {
         );
     }
 
+    /// Takes back the notes of [`Self::push_pcurve_circle_plane_mismatch`] for
+    /// the support at `source_offset`.
     pub(crate) fn remove_pcurve_circle_plane_mismatch(&mut self, source_offset: usize) {
-        let needle = format!("at source offset {source_offset}:");
-        let kind = crate::loss::CatiaLossCode::GeometryPcurveCirclePlaneMismatch.kind();
-        if let Some(pos) = self
-            .notes
-            .iter()
-            .position(|note| note.code == kind && note.message.contains(&needle))
-        {
-            self.notes.remove(pos);
-        }
+        cadmpeg_ir::report::loss::withdraw(
+            &mut self.notes,
+            &crate::loss::CatiaLossCode::GeometryPcurveCirclePlaneMismatch.kind(),
+            source_offset,
+        );
     }
+
     pub(crate) fn push_body_selection_unresolved(&mut self) {
         self.notes.push(
             crate::loss::CatiaLossCode::TopologyBodySelectionUnresolved.note(
@@ -443,7 +437,6 @@ impl LaneRefusals {
         )));
     }
 
-    /// Charge the interior multiplicities that the axes of these degrees assume.
     pub(crate) fn push_nurbs_interiors_inferred(
         &mut self,
         source: usize,
@@ -766,14 +759,19 @@ impl LaneRefusals {
         )));
     }
 
+    /// Push `note` unless the notes hold an equal one.
+    fn push_once(&mut self, note: cadmpeg_ir::report::loss::LossNote) {
+        if !self.notes.contains(&note) {
+            self.notes.push(note);
+        }
+    }
+
     pub(crate) fn push_rolling_ball_chord_angles(&mut self, object_id: u32, stations: usize) {
         let note = crate::loss::CatiaLossCode::GeometryRollingBallAngleAssumed.note(format!(
             "{stations} station(s) of the rolling-ball jet of object {object_id:#x} state angle \
              zero while a chord separates their rails; the chord gives the angle."
         ));
-        if !self.notes.contains(&note) {
-            self.notes.push(note);
-        }
+        self.push_once(note);
     }
 
     /// State once that the rolling-ball jet `object_id` is read from the
@@ -783,9 +781,7 @@ impl LaneRefusals {
             "The rolling-ball jet of object {object_id:#x} is read from a record that states its \
              integers as u32."
         ));
-        if !self.notes.contains(&note) {
-            self.notes.push(note);
-        }
+        self.push_once(note);
     }
 
     pub(crate) fn push_sampled_map_profile(&mut self, source: usize) {
@@ -793,9 +789,7 @@ impl LaneRefusals {
             "A swept surface names the sampled parameter map at offset {source} as its profile; \
              the first curve of the map is the profile."
         ));
-        if !self.notes.contains(&note) {
-            self.notes.push(note);
-        }
+        self.push_once(note);
     }
 
     pub(crate) fn push_rolling_tail_flag_inferred(&mut self, source: usize) {
@@ -803,9 +797,7 @@ impl LaneRefusals {
             "A rolling-ball tail at offset {source} states an inner-limit flag that disagrees with \
              its maximal U limits and knot range; the consistent limits are kept."
         ));
-        if !self.notes.contains(&note) {
-            self.notes.push(note);
-        }
+        self.push_once(note);
     }
 
     pub(crate) fn push_sheet_patch_search_bounded(
@@ -882,7 +874,7 @@ impl LaneRefusals {
                 "The B5 topology plan is withheld: {} b5 03 5f face record(s) have no admitted \
                  carrier sense or a flipped loop, by object id: {}. The graph stays native.",
                 face_object_ids.len(),
-                crate::loss::identity_statement(face_object_ids)
+                NamedCount::of(face_object_ids)
             )),
         );
     }
@@ -893,7 +885,7 @@ impl LaneRefusals {
                 "{} B5 pcurve(s) store an interval that is not a span of their curve, by object \
                  id: {}. The edge uses that name them state no pcurve.",
                 pcurve_object_ids.len(),
-                crate::loss::identity_statement(pcurve_object_ids)
+                NamedCount::of(pcurve_object_ids)
             )),
         );
     }
@@ -1201,13 +1193,6 @@ fn non_finite_knots() -> NurbsError {
     NurbsError::Structure("knots contains a non-finite value".to_owned())
 }
 
-/// Normalize the parameter interval for a model-space carrier.
-///
-/// The interval is a value the record states, so a non-finite bound, a bound
-/// pair that does not increase, and a circular sweep this reader cannot
-/// normalize are each a refused record named in the sink, not a record of
-/// another kind. The remaining `None` exits re-read a domain the IR carrier
-/// already refined.
 pub(crate) fn canonical_model_curve_range(
     geometry: &CurveGeometry,
     range: [f64; 2],
@@ -1258,12 +1243,6 @@ pub(crate) fn canonical_model_curve_range(
     })()
 }
 
-/// Reverse a curve construction, and map an increasing `range` onto it.
-///
-/// A helix uses the angle itself as the curve parameter. It is reversed over
-/// its complete angular domain, which changes the radial frame, axial rise, and
-/// handedness and keeps the domain. A surface curve is reversed as `-t` with its
-/// support pcurves. Other procedural curve families return `None`.
 pub(crate) fn reverse_procedural_definition(
     definition: &ProceduralCurveDefinition,
     range: [f64; 2],
@@ -1463,28 +1442,6 @@ pub(crate) fn nurbs_surface_parameter_domain(surface: &NurbsSurface) -> Option<[
         .into_iter()
         .all(|[lower, upper]| lower < upper)
         .then_some(domains)
-}
-
-pub(crate) fn nearest_pole_parameters(surface: &NurbsSurface, point: Point3) -> Option<Point2> {
-    let mut nearest: Option<(f64, [usize; 2])> = None;
-    for u in 0..surface.u_count() {
-        for v in 0..surface.v_count() {
-            let distance = surface.pole(u, v)?.get().distance(point);
-            if nearest.is_none_or(|(least, _)| distance < least) {
-                nearest = Some((distance, [u, v]));
-            }
-        }
-    }
-    let [u, v] = nearest?.1;
-    let abscissa = |knots: &[f64], degree: u32, index: usize| {
-        let inner = knots.get(index + 1..=index + usize::try_from(degree).ok()?)?;
-        let mean = inner.iter().sum::<f64>() / f64::from(degree);
-        mean.is_finite().then_some(mean)
-    };
-    Some(Point2::new(
-        abscissa(surface.u_knots(), surface.u_degree(), u)?,
-        abscissa(surface.v_knots(), surface.v_degree(), v)?,
-    ))
 }
 
 pub(crate) fn pole_count(multiplicities: &[u32], degree: u32) -> Option<u32> {
@@ -1838,46 +1795,6 @@ mod tests {
             [Point3::new(1.0, 0.0, 0.0), Point3::new(1.0, 1.0, 0.0)]
         );
         assert_eq!(curve.pole_rows().weights(), Some(vec![tiny, tiny]));
-    }
-
-    #[test]
-    fn surface_isocurve_rejects_nonfinite_output() {
-        let surface = |control_points: Vec<Point3>, weights: Option<Vec<f64>>| {
-            NurbsSurface::from_lanes(
-                cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(
-                    1,
-                    vec![0.0, 0.0, 1.0, 1.0],
-                    false,
-                ),
-                cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(
-                    1,
-                    vec![0.0, 0.0, 1.0, 1.0],
-                    false,
-                ),
-                cadmpeg_ir::geometry::nurbs::NurbsSurfaceLanes::new(
-                    control_points.chunks(2).map(<[_]>::to_vec).collect(),
-                    weights.map(|values| values.chunks(2).map(<[_]>::to_vec).collect()),
-                ),
-                false,
-            )
-            .unwrap()
-        };
-        assert!(cadmpeg_ir::eval::nurbs_surface_isocurve(
-            cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
-            &surface(
-                vec![
-                    Point3::new(f64::MAX, 0.0, 0.0),
-                    Point3::new(f64::MAX, 0.0, 0.0),
-                    Point3::new(-f64::MAX, 0.0, 0.0),
-                    Point3::new(-f64::MAX, 0.0, 0.0),
-                ],
-                Some(vec![1.0, 1.0, -0.5, -0.5]),
-            ),
-            cadmpeg_ir::geometry::nurbs::SurfaceParameterAxis::U,
-            0.5
-        )
-        .expect("build the NURBS surface isocurve")
-        .is_none());
     }
 
     #[test]

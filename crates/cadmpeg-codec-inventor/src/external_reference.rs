@@ -117,7 +117,6 @@ pub(crate) struct UfrxModelState<'a> {
     pub(crate) suffix: View<'a>,
 }
 
-/// One pre-schema-15 level-of-detail record.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct UfrxLevelOfDetail {
     pub(crate) prefix: u8,
@@ -956,7 +955,6 @@ fn parse_no_section_trailer(
         u32::MAX,
         "occurrence trailer marker",
     )?;
-    // The text has no settled role. Reading it fixes the record boundary.
     let _text = cursor.utf16_max(ctx, "occurrence trailer text", 65_536)?;
     require_u32(
         u32::from(cursor.u8("occurrence trailer end")?),
@@ -1436,8 +1434,6 @@ mod tests {
         ));
     }
 
-    /// Two level-of-detail records whose first member uses `first_kind`.
-    /// `framed` stores the zero byte after each member and after each record.
     fn level_of_detail_records(first_kind: u8, framed: bool) -> Vec<u8> {
         let mut bytes = Vec::new();
         push_u32(&mut bytes, 2);
@@ -1467,7 +1463,6 @@ mod tests {
         bytes
     }
 
-    /// Replaces the empty LOD count of a pre-schema-15 fixture with `records`.
     fn with_levels_of_detail(schema: u16, records: &[u8]) -> Vec<u8> {
         with_levels_of_detail_at(schema, if schema == 15 { 16 } else { 12 }, records)
     }
@@ -1928,7 +1923,6 @@ mod tests {
         }
     }
 
-    /// Parses `count` entries over `bytes` with section version 28.
     fn parse_table(bytes: &[u8], save_year: u16) -> Result<OccurrenceTableShape, CodecError> {
         let arena = DecodeArena::new();
         let (ctx, root) = DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::default())
@@ -2034,8 +2028,6 @@ mod tests {
         }
     }
 
-    /// A table of `count` records whose first record, of reference id 9, ends
-    /// with a no-section trailer that holds the `state` word and `text`.
     fn trailer_record(count: u32, state: u32, text: &str) -> Vec<u8> {
         let mut bytes = Vec::new();
         push_u32(&mut bytes, count);

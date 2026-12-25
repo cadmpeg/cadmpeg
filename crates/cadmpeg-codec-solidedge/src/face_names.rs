@@ -4,21 +4,26 @@
 //! state `TopoName::Bounded` edge picks and face picks (`docs/formats/solidedge.md`
 //! §7.6 and §12.1).
 
+use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use cadmpeg_core::collections::insert_consistent;
+use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::text::{stored_guid_text, NonBlankString};
-use cadmpeg_ir::design::container::{Container, Rollback};
+use cadmpeg_core::CodecError;
+use cadmpeg_ir::design::container::Container;
 use cadmpeg_ir::design::feature::{FeatureOperation, OperationFamily, StoredOrigin};
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::names::{
     InstanceIndex, NameEntry, NameKind, NativeName, NativeNameValue, TopoName,
 };
-use cadmpeg_ir::design::ops::dressup::FilletSet;
-use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::refs::{EntityRef, Member};
-use cadmpeg_ir::design::selection::{MemberOrder, Members, PickTarget, Picked, Picks, Selection};
-use cadmpeg_ir::ids::{BodyId, EdgeId, FaceId, LoopId, RegionId, ShellId, VertexId};
+use cadmpeg_ir::design::selection::{
+    Anchor, MemberOrder, Members, PickTarget, Picked, Picks, Selection,
+};
+use cadmpeg_ir::design::walk::{VisitMut, WalkMut};
+use cadmpeg_ir::document::Topology;
+use cadmpeg_ir::ids::{BodyId, EdgeId, FaceId, LoopId, VertexId};
 use cadmpeg_ir::index::FastBuildHasher;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::CadIr;
@@ -448,11 +453,9 @@ fn format_monikers(monikers: &BTreeSet<MonikerPair>) -> Option<NativeName> {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum ProducerLink {
-    /// A carrier or unresolved-group copy whose faces belong to the emitted
-    /// group feature without a proven copy coordinate or seed face.
-    GroupFeature { group: FeatureId },
-    /// A copy part created by a mirror or smart pattern with a proven copy
-    /// index and seed name.
+    GroupFeature {
+        group: FeatureId,
+    },
     Instance {
         group: FeatureId,
         instance: InstanceIndex,
@@ -549,85 +552,28 @@ fn all_features_before(
     feature_order: &BTreeMap<FeatureId, usize>,
     cutoff: usize,
 ) -> bool {
-    let before = |fid: &FeatureId| feature_order.get(fid).is_some_and(|&pos| pos < cutoff);
-    let mut stack = vec![name];
-    while let Some(cur) = stack.pop() {
-        match cur {
-            TopoName::Generated { feature, .. }
-            | TopoName::Blend { feature, .. }
-            | TopoName::Instance { feature, .. }
-            | TopoName::Modified { feature, .. } => {
-                if !before(feature) {
-                    return false;
-                }
-            }
-            TopoName::Split { feature, from, .. } => {
-                if feature.as_ref().is_some_and(|fid| !before(fid)) {
-                    return false;
-                }
-                stack.push(from);
-            }
-            TopoName::Merged { feature, from } => {
-                if feature.as_ref().is_some_and(|fid| !before(fid)) {
-                    return false;
-                }
-                stack.extend(from);
-            }
-            TopoName::Bounded { faces, ends, .. } => {
-                stack.extend(faces);
-                stack.extend(ends);
-            }
-            TopoName::Meeting { faces, .. } => stack.extend(faces),
-            TopoName::Root { .. } => {}
-        }
-    }
-    true
+    name.features()
+        .all(|feature| feature_order.get(feature).is_some_and(|&pos| pos < cutoff))
 }
 
 #[derive(Default)]
-struct AmbiguityIndex {
+struct AmbiguityIndex<'a> {
     face_counts: BTreeMap<TopoName, usize>,
     edge_pair_counts: BTreeMap<(BodyId, TopoName, TopoName), usize>,
-    face_body: BTreeMap<FaceId, BodyId>,
+    face_body: FastMap<&'a FaceId, &'a BodyId>,
 }
 
-fn build_face_body_map(ir: &CadIr) -> BTreeMap<FaceId, BodyId> {
-    let region_body: FastMap<&RegionId, &BodyId> = ir
-        .geometry
-        .regions
-        .iter()
-        .map(|r| (&r.id, &r.body))
-        .collect();
-    let shell_body: FastMap<&ShellId, &BodyId> = ir
-        .geometry
-        .shells
-        .iter()
-        .filter_map(|s| Some((&s.id, *region_body.get(&s.region)?)))
-        .collect();
-    let mut face_body = BTreeMap::new();
-    for face in &ir.geometry.faces {
-        if let Some(&body) = shell_body.get(&face.shell) {
-            face_body.insert(face.id.clone(), body.clone());
-        }
-    }
-    face_body
-}
-
-impl AmbiguityIndex {
-    fn build(ir: &CadIr, face_topo: &BTreeMap<FaceId, TopoName>) -> Self {
+impl<'a> AmbiguityIndex<'a> {
+    fn build(geometry: &'a Topology, face_topo: &BTreeMap<FaceId, TopoName>) -> Self {
         let mut face_counts = BTreeMap::new();
         for name in face_topo.values() {
             *face_counts.entry(name.clone()).or_default() += 1;
         }
-        let face_body = build_face_body_map(ir);
-        let loop_face: FastMap<&LoopId, &FaceId> = ir
-            .geometry
-            .loops
-            .iter()
-            .map(|lp| (&lp.id, &lp.face))
-            .collect();
+        let face_body = geometry.body_owners().of_faces(&geometry.faces);
+        let loop_face: FastMap<&LoopId, &FaceId> =
+            geometry.loops.iter().map(|lp| (&lp.id, &lp.face)).collect();
         let mut edge_faces: BTreeMap<&EdgeId, BTreeSet<&FaceId>> = BTreeMap::new();
-        for coedge in &ir.geometry.coedges {
+        for coedge in &geometry.coedges {
             if let Some(&face) = loop_face.get(&coedge.owner_loop) {
                 edge_faces.entry(&coedge.edge).or_default().insert(face);
             }
@@ -636,7 +582,7 @@ impl AmbiguityIndex {
         for faces in edge_faces.values() {
             let list: Vec<&FaceId> = faces.iter().copied().collect();
             for i in 0..list.len() {
-                let (Some(body), Some(n0)) = (face_body.get(list[i]), face_topo.get(list[i]))
+                let (Some(&body), Some(n0)) = (face_body.get(list[i]), face_topo.get(list[i]))
                 else {
                     continue;
                 };
@@ -673,11 +619,11 @@ impl AmbiguityIndex {
         let (lo, hi) = if a <= b { (a, b) } else { (b, a) };
         let bodies0: BTreeSet<&BodyId> = faces0
             .iter()
-            .filter_map(|face| self.face_body.get(face))
+            .filter_map(|face| self.face_body.get(face).copied())
             .collect();
         let bodies1: BTreeSet<&BodyId> = faces1
             .iter()
-            .filter_map(|face| self.face_body.get(face))
+            .filter_map(|face| self.face_body.get(face).copied())
             .collect();
         let mut common = bodies0.intersection(&bodies1);
         let matching = match (common.next(), common.next()) {
@@ -693,14 +639,8 @@ impl AmbiguityIndex {
 }
 
 enum SideState {
-    /// Every referenced surviving face agrees on one structured name built
-    /// solely from features strictly before the selecting feature.
     Named(TopoName, BTreeSet<FaceId>),
-    /// No referenced face survives in the final body.
     Missing,
-    /// At least one surviving face exists, but its structured name is absent,
-    /// ambiguous, or mentions a feature not strictly before the selecting
-    /// feature.
     Unresolved,
 }
 
@@ -711,246 +651,165 @@ struct PickCounts {
     unresolved: usize,
 }
 
-struct ResolveCtx<'a> {
+/// Names the moniker picks of the operations it walks.
+struct PickResolver<'a> {
     names: &'a BodyNames,
+    geometry: &'a Topology,
     surviving_faces: &'a BTreeSet<FaceId>,
     face_topo: &'a BTreeMap<FaceId, TopoName>,
-    ambiguity: Option<&'a AmbiguityIndex>,
     feature_order: &'a BTreeMap<FeatureId, usize>,
+    ambiguity: OnceCell<AmbiguityIndex<'a>>,
+    /// The timeline position of the walked feature.
+    feature_pos: usize,
+    /// Whether the walked feature removes the faces it selects, which then do
+    /// not survive.
+    removes_faces: bool,
+    totals: PickCounts,
 }
 
-fn resolve_face_list(
-    ctx: &ResolveCtx<'_>,
-    guids: &[[u8; GUID_BYTES]],
-    pairs: &[(u32, u32)],
-    feature_pos: usize,
-) -> SideState {
-    let mut matched = BTreeSet::new();
-    for &(gi, fi) in pairs {
-        let Some(guid) = usize::try_from(gi).ok().and_then(|i| guids.get(i)) else {
-            return SideState::Unresolved;
-        };
-        if let Some(faces) = ctx.names.by_moniker.get(&(*guid, fi)) {
-            for face in faces {
-                if ctx.surviving_faces.contains(face) {
-                    matched.insert(face.clone());
+impl VisitMut for PickResolver<'_> {
+    fn selection<O: MemberOrder>(
+        &mut self,
+        selection: &mut Selection<O>,
+    ) -> Result<(), CodecError> {
+        if selection.at != Anchor::Input {
+            return Ok(());
+        }
+        match &mut selection.picks {
+            Picks::Named(members) => self.members(members),
+            Picks::Rule { terms, .. } => {
+                for term in terms {
+                    self.members(&mut term.seeds);
                 }
             }
+            Picks::Unread => {}
         }
-    }
-    if matched.is_empty() {
-        return SideState::Missing;
-    }
-    let mut agreed: Option<TopoName> = None;
-    for face in &matched {
-        let Some(name) = ctx.face_topo.get(face) else {
-            return SideState::Unresolved;
-        };
-        if !all_features_before(name, ctx.feature_order, feature_pos) {
-            return SideState::Unresolved;
-        }
-        match &agreed {
-            None => agreed = Some(name.clone()),
-            Some(existing) if existing == name => {}
-            Some(_) => return SideState::Unresolved,
-        }
-    }
-    agreed.map_or(SideState::Unresolved, |name| {
-        SideState::Named(name, matched)
-    })
-}
-
-fn resolve_edge_pick(
-    ctx: &ResolveCtx<'_>,
-    pick: &mut Picked,
-    feature_pos: usize,
-    counts: &mut PickCounts,
-) {
-    let Some(NativeName {
-        value: NativeNameValue::Bytes(raw),
-        ..
-    }) = &pick.native
-    else {
-        return;
-    };
-    let Some(parsed) = parse_edge_moniker(&raw.0) else {
-        return;
-    };
-    let side0 = resolve_face_list(ctx, &parsed.guids, &parsed.sides[0], feature_pos);
-    let side1 = resolve_face_list(ctx, &parsed.guids, &parsed.sides[1], feature_pos);
-    match (side0, side1) {
-        (SideState::Named(a, f0), SideState::Named(b, f1)) if a != b => {
-            if ctx
-                .ambiguity
-                .is_some_and(|index| index.is_ambiguous_pair(&a, &b, &f0, &f1))
-            {
-                counts.ambiguous += 1;
-            }
-            pick.target = PickTarget::Entity(TopoName::Bounded {
-                faces: BTreeSet::from([a, b]),
-                ends: BTreeSet::new(),
-                index: None,
-            });
-        }
-        (SideState::Named(_, _), SideState::Named(_, _)) => {
-            counts.ambiguous += 1;
-        }
-        (SideState::Missing, _) | (_, SideState::Missing) => {
-            counts.missing += 1;
-        }
-        (SideState::Named(_, _) | SideState::Unresolved, SideState::Unresolved)
-        | (SideState::Unresolved, SideState::Named(_, _)) => {
-            counts.unresolved += 1;
-        }
+        Ok(())
     }
 }
 
-enum FacePickOutcome {
-    Named,
-    Missing,
-    Unresolved,
-}
-
-fn resolve_face_pick(
-    ctx: &ResolveCtx<'_>,
-    pick: &mut Picked,
-    feature_pos: usize,
-) -> FacePickOutcome {
-    let Some(NativeName {
-        value: NativeNameValue::Bytes(raw),
-        ..
-    }) = &pick.native
-    else {
-        return FacePickOutcome::Named;
-    };
-    let Some(parsed) = parse_face_moniker(&raw.0) else {
-        return FacePickOutcome::Named;
-    };
-    match resolve_face_list(ctx, &parsed.guids, &parsed.pairs, feature_pos) {
-        SideState::Named(name, _) => {
-            pick.target = PickTarget::Entity(name);
-            FacePickOutcome::Named
-        }
-        SideState::Missing => FacePickOutcome::Missing,
-        SideState::Unresolved => FacePickOutcome::Unresolved,
-    }
-}
-
-fn pick_has_bytes(pick: &Picked) -> bool {
-    matches!(
-        &pick.native,
-        Some(NativeName {
-            value: NativeNameValue::Bytes(_),
-            ..
-        })
-    )
-}
-
-fn selection_has_bytes<O: MemberOrder>(selection: &Selection<O>) -> bool {
-    match &selection.picks {
-        Picks::Named(members) => members.as_slice().iter().any(pick_has_bytes),
-        Picks::Rule { terms, .. } => terms
+impl PickResolver<'_> {
+    fn members<O: MemberOrder>(&mut self, members: &mut Members<Picked, O>) {
+        if !members
+            .as_slice()
             .iter()
-            .any(|term| term.seeds.as_slice().iter().any(pick_has_bytes)),
-        Picks::Unread => false,
-    }
-}
-
-fn has_edge_byte_picks(features: &[cadmpeg_ir::design::feature::Feature]) -> bool {
-    features
-        .iter()
-        .any(|feature| match &feature.definition.operation {
-            FeatureOperation::Fillet(fillet) => fillet.sets.iter().any(
-                |set| matches!(set, FilletSet::Edges { edges, .. } if selection_has_bytes(edges)),
-            ),
-            FeatureOperation::Chamfer(chamfer) => chamfer
-                .sets
-                .iter()
-                .any(|set| selection_has_bytes(&set.edges)),
-            _ => false,
-        })
-}
-
-fn update_members<O: MemberOrder>(
-    members: Members<Picked, O>,
-    mut f: impl FnMut(&mut Picked, &mut PickCounts),
-) -> (Members<Picked, O>, PickCounts) {
-    let original = members.into_vec();
-    let mut updated = original.clone();
-    let mut counts = PickCounts::default();
-    for pick in &mut updated {
-        f(pick, &mut counts);
-    }
-    if let Ok(rebuilt) = Members::new(updated) {
-        (rebuilt, counts)
-    } else if let Ok(restored) = Members::new(original) {
-        (restored, PickCounts::default())
-    } else {
-        (Members::default(), PickCounts::default())
-    }
-}
-
-fn for_each_named_pick<O: MemberOrder>(
-    selection: &mut Selection<O>,
-    mut f: impl FnMut(&mut Picked, &mut PickCounts),
-) -> PickCounts {
-    if !selection_has_bytes(selection) {
-        return PickCounts::default();
-    }
-    match std::mem::replace(&mut selection.picks, Picks::Unread) {
-        Picks::Named(members) => {
-            let (rebuilt, counts) = update_members(members, f);
-            selection.picks = Picks::Named(rebuilt);
-            counts
+            .any(|pick| moniker(pick).is_some())
+        {
+            return;
         }
-        Picks::Rule {
-            mut terms,
-            excluded,
-            resolved,
-        } => {
-            let mut totals = PickCounts::default();
-            for term in &mut terms {
-                if term.seeds.as_slice().iter().any(pick_has_bytes) {
-                    let seeds = std::mem::take(&mut term.seeds);
-                    let (rebuilt, counts) = update_members(seeds, &mut f);
-                    term.seeds = rebuilt;
-                    totals.missing += counts.missing;
-                    totals.ambiguous += counts.ambiguous;
-                    totals.unresolved += counts.unresolved;
+        let mut picks = members.as_slice().to_vec();
+        let mut counts = PickCounts::default();
+        for pick in &mut picks {
+            if let Some(name) = moniker(pick).and_then(|raw| self.name(raw, &mut counts)) {
+                pick.target = PickTarget::Entity(name);
+            }
+        }
+        if let Ok(named) = Members::new(picks) {
+            *members = named;
+            self.totals.missing += counts.missing;
+            self.totals.ambiguous += counts.ambiguous;
+            self.totals.unresolved += counts.unresolved;
+        }
+    }
+
+    /// The structured name of the edge or face that the moniker `raw` states.
+    fn name(&self, raw: &[u8], counts: &mut PickCounts) -> Option<TopoName> {
+        if let Some(edge) = parse_edge_moniker(raw) {
+            let [side0, side1] = edge
+                .sides
+                .each_ref()
+                .map(|pairs| self.face_list(&edge.guids, pairs));
+            return self.edge_name(side0, side1, counts);
+        }
+        let face = parse_face_moniker(raw)?;
+        match self.face_list(&face.guids, &face.pairs) {
+            SideState::Named(name, _) => return Some(name),
+            SideState::Missing if self.removes_faces => {}
+            SideState::Missing => counts.missing += 1,
+            SideState::Unresolved => counts.unresolved += 1,
+        }
+        None
+    }
+
+    fn edge_name(
+        &self,
+        side0: SideState,
+        side1: SideState,
+        counts: &mut PickCounts,
+    ) -> Option<TopoName> {
+        match (side0, side1) {
+            (SideState::Named(a, f0), SideState::Named(b, f1)) if a != b => {
+                let ambiguity = self
+                    .ambiguity
+                    .get_or_init(|| AmbiguityIndex::build(self.geometry, self.face_topo));
+                if ambiguity.is_ambiguous_pair(&a, &b, &f0, &f1) {
+                    counts.ambiguous += 1;
+                }
+                return Some(TopoName::Bounded {
+                    faces: BTreeSet::from([a, b]),
+                    ends: BTreeSet::new(),
+                    index: None,
+                });
+            }
+            (SideState::Named(..), SideState::Named(..)) => counts.ambiguous += 1,
+            (SideState::Missing, _) | (_, SideState::Missing) => counts.missing += 1,
+            (SideState::Unresolved, _) | (_, SideState::Unresolved) => counts.unresolved += 1,
+        }
+        None
+    }
+
+    fn face_list(&self, guids: &[[u8; GUID_BYTES]], pairs: &[(u32, u32)]) -> SideState {
+        let mut matched = BTreeSet::new();
+        for &(gi, fi) in pairs {
+            let Some(guid) = usize::try_from(gi).ok().and_then(|i| guids.get(i)) else {
+                return SideState::Unresolved;
+            };
+            if let Some(faces) = self.names.by_moniker.get(&(*guid, fi)) {
+                for face in faces {
+                    if self.surviving_faces.contains(face) {
+                        matched.insert(face.clone());
+                    }
                 }
             }
-            selection.picks = Picks::Rule {
-                terms,
-                excluded,
-                resolved,
-            };
-            totals
         }
-        Picks::Unread => PickCounts::default(),
+        if matched.is_empty() {
+            return SideState::Missing;
+        }
+        let mut agreed: Option<&TopoName> = None;
+        for face in &matched {
+            let Some(name) = self.face_topo.get(face) else {
+                return SideState::Unresolved;
+            };
+            if !all_features_before(name, self.feature_order, self.feature_pos)
+                || agreed.is_some_and(|agreed| agreed != name)
+            {
+                return SideState::Unresolved;
+            }
+            agreed = Some(name);
+        }
+        match agreed.cloned() {
+            Some(name) => SideState::Named(name, matched),
+            None => SideState::Unresolved,
+        }
+    }
+}
+
+/// The moniker bytes of a pick that has no name yet and no owner.
+fn moniker(pick: &Picked) -> Option<&[u8]> {
+    match (&pick.target, &pick.native) {
+        (
+            PickTarget::Native { within: None },
+            Some(NativeName {
+                value: NativeNameValue::Bytes(raw),
+                ..
+            }),
+        ) => Some(&raw.0),
+        _ => None,
     }
 }
 
 pub(crate) fn sole_stored_body_owner(ir: &CadIr) -> Option<(BodyId, FeatureId)> {
-    let at_end = ir.design.containers.iter().any(|container| {
-        matches!(
-            container,
-            Container::Ordered {
-                rollback: Some(Rollback::End),
-                ..
-            }
-        )
-    });
-    if !at_end {
-        return None;
-    }
-    let mut changing = ir
-        .design
-        .features
-        .iter()
-        .filter(|feature| !feature.definition.operation.cannot_change_state());
-    let (Some(sole), None) = (changing.next(), changing.next()) else {
-        return None;
-    };
+    let sole = &ir.design.features[crate::features::sole_changing_feature(ir)?];
     let FeatureOperation::Stored {
         bodies: Some(bodies),
         origin: StoredOrigin::Base {},
@@ -962,48 +821,6 @@ pub(crate) fn sole_stored_body_owner(ir: &CadIr) -> Option<(BodyId, FeatureId)> 
     match bodies.as_slice() {
         [body] => Some((body.clone(), sole.id.clone())),
         _ => None,
-    }
-}
-
-fn collect_unstated_pattern_features(
-    name: &TopoName,
-    pattern_features: &BTreeSet<FeatureId>,
-    found: &mut BTreeSet<FeatureId>,
-) -> bool {
-    match name {
-        TopoName::Generated { feature, .. } => {
-            if pattern_features.contains(feature) {
-                found.insert(feature.clone());
-                true
-            } else {
-                false
-            }
-        }
-        TopoName::Instance { of, .. } => {
-            collect_unstated_pattern_features(of, pattern_features, found)
-        }
-        TopoName::Modified { from, .. } | TopoName::Split { from, .. } => {
-            collect_unstated_pattern_features(from, pattern_features, found)
-        }
-        TopoName::Bounded { faces, ends, .. } => {
-            let mut hit = false;
-            for part in faces.iter().chain(ends.iter()) {
-                if collect_unstated_pattern_features(part, pattern_features, found) {
-                    hit = true;
-                }
-            }
-            hit
-        }
-        TopoName::Merged { from, .. } => {
-            let mut hit = false;
-            for part in from {
-                if collect_unstated_pattern_features(part, pattern_features, found) {
-                    hit = true;
-                }
-            }
-            hit
-        }
-        _ => false,
     }
 }
 
@@ -1031,12 +848,14 @@ fn producer_topo_name(
     all_features_before(&name, feature_order, cutoff).then_some(name)
 }
 
+/// resolve the edge and face picks of every operation to structured `TopoName`
 pub(crate) fn project(
+    ctx: &DecodeContext<'_>,
     names: &BodyNames,
     links: &ProducerLinks,
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
-) {
+) -> Result<(), CodecError> {
     let (feature_order, rollback_cutoff) = timeline_positions(ir);
     let blend_features: BTreeSet<FeatureId> = ir
         .design
@@ -1046,7 +865,9 @@ pub(crate) fn project(
         .map(|feature| feature.id.clone())
         .collect();
     let stored_owner = sole_stored_body_owner(ir);
-    let face_body = stored_owner.as_ref().map(|_| build_face_body_map(ir));
+    let face_body = stored_owner
+        .as_ref()
+        .map(|_| ir.geometry.body_owners().of_faces(&ir.geometry.faces));
 
     let surviving_faces: BTreeSet<FaceId> = ir
         .geometry
@@ -1088,7 +909,7 @@ pub(crate) fn project(
                     &feature_order,
                     &blend_features,
                     stored_owner.as_ref(),
-                    face_body.as_ref().and_then(|map| map.get(face_id)),
+                    face_body.as_ref().and_then(|map| map.get(face_id).copied()),
                     cutoff,
                 )?);
             }
@@ -1134,92 +955,32 @@ pub(crate) fn project(
     }
     ir.design.names = entries.into();
 
-    let ambiguity =
-        has_edge_byte_picks(&ir.design.features).then(|| AmbiguityIndex::build(ir, &face_topo));
-    let ctx = ResolveCtx {
+    let mut resolver = PickResolver {
         names,
+        geometry: &ir.geometry,
         surviving_faces: &surviving_faces,
         face_topo: &face_topo,
-        ambiguity: ambiguity.as_ref(),
         feature_order: &feature_order,
+        ambiguity: OnceCell::new(),
+        feature_pos: 0,
+        removes_faces: false,
+        totals: PickCounts::default(),
     };
-    let mut totals = PickCounts::default();
     for feature in &mut ir.design.features {
-        let Some(&feature_pos) = feature_order.get(&feature.id) else {
+        let Some(&position) = feature_order.get(&feature.id) else {
             continue;
         };
-        match &mut feature.definition.operation {
-            FeatureOperation::Fillet(fillet) => {
-                for set in &mut fillet.sets {
-                    if let FilletSet::Edges { edges, .. } = set {
-                        let c = for_each_named_pick(edges, |pick, counts| {
-                            resolve_edge_pick(&ctx, pick, feature_pos, counts);
-                        });
-                        totals.missing += c.missing;
-                        totals.ambiguous += c.ambiguous;
-                        totals.unresolved += c.unresolved;
-                    }
-                }
-            }
-            FeatureOperation::Chamfer(chamfer) => {
-                for set in &mut chamfer.sets {
-                    let c = for_each_named_pick(&mut set.edges, |pick, counts| {
-                        resolve_edge_pick(&ctx, pick, feature_pos, counts);
-                    });
-                    totals.missing += c.missing;
-                    totals.ambiguous += c.ambiguous;
-                    totals.unresolved += c.unresolved;
-                }
-            }
-            FeatureOperation::Shell(shell) => {
-                let c = for_each_named_pick(&mut shell.removed, |pick, counts| {
-                    if matches!(
-                        resolve_face_pick(&ctx, pick, feature_pos),
-                        FacePickOutcome::Unresolved
-                    ) {
-                        counts.unresolved += 1;
-                    }
-                });
-                totals.unresolved += c.unresolved;
-            }
-            FeatureOperation::Offset(offset) => {
-                for set in &mut offset.sets {
-                    let c =
-                        for_each_named_pick(
-                            &mut set.faces,
-                            |pick, counts| match resolve_face_pick(&ctx, pick, feature_pos) {
-                                FacePickOutcome::Named => {}
-                                FacePickOutcome::Missing => counts.missing += 1,
-                                FacePickOutcome::Unresolved => counts.unresolved += 1,
-                            },
-                        );
-                    totals.missing += c.missing;
-                    totals.unresolved += c.unresolved;
-                }
-            }
-            FeatureOperation::Extrude(extrude) => {
-                if let Some(Span::Between { start, end }) = &mut extrude.span {
-                    for limit in [start.as_mut(), end.as_mut()] {
-                        if let Limit::ToGeometry { target, .. } = limit {
-                            let c =
-                                for_each_named_pick(
-                                    target,
-                                    |pick, counts| match resolve_face_pick(&ctx, pick, feature_pos)
-                                    {
-                                        FacePickOutcome::Named => {}
-                                        FacePickOutcome::Missing => counts.missing += 1,
-                                        FacePickOutcome::Unresolved => counts.unresolved += 1,
-                                    },
-                                );
-                            totals.missing += c.missing;
-                            totals.unresolved += c.unresolved;
-                        }
-                    }
-                }
-            }
-            _ => {}
-        }
+        let operation = &mut feature.definition.operation;
+        resolver.feature_pos = position;
+        resolver.removes_faces = matches!(
+            operation,
+            FeatureOperation::Shell(_)
+                | FeatureOperation::DeleteFaces(_)
+                | FeatureOperation::ReplaceFaces(_)
+        );
+        operation.walk_mut(ctx, &mut resolver)?;
     }
+    let totals = resolver.totals;
     let pattern_features: BTreeSet<FeatureId> = ir
         .design
         .features
@@ -1239,11 +1000,16 @@ pub(crate) fn project(
     let mut unstated_pattern_faces = 0_usize;
     let mut unstated_pattern_features = BTreeSet::new();
     for name in face_topo.values() {
-        if collect_unstated_pattern_features(
-            name,
-            &pattern_features,
-            &mut unstated_pattern_features,
-        ) {
+        let mut unstated = false;
+        for inner in name.nested() {
+            if let TopoName::Generated { feature, .. } = inner {
+                if pattern_features.contains(feature) {
+                    unstated = true;
+                    unstated_pattern_features.insert(feature.clone());
+                }
+            }
+        }
+        if unstated {
             unstated_pattern_faces += 1;
         }
     }
@@ -1284,6 +1050,7 @@ pub(crate) fn project(
             totals.unresolved
         )));
     }
+    Ok(())
 }
 
 fn timeline_positions(ir: &CadIr) -> (BTreeMap<FeatureId, usize>, Option<usize>) {

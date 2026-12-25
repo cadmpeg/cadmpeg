@@ -176,25 +176,15 @@ fn exact_ordered_fixed_extrude_lanes(
 }
 
 struct ReferenceAwareLaneOwners {
-    /// Nullable slot zero: the start offset.
     profile_offset: Option<u32>,
-    /// Nullable slot two: the first-side distance.
     along_distance: Option<u32>,
-    /// Nullable slot five: the first-side taper.
     taper_angle: Option<u32>,
-    /// First reference of a first-side extent `2` target payload: the
-    /// termination offset.
     side_one_offset: Option<u32>,
     side_two_offset: Option<u32>,
     against_distance: Option<u32>,
     side_two_taper_angle: Option<u32>,
 }
 
-/// Read the seven nullable reference slots after the profile normal of a
-/// one-sided distance or to-face reference-aware Extrude.
-///
-/// The slot run must end at the stored first-side extent value, which
-/// excludes the shape-target form.
 fn reference_aware_lane_owners(
     bytes: &[u8],
     prologue: DesignExtrudePrologue,
@@ -303,9 +293,6 @@ fn linked_source_kind<'a>(
         .map(DesignParameter::source_kind_str)
 }
 
-/// Assign every fixed scalar lane owned by the scope to the prologue slot
-/// that names it. A lane that no slot names, or whose linked parameter has
-/// another source kind, leaves the lanes unassigned.
 fn exact_named_fixed_extrude_lanes(
     bytes: &[u8],
     records: &IndexedRecordOffsets,

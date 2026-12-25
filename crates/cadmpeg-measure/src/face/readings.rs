@@ -28,26 +28,18 @@ pub(super) struct AreaInput<'a, 'b, 'ir> {
     pub(super) region: &'a Region,
     pub(super) shapes: &'a [Option<LoopShape>],
     pub(super) resolved: &'a [Option<&'b ResolvedLoop<'ir>>],
-    /// The length quadrature targets are relative to.
     pub(super) scale: f64,
     pub(super) boundary_model: f64,
     pub(super) placement: &'a dyn Fn(f64) -> f64,
-    /// Optional per-face precomputed span bases.
     pub(super) span_bases: Option<&'a FaceSpanBases>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Verdict {
-    /// The region rule does not rest on the orientation.
     Settled,
-    /// A witness confirms the declared reading.
     Confirmed,
-    /// The declared reading is empty: the complement is the region.
     Conflict,
-    /// No witness decides; the declared reading is reported.
     Unconfirmed,
-    /// A witness contradicts the declared reading; the values that depend
-    /// on the reading are unavailable with both readings as candidates.
     Contradicted,
 }
 

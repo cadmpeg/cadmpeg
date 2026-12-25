@@ -264,7 +264,6 @@ pub(crate) fn project_with_states(
         linked_items::release_parts(&mut ordinals, scope_records, histories);
     }
     let linked_features = features::linked_features(scope_records, &ordinals);
-    // The decode of each document raises the losses of this read.
     let mut stored = features::read(
         scope_records,
         &ordinals,
@@ -1084,14 +1083,7 @@ pub(crate) fn mark_incomplete_scopes(ir: &mut CadIr, losses: &mut Vec<LossNote>)
             .filter(|definition| {
                 definition.id == scope.definition || matches!(definition.storage, Storage::Embedded)
             })
-            .flat_map(|definition| {
-                definition.bodies.iter().chain(
-                    definition
-                        .instance_bodies
-                        .iter()
-                        .flat_map(|entry| &entry.bodies),
-                )
-            })
+            .flat_map(ProductDefinition::listed_bodies)
             .filter(|body| !listed.contains(body))
             .map(BodyId::as_str)
             .collect::<BTreeSet<_>>();
@@ -1188,8 +1180,6 @@ impl<'a> StateTailsIndex<'a> {
         }
     }
 
-    /// The tail of each scope and derive context, keyed by its stream and
-    /// record index. `history_of` gives the ASM history that a scope id binds.
     pub(crate) fn tails<'h: 'a>(
         &self,
         history_of: impl Fn(&str) -> Option<&'h str>,
@@ -1258,7 +1248,6 @@ fn paste_tails<'a>(timelines: &'a [DesignFeatureTimeline], tails: &mut states::T
     }
 }
 
-/// Reports built state-changing features outside the stored-state walk.
 fn unread_scope(
     ir: &CadIr,
     definition: &ProductDefinitionId,
@@ -1706,14 +1695,7 @@ fn span<T>(
                     .collect(),
                 bodies: reached
                     .iter()
-                    .flat_map(|definition| {
-                        definition.bodies.iter().chain(
-                            definition
-                                .instance_bodies
-                                .iter()
-                                .flat_map(|entry| &entry.bodies),
-                        )
-                    })
+                    .flat_map(|definition| definition.listed_bodies())
                     .cloned()
                     .collect(),
             };
@@ -1802,23 +1784,8 @@ fn restrict_group_spans(
         assigned.bodies.clear();
         for record in &ir.model.product_definitions {
             if previous.contains(&record.id) && actual.contains(record.id.as_str()) {
-                assigned.bodies.extend(
-                    record
-                        .bodies
-                        .iter()
-                        .chain(
-                            record
-                                .instance_bodies
-                                .iter()
-                                .flat_map(|entry| &entry.bodies),
-                        )
-                        .cloned(),
-                );
-            } else if (!record.bodies.is_empty()
-                || record
-                    .instance_bodies
-                    .iter()
-                    .any(|entry| !entry.bodies.is_empty()))
+                assigned.bodies.extend(record.listed_bodies().cloned());
+            } else if record.listed_bodies().next().is_some()
                 && held
                     .get(prefix)
                     .is_some_and(|held| held.contains(&record.id))

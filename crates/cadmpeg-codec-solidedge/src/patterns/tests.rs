@@ -88,7 +88,6 @@ fn rectangular(
     }))
 }
 
-/// The count and the pitch of a length run.
 fn length_run(run: &PatternRun<cadmpeg_ir::scalar::Length>) -> (u32, f64) {
     match &run.spacing {
         Spacing::Pitch {
@@ -228,7 +227,6 @@ fn plane_of(result: &DecodeResult) -> ([f64; 3], [f64; 3]) {
     )
 }
 
-/// A mirror can follow only a plane that the navigator lists before it.
 #[test]
 fn a_mirror_names_its_plane_when_the_plane_is_listed_before_it() {
     for (listed, linked) in [([10, 20, 11], true), ([10, 11, 20], false)] {
@@ -315,7 +313,44 @@ fn fast_mirror_decodes_with_an_assumption() {
     assert!(!codes(&result).contains(&"feature.pattern-unread".to_owned()));
 }
 
-/// The older form of a pattern of `kind` with four instances at 30 degrees.
+#[test]
+fn a_folder_seed_stands_for_its_members_and_all_copies_for_their_group() {
+    use crate::features::{Kind, Listed};
+    use crate::psm::{Cluster, SpaceMap, TypeTable};
+    use crate::test_support::{cluster_and_map, type_table};
+    let (bytes, map) = cluster_and_map(&[]);
+    let maps = [(0, SpaceMap::parse(&map).unwrap())];
+    let cluster = Cluster::parse_many(&bytes, &maps).unwrap();
+    let types = TypeTable::parse(&type_table(&["CLSID_JMPart"], &[])).unwrap();
+    let entry = |object, kind| Listed {
+        object,
+        kind,
+        suppressed: Some(false),
+    };
+    let listed = [
+        entry(1, Kind::Function(None)),
+        entry(2, Kind::Function(None)),
+        entry(3, Kind::Group),
+        entry(4, Kind::Folder(Some(vec![1, 2]))),
+        entry(5, Kind::Folder(Some(Vec::new()))),
+        entry(9, Kind::Group),
+    ];
+    let mut prior = super::CopyIndex::new();
+    prior.record(3, "mirror", [31, 32].into());
+    let seeds = super::Seeds {
+        cluster: &cluster,
+        types: &types,
+        listed: &super::ListedIndex::from_listed(&listed),
+        prior,
+    };
+    assert_eq!(seeds.resolve(9, vec![32, 2, 4, 31, 2]).unwrap(), [3, 2, 1]);
+    assert!(seeds.resolve(9, vec![1, 5]).is_err());
+    assert!(seeds
+        .resolve(9, vec![31, 4])
+        .unwrap_err()
+        .contains("not all seeds"));
+}
+
 fn older(kind: u32, class: &str) -> DecodeResult {
     decode(older_pattern_document(
         &PatternSpec {
@@ -353,8 +388,6 @@ fn an_older_group_and_pattern_object_store_a_circular_pattern() {
     assert!(codes(&result).contains(&"feature.legacy-operands-assumed".to_owned()));
 }
 
-/// The features that the second mirror of a two-mirror document repeats, or
-/// `None` when that mirror stays unresolved.
 fn second_mirror_seeds(result: &DecodeResult) -> Option<Vec<PickTarget>> {
     let id = feature_id(SECOND_MIRROR);
     let feature = result
@@ -592,30 +625,28 @@ fn smart_result_group_body(parts: &[u32]) -> Vec<u8> {
     object
 }
 
-fn pattern_profile_for_doc(count: u32, step: f64) -> Vec<crate::test_support::Object> {
-    use crate::test_support::{profile_group, Member2d};
+fn pattern_profile_objects(
+    members: &[crate::test_support::Member2d],
+    ref_ids: &[u32],
+    pattern_kind: u32,
+    count: u32,
+    step: f64,
+) -> Vec<crate::test_support::Object> {
     const PATTERN_GUID: [u8; 16] = [
         0xc0, 0xee, 0x45, 0x01, 0x02, 0x16, 0xce, 0x11, 0xb7, 0xee, 0x08, 0x00, 0x36, 0x01, 0xe5,
         0x3b,
     ];
-    let mut objects = profile_group(
-        100,
-        &XY,
-        1,
-        200,
-        &[
-            Member2d::Constraint,
-            Member2d::Arc([0.020, 0.015, 0.01, 0.0, TAU]),
-        ],
-    );
+    let mut objects = crate::test_support::profile_group(100, &XY, 1, 200, members);
     let mut p2d = vec![0_u8; 20];
-    for word in [0x10_u32, 0x8000_0000, 201] {
-        p2d.extend_from_slice(&word.to_le_bytes());
+    for &id in ref_ids {
+        for word in [0x10_u32, 0x8000_0000, id] {
+            p2d.extend_from_slice(&word.to_le_bytes());
+        }
     }
     p2d.extend_from_slice(&PATTERN_GUID);
     let base = p2d.len();
     p2d.resize(base + 50, 0);
-    p2d[base + 14..base + 18].copy_from_slice(&2_u32.to_le_bytes());
+    p2d[base + 14..base + 18].copy_from_slice(&pattern_kind.to_le_bytes());
     p2d[base + 26..base + 30].copy_from_slice(&count.to_le_bytes());
     p2d[base + 30..base + 34].copy_from_slice(&1_u32.to_le_bytes());
     p2d[base + 34..base + 42].copy_from_slice(&step.to_le_bytes());
@@ -626,6 +657,20 @@ fn pattern_profile_for_doc(count: u32, step: f64) -> Vec<crate::test_support::Ob
         }
     }
     objects
+}
+
+fn pattern_profile_for_doc(count: u32, step: f64) -> Vec<crate::test_support::Object> {
+    use crate::test_support::Member2d;
+    pattern_profile_objects(
+        &[
+            Member2d::Constraint,
+            Member2d::Arc([0.020, 0.015, 0.01, 0.0, TAU]),
+        ],
+        &[201],
+        2,
+        count,
+        step,
+    )
 }
 
 fn dressup_pattern_classes(extra: &str) -> Vec<&str> {

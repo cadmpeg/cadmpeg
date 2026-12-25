@@ -17,9 +17,7 @@ use crate::dialect::{RecordStreamStart, StreamEvidence, TextEvidence};
 
 #[derive(Debug)]
 pub(crate) enum StreamKind {
-    /// An `ASM BinaryFile4`, `ASM BinaryFile8` or `ACIS BinaryFile` SAB.
     Binary(BinaryHeader),
-    /// Text header lines.
     Text,
 }
 

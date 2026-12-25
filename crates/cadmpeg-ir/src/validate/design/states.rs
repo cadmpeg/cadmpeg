@@ -7,10 +7,12 @@
 //! walk down an evaluation's chain of bases, so no state is materialized.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use cadmpeg_core::parallelism::Schedule;
+use cadmpeg_core::CodecError;
 
+use crate::design::edit::{EditError, ExtentIndex};
 use crate::design::evaluation::{CurrentState, Evaluation, StateBase, StateDelta};
 use crate::design::names::NameEntry;
 use crate::design::refs::EntityRef;
@@ -18,7 +20,6 @@ use crate::design::selection::OccurrencePath;
 use crate::document::{CadIr, Topology};
 use crate::ids::{BodyId, ProductDefinitionId};
 use crate::index::FastBuildHasher;
-use crate::topology::EdgeCarrier;
 
 use super::records::PositionKey;
 use super::resolved::{records, Arena};
@@ -56,8 +57,6 @@ pub(super) struct Instance<'a> {
 }
 
 enum Reached<'a> {
-    /// The records of the unproduced bodies and the extent of each current
-    /// state.
     Scope(FastSet<&'a str>, Vec<Arc<Extent<'a>>>),
     Definition(Vec<Instance<'a>>),
 }
@@ -70,8 +69,9 @@ pub(in crate::validate) struct States<'a> {
     extents_by_scope: FastMap<&'a str, Vec<usize>>,
     extent_by_scope_position: FastMap<(&'a str, PositionKey<'a>), usize>,
     pub(super) instances: Vec<Instance<'a>>,
-    /// The records the unproduced bodies of each scope reach.
     unproduced: FastMap<&'a str, FastSet<&'a str>>,
+    /// Why the records that some bodies reach could not be read.
+    refused: Option<EditError>,
 }
 
 pub(super) struct Chain<'s, 'a> {
@@ -127,8 +127,20 @@ impl<'a> States<'a> {
         let mut instances: Vec<Instance<'a>> = Vec::new();
         let mut unproduced: FastMap<&'a str, FastSet<&'a str>> =
             FastMap::with_capacity_and_hasher(ir.design.scopes.len(), FastBuildHasher::default());
-        if has_extents {
-            let reach = Reach::new(&ir.geometry);
+        let mut refused = None;
+        let index = has_extents.then(|| ExtentIndex::new(&ir.geometry));
+        let index = index.transpose().unwrap_or_else(|error| {
+            refused = Some(error);
+            None
+        });
+        if let Some(index) = index {
+            let refusal = OnceLock::new();
+            let reached_from = |bodies: &mut dyn Iterator<Item = &'a BodyId>| {
+                index.ids(bodies).unwrap_or_else(|error| {
+                    refusal.get_or_init(|| error);
+                    Vec::new()
+                })
+            };
             let scopes = &ir.design.scopes;
             let definitions = &ir.model.product_definitions;
             let reached = workers.when(scopes.len() + definitions.len() >= 4).map(
@@ -137,7 +149,9 @@ impl<'a> States<'a> {
                     None => {
                         let scope = &scopes[at];
                         Reached::Scope(
-                            reach.reached_from(&scope.unproduced),
+                            reached_from(&mut scope.unproduced.iter())
+                                .into_iter()
+                                .collect(),
                             scope
                                 .current
                                 .iter()
@@ -145,7 +159,9 @@ impl<'a> States<'a> {
                                     Arc::new(Extent {
                                         scope: scope.definition.as_str(),
                                         state,
-                                        records: reach.reached_from(&state.bodies),
+                                        records: reached_from(&mut state.bodies.iter())
+                                            .into_iter()
+                                            .collect(),
                                     })
                                 })
                                 .collect(),
@@ -157,7 +173,9 @@ impl<'a> States<'a> {
                             .iter()
                             .map(|entry| Instance {
                                 path: &entry.occurrence,
-                                records: reach.reached_from(&entry.bodies).into_iter().collect(),
+                                records: reached_from(&mut entry.bodies.iter())
+                                    .into_iter()
+                                    .collect(),
                             })
                             .collect(),
                     ),
@@ -175,6 +193,7 @@ impl<'a> States<'a> {
                     Reached::Definition(found) => instances.extend(found),
                 }
             }
+            refused = refusal.into_inner();
         }
         let mut extents_by_scope: FastMap<&'a str, Vec<usize>> =
             FastMap::with_capacity_and_hasher(ir.design.scopes.len(), FastBuildHasher::default());
@@ -195,7 +214,19 @@ impl<'a> States<'a> {
             extent_by_scope_position,
             instances,
             unproduced,
+            refused,
         }
+    }
+
+    /// Checks that the records of each current state could be read.
+    ///
+    /// # Errors
+    ///
+    /// Returns the refusal of the reference walk.
+    pub(in crate::validate) fn check_read(&self) -> Result<(), CodecError> {
+        self.refused
+            .as_ref()
+            .map_or(Ok(()), |refused| Err(CodecError::malformed(refused)))
     }
 
     pub(super) fn unproduced_holds(&self, scope: &str, entity: &EntityRef) -> bool {
@@ -461,62 +492,5 @@ impl<'a> States<'a> {
     }
 }
 
-struct Reach<'a> {
-    children: FastMap<&'a str, Vec<&'a str>>,
-}
-
-impl<'a> Reach<'a> {
-    fn new(topology: &'a Topology) -> Self {
-        let cap = topology.regions.len()
-            + topology.shells.len()
-            + topology.faces.len()
-            + topology.loops.len()
-            + topology.coedges.len()
-            + topology.edges.len();
-        let mut children: FastMap<&'a str, Vec<&'a str>> =
-            FastMap::with_capacity_and_hasher(cap, FastBuildHasher::default());
-        let mut add =
-            |parent: &'a str, child: &'a str| children.entry(parent).or_default().push(child);
-        for region in &topology.regions {
-            add(region.body.as_str(), region.id.as_str());
-        }
-        for shell in &topology.shells {
-            add(shell.region.as_str(), shell.id.as_str());
-            for member in &shell.members {
-                add(shell.id.as_str(), member.as_str());
-            }
-        }
-        for face in &topology.faces {
-            add(face.shell.as_str(), face.id.as_str());
-            add(face.id.as_str(), face.surface.as_str());
-        }
-        for record in &topology.loops {
-            add(record.face.as_str(), record.id.as_str());
-        }
-        for coedge in &topology.coedges {
-            add(coedge.owner_loop.as_str(), coedge.id.as_str());
-            add(coedge.id.as_str(), coedge.edge.as_str());
-        }
-        for edge in &topology.edges {
-            if let Some(ends) = &edge.ends {
-                add(edge.id.as_str(), ends.start.as_str());
-                add(edge.id.as_str(), ends.end.as_str());
-            }
-            if let EdgeCarrier::Curve(curve) | EdgeCarrier::Bounded(curve, _) = &edge.carrier {
-                add(edge.id.as_str(), curve.as_str());
-            }
-        }
-        Self { children }
-    }
-
-    fn reached_from(&self, bodies: impl IntoIterator<Item = &'a BodyId>) -> FastSet<&'a str> {
-        let mut found = FastSet::with_hasher(FastBuildHasher::default());
-        let mut stack: Vec<&'a str> = bodies.into_iter().map(BodyId::as_str).collect();
-        while let Some(record) = stack.pop() {
-            if found.insert(record) {
-                stack.extend(self.children.get(record).into_iter().flatten().copied());
-            }
-        }
-        found
-    }
-}
+#[cfg(test)]
+mod tests;

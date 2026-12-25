@@ -355,7 +355,6 @@ pub(crate) enum DesignAssemblyAlignmentForm {
         carriers: DesignAssemblyLegacyOperands,
         solved_frame: DesignAssemblySolvedFrame,
         limits: Option<DesignAssemblyLimits>,
-        /// Preserve omission of the redundant frame field in older native records.
         frames_field_present: bool,
     },
     Frames {
@@ -471,7 +470,6 @@ impl DesignAssemblyAlignment {
         }
     }
 
-    /// Borrow both occurrence paths when every operand uses that qualifier form.
     pub(crate) fn operand_path_refs(&self) -> Option<[&DesignAssemblyOperandPath; 2]> {
         match self.form.as_ref()? {
             DesignAssemblyAlignmentForm::Qualified(operands) => {
@@ -874,7 +872,7 @@ pub(crate) enum DesignAssemblyAxialOperandTarget {
 }
 
 /// Persistent connector identity carried by one axial assembly selector.
-#[derive(Debug, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(try_from = "DesignAssemblyAxialSelectorIdentityWire")]
 pub(crate) struct DesignAssemblyAxialSelectorIdentity {
     /// Axis record named by the operand construction carrier.
@@ -1035,52 +1033,6 @@ struct DesignAssemblyAxialSelectorIdentityWire {
     occurrence_role: DesignRelaxedGuidText,
     /// Byte offset of `occurrence_role`.
     occurrence_role_offset: u64,
-}
-
-#[cfg(test)]
-thread_local! {
-    static ASSEMBLY_AXIAL_SELECTOR_CLONE_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-impl Clone for DesignAssemblyAxialSelectorIdentity {
-    fn clone(&self) -> Self {
-        #[cfg(test)]
-        ASSEMBLY_AXIAL_SELECTOR_CLONE_COUNT.with(|count| count.set(count.get() + 1));
-        Self {
-            axis_record_index: self.axis_record_index,
-            axis_class_tag: self.axis_class_tag.clone(),
-            axis_byte_offset: self.axis_byte_offset,
-            axis_paired_class_tag: self.axis_paired_class_tag.clone(),
-            axis_paired_byte_offset: self.axis_paired_byte_offset,
-            selector_record_index: self.selector_record_index,
-            selector_class_tag: self.selector_class_tag.clone(),
-            selector_byte_offset: self.selector_byte_offset,
-            selector_paired_class_tag: self.selector_paired_class_tag.clone(),
-            selector_paired_byte_offset: self.selector_paired_byte_offset,
-            nested_record_index: self.nested_record_index,
-            nested_record_index_offset: self.nested_record_index_offset,
-            selector_asset_id: self.selector_asset_id.clone(),
-            selector_asset_id_offset: self.selector_asset_id_offset,
-            selector_context_id: self.selector_context_id.clone(),
-            selector_context_id_offset: self.selector_context_id_offset,
-            occurrence_reference: self.occurrence_reference,
-            occurrence_reference_offset: self.occurrence_reference_offset,
-            external_object_reference: self.external_object_reference,
-            external_object_reference_offset: self.external_object_reference_offset,
-            external_segment: self.external_segment,
-            external_segment_offset: self.external_segment_offset,
-            external_asset_id: self.external_asset_id.clone(),
-            external_asset_id_offset: self.external_asset_id_offset,
-            external_link_name: self.external_link_name.clone(),
-            external_link_name_offset: self.external_link_name_offset,
-            external_version: self.external_version.clone(),
-            role_record_index: self.role_record_index,
-            role_class_tag: self.role_class_tag.clone(),
-            role_byte_offset: self.role_byte_offset,
-            occurrence_role: self.occurrence_role.clone(),
-            occurrence_role_offset: self.occurrence_role_offset,
-        }
-    }
 }
 
 #[derive(Serialize)]
@@ -1348,7 +1300,7 @@ pub(crate) struct DesignAssemblyOperandPathLink {
 pub(crate) const TYPED_OCCURRENCE_PATH_TYPE_GUID: &str = "96CBEA21-17E0-4BCB-BA77-04EA87B47934";
 
 /// Counted occurrence path qualifying one assembly operand construction.
-#[derive(Debug, PartialEq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(try_from = "DesignAssemblyOperandPathWire")]
 pub(crate) struct DesignAssemblyOperandPath {
     link: DesignAssemblyOperandPathLink,
@@ -1367,29 +1319,6 @@ pub(crate) struct DesignAssemblyOperandPath {
     /// The u32 word after each u32 value 2 that closes an identity pair of a
     /// typed path record, and its byte offset.
     identity_pair_words: Vec<Located<u32>>,
-}
-
-#[cfg(test)]
-thread_local! {
-    pub(super) static ASSEMBLY_OPERAND_PATH_CLONE_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-impl Clone for DesignAssemblyOperandPath {
-    fn clone(&self) -> Self {
-        #[cfg(test)]
-        ASSEMBLY_OPERAND_PATH_CLONE_COUNT.with(|count| count.set(count.get() + 1));
-        Self {
-            link: self.link.clone(),
-            record_index: self.record_index,
-            class_tag: self.class_tag.clone(),
-            type_guid: self.type_guid.clone(),
-            byte_offset: self.byte_offset,
-            occurrence_guids: self.occurrence_guids.clone(),
-            identity_guids: self.identity_guids.clone(),
-            occurrence_lists: self.occurrence_lists.clone(),
-            identity_pair_words: self.identity_pair_words.clone(),
-        }
-    }
 }
 
 struct PathGuidValues<'a, T>(&'a [Located<T>]);
@@ -1537,8 +1466,6 @@ impl DesignAssemblyOperandPath {
             identity_guids,
         )
     }
-    /// A path whose record `type_guid` admitted it, or `None` for a path
-    /// admitted by its class tag.
     pub(crate) fn try_new_typed(
         link: DesignAssemblyOperandPathLink,
         record_index: u32,
@@ -1626,7 +1553,6 @@ impl DesignAssemblyOperandPath {
     pub(crate) fn class_tag(&self) -> &DesignClassTag {
         &self.class_tag
     }
-    /// Whether the path record's type, not its class tag, admitted it.
     pub(crate) fn admitted_by_type(&self) -> bool {
         self.type_guid.is_some()
     }
@@ -1664,9 +1590,6 @@ impl DesignAssemblyOperandPath {
     pub(crate) fn identity_pair_words(&self) -> &[Located<u32>] {
         &self.identity_pair_words
     }
-    /// This path with the word after the u32 value 2 of each identity pair,
-    /// in source order. Only a typed path stores the words, each 0 or 1, at
-    /// most one per identity pair.
     pub(crate) fn with_identity_pair_words(
         mut self,
         words: Vec<Located<u32>>,
@@ -1689,8 +1612,6 @@ impl DesignAssemblyOperandPath {
         self.identity_pair_words = words;
         Ok(self)
     }
-    /// This path with the ordered occurrence lists after its identity GUIDs.
-    /// A continued path keeps each record's lists before the next record's lists.
     pub(crate) fn with_occurrence_lists(
         mut self,
         lists: Vec<Vec<Located<DesignOccurrenceKey>>>,
@@ -1713,8 +1634,6 @@ impl DesignAssemblyOperandPath {
         self.occurrence_lists = lists;
         Ok(self)
     }
-    /// This path continued by a further path record of its own form: two
-    /// class-330 records, or two records admitted by the typed path type.
     pub(crate) fn try_append(self, continuation: Self) -> Option<Self> {
         if self.is_root() || continuation.is_root() {
             return None;

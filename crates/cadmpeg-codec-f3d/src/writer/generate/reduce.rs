@@ -20,6 +20,7 @@
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::rc::Rc;
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
@@ -33,18 +34,19 @@ use cadmpeg_ir::codec::write::{
 use cadmpeg_ir::design::container::{Container, Rollback};
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::design::refs::Member;
-use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::document::{CadIr, Topology};
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::eval::edge_range::closure;
+use cadmpeg_ir::geometry::carrier_use::reach_named_carriers;
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
-use cadmpeg_ir::ids::{EdgeId, Identity, IdentityKeyTail, PointId, ShellId, VertexId};
+use cadmpeg_ir::ids::{BodyId, EdgeId, Identity, IdentityKeyTail, PointId, ShellId, VertexId};
 use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::schema::rewrite::typed::RewriteIdentities;
 use cadmpeg_ir::schema::EntityKind;
+use cadmpeg_ir::topology::body_reach::{BodyIndex, ReachedIds, UsedRecord};
 use cadmpeg_ir::topology::shell_components::{Join, ShellArenas};
 use cadmpeg_ir::topology::{
     BodyKind, Color, EdgeCarrier, EdgeEnds, FaceLoops, LoopBoundary, Point, ShellMember, Vertex,
@@ -202,14 +204,9 @@ impl DroppedRecords {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Stage {
-    /// The B-rep stream.
     Brep,
-    /// The Design, configuration and appearance streams.
     Design,
-    /// The records of the root definition's design scope, with the ASM
-    /// history of its timeline items.
     NeutralDesign,
-    /// A failure that must not trigger a reduction of the document.
     Terminal,
 }
 
@@ -316,23 +313,17 @@ impl Failure {
 
 #[derive(Clone)]
 enum SketchShapes<'a> {
-    /// No shape is omitted yet.
     Undecided,
-    /// The shapes are omitted, because the design holds their curves in the
-    /// items of the sketches with the native records `sketches`.
     Omitted {
-        /// The reduction before the omission.
         before: Box<Reduction<'a>>,
         sketches: BTreeSet<String>,
     },
-    /// The shapes are written as bodies.
     Written,
 }
 
 #[derive(Clone)]
 pub(super) struct Reduction<'a> {
     ir: Cow<'a, CadIr>,
-    /// The encode session.
     ctx: &'a DecodeContext<'a>,
     token: NativeToken,
     losses: Vec<LossNote>,
@@ -340,28 +331,16 @@ pub(super) struct Reduction<'a> {
     native: NativeDispositions,
     design_dropped: bool,
     neutral_dropped: bool,
-    /// Whether each trimmed curve is restated on the curve it trims
-    /// ([`Self::lower_trims`]).
     trims_lowered: bool,
     /// The keys of the dropped records that other records name: no written
     /// record names them (W1).
     dropped: DroppedRecords,
-    /// The form of the features whose states the writer cannot write.
     missing_states: MissingStateForm,
-    /// The parts of the design scope's form dropped after a failure.
     fallback: super::design::Fallback,
-    /// The faces omitted from each opened body, charged at [`Self::finish`]
-    /// for the bodies still written.
     opened: BTreeMap<String, Vec<String>>,
-    /// The open edges written over one of two arcs of their curve that join
-    /// their vertices, charged at [`Self::finish`] for the edges still written.
     assumed_arcs: Vec<(EdgeId, LossNote)>,
-    /// The reduction before the first held state, which the writer takes
-    /// again where it no longer writes the held items.
     unheld: Option<Box<Reduction<'a>>>,
     sketch_shapes: SketchShapes<'a>,
-    /// The native parameter records removed for the neutral Design stream to
-    /// regenerate, each with the neutral parameter it projects to.
     regenerated_parameters: Vec<(String, Option<ParameterId>)>,
 }
 
@@ -1349,7 +1328,8 @@ impl<'a> Reduction<'a> {
         let unreachable = retain_bodies(self.ctx, self.ir.to_mut(), &kept)?;
         let geometry = &mut self.ir.to_mut().geometry;
         split_shells(geometry, &left_out.opened_shells);
-        let kinds = super::preconditions::derived_body_kinds(geometry);
+        // A whole face closes no body that lost a face.
+        let kinds = super::preconditions::derived_body_kinds(geometry, |_| true);
         for (body, kind) in geometry.bodies.iter_mut().zip(kinds) {
             if left_out.opened_bodies.contains(&body.id) {
                 body.kind = kind;
@@ -1894,42 +1874,41 @@ impl<'a> Reduction<'a> {
         stage: Stage,
         writes_alone: &impl Fn(&CadIr, Stage) -> bool,
     ) -> Result<bool, CodecError> {
-        let bodies = self
-            .ir
-            .geometry
+        let geometry = &self.ir.geometry;
+        let bodies = geometry
             .bodies
             .iter()
-            .map(|body| body.id.as_str().to_owned())
+            .map(|body| body.id.clone())
             .collect::<Vec<_>>();
         if bodies.is_empty() {
             return Ok(false);
         }
-        let reach = Reach::new(self.ctx, &self.ir.geometry)?;
-        let writes = |group: &[String]| {
+        let index = BodyIndex::new(geometry);
+        // Bisect: a group that writes clears its bodies; a failing group is
+        // halved until each failing body stands alone. Each half is cut from
+        // the records of its group, so a small group costs little.
+        let mut unwritable = Vec::new();
+        let mut pending = vec![(bodies.as_slice(), None::<Rc<CadIr>>)];
+        while let Some((group, whole)) = pending.pop() {
+            let records = whole.as_deref().map_or(geometry, |whole| &whole.geometry);
+            let used = used_by(self.ctx, &index, records, group)?;
             let mut alone = CadIr::empty();
             alone.tolerances = self.ir.tolerances;
-            alone.geometry = reach.subset(
-                &self.ir.geometry,
-                &reach.from(group.iter().map(String::as_str)),
-            );
-            writes_alone(&alone, stage)
-        };
-        let mut unwritable = Vec::new();
-        let mut pending = vec![bodies.as_slice()];
-        while let Some(group) = pending.pop() {
-            if writes(group) {
+            alone.geometry = records.subset(|id| used.contains(id));
+            if writes_alone(&alone, stage) {
                 continue;
             }
             if let [body] = group {
-                unwritable.push(body.clone());
+                unwritable.push(body.to_string());
                 continue;
             }
+            let whole = Some(Rc::new(alone));
             let (first, second) = group.split_at(group.len() / 2);
-            pending.push(second);
-            pending.push(first);
+            pending.push((second, whole.clone()));
+            pending.push((first, whole));
         }
         if unwritable.is_empty() {
-            let kept = bodies.iter().map(String::as_str).collect();
+            let kept = bodies.iter().map(BodyId::as_str).collect();
             let removed = self.retain(&kept, reason)?;
             return Ok(!removed.is_empty());
         }
@@ -1939,7 +1918,7 @@ impl<'a> Reduction<'a> {
             .collect::<HashSet<_>>();
         let kept = bodies
             .iter()
-            .map(String::as_str)
+            .map(BodyId::as_str)
             .filter(|body| !unwritable_set.contains(body))
             .collect();
         self.retain_reporting_bodies(&kept, &unwritable, reason)?;
@@ -2078,9 +2057,6 @@ impl<'a> Reduction<'a> {
     }
 }
 
-/// The start of `edge`'s curve, where the curve closes over the edge's range
-/// (or its closed traversal) within `allowance`, or why it has none. A
-/// resource refusal of the evaluation is the outer error.
 fn closed_curve_start(
     edge: &cadmpeg_ir::topology::Edge,
     curves: &HashMap<&str, &cadmpeg_ir::geometry::Curve>,
@@ -2116,7 +2092,7 @@ fn closed_curve_start(
     Ok(Ok(first))
 }
 
-fn omit_vertex_free_edge(geometry: &mut cadmpeg_ir::document::Topology, edge: &EdgeId) -> bool {
+fn omit_vertex_free_edge(geometry: &mut Topology, edge: &EdgeId) -> bool {
     let coedges = geometry
         .coedges
         .iter()
@@ -2233,25 +2209,11 @@ fn unwritable_faces(ir: &CadIr) -> BTreeMap<String, Vec<(String, String)>> {
         .iter()
         .map(|row| (row.id.as_str(), row))
         .collect::<HashMap<_, _>>();
-    let region_bodies = geometry
-        .regions
-        .iter()
-        .map(|region| (region.id.as_str(), region.body.as_str()))
-        .collect::<HashMap<_, _>>();
-    let shell_bodies = geometry
-        .shells
-        .iter()
-        .filter_map(|shell| {
-            Some((
-                shell.id.as_str(),
-                *region_bodies.get(shell.region.as_str())?,
-            ))
-        })
-        .collect::<HashMap<_, _>>();
+    let owners = geometry.body_owners();
     let mut written = HashSet::new();
     let mut unwritable = BTreeMap::<String, Vec<(String, String)>>::new();
     for face in &geometry.faces {
-        let Some(&body) = shell_bodies.get(face.shell.as_str()) else {
+        let Some(body) = owners.of_face(face) else {
             continue;
         };
         let carrier = if surfaces.contains(face.surface.as_str()) {
@@ -2270,11 +2232,11 @@ fn unwritable_faces(ir: &CadIr) -> BTreeMap<String, Vec<(String, String)>> {
         };
         match carrier {
             Some(carrier) => unwritable
-                .entry(body.to_owned())
+                .entry(body.to_string())
                 .or_default()
                 .push((face.id.to_string(), carrier)),
             None => {
-                written.insert(body);
+                written.insert(body.as_str());
             }
         }
     }
@@ -2313,15 +2275,11 @@ fn stored_sketch_shapes(ir: &CadIr, fallback: &super::design::Fallback) -> Vec<(
         .iter()
         .filter_map(|edge| Some((&edge.id, *sources.get(edge.curve()?)?)))
         .collect::<HashMap<_, _>>();
-    let regions = geometry
-        .regions
-        .iter()
-        .map(|region| (&region.id, &region.body))
-        .collect::<HashMap<_, _>>();
+    let owners = geometry.body_owners();
     let mut read = HashMap::<_, BTreeSet<Option<&str>>>::new();
     for shell in &geometry.shells {
-        if let Some(body) = regions.get(&shell.region) {
-            read.entry(*body)
+        if let Some(body) = owners.of_shell(&shell.id) {
+            read.entry(body)
                 .or_default()
                 .extend(shell.wire_edges().map(|edge| sources.get(edge).copied()));
         }
@@ -2337,7 +2295,7 @@ fn stored_sketch_shapes(ir: &CadIr, fallback: &super::design::Fallback) -> Vec<(
         .collect()
 }
 
-fn split_shells(geometry: &mut cadmpeg_ir::document::Topology, shells: &BTreeSet<ShellId>) {
+fn split_shells(geometry: &mut Topology, shells: &BTreeSet<ShellId>) {
     let mut used = geometry
         .shells
         .iter()
@@ -2532,11 +2490,22 @@ fn procedural_reductions(ir: &CadIr) -> Vec<ProceduralReduction> {
     reductions
 }
 
-struct Reach {
-    adjacency: HashMap<String, Vec<String>>,
-    every: BTreeSet<String>,
-    /// Each record's arena (in [`for_each_geometry_arena`] order) and row.
-    rows: HashMap<String, (usize, usize)>,
+/// The identities of `bodies` and of every record of `geometry` that they
+/// use, with what the carriers of these are built from.
+fn used_by<'a: 'g, 'g>(
+    ctx: &DecodeContext<'_>,
+    index: &BodyIndex<'a>,
+    geometry: &'g Topology,
+    bodies: impl IntoIterator<Item = &'a BodyId>,
+) -> Result<ReachedIds<'g>, CodecError> {
+    let mut used = ReachedIds::default();
+    for body in bodies {
+        index.walk(UsedRecord::Body(body), |record| {
+            used.insert(record.as_str())
+        });
+    }
+    reach_named_carriers(ctx, geometry, &mut used)?;
+    Ok(used)
 }
 
 macro_rules! for_each_geometry_arena {
@@ -2560,7 +2529,7 @@ macro_rules! for_each_geometry_arena {
     };
 }
 
-pub(super) fn geometry_records_by_arena(geometry: &cadmpeg_ir::document::Topology) -> Vec<String> {
+pub(super) fn geometry_records_by_arena(geometry: &Topology) -> Vec<String> {
     let mut arenas = Vec::new();
     macro_rules! list {
         ($($field:ident),*) => {$(
@@ -2583,10 +2552,7 @@ pub(super) fn geometry_records_by_arena(geometry: &cadmpeg_ir::document::Topolog
     arenas
 }
 
-pub(super) fn geometry_records_outside(
-    geometry: &cadmpeg_ir::document::Topology,
-    kept: &cadmpeg_ir::document::Topology,
-) -> Vec<String> {
+pub(super) fn geometry_records_outside(geometry: &Topology, kept: &Topology) -> Vec<String> {
     let mut arenas = Vec::new();
     macro_rules! list {
         ($($field:ident),*) => {$(
@@ -2614,7 +2580,7 @@ pub(super) fn geometry_records_outside(
     arenas
 }
 
-fn unranged_open_edges(geometry: &cadmpeg_ir::document::Topology) -> Option<LossNote> {
+fn unranged_open_edges(geometry: &Topology) -> Option<LossNote> {
     let edges = geometry
         .edges
         .iter()
@@ -2641,105 +2607,7 @@ fn unranged_open_edges(geometry: &cadmpeg_ir::document::Topology) -> Option<Loss
     ))
 }
 
-impl Reach {
-    fn new(
-        ctx: &DecodeContext<'_>,
-        geometry: &cadmpeg_ir::document::Topology,
-    ) -> Result<Self, CodecError> {
-        let mut adjacency = HashMap::<String, Vec<String>>::new();
-        let mut every = BTreeSet::new();
-        let mut rows = HashMap::new();
-        let mut arena_ordinal = 0usize;
-        macro_rules! forward {
-            ($($field:ident),*) => {$(
-                for (row_ordinal, row) in geometry.$field.iter().enumerate() {
-                    let owner = row.id.as_str();
-                    every.insert(owner.to_owned());
-                    rows.insert(owner.to_owned(), (arena_ordinal, row_ordinal));
-                    row.visit_identity_references(ctx, &mut |target| {
-                        if target != owner {
-                            adjacency.entry(owner.to_owned()).or_default().push(target.to_owned());
-                        }
-                        Ok(())
-                    })?;
-                }
-                arena_ordinal += 1;
-            )*};
-        }
-        for_each_geometry_arena!(forward);
-        macro_rules! owned {
-            ($($field:ident => $owner:ident),*) => {$(
-                for row in &geometry.$field {
-                    adjacency
-                        .entry(row.$owner.as_str().to_owned())
-                        .or_default()
-                        .push(row.id.as_str().to_owned());
-                }
-            )*};
-        }
-        owned!(regions => body, shells => region, faces => shell, loops => face, coedges => owner_loop);
-        Ok(Self {
-            adjacency,
-            every,
-            rows,
-        })
-    }
-
-    fn from<'b>(&self, bodies: impl IntoIterator<Item = &'b str>) -> HashSet<String> {
-        let mut reachable = bodies
-            .into_iter()
-            .map(str::to_owned)
-            .collect::<HashSet<_>>();
-        let mut pending = reachable.iter().cloned().collect::<Vec<_>>();
-        while let Some(id) = pending.pop() {
-            for adjacent in self.adjacency.get(&id).into_iter().flatten() {
-                if reachable.insert(adjacent.clone()) {
-                    pending.push(adjacent.clone());
-                }
-            }
-        }
-        reachable
-    }
-
-    fn subset(
-        &self,
-        geometry: &cadmpeg_ir::document::Topology,
-        reachable: &HashSet<String>,
-    ) -> cadmpeg_ir::document::Topology {
-        let mut selected = Vec::<Vec<usize>>::new();
-        for id in reachable {
-            if let Some(&(arena, row)) = self.rows.get(id) {
-                if selected.len() <= arena {
-                    selected.resize_with(arena + 1, Vec::new);
-                }
-                selected[arena].push(row);
-            }
-        }
-        for rows in &mut selected {
-            rows.sort_unstable();
-        }
-        let mut subset = cadmpeg_ir::document::Topology::default();
-        let mut arena = 0usize;
-        macro_rules! copy {
-            ($($field:ident),*) => {$(
-                subset.$field = selected
-                    .get(arena)
-                    .into_iter()
-                    .flatten()
-                    .map(|&row| geometry.$field[row].clone())
-                    .collect();
-                arena += 1;
-            )*};
-        }
-        for_each_geometry_arena!(copy);
-        subset
-    }
-}
-
-fn clear_carrier_metadata(
-    geometry: &mut cadmpeg_ir::document::Topology,
-    keeps_use_curve: impl Fn(&str) -> bool,
-) {
+fn clear_carrier_metadata(geometry: &mut Topology, keeps_use_curve: impl Fn(&str) -> bool) {
     for surface in &mut geometry.surfaces {
         surface.source_object = None;
     }
@@ -2784,24 +2652,28 @@ fn retain_bodies(
     ir: &mut CadIr,
     kept: &BTreeSet<&str>,
 ) -> Result<BTreeSet<String>, CodecError> {
-    let reach = Reach::new(ctx, &ir.geometry)?;
-    let reachable = reach.from(kept.iter().copied());
-    let removed = reach
-        .every
-        .iter()
-        .filter(|id| !reachable.contains(*id))
-        .cloned()
-        .collect::<BTreeSet<_>>();
-    if removed.is_empty() {
-        return Ok(removed);
-    }
-    let geometry = &mut ir.geometry;
-    macro_rules! retain {
+    let geometry = &ir.geometry;
+    let bodies = geometry.bodies.iter().map(|body| &body.id);
+    let used = used_by(
+        ctx,
+        &BodyIndex::new(geometry),
+        geometry,
+        bodies.filter(|body| kept.contains(body.as_str())),
+    )?;
+    let mut removed = BTreeSet::new();
+    macro_rules! remove {
         ($($field:ident),*) => {$(
-            geometry.$field.retain(|row| reachable.contains(row.id.as_str()));
+            for row in &geometry.$field {
+                if !used.contains(row.id.as_str()) {
+                    removed.insert(row.id.as_str().to_owned());
+                }
+            }
         )*};
     }
-    for_each_geometry_arena!(retain);
+    for_each_geometry_arena!(remove);
+    if !removed.is_empty() {
+        ir.geometry.cut_to(|id| !removed.contains(id));
+    }
     Ok(removed)
 }
 

@@ -81,7 +81,6 @@ fn a_full_turn_with_a_read_payload_spaces_its_instances_by_the_turn_over_the_cou
     );
 }
 
-/// The z component of the stated axis direction and the flip steps of the axis.
 fn axis_sense(stated: &Stated) -> (Option<f64>, usize) {
     let FeatureOperation::Pattern(pattern) = &stated.operation else {
         panic!("expected a pattern")
@@ -189,8 +188,6 @@ fn a_negative_total_angle_flips_a_selected_axis() {
     }
 }
 
-/// A circular pattern whose stored axis an entity of `kind` supplies, in an axis
-/// record of `length` bytes.
 fn about_axis(
     kind: u32,
     length: u32,
@@ -216,8 +213,8 @@ fn about_axis(
 
 /// The stored displacement runs along the own direction of the entity that
 /// supplies the axis, and a positive angle turns counterclockwise about it, in a
-/// 221-byte record of each entity kind and in a 220-byte record. Another record
-/// form keeps the assumption (DR-338). The stated axis stays.
+/// 221-byte record of each entity kind, in a 220-byte record, and in a typed
+/// 395-byte record. Another record form keeps the assumption (DR-338). The stated axis stays.
 #[test]
 fn the_sense_of_travel_is_assumed_for_an_open_record_form() {
     let code = F3dLossCode::FeatureCircularPatternControlsAssumed;
@@ -230,10 +227,13 @@ fn the_sense_of_travel_is_assumed_for_an_open_record_form() {
         (10, 221, true),
         (11, 221, true),
         (7, 220, true),
+        (7, 395, true),
+        (9, 395, true),
         (6, 195, false),
         (7, 195, false),
         (7, 215, false),
         (7, 241, false),
+        (7, 495, false),
     ] {
         let one_sided = about_axis(kind, length, 3, 90.0, Some((false, vec![])));
         assert_eq!(
@@ -248,7 +248,6 @@ fn the_sense_of_travel_is_assumed_for_an_open_record_form() {
     }
 }
 
-/// The assumption is charged where the reversed sense places other instances.
 #[test]
 fn the_assumed_sense_of_travel_is_charged_where_it_decides_a_placement() {
     for (count, degrees, payload, charged) in [
@@ -278,9 +277,6 @@ fn the_assumed_sense_of_travel_is_charged_where_it_decides_a_placement() {
     }
 }
 
-/// A pattern about the stored line through (10, 0, 0) mm along Z, which an
-/// entity of `kind` supplies, and the role of its axis input. `surface` is the
-/// face that the selection operand resolves to.
 fn axis_input(
     kind: u32,
     surface: Option<cadmpeg_ir::geometry::InlineSurface>,
@@ -324,10 +320,6 @@ fn axis(stated: &Stated) -> &Construction<kinds::Axis> {
     &layout.axis
 }
 
-/// Entity kinds 6, 9 and 11 supply their own axis, kind 7 is an axis, and kinds
-/// 8 and 10 are lines. A
-/// selection that names no entity of the design is a native pick of its record
-/// under a loss, beside the stored line.
 #[test]
 fn a_stored_axis_line_names_its_selection() {
     for (kind, relation) in [
@@ -347,8 +339,6 @@ fn a_stored_axis_line_names_its_selection() {
     }
 }
 
-/// The picked cylinder is stated where its axis is the stored line, and unread
-/// where it is another line.
 #[test]
 fn a_face_with_another_axis_is_not_the_axis_selection() {
     use cadmpeg_ir::geometry::{analytic::CylinderSurface, InlineSurface};
@@ -379,8 +369,6 @@ fn a_face_with_another_axis_is_not_the_axis_selection() {
     }
 }
 
-/// The scope of a work axis through (`x`, 0, 0) cm whose direction has the Z
-/// component `z`.
 fn work_axis(x: f64, z: f64) -> DesignParameterScope {
     use crate::bytes::reference_fields::ReadField;
     use crate::records::feature::work_axes::{DesignWorkAxisCandidate, DesignWorkAxisConstruction};
@@ -399,7 +387,6 @@ fn work_axis(x: f64, z: f64) -> DesignParameterScope {
     scope
 }
 
-/// A sketch in `frame`.
 fn sketch_in(id: cadmpeg_ir::design::ids::SketchId, frame: FrameValue) -> Sketch {
     Sketch {
         id,
@@ -418,16 +405,10 @@ fn sketch_in(id: cadmpeg_ir::design::ids::SketchId, frame: FrameValue) -> Sketch
     }
 }
 
-/// The pick of the axis of a pattern about the line along Z through `x` cm,
-/// whose selection operand names `identity` and `curve`, with one origin, one
-/// work axis and one sketch circle in the design. The axis of the last two is
-/// the line through `own.0` cm whose direction has the Z component `own.1`.
 fn named_axis(x: f64, z: f64, identity: u64, curve: Option<u64>, own: (f64, f64)) -> Stated {
     named_axis_over(1.5, (x, z), (identity, curve), own, None)
 }
 
-/// `named_axis` over `angle` radians. `line` is the sketch line in the XZ plane
-/// from its start to its end, which replaces the circle.
 fn named_axis_over(
     angle: f64,
     (x, z): (f64, f64),
@@ -514,8 +495,6 @@ fn an_axis_selection_picks_the_origin_axis_the_work_axis_or_the_sketch_curve() {
         PickTarget::SketchEntity(SketchEntityId::mint("synthetic:test:sketch-entity#axis").unwrap())
     };
     let work = || datum(&scope_at(DesignFeatureKind::WorkAxis, 459));
-    // The own axis of the work axis and of the circle lies along the stored
-    // line, against it, and beside it.
     let (along, against, beside) = ((1.0, 1.0), (1.0, -1.0), (2.0, 1.0));
     for ((x, z), (identity, curve), own, target, reversed) in [
         ((0.0, 2.0), (42, None), along, origin(), Some(false)),
@@ -543,14 +522,10 @@ fn an_axis_selection_picks_the_origin_axis_the_work_axis_or_the_sketch_curve() {
         assert!(!stated.native("layout"));
         assert!(stated.complete());
     }
-    // Identity 41 is the origin Y axis, which is not the stored line, and no
-    // record of the design has identity 700.
     assert!(named_axis(0.0, 2.0, 41, None, along).lost("the selection of the axis"));
     assert!(named_axis(1.0, 1.0, 700, None, along).native("layout"));
 }
 
-/// A work axis or a sketch curve beside the stored line is charged over a full
-/// turn too, where the sense decides no placement.
 #[test]
 fn an_axis_selection_beside_the_stored_line_is_charged_over_a_full_turn() {
     for selection in [(458, None), (494, Some(120))] {
@@ -568,7 +543,6 @@ fn an_axis_selection_beside_the_stored_line_is_charged_over_a_full_turn() {
     }
 }
 
-/// A sketch line gives its own direction from its start to its end.
 #[test]
 fn a_sketch_line_gives_the_axis_from_its_start_to_its_end() {
     let (low, high) = (Point2::new(10.0, 0.0), Point2::new(10.0, 20.0));
@@ -579,8 +553,6 @@ fn a_sketch_line_gives_the_axis_from_its_start_to_its_end() {
     }
 }
 
-/// A picked face whose axis lies within the linear tolerance of the design from
-/// the stored line gives the axis.
 #[test]
 fn a_face_axis_within_the_linear_tolerance_is_the_axis_selection() {
     use cadmpeg_ir::geometry::{analytic::CylinderSurface, InlineSurface};

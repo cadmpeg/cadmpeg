@@ -244,8 +244,6 @@ fn append_generated_variable_blend_interp_value(bytes: &mut Vec<u8>) {
 enum FirstRadiusLaw {
     TwoEnds,
     Interp,
-    /// `edge_offset` with no leading sub-discriminator: two law-domain
-    /// parameters and one offset length.
     EdgeOffset,
 }
 

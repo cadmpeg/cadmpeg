@@ -29,7 +29,7 @@ use std::collections::{HashMap, HashSet};
 
 use crate::framed_string::text_at;
 use cadmpeg_core::decode::View;
-use cadmpeg_core::text::NonBlankString;
+use cadmpeg_core::text::{NamedCount, NonBlankString};
 use cadmpeg_ir::design::dimension::{ParameterRef, RefTarget};
 use cadmpeg_ir::design::edit::{cache_value, evaluate, Value};
 use cadmpeg_ir::design::expr::{
@@ -51,15 +51,13 @@ use self::line::{Line, Parsed, Segment};
 use self::stored::Stored;
 use crate::container::{configuration_index, ContainerScan};
 use crate::equation;
-use crate::loss::{NamedCount, SldprtLossCode};
+use crate::loss::SldprtLossCode;
 use crate::records::FeatureHistory;
 
 const MANAGER: &[u8] = b"\xff\xff\x01\x00\x0a\x00moRelMgr_c";
 const RELATION: &[u8] = b"\xff\xff\x01\x00\x0c\x00moRelation_c";
 const SIDE: &[u8] = b"\xff\xff\x01\x00\x13\x00moRelEquationSide_c";
-/// The tag of a counted UTF-16LE string.
 const STRING: &[u8] = &crate::framed_string::MARKER;
-/// The bytes between a relation's text and its first equation side.
 const AFTER_TEXT: usize = 6;
 const REPEAT: u16 = 0x8000;
 const SIDE_AFTER_RELATION: u16 = 2;
@@ -84,9 +82,7 @@ struct Relation {
 
 #[derive(Debug, PartialEq)]
 enum Walk {
-    /// The relations, in stored order.
     Lines(Vec<Relation>),
-    /// The list stops before its stated count.
     Stopped,
 }
 
@@ -213,7 +209,6 @@ fn after_text(payload: &[u8], end: usize) -> Option<(usize, u8)> {
     (bytes[3..] == [0, 0, 0]).then_some((end + AFTER_TEXT, bytes[1]))
 }
 
-/// The slot of the active configuration's stream: its `SourceIndex`.
 pub(super) fn active_slot(
     histories: &[FeatureHistory],
     source: Option<&SourceMeta>,
@@ -664,7 +659,6 @@ fn evaluated_globals(lines: &[LineResult]) -> HashMap<String, f64> {
         .collect()
 }
 
-/// Whether two stored numbers are one, within a relative 1e-9.
 fn same_number(left: f64, right: f64) -> bool {
     (left - right).abs() <= STORED_RELATIVE * left.abs().max(right.abs())
 }
@@ -945,10 +939,7 @@ fn reference(parameter: &DesignParameter) -> ParameterRef {
 enum Test {
     Agrees,
     Disagrees,
-    /// The parameter or a parameter the tree reads has no cache.
     Untested,
-    /// A parameter the tree reads has a cache other than the value the
-    /// manager stores beside its name.
     Unconfirmed,
 }
 
@@ -1001,8 +992,6 @@ fn evaluated(
     evaluate(tree, &mut value_of).ok()
 }
 
-/// Whether the manager's stored `value` (metres, radians, or a count) is the
-/// cache of `parameter`, within a relative 1e-9.
 fn stores(parameter: &DesignParameter, value: f64) -> bool {
     let Some(Value::Number {
         value: cache,

@@ -73,7 +73,6 @@ struct PartGroup {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct MirrorGroup {
-    /// The part before the first created part.
     previous: u32,
     pub(crate) plane: u32,
     pub(crate) seeds: Vec<u32>,

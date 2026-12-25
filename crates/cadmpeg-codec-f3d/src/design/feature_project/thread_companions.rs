@@ -6,8 +6,6 @@ use cadmpeg_core::CodecError;
 
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 
-/// Insert the thread companion of each Hole directly after the Hole. The
-/// positions of `ordinals` and of the timeline items `items` after it move on.
 pub(super) fn insert_positions<'a>(
     stream: &'a str,
     scopes_by_record: &HashMap<u32, &DesignParameterScope>,

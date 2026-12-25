@@ -1111,22 +1111,22 @@
           "tag": "ff_ff_1f_00_03"
         },
         "sldprt:file:block#1198": {
-          "offset": 1198,
+          "offset": 0,
           "stream": "Contents/Features",
           "tag": "unknown"
         },
         "sldprt:file:block#12": {
-          "offset": 12,
+          "offset": 0,
           "stream": "Contents/Config-0-Partition",
           "tag": "parasolid"
         },
         "sldprt:file:block#386": {
-          "offset": 386,
+          "offset": 0,
           "stream": "swXmlContents/KeyWords",
           "tag": "unknown"
         },
         "sldprt:file:block#511": {
-          "offset": 511,
+          "offset": 0,
           "stream": "Contents/Config-0-ResolvedFeatures",
           "tag": "parasolid"
         },

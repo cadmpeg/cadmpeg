@@ -26,9 +26,10 @@ mod sketch;
 use std::collections::{BTreeMap, BTreeSet};
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
-use cadmpeg_core::decode::{u64_from_index, DecodeContext, DecodeDepth};
+use cadmpeg_core::decode::{u64_from_index, ArenaClass, DecodeContext, DecodeDepth};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::AnnotationBuilder;
+use cadmpeg_ir::codec_id;
 use cadmpeg_ir::design::construction::{kinds, Construction, ConstructionInput, FrameValue};
 use cadmpeg_ir::design::container::{Container, OrderedKind, Rollback};
 use cadmpeg_ir::design::dimension::{Dimension, ParameterRef, RefTarget};
@@ -50,6 +51,7 @@ use cadmpeg_ir::design::options::{NativeOptions, SymmetricMeasure};
 use cadmpeg_ir::design::parameter::{
     DesignParameter, ParameterDefinition, ParameterOwner, ParameterValue,
 };
+use cadmpeg_ir::design::projection::project_layer;
 use cadmpeg_ir::design::refs::{EntityRef, Member, Position};
 use cadmpeg_ir::design::regions::linear_form::LinearForm;
 use cadmpeg_ir::design::scope::{DesignScope, OccurrenceDesign};
@@ -65,15 +67,11 @@ use cadmpeg_ir::units::UnitVector3;
 use cadmpeg_ir::Exactness;
 use serde_json::{Map, Value};
 
+use crate::document::{is_list, list};
 use crate::loss::SolidcraftLossCode;
 use constraints::DimensionParameter;
 use expr::{Kind, Scope};
 use sketch::{Frame, V3};
-
-#[derive(Debug, Default)]
-pub(crate) struct Outcome {
-    pub(crate) losses: Vec<LossNote>,
-}
 
 fn malformed(error: impl std::fmt::Display) -> CodecError {
     CodecError::malformed(format_args!("solidcraft history record: {error}"))
@@ -81,19 +79,19 @@ fn malformed(error: impl std::fmt::Display) -> CodecError {
 
 #[derive(Default)]
 struct Tally {
+    /// Feature records without an id that reads.
+    nameless: usize,
     native: BTreeMap<String, usize>,
     unresolved: usize,
     curves: usize,
     planes: usize,
     native_constraints: usize,
     dropped_constraints: usize,
-    /// The native records with fields that no option states.
     omitted: Vec<Omitted>,
 }
 
 #[derive(Debug)]
 struct Omitted {
-    /// The record, as the loss names it.
     owner: String,
     fields: Vec<String>,
 }
@@ -102,7 +100,6 @@ struct SketchUse {
     frame: Frame,
     points: Vec<Option<sketch::SketchPoint>>,
     body: Value,
-    /// The ids of the curves that are neutral entities.
     entities: BTreeSet<String>,
 }
 
@@ -114,25 +111,35 @@ struct Walk<'w, 'c> {
     tally: Tally,
     sketches: BTreeMap<u64, SketchUse>,
     planes: BTreeMap<u64, Frame>,
-    /// The feature that owns each model parameter, by parameter name.
     owners: BTreeMap<String, u64>,
-    /// The parameters of dimensions without a design parameter, with their
-    /// sketch features.
     dimension_parameters: Vec<(u64, DimensionParameter)>,
-    /// The features in timeline order, with their record ids and components.
     features: Vec<(u64, u64, Feature)>,
-    /// Extrude face-name flags, by source feature id.
     faces: BTreeMap<u64, names::ExtrudeFace>,
-    /// Timeline index of each feature id, in document order.
     order: BTreeMap<u64, usize>,
-    /// The feature that creates each source body name.
-    bodies: BTreeMap<String, u64>,
-    /// Count parameters stored as integers.
+    /// The names of the bodies that the features so far make.
+    bodies: bind::BodyNames,
     integers: BTreeSet<String>,
-    /// The replay class of each decoded feature.
     replays: BTreeMap<u64, crate::seed_replay::SeedReplay>,
 }
 
+/// What decoding the product structure and the feature history gave.
+#[derive(Default)]
+pub(crate) struct History {
+    /// The annotations of the feature history.
+    pub(crate) annotations: AnnotationBuilder,
+    /// The classes of the content that no neutral record states, beside that
+    /// of the joints.
+    pub(crate) unread: BTreeSet<ArenaClass>,
+    /// Whether the `assembly` section holds content that no neutral record
+    /// states.
+    pub(crate) unread_joints: bool,
+}
+
+/// Decodes the product structure of `document` into `ir` and, at design depth,
+/// its feature history. The history is one part: where it does not decode, the
+/// product structure and the model stand. `outputs` maps a feature id to the
+/// bodies of the final state that it made, and `components` a component id to
+/// the bodies it owns.
 pub(crate) fn decode(
     ctx: &DecodeContext<'_>,
     document: &Map<String, Value>,
@@ -140,67 +147,109 @@ pub(crate) fn decode(
     outputs: &BTreeMap<u64, Vec<BodyId>>,
     components: &BTreeMap<u64, Vec<BodyId>>,
     ir: &mut CadIr,
-    annotations: &mut AnnotationBuilder,
-) -> Result<Outcome, CodecError> {
-    let mut outcome = Outcome::default();
+    losses: &mut Vec<LossNote>,
+) -> Result<History, CodecError> {
     let migrated = crate::migrate::upgrade(version, document);
     let document = migrated.as_ref().unwrap_or(document);
-    let Some(features) = document.get("features").and_then(Value::as_array) else {
-        return Ok(outcome);
-    };
-    ctx.charge_entities(u64_from_index(features.len()), "solidcraft feature history")?;
-    let params = document
-        .get("params")
-        .and_then(Value::as_array)
-        .map_or(&[][..], Vec::as_slice);
-    let designs = ctx.depth() >= DecodeDepth::Design;
-    let scope = Scope::of(params);
-    let integers = bind::integer_names(&scope, features);
-    let bodies = bind::body_creators(features);
-    let mut walk = Walk {
-        ctx,
-        scope,
-        ir,
-        tally: Tally::default(),
-        sketches: BTreeMap::new(),
-        planes: BTreeMap::new(),
-        owners: BTreeMap::new(),
-        dimension_parameters: Vec::new(),
-        features: Vec::new(),
-        faces: BTreeMap::new(),
-        order: BTreeMap::new(),
-        bodies,
-        integers,
-        replays: BTreeMap::new(),
-        annotations,
-    };
-    if !designs {
-        let assembled = walk.assembly(document, components)?;
-        outcome.losses.extend(assembled.losses);
-        return Ok(outcome);
-    }
-    let mut seen = BTreeSet::new();
-    for record in features {
-        let Some(feature_id) = record.get("id").and_then(Value::as_u64) else {
-            continue;
-        };
-        if !seen.insert(feature_id) {
-            return Err(malformed(format_args!(
-                "two features have the id {feature_id}"
-            )));
+    let mut history = History::default();
+    let features = list(document, "features");
+    let params = list(document, "params");
+    for (names, class) in [
+        (["features", "params"], ArenaClass::Design),
+        (["components", "occurrences"], ArenaClass::Model),
+    ] {
+        if !names.iter().all(|name| is_list(document, name)) {
+            history.unread.insert(class);
         }
-        walk.feature(feature_id, record)?;
     }
-    let mut assembled = walk.assembly(document, components)?;
-    outcome.losses.append(&mut assembled.losses);
-    walk.design(params, outputs, components, assembled)?;
-    outcome.losses.extend(walk.tally.losses());
-    Ok(outcome)
+    ctx.charge_entities(u64_from_index(features.len()), "solidcraft feature history")?;
+    let mut assembled = assembly::Assembly { ctx, ir }.decode(document, components)?;
+    losses.append(&mut assembled.losses);
+    history.unread_joints = assembled.unread_joints;
+    if assembled.unread_occurrences {
+        history.unread.insert(ArenaClass::Model);
+    }
+    if ctx.depth() < DecodeDepth::Design {
+        history.unread_joints |= !assembled.joints.is_empty();
+        if !(features.is_empty() && params.is_empty()) {
+            history.unread.insert(ArenaClass::Design);
+        }
+        return Ok(history);
+    }
+    let unread_joints = !assembled.joints.is_empty();
+    let projected = project_layer(ctx, &codec_id!("solidcraft"), ir, losses, |ir, losses| {
+        let mut annotations = AnnotationBuilder::new();
+        let scope = Scope::of(params);
+        let integers = bind::integer_names(&scope, features);
+        let mut walk = Walk {
+            ctx,
+            scope,
+            ir,
+            tally: Tally::default(),
+            sketches: BTreeMap::new(),
+            planes: BTreeMap::new(),
+            owners: BTreeMap::new(),
+            dimension_parameters: Vec::new(),
+            features: Vec::new(),
+            faces: BTreeMap::new(),
+            order: BTreeMap::new(),
+            bodies: bind::BodyNames::default(),
+            integers,
+            replays: BTreeMap::new(),
+            annotations: &mut annotations,
+        };
+        let mut seen = BTreeSet::new();
+        for record in features {
+            let Some(feature_id) = record.get("id").and_then(Value::as_u64) else {
+                walk.tally.nameless += 1;
+                walk.bodies.read(record);
+                continue;
+            };
+            if !seen.insert(feature_id) {
+                return Err(malformed(format_args!(
+                    "two features have the id {feature_id}"
+                )));
+            }
+            walk.feature(feature_id, record)?;
+            walk.bodies.read(record);
+        }
+        walk.design(params, outputs, components, assembled)?;
+        losses.extend(walk.tally.losses());
+        let unread = walk.tally.unread();
+        Ok((annotations, unread))
+    })?;
+    let unread = match projected {
+        Some((annotations, unread)) => {
+            history.annotations = annotations;
+            unread
+        }
+        None => {
+            history.unread_joints |= unread_joints;
+            true
+        }
+    };
+    if unread {
+        history.unread.insert(ArenaClass::Design);
+    }
+    Ok(history)
 }
 
 impl Tally {
+    /// Whether the document holds history content that no record of the design
+    /// states.
+    fn unread(&self) -> bool {
+        self.nameless + self.omitted.len() + self.curves + self.dropped_constraints + self.planes
+            > 0
+    }
+
     fn losses(&self) -> Vec<LossNote> {
         let mut losses = Vec::new();
+        if self.nameless > 0 {
+            losses.push(SolidcraftLossCode::HistoryUndecoded.note(format!(
+                "{} feature records have no id that reads and stay in the retained document",
+                self.nameless
+            )));
+        }
         if !self.native.is_empty() {
             let total: usize = self.native.values().sum();
             losses.push(SolidcraftLossCode::HistoryUndecoded.note(format!(
@@ -475,8 +524,6 @@ impl Walk<'_, '_> {
         let mut loci = constraints::Loci::new(key);
         let mut typed = BTreeSet::new();
         let mut roles: BTreeMap<u64, Vec<EntityRole<Planar>>> = BTreeMap::new();
-        // The points that place each infinite line. The line has no ends, so
-        // they hold no role on it.
         let mut placing = Vec::new();
         for (index, curve) in (0_u64..).zip(curves) {
             let entity = curve
@@ -531,7 +578,6 @@ impl Walk<'_, '_> {
         for &(_, point) in &placing {
             *placed_lines.entry(point).or_insert(0_usize) += 1;
         }
-        // A point of two infinite lines holds them together.
         let only_placing: BTreeSet<u64> = placed_lines
             .iter()
             .filter(|&(point, lines)| {
@@ -1029,7 +1075,7 @@ fn extrude(
     record: &Value,
     scope: &Scope,
     sketches: &BTreeMap<u64, SketchUse>,
-    bodies: &BTreeMap<String, u64>,
+    bodies: &bind::BodyNames,
 ) -> Option<FeatureOperation> {
     let sketch = record.get("sketch")?.as_u64()?;
     if record.get("thin").is_some_and(|thin| !thin.is_null()) || !sketches.contains_key(&sketch) {
@@ -1164,10 +1210,6 @@ fn extrude(
     })))
 }
 
-/// The draft of an extrude, and the options of it that have no neutral form.
-/// A stored taper that is positive widens the profile, and a neutral one
-/// narrows it. The second side takes the first taper where it states none. A
-/// taper of zero is no draft.
 fn extrude_draft(
     extent: &Value,
     scope: &Scope,
@@ -1215,10 +1257,6 @@ fn extrude_draft(
     ))
 }
 
-/// The start of an extrude: its profile plane, or that plane at its start
-/// offset. A From Object start, or an offset that does not resolve, has no
-/// neutral start. The stored offset is along the sketch normal, and the neutral
-/// one along the extrude, so a reversed extrude turns its sign round.
 fn start(record: &Value, scope: &Scope, reversed: bool) -> Option<ExtrudeOrigin> {
     let extent = record.get("extent")?;
     if extent.get("from").is_some_and(|from| !from.is_null()) {
@@ -1290,7 +1328,7 @@ fn revolve(
     record: &Value,
     scope: &Scope,
     sketches: &BTreeMap<u64, SketchUse>,
-    bodies: &BTreeMap<String, u64>,
+    bodies: &bind::BodyNames,
 ) -> Option<FeatureOperation> {
     let sketch = record.get("sketch")?.as_u64()?;
     let SketchUse {
@@ -1404,7 +1442,7 @@ fn primitive(
     kind: &str,
     record: &Value,
     scope: &Scope,
-    bodies: &BTreeMap<String, u64>,
+    bodies: &bind::BodyNames,
 ) -> Option<FeatureOperation> {
     let length = |key: &str| {
         scope

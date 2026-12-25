@@ -160,7 +160,6 @@ fn cycles_and_extra_roots_are_reported() {
     );
 }
 
-/// A cycle that no root reaches does not vanish beside a good root.
 #[test]
 fn a_cycle_beside_a_root_is_reported() {
     let (ir, losses) = expand(&structure(vec![
@@ -248,9 +247,6 @@ fn assert_given_up(loss: &LossNote, head: usize, dropped: std::ops::Range<usize>
     assert_eq!(listed, occurrence_ids(dropped));
 }
 
-/// A child occurrence that closes a cycle is left out as a cycle even when the
-/// walk reaches it at the limit; the next child the walk would place is the
-/// occurrence at which decoding stops.
 #[test]
 fn a_cycle_closing_child_at_the_limit_is_not_the_stopped_occurrence() {
     let (ir, losses) = expand_within(

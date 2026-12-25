@@ -492,7 +492,6 @@ mod tests {
     use cadmpeg_core::decode::DecodeContext;
     use cadmpeg_core::CodecError;
 
-    /// Two packed names, a code page of 1252, and two integer properties.
     fn packed_summary_section() -> Vec<u8> {
         let mut bytes = vec![0; 4];
         bytes.extend_from_slice(&4_u32.to_le_bytes());
@@ -600,12 +599,31 @@ mod tests {
     #[test]
     fn property_set_rejects_duplicate_ids_and_trailing_bytes() {
         let mut duplicate = fixture();
-        duplicate[60..64].copy_from_slice(&1_u32.to_le_bytes());
-        with_parse(&duplicate, |result| assert!(result.is_err()));
+        // Directory entry 1's property id sits at bytes 64..68 (entry 0 occupies 56..64).
+        duplicate[64..68].copy_from_slice(&1_u32.to_le_bytes());
+        with_parse(&duplicate, |result| {
+            assert!(
+                matches!(
+                    &result,
+                    Err(CodecError::Malformed(detail))
+                        if detail.contains("duplicates property id 1")
+                ),
+                "{result:?}"
+            );
+        });
 
         let mut trailing = fixture();
         trailing.push(1);
-        with_parse(&trailing, |result| assert!(result.is_err()));
+        with_parse(&trailing, |result| {
+            assert!(
+                matches!(
+                    &result,
+                    Err(CodecError::Malformed(detail))
+                        if detail.contains("section padding is nonzero")
+                ),
+                "{result:?}"
+            );
+        });
     }
 
     #[test]

@@ -116,7 +116,6 @@ const SHORT_BLOCK_PAIR_AT: usize = 82;
 
 const SHORT_BLOCK_VERSION_AT: usize = 94;
 
-/// The bytes that precede the block's leading u32, u16 and pointer in such a file.
 const SHORT_BLOCK_SKIP: usize = 54;
 
 const NAMED_VERTEX_LEAD: usize = 6;
@@ -280,6 +279,7 @@ use super::feature::{
     before_named_string, class_name_at, is_handle_block_version, FIRST_BLOCK_CONTAINER_VERSION,
 };
 use super::feature::{feature, isclass, isver, objat, ver_or, FFFEFF, M12345, TWO_HANDLE_RUN, UCS};
+use super::frame::{frame, frame_end};
 use super::refs::refblock;
 use crate::layout::block_definition_identity as block_identity;
 use crate::layout::box_plane_value_tail as value_tail;
@@ -573,8 +573,6 @@ fn plain_spline_tail(r: &Reader<'_>) -> Res<bool> {
 }
 
 const FIT_LIST_TRAILERS: [usize; 8] = [8, 6, 10, 12, 14, 16, 18, 20];
-/// The zero bytes after a sketch's record list whose last record is a
-/// curve-type-1 spline with the fixed tail.
 const PLAIN_LIST_TRAILERS: [usize; 2] = [18, 20];
 const PLANE_3D_LIST_TRAILERS: [usize; 4] = [24, 20, 14, 12];
 /// The zero bytes after a sketch's record list whose last record is a spline
@@ -766,7 +764,6 @@ const BARE_STYLE_LEAD: usize = 70;
 /// The zero bytes after that i32 `-1`.
 const BARE_STYLE_TAIL: usize = 36;
 
-/// The bytes of the closing words (u16, u32, u32) of a spline with no control points, all zero.
 const EMPTY_SPLINE_CLOSE: usize = 10;
 /// The zero bytes before a spline's closing words when those words are not zero.
 const EMPTY_SPLINE_CLOSE_LEAD: usize = 4;
@@ -1317,7 +1314,6 @@ fn record(r: &mut Reader<'_>) -> Res<V> {
 }
 
 const THREE_D_LIST_TRAILERS: [usize; 2] = [30, 32];
-/// The bytes from a 3D sketch record's u16 `a` to its identifier.
 const THREE_D_RECORD_BODY: usize = 72;
 const THREE_D_RECORD_TAIL: usize = 66;
 const THREE_D_EXTENSION: usize = 24;
@@ -2284,11 +2280,6 @@ fn region_tail(reader: &mut Reader<'_>) -> Res<V> {
 const RELATION_WORDS_REACH: usize = 160;
 const RELATION_WORD_BYTES: usize = 8;
 
-/// The end of a sketch that a relation's dimension (`moRelDimension_c`) holds: after its regions,
-/// zero bytes and the dimension's words (a nonzero u32, eight zero bytes and four u32, which a
-/// region's two u32 can take in part) stand before the two or three i32 `-12345` of the
-/// dimension's handle, with no tail marker, compressed body or object. The sketch ends at the reader's
-/// position.
 fn relation_sketch_end(reader: &Reader<'_>) -> Option<usize> {
     if !reader
         .open
@@ -2971,7 +2962,6 @@ fn handle_chains(r: &mut Reader<'_>, n: u32) -> Res<()> {
     Ok(())
 }
 
-/// `chains`: chains, each followed by a u16; returns the last u16.
 fn chains(r: &mut Reader<'_>) -> Res<u32> {
     loop {
         if let Some(gap) = empty_chain_entries(r) {
@@ -3047,13 +3037,10 @@ fn offset_chain_at(r: &Reader<'_>, q: usize) -> Res<bool> {
     Ok(r.eq(values + 56, &[2, 0]) && isclass(r, values + 58, &["sgPGMProfileData_c"])?)
 }
 
-/// `blob`: a compressed body; returns its decompressed bytes.
 pub(crate) fn blob(r: &mut Reader<'_>) -> Res<V> {
     located_blob(r).map(|(_, data)| data)
 }
 
-/// A compressed body: where its u32 `B` starts, which is where its nested
-/// stream starts, and its decompressed bytes.
 fn located_blob(r: &mut Reader<'_>) -> Res<(usize, V)> {
     r.expect_bytes(&[0], "blob u8 0")?;
     let a = r.u32()?;
@@ -3495,7 +3482,6 @@ const CURVE_BODY_VERSION_AT: usize = 40;
 /// The offset of that block's f64 `1`.
 const CURVE_BODY_SCALE_AT: usize = 64;
 const CURVE_BODY_FLAG_AT: usize = 72;
-/// The offset of the compressed body.
 const CURVE_BODY_AT: usize = 73;
 
 /// Where a curve reference's handle block with its compressed body starts after zero bytes at
@@ -3522,8 +3508,6 @@ fn curve_body_block_at(r: &Reader<'_>, at: usize) -> Option<usize> {
 const CURVE_EDGE_TAIL_ZEROS: usize = 6;
 /// The zero bytes after the version of a face handle block with two i32 -12345.
 const FACE_TWO_RUN_ZEROS: usize = 8;
-/// The bytes from that block's run to the face's box: the run, u32 `0`, the version and those zero
-/// bytes.
 const FACE_TWO_RUN_BOX_LEAD: usize = 24;
 /// The bytes from the box to the next object: four f64, u32 `0`, two u32 and
 /// u16 `0`.
@@ -4308,16 +4292,7 @@ pub(crate) fn sketchextref(reader: &mut Reader<'_>) -> Res<V> {
             ]));
         }
         reader.expect_bytes(&[1, 0, 0, 0], "silhouette u32 1")?;
-        let fl = reader.u8()?;
-        if fl > 1 {
-            return Err(bad("silhouette flag"));
-        }
-        for _ in 0..if fl != 0 { 12 } else { 3 } {
-            reader.f64()?;
-        }
-        if reader.f64()? != 1.0 {
-            return Err(bad("silhouette scale"));
-        }
+        frame(reader, "silhouette frame")?;
         reader.expect_bytes(&[0], "silhouette u8 0")?;
         let kind = cseh_tail(reader, true)?;
         return Ok(V::List(vec![V::from(entry), V::List(first), kind]));
@@ -5016,7 +4991,6 @@ fn in_context_cylinder_at(r: &Reader<'_>, at: usize) -> Option<(usize, usize)> {
 
 /// The most zero bytes between an in-context body's context component and its u32 `1`.
 const IN_CONTEXT_BODY_LEAD: usize = 32;
-/// How far the next object can stand after an in-context body's compressed body.
 const IN_CONTEXT_TAIL_REACH: usize = 64;
 
 const ENTITY_NAME_LEAD: usize = 6;
@@ -5510,14 +5484,7 @@ fn bend_lines(r: &mut Reader<'_>) -> Res<V> {
         ]));
     }
     r.expect_bytes(&[1], "bend frame u8 1")?;
-    let full = r.u8()?;
-    if full > 1 {
-        return Err(bad("bend frame flag"));
-    }
-    let frame = f64s(r, if full != 0 { 12 } else { 3 })?;
-    if r.f64()? != 1.0 {
-        return Err(bad("bend frame scale"));
-    }
+    let frame = V::List(frame(r, "bend frame")?);
     r.expect_zeros(3, "bend frame zero bytes")?;
     let flag = r.u8()?;
     if flag > 1 {
@@ -5624,13 +5591,11 @@ pub(crate) fn compskent(r: &mut Reader<'_>) -> Res<V> {
     let id = r.u32()?;
     let stamp = r.u32()?;
     let handle = r.ptr(None)?;
-    match (handle.class(), handle.value()) {
-        (Some("sgPointHandle"), _) => r.note_sketch_point(id),
-        (Some("sgLineHandle"), Some(slot)) => {
-            if let Some(slot) = slot.as_int().and_then(|slot| u16::try_from(slot).ok()) {
-                r.note_sketch_line(id, slot);
-            }
-        }
+    let slot = handle.value().and_then(V::as_int);
+    let slot = slot.and_then(|slot| u16::try_from(slot).ok());
+    match (handle.class(), slot) {
+        (Some("sgPointHandle"), slot) => r.note_sketch_point(id, slot),
+        (Some("sgLineHandle"), Some(slot)) => r.note_sketch_line(id, slot),
         _ => {}
     }
     if r.st.sk.handle_units() {
@@ -6083,8 +6048,6 @@ pub(crate) fn offsetdim(r: &mut Reader<'_>) -> Res<V> {
     Ok(V::from(res?))
 }
 
-/// `suObList`, `suObArray`, `bentRefArr`, `moHemEdgeChain_c`,
-/// `cptsSplineList_c`, `modifSplineList_c` (`oblist`).
 pub(crate) fn oblist(r: &mut Reader<'_>) -> Res<V> {
     let mut n = u32::from(r.u16()?);
     if n == 0xffff {
@@ -6236,14 +6199,7 @@ pub(crate) fn comprefplane(r: &mut Reader<'_>) -> Res<V> {
         }
         let bx = f64s(r, 4)?;
         let pn = f64s(r, 6)?;
-        let fl = r.u8()?;
-        if fl > 1 {
-            return Err(bad("box plane flag"));
-        }
-        f64s(r, if fl != 0 { 12 } else { 3 })?;
-        if r.f64()? != 1.0 {
-            return Err(bad("box plane scale"));
-        }
+        frame(r, "box plane")?;
         if r.st.sk.end_direction() && r.zeros(r.p, END_DIRECTION_PLANE_TAIL) {
             // An end specification's direction plane: its zero bytes, then the end
             // specification's own bytes.
@@ -6386,20 +6342,7 @@ pub(crate) fn comprefplane(r: &mut Reader<'_>) -> Res<V> {
         } else {
             r.expect_zeros(12, "mirror plane face form zero bytes")?;
         }
-        for _ in 0..4 {
-            r.f64()?;
-        }
-        let pn = f64s(r, 6)?;
-        let fl = r.u8()?;
-        if fl > 1 {
-            return Err(bad("mirror plane flag"));
-        }
-        for _ in 0..if fl != 0 { 12 } else { 3 } {
-            r.f64()?;
-        }
-        if r.f64()? != 1.0 {
-            return Err(bad("mirror plane scale"));
-        }
+        let pn = box_plane(r)?;
         r.expect_zeros(21, "mirror plane 21 zero")?;
         if let Some(k) =
             (1..=MIRROR_PLANE_PAD).find(|&k| r.st.mate && r.zeros(r.p, k) && objat(r, r.p + k))
@@ -6446,7 +6389,7 @@ pub(crate) fn comprefplane(r: &mut Reader<'_>) -> Res<V> {
             ("tail", t),
         ]));
     }
-    if referenced_frame_at(r, r.p)? {
+    if referenced_frame_at(r, r.p) {
         let plane = r.ptr(None)?;
         r.u32()?;
         planeframe(r, false)?;
@@ -6495,19 +6438,7 @@ pub(crate) fn comprefplane(r: &mut Reader<'_>) -> Res<V> {
                 ("name", V::Str(name)),
             ]));
         }
-        for _ in 0..10 {
-            r.f64()?;
-        }
-        let fl = r.u8()?;
-        if fl > 1 {
-            return Err(bad(format!("plane flag at +{}", r.p)));
-        }
-        for _ in 0..if fl != 0 { 12 } else { 3 } {
-            r.f64()?;
-        }
-        if r.f64()? != 1.0 {
-            return Err(bad(format!("plane scale at +{}", r.p)));
-        }
+        box_plane(r)?;
         if r.zeros(r.p, CONTEXT_PLANE_SHORT_TAIL) && objat(r, r.p + CONTEXT_PLANE_SHORT_TAIL) {
             // The context plane ends with zero bytes before the next object.
             r.skip(CONTEXT_PLANE_SHORT_TAIL);
@@ -6548,18 +6479,10 @@ const PLANE_BOX_LEADS: [usize; 2] = [54, 52];
 pub(crate) fn box_plane(r: &mut Reader<'_>) -> Res<V> {
     f64s(r, 4)?;
     let pn = f64s(r, 6)?;
-    let fl = r.u8()?;
-    if fl > 1 {
-        return Err(bad("box plane flag"));
-    }
-    f64s(r, if fl != 0 { 12 } else { 3 })?;
-    if r.f64()? != 1.0 {
-        return Err(bad("box plane scale"));
-    }
+    frame(r, "box plane")?;
     Ok(pn)
 }
 
-/// The vector of `frame`, a point and a unit vector.
 pub(crate) fn frame_vector(frame: &V) -> Option<[f64; 3]> {
     let V::List(values) = frame else {
         return None;
@@ -6594,7 +6517,6 @@ pub(crate) fn line_after_handle(r: &Reader<'_>) -> Option<([f64; 3], usize)> {
 
 /// The bytes of a line's range (two f64), point and direction.
 const LINE_RANGE_AND_FRAME: usize = 64;
-/// The largest departure of a line direction's squared length from `1`.
 const EPS_UNIT_LINE: f64 = 1.0e-9;
 
 /// Where a box-form plane starts when its handle block holds three values in
@@ -6629,8 +6551,7 @@ pub(crate) fn context_plane_box_lead(r: &Reader<'_>) -> Option<usize> {
 }
 
 pub(crate) fn box_plane_at(r: &Reader<'_>, at: usize) -> Res<bool> {
-    let flag = at + PLANE_BOX_FRAME;
-    if flag >= r.len() || r.byte(flag)? > 1 {
+    if frame_end(r, at + PLANE_BOX_FRAME).is_none() {
         return Ok(false);
     }
     for i in 0..4 {
@@ -6639,8 +6560,7 @@ pub(crate) fn box_plane_at(r: &Reader<'_>, at: usize) -> Res<bool> {
             return Ok(false);
         }
     }
-    let scale = flag + 1 + 8 * if r.byte(flag)? != 0 { 12 } else { 3 };
-    Ok(r.eq(scale, &1.0_f64.to_le_bytes()))
+    Ok(true)
 }
 const MATE_TAIL_GAP: usize = 16;
 const MATE_TAIL_STRINGS: [u8; 8] = [0xff, 0xfe, 0xff, 0, 0xff, 0xfe, 0xff, 0];
@@ -6649,7 +6569,6 @@ const MIRROR_PLANE_WORD_MAX: u32 = 2;
 const MIRROR_PLANE_PAD: usize = 8;
 /// A box-form plane's tail of a byte, nine f64 and a byte.
 const PLANE_BOX_VALUES_TAIL: usize = 74;
-/// The largest u32 before a box plane tail's single f64.
 const PLANE_TAIL_WORD_MAX: u32 = 8;
 /// The most zero bytes between that f64 and the next object.
 const PLANE_TAIL_ZEROS: usize = 64;
@@ -6736,24 +6655,16 @@ fn context_frame_tail_end(r: &Reader<'_>, at: usize) -> Option<usize> {
     {
         return None;
     }
-    let flag = r.byte(flag_at).ok()?;
-    if flag > 1 {
-        return None;
-    }
-    let scale = flag_at + 1 + 8 * if flag == 1 { 12 } else { 3 };
-    if r.pf64(scale).ok()? != 1.0 {
-        return None;
-    }
-    let words = if r.eq(scale + 8, &[0, 1, 0]) {
+    let first = frame_end(r, flag_at)?;
+    let words = if r.eq(first, &SECOND_FRAME_LEAD) {
         // A second frame, then a zero byte.
-        let flag = r.byte(scale + 8 + 3).ok().filter(|&flag| flag <= 1)?;
-        let second = scale + 8 + 4 + 8 * if flag == 1 { 12 } else { 3 };
-        if r.pf64(second).ok()? != 1.0 || !r.zeros(second + 8, 1) {
+        let second = frame_end(r, first + SECOND_FRAME_LEAD.len())?;
+        if !r.zeros(second, 1) {
             return None;
         }
-        second + 8 + 1
-    } else if r.zeros(scale + 8, 3) {
-        scale + 8 + 3
+        second + 1
+    } else if r.zeros(first, 3) {
+        first + 3
     } else {
         return None;
     };
@@ -6826,39 +6737,14 @@ fn plane_value_tail_at(r: &Reader<'_>, at: usize) -> bool {
 
 const SECOND_FRAME_LEAD: [u8; 3] = [0, 1, 0];
 
-/// Whether a second frame starts at `at`: `00 01 00`, a flag byte and its
-/// f64 values, then f64 `1`.
-fn second_frame_at(r: &Reader<'_>, at: usize) -> Res<bool> {
-    let flag = at + SECOND_FRAME_LEAD.len();
-    if !r.eq(at, &SECOND_FRAME_LEAD) || flag >= r.len() || r.byte(flag)? > 1 {
-        return Ok(false);
-    }
-    let scale = flag + 1 + 8 * if r.byte(flag)? != 0 { 12 } else { 3 };
-    Ok(r.eq(scale, &1.0_f64.to_le_bytes()))
+/// Whether a second frame starts at `at`: `00 01 00` and a flagged frame.
+fn second_frame_at(r: &Reader<'_>, at: usize) -> bool {
+    r.eq(at, &SECOND_FRAME_LEAD) && frame_end(r, at + SECOND_FRAME_LEAD.len()).is_some()
 }
 
-/// Whether a back-reference to a plane, a u32 and a plane frame (a flag byte,
-/// twelve or three f64 and f64 `1`) start at `at`.
-fn referenced_frame_at(r: &Reader<'_>, at: usize) -> Res<bool> {
-    let w = r.pu16(at)?;
-    let flag = at + 6;
-    if w == 0 || w & 0x8000 != 0 || flag >= r.len() || r.byte(flag)? > 1 {
-        return Ok(false);
-    }
-    let scale = flag + 1 + 8 * if r.byte(flag)? != 0 { 12 } else { 3 };
-    Ok(r.eq(scale, &1.0_f64.to_le_bytes()))
-}
-
-/// Whether a plane frame (a flag byte `0` or `1`, three or twelve f64 and f64 `1`) starts at `at`.
-fn frame_scale_at(r: &Reader<'_>, at: usize) -> bool {
-    let Ok(flag) = r.byte(at) else {
-        return false;
-    };
-    flag <= 1
-        && r.eq(
-            at + 1 + 8 * if flag != 0 { 12 } else { 3 },
-            &1.0_f64.to_le_bytes(),
-        )
+/// Whether a back-reference to a plane, a u32 and a flagged frame start at `at`.
+fn referenced_frame_at(r: &Reader<'_>, at: usize) -> bool {
+    r.pu16(at).is_ok_and(|w| w != 0 && w & 0x8000 == 0) && frame_end(r, at + 6).is_some()
 }
 
 pub(crate) fn planeframe(r: &mut Reader<'_>, short: bool) -> Res<V> {
@@ -6868,22 +6754,12 @@ pub(crate) fn planeframe(r: &mut Reader<'_>, short: bool) -> Res<V> {
         // A transform head (u32 `1` and words), the component transforms and the face geometry.
         return super::feature::component_transform::component_transforms(r);
     }
-    if r.eq(r.p, &[1, 0]) && !frame_scale_at(r, r.p) && frame_scale_at(r, r.p + 2) {
+    if r.eq(r.p, &[1, 0]) && frame_end(r, r.p).is_none() && frame_end(r, r.p + 2).is_some() {
         // u16 `1` before the flag byte, as the second frame writes it.
         r.skip(2);
     }
-    let fl = r.u8()?;
-    if fl > 1 {
-        return Err(bad(format!("plane flag at +{}", r.p)));
-    }
-    for _ in 0..if fl != 0 { 12 } else { 3 } {
-        r.f64()?;
-    }
-    let scale = r.f64()?;
-    if scale != 1.0 {
-        return Err(bad(format!("plane scale at {}", r.p)));
-    }
-    if second_frame_at(r, r.p)? {
+    frame(r, "plane frame")?;
+    if second_frame_at(r, r.p) {
         r.skip(SECOND_FRAME_LEAD.len());
         return planeframe(r, short);
     }
@@ -7097,7 +6973,7 @@ pub(crate) fn chain(r: &mut Reader<'_>) -> Res<V> {
     for _ in 0..h {
         r.ptr(None)?;
     }
-    r.u32()?;
+    let contour = r.u32()?;
     let pairs = r.u32()?;
     if pairs > CHAIN_PAIRS {
         return Err(bad(format!("chain pair count at +{}", r.p)));
@@ -7111,7 +6987,11 @@ pub(crate) fn chain(r: &mut Reader<'_>) -> Res<V> {
         return Err(bad(format!("chain flag at +{}", r.p)));
     }
     let list = ids.iter().copied().map(V::from).collect();
-    r.sketch_chains.push((r.p, ids));
+    r.sketch_chains.push(crate::carchive::reader::SketchChain {
+        end: r.p,
+        contour,
+        curves: ids,
+    });
     Ok(V::List(list))
 }
 
@@ -7658,7 +7538,6 @@ fn hops_at(r: &Reader<'_>, at: usize) -> Res<bool> {
     Ok(n <= CONTOUR_HOP_LIMIT && (n == 0 || objat(r, at + 2)))
 }
 
-/// Bytes of a handle object: its class tag, u16 slot, i32 and u32.
 const HANDLE_OBJECT_BYTES: usize = 12;
 
 const CONTOUR_HOP_LIMIT: u16 = 64;
@@ -8301,8 +8180,10 @@ pub(crate) fn compprofile(r: &mut Reader<'_>) -> Res<V> {
         && r.eq(r.p + 4, &COMP_PROFILE_CHOOSER_HEAD)
         && objat(r, r.p + 4 + COMP_PROFILE_CHOOSER_HEAD.len())
     {
+        let contour = r.pu32(r.p)?;
         r.skip(4 + COMP_PROFILE_CHOOSER_HEAD.len());
         chooser = r.ptr(Some(&["moContourChooser_c"]))?;
+        r.note_contour(contour);
         let Some(j) = r.find(&M12345[..8], r.p, r.p + COMP_PROFILE_CHOOSER_REACH) else {
             if let Some(next) = (r.p..r.p + COMP_PROFILE_CHOOSER_REACH)
                 .find(|&q| objat(r, q))
@@ -8505,8 +8386,6 @@ pub(crate) fn dimentityhelp(r: &mut Reader<'_>) -> Res<V> {
     Ok(V::from(t))
 }
 
-/// `moDimText_c` (`dimtext`): records the text, its position and its
-/// character format, written in place or earlier, in [`Reader::texts`].
 pub(crate) fn dimtext(reader: &mut Reader<'_>) -> Res<V> {
     let at = reader.open.last().map_or(reader.p, |(_, at)| *at);
     let kind = reader.cstring()?;
@@ -8608,12 +8487,9 @@ pub(crate) fn dimtext(reader: &mut Reader<'_>) -> Res<V> {
     ]))
 }
 
-/// How [`text_path_body`] found a text path's compressed body.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum PathBlock {
-    /// After a line reference's geometry block.
     Line,
-    /// At the first body header with no class tag before it.
     Searched,
 }
 
@@ -8655,11 +8531,8 @@ const TEXT_PATH_LINE_ZEROS: usize = 9;
 /// [`TEXT_PATH_LINE_ZEROS`] zero bytes.
 const TEXT_PATH_LINE_BLOCK: usize = 6 * 8 + TEXT_PATH_LINE_ZEROS;
 
-/// The most bytes from a text path's references to its compressed body.
 const TEXT_PATH_BODY_REACH: usize = 512;
 
-/// Whether a compressed body's header starts at `at`: byte `0`, a u32 size,
-/// byte `0` and the size less five.
 fn body_header_at(r: &Reader<'_>, at: usize) -> Res<bool> {
     if at + 10 > r.len() || r.byte(at)? != 0 || r.byte(at + 5)? != 0 {
         return Ok(false);
@@ -9056,8 +8929,6 @@ const REF_CURVE_SCALE_LEAD: usize = 16;
 const REF_CURVE_TAIL_ZEROS: usize = 16;
 const REF_CURVE_GEOMETRY_REACH: usize = 400;
 
-/// Whether the object at `q` is a body entity (`moCompFace_c`, `moCompEdge_c`, `moCompVertex_c`)
-/// followed by its component object, or another object.
 fn entity_body_at(r: &Reader<'_>, q: usize) -> bool {
     let entity = r
         .tagged_class_at(q)
@@ -9065,9 +8936,6 @@ fn entity_body_at(r: &Reader<'_>, q: usize) -> bool {
     !entity || objat(r, q + 2)
 }
 
-/// Where a reference curve's tail after its handle block version at `at`
-/// ends: sixteen zero bytes, f64 `1`, a flag byte, two i32 `-1` and zero
-/// bytes.
 fn ref_curve_tail_end(r: &Reader<'_>, at: usize) -> Option<usize> {
     let scale = at + REF_CURVE_SCALE_LEAD;
     let ok = r.zeros(at, REF_CURVE_SCALE_LEAD)
@@ -9105,7 +8973,6 @@ const NEXT_REFERENCES: &[&str] = &[
     "moCylinderRef_w",
 ];
 
-/// `moCompRefAxis_c`, `moCompRefPoint_c`, `moCompRefCurve_c` (`comprefaxis`).
 pub(crate) fn comprefaxis(r: &mut Reader<'_>) -> Res<V> {
     let reach = if r.last_class().is_some_and(|c| &*c == "moCompRefCurve_c") {
         REF_CURVE_GEOMETRY_REACH

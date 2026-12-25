@@ -8,7 +8,6 @@ use cadmpeg_asm::sab::{frame_solved, PartitionEnd};
 use cadmpeg_asm::stream_error::{StreamError, StreamFailure, StreamFormat};
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::schema::rewrite::typed::{IdentityMap, RewriteIdentities};
 use cadmpeg_ir::unknown::part::Cause;
 
 pub(crate) const ID_FORMAT: IdFormat = cadmpeg_asm::asm_format!("ironcad");
@@ -29,8 +28,6 @@ impl AcisFailure {
 
 pub(crate) struct DecodedAcis {
     pub(crate) brep: AsmBrep,
-    /// What the integers of the extended entity prefix stored and the graph
-    /// does not state.
     pub(crate) extensions: Option<String>,
     pub(crate) unread: Option<usize>,
 }
@@ -82,19 +79,4 @@ pub(crate) fn decode(
         extensions: solved.removed.loss_text(),
         unread: solved.unread(),
     })
-}
-
-pub(crate) fn qualify(
-    ctx: &DecodeContext<'_>,
-    brep: AsmBrep,
-    namespace: &str,
-) -> Result<AsmBrep, CodecError> {
-    let prefix = format!("{ID_FORMAT}:");
-    let mut map = IdentityMap::new(|source: &str| {
-        let suffix = source.strip_prefix(prefix.as_str()).unwrap_or(source);
-        Ok(format!("{ID_FORMAT}:brep/{namespace}/{suffix}"))
-    });
-    let rewritten = brep.rewrite_identities(ctx, &mut map);
-    map.finish()?;
-    rewritten
 }

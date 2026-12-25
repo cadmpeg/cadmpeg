@@ -15,8 +15,6 @@ pub(crate) struct Several;
 pub(crate) enum RowSource<'a, T> {
     Flat(&'a [T]),
     Paged(&'a SharedVec<T>),
-    /// Flattened reference view over a multi-page [`SharedVec`] for O(1) indexed
-    /// reads without `prefix.partition_point` overhead.
     Refs(Vec<&'a T>),
 }
 
@@ -119,7 +117,6 @@ impl<'a, T> Iterator for RowSourceIter<'a, '_, T> {
 
 pub(crate) struct KeyedRows<'a, T> {
     rows: RowSource<'a, T>,
-    /// Row positions in key order, when the rows are not already in key order.
     order: Option<Vec<usize>>,
     blocks: Vec<RankBlock>,
 }
@@ -269,7 +266,6 @@ impl<'a> KeyedRows<'a, AsmHistoricalRelation> {
     }
 }
 
-/// The rows of one state by key, with `None` at a key that several rows have.
 pub(crate) fn unique_rows<K: Eq + std::hash::Hash, V>(
     rows: impl IntoIterator<Item = (K, V)>,
 ) -> FastMap<K, Option<V>> {

@@ -119,8 +119,6 @@ fn to_targets(two: bool) -> serde_json::Value {
     stored
 }
 
-/// A partial revolution about an axis along `direction`, whose axis group
-/// selects the origin Y axis, or a body edge that runs along +y.
 fn turned_about(direction: UnitVector3, edge: bool) -> Stated {
     let mut scope = revolution(&turn());
     let mut selected = scope.swept_selection.take().unwrap();

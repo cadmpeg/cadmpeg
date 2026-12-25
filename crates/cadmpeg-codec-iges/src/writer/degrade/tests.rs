@@ -209,18 +209,6 @@ fn cube_on_a_cyclic_subset() -> (CadIr, String) {
     (ir, curve.to_string())
 }
 
-struct Unchanged;
-
-impl cadmpeg_ir::document::EntityRewrite for Unchanged {
-    type Error = std::convert::Infallible;
-    fn rewrite<T: cadmpeg_ir::schema::rewrite::typed::RewriteIdentities>(
-        &mut self,
-        entity: T,
-    ) -> Result<T, Self::Error> {
-        Ok(entity)
-    }
-}
-
 #[test]
 fn a_subset_curve_that_cannot_be_restated_drops_only_the_faces_on_it() {
     let (cube, curve) = cube_on_a_cyclic_subset();
@@ -239,9 +227,7 @@ fn a_subset_curve_that_cannot_be_restated_drops_only_the_faces_on_it() {
         .clone();
     ir.native = cadmpeg_ir::native::Native::default();
     let tetrahedron_faces = ir.geometry.faces.len();
-    ir.geometry
-        .extend_rewritten(cube.geometry, &mut Unchanged)
-        .expect("the cube joins the document");
+    ir.geometry.append(cube.geometry);
     ir.finalize();
 
     let synthesis = desktop(|ctx| {
@@ -303,7 +289,6 @@ fn a_named_curve_no_face_or_body_uses_is_dropped_alone() {
     );
 }
 
-/// One turn of radius 6 and pitch 2 about the z axis.
 fn wire_frame() -> HelixFrame {
     HelixFrame {
         center: Point3::new(0.0, 0.0, 0.0),
@@ -316,7 +301,6 @@ fn wire_frame() -> HelixFrame {
 
 const TURN: [f64; 2] = [0.0, std::f64::consts::TAU];
 
-/// States the surface `owner` as a spring wire with no solved cache.
 fn state_uncached_helix_surface(ir: &mut CadIr, owner: &SurfaceId) {
     let construction =
         ProceduralSurfaceId::mint("test:model:procedural_surface#wire").expect("valid identity");
@@ -350,7 +334,6 @@ fn state_uncached_helix_surface(ir: &mut CadIr, owner: &SurfaceId) {
         .expect("the construction defines the surface");
 }
 
-/// Adds a helix curve with no solved cache and returns its id.
 fn add_uncached_helix_curve(ir: &mut CadIr) -> CurveId {
     let id = CurveId::mint("test:model:curve#reference").expect("valid identity");
     let construction =
@@ -375,8 +358,6 @@ fn add_uncached_helix_curve(ir: &mut CadIr) -> CurveId {
     id
 }
 
-/// States the surface `owner` as the extrusion of `directrix` along x, which
-/// the writer restates as a Type 122.
 fn state_extrusion(ir: &mut CadIr, owner: &SurfaceId, directrix: &CurveId) {
     let construction =
         ProceduralSurfaceId::mint("test:model:procedural_surface#swept").expect("valid identity");

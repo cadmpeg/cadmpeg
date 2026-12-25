@@ -289,11 +289,7 @@ struct Comparison {
     /// The largest relative difference of an accepted vector from the
     /// double-double evaluation, by order.
     from_truth: [f64; 3],
-    /// The largest relative difference of an accepted vector from the exact
-    /// path, by order.
     from_exact: [f64; 3],
-    /// The shares of evaluations whose point, first partials and second
-    /// partials were accepted.
     accepted: [f64; 3],
 }
 

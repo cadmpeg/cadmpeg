@@ -6,41 +6,29 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_core::decode::{index_from_u32, View, WorkBudget};
 use cadmpeg_core::CodecError;
 
-/// `SQLite` 3 database header magic.
 pub(crate) const SQLITE_MAGIC: &[u8; 16] = b"SQLite format 3\0";
-/// `SQLite` 3 database header byte length.
 pub(crate) const SQLITE_HEADER_LEN: usize = 100;
 
-/// Minimum valid `SQLite` 3 page size.
 const MIN_PAGE_SIZE: usize = 512;
 /// Maximum valid `SQLite` 3 page size (encoded on disk as `1`).
 // resource-cap: MAX_PAGE_SIZE_VALUE = 1
 const MAX_PAGE_SIZE_VALUE: usize = 65_536;
-/// Minimum usable page size defined by the `SQLite` 3 file format.
 const MIN_USABLE_PAGE_SIZE: usize = 480;
 
-/// Table B-tree interior page flag.
 const PAGE_TABLE_INTERIOR: u8 = 0x05;
-/// Table B-tree leaf page flag.
 const PAGE_TABLE_LEAF: u8 = 0x0d;
 
-/// Maximum assembled record payload read from catalog or `Settings` cells.
 // resource-cap: MAX_RECORD_BYTES = 2
 const MAX_RECORD_BYTES: usize = 1 << 20;
-/// Maximum columns decoded from a single catalog or `Settings` row.
 // resource-cap: MAX_RECORD_COLUMNS = 2
 const MAX_RECORD_COLUMNS: usize = 64;
-/// Maximum B-tree traversal depth permitted for a `SQLite` table scan.
 // resource-cap: MAX_BTREE_DEPTH = 1
 const MAX_BTREE_DEPTH: usize = 32;
-/// Local work cap for scanning `sqlite_master` and `Settings`.
 // resource-cap: MAX_SCAN_WORK = 4
 const MAX_SCAN_WORK: usize = 1 << 18;
-/// Maximum overflow pages followed for a single record cell.
 // resource-cap: MAX_OVERFLOW_PAGES = 2
 const MAX_OVERFLOW_PAGES: usize = 256;
 
-/// Validated `SQLite` 3 database file header.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct SqliteHeader {
     pub(crate) page_size: usize,
@@ -51,16 +39,11 @@ pub(crate) struct SqliteHeader {
     pub(crate) application_id: u32,
 }
 
-/// Body-storage schema generation observed in a `Shapr3D` workspace.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum BodyStorageKind {
-    /// Chunked/phased Parasolid partitions (`BodyRevisionBlocks` / `BodyRevisionDeltas`).
     RevisionBlocks,
-    /// Single-blob Parasolid partitions (`BodyRevisionPartitions`).
     RevisionPartitions,
-    /// Legacy bare Parasolid streams per shape (`Shapes`).
     Shapes,
-    /// None of the known body tables are present.
     None,
 }
 
@@ -75,7 +58,6 @@ impl BodyStorageKind {
     }
 }
 
-/// Extracted metadata from a `Shapr3D` `workspace` `SQLite` database.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct WorkspaceSummary {
     pub(crate) header: SqliteHeader,
@@ -87,7 +69,6 @@ pub(crate) struct WorkspaceSummary {
     pub(crate) scan_capped: bool,
 }
 
-/// `SQLite` record scalar value needed for `sqlite_master` and `Settings`.
 #[derive(Debug, Clone, PartialEq)]
 enum SqliteValue<'a> {
     Null,
@@ -116,12 +97,10 @@ impl SqliteValue<'_> {
     }
 }
 
-/// Returns whether `bytes` opens with a valid `SQLite` 3 database header prefix.
 pub(crate) fn is_header_prefix(bytes: &[u8]) -> bool {
     parse_header(View::over_retained(bytes)).is_ok()
 }
 
-/// Parses and validates the 100-byte `SQLite` 3 database header.
 pub(crate) fn parse_header(mut view: View<'_>) -> Result<SqliteHeader, CodecError> {
     let magic = view.req_take(SQLITE_MAGIC.len()).map_err(|_| {
         CodecError::WrongFormat("workspace does not open with a SQLite 3 header".into())
@@ -153,7 +132,6 @@ pub(crate) fn parse_header(mut view: View<'_>) -> Result<SqliteHeader, CodecErro
         .filter(|usable| *usable >= MIN_USABLE_PAGE_SIZE)
         .ok_or_else(|| CodecError::malformed("invalid SQLite usable page size"))?;
 
-    // Validate the full 100-byte header is present.
     if view.remaining() < SQLITE_HEADER_LEN - 21 {
         return Err(CodecError::malformed("truncated SQLite 3 header"));
     }
@@ -188,7 +166,6 @@ pub(crate) fn parse_header(mut view: View<'_>) -> Result<SqliteHeader, CodecErro
     })
 }
 
-/// Scans `sqlite_master` and `Settings` from an expanded `SQLite` 3 database view.
 pub(crate) fn read_workspace(db: View<'_>) -> Result<WorkspaceSummary, CodecError> {
     let header = parse_header(db)?;
     let total_pages = u32::try_from(db.window().len() / header.page_size)
@@ -339,7 +316,6 @@ fn scan_table(
                 let Some(next_depth) = depth.checked_add(1) else {
                     return ScanOutcome::Capped;
                 };
-                // Push right-most child first so left children are visited first.
                 stack.push((right_child, next_depth));
                 let mut children = Vec::new();
                 for _ in 0..usize::from(cell_count) {

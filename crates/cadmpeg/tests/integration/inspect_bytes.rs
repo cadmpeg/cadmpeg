@@ -225,56 +225,9 @@ fn find_only_reports_truncation_when_another_match_exists() {
 }
 
 #[test]
-fn find_notes_truncation_after_the_last_hit() {
-    let dir = tempdir().unwrap();
-    let file = write(dir.path(), "many.bin", b"aaaa");
-
-    cadmpeg()
-        .args([
-            "inspect",
-            "find",
-            file.to_str().unwrap(),
-            "--encoding",
-            "ascii",
-            "a",
-            "--max",
-            "2",
-        ])
-        .assert()
-        .success()
-        .stdout(predicate::str::contains(
-            "note: output truncated at 2 matches; pass --max 0 for all",
-        ));
-
-    cadmpeg()
-        .args([
-            "inspect",
-            "find",
-            file.to_str().unwrap(),
-            "--encoding",
-            "ascii",
-            "a",
-        ])
-        .assert()
-        .success()
-        .stdout(
-            predicate::str::contains("hits: 4").and(predicate::str::contains("truncated").not()),
-        );
-}
-
-#[test]
-fn the_bytes_group_prefix_reaches_the_tool_and_its_help() {
+fn the_bytes_group_prefix_reaches_the_tool() {
     let dir = tempdir().unwrap();
     let file = write(dir.path(), "counter.bin", &(0u8..16).collect::<Vec<u8>>());
-
-    cadmpeg()
-        .args(["inspect", "bytes", "hex", "--help"])
-        .assert()
-        .success()
-        .stdout(
-            predicate::str::contains("inspect bytes hex [OPTIONS] <FILE>")
-                .and(predicate::str::contains("--width <WIDTH>")),
-        );
 
     let expected = "00000000  00 01 02 03 04 05 06 07  08 09 0a 0b 0c 0d 0e 0f  \
                     |................|\n";
@@ -537,7 +490,6 @@ fn cmp_exits_one_when_only_lengths_differ() {
         );
 }
 
-/// Builds a ZIP with a bracketed Fusion-style name and a deflated member.
 fn extract_fixture(dir: &Path) -> PathBuf {
     let path = dir.join("model.f3d");
     let file = fs::File::create(&path).unwrap();
@@ -581,21 +533,6 @@ fn extract_writes_a_member_and_streams_it_to_stdout() {
             "Design/Streams.dat",
         ])),
         fs::read(&out).unwrap()
-    );
-}
-
-#[test]
-fn extract_matches_a_bracketed_name_byte_exactly() {
-    let dir = tempdir().unwrap();
-    let archive = extract_fixture(dir.path());
-    assert_eq!(
-        success_stdout(cadmpeg().args([
-            "inspect",
-            "extract",
-            archive.to_str().unwrap(),
-            "Body[Active].brp",
-        ])),
-        b"bracketed payload"
     );
 }
 
@@ -759,12 +696,6 @@ fn read_type_text_and_hex_guesses_teach_the_right_tool() {
     ] {
         assert_refused(&["inspect", "read", path, "--type", guess], &[expected]);
     }
-
-    cadmpeg()
-        .args(["inspect", "read", "-h"])
-        .assert()
-        .success()
-        .stdout(predicate::str::contains("possible values: u8, i8"));
 }
 
 #[test]

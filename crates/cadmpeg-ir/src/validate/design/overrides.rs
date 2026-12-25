@@ -135,11 +135,8 @@ fn dimensions(definition: &FeatureDefinition) -> Option<Places> {
 }
 
 enum Role {
-    /// Its fields are places.
     Entered,
-    /// A name or a pick, or a struct inside an unentered one.
     Unentered,
-    /// A dimension at `place`, whose JSON text begins at `from`.
     Dimension { place: Vec<String>, from: usize },
 }
 
@@ -148,13 +145,10 @@ enum Container {
         index: usize,
     },
     Object {
-        /// The object is a map's: its `kind` key is a key like any other.
         map: bool,
-        /// The tags the object's `kind` members wrote so far.
         tags: Vec<String>,
         key: Option<String>,
         expects_key: bool,
-        /// Where the value of a `kind` member being written begins.
         tag_from: Option<usize>,
     },
 }
@@ -165,13 +159,9 @@ struct Reader {
     containers: Vec<Container>,
     in_string: bool,
     escaped: bool,
-    /// Where the object key being written begins: its opening quote.
     key_from: Option<usize>,
-    /// The next object to open is a map's.
     map_next: bool,
-    /// The open structs, innermost last.
     structs: Vec<Role>,
-    /// The open structs that are not entered: names, picks, and dimensions.
     unentered: usize,
     found: Places,
 }

@@ -39,15 +39,9 @@ struct Document {
 
 #[derive(Default)]
 pub(super) struct Followed {
-    /// The model root's member path.
     root: String,
-    /// The derive records of each member that holds one, with the target
-    /// member of each, by member path.
     documents: BTreeMap<String, Vec<(DesignExternalDerive, String)>>,
-    /// The identity of each followed source member.
     identities: BTreeMap<String, ExternalDocument>,
-    /// The definition and placement scope of each source member that the
-    /// merge read.
     merged: BTreeMap<String, (ProductDefinitionId, String)>,
 }
 
@@ -542,36 +536,35 @@ pub(super) fn apply(
                 }
             }
             for native_ref in &linked {
-                let feature = ir.design.features.iter().find(|feature| {
+                let Some(feature) = ir.design.features.iter().find(|feature| {
                     feature.native_ref.as_ref().map(Identity::as_str) == Some(native_ref.as_str())
-                });
-                let prefix = feature.map(|feature| format!("feature {}:", feature.id));
+                }) else {
+                    continue;
+                };
+                let prefix = format!("feature {}:", feature.id);
                 *losses = losses
                     .drain(..)
                     .filter_map(|loss| {
-                        if loss.code != F3dLossCode::FeatureDesignOperandOmitted.kind() {
+                        if loss.code != F3dLossCode::FeatureDesignOperandOmitted.kind()
+                            || !loss.message.starts_with(&prefix)
+                        {
                             return Some(loss);
                         }
-                        if prefix
-                            .as_ref()
-                            .is_some_and(|prefix| loss.message.starts_with(prefix))
-                        {
-                            if loss.message.ends_with("the source of the derived bodies.") {
-                                return None;
-                            }
-                            if loss
-                                .message
-                                .contains("the source and the frame of the derived bodies")
-                            {
-                                return Some(F3dLossCode::FeatureDesignOperandOmitted.note(
-                                    loss.message.replace(
-                                        "the source and the frame of the derived bodies",
-                                        "the frame of the derived bodies",
-                                    ),
-                                ));
-                            }
+                        if loss.message.ends_with("the source of the derived bodies.") {
+                            return None;
                         }
-                        (!loss.message.contains(native_ref.as_str())).then_some(loss)
+                        if loss
+                            .message
+                            .contains("the source and the frame of the derived bodies")
+                        {
+                            return Some(F3dLossCode::FeatureDesignOperandOmitted.note(
+                                loss.message.replace(
+                                    "the source and the frame of the derived bodies",
+                                    "the frame of the derived bodies",
+                                ),
+                            ));
+                        }
+                        Some(loss)
                     })
                     .collect();
             }

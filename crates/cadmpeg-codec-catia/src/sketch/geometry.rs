@@ -19,7 +19,7 @@ use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::{Angle, FiniteReal, PositiveLength};
 use cadmpeg_ir::units::{FinitePoint2, UnitVector2};
 
-use super::record::{SketchCurve, SketchProjection, SketchRecord, SketchSpline};
+use super::record::{SketchCurve, SketchProjection, SketchRecord, SketchSpline, Unread};
 use super::SketchRecords;
 use crate::checked::RelaxedUnitVector2;
 use crate::design_feature::DesignFeatureTransfer;
@@ -104,7 +104,11 @@ fn read_roster(
     let unread = roster.iter().any(|record| {
         is_element(record.class(), early) && !read.contains(record.entity.id.as_str())
     });
-    sketch.unread_entities = unread || projected.unread;
+    sketch.unread = if unread {
+        Unread::Curve
+    } else {
+        projected.unread
+    };
     sketch.projections = projected.elements;
     sketch.curves = curves;
     Ok(())
@@ -155,10 +159,8 @@ pub(crate) const PROJECTED_CLASSES: [&str; 4] = [
 #[derive(Default)]
 struct Projected {
     elements: Vec<SketchProjection>,
-    /// The entities of the elements that a set lists.
     listed: HashSet<u32>,
-    /// A source, an offset, an element, or its curve has no reading.
-    unread: bool,
+    unread: Unread,
 }
 
 impl Projected {
@@ -179,20 +181,26 @@ impl Projected {
             .filter(|member| PROJECTED_CLASSES.contains(&member.class()))
             .collect::<Vec<_>>();
         if elements.is_empty() {
-            self.unread |= source.is_some();
+            if source.is_some() {
+                self.unread = Unread::Curve;
+            }
             return Ok(());
         }
-        self.unread |= source.is_none() || matches!(mode, DerivationMode::Native(_));
+        if source.is_none() || matches!(mode, DerivationMode::Native(_)) {
+            self.unread = self.unread.max(Unread::Source);
+        }
         for (index, record) in (0_u32..).zip(&elements) {
             if !self.listed.insert(record.entity.entity_id) {
                 continue;
             }
             let Some(id) = entity_identity(sketch, record.entity) else {
-                self.unread = true;
+                self.unread = Unread::Curve;
                 continue;
             };
             let curve = projected_curve(record);
-            self.unread |= curve.is_none();
+            if curve.is_none() {
+                self.unread = Unread::Curve;
+            }
             let (construction, centerline) = curve.as_ref().map_or((None, None), |curve| {
                 marks(record.properties().octets("MngFlgs"), curve)
             });

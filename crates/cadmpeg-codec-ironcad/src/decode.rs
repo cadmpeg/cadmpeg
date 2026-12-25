@@ -2,6 +2,7 @@
 //! `IronCAD` scene decode.
 
 use cadmpeg_asm::brep::annotations::annotate;
+use cadmpeg_asm::brep::identity_rewrite::Qualifier;
 use cadmpeg_asm::brep::loss::{retain_records, AsmLoss};
 use cadmpeg_asm::brep::transfer::transfer_into_ir;
 use cadmpeg_asm::brep::AsmBrep;
@@ -161,13 +162,9 @@ fn optional_last(
 struct Scene {
     records: Option<Vec<SceneRecord>>,
     units: Option<UnitSystem>,
-    /// The assembly nodes of `Brep Data`, in the order they end.
     assemblies: Vec<tree::Assembly>,
-    /// The assembly that holds each kernel record's pair, by record ordinal.
     record_assemblies: Vec<Option<usize>>,
-    /// The span of each part result record, by record ordinal.
     record_spans: Vec<Option<ResultSpan>>,
-    /// The scene objects of `Shape Contents`.
     objects: Option<Vec<SceneObject>>,
 }
 
@@ -177,19 +174,21 @@ struct Bodies<'a> {
     parasolid: Vec<TransmitGeometry>,
     retained: Vec<UnknownRecord>,
     given_up: Vec<GivenUpPart>,
-    /// The record ordinal and bodies of each part result record, in stored
-    /// order once settled.
     results: Vec<(usize, Vec<BodyId>)>,
-    /// Decoded part results before their identities settle.
     pending: Vec<(KernelRecord<'a>, usize, PendingBody)>,
 }
 
+impl Bodies<'_> {
+    /// Keeps the rank of a part result record that gives no body.
+    fn no_body(&mut self, record: &KernelRecord<'_>, ordinal: usize) {
+        if record.follows_node {
+            self.results.push((ordinal, Vec::new()));
+        }
+    }
+}
+
 enum PendingBody {
-    /// An ACIS graph, and whether its kernel record is also retained whole.
-    Acis {
-        brep: Box<AsmBrep>,
-        retained: bool,
-    },
+    Acis { brep: Box<AsmBrep>, retained: bool },
     Parasolid(Box<TransmitGeometry>),
 }
 
@@ -416,6 +415,7 @@ fn classify<'a>(
                             Cause::Undecoded,
                             CodecError::malformed(format_args!("{carrier}: {error}")),
                         )?);
+                        bodies.no_body(record, ordinal);
                         continue;
                     }
                 };
@@ -436,6 +436,7 @@ fn classify<'a>(
                 losses.push(IronCadLossCode::KernelUnrecognized.note(format!(
                     "{carrier}: kernel tag {tag:#010x} is not ACIS or Parasolid"
                 )));
+                bodies.no_body(record, ordinal);
             }
         }
     }
@@ -468,7 +469,7 @@ fn acis_body<'a>(
     let carrier = format!("{BREP_DATA}/record {ordinal}");
     if !record.follows_node {
         losses.push(feature_shape(&carrier));
-        return retain(ctx, record, ordinal, bodies);
+        return retain(ctx, record, ordinal, ArenaClass::Design, bodies);
     }
     let stream = format!("{BREP_DATA}/record-{ordinal}");
     let mut cause = Cause::Undecoded;
@@ -483,7 +484,7 @@ fn acis_body<'a>(
     let (brep, extensions, unread) = match decoded {
         Ok(decoded) => decoded,
         Err(error) => {
-            bodies.results.push((ordinal, Vec::new()));
+            bodies.no_body(record, ordinal);
             let part = kernel_part(record, ordinal);
             bodies.given_up.push(ctx.give_up_part(part, cause, error)?);
             return Ok(());
@@ -511,7 +512,7 @@ fn acis_body<'a>(
         );
     }
     if retained {
-        retain(ctx, record, ordinal, bodies)?;
+        retain(ctx, record, ordinal, ArenaClass::Model, bodies)?;
     }
     Ok(())
 }
@@ -526,7 +527,7 @@ fn parasolid_body<'a>(
     let carrier = format!("{BREP_DATA}/record {ordinal}");
     if !record.follows_node {
         losses.push(feature_shape(&carrier));
-        return retain(ctx, record, ordinal, bodies);
+        return retain(ctx, record, ordinal, ArenaClass::Design, bodies);
     }
     let stream = format!("{BREP_DATA}/record-{ordinal}");
     let part = kernel_part(record, ordinal);
@@ -538,7 +539,7 @@ fn parasolid_body<'a>(
                 .pending
                 .push((*record, ordinal, PendingBody::Parasolid(Box::new(decoded))));
         }
-        None => bodies.results.push((ordinal, Vec::new())),
+        None => bodies.no_body(record, ordinal),
     }
     Ok(())
 }
@@ -562,7 +563,9 @@ fn settle(
             || match body {
                 PendingBody::Acis { brep, retained } => match namespace {
                     Some(namespace) => {
-                        acis::qualify(ctx, *brep, namespace).map(|brep| PendingBody::Acis {
+                        let brep =
+                            Qualifier::new(acis::ID_FORMAT, namespace).qualify(ctx, *brep)?;
+                        Ok(PendingBody::Acis {
                             brep: Box::new(brep),
                             retained,
                         })
@@ -1087,24 +1090,25 @@ fn unit_losses(scene: units::SceneUnits, losses: &mut Vec<LossNote>) -> Option<U
     scene.units
 }
 
+/// Retains the kernel bytes of `record` as a native record that holds content
+/// of `class` undecoded.
 fn retain(
     ctx: &DecodeContext<'_>,
     record: &KernelRecord<'_>,
     ordinal: usize,
+    class: ArenaClass,
     bodies: &mut Bodies<'_>,
 ) -> Result<(), CodecError> {
-    let bytes = record.bytes.window();
-    ctx.retain_bytes(
-        cadmpeg_core::decode::u64_from_index(bytes.len()),
-        "IronCAD kernel record",
-    )?;
-    bodies.retained.push(UnknownRecord::retained(
-        UnknownId::mint(format!("ironcad:source:kernel-record#{ordinal}"))
-            .map_err(CodecError::malformed)?,
-        cadmpeg_core::decode::u64_from_index(record.bytes.start()),
-        bytes.to_vec(),
-        Vec::new(),
-    ));
+    bodies.retained.push(
+        UnknownRecord::retained(
+            UnknownId::mint(format!("ironcad:source:kernel-record#{ordinal}"))
+                .map_err(CodecError::malformed)?,
+            cadmpeg_core::decode::u64_from_index(record.bytes.start()),
+            ctx.retained_copy(record.bytes.window(), "IronCAD kernel record")?,
+            Vec::new(),
+        )
+        .with_untyped([class]),
+    );
     Ok(())
 }
 

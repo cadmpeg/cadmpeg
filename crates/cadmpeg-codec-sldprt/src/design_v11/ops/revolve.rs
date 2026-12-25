@@ -3,6 +3,7 @@
 
 use std::collections::BTreeMap;
 
+use cadmpeg_core::text::NamedCount;
 use cadmpeg_ir::design::construction::{kinds, AxisValue, Construction};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
@@ -23,7 +24,7 @@ use cadmpeg_ir::scalar::{Angle, PositiveAngle};
 use cadmpeg_ir::units::FinitePoint3;
 
 use super::super::swept::Context;
-use super::super::typed::{counted_note, listed, named, profile_differs, profile_unchecked};
+use super::super::typed::{counted_note, named, profile_differs, profile_unchecked};
 use super::picks::coincident;
 use super::sizes::ANGLE;
 use super::swept::{source_boolean, Profiles, SourceBoolean};
@@ -44,30 +45,13 @@ type AxisPick = (FeatureId, Option<String>, Option<SketchEntityId>, usize);
 #[derive(Default)]
 pub(super) struct Losses {
     pub(super) profiles: Profiles,
-    /// The revolves whose stored axis picks a line of their profile sketch
-    /// that neither the position nor the segment their axis reference
-    /// stores names.
     inferred: Vec<AxisPick>,
-    /// The revolves whose stored axis picks a line of their profile sketch
-    /// other than the line their axis reference names.
     disagrees: Vec<AxisPick>,
-    /// The revolves whose stored axis picks the line their axis reference
-    /// names, whose ends are not the ends of the segment the reference
-    /// stores.
     off_segment: Vec<AxisPick>,
-    /// The revolves whose axis no record stores and which lies on a line of
-    /// their profile sketch.
     derived: Vec<AxisPick>,
-    /// The revolves whose solid depends on the turn sense their record
-    /// stores.
     sense: Vec<(FeatureId, Option<String>)>,
-    /// The revolves whose stored axis lies outside the plane of their
-    /// profile sketch.
     off_plane: Vec<(FeatureId, Option<String>)>,
-    /// The revolves whose axis is the first of several different sketch lines
-    /// that their objects name.
     first_lines: Vec<(FeatureId, Option<String>)>,
-    /// The revolves whose second angle alone tells that they turn both ways.
     both_ways: Vec<(FeatureId, Option<String>)>,
 }
 
@@ -117,7 +101,7 @@ impl Losses {
                 "{} partial revolves turn about the axis direction their record stores, the \
                  other way where the record's reverse byte is 1 (EV-25): {}",
                 self.sense.len(),
-                listed(
+                NamedCount::of(
                     self.sense
                         .iter()
                         .map(|(feature, name)| named(feature, name.as_deref()))
@@ -129,7 +113,7 @@ impl Losses {
                 "{} revolves state no axis, as the axis their record stores lies outside the \
                  plane the decoder binds their profile sketch to (sldprt-open-items.md DI-85): {}",
                 self.off_plane.len(),
-                listed(
+                NamedCount::of(
                     self.off_plane
                         .iter()
                         .map(|(feature, name)| named(feature, name.as_deref()))
@@ -141,7 +125,7 @@ impl Losses {
                 "{} revolves hold references to different sketch lines; the first is read as \
                  their axis (sldprt-open-items.md DI-86): {}",
                 self.first_lines.len(),
-                listed(
+                NamedCount::of(
                     self.first_lines
                         .iter()
                         .map(|(feature, name)| named(feature, name.as_deref()))
@@ -153,7 +137,7 @@ impl Losses {
                 "{} revolves state a second angle and no end condition; the decoder takes them \
                  to turn both ways, by the second angle against the first: {}",
                 self.both_ways.len(),
-                listed(
+                NamedCount::of(
                     self.both_ways
                         .iter()
                         .map(|(feature, name)| named(feature, name.as_deref()))
@@ -199,8 +183,6 @@ fn axis_lines(code: SldprtLossCode, what: &str, revolves: &[AxisPick]) -> Option
     )
 }
 
-/// The end condition of a revolution that turns by half its angle to each side
-/// of the profile.
 const MID_PLANE: u32 = 6;
 
 pub(super) fn revolve(mut reader: Reader<'_>) -> FeatureOperation {
@@ -319,8 +301,6 @@ fn side_angle(value: f64) -> Option<Angle> {
 }
 
 impl<'a> Reader<'a> {
-    /// The span of a revolve that turns by half its angle to each side of the
-    /// profile. It is the same solid in either sense.
     fn symmetric_turn(&mut self) -> Span<Angle> {
         let amount = match self.angle() {
             Some((name, angle)) => self.bind(name, &ANGLE, angle.map(Angle::from)),
@@ -336,9 +316,6 @@ impl<'a> Reader<'a> {
         }
     }
 
-    /// The first side of a two-way revolve: its dimension `Angle` or `D1`,
-    /// never that of the second side. A first side of zero leaves the turn of
-    /// the second, which has the same sense.
     fn first_side(&mut self, sensed: bool) -> Box<Limit<Angle>> {
         let turns = |name| self.value(name, &ANGLE, PositiveAngle::new).is_some();
         if ["Angle", "D1"].into_iter().any(turns) {
@@ -504,18 +481,13 @@ impl<'a> Reader<'a> {
 
 #[derive(Clone, Copy)]
 struct StoredLine {
-    /// The position of the line among the line records of the profile
-    /// sketch.
     named: Option<u16>,
-    /// The start and the end of the line in model space, in millimetres.
     segment: Option<[Vector3; 2]>,
 }
 
 struct OnAxis<'a> {
     line: &'a SketchEntity<Planar>,
-    /// The start and the end of the line in model space, in millimetres.
     ends: [Vector3; 2],
-    /// Whether the line runs along the axis direction.
     along: bool,
 }
 

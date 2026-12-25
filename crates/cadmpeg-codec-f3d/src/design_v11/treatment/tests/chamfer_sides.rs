@@ -4,14 +4,10 @@ use super::*;
 
 #[derive(Clone, Copy, Debug)]
 struct Treated {
-    /// The edge slots that the set treats: the member alone, or with the edges
-    /// of its tangent chain.
     slots: &'static [i64],
     plain_edge: bool,
     face_group: bool,
-    /// Whether the selection assumes what the records do not show.
     inferred: bool,
-    /// The state that the slots name. State 4 is the state before the Chamfer.
     state: i64,
     entry_count: u32,
 }

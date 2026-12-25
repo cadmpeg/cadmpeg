@@ -79,7 +79,6 @@ fn instance(index: u32, sequence: u32, definition: u32, owner: u32, fields: &[u3
     counted_node(81, u32::try_from(fields.len()).unwrap(), index, &fixed)
 }
 
-/// A type-99 field-name list node.
 fn field_name_list(index: u32, names: &[u32]) -> Vec<u8> {
     let mut payload = Vec::new();
     for name in names {

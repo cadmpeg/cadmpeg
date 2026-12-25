@@ -314,10 +314,7 @@ enum Term {
     Factors2([f64; 2]),
     Factors3([f64; 3]),
     Factors4([f64; 4]),
-    /// A binary64 value times a coefficient.
     Scaled(f64, f64),
-    /// An exact three-factor product, rounded once into the extended range,
-    /// times a coefficient.
     ScaledProduct([f64; 3], f64),
 }
 

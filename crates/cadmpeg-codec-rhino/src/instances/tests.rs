@@ -20,9 +20,9 @@ use cadmpeg_ir::transform::Transform;
 
 use crate::chunks::{ArchiveVersion, BoundedReader};
 use crate::test_support::test_dump::{
-    circle_payload, definition_record, document_with_definitions, file_reference,
+    anonymous_chunk, circle_payload, definition_record, document_with_definitions, file_reference,
     instance_reference_payload, mesh_payload, nurbs_curve_payload, object_record_with_payload,
-    point_payload, scan_with_objects, set_identity, set_test_units, transform,
+    point_payload, scan_with_objects, set_identity, set_test_units, transform, utf16_bytes,
     v5_definition_payload, v5_definition_payload_with_paths, v6_definition_payload,
     ARC_CURVE_CLASS, INSTANCE_REFERENCE_CLASS, MESH_CLASS, NURBS_CURVE_CLASS, POINT_CLASS,
     REV_SURFACE_CLASS, SUBD_CLASS,
@@ -65,8 +65,6 @@ fn append_crc_suffix(chunk: &mut Vec<u8>, suffix: &[u8]) {
     chunk[crc_offset..].copy_from_slice(&crc.to_le_bytes());
 }
 
-/// A transform that is not finite, not affine, or not invertible has no typed
-/// reading and breaks no stated rule; a nil definition names no record.
 #[test]
 fn a_transform_without_a_typed_reading_is_undecoded() {
     use cadmpeg_ir::unknown::part::Cause;
@@ -1019,8 +1017,29 @@ fn invalid_instance_families_are_atomic_and_later_reference_recovers() {
         .is_ok());
 }
 
-/// Decodes and commits the scan under the expansion limits `limits`, with no
-/// resource refusal.
+#[test]
+fn standard_unit_detail_keeps_its_unread_scale_and_name_without_a_loss() {
+    let archive = ArchiveVersion::V5;
+    let mut body = 2_u32.to_le_bytes().to_vec();
+    body.extend(0.5_f64.to_le_bytes());
+    body.extend(utf16_bytes("retained name"));
+    let data = anonymous_chunk(archive, 0, &body);
+    let mut reader = BoundedReader::new(&data, 0, data.len()).expect("bounded units");
+    let mut warnings = Diagnostics::new();
+    let units = super::unit_detail(
+        &cadmpeg_core::decode::test_support::service_decode_context(),
+        &data,
+        &mut reader,
+        archive,
+        &mut warnings,
+    )
+    .expect("unit evidence");
+    assert_eq!(units.unit, 2);
+    assert_eq!(f64::from_bits(units.meters_per_unit_bits()), 0.5);
+    assert_eq!(units.custom_name, "retained name");
+    assert!(warnings.is_empty());
+}
+
 #[track_caller]
 fn decode_under_limits(
     scan: &crate::container::Scan<'_>,

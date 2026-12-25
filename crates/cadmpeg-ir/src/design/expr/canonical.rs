@@ -11,7 +11,6 @@ use super::{format_number, parse, ExprError, Node};
 pub struct CanonicalText<R> {
     text: String,
     references: Vec<R>,
-    /// Whether the next token starts an operand.
     at_operand: bool,
 }
 
@@ -78,8 +77,6 @@ mod tests {
     use super::super::{parse, Node};
     use super::{CanonicalText, UnitSymbol};
 
-    /// The tree of `source`, where a letter is a reference and a digit is a
-    /// number, with the unit `mm` where `m` follows it.
     fn read(source: &str) -> Option<Node<char>> {
         let mut text = CanonicalText::default();
         let mut tokens = source.chars().peekable();

@@ -4,14 +4,14 @@
 use super::{
     mint, BrepArenas, CodecError, CoedgeId, Curve, CurveGeometry, CurveId, DecodeContext, Edge,
     EdgeAdmission, EdgeId, EmittedProjectionHost, Exactness, FaceId, FaceLoops, FinitePoint3,
-    HashMap, IdentityCandidate, IrCoedge, IrLoopBoundary, LoopId, Pcurve, PcurveGeometry, PcurveId,
-    Point, PointId, ProjectedBrep, ProjectedSink, Sense, SolvedCurveGeometry,
-    SolvedSurfaceGeometry, StreamHandle, SurfaceGeometry, Vertex, VertexId, XtIdentityKind,
-    XtProjectionSite, XtScopeRole,
+    HashMap, IdentityCandidate, IrCoedge, IrLoopBoundary, LoopId, Pcurve, PcurveGeometry, Point,
+    PointId, ProjectedBrep, ProjectedSink, Sense, SolvedCurveGeometry, SolvedSurfaceGeometry,
+    StreamHandle, SurfaceGeometry, Vertex, VertexId, XtIdentityKind, XtProjectionSite, XtScopeRole,
 };
 
 use cadmpeg_ir::geometry::periods::pole_travel;
 use cadmpeg_ir::geometry::revolved::{RevolvedForm, RevolvedProfile};
+use cadmpeg_ir::ids::PcurveId;
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::topology::band_seam::BandSeam;
@@ -522,15 +522,10 @@ pub fn synthesize_band_seams(
 }
 
 struct SeamRings<K> {
-    /// The vertex of each ring.
     vertices: [K; 2],
-    /// The center and radius of each ring circle.
     circles: [(cadmpeg_ir::math::Point3, f64); 2],
-    /// The position of each ring vertex that another edge also bounds.
     stored: [Option<cadmpeg_ir::math::Point3>; 2],
-    /// The surface axis.
     axis: cadmpeg_ir::math::Vector3,
-    /// The surface reference direction.
     reference: cadmpeg_ir::math::Vector3,
 }
 
@@ -639,15 +634,10 @@ fn ring_seam_points(
 
 const PINNED_SEAM_ALIGNMENT_MM: f64 = 1.0e-3;
 
-/// Distance in millimetres within which a vertex lies at a sphere pole: the
-/// modeller linear resolution, `1e-8` m.
 const POLE_VERTEX_RESOLUTION_MM: f64 = 1.0e-5;
 
 const POLE_ANGLE_RESOLUTION: f64 = 1.0e-9;
 
-/// Distance in millimetres within which a vertex of an edge that is a point lies
-/// at a sphere pole: the largest of the linear resolution and the tolerances
-/// that the edge and the vertex state.
 pub(crate) fn pole_allowance(stated: [Option<f64>; 2]) -> f64 {
     stated
         .into_iter()
@@ -655,7 +645,6 @@ pub(crate) fn pole_allowance(stated: [Option<f64>; 2]) -> f64 {
         .fold(POLE_VERTEX_RESOLUTION_MM, f64::max)
 }
 
-/// The poles of `sphere`: the one along its axis, then the one against it.
 pub(crate) fn sphere_poles(
     sphere: &cadmpeg_ir::geometry::analytic::SphereSurface,
 ) -> [cadmpeg_ir::math::Point3; 2] {
@@ -671,20 +660,14 @@ pub(crate) fn sphere_poles(
     })
 }
 
-/// The edge at a pole that closes the ring of one sphere face.
 struct PoleSeam {
     face_index: usize,
     loop_id: LoopId,
-    /// The coedges of the ring without the edge.
     ring: Vec<CoedgeId>,
-    /// The place of the edge in the ring.
     after_pole: usize,
     point: cadmpeg_ir::math::Point3,
     vertex: VertexId,
-    /// The parameter line at the pole, from the angle at which the ring
-    /// arrives.
     line: cadmpeg_ir::geometry::pcurve::LinePcurve,
-    /// The angle to the one at which the ring leaves.
     amount: f64,
 }
 
@@ -943,8 +926,6 @@ pub fn synthesize_sphere_seams(
             continue;
         }
         let axis = *sphere_surface.frame().axis().as_raw();
-        // The seam lies at the pole that is a vertex of the ring; the north
-        // pole takes precedence.
         let pole = [true, false]
             .into_iter()
             .zip(sphere_poles(sphere_surface))

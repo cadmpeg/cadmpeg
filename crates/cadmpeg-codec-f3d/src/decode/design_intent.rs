@@ -98,9 +98,7 @@ pub(super) struct DesignGeometry<'a> {
 
 #[derive(Clone, Copy)]
 pub(super) enum DesignPath {
-    /// A B-rep was transferred.
     Geometry,
-    /// No B-rep.
     Bodyless,
 }
 
@@ -152,13 +150,8 @@ pub(super) struct DesignNative {
     design_body_bounds: Vec<DesignBodyBounds>,
     pub(super) design_configurations: Vec<NativeDesignConfiguration>,
     pub(super) configuration_roots_unbound: usize,
-    /// Phase-1 scopes with their design-intent bindings. Supersedes the
-    /// product-prerequisite scopes in native storage.
     design_parameter_scopes: Vec<DesignParameterScope>,
-    /// While phase 2 runs, every header it reads, starting from the phase-1
-    /// headers. Phase 2 returns only the headers it added.
     design_record_headers: Vec<DesignRecordHeader>,
-    /// Surface-trim operations of the admitted scopes.
     design_surface_trim_operations: Vec<DesignSurfaceTrimOperation>,
     design_sheet_metal_settings:
         Vec<crate::records::sheet_metal_settings::DesignSheetMetalSettings>,
@@ -1180,8 +1173,8 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         let tails_res = crate::design::decode::body_reference_tails::decode(ctx, scan);
         let forms_res = (|| -> Result<_, CodecError> {
             let mut forms = crate::design::feature_project::form_cages::FormProjection::new(scan);
-            let mut form_cages = std::collections::HashMap::new();
-            let mut form_evidence = std::collections::HashMap::new();
+            let mut form_cages = crate::history_records::fast_map::FastMap::default();
+            let mut form_evidence = crate::history_records::fast_map::FastMap::default();
             let mut form_losses = Vec::new();
             for scope in scopes {
                 if scope.kind() != crate::records::feature::scope::DesignFeatureKind::Form
@@ -1692,43 +1685,21 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         linear_tolerance: geometry.tolerances.linear.get(),
         angular_tolerance: geometry.tolerances.angular.get(),
     };
-    let mut bound_profiles = HashMap::new();
-    let mut bound_loft_sections = HashMap::new();
-    for bound in [
-        crate::design::profile_select::bind_loft_and_revolve_sketch_selections(
-            ctx,
-            &profile_work,
-            scan,
+    let bound = crate::design::profile_select::bind_sketch_selections_parallel(
+        ctx,
+        &profile_work,
+        scan,
+        (
             &mut design.design_construction_operand_groups,
             &design.design_record_headers,
-            &sketch_resolution,
-            (&design.design_parameter_scopes, &mut revolutions),
-        )?,
-        crate::design::profile_select::bind_face_source_profiles(
-            ctx,
-            &profile_work,
             &design.design_face_source_groups,
-            &sketch_resolution,
-        )?,
-        crate::design::profile_select::bind_sheet_metal_sketch_profiles(
-            ctx,
-            &profile_work,
-            &design.design_parameter_scopes,
-            &design.design_construction_operand_groups,
-            &sketch_resolution,
-        )?,
-        crate::design::profile_select::bind_sweep_sketch_profiles(
-            ctx,
-            &profile_work,
-            &design.design_parameter_scopes,
-            &design.design_construction_operand_groups,
-            &sketch_resolution,
-        )?,
-    ] {
-        losses.extend(bound.losses);
-        bound_profiles.extend(bound.profiles);
-        bound_loft_sections.extend(bound.loft_sections);
-    }
+        ),
+        &sketch_resolution,
+        (&design.design_parameter_scopes, &mut revolutions),
+    )?;
+    losses.extend(bound.losses);
+    let bound_profiles = bound.profiles;
+    let bound_loft_sections = bound.loft_sections;
     crate::design::revolutions::bind_face_profiles(
         &mut revolutions,
         &design.design_construction_operand_groups,
@@ -2062,15 +2033,15 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
     let mut sources = mesh_records
         .sources
         .into_iter()
-        .collect::<std::collections::HashMap<_, _>>();
+        .collect::<crate::history_records::fast_map::FastMap<_, _>>();
     let mut tessellations = mesh_records
         .tessellations
         .into_iter()
-        .collect::<std::collections::HashMap<_, _>>();
+        .collect::<crate::history_records::fast_map::FastMap<_, _>>();
     let mut operations = mesh_records
         .operations
         .into_iter()
-        .collect::<std::collections::HashMap<_, _>>();
+        .collect::<crate::history_records::fast_map::FastMap<_, _>>();
     for scope in &mut design.design_parameter_scopes {
         scope.mesh_operation = operations.remove(&scope.id);
         scope.mesh_sources = sources.remove(&scope.id).unwrap_or_default();
@@ -2235,25 +2206,15 @@ pub(super) fn owner_related_indices(
 }
 
 struct RelatedDesignOutcome {
-    /// Construction tracking path references that stay source-only.
     untyped_tracking_paths: usize,
-    /// Profile and edge-selection loss notes.
     losses: Vec<LossNote>,
-    /// The faces that face recipes name, which the Extrude targets can settle.
     own_names: Vec<crate::history::face_operand_history::OwnNameFace>,
-    /// Sketch-container records given up as parts.
     given_up: Vec<cadmpeg_ir::unknown::part::GivenUpPart>,
-    /// Bound scope-to-history map reused after `extend_related_design_records`.
     scope_histories: HashMap<String, String>,
-    /// Losses collected while binding `scope_histories`.
     scope_history_losses: Vec<LossNote>,
-    /// Shell wall selections computed once and reused for recipe-vs-wall losses.
     shell_wall_selections: Vec<crate::history::shell_walls::ShellWallSelection>,
 }
 
-/// End the companion payloads that no recipe and no dimension frame carries past
-/// a Position scope, and report the payloads that hold records whose companion
-/// is assumed.
 fn settle_companion_payloads(
     prereqs: &ProductPrereqs,
     design: &mut DesignNative,
@@ -3242,7 +3203,7 @@ fn extend_related_design_records(
     profile_losses.extend(placement_losses);
     post_swept.sketch_derivations?;
     let given_up = crate::design::decode::record::give_up_frames(ctx, scan, placement_given_up)?;
-    let mut stream_lengths = std::collections::HashMap::new();
+    let mut stream_lengths = crate::history_records::fast_map::FastMap::default();
     for entry in scan
         .entries
         .iter()

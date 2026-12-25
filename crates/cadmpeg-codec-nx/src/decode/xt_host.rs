@@ -67,11 +67,8 @@ pub(super) struct NxXtHost<'a, 'scan> {
     rmfastload_ids: Vec<u32>,
     preselection: Option<Preselection>,
     selection_applied: bool,
-    /// Whether the body selection dropped topology whose carriers stay.
     carriers_unpruned: bool,
-    /// Attribute facts of every parsed stream.
     attributes: Vec<StreamAttributes>,
-    /// GROUP records of every parsed stream that states one.
     groups: Vec<StreamGroups>,
 }
 
@@ -353,10 +350,6 @@ impl XtHostHooks for NxXtHost<'_, '_> {
         self.history = history;
         self.given_up.extend(given_up);
         self.attach_xt_attributes(ir, annotations)
-    }
-
-    fn retained_stream_classes(&self) -> &'static [cadmpeg_core::decode::ArenaClass] {
-        &[cadmpeg_core::decode::ArenaClass::Model]
     }
 
     fn retain_stream_data(

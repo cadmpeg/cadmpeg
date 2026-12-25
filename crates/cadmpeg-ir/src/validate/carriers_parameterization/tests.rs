@@ -64,9 +64,8 @@ fn unknown_surface_dangling_record_is_flagged() {
     let report = validate_neutral(&ir).expect("validate the neutral model");
     assert!(report.findings.iter().any(|finding| {
         finding.check == Check::ReferentialIntegrity
-            && finding
-                .message
-                .contains("missing unknown record `test:model:entity#missing`")
+            && finding.rule.as_str() == "topology.references-missing"
+            && finding.message.contains("test:model:entity#missing")
     }));
 }
 
@@ -246,7 +245,8 @@ fn coedge_pcurve_range_reported(ir: &crate::document::CadIr) -> bool {
         .iter()
         .any(|finding| {
             finding.check == Check::ParameterDomain
-                && finding.message.contains("coedge pcurve range")
+                && finding.rule.as_str()
+                    == "carriers_parameterization.coedge-pcurve-range-outside-carrier-domain"
         })
 }
 
@@ -665,7 +665,9 @@ fn use_curve_on_a_line_nurbs(knot_end: f64, range: [f64; 2], periodic: bool) -> 
         .findings
         .into_iter()
         .filter(|finding| {
-            finding.check == Check::ParameterDomain && finding.message.contains("coedge use-curve")
+            finding.check == Check::ParameterDomain
+                && finding.rule.as_str()
+                    == "carriers_parameterization.coedge-use-curve-range-outside-carrier"
         })
         .map(|finding| finding.message)
         .collect()
@@ -680,9 +682,10 @@ fn use_curve_range_admits_roundoff_relative_to_the_knot_domain() {
     assert!(findings[0].contains("is outside its carrier domain"));
 }
 
-/// The `ParameterDomain` messages on the first edge and the first coedge
-/// after both state `range` on `geometry`.
-fn range_domain_findings(geometry: CurveGeometry, range: [f64; 2]) -> Vec<String> {
+fn range_domain_findings(
+    geometry: CurveGeometry,
+    range: [f64; 2],
+) -> Vec<crate::validate::Finding> {
     let mut ir = unit_cube().expect("valid unit cube fixture");
     let curve_id = ir.geometry.edges[0].curve().cloned().unwrap();
     if let Some(construction) = geometry.procedural_construction() {
@@ -722,7 +725,6 @@ fn range_domain_findings(geometry: CurveGeometry, range: [f64; 2]) -> Vec<String
                     .as_ref()
                     .is_some_and(|entity| entities.contains(entity))
         })
-        .map(|finding| finding.message)
         .collect()
 }
 
@@ -752,12 +754,11 @@ fn a_range_past_a_procedural_carriers_nurbs_cache_is_out_of_domain() {
     assert!(range_domain_findings(cached(unit_line_nurbs(false)), [0.0, 1.0]).is_empty());
     let findings = range_domain_findings(cached(unit_line_nurbs(false)), [0.0, 2.0]);
     assert_eq!(findings.len(), 2, "{findings:?}");
-    assert!(findings
-        .iter()
-        .any(|message| message.contains("edge parameter range")));
-    assert!(findings
-        .iter()
-        .any(|message| message.contains("coedge use-curve range [0, 2]")));
+    assert!(findings.iter().any(|finding| finding.rule.as_str()
+        == "carriers_parameterization.edge-parameter-range-outside-canonical-carrier"));
+    assert!(findings.iter().any(|finding| finding.rule.as_str()
+        == "carriers_parameterization.coedge-use-curve-range-outside-carrier"
+        && finding.message.contains("[0, 2]")));
 }
 
 #[test]

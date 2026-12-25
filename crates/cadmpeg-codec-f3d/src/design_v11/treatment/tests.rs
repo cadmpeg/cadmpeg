@@ -22,7 +22,6 @@ use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::units::FinitePoint3;
 use serde_json::Value;
 
-mod chamfer_groups;
 mod chamfer_sides;
 mod fillet_set_order;
 
@@ -1156,8 +1155,6 @@ fn a_chamfer_without_sets_pairs_its_parameters_with_its_groups_in_owner_order() 
     assert!(chamfer(&unpaired).sets.iter().all(|set| set.size.is_none()));
 }
 
-/// One group of role `BODIES_A` whose one member is `member` and whose trailing
-/// run names one set flag.
 fn full_round_group(member: u32) -> DesignConstructionOperandGroup {
     let mut wire = json::to_value(group(0, 100, &[member], DesignOperandRole::BODIES_A)).unwrap();
     wire["frame"]["trailing_record_indices"] = cadmpeg_core::json!([225]);
@@ -1326,7 +1323,6 @@ fn a_tangent_chained_fillet_distinguishes_explicit_seeds_from_the_evaluated_chai
 
 #[test]
 fn a_fixed_radius_binds_its_parameter_where_both_have_one_value() {
-    // The lane stores centimetres, and the parameter states millimetres.
     for (value, bound) in [(5.0, true), (7.0, false)] {
         let document = Document::new([fixed_fillet(cadmpeg_core::json!({"groups": [{
             "radii": [0.5], "radius_record_indexes": [10], "radius_offsets": [0]

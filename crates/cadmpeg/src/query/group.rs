@@ -18,6 +18,7 @@ use super::field_path::{reach, FieldPath, PathCheck, ValueKey};
 use super::item::{record_matches, WhereClause};
 use super::print_json;
 
+/// Input selection for `query group`.
 #[derive(Debug, Args)]
 #[command(group(
     clap::ArgGroup::new("arena_input")

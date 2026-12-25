@@ -34,13 +34,7 @@ pub(crate) struct Bounded {
 #[derive(Debug, PartialEq)]
 pub(crate) enum Trims {
     Absent,
-    /// The trim loops bound the faces. `region_assumed` states that an
-    /// authored loop direction disagrees with its nesting depth.
-    Read {
-        region_assumed: bool,
-    },
-    /// The trim loops do not bound a face, for the reason given; the face
-    /// is bounded by the sides of the parameter range.
+    Read { region_assumed: bool },
     Dropped(String),
 }
 
@@ -231,7 +225,6 @@ fn area(polygon: &[Uv]) -> f64 {
         .sum()
 }
 
-/// Whether `point` is outside the box from `low` to `high`.
 fn outside([low, high]: [Uv; 2], point: Uv) -> bool {
     (0..2).any(|axis| point[axis] < low[axis] || point[axis] > high[axis])
 }

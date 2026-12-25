@@ -11,10 +11,13 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_core::convert::f32_from_f64;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
+use cadmpeg_core::text::NamedCount;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::taken_names::TakenNames;
 use cadmpeg_ir::design::units::UnitSymbol;
+use cadmpeg_ir::transform::Transform;
 
+use super::emit::MAX_LISTED;
 use super::shape::MILLIMETRES_PER_METRE;
 use super::tree::{
     for_each_option, latin1, parse_rgb_floats, parse_unit_float, slot_segment, user_index_name,
@@ -22,18 +25,13 @@ use super::tree::{
 };
 use super::walk::Record;
 
-// resource-cap: MAX_DUPLICATE_BODY_LIST = N
-const MAX_DUPLICATE_BODY_LIST: usize = 5;
 const RETAIN_STRUCTURE: &str = "edrawings_structure";
 const MAP_ENTRY_OVERHEAD: usize = 48;
 
-/// Prefix trie storing `/`-separated path segments once so deep hierarchies
-/// never duplicate ancestor strings per node, library body, or include.
 #[derive(Debug)]
 pub(super) struct PathTable {
     segments: Vec<String>,
     seg_ids: HashMap<String, u32>,
-    /// `(parent_id, segment_id)` for each path node; index `0` is the root.
     nodes: Vec<(u32, u32)>,
     edges: HashMap<(u32, u32), u32>,
 }
@@ -234,8 +232,8 @@ pub(super) struct Structure {
     pub(super) orphan_slots: Vec<u32>,
     pub(super) ignored_matrices: usize,
     pub(super) ignored_matrix_segments: BTreeSet<String>,
-    pub(super) duplicate_bodies: Vec<String>,
-    pub(super) duplicate_body_count: usize,
+    /// Canonical library body paths defined more than once.
+    pub(super) duplicate_bodies: NamedCount,
     pub(super) ignored_includes: usize,
     /// Narrow user options consumed here whose non-ASCII bytes assumed Latin-1.
     pub(super) assumed_option_encodings: usize,
@@ -267,8 +265,7 @@ impl Default for Structure {
             orphan_slots: Vec::new(),
             ignored_matrices: 0,
             ignored_matrix_segments: BTreeSet::new(),
-            duplicate_bodies: Vec::new(),
-            duplicate_body_count: 0,
+            duplicate_bodies: NamedCount::showing(MAX_LISTED),
             ignored_includes: 0,
             assumed_option_encodings: 0,
             duplicate_config_keys: 0,
@@ -300,6 +297,21 @@ pub(super) fn is_identity_matrix(matrix: &[f32; 12]) -> bool {
         .iter()
         .zip(IDENTITY_MATRIX)
         .all(|(&got, want)| (f64::from(got) - f64::from(want)).abs() <= IDENTITY_MATRIX_TOL)
+}
+
+/// The largest [`Transform::rigid_deviation`] of a rotation that a stream
+/// matrix or a product of stream matrices rounds to single precision.
+pub(super) const RIGID_MATRIX_TOL: f64 = 1.0e-5;
+
+/// The column-vector form of a stream matrix, with its translation times
+/// `unit_scale`. `None` when a value is not finite.
+pub(super) fn column_transform(matrix: &[f32; 12], unit_scale: f64) -> Option<Transform> {
+    let [r0, r1, r2, r3, r4, r5, r6, r7, r8, tx, ty, tz] = matrix.map(f64::from);
+    Transform::affine([
+        [r0, r3, r6, tx * unit_scale],
+        [r1, r4, r7, ty * unit_scale],
+        [r2, r5, r8, tz * unit_scale],
+    ])
 }
 
 pub(super) fn compose_row(inner: &[f32; 12], outer: &[f32; 12]) -> [f32; 12] {
@@ -842,12 +854,9 @@ impl Extractor<'_, '_, '_> {
             let path_id = self.intern_canonical_path(name)?;
             let index = match self.body_index.get(&path_id).copied() {
                 Some(index) => {
-                    self.structure.duplicate_body_count += 1;
-                    if self.structure.duplicate_bodies.len() < MAX_DUPLICATE_BODY_LIST {
-                        self.structure
-                            .duplicate_bodies
-                            .push(self.structure.paths.format_path(path_id, true));
-                    }
+                    self.structure
+                        .duplicate_bodies
+                        .push(self.structure.paths.format_path(path_id, true));
                     index
                 }
                 None => {

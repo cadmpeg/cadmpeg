@@ -20,8 +20,6 @@ pub(crate) fn same_axis_line(left: (Point3, UnitVector3), right: (Point3, UnitVe
     same_axis_line_within(left, right, SAME_AXIS_LINE_DISTANCE)
 }
 
-/// Whether two axes lie on one line within `linear` millimetres. The senses of
-/// the directions can differ.
 pub(crate) fn same_axis_line_within(
     left: (Point3, UnitVector3),
     right: (Point3, UnitVector3),
@@ -276,7 +274,6 @@ pub(crate) struct AsmDeltaState {
 }
 
 impl AsmDeltaState {
-    /// The node links of the state.
     pub(crate) fn links(&self) -> StateLinks {
         StateLinks {
             node_index: self.node_index,
@@ -522,10 +519,7 @@ fn rebuild_page_prefix<T>(pages: &[Arc<Vec<T>>]) -> (Vec<usize>, usize) {
     (prefix, total)
 }
 struct SharedVecInner<T> {
-    /// Non-empty contiguous pages. Empty sequence has `pages.is_empty() && len == 0`.
     pages: Vec<Arc<Vec<T>>>,
-    /// Prefix sum of page lengths (`prefix[0] == 0`, `prefix[pages.len()] == len`)
-    /// when non-empty.
     prefix: Vec<usize>,
     len: usize,
     sorted: std::sync::atomic::AtomicU8,
@@ -1192,7 +1186,6 @@ impl SharedVec<i64> {
         self.any_adjacent(|before, value| before > value)
     }
 
-    /// Whether `holds` a value and the one after it.
     #[inline]
     fn any_adjacent(&self, holds: impl Fn(i64, i64) -> bool) -> bool {
         let mut before: Option<i64> = None;
@@ -2058,8 +2051,7 @@ pub(crate) struct AsmHistoricalTopologyDelta {
     pub(crate) pcurves: AsmHistoricalEntityDelta,
 }
 
-#[derive(Debug, PartialEq, Deserialize)]
-#[cfg_attr(not(test), derive(Clone))]
+#[derive(Debug, PartialEq, Deserialize, Clone)]
 #[serde(try_from = "AsmHistoryRecordWire")]
 pub(crate) struct AsmHistoryRecord {
     pub(crate) id: SharedText,
@@ -2068,26 +2060,6 @@ pub(crate) struct AsmHistoryRecord {
     pub(crate) byte_offset: u64,
     pub(crate) framing: AsmHistoryRecordFraming,
     pub(crate) raw_bytes: NativeBytes<Vec<u8>>,
-}
-
-#[cfg(test)]
-std::thread_local! {
-    static HISTORY_RECORD_CLONE_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-#[cfg(test)]
-impl Clone for AsmHistoryRecord {
-    fn clone(&self) -> Self {
-        HISTORY_RECORD_CLONE_COUNT.with(|count| count.set(count.get() + 1));
-        Self {
-            id: self.id.clone(),
-            parent: self.parent.clone(),
-            revision_id: self.revision_id,
-            byte_offset: self.byte_offset,
-            framing: self.framing.clone(),
-            raw_bytes: (self.raw_bytes.clone()),
-        }
-    }
 }
 
 #[derive(Serialize)]
@@ -2337,32 +2309,13 @@ pub(crate) struct AsmBulletinBoard {
     pub(crate) changes: Vec<AsmEntityChange>,
 }
 
-#[derive(Debug, PartialEq, Deserialize)]
-#[cfg_attr(not(test), derive(Clone))]
+#[derive(Debug, PartialEq, Deserialize, Clone)]
 #[serde(try_from = "AsmEntityChangeSerde")]
 pub(crate) struct AsmEntityChange {
     pub(crate) id: SharedText,
     pub(crate) parent: SharedText,
     pub(crate) byte_offset: u64,
     pub(crate) kind: AsmEntityChangeKind,
-}
-
-#[cfg(test)]
-std::thread_local! {
-    static ENTITY_CHANGE_CLONE_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-#[cfg(test)]
-impl Clone for AsmEntityChange {
-    fn clone(&self) -> Self {
-        ENTITY_CHANGE_CLONE_COUNT.with(|count| count.set(count.get() + 1));
-        Self {
-            id: self.id.clone(),
-            parent: self.parent.clone(),
-            byte_offset: self.byte_offset,
-            kind: self.kind,
-        }
-    }
 }
 
 #[derive(Serialize)]
@@ -2546,94 +2499,6 @@ mod tests {
             json::to_vec(&rows).unwrap(),
             json::to_vec(&empty_rows).unwrap()
         );
-    }
-
-    #[test]
-    fn history_record_borrowed_wire_matches_owned_wire_bytes() {
-        use super::{AsmHistoryRecord, AsmHistoryRecordFraming, AsmHistoryRecordWire};
-
-        for framing in [
-            AsmHistoryRecordFraming::Framed {
-                index: 4,
-                name: "edge".into(),
-                entity_references: vec![7, -1],
-            },
-            AsmHistoryRecordFraming::Opaque {
-                error: "invalid frame".into(),
-            },
-        ] {
-            let record = AsmHistoryRecord {
-                id: "f3d:native:history_record#1".into(),
-                parent: "f3d:native:state#1".into(),
-                revision_id: Some(7),
-                byte_offset: 12,
-                framing,
-                raw_bytes: (b"history payload".to_vec()).into(),
-            };
-            let old = AsmHistoryRecordWire::from(record.clone());
-            assert_eq!(json::to_vec(&record).unwrap(), json::to_vec(&old).unwrap());
-        }
-    }
-
-    #[test]
-    fn history_record_native_retained_limit_refuses_before_raw_bytes_clone() {
-        let record = super::AsmHistoryRecord {
-            id: "f3d:native:history_record#1".into(),
-            parent: "f3d:native:state#1".into(),
-            revision_id: Some(7),
-            byte_offset: 12,
-            framing: super::AsmHistoryRecordFraming::Framed {
-                index: 4,
-                name: "edge".into(),
-                entity_references: vec![7, -1],
-            },
-            raw_bytes: ([0xab; 4096].to_vec()).into(),
-        };
-        let stored = crate::test_support::native_fixture::assert_borrowed_native_retained_limit(
-            &record,
-            "asm_history_records",
-            &super::HISTORY_RECORD_CLONE_COUNT,
-        );
-        assert_eq!(stored, json::to_value(&record).unwrap());
-    }
-
-    #[test]
-    fn entity_change_borrowed_wire_matches_owned_wire_bytes() {
-        use super::{AsmEntityChange, AsmEntityChangeKind, AsmEntityChangeSerde};
-
-        for kind in [
-            AsmEntityChangeKind::Insert { new: 7 },
-            AsmEntityChangeKind::Delete { old: 8 },
-            AsmEntityChangeKind::Update { old: 8, new: 7 },
-        ] {
-            let change = AsmEntityChange {
-                id: "f3d:native:entity_change#1".into(),
-                parent: "f3d:native:bulletin#1".into(),
-                byte_offset: 12,
-                kind,
-            };
-            let owned = AsmEntityChangeSerde::from(change.clone());
-            assert_eq!(
-                json::to_vec(&change).unwrap(),
-                json::to_vec(&owned).unwrap()
-            );
-        }
-    }
-
-    #[test]
-    fn entity_change_native_retained_limit_refuses_before_string_clone() {
-        let change = super::AsmEntityChange {
-            id: "f3d:native:entity_change#1".into(),
-            parent: "f3d:native:bulletin#1".into(),
-            byte_offset: 12,
-            kind: super::AsmEntityChangeKind::Update { old: 8, new: 7 },
-        };
-        let stored = crate::test_support::native_fixture::assert_borrowed_native_retained_limit(
-            &change,
-            "asm_entity_changes",
-            &super::ENTITY_CHANGE_CLONE_COUNT,
-        );
-        assert_eq!(stored, json::to_value(&change).unwrap());
     }
 
     #[test]

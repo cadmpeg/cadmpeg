@@ -91,7 +91,7 @@ use crate::families::standard::fbb;
 use crate::families::{FamilyEntityAdmission, FamilyOutput};
 use crate::loss::CatiaLossCode;
 use crate::math::unit_vector;
-use crate::nurbs::{nearest_pole_parameters, nurbs_surface_parameter_domain};
+use crate::nurbs::nurbs_surface_parameter_domain;
 use crate::places::Places;
 use crate::surface_distance::on_nurbs_surface;
 use crate::variant::Variant;
@@ -1414,15 +1414,12 @@ fn add_e5_rolling_ball_procedures(
 
 #[derive(Debug, Clone)]
 struct StandardPopulationSelection {
-    /// The face row run the population takes, at its offsets in the main
-    /// data stream.
     face_run: fbb::FbbFaceRun,
     spine: Vec<u8>,
     records: Vec<StandardSurfaceRecord>,
     supports: Vec<crate::families::standard::records::StandardCurveSupport>,
     edge_table_form: EdgeTableForm,
     vertex_roster: Option<Vec<u32>>,
-    /// The surface population was the first of several that fit.
     roster_assumed: bool,
 }
 
@@ -2763,7 +2760,6 @@ fn try_decode_standard_population<'a>(
     for (id, stream, offset, tag, exactness) in surface_annotations {
         admitted!(annotate(&mut annotations, &id, stream, u64_from_index(offset), tag, exactness));
     }
-    // A curve support counts only beside the edge row that it states.
     let edge_supports = match standard_edge_count {
         Some(_) => curve_supports.as_slice(),
         None => &[],
@@ -3260,16 +3256,10 @@ const MAX_BINDING_OPERATIONS: usize = 1_000_000;
 
 #[derive(Clone, PartialEq)]
 struct StandardEdgeSupport {
-    /// Persistent support-surface identities in wrapper order.
     surface_object_ids: [u32; 2],
-    /// Exact neutral support carriers.
     carriers: [crate::families::b5::transfer::ResolvedPcurveSurface; 2],
-    /// The map from the parameters of each support construction to those of its
-    /// carrier.
     charts: [ArcChart; 2],
-    /// Exact support pcurves in wrapper order, on the support constructions.
     pcurves: [PcurveGeometry; 2],
-    /// Shared native parameter interval.
     parameter_range: [f64; 2],
 }
 
@@ -4195,9 +4185,7 @@ fn standard_limit_curve_point_parameter(
 const LIMIT_CURVE_BOX_REJECT_MARGIN: f64 = 1.0e-9;
 
 struct LimitCurvePointSearch {
-    /// Each span's controls, parameter range and control box.
     spans: Vec<(BezierSpan, [f64; 2], ControlBox)>,
-    /// The box of all controls.
     bounds: ControlBox,
     tolerance: f64,
     parameter_tolerance: f64,
@@ -4527,7 +4515,6 @@ struct StandardTopologyInputs<'a, 'entities, 'budget, Storage> {
 #[derive(Default)]
 struct AttachedTopology {
     bound_limit_curves: usize,
-    /// Edges whose interval the stored display samples select.
     sampled_edges: BTreeSet<EdgeId>,
 }
 
@@ -4785,7 +4772,6 @@ struct EmitStandardTopologyInputs<'a, 'entities, 'budget, Storage> {
     surface_indices: &'a HashMap<SurfaceId, usize>,
     supports: &'a [crate::families::standard::records::StandardCurveSupport],
     topology: &'a StandardTopology,
-    /// Interior display samples of each edge row.
     edge_samples: &'a [Option<Vec<Point3>>],
     native_edge_supports: &'a [Option<&'a StandardEdgeSupport>],
     limit_curve_bindings: &'a [Option<StandardLimitCurveBinding>],
@@ -5780,13 +5766,10 @@ fn point_on_nurbs_surface(
     if point_outside_nurbs_control_bounds(point, surface, reach) {
         return Ok(false);
     }
-    let mut parameters = nearest_pole_parameters(surface, point);
+    let mut parameters = surface.nearest_pole_parameters(point);
     on_nurbs_surface(ctx, surface, point, reach, &mut parameters)
 }
 
-/// The carrier that each face takes in every assignment of the faces to
-/// distinct owners. `None` where no assignment exists or the search uses up
-/// `budget`.
 fn invariant_face_carrier_bindings(
     face_edges: &[Vec<(usize, Vec<usize>)>],
     owner_count: usize,
@@ -5921,8 +5904,6 @@ fn bind_standard_a5_owner_surfaces(
     bind_owned_carriers(ctx, ir, annotations, face_bounds, &owners, carriers, budget)
 }
 
-/// The model-space box of the face of an owner. Only an all-compact owner states
-/// it.
 fn owner_face_box(
     encoding: crate::families::b2::records::B2OwnerReferenceEncoding,
     tail: &crate::native::owner_numeric_tail::CatiaOwnerNumericTail,
@@ -5931,7 +5912,6 @@ fn owner_face_box(
         .then(|| tail.bounds())
 }
 
-/// Whether a surface of the document has no geometry.
 fn has_unknown_surface(ir: &CadIr) -> bool {
     ir.geometry.surfaces.iter().any(|surface| {
         matches!(

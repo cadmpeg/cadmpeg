@@ -68,8 +68,6 @@ struct NamedFace<'a> {
     values: Vec<i64>,
 }
 
-/// A schema-44 generated naming record and the source index of its one source
-/// name.
 fn current_naming(attribute: &SourceAttribute) -> Option<(Naming<'_>, i64)> {
     let naming = NamingAttribute::of_attribute(attribute)?;
     if !matches!(
@@ -88,25 +86,18 @@ fn faces_of_one_solid<'a, T>(
     geometry: &'a Topology,
     mut names: HashMap<&str, T>,
 ) -> Option<(Vec<(&'a Face, T)>, &'a BodyId)> {
-    let mut shell_regions = HashMap::new();
-    for shell in &geometry.shells {
-        shell_regions.entry(&shell.id).or_insert(&shell.region);
-    }
-    let mut regions = HashMap::new();
-    for region in &geometry.regions {
-        regions.entry(&region.id).or_insert(region);
-    }
+    let owners = geometry.body_owners();
     let mut selected = Vec::with_capacity(names.len());
     let mut body = None;
     for face in &geometry.faces {
         let Some(named) = names.remove(face.id.as_str()) else {
             continue;
         };
-        let region = *regions.get(*shell_regions.get(&face.shell)?)?;
-        if body.is_some_and(|body| body != &region.body) {
+        let owner = owners.of_face(face)?;
+        if body.is_some_and(|body| body != owner) {
             return None;
         }
-        body = Some(&region.body);
+        body = Some(owner);
         selected.push((face, named));
     }
     let body = body?;
@@ -119,10 +110,6 @@ fn faces_of_one_solid<'a, T>(
     (names.is_empty() && solid).then_some((selected, body))
 }
 
-/// Faces of the carrier with the schema-44 naming attributes of `generator`,
-/// all in one solid body. Without `joined`, they are every face of that body.
-/// A joined result body also holds faces of the body it merged with, so
-/// `joined` admits faces that no attribute of the generator names.
 fn owned_faces_in(
     ir: ResultGeometry<'_>,
     generator: u32,
@@ -134,10 +121,6 @@ fn owned_faces_in(
             continue;
         };
         if attribute.name == LEGACY_SWEEP_CLASS {
-            // A malformed record that does not name this generator first
-            // leaves its face unowned, so one bad record elsewhere does not
-            // stop the check. A record that names the generator first but
-            // lacks the owned form refuses the sweep.
             match legacy_name_tail(attribute, generator) {
                 LegacyOwner::Generator(tail) => {
                     if names
@@ -174,29 +157,7 @@ fn owned_faces_in(
             values,
         })
         .collect::<Vec<_>>();
-    let body_regions = ir
-        .geometry
-        .regions
-        .iter()
-        .filter(|region| &region.body == body)
-        .map(|region| &region.id)
-        .collect::<HashSet<_>>();
-    let shells = ir
-        .geometry
-        .shells
-        .iter()
-        .filter(|shell| body_regions.contains(&shell.region))
-        .map(|shell| &shell.id)
-        .collect::<HashSet<_>>();
-    if !joined
-        && ir
-            .geometry
-            .faces
-            .iter()
-            .filter(|face| shells.contains(&face.shell))
-            .count()
-            != selected.len()
-    {
+    if !joined && ir.geometry.faces_of_bodies(|id| id == body).count() != selected.len() {
         return None;
     }
     Some(selected)
@@ -952,8 +913,6 @@ fn loft_owned_consistent(
                 _ => false,
             }
         } else if name == LEGACY_CAP_CLASS || name == LEGACY_SIDE_CLASS {
-            // `legacy_owned_faces` refuses the whole loft for a legacy
-            // attribute of another form, so the screen does too.
             let Some(record) = LegacyRecord::read(attribute) else {
                 return false;
             };
@@ -1025,17 +984,10 @@ fn loft_result_in(
 
 #[derive(Debug)]
 pub(in crate::feature::loft_sweep) enum Unproved {
-    /// Neither the final model nor the state after the loft holds a complete
-    /// generator-owned result.
     Result,
-    /// The history state of the loft does not decode.
     StateFailed,
-    /// A limit prevented the history-state result proof.
     Bounded(StateLimit),
-    /// The state after the loft holds a complete generator-owned result, and
-    /// the result body does not merge with a body of the preceding state.
     NotJoined,
-    /// The decode of a state failed.
     Codec(CodecError),
 }
 
@@ -1110,17 +1062,21 @@ pub(in crate::feature::loft_sweep) fn loft_join_proof(
 }
 
 fn largest_solid_faces(geometry: &Topology) -> usize {
-    let mut per_body: HashMap<&str, usize> = HashMap::new();
-    for face in &geometry.faces {
-        let body = geometry
-            .shells
-            .iter()
-            .find(|shell| shell.id == face.shell)
-            .and_then(|shell| geometry.regions.iter().find(|r| r.id == shell.region))
-            .and_then(|region| geometry.bodies.iter().find(|body| body.id == region.body))
-            .filter(|body| body.kind == BodyKind::Solid);
-        if let Some(body) = body {
-            *per_body.entry(body.id.as_str()).or_default() += 1;
+    let owners = geometry.body_owners();
+    let solids = geometry
+        .bodies
+        .iter()
+        .filter(|body| body.kind == BodyKind::Solid)
+        .map(|body| &body.id)
+        .collect::<HashSet<_>>();
+    let mut per_body: HashMap<&BodyId, usize> = HashMap::new();
+    for body in geometry
+        .faces
+        .iter()
+        .filter_map(|face| owners.of_face(face))
+    {
+        if solids.contains(body) {
+            *per_body.entry(body).or_default() += 1;
         }
     }
     per_body.into_values().max().unwrap_or(0)
@@ -1161,42 +1117,20 @@ fn joined_result(
                     .collect(),
             )
         })?;
-    let body_of = |face: &Face| {
-        let shell = ir
-            .geometry
-            .shells
-            .iter()
-            .find(|shell| shell.id == face.shell)?;
-        let region = ir
-            .geometry
-            .regions
-            .iter()
-            .find(|region| region.id == shell.region)?;
-        Some(&region.body)
-    };
-    let body = body_of(owned.first()?)?;
-    let in_body = ir
-        .geometry
-        .faces
-        .iter()
-        .filter(|face| body_of(face) == Some(body))
+    let owners = ir.geometry.body_owners();
+    let body = owners.of_face(owned.first()?)?;
+    let in_body = (ir.geometry.faces.iter())
+        .filter(|face| owners.of_face(face) == Some(body))
         .count();
     in_body.checked_sub(owned.len())
 }
 
 enum LegacyOwner {
-    /// The first source name is the generator with name value -1; the tail
-    /// belongs to it.
     Generator(Vec<i64>),
-    /// Another feature's name comes first, or the record has no readable
-    /// first source name.
     Other,
-    /// The first source name is the generator, but the record lacks the
-    /// owned form.
     Refused,
 }
 
-/// The source index of the first source name of a legacy naming attribute.
 fn first_source(values: &[Option<AttributeValue>]) -> Option<i64> {
     match values.get(5..8)? {
         [Some(AttributeValue::Integer(_)), Some(AttributeValue::Integer(1..)), Some(AttributeValue::Integer(first))] => {
@@ -1206,7 +1140,6 @@ fn first_source(values: &[Option<AttributeValue>]) -> Option<i64> {
     }
 }
 
-/// A legacy naming attribute of integers.
 struct LegacyRecord {
     names: Vec<(i64, i64)>,
     tail: Vec<i64>,
@@ -1228,11 +1161,6 @@ impl LegacyRecord {
     }
 }
 
-/// The owner of a legacy naming attribute with the ten-integer sweep tail. The
-/// tail belongs to the first source name, so a record that lists the generator
-/// after another feature's name is not the sweep's. A record whose first name
-/// is the sweep owns the face only with name value -1 and the tail `section`,
-/// `span`, `role`, and seven zeros.
 fn legacy_name_tail(attribute: &SourceAttribute, generator: u32) -> LegacyOwner {
     if first_source(&attribute.values) != Some(i64::from(generator)) {
         return LegacyOwner::Other;

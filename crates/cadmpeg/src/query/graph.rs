@@ -20,6 +20,7 @@ use super::output::{Output, OutputArgs};
 
 const DEFAULT_MAX_PATHS: usize = 10_000;
 
+/// Input selection for `query graph`.
 #[derive(Debug, Args)]
 pub(crate) struct GraphArgs {
     /// CADIR document, native CAD file, or `-` for a JSON artifact on standard input.

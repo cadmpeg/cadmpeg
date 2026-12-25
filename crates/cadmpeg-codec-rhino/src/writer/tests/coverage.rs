@@ -11,8 +11,7 @@ use cadmpeg_ir::math::Point3;
 
 use crate::{RhinoArchiveVersion, RhinoCodec};
 
-/// The archive and the messages of its `export` losses.
-fn write_v8(ir: &CadIr) -> (Vec<u8>, Vec<String>) {
+fn write_v8(ir: &CadIr) -> (Vec<u8>, Vec<cadmpeg_ir::report::loss::LossNote>) {
     let plan = RhinoCodec
         .plan(
             EncodeInput::new(ir, None).with_target(TargetRequest::Explicit(
@@ -22,13 +21,12 @@ fn write_v8(ir: &CadIr) -> (Vec<u8>, Vec<String>) {
         .expect("the document is writable");
     let mut bytes = Vec::new();
     let report = plan.write_to(&mut bytes).expect("write");
-    let messages = report
+    let losses = report
         .losses
-        .iter()
+        .into_iter()
         .filter(|loss| loss.code.namespace() == "export")
-        .map(|loss| loss.message.clone())
         .collect();
-    (bytes, messages)
+    (bytes, losses)
 }
 
 #[test]
@@ -37,14 +35,15 @@ fn a_body_with_design_content_is_written_and_the_content_reported() {
     with_design_content(&mut ir);
 
     let (bytes, omitted) = write_v8(&ir);
-    assert_eq!(
-        omitted,
-        [
-            "the rhino write does not represent model arena `attributes`: 1 record(s) omitted",
-            "the rhino write does not represent model arena `design.parameters`: 1 record(s) \
-             omitted",
-        ]
-    );
+    assert_eq!(omitted.len(), 2, "{omitted:?}");
+    for arena in ["attributes", "design.parameters"] {
+        assert!(
+            omitted.iter().any(|loss| {
+                loss.code.local_code() == "arena.omitted" && loss.message.contains(arena)
+            }),
+            "{arena}: {omitted:?}"
+        );
+    }
     let decoded = RhinoCodec
         .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
         .expect("the written archive decodes");
@@ -60,14 +59,18 @@ fn design_content_alone_writes_an_empty_archive_and_says_so() {
     ir.geometry = cadmpeg_ir::document::Topology::default();
 
     let (_, omitted) = write_v8(&ir);
-    assert_eq!(
-        omitted,
-        [
-            "the written 3DM archive holds no object: the document states no geometry or mesh \
-             this writer encodes",
-            "the rhino write does not represent model arena `design.parameters`: 1 record(s) \
-             omitted",
-        ]
+    assert_eq!(omitted.len(), 2, "{omitted:?}");
+    assert!(
+        omitted
+            .iter()
+            .any(|loss| loss.code.local_code() == "output.empty"),
+        "{omitted:?}"
+    );
+    assert!(
+        omitted.iter().any(|loss| {
+            loss.code.local_code() == "arena.omitted" && loss.message.contains("design.parameters")
+        }),
+        "{omitted:?}"
     );
 }
 

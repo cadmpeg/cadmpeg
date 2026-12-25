@@ -73,7 +73,6 @@ fn solidcraft_to_freecad() {
     verify_pad(&convert(dir.path(), "pad.sc", "converted.FCStd"));
 }
 
-/// Two infinite lines that one point holds together leave the pad as it is.
 #[test]
 fn solidcraft_infinite_lines_to_freecad() {
     let mut ir = source_less();
@@ -130,8 +129,10 @@ fn freecad_to_solidcraft() {
     verify_solidcraft(&convert(dir.path(), "pad.FCStd", "converted.sc"), "p_1");
 }
 
+/// The writer has no form for a suppressed feature, and the design has no body,
+/// so the document is empty and the report says why.
 #[test]
-fn freecad_refuses_a_suppressed_pad() {
+fn freecad_leaves_out_a_suppressed_pad() {
     let mut ir = source_less();
     design::feature(&mut ir, "Pad").suppressed = Some(Dimension::Literal(true));
     let dir = tempfile::tempdir().unwrap();
@@ -147,16 +148,23 @@ fn freecad_refuses_a_suppressed_pad() {
             "-",
         ],
     )
-    .code(2);
+    .success();
     let report = report_on_stdout(&result);
-    let refusal = &report["refusal"];
-    assert_eq!(refusal["stage"], "plan");
-    let message = refusal["message"].as_str().unwrap();
+    let losses = report["export"]["losses"].as_array().unwrap();
+    let message = |code: &str| {
+        losses
+            .iter()
+            .find(|loss| loss["code"]["value"]["code"] == code)
+            .and_then(|loss| loss["message"].as_str())
+            .unwrap_or_else(|| panic!("{code}: {losses:?}"))
+    };
+    message("output.empty");
+    let history = message("writer.history-omitted");
     assert!(
-        message.contains("Pad") && message.contains("suppressed"),
-        "{message}"
+        history.contains("Pad") && history.contains("suppressed"),
+        "{history}"
     );
-    assert!(!dir.path().join("pad.FCStd").exists());
+    assert!(dir.path().join("pad.FCStd").exists());
 }
 
 fn solidcraft_cli() -> Option<PathBuf> {

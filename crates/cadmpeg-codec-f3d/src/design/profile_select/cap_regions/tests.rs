@@ -254,7 +254,7 @@ fn an_edge_without_a_proven_carrier_is_read_from_its_samples() {
                 .count(),
             1
         );
-        assert!(matches!(cap.pieces[2], super::Piece::Line(..)));
+        assert!(matches!(cap.pieces[2], super::PlanarSegment::Line { .. }));
         assert!((polygon_area(&cap.loops[0]).abs() - 1.0).abs() < 1e-12);
     }
 
@@ -265,13 +265,13 @@ fn an_edge_without_a_proven_carrier_is_read_from_its_samples() {
         TOLERANCE,
     )
     .unwrap();
-    let super::Piece::Arc { center, radius, .. } = cap.pieces[2] else {
+    let super::PlanarSegment::Arc { center, radius, .. } = cap.pieces[2] else {
         panic!("an arc piece");
     };
     assert!((center.u - 0.5).abs() < 1e-12 && (center.v - 0.625).abs() < 1e-12);
-    assert!((radius - 0.625).abs() < 1e-12);
+    assert!((radius.get() - 0.625).abs() < 1e-12);
     let mut ring = Vec::new();
-    cap.pieces[2].push(&mut ring);
+    super::push_polyline(&cap.pieces[2], &mut ring);
     assert!(ring.iter().all(|point| point.v >= 1.0 - 1e-12));
 
     let mut topology = loop_topology(&unit_square_corners(), &[(0, 1), (1, 2), (2, 3), (3, 0)]);
@@ -306,8 +306,6 @@ fn rows_that_contradict_an_edge_reading_read_no_cap() {
     assert!(face_cap(&xy_frame(), &topology, CAP, TOLERANCE).is_none());
 }
 
-/// A cap bounded by one closed edge where it meets a cylinder of `radius`
-/// about `center` along `axis`, with its seam at angle 0.
 fn circle_topology(center: (f64, f64), radius: f64, axis: Vector3) -> AsmHistoricalTopology {
     let mut topology = loop_topology(&[(center.0 + radius, center.1)], &[(0, 0)]);
     topology.face_loops.push(AsmHistoricalRelation {
@@ -351,17 +349,18 @@ fn a_closed_edge_is_a_circle_only_on_a_cylinder_about_the_cap_normal() {
     .unwrap();
     let circle = std::f64::consts::PI * 4.0;
     assert!((polygon_area(&cap.loops[0]).abs() - circle).abs() < 1e-2 * circle);
-    let [super::Piece::Arc {
+    let [super::PlanarSegment::Arc {
         center,
         radius,
-        sweep,
-        ..
+        start_angle,
+        end_angle,
     }] = cap.pieces.as_slice()
     else {
         panic!("one arc piece");
     };
     assert!((center.u - 1.0).abs() < 1e-12 && (center.v - 1.0).abs() < 1e-12);
-    assert!((radius - 2.0).abs() < 1e-12 && (sweep.abs() - TAU).abs() < 1e-12);
+    assert!((radius.get() - 2.0).abs() < 1e-12);
+    assert!(((end_angle - start_angle).abs() - TAU).abs() < 1e-12);
     assert!(face_cap(
         &xy_frame(),
         &circle_topology((1.0, 1.0), 2.0, Vector3::new(1.0, 0.0, 0.0)),
@@ -740,7 +739,6 @@ fn a_cut_beside_a_curve_that_no_region_excludes_reports_the_assumption() {
     }
 }
 
-/// A parabolic arch from (2, 0) to (-2, 0) with its apex at (0, `apex`).
 fn arch(id: &str, apex: f64) -> SketchEntity {
     let curve = cadmpeg_ir::geometry::pcurve::PcurveNurbs::from_lanes(
         2,

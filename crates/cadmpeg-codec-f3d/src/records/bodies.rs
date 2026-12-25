@@ -130,8 +130,7 @@ impl Serialize for DesignBodyMember {
 }
 
 /// Triplicated axis-aligned body bounds cached in the Design stream.
-#[derive(Debug, PartialEq, Deserialize)]
-#[cfg_attr(not(test), derive(Clone))]
+#[derive(Debug, PartialEq, Deserialize, Clone)]
 #[serde(try_from = "DesignBodyBoundsWire")]
 pub(crate) struct DesignBodyBounds {
     /// Globally unique deterministic identifier for this native record set.
@@ -148,27 +147,6 @@ pub(crate) struct DesignBodyBounds {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     body_binding_ids: Vec<DesignBodyBindingId>,
     corners: DesignMeshSceneBounds,
-}
-
-#[cfg(test)]
-std::thread_local! {
-    static BODY_BOUNDS_CLONE_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-#[cfg(test)]
-impl Clone for DesignBodyBounds {
-    fn clone(&self) -> Self {
-        BODY_BOUNDS_CLONE_COUNT.with(|count| count.set(count.get() + 1));
-        Self {
-            id: self.id.clone(),
-            entity_suffix: self.entity_suffix,
-            entity_byte_offset: self.entity_byte_offset,
-            record_byte_offsets: self.record_byte_offsets,
-            value_byte_offsets: self.value_byte_offsets,
-            body_binding_ids: self.body_binding_ids.clone(),
-            corners: self.corners,
-        }
-    }
 }
 
 #[derive(Serialize)]
@@ -349,8 +327,7 @@ impl From<DesignBodyBounds> for DesignBodyBoundsWire {
 }
 
 /// One ordered pair in a Design `BulkStream` BREP body-map record.
-#[derive(Debug, PartialEq, Deserialize)]
-#[cfg_attr(not(test), derive(Clone))]
+#[derive(Debug, PartialEq, Deserialize, Clone)]
 #[serde(try_from = "DesignBodyBindingWire")]
 pub(crate) struct DesignBodyBinding {
     /// Globally unique deterministic identifier for this native map entry.
@@ -395,35 +372,6 @@ pub(crate) struct DesignBodyBinding {
     /// that own such a Remove scope, ascending.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) consumers: Vec<u64>,
-}
-
-#[cfg(test)]
-std::thread_local! {
-    static BODY_BINDING_CLONE_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-#[cfg(test)]
-impl Clone for DesignBodyBinding {
-    fn clone(&self) -> Self {
-        BODY_BINDING_CLONE_COUNT.with(|count| count.set(count.get() + 1));
-        Self {
-            id: self.id.clone(),
-            stream: self.stream.clone(),
-            pair_count: self.pair_count,
-            pair_ordinal: self.pair_ordinal,
-            asm_body_key: self.asm_body_key,
-            asm_body_key_offset: self.asm_body_key_offset,
-            entity_suffix: self.entity_suffix,
-            blob_name: self.blob_name.clone(),
-            blob_name_offset: self.blob_name_offset,
-            body: self.body.clone(),
-            component_owner: self.component_owner.clone(),
-            component_owner_unresolved: self.component_owner_unresolved,
-            history_only: self.history_only,
-            selector_ordinal: self.selector_ordinal,
-            consumers: self.consumers.clone(),
-        }
-    }
 }
 
 #[derive(Serialize)]
@@ -610,7 +558,6 @@ impl DesignBodyBinding {
     pub(crate) fn blob_name(&self) -> &str {
         &self.blob_name
     }
-    /// The B-rep body that the pair names: its blob and its selector there.
     pub(crate) fn brep_body(&self) -> (&str, u64) {
         (&self.blob_name, self.asm_body_key)
     }
@@ -781,86 +728,6 @@ impl From<BodyVisibility> for BodyVisibilityWire {
             visible: value.visible,
             display: value.display,
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use cadmpeg_core::serde_erase::json;
-
-    use super::{DesignBodyBinding, DesignBodyBindingWire, DesignBodyBounds, DesignBodyBoundsWire};
-
-    fn bounds_fixture() -> DesignBodyBounds {
-        json::from_value(cadmpeg_core::json!({
-            "id": "f3d:native:design-body-bounds#0",
-            "entity_suffix": 10,
-            "entity_byte_offset": 0,
-            "record_indices": [11, 12, 13],
-            "record_byte_offsets": [20, 40, 60],
-            "value_byte_offsets": [21, 41, 61],
-            "body_binding_ids": ["f3d:Design/BulkStream.dat:design-body-binding#10"],
-            "maximum": {"x": 1.0, "y": 0.0, "z": 0.0},
-            "minimum": {"x": 0.0, "y": 0.0, "z": 0.0}
-        }))
-        .unwrap()
-    }
-
-    fn binding_fixture() -> DesignBodyBinding {
-        json::from_value(cadmpeg_core::json!({
-            "id": "f3d:Design/BulkStream.dat:design-body-binding#10",
-            "stream": "Design/BulkStream.dat",
-            "pair_count": 1,
-            "pair_ordinal": 0,
-            "asm_body_key": 0,
-            "asm_body_key_offset": 10,
-            "entity_suffix": 0,
-            "entity_suffix_offset": 18,
-            "blob_name": "BREP.",
-            "blob_name_offset": 19
-        }))
-        .unwrap()
-    }
-
-    #[test]
-    fn body_bounds_borrowed_wire_matches_owned_wire_bytes() {
-        let bounds = bounds_fixture();
-        let owned = DesignBodyBoundsWire::from(bounds.clone());
-        assert_eq!(
-            json::to_vec(&bounds).unwrap(),
-            json::to_vec(&owned).unwrap()
-        );
-    }
-
-    #[test]
-    fn body_bounds_native_retained_limit_refuses_before_binding_ids_clone() {
-        let bounds = bounds_fixture();
-        let stored = crate::test_support::native_fixture::assert_borrowed_native_retained_limit(
-            &bounds,
-            "design_body_bounds",
-            &super::BODY_BOUNDS_CLONE_COUNT,
-        );
-        assert_eq!(stored, json::to_value(&bounds).unwrap());
-    }
-
-    #[test]
-    fn body_binding_borrowed_wire_matches_owned_wire_bytes() {
-        let binding = binding_fixture();
-        let owned = DesignBodyBindingWire::from(binding.clone());
-        assert_eq!(
-            json::to_vec(&binding).unwrap(),
-            json::to_vec(&owned).unwrap()
-        );
-    }
-
-    #[test]
-    fn body_binding_native_retained_limit_refuses_before_stream_clone() {
-        let binding = binding_fixture();
-        let stored = crate::test_support::native_fixture::assert_borrowed_native_retained_limit(
-            &binding,
-            "design_body_bindings",
-            &super::BODY_BINDING_CLONE_COUNT,
-        );
-        assert_eq!(stored, json::to_value(&binding).unwrap());
     }
 }
 

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Display tessellation from a standard face run's trim packets.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
 use cadmpeg_core::decode::u64_from_index;
@@ -11,9 +11,11 @@ use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
 use cadmpeg_ir::ids::{BodyId, FaceId};
+use cadmpeg_ir::index::records::TopologyRecords;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::tessellation::{Meshed, Tessellation};
+use cadmpeg_ir::topology::owners::BodyOwners;
 
 use crate::face_family::{FaceFamilies, FaceFamily, FaceGroup};
 use crate::families::standard::fbb::{parse_edge_tables, parse_trim_chain, parse_vertex_table};
@@ -23,15 +25,12 @@ use crate::families::standard::trim_packet::{handle_width, read_handle};
 use crate::grouped_mesh::{grouped_mesh, GroupedMesh, MeshPacket};
 use crate::layout::fbb_face_row;
 use crate::loss::CatiaLossCode;
-use crate::places::first_by_id;
 use crate::visualization_table::{
     coordinate, CoordinateTables, VisualizationTable, VisualizationTables,
 };
 
 struct FaceRun {
-    /// Start of the face rows.
     face_start: usize,
-    /// Triangles of each trim packet, in face order.
     packets: Vec<Vec<[u32; 3]>>,
     edges: Vec<EdgeRow>,
     delimiter: bool,
@@ -133,12 +132,6 @@ pub(crate) fn attach(
     unselected
 }
 
-/// Emit each face run whose trim chain a `00 <form> 02 0a` marker declares.
-///
-/// The chain has as many packets as the face run has rows and ends on the
-/// first row. Its coordinate table is the closed table before the marker. A
-/// part that already holds a display tessellation keeps that mesh. `source`
-/// supplied `tables`. Returns whether every table belongs to such a run.
 pub(crate) fn attach_declared(
     tables: &VisualizationTables,
     source: &[u8],
@@ -470,50 +463,26 @@ impl Coordinates<'_> {
 }
 
 pub(crate) struct TopologyIndex<'a> {
-    loops: HashMap<&'a cadmpeg_ir::ids::LoopId, &'a cadmpeg_ir::topology::Loop>,
-    coedges: HashMap<&'a cadmpeg_ir::ids::CoedgeId, &'a cadmpeg_ir::topology::Coedge>,
-    edges: HashMap<&'a cadmpeg_ir::ids::EdgeId, &'a cadmpeg_ir::topology::Edge>,
-    vertices: HashMap<&'a cadmpeg_ir::ids::VertexId, &'a cadmpeg_ir::topology::Vertex>,
-    points: HashMap<&'a cadmpeg_ir::ids::PointId, &'a cadmpeg_ir::topology::Point>,
-    curves: HashMap<&'a cadmpeg_ir::ids::CurveId, &'a cadmpeg_ir::geometry::Curve>,
-    constructions: HashMap<
-        &'a cadmpeg_ir::ids::ProceduralSurfaceId,
-        &'a cadmpeg_ir::geometry::ProceduralSurface,
-    >,
-    surfaces: HashMap<&'a cadmpeg_ir::ids::SurfaceId, &'a cadmpeg_ir::geometry::Surface>,
-    shells: HashMap<&'a cadmpeg_ir::ids::ShellId, &'a cadmpeg_ir::topology::Shell>,
-    regions: HashMap<&'a cadmpeg_ir::ids::RegionId, &'a cadmpeg_ir::topology::Region>,
+    records: TopologyRecords<'a>,
+    owners: BodyOwners<'a>,
 }
 
 impl<'a> TopologyIndex<'a> {
     pub(crate) fn new(ir: &'a CadIr) -> Self {
         Self {
-            loops: first_by_id(ir.geometry.loops.iter().map(|item| (&item.id, item))),
-            coedges: first_by_id(ir.geometry.coedges.iter().map(|item| (&item.id, item))),
-            edges: first_by_id(ir.geometry.edges.iter().map(|item| (&item.id, item))),
-            vertices: first_by_id(ir.geometry.vertices.iter().map(|item| (&item.id, item))),
-            points: first_by_id(ir.geometry.points.iter().map(|item| (&item.id, item))),
-            curves: first_by_id(ir.geometry.curves.iter().map(|item| (&item.id, item))),
-            constructions: first_by_id(
-                ir.geometry
-                    .procedural_surfaces
-                    .iter()
-                    .map(|item| (&item.id, item)),
-            ),
-            surfaces: first_by_id(ir.geometry.surfaces.iter().map(|item| (&item.id, item))),
-            shells: first_by_id(ir.geometry.shells.iter().map(|item| (&item.id, item))),
-            regions: first_by_id(ir.geometry.regions.iter().map(|item| (&item.id, item))),
+            records: TopologyRecords::new(&ir.geometry),
+            owners: ir.geometry.body_owners(),
         }
     }
 
     pub(crate) fn body(&self, face: &cadmpeg_ir::topology::Face) -> Option<&'a BodyId> {
-        let region = &self.shells.get(&face.shell)?.region;
-        self.regions.get(region).map(|region| &region.body)
+        self.owners.of_face(face)
     }
 
     pub(crate) fn position(&self, vertex: &cadmpeg_ir::ids::VertexId) -> Option<Point3> {
-        let point = &self.vertices.get(vertex)?.point;
-        self.points.get(point).map(|point| point.position().get())
+        let vertex = self.records.vertices(vertex.as_str())?;
+        let point = self.records.points(vertex.point.as_str())?;
+        Some(point.position().get())
     }
 
     pub(crate) fn surface(&self, face: &cadmpeg_ir::topology::Face) -> Option<&'a SurfaceGeometry> {
@@ -524,20 +493,22 @@ impl<'a> TopologyIndex<'a> {
         &self,
         id: &cadmpeg_ir::ids::SurfaceId,
     ) -> Option<&'a SurfaceGeometry> {
-        self.surfaces.get(id).map(|surface| &surface.geometry)
+        let surface = self.records.surfaces(id.as_str())?;
+        Some(&surface.geometry)
     }
 
     pub(crate) fn curve(&self, id: &cadmpeg_ir::ids::CurveId) -> Option<&'a CurveGeometry> {
-        self.curves.get(id).map(|curve| &curve.geometry)
+        let curve = self.records.curves(id.as_str())?;
+        Some(&curve.geometry)
     }
 
     pub(crate) fn construction(
         &self,
         id: &cadmpeg_ir::ids::ProceduralSurfaceId,
     ) -> Option<&'a cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition> {
-        self.constructions
-            .get(id)
-            .map(|construction| construction.definition())
+        self.records
+            .procedural_surfaces(id.as_str())
+            .map(cadmpeg_ir::geometry::ProceduralSurface::definition)
     }
 
     pub(crate) fn loop_vertices(&self, face: &cadmpeg_ir::topology::Face) -> Option<Vec<Point3>> {
@@ -551,16 +522,18 @@ impl<'a> TopologyIndex<'a> {
     ) -> Option<Vec<(Point3, Option<PositiveLength>)>> {
         let mut found = Vec::new();
         for loop_id in face.loops.stated() {
-            let cadmpeg_ir::topology::LoopBoundary::Ring(ring) = &self.loops.get(loop_id)?.boundary
-            else {
+            let loop_ = self.records.loops(loop_id.as_str())?;
+            let cadmpeg_ir::topology::LoopBoundary::Ring(ring) = &loop_.boundary else {
                 continue;
             };
             for coedge_id in ring.coedges() {
-                let edge = self.edges.get(&self.coedges.get(coedge_id)?.edge)?;
+                let coedge = self.records.coedges(coedge_id.as_str())?;
+                let edge = (self.records).edges(coedge.edge.as_str())?;
                 let ends = edge.ends.as_ref()?;
                 for vertex_id in [&ends.start, &ends.end] {
-                    let tolerance = self.vertices.get(vertex_id)?.tolerance;
-                    found.push((self.position(vertex_id)?, tolerance));
+                    let vertex = (self.records).vertices(vertex_id.as_str())?;
+                    let point = self.records.points(vertex.point.as_str())?;
+                    found.push((point.position().get(), vertex.tolerance));
                 }
             }
         }
@@ -795,10 +768,7 @@ fn face_surface(
     {
         return None;
     }
-    index
-        .surfaces
-        .get(&face.surface)
-        .map(|surface| surface.geometry.clone())
+    index.surface(face).cloned()
 }
 
 fn face_loop_aabb(
@@ -816,23 +786,21 @@ fn face_loop_aabb(
     let mut maximum = [f64::NEG_INFINITY; 3];
     let mut any = false;
     for loop_id in face.loops.stated() {
-        let loop_ = index.loops.get(loop_id)?;
+        let loop_ = index.records.loops(loop_id.as_str())?;
         let cadmpeg_ir::topology::LoopBoundary::Ring(ring) = &loop_.boundary else {
             continue;
         };
         for coedge_id in ring.coedges() {
-            let coedge = index.coedges.get(coedge_id)?;
-            let edge = index.edges.get(&coedge.edge)?;
+            let coedge = index.records.coedges(coedge_id.as_str())?;
+            let edge = index.records.edges(coedge.edge.as_str())?;
             let ends = edge.ends.as_ref()?;
             for vertex_id in [&ends.start, &ends.end] {
-                let vertex = index.vertices.get(vertex_id)?;
-                let point = index.points.get(&vertex.point)?;
-                expand_aabb(&mut minimum, &mut maximum, point.position().get());
+                expand_aabb(&mut minimum, &mut maximum, index.position(vertex_id)?);
                 any = true;
             }
             if let (Some(curve_id), Some(range)) = (edge.curve(), edge.param_range()) {
-                let curve = index.curves.get(curve_id)?;
-                if let CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle)) = &curve.geometry
+                if let CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle)) =
+                    index.curve(curve_id)?
                 {
                     let [start, end] = *range.as_raw();
                     expand_circle_aabb(circle, start, end, &mut minimum, &mut maximum);
@@ -920,8 +888,7 @@ fn face_plane(
     {
         return None;
     }
-    let surface = index.surfaces.get(&face.surface)?;
-    let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane)) = &surface.geometry else {
+    let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane)) = index.surface(face)? else {
         return None;
     };
     let origin = plane.origin().get();
@@ -972,8 +939,6 @@ fn tessellation_from_faces(
             triangles: &face.triangles,
         })
         .collect();
-    // An edge row that touches this piece keeps its interior samples, which
-    // no triangle need use.
     let samples = |handles: &BTreeSet<u32>| {
         let touching = run.edges.iter();
         touching
@@ -1126,8 +1091,6 @@ mod tests {
         ))
     }
 
-    /// The model and report after attaching the display mesh of the stream
-    /// `main`, and whether its tables stay unread.
     fn attached(main: &[u8]) -> (CadIr, DecodeBody, bool) {
         let mut ir = CadIr::empty();
         let mut report = report();

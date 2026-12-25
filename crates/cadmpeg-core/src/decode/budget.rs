@@ -24,7 +24,6 @@ use super::tree::XmlNote;
 
 #[derive(Debug)]
 pub(super) struct DecodeBudget {
-    /// Policy applied to this budget.
     policy: DecodePolicy,
     input_bytes: Cell<u64>,
     decompressed: Cell<u64>,
@@ -32,10 +31,8 @@ pub(super) struct DecodeBudget {
     entities: Cell<u64>,
     recursion_depth: Cell<u64>,
     fuse: Cell<Option<ResourceLimit>>,
-    /// What XML parses left unread, one note per operation and cause.
     xml_notes: RefCell<Vec<XmlNote>>,
     pub(super) trace: super::transaction::Trace,
-    /// The decompressed and retained byte allowances at the current input size.
     decompression_allowance: Cell<u64>,
     retained_allowance: Cell<u64>,
     pub(super) fork: Option<Rc<ForkAccount>>,
@@ -794,6 +791,21 @@ impl WorkBudget {
                 .set(account.remaining.get().map(|remaining| remaining - work));
         }
         true
+    }
+
+    /// Whether this counter, each counter it was drawn from and their pool can
+    /// pay a charge of `work` units now. It charges nothing.
+    pub(super) fn affords(&self, work: usize) -> bool {
+        self.chain().all(|account| {
+            account
+                .remaining
+                .get()
+                .is_some_and(|remaining| work <= remaining)
+                && account
+                    .pool
+                    .as_ref()
+                    .is_none_or(|pool| work <= pool.available())
+        })
     }
 
     /// Returns whether this counter has refused a charge.

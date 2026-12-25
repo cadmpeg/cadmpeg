@@ -29,10 +29,10 @@ use cadmpeg_ir::design::regions::Arrangements;
 use cadmpeg_ir::design::selection::{PickTarget, Picked, Picks, PrincipalEntity};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::math::portable::Portable;
-use cadmpeg_ir::math::{Point2, Vector3};
+use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, PositiveLength};
-use cadmpeg_ir::units::{FinitePoint2, UnitVector3};
+use cadmpeg_ir::units::FinitePoint2;
 
 use crate::loss::F3dLossCode;
 use dimensions::{Candidate, PlannedDimension, Tolerances};
@@ -42,7 +42,9 @@ use super::expression;
 use super::parameters::{OwnedParameter, ParameterPlan};
 use cadmpeg_ir::design::units::UnitSymbol;
 
-pub(super) const NORMAL_TOLERANCE: f64 = 1e-9;
+/// The largest sine of the angle between a sketch normal and the normal of
+/// its origin plane.
+const NORMAL_SINE: f64 = 4.472_135_953_881_545e-5;
 const AXIS_TOLERANCE: f64 = 1e-9;
 const MIN_LINEAR_TOLERANCE: f64 = 1e-5;
 const MM_PER_CM: f64 = 10.0;
@@ -80,11 +82,6 @@ impl OriginPlane {
         }
     }
 
-    pub(super) fn normal(self) -> Option<UnitVector3> {
-        let [x, y, z] = self.axes()[2];
-        UnitVector3::new(Vector3::new(x, y, z))
-    }
-
     /// The origin, u direction and v direction of the plane's origin record,
     /// as the placement transform of a sketch on it stores them (f3d.md §3.1,
     /// "Placement path").
@@ -117,17 +114,19 @@ impl OriginPlane {
         }
     }
 
-    fn along(normal: [f64; 3]) -> Option<Self> {
-        [Self::Xy, Self::Xz, Self::Yz]
-            .into_iter()
-            .find(|plane| (dot(plane.axes()[2], normal).abs() - 1.0).abs() <= NORMAL_TOLERANCE)
+    /// The plane as an element of the model.
+    pub(super) const fn entity(self) -> PrincipalEntity {
+        match self {
+            Self::Xy => PrincipalEntity::XyPlane,
+            Self::Xz => PrincipalEntity::XzPlane,
+            Self::Yz => PrincipalEntity::YzPlane,
+        }
     }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Support {
     Origin(OriginPlane),
-    /// A construction plane, by its position in [`SketchPlan::planes`].
     Construction(usize),
 }
 
@@ -135,9 +134,7 @@ pub(super) enum Support {
 pub(super) struct PlannedPlane<'a> {
     pub(super) base: OriginPlane,
     pub(super) offset: f64,
-    /// The `AlongDistance` expression.
     expression: String,
-    /// The support the source names, which a plane is shared by.
     key: Option<&'a [Picked]>,
     pub(super) first: usize,
     sketches: Vec<&'a SketchId>,
@@ -209,11 +206,8 @@ impl PlannedPlane<'_> {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Entity {
-    /// A point, by its position in [`PlannedSketch::points`].
     Point(usize),
-    /// A curve, by its position in [`PlannedSketch::curves`].
     Curve(usize),
-    /// The origin point of the sketch.
     Origin,
 }
 
@@ -223,7 +217,6 @@ pub(super) enum CurveGeometry {
         start: usize,
         end: usize,
     },
-    /// A circular arc counterclockwise from `angles[0]` to `angles[1]`.
     Arc {
         center: usize,
         start: usize,
@@ -266,8 +259,6 @@ pub(super) enum RelationKind {
     Perpendicular,
     Horizontal,
     Vertical,
-    /// Written in the tangency class, with its endpoint branch where the
-    /// source states the contact at the curves' ends.
     Tangent(Option<TangencyEnds>),
     Curvature,
     Symmetric,
@@ -296,8 +287,6 @@ impl TangencyEnds {
 
 struct Touch {
     ends: Option<TangencyEnds>,
-    /// The coincidences the contact makes that the written curves do not
-    /// already hold.
     joins: Vec<[Entity; 2]>,
 }
 
@@ -330,7 +319,6 @@ impl<'a> PlannedSketch<'a> {
         (!self.kept).then_some(self.owner)
     }
 
-    /// The curve at position `curve` in sketch coordinates, in cm.
     pub(super) fn planar_curve(&self, curve: usize) -> Option<PlanarCurve> {
         let at = |point: usize| {
             let [u, v] = *self.points.get(point)?;
@@ -359,7 +347,6 @@ impl<'a> PlannedSketch<'a> {
         })
     }
 
-    /// The identity the failure of the item's records is requested by.
     #[cfg(test)]
     pub(super) fn failure_id(&self) -> &str {
         self.feature()
@@ -638,8 +625,6 @@ impl<'a> SketchPlan<'a> {
 
 enum Placement<'a> {
     Origin(OriginPlane),
-    /// A plane parallel to `base` at `offset` mm along the normal of
-    /// `base`'s origin record, with the support the source names.
     Construction {
         base: OriginPlane,
         offset: f64,
@@ -657,26 +642,26 @@ fn placement<'a>(
         SketchPlane::Block => return Err("is a block definition"),
     };
     let frame = construction.resolved.as_ref().ok_or("states no frame")?;
-    let normal = vector(frame.z_axis.as_raw());
-    let origin = frame.origin.get();
-    let origin = [origin.x, origin.y, origin.z];
+    let (at, normal) = (frame.origin.get(), frame.z_axis);
+    let origin = [at.x, at.y, at.z];
     let picked = picked_plane(target, construction);
     if let Some(Pick::Plane(named)) = picked {
-        let axes = named.axes();
-        if dot(origin, axes[2]).abs() > tolerance
-            || (dot(normal, axes[2]).abs() - 1.0).abs() > NORMAL_TOLERANCE
-        {
-            return Err("lies on no origin plane");
-        }
+        named
+            .entity()
+            .plane_distance(at, normal, NORMAL_SINE)
+            .filter(|(_, distance)| distance.abs() <= tolerance)
+            .ok_or("lies on no origin plane")?;
         return Ok((
             Placement::Origin(named),
             Frame::new(named.axes(), frame, origin),
         ));
     }
-    let base = OriginPlane::along(normal).ok_or(TILTED)?;
-    let offset = dot(origin, base.axes()[2]);
+    let (base, offset) = PrincipalEntity::parallel_plane(at, normal, NORMAL_SINE)
+        .and_then(|(base, _, offset)| Some((OriginPlane::of(base)?, offset)))
+        .ok_or(TILTED)?;
     let free = construction.inputs.is_empty() && construction.after.is_empty();
-    if (free || matches!(picked, Some(Pick::Unread))) && offset.abs() <= tolerance {
+    if (free || matches!(picked, Some(Pick::Unread | Pick::Contained))) && offset.abs() <= tolerance
+    {
         return Ok((
             Placement::Origin(base),
             Frame::new(base.axes(), frame, origin),
@@ -697,12 +682,14 @@ fn placement<'a>(
 
 enum Pick {
     Plane(OriginPlane),
+    /// A plane of the origin of a container, which the container places.
+    Contained,
     Unread,
 }
 
 fn picked_plane(target: &CadIr, construction: &Construction<kinds::Frame>) -> Option<Pick> {
-    if let Some(plane) = coincident_origin_plane(&construction.inputs) {
-        return Some(Pick::Plane(plane));
+    if let Some(pick) = coincident_origin_plane(&construction.inputs) {
+        return Some(pick);
     }
     let [input] = construction.inputs.as_slice() else {
         return None;
@@ -717,19 +704,24 @@ fn picked_plane(target: &CadIr, construction: &Construction<kinds::Frame>) -> Op
                         part: None,
                     },
                 ..
-            }] => datum_plane(target, feature).map(Pick::Plane),
+            }] => datum_plane(target, feature),
             _ => None,
         },
         Picks::Rule { .. } => None,
     }
 }
 
-fn coincident_origin_plane(inputs: &[ConstructionInput]) -> Option<OriginPlane> {
+fn coincident_origin_plane(inputs: &[ConstructionInput]) -> Option<Pick> {
     let [input] = inputs else {
         return None;
     };
     picks(input)?;
-    OriginPlane::of(input.principal()?.0)
+    let (entity, container) = input.principal()?;
+    let plane = OriginPlane::of(entity)?;
+    Some(match container {
+        Some(_) => Pick::Contained,
+        None => Pick::Plane(plane),
+    })
 }
 
 fn picks(input: &ConstructionInput) -> Option<&Picks<cadmpeg_ir::design::selection::Ordered>> {
@@ -743,7 +735,7 @@ fn picks(input: &ConstructionInput) -> Option<&Picks<cadmpeg_ir::design::selecti
     }
 }
 
-fn datum_plane(target: &CadIr, feature: &FeatureId) -> Option<OriginPlane> {
+fn datum_plane(target: &CadIr, feature: &FeatureId) -> Option<Pick> {
     let datum = target.design.features.iter().find(|f| &f.id == feature)?;
     if datum.unstated.is_some() {
         return None;
@@ -759,14 +751,10 @@ fn datum_plane(target: &CadIr, feature: &FeatureId) -> Option<OriginPlane> {
 
 #[derive(Clone, Copy, Debug)]
 struct Frame {
-    /// The source origin in Fusion's sketch coordinates, in mm.
     origin: [f64; 2],
-    /// The source x and y axes in Fusion's sketch coordinates.
     x: [f64; 2],
     y: [f64; 2],
-    /// The angle of the source x axis in Fusion's sketch coordinates.
     theta: f64,
-    /// `1` where the source normal is the plane's, `-1` where it is opposite.
     sense: f64,
 }
 
@@ -838,7 +826,6 @@ impl Notes {
 struct RolePoint<'a> {
     role: &'a DefiningRole,
     entity: &'a SketchEntityId,
-    /// The index of the point among the planned points.
     point: usize,
 }
 

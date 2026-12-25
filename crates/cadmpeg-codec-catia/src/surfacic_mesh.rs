@@ -85,9 +85,7 @@ pub(crate) fn attach(
 
 pub(crate) struct E5Display {
     meshes: Vec<Tessellation>,
-    /// Why chains that match transferred faces state no mesh.
     losses: Vec<LossNote>,
-    /// Faces whose trim packet stores no triangle.
     undisplayed: usize,
     pub(crate) complete: bool,
 }
@@ -182,9 +180,7 @@ pub(crate) fn read_e5(
 #[derive(Default)]
 struct BodyMeshes {
     meshes: Vec<Tessellation>,
-    /// Faces of the displayed bodies whose trim packet stores no triangle.
     undisplayed: usize,
-    /// Chains that match the face count of a body and give no mesh.
     unread_chains: u64,
 }
 
@@ -234,9 +230,7 @@ fn one_body_meshes(
 }
 
 enum E5Chains {
-    /// No chain, or several chains, have one packet per face.
     Absent,
-    /// Several meshes match, and the text states the choice.
     Ambiguous(String, u64),
     /// Each triangle group is of the face with the index `face`.
     One(Box<Tessellation>, Vec<E5Group>),
@@ -269,7 +263,6 @@ fn read_e5_chains(tables: &[VisualizationTable], face_count: usize) -> E5Chains 
 enum E5Mesh<'a> {
     Absent,
     Unread(LossNote),
-    /// Triangle group `n` displays face `n` of the list.
     Read(Box<Tessellation>, Vec<&'a Face>),
 }
 
@@ -485,10 +478,10 @@ fn displays(body: &BodyId, faces: &[&Face]) -> Meshed {
 }
 
 fn faces_by_body<'a>(ir: &'a CadIr, faces: &[&Face]) -> Option<Vec<(&'a BodyId, Vec<usize>)>> {
-    let topology = TopologyIndex::new(ir);
+    let owners = ir.geometry.body_owners();
     let mut bodies: Vec<(&BodyId, Vec<usize>)> = Vec::new();
     for (index, face) in faces.iter().enumerate() {
-        let owner = topology.body(face)?;
+        let owner = owners.of_face(face)?;
         match bodies.iter_mut().find(|(body, _)| *body == owner) {
             Some((_, members)) => members.push(index),
             None => bodies.push((owner, vec![index])),
@@ -894,7 +887,6 @@ fn counted_brep_vertices(main: &[u8]) -> Vec<Point3> {
 
 pub(crate) struct MeshIndex<'a> {
     points: Cow<'a, [Point3]>,
-    /// The points by their cell, in the order of the cells.
     cells: Vec<((i64, i64, i64), usize)>,
 }
 

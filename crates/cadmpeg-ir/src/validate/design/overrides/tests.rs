@@ -12,7 +12,7 @@ use crate::design::feature::FeatureDefinition;
 use crate::document::CadIr;
 use crate::report::Severity;
 
-const D16: &str = "a dimension difference is a parameter override";
+const D16: &str = "design.definition-override-states-another-dimension-base";
 
 fn offset_plane(offset: &Value, after: &Value) -> FeatureDefinition {
     optioned_plane(offset, after, &json!({}))
@@ -44,8 +44,6 @@ fn literal(value: f64) -> Value {
     json!({"kind": "literal", "value": value})
 }
 
-/// The fixture with its extrude a plane offset 10 from XY, and `large`
-/// overriding its definition with `definition`.
 fn overridden(definition: FeatureDefinition) -> CadIr {
     overridden_from(offset_plane(&literal(10.0), &json!([])), definition)
 }
@@ -70,7 +68,7 @@ fn d16(ir: &CadIr) -> bool {
 fn d16_messages(ir: &CadIr) -> Vec<String> {
     design_findings(ir)
         .into_iter()
-        .filter(|finding| finding.severity == Severity::Error && finding.message.contains(D16))
+        .filter(|finding| finding.severity == Severity::Error && finding.rule.as_str() == D16)
         .map(|finding| finding.message)
         .collect()
 }

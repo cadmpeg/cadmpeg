@@ -27,7 +27,7 @@ use crate::design::refs::EntityRef;
 use crate::design::selection::{OrderedSelection, PickContext, PickDomain, PickTarget, Picked};
 use crate::report::check::Finding;
 
-use super::super::names::{layout_coordinates, literal_count, stated_count};
+use super::super::names::{layout_coordinates, literal_count, stated_count, LayoutCoordinates};
 use super::super::records::{DesignRecords, MemberKey};
 
 #[derive(Clone, Copy)]
@@ -178,8 +178,13 @@ pub(super) fn check_pattern(
                     ),
                 );
             }
-            let indices: Vec<&InstanceIndex> = overrides.iter().map(|o| &o.index).collect();
-            check_indices(index, site, &pattern.layout, &indices, findings);
+            let expected = layout_coordinates(index, &pattern.layout);
+            check_indices(
+                site,
+                expected.as_ref(),
+                overrides.iter().map(|o| &o.index),
+                findings,
+            );
             for instance in overrides {
                 if let InstanceChange::Varied { parameters } = &instance.change {
                     if parameters.is_empty() {
@@ -209,8 +214,13 @@ pub(super) fn check_pattern(
             }
         }
         PatternInstances::Members(members) => {
-            let indices: Vec<&InstanceIndex> = members.iter().map(|m| &m.index).collect();
-            check_indices(index, site, &pattern.layout, &indices, findings);
+            let expected = layout_coordinates(index, &pattern.layout);
+            check_indices(
+                site,
+                expected.as_ref(),
+                members.iter().map(|m| &m.index),
+                findings,
+            );
             let seeds = seeds.unwrap_or_default();
             let per_member = match &pattern.seeds {
                 PatternSeeds::Features { features, .. } => picks::count(features),
@@ -377,14 +387,14 @@ fn check_generated_members(
     }
 }
 
-pub(super) fn check_indices(
-    records: &DesignRecords<'_>,
+/// Checks the instance indices of a pattern against the coordinates its
+/// layout gives them, where it states its runs.
+pub(super) fn check_indices<'i>(
     site: Site<'_, '_>,
-    layout: &PatternLayout,
-    indices: &[&InstanceIndex],
+    expected: Option<&LayoutCoordinates<'_>>,
+    indices: impl IntoIterator<Item = &'i InstanceIndex>,
     findings: &mut Vec<Finding>,
 ) {
-    let expected = layout_coordinates(records, layout);
     let mut seen = BTreeSet::new();
     for index in indices {
         if !seen.insert(&index.0) {
@@ -409,7 +419,7 @@ pub(super) fn check_indices(
                 ),
             );
         }
-        let Some(expected) = &expected else {
+        let Some(expected) = expected else {
             continue;
         };
         if !expected.counts(index) {
@@ -566,7 +576,9 @@ pub(super) fn check_layout(
                         );
                     }
                 }
-                made = made.zip(instances(stage)).map(|(made, stage)| made * stage);
+                made = made
+                    .zip(instances(stage))
+                    .and_then(|(made, stage)| made.checked_mul(stage));
                 match stage {
                     CompositeStage::Linear(linear) => check_linear(site, linear, bound, findings),
                     CompositeStage::Circular(circular) => {
@@ -591,20 +603,6 @@ pub(super) fn check_layout(
                 );
             }
             super::options::check_path(site, "ChainLayout.path", &chain.path, findings);
-            if let crate::design::ops::shared::ChainLinks::Connected(links) = &chain.links {
-                for link in links {
-                    if link.pins[0] == link.pins[1] {
-                        error(
-                            findings,
-                            site.entity,
-                            crate::rule!(
-                                "design.chain-link-two-pins-one-axis",
-                                "a chain link's two pins are one axis"
-                            ),
-                        );
-                    }
-                }
-            }
         }
         PatternLayout::Points { .. } | PatternLayout::Mirror(_) | PatternLayout::Native(_) => {}
     }
@@ -726,8 +724,34 @@ fn check_run<Q>(
     bound: Option<Binds<'_>>,
     findings: &mut Vec<Finding>,
 ) {
-    check_spacing(site, field, &run.spacing, kind, findings);
-    if matches!(run.sides, Some(RunSides::Against)) && !path {
+    check_sided_spacing(
+        site,
+        field,
+        (&run.spacing, run.sides.as_ref()),
+        kind,
+        path,
+        findings,
+    );
+    if let (Some(seed), Some(count)) = (&run.seed, stated_count(&run.spacing)) {
+        site.bound(findings, |values| {
+            let (seed, count) = (values.get(seed)?, values.get(count)?);
+            (seed >= count).then(|| format!("{field}'s seed {seed} is not below its count {count}"))
+        });
+    }
+    check_increments(site, &run.increments, bound, findings);
+}
+
+/// Checks the spacing of a run and the sides that it goes to.
+pub(super) fn check_sided_spacing<Q>(
+    site: Site<'_, '_>,
+    field: &str,
+    (spacing, sides): (&Spacing<Q>, Option<&RunSides<Q>>),
+    kind: RunKind,
+    path: bool,
+    findings: &mut Vec<Finding>,
+) {
+    check_spacing(site, field, spacing, kind, findings);
+    if matches!(sides, Some(RunSides::Against)) && !path {
         error(
             findings,
             site.entity,
@@ -737,16 +761,9 @@ fn check_run<Q>(
             ),
         );
     }
-    if let Some(RunSides::Reverse(spacing)) = &run.sides {
+    if let Some(RunSides::Reverse(spacing)) = sides {
         check_spacing(site, field, spacing, kind, findings);
     }
-    if let (Some(seed), Some(count)) = (&run.seed, stated_count(&run.spacing)) {
-        site.bound(findings, |values| {
-            let (seed, count) = (values.get(seed)?, values.get(count)?);
-            (seed >= count).then(|| format!("{field}'s seed {seed} is not below its count {count}"))
-        });
-    }
-    check_increments(site, &run.increments, bound, findings);
 }
 
 fn check_increments(
@@ -1160,13 +1177,11 @@ pub(super) fn check_split(site: Site<'_, '_>, split: &Split, findings: &mut Vec<
 
 #[derive(PartialEq, Eq, PartialOrd, Ord)]
 enum DividedEntity<'a> {
-    /// The target, with the source's name where the target is `Native`.
     Target {
         target: &'a PickTarget,
         context: Option<&'a PickContext>,
         native: Option<&'a NativeName>,
     },
-    /// The entities that the pick resolves to.
     Resolved {
         entities: &'a [EntityRef],
         context: Option<&'a PickContext>,

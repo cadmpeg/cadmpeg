@@ -6,6 +6,7 @@
 //! vector/range helpers, and the metadata/geometry/container report builders.
 
 use cadmpeg_core::decode::unique_index;
+use cadmpeg_core::text::NamedCount;
 
 use cadmpeg_core::decode::ArenaClass;
 use cadmpeg_core::dialect::DialectMatch;
@@ -31,7 +32,7 @@ use cadmpeg_ir::SourceObjectAssociation;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use crate::container::ContainerScan;
-use crate::loss::{identity_statement, CatiaLossCode};
+use crate::loss::CatiaLossCode;
 use crate::resource;
 
 pub(crate) fn cgm_source(
@@ -80,11 +81,6 @@ pub(crate) fn annotate(
     )
 }
 
-/// Adds topology to a copy of the model, and keeps the copy when `transfer`
-/// completes and the result is admissible.
-///
-/// `None` leaves the model and its annotations as they were, so a route can
-/// read its source carriers for a simpler result.
 pub(crate) fn try_topology<T>(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     ir: &mut CadIr,
@@ -447,7 +443,7 @@ fn carrier_clause<'a>(kind: &'a str, ids: &'a [&str]) -> impl std::fmt::Display 
                     formatter,
                     " {} carriers: {}.",
                     self.kind,
-                    identity_statement(self.ids)
+                    NamedCount::of(self.ids)
                 )?;
             }
             Ok(())
@@ -474,8 +470,6 @@ pub(crate) fn insert_unresolved_carrier_loss(ir: &CadIr, losses: &mut Vec<LossNo
     losses.insert(0, note);
 }
 
-/// A face's unclassified loops on `surface`: a face with no loop on a plane,
-/// cylinder, or cone has no extent to state, so it is stated partial.
 pub(crate) fn unspecified_loops_on(
     ir: &CadIr,
     surface: &cadmpeg_ir::ids::SurfaceId,
@@ -493,11 +487,6 @@ pub(crate) fn unspecified_loops_on(
     cadmpeg_ir::topology::FaceLoops::unspecified_on(loops, geometry).0
 }
 
-/// Charges `topology.face-boundary-unstated` for each face of the decoded
-/// model that states no loop on a plane, cylinder, or cone, and states such a
-/// face partial where a family has not already. Runs once, on the model a
-/// route returns, so every family's faces are covered and no face a family
-/// discards is charged.
 pub(crate) fn state_loopless_faces(ir: &mut CadIr, losses: &mut Vec<LossNote>) {
     let unbounded: HashMap<_, _> = ir
         .geometry
@@ -535,8 +524,6 @@ pub(crate) fn ordered_range(range: [f64; 2]) -> [f64; 2] {
     }
 }
 
-/// The distance from its circle within which an end or the middle of an arc
-/// lies on it.
 const CIRCLE_BRANCH_TOLERANCE: f64 = 2e-3;
 
 #[derive(Clone, Copy)]
@@ -803,78 +790,49 @@ pub(crate) fn build_geometry_report(
     }
 }
 
+/// A document without a model, whose payload is one retained record marked
+/// with the classes that it holds undecoded.
 pub(crate) fn build_metadata_fallback(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     scan: &ContainerScan,
-) -> Result<
-    (
-        CadIr,
-        cadmpeg_ir::Annotations,
-        Vec<UnknownRecord>,
-        BTreeSet<ArenaClass>,
-    ),
-    cadmpeg_core::CodecError,
-> {
+) -> Result<(CadIr, cadmpeg_ir::Annotations, Vec<UnknownRecord>), cadmpeg_core::CodecError> {
     let ir = CadIr::empty();
     let mut annotations = AnnotationBuilder::new();
-    let mut unknowns = Vec::new();
 
-    let (bytes, stream, key, untyped) = match scan.brep.as_ref() {
-        Some(brep) => (
-            brep.as_slice(),
-            "MainDataStream+SurfacicReps",
+    let (key, untyped): (_, &[ArenaClass]) = if scan.brep.is_some() {
+        (
             cadmpeg_ir::identity_key!("brep-stream"),
-            BTreeSet::from([ArenaClass::Model]),
-        ),
-        None => (
-            scan.data.as_ref(),
-            "CATPart",
+            &[ArenaClass::Model],
+        )
+    } else {
+        (
             cadmpeg_ir::identity_key!("container"),
-            BTreeSet::from([ArenaClass::Model, ArenaClass::Design]),
-        ),
+            &[ArenaClass::Model, ArenaClass::Design],
+        )
     };
     let id = UnknownId::compose(
         &cadmpeg_ir::identity_namespace!("catia", "payload", "unknown"),
         key,
     );
-    ctx.charge_entities(1, "admit CATIA retained source record")?;
-    ctx.retain_bytes(
-        cadmpeg_core::decode::u64_from_index(bytes.len()),
-        "retain CATIA raw payload",
-    )?;
-    let bytes = bytes.to_vec();
-    annotate(
-        &mut annotations,
-        &id,
-        stream,
-        0,
-        scan.variant.id(),
-        Exactness::Unknown,
-    )?;
-    unknowns.push(UnknownRecord::retained(id, 0, bytes, Vec::new()));
-    Ok((ir, annotations.build(), unknowns, untyped))
+    let payload = retained_payload(ctx, &mut annotations, scan, id)?;
+    let unknowns = vec![payload.with_untyped(untyped.iter().copied())];
+    Ok((ir, annotations.build(), unknowns))
 }
 
-/// Preserve the native payload for every partial decode.  Typed entities are
-/// additive views; unrecovered record families must remain byte-addressable.
-/// Returns the index of the preserved payload record in `unknowns`.
-pub(crate) fn preserve_raw_payload(
+/// The reconstructed BREP stream, or the whole file where the scan recovered
+/// no stream, as one retained record.
+fn retained_payload(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    unknowns: &mut Vec<UnknownRecord>,
     annotations: &mut AnnotationBuilder<impl cadmpeg_ir::annotations::AnnotationStorage>,
     scan: &ContainerScan,
     id: UnknownId,
-) -> Result<usize, cadmpeg_core::CodecError> {
+) -> Result<UnknownRecord, cadmpeg_core::CodecError> {
     let (bytes, stream) = match scan.brep.as_ref() {
         Some(brep) => (brep.as_slice(), "MainDataStream+SurfacicReps"),
         None => (scan.data.as_ref(), "CATPart"),
     };
     ctx.charge_entities(1, "admit CATIA retained source record")?;
-    ctx.retain_bytes(
-        cadmpeg_core::decode::u64_from_index(bytes.len()),
-        "retain CATIA raw payload",
-    )?;
-    let bytes = bytes.to_vec();
+    let bytes = ctx.retained_copy(bytes, "retain CATIA raw payload")?;
     annotate(
         annotations,
         &id,
@@ -883,7 +841,17 @@ pub(crate) fn preserve_raw_payload(
         scan.variant.id(),
         Exactness::Unknown,
     )?;
-    unknowns.push(UnknownRecord::retained(id, 0, bytes, Vec::new()));
+    Ok(UnknownRecord::retained(id, 0, bytes, Vec::new()))
+}
+
+pub(crate) fn preserve_raw_payload(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    unknowns: &mut Vec<UnknownRecord>,
+    annotations: &mut AnnotationBuilder<impl cadmpeg_ir::annotations::AnnotationStorage>,
+    scan: &ContainerScan,
+    id: UnknownId,
+) -> Result<usize, cadmpeg_core::CodecError> {
+    unknowns.push(retained_payload(ctx, annotations, scan, id)?);
     Ok(unknowns.len() - 1)
 }
 

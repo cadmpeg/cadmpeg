@@ -2176,8 +2176,11 @@ present when their gates are met, and later bytes remain within the containing
 |    25 | parsecs            |
 |   255 | unset              |
 
-Unit system `none` retains native coordinates at scale 1.0 and supplies no
-millimetre binding. Unit system `unset` supplies no coordinate scale.
+Unit system `none` states no physical length. Its scale to every other unit
+system is 1.0. Unit system `unset` supplies no coordinate scale.
+
+CADIR decision: the lengths of a document in unit system `none` are read as
+millimetres, and the document charges `geometry.length-unit-assumed` once.
 
 Unit values 23, 24, and 25 scale one stored unit to
 `149597870000000`, `9460730472580800000`, and `30856775800000000000`
@@ -2890,6 +2893,9 @@ material color, and 3 parent color for an instance-definition member or layer
 color for another object. Other values retain the raw selector, leave neutral
 color unset, and emit a typed degradation loss.
 
+A nil object UUID means that the record stores no identity. CADIR decision: the
+source order and offset of the record then key the object, without a loss.
+
 The low nibble of object mode is 0 normal, 1 hidden, 2 locked, or 3 instance-
 definition member. Higher bits do not change the mode. Before the explicit
 visibility field exists, mode 1 selects invisible and all other modes select
@@ -3139,6 +3145,7 @@ These registered legacy identities use the current class payload layout:
 | polycurve          | `EF638317-154B-11D4-8000-0010830122F0`                                                                  |
 | Brep               | `0705FDEF-3E2A-11D4-800E-0010830122F0`, `2D4CFEDB-3E2A-11D4-800E-0010830122F0`, `F06FC243-A32A-4608-9DD8-A7D2C4CE2A36` |
 | revolution surface | `0A8401B6-4D34-4B99-8615-1B4E723DC4E5`                                                                  |
+| sum surface        | `665F6331-2A66-4CCE-81D0-B5EEBD9B5417`                                                                  |
 
 Alias identity does not add a payload prefix or suffix. It participates in
 the same curve/surface base-class checks used by polymorphic Brep arrays.
@@ -4285,9 +4292,9 @@ when the archive OpenNURBS writer version is before 2 October 2002. Thus 3 is a
 source-writable not-solid cache value, not a stable source-read value.
 
 CADIR decision: the parser retains the serialized `i32` in native fidelity and
-reports an enumeration degradation for values outside 0 through 2. Neutral
-body kind treats 1 and 2 as solid. It treats 0, a pre-2 October 2002 value, and
-an invalid value as unset and derives the result from the validated Brep. A
+reports an enumeration degradation for values outside 0 through 3. Neutral
+body kind treats 1 and 2 as solid. It treats 0, 3, a pre-2 October 2002 value,
+and an invalid value as unset and derives the result from the validated Brep. A
 Brep is closed when it has at least one face and every edge has exactly two
 trim uses. A closed Brep is solid; another Brep is a sheet. The outward and
 inward orientation distinction remains native fidelity because neutral
@@ -4662,6 +4669,11 @@ versions before 4 allow text scaling. The text-content body is a UTF-16 rich
 text string, obsolete plane, rectangle width `f64`, rotation `f64`, horizontal
 alignment `i32`, vertical alignment `i32`, obsolete text height `f64`, and
 wrap `bool`, in that order.
+
+A nil dimension-style UUID names no style. Another UUID is the component UUID
+of a dimension-style record of the document. CADIR states the UUID as a native
+option of the dimension presentation, and `dimension.style-unresolved` charges
+a UUID that no typed dimension-style record has.
 
 The text-content, annotation, common-dimension, and family chunks are
 independent boundaries. Each reader consumes its known prefix and ends its
@@ -5590,7 +5602,7 @@ The instance-definition table record contains the class payload. Archives
 through 50 use the packed form; the writer emits version 1.6. Archive 60 accepts the legacy packed version 1.7
 form and the anonymous V6 form; archives 70 and 80 use the anonymous V6 form.
 
-V5 packed field order:
+Packed field order:
 
 ```
 u8 packed version = 0x10 through 0x17
@@ -5649,7 +5661,9 @@ detail consumes a `u32` unit enum, an `f64` meters-per-unit value, and a custom-
 name. For custom units (enum 11), the scale must be greater than zero and less
 than the positive unset sentinel `1.23432101234321e308`. For all other unit
 enums, the stored scale and name are redundant; the unit enum
-determines the unit system. A redundant scale can have any binary64 bit pattern.
+determines the unit system. The reader ignores a redundant scale and name, so a
+scale or name that disagrees with the enum is not a repair. A redundant scale
+can have any binary64 bit pattern.
 Enum 255 denotes unset units. Unrecognized enum values also denote unset
 units. In the packed V5 layout, the minor-1.4 unit-system detail replaces the
 minor-1.2 enum and minor-1.3 scale.
@@ -6847,6 +6861,7 @@ long TCODE_NAMED_VIEW
   short TCODE_ENDOFTABLE = 0
 
 long TCODE_VIEWPORT
+  long TCODE_NAME: i32 ASCII byte count, ASCII name bytes
   long TCODE_CPLANE: as above
   long TCODE_VIEW: as above
   short TCODE_SHOWGRID
@@ -6877,12 +6892,82 @@ marker fails that presentation record. `TCODE_VIEWPORT_TRACEINFO` and
 not a nested `TCODE_NAME` chunk. A V1 file may omit the EOF marker after the
 flat settings stream.
 
+The view projection value 2 is perspective, and every other value is parallel.
+
+The flat stream also has these document records:
+
+```text
+long TCODE_SUMMARY (0x02000013), revision history:
+  i32 byte count, creator name bytes
+  8 × i32 creation time
+  i32 0
+  i32 byte count, last editor name bytes
+  8 × i32 last edit time
+  i32 0
+  i32 revision count
+  CRC16
+
+long TCODE_NOTES (0x0200000f):
+  i32 visible flag
+  4 × i32 window left, top, right, bottom
+  i32 byte count, note bytes
+
+long TCODE_BITMAPPREVIEW (0x02000014):
+  i32 header size = 40
+  i32 width
+  i32 height
+  u16 plane count
+  u16 bits per pixel
+  i32 compression
+  i32 image byte count
+  2 × i32 pixels per meter in x and y
+  i32 palette color count
+  i32 important color count
+  palette color count × 4 bytes blue, green, red, reserved
+  image bytes
+
+short TCODE_CURRENTLAYER (0x80400025) = layer index
+
+long TCODE_LAYER (0x00400010)
+  long TCODE_LAYERNAME (0x00400011): i32 byte count, name bytes
+  short TCODE_RGB (0x80400001) = color, red in the low byte
+  short TCODE_LAYERSTATE (0x80400033) = 1 hidden, 2 locked, otherwise normal
+  short TCODE_ENDOFTABLE = 0
+
+long TCODE_RH_SPOTLIGHT (0x00800001)
+  ON_Point origin
+  ON_Vector x axis
+  ON_Vector y axis
+  f64 radius
+  f64 height
+  f64 hotspot
+  optional attribute children, ended by TCODE_ENDOFTABLE
+```
+
+A time is second, minute, hour, day of the month, month from 0, year from 1900,
+day of the week, and day of the year. A preview image with palette color count
+0 has 2, 16, or 256 palette colors at 1, 4, or 8 bits per pixel and no palette
+at another depth. A V1 layer stores no index: its index is its position among
+the layer records. The short `TCODE_LAYERREF` (`0xa0000001`) attribute child of
+an object record holds the index of the layer of the object. The child follows
+the point of a `TCODE_RH_POINT` record, and it is a direct child of a legacy
+curve, face, or shell wrapper and of a mesh record.
+An object that the user hid or locked by itself stores the name of its earlier
+layer in an extended-data child, and its layer index names the layer of the
+hidden or locked objects.
+
 CADIR decision: the V1 decoder transfers the unit/tolerance record to neutral
-tolerances, retains complete V1 named-construction-plane, named-view, and
-viewport records as opaque source records, and reports
-`presentation.record-dropped` for each. It does not place these legacy records
-in the modern `views` or `construction_planes` arenas. The top-level short
-`TCODE_ENDOFTABLE` is structural and is not retained.
+tolerances. It types the presentation and document records in the native
+`legacy_v1_records` arena with their stored values, in document units, and does
+not place them in the modern `views`, `construction_planes`, `lights`, or
+`layers` arenas. A name is read as UTF-8, and its bytes stay beside it. The
+source record keeps the palette and the image bytes of the preview. Each V1
+layer is a neutral presentation layer that lists the bodies and meshes of the
+objects that name it; it is hidden where its state is 1. A record that does not
+read is given up. The top-level short `TCODE_ENDOFTABLE` is structural and is
+not retained. The settings records `TCODE_ANNOTATION_SETTINGS` (`0x00200001`)
+and `TCODE_RENDERMESHPARAMS` (`0x00400020`) have no typed reading, and each
+typecode has an `object.family-not-transferred` loss.
 
 A view record is an ordered child-chunk list terminated by `TCODE_ENDOFTABLE`.
 The `TCODE_VIEW_CPLANE` child has this body:

@@ -815,7 +815,7 @@ fn edge_endpoint_witness_uses_partner_and_only_null_falls_back() {
         put_ref(&mut stream, first_fin + 14, partner);
         let mut fin = record(17, 23);
         put_ref(&mut fin, 2, 20);
-        put_ref(&mut fin, 6, 1); // dummy partner has no loop
+        put_ref(&mut fin, 6, 1);
         put_ref(&mut fin, 8, 20);
         put_ref(&mut fin, 10, 20);
         put_ref(&mut fin, 12, 21);
@@ -1058,7 +1058,7 @@ fn a_closed_laminar_edge_takes_its_looped_fin_as_the_closed_witness() {
         .windows(4)
         .position(|window| window == [0, 16, 0, 8])
         .expect("edge record");
-    put_ref(&mut stream, edge + 18, 20); // EDGE.fin names the loopless FIN
+    put_ref(&mut stream, edge + 18, 20);
     let mut loopless = record(17, 23);
     put_ref(&mut loopless, 2, 20);
     for field in [6, 8, 10, 12, 18] {
@@ -1440,7 +1440,10 @@ fn doubly_linked_triangle_stream(forward_of_30: u16) -> Vec<u8> {
 fn an_unpaired_forward_link_among_forward_links_keeps_the_forward_ring() {
     let stream = doubly_linked_triangle_stream(32);
     let graph = Graph::parse(&stream, &FixtureLayout);
-    assert!(graph.face_loop_rings(4).is_err());
+    assert!(matches!(
+        graph.face_loop_rings(4),
+        Err(super::FaceLoopFailure::InvalidFinRing { loop_xmt: 5, .. })
+    ));
     let rings = graph
         .face_loop_rings_reading(4, super::UnpairedFinLink::BackwardRing)
         .expect("the ring closes");

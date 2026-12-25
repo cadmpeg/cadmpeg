@@ -49,6 +49,7 @@ const PATH_SEPARATOR: &str = " > ";
 
 const SINGLE_PRECISION_TOLERANCE: f64 = 1.0e-5;
 
+/// Arguments for `query assembly`.
 #[derive(Debug, Args)]
 pub(crate) struct AssemblyArgs {
     /// CADIR document, native CAD file, or `-` for CADIR JSON on standard input.

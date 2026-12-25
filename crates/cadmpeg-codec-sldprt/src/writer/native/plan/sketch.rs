@@ -14,10 +14,12 @@ use cadmpeg_ir::design::ops::sketch::{
 };
 use cadmpeg_ir::design::parameter::ParameterDefinition;
 use cadmpeg_ir::design::regions::Arrangement;
+use cadmpeg_ir::design::selection::PrincipalEntity;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::{Angle, Length, PositiveLength};
+use cadmpeg_ir::topology::Sense;
 use cadmpeg_ir::units::FinitePoint2;
 
 use super::super::sketch::{Curve, Dimension, DimensionClass, Operand, Point, Relation, Sketch};
@@ -27,7 +29,12 @@ use crate::design_v11::profile_check;
 use crate::records::SketchRelationKind;
 use crate::resolved_features::write_prepare::GENERATED_NAME;
 
-const PLANE_NORMAL_TOLERANCE: f64 = 1.0e-9;
+/// Largest sine of the angle between a sketch normal and the normal of its
+/// default plane.
+const PLANE_NORMAL_SINE: f64 = 4.472_135_953_881_545e-5;
+
+/// Largest departure of a sketch axis from an axis of its default plane, as
+const PLANE_AXIS_TOLERANCE: f64 = 1.0e-9;
 
 const PLANE_OFFSET_TOLERANCE_MM: f64 = 1.0e-6;
 
@@ -120,21 +127,15 @@ impl Frame {
             .resolved
             .as_ref()
             .ok_or_else(|| format!("sketch {} states no solved frame", sketch.id))?;
-        let (origin, normal) = (frame.origin.get(), *frame.z_axis.as_raw());
-        let (plane, flipped) = [Plane::Front, Plane::Top, Plane::Right]
-            .into_iter()
-            .find_map(|plane| {
-                let cosine = dot(normal, plane.axes()[2]);
-                (1.0 - cosine.abs() <= PLANE_NORMAL_TOLERANCE).then_some((plane, cosine < 0.0))
-            })
-            .filter(|(plane, _)| {
-                let offset = dot(Vector3::new(origin.x, origin.y, origin.z), plane.axes()[2]);
-                offset.abs() <= PLANE_OFFSET_TOLERANCE_MM
-            })
-            .ok_or_else(|| format!("sketch {} lies on no default plane", sketch.id))?;
+        let origin = frame.origin.get();
+        let (plane, sense) =
+            PrincipalEntity::parallel_plane(origin, frame.z_axis, PLANE_NORMAL_SINE)
+                .filter(|(_, _, offset)| offset.abs() <= PLANE_OFFSET_TOLERANCE_MM)
+                .and_then(|(plane, sense, _)| Some((Plane::of(plane)?, sense)))
+                .ok_or_else(|| format!("sketch {} lies on no default plane", sketch.id))?;
         Ok(Self {
             plane,
-            flipped,
+            flipped: sense == Sense::Reversed,
             origin,
             x: *frame.x_axis.as_raw(),
             y: *frame.y_axis.as_raw(),
@@ -157,9 +158,9 @@ impl Frame {
     fn aligned(&self, axis: Vector3) -> Option<(bool, bool)> {
         let [u, v, _] = self.plane.axes();
         let (across, up) = (dot(axis, u), dot(axis, v));
-        if 1.0 - across.abs() <= PLANE_NORMAL_TOLERANCE {
+        if 1.0 - across.abs() <= PLANE_AXIS_TOLERANCE {
             Some((true, across < 0.0))
-        } else if 1.0 - up.abs() <= PLANE_NORMAL_TOLERANCE {
+        } else if 1.0 - up.abs() <= PLANE_AXIS_TOLERANCE {
             Some((false, up < 0.0))
         } else {
             None
@@ -172,15 +173,9 @@ struct Geometry<'a> {
     lines: Vec<Curve>,
     arcs: Vec<Curve>,
     handles: BTreeMap<&'a SketchEntityId, Operand>,
-    /// The point entity that is each role of each curve; `None` where several
-    /// are.
     roles: BTreeMap<(&'a SketchEntityId, u8), Option<usize>>,
-    /// The sketch coordinates of each point entity, whose records come first.
     positions: Vec<Point2>,
-    /// The point entities that disagree with a curve they define, past the
-    /// document's linear tolerance.
     moved: BTreeSet<usize>,
-    /// That tolerance, in metres.
     tolerance: f64,
 }
 
@@ -419,10 +414,7 @@ impl<'a> Geometry<'a> {
 }
 
 enum Rows<'a> {
-    /// Rows of the relation table. A coincidence that the shared point record
-    /// states has none.
     Relations(Vec<Relation>),
-    /// A dimension, with the parameter it holds.
     Dimension(Dimension, Option<&'a ParameterId>),
 }
 

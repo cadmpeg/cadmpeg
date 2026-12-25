@@ -554,8 +554,6 @@ fn sketch_face_split_resolves_its_profile_wire_curves_and_keeps_result_body() {
     );
 }
 
-/// The sketch face fixture turned into a solid split (mode 3) or a body trim
-/// (mode 1).
 fn sketch_body_split(mode: u16, results: &[u32]) -> (PmDcFeature, Vec<PmDcFeatureProperty>) {
     let (mut source, mut properties, ..) = sketch_face_fixture();
     set_kind(

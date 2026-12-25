@@ -101,8 +101,6 @@ pub(crate) struct DesignEdgeRecipeReferenceContext {
 }
 
 impl DesignEdgeRecipeReferenceContext {
-    /// The context of the prefix reference `ordinal`, where `contexts` holds it
-    /// at its own position.
     pub(crate) fn at(contexts: &[Self], ordinal: usize) -> Option<&Self> {
         contexts
             .get(ordinal)
@@ -157,27 +155,11 @@ pub(crate) struct DesignHistoricalFaceBoundaryContext {
 }
 
 /// Ordered topology and available geometry of one historical face loop.
-#[derive(Debug, PartialEq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(try_from = "DesignHistoricalFaceLoopWire")]
 pub(crate) struct DesignHistoricalFaceLoopContext {
     pub(crate) loop_slot: i64,
     pub(crate) boundary: DesignHistoricalLoopBoundary,
-}
-
-#[cfg(test)]
-thread_local! {
-    static HISTORICAL_FACE_LOOP_CLONE_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-impl Clone for DesignHistoricalFaceLoopContext {
-    fn clone(&self) -> Self {
-        #[cfg(test)]
-        HISTORICAL_FACE_LOOP_CLONE_COUNT.with(|count| count.set(count.get() + 1));
-        Self {
-            loop_slot: self.loop_slot,
-            boundary: self.boundary.clone(),
-        }
-    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -503,6 +485,3 @@ pub(crate) struct DesignHistoricalEdgeLoopContext {
     /// Stable edge slot used by the following coedge.
     pub(crate) next_edge_slot: i64,
 }
-
-#[cfg(test)]
-mod tests;

@@ -13,7 +13,7 @@
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::member::rescoped;
-use cadmpeg_ir::ids::{is_valid_identity, ProductDefinitionId};
+use cadmpeg_ir::ids::{component, is_valid_identity, ProductDefinitionId};
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::products::{ExternalDocument, ProductDefinitionKind, Storage};
 use cadmpeg_ir::{CadIr, SourceFidelity};
@@ -21,48 +21,40 @@ use cadmpeg_ir::{CadIr, SourceFidelity};
 use crate::assembly::Datums;
 use crate::dialect::registry_ids::FORMAT;
 
-const FILE_KIND: &str = ":product-definition#";
-const FILE_DEFINITION: &str = "xref:product-definition#";
+/// The id of a component file's `File` definition, up to its key.
+const FILE_DEFINITION: &str = "alibre:xref:product-definition#";
 
 #[derive(Clone, Copy)]
 struct Keyed<'k> {
-    /// The definition key of the component file.
     key: &'k str,
-    /// The id of the component's root definition, which becomes its `File`
-    /// definition.
     root: Option<&'k str>,
 }
 
 impl Keyed<'_> {
     fn rescope(self, text: &str) -> Option<String> {
-        let rest = text.strip_prefix(FORMAT)?.strip_prefix(':')?;
+        text.strip_prefix(FORMAT)?.strip_prefix(':')?;
         let key = self.key;
         if self.root == Some(text) {
-            return Some(format!("{FORMAT}:{FILE_DEFINITION}{key}"));
+            return Some([FILE_DEFINITION, key].concat());
         }
-        let scope_end = rest.find(':').unwrap_or(rest.len());
-        Some(match rest[..scope_end].split_once('@') {
-            Some((qualifier, scope)) => {
-                let tail = &rest[scope_end..];
-                let tail = match tail.strip_prefix(FILE_KIND) {
-                    Some(nested) if scope == "xref" => {
-                        format!("{FILE_KIND}{key}/{nested}")
-                    }
-                    _ => tail.to_owned(),
-                };
-                format!("{FORMAT}:{key}/{qualifier}@{scope}{tail}")
-            }
-            None => match rest.strip_prefix(FILE_DEFINITION) {
-                Some(nested) => format!("{FORMAT}:{key}@{FILE_DEFINITION}{key}/{nested}"),
-                None => format!("{FORMAT}:{key}@{rest}"),
-            },
-        })
+        let (nested, alone) = component::split(text);
+        // The key of a file that this component places grows by this
+        // component's key, and so does the key of the file's own `File`
+        // definition.
+        let alone = match alone.strip_prefix(FILE_DEFINITION) {
+            Some(placed) => format!("{FILE_DEFINITION}{key}/{placed}").into(),
+            None => alone,
+        };
+        match nested {
+            Some(nested) => component::qualify(&alone, &format!("{key}/{nested}")),
+            None => component::qualify(&alone, key),
+        }
     }
 
     fn stream(self, name: &str) -> String {
         match self.rescope(name) {
             Some(scoped) => scoped,
-            None => format!("{FORMAT}:{}@{name}", self.key),
+            None => format!("{FORMAT}:{}", component::scope(self.key, name)),
         }
     }
 }

@@ -13,11 +13,8 @@ use cadmpeg_ir::design::ops::swept::ExtrudeOrigin;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SeedReplay {
-    /// The seed tool is rigid and is transformed onto each copy.
     Rigid,
-    /// The seed is a hole, re-drilled on the model from before the pattern.
     Hole,
-    /// The replay does not match either explicit method.
     Other,
 }
 

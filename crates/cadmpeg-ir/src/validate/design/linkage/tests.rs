@@ -22,7 +22,6 @@ use crate::validate::design::fixture::{
 };
 use crate::NativeRecord;
 
-/// The rules of the scope findings.
 const SCOPE_RULES: [&str; 3] = [
     "design.scope-holds-class-without-required-class",
     "design.scope-excluded-arena-holds-records",
@@ -138,7 +137,7 @@ fn design_identities_are_unique() {
     ir.design
         .features
         .push(unresolved("fillet", OperationFamily::Fillet));
-    assert_finding(&ir, "is not unique among the design records");
+    assert_finding(&ir, "design.record-id-not-unique-among-design");
 }
 
 #[test]
@@ -147,10 +146,7 @@ fn a_design_record_shares_no_id_with_a_model_record() {
     let mut shared = configuration("shared", None);
     shared.id = id("definition", "part");
     ir.design.configurations.push(shared);
-    assert_finding(
-        &ir,
-        "design.configurations record id is also the id of a product_definitions record",
-    );
+    assert_finding(&ir, "design.record-id-shared-another-arena");
 }
 
 fn linked_datum(record: &str, link: &str) -> Feature {
@@ -196,10 +192,7 @@ fn a_datum_link_native_ref_resolves() {
         "sldprt:native:feature#missing",
         "sldprt:native:link#missing",
     ));
-    assert_finding(
-        &ir,
-        "native_ref `sldprt:native:link#missing` does not resolve",
-    );
+    assert_finding(&ir, "design.native-ref-does-not-resolve");
 
     let (record, link) = ("sldprt:native:feature#0", "sldprt:native:link#0");
     ir.native

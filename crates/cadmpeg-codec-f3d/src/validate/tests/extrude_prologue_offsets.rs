@@ -15,9 +15,6 @@ use crate::test_support::native_fixture::f3d_native_mut;
 const STREAM: &str = "f3d:Design/BulkStream.dat";
 const SCOPE_ID: &str = "f3d:Design/BulkStream.dat:design-parameter-scope#0";
 
-/// A plain reference-aware Extrude scope whose operation fields start at
-/// `operation_offset`, with seven absent extent slots and a one-sided
-/// distance extent.
 fn plain_one_sided_scope(operation_offset: u64) -> DesignParameterScope {
     let first_side = operation_offset + 49;
     let mut scope = DesignParameterScope::empty(SCOPE_ID, DesignFeatureKind::Extrude, 3970);

@@ -163,8 +163,6 @@ fn assert_band_kept(label: &str, ir: &CadIr) {
     );
 }
 
-/// The same band with its top ring stated a turn of `v` down, so that the
-/// stated values bound the other band, is written on its own band.
 #[test]
 fn a_band_whose_upper_ring_is_stated_a_turn_down_is_written_on_its_band() {
     let ir = stated_band(0.0, FRAC_PI_2, [0.0, FRAC_PI_2 - TAU], false);
@@ -200,9 +198,6 @@ fn a_band_listed_from_its_lower_ring_is_written_on_its_band() {
     assert_band_kept("lower ring first", &ir);
 }
 
-/// Rings whose uses state intervals run those intervals' way, also where
-/// their pcurves start an eighth of a turn before their vertices: no band is
-/// assumed.
 #[test]
 fn a_ring_use_interval_decides_the_ring_direction() {
     let ir = band_between(torus(), ring(0.0), ring(FRAC_PI_2), false);
@@ -226,10 +221,11 @@ fn a_ring_use_interval_decides_the_ring_direction() {
 fn assert_band_undecided(label: &str, ir: &CadIr, reason: &str) {
     let (decoded, losses) = written(ir);
     assert!(decoded.geometry.faces.is_empty(), "{label}: {losses:#?}");
+    let omitted = RhinoLossCode::WriterRecordOmitted.kind().to_string();
     assert!(
-        losses.iter().any(
-            |loss| loss.contains("test:band:face#band is not written") && loss.contains(reason)
-        ),
+        losses.iter().any(|loss| loss.starts_with(&omitted)
+            && loss.contains("test:band:face#band")
+            && loss.contains(reason)),
         "{label}: {losses:#?}"
     );
 }
@@ -249,11 +245,9 @@ fn a_band_whose_ring_direction_is_not_decided_is_written_on_its_stated_band() {
     let code = RhinoLossCode::WriterTorusBandAssumed.kind().to_string();
     assert!(
         losses.iter().any(|loss| loss.starts_with(&code)
-            && loss.contains("face test:band:face#band of ")
-            && loss.contains(
-                "as the directions of its rings test:band:coedge#high and \
-                     test:band:coedge#low along their coedges are not decided",
-            )),
+            && loss.contains("test:band:face#band")
+            && loss.contains("test:band:coedge#high")
+            && loss.contains("test:band:coedge#low")),
         "{losses:#?}"
     );
 }
@@ -332,11 +326,11 @@ fn a_face_left_out_charges_no_assumed_band() {
     let ir = with_twin(&left_out, &undecided_band());
     let (decoded, losses) = written(&ir);
     assert_eq!(decoded.geometry.faces.len(), 1, "{losses:#?}");
+    let omitted = RhinoLossCode::WriterRecordOmitted.kind().to_string();
     assert!(
-        losses
-            .iter()
-            .any(|loss| loss.contains("test:band:face#band is not written")
-                && loss.contains("exceeds one revolution")),
+        losses.iter().any(|loss| loss.starts_with(&omitted)
+            && loss.contains("test:band:face#band")
+            && loss.contains("exceeds one revolution")),
         "{losses:#?}"
     );
     let code = RhinoLossCode::WriterTorusBandAssumed.kind().to_string();
@@ -346,7 +340,7 @@ fn a_face_left_out_charges_no_assumed_band() {
         .collect::<Vec<_>>();
     assert_eq!(assumed.len(), 1, "{losses:#?}");
     assert!(
-        assumed[0].contains("face test:band:face#band-twin of "),
+        assumed[0].contains("test:band:face#band-twin"),
         "{losses:#?}"
     );
 }
@@ -475,18 +469,13 @@ fn assert_whole_tube(label: &str, ir: &CadIr) {
     assert_area(label, written_patch_area(label, ir), whole_tube_area());
 }
 
-/// Two rings on the outer equator, stated a rounding error apart, bound the
-/// whole tube.
 #[test]
-fn two_rings_stated_a_rounding_error_apart_bound_the_whole_tube() {
-    let ir = stated_band(0.0, 0.0, [0.0, 1e-13], false);
-    assert_whole_tube("a rounding error apart", &ir);
-}
-
-#[test]
-fn two_rings_stated_a_period_apart_bound_the_whole_tube() {
-    let ir = stated_band(0.0, 0.0, [0.0, TAU], false);
-    assert_whole_tube("a period apart", &ir);
+fn two_equivalent_rings_bound_the_whole_tube() {
+    assert_whole_tube(
+        "a rounding error apart",
+        &stated_band(0.0, 0.0, [0.0, 1e-13], false),
+    );
+    assert_whole_tube("a period apart", &stated_band(0.0, 0.0, [0.0, TAU], false));
 }
 
 const SAME_SIDE: &str = "no band of the torus is the face";
@@ -539,11 +528,7 @@ fn assert_band_along_is_not_a_ring(direction: Point2) {
 }
 
 #[test]
-fn a_trim_that_climbs_in_v_is_not_a_ring() {
+fn non_ring_trims_are_not_treated_as_torus_rings() {
     assert_band_along_is_not_a_ring(Point2::new(1.0, 0.01));
-}
-
-#[test]
-fn a_trim_that_runs_half_a_turn_is_not_a_ring() {
     assert_band_along_is_not_a_ring(Point2::new(0.5, 0.0));
 }

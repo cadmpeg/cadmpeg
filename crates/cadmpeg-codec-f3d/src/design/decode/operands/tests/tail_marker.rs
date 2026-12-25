@@ -135,10 +135,8 @@ fn an_edge_member_with_a_separate_marker_reads_its_recipe_at_the_second_record()
     assert_eq!(ordinary.recipe_record_index(), MEMBER + 3);
 }
 
-/// What record `N + 2` of a sketch-profile operand holds.
 #[derive(Clone, Copy)]
 enum Selected {
-    /// One region of one entry of the kind.
     Region(u32),
     Text,
 }

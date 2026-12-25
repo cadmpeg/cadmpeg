@@ -7,20 +7,18 @@ use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
 use cadmpeg_ir::transform::Transform;
 
 use super::*;
-use crate::design_v11::body::tests::occurrence;
+use crate::design_v11::body::tests::{noted_with, occurrence};
 use crate::records::feature::extrude::limit_face::DesignOccurrencePlace;
 use crate::records::feature::extrude::profile_places::DesignProfilePlaces;
 use crate::records::sketch_placement::SketchPlacementMatrix;
 
 const PLACEMENT: &str = "f3d:ProfilePlacement";
-const HOLDER: &str = "the component that holds the profile selection";
-const STORED: &str = "the placement of the component of the profile at the pick";
+const OMITTED: F3dLossCode = F3dLossCode::FeatureDesignOperandOmitted;
 
 pub(in crate::design_v11) fn component(name: &str) -> ProductDefinitionId {
     ProductDefinitionId::mint(format!("f3d:model:component#{name}")).unwrap()
 }
 
-/// The component at the end of `keys`, `z` centimetres above the root.
 pub(in crate::design_v11) fn place(keys: &[&str], z: f64) -> DesignOccurrencePlace {
     let mut rows = SketchPlacementMatrix::IDENTITY.rows();
     rows[2][3] = z;
@@ -44,8 +42,6 @@ pub(in crate::design_v11) fn path(keys: &[&str]) -> OccurrencePath {
     )
 }
 
-/// An Extrude in the component `n`, whose occurrence 1 was 10 mm above the root
-/// at the pick and is `z` above it now, of a sketch in the root component.
 fn of_root_sketch(z: f64) -> Document {
     let mut document = over_face(DISTANCE, UP, false).occurrences(&["1"]);
     document.occurrences[0].prototype = component("n");
@@ -95,7 +91,6 @@ fn height(stated: &Stated) -> Option<f64> {
     Some(frame.origin.get().z)
 }
 
-/// Whether `stated` reaches the root component from the occurrences `own`.
 fn reaches_root(stated: &Stated, own: &[&str]) -> bool {
     let Some(PickContext::InContext {
         assembly,
@@ -108,25 +103,26 @@ fn reaches_root(stated: &Stated, own: &[&str]) -> bool {
     assembly.definition == crate::tree::file_root_id() && *held == path(own)
 }
 
-/// Whether `stated` states and charges nothing of another component.
 fn silent(stated: &Stated) -> bool {
     context(stated).is_none()
         && height(stated).is_none()
-        && !stated.lost(HOLDER)
-        && !stated.lost(STORED)
+        && !noted_with(stated, OMITTED, PLACEMENT)
+        && !noted_with(stated, OMITTED, "profile")
 }
 
-/// Assert that `stated` states no other component, and charges that the profile
-/// can lie in one where `charged`.
 fn assert_charged_alone(stated: &Stated, charged: bool) {
     let picks = picks(&extrude(stated).profile);
     assert!(picks.iter().all(|pick| pick.context.is_none()), "{picks:?}");
     assert_eq!(height(stated), None);
-    assert!(!stated.lost(STORED));
-    assert_eq!(stated.lost(HOLDER), charged, "{:?}", stated.losses);
+    assert!(!noted_with(stated, OMITTED, PLACEMENT));
+    assert_eq!(
+        noted_with(stated, OMITTED, "profile"),
+        charged,
+        "{:?}",
+        stated.losses
+    );
 }
 
-/// Put occurrence 1 below occurrence 2 of another component of the root.
 fn paste(document: &mut Document) {
     let mut holder = ProductDefinition::new(component("holder"), Storage::Embedded);
     holder.occurrences = std::mem::replace(
@@ -152,7 +148,7 @@ fn a_component_that_moved_since_the_pick_states_the_placement_at_the_pick() {
     let stated = of_root_sketch(30.0).stated();
     assert!(reaches_root(&stated, &["1"]), "{:?}", context(&stated));
     assert_eq!(height(&stated), Some(-10.0));
-    assert!(stated.lost(STORED));
+    assert!(noted_with(&stated, OMITTED, PLACEMENT));
 }
 
 #[test]
@@ -163,7 +159,7 @@ fn a_component_pasted_into_another_one_since_the_pick_is_named_where_it_is() {
     let stated = document.stated();
     assert!(reaches_root(&stated, &["2", "1"]), "{:?}", context(&stated));
     assert_eq!(height(&stated), Some(0.0));
-    assert!(stated.lost(STORED));
+    assert!(noted_with(&stated, OMITTED, PLACEMENT));
 }
 
 #[test]

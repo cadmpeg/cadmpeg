@@ -6,7 +6,7 @@
 //! evaluation's state. The rules on what an `Instance` name or a hole role
 //! names apply to every name, those of picks included.
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
@@ -14,15 +14,13 @@ use cadmpeg_core::CodecError;
 use crate::design::dimension::Dimension;
 use crate::design::evaluation::Evaluation;
 use crate::design::feature::FeatureOperation;
-use crate::design::ids::FeatureId;
-use crate::design::names::{
-    GenerationRole, Generator, InstanceIndex, NameEntry, NameKind, TopoName,
-};
+use crate::design::names::{GenerationRole, InstanceIndex, NameEntry, NameKind, TopoName};
 use crate::design::ops::body::{PatternInstances, TransformMode};
 use crate::design::ops::shared::{
     CircularLayout, CompositeStage, DimensionTable, LinearLayout, PatternLayout, PatternRun,
     RunSides, ScaleLayout, Spacing, UpToFill,
 };
+use crate::design::ops::sketch::{SketchPatternLayout, SketchSpace};
 use crate::design::options::SymmetricMeasure;
 use crate::design::refs::{EntityRef, Evaluated};
 use crate::design::selection::{OrderedSelection, PickTarget, Picks};
@@ -35,79 +33,6 @@ use super::resolved::Arena;
 use super::states::States;
 use super::walk::with_limits;
 use super::Held;
-
-pub(super) fn nested(name: &TopoName) -> Vec<&TopoName> {
-    let mut found = Vec::new();
-    let mut stack = vec![name];
-    while let Some(name) = stack.pop() {
-        found.push(name);
-        match name {
-            TopoName::Generated { generator, .. } => {
-                if let Some(Generator::Entity(inner)) = generator {
-                    stack.push(inner);
-                }
-            }
-            TopoName::Instance { of: inner, .. }
-            | TopoName::Modified { from: inner, .. }
-            | TopoName::Split { from: inner, .. } => stack.push(inner),
-            TopoName::Blend { between, .. } => stack.extend(between.iter().rev()),
-            TopoName::Bounded { faces, ends, .. } => {
-                stack.extend(ends.iter().rev());
-                stack.extend(faces.iter().rev());
-            }
-            TopoName::Meeting { faces, .. } | TopoName::Merged { from: faces, .. } => {
-                stack.extend(faces.iter().rev());
-            }
-            TopoName::Root { .. } => {}
-        }
-    }
-    found
-}
-
-pub(super) fn mentioned_features(name: &TopoName) -> Vec<&FeatureId> {
-    nested(name)
-        .into_iter()
-        .filter_map(|name| match name {
-            TopoName::Generated { feature, .. }
-            | TopoName::Instance { feature, .. }
-            | TopoName::Blend { feature, .. }
-            | TopoName::Modified { feature, .. } => Some(feature),
-            TopoName::Split { feature, .. } | TopoName::Merged { feature, .. } => feature.as_ref(),
-            TopoName::Bounded { .. } | TopoName::Meeting { .. } | TopoName::Root { .. } => None,
-        })
-        .collect()
-}
-
-/// The kinds a name derives (§5.7): one kind, or several where the members
-/// of a `Merged` name disagree, or none for a `Merged` name of no members.
-pub(super) fn derived_kinds(name: &TopoName) -> BTreeSet<NameKind> {
-    let mut kinds = BTreeSet::new();
-    let mut stack = vec![name];
-    while let Some(name) = stack.pop() {
-        match name {
-            TopoName::Generated { kind, .. } => {
-                kinds.insert(*kind);
-            }
-            TopoName::Blend { .. } => {
-                kinds.insert(NameKind::Face);
-            }
-            TopoName::Bounded { .. } => {
-                kinds.insert(NameKind::Edge);
-            }
-            TopoName::Meeting { .. } => {
-                kinds.insert(NameKind::Vertex);
-            }
-            TopoName::Root { .. } => {
-                kinds.insert(NameKind::Body);
-            }
-            TopoName::Instance { of: inner, .. }
-            | TopoName::Modified { from: inner, .. }
-            | TopoName::Split { from: inner, .. } => stack.push(inner),
-            TopoName::Merged { from, .. } => stack.extend(from),
-        }
-    }
-    kinds
-}
 
 pub(super) fn check<'a>(
     ctx: &DecodeContext<'_>,
@@ -184,7 +109,7 @@ pub(super) fn check<'a>(
         }
     }
     for (name, at) in every_name(ir, held) {
-        for inner in nested(name) {
+        for inner in name.nested() {
             check_instance(index, inner, at, findings);
             check_hole_role(index, inner, at, findings);
         }
@@ -279,7 +204,7 @@ fn check_entry(
     let Some(name) = &entry.name else {
         return;
     };
-    let kinds = derived_kinds(name);
+    let kinds = name.kinds();
     if kinds.len() > 1 {
         super::error(
             findings,
@@ -314,7 +239,7 @@ fn check_order(
     let Some(name) = &entry.name else {
         return;
     };
-    for feature in mentioned_features(name) {
+    for feature in name.features() {
         if !depends(feature.as_str()) {
             super::error(
                 findings,
@@ -399,10 +324,7 @@ fn valid_pattern_index(
 }
 
 pub(super) struct LayoutCoordinates<'a> {
-    /// One per run, in index order.
     coordinates: Vec<Coordinate<'a>>,
-    /// The position of the first coordinate of each two-run `Linear` with a
-    /// literal `seed_only: true`.
     seed_only: Vec<usize>,
 }
 
@@ -432,10 +354,7 @@ impl LayoutCoordinates<'_> {
 }
 
 enum Coordinate<'a> {
-    /// Every value from the first to the second, both included; `None`
-    /// bounds nothing on its side.
     Range(Option<i64>, Option<i64>),
-    /// A row's `instance` of a table.
     Row(&'a DimensionTable),
 }
 
@@ -588,14 +507,25 @@ fn run_coordinate<'a, Q>(run: &PatternRun<Q>, on_path: bool) -> Coordinate<'a> {
     sided_coordinate(&run.spacing, run.sides.as_ref(), seed, on_path)
 }
 
-/// Whether `value` lies in the coordinate range of a run with its seed first,
-/// as a sketch pattern's runs are (§6.5, Coordinate range).
-pub(super) fn seed_first_run_admits<Q>(
-    spacing: &Spacing<Q>,
-    sides: Option<&RunSides<Q>>,
-    value: i64,
-) -> bool {
-    sided_coordinate(spacing, sides, Some(0), false).admits(value)
+/// The coordinates of an instance index of a sketch pattern's `layout`, whose
+/// runs have their seed first. `None` where the layout does not state its runs.
+pub(super) fn sketch_layout_coordinates<S: SketchSpace>(
+    layout: &SketchPatternLayout<S>,
+) -> Option<LayoutCoordinates<'static>> {
+    let coordinates = match layout {
+        SketchPatternLayout::Linear { directions } => directions
+            .iter()
+            .map(|axis| sided_coordinate(&axis.spacing, axis.sides.as_ref(), Some(0), false))
+            .collect(),
+        SketchPatternLayout::Circular { spacing, sides, .. } => {
+            vec![sided_coordinate(spacing, sides.as_ref(), Some(0), false)]
+        }
+        SketchPatternLayout::Native(_) => return None,
+    };
+    Some(LayoutCoordinates {
+        coordinates,
+        seed_only: Vec::new(),
+    })
 }
 
 fn sided_coordinate<'a, Q>(

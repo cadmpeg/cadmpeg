@@ -28,7 +28,7 @@ use crate::design::scope::DesignScope;
 use crate::design::selection::{OccurrencePath, StepRef};
 use crate::display::{item_record, target_record, DisplayIndex};
 use crate::document::{Design, Topology};
-use crate::ids::{BodyId, Identity, OccurrenceId, ProductDefinitionId};
+use crate::ids::{BodyId, EdgeId, FaceId, Identity, OccurrenceId, ProductDefinitionId};
 use crate::presentation::{hidden_layers, PresentationItem};
 use crate::products::{InstanceState, Occurrence, ProductDefinition};
 use crate::references::InstanceTarget;
@@ -75,16 +75,8 @@ pub(crate) struct PathResolver<'a> {
     design: &'a Design,
     occurrences: &'a [Occurrence],
     definitions: &'a [ProductDefinition],
-    /// Whether resolution passed over a selection it cannot apply: a
-    /// configuration or an arrangement named by name, or one of another
-    /// scope, or a configuration selected for a prototype that has no scope
-    /// of its own.
     passed_over: Cell<bool>,
-    /// The configuration that applies in place of every other one of its
-    /// scope.
     requested: Option<&'a ConfigurationId>,
-    /// The scope that spans the definition a path starts in, where that
-    /// definition has no scope of its own.
     outer: Option<&'a DesignScope>,
 }
 
@@ -602,13 +594,9 @@ impl CadIr {
             AppearanceTarget::Record { arena, .. } => {
                 matches!(arena.as_str(), "point_clouds" | "subds")
             }
-            AppearanceTarget::Edge(_) | AppearanceTarget::Vertex(_) => {
-                body.as_ref().is_some_and(|body| {
-                    !face_bodies(&topology)
-                        .values()
-                        .any(|owner| *owner == Some(body))
-                })
-            }
+            AppearanceTarget::Edge(_) | AppearanceTarget::Vertex(_) => body
+                .as_ref()
+                .is_some_and(|body| topology.faces_of_bodies(|id| id == body).next().is_none()),
             _ => false,
         };
         let body_target = body
@@ -952,9 +940,6 @@ impl PathResolver<'_> {
         })
     }
 
-    /// The configuration that [`PathResolver::selected_reference`] gives;
-    /// `None` where the occurrence selects none, or a configuration by name,
-    /// which the document does not hold.
     fn selected_configuration(
         &self,
         level: &Level<'_>,
@@ -1352,107 +1337,43 @@ impl PathResolver<'_> {
     }
 }
 
-fn face_bodies(
-    topology: &Topology,
-) -> std::collections::BTreeMap<&crate::ids::FaceId, Option<&BodyId>> {
-    let mut regions = std::collections::BTreeMap::new();
-    for region in &topology.regions {
-        regions.entry(&region.id).or_insert(&region.body);
-    }
-    let mut shells = std::collections::BTreeMap::new();
-    for shell in &topology.shells {
-        shells
-            .entry(&shell.id)
-            .or_insert(regions.get(&shell.region).copied());
-    }
-    let mut faces = std::collections::BTreeMap::new();
-    for face in &topology.faces {
-        faces
-            .entry(&face.id)
-            .or_insert(shells.get(&face.shell).copied().flatten());
-    }
-    faces
-}
-
+/// The body that holds `entity` in `topology`. An edge or a vertex that
+/// several bodies hold belongs to the first that names it: a shell before a
+/// face, and a free vertex before the end of an edge.
 fn holding_body(topology: &Topology, entity: &AppearanceTarget) -> Option<BodyId> {
-    let of_shell = |shell: &crate::topology::Shell| {
-        topology
-            .regions
-            .iter()
-            .find(|region| region.id == shell.region)
-            .map(|region| region.body.clone())
+    if let AppearanceTarget::Body(body) = entity {
+        return Some(body.clone());
+    }
+    let owners = topology.body_owners();
+    let of_face = |id: &FaceId| {
+        let face = topology.faces.iter().find(|record| &record.id == id)?;
+        owners.of_face(face)
     };
-    let of_face = |face: &crate::ids::FaceId| {
-        let shell = &topology
-            .faces
-            .iter()
-            .find(|record| &record.id == face)?
-            .shell;
-        let shell = topology.shells.iter().find(|record| &record.id == shell)?;
-        of_shell(shell)
-    };
-    let of_edge = |edge: &crate::ids::EdgeId| {
-        if let Some(shell) = topology
-            .shells
-            .iter()
-            .find(|shell| shell.wire_edges().any(|id| id == edge))
-        {
-            return of_shell(shell);
+    let of_edge = |id: &EdgeId| {
+        let mut shells = topology.shells.iter();
+        if let Some(shell) = shells.find(|shell| shell.wire_edges().any(|edge| edge == id)) {
+            return owners.of_shell(&shell.id);
         }
-        let coedge = topology
-            .coedges
-            .iter()
-            .find(|record| &record.edge == edge)?;
-        let face = &topology
-            .loops
-            .iter()
-            .find(|record| record.id == coedge.owner_loop)?
-            .face;
-        of_face(face)
+        let coedge = topology.coedges.iter().find(|record| &record.edge == id)?;
+        let mut loops = topology.loops.iter();
+        of_face(&loops.find(|record| record.id == coedge.owner_loop)?.face)
     };
-    match entity {
-        AppearanceTarget::Body(body) => Some(body.clone()),
+    let mut shells = topology.shells.iter();
+    let body = match entity {
         AppearanceTarget::Face(face) => of_face(face),
         AppearanceTarget::Edge(edge) => of_edge(edge),
-        AppearanceTarget::Vertex(vertex) => topology
-            .shells
-            .iter()
+        AppearanceTarget::Vertex(vertex) => shells
             .find(|shell| shell.free_vertices().any(|id| id == vertex))
-            .and_then(of_shell)
+            .and_then(|shell| owners.of_shell(&shell.id))
             .or_else(|| {
-                let faces = face_bodies(topology);
-                let mut loops = std::collections::BTreeMap::new();
-                for record in &topology.loops {
-                    loops.entry(&record.id).or_insert(&record.face);
-                }
-                let mut owners = std::collections::BTreeMap::new();
-                let mut regions = std::collections::BTreeMap::new();
-                for region in &topology.regions {
-                    regions.entry(&region.id).or_insert(&region.body);
-                }
-                for shell in &topology.shells {
-                    let body = regions.get(&shell.region).copied();
-                    for edge in shell.wire_edges() {
-                        owners.entry(edge).or_insert(body);
-                    }
-                }
-                for record in &topology.coedges {
-                    owners.entry(&record.edge).or_insert_with(|| {
-                        let face = loops.get(&record.owner_loop)?;
-                        faces.get(*face).copied().flatten()
-                    });
-                }
-                topology
-                    .edges
-                    .iter()
+                (topology.edges.iter())
                     .filter(|record| record.vertices().any(|end| end == vertex))
-                    .find_map(|record| owners.get(&record.id).copied().flatten().cloned())
+                    .find_map(|record| of_edge(&record.id))
             }),
-        AppearanceTarget::Record { arena, id } if arena.as_str() == "subds" => topology
-            .shells
-            .iter()
+        AppearanceTarget::Record { arena, id } if arena.as_str() == "subds" => shells
             .find(|shell| shell.subds().any(|subd| subd.as_ref() == id))
-            .and_then(of_shell),
+            .and_then(|shell| owners.of_shell(&shell.id)),
         _ => None,
-    }
+    };
+    body.cloned()
 }

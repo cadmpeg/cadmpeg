@@ -85,12 +85,6 @@ pub(crate) struct SegmentPair {
     pub(crate) bulk: CompoundStreamId,
 }
 
-/// The marker and version an `RSe` metadata stream declares in its first two
-/// fields, as read.
-///
-/// [`read_meta_stream`] attempts the version-8 body grammar for every marker
-/// and version pair. The declaration is kept whether the body parses or not,
-/// because the dialect classifier reports what the file said.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct MetaStreamDeclaration {
     pub(crate) marker: String,
@@ -208,8 +202,6 @@ impl SegmentKind {
 
 #[derive(Debug)]
 pub(crate) struct SegmentMeta<'a> {
-    /// The marker and version the stream declared, kept verbatim: the grammar
-    /// applied to the body is the version-8 one whatever this says.
     pub(crate) declared: MetaStreamDeclaration,
     pub(crate) header_values: [u16; 8],
     pub(crate) display_name: String,
@@ -224,15 +216,7 @@ pub(crate) struct SegmentMeta<'a> {
 
 #[derive(Debug)]
 pub(crate) enum SegmentMetaState<'a> {
-    /// The body parsed under the version-8 grammar. The declaration it carries
-    /// is not always the verified pair: a foreign marker or version whose body
-    /// obeys the grammar is read, and its declaration is what makes the
-    /// document dialect-unverified.
     Parsed(Box<SegmentMeta<'a>>),
-    /// The stream did not parse. `declared` carries the marker and version when
-    /// they were read before the failure, and is `None` when the stream ended
-    /// or failed inside those two fields — in which case the stream declares no
-    /// dialect evidence at all.
     Malformed {
         declared: Option<MetaStreamDeclaration>,
         detail: String,
@@ -778,14 +762,6 @@ fn number_by_reference(table: &mut RseRecordTable<'_>, version: u8) -> Result<()
     Ok(())
 }
 
-/// Prepares the `PmDc` records of a segment major version with class-offset
-/// words (section 12) for the record grammar.
-///
-/// A record of a type with a class-offset layout whose positions hold their own
-/// offsets gets its payload without those words. Kernel carriers keep their
-/// stored payload for the versioned carrier reader. Any other record moves to
-/// [`RseRecordTable::unread`]: it keeps its stored bytes and its identity, and
-/// no record grammar reads it.
 fn remove_class_offsets<'a>(
     ctx: &DecodeContext<'a>,
     table: &mut RseRecordTable<'a>,
@@ -919,10 +895,8 @@ fn read_meta_stream<'a>(
     parse_meta_stream_v8(ctx, cursor, header, token)
 }
 
-/// The most bytes of a metadata text of bytes that the decoder reads.
 // resource-cap: MAX_METADATA_TEXT_BYTES = 2
 const MAX_METADATA_TEXT_BYTES: usize = 256;
-/// The most code units of a metadata name that the decoder reads.
 // resource-cap: MAX_METADATA_TEXT_UNITS = 2
 const MAX_METADATA_TEXT_UNITS: usize = 4_096;
 
@@ -943,9 +917,6 @@ fn parse_meta_stream_v8<'a>(
     let mut segment_id = [0; 16];
     segment_id.copy_from_slice(cursor.take(16, "segment id")?);
     let state_words = cursor.u32_array("state words")?;
-    // A version-5 or version-6 header stores a `u32` value before each
-    // timestamp string. The values have no native field; the reader frames
-    // them and goes on.
     let stamped = MetaStreamDeclaration::STAMPED_TIMESTAMP_VERSIONS.contains(&declared.version);
     if stamped {
         cursor.u32("creation timestamp value")?;
@@ -1059,8 +1030,6 @@ type SegmentCandidate = (
 struct SegmentStreams {
     metadata: BTreeMap<SegmentToken, (SegmentStorage, CompoundStreamId)>,
     bulk: BTreeMap<SegmentToken, (SegmentStorage, CompoundStreamId)>,
-    /// The streams whose token a stream of the same kind in an earlier
-    /// storage holds, with their part kind.
     repeated: Vec<(SegmentToken, &'static str, CompoundStreamId)>,
 }
 
@@ -1103,9 +1072,7 @@ fn has_partner(
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SegmentStorage {
-    /// `RSeStorage` itself.
     Root,
-    /// An `RSeStorage/V<n>` band storage.
     Band(StorageBand),
 }
 
@@ -1177,9 +1144,6 @@ pub(crate) const fn references_count_stored_records(version_major: u8) -> bool {
 
 #[derive(Debug, Default)]
 pub(crate) struct RecordReferenceTargets {
-    /// The stored-record ordinals, in block order, of each segment whose
-    /// references count stored records. A reference of a segment absent from
-    /// this map selects block ordinal `n - 1`.
     counted: HashMap<String, Vec<u32>>,
 }
 
@@ -1491,7 +1455,15 @@ mod tests {
         let arena = DecodeArena::new();
         let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
             .expect("synthetic bulk stream fits policy");
-        assert!(parse_bulk_stream(&ctx, root).is_err());
+        let error = parse_bulk_stream(&ctx, root).expect_err("trailing suffix must be refused");
+        assert!(
+            matches!(
+                &error,
+                cadmpeg_core::CodecError::Malformed(detail)
+                    if detail.contains("zlib member does not exhaust its declared input")
+            ),
+            "{error:?}"
+        );
     }
 
     fn meta_fixture(suffix: bool) -> Vec<u8> {

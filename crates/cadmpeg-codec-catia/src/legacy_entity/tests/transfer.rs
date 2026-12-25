@@ -218,7 +218,6 @@ fn an_inline_real_with_a_role_outside_the_table_does_not_transfer() {
     assert_eq!((field.role.as_ref(), field.role_entry), (None, Some(188)));
 }
 
-/// One value record per type, each with a stored name.
 fn named_values() -> Run {
     let mut run = Run::new(&[]);
     run.identity(1).value_head("LENGTH", 10);

@@ -186,7 +186,6 @@ fn a_zero_driving_height_is_not_bound() {
     );
 }
 
-/// The first feature of a design joins its bodies with an empty state.
 #[test]
 fn a_join_with_an_empty_state_makes_a_new_body_and_misses_no_target() {
     let mut coil = stored();

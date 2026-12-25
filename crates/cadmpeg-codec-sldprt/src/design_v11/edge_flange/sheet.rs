@@ -3,11 +3,10 @@
 //! test of an edge flange's pick points against its edges. All lengths are in
 //! millimetres.
 
+use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
+use cadmpeg_ir::index::records::TopologyRecords;
 use cadmpeg_ir::math::array::cross;
-use std::collections::HashMap;
-
-use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
-use cadmpeg_ir::topology::{Coedge, Edge, Face, Loop, Point, Vertex};
+use cadmpeg_ir::topology::Face;
 
 pub(super) type Vec3 = [f64; 3];
 
@@ -58,7 +57,6 @@ pub(super) struct SheetEdge {
     pub(super) start: Vec3,
     pub(super) end: Vec3,
     planes: [usize; 2],
-    /// The edge joins the two faces of the sheet's thickness.
     vertical: bool,
 }
 
@@ -152,88 +150,28 @@ fn on_segment(point: Vec3, start: Vec3, end: Vec3) -> bool {
     dot(off, off).sqrt() <= PICK_TOLERANCE
 }
 
-pub(crate) struct Brep<'a> {
-    pub(crate) surfaces: &'a [Surface],
-    pub(crate) faces: &'a [Face],
-    pub(crate) loops: &'a [Loop],
-    pub(crate) coedges: &'a [Coedge],
-    pub(crate) edges: &'a [Edge],
-    pub(crate) vertices: &'a [Vertex],
-    pub(crate) points: &'a [Point],
-}
-
-struct Index<'a> {
-    surfaces: HashMap<&'a str, &'a Surface>,
-    loops: HashMap<&'a str, &'a Loop>,
-    coedges: HashMap<&'a str, &'a Coedge>,
-    edges: HashMap<&'a str, &'a Edge>,
-    vertices: HashMap<&'a str, &'a Vertex>,
-    points: HashMap<&'a str, &'a Point>,
-}
-
-impl<'a> Index<'a> {
-    fn new(brep: &Brep<'a>) -> Self {
-        Self {
-            surfaces: brep
-                .surfaces
-                .iter()
-                .map(|item| (item.id.as_str(), item))
-                .collect(),
-            loops: brep
-                .loops
-                .iter()
-                .map(|item| (item.id.as_str(), item))
-                .collect(),
-            coedges: brep
-                .coedges
-                .iter()
-                .map(|item| (item.id.as_str(), item))
-                .collect(),
-            edges: brep
-                .edges
-                .iter()
-                .map(|item| (item.id.as_str(), item))
-                .collect(),
-            vertices: brep
-                .vertices
-                .iter()
-                .map(|item| (item.id.as_str(), item))
-                .collect(),
-            points: brep
-                .points
-                .iter()
-                .map(|item| (item.id.as_str(), item))
-                .collect(),
-        }
-    }
-
-    fn span(&self, face: &Face, start: Vec3, direction: Vec3) -> Option<(f64, f64)> {
-        let mut span: Option<(f64, f64)> = None;
-        for loop_id in face.loops.boundary()?.iter() {
-            let item = self.loops.get(loop_id.as_str())?;
-            for coedge in item.coedges() {
-                let edge = self
-                    .edges
-                    .get(self.coedges.get(coedge.as_str())?.edge.as_str())?;
-                for vertex in edge.vertices() {
-                    let point = self
-                        .points
-                        .get(self.vertices.get(vertex.as_str())?.point.as_str())?;
-                    let position = point.position().get();
-                    let along = dot(sub([position.x, position.y, position.z], start), direction);
-                    span = Some(match span {
-                        Some((low, high)) => (low.min(along), high.max(along)),
-                        None => (along, along),
-                    });
-                }
-            }
-        }
-        span
-    }
+/// The least and the greatest position along `direction` from `start` of the
+/// vertices of the edges around `face`.
+fn span(
+    records: &TopologyRecords<'_>,
+    face: &Face,
+    start: Vec3,
+    direction: Vec3,
+) -> Option<(f64, f64)> {
+    face.loops.boundary()?;
+    let points = records.edge_points(face)?;
+    let along = points.into_iter().map(|point| {
+        let position = point.position().get();
+        dot(sub([position.x, position.y, position.z], start), direction)
+    });
+    along.fold(None, |span, along| {
+        let (low, high) = span.unwrap_or((along, along));
+        Some((low.min(along), high.max(along)))
+    })
 }
 
 pub(super) fn bend_spans_edge(
-    brep: &Brep<'_>,
+    brep: &TopologyRecords<'_>,
     start: Vec3,
     end: Vec3,
     inner: f64,
@@ -244,10 +182,9 @@ pub(super) fn bend_spans_edge(
     };
     let length = dot(sub(end, start), direction);
     let reach = 2.0 * (inner + thickness);
-    let index = Index::new(brep);
     let spans = |radius: f64| {
-        brep.faces.iter().any(|face| {
-            let Some(surface) = index.surfaces.get(face.surface.as_str()) else {
+        brep.geometry().faces.iter().any(|face| {
+            let Some(surface) = brep.surfaces(face.surface.as_str()) else {
                 return false;
             };
             let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cylinder)) =
@@ -264,11 +201,9 @@ pub(super) fn bend_spans_edge(
             (cylinder.radius().get() - radius).abs() <= BEND_TOLERANCE
                 && dot(axis, direction).abs() >= 1.0 - PARALLEL_SLACK
                 && dot(off, off).sqrt() <= reach
-                && index
-                    .span(face, start, direction)
-                    .is_some_and(|(low, high)| {
-                        low.abs() <= BEND_TOLERANCE && (high - length).abs() <= BEND_TOLERANCE
-                    })
+                && span(brep, face, start, direction).is_some_and(|(low, high)| {
+                    low.abs() <= BEND_TOLERANCE && (high - length).abs() <= BEND_TOLERANCE
+                })
         })
     };
     spans(inner) && spans(inner + thickness)

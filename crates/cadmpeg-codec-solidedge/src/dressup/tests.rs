@@ -111,8 +111,6 @@ fn radians(dimension: Option<&Dimension<cadmpeg_ir::scalar::InteriorAngle>>) -> 
     }
 }
 
-/// The positions of the hole: the points of the sketch that the hole names as
-/// a whole, on the XY profile plane, as `[u, v, 0]` in millimetres.
 fn points(result: &DecodeResult, hole: &Hole) -> Vec<[f64; 3]> {
     let HolePositions::Points { points, centers } = &hole.positions else {
         panic!("expected sketch positions, found {:?}", hole.positions);
@@ -220,8 +218,6 @@ fn tapped_hole_with_counterbore_states_bore_head_and_a_thread_loss() {
     );
 }
 
-/// A round with one set per radius in `radii` (metres), each of kind
-/// `kinds[k]`.
 fn round_with(radii: &[Slot], kinds: &[f64]) -> DecodeResult {
     let n = radii.len();
     let mut slots = Vec::new();
@@ -336,7 +332,6 @@ fn variable_radius_vertices_at_one_end_stay_unresolved() {
     assert!(codes(&result).contains(&"feature.dressup-unread".to_owned()));
 }
 
-/// A chamfer of `kind` with the given setbacks.
 fn chamfer_with(kind: f64, first: Slot, second: Slot) -> DecodeResult {
     decode(dressup_document(
         CHAMFER,
@@ -372,8 +367,15 @@ fn distance_and_angle_chamfer() {
     }
 }
 
-/// A thin wall of `kind` and `thickness` (metres) with the open-face proxy
-/// `faces`.
+#[test]
+fn a_thread_with_exchanged_diameters_is_unread() {
+    let mut stored = props(3, 0.005);
+    stored.thread = Some((6.0, 4.917, "M6x1"));
+    let result = hole_with(stored, 16.0, 1.0, &[[0.0, 0.0]], &[]);
+    assert_eq!(hole(&result).thread, None);
+    assert!(codes(&result).contains(&"feature.thread-unread".to_owned()));
+}
+
 fn thinwall_with(kind: f64, thickness: Slot, faces: Dress) -> DecodeResult {
     decode(dressup_document(
         THINWALL,
@@ -408,7 +410,6 @@ fn thin_wall_of_two_millimetres_hollows_inward() {
     assert!(codes(&result).contains(&"feature.selection-unread".to_owned()));
 }
 
-/// The surfaces of the open faces, each of a pick with a native name.
 fn open_surfaces(shell: &ShellFeature) -> Vec<Option<&InlineSurface>> {
     let Picks::Named(members) = &shell.removed.picks else {
         panic!("expected named faces, found {:?}", shell.removed.picks);
@@ -485,7 +486,6 @@ fn side_three_hole_states_both_sides_of_the_profile_plane() {
     }
 }
 
-/// The text of the native hole side option.
 fn hole_side(result: &DecodeResult) -> Option<&str> {
     match hole(result).native_options.get("solidedge:hole-side") {
         Some(NativeOption::Text(Dimension::Literal(text))) => Some(text.as_str()),

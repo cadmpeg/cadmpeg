@@ -4,7 +4,6 @@ use super::write;
 use crate::test_support::{decode, decode_bytes, with_context};
 use crate::text::grammar::parse_layer;
 
-/// Every text fixture states the same model as its USDC form.
 #[test]
 fn every_text_fixture_reads_the_same_as_its_crate_form() {
     let harness = cadmpeg_test_support::golden::Harness::new(

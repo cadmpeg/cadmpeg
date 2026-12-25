@@ -358,10 +358,6 @@ fn a_body_removal_below_the_head_has_a_state_only_where_the_later_states_keep_it
     );
 }
 
-/// The plan of a removal of a body of the history `BREP.x`, whose stored
-/// states meet, between the items `b` and `c` of the history `BREP.y`: `b`
-/// stores the state `earlier`, and `c` the state 4 and the preceding state
-/// `previous`.
 fn plan_beside_another_history(earlier: i64, previous: i64) -> Plan {
     let design = design(&["a", "b", "remove", "c", "d"], "d", Vec::new());
     let stored = [

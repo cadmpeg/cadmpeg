@@ -70,6 +70,29 @@ fn note_losses(result: &DecodeResult) -> Vec<String> {
         .collect()
 }
 
+fn note_codes(result: &DecodeResult) -> Vec<cadmpeg_ir::report::loss::LossKind> {
+    result
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| loss.code.to_string().contains("annotation."))
+        .map(|loss| loss.code.clone())
+        .collect()
+}
+
+#[track_caller]
+fn assert_note_code(result: &DecodeResult, code: IgesLossCode, needles: &[&str]) {
+    let found = messages(result, code);
+    assert_eq!(found.len(), 1, "{code:?}: {found:#?}");
+    for needle in needles {
+        assert!(
+            found[0].contains(needle),
+            "{code:?}: expected {needle:?} in {:?}",
+            found[0]
+        );
+    }
+}
+
 fn plane(annotation: &PmiAnnotation) -> (cadmpeg_ir::transform::Transform, [f64; 2], f64) {
     let Some(Placement::Plane {
         plane,
@@ -137,9 +160,10 @@ fn note_lengths_follow_the_model_unit() {
     assert!((style.height.unwrap().get() - 12.7).abs() < 1.0e-9);
     assert_eq!(style.font_family, None);
     assert_eq!(
-        note_losses(&result),
-        ["string 1 states no box width: its font does not give the character widths"]
+        note_codes(&result),
+        [IgesLossCode::NoteWidthNotStated.kind()]
     );
+    assert_note_code(&result, IgesLossCode::NoteWidthNotStated, &["string 1"]);
 }
 
 #[test]
@@ -152,9 +176,10 @@ fn a_symbol_font_string_states_no_text() {
         )]));
         let annotation = one_note(&result);
         assert_eq!(presentation(annotation).text, None, "{font}");
-        assert_eq!(
-            messages(&result, IgesLossCode::NoteTextNotStated),
-            ["string 1 states no text: its font code selects a symbol font"]
+        assert_note_code(
+            &result,
+            IgesLossCode::NoteTextNotStated,
+            &["string 1", "symbol"],
         );
     }
 }
@@ -198,20 +223,19 @@ fn a_named_or_defined_font_states_its_family() {
         Some("BASE")
     );
     assert_eq!(
-        note_losses(&defined),
-        ["string 1 states no box width: its font does not give the character widths"]
+        note_codes(&defined),
+        [IgesLossCode::NoteWidthNotStated.kind()]
     );
+    assert_note_code(&defined, IgesLossCode::NoteWidthNotStated, &["string 1"]);
 
     let modifying = decode(owned_test_file(&[
         font("310,101,4HBASE,3,10,2,65,8,0,3,,0,0,0,4,10,0,8,0,66,8,0,0;"),
         note_entity(0, "00000100", &one_string("2.5", "-1", "", 0, 0)),
     ]));
-    assert_eq!(
-        messages(&modifying, IgesLossCode::NoteFontNotStated),
-        [
-            "string 1: its Type 310 font modifies the font of code 3, and the modification is \
-          not stated"
-        ]
+    assert_note_code(
+        &modifying,
+        IgesLossCode::NoteFontNotStated,
+        &["string 1", "310", "3"],
     );
 }
 
@@ -223,17 +247,20 @@ fn slant_mirror_and_vertical_text_are_charged() {
         &one_string("2.5", "1", "1.0", 1, 1),
     )]));
     assert_eq!(annotations(&result).len(), 1);
-    assert_eq!(
-        messages(&result, IgesLossCode::NoteSlantNotStated),
-        ["string 1 is slanted at 1 radians, which is not stated"]
+    assert_note_code(
+        &result,
+        IgesLossCode::NoteSlantNotStated,
+        &["string 1", "1 radians"],
     );
-    assert_eq!(
-        messages(&result, IgesLossCode::NoteMirrorNotStated),
-        ["string 1 is mirrored (flag 1), which is not stated"]
+    assert_note_code(
+        &result,
+        IgesLossCode::NoteMirrorNotStated,
+        &["string 1", "flag 1"],
     );
-    assert_eq!(
-        messages(&result, IgesLossCode::NoteVerticalTextNotStated),
-        ["string 1 is vertical text, which is not stated"]
+    assert_note_code(
+        &result,
+        IgesLossCode::NoteVerticalTextNotStated,
+        &["string 1"],
     );
 
     let upright = decode(owned_test_file(&[note_entity(
@@ -260,12 +287,10 @@ fn a_form_that_relates_strings_states_each_string_and_charges_the_relation() {
         .map(|annotation| presentation(annotation).text.clone())
         .collect::<Vec<_>>();
     assert_eq!(texts, [Some("TOP".to_owned()), Some("LOW".to_owned())]);
-    assert_eq!(
-        messages(&result, IgesLossCode::NoteStringRelationNotStated),
-        [
-            "the relation that note form 1 gives its strings is not stated; each string is a note \
-          of its own"
-        ]
+    assert_note_code(
+        &result,
+        IgesLossCode::NoteStringRelationNotStated,
+        &["form 1"],
     );
 }
 
@@ -299,13 +324,7 @@ fn a_reflecting_transformation_states_no_placement() {
     let annotation = one_note(&result);
     assert_eq!(presentation(annotation).text.as_deref(), Some("HELLO"));
     assert_eq!(presentation(annotation).placement, None);
-    assert_eq!(
-        messages(&result, IgesLossCode::NotePlacementNotStated),
-        [
-            "the note's transformation reflects, and a note presentation states no mirrored \
-          placement, so its strings state no placement"
-        ]
-    );
+    assert_note_code(&result, IgesLossCode::NotePlacementNotStated, &["reflects"]);
 
     let turned = decode(transformed_note_file("0", b"124,0,-1,0,5,1,0,0,0,0,0,1,0;"));
     let annotation = one_note(&turned);
@@ -346,13 +365,7 @@ fn a_text_plane_that_is_not_finite_states_no_placement() {
     ));
     let annotation = one_note(&result);
     assert_eq!(presentation(annotation).placement, None);
-    assert_eq!(
-        messages(&result, IgesLossCode::NotePlacementNotStated),
-        [
-            "the note's transformation gives no finite text plane, so its strings state no \
-          placement"
-        ]
-    );
+    assert_note_code(&result, IgesLossCode::NotePlacementNotStated, &["finite"]);
 }
 
 #[test]
@@ -364,12 +377,10 @@ fn a_zero_box_height_states_no_text_height() {
     )]));
     let annotation = one_note(&result);
     assert_eq!(presentation(annotation).text_style, None);
-    assert_eq!(
-        messages(&result, IgesLossCode::NoteValueUnusable),
-        [
-            "string 1 states no text height: its box height is not positive and finite in \
-          millimetres"
-        ]
+    assert_note_code(
+        &result,
+        IgesLossCode::NoteValueUnusable,
+        &["string 1", "height"],
     );
 }
 
@@ -396,9 +407,10 @@ fn a_start_point_that_is_not_finite_in_millimetres_states_the_plane_alone() {
     assert_eq!(rotation.map(Angle::get), Some(0.0));
     assert!((plane.affine_rows()[2][3] - 76.2).abs() < 1.0e-9);
     assert_eq!(presentation(annotation).anchor, None);
-    assert_eq!(
-        messages(&result, IgesLossCode::NoteValueUnusable),
-        ["string 1 states no start point: it is not finite in millimetres"]
+    assert_note_code(
+        &result,
+        IgesLossCode::NoteValueUnusable,
+        &["string 1", "start point"],
     );
 }
 
@@ -481,12 +493,10 @@ fn a_spent_entity_budget_leaves_out_the_last_strings_and_the_decode_goes_on() {
         .map(|annotation| presentation(annotation).text.clone())
         .collect::<Vec<_>>();
     assert_eq!(texts, [Some("TOP".to_owned())]);
-    assert_eq!(
-        messages(&one_short, IgesLossCode::NoteNotStated),
-        [
-            "string 2 of the note is not stated: the entities budget left by the model cannot \
-             hold it"
-        ]
+    assert_note_code(
+        &one_short,
+        IgesLossCode::NoteNotStated,
+        &["string 2", "budget"],
     );
     let none = stated(high - 2).expect("the model decodes with no note string");
     assert!(annotations(&none).is_empty());
@@ -502,12 +512,18 @@ fn latin_1_strings_state_their_characters_and_kanji_strings_none() {
     let annotation = one_note(&kanji);
     assert_eq!(presentation(annotation).text, None);
     assert_eq!(
-        note_losses(&kanji),
+        note_codes(&kanji),
         [
-            "string 1 states no text: its font code selects Kanji",
-            "string 1 states no box width: its font does not give the character widths"
+            IgesLossCode::NoteTextNotStated.kind(),
+            IgesLossCode::NoteWidthNotStated.kind(),
         ]
     );
+    assert_note_code(
+        &kanji,
+        IgesLossCode::NoteTextNotStated,
+        &["string 1", "Kanji"],
+    );
+    assert_note_code(&kanji, IgesLossCode::NoteWidthNotStated, &["string 1"]);
 
     let latin = decode(owned_test_file(&[note_entity(
         0,
@@ -517,9 +533,10 @@ fn latin_1_strings_state_their_characters_and_kanji_strings_none() {
     let annotation = one_note(&latin);
     assert_eq!(presentation(annotation).text.as_deref(), Some("déjà vu"));
     assert_eq!(
-        note_losses(&latin),
-        ["string 1 states no box width: its font does not give the character widths"]
+        note_codes(&latin),
+        [IgesLossCode::NoteWidthNotStated.kind()]
     );
+    assert_note_code(&latin, IgesLossCode::NoteWidthNotStated, &["string 1"]);
 
     let odd = decode(owned_test_file(&[note_entity(
         0,
@@ -528,11 +545,7 @@ fn latin_1_strings_state_their_characters_and_kanji_strings_none() {
     )]));
     let annotation = one_note(&odd);
     assert_eq!(presentation(annotation).text.as_deref(), Some(" AB"));
-    assert_eq!(
-        messages(&odd, IgesLossCode::NoteTextAssumed),
-        ["string 1: its bytes are not ISO 8859-1 pairs of font code 3001, so it is read as ASCII \
-          text, as for font code 1"]
-    );
+    assert_note_code(&odd, IgesLossCode::NoteTextAssumed, &["string 1", "3001"]);
 }
 
 #[test]
@@ -562,14 +575,7 @@ fn a_note_that_an_undecoded_drawing_lists_states_its_text_alone() {
         };
         assert_eq!(presentation(annotation).text.as_deref(), Some("HELLO"));
         assert_eq!(presentation(annotation).placement, None);
-        assert_eq!(
-            messages(&result, IgesLossCode::NoteOwnerNotStated),
-            [
-                "the note is part of D3, which is not decoded, and lies in drawing space, so its \
-              strings state no placement"
-            ],
-            "{owner}"
-        );
+        assert_note_code(&result, IgesLossCode::NoteOwnerNotStated, &["D3"]);
     }
 }
 
@@ -591,14 +597,18 @@ fn note_properties_state_a_name_and_charge_the_rest() {
     ]));
     let annotation = one_note(&result);
     assert_eq!(annotation.name.as_deref(), Some("LABEL1"));
-    assert_eq!(
-        messages(&result, IgesLossCode::NotePropertyNotStated),
-        [
-            "the note's underscore property D5 (Type 406 Form 34) is not stated",
-            "the note's overscore property D7 (Type 406 Form 35) is not stated",
-            "the note's intercharacter spacing property D9 (Type 406 Form 18) is not stated"
-        ]
-    );
+    let property_losses = messages(&result, IgesLossCode::NotePropertyNotStated);
+    assert_eq!(property_losses.len(), 3, "{property_losses:#?}");
+    for (message, (entry, form)) in
+        property_losses
+            .iter()
+            .zip([("D5", "34"), ("D7", "35"), ("D9", "18")])
+    {
+        assert!(
+            message.contains(entry) && message.contains(form),
+            "expected {entry}/{form} in {message:?}"
+        );
+    }
 
     let names = decode(owned_test_file(&[
         note_entity(
@@ -612,30 +622,23 @@ fn note_properties_state_a_name_and_charge_the_rest() {
     ]));
     let annotation = one_note(&names);
     assert_eq!(annotation.name, None);
-    assert_eq!(
-        messages(&names, IgesLossCode::NotePropertyNotStated),
-        [
-            "the note's name property D7 does not read",
-            "the note's Type 406 Form 15 names do not state one name"
-        ]
-    );
+    let name_losses = messages(&names, IgesLossCode::NotePropertyNotStated);
+    assert_eq!(name_losses.len(), 2, "{name_losses:#?}");
+    assert!(name_losses[0].contains("D7"), "{name_losses:#?}");
+    assert!(name_losses[1].contains("Form 15"), "{name_losses:#?}");
 
     let unread = decode(owned_test_file(&[note_entity(
         0,
         "00000100",
         "212,1,5,10,2.5,18,,0,0,0,1,2,3,5HHELLO,0,1,9;",
     )]));
-    assert_eq!(
-        messages(&unread, IgesLossCode::NotePropertyNotStated),
-        [
-            "the property pointers of the note do not read, so its name and properties are not \
-          stated"
-        ]
+    assert_note_code(
+        &unread,
+        IgesLossCode::NotePropertyNotStated,
+        &["property pointers"],
     );
 }
 
-/// A file of the entities `entities`, each its two Directory cards and its
-/// Parameter Data, at D1, D3, and so on.
 fn card_file(entities: &[([&str; 9], [&str; 9], &[u8])]) -> Vec<u8> {
     let global = b"1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,32,38,6,308,15,0H,1.0,2,2HMM,1,1.0,15H20260714.000000,0.001,1000.0,6Hauthor,3Horg,11,0,0H,0H;";
     let mut bytes = fixed_ascii_with_global(global);

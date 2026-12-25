@@ -132,79 +132,41 @@ pub(crate) struct ExactProfiles {
     face_refs: HashMap<String, Vec<crate::carchive::reader::WalkedFaceReference>>,
     plane_face_refs: HashMap<String, HashMap<usize, Vec<usize>>>,
     end_specs: HashMap<String, Vec<crate::carchive::reader::WalkedEndSpec>>,
-    /// Where the walk of each lane read a thin wall spec, and its wall type, in
-    /// stream order.
     thin_walls: HashMap<String, Vec<(usize, u32)>>,
-    /// Where the walk of each lane read an end of a revolution, and its end
-    /// condition, in stream order.
     turn_ends: HashMap<String, Vec<(usize, u32)>>,
-    /// Where the walk of each lane read the data of a revolved surface, and its
-    /// reverse byte, in stream order.
     surface_turns: HashMap<String, Vec<(usize, u32)>>,
-    /// The counted lists of references that the walk of each lane read.
     reference_lists: HashMap<String, Vec<crate::carchive::references::ReferenceList>>,
-    /// The macro features of each lane that take the mesh of another feature,
-    /// with the number of that feature, and those that hold a mesh.
     mesh_sources: HashMap<String, Vec<(u32, crate::carchive::reader::MeshSource)>>,
-    /// The sketch lines that the references of each lane name and hold, in
-    /// stream order.
     lines: HashMap<String, Vec<crate::carchive::reader::WalkedLine>>,
-    /// The closing words of the combines of each lane, with the place of each.
     combine_words: HashMap<String, Vec<(usize, u32)>>,
-    /// The chamfers that the walk of each lane read.
     chamfers: HashMap<String, Vec<crate::carchive::reader::WalkedChamfer>>,
-    /// The display dimensions that the walk of each lane read.
     displayed: HashMap<String, Vec<(usize, Option<f64>)>>,
-    /// The numbers of the child features that each feature object of each lane
-    /// names, by its own number.
     children: HashMap<String, Vec<(u32, Vec<u32>)>>,
-    /// The surface extensions that the walk of each lane read.
     extensions: HashMap<String, Vec<crate::carchive::reader::WalkedExtension>>,
-    /// The curves of the contacts of the fill surfaces of each lane.
     curve_contacts: HashMap<String, Vec<crate::carchive::reader::WalkedCurveContact>>,
-    /// The solid lofts that the walk of each lane read, with their merge words.
     loft_merges: HashMap<String, Vec<(String, u32)>>,
-    /// The body mirrors that the walk of each lane read.
     mirrors: HashMap<String, Vec<crate::carchive::reader::WalkedMirror>>,
-    /// What the components of the references of each lane name, with the
-    /// position after each, in stream order.
     entities: HashMap<String, Vec<(usize, Option<crate::carchive::reader::WalkedEntity>)>>,
-    /// What the components of each object list of a fillet name, by lane.
     fillet_lists: HashMap<String, Vec<crate::carchive::reader::WalkedList>>,
-    /// The radii that the fillets of each lane give to single edges.
     edge_radii: HashMap<String, Vec<crate::carchive::reader::WalkedRadius>>,
-    /// The lists of the edge references of each lane, by the place of their
-    /// marker.
     edge_refs: HashMap<String, HashMap<u64, Vec<Vec<u32>>>>,
-    /// The `moFromEndSpec_c` objects that start at a face, by lane id.
     starts: HashMap<String, Vec<crate::carchive::reader::WalkedStart>>,
     /// The start type of each `moFromEndSpec_c` object of each lane, with its
     /// place, in stream order.
     start_types: HashMap<String, Vec<(usize, u32)>>,
-    /// The length dimensions that the stream of each lane and its `Config-N` stream measure.
     measured_lengths: HashMap<String, Vec<super::setbacks::MeasuredLength>>,
     known_tags: HashMap<String, HashMap<u16, String>>,
-    /// The classes that only a long class tag states, by map index.
     long_tags: HashMap<String, HashMap<u32, String>>,
-    /// Where the walk of each lane stopped; a lane whose walk reached the
-    /// end of its stream has no entry.
     stops: HashMap<String, crate::carchive::WalkStop>,
-    /// The sweeps that the walk of each lane read.
     sweeps: HashMap<String, Vec<crate::carchive::reader::WalkedSweep>>,
-    /// Where the walk of each lane read a component in an assembly context.
+    /// The guide curves of the lofts that the walk of each lane read.
+    guides: HashMap<String, Vec<crate::carchive::reader::WalkedGuides>>,
     contexts: HashMap<String, Vec<crate::carchive::reader::WalkedContext>>,
     hole_scopes: HashMap<String, Vec<(u32, Vec<u32>)>>,
-    /// The body identifiers that the feature body heads of each lane make.
     made_bodies: HashMap<String, Vec<(String, Vec<u32>)>>,
-    /// The holes of each lane whose scope lists bodies: the object identifier,
-    /// where the list starts, and its count.
     hole_targets: HashMap<String, Vec<(u32, usize, usize)>>,
-    /// The modeled threads that the walk of each lane read.
     threads: HashMap<String, Vec<crate::carchive::reader::WalkedThread>>,
-    /// The values of the cosmetic threads that the walk of each lane read.
     thread_values: HashMap<String, Vec<crate::carchive::reader::ThreadValues>>,
-    /// The names of the flat patterns that the walk of each lane read, each
-    /// with the list of its fixed face.
     flat_faces: HashMap<String, Vec<(String, Vec<u32>)>>,
     pub(crate) inputs: HashMap<String, Vec<(String, String)>>,
     pub(crate) flag_fields: HashMap<String, super::suppression::WalkedFields>,
@@ -265,23 +227,18 @@ impl ExactProfiles {
         self.thin_walls.insert(lane.to_owned(), walls);
     }
 
-    /// Keep the ends of the revolutions of the lane `lane`.
     pub(crate) fn insert_turn_ends(&mut self, lane: &str, ends: Vec<(usize, u32)>) {
         self.turn_ends.insert(lane.to_owned(), ends);
     }
 
-    /// The end condition of the one end of a revolution in `span` of the lane
-    /// `lane`.
     pub(crate) fn turn_end(&self, lane: &str, span: &std::ops::Range<usize>) -> Option<u32> {
         one_word(self.turn_ends.get(lane)?, span)
     }
 
-    /// Keep the reverse bytes of the revolved surfaces of the lane `lane`.
     pub(crate) fn insert_surface_turns(&mut self, lane: &str, turns: Vec<(usize, u32)>) {
         self.surface_turns.insert(lane.to_owned(), turns);
     }
 
-    /// The turn sense of the one revolved surface in `span` of the lane `lane`.
     pub(crate) fn surface_turn(
         &self,
         lane: &str,
@@ -295,8 +252,6 @@ impl ExactProfiles {
         }
     }
 
-    /// Keep the counted lists of references that the walk of the lane `lane`
-    /// read.
     pub(crate) fn insert_reference_lists(
         &mut self,
         lane: &str,
@@ -389,14 +344,10 @@ impl ExactProfiles {
         sole::sole(chamfers.filter(|chamfer| chamfer.name == name))
     }
 
-    /// Keep the display dimensions that the walk of the lane `lane` read.
     pub(crate) fn insert_displayed(&mut self, lane: &str, displayed: Vec<(usize, Option<f64>)>) {
         self.displayed.insert(lane.to_owned(), displayed);
     }
 
-    /// The lengths in metres that the display dimensions of the lane `lane` in
-    /// `span` show. `None` where one of them shows no length, and where the
-    /// walk stopped before the end of the span, which can hold more of them.
     pub(crate) fn displayed_lengths(
         &self,
         lane: &str,
@@ -412,14 +363,10 @@ impl ExactProfiles {
             .collect()
     }
 
-    /// Keep the child features that the objects of the lane `lane` name.
     pub(crate) fn insert_children(&mut self, lane: &str, children: Vec<(u32, Vec<u32>)>) {
         self.children.insert(lane.to_owned(), children);
     }
 
-    /// The numbers of the child features that the object of the feature with
-    /// the number `feature` names in the lane `lane`. None where two objects
-    /// differ.
     pub(crate) fn children(&self, lane: &str, feature: u32) -> &[u32] {
         let held = self.children.get(lane).into_iter().flatten();
         let mut held = held.filter(|(owner, _)| *owner == feature);
@@ -431,10 +378,6 @@ impl ExactProfiles {
         }
     }
 
-    /// The edges that the components in `span` of the lane `lane` name, each
-    /// by the lists of its faces. `None` where a component names another kind
-    /// of entity or one that the walk did not read, or the walk stopped
-    /// before the end of the span.
     pub(crate) fn edges_in(
         &self,
         lane: &str,
@@ -444,8 +387,6 @@ impl ExactProfiles {
         edges.iter().all(|edge| edge.is_edge()).then_some(edges)
     }
 
-    /// What the components in `span` of the lane `lane` name. `None` where the
-    /// walk did not read one of them, or stopped before the end of the span.
     pub(crate) fn entities_in(
         &self,
         lane: &str,
@@ -462,7 +403,6 @@ impl ExactProfiles {
             .collect()
     }
 
-    /// Keep the surface extensions that the walk of the lane `lane` read.
     pub(crate) fn insert_extensions(
         &mut self,
         lane: &str,
@@ -471,8 +411,6 @@ impl ExactProfiles {
         self.extensions.insert(lane.to_owned(), extensions);
     }
 
-    /// The one surface extension in `span` of the lane `lane`, with the entity
-    /// that the first component after its data names.
     pub(crate) fn extension(
         &self,
         lane: &str,
@@ -492,8 +430,6 @@ impl ExactProfiles {
         Some((extension, limit.and_then(|(_, entity)| entity.as_ref())))
     }
 
-    /// Keep the curves of fill surface contacts that the walk of the lane
-    /// `lane` read.
     pub(crate) fn insert_curve_contacts(
         &mut self,
         lane: &str,
@@ -502,8 +438,6 @@ impl ExactProfiles {
         self.curve_contacts.insert(lane.to_owned(), contacts);
     }
 
-    /// The curves of the contacts in `span` of the lane `lane`, in stream
-    /// order. None where the walk stopped before the end of the span.
     pub(crate) fn curve_contacts(
         &self,
         lane: &str,
@@ -518,20 +452,15 @@ impl ExactProfiles {
         contacts.get(first..last).unwrap_or_default()
     }
 
-    /// Keep the merge words of the solid lofts that the walk of the lane `lane`
-    /// read.
     pub(crate) fn insert_loft_merges(&mut self, lane: &str, merges: Vec<(String, u32)>) {
         self.loft_merges.insert(lane.to_owned(), merges);
     }
 
-    /// The merge word of the one solid loft named `name` that the walk of the
-    /// lane `lane` read.
     pub(crate) fn loft_merge(&self, lane: &str, name: &str) -> Option<u32> {
         let merges = self.loft_merges.get(lane)?.iter();
         sole::sole(merges.filter(|(loft, _)| loft == name)).map(|(_, word)| *word)
     }
 
-    /// Keep the body mirrors that the walk of the lane `lane` read.
     pub(crate) fn insert_mirrors(
         &mut self,
         lane: &str,
@@ -558,9 +487,6 @@ impl ExactProfiles {
         self.entities.insert(lane.to_owned(), entities);
     }
 
-    /// The first `count` components that the walk of the lane `lane` read after
-    /// `at`, each by the list of a face of the body that it names. `None` where
-    /// one of them names no body of this part.
     pub(crate) fn bodies_at(&self, lane: &str, at: usize, count: usize) -> Option<Vec<&Vec<u32>>> {
         use crate::carchive::reader::WalkedEntity;
         let entities = self.entities.get(lane)?;
@@ -573,13 +499,10 @@ impl ExactProfiles {
         bodies.collect()
     }
 
-    /// Keep the body identifiers that the feature body heads of the lane `lane`
-    /// make.
     pub(crate) fn insert_made_bodies(&mut self, lane: &str, made: Vec<(String, Vec<u32>)>) {
         self.made_bodies.insert(lane.to_owned(), made);
     }
 
-    /// The name of the one feature of the lane `lane` that makes the body `id`.
     pub(crate) fn maker_of(&self, lane: &str, id: u32) -> Option<&str> {
         let heads = self.made_bodies.get(lane)?.iter();
         let mut makers = heads.filter(|(_, made)| made.contains(&id));
@@ -587,13 +510,10 @@ impl ExactProfiles {
         makers.all(|(other, _)| other == name).then_some(name)
     }
 
-    /// Keep the holes of the lane `lane` whose scope lists bodies.
     pub(crate) fn insert_hole_targets(&mut self, lane: &str, holes: Vec<(u32, usize, usize)>) {
         self.hole_targets.insert(lane.to_owned(), holes);
     }
 
-    /// The bodies that the scope of the one hole `object` of the lane `lane`
-    /// lists, as [`Self::bodies_at`] gives them.
     pub(crate) fn hole_target(&self, lane: &str, object: u32) -> Option<Vec<&Vec<u32>>> {
         let holes = self.hole_targets.get(lane)?.iter();
         let mut holes = holes.filter(|(hole, ..)| *hole == object);
@@ -601,7 +521,6 @@ impl ExactProfiles {
         self.bodies_at(lane, at, count)
     }
 
-    /// Keep what the object lists of the fillets of the lane `lane` name.
     pub(crate) fn insert_fillet_lists(
         &mut self,
         lane: &str,
@@ -610,7 +529,6 @@ impl ExactProfiles {
         self.fillet_lists.insert(lane.to_owned(), lists);
     }
 
-    /// Keep the radii that the fillets of the lane `lane` give to single edges.
     pub(crate) fn insert_edge_radii(
         &mut self,
         lane: &str,
@@ -619,8 +537,6 @@ impl ExactProfiles {
         self.edge_radii.insert(lane.to_owned(), radii);
     }
 
-    /// The radii that the fillet in `span` of the lane `lane` gives to single
-    /// edges, in stream order.
     pub(crate) fn edge_radii(
         &self,
         lane: &str,
@@ -632,8 +548,6 @@ impl ExactProfiles {
         radii.get(first..last).unwrap_or_default()
     }
 
-    /// What the object lists of the fillet in `span` of the lane `lane` name,
-    /// each member in order. `None` where the walk stopped in the object.
     pub(crate) fn fillet_lists(
         &self,
         lane: &str,
@@ -647,7 +561,6 @@ impl ExactProfiles {
         Some(own.map(|list| list.members.as_slice()).collect())
     }
 
-    /// Whether the walk of the lane `lane` stopped before the end of `span`.
     fn stopped_in(&self, lane: &str, span: &std::ops::Range<usize>) -> bool {
         self.walk_stop(lane).is_some_and(|stop| stop.at < span.end)
     }
@@ -772,7 +685,27 @@ impl ExactProfiles {
         sole::sole(sweeps.filter(|sweep| sweep.name == name))
     }
 
-    /// Keep the values of the cosmetic threads the walk of the lane `lane` read.
+    /// Keep the guide curves of the lofts that the walk of the lane `lane` read.
+    pub(crate) fn insert_guides(
+        &mut self,
+        lane: &str,
+        guides: Vec<crate::carchive::reader::WalkedGuides>,
+    ) {
+        self.guides.insert(lane.to_owned(), guides);
+    }
+
+    /// The guide curves of the one loft named `name` that the walk of the lane
+    /// `lane` read.
+    pub(crate) fn guides(
+        &self,
+        lane: &str,
+        name: &str,
+    ) -> Option<&[Option<crate::carchive::reader::GuideContour>]> {
+        let lofts = self.guides.get(lane)?.iter();
+        let loft = sole::sole(lofts.filter(|loft| loft.name == name))?;
+        Some(&loft.guides)
+    }
+
     pub(crate) fn insert_thread_values(
         &mut self,
         lane: &str,
@@ -781,7 +714,6 @@ impl ExactProfiles {
         self.thread_values.insert(lane.to_owned(), values);
     }
 
-    /// The values of the one cosmetic thread in `span` of the lane `lane`.
     pub(crate) fn thread_values(
         &self,
         lane: &str,
@@ -792,8 +724,6 @@ impl ExactProfiles {
         values.next().filter(|_| values.next().is_none()).copied()
     }
 
-    /// Keep the fixed faces of the flat patterns the walk of the lane `lane`
-    /// read.
     pub(crate) fn insert_flat_faces(&mut self, lane: &str, faces: Vec<(String, Vec<u32>)>) {
         self.flat_faces.insert(lane.to_owned(), faces);
     }
@@ -990,9 +920,7 @@ struct SortedOffsets(Vec<u64>);
 struct UnreadRecords<'a> {
     payload: &'a [u8],
     lists: &'a SketchRecordLists,
-    /// The offsets of the lane's sketch markers.
     markers: &'a SortedOffsets,
-    /// The classes of the lane's archive by index.
     classes: Option<&'a HashMap<u16, String>>,
 }
 
@@ -1744,11 +1672,8 @@ fn corner_loop<'a>(
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum CompactLoop {
-    /// Fewer than three segments, or a segment without finite length.
     Rejected,
     Simple,
-    /// A closed loop whose stored coordinates cross; the record states the
-    /// segments and their order, so the profile is kept.
     Crossing,
 }
 
@@ -1836,7 +1761,6 @@ impl HeldListedEntity {
 
 #[derive(Debug, Default)]
 pub(crate) struct HeldMarkerGeometry {
-    /// Arc handles whose inline points define no minor arc.
     handles: Vec<SketchEntity>,
     /// The entity the `sgSketch` record of a marker gives by point-record
     /// position when the marker reading leaves the marker unread, with the
@@ -1845,11 +1769,7 @@ pub(crate) struct HeldMarkerGeometry {
     /// marker's feature object, or the record's arc ends off its endpoint
     /// point records.
     listed: HashMap<(SketchId, String), HeldListedEntity>,
-    /// Why the `sgSketch` curve record of a line's marker gives no entity
-    /// although it states another form, by sketch and marker reference.
     chord_conflicts: HashMap<(SketchId, String), ChordConflict>,
-    /// The conflict of each marker's `sgSketch` curve record with a line
-    /// that a later reading gives the marker, by marker reference.
     unchecked: HashMap<String, ChordConflict>,
     /// The spline that each marker's `sgSketch` spline record gives in the
     /// coordinates of a marker sketch, with its start and end there, by
@@ -1857,18 +1777,13 @@ pub(crate) struct HeldMarkerGeometry {
     /// marker between those two points.
     splines: HashMap<String, (HeldListedEntity, [Point2; 2])>,
     unresolved_reasons: HashMap<String, &'static str>,
-    /// The lines an earlier finalize pass examined.
     finalized: HashSet<SketchEntityId>,
     /// Each marker that the marker layouts skip and only its `sgSketch`
     /// record admits, whose record then gives no entity in its sketch, by
     /// sketch and marker reference, with the record's conflict where it
     /// states one.
     unread_admitted: Vec<((SketchId, String), Option<ChordConflict>)>,
-    /// Each feature's marker sketch that stays unbound beside the stream
-    /// circle bound to the feature.
     unbound_readings: Vec<UnboundMarkerReading>,
-    /// The entities of the kept marker sketches read from a curve record of
-    /// state `0`.
     outside_profile: HashSet<SketchEntityId>,
 }
 
@@ -2104,9 +2019,7 @@ fn collect_marker_arc_centers(
 
 pub(crate) struct TerminalRelationCarriers<'a> {
     lane: &'a FeatureInputLane,
-    /// The first class at each offset.
     classes_by_offset: HashMap<u64, &'a str>,
-    /// The `(feature, class)` of every relation instance.
     relations: HashSet<(&'a str, &'a str)>,
 }
 
@@ -4378,13 +4291,6 @@ struct SketchBlockProfileInput<'a> {
     sketch_entities: &'a [SketchEntity],
 }
 
-/// Resolve a profile feature that owns a reusable sketch-block sequence.
-///
-/// A block definition stores geometry in its reusable local sketch coordinates.
-/// An instance placement maps those coordinates into the owning profile plane;
-/// the definition's own sketch frame is not applied a second time. This keeps
-/// the assembled geometry planar when the reusable definition frame is a
-/// source-local construction frame rather than the consuming profile plane.
 pub(crate) fn project_sketch_block_profiles(
     nodes: &mut [Node],
     sketches: &mut Vec<Sketch>,
@@ -6044,8 +5950,6 @@ mod detached_legacy_sketch_tests {
         assert!(!curve.periodic());
     }
 
-    /// The copy of an arc runs counterclockwise between the images of the ends of the arc, also
-    /// where the instance mirrors the definition, and its profile use keeps the direction.
     #[test]
     fn copies_of_arcs_end_at_the_images_of_their_ends() {
         let block = mint::<SketchId>("synthetic:test:id#block-sketch");

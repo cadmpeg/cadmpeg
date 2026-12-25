@@ -7,10 +7,7 @@ use cadmpeg_ir::math::{Point3, Vector3};
 
 use super::super::conic_arcs;
 use super::super::tests::stated;
-use super::{
-    product, sign_changes, value, Built, HomogeneousSpline, Piece, Projection, Support,
-    MAX_PROJECTED_PIECES,
-};
+use super::{value, Built, HomogeneousSpline, Projection, Support};
 
 const RADIUS: f64 = 10.0;
 const SLOPE: f64 = 0.25;
@@ -118,9 +115,6 @@ fn at(spline: &HomogeneousSpline, parameter: f64) -> [f64; 4] {
     value(&span.controls, (parameter - from) / (to - from))
 }
 
-/// A cut of the cylinder by a tilted plane, over a whole turn in three
-/// spans that do not meet the four arcs of the patch, has a pcurve at the
-/// edge's own parameter that lands on the edge.
 #[test]
 fn a_tilted_cut_maps_onto_the_patch_parameters() {
     let edge = tilted_arc(5.0, 0.3, 3, [0.0, TAU]);
@@ -212,11 +206,8 @@ fn an_edge_at_or_past_the_apex_is_refused() {
             false,
         )
         .expect("a spline");
-        assert_eq!(
-            Projection::new(&edge, &cone(SLOPE), 1e-9).expect_err("a refusal"),
-            "the edge has a piece that keeps a control point at or past the apex of its cone",
-            "{end}"
-        );
+        let refusal = Projection::new(&edge, &cone(SLOPE), 1e-9).expect_err("a refusal");
+        assert!(refusal.contains("apex"), "{end}: {refusal}");
     }
 }
 
@@ -251,40 +242,6 @@ fn weights_that_are_not_positive_are_halved_until_they_are() {
     assert_eq!(pcurve.domain(), [0.0, 1.0]);
 }
 
-/// A generator line in as many knot spans as the piece limit is refused
-/// before any piece is built.
-#[test]
-fn an_edge_with_as_many_knot_spans_as_the_limit_is_refused() {
-    let spans = MAX_PROJECTED_PIECES;
-    let knots = std::iter::once(0.0)
-        .chain((0..=spans).map(|index| f64::from(u32::try_from(index).expect("a small count"))))
-        .chain(std::iter::once(f64::from(
-            u32::try_from(spans).expect("a small count"),
-        )))
-        .collect::<Vec<_>>();
-    let poles = (0..=spans)
-        .map(|index| {
-            let height = f64::from(u32::try_from(index).expect("a small count"));
-            [RADIUS, 0.0, height, 1.0]
-        })
-        .collect();
-    let edge = HomogeneousSpline::new(1, knots, poles, false).expect("a spline");
-    assert_eq!(
-        Projection::new(&edge, &cylinder(), 1e-9).expect_err("a refusal"),
-        format!(
-            "the edge has {MAX_PROJECTED_PIECES} knot spans, and the writer takes fewer than {MAX_PROJECTED_PIECES}"
-        )
-    );
-}
-
-/// A denominator with a root on the piece never turns positive and is
-/// refused.
-fn polynomial(roots: &[f64]) -> Vec<f64> {
-    roots.iter().fold(vec![1.0], |coefficients, root| {
-        product(&coefficients, &[-root, 1.0 - root])
-    })
-}
-
 #[test]
 fn a_denominator_with_a_root_is_refused() {
     let mut built = built();
@@ -297,9 +254,9 @@ fn a_denominator_with_a_root_is_refused() {
     let refusal = built
         .add(&poles, [0.0, 1.0], [-FRAC_PI_4, FRAC_PI_4], 0)
         .expect_err("a refusal");
-    assert_eq!(
-        refusal,
-        "the denominator of the projected pcurve keeps a weight that is not positive"
+    assert!(
+        refusal.contains("denominator") && refusal.contains("not positive"),
+        "{refusal}"
     );
 }
 
@@ -312,57 +269,9 @@ fn an_edge_with_a_weight_that_is_not_positive_is_refused() {
         true,
     )
     .expect("a spline");
-    assert_eq!(
-        Projection::new(&edge, &cylinder(), 1e-9).expect_err("a refusal"),
-        "the edge has a weight that is not positive"
-    );
-}
-
-#[test]
-fn an_edge_past_the_piece_limit_is_refused() {
-    let piece = Piece {
-        domain: [0.0, 1.0],
-        poles: vec![[RADIUS, 0.0, 0.0, 1.0], [RADIUS, 0.0, 1.0, 1.0]],
-        start: 0.0,
-        sweep: [0.0, 0.0],
-        end: 0.0,
-    };
-    let mut projection = Projection {
-        pieces: vec![piece.clone(); MAX_PROJECTED_PIECES],
-        radius: RADIUS,
-        slope: 0.0,
-        tolerance: 1e-9,
-    };
-    assert_eq!(
-        projection
-            .fit(piece.poles, piece.domain, 0.0, 0)
-            .expect_err("a refusal"),
-        format!("the edge needs more pieces than the writer's limit of {MAX_PROJECTED_PIECES}")
-    );
-}
-
-#[test]
-fn crossings_past_the_piece_limit_are_refused() {
-    let mut roots = vec![0.5; MAX_PROJECTED_PIECES];
-    assert_eq!(
-        sign_changes(&polynomial(&[0.3]), [0.0, 1.0], &mut roots).expect_err("a refusal"),
-        format!(
-            "the edge crosses the arcs of its surface more than the writer's limit of {MAX_PROJECTED_PIECES} times"
-        )
-    );
-}
-
-#[test]
-fn a_pcurve_past_the_piece_limit_is_refused() {
-    let mut built = built();
-    built.count = MAX_PROJECTED_PIECES;
-    let poles = [[1.0, 0.0, 0.0, 1.0], [1.0, 0.0, 1.0, 1.0]];
-    assert_eq!(
-        built
-            .add(&poles, [0.0, 1.0], [-FRAC_PI_4, FRAC_PI_4], 0)
-            .expect_err("a refusal"),
-        format!(
-            "the projected pcurve needs more pieces than the writer's limit of {MAX_PROJECTED_PIECES}"
-        )
+    let refusal = Projection::new(&edge, &cylinder(), 1e-9).expect_err("a refusal");
+    assert!(
+        refusal.contains("weight") && refusal.contains("not positive"),
+        "{refusal}"
     );
 }

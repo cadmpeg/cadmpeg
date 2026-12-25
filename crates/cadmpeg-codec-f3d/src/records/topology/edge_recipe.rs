@@ -6,31 +6,13 @@ use serde::Serialize;
 use std::num::NonZeroU32;
 
 /// Edge-recipe topology entries sharing one selector value.
-#[derive(Debug, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(try_from = "DesignEdgeRecipeSelectorContextWire")]
 pub(crate) struct DesignEdgeRecipeSelectorContext {
     pub(crate) selector: i32,
     pub(crate) clauses: Vec<Option<DesignEdgeRecipeSelectorClause>>,
     pub(crate) incidence_matching_edge_slots: Vec<i64>,
     pub(crate) boundary_count_matching_edge_slots: Vec<i64>,
-}
-
-#[cfg(test)]
-thread_local! {
-    pub(super) static EDGE_RECIPE_SELECTOR_CONTEXT_CLONE_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-impl Clone for DesignEdgeRecipeSelectorContext {
-    fn clone(&self) -> Self {
-        #[cfg(test)]
-        EDGE_RECIPE_SELECTOR_CONTEXT_CLONE_COUNT.with(|count| count.set(count.get() + 1));
-        Self {
-            selector: self.selector,
-            clauses: self.clauses.clone(),
-            incidence_matching_edge_slots: self.incidence_matching_edge_slots.clone(),
-            boundary_count_matching_edge_slots: self.boundary_count_matching_edge_slots.clone(),
-        }
-    }
 }
 
 struct EdgeRecipeClauseEntries<'a>(&'a [Option<DesignEdgeRecipeSelectorClause>]);
@@ -215,26 +197,11 @@ impl DesignEdgeRecipeStructure {
 
 /// The alternate two-clause structure of a `SurfacePatch` or `SurfaceExtend`
 /// edge recipe.
-#[derive(Debug, PartialEq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(try_from = "DesignSurfacePatchRecipeStructureWire")]
 pub(crate) struct DesignSurfacePatchRecipeStructure {
     /// Ordered clauses in the recipe program.
     pub(crate) clauses: [DesignSurfacePatchRecipeClause; 2],
-}
-
-#[cfg(test)]
-thread_local! {
-    pub(super) static SURFACE_PATCH_STRUCTURE_CLONE_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-impl Clone for DesignSurfacePatchRecipeStructure {
-    fn clone(&self) -> Self {
-        #[cfg(test)]
-        SURFACE_PATCH_STRUCTURE_CLONE_COUNT.with(|count| count.set(count.get() + 1));
-        Self {
-            clauses: self.clauses.clone(),
-        }
-    }
 }
 
 #[derive(Serialize)]
@@ -284,7 +251,7 @@ impl From<DesignSurfacePatchRecipeStructure> for DesignSurfacePatchRecipeStructu
 }
 
 /// One clause in a `SurfacePatch` edge recipe.
-#[derive(Debug, PartialEq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(try_from = "DesignSurfacePatchRecipeClauseWire")]
 pub(crate) struct DesignSurfacePatchRecipeClause {
     /// Boundary-face and incident-edge fields before the counted topology payload.
@@ -295,24 +262,6 @@ pub(crate) struct DesignSurfacePatchRecipeClause {
     pub(crate) edge_reference_ordinals: [u32; 2],
     /// Ordered topology entries in the payload.
     pub(crate) entries: Vec<DesignTopologyRecipeEntry>,
-}
-
-#[cfg(test)]
-thread_local! {
-    pub(super) static SURFACE_PATCH_CLAUSE_CLONE_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-impl Clone for DesignSurfacePatchRecipeClause {
-    fn clone(&self) -> Self {
-        #[cfg(test)]
-        SURFACE_PATCH_CLAUSE_CLONE_COUNT.with(|count| count.set(count.get() + 1));
-        Self {
-            fields: self.fields.clone(),
-            face_reference_ordinals: self.face_reference_ordinals.clone(),
-            edge_reference_ordinals: self.edge_reference_ordinals,
-            entries: self.entries.clone(),
-        }
-    }
 }
 
 #[derive(Serialize)]
@@ -380,7 +329,7 @@ impl From<DesignSurfacePatchRecipeClause> for DesignSurfacePatchRecipeClauseWire
 }
 
 /// One delimiter-bounded side clause in a standard edge recipe.
-#[derive(Debug, PartialEq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(try_from = "DesignTopologyRecipeSideWire")]
 pub(crate) struct DesignTopologyRecipeSide {
     /// Second word of the side header.
@@ -407,24 +356,6 @@ impl DesignTopologyRecipeSide {
         ordinals.sort_unstable();
         ordinals.dedup();
         Some(ordinals)
-    }
-}
-
-#[cfg(test)]
-thread_local! {
-    pub(super) static TOPOLOGY_RECIPE_SIDE_CLONE_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-impl Clone for DesignTopologyRecipeSide {
-    fn clone(&self) -> Self {
-        #[cfg(test)]
-        TOPOLOGY_RECIPE_SIDE_CLONE_COUNT.with(|count| count.set(count.get() + 1));
-        Self {
-            header_value: self.header_value,
-            scalars: self.scalars.clone(),
-            payload_prefix: self.payload_prefix.clone(),
-            entries: self.entries.clone(),
-        }
     }
 }
 
@@ -539,7 +470,6 @@ struct DesignTopologyRecipeEntryWire {
 }
 
 impl DesignTopologyRecipeEntry {
-    /// Return the incident edge ordinal shared by both triplets.
     pub(crate) fn common_incident_edge_ordinal(&self) -> Option<u32> {
         self.topology_triplets[0]
             .incident
@@ -622,7 +552,6 @@ struct DesignTopologyRecipeTripletWire {
 }
 
 impl DesignTopologyRecipeTriplet {
-    /// Return the zero-based vertex ordinal encoded by the outer word.
     pub(crate) fn vertex_ordinal(&self) -> u32 {
         self.outer.get() - 1
     }
@@ -700,6 +629,3 @@ cadmpeg_core::named_optional_field!(
     DesignTopologyIncidentSide,
     "incident_side"
 );
-
-#[cfg(test)]
-mod tests;

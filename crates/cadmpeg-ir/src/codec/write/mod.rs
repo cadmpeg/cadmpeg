@@ -1006,12 +1006,8 @@ fn placed_definition_loss(ir: &CadIr, coverage: &ArenaCoverage, format: &str) ->
          occurrence places at the top of the output",
         crate::products::unplaced_definitions(&ir.model)
             .filter(|definition| {
-                !definition.bodies.is_empty()
+                definition.listed_bodies().next().is_some()
                     || !definition.occurrences.is_empty()
-                    || definition
-                        .instance_bodies
-                        .iter()
-                        .any(|instance| !instance.bodies.is_empty())
                     || meshed(&definition.id)
             })
             .map(|definition| definition.id.as_str().to_owned()),
@@ -1266,12 +1262,7 @@ pub struct EncodeInput<'a> {
     /// returned with [`Self::fidelity`], unchanged. [`Self::edited`] is then
     /// false without computing the document's digest.
     pub unedited: bool,
-    /// When true and the writer emits [`Self::ir`] unmodified, omit cloning
-    /// `fidelity.annotations` into the plan and signal
-    /// [`ExportPlan::annotations_unchanged`].
     borrowed_annotations: bool,
-    /// When true and the streaming CADIR writer emits [`Self::ir`] unmodified,
-    /// skip repeating the canonical-bounds probe walk.
     bounds_clean: bool,
 }
 
@@ -1698,10 +1689,7 @@ impl Write for SpoolSink<'_> {
 
 #[derive(Debug)]
 enum Payload {
-    /// The bytes, which the plan holds.
     Held(Vec<u8>),
-    /// The SHA-256 of the bytes, which the plan wrote to the caller's spool
-    /// ([`EncodeInput::spool`]).
     Spooled(Sha256Digest),
 }
 
@@ -1715,9 +1703,7 @@ pub struct ExportPlan {
     format: FormatId,
     coverage: ArenaCoverage,
     report: ExportReport,
-    /// The payload of each of `outputs`, in its order.
     payloads: Vec<Payload>,
-    /// The census of each of `outputs`, in its order.
     censuses: Vec<EntityCensus>,
     outputs: Vec<PlannedOutput>,
     annotations: Option<crate::annotations::Annotations>,

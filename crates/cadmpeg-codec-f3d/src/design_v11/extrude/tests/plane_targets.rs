@@ -73,8 +73,6 @@ fn a_work_plane_target_without_an_offset_coincides_with_the_plane() {
     );
 }
 
-/// An extrusion of the sketch on the xy plane by `distance` mm from `offset` mm
-/// past the work plane at (5, 0, 0) with the normal (0, -`sin`, `cos`).
 fn from_work_plane([sin, cos]: [f64; 2], distance: f64, offset: f64) -> Stated {
     let form = Form {
         start: DesignExtrudeStart::FromFace,

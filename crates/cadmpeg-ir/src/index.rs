@@ -2,6 +2,7 @@
 //! Borrowed identity index over a complete CAD model.
 
 pub(crate) mod identities;
+pub mod records;
 
 use identities::{hash_str, FlatStrMap};
 use std::collections::HashMap;
@@ -90,15 +91,7 @@ impl<'ir, V> BorrowedIdentityIndex<'ir, V> {
         query: &P,
         operation: &'static str,
     ) -> Result<Option<&V>, P::Error> {
-        query.work(identity_text_work(identity), operation)?;
-        query.work(1, operation)?;
-        let Some(value) = self.slots.get(identity) else {
-            return Ok(None);
-        };
-        query.work(1, operation)?;
-        query.work(1, operation)?;
-        query.work(identity_text_work(identity), operation)?;
-        Ok(Some(value))
+        self.get_with_hash(identity, hash_str(identity), query, operation)
     }
 
     fn get_with_hash<P: IndexQuery>(
@@ -128,7 +121,6 @@ type IdentityIndex<'a> = FlatStrMap<'a, usize>;
 
 struct IdentityUniverse<'ir> {
     shards: Vec<BorrowedIdentityIndex<'ir, IdentityOwner>>,
-    /// Whether every model entity and native record has its own identity.
     distinct: bool,
 }
 

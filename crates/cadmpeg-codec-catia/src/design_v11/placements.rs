@@ -222,13 +222,9 @@ pub(super) struct Sketched {
 pub(super) struct Placements<'r, 'a> {
     named: &'r NamedRecords<'a>,
     graph: &'a str,
-    /// The frame of a sketch on each plane.
     sketched: BTreeMap<u32, Sketched>,
-    /// The display symbol of each entity.
     symbols: &'r BTreeMap<u32, Symbol>,
-    /// The stored geometry of each entity.
     elements: &'r BTreeMap<u32, Vec<StoredElement>>,
-    /// The positions found. An entity under evaluation has none.
     found: BTreeMap<u32, Option<Position>>,
 }
 
@@ -384,6 +380,8 @@ impl<'r, 'a> Placements<'r, 'a> {
         Some(values)
     }
 
+    /// The frame of the twelve coordinates that an axis system stores, with
+    /// its x and y axes made perpendicular to its z axis.
     fn coordinates(&self, record: &NamedRecord<'a>) -> Option<FrameAt> {
         let [ox, oy, oz, axes @ ..] = self.scalars::<12>(record, "_Coord")?;
         let axis = |first: usize| {
@@ -391,7 +389,12 @@ impl<'r, 'a> Placements<'r, 'a> {
         };
         let [x, y, z] = [axis(0)?, axis(3)?, axis(6)?];
         let turned = x.as_raw().cross(*y.as_raw()) - *z.as_raw();
-        (turned.norm() <= AXIS_EPS).then_some(FrameAt {
+        if turned.norm() > AXIS_EPS {
+            return None;
+        }
+        let x = z.perpendicular_direction(*x.as_raw())?;
+        let y = UnitVector3::normalized(z.as_raw().cross(*x.as_raw()))?;
+        Some(FrameAt {
             origin: Vector3::new(ox, oy, oz),
             axes: [x, y, z],
         })
@@ -465,6 +468,8 @@ impl<'r, 'a> Placements<'r, 'a> {
 
     fn normal_plane(&mut self, definition: &mut Definition<'r, 'a>) -> Option<Placed> {
         let curve = self.line(definition, "Curve")?;
+        // The definition does not state the sense of the normal.
+        definition.assumed = true;
         Some(plane(self.point(definition, "RefPoint")?, curve.direction))
     }
 
@@ -486,6 +491,8 @@ impl<'r, 'a> Placements<'r, 'a> {
         } else {
             along.cross(second.origin - first.origin)
         };
+        // The definition does not state the sense of the normal.
+        definition.assumed = true;
         Some(plane(first.origin, UnitVector3::normalized(normal)?))
     }
 
@@ -584,7 +591,6 @@ impl<'r, 'a> Placements<'r, 'a> {
 struct Definition<'r, 'a> {
     record: &'r NamedRecord<'a>,
     depth: usize,
-    /// An assumed reading gives the position.
     assumed: bool,
 }
 
@@ -618,13 +624,45 @@ pub(super) fn settled_definition<'a>(
                 || classes::PRINCIPAL_PLANES.contains(&class)
                 || FACES.contains(&class)
         }),
-        "GSMLinePtPt" | "GSMPlaneOffsetPt" | "GSMPointCenter" | "GSMPointCoord" => true,
+        "GSMLinePtPt" | "GSMPlane2Lines" | "GSMPlaneOffsetPt" | "GSMPointCenter"
+        | "GSMPointCoord" => true,
+        "GSMPlaneNormal" => {
+            definition.fields().entity("RefPoint").is_some() && stays_at_point(named, definition)
+        }
+        "GSMLinePtDir" => {
+            !against(definition)
+                && definition.fields().entity("RefPoint").is_some()
+                && has_components(named, definition)
+        }
+        classes::EXTREMUM => {
+            definition.properties().integer("ExtremumType") == Some(1)
+                && has_components(named, definition)
+                && !["Direction2", "Direction3"]
+                    .iter()
+                    .any(|name| definition.fields().contains(name))
+        }
         "GSMPlaneEquation" => definition.fields().entity("RefPoint").is_some(),
         "GSMPointOnPlane" => {
             second_axis(definition).is_some() && definition.fields().entity("RefPoint").is_none()
         }
         _ => false,
     }
+}
+
+/// Whether `Ratio` moves the element along its curve by nothing.
+fn stays_at_point(named: &NamedRecords<'_>, definition: &NamedRecord<'_>) -> bool {
+    !definition.fields().contains("Ratio")
+        || named
+            .target(definition, "Ratio")
+            .and_then(|ratio| ratio.value()?.real())
+            == Some(0.0)
+}
+
+/// Whether the direction of `definition` is three components.
+fn has_components(named: &NamedRecords<'_>, definition: &NamedRecord<'_>) -> bool {
+    named
+        .target(definition, "Direction")
+        .is_some_and(|direction| direction.properties().integer("DirType") == Some(1))
 }
 
 pub(super) fn second_axis(definition: &NamedRecord<'_>) -> Option<UnitVector3> {

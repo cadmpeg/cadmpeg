@@ -225,7 +225,6 @@ fn write_seekable(
 struct WriteOutcome {
     census: cadmpeg_ir::report::export::EntityCensus,
     losses: Vec<LossNote>,
-    /// The retained records the archive leaves out, declared dropped.
     omitted: Omissions,
     notes: Vec<String>,
 }
@@ -251,19 +250,10 @@ fn entry_order<'e, E: EntryFacts>(entries: &'e [E], physical_ledger: &[ArchiveSp
 
 struct WrittenDocument {
     xml: String,
-    /// Records whose edit the output holds as the source stores them.
     dropped: BTreeSet<String>,
-    /// Schema-2 objects the output changes without a recompute mark: input
-    /// edits, properties written with an empty file name, or properties left
-    /// out.
     stale: BTreeSet<String>,
-    /// Properties written with an empty file name in place of an archive
-    /// entry the output does not hold.
     unheld: BTreeSet<String>,
-    /// Properties left out of the written file.
     omitted_properties: Vec<String>,
-    /// The archive members that the properties above name, which those
-    /// properties account for.
     members: HashSet<String>,
 }
 
@@ -293,19 +283,9 @@ impl WrittenDocument {
 }
 
 struct Unheld {
-    /// The document's properties as the written file states them: each
-    /// property written as stored without the entries the output does not
-    /// hold, every other written property as written, and none of those
-    /// left out.
     expected: Vec<PropertyRecord>,
-    /// Properties written with an empty file name.
     emptied: BTreeSet<String>,
-    /// Properties left out.
     omitted: Vec<String>,
-    /// The archive members that the properties written with an empty file
-    /// name, or left out, name. A property written as stored accounts for
-    /// none: the ledger span of each member it names is omitted by its own
-    /// id.
     members: HashSet<String>,
 }
 
@@ -1023,12 +1003,8 @@ fn patch_object_touches(
 
 struct PatchedProperties {
     xml: String,
-    /// Objects an edited property is an input of.
     changed_inputs: HashSet<String>,
-    /// Properties whose written form differs from the stored one.
     edited: BTreeSet<String>,
-    /// Properties left as stored: the span the record names does not hold its
-    /// retained text, or the edit has no serializer here.
     unwritten: BTreeSet<String>,
 }
 

@@ -5,7 +5,7 @@
 use cadmpeg_core::convert::{f64_from_index, truncate_f64_to_usize};
 use cadmpeg_core::decode::ResourceLimit;
 
-use super::helix_surface::{line_profile, path_frame, path_helix};
+use super::helix_surface::{line_profile, path_helix, radial_unit};
 use super::{finite_or_refusal, helix_differential, ModelCurveDifferential};
 use crate::geometry::helix::{
     HelixCurveConstruction, HelixSurfaceConstruction, HelixSurfaceProfile,
@@ -110,13 +110,6 @@ pub fn helix_nurbs(
     Ok(HelixFit { curve, error })
 }
 
-/// The largest length of the fourth derivative of `helix` by its path angle.
-///
-/// The path is `center + s·ρ + q·pitch`, with the turn count `q = t/2π`, the
-/// scale `s = 1 + apex·q` and `ρ = major·cos t + minor·sin t`. Its fourth
-/// derivative is `s·ρ + 4s′·ρ‴`. `ρ` and `ρ‴` are images of unit vectors under
-/// `[major minor]`. The largest singular value of that matrix bounds both. For
-/// two axes of the length `r` at the angle `φ` it is `r·√(1 + |cos φ|)`.
 fn fourth_derivative_bound(helix: &HelixCurveConstruction) -> f64 {
     let (major, minor) = (helix.major().get(), helix.minor().get());
     let radius = major.norm().max(minor.norm());
@@ -197,15 +190,8 @@ pub fn helix_surface_nurbs(
                      }| {
                         move |parameter: f64| {
                             let sample = helix_sample(&path, parameter)?;
-                            let (radial, tangential) = path_frame(&path, parameter);
-                            let length = radial.norm();
-                            if length == 0.0 {
-                                return Err(HelixNurbsError::NotFinite);
-                            }
-                            let outward = radial.scale(1.0 / length);
-                            let along = radial.dot(tangential) / length;
-                            let outward_turn =
-                                sum(&[(1.0 / length, tangential), (-along / length, outward)]);
+                            let [outward, outward_turn, _] =
+                                radial_unit(&path, parameter).ok_or(HelixNurbsError::NotFinite)?;
                             Ok(TrackSample {
                                 point: sample.point
                                     + sum(&[(-cosine, outward), (sine, axis)]).scale(radius),
@@ -332,7 +318,6 @@ fn segment_breaks(start: f64, end: f64, segments: usize) -> Result<Vec<f64>, Hel
     Ok(breaks)
 }
 
-/// The Bézier poles of every segment, with each shared segment end once.
 fn hermite_poles(breaks: &[f64], ends: &[TrackSample]) -> Result<Vec<Point3>, HelixNurbsError> {
     let capacity = ends
         .len()

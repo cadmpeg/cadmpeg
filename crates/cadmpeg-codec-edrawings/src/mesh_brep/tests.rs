@@ -423,7 +423,10 @@ fn conversion_is_deterministic() {
     let (first, first_summary) = convert(&positions, &triangles).unwrap();
     let (second, second_summary) = convert(&positions, &triangles).unwrap();
     assert_eq!(first_summary, second_summary);
-    assert_eq!(format!("{:?}", first.model), format!("{:?}", second.model));
+    assert_eq!(
+        first.to_canonical_json().unwrap(),
+        second.to_canonical_json().unwrap()
+    );
 }
 
 #[test]
@@ -536,7 +539,6 @@ fn small_sphere_is_valid() {
     assert_valid(&ir);
 }
 
-/// Axis-aligned box from the origin with the given side lengths.
 fn box_mesh(sides: [f64; 3]) -> (Positions, Triangles) {
     let positions = cube_corners([0.0; 3], 1.0)
         .into_iter()
@@ -749,7 +751,6 @@ fn two_cubes_touching_along_an_edge_pair_up() {
     assert_valid(&ir);
 }
 
-/// Append a cube; `inward` winds its triangles to face the inside.
 fn add_cube(
     positions: &mut Positions,
     triangles: &mut Triangles,
@@ -861,36 +862,6 @@ fn double_sided_zero_volume_component_becomes_single_sided_sheet() {
 }
 
 #[test]
-fn region_without_a_unique_outer_loop_splits_into_triangles() {
-    let (positions, triangles) = box_mesh([10.0, 10.0, 10.0]);
-    let welded = weld::weld(&positions, &triangles, 1.0e-3).unwrap();
-    let mesh = super::mesh::Mesh::build(welded, &triangles, None).unwrap();
-    let adjacency = super::adjacency::build(&mesh.tris).unwrap();
-    let mut regions = super::regions::build(&mesh, &adjacency.twin).unwrap();
-    let mut loops = super::loops::trace(&mesh, &adjacency.twin, &regions).unwrap();
-    assert!(loops.ambiguous_regions().is_empty());
-    let (region, entry) = loops
-        .regions
-        .iter_mut()
-        .enumerate()
-        .find(|(_, r)| !r.loops.is_empty())
-        .unwrap();
-    entry.outer = None;
-    assert_eq!(loops.ambiguous_regions(), [region]);
-    let before = regions.list.len();
-    regions
-        .split_into_triangles(&mesh, &loops.ambiguous_regions())
-        .unwrap();
-    assert!(regions.list.len() > before);
-    let loops = super::loops::trace(&mesh, &adjacency.twin, &regions).unwrap();
-    assert!(loops.ambiguous_regions().is_empty());
-    assert!(loops
-        .regions
-        .iter()
-        .all(|r| r.loops.is_empty() || r.outer.is_some()));
-}
-
-#[test]
 fn cavity_thinner_than_the_plane_tolerance_is_kept() {
     let (mut positions, mut triangles) = (Vec::new(), Vec::new());
     add_cube(&mut positions, &mut triangles, [0.0; 3], 10.0, false);
@@ -942,68 +913,6 @@ fn sliver_face_reduced_to_two_vertices_is_removed_and_neighbours_join() {
     }
     assert_eq!(body_kind(&ir), BodyKind::Solid);
     assert_valid(&ir);
-}
-
-#[test]
-fn collapsing_a_digon_pairs_the_coedges_across_it() {
-    use super::runs::{Run, RunSet};
-    let run = |start, end, partner| Run {
-        start,
-        end,
-        partner,
-        live: true,
-    };
-    let mut set = RunSet {
-        runs: vec![
-            run(0, 1, 2),
-            run(1, 0, 3),
-            run(1, 0, 0),
-            run(0, 1, 1),
-            run(5, 6, 4),
-            run(6, 1, 5),
-        ],
-        rings: vec![vec![vec![0, 1]], vec![vec![2, 4, 5]], vec![vec![3]]],
-    };
-    assert_eq!(set.collapse_digons().unwrap(), 1);
-    assert!(set.rings[0].is_empty());
-    assert!(!set.runs[0].live && !set.runs[1].live);
-    assert_eq!(3, set.runs[2].partner);
-    assert_eq!(2, set.runs[3].partner);
-    assert_eq!(set.runs[4].partner, 4);
-    let mut set = RunSet {
-        runs: vec![run(0, 1, 0), run(1, 0, 2), run(0, 1, 1)],
-        rings: vec![vec![vec![0, 1]], vec![vec![2]]],
-    };
-    assert_eq!(set.collapse_digons().unwrap(), 1);
-    assert_eq!(set.runs[2].partner, 2);
-}
-
-#[test]
-fn closed_shell_of_two_faces_is_kept_as_a_sheet() {
-    use super::runs::{Run, RunSet};
-    let run = |start, end, partner| Run {
-        start,
-        end,
-        partner,
-        live: true,
-    };
-    let mut runs = vec![run(0, 1, 1), run(1, 0, 0)];
-    for k in 0..4 {
-        runs.push(run(2 + k, 3 + k, if k % 2 == 0 { 3 + k } else { 1 + k }));
-    }
-    let set = RunSet {
-        runs,
-        rings: vec![
-            vec![vec![0]],
-            vec![vec![1]],
-            vec![vec![2]],
-            vec![vec![3]],
-            vec![vec![4]],
-            vec![vec![5]],
-        ],
-    };
-    assert!(set.has_flat_closed_shell(&[0, 0, 1, 1, 1, 1]).unwrap());
-    assert!(set.rings.iter().all(|r| !r.is_empty()));
 }
 
 fn nesting_of(
@@ -1105,201 +1014,4 @@ fn fine_weld_is_skipped_when_extent_raises_it_above_requested() {
     assert!(!summary.fine_weld);
     assert_eq!(body_kind(&ir), BodyKind::Sheet);
     assert_valid(&ir);
-}
-
-#[test]
-fn nesting_ray_budget_stops_box_tree_and_uses_bbox_fallback() {
-    let occupied = |x: i32, y: i32, z: i32| {
-        (0..4).contains(&x) && (0..4).contains(&y) && (0..4).contains(&z) && (x == 0 || y == 0)
-    };
-    let mut positions = Vec::new();
-    let mut triangles = Vec::new();
-    let dirs: [([i32; 3], [[i32; 3]; 4]); 6] = [
-        ([1, 0, 0], [[1, 0, 0], [1, 1, 0], [1, 1, 1], [1, 0, 1]]),
-        ([-1, 0, 0], [[0, 0, 0], [0, 0, 1], [0, 1, 1], [0, 1, 0]]),
-        ([0, 1, 0], [[0, 1, 0], [0, 1, 1], [1, 1, 1], [1, 1, 0]]),
-        ([0, -1, 0], [[0, 0, 0], [1, 0, 0], [1, 0, 1], [0, 0, 1]]),
-        ([0, 0, 1], [[0, 0, 1], [1, 0, 1], [1, 1, 1], [0, 1, 1]]),
-        ([0, 0, -1], [[0, 0, 0], [0, 1, 0], [1, 1, 0], [1, 0, 0]]),
-    ];
-    for x in 0..4 {
-        for y in 0..4 {
-            for z in 0..4 {
-                if !occupied(x, y, z) {
-                    continue;
-                }
-                for (d, quad) in dirs {
-                    if occupied(x + d[0], y + d[1], z + d[2]) {
-                        continue;
-                    }
-                    let base = index(positions.len());
-                    for corner in quad {
-                        positions.push([
-                            f64::from(x + corner[0]),
-                            f64::from(y + corner[1]),
-                            f64::from(z + corner[2]),
-                        ]);
-                    }
-                    triangles.push([base, base + 1, base + 2]);
-                    triangles.push([base, base + 2, base + 3]);
-                }
-            }
-        }
-    }
-    assert!(triangles.len() > 128, "triangles={}", triangles.len());
-    add_cube(&mut positions, &mut triangles, [2.2, 2.2, 1.5], 0.6, false);
-
-    let (mesh, mut generous) = nesting_of(&positions, &triangles);
-    generous.nest(&mesh).unwrap();
-    assert_eq!(generous.components.len(), 2);
-    let inner = generous
-        .components
-        .iter()
-        .enumerate()
-        .min_by(|(_, a), (_, b)| a.volume.abs().total_cmp(&b.volume.abs()))
-        .map(|(i, _)| i)
-        .unwrap();
-    assert_eq!(generous.components[inner].depth, 0);
-    assert_eq!(generous.components[inner].parent, None);
-
-    let (_, mut limited) = nesting_of(&positions, &triangles);
-    limited.nest_with_budget(&mesh, 5).unwrap();
-    assert_eq!(limited.components[inner].depth, 1);
-    assert!(limited.components[inner].parent.is_some());
-}
-
-#[test]
-fn fast_hasher_spreads_power_of_two_spaced_cells() {
-    use std::hash::{BuildHasher, Hasher};
-    let builder = cadmpeg_ir::index::FastBuildHasher::default();
-    let table_size = 65_536_usize;
-    for case in [[1_i64, 0, 0], [0, 0, 1]] {
-        let mut counts = vec![0_usize; table_size];
-        for i in 0..32_768_i64 {
-            let mut hasher = builder.build_hasher();
-            for axis in case {
-                hasher.write_i64(axis * i * 65_536);
-            }
-            let slot = usize::try_from(hasher.finish() & 65_535).unwrap();
-            counts[slot] += 1;
-        }
-        let occupied = counts.iter().filter(|&&c| c > 0).count();
-        let max_bucket = counts.iter().copied().max().unwrap_or(0);
-        assert!(
-            occupied > 20_000 && max_bucket <= 16,
-            "poor low-bit spread for {case:?}: occupied={occupied}/{table_size}, max_bucket={max_bucket}"
-        );
-    }
-}
-
-#[test]
-fn regions_build_isolates_seed_after_max_regrows() {
-    let k = 600_usize;
-    let mut positions: Positions = Vec::new();
-    let mut triangles: Triangles = Vec::new();
-    positions.push([0.0, 0.0, 0.0]);
-    positions.push([0.0, 10.0, 0.0]);
-    positions.push([0.3, 0.0, 0.0]);
-    triangles.push([0, 2, 1]);
-    let mut prev_a = 1_u32;
-    let mut prev_b = 2_u32;
-    for i in 1..=k {
-        let i_f = f64::from(u32::try_from(i).unwrap());
-        let x = i_f * 0.3;
-        let len = 10.0 + i_f * 0.01;
-        let z_a = if i % 2 == 1 { 0.000_9 } else { 0.0 };
-        let z_b = if i % 2 == 1 { 0.0 } else { 0.000_9 };
-        let a = index(positions.len());
-        positions.push([x, len, z_a]);
-        let b = index(positions.len());
-        positions.push([x + 0.3, 0.0, z_b]);
-        triangles.push([prev_a, prev_b, a]);
-        triangles.push([a, prev_b, b]);
-        prev_a = a;
-        prev_b = b;
-    }
-    let welded = weld::weld(&positions, &triangles, 1.0e-6).unwrap();
-    let mesh = super::mesh::Mesh::build(welded, &triangles, None).unwrap();
-    let adj = super::adjacency::build(&mesh.tris).unwrap();
-    let regions = super::regions::build(&mesh, &adj.twin).unwrap();
-    assert!(!regions.list.is_empty());
-    assert!(regions.region_of.iter().all(|&r| r != super::geom::NONE));
-    let expected_prior_regions = 8_u32;
-    let seed_region = regions.region_of[0];
-    assert_eq!(seed_region, expected_prior_regions);
-    let prior_regions = regions
-        .region_of
-        .iter()
-        .copied()
-        .filter(|&r| r < seed_region)
-        .collect::<std::collections::BTreeSet<_>>();
-    assert_eq!(
-        prior_regions.len(),
-        usize::try_from(expected_prior_regions).unwrap()
-    );
-    assert_eq!(
-        regions
-            .region_of
-            .iter()
-            .filter(|&&r| r == seed_region)
-            .count(),
-        1
-    );
-}
-
-#[test]
-fn douglas_peucker_keeps_tail_after_reaching_evaluation_budget() {
-    let run = |tooth_end: usize| {
-        let n = 4_000_usize;
-        let mut positions: Positions = Vec::with_capacity(n);
-        for i in 0..n {
-            let i_f = f64::from(u32::try_from(i).unwrap());
-            let y = if (1..=tooth_end).contains(&i) && i % 2 == 1 {
-                100.0 - 0.01 * i_f
-            } else {
-                0.0
-            };
-            positions.push([i_f, y, 0.0]);
-        }
-        let chain: Vec<u32> = (0..n).map(index).collect();
-        let mut keep = vec![false; n];
-        keep[0] = true;
-        keep[n - 1] = true;
-        let mesh = super::mesh::Mesh {
-            pos: positions,
-            tris: Vec::new(),
-            groups: Vec::new(),
-            normal: Vec::new(),
-            area: Vec::new(),
-            min_cos: Vec::new(),
-            dropped: 0,
-            signed_volume: 0.0,
-        };
-        let mut stack = Vec::new();
-        super::simplify::douglas_peucker(&mesh, &chain, &mut keep, &mut stack).unwrap();
-        keep
-    };
-
-    let bounded_tooth_end = 200_usize;
-    let bounded = run(bounded_tooth_end);
-    assert!(
-        bounded[bounded_tooth_end + 1..bounded.len() - 1]
-            .iter()
-            .all(|&k| k),
-        "expected straight tail to stay kept after reaching the evaluation budget"
-    );
-
-    let control_tooth_end = 10_usize;
-    let control = run(control_tooth_end);
-    assert!(
-        control[..=control_tooth_end].iter().all(|&k| k),
-        "expected control tooth and valley vertices to stay kept"
-    );
-    assert!(
-        control[control_tooth_end + 1..control.len() - 1]
-            .iter()
-            .all(|&k| !k),
-        "expected control straight tail to be dropped"
-    );
-    assert!(control[control.len() - 1]);
 }

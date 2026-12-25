@@ -82,11 +82,8 @@ struct Support {
 }
 
 pub(crate) struct Registries {
-    /// Format ids the identity registry declares, in alphabetical order.
     pub(crate) formats: Vec<String>,
-    /// Joined rows in identity-registry order.
     entries: Vec<DialectEntry>,
-    /// Published headline levels by canonical format id.
     headlines: BTreeMap<String, u8>,
 }
 
@@ -304,8 +301,6 @@ mod tests {
         }
     }
 
-    /// Every `[format.<id>]` block in the embedded table answers for its
-    /// canonical id and each of its aliases; other words answer `None`.
     #[test]
     fn headline_level_reads_every_embedded_format_block_and_its_aliases() {
         #[derive(serde::Deserialize)]

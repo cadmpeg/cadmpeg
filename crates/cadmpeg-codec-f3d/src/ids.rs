@@ -15,9 +15,14 @@ pub(crate) fn native_stream(id: &str) -> Option<&str> {
 }
 
 pub(crate) fn member_key(id: &str) -> Option<&str> {
-    let local = id.strip_prefix(SCHEME_PREFIX)?;
-    let scope = local.split_once(':').map_or(local, |(scope, _)| scope);
-    scope.split_once('@').map(|(key, _)| key)
+    id.starts_with(SCHEME_PREFIX)
+        .then(|| cadmpeg_ir::ids::component::key(id))
+        .flatten()
+}
+
+/// Whether `id` is an identity of the root file.
+pub(crate) fn is_root_identity(id: &str) -> bool {
+    id.starts_with(SCHEME_PREFIX) && member_key(id).is_none()
 }
 
 pub(crate) fn record_stream(id: &str) -> Option<&str> {
@@ -26,18 +31,9 @@ pub(crate) fn record_stream(id: &str) -> Option<&str> {
 }
 
 pub(crate) fn qualify(id: &str, key: &str) -> Option<String> {
-    id.strip_prefix(SCHEME_PREFIX)
-        .map(|local| format!("{SCHEME_PREFIX}{key}@{local}"))
-}
-
-fn member_scope(native: &str) -> (Option<&str>, std::borrow::Cow<'_, str>) {
-    match member_key(native) {
-        Some(key) => {
-            let alone = &native[SCHEME_PREFIX.len() + key.len() + 1..];
-            (Some(key), format!("{SCHEME_PREFIX}{alone}").into())
-        }
-        None => (None, native.into()),
-    }
+    id.starts_with(SCHEME_PREFIX)
+        .then(|| cadmpeg_ir::ids::component::qualify(id, key))
+        .flatten()
 }
 
 pub(crate) fn derived(
@@ -47,16 +43,9 @@ pub(crate) fn derived(
     cadmpeg_ir::ids::IdentityNamespace,
     std::borrow::Cow<'_, str>,
 ) {
-    let (key, alone) = member_scope(source);
+    let (key, alone) = cadmpeg_ir::ids::component::split(source);
     let namespace = key
-        .and_then(|key| {
-            cadmpeg_ir::ids::IdentityNamespace::new(
-                namespace.format(),
-                format!("{key}@{}", namespace.scope()),
-                namespace.kind(),
-            )
-            .ok()
-        })
+        .and_then(|key| cadmpeg_ir::ids::component::qualify_namespace(&namespace, key).ok())
         .unwrap_or(namespace);
     (namespace, alone)
 }
@@ -65,11 +54,12 @@ pub(crate) fn member_definition_id(
     placing: Option<&str>,
     key: &str,
 ) -> Result<cadmpeg_ir::ids::ProductDefinitionId, cadmpeg_ir::ids::IdentityError> {
-    let local = format!("{MEMBER_DEFINITION_SCOPE}{key}");
-    cadmpeg_ir::ids::ProductDefinitionId::mint(match placing {
-        Some(placing) => format!("{SCHEME_PREFIX}{placing}@{local}"),
-        None => format!("{SCHEME_PREFIX}{local}"),
-    })
+    let id = format!("{SCHEME_PREFIX}{MEMBER_DEFINITION_SCOPE}{key}");
+    cadmpeg_ir::ids::ProductDefinitionId::mint(
+        placing
+            .and_then(|placing| qualify(&id, placing))
+            .unwrap_or(id),
+    )
 }
 
 pub(crate) const MEMBER_DEFINITION_SCOPE: &str = "xref:product-definition#";
@@ -221,12 +211,15 @@ pub(crate) fn document_prefix(stream: &str) -> &str {
         .map_or("", |(key, _)| &local[..=key.len()])
 }
 
-/// The folder of the flat-pattern asset, which stores a Design segment of its
-/// own beside the Design asset.
+pub(crate) fn history_prefix(definition: &str) -> String {
+    match member_definition_key(definition) {
+        Some(key) => format!("{key}@"),
+        None => document_prefix(definition).to_owned(),
+    }
+}
+
 pub(crate) const FLAT_PATTERN_FOLDER: &str = "FlatPatternAssetSubType/";
 
-/// Whether the native stream `stream` lies in the flat-pattern asset of its
-/// document.
 pub(crate) fn is_flat_pattern_stream(stream: &str) -> bool {
     let local = stream.strip_prefix("f3d:").unwrap_or(stream);
     local
@@ -234,7 +227,6 @@ pub(crate) fn is_flat_pattern_stream(stream: &str) -> bool {
         .is_some_and(|scope| scope.starts_with(FLAT_PATTERN_FOLDER))
 }
 
-/// Percent-encode identity separators, the escape byte, and whitespace.
 pub(crate) fn identity_key_component(value: &str) -> String {
     cadmpeg_ir::ids::IdentityKeyTail::percent_encode(value)
         .as_str()
