@@ -2,8 +2,8 @@
 //! Curve and surface byte fixtures for crate tests.
 
 use crate::test_support::test_owned::{
-    owned_test_file, owned_test_file_with_fields, owned_test_file_with_global, DirectoryFields,
-    OwnedTestEntity, FIXTURE_GLOBAL,
+    owned_spec, owned_spec_with_global, owned_test_file, owned_test_file_with_fields,
+    owned_test_file_with_global, DirectoryFields, OwnedTestEntity, FIXTURE_GLOBAL,
 };
 
 pub(crate) fn point_file() -> Vec<u8> {
@@ -203,82 +203,54 @@ fn wide_linear_offset_line_file(parameters: &'static str) -> Vec<u8> {
 }
 
 pub(crate) fn function_offset_line_file() -> Vec<u8> {
-    owned_test_file_with_global(
-        &[
-            OwnedTestEntity::new(110, 0, "LINE", "00010000", "110,0,0,0,10,0,0;"),
-            OwnedTestEntity::new(
-                126,
-                0,
-                "LAW",
-                "00010000",
-                "126,1,1,1,0,1,0,0,0,1,1,1,1,0,1,0,1,3,0,0,1,0,0,1;",
-            ),
-            OwnedTestEntity::new(
-                130,
-                0,
-                "OFFSET",
-                "00000000",
-                "130,1,3,3,2,2,0,0,0,0,0,0,1,0,1;",
-            ),
-        ],
+    owned_spec_with_global(
+        "\
+LINE@00010000 110,0,0,0,10,0,0;
+LAW@00010000 126,1,1,1,0,1,0,0,0,1,1,1,1,0,1,0,1,3,0,0,1,0,0,1;
+OFFSET 130,1,3,3,2,2,0,0,0,0,0,0,1,0,1;",
         FIXTURE_GLOBAL,
     )
 }
 
 pub(crate) fn composite_curve_with_join_gap(gap: f64) -> Vec<u8> {
-    owned_test_file(&[
-        OwnedTestEntity::new(110, 0, "CHILD1", "00010000", "110,0,0,0,1,0,0;"),
-        OwnedTestEntity::new(
-            110,
-            0,
-            "CHILD2",
-            "00010000",
-            format!("110,{},0,0,2,0,0;", 1.0 + gap),
-        ),
-        OwnedTestEntity::new(102, 0, "COMPOSIT", "00000000", "102,2,1,3;"),
-    ])
+    owned_spec(&format!(
+        "\
+CHILD1@00010000 110,0,0,0,1,0,0;
+CHILD2@00010000 110,{},0,0,2,0,0;
+COMPOSIT 102,2,1,3;",
+        1.0 + gap,
+    ))
 }
 
 pub(crate) fn mixed_analytic_composite_curve_file() -> Vec<u8> {
-    owned_test_file_with_global(
-        &[
-            OwnedTestEntity::new(100, 0, "ARC", "00010000", "100,0,0,0,1,0,0,1;"),
-            OwnedTestEntity::new(110, 0, "LINE", "00010000", "110,0,1,0,0,2,0;"),
-            OwnedTestEntity::new(102, 0, "COMPOSIT", "00000000", "102,2,1,3;"),
-        ],
+    owned_spec_with_global(
+        "\
+ARC@00010000 100,0,0,0,1,0,0,1;
+LINE@00010000 110,0,1,0,0,2,0;
+COMPOSIT 102,2,1,3;",
         FIXTURE_GLOBAL,
     )
 }
 
 pub(crate) fn heterogeneous_composite_curve_file() -> Vec<u8> {
-    owned_test_file(&[
-        OwnedTestEntity::new(
-            104,
-            0,
-            "ELLIPSE",
-            "00010000",
-            "104,0.25,0,1,0,0,-1,0,2,0,0,1;",
-        ),
-        OwnedTestEntity::new(110, 0, "LINE", "00010000", "110,0,1,0,0,2,0;"),
-        OwnedTestEntity::new(102, 0, "COMPOSIT", "00000000", "102,2,1,3;"),
-    ])
+    owned_spec(
+        "\
+ELLIPSE@00010000 104,0.25,0,1,0,0,-1,0,2,0,0,1;
+LINE@00010000 110,0,1,0,0,2,0;
+COMPOSIT 102,2,1,3;",
+    )
 }
 
 pub(crate) fn mixed_degree_composite_pcurve_file() -> Vec<u8> {
-    owned_test_file(&[
-        OwnedTestEntity::new(108, 0, "PLANE", "00010000", "108,0,0,1,0,0,0,0,0,0;"),
-        OwnedTestEntity::new(
-            126,
-            0,
-            "CUBIC",
-            "00010000",
-            "126,3,3,1,0,1,0,0,0,0,0,1,1,1,1,1,1,1,1,0,0,0,0,1,0,1,1,0,1,0,0,0,1,0,0,1;",
-        ),
-        OwnedTestEntity::new(110, 0, "LINE", "00010000", "110,1,0,0,0,0,0;"),
-        OwnedTestEntity::new(102, 0, "BCURVE", "00010500", "102,2,3,5;"),
-        OwnedTestEntity::new(142, 0, "BOUNDARY", "00010000", "142,0,1,7,7,1;"),
-        OwnedTestEntity::new(144, 0, "TRIMMED", "00000000", "144,1,1,0,9;"),
-    ])
+    owned_spec(
+        "\
+PLANE@00010000 108,0,0,1,0,0,0,0,0,0;
+CUBIC@00010000 126,3,3,1,0,1,0,0,0,0,0,1,1,1,1,1,1,1,1,0,0,0,0,1,0,1,1,0,1,0,0,0,1,0,0,1;
+LINE@00010000 110,1,0,0,0,0,0;
+BCURVE@00010500 102,2,3,5;
+BOUNDARY@00010000 142,0,1,7,7,1;
+TRIMMED 144,1,1,0,9;",
+    )
 }
 
 pub(crate) fn parametric_spline_composite_curve_file() -> Vec<u8> {

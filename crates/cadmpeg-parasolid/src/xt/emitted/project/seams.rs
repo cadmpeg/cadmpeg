@@ -4,14 +4,14 @@
 use super::{
     mint, BrepArenas, CodecError, CoedgeId, Curve, CurveGeometry, CurveId, DecodeContext, Edge,
     EdgeAdmission, EdgeId, EmittedProjectionHost, Exactness, FaceId, FaceLoops, FinitePoint3,
-    HashMap, IdentityCandidate, IrCoedge, IrLoopBoundary, LoopId, Pcurve, PcurveGeometry, PcurveId,
-    Point, PointId, ProjectedBrep, ProjectedSink, Sense, SolvedCurveGeometry,
-    SolvedSurfaceGeometry, StreamHandle, SurfaceGeometry, Vertex, VertexId, XtIdentityKind,
-    XtProjectionSite, XtScopeRole,
+    HashMap, IdentityCandidate, IrCoedge, IrLoopBoundary, LoopId, Pcurve, PcurveGeometry, Point,
+    PointId, ProjectedBrep, ProjectedSink, Sense, SolvedCurveGeometry, SolvedSurfaceGeometry,
+    StreamHandle, SurfaceGeometry, Vertex, VertexId, XtIdentityKind, XtProjectionSite, XtScopeRole,
 };
 
 use cadmpeg_ir::geometry::periods::pole_travel;
 use cadmpeg_ir::geometry::revolved::{RevolvedForm, RevolvedProfile};
+use cadmpeg_ir::ids::PcurveId;
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::topology::band_seam::BandSeam;
