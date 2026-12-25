@@ -117,7 +117,6 @@ pub(super) struct AnalyticPatch {
     pub(super) v: ParameterMap,
 }
 
-/// The NURBS patch of the cylinder, cone, sphere, or torus `form` over
 pub(super) fn analytic_patch(
     form: &RevolvedForm,
     u: [f64; 2],
@@ -190,7 +189,6 @@ pub(super) fn pcurve_spline(
     })
 }
 
-/// image has no exact NURBS form, and is the fit of [`ArcChart::restate`].
 pub(super) fn composed_pcurve(
     ctx: &DecodeContext<'_>,
     mut spline: HomogeneousSpline,
