@@ -8,7 +8,7 @@ from __future__ import annotations
 # explicitly) to its ordered package tuple: primary facade crate first, then
 # internal helper crates. Codecs not listed default to `(f'cadmpeg-codec-{id}',)`.
 CODEC_FAMILIES: dict[str, tuple[str, ...]] = {
-    'f3d': ('cadmpeg-codec-f3d',),
+    'f3d': ('cadmpeg-codec-f3d', 'cadmpeg-f3d-native'),
 }
 CODEC_CRATE_PREFIX = 'cadmpeg-codec-'
 

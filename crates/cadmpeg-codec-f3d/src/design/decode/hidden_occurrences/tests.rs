@@ -5,9 +5,9 @@ use cadmpeg_ir::ids::OccurrenceId;
 use cadmpeg_ir::products::Occurrence;
 
 use super::{apply_hidden_occurrences, decode_stream, record_contained};
-use crate::records::feature::assembly_features::DesignComponentOccurrence;
-use crate::records::hidden_occurrences::{DesignHiddenOccurrence, HiddenPart};
 use crate::test_support::component_occurrence;
+use cadmpeg_f3d_native::records::feature::assembly_features::DesignComponentOccurrence;
+use cadmpeg_f3d_native::records::hidden_occurrences::{DesignHiddenOccurrence, HiddenPart};
 
 const STREAM: &str = "f3d:Design/BulkStream.dat";
 
@@ -54,7 +54,7 @@ fn earlier_occurrences_of_a_path_are_its_ancestors() {
     assert_eq!(decoded[0].ancestors, vec![40]);
 }
 
-fn guid(text: &str) -> crate::records::mesh::DesignRelaxedGuidText {
+fn guid(text: &str) -> cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText {
     text.to_owned().try_into().expect("GUID")
 }
 
@@ -150,7 +150,7 @@ fn an_equal_ancestor_index_in_another_stream_keeps_the_path_native() {
     assert_eq!(occurrences[1].visible, None);
 }
 
-fn xref_reference(carrier_record_index: u64) -> crate::records::xref::XrefReference {
+fn xref_reference(carrier_record_index: u64) -> cadmpeg_f3d_native::records::xref::XrefReference {
     crate::test_support::placed_xref_reference(0, STREAM, carrier_record_index)
 }
 

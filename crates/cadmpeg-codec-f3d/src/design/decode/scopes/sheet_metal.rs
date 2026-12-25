@@ -14,18 +14,18 @@ use crate::layout::edge_flange_legacy_single_edge_fixed_operation as edge_flange
 use crate::layout::edge_flange_multi_edge_fixed_operation as edge_flange_multi;
 use crate::layout::edge_flange_to_object_fixed_operation_section as flange_to_object;
 use crate::layout::sheet_metal_scope_flange_side as flange_side_layout;
-use crate::records::feature::sheet_metal::DesignBaseFlangeOperation;
-use crate::records::feature::sheet_metal::DesignBendPosition;
-use crate::records::feature::sheet_metal::DesignEdgeFlangeEdge;
-use crate::records::feature::sheet_metal::DesignEdgeFlangeHeightExtent;
-use crate::records::feature::sheet_metal::DesignEdgeFlangeOperation;
-use crate::records::feature::sheet_metal::DesignEdgeFlangeSelection;
-use crate::records::feature::sheet_metal::DesignEdgeFlangeShape;
-use crate::records::feature::sheet_metal::DesignEdgeFlangeWidthParameterSource;
-use crate::records::feature::sheet_metal::DesignEdgeWidthMode;
-use crate::records::feature::sheet_metal::DesignFlangeSide;
-use crate::records::feature::sheet_metal::DesignSheetMetalHeightDatum;
 use cadmpeg_core::decode::View;
+use cadmpeg_f3d_native::records::feature::sheet_metal::DesignBaseFlangeOperation;
+use cadmpeg_f3d_native::records::feature::sheet_metal::DesignBendPosition;
+use cadmpeg_f3d_native::records::feature::sheet_metal::DesignEdgeFlangeEdge;
+use cadmpeg_f3d_native::records::feature::sheet_metal::DesignEdgeFlangeHeightExtent;
+use cadmpeg_f3d_native::records::feature::sheet_metal::DesignEdgeFlangeOperation;
+use cadmpeg_f3d_native::records::feature::sheet_metal::DesignEdgeFlangeSelection;
+use cadmpeg_f3d_native::records::feature::sheet_metal::DesignEdgeFlangeShape;
+use cadmpeg_f3d_native::records::feature::sheet_metal::DesignEdgeFlangeWidthParameterSource;
+use cadmpeg_f3d_native::records::feature::sheet_metal::DesignEdgeWidthMode;
+use cadmpeg_f3d_native::records::feature::sheet_metal::DesignFlangeSide;
+use cadmpeg_f3d_native::records::feature::sheet_metal::DesignSheetMetalHeightDatum;
 
 struct Unclaimed(Vec<u32>);
 
@@ -49,7 +49,7 @@ pub(super) fn flange_side(
     bytes: &[u8],
     start: usize,
     paired_at: usize,
-) -> Option<crate::records::identity::Located<DesignFlangeSide>> {
+) -> Option<cadmpeg_f3d_native::records::identity::Located<DesignFlangeSide>> {
     let at = start.checked_add(flange_side_layout::SECOND_SIDE)?;
     if paired_at <= start.checked_add(flange_side_layout::CENTERED)? {
         return None;
@@ -58,7 +58,7 @@ pub(super) fn flange_side(
         *bytes.get(at)?,
         *bytes.get(start.checked_add(flange_side_layout::CENTERED)?)?,
     )?;
-    Some(crate::records::identity::Located {
+    Some(cadmpeg_f3d_native::records::identity::Located {
         value: side,
         offset: u64::try_from(at).ok()?,
     })

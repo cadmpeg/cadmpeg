@@ -182,8 +182,8 @@ fn a_flange_owner_with_an_untyped_parameter_reports_the_unit_assumption() {
 }
 
 fn typed_document(mut stored: DesignContourFlangeOperation) -> Document {
-    use crate::records::sketch_geometry::SketchCurveIdentity;
-    use crate::records::sketch_placement::{
+    use cadmpeg_f3d_native::records::sketch_geometry::SketchCurveIdentity;
+    use cadmpeg_f3d_native::records::sketch_placement::{
         DesignSketchFrame, DesignSketchFrameForm, DesignSketchPlacement,
     };
     use cadmpeg_ir::design::ids::SketchEntityId;

@@ -4,7 +4,7 @@
 use crate::history::treatment_candidates::{
     treatment_edge_candidates, treatment_radius_candidates,
 };
-use crate::history_records::{
+use cadmpeg_f3d_native::history_records::{
     AsmHistoricalCarrierBinding, AsmHistoricalCoedge, AsmHistoricalRelation,
     AsmHistoricalSurfaceRadius, AsmHistoricalTopology,
 };
@@ -160,7 +160,7 @@ fn treatment_radius_candidates_require_a_new_radius_carrier_and_deleted_support_
 }
 
 fn capped_blend(cylinder: bool) -> (AsmHistoricalTopology, AsmHistoricalTopology) {
-    use crate::history_records::{
+    use cadmpeg_f3d_native::history_records::{
         AsmHistoricalCurveAxis, AsmHistoricalCylinder, AsmHistoricalEdgeSample,
         AsmHistoricalOptionalCarrierBinding,
     };

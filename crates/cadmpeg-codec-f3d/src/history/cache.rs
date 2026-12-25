@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Reuse indexes over immutable inputs within one projection pass.
 
-use crate::history_records::fast_map::FastMap;
+use cadmpeg_f3d_native::history_records::fast_map::FastMap;
 use std::marker::PhantomData;
 
 pub(super) struct SnapshotCache<'a, T, I> {

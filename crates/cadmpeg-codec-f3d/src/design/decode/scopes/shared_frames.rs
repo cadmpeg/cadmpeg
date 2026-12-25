@@ -2,17 +2,17 @@
 //! Small record-reference, transform, fixed-scalar and operation-code readers shared by several
 //! scope families.
 
-use crate::bytes::lp_ascii_filtered_view;
-use crate::bytes::matrix_rows_at;
-use crate::bytes::take_reference;
 use crate::design::decode::text::fixed_relaxed_guid_text;
 use crate::layout::typed_fixed_extrude_scalar_frame as typed_extrude_scalar;
 use crate::metastream::IndexedRecordOffsets;
-use crate::records::feature::extrude::DesignExtrudeOperation;
-use crate::records::identity::Located;
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::bytes::lp_ascii_filtered_view;
+use cadmpeg_f3d_native::bytes::matrix_rows_at;
+use cadmpeg_f3d_native::bytes::take_reference;
+use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
+use cadmpeg_f3d_native::records::identity::Located;
 use cadmpeg_ir::scalar::FiniteReal;
 
 pub(in crate::design::decode) fn exact_indexed_header_at(
@@ -51,7 +51,7 @@ pub(super) fn exact_record_frame(
 pub(in crate::design::decode) fn rigid_transform_at(
     bytes: &[u8],
     at: usize,
-) -> Option<crate::records::sketch_placement::SketchPlacementMatrix> {
+) -> Option<cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix> {
     matrix_rows_at(bytes, at)?.try_into().ok()
 }
 
@@ -80,23 +80,23 @@ pub(in crate::design) fn exact_fixed_scalar(
     let mut candidates = records.frames(record_index).filter_map(|(start, end)| {
         let frame_length = end.checked_sub(start)?;
         if frame_length == typed_extrude_scalar::LEN {
-            let owner = crate::bytes::typed_local_reference(
+            let owner = cadmpeg_f3d_native::bytes::typed_local_reference(
                 bytes,
                 start.checked_add(typed_extrude_scalar::OWNER_REFERENCE)?,
             )?;
-            let parameter = crate::bytes::typed_local_reference(
+            let parameter = cadmpeg_f3d_native::bytes::typed_local_reference(
                 bytes,
                 start.checked_add(typed_extrude_scalar::PARAMETER_REFERENCE)?,
             )?;
-            let repeated_owner = crate::bytes::typed_local_reference(
+            let repeated_owner = cadmpeg_f3d_native::bytes::typed_local_reference(
                 bytes,
                 start.checked_add(typed_extrude_scalar::REPEATED_OWNER_REFERENCE)?,
             )?;
-            let presentation = crate::bytes::typed_local_reference(
+            let presentation = cadmpeg_f3d_native::bytes::typed_local_reference(
                 bytes,
                 start.checked_add(typed_extrude_scalar::PRESENTATION_REFERENCE)?,
             )?;
-            let trailing_owner = crate::bytes::typed_local_reference(
+            let trailing_owner = cadmpeg_f3d_native::bytes::typed_local_reference(
                 bytes,
                 start.checked_add(typed_extrude_scalar::TRAILING_OWNER_REFERENCE)?,
             )?;
@@ -298,8 +298,8 @@ pub(super) fn identity_guid_pair(
     identity: usize,
 ) -> Result<
     Option<(
-        crate::records::mesh::DesignRelaxedGuidText,
-        crate::records::mesh::DesignRelaxedGuidText,
+        cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText,
+        cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText,
         u64,
         u64,
     )>,

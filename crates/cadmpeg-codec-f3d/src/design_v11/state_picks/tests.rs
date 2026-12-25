@@ -28,14 +28,16 @@ use crate::design_v11::body::tests::{face_operand_draft, group, scope_at, SCOPE,
 use crate::design_v11::exactness::{Mark, MarkOwner};
 use crate::design_v11::records::Records;
 use crate::loss::F3dLossCode;
-use crate::records::feature::scope::DesignFeatureKind;
-use crate::records::topology::body_recipe::{
+use cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind;
+use cadmpeg_f3d_native::records::topology::body_recipe::{
     DesignBodyRecipeOperand, DesignBodyRecipeOperandDraft, DesignBodyRecipeReference,
     DesignOperandOwner,
 };
-use crate::records::topology::construction::{DesignGroupEntity, DesignGroupSelection};
-use crate::records::topology::extrude_selection::DesignOperandRole;
-use crate::records::topology::face::{DesignFaceOperand, DesignFaceOperandDraft};
+use cadmpeg_f3d_native::records::topology::construction::{
+    DesignGroupEntity, DesignGroupSelection,
+};
+use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
+use cadmpeg_f3d_native::records::topology::face::{DesignFaceOperand, DesignFaceOperandDraft};
 
 fn body_recipe(record: u32, ordinal: u32, body_slot: Option<i64>) -> DesignBodyRecipeOperand {
     DesignBodyRecipeOperand::try_new(DesignBodyRecipeOperandDraft {
@@ -661,12 +663,12 @@ mod tail_bodies {
     use super::*;
     use crate::design::decode::body_reference_tails::TailBodyNodes;
     use crate::design_v11::body::tests::{picks, Document};
-    use crate::history_records::{AsmEntityVersion, AsmHistory};
-    use crate::records::bodies::{DesignBodyBinding, DesignBodyBindingWire};
-    use crate::records::feature::combine::DesignCombineBodyNode;
-    use crate::records::feature::scope::DesignParameterScope;
-    use crate::records::topology::extrude_selection::DesignOperandRole;
     use crate::test_support::history::bodies_topology;
+    use cadmpeg_f3d_native::history_records::{AsmEntityVersion, AsmHistory};
+    use cadmpeg_f3d_native::records::bodies::{DesignBodyBinding, DesignBodyBindingWire};
+    use cadmpeg_f3d_native::records::feature::combine::DesignCombineBodyNode;
+    use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+    use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
     use cadmpeg_ir::design::selection::SetSelection;
 
     pub(super) const HISTORY: &str = "f3d:asset/Breps.BlobParts/BREP.a.smbh:asm-history#1";
@@ -1103,11 +1105,11 @@ mod tail_bodies {
     }
 
     fn combine_binding(case: u8) {
-        use crate::records::feature::combine::{
+        use cadmpeg_f3d_native::records::feature::combine::{
             BooleanKind, DesignCombineBodySelection, DesignCombineDestination, DesignCombineForm,
             DesignCombineOperation, DesignCombineTools,
         };
-        use crate::records::feature::scope::DesignScopePayloadMut;
+        use cadmpeg_f3d_native::records::feature::scope::DesignScopePayloadMut;
 
         let history_b = "f3d:asset/Breps.BlobParts/BREP.b.smbh:asm-history#2";
         let first_history = history(&[], &[5, 6]);
@@ -1163,16 +1165,18 @@ mod tail_bodies {
         }
         if case >= 3 {
             consumer = with_states(consumer, 7, 1);
-            consumer.tail_flags = Some(crate::records::feature::scope::DesignScopeTailFlags {
-                suppression: [case == 4, false],
-                unevaluated: false,
-                wide_state: None,
-                state_offset: 0,
-                no_result: true,
-                rolled_back: true,
-                no_result_offset: 0,
-                envelope_offset: None,
-            });
+            consumer.tail_flags = Some(
+                cadmpeg_f3d_native::records::feature::scope::DesignScopeTailFlags {
+                    suppression: [case == 4, false],
+                    unevaluated: false,
+                    wide_state: None,
+                    state_offset: 0,
+                    no_result: true,
+                    rolled_back: true,
+                    no_result_offset: 0,
+                    envelope_offset: None,
+                },
+            );
         }
         let mut document = Document::new([consumer.clone(), creator.clone()]);
         let body = (case != 6).then_some("f3d:brep/b.smbh/brep:entity#6");

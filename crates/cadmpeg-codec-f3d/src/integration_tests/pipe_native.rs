@@ -1,16 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::records::feature::extrude::DesignExtrudeOperation;
-use crate::records::feature::path_features::pipe::PipeIndex;
-use crate::records::feature::scope::DesignScopePayload;
 use crate::test_support::pipe::{Config, Fixture};
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
+use cadmpeg_f3d_native::records::feature::path_features::pipe::PipeIndex;
+use cadmpeg_f3d_native::records::feature::scope::DesignScopePayload;
 
-fn reopened(native: &crate::native::F3dNative) -> crate::native::F3dNative {
+fn reopened(
+    native: &cadmpeg_f3d_native::native::F3dNative,
+) -> cadmpeg_f3d_native::native::F3dNative {
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let mut namespace = cadmpeg_ir::NativeNamespace::default();
     native.store(&ctx, &mut namespace).unwrap();
-    crate::native::F3dNative::load_inner(
+    cadmpeg_f3d_native::native::F3dNative::load_inner(
         &cadmpeg_core::decode::test_support::service_decode_context(),
         &namespace,
     )
@@ -80,9 +82,10 @@ fn reject_mutation_of(config: Config, arena: &str, mutate: impl FnOnce(&mut serd
     let mut namespace = cadmpeg_ir::NativeNamespace::default();
     native.store(&ctx, &mut namespace).unwrap();
     let mut values = match arena {
-        "design_parameter_scopes" => {
-            crate::native::parameter_scopes_to_json_value(&native.design_parameter_scopes).unwrap()
-        }
+        "design_parameter_scopes" => cadmpeg_f3d_native::native::parameter_scopes_to_json_value(
+            &native.design_parameter_scopes,
+        )
+        .unwrap(),
         "design_parameter_owners" => json::to_value(&native.design_parameter_owners).unwrap(),
         "design_construction_operand_groups" => {
             json::to_value(&native.design_construction_operand_groups).unwrap()
@@ -96,7 +99,7 @@ fn reject_mutation_of(config: Config, arena: &str, mutate: impl FnOnce(&mut serd
         .set_arena(&ctx, arena, values.as_array().unwrap())
         .unwrap();
     assert!(
-        crate::native::F3dNative::load_inner(
+        cadmpeg_f3d_native::native::F3dNative::load_inner(
             &cadmpeg_core::decode::test_support::service_decode_context(),
             &namespace
         )
@@ -218,8 +221,10 @@ fn pipe_wire_rejects_every_deleted_key_and_incomplete_current_fields() {
         let mut bad = wire.clone();
         bad[key] = cadmpeg_core::json!(0);
         assert!(
-            json::from_value::<crate::records::feature::path_features::DesignPipeConstruction>(bad)
-                .is_err(),
+            json::from_value::<
+                cadmpeg_f3d_native::records::feature::path_features::DesignPipeConstruction,
+            >(bad)
+            .is_err(),
             "deleted {key}"
         );
     }
@@ -233,8 +238,10 @@ fn pipe_wire_rejects_every_deleted_key_and_incomplete_current_fields() {
         let mut bad = wire.clone();
         bad.as_object_mut().unwrap().remove(key);
         assert!(
-            json::from_value::<crate::records::feature::path_features::DesignPipeConstruction>(bad)
-                .is_err(),
+            json::from_value::<
+                cadmpeg_f3d_native::records::feature::path_features::DesignPipeConstruction,
+            >(bad)
+            .is_err(),
             "missing {key}"
         );
     }
@@ -246,10 +253,10 @@ fn pipe_wire_rejects_every_deleted_key_and_incomplete_current_fields() {
     ] {
         let mut bad = wire.clone();
         bad["opaque_post_operation"] = bytes;
-        assert!(
-            json::from_value::<crate::records::feature::path_features::DesignPipeConstruction>(bad)
-                .is_err()
-        );
+        assert!(json::from_value::<
+            cadmpeg_f3d_native::records::feature::path_features::DesignPipeConstruction,
+        >(bad)
+        .is_err());
     }
 }
 
@@ -258,16 +265,23 @@ fn pipe_new_body_rejects_a_body_role_with_complete_generic_links() {
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let mut native = Fixture::new(Config::default()).decode(&ctx).unwrap();
     native.design_construction_operand_groups[0].operand_role =
-        crate::records::topology::construction::DesignConstructionOperandRole::Other(
-            crate::records::topology::extrude_selection::DesignOperandRole::BODIES_B,
+        cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandRole::Other(
+            cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole::BODIES_B,
         );
     for data in &mut native.design_types {
-        if data.type_guid.as_str() == crate::records::feature::path_features::pipe::BODY_GUID {
-            data.set_entities(crate::records::identity::ReferenceRun::unlocated(vec![410]));
-        }
-        if data.type_guid.as_str() == crate::records::feature::path_features::pipe::PERSISTENT_GUID
+        if data.type_guid.as_str()
+            == cadmpeg_f3d_native::records::feature::path_features::pipe::BODY_GUID
         {
-            data.set_entities(crate::records::identity::ReferenceRun::unlocated(Vec::new()));
+            data.set_entities(
+                cadmpeg_f3d_native::records::identity::ReferenceRun::unlocated(vec![410]),
+            );
+        }
+        if data.type_guid.as_str()
+            == cadmpeg_f3d_native::records::feature::path_features::pipe::PERSISTENT_GUID
+        {
+            data.set_entities(
+                cadmpeg_f3d_native::records::identity::ReferenceRun::unlocated(Vec::new()),
+            );
         }
     }
     native
@@ -279,7 +293,7 @@ fn pipe_new_body_rejects_a_body_role_with_complete_generic_links() {
     let mut namespace = cadmpeg_ir::NativeNamespace::default();
     native.store(&ctx, &mut namespace).unwrap();
     assert!(matches!(
-        crate::native::F3dNative::load_inner(
+        cadmpeg_f3d_native::native::F3dNative::load_inner(
             &cadmpeg_core::decode::test_support::service_decode_context(),
             &namespace
         ),
@@ -297,7 +311,7 @@ fn pipe_native_load_rejects_an_empty_new_body_path() {
     let mut namespace = cadmpeg_ir::NativeNamespace::default();
     native.store(&ctx, &mut namespace).unwrap();
     assert!(matches!(
-        crate::native::F3dNative::load_inner(
+        cadmpeg_f3d_native::native::F3dNative::load_inner(
             &cadmpeg_core::decode::test_support::service_decode_context(),
             &namespace
         ),

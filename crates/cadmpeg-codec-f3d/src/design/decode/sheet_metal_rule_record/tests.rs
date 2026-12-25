@@ -1,9 +1,9 @@
 use super::{read, RuleValues, ALLOWANCE_GUID};
 use crate::metastream::IndexedRecordOffsets;
-use crate::records::sheet_metal_settings::{DesignRuleReliefs, SETTINGS_GUID};
 use crate::test_support::lp_utf16;
 use crate::test_support::sheet_metal_rule::Rule;
 use cadmpeg_core::decode::View;
+use cadmpeg_f3d_native::records::sheet_metal_settings::{DesignRuleReliefs, SETTINGS_GUID};
 use cadmpeg_ir::scalar::FiniteReal;
 
 fn values(rule: Rule, allowance_version: u32) -> Option<RuleValues> {

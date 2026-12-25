@@ -65,7 +65,7 @@ fn unreadable_unrelated_members_preserve_geometry_source_image_and_named_loss() 
         assert_eq!(
             decoded
                 .source_fidelity()
-                .retained_record(crate::ids::FILE_SOURCE_IMAGE_ID)
+                .retained_record(cadmpeg_f3d_native::ids::FILE_SOURCE_IMAGE_ID)
                 .unwrap()
                 .data(),
             Some(changed.as_slice())
