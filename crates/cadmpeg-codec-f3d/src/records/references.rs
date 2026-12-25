@@ -43,6 +43,20 @@ pub(crate) struct PersistentReference {
     pub(crate) value: u64,
 }
 
+/// The class tag that selects the first type-table row.
+const FIRST_ROW_TAG: usize = 256;
+
+/// The type-table row that a three-digit class tag selects.
+pub(crate) fn tagged_row(tag: &str) -> Option<usize> {
+    tag.parse::<usize>().ok()?.checked_sub(FIRST_ROW_TAG)
+}
+
+/// The class tag that selects the type-table row `row`, where three digits
+/// hold it.
+pub(crate) fn row_tag(row: usize) -> Option<DesignClassTag> {
+    DesignClassTag::try_from(row.checked_add(FIRST_ROW_TAG)?.to_string()).ok()
+}
+
 /// A per-file dynamic class tag encoded as three ASCII digits.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "String")]
@@ -77,7 +91,7 @@ impl DesignClassTag {
     }
     /// Dynamic type ordinal: the three digits minus the 256 fixed-class base.
     pub(crate) fn dynamic_ordinal(&self) -> Option<usize> {
-        self.0.parse::<usize>().ok()?.checked_sub(256)
+        tagged_row(&self.0)
     }
     pub(crate) fn as_bytes(&self) -> &[u8] {
         self.0.as_bytes()
@@ -519,5 +533,3 @@ impl From<DesignMaterialAssignment> for DesignMaterialAssignmentWire {
 
 #[cfg(test)]
 mod tests;
-
-mod identity_rewrite;

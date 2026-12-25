@@ -123,6 +123,8 @@ pub(crate) enum SolidcraftLossCode {
     WriterMirrorPlaneBaked,
     /// A sketch keeps its stored plane, because the frame of the datum plane that it names is not the frame of the sketch, the writer did not write that datum plane, or the plane or face that it names only turns or moves it.
     WriterSketchPlaneBaked,
+    /// An offset plane keeps its place, and the component of its parent plane is not written.
+    WriterPlaneComponentOmitted,
     /// A suppressed occurrence, or an occurrence inside an omitted component, is left out.
     WriterSuppressedOccurrenceOmitted,
     /// A component that only suppressed occurrences reach is left out with its bodies and features.
@@ -183,6 +185,7 @@ impl SolidcraftLossCode {
         Self::WriterPositionHistoryBaked,
         Self::WriterMirrorPlaneBaked,
         Self::WriterSketchPlaneBaked,
+        Self::WriterPlaneComponentOmitted,
         Self::WriterSuppressedOccurrenceOmitted,
         Self::WriterSuppressedComponentOmitted,
         Self::WriterSuppressedOccurrenceFeatureOmitted,
@@ -240,6 +243,7 @@ impl SolidcraftLossCode {
             Self::WriterPositionHistoryBaked => "writer.position-history-baked",
             Self::WriterMirrorPlaneBaked => "writer.mirror-plane-baked",
             Self::WriterSketchPlaneBaked => "writer.sketch-plane-baked",
+            Self::WriterPlaneComponentOmitted => "writer.plane-component-omitted",
             Self::WriterSuppressedOccurrenceOmitted => "writer.suppressed-occurrence-omitted",
             Self::WriterSuppressedComponentOmitted => "writer.suppressed-component-omitted",
             Self::WriterSuppressedOccurrenceFeatureOmitted => {
@@ -298,6 +302,7 @@ impl SolidcraftLossCode {
             | Self::WriterPositionHistoryBaked
             | Self::WriterMirrorPlaneBaked
             | Self::WriterSketchPlaneBaked
+            | Self::WriterPlaneComponentOmitted
             | Self::WriterSuppressedOccurrenceOmitted
             | Self::WriterSuppressedComponentOmitted
             | Self::WriterSuppressedOccurrenceFeatureOmitted
@@ -329,7 +334,8 @@ impl SolidcraftLossCode {
             | Self::WriterProductMarkerOmitted
             | Self::WriterPositionHistoryBaked
             | Self::WriterMirrorPlaneBaked
-            | Self::WriterSketchPlaneBaked => LossTaxonomy::FeatureHistoryRetained,
+            | Self::WriterSketchPlaneBaked
+            | Self::WriterPlaneComponentOmitted => LossTaxonomy::FeatureHistoryRetained,
             Self::AssemblyJointUnresolved
             | Self::AssemblyJointCopyAssumed
             | Self::AssemblyJointLimitsUnread
@@ -461,6 +467,7 @@ mod tests {
                 "writer.position-history-baked",
                 "writer.mirror-plane-baked",
                 "writer.sketch-plane-baked",
+                "writer.plane-component-omitted",
                 "writer.suppressed-occurrence-omitted",
                 "writer.suppressed-component-omitted",
                 "writer.suppressed-occurrence-feature-omitted",

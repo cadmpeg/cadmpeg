@@ -246,16 +246,17 @@ pub(crate) fn first_by_scope(joints: &[ScopeJoint]) -> BTreeMap<&str, &ScopeJoin
     first
 }
 
-rewrite_native_record!(ScopeJoint, []; {id, scope, form, connectors, sense, refused});
-rewrite_native_enum!(JointForm, []; {
+rewrite_record!(ScopeJoint; {id, scope, form, connectors, sense, refused});
+rewrite_enum!(JointForm; {
     Motion(motion),
     Gears {ratio, joints},
     RackPinion {ratio, joints},
 });
-rewrite_native_scalar!(ScopeMotion);
-rewrite_native_record!(Connector, []; {operand, frame, member_root, origin});
-rewrite_native_record!(Operand, []; {container, object, subelements});
-rewrite_native_enum!(OperandContainer, []; {
+rewrite_scalar!(ScopeMotion);
+rewrite_scalar!(DesignJointFrameSense);
+rewrite_record!(Connector; {operand, frame, member_root, origin});
+rewrite_record!(Operand; {container, object, subelements});
+rewrite_enum!(OperandContainer; {
     Root,
     Occurrence {occurrence, occurrence_path},
     External {document},
