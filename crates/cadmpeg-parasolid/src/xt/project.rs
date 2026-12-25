@@ -1323,10 +1323,7 @@ pub(crate) fn emit_topology(
         if synthesized_start {
             vertex_needs.insert(start.clone(), (NodeKind::Edge, node.xmt()));
         }
-        let end_fin = fin_fields
-            .other
-            .filter(|target| u32::from(*target) > 1)
-            .or(fin_fields.backward);
+        let end_fin = fin_fields.opening_fin();
         let Some(end_fields) = end_fin
             .map(u32::from)
             .and_then(|xmt| graph.fin_fields_of(xmt))
@@ -1365,21 +1362,13 @@ pub(crate) fn emit_topology(
             )?;
             continue;
         };
-        // FIN.vertex closes its FIN: `start` is where EDGE.fin ends and `end`
-        // is where it begins. The IR edge runs along its curve.
-        let curve_forward = fields
+        let sense = fields
             .curve
             .filter(|target| u32::from(*target) > 1)
             .map(u32::from)
-            .and_then(|target| curve_sense(graph, reversed_curves, target))
-            != Some(cadmpeg_ir::topology::Sense::Reversed);
-        let (mut start, mut end) =
-            if (fin_fields.sense == cadmpeg_ir::topology::Sense::Forward) == curve_forward {
-                (end, start)
-            } else {
-                (start, end)
-            };
-        let mut against_source = !curve_forward;
+            .and_then(|target| curve_sense(graph, reversed_curves, target));
+        let [mut start, mut end] = ends_along_curve(fin_fields.sense, sense, start, end);
+        let mut against_source = sense == Some(cadmpeg_ir::topology::Sense::Reversed);
         let id: EdgeId = scope.id_from_display_kind(
             host.profiles.identity.kind(XtIdentityKind::Edge),
             node.xmt(),
