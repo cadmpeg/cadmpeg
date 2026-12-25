@@ -799,14 +799,19 @@ impl DimensionScope<'_, '_> {
     }
 
     /// The feature that made the body holding the vertex or edge `id`, where the stored states
-    /// show it.
+    /// show it: one feature made each body that can hold it.
     fn maker(&self, id: &str) -> Option<FeatureId> {
-        let body = self.state().ok()?.owner(id)?;
-        let native = self
-            .inputs
-            .producer(self.ordinal, body, topology::OperandKind::Body)
-            .ok()?;
-        FeatureId::mint(super::id("feature", &native)).ok()
+        let maker = |body: &String| {
+            self.inputs
+                .producer(self.ordinal, body, topology::OperandKind::Body)
+                .ok()
+        };
+        let (first, rest) = self.state().ok()?.holders(id).split_first()?;
+        let native = maker(first)?;
+        rest.iter()
+            .all(|body| maker(body).as_ref() == Some(&native))
+            .then(|| FeatureId::mint(super::id("feature", &native)).ok())
+            .flatten()
     }
 }
 

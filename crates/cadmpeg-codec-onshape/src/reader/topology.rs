@@ -432,9 +432,7 @@ impl<'a> Inputs<'a> {
                     &mut self.sampling_report.borrow_mut(),
                 )?;
                 // The snapshot does not state the body of a vertex or an edge.
-                if state.input.bodies.len() > 1 {
-                    state.owners.clear();
-                }
+                state.owners.clear();
                 return Ok(state);
             }
             return Err(format!(
@@ -1586,9 +1584,16 @@ impl State {
         Ok(())
     }
 
-    /// The body that holds the vertex or edge `id`, where the state gives it.
-    pub(in crate::reader) fn owner(&self, id: &str) -> Option<&str> {
-        self.owners.get(id).map(String::as_str)
+    /// The bodies that can hold the vertex or edge `id`: the one that the state
+    /// gives, or else every body.
+    pub(in crate::reader) fn holders(&self, id: &str) -> &[String] {
+        match self.owners.get(id) {
+            Some(body) => std::slice::from_ref(body),
+            None if self.vertices.contains_key(id) || self.edges.contains_key(id) => {
+                &self.input.bodies
+            }
+            None => &[],
+        }
     }
 
     /// The point of the vertex `id`, in millimetres.
