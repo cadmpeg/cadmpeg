@@ -54,7 +54,7 @@ mod tests {
 
     #[test]
     fn an_entity_has_one_row_where_its_rows_name_one_body() {
-        let stream = "Design/BulkStream.dat";
+        let stream = "f3d:Design/BulkStream.dat";
         let first = component_body(20, "f3d:model:body#1", 3);
         let mut other = first.clone();
         other.asm_body_key += 1;
@@ -63,7 +63,7 @@ mod tests {
         let rows = BodyRows::new(&rows);
         assert_eq!(rows.row(stream, 20), Some(&first));
         assert!(!rows.is_ambiguous(stream, 20));
-        assert_eq!(rows.row("Other/BulkStream.dat", 20), None);
+        assert_eq!(rows.row("f3d:Other/BulkStream.dat", 20), None);
         assert_eq!(rows.row(stream, 21), None);
         assert!(!rows.is_ambiguous(stream, 21));
 
