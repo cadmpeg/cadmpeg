@@ -538,7 +538,8 @@ fn bind_detached_spatial_relation_objects(
             .iter()
             .filter(|(name, _)| is_dimension_name(name.as_str()))
         {
-            let Some(value) = crate::history::literals::parse_dimension_length_mm(value) else {
+            let Some(value) = crate::history::literals::parse_dimension_display_length(value)
+            else {
                 continue 'owner;
             };
             dimensions.push((name.as_str(), value));

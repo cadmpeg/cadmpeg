@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::codec::write::without_faces_and_bodies;
+use cadmpeg_ir::codec::write::{without_faces_and_bodies, NamedOutside};
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::topology::body_reach::{BodyIndex, UsedRecord};
@@ -96,6 +96,8 @@ pub(super) fn synthesize_dropping(
     let mut document = Cow::Borrowed(ir);
     let mut dropped = Vec::new();
     let mut split_bodies = BTreeMap::new();
+    // Each turn changes only the geometry of `document`.
+    let mut outside = None;
     loop {
         if let Some((unjoined, mut notes, mut sources)) =
             super::unjoined::unjoined_open_shells(&document, version)
@@ -124,13 +126,13 @@ pub(super) fn synthesize_dropping(
             document = Cow::Owned(smaller);
             continue;
         }
-        let mut smaller = culprits.dropped_from(&document)?;
+        let mut smaller = culprits.dropped_from(&document, &mut outside)?;
         // The trimmed surfaces of a document without B-rep topology pass other
         // checks, so no face that is checked there goes with the others here.
         while further > 0 && !super::has_brep_topology(&smaller) {
             further /= 2;
             (culprits, notes) = Culprits::of(&document, &unwritten, further);
-            smaller = culprits.dropped_from(&document)?;
+            smaller = culprits.dropped_from(&document, &mut outside)?;
         }
         if smaller.geometry.faces.len() == document.geometry.faces.len()
             && smaller.geometry.bodies.len() == document.geometry.bodies.len()
@@ -274,11 +276,16 @@ impl Culprits {
     }
 
     /// `ir` without these faces and bodies.
-    fn dropped_from(&self, ir: &CadIr) -> Result<CadIr, CodecError> {
+    fn dropped_from(
+        &self,
+        ir: &CadIr,
+        outside: &mut Option<NamedOutside>,
+    ) -> Result<CadIr, CodecError> {
         without_faces_and_bodies(
             ir,
             &self.faces.iter().map(String::as_str).collect(),
             &self.bodies.iter().map(String::as_str).collect(),
+            outside,
         )
     }
 

@@ -82,7 +82,7 @@ use cadmpeg_parasolid::xt::emitted::replay_solves::ReplaySolves;
 
 pub(crate) use equations::{managers as equation_managers, Managers as EquationManagers};
 pub(crate) use names::{faces_of, Persistent};
-pub(crate) use parameters::{bare_display_number, display_body, displayed_length, DisplayedLength};
+pub(crate) use parameters::{displayed_length, DisplayedLength};
 pub(crate) use units::{length_places, length_unit};
 
 /// What the decoder reads of a part's operations from more than their

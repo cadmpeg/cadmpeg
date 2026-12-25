@@ -29,7 +29,8 @@ use super::Reader;
 use crate::classification::{classify, FeatureClass};
 use crate::design_v11::sketch::{model_point, off_plane};
 use crate::history::literals::{
-    parse_length_mm, parse_point3_mm, parse_vector3, strip_diameter_modifier, valid_direction,
+    parse_point3_mm, parse_positive_length_mm, parse_vector3, strip_diameter_modifier,
+    valid_direction, DimensionText, DisplayNumber,
 };
 use crate::records;
 use crate::resolved_features::hole_profile::{
@@ -414,16 +415,12 @@ pub(super) fn hole_profile<'a>(
         match held {
             Some((kind, Some(value))) if *kind == LENGTH => PositiveLength::new(*value),
             Some((kind, _)) if *kind != LENGTH && !matches!(kind, ValueKind::Native(_)) => None,
-            _ => crate::history::literals::parse_length_mm(
-                strip_diameter_modifier(text).unwrap_or(text),
-            )
-            .and_then(|value| PositiveLength::try_from(value).ok())
-            .or_else(|| {
+            _ => parse_positive_length_mm(DimensionText::of(text).number).or_else(|| {
                 let (factor, quantity) = context.entries.length_unit?.canonical();
                 if quantity != cadmpeg_ir::design::units::Quantity::LENGTH {
                     return None;
                 }
-                PositiveLength::new(super::super::parameters::bare_display_number(text)? * factor)
+                PositiveLength::new(DisplayNumber::of(text)?.number * factor)
             }),
         }
     };
@@ -1228,10 +1225,7 @@ fn other_length(
             _ => {}
         }
     }
-    let text = strip_diameter_modifier(text).unwrap_or(text);
-    if let Some(value) =
-        parse_length_mm(text).and_then(|value| PositiveLength::try_from(value).ok())
-    {
+    if let Some(value) = parse_positive_length_mm(DimensionText::of(text).number) {
         return Some(Dimension::Literal(value));
     }
     let factor = match reader.context.entries.length_unit {
@@ -1241,7 +1235,7 @@ fn other_length(
         }
         None => 1.0,
     };
-    let number = super::super::parameters::bare_display_number(text)?;
+    let number = DisplayNumber::of(text)?.number;
     PositiveLength::new(number * factor).map(Dimension::Literal)
 }
 

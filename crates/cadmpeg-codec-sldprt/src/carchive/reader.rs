@@ -1098,6 +1098,9 @@ pub(crate) struct Reader<'b> {
     pub(crate) extensions: Vec<WalkedExtension>,
     /// The curves of the contacts of fill surfaces, in stream order.
     pub(crate) curve_contacts: Vec<WalkedCurveContact>,
+    /// The name of each solid loft read and the word that states whether it merges its result, in
+    /// stream order.
+    pub(crate) loft_merges: Vec<(String, u32)>,
     /// The body mirrors whose plane names one entity, in stream order.
     pub(crate) mirrors: Vec<WalkedMirror>,
     /// Where the closing word of each `moCombineBodies_c` object read stands, and that word, in
@@ -1336,6 +1339,7 @@ pub(crate) struct Snapshot {
     feature_numbers: LayeredMap<usize, u32>,
     extensions: usize,
     curve_contacts: usize,
+    loft_merges: usize,
     mirrors: usize,
     combine_words: usize,
     hop_reads: usize,
@@ -1434,6 +1438,7 @@ impl<'b> Reader<'b> {
             feature_numbers: LayeredMap::default(),
             extensions: Vec::new(),
             curve_contacts: Vec::new(),
+            loft_merges: Vec::new(),
             mirrors: Vec::new(),
             combine_words: Vec::new(),
             hop_reads: Vec::new(),
@@ -1579,6 +1584,7 @@ impl<'b> Reader<'b> {
             feature_numbers: self.feature_numbers.clone(),
             extensions: self.extensions.len(),
             curve_contacts: self.curve_contacts.len(),
+            loft_merges: self.loft_merges.len(),
             mirrors: self.mirrors.len(),
             combine_words: self.combine_words.len(),
             hop_reads: self.hop_reads.len(),
@@ -1664,6 +1670,7 @@ impl<'b> Reader<'b> {
         self.feature_numbers = snapshot.feature_numbers;
         self.extensions.truncate(snapshot.extensions);
         self.curve_contacts.truncate(snapshot.curve_contacts);
+        self.loft_merges.truncate(snapshot.loft_merges);
         self.mirrors.truncate(snapshot.mirrors);
         self.combine_words.truncate(snapshot.combine_words);
         self.hop_reads.truncate(snapshot.hop_reads);

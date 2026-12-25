@@ -468,7 +468,9 @@ fn a_dimension_transfers_with_its_stored_value() {
         Some(4.0),
     );
     let SketchRelation::Distance {
-        along: None, value, ..
+        along: Some(DistanceAxis::Aligned),
+        value,
+        ..
     } = stated(&distance)
     else {
         panic!("a distance");
@@ -489,11 +491,6 @@ fn a_dimension_transfers_with_its_stored_value() {
         panic!("a distance along the horizontal axis");
     };
     literal(value, 3.0);
-    let length = decode_constraint(vec![line([0.0, 0.0], [1.0, 0.0], 7.0)], 37, &[A], Some(7.0));
-    let SketchRelation::Length { value, .. } = stated(&length) else {
-        panic!("a length");
-    };
-    literal(value, 7.0);
     let radius = decode_constraint(vec![circle(0.0, 0.0, 2.5)], 44, &[A], Some(2.5));
     let SketchRelation::Radial { value, .. } = stated(&radius) else {
         panic!("a radius");
@@ -517,6 +514,34 @@ fn a_dimension_transfers_with_its_stored_value() {
     native(&decode_constraint(
         vec![circle(0.0, 0.0, 2.5)],
         44,
+        &[A],
+        None,
+    ));
+}
+
+#[test]
+fn a_line_length_is_the_distance_of_the_ends_of_the_line() {
+    let result = decode_constraint(vec![line([1.0, 0.0], [0.0, 1.0], 7.0)], 37, &[A], Some(7.0));
+    let SketchRelation::Distance {
+        a,
+        b,
+        along: Some(DistanceAxis::Aligned),
+        doubled: None,
+        value: Dimension::Literal(value),
+    } = stated(&result)
+    else {
+        panic!("a distance");
+    };
+    assert_eq!(value.get(), 7.0);
+    let ends = [a, b].map(|end| match curve(&result, end) {
+        PlanarCurve::Point(at) => at.get(),
+        other => panic!("a point, not {other:?}"),
+    });
+    let [start, end] = ends;
+    assert_eq!((end.u - start.u).hypot(end.v - start.v), 7.0);
+    native(&decode_constraint(
+        vec![line([1.0, 0.0], [0.0, 1.0], 7.0)],
+        37,
         &[A],
         None,
     ));

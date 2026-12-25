@@ -61,6 +61,8 @@ mod loss;
 pub mod lowering;
 mod native;
 #[doc(hidden)]
+pub mod parameter_line;
+#[doc(hidden)]
 pub mod parameter_table;
 pub use loss::{
     definition_placed, dependency_cycle_broken, edit_dropped, edit_dropped_note, edit_unverified,
@@ -71,7 +73,9 @@ pub use loss::{
 };
 mod partial;
 #[doc(hidden)]
-pub use partial::{leave_out, without_faces_and_bodies, without_partial_topology, LeftOut};
+pub use partial::{
+    leave_out, without_faces_and_bodies, without_partial_topology, LeftOut, NamedOutside,
+};
 #[doc(hidden)]
 pub mod point_uses;
 #[doc(hidden)]
@@ -762,32 +766,39 @@ fn plan_encode_set<E: EncoderBackend>(
     let mut unwritten = Vec::new();
     let mut root_annotations = PlanAnnotations::None;
     let mut unreported = Vec::new();
+    let mut outside = None;
     for (position, output) in outputs.into_iter().enumerate() {
         let definition = output.definition.as_ref();
-        let planned_output =
-            encode_set::output_document(ctx, input.ir, definition, root.as_ref(), &names)
-                .map_err(EncodeError::from_backend)
-                .and_then(|(document, released)| {
-                    let fidelity = if definition == root.as_ref() {
-                        input.fidelity
-                    } else {
-                        None
-                    };
-                    let planned = plan_output(
-                        encoder,
-                        ctx,
-                        EncodeInput {
-                            ir: &document,
-                            fidelity,
-                            spool: None,
-                            rendering: None,
-                            unedited: false,
-                            ..input
-                        },
-                    )?;
-                    holdings.add(position, &document, released);
-                    Ok(planned)
-                });
+        let planned_output = encode_set::output_document(
+            ctx,
+            input.ir,
+            definition,
+            root.as_ref(),
+            &names,
+            &mut outside,
+        )
+        .map_err(EncodeError::from_backend)
+        .and_then(|(document, released)| {
+            let fidelity = if definition == root.as_ref() {
+                input.fidelity
+            } else {
+                None
+            };
+            let planned = plan_output(
+                encoder,
+                ctx,
+                EncodeInput {
+                    ir: &document,
+                    fidelity,
+                    spool: None,
+                    rendering: None,
+                    unedited: false,
+                    ..input
+                },
+            )?;
+            holdings.add(position, &document, released);
+            Ok(planned)
+        });
         let (mut report, coverage, payload, annotations) = match planned_output {
             Ok(planned_output) => planned_output,
             Err(EncodeError::ResourceLimit(limit)) => {
