@@ -204,6 +204,7 @@ use crate::object_graph::{
     self, AliasGroupMembership, AliasLead, HeadToken, ListItem, ObjectPayload, PayloadField,
     PayloadSubtype,
 };
+use crate::relation_signature::{Clause, RelationSignature};
 use crate::storage_property::{self, CatiaStoragePropertyMember};
 use crate::value_block;
 use crate::wire::records::{ConsolidatedFrameFlag, ConsolidatedFrameWidth, ConsolidatedRecord};
@@ -4156,38 +4157,23 @@ fn relation_expression(
 }
 
 fn relation_type_signature(source: &str) -> Option<CatiaRelationTypeSignature> {
-    let source = source.strip_suffix('\n').unwrap_or(source);
-    let (clauses, result_type) = source.rsplit_once(") : ")?;
-    let clauses = clauses.strip_prefix('(')?;
-    if result_type.is_empty() || result_type.trim() != result_type {
-        return None;
-    }
-    let mut signature = CatiaRelationTypeSignature {
-        inputs: Vec::new(),
-        outputs: Vec::new(),
-        result_type: result_type.to_string(),
+    let signature = RelationSignature::parse(source).filter(|signature| signature.exact)?;
+    let stated = |clauses: Vec<Clause<'_>>| {
+        clauses
+            .into_iter()
+            .map(|clause| {
+                relation_parameter_symbol(clause.parameter).then(|| CatiaRelationTypeInput {
+                    parameter: clause.parameter.to_owned(),
+                    input_type: clause.value_type.to_owned(),
+                })
+            })
+            .collect::<Option<Vec<_>>>()
     };
-    let mut parameters = HashSet::new();
-    for clause in clauses.split(',').filter(|_| !clauses.is_empty()) {
-        let (parameter, role) = clause.split_once(':')?;
-        let (parameter, role) = (parameter.trim(), role.trim());
-        let (stated, value_type) = match role.strip_prefix("#In") {
-            Some(value_type) => (&mut signature.inputs, value_type),
-            None => (&mut signature.outputs, role.strip_prefix("#Out")?),
-        };
-        let value_type = value_type.trim();
-        if !relation_parameter_symbol(parameter)
-            || value_type.is_empty()
-            || !parameters.insert(parameter)
-        {
-            return None;
-        }
-        stated.push(CatiaRelationTypeInput {
-            parameter: parameter.to_string(),
-            input_type: value_type.to_string(),
-        });
-    }
-    Some(signature)
+    Some(CatiaRelationTypeSignature {
+        inputs: stated(signature.inputs)?,
+        outputs: stated(signature.outputs)?,
+        result_type: signature.result_type.to_owned(),
+    })
 }
 
 fn relation_parameter_symbol(parameter: &str) -> bool {
@@ -5508,23 +5494,43 @@ fn legacy_field(entity_id: u32, field: &design_records::Field<'_>) -> CatiaLegac
 /// its `param` text.
 fn legacy_relation(record: &DesignRecord<'_>) -> Option<CatiaLegacyRelation> {
     let type_signature = record.text("param")?;
-    let (inputs, output, result_type) =
-        legacy_entity::parse_relation_signature(type_signature)?.into_parts();
-    let parameter =
-        |parameter: legacy_entity::LegacyRelationParameter| CatiaLegacyRelationParameter {
-            parameter: parameter.parameter,
-            value_type: parameter.value_type,
-        };
+    let (inputs, output, result_type) = legacy_relation_roles(type_signature)?;
     Some(CatiaLegacyRelation {
         entity_id: record.entity_id,
         expression_offset: u64_from_index(record.field("body")?.offset),
         expression: record.text("body")?.to_owned(),
         signature_offset: u64_from_index(record.field("param")?.offset),
         type_signature: type_signature.to_owned(),
-        inputs: inputs.into_iter().map(parameter).collect(),
-        output: output.map(parameter),
+        inputs,
+        output,
         result_type,
     })
+}
+
+/// The inputs, the output and the result type of a legacy relation. It has one
+/// output if and only if its result is `VoidType`.
+fn legacy_relation_roles(
+    source: &str,
+) -> Option<(
+    Vec<CatiaLegacyRelationParameter>,
+    Option<CatiaLegacyRelationParameter>,
+    String,
+)> {
+    let signature = RelationSignature::parse(source)?;
+    let stated = |clause: Clause<'_>| CatiaLegacyRelationParameter {
+        parameter: clause.parameter.to_owned(),
+        value_type: clause.value_type.to_owned(),
+    };
+    let output = match (signature.result_type, signature.outputs.as_slice()) {
+        ("VoidType", [output]) => Some(stated(*output)),
+        ("VoidType", _) | (_, [_, ..]) => return None,
+        (_, []) => None,
+    };
+    Some((
+        signature.inputs.into_iter().map(stated).collect(),
+        output,
+        signature.result_type.to_owned(),
+    ))
 }
 
 fn legacy_typed_values(run: usize, record: &DesignRecord<'_>) -> Vec<CatiaLegacyTypedValue> {

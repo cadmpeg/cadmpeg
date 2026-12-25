@@ -4,7 +4,7 @@ use crate::entity_table;
 use crate::legacy_entity;
 use crate::native::entity_record::CatiaEntityRecord;
 use crate::native::{
-    CatiaLegacyEntityRun, CatiaLegacyField, CatiaLegacyRelation, CatiaLegacyRelationParameter,
+    legacy_relation_roles, CatiaLegacyEntityRun, CatiaLegacyField, CatiaLegacyRelation,
     CatiaLegacySchemaIdentifier, CatiaLegacySchemaProgram, CatiaLegacyTypedValue, CatiaLegacyValue,
 };
 
@@ -95,27 +95,17 @@ fn valid_legacy_typed_value(
 }
 
 fn valid_legacy_relation(run: &CatiaLegacyEntityRun, relation: &CatiaLegacyRelation) -> bool {
-    let Some(parsed) = legacy_entity::parse_relation_signature(&relation.type_signature) else {
+    let Some((inputs, output, result_type)) = legacy_relation_roles(&relation.type_signature)
+    else {
         return false;
-    };
-    let (inputs, output, result_type) = parsed.into_parts();
-    let pair = |parameter: legacy_entity::LegacyRelationParameter| {
-        (parameter.parameter, parameter.value_type)
-    };
-    let stored = |parameter: &CatiaLegacyRelationParameter| {
-        (parameter.parameter.clone(), parameter.value_type.clone())
     };
     field_text(run, relation.entity_id, "body")
         == Some((relation.expression_offset, relation.expression.as_str()))
         && field_text(run, relation.entity_id, "param")
             == Some((relation.signature_offset, relation.type_signature.as_str()))
         && relation.result_type == result_type
-        && relation
-            .inputs
-            .iter()
-            .map(stored)
-            .eq(inputs.into_iter().map(pair))
-        && relation.output.as_ref().map(stored) == output.map(pair)
+        && relation.inputs == inputs
+        && relation.output == output
 }
 
 pub(super) fn validate_legacy_entity_runs(
