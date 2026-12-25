@@ -138,9 +138,15 @@ fn curve_contains_points_impl(
                 }
                 let x = dot(relative, x_axis) / radii[0];
                 let y = dot(relative, y_axis) / radii[1];
-                dot(relative, normal).abs() <= tolerance * scale
-                    && x.mul_add(x, y * y).is_finite()
-                    && (x.mul_add(x, y * y) - 1.0).abs() <= tolerance
+                let radial_ok = if position_relative {
+                    let norm = x.hypot(y);
+                    let major = radii[0].max(radii[1]);
+                    norm.is_finite() && ((norm - 1.0).abs() * major) <= tolerance * scale
+                } else {
+                    x.mul_add(x, y * y).is_finite()
+                        && (x.mul_add(x, y * y) - 1.0).abs() <= tolerance
+                };
+                dot(relative, normal).abs() <= tolerance * scale && radial_ok
             })
         }
         CurveGeometry::Solved(SolvedCurveGeometry::Parabola(_)) => points
@@ -290,5 +296,31 @@ mod tests {
                 [[1e8, 0., 0.], [1e8 + 1., 0., 0.]]
             ));
         }
+    }
+
+    #[test]
+    fn stored_sample_circle_check_uses_linear_scale_relative_radial_tolerance() {
+        let circle = CurveGeometry::Solved(SolvedCurveGeometry::Circle(
+            cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
+                Point3::new(100.0, 0.0, 0.0),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+                5.0,
+            )
+            .expect("circle fixture"),
+        ));
+        let within_linear_scale = [105.000_5, 0.0, 0.0];
+        let outside_linear_scale = [105.005, 0.0, 0.0];
+        assert!(super::curve_contains_stored_sample(
+            &circle,
+            [within_linear_scale; 2],
+            1.0e-5
+        ));
+        assert!(!super::curve_contains_stored_sample(
+            &circle,
+            [outside_linear_scale; 2],
+            1.0e-5
+        ));
+        assert!(!curve_contains_points(&circle, [within_linear_scale; 2]));
     }
 }

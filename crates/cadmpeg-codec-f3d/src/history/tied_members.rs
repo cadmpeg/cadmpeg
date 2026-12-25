@@ -18,11 +18,13 @@ use crate::design::edge_resolve::group_edges::{
 use crate::design::edge_resolve::{
     first_side_pair_note, first_side_shared_edges, resolved_edge_operand,
 };
-use crate::history_records::fast_map::{FastMap, FastSet};
-use crate::history_records::keyed_rows::unique_rows;
-use crate::history_records::{AsmHistoricalTopology, AsmHistoricalTransition};
-use crate::ids::native_stream;
-use crate::records::topology::edge_identity::{DesignEdgeIdentityOperand, DesignEdgeOperand};
+use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
+use cadmpeg_f3d_native::history_records::keyed_rows::unique_rows;
+use cadmpeg_f3d_native::history_records::{AsmHistoricalTopology, AsmHistoricalTransition};
+use cadmpeg_f3d_native::ids::native_stream;
+use cadmpeg_f3d_native::records::topology::edge_identity::{
+    DesignEdgeIdentityOperand, DesignEdgeOperand,
+};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 use std::collections::{BTreeSet, HashMap};
