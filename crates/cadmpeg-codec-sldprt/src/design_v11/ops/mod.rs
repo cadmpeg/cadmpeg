@@ -108,6 +108,8 @@ pub(super) struct Out {
     extension_methods: Vec<FeatureId>,
     /// The fillets of two distances, whose sides the order gives.
     fillet_distances: Vec<FeatureId>,
+    /// The helices whose axis and start follow from their words.
+    helix_frames: Vec<FeatureId>,
 }
 
 impl Out {
@@ -273,6 +275,16 @@ impl Out {
                 "{feature}: the copies in the stored solid do not stand about the axis that the \
                  objects of the circular pattern state; the axis keeps its reference, and the \
                  stored point and direction stay native options"
+            )));
+        }
+        if !self.helix_frames.is_empty() {
+            let features = self.helix_frames.iter();
+            notes.push(SldprtLossCode::DesignHelixFrameAssumed.note(format!(
+                "{} helices have no curve in the solid: {}. Their turn words and their circle \
+                 give the axis, the radius and the hand. Assumed: the start angle turns from the \
+                 x axis of the sketch about its normal.",
+                self.helix_frames.len(),
+                NamedCount::of(features),
             )));
         }
         if !self.extension_methods.is_empty() {
