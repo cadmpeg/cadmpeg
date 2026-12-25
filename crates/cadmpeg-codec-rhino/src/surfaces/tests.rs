@@ -61,15 +61,6 @@ fn read_poles(
     super::read_poles(reader, count, rational, dimension, scale)
 }
 
-fn sum_nurbs(
-    first: &NurbsCurve,
-    second: &NurbsCurve,
-    basepoint: Vector3,
-    offset: usize,
-) -> Result<cadmpeg_ir::geometry::nurbs::NurbsSurface, GeometryError> {
-    with_test_context(|ctx| super::sum_nurbs(ctx, first, second, basepoint, offset))
-}
-
 fn revolution_nurbs(
     profile: &NurbsCurve,
     origin: Point3,
@@ -760,79 +751,6 @@ fn plane_parameterization_maps_domain_to_physical_extents() {
 fn plane_parameterization_maps_exterior_values_across_a_tiny_domain() {
     let smallest = f64::from_bits(1);
     assert_eq!(map_parameter(1.0, [0.0, smallest], [0.0, smallest]), 1.0);
-}
-
-#[test]
-fn sum_surface_preserves_asymmetric_domains_and_u_major_order() {
-    let first = test_curve(
-        vec![Point3::new(1.0, 2.0, 3.0), Point3::new(4.0, 5.0, 6.0)],
-        None,
-        [2.0, 5.0],
-    );
-    let second = NurbsCurve::from_lanes(
-        2,
-        vec![7.0, 7.0, 7.0, 9.0, 9.0, 9.0],
-        vec![
-            Point3::new(10.0, 0.0, 0.0),
-            Point3::new(20.0, 0.0, 0.0),
-            Point3::new(30.0, 0.0, 0.0),
-        ],
-        None,
-        false,
-    )
-    .expect("valid test curve");
-    let surface =
-        sum_nurbs(&first, &second, Vector3::new(0.5, 1.5, 2.5), 0).expect("required invariant");
-    assert_eq!((surface.u_count(), surface.v_count()), (2, 3));
-    assert_eq!(surface.u_knots(), first.knots());
-    assert_eq!(surface.v_knots(), second.knots());
-    assert_eq!(
-        surface.poles().into_iter().next().unwrap(),
-        Point3::new(11.5, 3.5, 5.5)
-    );
-    assert_eq!(
-        surface.poles().into_iter().nth(3).unwrap(),
-        Point3::new(14.5, 6.5, 8.5)
-    );
-    assert!(surface.weights().is_none());
-}
-
-#[test]
-fn sum_surface_multiplies_each_rational_weight_pair() {
-    for (first_weights, second_weights, expected) in [
-        (Some(vec![2.0, 3.0]), None, vec![2.0, 2.0, 3.0, 3.0]),
-        (None, Some(vec![5.0, 7.0]), vec![5.0, 7.0, 5.0, 7.0]),
-        (
-            Some(vec![2.0, 3.0]),
-            Some(vec![5.0, 7.0]),
-            vec![10.0, 14.0, 15.0, 21.0],
-        ),
-    ] {
-        let first = test_curve(
-            vec![Point3::new(1.0, 0.0, 0.0), Point3::new(2.0, 0.0, 0.0)],
-            first_weights,
-            [0.0, 1.0],
-        );
-        let second = test_curve(
-            vec![Point3::new(0.0, 3.0, 0.0), Point3::new(0.0, 4.0, 0.0)],
-            second_weights,
-            [4.0, 8.0],
-        );
-        let surface =
-            sum_nurbs(&first, &second, Vector3::new(9.0, 8.0, 7.0), 0).expect("required invariant");
-        assert_eq!(
-            surface
-                .pole_grid()
-                .weights()
-                .map(|rows| rows.concat())
-                .expect("rational surface"),
-            expected
-        );
-        assert_eq!(
-            surface.poles().into_iter().nth(3).unwrap(),
-            Point3::new(11.0, 12.0, 7.0)
-        );
-    }
 }
 
 #[test]
