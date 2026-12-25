@@ -1181,24 +1181,19 @@ pub(super) fn bind_historical_face_operand_candidates<'a>(
     let mut reading = RecipeReading::Unique;
     if reads_index {
         let recipe_index = face_recipes.get(topology, super::face_recipe::FaceRecipeIndex::new);
-        recipe_face = recipe_index.resolve(operand);
-        if recipe_face.is_none() {
-            match recipe_index.resolve_boundary_program(
-                operand,
-                &cadmpeg_core::decode::WorkBudget::new(
-                    super::face_recipe::MAX_FACE_RECIPE_MATCH_WORK,
-                ),
-            ) {
-                Ok(face) => recipe_face = face,
-                Err(cadmpeg_core::decode::BudgetExhausted) => {
-                    withdrawals.losses.push(
-                        crate::loss::F3dLossCode::FaceRecipeMatchWorkExceeded.note(format!(
-                            "Operand {} exhausted MAX_FACE_RECIPE_MATCH_WORK ({}) while assigning counted face nodes to boundary edges; its source recipe is retained.",
-                            operand.id,
-                            super::face_recipe::MAX_FACE_RECIPE_MATCH_WORK
-                        )),
-                    );
-                }
+        match recipe_index.resolve_complete(
+            operand,
+            &cadmpeg_core::decode::WorkBudget::new(super::face_recipe::MAX_FACE_RECIPE_MATCH_WORK),
+        ) {
+            Ok(face) => recipe_face = face,
+            Err(cadmpeg_core::decode::BudgetExhausted) => {
+                withdrawals.losses.push(
+                    crate::loss::F3dLossCode::FaceRecipeMatchWorkExceeded.note(format!(
+                        "Operand {} exhausted MAX_FACE_RECIPE_MATCH_WORK ({}) while assigning counted face nodes to boundary edges; its source recipe is retained.",
+                        operand.id,
+                        super::face_recipe::MAX_FACE_RECIPE_MATCH_WORK
+                    )),
+                );
             }
         }
         if recipe_face.is_none()

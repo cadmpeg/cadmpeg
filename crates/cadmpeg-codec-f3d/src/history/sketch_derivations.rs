@@ -8,7 +8,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
 use cadmpeg_core::container::ContainerRole;
-use cadmpeg_core::decode::{unique_index, BudgetExhausted, DecodeContext, View, WorkBudget};
+use cadmpeg_core::decode::{unique_index, DecodeContext, View, WorkBudget};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::ids::{EdgeId, FaceId};
 use cadmpeg_ir::math::Point3;
@@ -41,6 +41,7 @@ use crate::design::decode::operands::recipe_operands::{
 use crate::design::decode::operands::recipe_structure::{
     edge_recipe_structure_within, RECIPE_SIDE_SEARCH_WORK,
 };
+use crate::design::edge_resolve::shared_edge::common_edges;
 use crate::design::sketch_project::{placement_frame, planar_curve};
 use crate::history_records::states::unique_history_state;
 use crate::history_records::{AsmHistoricalTopology, AsmHistory, FamilySlots};
@@ -193,19 +194,26 @@ pub(crate) fn resolve_sketch_derivation_sources(
         recipes: &[ConstructionRecipe],
         caches: &mut SketchDerivationCaches<'a>,
     ) -> EvalOutcome {
-        let hit = |(entity_kind, slot)| SourceHit {
+        let hit = |entity: SourceEntity| SourceHit {
             history_index,
-            entity_kind,
+            entity_kind: entity.kind,
             state_id,
-            slot,
+            slot: entity.slot,
+            every_name: entity.every_name,
         };
         match &job.kind {
             JobKind::Body {
                 creator_bound,
                 creator_state,
             } => Ok(
-                resolve_body_slot_in_state(*creator_bound, *creator_state, history, topology)
-                    .map(|slot| Finding::Stated(hit((SketchDerivationEntityKind::Body, slot)))),
+                resolve_body_slot_in_state(*creator_bound, *creator_state, history, topology).map(
+                    |slot| {
+                        Finding::Stated(hit(SourceEntity::new(
+                            SketchDerivationEntityKind::Body,
+                            slot,
+                        )))
+                    },
+                ),
             ),
             JobKind::Recipe {
                 bytes,
@@ -851,6 +859,7 @@ pub(crate) fn resolve_sketch_derivation_sources(
             entity_kind: hit.entity_kind,
             slot: hit.slot,
             history_assumed: history_assumed(job, hit.history_index, hit.state_id, projected),
+            every_name: hit.every_name,
         };
         let derivation = &mut derivations[job.derivation_index];
         match choose_source(findings, job.entering) {
@@ -927,6 +936,27 @@ struct SourceHit {
     entity_kind: SketchDerivationEntityKind,
     state_id: i64,
     slot: i64,
+    every_name: bool,
+}
+
+/// The entity that a source selection gives in one model state.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct SourceEntity {
+    pub(super) kind: SketchDerivationEntityKind,
+    pub(super) slot: i64,
+    /// Whether the recipe binds several entities, and this is the one that
+    /// carries every persistent name of the recipe.
+    pub(super) every_name: bool,
+}
+
+impl SourceEntity {
+    const fn new(kind: SketchDerivationEntityKind, slot: i64) -> Self {
+        Self {
+            kind,
+            slot,
+            every_name: false,
+        }
+    }
 }
 
 /// The source of a derivation over the model states of all histories.
@@ -1933,7 +1963,7 @@ fn resolve_recipe_member<'a>(
     results: Option<&SolvedResults>,
     topology: &'a AsmHistoricalTopology,
     caches: &mut SketchDerivationCaches<'a>,
-) -> Result<Option<Finding<(SketchDerivationEntityKind, i64)>>, CodecError> {
+) -> Result<Option<Finding<SourceEntity>>, CodecError> {
     let RecipeMember {
         bytes,
         offsets,
@@ -1968,12 +1998,9 @@ fn resolve_recipe_member<'a>(
             let Ok(recipe_record_index) = i32::try_from(operand.recipe_record_index()) else {
                 return Ok(None);
             };
-            let slot = resolve_face_source(&mut operand, recipe_record_index, topology, caches)?;
-            if let Some(slot) = slot {
-                return Ok(Some(Finding::Stated((
-                    SketchDerivationEntityKind::Face,
-                    slot,
-                ))));
+            let face = resolve_face_source(&mut operand, recipe_record_index, topology, caches)?;
+            if let Some(face) = face {
+                return Ok(Some(Finding::Stated(face)));
             }
             Ok(results.and_then(|results| {
                 let pick = face_from_results(results, &operand.recipe_references, topology, caches);
@@ -2006,7 +2033,7 @@ fn resolve_recipe_member<'a>(
                 caches,
             )?;
             if let Some(slot) = slot {
-                return Ok(Some(Finding::Stated((
+                return Ok(Some(Finding::Stated(SourceEntity::new(
                     SketchDerivationEntityKind::Edge,
                     slot,
                 ))));
@@ -2058,7 +2085,9 @@ fn resolve_recipe_member<'a>(
                 return Ok(None);
             };
             let slot = resolve_vertex_source(&mut recipe, topology, caches)?;
-            Ok(slot.map(|slot| Finding::Stated((SketchDerivationEntityKind::Vertex, slot))))
+            Ok(slot.map(|slot| {
+                Finding::Stated(SourceEntity::new(SketchDerivationEntityKind::Vertex, slot))
+            }))
         }
         ConstructionRecipeKind::Body => Ok(None),
     }
@@ -2070,11 +2099,11 @@ fn picked(
     pick: ResultPick,
     exhausted: bool,
     kind: SketchDerivationEntityKind,
-) -> Option<Finding<(SketchDerivationEntityKind, i64)>> {
+) -> Option<Finding<SourceEntity>> {
     match pick {
         _ if exhausted => Some(Finding::Open),
         ResultPick::NoMatch => None,
-        ResultPick::One(slot) => Some(Finding::Assumed((kind, slot))),
+        ResultPick::One(slot) => Some(Finding::Assumed(SourceEntity::new(kind, slot))),
         ResultPick::Open => Some(Finding::Open),
     }
 }
@@ -2106,15 +2135,8 @@ fn face_from_results<'a>(
     topology: &'a AsmHistoricalTopology,
     caches: &mut SketchDerivationCaches<'a>,
 ) -> ResultPick {
-    let faces = named_slots(
+    let faces = named_faces(
         references,
-        |reference| {
-            reference
-                .candidate_faces
-                .iter()
-                .map(FaceId::as_str)
-                .collect()
-        },
         live_family_slots(&mut caches.live_faces, topology, &topology.faces),
     );
     let traces = caches.edge_traces.get(topology, EdgeTraces::new);
@@ -2138,26 +2160,12 @@ fn edge_from_results<'a>(
     topology: &'a AsmHistoricalTopology,
     caches: &mut SketchDerivationCaches<'a>,
 ) -> ResultPick {
-    let faces = named_slots(
+    let faces = named_faces(
         references,
-        |reference| {
-            reference
-                .candidate_faces
-                .iter()
-                .map(FaceId::as_str)
-                .collect()
-        },
         live_family_slots(&mut caches.live_faces, topology, &topology.faces),
     );
-    let edges = named_slots(
+    let edges = named_edges(
         references,
-        |reference| {
-            reference
-                .candidate_edges
-                .iter()
-                .map(EdgeId::as_str)
-                .collect()
-        },
         live_family_slots(&mut caches.live_edges, topology, &topology.edges),
     );
     let traces = caches.edge_traces.get(topology, EdgeTraces::new);
@@ -2174,22 +2182,33 @@ fn edge_from_results<'a>(
     )
 }
 
-/// The live slots among the candidates of each of `references`.
-fn named_slots(
-    references: &[DesignRecipeReference],
-    candidates: impl Fn(&DesignRecipeReference) -> Vec<&str>,
-    live: &FamilySlots<'_>,
-) -> Vec<Vec<i64>> {
-    references
-        .iter()
-        .map(|reference| {
-            candidates(reference)
-                .into_iter()
-                .filter_map(stable_ref)
-                .filter(|slot| live.contains(*slot))
-                .collect()
-        })
+/// The live faces that each of `references` names.
+fn named_faces(references: &[DesignRecipeReference], live: &FamilySlots<'_>) -> Vec<Vec<i64>> {
+    let faces = |reference: &DesignRecipeReference| {
+        live_slots(reference.candidate_faces.iter().map(FaceId::as_str), live)
+    };
+    references.iter().map(faces).collect()
+}
+
+/// The live edges that each of `references` names.
+fn named_edges(references: &[DesignRecipeReference], live: &FamilySlots<'_>) -> Vec<Vec<i64>> {
+    let edges = |reference: &DesignRecipeReference| {
+        live_slots(reference.candidate_edges.iter().map(EdgeId::as_str), live)
+    };
+    references.iter().map(edges).collect()
+}
+
+/// The slots of `ids` that are live, in the order of `ids`.
+fn live_slots<'i>(ids: impl Iterator<Item = &'i str>, live: &FamilySlots<'_>) -> Vec<i64> {
+    ids.filter_map(stable_ref)
+        .filter(|slot| live.contains(*slot))
         .collect()
+}
+
+/// The slot that every item of `slots` is.
+fn one_slot(slots: &[i64]) -> Option<i64> {
+    let (first, rest) = slots.split_first()?;
+    rest.iter().all(|slot| slot == first).then_some(*first)
 }
 
 /// `SketchDerivationCaches` is always state-local and never shared across threads.
@@ -2208,14 +2227,15 @@ fn live_family_slots<'a, 'c>(
 }
 
 /// Resolve a face or bounded-face derivation recipe against the sketch's
-/// entering history topology. Returns a slot only when the recipe uniquely
-/// names one live face in `topology`.
+/// entering history topology. Returns a face only when the recipe names one
+/// live face in `topology`, or when one of the several live faces that it
+/// binds carries every name of the recipe.
 pub(crate) fn resolve_face_source<'a>(
     operand: &mut DesignFaceOperand,
     recipe_record_index: i32,
     topology: &'a AsmHistoricalTopology,
     caches: &mut SketchDerivationCaches<'a>,
-) -> Result<Option<i64>, CodecError> {
+) -> Result<Option<SourceEntity>, CodecError> {
     for reference in &mut operand.recipe_references {
         bind_historical_recipe_reference_candidates(
             reference,
@@ -2224,55 +2244,42 @@ pub(crate) fn resolve_face_source<'a>(
         )?;
     }
     let live_faces = live_family_slots(&mut caches.live_faces, topology, &topology.faces);
-    let reads_index = FaceRecipeIndex::reads(operand);
+    let mut every_name = false;
     let mut face = None;
-    if reads_index {
+    if FaceRecipeIndex::reads(operand) {
         let index = caches.face_recipes.get(topology, FaceRecipeIndex::new);
-        face = index.resolve(operand);
-        if face.is_none() && operand.recipe_kind == ConstructionRecipeKind::BoundedFace {
-            match index
-                .resolve_boundary_program(operand, &WorkBudget::new(MAX_FACE_RECIPE_MATCH_WORK))
-            {
-                Ok(resolved) => face = resolved,
-                Err(BudgetExhausted) => {
-                    caches.search_exhausted = true;
-                    return Ok(None);
-                }
-            }
-        }
-        if face.is_none() && operand.recipe_kind == ConstructionRecipeKind::BoundedFace {
-            match index.resolve_loop_program(operand, &WorkBudget::new(MAX_FACE_RECIPE_MATCH_WORK))
-            {
-                Ok(resolved) => face = resolved,
-                Err(BudgetExhausted) => {
-                    caches.search_exhausted = true;
-                    return Ok(None);
-                }
-            }
-        }
+        let work = || WorkBudget::new(MAX_FACE_RECIPE_MATCH_WORK);
+        let read = match index.resolve_complete(operand, &work()) {
+            Ok(None) => index.resolve_loop_program(operand, &work()),
+            read => read,
+        };
+        let Ok(read) = read else {
+            caches.search_exhausted = true;
+            return Ok(None);
+        };
+        face = read;
         if face.is_none() {
             face = index.resolve_every_name(operand);
+            every_name = face.is_some();
         }
     }
-    if face.is_none() && operand.recipe_kind == ConstructionRecipeKind::Face {
-        if let Some(candidates) = direct_face_recipe_candidates(
+    if face.is_none() {
+        let candidates = direct_face_recipe_candidates(
             operand.recipe_kind,
             &operand.recipe_references,
             recipe_record_index,
-        ) {
-            let mut live: Vec<i64> = candidates
-                .into_iter()
-                .filter_map(|id| stable_ref(id.as_str()))
-                .filter(|slot| live_faces.contains(*slot))
-                .collect();
-            live.sort_unstable();
-            live.dedup();
-            if let [single] = live.as_slice() {
-                face = Some(*single);
-            }
-        }
+        );
+        face = one_slot(&live_slots(
+            candidates.iter().flatten().map(FaceId::as_str),
+            live_faces,
+        ));
     }
-    Ok(face.filter(|slot| live_faces.contains(*slot)))
+    Ok(face
+        .filter(|slot| live_faces.contains(*slot))
+        .map(|slot| SourceEntity {
+            every_name,
+            ..SourceEntity::new(SketchDerivationEntityKind::Face, slot)
+        }))
 }
 
 /// Resolve an edge derivation recipe against the sketch's entering history
@@ -2295,32 +2302,27 @@ pub(crate) fn resolve_edge_source<'a>(
         )?;
     }
     let live_edges = live_family_slots(&mut caches.live_edges, topology, &topology.edges);
-    let mut common_edges: Option<HashSet<i64>> = None;
-    for reference in references.iter() {
-        let slots: HashSet<i64> = reference
-            .candidate_edges
-            .iter()
-            .filter_map(|id| stable_ref(id.as_str()))
-            .filter(|slot| live_edges.contains(*slot))
-            .collect();
-        if slots.is_empty() {
-            continue;
-        }
-        match &mut common_edges {
-            None => common_edges = Some(slots),
-            Some(existing) => existing.retain(|slot| slots.contains(slot)),
-        }
-    }
-    if let Some(common) = common_edges {
-        if common.len() == 1 {
-            return Ok(common.into_iter().next());
-        }
+    // A reference to a face names no edge and leaves the edges of the others.
+    let named = named_edges(references, live_edges)
+        .into_iter()
+        .filter(|edges| !edges.is_empty())
+        .map(Some);
+    if let Some([edge]) = common_edges(named).as_deref() {
+        return Ok(Some(*edge));
     }
     let live_faces = live_family_slots(&mut caches.live_faces, topology, &topology.faces);
     let boundary_index = caches
         .topology_queries
         .vertices
         .get(topology, VertexBoundaryIndex::new);
+    let boundary = |face: i64| {
+        let edges = boundary_index.boundaries.get(face)?.iter().copied();
+        Some(
+            edges
+                .filter(|slot| live_edges.contains(*slot))
+                .collect::<Vec<_>>(),
+        )
+    };
     let budget = WorkBudget::new(RECIPE_SIDE_SEARCH_WORK);
     let structure = edge_recipe_structure_within(ctx, &budget, recipe_program);
     caches.search_exhausted |= budget.exhausted();
@@ -2328,70 +2330,28 @@ pub(crate) fn resolve_edge_source<'a>(
         let lanes = reference_lanes(references);
         if let Some(edge) = primary_reference_common_edge(&structure, |ordinal| {
             let lane = lanes.get(ordinal)?;
-            let mut slots: Vec<i64> = lane
+            let ids = lane
                 .iter()
-                .flat_map(|reference| reference.candidate_faces.iter())
-                .filter_map(|id| stable_ref(id.as_str()))
-                .filter(|slot| live_faces.contains(*slot))
-                .collect();
-            slots.sort_unstable();
-            slots.dedup();
-            let [face] = slots.as_slice() else {
-                return None;
-            };
-            let edges = boundary_index.boundaries.get(*face)?;
-            Some((
-                *face,
-                edges
-                    .iter()
-                    .copied()
-                    .filter(|slot| live_edges.contains(*slot))
-                    .collect(),
-            ))
+                .flat_map(|reference| reference.candidate_faces.iter());
+            let face = one_slot(&live_slots(ids.map(FaceId::as_str), live_faces))?;
+            Some((face, boundary(face)?))
         }) {
             return Ok(Some(edge));
         }
     }
     let mut unique_faces = Vec::new();
-    for reference in references.iter() {
-        let mut slots: Vec<i64> = reference
-            .candidate_faces
-            .iter()
-            .filter_map(|id| stable_ref(id.as_str()))
-            .filter(|slot| live_faces.contains(*slot))
-            .collect();
-        slots.sort_unstable();
-        slots.dedup();
-        if let [face] = slots.as_slice() {
-            if !unique_faces.contains(face) {
-                unique_faces.push(*face);
+    for faces in named_faces(references, live_faces) {
+        if let Some(face) = one_slot(&faces) {
+            if !unique_faces.contains(&face) {
+                unique_faces.push(face);
             }
         }
     }
     if unique_faces.len() < 2 {
         return Ok(None);
     }
-    let mut shared: Option<HashSet<i64>> = None;
-    for face in &unique_faces {
-        let Some(edges) = boundary_index.boundaries.get(*face) else {
-            return Ok(None);
-        };
-        let live: HashSet<i64> = edges
-            .iter()
-            .copied()
-            .filter(|slot| live_edges.contains(*slot))
-            .collect();
-        match &mut shared {
-            None => shared = Some(live),
-            Some(existing) => existing.retain(|slot| live.contains(slot)),
-        }
-    }
-    let Some(shared) = shared else {
-        return Ok(None);
-    };
-    Ok((shared.len() == 1)
-        .then(|| shared.into_iter().next())
-        .flatten())
+    let shared = common_edges(unique_faces.into_iter().map(boundary));
+    Ok(shared.and_then(|edges| sole(edges.into_iter())))
 }
 
 /// Resolve a vertex derivation recipe against the sketch's entering history
@@ -3299,6 +3259,7 @@ mod tests {
             entity_kind: SketchDerivationEntityKind::Face,
             state_id: 6,
             slot,
+            every_name: false,
         };
         let both = [face(1, 434), face(2, 20)];
         assert_eq!(one_match(&both, Some(1)), Some(face(1, 434)));
