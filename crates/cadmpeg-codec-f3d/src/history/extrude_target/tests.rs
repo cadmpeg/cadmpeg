@@ -781,6 +781,8 @@ fn equally_named_faces_in_different_planes_keep_a_derived_face_of_the_recipe() {
         false,
         |extrusion, operand, before| {
             name_faces(&APART, extrusion, operand, before);
+            // A plane along the travel cannot end it.
+            plane_of(before, 101).normal = Vector3::new(0.6, 0.0, 0.8);
             operand.resolved_active_face = Some(crate::ids::brep_face_id(101));
         },
     );
