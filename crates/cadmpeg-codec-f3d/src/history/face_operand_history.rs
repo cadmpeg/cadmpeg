@@ -82,11 +82,21 @@ enum RecipeReading {
     FeatureSide,
 }
 
-/// A face that an operand selects because the first prefix operand of its
-/// recipe names it.
+/// Which names of a recipe select its face.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum FaceNames {
+    /// The names of the first prefix operand.
+    FirstOperand,
+    /// The names of every prefix operand, with those of negative Design
+    /// references, which bind one complete boundary.
+    EarlierFeatures,
+}
+
+/// A face that an operand selects because its recipe names it.
 pub(crate) struct OwnNameFace {
     pub(crate) operand: String,
     pub(crate) face: i64,
+    pub(crate) names: FaceNames,
 }
 
 impl OwnNameFace {
@@ -110,10 +120,13 @@ impl OwnNameFace {
             .collect::<HashMap<_, _>>();
         held.iter()
             .filter(|own| selected.get(own.operand.as_str()) == Some(&&[own.face][..]))
-            .map(|own| crate::loss::F3dLossCode::FeatureFaceRecipeOwnNameAssumed.note(format!(
-                "Face operand {} selects preceding face {}, the one that the first prefix operand of its recipe names: the recipe binds no complete counted boundary, or that of a face that its names or its operation contradict.",
-                own.operand, own.face
-            )))
+            .map(|own| match own.names {
+                FaceNames::FirstOperand => crate::loss::F3dLossCode::FeatureFaceRecipeOwnNameAssumed.note(format!(
+                    "Face operand {} selects preceding face {}, the one that the first prefix operand of its recipe names: the recipe binds no complete counted boundary, or that of a face that its names or its operation contradict.",
+                    own.operand, own.face
+                )),
+                FaceNames::EarlierFeatures => earlier_features_loss(&own.operand, own.face),
+            })
             .collect()
     }
 }
@@ -126,11 +139,18 @@ pub(crate) struct FaceOperandLosses {
     pub(crate) own_names: Vec<OwnNameFace>,
 }
 
-/// Select `face`, the one that the first prefix operand of the recipe of
-/// `operand` names.
+/// The loss of an operand that selects `face` by the names of negative Design
+/// references.
+fn earlier_features_loss(operand: &str, face: i64) -> cadmpeg_ir::report::loss::LossNote {
+    crate::loss::F3dLossCode::FeatureFaceRecipePriorFeatureAssumed.note(format!(
+        "Face operand {operand} selects preceding face {face} by a complete counted boundary whose negative Design references are taken as names of the faces that earlier features changed."
+    ))
+}
+
+/// Select `face`, the one that `names` of the recipe of `operand` give.
 fn select_own_face(
     operand: &mut crate::records::topology::face::DesignFaceOperand,
-    face: i64,
+    (face, names): (i64, FaceNames),
     withdrawals: &mut super::fallback_face::Withdrawals,
 ) {
     operand.resolved_face_slots = vec![face];
@@ -138,6 +158,7 @@ fn select_own_face(
     withdrawals.own_names.push(OwnNameFace {
         operand: operand.id.clone(),
         face,
+        names,
     });
 }
 
@@ -157,10 +178,7 @@ fn select_recipe_face(
             "Face operand {} selects preceding face {face} by a complete counted boundary whose references name one earlier feature.",
             operand.id
         )),
-        RecipeReading::EarlierFeatures => crate::loss::F3dLossCode::FeatureFaceRecipePriorFeatureAssumed.note(format!(
-            "Face operand {} selects preceding face {face} by a complete counted boundary whose negative Design references are taken as names of the faces that earlier features changed.",
-            operand.id
-        )),
+        RecipeReading::EarlierFeatures => earlier_features_loss(&operand.id, face),
         RecipeReading::EveryName => crate::loss::F3dLossCode::FeatureExtrudeFaceRecipeEveryNameAssumed.note(format!(
             "Face operand {} binds several complete counted boundaries and selects preceding face {face}, the one whose nodes bind faces that carry every persistent name of their prefix operands.",
             operand.id
@@ -558,28 +576,19 @@ fn deleted_name_face(
     face.filter(|face| deleted.contains(face))
 }
 
-/// The face of a `DeleteFace` member whose complete boundary its recipe binds
-/// with the names of negative Design references, where the operation deletes
-/// that face or no complete transition interval shows its deletions.
-fn earlier_feature_face(
+/// The face whose complete boundary the recipe of `operand` binds with the
+/// names of negative Design references.
+pub(super) fn earlier_feature_face(
     operand: &crate::records::topology::face::DesignFaceOperand,
-    transition: &FaceOperandTransition<'_>,
     index: &super::face_recipe::FaceRecipeIndex,
-    withdrawals: &mut super::fallback_face::Withdrawals,
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Option<i64> {
     let work =
         cadmpeg_core::decode::WorkBudget::new(super::face_recipe::MAX_FACE_RECIPE_MATCH_WORK);
     match index.resolve_earlier_features(operand, &work) {
-        Ok(face) => face.filter(|face| {
-            face_deletions_across_state_chain(
-                transition.history,
-                transition.state,
-                transition.previous.state_id,
-            )
-            .is_none_or(|deleted| deleted.contains(face))
-        }),
+        Ok(face) => face,
         Err(cadmpeg_core::decode::BudgetExhausted) => {
-            withdrawals.losses.push(
+            losses.push(
                 crate::loss::F3dLossCode::FaceRecipeMatchWorkExceeded.note(format!(
                     "Operand {} exhausted MAX_FACE_RECIPE_MATCH_WORK while assigning counted face nodes to the faces that its negative Design references name; its source recipe is retained.",
                     operand.id
@@ -1295,7 +1304,13 @@ pub(super) fn bind_historical_face_operand_candidates<'a>(
         if recipe_face.is_none()
             && scope.kind() == crate::records::feature::scope::DesignFeatureKind::DeleteFace
         {
-            recipe_face = earlier_feature_face(operand, transition, recipe_index, withdrawals);
+            // The operation deletes the face, where a complete transition
+            // interval shows its deletions.
+            recipe_face = earlier_feature_face(operand, recipe_index, &mut withdrawals.losses)
+                .filter(|face| {
+                    face_deletions_across_state_chain(history, state, previous_state_id)
+                        .is_none_or(|deleted| deleted.contains(face))
+                });
             reading = RecipeReading::EarlierFeatures;
         }
         if recipe_face.is_none()
@@ -1327,12 +1342,18 @@ pub(super) fn bind_historical_face_operand_candidates<'a>(
     };
     let own_face = if reads_index && recipe_face.is_none() && deletes_faces {
         deleted_name_face(operand, transition, member_name, withdrawals)
+            .map(|face| (face, FaceNames::FirstOperand))
     } else if reads_index && recipe_face.is_none() && has_extrude_face_group {
         let recipe_index = face_recipes.get(topology, super::face_recipe::FaceRecipeIndex::new);
         if recipe_index.resolve_loop(operand).is_some() {
             None
         } else {
             own_name_face(operand, topology, recipe_index, withdrawals)
+                .map(|face| (face, FaceNames::FirstOperand))
+                .or_else(|| {
+                    earlier_feature_face(operand, recipe_index, &mut withdrawals.losses)
+                        .map(|face| (face, FaceNames::EarlierFeatures))
+                })
         }
     } else {
         None
@@ -1351,7 +1372,7 @@ pub(super) fn bind_historical_face_operand_candidates<'a>(
                 let named = own_name_face(operand, topology, recipe_index, withdrawals)
                     .filter(|own| deleted.as_ref().is_some_and(|faces| faces.contains(own)));
                 if let Some(named) = named {
-                    select_own_face(operand, named, withdrawals);
+                    select_own_face(operand, (named, FaceNames::FirstOperand), withdrawals);
                 } else {
                     withdrawals.kept_readings.insert(operand.id.clone());
                 }
@@ -1391,8 +1412,8 @@ pub(super) fn bind_historical_face_operand_candidates<'a>(
     else {
         if let Some(face) = recipe_face {
             select_recipe_face(operand, face, reading, withdrawals);
-        } else if let Some(face) = own_face {
-            select_own_face(operand, face, withdrawals);
+        } else if let Some(own) = own_face {
+            select_own_face(operand, own, withdrawals);
         }
         if scope.kind() == crate::records::feature::scope::DesignFeatureKind::SurfaceDeleteFace {
             select_removed_face(operand, None, withdrawals);
@@ -1779,8 +1800,8 @@ let mut groups=matching_groups();
     }
     if let Some(face) = recipe_face {
         select_recipe_face(operand, face, reading, withdrawals);
-    } else if let Some(face) = own_face.filter(|face| operand.resolved_face_slots != [*face]) {
-        select_own_face(operand, face, withdrawals);
+    } else if let Some(own) = own_face.filter(|(face, _)| operand.resolved_face_slots != [*face]) {
+        select_own_face(operand, own, withdrawals);
     }
     if scope.kind() == crate::records::feature::scope::DesignFeatureKind::SurfaceDeleteFace {
         let deleted = face_deletions_across_state_chain(history, state, previous_state_id);
