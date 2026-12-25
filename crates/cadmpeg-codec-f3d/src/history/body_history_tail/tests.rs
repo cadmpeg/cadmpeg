@@ -169,6 +169,62 @@ pub(crate) fn one_tail() -> (BodyHistoryTails, BodyId) {
     (found, body(1))
 }
 
+fn changed_after(
+    history: &AsmHistory,
+    histories: &[AsmHistory],
+    previous: i64,
+    current: i64,
+    body: i64,
+    work: &WorkBudget,
+) -> bool {
+    let mut cache = TouchCache::default();
+    changed_after_with_cache(
+        history,
+        histories,
+        (previous, current),
+        body,
+        work,
+        &mut cache,
+    )
+}
+
+fn changed_after_with_cache(
+    history: &AsmHistory,
+    histories: &[AsmHistory],
+    (previous, current): (i64, i64),
+    body: i64,
+    work: &WorkBudget,
+    cache: &mut TouchCache,
+) -> bool {
+    let mut states = history.states().iter();
+    let current = states.find(|state| state.state_id == current).unwrap();
+    changed_after_with_store(
+        history,
+        histories,
+        (previous, current),
+        body,
+        work,
+        (&mut TouchStore::Local(cache), &mut None),
+    )
+}
+
+fn changed_bodies_of(
+    history: &AsmHistory,
+    [before, after]: [&AsmDeltaState; 2],
+    bodies: Vec<i64>,
+    work: &WorkBudget,
+) -> Vec<i64> {
+    let [left, right] = [before, after].map(|state| history.topology(state).unwrap());
+    changed_bodies(
+        history,
+        (before, after),
+        (&left, &right),
+        bodies,
+        work,
+        &mut Revisions::new(history),
+    )
+}
+
 /// A feature whose histories link its state to different previous states
 /// still states that state, so a body whose history ends at it retains no
 /// change after it.
@@ -652,22 +708,12 @@ fn a_large_untouched_body_has_a_complete_interval() {
 fn cached_touches_preserve_insertions_deletions_and_untouched_bodies() {
     let history = three_state_history(true);
     let histories = std::slice::from_ref(&history);
-    let states = crate::history_records::states::history_state_index(&history);
     let mut cache = TouchCache::default();
-    let mut revisions = Revisions::new(&history);
     for _ in 0..2 {
         for (body, expected) in [(1, true), (2, false)] {
             let work = WorkBudget::new(MAX_HISTORY_TAIL_WORK);
             assert_eq!(
-                changed_after_with_cache(
-                    &history,
-                    histories,
-                    &states,
-                    (59, 64),
-                    body,
-                    &work,
-                    (&mut cache, &mut revisions),
-                ),
+                changed_after_with_cache(&history, histories, (59, 64), body, &work, &mut cache,),
                 expected
             );
             assert!(!work.exhausted());
@@ -839,30 +885,26 @@ fn a_comparison_pays_only_for_the_states_it_replays() {
 fn a_touch_cache_miss_pays_for_topology_and_a_hit_pays_one_unit() {
     let history = history();
     let histories = std::slice::from_ref(&history);
-    let states = crate::history_records::states::history_state_index(&history);
     let mut cache = TouchCache::default();
-    let mut revisions = Revisions::new(&history);
     let work = tail_work(histories);
     let initial = work.remaining();
     assert!(!changed_after_with_cache(
         &history,
         histories,
-        &states,
         (59, 64),
         2,
         &work,
-        (&mut cache, &mut revisions),
+        &mut cache,
     ));
     let miss = initial - work.remaining();
     let cached = work.remaining();
     assert!(!changed_after_with_cache(
         &history,
         histories,
-        &states,
         (59, 64),
         2,
         &work,
-        (&mut cache, &mut revisions),
+        &mut cache,
     ));
     let hit = cached - work.remaining();
     // One step of the interval, and the insertions and deletions of its state.
@@ -870,13 +912,11 @@ fn a_touch_cache_miss_pays_for_topology_and_a_hit_pays_one_unit() {
     let comparison = tail_work(histories);
     let initial = comparison.remaining();
     assert_eq!(
-        changed_bodies(
+        changed_bodies_of(
             &history,
-            &history.states()[1],
-            &history.states()[0],
+            [&history.states()[1], &history.states()[0]],
             vec![1],
             &comparison,
-            &mut Revisions::new(&history),
         ),
         [1]
     );
@@ -891,21 +931,11 @@ fn a_touch_cache_miss_pays_for_topology_and_a_hit_pays_one_unit() {
 fn an_interval_pays_only_for_the_states_it_walks() {
     let history = three_state_history(false);
     let histories = std::slice::from_ref(&history);
-    let states = crate::history_records::states::history_state_index(&history);
     let mut cache = TouchCache::default();
-    let mut revisions = Revisions::new(&history);
     let mut paid = |interval| {
         let work = tail_work(histories);
         let initial = work.remaining();
-        changed_after_with_cache(
-            &history,
-            histories,
-            &states,
-            interval,
-            2,
-            &work,
-            (&mut cache, &mut revisions),
-        );
+        changed_after_with_cache(&history, histories, interval, 2, &work, &mut cache);
         initial - work.remaining()
     };
     paid((59, 64));
@@ -917,20 +947,17 @@ fn an_interval_pays_only_for_the_states_it_walks() {
 fn the_bodies_of_an_attribute_only_state_share_its_comparison() {
     let history = body_update(3, 4);
     let histories = std::slice::from_ref(&history);
-    let states = crate::history_records::states::history_state_index(&history);
     let mut cache = TouchCache::default();
-    let mut revisions = Revisions::new(&history);
     let [first, second] = [1, 2].map(|body| {
         let work = tail_work(histories);
         let initial = work.remaining();
         assert!(!changed_after_with_cache(
             &history,
             histories,
-            &states,
             (59, 64),
             body,
             &work,
-            (&mut cache, &mut revisions),
+            &mut cache,
         ));
         initial - work.remaining()
     });
@@ -1252,13 +1279,11 @@ fn body_record_equality_ignores_attribute_links_and_native_keys_and_keeps_change
             );
         }
         assert_eq!(
-            changed_bodies(
+            changed_bodies_of(
                 &history,
-                &history.states()[1],
-                &history.states()[0],
+                [&history.states()[1], &history.states()[0]],
                 vec![1],
                 &WorkBudget::new(MAX_HISTORY_TAIL_WORK),
-                &mut Revisions::new(&history),
             )
             .is_empty(),
             !changed_geometry
@@ -1359,14 +1384,7 @@ fn the_bodies_of_a_state_pair_share_the_charge_for_its_topologies() {
     };
     let charged = |bodies: &[i64]| {
         let work = WorkBudget::new(MAX_HISTORY_TAIL_WORK);
-        changed_bodies(
-            &history,
-            before,
-            after,
-            bodies.to_vec(),
-            &work,
-            &mut Revisions::new(&history),
-        );
+        changed_bodies_of(&history, [before, after], bodies.to_vec(), &work);
         work.consumed()
     };
     let topologies = [before, after]

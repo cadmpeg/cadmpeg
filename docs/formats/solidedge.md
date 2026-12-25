@@ -2726,7 +2726,9 @@ the decoder emits a `Coincident` joint with `Alignment::Opposed` or
 `Alignment::Aligned`. For an active zero-offset 56-byte or 64-byte axial
 relation between two placed occurrences, the transformed axes are collinear;
 the decoder emits a `Concentric` joint without an alignment sense. Each typed
-joint retains its native `assembly_relations` record.
+joint retains its native `assembly_relations` record. The relation list
+states no history, so the joints are the members of one unordered group. Each
+joint states that it is not suppressed.
 
 An object of class `CLSID_JAsmPlanarConstraint` or `JAsmPlanarConstraint` is 52 bytes long and continues:
 

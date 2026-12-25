@@ -521,6 +521,8 @@ pub(super) fn extrude(mut reader: Reader<'_>) -> FeatureOperation {
     let draft = adds_volume
         .filter(|_| drafted || second_drafted)
         .and_then(|adds| reader.draft(&span, sketch.as_ref(), direction.as_ref(), adds));
+    // Whether an angle is kept without the side to which it leans.
+    let mut senseless = false;
     if draft.as_ref().is_none_or(|draft| draft.end.is_none()) {
         if drafted {
             reader.unread("the draft of an extrude");
@@ -530,9 +532,23 @@ pub(super) fn extrude(mut reader: Reader<'_>) -> FeatureOperation {
                 cadmpeg_ir::codec_name!("sldprt:draft_angle"),
                 NativeOption::Angle(value),
             );
-            let feature = reader.feature.id.clone();
-            reader.out.extrudes.draft_sense.push(feature);
+            senseless = true;
         }
+    }
+    // The draft of the second direction.
+    if draft.as_ref().is_none_or(|draft| draft.start.is_none()) {
+        if let Some(value) = reader.named_size("D4", &ANGLE, Angle::new) {
+            native_options.insert(
+                cadmpeg_ir::codec_name!("sldprt:second_draft_angle"),
+                NativeOption::Angle(value),
+            );
+            reader.unread("the draft of an extrude");
+            senseless = true;
+        }
+    }
+    if senseless {
+        let feature = reader.feature.id.clone();
+        reader.out.extrudes.draft_sense.push(feature);
     }
     FeatureOperation::Extrude(Box::new(Extrude {
         profile: profile.unwrap_or_else(|| reader.unread_picks("the profile of an extrude")),

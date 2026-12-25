@@ -228,3 +228,53 @@ fn a_fold_can_write_visual_properties_in_place_of_its_mark_record() {
     assert_eq!(visual(&with(0)), Some(lead + 8));
     assert_eq!(visual(&with(42)), None);
 }
+
+/// A flat pattern with values in place of its sheet-metal component names one face with its two
+/// fixed faces.
+#[test]
+fn a_flat_pattern_without_a_sheet_metal_component_keeps_its_fixed_face() {
+    use crate::test_support::carchive::{
+        declaration, named_feature_object, read_with_classes, AFTER_NAMED_OBJECT,
+    };
+    let face = |local: u32| {
+        let mut bytes = declaration("moCompFace_c");
+        bytes.extend(unit_component());
+        bytes.push(0);
+        bytes.extend(declaration("moSimpleSurfIdRep_c"));
+        bytes.extend([0; 2]);
+        bytes.extend(declaration("moFR_c"));
+        bytes.extend([0; 2]);
+        for word in [7, 11, local] {
+            put_u32(&mut bytes, word);
+        }
+        bytes
+    };
+    let kept = |second: u32| {
+        let mut bytes = named_feature_object(true, true);
+        bytes.truncate(bytes.len() - AFTER_NAMED_OBJECT.len());
+        bytes.extend([0; super::FLAT_PATTERN_HEAD + 2]);
+        bytes.extend([7, 0]);
+        bytes.extend([0; 24]);
+        bytes.extend(face(2));
+        bytes.extend([0; 2]);
+        bytes.extend(face(second));
+        put_f64s(&mut bytes, &[0.005, 0.005]);
+        for word in [4, 4, 4, 4, u32::MAX, 0, 1, 9] {
+            put_u32(&mut bytes, word);
+        }
+        bytes.extend(declaration("moPerBodySheetMetalDataNew_c"));
+        bytes.extend([0; 10]);
+        let known = std::collections::HashMap::from([(1, Arc::<str>::from("moNodeName_c"))]);
+        read_with_classes(&bytes, known, 2, Some(16000), |reader| {
+            super::flatpattern(reader).expect("the flat pattern reads");
+            assert_eq!(reader.p, bytes.len());
+            std::mem::take(&mut reader.flat_faces)
+        })
+    };
+    assert!(
+        matches!(&kept(2)[..], [(name, list)] if name == "A" && list.contains(&7)),
+        "{:?}",
+        kept(2)
+    );
+    assert!(kept(3).is_empty());
+}

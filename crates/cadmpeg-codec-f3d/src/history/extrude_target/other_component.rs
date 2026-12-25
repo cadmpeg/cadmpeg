@@ -9,20 +9,18 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::transform::Transform;
 
-use super::{
-    changed_faces, crosses_travel, equal_target, exact_plane, profile_frame, sole,
-    transitions_between,
-};
+use super::{changed_faces, crosses_travel, equal_target, exact_plane, profile_frame, sole};
 use crate::design::decode::operands::limit_places::LimitPlaces;
-use crate::design::extrude_travel::{TravelEnd, TravelSides, TravelStart};
+use crate::design::extrude_travel::{TravelEnd, TravelSides};
 use crate::design::extrusions::Extrusion;
 use crate::design::sketches::Sketch;
 use crate::history::body_closures::stable_ref;
+use crate::history::brep_source::historical_brep_source;
 use crate::history::combine_tools::component_of_context;
 use crate::history::face_operand_history::bind_historical_recipe_reference_candidates;
 use crate::history::face_recipe::own_name::named_faces;
 use crate::history::face_recipe::{FaceRecipeIndex, MAX_FACE_RECIPE_MATCH_WORK};
-use crate::history::face_resolution::{effective_faces, historical_brep_source};
+use crate::history::face_resolution::effective_faces;
 use crate::history::face_selections::extrude_selection_state;
 use crate::history::recipe_index::RecipeTopologyCache;
 use crate::history_records::states::unique_history_state;
@@ -214,7 +212,8 @@ impl Inputs<'_> {
             self.naming_spaces,
         )
         .and_then(|component| component.history(document_prefix(&group.id), self.histories))
-        .and_then(|history| {
+        .and_then(|position| {
+            let history = &self.histories[position];
             Some((
                 history,
                 self.entered_state(extrusion.scope, history, ordinals)?,
@@ -373,28 +372,27 @@ impl Inputs<'_> {
     fn caps(&self, extrusion: &Extrusion<'_>) -> Vec<AsmHistoricalPlane> {
         let read = || -> Option<Vec<AsmHistoricalPlane>> {
             let frame = profile_frame(&extrusion.profile, self.sketches)?;
-            let sweep = frame.normal.get().unit()?;
-            let start = match extrusion.travel.start {
-                TravelStart::ProfilePlane => frame.origin.get(),
-                TravelStart::Offset(offset) => {
-                    frame.origin.get().translated(frame.normal.get(), offset)
-                }
-                TravelStart::Faces { .. } | TravelStart::Unread => return None,
-            };
+            let normal = frame.normal.get();
+            let sweep = normal.unit()?;
+            let start = frame
+                .origin
+                .get()
+                .translated(normal, extrusion.travel.start_height()?);
             let state =
                 extrude_selection_state(extrusion.scope, self.scope_histories, self.histories)?;
             let history = &self.histories[state.history];
             let current = &history.states()[state.state];
             let previous = &history.states()[state.previous];
             let (before, after) = history.topology(previous).zip(history.topology(current))?;
-            let earlier = transitions_between(self.histories, history, current, previous)?
-                .into_iter()
+            let earlier = history
+                .interval(current, previous.state_id)?
+                .transitions()
                 .map(|transition| &transition.topology.faces)
                 .flat_map(|faces| faces.updated.iter().chain(&faces.deleted))
                 .filter_map(|slot| exact_plane(&before, *slot))
                 .collect::<Vec<_>>();
             let tolerances = (self.linear_tolerance, self.angular_tolerance);
-            let caps = changed_faces(self.histories, history, current, previous)?
+            let caps = changed_faces(history, current, previous)?
                 .into_iter()
                 .filter_map(|slot| exact_plane(&after, slot))
                 .filter(|cap| crosses_travel(cap, start, sweep, tolerances))
