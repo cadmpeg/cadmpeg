@@ -80,6 +80,11 @@ fn surface_inverse_key(
     Some(key)
 }
 
+/// The parameters of the point of one B-spline surface nearest `point`, from
+/// `seed` when one is supplied.
+///
+/// # Errors
+///
 /// Propagates the evaluator's resource refusal.
 pub fn nurbs_surface_parameter_near_point(
     ctx: &DecodeContext<'_>,
@@ -480,23 +485,6 @@ pub(crate) fn nurbs_surface_foot_seeded_hinted_mode(
         return Ok(None);
     };
     foot_at(uv.get())
-}
-
-pub(crate) fn surface_partials(
-    ctx: &DecodeContext<'_>,
-    surface: &cadmpeg_ir::geometry::SurfaceGeometry,
-    u: f64,
-    v: f64,
-) -> Result<
-    Option<cadmpeg_ir::eval::SurfacePartials<FinitePoint3, cadmpeg_ir::units::FiniteVector3>>,
-    cadmpeg_core::decode::ResourceLimit,
-> {
-    cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::surface_partials(
-        cadmpeg_ir::eval::admission::EvaluationAdmission::Decode(ctx),
-        surface,
-        u,
-        v,
-    ))
 }
 
 fn wrap_periodic_surface_uv(

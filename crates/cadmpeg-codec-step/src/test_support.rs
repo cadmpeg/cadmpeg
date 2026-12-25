@@ -99,6 +99,12 @@ pub(crate) fn assert_valid(ir: &cadmpeg_ir::CadIr) {
 }
 
 #[track_caller]
+pub(crate) fn assert_valid_case(case: &str, ir: &cadmpeg_ir::CadIr) {
+    let validation = cadmpeg_ir::validate_neutral(ir).expect("validate the neutral model");
+    assert!(validation.is_ok(), "{case}: {:#?}", validation.findings);
+}
+
+#[track_caller]
 pub(crate) fn assert_carrier_reachable(ir: &cadmpeg_ir::CadIr, id: &str) {
     let validation = cadmpeg_ir::validate_neutral(ir).expect("validate the neutral model");
     assert!(!validation.findings.iter().any(|finding| {
@@ -137,8 +143,47 @@ pub(crate) fn assert_retains_source(
     }
 }
 
+/// One minimal Part 21 exchange with the given implementation `level` and
+/// post-HEADER `body` sections.
+pub(crate) fn p21_exchange(level: &str, body: &str) -> String {
+    format!(
+        "ISO-10303-21;HEADER;FILE_DESCRIPTION(('test'),'{level}');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('AP242'));ENDSEC;{body}END-ISO-10303-21;"
+    )
+}
+
+/// One minimal Part 21 2;1 exchange with `data` as its DATA section.
+pub(crate) fn p21_data(data: &str) -> String {
+    p21_exchange("2;1", &format!("DATA;{data}ENDSEC;"))
+}
+
+/// Run `use_context` under a service policy whose recursion depth limit is
+/// `depth_limit`.
+pub(crate) fn with_depth_limit<T>(
+    source: &[u8],
+    depth_limit: u64,
+    use_context: impl FnOnce(&DecodeContext<'_>) -> T,
+) -> T {
+    let mut policy = DecodePolicy::service();
+    policy.limits.max_recursion_depth = depth_limit;
+    with_policy_context(source, &policy, |_, ctx| use_context(ctx))
+}
+
+/// Fail unless `error` is a recursion-depth refusal for `operation`.
 #[track_caller]
-pub(crate) fn depth_refusal<T: std::fmt::Debug>(
+pub(crate) fn assert_recursion_limit(error: &cadmpeg_core::CodecError, operation: &str) {
+    assert!(
+        matches!(
+            error,
+            cadmpeg_core::CodecError::ResourceLimit(refusal)
+                if refusal.dimension == cadmpeg_core::decode::ResourceDimension::RecursionDepth
+                    && refusal.operation == operation
+        ),
+        "expected recursion-depth refusal for {operation}, got {error:?}"
+    );
+}
+
+#[track_caller]
+pub(crate) fn depth_refusal<T>(
     source: &[u8],
     depth_limit: u64,
     walk: impl FnOnce(
@@ -148,11 +193,25 @@ pub(crate) fn depth_refusal<T: std::fmt::Debug>(
 ) -> cadmpeg_core::CodecError {
     let (exchange, _) =
         with_service_context(source, crate::parse::parse_inner).expect("valid exchange");
-    let mut policy = DecodePolicy::service();
-    policy.limits.max_recursion_depth = depth_limit;
-    with_policy_context(source, &policy, |_, ctx| {
-        walk(&exchange, ctx).expect_err("the walk exceeds the limit")
+    with_depth_limit(source, depth_limit, |ctx| match walk(&exchange, ctx) {
+        Err(error) => error,
+        Ok(_) => panic!("the walk exceeds the limit"),
     })
+}
+
+/// Fail unless `walk` on the exchange of `source` refuses at `depth_limit`
+/// with a recursion-depth error naming `operation`.
+#[track_caller]
+pub(crate) fn assert_depth_refusal<T>(
+    source: &[u8],
+    depth_limit: u64,
+    operation: &str,
+    walk: impl FnOnce(
+        &crate::parse::Exchange,
+        &DecodeContext<'_>,
+    ) -> Result<T, cadmpeg_core::CodecError>,
+) {
+    assert_recursion_limit(&depth_refusal(source, depth_limit, walk), operation);
 }
 
 pub(crate) fn has_loss(
