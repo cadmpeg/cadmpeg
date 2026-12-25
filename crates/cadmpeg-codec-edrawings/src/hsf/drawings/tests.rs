@@ -1195,3 +1195,41 @@ fn counts_assumed_encoding_once_for_used_sheet_name_only() {
         enc_loss.message
     );
 }
+
+#[test]
+fn a_view_with_parallel_axes_keeps_its_direction() {
+    let decode = |matrix| {
+        let mut s = Vec::new();
+        push_open(&mut s, "sheet0");
+        push_open(&mut s, "view0");
+        push_open(&mut s, "3dmodel");
+        push_matrix(&mut s, matrix);
+        push_close(&mut s);
+        push_open(&mut s, "2dmodel");
+        push_close(&mut s);
+        push_close(&mut s);
+        push_close(&mut s);
+        s.push(b'z');
+        let (ir, losses, _) = decode_synthetic(&s);
+        let axes = ir
+            .model
+            .drawings
+            .iter()
+            .find_map(|drawing| match &drawing.definition {
+                DrawingDefinition::View(view) => Some((
+                    view.direction.as_ref().map(|v| *v.as_raw()),
+                    view.x_direction.as_ref().map(|v| *v.as_raw()),
+                )),
+                _ => None,
+            })
+            .expect("one view");
+        let charged = has_loss(&losses, EdrawingsLossCode::DrawingsItemDropped);
+        (axes, charged)
+    };
+    // The first column is the x direction, and the third is the direction.
+    let square = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0];
+    let parallel = [0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 2.0, 0.0, 1.0, 0.0, 0.0, 0.0];
+    let direction = Some([0.0, 0.0, 1.0]);
+    assert_eq!(decode(square), ((direction, Some([1.0, 0.0, 0.0])), false));
+    assert_eq!(decode(parallel), ((direction, None), true));
+}

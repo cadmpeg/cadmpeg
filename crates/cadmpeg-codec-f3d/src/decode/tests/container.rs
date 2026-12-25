@@ -623,6 +623,51 @@ fn a_parameter_only_design_stream_decodes_as_an_empty_design() {
     assert!(decoded.report().geometry_transferred());
 }
 
+/// The final byte of the compact owner trailer has no known meaning. The owner
+/// still binds its parameter, companion and scope.
+#[test]
+fn a_flagged_parameter_owner_binds_its_parameter_with_a_loss() {
+    let snapshot = crate::test_support::smbh_geometry_fixture::synthetic_wire_body_smbh();
+    let decode = |archive| {
+        F3dCodec
+            .decode(&mut Cursor::new(archive), &DecodeOptions::default())
+            .unwrap()
+    };
+    let flagged = decode(
+        crate::test_support::body_map_fixture::f3d_with_a_flagged_parameter_owner(&snapshot),
+    );
+    let plain = decode(
+        crate::test_support::body_map_fixture::f3d_with_empty_model_maps_and_parameters(
+            &snapshot,
+            &[],
+        ),
+    );
+    let charged = |decoded: &cadmpeg_ir::codec::DecodeResult| {
+        decoded
+            .report()
+            .losses
+            .iter()
+            .filter(|loss| loss.code == F3dLossCode::ParameterOwnerTrailerFlagUninterpreted.kind())
+            .map(|loss| loss.message.clone())
+            .collect::<Vec<_>>()
+    };
+    assert!(charged(&plain).is_empty());
+    let [message] = charged(&flagged)
+        .try_into()
+        .expect("one flagged-owner loss");
+    assert!(message.starts_with("1 decoded parameter owner(s) in "));
+    let native = crate::test_support::native_fixture::f3d_native(flagged.ir());
+    let [owner] = native.design_parameter_owners.as_slice() else {
+        panic!("the flagged owner is read");
+    };
+    assert_eq!(owner.record_index(), 1200);
+    assert_eq!(owner.scope_record_index(), 1100);
+    assert_eq!(owner.parameter_record_index(), 1201);
+    assert_eq!(owner.companion_record_index(), 1202);
+    assert_eq!(native.design_parameters.len(), 1);
+    assert_eq!(native.design_parameter_companions.len(), 1);
+}
+
 fn source_image_marks(decoded: &cadmpeg_ir::codec::DecodeResult) -> Vec<ArenaClass> {
     let decoded = cadmpeg_test_support::EditableDecodeResult::from(decoded.clone());
     let fidelity = decoded.source_fidelity();

@@ -41,14 +41,14 @@ use crate::test_support::smbh_blocks_fixture::{
 use crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh;
 use crate::test_support::smbh_revision_fixture::{
     assert_parameterized_tail, push_parameterized_revision_surface_tail,
-    push_revision_surface_tail, synthetic_revision_surface_smbh,
+    push_revision_surface_tail, push_solved_revision_surface_tail, synthetic_revision_surface_smbh,
 };
 use crate::test_support::smbh_surfaces_fixture::{
     synthetic_cyl_spl_sur_smbh, synthetic_versioned_cyl_spl_sur_smbh,
     synthetic_versioned_cyl_spl_sur_with_trailing_token_smbh,
 };
 use crate::test_support::tokens_fixture::{
-    push_tagged_i64, t_dbl, t_ident, t_long, t_pos, t_u16_string, t_vec,
+    push_native_enum, push_tagged_i64, t_dbl, t_ident, t_long, t_pos, t_u16_string, t_vec,
 };
 use crate::test_support::zip_fixture::{assert_revision_surface_round_trip, f3d_with_smbh};
 use crate::F3dCodec;
@@ -1493,6 +1493,379 @@ fn a_nested_construction_does_not_claim_its_enclosing_record() {
     .transpose()
     .expect("resolve the procedural surface references")
     .is_none());
+}
+
+/// A revision-gated `off_spl_sur` over an inline uncached helix surface, at
+/// distance `0.02` cm.
+fn offset_over_helix_smbh(name: &str, reversed: bool, first_flag: bool) -> Vec<u8> {
+    offset_over_helix_with_tail_smbh(name, reversed, first_flag, push_revision_surface_tail)
+}
+
+fn offset_over_helix_with_tail_smbh(
+    name: &str,
+    reversed: bool,
+    first_flag: bool,
+    tail: impl FnOnce(&mut Vec<u8>),
+) -> Vec<u8> {
+    let logical = |value| if value { 0x0a } else { 0x0b };
+    synthetic_revision_surface_smbh("off_spl_sur", |surface| {
+        t_ident(surface, "spline");
+        surface.push(logical(reversed));
+        surface.push(0x0f);
+        t_ident(surface, name);
+        for value in [-0.5, 0.5, -2.0, 3.0] {
+            t_dbl(surface, value);
+        }
+        if name == "helix_spl_circ" {
+            t_dbl(surface, 1.25);
+        }
+        t_dbl(surface, 0.0);
+        t_dbl(surface, std::f64::consts::TAU);
+        t_pos(surface, [1.0, 2.0, 3.0]);
+        t_pos(surface, [2.0, 0.0, 0.0]);
+        t_pos(surface, [0.0, 2.0, 0.0]);
+        t_pos(surface, [0.0, 0.0, 4.0]);
+        t_dbl(surface, 0.0);
+        t_vec(surface, [0.0, 0.0, 1.0]);
+        for sentinel in ["null_surface", "null_surface", "nullbs", "nullbs"] {
+            t_ident(surface, sentinel);
+        }
+        if name == "helix_spl_circ" {
+            t_dbl(surface, 0.75);
+        } else {
+            t_pos(surface, [0.3, 0.0, 0.8]);
+        }
+        surface.push(0x10);
+        surface.extend_from_slice(&[0x0b; 4]);
+        t_dbl(surface, 0.02);
+        surface.extend_from_slice(&[logical(first_flag), 0x0b, 0x0b, 0x0b]);
+        tail(surface);
+    })
+}
+
+/// The offset distance and the helix its support surface states.
+fn offset_over_helix(
+    ir: &cadmpeg_ir::CadIr,
+) -> (f64, cadmpeg_ir::geometry::helix::HelixSurfaceConstruction) {
+    use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
+
+    let offset = ir
+        .geometry
+        .procedural_surfaces
+        .iter()
+        .find_map(|procedural| match procedural.definition() {
+            ProceduralSurfaceDefinition::Offset(offset) => Some((procedural, offset)),
+            _ => None,
+        })
+        .expect("offset construction");
+    let carrier = ir
+        .geometry
+        .surfaces
+        .iter()
+        .find(|surface| surface.geometry.procedural_construction() == Some(&offset.0.id))
+        .expect("offset carrier");
+    assert!(matches!(
+        carrier.geometry.solved_cache(),
+        Some(SolvedSurfaceGeometry::Nurbs(_))
+    ));
+    let support = ir
+        .geometry
+        .surfaces
+        .iter()
+        .find(|surface| surface.id == *offset.1.support())
+        .expect("offset support");
+    let construction = support
+        .geometry
+        .procedural_construction()
+        .expect("uncached support construction");
+    let helix = ir
+        .geometry
+        .procedural_surfaces
+        .iter()
+        .find(|procedural| procedural.id == *construction)
+        .expect("support procedural surface");
+    let ProceduralSurfaceDefinition::Helix { construction } = helix.definition() else {
+        panic!("expected a helix support");
+    };
+    (offset.1.distance().get(), **construction)
+}
+
+/// The difference within which a decoded offset distance equals the stored one
+/// after the length-unit scale.
+const EPS_SAME_DISTANCE: f64 = 1e-12;
+
+#[test]
+fn generated_revision_offset_over_an_uncached_helix_surface_round_trips() {
+    let smbh = offset_over_helix_smbh("helix_spl_line", false, false);
+    let decoded = F3dCodec
+        .decode(
+            &mut Cursor::new(f3d_with_smbh(&smbh)),
+            &DecodeOptions::default(),
+        )
+        .expect("offset surface decode");
+    let (distance, helix) = offset_over_helix(decoded.ir());
+    assert!((distance - 0.2).abs() < EPS_SAME_DISTANCE);
+    assert_eq!(helix.angle_range().get(), [-0.5, 0.5]);
+    let validation = cadmpeg_ir::validate_neutral(decoded.ir()).unwrap();
+    assert!(
+        !validation.findings.iter().any(|finding| finding
+            .entity
+            .as_deref()
+            .is_some_and(|entity| entity.contains(":support"))),
+        "{:#?}",
+        validation.findings
+    );
+
+    let (mut source_less, _, _) = decoded.into_parts();
+    source_less.source = None;
+    source_less
+        .set_native_unknowns(
+            &cadmpeg_core::decode::test_support::service_decode_context(),
+            "f3d",
+            &[],
+        )
+        .unwrap();
+    let mut encoded = Vec::new();
+    F3dCodec
+        .plan(EncodeInput::new(&source_less, None))
+        .and_then(|plan| plan.write_to(&mut encoded))
+        .expect("source-less offset surface encode");
+    let round_trip = F3dCodec
+        .decode(&mut Cursor::new(encoded), &DecodeOptions::default())
+        .expect("source-less offset surface round trip");
+    assert_eq!(offset_over_helix(round_trip.ir()), (distance, helix));
+}
+
+#[test]
+fn source_less_offset_over_a_helix_surface_reduces_a_negated_normal() {
+    use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
+    use cadmpeg_ir::geometry::surface_payloads::OffsetSurfaceConstruction;
+
+    let smbh = offset_over_helix_smbh("helix_spl_line", false, false);
+    let decoded = F3dCodec
+        .decode(
+            &mut Cursor::new(f3d_with_smbh(&smbh)),
+            &DecodeOptions::default(),
+        )
+        .expect("offset surface decode");
+    let (mut source_less, _, _) = decoded.into_parts();
+    source_less.source = None;
+    source_less
+        .set_native_unknowns(
+            &cadmpeg_core::decode::test_support::service_decode_context(),
+            "f3d",
+            &[],
+        )
+        .unwrap();
+    for procedural in &mut source_less.geometry.procedural_surfaces {
+        procedural.edit_definition(|definition| {
+            let ProceduralSurfaceDefinition::Offset(payload) = definition else {
+                return;
+            };
+            let mut asm = payload.asm().expect("stated ASM form").to_raw();
+            let cadmpeg_ir::geometry::OffsetAsm::Revision { form } = &mut asm else {
+                panic!("expected revision form")
+            };
+            form.flags[0] = true;
+            *payload = OffsetSurfaceConstruction::try_new(
+                payload.support().clone(),
+                payload.distance().get(),
+                asm,
+            )
+            .expect("negated offset construction");
+        });
+    }
+
+    crate::test_support::assert_written_with_loss(
+        &source_less,
+        None,
+        &crate::loss::F3dLossCode::WriterProceduralReduced
+            .kind()
+            .to_string(),
+        "false first boolean",
+    );
+}
+
+#[test]
+fn revision_offset_refuses_a_helix_support_of_unstated_orientation() {
+    use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
+
+    for (name, reversed, first_flag) in [
+        ("helix_spl_line", true, false),
+        ("helix_spl_line", false, true),
+        ("helix_spl_circ", false, false),
+    ] {
+        let decoded = F3dCodec
+            .decode(
+                &mut Cursor::new(f3d_with_smbh(&offset_over_helix_smbh(
+                    name, reversed, first_flag,
+                ))),
+                &DecodeOptions::default(),
+            )
+            .expect("offset surface decode");
+        let procedurals = &decoded.ir().geometry.procedural_surfaces;
+        assert_eq!(procedurals.len(), 1, "{name}");
+        assert!(
+            matches!(
+                procedurals[0].definition(),
+                ProceduralSurfaceDefinition::Unknown { .. }
+            ),
+            "{name}"
+        );
+    }
+}
+
+/// Fit tolerance of the solved offset surface, in ASM length units.
+const OFFSET_FIT_TOLERANCE: f64 = 0.002;
+/// Profile interval of the solved offset surface.
+const OFFSET_U: [f64; 2] = [-0.5, 0.5];
+/// Path-angle interval of the solved offset surface.
+const OFFSET_T: [f64; 2] = [0.5, 0.7];
+
+/// The point, in ASM length units, of the offset surface
+/// [`offset_over_helix_smbh`] states, from `asm.md`: `S + d n` with
+/// `S(u, t) = (1, 2, 3) + (2 cos t, 2 sin t, 4 t / 2 pi) + u (0.6 cos t,
+/// 0.6 sin t, 0.8)`, `d = 0.02`, and `n` the unit vector of `dS/du x dS/dt`.
+fn expected_offset_point(u: f64, t: f64) -> [f64; 3] {
+    let (sine, cosine) = t.sin_cos();
+    let radius = 2.0 + 0.6 * u;
+    let rise = 4.0 / std::f64::consts::TAU;
+    let point = [
+        1.0 + radius * cosine,
+        2.0 + radius * sine,
+        3.0 + rise * t + 0.8 * u,
+    ];
+    let normal = [
+        0.6 * rise * sine - 0.8 * radius * cosine,
+        -0.8 * radius * sine - 0.6 * rise * cosine,
+        0.6 * radius,
+    ];
+    let length = radius.hypot(0.6 * rise);
+    std::array::from_fn(|axis| point[axis] + 0.02 * normal[axis] / length)
+}
+
+/// The Bezier controls of the cubic through `values` at the parameters `0`,
+/// `1/3`, `2/3`, and `1`.
+fn cubic_controls([a, b, c, d]: [f64; 4]) -> [f64; 4] {
+    [
+        a,
+        (-5.0 * a + 18.0 * b - 9.0 * c + 2.0 * d) / 6.0,
+        (2.0 * a - 9.0 * b + 18.0 * c - 5.0 * d) / 6.0,
+        d,
+    ]
+}
+
+/// A bicubic surface block that interpolates [`expected_offset_point`] over
+/// [`OFFSET_U`] and [`OFFSET_T`].
+fn solved_offset_block() -> Vec<u8> {
+    let at = |[start, end]: [f64; 2], step: usize| {
+        start + (end - start) * f64_from_index(step).expect("small step") / 3.0
+    };
+    // Controls along `u` for each sampled `t`, then along `t`.
+    let along_u: [[[f64; 4]; 3]; 4] = std::array::from_fn(|j| {
+        std::array::from_fn(|axis| {
+            cubic_controls(std::array::from_fn(|i| {
+                expected_offset_point(at(OFFSET_U, i), at(OFFSET_T, j))[axis]
+            }))
+        })
+    });
+    let poles: [[[f64; 4]; 3]; 4] = std::array::from_fn(|i| {
+        std::array::from_fn(|axis| cubic_controls(std::array::from_fn(|j| along_u[j][axis][i])))
+    });
+
+    let mut block = Vec::new();
+    t_ident(&mut block, "nubs");
+    t_long(&mut block, 3);
+    t_long(&mut block, 3);
+    for _ in 0..4 {
+        push_native_enum(&mut block, 0);
+    }
+    t_long(&mut block, 2);
+    t_long(&mut block, 2);
+    for knot in OFFSET_U.into_iter().chain(OFFSET_T) {
+        t_dbl(&mut block, knot);
+        t_long(&mut block, 3);
+    }
+    // The block stores the `t` index outside the `u` index.
+    for j in 0..4 {
+        for u_controls in &poles {
+            for axis in u_controls {
+                t_dbl(&mut block, axis[j]);
+            }
+        }
+    }
+    block
+}
+
+#[test]
+fn a_decoded_offset_over_a_helix_surface_evaluates_onto_its_solved_cache() {
+    use cadmpeg_ir::eval::admission::EvaluationAdmission;
+    use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
+
+    let smbh = offset_over_helix_with_tail_smbh("helix_spl_line", false, false, |surface| {
+        push_solved_revision_surface_tail(surface, &solved_offset_block(), OFFSET_FIT_TOLERANCE);
+    });
+    let decoded = F3dCodec
+        .decode(
+            &mut Cursor::new(f3d_with_smbh(&smbh)),
+            &DecodeOptions::default(),
+        )
+        .expect("offset surface decode");
+    let ir = decoded.ir();
+    let construction = ir
+        .geometry
+        .procedural_surfaces
+        .iter()
+        .find(|procedural| {
+            matches!(
+                procedural.definition(),
+                ProceduralSurfaceDefinition::Offset(_)
+            )
+        })
+        .expect("offset construction");
+    let carrier = ir
+        .geometry
+        .surfaces
+        .iter()
+        .find(|surface| surface.geometry.procedural_construction() == Some(&construction.id))
+        .expect("offset carrier");
+    let validation = cadmpeg_ir::validate_neutral(ir).unwrap();
+    assert!(
+        !validation.findings.iter().any(|finding| {
+            finding.entity.as_deref().is_some_and(|entity| {
+                entity == carrier.id.as_str() || entity == construction.id.as_str()
+            })
+        }),
+        "{:#?}",
+        validation.findings
+    );
+    let index = cadmpeg_ir::index::ModelIndex::build(ir);
+    // Millimeters.
+    let fit_tolerance = OFFSET_FIT_TOLERANCE * 10.0;
+    for u in [-0.5, -0.2, 0.1, 0.5] {
+        for t in [0.5, 0.55, 0.64, 0.7] {
+            let evaluated = cadmpeg_ir::eval::model_surface_point_by_id(
+                EvaluationAdmission::Standard,
+                &index,
+                &carrier.id,
+                u,
+                t,
+            )
+            .expect("offset point by surface id")
+            .get();
+            let cached = cadmpeg_ir::eval::model_surface_point(
+                EvaluationAdmission::Standard,
+                &index,
+                &carrier.geometry,
+                u,
+                t,
+            )
+            .expect("solved cache point")
+            .get();
+            let distance = cadmpeg_ir::math::Point3::distance(evaluated, cached);
+            assert!(distance <= fit_tolerance, "({u}, {t}): {distance}");
+        }
+    }
 }
 
 mod rolling_ball;

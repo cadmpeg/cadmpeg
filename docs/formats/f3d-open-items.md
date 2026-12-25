@@ -4255,7 +4255,7 @@ A start group with one bounded-face member and a 123-byte primary frame has zero
 
 The 13-node member has one empty prefix-face lane. The 62-node member has 63 prefix operands, each with a nonempty face lane, and its selected-face candidate lane is empty.
 
-The selected historical slots of an extent group can have zero or several model face identities in the BREP source of the bound ASM history. Such a slot keeps its native pick and historical witness. The decoder assumes that a historical slot selects the unique model face with that slot in the BREP source of the bound ASM history. It applies this assumption to bounded-face extent picks and selected-face start picks, retains their native identities and historical witnesses, and charges `history.face-slot-identity-assumed`. The relation between these slots and model faces requires a state-qualified identity proof.
+The selected historical slots of an extent group can have zero or several model face identities in the BREP source of the bound ASM history. The decoder keeps the native identity and the historical witness of bounded-face extent picks and selected-face start picks, and resolves each pick only against the stored evaluation at its anchor. It selects no model face from a historical slot. The relation between these slots and model faces requires a state-qualified identity proof.
 
 **Need.** An `Extrude` that starts at one of two faces with the same names, saved before and after an earlier item changes the boundary of each face, with the names of operand zero and the tags of both faces. An `Extrude` to a face of another component that a later item of that component changes, saved before and after a new pick of the face. The binding of empty prefix-face lanes (DR-170).
 
@@ -5001,15 +5001,15 @@ In the leading-flag form, a placement set when the occurrence is created is its 
 
 ### DR-813. Compact Cylinder base frame and inferred-axis bytes of a support
 
-**Question.** Does the compact extended Cylinder form place its base at the origin of the support frame, and what do nonzero inferred-x and inferred-z bytes of a Cylinder support placement state?
+**Question.** Does the compact extended Cylinder form place its base at the origin of the support frame, and what do nonzero inferred-x and inferred-z bytes of a Cylinder or Coil support placement state?
 
-**Known.** The compact form stores byte `0x01` in place of the zero byte before the matrix, and no matrix. A placement construction uses the same marker for an identity matrix. The inferred-axis bytes of a support placement hold values from 0 through 255. The support frame composed on the left of the local matrix agrees with the cylinder that the stored BREP history holds, in axis, both end centres, and radius, for nonzero values of either byte.
+**Known.** The compact form stores byte `0x01` in place of the zero byte before the matrix, and no matrix. A placement construction uses the same marker for an identity matrix. The inferred-axis bytes of a support placement hold values from 0 through 255. The support frame composed on the left of the local matrix agrees with the cylinder that the stored BREP history holds, in axis, both end centres, and radius, for nonzero values of either byte. The solved frame of a version-4 Coil support placement with both bytes `1` agrees with the Coil body that the stored BREP history holds, in axis, start point, and radial direction.
 
 **Need.** A cylinder that stores the compact form, with its base centre and axis read back. Two saves of one cylinder whose support placements store different inferred-axis bytes.
 
 **Conflict.** None.
 
-**Note.** The decoder uses the support frame as the base frame of the compact form, and it uses the stored support frame for every value of the two bytes. It reports `feature.cylinder-local-frame-assumed` for the compact form and for a nonzero inferred-axis byte.
+**Note.** The decoder uses the support frame as the base frame of the compact form, and it uses the stored support frame for every value of the two bytes. It reports `feature.cylinder-local-frame-assumed` for the compact form and for a nonzero inferred-axis byte. For a Coil with a version-4 support placement it uses the stored frame for every value of the two bytes, and reports `feature.coil-inferred-axis-assumed` for a nonzero byte. A Coil with a support placement of another version keeps its native placement where one of the bytes is nonzero.
 
 ### DR-596. BoundaryFill cell on recompute
 
@@ -5099,9 +5099,9 @@ A role-`0x4` group at the start of the ordered-reference table can thus hold bod
 
 ### DR-892. Packed-direction split component flag `Z`
 
-**Question.** What does the `Z: true` key in the descriptor of a packed-direction split component encode?
+**Question.** What does the `Z: true` key in the descriptor of a packed-direction stream or split component encode?
 
-**Known.** The flagged components inflate to their declared byte counts, the two components have equal lengths divisible by four, and every value read as f32 is finite and lies in [-1, 1]. A flagged corner-normal stream decoded with the `{T: 3}` layout matches the triangle face normals with mean dot product 0.997; the mirror component order gives -0.997.
+**Known.** The flagged components inflate to their declared byte counts, the two components have equal lengths divisible by four, and every value read as f32 is finite and lies in [-1, 1]. A flagged corner-normal stream decoded with the `{T: 3}` layout matches the triangle face normals with mean dot product 0.997; the mirror component order gives -0.997. An unsplit stream can store the flag in its own descriptor, `{D: 3, T: 3, U: true, Z: true}`. Its payload has the length and the value range of the unflagged layout, and its decoded corner normals match the triangle face normals.
 
 **Need.** Paired containers of one mesh saved with and without the flag.
 
