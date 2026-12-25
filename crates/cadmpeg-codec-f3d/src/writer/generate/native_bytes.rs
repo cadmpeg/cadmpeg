@@ -134,6 +134,22 @@ pub(super) fn native_point(bytes: &mut Vec<u8>, point: [f64; 3]) {
     }
 }
 
+/// A point or a length-bearing triple in millimetres, stored in the length
+/// unit of the record.
+pub(super) fn native_length_point(bytes: &mut Vec<u8>, millimetres: [f64; 3]) {
+    native_point(bytes, millimetres.map(|value| value / LEN_TO_MM));
+}
+
+pub(super) fn native_optional_f64(bytes: &mut Vec<u8>, value: Option<f64>) {
+    match value {
+        Some(value) => {
+            bytes.push(0x0a);
+            native_f64(bytes, value);
+        }
+        None => bytes.push(0x0b),
+    }
+}
+
 pub(super) fn native_vector(bytes: &mut Vec<u8>, vector: [f64; 3]) {
     bytes.push(0x14);
     for value in vector {

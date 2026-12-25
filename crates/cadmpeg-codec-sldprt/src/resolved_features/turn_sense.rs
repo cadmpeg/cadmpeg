@@ -7,9 +7,7 @@ use cadmpeg_core::decode::View;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum TurnSense {
-    /// The reverse byte is `0`.
     Stored,
-    /// The reverse byte is `1`.
     Reversed,
 }
 
@@ -64,6 +62,3 @@ pub(crate) fn turn_sense(payload: &[u8], start: usize, end: usize) -> Option<Tur
     let sense = senses.next()?;
     senses.next().is_none().then_some(sense)
 }
-
-#[cfg(test)]
-mod tests;

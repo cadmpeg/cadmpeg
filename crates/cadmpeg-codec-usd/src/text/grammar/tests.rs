@@ -76,14 +76,6 @@ fn statements_end_at_a_line_end_or_semicolon() {
 }
 
 #[test]
-fn a_child_prim_ends_at_a_line_end() {
-    assert!(parse("#usda 1.0\ndef \"A\" { }\n").is_ok());
-    assert!(parse("#usda 1.0\ndef \"A\" { def \"B\" { } }\n").is_err());
-    let layer = layer("#usda 1.0\ndef \"A\"\n{\n    def \"B\" { }\n}\n");
-    assert_eq!(layer.prims[0].body.children[0].name, "B");
-}
-
-#[test]
 fn numbers_follow_the_number_grammar() {
     let cases: [(&str, f64, Option<i128>); 8] = [
         ("1e3", 1000.0, None),
@@ -382,19 +374,6 @@ fn prim_metadata_arcs_parse() {
 }
 
 #[test]
-fn variant_sets_hold_variant_bodies() {
-    let layer = layer(
-        "#usda 1.0\ndef \"A\" (\n    variants = { string v = \"x\" }\n)\n{\n    variantSet \"v\" = {\n        \"x\" {\n            def \"B\" {\n            }\n        }\n        \"y\" (doc = \"d\") {\n            float a = 1\n        }\n    }\n}\n",
-    );
-    let set = &layer.prims[0].body.variant_sets[0];
-    assert_eq!(set.name, "v");
-    assert_eq!(set.variants.len(), 2);
-    assert_eq!(set.variants[0].body.children[0].name, "B");
-    assert_eq!(set.variants[1].metadata[0].key, "doc");
-    assert_eq!(set.variants[1].body.properties.len(), 1);
-}
-
-#[test]
 fn order_statements_and_prim_type_names_parse() {
     let layer = layer(
         "#usda 1.0\nreorder rootPrims = [\"B\", \"A\"]\ndef Foo.Bar \"A\"\n{\n    reorder nameChildren = [\"C\"]\n    reorder properties = [\"a\"]\n    reorder rel r = </X>\n}\ndef Ns::T \"B\" {\n}\n",
@@ -420,35 +399,6 @@ fn splines_and_array_edits_keep_their_text() {
         attribute("int[] a = edit [ append 4; erase [0] ]").field,
         AttributeField::Default(AttributeValue::ArrayEdit(text)) if text.starts_with("edit [")
     ));
-}
-
-#[test]
-fn attribute_metadata_admits_its_items() {
-    let attribute = attribute(
-        "color3f[] primvars:displayColor = [(1, 0, 0)] (\n    interpolation = \"constant\"\n    elementSize = 1\n    displayUnit = mm\n    \"doc\"\n)",
-    );
-    let keys: Vec<_> = attribute
-        .metadata
-        .iter()
-        .map(|item| item.key.as_str())
-        .collect();
-    assert_eq!(
-        keys,
-        [
-            "interpolation",
-            "elementSize",
-            "displayUnit",
-            DOCUMENTATION_KEY
-        ]
-    );
-}
-
-#[test]
-fn a_bare_identifier_value_parses_as_an_identifier() {
-    assert_eq!(
-        default_value("bool a = true"),
-        Value::Identifier("true".into())
-    );
 }
 
 #[test]

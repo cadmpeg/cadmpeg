@@ -56,8 +56,6 @@ pub(super) struct Instance<'a> {
 }
 
 enum Reached<'a> {
-    /// The records of the unproduced bodies and the extent of each current
-    /// state.
     Scope(FastSet<&'a str>, Vec<Arc<Extent<'a>>>),
     Definition(Vec<Instance<'a>>),
 }
@@ -70,7 +68,6 @@ pub(in crate::validate) struct States<'a> {
     extents_by_scope: FastMap<&'a str, Vec<usize>>,
     extent_by_scope_position: FastMap<(&'a str, PositionKey<'a>), usize>,
     pub(super) instances: Vec<Instance<'a>>,
-    /// The records the unproduced bodies of each scope reach.
     unproduced: FastMap<&'a str, FastSet<&'a str>>,
 }
 

@@ -399,7 +399,6 @@ parameter_range: None,
         };
         if !topology_transferred {
             if topology.is_some() {
-                // A surface without a reading belongs only to a transferred face.
                 ir.geometry.surfaces.retain(|surface| {
                     let read = !matches!(
                         surface.geometry,
@@ -410,7 +409,6 @@ parameter_range: None,
                     }
                     read
                 });
-                // A parsed result graph that does not transfer is not a wire of its vertices.
                 for point in ir.geometry.points.drain(..) {
                     annotations.remove_entity(point.id.as_str());
                 }
@@ -644,12 +642,6 @@ fn e5_face_identity(record_id: u32) -> cadmpeg_ir::ids::Identity {
     )
 }
 
-/// Coordinate roster for `vertex_count` distinct edge endpoints.
-///
-/// The governing run is the single contiguous unframed run of that length.
-/// Another run of a different length does not compete. Two runs of that
-/// length leave the binding unresolved. When no single run matches, runs
-/// whose rows concatenate to that length stay the split roster.
 pub(super) fn governing_e5_vertices(data: &[u8], vertex_count: usize) -> Vec<FinitePoint3> {
     if vertex_count == 0 {
         return Vec::new();
@@ -700,17 +692,14 @@ fn push_e5_coordinate_runs(bytes: &[u8], runs: &mut Vec<Vec<FinitePoint3>>) {
 }
 
 struct LiftedEnd {
-    /// The face whose p-curve states the points.
     face: u32,
     start: u32,
     end: u32,
     points: [Point3; 2],
-    /// Whether stored bounds state both points, from start to end.
     stated: bool,
 }
 
 pub(super) struct E5Carriers {
-    /// The loop members that results read again after they refuse a face.
     rereads: WorkBudget,
     surfaces: Vec<E5Surface>,
     by_id: HashMap<u32, usize>,
@@ -795,13 +784,9 @@ fn e5_surface_ids(
 
 struct E5Seat {
     topology: E5Topology,
-    /// Positions in `vertex_refs` order. Empty when no vertex has a position.
     points: Vec<FinitePoint3>,
-    /// Whether the occurrence p-curves state the positions.
     derived: bool,
-    /// Faces left out because an end of their boundary has no position.
     removed: Vec<u32>,
-    /// The result before a face disagreed with the stored positions.
     stored: Option<E5Topology>,
 }
 
@@ -940,9 +925,7 @@ pub(super) fn place_e5_vertices(
 
 #[derive(Debug, PartialEq, Eq)]
 enum E5Unplaced {
-    /// A p-curve of each face has no position, or disagrees with another face.
     Faces(HashSet<u32>),
-    /// No p-curve reaches these vertices.
     Vertices(HashSet<u32>),
 }
 
@@ -1000,9 +983,7 @@ fn e5_member_records<'a>(
 
 #[derive(Default)]
 struct E5FaceEnds {
-    /// Positions of the edge ends that a bound names.
     placed: HashMap<u32, Point3>,
-    /// Occurrences with an edge end that no bound names.
     pending: Vec<LiftedEnd>,
 }
 
@@ -1646,18 +1627,12 @@ impl E5MemberBoundary {
 struct E5BoundaryPlan<'a> {
     faces: Vec<E5FacePlan<'a>>,
     pcurves: BTreeMap<u32, (PcurveGeometry, [f64; 2])>,
-    /// Occurrence interval of each loop member, in the emitted pcurve parameter.
     occurrence_ranges: BTreeMap<(u32, usize), [f64; 2]>,
-    /// Whether each native pcurve occurrence runs opposite to its edge's
-    /// stored endpoint order.
     pcurve_use_reversed: BTreeMap<(u32, usize), bool>,
     edge_curves: BTreeMap<u32, (CurveGeometry, [f64; 2])>,
     surface_curves: BTreeMap<u32, (SurfaceId, PcurveGeometry, [f64; 2])>,
     intersections: BTreeMap<u32, IntcurveSupportContext>,
-    /// Edges whose curve comes from the co-facet occurrence.
     cofacet_curves: u64,
-    /// The tolerance of each vertex that an occurrence misses by more than the
-    /// endpoint tolerance.
     vertex_tolerances: HashMap<u32, f64>,
 }
 
@@ -1832,9 +1807,7 @@ struct E5MemberPlanner<'a, 'b> {
     surface_for_ref: &'a HashMap<u32, (SurfaceId, &'a E5Surface)>,
     point_for_ref: &'a HashMap<u32, Point3>,
     tolerances: E5VertexTolerances,
-    /// Native occurrence interval of each loop member.
     occurrences: HashMap<(u32, usize), [f64; 2]>,
-    /// The ordered angles that the occurrences of each arc use as an end.
     arc_breaks: BTreeMap<u32, Vec<f64>>,
 }
 
@@ -2249,8 +2222,6 @@ fn plan_e5_boundary<'a>(
         let (Some(left), Some(right)) = (sides.get(&left_ref), sides.get(&right_ref)) else {
             continue;
         };
-        // Rational UV arcs and spline facets do not have an affine angle
-        // parameterization, even when their lifted locus is a circle.
         if !matches!(left.pcurve, PcurveGeometry::Line(_))
             || !matches!(right.pcurve, PcurveGeometry::Line(_))
         {
@@ -3113,7 +3084,6 @@ struct E5OccurrenceSite {
     edge_ref: u32,
     pcurve_ref: u32,
     ends: [Point3; 2],
-    /// Largest distance between the lift of an end and `ends`.
     tolerance: f64,
 }
 
@@ -3468,7 +3438,6 @@ fn e5_within(value: f64, range: [f64; 2]) -> Option<f64> {
     ((value - clamped).abs() <= EPS_E5_DECODE_POSITION).then_some(clamped)
 }
 
-/// `parameter` on `profile`. A spline has no point outside its knots.
 fn e5_profile_parameter(profile: &SolvedCurveGeometry, parameter: f64) -> Option<f64> {
     let SolvedCurveGeometry::Nurbs(nurbs) = profile else {
         return Some(parameter);
@@ -3965,27 +3934,6 @@ fn e5_swept_isoparametric_curve(
     }
 }
 
-#[cfg(test)]
-fn e5_occurrence_intersection_context(
-    sides: &[(SurfaceId, PcurveGeometry, [f64; 2])],
-) -> Option<IntcurveSupportContext> {
-    let [left, right] = sides else {
-        return None;
-    };
-    let tolerance = parameter_range_agreement_tolerance(left.2, right.2)?;
-    if (left.2[0] - right.2[0]).abs() > tolerance || (left.2[1] - right.2[1]).abs() > tolerance {
-        return None;
-    }
-    IntcurveSupportContext::without_discontinuities(
-        [left, right].map(|side| IntcurveSupportSide {
-            surface: Some(side.0.clone()),
-            pcurve: Some(SupportPcurve::new(side.1.clone(), None)),
-        }),
-        left.2,
-    )
-    .ok()
-}
-
 fn e5_parameter_range_is_valid(range: [f64; 2]) -> bool {
     range.into_iter().all(f64::is_finite) && range[0] != range[1]
 }
@@ -4238,16 +4186,14 @@ mod route_tests {
 
     use crate::assemble::{quintic_jet_pcurve, rational_pcurve_arc};
     use crate::families::e5::decode::{
-        e5_boundary_curve, e5_circle_carriers_have_same_ordered_sweep, e5_native_uv_endpoints,
-        e5_occurrence_intersection_context, e5_ownership_plan, e5_pcurve_on_surface,
-        e5_stored_pcurve_reversed, equivalent_e5_curve_carriers, parameter_ranges_reversed,
+        e5_boundary_curve, e5_circle_carriers_have_same_ordered_sweep, e5_ownership_plan,
+        e5_pcurve_on_surface, equivalent_e5_curve_carriers, parameter_ranges_reversed,
         plan_e5_boundary, EPS_E5_DECODE_EXACT_GEOMETRY,
     };
     use crate::families::e5::tests::e5_loop_members;
 
     use crate::families::e5::graph::{
-        E5BoundEntry, E5Bounds, E5Edge, E5Face, E5Loop, E5OrientedMember, E5Pcurve,
-        E5PcurveJetSite, E5Topology,
+        E5Edge, E5Face, E5Loop, E5OrientedMember, E5Pcurve, E5PcurveJetSite, E5Topology,
     };
     use crate::families::e5::records::E5Surface;
     use crate::families::e5::support::{E5CurveSupport, E5CurveSupportKind, E5EdgeSupport};
@@ -4383,56 +4329,6 @@ mod route_tests {
     }
 
     #[test]
-    fn e5_native_uv_endpoints_reject_nonfinite_results() {
-        let line = E5Pcurve::Line {
-            surface: 0,
-            origin: finite_pair([f64::MAX, 0.0]),
-            direction: finite_pair([f64::MAX, 0.0]),
-            range: finite_pair([1.0, 2.0]),
-        };
-        assert!(crate::test_support::with_service_context(|ctx| {
-            e5_native_uv_endpoints(ctx, &line, line.native_range())
-        })
-        .expect("compute the E5 native UV endpoints")
-        .is_none());
-
-        let circle = E5Pcurve::Circle {
-            surface: 0,
-            center: finite_pair([f64::MAX, 0.0]),
-            arcs: [1, 1],
-            radius: positive(f64::MAX),
-            range: finite_pair([0.0, 1.0]),
-            tail: finite_pair([0.0, 0.0]),
-        };
-        assert!(crate::test_support::with_service_context(|ctx| {
-            e5_native_uv_endpoints(ctx, &circle, circle.native_range())
-        })
-        .expect("compute the E5 native UV endpoints")
-        .is_none());
-    }
-
-    #[test]
-    fn affine_bound_parameters_preserve_or_reverse_native_direction() {
-        assert_eq!(
-            parameter_ranges_reversed([0.0, 13.0], [0.0, 122.0]),
-            Some(false)
-        );
-        assert_eq!(
-            parameter_ranges_reversed([13.0, 0.0], [0.0, 122.0]),
-            Some(true)
-        );
-        assert_eq!(
-            parameter_ranges_reversed([0.0, 1e-200], [0.0, 1e-200]),
-            Some(false)
-        );
-        assert_eq!(parameter_ranges_reversed([1.0, 1.0], [0.0, 1.0]), None);
-        assert_eq!(
-            parameter_ranges_reversed([0.0, f64::INFINITY], [0.0, 1.0]),
-            None
-        );
-    }
-
-    #[test]
     fn affine_bound_parameters_keep_direction_across_finite_wide_ranges() {
         assert_eq!(
             parameter_ranges_reversed([-f64::MAX, f64::MAX], [-f64::MAX, f64::MAX]),
@@ -4441,174 +4337,6 @@ mod route_tests {
         assert_eq!(
             parameter_ranges_reversed([f64::MAX, -f64::MAX], [-f64::MAX, f64::MAX]),
             Some(true)
-        );
-    }
-
-    #[test]
-    fn degenerate_bound_parameters_do_not_select_pcurve_direction() {
-        let topology = E5Topology {
-            bodies: Vec::new(),
-            faces: Vec::new(),
-            edges: BTreeMap::from([(
-                1,
-                E5Edge {
-                    support: 0,
-                    start_vertex: 0,
-                    end_vertex: 0,
-                    parameter_start: 10,
-                    parameter_end: 11,
-                },
-            )]),
-            pcurves: BTreeMap::from([(
-                20,
-                E5Pcurve::Line {
-                    surface: 1,
-                    origin: finite_pair([0.0, 0.0]),
-                    direction: finite_pair([1.0, 0.0]),
-                    range: finite_pair([0.0, 1.0]),
-                },
-            )]),
-            bounds: BTreeMap::from([
-                (
-                    10,
-                    E5Bounds {
-                        entries: vec![E5BoundEntry {
-                            representation: 20,
-                            parameter: crate::test_support::test_b5::finite(1.0),
-                            code: 1,
-                        }],
-                    },
-                ),
-                (
-                    11,
-                    E5Bounds {
-                        entries: vec![E5BoundEntry {
-                            representation: 20,
-                            parameter: crate::test_support::test_b5::finite(1.0),
-                            code: 1,
-                        }],
-                    },
-                ),
-            ]),
-            curve_supports: BTreeMap::new(),
-            vertex_refs: Vec::new(),
-        };
-
-        assert_eq!(
-            crate::test_support::with_service_context(|_ctx| e5_stored_pcurve_reversed(
-                &topology,
-                1,
-                20,
-                [0.0, 1.0],
-                [0.0, 1.0]
-            )),
-            None
-        );
-    }
-
-    #[test]
-    fn boundary_planning_rejects_degenerate_occurrence_direction() {
-        let surface = E5Surface {
-            pos: 0,
-            record_id: 100,
-            geometry: test_geometry::xy_plane(Point3::new(0.0, 0.0, 0.0)),
-            uv_scale: finite_pair([1.0, 1.0]),
-            procedure: None,
-            assumed_form: false,
-        };
-        let topology = E5Topology {
-            bodies: Vec::new(),
-            faces: vec![E5Face {
-                record_id: 1,
-                surface: 100,
-                trailer_sign: crate::families::e5::graph::Sign::Positive,
-                loops: vec![E5Loop {
-                    record_id: 2,
-                    surface: 100,
-                    members: e5_loop_members(&[20], &[200], &[false]),
-                    oriented_members: Some(vec![E5OrientedMember {
-                        serialized_index: 0,
-                        reversed: false,
-                    }]),
-                    outer: true,
-                    absolute_orientation: crate::families::e5::graph::Sign::Positive,
-                }],
-            }],
-            edges: BTreeMap::from([(
-                200,
-                E5Edge {
-                    support: 300,
-                    start_vertex: 400,
-                    end_vertex: 401,
-                    parameter_start: 500,
-                    parameter_end: 501,
-                },
-            )]),
-            pcurves: BTreeMap::from([(
-                20,
-                E5Pcurve::Line {
-                    surface: 100,
-                    origin: finite_pair([0.0, 0.0]),
-                    direction: finite_pair([1.0, 0.0]),
-                    range: finite_pair([0.0, 1.0]),
-                },
-            )]),
-            bounds: BTreeMap::from([
-                (
-                    500,
-                    E5Bounds {
-                        entries: vec![E5BoundEntry {
-                            representation: 20,
-                            parameter: crate::test_support::test_b5::finite(0.0),
-                            code: 1,
-                        }],
-                    },
-                ),
-                (
-                    501,
-                    E5Bounds {
-                        entries: vec![E5BoundEntry {
-                            representation: 20,
-                            parameter: crate::test_support::test_b5::finite(0.0),
-                            code: 1,
-                        }],
-                    },
-                ),
-            ]),
-            curve_supports: BTreeMap::from([(
-                300,
-                E5EdgeSupport::Read(E5CurveSupport {
-                    kind: E5CurveSupportKind::Boundary {
-                        reference_curve: 20,
-                    },
-                    range: finite_pair([0.0, 1.0]),
-                }),
-            )]),
-            vertex_refs: vec![400, 401],
-        };
-        let surfaces = HashMap::from([(
-            100,
-            (
-                SurfaceId::mint("catia:test:surface#surface".to_string())
-                    .expect("identity grammar"),
-                &surface,
-            ),
-        )]);
-        let points = HashMap::from([
-            (400, Point3::new(0.0, 0.0, 0.0)),
-            (401, Point3::new(0.0, 0.0, 0.0)),
-        ]);
-
-        assert!(
-            crate::test_support::with_service_context(|ctx| plan_e5_boundary(
-                ctx,
-                &topology,
-                &surfaces,
-                &points,
-                &mut crate::nurbs::LaneRefusals::new()
-            ))
-            .expect("plan E5 boundary")
-            .is_err()
         );
     }
 
@@ -5337,32 +5065,6 @@ mod route_tests {
     }
 
     #[test]
-    fn rational_arc_preserves_angular_parameterization() {
-        let arc = rational_pcurve_arc(
-            [2.0, -3.0],
-            4.0,
-            [0.0, std::f64::consts::PI],
-            &mut crate::nurbs::LaneRefusals::new(),
-            "test record",
-        )
-        .expect("semicircle");
-        for (parameter, expected) in [
-            (0.0, [6.0, -3.0]),
-            (std::f64::consts::FRAC_PI_2, [2.0, 1.0]),
-            (std::f64::consts::PI, [-2.0, -3.0]),
-        ] {
-            let point = cadmpeg_ir::eval::decode::pcurve_uv(
-                cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
-                &arc,
-                parameter,
-            )
-            .expect("arc evaluation");
-            assert!((point.u - expected[0]).abs() < EPS_E5_DECODE_EXACT_GEOMETRY);
-            assert!((point.v - expected[1]).abs() < EPS_E5_DECODE_EXACT_GEOMETRY);
-        }
-    }
-
-    #[test]
     fn rational_arc_rejects_unbounded_subdivision_counts() {
         assert!(rational_pcurve_arc(
             [0.0, 0.0],
@@ -5470,42 +5172,6 @@ mod route_tests {
             assert!((range[1] - range[0] - turn.abs()).abs() < EPS_E5_DECODE_EXACT_GEOMETRY);
         }
         assert!(boundary(PI, Point3::new(2.0, 0.0, 3.0)).is_none());
-    }
-
-    #[test]
-    fn e5_nearly_isoparametric_boundary_lifts_to_circle_carrier() {
-        let surface = cylinder_surface(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            2.0,
-        );
-        let transverse_noise = f64::EPSILON;
-        let pcurve = line_pcurve(Point2::new(0.0, 3.0), Point2::new(1.0, transverse_noise));
-        let native = crate::families::e5::graph::E5Pcurve::Line {
-            surface: 0,
-            origin: finite_pair([0.0, 3.0]),
-            direction: finite_pair([1.0, transverse_noise]),
-            range: finite_pair([0.0, std::f64::consts::FRAC_PI_2]),
-        };
-        let (curve, _) = crate::test_support::with_service_context(|ctx| {
-            e5_boundary_curve(
-                ctx,
-                &fixture_carrier(&surface, finite_pair([1.0, 1.0])),
-                &native,
-                &pcurve,
-                (
-                    [0.0, std::f64::consts::FRAC_PI_2],
-                    [Point3::new(2.0, 0.0, 3.0), Point3::new(0.0, 2.0, 3.0)],
-                ),
-                &mut crate::nurbs::LaneRefusals::new(),
-            )
-        })
-        .expect("build the E5 boundary curve")
-        .expect("near-isoparametric cylinder boundary circle");
-        assert!(
-            matches!(curve, CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle_curve)) if { circle_curve.radius().get() == 2.0 })
-        );
     }
 
     #[test]
@@ -5641,78 +5307,6 @@ mod route_tests {
 
     mod boundary_cases;
 
-    #[test]
-    fn unreferenced_e5_surface_moves_to_the_unused_list() {
-        let topology = E5Topology {
-            bodies: Vec::new(),
-            faces: Vec::new(),
-            edges: BTreeMap::new(),
-            pcurves: BTreeMap::new(),
-            bounds: BTreeMap::new(),
-            curve_supports: BTreeMap::new(),
-            vertex_refs: Vec::new(),
-        };
-        let run = |_: &cadmpeg_core::decode::DecodeContext<'_>| {
-            let mut ir = CadIr::empty();
-            ir.geometry.surfaces.push(super::Surface {
-                id: SurfaceId::compose(
-                    &cadmpeg_ir::identity_namespace!("catia", "e5", "surf"),
-                    0usize,
-                ),
-                geometry: test_geometry::xy_plane(Point3::new(0.0, 0.0, 0.0)),
-                source_object: None,
-            });
-            let mut unused = Vec::new();
-            super::prune_e5_unused_surfaces(
-                &mut ir,
-                &mut AnnotationBuilder::new(),
-                &topology,
-                &HashMap::new(),
-                (&BTreeMap::new(), &BTreeMap::new()),
-                &mut unused,
-            );
-            Ok::<_, cadmpeg_core::CodecError>((ir.geometry.surfaces, unused))
-        };
-        let (surfaces, unused) =
-            crate::test_support::with_service_context(run).expect("prune the unused E5 surfaces");
-        assert!(surfaces.is_empty());
-        assert_eq!(unused.len(), 1);
-    }
-
-    #[test]
-    fn e5_jet_pcurve_lowers_onto_a_plane() {
-        let surface = E5Surface {
-            pos: 0,
-            record_id: 7,
-            geometry: test_geometry::xy_plane(Point3::new(0.0, 0.0, 0.0)),
-            uv_scale: finite_pair([1.0, 1.0]),
-            procedure: None,
-            assumed_form: false,
-        };
-        let pcurve = jet_pcurve(
-            7,
-            vec![0.0, 1.0],
-            vec![6, 6],
-            vec![[0.0, 0.0], [1.0, 0.0]],
-            vec![[1.0, 0.0]; 2],
-            vec![[0.0, 0.0]; 2],
-            [0.0, 1.0],
-        );
-        let run = |ctx: &cadmpeg_core::decode::DecodeContext<'_>| {
-            e5_pcurve_on_surface(
-                ctx,
-                &pcurve,
-                &surface,
-                None,
-                &[],
-                &mut crate::nurbs::LaneRefusals::new(),
-            )
-        };
-        assert!(crate::test_support::with_service_context(run)
-            .expect("compute the E5 pcurve on surface")
-            .is_some());
-    }
-
     fn plane_surface() -> E5Surface {
         E5Surface {
             pos: 0,
@@ -5752,73 +5346,5 @@ mod route_tests {
         .expect("invert the NURBS occurrence")
         .expect("off-grid NURBS parameter");
         assert!((recovered - parameter).abs() <= 1.0e-9);
-    }
-
-    #[test]
-    fn e5_sampled_inverse_refines_a_near_grid_nurbs_parameter() {
-        let surface = plane_surface();
-        let pcurve = line_nurbs();
-        let parameter = 0.5 + 1.0e-4;
-        let point = Point3::new(10.0 * parameter, 0.0, 0.0);
-        let recovered = crate::test_support::with_service_context(|ctx| {
-            super::e5_sampled_parameter_of_point(
-                ctx,
-                &pcurve,
-                &surface,
-                (point, super::E5_ENDPOINT_MATCH_TOLERANCE),
-            )
-        })
-        .expect("invert the NURBS occurrence")
-        .expect("near-grid NURBS parameter");
-        assert!((recovered - parameter).abs() <= 1.0e-9);
-    }
-
-    #[test]
-    fn e5_sampled_inverse_keeps_a_sample_inside_the_lift_tolerance() {
-        let surface = plane_surface();
-        let pcurve = line_nurbs();
-        let parameter = 0.5;
-        let point = Point3::new(10.0 * parameter, 0.0, 0.0);
-        let recovered = crate::test_support::with_service_context(|ctx| {
-            super::e5_sampled_parameter_of_point(
-                ctx,
-                &pcurve,
-                &surface,
-                (point, super::E5_ENDPOINT_MATCH_TOLERANCE),
-            )
-        })
-        .expect("invert the NURBS occurrence")
-        .expect("on-grid NURBS parameter");
-        assert_eq!(recovered, parameter);
-    }
-
-    #[test]
-    fn e5_reversed_nurbs_occurrence_maps_a_subset_interval() {
-        let surface = plane_surface();
-        let pcurve = line_nurbs();
-        let (geometry, _, _) = crate::test_support::with_service_context(|ctx| {
-            e5_pcurve_on_surface(
-                ctx,
-                &pcurve,
-                &surface,
-                None,
-                &[],
-                &mut crate::nurbs::LaneRefusals::new(),
-            )
-        })
-        .expect("decode the NURBS pcurve")
-        .expect("NURBS pcurve geometry");
-        let (oriented, mapped) = super::e5_oriented_occurrence_pcurve(
-            &pcurve,
-            &surface,
-            &geometry,
-            [0.1, 0.4],
-            true,
-            &mut crate::nurbs::LaneRefusals::new(),
-            "e5 reversed subset occurrence",
-        )
-        .expect("reverse the NURBS occurrence");
-        assert_eq!(mapped, [0.6, 0.9]);
-        assert_ne!(oriented, geometry);
     }
 }

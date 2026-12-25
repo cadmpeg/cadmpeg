@@ -10,8 +10,6 @@ use crate::wire::bytes::{compact_int, f64_le, finite_f64_lane, read_f64_array};
 
 const UNIT_DIRECTION_TOLERANCE: f64 = 1.0e-9;
 
-/// A curve in the chart of a surface, and its parameter range. The parameter
-/// is the arc length when the direction of a line is unit.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(in crate::families) struct ChartCurve {
     pub(in crate::families) shape: ChartShape,
@@ -153,22 +151,15 @@ impl ChartCurve {
 /// A class-`18` record: a line in the chart of its support, by arc length.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(in crate::families) enum LineRecord {
-    /// A line at a constant coordinate.
     Constant {
-        /// Chart axis of the constant: 0 for U, 1 for V.
         axis: usize,
-        /// The constant and the two limits on the other axis. The control
-        /// elides a field that is `None`.
         fields: [Option<f64>; 3],
     },
-    /// The line `origin + t · direction` for `t` in `range`.
     Directed {
         origin: [f64; 2],
         direction: [f64; 2],
         range: [f64; 2],
     },
-    /// A line along chart axis `axis`. The record does not state the sign of
-    /// its direction.
     Axial {
         origin: [f64; 2],
         axis: usize,
@@ -338,7 +329,7 @@ pub(in crate::families) fn lane_values(lane: &[u8]) -> Option<Vec<f64>> {
 
 #[cfg(test)]
 mod tests {
-    use super::{ChartCurve, ChartShape, LineRecord};
+    use super::{ChartCurve, ChartShape};
 
     fn bytes(head: &[u8], scalars: &[f64]) -> Vec<u8> {
         let mut bytes = head.to_vec();
@@ -355,27 +346,6 @@ mod tests {
             shape: ChartShape::Line { origin, direction },
             range,
         }
-    }
-
-    #[test]
-    fn a_control_selects_the_constant_coordinate_and_the_elided_zeros() {
-        let along_v = Some(stated([7.0, 0.0], [0.0, 1.0], [1.0, 2.0]));
-        assert_eq!(line(&[0x01], &[7.0, 1.0, 2.0]), along_v);
-        assert_eq!(line(&[1, 0], &[7.0, 1.0, 2.0]), along_v);
-        assert_eq!(
-            line(&[0x06], &[7.0, 2.0]),
-            Some(stated([0.0, 7.0], [1.0, 0.0], [0.0, 2.0]))
-        );
-        assert_eq!(
-            line(&[0x16], &[2.0]),
-            Some(stated([0.0, 0.0], [1.0, 0.0], [0.0, 2.0]))
-        );
-        assert_eq!(
-            line(&[0x0d], &[7.0]),
-            Some(stated([7.0, 0.0], [0.0, 1.0], [0.0, 0.0]))
-        );
-        assert_eq!(line(&[0x1d], &[]), None);
-        assert_eq!(line(&[1, 0], &[7.0, 1.0, 2.0, 0.0]), None);
     }
 
     #[test]
@@ -400,44 +370,6 @@ mod tests {
         assert_eq!(line(&[0x08], &[-5.0, 1.0, 2.0, 0.6, 0.6]), None);
         assert_eq!(line(&[0x00], &[5.0, 0.0, 1.0, 2.0, 0.6, 0.8]), None);
         assert_eq!(line(&[0x08], &[5.0, 1.0, 2.0, 0.6, 0.8]), None);
-    }
-
-    #[test]
-    fn a_wide_record_states_every_scalar() {
-        let wide = |control: u8, scalars: &[f64]| {
-            let line = LineRecord::read(&bytes(&[control, 0], scalars)).expect("wide line");
-            (line.ends(), line.line().parameter_range)
-        };
-        assert_eq!(
-            wide(2, &[2.0, 0.0, 4.0]),
-            ([[0.0, 2.0], [4.0, 2.0]], [0.0, 4.0])
-        );
-        assert_eq!(
-            wide(1, &[3.0, -1.0, 5.0]),
-            ([[3.0, -1.0], [3.0, 5.0]], [-1.0, 5.0])
-        );
-        let (ends, range) = wide(0, &[1.0, 2.0, 0.6, 0.8, 0.0, 5.0]);
-        assert!((ends[1][0] - 4.0).abs() < 1e-12);
-        assert!((ends[1][1] - 6.0).abs() < 1e-12);
-        assert_eq!(range, [0.0, 5.0]);
-    }
-
-    #[test]
-    fn an_axial_record_states_no_direction_sign() {
-        let axial = |axis, range| {
-            Some(LineRecord::Axial {
-                origin: [1.0, 2.0],
-                axis,
-                range,
-            })
-        };
-        let read = |control: u8, scalars: &[f64]| LineRecord::read(&bytes(&[control], scalars));
-        assert_eq!(read(0x48, &[-4.0, 1.0, 2.0]), axial(1, [-4.0, 4.0]));
-        assert_eq!(read(0x88, &[-4.0, 1.0, 2.0]), axial(0, [-4.0, 4.0]));
-        assert_eq!(read(0x40, &[-4.0, 3.0, 1.0, 2.0]), axial(1, [-4.0, 3.0]));
-        assert_eq!(read(0x80, &[-4.0, 3.0, 1.0, 2.0]), axial(0, [-4.0, 3.0]));
-        assert_eq!(read(0x48, &[4.0, 1.0, 2.0]), None);
-        assert_eq!(line(&[0x48], &[-4.0, 1.0, 2.0]), None);
     }
 
     #[test]

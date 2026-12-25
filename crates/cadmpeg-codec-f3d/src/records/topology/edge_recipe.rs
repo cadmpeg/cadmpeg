@@ -539,7 +539,6 @@ struct DesignTopologyRecipeEntryWire {
 }
 
 impl DesignTopologyRecipeEntry {
-    /// Return the incident edge ordinal shared by both triplets.
     pub(crate) fn common_incident_edge_ordinal(&self) -> Option<u32> {
         self.topology_triplets[0]
             .incident
@@ -631,7 +630,6 @@ struct DesignTopologyRecipeTripletWire {
 }
 
 impl DesignTopologyRecipeTriplet {
-    /// Return the zero-based vertex ordinal encoded by the outer word.
     pub(crate) fn vertex_ordinal(&self) -> u32 {
         self.outer.get() - 1
     }

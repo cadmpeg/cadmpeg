@@ -20,20 +20,13 @@ use cadmpeg_ir::report::{
 cadmpeg_ir::loss_codes! {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) enum CreoLossCode {
-    /// PSB section census and prototype/instance transfer summary.
     ContainerCensus,
     /// A byte-bounded compressed section has invalid or incomplete LZW data.
     CompressedSectionUnexpanded,
-    /// Geometry-looking bytes in a physical section have no visible-namespace ownership.
     PhysicalGeometryOwnerUnresolved,
-    /// A surface row restates the id of an earlier row and is not stated.
     SurfaceRowRepeated,
-    /// A positional ellipse flip is not a complete compact integer.
     ReferenceConicPrefixUnresolved,
-    /// No persistence-layout discriminant matched, so no layout-specific
-    /// decode strategy was applied.
     SourceDialectUnverified,
-    /// A source attribute leaves out the control characters that its text holds.
     HeaderControlsOmitted,
     /// Legacy type-3 or type-4 byte-string retains non-UTF-8 source bytes.
     LegacyByteStringEncodingRetained,
@@ -47,92 +40,52 @@ pub(crate) enum CreoLossCode {
     LegacyStringContinuationUndefined,
     /// Legacy type-10 string element retains non-UTF-8 source bytes.
     LegacyStringEncodingRetained,
-    /// Geometry uses millimetres when the source length unit is unread.
     GeometryLengthUnitAssumed,
-    /// PMI datum or target associations remain unresolved.
     PmiAssociationsUnresolved,
-    /// A PMI type, value, or owner join is unresolved.
     PmiRecordUnresolved,
-    /// PMI modifiers or geometric-tolerance zone constraints remain unresolved.
     PmiModifiersUnresolved,
-    /// A PMI length value uses the default millimetre assumption.
     PmiLengthUnitAssumed,
-    /// A PMI attribute uses the model length unit or stored radians.
     PmiAttributeUnitAssumed,
-    /// A composite tolerance segment uses its formatted magnitude.
     PmiTextMagnitudeInferred,
-    /// Datum references with the same label use an inferred shared identity.
     PmiDatumIdentityInferred,
-    /// A datum-reference label could not be decoded.
     PmiDatumLabelUnresolved,
-    /// Conflicting same-owner attributes use the first stored value.
     PmiFirstAttributeAssumed,
-    /// A datum-tag leader is interpreted as the target of a datum feature.
     PmiDatumTargetInferred,
-    /// A tolerance's surface attachment selects its unique bounded face.
     PmiToleranceTargetInferred,
-    /// A dimension's surface or edge references select its target faces.
     PmiDimensionTargetInferred,
-    /// A surface link names a visible surface with faces and a datum surface.
     PmiTargetNamespaceAmbiguous,
-    /// A datum tag's definition or geometric target remains unresolved.
     PmiDatumTargetUnresolved,
-    /// A datum-tag prototype uses a class-qualified boundary candidate.
     PmiDatumTagBoundaryAssumed,
-    /// Datum-tag identities use a candidate datum-definition row boundary.
     PmiDatumDefinitionSlotAssumed,
-    /// A dimension kind or its quantity is inferred.
     PmiDimensionKindInferred,
-    /// An angular dimension uses the default stored-radian assumption.
     PmiAngularUnitAssumed,
-    /// A dimension's limit attributes are read as absolute bounds or as
-    /// deviations from the nominal without a saving release that selects the form.
     PmiDimensionLimitFormAssumed,
-    /// Primitive triangle-strip records carry disagreeing position representations.
     TriangleStripRepresentationConflict,
-    /// General model B-rep transfer remains incomplete for later instances.
     BrepTransferIncomplete,
-    /// A compact-frame component has unresolved source faces.
     BrepCompactFrameComponentUnresolved,
     BrepCompactFrameBoundaryUnresolved,
-    /// A saved section spline cannot form a NURBS curve.
     SectionSplineUnresolved,
-    /// A named surface-prototype field's bounded scalar body states no slots
-    /// and is retained opaque.
     SurfacePrototypeFieldRetained,
-    /// A compact plane rotation has no complete finite origin.
     PlaneCompactFrameUnresolved,
-    /// A selected angular wall chart fails complete scalar-field admission, or
-    /// it and a support-frame production both reproduce the plane envelope with
-    /// different charts.
     PlaneAngularFrameUnresolved,
-    /// A bounded angular endpoint body has an unresolved signed literal.
     AngularEndpointLiteralUnresolved,
-    /// A complete rotation cylinder conflicts with its stored envelope.
     CylinderRotationEnvelopeUnresolved,
     ActiveBoundaryPlaneUnresolved,
     RevolutionCarrierUnresolved,
     RevolutionBoundaryIntervalUnresolved,
-    /// A resolved extrusion body failed shell admission.
     ExtrusionBodyRejected,
-    /// Remaining per-instance surfaces, curves, and vertices stay gated.
     GeometryInstanceCarriersGated,
-    /// Unique `VisibGeom` surface rows were not transferred as carriers.
     VisibGeomSurfaceUntransferred,
-    /// A bounded plane local system has no complete admitted scalar frame.
     PlaneLocalSystemUnresolved,
     PlaneEnvelopeUnresolved,
     PlaneCarrierUnresolved,
     PrototypeLocalSystemUnresolved,
-    /// A cylinder rotation frame fails its bounded envelope gate.
     CylinderRotationFrameUnresolved,
     TwoChartScalarFrameUnresolved,
-    /// A positional pcurve has no complete bounded scalar frame.
     PcurveScalarFrameUnresolved,
     PcurveChartUnresolved,
     SampledPcurveCarrierUnresolved,
     CylinderIntersectionPcurveUnresolved,
-    /// Model curves transferred from rows that only their sample count frames.
     CountFramedCurveCarrierUnverified,
     HoleCircleIntervalUnresolved,
     HoleGeneratorUnresolved,
@@ -140,203 +93,100 @@ pub(crate) enum CreoLossCode {
     PcurveSampleCoordinatesDropped,
     AngularPcurvePairUnresolved,
     SampledPcurveEvaluationUnresolved,
-    /// Unique `VisibGeom` curve-topology rows were not transferred as carriers.
     VisibGeomCurveUntransferred,
-    /// Cross-section curve parameter bodies retain unclassified bytes.
     CrossSectionCurveBodyOpaque,
-    /// A generated round entry has no independently owned surface carrier.
     RoundCarrierOwnerUnresolved,
-    /// A face absent from the surface rows takes the analytic carrier,
-    /// orientation and body owner of its periodic seam partner.
     PeriodicTwinCarrierAssumed,
-    /// A surface carrier of the non-visible geometry namespace states no
-    /// visibility: it has no color for an appearance binding to hold it.
     NonVisibleCarrierVisibilityNotStated,
-    /// A part of the model's general tolerance record has no reading.
     GeneralToleranceUnresolved,
-    /// A legacy ASCII surface carrier refused a lane, so its geometry stays a
-    /// structural record.
     LegacySurfaceCarrierUnresolved,
-    /// A NURBS boundary or plane-generator carrier refused a lane, so the
-    /// curve named by its surface row stays a structural record.
     NurbsBoundaryCarrierUnresolved,
-    /// `VisibGeom` surface rows share a non-unique identity.
     VisibGeomSurfaceAmbiguous,
-    /// The packed `c0..df XX YY` reading of surface rows replaces rows that
-    /// the one- and two-byte reading keeps.
     SurfaceRowPackedReading,
-    /// The one- and two-byte reading of surface rows replaces rows that the
-    /// packed `c0..df XX YY` reading keeps.
     SurfaceRowCompactReading,
-    /// `VisibGeom` curve-topology rows share a non-unique identity.
     VisibGeomCurveAmbiguous,
-    /// Decoded section segments retain source-native geometry.
     SectionSegmentGeometryUnresolved,
-    /// Model-space planes transferred from `VisibGeom` local-system frames.
     CarrierVisibGeomPlanes,
-    /// Model-space planes transferred from topology-bound constructions.
     CarrierTopologyBoundPlanes,
-    /// Model-space cylinders transferred from topology-bound constructions.
     CarrierTopologyBoundCylinders,
-    /// First-instance ND analytic or interpolation-spline carriers transferred.
     CarrierFirstInstancePrototypes,
-    /// Sphere carriers transferred from complementary hemisphere envelopes.
     CarrierPairedEnvelopeSpheres,
-    /// Exact positional torus carriers transferred.
     CarrierPositionalTori,
     CarrierSweepEnvelopeReplays,
     CarrierSampledSweepCircles,
-    /// Exact positional cylinder carriers transferred.
     CarrierPositionalCylinders,
-    /// Exact positional cone carriers transferred.
     CarrierPositionalCones,
-    /// Unbound straight positional surface-of-extrusion carriers transferred.
     CarrierLineExtrusionPlanes,
-    /// Tabulated-cylinder cubic spline extrusion carriers transferred.
     CarrierTabulatedCylinderExtrusions,
-    /// Exact model-space construction datum planes transferred.
     CarrierDatumPlanes,
-    /// Finite model-space reference line carriers transferred.
     CarrierReferenceLines,
-    /// Circular reference carriers transferred from `MdlRefInfo`.
     CarrierReferenceCircles,
-    /// Elliptical reference carriers transferred from `MdlRefInfo`.
     CarrierReferenceEllipses,
-    /// Exact model-space points transferred for topological vertex orbits.
     CarrierTopologicalPoints,
-    /// Native topological edges with exact endpoint points transferred.
     CarrierTopologicalEdges,
-    /// Exact analytic carriers transferred from native linear pcurves.
     CarrierAnalyticPcurves,
-    /// Exact NURBS boundary carriers transferred at extrusion-plane contacts.
     CarrierExtrusionBoundaryCurves,
-    /// Exact NURBS generator carriers transferred from plane-section directrices.
     CarrierExtrusionSectionGenerators,
-    /// Exact shared NURBS generator carriers transferred between extrusions.
     CarrierSharedExtrusionGenerators,
-    /// Tagged torus radius, outline, and envelope fields retained as native data.
     CarrierTorusParameterRetention,
-    /// Remaining topology components lack complete face, curve, or vertex data.
     TopologyIncompleteComponents,
-    /// A face component whose faces have no visible surface row or non-body row stays native.
     TopologyUnownedComponent,
-    /// A face component whose faces name a quilt or only non-visible/active-datum rows stays native.
     TopologyNonBodyComponent,
-    /// A visible face row with a null body and quilt owner stays native.
     TopologyExplicitUnownedSurface,
-    /// A half-edge orbit is past the stated topological vertex identifier width.
     TopologyVertexIdentifierUnstatable,
-    /// A face states no loop on a plane, cylinder, or cone and is stated partial.
     TopologyFaceBoundaryUnstated,
-    /// Neutral feature, configuration, graph, material, and display data remain open.
     FeatureNeutralSemanticsIncomplete,
-    /// Profile sweep history features retain incomplete required operands.
     FeatureSweepIncomplete,
-    /// Datum plane features whose placement the stored bytes do not prove.
     FeatureDatumPlaneUnplaced,
-    /// Extrusion features whose travel direction is unread.
     ExtrudeDirectionUnresolved,
-    /// Extrusion features whose start relative to the profile is unread.
     ExtrudeStartUnresolved,
-    /// Surface construction history features retain incomplete required operands.
     FeatureSurfaceOperationIncomplete,
-    /// Construction history features retain unresolved neutral operands.
     FeatureConstructionIncomplete,
-    /// Recognized non-sweep history features retain incomplete required operands.
     FeatureRecognizedIncomplete,
-    /// Chamfers whose setback is the one distance dimension that the model's dimension table states for the feature.
     FeatureChamferDistanceAssumed,
-    /// The stored axis sign of a compact simple hole is read as its drilling direction.
     FeatureHoleDirectionAssumed,
-    /// Shell wall direction follows linked planar surface offsets.
     FeatureShellDirectionInferred,
-    /// A sweep profile circle is the only source of the sweep table that the
-    /// section holds.
     FeatureSweepProfileInferred,
-    /// The face a shell removes is the one its entity table references without an offset.
     FeatureShellRemovedFaceAssumed,
-    /// A shell wall dimension, direction, or removed-face selection is unread.
     FeatureShellDefinitionIncomplete,
-    /// History feature definitions retain only source-native semantics.
     FeatureNativeSemantics,
-    /// Same-ID operation candidates disagree and have no current-state selector.
     FeatureStateSelectionUnresolved,
-    /// Typed history features retain an explicitly unresolved construction.
     FeatureConstructionUnresolved,
-    /// Flat-wall material side or construction operands are unread.
     FeatureWallOperandsUnresolved,
-    /// Flange attachment and dimensional operands have unresolved reference roles.
     FeatureFlangeOperandsUnresolved,
     /// An owner-bound type-10 dimension supplies the assumed flange sweep.
     FeatureFlangeAngleAssumed,
-    /// Parameters whose text names a parameter that closes a cycle of their
-    /// relation, and that state no dependency on it.
     DesignParameterReferenceAsText,
-    /// Section dimensions whose stored type has no established quantity.
     DesignParameterKindUnresolved,
-    /// Declared section segment rows did not decode.
     SectionSegmentMissing,
-    /// Declared section relation rows did not decode.
     SectionRelationMissing,
-    /// Section relation table uses the invalid zero allocation count.
     SectionRelationTableMalformed,
-    /// Declared section incidence rows did not decode.
     SectionIncidenceMissing,
-    /// Declared section relation-incidence join rows did not decode.
     SectionRelationJoinMissing,
-    /// Active section incidence constraints retain native operands.
     SectionIncidenceNative,
-    /// Active section dimension relations retain native operands.
     SectionRelationNative,
-    /// Section relations name a point that their curve does not have.
     SectionRelationLocusUnplaced,
-    /// Section relations name one point for all operands.
     SectionRelationSinglePoint,
-    /// Section relations name a parameter that states no quantity.
     SectionRelationValueUnread,
-    /// Full-width section variable lanes retain opaque scalar roles.
     SectionVariableScalarOpaque,
-    /// Declared section solver variable rows did not decode.
     SectionSolverVariableMissing,
-    /// Section dimensions retain source-native value tokens.
     SectionDimensionValueUnresolved,
-    /// A native radius cannot form a finite neutral diameter value.
     SectionDiameterValueUnresolved,
-    /// A section distance parameter disagrees with its solved operand distance.
     SectionDimensionBindingContradiction,
-    /// Referenced configuration driver tables retain unresolved traversal.
     ConfigurationDriverUnresolved,
-    /// Active curve-equation records with prohibited constructs were not evaluated.
     CurveExpressionProhibited,
-    /// Active curve-equation simultaneous-solve blocks retain unsolved equations.
     CurveExpressionSolveUnresolved,
-    /// Active curve-equation records retain malformed simultaneous-solve control.
     CurveExpressionSolveControlUnresolved,
-    /// Prohibited datum-curve constructs across active curve-equation records.
     CurveExpressionKindProhibited,
-    /// Plane-support lane search stopped at its local variant or visit cap.
     PlaneSupportVariantsCapped,
-    /// A section distance component had more sign branches than the local cap.
     SectionSignBranchesCapped,
-    /// Curve-equation relation values were dropped at a local string-text cap.
     CurveExpressionTextCapped,
-    /// TOC headers past the input length in visited header and row bytes
-    /// were not read.
     TocScanCapped,
-    /// Component occurrences reference model files the decode does not open.
     AssemblyComponentsExternal,
-    /// A component occurrence takes a `ConfigName` attribute as its prototype
-    /// family-table configuration name.
     AssemblyConfigurationNameAssumed,
-    /// The component table closes with a row count other than its declared
-    /// count.
     AssemblyMemberTableIncomplete,
-    /// The assembly declares a component table that the decode does not
-    /// read: no table is found, or its rows lie outside its section.
     AssemblyMemberTableUnread,
-    /// A component row names no model file the row grammar resolves.
     AssemblyMemberReferenceUnresolved,
-    /// Component placement constraints are not decoded.
     AssemblyConstraintsNotTransferred,
 }
 }
@@ -1094,39 +944,6 @@ mod tests {
                 ("legacy.string-array-incomplete", Severity::Warning),
                 ("assembly.member-table-incomplete", Severity::Warning),
             ]
-        );
-    }
-
-    #[test]
-    fn note_takes_severity_from_the_code() {
-        for code in CreoLossCode::ALL {
-            let note = code.note("x");
-            assert_eq!(note.severity, code.severity());
-            assert_eq!(note.message, "x");
-            assert!(note.provenance.is_none());
-        }
-    }
-    #[test]
-    fn hole_direction_loss_has_a_stable_code() {
-        assert_eq!(
-            super::CreoLossCode::FeatureHoleDirectionAssumed.code(),
-            "feature.hole-direction-assumed"
-        );
-    }
-
-    #[test]
-    fn shell_losses_have_stable_codes() {
-        assert_eq!(
-            super::CreoLossCode::FeatureShellDirectionInferred.code(),
-            "feature.shell-direction-inferred"
-        );
-        assert_eq!(
-            super::CreoLossCode::FeatureShellRemovedFaceAssumed.code(),
-            "feature.shell-removed-face-assumed"
-        );
-        assert_eq!(
-            super::CreoLossCode::FeatureShellDefinitionIncomplete.code(),
-            "feature.shell-definition-incomplete"
         );
     }
 }

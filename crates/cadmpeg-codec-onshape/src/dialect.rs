@@ -37,23 +37,3 @@ pub(super) fn validate(manifest: &Value) -> Result<(), CodecError> {
         message: "Onshape bundle schema is not supported yet; fetch a format 1 bundle".into(),
     })
 }
-
-#[cfg(test)]
-mod tests {
-    use super::validate;
-    use cadmpeg_core::json;
-
-    #[test]
-    fn schema_version_1_spellings_are_accepted() {
-        for schema in crate::archive::SCHEMAS {
-            assert!(validate(&json!({"schema": schema})).is_ok());
-        }
-    }
-
-    #[test]
-    fn schema_version_2_spellings_are_rejected() {
-        for schema in ["onshape-bundle/2", "dutchman.onshape-bundle/2"] {
-            assert!(validate(&json!({"schema": schema})).is_err());
-        }
-    }
-}

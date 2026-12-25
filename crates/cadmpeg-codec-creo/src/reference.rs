@@ -23,24 +23,17 @@ const EPS_DIAMETER_PLANAR: f64 = 1.0e-10;
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum ReferenceLineKind {
-    /// Planar `entity(line)` record.
     Line,
-    /// Spatial `line3d` record with a stored original length.
     Line3d {
-        /// Canonical entity identifier repeated across the row boundary.
         entity_id: u32,
-        /// Stored `orig_len` in source units, equal to the endpoint distance.
         original_length: PositiveReal,
     },
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ReferenceLine {
-    /// Native entity family.
     kind: ReferenceLineKind,
-    /// First endpoint in model coordinates.
     start: FinitePoint3,
-    /// Second endpoint in model coordinates.
     end: FinitePoint3,
     pub(crate) offset: usize,
 }
@@ -100,15 +93,10 @@ enum CircleCenter {
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ReferenceCircle {
     pub(crate) entity_id: u32,
-    /// Circle center in model coordinates.
     center: CircleCenter,
-    /// Circle radius.
     radius: PositiveLength,
-    /// Unit circle-plane normal.
     axis: UnitVector3,
-    /// First stored endpoint.
     start: FinitePoint3,
-    /// Second stored endpoint.
     end: FinitePoint3,
     pub(crate) offset: usize,
 }
@@ -247,15 +235,10 @@ pub(crate) struct ReferenceConic {
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ReferenceEllipse {
     pub(crate) source_entity_id: u32,
-    /// Ellipse center.
     center: FinitePoint3,
-    /// Unit normal of the ellipse plane.
     axis: UnitVector3,
-    /// Unit direction of the semi-major axis.
     major_direction: UnitVector3,
-    /// Semi-major radius.
     major_radius: PositiveLength,
-    /// Semi-minor radius.
     minor_radius: PositiveLength,
     pub(crate) offset: usize,
 }

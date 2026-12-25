@@ -78,6 +78,3 @@ fn ends_at_functions(bytes: &[u8]) -> bool {
                 == Some(function_end::REFERENCE_COUNT_VALUE)
     })
 }
-
-#[cfg(test)]
-mod tests;

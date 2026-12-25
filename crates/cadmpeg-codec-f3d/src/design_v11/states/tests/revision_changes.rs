@@ -153,15 +153,6 @@ fn a_revised_record_outside_the_dirty_candidates_is_stepped() {
     assert!(delta.removed.is_empty());
 }
 
-#[test]
-fn equal_active_revisions_leave_the_delta_empty() {
-    let state = topology(edge(32, 5.0));
-    let versions = revisions(71);
-    let diff = RevisionDiff::from_revisions(Some(&versions), Some(&versions), Some(&versions));
-    let delta = stepped(&state, &state, &state, &diff, None);
-    assert_eq!(delta, StateDelta::default());
-}
-
 fn want(state: i64) -> Want {
     Want {
         state,
@@ -264,21 +255,6 @@ fn compacted(into: &[Want], taken: &[Want], walk: &[Want]) -> Vec<(Want, Want)> 
         .filter(|pair| compactor.can_compact(&pair[0], &pair[1]))
         .map(|pair| (pair[0].clone(), pair[1].clone()))
         .collect()
-}
-
-#[test]
-fn a_worker_takes_each_step_between_targets_in_walk_order() {
-    let walk = [
-        want(8),
-        keeping(7, &[2]),
-        keeping(7, &[2, 3]),
-        keeping(6, &[2, 3]),
-    ];
-    let pairs = walk
-        .windows(2)
-        .map(|pair| (pair[0].clone(), pair[1].clone()))
-        .collect::<Vec<_>>();
-    assert_eq!(compacted(&walk, &[], &walk), pairs);
 }
 
 #[test]

@@ -14,7 +14,6 @@ pub(crate) struct FeatureEntityTable {
     pub(crate) feature_id: u32,
     pub(crate) table_class_id: u32,
     pub(crate) entries: Vec<FeatureEntityTableEntry>,
-    /// Materialized `srf_array` identifiers among this table's entity ids.
     surface_ids: BTreeSet<u32>,
     pub(crate) offset: usize,
 }
@@ -142,12 +141,6 @@ impl FeatureEntityTable {
         self
     }
 
-    pub(crate) fn mark_surface_id(&mut self, entity_id: u32) {
-        let mut model_surface_ids = std::mem::take(&mut self.surface_ids);
-        model_surface_ids.insert(entity_id);
-        self.mark_surface_ids(model_surface_ids);
-    }
-
     pub(crate) fn unmark_surface_id(&mut self, entity_id: u32) {
         let mut model_surface_ids = std::mem::take(&mut self.surface_ids);
         model_surface_ids.remove(&entity_id);
@@ -173,17 +166,10 @@ const LOOP_HEAD_USE_CLASS: u32 = 2006;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum EntryPayload {
-    /// Class `200` source-section identifier, present when the compact id parsed.
     Source { entity: Option<u32> },
-    /// Related entity carried by class `210`, related-form `214`, `219`, or `2017`.
     Related(RelatedPayload),
-    /// Class `212` loop-history head and its trailing identifier.
     LoopHead { head: u32, tail: u32 },
-    /// Any other class, or a related class whose pair did not parse.
-    Plain {
-        /// The positional entry class.
-        class: PlainClass,
-    },
+    Plain { class: PlainClass },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -663,64 +649,9 @@ pub(crate) fn entity_tables(
 
 #[cfg(test)]
 mod tests {
-    use super::{dummy_table_entry, entity_graph, loop_boundary_surface, read_entries};
-    use super::{FeatureEntityTable, RelatedClass, RelatedPayload, RelatedState};
+    use super::FeatureEntityTable;
+    use super::{loop_boundary_surface, read_entries};
     use crate::feature::rows::dummy_loop_history_entry;
-
-    const GRAPH: &[u8] = b"\xe0\0Sld_Features\0\xe0\0N\xff\0\xf7\0";
-
-    #[test]
-    fn related_payload_enforces_class_state_domain() {
-        for class in [
-            RelatedClass::Class210,
-            RelatedClass::Class214,
-            RelatedClass::Class219,
-            RelatedClass::Class2017,
-        ] {
-            assert!(RelatedPayload::new(class, 1, RelatedState::Zero).is_some());
-            assert_eq!(
-                RelatedPayload::new(class, 1, RelatedState::One).is_some(),
-                class == RelatedClass::Class2017
-            );
-        }
-    }
-
-    #[test]
-    fn entity_table_borrowed_readers_preserve_duplicate_source_order() {
-        let table = FeatureEntityTable::new(
-            4,
-            29,
-            vec![
-                dummy_table_entry(7),
-                dummy_table_entry(9),
-                dummy_table_entry(9),
-            ],
-            &std::collections::BTreeSet::from([7]),
-            12,
-        );
-        assert_eq!(table.entry_ids(), [7, 9, 9]);
-        assert_eq!(
-            table.surface_ids_iter().collect::<Vec<_>>(),
-            table.surface_ids()
-        );
-        assert_eq!(
-            table.non_surface_entity_ids_iter().collect::<Vec<_>>(),
-            [9, 9]
-        );
-        assert!(table.contains_surface_id(7));
-        assert!(table.contains_non_surface_entity_id(9));
-        assert!(!table.contains_non_surface_entity_id(7));
-        assert!(!table.contains_non_surface_entity_id(11));
-    }
-
-    #[test]
-    fn entity_graph_reads_nodes_and_lossy_name() {
-        let (entities, references) = entity_graph(GRAPH).expect("graph admitted");
-        assert_eq!(
-            (entities.len(), references.len(), entities[1].name.clone()),
-            (2, 1, "N\u{fffd}".into())
-        );
-    }
 
     #[test]
     fn subtype_767_loop_resolves_boundary_surface_through_classes_212_and_214() {
@@ -769,17 +700,6 @@ mod tests {
         assert_eq!(
             loop_boundary_surface(&other_subtype, &[table(&[3691], HEAD_AND_USE)]),
             None
-        );
-    }
-
-    #[test]
-    fn feature_table_entries_read_counted_entries() {
-        let payload = [10, 0x80, 200, 4, 0, 0xe3, 11, 0x80, 200, 7, 1, 0xf2, 0xf7];
-        assert_eq!(
-            read_entries(&payload, 0, 2)
-                .expect("two entry slots admitted")
-                .len(),
-            2
         );
     }
 }

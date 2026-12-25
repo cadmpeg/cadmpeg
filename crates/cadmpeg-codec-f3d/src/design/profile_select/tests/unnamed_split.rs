@@ -18,11 +18,8 @@ use crate::test_support::extrusion::{distance, extrusion, travel};
 use crate::test_support::region_selection::{fixture_with_pieces, line};
 use cadmpeg_ir::report::loss::LossNote;
 
-/// The number of curves of one rectangle: four sides and a chord.
 const RECTANGLE_CURVES: usize = 5;
 
-/// Bind an Extrude whose two member rings name the sides of two rectangles.
-/// The chord of each rectangle stores `chord_marker` and is in no ring.
 fn bind(chord_marker: u8) -> (ProfileRef, Vec<LossNote>, Vec<SketchEntity>) {
     let mut geometry = Vec::new();
     let mut members = Vec::new();

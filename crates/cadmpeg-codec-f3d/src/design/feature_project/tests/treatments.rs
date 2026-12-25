@@ -232,7 +232,6 @@ fn fillet_with_owners_and_no_radius_assignment_keeps_its_set_list_native() {
         crate::loss::F3dLossCode::FeatureFilletSetListNative.kind()
     );
     assert!(losses[0].message.contains(&scope.id), "{losses:?}");
-    // Without owned parameters nothing is retained for lack of a set list.
     assert!(!fillet_set_list_is_unadmitted(
         &scope,
         &groups,

@@ -3,6 +3,7 @@
 
 use serde::ser::SerializeStruct;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use std::collections::{btree_map::Entry, BTreeMap};
 
 pub(crate) const INVALID_USE_CURVE_INTERVAL: &str = "tcoedge-use-curve-invalid-interval";
 
@@ -76,44 +77,78 @@ impl Stats {
         self.other_record_kinds.values().sum()
     }
 
-    pub(super) fn merge(&mut self, other: &Self) {
-        macro_rules! add_counts {
-            ($($field:ident),+ $(,)?) => {
-                $(self.$field += other.$field;)+
-            };
-        }
-        add_counts!(
+    fn counts<'a>(
+        &'a mut self,
+        other: &'a Self,
+    ) -> ([(&'a mut usize, usize); 5], [KindCounts<'a>; 5]) {
+        let Self {
+            missing_face_surface_kinds,
+            unknown_surface_kinds,
             mesh_surface_faces,
             nurbs_surfaces,
             nurbs_curves,
+            procedural_curve_kinds,
+            undecoded_pcurve_kinds,
             partial_procedural_supports,
+            other_record_kinds,
             helix_axes_assumed,
-        );
-        for (target, source) in [
-            (
-                &mut self.missing_face_surface_kinds,
-                &other.missing_face_surface_kinds,
-            ),
-            (
-                &mut self.unknown_surface_kinds,
-                &other.unknown_surface_kinds,
-            ),
-            (
-                &mut self.procedural_curve_kinds,
-                &other.procedural_curve_kinds,
-            ),
-            (
-                &mut self.undecoded_pcurve_kinds,
-                &other.undecoded_pcurve_kinds,
-            ),
-            (&mut self.other_record_kinds, &other.other_record_kinds),
-        ] {
-            for (kind, count) in source {
-                *target.entry(kind.clone()).or_default() += count;
+        } = self;
+        (
+            [
+                (mesh_surface_faces, other.mesh_surface_faces),
+                (nurbs_surfaces, other.nurbs_surfaces),
+                (nurbs_curves, other.nurbs_curves),
+                (
+                    partial_procedural_supports,
+                    other.partial_procedural_supports,
+                ),
+                (helix_axes_assumed, other.helix_axes_assumed),
+            ],
+            [
+                (
+                    missing_face_surface_kinds,
+                    &other.missing_face_surface_kinds,
+                ),
+                (unknown_surface_kinds, &other.unknown_surface_kinds),
+                (procedural_curve_kinds, &other.procedural_curve_kinds),
+                (undecoded_pcurve_kinds, &other.undecoded_pcurve_kinds),
+                (other_record_kinds, &other.other_record_kinds),
+            ],
+        )
+    }
+
+    pub(super) fn merge(&mut self, other: &Self) {
+        let (plain, by_kind) = self.counts(other);
+        for (total, count) in plain {
+            *total += count;
+        }
+        for (totals, counts) in by_kind {
+            for (kind, count) in counts {
+                *totals.entry(kind.clone()).or_default() += count;
+            }
+        }
+    }
+
+    pub(super) fn remove(&mut self, other: &Self) {
+        let (plain, by_kind) = self.counts(other);
+        for (total, count) in plain {
+            *total -= count;
+        }
+        for (totals, counts) in by_kind {
+            for (kind, count) in counts {
+                if let Entry::Occupied(mut entry) = totals.entry(kind.clone()) {
+                    if *entry.get() <= *count {
+                        entry.remove();
+                    } else {
+                        *entry.get_mut() -= count;
+                    }
+                }
             }
         }
     }
 }
+
+type KindCounts<'a> = (&'a mut BTreeMap<String, usize>, &'a BTreeMap<String, usize>);
 
 /// Counts used to construct the B-rep loss report.
 #[derive(Deserialize)]

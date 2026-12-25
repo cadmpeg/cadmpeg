@@ -95,14 +95,11 @@ pub(crate) struct DesignMirrorConstruction {
     pub(crate) combine: Option<Located<bool>>,
 }
 
-/// Type GUID and version of the settings record of a Mirror scope.
 pub(crate) const MIRROR_SETTINGS_TYPE: (&str, u32) = ("C444E6AD-33DC-4877-B037-A3A5518856B1", 1);
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct DesignMirrorStitchTolerance {
-    /// Model-space tolerance in source centimetres.
     pub(crate) value: PositiveReal,
-    /// Byte offset of the evaluated scalar.
     pub(crate) offset: u64,
     pub(crate) owner_record_index: u32,
 }

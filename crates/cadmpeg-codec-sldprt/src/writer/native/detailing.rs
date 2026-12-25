@@ -9,12 +9,9 @@ pub(super) enum Detail {
     /// A byte run whose fields `sldprt.md` does not lay out (EV-19); written
     /// as zero bytes. Native parts hold values in most of these runs.
     Run(usize),
-    /// A `CString`.
     Text(&'static str),
     /// The unit names: a u32 count and that many `CString` values.
     UnitNames(&'static [&'static str]),
-    /// A `moLengthUserUnits_c` object with a null dual unit, followed in
-    /// place by a unit's base form and a u16.
     LengthUnit,
 }
 

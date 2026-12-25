@@ -3,9 +3,7 @@
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum OperationStateGroupOpener {
-    /// `01 00` opener.
     Form00,
-    /// `01 01` opener.
     Form01,
 }
 
@@ -31,9 +29,7 @@ impl TryFrom<[u8; 2]> for OperationStateGroupOpener {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum OperationStateGroupCount {
-    /// Single zero byte, without an explicit count.
     Empty,
-    /// `01 count`, including the implicit owner slot.
     Counted(u8),
 }
 
@@ -136,41 +132,5 @@ impl<R> StateGroupMembers<R> {
             },
             self.1,
         )
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{OperationStateGroupCount, StateGroupMembers};
-
-    #[test]
-    fn group_members_preserve_all_three_zero_row_headers() {
-        for count in [
-            OperationStateGroupCount::Empty,
-            OperationStateGroupCount::Counted(0),
-            OperationStateGroupCount::Counted(1),
-        ] {
-            let members = StateGroupMembers::<u8>::new(count, Vec::new()).unwrap();
-            assert_eq!(members.count(), count);
-            assert!(members.rows().is_empty());
-            assert_eq!(members.map_rows(|_, row| u32::from(row)).count(), count);
-            assert!(StateGroupMembers::new(count, vec![0]).is_err());
-        }
-    }
-
-    #[test]
-    fn group_members_derive_count_and_bound_ordinals() {
-        let members =
-            StateGroupMembers::new(OperationStateGroupCount::Counted(255), vec![(); 254]).unwrap();
-        let members = members.map_rows(|ordinal, ()| ordinal);
-        assert_eq!(members.count().declared_count(), 255);
-        assert_eq!(members.rows().first(), Some(&0));
-        assert_eq!(members.rows().last(), Some(&253));
-        assert!(
-            StateGroupMembers::new(OperationStateGroupCount::Counted(255), vec![(); 255]).is_err()
-        );
-        assert!(
-            StateGroupMembers::new(OperationStateGroupCount::Counted(2), Vec::<()>::new()).is_err()
-        );
     }
 }

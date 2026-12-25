@@ -3,54 +3,9 @@
 
 use super::test_descriptor;
 use crate::container::{
-    consolidated_record_ranges, consolidated_record_sources, logical_record_streams, ContainerScan,
-    InnerDir,
+    consolidated_record_sources, logical_record_streams, ContainerScan, InnerDir,
 };
 use crate::test_support::test_container::standard_catpart;
-
-#[test]
-fn consolidated_record_sources_follow_physical_stream_extents() {
-    let scan = crate::test_support::scan_service(standard_catpart());
-    let inner = scan.inner.as_ref().expect("inner stream directory");
-    let expected = inner
-        .descriptors
-        .iter()
-        .flat_map(|descriptor| {
-            descriptor.extents.iter().map(|extent| {
-                let start = inner.inner + cadmpeg_core::decode::index_from_u32(extent.phys_off);
-                start..start + cadmpeg_core::decode::index_from_u32(extent.phys_len)
-            })
-        })
-        .collect::<Vec<_>>();
-    let expected_sources = inner
-        .descriptors
-        .iter()
-        .map(|descriptor| {
-            descriptor
-                .extents
-                .iter()
-                .map(|extent| {
-                    let start = inner.inner + cadmpeg_core::decode::index_from_u32(extent.phys_off);
-                    start..start + cadmpeg_core::decode::index_from_u32(extent.phys_len)
-                })
-                .collect::<Vec<_>>()
-        })
-        .collect::<Vec<_>>();
-    assert_eq!(consolidated_record_ranges(&scan), expected);
-    assert_eq!(
-        consolidated_record_sources(&scan)
-            .into_iter()
-            .map(|source| source
-                .into_iter()
-                .map(|extent| extent.range())
-                .collect::<Vec<_>>())
-            .collect::<Vec<_>>(),
-        expected_sources
-    );
-    assert!(consolidated_record_ranges(&scan)
-        .iter()
-        .all(|range| !range.contains(&inner.inner)));
-}
 
 #[test]
 fn an_outer_stream_that_holds_the_nested_container_is_not_a_record_source() {

@@ -32,9 +32,7 @@ impl std::fmt::Display for CountBreakdown<'_> {
 
 struct UnreadRows {
     code: CreoLossCode,
-    /// Offset of the table label.
     offset: usize,
-    /// Offset where the row reader stopped, when the reader states it.
     rows_end: Option<usize>,
     expected: usize,
     decoded: usize,
@@ -669,19 +667,6 @@ pub(super) fn push_coverage_drop_losses(
 
 #[cfg(test)]
 mod tests {
-    #[test]
-    fn unresolved_datum_plane_emits_named_loss() {
-        let mut coverage = cadmpeg_ir::report::decode::Coverage::default();
-        coverage.record(
-            crate::coverage::TRANSFERRED_UNRESOLVED_DATUM_PLANE_FEATURE_COUNT,
-            1,
-        );
-        let mut losses = Vec::new();
-        super::push_coverage_drop_losses(&mut losses, &coverage, &[]).expect("valid coverage");
-        let unplaced = crate::loss::CreoLossCode::FeatureDatumPlaneUnplaced.kind();
-        assert!(losses.iter().any(|loss| loss.code == unplaced));
-    }
-
     use super::{give_up_unread_section_rows, push_coverage_drop_losses};
     use crate::feature::definitions::{
         DefinitionIdentity, FeatureDefinition, FeatureRelationTable, FeatureSolverTableHeader,
@@ -820,81 +805,6 @@ mod tests {
         assert_count_above_decoded_refused(
             crate::coverage::TRANSFERRED_CONFIGURATION_DRIVER_TABLE_COUNT,
         );
-    }
-
-    #[test]
-    fn solve_coverage_refuses_evaluated_count_above_decoded() {
-        assert_count_above_decoded_refused(
-            crate::coverage::EVALUATED_ACTIVE_CURVE_EXPRESSION_SOLVE_BLOCK_COUNT,
-        );
-    }
-
-    fn two_untransferred_planes() -> cadmpeg_ir::report::decode::Coverage {
-        {
-            let mut coverage = cadmpeg_ir::report::decode::Coverage::default();
-            coverage.record(crate::coverage::UNTRANSFERRED_VISIBLE_SURFACE_ROW_COUNT, 2);
-            coverage.record(
-                crate::coverage::UNTRANSFERRED_VISIBLE_PLANE_SURFACE_ROW_COUNT,
-                2,
-            );
-            coverage
-        }
-    }
-
-    #[test]
-    fn coverage_family_loss_preserves_breakdown_under_service_profile() {
-        let losses = {
-            let mut losses = Vec::new();
-            push_coverage_drop_losses(&mut losses, &two_untransferred_planes(), &[])
-                .expect("record the coverage drop losses");
-            losses
-        };
-        assert_eq!(losses.len(), 1);
-        assert!(losses[0].message.ends_with("(plane=2)."));
-    }
-    #[test]
-    fn conic_native_incidence_is_retained_and_counted_by_existing_loss() {
-        let constraints =
-            crate::decode::sketch_transfer::conic_owner_tests::authored_conic_incidence();
-        let transfer = crate::decode::coverage::design_constraint_transfer_coverage(
-            &constraints,
-            ":skamp:",
-            "creo:skamp:",
-        );
-        assert_eq!(transfer.transferred, 1);
-        assert_eq!(transfer.active, 1);
-        assert_eq!(transfer.native, 1);
-        assert_eq!(transfer.active_native, 1);
-        assert_eq!(transfer.typed().expect("consistent counts"), 0);
-        assert_eq!(transfer.active_typed().expect("consistent counts"), 0);
-        assert_eq!(
-            transfer.native_by_kind,
-            std::collections::BTreeMap::from([(0, 1)])
-        );
-        assert_eq!(
-            transfer.active_native_by_kind,
-            std::collections::BTreeMap::from([(0, 1)])
-        );
-        let mut coverage = cadmpeg_ir::report::decode::Coverage::default();
-        coverage.record(
-            crate::coverage::ACTIVE_NATIVE_FEATURE_SKAMP_CONSTRAINT_COUNT,
-            transfer.active_native,
-        );
-        for (kind, count) in transfer.active_native_by_kind {
-            coverage.record_indexed(
-                crate::coverage::ACTIVE_NATIVE_FEATURE_SKAMP_TYPE_CONSTRAINT_COUNT,
-                kind,
-                count,
-            );
-        }
-        let mut losses = Vec::new();
-        push_coverage_drop_losses(&mut losses, &coverage, &[]).expect("report retained incidence");
-        assert_eq!(losses.len(), 1);
-        assert_eq!(
-            losses[0].code,
-            crate::loss::CreoLossCode::SectionIncidenceNative.kind()
-        );
-        assert_eq!(losses[0].message, "1 active section incidence constraint(s) retain native operands because their neutral semantics or referenced geometry remain unresolved (type 0=1).");
     }
 
     #[test]

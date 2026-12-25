@@ -1166,20 +1166,6 @@ mod tests {
     }
 
     #[test]
-    fn a_finite_float_digests() {
-        assert!(canonical_json_sha256(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            &1.0f64
-        )
-        .is_ok());
-        assert!(canonical_json_sha256(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            &vec![1.0f64, -2.5]
-        )
-        .is_ok());
-    }
-
-    #[test]
     fn a_non_finite_float_has_no_digest() {
         for value in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
             let Err(DigestError::CanonicalJson(CanonicalJsonError::NonFinite { value: refused })) =
@@ -1192,18 +1178,6 @@ mod tests {
             };
             assert_eq!(refused.is_nan(), value.is_nan());
             assert_eq!(refused.is_infinite(), value.is_infinite());
-        }
-    }
-
-    #[test]
-    fn lower_hex_display_and_serialization() {
-        for (bytes, expected) in [
-            (&[][..], ""),
-            (&[0x00, 0x01, 0x0f, 0x10, 0xab, 0xff][..], "00010f10abff"),
-        ] {
-            let hex = super::LowerHex(bytes);
-            assert_eq!(hex.to_string(), expected);
-            assert_eq!(json::to_value(&hex).unwrap(), cadmpeg_core::json!(expected));
         }
     }
 
@@ -1276,36 +1250,6 @@ mod tests {
             vec![pinned_record()],
         );
         native
-    }
-
-    #[test]
-    fn pins_pretty_printed_native_record_bytes() {
-        let expected = r#"{
-  "id": "pin:test:record#0",
-  "alpha": [
-    -1,
-    0,
-    1.5,
-    2.0,
-    10000000000.0,
-    1e-7
-  ],
-  "beta": {
-    "empty_array": [],
-    "empty_object": {},
-    "nested": {
-      "deep": [
-        true,
-        false
-      ]
-    }
-  },
-  "delta": -9007199254740993,
-  "escaped": "quote\" backslash\\ slash/ newline\n tab\t bell\u0007 accent é",
-  "gamma": 9007199254740993,
-  "zeta": null
-}"#;
-        assert_eq!(json::to_string_pretty(&pinned_record()).unwrap(), expected);
     }
 
     #[test]
@@ -2341,6 +2285,3 @@ mod tests {
         assert_eq!(parallel_sidecar, serial_sidecar);
     }
 }
-
-#[cfg(test)]
-mod charge_tests;

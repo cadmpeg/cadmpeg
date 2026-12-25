@@ -21,15 +21,11 @@ pub(crate) fn encoder() -> crate::SolidcraftEncoder {
 pub(crate) const STEP_TEXT: &[u8] =
     b"ISO-10303-21;\nHEADER;\nENDSEC;\nDATA;\nENDSEC;\nEND-ISO-10303-21;\n";
 
-/// `losses` without the notes that the writer joins curve ends of a sketch.
-///
-/// The curves of a code-built sketch meet by position only.
 pub(crate) fn without_assumed_joints(mut losses: Vec<LossNote>) -> Vec<LossNote> {
     losses.retain(|loss| loss.code.local_code() != "writer.sketch-joint-assumed");
     losses
 }
 
-/// The blob member name of `bytes` with `extension`.
 pub(crate) fn blob_name(bytes: &[u8], extension: &str) -> String {
     format!("blobs/{}.{extension}", cadmpeg_ir::hash::sha256_hex(bytes))
 }

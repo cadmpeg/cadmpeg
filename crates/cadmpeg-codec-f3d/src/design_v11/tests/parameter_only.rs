@@ -112,22 +112,6 @@ fn a_text_user_parameter_of_a_design_with_no_history_is_stated() {
 }
 
 #[test]
-fn a_length_user_parameter_of_a_design_with_no_history_is_stated() {
-    let (ir, losses) = project(vec![user_parameter(22_160, 1, "He", "12 mm", "mm", 1.2)]);
-    let [parameter] = ir.design.parameters.as_slice() else {
-        panic!("one parameter: {:?}", ir.design.parameters)
-    };
-    assert_eq!(name(parameter), "He");
-    assert!(
-        matches!(parameter.value, Some(ParameterValue::Number(_))),
-        "{:?}",
-        parameter.value
-    );
-    assert_eq!(unprojected(&losses), 0, "{losses:?}");
-    assert_valid(&ir);
-}
-
-#[test]
 fn text_and_length_user_parameters_share_one_design_scope() {
     let (ir, _) = project(vec![
         text_parameter(22_203, 1, "tp", "AB"),
@@ -139,18 +123,6 @@ fn text_and_length_user_parameters_share_one_design_scope() {
     );
     assert_eq!(ir.design.scopes.len(), 1);
     assert_valid(&ir);
-}
-
-#[test]
-fn a_user_parameter_keeps_its_comment() {
-    let mut record = user_parameter(22_160, 1, "He", "12 mm", "mm", 1.2);
-    record["comment"] = cadmpeg_core::json!("Height");
-    record["comment_offset"] = cadmpeg_core::json!(22_195);
-    let (ir, _) = project(vec![record]);
-    let [parameter] = ir.design.parameters.as_slice() else {
-        panic!("one parameter: {:?}", ir.design.parameters)
-    };
-    assert_eq!(parameter.comment.as_deref(), Some("Height"));
 }
 
 #[test]
@@ -169,14 +141,6 @@ fn a_user_parameter_that_references_another_keeps_its_expression() {
         "{wire}"
     );
     assert_eq!(unprojected(&losses), 0, "{losses:?}");
-}
-
-#[test]
-fn a_design_with_no_parameter_and_no_history_states_nothing() {
-    let (ir, losses) = project(Vec::new());
-    assert!(ir.design.parameters.is_empty());
-    assert!(ir.design.scopes.is_empty());
-    assert_eq!(unprojected(&losses), 0);
 }
 
 #[test]

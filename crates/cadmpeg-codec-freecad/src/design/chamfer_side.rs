@@ -12,10 +12,8 @@ use cadmpeg_ir::topology::Sense;
 
 use crate::topology_transfer::TopologyOccurrence;
 
-/// The faces at each edge of a model, and the place of each face in its shape.
 pub(super) struct EdgeUses<'a> {
     uses: HashMap<&'a str, Vec<(&'a str, Sense)>>,
-    /// The index of each face, by the `Shape` property that holds it.
     places: HashMap<(&'a str, &'a str), usize>,
 }
 
@@ -49,10 +47,6 @@ impl<'a> EdgeUses<'a> {
         Self { uses, places }
     }
 
-    /// Whether the first face of `edge` in the shape that property `shape`
-    /// stores goes along the edge against the edge's own direction. `None`
-    /// where the edge is not between two faces that go along it in opposite
-    /// directions.
     pub(super) fn first_face_is_against(&self, shape: &str, edge: &str) -> Option<bool> {
         let [one, other] = self.uses.get(edge)?.as_slice() else {
             return None;

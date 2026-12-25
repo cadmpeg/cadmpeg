@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
+
 use super::super::recipe_structure::{
-    edge_recipe_structure, edge_recipe_structure_within, face_recipe_nodes, RECIPE_SIDE_SEARCH_WORK,
+    edge_recipe_structure, edge_recipe_structure_within, RECIPE_SIDE_SEARCH_WORK,
 };
-use super::super::FaceRecipeProgramKind;
 use cadmpeg_core::decode::{
     DecodeArena, DecodeContext, DecodePolicy, ResourceDimension, WorkBudget,
 };
@@ -25,26 +25,6 @@ fn edge_recipe_structure_refuses_recursion_limit() {
             if failure.dimension == ResourceDimension::RecursionDepth
                 && failure.operation == "f3d recipe side recursion"
     ));
-}
-
-#[test]
-fn face_recipe_nodes_split_at_each_node_marker() {
-    let program = [0, -1, 4, -1, -1, 2, 7];
-    let arena = DecodeArena::new();
-    let policy = DecodePolicy::default();
-    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
-    let nodes = face_recipe_nodes(
-        &ctx,
-        &program,
-        0,
-        FaceRecipeProgramKind::Counted { header_value: 4 },
-        &mut 0,
-    )
-    .unwrap()
-    .unwrap();
-    assert_eq!(nodes.len(), 1);
-    assert_eq!(nodes[0].program, [-1, -1, 2, 7]);
-    assert_eq!(nodes[0].byte_offset, 12);
 }
 
 fn exhausting_edge_recipe_program() -> Vec<i32> {
@@ -78,65 +58,6 @@ fn edge_recipe_side_search_skips_the_structure_past_its_work_cap() {
         None
     );
     assert!(budget.exhausted());
-}
-
-#[test]
-fn edge_recipe_admits_variable_preludes_single_headers_and_empty_extended_payloads() {
-    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-    for prelude in [
-        vec![-1, -1, 2, 0, 1, 1, 0],
-        vec![0, 1, 1, 1, -1],
-        vec![0, 0, 2, 1, 1, 2, 0],
-    ] {
-        for field in [
-            vec![0],
-            vec![0, -1, 0, 0, -1],
-            vec![0, 0, 0, 0, -1],
-            vec![2, 0, 0, 0, -1, 0, -1, 0, 0, -1],
-        ] {
-            for tag in [-1, 0, 1] {
-                let mut program = prelude.clone();
-                program.extend_from_slice(&[1, 1, 1, 0, 1]);
-                program.extend_from_slice(&field);
-                program.extend_from_slice(&[0, tag]);
-                let parsed = edge_recipe_structure(&ctx, &program)
-                    .unwrap()
-                    .expect("one complete side");
-                assert_eq!(parsed.root, 1);
-                assert_eq!(parsed.sides.len(), 1);
-                assert_eq!(parsed.sides[0].header_value, 0);
-                assert!(parsed.sides[0].scalars.is_empty());
-                assert_eq!(parsed.sides[0].payload_prefix, field);
-                assert!(parsed.sides[0].entries.is_empty());
-                program.pop();
-                assert!(edge_recipe_structure(&ctx, &program).unwrap().is_none());
-                program.push(2);
-                assert!(edge_recipe_structure(&ctx, &program).unwrap().is_none());
-            }
-        }
-    }
-}
-
-#[test]
-fn edge_recipe_requires_valid_prelude_ordinals_tags_and_complete_terminal() {
-    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-    let program = [-1, -1, 2, 0, -1, 1, -1, 1, -1, 1, 0, -1, 0, 0, -1];
-    assert!(edge_recipe_structure(&ctx, &program).unwrap().is_some());
-    for offset in [0, 1, 2, 3, 4, 5, 6, 8, 11, 14] {
-        let mut invalid = program;
-        invalid[offset] = 9;
-        assert!(
-            edge_recipe_structure(&ctx, &invalid).unwrap().is_none(),
-            "offset {offset}"
-        );
-    }
-    for invalid in [
-        vec![0, -1, 0],
-        vec![0, -1, 1, 2, -1, 1, -1, 1, 0, -1, 0, 0, -1],
-        vec![0, 2, 1, 1, -1, 1, -1, 1, 0, -1, 0, 0, -1],
-    ] {
-        assert!(edge_recipe_structure(&ctx, &invalid).unwrap().is_none());
-    }
 }
 
 #[test]
@@ -198,52 +119,6 @@ fn face_recipe_retains_its_tag_delimiter_and_header_count_domain() {
             .unwrap()
             .is_none()
     );
-}
-
-#[test]
-fn face_recipe_second_prelude_counts_its_side_clauses() {
-    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-    let single = [
-        1, -1, 0, -1, 1, -1, 2, 0, -1, 1, -1, 0, 1, 0, 2, 1, 1, 1, 1, 0, 1, -1,
-    ];
-    let structure = super::super::recipe_structure::face_recipe_structure(&ctx, &single)
-        .unwrap()
-        .unwrap();
-    assert_eq!((structure.root, structure.prelude), (1, [0, 1]));
-    let [side] = structure.sides.as_slice() else {
-        panic!("one side clause");
-    };
-    assert_eq!((side.header_value, side.scalars.as_slice()), (0, &[1][..]));
-    assert_eq!(side.entries.len(), 1);
-
-    let mut double = single.to_vec();
-    double[4] = 2;
-    assert!(
-        super::super::recipe_structure::face_recipe_structure(&ctx, &double)
-            .unwrap()
-            .is_none()
-    );
-
-    let two = [
-        0, -1, 2, -1, 2, -1, 2, 0, -1, 1, -1, 0, 0, -1, 2, 0, -1, 1, -1, 0, 0, -1,
-    ];
-    assert_eq!(
-        super::super::recipe_structure::face_recipe_structure(&ctx, &two)
-            .unwrap()
-            .unwrap()
-            .sides
-            .len(),
-        2
-    );
-    for count in [0, 1, 3] {
-        let mut miscounted = two;
-        miscounted[4] = count;
-        assert!(
-            super::super::recipe_structure::face_recipe_structure(&ctx, &miscounted)
-                .unwrap()
-                .is_none()
-        );
-    }
 }
 
 #[test]

@@ -22,9 +22,7 @@ pub(super) struct Span {
 
 #[derive(Debug, Clone)]
 pub(super) struct Member {
-    /// The key, with each invalid UTF-8 sequence replaced by U+FFFD.
     pub(super) key: String,
-    /// Whether the key holds an invalid UTF-8 sequence.
     pub(super) key_invalid: bool,
     pub(super) at: usize,
     pub(super) value: Span,
@@ -92,9 +90,6 @@ impl<'a> Scanner<'a> {
         self.peek() == Some(byte)
     }
 
-    /// Reads a string and returns its text, and whether it held an invalid
-    /// UTF-8 sequence or an unpaired surrogate escape, each replaced by
-    /// U+FFFD.
     pub(super) fn string(&mut self) -> Result<(String, bool), Stop> {
         self.eat(b'"', "a string")?;
         let mut raw = Vec::new();
@@ -369,12 +364,8 @@ impl<'a> Scanner<'a> {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Found {
-    /// A string held an invalid UTF-8 sequence, replaced by U+FFFD.
     Replaced(usize),
-    /// A key was stated twice and every copy holds one value.
     Restated(String),
-    /// A key was stated twice with different values; no copy is kept. Each
-    /// copy is the extent from its key's opening quote to its value's end.
     Conflicting {
         key: String,
         copies: Vec<(usize, usize)>,
@@ -383,14 +374,9 @@ pub(super) enum Found {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Unreadable {
-    /// The text is not JSON.
     Text(Stop),
-    /// A key holds an invalid UTF-8 sequence.
     Key(usize),
-    /// A string a record reads as an id holds an invalid UTF-8 sequence: the
-    /// value of an `id` member, or text in the identity grammar.
     Id(usize),
-    /// A number is past the range of a 64-bit float.
     Number(usize),
 }
 

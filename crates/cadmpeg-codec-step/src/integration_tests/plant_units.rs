@@ -91,15 +91,12 @@ fn a_foot_context_with_millimetre_dimensions_reports_its_implied_unit() {
     );
 }
 
-/// A context of two different length units declares none that a dimension can
-/// contradict.
 #[test]
 fn a_context_of_two_length_units_reports_nothing() {
     let records = plant_item(100.0, &[100.0]).replace("((#15,#11))", "((#15,#10,#11))");
     assert!(contradictions(&records).is_empty());
 }
 
-/// Connect points `100 / 304.8` feet apart agree with the declared foot.
 #[test]
 fn dimensions_that_agree_with_the_declared_unit_report_nothing() {
     assert!(contradictions(&plant_item(100.0, &[100.0 / 304.8])).is_empty());

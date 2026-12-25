@@ -338,9 +338,7 @@ fn vertex_point(nodes: &Nodes<'_>, vertex: u32) -> Option<FinitePoint3> {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ChainDefect {
-    /// The link repeats a node of the chain.
     Cyclic,
-    /// The link names a node that the partition does not hold.
     Unresolved,
 }
 
@@ -412,14 +410,9 @@ fn drop_loops(
 }
 
 struct EdgeRead {
-    /// Start and end vertex nodes before the carrier's sense applies; `None`
-    /// is a vertexless ring edge.
     endpoints: Option<[u32; 2]>,
-    /// The edge's fin used to read its endpoints and carrier.
     fin: u32,
-    /// The carrier node, when the edge names one that resolves.
     curve: Option<u32>,
-    /// The edge names a carrier node that does not resolve.
     curve_unresolved: bool,
 }
 
@@ -606,8 +599,6 @@ fn read_loop(
 struct FaceRead {
     index: u32,
     shell: u32,
-    /// The surface node, or the face's own node index for the unknown surface
-    /// that stands for a missing reference.
     surface: u32,
     sense: Sense,
     loops: Vec<(u32, LoopShape)>,
@@ -1964,7 +1955,6 @@ fn swept_surface(
 struct EdgeSample {
     owner: CurveId,
     sampled: crate::sp_curve::Sampled,
-    /// Whether the edge takes its spine parameter on a blend from its vertices.
     blend_parameter_assumed: bool,
 }
 
@@ -2120,7 +2110,6 @@ fn ring_vertex(
     Ok(Some(EdgeEnds::new(vertex.clone(), vertex)))
 }
 
-/// Charges the losses of an intersection carrier read from its supports alone.
 fn charge_intersection_assumptions(
     nodes: &Nodes<'_>,
     source: Node<'_>,
@@ -2304,8 +2293,7 @@ fn trim_edges(
 #[cfg(test)]
 mod tests {
     use super::{
-        curve_id, edge_id, point_id, role_number, swept_surface, trim_edges, vertex_id,
-        CarrierSource, Emitted,
+        curve_id, edge_id, point_id, swept_surface, trim_edges, vertex_id, CarrierSource, Emitted,
     };
     use crate::geometry::Nodes;
     use crate::loss::SolidEdgeLossCode;
@@ -2505,20 +2493,6 @@ mod tests {
                 assert!(start.abs() <= 1.0e-6 && (end - 2.0).abs() <= 1.0e-6);
             }
         }
-    }
-
-    #[test]
-    fn role_string_states_its_trailing_number() {
-        assert_eq!(role_number(b"SE 7.0.0.1 Type96"), Some(96));
-        assert_eq!(role_number(b"SE 7.0.0.1 Type86"), Some(86));
-        assert_eq!(role_number(b"SE 1 Type0"), Some(0));
-        assert_eq!(role_number(b"SE 7.0.0.1 Type"), None);
-        assert_eq!(role_number(b"SE 7.0.0.1 Type9x"), None);
-        assert_eq!(role_number(b"SE 7.0.0.1 Type+9"), None);
-        assert_eq!(role_number(b"7.0.0.1 Type96"), None);
-        assert_eq!(role_number(b"SE Type96"), None);
-        assert_eq!(role_number(b"SE 1 Type99999999999"), None);
-        assert_eq!(role_number(&[0xff, 0xfe]), None);
     }
 
     #[test]

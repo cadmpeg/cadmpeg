@@ -12,8 +12,6 @@ use crate::carchive::reader::{WalkedEntity, WalkedExtension};
 use crate::loss::SldprtLossCode;
 use crate::resolved_features::profiles::ExactProfiles;
 
-/// The extension that a feature of `class` with the edges `edges` states, where `end` is the
-/// entity after its data, and whether its method is noted as assumed.
 fn stated(
     class: &str,
     edges: Vec<Option<WalkedEntity>>,
@@ -31,7 +29,6 @@ fn stated(
     let lane = &mut native.feature_input_lanes[0];
     let name = lane.names.iter().find(|name| name.value == "Extend1");
     let from = usize::try_from(name.unwrap().offset).unwrap();
-    // The data of the extension ends with an f64.
     let at = from + 8;
     lane.native_payload[from..at].copy_from_slice(&70_f64.to_le_bytes());
     let lane = &native.feature_input_lanes[0];
@@ -59,7 +56,6 @@ fn stated(
     ((**extend).clone(), assumed)
 }
 
-/// A side face of the sheet, by its list.
 fn side(local: u32) -> Vec<u32> {
     vec![74, 7, 1, 0, local]
 }
@@ -108,7 +104,6 @@ fn an_extension_with_an_edge_that_has_no_name_leaves_its_edges_unread() {
     assert_eq!(extend.edges.picks, Picks::Unread);
 }
 
-/// An untrimmed surface extends to the natural boundary. A picked face gives all its edges.
 #[test]
 fn an_untrimmed_surface_runs_to_the_natural_boundary() {
     let face = Some(WalkedEntity::Face(side(1)));

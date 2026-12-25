@@ -116,10 +116,6 @@ pub(super) fn exact_base_flange_operation(
 /// makes every marked slot name a record the ordered reference table lists.
 const SHEET_METAL_HEADER_SHIFTS: [usize; 2] = [0, 4];
 
-/// Largest width-distance parameter-owner count a sheet-metal edge-width mode adds.
-///
-/// The full-edge mode adds none, the symmetric mode one, and the two-sided mode
-/// two. A higher count belongs to a frame form this reader does not account for.
 // resource-cap: MAX_EDGE_WIDTH_DISTANCE_OWNERS = 1
 const MAX_EDGE_WIDTH_DISTANCE_OWNERS: usize = 2;
 
@@ -694,11 +690,6 @@ fn edge_flange_to_object_operation_at(
     references: &[u32],
     header_shift: usize,
 ) -> Option<DesignEdgeFlangeOperation> {
-    // This form has one target group and one target entity-selection operand in
-    // addition to the distance form's roles. The two marked references between
-    // the target group and the aggregate group are fixed-frame references, not
-    // entries in the scope's ordered reference table, and are retained as
-    // native references for rewrite.
     if references.len() != 11 {
         return None;
     }

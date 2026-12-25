@@ -52,8 +52,6 @@ pub(super) struct RevolvePlan<'a> {
     pub(super) profile: Vec<ProfileLoop>,
     pub(super) open_curve: bool,
     pub(super) axis: usize,
-    /// The profile curves that lie on the axis line: their loop entries take
-    /// no side entry and make no face.
     on_axis: BTreeSet<usize>,
     pub(super) angle: OwnedParameter,
     pub(super) result: Option<RevolveResult<'a>>,
@@ -320,7 +318,6 @@ fn beside(
 
 enum Turn<'a> {
     Literal,
-    /// The written parameter that holds it, with its name.
     Parameter(&'a ParameterId, String),
 }
 
@@ -340,8 +337,6 @@ impl Turn<'_> {
     }
 }
 
-/// Row 6: one side from the profile, a full turn: `ThroughAll`, or an
-/// amount of 2π in either sense, which makes the same solid.
 fn turn<'a>(
     revolve: &'a Revolve,
     parameters: &ParameterPlan,

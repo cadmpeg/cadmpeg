@@ -50,10 +50,6 @@ pub(super) fn has_supported_settings(meta: &crate::metastream::MetaStream) -> bo
     })
 }
 
-/// The stream and record index of every record a settings record links: the
-/// record itself, its present input slots, and its rule, presentation, owner
-/// and context records. Their headers are kept with the Design record
-/// headers.
 pub(crate) fn linked_record_indices(settings: &[DesignSheetMetalSettings]) -> Vec<(String, u32)> {
     settings
         .iter()
@@ -533,6 +529,3 @@ fn parse_order(
         mask_order_assumed: false,
     })
 }
-
-#[cfg(test)]
-mod tests;

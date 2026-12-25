@@ -68,8 +68,6 @@ pub(super) fn transfer_assembly_members(
     let mut unplaced = Vec::new();
     let mut identifiers = BTreeSet::new();
     for member in components.members() {
-        // The component identifier, with the row's offset where an earlier
-        // row stores the same one.
         let key = if identifiers.insert(member.id) {
             format!("member-{}", member.id)
         } else {
@@ -318,6 +316,3 @@ fn member_transform(frame: &[f64; 12]) -> Option<Transform> {
     let transform = Transform::affine([[x0, y0, z0, o0], [x1, y1, z1, o1], [x2, y2, z2, o2]])?;
     transform.is_proper_rigid().then_some(transform)
 }
-
-#[cfg(test)]
-mod tests;

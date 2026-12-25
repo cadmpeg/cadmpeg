@@ -155,9 +155,7 @@ pub(crate) const PROJECTED_CLASSES: [&str; 4] = [
 #[derive(Default)]
 struct Projected {
     elements: Vec<SketchProjection>,
-    /// The entities of the elements that a set lists.
     listed: HashSet<u32>,
-    /// A source, an offset, an element, or its curve has no reading.
     unread: bool,
 }
 
