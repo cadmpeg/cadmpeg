@@ -6,9 +6,6 @@ use cadmpeg_core::decode::u64_from_index;
 use crate::records::entity_header::BaseTypeGuid;
 use crate::test_support::streams_fixture::design_metastream_with_records;
 
-/// The Design stream and its `MetaStream` with `bodies` appended as records of
-/// one more registered type. Each body is a complete record; its class tag is
-/// set to the type row.
 pub(crate) fn with_records(
     (mut bulk, meta): (Vec<u8>, Vec<u8>),
     (type_guid, version, module): (&str, u32, &str),

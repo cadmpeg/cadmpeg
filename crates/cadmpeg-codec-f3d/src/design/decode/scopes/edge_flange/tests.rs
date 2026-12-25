@@ -285,7 +285,6 @@ fn reference_edge_wrapper_keeps_boundary_and_offset_owner_order() {
     .is_none());
 }
 
-/// The record of the full-edge wrapper 20 of the main group 70.
 fn full_edge_wrapper(padding: &[u8], bound: Option<u32>) -> Vec<u8> {
     let mut bytes = Vec::new();
     indexed_header(&mut bytes, *b"000", 20);
@@ -390,8 +389,6 @@ fn reference_edge_version_seven_reads_ordered_group_slots() {
     });
 }
 
-/// A one-edge version-7 operation with the flip byte `flip` and the two
-/// nullable references of the height target.
 fn version_seven_operation(flip: u8, target: [Option<u32>; 2]) -> Vec<u8> {
     let mut bytes = operation(1, 1, true, false, false);
     let side = 21 + prologue::LEN + 4 * 11 + 4;

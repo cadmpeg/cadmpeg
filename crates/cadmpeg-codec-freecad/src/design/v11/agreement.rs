@@ -22,13 +22,8 @@ const DERIVED: [&str; 3] = [
     "AttachmentOffset.Rotation.Roll",
 ];
 
-/// The component whose value states a rotation modulo whole turns.
 const TURN: &str = "AttachmentOffset.Rotation.Angle";
 
-/// Evaluates the neutral expression of each parameter of `stored` that an
-/// `ExpressionEngine` binds, and states the source's text where the value is
-/// not the one the property stores, with a loss. An expression that reads a
-/// value the file does not decide is not tested.
 pub(super) fn check(
     parameters: &mut [DesignParameter],
     stored: [&[StoredParameter]; 2],
@@ -89,12 +84,10 @@ fn tree(parameter: &DesignParameter) -> Option<&Node<ParameterRef>> {
     }
 }
 
-/// The value that `parameter` stores, as an expression's value.
 fn held(parameter: &DesignParameter) -> Option<Value> {
     cache_value(parameter.kind.as_ref()?, parameter.value.as_ref()?)
 }
 
-/// The distinct references of `tree`, in order of first use.
 fn references(tree: &Node<ParameterRef>) -> Vec<ParameterRef> {
     let mut found = Vec::new();
     for reference in tree.references() {
@@ -126,8 +119,6 @@ impl Values {
         values
     }
 
-    /// Gives the parameter `root` a value, after the parameters its expression
-    /// reads. A parameter whose expression reads itself has none.
     fn settle<'p>(&mut self, root: &'p str, records: &HashMap<&'p str, &'p DesignParameter>) {
         let mut open = HashSet::new();
         let mut pending = vec![root];
@@ -174,7 +165,6 @@ fn reads(tree: &Node<ParameterRef>) -> impl Iterator<Item = &str> {
     references.filter_map(|reference| Some(reference.local()?.as_str()))
 }
 
-/// A value for a loss: a number in the canonical unit of its quantity.
 fn spelling(value: &Value) -> String {
     match value {
         Value::Number { value, quantity } => match *quantity {

@@ -576,8 +576,6 @@ fn periodic_surface_lookup_rejects_a_cyclic_offset_graph() {
     );
 }
 
-/// The surface of the degree-one profile through the `(x, z)` points of
-/// `profile`, extruded to `y = 10`.
 fn extruded_profile(
     profile: [(f64, f64); 5],
     u_knots: Vec<f64>,
@@ -595,8 +593,6 @@ fn extruded_profile(
     test_surface(u_knots, 5, &control_points, weights, false)
 }
 
-/// The closest-parameter search for the surface point at `expected` returns
-/// `expected` from `seed`.
 #[track_caller]
 fn assert_closest_parameter(
     surface: &cadmpeg_ir::geometry::nurbs::NurbsSurface,

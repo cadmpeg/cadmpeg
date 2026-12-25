@@ -37,15 +37,11 @@ use super::WORKER_STACK_BYTES;
 #[cfg(not(target_arch = "wasm32"))]
 type Panic = Box<dyn Any + Send>;
 
-/// How long a worker of the process's pool waits for a copy before it runs
-/// idle cleanups and exits if excess.
 const IDLE_EXIT: Duration = Duration::from_millis(50);
 
-/// Additional time warm core workers wait before exiting after idle cleanup.
 #[cfg(not(target_arch = "wasm32"))]
 const WARM_CORE_EXTRA_IDLE: Duration = Duration::from_millis(150);
 
-/// Maximum workers kept warm through the second idle stage.
 #[cfg(not(target_arch = "wasm32"))]
 const WARM_CORE_WORKERS: usize = 4;
 
@@ -76,18 +72,14 @@ struct Shared {
     idle_exit: Duration,
 }
 
-/// The number of the next call that spawns helpers.
 #[cfg(not(target_arch = "wasm32"))]
 static NEXT_CALL: AtomicU64 = AtomicU64::new(0);
 
 #[cfg(not(target_arch = "wasm32"))]
 thread_local! {
-    /// The calls whose work has a frame on this thread's stack, with the
-    /// calls each of them is nested in.
     static ACTIVE_CALLS: RefCell<Vec<u64>> = const { RefCell::new(Vec::new()) };
 }
 
-/// Records calls as active on this thread until it is dropped.
 #[cfg(not(target_arch = "wasm32"))]
 struct Entered(usize);
 
@@ -109,7 +101,6 @@ impl Drop for Entered {
     }
 }
 
-/// A set of up to `threads` worker threads.
 pub(crate) struct WorkerPool {
     #[cfg(not(target_arch = "wasm32"))]
     shared: Arc<Shared>,
@@ -146,8 +137,6 @@ fn reserve_helpers(free: &AtomicUsize, want: usize) -> usize {
 }
 
 impl WorkerPool {
-    /// The process's pool: up to [`process_parallelism`] workers, and none
-    /// where that is 1 or the target has no threads.
     pub(crate) fn global() -> &'static WorkerPool {
         static POOL: OnceLock<WorkerPool> = OnceLock::new();
         POOL.get_or_init(|| {
@@ -160,8 +149,6 @@ impl WorkerPool {
         })
     }
 
-    /// A pool of up to `threads` workers, none of them started, whose
-    /// workers end after `idle_exit` with no copy.
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn new(threads: usize, idle_exit: Duration) -> Self {
         Self {
@@ -177,7 +164,6 @@ impl WorkerPool {
         }
     }
 
-    /// On `wasm32`, the pool runs every call inline on the calling thread.
     #[cfg(target_arch = "wasm32")]
     pub(crate) fn new(_threads: usize, _idle_exit: Duration) -> Self {
         Self { threads: 0 }
@@ -239,20 +225,6 @@ impl WorkerPool {
         Some(managed)
     }
 
-    /// Runs `caller` on the calling thread while up to `helpers` workers
-    /// each run `task` once, and returns what `caller` returned once every
-    /// run of `task` that started has returned. Copies of `task` that no
-    /// worker took before `caller` returned do not run. A panic in a run of
-    /// `task` resumes on the calling thread after that.
-    ///
-    /// A thread that waits in a nested call takes queued copies of other
-    /// calls. It does not run a copy of a call that already has a frame on its
-    /// stack: that copy could block on the frame below it, for example on an
-    /// admission window the frame holds.
-    ///
-    /// `task` is type-erased at this boundary so `rayon_core::Scope::spawn`
-    /// monomorphizes once in `cadmpeg-core` instead of walking every caller's
-    /// nested closure capture tree for `HeapJob: Job` / `Send` checks.
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn join<R>(
         &self,
@@ -264,8 +236,6 @@ impl WorkerPool {
         if helpers == 0 {
             return caller();
         }
-        // Reserve one permit per helper before touching the pool mutex or
-        // rayon scope, keeping in-flight helpers bounded by `self.threads`.
         let granted = reserve_helpers(&self.shared.free_workers, helpers);
         if granted == 0 {
             return caller();
@@ -311,7 +281,6 @@ impl WorkerPool {
         result
     }
 
-    /// Runs `caller` inline on `wasm32`, where no worker threads exist.
     #[cfg(target_arch = "wasm32")]
     pub(crate) fn join<R>(
         &self,
@@ -458,9 +427,6 @@ impl Drop for WorkerPool {
     }
 }
 
-/// Waits for the pool to remain idle across its two stages: stage 1 runs
-/// registered idle cleanups and drops pools larger than [`WARM_CORE_WORKERS`];
-/// stage 2 drops the remaining warm pool so all threads exit.
 #[cfg(not(target_arch = "wasm32"))]
 fn watch_idle(shared: &Shared) {
     let mut inner = lock(&shared.inner);

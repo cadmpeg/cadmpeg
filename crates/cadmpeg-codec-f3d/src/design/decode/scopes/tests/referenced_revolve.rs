@@ -626,13 +626,9 @@ fn marker_one_assumed_lengths_use_the_matched_layout_for_loss() {
     }
 }
 
-/// Two result-body nodes, as [`Fixture::bytes_with_nodes`] writes them.
 const TWO_NODES: [u32; 2] = [101, 111];
 
 impl Fixture {
-    /// The marked new-body frame with its fields between the angle-owner
-    /// reference and the ordered-reference count, whose result-body node list
-    /// names `nodes`.
     fn bytes_with_nodes(&self, nodes: &[u32]) -> Vec<u8> {
         fn marked(bytes: &mut Vec<u8>, record: u32) {
             bytes.push(1);

@@ -90,7 +90,6 @@ pub(crate) fn is_recipe(data: &SegmentTypeData) -> bool {
     has_type(data, RECIPE_GUID, SELECTION_BASE, &[2, 3])
 }
 
-/// Native records a Pipe relation joins, keyed by Design segment and record index.
 pub(crate) struct PipeIndex<'a> {
     types: HashMap<(&'a str, u32), Option<&'a SegmentType>>,
     classes: HashMap<(&'a str, u32), &'a SegmentType>,
@@ -153,12 +152,10 @@ impl<'a> PipeIndex<'a> {
         index
     }
 
-    /// The unique parameter owner with this record index.
     pub(crate) fn owner(&self, segment: &str, id: u32) -> Option<&'a DesignParameterOwner> {
         self.owners.get(&(segment, id)).copied().flatten()
     }
 
-    /// Construction groups owned by the scope with this record index.
     pub(crate) fn groups<'s>(
         &'s self,
         segment: &'s str,
@@ -171,8 +168,6 @@ impl<'a> PipeIndex<'a> {
             .copied()
     }
 
-    /// The unique type registration and header of a record whose class tag
-    /// selects that same type row.
     fn typed(
         &self,
         segment: &str,
@@ -185,11 +180,6 @@ impl<'a> PipeIndex<'a> {
         std::ptr::eq(data, *selected).then_some((&**data, header))
     }
 
-    /// Check the complete native relation of one Pipe scope.
-    ///
-    /// Returns `None` when any reference, type, owner, group, member, or point
-    /// relation is missing, ambiguous, or out of place, or when the groups do
-    /// not have the role sequence of the operation.
     pub(crate) fn check_relation(
         &self,
         scope: &DesignParameterScope,
@@ -261,7 +251,6 @@ impl<'a> PipeIndex<'a> {
             {
                 return None;
             }
-            // The group's members follow it immediately in the scope table.
             let member_start = ordinal.checked_add(1)?;
             if members
                 .len()
@@ -339,7 +328,6 @@ impl<'a> PipeIndex<'a> {
     }
 }
 
-/// Reject a native document whose Pipe construction lacks its complete relation.
 pub(crate) fn admit_scopes(
     design_parameter_scopes: &[DesignParameterScope],
     design_types: &[SegmentType],

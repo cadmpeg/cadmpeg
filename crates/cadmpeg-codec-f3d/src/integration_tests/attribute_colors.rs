@@ -6,8 +6,6 @@ use crate::test_support::tokens_fixture::{
 };
 use std::collections::HashMap;
 
-/// The color of the attribute chain of the first record framed from `bytes`, as
-/// red, green, blue and alpha.
 fn chain_rgba(bytes: &[u8]) -> Option<(f64, f64, f64, f64)> {
     let records = cadmpeg_asm::test_support::sab::frame(
         bytes,
@@ -28,12 +26,12 @@ fn chain_rgba(bytes: &[u8]) -> Option<(f64, f64, f64, f64)> {
 fn rgb_attribute_chain_decodes_body_color() {
     let mut bytes = Vec::new();
     t_ident(&mut bytes, "body");
-    t_ref(&mut bytes, 1); // attrib-chain head
+    t_ref(&mut bytes, 1);
     t_end(&mut bytes);
     t_subident(&mut bytes, "rgb_color");
     t_subident(&mut bytes, "st");
     t_ident(&mut bytes, "attrib");
-    t_ref(&mut bytes, -1); // next attrib
+    t_ref(&mut bytes, -1);
     t_dbl(&mut bytes, 0.1);
     t_dbl(&mut bytes, 0.2);
     t_dbl(&mut bytes, 0.3);
@@ -72,7 +70,7 @@ fn bt_text_color_attribute_chain_decodes_rgb() {
     t_subident(&mut bytes, "bt");
     t_ident(&mut bytes, "attrib");
     t_ref(&mut bytes, -1);
-    push_u8_string(&mut bytes, "4227264"); // 0x4080c0
+    push_u8_string(&mut bytes, "4227264");
     t_end(&mut bytes);
 
     assert_eq!(

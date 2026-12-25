@@ -12,7 +12,6 @@ pub(crate) const BULK: &str = "FusionAssetName[Active]/Design1/BulkStream.dat";
 const META: &str = "FusionAssetName[Active]/Design1/MetaStream.dat";
 const OTHER_META: &str = "FusionAssetName[Active]/Design2/MetaStream.dat";
 
-/// Offset of the paired header in the Hole point-data frame.
 const HOLE_POINT_DATA_PAIRED: usize = 197;
 
 const POINT_DATA_FRAME: [&str; 13] = [
@@ -31,9 +30,6 @@ const POINT_DATA_FRAME: [&str; 13] = [
     "00000000000000000000001a010000000000007600000000000000",
 ];
 
-/// A Hole point-data record (class tag 299) with its point and direction
-/// lanes, its paired header, and the records that follow it, as a version-3
-/// point-data record stores them, under record index `index`.
 pub(crate) fn hole_point_data_frame(index: u32) -> Vec<u8> {
     let hex = POINT_DATA_FRAME.concat();
     let mut frame = (0..hex.len())
@@ -46,7 +42,6 @@ pub(crate) fn hole_point_data_frame(index: u32) -> Vec<u8> {
     frame
 }
 
-/// Where the type row of the appended Hole point-data record sits.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum PointDataRow {
     /// In the type table of the scope's own Design stream.
@@ -114,20 +109,12 @@ impl References {
     }
 }
 
-/// Source-layout perturbations that keep the native relation intact or
-/// break it on purpose.
 #[derive(Clone, Default)]
 pub(crate) struct Layout {
-    /// Rotate the scope reference table so the scalar lanes do not lead it.
     pub(crate) shift_lanes: bool,
-    /// Renumber the dynamic class tags by rotating the type table.
     pub(crate) renumber: bool,
-    /// Append an indexed reference that no Pipe relation claims.
     pub(crate) extra_reference: bool,
-    /// The type version of a feature timeline whose one item is the Pipe.
     pub(crate) timeline: Option<u32>,
-    /// Append a reference to a Hole point-data record, index 700, with its
-    /// type row where the value says.
     pub(crate) hole_point_data: Option<PointDataRow>,
     /// The spelling of the references.
     pub(crate) references: References,
@@ -159,7 +146,6 @@ pub(crate) struct SectionFrame {
 }
 
 impl SectionFrame {
-    /// A frame that names the fixture's owners, settings and path.
     pub(crate) const fn of(shape: u32) -> Self {
         Self {
             references: [103, 100, 200, 106, 109],

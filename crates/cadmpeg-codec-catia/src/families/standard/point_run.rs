@@ -46,17 +46,9 @@ mod mesh;
 pub(crate) use analytic::on_surface;
 use analytic::{ClosedSolid, SolidFace};
 
-/// A point is on a plane when its distance is at most this many binary32 ulps
-/// of the larger of 1 and the absolute coordinates of the point and the origin.
 const PLANE_POINT_ULPS: f64 = 1.0;
-/// Fitted handle points, and a centroid sitting on a face, stay within this
-/// many binary32 ulps of the plane.
 const COPLANAR_ULPS: f64 = 8.0;
-/// A triple is collinear when its cross product is at most this fraction of
-/// the product of the two edge lengths, or of 1 when that product is smaller.
 const COLLINEAR_CROSS: f64 = 1.0e-8;
-/// A face polygon is rejected when its Newell vector is this close to
-/// perpendicular to the outward normal, relative to the vector's length.
 const NEWELL_PARALLEL: f64 = 1.0e-6;
 /// `03 <n> 01` plus two binary32 points. Shorter rows are not edges.
 pub(super) const MIN_ROW_BYTES: usize = 3 + 2 * 12;
@@ -79,11 +71,9 @@ struct Spine {
 pub(crate) struct DisplaySpine {
     pub(crate) face_start: usize,
     pub(crate) face_count: usize,
-    /// The counted vertex table after the point-run table.
     pub(crate) vertices: Vec<[f64; 3]>,
 }
 
-/// Face run of a parsed point-run spine, or `None` when `main` is not that spine.
 pub(crate) fn display_spine(main: &[u8]) -> Option<DisplaySpine> {
     if let Some(spine) = parse_spine(main) {
         return Some(DisplaySpine {
@@ -95,7 +85,6 @@ pub(crate) fn display_spine(main: &[u8]) -> Option<DisplaySpine> {
     analytic::display_spine(main)
 }
 
-/// The vertex rows of every point-run spine of `main`.
 pub(crate) fn stored_vertices(main: &[u8]) -> Vec<[f64; 3]> {
     crate::container::fbb_run_ranges(main)
         .into_iter()
@@ -107,18 +96,14 @@ pub(crate) fn stored_vertices(main: &[u8]) -> Vec<[f64; 3]> {
         .collect()
 }
 
-/// The point-run solids of one stream pair, decoded at their first use.
 #[derive(Default)]
 pub(crate) struct PointRunSolid(OnceLock<Option<PointRunModel>>);
 
 impl PointRunSolid {
-    /// Whether the stream pair `brep` holds point-run solids that close.
-    /// `main` is its first stream.
     pub(crate) fn closes(&self, brep: &[u8], main: &[u8]) -> bool {
         matches!(self.model(brep, main), Ok(Some(_)))
     }
 
-    /// The solids of the stream pair `brep` whose first stream is `main`.
     pub(super) fn model(
         &self,
         brep: &[u8],
@@ -135,7 +120,6 @@ impl PointRunSolid {
     }
 }
 
-/// Decoded point-run solids and the content that their entities do not hold.
 #[derive(Clone)]
 pub(super) struct PointRunModel {
     ir: CadIr,
@@ -152,7 +136,6 @@ pub(super) struct PointRunModel {
 }
 
 impl PointRunModel {
-    /// The route output, with a loss for the content that did not transfer.
     pub(super) fn into_output(self) -> Result<FamilyOutput, CodecError> {
         let Self {
             ir,
@@ -206,7 +189,6 @@ impl PointRunModel {
     }
 }
 
-/// Decode the point-run solids, or `None` when this store does not close.
 pub(super) fn decode(main: &[u8], surfaces: &[u8]) -> Result<Option<PointRunModel>, CodecError> {
     if let Some(model) = mesh::decode(main, surfaces)? {
         return Ok(Some(model));
@@ -287,7 +269,6 @@ fn parse_spine(main: &[u8]) -> Option<Spine> {
     })
 }
 
-/// The `count()` at `position`: one byte, or `ff` and a `u32`.
 pub(crate) fn parse_count(bytes: &[u8], position: &mut usize) -> Option<usize> {
     let first = *bytes.get(*position)?;
     *position = position.checked_add(1)?;
@@ -487,9 +468,6 @@ pub(super) fn vertex_index(vertices: &[[f64; 3]], point: &[f64; 3]) -> Option<us
     vertices.iter().position(|vertex| vertex == point)
 }
 
-/// Planes within one binary32 ulp of every point of the row. A corner of a
-/// planar solid lies on three faces; the two faces of the edge are the planes
-/// shared by all of its points.
 fn common_planes(points: &[[f64; 3]], planes: &[Plane]) -> Option<[usize; 2]> {
     let mut common: Option<Vec<usize>> = None;
     for point in points {
@@ -713,7 +691,6 @@ pub(super) fn dot(left: [f64; 3], right: [f64; 3]) -> f64 {
 
 type Triangle = [[f64; 3]; 3];
 
-/// Twice the area vector of `triangle`.
 fn area_vector([a, b, c]: &Triangle) -> [f64; 3] {
     cross(sub(*b, *a), sub(*c, *a))
 }

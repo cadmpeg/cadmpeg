@@ -272,7 +272,6 @@ impl<'a> BodyIndex<'a> {
     }
 }
 
-/// The segments of a composite curve, also of one below placements.
 pub(crate) fn composite_segments(geometry: &CurveGeometry) -> Option<&CompositeCurveSegments> {
     match geometry.solved()?.unplaced() {
         SolvedCurveGeometry::Composite { segments, .. } => Some(segments),
@@ -280,7 +279,6 @@ pub(crate) fn composite_segments(geometry: &CurveGeometry) -> Option<&CompositeC
     }
 }
 
-/// The surface that the metadata of `pcurve` states as its support.
 pub(crate) const fn stated_support(pcurve: &Pcurve) -> Option<&SurfaceId> {
     match &pcurve.metadata {
         PcurveMetadata::General { form } => form.support_surface.as_ref(),
@@ -329,8 +327,6 @@ pub fn is_self_contained(
     Ok(inside && held == reached.len())
 }
 
-/// The records of `geometry` whose identities `keep` accepts, in the order of
-/// their arenas.
 pub(crate) fn select_where(geometry: &Topology, keep: impl Fn(&str) -> bool) -> Topology {
     let mut selected = Topology::default();
     macro_rules! copy {

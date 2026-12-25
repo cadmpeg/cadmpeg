@@ -10,7 +10,6 @@
 use cadmpeg_ir::disjoint_set;
 use std::collections::BTreeMap;
 
-/// One class of bodies, by index into the bodies of both documents.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Class {
     /// Pairs `(a, b)` of a clean class.
@@ -23,10 +22,6 @@ pub(super) enum Class {
     Ambiguous(Vec<usize>),
 }
 
-/// The classes of the bodies whose sides are `sides` (`false` for the first
-/// document), whose comparability is `measurable`, connected by the
-/// compatible pairs `edges`, each stated once between two distinct bodies.
-/// Indices of each side are in ID order.
 pub(super) fn classes(sides: &[bool], measurable: &[bool], edges: &[(usize, usize)]) -> Vec<Class> {
     let count = sides.len();
     let mut parent: Vec<usize> = (0..count).collect();
@@ -41,8 +36,6 @@ pub(super) fn classes(sides: &[bool], measurable: &[bool], edges: &[(usize, usiz
             disjoint_set::union_to_least(&mut parent, first, second);
         }
     }
-    // Every two of `n` members are compatible where their pairs number
-    // n(n - 1)/2.
     let mut pairs: BTreeMap<usize, usize> = BTreeMap::new();
     for &(first, second) in edges {
         if measurable[first] && measurable[second] {
@@ -102,7 +95,6 @@ pub(super) fn classes(sides: &[bool], measurable: &[bool], edges: &[(usize, usiz
 mod tests {
     use super::Class;
 
-    /// The classes under `compatible`, connected by every compatible pair.
     fn classes(
         sides: &[bool],
         measurable: &[bool],

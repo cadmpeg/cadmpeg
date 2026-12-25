@@ -302,7 +302,6 @@ fn pipe_source_requires_semantic_types_and_exact_indexed_boundaries() {
     }
 }
 
-/// Prepend `prefix` to the `BulkStream` and shift both `MetaStream` indexes past it.
 fn prepend_indexed(fixture: &mut Fixture, mut prefix: Vec<u8>) {
     let secondary_at = fixture.meta.len() - 20 - 16 * fixture.secondary.len();
     let primary_at = secondary_at - 16 * fixture.records.len();

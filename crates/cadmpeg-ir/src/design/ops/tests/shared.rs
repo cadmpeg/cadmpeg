@@ -90,8 +90,6 @@ fn the_examples_of_section_2_5() {
     );
 }
 
-/// A unit arm of an internally tagged enum writes only its tag and refuses
-/// another key.
 #[test]
 fn a_centroid_locus_is_its_tag_alone() {
     assert_eq!(to_value(&Locus::Centroid), json!({"kind": "centroid"}));

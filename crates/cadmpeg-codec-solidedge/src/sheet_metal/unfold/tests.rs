@@ -11,7 +11,6 @@ use cadmpeg_ir::design::options::NativeOption;
 use super::bends::bend_faces;
 use crate::test_support::{bends_proxy, kind_document, BendSpec, Operand};
 
-/// Agreement of a computed millimetre value with the hand-computed one.
 const EPS_VALUE: f64 = 1e-9;
 /// Bytes after the function name of the bends proxy of an unfold (§15.6).
 const UNFOLD_BENDS: usize = 96;
@@ -182,7 +181,6 @@ fn a_bends_proxy_with_a_zero_or_full_turn_angle_states_no_bend() {
 #[test]
 fn a_bends_proxy_with_different_arc_spans_states_no_bend() {
     let mut proxy = proxy_with_frame(&bends_proxy(&BendSpec::default()));
-    // End angle of the first arc of the second group: 695 + 10 + 89.
     let at = 695 + 10 + 89;
     proxy[at..at + 8].copy_from_slice(&1.0_f64.to_le_bytes());
     assert!(bend_faces(&proxy).is_none());
@@ -231,7 +229,6 @@ fn a_bends_proxy_of_another_size_states_no_bend() {
 #[test]
 fn a_bends_proxy_with_a_straight_edge_in_place_of_an_arc_states_no_bend() {
     let mut proxy = proxy_with_frame(&bends_proxy(&BendSpec::default()));
-    // The kind byte of the first record of the first group.
     proxy[247] = 3;
     assert!(bend_faces(&proxy).is_none());
 }
@@ -250,7 +247,6 @@ fn a_refold_adds_no_bend_options() {
     assert!(option_mm(&result, "bend_width").is_none());
 }
 
-/// The object bytes of a proxy body: the 8-byte frame in front of it.
 fn proxy_with_frame(body: &[u8]) -> Vec<u8> {
     let mut bytes = vec![0_u8; 8];
     bytes.extend_from_slice(body);

@@ -16,8 +16,6 @@ const INPUT: u32 = 100;
 const SKETCH: u32 = 1627;
 const POINT: u64 = 379;
 
-/// The direct sketch-point envelope of input `INPUT` with `identity` after the
-/// identity record header, closed by its point-data record `INPUT + 4`.
 fn envelope(identity: &[u8]) -> Vec<u8> {
     let mut bytes = selection_envelope_head(
         *b"338",
@@ -87,8 +85,6 @@ fn sketch_point(stream: &str, record_index: u32, owner: u32, persistent_id: u64)
     .unwrap()
 }
 
-/// A sketch-point Hole carrier whose one location is the point-data record
-/// `INPUT + 4` with vertex input `INPUT`.
 fn construction() -> DesignHoleConstruction {
     json::from_value(cadmpeg_core::json!({
         "point_record_index": 1, "point_record_byte_offset": 2,
@@ -106,7 +102,6 @@ fn construction() -> DesignHoleConstruction {
     .unwrap()
 }
 
-/// The native id of the sketch point bound to the location input, if any.
 fn bound_point(headers: &[DesignRecordHeader], sketch_points: &[SketchPoint]) -> Option<String> {
     bound_point_in(&envelope(&marked_identity()), headers, sketch_points)
 }

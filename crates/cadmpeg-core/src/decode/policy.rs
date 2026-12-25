@@ -123,7 +123,6 @@ impl Default for DecodePolicy {
     }
 }
 
-/// The smaller of `ceiling` and `base + per_input_byte * input_bytes`.
 pub(super) fn proportional_allowance(
     ceiling: u64,
     base: u64,

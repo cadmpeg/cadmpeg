@@ -107,7 +107,6 @@ impl DesignRevolveConstruction {
     }
 }
 
-/// Travel of a `Revolve` scope.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum DesignRevolveTravel {
     /// Positive angular travel in radians.
@@ -132,7 +131,6 @@ pub(crate) struct DesignRevolveTargets {
     pub(crate) side_two: Option<Located<u32>>,
 }
 
-/// Opposite-side travel of a Symmetric or Two Sides `Revolve` scope.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct DesignRevolveSecondSide {
     /// Whether the scope mirrors the first side (Symmetric) rather than
@@ -410,7 +408,6 @@ pub(crate) struct DesignStoredFlag {
 }
 
 impl DesignStoredFlag {
-    /// The setting that the stored byte names: `1` set and `0` clear.
     pub(crate) const fn set(self) -> Option<bool> {
         match self.value {
             0 => Some(false),
@@ -470,7 +467,6 @@ pub(crate) struct DesignSweepOrientation {
 }
 
 impl DesignSweepOrientation {
-    /// The orientation the stored value names.
     pub(crate) const fn kind(self) -> Option<DesignSweepOrientationKind> {
         DesignSweepOrientationKind::from_stored(self.value)
     }
@@ -510,7 +506,6 @@ cadmpeg_core::named_optional_field!(
 );
 
 impl DesignSweepOrientationKind {
-    /// The orientation a stored u32 names.
     pub(crate) const fn from_stored(value: u32) -> Option<Self> {
         match value {
             1 => Some(Self::Parallel),
@@ -521,13 +516,11 @@ impl DesignSweepOrientationKind {
         }
     }
 
-    /// Whether the orientation belongs to a Sweep with a guide rail.
     pub(crate) const fn follows_rail(self) -> bool {
         matches!(self, Self::RailToPathEnd | Self::RailFullExtent)
     }
 }
 
-/// A non-null guide reference is this many bytes longer than a null one.
 pub(crate) const GUIDE_REFERENCE_GROWTH: usize = 10;
 
 /// A reference with an inline type GUID is this many bytes longer than one
@@ -539,7 +532,6 @@ pub(crate) const TYPED_REFERENCE_GROWTH: usize = crate::bytes::TYPED_LOCAL_REFER
 /// orientation, in a scope without a guide.
 pub(crate) const SHORT_SWEEP_REFERENCES: [usize; 3] = [4, 5, 8];
 
-/// The form of the body of a `Sweep` scope after its result-operation u32.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum DesignSweepBodyForm {
     /// Two scalar lanes.
@@ -553,7 +545,6 @@ pub(crate) enum DesignSweepBodyForm {
 }
 
 impl DesignSweepBodyForm {
-    /// The forms of a scope body with `lanes` scalar lanes.
     pub(crate) const fn of_lanes(lanes: usize) -> &'static [Self] {
         match lanes {
             2 => &[Self::Two],
@@ -562,7 +553,6 @@ impl DesignSweepBodyForm {
         }
     }
 
-    /// Bytes from the result-operation u32 to the solid flag.
     pub(crate) const fn solid_flag(self) -> Option<usize> {
         use crate::layout::{
             short_six_lane_sweep_controls as short, six_lane_sweep_controls as six,
@@ -574,8 +564,6 @@ impl DesignSweepBodyForm {
         }
     }
 
-    /// Bytes from the result-operation u32 to the orientation u32 that stores
-    /// `kind`.
     pub(crate) const fn orientation(self, kind: DesignSweepOrientationKind) -> Option<usize> {
         use crate::layout::{
             short_six_lane_sweep_controls as short, six_lane_sweep_controls as six,
@@ -652,7 +640,6 @@ impl DesignPipeSection {
         crate::layout::pipe_section_frame::SHAPE + growth
     }
 
-    /// The shape the stored value names.
     pub(crate) const fn shape(self) -> Option<DesignPipeSectionShape> {
         DesignPipeSectionShape::from_stored(self.shape_value)
     }
@@ -671,7 +658,6 @@ pub(crate) enum DesignPipeSectionShape {
 }
 
 impl DesignPipeSectionShape {
-    /// The shape a stored u32 names.
     pub(crate) const fn from_stored(value: u32) -> Option<Self> {
         match value {
             0 => Some(Self::Circular),
@@ -745,8 +731,6 @@ impl TryFrom<DesignPipeConstructionWire> for DesignPipeConstruction {
 }
 
 impl DesignPipeConstruction {
-    /// Whether the prefix fields sit at the compact or legacy offsets of a
-    /// scope starting at `start`, before its reference table at `table`.
     pub(super) fn scope_offsets_are_valid(&self, start: u64, table: u64) -> bool {
         use crate::layout::{
             fixed_pipe_operation_prefix as compact, legacy_pipe_operation_prefix as legacy,

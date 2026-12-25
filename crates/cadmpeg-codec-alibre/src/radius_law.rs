@@ -15,30 +15,20 @@ use cadmpeg_ir::ids::FaceId;
 
 use crate::selections::{Blend, Selections};
 
-/// The radius that the blend of a variable fillet proves.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Radius {
-    /// How the radius runs between the ends of the edge.
     pub(crate) law: Interpolation,
-    /// The corner where the edge has its first stored radius, where the two
-    /// stored radii differ and the blend shows which end has which.
     pub(crate) start: Option<Picked>,
 }
 
-/// The records that bind a blend to a variable fillet.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Stored<'a> {
     pub(crate) fillet: &'a FeatureId,
-    /// The features before the fillet.
     pub(crate) earlier: &'a [FeatureId],
-    /// The topology signatures of the edges.
     pub(crate) signatures: &'a [String],
-    /// The radii at attributes 3 and 4, in millimetres.
     pub(crate) radii: [f64; 2],
 }
 
-/// The radius that the blend of `stored` proves on its one edge, or why it
-/// proves none. Two lengths within `resolution` of each other are equal.
 pub(crate) fn prove(
     rails: &BlendRails<'_>,
     selections: &Selections,
@@ -63,8 +53,6 @@ pub(crate) fn prove(
         Ok(proven) => proven,
         Err(unproven) => return Ok(Err(unproven.reason())),
     };
-    // A law without the radii that it runs between is not checked against the
-    // stored radii.
     let Some([first, last]) = proven.ends else {
         return Ok(Err(Unproven::NoBall.reason()));
     };
@@ -84,8 +72,6 @@ pub(crate) fn prove(
     }))
 }
 
-/// The two faces at the ends of `blend`, each of which a feature of `earlier`
-/// made. A face of a later feature shows that this feature cut the blend back.
 fn blend_ends<'a>(
     rails: &BlendRails<'a>,
     selections: &Selections,

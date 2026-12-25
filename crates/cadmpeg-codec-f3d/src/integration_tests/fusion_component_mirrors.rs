@@ -11,12 +11,8 @@ use cadmpeg_ir::{Codec, DecodeOptions};
 use crate::test_support::assembly_fixture::{f3d_without_brep, f3z_archive, XREF_ROLE};
 use crate::F3dCodec;
 
-/// The timeline index of the component Mirror.
 const MIRROR: usize = 11;
 
-/// The number of current bodies, the number of bodies in the state after
-/// each timeline item with a state, by item index, and the messages of the
-/// losses that leave a state unread.
 fn bodies(bytes: &[u8]) -> (usize, Vec<(usize, usize)>, Vec<String>) {
     let result = F3dCodec
         .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
@@ -92,9 +88,6 @@ fn a_rolled_back_mirror_of_two_components_makes_no_body() {
     );
 }
 
-/// The number of evaluations of each of the members `a.f3d` and `b.f3d` of
-/// `archive` in a decode that admits `entities` entities, or `None` where the
-/// decode is refused.
 fn member_evaluations(archive: &[u8], entities: u64) -> Option<[usize; 2]> {
     let mut options = DecodeOptions::default();
     options.policy.limits.max_entities = entities;
@@ -110,9 +103,6 @@ fn member_evaluations(archive: &[u8], entities: u64) -> Option<[usize; 2]> {
     }))
 }
 
-/// At the smallest limit at which a member takes the states of its mirrored
-/// components, no member loses another state: the members read those states
-/// after the other states of every member.
 #[test]
 fn the_states_of_mirrored_components_cost_no_other_state_at_a_larger_limit() {
     let document = include_bytes!("../../../../corpus/f3d/mirror_two_components.f3d");
@@ -149,7 +139,6 @@ fn the_states_of_mirrored_components_cost_no_other_state_at_a_larger_limit() {
             _ => below = entities,
         }
     }
-    // The states of the mirrored components add the evaluation of one item.
     assert!(
         counts.iter().all(|count| count + 1 >= alone),
         "{counts:?} of {alone} states in a decode that admits {above} entities"
