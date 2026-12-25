@@ -261,32 +261,6 @@ pub(in crate::design_v11) fn blend_edge_geometry_losses(
     features: &[Feature],
     unavailable: &[BlendUnavailable],
 ) -> Option<LossNote> {
-    use cadmpeg_ir::design::ops::dressup::FilletSet;
-    use cadmpeg_ir::design::selection::{MemberOrder, PickTarget, Picks, SelectionRule};
-
-    fn missing_edges<O: MemberOrder>(picks: &Picks<O>) -> usize {
-        let explicit = match picks {
-            Picks::Named(members) => vec![members.as_slice()],
-            Picks::Rule { terms, .. } => terms
-                .iter()
-                .filter(|term| matches!(term.rule, SelectionRule::Explicit))
-                .map(|term| term.seeds.as_slice())
-                .collect(),
-            Picks::Unread => return 0,
-        };
-        explicit
-            .into_iter()
-            .flatten()
-            .filter(|pick| {
-                matches!(pick.target, PickTarget::Entity(_))
-                    && !pick
-                        .witness
-                        .as_ref()
-                        .is_some_and(resolved::has_source_geometry)
-            })
-            .count()
-    }
-
     let by_feature = unavailable
         .iter()
         .map(|entry| (&entry.feature, entry.reasons.as_slice()))
@@ -294,22 +268,15 @@ pub(in crate::design_v11) fn blend_edge_geometry_losses(
     let mut total_edges = 0usize;
     let mut entries = Vec::new();
     for feature in features {
-        let missing: usize = match &feature.definition.operation {
-            FeatureOperation::Fillet(fillet) => fillet
-                .sets
-                .iter()
-                .filter_map(|set| match set {
-                    FilletSet::Edges { edges, .. } => Some(missing_edges(&edges.picks)),
-                    _ => None,
-                })
-                .sum(),
-            FeatureOperation::Chamfer(chamfer) => chamfer
-                .sets
-                .iter()
-                .map(|set| missing_edges(&set.edges.picks))
-                .sum(),
-            _ => 0,
-        };
+        let missing = resolved::blend_picks(&feature.definition.operation)
+            .into_iter()
+            .filter(|pick| {
+                !pick
+                    .witness
+                    .as_ref()
+                    .is_some_and(resolved::has_source_geometry)
+            })
+            .count();
         if missing == 0 {
             continue;
         }
@@ -1193,11 +1160,11 @@ impl Reader<'_, '_> {
                 .get(&next.id)
                 .filter(|_| !next.is_stateless());
             let resolution = resolved::resolve_operation(
+                self.ctx,
                 corners.unwrap_or(&next.definition.operation),
                 state,
                 identities,
-            )
-            .map_err(CodecError::ResourceLimit)?;
+            )?;
             if corners.is_some() {
                 if let (Some((operation, derived)), false) =
                     (resolution.resolved, resolution.corners.is_empty())

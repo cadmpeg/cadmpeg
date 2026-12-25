@@ -2,18 +2,17 @@
 //! Configuration-local parameter expressions and stored samples.
 
 use std::borrow::Cow;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashSet};
 
-use cadmpeg_core::graph::dependency_order;
 use cadmpeg_core::text::NamedCount;
-use cadmpeg_ir::design::configuration::ParameterOverride;
-use cadmpeg_ir::design::dimension::{ParameterRef, RefTarget};
-use cadmpeg_ir::design::edit::{cache_value, evaluate, kind_value};
+use cadmpeg_ir::design::configuration::{Overrides, ParameterOverride};
+use cadmpeg_ir::design::edit::Formulas;
 use cadmpeg_ir::design::expr::{Expression, ExpressionDialect, Neutral, Node};
 use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::parameter::{DesignParameter, ParameterDefinition, ParameterValue};
 use cadmpeg_ir::design::units::UnitSymbol;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::CadIr;
 
 use super::Configurations;
 use crate::design_read::parameters::ParameterValue as Stated;
@@ -22,8 +21,6 @@ use crate::design_v11::equations;
 use crate::design_v11::parameters::{literal_like, same_value, stored_literal, typed_cache};
 use crate::history::configuration::ConfigurationSamples;
 use crate::loss::SldprtLossCode;
-
-type Tree<'a> = Cow<'a, Node<ParameterRef>>;
 
 pub(in crate::design_v11) fn project(
     configurations: &mut Configurations,
@@ -71,25 +68,24 @@ pub(in crate::design_v11) fn project(
             }
         }
     }
-    let graph = Graph::new(parameters, length_unit);
+    let formulas = formulas(parameters, length_unit);
     let base_values = samples
         .get(&active)
         .filter(|observed| !observed.is_empty())
         .map(|observed| {
-            let mut values = vec![None; parameters.len()];
-            for &position in &graph.ordered {
-                values[position] = sample(&parameters[position], base, observed);
-            }
-            values
+            parameters
+                .iter()
+                .map(|parameter| sample(parameter, base, observed))
+                .collect::<Vec<_>>()
         });
 
     let base_evaluated = samples.get(&active).map(|observed| {
-        let mut values = vec![None; parameters.len()];
-        for &position in &graph.ordered {
-            values[position] = sample(&parameters[position], base, observed)
-                .or_else(|| graph.inherited(position, &values));
-        }
-        values
+        formulas.settle(|position, evaluated| {
+            let parameter = &parameters[position];
+            sample(parameter, base, observed)
+                .or(evaluated)
+                .or_else(|| driven(parameter).cloned())
+        })
     });
 
     let empty = HashSet::new();
@@ -115,56 +111,62 @@ pub(in crate::design_v11) fn project(
                     .zip(base_value)
                     .is_some_and(|(inherited, base)| same_value(inherited, base))
         };
-        let mut effective = vec![None; parameters.len()];
+        // Whether the expression of a parameter has a value that rests on no
+        // base value of a driven parameter, which another configuration can
+        // change without a sample.
+        let mut determined = vec![false; parameters.len()];
+        formulas.settle(|position, evaluated| {
+            determined[position] = evaluated.is_some();
+            sample(&parameters[position], state, observed).or(evaluated)
+        });
         let mut unread = Vec::new();
-        for (position, ordered) in graph
-            .ordered
-            .iter()
-            .map(|&position| (position, true))
-            .chain(graph.cyclic.iter().map(|&position| (position, false)))
-        {
+        let effective = formulas.settle(|position, evaluated| {
             let parameter = &parameters[position];
-            let inherited = ordered
-                .then(|| graph.inherited(position, &effective))
-                .flatten();
+            let inherited = evaluated.or_else(|| driven(parameter).cloned());
             let Some(value) = sample(parameter, state, observed) else {
                 if observed.contains(&parameter.id) && !repeats_base(position, inherited.as_ref()) {
                     unread.push(&parameter.id);
                 }
-                effective[position] = inherited;
-                continue;
+                return inherited;
             };
             if inherited
                 .as_ref()
                 .is_some_and(|base| same_value(base, &value))
             {
-                effective[position] = inherited;
-                continue;
+                return inherited;
             }
-            let ParameterDefinition::Expression(expression) = &parameter.definition else {
-                effective[position] = inherited;
-                unread.push(&parameter.id);
-                continue;
+            let expression = match &parameter.definition {
+                ParameterDefinition::Expression(expression) => {
+                    let stated = determined[position].then(|| {
+                        literal_like(expression, &value)
+                            .or_else(|| {
+                                stored_literal(parameter.kind.as_ref()?, &value, length_unit)
+                            })
+                            .map(|node| Expression::Neutral(Neutral(node)))
+                    });
+                    let stated = stated.flatten();
+                    if stated.is_none() {
+                        unread.push(&parameter.id);
+                    }
+                    stated
+                }
+                ParameterDefinition::Driven => None,
+                _ => {
+                    unread.push(&parameter.id);
+                    return inherited;
+                }
             };
-            let expression = inherited.and_then(|_| {
-                literal_like(expression, &value)
-                    .or_else(|| stored_literal(parameter.kind.as_ref()?, &value, length_unit))
-                    .map(|node| Expression::Neutral(Neutral(node)))
-            });
-            if expression.is_none() {
-                unread.push(&parameter.id);
-            }
-            effective[position] = Some(value.clone());
             record.overrides.parameters.insert(
                 parameter.id.clone(),
                 ParameterOverride {
                     expression,
-                    value: Some(value),
+                    value: Some(value.clone()),
                 },
             );
-        }
+            Some(value)
+        });
         for (id, value) in state {
-            let Some(&position) = graph.by_id.get(id) else {
+            let Some(position) = formulas.place(id) else {
                 if base.get(id) != Some(value) {
                     unread.push(id);
                 }
@@ -202,7 +204,6 @@ pub(in crate::design_v11) fn project(
         }
     }
 
-    drop(graph);
     for (parameter, value) in parameters.iter_mut().zip(base_values.into_iter().flatten()) {
         if value.is_some()
             && matches!(
@@ -227,90 +228,78 @@ fn sample(
     typed_cache(parameter.kind.as_ref()?, state.get(&parameter.id)?.clone())
 }
 
-struct Graph<'a> {
-    parameters: &'a [DesignParameter],
-    by_id: HashMap<&'a ParameterId, usize>,
-    trees: Vec<Option<Tree<'a>>>,
-    ordered: Vec<usize>,
-    cyclic: Vec<usize>,
+/// The trees of `parameters`: their neutral expressions, and what their
+/// `SolidWorks` texts state.
+fn formulas(parameters: &[DesignParameter], length_unit: Option<UnitSymbol>) -> Formulas<'_> {
+    Formulas::new(parameters, |parameter, places| {
+        match &parameter.definition {
+            ParameterDefinition::Expression(Expression::Neutral(Neutral(node))) => {
+                Some(Cow::Borrowed(node))
+            }
+            ParameterDefinition::Expression(Expression::Source {
+                dialect: ExpressionDialect::SolidWorks,
+                tokens,
+                ..
+            }) => {
+                let kind = parameter.kind.as_ref();
+                equations::source_tree(tokens, parameters, kind, length_unit, places)
+                    .map(Cow::Owned)
+            }
+            _ => None,
+        }
+    })
 }
 
-impl<'a> Graph<'a> {
-    fn new(parameters: &'a [DesignParameter], length_unit: Option<UnitSymbol>) -> Self {
-        let by_id = parameters
-            .iter()
-            .enumerate()
-            .map(|(position, parameter)| (&parameter.id, position))
-            .collect::<HashMap<_, _>>();
-        let trees = parameters
-            .iter()
-            .map(|parameter| match &parameter.definition {
-                ParameterDefinition::Expression(Expression::Neutral(Neutral(node))) => {
-                    Some(Cow::Borrowed(node))
-                }
-                ParameterDefinition::Expression(Expression::Source {
-                    dialect: ExpressionDialect::SolidWorks,
-                    tokens,
-                    ..
-                }) => {
-                    let kind = parameter.kind.as_ref();
-                    equations::source_tree(tokens, parameters, kind, length_unit, &by_id)
-                        .map(Cow::Owned)
-                }
-                _ => None,
-            })
-            .collect::<Vec<_>>();
-
-        let reads = |position: usize| {
-            let node = trees[position].as_deref();
-            node.into_iter()
-                .flat_map(Node::references)
-                .filter_map(|reference| by_id.get(local(reference)?).copied())
-        };
-        let ordered = dependency_order(parameters.len(), reads, |position| position);
-        let mut placed = vec![false; parameters.len()];
-        for &position in &ordered {
-            placed[position] = true;
-        }
-        let cyclic = (0..parameters.len())
-            .filter(|&position| !placed[position])
-            .collect();
-        Self {
-            parameters,
-            by_id,
-            trees,
-            ordered,
-            cyclic,
-        }
-    }
-
-    fn inherited(
-        &self,
-        position: usize,
-        effective: &[Option<ParameterValue>],
-    ) -> Option<ParameterValue> {
-        let parameter = &self.parameters[position];
-        if matches!(parameter.definition, ParameterDefinition::Driven) {
-            return parameter.value.clone();
-        }
-        let result = evaluate(self.trees[position].as_deref()?, &mut |reference| {
-            let &position = self.by_id.get(local(reference)?)?;
-            cache_value(
-                self.parameters[position].kind.as_ref()?,
-                effective[position].as_ref()?,
-            )
-        })
-        .ok()?;
-        kind_value(parameter.kind.as_ref()?, result).ok()
-    }
-}
-
-fn local(reference: &ParameterRef) -> Option<&ParameterId> {
-    match reference {
-        ParameterRef {
-            target: RefTarget::Parameter(id),
-            through: None,
-        } => Some(id),
+/// The own value of a parameter that geometry or the source drives.
+fn driven(parameter: &DesignParameter) -> Option<&ParameterValue> {
+    match parameter.definition {
+        ParameterDefinition::Driven => parameter.value.as_ref(),
         _ => None,
+    }
+}
+
+/// States the sample of each parameter whose cache in its configuration the
+/// design does not give, because the parameter's own value holds in the base
+/// only (cadir-v11.md §5.13).
+pub(crate) fn state_samples(
+    ir: &mut CadIr,
+    decoded: &ConfigurationValues,
+    samples: &ConfigurationSamples,
+) {
+    let mut stated = Vec::new();
+    for (position, record) in ir.design.configurations.iter().enumerate() {
+        let (Some(state), Some(observed)) = (decoded.get(&record.id), samples.get(&record.id))
+        else {
+            continue;
+        };
+        let Ok(configured) = ir.configured_parameters(&record.scope, &record.id) else {
+            continue;
+        };
+        // A configuration that overrides nothing gets no override for a
+        // parameter that has no value in the base either.
+        let overrides = record.overrides != Overrides::default();
+        for parameter in &ir.design.parameters {
+            let held = configured.get(&parameter.id);
+            if held.is_none_or(|held| held.overridden || held.value.is_some())
+                || !(overrides || parameter.value.is_some())
+            {
+                continue;
+            }
+            if let Some(value) = sample(parameter, state, observed) {
+                stated.push((position, parameter.id.clone(), value));
+            }
+        }
+    }
+    for (position, id, value) in stated {
+        ir.design.configurations[position]
+            .overrides
+            .parameters
+            .insert(
+                id,
+                ParameterOverride {
+                    expression: None,
+                    value: Some(value),
+                },
+            );
     }
 }

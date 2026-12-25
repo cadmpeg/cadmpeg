@@ -950,6 +950,7 @@ pub(super) fn project<'a>(
         ));
     }
     let current = install_scope(ir, bar, &definition).map_err(malformed)?;
+    ir.separate_unproduced_bodies();
     inputs.evaluations(ctx, ir, &definition)?;
     assign_feature_components(ir, sources, &definition);
     name_bodies(ir, sources, current);

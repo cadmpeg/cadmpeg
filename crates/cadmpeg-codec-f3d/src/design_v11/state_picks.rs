@@ -29,7 +29,7 @@ use cadmpeg_ir::design::ops::body::{
 use cadmpeg_ir::design::ops::datum::DatumElement;
 use cadmpeg_ir::design::ops::dressup::{FilletSet, HolePositions, RoundSide};
 use cadmpeg_ir::design::ops::shared::{Limit, Locus, PatternLayout, Span};
-use cadmpeg_ir::design::ops::sheet_metal::{FlangeHeight, Rip, RipPath, SheetMetalKind};
+use cadmpeg_ir::design::ops::sheet_metal::{BendSet, FlangeHeight, Rip, RipPath, SheetMetalKind};
 use cadmpeg_ir::design::ops::sketch::{Planar, Spatial};
 use cadmpeg_ir::design::ops::surface::{
     CircleMode, FaceReference, ImplicitSection, LineMode, PatchBounds, PatchEdge,
@@ -5277,10 +5277,13 @@ impl FeatureWalker<'_, '_> {
                     SheetMetalKind::Bend { line, .. } => {
                         self.selection("kind.value.line", line, ExpectedKind::Edge);
                     }
-                    SheetMetalKind::Unfold {
-                        fixed: Some(fixed), ..
-                    } => {
-                        self.selection("kind.value.fixed", fixed, ExpectedKind::Face);
+                    SheetMetalKind::Unfold { fixed, bends } => {
+                        if let Some(fixed) = fixed {
+                            self.selection("kind.value.fixed", fixed, ExpectedKind::Face);
+                        }
+                        if let Some(BendSet::Selected(bends)) = bends {
+                            self.selection("kind.value.bends", bends, ExpectedKind::Face);
+                        }
                     }
                     SheetMetalKind::Convert(convert) => {
                         self.selection("kind.value.body", &mut convert.body, ExpectedKind::Body);

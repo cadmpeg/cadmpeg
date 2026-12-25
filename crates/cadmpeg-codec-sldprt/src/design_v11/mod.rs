@@ -49,7 +49,7 @@ use cadmpeg_core::decode::{DecodeContext, DecodeDepth, Product};
 use cadmpeg_core::text::NamedCount;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::Annotations;
-use cadmpeg_ir::design::container::{Container, OrderedKind, Rollback, UnorderedKind};
+use cadmpeg_ir::design::container::{Container, Folder, OrderedKind, Rollback, UnorderedKind};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::evaluation::{CurrentState, EvaluationStatus};
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation, StoredOrigin};
@@ -79,6 +79,7 @@ use crate::rollback::{Reading, StoredMarks, Unread};
 use crate::sole::sole;
 use cadmpeg_parasolid::xt::emitted::replay_solves::ReplaySolves;
 
+pub(crate) use configurations::values::state_samples;
 pub(crate) use equations::{managers as equation_managers, Managers as EquationManagers};
 pub(crate) use names::{faces_of, Persistent};
 pub(crate) use parameters::{displayed_length, DisplayedLength};
@@ -579,7 +580,7 @@ pub(crate) fn project(
     }
     let instances = &typed.sketches.block_instances;
     let restated = |feature: &FeatureId| instances.contains_key(feature);
-    let (folders, emptied) = order::keep_folders(
+    let (folders, emptied) = Folder::keep_members(
         &timeline.folders,
         timeline
             .features

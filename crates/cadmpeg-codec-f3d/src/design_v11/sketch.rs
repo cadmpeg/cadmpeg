@@ -270,7 +270,9 @@ pub(super) fn hold(
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
     let items = &into.items;
-    if let Some(Container::Ordered { members, .. }) = into
+    if let Some(Container::Ordered {
+        members, folders, ..
+    }) = into
         .containers
         .iter_mut()
         .find(|container| matches!(container, Container::Ordered { .. }))
@@ -290,6 +292,13 @@ pub(super) fn hold(
                 .entry(index)
                 .or_default()
                 .push(Member::Feature(owner.id.clone()));
+        }
+        for (index, inserted) in before.iter().rev() {
+            for folder in folders.iter_mut() {
+                for _ in inserted {
+                    folder.insert_member(*index);
+                }
+            }
         }
         let mut ordered = Vec::with_capacity(members.len() + owners.len());
         for (index, member) in std::mem::take(members).into_iter().enumerate() {

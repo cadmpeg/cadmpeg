@@ -178,6 +178,15 @@ struct Bodies<'a> {
     pending: Vec<(KernelRecord<'a>, usize, PendingBody)>,
 }
 
+impl Bodies<'_> {
+    /// Keeps the rank of a part result record that gives no body.
+    fn no_body(&mut self, record: &KernelRecord<'_>, ordinal: usize) {
+        if record.follows_node {
+            self.results.push((ordinal, Vec::new()));
+        }
+    }
+}
+
 enum PendingBody {
     Acis { brep: Box<AsmBrep>, retained: bool },
     Parasolid(Box<TransmitGeometry>),
@@ -406,6 +415,7 @@ fn classify<'a>(
                             Cause::Undecoded,
                             CodecError::malformed(format_args!("{carrier}: {error}")),
                         )?);
+                        bodies.no_body(record, ordinal);
                         continue;
                     }
                 };
@@ -426,6 +436,7 @@ fn classify<'a>(
                 losses.push(IronCadLossCode::KernelUnrecognized.note(format!(
                     "{carrier}: kernel tag {tag:#010x} is not ACIS or Parasolid"
                 )));
+                bodies.no_body(record, ordinal);
             }
         }
     }
@@ -473,7 +484,7 @@ fn acis_body<'a>(
     let (brep, extensions, unread) = match decoded {
         Ok(decoded) => decoded,
         Err(error) => {
-            bodies.results.push((ordinal, Vec::new()));
+            bodies.no_body(record, ordinal);
             let part = kernel_part(record, ordinal);
             bodies.given_up.push(ctx.give_up_part(part, cause, error)?);
             return Ok(());
@@ -528,7 +539,7 @@ fn parasolid_body<'a>(
                 .pending
                 .push((*record, ordinal, PendingBody::Parasolid(Box::new(decoded))));
         }
-        None => bodies.results.push((ordinal, Vec::new())),
+        None => bodies.no_body(record, ordinal),
     }
     Ok(())
 }

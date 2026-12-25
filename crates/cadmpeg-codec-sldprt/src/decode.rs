@@ -4172,12 +4172,14 @@ fn project_design(
 ) -> Result<crate::design_v11::Projection, CodecError> {
     let sldprt = cadmpeg_ir::codec_id!("sldprt");
     let projected = project_layer(ctx, &sldprt, ir, losses, |ir, losses| {
+        let (values, samples) = (&part.read.values, part.configuration_samples);
         let mut projection = crate::design_v11::project(ctx, ir, part, losses)?;
         ctx.charge_entities(
             u64_from_index(projection.added),
             "admit SLDPRT design records",
         )?;
         ir.design = std::mem::take(&mut projection.design);
+        crate::design_v11::state_samples(ir, values, samples);
         let definitions = &mut ir.model.product_definitions;
         definitions.extend(projection.root.take());
         for external in std::mem::take(&mut projection.external) {

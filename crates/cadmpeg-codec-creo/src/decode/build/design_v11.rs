@@ -83,6 +83,7 @@ pub(super) fn project(
     )?;
     parameters::omit_measured_display(ir);
     project_scope(ctx, ir, definition, &timeline, &owners, &names, occurrences)?;
+    ir.separate_unproduced_bodies();
     losses.extend(flange_loss_notes(
         timeline.iter().map(|record| &record.operation),
     ));

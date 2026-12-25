@@ -23,6 +23,7 @@ use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
+use cadmpeg_core::graph::reached;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
 use cadmpeg_ir::design::construction::{FrameAxis, FrameValue};
@@ -63,20 +64,6 @@ pub(super) struct Outcome {
     /// Whether the `assembly` section is not stated in full.
     pub(super) unread_joints: bool,
     pub(super) grounded: BTreeSet<OccurrenceId>,
-}
-
-fn reaches(places: &BTreeMap<u64, BTreeSet<u64>>, from: u64, to: u64) -> bool {
-    let mut seen = BTreeSet::new();
-    let mut pending = vec![from];
-    while let Some(component) = pending.pop() {
-        if component == to {
-            return true;
-        }
-        if seen.insert(component) {
-            pending.extend(places.get(&component).into_iter().flatten().copied());
-        }
-    }
-    false
 }
 
 /// The transform of a column-major 4×4 matrix. It is absent where the shape, a
@@ -419,7 +406,10 @@ impl Assembly<'_, '_> {
                 .and_then(Value::as_u64)
                 .filter(|target| {
                     [*target, parent].iter().all(|id| known.contains(id))
-                        && !reaches(&places, *target, parent)
+                        && !reached([*target], |id| {
+                            places.get(&id).into_iter().flatten().copied()
+                        })
+                        .contains(&parent)
                 });
             let Some(target) = target else {
                 unplaced += 1;

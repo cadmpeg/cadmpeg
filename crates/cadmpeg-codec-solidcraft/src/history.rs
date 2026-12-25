@@ -116,7 +116,8 @@ struct Walk<'w, 'c> {
     features: Vec<(u64, u64, Feature)>,
     faces: BTreeMap<u64, names::ExtrudeFace>,
     order: BTreeMap<u64, usize>,
-    bodies: BTreeMap<String, u64>,
+    /// The names of the bodies that the features so far make.
+    bodies: bind::BodyNames,
     integers: BTreeSet<String>,
     replays: BTreeMap<u64, crate::seed_replay::SeedReplay>,
 }
@@ -192,7 +193,7 @@ pub(crate) fn decode(
             features: Vec::new(),
             faces: BTreeMap::new(),
             order: BTreeMap::new(),
-            bodies: bind::body_creators(features),
+            bodies: bind::BodyNames::default(),
             integers,
             replays: BTreeMap::new(),
             annotations: &mut annotations,
@@ -209,6 +210,7 @@ pub(crate) fn decode(
                 )));
             }
             walk.feature(feature_id, record)?;
+            walk.bodies.read(record);
         }
         walk.design(params, outputs, components, assembled)?;
         losses.extend(walk.tally.losses());
@@ -1072,7 +1074,7 @@ fn extrude(
     record: &Value,
     scope: &Scope,
     sketches: &BTreeMap<u64, SketchUse>,
-    bodies: &BTreeMap<String, u64>,
+    bodies: &bind::BodyNames,
 ) -> Option<FeatureOperation> {
     let sketch = record.get("sketch")?.as_u64()?;
     if record.get("thin").is_some_and(|thin| !thin.is_null()) || !sketches.contains_key(&sketch) {
@@ -1325,7 +1327,7 @@ fn revolve(
     record: &Value,
     scope: &Scope,
     sketches: &BTreeMap<u64, SketchUse>,
-    bodies: &BTreeMap<String, u64>,
+    bodies: &bind::BodyNames,
 ) -> Option<FeatureOperation> {
     let sketch = record.get("sketch")?.as_u64()?;
     let SketchUse {
@@ -1439,7 +1441,7 @@ fn primitive(
     kind: &str,
     record: &Value,
     scope: &Scope,
-    bodies: &BTreeMap<String, u64>,
+    bodies: &bind::BodyNames,
 ) -> Option<FeatureOperation> {
     let length = |key: &str| {
         scope
