@@ -15,36 +15,12 @@ use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::units::{FinitePoint2, FinitePoint3};
 
 fn compact_entity(record: u32, primary_identity: u64) -> DesignEntitySelectionOperand {
-    DesignEntitySelectionOperand::try_new(DesignEntitySelectionOperandDraft {
-        id: format!("{STREAM}:entity#{record}"),
-        scope_record_index: SCOPE,
-        group_record_index: 100,
-        group_member_ordinal: 0,
-        record_index: record,
-        byte_offset: 0,
-        class_tag: "267".to_owned().try_into().unwrap(),
-        asset_id: "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
-            .to_owned()
-            .try_into()
-            .unwrap(),
-        asset_id_offset: 32,
-        context_id: "1b2c3d4e-5f6a-4b7c-8d9e-0f1a2b3c4d5e"
-            .to_owned()
-            .try_into()
-            .unwrap(),
-        context_id_offset: 108,
-        serialization_form: SelectionSerializationForm::Zero,
-        identity_record_index: record + 2,
-        identity_record_offset: 200,
+    DesignEntitySelectionOperand::try_new(crate::design::test_support::entity_selection_draft(
+        format!("{STREAM}:entity#{record}"),
+        SCOPE,
+        record,
         primary_identity,
-        primary_identity_offset: 221,
-        secondary: None,
-        historical_edge_candidates: Vec::new(),
-        historical_face_candidates: Vec::new(),
-        resolved_edge_slot: None,
-        next_record_index: record + 3,
-        next_byte_offset: 229,
-    })
+    ))
     .unwrap()
 }
 

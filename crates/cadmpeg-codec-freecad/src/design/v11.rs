@@ -438,6 +438,7 @@ pub(crate) fn project(
         &parameters,
         &features,
         &sketches.sketches,
+        properties,
         losses,
     );
     unfolds::insert(

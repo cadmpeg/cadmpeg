@@ -5,10 +5,7 @@ use crate::records::parameters::{
     DesignParameter, DesignParameterCompanion, DesignParameterOwner, DesignParameterOwnerWire,
 };
 use crate::records::references::DesignClassTag;
-use crate::records::sketch_geometry::{
-    SketchPoint, SketchPointClosure, SketchPointCompanion, SketchPointDraft, SketchPointRecordForm,
-};
-use cadmpeg_ir::math::Point2;
+use crate::records::sketch_geometry::SketchPoint;
 
 const STREAM: &str = "FusionAssetName[Active]/Design1/BulkStream.dat";
 const META: &str = "FusionAssetName[Active]/Design1/MetaStream.dat";
@@ -49,29 +46,13 @@ enum Frame {
 }
 
 fn point(record_index: u32) -> SketchPoint {
-    SketchPoint::try_from(SketchPointDraft {
-        id: format!(
+    SketchPoint::try_from(crate::design::test_support::sketch_point_draft(
+        format!(
             "{}:sketch-point#{record_index}",
             crate::ids::native_scope(STREAM)
         ),
         record_index,
-        owner_reference: None,
-        geometry_group: None,
-        class_tag: "256".to_owned().try_into().unwrap(),
-        byte_offset: 0,
-        coordinate_offset: 141,
-        companion: SketchPointCompanion {
-            incident_curves: Vec::new(),
-        },
-        record_form: SketchPointRecordForm::version11(
-            u64::from(record_index),
-            SketchPointClosure::Selector0State0,
-            Some(2),
-            0.0,
-        ),
-        paired_reference: 0,
-        coordinates: Point2::new(0.0, 0.0),
-    })
+    ))
     .unwrap()
 }
 

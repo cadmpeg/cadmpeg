@@ -551,24 +551,11 @@ fn sketch_graph_header(suffix: u64, members: Vec<u32>) -> DesignEntityHeader {
 
 fn sketch_graph_point(record_index: u32) -> SketchPoint {
     SketchPoint::try_from(crate::records::sketch_geometry::SketchPointDraft {
-        id: format!("f3d:native:sketch-point#{record_index}"),
-        record_index,
-        owner_reference: None,
-        geometry_group: None,
-        class_tag: crate::records::references::DesignClassTag::try_from("256".to_owned()).unwrap(),
         byte_offset: u64::from(record_index),
-        coordinate_offset: 141,
-        companion: crate::records::sketch_geometry::SketchPointCompanion {
-            incident_curves: Vec::new(),
-        },
-        record_form: crate::records::sketch_geometry::SketchPointRecordForm::version11(
-            u64::from(record_index),
-            crate::records::sketch_geometry::SketchPointClosure::Selector0State0,
-            Some(2),
-            0.0,
-        ),
-        paired_reference: 0,
-        coordinates: Point2::new(0.0, 0.0),
+        ..crate::design::test_support::sketch_point_draft(
+            format!("f3d:native:sketch-point#{record_index}"),
+            record_index,
+        )
     })
     .unwrap()
 }
