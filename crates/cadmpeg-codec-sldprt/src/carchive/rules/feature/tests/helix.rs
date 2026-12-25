@@ -1,5 +1,6 @@
 use super::super::dimension::tail_displays;
 use crate::test_support::carchive::read_with;
+use cadmpeg_test_support::bytes::push_fields;
 
 use super::super::helix::{
     helix_flag, helix_table, skip_helix_zeros, HELIX_RECORD_HEAD, HELIX_TABLE_MARK,
@@ -114,10 +115,7 @@ fn display(class: &str, ids: u32) -> Vec<u8> {
     for id in 0..ids {
         bytes.extend((id + 7).to_le_bytes());
     }
-    bytes.extend([0; 261]);
-    bytes.extend([0xff, 0xfe, 0xff, 0]);
-    bytes.extend([0; 132]);
-    bytes.extend([0, 0, 0, 0]);
+    push_fields(&mut bytes, "00*261 ff fe ff 00 00*132 00 00 00 00");
     bytes
 }
 

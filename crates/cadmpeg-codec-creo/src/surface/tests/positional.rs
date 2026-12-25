@@ -8,6 +8,7 @@ use crate::surface::split_cylinder_outline_bounds;
 use crate::surface::tabulated_cylinder_curve_replays;
 use crate::test_support::positional_cylinder_frame;
 use crate::test_support::visible_surface;
+use cadmpeg_test_support::bytes::push_fields;
 
 use crate::surface::unique_surface_parameter;
 use crate::surface::PositionalTorusFrame;
@@ -191,10 +192,10 @@ fn split_cylinder_outline_requires_the_exact_terminal_layout() {
 }
 
 fn push_tabulated_cylinder_replay(payload: &mut Vec<u8>) {
-    payload.extend_from_slice(&[
-        9, 0x13, 0xe2, 0x01, 0x00, 0x03, 0x18, 0xe6, 0x0f, 0xe6, 0xf8, 0x04, 0xf7, 32, 0xfb, 0xe2,
-        0xf7, 36,
-    ]);
+    push_fields(
+        payload,
+        "09 13 e2 01 00 03 18 e6 0f e6 f8 04 f7 20 fb e2 f7 24",
+    );
     for separator in [
         [0x18, 0xf1, 0xf7, 32, 0xe2].as_slice(),
         [0x18, 0xe2].as_slice(),
@@ -637,9 +638,7 @@ fn surface_row_direction_slots_decode_near_zero_tokens_and_torus_41() {
         let mut torus_local = Vec::new();
         let slot_index = if is_unit_minus {
             torus_local.extend_from_slice(token);
-            torus_local.extend_from_slice(&[
-                0x18, 0x18, 0x18, 0x0f, 0x18, 0x18, 0x18, 0x0f, 0x18, 0x18, 0x18,
-            ]);
+            push_fields(&mut torus_local, "18 18 18 0f 18 18 18 0f 18 18 18");
             0
         } else {
             torus_local.extend_from_slice(&[0x0f, 0x18, 0x18]);
@@ -683,9 +682,7 @@ fn surface_row_direction_slots_decode_near_zero_tokens_and_torus_41() {
     torus_41_local.extend_from_slice(&cos_bytes[1..]);
     torus_41_local.push(0x28);
     torus_41_local.extend_from_slice(&neg_sin_tail);
-    torus_41_local.push(0x18);
-    torus_41_local.extend_from_slice(&[0x18, 0x18, 0x10]);
-    torus_41_local.push(0x41);
+    push_fields(&mut torus_41_local, "18 18 18 10 41");
     torus_41_local.extend_from_slice(&neg_sin_tail);
     torus_41_local.push(0x28);
     torus_41_local.extend_from_slice(&cos_bytes[1..]);

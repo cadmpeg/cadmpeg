@@ -6,6 +6,7 @@ use super::test_fixtures::{
 };
 use crate::feature::coil::CLASS_BYTES;
 use crate::test_support::reference_list::push_reference_list;
+use cadmpeg_test_support::bytes::push_fields;
 
 pub(crate) fn document(first: bool, second: bool, selector: u16) -> Vec<u8> {
     let mut feature = content(0);
@@ -54,11 +55,7 @@ pub(crate) fn document(first: bool, second: bool, selector: u16) -> Vec<u8> {
     push_u32(&mut selection, 0);
     selection.push(0);
     let mut root = Vec::new();
-    push_u32(&mut root, 0);
-    push_u16(&mut root, 1);
-    push_u32(&mut root, 0);
-    push_u32(&mut root, 0x40);
-    root.extend_from_slice(&[0x31; 16]);
+    push_fields(&mut root, "u32:0 u16:1 u32:0 u32:0x40 31*16");
     push_utf16(&mut root, "");
     push_reference_list(&mut root, &[]);
     for _ in 0..15 {

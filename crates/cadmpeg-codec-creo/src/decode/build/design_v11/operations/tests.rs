@@ -16,6 +16,7 @@ use cadmpeg_ir::scalar::{
 };
 use cadmpeg_ir::units::UnitVector3;
 use cadmpeg_ir::units::{FinitePoint3, NonzeroVector3};
+use cadmpeg_test_support::ids::mint;
 
 use super::*;
 use crate::decode::operation::{
@@ -29,7 +30,7 @@ fn feature(key: u32) -> FeatureId {
 }
 
 fn sketch() -> SketchId {
-    SketchId::mint("creo:model:sketch#40").expect("sketch id")
+    mint::<SketchId>("creo:model:sketch#40")
 }
 
 fn unit(value: [f64; 3]) -> UnitVector3 {
@@ -326,7 +327,7 @@ fn a_revolve_states_its_axis_and_angle() {
 #[test]
 fn a_round_picks_its_edges_by_their_producing_feature() {
     let current = Operand::Current {
-        entities: vec![EdgeId::mint("creo:visibgeom:edge#9").expect("edge id")],
+        entities: vec![mint::<EdgeId>("creo:visibgeom:edge#9")],
         native: "creo:allfeatur:edgs_affected#50:9".to_owned(),
     };
     for edges in [current, generated(9)] {

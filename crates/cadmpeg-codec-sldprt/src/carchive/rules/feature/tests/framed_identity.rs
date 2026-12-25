@@ -1,5 +1,6 @@
 //! Byte-level tests of the counted identity lists that open a framed feature's block.
 
+use cadmpeg_test_support::bytes::push_fields;
 use std::collections::HashMap;
 
 use crate::carchive::reader::{Ptr, V};
@@ -21,16 +22,11 @@ fn wrapping_identity(class: &[u8], frame: &[u8], hop: &[u8], tail: &[u32]) -> Ve
     let mut bytes = class.to_vec();
     bytes.extend([0, 0]);
     bytes.extend(frame);
-    bytes.extend([0, 0]);
-    bytes.extend(7_u32.to_le_bytes());
-    bytes.extend(11_u32.to_le_bytes());
+    push_fields(&mut bytes, "00 00 u32:7 u32:11");
     bytes.extend(hop);
     bytes.extend([0, 0]);
     bytes.extend(tag(FRAME_CLASS));
-    bytes.extend([0, 0]);
-    bytes.extend(5_u32.to_le_bytes());
-    bytes.extend(13_u32.to_le_bytes());
-    bytes.extend(2_u32.to_le_bytes());
+    push_fields(&mut bytes, "00 00 u32:5 u32:13 u32:2");
     for word in tail {
         bytes.extend(word.to_le_bytes());
     }

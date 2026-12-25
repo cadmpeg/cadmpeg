@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 use crate::test_support::surface_row;
+use cadmpeg_test_support::ids::mint;
 use std::collections::BTreeSet;
 
 use cadmpeg_ir::design::ids::FeatureId;
@@ -16,10 +17,7 @@ use crate::decode::operation::{
 };
 
 fn record(operation: Operation) -> FeatureRecord {
-    FeatureRecord::new(
-        FeatureId::mint("creo:model:feature#40").expect("feature id"),
-        operation,
-    )
+    FeatureRecord::new(mint::<FeatureId>("creo:model:feature#40"), operation)
 }
 
 fn coverage(scan: &ContainerScan, operation: Operation) -> Coverage {
@@ -45,7 +43,7 @@ fn set(keys: &[&str]) -> BTreeSet<String> {
 }
 
 fn sketch() -> Profile {
-    Profile::Sketch(SketchId::mint("creo:model:sketch#917").expect("sketch id"))
+    Profile::Sketch(mint::<SketchId>("creo:model:sketch#917"))
 }
 
 fn native<I>() -> Operand<I> {

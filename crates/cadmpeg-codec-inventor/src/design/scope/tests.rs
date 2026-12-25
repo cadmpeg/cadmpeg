@@ -3,6 +3,7 @@
 use crate::test_support::located;
 use crate::test_support::test_fixtures::push_utf16;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, View};
+use cadmpeg_test_support::bytes::push_fields;
 
 use super::{
     parse_model_root, parse_parameter_table, project_model_nodes, resolve_scopes, BrepSegmentName,
@@ -15,25 +16,15 @@ use crate::record_identity::RecordTypeId;
 const DOCUMENT_SEGMENT: &str = "PmBRepSegment";
 const FLAT_SEGMENT: &str = "MbBrepSegment";
 
-fn push_u16(bytes: &mut Vec<u8>, value: u16) {
-    bytes.extend_from_slice(&value.to_le_bytes());
-}
-
 fn push_u32(bytes: &mut Vec<u8>, value: u32) {
     bytes.extend_from_slice(&value.to_le_bytes());
 }
 
 fn model_root_header() -> Vec<u8> {
     let mut bytes = Vec::new();
-    push_u32(&mut bytes, 0);
-    push_u16(&mut bytes, 2);
-    push_u32(&mut bytes, 0x8000_0002);
-    push_u32(&mut bytes, 0x40);
-    bytes.extend_from_slice(&[0x11; 16]);
+    push_fields(&mut bytes, "u32:0 u16:2 u32:0x80000002 u32:0x40 11*16");
     push_utf16(&mut bytes, "Part");
-    push_u16(&mut bytes, 2);
-    push_u16(&mut bytes, 0x3000);
-    push_u32(&mut bytes, 0);
+    push_fields(&mut bytes, "u16:2 u16:0x3000 u32:0");
     bytes
 }
 
@@ -85,22 +76,11 @@ fn identified_model_root_bytes(table: u32, repeat: u32, later_values: usize) -> 
 
 fn parameter_table_bytes(context: u32, member: u32, name: &str) -> Vec<u8> {
     let mut bytes = Vec::new();
-    push_u32(&mut bytes, 0);
-    push_u16(&mut bytes, 1);
-    push_u32(&mut bytes, 0);
-    push_u32(&mut bytes, 0x100);
+    push_fields(&mut bytes, "u32:0 u16:1 u32:0 u32:0x100");
     push_u32(&mut bytes, context);
-    push_u16(&mut bytes, 2);
-    push_u16(&mut bytes, 0x3000);
-    push_u32(&mut bytes, 1);
-    push_u32(&mut bytes, 1);
-    push_u32(&mut bytes, 0);
+    push_fields(&mut bytes, "u16:2 u16:0x3000 u32:1 u32:1 u32:0");
     push_u32(&mut bytes, member);
-    push_u16(&mut bytes, 6);
-    push_u16(&mut bytes, 0x3000);
-    push_u32(&mut bytes, 1);
-    push_u32(&mut bytes, 0);
-    push_u32(&mut bytes, 0);
+    push_fields(&mut bytes, "u16:6 u16:0x3000 u32:1 u32:0 u32:0");
     push_utf16(&mut bytes, name);
     push_u32(&mut bytes, member);
     bytes.extend_from_slice(&[0x5a; 6]);

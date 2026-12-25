@@ -2,13 +2,14 @@
 use super::ExtractFaceEnvelope;
 use crate::om::operation_record::OperationPayload;
 use crate::test_support::test_bytes::with_byte;
+use cadmpeg_test_support::bytes::push_fields;
 
 fn prefix() -> Vec<u8> {
     let mut bytes = vec![3, 0, 0, 1, 0];
-    bytes.extend([
-        1, 0, 0, 0, 1, 1, 0, 0, 1, 0, 1, 0, 1, 0, 0, 1, 255, 255, 255, 255,
-    ]);
-    bytes.extend([0; 6]);
+    push_fields(
+        &mut bytes,
+        "01 00 00 00 01 01 00 00 01 00 01 00 01 00 00 01 ff ff ff ff 00*6",
+    );
     bytes.extend([1, 3, 7, 0x80, 0, 0x90, 1, 0, 7, 0x80, 0, 0x90, 1, 0]);
     bytes.extend([1, 1, 255, 0, 0, 0, 0, 0, 0, 3, 4, 0xc3, 0xa9, 0]);
     bytes

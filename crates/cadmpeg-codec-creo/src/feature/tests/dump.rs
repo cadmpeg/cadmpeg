@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use cadmpeg_test_support::bytes::push_fields;
+use cadmpeg_test_support::ids::mint;
 use cadmpeg_test_support::{wire, EditableDecodeResult};
 
 use crate::test_support::allfeatur_row;
@@ -73,14 +75,11 @@ fn decode_keeps_differing_complete_round_carriers_unresolved() {
 
 fn strong_parent_part(mdl_status: &[u8]) -> Vec<u8> {
     let mut datum = b"srf_array\0\xf8\x01".to_vec();
-    datum.extend([4, 0x22, 1, 1, 1, 0]);
-    datum.extend([0x0f; 4]);
-    datum.extend([0x46, 0, 0, 0, 0, 0, 0, 0]);
-    datum.push(0x0f);
-    datum.extend([0x46, 0x08, 0, 0, 0, 0, 0, 0]);
-    datum.extend([0x2d, 0, 0, 0, 0, 0, 0, 0]);
-    datum.push(0x0f);
-    datum.extend([0x2d, 0x08, 0, 0, 0, 0, 0, 0]);
+    push_fields(
+        &mut datum,
+        "04 22 01 01 01 00 0f*4 46 00 00 00 00 00 00 00 0f 46 08 00 00 00 00 00 00 2d 00 00 \
+             00 00 00 00 00 0f 2d 08 00 00 00 00 00 00",
+    );
     let mut geometry = visibgeom_payload(1, 0);
     geometry.extend_from_slice(&[7, 0x22, 4, 0x01, 0, 0]);
     let allfeatur = allfeatur_row(
@@ -326,7 +325,7 @@ fn decode_transfers_feature_dimensions_as_owned_parameters() {
     let parameter = design::parameter(result.ir(), "d917_42_1");
     let repeated = design::parameter(result.ir(), "d917_42_2");
     let relation = design::parameter(result.ir(), "result");
-    let owner = ParameterOwner::Feature(IrFeatureId::mint("creo:model:feature#40").unwrap());
+    let owner = ParameterOwner::Feature(mint::<IrFeatureId>("creo:model:feature#40"));
     assert_eq!(parameter.owner, Some(owner.clone()));
     assert_eq!(repeated.owner, Some(owner));
     assert_eq!(design::name(parameter), "d917_42_1");
@@ -387,7 +386,7 @@ fn decode_transfers_decoded_dimensions_from_an_incomplete_table() {
         .expect("decode incomplete dimension table");
 
     assert_eq!(result.ir().design.parameters.len(), 2);
-    let owner = ParameterOwner::Feature(IrFeatureId::mint("creo:model:feature#40").unwrap());
+    let owner = ParameterOwner::Feature(mint::<IrFeatureId>("creo:model:feature#40"));
     assert!(result
         .ir()
         .design

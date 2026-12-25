@@ -17,6 +17,7 @@ use crate::test_support::test_fixtures::primary_envelope_fixture;
 use crate::test_support::test_fixtures::{set_segment_version, with_first_record};
 use cadmpeg_core::decode::{DecodePolicy, View};
 use cadmpeg_core::CodecError;
+use cadmpeg_test_support::bytes::push_fields;
 
 const FRAME: [u8; 16] = [
     0x08, 0xdb, 0x93, 0xdc, 0xc1, 0x49, 0xf2, 0x6f, 0xf2, 0x29, 0xec, 0xb1, 0x80, 0x4d, 0x97, 0x84,
@@ -60,15 +61,11 @@ fn frame(width: f64, height: f64, sketch: u32) -> Vec<u8> {
     for value in [width, height, -1.0, 3.0] {
         bytes.extend_from_slice(&value.to_le_bytes());
     }
-    bytes.extend_from_slice(&1u32.to_le_bytes());
-    bytes.extend_from_slice(&0x8421u16.to_le_bytes());
-    bytes.extend_from_slice(&0x7b56u16.to_le_bytes());
+    push_fields(&mut bytes, "u32:1 u16:0x8421 u16:0x7b56");
     for value in [-1.0f64, 3.0] {
         bytes.extend_from_slice(&value.to_le_bytes());
     }
-    bytes.extend_from_slice(&0u32.to_le_bytes());
-    bytes.extend_from_slice(&0x0100u16.to_le_bytes());
-    bytes.extend_from_slice(&1.0f64.to_le_bytes());
+    push_fields(&mut bytes, "u32:0 u16:0x0100 f64:1.0");
     bytes.push(1);
     bytes
 }
@@ -99,12 +96,10 @@ fn a_frame_with_masked_diagonal_and_no_explicit_cells_is_admitted() {
     for value in [4.0f64, 2.0, 0.0, 0.0] {
         bytes.extend_from_slice(&value.to_le_bytes());
     }
-    bytes.extend_from_slice(&2u32.to_le_bytes());
-    bytes.extend_from_slice(&0x8421u16.to_le_bytes());
-    bytes.extend_from_slice(&0x7bdeu16.to_le_bytes());
-    bytes.extend_from_slice(&0u32.to_le_bytes());
-    bytes.extend_from_slice(&0x0100u16.to_le_bytes());
-    bytes.extend_from_slice(&1.0f64.to_le_bytes());
+    push_fields(
+        &mut bytes,
+        "u32:2 u16:0x8421 u16:0x7bde u32:0 u16:0x0100 f64:1.0",
+    );
     bytes.push(1);
     assert!(admitted(FRAME, &bytes, VERSION));
 }

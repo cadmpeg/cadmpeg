@@ -2,6 +2,7 @@
 
 use crate::test_support::history::bare_feature;
 use crate::test_support::records::input_class;
+use cadmpeg_test_support::bytes::push_fields;
 use std::collections::BTreeMap;
 
 use cadmpeg_ir::math::{Point3, Vector3};
@@ -197,11 +198,7 @@ fn head(first: u8, second: u8) -> Vec<u8> {
     bytes.extend([0xff, 0xff, 0x01, 0x00]);
     bytes.extend(u16::try_from(entity.len()).unwrap().to_le_bytes());
     bytes.extend(entity);
-    bytes.extend([0x05, 0x80]);
-    bytes.extend(2_u32.to_le_bytes());
-    bytes.extend([0x40, 0, 0]);
-    bytes.extend(7_u32.to_le_bytes());
-    bytes.extend(7_u32.to_le_bytes());
+    push_fields(&mut bytes, "05 80 u32:2 40 00 00 u32:7 u32:7");
     bytes
 }
 
@@ -306,15 +303,10 @@ fn opposite_directions_on_one_line_stay_two_directions() {
 #[test]
 fn a_reference_head_can_hold_long_instance_tokens() {
     let mut bytes = vec![1, 0, 0, 0, 0, 0];
-    bytes.extend([0xff, 0x7f]);
-    bytes.extend(0x8000_9000_u32.to_le_bytes());
-    bytes.extend([0x11, 0x80]);
-    bytes.extend([0xff, 0x7f]);
-    bytes.extend(0x8000_9001_u32.to_le_bytes());
-    bytes.extend(2_u32.to_le_bytes());
-    bytes.extend([0x40, 0, 0]);
-    bytes.extend(7_u32.to_le_bytes());
-    bytes.extend(7_u32.to_le_bytes());
+    push_fields(
+        &mut bytes,
+        "ff 7f u32:0x80009000 11 80 ff 7f u32:0x80009001 u32:2 40 00 00 u32:7 u32:7",
+    );
     let directions = Part::new("moLPattern_c")
         .at(260, &bytes)
         .at(340, &block(2, 8, [1.0, 0.0, 0.0]))
@@ -389,9 +381,7 @@ fn more_than_two_line_blocks_give_at_most_two_lines() {
 #[test]
 fn a_plane_frame_gives_no_direction() {
     let mut plane = HANDLE.repeat(2);
-    plane.extend(0_u32.to_le_bytes());
-    plane.extend(9000_u32.to_le_bytes());
-    plane.extend([0; 8]);
+    push_fields(&mut plane, "u32:0 u32:9000 00*8");
     for value in [0.12, -0.12, 0.02, -0.02, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0] {
         plane.extend(f64::to_le_bytes(value));
     }
@@ -436,13 +426,7 @@ fn plane_tail() -> Vec<u8> {
 
 fn plane_block() -> Vec<u8> {
     let mut bytes = vec![2, 0];
-    bytes.extend([0; 37]);
-    bytes.extend(5_u32.to_le_bytes());
-    bytes.extend([0; 4]);
-    bytes.extend([0, 0]);
-    bytes.extend(1_u32.to_le_bytes());
-    bytes.extend(1_u32.to_le_bytes());
-    bytes.extend([0; 20]);
+    push_fields(&mut bytes, "00*37 u32:5 00*4 00 00 u32:1 u32:1 00*20");
     bytes.extend(HANDLE.repeat(2));
     bytes.extend(plane_tail());
     bytes

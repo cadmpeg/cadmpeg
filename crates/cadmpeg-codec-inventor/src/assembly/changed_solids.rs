@@ -588,6 +588,7 @@ mod tests {
     use super::*;
     use crate::test_support::test_fixtures::{content_at, push_u16, push_u32, push_utf16};
     use cadmpeg_core::decode::{DecodeArena, DecodePolicy};
+    use cadmpeg_test_support::bytes::push_fields;
 
     fn reference(position: u32) -> u32 {
         0x8000_0000 | (position + 1)
@@ -608,13 +609,7 @@ mod tests {
         let mut bytes = content_at(0, version, &[]);
         push_u32(&mut bytes, 0xFFFF_FFFF);
         push_u32(&mut bytes, reference(0));
-        push_u32(&mut bytes, 0);
-        push_u32(&mut bytes, 1);
-        push_u16(&mut bytes, 2);
-        push_u16(&mut bytes, 0x3000);
-        push_u32(&mut bytes, 1);
-        push_u32(&mut bytes, 0);
-        push_u32(&mut bytes, 0);
+        push_fields(&mut bytes, "u32:0 u32:1 u16:2 u16:0x3000 u32:1 u32:0 u32:0");
         push_u32(&mut bytes, reference(0));
         push_u32(&mut bytes, reference(context_ordinal));
         push_u16(&mut bytes, 6);

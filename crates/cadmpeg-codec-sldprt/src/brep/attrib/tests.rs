@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Host attribute binding tests: `SolidWorks` family selection, feature identity, and payload bindings.
 
+use cadmpeg_test_support::bytes::push_fields;
+use cadmpeg_test_support::ids::mint;
 use std::collections::HashMap;
 
 use super::{FACE_FIELDS, FACE_ID, LAST_BODY_MODIFIER};
@@ -179,11 +181,7 @@ fn wide_key_and_definition_indices_name_their_family() {
     bytes.extend(definition);
     bytes.extend(1_u16.to_be_bytes());
     bytes.extend(name);
-    bytes.extend(9000_u32.to_be_bytes());
-    bytes.extend([0; 8]);
-    bytes.extend(1_u16.to_be_bytes());
-    bytes.extend([0; 14]);
-    bytes.extend([9, 9, 1, 1]);
+    push_fields(&mut bytes, "u32be:9000 00*8 u16be:1 00*14 09 09 01 01");
     assert!(is_face_family(&bytes, 0x8000));
 }
 
@@ -261,10 +259,7 @@ fn incomplete_or_invalid_definition_schemas_do_not_bind_names() {
 fn unframed_definition_tag_in_character_values_does_not_replace_a_name() {
     let mut bytes = Vec::new();
     append_definition(&mut bytes, FACE_ID, 41, 91);
-    bytes.extend([0, 0x54]);
-    bytes.extend(8_u32.to_be_bytes());
-    bytes.extend(99_u16.to_be_bytes());
-    bytes.extend([0, 0x50, 0, 0, 0, 1, 0, 91]);
+    push_fields(&mut bytes, "00 54 u32be:8 u16be:99 00 50 00 00 00 01 00 5b");
     assert_eq!(
         definition_table(&bytes).get(&91).and_then(Option::as_deref),
         Some(FACE_ID)
@@ -544,8 +539,8 @@ fn wrapped_face_lists_keep_the_face_lists_longer_than_a_native_list() {
     use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
     use cadmpeg_ir::ids::{AttributeId, FaceId};
 
-    let face = FaceId::mint("sldprt:test:face#1").unwrap();
-    let other = FaceId::mint("sldprt:test:face#2").unwrap();
+    let face = mint::<FaceId>("sldprt:test:face#1");
+    let other = mint::<FaceId>("sldprt:test:face#2");
     let attribute =
         |key: usize, name: &str, target: AttributeTarget, values: &[i64]| SourceAttribute {
             id: AttributeId::mint(format!("sldprt:test:attribute#{key}")).unwrap(),

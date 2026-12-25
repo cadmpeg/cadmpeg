@@ -310,6 +310,7 @@ mod tests {
     use crate::om::operation_state_group_table;
     use crate::om::state_status::{operation_state_status_row_at, StateStatusPayload};
     use crate::om::tests::message_bytes;
+    use cadmpeg_test_support::bytes::push_fields;
 
     #[test]
     fn table_entries_and_messages_follow_one_block_origin() {
@@ -423,9 +424,7 @@ mod tests {
         const OPAQUE_PREFIX_BYTES: usize = 128 * 1024;
         let mut bytes = vec![0xf0; OPAQUE_PREFIX_BYTES];
         let status_start = bytes.len();
-        bytes.extend([
-            0x41, 0x83, 0x20, 0x3f, 0x44, 0x83, 0x21, 0x4b, 0xff, 0x83, 0x22, 0xff,
-        ]);
+        push_fields(&mut bytes, "41 83 20 3f 44 83 21 4b ff 83 22 ff");
         let boundary = bytes.len();
 
         let block = operation_state_block_before_boundary(&bytes, 0, boundary, 500)

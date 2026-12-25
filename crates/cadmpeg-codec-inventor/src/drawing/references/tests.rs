@@ -5,6 +5,7 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::decode::View;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_core::CodecError;
+use cadmpeg_test_support::bytes::push_fields;
 
 use crate::layout::{
     meta_external_reference as external, meta_external_revision as revision,
@@ -20,9 +21,7 @@ fn payloads() -> [Vec<u8>; 3] {
     revisions.extend_from_slice(&0_u16.to_le_bytes());
     revisions.extend_from_slice(&1_u16.to_le_bytes());
     let mut external = Vec::new();
-    external.extend_from_slice(&0_u32.to_le_bytes());
-    external.extend_from_slice(&0_u16.to_le_bytes());
-    external.extend_from_slice(&17_u16.to_le_bytes());
+    push_fields(&mut external, "u32:0 u16:0 u16:17");
     [pairs, revisions, external]
 }
 

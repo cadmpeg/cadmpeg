@@ -11,6 +11,7 @@ use crate::feature::definitions::{ScalarLane, VariableType};
 use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::design::stated_relation::SketchLocus;
+use cadmpeg_test_support::ids::mint;
 
 #[test]
 fn section_solver_linear_dimensions_require_complete_unique_semantics() {
@@ -100,7 +101,7 @@ fn section_solver_linear_dimensions_require_complete_unique_semantics() {
         with_service_context(|ctx| section_dimension_constraints(
             ctx,
             &distance_definition,
-            &SketchId::mint("creo:model:sketch#917").expect("valid test fixture")
+            &mint::<SketchId>("creo:model:sketch#917")
         ))
         .expect("test section solve")[0]
             .0
@@ -134,7 +135,7 @@ fn section_solver_linear_dimensions_require_complete_unique_semantics() {
         &with_service_context(|ctx| section_dimension_constraints(
             ctx,
             &conflicting_spanning_distance,
-            &SketchId::mint("creo:model:sketch#917").expect("valid test fixture")
+            &mint::<SketchId>("creo:model:sketch#917")
         ))
         .expect("test section solve")[0]
             .0
@@ -173,7 +174,7 @@ fn section_solver_linear_dimensions_require_complete_unique_semantics() {
         &with_service_context(|ctx| section_dimension_constraints(
             ctx,
             &conflicting_saved_spanning_distance,
-            &SketchId::mint("creo:model:sketch#917").expect("valid test fixture")
+            &mint::<SketchId>("creo:model:sketch#917")
         ))
         .expect("test section solve")[0]
             .0
@@ -197,7 +198,7 @@ fn section_solver_linear_dimensions_require_complete_unique_semantics() {
         &with_service_context(|ctx| section_dimension_constraints(
             ctx,
             &agreeing_saved_spanning_distance,
-            &SketchId::mint("creo:model:sketch#917").expect("valid test fixture")
+            &mint::<SketchId>("creo:model:sketch#917")
         ))
         .expect("test section solve")[0]
             .0
@@ -251,7 +252,7 @@ fn section_solver_linear_dimensions_require_complete_unique_semantics() {
         with_service_context(|ctx| section_dimension_constraints(
             ctx,
             &schema_orientation,
-            &SketchId::mint("creo:model:sketch#917").expect("valid test fixture")
+            &mint::<SketchId>("creo:model:sketch#917")
         ))
         .expect("test section solve")[0]
             .0
@@ -271,7 +272,7 @@ fn section_solver_linear_dimensions_require_complete_unique_semantics() {
         &with_service_context(|ctx| section_dimension_constraints(
             ctx,
             &schema_orientation,
-            &SketchId::mint("creo:model:sketch#917").expect("valid test fixture")
+            &mint::<SketchId>("creo:model:sketch#917")
         ))
         .expect("test section solve")[0]
             .0
@@ -293,7 +294,7 @@ fn section_solver_linear_dimensions_require_complete_unique_semantics() {
         &with_service_context(|ctx| section_dimension_constraints(
             ctx,
             &separate_point_distance,
-            &SketchId::mint("creo:model:sketch#917").expect("valid test fixture")
+            &mint::<SketchId>("creo:model:sketch#917")
         ))
         .expect("test section solve")[0]
             .0
@@ -314,7 +315,7 @@ fn section_solver_linear_dimensions_require_complete_unique_semantics() {
         &with_service_context(|ctx| section_dimension_constraints(
             ctx,
             &coincident_point_keys,
-            &SketchId::mint("creo:model:sketch#917").expect("valid test fixture")
+            &mint::<SketchId>("creo:model:sketch#917")
         ))
         .expect("test section solve")[0]
             .0
@@ -332,7 +333,7 @@ fn section_solver_linear_dimensions_require_complete_unique_semantics() {
         &with_service_context(|ctx| section_dimension_constraints(
             ctx,
             &separate_point_distance,
-            &SketchId::mint("creo:model:sketch#917").expect("valid test fixture")
+            &mint::<SketchId>("creo:model:sketch#917")
         ))
         .expect("test section solve")[0]
             .0
@@ -377,7 +378,7 @@ fn section_solver_linear_dimensions_require_complete_unique_semantics() {
         with_service_context(|ctx| section_dimension_constraints(
             ctx,
             &incidence_oriented_distance,
-            &SketchId::mint("creo:model:sketch#917").expect("valid test fixture")
+            &mint::<SketchId>("creo:model:sketch#917")
         ))
         .expect("test section solve")[0]
             .0
@@ -412,7 +413,7 @@ fn section_solver_linear_dimensions_require_complete_unique_semantics() {
         &with_service_context(|ctx| section_dimension_constraints(
             ctx,
             &incomplete_skamps,
-            &SketchId::mint("creo:model:sketch#917").expect("valid test fixture")
+            &mint::<SketchId>("creo:model:sketch#917")
         ))
         .expect("test section solve")[0]
             .0
@@ -450,7 +451,7 @@ fn section_solver_linear_dimensions_require_complete_unique_semantics() {
         &with_service_context(|ctx| section_dimension_constraints(
             ctx,
             &conflicting_orientation,
-            &SketchId::mint("creo:model:sketch#917").expect("valid test fixture")
+            &mint::<SketchId>("creo:model:sketch#917")
         ))
         .expect("test section solve")[0]
             .0
@@ -594,7 +595,7 @@ fn section_solver_linear_dimensions_require_complete_unique_semantics() {
         with_service_context(|ctx| section_dimension_constraints(
             ctx,
             &shared_vertex_definition,
-            &SketchId::mint("creo:model:sketch#917").expect("valid test fixture")
+            &mint::<SketchId>("creo:model:sketch#917")
         ))
         .expect("test section solve")[0]
             .0
@@ -640,7 +641,7 @@ fn section_solver_linear_dimensions_require_complete_unique_semantics() {
         section_dimension_constraints(
             ctx,
             &duplicate_relation_id,
-            &SketchId::mint("creo:model:sketch#917").expect("valid test fixture"),
+            &mint::<SketchId>("creo:model:sketch#917"),
         )
     })
     .expect("test section solve");
@@ -693,7 +694,7 @@ fn section_solver_linear_dimensions_require_complete_unique_semantics() {
     assert!(matches!(
         &with_service_context(|ctx| section_dimension_constraints(ctx,
             &duplicate_measured_segment,
-            &SketchId::mint("creo:model:sketch#917").expect("valid test fixture")
+            &mint::<SketchId>("creo:model:sketch#917")
         )).expect("test section solve")[0]
             .0
             .kind,
@@ -714,7 +715,7 @@ fn section_solver_linear_dimensions_require_complete_unique_semantics() {
     assert!(matches!(
         &with_service_context(|ctx| section_dimension_constraints(ctx,
             &duplicate_measured_segment,
-            &SketchId::mint("creo:model:sketch#917").expect("valid test fixture")
+            &mint::<SketchId>("creo:model:sketch#917")
         )).expect("test section solve")[0]
             .0
             .kind,
@@ -734,7 +735,7 @@ fn section_solver_linear_dimensions_require_complete_unique_semantics() {
         &with_service_context(|ctx| section_dimension_constraints(
             ctx,
             &angular_distance,
-            &SketchId::mint("creo:model:sketch#917").expect("valid test fixture")
+            &mint::<SketchId>("creo:model:sketch#917")
         ))
         .expect("test section solve")[0]
             .0
@@ -766,7 +767,7 @@ fn section_solver_linear_dimensions_require_complete_unique_semantics() {
         section_dimension_constraints(
             ctx,
             &duplicate_dimension,
-            &SketchId::mint("creo:model:sketch#917").expect("valid test fixture"),
+            &mint::<SketchId>("creo:model:sketch#917"),
         )
     })
     .expect("test section solve");
@@ -787,7 +788,7 @@ fn unequal_axis_distances_reject_contradicting_parameter_bindings() {
     use crate::decode::sketch_transfer::constraints::section_dimension_constraints_with_losses;
     use crate::feature::definitions::{DimensionValue, FeatureSectionPoint};
 
-    let sketch = SketchId::mint("creo:model:sketch#917").expect("sketch");
+    let sketch = mint::<SketchId>("creo:model:sketch#917");
     for (horizontal, expected) in [(true, 7.0), (false, 11.0)] {
         for contradicts in [false, true] {
             let mut definition = super::fixtures::distance_definition(&base_definition());

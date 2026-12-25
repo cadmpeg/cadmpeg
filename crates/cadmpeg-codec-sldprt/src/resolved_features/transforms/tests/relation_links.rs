@@ -23,6 +23,8 @@ use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::design::stated_relation::SketchLocus;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::PositiveAngle;
+use cadmpeg_test_support::bytes::set_fields;
+use cadmpeg_test_support::ids::mint;
 use std::collections::HashMap;
 
 #[test]
@@ -149,7 +151,7 @@ fn self_link_does_not_make_a_relation_operand_bearing() {
 
 #[test]
 fn axis_relation_accepts_two_forward_points_through_identity_collisions() {
-    let sketch = SketchId::mint("synthetic:test:id#sketch").unwrap();
+    let sketch = mint::<SketchId>("synthetic:test:id#sketch");
     let mut relation = marker("relation", None);
     relation.reclassify(SketchInputKind::Relation(SketchRelationKind::Horizontal));
     relation = relation.with_test_identity(relation.object_index(), Some(7));
@@ -229,9 +231,9 @@ fn object_index_collision_remains_a_forward_curve_operand() {
     let markers = HashMap::from([(relation.id(), &relation), (line.id(), &line)]);
     let loci = HashMap::from([(
         line.id().to_string(),
-        vec![SketchLocus::Entity(
-            SketchEntityId::mint("synthetic:test:id#line-entity").unwrap(),
-        )],
+        vec![SketchLocus::Entity(mint::<SketchEntityId>(
+            "synthetic:test:id#line-entity",
+        ))],
     )]);
 
     assert_eq!(
@@ -243,7 +245,7 @@ fn object_index_collision_remains_a_forward_curve_operand() {
         )
         .unwrap(),
         Some(SketchConstraintDefinitionInput::Horizontal {
-            entity: SketchEntityId::mint("synthetic:test:id#line-entity").unwrap(),
+            entity: mint::<SketchEntityId>("synthetic:test:id#line-entity"),
         })
     );
 }
@@ -279,15 +281,15 @@ fn self_identifying_forward_curve_link_is_excluded_from_arc_relation() {
     let loci = HashMap::from([
         (
             ignored_arc.id().to_string(),
-            vec![SketchLocus::Entity(
-                SketchEntityId::mint("synthetic:test:id#ignored-entity").unwrap(),
-            )],
+            vec![SketchLocus::Entity(mint::<SketchEntityId>(
+                "synthetic:test:id#ignored-entity",
+            ))],
         ),
         (
             operand_arc.id().to_string(),
-            vec![SketchLocus::Entity(
-                SketchEntityId::mint("synthetic:test:id#operand-entity").unwrap(),
-            )],
+            vec![SketchLocus::Entity(mint::<SketchEntityId>(
+                "synthetic:test:id#operand-entity",
+            ))],
         ),
     ]);
 
@@ -300,7 +302,7 @@ fn self_identifying_forward_curve_link_is_excluded_from_arc_relation() {
         )
         .unwrap(),
         Some(SketchConstraintDefinitionInput::ArcAngle {
-            entity: SketchEntityId::mint("synthetic:test:id#operand-entity").unwrap(),
+            entity: mint::<SketchEntityId>("synthetic:test:id#operand-entity"),
             angle: PositiveAngle::new(std::f64::consts::FRAC_PI_2).unwrap(),
         })
     );
@@ -342,29 +344,29 @@ fn self_identifying_forward_link_is_not_a_relation_locus() {
     let loci = HashMap::from([
         (
             center.id().to_string(),
-            vec![SketchLocus::Center(
-                SketchEntityId::mint("synthetic:test:id#arc").unwrap(),
-            )],
+            vec![SketchLocus::Center(mint::<SketchEntityId>(
+                "synthetic:test:id#arc",
+            ))],
         ),
         (
             first.id().to_string(),
-            vec![SketchLocus::Entity(
-                SketchEntityId::mint("synthetic:test:id#first-point").unwrap(),
-            )],
+            vec![SketchLocus::Entity(mint::<SketchEntityId>(
+                "synthetic:test:id#first-point",
+            ))],
         ),
         (
             second.id().to_string(),
-            vec![SketchLocus::Entity(
-                SketchEntityId::mint("synthetic:test:id#second-point").unwrap(),
-            )],
+            vec![SketchLocus::Entity(mint::<SketchEntityId>(
+                "synthetic:test:id#second-point",
+            ))],
         ),
     ]);
 
     assert_eq!(
         relation_operand_loci(&relation, &markers, &loci),
         Some(vec![
-            SketchLocus::Entity(SketchEntityId::mint("synthetic:test:id#first-point").unwrap()),
-            SketchLocus::Entity(SketchEntityId::mint("synthetic:test:id#second-point").unwrap()),
+            SketchLocus::Entity(mint::<SketchEntityId>("synthetic:test:id#first-point")),
+            SketchLocus::Entity(mint::<SketchEntityId>("synthetic:test:id#second-point")),
         ])
     );
 }
@@ -397,15 +399,15 @@ fn native_fallback_entities_exclude_self_identity_collisions() {
     let loci = HashMap::from([
         (
             collision.id().to_string(),
-            vec![SketchLocus::Entity(
-                SketchEntityId::mint("synthetic:test:id#collision").unwrap(),
-            )],
+            vec![SketchLocus::Entity(mint::<SketchEntityId>(
+                "synthetic:test:id#collision",
+            ))],
         ),
         (
             operand.id().to_string(),
-            vec![SketchLocus::Entity(
-                SketchEntityId::mint("synthetic:test:id#operand").unwrap(),
-            )],
+            vec![SketchLocus::Entity(mint::<SketchEntityId>(
+                "synthetic:test:id#operand",
+            ))],
         ),
     ]);
 
@@ -423,7 +425,7 @@ fn native_fallback_entities_exclude_self_identity_collisions() {
     };
     assert_eq!(
         entities,
-        [SketchEntityId::mint("synthetic:test:id#operand").unwrap()]
+        [mint::<SketchEntityId>("synthetic:test:id#operand")]
     );
     assert_eq!(operands.len(), 2);
 }
@@ -442,8 +444,8 @@ fn exact_curve_identity_precedes_incident_locus_expansion() {
     let mut curve = marker("curve-marker", Some([1.0, 1.0]));
     curve.reclassify(SketchInputKind::LineOrCircle);
     let markers = HashMap::from([(relation.id(), &relation), (curve.id(), &curve)]);
-    let exact = SketchEntityId::mint("synthetic:test:id#exact").unwrap();
-    let incident = SketchEntityId::mint("synthetic:test:id#incident").unwrap();
+    let exact = mint::<SketchEntityId>("synthetic:test:id#exact");
+    let incident = mint::<SketchEntityId>("synthetic:test:id#incident");
     let loci = HashMap::from([(
         curve.id().to_string(),
         vec![
@@ -454,7 +456,7 @@ fn exact_curve_identity_precedes_incident_locus_expansion() {
     let entity = |id: SketchEntityId, native_ref: Option<&str>, start, end| {
         SketchEntity::new(
             id,
-            SketchId::mint("synthetic:test:id#sketch").unwrap(),
+            mint::<SketchId>("synthetic:test:id#sketch"),
             SketchGeometry::try_from(SketchGeometryDefinition::Line { start, end }).unwrap(),
         )
         .with_native_ref(native_ref.map(str::to_string))
@@ -473,7 +475,7 @@ fn exact_curve_identity_precedes_incident_locus_expansion() {
         typed_marker_relation_definition_in_sketch(
             &cadmpeg_core::decode::test_support::service_decode_context(),
             &relation,
-            &SketchId::mint("synthetic:test:id#sketch").unwrap(),
+            &mint::<SketchId>("synthetic:test:id#sketch"),
             &entities,
             &markers,
             &loci,
@@ -509,14 +511,14 @@ fn fixed_relation_selects_one_geometry_operand_beside_auxiliary_relation_handles
         (point.id(), &point),
         (radius.id(), &radius),
     ]);
-    let point_id = SketchEntityId::mint("synthetic:test:id#point-entity").unwrap();
+    let point_id = mint::<SketchEntityId>("synthetic:test:id#point-entity");
     let loci = HashMap::from([(
         point.id().to_string(),
         vec![SketchLocus::Entity(point_id.clone())],
     )]);
     let point_entity = SketchEntity::new(
         point_id.clone(),
-        SketchId::mint("synthetic:test:id#sketch").unwrap(),
+        mint::<SketchId>("synthetic:test:id#sketch"),
         SketchGeometry::try_from(SketchGeometryDefinition::Point {
             position: Point2::new(1.0, 2.0),
         })
@@ -528,7 +530,7 @@ fn fixed_relation_selects_one_geometry_operand_beside_auxiliary_relation_handles
         typed_marker_relation_definition_in_sketch(
             &cadmpeg_core::decode::test_support::service_decode_context(),
             &relation,
-            &SketchId::mint("synthetic:test:id#sketch").unwrap(),
+            &mint::<SketchId>("synthetic:test:id#sketch"),
             std::slice::from_ref(&point_entity),
             &markers,
             &loci,
@@ -566,16 +568,16 @@ fn fixed_relation_selects_one_geometry_operand_beside_auxiliary_relation_handles
         ),
         (
             second.id().to_string(),
-            vec![SketchLocus::Entity(
-                SketchEntityId::mint("synthetic:test:id#second-entity").unwrap(),
-            )],
+            vec![SketchLocus::Entity(mint::<SketchEntityId>(
+                "synthetic:test:id#second-entity",
+            ))],
         ),
     ]);
     assert!(matches!(
         typed_marker_relation_definition_in_sketch(
             &cadmpeg_core::decode::test_support::service_decode_context(),
             &relation,
-            &SketchId::mint("synthetic:test:id#sketch").unwrap(),
+            &mint::<SketchId>("synthetic:test:id#sketch"),
             &[point_entity],
             &markers,
             &loci,
@@ -704,15 +706,11 @@ fn terminal_profile_curve_resolves_point_identity_endpoints() {
     let mut payload = vec![0; 92 + super::LEGACY_SKETCH_MARKER.len()];
     payload[..super::LEGACY_SKETCH_MARKER.len()].copy_from_slice(super::LEGACY_SKETCH_MARKER);
     payload[5..13].fill(0xff);
-    payload[13..17].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf]);
-    payload[23..27].copy_from_slice(&[0x04, 0x00, 0x02, 0x00]);
-    payload[27..29].copy_from_slice(&1u16.to_le_bytes());
-    payload[31..39].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x05, 0x00]);
-    payload[48..56].copy_from_slice(&1.0f64.to_le_bytes());
-    payload[64..66].copy_from_slice(&15u16.to_le_bytes());
-    payload[66..68].copy_from_slice(&16u16.to_le_bytes());
-    payload[72..80].copy_from_slice(&(-1.0f64).to_le_bytes());
-    payload[80..84].copy_from_slice(&[0x00, 0x00, 0x02, 0x00]);
+    set_fields(
+        &mut payload,
+        "@13 00 00 80 bf @23 04 00 02 00 u16:1 @31 00 00 80 bf 00 00 05 00 @48 f64:1.0 @64 \
+             u16:15 u16:16 @72 f64:-1.0 00 00 02 00",
+    );
     payload[92..].copy_from_slice(super::LEGACY_SKETCH_MARKER);
     let mut curve = marker("curve", None);
     curve.reclassify(SketchInputKind::LineOrCircle);
@@ -753,8 +751,8 @@ fn a_layered_marker_link_graph_resolves_each_marker_once() {
             markers.push(node);
         }
     }
-    let first = SketchEntityId::mint("synthetic:test:id#first").unwrap();
-    let second = SketchEntityId::mint("synthetic:test:id#second").unwrap();
+    let first = mint::<SketchEntityId>("synthetic:test:id#first");
+    let second = mint::<SketchEntityId>("synthetic:test:id#second");
     let loci_by_marker = (0..WIDTH)
         .map(|column| {
             (

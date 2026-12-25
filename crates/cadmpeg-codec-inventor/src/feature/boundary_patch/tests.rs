@@ -12,6 +12,7 @@ use crate::feature::{PmDcFeatureProperty, PmDcFeaturePropertyKind, PmDcFeatureRe
 use crate::pmdc::PmDcReferenceList;
 use crate::record_identity::{Located, RecordTypeId};
 use crate::test_support::test_fixtures::parse;
+use cadmpeg_test_support::ids::mint;
 
 const SKETCH: u32 = 50;
 const LINK: u32 = 51;
@@ -68,7 +69,7 @@ fn read(source: &PmDcFeature, participants: &[u32]) -> Option<(Vec<String>, Prof
         .insert((token.as_str(), SKETCH), Some(&sketch));
     index.sketch_ids.insert(
         sketch_id.as_str(),
-        cadmpeg_ir::design::ids::SketchId::mint("inventor:test:sketch#1").expect("sketch id"),
+        mint::<cadmpeg_ir::design::ids::SketchId>("inventor:test:sketch#1"),
     );
     index.entity_style_links.insert((token.as_str(), LINK));
     parse(&[], |ctx, _| {

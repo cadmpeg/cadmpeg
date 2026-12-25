@@ -3,6 +3,7 @@
 
 use crate::feature::{feature_property_parser, PmDcFeaturePropertyKind};
 use crate::test_support::test_fixtures::{content, parse as view};
+use cadmpeg_test_support::bytes::push_fields;
 
 fn parse(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
@@ -26,9 +27,7 @@ fn selection_bytes(count: u32) -> Vec<u8> {
     bytes.extend(2_u16.to_le_bytes());
     bytes.extend(0x3000_u16.to_le_bytes());
     bytes.extend(count.to_le_bytes());
-    bytes.extend(1_u32.to_le_bytes());
-    bytes.extend(0_u32.to_le_bytes());
-    bytes.extend(0x8000_0007_u32.to_le_bytes());
+    push_fields(&mut bytes, "u32:1 u32:0 u32:0x80000007");
     bytes
 }
 

@@ -6,6 +6,7 @@ use crate::decode::operation::{Effect, Extrude, Operation, RevolutionAxis, Revol
 use crate::decode::sweep::pcurves::RevolutionBoundary;
 use crate::test_support::{cylinder_geometry, model_surface, surface_row};
 use cadmpeg_ir::scalar::PositiveAngle;
+use cadmpeg_test_support::ids::mint;
 
 use crate::decode::analytic::carriers::ordered_face_loops;
 use crate::decode::analytic::equations::{
@@ -1298,10 +1299,9 @@ fn transferred_geometry_is_read_from_geometry_and_sections() {
     let mut ir = CadIr::empty();
     assert!(!has_transferred_geometry(&ir, &[]));
     let section = |geometry| {
-        let id = cadmpeg_ir::design::ids::SketchEntityId::mint("creo:model:sketch_entity#917:1")
-            .expect("identity grammar");
+        let id = mint::<cadmpeg_ir::design::ids::SketchEntityId>("creo:model:sketch_entity#917:1");
         test_support::section(
-            &SketchId::mint("creo:model:sketch#917").expect("identity grammar"),
+            &mint::<SketchId>("creo:model:sketch#917"),
             vec![test_support::entity(&id, geometry)],
             Vec::new(),
         )

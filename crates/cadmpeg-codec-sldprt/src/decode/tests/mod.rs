@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Design-loss and geometry-report tests for SLDPRT decode.
 
+use cadmpeg_test_support::bytes::set_fields;
+
 fn empty_report(geometry_transferred: bool) -> cadmpeg_ir::codec::DecodeBody {
     cadmpeg_ir::codec::DecodeBody::new(cadmpeg_ir::report::decode::DecodeTransfer::at(
         cadmpeg_core::decode::DecodeDepth::Design,
@@ -59,12 +61,10 @@ fn parallel_container_and_display_match_serial() {
         let stream_start = [3_usize, 11, 19, 27];
         let total_sectors = 3 + 4 * SECTORS_PER_STREAM;
         let mut file = vec![0_u8; SECTOR * (1 + total_sectors)];
-        file[..8].copy_from_slice(&[0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]);
-        file[24..26].copy_from_slice(&0x003e_u16.to_le_bytes());
-        file[26..28].copy_from_slice(&3_u16.to_le_bytes());
-        file[28..30].copy_from_slice(&0xfffe_u16.to_le_bytes());
-        file[30..32].copy_from_slice(&9_u16.to_le_bytes());
-        file[32..34].copy_from_slice(&6_u16.to_le_bytes());
+        set_fields(
+            &mut file,
+            "d0 cf 11 e0 a1 b1 1a e1 @24 u16:0x003e u16:3 u16:0xfffe u16:9 u16:6",
+        );
         file[44..48].copy_from_slice(&1_u32.to_le_bytes());
         file[48..52].copy_from_slice(&1_u32.to_le_bytes());
         file[56..60].copy_from_slice(&4096_u32.to_le_bytes());

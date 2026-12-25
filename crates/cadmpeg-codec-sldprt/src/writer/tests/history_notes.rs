@@ -2,6 +2,7 @@
 //! Notes of the Keywords history beside the PMI of a SWIFT block: each is kept
 //! and charged by the stream that holds it.
 
+use cadmpeg_test_support::ids::mint;
 use std::io::Cursor;
 
 use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
@@ -175,7 +176,7 @@ fn an_added_note_is_omitted_by_name() {
         let before = decoded(&source).ir().model.pmi.clone();
         let (charges, after) = written(&source, |pmi| {
             let mut added = pmi[0].clone();
-            added.id = cadmpeg_ir::ids::PmiId::mint("user:model:pmi#added").unwrap();
+            added.id = mint::<cadmpeg_ir::ids::PmiId>("user:model:pmi#added");
             added.native_ref = None;
             pmi.push(added);
         });

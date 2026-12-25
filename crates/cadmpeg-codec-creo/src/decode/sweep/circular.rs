@@ -491,6 +491,7 @@ mod tests {
     use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
     use cadmpeg_ir::ids::BodyId;
     use cadmpeg_ir::math::Point2;
+    use cadmpeg_test_support::ids::mint;
 
     #[test]
     fn circular_extrusion_identity_composes_feature_role() {
@@ -527,9 +528,8 @@ mod tests {
 
     #[test]
     fn circular_extrusion_profile_uses_the_stored_section_geometry() {
-        let sketch_id = SketchId::mint("creo:test:sketch#1").expect("identity grammar");
-        let entity_id =
-            SketchEntityId::mint("creo:test:sketch_entity#1").expect("identity grammar");
+        let sketch_id = mint::<SketchId>("creo:test:sketch#1");
+        let entity_id = mint::<SketchEntityId>("creo:test:sketch_entity#1");
         let stored = entity(
             &entity_id,
             SectionGeometry::circle(

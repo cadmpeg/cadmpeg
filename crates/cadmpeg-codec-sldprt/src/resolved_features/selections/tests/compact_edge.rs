@@ -44,6 +44,7 @@ use crate::test_support::records::feature_lane;
 use crate::test_support::records::input_class;
 use crate::test_support::records::input_name;
 use crate::test_support::sweeps::put_component_reference;
+use cadmpeg_test_support::bytes::{push_fields, set_fields};
 
 #[test]
 fn component_vector_selector_accepts_lane_subtypes() {
@@ -66,9 +67,10 @@ fn compact_body_states_require_a_duplicated_local_identity() {
     let mut payload = vec![0; 180];
     let header = &mut payload[12..95];
     header[0..2].copy_from_slice(&token.to_le_bytes());
-    header[2..11].copy_from_slice(&[0x2b, 0x80, 0x02, 0, 0, 0, 0, 0, 0]);
-    header[11..15].copy_from_slice(&205u32.to_le_bytes());
-    header[15..19].copy_from_slice(&205u32.to_le_bytes());
+    set_fields(
+        &mut header[..],
+        "@2 2b 80 02 00 00 00 00 00 00 u32:205 u32:205",
+    );
     header[47..63].fill(0xff);
 
     assert_eq!(compact_body_state_ids(&payload, 0, 180, token), [205]);
@@ -85,9 +87,10 @@ fn compact_body_retention_mode_follows_the_state_roster() {
     let mut payload = vec![0; 112];
     let header = &mut payload[12..95];
     header[0..2].copy_from_slice(&token.to_le_bytes());
-    header[2..11].copy_from_slice(&[0x2b, 0x80, 0x02, 0, 0, 0, 0, 0, 0]);
-    header[11..15].copy_from_slice(&205u32.to_le_bytes());
-    header[15..19].copy_from_slice(&205u32.to_le_bytes());
+    set_fields(
+        &mut header[..],
+        "@2 2b 80 02 00 00 00 00 00 00 u32:205 u32:205",
+    );
     header[47..63].fill(0xff);
     payload[95..97].copy_from_slice(&[0x30, 0x80]);
 
@@ -110,9 +113,10 @@ fn compact_body_retention_mode_follows_the_state_roster() {
 #[test]
 fn compact_general_curve_reference_requires_the_nested_profile_prefix() {
     let mut payload = vec![0; 24];
-    payload[2..4].copy_from_slice(&0xe1u16.to_le_bytes());
-    payload[6..8].copy_from_slice(&0x802du16.to_le_bytes());
-    payload[8..18].copy_from_slice(&[0x2b, 0x80, 0x02, 0, 0, 0, 0, 0, 0, 0]);
+    set_fields(
+        &mut payload,
+        "@2 u16:0xe1 @6 u16:0x802d 2b 80 02 00 00 00 00 00 00 00",
+    );
     assert!(compact_general_curve_ref_at(&payload, 2));
     payload[12] = 1;
     assert!(!compact_general_curve_ref_at(&payload, 2));
@@ -136,9 +140,10 @@ fn short_component_source(token: u16) -> (Vec<u8>, usize) {
     payload[prefix..prefix + 2].copy_from_slice(&token.to_le_bytes());
     payload[prefix + 2] = 0x02;
     let source = prefix + 45;
-    payload[source..source + 4].copy_from_slice(&166u32.to_le_bytes());
-    payload[source + 4..source + 8].copy_from_slice(&0x52f8_dda9u32.to_le_bytes());
-    payload[source + 16..source + 20].copy_from_slice(&0x65u32.to_le_bytes());
+    set_fields(
+        &mut payload[source..],
+        "u32:166 u32:0x52f8dda9 @16 u32:0x65",
+    );
     payload[source + 24..source + 28].fill(0xff);
     for at in [source + 32, source + 36] {
         payload[at..at + 4].copy_from_slice(&[0xc7, 0xcf, 0xff, 0xff]);
@@ -229,13 +234,12 @@ fn component_source_after_ff_run_does_not_pin_the_version_word() {
 fn identified_section(identifier: u32) -> (Vec<u8>, usize) {
     let mut payload = vec![0; 200];
     let prefix = 24;
-    payload[prefix..prefix + 2].copy_from_slice(&0x80f7u16.to_le_bytes());
-    payload[prefix + 2] = 0x02;
-    payload[prefix + 17..prefix + 21].copy_from_slice(&10018u32.to_le_bytes());
+    set_fields(&mut payload[prefix..], "u16:0x80f7 02 @17 u32:10018");
     let source = prefix + 45;
-    payload[source..source + 4].copy_from_slice(&166u32.to_le_bytes());
-    payload[source + 4..source + 8].copy_from_slice(&0x52f8_dda9u32.to_le_bytes());
-    payload[source + 16..source + 20].copy_from_slice(&0x65u32.to_le_bytes());
+    set_fields(
+        &mut payload[source..],
+        "u32:166 u32:0x52f8dda9 @16 u32:0x65",
+    );
     payload[source + 24..source + 28].copy_from_slice(&identifier.to_le_bytes());
     for at in [source + 32, source + 36] {
         payload[at..at + 4].copy_from_slice(&[0xc7, 0xcf, 0xff, 0xff]);
@@ -343,21 +347,17 @@ fn component_reference_curve_refuses_out_of_range_markers() {
 #[test]
 fn local_links_require_the_reference_trailer() {
     let mut payload = vec![0; 80];
-    payload[64..66].copy_from_slice(&37u16.to_le_bytes());
-    payload[66..68].copy_from_slice(&39u16.to_le_bytes());
-    payload[68..70].copy_from_slice(&1u16.to_le_bytes());
-    payload[72..80].copy_from_slice(&(-1.0f64).to_le_bytes());
+    set_fields(&mut payload, "@64 u16:37 u16:39 u16:1 @72 f64:-1.0");
     assert_eq!(marker_local_links(&payload, 0), Some(([37, 39], 1)));
     payload[70] = 1;
     assert_eq!(marker_local_links(&payload, 0), None);
     payload[70] = 0;
     payload[72..80].copy_from_slice(&0.0f64.to_le_bytes());
     assert_eq!(marker_local_links(&payload, 0), None);
-    payload[5..17].copy_from_slice(&[
-        0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0x80, 0xbf,
-    ]);
-    payload[64..66].copy_from_slice(&[0x1e, 0x00]);
-    payload[72..80].copy_from_slice(&(-1.0f64).to_le_bytes());
+    set_fields(
+        &mut payload,
+        "@5 ff ff ff ff ff ff ff ff 00 00 80 bf @64 1e 00 @72 f64:-1.0",
+    );
     assert_eq!(marker_local_links(&payload, 0), Some(([30, 39], 1)));
 }
 
@@ -366,12 +366,11 @@ fn non_coordinate_legacy_profile_line_carries_counted_endpoint_links() {
     let mut payload = vec![0; 162];
     payload[..LEGACY_SKETCH_MARKER.len()].copy_from_slice(LEGACY_SKETCH_MARKER);
     payload[5..13].fill(0xff);
-    payload[13..17].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf]);
-    payload[23..27].copy_from_slice(&[0x04, 0x00, 0x02, 0x00]);
-    payload[27..29].copy_from_slice(&1u16.to_le_bytes());
-    payload[31..39].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x04, 0x00]);
-    payload[48..56].copy_from_slice(&1.0f64.to_le_bytes());
-    payload[84..86].copy_from_slice(&2u16.to_le_bytes());
+    set_fields(
+        &mut payload,
+        "@13 00 00 80 bf @23 04 00 02 00 u16:1 @31 00 00 80 bf 00 00 04 00 @48 f64:1.0 @84 \
+             u16:2",
+    );
     for (index, local_id) in [2u16, 5].into_iter().enumerate() {
         let start = 86 + index * 12;
         payload[start..start + 2].copy_from_slice(&0x83a9u16.to_le_bytes());
@@ -397,11 +396,7 @@ fn coordinate_namespace_disambiguates_reused_local_id() {
 #[test]
 fn compact_body_selection_requires_the_complete_trailer() {
     let mut payload = vec![0xaa; 9];
-    payload.extend(11000u32.to_le_bytes());
-    payload.extend([0; 8]);
-    payload.extend(2u32.to_le_bytes());
-    payload.extend(287u32.to_le_bytes());
-    payload.extend(115u32.to_le_bytes());
+    push_fields(&mut payload, "u32:11000 00*8 u32:2 u32:287 u32:115");
     payload.extend(u32::MAX.to_le_bytes());
     payload.extend([0; 12]);
     payload.extend([0x6a, 0xcb]);
@@ -411,9 +406,7 @@ fn compact_body_selection_requires_the_complete_trailer() {
     );
     assert_eq!(compact_body_selection_at(&payload, 9), Some(vec![287, 115]));
     let mut embedded_false_header = vec![0xaa; 9];
-    embedded_false_header.extend(11000u32.to_le_bytes());
-    embedded_false_header.extend([0; 8]);
-    embedded_false_header.extend(5u32.to_le_bytes());
+    push_fields(&mut embedded_false_header, "u32:11000 00*8 u32:5");
     for id in [287, 11000, 0, 0, u32::MAX] {
         embedded_false_header.extend(id.to_le_bytes());
     }
@@ -469,9 +462,7 @@ fn compact_edge_selection_accepts_object_terminated_u16_paths() {
     let edge_ids_ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let marker = 12;
     let mut payload = edge_vector_payload(marker + 18, 4);
-    payload.extend([0x0e, 0x02, 0x13, 0x02, 0x13, 0x02, 0x13, 0x02]);
-    payload.extend([0; 8]);
-    payload.extend([0xe2, 0x80, 0, 0]);
+    push_fields(&mut payload, "0e 02 13 02 13 02 13 02 00*8 e2 80 00 00");
 
     assert_eq!(
         compact_edge_selection_at(&edge_ids_ctx, &payload, marker).unwrap(),
@@ -526,13 +517,9 @@ fn compact_edge_selection_accepts_heterogeneous_component_paths() {
     let mut payload = edge_vector_payload(120, 2);
     payload[8..12].copy_from_slice(&37u32.to_le_bytes());
     let first = marker + 18;
-    payload[first..first + 4].copy_from_slice(&[0x3d, 0x80, 0, 0]);
-    payload[first + 4..first + 16].copy_from_slice(&[1; 12]);
-    payload[first + 16..first + 20].copy_from_slice(&2u32.to_le_bytes());
+    set_fields(&mut payload[first..], "3d 80 00 00 01*12 u32:2");
     let second = first + 28;
-    payload[second..second + 4].copy_from_slice(&[0x4a, 0x80, 0, 0]);
-    payload[second + 4..second + 16].copy_from_slice(&[2; 12]);
-    payload[second + 16..second + 20].copy_from_slice(&3u32.to_le_bytes());
+    set_fields(&mut payload[second..], "4a 80 00 00 02*12 u32:3");
     assert_eq!(
         compact_edge_selection_at(&edge_ids_ctx, &payload, marker).unwrap(),
         Some(vec![2, 3])
@@ -556,9 +543,7 @@ fn compact_edge_selection_accepts_heterogeneous_component_paths() {
     payload[..4].copy_from_slice(&3u32.to_le_bytes());
     let third = second + 24;
     payload[second + 20..third].fill(0xff);
-    payload[third..third + 4].copy_from_slice(&[0x53, 0x80, 0, 0]);
-    payload[third + 4..third + 16].copy_from_slice(&[3; 12]);
-    payload[third + 16..third + 20].copy_from_slice(&4u32.to_le_bytes());
+    set_fields(&mut payload[third..], "53 80 00 00 03*12 u32:4");
     assert_eq!(
         compact_edge_selection_at(&edge_ids_ctx, &payload, marker).unwrap(),
         Some(vec![2, 3, 4])
@@ -785,11 +770,10 @@ fn chamfer_after_extrusion() -> (FeatureHistory, FeatureInputLane) {
     payload[marker - 8..marker - 4].copy_from_slice(&[0, 2, 0, 0]);
     payload[marker..marker + 16].copy_from_slice(&COMPACT_EDGE_VECTOR_MARKER);
     let entry = marker + 18;
-    payload[entry..entry + 2].copy_from_slice(&0x8130u16.to_le_bytes());
-    payload[entry + 4..entry + 8].copy_from_slice(&[0x2a, 0x81, 0x2c, 1]);
-    payload[entry + 8..entry + 12].copy_from_slice(&1u32.to_le_bytes());
-    payload[entry + 12..entry + 16].copy_from_slice(&[0x24, 1, 0xd3, 0x48]);
-    payload[entry + 16..entry + 20].copy_from_slice(&7u32.to_le_bytes());
+    set_fields(
+        &mut payload[entry..],
+        "u16:0x8130 @4 2a 81 2c 01 u32:1 24 01 d3 48 u32:7",
+    );
     let lane = FeatureInputLane {
         names: vec![
             FeatureInputName {
@@ -895,9 +879,7 @@ fn compact_reference_list_preserves_reference_and_hop_boundaries() {
     let edge_ids_ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let marker = 12;
     let mut payload = Vec::new();
-    payload.extend(2u32.to_le_bytes());
-    payload.extend([0, 2, 0, 0]);
-    payload.extend(17u32.to_le_bytes());
+    push_fields(&mut payload, "u32:2 00 02 00 00 u32:17");
     payload.extend(COMPACT_EDGE_VECTOR_MARKER);
     payload.extend([0, 0]);
     let append_hop = |payload: &mut Vec<u8>, instance: u16, serial: u32, timestamp: u32| {
@@ -911,9 +893,7 @@ fn compact_reference_list_preserves_reference_and_hop_boundaries() {
     append_hop(&mut payload, 0x8041, 5, 50);
     payload.extend(12u32.to_le_bytes());
     append_hop(&mut payload, 0x8083, 9, 90);
-    payload.extend(0u32.to_le_bytes());
-    payload.extend([0xff; 4]);
-    payload.extend([0; 6]);
+    push_fields(&mut payload, "u32:0 ff*4 00*6");
 
     let references = compact_component_reference_list_at(&payload, marker).unwrap();
     assert_eq!(references.len(), 2);
@@ -972,9 +952,7 @@ fn compact_reference_list_accepts_unframed_surface_cut_targets() {
         value
     };
     let mut payload = Vec::new();
-    payload.extend(5u32.to_le_bytes());
-    payload.extend([0, 2, 0, 0]);
-    payload.extend(0u32.to_le_bytes());
+    push_fields(&mut payload, "u32:5 00 02 00 00 u32:0");
     payload.extend(COMPACT_EDGE_VECTOR_MARKER);
     payload.extend([0, 0]);
     for local_id in [0u32, 3, 2] {
@@ -1166,11 +1144,10 @@ fn compact_edge_terminal_must_resolve_before_predecessor_filtering() {
     let mut terminal_offset = 0;
     for (index, local) in [17u32, 23, 29, 0].into_iter().enumerate() {
         let start = source.len();
-        source.extend(0x8031u16.to_le_bytes());
-        source.extend(0u16.to_le_bytes());
-        source.extend([0x11, 0x80, 0x29, 0x02]);
-        source.extend(75u32.to_le_bytes());
-        source.extend([0x12, 0x34, 0x56, 0x78]);
+        push_fields(
+            &mut source,
+            "u16:0x8031 u16:0 11 80 29 02 u32:75 12 34 56 78",
+        );
         source.extend(local.to_le_bytes());
         if index == 3 {
             terminal_offset = start + 8;
@@ -1208,9 +1185,10 @@ fn compact_edge_terminal_must_resolve_before_predecessor_filtering() {
     explicit[12..28].copy_from_slice(&COMPACT_EDGE_VECTOR_MARKER);
     let mut cursor = 30;
     for (index, local) in [32u32, 34, 1].into_iter().enumerate() {
-        explicit[cursor..cursor + 4].copy_from_slice(&[0x3d, 0x80, 0, 0]);
-        explicit[cursor + 4..cursor + 16]
-            .copy_from_slice(&[0x34, 0x80, 0x37, 0, 75, 0, 0, 0, 0x9b, 0x95, 0x90, 0x5f]);
+        set_fields(
+            &mut explicit[cursor..],
+            "3d 80 00 00 34 80 37 00 4b 00 00 00 9b 95 90 5f",
+        );
         explicit[cursor + 16..cursor + 20].copy_from_slice(&local.to_le_bytes());
         cursor += 20;
         if index != 2 {
