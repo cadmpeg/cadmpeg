@@ -2209,18 +2209,31 @@ enum EdgeDef {
 }
 
 impl EdgeDef {
+    /// The vertices in the direction of the edge, which an oriented edge can
+    /// turn against that of its element.
     fn vertices(&self) -> (u64, u64) {
         let mut current = self;
+        let mut turned = false;
         loop {
             match current {
                 Self::Bare { start, end }
                 | Self::Curve { start, end, .. }
-                | Self::Subedge { start, end, .. } => return (*start, *end),
-                Self::Oriented { basis, .. } => current = basis,
+                | Self::Subedge { start, end, .. } => {
+                    return if turned {
+                        (*end, *start)
+                    } else {
+                        (*start, *end)
+                    };
+                }
+                Self::Oriented { basis, forward, .. } => {
+                    turned ^= !forward;
+                    current = basis;
+                }
             }
         }
     }
 
+    /// The vertices in the direction of the curve.
     fn curve_vertices(&self) -> (u64, u64) {
         let (start, end) = self.vertices();
         if self.same() {
@@ -2241,6 +2254,7 @@ impl EdgeDef {
         }
     }
 
+    /// Whether the edge runs along its curve.
     fn same(&self) -> bool {
         let mut current = self;
         let mut orientation = true;
