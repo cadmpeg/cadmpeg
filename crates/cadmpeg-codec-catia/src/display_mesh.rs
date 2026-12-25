@@ -25,7 +25,6 @@ use crate::families::standard::trim_packet::{handle_width, read_handle};
 use crate::grouped_mesh::{grouped_mesh, GroupedMesh, MeshPacket};
 use crate::layout::fbb_face_row;
 use crate::loss::CatiaLossCode;
-use crate::places::first_by_id;
 use crate::visualization_table::{
     coordinate, CoordinateTables, VisualizationTable, VisualizationTables,
 };
