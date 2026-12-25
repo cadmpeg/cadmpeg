@@ -161,15 +161,8 @@ pub(super) fn project(
             );
             continue;
         };
-        let factor = global.length_factor_mm();
-        if let Err(error) = entry_transform(
-            entry,
-            &entries,
-            &records,
-            factor,
-            global.real_precision(),
-            ctx,
-        ) {
+        if let Err(error) = entry_transform(entry, &entries, &records, global.matrix_context(), ctx)
+        {
             error.non_resource()?;
             super::push_retained_geometry_loss(
                 &mut losses,
@@ -328,7 +321,6 @@ pub(super) fn project(
             );
             continue;
         };
-        let factor = global.length_factor_mm();
         let Some(profile) = pointer(record, 1) else {
             super::push_retained_geometry_loss(
                 &mut losses,
@@ -409,14 +401,8 @@ pub(super) fn project(
             );
             continue;
         }
-        if let Err(error) = entry_transform(
-            entry,
-            &entries,
-            &records,
-            factor,
-            global.real_precision(),
-            ctx,
-        ) {
+        if let Err(error) = entry_transform(entry, &entries, &records, global.matrix_context(), ctx)
+        {
             error.non_resource()?;
             super::push_retained_geometry_loss(
                 &mut losses,
@@ -527,15 +513,8 @@ pub(super) fn project(
             );
             continue;
         }
-        let factor = global.length_factor_mm();
-        if let Err(error) = entry_transform(
-            entry,
-            &entries,
-            &records,
-            factor,
-            global.real_precision(),
-            ctx,
-        ) {
+        if let Err(error) = entry_transform(entry, &entries, &records, global.matrix_context(), ctx)
+        {
             error.non_resource()?;
             super::push_retained_geometry_loss(
                 &mut losses,
@@ -589,15 +568,8 @@ pub(super) fn project(
             );
             continue;
         }
-        let factor = global.length_factor_mm();
-        if let Err(error) = entry_transform(
-            entry,
-            &entries,
-            &records,
-            factor,
-            global.real_precision(),
-            ctx,
-        ) {
+        if let Err(error) = entry_transform(entry, &entries, &records, global.matrix_context(), ctx)
+        {
             error.non_resource()?;
             super::push_retained_geometry_loss(
                 &mut losses,
