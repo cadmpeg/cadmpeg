@@ -247,6 +247,56 @@ pub(crate) struct Axis {
     pub(crate) native_options: NativeOptions,
 }
 
+/// Whether the carrier of `source` has the form whose position and direction
+/// are the solved line.
+fn holds_line(source: Option<&DesignWorkAxisSource>) -> bool {
+    match source {
+        None => true,
+        Some(DesignWorkAxisSource::DirectCarrier {
+            value_count,
+            reserved,
+            reference_count,
+            reference_preamble,
+            ..
+        }) => {
+            *value_count == ReadField::Value(8)
+                && values(reserved) == Some([0.0, 0.0])
+                && *reference_count == ReadField::Value(6)
+                && *reference_preamble == ReadField::Value(1)
+        }
+        Some(DesignWorkAxisSource::TwoPoint {
+            value_count,
+            reserved,
+            ..
+        }) => *value_count == ReadField::Value(8) && values(reserved) == Some([0.0, 0.0]),
+        Some(DesignWorkAxisSource::PointDirection {
+            bounding_box_index, ..
+        }) => *bounding_box_index == ReadField::Value(8),
+    }
+}
+
+/// The unit direction of a stored nonzero `displacement`.
+fn unit(displacement: [f64; 3]) -> Option<UnitVector3> {
+    let [x, y, z] = displacement;
+    (x.hypot(y).hypot(z) > f64::EPSILON)
+        .then(|| UnitVector3::normalized(Vector3::new(x, y, z)))
+        .flatten()
+}
+
+/// The solved line of the one reading that `scope` stores, the line that
+/// [`read`] states.
+pub(crate) fn solved_line(scope: &DesignParameterScope) -> Option<AxisValue> {
+    let [candidate] = scope.work_axis_construction()?.candidates.as_slice() else {
+        return None;
+    };
+    if !holds_line(candidate.source.as_ref()) {
+        return None;
+    }
+    let origin = values(&candidate.origin).and_then(point)?;
+    let direction = values(&candidate.displacement).and_then(unit)?;
+    Some(AxisValue { origin, direction })
+}
+
 /// The axis that `scope` stores, empty where it stores no one reading.
 pub(crate) fn read(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
@@ -292,32 +342,15 @@ pub(crate) fn read(
         .is_some_and(|version| PointDirectionVersion::new(*version).is_none());
     let origin = values(&candidate.origin);
     let displacement = values(&candidate.displacement);
-    let mut geometry = true;
+    let geometry = holds_line(candidate.source.as_ref());
     let mut two_point = None;
     let mut parameters_zero = true;
     let mut roles_from_rule = false;
     let mut tangent_zero = true;
     match &candidate.source {
         None => axis.inputs.push(unread_input()),
-        Some(DesignWorkAxisSource::DirectCarrier {
-            value_count,
-            reserved,
-            reference_count,
-            reference_preamble,
-            ..
-        }) => {
-            axis.inputs.push(unread_input());
-            geometry = *value_count == ReadField::Value(8)
-                && values(reserved) == Some([0.0, 0.0])
-                && *reference_count == ReadField::Value(6)
-                && *reference_preamble == ReadField::Value(1);
-        }
-        Some(DesignWorkAxisSource::TwoPoint {
-            value_count,
-            reserved,
-            inputs: run,
-        }) => {
-            geometry = *value_count == ReadField::Value(8) && values(reserved) == Some([0.0, 0.0]);
+        Some(DesignWorkAxisSource::DirectCarrier { .. }) => axis.inputs.push(unread_input()),
+        Some(DesignWorkAxisSource::TwoPoint { inputs: run, .. }) => {
             let (known_inputs, points) = inputs(candidate, run);
             note_null(scope, run, losses);
             axis.inputs = known_inputs;
@@ -334,7 +367,6 @@ pub(crate) fn read(
             tangent,
             inputs: run,
         }) => {
-            geometry = *bounding_box_index == ReadField::Value(8);
             integer_option(
                 &mut axis.native_options,
                 cadmpeg_ir::codec_name!("f3d:bounding_box_index"),
@@ -515,11 +547,7 @@ pub(crate) fn read(
     }
     if geometry {
         let line_origin = origin.and_then(point);
-        let line_direction = displacement.and_then(|value| {
-            (value[0].hypot(value[1]).hypot(value[2]) > f64::EPSILON)
-                .then(|| UnitVector3::normalized(Vector3::new(value[0], value[1], value[2])))
-                .flatten()
-        });
+        let line_direction = displacement.and_then(unit);
         if origin.is_some() && line_origin.is_none()
             || displacement.is_some() && line_direction.is_none()
         {

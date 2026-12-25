@@ -190,7 +190,7 @@ fn assert_outline(
         panic!("one plane: {surface:?}")
     };
     assert!(point.vector_from(through).norm() < 1.0e-9, "{point:?}");
-    let error = normal.cross(along.unit().unwrap()).norm();
+    let error = normal.as_raw().cross(along.unit().unwrap()).norm();
     assert!(error < 1.0e-9, "{normal:?}");
 }
 

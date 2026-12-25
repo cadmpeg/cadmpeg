@@ -4,10 +4,10 @@
 //! records of its two states only; what the evaluations use of a state
 //! after its step outlives its records.
 
+use crate::history_records::fast_map::FastMap;
 use cadmpeg_ir::topology_arenas;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet};
-type FastMap<K, V> = HashMap<K, V, cadmpeg_ir::index::FastBuildHasher>;
 
 use cadmpeg_ir::design::evaluation::StateDelta;
 use cadmpeg_ir::design::refs::RecordRef;

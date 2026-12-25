@@ -14,7 +14,7 @@ use cadmpeg_ir::design::ops::sketch::{
     EntityDefinition, EntityForm, Planar, PlanarCurve, SketchConstraint, SketchEntity,
     SketchRelation,
 };
-use cadmpeg_ir::design::selection::{Members, PickTarget, Picks};
+use cadmpeg_ir::design::selection::{Members, PickTarget, Picked, Picks};
 use cadmpeg_ir::document::Design;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::units::FinitePoint2;
@@ -737,7 +737,7 @@ fn name_positions(
     }
     let named = points_of_sketch()
         .filter(|entity| !helper_points.contains_key(&entity.id))
-        .map(|entity| super::pick(PickTarget::SketchEntity(entity.id.clone())))
+        .map(|entity| Picked::new(PickTarget::SketchEntity(entity.id.clone())))
         .collect::<Vec<_>>();
     *centers = None;
     points.picks = if named.is_empty() {
@@ -845,7 +845,7 @@ mod tests {
     };
     use cadmpeg_ir::design::ops::swept::Rib;
     use cadmpeg_ir::design::options::NativeOptions;
-    use cadmpeg_ir::design::selection::{Anchor, Members, PickTarget, Picks, Selection};
+    use cadmpeg_ir::design::selection::{Anchor, Members, PickTarget, Picked, Picks, Selection};
     use cadmpeg_ir::document::Design;
     use cadmpeg_ir::math::Point2;
     use cadmpeg_ir::scalar::{Angle, Length};
@@ -1362,10 +1362,7 @@ mod tests {
                 points: Selection {
                     at: Anchor::Input,
                     picks: Picks::Named(
-                        Members::new(vec![crate::design_v11::sketch::pick(PickTarget::Sketch(
-                            sketch,
-                        ))])
-                        .unwrap(),
+                        Members::new(vec![Picked::new(PickTarget::Sketch(sketch))]).unwrap(),
                     ),
                     native: None,
                 },
@@ -1738,10 +1735,7 @@ mod tests {
         let profile = Selection {
             at: Anchor::Input,
             picks: Picks::Named(
-                Members::new(vec![crate::design_v11::sketch::pick(PickTarget::Sketch(
-                    sketch,
-                ))])
-                .unwrap(),
+                Members::new(vec![Picked::new(PickTarget::Sketch(sketch))]).unwrap(),
             ),
             native: None,
         };

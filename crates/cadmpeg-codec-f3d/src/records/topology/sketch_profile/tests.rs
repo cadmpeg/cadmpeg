@@ -41,6 +41,37 @@ fn sketch_profile_operand_borrowed_wire_matches_owned_wire_bytes() {
 }
 
 #[test]
+fn a_member_of_kind_zero_reports_the_assumed_kind() {
+    let member = |kind: u32| {
+        json!({
+            "kind": kind, "kind_offset": 0, "curve_primary_id": 5, "curve_primary_id_offset": 4,
+            "incidence_words": [0, 0, 0, 0, 1, 1, 0, 0], "incidence_words_offset": 8,
+        })
+    };
+    let selection = |own: u32, atomic: u32| -> super::DesignSketchProfileRegionSelection {
+        json::from_value(json!({
+            "record_index": 8, "byte_offset": 90, "class_tag": "302", "region_count_offset": 100,
+            "regions": [{"member_count_offset": 104, "members": [member(own)]}],
+            "atomic_regions": [{
+                "region_ordinal": 0, "loop_count_offset": 150,
+                "loops": [{"member_count_offset": 154, "members": [member(atomic)]}],
+            }],
+            "companion_class_tag": "303", "companion_byte_offset": 200,
+        }))
+        .unwrap()
+    };
+    let mut operand = sketch_profile_operand();
+    assert!(operand.member_kind_assumption_loss().is_none());
+    for (own, atomic, assumed) in [(2, 3, false), (0, 0, true), (3, 0, true), (0, 3, true)] {
+        operand.region_selection = Some(selection(own, atomic));
+        assert_eq!(
+            operand.member_kind_assumption_loss().map(|loss| loss.code),
+            assumed.then(|| crate::loss::F3dLossCode::FeatureProfileEntryKindAssumed.kind())
+        );
+    }
+}
+
+#[test]
 fn sketch_profile_operand_native_retained_limit_refuses_before_clone() {
     let operand = sketch_profile_operand();
     crate::test_support::native_fixture::assert_nested_native_retained_limit(
@@ -56,7 +87,7 @@ fn profile_region_member_preserves_fixed_words_and_nonzero_incidence_values() {
     let wire = |kind: u32, identity: u64, words: [u32; 8]| {
         format!("{{\"kind\":{kind},\"kind_offset\":40,\"curve_primary_id\":{identity},\"curve_primary_id_offset\":44,\"incidence_words\":{},\"incidence_words_offset\":48}}", json::to_string(&words).expect("incidence words"))
     };
-    for kind in [2, 3] {
+    for kind in [0, 2, 3] {
         for identity in [1, u64::from(u32::MAX)] {
             for flag in [0, 1] {
                 for first in [1, 2, 3, 11, u32::MAX] {
@@ -68,7 +99,7 @@ fn profile_region_member_preserves_fixed_words_and_nonzero_incidence_values() {
             }
         }
     }
-    for kind in [0, 1, 4, u32::MAX] {
+    for kind in [1, 4, u32::MAX] {
         let error = serde_json::from_str::<super::DesignSketchProfileRegionMember>(&wire(
             kind,
             1,

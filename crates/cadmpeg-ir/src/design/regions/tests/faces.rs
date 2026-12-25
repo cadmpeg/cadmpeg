@@ -79,15 +79,7 @@ fn row(outer: &[&str], holes: &[&[&str]]) -> Shape {
 }
 
 fn pick(target: PickTarget) -> Picked {
-    Picked {
-        target,
-        context: None,
-        native: None,
-        domain: None,
-        witness: None,
-        resolved: None,
-        resolution: None,
-    }
+    Picked::new(target)
 }
 
 fn profile(targets: Vec<PickTarget>) -> ProfileRef {

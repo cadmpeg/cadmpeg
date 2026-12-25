@@ -76,6 +76,8 @@ const SQUARE: [Segment; 4] = [
 enum Form {
     /// The counted regions of the sketch-profile operand.
     Counted,
+    /// The same regions with members of kind 0.
+    CountedKindZero,
     /// A profile group with one curve selection.
     Group,
 }
@@ -202,6 +204,7 @@ fn bind_with_work(
             })
             .collect(),
     }];
+    let kind = if form == Form::CountedKindZero { 0 } else { 3 };
     let regions = stored
         .iter()
         .map(|(region, hole, members)| {
@@ -210,7 +213,7 @@ fn bind_with_work(
                 .iter()
                 .map(|(id, [piece, pieces])| {
                     json!({
-                        "kind": 3, "kind_offset": 0, "curve_primary_id": id,
+                        "kind": kind, "kind_offset": 0, "curve_primary_id": id,
                         "curve_primary_id_offset": 4,
                         "incidence_words": [0, secondary(*id), 0, direction, piece, pieces, 0, 0],
                         "incidence_words_offset": 8,
@@ -238,7 +241,7 @@ fn bind_with_work(
     let mut scope = DesignParameterScope::empty(
         "stream:scope#7",
         DesignScopePayload::Extrude(Some(DesignExtrudeScope {
-            extrude_profile: (form == Form::Counted).then_some(operand),
+            extrude_profile: (form != Form::Group).then_some(operand),
             ..Default::default()
         })),
         7,
@@ -748,6 +751,33 @@ fn a_whole_loop_on_the_other_side_of_the_stored_curves_stays_native() {
                 bound.losses
             );
         }
+    }
+}
+
+/// One ring without a secondary identity is compared with the transition when
+/// its members have kind 0.
+#[test]
+fn an_open_ring_of_kind_zero_is_compared_with_the_transition() {
+    for (form, assumed) in [(Form::CountedKindZero, true), (Form::Counted, false)] {
+        let bound = bind_form(
+            form,
+            &RECTANGLE,
+            &[&RECTANGLE],
+            &[(0, false, &LEFT_PART[..3])],
+            &[],
+        );
+        assert_eq!(
+            bound.holds(F3dLossCode::FeatureProfileTransitionRegionAssumed),
+            assumed,
+            "{:?}",
+            bound.losses
+        );
+        assert_eq!(
+            bound.holds(F3dLossCode::FeatureProfileRegionUnresolved),
+            !assumed,
+            "{:?}",
+            bound.losses
+        );
     }
 }
 

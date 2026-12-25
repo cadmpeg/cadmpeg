@@ -30,6 +30,7 @@ use serde::{Deserialize, Serialize};
 
 use cadmpeg_ir::native::catalogue::{Catalogue, FamilyRow, Phase};
 
+use crate::history_records::fast_map::FastMap;
 use crate::history_records::{
     AsmBulletinBoard, AsmDeltaState, AsmHistoricalTransition, AsmHistory,
 };
@@ -82,46 +83,9 @@ use cadmpeg_asm::brep::records::{
     TransformHints, VertexOwnership, WireTopology,
 };
 
-/// Fast non-cryptographic hasher for internal bounded ID lookup tables.
-#[derive(Default)]
-struct FastStrHasher(u64);
-
-impl std::hash::Hasher for FastStrHasher {
-    #[inline]
-    fn finish(&self) -> u64 {
-        self.0
-    }
-
-    #[inline]
-    fn write(&mut self, bytes: &[u8]) {
-        let mut h = self.0;
-        let mut chunks = bytes.chunks_exact(8);
-        for chunk in &mut chunks {
-            let word = u64::from_ne_bytes([
-                chunk[0], chunk[1], chunk[2], chunk[3], chunk[4], chunk[5], chunk[6], chunk[7],
-            ]);
-            // wrapping-exception: 64-bit multiplicative hash mixing operates modulo 2^64
-            h = (h.rotate_left(5) ^ word).wrapping_mul(0x517c_c1b7_2722_0a95);
-        }
-        let mut tail = 0_u64;
-        for (i, &b) in chunks.remainder().iter().enumerate() {
-            tail |= u64::from(b) << (i * 8);
-        }
-        if !chunks.remainder().is_empty() {
-            // wrapping-exception: 64-bit multiplicative hash mixing operates modulo 2^64
-            h = (h.rotate_left(5) ^ tail).wrapping_mul(0x517c_c1b7_2722_0a95);
-        }
-        let mixed = h ^ cadmpeg_core::decode::u64_from_index(bytes.len());
-        // wrapping-exception: 64-bit multiplicative hash mixing operates modulo 2^64
-        self.0 = mixed.wrapping_mul(0x517c_c1b7_2722_0a95);
-    }
-}
-
-type FastStrMap<K, V> = HashMap<K, V, std::hash::BuildHasherDefault<FastStrHasher>>;
-
-fn owner_indices<'a>(ids: impl ExactSizeIterator<Item = &'a str>) -> FastStrMap<&'a str, usize> {
+fn owner_indices<'a>(ids: impl ExactSizeIterator<Item = &'a str>) -> FastMap<&'a str, usize> {
     let mut indexed =
-        FastStrMap::with_capacity_and_hasher(ids.len(), std::hash::BuildHasherDefault::default());
+        FastMap::with_capacity_and_hasher(ids.len(), std::hash::BuildHasherDefault::default());
     for (ordinal, id) in ids.enumerate() {
         indexed.insert(id, ordinal);
     }

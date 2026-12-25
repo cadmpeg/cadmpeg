@@ -93,15 +93,7 @@ fn length(value: f64) -> Dimension<Length> {
 }
 
 fn pick(target: PickTarget) -> Picked {
-    Picked {
-        target,
-        context: None,
-        native: None,
-        domain: None,
-        witness: None,
-        resolved: None,
-        resolution: None,
-    }
+    Picked::new(target)
 }
 
 fn xy_plane() -> Picked {

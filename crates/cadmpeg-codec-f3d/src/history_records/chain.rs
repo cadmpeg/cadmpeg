@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Sorted historical row diffs and lazy chain materialization.
 use super::archive::{HistoricalRecordArchive, KEEP_MATERIALIZED_MAX_STATES};
-use super::fast_map::{FastBuildHasher, FastMap};
+use super::fast_map::FastMap;
 use super::tail::{compact, TailRecord};
 use super::{
     AsmDeltaState, AsmEntityVersion, AsmHistoricalCarrierBinding, AsmHistoricalEntityDelta,
@@ -13,6 +13,7 @@ use super::{
 };
 use crate::records::topology::body_recipe::AsmHistoricalEntityKind;
 use cadmpeg_asm::history::StateChain;
+use cadmpeg_ir::index::FastBuildHasher;
 use std::collections::{BTreeMap, BTreeSet, HashSet, VecDeque};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
 

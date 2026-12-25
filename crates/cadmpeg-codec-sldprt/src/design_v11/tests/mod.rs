@@ -1942,6 +1942,7 @@ mod datum;
 mod dimension_curves;
 mod dressup;
 mod extrude;
+mod face_makers;
 mod hole;
 mod hole_sketches;
 mod hole_start;

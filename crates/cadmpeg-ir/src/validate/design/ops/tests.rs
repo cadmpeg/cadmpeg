@@ -75,15 +75,7 @@ fn feature(key: &str) -> FeatureId {
 }
 
 fn pick(target: PickTarget) -> Picked {
-    Picked {
-        target,
-        context: None,
-        native: None,
-        domain: None,
-        witness: None,
-        resolved: None,
-        resolution: None,
-    }
+    Picked::new(target)
 }
 
 fn named<O: MemberOrder>(picks: Vec<Picked>) -> Selection<O> {

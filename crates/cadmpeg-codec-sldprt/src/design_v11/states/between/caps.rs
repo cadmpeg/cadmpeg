@@ -19,7 +19,7 @@ use cadmpeg_ir::design::names::NativeNameValue;
 use cadmpeg_ir::design::ops::sketch::{Planar, PlanarCurve, Sketch, SketchEntity, SketchPlane};
 use cadmpeg_ir::design::options::BodyForm;
 use cadmpeg_ir::design::refs::EntityRef;
-use cadmpeg_ir::design::selection::{OrderedSelection, PickTarget, Picks};
+use cadmpeg_ir::design::selection::{OrderedSelection, PickTarget, Picked, Picks};
 use cadmpeg_ir::document::Topology;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::eval::decode::curve_point_solved;
@@ -29,7 +29,7 @@ use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::topology::{EdgeCarrier, LoopBoundary};
 
 use super::super::super::profile_check;
-use super::super::super::sketch::{pick, selection};
+use super::super::super::sketch::selection;
 use crate::resolved_features::hops::face_lists;
 
 /// `FACE_ID_2001` codes of the end-face classes (§5.7).
@@ -108,7 +108,7 @@ impl Caps<'_> {
         let picks = regions
             .into_iter()
             .map(|region| {
-                pick(PickTarget::SketchRegion {
+                Picked::new(PickTarget::SketchRegion {
                     sketch: sketch.clone(),
                     region,
                 })

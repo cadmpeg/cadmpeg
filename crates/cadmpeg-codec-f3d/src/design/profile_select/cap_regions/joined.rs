@@ -11,6 +11,7 @@ use crate::design::geometry::{atomic_sketch_regions, atomic_sketch_regions_cache
 use crate::design::profile_select::{ResolvedProfileSelection, ScopedExtrudeProfileResolution};
 use crate::design::profiles::PlanarProfileRef;
 use crate::design::sketches::{Sketch, SketchGeometry};
+use crate::history_records::fast_map::{FastMap, FastSet};
 use crate::history_records::sole_relation_members;
 use crate::history_records::{
     AsmHistoricalEnvelope, AsmHistoricalTopology, AsmHistoricalTransition,
@@ -21,10 +22,6 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
-use std::collections::{HashMap, HashSet};
-
-type FastMap<K, V> = HashMap<K, V, cadmpeg_ir::index::FastBuildHasher>;
-type FastSet<T> = HashSet<T, cadmpeg_ir::index::FastBuildHasher>;
 
 const STRAIGHT_EDGE: f64 = 1.0e-9;
 // resource-cap: MAX_JOIN_ENVELOPE_COMPARISONS = 4

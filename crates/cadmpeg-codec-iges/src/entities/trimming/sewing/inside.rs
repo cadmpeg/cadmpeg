@@ -14,7 +14,8 @@ use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::topology::{IncreasingParameterInterval, Sense};
 use std::cmp::Ordering;
 
-use super::{point_segment_distance, EDGE_SAMPLES};
+use super::track::point_segment_distance;
+use super::EDGE_SAMPLES;
 
 /// The first step of a walk over the extent of the boundary, and the growth from
 /// one step to the next. The step stays below half of the way walked, so that the

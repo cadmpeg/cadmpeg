@@ -33,6 +33,14 @@ const LIBRARY_PREFIX: &str = "Display/Styles/Library";
 const DEFAULT_STYLES_PATH: &str = "Display/Styles/DefaultStyles";
 const CACHE_PREFIX: &str = "Display/Cache";
 
+fn read_u32(bytes: &[u8], at: usize) -> Result<u32, String> {
+    View::u32_le_at(bytes, at).ok_or_else(|| format!("truncated u32 at {at}"))
+}
+
+fn read_f32(bytes: &[u8], at: usize) -> Result<f32, String> {
+    Ok(f32::from_bits(read_u32(bytes, at)?))
+}
+
 /// What the display pass transferred into the IR.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Summary {

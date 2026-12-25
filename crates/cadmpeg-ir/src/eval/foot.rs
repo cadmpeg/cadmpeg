@@ -14,6 +14,7 @@
 
 use super::{decode, finite_or_refusal, pcurve_point_and_tangent, SurfacePartials};
 use crate::geometry::pcurve::PcurveGeometry;
+use crate::geometry::CurveGeometry;
 use crate::math::solve::{fast_gauss_newton_step, projection_step};
 use crate::math::{Point3, Vector3};
 use crate::scalar::{ExtendedReal, FiniteReal};
@@ -146,6 +147,31 @@ pub fn curve_foot<E>(
     )
 }
 
+/// The foot of `target` on the stored curve `curve`, from `seed`.
+///
+/// # Errors
+///
+/// Returns the refusal of the decode session.
+pub fn stored_curve_foot(
+    ctx: &DecodeContext<'_>,
+    curve: &CurveGeometry,
+    search: &FootSearch<1>,
+    target: Point3,
+    seed: FiniteReal,
+) -> Result<Option<Foot<1>>, ResourceLimit> {
+    curve_foot(search, target, seed, |parameter| {
+        let parameter = parameter.get();
+        let Some(point) = finite_or_refusal(decode::curve_point(ctx, curve, parameter))? else {
+            return Ok(None);
+        };
+        let tangent = finite_or_refusal(decode::curve_tangent(ctx, curve, parameter))?;
+        Ok(Some(FootJet {
+            point,
+            partials: tangent.map(|tangent| [tangent]),
+        }))
+    })
+}
+
 /// The foot of `target` on a surface that `jet` evaluates, from `seed`. No
 /// value at the seed has no foot.
 ///
@@ -234,7 +260,33 @@ pub fn pcurve_foot(
     let axis = pcurve
         .parameter_domain(ctx)?
         .map_or(FootAxis::Free, |domain| FootAxis::Within(domain.into()));
-    let Some(seed) = axis.admit(ExtendedReal::from_finite(seed)) else {
+    let search = FootSearch {
+        axes: [axis],
+        steps: 32,
+        trials: 13,
+        reach,
+    };
+    bounded_pcurve_foot(ctx, pcurve, &search, target, seed, point_at, partials_at)
+}
+
+/// [`pcurve_foot`] within the bounds of `search`.
+///
+/// # Errors
+///
+/// Returns the refusal of the decode session.
+pub fn bounded_pcurve_foot(
+    ctx: &DecodeContext<'_>,
+    pcurve: &PcurveGeometry,
+    search: &FootSearch<1>,
+    target: Point3,
+    seed: FiniteReal,
+    point_at: impl Fn(FinitePoint2) -> Result<Option<FinitePoint3>, ResourceLimit>,
+    partials_at: impl Fn(
+        FinitePoint2,
+    )
+        -> Result<Option<SurfacePartials<FinitePoint3, FiniteVector3>>, ResourceLimit>,
+) -> Result<Option<Foot<1>>, ResourceLimit> {
+    let Some(seed) = search.axes[0].admit(ExtendedReal::from_finite(seed)) else {
         return Ok(None);
     };
     let Some(uv) = finite_or_refusal(decode::pcurve_uv(ctx, pcurve, seed.get()))? else {
@@ -244,7 +296,7 @@ pub fn pcurve_foot(
         return Ok(None);
     };
     let distance = point.get().distance(target);
-    if distance <= reach {
+    if distance <= search.reach {
         return Ok(Some(Foot {
             parameters: [seed],
             point,
@@ -253,13 +305,7 @@ pub fn pcurve_foot(
             settled: true,
         }));
     }
-    let search = FootSearch {
-        axes: [axis],
-        steps: 32,
-        trials: 13,
-        reach,
-    };
-    curve_foot(&search, target, seed, |parameter| {
+    curve_foot(search, target, seed, |parameter| {
         let lifted = pcurve_point_and_tangent(ctx, pcurve, parameter.get());
         let Some(uv) = finite_or_refusal(lifted.point)? else {
             return Ok(None);

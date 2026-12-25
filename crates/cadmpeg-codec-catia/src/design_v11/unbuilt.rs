@@ -618,14 +618,13 @@ mod tests {
         };
         let outside_id = FeatureId::try_from("catia:test:outside#1").expect("id");
         let inside_id = FeatureId::try_from("catia:test:inside#1").expect("id");
-        let outside_no_native =
-            crate::design_v11::selections::picked(PickTarget::FeatureResult(outside_id.clone()));
+        let outside_no_native = Picked::new(PickTarget::FeatureResult(outside_id.clone()));
         let outside_with_native = picked_record(
             PickTarget::FeatureResult(outside_id.clone()),
             "catia:test:rec#1",
         )
         .expect("picked");
-        let inside = crate::design_v11::selections::picked(PickTarget::FeatureResult(inside_id));
+        let inside = Picked::new(PickTarget::FeatureResult(inside_id));
 
         let cases = [
             make_rule(vec![vec![outside_no_native.clone()]], vec![]),
@@ -791,9 +790,7 @@ mod tests {
         let current_pick = |feature: &FeatureId| {
             crate::design_v11::selections::named(
                 Anchor::Current,
-                vec![crate::design_v11::selections::picked(
-                    PickTarget::FeatureResult(feature.clone()),
-                )],
+                vec![Picked::new(PickTarget::FeatureResult(feature.clone()))],
             )
             .expect("selection")
         };

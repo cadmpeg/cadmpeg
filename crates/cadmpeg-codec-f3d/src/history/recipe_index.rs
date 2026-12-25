@@ -1,12 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Index persistent recipe selectors once per immutable history snapshot.
 
+use crate::history_records::fast_map::{FastMap, FastSet};
 use crate::history_records::AsmHistoricalTopology;
 use crate::records::topology::body_recipe::AsmHistoricalEntityKind;
-use std::collections::{HashMap, HashSet};
-
-type FastMap<K, V> = HashMap<K, V, cadmpeg_ir::index::FastBuildHasher>;
-type FastSet<T> = HashSet<T, cadmpeg_ir::index::FastBuildHasher>;
 
 pub(super) struct ReferenceLaneFaces {
     pub(super) faces: Vec<cadmpeg_ir::ids::FaceId>,

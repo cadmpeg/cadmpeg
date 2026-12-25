@@ -203,7 +203,21 @@ pub(crate) fn fixture_with_nested_records(
     (zip.finish().unwrap().into_inner(), scope, headers, entities)
 }
 
-fn region_selection(
+/// The records of the region selection of operand `record` with one member of
+/// kind 0 that has `member_len` bytes.
+pub(crate) fn kind_zero_selection(bytes: &mut Vec<u8>, record: u32, member_len: usize) {
+    region_selection(bytes, record, &[(&[(5, 0)], true)], [0, 1, 1]);
+    // The member, its exterior byte, the count of the atomic regions and the
+    // companion header end the records.
+    let member = bytes.len() - 11 - 4 - 1 - 40;
+    assert_eq!(bytes[member], 3);
+    bytes[member] = 0;
+    bytes.drain(member + member_len..member + 40);
+}
+
+/// The records of the region selection of operand `record`: one region with a
+/// loop of one curve for each of `loops`.
+pub(crate) fn region_selection(
     bytes: &mut Vec<u8>,
     record: u32,
     loops: &[(&[(u64, u64)], bool)],

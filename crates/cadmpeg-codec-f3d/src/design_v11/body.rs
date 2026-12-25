@@ -1251,9 +1251,8 @@ pub(super) fn plane_tool(
         return None;
     };
     Some(SplitTool::Plane(Box::new(Construction::new(
-        vec![input(
+        vec![ConstructionInput::coincident(
             source.selection(picks.to_vec(), operand),
-            Some((Subject::Whole, Relation::Coincident)),
         )],
         None,
     ))))

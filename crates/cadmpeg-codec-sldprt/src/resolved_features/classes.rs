@@ -8,6 +8,7 @@ use crate::classification::{native_object_class, NativeClassKind};
 use crate::records::{
     FeatureInputClass, FeatureInputClassRole, FeatureInputLane, FeatureInputName,
 };
+use cadmpeg_core::collections::insert_consistent;
 use cadmpeg_core::decode::u64_from_index;
 use std::borrow::Borrow;
 use std::collections::{HashMap, HashSet};
@@ -124,10 +125,7 @@ pub(crate) fn walked_object_classes(
             else {
                 continue;
             };
-            classes
-                .entry(object)
-                .and_modify(|held| *held = held.filter(|held| *held == class))
-                .or_insert(Some(class));
+            insert_consistent(&mut classes, object, class);
         }
     }
     classes

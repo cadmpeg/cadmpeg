@@ -2035,16 +2035,11 @@ mod tests {
                     at: Anchor::Input,
                     picks: Picks::Named(
                         Members::new(vec![Picked {
-                            target: PickTarget::Principal {
+                            context,
+                            ..Picked::new(PickTarget::Principal {
                                 entity: PrincipalEntity::XyPlane,
                                 container: None,
-                            },
-                            context,
-                            native: None,
-                            domain: None,
-                            witness: None,
-                            resolved: None,
-                            resolution: None,
+                            })
                         }])
                         .unwrap(),
                     ),

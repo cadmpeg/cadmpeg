@@ -12,7 +12,7 @@ use cadmpeg_ir::design::ops::sketch::{
     PlanarCurve, RadialMeasure, SketchLoop, SketchRelation,
 };
 use cadmpeg_ir::design::options::LoopNesting;
-use cadmpeg_ir::design::selection::{BoundaryUse, SketchRegion};
+use cadmpeg_ir::design::selection::{BoundaryUse, Picked, SketchRegion};
 use cadmpeg_ir::scalar::{Angle, Length};
 use cadmpeg_test_support::design::push_defining_point;
 use cadmpeg_test_support::solidcraft::feature;
@@ -187,18 +187,7 @@ fn face_regions(ir: &CadIr, sketch: &str) -> Vec<PickTarget> {
 }
 
 fn set_profile(ir: &mut CadIr, feature_name: &str, targets: Vec<PickTarget>) {
-    let picks = targets
-        .into_iter()
-        .map(|target| Picked {
-            target,
-            context: None,
-            native: None,
-            domain: None,
-            witness: None,
-            resolved: None,
-            resolution: None,
-        })
-        .collect::<Vec<_>>();
+    let picks = targets.into_iter().map(Picked::new).collect::<Vec<_>>();
     design::extrude(ir, feature_name).profile.picks = Picks::Named(Members::new(picks).unwrap());
 }
 

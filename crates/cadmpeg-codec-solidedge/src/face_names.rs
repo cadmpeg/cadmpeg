@@ -6,7 +6,8 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-use cadmpeg_core::text::NonBlankString;
+use cadmpeg_core::collections::insert_consistent;
+use cadmpeg_core::text::{stored_guid_text, NonBlankString};
 use cadmpeg_ir::design::container::{Container, Rollback};
 use cadmpeg_ir::design::feature::{FeatureOperation, OperationFamily, StoredOrigin};
 use cadmpeg_ir::design::ids::FeatureId;
@@ -29,7 +30,7 @@ use crate::features::feature_id;
 use crate::geometry::Nodes;
 use crate::loss::SolidEdgeLossCode;
 use crate::proxy::monikers::{
-    format_guid, parse_edge_moniker, parse_face_moniker, parse_guid_ascii, GUID_BYTES,
+    parse_edge_moniker, parse_face_moniker, parse_guid_ascii, GUID_BYTES,
 };
 
 const GUID_TABLE_DEF: &[u8] = b"MONIKER/GUID_TABLE_ATTRIB";
@@ -324,16 +325,7 @@ pub(crate) fn read_partition(nodes: &Nodes<'_>, stream: u32, link_features: bool
                 let Some(guid) = parse_guid_ascii(&guid_raw) else {
                     continue;
                 };
-                guid_tables
-                    .entry(owner)
-                    .or_default()
-                    .entry(index)
-                    .and_modify(|slot| {
-                        if *slot != Some(guid) {
-                            *slot = None;
-                        }
-                    })
-                    .or_insert(Some(guid));
+                insert_consistent(guid_tables.entry(owner).or_default(), index, guid);
             }
             AttrKind::MonikerData if fields.len() >= 2 => {
                 if fields.get(2).is_some_and(|&third| third > 1) {
@@ -456,7 +448,7 @@ fn format_monikers(monikers: &BTreeSet<MonikerPair>) -> Option<NativeName> {
     }
     let text = monikers
         .iter()
-        .map(|(guid, index)| format!("{}:{index}", format_guid(guid)))
+        .map(|(guid, index)| format!("{}:{index}", stored_guid_text(*guid)))
         .collect::<Vec<_>>()
         .join(",");
     Some(NativeName::text(

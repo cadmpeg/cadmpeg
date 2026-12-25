@@ -119,20 +119,8 @@ fn frame_value(frame: &Frame) -> Result<FrameValue, CodecError> {
     })
 }
 
-fn picked(target: PickTarget) -> Picked {
-    Picked {
-        target,
-        context: None,
-        native: None,
-        domain: None,
-        witness: None,
-        resolved: None,
-        resolution: None,
-    }
-}
-
 fn named<O: MemberOrder>(targets: Vec<PickTarget>) -> Result<Selection<O>, CodecError> {
-    picks_of(targets.into_iter().map(picked).collect(), Vec::new())
+    picks_of(targets.into_iter().map(Picked::new).collect(), Vec::new())
 }
 
 fn native_text<T: TryFrom<Vec<String>>>(native: Vec<String>) -> Result<Option<T>, CodecError> {

@@ -7,16 +7,17 @@
 
 use std::f64::consts::FRAC_PI_2;
 
-use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
+use cadmpeg_ir::geometry::{parallel, SolvedSurfaceGeometry, SurfaceGeometry};
 
 use super::super::names::class;
 use super::Reader;
+use crate::sole;
 
 /// How far, in radians, the angle between two faces can lie from the angle of
 /// the chamfer.
 const EPS_ANGLE: f64 = 1.0e-6;
-/// How far the cosine between two axes can lie from `1`, or from `0`.
-const EPS_AXIS: f64 = 1.0e-9;
+/// The largest sine of the angle between the lines of two parallel axes.
+const EPS_AXIS_SINE: f64 = 4.472_135_953_881_545e-5;
 
 /// The position in `sides`, the stored lists of the two faces beside the edge,
 /// of the one face that every face of the chamfer meets at `angle` radians.
@@ -59,16 +60,12 @@ fn side(
     angle: f64,
 ) -> Option<usize> {
     let meets = |faces: &[&SurfaceGeometry]| {
-        let mut held = None;
-        for chamfer in chamfers {
-            for face in faces {
-                let at = (between(chamfer, face)? - angle).abs() <= EPS_ANGLE;
-                if *held.get_or_insert(at) != at {
-                    return None;
-                }
-            }
-        }
-        held
+        let pairs = chamfers
+            .iter()
+            .flat_map(|chamfer| faces.iter().map(move |face| (chamfer, face)));
+        sole::unanimous(pairs.map(|(chamfer, face)| {
+            between(chamfer, face).map(|between| (between - angle).abs() <= EPS_ANGLE)
+        }))?
     };
     match (meets(sides[0])?, meets(sides[1])?) {
         (true, false) => Some(0),
@@ -81,21 +78,17 @@ fn side(
 /// planes, or a cone and a plane across its axis or a cylinder about it.
 fn between(chamfer: &SurfaceGeometry, face: &SurfaceGeometry) -> Option<f64> {
     use SolvedSurfaceGeometry::{Cone, Cylinder, Plane};
-    let along = |cosine: f64| 1.0 - cosine.abs() <= EPS_AXIS;
+    let along = |axis, other| parallel::directions(axis, other, EPS_AXIS_SINE).is_some();
     match (chamfer.solved()?, face.solved()?) {
         (Plane(chamfer), Plane(face)) => {
             let normal = face.frame().axis().as_raw();
             let cosine = chamfer.frame().axis().as_raw().dot(*normal);
             Some(cosine.abs().min(1.0).acos())
         }
-        (Cone(cone), Plane(face)) => {
-            let normal = face.frame().axis().as_raw();
-            along(cone.frame().axis().as_raw().dot(*normal))
-                .then(|| FRAC_PI_2 - cone.half_angle().get().abs())
-        }
+        (Cone(cone), Plane(face)) => along(*cone.frame().axis(), *face.frame().axis())
+            .then(|| FRAC_PI_2 - cone.half_angle().get().abs()),
         (Cone(cone), Cylinder(face)) => {
-            let axis = face.frame().axis().as_raw();
-            along(cone.frame().axis().as_raw().dot(*axis)).then(|| cone.half_angle().get().abs())
+            along(*cone.frame().axis(), *face.frame().axis()).then(|| cone.half_angle().get().abs())
         }
         _ => None,
     }
