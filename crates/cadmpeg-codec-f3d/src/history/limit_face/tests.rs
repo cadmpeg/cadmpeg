@@ -25,7 +25,7 @@ use crate::records::topology::extrude_selection::{
 use crate::records::topology::face::DesignFaceOperand;
 use crate::test_support::extrusion::{distance, extrusion, travel};
 use crate::test_support::history::{
-    face_name_tag, linked_state, standard_prefix_operand, two_tetrahedra_topology, State,
+    face_name_tag, linked_state, standard_prefix_operand, two_tetrahedra_topology,
 };
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::design::ids::SketchId;
@@ -141,43 +141,37 @@ fn limit_in(
     recipe: (DesignFaceOperand, AsmHistoricalTopology),
     updated: &[i64],
 ) -> (Vec<i64>, Vec<LossKind>) {
-    limit_among(travels, recipe, updated, [&[], &[]])
+    limit_after(travels, recipe, updated, &[])
 }
 
-/// [`limit_in`], where the states `between` lie between the state before the
-/// Extrude and its result, and the states `earlier` lie before both. Each list
-/// holds state ids, newest first.
-fn limit_among(
+/// [`limit_in`], where the state before the Extrude follows states with the ids
+/// `earlier`, newest first.
+fn limit_after(
     (start, sides): (TravelStart, TravelSides),
     (operand, topology): (DesignFaceOperand, AsmHistoricalTopology),
     updated: &[i64],
-    [between, earlier]: [&[i64]; 2],
+    earlier: &[i64],
 ) -> (Vec<i64>, Vec<LossKind>) {
     let usage = if matches!(start, TravelStart::Faces { .. }) {
         DesignExtrudeFaceRole::Start
     } else {
         DesignExtrudeFaceRole::Termination
     };
-    let state = |state_id: &i64| {
-        let mut state = linked_state(*state_id, None);
+    let state = |state_id| {
+        let mut state = linked_state(state_id, None);
         state.1 = Some(topology.clone());
         state.2 = updated
             .iter()
             .chain(&[106])
             .map(|&entity_ref| AsmEntityVersion {
                 entity_ref,
-                record_ref: *state_id,
+                record_ref: state_id,
             })
             .collect();
         state
     };
-    let mut states = [2]
-        .iter()
-        .chain(between)
-        .chain(&[1])
-        .map(state)
-        .chain(earlier.iter().map(|id| linked_state(*id, None)))
-        .collect::<Vec<State>>();
+    let mut states = [2, 1].map(state).to_vec();
+    states.extend(earlier.iter().map(|id| linked_state(*id, None)));
     for (node_index, (state, ..)) in (0..).zip(&mut states) {
         state.node_index = node_index;
     }
@@ -425,23 +419,17 @@ fn a_limit_without_a_state_that_supports_its_own_face_alone_keeps_the_bound_face
     }
 }
 
-/// A state id that the chain from the result to the preceding state repeats
-/// leaves the changes of the Extrude open (f3d.md §3.1). The Extrude updates the
-/// own face.
+/// The chain of an Extrude ends at the preceding state (f3d.md §3.1), so an id
+/// that two older states share leaves its changes known. The Extrude updates
+/// the own face.
 #[test]
-fn a_bound_face_without_known_state_changes_is_assumed() {
-    let cases: [([&[i64]; 2], _); 4] = [
-        ([&[], &[8, 9]], OWN),
-        ([&[], &[9, 9]], OWN),
-        ([&[8, 9], &[]], OWN),
-        ([&[9, 9], &[]], ASSUMED),
-    ];
-    for (others, expected) in cases {
+fn a_repeated_id_behind_the_preceding_state_keeps_the_changes_known() {
+    for earlier in [[8, 9], [9, 9]] {
         let (operand, mut topology) = copied_body();
         for (face, z) in [(100, 5.0), (104, 20.0), (106, 9.0)] {
             plane(&mut topology, face, z);
         }
-        let found = limit_among(from_face(0.0), (operand, topology), &[100], others);
-        assert_limit(&found, expected);
+        let found = limit_after(from_face(0.0), (operand, topology), &[100], &earlier);
+        assert_limit(&found, OWN);
     }
 }

@@ -855,14 +855,14 @@ fn offset_selection_reads_held_topologies_without_materialized_history() {
         AsmDeltaState, AsmHistoricalEntityDelta, AsmHistoricalRowsDelta,
         AsmHistoricalTopologyDelta, AsmHistoricalTransition, AsmHistory,
     };
-    let state = |state_id, next_ref, transition| AsmDeltaState {
+    let state = |state_id, [previous_ref, next_ref]: [Option<i64>; 2], transition| AsmDeltaState {
         id: format!("f3d:test:state#{state_id}"),
         parent: "f3d:test:history#1".into(),
         byte_offset: 0,
         state_id,
         version_flag: 0,
         state_flag: 0,
-        previous_ref: None,
+        previous_ref,
         next_ref,
         node_index: state_id,
         partner_ref: None,
@@ -891,8 +891,8 @@ fn offset_selection_reads_held_topologies_without_materialized_history() {
         None,
         false,
         vec![
-            state(1, None, Some(transition(None, Vec::new()))),
-            state(2, Some(1), Some(transition(Some(1), vec![10]))),
+            state(1, [Some(2), None], Some(transition(None, Vec::new()))),
+            state(2, [None, Some(1)], Some(transition(Some(1), vec![10]))),
         ],
     );
     let operand = member(21, "bounded_face", &[]);
