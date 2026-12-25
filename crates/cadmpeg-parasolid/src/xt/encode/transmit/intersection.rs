@@ -75,7 +75,8 @@ pub(in crate::xt::encode) struct Chart {
 
 impl Chart {
     /// The closed chart read from its point `node` one turn before, and its
-    /// parameters then. `None` for an open chart.
+    /// parameters then. `None` for an open chart. The reader moves the start to
+    /// where the chart holds each edge, so the edges keep their intervals.
     fn read_from(mut self, parameters: &[f64], node: usize) -> Option<(Self, Vec<f64>)> {
         if self.points.first() != self.points.last() {
             return None;

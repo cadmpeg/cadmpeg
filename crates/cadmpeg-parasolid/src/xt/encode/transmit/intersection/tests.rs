@@ -258,15 +258,40 @@ fn a_closed_chart_is_written_from_its_stored_start() {
     points.extend(&stored[1..=MOVED]);
     let mut parameters = native[MOVED..].to_vec();
     parameters.extend(native[1..=MOVED].iter().map(|value| value + period));
-    let (ir, carrier) = sloped_intersection(SLOPE, points, &parameters);
-    let arena = DecodeArena::new();
-    let context = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
-    let chart = chart(&super::ChartIndex::new(&ir), &carrier, &context)
-        .expect("the evaluation stays within limits")
-        .expect("a written chart");
-    assert!((chart.base_parameter - native[0]).abs() <= ROUND_TRIP_TOLERANCE);
-    assert!((chart.base_scale - 1.0).abs() <= 1.0e-9);
-    assert_eq!(chart.points, stored);
+    let written = |ir: &CadIr, carrier: &CurveGeometry| {
+        let arena = DecodeArena::new();
+        let context = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
+        let chart = chart(&super::ChartIndex::new(ir), carrier, &context)
+            .expect("the evaluation stays within limits")
+            .expect("a written chart");
+        assert!((chart.base_parameter - native[0]).abs() <= ROUND_TRIP_TOLERANCE);
+        assert!((chart.base_scale - 1.0).abs() <= 1.0e-9);
+        assert_eq!(chart.points, stored);
+    };
+    let (ir, carrier) = sloped_intersection(SLOPE, points.clone(), &parameters);
+    written(&ir, &carrier);
+
+    // The same chart through the vertex of an edge between two of its points.
+    let vertex = sloped_point(SLOPE, 3.1);
+    let chord = points[1].vector_from(points[0]);
+    let share = vertex.vector_from(points[0]).dot(chord) / chord.dot(chord);
+    let end = share.mul_add(parameters[1] - parameters[0], parameters[0]);
+    let range = [parameters[0], end];
+    points.insert(1, vertex);
+    parameters.insert(1, end);
+    let (mut ir, carrier) = sloped_intersection(SLOPE, points, &parameters);
+    let edge = &mut ir.geometry.edges[0];
+    let curve = edge.carrier.curve().cloned();
+    edge.carrier = EdgeCarrier::new(curve.clone(), Some(range)).expect("a range");
+    let mut curves = ir.geometry.curves.iter_mut();
+    let own = curves.find(|own| Some(&own.id) == curve.as_ref());
+    own.expect("the curve of the edge").geometry = carrier.clone();
+    ir.geometry.procedural_curves[0]
+        .require_cache_fit_tolerance(
+            cadmpeg_ir::geometry::legacy_cache::FitTolerance::try_new(5.0).expect("admissible"),
+        )
+        .expect("an intersection holds a legacy cache");
+    written(&ir, &carrier);
 }
 
 /// The writer states a support with a solved cache as that cache, so the

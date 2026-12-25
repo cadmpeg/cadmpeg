@@ -1909,25 +1909,31 @@ fn emit_curves(
     Ok(())
 }
 
-fn closed_chart_arcs(
+#[derive(Default)]
+struct ClosedChartUses {
+    trims: Vec<seam::TrimLimit>,
+    /// The arcs of the edges that name the chart without a trimmed curve.
+    arcs: Vec<[seam::ArcEnd; 2]>,
+    /// Whether each such edge states an arc.
+    arcs_resolve: bool,
+}
+
+/// Blend spines are left out: a blend surface takes the parameters of its spine.
+fn closed_chart_uses(
     ir: &CadIr,
     view: &crate::xt::graph::StreamView<'_>,
     carriers: &StreamCarriers,
     curves: &[IntersectionCurve],
-) -> BTreeMap<u32, Vec<[seam::ArcEnd; 2]>> {
+) -> BTreeMap<u32, ClosedChartUses> {
     let closed = curves
         .iter()
         .filter(|curve| seam::is_closed(curve))
         .map(|curve| curve.xmt)
         .filter(|xmt| {
-            !view
-                .trimmed_curves
+            !carriers
+                .pending_blend_spines
                 .iter()
-                .any(|trim| trim.state.basis() == *xmt)
-                && !carriers
-                    .pending_blend_spines
-                    .iter()
-                    .any(|(_, spine)| spine == xmt)
+                .any(|(_, spine)| spine == xmt)
         })
         .collect::<BTreeSet<_>>();
     if closed.is_empty() {
@@ -1939,9 +1945,43 @@ fn closed_chart_arcs(
         .iter()
         .map(|point| (&point.id, point.position().get()))
         .collect::<HashMap<_, _>>();
-    seam::curve_arcs(&view.graph, &carriers.reversed_curves, &closed, |xmt| {
+    let mut arcs = seam::curve_arcs(&view.graph, &carriers.reversed_curves, &closed, |xmt| {
         positions.get(carriers.points_by_xmt.get(&xmt)?).copied()
-    })
+    });
+    let mut edges = BTreeMap::<u32, usize>::new();
+    for edge in view.graph.of_kind(NodeKind::Edge) {
+        if let Some(curve) = edge.edge_fields().and_then(|fields| fields.curve) {
+            *edges.entry(u32::from(curve)).or_default() += 1;
+        }
+    }
+    let mut uses = closed
+        .into_iter()
+        .map(|xmt| {
+            let arcs = arcs.remove(&xmt).unwrap_or_default();
+            let arcs_resolve = arcs.len() == edges.get(&xmt).copied().unwrap_or_default();
+            let uses = ClosedChartUses {
+                trims: Vec::new(),
+                arcs,
+                arcs_resolve,
+            };
+            (xmt, uses)
+        })
+        .collect::<BTreeMap<_, _>>();
+    for trim in &view.trimmed_curves {
+        let Some(uses) = uses.get_mut(&trim.state.basis()) else {
+            continue;
+        };
+        let ends = trim.state.points().into_iter().zip(trim.state.parameters());
+        uses.trims
+            .extend(ends.map(|(point, parameter)| seam::TrimLimit {
+                end: seam::ArcEnd {
+                    position: Point3::from(point),
+                    allowance: crate::xt::emitted::carrier::LINEAR_RESOLUTION_MM,
+                },
+                parameter,
+            }));
+    }
+    uses
 }
 
 fn scan_intersections(
@@ -1970,18 +2010,27 @@ fn scan_intersections(
         .intersection_rejections
         .extend(intersection_scan.rejected);
     let intersection_constructions = intersection_scan.constructions;
-    let chart_arcs = closed_chart_arcs(ir, pass.view, carriers, &intersection_scan.curves);
+    let chart_uses = closed_chart_uses(ir, pass.view, carriers, &intersection_scan.curves);
     let mut charted_intersections = BTreeMap::new();
     for mut curve in intersection_scan.curves {
-        if let Some(moved) = chart_arcs
-            .get(&curve.xmt)
-            .and_then(|arcs| seam::move_seam(&curve, arcs))
-        {
-            curve = moved;
-            native_facts.push(XtLoss::IntersectionSeamArcAssumed {
-                stream: si,
-                offset: curve.pos,
-            });
+        // A trimmed curve states its parameters, and the senses of an edge
+        // without one are read as its arc.
+        if let Some(uses) = chart_uses.get(&curve.xmt) {
+            if !uses.trims.is_empty() {
+                if let Some(moved) = uses
+                    .arcs_resolve
+                    .then(|| seam::move_seam_to_trims(&curve, &uses.trims, &uses.arcs))
+                    .flatten()
+                {
+                    curve = moved;
+                }
+            } else if let Some(moved) = seam::move_seam(&curve, &uses.arcs) {
+                curve = moved;
+                native_facts.push(XtLoss::IntersectionSeamArcAssumed {
+                    stream: si,
+                    offset: curve.pos,
+                });
+            }
         }
         if curve.rows_after_chart {
             native_facts.push(XtLoss::IntersectionChartCountAssumed {
