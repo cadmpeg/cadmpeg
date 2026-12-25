@@ -2590,18 +2590,6 @@ A compact Sketch-point termination of an Extrude is tracked in DR-480.
 
 **Note.** A path selection retains its native selection and loss. The selected region can be the union of several atomic arrangement faces, which no single face proves.
 
-### DR-146. Later ordinal in a fixed or leading-flag identity occurrence
-
-**Question.** What placement does a fixed untyped or leading-flag occurrence with identity flag `1` and ordinal greater than one select?
-
-**Known.** A standard 229-byte frame can store ordinal `2` with identity flag `1`. Attributed identity frames retain later ordinals. The leading-flag frame stores the same identity flag and one-based ordinal.
-
-**Need.** Independent files that vary the occurrence ordinal and placement separately.
-
-**Conflict.** None.
-
-**Note.** Give up the occurrence record with `record.undecoded` and keep the occurrence out of neutral product structure.
-
 ### DR-142. Thread construction option bytes
 
 **Question.** Which controls state side and hand outside the extended prefix for a Thread without helical result faces? Does the final byte of the extended compact trailer state hand in the direct and word-prefixed compact forms, which store `1` there? Which table identity and revision, with the thread type, designation, and class, determine the exact groove section, including crest and root truncation and radii? Which end of its cylindrical face is the high end of a Thread? In the forms without the extended prefix, does the second marker byte state the end that the thread is measured from? In the forms other than the extended standard form and the extended compact form of an internal thread, what do the first marker byte and the zero bytes before the trailer `01` select? In a form without the extended prefix, which field separates a cosmetic thread from a modeled thread whose scope has a null current history-state identity?
