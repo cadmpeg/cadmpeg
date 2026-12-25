@@ -188,7 +188,12 @@ pub(super) fn check_pattern(
                 );
             }
             let expected = layout_coordinates(index, &pattern.layout);
-            check_indices(site, expected, overrides.iter().map(|o| &o.index), findings);
+            check_indices(
+                site,
+                expected.as_ref(),
+                overrides.iter().map(|o| &o.index),
+                findings,
+            );
             for instance in overrides {
                 if let InstanceChange::Varied { parameters } = &instance.change {
                     if parameters.is_empty() {
@@ -219,7 +224,12 @@ pub(super) fn check_pattern(
         }
         PatternInstances::Members(members) => {
             let expected = layout_coordinates(index, &pattern.layout);
-            check_indices(site, expected, members.iter().map(|m| &m.index), findings);
+            check_indices(
+                site,
+                expected.as_ref(),
+                members.iter().map(|m| &m.index),
+                findings,
+            );
             let seeds = seeds.unwrap_or_default();
             let per_member = match &pattern.seeds {
                 PatternSeeds::Features { features, .. } => picks::count(features),
@@ -396,7 +406,7 @@ fn check_generated_members(
 /// layout gives them, where it states its runs.
 pub(super) fn check_indices<'i>(
     site: Site<'_, '_>,
-    expected: Option<LayoutCoordinates<'_>>,
+    expected: Option<&LayoutCoordinates<'_>>,
     indices: impl IntoIterator<Item = &'i InstanceIndex>,
     findings: &mut Vec<Finding>,
 ) {
@@ -424,7 +434,7 @@ pub(super) fn check_indices<'i>(
                 ),
             );
         }
-        let Some(expected) = &expected else {
+        let Some(expected) = expected else {
             continue;
         };
         if !expected.counts(index) {

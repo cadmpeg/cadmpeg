@@ -478,7 +478,7 @@ pub(super) fn check_component_pattern(
     }
     body::check_indices(
         site,
-        layout_coordinates(index, &pattern.layout),
+        layout_coordinates(index, &pattern.layout).as_ref(),
         pattern.instances.iter().map(|instance| &instance.index),
         findings,
     );

@@ -166,11 +166,11 @@ fn a_timeline_folder_holds_its_items_after_members_enter_and_leave() {
     let feature = |name: &str| sketch_feature(&format!("f3d:model:feature#{name}"));
     let mut joint = feature("joint");
     joint.definition.operation =
-        FeatureOperation::RigidGroup(cadmpeg_ir::design::ops::assembly::RigidGroup {
+        FeatureOperation::RigidGroup(Box::new(cadmpeg_ir::design::ops::assembly::RigidGroup {
             members: BTreeSet::new(),
             native_options: BTreeMap::new(),
             source_settings: BTreeMap::new(),
-        });
+        }));
     let features = vec![feature("a"), feature("b"), joint, feature("c")];
     let member = |name: &str| Member::Feature(feature(name).id);
     let mut projected = super::super::timeline::Projected {

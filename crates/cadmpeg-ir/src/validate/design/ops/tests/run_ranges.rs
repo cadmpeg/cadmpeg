@@ -108,9 +108,9 @@ fn a_sketch_pattern_instance_lies_in_its_runs() {
         &patterned(RunSides::Against, -1),
         "RunSides::Against occurs in a sketch pattern direction"
     ));
-    let empty = RunSides::Reverse(Spacing::Pitch {
+    let empty = RunSides::Reverse(Box::new(Spacing::Pitch {
         count: Some(Dimension::Literal(0)),
         pitch: None,
-    });
+    }));
     assert!(finds(&patterned(empty, 1), "count of 0"));
 }

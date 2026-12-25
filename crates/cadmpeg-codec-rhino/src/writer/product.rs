@@ -407,7 +407,7 @@ impl<'a> ProductPlan<'a> {
         }
 
         let mut definitions = Vec::with_capacity(self.idef_defs.len());
-        for (pos, def) in self.idef_defs.iter().enumerate() {
+        for (pos, def) in self.idef_defs.clone().into_iter().enumerate() {
             let def_id = def.id.as_str();
             let raw_name = def
                 .source_name

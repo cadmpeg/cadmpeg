@@ -20,7 +20,7 @@ use serde_json::Value as Json;
 
 use super::history::{currents, Graph, History, Step};
 use super::listed::ListedBodies;
-use super::states::{compose, ids, reached, remove};
+use super::states::{compose, ids, reached};
 use super::wire::{clear_resolved, names_deleted, re_anchor, retarget, rewrite, Target};
 use super::{malformed, ContainerOrder, DependencyNode, EditError};
 use crate::design::container::{Container, Rollback};

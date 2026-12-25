@@ -1519,7 +1519,7 @@ fn check_pattern<S: Space>(
     }
     body::check_indices(
         site,
-        sketch_layout_coordinates(&pattern.layout),
+        sketch_layout_coordinates(&pattern.layout).as_ref(),
         pattern.instances.iter().map(|instance| &instance.index),
         findings,
     );
