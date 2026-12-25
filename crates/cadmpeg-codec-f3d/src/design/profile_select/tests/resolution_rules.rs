@@ -28,7 +28,9 @@ use cadmpeg_ir::math::{Point2, Point3, Vector3};
 pub(in crate::design::profile_select) fn extrude_group(
     members: Vec<u32>,
 ) -> DesignExtrudeSelectionGroup {
-    let member_offsets = vec![37; members.len()];
+    // Each member reference has 11 bytes, and the fields after the run follow it.
+    let run = 11 * u64::try_from(members.len()).expect("small group");
+    let member_offsets = (0..run).step_by(11).map(|at| 37 + at).collect();
     DesignExtrudeSelectionGroup::try_from(DesignExtrudeSelectionGroupWire {
         id: "f3d:Design/BulkStream.dat:selection-group#9".into(),
         scope_record_index: 7,
@@ -40,13 +42,13 @@ pub(in crate::design::profile_select) fn extrude_group(
         members,
         member_offsets,
         opaque_index: 1,
-        opaque_index_offset: 47,
+        opaque_index_offset: 36 + run,
         opaque_scalar: 0.0,
-        opaque_scalar_offset: 51,
+        opaque_scalar_offset: 40 + run,
         variant: Some(false),
         typed_references: false,
         paired_class_tag: "277".to_owned(),
-        paired_byte_offset: 100,
+        paired_byte_offset: 89 + run,
     })
     .unwrap()
 }
