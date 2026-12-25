@@ -369,7 +369,7 @@ pub fn cut_with_native(
     document: &Document,
     finding: &Finding,
     options: &CutOptions,
-    native_enum_fields: &crate::native::privacy::EnumFields,
+    native_fields: &crate::native::privacy::NativeFields,
     native_text_replacements: &BTreeMap<String, String>,
 ) -> Result<Bundle, CodecError> {
     let projection = project(document, options)?;
@@ -393,7 +393,7 @@ pub fn cut_with_native(
     let (value, roots) = privacy::strip(
         value,
         roots,
-        native_enum_fields,
+        native_fields,
         native_text_replacements,
         document
             .source
