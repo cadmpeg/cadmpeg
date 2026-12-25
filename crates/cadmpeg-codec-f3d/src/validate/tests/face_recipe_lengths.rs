@@ -172,10 +172,10 @@ fn operand_ir(
             draft.reference_members =
                 crate::records::identity::ReferenceRun::unlocated(if next_reference_at.is_some() {
                     vec![1, 100, 2]
-                } else if group_ordinal == 1 {
-                    vec![2, 1, 100]
-                } else {
+                } else if group_ordinal == 0 {
                     vec![1, 2, 100]
+                } else {
+                    (2..2 + group_ordinal).chain([1, 100]).collect()
                 });
             draft.layout_fixture_frame();
         })
