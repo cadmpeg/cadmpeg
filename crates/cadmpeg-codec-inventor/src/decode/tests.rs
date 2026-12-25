@@ -1154,33 +1154,6 @@ fn kernel_stats_report_unread_tolerant_coedge_extensions() {
 }
 
 #[test]
-fn kernel_stats_report_curves_that_the_document_lacks() {
-    let mut stats = cadmpeg_asm::brep::stats::Stats::default();
-    stats.procedural_curve_kinds.insert("intcurve".into(), 2);
-    stats.undecoded_pcurve_kinds.insert("pcurve".into(), 4);
-    stats
-        .other_record_kinds
-        .insert("tcoedge-use-curve-invalid-interval".into(), 5);
-    let losses = codes(&stats);
-    let starts = [
-        (
-            InventorLossCode::GeometryProceduralCurveUndecoded,
-            "2 edge(s) ",
-        ),
-        (InventorLossCode::GeometryPcurveUndecoded, "4 coedge(s) "),
-        (
-            InventorLossCode::GeometryUseCurveIntervalInvalid,
-            "5 tolerant-coedge use curve(s) ",
-        ),
-    ];
-    assert_eq!(losses.len(), starts.len());
-    for ((code, message), (expected, start)) in losses.iter().zip(starts) {
-        assert_eq!(*code, expected.kind());
-        assert!(message.starts_with(start), "{message}");
-    }
-}
-
-#[test]
 fn kernel_stats_report_reduced_surfaces_and_unread_records() {
     let mut stats = cadmpeg_asm::brep::stats::Stats {
         partial_procedural_supports: 2,
@@ -1208,6 +1181,33 @@ fn kernel_stats_report_reduced_surfaces_and_unread_records() {
             "2 rolling-ball blend definition(s) ",
         ),
         (InventorLossCode::KernelRecordsUnread, "5 record(s) "),
+    ];
+    assert_eq!(losses.len(), starts.len());
+    for ((code, message), (expected, start)) in losses.iter().zip(starts) {
+        assert_eq!(*code, expected.kind());
+        assert!(message.starts_with(start), "{message}");
+    }
+}
+
+#[test]
+fn kernel_stats_report_curves_that_the_document_lacks() {
+    let mut stats = cadmpeg_asm::brep::stats::Stats::default();
+    stats.procedural_curve_kinds.insert("intcurve".into(), 2);
+    stats.undecoded_pcurve_kinds.insert("pcurve".into(), 4);
+    stats
+        .other_record_kinds
+        .insert("tcoedge-use-curve-invalid-interval".into(), 5);
+    let losses = codes(&stats);
+    let starts = [
+        (
+            InventorLossCode::GeometryProceduralCurveUndecoded,
+            "2 edge(s) ",
+        ),
+        (InventorLossCode::GeometryPcurveUndecoded, "4 coedge(s) "),
+        (
+            InventorLossCode::GeometryUseCurveIntervalInvalid,
+            "5 tolerant-coedge use curve(s) ",
+        ),
     ];
     assert_eq!(losses.len(), starts.len());
     for ((code, message), (expected, start)) in losses.iter().zip(starts) {

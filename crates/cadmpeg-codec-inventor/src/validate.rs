@@ -488,7 +488,7 @@ fn validate_sketches(data: &NativeData, stored: &StoredTypes<'_>, findings: &mut
                 sketch.direction,
             ]);
             references.extend(sketch.entities.references());
-            for list in &sketch.auxiliary {
+            if let Some(list) = &sketch.auxiliary {
                 references.extend(list.references());
             }
         },
