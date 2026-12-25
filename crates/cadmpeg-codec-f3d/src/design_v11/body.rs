@@ -632,7 +632,14 @@ pub(super) fn project(
             absent_limits: false,
         };
         let charged = losses.len();
-        let operation = operation(ctx, &mut source, losses)?;
+        let mut operation = operation(ctx, &mut source, losses)?;
+        if let Some(operation) = &mut operation {
+            super::pattern_layouts::keep_unread_parameters(
+                scope,
+                &feature.definition.operation,
+                operation,
+            );
+        }
         let silent =
             losses.len() == charged && source.unread.is_empty() && source.unstated.is_empty();
         if !scope.unclosed_construction_operand_groups.is_empty() {

@@ -33,7 +33,7 @@ use crate::records::feature::patterns::{
     DesignCircularPatternAxis, DesignCircularPatternConstruction, DesignComponentPatternRun,
     DesignPathPatternSettings, DesignPlane,
 };
-use crate::records::feature::scope::DesignFeatureKind;
+use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope, DesignScopePayload};
 use crate::records::identity::Located;
 use crate::records::recipes::ConstructionRecipeKind;
 use crate::records::topology::construction::DesignConstructionOperandGroup;
@@ -257,6 +257,32 @@ fn circular_components(
         NativeOptions::new(),
         source,
     )
+}
+
+/// Give a component pattern whose construction is not read the parameters that
+/// its unresolved form `held` states.
+pub(super) fn keep_unread_parameters(
+    scope: &DesignParameterScope,
+    held: &FeatureOperation,
+    operation: &mut FeatureOperation,
+) {
+    let (
+        DesignScopePayload::RPattern(None)
+        | DesignScopePayload::RectangularPattern(None)
+        | DesignScopePayload::CPattern(None)
+        | DesignScopePayload::CircularPattern(None),
+        FeatureOperation::Unresolved { native_options, .. },
+        FeatureOperation::ComponentPattern(pattern),
+    ) = (scope.payload(), held, operation)
+    else {
+        return;
+    };
+    for (name, option) in native_options {
+        pattern
+            .native_options
+            .entry(name.clone())
+            .or_insert_with(|| option.clone());
+    }
 }
 
 pub(super) fn mirror(
