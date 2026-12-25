@@ -203,16 +203,13 @@ fn linear_direction(
     context: &Context<'_, '_>,
     key: &'static str,
 ) -> Reading<UnitVector3> {
-    let support = cadmpeg_core::json!({"parameters":[{
-        "parameterId":"sketchPlane", "queries":features::queries(source.record, key)?
-    }]});
-    let plane = crate::reader::sketch::frame(
-        &support,
+    let plane = crate::reader::sketch::plane_frame(
+        features::queries(source.record, key)?,
         &|_| Err("pattern plane face has no resolved normal".into()),
-        &|_| Err("pattern datum plane has no resolved normal".into()),
+        &|id| context.earlier_plane(source, id),
     );
     let direction = if let Ok(plane) = plane {
-        crate::reader::sketch::SketchFrame::from_json(&plane)?.normal
+        plane.normal
     } else {
         features::load(context.topology, source.ordinal, source.record)?
             .axis(source.record, key)

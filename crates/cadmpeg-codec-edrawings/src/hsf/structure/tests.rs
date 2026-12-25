@@ -781,9 +781,9 @@ fn duplicate_display_state_names_do_not_collide_with_explicit_suffix() {
 
 #[test]
 fn repeated_config_and_state_names_disambiguate_within_two_seconds() {
-    // UniqueKeyTable is private and produces identical keys with or without
-    // per-name suffix tracking, so this size keeps linear work far below 2 s
-    // and quadratic suffix probing far above 2 s.
+    // The keys are identical with or without per-name suffix tracking, so
+    // this size keeps linear work far below 2 s and quadratic suffix probing
+    // far above 2 s.
     let count = 12_000_usize;
     let mut s = Stream::new();
     s.open("config0")
