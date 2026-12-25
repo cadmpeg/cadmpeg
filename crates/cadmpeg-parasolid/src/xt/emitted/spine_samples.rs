@@ -167,8 +167,8 @@ mod tests {
     use cadmpeg_ir::math::Point3;
 
     /// Three quarters of a turn, or a whole one, of the unit circle.
-    fn circle(parameter: f64) -> Result<Option<Point3>, Infallible> {
-        Ok(Some(Point3::new(parameter.cos(), parameter.sin(), 0.0)))
+    fn circle() -> impl Fn(f64) -> Result<Option<Point3>, Infallible> + Copy {
+        |parameter| Ok(Some(Point3::new(parameter.cos(), parameter.sin(), 0.0)))
     }
 
     #[test]
@@ -177,12 +177,12 @@ mod tests {
             .map(|index| 1.0e-6 * f64::from(index))
             .chain([4.5])
             .collect();
-        let spine = SpineSamples::new(&breaks, 3, false, circle)
+        let spine = SpineSamples::new(&breaks, 3, false, circle())
             .unwrap()
             .unwrap();
         for angle in [0.000_7_f64, 0.3, 2.0, 4.499] {
             let point = Point3::new(1.2 * angle.cos(), 1.2 * angle.sin(), 0.5);
-            let found = spine.nearest(point, circle).unwrap().unwrap();
+            let found = spine.nearest(point, circle()).unwrap().unwrap();
             assert!((found - angle).abs() < 1.0e-7, "{angle} gives {found}");
         }
     }
@@ -191,21 +191,21 @@ mod tests {
     fn the_nearest_parameter_goes_past_the_end_of_a_closed_spine_only() {
         let turn = std::f64::consts::TAU;
         let point = Point3::new(0.001_f64.cos(), -(0.001_f64.sin()), 0.0);
-        let closed = SpineSamples::new(&[0.0, turn], 1, true, circle)
+        let closed = SpineSamples::new(&[0.0, turn], 1, true, circle())
             .unwrap()
             .unwrap();
-        let found = closed.nearest(point, circle).unwrap().unwrap();
+        let found = closed.nearest(point, circle()).unwrap().unwrap();
         assert!((found.rem_euclid(turn) - (turn - 0.001)).abs() < 1.0e-7);
 
-        let bounded = SpineSamples::new(&[0.0, turn], 1, false, circle)
+        let bounded = SpineSamples::new(&[0.0, turn], 1, false, circle())
             .unwrap()
             .unwrap();
-        let found = bounded.nearest(point, circle).unwrap().unwrap();
+        let found = bounded.nearest(point, circle()).unwrap().unwrap();
         assert!((found - (turn - 0.001)).abs() < 1.0e-7);
 
-        let open = SpineSamples::new(&[0.0, 4.5], 1, false, circle)
+        let open = SpineSamples::new(&[0.0, 4.5], 1, false, circle())
             .unwrap()
             .unwrap();
-        assert_eq!(open.nearest(point, circle).unwrap(), Some(0.0));
+        assert_eq!(open.nearest(point, circle()).unwrap(), Some(0.0));
     }
 }

@@ -519,7 +519,7 @@ impl<'a> Spine<'a> {
         parameter: f64,
     ) -> Result<Option<Point3>, CodecError> {
         let point = evaluate::curve_point(ctx, self.curve, self.in_period(parameter))?;
-        Ok(point.map(|point| point.get()))
+        Ok(point.map(cadmpeg_ir::units::FinitePoint3::get))
     }
 
     /// The parameter moved into the domain of a closed spine by whole periods.

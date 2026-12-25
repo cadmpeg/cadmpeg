@@ -55,9 +55,6 @@ const TOPOLOGY_WORK_PER_RECORD: usize = 1 << 10;
 /// Natural-interval fractions of the interior samples that a coincident
 /// edge must pass through.
 const PARTNER_FRACTIONS: [f64; 3] = [0.25, 0.5, 0.75];
-/// Work of one coincidence test of two curves: the nearest-point searches
-/// for both sample sets.
-const PARTNER_COINCIDENCE_WORK: usize = 2 * PARTNER_FRACTIONS.len() * NEAREST_POINT_WORK;
 
 /// One loop with its resolved coedges.
 #[derive(Debug, Clone, PartialEq)]
@@ -478,7 +475,10 @@ fn coincident_partners(
             let gap = if matched <= ENDPOINT_TOLERANCE {
                 matched
             } else {
-                if !budget.charge_by(PARTNER_COINCIDENCE_WORK) {
+                // The searches from the samples of both curves.
+                let charged = usize::try_from(NEAREST_POINT_WORK)
+                    .is_ok_and(|search| budget.charge_by(2 * PARTNER_FRACTIONS.len() * search));
+                if !charged {
                     break 'edges;
                 }
                 let Some(gap) = coincidence_gap(model, (*edge, shape), (*other, other_shape))
