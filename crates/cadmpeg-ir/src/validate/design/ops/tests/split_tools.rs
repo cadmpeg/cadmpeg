@@ -47,7 +47,6 @@ fn a_geometry_split_tool_is_not_one_datum_pick_alone() {
     assert_no_finding_containing(&with(split_by(vec![entity(NameKind::Face, 2)])), message);
 }
 
-/// A split that removes `pieces`.
 fn removing(pieces: Vec<Picked>) -> CadIr {
     let FeatureOperation::Split(mut split) =
         split_by_tools(Some(named(vec![entity(NameKind::Body, 1)])))
@@ -85,7 +84,6 @@ fn the_pieces_of_each_face_share_the_count_of_that_face() {
     assert_finding(&removing(vec![last, piece(face(1), 2, 2)]), PIECES);
 }
 
-/// Each native pick has the name of its piece, and `resolved` names the face.
 #[test]
 fn native_pieces_of_one_resolved_face_share_one_count() {
     let native = |name: &str, face: &str, index, count| {

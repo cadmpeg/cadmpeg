@@ -9,8 +9,6 @@ use crate::geometry::analytic::{
 use crate::geometry::SolvedSurfaceGeometry;
 use crate::math::{Point3, Vector3};
 
-/// Calls `check` with each analytic surface form, a grid of parameters, and
-/// the second-order jet there.
 fn for_each_analytic_jet(
     mut check: impl FnMut(&SolvedSurfaceGeometry, f64, f64, SurfaceSecondPartials),
 ) {

@@ -29,7 +29,6 @@ use crate::test_support::sketch_records::framed_line_sketch;
 
 const LANE: &str = "lane";
 const NAME: &str = "generated-profile";
-/// The sides of the box the marker records draw, in millimetres.
 const BOX: [f64; 2] = [460.0, 60.0];
 
 fn marker_sketch_id() -> SketchId {
@@ -44,21 +43,14 @@ fn sketch_feature_id() -> FeatureId {
     FeatureId::mint("synthetic:test:id#feature").unwrap()
 }
 
-/// The point and curve markers of a framed `sgSketch` object that draws the
-/// box `BOX`.
 fn box_markers() -> (Vec<SketchInputEntity>, Vec<u8>) {
     box_markers_in(LANE)
 }
 
-/// `box_markers` of the lane `lane`, with marker ids prefixed by the lane
-/// where it is not `LANE`.
 fn box_markers_in(lane: &str) -> (Vec<SketchInputEntity>, Vec<u8>) {
     box_markers_with(lane, &[], &[])
 }
 
-/// `box_markers_in` with point records and point markers at `points`
-/// (metres) after the corners, and curve records `curves` after the edges
-/// with no marker on them.
 fn box_markers_with(
     lane: &str,
     points: &[[f64; 2]],
@@ -164,7 +156,6 @@ fn rectangle(sketch: &SketchId) -> Vec<SketchEntity> {
         .collect()
 }
 
-/// A profile-stream sketch of `entities`, one loop per group.
 fn stream_sketch(
     id: &SketchId,
     name: Option<&str>,
@@ -219,15 +210,10 @@ struct Decoded {
     rebound: Option<SketchId>,
 }
 
-/// Runs the marker pass, the finalize pass and the consumer binding over one
-/// sketch feature bound to the profile-stream sketch `bound`, whose marker
-/// records draw the box, and one revolve that consumes the sketch feature.
 fn decode(streams: Vec<(Sketch, Vec<SketchEntity>)>, bound: &SketchId) -> Decoded {
     decode_markers(streams, bound, box_markers(), true)
 }
 
-/// `decode` with the marker records `markers` in place of the box's, and a
-/// revolve that consumes the sketch feature only where `revolve` holds.
 fn decode_markers(
     streams: Vec<(Sketch, Vec<SketchEntity>)>,
     bound: &SketchId,
@@ -237,7 +223,6 @@ fn decode_markers(
     decode_on(streams, bound, markers, revolve, &SolidEdges::default())
 }
 
-/// `decode_markers` with a decoded solid whose edges are `solid`.
 fn decode_on(
     streams: Vec<(Sketch, Vec<SketchEntity>)>,
     bound: &SketchId,
@@ -250,8 +235,6 @@ fn decode_on(
 
 type LaneInput<'a> = (&'a str, Option<&'a str>, (Vec<SketchInputEntity>, Vec<u8>));
 
-/// `decode_on` over one lane per entry of `lanes`, each with its id, its
-/// configuration and its marker records.
 fn decode_lanes(
     streams: Vec<(Sketch, Vec<SketchEntity>)>,
     bound: &SketchId,
@@ -395,10 +378,6 @@ fn notes(losses: &[LossNote], code: SldprtLossCode) -> Vec<&str> {
     cadmpeg_test_support::losses::charged_kind(losses, &code.kind())
 }
 
-/// A sketch feature whose own marker records close a profile, bound to a
-/// one-circle profile-stream sketch that carries its name, binds the marker
-/// sketch, and the revolve that consumes it revolves the marker sketch. The
-/// stream sketch stays in the model with its name and its circle.
 #[test]
 fn a_feature_bound_to_a_stream_circle_binds_the_profile_of_its_own_records() {
     let circle_id = stream_id(0);
@@ -428,11 +407,6 @@ fn a_feature_bound_to_a_stream_circle_binds_the_profile_of_its_own_records() {
     assert!(second_readings(&decoded.losses).is_empty());
 }
 
-/// The radius-signature step left the feature's own interval-bound stream
-/// sketch, the box, unbound with the feature's name and bound the feature to
-/// another feature's stream circle. The feature binds the box its marker
-/// records draw; the unbound box is named a second reading of it, and the
-/// circle is no reading of it.
 #[test]
 fn the_stream_box_a_signature_binding_left_unbound_is_a_second_reading() {
     let circle_id = stream_id(0);
@@ -455,9 +429,6 @@ fn the_stream_box_a_signature_binding_left_unbound_is_a_second_reading() {
     assert!(decoded.sketches.iter().any(|sketch| sketch.id == circle_id));
 }
 
-/// A bound stream sketch keeps the binding where the marker records draw
-/// the same box. The marker sketch adds no loop and no open curve, so the
-/// marker pass adds no sketch and charges no loss.
 #[test]
 fn a_bound_stream_box_keeps_the_binding_beside_the_marker_box() {
     let box_id = stream_id(0);
@@ -519,7 +490,6 @@ fn assert_no_marker_reading_loss(decoded: &Decoded) {
     }
 }
 
-/// The one `sketch.marker-reading-unbound` note of `decoded`.
 fn unbound_note(decoded: &Decoded) -> &str {
     let unbound = notes(&decoded.losses, SldprtLossCode::SketchMarkerReadingUnbound);
     let [note] = unbound.as_slice() else {
@@ -558,8 +528,6 @@ fn assert_marker_box_retained(decoded: &Decoded) {
     );
 }
 
-/// A marker sketch with an entity that has no planar geometry does not take
-/// the binding from a stream circle.
 #[test]
 fn a_marker_sketch_with_an_unread_handle_leaves_the_stream_circle_bound() {
     let circle_id = stream_id(0);
@@ -580,9 +548,6 @@ fn a_marker_sketch_with_an_unread_handle_leaves_the_stream_circle_bound() {
     assert_eq!(bound_sketch(&decoded.features), Some(&circle_id));
 }
 
-/// A held arc handle whose inline points define no minor arc keeps its
-/// marker role after the finalize pass, so the marker sketch that holds it
-/// does not take the binding from a stream circle either.
 #[test]
 fn a_marker_sketch_with_a_held_arc_handle_leaves_the_stream_circle_bound() {
     let circle_id = stream_id(0);
@@ -618,10 +583,6 @@ fn a_marker_sketch_with_a_held_arc_handle_leaves_the_stream_circle_bound() {
     );
 }
 
-/// A feature that no revolve takes keeps its stream circle where its marker
-/// sketch's plane does not match the circle's. The marker sketch joins the
-/// model unbound, and a loss names it with the stream sketch it stands
-/// beside.
 #[test]
 fn a_marker_sketch_off_the_stream_plane_is_an_unbound_reading() {
     let circle_id = stream_id(0);
@@ -654,7 +615,6 @@ fn a_marker_sketch_off_the_stream_plane_is_an_unbound_reading() {
     assert!(second_readings(&decoded.losses).is_empty());
 }
 
-/// A stream with an additional hole keeps its binding and subsumes the marker box.
 #[test]
 fn a_stream_sketch_with_more_loops_than_the_marker_records_keeps_the_binding() {
     let stream = stream_id(0);
@@ -670,8 +630,6 @@ fn a_stream_sketch_with_more_loops_than_the_marker_records_keeps_the_binding() {
     assert!(second_readings(&decoded.losses).is_empty());
 }
 
-/// The marker sketch of one feature that two lanes read alike joins the
-/// model once, with one loss.
 #[test]
 fn a_marker_sketch_two_lanes_read_alike_is_retained_once() {
     let stream = stream_id(0);
@@ -703,10 +661,6 @@ fn a_marker_sketch_two_lanes_read_alike_is_retained_once() {
     unbound_note(&decoded);
 }
 
-/// A feature bound to a profile-stream sketch that is not read keeps that
-/// binding beside an open marker sketch, in both passes. The marker sketch
-/// joins the model unbound, and its loss states that the stream sketch is
-/// not read.
 #[test]
 fn a_feature_bound_to_an_unread_stream_keeps_it_beside_an_open_marker_sketch() {
     let stream = stream_id(0);
@@ -723,9 +677,6 @@ fn a_feature_bound_to_an_unread_stream_keeps_it_beside_an_open_marker_sketch() {
     assert!(unbound_note(&decoded).contains("that sketch is not read"));
 }
 
-/// A marker sketch that adds an open curve to the stream sketch but has an
-/// entity without planar geometry is not read, and a loss names it, the
-/// stream sketch, and its open curve.
 #[test]
 fn a_non_planar_marker_sketch_with_an_open_curve_is_a_dropped_reading() {
     let stream = stream_id(0);
@@ -756,8 +707,6 @@ fn a_non_planar_marker_sketch_with_an_open_curve_is_a_dropped_reading() {
     assert!(notes(&decoded.losses, SldprtLossCode::SketchMarkerReadingUnbound).is_empty());
 }
 
-/// An open drawn line beside a bound stream box or circle joins the model as
-/// an unbound sketch without the feature's name.
 #[test]
 fn an_open_drawn_line_is_retained_beside_a_bound_stream_profile() {
     let stream = stream_id(0);
@@ -791,9 +740,6 @@ fn an_open_drawn_line_is_retained_beside_a_bound_stream_profile() {
     }
 }
 
-/// A revolve that takes the feature as its profile keeps the stream circle
-/// beside an open marker sketch, also in the pass over configuration
-/// states, which meets the marker sketch already read.
 #[test]
 fn a_revolve_keeps_its_stream_circle_beside_an_open_marker_sketch_in_both_passes() {
     let circle_id = stream_id(0);
@@ -822,12 +768,6 @@ fn a_revolve_keeps_its_stream_circle_beside_an_open_marker_sketch_in_both_passes
         .any(|sketch| sketch.id == marker_sketch_id()));
 }
 
-/// A pass that meets the marker sketch already read, as the pass over
-/// configuration states does, with the marker sketch parallel to the stream
-/// circle below it: where the decoded solid carries the circle on its edges
-/// and not the marker sketch's box on the circle's plane, the feature keeps
-/// the circle. Where the solid also carries the box there, or carries
-/// nothing, the feature binds the marker sketch.
 #[test]
 fn a_read_marker_sketch_off_the_solid_leaves_a_stream_circle_on_it_bound() {
     let circle_id = stream_id(0);
@@ -871,7 +811,6 @@ fn a_read_marker_sketch_off_the_solid_leaves_a_stream_circle_on_it_bound() {
     );
 }
 
-/// The marker sketches of `decoded`, from any lane.
 fn marker_sketches(decoded: &Decoded) -> Vec<&Sketch> {
     decoded
         .sketches
@@ -885,8 +824,6 @@ fn marker_sketches(decoded: &Decoded) -> Vec<&Sketch> {
         .collect()
 }
 
-/// `markers` with a line-or-circle marker of lane `lane` on a record that
-/// gives it no planar geometry.
 fn with_stray_handle(
     lane: &str,
     (mut markers, mut payload): (Vec<SketchInputEntity>, Vec<u8>),
@@ -905,10 +842,6 @@ fn with_stray_handle(
     (markers, payload)
 }
 
-/// Another lane's marker sketch of the feature repeats a reading when its
-/// entities, held arc handles among them, have the geometry of the
-/// reading's entities, one for one. Without its held handle, it has one
-/// entity fewer and repeats nothing.
 #[test]
 fn a_marker_reading_with_a_held_arc_handle_repeats_the_other_lanes_reading() {
     let first = SketchId::mint("sldprt:model:sketch#markers:lane:1").unwrap();
@@ -992,7 +925,6 @@ fn a_marker_reading_with_a_held_arc_handle_repeats_the_other_lanes_reading() {
     .is_none());
 }
 
-/// Equal geometry in two configurations retains one sketch per configuration.
 #[test]
 fn a_marker_sketch_two_configurations_read_alike_keeps_both() {
     let stream = stream_id(0);
@@ -1019,8 +951,6 @@ fn a_marker_sketch_two_configurations_read_alike_keeps_both() {
     assert!(notes(&decoded.losses, SldprtLossCode::SketchMarkerReadingDropped).is_empty());
 }
 
-/// A marker sketch that draws the stream box and a point that ends no curve
-/// joins the model unbound with that point, and its loss states it.
 #[test]
 fn a_free_point_beside_the_stream_box_keeps_the_marker_sketch() {
     let box_id = stream_id(0);
@@ -1048,8 +978,6 @@ fn a_free_point_beside_the_stream_box_keeps_the_marker_sketch() {
     assert!(!note.contains("closes loops"));
 }
 
-/// Two lanes that give the same marker sketch with an entity that has no
-/// planar geometry charge one `sketch.marker-reading-dropped` loss.
 #[test]
 fn a_non_planar_marker_sketch_two_lanes_read_is_dropped_once() {
     let box_id = stream_id(0);
@@ -1096,10 +1024,6 @@ fn different_dropped_marker_geometry_charges_each_lane() {
     assert_eq!(dropped.len(), 2, "{dropped:?}");
 }
 
-/// Beside a bound profile-stream sketch that is not read, an open marker
-/// sketch with an entity that has no planar geometry is not read either,
-/// as beside a stream sketch that is read; the loss states that the stream
-/// sketch is not read.
 #[test]
 fn a_non_planar_open_marker_sketch_beside_an_unread_stream_is_a_dropped_reading() {
     let stream = stream_id(0);
@@ -1123,9 +1047,6 @@ fn a_non_planar_open_marker_sketch_beside_an_unread_stream_is_a_dropped_reading(
     assert!(notes(&decoded.losses, SldprtLossCode::SketchMarkerReadingUnbound).is_empty());
 }
 
-/// A construction line that only its curve record gives is construction
-/// from the record's selector, with no loss. The second lane's marker sketch
-/// repeats the first's and does not join the model, so no loss names it.
 #[test]
 fn a_repeated_marker_sketch_leaves_no_loss_that_names_it() {
     let box_id = stream_id(0);

@@ -26,7 +26,6 @@ use crate::xt::record::FixedLayout;
 use crate::xt::{XtKind, XtOrigin, XtStream};
 use crate::Carrier;
 
-/// A fixed-record profile that names no record.
 struct FixtureLayout;
 
 impl FixedLayout for FixtureLayout {
@@ -65,7 +64,6 @@ impl FixedLayout for FixtureLayout {
     }
 }
 
-/// A host that selects nothing and refuses every phase after selection.
 #[derive(Default)]
 struct EmptyHost {
     admitted_entities: u64,
@@ -233,7 +231,6 @@ fn stats_start_empty() {
     assert!(!stats.adaptive_geometry_exhausted);
 }
 
-/// The profiles a fixture host uses.
 const TEST_PROFILES: crate::xt::identity::XtProfiles<'static> =
     crate::xt::identity::XtProfiles::new(
         &crate::xt::identity::ParasolidIdentityProfile::new("test"),
@@ -262,8 +259,6 @@ fn decode_returns_none_without_a_carrier() {
     });
 }
 
-/// One `SP_CURVE` (xmt 538) on surface 226 whose pcurve is the B-curve 544, and
-/// the IR that holds that pcurve as the line from `(0.25, 0.5)` along `u`.
 fn surface_curve_fixture() -> (
     cadmpeg_ir::CadIr,
     crate::xt::graph::StreamView<'static>,
@@ -306,7 +301,6 @@ fn surface_curve_fixture() -> (
     (ir, view, BTreeMap::from([(544, pcurve_id)]))
 }
 
-/// The carrier maps that one stream's binding passes extend.
 #[derive(Default)]
 struct BindingMaps {
     surfaces: BTreeMap<u32, cadmpeg_ir::ids::SurfaceId>,

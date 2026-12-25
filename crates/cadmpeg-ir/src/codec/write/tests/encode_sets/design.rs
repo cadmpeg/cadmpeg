@@ -29,7 +29,6 @@ const SOLVE: SketchSolve = SketchSolve {
     status: EvaluationStatus::Current,
 };
 
-/// The scope of the definition `key`, whose root container holds `members`.
 pub(super) fn add_scope(ir: &mut CadIr, key: &str, members: Vec<Member>) {
     ir.design.scopes.push(DesignScope {
         definition: definition_id(key),
@@ -62,7 +61,6 @@ pub(super) fn feature(key: &str) -> Member {
     Member::Feature(id("feature", key))
 }
 
-/// The sketch `key` of the feature `owner`.
 fn sketch(key: &str, owner: &str) -> Sketch {
     Sketch {
         loops: Vec::new(),
@@ -78,8 +76,6 @@ fn sketch(key: &str, owner: &str) -> Sketch {
     }
 }
 
-/// One feature of the definition `key` with a planar sketch, one with a
-/// spatial sketch, and one with a sheet in a container of its own.
 fn add_features(ir: &mut CadIr, key: &str) {
     let name = |of: &str| format!("{key}-{of}");
     let [planar, spatial, sheet] = ["planar", "spatial", "sheet"].map(name);
@@ -189,7 +185,6 @@ fn add_features(ir: &mut CadIr, key: &str) {
         });
 }
 
-/// The records of the definition `key` that name their scope.
 fn add_scoped(ir: &mut CadIr, key: &str) {
     let design = &mut ir.design;
     design.parameters.push(DesignParameter {
@@ -266,8 +261,6 @@ fn add_scoped(ir: &mut CadIr, key: &str) {
     });
 }
 
-/// The documents that the outputs of `ir` hold, root first, with the
-/// `export:record.unheld` losses.
 fn outputs(ir: &CadIr) -> (Vec<CadIr>, Vec<String>) {
     let names = two_names();
     let planned = PlannedDocuments::default();
@@ -281,8 +274,6 @@ fn outputs(ir: &CadIr) -> (Vec<CadIr>, Vec<String>) {
     (planned.0.into_inner().unwrap(), lost)
 }
 
-/// Each output holds the design records of its own scope, in every arena of
-/// the design, and no output drops or cuts one.
 #[test]
 fn a_design_record_is_held_by_the_output_of_its_scope() {
     let mut ir = two_file_document();
@@ -318,9 +309,6 @@ fn a_design_record_is_held_by_the_output_of_its_scope() {
     assert_eq!(lost, Vec::<String>::new());
 }
 
-/// A history that lists features under two `File` definitions is not split:
-/// the output of the scope's definition holds both features, and the output
-/// of the definition that a feature is listed under holds neither.
 #[test]
 fn a_history_that_spans_two_files_is_held_whole_by_the_output_of_its_scope() {
     let mut ir = two_file_document();
@@ -351,7 +339,6 @@ fn a_history_that_spans_two_files_is_held_whole_by_the_output_of_its_scope() {
     assert_eq!(lost, Vec::<String>::new());
 }
 
-/// A stale state of the scope `scope`, after the feature `feature`.
 pub(super) fn state_after(key: &str, scope: &str, after: &str) -> Evaluation {
     Evaluation {
         id: id("evaluation", key),
@@ -364,7 +351,6 @@ pub(super) fn state_after(key: &str, scope: &str, after: &str) -> Evaluation {
     }
 }
 
-/// A sketch feature that no container holds and its sketch.
 fn add_unplaced_sketch(ir: &mut CadIr, key: &str) {
     ir.design
         .features
@@ -372,9 +358,6 @@ fn add_unplaced_sketch(ir: &mut CadIr, key: &str) {
     ir.design.sketches.push(sketch(key, key));
 }
 
-/// A feature that no container holds, with its sketch, is of no scope: the
-/// root output holds both, and another output only where a record it holds
-/// names them.
 #[test]
 fn a_design_record_of_no_scope_is_held_by_the_root_output_and_where_it_is_named() {
     let mut ir = two_file_document();
@@ -413,9 +396,6 @@ fn a_design_record_of_no_scope_is_held_by_the_root_output_and_where_it_is_named(
     assert_eq!(lost, Vec::<String>::new());
 }
 
-/// A record of the root's scope that cannot stand without a record of the
-/// part's scope is dropped, and a feature of no scope that names one is kept
-/// with its operation unresolved; the report charges both.
 #[test]
 fn a_design_record_that_needs_one_of_another_scope_is_charged() {
     let mut ir = two_file_document();

@@ -31,7 +31,6 @@ fn malformed_naming_metadata_keeps_geometry_and_valid_native_state() {
             "HasherIndex=\"9999999999999999999999999\"",
             unresolved,
         ),
-        // An index past the document's string tables dangles.
         (
             "HasherIndex=\"0\"",
             "HasherIndex=\"9999\"",

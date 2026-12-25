@@ -370,8 +370,6 @@ pub(crate) fn spun_frame_assumption(
     })
 }
 
-/// The kind a BODY's stored `body_type` states: `1` solid, `2` wire, `3`
-/// sheet, and `6` general.
 fn stored_body_kind(body_type: u8) -> Option<BodyKind> {
     match body_type {
         1 => Some(BodyKind::Solid),
@@ -382,8 +380,6 @@ fn stored_body_kind(body_type: u8) -> Option<BodyKind> {
     }
 }
 
-/// Where the body derived for the faces of `graph` takes its kind: the kind
-/// the BODY records that a REGION names agree on, if they agree.
 fn derived_body_kind(graph: &Graph) -> DerivedBodyKind {
     let mut kinds = graph
         .region_named_bodies()
@@ -400,11 +396,6 @@ fn derived_body_kind(graph: &Graph) -> DerivedBodyKind {
     }
 }
 
-/// Set the kind of each emitted BODY whose stream's BODY node states one.
-///
-/// # Errors
-///
-/// Returns [`CodecError::Malformed`] when a minted identity does not admit.
 fn apply_stored_body_kinds(
     ir: &mut CadIr,
     parsed: &ParsedStreams<'_>,
@@ -438,15 +429,6 @@ fn apply_stored_body_kinds(
     Ok(())
 }
 
-/// Order the shells of each emitted solid REGION by the roles the stored face
-/// chains of its stream prove, and pass the regions they leave unresolved to
-/// the host. A BODY's stored `body_type` (`1` solid, `2` wire, `3` sheet, `6`
-/// general) is its kind for the roles; a BODY whose type does not read keeps
-/// its emitted kind.
-///
-/// # Errors
-///
-/// Returns [`CodecError::Malformed`] when a minted identity does not admit.
 fn classify_shell_roles(
     ir: &mut CadIr,
     parsed: &ParsedStreams<'_>,
@@ -524,7 +506,6 @@ fn classify_shell_roles(
     Ok(())
 }
 
-/// The model-wide work budgets of one decode, scaled to the selected records.
 struct DecodeBudgets<'c> {
     transfer_limit: usize,
     support_uv_limit: usize,
@@ -546,7 +527,6 @@ struct DecodeBudgets<'c> {
 }
 
 impl DecodeBudgets<'_> {
-    /// Clear the blend-frame certificate cache of every geometry budget.
     fn clear_blend_frame_caches(&self) {
         self.adaptive_geometry_budget.clear_blend_frame_cache();
         self.point_chart_geometry_budget.clear_blend_frame_cache();
@@ -561,7 +541,6 @@ impl DecodeBudgets<'_> {
     }
 }
 
-/// The model one decode accumulates across its streams, with its facts.
 struct DecodeState {
     ir: CadIr,
     annotations: AnnotationBuilder,
@@ -597,7 +576,6 @@ struct DecodeState {
     record_provenance: bool,
 }
 
-/// The host facts and per-stream values every phase of one stream reads.
 struct StreamPass<'p, 'h> {
     host: &'p XtHost<'h>,
     projection: &'p dyn EmittedProjectionHost,
@@ -611,8 +589,6 @@ struct StreamPass<'p, 'h> {
     source_stream: StreamHandle,
 }
 
-/// The carriers one stream emits, by XMT identity, and the bindings that
-/// wait for later carriers.
 #[derive(Default)]
 struct StreamCarriers {
     points_by_xmt: BTreeMap<u32, PointId>,
@@ -646,7 +622,6 @@ struct StreamPointChart {
 }
 
 impl StreamCarriers {
-    /// The carrier maps the trim and surface-curve bindings read and extend.
     fn bindings(&mut self) -> CarrierBindings<'_> {
         CarrierBindings {
             surfaces: &self.surfaces_by_xmt,
@@ -660,8 +635,6 @@ impl StreamCarriers {
     }
 }
 
-/// The intersection constructions of one stream, their charts, and the
-/// serialized support-UV lanes that validate against their supports.
 struct StreamIntersections {
     constructions: Vec<CompositeCurve>,
     charted: BTreeMap<u32, IntersectionCurve>,
@@ -850,8 +823,6 @@ fn decode_parsed<'a>(
     )
 }
 
-/// Scale the model-wide work budgets to the charts, chart samples, and
-/// geometry records of the selected streams.
 fn plan_budgets<'c>(
     ctx: &'c DecodeContext<'_>,
     streams: &[XtStream<'_>],
@@ -1013,8 +984,6 @@ fn retain_stream(
     Ok(())
 }
 
-/// Project one selected stream into its own model and join that model to the
-/// accumulated one.
 fn decode_stream(
     ctx: &DecodeContext<'_>,
     state: &mut DecodeState,
@@ -1023,12 +992,8 @@ fn decode_stream(
     pass: &StreamPass<'_, '_>,
     part_stream: &PartStream,
 ) -> Result<(), CodecError> {
-    // The stream projects into its own model, so every per-stream pass
-    // scans only the stream's entities. The model joins the accumulated
-    // model when the stream ends.
     let accumulated_geometry = std::mem::take(&mut state.ir.geometry);
     let accumulated_model = std::mem::take(&mut state.ir.model);
-    // This scope appends carriers and preserves their identity and construction links.
     let mut procedural_admission =
         cadmpeg_ir::document::procedural::ProceduralAdmission::new(&state.ir.geometry);
     let mut intersection_index = IntersectionIncidenceIndex::default();
@@ -1053,8 +1018,6 @@ fn decode_stream(
     let mut carriers = StreamCarriers::default();
     let first_surface = state.ir.geometry.surfaces.len();
     let first_curve = state.ir.geometry.curves.len();
-    // The model is accumulated across streams. Completion must not retry
-    // unresolved curves that an earlier stream already admitted.
     let procedural_start = state.ir.geometry.procedural_curves.len();
     emit_points_and_surfaces(state, pass, &mut carriers, &parsed_nurbs.surfaces)?;
     let saved_offset_carriers = saved_offset_carriers(
@@ -1409,8 +1372,6 @@ pub fn complete_blend_boundaries(
     Ok(())
 }
 
-/// Give up each NURBS or surface record of the stream that states no
-/// carrier, and return the given-up part identity of each by XMT identity.
 fn give_up_refused_carriers(
     ctx: &DecodeContext<'_>,
     state: &mut DecodeState,
@@ -1453,8 +1414,6 @@ fn give_up_refused_carriers(
     Ok(refused_carriers)
 }
 
-/// State the tolerances of the stream from the `res_linear` of each BODY a
-/// SHELL names.
 fn read_stream_tolerances(
     state: &mut DecodeState,
     pass: &StreamPass<'_, '_>,
@@ -1487,8 +1446,6 @@ fn read_stream_tolerances(
     Ok(())
 }
 
-/// Emit the stream's points with their vertices, its analytic surfaces, and
-/// its NURBS surfaces.
 fn emit_points_and_surfaces(
     state: &mut DecodeState,
     pass: &StreamPass<'_, '_>,
@@ -1622,7 +1579,6 @@ fn emit_points_and_surfaces(
     Ok(())
 }
 
-/// Emit each pending offset surface whose basis resolves.
 fn resolve_stream_offsets(
     state: &mut DecodeState,
     pass: &StreamPass<'_, '_>,
@@ -1647,8 +1603,6 @@ fn resolve_stream_offsets(
     resolve_offsets(&mut emitter, pending_offsets)
 }
 
-/// Emit each `BLEND_SURF` as a procedural blend, and hold its supports and
-/// spine until their carriers resolve.
 fn emit_blend_surfaces(
     state: &mut DecodeState,
     pass: &StreamPass<'_, '_>,
@@ -1783,8 +1737,6 @@ fn emit_blend_surfaces(
     Ok(())
 }
 
-/// Emit the stream's analytic curves, NURBS curves, polylines, and NURBS
-/// pcurves.
 fn emit_curves(
     state: &mut DecodeState,
     pass: &StreamPass<'_, '_>,
@@ -1976,9 +1928,6 @@ fn emit_curves(
     Ok(())
 }
 
-/// The edge arcs on each closed chart of `curves` whose parameters only its
-/// edges read: a trimmed curve states its own parameters on the chart, and a
-/// blend surface takes its spine's.
 fn closed_chart_arcs(
     ir: &CadIr,
     view: &crate::xt::graph::StreamView<'_>,
@@ -2014,8 +1963,6 @@ fn closed_chart_arcs(
     })
 }
 
-/// Read the stream's intersection constructions and validate their
-/// serialized support-UV lanes against the emitted supports.
 fn scan_intersections(
     state: &mut DecodeState,
     pass: &StreamPass<'_, '_>,
@@ -2088,8 +2035,6 @@ fn scan_intersections(
         let eval_one = |construction: &crate::xt::topology::CompositeCurve,
                         geometry_budget: &GeometryWorkBudget<'_>|
          -> Result<Option<(u32, SupportUv)>, cadmpeg_core::CodecError> {
-            // A chart with a null chordal error states no bound for its
-            // support parameters, so no support pcurve derives from it.
             let Some((charted, fit_tolerance)) = charted_intersections
                 .get(&construction.xmt)
                 .and_then(|charted| Some((charted, charted.fit_tolerance?.get())))
@@ -2230,7 +2175,6 @@ fn scan_intersections(
         };
         for construction in &intersection_constructions[start_serial..] {
             let budget = serialized_support_uv_geometry_budget;
-            // A forked construction shares no certificate with the others.
             let slice = budget.isolated_slice(budget.remaining());
             let value = eval_one(construction, &slice)?;
             budget.absorb_section_orders_assumed(&slice);
@@ -2251,8 +2195,6 @@ fn scan_intersections(
     })
 }
 
-/// Emit each intersection construction as a charted, tolerant, or unknown
-/// procedural curve.
 fn emit_intersections(
     state: &mut DecodeState,
     pass: &StreamPass<'_, '_>,
@@ -2370,7 +2312,6 @@ fn emit_intersections(
                 values: [value_first?, value_second?],
                 ext11: [ext_first?, ext_second?],
             };
-            // A null chordal error leaves the edge tolerance to the vertex gaps.
             let fit_tolerance = charted
                 .fit_tolerance
                 .map(cadmpeg_ir::geometry::legacy_cache::FitTolerance::get);
@@ -2780,7 +2721,6 @@ fn reknotted_context(
     IntcurveSupportContext::without_discontinuities(sides, [*knots.first()?, *knots.last()?]).ok()
 }
 
-/// Bind each blend spine to the curve its stored reference names.
 fn bind_blend_spines(state: &mut DecodeState, carriers: &mut StreamCarriers) {
     let DecodeState { ir, .. } = state;
     let StreamCarriers {
@@ -2804,7 +2744,6 @@ fn bind_blend_spines(state: &mut DecodeState, carriers: &mut StreamCarriers) {
     }
 }
 
-/// Emit each swept and spun surface whose profile curve resolves.
 fn emit_swept_and_spun_surfaces(
     state: &mut DecodeState,
     pass: &StreamPass<'_, '_>,
@@ -3013,8 +2952,6 @@ fn emit_swept_and_spun_surfaces(
     Ok(())
 }
 
-/// Emit each embedded mesh surface, and return the meshes that state their
-/// normals.
 fn emit_meshes(
     state: &mut DecodeState,
     pass: &StreamPass<'_, '_>,
@@ -3110,9 +3047,6 @@ fn emit_meshes(
     Ok(shaded_meshes)
 }
 
-/// Drop the pcurves whose parameters do not convert, extend linear pcurve
-/// domains, bound chart trims, and bind the supports and unresolved carriers
-/// that the later passes resolved.
 fn settle_stream_carriers(
     state: &mut DecodeState,
     pass: &StreamPass<'_, '_>,
@@ -3192,8 +3126,6 @@ fn settle_stream_carriers(
         )?;
         chart_fit_tolerances.insert(curve_id, fit_tolerance);
     }
-    // Swept, spun, mesh, and late offset surfaces resolve after the blend
-    // pass. A blend side that names one of them binds here.
     attach_blend_supports(ir, pending_blend_supports, surfaces_by_xmt);
     attach_intersection_supports(ir, pending_intersection_supports, surfaces_by_xmt);
     retain_unresolved_topology_carriers(
@@ -3209,13 +3141,10 @@ fn settle_stream_carriers(
         },
         annotations,
     )?;
-    // A blend side that names a retained unresolved carrier binds here.
     attach_blend_supports(ir, pending_blend_supports, surfaces_by_xmt);
     Ok(())
 }
 
-/// Project the stream's topology, and return the projection with the entity
-/// starts its intersection index scans from.
 fn project_stream_topology(
     ctx: &DecodeContext<'_>,
     state: &mut DecodeState,
@@ -3324,16 +3253,9 @@ fn project_stream_topology(
         },
     )?;
     drop(emit_permit);
-    // Topology completion adds incidence and pcurve carriers, but does
-    // not change surface or model-curve geometry. Keep its successful
-    // blend-geometry certificates for support validation and attachment.
     Ok((topology_projection, intersection_starts))
 }
 
-/// Validate and complete the stream's support-UV lanes and intersection
-/// pcurves, attach its deferred FIN pcurves, and record the facts of its
-/// topology projection. `stated_lanes` holds the lanes that the stream's
-/// carriers state before its topology projection.
 fn complete_stream_lanes(
     ctx: &DecodeContext<'_>,
     state: &mut DecodeState,
@@ -3449,8 +3371,6 @@ fn complete_stream_lanes(
             )?;
         drop(permit);
     }
-    // A lane whose chart route failed takes its opposite completed lane
-    // as the transfer source; a chart-completed lane is not transferred.
     completion_geometry_budget.clear_blend_frame_cache();
     if derive_lanes {
         let (permit, lane_workers) = acquire_lane_workers();
@@ -3476,8 +3396,6 @@ fn complete_stream_lanes(
         &mut validated_endpoint_witnesses,
         newly_validated_endpoint_witnesses,
     );
-    // A transferred lane takes its chart ends as its end witnesses, as a
-    // validated serialized lane does.
     extend_endpoint_witnesses(
         &mut validated_endpoint_witnesses,
         validated_support_uv_endpoint_witnesses(
@@ -3632,8 +3550,6 @@ fn complete_model_lanes(
         ..
     } = budgets;
     IntersectionIncidenceIndex::default().complete_from_model(ir);
-    // Each source's surfaces are evaluated under the tolerances of its own
-    // stream. Consecutive sources that share tolerances share one model index.
     let mut batches = Vec::<(cadmpeg_ir::units::Tolerances, Vec<_>)>::new();
     for (si, ordinal, source_stream) in completion_streams.iter() {
         let inherited = batches
@@ -3706,8 +3622,6 @@ fn complete_model_lanes(
     Ok(())
 }
 
-/// Transfer the stream extras, run the host's native and selection hooks, and
-/// assemble the result.
 fn finish_decode(
     ctx: &DecodeContext<'_>,
     streams: &[XtStream<'_>],
@@ -3915,8 +3829,6 @@ fn finish_decode(
         adaptive_geometry_exhausted: adaptive_geometry_budget.exhausted(),
         lane_attempts,
     };
-    // The host drops the chart a trim copies when nothing else uses it, so the
-    // copy keeps its supports here.
     let bounded_charts = bounded_chart_supports(&ir, bounded_trims);
     let mut decoded = XtDecode {
         ir,
@@ -3973,14 +3885,6 @@ pub fn state_held_body_tolerances(
     facts
 }
 
-/// Each offered stream that is no preview, as its given-up parts name it: the
-/// stream name the host states or the projection policy mints, and the
-/// retained record that holds its bytes.
-///
-/// # Errors
-///
-/// Returns [`CodecError::Malformed`] when a name or identity leaves its
-/// grammar.
 pub(crate) fn part_streams(
     host: &XtHost<'_>,
     streams: &[XtStream<'_>],
@@ -4022,15 +3926,6 @@ pub(crate) fn part_streams(
     Ok(named)
 }
 
-/// States the wire topology and coedge-local curves of every projected stream.
-///
-/// The pass runs before entity admission, so host admission and body
-/// selection see the wire bodies it adds.
-///
-/// # Errors
-///
-/// Returns [`CodecError`] when an identity cannot be minted or a wire shell is
-/// refused.
 fn transfer_stream_extras(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
@@ -4067,12 +3962,6 @@ fn transfer_stream_extras(
     Ok(facts)
 }
 
-/// Attach each solid REGION that heads no shell to its emitted BODY, as a
-/// region without shells.
-///
-/// # Errors
-///
-/// Returns [`CodecError`] when a region or body identity cannot be minted.
 fn attach_faceless_solid_regions(
     ir: &mut CadIr,
     profiles: XtProfiles<'_>,
@@ -4101,19 +3990,11 @@ fn attach_faceless_solid_regions(
     Ok(())
 }
 
-/// The global ordinal of one offered stream.
-///
-/// # Errors
-///
-/// Returns [`CodecError::Malformed`] when the host base plus the local index
-/// overflows.
 fn stream_ordinal(base: usize, index: usize) -> Result<usize, CodecError> {
     base.checked_add(index)
         .ok_or_else(|| CodecError::malformed("XT stream ordinal overflows"))
 }
 
-/// Bind each unbound blend support side whose surface record has resolved.
-/// A bound side keeps its surface.
 fn attach_blend_supports(
     ir: &mut CadIr,
     pending: &[(usize, [u32; 2], [f64; 2])],
@@ -4143,8 +4024,6 @@ fn attach_blend_supports(
     }
 }
 
-/// Bind intersection support sides that name a surface resolved after the
-/// intersection pass.
 fn attach_intersection_supports(
     ir: &mut CadIr,
     pending: &[(ProceduralCurveId, usize, u32)],
@@ -4175,10 +4054,6 @@ fn attach_intersection_supports(
     }
 }
 
-/// Whether a surface curve whose support has no carrier yet waits for a later
-/// pass or drops its pcurve. A support that resolves after the first pass
-/// binds its surface curves when it is a solved surface, a linear sweep, an
-/// axis revolution, or an offset whose recursive support is one of these.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum SupportPass {
     /// Swept, spun, mesh, and offset supports resolve after this pass.
@@ -4318,8 +4193,6 @@ fn bound_chart_trims(
     Ok(bounded)
 }
 
-/// The supports of each bounded chart, read from the intersection construction
-/// of the chart it copies. A construction without both supports gives none.
 fn bounded_chart_supports(
     ir: &CadIr,
     bounded: Vec<(CurveId, ProceduralCurveId, f64)>,
@@ -4354,7 +4227,6 @@ fn bounded_chart_supports(
         .collect()
 }
 
-/// Carrier maps that trimmed curves and surface curves extend.
 struct CarrierBindings<'m> {
     surfaces: &'m BTreeMap<u32, SurfaceId>,
     curves: &'m mut BTreeMap<u32, CurveId>,
@@ -4365,8 +4237,6 @@ struct CarrierBindings<'m> {
     invalid_pcurves: &'m mut BTreeSet<PcurveId>,
 }
 
-/// Binds `TRIMMED_CURVE` and `SP_CURVE` records to the carriers their basis,
-/// pcurve, and original slots resolve to, until no binding changes.
 fn bind_trims_and_surface_curves(
     ir: &mut CadIr,
     view: &crate::xt::graph::StreamView<'_>,

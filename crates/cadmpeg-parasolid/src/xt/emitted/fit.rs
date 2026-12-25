@@ -13,10 +13,8 @@ use cadmpeg_ir::math::Point3;
 /// The fit's bound, millimetres (spec §7.6).
 pub const FIT_TOLERANCE_MM: f64 = 1.0e-5;
 
-/// Share of [`FIT_TOLERANCE_MM`] a span's sampled departure may reach.
 const SAMPLE_MARGIN: f64 = 0.25;
 
-/// Span fractions where the departure is sampled.
 const SAMPLES: [f64; 7] = [0.5, 0.25, 0.75, 0.118, 0.382, 0.618, 0.882];
 
 /// The step of the one-sided derivative stencil, as a share of its span.
@@ -26,11 +24,9 @@ const STENCIL_STEP: f64 = 1.0e-3;
 /// further than this, millimetres.
 const SMOOTH_MM: f64 = 1.0e-7;
 
-/// Spans a fitted curve may hold.
 // resource-cap: MAX_SPANS = 4
 const MAX_SPANS: usize = 4096;
 
-/// The narrowest span, and the closest breaks kept, as a share of the range.
 const LEAST_SPAN_SHARE: f64 = 1.0e-9;
 
 type V3 = [f64; 3];
@@ -108,7 +104,6 @@ impl Span {
         }))
     }
 
-    /// The span's two inner Bézier poles.
     fn inner_poles(&self) -> [V3; 2] {
         let third = (self.high - self.low) / 3.0;
         [
@@ -132,7 +127,6 @@ impl Span {
         out
     }
 
-    /// The greatest sampled departure of the span from `point`.
     fn departure(
         &self,
         point: &impl Fn(f64) -> Result<Option<V3>, CodecError>,

@@ -23,24 +23,18 @@ use cadmpeg_ir::ids::{CurveId, SurfaceId};
 use cadmpeg_ir::index::{ModelIndex, StandardIndex};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 
-/// Directrix samples per directrix control point in the unseeded search.
 const SWEEP_DIRECTRIX_SAMPLES_PER_CONTROL_POINT: usize = 2;
 
-/// Fewest directrix samples of a NURBS directrix in the unseeded search.
 const MIN_SWEEP_DIRECTRIX_SAMPLES: usize = 16;
 
-/// Most directrix samples of a NURBS directrix in the unseeded search.
 // resource-cap: MAX_SWEEP_DIRECTRIX_SAMPLES = 4
 const MAX_SWEEP_DIRECTRIX_SAMPLES: usize = 256;
 
-/// Directrix samples over one turn of a circle or ellipse directrix.
 const SWEEP_CONIC_DIRECTRIX_SAMPLES: usize = 16;
 
-/// Offset-chain links followed from a surface to its linear sweep.
 // resource-cap: MAX_SWEEP_OFFSET_DEPTH = 2
 const MAX_SWEEP_OFFSET_DEPTH: usize = 8;
 
-/// The directrix and direction of the linear sweep a surface is, or offsets.
 struct SweepFrame<'a> {
     directrix: &'a CurveId,
     direction: Vector3,
@@ -48,8 +42,6 @@ struct SweepFrame<'a> {
 }
 
 impl SweepFrame<'_> {
-    /// The sweep parameter that brings the directrix point `directrix` to
-    /// the plane through `point` perpendicular to the sweep direction.
     fn sweep_parameter(&self, directrix: Point3, point: Point3) -> f64 {
         let displacement = Vector3::new(
             point.x - directrix.x,
@@ -72,10 +64,6 @@ fn sweep_frame<'a>(index: &'a ModelIndex<'_>, surface: &SurfaceId) -> Option<Swe
     })
 }
 
-/// The directrix parameters the unseeded search samples: evenly spaced over
-/// the knot domain of a NURBS directrix and over one turn of a circle or
-/// ellipse. A line directrix sweeps a plane, which one Newton step inverts
-/// from any start.
 fn directrix_samples(index: &ModelIndex<'_>, directrix: &CurveId) -> Option<Vec<f64>> {
     let curve = index.curves(directrix.as_str(), StandardIndex)?;
     let ([start, end], samples) = match curve.geometry.solved()? {
@@ -122,8 +110,6 @@ fn evaluate(
     .map(cadmpeg_ir::units::FinitePoint3::get))
 }
 
-/// The sampled start whose surface point is nearest `point`, each sample
-/// taking the sweep parameter of its directrix point.
 fn nearest_sampled_start(
     index: &ModelIndex<'_>,
     surface: &SurfaceId,
@@ -166,11 +152,6 @@ fn nearest_sampled_start(
     Ok(best.map(|(start, _)| start))
 }
 
-/// Surface parameters of `point` on a linear sweep, or on an offset of one,
-/// whose image lies within `fit_tolerance` of `point`. A seed is the start;
-/// without a seed, the nearest sampled directrix parameter with its sweep
-/// parameter is the start. Any other surface returns `None` without
-/// evaluation.
 pub(super) fn linear_sweep_surface_parameters_with_index_and_budget(
     index: &ModelIndex<'_>,
     surface: &SurfaceId,

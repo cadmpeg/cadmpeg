@@ -48,8 +48,6 @@ fn history_only_pair(
     .unwrap()
 }
 
-/// The IR in which the Remove Body `consumer` follows the creating scope
-/// `creator`, after which the bodies 5 and 6 are held.
 fn removal_ir(
     creator: &DesignParameterScope,
     consumer: &DesignParameterScope,
@@ -72,7 +70,6 @@ fn removal_ir(
     )
 }
 
-/// The first pick of `bodies` is `expected`, with no loss and a derived mark.
 #[track_caller]
 fn assert_bound(
     bodies: &SetSelection,
@@ -87,7 +84,6 @@ fn assert_bound(
         .any(|mark| mark.field.ends_with(".resolved") && mark.exactness == Exactness::Derived));
 }
 
-/// The first pick of `bodies` stays native with the unbound loss.
 #[track_caller]
 fn assert_unbound(bodies: &SetSelection, losses: &[LossNote]) {
     assert_eq!(picks(bodies)[0].resolved, None);
@@ -96,9 +92,6 @@ fn assert_unbound(bodies: &SetSelection, losses: &[LossNote]) {
         .any(|loss| loss.code == F3dLossCode::FeatureBodyTailUnbound.kind()));
 }
 
-/// With `two_histories`, a second history stores states of the same
-/// identities, no scope is bound to a history, and the blob name of the
-/// history-only pair selects the history.
 fn history_only_multi_body_insertion(two_histories: bool) {
     let creator = with_states(scope_at(DesignFeatureKind::Split, CREATOR), 1, 0);
     let consumer = with_states(scope_at(DesignFeatureKind::RemoveBody, SCOPE), 2, 1);
@@ -300,9 +293,7 @@ fn multi_node_operand_tail_binds_all_or_nothing() {
             EntityRef::Body(BodyId::mint("f3d:brep:entity#6").unwrap()),
         ])
     );
-    // Missing one of the two bodies leaves the pick completely unbound.
     assert_eq!(run(&["f3d:brep:entity#5"], two_nodes), None);
-    // Two nodes referencing the same slot stay unbound.
     let dup_nodes = vec![
         DesignCombineBodyNode {
             record_index: 31,
@@ -323,7 +314,6 @@ fn multi_node_operand_tail_binds_all_or_nothing() {
 
 #[test]
 fn a_browser_node_confirms_one_of_two_disputed_bodies() {
-    // The creating state inserts body 5 beside body 6, so the node names body 5.
     let run = |recipe: i64, disputed: i64, node: bool| {
         let creator = with_states(scope_at(DesignFeatureKind::Extrude, CREATOR), 1, 0);
         let consumer = with_states(scope_at(DesignFeatureKind::ReverseNormal, SCOPE), 2, 1);

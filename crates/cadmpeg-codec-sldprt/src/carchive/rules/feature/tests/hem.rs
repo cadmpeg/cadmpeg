@@ -5,31 +5,22 @@ use crate::test_support::carchive::read_with_classes;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-/// The map index of the class of the hem's first child, a class whose rule reads three f64 values.
 const CHILD_CLASS: u16 = 2;
 
-/// The map index of the class of an object that follows the hem.
 const NEXT_CLASS: u16 = 3;
 
-/// The map index that no class holds.
 const UNKNOWN_CLASS: u16 = 0x30;
 
-/// The map count at which a read starts.
 const FIRST_INDEX: u32 = 0x40;
 
-/// The bytes of the hem's fields that follow its first child.
 const FIELDS_LEN: usize = 359;
 
-/// The bytes of three f64 values.
 const CHILD_BODY_LEN: usize = 24;
 
-/// The bytes that the object after the hem carries after its name and identifier.
 const NEXT_BODY_LEN: usize = 20;
 
-/// The bytes that lie beyond the window in which the next named object is looked for.
 const BEYOND_WINDOW: usize = 600;
 
-/// The class map: a node name, the class of the first child and the class of the next object.
 fn known() -> HashMap<u32, Arc<str>> {
     HashMap::from([
         (1, Arc::from("moNodeName_c")),
@@ -38,7 +29,6 @@ fn known() -> HashMap<u32, Arc<str>> {
     ])
 }
 
-/// The named-object header of a hem and the head of its block: u32 `0`, u16 `0` and the child count `count`.
 fn head(count: u16) -> Vec<u8> {
     let mut bytes = vec![0x01, 0x80, 0xff, 0xfe, 0xff, 0x01, b'A', 0x00];
     bytes.extend([0; 4]);
@@ -53,8 +43,6 @@ fn head(count: u16) -> Vec<u8> {
     bytes
 }
 
-/// A hem: the head with a child count of `count`, the first child, `fields` and a named object. Returns the bytes and
-/// the start of the named object.
 fn hem_bytes(count: u16, fields: &[u8]) -> (Vec<u8>, usize) {
     let mut bytes = head(count);
     bytes.extend((0x8000 | CHILD_CLASS).to_le_bytes());
@@ -68,8 +56,6 @@ fn hem_bytes(count: u16, fields: &[u8]) -> (Vec<u8>, usize) {
     (bytes, next)
 }
 
-/// Reads the hem at the start of `bytes` for a file of `version`: the result, the position and the map counter after
-/// it.
 fn read(bytes: &[u8], version: u32) -> (Result<(), Stop>, usize, u32) {
     read_with_classes(bytes, known(), FIRST_INDEX, Some(version), |reader| {
         let result = hem(reader);
@@ -91,7 +77,6 @@ fn a_hem_ends_at_the_named_object_after_its_fields() {
 
 #[test]
 fn the_second_child_of_a_hem_is_not_read_as_a_pointer() {
-    // The second child's class tag names no class, and a pointer read there would stop.
     let mut fields = vec![0; FIELDS_LEN];
     fields[..2].copy_from_slice(&(0x8000 | UNKNOWN_CLASS).to_le_bytes());
     let (bytes, next) = hem_bytes(2, &fields);

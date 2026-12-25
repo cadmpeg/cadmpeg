@@ -53,8 +53,6 @@ pub(in super::super) fn admitted_feature_recipe(
     }
 }
 
-/// The section-sweep recipe that every `AllFeatur` row of the feature states
-/// through its feature form.
 fn row_form_recipe(
     scan: &ContainerScan,
     feature_id: u32,

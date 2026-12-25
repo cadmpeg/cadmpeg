@@ -16,20 +16,15 @@ use cadmpeg_ir::{ContainerKind, ContainerSummary};
 use crate::dialect;
 use crate::loss::IronCadLossCode;
 
-/// Stream that holds the kernel record tree.
 pub(crate) const BREP_DATA: &str = "Brep Data";
 
-/// The stream that holds the part and assembly records.
 pub(crate) const PUBLIC_ACCESS: &str = "Public Access";
 
-/// The stream that holds the scene objects.
 pub(crate) const SHAPE_CONTENTS: &str = "Shape Contents";
 
-/// Root streams that identify a scene, with [`BREP_DATA`].
 const SHAPE_DATA: &str = "Shape Data";
 pub(crate) const DOCUMENT_DATA: &str = "Document Data";
 
-/// Root storage class of a scene.
 pub(crate) const SCENE_CLASS: CompoundClassId = CompoundClassId::from_guid(
     0x0002_c52b,
     0x0000,
@@ -37,8 +32,6 @@ pub(crate) const SCENE_CLASS: CompoundClassId = CompoundClassId::from_guid(
     [0xc0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46],
 );
 
-/// Whether a directory is that of a scene; `has` states whether it holds a
-/// path.
 fn evidence(has: impl Fn(&str) -> bool, class: CompoundClassId) -> bool {
     class == SCENE_CLASS && has(BREP_DATA) && has(SHAPE_DATA) && has(DOCUMENT_DATA)
 }
@@ -59,15 +52,7 @@ pub(crate) fn open<'a>(
     root: View<'a>,
 ) -> Result<CompoundSnapshot<'a>, CodecError> {
     let snapshot = CompoundSnapshot::new(ctx, root)?;
-    if !evidence(
-        |path| {
-            snapshot
-                .entries()
-                .iter()
-                .any(|entry| entry.path().eq_ignore_ascii_case(path))
-        },
-        snapshot.root_class(),
-    ) {
+    if !evidence(|path| snapshot.entry(path).is_some(), snapshot.root_class()) {
         return Err(CodecError::WrongFormat(
             "IronCAD scene streams or root class are absent".into(),
         ));
@@ -75,7 +60,6 @@ pub(crate) fn open<'a>(
     Ok(snapshot)
 }
 
-/// Reads the root stream `name`. `None` for a stream that is absent or given up.
 pub(crate) fn read<'a, T>(
     streams: &mut StreamLedger<'a>,
     ctx: &DecodeContext<'a>,
@@ -96,8 +80,6 @@ pub(crate) fn read<'a, T>(
     Ok(result.ok())
 }
 
-/// Lists the streams that no reader took. States the deviations of the
-/// container and the streams given up.
 pub(crate) fn reports<'a>(
     mut streams: StreamLedger<'a>,
     ctx: &DecodeContext<'a>,

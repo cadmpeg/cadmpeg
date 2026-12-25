@@ -165,8 +165,6 @@ fn a_text_file_on_an_unestablished_base_charges_the_stopped_stream() {
     assert!(stopped[0].message.contains("no established field lists"));
 }
 
-/// The bare-binary transmit header of a stream with the direct schema 13006
-/// and no user fields.
 fn bare_header() -> Vec<u8> {
     let token = b"SCH_1_13006";
     let mut stream = b"B".to_vec();
@@ -376,11 +374,8 @@ fn a_wire_arc_runs_along_its_curve_under_each_stored_sense() {
     }
 }
 
-/// The millimetre tolerance of a position that passes through metres.
 const POSITION_TOLERANCE: f64 = 1.0e-9;
 
-/// Asserts that `curves` holds one polyline whose samples are `samples` as
-/// parameter and position.
 #[track_caller]
 fn assert_one_polyline<'a>(
     curves: impl Iterator<Item = &'a cadmpeg_ir::geometry::Curve>,
@@ -429,7 +424,6 @@ fn a_polyline_edge_curve_decodes_to_its_written_samples() {
         .any(|loss| loss.code == XtLossCode::GeometryCarrierAssumed.kind()));
 }
 
-/// The transmit file that the shared writer states for `ir`.
 fn written_file(ir: &cadmpeg_ir::document::CadIr) -> Vec<u8> {
     let writable =
         cadmpeg_parasolid::xt::encode::writable_model(ir).expect("the model is writable");
@@ -441,7 +435,6 @@ fn written_file(ir: &cadmpeg_ir::document::CadIr) -> Vec<u8> {
     transmit_file("binary", "\n", &stream)
 }
 
-/// The start and end positions and the parameter range of every edge.
 fn edge_ranges(
     model: &cadmpeg_ir::document::Topology,
 ) -> Vec<(
@@ -472,7 +465,6 @@ fn edge_ranges(
         .collect()
 }
 
-/// Whether `read` holds an edge with the endpoints of `written` and its range.
 fn holds_edge(
     read: &[(
         cadmpeg_ir::math::Point3,

@@ -10,7 +10,6 @@ use crate::xt::emitted::project::site::{
     complete_blend_surface_caches, BlendCacheIssue, StoredSpineCharts,
 };
 
-/// The two faces, each the image of the other in the plane `x = 0`.
 const LEFT: [f64; 2] = [-10.0, -8.0];
 const RIGHT: [f64; 2] = [8.0, 10.0];
 

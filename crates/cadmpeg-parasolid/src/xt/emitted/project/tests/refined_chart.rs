@@ -35,7 +35,6 @@ const RADIUS: f64 = 10.0;
 /// The chordal error the chart states: above the sag of a chord over a
 /// sixteenth turn of the circle.
 const STATED_FIT_TOLERANCE: f64 = 0.2;
-/// The gap a refined edge end may keep from its vertex.
 const REFINED_END_GAP: f64 = 1.0e-4;
 /// The departure a refined polyline pcurve keeps from the circle: the sag of
 /// a chord over a 256th turn, 10 · (1 − cos(π/256)) ≈ 7.5e-4, with margin.
@@ -45,9 +44,6 @@ fn on_circle(angle: f64) -> Point3 {
     Point3::new(RADIUS * angle.cos(), RADIUS * angle.sin(), 0.0)
 }
 
-/// A floor and a cylinder about the z axis meeting on a circle, charted by a
-/// polyline over a quarter turn at arc-length parameters, with one edge
-/// between two vertices on the circle whose tolerance the chart raised.
 fn charted_quarter_circle() -> ProjectedBrep {
     quarter_circle_charted_at([RADIUS; 9])
 }
@@ -148,8 +144,6 @@ fn quarter_circle_charted_at(radii: [f64; 9]) -> ProjectedBrep {
             tolerance: None,
         });
     }
-    // The ends lie a little off the arc-length parameters of the vertices,
-    // as an edge range read on the stored chart does.
     brep.edges.push(Edge {
         id: EdgeId::mint(key("edge")).unwrap(),
         carrier: EdgeCarrier::new(
@@ -257,9 +251,6 @@ fn an_edge_keeps_the_tolerance_its_record_states_above_the_refined_chart() {
     assert_eq!(brep.edges[0].tolerance, record);
 }
 
-/// The charted quarter circle with a floor face whose loop uses the edge
-/// through the stored chart's polyline in the floor's parameters, stated to
-/// `STATED_FIT_TOLERANCE`.
 fn floor_face_on_quarter_circle() -> ProjectedBrep {
     let mut brep = charted_quarter_circle();
     let quarter = std::f64::consts::FRAC_PI_2;
@@ -325,9 +316,6 @@ fn floor_face_on_quarter_circle() -> ProjectedBrep {
     brep
 }
 
-/// Refinement refines the one chart of `brep` and restates its edge. The face
-/// pcurve becomes a B-spline that keeps to the quarter circle within its stated
-/// tolerance.
 #[track_caller]
 fn assert_pcurve_refined_onto_chart(ctx: &DecodeContext<'_>, brep: &mut ProjectedBrep) {
     let refined = refine_intersection_charts(ctx, None, brep).unwrap();
@@ -349,7 +337,6 @@ fn assert_pcurve_refined_onto_chart(ctx: &DecodeContext<'_>, brep: &mut Projecte
     );
     let stated = pcurve.metadata.fit_tolerance().unwrap().get();
     assert!(stated <= REFINED_PCURVE_DEPARTURE, "{stated}");
-    // The refined pcurve passes the circle within its stated tolerance.
     let span = std::f64::consts::FRAC_PI_2 * RADIUS;
     for sample in 0..=100 {
         let t = span * f64::from(sample) / 100.0;
@@ -439,8 +426,6 @@ fn a_line_pcurve_with_understated_tolerance_is_refined_onto_the_chart() {
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
     let mut brep = floor_face_on_quarter_circle();
     let span = std::f64::consts::FRAC_PI_2 * RADIUS;
-    // Chord LinePcurve from (RADIUS, 0) to (0, RADIUS) over [0, FRAC_PI_2 * RADIUS],
-    // stating REFINED_CHORD_TOLERANCE_MM even though its midpoint chord sag exceeds 2 mm.
     brep.pcurves[0].geometry = PcurveGeometry::Line(
         LinePcurve::try_new(
             Point2::new(RADIUS, 0.0),
@@ -463,7 +448,6 @@ fn a_copy_of_a_chart_past_its_end_refines_onto_the_same_supports() {
     let policy = DecodePolicy::service();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
     let mut brep = charted_quarter_circle();
-    // A trim past the end of the chart: one more stored point on the circle.
     let past = std::f64::consts::FRAC_PI_2 + 0.1;
     let angles: Vec<f64> = (0..=8)
         .map(|index| std::f64::consts::FRAC_PI_2 * f64::from(index) / 8.0)
@@ -508,7 +492,6 @@ fn a_copy_of_a_chart_past_its_end_refines_onto_the_same_supports() {
 
     let refined = refine_intersection_charts(&ctx, None, &mut brep).unwrap();
 
-    // The chart itself and its copy.
     assert_eq!(refined.len(), 2);
     assert_eq!(brep.curves[2].geometry, stored);
     assert_eq!(brep.curves[3].geometry, stored);

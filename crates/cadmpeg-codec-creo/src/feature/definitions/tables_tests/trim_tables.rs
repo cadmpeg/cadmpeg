@@ -16,21 +16,18 @@ use crate::feature::definitions::{
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::units::FinitePoint2;
 
-/// The class identifiers these payloads give an `ent_tab`.
 const ENTITY_CLASSES: TrimTableClasses = TrimTableClasses {
     table: 66,
     bucket: 67,
     entry: 67,
 };
 
-/// The class identifiers these payloads give a `vert_tab`.
 const VERTEX_CLASSES: TrimTableClasses = TrimTableClasses {
     table: 68,
     bucket: 69,
     entry: 69,
 };
 
-/// The class identifiers these payloads give a bucketed table whose entries have their own class.
 const BUCKET_CLASSES: TrimTableClasses = TrimTableClasses {
     table: 66,
     bucket: 67,
@@ -719,8 +716,6 @@ fn trim_entity_bucket_counts_the_named_prototype_and_complete_bodies() {
 
 #[test]
 fn a_bucket_that_states_no_decoded_entry_count_is_not_complete() {
-    // `None` states that the scan decoded more entries than the stored `u32`
-    // count can be compared against, so the bucket states no completeness.
     let unstatable = crate::feature::definitions::FeatureTrimBucket {
         index: 0,
         declared_entry_count: 2,

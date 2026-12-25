@@ -15,8 +15,6 @@ pub(crate) fn layers() -> DialectLayers {
     DialectLayers::of(DialectMatch::admitted(SOLIDEDGE_CFB))
 }
 
-/// The layers of a document whose partition streams state the schemas
-/// `kernels`.
 pub(crate) fn classify_layers(
     kernels: Vec<(OwnedSchemaToken, Carrier)>,
     losses: &mut Vec<LossNote>,

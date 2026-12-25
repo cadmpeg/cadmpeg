@@ -30,7 +30,6 @@ impl std::fmt::Display for CountBreakdown<'_> {
     }
 }
 
-/// One feature table whose declared row count exceeds its decoded rows.
 struct UnreadRows {
     code: CreoLossCode,
     /// Offset of the table label.
@@ -52,12 +51,6 @@ impl UnreadRows {
     }
 }
 
-/// Gives up the rows of each feature table that the reader stops short of
-/// its declared count, as one `feature-table-rows` part per first unread
-/// row. The rows from the first one the grammar refuses have no framed end,
-/// so the part runs to the next table or row the definition decodes, or to
-/// the end of the definition. The scope of each table kind is the scope of
-/// its count note.
 pub(in crate::decode) fn give_up_unread_section_rows(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan,
@@ -106,8 +99,6 @@ pub(in crate::decode) fn give_up_unread_section_rows(
     Ok(parts)
 }
 
-/// The tables of `definition` whose decoded rows fall short of their
-/// declared count.
 fn unread_tables(
     scan: &ContainerScan,
     definition: &FeatureDefinition,
@@ -164,7 +155,6 @@ fn unread_tables(
     Ok(tables)
 }
 
-/// The declared and decoded counts of a declared solver table.
 fn solver_rows<T>(code: CreoLossCode, table: &SolverSubtable<T>) -> Option<UnreadRows> {
     let SolverSubtable::Declared {
         header, rows_end, ..
@@ -182,7 +172,6 @@ fn solver_rows<T>(code: CreoLossCode, table: &SolverSubtable<T>) -> Option<Unrea
     })
 }
 
-/// The offsets of the table labels and rows `definition` decodes.
 fn decoded_offsets(definition: &FeatureDefinition) -> BTreeSet<usize> {
     let mut kept = BTreeSet::new();
     kept.extend(definition.parameter_frames.iter().map(|frame| frame.offset));
@@ -753,7 +742,6 @@ mod tests {
     #[test]
     fn each_short_feature_table_gives_up_its_unread_rows_as_one_part() {
         let mut scan = crate::test_support::empty_container_scan();
-        // A definition read twice at one offset holds one set of tables.
         scan.features.definitions = vec![
             definition_with_short_tables(),
             definition_with_short_tables(),
@@ -773,8 +761,6 @@ mod tests {
         assert!(losses
             .iter()
             .all(|loss| loss.code == cadmpeg_ir::unknown::part::record_undecoded_kind()));
-        // Each part runs from the first unread row to the next table label or
-        // to the end of the definition.
         let expected = [
             (
                 110,
@@ -819,7 +805,6 @@ mod tests {
         assert_eq!(fidelity.retained_records().len(), expected.len());
     }
 
-    /// Asserts that one transferred record of `key` above zero decoded is refused.
     #[track_caller]
     fn assert_count_above_decoded_refused(key: cadmpeg_ir::report::decode::CoverageKey) {
         let mut coverage = cadmpeg_ir::report::decode::Coverage::default();
@@ -912,8 +897,6 @@ mod tests {
         assert_eq!(losses[0].message, "1 active section incidence constraint(s) retain native operands because their neutral semantics or referenced geometry remain unresolved (type 0=1).");
     }
 
-    /// Each coverage counter that states a retained or dropped item charges
-    /// exactly its own code, and an empty coverage charges none.
     #[test]
     fn each_coverage_counter_charges_only_its_code() {
         use crate::loss::CreoLossCode;
@@ -1037,8 +1020,6 @@ mod tests {
         }
     }
 
-    /// A solve-work cap names itself in the unresolved solve-block note
-    /// without changing its code.
     #[test]
     fn solve_work_cap_is_named_in_the_solve_block_note() {
         use cadmpeg_ir::report::decode::{Coverage, CoverageKey};

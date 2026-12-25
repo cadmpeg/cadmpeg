@@ -7,7 +7,6 @@ use cadmpeg_ir::design::expr::{format_number, Node};
 use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::units::{Quantity, Unit, UnitSymbol};
 
-/// The unit symbols Fusion spells as `UnitSymbol::name` does.
 const FUSION_UNITS: [UnitSymbol; 7] = [
     UnitSymbol::Mm,
     UnitSymbol::Cm,
@@ -18,8 +17,6 @@ const FUSION_UNITS: [UnitSymbol; 7] = [
     UnitSymbol::Rad,
 ];
 
-/// The Fusion unit `unit` states for a parameter of `quantity`: one factor of
-/// power 1 that Fusion spells.
 pub(super) fn fusion_unit(unit: &Unit, quantity: Quantity) -> Option<UnitSymbol> {
     unit.symbol()
         .filter(|symbol| FUSION_UNITS.contains(symbol) && symbol.canonical().1 == quantity)
@@ -39,7 +36,6 @@ pub(super) fn evaluate(
     }
 }
 
-/// A literal of `value` canonical units of `quantity`, in `unit`.
 pub(super) fn quantity_literal(value: f64, unit: Option<UnitSymbol>) -> Option<String> {
     let factor = unit.map_or(1.0, |unit| unit.canonical().0);
     let number = value / factor;

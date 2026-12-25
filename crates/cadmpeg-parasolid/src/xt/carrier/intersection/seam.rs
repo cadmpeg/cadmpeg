@@ -19,17 +19,12 @@ use crate::xt::node_kind::NodeKind;
 use crate::xt::project::{curve_sense, decoded_tolerance, ends_along_curve};
 use crate::xt::topology::Graph;
 
-/// One end of an edge: its vertex position and the vertex's allowance, both in
-/// millimetres.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct ArcEnd {
     pub(crate) position: Point3,
     pub(crate) allowance: f64,
 }
 
-/// The start and end of each edge of each curve in `curves`, in the direction
-/// the stored FIN and curve senses give the edge along its curve. A ring edge
-/// and an edge whose ends do not resolve state no arc.
 pub(crate) fn curve_arcs(
     graph: &Graph,
     reversed_curves: &BTreeSet<u32>,
@@ -84,14 +79,11 @@ pub(crate) fn curve_arcs(
     arcs
 }
 
-/// Whether the chart ends where it starts.
 pub(crate) fn is_closed(curve: &IntersectionCurve) -> bool {
     let [first, last] = curve.samples.endpoints();
     curve.samples.len() > 2 && first.distance(last) <= LINEAR_RESOLUTION_MM
 }
 
-/// The chart parameter nearest `end`, or `None` when the chart passes no
-/// closer than the end's allowance.
 fn parameter_on(points: &[Point3], parameters: &[f64], end: ArcEnd, fit: f64) -> Option<f64> {
     points
         .windows(2)
@@ -115,9 +107,6 @@ fn parameter_on(points: &[Point3], parameters: &[f64], end: ArcEnd, fit: f64) ->
         .map(|(_, parameter)| parameter)
 }
 
-/// `curve` with its seam outside every arc of `arcs`, when the stored
-/// direction of one of them runs through the seam. `None` when no arc does, or
-/// when no chart point lies outside every arc.
 pub(crate) fn move_seam(
     curve: &IntersectionCurve,
     arcs: &[[ArcEnd; 2]],
@@ -140,8 +129,6 @@ pub(crate) fn move_seam(
             Some([start?, end?])
         })
         .collect::<Option<Vec<_>>>()?;
-    // A start above its end runs through the seam. A start or an end on the
-    // seam reads as the domain end that the other one gives it.
     let on_seam = |parameter: f64| parameter == low || parameter == high;
     if !arcs
         .iter()
@@ -173,8 +160,6 @@ pub(crate) fn move_seam(
     rotated(curve, seam)
 }
 
-/// `curve` read from its chart point `seam` around to that point again. The
-/// points before `seam` follow the last point one period higher.
 fn rotated(curve: &IntersectionCurve, seam: usize) -> Option<IntersectionCurve> {
     let samples = curve.samples.rotated(seam)?;
     let rotate = |lanes: &SupportUv| -> SupportUv {
@@ -194,9 +179,6 @@ fn rotated(curve: &IntersectionCurve, seam: usize) -> Option<IntersectionCurve> 
 }
 
 impl SupportUvLane {
-    /// The lane of a closed chart read from row `seam`. The rows before `seam`
-    /// follow the last row by the lane's own change over one turn, which is a
-    /// whole number of support periods.
     fn rotated(&self, seam: usize) -> Option<Self> {
         let first = self.0.first()?.get();
         let last = self.0.last()?.get();
@@ -211,7 +193,6 @@ impl SupportUvLane {
 }
 
 impl super::chart_samples::ChartSamples {
-    /// The samples of a closed chart read from sample `seam`.
     fn rotated(&self, seam: usize) -> Option<Self> {
         let points = self.points();
         let parameters = self.parameters();

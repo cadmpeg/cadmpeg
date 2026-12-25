@@ -35,7 +35,6 @@ use crate::records::identity::Located;
 use crate::records::parameters::DesignParameter;
 use cadmpeg_ir::report::loss::LossNote;
 
-/// Each operand: a typed reference and its u32 relation ordinal.
 const OPERAND_LEN: usize = TYPED_LOCAL_REFERENCE_LEN + 4;
 
 /// The frame type of a sketch dimension and the source kind of its parameter
@@ -47,7 +46,6 @@ const FRAME_TYPES: [(&str, &str); 4] = [
     ("8EDAC24D-35D4-4591-B8E7-B3EA081C9DF0", "Radial Dimension"),
 ];
 
-/// Whether `source_kind` is `kind` with a numeric suffix `-k`.
 fn is_source_kind_instance(source_kind: &str, kind: &str) -> bool {
     source_kind
         .strip_prefix(kind)
@@ -55,7 +53,6 @@ fn is_source_kind_instance(source_kind: &str, kind: &str) -> bool {
         .is_some_and(is_decimal_digits)
 }
 
-/// What a frame of one stream is checked against.
 struct StreamContext<'a> {
     /// Type GUID of each registered record.
     record_types: crate::design::decode::meta::StreamTypes<'a>,
@@ -69,12 +66,9 @@ struct StreamContext<'a> {
     governed_owners: HashMap<u32, (u32, &'a DesignParameter)>,
 }
 
-/// The indexed headers of one companion interval, by record index in
-/// ascending offset order.
 struct IntervalHeaders(HashMap<u32, Vec<usize>>);
 
 impl IntervalHeaders {
-    /// The first header at or after `from` with `record_index`.
     fn next_with_index(&self, from: usize, record_index: u32) -> Option<usize> {
         let offsets = self.0.get(&record_index)?;
         offsets
@@ -90,8 +84,6 @@ impl StreamContext<'_> {
             .map(|(type_guid, _)| type_guid)
     }
 
-    /// The typed reference at `at` when its type GUID is the type of its
-    /// target.
     fn typed_reference(&self, bytes: &[u8], at: usize) -> Option<u32> {
         let (target, type_guid) = typed_local_reference(bytes, at)?;
         self.record_type(target)
@@ -99,7 +91,6 @@ impl StreamContext<'_> {
             .then_some(target)
     }
 
-    /// The typed reference at `at` when it names typed sketch geometry.
     fn geometry_reference(&self, bytes: &[u8], at: usize) -> Option<NonZeroU32> {
         let target = NonZeroU32::new(self.typed_reference(bytes, at)?)?;
         self.geometry_indices
@@ -107,8 +98,6 @@ impl StreamContext<'_> {
             .then_some(target)
     }
 
-    /// Whether the typed reference at `at` is the null locus: record index `0`
-    /// or the registered `AssetSettings` record, with the `AssetSettings` type.
     fn is_null_locus(&self, bytes: &[u8], at: usize) -> bool {
         typed_local_reference(bytes, at).is_some_and(|(target, type_guid)| {
             type_guid.eq_ignore_ascii_case(ASSET_SETTINGS_TYPE_GUID)
@@ -124,13 +113,8 @@ impl StreamContext<'_> {
     }
 }
 
-/// The most paired-flag notes one decode charges by frame; one further note
-/// counts the frames past this bound.
 const PAIRED_FLAG_NOTES: usize = 16;
 
-/// Decode the typed-reference dimension frames in the owned payloads of
-/// dimension parameter companions. A frame whose paired flag byte is `1` is
-/// read as with flag byte `0` and charged a loss.
 pub(crate) fn decode_typed_dimension_frames(
     inputs: &DimensionDecodeInputs<'_>,
     entities: &[DesignEntityHeader],
@@ -274,8 +258,6 @@ pub(crate) fn decode_typed_dimension_frames(
     Ok(out)
 }
 
-/// Charge one loss for each frame of `flagged`, up to [`PAIRED_FLAG_NOTES`],
-/// and one loss that counts the rest.
 fn charge_paired_flags(flagged: &[&str], losses: &mut Vec<LossNote>) {
     for id in flagged.iter().take(PAIRED_FLAG_NOTES) {
         losses.push(F3dLossCode::DimensionPairedFlagAssumed.note(format!(
@@ -290,8 +272,6 @@ fn charge_paired_flags(flagged: &[&str], losses: &mut Vec<LossNote>) {
     }
 }
 
-/// Parse the typed-reference dimension frame at `start`, inside a companion
-/// interval that ends at `end` and whose indexed headers are `interval`.
 fn parse_typed_dimension_frame(
     bytes: &[u8],
     start: usize,
@@ -345,8 +325,6 @@ fn parse_typed_dimension_frame(
         return None;
     }
 
-    // The primary part ends with the owner reference, the u32 member count,
-    // the typed members, and one zero byte.
     let member_count = count - 1;
     let members_at = paired_byte_offset
         .checked_sub(1)?

@@ -18,8 +18,6 @@ fn write_matrix(bytes: &mut [u8], at: usize) {
     }
 }
 
-/// A leading-flag frame for component record 202, record reference 11 and owner
-/// entity 6, with a matrix when `matrix` is set.
 fn frame(matrix: bool) -> Vec<u8> {
     let extra = if matrix { 128 } else { 0 };
     let mut bytes = Vec::new();
@@ -148,7 +146,6 @@ fn a_leading_flag_frame_with_one_wrong_field_states_no_occurrence() {
     }
 }
 
-/// Component types each registering one entity at one offset.
 fn registered(rows: &[(&str, u32, u64)]) -> crate::metastream::MetaStream {
     use crate::metastream::{MetaStream, RecordIndexEntry};
     use crate::records::entity_header::{BaseTypeGuid, SegmentTypeData};
@@ -178,9 +175,6 @@ fn registered(rows: &[(&str, u32, u64)]) -> crate::metastream::MetaStream {
     }
 }
 
-/// Discover and admit the occurrences of one stream as the decoder does. The
-/// losses end with the give-up loss of each frame that the admission leaves
-/// out.
 fn discover(
     bytes: &[u8],
     meta: &crate::metastream::MetaStream,
@@ -267,7 +261,6 @@ fn a_leading_flag_frame_under_another_type_is_kept_with_a_registration_loss() {
     }
 }
 
-/// The first of the two bytes before the ordinal is `isGroundToParent`.
 #[test]
 fn a_leading_flag_frame_states_whether_it_is_grounded_to_its_parent() {
     let placement = registered(&[(super::super::OCCURRENCE_PLACEMENT_TYPE_GUID, 253, 0)]);
@@ -290,8 +283,6 @@ fn a_leading_flag_frame_states_whether_it_is_grounded_to_its_parent() {
     }
 }
 
-/// Why the decoder admits no occurrence from a frame: a loss it charges, or
-/// the reason of a frame it gives up.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Refusal {
     TypeUnregistered,
@@ -340,7 +331,6 @@ fn codes(losses: &[cadmpeg_ir::report::loss::LossNote]) -> Vec<Refusal> {
     .collect()
 }
 
-/// `first` at offset 0 and `second` after it, with the offset of `second`.
 fn two_frames(first: Vec<u8>, second: &[u8]) -> (Vec<u8>, u64) {
     let mut bytes = first;
     let second_offset = u64::try_from(bytes.len()).unwrap();

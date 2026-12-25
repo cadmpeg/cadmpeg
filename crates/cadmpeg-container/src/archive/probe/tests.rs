@@ -292,9 +292,6 @@ fn conflicting_terminal_namespaces_are_a_required_declaration_failure() {
     ctx.finish_session().expect("session");
 }
 
-/// A 1 MiB prefix followed by `count` nested end records, each `stride`
-/// bytes after the previous and each with a comment reaching end of file.
-/// `write` fills the bytes before and including each end record.
 fn nested_end_records(count: usize, stride: usize, write: impl Fn(&mut [u8], usize)) -> Vec<u8> {
     use cadmpeg_test_support::bytes::{put_u16, put_u32};
     let prefix = 1 << 20;
@@ -330,7 +327,6 @@ fn admission_error(bytes: &[u8]) -> String {
 #[test]
 fn nested_end_records_search_for_central_headers_once() {
     use cadmpeg_test_support::bytes::put_u32;
-    // Searching the input once per end record would read 2^31 bytes.
     let bytes = nested_end_records(1 << 11, end_record::LEN, |bytes, end| {
         put_u32(
             bytes,
@@ -344,7 +340,6 @@ fn nested_end_records_search_for_central_headers_once() {
 #[test]
 fn nested_zip64_locators_search_for_end_records_once() {
     use cadmpeg_test_support::bytes::put_u32;
-    // Searching the input once per locator would read 2^30 bytes.
     let stride = zip64_locator::LEN + end_record::LEN;
     let bytes = nested_end_records(1 << 10, stride, |bytes, end| {
         put_u32(bytes, end - zip64_locator::LEN, 0x0706_4b50);

@@ -54,25 +54,18 @@ use crate::xt::driver::MISSING_TOLERANCE;
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit, WorkBudget};
 use cadmpeg_ir::index::ModelIndex;
 
-/// The largest difference, relative to the chart parameter span, between a
-/// cache knot and the parameter that the reader gives its chart point.
 const CHART_PARAMETER_RELATIVE_TOLERANCE: f64 = 1.0e-12;
 
-/// The hard-limit type of a LIMIT record.
 const HARD_LIMIT: u8 = b'L';
 
-/// The chart of one surface-intersection construction.
 #[derive(Clone)]
 pub(in crate::xt::encode) struct Chart {
-    /// The support surfaces in construction order.
     pub(in crate::xt::encode) supports: [Option<SurfaceId>; 2],
     points: Vec<Point3>,
     base_parameter: f64,
     base_scale: f64,
     /// The cache fit tolerance in document length units.
     chordal_error: f64,
-    /// The complete support-UV lane of each support side in model
-    /// parameters, one pair for each chart point.
     pub(in crate::xt::encode) lanes: [Option<Vec<Point2>>; 2],
     /// Whether the effective cache fit tolerance of the construction does not
     /// exceed the chordal error.
@@ -80,16 +73,6 @@ pub(in crate::xt::encode) struct Chart {
 }
 
 impl Chart {
-    /// The lanes that the reader transfers from the written model `index`.
-    /// The lanes of a construction with a raised effective tolerance are
-    /// stated only when `attached` holds on both supports: the reader
-    /// attaches a stated lane to a coedge through its chart-end witness, and
-    /// it completes the lane of one support from the stated lane of the
-    /// other.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`ResourceLimit`] when a lane evaluation refuses to continue.
     pub(in crate::xt::encode) fn transferred_lanes(
         &self,
         index: &ModelIndex<'_>,
@@ -121,8 +104,6 @@ impl Chart {
     }
 }
 
-/// The carriers and procedural constructions of one model by identity, and the
-/// surfaces that carry a face.
 pub(in crate::xt::encode) struct ChartIndex<'a> {
     face_surfaces: BTreeSet<&'a SurfaceId>,
     surfaces: BTreeMap<&'a SurfaceId, &'a Surface>,
@@ -187,7 +168,6 @@ impl<'a> ChartIndex<'a> {
     }
 }
 
-/// Whether a support may be a cacheless rolling-ball blend.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(in crate::xt::encode) enum BlendSupports {
     /// A blend support refuses the chart.
@@ -197,17 +177,9 @@ pub(in crate::xt::encode) enum BlendSupports {
     Admitted,
 }
 
-/// The chart of the surface-intersection construction that `geometry` names,
-/// when its solved cache is a degree-1 chart whose knots are the parameters
-/// that the reader gives a partition chart, and the transmit writer states each
-/// support surface. `None` also for a chart whose parameters the work of the
-/// model does not reach. The work follows the order in which `index` is asked,
-/// and a chart takes it once, so a model that keeps only the charts found here
-/// finds them all again in the same order.
-///
-/// # Errors
-///
-/// Returns [`ResourceLimit`] when a support evaluation refuses to continue.
+/// The charts share the work of the model in the order in which `index` is
+/// asked, and a chart takes it once: a model that keeps only the charts found
+/// here finds them all again in the same order.
 pub(in crate::xt::encode) fn chart(
     index: &ChartIndex<'_>,
     geometry: &CurveGeometry,
@@ -364,17 +336,12 @@ fn unscaled_chart(
     ))
 }
 
-/// Whether every two consecutive distinct chart `points` have distinct lane
-/// pairs. A constant lane segment cannot represent distinct chart points.
 fn separates_points(lane: &[Point2], points: &[Point3]) -> bool {
     lane.windows(2)
         .zip(points.windows(2))
         .all(|(pairs, chord)| pairs[0] != pairs[1] || chord[0] == chord[1])
 }
 
-/// The lane of `side` when its pcurve is a non-periodic polynomial degree-1
-/// B-spline over the chart `knots` whose every control point is a stated
-/// parameter pair.
 fn complete_lane(side: &IntcurveSupportSide, knots: &[f64]) -> Option<Vec<Point2>> {
     side.surface.as_ref()?;
     let pcurve = side.pcurve.as_ref()?;
@@ -410,8 +377,6 @@ fn complete_lane(side: &IntcurveSupportSide, knots: &[f64]) -> Option<Vec<Point2
     )
 }
 
-/// Whether the transmit writer states the surface `id` and every surface and
-/// curve that its construction names, blends included.
 pub(in crate::xt::encode) fn written_surface<'a>(
     index: &ChartIndex<'a>,
     id: &'a SurfaceId,
@@ -424,23 +389,12 @@ pub(in crate::xt::encode) fn written_surface<'a>(
     )
 }
 
-/// The procedural surfaces on the current support chain of one writability
-/// walk, and the surfaces whose answer the walk has settled. A surface that
-/// two supports share is a settled answer, and a surface that recurs on its
-/// own chain is not written.
 #[derive(Default)]
 struct SupportWalk<'a> {
     chain: BTreeSet<&'a SurfaceId>,
     settled: BTreeMap<&'a SurfaceId, bool>,
 }
 
-/// Whether the transmit writer states the support surface `id`: a surface
-/// that carries a face, a solved carrier in a written family, a procedural
-/// carrier with a solved cache, an offset that an `OFFSET_SURF` states over
-/// such a support, or a revolution or unit linear sweep of a line, circle,
-/// ellipse, or B-spline curve, or, when `blends` admits it, a constant-radius
-/// circular blend over two such supports along a line, circle, ellipse, or
-/// B-spline spine.
 fn written_support<'a>(
     index: &ChartIndex<'a>,
     id: &'a SurfaceId,
@@ -479,8 +433,6 @@ fn written_support<'a>(
     }
 }
 
-/// Whether the transmit writer states the cacheless procedural surface over
-/// `definition` and every surface and curve that it names.
 fn written_construction<'a>(
     index: &ChartIndex<'a>,
     definition: &'a ProceduralSurfaceDefinition,
@@ -508,8 +460,6 @@ fn written_construction<'a>(
     }
 }
 
-/// Whether `id` names a line, circle, ellipse, or B-spline curve carrier, or a
-/// procedural carrier whose solved cache is one of these.
 fn written_curve(index: &ChartIndex<'_>, id: &CurveId) -> bool {
     index.curves.get(id).is_some_and(|curve| {
         matches!(
@@ -532,7 +482,6 @@ fn written_curve(index: &ChartIndex<'_>, id: &CurveId) -> bool {
     })
 }
 
-/// Whether `id` names a line, circle, ellipse, or B-spline curve carrier.
 fn solved_curve(index: &ChartIndex<'_>, id: &CurveId) -> bool {
     index.curves.get(id).is_some_and(|curve| {
         matches!(
@@ -547,13 +496,9 @@ fn solved_curve(index: &ChartIndex<'_>, id: &CurveId) -> bool {
     })
 }
 
-/// The halvings that settle [`exact_base_scale`]: one for each bit of the
-/// ordered positive doubles.
 // resource-cap: MAX_BASE_SCALE_BISECTION_STEPS = N
 const MAX_BASE_SCALE_BISECTION_STEPS: u32 = u64::BITS;
 
-/// The chart parameters after `first` that `steps` state with `base_scale`, in
-/// the reader's operation order.
 fn stepped_parameters(
     steps: &[f64],
     first: f64,
@@ -565,10 +510,6 @@ fn stepped_parameters(
     })
 }
 
-/// The positive base scale with which `steps` reproduce every parameter
-/// exactly: 1 when 1 does, else the smallest such scale. Each parameter is a
-/// non-decreasing function of the scale, so the smallest scale whose
-/// parameters all reach `parameters` reproduces them when any scale does.
 fn exact_base_scale(steps: &[f64], parameters: &[f64]) -> Option<f64> {
     let (&first, rest) = parameters.split_first()?;
     let reaches = |scale: f64| {
@@ -604,7 +545,6 @@ fn exact_base_scale(steps: &[f64], parameters: &[f64]) -> Option<f64> {
     reproduces(scale).then_some(scale)
 }
 
-/// Whether `steps` with `base_scale` reproduce every parameter.
 fn follows_steps(steps: &[f64], parameters: &[f64], base_scale: f64) -> bool {
     let Some((&first, rest)) = parameters.split_first() else {
         return false;
@@ -616,18 +556,14 @@ fn follows_steps(steps: &[f64], parameters: &[f64], base_scale: f64) -> bool {
         .all(|(parameter, expected)| (parameter - expected).abs() <= tolerance)
 }
 
-/// The XMT identities of the records one INTERSECTION record names.
 #[derive(Clone)]
 pub(super) struct IntersectionPlan {
     pub(super) chart: Chart,
     pub(super) chart_xmt: u32,
     pub(super) limits: [u32; 2],
-    /// The `INTERSECTION_DATA` record of the stated support lanes.
     pub(super) data: Option<SupportData>,
 }
 
-/// One `INTERSECTION_DATA` record: its XMT identity, packing marker, and
-/// serialized parameter values.
 #[derive(Clone)]
 pub(super) struct SupportData {
     pub(super) xmt: u32,
@@ -635,9 +571,7 @@ pub(super) struct SupportData {
     values: Vec<f64>,
 }
 
-/// The packing marker of one `(u,v)` lane on support 0.
 const FIRST_SUPPORT_MARKER: u8 = 2;
-/// The packing marker of `(u0,v0,u1,v1)` tuples on supports 0 and 1.
 const BOTH_SUPPORTS_MARKER: u8 = 4;
 
 /// The `INTERSECTION_DATA` values of the serialized `lanes` of supports 0 and
@@ -672,17 +606,13 @@ impl SupportData {
     }
 }
 
-/// The highest node type a stream with support-UV data states.
 pub(super) const MAXIMUM_NODE_TYPE: u16 = kind::INTERSECTION_DATA;
 
-/// The number of base-13006 INTERSECTION fields.
 const BASE_INTERSECTION_FIELDS: usize = 11;
 
 const INTERSECTION_DATA_FIELDS: [Descriptor; 2] =
     [value("uv_type", "u"), variable("values", 0, "f")];
 
-/// The first-use declaration of an INTERSECTION that appends the
-/// `intersection_data` field, or of the `INTERSECTION_DATA` type.
 pub(super) fn declaration(kind: u16) -> Option<Vec<u8>> {
     match kind {
         kind::INTERSECTION => {
@@ -702,10 +632,6 @@ pub(super) fn declaration(kind: u16) -> Option<Vec<u8>> {
     }
 }
 
-/// Write the INTERSECTION record of one construction and its CHART, LIMIT,
-/// and `INTERSECTION_DATA` records. `supports` holds the support-surface XMT
-/// identities, `1` for an absent support. An embedded-schema stream states the
-/// appended `intersection_data` field.
 pub(super) fn write(
     out: &mut Sink,
     profile: &EmitterProfile<'_>,

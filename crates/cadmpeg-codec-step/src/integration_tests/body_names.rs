@@ -49,7 +49,6 @@ fn names(ir: &CadIr) -> Vec<Option<&str>> {
         .collect()
 }
 
-/// The `#n = ` record of `text` whose entity is `entity`.
 fn record<'a>(text: &'a str, entity: &str) -> &'a str {
     text.lines()
         .find(|line| line.contains(&format!(" = {entity}(")))

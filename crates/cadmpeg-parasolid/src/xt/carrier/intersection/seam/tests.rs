@@ -10,8 +10,6 @@ use cadmpeg_ir::units::FinitePoint3;
 
 const EPS_VALUE: f64 = 1.0e-12;
 
-/// A square walked once from the middle of its bottom side, with parameters
-/// 0 to 8, and a lane whose `u` rises by 10 around it.
 fn square_chart() -> IntersectionCurve {
     let points = [
         [1.0, 0.0],
@@ -54,7 +52,6 @@ fn end(x: f64, y: f64) -> ArcEnd {
 
 #[test]
 fn an_arc_through_the_seam_moves_the_seam_outside_it() {
-    // From (0, 0) at parameter 7 to (2, 0) at parameter 1.
     let moved = move_seam(&square_chart(), &[[end(0.0, 0.0), end(2.0, 0.0)]])
         .expect("the arc runs through the seam");
     let parameters = moved.samples.parameters();
@@ -87,7 +84,6 @@ fn a_chart_that_stores_points_alone_is_told_its_new_seam() {
 fn an_arc_inside_the_chart_keeps_the_seam() {
     let chart = square_chart();
     assert!(move_seam(&chart, &[[end(2.0, 0.0), end(0.0, 0.0)]]).is_none());
-    // An end on the seam reads as the domain end that the other one gives it.
     assert!(move_seam(&chart, &[[end(0.0, 0.0), end(1.0, 0.0)]]).is_none());
     assert!(move_seam(&chart, &[[end(1.0, 0.0), end(0.0, 0.0)]]).is_none());
 }

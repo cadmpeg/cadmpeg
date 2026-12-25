@@ -15,22 +15,6 @@ use cadmpeg_ir::geometry::periods::{ring_band, RingBand};
 use super::{periodic_span, whole_turns, Brep, LoopTrace, Turns, FULL_TURN};
 use crate::brep::{AnalyticSurface, SurfaceKind};
 
-/// The `v` range of `face` on the torus `surface`, with the whole `v` turns
-/// that move its upper loop to its band added to `turns`, where the face has
-/// exactly two loops whose exact pcurves each travel one whole turn of `u`
-/// and no turn of `v`, and the band they bound is not the one from the
-/// lowest to the highest `v` of those pcurves. The loop with the face above
-/// it is the lower loop. The other loop moves by the whole turns of `v` that
-/// put the middle of its `v` range above the middle of the lower loop's and
-/// at most a turn above it, and the range spans both loops. `None` with
-/// `turns` unchanged for every other face, which keeps the range of its
-/// pcurves.
-///
-/// # Errors
-///
-/// A face with the two loops whose band the loops do not decide: both have
-/// the face on the same side, or the torus is not a standard torus whose
-/// outward normal states the side.
 pub(super) fn tube_band(
     brep: &Brep,
     face: usize,
@@ -65,8 +49,6 @@ pub(super) fn tube_band(
         return undecided("the torus has no outward normal to state the side of its loops");
     }
     let middle = |ring: &LoopTrace| 0.5 * (ring.v_span[0] + ring.v_span[1]);
-    // The face lies above a loop that runs toward +u where it lies to the
-    // left of its loops.
     let above = |ring: &LoopTrace| Some((travel(ring)[0] > 0.0) == record.same_sense);
     let RingBand::Above { lower, turns: lift } = ring_band(
         [middle(first), middle(second)],

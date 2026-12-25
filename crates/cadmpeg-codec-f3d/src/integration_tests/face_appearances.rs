@@ -15,7 +15,6 @@ use crate::test_support::smbh_geometry_fixture::synthetic_geometry_with_face_mat
 
 const VISUAL: &str = "00000000-2222-3333-4444-555555555555";
 const PROTEIN_ASSET_MANAGER: &str = "2C54F6D6-5C2B-4C4A-89A2-2AB486EF152D";
-/// The colour of the generated appearance.
 const SHOWN: [f32; 3] = [0.1, 0.2, 0.3];
 
 const PLAIN: FaceEntry = FaceEntry::new(VISUAL);
@@ -49,8 +48,6 @@ enum Reading {
     Unread,
 }
 
-/// What the generated face states for `entry` in a record of type version
-/// `version`.
 fn reading(entry: &FaceEntry, version: u32) -> Reading {
     let result = decode(f3d_with_painted_face(
         &synthetic_geometry_with_face_material_smbh(FACE_GUID),
@@ -138,7 +135,6 @@ fn an_entry_with_a_type_guid_in_another_version_is_charged() {
     }
 }
 
-/// The colour of an entry whose reading is assumed confirms its appearance.
 #[test]
 fn an_entry_with_another_colour_than_its_appearance_is_charged() {
     let entry = FaceEntry {
@@ -214,7 +210,6 @@ fn an_entry_without_a_type_guid_reads_its_library_and_selector() {
     }
 }
 
-/// A token of 25 suffixes has more than 256 code units.
 #[test]
 fn an_entry_reads_a_visual_token_of_every_length() {
     for suffixes in [24, 25, 180] {
@@ -226,7 +221,6 @@ fn an_entry_reads_a_visual_token_of_every_length() {
     }
 }
 
-/// The unread entry can name another appearance than the one that is stated.
 #[test]
 fn a_face_with_a_read_and_an_unread_entry_states_the_read_one_and_a_loss() {
     let unread = FaceEntry { form: 2, ..PLAIN };
@@ -251,8 +245,6 @@ fn a_face_with_a_read_and_an_unread_entry_states_the_read_one_and_a_loss() {
     assert!(loss.message.contains("1 of them take"), "{}", loss.message);
 }
 
-/// Copied bodies share the GUIDs of their faces, and each record gives the
-/// appearance of the faces of its body.
 #[test]
 fn a_face_takes_the_entry_in_the_record_of_its_body() {
     const OTHER: &str = "22222222-2222-3333-4444-555555555555";
@@ -285,8 +277,6 @@ fn a_face_takes_the_entry_in_the_record_of_its_body() {
     }
 }
 
-/// The visual token and the colour of the generated face, and the messages of
-/// its ambiguous appearance.
 fn painted(archive: Vec<u8>) -> (Option<String>, Option<[f64; 3]>, Vec<String>) {
     let result = decode(archive);
     let ir = result.ir();
@@ -309,7 +299,6 @@ fn painted(archive: Vec<u8>) -> (Option<String>, Option<[f64; 3]>, Vec<String>) 
 }
 
 const REPAINTED: &str = "22222222-2222-3333-4444-555555555555";
-/// A colour that the asset of its appearance does not have.
 const OTHER_COLOR: [f32; 3] = [0.5, 0.25, 0.75];
 const REPAINTED_PLAIN: FaceEntry = FaceEntry {
     visual: REPAINTED,
@@ -324,7 +313,6 @@ fn close(color: Option<[f64; 3]>, expected: [f32; 3]) -> bool {
     })
 }
 
-/// A copied body with one face painted again stores two colours for one GUID.
 #[test]
 fn a_copied_body_with_a_repainted_face_decodes_in_every_version() {
     let geometry = synthetic_geometry_with_face_material_smbh(FACE_GUID);
@@ -344,7 +332,6 @@ fn a_copied_body_with_a_repainted_face_decodes_in_every_version() {
     }
 }
 
-/// The entry of the plain form holds when the record of the body has none.
 #[test]
 fn a_face_without_an_entry_in_the_record_of_its_body_keeps_the_plain_one() {
     let geometry = synthetic_geometry_with_face_material_smbh(FACE_GUID);

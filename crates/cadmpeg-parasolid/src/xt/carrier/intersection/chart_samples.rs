@@ -35,7 +35,6 @@ impl ChartSamples {
         }
         cadmpeg_core::nonempty::NonEmpty::from_admitted_vec(samples).map(|samples| Self { samples })
     }
-    /// Construct the samples from checked points and their native parameters.
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn new(
         points: Vec<FinitePoint3>,
@@ -72,47 +71,36 @@ impl ChartSamples {
         )
     }
 
-    /// The samples of `pairs` of a point and its native parameter.
     pub(super) fn from_pairs(pairs: Vec<(FinitePoint3, FiniteReal)>) -> Option<Self> {
         cadmpeg_core::nonempty::NonEmpty::from_admitted_vec(pairs)
             .filter(|samples| samples.len() >= 2)
             .map(|samples| Self { samples })
     }
 
-    /// Every model-space chart point in sample order.
     pub(crate) fn points(&self) -> Vec<Point3> {
         self.samples.iter().map(|sample| sample.0.get()).collect()
     }
-    /// The model-space chart points in sample order.
     pub(super) fn iter_points(&self) -> impl DoubleEndedIterator<Item = Point3> + '_ {
         self.samples.iter().map(|sample| sample.0.get())
     }
-    /// The checked model-space chart points in sample order.
     pub(super) fn iter_finite_points(&self) -> impl Iterator<Item = FinitePoint3> + '_ {
         self.samples.iter().map(|sample| sample.0)
     }
-    /// The number of chart samples.
     pub(crate) fn len(&self) -> usize {
         self.samples.len()
     }
-    /// Every native chart parameter in sample order.
     pub(crate) fn parameters(&self) -> Vec<f64> {
         self.samples.iter().map(|sample| sample.1.get()).collect()
     }
 
-    /// The first and last model-space chart points.
     pub(crate) fn endpoints(&self) -> [Point3; 2] {
         [self.samples.first().0.get(), self.samples.last().0.get()]
     }
 
-    /// The first and last native chart parameters.
     pub(crate) fn parameter_range(&self) -> [f64; 2] {
         [self.samples.first().1.get(), self.samples.last().1.get()]
     }
 
-    /// The samples extended by `point` before the first (`end == 0`) or
-    /// after the last sample, at the parameter its chord from that sample
-    /// accumulates.
     pub(super) fn extended_to(&self, end: usize, point: Point3, base_scale: f64) -> Option<Self> {
         let point = FinitePoint3::new(point)?;
         let mut samples: Vec<_> = self.samples.iter().copied().collect();
@@ -132,9 +120,8 @@ impl ChartSamples {
         cadmpeg_core::nonempty::NonEmpty::from_admitted_vec(samples).map(|samples| Self { samples })
     }
 
-    /// The samples with the first (`end == 0`) or the last sample moved to
-    /// `point`. On a chart whose parameter runs along its chords at
-    /// `chord_scale`, the parameter moves with a point past the end.
+    /// On a chart whose parameter runs along its chords at `chord_scale`, the
+    /// parameter moves with a point past the end.
     pub(super) fn with_endpoint(
         &self,
         end: usize,
@@ -161,8 +148,6 @@ impl ChartSamples {
         cadmpeg_core::nonempty::NonEmpty::from_admitted_vec(samples).map(|samples| Self { samples })
     }
 
-    /// The samples with `parameters` in place of their own. `None` when the
-    /// counts differ or a value is not finite.
     pub(crate) fn with_parameters(&self, parameters: &[f64]) -> Option<Self> {
         if self.samples.len() != parameters.len() {
             return None;
@@ -176,7 +161,6 @@ impl ChartSamples {
         cadmpeg_core::nonempty::NonEmpty::from_admitted_vec(samples).map(|samples| Self { samples })
     }
 
-    /// Replace the parameterization when both charts have the same sample count.
     pub(super) fn replace_parameters_from(&mut self, other: &Self) -> bool {
         if self.samples.len() != other.samples.len() || self.samples.len() < 2 {
             return false;

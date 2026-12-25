@@ -150,8 +150,6 @@ fn a_support_uv_lane_that_spends_its_work_leaves_a_later_lane_its_own() {
             ),
         ];
         let lane_work = SupportUvLaneWork::new(LANE_WORK);
-        // The work recorded is the work charged on this thread, so the
-        // lanes run on it alone.
         let complete_on = |pending: &[_], workers| {
             let mut ir = ir.clone();
             let support_budget = cadmpeg_core::decode::WorkBudget::new(usize::MAX);
@@ -185,8 +183,6 @@ fn a_support_uv_lane_that_spends_its_work_leaves_a_later_lane_its_own() {
         assert!(off_exhausted);
         assert!(off_work + on_work > u64::try_from(LANE_WORK).unwrap());
         assert!(exhausted);
-        // The completed lane fills no side that the failed lane reads, so the
-        // second wave does not attempt the failed lane again.
         assert_eq!(work, off_work + on_work);
         let completed = |index: usize| {
             let ProceduralCurveDefinition::Intersection { context, .. } =

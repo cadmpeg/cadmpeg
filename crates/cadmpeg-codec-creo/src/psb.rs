@@ -12,21 +12,14 @@ use cadmpeg_core::decode::View;
 
 /// Structural token bytes ([spec §3.2](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/creo_prt.md#22-structural-tokens)).
 pub(crate) mod token {
-    /// Named-record header: `e0 <type> <name>\0`.
     pub(crate) const NAMED_RECORD: u8 = 0xe0;
-    /// Array opener: `f8 <count>`.
     pub(crate) const ARRAY_OPEN: u8 = 0xf8;
-    /// Count-bounded scalar body: `f9 <ndim> <count>`.
     pub(crate) const SCALAR_BODY: u8 = 0xf9;
-    /// Entity reference: `f7 <id>`.
     pub(crate) const ENTITY_REF: u8 = 0xf7;
-    /// Array close.
     pub(crate) const ARRAY_CLOSE: u8 = 0xfb;
-    /// Compound-record close.
     pub(crate) const COMPOUND_CLOSE: u8 = 0xe3;
 }
 
-/// Pass over `byte`, where the field has it.
 pub(crate) fn optional(view: &mut View<'_>, byte: u8) -> Option<()> {
     if view.unread().first() == Some(&byte) {
         view.skip(1)?;
@@ -34,12 +27,10 @@ pub(crate) fn optional(view: &mut View<'_>, byte: u8) -> Option<()> {
     Some(())
 }
 
-/// Pass over the framing byte `f1`, where the field has one.
 pub(crate) fn framing(view: &mut View<'_>) -> Option<()> {
     optional(view, 0xf1)
 }
 
-/// Read one compact integer and advance past it.
 pub(crate) fn compact(view: &mut View<'_>) -> Option<u32> {
     let local = view.read_len();
     let (value, end) = packed_compact_int(view.window(), local)?;
@@ -47,7 +38,6 @@ pub(crate) fn compact(view: &mut View<'_>) -> Option<u32> {
     Some(value)
 }
 
-/// Read one [`complete_compact_int`] and advance past it.
 pub(crate) fn complete_compact(view: &mut View<'_>) -> Option<u32> {
     let (value, end) = complete_compact_int(view.window(), view.position())?;
     view.seek(end)?;
@@ -113,16 +103,11 @@ pub(crate) fn exactly_one_match(region: &[u8], needle: &[u8]) -> Option<usize> {
 /// explicit.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Token {
-    /// Byte offset of the token's first byte in the original stream.
     pub(crate) offset: usize,
-    /// Total byte length of the token, including its prefix byte(s).
     pub(crate) length: usize,
-    /// The token's structural classification.
     pub(crate) kind: TokenKind,
 }
 
-/// Structural token kinds whose byte extent is known independent of the
-/// parent record grammar.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum TokenKind {
     /// A PSB compact integer ([spec §3.1](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/creo_prt.md#21-compact-integers)): `0x00..=0x7f` one byte, or
@@ -237,7 +222,6 @@ pub(crate) fn token_at(data: &[u8], offset: usize) -> Option<Token> {
     })
 }
 
-/// Decode a complete compact integer, excluding control bytes and incomplete heads.
 pub(crate) fn complete_compact_int(data: &[u8], offset: usize) -> Option<(u32, usize)> {
     let &head = data.get(offset)?;
     match head {
@@ -250,8 +234,6 @@ pub(crate) fn complete_compact_int(data: &[u8], offset: usize) -> Option<(u32, u
     }
 }
 
-/// A compact integer extended with the packed 21-bit identity form
-/// `c0..df XX YY`.
 pub(crate) fn packed_compact_int(payload: &[u8], offset: usize) -> Option<(u32, usize)> {
     match *payload.get(offset)? {
         head @ 0xc0..=0xdf => {
@@ -337,7 +319,6 @@ const fn short_form_spec(prefix: u8) -> Option<(u8, bool)> {
     }
 }
 
-/// True when `prefix` opens a 3-byte short-form float token.
 pub(crate) fn is_short_form_float(prefix: u8) -> bool {
     short_form_spec(prefix).is_some()
 }
@@ -387,28 +368,18 @@ pub(crate) struct Cursor<'a> {
 }
 
 impl<'a> Cursor<'a> {
-    /// Start a cursor at the beginning of `data`.
     pub(crate) fn new(data: &'a [u8]) -> Self {
         Self { data, pos: 0 }
     }
 
-    /// Start a cursor at an explicit byte position within `data`.
     pub(crate) fn at(data: &'a [u8], pos: usize) -> Self {
         Self { data, pos }
     }
 
-    /// The current read position, i.e. the offset of the next unread byte.
     pub(crate) fn pos(&self) -> usize {
         self.pos
     }
 
-    /// Decode one value at the current position with `decode`, advancing to the
-    /// decoder's reported offset on success.
-    ///
-    /// Returns `None` — leaving the position unchanged — exactly when `decode`
-    /// returns `None`. Because `decode` reports its consumed extent through the
-    /// returned offset rather than by mutating state, the cursor never advances
-    /// on failure and never advances partially.
     pub(crate) fn take_with<T>(
         &mut self,
         decode: impl FnOnce(&'a [u8], usize) -> Option<(T, usize)>,
@@ -418,10 +389,6 @@ impl<'a> Cursor<'a> {
         Some(value)
     }
 
-    /// Advance past `prefix` when the bytes at the current position match it.
-    ///
-    /// Returns `true` and consumes exactly `prefix.len()` bytes on a match;
-    /// returns `false` and leaves the position unchanged otherwise.
     pub(crate) fn take_slice_if(&mut self, prefix: &[u8]) -> bool {
         if self
             .data
