@@ -340,7 +340,7 @@ jobs:
         # on `main` from the same files. Without such a save the job compiles
         # them. `main` and the nightly run always do.
         id: crates
-        if: github.event_name == 'pull_request' && matrix.shard != 'workspace'
+        if: github.event_name == 'pull_request' && needs.changes.outputs.full != 'true' && startsWith(needs.changes.outputs.codec_scope, '["') && !contains(needs.changes.outputs.codec_scope, ',')
         run: python3 scripts/ci_crate_reuse.py key >> "$GITHUB_OUTPUT"
 
       - name: Restore the crates below the codec
@@ -444,6 +444,10 @@ jobs:
         # would pay for the whole workspace again.
         run: python3 scripts/ci_cargo.py test --doc
 
+      - name: Layout tables
+        if: needs.changes.outputs.layout == 'true' && matrix.shard != 'codec'
+        run: cargo test -q -p cadmpeg-layout-tables
+
   # The branch rule requires this check by name, and GitHub counts a skipped
   # required check as passed. `always()` keeps the job from being skipped when
   # a shard fails or the run is cancelled.
@@ -460,7 +464,7 @@ jobs:
 
   features:
     needs: changes
-    if: ${{ !cancelled() && needs.changes.result != 'cancelled' && (needs.changes.result != 'success' || ((needs.changes.outputs.schema == 'true' || needs.changes.outputs.sldprt_cli == 'true' || needs.changes.outputs.step_cli == 'true' || needs.changes.outputs.layout == 'true') && github.event.pull_request.draft != true)) }}
+    if: ${{ !cancelled() && needs.changes.result != 'cancelled' && (needs.changes.result != 'success' || ((needs.changes.outputs.schema == 'true' || needs.changes.outputs.sldprt_cli == 'true' || needs.changes.outputs.step_cli == 'true' || (needs.changes.outputs.layout == 'true' && needs.changes.outputs.rust != 'true')) && github.event.pull_request.draft != true)) }}
     name: schema / feature gates (stable)
     runs-on: ubuntu-latest
     timeout-minutes: 40
@@ -512,7 +516,7 @@ jobs:
         run: cargo test -q -p cadmpeg --no-default-features --features step --test integration delayed_step_archive_root_inspects_and_loads_with_step
 
       - name: Layout tables
-        if: needs.changes.outputs.layout == 'true'
+        if: needs.changes.outputs.layout == 'true' && needs.changes.outputs.rust != 'true'
         run: cargo test -q -p cadmpeg-layout-tables
 
   fuzz:

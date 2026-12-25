@@ -3,6 +3,7 @@ name: FreeCAD native regression
 on:
   pull_request:
     branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - '.github/workflows/freecad-interop.yml'
       - 'crates/cadmpeg-codec-f3d/**'
@@ -36,6 +37,7 @@ env:
 jobs:
   native:
     name: Native FCStd writes and STEP geometry
+    if: github.event.pull_request.draft != true
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:

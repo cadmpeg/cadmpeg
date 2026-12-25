@@ -309,8 +309,9 @@ def select(root: Path, paths: list[str], *, full: bool = False,
         'fuzz': fuzz or bool(affected & fuzz_inputs),
         'codec_scope': codec_scope,
         # The stable test jobs, by `CI_TEST_SHARD` of ci_cargo.py. Two runners
-        # compile one codec's library and its test harness at the same time.
-        'test_shards': ['codec', 'CLI'] if len(codec_scope) == 1 else ['workspace'],
+        # compile the F3D library and its test harness at the same time; other
+        # single-codec PRs run in one `workspace` shard.
+        'test_shards': ['codec', 'CLI'] if codec_scope == ['f3d'] else ['workspace'],
         **gates,
         'schema': full or bool(affected & {'cadmpeg-core', 'cadmpeg-ir', 'cadmpeg-asm'}),
         'iges': full or 'cadmpeg-codec-iges' in affected or cli_changed,
