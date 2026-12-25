@@ -16,6 +16,7 @@ use cadmpeg_ir::geometry::{
 };
 use cadmpeg_ir::ids::{BodyId, CurveId, EdgeId, FaceId, PointId, SurfaceId, VertexId};
 use cadmpeg_ir::index::ModelIndex;
+use cadmpeg_ir::math::point_plane::PointPlane;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::presentation::carriers::CarrierRef;
 use cadmpeg_ir::report::loss::LossNote;
@@ -650,38 +651,29 @@ pub(crate) fn spline_endpoints_coincide(distance: f64, minimum_resolution: f64) 
     distance == 0.0 || distance < minimum_resolution
 }
 
+/// The plane that holds the control points within `tolerance`. Its normal
+/// points to the side from which the control polygon turns counterclockwise.
 pub(crate) fn classify_control_point_plane(points: &[Point3], tolerance: f64) -> ControlPointPlane {
-    let Some(origin) = points.first().copied() else {
+    let Some(plane) = PointPlane::through(points)
+        .filter(|plane| plane.reach > tolerance && plane.width > tolerance)
+    else {
         return ControlPointPlane::NoUniquePlane;
     };
-    let Some((first_direction, first_length)) = points.iter().skip(1).find_map(|point| {
-        let direction = point.vector_from(origin);
-        let length = direction.norm();
-        (length.is_finite() && length > tolerance).then_some((direction, length))
-    }) else {
-        return ControlPointPlane::NoUniquePlane;
-    };
-    let Some(normal) = points.iter().skip(1).find_map(|point| {
-        let candidate = first_direction.cross(point.vector_from(origin));
-        let length = candidate.norm();
-        (length.is_finite() && length > tolerance * first_length).then_some(candidate)
-    }) else {
-        return ControlPointPlane::NoUniquePlane;
-    };
-    let normal_length = normal.norm();
-    if !normal_length.is_finite() || normal_length <= 0.0 {
+    if plane.gap > tolerance {
         return ControlPointPlane::NonPlanar;
     }
-    let normal = normal.scale(1.0 / normal_length);
-    if points
-        .iter()
-        .skip(1)
-        .any(|point| normal.dot(point.vector_from(origin)).abs() > tolerance)
-    {
-        ControlPointPlane::NonPlanar
+    let turn = points
+        .windows(2)
+        .map(|pair| {
+            let [from, to] = [0, 1].map(|end| pair[end].vector_from(plane.origin));
+            from.cross(to).dot(plane.normal)
+        })
+        .sum::<f64>();
+    ControlPointPlane::Unique(if turn < 0.0 {
+        plane.normal.scale(-1.0)
     } else {
-        ControlPointPlane::Unique(normal)
-    }
+        plane.normal
+    })
 }
 
 fn control_points_fit_plane(points: &[Point3], normal: Vector3, tolerance: f64) -> bool {
