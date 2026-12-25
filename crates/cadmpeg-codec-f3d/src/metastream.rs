@@ -81,6 +81,47 @@ impl MetaStream {
         let row = tagged_row(tag)?;
         Some((row, self.types.get(row)?))
     }
+
+    /// Each entity with the ordinal of each type-table row that registers it.
+    pub(crate) fn registered_entities(&self) -> HashSet<(usize, u64)> {
+        self.types
+            .iter()
+            .enumerate()
+            .flat_map(|(row, registered)| {
+                registered
+                    .entities
+                    .values()
+                    .map(move |&entity| (row, entity))
+            })
+            .collect()
+    }
+
+    /// The class tag of the record `frame` and the ordinal of the type-table
+    /// row that it selects. The header repeats the indexed entity, and the row
+    /// registers it in `registered`.
+    pub(crate) fn registered_tag<'b>(
+        &self,
+        registered: &HashSet<(usize, u64)>,
+        bytes: &'b [u8],
+        frame: &PrimaryRecordFrame,
+    ) -> Result<(&'b str, usize), CodecError> {
+        let entity = frame.entity_id;
+        let tag =
+            indexed_header_tag(bytes, frame.start, frame.member_end, entity).ok_or_else(|| {
+                CodecError::Malformed(
+                    "F3D primary record index points to an invalid record header".into(),
+                )
+            })?;
+        let (row, _) = self.tagged_type(tag).ok_or_else(|| {
+            CodecError::Malformed("F3D primary record class tag is outside its type table".into())
+        })?;
+        if !registered.contains(&(row, entity)) {
+            return Err(CodecError::Malformed(
+                "F3D primary record type does not register its indexed entity ID".into(),
+            ));
+        }
+        Ok((tag, row))
+    }
 }
 
 /// Resolve the primary index to nonempty, strictly ordered sibling-BulkStream

@@ -908,12 +908,7 @@ fn collect_design_primary_frames_with_cache<'a>(
     given_up: &mut Vec<super::record::GivenUpFrame>,
 ) -> Result<(Vec<DesignPrimaryFrame<'a>>, Vec<CachedDesignPrimaryFrame>), CodecError> {
     let indexed = crate::metastream::primary_record_frames(meta, bytes.len())?;
-    let mut registered_entities = HashSet::new();
-    for (ordinal, design_type) in meta.types.iter().enumerate() {
-        for &entity_id in design_type.entities.values() {
-            registered_entities.insert((ordinal, entity_id));
-        }
-    }
+    let registered_entities = meta.registered_entities();
     let mut cached = Vec::with_capacity(indexed.len());
     let mut frames = Vec::with_capacity(indexed.len());
     for frame in indexed {
@@ -965,22 +960,9 @@ fn design_primary_frame<'a>(
             "F3D indexed header exceeds its registered member extent",
         ));
     }
-    let Some(class_tag) = record_header_class_tag(bytes, frame.start, frame.member_end, entity_id)
-    else {
-        return Err(CodecError::Malformed(
-            "F3D primary record index points to an invalid record header".into(),
-        ));
-    };
-    let Some((type_ordinal, design_type)) = meta.tagged_type(class_tag.as_str()) else {
-        return Err(CodecError::Malformed(
-            "F3D primary record class tag is outside its type table".into(),
-        ));
-    };
-    if !registered_entities.contains(&(type_ordinal, entity_id)) {
-        return Err(CodecError::Malformed(
-            "F3D primary record type does not register its indexed entity ID".into(),
-        ));
-    }
+    let (class_tag, type_ordinal) = meta.registered_tag(registered_entities, bytes, frame)?;
+    let class_tag = crate::design::decode::text::class_tag_from_view(class_tag)
+        .map_err(CodecError::malformed)?;
     if frame.member_end < frame.end {
         let Some(nested_class_tag) =
             record_header_class_tag(bytes, frame.member_end, frame.end, entity_id)
@@ -1003,7 +985,7 @@ fn design_primary_frame<'a>(
             start: frame.start,
             member_end: frame.member_end,
             end: frame.end,
-            design_type,
+            design_type: &meta.types[type_ordinal],
         },
     ))
 }
@@ -1899,7 +1881,7 @@ impl TimelineStream<'_> {
             self.bytes,
             self.name,
             start..end,
-            (&expected_class_tag, entity_id),
+            (expected_class_tag.as_str(), entity_id),
             source_ordinal,
             self.type_guids_by_entity,
         )

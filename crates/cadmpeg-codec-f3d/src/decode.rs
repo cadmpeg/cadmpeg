@@ -1766,7 +1766,7 @@ struct F3dDecodeSession<'a> {
     tail_nodes: Option<Vec<crate::design::decode::body_reference_tails::TailBodyNodes>>,
     joints: Vec<ScopeJoint>,
     prefetched_material_assets: Option<materials::DecodedMaterialAssets>,
-    prefetched_act: Option<Result<crate::act::DecodedAct, CodecError>>,
+    prefetched_act: Option<crate::act::DecodedAct>,
     native_compact: NativeCompact,
 }
 
@@ -2406,10 +2406,15 @@ impl<'a> F3dDecodeSession<'a> {
         prereqs: &mut prereqs::ProductPrereqs,
     ) -> Result<FinalizePath, CodecError> {
         let scan = self.scan;
-        let act = match self.prefetched_act.take() {
-            Some(result) => result?,
-            None => crate::act::decode(scan)?,
-        };
+        let act = self
+            .prefetched_act
+            .take()
+            .unwrap_or_else(|| crate::act::decode(scan));
+        for (stream, error) in act.unread {
+            let cause = Cause::Unreadable.of(&error);
+            self.given_up
+                .extend(scan.give_up_entry(self.ctx, &stream, cause, error)?);
+        }
         self.native.act_entities = act.entities;
         self.native.act_guids = act.guids;
         self.native.act_registry_channels = act.registry_channels;
