@@ -62,7 +62,6 @@ impl Fixture {
         self.encode().0
     }
 
-    /// The frame and the offset of its reference-table count.
     fn encode(&self) -> (Vec<u8>, usize) {
         let typed = self.typed;
         let marked = move |bytes: &mut Vec<u8>, record: u32| {
@@ -164,7 +163,6 @@ impl Fixture {
         (bytes, table_at)
     }
 
-    /// A version-2 scope, which stores one option.
     fn version_two(inside: Option<u32>, outside: Option<u32>) -> Self {
         let mut fixture = Self::new(inside, outside);
         fixture.rounded_corners = None;
@@ -215,9 +213,6 @@ fn typed_references_read_as_the_plain_slots_group_and_table() {
             DesignParameterScope::empty("f3d:test:scope#90", DesignFeatureKind::Shell, 90);
         scope
             .try_edit(|draft| {
-                // The table stores its references at the stride of their
-                // spelling; the kind follows the last reference, and the
-                // fixed tail closes the frame.
                 let (stride, tail_length) = if typed {
                     (
                         crate::bytes::TYPED_LOCAL_REFERENCE_LEN,
@@ -448,7 +443,6 @@ fn a_scope_keeps_its_auxiliary_references() {
         }
     }
 
-    // The count at 38, its reference at 42 and the zero run at 53.
     for (offset, value) in [(38, 2), (42, 2), (53, 1), (56, 1)] {
         let mut fixture = Fixture::version_two(Some(INSIDE), None).with_empty_property_block();
         fixture.auxiliary = vec![95];

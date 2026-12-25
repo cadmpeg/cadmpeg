@@ -260,8 +260,6 @@ fn spatial_relation_point_line_entities(
     Some((point_id, line_id))
 }
 
-/// Project spatial-feature relation records while retaining native records
-/// whenever the source marker roster cannot identify complete neutral geometry.
 pub(crate) fn project_spatial_relation_bindings(
     constraints: &mut Vec<SpatialSketchConstraint>,
     entities: &mut Vec<SpatialSketchEntity>,
@@ -385,8 +383,6 @@ pub(crate) fn project_spatial_relation_bindings(
     }
 }
 
-/// Adds every marker linked to or from a member of `referenced` until no
-/// marker is added.
 fn close_over_links<'a>(
     markers_by_id: &HashMap<&'a str, &'a SketchInputEntity>,
     referenced: &mut HashSet<&'a str>,
@@ -409,14 +405,10 @@ fn close_over_links<'a>(
     }
 }
 
-/// The decision of [`project_relation_point_geometry`] on each point marker
-/// it reaches: the sketch entities hold the point, or a note says why they
-/// do not.
 #[derive(Debug, Default)]
 pub(crate) struct RelationPointNotes(BTreeMap<String, Option<cadmpeg_ir::report::loss::LossNote>>);
 
 impl RelationPointNotes {
-    /// The sketch entities hold the marker's point.
     fn hold(&mut self, marker: &str) {
         self.0.insert(marker.to_owned(), None);
     }
@@ -425,28 +417,19 @@ impl RelationPointNotes {
         self.0.insert(marker.to_owned(), Some(note));
     }
 
-    /// Takes the decisions of a later pass: its decision on a marker replaces
-    /// the one held, so a marker the later pass draws loses its note.
     pub(crate) fn extend(&mut self, later: Self) {
         self.0.extend(later.0);
     }
 
-    /// The notes of the markers whose points are not drawn, in marker order.
     pub(crate) fn into_notes(self) -> impl Iterator<Item = cadmpeg_ir::report::loss::LossNote> {
         self.0.into_values().flatten()
     }
 }
 
-/// The id prefix of a relation point that [`project_relation_point_geometry`]
-/// draws.
 pub(super) const RELATION_POINT_PREFIX: &str = "sldprt:model:sketch-entity#relation-point:";
 
-/// The id prefix of a relation point drawn for a marker that only a
-/// list-read record whose stored code is a relation reaches.
 const LISTED_RELATION_POINT_PREFIX: &str = "sldprt:model:sketch-entity#relation-point:listed:";
 
-/// Whether `entity` is a relation point drawn for a marker that only a
-/// list-read record reaches.
 pub(super) fn is_listed_relation_point(entity: &SketchEntity) -> bool {
     entity
         .id()
@@ -454,8 +437,6 @@ pub(super) fn is_listed_relation_point(entity: &SketchEntity) -> bool {
         .starts_with(LISTED_RELATION_POINT_PREFIX)
 }
 
-/// The markers a relation reaches without a list-read record: each relation
-/// operand, each marker of relation kind, and the markers linked to them.
 fn main_relation_reach(lanes: &[FeatureInputLane]) -> HashSet<&str> {
     let mut markers_by_id = HashMap::new();
     let mut reach = HashSet::new();
@@ -514,8 +495,6 @@ pub(crate) fn project_relation_point_geometry(
         sketches_by_feature.insert(native_ref, sketch_id);
     }
     let transforms = marker_transform_candidates_by_feature(nodes, sketches, entities, lanes);
-    // The fit of an added point leaves out every relation point drawn before,
-    // which come from the same markers.
     let added_transforms = entities
         .iter()
         .any(|entity| entity.id().as_str().starts_with(RELATION_POINT_PREFIX))
@@ -1601,7 +1580,6 @@ pub(crate) fn project_relation_solved_line_geometry(
     Ok(())
 }
 
-/// The point-to-point distance relation families that project a missing endpoint.
 #[derive(Clone, Copy)]
 enum PointPointDistanceFamily {
     /// Straight-line distance between the two points.
@@ -1925,8 +1903,6 @@ pub(super) fn implicit_circle_marker<'a>(
     index: u16,
     expected_radius: f64,
 ) -> Option<(&'a SketchInputEntity, f64)> {
-    // CircleDiameter selects the semantic family; native operand tags are only
-    // carrier kinds and must not narrow the geometric witness search.
     if !matches!(operand_kind, FeatureInputOperandKind::Native(_))
         || !expected_radius.is_finite()
         || expected_radius <= 0.0
@@ -2333,13 +2309,6 @@ pub(super) fn declared_entity_handle_point_dimension_center<'a>(
     None
 }
 
-/// Resolve a classless direct point identity for a circular dimension.
-///
-/// Some circular dimensions carry a reference cell and an explicit point
-/// marker without an `sgEntHandle` class declaration. The reference kind,
-/// feature, object index, marker identity, and marker-local address must all
-/// agree. A point that is the radial member of an encoded center/radial pair
-/// at the dimension's radius is not a circle center.
 pub(super) fn direct_point_dimension_center<'a>(
     lanes: &'a [FeatureInputLane],
     feature: &str,
@@ -2422,10 +2391,6 @@ pub(super) fn declared_entity_handle_circular_marker<'a>(
     };
     let child_pairs = declared_entity_handle_declared_child_pairs(lane, feature);
     let pairs = declared_entity_handle_pairs(lane, feature);
-    // An explicit radial identity is stronger than one feature-scoped child
-    // declaration. Resolve it first because an unrelated line or arc child
-    // can coexist with the circular-dimension point pair. Multiple child
-    // declarations remain ambiguous, even when one point pair also matches.
     if child_pairs.len() <= 1 {
         if let Some(entity_ref) = operand.entity_ref.as_deref() {
             let mut unique = None;
@@ -2449,10 +2414,6 @@ pub(super) fn declared_entity_handle_circular_marker<'a>(
         }
     }
     if let [child_pair] = child_pairs.as_slice() {
-        // The relation operand identifies the radial child when present. Use
-        // that identity to reject a mismatched child. The scoped child
-        // declaration already identifies this pair, so unrelated linked
-        // pairs in the same feature do not make it ambiguous.
         let operand_identifies_child = operand
             .entity_ref
             .as_deref()
@@ -2549,10 +2510,6 @@ fn declared_entity_handle_pairs<'a>(
     pairs
 }
 
-/// Resolve the indexed point form used by a declared entity handle when the
-/// radial point carries its own local identifier. The adjacent roster order
-/// and the center-to-radial object/local join are both required; a radius
-/// match alone is not a carrier identity.
 fn declared_entity_handle_indexed_point_pairs<'a>(
     lane: &'a FeatureInputLane,
     feature: &str,
@@ -2649,9 +2606,6 @@ fn declared_entity_handle_linked_pairs<'a>(
     )
 }
 
-/// The neighbours, in handle order, among the markers of `feature` with
-/// coordinates and an admitted kind, where `radial` allows the second and it
-/// names the first by its nonzero local identifier.
 fn declared_entity_handle_adjacent_pairs<'a>(
     lane: &'a FeatureInputLane,
     feature: &str,
@@ -2678,8 +2632,6 @@ fn declared_entity_handle_adjacent_pairs<'a>(
     pairs
 }
 
-/// Whether every sketch entity that `definition` names belongs to `sketch`,
-/// by `owners`, the sketch of each entity.
 fn names_only_own_entities(
     definition: &SketchConstraintDefinitionInput,
     sketch: &cadmpeg_ir::design::ids::SketchId,
@@ -2752,8 +2704,6 @@ pub(crate) fn project_relation_bindings_with_cache(
     for parameter in parameters {
         parameters_by_id.insert(&parameter.id, parameter);
     }
-    // The native-reference index keeps the earliest constraint for duplicate
-    // references and is updated when this projection appends a constraint.
     let mut constraints_by_native_ref = HashMap::<String, usize>::new();
     for (index, constraint) in constraints.iter().enumerate() {
         if let Some(native_ref) = constraint.native_ref.as_deref() {
@@ -2819,9 +2769,6 @@ pub(crate) fn project_relation_bindings_with_cache(
             }
             entities.sort_unstable_by(|left, right| left.as_str().cmp(right.as_str()));
             entities.dedup();
-            // A marker can also have an entity in a sketch the feature does
-            // not bind, such as its unbound marker sketch beside a stream
-            // circle; the constraint names only entities of its own sketch.
             entities.retain(|entity| entity_sketches.get(entity.as_str()) == Some(sketch));
             let typed_definition = match relation.family {
                 FeatureInputRelationFamily::PointPointHorizontalDistance
@@ -3123,11 +3070,6 @@ fn owned_relation_parameters_with_cache<'a>(
     owned
 }
 
-/// One lane's scalars and object-name values by id.
-///
-/// A payload can repeat an id. The `first_` lookups give the earliest record
-/// with it, as a forward search does; the `last_` lookups give the latest, as
-/// a map collected in lane order does.
 pub(crate) struct LaneIds<'a> {
     scalars: HashMap<&'a str, [&'a FeatureInputScalar; 2]>,
     names: HashMap<&'a str, [&'a str; 2]>,
@@ -3178,8 +3120,6 @@ impl<'a> LaneIds<'a> {
     }
 }
 
-/// The design parameters relation ownership can name, by owner and name and
-/// by recorded relation id.
 pub(super) struct RelationParameters<'a> {
     /// The first feature with each native ref.
     owners: HashMap<&'a str, &'a cadmpeg_ir::design::ids::FeatureId>,
@@ -3227,8 +3167,6 @@ impl<'a> RelationParameters<'a> {
         }
     }
 
-    /// The parameters named `name` of the feature that owns `relation`, in
-    /// order; `None` when no feature owns it.
     fn named(
         &self,
         relation: &FeatureInputRelationInstance,
@@ -3359,8 +3297,6 @@ fn relation_parameter_matches_display_scalar(
                         |value| same_dimension_length(value, scalar_value.get() * 1000.0),
                     )
                 }
-                // An untyped native real is still in the source scalar's SI
-                // units until relation typing applies the family unit.
                 Some(crate::design_read::parameters::ParameterValue::Real(value)) => {
                     same_dimension_length(value.get(), scalar_value.get())
                 }
@@ -4198,8 +4134,6 @@ mod constraint_ownership_tests {
 
     use super::names_only_own_entities;
 
-    /// A typed distance whose entities are those of an unbound marker sketch
-    /// does not project onto the stream sketch its feature binds.
     #[test]
     fn a_typed_constraint_naming_another_sketch_s_entities_is_not_its_sketch_s() {
         let stream = SketchId::mint("synthetic:test:id#stream").unwrap();

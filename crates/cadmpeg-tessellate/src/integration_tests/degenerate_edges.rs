@@ -12,10 +12,8 @@ use super::face_records::{push_corners, push_face, push_loop, push_side, push_su
 use super::{area, FACETED_AREA_RATIO};
 use crate::{Options, Tessellator};
 
-/// Half angle of the cone that `cone_to_apex` narrows along.
 const APEX_HALF_ANGLE: f64 = std::f64::consts::FRAC_PI_4;
 
-/// The form of the inner loop's edge of `cone_to_apex`.
 #[derive(Clone, Copy, Debug)]
 enum Apex {
     /// Closed on the apex, on a degenerate curve at the apex, with no range.
@@ -33,9 +31,6 @@ enum Apex {
     Open,
 }
 
-/// The cone of base radius 1 about `z` that narrows up `+z` at half angle
-/// `APEX_HALF_ANGLE` from its base circle at `z = 0` to its apex. Its outer
-/// loop is the base circle; its inner loop is one edge of form `apex`.
 fn cone_to_apex(apex: Apex) -> (CadIr, FaceId) {
     let top = Point3::new(0.0, 0.0, 1.0 / APEX_HALF_ANGLE.tan());
     let corners = [Point3::new(1.0, 0.0, 0.0), top];
@@ -95,7 +90,6 @@ fn cone_to_apex(apex: Apex) -> (CadIr, FaceId) {
     (ir, face)
 }
 
-/// The samples of edge `index` of `ir`.
 fn edge_samples(ir: &cadmpeg_ir::CadIr, index: usize) -> crate::boundary::Sampled {
     let model = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
     let options = Options::default();
@@ -108,11 +102,6 @@ fn edge_samples(ir: &cadmpeg_ir::CadIr, index: usize) -> crate::boundary::Sample
     )
 }
 
-/// An apex edge, closed on the apex on a degenerate curve at the apex with
-/// no range, directly or through a placement, is one boundary point: the
-/// face meshes the cone's lateral area `π r s`, with slant height
-/// `s = r / sin α`. A closed base circle with no range keeps its whole
-/// circle.
 #[test]
 fn a_cone_whose_apex_edge_is_one_point_meshes_its_lateral_area() {
     let expected = std::f64::consts::PI / APEX_HALF_ANGLE.sin();
@@ -133,9 +122,6 @@ fn a_cone_whose_apex_edge_is_one_point_meshes_its_lateral_area() {
     }
 }
 
-/// A degenerate edge that states a range samples its curve; one between two
-/// vertices, or on a point away from its vertex, has no samples with no
-/// range.
 #[test]
 fn a_ranged_open_or_distant_point_edge_is_no_boundary_point() {
     let (ir, _) = cone_to_apex(Apex::Ranged);
@@ -152,9 +138,6 @@ fn a_ranged_open_or_distant_point_edge_is_no_boundary_point() {
     }
 }
 
-/// A sphere of radius 1 whose only loop is one edge closed on its north pole
-/// on a degenerate curve at the pole with no range: that loop bounds no area,
-/// as a vertex loop does, and the face meshes the whole sphere, `4π`.
 #[test]
 fn a_face_whose_only_loop_is_one_point_meshes_its_whole_surface() {
     use cadmpeg_ir::geometry::analytic::{DegenerateCurve, SphereSurface};

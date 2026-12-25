@@ -11,7 +11,6 @@ use cadmpeg_test_support::EditableDecodeResult;
 
 const EXTENSIONS: [&str; 3] = ["AD_PRT", "AD_ASM", "AD_SMP"];
 
-/// The component files beside the input, as an assembly resolves its parts.
 #[derive(Debug)]
 struct Beside(PathBuf);
 
@@ -74,7 +73,6 @@ fn every_corpus_file_validates_without_errors() {
     assert!(failures.is_empty(), "{failures:#?}");
 }
 
-/// The streams that `alibre/source.streams-undecoded` names for a corpus file.
 fn undecoded_streams(result: &DecodeResult) -> Vec<String> {
     result
         .report()
@@ -96,12 +94,6 @@ fn undecoded_streams(result: &DecodeResult) -> Vec<String> {
         .collect()
 }
 
-/// `GLOBAL_PARAMETER_DATA_CACHE`, `CUSTOM_ITEM_PROP_DATA`,
-/// `STANDARD_DESIGN_PROP_DATA`, `EXTERNAL_THREAD_OPERATIONS_DATA`, and the
-/// 20-byte `HOLE_OPERATIONS_DATA` store one constant form in every corpus
-/// file that carries them. The decode names the 362-byte hole stream of
-/// `box_hole.AD_PRT` and `P03a.AD_PRT` and keeps naming `PROP_DATA`,
-/// `VERSION`, and `LIGHT_CONFIGURATION_DATA`.
 #[test]
 fn empty_auxiliary_streams_are_not_charged() {
     let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/alibre");
@@ -124,7 +116,6 @@ fn empty_auxiliary_streams_are_not_charged() {
             populated_hole,
             "{name}: {named:?}"
         );
-        // The records of every assembly repeat the references of its inclusions.
         assert!(
             !named.iter().any(|n| n == "CONSTITUENTS"),
             "{name}: {named:?}"

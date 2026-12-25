@@ -301,7 +301,6 @@ pub(crate) struct ConstructionRecipeSelector {
     pub(crate) byte_offset: u64,
 }
 
-/// Proven origin and unit direction.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct DesignAxis {
     pub(crate) origin: FinitePoint3,

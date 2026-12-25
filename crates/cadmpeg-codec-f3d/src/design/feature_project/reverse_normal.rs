@@ -8,8 +8,6 @@ use crate::records::topology::construction::DesignConstructionOperandGroup;
 
 const WHOLE_BODY_VERSION: u32 = 1;
 
-/// The members of `group` that the type table does not register as whole-body
-/// records.
 pub(crate) fn unverified_bodies(
     scope: &DesignParameterScope,
     group: &DesignConstructionOperandGroup,
@@ -22,8 +20,6 @@ pub(crate) fn unverified_bodies(
         .collect()
 }
 
-/// The members of `group` that the type table registers under a type or a
-/// version other than those of the whole-body record.
 pub(crate) fn foreign_bodies(
     scope: &DesignParameterScope,
     group: &DesignConstructionOperandGroup,
@@ -32,8 +28,6 @@ pub(crate) fn foreign_bodies(
     foreign_records(scope, group_members(group), design_types)
 }
 
-/// The records of `members` that the type table registers under a type or a
-/// version other than those of the whole-body record.
 pub(crate) fn foreign_records(
     scope: &DesignParameterScope,
     members: impl IntoIterator<Item = u32>,
@@ -50,8 +44,6 @@ fn group_members(group: &DesignConstructionOperandGroup) -> impl Iterator<Item =
     group.members().iter().map(|member| member.value)
 }
 
-/// Each record of `members` with whether the type table registers it as a
-/// whole-body record, or `None` where the table does not register it.
 fn record_types(
     scope: &DesignParameterScope,
     members: impl IntoIterator<Item = u32>,
@@ -73,8 +65,6 @@ fn record_types(
         .collect()
 }
 
-/// The link GUID that a scope shares with the other scopes of one linked
-/// timeline item.
 pub(super) fn timeline_link(scope: &DesignParameterScope) -> Option<&str> {
     scope
         .reverse_normal_operation()?
@@ -83,8 +73,6 @@ pub(super) fn timeline_link(scope: &DesignParameterScope) -> Option<&str> {
         .map(|link| link.value.as_str())
 }
 
-/// The linked scopes that are not timeline items, by link GUID, in record
-/// order.
 pub(super) fn linked_scopes_outside<'a>(
     scopes: &[&'a DesignParameterScope],
     items: &[u64],
@@ -106,8 +94,6 @@ pub(super) fn linked_scopes_outside<'a>(
     linked
 }
 
-/// The link GUIDs that more than one timeline item carries. Such a GUID
-/// names no single item, so its other linked scopes take no position.
 pub(super) fn shared_timeline_links<'a>(
     scopes_by_record: &std::collections::HashMap<u32, &'a DesignParameterScope>,
     items: &[u64],
@@ -129,18 +115,13 @@ pub(super) fn shared_timeline_links<'a>(
     shared
 }
 
-/// A linked Reverse Normal scope that takes no timeline position.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct UnplacedLinkedScope {
     pub(crate) scope_id: String,
     pub(crate) link: String,
-    /// Another scope with the same link takes a position, so several timeline
-    /// items carry the link.
     pub(crate) shared: bool,
 }
 
-/// The linked Reverse Normal scopes without an authored ordinal, in scope
-/// order.
 pub(crate) fn unplaced_linked_scopes<'a>(
     scopes: &'a [DesignParameterScope],
     ordinals: &std::collections::HashMap<(&'a str, u32), u64>,

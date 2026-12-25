@@ -21,8 +21,6 @@ fn decoded(bodies: &[TriangleBody], pairs: &[(u64, u64)]) -> EditableDecodeResul
     super::decode(f3d_with_breps_and_design(&[(BLOB, &smbh)], &bulk, &meta))
 }
 
-/// The source ordinal of each model face's plane, in ascending order. Body `i`
-/// of a stream lies at height `i` centimetres.
 fn kept_source_ordinals(result: &EditableDecodeResult) -> Vec<u32> {
     let mut ordinals = result
         .ir()
@@ -87,11 +85,8 @@ fn a_blob_outside_the_sketch_region_form_keeps_its_ordinals() {
         ..SKETCH_REGION
     };
     for (bodies, pairs, kept) in [
-        // A surface made from a Sketch has a face attribute.
         (&[SKETCH_SURFACE, MODEL_BODY][..], &[(0, 350)][..], &[0][..]),
-        // One edge stores no link.
         (&[partly_linked, MODEL_BODY], &[(0, 350)], &[0]),
-        // No model body has a selector of its own.
         (&[SKETCH_REGION, MODEL_BODY], &[(0, 350), (1, 351)], &[0, 1]),
     ] {
         let result = decoded(bodies, pairs);
@@ -130,7 +125,6 @@ fn a_blob_of_only_sketch_regions_selects_no_physical_model() {
     };
     assert!(has("No physical model BREP was selected"));
     assert!(!has("the selected model has no surfaces"));
-    // One model body beside the regions and no selector stays out of the form.
     let result = decoded(&[SKETCH_REGION, MODEL_BODY], &[]);
     assert_eq!(result.ir().geometry.bodies.len(), 2);
     assert!(!reports(&result, F3dLossCode::SketchRegionBodyOmitted));

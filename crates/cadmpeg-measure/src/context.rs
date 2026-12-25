@@ -7,7 +7,6 @@ use cadmpeg_ir::index::ModelIndex;
 use crate::budget::ItemBudget;
 use crate::failure::Measure;
 
-/// What a measurement computes for each face and edge.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Work {
     /// Every quantity of a face or edge row.
@@ -24,7 +23,6 @@ pub(crate) enum Work {
     Box,
 }
 
-/// What one item's evaluator calls run under.
 #[derive(Clone, Copy)]
 pub(crate) struct Eval<'a, 'ir> {
     pub(crate) ctx: &'a DecodeContext<'a>,
@@ -33,7 +31,6 @@ pub(crate) struct Eval<'a, 'ir> {
 }
 
 impl Eval<'_, '_> {
-    /// Charge `units` of work to the item slice.
     #[inline]
     pub(crate) fn charge(&self, units: usize) -> Measure<()> {
         self.work.charge(units)

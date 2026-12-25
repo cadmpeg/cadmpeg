@@ -236,10 +236,8 @@ impl RosterIndex {
     }
 }
 
-/// One ordered component use referencing a reusable fast-load prototype.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct FastLoadComponentOccurrence {
-    /// Globally unique occurrence identity.
     pub(super) id: String,
     /// Zero-based position in the serialized occurrence table.
     ordinal: u32,
@@ -249,18 +247,15 @@ pub(super) struct FastLoadComponentOccurrence {
     marker_source_offset: u64,
     /// One-based serialized prototype-table index.
     prototype_index: RosterIndex,
-    /// Referenced [`FastLoadComponentUuid::id`].
     pub(super) component_uuid: String,
     /// Absolute file offset of the UUID-table index.
     uuid_source_offset: u64,
     /// Directory entry containing the roster.
     source_entry: String,
-    /// Absolute file offset of the prototype index.
     pub(super) source_offset: u64,
 }
 
 impl FastLoadComponentOccurrence {
-    /// Referenced fast-load prototype identity.
     fn prototype(&self) -> String {
         format!("nx:fast-load:prototype#{}", self.prototype_index.ordinal())
     }
@@ -417,10 +412,6 @@ struct Candidate {
     uuid_indices_offset: usize,
 }
 
-/// Resolve candidate parses by physical span before applying the one-roster
-/// rule. A valid parse nested inside a larger parse is an interpretation of
-/// bytes already owned by that larger candidate, not a second roster. Two
-/// disjoint candidates or partially overlapping candidates remain ambiguous.
 fn select_roster_candidate(candidates: impl IntoIterator<Item = Candidate>) -> Option<Candidate> {
     let mut selected: Option<Candidate> = None;
     let mut furthest_end = 0usize;
@@ -436,8 +427,6 @@ fn select_roster_candidate(candidates: impl IntoIterator<Item = Candidate>) -> O
     selected.filter(|candidate| candidate.end == furthest_end)
 }
 
-/// Extract the component roster only when its entry and internal frame are
-/// unique and every counted lane is complete.
 pub(super) fn fast_load_component_roster(
     container: &Container<'_>,
 ) -> Result<
@@ -465,13 +454,6 @@ pub(super) fn fast_load_component_roster(
         return Ok((Vec::new(), Vec::new(), FastLoadOccurrences::default()));
     };
 
-    // Every admitted roster has one of three structural anchors before the
-    // complete counted lanes. Search for them before invoking the parser;
-    // trying the parser at every byte makes a large opaque structure stream
-    // quadratic in its candidate count. A MODEL roster can match several anchors;
-    // repeated starts produce the same parse and do not alter span selection.
-    // The lane-state anchor is searched only when the other two locate no
-    // complete roster, so it cannot make an anchored roster ambiguous.
     let mut anchored = payload
         .windows(ROSTER_ANCHOR.len())
         .enumerate()
@@ -692,9 +674,6 @@ fn parse_candidate(bytes: &[u8], start: usize) -> Option<Candidate> {
     }
 }
 
-/// Offsets of each lane-state header `01, count, form, flag[count-2]` whose
-/// flags are `00` or `01` and that an occurrence count and a first occurrence
-/// marker follow.
 fn lane_anchors(bytes: &[u8]) -> impl Iterator<Item = usize> + '_ {
     (0..bytes.len()).filter(move |&at| {
         let Some(&[1, encoded]) = at.checked_add(2).and_then(|end| bytes.get(at..end)) else {
@@ -717,8 +696,6 @@ fn lane_anchors(bytes: &[u8]) -> impl Iterator<Item = usize> + '_ {
     })
 }
 
-/// Start of the counted metadata table that ends at `lane`: walks its tag-04
-/// strings back from their terminators to the `01, count+1` header.
 fn metadata_start(bytes: &[u8], lane: usize) -> Option<usize> {
     let mut end = lane;
     let mut count = 0_usize;
@@ -750,7 +727,6 @@ fn metadata_start(bytes: &[u8], lane: usize) -> Option<usize> {
     }
 }
 
-/// Nullable compact index: `ff`, one byte in `00..7f`, or `80..fe, low:u8`.
 fn nullable_compact_index(bytes: &[u8], at: &mut usize) -> Option<()> {
     let unread = bytes.get(*at..)?;
     let width = match *unread.first()? {
@@ -896,8 +872,6 @@ mod tests {
         bytes
     }
 
-    /// One roster with its lane state, reference lane, and identity texts
-    /// given byte for byte.
     struct RosterParts<'a> {
         preamble: &'a [u8],
         metadata: &'a [&'a str],
@@ -999,7 +973,6 @@ mod tests {
         }
     }
 
-    /// The container yields no component, prototype, or occurrence.
     #[track_caller]
     fn assert_no_roster(container: &Container) {
         assert_eq!(

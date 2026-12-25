@@ -20,8 +20,6 @@ fn set_class_pair(scope: &mut DesignParameterScope, class: &str, paired: &str) {
     scope.paired_class_tag = class_tag(paired);
 }
 
-/// Applies `edit`, then places the paired header after the frame and lays out
-/// the reference table and the tail.
 fn edit_and_lay_out(
     scope: &mut DesignParameterScope,
     edit: impl FnOnce(&mut crate::records::feature::scope::DesignParameterScopeDraft),
@@ -177,9 +175,6 @@ fn thread_scope_decodes_standard_size_and_face_group() {
     );
 }
 
-/// The counted face-group trailer: `zero_run` zero bytes, the byte `01`,
-/// the forty-byte zero block when `block` is set, the group count, and a
-/// marked reference to the first group.
 pub(super) fn counted_trailer(zero_run: usize, block: bool, groups: &[u32]) -> Vec<u8> {
     let mut trailer = vec![0; zero_run];
     trailer.push(1);
@@ -265,7 +260,6 @@ fn thread_scope_decodes_the_legacy_standard_tail_under_any_class_pair() {
         &expected,
     );
 
-    // The trailer without the zero block states the same groups.
     let mut unblocked = bytes[..138].to_vec();
     unblocked.extend(counted_trailer(3, false, &[988]));
     assert_thread_construction(
@@ -296,10 +290,6 @@ fn the_legacy_trailer_refuses_a_count_or_group_that_disagrees_with_the_scope() {
     assert_eq!(payload(&short_block), None);
 }
 
-/// Standard-prefix Thread bytes with the compact construction marker.
-///
-/// `zero_run` is the count of zero bytes before the trailer `01`; the
-/// trailer is followed by u32 `1` and a marked reference to `group`.
 fn standard_compact_thread_bytes(zero_run: usize, group: u32) -> Vec<u8> {
     let mut bytes = vec![0; 38];
     bytes[21..29].copy_from_slice(&60.0f64.to_le_bytes());
@@ -355,7 +345,6 @@ fn thread_scope_decodes_standard_prefix_compact_marker_form() {
         assert_thread_construction(Some(decoded), &expected(38));
     }
 
-    // The scope-level entry point admits the owner-marked prefix with the same payload.
     let mut owner_marked = standard_compact_thread_bytes(3, 612);
     owner_marked.splice(20..20, [1, 0, 0, 0]);
     let mut scope = DesignParameterScope::empty(
@@ -380,10 +369,8 @@ fn thread_scope_refuses_standard_prefix_compact_marker_trailer_deviations() {
         parse_thread_payload(bytes, 38, &ThreadPrefix::Standard("6g".into()), vec![612])
     };
     assert!(admit(&standard_compact_thread_bytes(2, 612)).is_some());
-    // The zero run is two or three bytes.
     assert_eq!(admit(&standard_compact_thread_bytes(1, 612)), None);
     assert_eq!(admit(&standard_compact_thread_bytes(4, 612)), None);
-    // The marked reference names the first scope reference.
     assert_eq!(admit(&standard_compact_thread_bytes(2, 613)), None);
     let base = standard_compact_thread_bytes(2, 612);
     let flag_at = base.len() - (1 + 4 + 1 + 4 + 4);
@@ -395,21 +382,16 @@ fn thread_scope_refuses_standard_prefix_compact_marker_trailer_deviations() {
         bytes[at] = value;
         assert_eq!(admit(&bytes), None, "byte {at} set to {value}");
     }
-    // The reference padding is four zero bytes.
     let mut bytes = base.clone();
     *bytes.last_mut().unwrap() = 1;
     assert_eq!(admit(&bytes), None);
-    // A truncated trailer is refused.
     assert_eq!(admit(&base[..base.len() - 8]), None);
-    // The compact prefix does not admit the marker with the standard trailer.
     assert_eq!(
         parse_thread_payload(&base, 38, &ThreadPrefix::Compact("6H".into()), vec![612]),
         None
     );
 }
 
-/// A Thread payload at offset 38 with the given construction marker, modeled
-/// flag, and trailer.
 fn flagged_thread_bytes(marker: [u8; 5], modeled_flag: u8, trailer: &[u8]) -> Vec<u8> {
     let mut bytes = vec![0; 38];
     lp_utf16(&mut bytes, "M6x1");
@@ -484,9 +466,6 @@ fn the_byte_at_marker_offset_21_states_the_modeled_flag_in_every_form() {
     }
 }
 
-/// The modeled flag of a standard Thread construction without the extended
-/// prefix and the loss codes that a scope with the given current
-/// history-state identity charges for it.
 fn standard_thread_flag_reading(
     flag: u8,
     history_state_id: Option<i64>,
@@ -636,8 +615,6 @@ fn thread_scope_decodes_compact_preamble_and_localized_profile() {
         ),
         &referenced_expected,
     );
-    // Without the extended prefix, the owner trailer admits only the
-    // right-handed flag.
     let owners_trailer = |flag: u8| {
         let mut owned = bytes[..after_profile + 38].to_vec();
         owned[after_profile] = 0;
@@ -784,8 +761,6 @@ fn thread_scope_decodes_the_legacy_compact_tail_under_any_class_pair() {
     }
 }
 
-/// Scope record 12 with two references, the state that it commits, its kind
-/// name, and `tail`, followed by the paired header.
 fn two_reference_scope_frame(
     (class_tag, paired_tag): (&[u8; 3], &[u8; 3]),
     references: [u32; 2],

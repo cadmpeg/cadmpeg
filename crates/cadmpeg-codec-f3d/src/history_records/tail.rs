@@ -32,10 +32,6 @@ impl TailRecord {
     }
 }
 
-/// The archive maps each revision to its stable entity index. Tail comparisons
-/// always read the two revisions of one slot. Group equal payloads in that slot
-/// by a 64-bit hash bucket and verify exact token equality against bucket
-/// representatives, retaining no decoded `Record` copies.
 pub(crate) fn compact(archive: &HistoricalRecordArchive) -> FastMap<i64, TailRecord> {
     let mut rows = archive
         .iter()

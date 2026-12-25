@@ -31,7 +31,6 @@ fn number(
     }
 }
 
-/// The units that a stream with these two segments displays.
 fn read(length: &str, angle: &str) -> DisplayUnits {
     let text = format!(
         "DATA;#1=MEASUREMENTFORMATPAIR('Distance Format',#2);#2=MEASUREMENTFORMAT((#3));\

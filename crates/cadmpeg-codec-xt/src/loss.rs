@@ -19,7 +19,6 @@ use cadmpeg_parasolid::xt::transfer::assembly::{
 
 const NAMESPACE: LossNamespace<'static> = cadmpeg_ir::loss_namespace!("xt");
 
-/// A stable, machine-readable identifier for one transmit-file transfer loss.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) enum XtLossCode {
     /// The preamble states no stream form; the stream is read as neutral
@@ -168,7 +167,6 @@ pub(crate) enum XtLossCode {
 }
 
 impl XtLossCode {
-    /// Every code, in declaration order.
     #[cfg(test)]
     pub(crate) const ALL: &'static [Self] = &[
         Self::HeaderFormatUndeclared,
@@ -228,7 +226,6 @@ impl XtLossCode {
         Self::WriterEdgeIntervalFromVertices,
     ];
 
-    /// The stable string identifier. This is the gating contract.
     const fn code(self) -> &'static str {
         match self {
             Self::HeaderFormatUndeclared => "header.format-undeclared",
@@ -289,7 +286,6 @@ impl XtLossCode {
         }
     }
 
-    /// The severity of this loss.
     const fn severity(self) -> Severity {
         match self {
             Self::GeometryFramedWithoutCarriers => Severity::Blocking,
@@ -413,25 +409,21 @@ impl XtLossCode {
         }
     }
 
-    /// Namespaced [`LossKind`] for this local code.
     pub(crate) fn kind(self) -> LossKind {
         LossKind::namespaced(NAMESPACE, self.code(), self.shared_taxonomy())
     }
 
-    /// Build a [`LossNote`] for this code with the given per-instance message.
     pub(crate) fn note(self, message: impl Into<String>) -> LossNote {
         LossNote::new(self.kind(), message).with_severity(self.severity())
     }
 }
 
-/// The loss text of one record or span the decode gives up.
 pub(crate) fn give_up_note(fact: &XtLoss) -> LossNote {
     xt_loss(fact).unwrap_or_else(|| {
         XtLossCode::TopologyNotTransferred.note(format!("the decode gives up {fact:?}"))
     })
 }
 
-/// Maps one shared decode fact to the transmit-file loss vocabulary.
 pub(crate) fn xt_loss(fact: &XtLoss) -> Option<LossNote> {
     use XtLossCode as Code;
     if !fact.states_loss() {
@@ -485,7 +477,6 @@ pub(crate) fn xt_loss(fact: &XtLoss) -> Option<LossNote> {
     Some(code.note(fact.to_string()))
 }
 
-/// Maps one assembly transfer decision to the transmit-file loss vocabulary.
 pub(crate) fn assembly_loss(issue: &AssemblyIssue) -> LossNote {
     match issue {
         AssemblyIssue::RootAssumed {
@@ -554,7 +545,6 @@ pub(crate) fn assembly_loss(issue: &AssemblyIssue) -> LossNote {
     }
 }
 
-/// Maps one shared projection decision to the transmit-file loss vocabulary.
 pub(crate) fn project_issue_loss(issue: &XtProjectIssue) -> LossNote {
     let code = match issue {
         XtProjectIssue::FacesNotEmitted { .. } => XtLossCode::TopologyFacesNotEmitted,

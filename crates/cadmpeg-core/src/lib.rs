@@ -50,7 +50,6 @@ pub mod target;
 pub mod text;
 pub mod xml;
 
-// `#[derive(cadmpeg_derive::DeserializeTagged)]` names its reader by this path.
 #[cfg(test)]
 extern crate self as cadmpeg_core;
 

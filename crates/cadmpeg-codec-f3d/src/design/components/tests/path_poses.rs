@@ -58,9 +58,6 @@ fn path(carrier: u64, elements: &[(u64, Kind)], rows: [[f64; 4]; 4]) -> DesignCo
     }
 }
 
-/// The nested fixture plus a sub-module (record 500, definition 150) of the
-/// module (record 100) that holds a leaf (record 600) of definition 159.
-/// `modules` is the number of root-contained instances of the module.
 fn fixture(
     modules: usize,
 ) -> (
@@ -118,7 +115,6 @@ fn by_record(carriers: &[DesignComponentOccurrence], record: u32) -> &DesignComp
         .unwrap()
 }
 
-/// The instance of `record` below the chain of records `outer`, outermost first.
 fn instance(carriers: &[DesignComponentOccurrence], chain: &[u32]) -> OccurrenceId {
     let (first, rest) = chain.split_first().unwrap();
     let mut id = crate::record_ids::neutral_component_occurrence_id(
@@ -135,8 +131,6 @@ fn instance(carriers: &[DesignComponentOccurrence], chain: &[u32]) -> Occurrence
     id
 }
 
-/// The world placement of the projected instance `id`: its placement under
-/// each instance it sits in, outermost first.
 fn world(projection: &super::super::LocalComponentProjection, id: &OccurrenceId) -> [[f64; 4]; 4] {
     let transform = |id: &OccurrenceId| {
         projection
@@ -174,7 +168,6 @@ fn local(projection: &super::super::LocalComponentProjection, id: &OccurrenceId)
         .rows()
 }
 
-/// A centimetre pose as the millimetre world matrix it states.
 fn millimetres(mut rows: [[f64; 4]; 4]) -> [[f64; 4]; 4] {
     for row in &mut rows[..3] {
         row[3] *= 10.0;
@@ -213,7 +206,6 @@ fn paths_of_two_and_more_elements_place_nested_instances_outermost_inward() {
         [[0.0, -1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]],
         [0.5, 0.25, 2.0],
     );
-    // A mirrored placement is valid.
     let sub_pose = pose(
         [[-1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
         [2.0, 0.0, 1.0],
@@ -230,8 +222,6 @@ fn paths_of_two_and_more_elements_place_nested_instances_outermost_inward() {
             ],
             sub_pose,
         ),
-        // Elements in record order, as stored: the component first here, the
-        // leaf last, the containing records between.
         path(
             902,
             &[
@@ -249,8 +239,6 @@ fn paths_of_two_and_more_elements_place_nested_instances_outermost_inward() {
     let direct = instance(&carriers, &[100, 200]);
     assert_close(world(&projection, &direct), millimetres(two));
     assert_close(world(&projection, &sub), millimetres(sub_pose));
-    // The sub-module's stored placement was stale; the leaf still lands on its
-    // own pose because its parent was corrected first.
     assert_close(world(&projection, &leaf), millimetres(leaf_pose));
     let determinant = {
         let rows = world(&projection, &sub);
@@ -266,7 +254,6 @@ fn paths_of_two_and_more_elements_place_nested_instances_outermost_inward() {
         &projection,
         F3dLossCode::LocalOccurrencePathPoseDisagrees
     ));
-    // The sibling that no path names keeps its stored placement.
     let stored = local(
         &project(&carriers, &components, &[]),
         &instance(&carriers, &[100, 300]),
@@ -286,7 +273,6 @@ fn contained_records_decide_between_instances_of_one_definition() {
         pose(EYE, [1.0, 2.0, 3.0]),
     );
     let projection = project(&carriers, &components, std::slice::from_ref(&bare));
-    // Two instances of record 200 match, so the carrier applies to neither.
     assert!(has(
         &projection,
         F3dLossCode::LocalOccurrencePathPoseUnresolved
@@ -335,7 +321,6 @@ fn unmatched_paths_are_refused_with_a_loss() {
     let unplaced = project(&carriers, &components, &[]);
     let rows = pose(EYE, [8.0, 8.0, 8.0]);
     let refused = [
-        // A leaf below a record that does not contain it.
         path(
             900,
             &[
@@ -345,13 +330,11 @@ fn unmatched_paths_are_refused_with_a_loss() {
             ],
             rows,
         ),
-        // No component element.
         path(
             901,
             &[(200, Kind::Occurrence), (300, Kind::Occurrence)],
             rows,
         ),
-        // An element that no carrier names.
         path(
             902,
             &[
@@ -361,7 +344,6 @@ fn unmatched_paths_are_refused_with_a_loss() {
             ],
             rows,
         ),
-        // A component that is not the leaf's definition.
         path(
             903,
             &[(150, Kind::Component), (200, Kind::Occurrence)],
@@ -454,7 +436,6 @@ fn multiply(left: [[f64; 4]; 4], right: [[f64; 4]; 4]) -> [[f64; 4]; 4] {
     product
 }
 
-/// A millimetre world matrix as the centimetre pose a carrier stores.
 fn centimetres(mut rows: [[f64; 4]; 4]) -> [[f64; 4]; 4] {
     for row in &mut rows[..3] {
         row[3] /= 10.0;
@@ -462,7 +443,6 @@ fn centimetres(mut rows: [[f64; 4]; 4]) -> [[f64; 4]; 4] {
     rows
 }
 
-/// The pose of a leaf with definition-local pose `local` inside `holder`.
 fn pose_in(
     projection: &super::super::LocalComponentProjection,
     carriers: &[DesignComponentOccurrence],
@@ -475,7 +455,6 @@ fn pose_in(
     ))
 }
 
-/// A root-contained instance of the module at the placement of record 100.
 fn module_at_first(record: u64, guid_suffix: u32) -> DesignComponentOccurrence {
     let mut module = carrier(
         record,
@@ -523,7 +502,6 @@ fn a_unique_consistent_assignment_places_carriers_with_the_inferred_loss() {
     let unplaced = project(&carriers, &components, &[]);
     let first = pose_in(&unplaced, &carriers, &[100], leaf_local());
     let second = pose_in(&unplaced, &carriers, &[400], leaf_local());
-    // The carriers are stored in the reverse of the module order.
     let paths = [bare(900, 200, second), bare(901, 200, first)];
     let projection = project(&carriers, &components, &paths);
     assert_close(
@@ -761,8 +739,6 @@ fn no_consistent_assignment_is_refused() {
 #[test]
 fn an_enumeration_past_the_search_limit_is_refused() {
     let (mut carriers, components) = fixture(1);
-    // Ten modules at one placement and ten carriers; the last disagrees, so
-    // no full assignment exists but the prefixes number 10!/1.
     for ordinal in 0..9_u32 {
         carriers.push(module_at_first(700 + u64::from(ordinal), 900 + ordinal));
     }
@@ -1254,7 +1230,6 @@ fn object_snapshot(carrier: &mut DesignComponentOccurrence) {
     object_snapshot_with_prefix(carrier, 0);
 }
 
-/// An object-prelude carrier whose one-byte ordinal prefix is `prefix`.
 fn object_snapshot_with_prefix(carrier: &mut DesignComponentOccurrence, prefix: u8) {
     let mut wire = json::to_value(&*carrier).unwrap();
     wire["attributed"] = cadmpeg_core::json!({
@@ -1361,15 +1336,12 @@ fn an_object_snapshot_stays_native_when_a_path_of_its_stream_is_not_read_or_not_
             && has(projection, F3dLossCode::LocalOccurrenceUnplaced)
             && !has(projection, F3dLossCode::LocalOccurrenceObjectPreludeAssumed)
     };
-    // A path record of the stream that no admitted form reads.
     components.get_mut(STREAM).unwrap().unadmitted_paths = 1;
     assert!(unplaced(&project(&carriers, &components, &[leaf_path()])));
     components.get_mut(STREAM).unwrap().unadmitted_paths = 0;
-    // A path that names no expanded occurrence.
     let mut stray = leaf_path();
     stray.elements[0].record_index = 902;
     assert!(unplaced(&project(&carriers, &components, &[stray])));
-    // A path record of the stream that no path form keeps.
     components.get_mut(STREAM).unwrap().stored_paths = 1;
     assert!(unplaced(&project(&carriers, &components, &[])));
 }
@@ -1425,10 +1397,7 @@ fn an_unposed_ancestor_keeps_its_nested_object_snapshot_native() {
             .iter()
             .any(|occurrence| occurrence.id == id)
     };
-    // The posed instance keeps its snapshot leaf, placed from its matrix.
     assert!(present(&[100, sub, leaf]));
-    // The path names the carrier as its target but not this instance, so the
-    // instance and the leaf below it have no proof.
     assert!(!present(&[400, sub]));
     assert!(!present(&[400, sub, leaf]));
     assert!(has(&projection, F3dLossCode::LocalOccurrenceUnplaced));
@@ -1486,8 +1455,6 @@ fn another_stream_does_not_decide_the_assumption_and_is_not_decided_by_it() {
     let mut carriers = original.clone();
     snapshot_of_the_module(&mut carriers);
     let paths = [leaf_path()];
-    // A second stream with a path record that no form reads, and a path that
-    // names nothing, leaves this stream's assumption in place.
     components.insert(
         other.to_owned(),
         StreamComponents {
@@ -1504,7 +1471,6 @@ fn another_stream_does_not_decide_the_assumption_and_is_not_decided_by_it() {
         &projection,
         F3dLossCode::LocalOccurrenceObjectPreludeAssumed
     ));
-    // The same stray path in this stream removes the assumption.
     let mut inside = leaf_path();
     inside.id = format!("{STREAM}:design-component-path#905");
     inside.elements[0].record_index = 902;
@@ -1518,8 +1484,6 @@ fn another_stream_does_not_decide_the_assumption_and_is_not_decided_by_it() {
 fn a_current_pose_path_naming_an_unplaced_carrier_removes_the_assumption() {
     let (mut carriers, components) = fixture(2);
     snapshot_of_the_module(&mut carriers);
-    // The second root-contained module has no component binding, so it is not
-    // placed, and its current-pose path resolves to no expanded occurrence.
     let unbound = carriers
         .iter_mut()
         .find(|carrier| carrier.record_index == 400)
@@ -1686,8 +1650,6 @@ fn project_with_scopes(
     .unwrap()
 }
 
-/// A `Qualified`-form assembly alignment without a frame sense whose two
-/// operand occurrence paths name `occurrence_guid`.
 fn qualifier_scope(occurrence_guid: &str) -> crate::records::feature::scope::DesignParameterScope {
     use crate::records::feature::assembly::{
         DesignAssemblyAlignment, DesignAssemblyAlignmentForm, DesignAssemblyOperandFrame,
@@ -1765,7 +1727,6 @@ const EYE_4: [[f64; 4]; 4] = [
     [0.0, 0.0, 0.0, 1.0],
 ];
 
-/// Guid of the module carrier, record 100.
 const MODULE_GUID: &str = "00000000-0000-4000-8000-000000000001";
 
 #[test]
@@ -1885,7 +1846,6 @@ fn a_prefix_one_object_snapshot_that_no_path_names_keeps_its_closing_matrix_in_a
 fn a_prefix_one_object_snapshot_without_proof_stays_native_with_its_subtree() {
     let (mut carriers, mut components) = fixture(1);
     module_with_prefix_one(&mut carriers);
-    // A path record of the stream that no path form keeps.
     components.get_mut(STREAM).unwrap().stored_paths = 1;
     let projection = project(&carriers, &components, &[]);
     assert!(module_is_unplaced(&projection, &carriers));

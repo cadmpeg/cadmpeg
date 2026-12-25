@@ -33,8 +33,6 @@ fn accepts_vertices_on_nondegenerate_analytic_carriers() {
     ));
 }
 
-/// One edge between a start and an end vertex on one carrier, with its stored
-/// range and tolerance.
 struct PlanarEdge {
     edge: cadmpeg_ir::topology::Edge,
     curve_id: cadmpeg_ir::ids::CurveId,
@@ -72,8 +70,6 @@ impl PlanarEdge {
         }
     }
 
-    /// Projects the edge onto the XY plane with its vertices at `start` and
-    /// `end` and the carrier range `range`.
     fn project(
         &self,
         geometry: &cadmpeg_ir::geometry::CurveGeometry,
@@ -108,7 +104,6 @@ fn xy_frame() -> super::SketchPlaneFrame {
     }
 }
 
-/// The degree-one carrier with a single span from `start` to `end`.
 fn segment_carrier(
     start: cadmpeg_ir::math::Point3,
     end: cadmpeg_ir::math::Point3,
@@ -415,8 +410,6 @@ fn a_circle_turning_clockwise_in_the_sketch_projects_a_negative_sweep() {
     use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
     use cadmpeg_ir::math::{Point3, Vector3};
 
-    // About axis -z from reference +x, parameter π/2 is at -y: in the sketch
-    // plane the arc turns clockwise from (1, 0) to (0, -1).
     let geometry = CurveGeometry::Solved(SolvedCurveGeometry::Circle(
         CircleCurve::try_new(
             Point3::new(0.0, 0.0, 0.0),
@@ -643,8 +636,6 @@ fn a_tolerant_ellipse_edge_is_bounded_at_its_vertices() {
         1.0,
     )
     .expect("valid ellipse");
-    // The stored range starts at 0, but the start vertex lies at parameter
-    // 1e-4, within the edge tolerance of the range end.
     let start_parameter: f64 = 1.0e-4;
     let end_parameter = std::f64::consts::FRAC_PI_2;
     let vertex = |t: f64| Point3::new(2.0 * t.cos(), t.sin(), 0.0);
@@ -842,7 +833,6 @@ fn an_unparameterized_arc_crossing_pi_and_negative_axis_projects_ccw() {
     let b = -2.5_f64;
     let pt_a = Point3::new(a.cos(), a.sin(), 0.0);
     let pt_b = Point3::new(b.cos(), b.sin(), 0.0);
-    // Case 1: +z carrier axis, CCW from +2.5 to -2.5 crosses +-pi.
     let pos_circle = CurveGeometry::Solved(SolvedCurveGeometry::Circle(
         CircleCurve::try_new(
             Point3::new(0.0, 0.0, 0.0),
@@ -870,7 +860,6 @@ fn an_unparameterized_arc_crossing_pi_and_negative_axis_projects_ccw() {
         ((end_angle.get() - start_angle.get()) - (std::f64::consts::TAU - 5.0)).abs() < EPS_ANGLE
     );
 
-    // Case 2: -z carrier axis from -2.5 to +2.5 turns CW, so CCW runs from +2.5 to -2.5 with start_aligned = false.
     let neg_circle = CurveGeometry::Solved(SolvedCurveGeometry::Circle(
         CircleCurve::try_new(
             Point3::new(0.0, 0.0, 0.0),

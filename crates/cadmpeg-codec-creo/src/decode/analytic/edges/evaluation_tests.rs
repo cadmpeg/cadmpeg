@@ -4,8 +4,6 @@ use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::math::Point3;
 
-/// Highest degree whose basis is evaluated in inline storage is 15; this
-/// degree needs a heap basis.
 const DEGREE: usize = 16;
 
 fn line(periodic: bool) -> CurveGeometry {

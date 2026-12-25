@@ -22,7 +22,6 @@ pub(super) fn datum(key: &str, names: &[&str]) -> PmiAnnotation {
     )
 }
 
-/// A dimension with the members `members`.
 pub(super) fn dimension(key: &str, names: &[&str], kind: &str, members: &Value) -> PmiAnnotation {
     let mut definition = cadmpeg_core::json!({
         "kind": "dimension",
@@ -34,7 +33,6 @@ pub(super) fn dimension(key: &str, names: &[&str], kind: &str, members: &Value) 
         rows.insert(name.clone(), value.clone());
     }
     let mut annotation = annotation(key, &faces(names), &definition);
-    // The name of a size states its category.
     if matches!(
         kind,
         "diameter" | "radius" | "spherical_diameter" | "spherical_radius"
@@ -44,7 +42,6 @@ pub(super) fn dimension(key: &str, names: &[&str], kind: &str, members: &Value) 
     annotation
 }
 
-/// A tolerance of 0.1 mm with the members `members`.
 pub(super) fn tolerance(key: &str, names: &[&str], kind: &str, members: &Value) -> PmiAnnotation {
     let mut definition = cadmpeg_core::json!({
         "kind": "geometric_tolerance",
@@ -60,8 +57,6 @@ pub(super) fn tolerance(key: &str, names: &[&str], kind: &str, members: &Value) 
     annotation(key, &faces(names), &definition)
 }
 
-/// The subtypes of `geometric_tolerance_with_datum_reference`, whose
-/// `datum_system` is a set of one or more.
 pub(super) const NEED_DATUMS: [&str; 8] = [
     "coaxiality",
     "angularity",
@@ -444,8 +439,6 @@ fn every_target_kind_reads_back() {
     round_trips(&cube(annotations));
 }
 
-/// Each aspect identifies the items of its own annotation, and an item that
-/// several annotations name keeps all of them.
 #[test]
 fn faces_on_one_aspect_stay_on_one_aspect() {
     let ir = cube(vec![

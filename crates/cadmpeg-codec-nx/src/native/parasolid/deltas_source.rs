@@ -125,7 +125,6 @@ pub(in crate::native) fn verify(
                 bytes
             }
         };
-        // Retained data is inflated. Its container offset is a different coordinate space.
         let owner = DeltasRecords::read(bytes)?;
         let mut derived = ParasolidDeltasEvents::default();
         deltas_events_for_stream(&owner, ordinal, &mut derived)?;

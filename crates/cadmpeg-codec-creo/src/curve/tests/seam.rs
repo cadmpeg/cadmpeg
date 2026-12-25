@@ -4,8 +4,6 @@ use crate::curve::topology_rows_with_face_ids;
 use std::collections::BTreeSet;
 use std::num::NonZeroU32;
 
-/// A two-chart endpoint row whose first face reference `81 2a` also reads as
-/// the one-byte reference `2a`, with both faces materialized.
 fn aliased_seam_row(body: &[u8]) -> Vec<u8> {
     let mut payload = b"topol_ref_data\0\xe1\xe3".to_vec();
     payload.extend_from_slice(&[0x81, 0x2b, 0x01, 0x28, 0x01, 0xf6]);

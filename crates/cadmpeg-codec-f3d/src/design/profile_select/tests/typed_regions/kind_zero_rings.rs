@@ -20,7 +20,6 @@ type SketchPoint = (f64, f64);
 
 const MOVED: u64 = 118;
 
-/// A rectangle of 4 by 1, its divider, and a line that was moved away from it.
 const SEGMENTS: [(u64, SketchPoint, SketchPoint); 6] = [
     (103, (0.0, 0.0), (4.0, 0.0)),
     (106, (4.0, 0.0), (4.0, 1.0)),
@@ -30,8 +29,6 @@ const SEGMENTS: [(u64, SketchPoint, SketchPoint); 6] = [
     (MOVED, (6.0, 0.0), (6.0, 1.0)),
 ];
 
-/// A new body of length 2 over the part left of the divider. Its scope stores
-/// one ring of members of `kind`, which also names the moved line.
 fn scope(kind: u32) -> DesignParameterScope {
     let members = [103, 115, 109, 112, MOVED].map(|id| {
         json!({
@@ -74,7 +71,6 @@ fn scope(kind: u32) -> DesignParameterScope {
     scope
 }
 
-/// The profile of [`scope`], whether it is inferred, and the losses.
 fn bind(kind: u32) -> (ProfileRef, bool, Vec<cadmpeg_ir::report::loss::LossNote>) {
     let placements = [placement()];
     let sketch_id = neutral_sketch_id(&placements[0]);

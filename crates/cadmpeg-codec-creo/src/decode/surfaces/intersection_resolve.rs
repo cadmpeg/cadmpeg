@@ -110,8 +110,6 @@ fn curve_contains_points_impl(
                     cadmpeg_ir::math::Vector3::from(relative)
                         .cross(cadmpeg_ir::math::Vector3::from(direction)),
                 );
-                // The origin can move along the same infinite carrier. Its
-                // distance from the witness cannot enlarge the positional gate.
                 let scale = if position_relative {
                     point.into_iter().map(f64::abs).fold(1.0, f64::max)
                 } else {

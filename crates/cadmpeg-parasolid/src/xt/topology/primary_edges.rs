@@ -12,7 +12,6 @@ use crate::records::{EdgeFrame, PrimaryRead, PrimaryRecords};
 use crate::xmt::NonNullXmt;
 use crate::xt::record::{limit_term_use, FixedLayout, RecordStarts};
 
-/// Primary framing of one stream, which outranks the fixed-record scan.
 pub(super) struct PrimaryFrames {
     pub(super) edges: Vec<EdgeFrame>,
     records: Vec<Range<usize>>,
@@ -22,12 +21,10 @@ pub(super) struct PrimaryFrames {
 }
 
 impl PrimaryFrames {
-    /// The node ranges of a terminated sequence.
     pub(super) fn terminated_records(&self) -> Option<&[Range<usize>]> {
         self.terminated.then_some(self.records.as_slice())
     }
 
-    /// Whether primary framing assigns a candidate's bytes to another node.
     pub(super) fn exclude(&self, candidate: &NodeCandidate) -> bool {
         let index = self
             .records
@@ -49,7 +46,6 @@ impl PrimaryFrames {
     }
 }
 
-/// BODY link fields with no projected role.
 const UNPROJECTED_BODY_LINKS: [&str; 7] = [
     "lattice",
     "mesh",
@@ -60,10 +56,6 @@ const UNPROJECTED_BODY_LINKS: [&str; 7] = [
     "mesh_offset_data",
 ];
 
-/// The fields of each framed BODY node, by XMT, that hold a value the decode
-/// does not project: a non-null link of [`UNPROJECTED_BODY_LINKS`], a
-/// non-null `child` whose list `parts` does not read, and a nonzero
-/// `lowest_node_id`.
 fn body_unprojected_fields(
     primary: &PrimaryRecords<'_>,
     parts: &ChildParts,
@@ -93,13 +85,10 @@ fn body_unprojected_fields(
         .collect()
 }
 
-/// The kind, XMT, and byte range of each supported node of a sequence.
 type SupportedNodes = Vec<(NodeKind, u32, std::ops::Range<usize>)>;
 
-/// The child BODY nodes, in list order, of each BODY by XMT.
 type ChildParts = BTreeMap<u32, Vec<u32>>;
 
-/// The link fields of a BODY node that its `child` list reads.
 #[derive(Default, Clone)]
 pub(super) struct BodyLinks {
     pub(super) owner: Option<u32>,
@@ -110,21 +99,12 @@ pub(super) struct BodyLinks {
     pub(super) shell: Option<u32>,
 }
 
-/// The `owner`, `body`, and `shell` of a REGION node.
 pub(super) type RegionLinks = [Option<u32>; 3];
 
 fn is_null(xmt: u32) -> bool {
     NonNullXmt::try_from(xmt).is_err()
 }
 
-/// The child BODY nodes of each BODY that a SHELL names, in list order, when
-/// its whole `child` list reads as the parts of its regions. The parent, each
-/// member, and the REGION of each member are `selected` nodes, and no member
-/// is the parent or a BODY that a SHELL names. The list runs from `child`
-/// through `next` to null with no repeat. Each member names the parent as
-/// `owner` and the member before it, or null, as `previous`, and its
-/// `region` names a REGION whose `owner` is the member, whose `body` is the
-/// parent, and whose non-null `shell` is the member's `shell`.
 pub(super) fn child_parts(
     bodies: &BTreeMap<u32, BodyLinks>,
     regions: &BTreeMap<u32, RegionLinks>,
@@ -173,9 +153,6 @@ pub(super) fn child_parts(
         .collect()
 }
 
-/// The stored `res_linear` (metres) and `body_type` of each BODY node, by
-/// XMT: framed nodes, and graph BODY nodes past the stop offset that read as
-/// primary records.
 fn body_records(
     primary: &PrimaryRecords<'_>,
     graph: &Graph,
@@ -188,8 +165,6 @@ fn body_records(
         if let Some(res_linear) = res_linear {
             resolutions.insert(node.index(), res_linear);
         }
-        // A record whose fields the schema does not frame reads no
-        // plausible resolution pair, and its body type byte is not read.
         let framed = node
             .real("res_size")
             .zip(res_linear)
@@ -227,8 +202,6 @@ fn body_records(
     (resolutions, types)
 }
 
-/// Read each BODY of `graph` that the schema-framed records do not read, as
-/// in a stream whose schema the decoder does not hold, from its fixed fields.
 fn read_fixed_bodies(
     graph: &Graph,
     stream: &[u8],
@@ -247,8 +220,6 @@ fn read_fixed_bodies(
 }
 
 impl Graph {
-    /// [`Graph::parse`] with the stored resolution and type of each BODY that
-    /// its fixed fields state.
     fn parse_with_fixed_bodies(stream: &[u8], layout: &dyn FixedLayout) -> Self {
         let mut graph = Self::parse(stream, layout);
         let (mut resolutions, mut types) = (BTreeMap::new(), BTreeMap::new());
@@ -267,7 +238,6 @@ impl Graph {
         Self::parse_with_primary(stream, layout).map(|(graph, _)| graph)
     }
 
-    /// Keep the source records for the geometry and ownership readers.
     pub(crate) fn parse_with_primary<'a>(
         stream: &'a [u8],
         layout: &dyn FixedLayout,
@@ -366,8 +336,6 @@ impl Graph {
         Ok(graph)
     }
 
-    /// Where the stream's auxiliary records start: the node starts of a
-    /// terminated primary sequence, else every tag offset.
     pub(crate) fn record_starts(&self) -> RecordStarts<'_> {
         self.primary_records
             .as_deref()
@@ -409,20 +377,14 @@ impl Graph {
         self.body_child_parts.get(&xmt).map_or(&[], Vec::as_slice)
     }
 
-    /// The stored `body_type` byte of each BODY node the primary records
-    /// read, by XMT.
     pub(crate) fn body_types(&self) -> &BTreeMap<u32, u8> {
         &self.body_types
     }
 
-    /// Framed primary node families that state model content no consumer
-    /// reads, by node type.
     pub(crate) fn primary_family_counts(&self) -> &BTreeMap<u16, u32> {
         &self.primary_family_counts
     }
 
-    /// Each span past the stop of the primary framing that no node of the
-    /// graph and no span of `held` covers.
     pub(crate) fn unread_spans(
         &self,
         stream_len: usize,
@@ -464,19 +426,14 @@ impl Graph {
         self.primary_header_unread
     }
 
-    /// Numeric schema base without established field lists, when the stream
-    /// declares one.
     pub(crate) fn unestablished_base(&self) -> Option<crate::records::UnestablishedBase> {
         self.unestablished_base
     }
 
-    /// The direct schema whose node sequence frames with an assumed
-    /// field-list set.
     pub(crate) fn assumed_schema(&self) -> Option<crate::records::AssumedSchema> {
         self.assumed_schema
     }
 
-    /// Sets the numeric schema base of a stream with no framed record owner.
     pub(crate) fn with_unestablished_base(
         mut self,
         unestablished: crate::records::UnestablishedBase,
@@ -520,12 +477,6 @@ impl Graph {
 /// model content, so they report no fact.
 const UNREAD_PRIMARY_FAMILIES: [u16; 9] = [10, 11, 102, 120, 121, 122, 130, 163, 184];
 
-/// Counts the framed unread-family nodes of one stream by node type.
-///
-/// # Errors
-///
-/// Returns [`CodecError::Malformed`] when one node type appears more than
-/// `u32::MAX` times.
 fn unread_family_counts(primary: &PrimaryRecords<'_>) -> Result<BTreeMap<u16, u32>, CodecError> {
     let mut counts = BTreeMap::new();
     for node in primary.nodes() {
@@ -540,13 +491,6 @@ fn unread_family_counts(primary: &PrimaryRecords<'_>) -> Result<BTreeMap<u16, u3
     Ok(counts)
 }
 
-/// The fixed records of a terminated node sequence: one candidate per
-/// supported node with the base field layout, and per BODY with the 33-, 34-,
-/// 35-, or 36-field list that a selected SHELL names or that [`child_parts`]
-/// reads as a part of such a BODY, with an identity that two nodes share left
-/// out before the family checks. The kind and start of every supported
-/// non-EDGE node follow the selection, and the child parts of each BODY that a
-/// SHELL names follow them.
 fn node_selection(
     stream: &[u8],
     primary: &PrimaryRecords<'_>,
@@ -555,7 +499,6 @@ fn node_selection(
     let mut ownership = Vec::new();
     let mut supported = Vec::new();
     let mut mesh_bodies = BTreeSet::new();
-    // Every record of one kind uses its first declaration.
     let mut layouts =
         std::collections::HashMap::<_, _, cadmpeg_ir::index::FastBuildHasher>::default();
     let mut bodies = BTreeMap::new();
@@ -604,8 +547,6 @@ fn node_selection(
             .entry(node.kind())
             .or_insert_with(|| node.has_base_layout());
         if matches!(kind, NodeKind::Body | NodeKind::Region) {
-            // Ownership identity needs the span, kind, and XMT. The payload
-            // field contract belongs to typed projections.
             if kind == NodeKind::Body && !base {
                 if !node.has_mesh_body_layout() {
                     continue;

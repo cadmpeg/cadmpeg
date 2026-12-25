@@ -47,8 +47,6 @@ use cadmpeg_ir::geometry::SolvedCurveGeometry;
 use cadmpeg_ir::ids::CurveId;
 use cadmpeg_ir::CadIr;
 
-/// The profile, spine, and construction of the native sweep that is the first
-/// procedural surface of `ir`.
 #[track_caller]
 fn native_sweep(ir: &CadIr, expected: &str) -> (CurveId, CurveId, SweepSurfaceConstruction) {
     let ProceduralSurfaceDefinition::Sweep(definition_payload) =
@@ -70,7 +68,6 @@ fn native_sweep(ir: &CadIr, expected: &str) -> (CurveId, CurveId, SweepSurfaceCo
     )
 }
 
-/// Replace each curve with a line through `(ordinal, y, z)` along `direction`.
 #[track_caller]
 fn set_lines<'a>(
     ir: &mut CadIr,
@@ -85,7 +82,6 @@ fn set_lines<'a>(
     }
 }
 
-/// Assert that each curve is the degree-one NURBS curve over its range.
 #[track_caller]
 fn assert_linear_curves<const N: usize>(ir: &CadIr, expected: [(CurveId, [f64; 2]); N]) {
     for (curve_id, range) in expected {
@@ -93,7 +89,6 @@ fn assert_linear_curves<const N: usize>(ir: &CadIr, expected: [(CurveId, [f64; 2
     }
 }
 
-/// Assert the two text laws of a generated text-law sweep.
 #[track_caller]
 fn assert_text_laws(native: &SweepSurfaceConstruction, not_law_driven: &str) {
     let SweepSurfaceLayout::LawDriven {

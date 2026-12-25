@@ -88,9 +88,6 @@ fn fixed_kind_edge_and_revolve_operations(
         expected
     );
 
-    // The ordered reference table is in record-index order, so the scalar lanes
-    // hold no fixed position in it. Their local ordinals order them, and moving
-    // them within the table must not change the recovered operation.
     draft_scope
         .try_edit(|draft| {
             draft.reference_members = crate::records::identity::ReferenceRun::unlocated(vec![
@@ -109,7 +106,6 @@ fn fixed_kind_edge_and_revolve_operations(
         expected
     );
 
-    // A table that reaches only one of the two lanes has no complete operation.
     draft_scope
         .try_edit(|draft| {
             draft.reference_members = crate::records::identity::ReferenceRun::unlocated(vec![
@@ -439,7 +435,6 @@ fn fixed_kind_edge_and_revolve_operations(
         Some(1.0)
     );
 
-    // Partial linkage: only lane 92 linked, lane 95 unlinked
     assert!(exact_fixed_fillet_parameters(
         &bytes,
         &crate::design::test_support::indexed_record_offsets_for_test(&bytes),
@@ -449,7 +444,6 @@ fn fixed_kind_edge_and_revolve_operations(
     )
     .is_none());
 
-    // Partial linkage: only lane 95 linked, lane 92 unlinked
     assert!(exact_fixed_fillet_parameters(
         &bytes,
         &crate::design::test_support::indexed_record_offsets_for_test(&bytes),
@@ -459,7 +453,6 @@ fn fixed_kind_edge_and_revolve_operations(
     )
     .is_none());
 
-    // Contradictory linkage: both lanes linked to Radius
     let (p95_rad, o95_rad) = make_linked_param(&fillet_scope, 95, "Radius", 0.5);
     assert!(exact_fixed_fillet_parameters(
         &bytes,
@@ -470,7 +463,6 @@ fn fixed_kind_edge_and_revolve_operations(
     )
     .is_none());
 
-    // Contradictory linkage: both lanes linked to TangencyWeight
     let (p92_tw, o92_tw) = make_linked_param(&fillet_scope, 92, "TangencyWeight", 1.0);
     assert!(exact_fixed_fillet_parameters(
         &bytes,
@@ -481,7 +473,6 @@ fn fixed_kind_edge_and_revolve_operations(
     )
     .is_none());
 
-    // Contradictory linkage: unexpected source kind (ChordLen)
     let (p92_chord, o92_chord) = make_linked_param(&fillet_scope, 92, "ChordLen", 1.0);
     assert!(exact_fixed_fillet_parameters(
         &bytes,
@@ -492,7 +483,6 @@ fn fixed_kind_edge_and_revolve_operations(
     )
     .is_none());
 
-    // Contradictory linkage: owner exists but parameter record missing
     assert!(exact_fixed_fillet_parameters(
         &bytes,
         &crate::design::test_support::indexed_record_offsets_for_test(&bytes),
@@ -1036,14 +1026,11 @@ fn fixed_kind_edge_and_revolve_operations(
             );
             bytes[short_start + referenced_layout::ANGLE_REFERENCE_MARKER + 1] ^= 1;
         }
-        // The Project Axis flag is `0` or `1`; any other value is not a flag.
         bytes[referenced_start + referenced_layout::PROJECT_AXIS] = 0;
         assert_eq!(construction(&bytes), expected);
         bytes[referenced_start + referenced_layout::PROJECT_AXIS] = 2;
         assert_eq!(construction(&bytes), None);
         bytes[referenced_start + referenced_layout::PROJECT_AXIS] = 1;
-        // A localized kind such as `Révolution` lengthens the frame by two
-        // bytes per extra code unit; the token-independent frame is the same.
         let mut localized_scope = referenced_scope.clone();
         localized_scope
             .try_edit(|draft| {
@@ -1073,7 +1060,6 @@ fn fixed_kind_edge_and_revolve_operations(
 
         let (angle_record_index, opposite_record_index) = (1_810u32, 1_820u32);
         let two_sided_start = bytes.len();
-        // A 372-byte token-independent frame with the seven-code-unit kind.
         let mut two_sided = vec![0; 386];
         two_sided[two_sided_layout::MARKER] = 1;
         two_sided[two_sided_layout::OPERATION..two_sided_layout::OPERATION + 4]
@@ -1166,8 +1152,6 @@ fn fixed_kind_edge_and_revolve_operations(
             construction(&bytes, sixty, thirty),
             expected(false, true, sixty, thirty)
         );
-        // A negative side-two angle starts the body on the side of side one,
-        // and it cannot reach the end of side one.
         assert_eq!(
             construction(&bytes, sixty, -thirty),
             expected(false, true, sixty, -thirty)
@@ -1182,9 +1166,7 @@ fn fixed_kind_edge_and_revolve_operations(
             construction(&bytes, sixty, sixty),
             expected(true, true, sixty, sixty)
         );
-        // Symmetric mirrors one angle, so its two owners agree.
         assert_eq!(construction(&bytes, sixty, thirty), None);
-        // Exactly one of the Symmetric and Two Sides flags is set.
         bytes[two_sided_start + two_sided_layout::TWO_SIDES] = 1;
         assert_eq!(construction(&bytes, sixty, sixty), None);
         bytes[two_sided_start + two_sided_layout::TWO_SIDES] = 0;

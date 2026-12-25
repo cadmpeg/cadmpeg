@@ -7,8 +7,6 @@ use crate::test_support::design_facts::{feature, operation, picks, rows, wire};
 
 #[test]
 fn a_hole_at_the_midpoint_of_an_edge_states_the_edge_and_its_half() {
-    // Fusion: position (20, 0, 10) mm, the midpoint of the edge from
-    // (0, 0, 10) to (40, 0, 10) mm.
     let result = super::corpus_decode(include_bytes!(
         "../../../../corpus/f3d/hole_on_edge_midpoint.f3d"
     ));

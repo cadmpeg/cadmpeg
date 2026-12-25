@@ -18,15 +18,12 @@ use crate::rich_text;
 use crate::settings::Plane;
 use crate::views::layouts::{Layouts, Space};
 
-/// The presentation an annotation object states.
 pub(crate) struct Note {
     pub(crate) source_order: usize,
     pub(crate) annotation: PmiAnnotation,
-    /// What the presentation does not state.
     pub(crate) unstated: Vec<&'static str>,
 }
 
-/// An annotation object and the layouts it lies on.
 pub(super) struct Source<'a> {
     pub(super) order: usize,
     pub(super) name: &'a str,
@@ -97,7 +94,6 @@ impl Source<'_> {
         record: &TextDotRecord,
     ) -> Result<Note, CodecError> {
         let mut unstated = Vec::new();
-        // A dot has no markup.
         let shown = rich_text::line_feeds(&record.data.primary_text);
         let text = text(Some(shown), &mut unstated);
         let center = record.data.center.map(FiniteReal::get);
@@ -144,7 +140,6 @@ impl Source<'_> {
     }
 }
 
-/// The text that the plain form of a stored text states.
 fn text(plain: Option<String>, unstated: &mut Vec<&'static str>) -> Option<String> {
     let plain = plain.filter(|plain| !rich_text::has_field(plain));
     if plain.is_none() {
@@ -153,9 +148,6 @@ fn text(plain: Option<String>, unstated: &mut Vec<&'static str>) -> Option<Strin
     plain.filter(|plain| !plain.trim().is_empty())
 }
 
-/// The point of a text at its plane's origin, where the stored alignment is
-/// one of those that an anchor states. An alignment on the last line is an
-/// anchor where that line is the first.
 fn anchor(record: &AnnotationRecord, text: Option<&str>) -> Option<TextAnchor> {
     if !matches!(record.kind, AnnotationKind::Text) || record.v2_default_text.is_some() {
         return None;

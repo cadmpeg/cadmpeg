@@ -41,7 +41,6 @@ pub(super) fn revolve(
         None => source.unstated("the axis"),
         Some(value) => {
             line.reversed = opposes(&line, value, source.read).then_some(true);
-            // The side of the profile directs the axis.
             if !stored.turns_full() {
                 let exactness = match sense {
                     Some(_) => Exactness::Inferred,
@@ -118,7 +117,6 @@ fn assume_sense(
     );
 }
 
-/// Whether `axis` points against the one line that `line` selects.
 fn opposes(line: &ConstructionInput, axis: &AxisValue, read: &Read<'_>) -> bool {
     const EPS_AXIS_OPPOSED: f64 = 1e-9;
     let Some(InputReference::Picks(selection)) = &line.reference else {
@@ -190,7 +188,6 @@ fn span(
     Span::between(start, end)
 }
 
-/// Charge the work plane that the sole member of `group` names.
 fn assume_work_plane(group: Option<&DesignConstructionOperandGroup>, source: &mut Source<'_>) {
     let work_plane = group
         .and_then(|group| group.members().first())

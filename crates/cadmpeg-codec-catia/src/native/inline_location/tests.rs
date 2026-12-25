@@ -64,7 +64,6 @@ fn another_form_is_no_node() {
     assert_eq!(node(&whole, &key, ID + 1), None);
     assert_eq!(node(&[&whole[..], &[0]].concat(), &key, ID), None);
     assert_eq!(node(&whole[..whole.len() - 1], &key, ID), None);
-    // A null entity, two entities, and another schema.
     for groups in [&[0x82, 0xfe, 0x81][..], &[0x83, 0x9f, 0x9e, 0x81]] {
         assert_eq!(node(&object(&[0x10], groups), &key, ID), None);
     }

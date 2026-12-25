@@ -263,7 +263,6 @@ pub fn segments_intersect(a: Point2, b: Point2, c: Point2, d: Point2, tolerance:
         && opposite(orientation(c, d, a), orientation(c, d, b))
 }
 
-// Scale differences before subtraction only when their finite subtraction overflows.
 fn scaled_displacement(start: Point2, end: Point2, minimum_scale: f64) -> (Point2, f64) {
     let delta = Point2::new(end.u - start.u, end.v - start.v);
     if delta.is_finite() {
@@ -354,8 +353,6 @@ pub fn line_circle_intersections(
         return None;
     }
     let length = direction.u.portable_hypot(direction.v);
-    // Fast binary64 rejection when the infinite line clearly misses the circle.
-    // Every error term is bounded conservatively before skipping the exact path.
     if direction_scale.is_normal() && length.is_normal() {
         let du = end.u - start.u;
         let dv = end.v - start.v;
@@ -379,28 +376,18 @@ pub fn line_circle_intersections(
             }
         }
     }
-    // `(end - start) . (end - start) / direction_scale`, the divisor that turns a
-    // projection on `direction` into a parameter on `end - start`. It is formed
-    // exactly, so a tangent, whose half chord contributes nothing, keeps every bit
-    // the projection carries. The rounded hypotenuse reaches the parameter only
-    // through the half chord.
     let mut denominator = ExactSignedSum::default();
     denominator.add_factors([direction.u, direction.u, direction_scale]);
     denominator.add_factors([direction.v, direction.v, direction_scale]);
     let denominator = denominator.finish()?;
-    // `|end - start|`, the divisor that turns the determinant into a distance.
     let mut segment = ExactSignedSum::default();
     segment.add_product(length, direction_scale);
     let segment = segment.finish()?;
-    // Form the determinant from the original coordinates. Normalizing the
-    // direction first can rotate a distant, exactly incident line off a small circle.
     let mut determinant = line_offset_determinant(start, end, center);
     let perpendicular = determinant
         .finish()
         .map_or(Some(FiniteReal::ZERO), |value| value.quotient(segment).ok())?
         .get();
-    // Only radial quantities contribute to this comparison. A distant line origin
-    // must not widen the circle into a false tangent.
     let radial_scale = radius.max(perpendicular.abs());
     let normalized_radius = radius / radial_scale;
     let half_chord = half_chord(normalized_radius, perpendicular.abs() / radial_scale)?;
@@ -431,8 +418,6 @@ pub fn line_circle_intersections(
             [center.v, direction.u / length, direction.v / length],
         )
         .ok()?;
-        // A constant line coordinate is exact input evidence. Retain it
-        // instead of rounding it through the determinant-distance quotient.
         if start.u == end.u {
             u = start_u;
         }
@@ -454,7 +439,6 @@ pub fn line_projection_parameter(start: Point2, end: Point2, point: Point2) -> O
     finite_line_projection_parameter(start, end, point)
 }
 
-/// [`line_projection_parameter`] over points admitted finite.
 fn finite_line_projection_parameter(
     start: FinitePoint2,
     end: FinitePoint2,
@@ -615,9 +599,6 @@ pub fn circle_touch(
     if distance <= contact {
         return None;
     }
-    // Where each circle passes the line of centers, measured from the first
-    // center: outside of each other, the second in the first, the first in the
-    // second.
     let [own, other] = [
         [first_radius, distance - second_radius],
         [first_radius, distance + second_radius],
@@ -650,8 +631,6 @@ pub fn circle_intersections(
     {
         return None;
     }
-    // Work from the smaller circle so its radius survives independently of the
-    // separation and the other radius. The returned point set is unordered.
     if first_radius > second_radius {
         return circle_intersections(second, second_radius, first, first_radius);
     }
@@ -677,11 +656,6 @@ pub fn circle_intersections(
         return Some([None; 2]);
     };
     let along = along.get();
-    // `along` is the signed perpendicular distance from the smaller circle's
-    // center to the radical line, so the chord it cuts answers the same question
-    // a line cutting that circle does. Only radial quantities contribute to the
-    // comparison, and the larger of the two normalizes both, which keeps a
-    // radius below the normal range from carrying the offset out of range.
     let perpendicular = along.abs();
     let radial_scale = first_radius.max(perpendicular);
     let Some(half_chord) = half_chord(first_radius / radial_scale, perpendicular / radial_scale)
@@ -736,7 +710,6 @@ mod tests {
         assert!(!encloses(diamond, [-2.0, -1.0]));
     }
 
-    /// The side crosses the ray at a third, which lies above its nearest f64.
     #[test]
     fn a_crossing_next_to_the_point_keeps_its_side() {
         let (start, end) = (Point2::new(0.0, 0.0), Point2::new(1.0, 3.0));
@@ -772,7 +745,6 @@ mod tests {
     fn a_direction_on_the_branch_cut_spans_the_full_turn_with_itself() {
         use std::f64::consts::{PI, TAU};
         let center = Point2::new(0.0, 0.0);
-        // The angles are pi and -pi, one turn apart.
         let range = super::ccw_range(center, Point2::new(-1.0, 0.0), Point2::new(-1.0, -0.0));
         assert_eq!(
             range.map(|range| range.map(crate::scalar::Angle::get)),
@@ -957,9 +929,6 @@ mod tests {
             )
             .is_none());
         }
-        // This diagonal's perpendicular distance is `sqrt(2) / 2`, which no f64
-        // holds, so the two sides of the tangency comparison differ in their last
-        // bit. The touch parameter stays exact: it is the projection alone.
         assert_eq!(
             line_circle_parameters(
                 Point2::new(1.0, 0.0),
@@ -972,10 +941,6 @@ mod tests {
         );
     }
 
-    // Two unit circles a distance `d` apart put the radical line `d / 2` from
-    // the first center, and `d * d` and `2 * d` both reach the accumulator
-    // exactly, so one last bit of `d` moves that distance by half a last bit of
-    // the radius. The outcome then reads the offset against the band alone.
     fn unit_circles_cut(distance: f64) -> Vec<Point2> {
         circle_intersections(Point2::new(0.0, 0.0), 1.0, Point2::new(distance, 0.0), 1.0)
             .unwrap()
@@ -1113,7 +1078,6 @@ mod tests {
             (3.0, 5.0 - GAP, 2.0, 3.0 - 0.5 * GAP),
             (3.0, 1.0 - GAP, 2.0, 3.0 - 0.5 * GAP),
             (2.0, 1.0 - GAP, 3.0, -2.0 - 0.5 * GAP),
-            // The radical line of these circles is far from both.
             (3.0, 0.01 - GAP, 2.99, 3.0 - 0.5 * GAP),
         ] {
             let along = touch(first, distance, second).expect("contact");
@@ -1122,7 +1086,6 @@ mod tests {
         assert_eq!(touch(3.0, 5.0 + 4.0 * GAP, 2.0), None);
         assert_eq!(touch(3.0, 3.0, 2.0), None);
         assert_eq!(touch(3.0, 1e-3, 3.0), None);
-        // The rounding of the large radius hides the small circle.
         assert_eq!(touch(1.0, 1e200, 1e200), None);
     }
 
