@@ -3,11 +3,12 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
+use cadmpeg_core::collections::insert_consistent;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::geometry::{Curve, SolvedCurveGeometry};
+use cadmpeg_ir::geometry::{parallel, Curve, SolvedCurveGeometry};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::topology::Edge;
 use cadmpeg_ir::transform::Transform;
@@ -127,15 +128,11 @@ impl<'a> Shapes<'a> {
             .filter(|occurrence| occurrence.indexed_name == "Edge")
         {
             let id = occurrence.topology_id.as_str();
-            shapes
-                .edges
-                .entry((occurrence.property.as_str(), occurrence.source_index))
-                .and_modify(|held| {
-                    if *held != Some(id) {
-                        *held = None;
-                    }
-                })
-                .or_insert(Some(id));
+            insert_consistent(
+                &mut shapes.edges,
+                (occurrence.property.as_str(), occurrence.source_index),
+                id,
+            );
         }
         let keys = payloads
             .iter()
@@ -154,15 +151,7 @@ impl<'a> Shapes<'a> {
                 continue;
             };
             let placement = body.transform.unwrap_or_else(Transform::identity);
-            shapes
-                .placements
-                .entry(*property)
-                .and_modify(|held| {
-                    if *held != Some(placement) {
-                        *held = None;
-                    }
-                })
-                .or_insert(Some(placement));
+            insert_consistent(&mut shapes.placements, *property, placement);
         }
         let geometry = &ir.geometry;
         shapes.edge_records = by_id(&geometry.edges, |edge| edge.id.as_str());
@@ -379,13 +368,9 @@ fn opposed(direction: UnitVector3, other: UnitVector3) -> bool {
 }
 
 /// Whether two lines are one, in either direction.
-fn collinear(
-    (origin, direction): (Point3, UnitVector3),
-    (other_origin, other_direction): (Point3, UnitVector3),
-) -> bool {
-    let direction = *direction.as_raw();
-    direction.cross(*other_direction.as_raw()).norm() <= PARALLEL_SINE
-        && direction.cross(other_origin.vector_from(origin)).norm() <= COINCIDENT_DISTANCE
+fn collinear(line: (Point3, UnitVector3), other: (Point3, UnitVector3)) -> bool {
+    parallel::lines(line, other, PARALLEL_SINE)
+        .is_some_and(|(_, distance)| distance <= COINCIDENT_DISTANCE)
 }
 
 struct Line {

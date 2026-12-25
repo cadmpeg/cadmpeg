@@ -21,6 +21,7 @@ use crate::design::profiles::ProfileRef;
 use crate::history_records::{
     AsmDeltaState, AsmHistoricalPlane, AsmHistoricalTopology, AsmHistoricalTransition, AsmHistory,
 };
+use crate::records::feature::scope_layout::sole;
 use crate::records::topology::{
     construction::DesignConstructionOperandGroup, face::DesignFaceOperand,
 };
@@ -413,11 +414,6 @@ fn crosses_travel(
 ) -> bool {
     (cap.normal.dot(sweep).abs() - 1.0).abs() <= angular
         && cap.origin.vector_from(start).dot(sweep).abs() > linear
-}
-
-fn sole<T>(mut rows: impl Iterator<Item = T>) -> Option<T> {
-    let row = rows.next()?;
-    rows.next().is_none().then_some(row)
 }
 
 /// The transitions from the preceding state to the result state, in order: the

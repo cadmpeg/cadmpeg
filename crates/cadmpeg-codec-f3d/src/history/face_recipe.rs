@@ -2,6 +2,8 @@
 //! Bind bounded-face nodes to complete historical face boundaries.
 
 use super::cache::SnapshotCache;
+use crate::history_records::fast_map::{FastMap, FastSet};
+use crate::history_records::keyed_rows::KeyedRows;
 use crate::history_records::sole_relation_members;
 use crate::history_records::{AsmHistoricalRelation, AsmHistoricalTopology};
 use crate::records::feature::scope::DesignFeatureKind;
@@ -10,10 +12,7 @@ use crate::records::topology::face::{
 };
 use cadmpeg_core::decode::{BudgetExhausted, WorkBudget};
 use cadmpeg_core::matching;
-use std::collections::{BTreeSet, HashMap, HashSet};
-
-type FastMap<K, V> = HashMap<K, V, cadmpeg_ir::index::FastBuildHasher>;
-type FastSet<T> = HashSet<T, cadmpeg_ir::index::FastBuildHasher>;
+use std::collections::BTreeSet;
 
 mod mixed_nodes;
 pub(super) mod own_name;
@@ -288,39 +287,7 @@ impl FaceRecipeIndex {
                 }
             }
         }
-        let coedges_sorted = topology.coedge_topology.in_key_order();
-        let coedge_rows = (!coedges_sorted).then(|| {
-            let mut map = FastMap::with_capacity_and_hasher(
-                topology.coedge_topology.len(),
-                std::hash::BuildHasherDefault::default(),
-            );
-            for row in &topology.coedge_topology {
-                map.entry(row.coedge)
-                    .and_modify(|entry| *entry = None)
-                    .or_insert(Some(row));
-            }
-            map
-        });
-        let coedge_lookup = |coedge: i64| -> Option<&crate::history_records::AsmHistoricalCoedge> {
-            if let Some(map) = &coedge_rows {
-                return map.get(&coedge).copied().flatten();
-            }
-            let idx = topology
-                .coedge_topology
-                .partition_point(|row| row.coedge < coedge);
-            let row = topology
-                .coedge_topology
-                .get(idx)
-                .filter(|row| row.coedge == coedge)?;
-            if topology
-                .coedge_topology
-                .get(idx + 1)
-                .is_some_and(|next| next.coedge == coedge)
-            {
-                return None;
-            }
-            Some(row)
-        };
+        let coedge_rows = KeyedRows::indexed(&topology.coedge_topology);
         let loops_of = members_by_owner(&topology.face_loops);
         let coedges_of = members_by_owner(&topology.loop_coedges);
         let mut edges_buf = Vec::new();
@@ -343,7 +310,7 @@ impl FaceRecipeIndex {
                 edges_buf.clear();
                 edges_buf.reserve(coedges.len());
                 for &coedge in coedges {
-                    let Some(row) = coedge_lookup(coedge) else {
+                    let Some(row) = coedge_rows.sole(coedge) else {
                         return false;
                     };
                     if row.owner_loop != loop_ {

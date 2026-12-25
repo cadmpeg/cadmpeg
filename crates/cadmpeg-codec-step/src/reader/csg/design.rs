@@ -422,13 +422,8 @@ fn profile_pick<O: MemberOrder>(area: u64) -> Selection<O> {
     single(
         Anchor::Current,
         Picked {
-            target: PickTarget::Native { within: None },
-            context: None,
             native: Some(step_name(area)),
-            domain: None,
-            witness: None,
-            resolved: None,
-            resolution: None,
+            ..Picked::new(PickTarget::Native { within: None })
         },
     )
 }
@@ -440,27 +435,14 @@ fn operand_pick<O: MemberOrder>(operand: u64, csg: &CsgData) -> Selection<O> {
         let feature = feature_id(operand);
         return single(
             Anchor::Pinned(Position::After(Member::Feature(feature.clone()))),
-            Picked {
-                target: PickTarget::FeatureResult(feature),
-                context: None,
-                native: None,
-                domain: None,
-                witness: None,
-                resolved: None,
-                resolution: None,
-            },
+            Picked::new(PickTarget::FeatureResult(feature)),
         );
     }
     single(
         Anchor::Current,
         Picked {
-            target: PickTarget::Native { within: None },
-            context: None,
             native: Some(step_name(operand)),
-            domain: None,
-            witness: None,
-            resolved: None,
-            resolution: None,
+            ..Picked::new(PickTarget::Native { within: None })
         },
     )
 }

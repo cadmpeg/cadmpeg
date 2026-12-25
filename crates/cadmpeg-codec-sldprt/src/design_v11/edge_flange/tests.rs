@@ -230,7 +230,7 @@ fn a_typed_flange_pick_names_the_flange_and_lies_on_the_base_flange_sheet() {
     timeline.features[base].definition.operation =
         FeatureOperation::SheetMetal(Box::new(SheetMetal {
             kind: SheetMetalKind::Wall {
-                profile: selection(vec![pick(PickTarget::Sketch(sketch.clone()))]).unwrap(),
+                profile: selection(vec![Picked::new(PickTarget::Sketch(sketch.clone()))]).unwrap(),
                 thickness: Some(Dimension::Literal(PositiveLength::new(1.5).unwrap())),
                 side: Some(NormalSide::Along),
                 rule: Some(rule.id.clone()),

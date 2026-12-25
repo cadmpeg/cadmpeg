@@ -2,13 +2,11 @@
 //! Plane, cylinder and cone rows of the faces of one historical state.
 
 use super::topology_rows::unique_rows;
+use crate::history_records::fast_map::FastMap;
 use crate::history_records::{
     AsmHistoricalCarrierBinding, AsmHistoricalCone, AsmHistoricalCylinder, AsmHistoricalPlane,
     AsmHistoricalTopology,
 };
-use std::collections::HashMap;
-
-type FastMap<K, V> = HashMap<K, V, cadmpeg_ir::index::FastBuildHasher>;
 
 #[derive(Clone, Copy)]
 pub(crate) enum Carrier<'a> {

@@ -16,8 +16,8 @@ pub(crate) mod walls;
 use super::legacy_class_397;
 use super::legacy_class_415;
 use super::prologue_fields::{
-    extrude_start_at, flag_byte_at, member_slots_end, reference_slots_end, u32_pair_at,
-    unit_normal_at, zeros_in, Fields,
+    extrude_start_at, flag_byte_at, member_slots_end, nullable_slots, reference_slots_end,
+    u32_pair_at, unit_normal_at, zeros_in, Fields,
 };
 use super::shared_frames::extrude_operation_at;
 use super::shared_frames::marked_record_reference;
@@ -384,29 +384,12 @@ fn reference_slots(
         ),
         DesignExtrudePrologue::LegacyDistance { .. } => return None,
     };
-    let mut cursor = operation_offset
-        .checked_add(extrude_fields::PROFILE_NORMAL)?
-        .checked_add(24)?;
-    let mut slots = [None; 7];
-    for slot in &mut slots {
-        match bytes.get(cursor)? {
-            0 => cursor = cursor.checked_add(1)?,
-            1 => {
-                let (record_index, width) = if typed {
-                    (
-                        crate::bytes::typed_local_reference_target(bytes, cursor)?,
-                        crate::bytes::TYPED_LOCAL_REFERENCE_LEN,
-                    )
-                } else {
-                    (marked_record_reference(bytes, cursor)?, 11)
-                };
-                *slot = Some(record_index);
-                cursor = cursor.checked_add(width)?;
-            }
-            _ => return None,
-        }
-    }
-    (cursor == first_side_extent_offset).then_some(slots)
+    let (slots, end) = nullable_slots(
+        bytes,
+        operation_offset.checked_add(extrude_fields::LEN)?,
+        typed,
+    )?;
+    (end == first_side_extent_offset).then_some(slots)
 }
 
 pub(crate) fn is_class_296_two_sided_to_faces_scope(scope: &DesignParameterScope) -> bool {
@@ -1452,10 +1435,8 @@ const TWO_SIDED_WORD: u32 = 2;
 /// The places of the word that ends the distance tail of a typed-reference
 /// scope, after its first-side extent: with an absent and with a present
 /// side-two taper slot.
-const TYPED_LAST_WORDS: [usize; 2] = [
-    side_controls::SECOND_FIELDS_END + 2,
-    side_controls::SECOND_FIELDS_END + crate::bytes::TYPED_LOCAL_REFERENCE_LEN + 1,
-];
+const TYPED_LAST_WORDS: [usize; 2] =
+    side_controls::last_words(crate::bytes::TYPED_LOCAL_REFERENCE_LEN);
 
 /// The fields after the second-side value of a two-sided or symmetric
 /// distance first side: the prefix and the control word of the second side,

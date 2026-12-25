@@ -16,18 +16,6 @@ use crate::decode::operation::{Edges, Faces, Operand};
 use super::super::names;
 use super::Stated;
 
-pub(in super::super) fn picked(target: PickTarget) -> Picked {
-    Picked {
-        target,
-        context: None,
-        native: None,
-        domain: None,
-        witness: None,
-        resolved: None,
-        resolution: None,
-    }
-}
-
 pub(in super::super) fn named<O: MemberOrder>(picks: Vec<Picked>) -> Option<Selection<O>> {
     Selection::named(Anchor::Input, picks).ok()
 }
@@ -86,7 +74,7 @@ pub(super) fn profile(
                 .owner(sketch)
                 .is_some_and(|owner| owner == holder || stated.names.precedes(owner, holder))
         })
-        .and_then(|sketch| named(vec![picked(PickTarget::Sketch(sketch.clone()))]));
+        .and_then(|sketch| named(vec![Picked::new(PickTarget::Sketch(sketch.clone()))]));
     sketch.unwrap_or_else(|| match value {
         Profile::Sketch(sketch) => unread_record(sketch.as_str()),
         Profile::Native(native) => unread_record(native),
