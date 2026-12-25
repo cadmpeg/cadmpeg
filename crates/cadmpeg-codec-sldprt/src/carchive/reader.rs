@@ -691,6 +691,11 @@ pub(crate) enum WalkedEntity {
     Identity(Box<WalkedFaceHop>),
     Beside(Vec<WalkedFaceHop>),
     Vertex(Vec<Vec<u32>>),
+    /// A vertex, by the identities of the edges and the faces that meet there, where one of them
+    /// has no list.
+    Corner(Vec<WalkedFaceHop>),
+    /// An end of an edge. The reference stores the position of that end.
+    End(Box<WalkedEntity>),
     Body(Option<Vec<u32>>),
     /// The temporary axis of the feature with this number.
     Axis(u32),
@@ -2442,7 +2447,12 @@ impl<'b> Reader<'b> {
             return list.or_else(identity);
         }
         let lists = hops.map(WalkedFaceHop::list);
-        lists.collect::<Option<Vec<_>>>().map(WalkedEntity::Vertex)
+        let corner = self.hop_reads[first..]
+            .iter()
+            .map(|(_, hop)| (**hop).clone());
+        let corner = || Some(corner.collect::<Vec<_>>()).filter(|hops| !hops.is_empty());
+        let vertex = lists.collect::<Option<Vec<_>>>().map(WalkedEntity::Vertex);
+        vertex.or_else(|| corner().map(WalkedEntity::Corner))
     }
 
     pub(crate) fn note_children(&mut self, children: &V) {
