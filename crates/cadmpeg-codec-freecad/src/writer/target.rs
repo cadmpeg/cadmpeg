@@ -180,15 +180,15 @@ fn states_model(ir: &CadIr) -> bool {
     super::parametric::has_history(ir) || !ir.geometry.bodies.is_empty()
 }
 
-/// Constructs a schema 4 document from the design history, or from the
-/// bodies of a document whose history has no `FreeCAD` form.
+/// Constructs a schema 4 document from the design history, or from the bodies
+/// and the product structure of a document whose history has no `FreeCAD` form.
 fn construct(input: EncodeInput<'_>) -> Result<ExportBody, CodecError> {
     let ir = input.ir;
     if !super::parametric::has_history(ir) {
         return super::synthesis::plan(input);
     }
     match super::parametric::plan(ir) {
-        Err(CodecError::NotImplemented(reason)) if !ir.geometry.bodies.is_empty() => {
+        Err(CodecError::NotImplemented(reason)) => {
             super::synthesis::plan_without_history(input, &reason)
         }
         planned => planned,
