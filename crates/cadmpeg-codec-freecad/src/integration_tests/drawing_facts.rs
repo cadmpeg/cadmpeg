@@ -454,7 +454,7 @@ fn annotation(result: &DecodeResult, name: &str, role: &str) -> serde_json::Valu
 
 #[test]
 fn a_distance_with_two_references_has_the_value_and_the_points_that_freecad_measures() {
-    let result = decode(DISTANCES);
+    let result = decode(DISTANCES.to_vec());
     assert_valid_document(result.ir());
     // The values that FreeCAD computes for the whole distance and for its
     // parts along the axes of the sheet, upright and turned by 30 degrees,
@@ -539,7 +539,7 @@ fn a_distance_with_two_references_has_the_value_and_the_points_that_freecad_meas
 
 #[test]
 fn a_note_on_a_view_keeps_its_offset_from_the_centre_at_any_scale_and_rotation() {
-    let result = decode(DISTANCES);
+    let result = decode(DISTANCES.to_vec());
     for (name, on, at) in [
         ("Page", "Page", [40.0, 30.0]),
         ("Upright", "Upright", [10.0, 7.0]),
