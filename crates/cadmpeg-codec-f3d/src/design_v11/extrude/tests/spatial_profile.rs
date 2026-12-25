@@ -9,7 +9,11 @@ use crate::records::feature::scope::{DesignFeatureKind, DesignScopePayloadMut};
 
 fn over_spatial_sketch(reversed: bool) -> (Document, SpatialSketchEntityId) {
     let distance = if reversed { -8.0 } else { 8.0 };
-    let mut document = length(over_face(DISTANCE, UP, false), "AlongDistance", distance);
+    let document = length(over_face(DISTANCE, UP, false), "AlongDistance", distance);
+    with_spatial_point(document, 1.0)
+}
+
+fn with_spatial_point(mut document: Document, height: f64) -> (Document, SpatialSketchEntityId) {
     let sketch =
         crate::record_ids::neutral_spatial_sketch_id(&document.records.design_sketch_placements[0]);
     let edge = SpatialSketchEntityId::mint("f3d:model:spatial-sketch-entity#edge").unwrap();
@@ -29,7 +33,7 @@ fn over_spatial_sketch(reversed: bool) -> (Document, SpatialSketchEntityId) {
         id: edge.clone(),
         sketch,
         definition: EntityDefinition::Free(SpatialCurve::Point(
-            FinitePoint3::new(Point3::new(0.0, 0.0, 1.0)).unwrap(),
+            FinitePoint3::new(Point3::new(0.0, 0.0, height)).unwrap(),
         )),
         roles: Vec::new(),
         construction: None,
@@ -69,6 +73,30 @@ fn the_curves_of_a_spatial_sketch_travel_along_the_normal_of_its_plane() {
         assert!(direction.inputs.is_empty());
         let resolved = direction.resolved.unwrap();
         assert_eq!(resolved.as_raw().z.to_bits(), f64::to_bits(sign));
+    }
+}
+
+#[test]
+fn a_target_lies_on_its_side_of_the_curves_of_a_spatial_sketch() {
+    let form = to(DesignExtrudeExtent::OneSidedToFace);
+    for (height, sign) in [(3.0, 1.0), (12.0, -1.0)] {
+        let target = over_face_at(8.0, form, UP, false).groups([end(1, 120, 121)]);
+        let (mut document, edge) = with_spatial_point(target, height);
+        document.records.design_parameter_scopes[0].swept_selection = Some(DesignSweptSelection {
+            profile: Some(DesignSelectedProfile::SpatialEntities(vec![edge])),
+            ..DesignSweptSelection::default()
+        });
+        let stated = document.stated();
+        let Some(ExtrudeDirection::Along { direction, .. }) = &extrude(&stated).direction else {
+            panic!("a fixed direction: {:?}", extrude(&stated).direction)
+        };
+        let resolved = direction.resolved.unwrap();
+        assert_eq!(
+            resolved.as_raw().z.to_bits(),
+            f64::to_bits(sign),
+            "{height}"
+        );
+        assert!(!stated.noted(F3dLossCode::FeatureExtrudeTargetDirectionAssumed));
     }
 }
 

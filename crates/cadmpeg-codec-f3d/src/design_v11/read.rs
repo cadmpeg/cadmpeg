@@ -27,7 +27,7 @@ use cadmpeg_ir::design::selection::{
     PickContext, PickResolution, PickTarget, Picked, Picks, PrincipalEntity, RuleTerm, Selection,
     SelectionRule, UnresolvedPick, Witness,
 };
-use cadmpeg_ir::geometry::{InlineSurface, ProceduralSurface};
+use cadmpeg_ir::geometry::{InlineCurve, InlineSurface, ProceduralSurface};
 use cadmpeg_ir::ids::{BodyId, OccurrenceId, ProductDefinitionId, SubdId};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
@@ -2951,7 +2951,28 @@ impl<'a> Read<'a> {
     ) -> Option<(Point3, Vector3)> {
         let placement = self.profile_placement(scope)?;
         let normal = *placement.normal()?.as_raw();
-        Some((placement_origin(placement, false), normal))
+        let origin = self
+            .spatial_profile_point(scope)
+            .map_or_else(|| placement_origin(placement, false), FinitePoint3::get);
+        Some((origin, normal))
+    }
+
+    /// A point of the plane of the spatial Sketch curves that `scope` selects.
+    fn spatial_profile_point(&self, scope: &'a DesignParameterScope) -> Option<FinitePoint3> {
+        let DesignSelectedProfile::SpatialEntities(entities) = self.resolved_profile(scope)? else {
+            return None;
+        };
+        let entity = self.spatial_entities_by_id.get(entities.first()?)?;
+        match entity.definition.solved_curve()? {
+            SpatialCurve::Point(point) => Some(*point),
+            SpatialCurve::Bounded(curve) => match &curve.carrier {
+                InlineCurve::Line(line) => Some(line.origin()),
+                InlineCurve::Circle(circle) => Some(circle.center()),
+                InlineCurve::Ellipse(ellipse) => Some(ellipse.center()),
+                InlineCurve::Nurbs(curve) => curve.control_points().first().copied(),
+                _ => None,
+            },
+        }
     }
 
     /// The frame of the sketch that holds the profile of `scope`, and its

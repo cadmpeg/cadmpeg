@@ -120,19 +120,6 @@ impl ExtrudeTravel {
         }
     }
 
-    pub(crate) fn follows_profile_plane(&self) -> bool {
-        let follows =
-            |end: &TravelEnd| !matches!(end, TravelEnd::Faces { .. } | TravelEnd::ThroughAll);
-        matches!(
-            self.start,
-            TravelStart::ProfilePlane | TravelStart::Offset(_)
-        ) && match &self.sides {
-            TravelSides::Two(first, second) => follows(first) || follows(second),
-            TravelSides::Symmetric(end) => follows(end),
-            TravelSides::One(_) | TravelSides::Unread => true,
-        }
-    }
-
     pub(crate) fn reach(&self) -> Option<f64> {
         let start = self.start_height()?.abs();
         let length = match &self.sides {

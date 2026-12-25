@@ -4899,18 +4899,6 @@ In the leading-flag form, a placement set when the occurrence is created is its 
 
 **Note.** On a planar Sketch, the decoder takes the complete Sketch for both cases and reports `feature.profile-whole-sketch-assumed`. On a Sketch with more than one profile, the decoder selects every distinct profile of such a frame only when the far caps of the Extrude transition certify their union; otherwise the frame stays a native spatial-Sketch selection with `feature.design-operand-native` and `feature.profile-region-unresolved`. On a Sketch with one profile, and for one profile that the selection groups or a nested region selection name, the decoder states the profile when the far caps do not certify it, with `feature.spatial-profile-transition-assumed`. A selection of several profiles stays a native pick with `feature.profile-region-unresolved`.
 
-### DR-4750. Start of an Extrude of a spatial Sketch
-
-**Question.** Does an Extrude that starts at its profile plane start at the plane of the selected curves of a spatial Sketch or at the Sketch plane, when the two planes are parallel and apart?
-
-**Known.** The curves of a spatial Sketch have their own positions, and the placement of the Sketch stores its plane. The Extrude stores a start at the profile plane or an offset from it.
-
-**Need.** A one-sided distance Extrude of a closed loop that is parallel to the plane of its spatial Sketch and apart from it, with the stored body of its transition.
-
-**Conflict.** None.
-
-**Note.** The decoder starts the Extrude at the plane of the curves and reports `feature.extrude-spatial-profile-start-assumed`. The side of a target face is computed from the Sketch plane.
-
 ### DR-781. Planar Sketch selections with secondary curve identities
 
 **Question.** Does a nested profile-region selection of a planar Sketch frame whose members store nonzero secondary identities name planar profile loops the same way as one whose members store zero?
