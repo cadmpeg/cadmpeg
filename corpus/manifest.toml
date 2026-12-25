@@ -304,6 +304,18 @@ sha256 = "921c032208ef32ae58a9b965e1eeac30030ab78544fe3aaf49d2f83831a0cd8d"
 notes = "Blank-document datum planes whose offset angle an expression binds to 30, -30, and 200 degrees about Z, -Z, -X, and a tilted axis, and a helix with a bound segment length."
 
 [[file]]
+filename = "freecad_fcstd/fixtures/draft_objects.FCStd"
+format = "fcstd"
+dialect = "fcstd:schema-4"
+author = "cadmpeg project contributors"
+authoring_app = "FreeCAD"
+authoring_app_version = "1.1.4"
+generator = "freecad_fcstd/author_draft_objects_fixture.py"
+license = "CC0-1.0"
+sha256 = "6ffd425f911b2eac0cdfdc301a8ee8b0bdbeb03ffa8345ab0d180b16b74dd36f"
+notes = "Blank-document Draft wires, rectangle, circle, arc, polygons, B-spline, and point, each with a placement of its own, and Part extrusions of the filled rectangle and of the closed wire. The generator compares each shape with the one its properties state."
+
+[[file]]
 filename = "freecad_fcstd/fixtures/draft_clones.FCStd"
 format = "fcstd"
 dialect = "fcstd:schema-4"
@@ -2437,6 +2449,30 @@ acquisition_date = "2026-12-21"
 license = "CC0-1.0"
 sha256 = "718b3939db9458dedf9dd737d4bff8c8bb05ba76b981267a11e19b420dd28563"
 notes = "CC0 Fusion API save. Circular pattern of a cut feature, quantity 2 over 180 degrees, about the circular top edge of a boss."
+
+[[file]]
+filename = "f3d/circular_axis_face.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-21"
+license = "CC0-1.0"
+sha256 = "189e0fb4b7e39ce47b08ce471781e9be6791b757b76d222d785c08b6e3d2d14c"
+notes = "CC0 Fusion API save. Circular pattern of a cut feature, quantity 2 over 180 degrees, about the cylindrical face of a boss."
+
+[[file]]
+filename = "f3d/circular_axis_hole_wall.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-23"
+license = "CC0-1.0"
+sha256 = "c86e94c8b28250702e57cad2e3124d8f14a560f0e7a8b1a2653d685f4a58eaac"
+notes = "CC0 Fusion API save. Circular pattern of a hole, quantity 3 over 90 degrees, about the wall of a central hole, whose cylinder has a downward axis."
 
 [[file]]
 filename = "f3d/circular_axis_sketch_arc.f3d"
@@ -4701,6 +4737,30 @@ acquisition_date = "2026-12-24"
 license = "CC0-1.0"
 sha256 = "e7abb796c4e2b1d34233707042b144d20759b9a24c0ae8418cdb5f2831dbc550"
 notes = "CC0 Fusion API save. Two Sketch texts 'AB' and 'CD' in Arial, 10 mm high, left and top aligned in 40 x 14 mm frames, and a 3 mm New Body Extrude of 'CD' alone."
+
+[[file]]
+filename = "f3d/extrude_sketch_redefined.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-23"
+license = "CC0-1.0"
+sha256 = "d339550ebb4c60160aeea480ae30d95b15f2c77656cf2a9821b98a42be519408"
+notes = "CC0 Fusion API save. A radius 5 mm circle on the XY plane, extruded 10 mm as a new body, then the Sketch redefined onto a construction plane with normal -Z. The body spans z -10 to z 0, 785.398163 mm³."
+
+[[file]]
+filename = "f3d/extrude_to_moved_component.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-23"
+license = "CC0-1.0"
+sha256 = "1a94d851625408cfa8d3e94b441407a09366594d1c52552966ee013f087ad6f6"
+notes = "CC0 Fusion API save. Component A holds a 40 x 30 x 10 mm box and stands 7 mm above the root by a captured position. In component B, an Extrude of a 20 x 15 mm rectangle on XY ends at the bottom face of the box, 2100 mm³ from z 0 to z 7. A later Hole cuts the box."
 
 [[file]]
 filename = "f3d/extrude_two_sided_signs.f3d"

@@ -169,6 +169,14 @@ Built through the Fusion API in Fusion `2706.1.17` and exported without a cloud 
 | `extrude_horizontally_flipped_text.f3d` | horizontal | `9.8977..18.7381 mm` | `0..8.2674 mm` |
 | `extrude_vertically_flipped_text.f3d` | vertical | `0..8.8404 mm` | `10.4707..18.7381 mm` |
 
+### Extrude to a face of another component
+
+Built through the Fusion API in Fusion `2706.1.17`. In `extrude_to_moved_component.f3d`, component `A` holds a `40 × 30 × 10 mm` box and stands `7 mm` above the root component by a captured position. Component `B` holds a one-sided New Body Extrude of a `20 × 15 mm` rectangle on its `XY` plane that ends at the bottom face of the box. The new body spans `z = 0..7 mm` and has `2100 mm³`. A later Hole cuts the box in `A`.
+
+### Extrude of a redefined Sketch
+
+Built through the Fusion API in Fusion `2706.1.17`. In `extrude_sketch_redefined.f3d`, an Extrude makes a `10 mm` rod from a radius-`5 mm` circle on the `XY` plane. The Sketch is then redefined onto a construction plane with normal `−Z`, without a new pick of the profile. The rod spans `z = −10..0 mm` and has `785.398 mm³`.
+
 ### Tapered Cuts
 
 Built through the Fusion API in Fusion `2706.1.17` and exported without a cloud save. `Extrude1` creates a `40 × 30 × 10 mm` block from `z = 0..10 mm`. Sketch `T` contains a radius-`4 mm` circle at `(20, 15) mm`. `Extrude2` cuts that circle through all of the block with a taper angle. The API read the edges and the volume at the end of the timeline.
@@ -797,13 +805,14 @@ Built through the Fusion API in Fusion `2706.1.17`. A `40 × 40 × 5 mm` plate h
 | `circular_compute_identical.f3d` | `360°`, `Compute Identical` |
 | `circular_symmetric_optimized.f3d` | `90°` total, `Symmetric`, `Compute Optimized` |
 
-#### Circular edge axis, sketch arc axis and negative angle
+#### Circular edge axis, face axis, sketch arc axis and negative angle
 
 Built through the Fusion API in Fusion `2706.1.17` on an `80 × 80 × 5 mm` plate with a `4 mm` hole at `(20, 40) mm`, which the pattern repeats, and exported without a cloud save. Fusion read back the centre of each hole.
 
 | File | Pattern | Holes of the pattern (mm) | Volume (mm³) |
 | --- | --- | --- | ---: |
 | `circular_axis_edge.f3d` | `2` over `180°` about the top circular edge of a boss (`12 mm` diameter, `4 mm` high) at `(40, 40) mm` | `(20, 40)`, `(60, 40)` | `32263.89` |
+| `circular_axis_face.f3d` | `2` over `180°` about the cylindrical face of the same boss | `(20, 40)`, `(60, 40)` | `32263.89` |
 | `circular_axis_sketch_arc.f3d` | `2` over `180°` about a sketch arc of `10 mm` radius about `(40, 40) mm` on the top face; the plate has the same boss | `(20, 40)`, `(60, 40)` | `32263.89` |
 | `circular_negative_angle.f3d` | `3` over `−90°` about an upward construction axis through `(40, 40) mm` | `(20, 40)`, `(25.86, 54.14)`, `(40, 60)` | `31748.67` |
 
@@ -813,6 +822,7 @@ Built through the Fusion API in Fusion `2706.1.17` on a `5 mm` plate about the o
 
 | File | Axis | Holes of the pattern (mm) | Volume (mm³) |
 | --- | --- | --- | ---: |
+| `circular_axis_hole_wall.f3d` | Wall of a `10 mm` hole about the origin; the axis of its cylinder is `−Z` | `(30, 0)`, `(21.21, −21.21)`, `(0, −30)` | `31418.81` |
 | `circular_axis_sketch_circle_down.f3d` | Sketch circle about the origin; the normal of its Sketch is `−Z` | `(30, 0)`, `(21.21, −21.21)`, `(0, −30)` | `31811.50` |
 
 #### Suppressed circular instances
