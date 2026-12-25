@@ -262,25 +262,14 @@ fn synthesize(input: EncodeInput<'_>) -> Result<Synthesis, CodecError> {
         let color = display
             .color(&body.id)
             .unwrap_or(cadmpeg_ir::topology::Color::from_rgba8(204, 204, 204, 255));
-        let mut channels = [0_u32; 3];
-        for (target, source) in
-            channels
-                .iter_mut()
-                .zip([color.r.get(), color.g.get(), color.b.get()])
-        {
-            *target = u32::from(
-                cadmpeg_core::convert::truncate_f64_to_u8((source * 255.0).round()).ok_or_else(
-                    || CodecError::Malformed("color channel exceeds byte range".to_owned()),
-                )?,
+        if !color.is_rgb8() {
+            dropped(
+                &mut losses,
+                body.id.as_str(),
+                "color component precision below one byte",
             );
-            if f64::from(*target) / 255.0 != source {
-                dropped(
-                    &mut losses,
-                    body.id.as_str(),
-                    "color component precision below one byte",
-                );
-            }
         }
+        let [red, green, blue, _] = color.to_rgba8();
         let transparency = ((1.0 - color.a.get()) * 100.0).round();
         // The reader takes the percentage as a binary32 fraction.
         if f32_from_f64(transparency / 100.0) != f32_from_f64(1.0 - color.a.get()) {
@@ -290,7 +279,7 @@ fn synthesize(input: EncodeInput<'_>) -> Result<Synthesis, CodecError> {
                 "opacity precision below one percent",
             );
         }
-        let packed = (channels[0] << 24) | (channels[1] << 16) | (channels[2] << 8) | 255;
+        let packed = cadmpeg_core::bytes::assemble_u32_be([red, green, blue, 255]);
         write!(gui, "<ViewProvider name=\"{name}\"><Properties Count=\"3\"><Property name=\"ShapeColor\" type=\"App::PropertyColor\"><PropertyColor value=\"{packed}\"/></Property><Property name=\"Transparency\" type=\"App::PropertyPercent\"><Integer value=\"{}\"/></Property><Property name=\"Visibility\" type=\"App::PropertyBool\"><Bool value=\"{}\"/></Property></Properties></ViewProvider>",transparency,display.is_shown(&body.id)).map_err(|error| CodecError::Malformed(error.to_string()))?;
         bodies.insert(body.id.clone(), name);
     }

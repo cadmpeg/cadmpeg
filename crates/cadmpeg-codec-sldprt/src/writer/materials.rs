@@ -3,7 +3,6 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use cadmpeg_core::convert::truncate_f64_to_u8;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::appearance::AppearanceTarget;
 use cadmpeg_ir::codec::write::capacity::{TextCapacity, TextUnit};
@@ -266,17 +265,8 @@ fn material_payload(name: &str, color: Color) -> Result<Vec<u8>, CodecError> {
         CodecError::Malformed("SLDPRT material name exceeds 255 UTF-16 code units".into())
     })?;
     let mut out = b"moVisualProperties_c".to_vec();
-    let component = |value: f64| {
-        let component = truncate_f64_to_u8((value * 255.0).round());
-        debug_assert!(component.is_some(), "Color components lie in [0, 1]");
-        component.unwrap_or_default()
-    };
-    out.extend_from_slice(&[
-        component(color.r()),
-        component(color.g()),
-        component(color.b()),
-        0,
-    ]);
+    let [red, green, blue, _] = color.to_rgba8();
+    out.extend_from_slice(&[red, green, blue, 0]);
     out.extend_from_slice(&0u32.to_le_bytes());
     out.extend_from_slice(&0x00c0_c0c0u32.to_le_bytes());
     out.extend_from_slice(&[0xff, 0xfe, 0xff, 0x00]);

@@ -13,7 +13,7 @@ use cadmpeg_ir::design::options::NativeOption;
 use cadmpeg_ir::display::DisplayIndex;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{BodyId, OccurrenceId, ProductDefinitionId};
-use cadmpeg_ir::products::{Occurrence, Presence, ProductDefinition};
+use cadmpeg_ir::products::{Presence, ProductDefinition};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, Length};
 use cadmpeg_ir::transform::Transform;
@@ -529,11 +529,7 @@ pub(super) fn body_appearances(ir: &CadIr, bodies: &BTreeMap<BodyId, String>) ->
             continue;
         };
         let Some(color) = look.color else { continue };
-        let channels = [color.r.get(), color.g.get(), color.b.get()]
-            .map(|c| cadmpeg_core::convert::truncate_f64_to_u8((c * 255.0).round()));
-        let [Some(r), Some(g), Some(b)] = channels else {
-            continue;
-        };
+        let [r, g, b, _] = color.to_rgba8();
         let appearance = look
             .appearance
             .and_then(|appearance| appearance.name.as_deref())
@@ -551,6 +547,7 @@ mod tests {
     use super::*;
     use cadmpeg_ir::appearance::AppearanceTarget;
     use cadmpeg_ir::design::ops::shared::JointKind;
+    use cadmpeg_ir::products::Occurrence;
     use cadmpeg_ir::topology::Color;
 
     fn assembly_ir() -> CadIr {

@@ -181,6 +181,12 @@ impl Fraction {
         Self(f64::from(value) / 255.0)
     }
 
+    /// The eight-bit channel value nearest to this fraction of 255.
+    #[must_use]
+    pub fn to_byte(self) -> u8 {
+        cadmpeg_core::convert::truncate_f64_to_u8((self.0 * 255.0).round()).unwrap_or(u8::MAX)
+    }
+
     /// One minus this fraction.
     #[must_use]
     pub fn complement(self) -> Self {
