@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Configuration exchange keeps a scope's unproduced bodies.
+//! Which bodies a history leaves unproduced, and that a configuration exchange
+//! keeps them.
 
 use super::*;
 use cadmpeg_core::serde_erase::json;
@@ -57,4 +58,39 @@ fn switching_configurations_preserves_unproduced_bodies_and_their_records() {
             .bodies
             .iter()
             .all(|body| body.id != id("body", 9))));
+}
+
+#[test]
+fn a_history_that_cannot_change_a_state_leaves_its_bodies_unproduced() {
+    let body: BodyId = id("body", 1);
+    let separated = |change: &dyn Fn(&mut CadIr)| {
+        let mut document = timeline();
+        document.design.scopes[0].current[0].bodies = vec![body.clone()];
+        change(&mut document);
+        document.separate_unproduced_bodies();
+        let scope = &document.design.scopes[0];
+        let current = scope.current[0].bodies.contains(&body);
+        assert_ne!(current, scope.unproduced.contains(&body));
+        !current
+    };
+    let suppress = |document: &mut CadIr, features: &[usize]| {
+        for feature in features {
+            document.design.features[*feature].suppressed = Some(Dimension::Literal(true));
+        }
+    };
+    assert!(!separated(&|_| ()));
+    assert!(!separated(&|document| suppress(document, &[1])));
+    assert!(separated(&|document| suppress(document, &[1, 2])));
+    // The features that can make a body stand behind the rollback bar.
+    assert!(separated(&|document| {
+        let Container::Ordered { rollback, .. } = &mut document.design.containers[0] else {
+            panic!("a timeline")
+        };
+        *rollback = Some(Rollback::Before(Member::Feature(feature(2))));
+    }));
+    // A feature that the scope leaves out can have made the body.
+    assert!(!separated(&|document| {
+        suppress(document, &[1, 2]);
+        document.design.scopes[0].unstated = Some(crate::topology::Unstated::Members);
+    }));
 }

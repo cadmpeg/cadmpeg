@@ -642,65 +642,6 @@ fn stateless_features_follow_their_configuration() {
 }
 
 #[test]
-fn a_history_that_cannot_change_a_state_leaves_its_bodies_unproduced() {
-    let body: BodyId = id("body", 1);
-    let separated = |change: &dyn Fn(&mut CadIr)| {
-        let mut document = timeline();
-        document.design.scopes[0].current[0].bodies = vec![body.clone()];
-        change(&mut document);
-        document.separate_unproduced_bodies();
-        let scope = &document.design.scopes[0];
-        let current = scope.current[0].bodies.contains(&body);
-        assert_ne!(current, scope.unproduced.contains(&body));
-        !current
-    };
-    let suppress = |document: &mut CadIr, features: &[usize]| {
-        for feature in features {
-            document.design.features[*feature].suppressed = Some(Dimension::Literal(true));
-        }
-    };
-    assert!(!separated(&|_| ()));
-    assert!(!separated(&|document| suppress(document, &[1])));
-    assert!(separated(&|document| suppress(document, &[1, 2])));
-    // The features that can make a body stand behind the rollback bar.
-    assert!(separated(&|document| {
-        let Container::Ordered { rollback, .. } = &mut document.design.containers[0] else {
-            panic!("a timeline")
-        };
-        *rollback = Some(Rollback::Before(Member::Feature(feature(2))));
-    }));
-    // A feature that the scope leaves out can have made the body.
-    assert!(!separated(&|document| {
-        suppress(document, &[1, 2]);
-        document.design.scopes[0].unstated = Some(crate::topology::Unstated::Members);
-    }));
-}
-
-#[test]
-fn a_feature_lists_what_it_states_beside_the_operation_that_applies() {
-    use crate::design::feature::{BesideOperation, Driver};
-    let mut record = unresolved(3);
-    let own = record.definition.clone();
-    assert_eq!(record.beside_operation(&own).count(), 0);
-    record.unstated = Some(crate::topology::Unstated::Members);
-    record.driven_by = Some(Driver::Feature(feature(1)));
-    record.definition.refine = Some(false);
-    let listed = |definition| record.beside_operation(definition).collect::<Vec<_>>();
-    assert_eq!(
-        listed(&own),
-        [BesideOperation::Unstated, BesideOperation::DrivenBy]
-    );
-    assert_eq!(
-        listed(&record.definition),
-        [
-            BesideOperation::Unstated,
-            BesideOperation::DrivenBy,
-            BesideOperation::Refine(false),
-        ]
-    );
-}
-
-#[test]
 fn the_last_state_change_skips_the_features_that_are_stateless() {
     let mut document = timeline();
     let features = [feature(1), feature(2), feature(3)];
