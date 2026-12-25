@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Project dimension constraint relations.
 
-use crate::bytes::property_block::PropertyBlock;
 use crate::design::constraints::scalar_close;
 use crate::design::curve_offset::{
     curve_offset, line_or_arc_offset, offset_of_pairs, parallel_line_offset, CurveOffset, Round,
@@ -17,13 +16,16 @@ use crate::design::solved_relation::{
     coordinate_resolution, midpoint_relation, points_close, spatial_relation, tangent,
     MidpointCarrier,
 };
-use crate::ids::native_stream;
 use crate::layout::sketch_item_dimension_frame_angular as angular_measurement;
 use crate::layout::sketch_item_dimension_frame_linear as linear_measurement;
 use crate::layout::sketch_item_dimension_frame_radial as radial_measurement;
 use crate::layout::sketch_item_dimension_frame_text as text_frame;
-use crate::records::feature::scope_layout::sole;
-use crate::records::{
+use cadmpeg_core::decode::{DecodeContext, View};
+use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::bytes::property_block::PropertyBlock;
+use cadmpeg_f3d_native::ids::native_stream;
+use cadmpeg_f3d_native::records::feature::scope_layout::sole;
+use cadmpeg_f3d_native::records::{
     dimensions::{
         DesignDimensionAnnotationFrame, DesignDimensionLocusGroup, DesignDimensionLocusPair,
         DesignDimensionRecipeRecord,
@@ -35,8 +37,6 @@ use crate::records::{
     sketch_placement::DesignSketchPlacement,
     sketch_relations::{SketchConstraintKind, SketchRelation, SketchRelationOperand},
 };
-use cadmpeg_core::decode::{DecodeContext, View};
-use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::{
     ParameterId, SketchEntityId, SketchId, SpatialSketchEntityId, SpatialSketchId,
 };
@@ -204,7 +204,7 @@ pub(crate) fn container_only_dimension_companions<'a>(
 
 pub(crate) fn project_dimension_constraints(
     inputs: &DimensionConstraintInputs<'_>,
-    presentation_frames: &[crate::records::dimensions::DesignDimensionPresentationFrame],
+    presentation_frames: &[cadmpeg_f3d_native::records::dimensions::DesignDimensionPresentationFrame],
     spatial_sketches: &[crate::design::sketches::SpatialSketch],
     linear_tolerance: f64,
 ) -> (
@@ -262,7 +262,7 @@ impl std::fmt::Display for MeasuredMembers {
 
 fn project_read_dimension_constraints(
     inputs: &DimensionConstraintInputs<'_>,
-    presentation_frames: &[crate::records::dimensions::DesignDimensionPresentationFrame],
+    presentation_frames: &[cadmpeg_f3d_native::records::dimensions::DesignDimensionPresentationFrame],
     spatial: &HashSet<SketchId>,
     linear_tolerance: f64,
 ) -> (
@@ -707,7 +707,7 @@ fn planar_ids_of_spatial_sketches(
 
 fn project_all_dimension_constraints(
     inputs: &DimensionConstraintInputs<'_>,
-    presentation_frames: &[crate::records::dimensions::DesignDimensionPresentationFrame],
+    presentation_frames: &[cadmpeg_f3d_native::records::dimensions::DesignDimensionPresentationFrame],
     linear_tolerance: f64,
 ) -> Vec<crate::design::sketches::SketchConstraint> {
     use crate::design::sketches::SketchConstraintDefinition as Definition;
@@ -1302,7 +1302,10 @@ fn project_all_dimension_constraints(
             let definition = definition.consistent()?;
             let native_ref = group.id.clone();
             Some(dimension_constraint(
-                crate::ids::neutral_sketch_constraint_id(&group.id, group.record_index),
+                cadmpeg_f3d_native::ids::neutral_sketch_constraint_id(
+                    &group.id,
+                    group.record_index,
+                ),
                 sketch,
                 definition,
                 driving(parameter),
@@ -1348,7 +1351,8 @@ fn project_all_dimension_constraints(
         let Some(sketch) = sketch_for_geometry(scope, &indices) else {
             continue;
         };
-        let constraint_id = crate::ids::neutral_dimension_constraint_id(&parameter_id, "pair");
+        let constraint_id =
+            cadmpeg_f3d_native::ids::neutral_dimension_constraint_id(&parameter_id, "pair");
         let copied = parameter_id.clone();
         let definition = exact_definition(scope, parameter, &indices, pair.kind_mask(), copied);
         let definition = if let Some(definition) = definition {
@@ -1398,8 +1402,10 @@ fn project_all_dimension_constraints(
                 }
             }
             let sketch = sketches.get(&(scope, frame.owner_reference))?.clone();
-            let constraint_id =
-                crate::ids::neutral_dimension_constraint_id(&parameter_id, "annotation");
+            let constraint_id = cadmpeg_f3d_native::ids::neutral_dimension_constraint_id(
+                &parameter_id,
+                "annotation",
+            );
             let copied = parameter_id.clone();
             let measured = MeasuredParameter {
                 parameter,
@@ -1534,8 +1540,10 @@ fn project_all_dimension_constraints(
                 parameter_for(scope, pair.governing_companion_record_index)?;
             let indices = [pair.loci()[1].geometry_index()];
             let sketch = sketch_for_geometry(scope, &indices)?;
-            let constraint_id =
-                crate::ids::neutral_dimension_constraint_id(&parameter_id, "null-pair");
+            let constraint_id = cadmpeg_f3d_native::ids::neutral_dimension_constraint_id(
+                &parameter_id,
+                "null-pair",
+            );
             if design_dimension_unit(parameter) {
                 if let Some(entity) = projected.get(&(scope, pair.loci()[1].geometry_index())) {
                     let copied = parameter_id.clone();
@@ -1645,7 +1653,7 @@ fn project_all_dimension_constraints(
             continue;
         };
         let constraint_id =
-            crate::ids::neutral_dimension_constraint_id(&parameter_id, "recipe-group");
+            cadmpeg_f3d_native::ids::neutral_dimension_constraint_id(&parameter_id, "recipe-group");
         let Some(sketch) = sketches_by_scope.get(&(scope, owner.scope_record_index())) else {
             continue;
         };
@@ -1920,7 +1928,10 @@ fn project_all_dimension_constraints(
             let definition = definition.consistent()?;
             let native_ref = companion.id().to_owned();
             Some(dimension_constraint(
-                crate::ids::neutral_dimension_constraint_id(&parameter_id, "companion-payload"),
+                cadmpeg_f3d_native::ids::neutral_dimension_constraint_id(
+                    &parameter_id,
+                    "companion-payload",
+                ),
                 sketch,
                 definition,
                 driving(parameter),
@@ -1951,7 +1962,7 @@ pub(crate) struct FrameReading {
 }
 
 pub(crate) fn frame_readings<'a>(
-    presentation_frames: &'a [crate::records::dimensions::DesignDimensionPresentationFrame],
+    presentation_frames: &'a [cadmpeg_f3d_native::records::dimensions::DesignDimensionPresentationFrame],
     annotation_frames: &'a [DesignDimensionAnnotationFrame],
     owners: &[DesignParameterOwner],
     parameters: &HashMap<(&'a str, u32), &DesignParameter>,
@@ -2029,7 +2040,9 @@ fn text_style(bytes: &[u8], parameter: &DesignParameter) -> Option<u8> {
 }
 
 fn governing_presentation_definition<'a>(
-    frames: impl Iterator<Item = &'a crate::records::dimensions::DesignDimensionPresentationFrame>,
+    frames: impl Iterator<
+        Item = &'a cadmpeg_f3d_native::records::dimensions::DesignDimensionPresentationFrame,
+    >,
     scope: &str,
     projected: &HashMap<(&str, u32), &crate::design::sketches::SketchEntity>,
     parameter: MeasuredParameter<'_>,
@@ -2044,7 +2057,7 @@ fn governing_presentation_definition<'a>(
 
 fn presentation_dimension_definition(
     scope: &str,
-    frame: &crate::records::dimensions::DesignDimensionPresentationFrame,
+    frame: &cadmpeg_f3d_native::records::dimensions::DesignDimensionPresentationFrame,
     projected: &HashMap<(&str, u32), &crate::design::sketches::SketchEntity>,
     MeasuredParameter {
         parameter,
@@ -3308,7 +3321,10 @@ pub(crate) fn project_spatial_dimension_constraints(
             continue;
         };
         projected.push(SpatialSketchConstraint {
-            id: crate::ids::neutral_dimension_constraint_id(parameter_id, "companion-payload"),
+            id: cadmpeg_f3d_native::ids::neutral_dimension_constraint_id(
+                parameter_id,
+                "companion-payload",
+            ),
             sketch,
             definition,
             driving: parameter.driving(),
@@ -3473,7 +3489,7 @@ fn spatial_reflection_symmetry(
         return None;
     }
     if !operand_role(owner).is_some_and(|role| {
-        crate::records::sketch_relations::constraint_kinds_iter(u64::from(role))
+        cadmpeg_f3d_native::records::sketch_relations::constraint_kinds_iter(u64::from(role))
             .any(|kind| kind == SketchConstraintKind::Symmetry)
     }) {
         return None;
@@ -3802,7 +3818,8 @@ pub(super) fn null_locus_dimension_definition(
     ) {
         return Some(definition);
     }
-    if crate::records::parameters::dimension_kind_stem(source_kind) != ANGULAR_DIMENSION_KIND
+    if cadmpeg_f3d_native::records::parameters::dimension_kind_stem(source_kind)
+        != ANGULAR_DIMENSION_KIND
         || pair.loci()[0].role != 14
         || pair.loci()[1].role != 3
         || !matches!(
@@ -4985,8 +5002,10 @@ fn oriented_annotation_point_dimension(
         return None;
     }
     let payload = frame.annotation_bytes().get(..payload_points::LEN)?;
-    let first_point = crate::bytes::f64s_at::<3>(payload, payload_points::FIRST_POINT)?;
-    let second_point = crate::bytes::f64s_at::<3>(payload, payload_points::SECOND_POINT)?;
+    let first_point =
+        cadmpeg_f3d_native::bytes::f64s_at::<3>(payload, payload_points::FIRST_POINT)?;
+    let second_point =
+        cadmpeg_f3d_native::bytes::f64s_at::<3>(payload, payload_points::SECOND_POINT)?;
     if !first_point
         .iter()
         .chain(&second_point)
@@ -5345,7 +5364,7 @@ fn counted_role_relation(
 ) -> Option<crate::design::sketches::SketchConstraintDefinition> {
     counted_role_relation_at_tolerance(
         entities,
-        &crate::records::sketch_relations::constraint_kinds_from_state(owner_role).0,
+        &cadmpeg_f3d_native::records::sketch_relations::constraint_kinds_from_state(owner_role).0,
         0.0,
     )
 }
@@ -5603,8 +5622,10 @@ fn state_zero_group_relation(
     owner_role: u32,
     linear_tolerance: f64,
 ) -> Option<crate::design::sketches::SketchConstraintDefinition> {
-    let kinds =
-        crate::records::sketch_relations::constraint_kinds_from_state(u64::from(owner_role)).0;
+    let kinds = cadmpeg_f3d_native::records::sketch_relations::constraint_kinds_from_state(
+        u64::from(owner_role),
+    )
+    .0;
     counted_role_relation_at_tolerance(entities, &kinds, linear_tolerance)
         .or_else(|| exact_counted_dimension_relation_at_tolerance(entities, linear_tolerance))
 }
@@ -5699,7 +5720,9 @@ fn spatial_state_zero_group_relation(
         return None;
     }
     let (kinds, unknown) =
-        crate::records::sketch_relations::constraint_kinds_from_state(u64::from(owner_role));
+        cadmpeg_f3d_native::records::sketch_relations::constraint_kinds_from_state(u64::from(
+            owner_role,
+        ));
     if unknown != 0 {
         return None;
     }
@@ -5710,7 +5733,7 @@ fn spatial_state_zero_group_relation(
 }
 
 fn exact_counted_offset(
-    loci: &[crate::records::dimensions::DesignDimensionLocus],
+    loci: &[cadmpeg_f3d_native::records::dimensions::DesignDimensionLocus],
     entities: &HashMap<u32, &crate::design::sketches::SketchEntity>,
     secondary_ids: &HashMap<u32, u64>,
     linear_tolerance: f64,
@@ -5828,7 +5851,7 @@ pub(super) fn exact_offset_constraint(
         .0
         .iter()
         .map(|members| {
-            use crate::records::sketch_relations::SketchRelationReference::Resolved;
+            use cadmpeg_f3d_native::records::sketch_relations::SketchRelationReference::Resolved;
             let [Resolved(SketchRelationOperand::Curve {
                 record_index: source,
                 secondary_id: source_secondary_id,
@@ -6003,13 +6026,11 @@ pub(super) fn relation_kind_name(relation: &SketchRelation) -> String {
         }
     }
     let mut names = [None; 21];
-    for (slot, kind) in
-        names
-            .iter_mut()
-            .zip(crate::records::sketch_relations::constraint_kinds_iter(
-                relation.definition.state(),
-            ))
-    {
+    for (slot, kind) in names.iter_mut().zip(
+        cadmpeg_f3d_native::records::sketch_relations::constraint_kinds_iter(
+            relation.definition.state(),
+        ),
+    ) {
         *slot = Some(match kind {
             SketchConstraintKind::Coincident => "coincident",
             SketchConstraintKind::Colinear => "collinear",

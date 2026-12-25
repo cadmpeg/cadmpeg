@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The placement, owner and companion that the annotation-frame fixtures share.
 
-use crate::records::identity::DesignEntityId;
-use crate::records::parameters::{
+use cadmpeg_f3d_native::records::identity::DesignEntityId;
+use cadmpeg_f3d_native::records::parameters::{
     DesignParameterCompanion, DesignParameterOwner, DesignParameterOwnerWire,
 };
-use crate::records::references::DesignClassTag;
-use crate::records::sketch_placement::{
+use cadmpeg_f3d_native::records::references::DesignClassTag;
+use cadmpeg_f3d_native::records::sketch_placement::{
     DesignSketchFrame, DesignSketchFrameForm, DesignSketchPlacement,
 };
 
@@ -62,8 +62,8 @@ pub(super) fn annotation_frame(
     annotation_bytes: Vec<u8>,
     records: [u32; 2],
     returned: [u32; 2],
-) -> crate::records::dimensions::DesignDimensionAnnotationFrame {
-    use crate::records::dimensions::{
+) -> cadmpeg_f3d_native::records::dimensions::DesignDimensionAnnotationFrame {
+    use cadmpeg_f3d_native::records::dimensions::{
         DesignDimensionAnnotationFrame, DesignDimensionAnnotationFrameDraft,
         DesignDimensionAnnotationOperand,
     };
@@ -100,10 +100,12 @@ pub(super) fn annotation_frame(
         return_members: returned
             .into_iter()
             .zip([owner_reference_at + 15, owner_reference_at + 26])
-            .map(|(value, offset)| crate::records::identity::Located {
-                value: std::num::NonZeroU32::new(value).unwrap(),
-                offset,
-            })
+            .map(
+                |(value, offset)| cadmpeg_f3d_native::records::identity::Located {
+                    value: std::num::NonZeroU32::new(value).unwrap(),
+                    offset,
+                },
+            )
             .collect(),
         paired_class_tag: class_tag("257"),
         paired_byte_offset: paired_at,

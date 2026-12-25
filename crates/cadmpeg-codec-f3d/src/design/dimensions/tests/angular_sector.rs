@@ -16,12 +16,12 @@ use crate::design::sketches::{
     AngleSweep, SketchConstraintDefinition, SketchEntity, SketchGeometry,
 };
 use crate::record_ids::{neutral_parameter_id, neutral_sketch_id};
-use crate::records::identity::{Located, RecordedValue};
-use crate::records::parameters::{
+use crate::test_support::sketch_curve_identity;
+use cadmpeg_f3d_native::records::identity::{Located, RecordedValue};
+use cadmpeg_f3d_native::records::parameters::{
     DesignCompanionPayload, DesignParameter, DesignParameterDiscriminator, DesignParameterDraft,
     DesignParameterSource,
 };
-use crate::test_support::sketch_curve_identity;
 use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::math::Point2;
 

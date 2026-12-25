@@ -6,19 +6,19 @@ use super::face_recipe_program_kind;
 use super::recipe_structure::{face_recipe_next_boundary_in, face_recipe_nodes};
 use super::sketch_profiles::parse_sketch_profile_region_selection_frame;
 use super::tail_marker::{nested_record, NestedRecord, NESTED_AFTER_MARKER};
-use crate::bytes::lp_ascii_filtered_view;
 use crate::design::decode::dimension_frames::{
     contiguous_i32_program, decode_recipe_references, recipe_record_prefix,
 };
 use crate::design::decode::sampled_fingerprint;
 use crate::design::{design_feature_family, DesignFeatureFamily};
-use crate::history_records::fast_map::FastMap;
-use crate::ids::native_stream;
 use crate::metastream::IndexedRecordOffsets;
-use crate::records::decal::DesignRecordHeader;
-use crate::records::feature::scope::DesignParameterScope;
-use crate::records::recipes::{ConstructionRecipe, ConstructionRecipeKind};
-use crate::records::topology::face::DesignFaceOperand;
+use cadmpeg_f3d_native::bytes::lp_ascii_filtered_view;
+use cadmpeg_f3d_native::history_records::fast_map::FastMap;
+use cadmpeg_f3d_native::ids::native_stream;
+use cadmpeg_f3d_native::records::decal::DesignRecordHeader;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::recipes::{ConstructionRecipe, ConstructionRecipeKind};
+use cadmpeg_f3d_native::records::topology::face::DesignFaceOperand;
 
 // resource-cap: MAX_FACE_RECIPE_PROGRAM_BYTES = 4
 const MAX_FACE_RECIPE_PROGRAM_BYTES: usize = 256 * 1024;
@@ -312,43 +312,45 @@ pub(crate) fn parse_face_operand(
     };
     let recipe_id = recipe.id.clone();
     let id = format!("{stream}:design-face-operand#{}", header.byte_offset);
-    DesignFaceOperand::try_new(crate::records::topology::face::DesignFaceOperandDraft {
-        id,
-        scope_record_index: scope.record_index,
-        scope_reference_ordinal,
-        group: group_ownership.map(|(group_record_index, group_member_ordinal)| {
-            crate::records::topology::body_recipe::DesignOperandGroup {
-                group_record_index,
-                group_member_ordinal,
-            }
-        }),
-        record_index: header.record_index,
-        byte_offset: header.byte_offset,
-        class_tag: header.class_tag.clone(),
-        paired_byte_offset: u64::try_from(nested.paired_at).ok()?,
-        paired_class_tag: crate::design::decode::text::class_tag_from_view(paired_class_tag)
-            .ok()?,
-        recipe_record_index: nested.record_index,
-        recipe_record_byte_offset: recipe_start,
-        recipe_id,
-        recipe_prefix_offset: u64::try_from(recipe_prefix_at).ok()?,
-        recipe_prefix_bytes,
-        recipe_references,
-        recipe_kind: recipe.kind,
-        recipe_program_offset,
-        recipe_program,
-        recipe_nodes,
-        candidate_faces: Vec::new(),
-        unreferenced_candidate_faces: Vec::new(),
-        alternate_selector_candidate_faces: Vec::new(),
-        preceding_candidate_faces: Vec::new(),
-        changed_candidate_faces: Vec::new(),
-        historical_support_contexts: Vec::new(),
-        resolved_face_slots: Vec::new(),
-        resolved_active_face: None,
-        next_record_index,
-        next_byte_offset,
-    })
+    DesignFaceOperand::try_new(
+        cadmpeg_f3d_native::records::topology::face::DesignFaceOperandDraft {
+            id,
+            scope_record_index: scope.record_index,
+            scope_reference_ordinal,
+            group: group_ownership.map(|(group_record_index, group_member_ordinal)| {
+                cadmpeg_f3d_native::records::topology::body_recipe::DesignOperandGroup {
+                    group_record_index,
+                    group_member_ordinal,
+                }
+            }),
+            record_index: header.record_index,
+            byte_offset: header.byte_offset,
+            class_tag: header.class_tag.clone(),
+            paired_byte_offset: u64::try_from(nested.paired_at).ok()?,
+            paired_class_tag: crate::design::decode::text::class_tag_from_view(paired_class_tag)
+                .ok()?,
+            recipe_record_index: nested.record_index,
+            recipe_record_byte_offset: recipe_start,
+            recipe_id,
+            recipe_prefix_offset: u64::try_from(recipe_prefix_at).ok()?,
+            recipe_prefix_bytes,
+            recipe_references,
+            recipe_kind: recipe.kind,
+            recipe_program_offset,
+            recipe_program,
+            recipe_nodes,
+            candidate_faces: Vec::new(),
+            unreferenced_candidate_faces: Vec::new(),
+            alternate_selector_candidate_faces: Vec::new(),
+            preceding_candidate_faces: Vec::new(),
+            changed_candidate_faces: Vec::new(),
+            historical_support_contexts: Vec::new(),
+            resolved_face_slots: Vec::new(),
+            resolved_active_face: None,
+            next_record_index,
+            next_byte_offset,
+        },
+    )
     .and_then(|mut operand| {
         operand.recipe_search_exhaustions = exhausted;
         operand.with_registered_recipe_frame(registered_frame.and_then(|frame| frame.recipe_frame))
@@ -358,7 +360,7 @@ pub(crate) fn parse_face_operand(
 }
 
 pub(in crate::design) fn has_typed_edge_treatment_group(
-    kind: &crate::records::feature::scope::DesignFeatureKind,
+    kind: &cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind,
 ) -> bool {
     matches!(
         design_feature_family(kind),
@@ -367,7 +369,7 @@ pub(in crate::design) fn has_typed_edge_treatment_group(
 }
 
 pub(crate) fn construction_operand_group_is_retained(
-    scope: Option<&crate::records::feature::scope::DesignParameterScope>,
+    scope: Option<&cadmpeg_f3d_native::records::feature::scope::DesignParameterScope>,
     has_selection_identity: bool,
 ) -> bool {
     !scope.is_some_and(crate::design::is_localized_edge_treatment) || has_selection_identity

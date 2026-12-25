@@ -12,11 +12,13 @@ use crate::design_v11::body::tests::{
 };
 use crate::design_v11::parameters::OwnerPlace;
 use crate::loss::F3dLossCode;
-use crate::records::feature::extrude::DesignExtrudeOperation;
-use crate::records::feature::path_features::{DesignLoftConstruction, DesignLoftEndCondition};
-use crate::records::feature::scope::{DesignFeatureKind, DesignScopePayloadMut};
-use crate::records::topology::construction::DesignConstructionOperandGroup;
-use crate::records::topology::extrude_selection::DesignOperandRole;
+use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
+use cadmpeg_f3d_native::records::feature::path_features::{
+    DesignLoftConstruction, DesignLoftEndCondition,
+};
+use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignScopePayloadMut};
+use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
+use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
 
 const PROFILE: DesignOperandRole = DesignOperandRole::PROFILE;
 const POINT: DesignOperandRole = DesignOperandRole::ROLE_0X21;
@@ -267,7 +269,7 @@ fn a_direction_condition_states_the_angle_and_the_weight_of_its_own_section() {
 
 #[test]
 fn a_loft_states_closed_and_its_body_form_from_its_stored_flags() {
-    use crate::records::feature::path_features::DesignStoredFlag;
+    use cadmpeg_f3d_native::records::feature::path_features::DesignStoredFlag;
     use cadmpeg_ir::design::options::BodyForm;
     for (closed, solid, expected_closed, expected_body, inferred) in [
         (Some(1), Some(1), Some(true), Some(BodyForm::Solid), false),
@@ -335,17 +337,17 @@ fn square_to_terminal_point_resolves_in_both_section_orders() {
     use cadmpeg_ir::scalar::FiniteReal;
     use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 
-    use crate::records::feature::swept_selection::{
+    use cadmpeg_f3d_native::records::feature::swept_selection::{
         DesignGroupProfile, DesignSelectedProfile, DesignSelectedRegions,
     };
-    use crate::records::feature::work_geometry::{
+    use cadmpeg_f3d_native::records::feature::work_geometry::{
         DesignWorkPointConstruction, DesignWorkPointRule, DesignWorkPointRuleForm,
     };
-    use crate::records::sketch_geometry::{
+    use cadmpeg_f3d_native::records::sketch_geometry::{
         SketchPoint, SketchPointClosure, SketchPointCompanion, SketchPointDraft,
         SketchPointRecordForm,
     };
-    use crate::records::topology::entity_selection::{
+    use cadmpeg_f3d_native::records::topology::entity_selection::{
         DesignEntitySelectionOperand, DesignEntitySelectionOperandDraft, SelectionSerializationForm,
     };
 
@@ -505,12 +507,14 @@ fn square_to_terminal_point_resolves_in_both_section_orders() {
             identity_record_offset: 100,
             primary_identity: primary,
             primary_identity_offset: 121,
-            secondary: secondary.map(|id| crate::records::identity::DesignSecondaryIdentity {
-                identity: crate::records::identity::Located {
-                    value: id,
-                    offset: 129,
-                },
-                curve_identity: None,
+            secondary: secondary.map(|id| {
+                cadmpeg_f3d_native::records::identity::DesignSecondaryIdentity {
+                    identity: cadmpeg_f3d_native::records::identity::Located {
+                        value: id,
+                        offset: 129,
+                    },
+                    curve_identity: None,
+                }
             }),
             historical_edge_candidates: Vec::new(),
             historical_face_candidates: Vec::new(),
@@ -533,7 +537,7 @@ fn square_to_terminal_point_resolves_in_both_section_orders() {
             incident_curves: Vec::new(),
         },
         record_form: SketchPointRecordForm::version11(
-            5,
+            std::num::NonZeroU64::new(5).unwrap(),
             SketchPointClosure::Selector0State0,
             None,
             0.0,
@@ -664,7 +668,7 @@ fn square_to_terminal_point_resolves_in_both_section_orders() {
                     incident_curves: Vec::new(),
                 },
                 record_form: SketchPointRecordForm::version11(
-                    1,
+                    std::num::NonZeroU64::new(1).unwrap(),
                     SketchPointClosure::Selector0State0,
                     None,
                     0.0,
@@ -715,7 +719,7 @@ fn one_selected_region_of_a_two_region_sketch_selects_only_that_region() {
     use cadmpeg_ir::design::selection::{BoundaryUse, PickTarget, Picks, SketchRegion};
     use cadmpeg_ir::math::Point2;
 
-    use crate::records::feature::swept_selection::{
+    use cadmpeg_f3d_native::records::feature::swept_selection::{
         DesignGroupProfile, DesignSelectedProfile, DesignSelectedRegions,
     };
 

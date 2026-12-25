@@ -558,6 +558,10 @@ fn sketch_at(payload: &[u8], heads: &[usize], first: usize) -> Option<SketchReco
     }) {
         return None;
     }
+    // The words before a projected record among the curves can look like a header.
+    if matches!(points, [point] if external_record(payload, *point)) {
+        return None;
+    }
     let run = heads
         .get(end..)?
         .iter()

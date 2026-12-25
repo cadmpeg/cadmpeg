@@ -2950,17 +2950,22 @@ fn stage_trimmed_entry<'entry>(
         });
     }
     let windings = if surface_kind == BoundarySurfaceKind::Trimmed {
+        let support = winding::TrimmedSupport {
+            index: carrier_index,
+            surface_id: &surface_id,
+            geometry: &support_geometry,
+            stated: support_parameter_bounds.map_or([None, None], |bounds| {
+                [[0, 1], [2, 3]]
+                    .map(|[low, high]| bounds[low].zip(bounds[high]).map(|(low, high)| [low, high]))
+            }),
+            resolution: global.minimum_resolution_mm(),
+            fit_tolerance: face_tolerance,
+        };
         winding::trimmed_boundary_windings(
             drafts.iter().map(|(_, sequence, items, _)| {
                 (items.as_slice(), explicit_outer_sequence == Some(*sequence))
             }),
-            carrier_index,
-            &support_geometry,
-            support_parameter_bounds.map_or([None, None], |bounds| {
-                [[0, 1], [2, 3]]
-                    .map(|[low, high]| bounds[low].zip(bounds[high]).map(|(low, high)| [low, high]))
-            }),
-            global.minimum_resolution_mm(),
+            &support,
             ctx,
         )?
     } else {

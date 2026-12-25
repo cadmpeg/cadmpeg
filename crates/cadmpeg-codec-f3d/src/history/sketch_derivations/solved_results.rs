@@ -10,7 +10,7 @@ use cadmpeg_ir::units::FinitePoint2;
 
 use crate::design::sketches::{SketchFrame, SketchGeometry};
 use crate::history::topology_cache::BoundaryEdges;
-use crate::history_records::AsmHistoricalTopology;
+use cadmpeg_f3d_native::history_records::AsmHistoricalTopology;
 
 const EPS_RESULT_MATCH_MM: f64 = 1.0e-3;
 
@@ -489,7 +489,7 @@ fn cell(point: Point2, shift: [f64; 2]) -> [u64; 2] {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::history_records::{
+    use cadmpeg_f3d_native::history_records::{
         AsmHistoricalCarrierBinding, AsmHistoricalEdge, AsmHistoricalEdgeSample, AsmHistoricalPoint,
     };
     use cadmpeg_ir::scalar::Length;

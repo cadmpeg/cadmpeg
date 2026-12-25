@@ -7,10 +7,8 @@ use cadmpeg_core::decode::{bounded_len, u64_from_index, DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::ids::IdentityKey;
 
-use crate::bytes::{lp_utf16_bounded, take_reference};
 use crate::design::decode::meta::StreamTypes;
 use crate::design::{design_feature_family, DesignFeatureFamily};
-use crate::ids::native_stream;
 use crate::layout::{
     component_pattern_copy_entry as entry_layout, component_pattern_prefix as prefix_layout,
     component_pattern_prefix_flagged as flagged_layout, derived_instance_matrix as matrix_layout,
@@ -18,15 +16,17 @@ use crate::layout::{
     indexed_design_record_header as header_layout,
 };
 use crate::metastream::IndexedRecordOffsets;
-use crate::records::feature::assembly_features::{
+use cadmpeg_f3d_native::bytes::{lp_utf16_bounded, take_reference};
+use cadmpeg_f3d_native::ids::native_stream;
+use cadmpeg_f3d_native::records::feature::assembly_features::{
     DesignComponentOccurrence, DERIVED_INSTANCE_RELATION_TYPE_GUID, OCCURRENCE_PLACEMENT_TYPE_GUID,
 };
-use crate::records::feature::patterns::{
+use cadmpeg_f3d_native::records::feature::patterns::{
     DesignComponentPatternCopy, DesignComponentPatternInstance, DesignComponentPatternRun,
     COMPONENT_PATTERN_SEED_KEY,
 };
-use crate::records::feature::scope::DesignParameterScope;
-use crate::records::mesh::DesignOccurrenceKey;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::mesh::DesignOccurrenceKey;
 
 const GUID_UNITS: usize = 36;
 const GUID_LEN: usize = 4 + 2 * GUID_UNITS;

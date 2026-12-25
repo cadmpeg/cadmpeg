@@ -2,7 +2,7 @@
 //! What a dimension measures on the points and the lines of a solved sketch,
 //! in the plane or in space, and the search for those that have its value.
 
-use crate::records::feature::scope_layout::sole;
+use cadmpeg_f3d_native::records::feature::scope_layout::sole;
 use cadmpeg_ir::design::sketch_measure::{Shape, Straight};
 use cadmpeg_ir::math::Vector3;
 

@@ -1,14 +1,14 @@
-use crate::records::decal::DesignRecordHeader;
-use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
-use crate::records::identity::ReferenceRun;
-use crate::records::recipes::{ConstructionRecipe, ConstructionRecipeKind};
-use crate::records::topology::construction::DesignConstructionOperandGroup;
-use crate::records::topology::extrude_selection::DesignOperandRole;
-use crate::records::topology::face::DesignFaceOperand;
 use crate::test_support::split_face::metadata;
 use crate::test_support::{indexed_header, lp_ascii, push_marked_reference};
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_f3d_native::records::decal::DesignRecordHeader;
+use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use cadmpeg_f3d_native::records::identity::ReferenceRun;
+use cadmpeg_f3d_native::records::recipes::{ConstructionRecipe, ConstructionRecipeKind};
+use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
+use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
+use cadmpeg_f3d_native::records::topology::face::DesignFaceOperand;
 use cadmpeg_ir::report::loss::LossNote;
 
 const PRIMARY_TYPE: &str = "00000000-0000-0000-0000-000000000001";
@@ -88,11 +88,12 @@ fn decode_with_scanned_header(
     role: Option<DesignOperandRole>,
     scanned_header_offset: u64,
 ) -> (Vec<DesignFaceOperand>, Vec<LossNote>) {
-    let mut scope = DesignParameterScope::empty(
+    let mut scope = DesignParameterScope::try_empty(
         &format!("{STREAM}:design-parameter-scope#50"),
         DesignFeatureKind::SplitFace,
         50,
-    );
+    )
+    .unwrap();
     scope
         .try_edit(|draft| {
             draft.reference_members = ReferenceRun::unlocated(if role.is_some() {

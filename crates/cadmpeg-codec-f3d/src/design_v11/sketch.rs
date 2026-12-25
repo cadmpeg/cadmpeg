@@ -57,9 +57,9 @@ use crate::design::features::Feature as Stored;
 use crate::design::parameters::Parameter;
 use crate::design::sketches;
 use crate::loss::F3dLossCode;
-use crate::records::feature::scope::DesignParameterScope;
-use crate::records::sketch_geometry::{SketchDerivation, SketchPointClosure};
-use crate::records::sketch_placement::DesignSketchPlacement;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::sketch_geometry::{SketchDerivation, SketchPointClosure};
+use cadmpeg_f3d_native::records::sketch_placement::DesignSketchPlacement;
 
 mod points;
 mod relations;
@@ -163,8 +163,8 @@ pub(super) fn outside(
 
 fn prefix(native: Option<&str>) -> String {
     native
-        .and_then(crate::ids::native_stream)
-        .map_or("", crate::ids::document_prefix)
+        .and_then(cadmpeg_f3d_native::ids::native_stream)
+        .map_or("", cadmpeg_f3d_native::ids::document_prefix)
         .to_owned()
 }
 
@@ -181,7 +181,7 @@ pub(super) fn listed<'a>(
 ) -> Listed<'a> {
     let containers = scopes
         .iter()
-        .filter_map(|scope| Some((crate::ids::native_stream(&scope.id)?, scope)))
+        .filter_map(|scope| Some((cadmpeg_f3d_native::ids::native_stream(&scope.id)?, scope)))
         .flat_map(|(stream, scope)| {
             let item = (stream, u64::from(scope.record_index));
             scope
@@ -195,7 +195,7 @@ pub(super) fn listed<'a>(
         return out;
     }
     for placement in placements {
-        let item = crate::ids::native_stream(&placement.id)
+        let item = cadmpeg_f3d_native::ids::native_stream(&placement.id)
             .and_then(|stream| containers.get(&(stream, placement.entity_id.suffix())));
         if let Some(item) = item {
             out.insert(
@@ -245,7 +245,7 @@ pub(super) fn owners<'a>(
                 .or_else(|| {
                     holders.get(crate::record_ids::neutral_spatial_sketch_id(placement).as_str())
                 })?;
-            let stream = crate::ids::native_stream(&placement.id)?;
+            let stream = cadmpeg_f3d_native::ids::native_stream(&placement.id)?;
             Some(((stream, placement.entity_id.suffix()), *holder))
         })
         .collect()
@@ -334,7 +334,7 @@ fn place(
 ) -> Option<usize> {
     let scope = stored.iter().find(|stored| stored.id == owner.id)?.scope;
     let key = (
-        crate::ids::native_stream(&scope.id)?,
+        cadmpeg_f3d_native::ids::native_stream(&scope.id)?,
         u64::from(scope.record_index),
     );
     let own = tails.get(&key)?;
@@ -382,7 +382,7 @@ fn before_item(
 }
 
 fn group_id(prefix: &str) -> ContainerId {
-    let (namespace, _) = crate::ids::derived(
+    let (namespace, _) = cadmpeg_f3d_native::ids::derived(
         &format!("f3d:{prefix}"),
         cadmpeg_ir::identity_namespace!("f3d", "design", "container"),
     );
@@ -399,7 +399,7 @@ fn minted(sketch: &str, operation: &FeatureOperation) -> FeatureId {
         }
         _ => cadmpeg_ir::identity_namespace!("f3d", "design", "sketch-owner"),
     };
-    let (namespace, alone) = crate::ids::derived(sketch, namespace);
+    let (namespace, alone) = cadmpeg_f3d_native::ids::derived(sketch, namespace);
     FeatureId::compose(
         &namespace,
         cadmpeg_ir::ids::IdentityKey::from(alone.len())
@@ -547,11 +547,13 @@ impl Incidence {
     ) {
         let records = records
             .into_iter()
-            .filter_map(|(id, index)| Some(((crate::ids::native_stream(id)?, index), id)))
+            .filter_map(|(id, index)| {
+                Some(((cadmpeg_f3d_native::ids::native_stream(id)?, index), id))
+            })
             .collect::<HashMap<_, _>>();
         let mut unnamed = Vec::new();
         for derivation in derivations {
-            let Some(stream) = crate::ids::native_stream(&derivation.id) else {
+            let Some(stream) = cadmpeg_f3d_native::ids::native_stream(&derivation.id) else {
                 continue;
             };
             let mode = derivation_mode(derivation);
@@ -617,14 +619,16 @@ impl Incidence {
     ) -> Self {
         let curve_ids = curves
             .into_iter()
-            .filter_map(|(id, index)| Some(((crate::ids::native_stream(id)?, index), id)))
+            .filter_map(|(id, index)| {
+                Some(((cadmpeg_f3d_native::ids::native_stream(id)?, index), id))
+            })
             .collect::<HashMap<_, _>>();
         let mut out = Self::default();
         for (point, incident, origin) in points {
             if origin {
                 out.origins.insert(point.to_owned());
             }
-            let Some(stream) = crate::ids::native_stream(point) else {
+            let Some(stream) = cadmpeg_f3d_native::ids::native_stream(point) else {
                 continue;
             };
             let named = incident
@@ -640,8 +644,8 @@ impl Incidence {
     }
 
     pub(super) fn from_records(
-        curves: &[crate::records::sketch_geometry::SketchCurveIdentity],
-        points: &[crate::records::sketch_geometry::SketchPoint],
+        curves: &[cadmpeg_f3d_native::records::sketch_geometry::SketchCurveIdentity],
+        points: &[cadmpeg_f3d_native::records::sketch_geometry::SketchPoint],
     ) -> Self {
         let mut incidence = Self::new(
             curves

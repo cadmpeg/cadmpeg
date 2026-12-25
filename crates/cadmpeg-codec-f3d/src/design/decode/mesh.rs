@@ -7,11 +7,10 @@
 
 mod frames;
 
-use crate::bytes::lp_utf16_bounded;
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_f3d_native::bytes::lp_utf16_bounded;
 
-use crate::bytes::{lp_ascii_strict, take_reference};
 use crate::container::ContainerScan;
 #[cfg(test)]
 use crate::design::decode::meta::design_primary_frames;
@@ -21,6 +20,7 @@ use crate::design::decode::meta::{
 };
 use crate::design::decode::scopes::parameter_scope::parse_parameter_scope_with_type_guid;
 use crate::metastream::IndexedRecordOffsets;
+use cadmpeg_f3d_native::bytes::{lp_ascii_strict, take_reference};
 
 use crate::layout::indexed_design_record_header as indexed_header;
 use crate::layout::paramesh_body_wrapper as body_wrapper;
@@ -45,7 +45,9 @@ use crate::layout::paramesh_scene_state as scene_state;
 use crate::layout::paramesh_texture_filename_prefix as texture_filename;
 use crate::layout::paramesh_texture_table_prefix as texture_table;
 use crate::paramesh::{decode_mesh_container, MeshAttribute, MeshAttributeDomain, MeshContainer};
-use crate::records::mesh::{
+use cadmpeg_core::decode::{bounded_len, u64_from_index, View};
+use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::records::mesh::{
     DesignGuidText, DesignMeshBody, DesignMeshBodyWords, DesignMeshCollection,
     DesignMeshCollectionOwner, DesignMeshEntryName, DesignMeshFeature, DesignMeshFixedRecord,
     DesignMeshFlaggedCollection, DesignMeshFlaggedEntry, DesignMeshGuid, DesignMeshOperationBody,
@@ -56,8 +58,6 @@ use crate::records::mesh::{
     MESH_COLLECTION_ENTRY_NAME, MESH_GUID_BASE_TYPE_GUID, MESH_GUID_TYPE_GUID,
     MESH_GUID_TYPE_VERSION,
 };
-use cadmpeg_core::decode::{bounded_len, u64_from_index, View};
-use cadmpeg_core::CodecError;
 use cadmpeg_ir::tessellation::{
     ChannelAddressing, Tessellation, TessellationChannel, TessellationId, TessellationMesh,
     TessellationTriangleGroup,
@@ -147,23 +147,22 @@ pub(crate) struct MeshBody {
     pub(crate) unresolved_attributes: BTreeMap<MeshAttributeDomain, usize>,
 }
 
-impl MeshAffineTransform {
-    fn parse(bytes: &[u8], at: usize) -> Option<Self> {
-        Self::new(View::f64s_le_at(bytes, at)?).ok()
-    }
+fn parse_mesh_affine_transform(bytes: &[u8], at: usize) -> Option<MeshAffineTransform> {
+    MeshAffineTransform::new(View::f64s_le_at(bytes, at)?).ok()
+}
 
-    fn placement(self) -> Option<Transform> {
-        Transform::affine(
-            self.transform().affine_rows().map(|row| {
-                row.map(|centimetres| centimetres * cadmpeg_asm::nurbs::reader::LEN_TO_MM)
-            }),
-        )
-    }
+fn mesh_affine_placement(transform: MeshAffineTransform) -> Option<Transform> {
+    Transform::affine(
+        transform
+            .transform()
+            .affine_rows()
+            .map(|row| row.map(|centimetres| centimetres * cadmpeg_asm::nurbs::reader::LEN_TO_MM)),
+    )
 }
 
 fn mesh_body_transform(payload: &[u8], layout: MeshBodyLayout) -> Option<MeshAffineTransform> {
-    let first = MeshAffineTransform::parse(payload, layout.first_transform)?;
-    let second = MeshAffineTransform::parse(payload, layout.second_transform)?;
+    let first = parse_mesh_affine_transform(payload, layout.first_transform)?;
+    let second = parse_mesh_affine_transform(payload, layout.second_transform)?;
     (first == second).then_some(first)
 }
 
@@ -290,7 +289,7 @@ struct MeshCollectionOwnerRecord {
 fn mesh_body_id(entry_name: &str, body_byte_offset: u64) -> String {
     format!(
         "{}:mesh-body#{body_byte_offset}",
-        crate::ids::native_scope(entry_name)
+        cadmpeg_f3d_native::ids::native_scope(entry_name)
     )
 }
 
@@ -314,8 +313,7 @@ impl MeshBody {
             texture_ids,
             attributes,
         } = container;
-        let placement = transform
-            .placement()
+        let placement = mesh_affine_placement(transform)
             .ok_or_else(|| CodecError::malformed("the placement in millimetres is not finite"))?;
         let mut unresolved_attributes = BTreeMap::new();
         let channels = mesh_attribute_channels(
@@ -463,7 +461,7 @@ fn validate_mesh_registration(
             .design_type
             .base_type_guid
             .value()
-            .map(crate::records::mesh::DesignRelaxedGuidText::as_str)
+            .map(cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText::as_str)
             .is_some_and(|base| base.eq_ignore_ascii_case(expected_base_type_guid))
     {
         return Err(crate::design::text::malformed_design(format_args!(
@@ -502,10 +500,10 @@ fn source_offset(frame_start: usize, relative: usize) -> Option<u64> {
 fn indexed_class_tag(
     record: &[u8],
     at: usize,
-) -> Option<crate::records::references::DesignClassTag> {
+) -> Option<cadmpeg_f3d_native::records::references::DesignClassTag> {
     (View::u32_le_at(record, at) == Some(3)).then_some(())?;
     let tag = std::str::from_utf8(record.get(at.checked_add(4)?..at.checked_add(7)?)?).ok()?;
-    crate::records::references::DesignClassTag::try_from(tag.to_owned()).ok()
+    cadmpeg_f3d_native::records::references::DesignClassTag::try_from(tag.to_owned()).ok()
 }
 
 fn record_identity(
@@ -532,7 +530,7 @@ fn record_identity(
 }
 
 fn validate_design_type(
-    design_type: &crate::records::entity_header::SegmentTypeData,
+    design_type: &cadmpeg_f3d_native::records::entity_header::SegmentTypeData,
     expected_type_guid: &str,
     expected_base_type_guid: &str,
     expected_version: u32,
@@ -547,7 +545,7 @@ fn validate_design_type(
         && design_type
             .base_type_guid
             .value()
-            .map(crate::records::mesh::DesignRelaxedGuidText::as_str)
+            .map(cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText::as_str)
             .is_some_and(|base| base.eq_ignore_ascii_case(expected_base_type_guid))
 }
 
@@ -917,7 +915,7 @@ fn parse_variable_mesh_body_at(
             at = at.checked_add(1)?;
             transforms[ordinal] = Some(match marker {
                 0 => {
-                    let transform = MeshAffineTransform::parse(record, at)?;
+                    let transform = parse_mesh_affine_transform(record, at)?;
                     at = at.checked_add(16 * 8)?;
                     transform
                 }
@@ -931,8 +929,9 @@ fn parse_variable_mesh_body_at(
         let (first_guid, after_first) = lp_utf16_bounded(record, guid_at, 36..=36)?;
         cadmpeg_core::text::is_guid_hyphenated(&first_guid).then_some(())?;
         let (library, after_library) = lp_utf16_bounded(record, after_first, 36..=36)?;
-        (library.eq_ignore_ascii_case(crate::records::presentation::PHYSICAL_MATERIAL_LIBRARY_ID)
-            && View::u32_le_at(record, after_library) == Some(0))
+        (library.eq_ignore_ascii_case(
+            cadmpeg_f3d_native::records::presentation::PHYSICAL_MATERIAL_LIBRARY_ID,
+        ) && View::u32_le_at(record, after_library) == Some(0))
         .then_some(())?;
         let (_, after_preset) =
             lp_utf16_bounded(record, after_library.checked_add(4)?, 0..=record.len())?;
@@ -1431,7 +1430,7 @@ fn parse_scene_node_record(
         {
             (
                 parse_scene_bounds_payload(record, placed_scene_node::FOOTER_MASK),
-                Some(MeshAffineTransform::parse(
+                Some(parse_mesh_affine_transform(
                     record,
                     placed_scene_node::TRANSFORM,
                 )?),
@@ -1519,7 +1518,8 @@ fn parse_mesh_scope_record(
             Ok(None) => return None,
             Err(error) => return Some(Err(error)),
         };
-        (scope.kind() == crate::records::feature::scope::DesignFeatureKind::BaseMeshFeature
+        (scope.kind()
+            == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::BaseMeshFeature
             && scope.byte_offset() == u64::try_from(frame.start).ok()?)
         .then_some(())?;
         let paired_at = usize::try_from(scope.paired_byte_offset()).ok()?;
@@ -1692,7 +1692,10 @@ fn external_texture(
         .filter(|name| !name.trim().is_empty())
         .unwrap_or("unnamed texture");
     let digest = cadmpeg_ir::hash::digest::Sha256Digest::digest(stored_name.as_bytes());
-    let asset = crate::ids::neutral_asset_id(&format!("{source_entry_name}/{}", digest.as_str()));
+    let asset = cadmpeg_f3d_native::ids::neutral_asset_id(&format!(
+        "{source_entry_name}/{}",
+        digest.as_str()
+    ));
     (name.to_owned(), asset)
 }
 
@@ -1982,7 +1985,7 @@ fn mesh_state_scopes(
             }
         } else if several
             || operation.is_some()
-            || crate::records::feature::mesh_face_groups::SCOPE_TYPES
+            || cadmpeg_f3d_native::records::feature::mesh_face_groups::SCOPE_TYPES
                 .iter()
                 .any(|(listed, _, _)| type_guid.eq_ignore_ascii_case(listed))
         {
@@ -2334,7 +2337,7 @@ fn parse_mesh_design_records_with_frames<F>(
 where
     F: FnMut(&str) -> Result<Option<String>, CodecError>,
 {
-    let stream = crate::ids::native_scope(source_entry_name);
+    let stream = cadmpeg_f3d_native::ids::native_scope(source_entry_name);
     let collection_frames = typed_primary_frames_from(
         primary_frames,
         meta,
@@ -2653,7 +2656,10 @@ where
                     parse_mesh_texture_filename_record(bytes, filename_frame)?;
                 let archive_entry_name = entry_for_filename(&stored_name)?;
                 let (filename, asset) = if let Some(entry) = &archive_entry_name {
-                    (stored_name, crate::ids::neutral_asset_id(entry))
+                    (
+                        stored_name,
+                        cadmpeg_f3d_native::ids::neutral_asset_id(entry),
+                    )
                 } else {
                     let external = external_texture(source_entry_name, &stored_name);
                     external_files.push(stored_name);
@@ -2664,7 +2670,7 @@ where
                     resource_guid: flag.resource_guid.clone(),
                     flags: flag.value,
                     filename_ordinal: filename_entry.ordinal,
-                    file: crate::records::mesh::DesignMeshTextureFile::new(
+                    file: cadmpeg_f3d_native::records::mesh::DesignMeshTextureFile::new(
                         filename_record,
                         filename,
                         archive_entry_name,
@@ -3065,8 +3071,8 @@ fn resolve_mesh_bodies(
                     && body.entry.name() == entry_name
                     && body.guid.value().eq_ignore_ascii_case(fusion_uuid)
                 {
-                    let stream = crate::ids::native_stream(&feature.id)
-                        .unwrap_or(crate::ids::DEFAULT_STREAM);
+                    let stream = cadmpeg_f3d_native::ids::native_stream(&feature.id)
+                        .unwrap_or(cadmpeg_f3d_native::ids::DEFAULT_STREAM);
                     let guid = (stream, body.guid.record().record_index());
                     if *guid_record.get_or_insert(guid) != guid
                         || !body_ids.insert((stream, body.placement.record().record_index()))
@@ -3192,7 +3198,7 @@ pub(crate) fn decode_mesh_bodies(
     for body in design_records
         .iter()
         .flatten()
-        .flat_map(crate::records::mesh::DesignMeshFeature::bodies)
+        .flat_map(cadmpeg_f3d_native::records::mesh::DesignMeshFeature::bodies)
         .filter(|body| body.tessellation_id.is_none())
     {
         outcomes.push(MeshContainerOutcome::Missing {
@@ -3268,9 +3274,9 @@ mod tests {
     };
     use crate::metastream::MetaStream;
     use crate::paramesh::MeshContainer;
-    use crate::records::entity_header::SegmentTypeData;
     use crate::test_support::{lp_ascii, lp_utf16};
     use cadmpeg_core::CodecError;
+    use cadmpeg_f3d_native::records::entity_header::SegmentTypeData;
     use cadmpeg_ir::units::FinitePoint3;
     use cadmpeg_ir::units::UnitVector3;
 
@@ -3298,7 +3304,7 @@ mod tests {
         meta: &crate::metastream::MetaStream,
         source_entry_name: &str,
         entry_for_filename: &mut F,
-    ) -> Result<Vec<crate::records::mesh::DesignMeshFeature>, CodecError>
+    ) -> Result<Vec<cadmpeg_f3d_native::records::mesh::DesignMeshFeature>, CodecError>
     where
         F: FnMut(&str) -> Result<Option<String>, CodecError>,
     {
@@ -4072,7 +4078,8 @@ mod tests {
         assert_eq!(wire["bodies"][0]["body_words"]["body_word"], 0);
         assert_eq!(wire["body_count_offsets"][0], 21);
         assert_eq!(wire["body_count_offsets"][1], 62);
-        let decoded: crate::records::mesh::DesignMeshFeature = json::from_value(wire).unwrap();
+        let decoded: cadmpeg_f3d_native::records::mesh::DesignMeshFeature =
+            json::from_value(wire).unwrap();
         assert_eq!(decoded, *feature);
     }
 
@@ -4136,7 +4143,8 @@ mod tests {
         };
         let wire = json::to_value(feature).unwrap();
         assert_eq!(wire["bodies"][0]["body_name"], "Axle");
-        let decoded: crate::records::mesh::DesignMeshFeature = json::from_value(wire).unwrap();
+        let decoded: cadmpeg_f3d_native::records::mesh::DesignMeshFeature =
+            json::from_value(wire).unwrap();
         assert_eq!(
             decoded.bodies()[0]
                 .placement
@@ -4171,7 +4179,7 @@ mod tests {
         assert_eq!(body.placement.record().byte_offset(), u64_from_index(start));
         assert_eq!(
             body.placement.transform(),
-            crate::records::mesh::MeshAffineTransform::identity()
+            cadmpeg_f3d_native::records::mesh::MeshAffineTransform::identity()
         );
         assert_eq!(body.guid.opaque_run(), Some(&MESH_GUID_BYTES_21_TO_31));
         let start = u64_from_index(start);
@@ -4213,14 +4221,15 @@ mod tests {
         assert_eq!(body_wire["owner_reference_offset"], start + 534);
         assert_eq!(body_wire["guid_reference_offset"], start + 545);
         assert_eq!(body_wire["scene_node_reference_offset"], start + 557);
-        let decoded: crate::records::mesh::DesignMeshFeature =
+        let decoded: cadmpeg_f3d_native::records::mesh::DesignMeshFeature =
             json::from_value(wire.clone()).unwrap();
         assert_eq!(decoded, *feature);
         let mut plain_offsets = wire;
         plain_offsets["bodies"][0]["transform_offsets"] =
             cadmpeg_core::json!([start + 42, start + 171]);
         assert!(
-            json::from_value::<crate::records::mesh::DesignMeshFeature>(plain_offsets).is_err()
+            json::from_value::<cadmpeg_f3d_native::records::mesh::DesignMeshFeature>(plain_offsets)
+                .is_err()
         );
         assert_eq!(super::mesh_guid_byte_losses(&features).count(), 1);
     }
@@ -4264,7 +4273,8 @@ mod tests {
             wire["bodies"][0]["guid_opaque_bytes"],
             "112233445566778899aabb"
         );
-        let decoded: crate::records::mesh::DesignMeshFeature = json::from_value(wire).unwrap();
+        let decoded: cadmpeg_f3d_native::records::mesh::DesignMeshFeature =
+            json::from_value(wire).unwrap();
         assert_eq!(decoded, *feature);
 
         let losses: Vec<_> = super::mesh_guid_byte_losses(&features).collect();
@@ -4362,7 +4372,8 @@ mod tests {
         };
         let wire = json::to_value(feature).unwrap();
         assert_eq!(wire["bodies"][0]["wrapper_opaque_tail"], "090807");
-        let decoded: crate::records::mesh::DesignMeshFeature = json::from_value(wire).unwrap();
+        let decoded: cadmpeg_f3d_native::records::mesh::DesignMeshFeature =
+            json::from_value(wire).unwrap();
         assert_eq!(decoded, *feature);
         let losses: Vec<_> = super::mesh_wrapper_tail_losses(&features).collect();
         assert_eq!(losses.len(), 1);
@@ -4396,7 +4407,8 @@ mod tests {
         let parsed = parse_scene_node_record(&bytes, frame).expect("placed Scene node");
         assert_eq!(
             parsed.node.transform().expect("placed transform").value,
-            crate::records::mesh::MeshAffineTransform::new(transform).expect("affine map")
+            cadmpeg_f3d_native::records::mesh::MeshAffineTransform::new(transform)
+                .expect("affine map")
         );
         assert_eq!(
             parsed.node.transform().map(|located| located.offset),
@@ -4468,7 +4480,7 @@ mod tests {
 
     #[test]
     fn mesh_body_projection_places_identifier_and_attributes() {
-        let transform = crate::records::mesh::MeshAffineTransform::new([
+        let transform = cadmpeg_f3d_native::records::mesh::MeshAffineTransform::new([
             1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0,
         ])
         .unwrap();
@@ -4476,7 +4488,7 @@ mod tests {
             split_streams: Vec::new(),
             face_group_metadata: None,
             fusion_uuid: "AAAAAAAA-BBBB-4CCC-8DDD-EEEEEEEEEEEE".into(),
-            mesh_uuid: crate::records::mesh::DesignMeshUuid::try_from(
+            mesh_uuid: cadmpeg_f3d_native::records::mesh::DesignMeshUuid::try_from(
                 "11111111-2222-4333-8444-555555555555".to_owned(),
             )
             .unwrap(),
@@ -4493,7 +4505,7 @@ mod tests {
                 MeshBody::from_container("mesh.paramesh", 100, transform, container()).unwrap();
             assert_eq!(
                 body.tessellation.id.as_str(),
-                crate::ids::native_mesh_body_id("mesh.paramesh", 100)
+                cadmpeg_f3d_native::ids::native_mesh_body_id("mesh.paramesh", 100)
             );
             assert_eq!(body.tessellation.vertex_count(), 1);
             assert_eq!(body.tessellation.per_corner_normals().len(), 3);

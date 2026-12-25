@@ -3819,8 +3819,12 @@ fn validate_trimmed_sheet_topology<'a>(
     let mut used_coedges = std::collections::BTreeSet::new();
     let mut used_edges = std::collections::BTreeSet::new();
     let mut used_vertices = std::collections::BTreeSet::new();
+    let mut refused_faces = Vec::<Unwritten>::new();
+    // A record used twice is a fault only while both of its users stay, so
+    // the check ends there.
+    let used_twice = std::cell::Cell::new(false);
     for face in &ir.geometry.faces {
-        named(face.id.as_str(), || {
+        let checked = named(face.id.as_str(), || {
             if face.sense != Sense::Forward {
                 return Err(CodecError::NotImplemented(format!(
                     "IGES Type 144 output cannot encode reversed face sense {}; the writer reverses the sense only by exchanging the parameters of a plane or B-spline support whose parameter curves are lines or B-spline curves",
@@ -3864,6 +3868,7 @@ fn validate_trimmed_sheet_topology<'a>(
                     .into());
                 }
                 if !used_loops.insert(loop_.id.as_str().to_owned()) {
+                    used_twice.set(true);
                     return Err(CodecError::malformed(format_args!(
                         "IGES face {} uses loop {} more than once",
                         face.id, loop_.id
@@ -3914,6 +3919,7 @@ fn validate_trimmed_sheet_topology<'a>(
                                 ))
                             })?;
                     if !used_coedges.insert(coedge.id.as_str().to_owned()) {
+                        used_twice.set(true);
                         return Err(CodecError::malformed(format_args!(
                             "IGES coedge {} is used more than once",
                             coedge.id
@@ -3940,6 +3946,7 @@ fn validate_trimmed_sheet_topology<'a>(
                     }
                     let edge = coedge_edge(index, coedge)?;
                     if !used_edges.insert(edge.id.as_str().to_owned()) {
+                        used_twice.set(true);
                         return Err(CodecError::NotImplemented(format!(
                             "IGES semantic writer does not yet encode a shared or seam edge {}",
                             edge.id
@@ -3963,7 +3970,22 @@ fn validate_trimmed_sheet_topology<'a>(
                 }
             }
             Ok(())
-        })?;
+        });
+        if let Err(unwritten) = checked {
+            if degrade::ends_the_write(&unwritten.error) {
+                return Err(unwritten);
+            }
+            if !used_twice.get() || refused_faces.is_empty() {
+                refused_faces.push(unwritten);
+            }
+            if used_twice.get() {
+                break;
+            }
+        }
+    }
+    if let Some(mut unwritten) = Unwritten::together(refused_faces) {
+        unwritten.unjoined = true;
+        return Err(unwritten);
     }
     let mut admitted_edges = used_edges.clone();
     admitted_edges.extend(ignored_carriers.edges.iter().cloned());

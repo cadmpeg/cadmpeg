@@ -9,26 +9,26 @@ use crate::design::decode::operands::extrude_selections::parse_extrude_selection
 
 use crate::design::geometry::ProfileGeometryWork;
 use crate::design::profile_select::resolved_extrude_profile_selection;
-use crate::ids::neutral_sketch_curve_id;
-use crate::ids::neutral_sketch_point_id;
-use crate::records::decal::DesignRecordHeader;
+use cadmpeg_f3d_native::ids::neutral_sketch_curve_id;
+use cadmpeg_f3d_native::ids::neutral_sketch_point_id;
+use cadmpeg_f3d_native::records::decal::DesignRecordHeader;
 
-use crate::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 
-use crate::records::sketch_geometry::SketchCurveIdentity;
-use crate::records::sketch_geometry::SketchPoint;
-use crate::records::sketch_relations::SketchRelationOperand;
+use cadmpeg_f3d_native::records::sketch_geometry::SketchCurveIdentity;
+use cadmpeg_f3d_native::records::sketch_geometry::SketchPoint;
+use cadmpeg_f3d_native::records::sketch_relations::SketchRelationOperand;
 
-use crate::records::topology::construction::DesignConstructionOperandIdentity;
-use crate::records::topology::construction::DesignConstructionPersistentIdentity;
+use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandIdentity;
+use cadmpeg_f3d_native::records::topology::construction::DesignConstructionPersistentIdentity;
 
 use crate::design::sketches::Sketch;
 use crate::design::sketches::SketchEntity;
 use crate::design::sketches::SketchEntityUse;
 use crate::design::sketches::SketchGeometry;
-use crate::records::topology::sketch_profile::DesignSketchProfileOperand;
 use crate::test_support::indexed_header;
 use crate::test_support::lp_utf16;
+use cadmpeg_f3d_native::records::topology::sketch_profile::DesignSketchProfileOperand;
 use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::math::Point2;
@@ -39,11 +39,13 @@ use cadmpeg_ir::math::Vector3;
 fn extrude_selection_group_and_members_have_exact_counted_frames() {
     crate::test_support::with_decode_context(|decode_ctx| {
         let scope = DesignParameterScope::try_new(
-            crate::records::feature::scope::DesignParameterScopeDraft {
+            cadmpeg_f3d_native::records::feature::scope::DesignParameterScopeDraft {
                 id: "f3d:Design/BulkStream.dat:scope#12".into(),
                 byte_offset: 1000,
-                class_tag: crate::records::references::DesignClassTag::try_from("301".to_owned())
-                    .unwrap(),
+                class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+                    "301".to_owned(),
+                )
+                .unwrap(),
                 record_index: 12,
                 frame_length: 200,
                 kind_offset: 1100,
@@ -55,21 +57,23 @@ fn extrude_selection_group_and_members_have_exact_counted_frames() {
                 previous_history_state_id: None,
                 previous_history_state_id_offset: None,
                 reference_count_offset: 1080,
-                reference_members: crate::records::identity::ReferenceRun::from_columns(
-                    vec![100],
-                    vec![1085],
-                    "reference_members",
-                )
-                .unwrap(),
-                payload: crate::records::feature::scope::DesignFeatureKind::Extrude
+                reference_members:
+                    cadmpeg_f3d_native::records::identity::ReferenceRun::from_columns(
+                        vec![100],
+                        vec![1085],
+                        "reference_members",
+                    )
+                    .unwrap(),
+                payload: cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Extrude
                     .try_into()
                     .unwrap(),
                 unclosed_construction_operand_groups: Vec::new(),
                 deleted_members: None,
-                paired_class_tag: crate::records::references::DesignClassTag::try_from(
-                    "261".to_owned(),
-                )
-                .unwrap(),
+                paired_class_tag:
+                    cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+                        "261".to_owned(),
+                    )
+                    .unwrap(),
                 paired_byte_offset: 1200,
             }
             .with_fixture_layout(),
@@ -78,8 +82,10 @@ fn extrude_selection_group_and_members_have_exact_counted_frames() {
         let record = DesignRecordHeader {
             id: "f3d:Design/BulkStream.dat:record#100".into(),
             byte_offset: 0,
-            class_tag: crate::records::references::DesignClassTag::try_from("331".to_owned())
-                .unwrap(),
+            class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+                "331".to_owned(),
+            )
+            .unwrap(),
             record_index: 100,
         };
         let mut group_bytes = Vec::new();
@@ -128,8 +134,10 @@ fn extrude_selection_group_and_members_have_exact_counted_frames() {
         let member_record = DesignRecordHeader {
             id: "f3d:Design/BulkStream.dat:record#200".into(),
             byte_offset: 0,
-            class_tag: crate::records::references::DesignClassTag::try_from("290".to_owned())
-                .unwrap(),
+            class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+                "290".to_owned(),
+            )
+            .unwrap(),
             record_index: 200,
         };
         let mut member_bytes = Vec::new();
@@ -178,7 +186,7 @@ fn extrude_selection_group_and_members_have_exact_counted_frames() {
         assert!(long_member.tail_slot_present);
         assert_eq!(
             json::from_value::<
-                crate::records::topology::extrude_selection::DesignExtrudeSelectionMember,
+                cadmpeg_f3d_native::records::topology::extrude_selection::DesignExtrudeSelectionMember,
             >(json::to_value(&long_member).unwrap())
             .unwrap(),
             long_member
@@ -332,38 +340,38 @@ fn extrude_selection_group_and_members_have_exact_counted_frames() {
         relocated.tail_slot_offset += 74;
         relocated.next_byte_offset += 74;
         member =
-            crate::records::topology::extrude_selection::DesignExtrudeSelectionMember::try_new(
+            cadmpeg_f3d_native::records::topology::extrude_selection::DesignExtrudeSelectionMember::try_new(
                 relocated,
             )
             .unwrap();
         let identity = DesignConstructionOperandIdentity::try_new(
-        crate::records::topology::construction::DesignConstructionOperandIdentityDraft {
+        cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandIdentityDraft {
             id: "f3d:Design/BulkStream.dat:operand-identity#50".into(),
             group_record_index: 50,
-            wrappers: vec![crate::records::topology::construction::DesignIdentityWrapper {
+            wrappers: vec![cadmpeg_f3d_native::records::topology::construction::DesignIdentityWrapper {
                 record_index: 150,
                 byte_offset: 50,
-                class_tag: crate::records::references::DesignClassTag::try_from("289".to_owned())
+                class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from("289".to_owned())
                     .unwrap(),
             }],
             following_record_index: 200,
             following_byte_offset: 74,
-            following_class_tag: crate::records::references::DesignClassTag::try_from(
+            following_class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
                 "290".to_owned(),
             )
             .unwrap(),
             tracking_path: None,
             persistent_identity: Some(
                 DesignConstructionPersistentIdentity::try_new(
-                    crate::records::topology::construction::DesignConstructionPersistentIdentityDraft {
+                    cadmpeg_f3d_native::records::topology::construction::DesignConstructionPersistentIdentityDraft {
                         local_id: 586,
                         local_id_offset: 95,
-                        asset_id: crate::records::mesh::DesignRelaxedGuidText::try_from(
+                        asset_id: cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText::try_from(
                             "df9087bd-02a6-4a3f-a132-7e69990f323c".to_owned(),
                         )
                         .unwrap(),
                         asset_id_offset: 107,
-                        context_id: crate::records::mesh::DesignRelaxedGuidText::try_from(
+                        context_id: cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText::try_from(
                             "0b2382d1-caaf-4eb9-b40d-a6322a7ed829".to_owned(),
                         )
                         .unwrap(),
@@ -385,35 +393,35 @@ fn extrude_selection_group_and_members_have_exact_counted_frames() {
         );
         assert_eq!(member.operand_identity_ids, [identity.id]);
         let mut owning_scope = scope;
-        if let crate::records::feature::scope::DesignScopePayloadMut::Extrude(slot) =
+        if let cadmpeg_f3d_native::records::feature::scope::DesignScopePayloadMut::Extrude(slot) =
             owning_scope.payload_mut()
         {
             slot.get_or_insert_with(Default::default).extrude_profile = Some(
                 DesignSketchProfileOperand::try_new(
-                    crate::records::topology::sketch_profile::DesignSketchProfileOperandDraft {
+                    cadmpeg_f3d_native::records::topology::sketch_profile::DesignSketchProfileOperandDraft {
                         sketch_absent: false,
                         text_record_index: None,
                         selection_unread: false,
                         scope_reference_ordinal: 1,
                         record_index: 300,
                         byte_offset: 3000,
-                        class_tag: crate::records::references::DesignClassTag::try_from(
+                        class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
                             "308".to_owned(),
                         )
                         .unwrap(),
-                        asset_id: crate::records::mesh::DesignRelaxedGuidText::try_from(
+                        asset_id: cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText::try_from(
                             "df9087bd-02a6-4a3f-a132-7e69990f323c".to_owned(),
                         )
                         .unwrap(),
                         asset_id_offset: 3040,
-                        entity_id: crate::records::identity::DesignEntityId::try_from(
+                        entity_id: cadmpeg_f3d_native::records::identity::DesignEntityId::try_from(
                             "0_172".to_owned(),
                         )
                         .expect("valid entity identity"),
                         entity_reference_offset: 3120,
                         compact_tail_flags: None,
                         region_selection: None,
-                        paired_class_tag: crate::records::references::DesignClassTag::try_from(
+                        paired_class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
                             "259".to_owned(),
                         )
                         .unwrap(),
@@ -428,8 +436,10 @@ fn extrude_selection_group_and_members_have_exact_counted_frames() {
             record_index: 400,
             owner_reference: Some(172),
             geometry_group: None,
-            class_tag: crate::records::references::DesignClassTag::try_from("270".to_owned())
-                .unwrap(),
+            class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+                "270".to_owned(),
+            )
+            .unwrap(),
             byte_offset: 4000,
             geometry_offset: 100,
             entity_genesis: None,
@@ -489,21 +499,21 @@ fn extrude_selection_group_and_members_have_exact_counted_frames() {
         );
         assert!(test_member.resolved_geometry.is_none());
 
-        let point = SketchPoint::try_from(crate::records::sketch_geometry::SketchPointDraft {
+        let point = SketchPoint::try_from(cadmpeg_f3d_native::records::sketch_geometry::SketchPointDraft {
             id: "f3d:Design/BulkStream.dat:sketch-point#500".into(),
             record_index: 500,
             owner_reference: None,
             geometry_group: None,
-            class_tag: crate::records::references::DesignClassTag::try_from("256".to_owned())
+            class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from("256".to_owned())
                 .unwrap(),
             byte_offset: 5000,
             coordinate_offset: 141,
-            companion: crate::records::sketch_geometry::SketchPointCompanion {
+            companion: cadmpeg_f3d_native::records::sketch_geometry::SketchPointCompanion {
                 incident_curves: Vec::new(),
             },
-            record_form: crate::records::sketch_geometry::SketchPointRecordForm::version11(
-                586,
-                crate::records::sketch_geometry::SketchPointClosure::Selector0State0,
+            record_form: cadmpeg_f3d_native::records::sketch_geometry::SketchPointRecordForm::version11(
+                std::num::NonZeroU64::new(586).unwrap(),
+                cadmpeg_f3d_native::records::sketch_geometry::SketchPointClosure::Selector0State0,
                 None,
                 0.0,
             ),
@@ -529,21 +539,21 @@ fn extrude_selection_group_and_members_have_exact_counted_frames() {
         ));
 
         let owned_point =
-            SketchPoint::try_from(crate::records::sketch_geometry::SketchPointDraft {
+            SketchPoint::try_from(cadmpeg_f3d_native::records::sketch_geometry::SketchPointDraft {
                 id: "f3d:Design/BulkStream.dat:sketch-point#501".into(),
                 record_index: 501,
                 owner_reference: Some(172),
                 geometry_group: None,
-                class_tag: crate::records::references::DesignClassTag::try_from("256".to_owned())
+                class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from("256".to_owned())
                     .unwrap(),
                 byte_offset: 5100,
                 coordinate_offset: 141,
-                companion: crate::records::sketch_geometry::SketchPointCompanion {
+                companion: cadmpeg_f3d_native::records::sketch_geometry::SketchPointCompanion {
                     incident_curves: Vec::new(),
                 },
-                record_form: crate::records::sketch_geometry::SketchPointRecordForm::version11(
-                    586,
-                    crate::records::sketch_geometry::SketchPointClosure::Selector0State0,
+                record_form: cadmpeg_f3d_native::records::sketch_geometry::SketchPointRecordForm::version11(
+                    std::num::NonZeroU64::new(586).unwrap(),
+                    cadmpeg_f3d_native::records::sketch_geometry::SketchPointClosure::Selector0State0,
                     None,
                     0.0,
                 ),
@@ -611,7 +621,7 @@ fn extrude_selection_group_and_members_have_exact_counted_frames() {
         draft.record_index = 201;
 
         point_member =
-            crate::records::topology::extrude_selection::DesignExtrudeSelectionMember::try_new(
+            cadmpeg_f3d_native::records::topology::extrude_selection::DesignExtrudeSelectionMember::try_new(
                 draft,
             )
             .unwrap();

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::native::F3dNative;
 use crate::test_support::inline_mesh_fixture::f3d_with_inline_mesh;
 use crate::test_support::native_fixture::{decode_full, f3d_native};
+use cadmpeg_f3d_native::native::F3dNative;
 
 fn findings(change: impl Fn(&mut F3dNative)) -> usize {
     let result = decode_full(&f3d_with_inline_mesh(1, None));

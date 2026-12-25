@@ -170,7 +170,7 @@ fn writes_alone(
     stage: Stage,
 ) -> bool {
     let target = reduce::without_native_carrier_metadata(target);
-    let native = crate::native::F3dNative::default();
+    let native = cadmpeg_f3d_native::native::F3dNative::default();
     match stage {
         Stage::Brep => {
             let attributes = attributes::AttributeIndex::new(&target, &native);
@@ -197,7 +197,7 @@ fn writes_alone(
 
 fn encode_brep(
     target: &CadIr,
-    native: &crate::native::F3dNative,
+    native: &cadmpeg_f3d_native::native::F3dNative,
     attributes: &attributes::AttributeIndex<'_>,
 ) -> Result<Vec<u8>, CodecError> {
     validate_source_less_procedural_carriers(target)?;
@@ -526,7 +526,7 @@ fn attempt(
                 ));
             }
             placed.push(
-                crate::records::configuration::DesignConfiguration::try_new(
+                cadmpeg_f3d_native::records::configuration::DesignConfiguration::try_new(
                     name,
                     configuration.kind(),
                     payload.into_owned(),
@@ -546,7 +546,7 @@ fn attempt(
         .map_err(Failure::design)?;
         for document in &*planned.documents {
             let name = document.entry_name();
-            let bytes = crate::records::configuration::encode_configuration_payload(
+            let bytes = cadmpeg_f3d_native::records::configuration::encode_configuration_payload(
                 name,
                 document.payload(),
             )
@@ -658,7 +658,7 @@ struct Attempted {
 
 fn snapshot_stream(
     target: &CadIr,
-    native: &crate::native::F3dNative,
+    native: &cadmpeg_f3d_native::native::F3dNative,
 ) -> Result<Vec<u8>, CodecError> {
     let mut unnamed = native.clone();
     unnamed.persistent_design_links.retain(|link| {
@@ -723,9 +723,9 @@ impl EntryNameFault {
 }
 
 fn configuration_entry_names(
-    configurations: &[crate::records::configuration::DesignConfiguration],
+    configurations: &[cadmpeg_f3d_native::records::configuration::DesignConfiguration],
 ) -> Vec<(String, Option<EntryNameFault>)> {
-    use crate::records::configuration::DesignConfigurationKind;
+    use cadmpeg_f3d_native::records::configuration::DesignConfigurationKind;
     let mut taken = BTreeSet::new();
     let faults = configurations
         .iter()

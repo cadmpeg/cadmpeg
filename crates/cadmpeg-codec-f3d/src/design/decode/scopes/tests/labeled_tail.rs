@@ -4,7 +4,6 @@ use crate::design::decode::scopes::parameter_scope::parse_parameter_scope_with_t
 use crate::metastream::IndexedRecordOffsets;
 use crate::test_support::lp_utf16;
 use crate::test_support::push_reference_u64;
-use cadmpeg_core::serde_erase::json;
 const LABEL: &str = "Renamed";
 #[derive(Clone, Copy)]
 enum Slot {
@@ -78,7 +77,9 @@ fn plain_labeled_frame(tail: &PlainTail<'_>) -> (Vec<u8>, usize) {
     bytes.extend_from_slice(&12u32.to_le_bytes());
     (bytes, kind_end)
 }
-fn parse_plain(bytes: &[u8]) -> Option<crate::records::feature::scope::DesignParameterScope> {
+fn parse_plain(
+    bytes: &[u8],
+) -> Option<cadmpeg_f3d_native::records::feature::scope::DesignParameterScope> {
     crate::design::test_support::parse_scope_record(bytes, 12, "378", 0)
 }
 
@@ -119,13 +120,12 @@ fn scope_wire_refuses_stored_state_bytes_that_disagree_with_the_set_bytes() {
         ..PlainTail::default()
     });
     let scope = parse_plain(&bytes).expect("plain scope");
-    let wire = json::to_value(&scope).unwrap();
+    let wire = cadmpeg_f3d_native::native::parameter_scope_to_json_value(&scope).unwrap();
     for stored in ["000001", "000200", "020002"] {
         let mut changed = wire.clone();
         changed["tail_flags"]["wide_state"] = cadmpeg_core::json!(stored);
         assert!(
-            json::from_value::<crate::records::feature::scope::DesignParameterScope>(changed)
-                .is_err(),
+            cadmpeg_f3d_native::native::parameter_scope_from_json_value(changed).is_err(),
             "stored {stored:?}"
         );
     }
@@ -137,7 +137,7 @@ fn scope_wire_refuses_tail_flags_outside_the_tail_or_set_without_the_no_result_f
         ..PlainTail::default()
     });
     let scope = parse_plain(&bytes).expect("flagged scope");
-    let wire = json::to_value(&scope).unwrap();
+    let wire = cadmpeg_f3d_native::native::parameter_scope_to_json_value(&scope).unwrap();
     for offset in [
         scope.feature_ordinal_offset() - 1,
         scope.paired_byte_offset() - 1,
@@ -147,8 +147,7 @@ fn scope_wire_refuses_tail_flags_outside_the_tail_or_set_without_the_no_result_f
         let mut moved = wire.clone();
         moved["tail_flags"]["no_result_offset"] = offset.into();
         assert!(
-            json::from_value::<crate::records::feature::scope::DesignParameterScope>(moved)
-                .is_err(),
+            cadmpeg_f3d_native::native::parameter_scope_from_json_value(moved).is_err(),
             "offset {offset}"
         );
     }
@@ -160,15 +159,12 @@ fn scope_wire_refuses_tail_flags_outside_the_tail_or_set_without_the_no_result_f
         let mut moved = wire.clone();
         moved["tail_flags"]["state_offset"] = offset.into();
         assert!(
-            json::from_value::<crate::records::feature::scope::DesignParameterScope>(moved)
-                .is_err(),
+            cadmpeg_f3d_native::native::parameter_scope_from_json_value(moved).is_err(),
             "state offset {offset}"
         );
     }
     let mut current = wire;
     current["tail_flags"]["no_result"] = false.into();
     current["tail_flags"]["suppression"] = cadmpeg_core::json!([false, true]);
-    assert!(
-        json::from_value::<crate::records::feature::scope::DesignParameterScope>(current).is_err()
-    );
+    assert!(cadmpeg_f3d_native::native::parameter_scope_from_json_value(current).is_err());
 }

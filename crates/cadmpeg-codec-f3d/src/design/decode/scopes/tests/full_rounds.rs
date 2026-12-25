@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::super::fillet_set::fillet_set_list;
 use super::super::full_round::full_round_list;
-use crate::records::feature::full_round::DesignFullRoundList;
-use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use cadmpeg_f3d_native::records::feature::full_round::DesignFullRoundList;
+use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 
 const SCOPE: u32 = 282;
 const UNLISTED_GROUP: u32 = 290;
@@ -130,19 +130,21 @@ fn fixture(count: u32) -> Fixture {
         bytes.extend(reference(group_index(ordinal)));
     }
     bytes.extend_from_slice(&36_u32.to_le_bytes());
-    let mut scope = DesignParameterScope::empty(
+    let mut scope = DesignParameterScope::try_empty(
         "f3d:Design/BulkStream.dat:design-parameter-scope#0",
         DesignFeatureKind::Fillet,
         SCOPE,
-    );
+    )
+    .unwrap();
     scope
         .try_edit(|draft| {
-            draft.reference_members = crate::records::identity::ReferenceRun::unlocated(
-                (0..count)
-                    .map(group_index)
-                    .chain([UNLISTED_GROUP])
-                    .collect(),
-            );
+            draft.reference_members =
+                cadmpeg_f3d_native::records::identity::ReferenceRun::unlocated(
+                    (0..count)
+                        .map(group_index)
+                        .chain([UNLISTED_GROUP])
+                        .collect(),
+                );
             draft.layout_fixture_frame();
         })
         .unwrap();
@@ -321,7 +323,9 @@ fn a_listed_group_that_the_scope_does_not_reference_is_refused() {
         .scope
         .try_edit(|draft| {
             draft.reference_members =
-                crate::records::identity::ReferenceRun::unlocated(vec![UNLISTED_GROUP]);
+                cadmpeg_f3d_native::records::identity::ReferenceRun::unlocated(vec![
+                    UNLISTED_GROUP,
+                ]);
             draft.layout_fixture_frame();
         })
         .unwrap();

@@ -6,27 +6,28 @@ use super::super::{
     validate_entity_header_edits, validate_persistent_reference_edits, validate_sketch_curve_edits,
     validate_sketch_point_edits, validate_sketch_relation_edits, PatchNatives,
 };
-use crate::native::F3dNative;
-use crate::records::identity::RecordedValue;
-use crate::records::sketch_geometry::SketchCurveGeometry;
-use crate::records::sketch_relations::SketchRelationDefinition;
 use crate::test_support::native_fixture::{decode_full, f3d_native};
 use crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh;
 use crate::test_support::zip_fixture::f3d_with_smbh_and_protein;
+use cadmpeg_f3d_native::native::F3dNative;
+use cadmpeg_f3d_native::records::identity::RecordedValue;
+use cadmpeg_f3d_native::records::sketch_geometry::SketchCurveGeometry;
+use cadmpeg_f3d_native::records::sketch_relations::SketchRelationDefinition;
 
 const ESCAPED_FOLDER: &str = "Fusion Asset: 100%[Active]";
 
 fn design_native_in(folder: &str) -> F3dNative {
     let generated = crate::manifest::GENERATED_DESIGN_ASSET_FOLDER;
     let source = f3d_with_smbh_and_protein(&synthetic_geometry_smbh());
-    let native = serde_json::to_string(&f3d_native(decode_full(&source).ir()))
-        .unwrap()
-        .replace(
-            &crate::ids::native_scope(generated),
-            &crate::ids::native_scope(folder),
-        )
-        .replace(generated, folder);
-    serde_json::from_str(&native).unwrap()
+    let native =
+        cadmpeg_f3d_native::native::native_to_json_string(&f3d_native(decode_full(&source).ir()))
+            .unwrap()
+            .replace(
+                &cadmpeg_f3d_native::ids::native_scope(generated),
+                &cadmpeg_f3d_native::ids::native_scope(folder),
+            )
+            .replace(generated, folder);
+    cadmpeg_f3d_native::native::native_from_json_str(&native).unwrap()
 }
 
 #[test]

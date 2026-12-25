@@ -80,8 +80,8 @@ fn semantic_invalidity_preserves_later_fields_and_all_numeric_bits() {
 #[test]
 fn admission_checks_guid_base_module_version_identity_bounds_and_uniqueness() {
     use crate::metastream::{MetaStream, RecordIndexEntry};
-    use crate::records::entity_header::{BaseTypeGuid, SegmentTypeData};
-    use crate::records::identity::ReferenceRun;
+    use cadmpeg_f3d_native::records::entity_header::{BaseTypeGuid, SegmentTypeData};
+    use cadmpeg_f3d_native::records::identity::ReferenceRun;
     let mut bytes = scope(false);
     bytes[..4].copy_from_slice(&3u32.to_le_bytes());
     bytes[4..7].copy_from_slice(b"256");

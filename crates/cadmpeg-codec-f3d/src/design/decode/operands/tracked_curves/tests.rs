@@ -4,18 +4,18 @@ use super::{Records, Registration, TrackedCurve, CURVE, ENTRY, TABLE};
 use crate::design::profile_select::absent_curves::bind_absent_profile_curves;
 use crate::design::profiles::{PlanarProfileRef, ProfileRef};
 use crate::metastream::{MetaStream, RecordIndexEntry};
-use crate::records::entity_header::{BaseTypeGuid, SegmentTypeData};
-use crate::records::feature::scope::{
-    DesignExtrudeScope, DesignParameterScope, DesignScopePayload,
-};
-use crate::records::identity::ReferenceRun;
-use crate::records::sketch_geometry::SketchCurveIdentity;
-use crate::records::topology::sketch_profile::DesignSketchProfileOperand;
 use crate::test_support::manifest_fixture::write_synthetic_manifests;
 use crate::test_support::streams_fixture::design_metastream_with_records;
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::json;
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_f3d_native::records::entity_header::{BaseTypeGuid, SegmentTypeData};
+use cadmpeg_f3d_native::records::feature::scope::{
+    DesignExtrudeScope, DesignParameterScope, DesignScopePayload,
+};
+use cadmpeg_f3d_native::records::identity::ReferenceRun;
+use cadmpeg_f3d_native::records::sketch_geometry::SketchCurveIdentity;
+use cadmpeg_f3d_native::records::topology::sketch_profile::DesignSketchProfileOperand;
 use std::collections::BTreeSet;
 use std::io::{Cursor, Write};
 
@@ -236,7 +236,10 @@ fn held(scope: &str, primary_id: u64) -> SketchCurveIdentity {
         record_index: 1,
         owner_reference: Some(42),
         geometry_group: None,
-        class_tag: crate::records::references::DesignClassTag::try_from("450".to_owned()).unwrap(),
+        class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+            "450".to_owned(),
+        )
+        .unwrap(),
         byte_offset: 0,
         geometry_offset: 0,
         entity_genesis: None,
@@ -272,7 +275,7 @@ fn region_scope(scope: &str, curves: &[u64]) -> DesignParameterScope {
         }
     }))
     .unwrap();
-    DesignParameterScope::empty(
+    DesignParameterScope::try_empty(
         &format!("{scope}:scope#7"),
         DesignScopePayload::Extrude(Some(DesignExtrudeScope {
             extrude_profile: Some(operand),
@@ -280,18 +283,22 @@ fn region_scope(scope: &str, curves: &[u64]) -> DesignParameterScope {
         })),
         7,
     )
+    .unwrap()
 }
 
 #[test]
 fn an_extrude_with_an_absent_curve_reads_the_table_of_its_stream() {
-    let scope = crate::ids::native_scope(BULK_STREAM);
+    let scope = cadmpeg_f3d_native::ids::native_scope(BULK_STREAM);
     let scopes = [
         region_scope(&scope, &[103, 115, 109, 112]),
         region_scope(&scope, &[103, 106, 109, 112]),
     ];
     let lead = usize::try_from(scopes[0].feature_ordinal_offset()).unwrap();
     let mut curves = [103, 106, 109, 112].map(|id| held(&scope, id)).to_vec();
-    curves.push(held(&crate::ids::native_scope("Other/BulkStream.dat"), 115));
+    curves.push(held(
+        &cadmpeg_f3d_native::ids::native_scope("Other/BulkStream.dat"),
+        115,
+    ));
     let mut extrusions = scopes
         .iter()
         .map(|scope| {

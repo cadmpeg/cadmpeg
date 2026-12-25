@@ -22,13 +22,13 @@ use super::roster::sketches::SketchRecords;
 use super::roster::values::Timestamps;
 use super::roster::{self, Context, ItemRecords, RosterBody};
 use super::types;
-use crate::native::F3dNative;
-use crate::records::references::DesignClassTag;
-use crate::records::sketch_links::{
-    DesignPersistentIdText, PersistentDesignLink, PersistentSubentityTag,
-};
 use crate::writer::generate::presentation::{deterministic_guid, GeneratedDesignRegistry, TypeRow};
 use crate::writer::generate::records::ParameterRecords;
+use cadmpeg_f3d_native::native::F3dNative;
+use cadmpeg_f3d_native::records::references::DesignClassTag;
+use cadmpeg_f3d_native::records::sketch_links::{
+    DesignPersistentIdText, PersistentDesignLink, PersistentSubentityTag,
+};
 
 /// The first value of the persistent-identity counter: a `Sketch` or
 /// `WorkPlane` scope owns one identity and the `Base Feature` scope the

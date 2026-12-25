@@ -4,15 +4,15 @@
 
 use cadmpeg_core::serde_erase::json;
 
-use crate::records::feature::extrude::limit_face::DesignOccurrencePlace;
-use crate::records::feature::extrude::profile_places::DesignProfilePlaces;
-use crate::records::feature::scope::{
+use crate::validate::parameter_scopes::{extrude_profile_places_hold, operand_places_hold};
+use cadmpeg_f3d_native::records::feature::extrude::limit_face::DesignOccurrencePlace;
+use cadmpeg_f3d_native::records::feature::extrude::profile_places::DesignProfilePlaces;
+use cadmpeg_f3d_native::records::feature::scope::{
     DesignExtrudeScope, DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
 };
-use crate::records::identity::Located;
-use crate::records::sketch_placement::SketchPlacementMatrix;
-use crate::records::topology::construction::DesignConstructionOperandGroup;
-use crate::validate::parameter_scopes::{extrude_profile_places_hold, operand_places_hold};
+use cadmpeg_f3d_native::records::identity::Located;
+use cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix;
+use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
 
 /// The profile role `0x0000004100000000`.
 const PROFILE: u64 = 0x41 << 32;
@@ -34,7 +34,8 @@ fn places(group: u32, source: &[&str]) -> DesignProfilePlaces {
 
 fn hold(held: Vec<DesignProfilePlaces>, role: u64, locators: u32) -> bool {
     let mut scope =
-        DesignParameterScope::empty("f3d:test:scope#42", DesignFeatureKind::Extrude, 42);
+        DesignParameterScope::try_empty("f3d:test:scope#42", DesignFeatureKind::Extrude, 42)
+            .unwrap();
     let DesignScopePayloadMut::Extrude(payload) = scope.payload_mut() else {
         panic!("an Extrude scope");
     };
@@ -70,7 +71,7 @@ fn profile_components_name_a_profile_group_and_two_occurrence_paths() {
 #[test]
 fn operand_components_stand_on_a_scope_that_sweeps_a_profile() {
     let hold = |kind: DesignFeatureKind, role: u64| {
-        let mut scope = DesignParameterScope::empty("f3d:test:scope#42", kind, 42);
+        let mut scope = DesignParameterScope::try_empty("f3d:test:scope#42", kind, 42).unwrap();
         scope.operand_places = vec![places(43, &[])];
         operand_places_hold(&scope, &std::iter::once(&group(role, 2)))
     };
