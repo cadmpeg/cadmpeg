@@ -212,11 +212,8 @@ impl NativeAssembly {
 pub(super) struct NativeDefinition {
     id: ProductDefinitionId,
     kind: ProductDefinitionKind,
-    /// Whether this is the model of the document being decoded.
     root: bool,
     source_name: Option<String>,
-    /// The site key of the virtual component section whose bodies the
-    /// definition owns.
     bodies_site: Option<String>,
 }
 
@@ -284,15 +281,11 @@ impl NativeDefinition {
 
 #[derive(Debug, Clone)]
 pub(super) enum NativePrototype {
-    /// A definition in this document.
     Local(ProductDefinitionId),
-    /// A document the decoder does not open.
     External {
         document: String,
         object: Option<String>,
     },
-    /// A virtual component whose document this assembly document does not
-    /// hold.
     Unresolved,
 }
 

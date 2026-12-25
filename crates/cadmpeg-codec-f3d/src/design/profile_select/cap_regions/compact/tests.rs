@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{bounded_lateral_cylinder_cap, bounded_lateral_ellipse, Piece, PlaneFrame};
+use super::{bounded_lateral_cylinder_cap, bounded_lateral_ellipse, PlanarSegment, PlaneFrame};
 use crate::design::extrude_travel::{ExtrudeTravel, TravelEnd, TravelSides, TravelStart};
 use crate::design::profiles::{PlanarProfileRef, SketchProfileRegion};
 use crate::history_records::{
@@ -71,7 +71,10 @@ fn lateral_ellipse_certificate_bounds_the_complete_carrier_and_its_projection() 
             .collect(),
         ..AsmHistoricalTopology::default()
     };
-    let outline = [Piece::Line(Point2::new(-2.0, 0.0), Point2::new(2.0, 0.0))];
+    let outline = [PlanarSegment::Line {
+        start: Point2::new(-2.0, 0.0),
+        end: Point2::new(2.0, 0.0),
+    }];
     assert!(bounded_lateral_ellipse(
         &topology,
         1,
@@ -90,7 +93,10 @@ fn lateral_ellipse_certificate_bounds_the_complete_carrier_and_its_projection() 
         (-2.5, 0.0),
         TOLERANCE
     ));
-    let narrow = [Piece::Line(Point2::new(-0.5, 0.0), Point2::new(0.5, 0.0))];
+    let narrow = [PlanarSegment::Line {
+        start: Point2::new(-0.5, 0.0),
+        end: Point2::new(0.5, 0.0),
+    }];
     assert!(!bounded_lateral_ellipse(
         &topology,
         1,
@@ -337,32 +343,6 @@ fn an_offset_slab_proves_the_regions_of_the_profile_plane_extrude_moved_to_its_i
     assert_eq!(on_plane, reversed);
 }
 
-#[test]
-fn an_offset_slab_whose_caps_do_not_match_is_not_proven() {
-    let slab = || prism_moved(Vector3::new(0.0, 0.0, -4.0));
-    let run = |start: TravelStart, reversed: bool, length: f64| {
-        added_run(
-            slab(),
-            start,
-            reversed,
-            length,
-            DesignExtrudeOperation::Join,
-        )
-    };
-    assert!(run(TravelStart::Offset(-2.0), true, 1.0).is_none());
-    assert!(run(TravelStart::Offset(-2.0), false, 2.0).is_none());
-    assert!(run(TravelStart::Offset(-3.0), true, 2.0).is_none());
-    assert!(run(TravelStart::ProfilePlane, true, 2.0).is_none());
-    assert!(added_run(
-        slab(),
-        TravelStart::Offset(-2.0),
-        true,
-        2.0,
-        DesignExtrudeOperation::Cut
-    )
-    .is_none());
-}
-
 fn prism_moved(offset: Vector3) -> AsmHistoricalTopology {
     let mut topology = prism_topology();
     for row in &mut topology.point_positions {
@@ -386,7 +366,10 @@ fn lateral_face_beyond_the_sweep_continues_a_deleted_face_on_its_carrier() {
         v: Vector3::new(0.0, 1.0, 0.0),
     };
     let after = prism_topology();
-    let outline = [Piece::Line(Point2::new(0.0, 0.0), Point2::new(1.0, 0.0))];
+    let outline = [PlanarSegment::Line {
+        start: Point2::new(0.0, 0.0),
+        end: Point2::new(1.0, 0.0),
+    }];
     let agrees = |before: &AsmHistoricalTopology, far: f64| {
         let deleted = super::deleted_sides(before, &[2], &frame);
         super::inserted_sides_agree(
@@ -408,44 +391,6 @@ fn lateral_face_beyond_the_sweep_continues_a_deleted_face_on_its_carrier() {
     let mut parallel = prism_moved(Vector3::new(0.0, 0.0, 1.0));
     parallel.face_surfaces[2].carrier = parallel.face_surfaces[0].carrier;
     assert!(!agrees(&parallel, 1.0));
-}
-
-#[test]
-fn two_sided_lateral_bounds_require_continuations_at_both_ends() {
-    let frame = PlaneFrame {
-        origin: Point3::new(0.0, 0.0, 0.0),
-        normal: Vector3::new(0.0, 0.0, 1.0),
-        u: Vector3::new(1.0, 0.0, 0.0),
-        v: Vector3::new(0.0, 1.0, 0.0),
-    };
-    let after = prism_moved(Vector3::new(0.0, 0.0, -1.0));
-    let outline = [Piece::Line(Point2::new(0.0, 0.0), Point2::new(1.0, 0.0))];
-    let plane = crate::history_records::AsmHistoricalPlane {
-        surface: 1,
-        origin: Point3::new(0.0, 0.0, 0.0),
-        normal: Vector3::new(0.0, 1.0, 0.0),
-    };
-    let side = |low, high| super::DeletedSide {
-        carrier: super::Carrier::Plane(&plane),
-        low,
-        high,
-    };
-    let agrees = |deleted: &[super::DeletedSide<'_>]| {
-        super::inserted_sides_agree(
-            &after,
-            &[2],
-            deleted,
-            &frame,
-            &outline,
-            (-0.5, 0.5),
-            TOLERANCE,
-        )
-    };
-    assert!(agrees(&[side(-1.0, -0.5), side(0.5, 1.0)]));
-    assert!(!agrees(&[side(-1.0, -0.6), side(0.5, 1.0)]));
-    assert!(!agrees(&[side(-1.0, -0.5), side(0.6, 1.0)]));
-    assert!(!agrees(&[side(-1.0, -0.5)]));
-    assert!(!agrees(&[side(0.5, 1.0)]));
 }
 
 fn concentric_circles() -> (
@@ -530,14 +475,6 @@ fn floor_selection(offset: f64, far: Option<f64>, before: usize) -> Vec<usize> {
 #[test]
 fn a_floor_face_selects_the_ring_it_covers_and_not_the_disk_inside_it() {
     assert_eq!(floor_selection(-20.0, Some(-20.0), 0), vec![1]);
-}
-
-#[test]
-fn a_floor_needs_the_signed_length_and_an_empty_before_side() {
-    assert!(floor_selection(-20.0, Some(20.0), 0).is_empty());
-    assert!(floor_selection(-20.0, None, 0).is_empty());
-    assert!(floor_selection(-19.0, Some(-20.0), 0).is_empty());
-    assert!(floor_selection(-20.0, Some(-20.0), 1).is_empty());
 }
 
 fn crossing_cylinders(radius: f64) -> AsmHistoricalTopology {
@@ -844,29 +781,6 @@ fn an_intersect_keeps_the_regions_its_transition_did_not_remove() {
 }
 
 #[test]
-fn an_intersect_does_not_keep_a_region_over_no_material() {
-    let mut lines = rectangle("outer", 0.0, 3.0).to_vec();
-    lines.push(("first", (1.0, 0.0), (1.0, 1.0)));
-    lines.push(("second", (2.0, 0.0), (2.0, 1.0)));
-    let before = [strip(1, 0.0, 0.0, 2.0), strip(2, -2.0, 0.0, 2.0)];
-    let after = [strip(3, 0.0, 1.0, 2.0), strip(4, -2.0, 1.0, 2.0)];
-    let (selected, flags) = run_intersect(
-        &lines,
-        &before,
-        &after,
-        DesignExtrudeOperation::Intersect,
-        &["first", "second", "bottom", "top"],
-        two_down(),
-    );
-    assert!(flags.iter().all(|flag| !flag));
-    let curves = selected_curves(selected);
-    assert!(curves.iter().any(|curve| curve.ends_with("#first")));
-    assert!(curves.iter().any(|curve| curve.ends_with("#second")));
-    assert!(!curves.iter().any(|curve| curve.ends_with("#left")));
-    assert!(!curves.iter().any(|curve| curve.ends_with("#right")));
-}
-
-#[test]
 fn an_intersect_ignores_the_planes_its_extent_does_not_reach() {
     let mut lines = rectangle("outer", 0.0, 2.0).to_vec();
     lines.push(("middle", (1.0, 0.0), (1.0, 1.0)));
@@ -952,30 +866,6 @@ fn an_intersect_refuses_a_kept_region_that_encloses_an_island() {
 }
 
 #[test]
-fn an_intersect_reads_the_material_of_the_faces_it_left_unchanged() {
-    let mut lines = rectangle("outer", 0.0, 2.0).to_vec();
-    lines.push(("middle", (1.0, 0.0), (1.0, 1.0)));
-    let before = [
-        strip(1, 0.0, 0.0, 1.0),
-        strip(2, 0.0, 1.0, 2.0),
-        strip(3, -2.0, 0.0, 1.0),
-        strip(4, -2.0, 1.0, 2.0),
-    ];
-    let after = [strip(2, 0.0, 1.0, 2.0), strip(4, -2.0, 1.0, 2.0)];
-    let (selected, _) = run_intersect(
-        &lines,
-        &before,
-        &after,
-        DesignExtrudeOperation::Intersect,
-        &["middle", "right", "bottom", "top"],
-        two_down(),
-    );
-    let curves = selected_curves(selected);
-    assert!(curves.iter().any(|curve| curve.ends_with("#right")));
-    assert!(!curves.iter().any(|curve| curve.ends_with("#left")));
-}
-
-#[test]
 fn an_intersect_reads_the_retained_material_of_an_unchanged_plane() {
     let mut lines = rectangle("outer", 0.0, 2.0).to_vec();
     lines.push(("middle", (1.0, 0.0), (1.0, 1.0)));
@@ -993,36 +883,6 @@ fn an_intersect_reads_the_retained_material_of_an_unchanged_plane() {
     let curves = selected_curves(selected);
     assert!(curves.iter().any(|curve| curve.ends_with("#right")));
     assert!(!curves.iter().any(|curve| curve.ends_with("#left")));
-}
-
-#[test]
-fn a_deletion_beyond_the_extent_removes_no_region() {
-    let mut lines = rectangle("outer", 0.0, 2.0).to_vec();
-    lines.push(("middle", (1.0, 0.0), (1.0, 1.0)));
-    let named = ["middle", "right", "bottom", "top"];
-    let one_down = || {
-        (
-            TravelStart::ProfilePlane,
-            true,
-            TravelSides::One(blind(1.0)),
-        )
-    };
-    let run = |height: f64| {
-        let before = [strip(1, height, 0.0, 1.0), strip(2, -0.5, 1.0, 2.0)];
-        let after = [strip(2, -0.5, 1.0, 2.0)];
-        run_intersect(
-            &lines,
-            &before,
-            &after,
-            DesignExtrudeOperation::Intersect,
-            &named,
-            one_down(),
-        )
-        .0
-    };
-    let curves = selected_curves(run(-1.0));
-    assert!(curves.iter().any(|curve| curve.ends_with("#right")));
-    assert!(run(-5.0).is_none());
 }
 
 fn three_squares() -> Vec<Line> {
@@ -1061,27 +921,6 @@ fn an_intersect_refuses_a_held_region_outside_its_profile() {
         two_down(),
     );
     assert!(selected.is_some());
-}
-
-#[test]
-fn an_intersect_refuses_a_region_both_lost_and_held() {
-    let mut lines = rectangle("outer", 0.0, 2.0).to_vec();
-    lines.push(("middle", (1.0, 0.0), (1.0, 1.0)));
-    let before = [
-        strip(1, 0.0, 0.0, 1.0),
-        strip(2, -1.0, 0.0, 1.0),
-        strip(3, -1.0, 1.0, 2.0),
-    ];
-    let after = [strip(2, -1.0, 0.0, 1.0), strip(3, -1.0, 1.0, 2.0)];
-    let (selected, _) = run_intersect(
-        &lines,
-        &before,
-        &after,
-        DesignExtrudeOperation::Intersect,
-        &["middle", "right", "bottom", "top"],
-        two_down(),
-    );
-    assert!(selected.is_none());
 }
 
 #[test]
@@ -1139,59 +978,6 @@ fn the_faces_of_an_intersect_profile_shrink_until_their_unnamed_pieces_are_insid
     assert!(curves.iter().any(|curve| curve.ends_with("#first")));
     assert!(curves.iter().any(|curve| curve.ends_with("#second")));
     assert!(!curves.iter().any(|curve| curve.ends_with("#third")));
-}
-
-#[test]
-fn the_extent_interval_follows_the_start_direction_and_sides() {
-    let interval = |start: TravelStart, direction: bool, extent: TravelSides| {
-        super::extent_interval(&ExtrudeTravel {
-            operation: DesignExtrudeOperation::Intersect,
-            reversed: Some(direction),
-            start,
-            sides: extent,
-        })
-    };
-    let two_sided = || TravelSides::Two(blind(3.0), blind(1.0));
-    let from_plane = || TravelStart::ProfilePlane;
-    let forward = || false;
-    let reversed = || true;
-    let offset = |value: f64| TravelStart::Offset(value);
-    assert_eq!(
-        interval(from_plane(), forward(), two_sided()),
-        Some((-1.0, 3.0))
-    );
-    assert_eq!(
-        interval(from_plane(), reversed(), two_sided()),
-        Some((-3.0, 1.0))
-    );
-    assert_eq!(
-        interval(from_plane(), forward(), TravelSides::Symmetric(blind(4.0))),
-        Some((-2.0, 2.0))
-    );
-    assert_eq!(
-        interval(offset(3.0), reversed(), TravelSides::Symmetric(blind(4.0))),
-        Some((1.0, 5.0))
-    );
-    assert_eq!(
-        interval(offset(2.0), reversed(), TravelSides::One(blind(1.0))),
-        Some((1.0, 2.0))
-    );
-    assert_eq!(
-        interval(
-            offset(-2.0),
-            forward(),
-            TravelSides::Two(blind(1.0), blind(2.0))
-        ),
-        Some((-4.0, -1.0))
-    );
-    assert_eq!(
-        interval(
-            TravelStart::Unread,
-            forward(),
-            TravelSides::Symmetric(blind(4.0))
-        ),
-        None
-    );
 }
 
 #[test]

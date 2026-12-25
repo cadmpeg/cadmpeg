@@ -284,7 +284,6 @@ struct Lowering<'a> {
     graph: ProductGraph<'a>,
     definition_index: HashMap<ProductDefinitionId, usize>,
     occurrence_index: HashMap<OccurrenceId, usize>,
-    /// For each graph occurrence, the document occurrence it copies.
     origins: Vec<OccurrenceId>,
 }
 

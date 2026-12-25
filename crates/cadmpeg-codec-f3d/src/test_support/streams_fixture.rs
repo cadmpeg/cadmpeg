@@ -26,8 +26,6 @@ pub(crate) fn design_metastream_with_records(
     )
 }
 
-/// Build one Design `MetaStream` segment holding `types`, as
-/// `design_metastream`, whose header stores the serializer magic `magic`.
 pub(crate) fn design_metastream_with_magic(
     types: &[(&str, &str, u32, &str, &[u64])],
     magic: u32,

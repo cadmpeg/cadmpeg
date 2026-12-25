@@ -587,6 +587,7 @@ mod tests {
     use crate::test_support::container::{
         anchored_cache_cell, make_block, make_cache_cell, outer_header,
     };
+    use cadmpeg_test_support::bytes::push_fields;
 
     fn scan(source: &[u8]) -> Result<super::super::ContainerScan<'_>, CodecError> {
         super::super::scan(
@@ -640,9 +641,7 @@ mod tests {
             for value in [1890u32, 472, 945] {
                 source.extend(value.to_le_bytes());
             }
-            source.extend(1u16.to_le_bytes());
-            source.extend(0u16.to_le_bytes());
-            source.extend([0u8; 10]);
+            push_fields(&mut source, "u16:1 u16:0 00*10");
             source.extend(
                 u32::try_from(locals.last().unwrap().0 - outer_hdr::LEN)
                     .unwrap()
@@ -654,10 +653,7 @@ mod tests {
             source.truncate(source.len() - 2);
         }
         let root = source.len();
-        source.extend([0x71, 0x72, 0x73, 0x74]);
-        source.extend([0u8; 4]);
-        source.extend(2u16.to_le_bytes());
-        source.extend(2u16.to_le_bytes());
+        push_fields(&mut source, "71 72 73 74 00*4 u16:2 u16:2");
         source.extend(u32::try_from(root - central_start).unwrap().to_le_bytes());
         source.extend(
             u32::try_from(central_start - outer_hdr::LEN)
@@ -668,12 +664,7 @@ mod tests {
         if with_grid {
             let base = source.len();
             source.extend([fill; 5]);
-            source.extend([0u8; 4]);
-            source.extend(2u16.to_le_bytes());
-            source.extend(2u16.to_le_bytes());
-            source.extend(105u32.to_le_bytes());
-            source.extend(1050u32.to_le_bytes());
-            source.extend(0u16.to_le_bytes());
+            push_fields(&mut source, "00*4 u16:2 u16:2 u32:105 u32:1050 u16:0");
             source.resize(base + 42, fill);
         }
         (source, root)

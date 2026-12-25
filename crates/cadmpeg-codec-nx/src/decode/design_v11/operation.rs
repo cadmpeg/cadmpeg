@@ -55,9 +55,7 @@ mod hole;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Operands {
     Read,
-    /// An input is a selection or a construction that states itself unread.
     InputUnread,
-    /// The operation holds operands that the design operation leaves out.
     PartlyRead,
 }
 

@@ -21,11 +21,8 @@ pub(crate) struct Patch<'a> {
 }
 
 pub(crate) enum Bounds<'a> {
-    /// Closed sketch boundaries.
     Sketch(Vec<&'a DesignConstructionOperandGroup>),
-    /// The segments of one closed path, in boundary order.
     Segments(Vec<Segment<'a>>),
-    /// One closed path that the patch meets in position only.
     Path(&'a DesignConstructionOperandGroup),
 }
 
@@ -118,7 +115,6 @@ pub(crate) fn read<'a>(
 }
 
 enum SinglePath<'a> {
-    /// The scope does not have the length of the form.
     Absent,
     Malformed,
     Path(&'a DesignConstructionOperandGroup),

@@ -37,13 +37,9 @@ fn listings(definitions: &[ProductDefinition]) -> HashMap<&BodyId, &ProductDefin
 
 struct Layer<'a> {
     delta: &'a StateDelta,
-    /// The layer of the state it is based on.
     base: Option<usize>,
-    /// The position of the current state it is based on.
     current: Option<&'a Position>,
-    /// The bodies whose records it holds.
     records: HashSet<&'a str>,
-    /// The bodies it takes out of its base.
     removed: HashSet<&'a str>,
 }
 
@@ -89,8 +85,6 @@ impl<'a> Layer<'a> {
 enum Held<'a> {
     No,
     Yes,
-    /// As the current state at the position in the scope of the evaluation
-    /// whose chain starts from it.
     Current(&'a Position),
 }
 
@@ -107,8 +101,6 @@ const UNHELD: Holding<'static> = Holding {
 
 struct Layers<'a> {
     layers: Vec<Layer<'a>>,
-    /// A chain that is a cycle comes twice, so that each state of it reads the
-    /// entries of all the others.
     order: Vec<usize>,
 }
 

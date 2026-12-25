@@ -42,10 +42,8 @@ pub(super) fn is_sketch_carrier(name: &str) -> bool {
 pub(super) enum ReadProfile {
     Sketch(SketchId),
     Feature(FeatureId),
-    /// The link property, where the target is not a sketch or a feature.
     Native(String),
     Unresolved(String),
-    /// Sub-elements of `whole` that `selection` names.
     Elements {
         whole: Box<ReadProfile>,
         selection: ReadSelection,
@@ -124,20 +122,14 @@ pub(super) struct ReadLink {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum ReadLinePick {
-    /// The link is no axis link, or selects no line.
     None,
     Read {
-        /// The sketch line. `None` is an edge that is no single sketch line.
         entity: Option<SketchEntityId>,
-        /// The axis points from the stored end of the line to its start.
         opposite: bool,
     },
-    /// A circle edge, whose axis is the line.
     Circle {
-        /// The axis points against the stored normal of the circle.
         opposite: bool,
     },
-    /// The sub-element can name no line that the owner can use.
     Unread,
 }
 
@@ -187,22 +179,15 @@ impl ReadPath {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum ReadEdges {
-    /// `UseAllEdges`: every edge of the object `Base` links.
     All(Option<ReadSelection>),
     Named {
-        /// The `Base` property.
         base: ReadSelection,
-        /// The `Edges` property of a Part treatment and the edge numbers it
-        /// stores. Other treatments name their edges in `base`.
         numbers: Option<(String, Vec<i32>)>,
-        /// Empty where an edge is no edge of the current model.
         resolved: Vec<EdgeId>,
     },
 }
 
 impl ReadEdges {
-    /// The edges whose place in stored order `keep` holds for. `None` where
-    /// the file does not name each edge.
     pub(super) fn filtered(&self, keep: impl Fn(usize) -> bool) -> Option<Self> {
         let Self::Named {
             base,
@@ -238,7 +223,6 @@ impl ReadEdges {
     }
 }
 
-/// A selection of a record whose members the current model can hold.
 pub(super) enum Resolvable<'a> {
     Faces(&'a mut ReadFaces),
     Path(&'a mut ReadPath),
@@ -392,9 +376,7 @@ impl Links<'_> {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum ReadMultiFace {
-    /// A Part object has no such property.
     None,
-    /// The file does not store it.
     Absent,
     Stored(bool),
 }

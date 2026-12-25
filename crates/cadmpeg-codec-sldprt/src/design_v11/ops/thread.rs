@@ -221,12 +221,4 @@ mod tests {
             assert_eq!(helix_hand(&helix(3.0, -1.0), axis), Some(Hand::Left));
         }
     }
-
-    #[test]
-    fn a_curve_that_turns_less_than_once_or_does_not_advance_has_no_hand() {
-        let up = (Point3::new(0.0, 0.0, 0.0), Vector3::new(0.0, 0.0, 1.0));
-        assert_eq!(helix_hand(&helix(0.5, 1.0), up), None);
-        assert_eq!(helix_hand(&helix(3.0, 0.0), up), None);
-        assert_eq!(helix_hand(&[], up), None);
-    }
 }

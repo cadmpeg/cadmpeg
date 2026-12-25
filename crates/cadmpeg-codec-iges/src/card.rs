@@ -408,9 +408,7 @@ pub(crate) struct CountedString {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum CountedStringFault {
-    /// The count is not an offset in memory.
     Count,
-    /// The input ends before the counted bytes.
     Truncated,
 }
 

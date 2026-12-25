@@ -21,30 +21,19 @@ pub(super) type Visit<'v> = dyn FnMut(&str, &[Step], &[String]) + 'v;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Edge {
-    /// An object member.
     Property(String),
-    /// Every element of an array.
     Item,
-    /// One positional element of an array.
     Prefix(usize),
-    /// A map value, under the pattern or `additionalProperties` schema.
     Entry(Option<String>),
-    /// One branch of `anyOf` or `oneOf`.
     Branch(&'static str, usize),
-    /// The definition a `$ref` names.
     Ref(String),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Shape {
-    /// The object states its key set: every other key is undeclared.
     Struct,
-    /// The keys are data, under `patternProperties` or an
-    /// `additionalProperties` schema.
     Map,
-    /// `additionalProperties: true`: the object admits every key.
     Open,
-    /// The value is not an object.
     Other,
 }
 

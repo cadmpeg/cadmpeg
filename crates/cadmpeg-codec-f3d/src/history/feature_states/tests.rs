@@ -26,8 +26,6 @@ fn states(id: &str, state_ids: &[i64]) -> AsmHistory {
     history(id.into(), 0, None, false, states.collect())
 }
 
-/// Two histories that both hold the state 4, and the scopes 100 to 104 at the
-/// positions 1 to 5. The scopes 100 and 103 are bound.
 #[test]
 fn a_feature_leaves_a_state_of_its_bound_history_or_of_the_one_holder() {
     let histories = [states("first", &[4, 5]), states("second", &[4, 6])];
@@ -57,7 +55,6 @@ fn a_feature_leaves_a_state_of_its_bound_history_or_of_the_one_holder() {
             (1, Some(1), LeftState::Known((1, 0))),
             (2, None, LeftState::Known((1, 1))),
             (3, None, LeftState::Open(vec![0, 1])),
-            // The bound history does not hold the state 6.
             (4, Some(0), LeftState::Open(vec![0])),
         ]
     );

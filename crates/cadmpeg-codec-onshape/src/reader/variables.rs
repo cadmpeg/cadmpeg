@@ -31,7 +31,6 @@ pub(super) struct ReferenceError {
 }
 
 struct TableEntry {
-    /// The position of the row in the table.
     row: usize,
     name: String,
     dimension: Dimension,
@@ -48,11 +47,8 @@ struct ParsedTable {
     unread: Vec<UnreadRow>,
 }
 
-/// A table row that states no variable the reader admits.
 struct UnreadRow {
-    /// The position of the row in the table.
     row: usize,
-    /// The name the row states.
     name: Option<String>,
     reason: String,
 }
@@ -384,14 +380,12 @@ struct ReferenceSpec {
 }
 
 impl ReferenceSpec {
-    /// Whether the reference takes the variable `name` of its table.
     fn selects(&self, name: &str) -> bool {
         self.variable_names
             .as_ref()
             .is_none_or(|names| names.iter().any(|selected| selected == name))
     }
 
-    /// The name that the variable `name` of the table has in this studio.
     fn bound(&self, name: &str) -> String {
         match &self.namespace {
             Some(namespace) => format!("{namespace}.{name}"),
@@ -646,8 +640,6 @@ fn find_table<'a>(
     })
 }
 
-/// The rows of a captured variable table. A row that does not read costs only
-/// itself.
 fn parse_table(response: &Value) -> Result<ParsedTable, String> {
     let rows_list: Vec<&Value> = if let Some(items) = response.as_array() {
         let mut out = Vec::new();

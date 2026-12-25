@@ -15,21 +15,13 @@ use crate::math::{Point3, Vector3};
 use crate::scalar::FiniteReal;
 use crate::CadIr;
 
-/// Profile parameter of the hand-derived values.
 const U: f64 = 5.0;
-/// Path angle of the hand-derived values.
 const T: f64 = std::f64::consts::FRAC_PI_2;
-/// Path interval of every fixture.
 const PATH: [f64; 2] = [0.0, 4.0 * std::f64::consts::PI];
-/// Agreement of an evaluation with its hand-derived value.
 const EPS_EXACT: f64 = 1.0e-12;
-/// Step of the central differences.
 const STEP: f64 = 1.0e-5;
-/// Agreement of a partial with its central difference.
 const EPS_DIFFERENCE: f64 = 1.0e-7;
 
-/// A helix surface about `(1, -2, 3)` with radius 2, pitch 3 and axis `+z`.
-/// `handedness` is `1` for a right-handed path and `-1` for a left-handed one.
 fn construction(
     handedness: f64,
     apex_factor: f64,
@@ -50,15 +42,12 @@ fn construction(
     HelixSurfaceConstruction::try_new([0.0, 8.0], PATH, path, profile).expect("admitted surface")
 }
 
-/// A line profile whose displacement `x ρ + y τ + z n` is a unit vector at
-/// radius 2.
 fn line() -> HelixSurfaceProfile {
     HelixSurfaceProfile::Line(
         HelixLineProfile::try_new(Vector3::new(0.18, 0.24, 0.8)).expect("admitted line"),
     )
 }
 
-/// A document with the helix surface and its offset by `0.5`.
 fn model(
     construction: HelixSurfaceConstruction,
     cache: Option<crate::geometry::SolvedSurfaceGeometry>,
@@ -110,7 +99,6 @@ fn point(index: &ModelIndex<'_>, surface: &SurfaceId, u: f64, v: f64) -> Point3 
         .get()
 }
 
-/// The stored partials and the central differences of the points agree.
 fn assert_partials_match_differences(index: &ModelIndex<'_>, surface: &SurfaceId, u: f64, v: f64) {
     let partials =
         model_surface_partials_by_id(EvaluationAdmission::Standard, index, surface, u, v)
@@ -141,7 +129,6 @@ fn assert_vector(actual: Vector3, expected: Vector3, tolerance: f64) {
 #[test]
 fn linear_helix_surface_has_its_point_and_partials() {
     let turn = 3.0 / std::f64::consts::TAU;
-    // handedness, apex factor, point, du, dv
     for (handedness, apex_factor, expected, du, dv) in [
         (
             1.0,
@@ -157,7 +144,6 @@ fn linear_helix_surface_has_its_point_and_partials() {
             Vector3::new(-0.48, -0.36, 0.8),
             Vector3::new(-3.8, 2.4, turn),
         ),
-        // The apex factor scales the path radius and leaves the profile.
         (
             1.0,
             0.4,
@@ -175,8 +161,6 @@ fn linear_helix_surface_has_its_point_and_partials() {
         assert_vector(partials.du.get(), du, EPS_EXACT);
         assert_vector(partials.dv.get(), dv, EPS_EXACT);
 
-        // The offset follows the normal of du x dv, and its partials read the
-        // second partials of the helix surface.
         let normal = du.cross(dv).unit().expect("regular point");
         let displaced = expected + normal.scale(0.5);
         assert!(point(&index, &offset, U, T).distance(displaced) <= EPS_EXACT);

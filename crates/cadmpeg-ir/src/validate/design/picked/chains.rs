@@ -36,21 +36,15 @@ use super::{all_entities, entities, picks, planar, Entity, InState, Probe};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Shape {
-    /// One chain with two ends.
     Open,
-    /// One chain with no end.
     Closed,
-    /// One piece in which three or more edges meet at a node.
     Branched,
-    /// More than one piece.
     Disconnected,
 }
 
 struct Chain<'a> {
     shape: Shape,
-    /// The node of each end vertex.
     node: BTreeMap<&'a str, usize>,
-    /// The number of edge ends at each node.
     degree: Vec<usize>,
 }
 
@@ -119,9 +113,7 @@ fn chain<'a>(
 
 struct Linked {
     shape: Shape,
-    /// The node of each point.
     node: Vec<usize>,
-    /// The number of curve ends at each node.
     degree: Vec<usize>,
 }
 

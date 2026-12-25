@@ -33,8 +33,6 @@ use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
 const RATIONAL_SLOPE_DEGREE: i32 = 6;
 
-/// Rise in radians within which two loops that wind once lie at one height, so
-/// that they bound the whole period.
 const ONE_HEIGHT: f64 = 1e-9 * TAU;
 
 /// The number of times the writer halves a piece of a rational image whose
@@ -349,8 +347,6 @@ struct Restated {
     model_space: Vec<ModelSpaceFace>,
     copies: Vec<FaceCopy>,
     splits: Vec<FaceSplit>,
-    /// The ends of the parameter curves that meet at the end of the turn
-    /// that holds their face.
     jumps: Vec<[(String, CurveEnd); 2]>,
 }
 
@@ -485,12 +481,6 @@ struct ModelSpaceFace {
     reason: String,
 }
 
-/// One exact parameter curve: its parameter range, its end points, for a
-/// line that is not isoparametric its slope `p / q` in whole numbers, whether
-/// its use runs against the curve, whether it starts a turn after the curve
-/// before it in its loop, and, for a piece of a curve cut at the end of a
-/// turn or a curve that meets another one there, the place of the piece along
-/// the curve.
 struct Exact {
     id: String,
     range: [f64; 2],
@@ -1578,7 +1568,6 @@ impl Polynomial {
 
 struct VProfile {
     knots: Vec<f64>,
-    /// `(ρ, h)` of each pole.
     points: Vec<(f64, f64)>,
     weights: Vec<f64>,
     degree: u32,

@@ -46,7 +46,6 @@ pub(crate) mod record;
 mod table;
 mod value;
 
-/// The property that has the name of a value which its record stores.
 const OWN_NAME: &str = "name";
 
 const FORMULA_TEXT_OPERATION: &str = "retain CATIA formula output expression";
@@ -313,9 +312,7 @@ pub(crate) struct FormulaTransfer {
 struct Definition<'a> {
     expression: Expression,
     inputs: Vec<ParameterId>,
-    /// Its evaluated result is the stored value, or no value is stored.
     checked: bool,
-    /// The records that state the formula.
     records: [Option<&'a CatiaEntityRecord>; 3],
 }
 
@@ -323,11 +320,8 @@ struct Candidate {
     parameter: Parameter,
     value_type: ValueType,
     source_order: u64,
-    /// Its record is an entity record, not a legacy run.
     from_entity: bool,
-    /// The record states a list or a range of permitted values.
     bounded: bool,
-    /// The value repeats a parameter of another document.
     external: bool,
 }
 
@@ -575,9 +569,7 @@ fn is_false(entity: &CatiaEntityRecord, catalog: &CatiaCatalog) -> bool {
 
 struct RelationReading {
     expression: Expression,
-    /// Parameters that the expression names, without a repeated one.
     inputs: Vec<ParameterId>,
-    /// `None` where an operand or a function has no value here.
     result: Option<Value>,
 }
 
@@ -712,8 +704,6 @@ fn native_flag(name: &str) -> Option<(CodecName, NativeOption)> {
     native_option(name, NativeOption::Bool(Dimension::Literal(true)))
 }
 
-/// Whether `result` is the value that the file stores. The file states no
-/// tolerance of its values.
 fn agree(stored: &Value, result: &Value) -> bool {
     stored.agrees(result, &Tolerances::default(), false)
 }
@@ -729,7 +719,6 @@ pub(crate) struct LegacyParameterTransfer {
 #[derive(Clone, Copy)]
 enum LegacyModelingScope<'a> {
     Unbounded,
-    /// The containers of a part and of its product.
     Unresolved,
     Container(&'a crate::native::CatiaOuterContainerBinding),
 }
@@ -771,7 +760,6 @@ fn unresolved_document_run(
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum LegacyReading {
     Stated,
-    /// The stored number of an unknown quantity or enumeration.
     Unitless,
 }
 

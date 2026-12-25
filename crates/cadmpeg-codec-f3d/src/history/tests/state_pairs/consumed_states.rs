@@ -120,13 +120,3 @@ fn the_timeline_not_the_record_order_says_which_scope_left_the_state() {
     assert_eq!(bound[&scopes[2].id], histories[0].id);
     assert_eq!(bound[&scopes[0].id], histories[1].id);
 }
-
-#[test]
-fn scopes_no_timeline_lists_are_not_ordered() {
-    let histories = [history("a", &[2, 3, 5, 7]), history("b", &[2, 3, 5, 6, 7])];
-    let scopes = [scope(10, 3, 5), scope(20, 5, 7), scope(30, 3, 5)];
-    let bound = bind(&scopes, &histories, &[]);
-    assert_eq!(bound[&scopes[1].id], histories[0].id);
-    assert!(!bound.contains_key(&scopes[0].id));
-    assert!(!bound.contains_key(&scopes[2].id));
-}

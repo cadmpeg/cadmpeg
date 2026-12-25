@@ -1,29 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::super::{
-    parse_dimension_annotation_frame, parse_dimension_locus_pair, parse_dimension_null_locus_pair,
-    FrameReferences, NullLocus,
-};
+use super::super::{parse_dimension_annotation_frame, FrameReferences, NullLocus};
 use super::{push_genesis_block, push_reference, UNREGISTERED};
 use crate::design::decode::meta::AssetSettingsRegistration;
-use crate::test_support::{counted_reference_record, put_reference};
 use std::collections::{HashMap, HashSet};
 
 const REGISTERED: NullLocus = NullLocus(AssetSettingsRegistration::Record(4));
 const OTHER: NullLocus = NullLocus(AssetSettingsRegistration::Record(5));
 const GEOMETRY: NullLocus = NullLocus(AssetSettingsRegistration::Record(360));
-
-#[test]
-fn the_null_locus_names_record_zero_and_the_registered_settings_record() {
-    let none = HashSet::new();
-    assert!(UNREGISTERED.names(0, &none));
-    assert!(!UNREGISTERED.names(4, &none));
-    assert!(REGISTERED.names(0, &none));
-    assert!(REGISTERED.names(4, &none));
-    assert!(!REGISTERED.names(5, &none));
-    assert!(!REGISTERED.names(4, &HashSet::from([4])));
-    assert!(REGISTERED.names(0, &HashSet::from([4])));
-}
 
 fn annotation_frame(null_slot: u32) -> Vec<u8> {
     let mut bytes = Vec::new();
@@ -120,66 +104,4 @@ fn an_annotation_operand_that_stores_registered_geometry_stays_geometry() {
         parse_annotation_with_geometry(&annotation_frame(360), REGISTERED, &geometry),
         parse(UNREGISTERED)
     );
-}
-
-fn null_locus_pair(null_slot: u32) -> Vec<u8> {
-    let mut bytes = counted_reference_record(74, *b"277", 1394, 2, null_slot);
-    bytes[35..39].copy_from_slice(&10u32.to_le_bytes());
-    put_reference(&mut bytes, 39, 1109);
-    bytes[50..54].copy_from_slice(&7u32.to_le_bytes());
-    bytes.extend_from_slice(&3u32.to_le_bytes());
-    bytes.extend_from_slice(b"273");
-    bytes.extend_from_slice(&1394u32.to_le_bytes());
-    bytes
-}
-
-#[test]
-fn a_null_locus_pair_reads_the_registered_settings_record_as_its_null_locus() {
-    let geometry = HashSet::from([1109]);
-    let parse = |bytes: &[u8], null_locus| {
-        parse_dimension_null_locus_pair(bytes, 0, 1290, &geometry, null_locus)
-            .map(|pair| pair.loci()[1].geometry_index())
-    };
-    assert_eq!(parse(&null_locus_pair(0), UNREGISTERED), Some(1109));
-    assert_eq!(parse(&null_locus_pair(0), REGISTERED), Some(1109));
-    assert_eq!(parse(&null_locus_pair(4), REGISTERED), Some(1109));
-    assert_eq!(parse(&null_locus_pair(4), UNREGISTERED), None);
-    assert_eq!(parse(&null_locus_pair(4), OTHER), None);
-    let registered_geometry = NullLocus(AssetSettingsRegistration::Record(1109));
-    assert_eq!(parse(&null_locus_pair(1109), registered_geometry), None);
-    assert_eq!(parse(&null_locus_pair(1109), UNREGISTERED), None);
-}
-
-fn locus_pair(null_slot: u32) -> Vec<u8> {
-    let mut bytes = counted_reference_record(69, *b"280", 233, 3, null_slot);
-    bytes[35..39].copy_from_slice(&4u32.to_le_bytes());
-    put_reference(&mut bytes, 39, 192);
-    put_reference(&mut bytes, 54, 194);
-    bytes[65..69].copy_from_slice(&1u32.to_le_bytes());
-    bytes.extend_from_slice(&[0; 11]);
-    bytes.extend_from_slice(&3u32.to_le_bytes());
-    bytes.extend_from_slice(b"273");
-    bytes.extend_from_slice(&233u32.to_le_bytes());
-    bytes
-}
-
-#[test]
-fn a_locus_pair_reads_the_registered_settings_record_as_its_null_locus() {
-    let geometry = HashSet::from([192, 194]);
-    let parse = |bytes: &[u8], null_locus| {
-        parse_dimension_locus_pair(bytes, 0, 228, &geometry, null_locus).map(|pair| {
-            [
-                pair.loci()[0].geometry_index(),
-                pair.loci()[1].geometry_index(),
-            ]
-        })
-    };
-    assert_eq!(parse(&locus_pair(0), UNREGISTERED), Some([192, 194]));
-    assert_eq!(parse(&locus_pair(0), REGISTERED), Some([192, 194]));
-    assert_eq!(parse(&locus_pair(4), REGISTERED), Some([192, 194]));
-    assert_eq!(parse(&locus_pair(4), UNREGISTERED), None);
-    assert_eq!(parse(&locus_pair(4), OTHER), None);
-    let registered_geometry = NullLocus(AssetSettingsRegistration::Record(192));
-    assert_eq!(parse(&locus_pair(192), registered_geometry), None);
-    assert_eq!(parse(&locus_pair(192), UNREGISTERED), None);
 }

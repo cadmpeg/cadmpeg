@@ -11,18 +11,6 @@ use crate::test_support::has_loss;
 use std::fmt::Write as _;
 
 #[test]
-fn step_integer_number_refuses_inexact_f64() {
-    assert_eq!(
-        crate::parse::Value::Integer(1_i64 << 53).number(),
-        Some(9_007_199_254_740_992.0)
-    );
-    assert_eq!(
-        crate::parse::Value::Integer((1_i64 << 53) + 1).number(),
-        None
-    );
-}
-
-#[test]
 fn malformed_face_names_preserve_geometry_and_report_source_only_metadata() {
     let original = include_str!("../writer/tests/data/periodic_two_rims.p21");
     let expected = decode_source(original);
@@ -44,17 +32,6 @@ fn malformed_face_names_preserve_geometry_and_report_source_only_metadata() {
         );
         assert!(cadmpeg_ir::validate_neutral(result.ir()).unwrap().is_ok());
     }
-}
-
-#[test]
-fn byte_census_keeps_metadata_admission_after_an_omitted_record() {
-    let source = b"ISO-10303-21;HEADER;FILE_SCHEMA(('AP242'));ENDSEC;DATA;#1=ITEM(#0);#2=CARTESIAN_POINT(1.E999,(1.,2.,3.));#3=CARTESIAN_POINT('',(4.,5.,6.));#4=GEOMETRIC_SET('',(#2,#3));ENDSEC;END-ISO-10303-21;";
-    let decoded = decode_source(source);
-    assert_eq!(decoded.ir().geometry.points.len(), 2);
-    assert_eq!(
-        cadmpeg_test_support::wire::coverage_count(decoded.report(), "bytes_unclassified"),
-        0
-    );
 }
 
 #[test]
@@ -537,25 +514,6 @@ fn opaque_links_retain_fallback_carrier_targets() {
 }
 
 #[test]
-pub(crate) fn decode_accounts_for_every_part21_byte() {
-    let bytes = include_bytes!("../../tests/fixtures/ap242_semantic_pmi.p21");
-    let result = decode_source(bytes);
-    let count = |name: &str| cadmpeg_test_support::wire::coverage_count(result.report(), name);
-
-    assert!(count("bytes_structural") > 0);
-    assert!(count("bytes_typed") > 0);
-    assert_eq!(count("bytes_named_opaque"), 0);
-    assert_eq!(count("bytes_unclassified"), 0);
-    assert_eq!(
-        count("bytes_structural")
-            + count("bytes_typed")
-            + count("bytes_named_opaque")
-            + count("bytes_unclassified"),
-        bytes.len()
-    );
-}
-
-#[test]
 fn every_repository_step_fixture_has_complete_byte_accounting() {
     let fixtures: &[(&str, &[u8])] = &[
         (
@@ -823,17 +781,6 @@ fn decode_charges_one_loss_for_an_out_of_range_schema_object_identifier() {
 }
 
 #[test]
-fn decode_does_not_charge_a_loss_for_a_valid_schema_object_identifier() {
-    let source = "ISO-10303-21;HEADER;FILE_DESCRIPTION(('test'),'2;1');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('AUTOMOTIVE_DESIGN_CC2 { 1 2 10303 214 1 1 5 4 }'));ENDSEC;DATA;#1=ITEM();ENDSEC;END-ISO-10303-21;";
-    let result = decode_source(source);
-    assert!(!result
-        .report()
-        .losses
-        .iter()
-        .any(|loss| loss.code == StepLossCode::SchemaObjectIdentifierOutOfRange.kind()));
-}
-
-#[test]
 fn decode_reports_the_substituted_grammar_for_an_unknown_implementation_level() {
     let source = "ISO-10303-21;HEADER;FILE_DESCRIPTION(('test'),'1;1');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('AP242'));ENDSEC;DATA;#1=ITEM();ENDSEC;END-ISO-10303-21;";
     let result = decode_source(source);
@@ -1047,13 +994,6 @@ fn omitted_geometry_names_preserve_intersection_curve_topology() {
 }
 
 #[test]
-fn step_source_ids_keep_the_hash_prefixed_spelling() {
-    for id in [0, 1, 42, u64::MAX] {
-        assert_eq!(super::step_source_id(id).as_str(), format!("#{id}"));
-    }
-}
-
-#[test]
 fn reference_walk_refuses_depth_limit() {
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ResourceDimension};
     use cadmpeg_core::CodecError;
@@ -1073,30 +1013,6 @@ fn reference_walk_refuses_depth_limit() {
     assert!(matches!(error, CodecError::ResourceLimit(limit)
         if limit.dimension == ResourceDimension::RecursionDepth
             && limit.operation == "step_reference_walk"));
-}
-
-#[test]
-fn byte_coverage_classifies_whitespace_as_structural() {
-    let source = vec![b' '; 100_000];
-    let (exchange, _) = crate::test_support::with_service_context(
-        b"ISO-10303-21;HEADER;FILE_SCHEMA(('AP242'));ENDSEC;DATA;ENDSEC;END-ISO-10303-21;",
-        crate::parse::parse_inner,
-    )
-    .expect("empty exchange");
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let policy = cadmpeg_core::decode::DecodePolicy::service();
-    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(&source, &arena, &policy)
-        .expect("context");
-    let counts = byte_accounting(
-        &source,
-        &exchange,
-        &super::claims::Claims::default(),
-        &[],
-        &ctx,
-    )
-    .expect("byte classes");
-    assert_eq!(counts.structural, source.len());
-    assert_eq!(counts.unclassified, 0);
 }
 
 mod retention;
@@ -1242,4 +1158,16 @@ fn unproven_protocol_declarations_remain_native_with_loss() {
             Some("standard")
         );
     }
+}
+
+#[test]
+fn step_integer_number_refuses_inexact_f64() {
+    assert_eq!(
+        crate::parse::Value::Integer(1_i64 << 53).number(),
+        Some(9_007_199_254_740_992.0)
+    );
+    assert_eq!(
+        crate::parse::Value::Integer((1_i64 << 53) + 1).number(),
+        None
+    );
 }

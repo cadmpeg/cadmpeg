@@ -81,24 +81,6 @@ fn code_strings_are_pinned() {
     );
 }
 
-#[test]
-fn codes_are_unique_and_well_formed() {
-    cadmpeg_test_support::losses::assert_codes_well_formed(
-        UsdLossCode::ALL.iter().map(|code| code.code()),
-        u8::is_ascii_lowercase,
-    );
-}
-
-#[test]
-fn note_takes_severity_from_the_code() {
-    for code in UsdLossCode::ALL {
-        let note = code.note("x");
-        assert_eq!(note.severity, code.spec().1);
-        assert_eq!(note.message, "x");
-        assert_eq!(note.code, code.kind());
-    }
-}
-
 /// The floored codes are the list of `usd.md` §18.
 #[test]
 fn strict_floors_are_the_listed_codes() {

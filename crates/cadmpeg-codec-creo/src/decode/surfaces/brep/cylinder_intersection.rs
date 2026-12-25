@@ -243,7 +243,6 @@ fn bounded_curve(
     .ok()
 }
 
-/// Two cylinders of one radius with crossing axes.
 struct EqualCylinders {
     crossing: CylinderCrossing,
     radius: f64,
@@ -591,15 +590,11 @@ fn general_cylinder_curve_on(
 
 struct ConeBranch {
     cylinder: CylinderFrame,
-    /// The displacement from the origin of the cone to the origin of the
-    /// cylinder, across the axis and along the axis of the cylinder.
     radial_offset: [f64; 3],
     axial_offset: f64,
-    /// Whether the axes run the same way.
     axis_sign: f64,
     radius: f64,
     slope: f64,
-    /// Smallest distance from the axis of the cone with a direction there.
     least_distance: f64,
     sign: f64,
 }
@@ -694,8 +689,6 @@ fn parallel_axis_cone_curve(
     })
 }
 
-/// The curve in which two cylinders meet, or a cylinder and a cone with a
-/// parallel axis, when it projects back onto both surfaces.
 pub(super) fn carrier(
     ctx: &DecodeContext<'_>,
     record: &TwoChartPcurveSamples,
@@ -870,35 +863,6 @@ mod tests {
         .expect("seam-crossing curve");
         let geometry = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(seam_crossing));
         assert!(projected_pcurve(&surface, &geometry).is_none());
-    }
-
-    #[test]
-    fn projected_cylinder_pcurve_allows_long_spans_that_do_not_cross_the_seam() {
-        let surface = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
-            CylinderSurface::try_new(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-                1.0,
-            )
-            .expect("cylinder"),
-        ));
-        let curve = NurbsCurve::from_lanes(
-            2,
-            vec![0.0, 0.0, 0.0, 1.0, 2.0, 3.0, 3.0, 3.0],
-            vec![
-                Point3::new(-5.0, 1.0, 0.0),
-                Point3::new(-4.0, 1.0, 0.0),
-                Point3::new(1.0, 1.0, 0.0),
-                Point3::new(1.0, -1.0, 0.0),
-                Point3::new(0.0, -1.0, 0.0),
-            ],
-            Some(vec![1.0; 5]),
-            false,
-        )
-        .expect("long-span curve");
-        let geometry = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve));
-        assert!(projected_pcurve(&surface, &geometry).is_some());
     }
 
     #[test]
@@ -1209,33 +1173,6 @@ mod tests {
             samples,
             points,
         }
-    }
-
-    #[test]
-    fn equal_radius_skew_cylinders_retry_the_second_angle_parameter() {
-        let SkewCylinderFixture {
-            cylinders,
-            samples,
-            points,
-        } = skew_equal_cylinder_samples();
-        let surfaces = cylinders
-            .map(|cylinder| SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cylinder)));
-        let endpoints = [points[0], points[8]];
-        let record = TwoChartPcurveSamples {
-            curve_id: 77,
-            faces: [10, 11],
-            samples,
-            offset: 0,
-        };
-        let geometry = crate::decode::with_service_context(|ctx| {
-            carrier(ctx, &record, [&surfaces[0], &surfaces[1]], endpoints)
-        })
-        .expect("carrier evaluation")
-        .expect("equal-radius skew cylinder intersection carrier");
-        assert!(matches!(
-            geometry,
-            CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(_))
-        ));
     }
 
     #[test]

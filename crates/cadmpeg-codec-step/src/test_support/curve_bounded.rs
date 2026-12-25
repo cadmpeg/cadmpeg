@@ -24,7 +24,6 @@ use cadmpeg_test_support::model::{id, push_edge, push_vertex};
 
 pub(crate) const HOLE_SIDE: f64 = 0.5;
 
-/// Corners of the hole, clockwise in `(u, v)` and in model `(x, y)`.
 const HOLE: [[f64; 2]; 4] = [[0.25, 0.25], [0.25, 0.75], [0.75, 0.75], [0.75, 0.25]];
 
 pub(crate) fn unbounded_plane() -> SolvedSurfaceGeometry {

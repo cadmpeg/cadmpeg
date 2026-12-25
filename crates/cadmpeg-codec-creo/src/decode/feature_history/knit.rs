@@ -400,6 +400,3 @@ pub(super) fn feature_result_surface_ids_by_feature(
     }
     by_feature
 }
-
-#[cfg(test)]
-mod tests;

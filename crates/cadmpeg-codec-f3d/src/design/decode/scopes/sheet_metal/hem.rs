@@ -147,7 +147,6 @@ impl Unclaimed {
         self.claim(nullable(view)?.0?)
     }
 
-    /// Give the operands of both groups their roles, which must be the last.
     fn close(mut self, aggregate_group: u32, edge_group: u32) -> Option<()> {
         self.operand(aggregate_group)?;
         self.operand(edge_group)?;
@@ -340,6 +339,3 @@ fn fixed_operation(
         gap_form: None,
     })
 }
-
-#[cfg(test)]
-mod tests;

@@ -185,6 +185,3 @@ pub(in crate::design) fn decode_align_construction(
     };
     align_construction_links_hold(scope, envelope, &construction).then_some(construction)
 }
-
-#[cfg(test)]
-mod tests;

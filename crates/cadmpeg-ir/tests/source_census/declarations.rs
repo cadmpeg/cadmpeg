@@ -137,11 +137,8 @@ pub(crate) fn module_scope(relative: &str) -> Vec<String> {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum AssociatedDeclaration {
-    /// `type Name;` or `type Name: Bounds;`: every impl states the type.
     Required,
-    /// `type Name = Default;`: an impl may state nothing.
     Defaulted,
-    /// `type Name<..>;`: the type takes arguments the census does not read.
     Generic,
 }
 
@@ -151,10 +148,7 @@ struct TraitImpl {
     line: usize,
     trait_path: syn::Path,
     self_type: String,
-    /// The impl's own type parameters.
     parameters: Vec<String>,
-    /// Associated type name -> each type the impl states, or why the census
-    /// cannot read it.
     types: BTreeMap<String, Vec<Result<syn::Type, String>>>,
 }
 
@@ -178,29 +172,18 @@ impl TraitImpl {
 struct UseSite {
     path: String,
     scope: Vec<String>,
-    /// The struct, enum or alias that writes it; `None` for an impl.
     owner: Option<Declaration>,
     generics: syn::Generics,
-    /// For an impl, its own type parameters and its self type: what fills a
-    /// parameter is what fills the self type's argument that names it.
     impl_parameters: Option<Vec<String>>,
     self_type: Option<syn::Type>,
-    /// Whether a document read can reach it: an alias, an impl, or a struct
-    /// or enum that derives `Deserialize`. One with a hand-written
-    /// `Deserialize` is in [`TraitIndex::hand_read`].
     read: bool,
 }
 
 struct GenericUse {
-    /// The index of its [`UseSite`].
     site: usize,
     line: usize,
-    /// The path's last segment.
     name: String,
-    /// The path without its arguments.
     path: syn::Path,
-    /// What fills each type and const parameter, as [`positional_arguments`]
-    /// reads it.
     arguments: Vec<Option<syn::Type>>,
 }
 
@@ -211,25 +194,13 @@ pub(crate) struct Declarations {
     resolver: OnceCell<DeclarationResolver>,
     traits: OnceCell<TraitIndex>,
     foreign_sources: OnceCell<Vec<(String, String)>>,
-    /// The `named_optional_field!` shims under `root` and the functions that
-    /// forward to them, per `(file, scope, name)`.
     null_refusing: OnceCell<BTreeMap<crate::HelperSite, String>>,
-    /// Cached token scans of foreign files, keyed by repository-relative path.
     foreign_scanned: RefCell<HashMap<String, std::rc::Rc<Option<FileTokens>>>>,
-    /// Per trait declaration, why an impl of it outside the wire crates is unread.
     foreign: RefCell<BTreeMap<Declaration, Option<String>>>,
-    /// Memoized top-level parameter-fill results keyed by `(owner, position)`.
     parameter_cache: RefCell<ParameterFillCache>,
-    /// Memoized associated-type `Ok(optional)` results keyed by `(trait, associated_name)`.
     associated_cache: RefCell<BTreeMap<(Declaration, String), bool>>,
-    /// Memoized holder mentions of what fills a parameter, keyed by
-    /// `(owner, position, holder)`.
     parameter_holders: RefCell<BTreeMap<(Declaration, usize, Declaration), HolderMention>>,
-    /// Memoized holder mentions of what the impls of a trait state for an
-    /// associated type, keyed by `(trait, associated_name, holder)`.
     associated_holders: RefCell<BTreeMap<(Declaration, String, Declaration), HolderMention>>,
-    /// Each parameter position whose instantiations are being read, so a
-    /// declaration that instantiates itself states no new type.
     enumerating: RefCell<BTreeSet<(Declaration, usize)>>,
 }
 
@@ -238,30 +209,20 @@ struct TraitIndex {
     rename_edges: HashMap<String, Vec<String>>,
     traits: BTreeMap<Declaration, BTreeMap<String, AssociatedDeclaration>>,
     impls: Vec<TraitImpl>,
-    /// Where the `impl` keyword of every impl the item walk reads starts, by
-    /// repository-relative path: trait impls, inherent and negative ones.
     read_impls: BTreeSet<(String, Position)>,
     aliases: BTreeMap<Declaration, Alias>,
-    /// The name of every alias, and every name a `use` renames one to.
     alias_names: BTreeSet<String>,
-    /// The last segment of every type a hand-written `Deserialize` reads.
     hand_read: BTreeSet<String>,
     sites: Vec<UseSite>,
     uses: Vec<GenericUse>,
-    /// Indices into `uses`, keyed by `GenericUse::name`.
     uses_by_name: HashMap<String, Vec<usize>>,
-    /// What each wire source states in tokens, by repository-relative path.
     tokens: Vec<(String, FileTokens)>,
-    /// `(file_index, tree_index)` into `tokens` for each token spelled inside a `MacroTree`.
     trees_by_token: HashMap<String, Vec<(usize, usize)>>,
     definitions_by_name: HashMap<String, Vec<(usize, usize)>>,
     implementing_macros: HashSet<String>,
     unread_headers_by_token: HashMap<String, Vec<(usize, usize)>>,
     initializers_by_token: HashMap<String, Vec<usize>>,
-    /// The tokens of every const and static initializer, with the file and
-    /// module it is written in; the census reads the uses they spell in place.
     initializers: Vec<(String, Vec<String>, TokenStream)>,
-    /// The module and span of each initializer of the file being read.
     pending_initializers: Vec<(Vec<String>, proc_macro2::Span)>,
 }
 
@@ -765,8 +726,6 @@ impl Declarations {
             })
     }
 
-    /// The declaration a serde attribute's type string names from `from`'s
-    /// own module.
     pub(crate) fn resolve_named(
         &self,
         from: &Declaration,
@@ -1434,11 +1393,7 @@ struct Site<'a> {
     file: &'a str,
     scope: &'a [String],
     generics: &'a syn::Generics,
-    /// For a type an impl states, the impl's own parameters: what fills them
-    /// is not read.
     impl_parameters: Option<&'a [String]>,
-    /// The struct, enum or alias whose `generics` these are, whose uses state
-    /// what fills them.
     owner: Option<&'a Declaration>,
 }
 

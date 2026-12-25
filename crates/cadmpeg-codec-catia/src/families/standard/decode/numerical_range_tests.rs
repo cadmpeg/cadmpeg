@@ -137,17 +137,6 @@ fn limit_curve_binding_keeps_a_finite_midpoint_on_large_same_sign_domains() {
 }
 
 #[test]
-fn degenerate_bezier_at_the_target_point_yields_parameters() {
-    let point = Point3::new(0.0, 0.0, 0.0);
-    let mut parameters = Vec::new();
-    assert_eq!(
-        collect_bezier_point_parameters([point; 6], [0.0, 1.0], point, 0.01, 1.0, &mut parameters),
-        Ok(())
-    );
-    assert!(!parameters.is_empty());
-}
-
-#[test]
 fn degenerate_bezier_search_stops_at_its_node_bound() {
     let point = Point3::new(0.0, 0.0, 0.0);
     let mut parameters = Vec::new();

@@ -42,7 +42,6 @@ fn operation<'a>(ir: &'a CadIr, object: &str) -> &'a FeatureOperation {
         .operation
 }
 
-/// The position of the start of `edge`.
 fn start(ir: &CadIr, edge: &EdgeId) -> [f64; 3] {
     let geometry = &ir.geometry;
     let edge = geometry.edges.iter().find(|row| row.id == *edge).unwrap();
@@ -76,9 +75,6 @@ fn station(station: &ValueStation<NonNegativeLength>) -> (f64, f64) {
     (fraction.get(), value.get())
 }
 
-/// `Fillet` rounds the edges 1 and 4 of a box, which both start at the origin,
-/// with the radii 1 and 3, and 3 and 1. The result has the first radius at the
-/// origin, though the first face of edge 4 goes along it backward.
 #[test]
 fn the_first_radius_of_a_part_fillet_is_at_the_start_of_the_edge() {
     let decoded = decode("part_edge_sizes.FCStd");
@@ -120,8 +116,6 @@ fn the_first_radius_of_a_part_fillet_is_at_the_start_of_the_edge() {
     );
 }
 
-/// The edges of each set of `chamfer` out of `names`, its two sizes, and its
-/// flip.
 fn sets<'n>(chamfer: &Chamfer, names: &[&'n str]) -> Vec<(Vec<&'n str>, bool, bool)> {
     chamfer
         .sets
@@ -142,9 +136,6 @@ fn sets<'n>(chamfer: &Chamfer, names: &[&'n str]) -> Vec<(Vec<&'n str>, bool, bo
         .collect()
 }
 
-/// `FreeCAD` puts the first size on the first face of each edge. That face
-/// goes along the edges 1 and 7 of the box in their own direction, and along
-/// the edges 3 and 5 against it.
 #[test]
 fn the_first_size_of_a_chamfer_is_on_the_first_face_of_each_edge() {
     let decoded = decode("part_edge_sizes.FCStd");
@@ -173,8 +164,6 @@ fn the_first_size_of_a_chamfer_is_on_the_first_face_of_each_edge() {
     );
 }
 
-/// `Clone` copies a turned box, `Clone001` copies it at twice its length, and
-/// `Clone002` copies two boxes.
 #[test]
 fn a_clone_links_its_one_source_where_its_shape_is_that_source_moved() {
     let decoded = decode("draft_clones.FCStd");
@@ -188,8 +177,6 @@ fn a_clone_links_its_one_source_where_its_shape_is_that_source_moved() {
     };
     assert!(link.source.is_some());
     let rows = link.transform.expect("moved clone").affine_rows();
-    // The source stands at (5, 0, 0), turned by 30 degrees; the clone stands
-    // at (100, 0, 5), turned by 90 degrees.
     let (sine, cosine) = 60.0_f64.to_radians().sin_cos();
     let expected = [
         [cosine, -sine, 0.0, 100.0 - 5.0 * cosine],

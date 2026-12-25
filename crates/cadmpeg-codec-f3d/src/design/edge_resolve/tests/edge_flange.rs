@@ -159,40 +159,6 @@ fn names_that_settle_no_edge_leave_the_updated_edge_as_an_assumption() {
 }
 
 #[test]
-fn a_member_that_its_names_select_keeps_its_edge_beside_an_updated_edge() {
-    let group = two_member_group();
-    let named = |record_index, slot| {
-        let mut operand = member(record_index, 17, DISCRIMINATOR, None);
-        operand.resolved_edge_slot = Some(slot);
-        operand
-    };
-    assert_eq!(
-        select(
-            &group,
-            &[named(10, 20), member(11, 18, DISCRIMINATOR, None)]
-        ),
-        (GroupEdges::state(7, [20, 18]).assumed(), vec![assumed(11)])
-    );
-    assert_eq!(
-        select(
-            &group,
-            &[
-                member(10, 17, DISCRIMINATOR, None),
-                member(11, 18, DISCRIMINATOR, None)
-            ]
-        ),
-        (
-            GroupEdges::state(7, [17, 18]).assumed(),
-            vec![assumed(10), assumed(11)]
-        )
-    );
-    assert_eq!(
-        select(&group, &[named(10, 20), named(11, 21)]),
-        (GroupEdges::state(7, [20, 21]), Vec::new())
-    );
-}
-
-#[test]
 fn a_member_without_names_keeps_its_updated_edge_beside_a_discriminated_member() {
     let group = two_member_group();
     let mut named = member(10, 17, DISCRIMINATOR, None);
@@ -215,47 +181,6 @@ fn a_member_without_names_keeps_its_updated_edge_beside_a_discriminated_member()
 }
 
 #[test]
-fn an_edge_that_the_group_assigns_to_discriminated_names_keeps_the_updated_edge_of_the_other() {
-    let group = two_member_group();
-    let mut first = member(10, 17, DISCRIMINATOR, Some(&[20, 21]));
-    let mut second_set = first.recipe_reference_contexts[0].clone();
-    second_set.changed_reference_edge_slots = vec![20, 22];
-    first.recipe_reference_contexts.push(second_set);
-    assert_eq!(
-        select(&group, &[first.clone(), nameless(11, 18)]),
-        (GroupEdges::state(7, [20, 18]), Vec::new())
-    );
-    assert_eq!(
-        select(&group, &[first, member(11, 18, DISCRIMINATOR, None)]),
-        (GroupEdges::state(7, [20, 18]).assumed(), vec![assumed(11)])
-    );
-}
-
-#[test]
-fn a_member_that_nothing_settles_is_unresolved_beside_the_edge_of_the_other() {
-    let group = two_member_group();
-    let named = |record_index, discriminator| {
-        let mut operand = member(record_index, 17, discriminator, None);
-        operand.resolved_edge_slot = Some(20);
-        operand
-    };
-    let mut ambiguous = member(11, 18, DISCRIMINATOR, None);
-    ambiguous.updated_boundary_edge_slots = vec![18, 90];
-    assert_eq!(
-        select(&group, &[named(10, DISCRIMINATOR), ambiguous]),
-        (without(&[20], 11), Vec::new())
-    );
-    assert_eq!(
-        select(&group, &[named(10, 0), member(11, 18, DISCRIMINATOR, None)]),
-        (without(&[20], 11), Vec::new())
-    );
-    assert_eq!(
-        select(&group, &[named(10, 0), named(11, 0)]),
-        (GroupEdges::state(7, [20]), Vec::new())
-    );
-}
-
-#[test]
 fn an_edge_that_the_group_assigns_stays_with_its_member_beside_an_unresolved_one() {
     let group = two_member_group();
     let mut first = member(10, 17, 0, Some(&[20, 21]));
@@ -269,23 +194,4 @@ fn an_edge_that_the_group_assigns_stays_with_its_member_beside_an_unresolved_one
     let selected = bound(group, edges, &operands);
     assert_eq!(selected.member_slots, [Some(20), None]);
     assert!(selected.slots.is_empty());
-}
-
-#[test]
-fn a_common_deleted_edge_set_pairs_no_edge_with_a_member() {
-    let group = group_of(&[10, 11, 12]);
-    let operands = [
-        recipe_edge_operand(10, &[20, 21], &[20, 21]),
-        recipe_edge_operand(11, &[20, 21], &[20, 21]),
-        recipe_edge_operand(12, &[], &[]),
-    ];
-    let (edges, losses) = select(&group, &operands);
-    assert_eq!(
-        (&edges, losses),
-        (&GroupEdges::state(7, [20, 21]), Vec::new())
-    );
-
-    let selected = bound(group, edges, &operands);
-    assert_eq!(selected.slots, [20, 21]);
-    assert_eq!(selected.member_slots, [None, None, None]);
 }

@@ -179,7 +179,6 @@ impl Relations<'_> {
         ))
     }
 
-    /// The one entity that holds the marker a resolved operand names.
     fn record(&self, operand: &StoredOperand<'_>) -> Option<SketchEntityId> {
         if operand.kind.as_str().ends_with(":unresolved") {
             return None;
@@ -214,7 +213,6 @@ fn class_quantity(kind: &Kind) -> Option<Quantity> {
     }
 }
 
-/// `name` as a native kind of this codec.
 pub(super) fn native_name(name: &str) -> NonBlankString {
     cadmpeg_core::nonblank_literal!("sldprt").qualify(name)
 }

@@ -238,8 +238,6 @@ pub(crate) enum DesignSketchFrameForm {
     MemberExplicit {
         paired_byte_offset: u64,
         transform: SketchPlacementMatrix,
-        /// The closing head reference carries an inline type GUID, making
-        /// the frame forty bytes longer.
         typed_reference: bool,
     },
 }
@@ -359,6 +357,15 @@ impl DesignSketchPlacement {
         sole(placements.iter().filter(|placement| {
             native_stream(&placement.id) == Some(stream) && placement.entity_id == *entity
         }))
+    }
+
+    /// The stream and the entity suffix by which the records of the Sketch name
+    /// their owner. `None` when no record can.
+    pub(crate) fn owner_key(&self) -> Option<(&str, u32)> {
+        Some((
+            native_stream(&self.id)?,
+            u32::try_from(self.entity_id.suffix()).ok()?,
+        ))
     }
 
     pub(crate) fn sole_of_suffix<'a>(
