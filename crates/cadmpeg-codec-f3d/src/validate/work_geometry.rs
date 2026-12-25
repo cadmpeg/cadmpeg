@@ -124,10 +124,11 @@ pub(super) fn valid_work_point_construction(
 
 /// Whether the inputs of a `WorkPlane` frame are members of its reference
 /// table in table order and of the one form that its placement `refType`
-/// reads: for `refType` 2 and 3 entity selections, each registered as an input
-/// selection, with its identity after its record header and, where the record
+/// reads: for `refType` 2, 3, and 4 entity selections, each registered as an
+/// input selection, with its identity after its record header and, where the record
 /// headers of its identity record and of the next record are stored, between
-/// them and ending at the next; for `refType` 11 recipe selections, each
+/// them and ending at the next; for `refType` 3, 4, and 13
+/// sketch-curve selections; for `refType` 11 recipe selections, each
 /// registered as a recipe selection, whose face or vertex recipe follows its
 /// record header with no stored header of a record outside its recipe
 /// envelope between.
@@ -139,7 +140,7 @@ fn valid_input_selections(
 ) -> bool {
     use crate::design::decode::operands::work_constructions as constructions;
     use crate::design::decode::placement_construction::work_planes::{
-        ANGLE_REF_TYPE, TANGENT_REF_TYPE,
+        ANGLE_REF_TYPE, LINE_ANGLE_REF_TYPE, TANGENT_REF_TYPE,
     };
     use records::feature::scope::DesignWorkPlaneInput;
     use records::recipes::ConstructionRecipeKind;
@@ -163,7 +164,7 @@ fn valid_input_selections(
                 return false;
             };
             match (ref_type, selection) {
-                (ANGLE_REF_TYPE, DesignWorkPlaneInput::Entity(entity)) => {
+                (ANGLE_REF_TYPE | LINE_ANGLE_REF_TYPE, DesignWorkPlaneInput::Entity(entity)) => {
                     let offset = entity.primary_identity_offset;
                     constructions::registered_input_selection(&registrations, record)
                         && start < offset
@@ -207,6 +208,7 @@ fn valid_input_selections(
                 }
                 (
                     ANGLE_REF_TYPE
+                    | LINE_ANGLE_REF_TYPE
                     | crate::design::decode::placement_construction::work_planes::PATH_REF_TYPE,
                     DesignWorkPlaneInput::SketchCurve(curve),
                 ) => {

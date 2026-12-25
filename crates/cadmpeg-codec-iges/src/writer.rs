@@ -165,14 +165,15 @@ mod dispositions;
 use degrade::{named, naming, Unwritten};
 mod exact;
 mod placement;
+mod pole_edges;
 mod rational_support;
 mod shell_groups;
 mod source_global;
 mod subset_carriers;
 pub(crate) mod target;
 mod turn_cut;
-mod unbounded_uses;
 mod unjoined;
+mod unwritable_uses;
 
 fn body(
     bytes: Vec<u8>,
@@ -724,23 +725,38 @@ fn synthesize(
     }
     let subset_bounded = subset_carriers::bound_subset_carriers(lowering.ir.as_ref());
     let resolved = placement::resolve_placed_surfaces(subset_bounded.as_ref());
-    let covered = covered_uses::covered_pcurve_uses(resolved.as_ref());
+    let (poles, pole_losses) =
+        pole_edges::pole_edges_as_vertex_uses(ctx, resolved.as_ref()).map_err(CodecError::from)?;
+    let brep = has_brep_topology(poles.as_ref());
+    let bounded =
+        unwritable_uses::bound_or_omit_uses(ctx, poles.as_ref(), brep).map_err(CodecError::from)?;
+    let covered = covered_uses::covered_pcurve_uses(bounded.ir.as_ref());
     let (covered, undrawn) =
         with_redrawn_pcurves(EvaluationAdmission::Write(ctx), covered).map_err(CodecError::from)?;
-    let brep = has_brep_topology(covered.as_ref());
+    let formed = unwritable_uses::omit_formless_uses(covered.as_ref(), brep);
+    let covered = formed.ir;
     let dissimilar = placement::dissimilar_supports(covered.as_ref());
     let signed = signed_supports(covered.as_ref());
     let admitted =
         |surface: &str| !brep || dissimilar.contains(surface) || signed.contains(surface);
     let stated = exact::state_pcurves(ctx, covered.as_ref(), admitted)?;
+    let without_pcurve = stated
+        .geometry
+        .coedges
+        .iter()
+        .filter(|coedge| coedge.pcurves.is_empty())
+        .map(|coedge| &coedge.id)
+        .collect::<BTreeSet<_>>();
+    let unwritable_losses = bounded
+        .losses
+        .into_iter()
+        .chain(formed.losses)
+        .filter(|(coedge, _)| without_pcurve.contains(coedge))
+        .map(|(_, loss)| loss)
+        .collect::<Vec<_>>();
     let (restated, omitted_pcurves, seam_cuts) =
         rational_support::rational_analytic_supports(ctx, stated.as_ref(), admitted)?;
-    let (bounded, unbounded_losses) = if brep {
-        unbounded_uses::bound_or_omit_uses(restated.as_ref())
-    } else {
-        (Cow::Borrowed(restated.as_ref()), Vec::new())
-    };
-    let (placed, placement_losses) = placement::placed_bodies(ctx, bounded.as_ref())?;
+    let (placed, placement_losses) = placement::placed_bodies(ctx, restated.as_ref())?;
     let forward = exact::forward_normals(placed.as_ref());
     let oriented = if brep {
         Cow::Borrowed(forward.as_ref())
@@ -760,7 +776,8 @@ fn synthesize(
             .map(|message| IgesLossCode::WriterPcurveOmitted.note(message)),
     );
     losses.extend(omitted_pcurves);
-    losses.extend(unbounded_losses);
+    losses.extend(pole_losses);
+    losses.extend(unwritable_losses);
     losses.extend(placement_losses);
     losses.extend(unbounded_analytic);
     losses.extend(procedural_reduction_losses(&index)?);

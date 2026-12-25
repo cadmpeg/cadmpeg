@@ -299,7 +299,7 @@ fn edge_places(
             .filter(|fraction| (0.0..=1.0).contains(&fraction.get()));
         let Some(fraction) = fraction else {
             source.unstated("the place of a position on its edge");
-            inputs.push(input(picks, Some((Subject::Whole, Relation::Coincident))));
+            inputs.push(ConstructionInput::coincident(picks));
             continue;
         };
         let place = edge_place(fraction.get(), ends, entry.resolved, source);

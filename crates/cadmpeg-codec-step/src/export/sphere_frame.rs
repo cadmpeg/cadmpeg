@@ -11,9 +11,10 @@
 //! A face with a loop that is not one circle keeps the stored frame, as does
 //! a torus.
 
+use cadmpeg_core::decode::extend_unique;
 use cadmpeg_ir::geometry::analytic::{CircleCurve, SphereSurface};
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
-use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
+use cadmpeg_ir::geometry::{parallel, SolvedCurveGeometry, SolvedSurfaceGeometry};
 use cadmpeg_ir::ids::{LoopId, SurfaceId};
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::topology::Face;
@@ -29,12 +30,8 @@ use super::{FastMap, FastSet};
 pub(super) fn turned_spheres<'a>(tables: &ModelTables<'a>) -> FastMap<&'a str, SphereSurface> {
     // `None` marks a surface that more than one face uses.
     let mut faces: FastMap<&'a str, Option<&'a Face>> = FastMap::default();
-    for face in &tables.ir.geometry.faces {
-        faces
-            .entry(face.surface.as_str())
-            .and_modify(|only| *only = None)
-            .or_insert(Some(face));
-    }
+    let stored = tables.ir.geometry.faces.iter();
+    extend_unique(&mut faces, stored.map(|face| (face.surface.as_str(), face)));
     let supports: FastSet<&str> = tables
         .procedural_surfaces
         .values()
@@ -77,13 +74,8 @@ fn turned(tables: &ModelTables<'_>, face: &Face) -> Option<SphereSurface> {
     let mut first: Option<&CircleCurve> = None;
     for bound in face.loops.boundary()?.iter() {
         let rim = latitude_rim(tables, sphere.center().get(), bound)?;
-        let across = rim
-            .frame()
-            .axis()
-            .as_raw()
-            .cross(*sphere.frame().axis().as_raw())
-            .norm();
-        if across <= PARALLEL_SINE {
+        let axes = [*rim.frame().axis(), *sphere.frame().axis()];
+        if parallel::directions(axes[0], axes[1], PARALLEL_SINE).is_some() {
             return None;
         }
         first.get_or_insert(rim);
@@ -117,10 +109,10 @@ fn latitude_rim<'t>(
             return None;
         };
         let first = *rim.get_or_insert(circle);
-        let axis = *first.frame().axis().as_raw();
         if first.center().get().distance(circle.center().get()) > linear
             || (first.radius().get() - circle.radius().get()).abs() > linear
-            || axis.cross(*circle.frame().axis().as_raw()).norm() > PARALLEL_SINE
+            || parallel::directions(*first.frame().axis(), *circle.frame().axis(), PARALLEL_SINE)
+                .is_none()
         {
             return None;
         }

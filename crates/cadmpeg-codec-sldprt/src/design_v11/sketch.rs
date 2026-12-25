@@ -1268,7 +1268,7 @@ fn placement(
                 .is_some_and(|frame| in_principal_plane(frame, *entity))
         })
         .and_then(|(datum, _)| {
-            selection(vec![pick(PickTarget::Datum {
+            selection(vec![Picked::new(PickTarget::Datum {
                 feature: datum.clone(),
                 part: None,
             })])
@@ -1323,19 +1323,6 @@ fn in_principal_plane(frame: &FrameValue, entity: PrincipalEntity) -> bool {
         .fold(1.0_f64, |scale, value| scale.max(value.abs()));
     (normal[axis] - 1.0).abs() <= EPS_SKETCH_INCIDENCE
         && origin[axis].abs() <= EPS_SKETCH_INCIDENCE * scale
-}
-
-/// One pick of `target`, by its target alone.
-pub(super) fn pick(target: PickTarget) -> Picked {
-    Picked {
-        target,
-        context: None,
-        native: None,
-        domain: None,
-        witness: None,
-        resolved: None,
-        resolution: None,
-    }
 }
 
 /// An ordered selection of `picks`, anchored in the feature's input state.
@@ -1873,7 +1860,7 @@ pub(crate) fn solid_extrude_leaves_unprofiled_helpers(
         picks: Picks::Named(
             Members::new(
                 uses.iter()
-                    .map(|id| pick(PickTarget::SketchEntity((*id).clone())))
+                    .map(|id| Picked::new(PickTarget::SketchEntity((*id).clone())))
                     .collect(),
             )
             .expect("profile members are distinct"),

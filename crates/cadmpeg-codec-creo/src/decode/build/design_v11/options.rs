@@ -8,7 +8,7 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
-use cadmpeg_ir::design::selection::{Anchor, PickTarget};
+use cadmpeg_ir::design::selection::{Anchor, PickTarget, Picked};
 use cadmpeg_ir::scalar::FiniteReal;
 
 use crate::decode::feature_record::{FeatureRecord, GeneratedEntity, RowValue};
@@ -47,12 +47,12 @@ pub(super) fn options(
         .any(|parent| !names.precedes(parent, &record.id));
     let parents = parents
         .into_iter()
-        .map(|parent| selections::picked(PickTarget::Feature(parent.clone())))
+        .map(|parent| Picked::new(PickTarget::Feature(parent.clone())))
         .collect::<Vec<_>>();
     let section = owners
         .held(&record.id)
         .into_iter()
-        .map(|sketch| selections::picked(PickTarget::Sketch(sketch.clone())))
+        .map(|sketch| Picked::new(PickTarget::Sketch(sketch.clone())))
         .collect::<Vec<_>>();
     for (name, picks) in [("parents", parents), ("section", section)] {
         if picks.is_empty() {
