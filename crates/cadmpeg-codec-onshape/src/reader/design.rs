@@ -110,8 +110,8 @@ pub(super) struct Sources<'a> {
     pub(super) features: Vec<Source<'a>>,
     /// The variable assignments without an id, by their position.
     pub(super) unidentified: Vec<(usize, &'a Value)>,
-    /// Variable names that became ambiguous at a given timeline slot.
-    pub(super) ambiguous_variables: BTreeMap<String, Option<usize>>,
+    /// Variable names that take no readable binding at a given timeline slot.
+    pub(super) unbound_variables: BTreeMap<String, Option<usize>>,
     /// The row of each variable the captured local variable table names once.
     pub(super) variable_rows: BTreeMap<String, usize>,
     /// External Variable Studios registered for `RefTarget::External`.

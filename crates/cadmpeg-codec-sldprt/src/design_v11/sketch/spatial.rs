@@ -20,12 +20,11 @@ use cadmpeg_ir::design::stated_relation::{
     CurvePoint, EntityClass, Place, SketchPlaces, StatedRelation, Statement,
 };
 use cadmpeg_ir::design::units::Quantity;
-use cadmpeg_ir::geometry::analytic::{CircleCurve, LineCurve};
+use cadmpeg_ir::geometry::analytic::CircleCurve;
 use cadmpeg_ir::geometry::InlineCurve;
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::topology::IncreasingParameterInterval;
-use cadmpeg_ir::units::FiniteVector3;
 use cadmpeg_ir::units::UnitVector3;
 
 use super::records::{self, only, Records};
@@ -222,12 +221,7 @@ fn curve(geometry: &record::SpatialSketchGeometry) -> Option<SpatialCurve> {
     match geometry.definition() {
         Geometry::Point { position } => Some(SpatialCurve::Point(*position)),
         Geometry::Line { start, end } => {
-            let along = end.get().vector_from(start.get());
-            let direction = UnitVector3::normalized_nonzero(FiniteVector3::new(along)?)?;
-            Some(SpatialCurve::Bounded(BoundedCurve {
-                carrier: InlineCurve::Line(LineCurve::new(*start, direction)),
-                range: Some(IncreasingParameterInterval::new([0.0, along.norm()])?),
-            }))
+            BoundedCurve::segment(*start, *end).map(SpatialCurve::Bounded)
         }
         Geometry::Arc(arc) => arc_curve(arc),
     }
