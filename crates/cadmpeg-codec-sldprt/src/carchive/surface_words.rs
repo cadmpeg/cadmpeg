@@ -20,6 +20,8 @@ pub(crate) enum SurfaceWords {
     Deletion { closes: bool },
     /// A surface offset (`moOffsetRefSurface_c`): whether it is reversed.
     Offset { reversed: bool },
+    /// A thicken (`moThicken_c`): the words after its thickness.
+    Thicken { side: u32, merge: u32 },
 }
 
 /// The box of one piece (`moBBoxCenterData_c`).
@@ -57,8 +59,12 @@ pub(super) fn surfaces(reader: &Reader<'_>) -> WalkedSurfaces {
 const KNIT_CLASS: &str = "moSewRefSurface_c";
 const DELETION_CLASS: &str = "moDelFace_c";
 const OFFSET_CLASS: &str = "moOffsetRefSurface_c";
-/// The classes whose closing words are read.
-pub(super) const CLOSED_CLASSES: &[&str] = &[KNIT_CLASS, DELETION_CLASS, OFFSET_CLASS];
+const THICKEN_CLASS: &str = "moThicken_c";
+/// The class of the list of the surfaces that a thicken thickens.
+const LIST_CLASS: &str = "suObList";
+/// The classes whose words are read.
+pub(super) const CLOSED_CLASSES: &[&str] =
+    &[KNIT_CLASS, DELETION_CLASS, OFFSET_CLASS, THICKEN_CLASS];
 /// The class of the arrays after the words of a face deletion.
 const ARRAY_CLASS: &str = "su_CDWordArray";
 /// The words of a knit before its three f64.
@@ -77,6 +83,7 @@ fn closings(reader: &Reader<'_>) -> Vec<(usize, SurfaceWords)> {
             KNIT_CLASS => knit(reader, end),
             DELETION_CLASS => deletion(reader, nested, end),
             OFFSET_CLASS => offset(reader, end),
+            THICKEN_CLASS => thicken(reader, nested, end),
             _ => None,
         };
         Some((end, words?))
@@ -135,6 +142,18 @@ fn offset(reader: &Reader<'_>, end: usize) -> Option<SurfaceWords> {
     })
 }
 
+/// The f64 thickness, the side and the merge word of a thicken stand before the
+/// list of its surfaces.
+fn thicken(reader: &Reader<'_>, nested: &[Trace], end: usize) -> Option<SurfaceWords> {
+    let mut inside = nested.iter().take_while(|object| object.at < end);
+    let list = inside.find(|object| &*object.class == LIST_CLASS)?.at;
+    let word = |back: usize| reader.pu32(list.checked_sub(back)?).ok();
+    let thickness = reader.pf64(list.checked_sub(16)?).ok()?;
+    let (side, merge) = (word(8)?, word(4)?);
+    (thickness > 0.0 && thickness.is_finite() && side <= 2 && merge <= 1)
+        .then_some(SurfaceWords::Thicken { side, merge })
+}
+
 /// The boxes of pieces that the walk of `reader` read, in stream order: u32
 /// `1`, the center, a size and the number of a body of the result. The u16
 /// before the chooser of the first piece of a list counts the pieces, and u16
@@ -172,7 +191,7 @@ fn boxes(reader: &Reader<'_>) -> Vec<PieceBox> {
 
 #[cfg(test)]
 mod tests {
-    use super::{deletion, knit, offset, surfaces, PieceBox, SurfaceWords, ARRAY_CLASS};
+    use super::{deletion, knit, offset, surfaces, thicken, PieceBox, SurfaceWords, ARRAY_CLASS};
     use crate::carchive::reader::Trace;
     use crate::test_support::carchive::read_with;
 
@@ -229,6 +248,24 @@ mod tests {
                 assert_eq!(read(&nested[..1]), None);
             }
         }
+    }
+
+    #[test]
+    fn the_words_of_a_thicken_stand_before_its_surfaces() {
+        let read = |thickness: f64, side: u32, merge: u32| {
+            let mut bytes = thickness.to_le_bytes().to_vec();
+            bytes.extend(words(&[side, merge, 0]));
+            let trace = [Trace {
+                class: "suObList".into(),
+                body: 18,
+                at: 16,
+            }];
+            read_with(&bytes, None, |reader| thicken(reader, &trace, bytes.len()))
+        };
+        let stated = SurfaceWords::Thicken { side: 1, merge: 1 };
+        assert_eq!(read(0.003, 1, 1), Some(stated));
+        assert_eq!(read(0.0, 1, 1), None);
+        assert_eq!(read(0.003, 3, 1), None);
     }
 
     #[test]

@@ -192,7 +192,7 @@ impl Reader<'_> {
     }
 
     /// The boolean of the operation, whose field for it is `field`.
-    fn boolean(
+    pub(super) fn boolean(
         &mut self,
         op: Option<&BooleanOp>,
         adds: bool,
@@ -239,7 +239,7 @@ impl Reader<'_> {
 }
 
 pub(in crate::design_v11) const BOOLEAN_FIELD: &str = "definition.operation.value.output.boolean";
-const RIB_BOOLEAN_FIELD: &str = "definition.operation.value.boolean";
+pub(super) const OWN_BOOLEAN_FIELD: &str = "definition.operation.value.boolean";
 
 pub(in crate::design_v11) const UNREAD_BOOLEAN: &str = "how the result combines with the bodies";
 
@@ -750,16 +750,16 @@ pub(super) fn rib(mut reader: Reader<'_>) -> FeatureOperation {
     reader.unread("the side, the direction and the extent of a rib");
     let boolean = match source_boolean(reader.record) {
         Some(SourceBoolean::NewBody) => Some(Boolean::NewBody),
-        Some(SourceBoolean::Apply(op)) => reader.boolean(Some(&op), true, RIB_BOOLEAN_FIELD),
+        Some(SourceBoolean::Apply(op)) => reader.boolean(Some(&op), true, OWN_BOOLEAN_FIELD),
         None if reader.record.properties.contains_key("Operation") => {
             reader.unread("the operation of a rib");
             None
         }
         None => {
             if reader.body {
-                reader.inferred(RIB_BOOLEAN_FIELD);
+                reader.inferred(OWN_BOOLEAN_FIELD);
             }
-            reader.boolean(Some(&BooleanOp::Join), true, RIB_BOOLEAN_FIELD)
+            reader.boolean(Some(&BooleanOp::Join), true, OWN_BOOLEAN_FIELD)
         }
     };
     FeatureOperation::Rib(Box::new(Rib {
