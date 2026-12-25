@@ -194,6 +194,18 @@ impl Reader<'_> {
         self.output(sheet, op.as_ref(), true)
     }
 
+    /// The result of a loft. The merge word of a solid loft is `0` where its
+    /// result is a body of its own, and `1` or `2` where it joins the bodies.
+    fn lofted(&mut self) -> SolidOutput {
+        match self.context.read.loft_merge(self.record) {
+            Some(0) => SolidOutput {
+                body: self.form(false),
+                boolean: Some(Boolean::NewBody),
+            },
+            word => self.swept(matches!(word, Some(1 | 2))),
+        }
+    }
+
     /// How the result of the feature, whose record states `op`, combines with
     /// the bodies. A join into a part that holds no body is a new body, as is
     /// the result of a class that `adds` material and states no operation.
@@ -777,7 +789,7 @@ pub(super) fn loft(mut reader: Reader<'_>) -> FeatureOperation {
             smoothing: None,
             section_law: None,
         },
-        output: reader.swept(false),
+        output: reader.lofted(),
         native_options: NativeOptions::new(),
         source_settings: NativeOptions::new(),
     }))
