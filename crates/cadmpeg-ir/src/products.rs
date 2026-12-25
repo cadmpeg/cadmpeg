@@ -224,6 +224,13 @@ impl ProductDefinition {
         matches!(self.storage, Storage::File { source: None, .. })
     }
 
+    /// The bodies that this definition lists: its own, then those of its
+    /// instances.
+    pub fn listed_bodies(&self) -> impl Iterator<Item = &BodyId> {
+        let instances = self.instance_bodies.iter();
+        (self.bodies.iter()).chain(instances.flat_map(|instance| &instance.bodies))
+    }
+
     /// Whether this is a root definition that states nothing beyond its kind
     /// and the bodies and meshes its file holds at its top: the document
     /// itself, which a writer of one document writes as that document and not
@@ -526,14 +533,7 @@ impl crate::document::CadIr {
         let definitions = &self.model.product_definitions;
         let held: std::collections::BTreeSet<&str> = definitions
             .iter()
-            .flat_map(|definition| {
-                definition.bodies.iter().chain(
-                    definition
-                        .instance_bodies
-                        .iter()
-                        .flat_map(|instance| &instance.bodies),
-                )
-            })
+            .flat_map(ProductDefinition::listed_bodies)
             .map(BodyId::as_str)
             .collect();
         let bodies: Vec<BodyId> = self

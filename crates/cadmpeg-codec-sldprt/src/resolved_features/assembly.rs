@@ -539,6 +539,7 @@ fn type_scalars_from_archive(
         std::mem::take(&mut walk.known_tags),
     );
     exact.insert_sweeps(&lane.id, std::mem::take(&mut walk.sweeps));
+    exact.insert_guides(&lane.id, std::mem::take(&mut walk.guides));
     exact.insert_threads(&lane.id, std::mem::take(&mut walk.threads));
     exact.insert_thread_values(&lane.id, std::mem::take(&mut walk.thread_values));
     exact.insert_flat_faces(&lane.id, std::mem::take(&mut walk.flat_faces));

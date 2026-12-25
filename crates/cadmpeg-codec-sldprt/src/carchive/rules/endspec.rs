@@ -408,8 +408,9 @@ fn target_of(
             .flatten()
             .and_then(|entity| match entity {
                 WalkedEntity::Vertex(_) => Some(entity),
-                WalkedEntity::SketchPoint { sketch, .. } => Some(WalkedEntity::SketchPoint {
+                WalkedEntity::SketchPoint { sketch, slot, .. } => Some(WalkedEntity::SketchPoint {
                     sketch,
+                    slot,
                     held: held_point(r, at..end),
                 }),
                 _ => None,

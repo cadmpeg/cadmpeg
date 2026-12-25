@@ -249,6 +249,7 @@ fn whole_period_extent_is_marked_where_its_width_rounds() {
         curve: &curve,
         domain: SpineDomain::Periodic([16383.0, 16384.0]),
         knots: Vec::new(),
+        degree: 1,
         samples: std::cell::OnceCell::new(),
     };
     let start = 16383.5_f64.next_up();

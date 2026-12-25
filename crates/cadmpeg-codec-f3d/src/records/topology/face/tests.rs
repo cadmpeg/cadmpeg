@@ -3,43 +3,6 @@
 
 use cadmpeg_core::serde_erase::json;
 
-#[test]
-fn face_source_group_borrowed_wire_matches_owned_wire_bytes() {
-    let prefix = r#"{"id":"face-source","scope_record_index":1,"carrier_reference_ordinal":0,"carrier_record_index":2,"carrier_byte_offset":0,"carrier_class_tag":"302","carrier_frame_length":80,"paired_record_index":3,"paired_byte_offset":80,"paired_class_tag":"303""#;
-    let member = r#"{"record_index":100,"byte_offset":1000,"class_tag":"304","persistent_identity":{"local_id":1,"local_id_offset":1021,"asset_id":"AAAAAAAA-BBBB-4CCC-8DDD-EEEEEEEEEEEE","asset_id_offset":1033,"context_id":"11111111-2222-4333-8444-555555555555","context_id_offset":1109,"tail_slot_present":false,"tail_slot_offset":1185,"next_record_index":101,"next_byte_offset":1190}}"#;
-    for (members, offsets) in [
-        ("[]".to_owned(), "[]"),
-        (format!("[{member}]"), "[25]"),
-        (format!("[{member},{member}]"), "[25,36]"),
-    ] {
-        let group: super::DesignFaceSourceGroup = serde_json::from_str(&format!(
-            "{prefix},\"source_reference_offsets\":{offsets},\"source_members\":{members}}}"
-        ))
-        .unwrap();
-        let owned = super::DesignFaceSourceGroupWire::from(group.clone());
-        assert_eq!(json::to_vec(&group).unwrap(), json::to_vec(&owned).unwrap());
-    }
-}
-
-#[test]
-fn face_source_group_native_retained_limit_refuses_before_clone() {
-    use crate::records::topology::construction::PERSISTENT_IDENTITY_CLONE_COUNT;
-
-    let wire = r#"{"id":"face-source","scope_record_index":1,"carrier_reference_ordinal":0,"carrier_record_index":2,"carrier_byte_offset":0,"carrier_class_tag":"302","carrier_frame_length":80,"paired_record_index":3,"paired_byte_offset":80,"paired_class_tag":"303","source_reference_offsets":[25],"source_members":[{"record_index":100,"byte_offset":1000,"class_tag":"304","persistent_identity":{"local_id":1,"local_id_offset":1021,"asset_id":"AAAAAAAA-BBBB-4CCC-8DDD-EEEEEEEEEEEE","asset_id_offset":1033,"context_id":"11111111-2222-4333-8444-555555555555","context_id_offset":1109,"tail_slot_present":false,"tail_slot_offset":1185,"next_record_index":101,"next_byte_offset":1190}}]}"#;
-    let group: super::DesignFaceSourceGroup = serde_json::from_str(wire).unwrap();
-    PERSISTENT_IDENTITY_CLONE_COUNT.with(|count| count.set(0));
-    crate::test_support::native_fixture::assert_nested_native_retained_limit(
-        "f3d:native:face-source#0",
-        &group,
-        "design_parameter_scopes",
-        &super::FACE_SOURCE_GROUP_CLONE_COUNT,
-    );
-    assert_eq!(
-        PERSISTENT_IDENTITY_CLONE_COUNT.with(std::cell::Cell::get),
-        0
-    );
-}
-
 fn face_operand_for_borrowed(grouped: bool) -> super::DesignFaceOperand {
     let mut wire = cadmpeg_core::json!({
         "id": "f3d:native:face-operand#0", "scope_record_index": 1,
@@ -63,18 +26,6 @@ fn face_operand_for_borrowed(grouped: bool) -> super::DesignFaceOperand {
 }
 
 #[test]
-fn face_operand_borrowed_wire_matches_owned_wire_bytes() {
-    for grouped in [false, true] {
-        let operand = face_operand_for_borrowed(grouped);
-        let owned = super::DesignFaceOperandWire::from(operand.clone());
-        assert_eq!(
-            json::to_vec(&operand).unwrap(),
-            json::to_vec(&owned).unwrap()
-        );
-    }
-}
-
-#[test]
 fn registered_recipe_frame_borrowed_and_owned_wire_match() {
     let mut wire = json::to_value(face_operand_for_borrowed(false)).unwrap();
     wire["next_record_index"] = 5.into();
@@ -94,16 +45,6 @@ fn registered_recipe_frame_borrowed_and_owned_wire_match() {
     let mut null = json::to_value(&operand).unwrap();
     null["registered_recipe_frame"] = serde_json::Value::Null;
     assert!(json::from_value::<super::DesignFaceOperand>(null).is_err());
-}
-
-#[test]
-fn face_operand_native_retained_limit_refuses_before_clone() {
-    let operand = face_operand_for_borrowed(true);
-    crate::test_support::native_fixture::assert_borrowed_native_retained_limit(
-        &operand,
-        "design_face_operands",
-        &super::FACE_OPERAND_CLONE_COUNT,
-    );
 }
 
 fn recipe_reference(

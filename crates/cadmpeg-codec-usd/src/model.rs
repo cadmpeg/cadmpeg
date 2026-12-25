@@ -32,11 +32,12 @@ use cadmpeg_ir::products::{
     ExternalDocument, Occurrence, ProductDefinition, ProductDefinitionKind, Storage,
 };
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::{Angle, FiniteReal};
+use cadmpeg_ir::scalar::{Angle, FiniteReal, PositiveReal};
 use cadmpeg_ir::tessellation::{
     MeshColors, Meshed, ShadedTriangle, ShadedVertex, Tessellation, TessellationMesh,
     TessellationTriangleGroup, TextureCoordinateAddressing, TextureCoordinates,
 };
+use cadmpeg_ir::topology::wire_body::WireBodyIds;
 use cadmpeg_ir::topology::{
     Body, BodyKind, Color, Edge, EdgeCarrier, Face, FaceLoops, Point, Region, Sense, Shell, Vertex,
 };
@@ -55,7 +56,7 @@ use crate::schema::mesh::{MeshData, Normals};
 use crate::schema::patch::PatchData;
 use crate::schema::shading::{Bound, SurfaceShader};
 use crate::schema::texture::SlotKind;
-use crate::schema::xform::{compose, invert, local_transform, Affine, XformError, IDENTITY};
+use crate::schema::xform::{local_transform, XformError};
 use crate::schema::Issues;
 use crate::stage::{Prim, Stage};
 use crate::text::syntax::{Layer, MetaValue, Value};
@@ -359,7 +360,7 @@ pub(crate) fn build<'a>(
         }
     }
     for root in stage.roots.clone() {
-        builder.prim(root, None, &IDENTITY)?;
+        builder.prim(root, None, Transform::identity())?;
     }
     let stated_occurrences: BTreeSet<&str> = builder
         .ir
@@ -501,7 +502,7 @@ impl Builder<'_, '_, '_, '_> {
         &mut self,
         index: usize,
         owner: Option<&str>,
-        parent_world: &Affine,
+        parent_world: Transform,
     ) -> Result<bool, CodecError> {
         let stage = self.stage;
         let Some(prim) = stage.prims.get(index) else {
@@ -535,7 +536,7 @@ impl Builder<'_, '_, '_, '_> {
             }
             Role::Group if holds_only_shading(stage, prim) => {
                 for child in prim.children.clone() {
-                    self.collect_unplaced(child, parent_world)?;
+                    self.collect_unplaced(child)?;
                 }
                 return Ok(false);
             }
@@ -555,26 +556,33 @@ impl Builder<'_, '_, '_, '_> {
                 };
                 tally.push(format!("{}: {reason}", prim.path));
                 crate::schema::xform::LocalTransform {
-                    matrix: IDENTITY,
+                    matrix: Transform::identity(),
                     resets_stack: false,
                 }
             }
         };
         let placement = if local.resets_stack {
-            match invert(parent_world) {
-                Some(inverse) => compose(&inverse, &local.matrix),
-                None => {
-                    self.tallies
-                        .xform_unread
-                        .push(format!("{}: the parent transform is singular", prim.path));
-                    local.matrix
-                }
-            }
+            let relative = parent_world
+                .try_inverse_affine()
+                .and_then(|inverse| inverse.compose(local.matrix));
+            relative.unwrap_or_else(|error| {
+                self.tallies.xform_unread.push(format!(
+                    "{}: the inverse of the parent transform is not usable: {error}",
+                    prim.path
+                ));
+                local.matrix
+            })
         } else {
             local.matrix
         };
-        let world = compose(parent_world, &placement);
-        let transform = self.transform(&placement).unwrap_or_else(|| {
+        let world = parent_world.compose(placement).unwrap_or_else(|_| {
+            self.tallies.xform_unread.push(format!(
+                "{}: the transform composed with those of its parents is not finite",
+                prim.path
+            ));
+            parent_world
+        });
+        let transform = self.transform(placement).unwrap_or_else(|| {
             self.tallies
                 .xform_unread
                 .push(format!("{}: the transform is not finite", prim.path));
@@ -600,7 +608,7 @@ impl Builder<'_, '_, '_, '_> {
             }
         }
         if let Some(owner) = owner {
-            if self.primitive_collider(prim, owner, &placement)? {
+            if self.primitive_collider(prim, owner, placement)? {
                 return Ok(false);
             }
         }
@@ -678,17 +686,13 @@ impl Builder<'_, '_, '_, '_> {
             {
                 continue;
             }
-            self.prim(child, Some(&definition), &world)?;
+            self.prim(child, Some(&definition), world)?;
         }
         Ok(true)
     }
 
-    fn transform(&self, matrix: &Affine) -> Option<Transform> {
-        let mut rows = *matrix;
-        for row in &mut rows {
-            row[3] *= self.scale;
-        }
-        Transform::affine(rows)
+    fn transform(&self, matrix: Transform) -> Option<Transform> {
+        matrix.scaled_translation(PositiveReal::new(self.scale)?)
     }
 
     fn charge_malformed(&mut self, since: usize, error: impl std::fmt::Display) -> String {
@@ -744,8 +748,8 @@ impl Builder<'_, '_, '_, '_> {
                         let bodies = self.brep_array(source_prim, &fallbacks, key, true)?;
                         let local = local_transform(source_prim, &mut self.issues)
                             .ok()
-                            .filter(|local| local.matrix != IDENTITY)
-                            .and_then(|local| self.transform(&local.matrix));
+                            .filter(|local| local.matrix != Transform::identity())
+                            .and_then(|local| self.transform(local.matrix));
                         for body in &mut self.ir.geometry.bodies[start..] {
                             body.transform = local;
                             body.name = Some(definition_name(prim, key).to_owned());
@@ -1521,15 +1525,16 @@ impl Builder<'_, '_, '_, '_> {
         }
         self.tallies.rejected_curves += broken;
         self.tallies.unread_curves += unread;
-        let region = crate::ids::region(key);
-        let shell = Shell::with_members(crate::ids::shell(key), region.clone(), edges, Vec::new());
-        self.ir.geometry.shells.push(shell);
-        self.ir.geometry.regions.push(Region::new(
-            region.clone(),
-            crate::ids::body(key),
-            vec![crate::ids::shell(key)],
-        ));
-        self.body(prim, key, BodyKind::Wire);
+        let color = self.display_color(prim);
+        let ids = WireBodyIds {
+            body: crate::ids::body(key),
+            region: crate::ids::region(key),
+            shell: crate::ids::shell(key),
+        };
+        if let Some(body) = (self.ir.geometry).push_wire_body(ids, edges, Vec::new()) {
+            body.name = Some(definition_name(prim, key).to_owned());
+            body.color = color;
+        }
         self.transferred = true;
         self.admit("usd_curves")?;
         Ok(Some(crate::ids::body(key)))

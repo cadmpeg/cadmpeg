@@ -142,16 +142,8 @@ fn selected_bodies(
 }
 
 fn faces_of_bodies(geometry: &Topology, bodies: &BTreeSet<BodyId>) -> BTreeSet<FaceId> {
-    let shells: BTreeSet<_> = geometry
-        .regions
-        .iter()
-        .filter(|region| bodies.contains(&region.body))
-        .flat_map(cadmpeg_ir::topology::Region::stated_shells)
-        .collect();
     geometry
-        .faces
-        .iter()
-        .filter(|face| shells.contains(&face.shell))
+        .faces_of_bodies(|body| bodies.contains(body))
         .map(|face| face.id.clone())
         .collect()
 }

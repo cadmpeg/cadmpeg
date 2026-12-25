@@ -631,6 +631,9 @@ pub struct StreamUnits {
     open_units: Vec<usize>,
     broken_marks: Vec<u32>,
     epoch: u32,
+    /// Epoch-stamped mapping from table position to DSU local index.
+    dirty_local: Vec<(u32, u32)>,
+    dirty_epoch: u32,
     clean_trace_totals: TraceSummary,
     complex_units: BTreeSet<usize>,
     clean_stats: Stats,
@@ -651,6 +654,8 @@ impl Default for StreamUnits {
             open_units: Vec::new(),
             broken_marks: Vec::new(),
             epoch: 0,
+            dirty_local: Vec::new(),
+            dirty_epoch: 0,
             clean_trace_totals: TraceSummary::default(),
             complex_units: BTreeSet::new(),
             clean_stats: Stats::default(),
@@ -1935,6 +1940,25 @@ impl StreamUnits {
         }
 
         let is_full_dirty = dirty_positions.len() == records.len();
+        if !is_full_dirty {
+            self.dirty_epoch = match self.dirty_epoch.checked_add(1) {
+                Some(next) => next,
+                None => {
+                    self.dirty_local.fill((0, 0));
+                    1
+                }
+            };
+            if self.dirty_local.len() < records.len() {
+                self.dirty_local.resize(records.len(), (0, 0));
+            }
+            for (local_at, &at) in dirty_positions.iter().enumerate() {
+                let local_u32 = u32::try_from(local_at)
+                    .map_err(|_| malformed("ASM record count exceeds the u32 range"))?;
+                self.dirty_local[at] = (self.dirty_epoch, local_u32);
+            }
+        }
+        let dirty_epoch = self.dirty_epoch;
+        let dirty_local = &self.dirty_local;
         let mut parent: Vec<usize> = (0..dirty_positions.len()).collect();
         let mut dangling = Vec::new();
         for (local_at, &at) in dirty_positions.iter().enumerate() {
@@ -1945,11 +1969,12 @@ impl StreamUnits {
                     continue;
                 };
                 let local_target = if is_full_dirty {
-                    Ok(target_pos)
+                    Some(target_pos)
                 } else {
-                    dirty_positions.binary_search(&target_pos)
+                    let (stamp, idx) = dirty_local[target_pos];
+                    (stamp == dirty_epoch).then(|| index_from_u32(idx))
                 };
-                let Ok(local_target) = local_target else {
+                let Some(local_target) = local_target else {
                     return Err(malformed("an ASM record refers into a unit it is not in"));
                 };
                 disjoint_set::union_to_least(&mut parent, local_at, local_target);
@@ -1959,19 +1984,30 @@ impl StreamUnits {
             .into_iter()
             .map(|local_at| disjoint_set::root(&mut parent, local_at))
             .collect::<FastSet<_>>();
-        let mut members = BTreeMap::<usize, Vec<usize>>::new();
+        let mut root_pairs = Vec::with_capacity(dirty_positions.len());
         for (local_at, &at) in dirty_positions.iter().enumerate() {
-            members
-                .entry(disjoint_set::root(&mut parent, local_at))
-                .or_default()
-                .push(at);
+            root_pairs.push((disjoint_set::root(&mut parent, local_at), at));
+        }
+        root_pairs.sort_unstable_by_key(|&(root, at)| (root, at));
+        let mut members: Vec<(usize, Vec<usize>)> = Vec::new();
+        let mut pair_idx = 0_usize;
+        while pair_idx < root_pairs.len() {
+            let root = root_pairs[pair_idx].0;
+            let start = pair_idx;
+            while pair_idx < root_pairs.len() && root_pairs[pair_idx].0 == root {
+                pair_idx += 1;
+            }
+            let mut group = Vec::with_capacity(pair_idx - start);
+            for &(_, at) in &root_pairs[start..pair_idx] {
+                group.push(at);
+            }
+            members.push((root, group));
         }
 
         let mut next_label = self.units.len();
         let mut fresh = std::mem::take(&mut self.free);
         let mut decoded = Vec::with_capacity(members.len());
         let mut units = Vec::with_capacity(members.len());
-        let members = members.into_iter().collect::<Vec<_>>();
         let table = source.carriers.table();
         let decode = |local: &DecodeContext<'_>,
                       positions: &[usize],
@@ -2214,7 +2250,19 @@ impl StreamUnits {
             }
         }
 
-        let parallel_reclaim = workers > 1 && dirty_arenas_mask.count_ones() > 1;
+        // Reclaim equal stale rows on dirty runs only and finalize `ArenaOrigins`.
+        let mut total_reclaim_rows = 0_usize;
+        let mut reclaim_arenas = 0_usize;
+        for i in 0..ARENAS {
+            if (dirty_arenas_mask & (1_u64 << i)) != 0
+                && !stale_runs[i].is_empty()
+                && !new_runs_arr[i].is_empty()
+            {
+                total_reclaim_rows += stale_origins[i].len();
+                reclaim_arenas += 1;
+            }
+        }
+        let parallel_reclaim = workers > 1 && reclaim_arenas > 1 && total_reclaim_rows >= 4096;
         arena = 0;
         let reclaim_err: Result<(), CodecError> = std::thread::scope(|scope| {
             let mut handles = Vec::new();
@@ -2229,6 +2277,160 @@ impl StreamUnits {
                         $stale_orig,
                         $stale_r,
                         $rec,
+                    );
+                };
+                (regions, $rows:expr, $seg:expr, $new_r:expr, $stale_rows:expr, $stale_orig:expr, $stale_r:expr, $rec:expr) => {
+                    reclaim_segments(
+                        $rows,
+                        $seg,
+                        $new_r,
+                        &StaleSlice {
+                            rows: $stale_rows,
+                            origins: $stale_orig,
+                            runs: $stale_r,
+                        },
+                        $rec,
+                        |row, old| row == old,
+                    );
+                };
+                (shells, $rows:expr, $seg:expr, $new_r:expr, $stale_rows:expr, $stale_orig:expr, $stale_r:expr, $rec:expr) => {
+                    reclaim_segments(
+                        $rows,
+                        $seg,
+                        $new_r,
+                        &StaleSlice {
+                            rows: $stale_rows,
+                            origins: $stale_orig,
+                            runs: $stale_r,
+                        },
+                        $rec,
+                        |row, old| row == old,
+                    );
+                };
+                (edge_continuities, $rows:expr, $seg:expr, $new_r:expr, $stale_rows:expr, $stale_orig:expr, $stale_r:expr, $rec:expr) => {
+                    reclaim_segments(
+                        $rows,
+                        $seg,
+                        $new_r,
+                        &StaleSlice {
+                            rows: $stale_rows,
+                            origins: $stale_orig,
+                            runs: $stale_r,
+                        },
+                        $rec,
+                        |row, old| row == old,
+                    );
+                };
+                (edge_ownerships, $rows:expr, $seg:expr, $new_r:expr, $stale_rows:expr, $stale_orig:expr, $stale_r:expr, $rec:expr) => {
+                    reclaim_segments(
+                        $rows,
+                        $seg,
+                        $new_r,
+                        &StaleSlice {
+                            rows: $stale_rows,
+                            origins: $stale_orig,
+                            runs: $stale_r,
+                        },
+                        $rec,
+                        |row, old| row == old,
+                    );
+                };
+                (vertex_ownerships, $rows:expr, $seg:expr, $new_r:expr, $stale_rows:expr, $stale_orig:expr, $stale_r:expr, $rec:expr) => {
+                    reclaim_segments(
+                        $rows,
+                        $seg,
+                        $new_r,
+                        &StaleSlice {
+                            rows: $stale_rows,
+                            origins: $stale_orig,
+                            runs: $stale_r,
+                        },
+                        $rec,
+                        |row, old| row == old,
+                    );
+                };
+                (face_sidedness, $rows:expr, $seg:expr, $new_r:expr, $stale_rows:expr, $stale_orig:expr, $stale_r:expr, $rec:expr) => {
+                    reclaim_segments(
+                        $rows,
+                        $seg,
+                        $new_r,
+                        &StaleSlice {
+                            rows: $stale_rows,
+                            origins: $stale_orig,
+                            runs: $stale_r,
+                        },
+                        $rec,
+                        |row, old| row == old,
+                    );
+                };
+                (face_native_keys, $rows:expr, $seg:expr, $new_r:expr, $stale_rows:expr, $stale_orig:expr, $stale_r:expr, $rec:expr) => {
+                    reclaim_segments(
+                        $rows,
+                        $seg,
+                        $new_r,
+                        &StaleSlice {
+                            rows: $stale_rows,
+                            origins: $stale_orig,
+                            runs: $stale_r,
+                        },
+                        $rec,
+                        |row, old| row == old,
+                    );
+                };
+                (tolerant_edge_tails, $rows:expr, $seg:expr, $new_r:expr, $stale_rows:expr, $stale_orig:expr, $stale_r:expr, $rec:expr) => {
+                    reclaim_segments(
+                        $rows,
+                        $seg,
+                        $new_r,
+                        &StaleSlice {
+                            rows: $stale_rows,
+                            origins: $stale_orig,
+                            runs: $stale_r,
+                        },
+                        $rec,
+                        |row, old| row == old,
+                    );
+                };
+                (mesh_surface_sentinels, $rows:expr, $seg:expr, $new_r:expr, $stale_rows:expr, $stale_orig:expr, $stale_r:expr, $rec:expr) => {
+                    reclaim_segments(
+                        $rows,
+                        $seg,
+                        $new_r,
+                        &StaleSlice {
+                            rows: $stale_rows,
+                            origins: $stale_orig,
+                            runs: $stale_r,
+                        },
+                        $rec,
+                        |row, old| row == old,
+                    );
+                };
+                (body_native_keys, $rows:expr, $seg:expr, $new_r:expr, $stale_rows:expr, $stale_orig:expr, $stale_r:expr, $rec:expr) => {
+                    reclaim_segments(
+                        $rows,
+                        $seg,
+                        $new_r,
+                        &StaleSlice {
+                            rows: $stale_rows,
+                            origins: $stale_orig,
+                            runs: $stale_r,
+                        },
+                        $rec,
+                        |row, old| row == old,
+                    );
+                };
+                (wire_topologies, $rows:expr, $seg:expr, $new_r:expr, $stale_rows:expr, $stale_orig:expr, $stale_r:expr, $rec:expr) => {
+                    reclaim_segments(
+                        $rows,
+                        $seg,
+                        $new_r,
+                        &StaleSlice {
+                            rows: $stale_rows,
+                            origins: $stale_orig,
+                            runs: $stale_r,
+                        },
+                        $rec,
+                        |row, old| row == old,
                     );
                 };
                 (unbounded_faces, $rows:expr, $seg:expr, $new_r:expr, $stale_rows:expr, $stale_orig:expr, $stale_r:expr, $rec:expr) => {
@@ -2321,6 +2523,8 @@ impl StreamUnits {
                         let prefix_len = prefix_lens[arena_idx];
                         let rows_ref = &graph.$name;
                         let out_origin = &mut origins.$name;
+                        let has_reclaim_work =
+                            direct_removed.is_none() && !stale_r.is_empty() && !new_r.is_empty();
                         let run = move || -> Result<(), CodecError> {
                             if let Some(removed_tail) = direct_removed {
                                 if removed_tail.is_empty()
@@ -2394,7 +2598,7 @@ impl StreamUnits {
                             }
                             Ok(())
                         };
-                        if parallel_reclaim {
+                        if parallel_reclaim && has_reclaim_work {
                             handles.push(scope.spawn(run));
                         } else {
                             run()?;
@@ -2491,6 +2695,8 @@ impl Clone for StreamUnits {
             open_units: self.open_units.clone(),
             broken_marks: self.broken_marks.clone(),
             epoch: self.epoch,
+            dirty_local: Vec::new(),
+            dirty_epoch: 0,
             clean_trace_totals: self.clean_trace_totals.clone(),
             complex_units: self.complex_units.clone(),
             clean_stats: self.clean_stats.clone(),
@@ -2523,4 +2729,56 @@ pub fn clone_graph(graph: &AsmBrep) -> AsmBrep {
         (@ $arena:ident) => { graph.$arena.clone() };
     }
     asm_arenas!(copy)
+}
+
+#[cfg(test)]
+mod reclaim_parity_tests {
+    use super::floats;
+    use cadmpeg_ir::ids::{BodyId, RegionId, ShellId};
+    use cadmpeg_ir::topology::{Body, BodyKind, Color, Region, Shell};
+
+    #[test]
+    fn float_bearing_and_float_free_reclaim_predicates_match_bit_exactness() {
+        let mut scratch = Vec::new();
+        // Raw f64 fields still distinguish -0.0 from +0.0 via `floats::same_bits`
+        // and `to_bits()`.
+        assert!(!floats::same_bits(&0.0_f64, &-0.0_f64, &mut scratch));
+        assert_ne!(0.0_f64.to_bits(), (-0.0_f64).to_bits());
+
+        // `Body` remains on the `floats::same_bits` reclaim path; `Color`
+        // components normalize `-0.0` via `serialize_one_zero` on serialization.
+        let body_pos = Body {
+            id: BodyId::mint("f3d:brep:body#0").unwrap(),
+            kind: BodyKind::Solid,
+            transform: None,
+            name: None,
+            color: Color::new(0.0, 0.5, 1.0, 1.0),
+            visible: None,
+            unstated: None,
+        };
+        let body_neg = Body {
+            color: Color::new(-0.0, 0.5, 1.0, 1.0),
+            ..body_pos.clone()
+        };
+        assert_eq!(body_pos, body_neg);
+        assert!(floats::same_bits(&body_pos, &body_neg, &mut scratch));
+
+        // Float-free arenas (`regions`, `shells`) compare bit-exact with `==`.
+        let r1 = Region::new(
+            RegionId::mint("f3d:brep:region#0").unwrap(),
+            BodyId::mint("f3d:brep:body#0").unwrap(),
+            vec![ShellId::mint("f3d:brep:shell#0").unwrap()],
+        );
+        let r2 = r1.clone();
+        assert_eq!(r1, r2);
+        assert!(floats::same_bits(&r1, &r2, &mut scratch));
+
+        let s1 = Shell::new(
+            ShellId::mint("f3d:brep:shell#0").unwrap(),
+            RegionId::mint("f3d:brep:region#0").unwrap(),
+        );
+        let s2 = s1.clone();
+        assert_eq!(s1, s2);
+        assert!(floats::same_bits(&s1, &s2, &mut scratch));
+    }
 }

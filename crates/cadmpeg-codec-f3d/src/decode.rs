@@ -6878,24 +6878,13 @@ pub(crate) fn resolve_face_appearance_bindings(
             Some((face, &binding.appearance))
         })
         .collect::<HashMap<_, _>>();
-    let regions = ir
-        .geometry
-        .regions
-        .iter()
-        .map(|region| (&region.id, &region.body))
-        .collect::<HashMap<_, _>>();
-    let shells = ir
-        .geometry
-        .shells
-        .iter()
-        .filter_map(|shell| Some((&shell.id, *regions.get(&shell.region)?)))
-        .collect::<HashMap<_, _>>();
+    let owners = ir.geometry.body_owners();
     let places = ir
         .geometry
         .faces
         .iter()
         .enumerate()
-        .map(|(index, face)| (&face.id, (index, shells.get(&face.shell).copied())))
+        .map(|(index, face)| (&face.id, (index, owners.of_face(face))))
         .collect::<HashMap<_, _>>();
     let appearance_index = AppearanceIndex::new(&ir.model.appearances);
     let shown = |token: &crate::records::references::DesignVisualToken| {

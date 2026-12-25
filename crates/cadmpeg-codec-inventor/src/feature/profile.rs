@@ -21,6 +21,7 @@ use cadmpeg_ir::math::planar::segment::{loop_winding, PlanarSegment};
 use cadmpeg_ir::math::point_grid::PointGrid;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::PositiveLength;
+use cadmpeg_ir::topology::owners::BodyOwners;
 use cadmpeg_ir::topology::EdgeCarrier;
 
 use super::maps::{BoundaryPiece, ProfileRead, RegionRead};
@@ -228,25 +229,11 @@ fn profile_wires(
                 ));
         }
     }
-    let region_bodies = brep
-        .regions
-        .iter()
-        .map(|region| (region.id.as_str(), region.body.as_str()))
-        .collect::<HashMap<_, _>>();
-    let shell_bodies = brep
-        .shells
-        .iter()
-        .filter_map(|shell| {
-            Some((
-                shell.id.as_str(),
-                *region_bodies.get(shell.region.as_str())?,
-            ))
-        })
-        .collect::<HashMap<_, _>>();
+    let owners = BodyOwners::new(&brep.regions, &brep.shells);
     let keys = brep
         .body_native_keys
         .iter()
-        .filter_map(|key| Some((key.body.as_str(), key.asm_body_key?)))
+        .filter_map(|key| Some((&key.body, key.asm_body_key?)))
         .collect::<HashMap<_, _>>();
     let edges = brep
         .edges
@@ -255,10 +242,7 @@ fn profile_wires(
         .collect::<HashMap<_, _>>();
     let mut rings = Vec::new();
     for wire in &brep.wire_topologies {
-        let Some(key) = shell_bodies
-            .get(wire.shell.as_str())
-            .and_then(|body| keys.get(body))
-        else {
+        let Some(key) = owners.of_shell(&wire.shell).and_then(|body| keys.get(body)) else {
             continue;
         };
         rings.push((*key, wire.members.edges().iter().collect::<Vec<_>>()));
@@ -276,7 +260,7 @@ fn profile_wires(
     for loop_ in &brep.loops {
         let Some(key) = faces
             .get(loop_.face.as_str())
-            .and_then(|face| shell_bodies.get(face.shell.as_str()))
+            .and_then(|face| owners.of_face(face))
             .and_then(|body| keys.get(body))
         else {
             continue;

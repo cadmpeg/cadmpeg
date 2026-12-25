@@ -13,6 +13,18 @@ pub struct ChartSamples {
 }
 
 impl ChartSamples {
+    /// The samples of a chart that states only its points, in millimetres: the
+    /// chord lengths between them accumulate the parameters. `None` where a
+    /// coordinate or a parameter is not finite, or no two points differ.
+    #[must_use]
+    pub fn along_chords(points: Vec<Point3>, preamble: ChartPreamble) -> Option<Self> {
+        let points = points
+            .into_iter()
+            .map(FinitePoint3::new)
+            .collect::<Option<Vec<_>>>()?;
+        Self::from_xyz3(points, preamble)
+    }
+
     fn from_xyz3(points: Vec<FinitePoint3>, preamble: ChartPreamble) -> Option<Self> {
         if points.len() < 2 {
             return None;
@@ -77,7 +89,9 @@ impl ChartSamples {
             .map(|samples| Self { samples })
     }
 
-    pub(crate) fn points(&self) -> Vec<Point3> {
+    /// Every model-space chart point in sample order.
+    #[must_use]
+    pub fn points(&self) -> Vec<Point3> {
         self.samples.iter().map(|sample| sample.0.get()).collect()
     }
     pub(super) fn iter_points(&self) -> impl DoubleEndedIterator<Item = Point3> + '_ {
@@ -86,7 +100,9 @@ impl ChartSamples {
     pub(crate) fn len(&self) -> usize {
         self.samples.len()
     }
-    pub(crate) fn parameters(&self) -> Vec<f64> {
+    /// Every native chart parameter in sample order.
+    #[must_use]
+    pub fn parameters(&self) -> Vec<f64> {
         self.samples.iter().map(|sample| sample.1.get()).collect()
     }
 
@@ -415,10 +431,8 @@ mod tests {
     #[test]
     fn a_chart_fit_tolerance_is_the_millimetre_chordal_error() {
         for value in [-1.0, f64::NAN, f64::INFINITY] {
-            assert_eq!(
-                ChartPreamble::new(0.0, 1.0, value, 0.0),
-                Err("chordal_error: must be finite and non-negative")
-            );
+            let err = ChartPreamble::new(0.0, 1.0, value, 0.0).unwrap_err();
+            assert!(err.contains("chordal_error"), "{value}: {err}");
         }
         let get = |preamble: ChartPreamble| {
             preamble.fit_tolerance().map(|tolerance| {
@@ -457,10 +471,18 @@ mod tests {
                     .ok_or("points: carrier requires two distinct points")
             })
         };
-        assert!(make_samples(Vec::new(), Vec::new()).is_err());
-        assert!(make_samples(vec![points[0]], vec![0.0]).is_err());
-        assert!(make_samples(points.clone(), vec![0.0]).is_err());
-        assert!(make_samples(points.clone(), vec![0.0, 1.0, 2.0]).is_err());
+        assert!(make_samples(Vec::new(), Vec::new())
+            .unwrap_err()
+            .contains("points"));
+        assert!(make_samples(vec![points[0]], vec![0.0])
+            .unwrap_err()
+            .contains("points"));
+        assert!(make_samples(points.clone(), vec![0.0])
+            .unwrap_err()
+            .contains("native_parameters"));
+        assert!(make_samples(points.clone(), vec![0.0, 1.0, 2.0])
+            .unwrap_err()
+            .contains("native_parameters"));
         let samples = make_samples(points.clone(), vec![2.0, 5.0]).unwrap();
         assert_eq!(samples.points(), points);
         assert_eq!(samples.parameters(), [2.0, 5.0]);
@@ -475,21 +497,29 @@ mod tests {
             .into_samples(ChartPreamble::new(0.0, 1.0, 0.01, 0.0).unwrap())
             .is_none());
         assert!(
-            SourceChartData::xyz3(vec![points[0], Point3::new(f64::INFINITY, 0.0, 0.0)]).is_err()
+            SourceChartData::xyz3(vec![points[0], Point3::new(f64::INFINITY, 0.0, 0.0)])
+                .unwrap_err()
+                .contains("points")
         );
-        assert!(SourceChartData::ext11(points.clone(), vec![2.0, 1.0], [None, None]).is_err());
+        assert!(
+            SourceChartData::ext11(points.clone(), vec![2.0, 1.0], [None, None])
+                .unwrap_err()
+                .contains("native_parameters")
+        );
         assert!(SourceChartData::ext11(
             points.clone(),
             vec![1.0, 2.0],
             [Some(vec![[0.0; 2]]), None]
         )
-        .is_err());
+        .unwrap_err()
+        .contains("ext_support_uv"));
         assert!(SourceChartData::ext11(
             points.clone(),
             vec![1.0, 2.0],
             [Some([[MISSING_PARAMETER; 2]; 2].to_vec()), None]
         )
-        .is_err());
+        .unwrap_err()
+        .contains("ext_support_uv"));
         let xyz = SourceChartData::xyz3(points.clone()).unwrap();
         let (samples, uv) = xyz
             .into_samples(ChartPreamble::new(2.0, 1000.0, 0.01, 0.0).unwrap())

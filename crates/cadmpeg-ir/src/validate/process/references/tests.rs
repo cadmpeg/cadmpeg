@@ -15,11 +15,11 @@ use crate::validate::process::fixture::{
 fn tooling_and_machines_resolve() {
     let mut ir = document();
     ir.process.operations[2].tooling = Some(Tooling::Preset(id("preset", "missing")));
-    assert_error(&ir, "which is no preset");
+    assert_error(&ir, "process.operation-tooling-names-no");
 
     let mut ir = document();
     ir.process.presets[0].tool = Some(id("tool", "missing"));
-    assert_error(&ir, "preset's tool test:process:tool#missing is no tool");
+    assert_error(&ir, "process.preset-tool-no-tool");
 
     let mut ir = document();
     ir.process.presets[0].tool = None;
@@ -27,11 +27,11 @@ fn tooling_and_machines_resolve() {
 
     let mut ir = document();
     ir.process.setups[0].machine = Some(id("machine", "missing"));
-    assert_error(&ir, "machine test:process:machine#missing is no machine");
+    assert_error(&ir, "process.machine-no-machine");
 
     let mut ir = document();
     ir.process.programs[0].machine = Some(id("machine", "missing"));
-    assert_error(&ir, "machine test:process:machine#missing is no machine");
+    assert_error(&ir, "process.machine-no-machine");
 }
 
 #[test]
@@ -39,7 +39,7 @@ fn no_machine_has_two_pockets_holding_one_tool() {
     let mut ir = document();
     let pocket = ir.process.machines[0].pockets[0].clone();
     ir.process.machines[0].pockets.push(pocket);
-    assert_error(&ir, "machine has two pockets holding test:process:tool#1");
+    assert_error(&ir, "process.machine-two-pockets-holding");
 
     let mut ir = document();
     ir.process.machines[0].pockets.push(ToolPocket {
@@ -51,10 +51,7 @@ fn no_machine_has_two_pockets_holding_one_tool() {
             turret: None,
         },
     });
-    assert_error(
-        &ir,
-        "machine pocket holds test:process:tool#missing, which is no tool",
-    );
+    assert_error(&ir, "process.machine-pocket-holds-no-tool");
 }
 
 #[test]
@@ -63,19 +60,16 @@ fn machining_features_resolve_and_contain_no_cycle() {
     ir.process.operations[2]
         .features
         .push(id("feature", "missing"));
-    assert_error(&ir, "which is no machining feature");
+    assert_error(&ir, "process.operation-lists-no-machining-feature");
 
     let mut ir = document();
     ir.process.toolpaths[0].feature = Some(id("feature", "missing"));
-    assert_error(
-        &ir,
-        "toolpath's feature test:process:feature#missing is no machining feature",
-    );
+    assert_error(&ir, "process.toolpath-feature-no-machining-feature");
 
     let mut ir = document();
     ir.process.operations[2].features.clear();
     ir.process.toolpaths[0].feature = Some(id("feature", "hole"));
-    assert_error(&ir, "is not one its operation lists");
+    assert_error(&ir, "process.toolpath-feature-not-one-operation-lists");
 
     let mut ir = document();
     ir.process.features[0].class = MachiningFeatureClass::Compound {
@@ -90,7 +84,10 @@ fn machining_features_resolve_and_contain_no_cycle() {
         native_kind: native("slot"),
         geometry: Vec::new(),
     });
-    assert_error(&ir, "contains itself through `Replicate` and `Compound`");
+    assert_error(
+        &ir,
+        "process.machining-feature-contains-itself-through-replicate",
+    );
 }
 
 fn group(key: &str, kind: GroupKind) -> ProcessGroup {
@@ -106,16 +103,16 @@ fn group(key: &str, kind: GroupKind) -> ProcessGroup {
 fn groups_resolve_by_kind_and_nest_without_a_cycle() {
     let mut ir = document();
     ir.process.operations[2].groups.push(id("group", "missing"));
-    assert_error(&ir, "which is no group");
+    assert_error(&ir, "process.operation-lists-no-group");
 
     let mut ir = document();
     ir.process.groups.push(group("other", GroupKind::Method));
     ir.process.operations[2].groups.push(id("group", "other"));
-    assert_error(&ir, "a second group of one kind");
+    assert_error(&ir, "process.operation-lists-second-group-one-kind");
 
     let mut ir = document();
     ir.process.groups[0].parent = Some(id("group", "missing"));
-    assert_error(&ir, "group's parent test:process:group#missing is no group");
+    assert_error(&ir, "process.group-parent-no-group");
 
     let mut ir = document();
     ir.process.groups.push(group(
@@ -125,18 +122,21 @@ fn groups_resolve_by_kind_and_nest_without_a_cycle() {
         },
     ));
     ir.process.groups[0].parent = Some(id("group", "part"));
-    assert_error(&ir, "is of another kind");
+    assert_error(&ir, "process.group-parent-another-kind");
 
     let mut ir = document();
     ir.process.groups[0].parent = Some(id("group", "method"));
-    assert_error(&ir, "group is its own ancestor through `parent`");
+    assert_error(&ir, "process.group-own-ancestor-through-parent");
 }
 
 #[test]
 fn combine_needs_a_geometry_group() {
     let mut ir = document();
     ir.process.operations[2].geometry[0].combine = Some(GeometryCombine::Extend);
-    assert_error(&ir, "the operation lists no geometry group");
+    assert_error(
+        &ir,
+        "process.operation-geometry-states-combine-operation-lists",
+    );
 
     let mut ir = document();
     ir.process.operations[2].geometry[0].combine = Some(GeometryCombine::Replace);
@@ -153,23 +153,23 @@ fn combine_needs_a_geometry_group() {
     let mut geometry = ir.process.operations[2].geometry.clone();
     geometry[0].combine = Some(GeometryCombine::Replace);
     ir.process.features[0].geometry = geometry;
-    assert_error(&ir, "only an operation's own geometry states");
+    assert_error(
+        &ir,
+        "process.machining-feature-geometry-states-combine-only",
+    );
 }
 
 #[test]
 fn parameter_owners_resolve_and_names_are_unique_per_owner() {
     let mut ir = document();
     ir.process.parameters[0].owner = ProcessOwner::Tool(id("tool", "missing"));
-    assert_error(
-        &ir,
-        "parameter's owner test:process:tool#missing is no tool",
-    );
+    assert_error(&ir, "process.parameter-owner-no");
 
     let mut ir = document();
     let mut twin = parameter("twin", ProcessOwner::Operation(id("operation", "mill")));
     twin.name = text("depth");
     ir.process.parameters.push(twin);
-    assert_error(&ir, "parameter name `depth` repeats");
+    assert_error(&ir, "process.parameter-name-repeats-among-parameters");
 }
 
 #[test]
@@ -180,12 +180,12 @@ fn native_kinds_name_any_codec_and_units_match_their_quantity() {
 
     let mut ir = document();
     ir.process.tools[0].unit = Some(UnitSymbol::Deg);
-    assert_error(&ir, "tool's unit `deg` is no length unit");
+    assert_error(&ir, "process.no-length-unit");
 
     let mut ir = document();
     ir.process.programs[0].output.unit =
         Some(crate::validate::process::fixture::constant(UnitSymbol::S));
-    assert_error(&ir, "program's output unit `s` is no length unit");
+    assert_error(&ir, "process.no-length-unit");
 }
 
 fn with_native_record(record: &str) -> crate::document::CadIr {
@@ -215,10 +215,7 @@ fn process_native_refs_resolve() {
     assert_no_process_finding(&ir);
 
     ir.process.operations[0].native_ref = Some(crate::ids::Identity::new(missing).unwrap());
-    assert_error(
-        &ir,
-        "native_ref `sldprt:native:setup#missing` does not resolve",
-    );
+    assert_error(&ir, "process.native-ref-does-not-resolve");
 
     let mut ir = with_native_record(record);
     ir.process.programs[0].steps.push(ProgramStep::Group {
@@ -229,10 +226,7 @@ fn process_native_refs_resolve() {
             native_ref: Some(crate::ids::Identity::new(missing).unwrap()),
         })],
     });
-    assert_error(
-        &ir,
-        "native_ref `sldprt:native:setup#missing` does not resolve",
-    );
+    assert_error(&ir, "process.native-ref-does-not-resolve");
 
     let mut ir = with_native_record(record);
     ir.process.setups[0]
@@ -242,10 +236,7 @@ fn process_native_refs_resolve() {
             suppressed: None,
             native_ref: Some(crate::ids::Identity::new(missing).unwrap()),
         }));
-    assert_error(
-        &ir,
-        "native_ref `sldprt:native:setup#missing` does not resolve",
-    );
+    assert_error(&ir, "process.native-ref-does-not-resolve");
 }
 
 #[test]
@@ -278,13 +269,18 @@ fn unresolved_function_refs_are_reported_in_step_order() {
         },
         ProgramStep::Function(function("p4")),
     ]);
-    let messages: Vec<String> = process_findings(&ir)
+    let found: Vec<(String, String)> = process_findings(&ir)
         .into_iter()
-        .map(|finding| finding.message)
+        .map(|finding| (finding.rule.as_str().to_owned(), finding.message))
         .collect();
-    assert_eq!(
-        messages,
-        ["s1", "s2", "s3", "s4", "p1", "p2", "p3", "p4"]
-            .map(|key| format!("native_ref `sldprt:native:setup#{key}` does not resolve"))
-    );
+    let expected: Vec<(String, String)> = ["s1", "s2", "s3", "s4", "p1", "p2", "p3", "p4"]
+        .into_iter()
+        .map(|key| {
+            (
+                "process.native-ref-does-not-resolve".to_owned(),
+                format!("native_ref `sldprt:native:setup#{key}` does not resolve"),
+            )
+        })
+        .collect();
+    assert_eq!(found, expected);
 }
