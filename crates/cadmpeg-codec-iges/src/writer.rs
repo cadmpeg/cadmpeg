@@ -3650,7 +3650,6 @@ fn topology_entities(
     Ok(entities)
 }
 
-/// The edge that `coedge` uses.
 fn coedge_edge<'a>(index: &'a TopologyIndex<'a>, coedge: &Coedge) -> Result<&'a Edge, CodecError> {
     index
         .edges

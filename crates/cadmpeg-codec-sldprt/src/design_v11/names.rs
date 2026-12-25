@@ -567,7 +567,6 @@ pub(super) fn native(values: &[u32]) -> NativeName {
     }
 }
 
-/// The faces of `bodies`.
 pub(crate) fn faces_of<'t, 'b>(
     topology: &'t Topology,
     bodies: &'b [BodyId],

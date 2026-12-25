@@ -393,7 +393,6 @@ fn evaluation_id(configuration: &ConfigurationId) -> EvaluationId {
     ))
 }
 
-/// The records of `extent`, with each arena sorted by id.
 fn sorted(mut extent: Topology) -> Topology {
     macro_rules! sort {
         ($($field:ident $arm:ident),*) => {
@@ -414,7 +413,6 @@ fn state_records(geometry: &Topology, bodies: &[BodyId]) -> Result<Topology, Cod
         .map_err(CodecError::malformed)
 }
 
-/// [`state_records`], moved out of `geometry`.
 fn take_state(geometry: Topology, bodies: &[BodyId]) -> Result<Topology, CodecError> {
     geometry
         .into_extent(bodies)
@@ -440,7 +438,6 @@ pub(crate) fn topology_ids<'a>(topology: &'a Topology, mut visit: impl FnMut(&'a
     cadmpeg_ir::topology_arenas!(visit_ids);
 }
 
-/// Removes from `geometry` every record whose id `ids` holds.
 pub(crate) fn remove_records<V>(geometry: &mut Topology, ids: &BTreeMap<String, V>) {
     macro_rules! retain {
         ($($field:ident $arm:ident),*) => {

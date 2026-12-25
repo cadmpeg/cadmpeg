@@ -2238,7 +2238,6 @@ impl<'a> TrimTopology<'a> {
         }
     }
 
-    /// The position of `vertex`.
     fn position(&self, vertex: &cadmpeg_ir::ids::VertexId) -> Option<Point3> {
         let vertex = self.records.vertices(vertex.as_str())?;
         let point = self.records.points(vertex.point.as_str())?;
