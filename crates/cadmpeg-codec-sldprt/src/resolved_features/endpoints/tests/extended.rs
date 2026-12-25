@@ -33,7 +33,6 @@ use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_test_support::bytes::set_fields;
 use std::collections::HashMap;
 
-/// A point marker of the feature `"feature"`.
 fn point_marker(id: &str, offset: u64, coordinates_m: Option<[f64; 2]>) -> SketchInputEntity {
     lane_marker(
         id,

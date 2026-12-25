@@ -178,11 +178,6 @@ pub fn subd(data: &[u8]) {
     );
 }
 
-/// Desktop salvage ceilings for fuzz wrappers.
-///
-/// `DecodePolicy::service()` sets the byte and entity ceilings 8–16× lower and
-/// halves recursion depth, which would silently shrink coverage. Wrappers must
-/// not copy that profile.
 fn fuzz_policy() -> cadmpeg_core::decode::DecodePolicy {
     cadmpeg_core::decode::DecodePolicy::default()
 }
@@ -198,7 +193,6 @@ fn with_expand(data: &[u8], f: impl FnOnce(crate::mesh::MeshExpand<'_>)) {
     f(crate::mesh::MeshExpand::new(&ctx, root));
 }
 
-/// Runs `probe` over the payload that follows the archive selector byte.
 fn probe_expanded_payload(
     data: &[u8],
     probe: impl FnOnce(crate::mesh::MeshExpand<'_>, std::ops::Range<usize>, ArchiveVersion),

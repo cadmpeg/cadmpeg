@@ -3,11 +3,8 @@ use crate::records::feature::scope::DesignParameterScope;
 use crate::test_support::indexed_header;
 use crate::test_support::push_marked_reference;
 
-/// The scope reference table of the fixture: both path-start records, the path
-/// group and the parameter owners.
 const MEMBERS: [u32; 5] = [319, 320, 333, 331, 341];
 
-/// Byte-level choices for a synthetic `PathPattern` scope frame.
 #[derive(Clone, Copy)]
 struct PathPatternFrame {
     compact_prefix: bool,
@@ -46,9 +43,6 @@ impl Default for PathPatternFrame {
     }
 }
 
-/// A `PathPattern` scope frame, its settings record 322 naming path group
-/// 333, count owner 331 and distance owner 341, and path-start records 319 and
-/// 320.
 fn path_pattern_frame(frame: PathPatternFrame) -> Vec<u8> {
     let mut bytes = Vec::new();
     indexed_header(&mut bytes, *b"300", 315);
@@ -201,7 +195,6 @@ fn path_pattern_settings_read_the_settings_and_path_start_records() {
         ..PathPatternFrame::default()
     })
     .is_some_and(|read| !read.total_extent.unwrap().value));
-    // The counted lists before and after the controls set the frame length.
     for (references, instances, elements) in [(1, 2, 3), (1, 3, 4), (1, 1, 2), (0, 6, 0)] {
         for distance_type in [0, 1] {
             let read = valid(PathPatternFrame {
@@ -226,8 +219,6 @@ fn path_pattern_settings_read_the_settings_and_path_start_records() {
     assert_eq!(reordered.start_parameter.unwrap().value.get(), 0.5);
     let apart = members(vec![319, 331, 333, 341]);
     assert!(!apart.reordered_owners && apart.settings_record_index == Some(322));
-    // Records of 267 and 298 bytes keep the place of their controls when their
-    // owners or their lists do not agree with it.
     for unlinked in [vec![319, 341, 331, 333], vec![319, 333]] {
         let fixed = members(unlinked.clone());
         assert!(fixed.assumed_frame && !fixed.reordered_owners);

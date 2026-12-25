@@ -131,8 +131,6 @@ pub(crate) fn deltas_offset_surface_partition_stream() -> Vec<u8> {
     deltas_stream_with_record(surface)
 }
 
-/// A forward-sense geometry record of `tag` at xmt 12 with unit leading
-/// references.
 fn unlinked_geometry_record(tag: u8, len: usize, node_id: u32) -> Vec<u8> {
     let mut geometry = record(tag, len);
     put_ref(&mut geometry, 2, 12);
@@ -199,8 +197,6 @@ pub(crate) fn deltas_surface_curve_partition_stream() -> Vec<u8> {
     ))
 }
 
-/// Point both the edge and fin topology records at geometry reference
-/// `reference`.
 fn link_partition_edge_and_fin(stream: &mut [u8], reference: u16) {
     for (kind, xmt, field) in [(16u8, 8u8, 24usize), (17, 7, 18)] {
         let record = find(stream, &[0, kind, 0, xmt]).expect("topology record");
@@ -317,7 +313,6 @@ pub(crate) fn sphere_topology_partition_stream() -> Vec<u8> {
     })
 }
 
-/// A body whose only face covers a whole sphere and therefore has no loop.
 pub(crate) fn whole_sphere_partition_stream() -> Vec<u8> {
     let mut s = Vec::new();
     s.extend_from_slice(b"PS\x00\x00\x00/: TRANSMIT FILE (partition) created by modeller\x00\x00\x00\x0fSCH_TEST_1_9999\x00");
@@ -328,24 +323,24 @@ pub(crate) fn whole_sphere_partition_stream() -> Vec<u8> {
 
     let mut shell = record(13, 24);
     put_ref(&mut shell, 2, 3);
-    put_ref(&mut shell, 8, 1); // attributes
-    put_ref(&mut shell, 10, 2); // body
-    put_ref(&mut shell, 12, 1); // next shell
-    put_ref(&mut shell, 14, 4); // first face
-    put_ref(&mut shell, 16, 1); // sentinel
-    put_ref(&mut shell, 18, 1); // sentinel
-    put_ref(&mut shell, 20, 12); // region
-    put_ref(&mut shell, 22, 1); // sentinel
+    put_ref(&mut shell, 8, 1);
+    put_ref(&mut shell, 10, 2);
+    put_ref(&mut shell, 12, 1);
+    put_ref(&mut shell, 14, 4);
+    put_ref(&mut shell, 16, 1);
+    put_ref(&mut shell, 18, 1);
+    put_ref(&mut shell, 20, 12);
+    put_ref(&mut shell, 22, 1);
     s.extend_from_slice(&shell);
 
     let mut face = record(14, 39);
     put_ref(&mut face, 2, 4);
-    put_f64(&mut face, 10, 0.000_2); // 0.2 mm
-    put_ref(&mut face, 18, 1); // next face
-    put_ref(&mut face, 20, 1); // previous face
-    put_ref(&mut face, 22, 1); // no loop
-    put_ref(&mut face, 24, 3); // shell
-    put_ref(&mut face, 26, 6); // sphere
+    put_f64(&mut face, 10, 0.000_2);
+    put_ref(&mut face, 18, 1);
+    put_ref(&mut face, 20, 1);
+    put_ref(&mut face, 22, 1);
+    put_ref(&mut face, 24, 3);
+    put_ref(&mut face, 26, 6);
     face[28] = b'+';
     s.extend_from_slice(&face);
 
@@ -421,7 +416,6 @@ pub(crate) fn bspline_surface_replacement_partition_stream() -> Vec<u8> {
     stream
 }
 
-/// A deltas B-spline wrapper record that points at `descriptor` and `data`.
 fn deltas_bspline_wrapper_stream(
     type_code: u16,
     xmt: u16,
@@ -500,7 +494,6 @@ pub(crate) fn forward_trimmed_curve_chain_stream() -> Vec<u8> {
     stream
 }
 
-/// A wide pointer that names no record.
 const WIDE_DANGLING: u32 = 40_000;
 
 pub(crate) fn topology_with_extended_edge_curve_reference() -> Vec<u8> {
@@ -529,8 +522,6 @@ pub(crate) fn topology_with_extended_edge_attribute_reference() -> Vec<u8> {
     stream
 }
 
-/// The shell, loop, fin, vertex, and point identities and every reference to
-/// them in four-byte cells.
 pub(crate) fn topology_with_extended_internal_topology_references() -> Vec<u8> {
     super::test_streams::widen_topology_xmts(&topology_partition_stream(), |xmt| {
         matches!(xmt, 3 | 5 | 7 | 10 | 11)
@@ -560,8 +551,6 @@ pub(crate) fn offset_surface_with_fully_extended_common_header() -> Vec<u8> {
     stream
 }
 
-/// Give the five common-header pointers after the identity of the record
-/// that starts with `marker` the four-byte cell of a wide pointer.
 pub(crate) fn fully_extend_common_header(stream: &mut Vec<u8>, marker: [u8; 4]) {
     let record = find(stream, &marker).expect("compact geometry record");
     let sites = [0, 1, 2, 3, 4].map(|index| (record + 8 + index * 2, WIDE_DANGLING));

@@ -23,7 +23,6 @@ pub(super) fn entity(key: &str) -> SketchEntityId {
     SketchEntityId::mint(format!("sldprt:model:sketch-entity#test:{key}")).unwrap()
 }
 
-/// The rectangle and circle as codec-owned readings.
 pub(crate) fn read_fixture(diameter: f64) -> (CadIr, DesignRead) {
     let keywords = format!(
         r#"<Keywords Name="Block">
@@ -50,7 +49,6 @@ pub(crate) fn read_fixture(diameter: f64) -> (CadIr, DesignRead) {
     read_fixture_for(ir)
 }
 
-/// Add the standard sketch readings to a part with the same named history.
 pub(crate) fn read_fixture_for(ir: CadIr) -> (CadIr, DesignRead) {
     use crate::design_read::nodes::{Node, Profile, Role};
     use crate::design_read::relations::{
@@ -239,8 +237,6 @@ pub(crate) fn read_fixture_for(ir: CadIr) -> (CadIr, DesignRead) {
     )
 }
 
-/// Sets the profile loops of the fixture's sketch, each a list of entity
-/// keys and their `reversed` flags.
 pub(super) fn set_read_profiles(read: &mut DesignRead, loops: &[&[(&str, bool)]]) {
     read.sketches[0].profiles = loops
         .iter()
@@ -259,9 +255,6 @@ pub(super) fn set_read_profiles(read: &mut DesignRead, loops: &[&[(&str, bool)]]
         .unwrap();
 }
 
-/// Projects the fixture's design with `outside` read from curve records of
-/// state `0`, states it in `ir`, and returns the typed extrude and the
-/// projection's notes.
 pub(super) fn project_read(
     ir: &mut CadIr,
     read: &DesignRead,
@@ -370,9 +363,6 @@ fn targets(extrude: &Extrude) -> Vec<PickTarget> {
         .collect()
 }
 
-/// The fixture's rectangle and the circle inside it: the decoder resolved
-/// both loops, and the extrude still picks the whole sketch, which keeps its
-/// meaning when an edit adds a loop.
 #[test]
 fn an_extrude_picks_its_whole_sketch() {
     let (mut ir, mut read) = read_fixture(10.0);
@@ -399,9 +389,6 @@ fn an_extrude_picks_its_whole_sketch() {
     assert_no_design_findings(&ir);
 }
 
-/// A diagonal read from a curve record of state `0` is construction, so it
-/// bounds no region of the whole-sketch pick, and is reported; the rectangle
-/// and the circle state no flag.
 #[test]
 fn a_curve_of_state_zero_is_construction() {
     let (mut ir, mut read) = read_fixture(10.0);
@@ -449,8 +436,6 @@ fn a_curve_of_state_zero_is_construction() {
     assert_no_design_findings(&ir);
 }
 
-/// Adds the upper half of a ring about (100, 0), radii 5 and 10, to the
-/// fixture's sketch: two arcs and the two lines that join their ends.
 fn add_c_ring(read: &mut DesignRead) {
     use crate::design_read::sketches::{SketchEntity, SketchGeometryDefinition as Geometry};
     use cadmpeg_ir::math::Point2;
@@ -511,9 +496,6 @@ const PROFILE: &[&[(&str, bool)]] = &[
     ],
 ];
 
-/// The stored profile holds the rectangle, its circle and a C-shaped ring,
-/// and the sketch holds nothing else: the whole-sketch pick's regions are
-/// that profile, and no note is charged.
 #[test]
 fn a_sketch_whose_regions_are_the_stored_profile_charges_nothing() {
     let (mut ir, mut read) = read_fixture(10.0);
@@ -527,10 +509,6 @@ fn a_sketch_whose_regions_are_the_stored_profile_charges_nothing() {
     .is_none());
 }
 
-/// A line joins the ends of the C-shaped ring's inner arc, which the stored
-/// profile leaves out: the whole-sketch pick also takes the half disc the
-/// line closes, outside the stored profile, and the note names the extrude
-/// and the extra region.
 #[test]
 fn a_line_closing_a_c_ring_charges_an_extra_region() {
     let (mut ir, mut read) = read_fixture(10.0);
@@ -571,11 +549,6 @@ fn a_line_closing_a_c_ring_charges_an_extra_region() {
     assert_no_design_findings(&ir);
 }
 
-/// The top edge of the rectangle is read from a curve record of state `0`,
-/// and the rectangle closes only through it: it stays profile geometry and
-/// is not reported as construction. The stored profile holds only the
-/// circle, which the pick leaves out of the rectangle, so the note names the
-/// rectangle's region as extra and the circle's as missing.
 #[test]
 fn a_curve_of_state_zero_that_closes_the_profile_stays_profile_geometry() {
     let (mut ir, mut read) = read_fixture(10.0);
@@ -604,8 +577,6 @@ fn a_curve_of_state_zero_that_closes_the_profile_stays_profile_geometry() {
     );
 }
 
-/// A sketch whose decoder read no profile loop is not compared, and the
-/// note says why.
 #[test]
 fn an_extrude_whose_sketch_has_no_stored_loop_is_reported_unchecked() {
     let (mut ir, mut read) = read_fixture(10.0);
@@ -638,9 +609,6 @@ fn an_extrude_whose_sketch_has_no_stored_loop_is_reported_unchecked() {
     assert!(noted(&typed.operations, SldprtLossCode::DesignExtrudeSketchEmpty).is_none());
 }
 
-/// Every curve of the sketch is read from a curve record of state `0`, and
-/// no other curve closes through them: all are construction, the sketch
-/// holds no profile curve, and the note says the pick takes no region.
 #[test]
 fn an_extrude_whose_sketch_holds_no_profile_curve_is_reported_empty() {
     let (mut ir, mut read) = read_fixture(10.0);
@@ -669,9 +637,6 @@ fn an_extrude_whose_sketch_holds_no_profile_curve_is_reported_empty() {
     assert!(noted(&typed.operations, SldprtLossCode::SketchRecordsUnread).is_none());
 }
 
-/// The feature picks a sketch the read states no entity of, whose records
-/// the decoder read as none: the note names the sketch beside the feature
-/// that picks it, with what the sketch object gives of it.
 #[test]
 fn a_picked_sketch_that_holds_no_entity_charges_its_unread_records() {
     let (mut ir, mut read) = read_fixture(10.0);

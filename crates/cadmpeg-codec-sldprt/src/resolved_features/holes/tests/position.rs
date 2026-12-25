@@ -26,8 +26,6 @@ fn hole_position_carrier_presence_requires_a_serialized_position_source() {
 
 #[test]
 fn an_absent_object_name_trailer_sources_no_hole_position() {
-    // The trailer's absent marker is not an object identifier: a hole whose XML
-    // record carries no source must not join through it.
     let mut history = native_history();
     history.features[0].source_id = None;
     let mut lane = lane();
@@ -66,8 +64,6 @@ fn an_absent_object_name_trailer_sources_no_hole_position() {
         None
     );
 
-    // The same fixture with a real identifier in the trailer still joins, so the
-    // absent marker is what stops it.
     lane.names[0].object_id = ObjectId::from_value(7);
     lane.native_payload[hole_trailer + 8..hole_trailer + 12].copy_from_slice(&7u32.to_le_bytes());
     assert_eq!(
@@ -729,9 +725,6 @@ fn ordered_legacy_sketch_children_identify_the_unique_hole_profile() {
     assert_eq!(history.features[2].source_id, None);
 }
 
-/// A history whose roster order differs from the Keywords order: each record
-/// keeps the serialized position in its id and the construction order in its
-/// `ordinal`.
 fn reordered_sketch(
     template: &crate::records::Feature,
     serialized: u32,
@@ -791,9 +784,6 @@ fn hole_position_sketch_binds_by_serialized_position_after_construction_order() 
     let template = history.features[0].clone();
     history.features[0].id = "sldprt:history:feature#0:0".into();
     history.features[0].ordinal = 9;
-    // The position sketch is serialized at 12 and built last; the profile is
-    // serialized next to it and built first. A sketch built at 12 but
-    // serialized far away must not stand for the position.
     history
         .features
         .push(reordered_sketch(&template, 12, 30, None));

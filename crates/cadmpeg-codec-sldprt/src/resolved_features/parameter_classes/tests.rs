@@ -11,24 +11,17 @@ use crate::test_support::carchive::{config_object_stream, config_object_stream_d
 use crate::test_support::container::{make_block, outer_header, scan};
 use cadmpeg_test_support::ids::mint;
 
-/// The map count the synthetic `Config-0` stream of
-/// [`config_object_stream_declaring`] ends at; it declares its class at 7.
 const CONFIGURATION_MAP_COUNT: u32 = 9;
 
-/// The class index the name records of these streams take.
 const NAME_CLASS: u16 = 0x72;
 
-/// A `ResolvedFeatures` stream assembled from named parts.
 struct Stream(Vec<u8>);
 
 impl Stream {
-    /// A compound-file stream, which opens with a u16 and states no map
-    /// count; `counted` opens with the map count `count` instead.
     fn compound() -> Self {
         Self(vec![0x20, 0x00])
     }
 
-    /// A stream that opens with its first class declaration.
     fn declared() -> Self {
         Self(Vec::new())
     }
@@ -69,8 +62,6 @@ impl Stream {
         self
     }
 
-    /// The name record and the primary-layout scalar of `role` (`0`
-    /// driving, `1` display) holding the cell `value`.
     fn scalar(&mut self, name: &str, value: &[u8], role: u8, object: u32) -> &mut Self {
         self.name_record(name);
         self.0.extend_from_slice(SCALAR_HEADER);
@@ -83,9 +74,6 @@ impl Stream {
         self
     }
 
-    /// The name record and a count scalar behind `header`: the i32 `count`,
-    /// then its trailer of three zero bytes and the scalar's object
-    /// identifier.
     fn count(&mut self, name: &str, header: &[u8], count: i32, object: u32) -> &mut Self {
         self.name_record(name);
         self.0.extend_from_slice(header);
@@ -96,9 +84,6 @@ impl Stream {
         self
     }
 
-    /// The name record and a value-only scalar whose f64 `value` follows
-    /// four zero bytes after its header, then its trailer of three zero
-    /// bytes and the scalar's object identifier.
     fn padded(&mut self, name: &str, value: f64, object: u32) -> &mut Self {
         self.name_record(name);
         self.0.extend_from_slice(VALUE_ONLY_SCALAR_HEADER);
@@ -110,11 +95,6 @@ impl Stream {
         self
     }
 
-    /// A pattern-count dimension that declares its relation and parameter
-    /// classes in place, named `N9` and holding 3. Its declaration precedes
-    /// a name record, from which the name reader learns the name class; at
-    /// the end of a stream it precedes every token's first use, so it gives
-    /// no token a class.
     fn closing_count(&mut self) -> &mut Self {
         self.declare("sgCircularPattCntDim")
             .zero_word()
@@ -122,7 +102,6 @@ impl Stream {
             .scalar("N9", &3i32.to_le_bytes(), 0, 20)
     }
 
-    /// The lane the decoder's own readers make of the stream.
     fn lane(&self) -> FeatureInputLane {
         let payload = self.0.as_slice();
         let arena = cadmpeg_core::decode::DecodeArena::new();
@@ -151,9 +130,6 @@ impl Stream {
     }
 }
 
-/// The lane the decoder reads from a part whose `Config-0` stream is
-/// `config` and whose `Config-0-ResolvedFeatures` stream is `stream`, and the
-/// `Config-N` class map the decoder gives that lane.
 fn continued_lane(config: &[u8], stream: &Stream) -> (FeatureInputLane, Option<ConfigurationMap>) {
     let mut file = outer_header();
     file.extend_from_slice(&make_block(0x20, "Contents/Config-0", config));
@@ -182,8 +158,6 @@ fn metres(value: f64) -> [u8; 8] {
     value.to_le_bytes()
 }
 
-/// What each scalar states of its parameter, by scalar name in stream
-/// order, where the lane continues `configuration`.
 fn statements_in(
     lane: &FeatureInputLane,
     configuration: Option<&ConfigurationMap>,
@@ -205,9 +179,6 @@ fn statements_in(
         .collect()
 }
 
-/// The parameter each scalar states, in a class read or assumed, by scalar
-/// name in stream order, where the lane continues `configuration`; a
-/// contested scalar states none.
 fn stated_in(
     lane: &FeatureInputLane,
     configuration: Option<&ConfigurationMap>,
@@ -218,8 +189,6 @@ fn stated_in(
         .collect()
 }
 
-/// The names of the scalars whose class token the sources name differently,
-/// in stream order.
 fn contested_in(lane: &FeatureInputLane, configuration: Option<&ConfigurationMap>) -> Vec<String> {
     statements_in(lane, configuration)
         .into_iter()
@@ -228,8 +197,6 @@ fn contested_in(lane: &FeatureInputLane, configuration: Option<&ConfigurationMap
         .collect()
 }
 
-/// The parameter each scalar of a lane that continues no `Config-N` map
-/// states, by scalar name in stream order.
 fn stated_by_name(lane: &FeatureInputLane) -> Vec<(String, Option<StatedParameter>)> {
     stated_in(lane, None)
 }
@@ -296,8 +263,6 @@ fn a_count_behind_the_compact_header_states_the_cell_after_it() {
         stated_by_name(&compact.lane()),
         vec![("D3".into(), Some(StatedParameter::Count(3)))]
     );
-    // A zero count behind the value-only header has the compact header's
-    // bytes; its trailer follows the zero count.
     let mut value_only = Stream::compound();
     value_only
         .declare("sgCircularPattCntDim")
@@ -423,7 +388,6 @@ fn a_direct_nonzero_count_cell_states_its_count_without_a_class_map() {
     assert_eq!(stated_by_name(&lane)[1], ("D4".into(), None));
 }
 
-/// The class that the walk gives the object of a scalar settles a zero cell.
 #[test]
 fn a_zero_count_needs_the_class_that_the_walk_gives_its_object() {
     let mut stream = Stream::compound();
@@ -654,8 +618,6 @@ fn a_proven_count_is_added_to_the_feature_without_an_f64() {
 
 #[test]
 fn a_token_no_declaration_of_the_lane_answers_states_no_class() {
-    // The token is used before the lane's only parameter-class declaration,
-    // so it names a class declared outside the lane.
     let mut stream = Stream::compound();
     stream
         .token(280)
@@ -682,7 +644,6 @@ fn a_token_no_declaration_of_the_lane_answers_states_no_class() {
 
 #[test]
 fn two_assignments_of_tokens_to_declarations_state_no_class() {
-    // One token and two declarations before its first use: either class fits.
     let mut stream = Stream::compound();
     stream
         .declare("sgPntPntDist")
@@ -703,9 +664,6 @@ fn two_assignments_of_tokens_to_declarations_state_no_class() {
 
 #[test]
 fn a_token_every_assignment_gives_one_class_has_that_class() {
-    // Token 502 is first used before the integer declaration, so every
-    // assignment gives it the length class; token 602 is first used after
-    // both the integer and the angle declarations.
     let mut stream = Stream::compound();
     stream
         .declare("sgPntPntDist")
@@ -783,8 +741,6 @@ fn a_token_below_the_stream_map_count_names_a_configuration_class() {
 
 #[test]
 fn a_stream_that_opens_with_a_declaration_states_no_map_count() {
-    // Its first four bytes are the declaration marker, which read as a u32
-    // would put every token below the count.
     let mut stream = Stream::declared();
     stream
         .declare("sgPntPntDist")
@@ -806,9 +762,6 @@ fn a_stream_that_opens_with_a_declaration_states_no_map_count() {
 
 #[test]
 fn a_padded_value_only_scalar_states_its_f64_and_no_count() {
-    // The f64 after the padding states a length. Under the integer class its
-    // cell is eight bytes wide, its trailer beginning after the f64, so it
-    // holds no count, whether or not the f64's low half is zero.
     let mut length = Stream::compound();
     length
         .declare("sgPntPntDist")
@@ -834,8 +787,6 @@ fn a_padded_value_only_scalar_states_its_f64_and_no_count() {
 
 #[test]
 fn a_token_below_the_map_count_names_the_class_config_n_declares() {
-    // `Config-0` declares `moLengthParameter_c` at 7; the lane's own
-    // declarations take 9 on.
     let mut stream = Stream::counted(CONFIGURATION_MAP_COUNT);
     stream
         .declare("sgPntPntDist")
@@ -858,8 +809,6 @@ fn a_token_below_the_map_count_names_the_class_config_n_declares() {
 
 #[test]
 fn a_token_config_n_holds_no_parameter_class_at_names_none() {
-    // `Config-0` holds `moNoteData_c` at 7. The lane's own length class
-    // takes 11, after `sgPntPntDist` and its object at 9 and 10.
     let mut stream = Stream::counted(CONFIGURATION_MAP_COUNT);
     stream
         .declare("sgPntPntDist")
@@ -888,9 +837,6 @@ fn a_token_config_n_holds_no_parameter_class_at_names_none() {
 
 #[test]
 fn a_token_below_a_count_the_config_n_walk_misses_names_none() {
-    // `Config-0` ends at 9, so its walk does not reconcile with the count
-    // 12. Token 7 lies below the count and names no class; the lane's own
-    // length class at 14 keeps its tokens.
     let mut stream = Stream::counted(12);
     stream
         .declare("sgPntPntDist")
@@ -919,10 +865,6 @@ fn a_token_below_a_count_the_config_n_walk_misses_names_none() {
 
 #[test]
 fn a_token_beside_a_relation_class_declared_in_place_has_its_parameter_class() {
-    // Token 282 is used before the lane's only parameter-class declaration,
-    // the angle class, so the lane's declarations name it nothing; the
-    // length relation declared beside its first use names it a length, and
-    // its later use beside a relation token takes that class.
     let mut stream = Stream::compound();
     stream
         .declare("sgPntPntDist")
@@ -979,9 +921,6 @@ fn a_relation_class_of_no_stated_kind_names_no_token() {
 
 #[test]
 fn a_token_below_a_count_the_config_n_walk_misses_takes_its_relation_class() {
-    // As in the test above, the walk of `Config-0` does not reconcile with
-    // the count 12. Token 7 lies below the count, and the length relation
-    // declared beside it names its class.
     let mut stream = Stream::counted(12);
     stream
         .declare("sgPntPntDist")
@@ -1001,9 +940,6 @@ fn a_token_below_a_count_the_config_n_walk_misses_takes_its_relation_class() {
 
 #[test]
 fn a_token_the_reconciled_walk_places_no_class_at_takes_its_relation_class() {
-    // The walk of `Config-0` reconciles with the count 9 and places classes
-    // at 2, 4 and 7 only. It is silent at token 8, which the length
-    // relation declared beside it names.
     let mut stream = Stream::counted(CONFIGURATION_MAP_COUNT);
     stream
         .declare("sgPntPntDist")
@@ -1024,8 +960,6 @@ fn a_token_the_reconciled_walk_places_no_class_at_takes_its_relation_class() {
 
 #[test]
 fn a_relation_class_the_config_n_map_contradicts_names_no_class() {
-    // `Config-0` holds the angle class at 7, and a length relation is
-    // declared beside token 7: the scalar is contested.
     let mut stream = Stream::counted(CONFIGURATION_MAP_COUNT);
     stream
         .declare("sgPntPntDist")
@@ -1045,7 +979,6 @@ fn a_relation_class_the_config_n_map_contradicts_names_no_class() {
         ]
     );
     assert_eq!(contested_in(&lane, configuration.as_ref()), vec!["D1"]);
-    // A class that is no parameter class at 7 contradicts it too.
     let (lane, configuration) =
         continued_lane(&config_object_stream_declaring("moNoteData_c"), &stream);
     assert_eq!(contested_in(&lane, configuration.as_ref()), vec!["D1"]);
@@ -1053,9 +986,6 @@ fn a_relation_class_the_config_n_map_contradicts_names_no_class() {
 
 #[test]
 fn a_relation_class_the_lane_declarations_contradict_names_no_class() {
-    // The lane's only parameter declaration, the angle class, precedes the
-    // first use of token 510, so the order rule names it an angle; the
-    // length relation declared beside it names it a length.
     let mut stream = Stream::compound();
     stream
         .declare("sgAnglDim")
@@ -1096,9 +1026,6 @@ fn a_token_beside_relation_classes_of_two_kinds_names_no_class() {
 
 #[test]
 fn a_compound_lane_reads_no_config_n_map() {
-    // The compound-file stream states no count, so no walk of `Config-0`
-    // reconciles; `Config-0` holds an angle at 7. Token 7 takes the class of
-    // the length relation declared beside it.
     let mut stream = Stream::compound();
     stream
         .declare("sgPntPntDist")
@@ -1122,10 +1049,6 @@ fn a_compound_lane_reads_no_config_n_map() {
 
 #[test]
 fn a_compound_lane_token_only_its_declarations_name_is_assumed() {
-    // A compound-file stream does not state the index at which `Config-0`
-    // ends, so token 302 has the length class from the lane's declarations
-    // alone. Token 402 also has the angle relation declared beside it. A
-    // stream that opens with its own map states both tokens' classes.
     let body = |stream: &mut Stream| {
         stream
             .declare("sgPntPntDist")
@@ -1189,8 +1112,6 @@ fn a_token_takes_the_one_declaration_every_ordered_assignment_gives_it() {
             taken == slot && offset < first_use
         })
     };
-    // Token 10, first used at 100, can take only the declaration at 50;
-    // token 12, used at 200, then takes the declaration at 150.
     assert_eq!(
         assigned(
             &[(10, 100, Relation), (12, 200, Relation)],
@@ -1198,12 +1119,10 @@ fn a_token_takes_the_one_declaration_every_ordered_assignment_gives_it() {
         ),
         vec![Some(0), Some(1)]
     );
-    // Two declarations precede the one token's first use.
     assert_eq!(
         assigned(&[(10, 300, Relation)], &[(50, Relation), (150, Relation)]),
         vec![None]
     );
-    // No assignment gives the second token a declaration before its use.
     assert_eq!(
         assigned(
             &[(10, 100, Relation), (12, 120, Relation)],
@@ -1211,10 +1130,6 @@ fn a_token_takes_the_one_declaration_every_ordered_assignment_gives_it() {
         ),
         vec![None, None]
     );
-    // A parameter token after a relation token takes a parameter declaration
-    // after the relation token's: of the two relation declarations before
-    // the first use, only the one before the parameter declaration leaves
-    // the parameter token one.
     assert_eq!(
         assigned(
             &[(10, 300, Relation), (12, 300, Parameter)],

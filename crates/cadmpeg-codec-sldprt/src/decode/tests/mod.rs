@@ -65,8 +65,8 @@ fn parallel_container_and_display_match_serial() {
             &mut file,
             "d0 cf 11 e0 a1 b1 1a e1 @24 u16:0x003e u16:3 u16:0xfffe u16:9 u16:6",
         );
-        file[44..48].copy_from_slice(&1_u32.to_le_bytes()); // 1 FAT sector
-        file[48..52].copy_from_slice(&1_u32.to_le_bytes()); // first directory sector = 1
+        file[44..48].copy_from_slice(&1_u32.to_le_bytes());
+        file[48..52].copy_from_slice(&1_u32.to_le_bytes());
         file[56..60].copy_from_slice(&4096_u32.to_le_bytes());
         file[60..64].copy_from_slice(&END.to_le_bytes());
         file[68..72].copy_from_slice(&END.to_le_bytes());
@@ -74,7 +74,7 @@ fn parallel_container_and_display_match_serial() {
             let offset = 76 + index * 4;
             file[offset..offset + 4].copy_from_slice(&NO_STREAM.to_le_bytes());
         }
-        file[76..80].copy_from_slice(&0_u32.to_le_bytes()); // FAT at sector 0
+        file[76..80].copy_from_slice(&0_u32.to_le_bytes());
 
         let write_fat_u32 = |buf: &mut [u8], sector_idx: usize, val: u32| {
             let off = SECTOR + sector_idx * 4;
@@ -181,7 +181,6 @@ fn parallel_container_and_display_match_serial() {
         file
     }
 
-    // 1. Block container scan (>= 4 blocks) and refusal parity.
     let display_face = crate::test_support::tessellation::display_list_payload();
     let mut sixty_four_faces = Vec::with_capacity(display_face.len() * 64);
     for _ in 0..64 {
@@ -248,7 +247,6 @@ fn parallel_container_and_display_match_serial() {
         }
     }
 
-    // 2. Compound container scan (>= 4 streams) and refusal parity.
     let mut ps_payload = crate::test_support::parasolid::parasolid_with_body(
         "partition body",
         "SCH_SW_33103_11000",
@@ -299,7 +297,6 @@ fn parallel_container_and_display_match_serial() {
         }
     }
 
-    // 3. Display sections (>= 4 sections) and >= 64 display faces parity & refusal parity.
     let ok_policy = DecodePolicy::service();
     let arena = DecodeArena::new();
     let (ctx, root) = DecodeContext::from_root_bytes(&native_doc, &arena, &ok_policy).unwrap();
@@ -360,7 +357,6 @@ fn parallel_container_and_display_match_serial() {
     assert_eq!(ann_s, ann_p);
     assert_eq!(unk_s, unk_p);
 
-    // Tight display refusal parity across 1 vs 4 workers.
     let run_tight_display = |workers: usize, max_retained: u64| -> Result<usize, String> {
         let mut policy = DecodePolicy::service();
         policy.limits.max_retained_bytes = max_retained;
@@ -444,8 +440,6 @@ fn overlapped_prefix_matches_serial_on_normal_and_refusal_budgets() {
     let parallel = run(&service, 4).expect("parallel service decode");
     assert_eq!(serial, parallel);
 
-    // Tight limits that trigger refusals across retained bytes and entity counts
-    // must fall back cleanly and match serial refusals identically.
     for max_retained in [0_u64, 512, 2048, 4096, 8192, 16384] {
         let mut policy = DecodePolicy::service();
         policy.limits.max_retained_bytes = max_retained;

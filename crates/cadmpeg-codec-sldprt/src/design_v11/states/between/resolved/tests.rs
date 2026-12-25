@@ -33,9 +33,6 @@ fn resolve_operation(operation: &FeatureOperation, state: &HeldState) -> Resolut
     super::resolve_operation(operation, state, &identities(state)).unwrap()
 }
 
-/// `operation` with the records of `state` that its picks resolve to, and the
-/// paths of the `resolved` fields that are derived. `None` where no pick
-/// resolves.
 fn resolved(
     operation: &FeatureOperation,
     state: &HeldState,
@@ -43,8 +40,6 @@ fn resolved(
     resolve_operation(operation, state).resolved
 }
 
-/// The stored lists of `state`, each face of which carries one list: its
-/// native name.
 fn identities(state: &HeldState) -> Vec<NativeIdentity<FaceId>> {
     let face = |(entity, entry): (&EntityRef, &NameEntry)| {
         let EntityRef::Face(face) = entity else {
@@ -68,12 +63,10 @@ use crate::design_v11::names::{native, Names, Persistent};
 use crate::loss::SldprtLossCode;
 use cadmpeg_ir::document::Topology;
 
-/// The list of the side face `local` of one feature.
 fn list(local: u32) -> Vec<u32> {
     vec![74, 9, 100, 0, local]
 }
 
-/// A cube whose faces `faces` carry the lists of their locals.
 fn cube(faces: &[(&str, u32)]) -> HeldState {
     let faces = faces
         .iter()
@@ -82,8 +75,6 @@ fn cube(faces: &[(&str, u32)]) -> HeldState {
     merged_cube(&faces).0
 }
 
-/// A cube whose faces `faces` carry their lists, and the stored lists. The
-/// native name of a face of merged faces is its lists end to end.
 fn merged_cube(faces: &[(&str, Vec<Vec<u32>>)]) -> (HeldState, Vec<NativeIdentity<FaceId>>) {
     let records = cadmpeg_ir::examples::unit_cube().unwrap().geometry;
     let mut identities = Vec::new();
@@ -117,7 +108,6 @@ const FACES: [(&str, u32); 6] = [
     ("left", 6),
 ];
 
-/// A selection of one pick, whose native name is the lists of `locals`.
 fn picks(locals: &[u32]) -> Value {
     let values = locals.iter().copied().flat_map(list).collect::<Vec<_>>();
     json!({"at": {"kind": "input"}, "picks": {"kind": "named", "value": [{
@@ -147,13 +137,10 @@ fn dome(locals: &[u32]) -> FeatureOperation {
     operation("dome", json!({"faces": picks(locals)}))
 }
 
-/// The records that the one pick of `operation` resolves to in `state`, as
-/// their kind and key, and the fields that are derived.
 fn one(operation: &FeatureOperation, state: &HeldState) -> Option<(String, Vec<String>)> {
     stored_one(operation, state, &identities(state))
 }
 
-/// [`one`] in `state`, whose faces carry the stored lists `identities`.
 fn stored_one(
     operation: &FeatureOperation,
     state: &HeldState,
@@ -216,7 +203,6 @@ fn a_thread_face_resolves_only_in_a_matching_input_state() {
     assert!(resolved(&thread, &cube(&[])).is_none());
 }
 
-/// The faces of the cube with their lists, the top with `top`.
 fn with_top(top: &[Vec<u32>]) -> Vec<(&'static str, Vec<Vec<u32>>)> {
     FACES
         .map(|(face, local)| match face {
@@ -226,7 +212,6 @@ fn with_top(top: &[Vec<u32>]) -> Vec<(&'static str, Vec<Vec<u32>>)> {
         .to_vec()
 }
 
-/// The top of the cube merged the faces of lists 2 and 8.
 #[test]
 fn each_list_of_a_face_of_merged_faces_names_it() {
     let (state, identities) = merged_cube(&with_top(&[list(2), list(8)]));
@@ -239,10 +224,6 @@ fn each_list_of_a_face_of_merged_faces_names_it() {
     assert_eq!(one(&chamfer(&[3, 8, 4, 6])).as_deref(), Some("edge 4"));
 }
 
-/// The top of the cube merged a face of list 2 with two faces whose lists are
-/// of classes that wrap a hop (`moMirPatternSurfIdRep_c`,
-/// `moLPatternSurfIdRep_c`). Each stored list names the top, though its
-/// native name does not split into lists.
 #[test]
 fn each_list_of_a_merged_face_names_it_whatever_its_class() {
     let (mirror, pattern) = (vec![59, 9, 101, 0], vec![57, 9, 102, 0, 1, 2]);
@@ -261,8 +242,6 @@ fn each_list_of_a_merged_face_names_it_whatever_its_class() {
     }
 }
 
-/// The front is a piece of a split face that carries list 3; the back merged
-/// that face with the face of list 5.
 #[test]
 fn a_list_that_a_piece_and_a_face_of_merged_faces_carry_names_neither() {
     let (state, identities) =
@@ -299,7 +278,6 @@ fn a_list_that_two_faces_carry_names_neither() {
     assert_eq!(one(&dome(&[3]), &state), None);
 }
 
-/// The part's lists, as the name table of the current state holds them.
 fn part_names() -> Names<'static> {
     Names::new(
         Persistent {
@@ -312,7 +290,6 @@ fn part_names() -> Names<'static> {
     )
 }
 
-/// The name entries of a state's faces, as a delta table holds them.
 fn entry_table(state: &HeldState) -> BTreeMap<EntityRef, Option<NameEntry>> {
     state
         .names
@@ -321,8 +298,6 @@ fn entry_table(state: &HeldState) -> BTreeMap<EntityRef, Option<NameEntry>> {
         .collect()
 }
 
-/// A state that stores its records with the names of their faces keeps each
-/// face's lists there, and a pick of a feature resolves in it through them.
 #[test]
 fn a_stored_state_names_its_faces_through_its_own_name_entries() {
     let state = cube(&FACES);
@@ -346,8 +321,6 @@ fn a_stored_state_names_its_faces_through_its_own_name_entries() {
     assert_eq!(record(&Held::Empty.identities(&names)), None);
 }
 
-/// A face of merged faces is named by each list its native name holds end to
-/// end; a list of a class whose own words the name does not state ends them.
 #[test]
 fn a_stored_state_delimits_the_lists_its_face_names_hold() {
     let (state, _) = merged_cube(&with_top(&[list(2), list(8)]));
@@ -377,8 +350,6 @@ fn a_stored_state_delimits_the_lists_its_face_names_hold() {
     assert_eq!(top(&lists), vec![list(2)]);
 }
 
-/// A state takes the lists its own decode states, and the lists of the state
-/// it rests on for each face its decode does not state.
 #[test]
 fn a_state_keeps_the_lists_of_the_state_it_rests_on() {
     let face = |name: &str| FaceId::mint(format!("sldprt:brep:face#{name}")).unwrap();
@@ -400,8 +371,6 @@ fn a_state_keeps_the_lists_of_the_state_it_rests_on() {
     );
 }
 
-/// The current geometry states its faces' lists as the part stores them, not
-/// in the state's name table.
 #[test]
 fn the_current_state_keeps_the_lists_of_the_part() {
     let state = cube(&FACES);
@@ -434,7 +403,6 @@ fn the_current_state_keeps_the_lists_of_the_part() {
     assert_eq!(lists[0].values, list(1));
 }
 
-/// Edge 4 of the cube lies between its front and its top.
 #[test]
 fn an_edge_is_the_one_between_the_two_faces_its_lists_name() {
     let derived = "definition.operation.value.sets.0.edges.picks.value.0.resolved".to_owned();
@@ -447,10 +415,6 @@ fn an_edge_is_the_one_between_the_two_faces_its_lists_name() {
     assert_eq!(one(&chamfer(&[1, 2, 4, 6]), &cube(&FACES)), None);
 }
 
-/// The right and the back of the cube carry one list, so its edges 5 and 6
-/// lie between faces of the same two lists. Edge 5, between the right and the
-/// top, ends at the front and at the back; edge 6, between the back and the
-/// top, ends at the right and at the left.
 #[test]
 fn the_faces_at_its_ends_tell_an_edge_from_the_others_between_its_faces() {
     let mut faces = FACES;
@@ -531,8 +495,6 @@ fn variable_fillet(start: &Value) -> FeatureOperation {
     )
 }
 
-/// The position of the vertex that the chain start `start` resolves to in
-/// `state`, and the fields that are derived.
 fn chain_start(start: &Value, state: &HeldState) -> (Option<[f64; 3]>, Vec<String>) {
     let (operation, derived) = resolved(&variable_fillet(start), state).unwrap();
     let value = json::to_value(operation).unwrap();
@@ -578,8 +540,6 @@ fn a_chain_start_that_names_no_one_vertex_stays_unresolved() {
         "target": {"kind": "native", "value": {}},
         "native": {"codec": "sldprt", "value": {"kind": "text", "value": "a vertex"}}
     }]}});
-    // The bottom and the back meet no end of the edge, the top meets both,
-    // and list 9 names no face.
     for start in [
         picks(&[3, 2, 1]),
         picks(&[3, 2, 5]),
@@ -701,8 +661,6 @@ fn after(feature: &Feature) -> Evaluated {
     Evaluated::State(Position::After(Member::Feature(feature.id.clone())))
 }
 
-/// What the state after the first of `features` resolves, as the evaluation
-/// of a site whose latest state has the base `base` and the status `status`.
 fn read(features: &[Feature], base: StateBase, status: EvaluationStatus) -> Vec<Resolved> {
     let records = HashMap::new();
     let persistent = Persistent {
@@ -835,8 +793,6 @@ fn picks_whose_state_another_configuration_stores_do_not_resolve() {
     assert_eq!(kept(stored(Some(&other), content())), (0, 0));
 }
 
-/// The part's fillets pick edges of the states between its features, which it
-/// stores.
 #[test]
 fn the_edges_of_the_fillets_of_a_nist_part_resolve() {
     let part = crate::test_support::nist::ftc_08();
@@ -961,7 +917,6 @@ fn first_pick(op: &FeatureOperation) -> cadmpeg_ir::design::selection::Picked {
     }
 }
 
-/// Binds the first of the named `picks` to an edge that no face or end names.
 fn bind_first_to_bounded_edge<O: cadmpeg_ir::design::selection::MemberOrder>(
     picks: &mut cadmpeg_ir::design::selection::Picks<O>,
 ) {
@@ -1024,7 +979,6 @@ fn blend_edge_witness_carries_line_circle_ellipse_nurbs_and_transformed_geometry
         .clone();
     let line_curve_id = edge4.carrier.curve().unwrap().clone();
 
-    // 1. Unbounded Line with distinct endpoints -> Line inline curve + computed midpoint/direction.
     let state_line = cube_with_edge4(EdgeCarrier::Curve(line_curve_id), edge4.ends.clone(), None);
     let res = resolve_operation(&entity_fillet(&[3, 2, 4, 6]), &state_line);
     assert!(res.blend_unavailable.is_empty());
@@ -1035,7 +989,6 @@ fn blend_edge_witness_carries_line_circle_ellipse_nurbs_and_transformed_geometry
     assert!(witness.direction.is_some());
     assert!(witness.endpoints.is_some());
 
-    // 2. Open circular arc (`Bounded`) -> Circle inline curve + arc midpoint + tangent.
     let circle_id = mint::<CurveId>("synthetic:test:curve#circle");
     let frame = OrthonormalFrame3::new(
         Vector3::from(UnitVector3::Z_AXIS),
@@ -1071,7 +1024,6 @@ fn blend_edge_witness_carries_line_circle_ellipse_nurbs_and_transformed_geometry
     assert!((mid.x - expected_coord).abs() < 1e-12 && (mid.y - expected_coord).abs() < 1e-12);
     assert!(witness.direction.is_some());
 
-    // 3. Closed circle with no vertices and with equal start/end vertices.
     let closed_vertex = edge4
         .ends
         .as_ref()
@@ -1095,7 +1047,6 @@ fn blend_edge_witness_carries_line_circle_ellipse_nurbs_and_transformed_geometry
         assert_eq!(witness.endpoints.is_some(), ends.is_some());
     }
 
-    // 4. Ellipse (`Bounded`).
     let ellipse_id = mint::<CurveId>("synthetic:test:curve#ellipse");
     let radii = OrderedMajorRadius::new(
         PositiveLength::new(3.0).unwrap(),
@@ -1122,7 +1073,6 @@ fn blend_edge_witness_carries_line_circle_ellipse_nurbs_and_transformed_geometry
     ));
     assert!(witness.point.is_some());
 
-    // 5. Open NURBS (`Curve` with no interval) still carries InlineCurve::Nurbs + endpoints.
     let nurbs_id = mint::<CurveId>("synthetic:test:curve#nurbs");
     let nurbs = NurbsCurve::new(
         1,
@@ -1155,7 +1105,6 @@ fn blend_edge_witness_carries_line_circle_ellipse_nurbs_and_transformed_geometry
     assert!(matches!(witness.curves.as_slice(), [InlineCurve::Nurbs(_)]));
     assert!(witness.endpoints.is_some());
 
-    // 6. Transformed line -> InlineCurve::Transformed + midpoint + direction.
     let placed_id = mint::<CurveId>("synthetic:test:curve#placed");
     let placed = PlacedCurve::try_new(
         Box::new(SolvedCurveGeometry::Line(LineCurve::new(
@@ -1200,7 +1149,6 @@ fn unavailable_blend_edge_geometry_reports_each_cause() {
         .unwrap()
         .clone();
 
-    // Unsolved procedural curve: endpoints retained on witness, diagnostic emitted.
     let proc_id = mint::<CurveId>("synthetic:test:curve#proc");
     let proc_curve = Curve {
         id: proc_id.clone(),
@@ -1225,7 +1173,6 @@ fn unavailable_blend_edge_geometry_reports_each_cause() {
     assert!(witness.endpoints.is_some());
     assert!(!has_source_geometry(&witness));
 
-    // Composite curve with no inline curve or midpoint reports its diagnostic.
     let comp_id = mint::<CurveId>("synthetic:test:curve#composite");
     let line_curve_id = edge4.carrier.curve().unwrap().clone();
     let comp = cadmpeg_ir::geometry::SolvedCurveGeometry::Composite {
@@ -1255,7 +1202,6 @@ fn unavailable_blend_edge_geometry_reports_each_cause() {
         vec!["the resolved edge has no inline curve or midpoint"]
     );
 
-    // Free edge carrier without endpoints or curve.
     let state_free = cube_with_edge4(EdgeCarrier::Free, None, None);
     let res = resolve_operation(&entity_chamfer(&[3, 2, 4, 6]), &state_free);
     assert_eq!(
@@ -1263,7 +1209,6 @@ fn unavailable_blend_edge_geometry_reports_each_cause() {
         vec!["the resolved edge carries no curve"]
     );
 
-    // Missing bounding face in state.
     let res = resolve_operation(&entity_fillet(&[99, 2, 4, 6]), &base_state);
     assert!(res.resolved.is_none());
     assert_eq!(
@@ -1271,7 +1216,6 @@ fn unavailable_blend_edge_geometry_reports_each_cause() {
         vec!["a bounding face is not in the stored input state"]
     );
 
-    // No edge between bottom (1) and top (2).
     let res = resolve_operation(&entity_fillet(&[1, 2, 4, 6]), &base_state);
     assert!(res.resolved.is_none());
     assert_eq!(
@@ -1279,7 +1223,6 @@ fn unavailable_blend_edge_geometry_reports_each_cause() {
         vec!["no edge lies between the bounding faces in the stored input state"]
     );
 
-    // Multiple edges between faces without end faces / non-unique end faces.
     let mut faces = FACES;
     faces[4].1 = 4;
     let ambig_state = cube(&faces);
@@ -1294,7 +1237,6 @@ fn unavailable_blend_edge_geometry_reports_each_cause() {
         vec!["the end faces do not select one edge in the stored input state"]
     );
 
-    // Non-blend operations do not record blend_unavailable.
     let split = operation(
         "split",
         json!({"mode": {"kind": "by_tools", "targets": picks(&[99, 2]), "tools": {"kind": "geometry", "tools": picks(&[99, 2])}}}),
@@ -1303,7 +1245,6 @@ fn unavailable_blend_edge_geometry_reports_each_cause() {
         .blend_unavailable
         .is_empty());
 
-    // Existing pick witness is preserved.
     let mut existing = entity_fillet(&[3, 2, 4, 6]);
     let preset = cadmpeg_ir::design::selection::Witness {
         point: Some(cadmpeg_ir::units::FinitePoint3::ZERO),
@@ -1340,7 +1281,6 @@ fn blend_edge_geometry_losses_aggregates_missing_features_and_unstated_inputs() 
         .0;
     assert!(blend_edge_geometry_losses(&[feature("ok", resolved_fillet)], &[]).is_none());
 
-    // Native-only fillet emits no blend-edge-geometry-unavailable loss.
     let native_fillet = operation(
         "fillet",
         json!({
@@ -1350,7 +1290,6 @@ fn blend_edge_geometry_losses_aggregates_missing_features_and_unstated_inputs() 
     );
     assert!(blend_edge_geometry_losses(&[feature("nat", native_fillet)], &[]).is_none());
 
-    // Aggregated loss across 10 features (exceeding NAMED_INSTANCES_PER_NOTE = 8).
     let mut features = Vec::new();
     let mut unavailable = Vec::new();
     for i in 0..10 {
@@ -1540,7 +1479,6 @@ fn break_corner_with_two_shared_edges_does_not_join() {
     assert!(resolved(&operation, &state).is_none());
 }
 
-/// The unit cube after `broken` replaces the surface of its left face.
 fn cube_with(broken: SolvedSurfaceGeometry) -> HeldState {
     let mut state = cube(&FACES);
     let left = state
@@ -1557,14 +1495,10 @@ fn cube_with(broken: SolvedSurfaceGeometry) -> HeldState {
     state
 }
 
-/// What the states before and after a break corner of `corners`, whose
-/// operation states no shape, settle: the operation, and what is missing.
 fn settled(corners: &Value, after: &HeldState) -> (Option<Value>, Option<&'static str>) {
     settled_from(corners, Some(after), None)
 }
 
-/// [`settled`] where the file stores the state `after` directly after the
-/// feature, or none, and holds the current state `current`.
 fn settled_from(
     corners: &Value,
     after: Option<&HeldState>,

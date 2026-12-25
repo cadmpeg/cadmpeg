@@ -7,7 +7,6 @@ use super::super::helix::{
 };
 use crate::carchive::reader::{Reader, Stop};
 
-/// Runs `action` on a reader over `bytes` in a file of `version`; returns its result and the read position.
 fn read<T>(
     bytes: &[u8],
     version: u32,
@@ -19,7 +18,6 @@ fn read<T>(
     })
 }
 
-/// One range record: the head, the count and `count` f64 values.
 fn record(count: u32, fill: u8) -> Vec<u8> {
     let mut bytes = HELIX_RECORD_HEAD.to_vec();
     bytes.extend(count.to_le_bytes());
@@ -29,7 +27,6 @@ fn record(count: u32, fill: u8) -> Vec<u8> {
     bytes
 }
 
-/// A table of records with the counts `counts`, after its mark.
 fn table(counts: &[u32]) -> Vec<u8> {
     let mut bytes = HELIX_TABLE_MARK.to_vec();
     for (fill, count) in (1_u8..).zip(counts) {
@@ -105,8 +102,6 @@ fn zero_bytes_before_the_helix_displays_end_at_the_first_other_byte() {
     assert_eq!(end, 17);
 }
 
-/// A declared display dimension of `class` with `ids` identifiers whose pointers are null, in a file of 14000 or
-/// later: 151 bytes, the count, the identifiers, 261 bytes, an empty `CString`, 132 bytes and two null pointers.
 fn display(class: &str, ids: u32) -> Vec<u8> {
     let mut bytes = vec![0xff, 0xff, 1, 0];
     bytes.extend(

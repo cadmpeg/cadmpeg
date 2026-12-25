@@ -60,9 +60,6 @@ pub(super) fn thread(
     })))
 }
 
-/// State on `hole` the one thread of the stream that names it. The bore of a
-/// hole without a stored diameter is assumed to be the minor diameter of its
-/// thread.
 pub(super) fn of_hole(hole: &mut Hole, source: &mut Source<'_>) {
     let threads = source.read.threads(source.scope);
     let [(scope, stored)] = threads else {
@@ -105,7 +102,6 @@ pub(super) fn of_hole(hole: &mut Hole, source: &mut Source<'_>) {
     }
 }
 
-/// Note what the operation does not state of the thread of `scope`.
 fn detail(
     stored: &DesignThreadConstruction,
     scope: &DesignParameterScope,
@@ -140,7 +136,6 @@ fn detail(
     source.assume(F3dLossCode::ThreadDetailNative, text);
 }
 
-/// Report each thread that names a hole whose feature does not state it.
 pub(super) fn unowned(
     features: &[Feature],
     scopes: &[DesignParameterScope],
@@ -177,14 +172,10 @@ pub(super) fn unowned(
     }));
 }
 
-/// The owner record of the length of the thread of `scope`, its second scalar.
 fn length_owner(scope: &DesignParameterScope, read: &Read<'_>) -> Option<u32> {
     Some(read.local_owner(scope, 1)?.record_index())
 }
 
-/// The length of the thread of `scope`: the stored choice of the full length,
-/// else `length`, else the full length of a thread whose references are its
-/// face groups alone.
 fn extent(
     stored: &DesignThreadConstruction,
     scope: &DesignParameterScope,
@@ -222,7 +213,6 @@ fn extent(
     }
 }
 
-/// The end of its face that a thread of a stored length is measured from.
 fn measured_end(
     stored: &DesignThreadConstruction,
     source: &mut Source<'_>,
@@ -297,8 +287,6 @@ fn spec(stored: &DesignThreadConstruction, length: Option<ThreadLength>) -> Thre
     }
 }
 
-/// The thread specification, with the hand of the helical faces of the final
-/// model when the stored construction does not state it.
 fn spec_with_geometric_hand(
     stored: &DesignThreadConstruction,
     length: Option<ThreadLength>,

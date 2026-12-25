@@ -26,8 +26,6 @@ fn coverage(scan: &ContainerScan, operation: Operation) -> Coverage {
     coverage
 }
 
-/// The measures of one feature of `operation` that are not zero, without the
-/// prefix and the suffix that every measure has.
 fn counted(operation: Operation) -> BTreeSet<String> {
     coverage(&crate::test_support::empty_container_scan(), operation)
         .iter()

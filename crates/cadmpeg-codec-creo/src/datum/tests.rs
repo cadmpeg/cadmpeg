@@ -41,7 +41,6 @@ fn ieee8(value: f64) -> Vec<u8> {
     raw[0] = if value.is_sign_negative() { 0x2d } else { 0x46 };
     raw.to_vec()
 }
-/// The outline lanes of a plane held at Y = 0.
 fn push_outline(data: &mut Vec<u8>) {
     data.extend([0x0f; 4]);
     data.extend(ieee8(2.0));
@@ -52,7 +51,6 @@ fn push_outline(data: &mut Vec<u8>) {
     data.extend(ieee8(-3.0));
 }
 
-/// A one-row surface array: `row` followed by the outline of `push_outline`.
 fn one_row_array(row: &[u8]) -> Vec<u8> {
     let mut data = b"srf_array\0\xf8\x01".to_vec();
     data.extend_from_slice(row);
@@ -721,8 +719,6 @@ fn named_plane_packed_id_stops_at_a_named_record_header() {
 
 #[test]
 fn named_plane_keeps_reference_identifiers_when_the_payload_keeps_the_compact_reading() {
-    // The packed feat_id c5 10 20 overfills the two-slot frame, so the payload
-    // keeps the one- and two-byte reading.
     let mut data =
         b"srf_array\0\xf8\x02\x07\x22\x04\x01\x00\x00\x05\x22\xc5\x10\x20\x01\x00\x00".to_vec();
     data.extend_from_slice(

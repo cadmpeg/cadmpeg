@@ -13,12 +13,8 @@ use crate::test_support::test_fixtures::{
 };
 use crate::InventorCodec;
 
-/// Source index of both Base features of the fixture.
 pub(crate) const SOURCE_INDEX: u32 = 100;
-/// Entity key of the result body of the fixture.
 pub(crate) const RESULT_KEY: i64 = 7;
-/// Entity key of the result link of the derived fixture. The kernel stream of
-/// `decoded` keys its body 7, so the final model holds no body of this key.
 pub(crate) const DERIVED_RESULT_KEY: i64 = 9;
 
 pub(crate) fn label(owner: u32, members: &[u32], base: bool) -> Vec<u8> {
@@ -272,8 +268,6 @@ pub(crate) fn base_records() -> BaseEnvelopeRecords {
     fixtures().1
 }
 
-/// The model of the state that introduces the result body: the decode of the
-/// fixture holds one body with the result key.
 pub(crate) fn state_model() -> CadIr {
     decode(&design_records(), &base_records())
 }

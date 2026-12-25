@@ -51,50 +51,32 @@ use crate::resolved_features::hops::{
     circular_instance, code, split_wrapped, wrapper_words, Wrapped,
 };
 
-/// The `mo*SurfIdRep_c` classes whose role the hop states, by class code.
 pub(in crate::design_v11) mod class {
-    /// `moFromSktEntSurfIdRep_c`: a face swept from a sketch entity, whose
-    /// one field is the entity's id.
     pub(in crate::design_v11) const FROM_SKETCH_ENTITY: u32 = 74;
-    /// `moFromSktEnt3IntSurfIdRep_c`: the same, with two fields more.
     pub(in crate::design_v11) const FROM_SKETCH_ENTITY_3INT: u32 = 83;
-    /// `moEndFaceSurfIdRep_c`: a cap, by its end (0 start, 1 end) and region.
     pub(in crate::design_v11) const END_FACE: u32 = 40;
-    /// `moEndFace3IntSurfIdRep_c`: the same, with a zero field after them;
-    /// what a nonzero third field states is not established.
     pub(in crate::design_v11) const END_FACE_3INT: u32 = 81;
-    /// `moFilletSurfIdRep_c`: a fillet or chamfer face, by its ordinal.
     pub(in crate::design_v11) const FILLET: u32 = 72;
     /// `moThinOffsetSurfIdRep_c`: the face of a thin wall offset from that of a
     /// sketch entity, whose one field is the entity's id.
     pub(in crate::design_v11) const THIN_OFFSET: u32 = 78;
     /// `moSurfaceIdRep_c`: the four-word set of a feature's faces.
     pub(super) const SURFACE: u32 = 36;
-    /// `moWzdHoleSurfIdRep_c`: a face that a Hole Wizard operation makes.
     pub(super) const WIZARD_HOLE: u32 = 49;
 }
 
-/// The persistent ids the Parasolid partitions store on decoded faces and
-/// bodies.
 #[derive(Clone, Copy)]
 pub(crate) struct Persistent<'a> {
-    /// Each face's whole `FACE_ID_2001` lists, one entry for each list.
     pub(crate) faces: &'a [NativeIdentity<FaceId>],
-    /// Each face's `FACE_ID_2001` lists that wrap the list of another face,
-    /// one entry for each list.
     pub(crate) wrapped: &'a [NativeIdentity<FaceId>],
-    /// Each body's whole `ATOM_ID_2001` list.
     pub(crate) bodies: &'a [NativeIdentity<BodyId>],
 }
 
-/// Persistent id values by record id.
 type IdValues<'a> = HashMap<&'a str, &'a [u32]>;
 
-/// The persistent id lists of each face, in stored order, by record id.
 type FaceLists<'a> = HashMap<&'a str, Vec<&'a [u32]>>;
 
 impl<'a> Persistent<'a> {
-    /// The persistent ids of the faces and of the bodies, by record id.
     fn maps(self) -> (FaceLists<'a>, IdValues<'a>) {
         let mut faces = FaceLists::new();
         for identity in self.faces {
@@ -113,7 +95,6 @@ impl<'a> Persistent<'a> {
     }
 }
 
-/// What the history record of one native source id is.
 enum Producer {
     /// A member of the timeline.
     Feature(FeatureId),
@@ -124,7 +105,6 @@ enum Producer {
     Ambiguous,
 }
 
-/// The number of copies that a Move/Copy Body adds.
 pub(super) fn body_copies(record: &crate::records::Feature) -> Option<u32> {
     record.properties.get("Copies")?.trim().parse().ok()
 }
@@ -166,8 +146,6 @@ impl Copies {
         })
     }
 
-    /// The instance that a hop of the class `code` with the own words `words`
-    /// names. `None` for a hop that this feature does not write.
     fn instance(self, code: u32, words: &[u32]) -> Option<InstanceIndex> {
         let index = |value: u32| i32::try_from(value).ok();
         let coordinates = match (self, code, words) {
@@ -185,8 +163,6 @@ impl Copies {
     }
 }
 
-/// The persistent ids of a part's entities and the timeline features their
-/// producers join.
 pub(super) struct Names<'a> {
     /// The stored lists of the faces, one entry for each list of a face.
     identities: &'a [NativeIdentity<FaceId>],
@@ -206,7 +182,6 @@ pub(super) struct Names<'a> {
 }
 
 impl<'a> Names<'a> {
-    /// `features` maps each timeline member's native record to its feature.
     pub(super) fn new(
         persistent: Persistent<'a>,
         histories: &[FeatureHistory],
@@ -253,14 +228,10 @@ impl<'a> Names<'a> {
         }
     }
 
-    /// The stored lists of the faces of the part, one entry for each list of a
-    /// face.
     pub(super) fn identities(&self) -> &'a [NativeIdentity<FaceId>] {
         self.identities
     }
 
-    /// The timeline feature that made each of `faces`, when one did: the
-    /// producer of the first stored list of the face.
     pub(super) fn makers<'f>(&'f self, faces: &'f [Face]) -> HashMap<&'f FaceId, &'f FeatureId> {
         faces
             .iter()
@@ -272,8 +243,6 @@ impl<'a> Names<'a> {
             .collect()
     }
 
-    /// The timeline feature that made each of `faces` alone, when one did: the
-    /// producer that every stored list of the face names.
     pub(super) fn lone_makers<'f>(
         &'f self,
         faces: &'f [Face],
@@ -293,14 +262,10 @@ impl<'a> Names<'a> {
         makers
     }
 
-    /// The stored lists of the faces of the part that wrap the list of
-    /// another face, one entry for each list of a face.
     pub(super) fn wrapped(&self) -> &'a [NativeIdentity<FaceId>] {
         self.wrapped
     }
 
-    /// The timeline feature that carries `source`, when exactly one history
-    /// record does.
     pub(super) fn producer_feature(&self, source: u32) -> Option<&FeatureId> {
         match self.producers.get(&source)? {
             Producer::Feature(feature) => Some(feature),
@@ -308,7 +273,6 @@ impl<'a> Names<'a> {
         }
     }
 
-    /// The faces that the Hole Wizard operation `feature` made.
     pub(super) fn wizard_hole_faces(&self, feature: &FeatureId) -> HashSet<&'a FaceId> {
         self.identities
             .iter()
@@ -323,13 +287,10 @@ impl<'a> Names<'a> {
             .collect()
     }
 
-    /// The sketch entity that generates each side face, by the producer's
-    /// source identifier and the entity's local identifier.
     pub(super) fn generators(&self) -> &HashMap<(u32, u32), SketchEntityId> {
         &self.generators
     }
 
-    /// State `generators` as the generators of the side faces they name.
     pub(super) fn with_generators(
         mut self,
         generators: HashMap<(u32, u32), SketchEntityId>,
@@ -352,9 +313,6 @@ impl<'a> Names<'a> {
         self.table(&self.faces, &self.bodies, topology, bodies, depends)
     }
 
-    /// [`Names::entries`] of a state whose faces and bodies carry the
-    /// persistent ids `persistent`: a replayed state, whose records keep the
-    /// ids of the current geometry's records of the same node.
     pub(super) fn state_entries(
         &self,
         persistent: Persistent<'_>,
@@ -366,9 +324,6 @@ impl<'a> Names<'a> {
         self.table(&faces, &persistent_bodies, topology, bodies, depends)
     }
 
-    /// Each of `bodies`, of `topology`, whose last modifying feature, whose source id
-    /// `modifiers` holds by body, no name of one of its faces in `entries`
-    /// states, with that feature.
     pub(super) fn unnamed_modifiers<'s>(
         &'s self,
         modifiers: &HashMap<&str, u32>,
@@ -448,9 +403,6 @@ impl<'a> Names<'a> {
         table
     }
 
-    /// The name of the face of merged faces whose `FACE_ID_2001` lists are
-    /// `lists`, where each list names a face. Lists that name one face give
-    /// that name.
     fn merged(&self, lists: &[&[u32]], depends: impl Fn(&FeatureId) -> bool) -> Option<TopoName> {
         let mut from = lists
             .iter()
@@ -465,8 +417,6 @@ impl<'a> Names<'a> {
         })
     }
 
-    /// The name of the face whose `FACE_ID_2001` list is `list`, where its
-    /// producer is a feature that `depends` admits.
     pub(super) fn face(
         &self,
         list: &[u32],
@@ -475,9 +425,6 @@ impl<'a> Names<'a> {
         self.hop(list, &depends)
     }
 
-    /// The name of the face of `list`, whose first hop names the feature that
-    /// made it, and which wraps the list of the face that this feature copied
-    /// or offset.
     fn hop(&self, list: &[u32], depends: &dyn Fn(&FeatureId) -> bool) -> Option<TopoName> {
         let &[code, producer, _, 0, ref fields @ ..] = list else {
             return None;
@@ -547,13 +494,8 @@ impl<'a> Names<'a> {
     }
 }
 
-/// The classes of the features that hold bodies of another document.
 const LINKED_CLASSES: &[&str] = &["moMirrorStock_c", "moSavedExtBody_c", "moStock_c"];
 
-/// The name of a face of a body that `feature` holds from another document,
-/// from the class and fields of its first hop. The wrapped list names features
-/// of that document, so it is the role of the face and names no feature here.
-/// A list can leave out the own words of the first hop, whose count is `words`.
 fn linked_face(feature: &FeatureId, code: u32, words: usize, fields: &[u32]) -> Option<TopoName> {
     let inner = if matches!(fields, [_, _, _, 0, ..]) {
         fields
@@ -629,7 +571,6 @@ fn face_name(
     }
 }
 
-/// The native name of the entity whose persistent id is `values`.
 pub(super) fn native(values: &[u32]) -> NativeName {
     NativeName {
         codec: cadmpeg_ir::codec_id!("sldprt"),
@@ -637,7 +578,6 @@ pub(super) fn native(values: &[u32]) -> NativeName {
     }
 }
 
-/// The faces of `topology` whose shell's region belongs to one of `bodies`.
 pub(crate) fn faces_of<'t>(topology: &'t Topology, bodies: &[BodyId]) -> Vec<&'t FaceId> {
     let bodies = bodies.iter().collect::<HashSet<_>>();
     let regions = topology
@@ -701,9 +641,6 @@ mod tests {
         ));
     }
 
-    /// A copy is named by the feature that made it, its instance and the name
-    /// of the face it copies, and the offset face of a shell by the name of
-    /// the face it offsets.
     #[test]
     fn a_wrapped_list_names_a_copy_by_the_face_it_copies() {
         let feature = mint::<FeatureId>("synthetic:test:feature#boss");
@@ -715,7 +652,6 @@ mod tests {
         for (copies, code, words, instance) in [
             (Copies::MirrorPattern, 59, &[][..], Some(vec![1])),
             (Copies::MirrorBody, 56, &[], Some(vec![1])),
-            // A hop of one mirror class that a feature of the other writes.
             (Copies::MirrorPattern, 56, &[], None),
             (Copies::MirrorBody, 59, &[], None),
             (two, 57, &[2, 0], Some(vec![2, 0])),
@@ -847,8 +783,6 @@ mod tests {
         assert_eq!(first, current.face(&b, |_| true).unwrap());
         assert_eq!(first, current.face(&c, |_| true).unwrap());
         assert!(matches!(first, TopoName::Generated { index: Some(5), .. }));
-        // A replayed state that stores other faces names a face the same way:
-        // the name reads only the face's own stored list.
         let replayed = names(&feature, vec![("b", b.as_slice()), ("d", d.as_slice())]);
         assert_eq!(replayed.face(&b, |_| true).unwrap(), first);
         assert_eq!(replayed.face(&c, |_| true).unwrap(), first);
@@ -956,7 +890,6 @@ mod tests {
         let mut names = names(&feature, Vec::new());
         names.linked = HashSet::from([45]);
         let name = names.face(&list, |_| true).unwrap();
-        // A list of one hop names a face that the feature itself made.
         let own = names.face(&[74, 45, 1, 0, 5], |_| true);
         assert_eq!(own, Some(face_name(&feature, 74, &[5], None)));
         assert!(matches!(

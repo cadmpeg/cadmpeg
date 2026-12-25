@@ -126,8 +126,6 @@ fn cone_chordal_display_list_uses_analytic_normal_for_ownership() {
         ir.model.tessellations[0].of.body().cloned(),
         Some(mint::<BodyId>("synthetic:test:body#body"))
     );
-    // The rulings through the major axis are at 45 degrees, so a gap of 0.1
-    // across the axis is `0.1 * cos(45 degrees)` along the normal.
     let deflection = 0.1 * std::f64::consts::FRAC_1_SQRT_2;
     assert!(ir.model.tessellations[0]
         .chordal_deflection()

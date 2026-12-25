@@ -63,7 +63,6 @@ fn material_appearance(id: &str, name: &str, color: Option<Color>) -> Appearance
 #[test]
 fn an_overlong_material_name_is_cut_before_a_surrogate_pair() {
     let mut ir = source_less_cube();
-    // 254 units, then a pair that would end at unit 256.
     let stem = "M".repeat(254);
     ir.geometry.bodies[0].name = Some(format!("{stem}\u{1f600}"));
     ir.geometry.bodies[0].color = Some(steel());
@@ -125,7 +124,6 @@ fn a_material_without_colour_and_a_second_body_material_are_named() {
     assert_eq!(messages.len(), 1, "{messages:?}");
     assert!(messages[0].contains("state no base colour"));
     assert!(messages[0].contains("synthetic:test:appearance#plain"));
-    // The body material and Brass are written; Plain is not.
     assert_eq!(
         payload
             .bytes
@@ -168,8 +166,6 @@ fn a_second_distinct_body_colour_is_named_and_the_first_is_the_part_material() {
     );
 }
 
-/// The part material is what the body shows: its own colour before a bound
-/// appearance, and no appearance of one instance alone.
 #[test]
 fn the_part_material_is_the_colour_the_body_shows() {
     let mut ir = source_less_cube();

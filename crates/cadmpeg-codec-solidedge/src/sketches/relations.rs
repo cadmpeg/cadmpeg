@@ -40,17 +40,14 @@ pub(super) const SEL_END: u32 = 0x2;
 pub(super) const SEL_CENTER: u32 = 0x4;
 pub(super) const SEL_MIDPOINT: u32 = 0x20;
 
-/// Tolerance for unit direction vectors and axis alignment.
 const EPS_DIR: f64 = 1e-6;
 
-/// Outcome of projecting one profile relation member.
 pub(super) enum MemberOutcome {
     Emitted,
     Unread(&'static str),
     Disagrees(&'static str),
 }
 
-/// Shared state passed to relation projectors for one sketch.
 pub(super) struct RelationCtx<'a, 'c> {
     pub(super) ctx: &'a DecodeContext<'c>,
     pub(super) cluster: &'a Cluster<'c>,
@@ -94,22 +91,16 @@ impl RelationCtx<'_, '_> {
     }
 }
 
-/// One stated sketch's curves and unread relation members.
 pub(super) struct SketchContext {
     pub(super) profile: u32,
     pub(super) sketch: SketchId,
-    /// Stated curves of this sketch, keyed by cluster member identifier.
     pub(super) curves: BTreeMap<u32, (SketchEntityId, PlanarCurve)>,
     /// Arc and elliptical-arc members whose stored direction byte is clockwise.
     pub(super) cw_arcs: BTreeSet<u32>,
-    /// Non-curve profile members `(source_profile, member_id)` that are
-    /// candidates for constraint decoding.
     pub(super) members: Vec<(u32, u32)>,
-    /// Non-curve identifiers from the trailing third member list that stay unread.
     pub(super) extra_unread: Vec<u32>,
 }
 
-/// Point kind minted once per curve member inside one sketch.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum PointKind {
     Start,
@@ -138,7 +129,6 @@ impl PointKind {
     }
 }
 
-/// A resolved keypoint target before mutating output arenas.
 pub(super) enum PointPlan {
     Existing {
         id: SketchEntityId,
@@ -152,7 +142,6 @@ pub(super) enum PointPlan {
     },
 }
 
-/// Tracks minted keypoint entities so each `(member, kind)` emits at most once.
 pub(super) struct Keypoints {
     profile: u32,
     sketch: SketchId,
@@ -170,8 +159,6 @@ impl Keypoints {
         }
     }
 
-    /// Coordinates in millimetres of a resolved point plan, whether newly
-    /// planned, previously minted, or an existing point entity.
     pub(super) fn coords(&self, plan: &PointPlan) -> Option<(f64, f64)> {
         match plan {
             PointPlan::Mint { position, .. } => {
@@ -184,7 +171,6 @@ impl Keypoints {
         }
     }
 
-    /// Resolve `(member, selector)` without mutating output arenas.
     fn plan(&self, sketch: &SketchContext, member: u32, selector: u32) -> Option<PointPlan> {
         let (curve_id, curve) = sketch.curves.get(&member)?;
         if let PlanarCurve::Point(point) = curve {
@@ -235,8 +221,6 @@ impl Keypoints {
         })
     }
 
-    /// Realize a validated [`PointPlan`], minting its entity (and `Midpoint`
-    /// constraint when needed) on first use.
     pub(super) fn realize(
         &mut self,
         ctx: &DecodeContext<'_>,
@@ -308,7 +292,6 @@ impl Keypoints {
     }
 }
 
-/// Coordinates in millimetres of `kind` on canonical `curve`.
 pub(super) fn point_position(curve: &PlanarCurve, kind: PointKind) -> Option<(f64, f64)> {
     match kind {
         PointKind::Start => curve_ends(curve).ok().flatten().map(|[start, _]| start),
@@ -358,13 +341,10 @@ pub(super) fn make_constraint(
     }
 }
 
-/// Whether `(dx, dy)` is a unit vector parallel to the sketch x axis.
 pub(super) fn aligned_to_x(dx: f64, dy: f64) -> bool {
     dx.is_finite() && dy.is_finite() && (dx.hypot(dy) - 1.0).abs() <= EPS_DIR && dy.abs() <= EPS_DIR
 }
 
-/// Project readable constraints for every sketch in `sketches`. Returns the
-/// count of members that remain unread, keyed by class name.
 pub(super) fn project(
     ctx: &DecodeContext<'_>,
     cluster: &Cluster<'_>,

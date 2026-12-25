@@ -6,8 +6,6 @@ use crate::topology::{EdgeEnds, Sense};
 
 const AGAINST: &str = "geometry_consistency.pcurve-interval-runs-against-coedge";
 
-/// The rules that a use of the quarter circle breaks, where the coedge has
-/// `sense` and states `range`.
 fn broken_rules(sense: Sense, range: Option<[f64; 2]>, closed: bool) -> Vec<String> {
     let mut ir = untrimmed_surface_curve();
     let coedge = &mut ir.geometry.coedges[0];
@@ -26,7 +24,6 @@ fn broken_rules(sense: Sense, range: Option<[f64; 2]>, closed: bool) -> Vec<Stri
         .collect()
 }
 
-/// The edge runs from a quarter to a half of the turn.
 #[test]
 fn a_stated_pcurve_interval_runs_in_the_direction_of_its_coedge() {
     use std::f64::consts::{FRAC_PI_2, PI, TAU};
@@ -39,7 +36,6 @@ fn a_stated_pcurve_interval_runs_in_the_direction_of_its_coedge() {
     assert_eq!(broken_rules(Sense::Forward, Some(back), false), [AGAINST]);
     for sense in [Sense::Forward, Sense::Reversed] {
         assert_eq!(broken_rules(sense, None, false), none);
-        // The ends of a closed edge do not tell its direction.
         let turn = [FRAC_PI_2, FRAC_PI_2 + TAU];
         assert_eq!(broken_rules(sense, Some(turn), true), none);
     }

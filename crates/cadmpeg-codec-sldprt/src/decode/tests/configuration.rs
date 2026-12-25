@@ -60,8 +60,6 @@ fn mark_active_configuration(fixture: &mut Fixture) {
     );
 }
 
-/// The source metadata of a part whose active geometry partition is `partition`
-/// and whose active configuration is `name`.
 fn active_source(partition: u32, name: Option<&str>) -> cadmpeg_ir::document::SourceMeta {
     let mut attributes = BTreeMap::from([(
         cadmpeg_core::nonblank_literal!("active_parasolid_block"),
@@ -81,7 +79,6 @@ fn active_source(partition: u32, name: Option<&str>) -> cadmpeg_ir::document::So
     )
 }
 
-/// The report of the design losses of `fixture`.
 fn design_losses(fixture: &Fixture, geometry_transferred: bool) -> cadmpeg_ir::codec::DecodeBody {
     let mut report = super::empty_report(geometry_transferred);
     append_design_losses(

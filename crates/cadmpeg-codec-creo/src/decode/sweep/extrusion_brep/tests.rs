@@ -231,9 +231,6 @@ fn concentric_saved_circles_extrude_as_a_ring() {
 
 #[test]
 fn extrusion_cap_of_an_arc_stored_with_extra_turns_traces_one_sweep() {
-    // A half turn plus 30_000 full turns sweeps the same half turn as the
-    // profile area and the edge curves, so the cap stays within two
-    // quarter-turn segments and the extrusion transfers.
     let (scan, mut ir, mut section) = admitted_extrusion_fixture();
     section.curves[2].stored.geometry = SectionGeometry::arc(
         Point2::new(0.5, 1.0),

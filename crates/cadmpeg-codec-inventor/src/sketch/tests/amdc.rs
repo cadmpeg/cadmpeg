@@ -59,8 +59,6 @@ fn amdc_segment_reads_its_sketch_records() {
 
 #[test]
 fn amdc_segment_of_a_class_offset_major_is_not_read() {
-    // The AmDc segment keeps its stored bytes at this major, so the record
-    // is framed and only the segment gate keeps it unread.
     let admitted = inventory_of_segment_at_version(true, 12).expect("assembly inventory");
     assert!(admitted.sketches.is_empty());
     assert!(admitted.issues.is_empty());
@@ -86,11 +84,9 @@ fn a_face_placed_assembly_sketch_stays_native_with_its_members() {
     assert_eq!(projected.reads.sketches.len(), 1);
     assert_eq!(projected.reads.entities.len(), 8);
     let face = |transform_index| face_placement(&sketch.header, transform_index, 11);
-    // A face placement that names no sketch's transform excludes nothing.
     exclude_face_placed(&mut projected, &inventory, &[face(99)]).expect("face exclusion");
     assert_eq!(projected.reads.sketches.len(), 1);
     assert_eq!(projected.assembly_face_sketches, 0);
-    // The transform record sits at ordinal 0, so reference index 1 names it.
     exclude_face_placed(&mut projected, &inventory, &[face(1)]).expect("face exclusion");
     assert!(projected.reads.sketches.is_empty());
     assert!(projected.reads.entities.is_empty());
@@ -102,8 +98,6 @@ fn a_face_placed_assembly_sketch_stays_native_with_its_members() {
 #[test]
 fn a_face_placed_sketchs_projection_link_stays_native_with_the_sketch() {
     let (mut inventory, sketch) = closed_square_inventory();
-    // A projection link on the first square side names an edge item the
-    // segment does not hold, so the side's source edge does not resolve.
     let side = inventory
         .entities
         .iter()

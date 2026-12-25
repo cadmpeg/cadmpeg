@@ -326,7 +326,6 @@ pub(crate) struct HistoricalBinding {
 }
 
 #[derive(Deserialize)]
-// Field names are the native record serialized keys.
 struct OptionalHistoricalBindingWire {
     #[serde(default, deserialize_with = "deserialize_historical_entity_kind")]
     #[serde(rename = "historical_entity_kind")]

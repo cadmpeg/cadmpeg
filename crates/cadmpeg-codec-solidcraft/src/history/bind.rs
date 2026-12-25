@@ -16,10 +16,8 @@ use serde_json::Value;
 use super::expr::{Kind, Scope};
 use super::make;
 
-/// How close a stored number must lie to a parameter before the link replaces it.
 const BIND_TOLERANCE: f64 = 1.0e-9;
 
-/// A trimmed expression that is one parameter, or the negation of one.
 struct Bare {
     negated: bool,
     name: String,
@@ -64,7 +62,6 @@ fn bare(scope: &Scope, value: &Value) -> Option<Bare> {
     })
 }
 
-/// A positive whole number that can be a count, or `None`.
 pub(super) fn whole_count(value: f64) -> Option<i64> {
     if !value.is_finite() {
         return None;
@@ -76,12 +73,6 @@ pub(super) fn whole_count(value: f64) -> Option<i64> {
     format!("{rounded:.0}").parse().ok()
 }
 
-/// The length link of an expression whose value is `stored`.
-///
-/// The link is the parameter itself. A leading minus, a negative value, or a
-/// stored amount that is not the parameter (a doubled symmetric total, an
-/// absolute value of a negative parameter) stays a literal, so a later
-/// direction flag is not combined with a second sign.
 pub(super) fn length_link<T>(scope: &Scope, expr: &Value, stored: f64) -> Option<Dimension<T>> {
     let bare = bare(scope, expr)?;
     if bare.negated || bare.kind != Kind::Length || (bare.value - stored).abs() > BIND_TOLERANCE {
@@ -140,8 +131,6 @@ pub(super) fn angle_link<T>(scope: &Scope, expr: &Value) -> Option<Dimension<T>>
     Some(Dimension::Parameter(bare.id))
 }
 
-/// The count dimension of an expression. A bare integer count parameter is a
-/// link; every other expression is its evaluated count.
 pub(super) fn count_dimension(
     scope: &Scope,
     value: &Value,
@@ -163,7 +152,6 @@ pub(super) fn count_dimension(
     Some(Dimension::Literal(count))
 }
 
-/// Unitless parameters that a count field binds and a real factor does not.
 pub(super) fn integer_names(scope: &Scope, features: &[Value]) -> BTreeSet<String> {
     let mut counts = BTreeSet::new();
     let mut reals = BTreeSet::new();
@@ -215,13 +203,6 @@ fn unitless_name(scope: &Scope, value: Option<&Value>) -> Option<String> {
     (bare.kind == Kind::Unitless && !bare.negated).then_some(bare.name)
 }
 
-/// The feature that creates each body name, in the order a new body is made.
-///
-/// A suppressed feature is not executed. An explicit `body_names` entry is
-/// used as stored and does not consume the next `BodyN`, except that a
-/// counted `BodyN` raises the counter to `N`. An import with no stored names
-/// has an unknown body count, so later features are not given implicit
-/// `BodyN` names.
 pub(super) fn body_creators(features: &[Value]) -> BTreeMap<String, u64> {
     const MAKERS: &[&str] = &[
         "extrude", "revolve", "box", "cylinder", "cone", "sphere", "torus", "sweep", "loft",

@@ -399,8 +399,6 @@ impl EdgeOperandPlan<'_> {
     }
 }
 
-/// [`bind_edge_operand_history_candidates`], with a note for each operand
-/// whose reading makes an assumption.
 pub(crate) fn bind_edge_operand_history_candidates_with_notes(
     operands: &mut [crate::records::topology::edge_identity::DesignEdgeOperand],
     scopes: &[crate::records::feature::scope::DesignParameterScope],
@@ -466,8 +464,6 @@ pub(crate) fn bind_edge_operand_history_candidates_with_notes(
     plan.finish(results, operands, scopes, histories.get(), scope_histories)
 }
 
-/// Keep the error of the earliest item, as a pass that stops at its first
-/// failing item would return.
 pub(super) fn keep_first_error(
     first: &mut Option<(usize, cadmpeg_core::CodecError)>,
     position: usize,
@@ -481,7 +477,6 @@ pub(super) fn keep_first_error(
     }
 }
 
-/// The topology of each history's one terminal state.
 pub(super) fn terminal_topologies(
     histories: &[AsmHistory],
 ) -> Vec<(i64, std::sync::Arc<AsmHistoricalTopology>)> {
@@ -494,8 +489,6 @@ pub(super) fn terminal_topologies(
         .collect()
 }
 
-/// The one state of `history` that no bound transition names as its
-/// predecessor.
 pub(super) fn terminal_state(history: &AsmHistory) -> Option<&AsmDeltaState> {
     let preceding: FastSet<i64> = history
         .states()
@@ -515,7 +508,6 @@ pub(super) fn terminal_state(history: &AsmHistory) -> Option<&AsmDeltaState> {
     terminals.next().is_none().then_some(state)
 }
 
-/// One edge operand's scope and state pair with their topologies.
 pub(super) struct EdgeOperandTransition<'s, 'a> {
     pub(super) scope: &'s crate::records::feature::scope::DesignParameterScope,
     pub(super) history: &'a AsmHistory,
@@ -525,7 +517,6 @@ pub(super) struct EdgeOperandTransition<'s, 'a> {
     pub(super) topology: &'a AsmHistoricalTopology,
 }
 
-/// Per-transition face/edge change sets shared across all operands in a group.
 struct TransitionEdgeSets {
     changed_faces: HashSet<i64>,
     inserted_faces: Vec<i64>,
@@ -535,7 +526,6 @@ struct TransitionEdgeSets {
     changed_edges: FastSet<i64>,
 }
 
-/// Indexes over the topologies of one previous state and its results.
 #[derive(Default)]
 pub(super) struct EdgeOperandCaches<'a> {
     pub(super) treatment: TreatmentCache<'a>,
@@ -544,9 +534,6 @@ pub(super) struct EdgeOperandCaches<'a> {
     transition_edge_sets: FastMap<*const AsmDeltaState, Option<TransitionEdgeSets>>,
 }
 
-/// Bind the names and the candidate faces of `operand` and read its edge. The
-/// faces that only a name adds to the join by Design reference count where
-/// they settle the edge of the operand, and are left out where they do not.
 pub(super) fn bind_historical_edge_operand<'a>(
     operand: &mut crate::records::topology::edge_identity::DesignEdgeOperand,
     transition: &EdgeOperandTransition<'_, 'a>,
@@ -579,7 +566,6 @@ pub(super) fn bind_historical_edge_operand<'a>(
             let mut boundaries = FaceBoundaryArena::default();
             let reading =
                 bind_edge_operand_transition(&mut attempt, transition, caches, &mut boundaries)?;
-            // An assumed name leaves the edge to a proof from the plain faces.
             if reading != EdgeReading::FirstNamed
                 && crate::design::edge_resolve::resolved_edge_operand(&attempt).is_some()
             {
@@ -593,8 +579,6 @@ pub(super) fn bind_historical_edge_operand<'a>(
     bind_edge_operand_transition(operand, transition, caches, face_boundaries)
 }
 
-/// Read the edge of `operand`, whose names and candidate faces are bound, from
-/// its transition.
 fn bind_edge_operand_transition<'a>(
     operand: &mut crate::records::topology::edge_identity::DesignEdgeOperand,
     transition: &EdgeOperandTransition<'_, 'a>,
@@ -880,8 +864,6 @@ fn bind_edge_operand_transition<'a>(
                 | crate::design::DesignFeatureFamily::Chamfer
         )
     );
-    // A treatment deletes the edges that it takes, and an edge flange or a hem
-    // can keep its edge as an updated one.
     let clause_candidates = if is_treatment {
         operand.transition_deleted_edge_slots.clone()
     } else if matches!(
@@ -900,10 +882,6 @@ fn bind_edge_operand_transition<'a>(
     } else {
         Vec::new()
     };
-    // The clauses read each prefix reference as the faces that every Design
-    // reference of each of its names joins, then as the faces that all its
-    // names join, then as the faces that any of its names joins.
-    // An edge flange or a hem reads a recipe with endpoint clauses only.
     if !clause_candidates.is_empty() && (is_treatment || operand.recipe_structure.is_some()) {
         let any_name = named_faces(operand);
         let [common, union] = [
@@ -927,8 +905,6 @@ fn bind_edge_operand_transition<'a>(
             );
             (!edges.is_empty()).then_some((reading, edges))
         });
-        // Several edges are the candidates of a treatment member. A member of
-        // an edge flange or a hem then takes the readings below.
         if let Some((reading, edges)) = bound.filter(|(_, edges)| is_treatment || edges.len() == 1)
         {
             if let [edge] = edges[..] {
@@ -955,9 +931,6 @@ fn bind_edge_operand_transition<'a>(
             });
         }
     }
-    // For a Fillet or Chamfer, the faces that carry every Design reference of
-    // each name take precedence when they select an edge that the treatment
-    // transition deletes; otherwise the union of the references applies.
     operand.resolved_edge_slot = is_treatment
         .then(|| {
             side_one_common_edge(
@@ -1137,9 +1110,6 @@ fn clause_edge_slots<'a>(
         .node_edges(&node, lanes, candidates)
 }
 
-/// The count and the endpoint clauses of the recipe of `operand`. A recipe
-/// that names its two faces alone has none, and binds the closed edges
-/// between them.
 fn endpoint_clauses(
     operand: &crate::records::topology::edge_identity::DesignEdgeOperand,
 ) -> Option<(
@@ -1154,8 +1124,6 @@ fn endpoint_clauses(
     }
 }
 
-/// The faces that every Design reference of each prefix reference of
-/// `operand` joins. A Design reference that joins no face does not count.
 fn agreed_face_lanes(
     operand: &crate::records::topology::edge_identity::DesignEdgeOperand,
 ) -> Vec<BTreeSet<i64>> {
@@ -1171,8 +1139,6 @@ fn agreed_face_lanes(
         .collect()
 }
 
-/// The note for an edge operand whose edge the faces its recipe's first
-/// side names select alone, off the recipe's candidate faces.
 pub(crate) fn inferred_edge_selection_note(
     operand: &str,
     state: i64,
@@ -1183,8 +1149,6 @@ pub(crate) fn inferred_edge_selection_note(
     ))
 }
 
-/// The note for an edge that a recipe without endpoint clauses binds through a
-/// face that some Design references of a prefix reference do not join.
 fn differing_names_note(
     operand: &str,
     state: i64,
@@ -1195,9 +1159,6 @@ fn differing_names_note(
     ))
 }
 
-/// The note for an edge operand whose one-side recipe selects an edge by its
-/// two zero-based prefix-reference ordinals and whose clause does not match
-/// the faces around that edge's ends.
 pub(crate) fn one_side_zero_based_note(
     operand: &str,
     state: i64,
@@ -1208,8 +1169,6 @@ pub(crate) fn one_side_zero_based_note(
     ))
 }
 
-/// The note for an edge operand whose recipe names several edges, or marks an
-/// edge as changed and names none, and proves none of them.
 fn first_named_edge_note(
     operand: &str,
     state: i64,
@@ -1220,9 +1179,6 @@ fn first_named_edge_note(
     ))
 }
 
-/// The note for a `SurfaceExtend` edge operand whose edge the two-clause tail
-/// of its recipe selects. With `one_history`, the edge is of the terminal
-/// state of one of several histories.
 pub(crate) fn two_clause_tail_note(
     operand: &str,
     state: i64,
@@ -1239,7 +1195,6 @@ pub(crate) fn two_clause_tail_note(
     ))
 }
 
-/// How a bound edge operand was read.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum EdgeReading {
     /// The persistent references name one wire edge.
@@ -1264,17 +1219,12 @@ pub(super) enum EdgeReading {
     TwoClauseTailOfOneHistory,
 }
 
-/// An edge read from the faces a recipe's first side names.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) struct SideOneEdge {
     pub(crate) slot: i64,
-    /// Whether no proven rule selects the edge: it bounds none of the
-    /// recipe's candidate faces and the operation's transition does not
-    /// prove it, so the named faces alone select it.
     pub(crate) inferred: bool,
 }
 
-/// A resolved axis with finite origin and unit direction.
 pub(super) fn design_axis(
     origin: cadmpeg_ir::math::Point3,
     direction: cadmpeg_ir::math::Vector3,
@@ -1327,10 +1277,6 @@ pub(super) fn historical_edge_axis<'a>(
     .then_some(first)
 }
 
-/// The edge that the two-clause tail of a `SurfaceExtend` operand selects in
-/// `topology`, for a standard prefix whose operands have one Design reference
-/// each, a shared face reference of one face, and a program prologue that names
-/// the shared edge and the shared face.
 fn surface_extend_edge_slot<'a>(
     operand: &crate::records::topology::edge_identity::DesignEdgeOperand,
     topology: &'a AsmHistoricalTopology,
@@ -1366,10 +1312,6 @@ fn surface_extend_edge_slot<'a>(
     surface_patch_edge_operand_slot(Some(structure), references, topology, topology_queries)
 }
 
-/// Bind the edge that the two-clause tail of a `SurfaceExtend` operand selects
-/// in one terminal state alone, when the standard rules select no edge in the
-/// terminal states. The terminal fields of the operand and its edge describe
-/// one state.
 fn bind_terminal_surface_extend_edge<'a>(
     operand: &mut crate::records::topology::edge_identity::DesignEdgeOperand,
     terminal_topologies: &[(i64, &'a AsmHistoricalTopology)],
@@ -1390,7 +1332,6 @@ fn bind_terminal_surface_extend_edge<'a>(
     let Some((state_id, topology, edge)) = matched else {
         return Ok(EdgeReading::Plain);
     };
-    // Operands of one group are compared by the number of their terminal state.
     if terminal_topologies
         .iter()
         .filter(|(other, _)| *other == state_id)
@@ -1478,8 +1419,6 @@ pub(super) fn bind_active_edge_operand_for_scope<'a>(
     Ok(EdgeReading::Plain)
 }
 
-/// The reading of an active `operand` that needs a note, with the state and
-/// the edge that it names.
 fn noted_active_reading(
     position: usize,
     operand: &crate::records::topology::edge_identity::DesignEdgeOperand,
@@ -1589,7 +1528,6 @@ fn resolve_swept_edge_in_topology<'a>(
                 edge_contexts,
             )
         } else {
-            // The faces of the first side can still select one of the edges.
             own_edge.filter(|_| {
                 crate::design::edge_resolve::resolved_edge_operand(operand)
                     .is_none_or(|edge| !own_edges.contains(&edge))
@@ -1609,9 +1547,6 @@ fn resolve_swept_edge_in_topology<'a>(
     Ok(EdgeReading::Plain)
 }
 
-/// Resolve a swept/loft edge-recipe operand whose first prefix reference names
-/// an open-sheet boundary edge (incident to a single live face) corroborated by
-/// a face named among the recipe's remaining references.
 pub(super) fn unique_open_boundary_recipe_edge(
     references: &[crate::records::dimensions::DesignRecipeReference],
     structure: Option<&crate::records::topology::edge_recipe::DesignEdgeRecipeStructure>,
@@ -1661,7 +1596,6 @@ pub(super) fn unique_open_boundary_recipe_edge(
         Some(edges)
     };
     let own = super::own_edge::first_operand(references);
-    // A negative Design reference marks what a feature changed and names nothing.
     let named = own
         .iter()
         .filter(|reference| reference.design_reference >= 0)
@@ -1742,9 +1676,6 @@ pub(super) fn common_surface_patch_reference(left: &[u32], right: &[u32]) -> Opt
         .flatten()
 }
 
-/// The faces of one prefix operand: the exact-selector faces of every Design
-/// reference of its names, or that reference's alternate-selector faces when
-/// its exact set is empty.
 pub(super) fn operand_terminal_faces(
     lane: &[crate::records::dimensions::DesignRecipeReference],
 ) -> Vec<cadmpeg_ir::ids::FaceId> {

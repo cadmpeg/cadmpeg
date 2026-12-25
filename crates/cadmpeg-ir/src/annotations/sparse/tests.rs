@@ -89,8 +89,6 @@ fn sparse_long_identity_edits_admit_thousands_without_binary_tree_overbilling() 
         .exactness()
         .values()
         .all(|note| note.entity() == Exactness::Inferred));
-    // The former bound bills this base lookup during both copying and application.
-    // Those two probes alone exceed the ceiling; this excludes all other work.
     let old_base_probe = (15 * 32 + 4) * u64::try_from(identity(0).len()).unwrap() + 1;
     assert!(2 * u64::try_from(COUNT).unwrap() * old_base_probe > WORK);
     ctx.finish_session().unwrap();

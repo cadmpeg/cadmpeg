@@ -16,9 +16,6 @@ use std::collections::{HashMap, HashSet};
 use crate::records::{Feature, FeatureHistory, ObjectId};
 use crate::sole::unanimous;
 
-/// Recognize the source-less legacy plane/origin/sketch/extrusion prefix.
-///
-/// `classes` are the classes bound so far to `records`.
 fn idless_legacy_startup_shape(records: &[Feature], classes: &[Option<&str>]) -> bool {
     let [front, top, right, origin, sketch, extrusion] = records else {
         return false;
@@ -50,7 +47,6 @@ fn idless_legacy_startup_shape(records: &[Feature], classes: &[Option<&str>]) ->
             .all(|pair| pair[1].ordinal == pair[0].ordinal + 1)
 }
 
-/// Bind Keywords history records to their serialized feature-input object classes.
 pub(crate) fn bind_history_classes<L: Borrow<FeatureInputLane>>(
     histories: &mut [FeatureHistory],
     lanes: &[L],
@@ -68,8 +64,6 @@ pub(crate) fn bind_history_classes<L: Borrow<FeatureInputLane>>(
     }
 }
 
-/// The classes that `lanes` declare for each object identifier: the class of each declaration that
-/// the object's name record follows.
 fn declared_object_classes<'a>(lanes: &[&'a FeatureInputLane]) -> HashMap<u32, Vec<&'a str>> {
     let mut classes = HashMap::<u32, Vec<&str>>::new();
     for lane in lanes {
@@ -80,8 +74,6 @@ fn declared_object_classes<'a>(lanes: &[&'a FeatureInputLane]) -> HashMap<u32, V
     classes
 }
 
-/// Each class of `classes` that declares an object, with the identifier that its name record of
-/// `names` gives.
 pub(super) fn declared_objects<'a>(
     classes: &'a [FeatureInputClass],
     names: &[FeatureInputName],
@@ -103,10 +95,6 @@ pub(super) fn declared_objects<'a>(
         .collect()
 }
 
-/// The class of each named object of `lanes`, by object identifier, from the archive walks:
-/// the class that the walk of the object's lane gives the class tag before the object's name.
-/// A name at or after the stop of a walk, and an identifier that two objects give different
-/// classes, have none.
 pub(crate) fn walked_object_classes(
     lanes: &[FeatureInputLane],
     exact: &ExactProfiles,
@@ -134,8 +122,6 @@ pub(crate) fn walked_object_classes(
         .collect()
 }
 
-/// The feature-input object class of every history feature, in history and
-/// then feature order. The classes a feature already carries are not read.
 pub(crate) fn history_classes<'a, L: Borrow<FeatureInputLane>>(
     histories: &[FeatureHistory],
     lanes: &'a [L],
@@ -401,9 +387,6 @@ pub(crate) fn history_classes<'a, L: Borrow<FeatureInputLane>>(
     bound
 }
 
-/// The `(lane id, repeated class token)` of every lane name that is not a
-/// direct class declaration, keyed by the object the name identifies and by
-/// its value.
 struct IndirectNameTokens<'a> {
     by_object: HashMap<u32, Vec<(&'a str, u16)>>,
     by_value: HashMap<&'a str, Vec<(&'a str, u16)>>,
@@ -461,9 +444,6 @@ impl<'a> IndirectNameTokens<'a> {
         tokens
     }
 
-    /// The name tokens of `feature`: those of its object, or for a feature
-    /// without one, those of its name when exactly one history feature and
-    /// exactly one identified lane name carry that name.
     fn of(
         &self,
         feature: &Feature,
@@ -482,8 +462,6 @@ impl<'a> IndirectNameTokens<'a> {
     }
 }
 
-/// `classes` are the classes bound so far to the features of `histories`, in
-/// history and then feature order.
 fn legacy_repeated_hole_wizard_classes<'h, 'a>(
     histories: &'h [FeatureHistory],
     classes: &[Option<&str>],
@@ -1467,8 +1445,6 @@ mod idless_history_binding_tests {
 
         let (_, mut lane) = extrusion_profile_pair(false, 200);
         let mut payload = vec![0; 32];
-        // Object 41: the tag of class 0x24. Object 42: the long tag of class 0xe266. Object 43: a
-        // long back-reference, which names no class.
         set_fields(
             &mut payload,
             "@8 24 80 @14 ff 7f 66 e2 00 80 @24 ff 7f 66 e2 00 00",

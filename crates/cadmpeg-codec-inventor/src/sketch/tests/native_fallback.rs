@@ -14,8 +14,6 @@ use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::design::ops::sketch::SketchRelation;
 use cadmpeg_test_support::ids::mint;
 
-/// Projects the closed square with the relation listed by the sketch,
-/// against no projected parameters.
 pub(super) fn project_square_with(relation: PmDcSketchConstraint) -> SketchProjection {
     let (mut inventory, sketch) = closed_square_inventory();
     inventory.constraints.push(relation);
@@ -54,8 +52,6 @@ fn a_distance_whose_parameter_did_not_project_transfers_as_a_native_relation() {
 
 #[test]
 fn a_map_blocked_distance_keeps_its_resolved_parameter_binding() {
-    // Hint code 3 exceeds the distance maximum of 0, so the maps stay
-    // unresolved while the parameter binding still resolves.
     let distance = as_distance(&hinted_relation(3));
     let first = test_entity(7, test_line());
     let second = test_entity(3, test_line());

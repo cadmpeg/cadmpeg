@@ -13,8 +13,6 @@ fn probe<T>(
     })
 }
 
-/// Asserts that `result` is the refusal `message`, which a rule may follow
-/// with the stream position where it refused.
 #[track_caller]
 fn assert_refused<T: std::fmt::Debug>(result: &Result<T, Stop>, message: &str) {
     let Err(Stop::Bad(refusal)) = result else {
@@ -267,8 +265,6 @@ fn record_list_refuses_each_lead_guard_mismatch() {
     }
 }
 
-/// Sixteen or more bytes of u16 words below `0x8000` before the first record
-/// are a lead whatever their values.
 #[test]
 fn record_list_skips_a_long_lead_of_small_words_before_the_first_curve() {
     for (lead, fields) in [
@@ -292,7 +288,6 @@ fn record_list_skips_a_long_lead_of_small_words_before_the_first_curve() {
     }
 }
 
-/// Up to 46 bytes of u16 words below `0x8000` can stand before the first record.
 #[test]
 fn record_list_skips_a_46_byte_lead_of_small_words_before_the_first_curve() {
     let mut records = vec![0; 46];

@@ -36,24 +36,14 @@ fn plane_support_layout_keeps_an_invalid_generic_frame_unresolved() {
     );
     assert_eq!(
         plane_support_layout(
-            &[
-                1.0, 0.0, 0.0, // first matrix row
-                0.0, 0.0, 1.0, // second matrix row
-                0.0, 0.0, 0.0, // third matrix row
-                0.0, 0.0, 0.0,
-            ],
+            &[1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,],
             true,
         ),
         PlaneSupportFrameLayout::MatrixColumns
     );
     assert_eq!(
         plane_support_layout(
-            &[
-                0.6, 0.0, 0.8, // direct parameter direction
-                0.0, 0.0, 0.0, // direct zero rank
-                0.8, 0.0, -0.6, // direct plane normal
-                0.0, 0.0, 0.0,
-            ],
+            &[0.6, 0.0, 0.8, 0.0, 0.0, 0.0, 0.8, 0.0, -0.6, 0.0, 0.0, 0.0,],
             true,
         ),
         PlaneSupportFrameLayout::DirectNormalTriples
@@ -232,8 +222,7 @@ fn plane_support_directions_use_component_coordinate_lanes() {
         0x18, // first direction y = 0
         0x4c, 0xf0, 0, 0, 0, 0, 0, // first direction z = 1
         0x10, 0x10, 0x10, // zero rank marker
-        0x10, 0x10, 0x4c, 0xf0, 0, 0, 0, 0, 0, // second direction
-        0x10, 0x10, 0x18, // origin
+        0x10, 0x10, 0x4c, 0xf0, 0, 0, 0, 0, 0, 0x10, 0x10, 0x18,
     ];
 
     assert_eq!(
@@ -498,7 +487,6 @@ fn trailing_rank_plane_support_constructs_orthogonal_directions() {
 
 #[test]
 fn orthogonal_rank_images_with_a_signed_unit_row_read_as_rotations() {
-    // `71` and `b9` are the DICT forms of +/-1/sqrt(2) in both lanes.
     const EPS_ROTATION_AXIS_TEST: f64 = 1e-12;
     const POSITIVE: [u8; 7] = [0x71, 0xa0, 0x9e, 0x66, 0x7f, 0x3b, 0xcd];
     const NEGATIVE: [u8; 7] = [0xb9, 0xa0, 0x9e, 0x66, 0x7f, 0x3b, 0xcd];
@@ -511,8 +499,6 @@ fn orthogonal_rank_images_with_a_signed_unit_row_read_as_rotations() {
         .expect("decode the plane support local system")
         .expect("complete frame")
     };
-    // Rows [0, 1, 0], [-s, 0, s], [s, 0, s] and rows [s, 0, s], [s, 0, -s],
-    // [0, 1, 0]: each prefix is a right-handed rotation about a model axis.
     let prefixed = [
         &[0x18, 0x0f, 0x18][..],
         &NEGATIVE,
@@ -546,7 +532,6 @@ fn orthogonal_rank_images_with_a_signed_unit_row_read_as_rotations() {
         assert_eq!(&slots.get()[9..], &[2.25, 0.75, 11.0]);
     }
 
-    // With `m = a` the rows are not orthogonal, so the support image stands.
     let mut support = prefixed.clone();
     support[20..27].copy_from_slice(&NEGATIVE);
     let (slots, layout) = read(&support);

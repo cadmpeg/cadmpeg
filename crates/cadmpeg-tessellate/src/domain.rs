@@ -17,54 +17,38 @@ use cadmpeg_ir::math::Point3;
 use crate::face::Refusal;
 use crate::plane::{cross, length, signed_area, sub, Uv};
 
-/// Ratio to a period, or to the extent of a loop, below which a closure
-/// displacement is zero.
 const CLOSURE_RATIO: f64 = 1e-6;
 /// Ratio to a period within which two rings lie at one height.
 const ONE_HEIGHT_RATIO: f64 = 1e-9;
 /// Ratio to a period cell's area within which a ring encloses the whole
 /// cell.
 const CELL_RATIO: f64 = 1e-6;
-/// Ratio of a hole node's distance from a side of the parameter domain to
-/// the domain span along that axis below which the hole reaches the side.
 const DOMAIN_CONTACT_RATIO: f64 = 1e-3;
 
-/// One polygon vertex.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Node {
     pub(crate) uv: Uv,
-    /// The model point of a boundary sample.
     pub(crate) point: Option<Point3>,
-    /// The segment from this node to the next one is not a face boundary: a
-    /// seam cut or a pole line, which refinement may split.
     pub(crate) open: bool,
 }
 
-/// One polygon with holes.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Region {
     pub(crate) outer: Vec<Node>,
     pub(crate) holes: Vec<Vec<Node>>,
 }
 
-/// A loop as a ring of nodes with its closure displacement.
 #[derive(Debug, Clone)]
 pub(crate) struct Ring {
     pub(crate) nodes: Vec<Node>,
     pub(crate) closure: Uv,
 }
 
-/// The carrier facts the domain needs.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Frame {
     pub(crate) periods: [Option<f64>; 2],
     pub(crate) domain: Option<[[f64; 2]; 2]>,
-    /// Singular points of the face, as poles and apexes, with their
-    /// parameters; a wrapping strip with one loop runs to one of them or to
-    /// a domain end.
     pub(crate) poles: Vec<(Uv, Option<Point3>)>,
-    /// Width below which a loop that does not close in the parameter plane
-    /// encloses nothing a mesh can show.
     pub(crate) narrow: f64,
 }
 
@@ -114,9 +98,6 @@ fn kind(ring: &Ring, frame: &Frame) -> Result<Kind, Refusal> {
     )))
 }
 
-/// The kind of `ring`, absent for a ring that does not close in the
-/// parameter plane and whose samples enclose a strip narrower than
-/// `frame.narrow`.
 fn kind_unless_narrow(ring: &Ring, frame: &Frame) -> Result<Option<Kind>, Refusal> {
     match kind(ring, frame) {
         Ok(kind) => Ok(Some(kind)),
@@ -125,8 +106,6 @@ fn kind_unless_narrow(ring: &Ring, frame: &Frame) -> Result<Option<Kind>, Refusa
     }
 }
 
-/// Whether the samples of `ring` enclose a strip narrower than
-/// `frame.narrow`: twice the enclosed vector area over the perimeter.
 fn narrow(ring: &Ring, frame: &Frame) -> bool {
     let Some(points) = ring
         .nodes
@@ -165,8 +144,6 @@ pub(crate) fn clockwise_on_open_carrier(ring: &Ring, frame: &Frame) -> Result<bo
     )
 }
 
-/// Maps a point into the frame of a strip that wraps along `axis`: the first
-/// coordinate runs along the wrap, and the face lies above a rising loop.
 fn to_strip(axis: usize, uv: Uv) -> Uv {
     if axis == 0 {
         uv
@@ -183,8 +160,6 @@ fn from_strip(axis: usize, q: Uv) -> Uv {
     }
 }
 
-/// `nodes` in the opposite direction, each segment flag moved with its
-/// segment.
 pub(crate) fn reversed(nodes: &[Node]) -> Vec<Node> {
     let count = nodes.len();
     (0..count)
@@ -198,16 +173,11 @@ pub(crate) fn reversed(nodes: &[Node]) -> Vec<Node> {
         .collect()
 }
 
-/// The regions of a face, from its oriented rings.
 pub(crate) fn regions(rings: Vec<Ring>, frame: &Frame) -> Result<Vec<Region>, Refusal> {
     let mut closed = Vec::new();
     let mut wraps: Vec<(usize, Ring)> = Vec::new();
-    // A loop whose samples run out and back along one chord, or enclose a
-    // strip narrower than the frame's width, bounds no area.
     let mut flat = false;
     for ring in rings {
-        // A ring of one point, the loop of one degenerate edge, bounds no
-        // area and leaves the face its domain, as a vertex loop does.
         if ring.nodes.len() < 2 {
             continue;
         }
@@ -219,8 +189,6 @@ pub(crate) fn regions(rings: Vec<Ring>, frame: &Frame) -> Result<Vec<Region>, Re
     }
     let mut outers = Vec::new();
     let mut holes = Vec::new();
-    // A ring around a whole period cell of a surface closed in both
-    // parameters bounds the whole surface, whichever way it runs.
     let cell = match frame.periods {
         [Some(u), Some(v)] => Some(u * v),
         _ => None,
@@ -230,7 +198,6 @@ pub(crate) fn regions(rings: Vec<Ring>, frame: &Frame) -> Result<Vec<Region>, Re
             flat = true;
             continue;
         }
-        // Twice the signed area, as `signed_area` returns it.
         let area = signed_area(&uvs(&nodes));
         let whole = cell.is_some_and(|cell| (area.abs() / 2.0 - cell).abs() <= CELL_RATIO * cell);
         if whole && area < 0.0 {
@@ -271,8 +238,6 @@ pub(crate) fn regions(rings: Vec<Ring>, frame: &Frame) -> Result<Vec<Region>, Re
     assign(outers, holes, frame)
 }
 
-/// Whether a node of `holes` lies on a side of `domain`, where the whole
-/// domain less the holes splits apart.
 fn reaches_side(domain: [[f64; 2]; 2], holes: &[Vec<Node>]) -> bool {
     holes.iter().flatten().any(|node| {
         (0..2).any(|axis| {
@@ -283,13 +248,11 @@ fn reaches_side(domain: [[f64; 2]; 2], holes: &[Vec<Node>]) -> bool {
     })
 }
 
-/// The whole parameter domain as one polygon whose sides are open.
 fn rectangle(domain: [[f64; 2]; 2], frame: &Frame, holes: &[Vec<Node>]) -> Vec<Node> {
     let mut low = [domain[0][0], domain[1][0]];
     for (axis, value) in low.iter_mut().enumerate() {
         if let Some(period) = frame.periods[axis] {
             if let Some(first) = holes.first().and_then(|hole| hole.first()) {
-                // A seam through the middle of the first hole's opposite side.
                 *value = first.uv[axis] - period / 2.0;
             }
         }
@@ -313,7 +276,6 @@ fn rectangle(domain: [[f64; 2]; 2], frame: &Frame, holes: &[Vec<Node>]) -> Vec<N
     .collect()
 }
 
-/// An outer polygon that takes holes.
 struct Outline {
     /// The position of its region.
     region: usize,
@@ -341,8 +303,6 @@ impl Outline {
         }
     }
 
-    /// The whole periods that move `probe` into the polygon: none, or those
-    /// that bring it to the low side of the extent or a period above it.
     fn shift_inside(&self, probe: Uv, periods: [Option<f64>; 2]) -> Option<Uv> {
         let shifts = |axis: usize| {
             let period = periods[axis].unwrap_or(0.0);
@@ -367,8 +327,6 @@ impl Outline {
     }
 }
 
-/// Gives each hole to the innermost outer polygon that contains it, moving it
-/// by whole periods where that places it inside.
 fn assign(
     outers: Vec<Vec<Node>>,
     holes: Vec<Vec<Node>>,
@@ -389,7 +347,6 @@ fn assign(
         .enumerate()
         .map(|(at, region)| Outline::new(at, &region.outer))
         .collect();
-    // Polygons that do not cross and hold one point nest, the smallest inside.
     outlines.sort_by(|a, b| a.area.total_cmp(&b.area));
     for mut hole in holes {
         let Some(probe) = hole.first().map(|node| node.uv) else {
@@ -410,7 +367,6 @@ fn assign(
     Ok(regions)
 }
 
-/// The strips between wrapping rings that run along `axis`.
 fn strips(
     rings: Vec<Ring>,
     axis: usize,
@@ -419,8 +375,6 @@ fn strips(
 ) -> Result<Vec<Vec<Node>>, Refusal> {
     let period = frame.periods[axis]
         .ok_or_else(|| Refusal::new("a loop wraps around a parameter that has no period"))?;
-    // In the strip frame each ring rises (+x) with the face above it, or
-    // falls with the face below it.
     let mut entries: Vec<(f64, bool, Vec<Node>)> = Vec::new();
     for ring in rings {
         let nodes: Vec<Node> = ring
@@ -455,9 +409,6 @@ fn strips(
         }
     }
     entries.sort_by(|a, b| a.0.total_cmp(&b.0));
-    // Across a periodic parameter, a falling ring with nothing below it
-    // bounds the strip that runs up through the seam to the next rising
-    // ring: it moves up one period.
     if let Some(cross) = frame.periods[1 - axis].filter(|_| entries.iter().any(|entry| entry.1)) {
         let mut moved = 0;
         while moved < entries.len() && entries.first().is_some_and(|entry| !entry.1) {
@@ -466,7 +417,6 @@ fn strips(
             for node in &mut entry.2 {
                 node.uv[1] += cross;
             }
-            // Insert after ties, as in a stable sort after appending the moved ring.
             let mean = entry.0;
             let end = 1 + entries[1..].partition_point(|other| !other.0.total_cmp(&mean).is_gt());
             entries[..end].rotate_left(1);
@@ -524,8 +474,6 @@ fn strips(
             };
             out.push(strip(lower.clone(), upper, period, &hole_ranges)?);
         } else {
-            // A falling ring with nothing below: the strip runs down to a
-            // bound. Turning the frame half around makes it rising.
             at += 1;
             let bound = bounds
                 .iter()
@@ -575,7 +523,6 @@ enum Upper {
     Bound((f64, Option<Point3>)),
 }
 
-/// Whether the seam at `x` crosses a hole.
 fn crosses(x: f64, period: f64, ranges: &[[f64; 2]]) -> bool {
     ranges.iter().any(|[low, high]| {
         let turns = ((x - low) / period).floor();
@@ -584,8 +531,6 @@ fn crosses(x: f64, period: f64, ranges: &[[f64; 2]]) -> bool {
     })
 }
 
-/// The polygon between a rising ring and the ring or bound above it, in the
-/// strip frame, cut along a seam.
 fn strip(
     lower: Vec<Node>,
     upper: Upper,
@@ -597,8 +542,6 @@ fn strip(
         .ok_or_else(|| Refusal::new("every seam of a strip crosses a hole"))?;
     let mut lower = lower;
     lower.rotate_left(start);
-    // The rotated ring is continuous only after the wrapped part moves up a
-    // period.
     let first_x = lower[0].uv[0];
     let mut unrolled = Vec::new();
     let mut offset = 0.0;

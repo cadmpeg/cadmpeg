@@ -15,15 +15,11 @@ use cadmpeg_test_support::bytes::push_fields;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-/// Reads `bytes` as a `moEndSpec_c` body of a file of `version`, with `moDisplayDistanceDim_c` at
-/// class index 1; returns whether it read and where the reader stands.
 fn read_endspec(bytes: &[u8], version: u32) -> (Result<(), Stop>, usize) {
     let (result, at, _) = read_endspec_and_object(bytes, version);
     (result, at)
 }
 
-/// [`read_endspec`], then the object after the body, read inside an extrusion; also returns where
-/// the reader stands after that object.
 fn read_endspec_and_object(bytes: &[u8], version: u32) -> (Result<(), Stop>, usize, usize) {
     let known = HashMap::from([(1, Arc::<str>::from("moDisplayDistanceDim_c"))]);
     read_with_classes(bytes, known, 2, Some(version), |reader| {
@@ -39,7 +35,6 @@ fn read_endspec_and_object(bytes: &[u8], version: u32) -> (Result<(), Stop>, usi
     })
 }
 
-/// The sixteen bytes, the end type and its value.
 fn head(typ: u32) -> Vec<u8> {
     let mut bytes = vec![0, 0, 1, 0];
     bytes.extend([0; 12]);
@@ -169,8 +164,6 @@ fn block76() -> Vec<u8> {
     bytes
 }
 
-/// A `moDisplayDistanceDim_c` object of a file of `version`, by its class index 1: its head, an
-/// empty identifier list, the gap, an empty string, 132 bytes and two null pointers.
 fn distance_display(version: u32) -> Vec<u8> {
     let mut bytes = 0x8001_u16.to_le_bytes().to_vec();
     bytes.extend([0; 151]);
@@ -217,12 +210,10 @@ fn a_through_end_leaves_its_depth_display_and_the_blocks_after_it_to_the_extrusi
     }
 }
 
-/// Whether a 76-byte extrusion block stands at `at` of `bytes`.
 fn is76_at(bytes: &[u8], at: usize) -> bool {
     read_with(bytes, Some(9000), |reader| is76(reader, at))
 }
 
-/// An up-to-surface end with `faces` face references (back-references with their support).
 fn surface_faces(faces: u16) -> Vec<u8> {
     let mut bytes = head(4);
     bytes.extend([0, 0, 0, 0, 1]);
@@ -234,9 +225,6 @@ fn surface_faces(faces: u16) -> Vec<u8> {
     bytes
 }
 
-/// [`surface_faces`], then the short tail with `trailing` zero bytes after its flag word `flag`,
-/// then a `moFromEndSpec_c` declaration; returns the bytes, the offset of the tail and the offset
-/// of the declaration.
 fn surface_end(faces: u16, flag: u32, trailing: usize) -> (Vec<u8>, usize, usize) {
     let mut bytes = surface_faces(faces);
     let tail = bytes.len();
@@ -249,7 +237,6 @@ fn surface_end(faces: u16, flag: u32, trailing: usize) -> (Vec<u8>, usize, usize
     (bytes, tail, end)
 }
 
-/// The bytes an up-to-surface end of a later file writes before the extrusion's block.
 const SURFACE_TAIL: usize = 3;
 
 #[test]
@@ -317,8 +304,6 @@ fn a_surface_target_ends_at_the_display_objects_or_the_from_end_specification() 
     assert_eq!(read(&marked), None);
 }
 
-/// The target of an up-to-surface end that holds one face reference, after the object of a
-/// direction, where `component` is the component of the target's entity.
 fn face_target(component: &str, faces: usize) -> Option<WalkedEndTarget> {
     read_with_classes(&[], HashMap::new(), 2, None, |reader| {
         read_face(reader, component, faces);
@@ -327,7 +312,6 @@ fn face_target(component: &str, faces: usize) -> Option<WalkedEndTarget> {
     })
 }
 
-/// Gives `reader` the objects of [`face_target`], as read.
 fn read_face(reader: &mut Reader<'_>, component: &str, faces: usize) {
     reader.p = 1000;
     for (at, class) in [
@@ -359,8 +343,6 @@ fn read_face(reader: &mut Reader<'_>, component: &str, faces: usize) {
     }
 }
 
-/// A start of type 1 keeps the one face it names; another type, and a start with more than one
-/// face, keep none.
 #[test]
 fn a_start_of_type_1_keeps_its_one_face() {
     for (kind, faces, kept) in [
@@ -392,7 +374,6 @@ fn a_start_of_type_1_keeps_its_one_face() {
     }
 }
 
-/// A reference to a surface body or a solid body targets the body, by the list of its face.
 #[test]
 fn a_body_reference_targets_the_body_that_its_component_names() {
     use crate::carchive::reader::WalkedEntity;
@@ -437,8 +418,6 @@ fn an_up_to_surface_end_targets_its_one_face_of_this_or_another_part() {
     assert_eq!(face_target("moUnitComponent_c", 2), None);
 }
 
-/// The three f64 after the handle block of a point reference's sketch entity are its point. A
-/// block whose tail holds another word gives none.
 #[test]
 fn a_point_reference_holds_its_point_after_the_handle_block() {
     let block = |closing: [u8; 4]| {

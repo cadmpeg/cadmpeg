@@ -35,7 +35,6 @@ use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::PositiveLength;
 
-/// Two parallel cap planes (1, 2) and two parallel support planes (3, 4) one unit apart.
 fn push_round_support_planes(ir: &mut CadIr) {
     ir.geometry.surfaces.extend(
         [

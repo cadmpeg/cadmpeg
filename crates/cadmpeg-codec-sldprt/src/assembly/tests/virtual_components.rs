@@ -90,8 +90,6 @@ fn virtual_component_sections_that_share_a_name_leave_it_unresolved() {
     ));
 }
 
-/// A top assembly `Top` that places virtual parts `Box`, `Lid` and `Bad`, and
-/// sub-assembly `Sub`, whose own virtual part is also named `Box`.
 fn virtual_tree() -> String {
     format!(
         r#"<?xml version="1.0" encoding="UTF-8"?>
@@ -194,8 +192,6 @@ fn placed_virtual_documents_decode_into_the_definitions_that_own_them() {
         && loss.message.contains("`Bad^Top`")));
 }
 
-/// A decoded assembly placing one virtual part document whose second block,
-/// named `unread`, fails its CRC.
 fn virtual_part_with_unread_block(unread: &str) -> cadmpeg_ir::codec::DecodeResult {
     use crate::test_support::container::{make_block, outer_header, sldprt_with_body};
     use cadmpeg_ir::codec::Codec as _;
@@ -228,7 +224,6 @@ fn virtual_box_bodies(decoded: &cadmpeg_ir::codec::DecodeResult) -> usize {
         .map_or(0, |definition| definition.bodies.len())
 }
 
-/// The one `record.unreadable` loss, which names a committed stub.
 fn one_unreadable(
     decoded: &cadmpeg_ir::codec::DecodeResult,
 ) -> &cadmpeg_ir::report::loss::LossNote {

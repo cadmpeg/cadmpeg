@@ -37,7 +37,6 @@ const VALUE_TOLERANCE: f64 = 1.0e-12;
 const FACE: &str = "inventor:brep:entity#10";
 const OTHER_FACE: &str = "inventor:brep:entity#11";
 
-// Record ordinals of the dimension fixture.
 const PLANE_AT: u32 = 1;
 const LAYOUT_AT: u32 = 2;
 const VALUE_AT: u32 = 3;
@@ -62,7 +61,6 @@ const KEY: u32 = 100;
 const SECOND_KEY: u32 = 101;
 /// Offset of the `enabled` byte of a version-25 face selector.
 const SELECTOR_ENABLED_AT: usize = 26;
-/// Offset of `word_a` in a name-record prefix.
 const NAME_FORM_AT: usize = 6;
 
 const fn qref(ordinal: u32) -> u32 {
@@ -97,7 +95,6 @@ fn content_header(source: u32) -> Vec<u8> {
     bytes
 }
 
-/// An annotation header: the state header and `state = -1`.
 fn annotation_header(source: u32) -> Vec<u8> {
     let mut bytes = state_header(source);
     push_i32(&mut bytes, -1);
@@ -128,8 +125,6 @@ fn linear_owner(operands: &[u32]) -> Vec<u8> {
     bytes
 }
 
-/// A value record with the given measure, tolerance code, display, and
-/// deviations, in internal units.
 fn value_record(measure: u32, tolerance: u32, display: u32, upper: f64, lower: f64) -> Vec<u8> {
     let mut bytes = content_header(902);
     for word in [0, 0, 0, measure, tolerance, 0, 0, 0, 0, 0, 0, display, 0, 0] {
@@ -165,7 +160,6 @@ fn geometry_link() -> Vec<u8> {
     bytes
 }
 
-/// A face selector in the face-naming grammar of section 13.
 fn face_selector(source: u32, state: i32, key: u32) -> Vec<u8> {
     let mut bytes = state_header(source);
     push_i32(&mut bytes, state);
@@ -227,8 +221,6 @@ fn hole_name(pairs: &[(u32, i32)], first: u32, role: u16) -> Vec<u8> {
     bytes
 }
 
-/// The leading fields of an edge name record: the two table entries `keys`,
-/// then the maker pairs.
 fn edge_name_head(keys: [u32; 2], makers: &[(u32, i32)]) -> Vec<u8> {
     let mut bytes = name_prefix(1);
     for value in [qref(TABLE_AT), keys[0], qref(TABLE_AT), keys[1]] {
@@ -265,7 +257,6 @@ fn edge_name_record(makers: &[(u32, i32)], near: &[(u32, u32, u8)], faces: &[u32
     bytes
 }
 
-/// Records of one synthesized segment.
 #[derive(Default)]
 struct Fixture {
     records: Vec<(u32, [u8; 16], Vec<u8>)>,
@@ -279,7 +270,6 @@ impl Fixture {
         self
     }
 
-    /// A diameter dimension whose intent joins one face selector.
     fn dimension(tolerance: u32, display: u32, upper: f64, lower: f64) -> Self {
         let mut fixture = Self::default();
         fixture
@@ -395,7 +385,6 @@ fn run_with(
     (annotations, outcome)
 }
 
-/// The records `outcome` refuses, each with the annotation it drops.
 fn refused(outcome: &Outcome) -> Vec<(u32, Option<&str>)> {
     outcome
         .malformed
@@ -834,7 +823,6 @@ fn fit_classes_split_letters_and_grade() {
     assert!(fit("g6", "").is_none());
 }
 
-// Record ordinals of the frame fixture.
 const FRAME_OWNER_AT: u32 = 30;
 const ROW_AT: u32 = 31;
 const MAGNITUDE_AT: u32 = 32;
@@ -1176,8 +1164,6 @@ fn hole_value(flags: [u32; 4], text: &str) -> Vec<u8> {
     hole_value_after(&[], flags, text)
 }
 
-/// A hole value record that stores `between` after the reference parameter
-/// and before its hole parameters.
 fn hole_value_after(between: &[u8], flags: [u32; 4], text: &str) -> Vec<u8> {
     let mut bytes = value_record(1, 0, 0, 0.0, 0.0);
     bytes.extend(between);
@@ -1237,9 +1223,6 @@ fn plain_hole_note_transfers_its_diameter_deviations() {
 
 #[test]
 fn hole_parameters_are_the_references_before_the_plain_flags() {
-    // A float 0.533 and four floats -1.0: read from the last byte of the
-    // first float, the u32 values are qualified references to records 62 and
-    // 190.
     let mut between = Vec::new();
     between.extend(0x3f08_8ce7_u32.to_le_bytes());
     for _ in 0..4 {
@@ -1388,8 +1371,6 @@ fn face_selector_topology_must_match_its_body_source_index() {
     assert!(has_note(&outcome, InventorLossCode::PmiRecordMalformed));
 }
 
-/// An edge selector in the edge-naming grammar of section 13 that names
-/// topology `77` of the body.
 fn edge_selector_record() -> Vec<u8> {
     let mut bytes = state_header(3811);
     push_i32(&mut bytes, -1);
@@ -1435,7 +1416,6 @@ const DEFINITION_AT: u32 = 59;
 const SECOND_ATTACHMENT_AT: u32 = 60;
 const FEATURE_SOURCE: u32 = 4000;
 
-/// The fields of a tolerance feature of section 13.11.
 #[derive(Clone)]
 struct FeatureRecord {
     flags: u32,
@@ -1479,7 +1459,6 @@ impl FeatureRecord {
     }
 }
 
-/// A face selector of a tolerance feature whose face item is `FACE_ITEM_AT`.
 fn feature_face_selector() -> Vec<u8> {
     let mut bytes = face_selector(FEATURE_SOURCE, 2, KEY);
     let item_at = bytes.len() - 4;
@@ -1487,8 +1466,6 @@ fn feature_face_selector() -> Vec<u8> {
     bytes
 }
 
-/// The frame of `frame_fixture`, the records that a tolerance feature at
-/// `FEATURE_AT` references, and the naming records of its face selector.
 fn feature_fixture(top: &FeatureRecord) -> Fixture {
     let mut fixture = frame_fixture(9, 0);
     fixture
@@ -1526,8 +1503,6 @@ fn feature_fixture(top: &FeatureRecord) -> Fixture {
     fixture
 }
 
-/// A top tolerance feature that lists a member with the attachments
-/// `attachments`.
 fn member_tolerance_fixture(attachments: &[u32]) -> Fixture {
     let mut fixture = feature_fixture(&FeatureRecord::new(&[ATTACHMENT_AT, MEMBER_AT], None));
     fixture.put(
@@ -1545,8 +1520,6 @@ fn feature_selections() -> Selections {
     }
 }
 
-/// The frame label and one label per tolerance feature that lists the frame
-/// owner as a participant.
 fn feature_labels(features: &[u32]) -> Vec<Label> {
     let mut labels = vec![Label {
         owner: FRAME_OWNER_AT,
@@ -1563,8 +1536,6 @@ fn feature_labels(features: &[u32]) -> Vec<Label> {
     labels
 }
 
-/// The targets of the frame and the outcome of projecting `fixture` with
-/// the labels of `features`.
 fn run_features(fixture: &Fixture, features: &[u32]) -> (Vec<PmiTarget>, Outcome) {
     let (annotations, outcome) =
         run_with(fixture, &feature_labels(features), &feature_selections());
@@ -1590,7 +1561,6 @@ fn face_target() -> PmiTarget {
     }
 }
 
-/// The outcome of a frame whose single tolerance feature targets `FACE`.
 fn resolved_feature_outcome() -> Outcome {
     let fixture = feature_fixture(&FeatureRecord::new(&[ATTACHMENT_AT], Some(COLLECTION_AT)));
     let (targets, outcome) = run_features(&fixture, &[FEATURE_AT]);

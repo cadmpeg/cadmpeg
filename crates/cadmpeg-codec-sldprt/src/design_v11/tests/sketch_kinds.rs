@@ -575,9 +575,6 @@ fn a_reference_dimension_on_several_circles_states_no_equality() {
     assert_eq!(held.definition, ParameterDefinition::Driven);
 }
 
-/// A reference-dimension parameter that no sketch dimension binds is a
-/// `Driven` parameter of its owner with its stored value and display; one
-/// whose owner is no design feature is named in a note.
 #[test]
 fn a_reference_dimension_parameter_no_sketch_dimension_binds_is_driven() {
     const BOUND: &str = "sldprt:model:parameter#reference:1:2";
@@ -1050,9 +1047,6 @@ fn a_point_at_an_intersection_lies_on_both_curves() {
     );
 }
 
-/// A helper curve that the design still states is a curve the sketch's
-/// entity list holds nothing for, and the loss names it and no curve that
-/// left.
 #[test]
 fn a_helper_curve_that_stays_is_charged() {
     use crate::design_read::sketches::{
@@ -1091,9 +1085,6 @@ fn a_helper_curve_that_stays_is_charged() {
     assert!(!note.message.contains("left-curve"));
 }
 
-/// The loss of the helper records that leave counts the records whose value
-/// the design does not state: a record a curve or a point of the sketch
-/// restates and a point the decoder built leave with no charge.
 #[test]
 fn helper_records_that_leave_charge_only_for_the_value_the_design_lacks() {
     let left = super::super::sketch::LeftOut {

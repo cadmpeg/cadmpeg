@@ -12,7 +12,6 @@ const SIDE: &str = "moFromSktEntSurfIdRep_c";
 const END: &str = "moEndFaceSurfIdRep_c";
 const FILLET: &str = "moFilletSurfIdRep_c";
 
-/// The hops of each vector of `lane`, in stream order.
 fn hops(
     lane: &FeatureInputLane,
     declared: &[&str],
@@ -33,7 +32,6 @@ fn lane(vectors: &[&[Option<Hop<'_>>]]) -> FeatureInputLane {
     lane.lane()
 }
 
-/// The lane whose one vector, of a face, holds `hops`.
 fn face_lane(hops: &[Option<Hop<'_>>]) -> FeatureInputLane {
     let mut lane = lane(&[hops]);
     let vector = lane.edge_selections.remove(0);
@@ -84,8 +82,6 @@ fn a_tag_names_the_one_class_the_declaration_order_gives_it() {
         hops(&lane(&vectors), &[], &[])[1],
         Some(vec![vec![40, 9, 100, 0, 0, 0], vec![74, 9, 100, 0, 2]])
     );
-    // A class that `Config-N` declares precedes both, so one of the tags can
-    // name it.
     assert_eq!(hops(&lane(&vectors), &[FILLET], &[])[1], None);
 }
 
@@ -103,18 +99,12 @@ fn a_face_with_the_words_of_a_hop_names_its_class() {
         hops(&lane, &declared, &[side, end]),
         [Some(vec![side.to_vec(), end.to_vec()])]
     );
-    // The first tag names the class before that of the second, so the join
-    // of the second leaves it two classes.
     assert_eq!(hops(&lane, &declared, &[end]), [None]);
-    // A face of another time stamp names no class.
     assert_eq!(hops(&lane, &declared, &[&[74, 9, 101, 0, 2], end]), [None]);
 }
 
 #[test]
 fn faces_that_a_hop_equals_in_two_classes_limit_its_tag_to_those_classes() {
-    // The end face's words begin with the one word of a side face, so its
-    // hop equals the lists of both classes. The other tag is a side face by
-    // its join alone, and the end-face tag precedes it.
     let vectors: [&[Option<Hop<'_>>]; 2] = [
         &[
             Some((Declared(END), [9, 100], &[1, 0])),
@@ -132,9 +122,6 @@ fn faces_that_a_hop_equals_in_two_classes_limit_its_tag_to_those_classes() {
         hops(&lane(&vectors), &[FILLET], &[end, side, first])[1],
         Some(vec![end.to_vec(), side.to_vec()])
     );
-    // A class that no list of the tag's hops has is not its class: with the
-    // end face gone, the hop equals the side face alone, and both tags then
-    // name the side class, which only one of them can have.
     assert_eq!(hops(&lane(&vectors), &[FILLET], &[side, first])[1], None);
 }
 
@@ -239,7 +226,6 @@ fn face_id_list_builds_persistent_words_and_checks_own_width() {
     assert_eq!(super::face_id_list("moUnknown_c", 20, 1, &[]), None);
 }
 
-/// The code and the count of own words of the classes of bent, drafted, blended and side faces.
 #[test]
 fn an_identity_class_gives_its_code_and_takes_its_own_words() {
     for (class, code, words) in [
@@ -268,7 +254,6 @@ fn a_wrapper_list_holds_its_own_words_before_the_wrapped_list() {
     let list = |class, words: &[u32]| super::wrapper_list(class, 20, 9, words, &inner);
     let copy = |head: &[u32]| Some([head, &inner].concat());
     assert_eq!(list("moShellSurfIdRep_c", &[]), copy(&[65, 20, 9, 0]));
-    // A word that the lane leaves out is zero, and a zero word past the own words is none.
     let short = list("moCirPatternSurfIdRep2_c", &[3]);
     assert_eq!(short, copy(&[124, 20, 9, 0, 3, 0]));
     let long = list("moCirPatternSurfIdRep_c", &[3, 0]);
@@ -341,9 +326,6 @@ fn inline_fr_declaration_and_extra_surface_offsets_resolve_hops() {
 
 #[test]
 fn a_class_with_more_words_than_a_hop_of_the_tag_holds_is_not_its_class() {
-    // The last side-face hop is followed by the vector's zero trailer, so its
-    // id and the trailer equal the words of an end face. The other hop of
-    // the tag holds one word before the next hop, which an end face cannot.
     let vectors: [&[Option<Hop<'_>>]; 2] = [
         &[
             Some((Declared(END), [9, 100], &[1, 0])),
@@ -368,9 +350,6 @@ fn a_class_with_more_words_than_a_hop_of_the_tag_holds_is_not_its_class() {
 
 #[test]
 fn tags_that_join_only_the_same_class_take_their_declaration_order() {
-    // The end-face hop's first word equals the one word of a side face, and
-    // no end face of its words survives, so both tags join the side class.
-    // One class takes one tag, so the declarations pair them.
     let vectors: [&[Option<Hop<'_>>]; 2] = [
         &[
             Some((Declared(END), [9, 100], &[1, 0])),
@@ -389,8 +368,6 @@ fn tags_that_join_only_the_same_class_take_their_declaration_order() {
     );
 }
 
-/// The own-word counts of the classes the table holds, and none for a class
-/// that wraps another hop.
 #[test]
 fn own_words_states_the_count_of_a_class_that_wraps_nothing() {
     assert_eq!(super::own_words(SIDE), Some(1));
@@ -398,9 +375,6 @@ fn own_words_states_the_count_of_a_class_that_wraps_nothing() {
     assert_eq!(super::own_words("moMirPatternSurfIdRep_c"), None);
 }
 
-/// A run of `FACE_ID_2001` lists ends at the first word that no class of
-/// established own-word count delimits: `face_list_prefix` keeps the lists
-/// before it, and `face_lists` states the run only when they fill it.
 #[test]
 fn a_face_list_prefix_ends_at_a_class_whose_own_words_the_table_does_not_hold() {
     let side: &[i64] = &[74, 9, 100, 0, 4];

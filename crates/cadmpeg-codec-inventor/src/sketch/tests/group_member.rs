@@ -15,11 +15,9 @@ use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_test_support::bytes::push_fields;
 
-/// Record type of a planar-sketch member group.
 const GROUP: [u8; 16] = [
     0x9d, 0x85, 0x8c, 0x5d, 0x53, 0x46, 0x66, 0xea, 0x4b, 0xf6, 0xda, 0xa1, 0x82, 0xa8, 0x38, 0xf2,
 ];
-/// The ordinal a closure test lists. The square uses ordinals below it.
 const GROUP_ORDINAL: u32 = 30;
 
 fn push_u32(bytes: &mut Vec<u8>, value: u32) {
@@ -44,8 +42,6 @@ fn member_list(bytes: &mut Vec<u8>, indexes: &[u32], metadata: u32) {
     push_list(bytes, 2, &[count, metadata], &members);
 }
 
-/// State −1, one reference, the maps a version above 16 stores, and a
-/// two-entry member list.
 fn group(version: u8, state: i32, metadata: u32) -> Vec<u8> {
     let mut bytes = if version >= 28 {
         content_at(1, version, &[])

@@ -9,10 +9,8 @@ use cadmpeg_test_support::bytes::push_fields;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-/// The declaration of a class that follows a chamfer.
 const NEXT: &[u8] = b"\xff\xff\x01\x00\x0c\x00moNodeName_c";
 
-/// A chamfer's end: `zeros` zero bytes, the u32 `word`, the end block and `tail`.
 fn chamfer_end(zeros: usize, word: u32, tail: &[u8]) -> Vec<u8> {
     let mut bytes = vec![0; zeros];
     bytes.extend_from_slice(&word.to_le_bytes());
@@ -21,7 +19,6 @@ fn chamfer_end(zeros: usize, word: u32, tail: &[u8]) -> Vec<u8> {
     bytes
 }
 
-/// The u32 and the read position after `end` reads `bytes`.
 fn read_end(bytes: &[u8]) -> Res<(u32, usize)> {
     read_with(bytes, None, |reader| {
         end(reader).map(|word| (word, reader.p))
@@ -75,12 +72,9 @@ fn a_chamfer_end_with_another_zero_run_or_tail_stops() {
     }
 }
 
-/// The declaration of the first identity rep of a surface-identity tail.
 const SURFACE_ID_REP: &[u8] = b"\xff\xff\x01\x00\x10\x00moSurfaceIdRep_c";
-/// The declaration of the `moFR_c` object that an identity rep holds.
 const OWNER: &[u8] = b"\xff\xff\x01\x00\x06\x00moFR_c";
 
-/// A surface-identity lead whose count lists `count` identity reps.
 fn identity_lead_bytes(count: u32) -> Vec<u8> {
     let mut bytes = Vec::new();
     for word in [7_u32, 1, 7] {
@@ -91,7 +85,6 @@ fn identity_lead_bytes(count: u32) -> Vec<u8> {
     bytes
 }
 
-/// One `moSurfaceIdRep_c` object: a null producer word and its `moFR_c`.
 fn surface_id_rep() -> Vec<u8> {
     let mut bytes = SURFACE_ID_REP.to_vec();
     bytes.extend_from_slice(&[0, 0]);
@@ -100,8 +93,6 @@ fn surface_id_rep() -> Vec<u8> {
     bytes
 }
 
-/// Whether a tail stands in `bytes` with the class map `known`, the position after it and the tails
-/// read.
 fn read_tail(bytes: &[u8], known: HashMap<u32, Arc<str>>) -> (bool, usize, Vec<(u32, u16)>) {
     read_with_classes(bytes, known, 0, None, |reader| {
         let found = identity_tail(reader).expect("the walk goes on");
@@ -139,26 +130,22 @@ fn a_surface_identity_lead_needs_two_equal_words_around_u32_1() {
 fn a_surface_identity_lead_needs_fifty_zero_bytes_a_count_and_an_identity_rep() {
     for bytes in [
         {
-            // 49 zero bytes.
             let mut bytes = identity_lead_bytes(1);
             bytes.remove(14);
             bytes
         },
         {
-            // No object where the first identity rep stands.
             let mut bytes = identity_lead_bytes(1);
             bytes.extend_from_slice(&[0, 0]);
             bytes
         },
         {
-            // A count of zero.
             let mut bytes = identity_lead_bytes(0);
             bytes.extend(SURFACE_ID_REP.to_vec());
             bytes.extend_from_slice(&[0, 0]);
             bytes
         },
         {
-            // A class that is no identity rep.
             let mut bytes = identity_lead_bytes(1);
             bytes.extend_from_slice(b"\xff\xff\x01\x00\x0b\x00moNodeName_c");
             bytes.extend_from_slice(&[0, 0]);
@@ -188,7 +175,6 @@ fn a_surface_identity_tail_of_more_edge_references_than_the_stream_holds_is_not_
     let mut bytes = identity_lead_bytes(1);
     bytes.extend(surface_id_rep());
     bytes.extend_from_slice(&65_u16.to_le_bytes());
-    // The lead stays a lead the edge form can follow: the reader is left at the tail's first word.
     assert_eq!(read_tail(&bytes, HashMap::new()), (false, 0, Vec::new()));
 }
 
@@ -200,11 +186,8 @@ fn a_surface_identity_tail_of_more_reps_than_the_stream_holds_is_not_read() {
     assert_eq!(read_tail(&bytes, HashMap::new()), (false, 0, Vec::new()));
 }
 
-/// The declaration of a `moCompEdge_c` object.
 const EDGE: &[u8] = b"\xff\xff\x01\x00\x0c\x00moCompEdge_c";
 
-/// The lead of a chamfer's edge in `bytes` with the class map `known`: the lead, the zero runs it
-/// records and the assumptions it states.
 fn read_lead(
     bytes: &[u8],
     known: HashMap<u32, Arc<str>>,
@@ -279,13 +262,11 @@ fn a_zero_run_of_more_than_64_bytes_is_no_lead() {
 
 #[test]
 fn a_stated_lead_stands_before_the_zero_run_form() {
-    // Form 1: `00 00`, a flag byte, `0a 01` and the edge.
     let bytes = [&[0, 0, 0, 0x0a, 0x01][..], EDGE].concat();
     assert_eq!(
         read_lead(&bytes, HashMap::new()),
         (Some(5), Vec::new(), Vec::new())
     );
-    // No zero run and the edge at the read position.
     assert_eq!(
         read_lead(EDGE, HashMap::new()),
         (Some(0), Vec::new(), Vec::new())
@@ -329,7 +310,6 @@ fn a_display_group_is_a_u32_of_one_or_two_four_zero_bytes_and_a_display_object()
     assert_eq!(group(2, [0, 0, 1, 0]), Ok(false));
 }
 
-/// The declaration of a `moCompLoop_c` object.
 const LOOP: &[u8] = b"\xff\xff\x01\x00\x0c\x00moCompLoop_c";
 
 #[test]

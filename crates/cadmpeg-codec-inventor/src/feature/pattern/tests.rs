@@ -279,7 +279,6 @@ fn pattern_signature(operation: &Operation) -> serde_json::Value {
         "spacing": spacing.get(), "count": count, "symmetric": symmetric, "second": second, "omitted": omitted })
 }
 
-/// The raw and read spacing parameters of the fixture, at ordinals 70 and 71.
 fn spacing_parameters(
     spacings: [f64; 2],
 ) -> [(crate::design::PmDcParameter, crate::design::ReadParameter); 2] {
@@ -293,8 +292,6 @@ fn spacing_parameters(
     })
 }
 
-/// A fixed-spacing pattern projected through [`super::project`], with the
-/// property records and the raw and read spacing parameters of its fixture.
 pub(crate) struct ProjectedPattern {
     pub(crate) source: PmDcPatternFeature,
     pub(crate) operation: Operation,
@@ -303,9 +300,6 @@ pub(crate) struct ProjectedPattern {
     pub(crate) reads: Vec<crate::design::ReadParameter>,
 }
 
-/// The fixture pattern of segment major `version`, with a second direction
-/// when `second` is true and computation mode `mode`, projected with spacings
-/// 6 and 4.
 pub(crate) fn projected_pattern(version: u8, second: bool, mode: u32) -> ProjectedPattern {
     let source = pattern(version, second);
     let mut properties = Vec::new();
@@ -1579,8 +1573,6 @@ fn integer_count_and_computation_words_must_agree() {
     }
 }
 
-/// The slot-2 integer variable of the fixture, with nominal word `nominal`
-/// and model word `model`.
 fn computation_words(nominal: u32, model: u32) -> PmDcFeatureProperty {
     test_property(
         82,
@@ -1593,8 +1585,6 @@ fn computation_words(nominal: u32, model: u32) -> PmDcFeatureProperty {
     )
 }
 
-/// The slot-2 computation-mode variable of the fixture, with equal nominal and
-/// model words `mode`.
 fn computation_mode_property(mode: u32) -> PmDcFeatureProperty {
     computation_words(mode, mode)
 }

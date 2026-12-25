@@ -11,7 +11,6 @@ use cadmpeg_test_support::bytes::push_fields;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-/// A declared class that follows a hole's catalogue prefix.
 const NEXT_DECLARATION: &[u8] = b"\xff\xff\x01\x00\x08\x00sgSketch";
 
 /// A hole wizard record of a file of `swVersion` 9000 whose catalogue prefix ends at its sentinel,
@@ -19,16 +18,13 @@ const NEXT_DECLARATION: &[u8] = b"\xff\xff\x01\x00\x08\x00sgSketch";
 fn short_catalogue_hole(suffix: &[u8]) -> (Vec<u8>, usize) {
     let mut bytes = named_feature_object(false, false);
     bytes.truncate(bytes.len() - AFTER_NAMED_OBJECT.len());
-    // The body head: no input, no mask word, no groups, and an x word other than `1`, so no units.
     push_fields(&mut bytes, "00*6 u16:0 u16:0 u16:0");
     for _ in 0..5 {
         put_u32(&mut bytes, 0);
     }
     bytes.extend(2_u16.to_le_bytes());
-    // A long back-reference to the mark record.
     bytes.extend(0x7fff_u16.to_le_bytes());
     put_u32(&mut bytes, 7);
-    // The 18-byte data header: end condition `0`, u16 `0`, depth `0`, u32 `1`.
     put_u32(&mut bytes, 0);
     bytes.extend(0_u16.to_le_bytes());
     put_f64s(&mut bytes, &[0.0]);
@@ -51,18 +47,14 @@ fn short_catalogue_hole(suffix: &[u8]) -> (Vec<u8>, usize) {
     put_u32(&mut bytes, 0);
     put_u32(&mut bytes, 0);
     put_empty_cstring(&mut bytes);
-    // The hole list word, then no instances.
     put_u32(&mut bytes, 0);
     put_u32(&mut bytes, 0);
-    // The instance tail: 48 zero bytes and its flag, then a `CString` and the twelve bytes before
-    // the catalogue prefix.
     bytes.extend([0; 48]);
     put_u32(&mut bytes, 0);
     put_empty_cstring(&mut bytes);
     for _ in 0..3 {
         put_u32(&mut bytes, 0);
     }
-    // The twelve-byte catalogue prefix.
     put_u32(&mut bytes, 1);
     put_u32(&mut bytes, 1);
     put_u32(&mut bytes, u32::MAX);
@@ -72,8 +64,6 @@ fn short_catalogue_hole(suffix: &[u8]) -> (Vec<u8>, usize) {
     (bytes, at)
 }
 
-/// Whether the catalogue prefix recorded its layout assumption exactly once. The block rule records
-/// its own assumption about the fixture's block tail, which no object follows.
 fn assumes_short_prefix(assumptions: &[String]) -> bool {
     assumptions
         .iter()

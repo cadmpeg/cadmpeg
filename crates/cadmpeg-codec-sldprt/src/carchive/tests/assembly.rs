@@ -49,7 +49,6 @@ fn assembly_history_and_tree_classes_dispatch() {
     }
 }
 
-/// A rotated placement: flag `1`, twelve f64, f64 `1` and a zero byte.
 fn put_frame(bytes: &mut Vec<u8>, translation: [f64; 3]) {
     bytes.push(1);
     put_f64s(bytes, &[0.0, 0.0, 1.0, 0.0, 1.0, 0.0, -1.0, 0.0, 0.0]);
@@ -88,8 +87,6 @@ fn a_faceted_record_names_its_instance_and_placement() {
     });
 }
 
-/// The trailer of a selected mate entity, from its u16 `0` through the
-/// version, twelve zero bytes and u32 `1`.
 fn selection_head() -> Vec<u8> {
     let mut body = vec![0, 0];
     put_u32(&mut body, 1);
@@ -146,7 +143,6 @@ fn a_selected_plane_reads_its_point_normal_and_frame() {
     assert_eq!(value.get("direction").as_list().map(<[_]>::len), Some(12));
 }
 
-/// A zlib stream of `abc`.
 const ZLIB_ABC: [u8; 11] = [
     0x78, 0x9c, 0x4b, 0x4c, 0x4a, 0x06, 0x00, 0x02, 0x4d, 0x01, 0x27,
 ];
@@ -203,7 +199,6 @@ fn a_part_unit_component_keeps_its_part_form_outside_a_mate() {
     });
 }
 
-/// A unit component that opens with u16 `4` writes 41 bytes before its sixteen `ff` bytes.
 #[test]
 fn a_unit_component_opening_with_four_writes_41_bytes_before_its_ff_run() {
     let mut body = 4_u16.to_le_bytes().to_vec();
@@ -390,7 +385,6 @@ fn a_selection_keeps_its_lead_word_and_marker() {
     );
 }
 
-/// A face reference with no hops and its eight-zero trailer.
 fn empty_face_reference() -> Vec<u8> {
     const MARKER: [u8; 16] = [
         0x7d, 0xc3, 0x94, 0x25, 0xad, 0x49, 0xb2, 0x54, 0x7d, 0xc3, 0x94, 0x25, 0xad, 0x49, 0xb2,

@@ -231,10 +231,6 @@ fn component_source_after_ff_run_does_not_pin_the_version_word() {
     assert_eq!(component_profile_source_at(&short_only, prefix), None);
 }
 
-/// A sweep cross-section prefix of the feature-identifier form: seven zero
-/// bytes at prefix +10, a nonzero word at prefix +17, zero bytes at prefix +21
-/// through prefix +44, and a complete source record at prefix +45 whose
-/// reference word is `identifier`.
 fn identified_section(identifier: u32) -> (Vec<u8>, usize) {
     let mut payload = vec![0; 200];
     let prefix = 24;
@@ -262,8 +258,6 @@ fn sweep_section_source_reads_a_feature_identifier_reference_word() {
     assert_eq!(component_profile_source_at(&payload, prefix), None);
 }
 
-/// The stated forms keep their reading: a zero and an all-ones reference word
-/// state the cross-section without the assumption.
 #[test]
 fn sweep_section_source_keeps_the_stated_reference_words() {
     for reference in [0u32, u32::MAX] {
@@ -276,8 +270,6 @@ fn sweep_section_source_keeps_the_stated_reference_words() {
     }
 }
 
-/// The feature-identifier form is the zero block, a nonzero word, the zero
-/// run, and a complete record: each of them is required.
 #[test]
 fn sweep_section_source_requires_the_feature_identifier_form() {
     let (payload, prefix) = identified_section(0x1f);
@@ -759,7 +751,6 @@ fn compact_edge_selection_preserves_an_idless_path_entry() {
     );
 }
 
-/// An extrusion and a chamfer whose lane holds one compact edge vector of one entry.
 fn chamfer_after_extrusion() -> (FeatureHistory, FeatureInputLane) {
     let native_feature =
         |id: &str, name: &str, source_id: Option<u32>, ordinal: u32, input_class: &str| Feature {
@@ -991,8 +982,6 @@ fn compact_reference_list_accepts_unframed_surface_cut_targets() {
     )
     .unwrap());
 
-    // SurfaceCut target vectors retain the same role byte with any lane-local
-    // low subtype.  The operation scanner must not require subtype zero.
     payload[4] = 0x7f;
     let lane = feature_lane("lane", payload.clone());
     let selections = operation_surface_selection_candidates(
@@ -1295,7 +1284,6 @@ fn an_edge_vector_that_a_face_of_the_blend_bounds_is_no_operand() {
         }
     };
     let face = |producer, local| vec![hop(0x8118, producer, local)];
-    // A blend with object id 90 over an extrusion with object id 20.
     let first = [face(90, 1), face(20, 3), face(20, 4), face(20, 5)];
     let second = [face(20, 3), face(90, 1), face(20, 4), face(20, 5)];
     let vertex_hop = [
@@ -1312,11 +1300,6 @@ fn an_edge_vector_that_a_face_of_the_blend_bounds_is_no_operand() {
     assert!(!bounds_a_consumer_face(&[], Some(90)));
 }
 
-/// A fillet with object id 90 over an extrusion with object id 20 holds two
-/// edge vectors. The first lies between two faces of the extrusion. The
-/// second lies between a face of the extrusion and a face of the fillet: its
-/// path names the extrusion, a feature before the fillet, but the edge exists
-/// only after the fillet, so it is no operand.
 #[test]
 fn the_roster_of_a_fillet_holds_no_vector_that_a_face_of_the_fillet_bounds() {
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();

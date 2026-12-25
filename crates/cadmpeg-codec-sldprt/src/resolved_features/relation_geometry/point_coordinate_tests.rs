@@ -33,10 +33,6 @@ use std::collections::BTreeMap;
 const EPS_COORD: f64 = 1.0e-9;
 const EPS_SAME_POINT: f64 = 1.0e-6;
 
-/// A sketch feature that binds its sketch, the sketch's entities and the lane
-/// of one point marker stored at `coordinates_m`, whose three anchor markers
-/// fix the marker transform `(u, v) -> (1000 v, 1000 u)` and whose marker
-/// carries a dimension circle, and the marker's id.
 fn fixture(coordinates_m: [f64; 2]) -> (Node, Vec<SketchEntity>, FeatureInputLane, String) {
     let sketch = mint::<SketchId>("synthetic:test:id#sketch");
     let feature = Node {
@@ -127,7 +123,6 @@ fn fixture(coordinates_m: [f64; 2]) -> (Node, Vec<SketchEntity>, FeatureInputLan
     (feature, entities, lane, point_id)
 }
 
-/// Projects the relation point of the marker of [`fixture`].
 fn project_point(coordinates_m: [f64; 2]) -> (Vec<SketchEntity>, Vec<LossNote>, String) {
     let (feature, mut entities, lane, point_id) = fixture(coordinates_m);
     let losses = project_relation_point_geometry(
@@ -196,7 +191,6 @@ fn a_configuration_pass_charges_a_subnormal_marker_the_model_pass_does_not_reach
     let subnormal = f64::MIN_POSITIVE / 4.0;
     let (bound, entities, mut lane, marker) = fixture([subnormal, subnormal]);
     lane.configuration = Some("0".into());
-    // The baseline leaves the sketch unbound; the configuration binds it.
     let mut unbound = bound.clone();
     unbound.role = Role::Sketch(None);
     let configuration = ReadConfiguration {
@@ -254,10 +248,6 @@ fn a_configuration_pass_charges_a_subnormal_marker_the_model_pass_does_not_reach
     assert!(loss.message.contains(&marker), "{}", loss.message);
 }
 
-/// The writer projects the configuration states again when they differ from
-/// the document's baseline. A relation point charge of that projection falls
-/// on the decode's projection as well, so the write goes on and its report
-/// names the marker whose point is not drawn.
 #[test]
 fn a_configuration_write_with_a_subnormal_marker_goes_on_and_reports_the_point() {
     let subnormal = f64::MIN_POSITIVE / 4.0;
@@ -382,7 +372,6 @@ fn a_configuration_write_with_a_subnormal_marker_goes_on_and_reports_the_point()
     );
 }
 
-/// What reaches [`fixture`]'s point marker in [`Readings`].
 #[derive(Clone, Copy, Debug)]
 enum Reach {
     /// The relation operand, as on main.
@@ -391,7 +380,6 @@ enum Reach {
     ListedRecord,
 }
 
-/// What marks one of the two places in [`Readings`].
 #[derive(Clone, Copy, Debug)]
 enum Mark {
     /// The centre of a circle of the sketch.
@@ -400,7 +388,6 @@ enum Mark {
     Vertex(Point2),
 }
 
-/// The class of a relation point drawn before the pass in [`Readings`].
 #[derive(Clone, Copy, Debug)]
 enum Drawn {
     /// Drawn for a marker that a relation reaches as on main.
@@ -409,17 +396,12 @@ enum Drawn {
     Listed,
 }
 
-/// The anchors that fit the marker transform `(u, v) -> (v + 100, u + 200)`.
 const SWAPPED_ANCHORS: [Point2; 3] = [
     Point2 { u: 100.0, v: 200.0 },
     Point2 { u: 101.0, v: 202.0 },
     Point2 { u: 104.0, v: 207.0 },
 ];
 
-/// [`fixture`]'s marker stored at (3, 9) mm in a sketch whose three anchor
-/// entities stand at `anchors`, and whose frame (origin 0, normal +z, u along
-/// +x) reads the pair as it stands, at (3, 9). With [`SWAPPED_ANCHORS`] the
-/// fit places the point at (109, 203).
 struct Readings {
     feature: Node,
     frame: Sketch,
@@ -430,8 +412,6 @@ struct Readings {
 }
 
 impl Readings {
-    /// A relation point drawn before the pass, of class `drawn.1`, stands at
-    /// each `drawn.0`; its marker belongs to a lane the pass is not given.
     fn new(reach: Reach, anchors: [Point2; 3], marks: &[Mark], drawn: &[(Point2, Drawn)]) -> Self {
         let (feature, entities, mut lane, marker) = fixture([0.003, 0.009]);
         if let Reach::ListedRecord = reach {
@@ -510,8 +490,6 @@ impl Readings {
     }
 }
 
-/// A list-read curve record whose +17 word reads as the horizontal relation,
-/// linked to `point`.
 fn listed_curve(id: &str, point: &str) -> crate::records::SketchInputEntity {
     let mut curve = marker(id, None);
     curve = curve.with_test_position(curve.ordinal(), 99);
@@ -529,7 +507,6 @@ fn listed_curve(id: &str, point: &str) -> crate::records::SketchInputEntity {
     curve
 }
 
-/// A sketch whose frame has origin 0, normal +z and u along +x.
 fn framed_sketch(id: SketchId, lane: Option<&str>) -> Sketch {
     Sketch {
         native_ref: lane.map(str::to_owned),
@@ -537,7 +514,6 @@ fn framed_sketch(id: SketchId, lane: Option<&str>) -> Sketch {
     }
 }
 
-/// A circle of radius 1 mm about `center`.
 fn circle(sketch: &SketchId, index: usize, center: Point2) -> SketchEntity {
     SketchEntity::new(
         SketchEntityId::mint(format!("synthetic:test:id#witness-{index}")).unwrap(),
@@ -550,7 +526,6 @@ fn circle(sketch: &SketchId, index: usize, center: Point2) -> SketchEntity {
     )
 }
 
-/// Projects the relation point of [`Readings`] with [`SWAPPED_ANCHORS`].
 fn project_between_readings(
     reach: Reach,
     marks: &[Mark],
@@ -627,8 +602,6 @@ fn a_listed_record_marker_that_no_mark_or_both_marks_witness_is_named_and_not_dr
     }
 }
 
-/// The frame's readings of the three anchor markers: relation points drawn
-/// there alone fit the unswapped identity, which agrees with the frame.
 const IDENTITY_READINGS: [Point2; 3] = [
     Point2 { u: 0.0, v: 0.0 },
     Point2 { u: 2.0, v: 1.0 },
@@ -644,7 +617,6 @@ fn drawn(class: Drawn) -> Vec<(Point2, Drawn)> {
 
 #[test]
 fn relation_points_drawn_before_do_not_vote_in_the_fit_of_an_added_point() {
-    // Main's relation points, which vote in the fit of main's geometry.
     let (entities, losses, marker) =
         project_between_readings(Reach::ListedRecord, &[], &drawn(Drawn::Main));
     assert!(relation_points(&entities, &marker).is_empty());
@@ -668,9 +640,6 @@ fn added_relation_points_do_not_move_a_point_main_places() {
 
 #[test]
 fn a_point_main_draws_for_a_marker_of_a_lane_the_pass_is_not_given_votes_as_on_main() {
-    // The drawn points' markers belong to a lane the pass is not given. As on
-    // main, they vote with the anchors: two transforms, so the frame places
-    // the point.
     let (entities, losses, marker) =
         project_between_readings(Reach::Relation, &[], &drawn(Drawn::Main));
     assert_near(drawn_at(&entities, &marker), FRAMED);
@@ -695,7 +664,6 @@ fn a_later_pass_that_draws_a_named_marker_withdraws_the_note() {
     let mut readings = Readings::new(Reach::ListedRecord, SWAPPED_ANCHORS, &[], &[]);
     let mut decisions = readings.project();
     let sketch = readings.entities[0].sketch.clone();
-    // A curve that a later pass draws ends on the fitted place.
     readings.entities.push(circle(&sketch, 0, FITTED));
     decisions.extend(readings.project());
     assert_near(drawn_at(&readings.entities, &readings.marker), FITTED);
@@ -723,13 +691,6 @@ fn a_later_pass_that_names_a_named_marker_again_keeps_one_note() {
     );
 }
 
-/// Two lanes name one feature. The document feature binds the sketch read
-/// from the first lane; the second lane's configuration binds the sketch read
-/// from the second. Each lane holds a point marker at (3, 9) mm that only a
-/// list-read record reaches. Runs the model pass over both lanes, checks it,
-/// and then the second lane's configuration pass, whose sketch holds a point
-/// bound to the second lane's marker where `held`. Returns the entities, the
-/// decisions of both passes, the second lane's marker and the two sketches.
 fn second_lane_passes(held: bool) -> (Vec<SketchEntity>, RelationPointNotes, String, [Sketch; 2]) {
     let (feature, _, template, _) = fixture([0.003, 0.009]);
     let lane = |lane_id: &str, prefix: &str| {
@@ -796,8 +757,6 @@ fn second_lane_passes(held: bool) -> (Vec<SketchEntity>, RelationPointNotes, Str
 #[test]
 fn an_added_point_of_a_second_lane_is_drawn_only_in_the_sketch_of_that_lane() {
     let (entities, decisions, marker, sketches) = second_lane_passes(false);
-    // A relation row of the second lane reads the first entity bound to each
-    // of its operand markers.
     let operand = entities
         .iter()
         .find(|entity| entity.native_ref.as_deref() == Some(marker.as_str()))

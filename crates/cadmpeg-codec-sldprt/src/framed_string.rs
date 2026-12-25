@@ -14,12 +14,9 @@ use std::ops::Range;
 use cadmpeg_core::decode::{bounded_len, u64_from_index, DecodeContext, ParseError, View};
 use cadmpeg_core::CodecError;
 
-/// One decoded framed string with the offset of its framing marker.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FramedString {
-    /// The decoded text.
     pub(crate) value: String,
-    /// The offset of the framing marker.
     pub(crate) offset: usize,
 }
 
@@ -30,9 +27,7 @@ pub(crate) fn utf16_units(units: &[u8]) -> impl Iterator<Item = u16> + '_ {
 
 /// Marker opening a framed string.
 pub(crate) const MARKER: [u8; 3] = [0xff, 0xfe, 0xff];
-/// Count byte selecting the `u16` count frame.
 const WIDE_COUNT: u8 = 0xff;
-/// Count selecting the `u32` count frame.
 const FAR_COUNT: u16 = 0xffff;
 
 /// The bytes of the code units of the framed string whose marker is at `at`.

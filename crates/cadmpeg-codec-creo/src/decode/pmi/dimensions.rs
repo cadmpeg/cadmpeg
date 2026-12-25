@@ -82,7 +82,6 @@ fn admit(
     })
 }
 
-/// How `PTC_DIM_LOWER_LIMIT` and `PTC_DIM_UPPER_LIMIT` state a dimension's bounds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum LimitForm {
     /// The attributes are the lower and upper bounds.
@@ -124,24 +123,17 @@ struct ProjectedDimension {
     targets: Vec<PmiTarget>,
 }
 
-/// Source-wide inputs to dimension values.
 pub(super) struct DimensionSource {
-    /// Millimetres per model length unit, when the unit system is known.
     pub(super) length_scale_mm: Option<f64>,
-    /// Disagreement between the unit-system length name and stored scale,
-    /// when both are present and do not agree.
     pub(super) length_unit_conflict: Option<String>,
-    /// Major release of the saving product, from the `#Creo  TM` banner.
     pub(super) release_major: Option<u32>,
 }
 
-/// Annotation elements by section and the targets of their dimension slots.
 pub(super) struct AnnotationIndex<'a> {
     pub(super) elements: &'a [(&'a str, Vec<Option<Element>>)],
     pub(super) dimension_targets: &'a BTreeMap<(&'a str, u32), super::targets::DimensionTarget>,
 }
 
-/// Returns the byte ranges of the dimension attribute rows that name no owner.
 pub(super) fn transfer(
     ctx: &DecodeContext<'_>,
     attributes: &[Option<Attribute<'_>>],
@@ -200,7 +192,6 @@ pub(super) fn transfer(
             unformed.push(record);
             continue;
         };
-        // More than one annotation element claims the owner.
         if candidates.len() != 1 {
             unformed.push(record);
             continue;
@@ -505,7 +496,6 @@ fn value_for(value: f64, quantity: PmiQuantity, length_scale: f64) -> Option<Pmi
     PmiValue::new(value, quantity)
 }
 
-/// The limit form a dimension uses, and whether the saving release selects it.
 fn limit_form(release_major: Option<u32>, fields: &DimensionFields<'_>) -> (LimitForm, bool) {
     match release_major {
         Some(DEVIATION_LIMIT_RELEASE) => (LimitForm::Deviation, true),
@@ -525,7 +515,6 @@ fn limit_form(release_major: Option<u32>, fields: &DimensionFields<'_>) -> (Limi
     }
 }
 
-/// Whether the dimension's tolerance mode takes its values from the limit attributes.
 fn reads_limits(fields: &DimensionFields<'_>) -> bool {
     match fields.mode {
         Some(b"Limits") => true,
@@ -535,7 +524,6 @@ fn reads_limits(fields: &DimensionFields<'_>) -> bool {
     }
 }
 
-/// The lower and upper bounds the limit attributes state, in source units.
 fn absolute_limits(
     fields: &DimensionFields<'_>,
     nominal: Option<f64>,
@@ -1225,8 +1213,6 @@ mod tests {
         assert_eq!(limit_form_losses(&losses), 1);
     }
 
-    /// What one owner's dimension attributes transfer to, with the target the
-    /// annotation element links to, if any (`true`: from edge links).
     fn transferred_dimension(
         attributes: &[(&'static [u8], Value<'static>)],
         target_from_edges: Option<bool>,

@@ -192,9 +192,7 @@ fn pcurve_endpoint_slots_must_be_finite() {
 
 fn canonical_and_positional_two_chart_input() -> (Vec<u8>, BTreeSet<u32>) {
     let samples = [
-        0x0f, 0xe4, 0x0d, 0x18, // point 0
-        0xe4, 0x0f, 0x18, 0x0d, // point 1
-        0x0d, 0x18, 0xe4, 0x0f, // point 2
+        0x0f, 0xe4, 0x0d, 0x18, 0xe4, 0x0f, 0x18, 0x0d, 0x0d, 0x18, 0xe4, 0x0f,
     ];
     let mut payload = b"topol_ref_data\0".to_vec();
     payload.extend_from_slice(&[7, 0, 4, 1, 0xf6, 0xfc, 3]);
@@ -251,9 +249,8 @@ fn uncounted_two_chart_row_reuses_last_explicit_sample_count() {
 fn two_chart_sample_rows_require_exact_counted_consumption() {
     let mut payload = b"topol_ref_data\0".to_vec();
     payload.extend_from_slice(&[
-        7, 0, 4, 1, 0xf6, 0xfc, 2, 0x0f, 0xe4, 0x0d, 0x18, 0xe4, 0x0f, 0x18, 0x0d,
-        0xff, // unclaimed body byte
-        10, 11, 7, 7, 0, 0, 0xe3, 0xe1, 0xe3,
+        7, 0, 4, 1, 0xf6, 0xfc, 2, 0x0f, 0xe4, 0x0d, 0x18, 0xe4, 0x0f, 0x18, 0x0d, 0xff, 10, 11, 7,
+        7, 0, 0, 0xe3, 0xe1, 0xe3,
     ]);
 
     let face_ids = BTreeSet::from([10, 11]);
@@ -294,7 +291,6 @@ fn two_chart_body_payload(count: u8, first_row: &[u8]) -> Vec<u8> {
     payload
 }
 
-/// The one record of a counted two-chart body between faces 10 and 11.
 #[track_caller]
 fn counted_two_chart_record(count: u8, first_row: &[u8]) -> crate::curve::TwoChartPcurveSamples {
     let face_ids = BTreeSet::from([10, 11]);
@@ -393,7 +389,6 @@ fn counted_two_chart_reads_a4_and_constant_replacements() {
         f64::from_be_bytes([0xbf, 0xc0, 0x7c, 0x10, 0xda, 0xb5, 0x27, 0x64]).to_bits()
     );
 
-    // `02 <selector> <3 bytes>` replaces the low three bytes of pi.
     let row = [0x02, 0x11, 0xbd, 0xe6, 0x08, 0x18, 0x18, 0x18];
     let record = counted_two_chart_record(2, &row);
     assert_eq!(
@@ -401,7 +396,6 @@ fn counted_two_chart_reads_a4_and_constant_replacements() {
         f64::from_be_bytes([0x40, 0x09, 0x21, 0xfb, 0x54, 0xbd, 0xe6, 0x08]).to_bits()
     );
 
-    // Head `00` also reads the expanded angular selector and replaces one byte.
     let row = [0x00, 0x15, 0x19, 0x18, 0x18, 0x18];
     let record = counted_two_chart_record(2, &row);
     assert_eq!(
@@ -750,8 +744,7 @@ fn recognizes_only_affine_cylindrical_helix_programs() {
 fn decodes_a_uniquely_delimited_topology_suffix() {
     let payload = [
         b't', b'o', b'p', b'o', b'l', b'_', b'r', b'e', b'f', b'_', b'd', b'a', b't', b'a', 0, 7,
-        8, 4, 1, 0xf6, 0x29, 0x43, 0, // opaque row body
-        10, 11, 7, 7, 0, 0, 0xe3, 0xe1, 0xe3,
+        8, 4, 1, 0xf6, 0x29, 0x43, 0, 10, 11, 7, 7, 0, 0, 0xe3, 0xe1, 0xe3,
     ];
     assert_eq!(
         topology_rows(&payload),
@@ -767,7 +760,6 @@ fn decodes_a_uniquely_delimited_topology_suffix() {
     );
 }
 
-/// Recovers row 7, written as `first`, and the plain row 8 after it.
 #[track_caller]
 fn rows_seven_and_eight(first: &[u8]) -> Vec<CurveTopologyRow> {
     let mut payload = b"topol_ref_data\0".to_vec();
@@ -836,11 +828,7 @@ fn recovery_stops_before_a_following_row_prefix() {
 fn retains_nonzero_reference_geometry_after_topology_references() {
     let payload = [
         b't', b'o', b'p', b'o', b'l', b'_', b'r', b'e', b'f', b'_', b'd', b'a', b't', b'a', 0, 7,
-        8, 4, 1, 0xf6, 0xff, // opaque parameter body
-        10, 11, 7, 7, // face and next-edge references
-        0, 68, // ref_geom[0] and ref_geom[1]
-        0xe3, 0x81, 0x0d, // row close and array-item linkage
-        0xe1, 0xe3,
+        8, 4, 1, 0xf6, 0xff, 10, 11, 7, 7, 0, 68, 0xe3, 0x81, 0x0d, 0xe1, 0xe3,
     ];
     let face_ids = BTreeSet::from([10, 11]);
 
@@ -876,10 +864,8 @@ fn reference_geometry_uses_the_generic_compact_lane() {
 fn face_namespace_resolves_ambiguous_reference_boundaries() {
     let mut payload = b"topol_ref_data\0".to_vec();
     payload.extend_from_slice(&[
-        0x80, 0x90, // curve 144
-        0x00, 0x28, 0x01, 0xf6, // type, feature, direction flags
-        0xff, // opaque parameter byte
-        0x80, 0x8f, 0x80, 0x8d, 0x81, 0x11, 0x2c, 0x00, 0x00, 0xe3, 0xe1, 0xf5, 0x05, 0xf6, 0xe3,
+        0x80, 0x90, 0x00, 0x28, 0x01, 0xf6, 0xff, 0x80, 0x8f, 0x80, 0x8d, 0x81, 0x11, 0x2c, 0x00,
+        0x00, 0xe3, 0xe1, 0xf5, 0x05, 0xf6, 0xe3,
     ]);
 
     assert!(topology_rows(&payload).is_empty());
@@ -1007,11 +993,8 @@ fn parameter_records_withhold_rows_with_ambiguous_terminal_suffixes() {
 fn row_boundary_outweighs_prefix_like_bytes_inside_a_dense_body() {
     let payload = [
         b't', b'o', b'p', b'o', b'l', b'_', b'r', b'e', b'f', b'_', b'd', b'a', b't', b'a', 0,
-        0xff, 0xe1, 0xe3, // named prototype segment
-        7, 8, 4, 1, 0xf6, // row prefix
-        0xfc, 5, 9, 8, 4, 1, 0xf6, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
-        0xff, 0xff, 0xff, // dense body with a false prefix
-        10, 11, 7, 7, 0, 0, 0xe3, 0xe1, 0xe3,
+        0xff, 0xe1, 0xe3, 7, 8, 4, 1, 0xf6, 0xfc, 5, 9, 8, 4, 1, 0xf6, 0xff, 0xff, 0xff, 0xff,
+        0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 10, 11, 7, 7, 0, 0, 0xe3, 0xe1, 0xe3,
     ];
 
     assert_eq!(topology_rows(&payload).len(), 1);
@@ -1087,7 +1070,6 @@ fn row_terminator_selects_the_first_short_or_long_marker() {
     );
 }
 
-/// An eight-point cap circle of radius 2 that increases from the +U direction.
 fn fc05_cap_circle(curve_id: u32, ordinate: f64, offset: usize) -> Fc05Circle {
     Fc05Circle {
         curve_id,
@@ -1109,7 +1091,6 @@ fn fc05_cap_circle(curve_id: u32, ordinate: f64, offset: usize) -> Fc05Circle {
     }
 }
 
-/// The closed edge between cylinder face 10 and one cap plane.
 fn fc05_cap_topology(curve_id: u32, plane_id: u32, offset: usize) -> CurveTopologyRow {
     CurveTopologyRow {
         id: curve_id,
@@ -1426,7 +1407,6 @@ fn declared_bare_curve_rows(named: bool, replay_owner: u8, replay_type: u8) -> V
     payload
 }
 
-/// The declared bare rows with `inserted` ahead of the row that replays them.
 fn declared_bare_rows_with_inserted(inserted: &[u8]) -> Vec<u8> {
     let payload = declared_bare_curve_rows(false, 3, 8);
     let replay_at = payload
@@ -1788,8 +1768,6 @@ fn fc05_reads_the_banded_positive_dict_heads() {
 #[test]
 fn complete_curve_row_linkage_accepts_extended_compact_links() {
     use super::super::complete_curve_row_linkage;
-    // Saved Creo rows close with linkage links in the packed c0..df tier or
-    // the extended ea (3 bytes) and eb (4 bytes) forms after the row close.
     assert!(complete_curve_row_linkage(&[
         0x91, 0xc1, 0xeb, 0x6a, 0x8d, 0x69, 0x74
     ]));
@@ -1798,15 +1776,12 @@ fn complete_curve_row_linkage_accepts_extended_compact_links() {
     assert!(complete_curve_row_linkage(&[
         0xf7, 0x15, 0xeb, 0x6a, 0x8d, 0x69, 0x8c
     ]));
-    // Truncated extended links and control bytes are still rejected.
     assert!(!complete_curve_row_linkage(&[0xeb, 0x6a, 0x8d, 0x69]));
     assert!(!complete_curve_row_linkage(&[0xea, 0x83, 0x8e]));
     assert!(!complete_curve_row_linkage(&[0xff]));
-    // The counted list keeps a standard compact count and takes extended links.
     assert!(complete_curve_row_linkage(&[
         0xf8, 0x02, 0xeb, 0x6a, 0x8d, 0x69, 0x74, 0xea, 0x83, 0x8e, 0xce
     ]));
-    // An extended count is not a standard compact integer.
     assert!(!complete_curve_row_linkage(&[
         0xf8, 0xea, 0x01, 0x00, 0x00, 0x15
     ]));

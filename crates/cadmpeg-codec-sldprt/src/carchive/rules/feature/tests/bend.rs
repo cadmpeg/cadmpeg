@@ -6,23 +6,16 @@ use cadmpeg_test_support::bytes::push_fields;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-/// The class tag of `moBendSketchLineData_c` in the reader's class map.
 const LINE_TAG: [u8; 2] = 0x8002_u16.to_le_bytes();
 
-/// The class tag of `moUiBend_c` in the reader's class map.
 const BEND_TAG: [u8; 2] = 0x8003_u16.to_le_bytes();
 
-/// The class tag of a class that is not `moBendSketchLineData_c`.
 const OTHER_TAG: [u8; 2] = 0x8004_u16.to_le_bytes();
 
-/// The length of a bend's trailer.
 const TRAILER_LEN: usize = 130;
 
-/// The versions whose bend records write one form of the feature's block end and the line records' flag word.
 const VERSIONS: [u32; 5] = [9000, 10000, 11000, 16000, 19000];
 
-/// Reads the object at the start of `bytes` as a file of `version`, with the class map of the tests, and returns
-/// the result with the offset the read ended at.
 fn read_object(bytes: &[u8], version: u32, class: &str) -> (Res<Ptr>, usize) {
     let known = HashMap::from([
         (1, Arc::<str>::from("moNodeName_c")),
@@ -36,7 +29,6 @@ fn read_object(bytes: &[u8], version: u32, class: &str) -> (Res<Ptr>, usize) {
     })
 }
 
-/// A bend's trailer with `word` at +64 and `reference` at +122.
 fn trailer(word: u32, reference: u32) -> Vec<u8> {
     let mut bytes = vec![0; TRAILER_LEN];
     bytes[34..38].copy_from_slice(&1_u32.to_le_bytes());
@@ -56,7 +48,6 @@ fn line_head(version: u32, value: u32) -> Vec<u8> {
     bytes
 }
 
-/// A line record after its tag: its head, a count and that many nested objects with the values `nested`.
 fn line_record(version: u32, value: u32, nested: &[u32]) -> Vec<u8> {
     let mut bytes = line_head(version, value);
     bytes.extend(u16::try_from(nested.len()).expect("count").to_le_bytes());
@@ -67,7 +58,6 @@ fn line_record(version: u32, value: u32, nested: &[u32]) -> Vec<u8> {
     bytes
 }
 
-/// A bend as a file of `version` writes it up to its trailer, with its tag and `after` behind the trailer.
 fn bend(version: u32, word: u32, reference: u32, after: &[u8]) -> Vec<u8> {
     let mut bytes = BEND_TAG.to_vec();
     bytes.extend(feature_bytes(version));
@@ -80,7 +70,6 @@ fn bend(version: u32, word: u32, reference: u32, after: &[u8]) -> Vec<u8> {
     bytes
 }
 
-/// The bytes of the declared line object that a bend holds: its tag and `record`.
 fn line_object(record: &[u8]) -> Vec<u8> {
     let mut bytes = LINE_TAG.to_vec();
     bytes.extend(record);
@@ -242,7 +231,6 @@ fn bend_classes_have_rules() {
     }
 }
 
-/// Zero bytes, then a bend's 67-byte block trailer.
 fn trailer_after_zeros(zeros: usize) -> Vec<u8> {
     let mut bytes = vec![0; zeros];
     bytes.extend(1.0_f64.to_le_bytes());
@@ -251,7 +239,6 @@ fn trailer_after_zeros(zeros: usize) -> Vec<u8> {
     bytes
 }
 
-/// The end that a bend under `parent` takes at the start of `bytes`.
 fn conversion_end(bytes: &[u8], parent: &str) -> Option<usize> {
     read_with(bytes, Some(18000), |reader| {
         reader.open.push((parent.into(), 0));

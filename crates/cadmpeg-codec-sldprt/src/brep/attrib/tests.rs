@@ -24,7 +24,6 @@ fn definition_table(buf: &[u8]) -> HashMap<u32, Option<String>> {
         .collect()
 }
 
-/// Whether the declaration `definition` is the face-identity family.
 fn is_face_family(buf: &[u8], definition: u32) -> bool {
     facts(buf).classes.iter().any(|class| {
         u32::from(class.xmt) == definition
@@ -49,7 +48,6 @@ fn scan_face_keys(buf: &[u8]) -> Vec<(u32, Vec<u32>)> {
     super::face_keys(&facts(buf))
 }
 
-/// Serialize one attribute family, one payload list, and one instance.
 fn stream(payload: &[u32], face_attr: u16) -> Vec<u8> {
     stream_with_list_node(payload, face_attr, 300)
 }
@@ -451,8 +449,6 @@ fn body_modifier_rejects_non_scalar_and_conflicting_payloads() {
     assert!(scan_body_modifiers(&body_modifier_stream(&[&[2], &[3]], 333)).is_empty());
 }
 
-/// The KEY and definition order of a native dictionary: a KEY is followed
-/// by the definition of another family.
 fn face_key_dictionary(key_fields: &[u8], key: u32) -> Vec<u8> {
     let mut bytes = attribute_name(25, "SDL/TYSA_DENSITY");
     bytes.extend(attribute_definition(26, 29, key_fields));

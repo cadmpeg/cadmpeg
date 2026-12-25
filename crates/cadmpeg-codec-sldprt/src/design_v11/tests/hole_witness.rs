@@ -16,7 +16,6 @@ use crate::test_support::hops::EdgeLane;
 
 const UNSURE: &str = "which points of the position sketch are holes";
 
-/// A face that the position sketch selects.
 #[derive(Clone, Copy)]
 enum Selected {
     /// A plane parallel to the sketch, below it.
@@ -25,9 +24,6 @@ enum Selected {
     Cylinder,
 }
 
-/// A part with a position sketch, on the plane z = 5 with its first axis
-/// along model y, that holds the points (10, 0), (0, 0) and (0, 20); the
-/// hole `Hole1`; and, where stated, a later feature of the class `later`.
 #[derive(Default)]
 struct Case<'a> {
     /// The model points (x, y) that a concave cylinder of the solid drills.
@@ -46,7 +42,6 @@ struct Case<'a> {
     line: bool,
 }
 
-/// What the decoder reads of the hole of a case.
 struct Seen {
     hole: Hole,
     /// Whether the hole is noted for points with no face of its own.
@@ -91,7 +86,6 @@ fn seen(case: &Case<'_>) -> Seen {
             .unwrap(),
         )
     };
-    // Each face: its surface, its sense and its stored list.
     let mut faces = case
         .drilled
         .iter()
@@ -279,7 +273,6 @@ fn seen(case: &Case<'_>) -> Seen {
     }
 }
 
-/// Whether `positions` keep every point of the sketch.
 fn whole_sketch(positions: &HolePositions) -> bool {
     let HolePositions::Points { points, centers } = positions else {
         panic!("points")
@@ -289,12 +282,8 @@ fn whole_sketch(positions: &HolePositions) -> bool {
             if matches!(&picks.as_slice()[0].target, PickTarget::Sketch(_)))
 }
 
-// Sketch (10, 0) lies at model (0, 10); sketch (0, 20) at model (-20, 0).
-// The convex cylinder through sketch (0, 0) is a boss, no bore.
 const TWO_OF_THREE: &[[f64; 2]] = &[[0.0, 10.0], [-20.0, 0.0]];
 
-/// Asserts that the hole of `case` keeps its whole sketch as positions, and
-/// whether it is noted for points with no face and whether it is unsure.
 #[track_caller]
 fn assert_whole_sketch(case: &Case<'_>, witnessed: bool, unsure: bool) {
     let seen = seen(case);
@@ -316,10 +305,6 @@ fn points_with_no_face_of_the_last_hole_stay_positions_and_are_noted() {
     );
 }
 
-/// A helper point record and a point record of type 8 are no positions of
-/// the hole, so the solid drills every position; a point record of type 6 is
-/// a position that no face of the hole passes through. No one of them leaves
-/// a position of the hole unread.
 #[test]
 fn a_helper_point_with_no_face_of_the_hole_is_no_position() {
     use crate::design_read::sketches::Helper;
@@ -427,9 +412,6 @@ fn a_selected_face_starts_the_hole_only_where_it_is_a_parallel_plane() {
     assert!(cylinder.unread.contains("the start face of a hole"));
 }
 
-/// Where the own faces of the hole pass through each point that no curve uses
-/// and through no other point, those points are its positions. A later feature
-/// does not change that. Another drilled set leaves the sketch as it is.
 #[test]
 fn the_free_points_that_the_hole_drills_are_its_positions() {
     for (drilled, free) in [(TWO_OF_THREE, true), (&TWO_OF_THREE[..1], false)] {

@@ -7,25 +7,18 @@ use cadmpeg_core::decode::View;
 use crate::layout::{shape_object_header as header, shape_object_item as item};
 use crate::placement::{name_at, NAME_MARKER};
 
-/// Item kind that a scene object with a body holds.
 pub(crate) const BODY_ITEM: u16 = 20;
 
-/// Item kind that a part and an assembly hold.
 pub(crate) const MEMBER_ITEM: u16 = 25;
 
-/// One scene object.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct SceneObject {
-    /// Identifier, distinct among the children of one parent.
     pub(crate) id: u32,
     pub(crate) name: String,
-    /// Offset in the `Brep Data` payload where the kernel data of the object
-    /// ends.
     pub(crate) end: u64,
     pub(crate) kind: ObjectKind,
 }
 
-/// What a scene object is, by the items it holds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ObjectKind {
     /// A part or a feature: the object holds a body item.
@@ -35,7 +28,6 @@ pub(crate) enum ObjectKind {
     Other,
 }
 
-/// Reads the scene objects of a `Shape Contents` payload in stored order.
 pub(crate) fn objects(payload: &[u8]) -> Vec<SceneObject> {
     let mut out = Vec::new();
     let mut at = 0;
@@ -48,7 +40,6 @@ pub(crate) fn objects(payload: &[u8]) -> Vec<SceneObject> {
     out
 }
 
-/// The scene object whose name marker is at `name`.
 fn object_at(payload: &[u8], name: usize) -> Option<SceneObject> {
     let start = name.checked_sub(header::LEN)?;
     if View::u32_le_at(payload, start + header::RESERVED)? != 0 {
@@ -76,8 +67,6 @@ fn object_at(payload: &[u8], name: usize) -> Option<SceneObject> {
     })
 }
 
-/// The kinds of the items from `at` to the terminating item, or `None` when
-/// an item breaks its form before the terminator.
 fn item_kinds(payload: &[u8], mut at: usize) -> Option<Vec<u16>> {
     let mut kinds = Vec::new();
     loop {

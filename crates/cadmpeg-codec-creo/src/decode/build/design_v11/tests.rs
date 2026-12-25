@@ -60,8 +60,6 @@ fn feature_carriers(records: Vec<FeatureRecord>) -> SourceUnitCarriers {
     carriers
 }
 
-/// The design of a model with `records`, `sections`, and one body, and the
-/// losses of its projection.
 fn project_model(
     records: Vec<FeatureRecord>,
     sections: Vec<crate::decode::section::Section>,
@@ -88,7 +86,6 @@ fn project_model(
         .findings
         .into_iter()
         .filter(|finding| finding.check == Check::Design)
-        // The model holds no native records: the projection alone ran.
         .filter(|finding| finding.rule.as_str() != "design.native-ref-does-not-resolve")
         .map(|finding| finding.message)
         .collect::<Vec<_>>();
@@ -523,9 +520,6 @@ fn the_root_definition_is_stated_once_and_owns_every_body() {
     assert_eq!(ir.model.product_definitions.len(), 1);
 }
 
-/// Every committed fixture with a feature list decodes to one scope over the
-/// root definition, a fixture with none to no design records, and the design
-/// records pass the part 10 design checks.
 #[test]
 fn fixture_decodes_state_a_scope_that_passes_the_design_checks() {
     let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/golden/fixtures");

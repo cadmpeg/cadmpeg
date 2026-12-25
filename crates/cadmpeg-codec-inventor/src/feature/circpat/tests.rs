@@ -98,7 +98,6 @@ fn a_suppression_record_refuses_the_original_as_a_left_out_copy() {
     );
 }
 
-/// A list of references, as a record body states it.
 fn list(values: &[u32]) -> Vec<u8> {
     let qualified: Vec<_> = values.iter().map(|value| value | 0x8000_0000).collect();
     reference_list_bytes(&qualified)
@@ -184,8 +183,6 @@ fn unqualified_tail_count_copies_are_checked_as_values() {
     assert!(!super::count_copies_match(&source, 7));
 }
 
-/// A circular pattern of three instances whose last tail word is the
-/// unqualified `word`, projected with the losses of the result.
 fn project_with_count_word(word: u32) -> (bool, Vec<String>) {
     let (operation, losses) = project_with(word, &pattern::Operands::default());
     (operation.is_some(), losses)

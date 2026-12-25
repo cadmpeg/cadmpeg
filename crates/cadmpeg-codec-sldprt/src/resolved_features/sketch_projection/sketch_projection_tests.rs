@@ -216,10 +216,6 @@ fn slot_cycle_supplies_the_missing_cap_endpoints_and_center() {
     ));
 }
 
-/// A planar face whose loops are `order` of a line loop (0) and a closed
-/// NURBS loop (1) whose poles leave the finite range when projected onto
-/// the face's diagonal sketch axes. The B-rep holds only the topology of
-/// the face's loops.
 fn face_with_an_unprojectable_loop(order: &[usize]) -> crate::brep::site::Brep {
     use cadmpeg_ir::geometry::analytic::{LineCurve, PlaneSurface};
     use cadmpeg_ir::geometry::nurbs::NurbsCurve;
@@ -397,7 +393,6 @@ fn face_with_an_unprojectable_loop(order: &[usize]) -> crate::brep::site::Brep {
     }
 }
 
-/// The sketches the face of `brep` projects to, and the losses.
 fn project(
     brep: &crate::brep::site::Brep,
 ) -> (
@@ -602,7 +597,6 @@ fn a_line_end_at_an_ellipse_vertex_moves_to_the_ellipse_end() {
     assert_eq!(ends(2), (Point2::new(1.5, 0.0), Point2::new(3.0, 0.0)));
 }
 
-/// The sketch on the plane through `origin` with direction `normal`.
 fn sketch_on(origin: [f64; 3], normal: [f64; 3]) -> Sketch {
     Sketch {
         id: mint::<SketchId>("synthetic:test:id#plane-sketch"),
@@ -619,8 +613,6 @@ fn sketch_on(origin: [f64; 3], normal: [f64; 3]) -> Sketch {
     }
 }
 
-/// The support-face snapshot of `faces` faces, whose planar ones lie on
-/// `planes`.
 fn snapshot(planes: &[([f64; 3], [f64; 3])], faces: usize) -> SupportFace {
     SupportFace {
         native_ref: "sldprt:feature-input:resolved-features#0".to_owned(),
@@ -637,7 +629,6 @@ fn snapshot(planes: &[([f64; 3], [f64; 3])], faces: usize) -> SupportFace {
     }
 }
 
-/// The losses `snapshots` charge against `sketches`.
 fn support_losses(snapshots: &[SupportFace], sketches: &[Sketch]) -> Vec<LossNote> {
     let mut losses = Vec::new();
     super::note_support_faces(snapshots, sketches, &mut losses);

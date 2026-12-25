@@ -29,7 +29,6 @@ pub(crate) fn external_reference_issue(path: &str, has_document_id: bool) -> Opt
     (is_blank(path) && !has_document_id).then_some("path or a nonzero document_id is required")
 }
 
-/// Hexadecimal text for exactly sixteen identifier bytes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Identifier16(NonBlankString);
 
@@ -48,7 +47,6 @@ impl Identifier16 {
     }
 }
 
-/// Nonzero document identity for an external reference with no path.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct NonzeroDocumentId(Identifier16);
 
@@ -124,8 +122,6 @@ pub(crate) struct UfrxParsedPrefix {
     pub(crate) original_file_name: String,
     pub(crate) caption: String,
     pub(crate) representation: Option<UfrxRepresentationRecord>,
-    /// The active design-view name of a schema that stores no design-view
-    /// list beside it.
     pub(crate) legacy_active_design_view: Option<String>,
     pub(crate) model_states: Vec<UfrxModelStateRecord>,
     pub(crate) levels_of_detail: Vec<UfrxLevelOfDetailRecord>,
@@ -775,7 +771,6 @@ impl ExternalReferenceRecord {
         }
     }
 
-    /// Every identity the reference records for its document.
     pub(crate) fn document(&self) -> cadmpeg_ir::products::ExternalDocument {
         use cadmpeg_ir::products::ExternalDocument;
         match &self.identity {
@@ -957,14 +952,6 @@ impl UfrxOccurrenceRecord {
     }
 }
 
-/// Resolves the external reference that an occurrence instantiates.
-///
-/// The occurrence's `reference_id` selects the external reference with the
-/// same `reference_id`. An occurrence with `reference_id` 0 selects the
-/// external reference that stores its prototype document identifier. When the
-/// occurrence stores a prototype document identifier, the selected reference
-/// must store the same identifier. Anything other than exactly one such
-/// reference is unresolved.
 #[cfg(test)]
 fn resolve_occurrence_reference<'r>(
     occurrence: &UfrxOccurrenceRecord,
@@ -1604,7 +1591,6 @@ mod tests {
         }
     }
 
-    /// A top-level optional key on a UFRX record names itself in its refusal.
     #[test]
     fn a_top_level_ufrx_key_names_itself_in_its_refusal() {
         states_the_key(
@@ -1614,7 +1600,6 @@ mod tests {
     }
 }
 
-// Each optional key below names itself in whatever it refuses.
 cadmpeg_core::named_optional_field!(deserialize_document_id, String, "document_id");
 cadmpeg_core::named_optional_field!(
     deserialize_legacy_active_design_view,

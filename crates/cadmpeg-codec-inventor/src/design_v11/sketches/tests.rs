@@ -589,11 +589,6 @@ fn endpoint_roles_keep_reference_names_in_their_own_sketch() {
     }
 }
 
-/// Two lines whose endpoint records no point entity of the sketch carries,
-/// as a block instance's placed curves name the points of the block
-/// definition, end at points the design states: one point for the shared
-/// record, the end of each line that names it, and a CADIR write carries
-/// each line's endpoint records.
 #[test]
 fn endpoint_records_without_point_entities_are_stated_as_points() {
     let mut ir = fixture();

@@ -5,7 +5,6 @@ use crate::carchive::rules::rule;
 use crate::test_support::carchive::read_object;
 use cadmpeg_test_support::bytes::push_fields;
 
-/// The bytes of a profile feature after its feature block: ten zero bytes and a null sketch pointer.
 fn profile_bytes(version: u32) -> Vec<u8> {
     let mut bytes = feature_bytes(version);
     bytes.extend([0; 10]);
@@ -13,7 +12,6 @@ fn profile_bytes(version: u32) -> Vec<u8> {
     bytes
 }
 
-/// The spatial class takes the planar profile rule: both reads agree at every version.
 #[test]
 fn a_spatial_profile_feature_reads_as_a_profile_feature() {
     for version in [11000, 16000, 24000] {

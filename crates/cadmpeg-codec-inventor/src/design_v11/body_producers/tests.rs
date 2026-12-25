@@ -126,7 +126,6 @@ fn unread_wrapper_resolves_but_an_opaque_collection_stays_unread() {
     }
 }
 
-/// A split of `target` by the surface tool `sheet`.
 fn surface_split() -> FeatureOperation {
     use cadmpeg_ir::design::ops::body::{Split, SplitMode, SplitTool};
     FeatureOperation::Split(Box::new(Split {

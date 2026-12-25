@@ -29,7 +29,6 @@ use std::collections::{BTreeMap, HashMap};
 const EPS_RADIUS: f64 = 1.0e-9;
 const EPS_ANGLE: f64 = 1.0e-9;
 
-/// The carrier that `operand` selects in `lanes` for a dimension of "feature".
 fn carrier_in<'a>(
     lanes: &'a [FeatureInputLane],
     operand: &FeatureInputOperand,
@@ -53,7 +52,6 @@ fn lane_class(id: &str, ordinal: u32, offset: u64, name: &str) -> FeatureInputCl
     }
 }
 
-/// The reference that binds `operand` of "feature" to the class `class`.
 fn operand_reference(operand: &FeatureInputOperand, class: &str) -> FeatureInputReference {
     FeatureInputReference {
         id: operand.reference_ref.clone(),

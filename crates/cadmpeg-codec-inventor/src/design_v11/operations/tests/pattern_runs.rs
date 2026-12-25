@@ -3,8 +3,6 @@
 use super::*;
 use cadmpeg_test_support::ids::mint;
 
-/// A whole-length direction states the distance from its first instance to its
-/// last, and a bound count states its parameter.
 #[test]
 fn a_whole_length_direction_states_one_span_and_bound_counts() {
     let bound =
@@ -60,8 +58,6 @@ fn a_whole_length_direction_states_one_span_and_bound_counts() {
     );
 }
 
-/// The count parameters of both directions of a typed linear pattern are the
-/// parameters that the design layer states as integers.
 #[test]
 fn both_directions_of_a_linear_pattern_name_their_count_parameters() {
     let id = |key: &str| {

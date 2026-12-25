@@ -151,7 +151,6 @@ impl NativeRecordNamespace {
     }
 }
 
-/// Borrow the identity components until the serializer admits their text.
 pub(super) struct NativeRecordIdentity<'a> {
     namespace: &'a NativeRecordNamespace,
     kind: &'a str,

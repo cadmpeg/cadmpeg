@@ -20,7 +20,6 @@ fn push_u32(bytes: &mut Vec<u8>, value: u32) {
     bytes.extend_from_slice(&value.to_le_bytes());
 }
 
-/// The model-root words ahead of its value list.
 fn model_root_header() -> Vec<u8> {
     let mut bytes = Vec::new();
     push_fields(&mut bytes, "u32:0 u16:2 u32:0x80000002 u32:0x40 11*16");
@@ -29,7 +28,6 @@ fn model_root_header() -> Vec<u8> {
     bytes
 }
 
-/// A model-root payload whose parameter table is the one-based `table`.
 fn model_root_bytes(table: u32, repeat: u32, segment: &str) -> Vec<u8> {
     let mut bytes = model_root_header();
     for index in 0..15 {
@@ -76,7 +74,6 @@ fn identified_model_root_bytes(table: u32, repeat: u32, later_values: usize) -> 
     bytes
 }
 
-/// A parameter-table payload with context `context` and one named member.
 fn parameter_table_bytes(context: u32, member: u32, name: &str) -> Vec<u8> {
     let mut bytes = Vec::new();
     push_fields(&mut bytes, "u32:0 u16:1 u32:0 u32:0x100");
@@ -156,7 +153,6 @@ fn model_roots_and_parameter_tables_frame_their_references() {
     assert_eq!(table.names[0].name, "Thickness");
     assert_eq!(table.suffix_len, 6);
     let mut bytes = bytes;
-    // The name-map marker follows the 18-byte header and the 20-byte member list.
     bytes[38] = 7;
     with_view(&bytes, |ctx, view| {
         assert!(parse_parameter_table(ctx, view, 19)
@@ -189,15 +185,11 @@ fn tables_take_the_scope_of_the_model_root_that_owns_them() {
     let Some(ParameterScope::FlatPattern(owner)) = of(0x8000_000c, 15, "Thickness") else {
         panic!("flat-pattern table is owned by its model feature");
     };
-    // A table with a null context, or a parameter the table does not list under
-    // its own name and ordinal, has no established scope.
     assert_eq!(of(0x8000_0015, 15, "Thickness"), None);
     assert_eq!(of(0, 15, "Thickness"), None);
     assert_eq!(of(0x8000_0003, 15, "BendRadius"), None);
     assert_eq!(of(0x8000_0003, 16, "Thickness"), None);
 
-    // The flat-pattern root projects the native feature that owns its table,
-    // after the document features.
     with_view(&[], |ctx, _| {
         let features = project_model_nodes(ctx, &roots, &segments(), 7).expect("features project");
         assert_eq!(features.len(), 1);
@@ -214,7 +206,6 @@ fn tables_take_the_scope_of_the_model_root_that_owns_them() {
         );
     });
 
-    // Two document roots in one segment establish no scope and no feature.
     let ambiguous = vec![
         root(0, 0x8000_0003, DOCUMENT_SEGMENT),
         root(5, 0x8000_0003, DOCUMENT_SEGMENT),
@@ -248,7 +239,6 @@ fn a_segment_major_10_model_root_stores_identifiers_among_its_values() {
     assert_eq!(root.identifiers.len(), 4);
     assert_eq!(root.identifiers[0], "21".repeat(16));
     assert_eq!(root.brep_segment, DOCUMENT_SEGMENT);
-    // The version-15 layout reads the same bytes as a different record.
     with_view(&bytes, |ctx, view| {
         assert!(parse_model_root(ctx, view, 15).is_err());
     });
@@ -274,16 +264,12 @@ fn a_segment_major_12_model_root_stores_a_value_after_its_terminal_value() {
     assert_eq!(root.identifiers.len(), 4);
     assert_eq!(root.brep_segment, DOCUMENT_SEGMENT);
     assert_eq!(root.trailing_value, Some(0x8000_000a));
-    // The version-10 layout takes five values after the identifiers and reads
-    // the same bytes as a different record.
     with_view(&bytes, |ctx, view| {
         assert!(parse_model_root(ctx, view, 10).is_err());
     });
     with_view(&bytes, |ctx, view| {
         assert!(parse_model_root(ctx, view, 15).is_err());
     });
-    // A repeated parameter table that differs from the table value is
-    // malformed in this version too.
     let bytes = model_root_v12_bytes(0x8000_0004, 0x8000_0005, 0);
     with_view(&bytes, |ctx, view| {
         assert!(parse_model_root(ctx, view, 12).is_err());
@@ -301,9 +287,6 @@ fn assembly_table_nodes_name_the_browser_root_as_their_owner() {
         record_ordinal: ordinal,
         type_id: RecordTypeId::from_bytes(ASSEMBLY_ROOT_TYPE),
     };
-    // The table at ordinal 5 whose context is the one-based reference 1, so
-    // the browser root at ordinal 0; its name map lists the parameter at
-    // ordinal 15 under the name "Thickness".
     let tables = vec![table(5, 1)];
     let context = PmDcReference::new(6, true).expect("table reference");
     let mut scopes = ParameterScopes::default();
@@ -314,15 +297,12 @@ fn assembly_table_nodes_name_the_browser_root_as_their_owner() {
     );
     assert!(scopes.of("segment", context, 15, "Other").is_none());
     assert!(scopes.of("segment", context, 16, "Thickness").is_none());
-    // No browser root: no table resolves.
     let mut scopes = ParameterScopes::default();
     resolve_assembly_scopes(&[], &tables, &mut scopes);
     assert!(scopes.of("segment", context, 15, "Thickness").is_none());
-    // Two browser roots in one segment: no table resolves.
     let mut scopes = ParameterScopes::default();
     resolve_assembly_scopes(&[root(0), root(1)], &tables, &mut scopes);
     assert!(scopes.of("segment", context, 15, "Thickness").is_none());
-    // A table whose context names no browser root resolves no owner.
     let mut scopes = ParameterScopes::default();
     resolve_assembly_scopes(&[root(0)], &[table(5, 2)], &mut scopes);
     assert!(scopes.of("segment", context, 15, "Thickness").is_none());

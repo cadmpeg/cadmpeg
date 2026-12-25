@@ -1042,9 +1042,6 @@ fn solid_body_index_matches_the_first_owner_scan_over_many_bodies() {
     let mut ir = cube.clone();
     let name =
         |kind: &str, copy: usize, part: usize| format!("test:model:entity#{kind}-{copy}-{part}");
-    // By copy % 5: plain solid (every tenth shadowed by a later sheet record
-    // with the same id), sheet, missing face, two regions, and a repeated face
-    // record carrying another surface.
     for copy in 0..512 {
         let body_id = BodyId::mint(name("body", copy, 0)).unwrap();
         let region_ids = (0..=usize::from(copy % 5 == 3))
@@ -1240,7 +1237,6 @@ fn feature_projection_index_matches_the_owned_procedural_scan() {
     assert!(owned > 100);
 }
 
-/// The loop-edge comparison the edge-set test replaced.
 fn pairwise_same_loop_edges(
     ir: &cadmpeg_ir::document::CadIr,
     first: &cadmpeg_ir::ids::LoopId,
@@ -1286,9 +1282,6 @@ fn carrier_index_matches_the_last_carrier_scans_over_many_copies() {
     let name =
         |kind: &str, copy: usize, part: usize| format!("test:model:entity#{kind}-{copy}-{part}");
     let mut ir = cube.clone();
-    // By copy % 4: a twin loop over the same edges; every surface and curve
-    // repeated with another geometry; every edge repeated without a curve; and
-    // every other coedge moved to the next loop.
     for copy in 0..16 {
         for (part, surface) in template.surfaces.iter().enumerate() {
             let mut surface = surface.clone();

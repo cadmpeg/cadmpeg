@@ -133,7 +133,6 @@ fn the_component_tree_records_native_structure_and_projects_it() {
 
     let projected = native.into_projection();
     let definitions = projected.definitions();
-    // The model, the sub-assembly, the pin's document and the virtual part.
     assert_eq!(definitions.len(), 4);
     assert_eq!(definitions[0].id, root_definition.clone());
     assert!(definitions[0].is_root());

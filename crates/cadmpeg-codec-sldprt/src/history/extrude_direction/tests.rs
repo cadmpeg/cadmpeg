@@ -251,8 +251,6 @@ fn the_floors_of_a_two_direction_cut_hold_or_contradict_its_reversal() {
     }
 }
 
-/// The unit cube whose top face mesh leaves the square from `(4, 4)` to
-/// `(6, 6)` open.
 fn opened() -> CadIr {
     let mut ir = model();
     let mesh = open_top_mesh(
@@ -264,8 +262,6 @@ fn opened() -> CadIr {
     ir
 }
 
-/// A cut of the profile `corners` on the plane `z = 10` with normal
-/// `(0, 0, normal)`.
 fn cut(normal: f64, corners: [(f64, f64); 4]) -> Swept {
     Swept {
         origin: Point3::new(0.0, 0.0, 10.0),
@@ -284,8 +280,6 @@ fn cut(normal: f64, corners: [(f64, f64); 4]) -> Swept {
     }
 }
 
-/// A cut enters the material against the outward normal of the face around
-/// its opening, whichever sense its profile normal has.
 #[test]
 fn a_cut_enters_against_the_outward_normal_of_the_face_around_its_opening() {
     let ir = opened();
@@ -301,8 +295,6 @@ fn a_cut_enters_against_the_outward_normal_of_the_face_around_its_opening() {
     assert_eq!(evidence.entry(&cut(1.0, opening)), Some(false));
 }
 
-/// A face that covers the profile, an extrusion that adds material, and a
-/// profile off every face leave the side unknown.
 #[test]
 fn a_covered_profile_states_no_entry() {
     let ir = model();

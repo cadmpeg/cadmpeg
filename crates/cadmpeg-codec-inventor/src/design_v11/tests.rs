@@ -301,8 +301,6 @@ fn flat_pattern_states_operation_and_reports_unresolved_definition() {
         .is_none());
 }
 
-/// A node without read operands states the native family of its label class,
-/// and a sketch or work plane without a read frame states its family.
 #[test]
 fn unread_nodes_state_their_family() {
     let mut class = feature("class", 0);
@@ -680,8 +678,6 @@ fn an_unread_face_draft_states_an_unresolved_draft() {
     ));
 }
 
-/// A user work item datum states the inputs its label lists and its shown
-/// state; a coordinate system frame states neither.
 #[test]
 fn a_work_item_datum_states_its_inputs_and_shown_state() {
     use cadmpeg_ir::design::construction::InputReference;

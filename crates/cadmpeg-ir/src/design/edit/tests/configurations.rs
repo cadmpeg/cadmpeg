@@ -236,8 +236,6 @@ fn an_own_value_holds_where_nothing_it_rests_on_differs() {
     );
 }
 
-/// A reference `through` an occurrence path has no value in an edit, which
-/// clears what reads it rather than reading the target's base cache.
 #[test]
 fn an_edit_clears_a_cache_that_reads_through_an_occurrence() {
     let mut document = timeline();

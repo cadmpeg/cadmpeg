@@ -304,9 +304,6 @@ fn hole_package_projection_counts_uses_and_templates_over_many_packages() {
         };
     let members = |package: usize| [format!("simple-{package}-a"), format!("simple-{package}-b")];
     let body = mint::<BodyId>("test:model:entity#body");
-    // A package is rejected when its label repeats (multiples of 13), its
-    // group is used twice (multiples of 17), or a member template repeats
-    // (multiples of 11).
     let mut templates = Vec::new();
     let mut groups = Vec::new();
     let mut uses = Vec::new();

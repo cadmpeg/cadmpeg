@@ -7,10 +7,8 @@ use super::properties::{kind, real};
 use super::{CatiaCatalog, CatiaCatalogEntry};
 use crate::wire::tokens::entity_identity;
 
-/// Lead of an entity record whose suffix holds a value.
 const VALUE_LEAD: u8 = 2;
 
-/// Value in a record suffix.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum StoredValue<'c> {
     /// An `ANGLE` is in degrees, a `LENGTH` in millimetres.
@@ -22,8 +20,6 @@ pub(crate) enum StoredValue<'c> {
     Unread,
 }
 
-/// The suffix `<identity> <type> <identity> (FE | <class field>) <value>
-/// [<trailer>]` of a value record.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct ValueSuffix<'c> {
     pub(crate) class: Option<&'c CatiaCatalogEntry>,
@@ -70,7 +66,6 @@ impl<'c> ValueSuffix<'c> {
     }
 }
 
-/// The value type, the name and the value of one entity record.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct NamedValue<'c> {
     pub(crate) value_type: &'c str,
@@ -78,10 +73,6 @@ pub(crate) struct NamedValue<'c> {
     pub(crate) value: StoredValue<'c>,
 }
 
-/// The named value of `entity`. A compact definition states the value type and
-/// the name, and the class slot of the suffix repeats the type or is empty.
-/// Another definition states the role of the value, and the class slot states
-/// the type. A value without a reading after an empty slot is no named value.
 pub(crate) fn named_value<'c>(
     entity: &CatiaEntityRecord,
     catalog: &'c CatiaCatalog,
@@ -117,7 +108,6 @@ pub(crate) fn named_value<'c>(
     })
 }
 
-/// The value token at `at` and the offset after it.
 fn stored_value<'c>(
     suffix: &[u8],
     at: usize,

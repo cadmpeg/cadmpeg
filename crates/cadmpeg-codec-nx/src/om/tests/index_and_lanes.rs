@@ -876,7 +876,6 @@ fn om_draft_binary64_lanes_require_complete_discriminator_atoms_and_terminator()
 #[test]
 fn construction_binary64_sign_is_part_of_the_complete_atom() {
     let mut bytes = crate::om::discriminators::ConstructionBinary64Frame::DISCRIMINATOR.to_vec();
-    // The decoded IEEE encodings are 404000... and c04000...: +32 and -32.
     bytes.extend_from_slice(&[0x30, 0x40, 0, 0, 0, 0, 0, 0]);
     bytes.extend_from_slice(&[0xb0, 0x40, 0, 0, 0, 0, 0, 0]);
     bytes.push(0);

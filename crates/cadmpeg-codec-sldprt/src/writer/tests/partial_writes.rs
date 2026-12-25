@@ -27,8 +27,6 @@ use cadmpeg_test_support::solids::source_less_cube;
 const FIRST_MESH: &str = "other:model:tessellation#first";
 const SECOND_MESH: &str = "other:model:tessellation#second";
 
-/// Gives the first coedge of `ir` a local curve in place of parameter-space
-/// curves: a copy of its edge curve, with `geometry` where stated.
 fn state_use_curve(ir: &mut CadIr, geometry: Option<CurveGeometry>) -> CurveId {
     let coedge = &mut ir.geometry.coedges[0];
     let edge = ir
@@ -58,7 +56,6 @@ fn state_use_curve(ir: &mut CadIr, geometry: Option<CurveGeometry>) -> CurveId {
     id
 }
 
-/// Two sheet bodies of one triangle each, `apart` from each other.
 fn two_sheets(apart: f64) -> CadIr {
     let source = triangle_sheet(&[owned_triangle(0, 700, 0.0), owned_triangle(200, 701, apart)])
         .stream_body();
@@ -76,7 +73,6 @@ fn two_sheets(apart: f64) -> CadIr {
     ir
 }
 
-/// A curve that the encoder has no record for.
 fn parabola() -> CurveGeometry {
     CurveGeometry::Solved(SolvedCurveGeometry::Parabola(
         ParabolaCurve::try_new(
@@ -89,8 +85,6 @@ fn parabola() -> CurveGeometry {
     ))
 }
 
-/// A cone on the frame of the plane `surface`. The encoder has a record for it
-/// only at a `ratio` of one.
 fn cone_on(surface: &SurfaceGeometry, ratio: f64) -> SurfaceGeometry {
     let Some(SolvedSurfaceGeometry::Plane(plane)) = surface.solved() else {
         panic!("a plane");
@@ -104,8 +98,6 @@ fn cone_on(surface: &SurfaceGeometry, ratio: f64) -> SurfaceGeometry {
     )))
 }
 
-/// Puts the first face of `ir` on a blend that has a solved surface. The second
-/// support and the spine lie on no face and no edge.
 fn state_blend(ir: &mut CadIr, support: SurfaceGeometry, spine: CurveGeometry) {
     let [first, second] = [0, 1].map(|face| ir.geometry.faces[face].surface.clone());
     let support_id = mint::<SurfaceId>("other:model:surface#support");
@@ -212,8 +204,6 @@ fn a_local_curve_the_encoder_cannot_write_leaves_out_only_its_body() {
     assert_eq!(encode_decode(&ir).geometry.bodies.len(), 1);
 }
 
-/// The encoder writes a face on a blend from its solved surface, so a support
-/// or a spine that it has no record for costs no body.
 #[test]
 fn a_construction_carrier_the_encoder_cannot_write_leaves_out_no_body() {
     let cube = source_less_cube();
@@ -226,9 +216,6 @@ fn a_construction_carrier_the_encoder_cannot_write_leaves_out_no_body() {
     }
 }
 
-/// Two sheet bodies. The second lies on a sweep that has no solved surface, and
-/// only the sweep names the swept curve. The first lies on a cone that the
-/// encoder has a record for where `writable`.
 fn sheets_beside_a_sweep(writable: bool) -> CadIr {
     let mut ir = two_sheets(10.0);
     let [first, second] = [0, 1].map(|face| ir.geometry.faces[face].surface.clone());

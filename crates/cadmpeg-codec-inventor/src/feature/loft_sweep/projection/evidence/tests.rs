@@ -96,10 +96,8 @@ fn a_joined_sweep_admits_faces_that_the_sweep_does_not_name() {
     let mut foreign = model.geometry.faces[2].clone();
     foreign.id = mint::<cadmpeg_ir::ids::FaceId>("test:model:face#foreign");
     model.geometry.faces.push(foreign);
-    // A new body holds only the faces of the sweep.
     assert!(sweep(&model, 17, false, 2.0, 8, &[(9, None)], ends).is_none());
     assert!(sweep(&model, 17, true, 2.0, 8, &[(9, None)], ends).is_some());
-    // The named faces still decide: a missing cap refuses the joined form.
     model.model.attributes.remove(1);
     assert!(sweep(&model, 17, true, 2.0, 8, &[(9, None)], ends).is_none());
 }
@@ -196,11 +194,9 @@ fn a_span_without_a_joined_curve_keeps_only_the_radius_check() {
     let torus = torus_model(Point3::new(1.0, 2.0, 3.0));
     assert!(sweep(&torus, 17, false, 2.0, 8, &unjoined, ends).is_some());
     assert!(sweep(&model(), 17, false, 2.0, 8, &unjoined, ends).is_some());
-    // The caps keep the section radius; only the side surface differs.
     let wide_torus = torus_model_with_minor(Point3::new(1.0, 2.0, 3.0), 2.5);
     assert!(sweep(&wide_torus, 17, false, 2.0, 8, &unjoined, ends).is_none());
     assert!(sweep(&cylinder_model(2.5), 17, false, 2.0, 8, &unjoined, ends).is_none());
-    // A joined span on the same faces applies the curve checks.
     let line = [(9, Some(line_span()))];
     assert!(sweep(&torus, 17, false, 2.0, 8, &line, ends).is_none());
 }
@@ -380,8 +376,6 @@ const CAP_CLASS: &str =
 const SIDE_CLASS: &str =
     "NMx_Loft_Surface_Brep_tag-NMx_Brep_Name_tag-NMx_Brep_tag-NamingMatching-attrib";
 
-/// Two caps and one planar side of generator 17, plus one planar face named
-/// by a later generator 99.
 pub(super) fn legacy_model() -> CadIr {
     let mut model = model();
     model.geometry.surfaces[2].geometry = json::from_value(json!({"kind":"solved","value":{
@@ -446,12 +440,10 @@ fn legacy_loft_requires_both_caps_and_one_side_for_each_section_curve() {
     let model = legacy_model();
     assert!(legacy_loft(&model, 17, [19, 23], legacy_curves).is_some());
     assert!(loft_result(&model, 17, [19, 23], legacy_curves, no_points).is_some());
-    // A later generator owns its own faces.
     assert!(legacy_loft(&model, 99, [19, 23], |_| vec![5]).is_none());
     assert!(legacy_loft(&model, 17, [23, 19], legacy_curves).is_none());
     assert!(legacy_loft(&model, 17, [19, 19], legacy_curves).is_none());
     assert!(legacy_loft(&model, 18, [19, 23], legacy_curves).is_none());
-    // A section boundary with another curve has no side face for it.
     assert!(legacy_loft(&model, 17, [19, 23], |section| {
         if section == 0 {
             vec![8, 9]
@@ -481,7 +473,6 @@ fn legacy_loft_refuses_a_cap_side_or_name_that_is_not_the_positional_form() {
     let mut foreign_cap = base.clone();
     foreign_cap.model.attributes[1].values[11] = Some(AttributeValue::Integer(40));
     assert!(check(&foreign_cap).is_none());
-    // The side tail carries no member index; a member tail is the other carrier's form.
     let mut member = base.clone();
     member.model.attributes[2].values[18] = Some(AttributeValue::Integer(4));
     member.model.attributes[2].values[19] = Some(AttributeValue::Integer(1));
@@ -497,7 +488,6 @@ fn legacy_loft_refuses_a_cap_side_or_name_that_is_not_the_positional_form() {
     side.values[7] = Some(AttributeValue::Integer(17));
     duplicate_side.model.attributes[3] = side;
     assert!(check(&duplicate_side).is_none());
-    // Two names on one face: the face is not solely the generator's.
     let mut shared = base.clone();
     shared.model.attributes[2].values[6] = Some(AttributeValue::Integer(2));
     shared.model.attributes[2]
@@ -507,11 +497,9 @@ fn legacy_loft_refuses_a_cap_side_or_name_that_is_not_the_positional_form() {
         .values
         .insert(10, Some(AttributeValue::Integer(-1)));
     assert!(check(&shared).is_none());
-    // A side face on a non-planar surface.
     let mut curved = base.clone();
     curved.geometry.surfaces[2].geometry = model().geometry.surfaces[2].geometry.clone();
     assert!(check(&curved).is_none());
-    // The generator names a face on a second body.
     let mut other_body = base.clone();
     let mut body = other_body.geometry.bodies[0].clone();
     body.id = json::from_value(json!("test:model:body#b2")).expect("id");
@@ -530,7 +518,6 @@ fn legacy_loft_refuses_a_cap_side_or_name_that_is_not_the_positional_form() {
     assert!(check(&other_body).is_none());
 }
 
-/// `legacy_model` with the tail of its side face replaced by `tail`.
 fn legacy_side(tail: &[i64]) -> CadIr {
     let mut model = legacy_model();
     let values = &mut model.model.attributes[2].values;
@@ -542,9 +529,6 @@ fn legacy_side(tail: &[i64]) -> CadIr {
     model
 }
 
-/// The side tail of one face between a first-section boundary of curves 8
-/// and 9 and a last-section boundary of curve 3: two groups of the first
-/// section, then one of the last.
 const MERGED_SIDE: [i64; 16] = [3, 8, 19, 258, 0, 0, 9, 19, 258, 0, 0, 3, 23, 258, 0, 0];
 
 fn merged_curves(section: usize) -> Vec<i64> {
@@ -556,21 +540,16 @@ fn a_legacy_side_face_can_join_several_curves_of_one_section() {
     let model = legacy_side(&MERGED_SIDE);
     assert!(legacy_loft(&model, 17, [19, 23], merged_curves).is_some());
     assert!(loft_result(&model, 17, [19, 23], merged_curves, no_points).is_some());
-    // The side face names both curves of the first boundary, so a boundary
-    // with only one of them, or with a third curve, is not complete.
     assert!(legacy_loft(&model, 17, [19, 23], legacy_curves).is_none());
     assert!(legacy_loft(&model, 17, [19, 23], |section| {
         [vec![8, 9, 10], vec![3]][section].clone()
     })
     .is_none());
-    // Two groups of the last section after one of the first section (ABB)
-    // are outside the stated form.
     let last = legacy_side(&[3, 8, 19, 258, 0, 0, 3, 23, 258, 0, 0, 4, 23, 258, 0, 0]);
     assert!(legacy_loft(&last, 17, [19, 23], |section| {
         [vec![8], vec![3, 4]][section].clone()
     })
     .is_none());
-    // Four groups are outside the stated form.
     let four = legacy_side(&[
         4, 8, 19, 258, 0, 0, 9, 19, 258, 0, 0, 10, 19, 258, 0, 0, 3, 23, 258, 0, 0,
     ]);
@@ -584,20 +563,15 @@ fn a_legacy_side_face_can_join_several_curves_of_one_section() {
 fn a_legacy_side_tail_with_more_than_two_groups_keeps_the_group_form() {
     let check = |tail: &[i64]| legacy_loft(&legacy_side(tail), 17, [19, 23], merged_curves);
     assert!(check(&MERGED_SIDE).is_some());
-    // The group count disagrees with the groups.
     let mut count = MERGED_SIDE;
     count[0] = 2;
     assert!(check(&count).is_none());
     count[0] = 4;
     assert!(check(&count).is_none());
-    // A group of the last section comes before a group of the first section.
     assert!(check(&[3, 8, 19, 258, 0, 0, 3, 23, 258, 0, 0, 9, 19, 258, 0, 0]).is_none());
-    // A section that the loft does not use.
     assert!(check(&[3, 8, 19, 258, 0, 0, 9, 40, 258, 0, 0, 3, 23, 258, 0, 0]).is_none());
-    // Every group of the face joins one section.
     assert!(check(&[3, 8, 19, 258, 0, 0, 9, 19, 258, 0, 0, 3, 19, 258, 0, 0]).is_none());
     assert!(check(&[3, 8, 23, 258, 0, 0, 9, 23, 258, 0, 0, 3, 23, 258, 0, 0]).is_none());
-    // A group tail other than 0, 0.
     let mut member = MERGED_SIDE;
     member[4] = 4;
     member[5] = 1;
@@ -605,11 +579,9 @@ fn a_legacy_side_tail_with_more_than_two_groups_keeps_the_group_form() {
     let mut curve_tail = MERGED_SIDE;
     curve_tail[8] = 257;
     assert!(check(&curve_tail).is_none());
-    // One group, no group, or a negative count.
     assert!(check(&[1, 8, 19, 258, 0, 0]).is_none());
     assert!(check(&[0]).is_none());
     assert!(check(&[-3, 8, 19, 258, 0, 0, 9, 19, 258, 0, 0, 3, 23, 258, 0, 0]).is_none());
-    // A curve that two faces name, or that one face names twice.
     let mut repeated = MERGED_SIDE;
     repeated[6] = 8;
     assert!(check(&repeated).is_none());
@@ -643,8 +615,6 @@ fn the_screen_reads_a_merged_side_tail_like_the_two_group_form() {
     ]));
 }
 
-/// A source of history-state models that answers every request with one
-/// fixed outcome and records the source indices it was asked for.
 struct FixedStates {
     outcome: fn(&CadIr) -> StateModel,
     model: CadIr,
@@ -695,16 +665,12 @@ fn proof(final_model: Option<&CadIr>, states: Option<&dyn ResultStates>) -> Resu
     )
 }
 
-/// The legacy loft of `legacy_model` after a later feature consumed the cap
-/// of the first section: no face carries that cap name.
 fn consumed_cap() -> CadIr {
     let mut model = legacy_model();
     model.model.attributes.remove(0);
     model
 }
 
-/// The legacy loft after a later feature copied its first cap: a second face
-/// carries the name of the cap.
 fn copied_cap() -> CadIr {
     let mut model = legacy_model();
     let mut copy = model.model.attributes[0].clone();
@@ -760,7 +726,6 @@ fn a_state_view_over_its_work_cap_keeps_the_loft_unproved_as_bounded() {
         proof(Some(&later), Some(&bounded)),
         Err(Unproved::Bounded(StateLimit::Work))
     ));
-    // A final model that proves the loft never reads the state.
     assert!(proof(Some(&legacy_model()), Some(&bounded)).is_ok());
 }
 
@@ -802,7 +767,6 @@ fn a_loft_whose_cap_a_later_feature_consumed_or_copied_is_not_contradicted() {
         assert!(loft_result(&later, 17, [19, 23], legacy_curves, no_points).is_none());
         assert!(!contradicted(&later));
     }
-    // A complete final model.
     assert!(!contradicted(&legacy_model()));
 }
 
@@ -813,40 +777,29 @@ fn an_owned_face_that_the_sections_do_not_give_contradicts_the_loft() {
         edit(&mut model);
         assert!(contradicted(&model));
     };
-    // A cap of a section that the loft does not use.
     check(&|model| model.model.attributes[0].values[10] = Some(AttributeValue::Integer(40)));
-    // A side face whose last section differs from the loft.
     check(&|model| model.model.attributes[1].values[16] = Some(AttributeValue::Integer(40)));
-    // A side face whose curve is not on the section boundary.
     check(&|model| model.model.attributes[1].values[10] = Some(AttributeValue::Integer(99)));
-    // A cap in a form that no loft writes.
     check(&|model| model.model.attributes[0].values[11] = Some(AttributeValue::Integer(261)));
-    // A name of another family on a face of the generator.
     let sweep = self::model();
     assert!(contradicted(&sweep));
 }
 
 #[test]
 fn a_final_model_that_holds_no_face_of_the_loft_does_not_contradict_it() {
-    // Generator 18 names no face: every face of the loft is gone.
     assert!(!reported(&legacy_model(), 18, [19, 23]));
     assert!(reported(&legacy_model(), 17, [19, 19]));
 }
 
 #[test]
 fn a_face_that_a_later_feature_re_surfaced_does_not_contradict_the_loft() {
-    // The projector proves the surface of each face on the state after the
-    // loft. The final model can hold another surface under the same name.
     let cylinder = || self::model().geometry.surfaces[2].geometry.clone();
     let mut cap = consumed_cap();
     cap.geometry.surfaces[1].geometry = cylinder();
     assert!(!contradicted(&cap));
-    // The side face of the legacy form.
     let mut side = consumed_cap();
     side.geometry.surfaces[2].geometry = cylinder();
     assert!(!contradicted(&side));
-    // The caps and the side face of the schema-44 form, with the side face
-    // on a surface that is no loft surface.
     let mut modern = self::model();
     for (i, attribute) in modern.model.attributes.iter_mut().enumerate() {
         attribute.values.truncate(11);
@@ -868,31 +821,23 @@ fn a_face_that_a_later_feature_re_surfaced_does_not_contradict_the_loft() {
     modern.geometry.surfaces[0].geometry = cylinder();
     assert!(loft_result(&modern, 17, [19, 23], legacy_curves, no_points).is_none());
     assert!(!contradicted(&modern));
-    // A name that no loft writes is still a contradiction.
     modern.model.attributes[2].values[21] = Some(AttributeValue::Integer(0));
     assert!(contradicted(&modern));
 }
 
 #[test]
 fn a_legacy_attribute_that_the_projector_refuses_refuses_the_screen() {
-    // `legacy_owned_faces` refuses the whole loft for these forms, whichever
-    // generator the attribute names, and so does the screen.
     let refused = |edit: &dyn Fn(&mut CadIr)| {
         let mut model = consumed_cap();
         edit(&mut model);
         assert!(legacy_loft(&model, 17, [19, 23], legacy_curves).is_none());
         assert!(contradicted(&model));
     };
-    // The attribute of the later generator, count 0.
     refused(&|model| model.model.attributes[2].values[6] = Some(AttributeValue::Integer(0)));
-    // The attribute of the loft itself, count 0 and a negative count.
     refused(&|model| model.model.attributes[1].values[6] = Some(AttributeValue::Integer(0)));
     refused(&|model| model.model.attributes[1].values[6] = Some(AttributeValue::Integer(-1)));
-    // A count that the pairs do not fit.
     refused(&|model| model.model.attributes[2].values[6] = Some(AttributeValue::Integer(40)));
-    // A tail that holds a value other than an integer.
     refused(&|model| model.model.attributes[2].values[10] = None);
-    // A record too short to hold the count.
     refused(&|model| model.model.attributes[2].values.truncate(6));
 }
 
@@ -930,8 +875,6 @@ fn a_naming_tag_of_a_real_carrier_reaches_a_typed_loft_through_the_state_index()
     let Reading::Read(index) = index_chain(&chain, carrier.schema, 1 << 20) else {
         panic!("the chain reads");
     };
-    // The index comes from the tags of the stream: the older state holds the
-    // tags of the loft, and only the head state holds the later tag.
     let loft_source = u32::try_from(LOFT_GENERATOR).expect("source");
     let later_source = u32::try_from(LATER_GENERATOR).expect("source");
     assert_eq!(index.first.get(&loft_source), Some(&0));
@@ -939,8 +882,6 @@ fn a_naming_tag_of_a_real_carrier_reaches_a_typed_loft_through_the_state_index()
     let closed = Closed::new(*chain, index, header.metadata.save_format_version);
     let views = StateViews::new(&carrier, &closed, 1 << 20);
     let curves = |section: usize| vec![LOFT_CURVES[section]];
-    // The head state is the final model of the part; the loft is proved from
-    // the state after it alone.
     assert!(loft_proof(
         &ctx,
         None,
@@ -951,8 +892,6 @@ fn a_naming_tag_of_a_real_carrier_reaches_a_typed_loft_through_the_state_index()
         no_points,
     )
     .is_ok());
-    // The tag of the later feature names one cap only, and no state names a
-    // source that no tag lists.
     for source in [later_source, 99] {
         assert!(matches!(
             loft_proof(
@@ -967,7 +906,6 @@ fn a_naming_tag_of_a_real_carrier_reaches_a_typed_loft_through_the_state_index()
             Err(Unproved::Result)
         ));
     }
-    // The sections must be the ones that the tags name.
     assert!(matches!(
         loft_proof(
             &ctx,
@@ -1011,7 +949,6 @@ fn a_naming_tag_of_a_real_carrier_reaches_a_typed_loft_through_the_state_index()
 
 const GENERATOR: u32 = 17;
 
-/// The sweep tags `(section, span, role)` of a face and its surface.
 type TaggedFace = ((i64, i64, i64), serde_json::Value);
 
 fn plane_json(origin: [f64; 3], normal: [f64; 3], u_axis: [f64; 3]) -> serde_json::Value {
@@ -1022,8 +959,6 @@ fn cylinder_json(origin: [f64; 3], radius: f64) -> serde_json::Value {
     json!({"kind":"cylinder","origin":{"x":origin[0],"y":origin[1],"z":origin[2]},"axis":{"x":0.0,"y":0.0,"z":1.0},"ref_direction":{"x":1.0,"y":0.0,"z":0.0},"radius":radius})
 }
 
-/// A solid whose faces carry the sweep tags `(section, span, role)` of the
-/// generator `GENERATOR`, each with the given surface.
 fn tagged_model(faces: &[TaggedFace]) -> CadIr {
     let name = |kind: &str, i: usize| format!("test:model:{kind}#{kind}{i}");
     let mut partial = json!({
@@ -1062,8 +997,6 @@ fn model_line(start: [f64; 3], end: [f64; 3]) -> SweepCurve {
     }
 }
 
-/// The rectangle with corners (2, 0, 0), (4, 0, 0), (4, 0, 5), (2, 0, 5) in
-/// the plane y = 0, as four section curves named 1 to 4.
 fn rectangle() -> Vec<(i64, SweepCurve)> {
     vec![
         (1, model_line([2.0, 0.0, 0.0], [4.0, 0.0, 0.0])),
@@ -1077,7 +1010,6 @@ fn pt(x: f64, y: f64, z: f64) -> Point3 {
     Point3::new(x, y, z)
 }
 
-/// The plane y = 0 of the rectangle, as a point and a normal.
 fn rectangle_plane() -> (Point3, cadmpeg_ir::math::Vector3) {
     (
         pt(0.0, 0.0, 0.0),
@@ -1089,7 +1021,6 @@ fn rectangle_plane() -> (Point3, cadmpeg_ir::math::Vector3) {
 fn path_arc(name: i64, center: Point3, from: Point3, quarter: bool) -> PathSpan {
     let radius = from.vector_from(center).norm();
     let (x, y) = (from.x - center.x, from.y - center.y);
-    // A quarter turn carries (x, y) to (-y, x); the middle is the eighth turn.
     let (to, half) = if quarter {
         let eighth = std::f64::consts::FRAC_PI_4;
         let (sin, cos) = eighth.sin_cos();
@@ -1130,14 +1061,10 @@ fn path_line(name: i64, from: Point3, to: Point3) -> PathSpan {
     }
 }
 
-/// A quarter turn of radius 3 about the z axis, as the one path span 9.
 fn quarter_turn() -> Vec<PathSpan> {
     vec![path_arc(9, pt(0.0, 0.0, 0.0), pt(3.0, 0.0, 0.0), true)]
 }
 
-/// The faces of the rectangle turned a quarter about the z axis: the annulus
-/// planes z = 0 and z = 5 from the horizontal sides, the cylinders of radius 4
-/// and 2 from the vertical sides, and the two cap planes that hold the axis.
 fn rectangle_faces(axis_x: f64) -> Vec<TaggedFace> {
     let x = [1.0, 0.0, 0.0];
     vec![
@@ -1170,10 +1097,7 @@ fn partition_of(model: &CadIr, op: BodyBoolean) -> Option<()> {
 
 #[test]
 fn a_rectangle_turned_about_an_arc_axis_is_two_planes_and_two_coaxial_cylinders() {
-    // A vertical line at distance r from the axis sweeps the cylinder of
-    // radius r about it; a horizontal line sweeps the plane through it.
     assert!(partition(&rectangle_faces(0.0), BodyBoolean::NewBody).is_some());
-    // A cylinder whose axis is translated off the arc axis is refused.
     assert!(partition(&rectangle_faces(0.5), BodyBoolean::NewBody).is_none());
     assert!(partition(&rectangle_faces(0.5), BodyBoolean::Cut).is_none());
 }
@@ -1184,7 +1108,6 @@ fn a_cut_or_join_can_own_a_subset_of_the_pairs_and_no_caps() {
     assert!(partition(&side, BodyBoolean::Cut).is_some());
     assert!(partition(&side, BodyBoolean::Join).is_some());
     assert!(partition(&side[..2], BodyBoolean::Cut).is_some());
-    // A new body owns every pair and both caps.
     assert!(partition(&side, BodyBoolean::NewBody).is_none());
     let mut missing_pair = rectangle_faces(0.0);
     missing_pair.pop();
@@ -1193,39 +1116,32 @@ fn a_cut_or_join_can_own_a_subset_of_the_pairs_and_no_caps() {
     one_cap.remove(1);
     assert!(partition(&one_cap, BodyBoolean::NewBody).is_none());
     assert!(partition(&one_cap, BodyBoolean::Join).is_some());
-    // No cap of a new body holds the section.
     let mut apart = rectangle_faces(0.0);
     apart[0].1 = plane_json([0.0, 1.0, 0.0], [0.0, 1.0, 0.0], [1.0, 0.0, 0.0]);
     apart[1].1 = plane_json([0.0, 2.0, 0.0], [0.0, 1.0, 0.0], [1.0, 0.0, 0.0]);
     assert!(partition(&apart, BodyBoolean::NewBody).is_none());
-    // A cut or join splits faces: a pair or a cap role can have two faces.
     let mut split = rectangle_faces(0.0);
     split.push(split[3].clone());
     split.push(split[0].clone());
     assert!(partition(&split, BodyBoolean::Join).is_some());
     assert!(partition(&split, BodyBoolean::NewBody).is_none());
-    // No side face proves nothing, and an intersection is not a sweep form.
     assert!(partition(&rectangle_faces(0.0)[..2], BodyBoolean::Cut).is_none());
     assert!(partition(&rectangle_faces(0.0), BodyBoolean::Intersect).is_none());
 }
 
 #[test]
 fn a_face_that_matches_no_pair_refuses_the_whole_result() {
-    // The vertical line 2 is at distance 4 from the axis, not 2.
     let mut swapped = rectangle_faces(0.0);
     swapped[3].1 = cylinder_json([0.0; 3], 2.0);
     assert!(partition(&swapped, BodyBoolean::Cut).is_none());
-    // An unknown section curve or span.
     let mut unknown = rectangle_faces(0.0);
     unknown[3].0 = (7, 9, 20);
     assert!(partition(&unknown, BodyBoolean::Cut).is_none());
     unknown[3].0 = (2, 8, 20);
     assert!(partition(&unknown, BodyBoolean::Cut).is_none());
-    // A face that repeats a pair with a surface of another kind.
     let mut twice = rectangle_faces(0.0);
     twice[4].0 = (2, 9, 20);
     assert!(partition(&twice, BodyBoolean::Cut).is_none());
-    // A horizontal line sweeps a plane, never a cylinder; an unknown role.
     let mut wrong_kind = rectangle_faces(0.0);
     wrong_kind[2].1 = cylinder_json([0.0; 3], 4.0);
     assert!(partition(&wrong_kind, BodyBoolean::Cut).is_none());
@@ -1238,7 +1154,6 @@ fn a_face_that_matches_no_pair_refuses_the_whole_result() {
 fn line_and_arc_sections_along_line_and_arc_paths_generate_their_pair_surfaces() {
     let z = cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0);
     let x_axis = [1.0, 0.0, 0.0];
-    // The section plane holds the start of the path span.
     let check = |section: SweepCurve,
                  plane: (Point3, cadmpeg_ir::math::Vector3),
                  span: PathSpan,
@@ -1256,13 +1171,10 @@ fn line_and_arc_sections_along_line_and_arc_paths_generate_their_pair_surfaces()
     };
     let y_plane = rectangle_plane();
     let z_plane = (pt(0.0, 0.0, 0.0), z);
-    // The segment from (0, 0, 0) to (2, 0, 0) swept along the segment from
-    // (0, 0, 0) to (0, 3, 0) spans the plane z = 0.
     let flat = plane_json([0.0; 3], [0.0, 0.0, 1.0], x_axis);
     let along_x = model_line([0.0; 3], [2.0, 0.0, 0.0]);
     let along_y = path_line(9, pt(0.0, 0.0, 0.0), pt(0.0, 3.0, 0.0));
     assert!(check(along_x, y_plane, along_y, flat.clone()));
-    // A path along the section line leaves no area between them.
     let along_x_path = path_line(9, pt(0.0, 0.0, 0.0), pt(5.0, 0.0, 0.0));
     assert!(!check(along_x, y_plane, along_x_path, flat.clone()));
     assert!(!check(
@@ -1271,8 +1183,6 @@ fn line_and_arc_sections_along_line_and_arc_paths_generate_their_pair_surfaces()
         along_y,
         plane_json([0.0, 0.0, 1.0], [0.0, 0.0, 1.0], x_axis)
     ));
-    // A circle of radius 2 about the origin in the plane z = 0 swept along
-    // the z segment spans the cylinder of radius 2 about the z axis.
     let circle = SweepCurve::Arc {
         center: pt(0.0, 0.0, 0.0),
         radius: 2.0,
@@ -1292,9 +1202,6 @@ fn line_and_arc_sections_along_line_and_arc_paths_generate_their_pair_surfaces()
         rising,
         cylinder_json([1.0, 0.0, 0.0], 2.0)
     ));
-    // A circle of radius 1 centered at (5, 0, 0) in the plane y = 0, swept a
-    // quarter turn about the z axis through the origin, spans the torus with
-    // major radius 5 and minor radius 1 about that axis.
     let minor = SweepCurve::Arc {
         center: pt(5.0, 0.0, 0.0),
         radius: 1.0,
@@ -1307,10 +1214,6 @@ fn line_and_arc_sections_along_line_and_arc_paths_generate_their_pair_surfaces()
     assert!(!check(minor, y_plane, turn, cylinder_json([0.0; 3], 5.0)));
 }
 
-/// The rectangle swept 10 along +y from (3, 0, 2.5), then a quarter turn of
-/// radius 4 about the axis through (-1, 10) along z. The faces are the
-/// planes of the line span, then the planes z = 0 and z = 5 and the
-/// cylinders of radius 5 and 3 about that axis.
 fn line_then_arc() -> (Vec<PathSpan>, Vec<TaggedFace>) {
     let line = path_line(12, pt(3.0, 0.0, 2.5), pt(3.0, 10.0, 2.5));
     let arc = path_arc(15, pt(-1.0, 10.0, 2.5), pt(3.0, 10.0, 2.5), true);
@@ -1354,8 +1257,6 @@ fn the_section_follows_the_path_frame_over_the_spans_before_each_span() {
         .is_some()
     };
     assert!(check(&faces, &path, BodyBoolean::NewBody));
-    // The same path from its other end gives the same result: the end that
-    // lies in the section plane is the start.
     let backward: Vec<PathSpan> = path
         .iter()
         .rev()
@@ -1366,20 +1267,16 @@ fn the_section_follows_the_path_frame_over_the_spans_before_each_span() {
         })
         .collect();
     assert!(check(&faces, &backward, BodyBoolean::NewBody));
-    // The cylinders hold only for the section moved 10 along the line: the
-    // section edge at x = 4 is 5 from the axis, not 5.4 or the unmoved 6.
     let mut unmoved = faces.clone();
     unmoved[7].1 = cylinder_json([-1.0, 0.0, 0.0], 5.0);
     assert!(!check(&unmoved, &path, BodyBoolean::Cut));
     let mut swapped = faces.clone();
     swapped[7].1 = cylinder_json([-1.0, 10.0, 0.0], 3.0);
     assert!(!check(&swapped, &path, BodyBoolean::Cut));
-    // The end cap holds the section at the path end, not at the start.
     let mut early = faces.clone();
     early[1].1 = plane_json([0.0, 10.0, 0.0], [0.0, 1.0, 0.0], [1.0, 0.0, 0.0]);
     assert!(!check(&early, &path, BodyBoolean::NewBody));
     assert!(!check(&early, &path, BodyBoolean::Join));
-    // No end of the path lies in the section plane.
     let away = (
         pt(0.0, -5.0, 0.0),
         cadmpeg_ir::math::Vector3::new(0.0, 1.0, 0.0),
@@ -1408,7 +1305,6 @@ fn a_cut_or_join_result_can_keep_faces_of_the_bodies_it_works_on() {
     let check = |op| partition_of(&model, op);
     assert!(check(BodyBoolean::Cut).is_some());
     assert!(check(BodyBoolean::Join).is_some());
-    // A new body is made of the faces of its own sweep alone.
     assert!(check(BodyBoolean::NewBody).is_none());
 }
 
@@ -1445,8 +1341,6 @@ fn a_legacy_sweep_name_is_the_schema_44_name_with_the_class_chain_prefix() {
         &quarter_turn()
     )
     .is_none());
-    // The tail belongs to the first source name. A face that names another
-    // feature first is not owned, and a name after the generator is allowed.
     let integer = |value: i64| Some(AttributeValue::Integer(value));
     let mut after = legacy.clone();
     after.model.attributes[0]
@@ -1459,7 +1353,6 @@ fn a_legacy_sweep_name_is_the_schema_44_name_with_the_class_chain_prefix() {
         .splice(6..9, [2, 99, 5, i64::from(GENERATOR), -1].map(integer));
     assert!(check(&before, BodyBoolean::NewBody).is_none());
     assert!(check(&before, BodyBoolean::Cut).is_some());
-    // A name value other than -1 is not a name of the sweep.
     let mut positive = legacy;
     positive.model.attributes[0].values[8] = Some(AttributeValue::Integer(3));
     assert!(check(&positive, BodyBoolean::Cut).is_none());
@@ -1467,8 +1360,6 @@ fn a_legacy_sweep_name_is_the_schema_44_name_with_the_class_chain_prefix() {
 
 #[test]
 fn a_cap_holds_the_section_only_in_the_plane_of_the_section() {
-    // A half disc of radius 2 in the plane y = 0: the diameter along x and the
-    // arc about the origin.
     let y = cadmpeg_ir::math::Vector3::new(0.0, 1.0, 0.0);
     let half_disc = vec![
         (1, model_line([-2.0, 0.0, 0.0], [2.0, 0.0, 0.0])),
@@ -1486,7 +1377,6 @@ fn a_cap_holds_the_section_only_in_the_plane_of_the_section() {
     let check = |cap: serde_json::Value| {
         let faces = [
             ((0, 0, 4), cap),
-            // The diameter swept along y spans the plane z = 0.
             ((1, 9, 20), plane_json([0.0; 3], [0.0, 0.0, 1.0], x)),
         ];
         sweep_partition(
@@ -1499,13 +1389,8 @@ fn a_cap_holds_the_section_only_in_the_plane_of_the_section() {
         )
         .is_some()
     };
-    // The plane of the section holds it.
     assert!(check(plane_json([0.0; 3], [0.0, 1.0, 0.0], x)));
-    // The plane z = 0 is perpendicular to the section. It holds both ends of
-    // the diameter and the center of the arc, and not the arc.
     assert!(!check(plane_json([0.0; 3], [0.0, 0.0, 1.0], x)));
-    // A plane through the section line that is turned about it holds the
-    // diameter only.
     assert!(!check(plane_json(
         [0.0; 3],
         [0.0, 0.6, 0.8],
@@ -1521,7 +1406,6 @@ fn a_cap_holds_every_edge_of_a_section_curve_cut_by_other_curves() {
     let cap = plane_json([0.0; 3], [0.0, 1.0, 0.0], x);
     let check = |section: &[(i64, SweepCurve)]| {
         let faces = [((0, 0, 4), cap.clone())];
-        // The one cap and one side face of a cut.
         let mut faces = faces.to_vec();
         faces.push(((1, 9, 20), plane_json([0.0; 3], [0.0, 0.0, 1.0], x)));
         sweep_partition(
@@ -1534,11 +1418,9 @@ fn a_cap_holds_every_edge_of_a_section_curve_cut_by_other_curves() {
         )
         .is_some()
     };
-    // Both edges of the one curve 1 lie in the plane of the cap.
     let first = model_line([0.0, 0.0, 0.0], [1.0, 0.0, 0.0]);
     let second = model_line([1.0, 0.0, 0.0], [2.0, 0.0, 0.0]);
     assert!(check(&[(1, first), (1, second)]));
-    // The second edge leaves the plane of the cap.
     let off = model_line([1.0, 0.0, 0.0], [2.0, 1.0, 0.0]);
     assert!(!check(&[(1, first), (1, off)]));
 }
@@ -1546,8 +1428,6 @@ fn a_cap_holds_every_edge_of_a_section_curve_cut_by_other_curves() {
 #[test]
 fn a_line_that_skews_the_arc_axis_does_not_span_a_cone() {
     let z = cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0);
-    // The segment from (2, 0, 0) to (3, 0, 1) turned about the z axis spans the
-    // cone of half angle 45 degrees that holds radius 2 at the origin.
     let cone = json!({"kind":"cone","origin":{"x":0.0,"y":0.0,"z":0.0},"axis":{"x":0.0,"y":0.0,"z":1.0},"ref_direction":{"x":1.0,"y":0.0,"z":0.0},"radius":2.0,"ratio":1.0,"half_angle":std::f64::consts::FRAC_PI_4});
     let check = |line: SweepCurve| {
         sweep_partition(
@@ -1561,11 +1441,7 @@ fn a_line_that_skews_the_arc_axis_does_not_span_a_cone() {
         .is_some()
     };
     assert!(check(model_line([2.0, 0.0, 0.0], [3.0, 0.0, 1.0])));
-    // The ends (2, 0, 0) and (1.8, 2.4, 1) both lie on the cone, but the line
-    // between them misses the axis.
     assert!(!check(model_line([2.0, 0.0, 0.0], [1.8, 2.4, 1.0])));
-    // The ends (2, 0, 0) and (-3, 0, 1) lie on opposite generators in the one
-    // axial plane y = 0, but the line between them misses the apex (0, 0, -2).
     assert!(!check(model_line([2.0, 0.0, 0.0], [-3.0, 0.0, 1.0])));
     let _ = z;
 }
@@ -1577,8 +1453,6 @@ fn a_malformed_legacy_name_leaves_its_face_unowned_unless_it_names_the_sweep() {
     let check = partition_of;
     assert!(check(&legacy, BodyBoolean::NewBody).is_some());
     let integer = |value: i64| Some(AttributeValue::Integer(value));
-    // A record of another face that is too short or has no integer source
-    // name stays unowned and the sweep stays proved.
     let mut other = legacy.clone();
     let mut stray = other.model.attributes[0].clone();
     stray.id = cadmpeg_core::serde_erase::json::from_value(json!("test:model:attribute#stray"))
@@ -1590,13 +1464,11 @@ fn a_malformed_legacy_name_leaves_its_face_unowned_unless_it_names_the_sweep() {
     other.model.attributes.push(stray.clone());
     for malformed in [
         vec![integer(0), integer(0)],
-        // The count is below one.
         {
             let mut values = stray.values.clone();
             values[6] = integer(0);
             values
         },
-        // The count runs past the integers.
         {
             let mut values = stray.values.clone();
             values.truncate(8);
@@ -1604,7 +1476,6 @@ fn a_malformed_legacy_name_leaves_its_face_unowned_unless_it_names_the_sweep() {
             values[7] = integer(99);
             values
         },
-        // A source name that is not an integer.
         {
             let mut values = stray.values.clone();
             values[7] = None;
@@ -1618,8 +1489,6 @@ fn a_malformed_legacy_name_leaves_its_face_unowned_unless_it_names_the_sweep() {
             "unrelated malformed record"
         );
     }
-    // A tail of more or fewer than ten integers, or with a nonzero value after
-    // the role, is not the sweep tail: the record refuses the sweep.
     for edit in [
         |values: &mut Vec<Option<AttributeValue>>| values.push(Some(AttributeValue::Integer(0))),
         |values: &mut Vec<Option<AttributeValue>>| {
@@ -1634,8 +1503,6 @@ fn a_malformed_legacy_name_leaves_its_face_unowned_unless_it_names_the_sweep() {
         edit(&mut model.model.attributes[0].values);
         assert!(check(&model, BodyBoolean::Cut).is_none());
     }
-    // A record whose first source name is the sweep but that lacks the owned
-    // form refuses the sweep.
     let mut truncated = legacy.clone();
     truncated.model.attributes[0].values.truncate(8);
     truncated.model.attributes[0].values[6] = integer(2);
@@ -1644,9 +1511,6 @@ fn a_malformed_legacy_name_leaves_its_face_unowned_unless_it_names_the_sweep() {
 
 #[test]
 fn a_path_with_both_ends_in_the_section_plane_proves_from_either_end() {
-    // The rectangle swept 10 along +y from (3, 0, 2.5), a half turn of radius 4
-    // about the axis through (-1, 10) along z as two quarter turns, and 10
-    // back along -y: both ends lie in the plane y = 0.
     let path = vec![
         path_line(12, pt(3.0, 0.0, 2.5), pt(3.0, 10.0, 2.5)),
         path_arc(15, pt(-1.0, 10.0, 2.5), pt(3.0, 10.0, 2.5), true),
@@ -1686,13 +1550,10 @@ fn a_path_with_both_ends_in_the_section_plane_proves_from_either_end() {
         .collect();
     assert!(check(&faces(4.0), &path));
     assert!(check(&faces(4.0), &backward));
-    // The side at x = 4 is not at x = 3 from either end.
     assert!(!check(&faces(3.0), &path));
     assert!(!check(&faces(3.0), &backward));
 }
 
-/// History states of a joined loft: the state after it and the state before
-/// it, each with its own outcome.
 pub(super) struct PairStates {
     pub(super) after: (CadIr, fn(&CadIr) -> StateModel),
     pub(super) before: (CadIr, fn(&CadIr) -> StateModel),
@@ -1721,8 +1582,6 @@ fn join_proof(states: Option<&dyn ResultStates>) -> Result<(), Unproved> {
     loft_join_proof(&ctx, states, 17, [19, 23], legacy_curves, no_points)
 }
 
-/// The complete legacy loft with its foreign face removed: the result body
-/// holds the faces of the loft only.
 fn unmerged() -> CadIr {
     let mut model = legacy_model();
     model.geometry.faces.pop();
@@ -1754,8 +1613,6 @@ fn a_result_body_of_the_loft_faces_alone_is_not_a_join() {
 
 #[test]
 fn a_joined_loft_admits_a_state_after_it_with_one_cap_merged_away() {
-    // `consumed_cap` names the cap of the last section and both curves. The
-    // join merges the other cap into the joined body.
     let states = PairStates {
         after: (consumed_cap(), held),
         before: (model(), held),
@@ -1773,26 +1630,22 @@ fn a_joined_loft_requires_the_named_result_in_the_state_after_it() {
         let ctx = cadmpeg_core::decode::test_support::service_decode_context();
         loft_join_proof(&ctx, Some(&states), 17, [19, 23], curves, no_points)
     };
-    // No named cap face.
     let mut capless = legacy_cap(0, 99, [0, 19, 260]);
     capless.model.attributes[1] = legacy_cap(1, 99, [0, 23, 260]).model.attributes[1].clone();
     assert!(matches!(
         joined(capless, legacy_curves),
         Err(Unproved::Result)
     ));
-    // A named curve that the section boundary does not hold.
     assert!(matches!(
         joined(legacy_model(), |section| [vec![9], vec![3]][section]
             .clone()),
         Err(Unproved::Result)
     ));
-    // Two curves of one section without a side face.
     assert!(matches!(
         joined(legacy_model(), |section| [vec![8, 9, 10], vec![3]][section]
             .clone()),
         Err(Unproved::Result)
     ));
-    // Another generator names no face.
     let states = PairStates {
         after: (legacy_model(), held),
         before: (model(), held),
@@ -1804,7 +1657,6 @@ fn a_joined_loft_requires_the_named_result_in_the_state_after_it() {
     ));
 }
 
-/// A state model read for a test history state.
 type StateRead = fn(&CadIr) -> StateModel;
 
 #[test]
@@ -1849,8 +1701,6 @@ fn a_joined_loft_requires_a_solid_with_enough_faces_in_the_state_before_it() {
     ));
 }
 
-/// `legacy_model` with the attribute of the cap face `index` replaced by the
-/// generator `generator` and the tail `tail`.
 fn legacy_cap(index: usize, generator: i64, tail: [i64; 3]) -> CadIr {
     let mut model = legacy_model();
     let values = &mut model.model.attributes[index].values;
@@ -1868,28 +1718,22 @@ fn a_joined_legacy_loft_admits_split_caps_and_one_unnamed_curve_per_section() {
     let strict = |model: &CadIr, curves: fn(usize) -> Vec<i64>| {
         legacy_loft(model, 17, [19, 23], curves).is_some()
     };
-    // Two named faces of one section and none of the other.
     let split = legacy_cap(1, 17, [0, 19, 260]);
     assert!(joined(&split, legacy_curves));
     assert!(!strict(&split, legacy_curves));
-    // One cap face, one curve of each section without a side face.
     let one_cap = legacy_cap(1, 99, [0, 23, 260]);
     let extra = |section: usize| [vec![8, 9], vec![3, 4]][section].clone();
     assert!(joined(&one_cap, extra));
     assert!(!strict(&one_cap, extra));
     assert!(!strict(&legacy_model(), extra));
-    // Two unnamed curves of a section exceed the merged end.
     assert!(!joined(&one_cap, |section| [vec![8, 9, 10], vec![3]]
         [section]
         .clone()));
-    // A cap of another section or no cap at all is not a loft cap.
     assert!(!joined(&legacy_cap(1, 17, [0, 31, 260]), legacy_curves));
     let mut capless = legacy_cap(0, 99, [0, 19, 260]);
     capless.model.attributes[1] = legacy_cap(1, 99, [0, 23, 260]).model.attributes[1].clone();
     assert!(!joined(&capless, legacy_curves));
-    // A named curve outside the section boundary is a face of another loft.
     assert!(!joined(&one_cap, |section| [vec![9], vec![3]][section].clone()));
-    // A joined loft of another generator is not this loft.
     assert!(legacy_loft_in(
         (&split).into(),
         99,
@@ -1910,7 +1754,6 @@ fn a_joined_loft_with_split_caps_is_proved_by_the_preceding_state() {
     assert!(join_proof(Some(&states)).is_ok());
 }
 
-/// `model()` with its last face moved into a second solid body.
 fn two_bodies() -> CadIr {
     let mut model = model();
     let mut geometry = json::to_value(&model.geometry).expect("topology");
@@ -1942,7 +1785,6 @@ fn two_bodies() -> CadIr {
     model
 }
 
-/// `legacy_model` with two more faces that the loft does not name.
 fn three_foreign_faces() -> CadIr {
     let mut model = legacy_model();
     for id in ["f4", "f5"] {
@@ -1962,8 +1804,6 @@ fn a_joined_loft_needs_one_solid_before_it_with_the_foreign_faces() {
         }))
     };
     assert!(proof(model()).is_ok());
-    // Two solid bodies of two and one faces hold three faces together, and
-    // neither holds the three foreign faces.
     assert!(matches!(proof(two_bodies()), Err(Unproved::NotJoined)));
 }
 

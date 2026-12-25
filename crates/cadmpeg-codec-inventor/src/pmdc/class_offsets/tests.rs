@@ -12,8 +12,6 @@ fn strip(payload: &[u8], ranges: &[(usize, usize)]) -> Vec<u8> {
         .collect()
 }
 
-/// Asserts that the words of `marked` that the layout of `class` and `version`
-/// names leave `plain` when removed.
 #[track_caller]
 fn assert_strips_to(class: [u8; 16], version: u8, marked: &[u8], plain: &[u8]) {
     let ranges = retained_ranges(class, version, marked).expect("layout");
@@ -57,7 +55,6 @@ fn the_layout_table_identifiers_round_trip() {
         assert_eq!(id.len(), 32);
         assert!(id.bytes().all(|digit| digit.is_ascii_hexdigit()));
     }
-    // One row at most for each type and segment major version.
     let mut pairs = rows
         .iter()
         .flat_map(|(id, versions)| versions.iter().map(move |version| (id.clone(), *version)))
@@ -106,8 +103,6 @@ fn other_versions_and_unlisted_types_keep_the_stored_bytes() {
 
 #[test]
 fn a_feature_record_drops_the_word_before_its_final_value() {
-    // Version-15 feature body: state, outline value, a two-reference type-2
-    // list, and the final u32.
     let mut body = Vec::new();
     push_fields(
         &mut body,
@@ -136,8 +131,6 @@ fn a_feature_record_drops_the_word_before_its_final_value() {
     assert_strips_to(type_id(FEATURE), 10, &marked, &plain);
 }
 
-/// Inserts a class-offset word at each of `positions`, given in the marked
-/// record, into `plain`.
 fn mark(plain: &[u8], positions: &[usize]) -> Vec<u8> {
     let mut marked = Vec::new();
     let mut source = plain.iter().copied();
@@ -162,7 +155,6 @@ fn a_parameter_record_drops_the_word_after_its_name() {
         &mut plain,
         "u32:0x80000007 u32:0x80000008 f64:1.25 f64:1.25 u16:0 i16:-1",
     );
-    // The name ends 32 bytes before the end of the marked record.
     let after_name = 22 + 4 + 6 + 20;
     let marked = mark(&plain, &[6, 18, 30, 34, 38, after_name]);
     assert_eq!(marked.len() - after_name, 32);
@@ -265,7 +257,6 @@ fn a_planar_sketch_drops_the_word_before_its_transform() {
 
 #[test]
 fn a_line_drops_the_word_before_its_carrier() {
-    // Planar-entity prefix and a two-member type-2 endpoint list.
     let mut plain = enumeration_v15()[..22].to_vec();
     push_fields(&mut plain, "u32:0 u32:0x80000016 u16:2 u16:0x3000");
     for value in [2_u32, 2, 0, 0x8000_001f, 0x8000_0020] {
@@ -304,9 +295,6 @@ fn a_profile_selection_drops_the_word_before_its_value() {
 
 #[test]
 fn the_model_root_words_differ_between_versions_10_and_13() {
-    // A segment-major-10 model root without its words: header, identifier,
-    // empty name, empty member list, 11 values, four identifiers, five values,
-    // segment name, scale, and terminal value.
     let mut plain = Vec::new();
     push_fields(
         &mut plain,
@@ -356,16 +344,12 @@ fn a_segment_major_10_sketch_without_its_words_stores_a_u16_count_value() {
         assert_eq!(sketch.transform.index(), 0x15);
         assert_eq!(sketch.direction.index(), 0x17);
         assert!(sketch.auxiliary.is_none());
-        // The version-13 layout reads a u32 count value and does not find the
-        // entity-array marker.
         assert!(crate::sketch::parse_sketch(view, 13).is_err());
     });
 }
 
 #[test]
 fn constraint_records_drop_their_words_and_keep_the_version_15_length() {
-    // Header, `state`, group reference, parameter reference, and two
-    // operand references of a coincident constraint.
     let mut plain = enumeration_v15()[..22].to_vec();
     for value in [u32::MAX, 0x8000_0005, 0, 0x8000_0007, 0x8000_0008] {
         plain.extend_from_slice(&value.to_le_bytes());
@@ -380,8 +364,6 @@ fn constraint_records_drop_their_words_and_keep_the_version_15_length() {
             &plain,
         );
     }
-    // A distance dimension adds a value, two references, and six f64 values;
-    // one more word follows the second f64 value.
     let mut distance = plain[..34].to_vec();
     for value in [1_u32, 0x8000_0007, 0x8000_0008] {
         distance.extend_from_slice(&value.to_le_bytes());
@@ -397,7 +379,6 @@ fn constraint_records_drop_their_words_and_keep_the_version_15_length() {
         &marked,
         &distance,
     );
-    // A fix constraint has a layout in segment major version 10 only.
     let mut fix = plain[..34].to_vec();
     fix.extend_from_slice(&0x8000_0007_u32.to_le_bytes());
     let marked = mark(&fix, &[6, 18, 30, 38, 46, 50]);
@@ -411,7 +392,6 @@ fn a_record_issue_of_a_class_offset_version_is_removed_and_counted() {
     use crate::rse::{RecordFrameState, RegistryJoin, SegmentBulkState, SegmentKind};
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, View};
 
-    // A profile selection with four bytes after its value byte.
     let payload = [0_u8; 31];
     for (version, removed) in [(13, 1), (16, 0)] {
         let bytes = crate::test_support::test_fixtures::primary_envelope_fixture();
@@ -447,7 +427,6 @@ fn a_record_issue_of_a_class_offset_version_is_removed_and_counted() {
 
 #[test]
 fn segment_major_10_dimensionless_and_unitless_base_units_drop_their_words() {
-    // Base unit: header value, header id, magnitude, and factor.
     let mut plain = Vec::new();
     push_fields(&mut plain, "u32:0 u16:0x0123 f64:1.0 f64:1.0");
     let dimensionless = type_id("23009d5fd2118e09c0005a9a2378d04f");
@@ -476,7 +455,6 @@ fn a_segment_major_10_split_boolean_drops_the_words_around_its_value() {
 
 #[test]
 fn a_fillet_edge_set_and_a_feature_dimension_drop_their_words_in_both_versions() {
-    // Segment major version 10 stores three references, version 13 four.
     for (version, count) in [(10, 3), (13, 4)] {
         let mut plain = enumeration_v15()[..22].to_vec();
         for reference in 0..count {
@@ -490,8 +468,6 @@ fn a_fillet_edge_set_and_a_feature_dimension_drop_their_words_in_both_versions()
             &plain,
         );
     }
-    // Feature dimension: header value, header id, an empty type-2 list, the
-    // annotation bytes, and the parameter reference.
     let mut plain = Vec::new();
     push_fields(
         &mut plain,
@@ -511,9 +487,6 @@ fn a_fillet_edge_set_and_a_feature_dimension_drop_their_words_in_both_versions()
 #[test]
 fn a_segment_major_12_model_root_drops_its_own_trailing_words() {
     const MODEL_ROOT: &str = "164d8790d011f8d10008cabc0663dc09";
-    // A plain record of 200 bytes takes six words, so the marked record is
-    // 224 bytes and the trailing words sit 170, 162, 142, and 54 bytes
-    // before its end.
     let plain = vec![0xAA_u8; 200];
     let marked_len = plain.len() + 6 * 4;
     let mut positions = vec![6, 18];
@@ -524,8 +497,6 @@ fn a_segment_major_12_model_root_drops_its_own_trailing_words() {
     let marked = mark(&plain, &positions);
     assert_eq!(marked.len(), marked_len);
     assert_strips_to(type_id(MODEL_ROOT), 12, &marked, &plain);
-    // The version-10 and version-13 distances select other positions, whose
-    // bytes are not words.
     assert!(retained_ranges(type_id(MODEL_ROOT), 10, &marked).is_none());
     assert!(retained_ranges(type_id(MODEL_ROOT), 13, &marked).is_none());
 }

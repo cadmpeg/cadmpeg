@@ -203,7 +203,6 @@ fn face_topology(suffixes: &[u64]) -> TopologyIdentityIndex {
     topology
 }
 
-/// The targets that `annotation` selects over an index of `features`.
 fn select_targets(
     features: &[(String, Entity)],
     annotation: &Entity,
@@ -217,7 +216,6 @@ fn select_targets(
     )
 }
 
-/// A root that lists each feature under its own short class.
 fn feature_root(features: &[(String, Entity)]) -> Entity {
     let mut root = Entity {
         class: ROOT_CLASS.into(),
@@ -232,7 +230,6 @@ fn feature_root(features: &[(String, Entity)]) -> Entity {
     root
 }
 
-/// Adds `position` to `root` as the annotation `id` with a stated tolerance.
 fn push_position(root: &mut Entity, id: &str, mut position: Entity) {
     position.doubles.insert("Tolerance".into(), 0.1);
     root.annotations
@@ -253,8 +250,6 @@ fn root_feature_index(root: &Entity, work_limit: usize) -> FeatureIndex<'_> {
     )
 }
 
-/// The one position annotation, which keeps the shape aspect of `aspect` as its
-/// unresolved target.
 #[track_caller]
 fn assert_retained_position<'a>(
     projection: &'a crate::swift::AnnotationProjection,
@@ -275,8 +270,6 @@ fn assert_retained_position<'a>(
     annotation
 }
 
-/// The selection and the projection of `position` over `features` both keep the
-/// shape aspect of `aspect` and report it unresolved.
 #[track_caller]
 fn assert_position_kept_unresolved(
     features: &[(String, Entity)],
@@ -303,9 +296,6 @@ fn assert_position_kept_unresolved(
         .any(|loss| { loss.code.local_code() == "pmi.swift-position-target-unresolved" }));
 }
 
-/// The projection of the annotations of `root` under a feature index that
-/// stops after `work_limit` units keeps the position of the compound hole and
-/// records the cap.
 #[track_caller]
 fn assert_position_retained_at_cap(root: &Entity, work_limit: usize) {
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();

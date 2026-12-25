@@ -22,7 +22,6 @@ use cadmpeg_ir::units::reference::ReferenceRule;
 
 use super::super::{selections, swept, Projected};
 
-/// The plane of a mirror: its value, coincident with the plane record.
 fn mirror(plane: &MirrorPlane) -> Projected<PatternLayout> {
     let record = selections::named(&plane.record, None)?;
     Ok(PatternLayout::Mirror(MirrorLayout {
@@ -208,8 +207,6 @@ pub(in crate::design_v11::operations) fn from_record(
     })
 }
 
-/// Bodies mirrored across a plane. The record does not say whether the source
-/// stays, so the pattern states no join.
 pub(in crate::design_v11::operations) fn mirrored_bodies(
     source: &BodyOperand,
     plane: &MirrorPlane,

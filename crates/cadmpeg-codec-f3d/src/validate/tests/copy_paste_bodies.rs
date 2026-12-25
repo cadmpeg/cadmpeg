@@ -38,7 +38,6 @@ fn member(entity_suffix: u32) -> DesignBodyMember {
     .unwrap()
 }
 
-/// A scope that copies the bodies with suffixes 11 and 13 to 12 and 14.
 fn native() -> crate::native::F3dNative {
     let operation: DesignCopyPasteBodiesOperation = json::from_value(cadmpeg_core::json!({
         "body_group_record_index": 501, "body_group_class_tag": "264", "body_group_byte_offset": 100,
@@ -100,23 +99,18 @@ fn invalid(native: &crate::native::F3dNative) -> bool {
 #[test]
 fn source_body_is_a_bodies_root_member_or_a_bound_body() {
     let mut native = native();
-    // No source body is bound or listed.
     assert!(invalid(&native));
-    // Listed sources need no binding of their own.
     native.design_body_members.extend([member(11), member(13)]);
     assert!(!invalid(&native));
-    // A bound source also qualifies.
     let mut bound = native.clone();
     bound.design_body_members.clear();
     bound
         .design_body_bindings
         .extend([binding(11, 2), binding(13, 3)]);
     assert!(!invalid(&bound));
-    // One unlisted source is refused.
     let mut partial = native.clone();
     partial.design_body_members.pop();
     assert!(invalid(&partial));
-    // A listed copied body without a binding is refused.
     let mut unbound_copy = native.clone();
     unbound_copy.design_body_bindings.pop();
     assert!(invalid(&unbound_copy));
@@ -146,13 +140,10 @@ fn copied_body_is_a_bodies_root_member_or_a_bound_body() {
     let mut native = native();
     native.design_body_members.extend([member(11), member(13)]);
     native.design_body_bindings.clear();
-    // Neither copied body is bound or listed.
     assert!(invalid(&native));
-    // Listed copies need no binding of their own.
     let mut listed = native.clone();
     listed.design_body_members.extend([member(12), member(14)]);
     assert!(!invalid(&listed));
-    // One listed copy and one copy that is neither bound nor listed.
     native.design_body_members.push(member(12));
     assert!(invalid(&native));
 }

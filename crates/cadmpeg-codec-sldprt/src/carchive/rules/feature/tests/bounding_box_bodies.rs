@@ -93,7 +93,6 @@ fn a_second_box_form_holds_four_f64_a_flag_and_zero_bytes() {
     });
 }
 
-/// A body selector of `ids`, a u32 word and eight zero bytes, then `next`.
 fn selector_then(ids: &[u32], next: &[u8]) -> Vec<u8> {
     let mut bytes = u32::try_from(ids.len()).unwrap().to_le_bytes().to_vec();
     for id in ids {
@@ -135,12 +134,9 @@ fn a_body_of_a_box_list_can_be_followed_by_its_selector() {
     let ids = list([27, 109, 53, 1]);
     assert_eq!(selector_len(&selector_then(&[0x67], &ids), true), Some(20));
     assert_eq!(selector_len(&selector_then(&[0x67], &ids), false), None);
-    // The list's identifiers without a selector, whose words could read as a selector's.
     assert_eq!(selector_len(&list([27, 0, 0, 1]), true), None);
     let short = [&1_u32.to_le_bytes()[..], &0x0075_8236_u32.to_le_bytes()].concat();
     assert_eq!(selector_len(&selector_then(&[0x67], &short), true), None);
-    // Before the next body, the selector's last two words can hold any value; before the list's
-    // identifiers they are zero.
     let mut bytes = selector_then(&[0x67], &body);
     bytes[12] = 1;
     assert_eq!(selector_len(&bytes, false), Some(20));
@@ -164,8 +160,6 @@ fn a_box_body_selector_keeps_its_identifiers_and_word() {
     });
 }
 
-/// A `moBBoxCenterData_c` body in its short form: u32 `1`, four f64, eight zero bytes, u16 `0` and
-/// u32 `1`, `reference`, u16 `0`, two u16 `1` and the next chooser.
 fn box_with_reference(reference: &[u8]) -> Vec<u8> {
     let mut bytes = 1_u32.to_le_bytes().to_vec();
     for value in [0.0_f64, 0.01, 0.001, 0.02] {

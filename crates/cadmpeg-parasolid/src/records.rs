@@ -23,7 +23,6 @@ pub mod node_type;
 pub use deltas::DeltasRecords;
 pub use primary::{EdgeFrame, PrimaryRead, PrimaryRecords};
 
-/// A base schema that embedded edit programs refer to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum BaseVersion {
     /// Base schema 11000, the base of the embedded carrier form.
@@ -34,7 +33,6 @@ pub(crate) enum BaseVersion {
     V13006,
 }
 
-/// The base schema a schema token names.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SchemaBase {
     /// A base schema with established field lists.
@@ -47,9 +45,6 @@ pub(crate) enum SchemaBase {
 }
 
 impl SchemaBase {
-    /// Reads the last underscore-separated component of `token` as a base schema.
-    ///
-    /// A decimal component names a base; any other text names none.
     #[must_use]
     pub(crate) fn parse(token: &str) -> Option<Self> {
         let component = token.rsplit('_').next()?;
@@ -66,7 +61,6 @@ impl SchemaBase {
         })
     }
 
-    /// The numeric base schema the token names.
     #[must_use]
     pub(crate) const fn number(self) -> u32 {
         match self {
@@ -96,11 +90,6 @@ pub enum AssumedFieldLists {
 }
 
 impl AssumedFieldLists {
-    /// The established set that frames a direct `schema`: base 11004 for a
-    /// schema below base 13006, the schema-16100 set for schema 16100, the
-    /// schema-26105 and schema-30000 sets for those schemas, and the
-    /// schema-30100 lists for a schema from 30100 to 32001, whose declarations
-    /// agree with them.
     #[must_use]
     pub(crate) const fn for_schema(schema: u32) -> Option<Self> {
         match schema {
@@ -113,7 +102,6 @@ impl AssumedFieldLists {
         }
     }
 
-    /// The base that semantic readers compare effective field lists with.
     pub(crate) const fn base(self) -> BaseVersion {
         match self {
             Self::V11004 => BaseVersion::V11004,
@@ -146,14 +134,10 @@ pub struct AssumedSchema {
     pub lists: AssumedFieldLists,
 }
 
-/// One schema token's numeric base without established field lists.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct UnestablishedBase {
-    /// Decimal base schema number from the token's last component.
     pub(crate) base: u32,
-    /// Byte offset of the first body byte.
     pub(crate) offset: usize,
-    /// Whether the token is the four-component embedded form.
     pub(crate) embedded: bool,
 }
 
@@ -420,7 +404,6 @@ fn read_definition(
     Ok(read_edit_program(view, version, kind, count)?.map(|program| program.plan))
 }
 
-/// One first-use schema declaration and the base fields its program consumed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct EditProgram {
     plan: SchemaPlan,
@@ -429,24 +412,12 @@ pub(crate) struct EditProgram {
 }
 
 impl EditProgram {
-    /// The effective field list the declaration establishes.
     #[must_use]
     pub(crate) const fn plan(&self) -> &SchemaPlan {
         &self.plan
     }
 }
 
-/// Read the first-use schema declaration of node type `kind` after its
-/// effective-field `count` byte.
-///
-/// A count of `ff` declares the base field list. Another count starts an
-/// edit program over the base list, or a complete declaration for a type
-/// absent from the base schema. The view ends after the declaration.
-///
-/// # Errors
-///
-/// Returns [`CodecError::Malformed`] when a field name fails the shared
-/// printable-name check after it was read.
 pub(crate) fn read_edit_program(
     view: &mut View<'_>,
     version: BaseVersion,
@@ -534,8 +505,6 @@ pub(crate) fn read_edit_program(
     }))
 }
 
-/// The base field list of `kind` as an effective plan, when the base schema
-/// declares the type.
 pub(crate) fn base_plan(version: BaseVersion, kind: u16) -> Result<Option<SchemaPlan>, CodecError> {
     base::fields(version, kind)
         .map(|fields| own_definition(kind, fields))

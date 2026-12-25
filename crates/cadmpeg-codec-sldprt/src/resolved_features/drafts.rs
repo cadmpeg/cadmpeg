@@ -32,8 +32,6 @@ const MAX_PATH_CELLS: usize = 65;
 
 #[derive(Clone, Debug)]
 pub(crate) struct DraftOperands {
-    /// The neutral plane or the parting element, when that record parses.
-    /// A pull-normal alignment stores the direction and leaves this absent.
     pub(crate) anchor: Option<DraftAnchor>,
     pub(crate) faces: Vec<Vec<FeatureInputComponentPathEntry>>,
     pub(crate) pull_direction: UnitVector3,
@@ -180,7 +178,6 @@ fn sentinel_normal_at(
     UnitVector3::new(vector).map(without_rounding)
 }
 
-/// The window is one handle word before a declared neutral frame.
 fn declared_neutral_frame_shifted_by_one_handle_word(
     payload: &[u8],
     window: usize,
@@ -239,8 +236,6 @@ fn addressed_neutral_operands(
         let Some(_) = draft_plane_reference_marker(&prefix, 0, prefix.len()) else {
             continue;
         };
-        // A wrapper whose path does not parse would shift the roles of the
-        // wrappers after it, so the read stops.
         let path = component_vector_path_at(payload, offset + face_ref::COMPONENT_MARKER)?;
         let expected_role = if records.is_empty() { 2 } else { 3 };
         if prefix[draft_plane::PATH_KIND + 1] != expected_role {
@@ -695,8 +690,6 @@ fn unique_draft_direction(payload: &[u8], start: usize, end: usize) -> Option<Un
     Some(direction)
 }
 
-/// The operands of each draft, by its history record, where every lane that
-/// holds them agrees.
 pub(crate) fn draft_operands_of(
     histories: &[crate::records::FeatureHistory],
     lanes: &[FeatureInputLane],
@@ -1030,8 +1023,6 @@ mod tests {
         );
         assert!(operands.roles_assumed);
 
-        // A drafted-face wrapper whose path does not parse stops the read
-        // rather than giving its role slot to the next wrapper.
         let with_faces = |second: Vec<u8>| {
             let mut payload = addressed_reference(3);
             payload.extend_from_slice(&frame[..24]);

@@ -43,9 +43,6 @@ fn versioned_axis_tail_requires_complete_boundary() {
     }
 }
 
-/// A version-3400 record: a handle pair, a zero u32, a point on the z-axis
-/// side and the unit direction `+z`, then zero bytes and a class marker. Its
-/// bytes also form a line block after a 12-byte gap.
 fn version_3400_record() -> Vec<u8> {
     let mut payload = Vec::new();
     for _ in 0..2 {

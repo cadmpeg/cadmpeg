@@ -10,18 +10,14 @@ use cadmpeg_test_support::bytes::push_fields;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-/// The value of the synthetic parameter object.
 pub(crate) const PARAMETER_VALUE: f64 = 0.025;
 
-/// The map count the synthetic `Config-0` stream ends at.
 const CONFIGURATION_MAP_COUNT: u32 = 9;
 
-/// A class declaration of schema 1: `ff ff`, schema, name length and name.
 pub(crate) fn declaration(name: &str) -> Vec<u8> {
     declaration_with(name, 1, &[])
 }
 
-/// A class declaration of `schema` followed by `body`.
 pub(crate) fn declaration_with(name: &str, schema: u16, body: &[u8]) -> Vec<u8> {
     let mut bytes = Vec::new();
     super::put_class_declaration(&mut bytes, schema, name);
@@ -29,7 +25,6 @@ pub(crate) fn declaration_with(name: &str, schema: u16, body: &[u8]) -> Vec<u8> 
     bytes
 }
 
-/// Writes the declaration of `name` over `bytes` at `offset`.
 pub(crate) fn declare_at(bytes: &mut [u8], offset: usize, name: &str) {
     let declaration = declaration(name);
     bytes[offset..offset + declaration.len()].copy_from_slice(&declaration);
@@ -55,8 +50,6 @@ fn tag(index: u16) -> [u8; 2] {
     (0x8000 | index).to_le_bytes()
 }
 
-/// The name object and named-object header of a parameter object, through the
-/// u16 `0` that precedes its value.
 pub(crate) fn parameter_prefix() -> Vec<u8> {
     let mut body = vec![0x04, 0x80, 0xff, 0xfe, 0xff, 0x01, b'A', 0x00];
     push_fields(&mut body, "00*4 00 00 00 40 ff*4 00*4 ff fe ff 00 00 00");
@@ -72,7 +65,6 @@ pub(crate) fn parameter_trailer() -> [u8; 35] {
     trailer
 }
 
-/// A real parameter object body: the prefix, the f64 value, the trailer.
 pub(crate) fn real_parameter_body(value: [u8; 8]) -> Vec<u8> {
     let mut body = parameter_prefix();
     body.extend_from_slice(&value);
@@ -80,7 +72,6 @@ pub(crate) fn real_parameter_body(value: [u8; 8]) -> Vec<u8> {
     body
 }
 
-/// An integer parameter object body: the prefix, the u32 value, the trailer.
 pub(crate) fn integer_parameter_body(value: u32) -> Vec<u8> {
     let mut body = parameter_prefix();
     body.extend_from_slice(&value.to_le_bytes());
@@ -127,10 +118,6 @@ fn parameter_tail(id: u32, toleranced: bool) -> Vec<u8> {
     tail
 }
 
-/// A `Config-0-ResolvedFeatures` payload for [`config_object_stream`]: a
-/// `moIntegerParameter_c`, declared in place, whose identifier is `integer`,
-/// and a `moLengthParameter_c` with a tolerance, whose identifier is
-/// `toleranced`.
 pub(crate) fn toleranced_and_integer_parameters_stream(integer: u32, toleranced: u32) -> Vec<u8> {
     let mut stream = CONFIGURATION_MAP_COUNT.to_le_bytes().to_vec();
     stream.extend_from_slice(&[0, 0]);
@@ -145,8 +132,6 @@ pub(crate) fn toleranced_and_integer_parameters_stream(integer: u32, toleranced:
     stream
 }
 
-/// `moPart_c` and `moNodeName_c` declared, then one more name object whose
-/// tag names `name_index`.
 pub(crate) fn part_named_at(name_index: u16) -> Vec<u8> {
     let mut stream = declaration("moPart_c");
     stream.extend_from_slice(&[0, 0]);
@@ -157,17 +142,11 @@ pub(crate) fn part_named_at(name_index: u16) -> Vec<u8> {
     stream
 }
 
-/// `Contents/Config-0`: `moPart_c` and `moNodeName_c` take indices 2 and 4,
-/// one name object takes 6, and `moLengthParameter_c` takes 7, so the map ends
-/// at 9.
 pub(crate) fn config_object_stream() -> Vec<u8> {
     config_object_stream_declaring("moLengthParameter_c")
 }
 
-/// [`config_object_stream`] with `class` in place of `moLengthParameter_c`
-/// at index 7.
 pub(crate) fn config_object_stream_declaring(class: &str) -> Vec<u8> {
-    // The walk reads the `swVersion` fallback from offset 22.
     let mut stream = vec![0; 22];
     stream.extend_from_slice(&17_000_u32.to_le_bytes());
     stream.extend(part_named_at(4));
@@ -175,25 +154,16 @@ pub(crate) fn config_object_stream_declaring(class: &str) -> Vec<u8> {
     stream
 }
 
-/// [`config_object_stream_declaring`] with one further declaration, so the
-/// class-index scan of the stream ends above the map count its
-/// `ResolvedFeatures` stream states.
 pub(crate) fn config_object_stream_ending_early(class: &str) -> Vec<u8> {
     let mut stream = config_object_stream_declaring(class);
     stream.extend(declaration("moDimTolerance_c"));
     stream
 }
 
-/// A `Config-0-ResolvedFeatures` payload for [`config_object_stream_declaring`]
-/// with `moPMarkRecord_c`: the map count, a u16, and a `moBaseBody_c` named
-/// `feature` (its `moNodeName_c` header at class index 4) that holds one
-/// record in its flag-1 form naming `mark`.
 pub(crate) fn held_mark_record_stream(mark: u32, feature: &str) -> Vec<u8> {
     mark_record_stream(mark, feature, &tag(7))
 }
 
-/// [`held_mark_record_stream`] whose record the stream declares in place, so
-/// the configuration's class map names the class at no index.
 pub(crate) fn declared_held_mark_record_stream(mark: u32, feature: &str) -> Vec<u8> {
     mark_record_stream(mark, feature, &declaration("moPMarkRecord_c"))
 }
@@ -224,8 +194,6 @@ fn mark_record_stream(mark: u32, feature: &str, opening: &[u8]) -> Vec<u8> {
     stream
 }
 
-/// The `Config-0-ResolvedFeatures` payload: the map count, a u16, and one
-/// `moLengthParameter_c` object whose value is [`PARAMETER_VALUE`].
 pub(crate) fn resolved_features_stream() -> Vec<u8> {
     let mut stream = CONFIGURATION_MAP_COUNT.to_le_bytes().to_vec();
     stream.extend_from_slice(&[0, 0]);
@@ -234,8 +202,6 @@ pub(crate) fn resolved_features_stream() -> Vec<u8> {
     stream
 }
 
-/// The same payload with an unknown inline class after the parameter object,
-/// which stops the walk.
 pub(crate) fn stopped_resolved_features_stream() -> Vec<u8> {
     let mut stream = resolved_features_stream();
     stream.extend_from_slice(&[0xff, 0xff, 0, 0]);
@@ -244,8 +210,6 @@ pub(crate) fn stopped_resolved_features_stream() -> Vec<u8> {
     stream
 }
 
-/// A part whose `Config-0` stream is [`config_object_stream`] and whose
-/// `Config-0-ResolvedFeatures` stream is `resolved`.
 pub(crate) fn sldprt_with_resolved_features(resolved: &[u8]) -> Vec<u8> {
     let mut file = outer_header();
     file.extend_from_slice(&make_block(
@@ -261,9 +225,6 @@ pub(crate) fn sldprt_with_resolved_features(resolved: &[u8]) -> Vec<u8> {
     file
 }
 
-/// A part with [`config_object_stream`] and the `Config-0-ResolvedFeatures`
-/// stream `resolved`. With `version`, its envelope declares that `swVersion`;
-/// without one, the file states no `swVersion`.
 pub(crate) fn sldprt_with_version(resolved: &[u8], version: Option<u32>) -> Vec<u8> {
     let mut config = config_object_stream();
     let mut file = outer_header();
@@ -274,7 +235,6 @@ pub(crate) fn sldprt_with_version(resolved: &[u8], version: Option<u32>) -> Vec<
             format!("<swSolidWorks swVersion=\"{version}\"/>").as_bytes(),
         ));
     } else {
-        // No `swVersion` fallback in the configuration stream either.
         config[22..26].fill(0);
     }
     file.extend_from_slice(&make_block(0x20, "Contents/Config-0", &config));
@@ -286,9 +246,6 @@ pub(crate) fn sldprt_with_version(resolved: &[u8], version: Option<u32>) -> Vec<
     file
 }
 
-/// A part whose `Config-0` stream also declares a sketch and a sketch
-/// entity class, so it holds a config-objects lane beside the
-/// `Config-0-ResolvedFeatures` lane.
 pub(crate) fn sldprt_with_sketch_config_objects() -> Vec<u8> {
     let mut config = config_object_stream_declaring("sgSketch");
     config.extend(declaration("sgPointHandle"));
@@ -302,28 +259,20 @@ pub(crate) fn sldprt_with_sketch_config_objects() -> Vec<u8> {
     file
 }
 
-/// A part whose `Config-0` class map types its lane scalar's archive class.
 pub(crate) fn sldprt_with_archive_parameter() -> Vec<u8> {
     sldprt_with_resolved_features(&resolved_features_stream())
 }
 
-/// A part whose archive walk stops at an unknown inline class.
 pub(crate) fn sldprt_with_stopped_archive_walk() -> Vec<u8> {
     sldprt_with_resolved_features(&stopped_resolved_features_stream())
 }
 
-/// How a compound-file stream writes one parameter object: after a class
-/// declared in place, or after the tag of a map index.
 #[derive(Clone, Copy)]
 pub(crate) enum Written {
     Declared(&'static str),
     Tagged(u16),
 }
 
-/// A `Config-0-ResolvedFeatures` stream that opens as in a compound-file
-/// part, a u16 and then the first object, and holds `objects`: each written
-/// as given, with an integer parameter body when its flag is set and a real
-/// parameter body otherwise.
 pub(crate) fn compound_parameters(objects: &[(Written, bool)]) -> Vec<u8> {
     let mut stream = vec![0, 0];
     for (written, integer) in objects {
@@ -340,7 +289,6 @@ pub(crate) fn compound_parameters(objects: &[(Written, bool)]) -> Vec<u8> {
     stream
 }
 
-/// The class name of the named-object name node.
 pub(crate) const NODE_NAME: &str = "moNodeName_c";
 
 /// A `moNodeName_c` body: the framed UTF-16 name `A`.
@@ -348,13 +296,10 @@ pub(crate) fn name_body() -> Vec<u8> {
     vec![0xff, 0xfe, 0xff, 0x01, b'A', 0x00]
 }
 
-/// An inline class declaration of schema 0.
 pub(crate) fn inline_declaration(name: &str) -> Vec<u8> {
     declaration_with(name, 0, &[])
 }
 
-/// Runs `read` on a reader at the start of `bytes`, a file of `version`, with an
-/// empty class map.
 pub(crate) fn read_with<T>(
     bytes: &[u8],
     version: Option<u32>,
@@ -363,8 +308,6 @@ pub(crate) fn read_with<T>(
     read_with_classes(bytes, HashMap::new(), 0, version, read)
 }
 
-/// What `read` returns for `body`, which it reads to its end. The file states no
-/// version.
 #[track_caller]
 pub(crate) fn read_whole<T>(body: &[u8], read: impl FnOnce(&mut Reader<'_>) -> T) -> T {
     let (value, end) = read_with(body, None, |reader| (read(reader), reader.p));
@@ -372,7 +315,6 @@ pub(crate) fn read_whole<T>(body: &[u8], read: impl FnOnce(&mut Reader<'_>) -> T
     value
 }
 
-/// [`read_with`] with the class map `known` and the map counter at `counter`.
 pub(crate) fn read_with_classes<T>(
     bytes: &[u8],
     known: HashMap<u32, Arc<str>>,
@@ -387,7 +329,6 @@ pub(crate) fn read_with_classes<T>(
     read(&mut reader)
 }
 
-/// A reader at the start of `bytes` with an empty class map and no version.
 pub(crate) fn reader_over<'a>(
     ctx: &'a cadmpeg_core::decode::DecodeContext<'a>,
     bytes: &'a [u8],
@@ -427,25 +368,20 @@ pub(crate) fn compressed_body(
     body
 }
 
-/// Appends a little-endian u32.
 pub(crate) fn put_u32(bytes: &mut Vec<u8>, value: u32) {
     bytes.extend_from_slice(&value.to_le_bytes());
 }
 
-/// Appends little-endian f64 values.
 pub(crate) fn put_f64s(bytes: &mut Vec<u8>, values: &[f64]) {
     for value in values {
         bytes.extend_from_slice(&value.to_le_bytes());
     }
 }
 
-/// Appends an empty `CString`.
 pub(crate) fn put_empty_cstring(bytes: &mut Vec<u8>) {
     bytes.extend_from_slice(&[0xff, 0xfe, 0xff, 0]);
 }
 
-/// Bytes after a named feature object that a read of the object must not
-/// consume.
 pub(crate) const AFTER_NAMED_OBJECT: [u8; 4] = [0xaa; 4];
 
 /// A named feature object with no children (§2.3): the name object `A`
@@ -512,8 +448,6 @@ pub(crate) fn chooser_with_unheld_reference() -> Vec<u8> {
     bytes
 }
 
-/// `zeros` zero bytes, the turn block with `reverse` at +2 and `word` at +5,
-/// and a declared `suObList`.
 pub(crate) fn revolve_mark(zeros: usize, reverse: u8, word: u32) -> Vec<u8> {
     let mut bytes = vec![0; zeros];
     bytes.extend([0, 0, reverse, 0, 0]);
@@ -523,9 +457,6 @@ pub(crate) fn revolve_mark(zeros: usize, reverse: u8, word: u32) -> Vec<u8> {
     bytes
 }
 
-/// A handle block's version `version`, twenty zero bytes, the seven f64 of an
-/// axis tail (a value, a point and a direction) and its zero byte, with the
-/// offset of the first f64.
 pub(crate) fn axis_tail(version: u32) -> (Vec<u8>, usize) {
     let mut bytes = version.to_le_bytes().to_vec();
     bytes.extend([0; 20]);
@@ -576,9 +507,6 @@ pub(crate) fn old_context_component(word: u16, flag: u32, entity: &[u8]) -> Vec<
     bytes
 }
 
-/// Reads the object at the start of `bytes` with `read` as a file of
-/// `version`, with `moNodeName_c` at class index 1; returns the result and
-/// the offset the read ended at.
 pub(crate) fn read_object(
     bytes: &[u8],
     version: Option<u32>,
@@ -591,7 +519,6 @@ pub(crate) fn read_object(
     })
 }
 
-/// The class map with `moNodeName_c` at index 4 and a display class at index 6.
 fn display_known() -> HashMap<u32, Arc<str>> {
     HashMap::from([
         (4, Arc::from("moNodeName_c")),
@@ -599,7 +526,6 @@ fn display_known() -> HashMap<u32, Arc<str>> {
     ])
 }
 
-/// Runs `read` on a reader over `bytes` that holds a display class, at the depth of a display object inside a bend.
 pub(crate) fn with_display_reader<T>(bytes: &[u8], read: impl FnOnce(&mut Reader<'_>) -> T) -> T {
     let arena = DecodeArena::new();
     let (ctx, _root) =
@@ -609,8 +535,6 @@ pub(crate) fn with_display_reader<T>(bytes: &[u8], read: impl FnOnce(&mut Reader
     read(&mut reader)
 }
 
-/// A display object of the flange: its class tag, the lead (sixteen zero bytes and the marks), the rest of the 151
-/// bytes before the identifier count, a count of `0`, 261 bytes, an empty `CString`, 132 bytes and two null pointers.
 pub(crate) fn flange_display() -> Vec<u8> {
     let mut bytes = vec![0x06, 0x80];
     let mut head = vec![0_u8; 151];
@@ -620,8 +544,6 @@ pub(crate) fn flange_display() -> Vec<u8> {
     bytes
 }
 
-/// The body of a favourite handle up to the block that precedes its flag word, `block` bytes long: 206 bytes, four
-/// empty `CString` values, 92 bytes, two empty values, 12 bytes and an empty value.
 pub(crate) fn favourite_handle_head(block: usize) -> Vec<u8> {
     let empty = [0xff, 0xfe, 0xff, 0x00];
     let mut bytes = vec![0_u8; 206];
@@ -637,7 +559,6 @@ pub(crate) fn favourite_handle_head(block: usize) -> Vec<u8> {
     bytes
 }
 
-/// The position after the favourite handle `bytes` of a file of `version`, read with a sketch open when `in_sketch`.
 pub(crate) fn favourite_handle_end_in(
     bytes: &[u8],
     version: u32,

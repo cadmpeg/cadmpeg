@@ -19,13 +19,9 @@ pub(crate) const RULE_TYPE: [u8; 16] = [
 pub(crate) const SELECTION_TYPE: [u8; 16] = [
     0x20, 0xd0, 0xa6, 0xfd, 0xd2, 0x11, 0x8f, 0x93, 0x60, 0x00, 0xa1, 0xb7, 0x0b, 0x02, 0xec, 0xb0,
 ];
-/// Style category of the unfold-rule selection.
 const UNFOLD_CATEGORY: &[u8] = b"SheetMetalUnfold";
-/// Unit suffix of a unitless expression text.
 const UNITLESS_SUFFIX: &str = " ul";
-/// First `PmApp` segment major version with the unfold-rule layout.
 const FIRST_SUPPORTED_MAJOR: u8 = 17;
-/// Last `PmApp` segment major version without the style-prefix padding word.
 const LAST_UNPADDED_MAJOR: u8 = 23;
 
 pub(crate) type Rule = Located<RulePayload>;
@@ -97,7 +93,6 @@ fn suffix(ctx: &DecodeContext<'_>, cursor: Cursor<'_>) -> Result<NativeBytes<Vec
     )
 }
 
-/// Whether a `PmApp` segment major version has the unfold-rule layout.
 pub(crate) const fn version_supported(version: u8) -> bool {
     version >= FIRST_SUPPORTED_MAJOR
 }
@@ -157,8 +152,6 @@ pub(crate) fn parse_rule(
     })
 }
 
-/// The selection payload of a style-category record, when its category is
-/// the unfold-rule category.
 pub(crate) fn parse_selection(
     ctx: &DecodeContext<'_>,
     source: View<'_>,
@@ -200,8 +193,6 @@ pub(crate) fn parse_selection(
     }))
 }
 
-/// Admit the unfold-rule and unfold-selection records of every `PmApp`
-/// segment.
 pub(crate) fn admit(
     ctx: &DecodeContext<'_>,
     document: &RseInventory<'_>,
@@ -267,8 +258,6 @@ pub(crate) fn admit(
     Ok(())
 }
 
-/// The K-factor of an unfold-rule expression text: a decimal with an
-/// optional unitless suffix.
 pub(crate) fn factor(text: &str) -> Option<FiniteReal> {
     let number = text.strip_suffix(UNITLESS_SUFFIX).unwrap_or(text);
     let (whole, fraction) = number.split_once('.').unwrap_or((number, ""));
@@ -279,9 +268,6 @@ pub(crate) fn factor(text: &str) -> Option<FiniteReal> {
     FiniteReal::new(number.parse().ok()?)
 }
 
-/// The active unfold rule. The document has one unfold-rule selection with
-/// one entry, and the entry names a rule record of the same segment by its
-/// name and by its one-based record index.
 pub(crate) fn active_rule<'a>(rules: &'a [Rule], selections: &[Selection]) -> Option<&'a Rule> {
     let [selection] = selections else {
         return None;

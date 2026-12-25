@@ -21,8 +21,6 @@ const MIRROR_TAG: u16 = 0x8050;
 const SCHEMA_VERSION: u32 = 11000;
 const NO_ID: u32 = u32::MAX;
 
-/// A name object (`moNodeName_c` tag and string) followed by the named-object
-/// header with its object ID at +8.
 fn name(text: &str, id: u32) -> Vec<u8> {
     let mut bytes = 0x8003u16.to_le_bytes().to_vec();
     bytes.extend(cstring(text));
@@ -173,8 +171,6 @@ fn flatness(feature: &str, tolerance: f64) -> Entity {
     annotation
 }
 
-/// Two planes (`UserAttribute` 100 and `ObjectName` "Plane B"), two
-/// flatness frames on the first plane and one on the second.
 fn root() -> Entity {
     let mut root = Entity {
         class: ROOT_CLASS.into(),
@@ -780,8 +776,6 @@ fn an_attribute_whose_feature_name_differs_from_the_object_name_selects_no_featu
     assert!(linked(&presentations).iter().all(Vec::is_empty));
 }
 
-/// The composite-profile display of the face-route test with the given rows,
-/// decoded against `projected`; returns the projected PMI afterwards.
 fn composite_transfer(
     rows: &[(&str, &str, &[&str])],
     projected: Vec<PmiAnnotation>,
@@ -861,7 +855,6 @@ fn transferred(projected: &[PmiAnnotation]) -> (Vec<String>, Vec<String>) {
     )
 }
 
-/// The tolerances that state that they have datums which do not read.
 fn marked(projected: &[PmiAnnotation]) -> Vec<&str> {
     projected
         .iter()
@@ -1007,8 +1000,6 @@ fn tier_literals_whose_ratio_differs_from_the_magnitudes_withhold_the_tier_datum
     assert_eq!(marked(&projected), ["A1", "A1:lower-tier"]);
 }
 
-/// The loss codes of a decode whose two flatness displays select faces, the
-/// first through `first`, in a file with the given `swVersion` declaration.
 fn face_route_loss_codes(first: Vec<u8>, sw_version: Option<u32>) -> Vec<String> {
     let image = Image {
         count: None,

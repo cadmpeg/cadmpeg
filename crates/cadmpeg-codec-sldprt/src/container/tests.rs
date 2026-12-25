@@ -472,8 +472,6 @@ fn explicit_source_index_conflict_with_manifest_partition_is_unresolved() {
     assert!(container::select_active_parasolid_site(&scan).is_none());
 }
 
-/// Asserts that no manifest in `source` names an active configuration and no Parasolid site is
-/// selected.
 #[track_caller]
 fn assert_no_manifest_activity(source: &[u8]) {
     let scan = crate::test_support::container::scan(source);
@@ -732,8 +730,6 @@ fn directory_block_over_512_mib_reports_limit_or_follows_desktop_allowance() {
     assert_eq!(limit.limit, service_ctx.per_expand_allowance());
     assert_eq!(limit.additional, u64::from(declared));
 
-    // With 8 MiB of input accounted under desktop policy, per_expand_allowance
-    // reaches 2 GiB, so the block is no longer blocked by the former 512 MiB cap.
     let (desktop_ctx, root) =
         DecodeContext::from_root_bytes(&source, &arena, &DecodePolicy::desktop()).unwrap();
     desktop_ctx
@@ -746,7 +742,6 @@ fn directory_block_over_512_mib_reports_limit_or_follows_desktop_allowance() {
     assert_eq!(scan.blocks.len(), 1);
     assert_eq!(scan.given_up.len(), 1);
 
-    // Single-block directory with no admitted blocks still reports ResourceLimit.
     let mut single_raw = outer_header();
     single_raw.extend(make_block(0x22, "OnlyHuge", b"stub"));
     let mut single = crate::test_support::container::native_envelope_fixture(&single_raw);
@@ -1113,9 +1108,6 @@ fn stock_body_partition_does_not_compete_for_active_geometry() {
     assert_eq!(site.name(), "Contents/Config-0-Partition");
 }
 
-/// The writer's envelope read parses in the encode session, so the
-/// session's expanded-bytes ceiling refuses it; a session that admits the
-/// tree reads the envelope.
 #[test]
 fn the_retained_envelope_parses_under_the_session_ceilings() {
     let envelope = br#"<?xml version="1.0"?><swSolidWorks swVersion="34000"/>"#.as_slice();

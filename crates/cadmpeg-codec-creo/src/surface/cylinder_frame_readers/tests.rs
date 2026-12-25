@@ -282,7 +282,6 @@ fn axial_interval_corner_envelope_retains_all_radial_quadrants() {
 
 #[test]
 fn numerical_followup_radial_sample_must_match_encoded_radius() {
-    // Seven-byte IEEE forms preserve these dyadic values exactly.
     let radius = 2.0_f64.powi(-14);
     for radial in [radius, 1.0625 * radius] {
         let mut body = Vec::new();
@@ -311,11 +310,8 @@ fn numerical_followup_radial_sample_must_match_encoded_radius() {
 fn coordinate_axis_admission_tolerates_roundoff_only() {
     assert_eq!(super::exact_coordinate_axis([-1.0, 0.0, 0.0]), Some(0));
     assert_eq!(super::exact_coordinate_axis([0.0, 1.0, 0.0]), Some(1));
-    // Stored rotation components carry floating-point roundoff: a residue
-    // within the surface-agreement tolerance still names the coordinate axis.
     assert_eq!(super::exact_coordinate_axis([-1.0, -1.0e-15, 0.0]), Some(0));
     assert_eq!(super::exact_coordinate_axis([0.0, 1.0, 1.0e-12]), Some(1));
-    // A residue beyond the tolerance, or a tilted axis, names no axis.
     assert_eq!(super::exact_coordinate_axis([-1.0, -1.0e-7, 0.0]), None);
     assert_eq!(super::exact_coordinate_axis([0.5, 0.5, 0.707]), None);
 }

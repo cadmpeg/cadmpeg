@@ -18,8 +18,6 @@ use crate::math::{interpolate, Point3, Vector3};
 use crate::topology::{EdgeCarrier, ParameterInterval};
 
 pub(super) const RESOLUTION: f64 = 1.0e-5;
-/// The length of the straight edge, and the radius of the cylinder beside it
-/// and of each arc.
 pub(super) const LENGTH: f64 = 10.0;
 pub(super) const AROUND: f64 = 20.0;
 
@@ -44,12 +42,10 @@ pub(super) const ORIGIN: Point3 = Point3 {
     z: 0.0,
 };
 
-/// The radius falls from 2 to 1.
 pub(super) fn linear(t: f64) -> f64 {
     2.0 - t
 }
 
-/// The radius falls from 2 to 1 and is level at both ends.
 fn smooth(t: f64) -> f64 {
     2.0 - t * t * (3.0 - 2.0 * t)
 }
@@ -68,7 +64,6 @@ pub(super) fn named<'a>(geometry: &'a Topology, name: &str) -> &'a FaceId {
     faces.find(|id| id.as_str().ends_with(name)).unwrap()
 }
 
-/// Gives the face `name` of the cube the surface `surface`.
 pub(super) fn set_surface(geometry: &mut Topology, name: &str, surface: SolvedSurfaceGeometry) {
     let mut faces = geometry.faces.iter();
     let face = faces.find(|face| face.id.as_str().ends_with(name)).unwrap();
@@ -77,13 +72,10 @@ pub(super) fn set_surface(geometry: &mut Topology, name: &str, surface: SolvedSu
     carrier.unwrap().geometry = SurfaceGeometry::Solved(surface);
 }
 
-/// Runs the edge between two faces of the cube straight from each of `points`
-/// to the next, at even steps of its parameter from 0 to 1.
 pub(super) fn set_border(geometry: &mut Topology, faces: [&str; 2], points: &[Point3]) {
     set_border_over(geometry, faces, points, [0.0, 1.0]);
 }
 
-/// As [`set_border`], with the parameter over `range`.
 fn set_border_over(geometry: &mut Topology, faces: [&str; 2], points: &[Point3], range: [f64; 2]) {
     let [start, end] = range;
     let last = points.len() - 1;
@@ -118,13 +110,10 @@ fn set_border_over(geometry: &mut Topology, faces: [&str; 2], points: &[Point3],
     edge.carrier = EdgeCarrier::Bounded(id, ParameterInterval::new(range).unwrap());
 }
 
-/// The points at 17 even fractions of an edge.
 fn track(at: impl Fn(f64) -> Point3) -> Vec<Point3> {
     (0..=16_u8).map(|step| at(f64::from(step) / 16.0)).collect()
 }
 
-/// The cube, whose right face stands for a blend between its front and its top
-/// face, and ends at its bottom and its back face.
 pub(super) struct Case {
     pub(super) sides: [SolvedSurfaceGeometry; 2],
     pub(super) ends: [SolvedSurfaceGeometry; 2],
@@ -161,8 +150,6 @@ impl Case {
     }
 }
 
-/// A blend of `radius` below a plane and inside a cylinder whose axis lies in
-/// the plane, along the straight edge from (20, 0, 0) to (20, 10, 0).
 pub(super) fn beside_cylinder(radius: impl Fn(f64) -> f64) -> Case {
     let center = |t: f64| {
         let radius = radius(t);
@@ -183,7 +170,6 @@ pub(super) fn beside_cylinder(radius: impl Fn(f64) -> f64) -> Case {
     }
 }
 
-/// `start + (end - start)` is greater than `end` for this range.
 #[test]
 fn a_border_whose_range_rounds_past_its_end_is_read_to_its_end() {
     let range = [-1.000_000_000_135_890_4, -7.311_447_974_833_74e-11];
@@ -204,16 +190,10 @@ fn straight() -> BlendEdge {
     BlendEdge::line(at(0.0), at(LENGTH)).unwrap()
 }
 
-/// The point at the distance `out` from the Z axis, the angle `angle`, and the
-/// height `z`.
 pub(super) fn turned(out: f64, angle: f64, z: f64) -> Point3 {
     Point3::new(out * angle.cos(), out * angle.sin(), z)
 }
 
-/// A blend below the plane at the height zero and inside `side`, along the arc
-/// of radius 20 from the angle zero through `sweep`. `contacts` gives, for a
-/// radius, the distance from the axis of the contact on the plane, and the
-/// distance and the height of the contact on `side`.
 pub(super) fn along_arc(
     side: SolvedSurfaceGeometry,
     sweep: f64,
@@ -271,8 +251,6 @@ fn a_straight_edge_beside_a_cylinder_states_the_law_of_its_ball() {
 
 #[test]
 fn a_border_at_a_linear_distance_beside_a_cylinder_is_no_linear_radius() {
-    // A border on the plane at the distance `d` from the edge has the radius
-    // `d - d²/40`, 0.025 off the line midway from the distance 3 to 1.
     let radius = |t: f64| {
         let distance = 3.0 - 2.0 * t;
         distance - distance * distance / 40.0
@@ -304,7 +282,6 @@ fn a_blend_that_stops_before_the_end_of_an_edge_states_no_law() {
 
 #[test]
 fn an_arc_between_a_plane_and_a_cylinder_states_its_law_over_the_arc_length() {
-    // The second arc is the long way round its circle.
     for sweep in [FRAC_PI_2, 1.5 * PI] {
         let case = |radius: fn(f64) -> f64| along_arc(cylinder(Z), sweep, radius, in_cylinder);
         let edge = arc(sweep);
@@ -319,13 +296,11 @@ fn an_arc_between_a_plane_and_a_cylinder_states_its_law_over_the_arc_length() {
 
 #[test]
 fn an_arc_between_a_plane_and_a_cone_states_the_law_of_its_ball() {
-    // The cone widens by 0.5 for each millimetre below the plane.
     let slope = 0.5_f64;
     let size = 1.0_f64.hypot(slope);
     let down = Vector3::new(0.0, 0.0, -1.0);
     let cone = ConeSurface::try_new(ORIGIN, down, X, AROUND, 1.0, slope.atan()).unwrap();
     let contacts = |radius: f64| {
-        // The centre lies `radius` below the plane and `radius` inside the cone.
         let out = AROUND + radius * slope - radius * size;
         let on_cone = [out + radius / size, -radius + radius * slope / size];
         (out, on_cone)
@@ -341,7 +316,6 @@ fn an_arc_between_a_plane_and_a_cone_states_the_law_of_its_ball() {
 
 #[test]
 fn an_arc_beside_a_sphere_states_the_law_of_its_ball() {
-    // The plane cuts the sphere 15 above its centre.
     let around = 25.0_f64;
     let center = Point3::new(0.0, 0.0, -15.0);
     let sphere = SphereSurface::try_new(center, Z, X, around).unwrap();
@@ -374,23 +348,17 @@ fn a_face_about_another_axis_than_the_arc_states_no_law() {
     }
 }
 
-/// The radii of a chain of an arc and a straight edge that leaves it along its
-/// tangent, each at a fraction of its edge.
 struct Chain {
     on_arc: fn(f64) -> f64,
     on_line: fn(f64) -> f64,
 }
 
 const STRAIGHT: f64 = 15.0;
-/// The part of the length of the chain that the arc takes.
 const JOINT: f64 = AROUND * FRAC_PI_2 / (AROUND * FRAC_PI_2 + STRAIGHT);
 
 impl Chain {
     fn prove(&self, reverse_line: bool) -> Proof {
         let mut geometry = crate::examples::unit_cube().unwrap().geometry;
-        // The right face is the blend of the arc and the top face the blend of
-        // the line. The front face is the plane above both, the bottom face
-        // the cylinder, and the left face the plane that touches it.
         set_surface(&mut geometry, "#front", plane(ORIGIN, Z));
         set_surface(&mut geometry, "#bottom", cylinder(Z));
         let touching = plane(Point3::new(0.0, AROUND, 0.0), Y);
@@ -436,9 +404,7 @@ fn a_chain_states_a_linear_radius_over_its_whole_length() {
 #[test]
 fn a_chain_whose_radii_part_at_a_joint_or_turn_there_states_no_law() {
     let beyond: [fn(f64) -> f64; 2] = [
-        // The radius steps up at the joint.
         |t| 1.5 + 2.0 * (JOINT + (1.0 - JOINT) * t),
-        // The radius runs on from the joint at another rate.
         |t| 1.0 + 2.0 * JOINT + t,
     ];
     for on_line in beyond {
@@ -450,9 +416,6 @@ fn a_chain_whose_radii_part_at_a_joint_or_turn_there_states_no_law() {
     }
 }
 
-/// Two blends below the plane at the height zero and inside the cylinder about
-/// the Z axis, each from the first to the second angle of one of `spans`, with
-/// the radius that `radius` gives for the angle.
 fn on_one_circle(spans: [[f64; 2]; 2], radius: fn(f64) -> f64) -> Topology {
     let mut geometry = crate::examples::unit_cube().unwrap().geometry;
     set_surface(&mut geometry, "#front", plane(ORIGIN, Z));
@@ -478,15 +441,12 @@ fn on_one_circle(spans: [[f64; 2]; 2], radius: fn(f64) -> f64) -> Topology {
 fn a_chain_of_two_arcs_of_one_circle_states_its_law() {
     let angles = [0.0, FRAC_PI_2, 1.5 * PI];
     let [first, second] = [[angles[0], angles[1]], [angles[1], angles[2]]];
-    // From 1 to 3 over both arcs.
     let geometry = on_one_circle([first, second], |angle| 1.0 + 2.0 * angle / (1.5 * PI));
     let rails = BlendRails::new(&geometry);
     let edges = [first, second].map(|ends| {
         let [start, end] = ends.map(|angle| turned(AROUND, angle, 0.0));
         BlendEdge::arc(&circle(), start, end, RESOLUTION).unwrap()
     });
-    // The rails of the other arc come first for one of the two edges in each
-    // order of the blends.
     for names in [["#right", "#top"], ["#top", "#right"]] {
         let blends = names.map(|name| named(&geometry, name));
         let proof = rails.prove_chain(&blends, &edges, RESOLUTION).unwrap();

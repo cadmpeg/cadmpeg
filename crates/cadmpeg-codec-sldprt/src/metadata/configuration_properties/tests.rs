@@ -266,8 +266,6 @@ fn compound_payload() -> Vec<u8> {
     )
 }
 
-/// Adds to `scan` the root compound streams `names`, each of which holds
-/// `payload`.
 fn push_streams(scan: &mut ContainerScan<'_>, names: &[&str], payload: &[u8]) {
     for (i, name) in names.iter().enumerate() {
         scan.compound_streams
@@ -424,7 +422,6 @@ fn a_utf16_carrier_states_the_properties_of_the_utf8_one() {
     assert_eq!(rows, expected);
 }
 
-/// A history of configurations with the names and stated `id`s `stated`.
 fn history(stated: &[(&str, Option<&str>)]) -> FeatureHistory {
     let configurations = stated
         .iter()
@@ -449,8 +446,6 @@ fn history(stated: &[(&str, Option<&str>)]) -> FeatureHistory {
     .unwrap()
 }
 
-/// The carrier index and the configuration record of each owner that `scan`
-/// and `history` give.
 fn owner_records(scan: &ContainerScan<'_>, history: FeatureHistory) -> Vec<(u32, String)> {
     owners(scan, &[history])
         .unwrap()

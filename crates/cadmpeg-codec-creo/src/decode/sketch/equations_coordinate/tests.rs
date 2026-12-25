@@ -85,12 +85,6 @@ fn unsigned_distance_branches_resolve_only_a_fully_anchored_chain() {
 
 #[test]
 fn numerical_followup_equal_length_tangency_keeps_its_single_coordinate() {
-    // Segment 1-2 spans (0.3, 0.4). Segment 3-4 is vertical and spans 0.5,
-    // so the equal-length constraint has the single solution u3 = 0.0. The
-    // squared lengths cancel to -2.7755575615628914e-17 instead of zero,
-    // which without the cancellation rule splits the double root into
-    // -5.268356063861754e-09 and 5.2683560638617535e-09 and states no
-    // coordinate.
     let coordinates = BTreeMap::from([
         (1, [Some(0.0), Some(0.0)]),
         (2, [Some(0.3), Some(0.4)]),
@@ -112,13 +106,6 @@ fn numerical_followup_equal_length_tangency_keeps_its_single_coordinate() {
     );
 }
 
-/// The single U coordinate an equal-length tangency states.
-///
-/// Point 1 sits at the origin and point 2 at `segment`. Point 3 carries the
-/// missing U coordinate and sits on the U axis; point 4 sits at
-/// `(partner_u, length)`, where `length` is the length of segment 1-2. The
-/// equal-length constraint 1-2 against 3-4 is then tangent, with the single
-/// solution u3 = `partner_u`.
 fn equal_length_tangency_u(
     segment: [f64; 2],
     partner_u: f64,
@@ -142,12 +129,6 @@ fn equal_length_tangency_u(
 
 #[test]
 fn numerical_followup_equal_length_tangency_states_its_off_axis_root() {
-    // The exact constant of the quadratic is partner_u^2, and the two
-    // squared segment lengths cancel on top of it. That residue is far
-    // larger than a discriminant band read from the coefficient values
-    // alone admits: the first and third witnesses stated no root at all and
-    // the second split the double root into 0.000999992616836453 and
-    // 0.0010000073831635471, which no longer agree to one coordinate.
     for (segment, partner_u, length) in [
         ([3.3, 4.3], 0.001, 5.420_332_093_147_061),
         ([0.3, 0.4], 0.001, 0.5),

@@ -55,21 +55,18 @@ fn planar_fixture() -> (Sketch, Node, FeatureInputLane) {
     (sketch, feature, lane)
 }
 
-/// The marker `id` of the feature `feature` in the lane `"lane"`.
 fn planar_marker(id: &str, ordinal: u32, offset: u64, kind: SketchInputKind) -> SketchInputEntity {
     let mut marker = SketchInputEntity::new(id, "lane", ordinal, offset, kind);
     marker.feature_ref = Some("feature".into());
     marker
 }
 
-/// The point marker `id` at ordinal and offset `ordinal`, at `coordinates_m`.
 fn planar_point_marker(id: &str, ordinal: u32, coordinates_m: [f64; 2]) -> SketchInputEntity {
     let mut marker = planar_marker(id, ordinal, u64::from(ordinal), SketchInputKind::Point);
     marker.coordinates_m = cadmpeg_ir::units::FiniteVector::new(coordinates_m);
     marker
 }
 
-/// The entity `id` of `sketch` with the geometry `geometry`.
 fn sketch_entity(id: &str, sketch: &Sketch, geometry: SketchGeometryDefinition) -> SketchEntity {
     SketchEntity::new(
         SketchEntityId::mint(id).unwrap(),
@@ -78,7 +75,6 @@ fn sketch_entity(id: &str, sketch: &Sketch, geometry: SketchGeometryDefinition) 
     )
 }
 
-/// Operands `0` and `1` of the kind `kind`.
 fn operand_pair(kind: FeatureInputOperandKind) -> Vec<FeatureInputOperand> {
     (0u16..2)
         .map(|index| FeatureInputOperand {
@@ -95,7 +91,6 @@ fn native_operand_kind() -> FeatureInputOperandKind {
     FeatureInputOperandKind::Native(NativeOperandTag::try_from(0x812a).unwrap())
 }
 
-/// The parameter `id` of `2` mm that the native record `scalar` drives.
 fn scalar_dimension(id: &str) -> Parameter {
     Parameter {
         id: ParameterId::mint(id).unwrap(),
@@ -112,7 +107,6 @@ fn scalar_dimension(id: &str) -> Parameter {
     }
 }
 
-/// The distance between the first two of `entities` that `parameter` drives.
 fn point_distance(
     entities: &[SketchEntity],
     parameter: &Parameter,
@@ -124,8 +118,6 @@ fn point_distance(
     }
 }
 
-/// Projects the relations of the one lane of `fixture` and asserts that they
-/// give the one constraint `expected`.
 #[track_caller]
 fn assert_projects(
     policy: &DecodePolicy,
@@ -152,9 +144,6 @@ fn assert_projects(
     Ok(())
 }
 
-/// Gives `lane` the horizontal marker `axis-root` at `root_offset`, linked to a
-/// horizontal marker over two point markers, and returns the points of those
-/// markers in `sketch`.
 fn nested_axis_markers(
     lane: &mut FeatureInputLane,
     sketch: &Sketch,

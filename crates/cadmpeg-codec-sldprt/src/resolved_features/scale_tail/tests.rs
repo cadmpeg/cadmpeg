@@ -15,14 +15,10 @@ fn name(value: &str, offset: u64) -> FeatureInputName {
     input_name(&format!("name-{offset}"), "lane", offset, value)
 }
 
-/// Forty zero bytes and the tail of a scale with `identifiers` whose center
-/// word is `0`.
 fn stream(factors: [f64; 3], identifiers: &[u32]) -> Vec<u8> {
     centered(factors, 0, identifiers)
 }
 
-/// Forty zero bytes and the tail of a scale with the center word `center` and
-/// `identifiers`.
 fn centered(factors: [f64; 3], center: u32, identifiers: &[u32]) -> Vec<u8> {
     let mut bytes = vec![0; 40];
     for factor in factors {
@@ -54,7 +50,6 @@ fn scaled(factors: [f64; 3], center: ScaleCenter) -> Scale {
     }
 }
 
-/// A scale whose body list is read from references that repeat one tag pair.
 fn scaled_bodies(factors: [f64; 3], center: ScaleCenter, bodies: &[u32]) -> Scale {
     Scale {
         factors,
@@ -235,7 +230,6 @@ impl Interval {
         }
     }
 
-    /// One class declaration. A configuration declares each class once.
     fn declare(&mut self, class_name: &str) {
         self.class(class_name, None);
     }
@@ -326,7 +320,6 @@ impl Interval {
         self.payload.extend_from_slice(&0x8002u16.to_le_bytes());
     }
 
-    /// Nineteen-byte identity head. The class tags need not be the scale record's tags.
     fn identity_head(&mut self, body_tag: u16, child_tag: u16, id: u32) {
         self.tag(body_tag);
         self.tag(child_tag);
@@ -336,7 +329,6 @@ impl Interval {
         self.payload.extend_from_slice(&id.to_le_bytes());
     }
 
-    /// One scale-body reference: the head, 28 zero bytes, and sixteen `ff` bytes.
     fn body_reference(&mut self, body_tag: u16, child_tag: u16, id: u32) {
         self.identity_head(body_tag, child_tag, id);
         self.payload.extend(vec![0u8; 28]);
@@ -352,7 +344,6 @@ impl Interval {
     }
 }
 
-/// The classes a configuration declares once, before any scale object.
 fn laid_out() -> Interval {
     let mut interval = Interval::new();
     interval.declare("moNodeName_c");
@@ -374,16 +365,12 @@ fn read_losses(interval: Interval) -> (Vec<(String, Scale)>, Vec<LossNote>) {
     (scales, losses)
 }
 
-/// The `laid_out` classes, `Scale1` with its mark, and one tail of lead word 1
-/// and center word 0.
 fn laid_out_scale(factors: [f64; 3], bodies: u16) -> Interval {
     let mut interval = laid_out();
     interval.first_scale(factors, bodies);
     interval
 }
 
-/// Assert that `interval` reads `Scale1` with `factors` and `center`, and
-/// charges no loss.
 #[track_caller]
 fn assert_scale1(interval: Interval, factors: [f64; 3], center: ScaleCenter) {
     assert_eq!(
@@ -392,7 +379,6 @@ fn assert_scale1(interval: Interval, factors: [f64; 3], center: ScaleCenter) {
     );
 }
 
-/// Assert that the body list of `Scale1` is unread and stores nothing.
 #[track_caller]
 fn assert_unread_bodies(interval: Interval) {
     let (scales, losses) = read_losses(interval);
@@ -404,7 +390,6 @@ fn assert_unread_bodies(interval: Interval) {
     );
 }
 
-/// Assert that `Scale1` reads `bodies` from tagged references as an assumption.
 #[track_caller]
 fn assert_assumed_bodies(interval: Interval, factors: [f64; 3], bodies: &[u32]) {
     let (scales, losses) = read_losses(interval);
@@ -422,7 +407,6 @@ fn assert_assumed_bodies(interval: Interval, factors: [f64; 3], bodies: &[u32]) 
     );
 }
 
-/// Assert that `losses` is the one note of `code` that names each of `facts`.
 fn assert_note(losses: &[LossNote], code: SldprtLossCode, facts: &[&str]) {
     let [note] = losses else {
         panic!("{code:?}: {losses:?}");

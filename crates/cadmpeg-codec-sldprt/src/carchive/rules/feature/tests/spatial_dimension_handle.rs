@@ -5,8 +5,6 @@ use cadmpeg_test_support::bytes::push_fields;
 
 use crate::carchive::reader::{Stop, V};
 
-/// The body of a unit component: u16 `2`, a flag word, 39 bytes, sixteen `ff` bytes, 20 bytes and the optional version
-/// word.
 fn unit_component(with_version: Option<u32>) -> Vec<u8> {
     let mut bytes = vec![2, 0, 0, 0];
     push_fields(&mut bytes, "00*39 ff*16 00*20");
@@ -16,9 +14,6 @@ fn unit_component(with_version: Option<u32>) -> Vec<u8> {
     bytes
 }
 
-/// What an operand writes after its `moCompSketchEntHandle_c` tag: the unit component (declared when `declare`, else
-/// by the class index `unit_index`), two u32 words, an entity handle object (declared when `declare`, else by the class
-/// index `entity_index`) of slot `slot`, and the u32 `ordinal`.
 fn operand_body(
     declare: bool,
     indexes: (u16, u16),
@@ -45,7 +40,6 @@ fn operand_body(
     bytes
 }
 
-/// The four empty `CString` values and the 310 bytes of a sketch dimension handle.
 fn strings_and_tail() -> Vec<u8> {
     let mut bytes = Vec::new();
     for _ in 0..4 {
@@ -55,8 +49,6 @@ fn strings_and_tail() -> Vec<u8> {
     bytes
 }
 
-/// A declared `moSkDimHandleValG2_c` in the spatial form: prefix, identifier, zero bytes, `extra` u32 `1` when given,
-/// two operands and a block of `gap` bytes.
 fn spatial_handle(version: Option<u32>, extra: bool, gap: usize) -> Vec<u8> {
     let mut bytes = declaration("moSkDimHandleValG2_c");
     bytes.extend(handle_prefix(version));
@@ -69,8 +61,6 @@ fn spatial_handle(version: Option<u32>, extra: bool, gap: usize) -> Vec<u8> {
     bytes.extend(declaration("moCompSketchEntHandle_c"));
     bytes.extend(operand_body(true, (0, 0), version, 0, 2));
     bytes.extend(13_u16.to_le_bytes());
-    // The classes of the walk are the handle (index 0), the operand (2), the unit component (4) and the entity
-    // handle (6).
     bytes.extend((0x8000_u16 | 2).to_le_bytes());
     bytes.extend(operand_body(false, (4, 6), version, 1, 3));
     bytes.extend(vec![0; gap]);
@@ -78,7 +68,6 @@ fn spatial_handle(version: Option<u32>, extra: bool, gap: usize) -> Vec<u8> {
     bytes
 }
 
-/// Reads the object at the start of `bytes` in a file of `version`; returns the result and the end of the read.
 fn read_handle(bytes: &[u8], version: u32) -> (Result<V, Stop>, usize) {
     read_with(bytes, Some(version), |reader| {
         let result = reader.ptr(None).map(V::from);

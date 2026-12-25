@@ -560,7 +560,6 @@ fn unsupported_swift_loss_retains_exact_text() {
     );
 }
 
-/// A lane with one point array and one relation row that no constraint names.
 fn relation_row_payload() -> (Vec<u8>, usize) {
     let mut payload = Vec::new();
     payload.extend_from_slice(&1u32.to_le_bytes());

@@ -104,7 +104,6 @@ pub(crate) fn property(ordinal: u32, kind: PmDcFeaturePropertyKind) -> PmDcFeatu
     )
 }
 
-/// Where the browser lists the supplying work plane relative to the Mirror.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SupplierPlacement {
     Before,
@@ -264,19 +263,13 @@ impl Fixture {
         self
     }
 
-    /// Place the supplying work plane in the browser as `placement` says.
     pub(crate) fn with_supplier_placement(mut self, placement: SupplierPlacement) -> Self {
         self.supplier_placement = placement;
         self
     }
 
-    /// Record ordinal of the supplying work plane that `with_supplying_plane`
-    /// adds.
     pub(crate) const SUPPLIER: u32 = 108;
 
-    /// Add a work plane that gives the slot-12 plane with different in-plane
-    /// axes, and a plane-reference record owned by the slot-12 plane that
-    /// targets it.
     pub(crate) fn with_supplying_plane(mut self) -> Self {
         let mut supplier = (*self.planes[0]).clone();
         supplier.u_axis = [FiniteReal::ZERO, FiniteReal::ZERO, FiniteReal::ONE];
@@ -737,8 +730,6 @@ impl Fixture {
         )
     }
 
-    /// The records that history projection reads for a Mirror in this
-    /// fixture.
     pub(crate) fn history_inputs(
         &self,
         source: PmDcPatternFeature,
@@ -943,8 +934,6 @@ pub(crate) fn replacement_form() -> (Fixture, PmDcPatternFeature) {
     (fixture, source)
 }
 
-/// A replacement form whose slot-12 plane is supplied by a work plane that
-/// precedes the Mirror in the browser.
 pub(crate) fn supplied_form() -> (Fixture, PmDcPatternFeature) {
     let (fixture, source) = replacement_form();
     (fixture.with_supplying_plane(), source)

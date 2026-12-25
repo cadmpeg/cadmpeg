@@ -125,7 +125,6 @@ fn constraint(version: u8, tail: bool) -> Vec<u8> {
 
 #[test]
 fn constraint_envelope_reads_with_and_without_the_trailing_word() {
-    // A point-on-curve record from version 21 carries the trailing word.
     let bytes = constraint(25, true);
     let parsed = with_source(&bytes, |_, source| {
         parse_constraint(source, 25, ConstraintKind::PointOnCurve).expect("constraint")
@@ -135,15 +134,12 @@ fn constraint_envelope_reads_with_and_without_the_trailing_word() {
     assert_eq!(parsed.entities.references().len(), 2);
     assert_eq!(parsed.sketch.index(), 0x1e);
     assert_eq!(parsed.tail, Some(1));
-    // The same envelope without the word reads at version 20, where the
-    // trailing word is absent.
     let bytes = constraint(20, false);
     let parsed = with_source(&bytes, |_, source| {
         parse_constraint(source, 20, ConstraintKind::PointOnCurve).expect("constraint")
     });
     assert_eq!(parsed.tail, None);
     assert_eq!(parsed.save_version_major, 20);
-    // A fixed relation stores one entity and no trailing word.
     let mut bytes = content_at(7, 23, &[]);
     bytes.extend_from_slice(&(-1_i32).to_le_bytes());
     bytes.extend_from_slice(&0x8000_0303_u32.to_le_bytes());
@@ -158,14 +154,11 @@ fn constraint_envelope_reads_with_and_without_the_trailing_word() {
     assert_eq!(parsed.kind, ConstraintKind::Fixed);
     assert_eq!(parsed.entities.references().len(), 1);
     assert_eq!(parsed.tail, None);
-    // A record that matches neither read stays unread.
     let mut bytes = constraint(25, true);
     bytes.extend_from_slice(&0_u32.to_le_bytes());
     with_source(&bytes, |_, source| {
         assert!(parse_constraint(source, 25, ConstraintKind::PointOnCurve).is_err());
     });
-    // Every truncation fails both reads but one: dropping exactly the
-    // trailing word leaves a record the shorter read consumes.
     let full = constraint(25, true);
     for len in 0..full.len() {
         if len == full.len() - 4 {
@@ -177,7 +170,6 @@ fn constraint_envelope_reads_with_and_without_the_trailing_word() {
     }
 }
 
-/// The content header stamps a member record carries at each version.
 fn stamps(version: u8) -> &'static [i32] {
     match version {
         0..=22 => &[],
@@ -186,8 +178,6 @@ fn stamps(version: u8) -> &'static [i32] {
     }
 }
 
-/// The shared member prefix: content header, entity flags, and the value
-/// words whose second names the owning spatial sketch.
 fn member(version: u8) -> Vec<u8> {
     let mut bytes = content_at(7, version, stamps(version));
     push_fields(&mut bytes, "u32:0x41 u32:0 u32:0x80000010");
@@ -197,8 +187,6 @@ fn member(version: u8) -> Vec<u8> {
     bytes
 }
 
-/// A spline with a clamped cubic curve block of four poles and a retained
-/// tail.
 fn spline(version: u8, tail: &[u8]) -> Vec<u8> {
     let mut bytes = member(version);
     bytes.extend_from_slice(&list(2, &[0x8000_0079, 0x8000_007d]));
@@ -264,8 +252,6 @@ fn spline_reads_the_curve_block_and_retains_the_tail() {
             parsed.tail_sha256,
             String::from(Sha256Digest::digest(&tail))
         );
-        // Every truncation before the end of the primary block fails; a
-        // shorter tail is retained with its own length and digest.
         let primary_end = bytes.len() - tail.len();
         for len in 0..primary_end {
             with_source(&bytes[..len], |ctx, source| {
@@ -284,7 +270,6 @@ fn spline_reads_the_curve_block_and_retains_the_tail() {
     }
 }
 
-/// A route line with its three listed points.
 fn route(version: u8) -> Vec<u8> {
     let mut bytes = member(version);
     bytes.extend_from_slice(&list(2, &[0x8000_0079, 0x8000_007d, 0x8000_0081]));
@@ -314,16 +299,11 @@ fn route_reads_the_work_axis_grammar_with_the_middle_point() {
     }
 }
 
-/// An ellipse arc with unit, square axis directions.
 fn ellipse_arc(version: u8) -> Vec<u8> {
     let mut bytes = member(version);
     bytes.extend_from_slice(&list(2, &[0x8000_0079, 0x8000_007d]));
     for value in [
-        1.0_f64, 2.0, 3.0, // center
-        1.0, 0.0, 0.0, // major direction
-        0.0, 1.0, 0.0, // minor direction
-        5.0, 2.0, // radii
-        0.5, 2.5, // start and end angles
+        1.0_f64, 2.0, 3.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 5.0, 2.0, 0.5, 2.5,
     ] {
         bytes.extend_from_slice(&value.to_le_bytes());
     }
@@ -354,7 +334,6 @@ fn ellipse_arc_reads_the_frame_radii_and_angles() {
     }
 }
 
-/// A copied curve with its value word and a retained tail.
 fn copied_curve(version: u8, tail: &[u8]) -> Vec<u8> {
     let mut bytes = member(version);
     bytes.extend_from_slice(&list(2, &[0x8000_0079, 0x8000_007d]));

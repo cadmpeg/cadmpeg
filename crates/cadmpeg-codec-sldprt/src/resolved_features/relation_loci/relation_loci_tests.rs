@@ -68,8 +68,6 @@ fn dynamic_relation(
     }
 }
 
-/// `dynamic_relation` with operands of the kinds that a record of `family`
-/// states itself.
 fn static_relation(
     family: FeatureInputRelationFamily,
     indices: [u16; 2],
@@ -89,7 +87,6 @@ fn static_relation(
     relation
 }
 
-/// A parameter of the dimension `D1` with no owner, display or native record.
 fn dimension_parameter(expression: impl Into<String>, value: ParameterValue) -> Parameter {
     Parameter {
         id: mint::<ParameterId>("synthetic:test:id#parameter"),
@@ -113,8 +110,6 @@ fn length_parameter(value: f64) -> Parameter {
     )
 }
 
-/// The definition of `relation` in a sketch with the sketch `markers`, of which
-/// `loci_by_marker` places some.
 #[track_caller]
 fn marked_definition(
     relation: &FeatureInputRelationInstance,
@@ -137,7 +132,6 @@ fn marked_definition(
     .unwrap()
 }
 
-/// The definition of `relation` in a sketch whose operands name no marker.
 #[track_caller]
 fn unmarked_definition(
     relation: &FeatureInputRelationInstance,
@@ -160,7 +154,6 @@ fn circle_entity(id: &str, sketch: &SketchId, center: Point2, radius: f64) -> Sk
     )
 }
 
-/// The upper half of the circle of radius `10` about `center`.
 fn half_circle_arc(id: &str, sketch: &SketchId, center: Point2) -> SketchEntity {
     SketchEntity::new(
         SketchEntityId::mint(id).unwrap(),
@@ -175,7 +168,6 @@ fn half_circle_arc(id: &str, sketch: &SketchId, center: Point2) -> SketchEntity 
     )
 }
 
-/// `marker` with the object index `index` and the local identity it has.
 fn with_object_index(marker: &SketchInputEntity, index: u32) -> SketchInputEntity {
     let local_id = marker.local_id();
     marker.with_test_identity(Some(index), local_id)
@@ -1166,7 +1158,6 @@ fn a_chain_of_linked_markers_is_followed_to_its_end() {
     let markers = (0..count)
         .map(|index| {
             let mut linked = marker(&id(index), 0, 10, SketchInputKind::LineOrCircle, None);
-            // The last marker links back to the first.
             linked.links = marker_links(0, &[(0, id((index + 1) % count).as_str())]);
             linked
         })

@@ -18,39 +18,32 @@ use cadmpeg_parasolid::test_support::fixed_streams::{
 use cadmpeg_parasolid::xt::carrier::intersection as shared_intersection;
 use cadmpeg_test_support::bytes::push_fields;
 
-/// A synthetic Parasolid partition stream: the `PS 00 00` header, a prologue with
-/// a `(partition)` subtype and a schema token, then one POINT, one PLANE, one
-/// CYLINDER, and one LINE record laid out back-to-back at their fixed lengths.
 pub(crate) fn partition_stream() -> Vec<u8> {
     let mut s = Vec::new();
     s.extend_from_slice(b"PS\x00\x00\x00?: TRANSMIT FILE (partition) created by modeller version 3400176\x00\x00\x00\x0fSCH_TEST_1_9999\x00");
 
-    // POINT (type 29): xyz at +16, metres.
     let mut pt = record(0x1d, 40);
     put_ref(&mut pt, 2, 2);
-    put_vec3(&mut pt, 16, [0.0625, 0.0, 0.0127]); // 62.5, 0, 12.7 mm
+    put_vec3(&mut pt, 16, [0.0625, 0.0, 0.0127]);
     s.extend_from_slice(&pt);
 
-    // PLANE (type 50): origin +19, normal +43, x_axis +67.
     let mut pl = record(0x32, 91);
     put_ref(&mut pl, 2, 3);
     pl[18] = b'+';
-    put_vec3(&mut pl, 19, [0.0762, 0.0, 0.0]); // 76.2 mm
+    put_vec3(&mut pl, 19, [0.0762, 0.0, 0.0]);
     put_vec3(&mut pl, 43, [0.0, 0.0, 1.0]);
     put_vec3(&mut pl, 67, [1.0, 0.0, 0.0]);
     s.extend_from_slice(&pl);
 
-    // CYLINDER (type 51): origin +19, axis +43, radius +67, x_axis +75.
     let mut cy = record(0x33, 99);
     put_ref(&mut cy, 2, 4);
     cy[18] = b'+';
     put_vec3(&mut cy, 19, [0.0, 0.0, 0.0]);
     put_vec3(&mut cy, 43, [0.0, 0.0, 1.0]);
-    put_f64(&mut cy, 67, 0.004_05); // 4.05 mm
+    put_f64(&mut cy, 67, 0.004_05);
     put_vec3(&mut cy, 75, [1.0, 0.0, 0.0]);
     s.extend_from_slice(&cy);
 
-    // LINE (type 30): point +19, direction +43.
     let mut ln = record(0x1e, 67);
     put_ref(&mut ln, 2, 5);
     ln[18] = b'+';
@@ -83,7 +76,6 @@ pub(crate) fn primary_point_stream() -> Vec<u8> {
     stream
 }
 
-/// Partition stream carrying one complete variable-width Parasolid GROUP record.
 pub(crate) fn parasolid_group_partition_stream() -> Vec<u8> {
     let mut stream = primary_point_stream();
     stream.truncate(stream.len() - 4);
@@ -121,43 +113,32 @@ pub(crate) fn parasolid_group_partition_stream() -> Vec<u8> {
     stream
 }
 
-/// Raw bytes for an `ExternalReferences` container entry: an `EXTREFSTREAM`
-/// index over one empty record and one four-slot handle-set record, followed by
-/// an end-anchored four-string table. Decoding walks the record index, string
-/// table, empty-record form, handle-set slots, and the handle/tagged tail,
-/// populating every `external_reference*` arena.
 pub(crate) fn external_reference_stream() -> Vec<u8> {
     external_reference_stream_with_strings(&["child.prt", "dirA", "dirB", "extra"])
 }
 
-/// [`external_reference_stream`] with `strings` as its trailing string table.
 pub(crate) fn external_reference_stream_with_strings(strings: &[&str]) -> Vec<u8> {
     let mut p = b"EXTREFSTREAM".to_vec();
     p.extend_from_slice(&[0u8; 13]); // header; byte 24 must be zero
     assert_eq!(p.len(), 25);
-    // Record directory (ascending offsets): empty record 7 at 45, handle-set 6 at 51.
     push_fields(&mut p, "u32:7 u32:45 u32:6 u32:51");
-    p.extend_from_slice(&0u32.to_le_bytes()); // terminator
+    p.extend_from_slice(&0u32.to_le_bytes());
     assert_eq!(p.len(), 45);
-    // Empty record 7: the exact six-byte form.
     p.extend_from_slice(&[1, 0, 0, 0, 0, 1]);
     assert_eq!(p.len(), 51);
-    // Handle-set record 6.
-    p.extend_from_slice(&[1, 0, 0, 0]); // record marker
-    p.extend_from_slice(&2u16.to_be_bytes()); // declared count
+    p.extend_from_slice(&[1, 0, 0, 0]);
+    p.extend_from_slice(&2u16.to_be_bytes());
     p.push(1);
     for slot in [0u32, 1, 2, 3] {
-        p.extend_from_slice(&slot.to_le_bytes()); // id slots
+        p.extend_from_slice(&slot.to_le_bytes());
     }
-    p.push(1); // record[23]
-    p.push(3); // record[24] = token count
-    p.extend_from_slice(&[0xe0, 0, 0, 0, 0x10]); // ascending handles
+    p.push(1);
+    p.push(3);
+    p.extend_from_slice(&[0xe0, 0, 0, 0, 0x10]);
     p.extend_from_slice(&[0xe0, 0, 0, 0, 0x20]);
-    p.push(3); // prefix closing count
-               // Tail: one adjacent persistent-handle / tagged-reference pair.
+    p.push(3);
     p.extend_from_slice(&[0xe0, 0, 0, 0, 0x05, 0xc0, 0, 0, 0x01]);
     assert_eq!(p.len(), 96);
-    // End-anchored string table.
     p.push(1);
     p.extend_from_slice(
         &u32::try_from(strings.len())
@@ -177,56 +158,45 @@ pub(crate) fn external_reference_stream_with_strings(strings: &[&str]) -> Vec<u8
 /// it points at, a one-entry table of contents, and `segment` at offset 137.
 pub(crate) fn display_jt_document(segment_type: u32, segment: &[u8]) -> Vec<u8> {
     let mut data = Vec::new();
-    // Outer index: version 9, one row.
     push_fields(&mut data, "u32:9 u32:1 u32:0");
-    data.extend_from_slice(&100_u32.to_le_bytes()); // word-swapped value
+    data.extend_from_slice(&100_u32.to_le_bytes());
     data.extend_from_slice(&0_u32.to_le_bytes());
-    data.extend_from_slice(&28_u32.to_le_bytes()); // header offset
+    data.extend_from_slice(&28_u32.to_le_bytes());
     data.extend_from_slice(&[0; 4]);
-    // Embedded JT document header at offset 28.
     let mut version = [b' '; 80];
     version[..14].copy_from_slice(b"Version 9.4 JT");
     data.extend_from_slice(&version);
-    data.push(0); // byte order
+    data.push(0);
     data.extend_from_slice(&0_u32.to_le_bytes());
-    data.extend_from_slice(&105_u32.to_le_bytes()); // toc offset
-    data.extend_from_slice(&[1; 16]); // lsg segment id
+    data.extend_from_slice(&105_u32.to_le_bytes());
+    data.extend_from_slice(&[1; 16]);
 
-    // Table of contents at offset 105: one entry.
     data.extend_from_slice(&1_u32.to_le_bytes());
-    data.extend_from_slice(&[2; 16]); // segment id
-    data.extend_from_slice(&137_u32.to_le_bytes()); // segment offset
+    data.extend_from_slice(&[2; 16]);
+    data.extend_from_slice(&137_u32.to_le_bytes());
     data.extend_from_slice(
         &u32::try_from(segment.len())
             .expect("fixture value fits u32")
             .to_le_bytes(),
     );
-    data.extend_from_slice(&segment_type.to_be_bytes()); // attribute
+    data.extend_from_slice(&segment_type.to_be_bytes());
     data.extend_from_slice(segment);
     data
 }
 
-/// [`display_jt_document`] over one segment whose payload is the zlib stream
-/// `compressed`.
 pub(crate) fn display_jt_compressed_document(segment_type: u32, compressed: &[u8]) -> Vec<u8> {
     let compressed_len = u32::try_from(compressed.len()).expect("fixture value fits u32");
     let mut segment = Vec::new();
-    segment.extend_from_slice(&[2; 16]); // segment id
+    segment.extend_from_slice(&[2; 16]);
     segment.extend_from_slice(&segment_type.to_le_bytes());
-    segment.extend_from_slice(&(24 + 9 + compressed_len).to_le_bytes()); // header byte len
-    segment.extend_from_slice(&2_u32.to_le_bytes()); // compression flag
+    segment.extend_from_slice(&(24 + 9 + compressed_len).to_le_bytes());
+    segment.extend_from_slice(&2_u32.to_le_bytes());
     segment.extend_from_slice(&(compressed_len + 1).to_le_bytes());
-    segment.push(2); // algorithm
+    segment.push(2);
     segment.extend_from_slice(compressed);
     display_jt_document(segment_type, &segment)
 }
 
-/// Raw bytes for a `/Root/UG_PART/DisplayJT` container entry: a one-row outer
-/// index pointing at a single embedded JT 9.4 document whose table of contents
-/// declares one compressed segment. Decoding walks
-/// `display_jt_indices -> display_jt_documents -> display_jt_segments ->
-/// display_jt_compressed_element_sequences`, populating those arenas plus
-/// `display_jt_compressed_elements`.
 pub(crate) fn display_jt_basic_stream() -> Vec<u8> {
     let mut inflated = Vec::new();
     inflated.extend_from_slice(&24_u32.to_le_bytes());
@@ -244,54 +214,46 @@ pub(crate) fn display_jt_shape_lod_stream() -> Vec<u8> {
     display_jt_shape_lod_stream_with_representation(&[0xaa, 0xbb, 0xcc, 0xdd])
 }
 
-/// [`display_jt_shape_lod_stream`] with `representation` as the tri-strip
-/// LOD element's compressed representation.
 pub(crate) fn display_jt_shape_lod_stream_with_representation(representation: &[u8]) -> Vec<u8> {
     const TRI_STRIP_LOD_TYPE: [u8; 16] = [
         0xab, 0x10, 0xdd, 0x10, 0xc8, 0x2a, 0xd1, 0x11, 0x9b, 0x6b, 0x00, 0x80, 0xc7, 0xbb, 0x59,
         0x97,
     ];
-    // Tri-strip LOD header body: fixed version/binding fields then the
-    // compressed-representation tail (only hashed, not decoded, by the header).
     let mut body = Vec::new();
-    body.extend_from_slice(&1u16.to_le_bytes()); // base version
-    body.extend_from_slice(&1u16.to_le_bytes()); // vertex version
-    body.extend_from_slice(&0u64.to_le_bytes()); // vertex bindings
-    body.extend_from_slice(&1u16.to_le_bytes()); // topological mesh version
-    body.extend_from_slice(&0u32.to_le_bytes()); // vertex records object id
-    body.extend_from_slice(&1u16.to_le_bytes()); // compressed LOD version
-    body.extend_from_slice(representation); // representation tail
+    body.extend_from_slice(&1u16.to_le_bytes());
+    body.extend_from_slice(&1u16.to_le_bytes());
+    body.extend_from_slice(&0u64.to_le_bytes());
+    body.extend_from_slice(&1u16.to_le_bytes());
+    body.extend_from_slice(&0u32.to_le_bytes());
+    body.extend_from_slice(&1u16.to_le_bytes());
+    body.extend_from_slice(representation);
 
     let element = jt_scene_element(TRI_STRIP_LOD_TYPE, 4, 42, &body);
     let mut payload = element;
     payload.extend_from_slice(&16u32.to_le_bytes());
     payload.extend_from_slice(&[0xff; 16]);
-    payload.extend_from_slice(&[1, 0, 0, 0, 0, 0]); // segment tail
+    payload.extend_from_slice(&[1, 0, 0, 0, 0, 0]);
 
     let segment_byte_len = 24 + u32::try_from(payload.len()).expect("fixture value fits u32");
     let mut segment = Vec::new();
-    segment.extend_from_slice(&[2; 16]); // segment id
-    segment.extend_from_slice(&7u32.to_le_bytes()); // segment type
-    segment.extend_from_slice(&segment_byte_len.to_le_bytes()); // header byte len
+    segment.extend_from_slice(&[2; 16]);
+    segment.extend_from_slice(&7u32.to_le_bytes());
+    segment.extend_from_slice(&segment_byte_len.to_le_bytes());
     segment.extend_from_slice(&payload);
 
     display_jt_document(7, &segment)
 }
 
-/// A JT Int32 packet whose arithmetic-coded lane declares one million values
-/// over a 65-entry probability table: 65 million decoder table lookups, above
-/// the per-lane work bound.
 pub(crate) fn jt_arithmetic_packet_above_the_work_bound() -> Vec<u8> {
     let mut bits = Vec::new();
-    // Symbol, occurrence and value widths, then the value minimum.
     for (value, width) in [(1_u32, 6), (0, 6), (0, 6), (0, 32)] {
         bits.extend((0..width).rev().map(|shift| (value >> shift) & 1 != 0));
     }
     bits.extend([false; 65]);
     let mut packet = 1_000_000_u32.to_le_bytes().to_vec();
-    packet.push(3); // arithmetic codec
-    packet.extend_from_slice(&0_u32.to_le_bytes()); // code bit length
-    packet.extend_from_slice(&65_u16.to_be_bytes()); // probability entries
+    packet.push(3);
+    packet.extend_from_slice(&0_u32.to_le_bytes());
+    packet.extend_from_slice(&65_u16.to_be_bytes());
     for chunk in bits.chunks(8) {
         let byte = chunk
             .iter()
@@ -301,15 +263,11 @@ pub(crate) fn jt_arithmetic_packet_above_the_work_bound() -> Vec<u8> {
     packet
 }
 
-/// Raw bytes for a `/Root/UG_PART/DisplayJT` container entry whose single type-31
-/// property segment inflates to one string-property atom, decoding
-/// `display_jt_string_property_atoms`.
 pub(crate) fn display_jt_string_property_stream() -> Vec<u8> {
     const STRING_PROPERTY_ATOM_TYPE: [u8; 16] = [
         0x6e, 0x10, 0xdd, 0x10, 0xc8, 0x2a, 0xd1, 0x11, 0x9b, 0x6b, 0x00, 0x80, 0xc7, 0xbb, 0x59,
         0x97,
     ];
-    // String atom body: the fixed prefix, a UTF-16 length, then the code units.
     let mut body = vec![1, 0, 0, 0, 0, 0x40, 1, 0];
     body.extend_from_slice(&2u32.to_le_bytes());
     for unit in "JT".encode_utf16() {
@@ -323,8 +281,6 @@ pub(crate) fn display_jt_string_property_stream() -> Vec<u8> {
     display_jt_compressed_document(31, &zlib_compress_at_level(&inflated, 1))
 }
 
-/// Frame one JT logical element: length-prefixed `[type_id][base_type][object_id]
-/// [body]`, matching `parse_jt_element_sequence`.
 fn jt_scene_element(type_id: [u8; 16], base_type: u8, object_id: u32, body: &[u8]) -> Vec<u8> {
     let mut element = Vec::new();
     let byte_len = 16 + 1 + 4 + body.len();
@@ -338,12 +294,6 @@ fn jt_scene_element(type_id: [u8; 16], base_type: u8, object_id: u32, body: &[u8
     element
 }
 
-/// Raw bytes for a `/Root/UG_PART/DisplayJT` container entry whose single type-1
-/// scene-graph segment inflates to an element sequence of one instance, group,
-/// partition, range-LOD, tri-strip shape, and geometric-transform node.
-/// Decoding populates `display_jt_base_node_data`, `_group_node_data`,
-/// `_instance_nodes`, `_partition_nodes`, `_range_lod_nodes`,
-/// `_tri_strip_shape_nodes`, and `_geometric_transform_attributes`.
 pub(crate) fn display_jt_scene_graph_stream() -> Vec<u8> {
     const INSTANCE: [u8; 16] = [
         0x2a, 0x10, 0xdd, 0x10, 0xc8, 0x2a, 0xd1, 0x11, 0x9b, 0x6b, 0x00, 0x80, 0xc7, 0xbb, 0x59,
@@ -365,22 +315,17 @@ pub(crate) fn display_jt_scene_graph_stream() -> Vec<u8> {
         0x83, 0x10, 0xdd, 0x10, 0xc8, 0x2a, 0xd1, 0x11, 0x9b, 0x6b, 0x00, 0x80, 0xc7, 0xbb, 0x59,
         0x97,
     ];
-    // A group node whose object-type UUID matches no specialized scene node, so
-    // only the base-node and group-node extractors decode it.
     const GROUP: [u8; 16] = [0x11; 16];
 
-    // Instance node body: base header (attribute id 7) then a one-child family.
     let mut instance = Vec::new();
     push_fields(&mut instance, "u16:1 u32:0x20 u32:1 u32:7 u16:1 u32:9");
 
-    // Group node body: base header (no attributes) then ordered children.
     let mut group = Vec::new();
     push_fields(
         &mut group,
         "u16:1 u32:0 u32:0 u16:1 u32:2 u32:7 u32:9 04 03 02 01",
     );
 
-    // Partition node body.
     let mut partition = Vec::new();
     push_fields(
         &mut partition,
@@ -398,7 +343,6 @@ pub(crate) fn display_jt_scene_graph_stream() -> Vec<u8> {
         partition.extend_from_slice(&value.to_le_bytes());
     }
 
-    // Range-LOD node body.
     let mut range = Vec::new();
     push_fields(
         &mut range,
@@ -409,7 +353,6 @@ pub(crate) fn display_jt_scene_graph_stream() -> Vec<u8> {
         range.extend_from_slice(&value.to_le_bytes());
     }
 
-    // Tri-strip shape node body.
     let mut tri_strip = Vec::new();
     push_fields(&mut tri_strip, "u16:1 u32:0x20 u32:0 u16:1");
     for value in [0.0f32, 1.0, 2.0, 3.0, 4.0, 5.0] {
@@ -427,7 +370,6 @@ pub(crate) fn display_jt_scene_graph_stream() -> Vec<u8> {
         "u32:4096 f32:0.75 u16:2 u64:0x102 18 0d 10 08 u64:0x304",
     );
 
-    // Geometric-transform attribute body (sparse affine matrix).
     let mut geom = Vec::new();
     push_fields(&mut geom, "u16:1 08 u32:0 u16:1 u16:0x000e");
     for value in [1.25f32, -2.5, 4.0] {
@@ -441,80 +383,60 @@ pub(crate) fn display_jt_scene_graph_stream() -> Vec<u8> {
     inflated.extend_from_slice(&jt_scene_element(RANGE_LOD, 1, 4, &range));
     inflated.extend_from_slice(&jt_scene_element(TRI_STRIP_SHAPE, 2, 5, &tri_strip));
     inflated.extend_from_slice(&jt_scene_element(GEOMETRIC_TRANSFORM, 3, 6, &geom));
-    // End-of-sequence marker.
     inflated.extend_from_slice(&16u32.to_le_bytes());
     inflated.extend_from_slice(&[0xff; 16]);
 
     display_jt_compressed_document(1, &zlib_compress_at_level(&inflated, 1))
 }
 
-/// A Parasolid `(partition)` stream carrying the neutral-binary attribute and
-/// typed-entity records (`00 4f`/`00 50` class declaration, `00 51` framed
-/// entity, `00 52`/`00 53` counted value records, `00 54` string record). The
-/// `00 51` entity's references resolve to the value and string records, and its
-/// definition reference selects the class declaration, so the join arenas
-/// (`parasolid_entity_51_numeric_uses`, `parasolid_entity_51_string_uses`,
-/// `parasolid_attribute_class_uses`) are populated as well.
 pub(crate) fn parasolid_entity_records_stream() -> Vec<u8> {
     let mut s = Vec::new();
     s.extend_from_slice(b"PS\x00\x00\x00/: TRANSMIT FILE (partition) created by modeller\x00\x00\x00\x0fSCH_TEST_1_9999\x00");
 
-    // `00 4f` attribute identifier with identity xmt 201, followed by its
-    // `00 50` definition record with identity xmt 202 and one field.
     s.extend_from_slice(&[0x00, 0x4f]);
-    s.extend_from_slice(&10u32.to_be_bytes()); // name length
-    s.extend_from_slice(&201u16.to_be_bytes()); // class identity xmt
+    s.extend_from_slice(&10u32.to_be_bytes());
+    s.extend_from_slice(&201u16.to_be_bytes());
     s.extend_from_slice(b"ATTR_CLASS");
-    s.extend_from_slice(&[0x00, 0x50]); // field-record tag
-    s.extend_from_slice(&1u32.to_be_bytes()); // field count
-    s.extend_from_slice(&202u16.to_be_bytes()); // field-record xmt
-    s.extend_from_slice(&1u16.to_be_bytes()); // null next-definition reference
-    s.extend_from_slice(&201u16.to_be_bytes()); // identifier reference
-    s.extend_from_slice(&9000u32.to_be_bytes()); // type id
-    s.extend_from_slice(&[0; 8]); // event actions
-    s.extend_from_slice(&1u16.to_be_bytes()); // null field-name-list reference
-    s.extend_from_slice(&[0; 16]); // legal-owner flags
-    s.push(0x01); // one field code
+    s.extend_from_slice(&[0x00, 0x50]);
+    s.extend_from_slice(&1u32.to_be_bytes());
+    s.extend_from_slice(&202u16.to_be_bytes());
+    s.extend_from_slice(&1u16.to_be_bytes());
+    s.extend_from_slice(&201u16.to_be_bytes());
+    s.extend_from_slice(&9000u32.to_be_bytes());
+    s.extend_from_slice(&[0; 8]);
+    s.extend_from_slice(&1u16.to_be_bytes());
+    s.extend_from_slice(&[0; 16]);
+    s.push(0x01);
 
-    // `00 52` counted unsigned-integer record, identity xmt 101, one value.
     s.extend_from_slice(&[0x00, 0x52]);
-    s.extend_from_slice(&1u32.to_be_bytes()); // count
-    s.extend_from_slice(&101u16.to_be_bytes()); // identity xmt
-    s.extend_from_slice(&7u32.to_be_bytes()); // value
+    s.extend_from_slice(&1u32.to_be_bytes());
+    s.extend_from_slice(&101u16.to_be_bytes());
+    s.extend_from_slice(&7u32.to_be_bytes());
 
-    // `00 53` counted binary64 record, identity xmt 102, one finite value.
     s.extend_from_slice(&[0x00, 0x53]);
-    s.extend_from_slice(&1u32.to_be_bytes()); // count
-    s.extend_from_slice(&102u16.to_be_bytes()); // identity xmt
-    s.extend_from_slice(&1.5f64.to_be_bytes()); // value
+    s.extend_from_slice(&1u32.to_be_bytes());
+    s.extend_from_slice(&102u16.to_be_bytes());
+    s.extend_from_slice(&1.5f64.to_be_bytes());
 
-    // `00 54` printable string record, identity xmt 100.
     s.extend_from_slice(&[0x00, 0x54]);
-    s.extend_from_slice(&10u32.to_be_bytes()); // length
-    s.extend_from_slice(&100u16.to_be_bytes()); // identity xmt
+    s.extend_from_slice(&10u32.to_be_bytes());
+    s.extend_from_slice(&100u16.to_be_bytes());
     s.extend_from_slice(b"ATTR_LABEL");
-    s.push(0x00); // terminator
+    s.push(0x00);
 
-    // `00 51` framed entity: flags 1 (low_flag 1 -> six references), identity
-    // xmt 50, sequence 2, definition xmt 202. Its leading structural references
-    // collide with the framed string, integer and double identities. Its
-    // trailing value reference is 152 and resolves to none of those values.
     s.extend_from_slice(&[0x00, 0x51]);
-    s.extend_from_slice(&1u32.to_be_bytes()); // flags
-    s.extend_from_slice(&50u16.to_be_bytes()); // identity xmt
-    s.extend_from_slice(&2u32.to_be_bytes()); // sequence
-    s.extend_from_slice(&202u16.to_be_bytes()); // definition xmt
+    s.extend_from_slice(&1u32.to_be_bytes());
+    s.extend_from_slice(&50u16.to_be_bytes());
+    s.extend_from_slice(&2u32.to_be_bytes());
+    s.extend_from_slice(&202u16.to_be_bytes());
     for reference in [100u16, 101, 102, 150, 151, 152] {
         s.extend_from_slice(&reference.to_be_bytes());
     }
-    s.extend_from_slice(&[0xaa, 0xaa]); // trailing padding
+    s.extend_from_slice(&[0xaa, 0xaa]);
 
     s
 }
 
-/// [`topology_partition_stream`] under a base-13006 transmit header whose
-/// primary framing stops before the first record, with a base-schema BODY
-/// that stores `res_linear` (metres) in place of the fixed BODY record.
 pub(crate) fn primary_stopped_topology_stream(res_linear: f64) -> Vec<u8> {
     primary_stopped_stream(
         &topology_partition_stream(),
@@ -524,11 +446,6 @@ pub(crate) fn primary_stopped_topology_stream(res_linear: f64) -> Vec<u8> {
     )
 }
 
-/// `fixed`, a stream whose first record after the `SCH_TEST_1_9999` header is
-/// a 24-byte BODY, under a base-13006 transmit header of `description` whose
-/// primary framing stops before the first record, with a base-schema BODY of
-/// node id `body_node_id` that stores `res_linear` (metres) in place of the
-/// fixed BODY record.
 pub(crate) fn primary_stopped_stream(
     fixed: &[u8],
     description: &str,
@@ -543,15 +460,12 @@ pub(crate) fn primary_stopped_stream(
         s.extend(field.as_bytes());
     }
     s.extend(0u32.to_be_bytes());
-    // Node type 0 stops the primary sequence.
     s.extend([0, 0]);
     s.extend(base_body(2, body_node_id, res_linear));
     s.extend_from_slice(&fixed[records + 24..]);
     s
 }
 
-/// A base-schema BODY at `xmt` of node id `node_id` that stores `res_linear`
-/// (metres).
 pub(crate) fn base_body(xmt: u32, node_id: u32, res_linear: f64) -> Vec<u8> {
     use cadmpeg_parasolid::test_support::encoded_xmt;
     let mut s = base_record(12, xmt, node_id, &[1; 6]);
@@ -569,9 +483,6 @@ pub(crate) fn base_body(xmt: u32, node_id: u32, res_linear: f64) -> Vec<u8> {
     s
 }
 
-/// A BODY at `xmt` whose first use declares the field list of edit-program
-/// `form` (27, 29, 33, 34, 35, or 36). Each pointer is null and each integer is
-/// zero, except the fields `set` names; the BODY is a solid.
 pub(crate) fn declared_body(form: u8, xmt: u32, set: &[(&str, u32)]) -> Vec<u8> {
     use cadmpeg_parasolid::test_support::encoded_xmt;
     let (declaration, _, fields) = cadmpeg_parasolid::test_support::owned_deltas::body(form);
@@ -596,10 +507,6 @@ pub(crate) fn declared_body(form: u8, xmt: u32, set: &[(&str, u32)]) -> Vec<u8> 
     s
 }
 
-/// [`primary_terminated_topology_stream`] under an embedded-schema header,
-/// with its base-schema BODY 2 replaced by a [`declared_body`] of
-/// edit-program `form` that sets `set`. Each other node's first use states
-/// that it keeps its base fields.
 pub(crate) fn primary_terminated_declared_body_stream(form: u8, set: &[(&str, u32)]) -> Vec<u8> {
     let base = primary_terminated_topology_stream([0.01, 0.02, 0.03]);
     let body = base_body(2, 60, 1.0e-8);
@@ -617,8 +524,6 @@ pub(crate) fn primary_terminated_declared_body_stream(form: u8, set: &[(&str, u3
     s.extend(declared_body(form, 2, set));
     let mut at = start + body.len();
     let terminator = base.len() - 4;
-    // SHELL, FACE, LOOP, FIN, EDGE, PLANE, LINE, VERTEX, REGION, and the
-    // POINT, which runs to the terminator.
     for length in [24, 39, 16, 23, 32, 91, 67, 28, 19, 0] {
         let end = if length == 0 { terminator } else { at + length };
         s.extend_from_slice(&base[at..at + 2]);
@@ -630,8 +535,6 @@ pub(crate) fn primary_terminated_declared_body_stream(form: u8, set: &[(&str, u3
     s
 }
 
-/// Writes `node_id`, when the record has one, and the null reference in
-/// each pointer cell of `record` at `pointers` that holds zero.
 fn base_fields(record: &mut [u8], node_id: Option<u32>, pointers: &[usize]) {
     if let Some(node_id) = node_id {
         record[4..8].copy_from_slice(&node_id.to_be_bytes());
@@ -643,17 +546,11 @@ fn base_fields(record: &mut [u8], node_id: Option<u32>, pointers: &[usize]) {
     }
 }
 
-/// [`topology_partition_stream`] under a base-13006 transmit header whose
-/// primary sequence frames each record and ends at its terminator. A
-/// base-schema BODY and REGION take the place of the fixed ones, each other
-/// record states a node id and null references in place of its zero
-/// references, and POINT 11 stores `point` (metres).
 pub(crate) fn primary_terminated_topology_stream(point: [f64; 3]) -> Vec<u8> {
     use cadmpeg_parasolid::test_support::encoded_xmt;
     let fixed = topology_partition_stream();
     let marker = b"SCH_TEST_1_9999\x00";
     let records = find(&fixed, marker).unwrap() + marker.len();
-    // SHELL, FACE, LOOP, FIN, EDGE, PLANE, LINE, and VERTEX follow the BODY.
     let region = records + 24 + 24 + 39 + 16 + 23 + 32 + 91 + 67 + 28;
     assert_eq!(fixed[region..region + 4], [0, 19, 0, 12]);
     let mut s = b"PS".to_vec();
@@ -669,8 +566,6 @@ pub(crate) fn primary_terminated_topology_stream(point: [f64; 3]) -> Vec<u8> {
     let mut topology = fixed[records + 24..region].to_vec();
     let mut at = 0;
     let mut node_id = 41;
-    // The length, node-id presence, and pointer cells of SHELL, FACE, LOOP,
-    // FIN, EDGE, PLANE, LINE, and VERTEX.
     for (length, has_node_id, pointers) in [
         (24, true, &[8, 10, 12, 14, 16, 18, 20, 22][..]),
         (39, true, &[8, 18, 20, 22, 24, 26, 29, 31, 33, 35, 37][..]),
@@ -705,9 +600,6 @@ pub(crate) fn primary_terminated_topology_stream(point: [f64; 3]) -> Vec<u8> {
     s
 }
 
-/// `stream`, a [`topology_partition_stream`], with the identity of each record
-/// whose XMT `widen` selects, and every reference to it, moved past 32767 into
-/// the four-byte pointer cell.
 pub(crate) fn widen_topology_xmts(stream: &[u8], widen: impl Fn(u16) -> bool) -> Vec<u8> {
     const WIDE_BASE: u32 = 40_000;
     let marker = b"SCH_TEST_1_9999\x00";
@@ -742,9 +634,6 @@ pub(crate) fn widen_topology_xmts(stream: &[u8], widen: impl Fn(u16) -> bool) ->
     out
 }
 
-/// A sheet face bounded by a quarter circle and two lines. The loop runs
-/// A -> B along the arc, B -> O, and O -> A; each FIN.vertex is the vertex at
-/// the end of its FIN. The O -> A line has curve sense `-`.
 pub(crate) fn quarter_disc_topology_partition_stream() -> Vec<u8> {
     let mut s = Vec::new();
     s.extend_from_slice(b"PS\x00\x00");
@@ -945,8 +834,6 @@ pub(crate) fn pcurve_topology_partition_stream() -> Vec<u8> {
     stream
 }
 
-/// Append FACE 14 of shell `shell` on surface `surface`, with LOOP 15, FIN 16
-/// and EDGE 17.
 pub(crate) fn push_face_14(stream: &mut Vec<u8>, previous: u16, shell: u16, surface: u16) {
     stream.extend(face_record(14, 0.000_2, [1, previous, 15, shell, surface]));
     stream.extend(loop_record(15, [16, 14, 1]));
@@ -1029,7 +916,6 @@ pub(crate) fn blend_surface_with_forward_blend_support() -> Vec<u8> {
     stream
 }
 
-/// An intersection record on surface 6 at both sides, with no charts.
 fn push_intersection_record(stream: &mut Vec<u8>, xmt: u16) {
     let mut intersection = record(38, 31);
     put_ref(&mut intersection, 2, xmt);
@@ -1111,8 +997,6 @@ pub(crate) fn partial_ext11_charted_intersection_curve_stream() -> Vec<u8> {
     stream
 }
 
-/// Wrap a partition topology and its ext11 intersection auxiliaries as a paired
-/// partition/deltas stream set.
 pub(crate) fn prt_with_ext11_intersection(partition: &[u8], ext11: &[u8]) -> Vec<u8> {
     prt_with_streams(&[partition, &ext11_intersection_deltas(ext11)])
 }
@@ -1197,8 +1081,6 @@ pub(crate) fn inline_descriptor_intersection_curve_stream() -> Vec<u8> {
     stream
 }
 
-/// Append LOOP `loop_xmt` of FACE `face`, whose single FIN `fin_xmt` is a
-/// vertex-loop FIN at VERTEX `vertex`.
 pub(crate) fn push_vertex_loop(
     stream: &mut Vec<u8>,
     loop_xmt: u16,
@@ -1228,9 +1110,6 @@ pub(crate) fn push_vertex_loop(
     stream.extend(fin);
 }
 
-/// A [`topology_partition_stream`] whose FACE 4 has a second LOOP 21: a
-/// vertex loop with FIN 22 at VERTEX `vertex`. VERTEX 40 at POINT 41 is
-/// no EDGE endpoint.
 pub(crate) fn vertex_loop_topology_partition_stream(vertex: u16) -> Vec<u8> {
     let mut stream = topology_partition_stream();
     let ring_loop = super::test_bytes::record_offset(&stream, 15, 5);

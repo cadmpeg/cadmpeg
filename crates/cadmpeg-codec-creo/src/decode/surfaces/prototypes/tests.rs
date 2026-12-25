@@ -243,8 +243,6 @@ fn first_instance_type26_radius_override_replaces_prototype_radii() {
 
 #[test]
 fn first_instance_cone_takes_the_signs_that_its_row_envelope_proves() {
-    // One half of a countersink. The prototype alone reads the apex height as
-    // positive; the row's envelope holds only for the negative one.
     let envelope = [
         24, 40, 189, 243, 182, 69, 161, 202, 165, 17, 80, 208, 229, 96, 65, 137, 40, 223, 150, 135,
         43, 2, 12, 74, 40, 182, 240, 6, 141, 184, 186, 203, 47, 10, 0, 222, 105, 120, 212, 253,
@@ -319,7 +317,6 @@ fn first_instance_torus_radii_are_in_millimeters_at_ir_admission() {
     assert!((torus.minor_radius().get() - 6.35).abs() <= EPS_PROTOTYPE_RADIUS_MM);
 }
 
-/// A prototype whose one parameter `name` holds `value`.
 fn one_parameter_record(
     family: crate::surface::SurfacePrototypeFamily,
     name: &str,
@@ -338,7 +335,6 @@ fn one_parameter_record(
     }
 }
 
-/// A 4 x 3 local system that holds `values`.
 fn local_sys_value(values: Vec<Option<f64>>) -> crate::surface::SurfaceNamedValue {
     let mut array =
         crate::surface::arrays::DimensionedScalars::empty(4, 3).expect("valid scalar array");
@@ -346,8 +342,6 @@ fn local_sys_value(values: Vec<Option<f64>>) -> crate::surface::SurfaceNamedValu
     crate::surface::SurfaceNamedValue::ScalarArray(array)
 }
 
-/// A torus prototype whose 4 x 3 local system refuses `values`, one of which is
-/// not finite, and so holds no scalar.
 fn torus_with_refused_local_sys(values: [f64; 12]) -> crate::surface::SurfacePrototypeRecord {
     let mut array =
         crate::surface::arrays::DimensionedScalars::empty(4, 3).expect("valid scalar array");
@@ -402,7 +396,6 @@ fn prototype_local_frame_rejects_nonfinite_unused_support_values() {
     assert_eq!(super::prototype_local_frame(&record), None);
 }
 
-/// A legacy ASCII part whose one surface row is described by `body`.
 fn legacy_surface_part(body: &str) -> String {
     format!(
         r"#UGC:2 PART 1
@@ -707,9 +700,6 @@ fn in_range_section_extent_states_its_declared_end() {
     assert!(error.to_string().contains("VisibGeom"));
 }
 
-/// A legacy ASCII part whose one spline carrier states an `n` by `n`
-/// interpolation grid with unit-spaced parameters. The `x` coordinates are
-/// `x_step` apart, and `x_tangent` is their derivative at the `u` boundaries.
 fn legacy_spline_grid_part(n: u32, x_step: f64, x_tangent: f64) -> Vec<u8> {
     let real_array = |values: &[f64]| {
         values

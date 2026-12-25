@@ -11,8 +11,6 @@ fn streams(bodies: usize) -> Vec<(String, Vec<u8>)> {
     streams_of_kinds(&vec![false; bodies])
 }
 
-/// The skeleton of a part with one body per entry, a sheet body where the
-/// entry is `true`.
 fn streams_of_kinds(sheets: &[bool]) -> Vec<(String, Vec<u8>)> {
     let numbering = Numbering::new(sheets.len(), &[]).expect("the part numbers");
     let bodies = sheets
@@ -125,7 +123,6 @@ fn keywords_group_records_by_tag_and_order_them_by_identifier_text() {
     }
 }
 
-/// The `id` of each `KeyWords` record, by its name.
 fn keyword_ids(streams: &[(String, Vec<u8>)]) -> std::collections::BTreeMap<String, u32> {
     let keywords = stream(streams, "swXmlContents/KeyWords");
     let text = std::str::from_utf8(&keywords[1..]).expect("UTF-8");
@@ -177,9 +174,6 @@ fn the_default_tree_takes_the_native_identifiers_and_user_objects_follow_it() {
     ]
     .map(|(name, id)| (name.to_owned(), id));
     assert_eq!(ids, std::collections::BTreeMap::from(expected));
-    // The sketch's two dimensions and the extrusion's depth take the three
-    // identifiers between the user features and the notes folders; each
-    // writes its identifier eleven bytes after its value.
     let resolved = stream(&streams, "Contents/Config-0-ResolvedFeatures");
     let parameters = walk
         .parameters
@@ -217,7 +211,6 @@ fn stored_bodies_follow_the_user_features_and_precede_the_last_folders() {
     assert_eq!(empty.markups, ids::FIRST_USER + 2);
 }
 
-/// A sketch on the Top plane: a line, an arc from its end and a circle.
 fn top_sketch() -> super::sketch::Sketch {
     use super::sketch::{Curve, Dimension, DimensionClass, Operand, Point, Relation, Sketch};
     let point = |at: [f64; 2], kind: u32| Point { at, kind };
@@ -316,9 +309,6 @@ fn a_user_sketch_walks_to_the_end_without_a_profile_body() {
     assert_eq!(marks.collect::<Vec<_>>(), ["Imported1"]);
 }
 
-/// The streams of a part holding `top_sketch` and a 5 mm blind extrusion of
-/// it, numbered as the history summary numbers them, and the decoder's exact
-/// walk of its `ResolvedFeatures` stream.
 fn extruded_top_sketch_streams() -> (Vec<(String, Vec<u8>)>, crate::carchive::Walk) {
     let features = [
         super::Feature::Sketch(top_sketch()),
@@ -355,8 +345,6 @@ fn extruded_top_sketch_streams() -> (Vec<(String, Vec<u8>)>, crate::carchive::Wa
     (streams, walk)
 }
 
-/// The `ResolvedFeatures` stream of [`extruded_top_sketch_streams`] and the
-/// walk of it.
 fn extruded_top_sketch() -> (Vec<u8>, crate::carchive::Walk) {
     let (streams, walk) = extruded_top_sketch_streams();
     let resolved = stream(&streams, "Contents/Config-0-ResolvedFeatures").to_vec();
@@ -377,9 +365,6 @@ fn an_extrusion_writes_the_extrusion_family_word() {
 #[test]
 fn a_top_plane_sketch_references_its_plane_with_the_plane_rotation() {
     let (resolved, _) = extruded_top_sketch();
-    // The Top plane's feature number `3` and the time stamp, u16 `0`, the
-    // Top plane's word `2`, u16 `0`, flag `1`, the rotation row by row (its
-    // columns are the plane's axes), a zero translation and f64 `1`.
     let axes = super::tree::Plane::Top.axes();
     let mut reference = [ids::TOP_PLANE, super::TIME_STAMP]
         .iter()
@@ -392,8 +377,6 @@ fn a_top_plane_sketch_references_its_plane_with_the_plane_rotation() {
             .chain([0.0, 0.0, 0.0, 1.0])
             .flat_map(f64::to_le_bytes),
     );
-    // The trailer: three zero bytes, u32 `4`, i32 `-1`, u32 `0`, an
-    // identifier past the extruded body's `101`, u32 `1`.
     reference.extend([0, 0, 0]);
     reference.extend(
         [4_u32, u32::MAX, 0, 102, 1]
@@ -412,9 +395,6 @@ fn a_top_plane_sketch_references_its_plane_with_the_plane_rotation() {
 #[test]
 fn the_origin_sketch_holds_the_plane_reference_trailer_of_native_origin_sketches() {
     let (resolved, _) = extruded_top_sketch();
-    // After the Front plane's zero frame and f64 `1`: three zero bytes, u32
-    // `4`, i32 `-7`, u32 `0`, identifier `101`, u32 `0`, two empty hop lists
-    // and four zero bytes, before the user sketch.
     let mut trailer = 1.0_f64.to_le_bytes().to_vec();
     push_fields(&mut trailer, "00 00 00 u32:4 i32:-7 u32:0");
     trailer.extend(super::tree::ORIGIN_PLANE_REFERENCE.to_le_bytes());
@@ -433,9 +413,6 @@ fn the_origin_sketch_holds_the_plane_reference_trailer_of_native_origin_sketches
 #[test]
 fn chains_name_curves_by_the_chain_identifiers_their_records_store() {
     let (resolved, walk) = extruded_top_sketch();
-    // A record head: `ff ff`, schema `1f 00`, slot `3`, eight `ff` bytes and
-    // f32 `-1`; the ten bytes before a curve record hold its chain
-    // identifier at -8.
     let mut head = vec![0xff, 0xff, 0x1f, 0x00, 0x03];
     head.extend([0xff; 8]);
     head.extend((-1.0_f32).to_le_bytes());
@@ -476,7 +453,6 @@ fn chains_name_curves_by_the_chain_identifiers_their_records_store() {
     assert!(!stored.contains(&0), "{stored:?}");
 }
 
-/// The class map of the written `Config-0`, read with the decoder.
 fn class_map(streams: &[(String, Vec<u8>)]) -> std::collections::BTreeMap<u32, String> {
     let config = stream(streams, "Contents/Config-0");
     let resolved = stream(streams, "Contents/Config-0-ResolvedFeatures");
@@ -512,7 +488,6 @@ fn a_sheet_body_takes_the_surface_body_class() {
     assert_eq!(walk.status, crate::carchive::Status::End);
 }
 
-/// The offset of the first `CString` holding `text` in `bytes`.
 fn cstring_at(bytes: &[u8], text: &str) -> usize {
     let needle = cstring(text);
     bytes
@@ -521,7 +496,6 @@ fn cstring_at(bytes: &[u8], text: &str) -> usize {
         .unwrap_or_else(|| panic!("{text} is written"))
 }
 
-/// The end of the last `CString` holding `text` in `bytes`.
 fn last_cstring_end(bytes: &[u8], text: &str) -> usize {
     let needle = cstring(text);
     bytes
@@ -546,7 +520,6 @@ fn the_unit_names_follow_their_count() {
 fn the_sketch_block_manager_lists_the_notes_area_view() {
     let streams = streams(0);
     let config = stream(&streams, "Contents/Config-0");
-    // The annotation views take 200 and 201; the notes-area view 202.
     let notes = cstring_at(config, "Notes Area");
     let list = (0..notes)
         .rev()
@@ -558,7 +531,6 @@ fn the_sketch_block_manager_lists_the_notes_area_view() {
         })
         .expect("the notes-area view index, u32 199, one identifier and the index");
     assert!(list < notes);
-    // The notes-area view's 50 bytes follow its 115 view bytes.
     let tail = notes + 4 + 2 * "Notes Area".len() + 1 + 115;
     assert_eq!(config[tail + 10], 4);
 }

@@ -28,17 +28,14 @@ use super::SldprtCodec;
 
 const EPS_SAME_POINT: f64 = 1.0e-9;
 
-/// Extension of the committed fixture inputs.
 const FIXTURE_EXTENSION: &str = "sldprt";
 
-/// Crate-relative regeneration hint used in every failure message.
 const REGENERATE: &str = "UPDATE_GOLDEN=1 cargo test -p cadmpeg-codec-sldprt golden";
 
 fn harness() -> Harness {
     Harness::new(env!("CARGO_MANIFEST_DIR"), FIXTURE_EXTENSION, REGENERATE)
 }
 
-/// The branches this codec pins, in golden-directory order.
 fn branches() -> [Branch; 2] {
     [
         Branch::named("inspect", |bytes| inspect_snapshot(&SldprtCodec, bytes)),
@@ -46,7 +43,6 @@ fn branches() -> [Branch; 2] {
     ]
 }
 
-/// The key of a `SolidWorks` identifier: everything after its last `#`.
 fn identifier_key(id: &str) -> Option<&str> {
     id.starts_with("sldprt:")
         .then(|| id.rsplit_once('#'))
@@ -54,16 +50,11 @@ fn identifier_key(id: &str) -> Option<&str> {
         .map(|(_, key)| key)
 }
 
-/// Splits an identifier key into its head component and the rest.
 fn split_key(key: &str) -> (&str, Option<&str>) {
     key.split_once(':')
         .map_or((key, None), |(head, rest)| (head, Some(rest)))
 }
 
-/// The identifier scopes whose key head is a container section ordinal.
-///
-/// `brep` and `appearance` are absent: their heads are Parasolid tags inside
-/// replayed payloads and must compare exactly.
 const SECTION_SCOPED_IDENTIFIERS: [&str; 6] = [
     "sldprt:displaylist:",
     "sldprt:feature-input:",
@@ -73,13 +64,10 @@ const SECTION_SCOPED_IDENTIFIERS: [&str; 6] = [
     "sldprt:model:",
 ];
 
-/// Compare neutral semantics after mapping source section positions through
-/// their unique admitted member names. Native and source metadata are excluded.
 fn neutral_document(bytes: &[u8]) -> String {
     neutral_text(bytes, &decode_container(bytes))
 }
 
-/// [`neutral_document`] of `bytes` from their decode `decoded`.
 fn neutral_text(bytes: &[u8], decoded: &Result<DecodeResult, DecodeFailure>) -> String {
     let value = match decoded {
         Ok(result) => {
@@ -97,21 +85,16 @@ fn decode_container(bytes: &[u8]) -> Result<DecodeResult, DecodeFailure> {
     SldprtCodec.decode(&mut Cursor::new(bytes.to_vec()), &DecodeOptions::default())
 }
 
-/// Every committed golden still matches what the codec produces.
 #[test]
 fn golden_snapshots_hold() {
     harness().check(&branches());
 }
 
-/// Putting the same bytes through a branch twice produces identical text.
 #[test]
 fn golden_output_is_deterministic() {
     harness().check_determinism(&branches());
 }
 
-/// Every fixture survives a decode and comes back byte for byte through the
-/// verbatim-replay path. A fixture whose decode keeps bytes it did not decode
-/// replays too, and its report carries `export:source.carried`.
 #[test]
 fn fixtures_replay_verbatim() {
     let mut marked = 0usize;
@@ -126,8 +109,6 @@ fn fixtures_replay_verbatim() {
     assert!(marked > 0, "no fixture keeps bytes it did not decode");
 }
 
-/// The semantic write path either reproduces a fixture's document or declares
-/// the edit it cannot make.
 #[test]
 fn fixtures_survive_the_semantic_write_path() {
     let mut written_count = 0usize;
@@ -138,9 +119,6 @@ fn fixtures_survive_the_semantic_write_path() {
         }
         if name == "body_history" {
             assert_legacy_history_preconditions(&bytes);
-            // The source's lone configuration is active and owns partition 0.
-            // The writer writes it active without assuming one, and generates
-            // the envelope that states it; the history is the source's.
             let history = |ir: &cadmpeg_ir::CadIr| {
                 let native = crate::test_support::native::sldprt_native(ir);
                 native
@@ -197,8 +175,6 @@ fn fixtures_survive_the_semantic_write_path() {
             continue;
         }
         if name == "written_history_summary" {
-            // The part states no active configuration, so its partition is
-            // written from the document.
             let source = decode_container(&bytes);
             let fixture = bytes.as_slice();
             semantic_roundtrip(&SldprtCodec, &name, &bytes, |outcome| match outcome {
@@ -218,8 +194,6 @@ fn fixtures_survive_the_semantic_write_path() {
             continue;
         }
         if name == "document_envelope" {
-            // The part keeps its `SWObjects` member, and with it
-            // every metadata record.
             let values = |ir: &cadmpeg_ir::CadIr| {
                 ir.model
                     .attributes
@@ -293,9 +267,6 @@ fn fixtures_survive_the_semantic_write_path() {
     );
 }
 
-/// Asserts that each member of the `source` image is a member of the
-/// `written` image or that a loss names its record. A stream the source
-/// stores several times counts each member.
 fn assert_members_carried_or_named(
     name: &str,
     source: &[u8],
@@ -331,8 +302,6 @@ fn assert_members_carried_or_named(
     }
 }
 
-/// Whether `losses` declare that the write omits every body of `source`,
-/// each of which holds a partial face.
 fn omits_every_body(
     source: &cadmpeg_ir::CadIr,
     losses: &[cadmpeg_ir::report::loss::LossNote],
@@ -364,10 +333,6 @@ fn omits_every_body(
         })
 }
 
-/// [`neutral_text`] of `decoded` without its B-rep: the document a write
-/// states when it omits every body. The write keeps the active
-/// configuration, and a part with configurations whose tree holds no feature
-/// states a scope, which types the part's root definition.
 fn brep_free_text(bytes: &[u8], decoded: &DecodeResult) -> String {
     let mut ir = decoded.ir().clone();
     ir.geometry = cadmpeg_ir::document::Topology::default();
@@ -379,20 +344,14 @@ fn brep_free_text(bytes: &[u8], decoded: &DecodeResult) -> String {
     snapshot_text(&normalized_document(&ir, &sections))
 }
 
-/// Whether `message` names record `id` as a whole token.
 fn names_record(message: &str, id: &str) -> bool {
     message.match_indices(id).any(|(at, _)| {
         !message[at + id.len()..].starts_with(|character: char| character.is_ascii_digit())
     })
 }
 
-/// Written fixtures whose measures the semantic write lane compares, the
-/// authored cylinder, sphere and NURBS solids among them.
 const MEASURED_FIXTURE_FLOOR: usize = 16;
 
-/// When the decoded `source` measures a comparable body, asserts that the
-/// decoded `written` container measures the same. Returns whether the
-/// source measures a comparable body.
 fn written_measures_agree(
     name: &str,
     source: &Result<DecodeResult, DecodeFailure>,
@@ -409,11 +368,8 @@ fn written_measures_agree(
     true
 }
 
-/// How far the mutation lane moves an extrusion depth, in millimetres.
 const MUTATION_MM: f64 = 3.0;
 
-/// A blind-depth edit is written as edited over the stored B-rep, which the
-/// export names as the state before the edit.
 #[test]
 fn edited_blind_depth_is_written_over_the_stored_brep_and_named() {
     let mut edited_count = 0usize;
@@ -504,7 +460,6 @@ fn edited_blind_depth_is_written_over_the_stored_brep_and_named() {
     );
 }
 
-/// Every design parameter `Depth` of `ir`, with its value.
 fn depths(ir: &cadmpeg_ir::CadIr) -> Vec<(cadmpeg_ir::design::ids::ParameterId, f64)> {
     ir.design
         .parameters
@@ -519,7 +474,6 @@ fn depths(ir: &cadmpeg_ir::CadIr) -> Vec<(cadmpeg_ir::design::ids::ParameterId, 
         .collect()
 }
 
-/// The size of each topological arena, so a rewrite that loses one fails.
 fn arena_sizes(ir: &cadmpeg_ir::CadIr) -> [usize; 8] {
     let geometry = &ir.geometry;
     [
@@ -534,14 +488,10 @@ fn arena_sizes(ir: &cadmpeg_ir::CadIr) -> [usize; 8] {
     ]
 }
 
-/// How many committed fixtures carry a one-sided blind extrusion.
 const FIXTURES_WITH_A_BLIND_DEPTH: usize = 1;
 
-/// The old history input still carries a depth; only the authored replacement
-/// has the active configuration and B-rep required to exercise the edit guard.
 const LEGACY_FIXTURES_WITH_A_BLIND_DEPTH: usize = 1;
 
-/// Geometry depth states the current model without its design or saved states.
 #[test]
 fn geometry_depth_agrees_with_full_depth() {
     let summary = cadmpeg_test_support::depth::assert_geometry_agrees_with_full(
@@ -551,9 +501,6 @@ fn geometry_depth_agrees_with_full_depth() {
     assert_eq!(summary.cut, summary.inputs - summary.refused, "{summary:?}");
 }
 
-/// One frozen historical container intentionally has a cache header at the
-/// preceding block's end, instead of at a positive anchored-grid displacement.
-/// This proves the malformed layout independently of the decoder's error.
 fn frozen_invalid_cache_fixture(name: &str, bytes: &[u8]) -> bool {
     if name != "container_metadata" {
         return false;
@@ -571,8 +518,6 @@ fn frozen_invalid_cache_fixture(name: &str, bytes: &[u8]) -> bool {
     assert_eq!(u32_at(152 + 10), 180);
     assert_eq!(u32_at(152 + 14), 45);
     assert_eq!(u32_at(152 + 18), 90);
-    // L/stride must be positive for every admitted stride; the actual
-    // displacement here is zero, independent of the chosen stride.
     assert_eq!(152 - preceding_block_end, 0);
     let error = SldprtCodec
         .decode(&mut Cursor::new(bytes.to_vec()), &DecodeOptions::default())
@@ -584,9 +529,6 @@ fn frozen_invalid_cache_fixture(name: &str, bytes: &[u8]) -> bool {
     true
 }
 
-/// The original history bytes lack an active configuration source index and a
-/// typed BODY record, and their loops do not decode. Keep the bytes and their raw
-/// replay coverage; do not turn their unsupported semantic write into a pass.
 fn assert_legacy_history_preconditions(bytes: &[u8]) {
     let scan = crate::test_support::container::scan(bytes);
     assert_eq!(crate::container::active_configuration_index(&scan), None);
@@ -608,10 +550,6 @@ fn assert_legacy_history_preconditions(bytes: &[u8]) {
             .windows(3)
             .any(|bytes| bytes == [0, class, 0xff]));
     }
-    // The three legacy VERTEX records are only 26 bytes including their tag.
-    // The would-be trailing owner is the next VERTEX/POINT class tag, not a
-    // verified entity reference. These offsets were checked from retained raw
-    // partition bytes independently of topology projection.
     for at in [0x15a, 0x174, 0x18e] {
         assert_eq!(&partition.payload[at..at + 2], &[0, 0x12]);
     }
@@ -631,8 +569,6 @@ fn assert_legacy_history_preconditions(bytes: &[u8]) {
         native.feature_histories[0].configurations[0].partition_index(),
         Some(0)
     );
-    // The FACE names a loop whose VERTEX records do not resolve, so the face
-    // stays in partial form under a derived body hierarchy.
     let [face] = result.ir().geometry.faces.as_slice() else {
         panic!("the one partial face");
     };
@@ -652,8 +588,6 @@ fn assert_legacy_history_preconditions(bytes: &[u8]) {
     verbatim_replay_holds(&SldprtCodec, "body_history", bytes);
 }
 
-/// Independently authored, complete sources retain positive geometry coverage
-/// as the older incomplete ownership examples correctly abstain.
 #[test]
 fn complete_authored_golden_inputs_have_typed_geometry_and_active_configuration() {
     use cadmpeg_ir::geometry::{
@@ -754,8 +688,6 @@ fn complete_authored_golden_inputs_have_typed_geometry_and_active_configuration(
     );
 }
 
-/// The fixture is synthetic: it checks the decoder against the link layout
-/// the authored fixtures store.
 #[test]
 fn a_planar_face_loop_runs_counter_clockwise_about_its_normal() {
     let fixtures = harness().fixture_inputs();
@@ -776,7 +708,6 @@ fn a_planar_face_loop_runs_counter_clockwise_about_its_normal() {
             .unwrap();
         point.position().get()
     };
-    // The face is forward on the plane z = 0 with normal +z.
     let mut twice_area = 0.0;
     for id in geometry.loops[0].coedges() {
         let coedge = geometry.coedges.iter().find(|c| &c.id == id).unwrap();
@@ -800,7 +731,6 @@ fn a_planar_face_loop_runs_counter_clockwise_about_its_normal() {
 mod archive_parameter_classes;
 mod authored_coverage;
 
-/// Match physical section ordinals only through unique admitted source names.
 fn section_identities(
     scan: &crate::container::ContainerScan<'_>,
 ) -> Result<BTreeMap<u64, String>, &'static str> {
@@ -846,7 +776,6 @@ fn normalize_identifier(id: &str, sections: &BTreeMap<u64, String>) -> Option<St
     })
 }
 
-/// Arena storage order is not a semantic nested-list order.
 fn canonicalize_model_arena_order(document: &mut serde_json::Value) {
     for home in ["geometry", "model"] {
         let Some(arenas) = document
@@ -1078,9 +1007,6 @@ impl cadmpeg_ir::document::EntityRewrite for DeclaredSectionIdentityRewrite<'_, 
             let target = if cadmpeg_ir::ids::Identity::new(source).is_ok() {
                 normalize_identifier(source, self.sections).unwrap_or_else(|| source.to_owned())
             } else {
-                // Full-fidelity reference fields can carry codec-qualified native
-                // wire references which are not neutral Identity values. Admit a
-                // temporary injective identity only at this typed owner callback.
                 let key = hex_reference(source);
                 let token = format!("sldprt:golden-opaque:reference#{key}");
                 self.opaque_references
@@ -1094,8 +1020,6 @@ impl cadmpeg_ir::document::EntityRewrite for DeclaredSectionIdentityRewrite<'_, 
     }
 }
 
-/// Restore only a leaf changed by the preceding typed owner walk. This paired
-/// structural check never classifies an unchanged ordinary string as a reference.
 fn restore_typed_opaque_references(
     original: &serde_json::Value,
     rewritten: &mut serde_json::Value,
@@ -1125,8 +1049,6 @@ fn restore_typed_opaque_references(
                 "typed rewrite preserves field roster"
             );
             for (key, source) in before {
-                // Typed identity-keyed maps can rename a key. Ordinary map keys
-                // are retained, even when their spelling also names an identity.
                 let target_key = if after.contains_key(key) {
                     key
                 } else {

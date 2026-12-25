@@ -7,15 +7,12 @@ const LINE_TAG: u16 = 0x9cc8;
 const ARC_TAG: u16 = 0x9cc6;
 const POINT_TAG: u16 = 0x9cc2;
 
-/// A lane payload under construction.
 #[derive(Default)]
 struct Lane {
     payload: Vec<u8>,
 }
 
 impl Lane {
-    /// The ten bytes before a record, preceded by the array's count when the
-    /// record is the first of its array.
     fn prefix(&mut self, count: Option<u32>, external: bool) {
         if let Some(count) = count {
             self.payload.extend_from_slice(&count.to_le_bytes());
@@ -35,7 +32,6 @@ impl Lane {
         at
     }
 
-    /// A local point at `(u, v)` metres naming `cells` as the curves that end at it.
     fn point(&mut self, count: Option<u32>, u: f64, v: f64, cells: &[(u16, u16)]) -> usize {
         self.prefix(count, false);
         let at = self.head();
@@ -53,7 +49,6 @@ impl Lane {
         at
     }
 
-    /// The head that line and arc records share, through the word at +72.
     fn curve_head(&mut self, count: Option<u32>, start: u16, end: u16) -> usize {
         self.prefix(count, false);
         let at = self.head();
@@ -65,14 +60,12 @@ impl Lane {
         at
     }
 
-    /// A line record from point slot `start` to `end`.
     fn line(&mut self, count: Option<u32>, start: u16, end: u16) -> usize {
         let at = self.curve_head(count, start, end);
         self.payload.resize(at + 92, 0);
         at
     }
 
-    /// An arc record from `start` to `end` about `centre`.
     fn arc(&mut self, count: Option<u32>, start: u16, end: u16, centre: u16) -> usize {
         let at = self.curve_head(count, start, end);
         self.payload.extend_from_slice(&1i32.to_le_bytes());
@@ -89,7 +82,6 @@ impl Lane {
             .extend_from_slice(&[0xff, 0xff, 0xff, 0xff, 0, 0, 0, 0]);
     }
 
-    /// A cell whose class reference is `ff 7f` and a u32 index.
     fn wide_cell(&mut self, index: u32, slot: u16) {
         self.payload.extend_from_slice(&[0xff, 0x7f]);
         self.payload.extend_from_slice(&index.to_le_bytes());
@@ -98,7 +90,6 @@ impl Lane {
             .extend_from_slice(&[0xff, 0xff, 0xff, 0xff, 0, 0, 0, 0]);
     }
 
-    /// A cell whose class reference is an inline class declaration.
     fn declared_cell(&mut self, name: &str, schema: u16, slot: u16) {
         self.payload.extend_from_slice(&[0xff, 0xff]);
         self.payload.extend_from_slice(&schema.to_le_bytes());
@@ -128,9 +119,6 @@ impl Lane {
     }
 }
 
-/// Three lines in a chain and a separate arc: points 0..3 join lines 0..2,
-/// arc 0 runs from point 4 to 5 about point 6. Rows: Horizontal(line 0),
-/// Tangent(arc 0, line 2) with flag 1, Coincident(point 0, point 5).
 fn chain_and_arc() -> (Lane, [usize; 3]) {
     let mut lane = Lane::default();
     lane.payload.resize(64, 0);
@@ -210,8 +198,6 @@ fn point_cells_vote_the_curve_tags_and_the_last_tag_is_the_point() {
 fn a_cell_that_names_no_curve_end_does_not_vote() {
     let mut lane = Lane::default();
     lane.payload.resize(64, 0);
-    // Points 0 and 3 name line 0, which ends at neither: no vote, so the line
-    // tag stays unknown and two unknown tags leave the point tag unknown too.
     lane.point(Some(4), 0.0, 0.0, &[(LINE_TAG, 0)]);
     lane.point(None, 0.01, 0.0, &[]);
     lane.point(None, 0.02, 0.0, &[]);
@@ -228,8 +214,6 @@ fn a_cell_that_names_no_curve_end_does_not_vote() {
 fn a_tag_whose_votes_split_between_kinds_takes_none() {
     let mut lane = Lane::default();
     lane.payload.resize(64, 0);
-    // Tag `LINE_TAG` names slot 0 at points 0, 1 and 2: line 0 ends at 0 and 1,
-    // arc 0 at 2. Two votes of three for line are under the nine-tenths rule.
     lane.point(Some(5), 0.0, 0.0, &[(LINE_TAG, 0)]);
     lane.point(None, 0.01, 0.0, &[(LINE_TAG, 0)]);
     lane.point(None, 0.02, 0.0, &[(LINE_TAG, 0)]);
@@ -299,16 +283,13 @@ fn confirmed_codes_type_and_others_do_not() {
         typed_definition(9, &[point(), line()]),
         Some(Def::PointOnObject { .. })
     ));
-    // Fixed (17), OffsetEdge (16), UseEdge (32) and Patterned (57) are not typed.
     for code in [16, 17, 32, 57] {
         assert!(
             typed_definition(code, &[line(), other()]).is_none(),
             "{code}"
         );
     }
-    // A confirmed code with operand kinds it does not take is not typed.
     assert!(typed_definition(7, &[line(), point()]).is_none());
-    // Tangent lines, symmetric lines and concentric arcs are not typed.
     let arc = || resolved(ArrayKind::Arc, "sldprt:model:sketch-entity#test:4");
     let other_arc = || resolved(ArrayKind::Arc, "sldprt:model:sketch-entity#test:5");
     assert!(typed_definition(6, &[line(), other()]).is_none());
@@ -324,8 +305,6 @@ fn confirmed_codes_type_and_others_do_not() {
 #[test]
 fn rows_after_an_unsegmented_marker_belong_to_no_sketch() {
     let (mut lane, [horizontal, ..]) = chain_and_arc();
-    // A marker record with no array count, then a row: the row follows a block
-    // this reading did not segment, so it is not the sketch's.
     lane.prefix(None, false);
     lane.head();
     lane.payload.resize(lane.payload.len() + 120, 0);
@@ -343,7 +322,6 @@ fn rows_after_an_unsegmented_marker_belong_to_no_sketch() {
 #[test]
 fn declaration_order_overrides_elimination() {
     let mut lane = Lane::default();
-    // Point, arc, line handle classes declared in that order.
     for name in ["sgPointHandle", "sgArcHandle", "sgLineHandle"] {
         lane.payload.extend_from_slice(&[0xff, 0xff, 0x01, 0x00]);
         lane.payload
@@ -352,7 +330,6 @@ fn declaration_order_overrides_elimination() {
         lane.payload.extend_from_slice(&[0; 12]);
     }
     lane.payload.resize(lane.payload.len() + 64, 0);
-    // The arc tag is voted; one more tag, above it, is used in a row.
     lane.point(Some(3), 0.02, 0.0, &[(ARC_TAG, 0)]);
     lane.point(None, 0.0, 0.02, &[(ARC_TAG, 0)]);
     lane.point(None, 0.0, 0.0, &[]);
@@ -362,7 +339,6 @@ fn declaration_order_overrides_elimination() {
     let sketches = lane_tables(&lane.payload);
     let kinds = tag_kinds([(&lane.payload[..], sketches.as_slice())]);
     assert_eq!(kinds.get(&HandleTag::Class(ARC_TAG)), Some(&ArrayKind::Arc));
-    // Elimination alone would make it the point tag; the order makes it a line.
     assert_eq!(
         kinds.get(&HandleTag::Class(LINE_TAG)),
         Some(&ArrayKind::Line)
@@ -403,11 +379,8 @@ mod projection {
         entity
     }
 
-    /// `chain_and_arc`'s lane with a marker for every record and an IR entity
-    /// for every point and curve, all in one sketch of feature `FEATURE`.
     fn fixture() -> Fixture {
         let (mut lane_bytes, [horizontal, tangent, coincident]) = chain_and_arc();
-        // Point 1 (an end of lines 0 and 1) on line 1.
         let on_line = lane_bytes.row(9, 0, &[(POINT_TAG, 1), (LINE_TAG, 1)]);
         let rows = [horizontal, tangent, coincident, on_line];
         let tables = lane_tables(&lane_bytes.payload);
@@ -525,7 +498,6 @@ mod projection {
         let mut constraints = Vec::new();
         project(&fixture, &mut constraints);
         let [horizontal, tangent, coincident, on_line] = fixture.rows;
-        // The point operand is a curve end, which binds the curve.
         assert!(matches!(
             by_row(&constraints, on_line).definition.kind(),
             SketchConstraintDefinitionInput::PointOnObject {
@@ -554,7 +526,6 @@ mod projection {
     fn a_typed_projection_replaces_an_earlier_native_one() {
         let fixture = fixture();
         let mut constraints = Vec::new();
-        // A first projection that knows no curve: every row is native.
         let bare = Fixture {
             entities: Vec::new(),
             lane: fixture.lane.clone(),

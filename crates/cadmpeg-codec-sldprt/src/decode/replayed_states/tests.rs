@@ -21,7 +21,6 @@ fn body() -> Body {
     }
 }
 
-/// The give-up of a site part that drops `record`, which does not read.
 fn withheld(record: &str) -> GivenUpPart {
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     ctx.give_up_part(

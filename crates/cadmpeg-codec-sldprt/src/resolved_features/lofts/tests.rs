@@ -17,8 +17,6 @@ const ENTITY_GROUP: u16 = 0x8289;
 const WIRE_CONTACT: u16 = 0x8286;
 const LOFT: u32 = 30;
 const LOFT_NAME: u64 = 10;
-/// A header word that no source record version holds, so a reader that takes
-/// the version word for the header word does not read the same bytes.
 const HEADER_WORD: u32 = 6_140_003;
 const SOURCE_VERSION: u32 = 17_000;
 
@@ -58,7 +56,6 @@ enum Guide {
     AfterGap,
 }
 
-/// Which short profile-guide form a caller asks the operand reader to parse.
 #[derive(Clone, Copy)]
 pub(crate) enum ShortGuide {
     /// Eight-byte tail, extended source placement.
@@ -231,8 +228,6 @@ fn name(id: &str, source: u32, offset: u64) -> FeatureInputName {
     }
 }
 
-/// A lane that holds one loft record after `pad` leading bytes, with extra
-/// name records at the given offsets, shifted by `pad`.
 fn lane(id: &str, record: &Record, pad: u64, extra: &[(&str, u32, u64)]) -> FeatureInputLane {
     lane_of(id, record, pad, extra, LOFT)
 }
@@ -316,7 +311,6 @@ fn read(record: &Record, extra: &[(&str, u32, u64)]) -> LoftOperands {
     read_lanes(&[history()], &[lane("lane#7", record, 0, extra)])
 }
 
-/// Operands of a loft of the sections `12` and `11` with the tail `tail`.
 fn read_two_sections(tail: Tail) -> LoftOperands {
     read(
         &Record {
@@ -327,8 +321,6 @@ fn read_two_sections(tail: Tail) -> LoftOperands {
     )
 }
 
-/// Operands of a loft whose two sections use the long tail and whose one
-/// profile guide uses `guide`. The guide and both sections name `sketch_source`.
 pub(crate) fn operands_long_sections_short_guide(
     histories: &[FeatureHistory],
     loft: &Feature,
@@ -361,7 +353,6 @@ fn sections(operands: &LoftOperands) -> Sections<'_> {
     }
 }
 
-/// Sections that all name the sketches of `records`.
 fn named<'a>(records: &[&'a str]) -> Vec<Result<&'a str, &'a str>> {
     records.iter().copied().map(Ok).collect()
 }

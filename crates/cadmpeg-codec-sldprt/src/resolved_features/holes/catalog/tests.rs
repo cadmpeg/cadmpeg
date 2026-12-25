@@ -18,7 +18,6 @@ fn data(names: [&str; 2], words: [u32; 2], end: u32, designation: [&str; 3]) -> 
     body(bytes, names, words, designation)
 }
 
-/// The parameter names, control words and designation after a header.
 fn body(mut bytes: Vec<u8>, names: [&str; 2], words: [u32; 2], designation: [&str; 3]) -> Vec<u8> {
     for name in names {
         put_cstring(&mut bytes, name);
@@ -102,10 +101,8 @@ fn an_end_condition_against_the_hole_type_stays_unread() {
         record([230, 0], 2).checked().end,
         Field::Stated(EndCondition::UpToNext)
     );
-    // A blind and a through record of one through type.
     let merged = record([210, 0], 0).merge(record([210, 0], 1)).checked();
     assert_eq!(merged.end, Field::Conflicting);
-    // A through record of an unlisted type and a second form that stops.
     let merged = record([260, 0], 1)
         .merge(read(&second_form([243, 3], 0, true)))
         .checked();
@@ -166,8 +163,6 @@ fn a_conflict_outlasts_a_later_agreeing_or_unstated_record() {
     assert_eq!(merged.designation, blind.designation);
 }
 
-/// A record of the second data form whose identifier bytes read as end
-/// condition `end` where the data header stands.
 fn second_form(words: [u32; 2], end: u16, prefix: bool) -> Vec<u8> {
     let mut bytes = vec![0; 8];
     for value in [-1.0f64, 1.0, 1.0, -1.0] {
@@ -228,7 +223,6 @@ fn a_complete_record_states_what_its_leading_fields_state() {
     );
 }
 
-/// The third control word is `0` or `3`, and the record states its fields with either.
 #[test]
 fn a_record_with_the_third_control_word_three_states_its_fields() {
     let with = |third: u32| {

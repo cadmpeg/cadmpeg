@@ -35,9 +35,6 @@ use cadmpeg_test_support::edit;
 use cadmpeg_test_support::ids::mint;
 use std::collections::{BTreeMap, BTreeSet};
 
-/// The closed intersection's plane side is transferred by bisection until each
-/// chord lies within this fit; at 1e-4 a circle of radius √3 needs 63 samples
-/// per coarse segment where 1e-8 needs 4,095.
 const TOLERANT_INTERSECTION_FIT: f64 = 1.0e-4;
 const EPS_TOPOLOGY_TOLERANCE: f64 = 1.0e-8;
 const EPS_PCURVE_POINT_MATCH: f64 = 1.0e-12;
@@ -501,8 +498,6 @@ fn boundary_pcurve_requires_an_affine_carrier_witness() {
     });
 }
 
-/// A degree-one boundary curve over the full finite parameter range keeps that
-/// range in its pcurve, which runs from the surface origin to `uv_end`.
 #[track_caller]
 fn assert_wide_boundary_pcurve(
     curve_name: &str,
@@ -714,7 +709,6 @@ fn affine_nurbs_surface(z: f64) -> SurfaceGeometry {
     ))
 }
 
-/// A single-patch biquadratic surface over the unit parameter square.
 fn biquadratic_surface(poles: Vec<Vec<Point3>>, weights: Option<Vec<Vec<f64>>>) -> SurfaceGeometry {
     let axis = || NurbsSurfaceAxis::new(2, vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0], false);
     SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(
@@ -1078,7 +1072,6 @@ fn curved_offset_cache_fit_uses_span_local_derivative_bounds() {
     });
 }
 
-/// A surface linear in `v` over `[0, 1]`, with one `(x, z)` pole pair per `u`.
 fn ruled_strip_surface(u_degree: u32, u_knots: Vec<f64>, x: &[f64], z: &[f64]) -> SurfaceGeometry {
     SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(
         NurbsSurface::from_lanes(
@@ -1239,7 +1232,6 @@ fn offset_cache_subdivision_uses_the_remaining_divisible_axis() {
     assert_eq!(rectangles, vec![[u0, u1, 0.0, 0.5], [u0, u1, 0.5, 1.0]]);
 }
 
-/// Replace every control point of `surface` with the result of `edit`.
 fn move_poles(surface: &mut NurbsSurface, edit: impl Fn(usize, &mut Point3)) {
     surface
         .try_map_control_points(|index, pole| {
@@ -1254,7 +1246,6 @@ fn move_poles(surface: &mut NurbsSurface, edit: impl Fn(usize, &mut Point3)) {
         .unwrap();
 }
 
-/// Give a 3x3 control net positive weights that vary along both axes.
 fn apply_axis_weights(surface: &mut NurbsSurface) {
     let axis_weights = [1.0, 1.01, 1.02];
     let weight_grid = (0..3)

@@ -80,12 +80,6 @@ fn sketch(id: &SketchId, name: &str, profiles: Vec<Vec<SketchEntityUse>>) -> Ske
     }
 }
 
-/// A configuration pass binds the sketches again in an arena that already
-/// holds the marker sketches. Sketch feature A dimensions the circle that a
-/// profile stream gives, and the name span of sketch feature B holds that
-/// stream. B's marker sketch draws the same circle twice, once in a curve
-/// record of state `0`, so its profile is the one circle. The stream sketch
-/// keeps A's name and binds to A, and B's marker sketch keeps B's name.
 #[test]
 fn a_configuration_pass_binds_the_dimensioned_stream_circle_to_its_feature() {
     let stream_id = mint::<SketchId>("synthetic:test:id#stream-sketch");

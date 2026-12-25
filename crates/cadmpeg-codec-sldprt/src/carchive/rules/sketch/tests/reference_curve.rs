@@ -5,11 +5,8 @@ use cadmpeg_test_support::bytes::push_fields;
 use crate::carchive::reader::{Ptr, Res, Stop};
 use crate::carchive::rules::feature::M12345;
 
-/// The version of the file the object is read in: a unit component writes 20 bytes after its `ff` bytes.
 const VERSION: u32 = 16000;
 
-/// A `moCompReferenceCurve_c` with feature number `feature`: its unit component, a handle block, f64 `1`, `flag`,
-/// `body` and the eight `ff` bytes and six zero bytes that end it.
 fn reference_curve(feature: u32, flag: u8, body: &[u8], ending: &[u8]) -> Vec<u8> {
     let mut bytes = declaration("moCompReferenceCurve_c");
     bytes.extend(declaration("moUnitComponent_c"));
@@ -27,14 +24,12 @@ fn reference_curve(feature: u32, flag: u8, body: &[u8], ending: &[u8]) -> Vec<u8
     bytes
 }
 
-/// The eight `ff` bytes and six zero bytes that end a component profile.
 fn ending() -> Vec<u8> {
     let mut bytes = vec![0xff; 8];
     bytes.extend([0; 6]);
     bytes
 }
 
-/// The result of reading the object at the start of `bytes` and the offset the read ended at.
 fn read(bytes: &[u8]) -> (Res<Ptr>, usize) {
     read_with(bytes, Some(VERSION), |reader| {
         let result = reader.ptr(None);

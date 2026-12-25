@@ -24,8 +24,6 @@ fn spline_point_bytes(ordinal: u32, spline: u32, point: u32, mapped: bool) -> Ve
     bytes
 }
 
-/// The open cubic on the closed square's sketch, plus one spline-point
-/// relation. `off_curve` adds a point that is not an endpoint pole.
 fn cubic_with_spline_point(off_curve: bool, mapped: bool) -> SketchInventory {
     let (mut inventory, mut sketch) = closed_square_inventory();
     inventory.entities = crate::test_support::sketch_curves::open_cubic_entities()

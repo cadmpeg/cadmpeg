@@ -24,7 +24,6 @@ use crate::SldprtCodec;
 
 const EPS_COORD: f64 = 1.0e-12;
 
-/// Asserts that the profile of the sweep `name` picks the one sketch `sketch`.
 #[track_caller]
 fn assert_sweep_profile_is_the_sketch(
     ir: &cadmpeg_ir::CadIr,

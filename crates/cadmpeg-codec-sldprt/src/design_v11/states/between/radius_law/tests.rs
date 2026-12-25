@@ -19,14 +19,10 @@ use cadmpeg_ir::scalar::NonNegativeLength;
 use cadmpeg_ir::topology::{EdgeCarrier, ParameterInterval};
 use serde_json::Value;
 
-/// A fillet of the edge of the cube from (0, 0, 10) to (10, 0, 10), with a
-/// radius at each fraction of `stations` and the curve `curve` of its edge.
 fn fillet(stations: &[f64], curve: &Value) -> Feature {
     fillet_chain(stations, curve, &[[0.0, 10.0]])
 }
 
-/// A fillet of the parts of that edge from the first to the second x of each of
-/// `parts`.
 fn fillet_chain(stations: &[f64], curve: &Value, parts: &[[f64; 2]]) -> Feature {
     let points = stations
         .iter()
@@ -89,9 +85,6 @@ fn line() -> Value {
     })
 }
 
-/// The cube, whose right face stands for the blend of the edge. The poles of
-/// its rail on the front lie `front` below the edge, and those of its rail on
-/// the top lie `top` behind it, evenly from x 0 to x `reach`.
 fn blend(front: &[f64], top: &[f64], reach: f64) -> Topology {
     let mut geometry = cadmpeg_ir::examples::unit_cube().unwrap().geometry;
     let place = |plane, x, depth| match plane {
@@ -129,8 +122,6 @@ fn blend(front: &[f64], top: &[f64], reach: f64) -> Topology {
     geometry
 }
 
-/// The law that `feature` states after the pass, where the feature at `maker`
-/// made the right face of `geometry`, and the fields that the pass states.
 fn law(
     feature: Feature,
     geometry: &Topology,
@@ -139,7 +130,6 @@ fn law(
     law_with(feature, &[], geometry, maker)
 }
 
-/// [`law`], where the feature binds its radii to `parameters`.
 fn law_with(
     feature: Feature,
     parameters: &[DesignParameter],
@@ -198,7 +188,6 @@ fn a_chain_states_a_linear_radius_only_where_its_edges_follow_each_other() {
     assert_eq!(stated(&[[0.0, 4.0], [4.0, 10.0]]), linear);
     assert_eq!(stated(&[[0.0, 4.0], [10.0, 4.0]]), linear);
     assert_eq!(stated(&[[0.0, 4.0], [5.0, 10.0]]), None);
-    // A radius that is smooth over the chain is not smooth over each edge.
     let smooth = [3.0, 3.0, 1.0, 1.0];
     let geometry = blend(&smooth, &smooth, 10.0);
     let feature = fillet_chain(&ENDS, &line(), &[[0.0, 4.0], [4.0, 10.0]]);
@@ -223,15 +212,10 @@ fn a_closed_edge_states_no_law() {
 fn rails_that_do_not_prove_a_radius_state_no_law() {
     let none = (None, Vec::new());
     for (front, top, reach) in [
-        // A radius that is level at the end only.
         (&[3.0, 1.0, 1.0][..], &[3.0, 1.0, 1.0][..], 10.0),
-        // One rail bends.
         (&[3.0, 2.0, 1.0], &[3.0, 2.5, 1.0], 10.0),
-        // The rails open unlike each other.
         (&[3.0, 1.0], &[1.0, 3.0], 10.0),
-        // One radius along the edge fits every law.
         (&[2.0, 2.0], &[2.0, 2.0], 10.0),
-        // The rails stop short of the end of the edge.
         (&[3.0, 1.0], &[3.0, 1.0], 9.0),
     ] {
         let geometry = blend(front, top, reach);
@@ -243,7 +227,6 @@ fn rails_that_do_not_prove_a_radius_state_no_law() {
 fn a_fillet_without_its_own_blend_on_its_edge_states_no_law() {
     let none = (None, Vec::new());
     let geometry = blend(&[3.0, 1.0], &[3.0, 1.0], 10.0);
-    // Another feature made the face.
     assert_eq!(law(fillet(&ENDS, &line()), &geometry, 1), none);
     assert_eq!(law(fillet(&[0.0, 0.5, 1.0], &line()), &geometry, 0), none);
     let circle = json!({
@@ -256,7 +239,6 @@ fn a_fillet_without_its_own_blend_on_its_edge_states_no_law() {
     assert_eq!(law(fillet(&ENDS, &circle), &geometry, 0), none);
 }
 
-/// `feature` with the values `radii` at its two stations.
 fn with_radii(mut feature: Feature, radii: [Dimension<NonNegativeLength>; 2]) -> Feature {
     let FeatureOperation::Fillet(fillet) = &mut feature.definition.operation else {
         panic!("expected a fillet")
@@ -273,7 +255,6 @@ fn with_radii(mut feature: Feature, radii: [Dimension<NonNegativeLength>; 2]) ->
     feature
 }
 
-/// A length parameter of `value` millimetres.
 fn length(ordinal: usize, value: f64) -> DesignParameter {
     json::from_value(json!({
         "id": format!("sldprt:model:parameter#900:7:{ordinal}"),
@@ -291,12 +272,10 @@ fn length(ordinal: usize, value: f64) -> DesignParameter {
 
 #[test]
 fn a_blend_states_a_law_only_between_the_stored_radii() {
-    // Between two perpendicular planes a rail lies one radius from the edge.
     let geometry = blend(&[3.0, 1.0], &[3.0, 1.0], 10.0);
     let linear = Some(Interpolation::Linear);
     for (radii, expected) in [
         ([3.0, 1.0], linear.clone()),
-        // The chain runs against the stored direction of the edge.
         ([1.0, 3.0], linear),
         ([3.0, 2.0], None),
         ([3.0, 3.0], None),

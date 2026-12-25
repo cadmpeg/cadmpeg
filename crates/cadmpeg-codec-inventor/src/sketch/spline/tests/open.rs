@@ -34,8 +34,6 @@ pub(super) fn mutate_spline(
     });
 }
 
-/// Asserts the projection of the cubic that the third of `entities` holds,
-/// bound to the points at ordinals 3 and 4.
 #[track_caller]
 pub(super) fn assert_cubic_projects(entities: &[PmDcSketchEntity], case: &str) {
     let sources = index(entities);

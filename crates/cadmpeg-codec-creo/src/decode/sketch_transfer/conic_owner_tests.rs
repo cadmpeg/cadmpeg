@@ -27,7 +27,6 @@ fn opaque_owner(id: u32, selector: u32, offset: usize) -> SegmentRow {
 }
 
 fn definition(circles: bool, selector: u32) -> FeatureDefinition {
-    // These are authored source-model rows, not serialized corpus records.
     let rows = if circles {
         vec![
             SegmentRow::Circle(FeatureCircleSegment {

@@ -15,25 +15,16 @@ use crate::sole::unanimous;
 
 const BASE_FLANGE_CLASS: &str = "moSMBaseFlange_c";
 
-/// The end of the four flag words of the tail's closing block.
 const FLAGS_END: usize = 16;
-/// The zero bytes after the flag words.
 const ZERO_RUN: usize = 5;
 /// The start of the u16 `0` between the two f64 gaps: after the zero run and
 /// the first gap.
 const GAP_MIDDLE: usize = FLAGS_END + ZERO_RUN + 8;
-/// The end of the second gap.
 const GAP_END: usize = GAP_MIDDLE + 2 + 8;
-/// The zero bytes that end the tail.
 const CLOSING_ZEROS: usize = 16;
-/// The bytes of the closing block from its first flag word.
 const CLOSING_BLOCK: usize = GAP_END + CLOSING_ZEROS;
-/// The most bytes between the end of the closing block and the name marker
-/// of the next object.
 const OBJECT_SLACK: usize = 64;
 
-/// How a base flange places its thickness against its profile's oriented
-/// normal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Side {
     /// The thickness lies along the normal.
@@ -42,18 +33,11 @@ pub(crate) enum Side {
     Reversed,
 }
 
-/// What the object stream states of one base flange.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct BaseFlange {
-    /// The history record of the base flange.
     pub(crate) feature: String,
-    /// The history record of the profile feature the flange consumes.
     pub(crate) profile: Option<String>,
-    /// The history record of the sheet-metal template the flange starts the
-    /// sheet with. A flange that follows no template adds to an existing
-    /// sheet.
     pub(crate) template: Option<String>,
-    /// The side of the thickness, where the flag words state one.
     pub(crate) side: Option<Side>,
     /// The first tail flag word is `1` beside the side word `1`: the side is
     /// stated, and the first word, whose role is open (EV-23), is unread.
@@ -68,9 +52,6 @@ struct Reading {
     first_flag_unread: bool,
 }
 
-/// The base flanges of `histories`, with what each lane of `lanes` that holds
-/// its object states. A fact that the lanes holding the object do not agree on,
-/// or that no lane states, is `None`.
 pub(crate) fn read(histories: &[FeatureHistory], lanes: &[FeatureInputLane]) -> Vec<BaseFlange> {
     let mut flanges = Vec::new();
     for history in histories {
@@ -99,8 +80,6 @@ pub(crate) fn read(histories: &[FeatureHistory], lanes: &[FeatureInputLane]) -> 
     flanges
 }
 
-/// What `lane` states of the base flange object `source`, or `None` where the
-/// lane holds no such object.
 fn lane_reading(
     lane: &FeatureInputLane,
     source: u32,
@@ -147,10 +126,6 @@ fn lane_reading(
     })
 }
 
-/// The two flag words of the tail of the base flange object that fills
-/// `window` up to the name marker of the next object. The closing block that
-/// holds them is the last one of the object and ends within [`OBJECT_SLACK`]
-/// bytes of that marker; two such blocks leave the words unread.
 fn tail_words(window: &[u8]) -> Option<(u32, u32)> {
     let last = window.len().checked_sub(CLOSING_BLOCK)?;
     let first = last.max(OBJECT_SLACK) - OBJECT_SLACK;
@@ -222,7 +197,6 @@ mod tests {
         bytes
     }
 
-    /// A lane whose objects start at the given offsets, over `payload`.
     fn lane(payload: Vec<u8>, objects: &[(u32, u64)]) -> FeatureInputLane {
         FeatureInputLane {
             native_payload: payload.into(),
@@ -241,8 +215,6 @@ mod tests {
         }
     }
 
-    /// A stream of a profile, a template, a gauge table, a base flange with
-    /// the closing block `words`, and a following object.
     fn stream(words: (u32, u32)) -> FeatureInputLane {
         let mut payload = vec![7; 40];
         let flange = 40_u64;

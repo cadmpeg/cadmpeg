@@ -250,8 +250,6 @@ fn face_reference(entity_id: u32, source: u32) -> crate::feature::entity::Featur
     }
 }
 
-/// Feature 3 makes surfaces 11, 13 and 15. Shell 17 offsets 11 and 13 and
-/// references 15 from entity 30.
 fn removed_face_scan() -> Fixture {
     let mut fixture = scan_with_pairs(&[(11, 12, 2.0), (13, 14, 2.0), (15, 16, 2.0)]);
     let shell = &mut fixture.scan.features.entity_tables[0];
@@ -364,7 +362,6 @@ fn a_face_reference_without_any_offset_link_leaves_the_removed_face_unread() {
 #[test]
 fn an_unlinked_face_of_a_second_producer_leaves_the_removed_face_unread() {
     let mut fixture = removed_face_scan();
-    // Feature 4 makes surfaces 13 and 16. The shell offsets 13 only.
     for row in &mut fixture.scan.surfaces.rows {
         if row.id == 13 || row.id == 16 {
             row.feature_id = 4;

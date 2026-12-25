@@ -148,9 +148,6 @@ fn class_296_two_sided_to_faces_role_0x12_is_a_face_group_only_in_its_exact_scop
     assert_eq!(group.extrude_role(), None);
 }
 
-/// A face group at reference 1 of an Extrude from a face. The record at
-/// reference 0 is a group that does not close where `unclosed`. Groups with
-/// the roles `others` follow.
 fn face_role_behind_reference_zero(
     (operation, others): (DesignExtrudeOperation, &[DesignOperandRole]),
     extent: DesignExtrudeExtent,
@@ -255,7 +252,6 @@ fn a_face_group_does_not_take_the_place_of_an_unclosed_start_group() {
             true,
             Start,
         ),
-        // The group that does not close can be the body or the profile group.
         ((Cut, &[PROFILE][..]), to_face, true, Start),
         ((Cut, &[BODIES][..]), to_face, true, Start),
     ] {

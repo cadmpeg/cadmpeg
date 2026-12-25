@@ -6,7 +6,6 @@ use crate::test_support::carchive::declaration;
 use crate::test_support::carchive::read_with;
 use cadmpeg_test_support::bytes::push_fields;
 
-/// A bend element's radius and flag.
 fn element(radius: f64, flag: u32) -> Vec<u8> {
     let mut bytes = radius.to_le_bytes().to_vec();
     bytes.extend(flag.to_le_bytes());
@@ -46,8 +45,6 @@ fn the_next_object_search_stops_at_a_bend_element_declaration() {
     assert_eq!(found, Ok(Some(at)));
 }
 
-/// A line reference's tail: `lead` bytes, the -12345 run, u32 `0`, version `0x4a38`, twelve zero
-/// bytes, i32 `-1`, eight zero bytes, `values` and five zero bytes, then a declaration.
 fn line(lead: &[u8], values: &[f64; 7]) -> (Vec<u8>, usize) {
     let mut bytes = lead.to_vec();
     bytes.extend(M12345);
@@ -67,7 +64,6 @@ fn a_line_tail_reads_its_values_whatever_their_bytes() {
     let mut lead = vec![0; 62];
     lead.extend([1, 0, 0, 0, 0, 0, 0, 0, 0xe1, 0, 0, 0]);
     lead.extend([0; 12]);
-    // The first value opens with the bytes of a class tag.
     let first = f64::from_le_bytes([0x24, 0x80, 0xf2, 0x96, 0xc0, 0xb1, 0xaa, 0x3f]);
     let values = [first, -0.239, 0.017, 0.405, -0.391, 0.061, -0.918];
     let (bytes, end) = line(&lead, &values);

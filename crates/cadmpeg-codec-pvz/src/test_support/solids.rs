@@ -11,26 +11,17 @@ use std::f64::consts::TAU;
 
 use super::exact::{Patch, Stream, NONE};
 
-/// Radius of [`cylinder_stream`] and [`cone_stream`], in metres.
 pub(crate) const RADIUS: f64 = 0.005;
-/// Height of [`cylinder_stream`] and [`cone_stream`], in metres.
 pub(crate) const HEIGHT: f64 = 0.01;
-/// Side of the square block of [`holed_block`], in metres.
 pub(crate) const BLOCK_SIDE: f64 = 0.015;
-/// Side of the square hole of [`holed_block`], in metres.
 pub(crate) const HOLE_SIDE: f64 = 0.005;
-/// Thickness of [`holed_block`], in metres.
 pub(crate) const BLOCK_THICKNESS: f64 = 0.005;
-/// Weight of every pole of a [`PlanarCarrier::RationalBspline`] face.
 const RATIONAL_WEIGHT: f64 = 2.0;
 
 fn index(value: usize) -> u32 {
     u32::try_from(value).expect("record index")
 }
 
-/// The bottom cap of [`cylinder_stream`] and [`cone_stream`]: the plane
-/// `z = 0` with `U × V = −z`, bounded by one coedge on edge `edge`, the
-/// circle of [`RADIUS`] about the z axis, against the circle direction.
 fn bottom_cap(stream: &mut Stream, edge: u32, pcurve: u32) {
     stream.plane([0.0; 3], [0.0, 1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, -1.0]);
     stream
@@ -39,15 +30,10 @@ fn bottom_cap(stream: &mut Stream, edge: u32, pcurve: u32) {
         .terminator();
 }
 
-/// The domain image `(y, x)` of the circle of [`bottom_cap`], run against
-/// the circle direction.
 fn bottom_cap_pcurve(stream: &mut Stream) {
     stream.ellipse_pcurve([0.0, 0.0], [0.0, RADIUS], [-RADIUS, 0.0]);
 }
 
-/// The four seam-bounded native pcurves of a periodic face over
-/// `u ∈ [0, 2π]`, `v ∈ [0, 1]`: the `v = 0` boundary, the seam at
-/// `u = 2π`, the `v = 1` boundary, and the seam at `u = 0`.
 fn seam_rectangle_pcurves(stream: &mut Stream) {
     stream
         .line_pcurve([0.0, 0.0], [TAU, 0.0])
@@ -56,12 +42,6 @@ fn seam_rectangle_pcurves(stream: &mut Stream) {
         .line_pcurve([0.0, 1.0], [0.0, -1.0]);
 }
 
-/// A closed cylinder of [`RADIUS`] and [`HEIGHT`] on the z axis from
-/// `z = 0`: one cylinder face whose loop runs along the bottom circle, up
-/// the seam, back along the top circle, and down the seam, and two plane
-/// caps with one circle coedge each. Edge 0 is the bottom circle, edge 1
-/// the top circle, and edge 2 the seam line; the seam has two coedges on
-/// the cylinder face.
 pub(crate) fn cylinder_stream() -> Stream {
     let mut stream = Stream::new(true);
     stream.cylinder(
@@ -95,12 +75,6 @@ pub(crate) fn cylinder_stream() -> Stream {
     stream
 }
 
-/// A closed right circular cone of base [`RADIUS`] at `z = 0` and apex at
-/// `z = `[`HEIGHT`]: one cone face with `a = 1`, `b = −1`, so its apex is
-/// at `v = 1`, and one plane base cap. The cone loop runs along the base
-/// circle (edge 0), up the seam line (edge 1), along the apex point curve
-/// (edge 2) from `u = 2π` to `u = 0`, and down the seam. A singular use of
-/// edge 2 on the cone face states the apex collapse.
 pub(crate) fn cone_stream() -> Stream {
     let mut stream = Stream::new(true);
     stream.cone(
@@ -128,7 +102,6 @@ pub(crate) fn cone_stream() -> Stream {
     stream
 }
 
-/// The supporting surface record of one planar face.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum PlanarCarrier {
     /// A plane record with native line pcurves.
@@ -141,9 +114,6 @@ pub(crate) enum PlanarCarrier {
     SecondaryPcurves,
 }
 
-/// One planar face: its outward normal, the vertex ring of its outer loop,
-/// the vertex rings of its inner loops, and its carrier. Rings can run in
-/// either direction; the builder orients them.
 #[derive(Debug, Clone)]
 pub(crate) struct PlanarFace {
     pub(crate) outward: [f64; 3],
@@ -152,15 +122,12 @@ pub(crate) struct PlanarFace {
     pub(crate) carrier: PlanarCarrier,
 }
 
-/// A closed polyhedron with line edges, one record per shared edge.
 #[derive(Debug, Clone)]
 pub(crate) struct Polyhedron {
     pub(crate) vertices: Vec<[f64; 3]>,
     pub(crate) faces: Vec<PlanarFace>,
 }
 
-/// The cube of [`super::exact::CUBE_FACES`], with `carrier(f)` the carrier
-/// of face `f`.
 pub(crate) fn cube(carrier: impl Fn(usize) -> PlanarCarrier) -> Polyhedron {
     let vertices: Vec<[f64; 3]> = (0..8).map(super::exact::cube_corner).collect();
     let half = super::exact::CUBE_SIZE / 2.0;
@@ -182,9 +149,6 @@ pub(crate) fn cube(carrier: impl Fn(usize) -> PlanarCarrier) -> Polyhedron {
     Polyhedron { vertices, faces }
 }
 
-/// A square block of side [`BLOCK_SIDE`] and thickness [`BLOCK_THICKNESS`]
-/// on `z = 0` with a centred square through hole of side [`HOLE_SIDE`].
-/// The bottom and top faces each have one outer loop and one inner loop.
 pub(crate) fn holed_block() -> Polyhedron {
     let (side, hole, thickness) = (BLOCK_SIDE, HOLE_SIDE, BLOCK_THICKNESS);
     let low = (side - hole) / 2.0;
@@ -216,8 +180,6 @@ pub(crate) fn holed_block() -> Polyhedron {
     Polyhedron { vertices, faces }
 }
 
-/// `ring` turned so that its Newell normal points along `normal` when
-/// `along`, and against it otherwise.
 fn oriented(vertices: &[[f64; 3]], ring: &[usize], normal: [f64; 3], along: bool) -> Vec<usize> {
     let mut newell = [0.0; 3];
     for (position, corner) in ring.iter().enumerate() {
@@ -231,9 +193,6 @@ fn oriented(vertices: &[[f64; 3]], ring: &[usize], normal: [f64; 3], along: bool
     ring
 }
 
-/// The exact stream of `polyhedron`. Each face plane has its origin at the
-/// first outer vertex, a unit `U` along the first outer edge, and
-/// `V = N × U` for the unit outward normal `N`.
 pub(crate) fn polyhedron_stream(polyhedron: &Polyhedron) -> Stream {
     let vertices = &polyhedron.vertices;
     let mut edges: Vec<(usize, usize)> = Vec::new();

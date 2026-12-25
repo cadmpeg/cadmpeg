@@ -13,8 +13,6 @@ use crate::test_support::carchive::{inline_declaration, parameter_prefix, real_p
 
 const LENGTH_UNITS: &str = "moLengthUserUnits_c";
 
-/// Runs `rule` over `bytes` with `known` at map counter 20 and returns the
-/// result, the end position and the counter.
 fn run(
     bytes: &[u8],
     ver: u32,
@@ -174,7 +172,6 @@ fn an_extended_visual_block_can_end_after_its_five_strings_and_four_bytes() {
         .1
     };
     assert_eq!(short(&bytes), end);
-    // Without an object after the four bytes the longer block continues.
     let mut longer = bytes[..end].to_vec();
     longer.extend([0xff, 0xfe, 0xff, 0]);
     assert_eq!(short(&longer), 0);
@@ -201,7 +198,6 @@ fn a_parameter_object_in_the_settings_opens_with_its_scalar_header() {
     };
     assert_eq!(held(&header), 1);
     assert_eq!(held(&[&[0, 0][..], &header].concat()), 1);
-    // A run of f32 values whose bytes hold the class tag.
     let floats = [
         0xb7, 0x39, 0x6f, 0x12, 0x03, 0x3a, 0x34, 0x80, 0x37, 0x3a, 0x6f, 0x12, 0x83, 0x3a,
     ];

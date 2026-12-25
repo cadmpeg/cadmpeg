@@ -12,10 +12,8 @@ use cadmpeg_test_support::bytes::push_fields;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-/// The map counter at which the reads of this file start.
 const COUNTER: u32 = 0x9000;
 
-/// Runs `check` on a reader over `bytes` of a file of `version` with the class map `known`.
 fn with_known<T>(
     bytes: &[u8],
     known: &[(u32, &str)],
@@ -41,7 +39,6 @@ fn with_known<T>(
 
 #[test]
 fn a_scan_passes_value_bytes_that_read_as_a_class_tag() {
-    // The tag bytes and the bytes after them are parts of f64 values and identifiers.
     let after = [0x7a, 0xb5, 0x9d, 0xbf, 0x58, 0x3d, 0xdc, 0xa0];
     for class in [
         "moSilhEdgeRef_c",
@@ -89,7 +86,6 @@ fn a_scan_takes_a_reference_with_its_component_and_a_marked_face_reference() {
 
 #[test]
 fn a_scan_takes_a_reference_whose_component_is_null_or_an_object_read_before() {
-    // Objects 5 and 0x8abc are read; object 6 stands in bytes that a rule passed.
     for (pointer, found) in [
         (&[0, 0][..], Some(4)),
         (&[5, 0], Some(4)),
@@ -112,7 +108,6 @@ fn a_scan_takes_a_reference_whose_component_is_null_or_an_object_read_before() {
     }
 }
 
-/// The head of a compressed body of `len` bytes after its two lengths.
 fn compressed_head(len: u32) -> Vec<u8> {
     let mut bytes = vec![0];
     put_u32(&mut bytes, len + 5);
@@ -133,7 +128,6 @@ fn a_block_scan_finds_a_compressed_body_where_no_object_is_in_reach() {
     bytes.resize(bytes.len() + 800, 0x55);
     let at = with_known(&bytes, &[], 17000, |r| blob_around_next(r, 600));
     assert_eq!(at, Ok(Some(4)));
-    // Without the body's mark, the lengths alone name no body.
     bytes[14] = 0;
     let at = with_known(&bytes, &[], 17000, |r| blob_around_next(r, 600));
     assert_eq!(at, Ok(None));
@@ -185,11 +179,9 @@ fn passed_bytes_count_hops_with_an_owner_and_long_class_tags_but_no_long_referen
         (0xff3c, "su_CWordArray"),
         (0x0ab3, "moRefAxis_c"),
     ];
-    // A hop whose owner is object 0x719e, and its identity.
     let mut hop = vec![0xed, 0x82, 0x9e, 0x71, 0x44, 0x80, 0, 0];
     put_u32(&mut hop, 0x8de);
     put_u32(&mut hop, 0x67a2);
-    // A long tag of class 0xff3c, and a long reference to object 0x8ab3.
     let tag = [0xff, 0x7f, 0x3c, 0xff, 0, 0x80, 0, 0];
     let reference = [0xff, 0x7f, 0xb3, 0x8a, 0, 0, 0, 0];
     for (bytes, objects) in [(hop, 2), (tag.to_vec(), 1), (reference.to_vec(), 0)] {
@@ -210,7 +202,6 @@ fn the_transforms_of_an_in_context_body_open_no_object() {
     put_u32(&mut body, 1);
     push_fields(&mut body, "00*8 ff*16 00*20");
     put_u32(&mut body, 18000);
-    // The transforms: the f64 -2 ends with the bytes `00 c0`, a tag of class 0x4000.
     body.push(0);
     body.extend([0xff; 4]);
     body.extend([0; 32]);
@@ -219,13 +210,11 @@ fn the_transforms_of_an_in_context_body_open_no_object() {
     body.extend(compressed_head(64));
     let known = [(0x4000, "moRefAxis_c")];
     with_known(&body, &known, 17000, |r| {
-        // The compressed body is not sound, so the read stops at it, after the transforms.
         assert!(compbody(r).is_err());
         assert_eq!(r.counter, COUNTER + 2);
     });
 }
 
-/// A mark record's range form with no hop, reference or list, and `zeros` zero bytes.
 fn range(zeros: usize) -> Vec<u8> {
     let mut bytes = vec![0; 16 + 4 + 30 + 4 + 2];
     bytes.extend(vec![0; zeros]);
@@ -266,8 +255,6 @@ fn a_shell_whose_face_list_stands_after_its_mark_record_is_read_as_a_block() {
     );
 }
 
-/// An i32 `-1`, a u16 `0`, a u16 `1` and a class tag hold the bytes of a
-/// declaration with a name of one byte. The object starts at the tag.
 #[test]
 fn a_marker_before_one_letter_opens_no_object() {
     let bytes = [0xff, 0xff, 0xff, 0xff, 0, 0, 1, 0, 0x4a, 0x80, 0, 0];

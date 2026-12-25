@@ -72,31 +72,16 @@ use text::{
     Integers, Names,
 };
 
-/// Face target for each of B-rep export and fallback in a batch of bodies.
 const AHEAD_FACES: usize = 16384;
-/// Most bodies in one batch.
 const AHEAD_BODIES: usize = 1024;
-/// Name of the root prim.
 const ROOT: &str = "World";
-/// Name of the abstract prim that holds shared definitions.
 const PROTOTYPES: &str = "Prototypes";
-/// Name of the scope that holds materials.
 const LOOKS: &str = "Looks";
-/// Millimetres per metre. Lengths are divided by the millimetres per scene
-/// unit, the inverse of the reader's product, so that a second round trip
-/// writes the same values.
 pub(super) const MILLIMETRES_PER_METRE: f64 = 1000.0;
-/// Name of the transform op that turns a root prim to the selected up axis.
 const UP_AXIS_OP: &str = "xformOp:rotateX:upAxis";
-/// Up axis of a layer whose source states none.
 const DEFAULT_UP_AXIS: UpAxis = UpAxis::Z;
-/// Family name of the subsets that carry tessellation triangle groups.
 const GROUP_FAMILY: &str = "triangleGroup";
 
-/// What the writer does with each model arena.
-///
-/// Topology, geometry carriers, tessellations, and appearances are
-/// `Reported`: [`plan`] charges a loss for each record no prim carries.
 const COVERAGE: ArenaDispositions = {
     use ArenaDisposition::{Omitted, Reported, Written};
     ArenaDispositions {
@@ -144,9 +129,6 @@ const COVERAGE: ArenaDispositions = {
     }
 };
 
-/// The loss of the design records the writer does not write: design
-/// features other than joints, and the design state of scopes. A
-/// container only groups features, so its features account for it.
 fn design_losses(ir: &CadIr) -> Option<LossNote> {
     let features = ir
         .design
@@ -188,18 +170,8 @@ fn design_losses(ir: &CadIr) -> Option<LossNote> {
     })
 }
 
-/// A package member: its name and its content.
 pub(crate) type Member = (String, Vec<u8>);
 
-/// Plans a USDA write in the encode session `ctx`, and returns the members a
-/// package holds beside the layer when `packaged`. With `holding`, the
-/// layer text holds each numeric array as an index into the values
-/// returned beside it ([`Emitter::holding`]).
-///
-/// # Errors
-///
-/// Returns [`CodecError::ResourceLimit`] where the session refuses during
-/// the write, the tessellation of a face included.
 pub(crate) fn plan(
     ctx: &DecodeContext<'_>,
     input: EncodeInput<'_>,
@@ -281,7 +253,6 @@ pub(crate) fn plan(
             LayerText::Spooled(digest) => (Vec::new(), Some(digest)),
         };
         let body = {
-            // A USD layer holds no native record of any format.
             let mut body = ExportBody::new(
                 text,
                 cadmpeg_ir::report::export::EntityCensus {
@@ -327,8 +298,6 @@ fn canonical_zero(value: f64) -> f64 {
     }
 }
 
-/// `vector` turned by the up-axis turn `turn` (degrees about X): a quarter
-/// turn about X.
 fn turned(turn: Option<f64>, vector: [f64; 3]) -> [f64; 3] {
     let [x, y, z] = vector;
     match turn {
@@ -338,7 +307,6 @@ fn turned(turn: Option<f64>, vector: [f64; 3]) -> [f64; 3] {
     }
 }
 
-/// Counts of records no prim carries.
 #[derive(Default)]
 struct Unwritten {
     tessellated_bodies: usize,
@@ -391,8 +359,6 @@ struct Unwritten {
     cut_links: Vec<String>,
 }
 
-/// The placement of a prim: its up-axis turn, transform, per-axis scale,
-/// visibility, and prim metadata.
 #[derive(Debug, Clone)]
 struct Placement<'a> {
     /// The angle in degrees of a turn about the X axis, applied after the
@@ -419,7 +385,6 @@ impl Default for Placement<'_> {
     }
 }
 
-/// One geometry prim of a body.
 enum Geometry<'ir> {
     /// The exact B-rep of a body.
     Brep(Box<brep_array::BrepPrim>),
@@ -437,7 +402,6 @@ enum Geometry<'ir> {
     Wires(Vec<WireCurve>),
 }
 
-/// The NURBS form of a surface carrier, when it has one.
 fn nurbs_surface(surface: &cadmpeg_ir::geometry::Surface) -> Option<&NurbsSurface> {
     match &surface.geometry {
         SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(nurbs))
@@ -449,12 +413,10 @@ fn nurbs_surface(surface: &cadmpeg_ir::geometry::Surface) -> Option<&NurbsSurfac
     }
 }
 
-/// The binding key of triangle group `group` of `tessellation`.
 fn group_key(tessellation: &str, group: &str) -> String {
     format!("{tessellation}#group:{group}")
 }
 
-/// Whether `definition` is a part or an assembly document's definition.
 fn is_part_definition(definition: &ProductDefinition) -> bool {
     matches!(
         definition.kind,
@@ -464,7 +426,6 @@ fn is_part_definition(definition: &ProductDefinition) -> bool {
 
 type FastMap<K, V> = std::collections::HashMap<K, V, cadmpeg_ir::index::FastBuildHasher>;
 
-/// One wire edge in NURBS form.
 struct WireCurve {
     points: Vec<cadmpeg_ir::math::Point3>,
     knots: Vec<f64>,
@@ -476,7 +437,6 @@ struct WireCurve {
 }
 
 impl WireCurve {
-    /// `record` over `range`.
     fn from_record(
         record: crate::brep::NurbsCurveRecord<3>,
         range: [f64; 2],
@@ -497,8 +457,6 @@ impl WireCurve {
     }
 }
 
-/// `point` in scene units, and rounded to binary32. Records the point
-/// when binary32 rounds it.
 fn scene_point(
     out: &mut Emitter,
     units: f64,
@@ -526,8 +484,6 @@ fn extent(out: &mut Emitter, bounds: Option<([f32; 3], [f32; 3])>) {
     }
 }
 
-/// Whether [`Emitter::mesh_with`] needs the tessellation for `property`, beside
-/// the text that [`mesh_properties`] makes.
 const fn read_from_the_mesh(property: MeshProperty) -> bool {
     match property {
         MeshProperty::TriangleGroups
@@ -731,7 +687,6 @@ struct Writer<'ir, 'spool> {
     turn: Option<f64>,
     /// Whether bodies with faces get a `BrepArray` prim.
     exact_brep: bool,
-    /// Whether materials get a `MaterialX` shader.
     pub(super) materialx: bool,
 }
 
@@ -811,8 +766,6 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
             .product_definitions
             .iter()
             .filter(|definition| {
-                // A definition nothing places, other than the root, is a
-                // top-level definition the layer holds unplaced.
                 let placements = uses.get(&definition.id).copied().unwrap_or_default();
                 let unplaced = placements == 0
                     && !definition.is_root()
@@ -855,12 +808,9 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
                 }
             }
         }
-        // The document root's bodies are the layer's own.
         let owned = cadmpeg_ir::products::stated_definitions(&ir.model.product_definitions)
             .flat_map(|definition| definition.bodies.iter().cloned())
             .collect();
-        // A definition is above parts when an occurrence it owns places a
-        // part, or places a definition above parts.
         let mut placers: BTreeMap<&ProductDefinitionId, Vec<&ProductDefinitionId>> =
             BTreeMap::new();
         for definition in &ir.model.product_definitions {
@@ -993,7 +943,6 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
         })
     }
 
-    /// The placement of a root prim: the turn to the layer's up axis.
     fn root_placement(&self) -> Placement<'static> {
         Placement {
             turn: self.turn,
@@ -1025,9 +974,6 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
         }
     }
 
-    /// The layer text, the values it holds beside it, and whether it holds
-    /// a prim. Every prim writes a record of the document; the layer
-    /// metadata is the writer's own.
     #[cfg(test)]
     fn layer_with_workers(&mut self, workers: usize) -> (String, Vec<Value>, bool) {
         match self.layer_with_workers_and_spool(workers, None, false) {
@@ -1046,9 +992,6 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
         spool: Option<&'spool dyn cadmpeg_core::decode::Spool>,
         allow_live_stream: bool,
     ) -> LayerOutcome {
-        // A root definition the source names, or one that owns bodies beside
-        // stating structure, is written as the root prim; an unnamed one is
-        // the layer itself, and its occurrences are the root prims.
         let root_definition = self
             .ir
             .model
@@ -1102,8 +1045,6 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
         let physics = !self.physics.joints.is_empty()
             || !self.ir.model.physical_materials.is_empty()
             || !self.ir.model.physics_scenes.is_empty();
-        // Write the header before any geometry. Resolve the first root name
-        // with the same reserved scopes as the scene traversal.
         let first = match roots.as_slice() {
             [root] if !orphans && !self.is_leaf(root) => {
                 Some(text::identifier(root.name.as_deref().unwrap_or(ROOT)))
@@ -1339,8 +1280,6 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
         header.finish()
     }
 
-    /// The `Looks` scope with one material per appearance, under the root
-    /// prim `root`, or at the layer root.
     fn looks(&mut self, root: Option<&str>) {
         if self.ir.model.appearances.is_empty() {
             return;
@@ -1364,20 +1303,16 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
         self.drain_stream();
     }
 
-    /// The material path bound to triangle group `group` of
-    /// `tessellation`.
     fn group_binding_path(&self, tessellation: &str, group: &str) -> Option<String> {
         self.material_path(self.group_bindings.get(&group_key(tessellation, group))?)
     }
 
-    /// The material path bound to `face`, which the caller writes.
     fn face_binding_path(&mut self, face: &cadmpeg_ir::ids::FaceId) -> Option<String> {
         let path = self.binding_path(face)?;
         self.face_bindings.insert(face.to_string());
         Some(path)
     }
 
-    /// The material path that the first binding on the record `id` binds.
     fn binding_path(&self, id: &impl AsRef<Identity>) -> Option<String> {
         self.material_path(self.display.bindings(id).first()?)
     }
@@ -1411,8 +1346,6 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
     ) -> (std::borrow::Cow<'a, Occurrence>, bool, Vec<&'a Occurrence>) {
         let mut path = ancestors.to_vec();
         path.push(occurrence);
-        // An override of an instance below this one gives it its own copy of
-        // the definition.
         let expand = !occurrence.overrides.is_empty()
             || ancestors.iter().enumerate().any(|(at, ancestor)| {
                 ancestor.overrides.iter().any(|nested| {
@@ -1445,9 +1378,6 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
             .collect()
     }
 
-    // Follow the same expansion, collapse, and reference rules as occurrence().
-    // Each queued body carries its exact enclosing parent depth so parallel
-    // formatting hits Emitter::append's O(1) move path without re-indenting.
     fn queue_occurrence(
         &self,
         occurrence: &Occurrence,
@@ -1541,8 +1471,6 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
         self.pending = queue;
     }
 
-    /// Writes an occurrence and its descendants. The root occurrence names
-    /// the root prim `root` and holds the `Looks` scope.
     fn occurrence(
         &mut self,
         occurrence: &Occurrence,
@@ -1626,7 +1554,6 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
         }
         let shared = !expand
             && definition.is_some_and(|definition| self.shared.contains_key(&definition.id));
-        // A shared definition's occurrences are written in its prototype.
         let mut children: Vec<&'ir Occurrence> = if shared {
             Vec::new()
         } else {
@@ -1759,9 +1686,6 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
         self.occurrence_active.pop();
     }
 
-    /// Whether `occurrence` has no child occurrences and places a definition
-    /// of one unshared body that its name names: it is written as that
-    /// body's prim.
     fn is_leaf(&self, occurrence: &Occurrence) -> bool {
         self.children(occurrence).is_empty()
             && !self.shared.contains_key(&occurrence.prototype)
@@ -1796,7 +1720,6 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
                 })
     }
 
-    /// The mesh bodies of `definition`, in arena order.
     fn definition_meshes(&self, definition: &ProductDefinitionId) -> Vec<&'ir Tessellation> {
         self.definition_meshes
             .get(definition)
@@ -1804,9 +1727,6 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
             .unwrap_or_default()
     }
 
-    /// Whether `tessellation` is written at the top of the layer: it displays
-    /// no body, and is no mesh body of a definition that states product
-    /// structure.
     fn is_free_mesh(&self, tessellation: &Tessellation) -> bool {
         match &tessellation.of {
             Meshed::Body { .. } => false,
@@ -1818,7 +1738,6 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
         }
     }
 
-    /// Writes `mesh` as the root prim `name`.
     fn root_mesh(&mut self, mesh: &'ir Tessellation, name: &str) {
         let placement = Placement {
             hidden: !self.display.is_shown(&mesh.id),
@@ -1827,8 +1746,6 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
         self.mesh(mesh, name, None, &placement, None, None);
     }
 
-    /// Writes each of `meshes`, mesh bodies of one definition, as a `Mesh` prim
-    /// in the definition's prim.
     fn definition_mesh_prims(&mut self, meshes: &[&'ir Tessellation], names: &mut Names) {
         for mesh in meshes {
             let name = names.unique(&mesh_name(mesh));
@@ -1840,7 +1757,6 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
         }
     }
 
-    /// The occurrences `definition` owns, in its order.
     fn owned_occurrences(&self, definition: &ProductDefinition) -> Vec<&'ir Occurrence> {
         definition
             .occurrences
@@ -1849,7 +1765,6 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
             .collect()
     }
 
-    /// The child occurrences of `occurrence`: those its prototype owns.
     fn children(&self, occurrence: &Occurrence) -> Vec<&'ir Occurrence> {
         self.definitions
             .get(&occurrence.prototype)
@@ -1858,9 +1773,6 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
             .unwrap_or_default()
     }
 
-    /// The reference list item that writes `child` on its parent prim:
-    /// an external prototype placed at the identity, with no children of its
-    /// own.
     fn arc_reference(&self, child: &Occurrence) -> Option<String> {
         let document =
             self.definitions.get(&child.prototype).copied().and_then(
@@ -1902,7 +1814,6 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
         self.out.line(")");
     }
 
-    /// Writes the prims of primitive colliders, with the guide purpose.
     fn primitive_prims(&mut self, primitives: &[physics::Primitive], names: &mut Names) {
         for primitive in primitives {
             let name = names.unique("Collider");
@@ -1927,7 +1838,6 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
         }
     }
 
-    /// Writes the visibility and transform ops of a placement.
     fn placement(&mut self, placement: &Placement<'_>) {
         if placement.hidden {
             self.out.line("token visibility = \"invisible\"");
@@ -1987,8 +1897,6 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
         text::identifier(body.and_then(|body| body.name.as_deref()).unwrap_or("Body"))
     }
 
-    /// The geometry prims of a body. Records no prim carries are counted
-    /// here, once per written body.
     fn geometry(&mut self, body: &'ir Body) -> Vec<Geometry<'ir>> {
         if self.prepared.is_empty() {
             let next: Vec<_> = self.pending.iter().take(AHEAD_BODIES).copied().collect();
@@ -2022,14 +1930,10 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
         prims
     }
 
-    /// Whether the one loop of `face` runs along the boundary of the domain
-    /// of its surface `nurbs`: each pcurve is a segment on one side.
     fn whole_domain(&self, face: &cadmpeg_ir::topology::Face, nurbs: &NurbsSurface) -> bool {
         whole_domain_of(&self.index, face, nurbs)
     }
 
-    /// Writes the bodies of one prim or the layer in their given order.
-    /// A single body can take the name of its enclosing prim.
     fn bodies(
         &mut self,
         bodies: &[&'ir Body],
@@ -2042,9 +1946,6 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
         }
     }
 
-    /// Writes one body. A body of one geometry prim is written as that prim
-    /// with `placement`; otherwise an `Xform` prim with `placement` holds the
-    /// geometry prims.
     fn body(
         &mut self,
         body: &'ir Body,
@@ -2075,8 +1976,6 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
             }
             return;
         }
-        // The body's own physics goes on the group prim, whose space is the
-        // body's when the body has no transform of its own.
         let (schemas, physics) = self.physics.body(&body.id, placement.turn);
         let mut metadata = placement.metadata.clone();
         let mut properties = placement.properties.clone();
@@ -2172,8 +2071,6 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
         self.drain_stream();
     }
 
-    /// `records` in model arena order, without repeats. Each record is one
-    /// of the arena, so each has a position.
     fn ordered<T>(
         &self,
         records: impl Iterator<Item = &'ir T>,
@@ -2296,8 +2193,6 @@ pub(super) fn ordered_records<'ir, T>(
 }
 
 impl<'ir> Writer<'ir, '_> {
-    /// The look stated on `face`, where its colour is another than that of its
-    /// body. The caller writes the colour.
     fn own_face_color(
         &mut self,
         face: &cadmpeg_ir::ids::FaceId,
@@ -2311,9 +2206,6 @@ impl<'ir> Writer<'ir, '_> {
         Some(look)
     }
 
-    /// The triangles of each face that shows another colour than its body:
-    /// the faces of a mesh the writer made, and the faces that triangle groups
-    /// name.
     fn face_colors(
         &mut self,
         of_body: Option<Color>,
@@ -2342,9 +2234,6 @@ impl<'ir> Writer<'ir, '_> {
         shown
     }
 
-    /// Writes the display colour of a mesh of `count` triangles: `base`, or one
-    /// indexed value per triangle where `shown` gives some triangles another
-    /// colour.
     fn triangle_color_primvars(
         &mut self,
         base: Option<Color>,
@@ -2391,7 +2280,6 @@ impl<'ir> Writer<'ir, '_> {
         }
     }
 
-    /// Writes the primvar that `head` declares with one index per face.
     fn indexed_primvar(&mut self, head: &str, values: &[String], indices: &[String]) {
         self.out.array(head, values, " (");
         self.out.line("    interpolation = \"uniform\"");
@@ -2425,16 +2313,11 @@ impl<'ir> Writer<'ir, '_> {
         }
     }
 
-    /// The text of a point of the geometry of the innermost open prim, and
-    /// its binary32 coordinates. A point that binary32 rounds is counted in
-    /// that prim, and a point past the binary32 range leaves the prim out.
     fn point_text(&mut self, point: cadmpeg_ir::math::Point3) -> (String, [f32; 3]) {
         let (scene, values) = scene_point(&mut self.out, self.millimetres_per_unit, point);
         (point32(&scene), values)
     }
 
-    /// Writes the head of a geometry prim with its placement and its
-    /// material binding, and opens its body.
     fn geometry_head(
         &mut self,
         prim_type: &str,
@@ -2454,9 +2337,6 @@ impl<'ir> Writer<'ir, '_> {
         }
     }
 
-    /// Writes `tessellation` as a mesh prim. `instance` is the occurrence
-    /// the prim stands for when the mesh is written as that occurrence, so
-    /// the display color resolves the bindings made on it.
     fn mesh(
         &mut self,
         tessellation: &Tessellation,
@@ -2615,9 +2495,6 @@ impl<'ir> Writer<'ir, '_> {
                     .and_then(|id| self.group_binding_path(&tessellation_id_str, id))
             })
             .collect();
-        // The triangles of the faces that each material binds: the faces of a
-        // mesh the writer made, and the faces that triangle groups name. A
-        // group bound itself keeps its own material.
         let mut face_materials: BTreeMap<String, Vec<usize>> = BTreeMap::new();
         for (face, triangles) in faces {
             if let Some(path) = self.face_binding_path(face) {
@@ -2653,8 +2530,6 @@ impl<'ir> Writer<'ir, '_> {
             if group.face.is_some() {
                 self.unwritten.group_faces += 1;
             }
-            // A group with no source identity holds the triangles that the
-            // named groups do not; it needs no subset.
             let Some(source) = group.source_id.as_deref() else {
                 continue;
             };
@@ -2713,7 +2588,6 @@ impl<'ir> Writer<'ir, '_> {
         self.drain_stream();
     }
 
-    /// Writes a face on a NURBS surface as a `NurbsPatch` prim.
     fn patch(
         &mut self,
         face: &cadmpeg_ir::topology::Face,
@@ -2783,8 +2657,6 @@ impl<'ir> Writer<'ir, '_> {
         self.drain_stream();
     }
 
-    /// The wire edges of a body in NURBS form. Edges with no line or NURBS
-    /// curve are counted as unwritten.
     fn wire_curves(&mut self, body: &Body) -> Vec<WireCurve> {
         let query = cadmpeg_ir::index::StandardIndex;
         let index = &self.index;
@@ -2826,7 +2698,6 @@ impl<'ir> Writer<'ir, '_> {
         curves
     }
 
-    /// Writes curves as one `NurbsCurves` prim.
     fn wire_prim(
         &mut self,
         curves: &[WireCurve],
@@ -2870,9 +2741,6 @@ impl<'ir> Writer<'ir, '_> {
         self.drain_stream();
     }
 
-    /// The NURBS form of a wire edge. An open edge with no range, whose
-    /// vertices fix none on its curve, is written on a NURBS curve alone, over
-    /// the whole curve.
     fn edge_nurbs(&self, edge: &cadmpeg_ir::topology::Edge) -> Option<WireCurve> {
         let curve = self
             .index
@@ -2903,7 +2771,6 @@ impl<'ir> Writer<'ir, '_> {
         Some(written)
     }
 
-    /// The loose curves.
     fn free_curves(
         &self,
     ) -> impl DoubleEndedIterator<Item = &'ir cadmpeg_ir::geometry::Curve> + '_ {
@@ -2912,16 +2779,12 @@ impl<'ir> Writer<'ir, '_> {
             .filter(move |curve| loose.contains(CarrierRef::Curve(&curve.id)))
     }
 
-    /// The loose points.
     fn free_points(&self) -> impl Iterator<Item = &'ir cadmpeg_ir::topology::Point> + '_ {
         let loose = &self.loose;
         (self.ir.geometry.points.iter())
             .filter(move |point| loose.contains(CarrierRef::Point(&point.id)))
     }
 
-    /// Whether the range of the composite `curve` of `segments` ends before
-    /// its last piece does. The pieces lie end to end from the start of the
-    /// range, each as long as its own whole range.
     fn cuts_pieces(
         &self,
         curve: &cadmpeg_ir::geometry::Curve,
@@ -2943,9 +2806,6 @@ impl<'ir> Writer<'ir, '_> {
         whole.is_some_and(|whole| end - start < whole * (1.0 - COMPOSITE_RANGE_ROUNDING))
     }
 
-    /// Writes the free curves as one `NurbsCurves` prim and the free points as
-    /// one `Points` prim. A composite curve is written as its segments, unless
-    /// its range cuts them.
     fn free_geometry(&mut self, names: &mut Names) {
         let points: Vec<_> = self.free_points().collect();
         let mut pending: Vec<_> = self.free_curves().rev().collect();
@@ -2997,7 +2857,6 @@ impl<'ir> Writer<'ir, '_> {
         }
     }
 
-    /// The abstract `Prototypes` prim with the shared definitions.
     fn prototypes_with_workers(&mut self, workers: usize) {
         const PROTOTYPE_WAVE: usize = 64;
         const PREFORMAT_MESH_LIMIT: usize = 50_000;
@@ -3095,8 +2954,6 @@ impl<'ir> Writer<'ir, '_> {
                 let meshes = self.definition_meshes(&definition.id);
                 let mut names = Names::default();
                 let primitives = self.physics.has_primitives(None, Some(id));
-                // A body named other than its prototype keeps its name on its
-                // own prim inside the prototype prim.
                 match (bodies.as_slice(), occurrences.as_slice(), meshes.as_slice()) {
                     _ if primitives => {}
                     ([body], [], []) if named_as(body, name) => {
@@ -3131,7 +2988,6 @@ impl<'ir> Writer<'ir, '_> {
         self.drain_stream();
     }
 
-    /// The losses of the write.
     fn losses(&self) -> Vec<LossNote> {
         let mut losses = cadmpeg_ir::codec::write::partial_topology_omitted(
             "USD",
@@ -3435,8 +3291,6 @@ impl<'ir> Writer<'ir, '_> {
                  instance or state, or behind another binding were not written"
             )));
         }
-        // The colour that a face takes from a binding goes with the material,
-        // whose losses are counted above.
         let face_colors = geometry
             .faces
             .iter()
@@ -3507,9 +3361,6 @@ impl<'ir> Writer<'ir, '_> {
     }
 }
 
-/// The number of the curves, surfaces and points of `geometry` that its
-/// topology does not use and that are not `loose`. A piece of a composite
-/// curve counts with that curve.
 fn count_supports(
     geometry: &cadmpeg_ir::document::Topology,
     used: &UsedCarriers<'_>,
@@ -3528,10 +3379,6 @@ fn count_supports(
         .count()
 }
 
-/// The NURBS form of a curve carrier over `range`. A line can run between its
-/// end points `ends` in place of a range. A range that crosses the seam of a
-/// periodic NURBS curve gets the part of the curve on it; where the curve does
-/// not close at its seam, it is written whole.
 fn curve_nurbs(
     curve: &cadmpeg_ir::geometry::Curve,
     range: Option<[f64; 2]>,
@@ -3607,15 +3454,12 @@ fn curve_nurbs(
     }
 }
 
-/// Prefix of the metadata item that prepends applied API schemas.
 const API_SCHEMAS_PREFIX: &str = "prepend apiSchemas = [";
 
 /// The share of a composite curve by which its range can miss the summed
 /// lengths of its pieces through rounding.
 const COMPOSITE_RANGE_ROUNDING: f64 = 1.0e-9;
 
-/// `metadata` with its `prepend apiSchemas` items merged into one list, in
-/// first-mention order.
 fn merged_api_schemas(metadata: &[String]) -> Vec<String> {
     let mut schemas: Vec<&str> = Vec::new();
     let mut out = Vec::new();
@@ -3645,7 +3489,6 @@ fn merged_api_schemas(metadata: &[String]) -> Vec<String> {
     out
 }
 
-/// `bounds` grown to hold `point`.
 fn grow(bounds: Option<([f32; 3], [f32; 3])>, point: [f32; 3]) -> ([f32; 3], [f32; 3]) {
     let Some((mut min, mut max)) = bounds else {
         return (point, point);
@@ -3664,7 +3507,6 @@ fn grow(bounds: Option<([f32; 3], [f32; 3])>, point: [f32; 3]) -> ([f32; 3], [f3
     (min, max)
 }
 
-/// The prim name of a mesh: a mesh body's name, else `Mesh`.
 fn mesh_name(tessellation: &Tessellation) -> String {
     match &tessellation.of {
         Meshed::Definition {
@@ -3674,8 +3516,6 @@ fn mesh_name(tessellation: &Tessellation) -> String {
     }
 }
 
-/// Whether the prim named after `name` can carry `mesh`, a mesh body, under
-/// its own name: the mesh has no name, or the same prim name.
 fn mesh_named_as(mesh: &Tessellation, name: &str) -> bool {
     match &mesh.of {
         Meshed::Definition {
@@ -3685,16 +3525,12 @@ fn mesh_named_as(mesh: &Tessellation, name: &str) -> bool {
     }
 }
 
-/// The arena position of each region, shell, face, and edge of `ir`.
-/// Whether the prim named after `name` can carry `body` under its own
-/// name: the body has no name, or the same prim name.
 fn named_as(body: &Body, name: &str) -> bool {
     body.name
         .as_deref()
         .is_none_or(|own| text::identifier(own) == text::identifier(name))
 }
 
-/// The up axis of the model: the document's, or Z where it states none.
 fn model_up_axis(ir: &CadIr) -> UpAxis {
     ir.up_axis.unwrap_or(DEFAULT_UP_AXIS)
 }

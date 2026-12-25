@@ -166,8 +166,6 @@ pub(in super::super) fn reconcile_constraint_parameter_reference(
         .is_none_or(|parameter| emitted.contains(parameter))
 }
 
-/// The one incidence row that the relation's one join names, of complete
-/// solver tables.
 pub(in super::super) fn joined_relation_incidence(
     definition: &crate::feature::definitions::FeatureDefinition,
     relation_id: u32,
@@ -191,7 +189,6 @@ pub(in super::super) fn joined_relation_incidence(
     )
 }
 
-/// Whether the join table and the incidence table hold their declared rows.
 fn incidence_joins_complete(relations: &crate::feature::definitions::FeatureRelationTable) -> bool {
     relations
         .triples
@@ -203,8 +200,6 @@ fn incidence_joins_complete(relations: &crate::feature::definitions::FeatureRela
             .is_none_or(SolverSubtable::is_complete)
 }
 
-/// The relations of a complete relation table that the solver has switched
-/// off. A relation id of two rows is not in the set.
 pub(in super::super) fn disabled_relation_ids(
     definition: &crate::feature::definitions::FeatureDefinition,
 ) -> BTreeSet<u32> {
@@ -227,7 +222,6 @@ pub(in super::super) fn disabled_relation_ids(
     disabled
 }
 
-/// The equations that the solver has switched off.
 pub(in super::super) fn disabled_equation_ids(
     definition: &crate::feature::definitions::FeatureDefinition,
 ) -> BTreeSet<u32> {
@@ -238,9 +232,6 @@ pub(in super::super) fn disabled_equation_ids(
         .unwrap_or_default()
 }
 
-/// The ids that one join connects to one incidence row whose status is off. A
-/// second join or a second row of the same id makes the status unknown, also
-/// where the rows are equal.
 fn disabled_ids(
     relations: &crate::feature::definitions::FeatureRelationTable,
     key: impl Fn(&crate::feature::definitions::FeatureRelationTriple) -> Option<u32>,
@@ -1352,8 +1343,6 @@ pub(super) fn reconcile_section_dimension_constraint(
     })
 }
 
-/// Keep a definition whose references all resolve; otherwise replace it with its
-/// native form and report whether that one resolves.
 fn reconcile_constraint_or_native(
     constraint_definition: &mut SectionRelationKind,
     emitted: &BTreeSet<SketchEntityId>,
@@ -1405,9 +1394,6 @@ fn linear_binding_contradicts(
         > EPS_SECTION_DIMENSION_BINDING * distance.abs().max(value.abs()).max(1.0)
 }
 
-/// Whether a type-5 or type-6 relation names a dimension that another stored
-/// statement of the same radius variable refutes: its `var_arr` scalar, or a
-/// type-14 radial relation on that variable.
 fn radius_binding_contradicts(
     definition: &crate::feature::definitions::FeatureDefinition,
     relation: &crate::feature::definitions::FeatureRelation,
@@ -2009,9 +1995,6 @@ pub(super) fn section_dimension_constraints_with_losses_resolved(
                         if let Some((value, item_id)) = value.zip(item_id) {
                             let mut referenced_relation = relation.clone();
                             referenced_relation.operand_vectors = None;
-                            // Only a reference binding that passes every check replaces
-                            // the operand reading. A failed join or a disagreement leaves
-                            // the relation as the operand reading stated it.
                             if let Some(candidate) = reference_distance_constraint(
                                 definition,
                                 sketch,
@@ -2223,7 +2206,6 @@ mod tests {
             (10, [Some(0.0), Some(0.0)]),
             (11, [Some(3.0), Some(4.0)]),
         ]);
-        // (value, item, dimension type, resolved, reference binds)
         for (value, item, dimension_type, resolved, expected) in [
             (5.0, 7, 1, true, true),
             (8.0, 7, 1, true, false),
@@ -2265,8 +2247,6 @@ mod tests {
             )
             .expect("constraints");
             assert_eq!(rows.len(), 1);
-            // A reference that does not bind leaves the untyped relation as it was:
-            // native, with its parameter, and without a contradiction loss.
             match &rows[0].0.kind {
                 SectionRelationKind::Native { parameter, .. } => {
                     assert!(!expected);

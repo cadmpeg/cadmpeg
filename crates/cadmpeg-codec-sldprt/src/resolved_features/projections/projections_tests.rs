@@ -27,8 +27,6 @@ fn signature(serial: u32) -> [u8; 12] {
     value
 }
 
-/// A lane payload that declares the dimension class `class_name` at
-/// [`CONTROL_CLASS_OFFSET`], with no control records.
 fn fillet_payload(class_name: &str) -> Vec<u8> {
     let mut payload = vec![0; CONTROL_CLASS_OFFSET - 4];
     payload.extend([0x20, 0x81, 0x08, 0]);
@@ -38,8 +36,6 @@ fn fillet_payload(class_name: &str) -> Vec<u8> {
     payload
 }
 
-/// Writes at `marker` the control record of the compact edge vector `entries`,
-/// each an `(instance, type signature, local id)`.
 fn write_control(payload: &mut [u8], marker: usize, entries: &[(u16, [u8; 12], u32)]) {
     payload[marker - 12..marker - 8]
         .copy_from_slice(&u32::try_from(entries.len()).unwrap().to_le_bytes());
@@ -55,8 +51,6 @@ fn write_control(payload: &mut [u8], marker: usize, entries: &[(u16, [u8; 12], u
     }
 }
 
-/// The variable fillet, its radius `R3mm` named `second_radius`, and the
-/// feature after it.
 fn fillet_history(second_radius: cadmpeg_core::text::NonBlankString) -> FeatureHistory {
     let feature = Feature {
         source_id: FeatureSource::from_value(10),
@@ -86,8 +80,6 @@ fn object_name(id: &str, offset: u64, object_id: u32, value: &str) -> FeatureInp
     }
 }
 
-/// The lane of `payload`, its class record `class_id` naming the declared
-/// class, with the fillet, its two radius names and the next feature.
 fn fillet_lane(
     payload: Vec<u8>,
     class_id: &str,
@@ -111,7 +103,6 @@ fn fillet_lane(
     }
 }
 
-/// The selection of the fillet's edges `local_edge_ids` through `references`.
 fn fillet_selection(
     local_edge_ids: Vec<u32>,
     references: Vec<Vec<FeatureInputComponentPathEntry>>,
@@ -132,7 +123,6 @@ fn fillet_selection(
     }
 }
 
-/// Asserts the one group of stations `R2mm` at `0` and `R3mm` at `1`.
 #[track_caller]
 fn assert_two_station_group(groups: &[super::RadiusSelectionGroup]) {
     assert!(matches!(
@@ -642,7 +632,6 @@ fn a_roster_control_states_the_radius_of_the_final_endpoint_it_keeps() {
         ]),
         [(3.0, Some(start.clone())), (2.0, Some(end.clone()))]
     );
-    // A control that omits an earlier reference establishes no endpoint pair.
     assert_eq!(
         groups([[second_edge, first_edge, end], [start, end, second_edge]]),
         [(2.0, None), (3.0, None)]

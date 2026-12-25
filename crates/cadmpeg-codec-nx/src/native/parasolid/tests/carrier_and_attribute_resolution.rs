@@ -76,8 +76,6 @@ fn parasolid_attribute_definition_requires_declared_printable_name_and_field_rec
     let truncated = &bytes[..bytes.len() - 4];
     assert!(attribute_facts(truncated).unwrap().classes.is_empty());
 
-    // Two equal identifiers are copies of one record. Two names for one
-    // identity name no definition.
     let mut repeated_identifier = bytes.clone();
     repeated_identifier.splice(26..26, bytes[1..26].iter().copied());
     let definitions = attribute_facts(&repeated_identifier).unwrap().classes;
@@ -153,7 +151,6 @@ fn decode_preserves_offset_status_without_assigning_parameter_sense() {
             let support = definition_payload.support();
             let distance = definition_payload.distance();
             assert_eq!(distance.get(), 2.5);
-            // The Parasolid offset states a distance. It does not state an ASM record.
             assert_eq!(definition_payload.asm(), None);
             let owner = result
                 .ir()

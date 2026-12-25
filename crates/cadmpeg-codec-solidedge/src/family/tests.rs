@@ -48,7 +48,6 @@ fn record_with_a_prefix_list_skips_it() {
         + 8
         + 4
         + 12;
-    // The prefix count follows the name; one entry adds four bytes.
     table[at..at + 4].copy_from_slice(&1_u32.to_le_bytes());
     table.splice(at + 4..at + 4, [9, 0, 0, 0]);
     assert_eq!(

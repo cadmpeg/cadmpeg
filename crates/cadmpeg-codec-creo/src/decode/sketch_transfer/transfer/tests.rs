@@ -236,8 +236,6 @@ fn definition_body_position_refuses_out_of_bounds_and_source_overflow() {
     ));
 }
 
-/// A complete section of feature 7 with circle 11, and a sweep table whose
-/// cylinder has no source beside rowless sources 3, 4 and 11.
 fn retained_circle_scan() -> crate::container::ContainerScan<'static> {
     let mut scan = empty_section_scan();
     let definition = &mut scan.features.definitions[0];
@@ -304,8 +302,6 @@ fn retained_circle_scan() -> crate::container::ContainerScan<'static> {
     scan
 }
 
-/// Transfer the one section of `scan` and require a real profile circle 11
-/// with its inference loss.
 fn assert_retained_circle_is_the_profile(scan: &crate::container::ContainerScan<'_>) {
     let mut carriers = crate::decode::source_carriers::SourceUnitCarriers::default();
     let mut losses = Vec::new();

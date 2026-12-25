@@ -6,8 +6,6 @@ use cadmpeg_ir::topology::{Coedge, Sense};
 
 use super::{orient_component, SewingWorkspace};
 
-/// A face glued to itself along an edge that it uses twice in one direction is a
-/// Möbius band, which no turn of the face orients.
 #[test]
 fn a_face_glued_to_itself_in_one_direction_has_one_side() {
     for (second, orientable) in [(Sense::Reversed, true), (Sense::Forward, false)] {

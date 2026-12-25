@@ -103,8 +103,6 @@ impl SourceUnitCarriers {
         Ok(())
     }
 
-    /// Adds the next feature of the file, whose operation is in the unit of
-    /// the file.
     pub(super) fn admit_feature(&mut self, mut feature: FeatureRecord) -> Result<(), CodecError> {
         feature.operation = Operation::read(feature.operation, self.length_scale_mm)
             .map_err(Self::unrepresentable_length)?;
@@ -112,7 +110,6 @@ impl SourceUnitCarriers {
         Ok(())
     }
 
-    /// The features of the file, in their order.
     pub(super) fn features(&self) -> &[FeatureRecord] {
         &self.features
     }
@@ -146,7 +143,6 @@ impl SourceUnitCarriers {
         self.body_prefix = (self.features.len(), self.prior_body());
     }
 
-    /// The features of the records, and the sketch feature of each section.
     pub(super) fn feature_ids(&self) -> BTreeSet<FeatureId> {
         let sketches = self
             .sections
@@ -159,7 +155,6 @@ impl SourceUnitCarriers {
             .collect()
     }
 
-    /// The identities of the records.
     pub(super) fn record_ids(&self) -> BTreeSet<String> {
         let sections = self.sections.iter().flat_map(|section| {
             std::iter::once(section.id.as_str())
@@ -186,7 +181,6 @@ impl SourceUnitCarriers {
         Ok(())
     }
 
-    /// The parameters of the file, in the order of their records.
     pub(super) fn parameters(&self) -> &[Parameter] {
         &self.parameters
     }
@@ -198,7 +192,6 @@ impl SourceUnitCarriers {
         }
     }
 
-    /// The file's length unit in millimetres, absent when it is the millimetre.
     pub(super) fn length_scale_mm(&self) -> Option<PositiveReal> {
         self.length_scale_mm
     }
@@ -207,18 +200,14 @@ impl SourceUnitCarriers {
         self.sections.push(section);
     }
 
-    /// The sections of the file, in the order of their records.
     pub(super) fn sections(&self) -> &[Section] {
         &self.sections
     }
 
-    /// The section with an id, when the file states one.
     pub(super) fn section(&self, id: &SketchId) -> Option<&Section> {
         exactly_one(self.sections.iter().filter(|section| section.id == *id))
     }
 
-    /// Ends the read of the sections' relations: a relation keeps only a
-    /// parameter the file states.
     pub(super) fn admit_relations(&mut self) {
         let stated = self
             .parameters
@@ -674,7 +663,6 @@ mod tests {
         cadmpeg_ir::ids::UnknownId::mint(record).expect("identity grammar")
     }
 
-    /// A curve of unknown geometry, optionally tied to an unknown record.
     fn unknown_curve(id: &str, record: Option<&str>) -> Curve {
         Curve {
             parameter_range: None,
@@ -686,7 +674,6 @@ mod tests {
         }
     }
 
-    /// A surface of unknown geometry, optionally tied to an unknown record.
     fn unknown_surface(id: &str, record: Option<&str>) -> Surface {
         Surface {
             id: SurfaceId::mint(id).expect("identity grammar"),
@@ -848,8 +835,6 @@ mod tests {
         PositiveLength::new(value).expect("positive length")
     }
 
-    /// One operation of every family that states a length, each a multiple of
-    /// `unit`.
     fn operations(unit: f64) -> Vec<Operation> {
         use crate::decode::operation::{
             Chamfer, CoordinateFrame, Effect, Extrude, ExtrudeExtent, Faces, Helix, HelixAxis,
@@ -1550,7 +1535,6 @@ mod tests {
         };
     }
 
-    /// A line pcurve on surface 1.
     fn surface_one_line_pcurve(
         origin: [f64; 2],
         direction: [f64; 2],
@@ -1568,7 +1552,6 @@ mod tests {
         }
     }
 
-    /// Admits a line pcurve on the XY plane at 25.4 millimetres per source unit.
     #[track_caller]
     fn admit_inch_plane_pcurve(
         origin: [f64; 2],

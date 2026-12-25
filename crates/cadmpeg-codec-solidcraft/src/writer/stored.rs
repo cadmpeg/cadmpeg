@@ -163,9 +163,6 @@ pub(super) fn selected_bodies_for_test(
     crate::test_support::with_context(|ctx| selected_bodies(ctx, topology, ids))
 }
 
-/// The bodies `ids` of `topology`, in the order of `ids`, with each record
-/// that they use and each carrier that a construction of theirs names. STEP
-/// treats a carrier that no written face uses as a geometry loss.
 fn selected_bodies(
     ctx: &DecodeContext<'_>,
     topology: &Topology,

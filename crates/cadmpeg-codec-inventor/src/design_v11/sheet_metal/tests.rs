@@ -197,8 +197,6 @@ fn sheet_metal_decimal_k_or_no_style_charges_no_unfold_loss() {
         .is_empty());
 }
 
-/// Project one style through the document path with the given unfold
-/// records and an optional style `KFactor` parameter value.
 fn projected_document(
     unfold_rules: Vec<unfold::Rule>,
     selections: Vec<unfold::Selection>,
@@ -440,7 +438,6 @@ fn sheet_metal_projection_joins_parameter_literals_and_retains_unread_fields() {
     }
 }
 
-/// Adds the document parameter `name` that the record `raw` states.
 fn push_parameter(
     ir: &mut cadmpeg_ir::CadIr,
     raw: &crate::design::PmDcParameter,

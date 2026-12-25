@@ -6,7 +6,6 @@ use cadmpeg_core::serde_erase::json;
 pub(crate) mod brep_text;
 pub(crate) mod test_archive;
 
-/// The `.FCStd` fixtures of the `FreeCAD` corpus, in path order.
 pub(crate) fn corpus_fixtures() -> Vec<std::path::PathBuf> {
     let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../corpus/freecad_fcstd/fixtures");
@@ -22,7 +21,6 @@ pub(crate) fn corpus_fixtures() -> Vec<std::path::PathBuf> {
     paths
 }
 
-/// Whether `feature` is the design feature of the object named `name`.
 pub(crate) fn of_object(feature: &cadmpeg_ir::design::feature::Feature, name: &str) -> bool {
     feature
         .native_ref
@@ -30,7 +28,6 @@ pub(crate) fn of_object(feature: &cadmpeg_ir::design::feature::Feature, name: &s
         .is_some_and(|object| object.as_str() == crate::native::native_id("object", name))
 }
 
-/// The records of the native `FreeCAD` arena `arena`.
 #[track_caller]
 pub(crate) fn native_arena<T: serde::de::DeserializeOwned>(
     ir: &cadmpeg_ir::CadIr,
@@ -43,7 +40,6 @@ pub(crate) fn native_arena<T: serde::de::DeserializeOwned>(
         .expect("typed arena")
 }
 
-/// An `App::PropertyLinkList` property `name` that links `objects` in order.
 pub(crate) fn link_list_property(name: &str, objects: &[&str]) -> String {
     let links = objects
         .iter()
@@ -56,7 +52,6 @@ pub(crate) fn link_list_property(name: &str, objects: &[&str]) -> String {
     )
 }
 
-/// The design feature of the object named `name`.
 #[track_caller]
 pub(crate) fn feature_of<'ir>(
     ir: &'ir cadmpeg_ir::CadIr,
@@ -69,8 +64,6 @@ pub(crate) fn feature_of<'ir>(
         .unwrap_or_else(|| panic!("no feature of object {name}"))
 }
 
-/// Decodes `bytes` once per process and shares the immutable result across
-/// read-only fixture checks inside this test binary.
 pub(crate) fn cached_full_decode(
     bytes: &[u8],
 ) -> Result<std::sync::Arc<cadmpeg_ir::codec::DecodeResult>, String> {
@@ -134,8 +127,6 @@ pub(crate) fn validate_native(
     })
 }
 
-/// Decodes the whole model of `bytes` for a caller that reads no native
-/// namespace.
 pub(crate) fn decode_without_native(bytes: &[u8]) -> cadmpeg_ir::codec::DecodeResult {
     use cadmpeg_core::decode::{DecodeDemand, NativeDemand};
     use cadmpeg_ir::codec::{Codec, DecodeOptions};
@@ -150,7 +141,6 @@ pub(crate) fn decode_without_native(bytes: &[u8]) -> cadmpeg_ir::codec::DecodeRe
         .expect("decode without the native namespaces")
 }
 
-/// The identities of the stored property records of `ir`.
 pub(crate) fn stored_properties(
     ir: &cadmpeg_ir::document::CadIr,
 ) -> std::collections::BTreeSet<String> {
@@ -164,8 +154,6 @@ pub(crate) fn stored_properties(
         .collect()
 }
 
-/// The exact-shape payloads of a decoded document, parsed from its retained
-/// properties and entries as the decoder parses them.
 pub(crate) fn shape_payloads(
     ir: &cadmpeg_ir::document::CadIr,
 ) -> Vec<crate::brep::ShapePayloadRecord> {
@@ -176,7 +164,6 @@ pub(crate) fn shape_payloads(
     })
 }
 
-/// The carrier census of each exact-shape payload of a decoded document.
 pub(crate) fn carrier_census(
     ir: &cadmpeg_ir::document::CadIr,
 ) -> Vec<crate::brep::CarrierCensusRecord> {
@@ -189,7 +176,6 @@ pub(crate) fn carrier_census(
     })
 }
 
-/// Run `run` in a decode session over an empty root under the default policy.
 pub(crate) fn with_default_context<T>(
     run: impl FnOnce(&cadmpeg_core::decode::DecodeContext<'_>) -> T,
 ) -> T {
@@ -211,7 +197,6 @@ pub(crate) fn with_service_context<T>(
     )
 }
 
-/// Builds a checked entry with its content digest for synthetic fixtures.
 pub(crate) fn entry_record(
     id: String,
     name: String,
@@ -374,7 +359,6 @@ pub(crate) fn state_of(
     Some(state)
 }
 
-/// The presentation of the annotation object `name`.
 pub(crate) fn presentation<'a>(
     ir: &'a cadmpeg_ir::CadIr,
     name: &str,
@@ -389,7 +373,6 @@ pub(crate) fn presentation<'a>(
     }
 }
 
-/// The dimension of the dimension object `name`.
 pub(crate) fn dimension<'a>(
     ir: &'a cadmpeg_ir::CadIr,
     name: &str,
@@ -404,7 +387,6 @@ pub(crate) fn dimension<'a>(
     }
 }
 
-/// The value that the dimension of `name` states, with its display.
 pub(crate) fn value_and_anchors(
     ir: &cadmpeg_ir::CadIr,
     name: &str,
@@ -430,7 +412,6 @@ fn pmi<'a>(ir: &'a cadmpeg_ir::CadIr, suffix: &str) -> &'a cadmpeg_ir::pmi::PmiA
         .unwrap_or_else(|| panic!("{suffix}"))
 }
 
-/// Decodes `bytes` under the default options and checks the document.
 pub(crate) fn decode_valid(bytes: &[u8]) -> cadmpeg_ir::CadIr {
     use cadmpeg_ir::codec::{Codec, DecodeOptions};
     let decoded = crate::FcstdCodec

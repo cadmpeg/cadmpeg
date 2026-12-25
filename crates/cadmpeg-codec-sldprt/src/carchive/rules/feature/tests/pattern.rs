@@ -53,16 +53,12 @@ fn read_pattern_of_version<T>(
 /// `swVersion` 10000: zero bytes, a u32, u16 `0` and the bytes `01 01`.
 const BELOW_10000_INTERVAL: [u8; 16] = [0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 1, 1];
 
-/// The bytes of a pattern below `swVersion` 10000 up to its third `suObList`,
-/// which `pattern_head` writes as a null pointer before the bytes this
-/// function drops: the 192-byte fixed block, the fourth list and the zero run.
 fn pattern_head_below_10000() -> Vec<u8> {
     let mut bytes = pattern_head("moLPattern_c");
     bytes.truncate(bytes.len() - (192 + 2 + 11));
     bytes
 }
 
-/// Where a pattern's own fields open in `bytes` from `at`, read at `version`.
 fn field_start(bytes: &[u8], class: &str, version: Option<u32>, at: usize) -> Option<usize> {
     let arena = DecodeArena::new();
     let (ctx, _root) =
@@ -96,8 +92,6 @@ fn a_pattern_of_10000_opens_its_fields_behind_no_third_list() {
 
 #[test]
 fn a_pattern_below_10000_takes_no_field_start_behind_an_object() {
-    // A list of the pattern's own bodies stands in the interval, and then a
-    // display object.
     let mut bytes = BELOW_10000_INTERVAL.to_vec();
     bytes.extend(declaration("suObList"));
     bytes.extend([0; 4]);
@@ -234,8 +228,6 @@ fn stopped_circular_patterns_remove_only_their_seed_list() {
 
 #[test]
 fn a_stopped_linear_pattern_keeps_no_reverse_flags() {
-    // A reverse-flag word that no u16 `0` follows, and one that u16 `0` and
-    // no reference follow.
     let tails: [&[u8]; 2] = [&[1, 0, 0, 0, 7, 7], &[1, 0, 0, 0, 0, 0, 0x55, 0x55]];
     for tail in tails {
         let mut bytes = pattern_head("moLPattern_c");
@@ -274,8 +266,6 @@ fn circular_patterns_keep_the_axis_tail_and_flag() {
 
 #[test]
 fn a_linear_pattern_reads_reverse_flags_that_start_behind_the_read() {
-    // The record's u32, its zero bytes and its separator stand before the read
-    // position, and a declaration of the first direction's reference follows.
     let mut bytes = vec![0_u8, 1, 0, 0];
     push_fields(&mut bytes, "u16:0 ff ff 01 00 u16:11");
     bytes.extend(b"moLineRef_w");
@@ -306,8 +296,6 @@ fn a_linear_pattern_reads_reverse_flags_at_the_read_position() {
 
 #[test]
 fn a_linear_pattern_takes_no_word_behind_the_read_that_is_no_flags_word() {
-    // A word behind the read position whose first two bytes are not flags, then
-    // the reverse flags and the u16 `0` of the record at the read position.
     let mut bytes = vec![2_u8, 0, 0, 0];
     bytes.extend([0, 0, 0xff, 0xff, 1, 0]);
     read_pattern(&bytes, "moLPattern_c", |reader| {
@@ -329,9 +317,6 @@ fn a_linear_pattern_takes_no_word_behind_a_separator_that_no_declaration_follows
     });
 }
 
-/// A circular pattern head, then a temporary axis that holds the axis values
-/// `axis`, zero bytes and no name; the pattern's zero run stands where its
-/// u16 `0` would. Also the offset of the axis.
 fn temporary_axis_pattern(axis: [f64; 7]) -> (Vec<u8>, usize) {
     let mut bytes = pattern_head("moCirPattern_c");
     let axis_at = bytes.len();
@@ -369,16 +354,12 @@ fn a_circular_pattern_takes_its_axis_from_the_temporary_axis_it_holds() {
 #[test]
 fn display_dimensions_and_the_end_block_can_follow_a_temporary_axis() {
     let (mut bytes, axis_at) = temporary_axis_pattern(TEMPORARY_AXIS);
-    // A display dimension of `swVersion` 9000: 151 bytes, one identifier, 105
-    // bytes, an empty `CString`, 132 bytes and two null pointers.
     bytes.extend([0xff, 0xff, 1, 0, 14, 0]);
     bytes.extend(b"moDisplayDim_c");
     push_fields(
         &mut bytes,
         "00*151 u32:1 u32:7 00*105 ff fe ff 00 00*132 00*4",
     );
-    // The end block: u32 `0`, a byte `0`, `01 00 00`, no instance triples and
-    // no instances, then six f64.
     push_fields(&mut bytes, "00 00 00 00 00 01 00 00 u32:0 u32:0");
     for value in [0.0_f64, 0.0, 0.006, 0.0, 0.0, 0.0] {
         bytes.extend(value.to_le_bytes());
@@ -417,9 +398,6 @@ fn linear_patterns_read_the_seed_list() {
     });
 }
 
-/// The head of a pattern of the later form: a block five bytes longer (linear
-/// and circular patterns: 233 bytes) that a `suObList` ends, and a flag byte
-/// after the eleven zero bytes.
 fn later_pattern_head(class: &str) -> Vec<u8> {
     let mut bytes = pattern_head(class);
     let tail = if class == "moMirrorPattern_c" { 13 } else { 11 };
@@ -497,8 +475,6 @@ fn body_pattern_block(flag: u8, footer: &str) -> Vec<u8> {
     body_pattern_block_with(&[flag], [u32::MAX, u32::MAX], footer)
 }
 
-/// A body pattern block whose rosters write `words` after their identifier and whose matrix
-/// index helper follows `flags`.
 fn body_pattern_block_with(flags: &[u8], words: [u32; 2], footer: &str) -> Vec<u8> {
     let mut bytes = Vec::new();
     for value in [1_u32, 7, words[0], 0, 0] {

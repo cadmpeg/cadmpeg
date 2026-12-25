@@ -24,7 +24,6 @@ use crate::CreoCodec;
 
 const EPS_ANALYTIC_FRAME: f64 = 1.0e-12;
 
-/// The number of surfaces the decode placed from a first-instance named prototype.
 fn first_instance_transfers(result: &cadmpeg_ir::codec::DecodeResult) -> usize {
     wire::coverage_count(
         result.report(),

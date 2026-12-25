@@ -47,7 +47,6 @@ use crate::test_support::test_surface_fixtures::{
 use crate::writer::same_float;
 use crate::{IgesCodec, IgesVersion};
 
-/// Asserts that `plan` charges `code` with a message that contains `text`.
 fn assert_charged(plan: &cadmpeg_ir::codec::write::ExportPlan, code: &str, text: &str) {
     let losses = &plan.report().losses;
     assert!(
@@ -147,8 +146,6 @@ fn encode_replays_an_unchanged_iges_source_image() {
     assert_eq!(written, bytes);
 }
 
-/// Asserts that a one-point document written at `version` reads back without
-/// loss and declares `name`.
 #[track_caller]
 fn assert_point_target(version: IgesVersion, name: &str) {
     let mut ir = CadIr::empty();
@@ -473,8 +470,6 @@ fn encode_writes_an_empty_source_less_model_as_the_empty_file() {
     assert!(decoded.ir().geometry.bodies.is_empty());
 }
 
-/// Asserts that a write of the document of `fixture`, after `strip` removes
-/// neutral geometry from it, charges the omitted native records.
 #[track_caller]
 fn assert_native_record_omitted(fixture: Vec<u8>, strip: impl FnOnce(&mut CadIr)) {
     let (mut ir, _, _) = decode(fixture).into_parts();
@@ -671,8 +666,6 @@ fn encode_reduces_exact_procedural_carriers_to_solved_geometry() {
         "{:#?}",
         report.losses
     );
-    // The Type 128 output has no rails, so the two composite rails and their
-    // four constituents have no written parent.
     assert_eq!(
         report
             .losses
