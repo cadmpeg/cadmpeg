@@ -125,3 +125,32 @@ fn a_body_seed_group_of_a_mirror_whose_members_all_name_scopes_seeds_those_featu
     };
     assert_eq!(names(&bodies), [101, 102]);
 }
+
+#[test]
+fn a_seed_group_of_role_4_with_whole_body_operands_seeds_bodies() {
+    let seeds = |bodies: &[u32]| {
+        let mut document = Document::new([scope(DesignFeatureKind::Mirror)]).groups([group(
+            0,
+            100,
+            &[101, 102],
+            DesignOperandRole::BODIES_A,
+        )]);
+        document.records.design_body_recipe_operands = bodies
+            .iter()
+            .map(|&record| crate::design_v11::hole::tests::body_recipe(record, 1, &[]))
+            .collect();
+        let FeatureOperation::Pattern(pattern) = document.stated().operation else {
+            panic!("expected a pattern")
+        };
+        pattern.seeds
+    };
+    let PatternSeeds::Bodies { bodies, .. } = seeds(&[101, 102]) else {
+        panic!("expected body seeds")
+    };
+    assert_eq!(names(&bodies), [101, 102]);
+    // One member is no whole-body operand.
+    let PatternSeeds::Faces(faces) = seeds(&[101]) else {
+        panic!("expected face seeds")
+    };
+    assert_eq!(names(&faces), [101, 102]);
+}
