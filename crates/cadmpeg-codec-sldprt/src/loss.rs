@@ -951,6 +951,9 @@ pub(crate) enum SldprtLossCode {
     /// feature-local body identifiers after them. The identifiers stay native
     /// text: what they name beside those bodies is unread.
     DesignHoleBodyIdentifiersNative,
+    /// Sweeps whose section is taken to follow the path without a twist, as no
+    /// field that states the law is known.
+    DesignSweepLawAssumed,
     /// Body deletions without a compact mode field that are taken to delete
     /// their selected bodies, as no other field states whether they keep them.
     DesignBodyRetentionAssumed,
@@ -960,6 +963,14 @@ pub(crate) enum SldprtLossCode {
     /// Extrudes whose depth dimension stores a first-direction travel that
     /// states the side opposite to their reversal flag.
     DesignExtrudeReversalTravelDiffers,
+    /// An extrusion names a direction and the profile normal does not give the
+    /// side: it is read along the vector of the reference, or against it
+    /// where its reversal word is `1`.
+    DesignExtrudeDirectionSideAssumed,
+    /// Extrudes along a named direction that start at a plane whose offset is
+    /// stored along the profile normal: it is stated as the offset along the
+    /// direction.
+    DesignExtrudeStartOffsetNormal,
     /// Extrude end limits that no end condition, depth or compact end spec
     /// states.
     DesignExtrudeTerminationUnread,
@@ -1571,9 +1582,12 @@ impl SldprtLossCode {
             Self::DesignExtrudeOffsetSenseUnread => "design.extrude-offset-sense-unread",
             Self::DesignBodySelectionAssumed => "design.body-selection-assumed",
             Self::DesignHoleBodyIdentifiersNative => "design.hole-body-identifiers-native",
+            Self::DesignSweepLawAssumed => "design.sweep-law-assumed",
             Self::DesignBodyRetentionAssumed => "design.body-retention-assumed",
             Self::DesignExtrudeSecondDepthAssumed => "design.extrude-second-depth-assumed",
             Self::DesignExtrudeReversalTravelDiffers => "design.extrude-reversal-travel-differs",
+            Self::DesignExtrudeDirectionSideAssumed => "design.extrude-direction-side-assumed",
+            Self::DesignExtrudeStartOffsetNormal => "design.extrude-start-offset-normal",
             Self::DesignExtrudeTerminationUnread => "design.extrude-termination-unread",
             Self::DesignOperandUnread => "design.operand-unread",
             Self::DesignPatternSeedsUnread => "design.pattern-seeds-unread",
@@ -1952,9 +1966,12 @@ impl SldprtLossCode {
             | Self::DesignExtrudeOffsetSenseUnread
             | Self::DesignBodySelectionAssumed
             | Self::DesignHoleBodyIdentifiersNative
+            | Self::DesignSweepLawAssumed
             | Self::DesignBodyRetentionAssumed
             | Self::DesignExtrudeSecondDepthAssumed
             | Self::DesignExtrudeReversalTravelDiffers
+            | Self::DesignExtrudeDirectionSideAssumed
+            | Self::DesignExtrudeStartOffsetNormal
             | Self::DesignExtrudeTerminationUnread
             | Self::DesignOperandUnread
             | Self::DesignPatternSeedsUnread
@@ -2185,9 +2202,12 @@ impl SldprtLossCode {
             | Self::DesignExtrudeOffsetSenseUnread
             | Self::DesignBodySelectionAssumed
             | Self::DesignHoleBodyIdentifiersNative
+            | Self::DesignSweepLawAssumed
             | Self::DesignBodyRetentionAssumed
             | Self::DesignExtrudeSecondDepthAssumed
             | Self::DesignExtrudeReversalTravelDiffers
+            | Self::DesignExtrudeDirectionSideAssumed
+            | Self::DesignExtrudeStartOffsetNormal
             | Self::DesignExtrudeTerminationUnread
             | Self::DesignOperandUnread
             | Self::DesignPatternSeedsUnread
@@ -2939,9 +2959,12 @@ mod tests {
                 "design.extrude-offset-sense-unread",
                 "design.body-selection-assumed",
                 "design.hole-body-identifiers-native",
+                "design.sweep-law-assumed",
                 "design.body-retention-assumed",
                 "design.extrude-second-depth-assumed",
                 "design.extrude-reversal-travel-differs",
+                "design.extrude-direction-side-assumed",
+                "design.extrude-start-offset-normal",
                 "design.extrude-termination-unread",
                 "design.operand-unread",
                 "design.pattern-seeds-unread",
