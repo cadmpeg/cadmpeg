@@ -826,6 +826,83 @@ fn revolution_surface_rejects_nested_profile_substitution() {
 }
 
 #[test]
+fn a_revolved_analytic_profile_keeps_the_parameter_of_its_bounds() {
+    let arena = cadmpeg_core::decode::DecodeArena::new();
+    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
+        &[],
+        &arena,
+        &cadmpeg_core::decode::DecodePolicy::default(),
+    )
+    .expect("test decode context");
+    let ellipse = |ratio: f64| {
+        move |bytes: &mut Vec<u8>| {
+            push_ident(bytes, "ellipse");
+            push_position(bytes, [4.0, 0.0, 0.0]);
+            push_vector(bytes, [0.0, -1.0, 0.0]);
+            push_vector(bytes, [2.0, 0.0, 0.0]);
+            push_f64(bytes, ratio);
+        }
+    };
+    let straight = |bytes: &mut Vec<u8>| {
+        push_ident(bytes, "straight");
+        push_position(bytes, [4.0, 0.0, 0.0]);
+        push_vector(bytes, [0.0, 0.0, 2.0]);
+    };
+    let (sin, cos) = 0.5_f64.sin_cos();
+    let cases: [(&dyn Fn(&mut Vec<u8>), Point3); 4] = [
+        (
+            &ellipse(1.0),
+            Point3::new(40.0 + 20.0 * cos, 0.0, 20.0 * sin),
+        ),
+        (
+            &ellipse(0.5),
+            Point3::new(40.0 + 20.0 * cos, 0.0, 10.0 * sin),
+        ),
+        (
+            &ellipse(-0.5),
+            Point3::new(40.0 + 20.0 * cos, 0.0, -10.0 * sin),
+        ),
+        (&straight, Point3::new(40.0, 0.0, 10.0)),
+    ];
+    let bounds = [-std::f64::consts::FRAC_PI_2, std::f64::consts::FRAC_PI_2];
+    for (push_profile, expected) in cases {
+        let mut bytes = vec![0x0f];
+        push_ident(&mut bytes, "rot_spl_sur");
+        put_int(&mut bytes, RefWidth::Four, 0x04, 23_100);
+        push_profile(&mut bytes);
+        for bound in bounds {
+            bytes.push(0x0a);
+            push_f64(&mut bytes, bound);
+        }
+        push_position(&mut bytes, [0.0, 0.0, 0.0]);
+        push_vector(&mut bytes, [0.0, 0.0, 1.0]);
+        put_int(&mut bytes, RefWidth::Four, 0x15, 0);
+        bytes.extend_from_slice(&surface_block(RefWidth::Four));
+        push_f64(&mut bytes, 0.001);
+        for _ in 0..6 {
+            put_int(&mut bytes, RefWidth::Four, 0x04, 0);
+        }
+        bytes.extend_from_slice(&[0x0b, 0x10]);
+
+        let decoded = decode_surface_record(&ctx, &bytes, RefWidth::Four).expect("revolution");
+        let (definition, _) = decoded.into_parts();
+        let DecodedProceduralSurfaceDefinition::Revolution {
+            directrix: CurveGeometry::Solved(directrix),
+            parameter_interval,
+            ..
+        } = definition
+        else {
+            panic!("expected revision revolution surface");
+        };
+        assert_eq!(parameter_interval, bounds);
+        let point = cadmpeg_ir::eval::decode::curve_point_solved(&ctx, &directrix, 0.5)
+            .expect("a parameter inside the bounds")
+            .get();
+        assert!(point.distance(expected) < 1.0e-9, "{point:?} {expected:?}");
+    }
+}
+
+#[test]
 fn revision_revolution_uses_the_shared_tails_solved_cache_domain() {
     let asm_decode_arena = cadmpeg_core::decode::DecodeArena::new();
     let (asm_decode_ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(

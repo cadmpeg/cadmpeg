@@ -27,7 +27,9 @@ use cadmpeg_ir::eval::nurbs_domain_knots;
 use cadmpeg_ir::geometry::isoline::Isoline;
 use cadmpeg_ir::geometry::nurbs::arc::RationalArc;
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, SurfaceParameterAxis};
-use cadmpeg_ir::geometry::{pcurve::PcurveNurbs, SolvedSurfaceGeometry, SurfaceGeometry};
+use cadmpeg_ir::geometry::{
+    pcurve::PcurveNurbs, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
+};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::PositiveI64;
 
@@ -1653,6 +1655,71 @@ pub fn extrusion_patch_layout(bytes: &[u8], int_width: RefWidth) -> Option<Extru
         direction,
         native_position,
     })
+}
+
+/// A base curve and the two optional parameter bounds that follow it.
+///
+/// The bounds are in the stored parameter of the curve: the angle of an
+/// `ellipse`, and the multiple of the direction of a `straight`. The conic
+/// keeps that parameter as an analytic curve, and the line is a spline over
+/// the bounds.
+pub(super) fn bounded_base_curve(
+    cur: &mut Cur<'_>,
+    table: &SubtypeTable,
+) -> Option<(CurveGeometry, [Option<f64>; 2])> {
+    let take_bounds = |cur: &mut Cur<'_>| {
+        Some([
+            cur.take_optional_range_value()?.value(),
+            cur.take_optional_range_value()?.value(),
+        ])
+    };
+    let starts_with = |kind: &str| matches!(cur.peek(), Some(Token::Ident(name)) if name == kind);
+    let (conic, straight) = (starts_with("ellipse"), starts_with("straight"));
+    if conic {
+        cur.bump();
+        let center = cur.take_position()?;
+        let normal = cur.take_vector3()?;
+        let major = cur.take_vector3()?;
+        let ratio = cur.take_f64()?;
+        // A negative ratio turns the parameter about the axis.
+        let axis = if ratio < 0.0 {
+            normal.map(|component| -component)
+        } else {
+            normal
+        };
+        let curve = analytic::ellipse(center, axis, major, ratio)?;
+        return Some((CurveGeometry::Solved(curve), take_bounds(cur)?));
+    }
+    let curve = embedded_base_curve_resolving_refs(cur, table)?;
+    let bounds = take_bounds(cur)?;
+    let restated = match bounds {
+        [Some(low), Some(high)] if straight => line_over(&curve, [low, high]),
+        _ => None,
+    };
+    let curve = restated.unwrap_or(curve);
+    Some((
+        CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)),
+        bounds,
+    ))
+}
+
+/// The line that `unit` runs over `0..1`, over the parameters `domain`.
+fn line_over(unit: &NurbsCurve, domain: [f64; 2]) -> Option<NurbsCurve> {
+    let poles = unit.control_points();
+    let [start, end] = [poles.first()?.get(), poles.last()?.get()];
+    let direction = end.vector_from(start);
+    let [low, high] = domain;
+    NurbsCurve::new(
+        1,
+        vec![low, low, high, high],
+        cadmpeg_ir::geometry::nurbs::NurbsPoles3::Polynomial {
+            points: domain
+                .map(|parameter| start + direction.scale(parameter))
+                .to_vec(),
+        },
+        false,
+    )
+    .ok()
 }
 
 /// Embedded cache-first base curve: a direct NURBS block, an analytic

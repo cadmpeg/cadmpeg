@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Blend spline-surface decoders (cylindrical, rolling-ball, variable, vertex, and rb blends).
 
+use crate::analytic;
 use crate::kernel_header::RefWidth;
 use crate::nurbs::core::{curve_block, solved_surface_block, surface_block};
 use crate::nurbs::pcurve::pcurve_block_with_end;
@@ -165,40 +166,6 @@ fn straight_support(origin: [f64; 3], direction: [f64; 3]) -> Option<CurveGeomet
         )
         .ok()?,
     )))
-}
-
-/// A rolling-ball support circle or ellipse. A unit axis ratio is a circle.
-fn ellipse_support(
-    center: [f64; 3],
-    axis: [f64; 3],
-    reference: [f64; 3],
-    ratio: f64,
-) -> Option<CurveGeometry> {
-    let reference = Vector3::new(reference[0], reference[1], reference[2]);
-    let major_radius = reference.norm() * LEN_TO_MM;
-    let solved = if (ratio.abs() - 1.0).abs() <= f64::EPSILON {
-        SolvedCurveGeometry::Circle(
-            cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
-                millimetres(center),
-                FiniteVector3::new(Vector3::new(axis[0], axis[1], axis[2]))?.unit_nonzero()?,
-                FiniteVector3::new(reference)?.unit_nonzero()?,
-                major_radius,
-            )
-            .ok()?,
-        )
-    } else {
-        SolvedCurveGeometry::Ellipse(
-            cadmpeg_ir::geometry::analytic::EllipseCurve::try_new(
-                millimetres(center),
-                FiniteVector3::new(Vector3::new(axis[0], axis[1], axis[2]))?.unit_nonzero()?,
-                FiniteVector3::new(reference)?.unit_nonzero()?,
-                major_radius,
-                major_radius * ratio.abs(),
-            )
-            .ok()?,
-        )
-    };
-    Some(CurveGeometry::Solved(solved))
 }
 
 /// A rolling-ball support curve that is one point.
@@ -486,7 +453,9 @@ pub(super) fn read_rolling_ball_curve(
                 let axis = cur.take_vector3()?;
                 let reference = cur.take_vector3()?;
                 let ratio = cur.take_f64()?;
-                Some(ellipse_support(center, axis, reference, ratio)?)
+                Some(CurveGeometry::Solved(analytic::ellipse(
+                    center, axis, reference, ratio,
+                )?))
             }
             "degenerate_curve" => Some(degenerate_support(cur.take_position()?)?),
             _ => return None,

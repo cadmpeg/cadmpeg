@@ -9,9 +9,9 @@ use crate::nurbs::blend::{
 use crate::nurbs::core::{curve_block, surface_block};
 use crate::nurbs::pcurve::{pcurve_block_with_end, take_pcurve_block};
 use crate::nurbs::proc_curve::{
-    embedded_base_curve_resolving_refs, embedded_cacheless_helix, embedded_support,
-    embedded_surface, embedded_surface_with_ranges, optional_embedded_surface_with_bounds,
-    optional_helix_revision, EmbeddedSupport,
+    bounded_base_curve, embedded_base_curve_resolving_refs, embedded_cacheless_helix,
+    embedded_support, embedded_surface, embedded_surface_with_ranges,
+    optional_embedded_surface_with_bounds, optional_helix_revision, EmbeddedSupport,
 };
 use crate::nurbs::reader::{decode_nullable, millimetres, normalized, Nullable, LEN_TO_MM};
 use crate::nurbs::toks::{self, Cur, SubtypeTable};
@@ -4070,11 +4070,7 @@ fn rot_spl_sur(
         (name == "rot_spl_sur").then_some(())?;
         let revision = PositiveI64::new(cur.take_long()?)?;
         let table = resolver?;
-        let profile = embedded_base_curve_resolving_refs(&mut cur, table)?;
-        let profile_endpoints = [
-            cur.take_optional_range_value()?.value(),
-            cur.take_optional_range_value()?.value(),
-        ];
+        let (profile, profile_endpoints) = bounded_base_curve(&mut cur, table)?;
         let origin = cur.take_position()?;
         let axis = cur.take_vector3()?;
         let RevisionSurfaceTail {
@@ -4087,13 +4083,19 @@ fn rot_spl_sur(
             RevisionSurfaceCache::Solved { domains, .. } => domains[1],
             RevisionSurfaceCache::Parameterized(_) => return None,
         };
+        let domain = match &profile {
+            CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(profile)) => {
+                [*profile.knots().first()?, *profile.knots().last()?]
+            }
+            _ => [0.0, std::f64::consts::TAU],
+        };
         let parameter_interval = [
-            profile_endpoints[0].unwrap_or(*profile.knots().first()?),
-            profile_endpoints[1].unwrap_or(*profile.knots().last()?),
+            profile_endpoints[0].unwrap_or(domain[0]),
+            profile_endpoints[1].unwrap_or(domain[1]),
         ];
         return Some(DecodedProceduralSurface::revision(
             DecodedProceduralSurfaceDefinition::Revolution {
-                directrix: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(profile)),
+                directrix: profile,
                 axis_origin: Point3::new(
                     origin[0] * LEN_TO_MM,
                     origin[1] * LEN_TO_MM,
@@ -4163,16 +4165,8 @@ fn sum_spl_sur(
         (name == "sum_spl_sur").then_some(())?;
         let revision = PositiveI64::new(cur.take_long()?)?;
         let table = resolver?;
-        let first = embedded_base_curve_resolving_refs(&mut cur, table)?;
-        let first_endpoints = [
-            cur.take_optional_range_value()?.value(),
-            cur.take_optional_range_value()?.value(),
-        ];
-        let second = embedded_base_curve_resolving_refs(&mut cur, table)?;
-        let second_endpoints = [
-            cur.take_optional_range_value()?.value(),
-            cur.take_optional_range_value()?.value(),
-        ];
+        let (first, first_endpoints) = bounded_base_curve(&mut cur, table)?;
+        let (second, second_endpoints) = bounded_base_curve(&mut cur, table)?;
         let origin = cur.take_position()?;
         let RevisionSurfaceTail {
             cache,
@@ -4182,8 +4176,8 @@ fn sum_spl_sur(
         cur.at_scope_end().then_some(())?;
         return Some(DecodedProceduralSurface::revision(
             DecodedProceduralSurfaceDefinition::Sum {
-                first: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(first)),
-                second: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(second)),
+                first,
+                second,
                 basepoint: Vector3::new(
                     origin[0] * LEN_TO_MM,
                     origin[1] * LEN_TO_MM,
