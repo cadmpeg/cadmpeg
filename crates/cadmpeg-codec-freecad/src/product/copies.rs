@@ -242,7 +242,7 @@ fn record(object: &ObjectRecord, link: LinkOccurrence) -> ProductNodeRecord {
 
 /// Whether `object` is a `Draft` array or point array: a
 /// `Part::FeaturePython` whose `Proxy` names one of the two classes.
-fn is_draft_array(object: &ObjectRecord, properties: &[&PropertyRecord]) -> bool {
+pub(crate) fn is_draft_array(object: &ObjectRecord, properties: &[&PropertyRecord]) -> bool {
     object.type_name == "Part::FeaturePython"
         && properties
             .iter()

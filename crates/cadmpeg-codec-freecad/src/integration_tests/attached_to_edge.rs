@@ -178,13 +178,13 @@ impl Decoded {
         }
     }
 
-    /// Asserts that the plane is normal to an edge at `ratio`.
+    /// Asserts that the plane is normal to an edge at `ratio` from its start.
     #[track_caller]
-    fn assert_normal_to_edge(&self, ratio: f64, from_end: Option<bool>, against: bool) {
+    fn assert_normal_to_edge(&self, ratio: f64, against: bool) {
         assert_eq!(
             self.roles(),
             [
-                Some((Relation::AtParameter, from_end)),
+                Some((Relation::AtParameter, Some(false))),
                 Some((Relation::Perpendicular, Some(against))),
             ],
             "{:?}",
@@ -251,8 +251,7 @@ fn cylinder(changes: &[(&str, String)]) -> Decoded {
 fn a_plane_normal_to_an_edge_states_its_place_and_direction() {
     for version in VERSIONS {
         let decoded = Decoded::of(recipe(&format!("{version}-F16h")));
-        // Half the edge does not show the end that the fraction is from.
-        decoded.assert_normal_to_edge(0.5, None, true);
+        decoded.assert_normal_to_edge(0.5, true);
         decoded.assert_frame([10.0, 15.0, 5.0], [0.0, 0.0, -1.0]);
         let plane = decoded.plane();
         assert!(plane.after.is_empty());
@@ -268,7 +267,75 @@ fn a_fraction_is_measured_from_the_start_of_the_edge() {
         ("MapPathParameter", fraction(0.25)),
         ("Placement", placement([10.0, 15.0, 2.5], DOWN)),
     ]);
-    decoded.assert_normal_to_edge(0.25, Some(false), true);
+    decoded.assert_normal_to_edge(0.25, true);
+}
+
+/// Each curve has a plane at 0.3 and a turned one at 0.6. The edges of the box
+/// run with and against its faces.
+#[test]
+fn a_fraction_is_of_the_parameter_range_from_the_start_of_each_curve() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../corpus/freecad_fcstd/fixtures/normal_planes.FCStd");
+    let decoded = FcstdCodec
+        .decode(
+            &mut Cursor::new(std::fs::read(path).expect("CC0 fixture")),
+            &DecodeOptions::default(),
+        )
+        .expect("fixture decode");
+    let ir = decoded.ir();
+    assert_valid_document(ir);
+    let curves = [
+        ("Arc", true),
+        ("Ellipse", false),
+        ("Parabola", false),
+        ("Hyperbola", false),
+        ("Spline", false),
+    ];
+    let planes = curves
+        .into_iter()
+        .flat_map(|(curve, by_length)| {
+            [("Plane", 0.3), ("PlaneTurned", 0.6)]
+                .map(|(plane, fraction)| (format!("{curve}{plane}"), by_length, fraction))
+        })
+        .chain(["AlongPlane", "AgainstPlane"].map(|plane| (plane.to_owned(), true, 0.3)));
+    for (name, by_length, fraction) in planes {
+        let FeatureOperation::Datum(datum) = &feature_of(ir, &name).definition.operation else {
+            panic!("{name}")
+        };
+        let DatumElement::Plane(plane) = &datum.element else {
+            panic!("{name}")
+        };
+        let [at, normal] = plane.inputs.as_slice() else {
+            panic!("{name}: {:?}", plane.inputs)
+        };
+        let relation = |input: &ConstructionInput| {
+            (
+                input.role.as_ref().expect("role").relation.clone(),
+                input.reversed,
+            )
+        };
+        assert_eq!(relation(at), (Relation::AtParameter, Some(false)), "{name}");
+        // The turn is a step after the attachment.
+        assert_eq!(relation(normal), (Relation::Perpendicular, Some(true)));
+        let id = match &at.value {
+            Some(ScalarDimension::Ratio(Dimension::Parameter(id))) if by_length => id,
+            Some(ScalarDimension::ParameterRatio(Dimension::Parameter(id))) if !by_length => id,
+            value => panic!("{name}: {value:?}"),
+        };
+        let parameter = ir.design.parameters.iter().find(|row| &row.id == id);
+        let Some(ParameterValue::Number(value)) = &parameter.expect("parameter").value else {
+            panic!("{name}")
+        };
+        assert!((value.get() - fraction).abs() < EPS, "{name}");
+    }
+    let unread = decoded
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| loss.code.local_code() == UNREAD)
+        .map(|loss| &loss.message)
+        .collect::<Vec<_>>();
+    assert!(unread.is_empty(), "{unread:?}");
 }
 
 #[test]
@@ -277,7 +344,7 @@ fn a_frame_at_the_fraction_from_the_end_states_no_role() {
         ("MapPathParameter", fraction(0.25)),
         ("Placement", placement([10.0, 15.0, 7.5], DOWN)),
     ]);
-    decoded.assert_unproven("from the end of the picked edge");
+    decoded.assert_unproven("its frame is not at MapPathParameter");
     decoded.assert_frame([10.0, 15.0, 7.5], [0.0, 0.0, -1.0]);
 }
 
@@ -296,7 +363,7 @@ fn a_fraction_outside_the_edge_states_no_role() {
 #[test]
 fn the_stored_normal_gives_the_direction() {
     let decoded = edge(&[("Placement", placement([10.0, 15.0, 5.0], NO_TURN))]);
-    decoded.assert_normal_to_edge(0.5, None, false);
+    decoded.assert_normal_to_edge(0.5, false);
 }
 
 #[test]
@@ -310,7 +377,7 @@ fn a_normal_across_the_edge_states_no_role() {
 #[test]
 fn a_reversed_map_is_a_flip_after_the_attachment() {
     let decoded = edge(&[("MapReversed", r#"<Bool value="true"/>"#.to_owned())]);
-    decoded.assert_normal_to_edge(0.5, None, false);
+    decoded.assert_normal_to_edge(0.5, false);
     assert_eq!(
         decoded.plane().after,
         [PostStep::Flip(Dimension::Literal(true))]
@@ -321,7 +388,7 @@ fn a_reversed_map_is_a_flip_after_the_attachment() {
 fn an_offset_is_a_step_after_the_attachment() {
     let offset = || ("AttachmentOffset", placement([0.0, 0.0, 1.0], NO_TURN));
     let decoded = edge(&[offset(), ("Placement", placement([10.0, 15.0, 4.0], DOWN))]);
-    decoded.assert_normal_to_edge(0.5, None, true);
+    decoded.assert_normal_to_edge(0.5, true);
     assert!(matches!(
         decoded.plane().after[..],
         [PostStep::Translate {
@@ -335,7 +402,7 @@ fn an_offset_is_a_step_after_the_attachment() {
 #[test]
 fn a_frame_within_the_document_tolerance_agrees() {
     let at = |z| edge(&[("Placement", placement([10.0, 15.0, z], DOWN))]);
-    at(5.000_000_5).assert_normal_to_edge(0.5, None, true);
+    at(5.000_000_5).assert_normal_to_edge(0.5, true);
     at(5.000_01).assert_unproven("its frame is not at MapPathParameter");
 }
 
@@ -369,7 +436,7 @@ fn a_plane_normal_to_a_circle_is_at_its_fraction_of_the_turn() {
             placement([0.0, 10.0, 0.0], (-90.0, [0.0, 1.0, 0.0])),
         ),
     ]);
-    decoded.assert_normal_to_edge(0.25, Some(false), false);
+    decoded.assert_normal_to_edge(0.25, false);
 }
 
 #[test]

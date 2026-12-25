@@ -34,6 +34,9 @@ use crate::resolved_features::terminations::{
 
 pub(in crate::design_v11) struct Objects<'a> {
     pub(in crate::design_v11) hole_bodies: HashMap<String, Vec<u32>>,
+    /// The record of the feature that made each body of [`Self::hole_bodies`],
+    /// where every lane that holds the hole gives the same ones.
+    pub(in crate::design_v11) hole_makers: HashMap<String, Vec<String>>,
     /// The bodies that the scope of each hole names, each by the list of a
     /// face of it, where every lane that holds the hole names the same.
     pub(in crate::design_v11) hole_targets: HashMap<String, Vec<Vec<u32>>>,
@@ -187,6 +190,7 @@ impl<'a> Objects<'a> {
             })
             .collect();
         let mut hole_bodies = HashMap::new();
+        let mut hole_makers = HashMap::new();
         let mut hole_targets = HashMap::new();
         for record in histories.iter().flat_map(|history| &history.features) {
             if classify(record) != Some(FeatureClass::Hole) {
@@ -214,12 +218,19 @@ impl<'a> Objects<'a> {
             };
             if scopes.all(|scope| scope == Some(ids)) {
                 hole_bodies.insert(record.id.clone(), ids.to_vec());
+                let mut makers = holders().map(|lane| makers(histories, lane, exact, ids));
+                if let Some(Some(first)) = makers.next() {
+                    if makers.all(|other| other.as_ref() == Some(&first)) {
+                        hole_makers.insert(record.id.clone(), first);
+                    }
+                }
             }
         }
         let mut revolutions = revolution_inputs(histories, lanes, part_version);
         revolutions.add_walked_axes(histories, lanes, witnessed.exact_profiles);
         Ok(Self {
             hole_bodies,
+            hole_makers,
             hole_targets,
             body_moves: move_body_translations(histories, lanes),
             combines: combine_selections(histories, lanes).0,
@@ -306,4 +317,22 @@ impl<'a> Objects<'a> {
         let inputs = &mut self.revolutions.inputs;
         inputs.clone_from(&other.revolutions.inputs);
     }
+}
+
+/// The records of the features that made the bodies `ids` of the lane `lane`,
+/// in their order. `None` where one of them has no one maker.
+fn makers(
+    histories: &[FeatureHistory],
+    lane: &FeatureInputLane,
+    exact: &crate::resolved_features::profiles::ExactProfiles,
+    ids: &[u32],
+) -> Option<Vec<String>> {
+    let maker = |id: &u32| {
+        let name = exact.maker_of(&lane.id, *id)?;
+        let mut records = histories.iter().flat_map(|history| &history.features);
+        let record = records.find(|record| record.name == name)?;
+        let sole = records.all(|record| record.name != name);
+        sole.then(|| record.id.clone())
+    };
+    ids.iter().map(maker).collect()
 }

@@ -12,7 +12,11 @@ const OWNER: u32 = 20;
 
 /// A one-sided distance with an opaque word and the wall block `thin`.
 fn opaque(thin: Option<bool>) -> DesignExtrudeScope {
-    let mut stored = stored(DISTANCE);
+    opaque_form(DISTANCE, thin)
+}
+
+fn opaque_form(form: Form, thin: Option<bool>) -> DesignExtrudeScope {
+    let mut stored = stored(form);
     let Some(DesignExtrudePrologue::ReferenceAware {
         opaque_distance_word,
         ..
@@ -59,6 +63,29 @@ fn a_thin_wall_behind_an_opaque_word_is_stated_and_charged() {
     );
     assert_eq!(block_notes(&stated), 1);
     assert!(!charged(&stated, UNPARSED));
+}
+
+/// The word of a symmetric distance is the target option of a side without a
+/// target. It states nothing, and the fields after it keep their places.
+#[test]
+fn an_opaque_word_of_a_symmetric_distance_is_not_charged() {
+    let symmetric = to(DesignExtrudeExtent::SymmetricDistance);
+    for thin in [Some(true), Some(false)] {
+        let document = length(
+            with(extrusion(opaque_form(symmetric, thin))),
+            "AlongDistance",
+            8.0,
+        );
+        let stated = wall(document, "Side1WallThickness", OWNER, 1.0).stated();
+        assert!(!charged(&stated, ASSUMED), "{thin:?}");
+        assert!(!charged(&stated, UNPARSED), "{thin:?}");
+    }
+    let unread = length(
+        with(extrusion(opaque_form(symmetric, None))),
+        "AlongDistance",
+        8.0,
+    );
+    assert!(charged(&unread.stated(), UNPARSED));
 }
 
 #[test]

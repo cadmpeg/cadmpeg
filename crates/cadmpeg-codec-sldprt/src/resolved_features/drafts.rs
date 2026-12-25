@@ -1,6 +1,7 @@
 //! Draft-operation plane and face operands.
 
 use super::axes::without_rounding;
+use super::component_paths::same_component_path_semantics;
 use super::is_class_token;
 use super::scalars::FeatureObjects;
 use super::selections::{
@@ -531,17 +532,6 @@ fn same_draft_anchor(left: &DraftAnchor, right: &DraftAnchor) -> bool {
         }
         _ => false,
     }
-}
-
-fn same_component_path_semantics(
-    left: &[FeatureInputComponentPathEntry],
-    right: &[FeatureInputComponentPathEntry],
-) -> bool {
-    left.len() == right.len()
-        && left.iter().zip(right).all(|(left, right)| {
-            left.type_signature[4..8] == right.type_signature[4..8]
-                && left.local_id == right.local_id
-        })
 }
 
 fn unique_declared_plane_reference_token(lane: &FeatureInputLane) -> Option<[u8; 2]> {

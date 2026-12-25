@@ -4,7 +4,7 @@
 use crate::history_records::states::history_state_pair;
 use crate::history_records::AsmHistoricalEntityDelta;
 use crate::history_records::AsmHistory;
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap};
 
 pub(super) struct OutputChain {
     pub(super) history: usize,
@@ -58,42 +58,20 @@ impl OutputChain {
                 history_state_pair(history, current, previous, false)
                     .map(|(_, state, _)| (index, history, state))
             });
-        let (index, history, mut state) = matches.next()?;
+        let (index, history, state) = matches.next()?;
         if matches.next().is_some() {
             return None;
         }
-        let mut by_node = HashMap::new();
-        let mut by_id = HashMap::new();
-        for candidate in history.states() {
-            by_node
-                .entry(candidate.node_index)
-                .and_modify(|entry| *entry = None)
-                .or_insert(Some(candidate.state_id));
-            by_id
-                .entry(candidate.state_id)
-                .and_modify(|entry| *entry = None)
-                .or_insert(Some(candidate));
-        }
-        let mut states = Vec::new();
-        let mut body_deltas = Vec::new();
-        let mut visited = HashSet::new();
-        while state.state_id != previous {
-            if !visited.insert(state.state_id) {
-                return None;
-            }
-            let transition = state.transition.as_ref()?;
-            let predecessor = transition.previous_state_id?;
-            if by_node.get(&state.next_ref?)?.as_ref()? != &predecessor {
-                return None;
-            }
-            states.push(state.state_id);
-            body_deltas.push(&transition.topology.bodies);
-            state = (*by_id.get(&predecessor)?)?;
-        }
+        let interval = history.interval(state, previous)?;
         Some(Self {
             history: index,
-            states,
-            transient: transient_bodies(body_deltas.into_iter().rev()),
+            states: interval.states().map(|state| state.state_id).collect(),
+            transient: transient_bodies(
+                interval
+                    .transitions()
+                    .rev()
+                    .map(|transition| &transition.topology.bodies),
+            ),
         })
     }
 

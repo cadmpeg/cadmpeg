@@ -17258,10 +17258,56 @@ type = "f64"
 source = "spec"
 anchor = "The section diameter f64 is in metres"
 
+[[record.field]]
+name = "scale"
+offset = 8
+type = "f64"
+source = "spec"
+anchor = "The options hold f64 `1` at +8"
+value = 1.0
+
+[[record.field]]
+name = "thin"
+offset = 35
+type = "u8"
+source = "spec"
+anchor = "a thin byte (`0` or `1`) at +35"
+
+[[record.field]]
+name = "thickness"
+offset = 36
+type = "f64"
+source = "spec"
+anchor = "the wall thickness as an f64 in metres at +36"
+
+[[record.field]]
+name = "second_thickness"
+offset = 44
+type = "f64"
+source = "spec"
+anchor = "a second f64 thickness at +44"
+
+[[record.field]]
+name = "wall_type"
+offset = 52
+type = "u32"
+source = "spec"
+anchor = "the u32 wall type at +52"
+
 [[record.gap]]
 offset = 0
-size = 86
-note = "Sweep options before the section fields."
+size = 8
+note = "Sweep options before the f64 1."
+
+[[record.gap]]
+offset = 16
+size = 19
+note = "Sweep options between the f64 1 and the thin byte."
+
+[[record.gap]]
+offset = 56
+size = 30
+note = "Sweep options between the wall type and the section fields."
 
 [[record.gap]]
 offset = 98

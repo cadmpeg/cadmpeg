@@ -35,10 +35,11 @@ fn image<'a>(
     record: &Value,
 ) -> Result<Option<Vec<u8>>, CodecError> {
     if let Some(name) = record.get("image_blob").and_then(Value::as_str) {
-        let Some(package) = package.filter(|package| package.contains(name)) else {
+        let Some(package) = package else {
             return Ok(None);
         };
-        return Ok(Some(package.member(ctx, name)?.window().to_vec()));
+        let member = package.readable_member(ctx, name)?;
+        return Ok(member.map(|member| member.window().to_vec()));
     }
     Ok(record.get("data").and_then(Value::as_str).and_then(base64))
 }
@@ -79,7 +80,8 @@ pub(crate) fn canvases<'a>(
             )));
             continue;
         };
-        ctx.charge_entities(u64_from_index(data.as_bytes().len()), "decode canvas image")?;
+        ctx.charge_entities(1, "decode canvas image")?;
+        ctx.retain_bytes(u64_from_index(data.as_bytes().len()), "retain canvas image")?;
         let asset = Asset::try_new(
             AssetId::compose(&namespace, IdentityKey::encode_segment(&key)),
             name.filter(|name| !name.trim().is_empty()),
@@ -96,4 +98,44 @@ pub(crate) fn canvases<'a>(
         }
     }
     Ok(losses)
+}
+
+#[cfg(test)]
+mod tests {
+    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ResourceDimension};
+    use cadmpeg_core::CodecError;
+    use cadmpeg_ir::document::CadIr;
+    use serde_json::Value;
+
+    fn canvases(
+        document: &Value,
+        limit: impl FnOnce(&mut DecodePolicy),
+    ) -> (CadIr, Result<usize, CodecError>) {
+        let arena = DecodeArena::new();
+        let mut policy = DecodePolicy::service();
+        limit(&mut policy);
+        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+        let mut ir = CadIr::empty();
+        let losses = super::canvases(&ctx, None, document.as_object().unwrap(), &mut ir)
+            .map(|losses| losses.len());
+        (ir, losses)
+    }
+
+    #[test]
+    fn a_canvas_image_is_one_entity_and_its_bytes_are_retained() {
+        // Eight bytes in base64.
+        let document = serde_json::from_str(
+            r#"{"canvases": [{"id": 1, "format": "png", "data": "iVBORw0KGgo="}]}"#,
+        )
+        .unwrap();
+        let (ir, losses) = canvases(&document, |policy| policy.limits.max_entities = 1);
+        assert_eq!(losses.unwrap(), 0);
+        assert_eq!(ir.model.assets.len(), 1);
+        let (_, refused) = canvases(&document, |policy| policy.limits.max_retained_bytes = 7);
+        assert!(matches!(
+            refused,
+            Err(CodecError::ResourceLimit(limit))
+                if limit.dimension == ResourceDimension::RetainedBytes
+        ));
+    }
 }

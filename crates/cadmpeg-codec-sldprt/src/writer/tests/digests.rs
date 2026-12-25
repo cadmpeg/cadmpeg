@@ -97,8 +97,7 @@ fn enclosure_metadata_is_not_generated_without_a_retained_opaque_prologue() {
         ],
     });
     let mut unwritten = crate::writer::UnwrittenAttributes::default();
-    let (objects, units) =
-        crate::writer::metadata_payloads(&ir, 0.001, false, &mut unwritten, &mut Vec::new());
+    let (objects, units) = crate::writer::metadata_payloads(&ir, 0.001, false, &mut unwritten);
     assert!(objects.is_empty());
     assert!(units.is_none());
     assert_eq!(
@@ -106,8 +105,7 @@ fn enclosure_metadata_is_not_generated_without_a_retained_opaque_prologue() {
         Some(crate::writer::Unwritten::NoSerializer)
     );
     let mut retained = crate::writer::UnwrittenAttributes::default();
-    let (objects, units) =
-        crate::writer::metadata_payloads(&ir, 0.001, true, &mut retained, &mut Vec::new());
+    let (objects, units) = crate::writer::metadata_payloads(&ir, 0.001, true, &mut retained);
     assert!(objects.is_empty());
     assert!(units.is_none());
     assert_eq!(

@@ -3,11 +3,10 @@
 
 use cadmpeg_core::decode::{index_from_u32, index_from_u64, DecodeContext, View};
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::math::planar::segments_intersect;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 
-use crate::boundary_roles::{
-    segments_intersect_or_touch, strictly_inside_planar_polygon, MAX_PLANAR_BOUNDARY_POINTS,
-};
+use crate::boundary_roles::{strictly_inside_planar_polygon, MAX_PLANAR_BOUNDARY_POINTS};
 use crate::decode::ModelingGraphScope;
 use crate::native::entity_record::{CatiaEntityRecord, CatiaEntityRecordBody};
 use crate::native::{CatiaCatalog, CatiaNative, CatiaObjectGraph};
@@ -642,7 +641,7 @@ fn components(
                 .zip(component.iter().cycle().skip(1))
                 .take(component.len())
             {
-                if segments_intersect_or_touch(
+                if segments_intersect(
                     line.start,
                     line.end,
                     vertex(a),
@@ -709,7 +708,7 @@ fn valid_components(
                     }
                     let b0 = vertex(b);
                     let b1 = vertex(&candidate[(right + 1) % candidate.len()]);
-                    if segments_intersect_or_touch(a0, a1, b0, b1, coordinate_tolerance) {
+                    if segments_intersect(a0, a1, b0, b1, coordinate_tolerance) {
                         return Ok(false);
                     }
                 }

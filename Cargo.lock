@@ -339,7 +339,6 @@ dependencies = [
  "cadmpeg-codec-usd",
  "cadmpeg-container",
  "cadmpeg-core",
- "cadmpeg-derive",
  "cadmpeg-ir",
  "cadmpeg-measure",
  "cadmpeg-test-features",
