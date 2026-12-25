@@ -7,12 +7,14 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::drawings::DrawingDefinition;
 use cadmpeg_ir::ids::Identity;
 use cadmpeg_ir::math::portable::Portable;
+use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
+use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::FiniteVector;
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::reference::{near, POINT_TOLERANCE};
+use super::reference::{near, Projection, POINT_TOLERANCE};
 use super::{property, Properties};
 use crate::annotation::{dimension_type, enumeration_entry, enumeration_property, DimensionType};
 use crate::brep::{
@@ -137,37 +139,38 @@ impl MeasureView {
 /// An element that a dimension measures, from its saved shape.
 enum Saved<'a> {
     Vertex([f64; 2]),
+    /// The ends of the straight edge of a distance.
+    Line([[f64; 2]; 2]),
+    /// Another edge, or an edge of another dimension.
     Edge(&'a TextCurve, [FiniteReal; 2]),
 }
 
 impl Saved<'_> {
-    /// The reference that names an element of this kind.
+    /// Whether the reference `selector` names an element of this kind.
     fn is_named_by(&self, selector: &str) -> bool {
         let family = match self {
             Self::Vertex(_) => "Vertex",
-            Self::Edge(..) => "Edge",
+            Self::Line(_) | Self::Edge(..) => "Edge",
         };
         selector
             .strip_prefix(family)
             .is_some_and(|index| index.parse::<usize>().is_ok())
     }
 
-    /// The ends of a straight edge.
-    fn segment(&self) -> Option<[[f64; 2]; 2]> {
-        let Self::Edge(TextCurve::Line { origin, direction }, range) = self else {
-            return None;
-        };
-        let origin = origin.get();
-        let direction = direction.get();
-        (origin.z == 0.0 && direction.z == 0.0).then(|| {
-            range.map(|parameter| {
-                [
-                    origin.x + direction.x * parameter.get(),
-                    origin.y + direction.y * parameter.get(),
-                ]
-            })
-        })
+    /// Whether `projection` has this element.
+    fn is_in(&self, projection: &Projection) -> bool {
+        match self {
+            Self::Vertex(point) => projection.has_point(*point),
+            Self::Line(ends) => projection.has_line(*ends),
+            Self::Edge(curve, range) => projection.contains(curve, *range),
+        }
     }
+}
+
+/// The point of the view plane where `location` places `point`.
+fn placed(location: &Transform, point: Point3) -> Option<[f64; 2]> {
+    let point = location.apply_point(point)?.get();
+    (point.z == 0.0).then_some([point.x, point.y])
 }
 
 /// What a distance between two elements measures.
@@ -183,27 +186,26 @@ struct Connection {
 fn connection(first: &Saved<'_>, second: &Saved<'_>) -> Option<Connection> {
     let pairs = match (first, second) {
         (Saved::Vertex(first), Saved::Vertex(second)) => vec![[*first, *second]],
-        (Saved::Vertex(first), edge @ Saved::Edge(..)) => {
-            vec![[*first, foot(*first, edge.segment()?, false)?]]
+        (Saved::Vertex(first), Saved::Line(second)) => {
+            vec![[*first, foot(*first, *second, false)?]]
         }
-        (edge @ Saved::Edge(..), Saved::Vertex(second)) => {
-            vec![[foot(*second, edge.segment()?, false)?, *second]]
+        (Saved::Line(first), Saved::Vertex(second)) => {
+            vec![[foot(*second, *first, false)?, *second]]
         }
-        (first @ Saved::Edge(..), second @ Saved::Edge(..)) => {
-            let first = first.segment()?;
-            let second = second.segment()?;
-            if separates(first, second) && separates(second, first) {
+        (Saved::Line(first), Saved::Line(second)) => {
+            if separates(*first, *second) && separates(*second, *first) {
                 return None;
             }
             let mut pairs = Vec::with_capacity(4);
-            for point in first {
-                pairs.push([point, foot(point, second, true)?]);
+            for point in *first {
+                pairs.push([point, foot(point, *second, true)?]);
             }
-            for point in second {
-                pairs.push([foot(point, first, true)?, point]);
+            for point in *second {
+                pairs.push([foot(point, *first, true)?, point]);
             }
             pairs
         }
+        _ => return None,
     };
     let length = |[first, second]: [[f64; 2]; 2]| {
         let [x, y] = between(first, second);
@@ -218,6 +220,13 @@ fn connection(first: &Saved<'_>, second: &Saved<'_>) -> Option<Connection> {
             || near(pair[0], points[0]) && near(pair[1], points[1])
     });
     Some(Connection { points, only })
+}
+
+fn is_distance(kind: &DimensionType) -> bool {
+    matches!(
+        kind,
+        DimensionType::Distance | DimensionType::DistanceX | DimensionType::DistanceY
+    )
 }
 
 fn between(from: [f64; 2], to: [f64; 2]) -> [f64; 2] {
@@ -310,7 +319,7 @@ fn exact_reference(
     };
     let admitted_references = match kind {
         DimensionType::Angle => 2..=2,
-        DimensionType::Distance | DimensionType::DistanceX | DimensionType::DistanceY => 1..=2,
+        kind if is_distance(kind) => 1..=2,
         _ => 1..=1,
     };
     let Some(Some(link)) = reference.links().first() else {
@@ -364,18 +373,13 @@ fn exact_reference(
         let [root_use] = tables.roots else {
             return Ok(None);
         };
-        if root_use.location.resolve(tables.locations)?
-            != cadmpeg_ir::transform::Transform::identity()
-        {
-            return Ok(None);
-        }
+        let location = root_use.location.resolve(tables.locations)?;
         let root = tables.tshapes.resolve(root_use.shape)?;
         if let TextTShapeGeometry::Vertex { point, .. } = &root.geometry {
-            let point = point.get();
-            if point.z != 0.0 {
+            let Some(point) = placed(&location, point.get()) else {
                 return Ok(None);
-            }
-            elements.push(Saved::Vertex([point.x, point.y]));
+            };
+            elements.push(Saved::Vertex(point));
             continue;
         }
         let TextTShapeGeometry::Edge {
@@ -400,7 +404,20 @@ fn exact_reference(
         else {
             return Ok(None);
         };
-        elements.push(Saved::Edge(curve, *parameter_range));
+        elements.push(match curve {
+            TextCurve::Line { origin, direction } if is_distance(kind) => {
+                let (origin, direction) = (origin.get(), direction.get());
+                let [Some(start), Some(end)] = parameter_range.map(|parameter| {
+                    let along = direction.scale(parameter.get());
+                    placed(&location, origin + along)
+                }) else {
+                    return Ok(None);
+                };
+                Saved::Line([start, end])
+            }
+            _ if location == Transform::identity() => Saved::Edge(curve, *parameter_range),
+            _ => return Ok(None),
+        });
     }
     let Some(source) = property(properties, object, "Source")? else {
         return Ok(None);
@@ -421,13 +438,10 @@ fn exact_reference(
         return Ok(None);
     };
     if elements.len() != selectors.len()
-        || elements.iter().zip(&selectors).any(|(element, selector)| {
-            !element.is_named_by(selector)
-                || !match element {
-                    Saved::Vertex(point) => projection.has_point(*point),
-                    Saved::Edge(curve, range) => projection.contains(curve, *range),
-                }
-        })
+        || !elements
+            .iter()
+            .zip(&selectors)
+            .all(|(element, selector)| element.is_named_by(selector) && element.is_in(&projection))
     {
         return Ok(None);
     }
@@ -449,23 +463,20 @@ fn exact_reference(
         value.and_then(FiniteReal::new)
     };
     let measured = match (kind, elements.as_slice()) {
-        (DimensionType::Distance | DimensionType::DistanceX | DimensionType::DistanceY, [edge]) => {
-            edge.segment().map(|points| Measurement {
+        (_, [Saved::Line(points)]) => Some(Measurement {
+            value: distance(*points),
+            anchors: anchors(*points),
+        }),
+        (_, [first, second]) if is_distance(kind) => {
+            connection(first, second).map(|Connection { points, only }| Measurement {
                 value: distance(points),
-                anchors: anchors(points),
+                anchors: if only && !near(points[0], points[1]) {
+                    anchors(points)
+                } else {
+                    Vec::new()
+                },
             })
         }
-        (
-            DimensionType::Distance | DimensionType::DistanceX | DimensionType::DistanceY,
-            [first, second],
-        ) => connection(first, second).map(|Connection { points, only }| Measurement {
-            value: distance(points),
-            anchors: if only && !near(points[0], points[1]) {
-                anchors(points)
-            } else {
-                Vec::new()
-            },
-        }),
         (
             DimensionType::Radius | DimensionType::Diameter,
             [Saved::Edge(

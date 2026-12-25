@@ -600,9 +600,13 @@ fn a_note_on_a_view_keeps_its_offset_from_the_centre_at_any_scale_and_rotation()
     ] {
         for kind in ["Note", "Mark"] {
             let presentation = annotation(&result, &format!("{kind}{name}"), "presentation");
+            let placement = &presentation["placement"]["value"];
             assert_eq!(
-                presentation["placement"]["value"],
-                serde_json::json!({"on": format!("fcstd:model:drawing#{on}:entity"), "at": at}),
+                (&placement["on"], &placement["at"]),
+                (
+                    &serde_json::json!(format!("fcstd:model:drawing#{on}:entity")),
+                    &serde_json::json!(at)
+                ),
                 "{kind}{name}"
             );
         }

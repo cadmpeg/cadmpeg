@@ -224,6 +224,16 @@ impl Projection {
         })
     }
 
+    /// Whether a projected line has the ends `ends`, in either order.
+    pub(super) fn has_line(&self, [start, end]: [[f64; 2]; 2]) -> bool {
+        self.primitives.iter().any(|primitive| {
+            let Primitive::Line([first, second]) = primitive else {
+                return false;
+            };
+            near(*first, start) && near(*second, end) || near(*first, end) && near(*second, start)
+        })
+    }
+
     pub(super) fn contains(
         &self,
         curve: &TextCurve,
@@ -242,7 +252,7 @@ impl Projection {
                         origin.y + direction.y * parameter.get(),
                     ]
                 });
-                self.primitives.iter().any(|primitive| matches!(primitive, Primitive::Line([first, second]) if near(*first, points[0]) && near(*second, points[1]) || near(*first, points[1]) && near(*second, points[0])))
+                self.has_line(points)
             }
             TextCurve::Circle { center, radius, .. } => {
                 let center = center.get();
