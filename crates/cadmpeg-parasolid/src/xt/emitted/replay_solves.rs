@@ -84,6 +84,10 @@ pub struct ReplaySolves {
 /// supports give them, and the geometry work that the search took.
 pub(crate) type PointChartSolve = (Option<Arc<[f64]>>, usize);
 
+/// The ends of the edge that uses a pcurve: its two points, and the interval of
+/// the pcurve between them where the use or the edge states one.
+pub(crate) type EdgeSpan = ([Point3; 2], Option<[f64; 2]>);
+
 type RestateEdgeMemo = RwLock<Memo<(Option<[f64; 2]>, f64), CompactInputKey>>;
 type RestatePcurveMemo = RwLock<Memo<(f64, Option<(PcurveGeometry, f64)>), CompactInputKey>>;
 
@@ -1404,12 +1408,12 @@ impl ReplaySolves {
     pub(crate) fn pcurve_on_cache(
         &self,
         ctx: &DecodeContext<'_>,
-        (chart, geometry, cache, allowed, ends): (
+        (chart, geometry, cache, allowed, span): (
             &CurveGeometry,
             &PcurveGeometry,
             &NurbsSurface,
             f64,
-            Option<[Point3; 2]>,
+            Option<EdgeSpan>,
         ),
         run: impl FnOnce() -> Result<Option<PcurveGeometry>, CodecError>,
     ) -> Result<Option<Arc<PcurveGeometry>>, CodecError> {
@@ -1419,10 +1423,11 @@ impl ReplaySolves {
             key.pcurve(geometry)?;
             key.nurbs_surface(cache)?;
             key.numbers(&[allowed])?;
-            match ends {
-                Some(ends) => {
-                    key.add([1].into_iter())?;
+            match span {
+                Some((ends, interval)) => {
+                    key.add([1, u64::from(interval.is_some())].into_iter())?;
                     key.points(&ends)?;
+                    key.numbers(&interval.unwrap_or_default())?;
                 }
                 None => key.add([0].into_iter())?,
             }

@@ -175,6 +175,32 @@ pub(crate) fn without_vertices(
         .collect()
 }
 
+/// The part of a degree-one `chart` over `range`, from the first of `ends` to
+/// the second. `None` when an end is farther than `bound` from the chart at its
+/// parameter.
+pub(crate) fn chart_between(
+    chart: &NurbsCurve,
+    [low, high]: [f64; 2],
+    ends: [Point3; 2],
+    bound: f64,
+) -> Option<NurbsCurve> {
+    let nodes = chart_nodes(chart)?;
+    let resolution = parameter_resolution(&nodes)?;
+    let near =
+        |parameter, end: Point3| Some(chart_point(&nodes, parameter)?.distance(end) <= bound);
+    if !(near(low, ends[0])? && near(high, ends[1])?) {
+        return None;
+    }
+    let inner = nodes
+        .iter()
+        .filter(|node| node.0 > low + resolution && node.0 < high - resolution);
+    let part: Vec<_> = std::iter::once((low, ends[0]))
+        .chain(inner.copied())
+        .chain([(high, ends[1])])
+        .collect();
+    polyline_chart(&part)
+}
+
 /// The degree-one chart through `nodes`.
 pub(crate) fn polyline_chart(nodes: &[(f64, Point3)]) -> Option<NurbsCurve> {
     let knots: Vec<f64> = std::iter::once(nodes.first()?.0)
