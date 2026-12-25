@@ -23,11 +23,12 @@ fn scope(
     state_id: i64,
     previous_state_id: i64,
 ) -> DesignParameterScope {
-    let mut scope = DesignParameterScope::empty(
+    let mut scope = DesignParameterScope::try_empty(
         &format!("f3d:stream:design-parameter-scope#{byte_offset}"),
         crate::records::feature::scope::DesignFeatureKind::Chamfer,
         record_index,
-    );
+    )
+    .unwrap();
     scope
         .try_edit(|draft| {
             draft.byte_offset = byte_offset;
@@ -238,11 +239,12 @@ fn relocated_variants(
         .take(copies)
         .enumerate()
         .map(|(copy, byte_offset)| {
-            let mut scope = DesignParameterScope::empty(
+            let mut scope = DesignParameterScope::try_empty(
                 &format!("f3d:stream:design-parameter-scope#{byte_offset}"),
                 kind.clone(),
                 42,
-            );
+            )
+            .unwrap();
             scope
                 .try_edit(|draft| {
                     draft.byte_offset = byte_offset;
@@ -323,11 +325,12 @@ fn scope_variants_that_differ_in_suppression_and_payload_are_unresolved() {
 #[test]
 fn unresolved_position_envelopes_without_references_do_not_end_the_decode() {
     let position = |byte_offset: u64, ordinal: u32, members: Vec<u32>| {
-        let mut scope = DesignParameterScope::empty(
+        let mut scope = DesignParameterScope::try_empty(
             &format!("f3d:stream:design-parameter-scope#{byte_offset}"),
             DesignFeatureKind::native("Position"),
             42,
-        );
+        )
+        .unwrap();
         scope
             .try_edit(|draft| {
                 draft.byte_offset = byte_offset;

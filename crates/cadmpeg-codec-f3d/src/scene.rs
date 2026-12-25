@@ -240,7 +240,7 @@ pub(crate) fn sources(
     let Some(native) = ir.native.own(token) else {
         return Ok(Sources::new());
     };
-    let spaces = native.arena_as_for_decode(ctx, "design_component_naming_spaces")?;
+    let spaces = crate::native::load_design_component_naming_spaces(ctx, native)?;
     let components = crate::design::decode::components::decode_local_components(scan, &spaces)?;
     let mut owners = BTreeMap::<&str, BTreeMap<u64, Option<u64>>>::new();
     for (stream, components) in &components {
@@ -254,15 +254,15 @@ pub(crate) fn sources(
     }
     let owner = |stream: &str, entity| owners.get(stream)?.get(&entity).copied().flatten();
     let mut out = Sources::new();
-    for carrier in native.arena_iter_as_for_decode::<crate::records::feature::assembly_features::DesignComponentOccurrence>(ctx, "design_component_occurrences") {
+    for carrier in crate::native::iter_component_occurrences(ctx, native) {
         let carrier = carrier?;
-        if let Some(definition) = crate::ids::native_stream(&carrier.id).and_then(|stream| owner(stream, carrier.owner_entity)) {
+        if let Some(definition) = crate::ids::native_stream(&carrier.id)
+            .and_then(|stream| owner(stream, carrier.owner_entity))
+        {
             out.insert(carrier.id, [definition, u64::from(carrier.record_index)]);
         }
     }
-    for reference in native
-        .arena_iter_as_for_decode::<crate::records::xref::XrefReference>(ctx, "xref_references")
-    {
+    for reference in crate::native::iter_xref_references(ctx, native) {
         let reference = reference?;
         if let Some(source) = &reference.placement_source {
             if let Some(definition) = source
@@ -288,7 +288,7 @@ pub(crate) fn bind(
     let Some(native) = ir.native.own(token) else {
         return Ok(());
     };
-    let mut rows: Vec<DisplayPose> = native.arena_as_for_decode(ctx, "display_poses")?;
+    let mut rows: Vec<DisplayPose> = crate::native::load_display_poses(ctx, native)?;
     if rows.is_empty() {
         return Ok(());
     }

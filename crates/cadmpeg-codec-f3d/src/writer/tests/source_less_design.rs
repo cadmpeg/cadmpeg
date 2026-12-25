@@ -743,7 +743,7 @@ pub(super) fn sketch_graph_cube() -> cadmpeg_ir::document::CadIr {
                     incident_curves: Vec::new(),
                 },
                 record_form: crate::records::sketch_geometry::SketchPointRecordForm::version11(
-                    500,
+                    std::num::NonZeroU64::new(500).unwrap(),
                     crate::records::sketch_geometry::SketchPointClosure::Selector0State1,
                     Some(900),
                     0.0,

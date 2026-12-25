@@ -33,7 +33,7 @@ fn a_joint_feature_takes_the_suppression_of_its_motion_record() {
         (151, DesignFeatureKind::AsBuilt),
     ]
     .map(|(ordinal, kind)| {
-        let mut scope = DesignParameterScope::empty(&scope(ordinal), kind, ordinal);
+        let mut scope = DesignParameterScope::try_empty(&scope(ordinal), kind, ordinal).unwrap();
         scope.configured_suppression = match ordinal {
             51 | 121 => Some(true),
             61 | 71 => Some(false),

@@ -267,11 +267,10 @@ fn occurrence_merge_scopes_admitted_native_references_and_preserves_configuratio
     )
     .unwrap();
 
-    let merged_visibility: Vec<BodyVisibility> = root
-        .namespace_any("f3d")
-        .expect("merged f3d namespace")
-        .arena_as("body_visibilities")
-        .expect("read merged visibility arena");
+    let merged_visibility: Vec<BodyVisibility> = crate::native::load_body_visibilities_raw(
+        root.namespace_any("f3d").expect("merged f3d namespace"),
+    )
+    .expect("read merged visibility arena");
     assert_eq!(
         merged_visibility[0].id(),
         "f3d:role/occurrence-0@Design/BulkStream.dat:body-visibility#3"
@@ -283,11 +282,10 @@ fn occurrence_merge_scopes_admitted_native_references_and_preserves_configuratio
     assert_eq!(merged_visibility[0].stream(), "Design/BulkStream.dat");
     assert_eq!(merged_visibility[0].browser_node_entity, 2);
 
-    let merged_configurations: Vec<DesignConfiguration> = root
-        .namespace_any("f3d")
-        .expect("merged f3d namespace")
-        .arena_as("design_configurations")
-        .expect("read merged configuration arena");
+    let merged_configurations: Vec<DesignConfiguration> = crate::native::load_configurations_raw(
+        root.namespace_any("f3d").expect("merged f3d namespace"),
+    )
+    .expect("read merged configuration arena");
     assert_eq!(
         merged_configurations[0].id(),
         "f3d:role/occurrence-0@configuration:entry#Design/table.dsgcfg"
@@ -425,13 +423,14 @@ fn a_joint_one_placement_of_a_repeated_member_binds_names_the_others() {
     let child = occurrence("f3d:first@model:occurrence#child", &part);
     let other = occurrence("f3d:first@model:occurrence#other", &part);
     let joint = |name: &str, operands: [&Occurrence; 2]| {
-        ScopeJoint::fixed(
+        ScopeJoint::try_fixed(
             &format!("f3d:first@model:joint#{name}"),
             "f3d:scope#joint",
             operands.map(|operand| {
                 Operand::occurrence(operand.id.clone(), "object".to_owned(), Vec::new())
             }),
         )
+        .unwrap()
     };
     let mut model = Model {
         product_definitions: vec![
@@ -541,11 +540,12 @@ fn merged_joint_descent_selects_unique_member_children_and_retains_ambiguous_pat
         (vec![FIRST.into()], false, true, None, vec![FIRST]),
     ] {
         let joint = |name, operand, other| {
-            ScopeJoint::fixed(
+            ScopeJoint::try_fixed(
                 &format!("f3d:model:joint#{name}"),
                 &format!("f3d:scope#{name}"),
                 [operand, other],
             )
+            .unwrap()
         };
         let mut component = cadmpeg_ir::CadIr::empty();
         component.source = Some(member_source());
@@ -774,7 +774,7 @@ fn standalone_joint_model(
     use cadmpeg_ir::ids::OccurrenceId;
     use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
     let insertion = OccurrenceId::mint("f3d:model:occurrence#insertion").unwrap();
-    let joint = ScopeJoint::fixed(
+    let joint = ScopeJoint::try_fixed(
         "f3d:model:joint#standalone",
         "f3d:scope#standalone",
         [
@@ -785,7 +785,8 @@ fn standalone_joint_model(
             ),
             Operand::root("root".to_owned(), Vec::new()),
         ],
-    );
+    )
+    .unwrap();
     let mut model = Model::default();
     let unresolved =
         cadmpeg_ir::ids::ProductDefinitionId::mint(format!("{insertion}/unresolved")).unwrap();
@@ -858,7 +859,7 @@ fn complete_joint_descent_consumes_occurrence_keys_in_each_insertion() {
         .collect::<std::collections::BTreeSet<_>>();
     for insertion in 0..2 {
         let make_joint = |keys: Vec<String>| {
-            ScopeJoint::fixed(
+            ScopeJoint::try_fixed(
                 "f3d:model:joint#descent",
                 "f3d:scope#descent",
                 [
@@ -866,6 +867,7 @@ fn complete_joint_descent_consumes_occurrence_keys_in_each_insertion() {
                     Operand::root("root".to_owned(), Vec::new()),
                 ],
             )
+            .unwrap()
         };
         let mut joint = make_joint(vec![FIRST.to_ascii_uppercase(), SECOND.to_owned()]);
         let mut losses = Vec::new();

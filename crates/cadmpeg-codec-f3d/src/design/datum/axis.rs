@@ -659,11 +659,12 @@ mod tests {
                 complete: true,
                 ..Default::default()
             };
-            let mut scope = DesignParameterScope::empty(
+            let mut scope = DesignParameterScope::try_empty(
                 "f3d:test/BulkStream.dat:scope#repeated",
                 DesignFeatureKind::WorkAxis,
                 1,
-            );
+            )
+            .unwrap();
             let DesignScopePayloadMut::WorkAxis(slot) = scope.payload_mut() else {
                 panic!("axis payload")
             };
@@ -719,11 +720,12 @@ mod tests {
                 },
                 ..Default::default()
             };
-            let mut scope = DesignParameterScope::empty(
+            let mut scope = DesignParameterScope::try_empty(
                 "f3d:test/BulkStream.dat:scope#1",
                 DesignFeatureKind::WorkAxis,
                 1,
-            );
+            )
+            .unwrap();
             let DesignScopePayloadMut::WorkAxis(slot) = scope.payload_mut() else {
                 panic!("axis payload")
             };
@@ -754,11 +756,12 @@ mod tests {
     }
 
     fn axis_scope(candidate: DesignWorkAxisCandidate) -> DesignParameterScope {
-        let mut scope = DesignParameterScope::empty(
+        let mut scope = DesignParameterScope::try_empty(
             "f3d:test/BulkStream.dat:scope#2",
             DesignFeatureKind::WorkAxis,
             1,
-        );
+        )
+        .unwrap();
         let DesignScopePayloadMut::WorkAxis(slot) = scope.payload_mut() else {
             panic!("axis payload")
         };

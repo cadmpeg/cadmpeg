@@ -176,9 +176,13 @@ impl Operand {
 
 #[cfg(test)]
 impl ScopeJoint {
-    pub(crate) fn fixed(id: &str, scope: &str, operands: [Operand; 2]) -> Self {
-        Self {
-            id: JointId::mint(id).unwrap(),
+    pub(crate) fn try_fixed(
+        id: &str,
+        scope: &str,
+        operands: [Operand; 2],
+    ) -> Result<Self, cadmpeg_ir::ids::IdentityError> {
+        Ok(Self {
+            id: JointId::mint(id)?,
             scope: scope.to_owned(),
             form: JointForm::Motion(ScopeMotion::RIGID),
             connectors: operands.map(|operand| Connector {
@@ -189,15 +193,14 @@ impl ScopeJoint {
             }),
             sense: None,
             refused: false,
-        }
+        })
     }
 
-    #[track_caller]
-    pub(crate) fn motion(&self) -> &ScopeMotion {
-        let JointForm::Motion(motion) = &self.form else {
-            panic!("a motion: {:?}", self.form)
-        };
-        motion
+    pub(crate) fn motion(&self) -> Option<&ScopeMotion> {
+        match &self.form {
+            JointForm::Motion(motion) => Some(motion),
+            _ => None,
+        }
     }
 }
 

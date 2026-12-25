@@ -874,7 +874,7 @@ fn versioned_joint_relations_preserve_saved_occurrence_poses() {
         (5, Some(DesignJointFrameSense::Opposed), false),
         (5, Some(DesignJointFrameSense::Opposed), true),
     ] {
-        let mut scope = DesignParameterScope::empty(
+        let mut scope = DesignParameterScope::try_empty(
             &format!("{STREAM}:design-parameter-scope#0"),
             if version == 1 {
                 DesignFeatureKind::AsBuilt
@@ -882,7 +882,8 @@ fn versioned_joint_relations_preserve_saved_occurrence_poses() {
                 DesignFeatureKind::Assemble
             },
             30,
-        );
+        )
+        .unwrap();
         if version == 1 {
             scope
                 .try_edit(|draft| {
