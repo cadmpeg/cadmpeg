@@ -306,14 +306,18 @@ pub(crate) fn complete(
             .map(|set| {
                 let covered = covered_edges(set, state_id, operands, identities)
                     .filter(|edges| edges.iter().all(|edge| replaced.allows(*edge, set.size)));
-                match covered {
-                    Some(edges) => Some((edges, first_side_pair_note as SetNote)),
+                let note: SetNote = if covered.is_some() {
+                    first_side_pair_note
+                } else {
+                    treated_pieces_note
+                };
+                let edges = match covered {
                     None if sole_open => {
-                        let edges = treated_edges(set, state_id, operands, identities, replaced)?;
-                        Some((edges, treated_pieces_note as SetNote))
+                        treated_edges(set, state_id, operands, identities, replaced)
                     }
-                    None => None,
-                }
+                    covered => covered,
+                };
+                edges.map(|edges| (edges, note))
             })
             .collect::<Vec<_>>();
         let held = treatment
