@@ -1,0 +1,63 @@
+// SPDX-License-Identifier: Apache-2.0
+//! The components of the profile group of an Extrude.
+
+use cadmpeg_core::serde_erase::json;
+
+use crate::records::feature::extrude::limit_face::DesignOccurrencePlace;
+use crate::records::feature::extrude::profile_places::DesignProfilePlaces;
+use crate::records::feature::scope::{
+    DesignExtrudeScope, DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
+};
+use crate::records::identity::Located;
+use crate::records::sketch_placement::SketchPlacementMatrix;
+use crate::records::topology::construction::DesignConstructionOperandGroup;
+use crate::validate::parameter_scopes::extrude_profile_places_hold;
+
+/// The profile role `0x0000004100000000`.
+const PROFILE: u64 = 0x41 << 32;
+
+fn places(group: u32, source: &[&str]) -> DesignProfilePlaces {
+    let place = |keys: &[&str]| DesignOccurrencePlace {
+        keys: keys
+            .iter()
+            .map(|key| (*key).to_owned().try_into().unwrap())
+            .collect(),
+        placement: SketchPlacementMatrix::IDENTITY,
+    };
+    DesignProfilePlaces {
+        group_record_index: group,
+        own: place(&["1"]),
+        source: place(source),
+    }
+}
+
+/// Whether `held` hold for a group 43 of `role` with `locators` locators.
+fn hold(held: Vec<DesignProfilePlaces>, role: u64, locators: u32) -> bool {
+    let mut scope =
+        DesignParameterScope::empty("f3d:test:scope#42", DesignFeatureKind::Extrude, 42);
+    let DesignScopePayloadMut::Extrude(payload) = scope.payload_mut() else {
+        panic!("an Extrude scope");
+    };
+    *payload = Some(DesignExtrudeScope {
+        extrude_profile_places: held,
+        ..DesignExtrudeScope::default()
+    });
+    let mut wire =
+        crate::test_support::history::operand_group_wire("f3d:test:group#43", 42, &[110]);
+    wire["role"] = role.into();
+    let mut group: DesignConstructionOperandGroup = json::from_value(wire).unwrap();
+    group.frame.auxiliary_records = (0..locators)
+        .map(|value| Located { value, offset: 0 })
+        .collect();
+    extrude_profile_places_hold(&scope, &std::iter::once(&group))
+}
+
+#[test]
+fn profile_components_name_a_profile_group_and_two_occurrence_paths() {
+    assert!(hold(vec![places(43, &[])], PROFILE, 2));
+    assert!(!hold(vec![places(43, &[])], PROFILE, 1));
+    assert!(!hold(vec![places(43, &[])], 0x8 << 32, 2));
+    assert!(!hold(vec![places(44, &[])], PROFILE, 2));
+    assert!(!hold(vec![places(43, &["1"])], PROFILE, 2));
+    assert!(!hold(vec![places(43, &[]), places(43, &[])], PROFILE, 2));
+}

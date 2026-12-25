@@ -6,6 +6,7 @@
 
 use crate::design::face_resolve::design_angle;
 use crate::design::parameters::design_length;
+use crate::design::sketches::SketchFrame;
 use crate::records::feature::extrude::{
     DesignExtrudeExtent, DesignExtrudeMeasurement, DesignExtrudeOperation, DesignExtrudePrologue,
     DesignExtrudeStart,
@@ -19,6 +20,7 @@ use crate::records::topology::construction::DesignConstructionOperandGroup;
 use crate::records::topology::extrude_selection::{DesignExtrudeFaceRole, DesignOperandRole};
 use cadmpeg_ir::design::options::SymmetricMeasure;
 use cadmpeg_ir::design::units::Quantity;
+use cadmpeg_ir::math::{Point3, Vector3};
 
 const MM_PER_CM: f64 = 10.0;
 
@@ -88,6 +90,17 @@ impl ExtrudeTravel {
             TravelStart::Offset(offset) => Some(offset),
             TravelStart::Faces { .. } | TravelStart::Unread => None,
         }
+    }
+
+    /// The unit direction of the travel from a profile in `frame`, and the point
+    /// where it starts unless faces place the start.
+    pub(crate) fn sweep(&self, frame: &SketchFrame) -> Option<(Vector3, Option<Point3>)> {
+        let normal = frame.normal.get();
+        let direction = normal.scale(self.sign()?).unit()?;
+        let start = self
+            .start_height()
+            .map(|height| frame.origin.get().translated(normal, height));
+        Some((direction, start))
     }
 
     /// The heights above the plane of the profile of the two planes that bound
@@ -179,8 +192,9 @@ pub(crate) struct LimitGroups<'a> {
     pub(crate) start: Vec<&'a DesignConstructionOperandGroup>,
     pub(crate) ends: Vec<&'a DesignConstructionOperandGroup>,
     /// Whether a selected-face start stores no start group: the one group that
-    /// can select its faces belongs to the first side (DR-322), and no group
-    /// that does not close can be the start group.
+    /// can select its faces belongs to the first side, or the one group of a
+    /// new body with a distance is its profile (DR-322), and no group that does
+    /// not close can be the start group.
     pub(crate) start_absent: bool,
 }
 
@@ -287,6 +301,13 @@ impl<'a> LimitGroups<'a> {
                         .filter(|group| group.role() == DesignOperandRole::ROLE_0X5)
                         .count()
                         == 1
+                }
+                Some(DesignExtrudeExtent::OneSidedDistance) => {
+                    let mut roles = groups.map(DesignConstructionOperandGroup::role);
+                    prologue.operation() == DesignExtrudeOperation::NewBody
+                        && scope.unclosed_construction_operand_groups.is_empty()
+                        && roles.next() == Some(DesignOperandRole::PROFILE)
+                        && roles.next().is_none()
                 }
                 _ => false,
             };

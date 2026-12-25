@@ -37,6 +37,8 @@ pub(crate) enum CreoLossCode {
     /// No persistence-layout discriminant matched, so no layout-specific
     /// decode strategy was applied.
     SourceDialectUnverified,
+    /// A source attribute leaves out the control characters that its text holds.
+    HeaderControlsOmitted,
     /// Legacy type-3 or type-4 byte-string retains non-UTF-8 source bytes.
     LegacyByteStringEncodingRetained,
     /// Legacy type-0 object array element count differs from declared extents.
@@ -354,6 +356,7 @@ impl CreoLossCode {
             Self::SurfaceRowRepeated => "container.surface-row-repeated",
             Self::ReferenceConicPrefixUnresolved => "reference.conic-prefix-unresolved",
             Self::SourceDialectUnverified => "source.dialect-unverified",
+            Self::HeaderControlsOmitted => "metadata.header-controls-omitted",
             Self::LegacyByteStringEncodingRetained => "legacy.byte-string-encoding-retained",
             Self::LegacyObjectArrayIncomplete => "legacy.object-array-incomplete",
             Self::LegacyObjectPayloadUndefined => "legacy.object-payload-undefined",
@@ -610,6 +613,7 @@ impl CreoLossCode {
             | Self::RevolutionCarrierUnresolved
             | Self::RevolutionBoundaryIntervalUnresolved
             | Self::SourceDialectUnverified
+            | Self::HeaderControlsOmitted
             | Self::LegacyByteStringEncodingRetained
             | Self::LegacyObjectArrayIncomplete
             | Self::LegacyObjectPayloadUndefined
@@ -857,6 +861,7 @@ impl CreoLossCode {
             }
             Self::NonVisibleCarrierVisibilityNotStated
             | Self::GeneralToleranceUnresolved
+            | Self::HeaderControlsOmitted
             | Self::AssemblyConfigurationNameAssumed => LossTaxonomy::MetadataNotTransferred,
             Self::AssemblyMemberTableIncomplete
             | Self::AssemblyMemberTableUnread
@@ -920,6 +925,7 @@ mod tests {
                 "container.surface-row-repeated",
                 "reference.conic-prefix-unresolved",
                 "source.dialect-unverified",
+                "metadata.header-controls-omitted",
                 "legacy.byte-string-encoding-retained",
                 "legacy.object-array-incomplete",
                 "legacy.object-payload-undefined",

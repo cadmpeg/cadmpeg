@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::design_v11::records::Records;
-use crate::design_v11::{paste_tails, state_tails, StateTailsIndex};
+use crate::design_v11::StateTailsIndex;
 use crate::records::entity_header::DesignTimelinePaste;
 
 const PASTE: u32 = 50;
@@ -63,16 +63,10 @@ fn item_flagged(
         design_feature_timelines: vec![timeline],
         ..Default::default()
     };
-    let mut tails = state_tails(&records, Some(&histories));
-    paste_tails(&records.design_feature_timelines, &mut tails);
-    let read = |tails: &crate::design_v11::states::Tails<'_>| {
-        tails
-            .get(&(STREAM, u64::from(PASTE)))
-            .map(|tail| (tail.state, tail.previous, tail.history.map(str::to_owned)))
-    };
-    let own = read(&tails);
-    assert_eq!(read(&StateTailsIndex::new(&records).tails(&histories)), own);
-    own
+    let tails = StateTailsIndex::new(&records).tails(|id| histories.get(id).map(String::as_str));
+    tails
+        .get(&(STREAM, u64::from(PASTE)))
+        .map(|tail| (tail.state, tail.previous, tail.history.map(str::to_owned)))
 }
 
 #[test]

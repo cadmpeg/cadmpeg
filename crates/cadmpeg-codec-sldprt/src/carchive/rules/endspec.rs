@@ -10,7 +10,7 @@ use super::feature::{
     f64s, flag_run_end, is76, isblob, isclass, isver, list, objat, two_handle_at, ver_or, FFFEFF,
     M12345, SURFACE_BODY_HANDLE_REACH, TWO_HANDLE_RUN,
 };
-use super::refs::refblock;
+use super::refs::{handle_only, handle_only_at, refblock};
 use super::sketch;
 use crate::layout::from_end_spec_stamped_start as from_end;
 use crate::layout::up_to_surface_short_tail as surface_tail_short;
@@ -535,15 +535,8 @@ fn direction(r: &mut Reader<'_>) -> Res<()> {
     let direction = r.ptr(Some(&["moDirectionSpec_c"]));
     r.st.sk.set_end_direction(false);
     direction?;
-    if r.eq(r.p, &[0, 0, 1, 0, 0, 0, 0, 0, 0, 0]) && r.eq(r.p + 26, &M12345) {
-        r.skip(10);
-        r.ptr(None)?;
-        r.expect_zeros(14, "direction handle zero bytes")?;
-        r.skip(M12345.len());
-        r.expect_zeros(4, "direction handle u32 0")?;
-        r.u32()?;
-        r.expect_zeros(12, "direction handle tail")?;
-        r.expect_bytes(&[0xff; 4], "direction handle -1")?;
+    if handle_only_at(r) {
+        handle_only(r)?;
         let plane = sketch::box_plane(r)?;
         r.end_direction = sketch::frame_vector(&plane);
         r.expect_zeros(DIRECTION_PLANE_TAIL, "direction plane zero bytes")?;

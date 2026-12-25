@@ -9299,6 +9299,34 @@ Unstated regions:
 - `39..49` (10 B): The marked reference stores the u32 opposite-angle owner record index followed by six zero bytes.
 - `50..60` (10 B): The marked reference stores the u32 angle-owner record index followed by six zero bytes.
 
+## `marked_symmetric_revolve_prologue`
+
+Spec §3.1 · layout: byte offsets · size: 59 B
+
+Offsets are relative to the Revolve primary indexed header. The marked opposite-angle reference occupies offsets 37 through 47 and the marked angle-owner reference occupies offsets 48 through 58.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/path_feature.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 20 | 1 | `marker` | `u8` | little | spec | It uses the marker-one prologue through offset 33, and offset 34 stores the solid flag |
+| 21 | 4 | `zero_value` | `u32` | little | spec | It uses the marker-one prologue through offset 33, and offset 34 stores the solid flag |
+| 25 | 4 | `operation` | `u32` | little | spec | It uses the marker-one prologue through offset 33, and offset 34 stores the solid flag |
+| 29 | 4 | `extent_kind` | `u32` | little | spec | It uses the marker-one prologue through offset 33, and offset 34 stores the solid flag |
+| 33 | 1 | `direction_kind` | `u8` | little | spec | It uses the marker-one prologue through offset 33, and offset 34 stores the solid flag |
+| 34 | 1 | `solid` | `u8` | little | spec | and offset 34 stores the solid flag |
+| 35 | 1 | `symmetric` | `u8` | little | spec | Offset 35 stores Symmetric flag `1` |
+| 36 | 1 | `two_sides` | `u8` | little | spec | offset 36 stores Two Sides flag `0` |
+| 37 | 1 | `opposite_angle_reference_marker` | `u8` | little | spec | The marked opposite-angle reference starts at offset 37 |
+| 48 | 1 | `angle_reference_marker` | `u8` | little | spec | the marked angle-owner reference starts at offset 48 |
+
+Unstated regions:
+
+- `0..20` (20 B): The indexed header and the preceding Revolve envelope are outside this field run.
+- `38..48` (10 B): The marked reference stores the u32 opposite-angle owner record index followed by six zero bytes.
+- `49..59` (10 B): The marked reference stores the u32 angle owner record index followed by six zero bytes.
+
 ## `unmarked_symmetric_revolve_prologue`
 
 Spec §3.1 · layout: byte offsets · size: 56 B
