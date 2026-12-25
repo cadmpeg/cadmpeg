@@ -3079,6 +3079,11 @@ fn resolve_body_physical_materials(
                 }
             };
             let Some(phys_def) = phys_def else {
+                losses.push(F3dLossCode::BodyPhysicalMaterialUnresolved.note(format!(
+                    "Body {body} names the physical material {} ({}), which no Protein library of the document states once; its physical material and density stay unbound.",
+                    material.physical_token,
+                    material.physical_guid.as_deref().unwrap_or("no asset GUID"),
+                )));
                 continue;
             };
             let material_id = crate::ids::physical_material_id(appearance_key(&phys_def.guid)?);

@@ -1850,6 +1850,8 @@ pub(crate) enum F3dLossCode {
     BodyDisplayNameAssumed,
     /// A body presentation owner's material envelope does not resolve to one model body.
     BodyPresentationOwnerUnresolved,
+    /// A body names a physical material that no Protein library of the document states, or several state.
+    BodyPhysicalMaterialUnresolved,
     /// Constructed planes assign conflicting display names to one `WorkPlane` scope.
     WorkPlaneDisplayNameAmbiguous,
     /// Constructed plane display names could not be decoded.
@@ -3014,6 +3016,7 @@ impl F3dLossCode {
             Self::BodyDisplayNameAmbiguous => "design.body-display-name-ambiguous",
             Self::BodyDisplayNameAssumed => "design.body-display-name-assumed",
             Self::BodyPresentationOwnerUnresolved => "design.body-presentation-owner-unresolved",
+            Self::BodyPhysicalMaterialUnresolved => "design.body-physical-material-unresolved",
             Self::WorkPlaneDisplayNameAmbiguous => "work-plane.display-name-ambiguous",
             Self::WorkPlaneDisplayNameUndecoded => "work-plane.display-name-undecoded",
         }
@@ -3321,6 +3324,7 @@ impl F3dLossCode {
             | Self::DrawingDocumentOmitted
             | Self::DesignBodyBindingUnresolved
             | Self::BodyPresentationOwnerUnresolved
+            | Self::BodyPhysicalMaterialUnresolved
             | Self::HistoryOnlyBodyOmitted
             | Self::ConsumedBodyEndAssumed
             | Self::FlaggedBaseFeatureBodySelected
@@ -4601,6 +4605,7 @@ impl F3dLossCode {
             | Self::SketchGeometryGroupMemberUnbacklinked
             | Self::DesignBodyBindingUnresolved
             | Self::BodyPresentationOwnerUnresolved
+            | Self::BodyPhysicalMaterialUnresolved
             | Self::PcurveUndecoded => LossTaxonomy::ReferenceGraphNotClosed,
             Self::SketchNameComposedFromFeatureOrdinal
             | Self::FeatureConstructionNameComposed
