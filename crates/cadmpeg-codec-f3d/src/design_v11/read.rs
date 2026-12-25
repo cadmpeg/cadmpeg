@@ -3108,6 +3108,18 @@ impl<'a> Read<'a> {
         *self.index.sketch_placements.get(&key)?
     }
 
+    /// The unit normal of the sketch whose entity container is `sketch` in the
+    /// stream of `scope`.
+    pub(super) fn sketch_normal(
+        &self,
+        scope: &'a DesignParameterScope,
+        sketch: u64,
+    ) -> Option<Vector3> {
+        let key = (native_stream(&scope.id)?, sketch);
+        let rows = (*self.index.sketch_placements.get(&key)?)?.transform();
+        Vector3::new(rows[0][2], rows[1][2], rows[2][2]).unit()
+    }
+
     /// The profile that `group` selects: the sketch or its regions, where the
     /// member is a sketch profile, else a pick per member.
     pub(super) fn profile<O: MemberOrder>(

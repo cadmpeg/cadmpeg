@@ -9,7 +9,9 @@ use super::{
     objat, u32s, units_after_head, ver_or, M12345, PATTERN_INSTANCE_LIMIT, PMARK,
     REVOLVE_HEAD_REACH,
 };
-use crate::carchive::reader::{bad, PatternBodyEnd, PatternSeedList, Ptr, Reader, Res, Stop, V};
+use crate::carchive::reader::{
+    bad, PatternBodyEnd, PatternSeedList, Ptr, Reader, Res, Stop, WalkedMirror, V,
+};
 use cadmpeg_core::decode::View;
 
 /// The most bytes before a pattern's matrix index helper.
@@ -697,6 +699,12 @@ fn pattern_fields(
         reader.st.sk.set_mirror(false);
         let pl = pl?;
         reader.note_pattern_mirror_plane(site, &pl);
+        if let (V::Str(name), Some(plane)) = (count.get("name"), reader.entity_from(site)) {
+            reader.mirrors.push(WalkedMirror {
+                name: name.clone(),
+                plane,
+            });
+        }
         if pl.obj_class() == Some("moCompFace_c") {
             // The face's handle block and plane values up to the next named object.
             let Some(next) = reader

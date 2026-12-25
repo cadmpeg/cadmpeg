@@ -83,6 +83,8 @@ const CIRCULAR_STEP: &str = "D2";
 /// angle between neighbouring instances of the first, then of the second,
 /// which turns against the first. Each count includes the seed.
 const CIRCULAR_ARMS: [[&str; 2]; 2] = [["D1", CIRCULAR_STEP], ["D4", "D5"]];
+/// The dimensions of the whole angles of these directions.
+const CIRCULAR_TURNS: [&str; 2] = ["D3", "D6"];
 
 fn count(value: f64) -> Option<u32> {
     truncate_f64_to_u32(value).filter(|count| *count > 0 && f64::from(*count) == value)
@@ -290,12 +292,12 @@ impl Reader<'_> {
         Some(self.selection(picks))
     }
 
-    /// The direction `index` along the normal of the face that its reference
-    /// names.
+    /// The direction `index` along the normal of the face or the reference
+    /// plane that its reference names, or along the reference axis.
     fn direction_face(&mut self, index: usize) -> Option<Construction<kinds::Direction>> {
         let (_, list) = self.context.read.seeds(self.record)?;
         let face = list.directions.get(index)?.as_ref()?;
-        if !matches!(face, WalkedEntity::Face(_)) {
+        if !matches!(face, WalkedEntity::Face(_) | WalkedEntity::Datum(_)) {
             return None;
         }
         let picks = picks::named(std::iter::once(self.entity(face)))?;
@@ -482,6 +484,7 @@ impl Reader<'_> {
             None => axis,
         };
         if let Some(angular) = self.circular_arms() {
+            options.extend(self.arm_turns());
             return PatternLayout::Circular(CircularLayout {
                 axis,
                 angular,
@@ -576,6 +579,29 @@ impl Reader<'_> {
             first,
             Some(RunSides::Reverse(Box::new(second))),
         ))
+    }
+
+    /// The whole angles of the two directions of a circular pattern, each where its dimension holds
+    /// the count of its direction times the angle between neighbours. The layout states the latter.
+    fn arm_turns(&mut self) -> Vec<(CodecName, NativeOption)> {
+        let names = [
+            cadmpeg_ir::codec_name!("sldprt:total_angle"),
+            cadmpeg_ir::codec_name!("sldprt:second_total_angle"),
+        ];
+        let arms = CIRCULAR_ARMS.iter().zip(CIRCULAR_TURNS).zip(names);
+        let turns = arms.filter_map(|(([number, step], turn), name)| {
+            let instances = self.value(number, &ValueKind::Integer, count)?.0?;
+            let step = self.value(step, &ANGLE, Angle::new)?.0?;
+            let whole = self.value(turn, &ANGLE, Angle::new)?.0?;
+            let product = f64::from(instances) * step.get();
+            ((whole.get() - product).abs() <= EPS_FULL_TURN_RAD).then_some((turn, name))
+        });
+        let turns = turns.collect::<Vec<_>>().into_iter();
+        let turns = turns.filter_map(|(turn, name)| {
+            let angle = self.named_size(turn, &ANGLE, Angle::new)?;
+            Some((name, NativeOption::Angle(angle)))
+        });
+        turns.collect()
     }
 
     /// Whether the stored copies of the pattern contradict `axis`
