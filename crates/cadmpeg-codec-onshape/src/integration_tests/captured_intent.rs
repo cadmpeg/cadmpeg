@@ -818,6 +818,133 @@ fn a_named_studio_variable_that_the_table_does_not_list_is_reported() {
 }
 
 #[test]
+fn a_later_reference_binds_a_name_that_an_earlier_one_refuses() {
+    let row =
+        |name: &str, kind: &str, value: f64| json!({"name": name, "type": kind, "value": value});
+    let kept = row("kept", "LENGTH", 0.001);
+    for (earlier, code) in [
+        (json!([kept]), OnshapeLossCode::ExternalMemberMissing),
+        (
+            json!([kept, row("gone", "MASS", 1.0)]),
+            OnshapeLossCode::RecordMalformed,
+        ),
+        (
+            json!([
+                kept,
+                row("gone", "LENGTH", 0.003),
+                row("gone", "LENGTH", 0.004)
+            ]),
+            OnshapeLossCode::VariableAmbiguous,
+        ),
+    ] {
+        let bytes = edit_members(&fixture("plate-fillet"), |members| {
+            let mut features: Value =
+                json::from_slice(members.get("partstudios/studio/features.json").unwrap()).unwrap();
+            let reference = |native: &str, element: &str, names: &[&str]| {
+                json!({
+                    "featureId": native, "featureType": "variableStudioReference", "name": native,
+                    "variableNames": names,
+                    "parameters": [
+                        {"parameterId": "variableStudioReference", "elementId": element},
+                        {"parameterId": "entireVariableStudio", "value": false}
+                    ]
+                })
+            };
+            let mut plate = features["features"][1].clone();
+            plate["parameters"]
+                .as_array_mut()
+                .unwrap()
+                .iter_mut()
+                .find(|parameter| parameter["parameterId"] == "depth")
+                .unwrap()["expression"] = json!("#gone");
+            features["features"] = json!([
+                reference("first", "first_vars", &["kept", "gone"]),
+                reference("second", "second_vars", &["gone"]),
+                features["features"][0],
+                plate
+            ]);
+            features["rollbackIndex"] = json!(4);
+            for (path, value) in [
+                ("partstudios/studio/features.json", features),
+                (
+                    "variablestudios/first_vars/variables.json",
+                    json!({"variables": earlier}),
+                ),
+                (
+                    "variablestudios/second_vars/variables.json",
+                    json!({"variables": [row("gone", "LENGTH", 0.005)]}),
+                ),
+            ] {
+                members.insert(path.into(), json::to_vec(&value).unwrap());
+            }
+        });
+        let result = review::decode(&bytes);
+        let refused = losses(&result, code);
+        assert_eq!(refused.len(), 1, "{refused:?}");
+        assert!(refused[0].ends_with("subject: gone"), "{refused:?}");
+        let depth = result
+            .ir()
+            .design
+            .parameters
+            .iter()
+            .find(|parameter| parameter.id.as_str() == id("parameter", "Plate/depth"))
+            .unwrap();
+        assert!(matches!(
+            depth.definition,
+            ParameterDefinition::Expression(cadmpeg_ir::design::expr::Expression::Neutral(_))
+        ));
+        // The extrusion takes its depth from the later binding.
+        let unread: Vec<_> = result
+            .report()
+            .losses
+            .iter()
+            .filter(|loss| loss.message.contains("#gone"))
+            .collect();
+        assert!(unread.is_empty(), "{unread:?}");
+        assert_eq!(
+            review::design_operation(result.ir(), "Plate")["kind"],
+            "extrude"
+        );
+        review::validate(result);
+    }
+}
+
+#[test]
+fn an_assigned_variable_keeps_the_table_row_that_does_not_read() {
+    let bytes = edit_members(&fixture("plate-fillet"), |members| {
+        let mut features: Value =
+            json::from_slice(members.get("partstudios/studio/features.json").unwrap()).unwrap();
+        features["features"] = json!([{
+            "featureId": "assign-width", "featureType": "assignVariable", "name": "Width",
+            "parameters": [
+                {"parameterId": "mode", "value": "ASSIGNED"},
+                {"parameterId": "variableType", "value": "LENGTH"},
+                {"parameterId": "name", "value": "width"},
+                {"parameterId": "lengthValue", "expression": "9 mm"}
+            ]
+        }]);
+        let table = json!({"variables": [
+            {"name": "a", "type": "LENGTH", "value": 0.003},
+            {"name": "width", "type": "LENGTH", "value": null}
+        ]});
+        for (path, value) in [
+            ("partstudios/studio/features.json", &features),
+            ("partstudios/studio/variables.json", &table),
+        ] {
+            members.insert(path.into(), json::to_vec(value).unwrap());
+        }
+    });
+    let result = review::decode(&bytes);
+    let malformed = losses(&result, OnshapeLossCode::RecordMalformed);
+    assert_eq!(malformed.len(), 1, "{malformed:?}");
+    assert_eq!(
+        variables(&result),
+        [("a".to_owned(), Some(0)), ("width".to_owned(), Some(1))]
+    );
+    review::validate(result);
+}
+
+#[test]
 fn assigned_variables_take_their_row_of_the_captured_variable_table() {
     // The assignment is the fourth feature, so its feature order equals the row of `d`.
     let decode = |rows: &[&str]| {

@@ -96,6 +96,47 @@ pub(super) fn native_extrusions(result: &cadmpeg_ir::codec::DecodeResult) -> Vec
 }
 
 #[test]
+fn a_taper_of_a_right_angle_costs_only_a_side_that_tapers() {
+    let native = |class: &str, end: u8| {
+        let document = format!(
+            r#"<Document SchemaVersion="4" FileVersion="1">
+<Objects Count="2">
+ <Object type="PartDesign::{class}" name="Pad" id="2"/>
+ <Object type="Sketcher::SketchObject" name="Profile" id="1"/>
+</Objects>
+<ObjectData Count="2">
+ <Object name="Profile"><Properties Count="0"/></Object>
+ <Object name="Pad"><Properties Count="3">
+  <Property name="Profile" type="App::PropertyLink"><Link value="Profile"/></Property>
+  <Property name="Type" type="App::PropertyEnumeration"><Integer value="{end}"/></Property>
+  <Property name="TaperAngle" type="App::PropertyAngle"><Float value="120"/></Property>
+ </Properties></Object>
+</ObjectData></Document>"#
+        );
+        let decoded = FcstdCodec
+            .decode(
+                &mut Cursor::new(archive(&document)),
+                &DecodeOptions::default(),
+            )
+            .expect("a taper that is no slope costs at most its feature");
+        let feature = decoded
+            .ir()
+            .design
+            .features
+            .iter()
+            .find(|feature| crate::test_support::of_object(feature, "Pad"))
+            .unwrap();
+        if let FeatureOperation::Extrude(extrude) = &feature.definition.operation {
+            assert!(extrude.draft.is_none(), "{class} {end}");
+        }
+        !native_extrusions(&decoded).is_empty()
+    };
+    assert!(native("Pocket", 1), "through all");
+    assert!(!native("Pocket", 2), "up to the first");
+    assert!(!native("Pad", 1), "up to the last");
+}
+
+#[test]
 fn a_reverse_taper_of_a_right_angle_leaves_the_part_extrusion_native() {
     let document = r#"<Document SchemaVersion="4" FileVersion="1">
 <Objects Count="2"><Object type="Part::Feature" name="Profile"/><Object type="Part::Extrusion" name="Extrusion"/></Objects>

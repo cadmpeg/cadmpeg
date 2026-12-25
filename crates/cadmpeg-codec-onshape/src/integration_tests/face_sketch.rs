@@ -467,7 +467,7 @@ fn sketch_points_tied_to_the_model_name_its_vertex_and_edge() {
 }
 
 #[test]
-fn a_snapshot_of_several_bodies_names_no_maker_of_a_vertex_or_edge() {
+fn a_snapshot_names_the_maker_of_a_vertex_or_edge_that_its_bodies_share() {
     let bytes = crate::test_support::review::members(
         &sketch_on_model("near", "straight", 0.01),
         |members| {
@@ -481,7 +481,7 @@ fn a_snapshot_of_several_bodies_names_no_maker_of_a_vertex_or_edge() {
     let at = |x: f64| json!({"x":x,"y":0.02,"z":0.0});
     let within = |bodies: Value| {
         let snapshot = json!({"schemaVersion":1,"entityIds":[],"variables":{},"sketchPlanes":{},
-        "featureCreations":{"raised-plate":["body"]},
+        "featureCreations":{"raised-plate":["body", "twin"]},
         "entities":[
             {"entityType":"BODY","ids":bodies},
             {"entityType":"FACE","ids":["side"],"orientation":true,
@@ -510,7 +510,9 @@ fn a_snapshot_of_several_bodies_names_no_maker_of_a_vertex_or_edge() {
         })
     };
     let maker = json!({"kind":"feature","value":id("feature", "raised-plate")});
-    assert_eq!(within(json!(["body"])), [maker.clone(), maker]);
+    let made = [maker.clone(), maker];
+    assert_eq!(within(json!(["body"])), made);
+    assert_eq!(within(json!(["body", "twin"])), made);
     assert_eq!(within(json!(["body", "other"])), [Value::Null, Value::Null]);
 }
 
