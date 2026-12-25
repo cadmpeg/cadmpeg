@@ -273,6 +273,8 @@ fn a_wrapper_list_holds_its_own_words_before_the_wrapped_list() {
     let long = list("moCirPatternSurfIdRep_c", &[3, 0]);
     assert_eq!(long, copy(&[52, 20, 9, 0, 3]));
     assert_eq!(list("moCirPatternSurfIdRep_c", &[3, 1]), None);
+    let derived = list("moDerivedSurfIdRep2_c", &[2, 0]);
+    assert_eq!(derived, copy(&[109, 20, 9, 0, 2]));
     assert_eq!(list("moPunchSurfIdRep_c", &[1]), None);
 }
 

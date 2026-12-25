@@ -40,6 +40,7 @@ use cadmpeg_core::decode::{work_units, DecodeContext, Forked, ResourceLimit, Wor
 use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_ir::annotations::StreamHandle;
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::eval::foot::{curve_foot, FootAxis, FootJet, FootSearch};
 use cadmpeg_ir::eval::{analytic_surface_parameters, finite_or_refusal};
 use cadmpeg_ir::geometry::{
     pcurve::{Pcurve, PcurveGeometry},
@@ -51,7 +52,8 @@ use cadmpeg_ir::geometry::{
 use cadmpeg_ir::ids::{CurveId, PcurveId, ProceduralCurveId, SurfaceId};
 use cadmpeg_ir::index::FastBuildHasher;
 use cadmpeg_ir::math::{Point2, Point3};
-use cadmpeg_ir::units::FinitePoint2;
+use cadmpeg_ir::scalar::FiniteReal;
+use cadmpeg_ir::units::{FinitePoint2, FinitePoint3, FiniteVector3};
 use cadmpeg_ir::AnnotationBuilder;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 #[cfg(test)]
@@ -5343,6 +5345,8 @@ const COMPLETED_PCURVE_SAMPLES: usize = 32;
 /// Newton steps that move a lifted pcurve sample to the nearest point of its
 /// edge curve.
 const COMPLETED_PCURVE_FOOT_STEPS: usize = 16;
+/// The full step and its halvings that the search tries.
+const COMPLETED_PCURVE_FOOT_TRIALS: usize = 13;
 /// Central-difference step of the edge curve's derivative, as a share of the
 /// lane's parameter range.
 const COMPLETED_PCURVE_DIFFERENCE: f64 = 1.0e-7;
@@ -5557,6 +5561,29 @@ fn completed_pcurve_departure(
             geometry_budget,
         )
     };
+    let jet = |parameter: FiniteReal| {
+        let parameter = parameter.get();
+        let Some(point) = at(parameter)?.and_then(FinitePoint3::new) else {
+            return Ok(None);
+        };
+        let (behind, ahead) = ((parameter - step).max(lower), (parameter + step).min(upper));
+        let tangent = match (at(behind)?, at(ahead)?) {
+            (Some(before), Some(after)) => {
+                FiniteVector3::new(after.vector_from(before).scale(1.0 / (ahead - behind)))
+            }
+            _ => None,
+        };
+        Ok::<_, ResourceLimit>(Some(FootJet {
+            point,
+            partials: tangent.map(|tangent| [tangent]),
+        }))
+    };
+    let search = FootSearch {
+        axes: [FootAxis::between([lower, upper])],
+        steps: COMPLETED_PCURVE_FOOT_STEPS,
+        trials: COMPLETED_PCURVE_FOOT_TRIALS,
+        reach: 0.0,
+    };
     let mut departure = 0.0_f64;
     for sample in 0..=COMPLETED_PCURVE_SAMPLES {
         let fraction = cadmpeg_core::convert::f64_from_index(sample).unwrap_or(0.0)
@@ -5590,40 +5617,13 @@ fn completed_pcurve_departure(
         let Some(point) = point else {
             return Ok(None);
         };
-        let mut parameter = t.clamp(lower, upper);
-        let Some(mut here) = at(parameter)? else {
+        let Some(t) = FiniteReal::new(t) else {
             return Ok(None);
         };
-        let mut best = here.distance(point);
-        for _ in 0..COMPLETED_PCURVE_FOOT_STEPS {
-            let (behind, ahead) = ((parameter - step).max(lower), (parameter + step).min(upper));
-            let (Some(before), Some(after)) = (at(behind)?, at(ahead)?) else {
-                break;
-            };
-            let width = ahead - behind;
-            let derivative = after.vector_from(before);
-            let derivative = cadmpeg_ir::math::Vector3::new(
-                derivative.x / width,
-                derivative.y / width,
-                derivative.z / width,
-            );
-            let speed = derivative.dot(derivative);
-            if !(speed > 0.0 && speed.is_finite()) {
-                break;
-            }
-            let next =
-                (parameter + derivative.dot(point.vector_from(here)) / speed).clamp(lower, upper);
-            let Some(found) = at(next)? else {
-                break;
-            };
-            best = best.min(found.distance(point));
-            if next == parameter {
-                break;
-            }
-            parameter = next;
-            here = found;
-        }
-        departure = departure.max(best);
+        let Some(foot) = curve_foot(&search, point, t, &jet)? else {
+            return Ok(None);
+        };
+        departure = departure.max(foot.distance);
     }
     Ok(departure.is_finite().then_some(departure))
 }

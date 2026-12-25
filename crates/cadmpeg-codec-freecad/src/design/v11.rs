@@ -884,53 +884,60 @@ fn stage_owners<'a>(
     properties: &[PropertyRecord],
     features: &BTreeSet<&FeatureId>,
 ) -> BTreeMap<FeatureId, Stage<'a>> {
-    let mut lists = BTreeMap::<&str, Vec<&str>>::new();
-    for property in properties {
-        if property.name == "Transformations" {
-            lists.entry(property.owner.as_str()).or_default().extend(
-                property
-                    .links()
-                    .iter()
-                    .filter_map(|link| link.as_ref()?.object()),
+    let by_id = objects
+        .iter()
+        .map(|object| (object.id().as_str(), object))
+        .collect::<BTreeMap<_, _>>();
+    let mut lists = BTreeMap::<&str, Vec<&ObjectRecord>>::new();
+    for property in properties
+        .iter()
+        .filter(|property| property.name == "Transformations")
+    {
+        let Some(transform) = by_id
+            .get(property.owner.as_str())
+            .filter(|object| object.type_name.ends_with("MultiTransform"))
+        else {
+            continue;
+        };
+        lists.entry(transform.id().as_str()).or_default().extend(
+            property
+                .links()
+                .iter()
+                .filter_map(|link| by_id.get(link.as_ref()?.object()?).copied()),
+        );
+    }
+    let mut pending = objects
+        .iter()
+        .filter(|object| lists.contains_key(object.id().as_str()))
+        .filter_map(|object| {
+            let feature = super::feature_id(object).ok()?;
+            features
+                .contains(&feature)
+                .then(|| (object.id().as_str(), feature))
+        })
+        .collect::<VecDeque<_>>();
+    let mut stages = BTreeMap::<FeatureId, Stage<'a>>::new();
+    while let Some((transform, owner)) = pending.pop_front() {
+        for stage in lists.get(transform).into_iter().flatten().copied() {
+            let Ok(id) = super::feature_id(stage) else {
+                continue;
+            };
+            if features.contains(&id) || stages.contains_key(&id) {
+                continue;
+            }
+            if lists.contains_key(stage.id().as_str()) {
+                pending.push_back((stage.id().as_str(), owner.clone()));
+            }
+            stages.insert(
+                id,
+                Stage {
+                    owner: owner.clone(),
+                    name: stage.name(),
+                },
             );
         }
     }
-    let mut listing = BTreeMap::<&str, Vec<&ObjectRecord>>::new();
-    for transform in objects
-        .iter()
-        .filter(|object| object.type_name.ends_with("MultiTransform"))
-    {
-        for stage in lists.get(transform.id().as_str()).into_iter().flatten() {
-            listing.entry(*stage).or_default().push(transform);
-        }
-    }
-    let owner = |stage: &ObjectRecord| {
-        let mut seen = BTreeSet::from([stage.id().as_str()]);
-        let mut pending = VecDeque::from([stage.id().as_str()]);
-        while let Some(id) = pending.pop_front() {
-            for transform in listing.get(id).into_iter().flatten() {
-                let feature = super::feature_id(transform).ok()?;
-                if features.contains(&feature) {
-                    return Some(feature);
-                }
-                if seen.insert(transform.id().as_str()) {
-                    pending.push_back(transform.id().as_str());
-                }
-            }
-        }
-        None
-    };
-    objects
-        .iter()
-        .filter(|object| listing.contains_key(object.id().as_str()))
-        .filter_map(|object| {
-            let stage = Stage {
-                owner: owner(object)?,
-                name: object.name(),
-            };
-            Some((super::feature_id(object).ok()?, stage))
-        })
-        .collect()
+    stages
 }
 
 /// The design objects of the document and the `PartDesign::Body` objects among
