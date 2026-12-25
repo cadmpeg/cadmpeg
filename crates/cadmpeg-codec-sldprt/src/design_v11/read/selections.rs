@@ -397,10 +397,11 @@ impl Read<'_> {
             .map_or(&[], |(lane, span)| exact.curve_contacts(&lane.id, &span))
     }
 
+    /// The bodies that the object of `record` selects, each by a face of it.
     pub(in crate::design_v11) fn walked_bodies(
         &self,
         record: &records::Feature,
-    ) -> Option<Vec<&Vec<u32>>> {
+    ) -> Option<Vec<&crate::carchive::reader::WalkedEntity>> {
         let (lane, span) = self.object_span(record)?;
         let exact = self.objects.witnessed.exact_profiles;
         exact.bodies(&lane.id, &span)
