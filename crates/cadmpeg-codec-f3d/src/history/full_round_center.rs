@@ -141,8 +141,8 @@ mod tests {
     /// radius 2 about the z axis.
     fn topology() -> AsmHistoricalTopology {
         let mut topology = AsmHistoricalTopology {
-            faces: vec![1, 2, 3],
-            surfaces: vec![10, 30],
+            faces: vec![1, 2, 3].into(),
+            surfaces: vec![10, 30].into(),
             face_surfaces: [(1, 10), (2, 10), (3, 30)]
                 .map(|(entity, carrier)| AsmHistoricalCarrierBinding { entity, carrier })
                 .to_vec()
