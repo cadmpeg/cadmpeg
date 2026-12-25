@@ -9,7 +9,7 @@ use cadmpeg_ir::design::sketch_measure::Shape;
 use cadmpeg_ir::eval::sketch_offset::EndFrames;
 use cadmpeg_ir::math::planar::segment::angle_in_sweep;
 use cadmpeg_ir::math::{Point2, Vector3};
-use cadmpeg_ir::scalar::{FiniteReal, Length};
+use cadmpeg_ir::scalar::{FiniteReal, Length, PositiveLength};
 use std::collections::HashSet;
 
 use super::dimensions::measure::separation;
@@ -100,7 +100,7 @@ fn end_frames(geometry: &SketchGeometry) -> Option<EndFrames> {
         } => {
             let center = center.get();
             let [mu, mv] = major.get();
-            let [a, b] = radii.map(|radius| radius.get());
+            let [a, b] = radii.map(PositiveLength::get);
             EndFrames::new(range.map(|angle| {
                 let (sin, cos) = angle.get().sin_cos();
                 [

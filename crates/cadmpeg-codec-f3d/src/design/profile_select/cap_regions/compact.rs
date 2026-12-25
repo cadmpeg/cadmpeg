@@ -628,7 +628,7 @@ pub(in crate::design::profile_select) fn added_candidate(
     }
     let outline = caps
         .iter()
-        .flat_map(|cap| cap.pieces.iter().cloned())
+        .flat_map(|cap| cap.pieces.iter().copied())
         .collect::<Vec<_>>();
     let Some(before) = step.before() else {
         return Ok(None);
