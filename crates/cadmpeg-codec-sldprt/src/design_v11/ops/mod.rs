@@ -19,6 +19,7 @@ mod surface;
 mod sweep_witness;
 mod swept;
 mod thread;
+mod wall_witness;
 
 use std::collections::BTreeMap;
 

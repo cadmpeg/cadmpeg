@@ -519,6 +519,13 @@ pub(super) fn extrude(mut reader: Reader<'_>) -> FeatureOperation {
         reader.unread("the body form of an extrude");
         output.body = None;
     }
+    if reader.thin() {
+        // The radius of the corners of the wall.
+        if let Some(radius) = reader.named_size("D7", &LENGTH, Length::new) {
+            let name = cadmpeg_ir::codec_name!("sldprt:thin_fillet_radius");
+            native_options.insert(name, NativeOption::Length(radius));
+        }
+    }
     let travel = sketch
         .as_ref()
         .zip(direction.as_ref())
