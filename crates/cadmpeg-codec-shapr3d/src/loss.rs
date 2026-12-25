@@ -13,7 +13,10 @@ pub(crate) enum Shapr3dLossCode {
     WorkspaceUnreadable,
     WorkspaceScanCapped,
     BodiesPending,
-    HistoryPending,
+    HistoryNodeDamaged,
+    HistoryStepNative,
+    HistoryTreeIncomplete,
+    HistoryVariablesPending,
     SketchesPending,
 }
 }
@@ -33,8 +36,15 @@ impl Shapr3dLossCode {
             }
             Self::WorkspaceScanCapped => ("workspace.scan-capped", LossTaxonomy::DecodeDiagnostic),
             Self::BodiesPending => ("body.decode-pending", LossTaxonomy::GeometryNotTransferred),
-            Self::HistoryPending => (
-                "history.decode-pending",
+            Self::HistoryNodeDamaged => ("history.node-damaged", LossTaxonomy::DecodeDiagnostic),
+            Self::HistoryStepNative => {
+                ("history.step-native", LossTaxonomy::FeatureHistoryRetained)
+            }
+            Self::HistoryTreeIncomplete => {
+                ("history.tree-incomplete", LossTaxonomy::DecodeDiagnostic)
+            }
+            Self::HistoryVariablesPending => (
+                "history.variables-pending",
                 LossTaxonomy::FeatureHistoryRetained,
             ),
             Self::SketchesPending => (
@@ -53,5 +63,32 @@ impl Shapr3dLossCode {
     pub(crate) fn matches(self, note: &LossNote) -> bool {
         let (code, _) = self.descriptor();
         note.code.namespace() == "shapr3d" && note.code.local_code() == code
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pins_history_loss_code_names() {
+        let cases = [
+            (Shapr3dLossCode::HistoryNodeDamaged, "history.node-damaged"),
+            (Shapr3dLossCode::HistoryStepNative, "history.step-native"),
+            (
+                Shapr3dLossCode::HistoryTreeIncomplete,
+                "history.tree-incomplete",
+            ),
+            (
+                Shapr3dLossCode::HistoryVariablesPending,
+                "history.variables-pending",
+            ),
+        ];
+        for (code, expected) in cases {
+            let note = code.note("pin");
+            assert_eq!(note.code.namespace(), "shapr3d");
+            assert_eq!(note.code.local_code(), expected);
+            assert!(code.matches(&note));
+        }
     }
 }

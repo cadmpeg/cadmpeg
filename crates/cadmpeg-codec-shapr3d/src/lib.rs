@@ -14,8 +14,9 @@
 mod container;
 mod decode;
 mod dialect;
+mod history;
 mod loss;
-#[cfg(test)]
+#[allow(dead_code)]
 mod msgpack;
 #[cfg(test)]
 mod names;

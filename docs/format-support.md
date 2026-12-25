@@ -868,7 +868,8 @@ Content detection, ZIP container inspection, SQLite 3 header validation, `sqlite
 
 ### Read profile
 
-- **Container and workspace metadata (Partial):** Detects `.shapr` archives via the `workspace` SQLite 3 signature, lists container members, parses the SQLite 3 header, `sqlite_master` catalog, `Settings` table (both two- and three-column layouts), and optional `.metadata` sidecar into `SourceMeta` attributes, and charges explicit pending losses (`shapr3d/body.decode-pending`, `shapr3d/history.decode-pending`, `shapr3d/sketch.decode-pending`).
+- **Container and workspace metadata (Partial):** Detects `.shapr` archives via the `workspace` SQLite 3 signature, lists container members, parses the SQLite 3 header, `sqlite_master` catalog, `Settings` table (both two- and three-column layouts), and optional `.metadata` sidecar into `SourceMeta` attributes, and charges explicit pending losses (`shapr3d/body.decode-pending`, `shapr3d/sketch.decode-pending`).
+- **Modeling history (Partial):** Reads `HistoryTreeNodes` in JSON and MessagePack encodings in DFS display order, applies `Settings.HistorySuppressedNodes`, decodes variables and expression ASTs as design parameters, lowers `MaterializeSketchPlane`, `Extrude` (including start offset, symmetric per-side span, and to-face target), `MaterializeImportedBodies`, `Delete`, and `Transform`, attributes outputs from cached call records, and retains other operations as `Native` features with typed parameters and explicit loss codes.
 - **Write:** None.
 
 See [`formats/shapr3d.md`](formats/shapr3d.md) and [`formats/shapr3d-open-items.md`](formats/shapr3d-open-items.md).
