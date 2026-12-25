@@ -18,6 +18,7 @@ use cadmpeg_ir::design::units::Quantity;
 use cadmpeg_ir::document::Model;
 use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::products::Occurrence;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::units::FinitePoint3;
 
@@ -33,6 +34,7 @@ use crate::records::feature::geometric_relationship::{
 };
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope, DesignScopePayload};
 use crate::records::xref::XrefReference;
+use crate::tree::InstanceTree;
 
 /// A validated scalar parameter owned by a `GeometricRelationship` feature.
 #[derive(Clone)]
@@ -146,48 +148,29 @@ fn collect_occurrence_paths(
             occ_records.insert(r.id.as_str(), (stream, r.record_index));
         }
     }
-    let parents = crate::tree::parent_ids(&model.product_definitions, &model.occurrences);
-    let occ_index: HashMap<&str, usize> = model
-        .occurrences
-        .iter()
-        .enumerate()
-        .map(|(i, o)| (o.id.as_str(), i))
-        .collect();
+    let tree = InstanceTree::new(
+        &model.product_definitions,
+        &model.occurrences,
+        &BTreeMap::new(),
+    );
+    let record = |occurrence: &Occurrence| {
+        occ_records
+            .get(occurrence.native_ref.as_ref()?.as_str())
+            .copied()
+    };
     let mut paths: HashMap<(String, Vec<u32>), Option<OccurrenceId>> = HashMap::new();
-    for o in &model.occurrences {
-        let Some(ref_id) = o.native_ref.as_ref().map(cadmpeg_ir::ids::Identity::as_str) else {
+    for (position, o) in model.occurrences.iter().enumerate() {
+        let Some((stream, target)) = record(o) else {
             continue;
         };
-        let Some(&(stream, target)) = occ_records.get(ref_id) else {
-            continue;
-        };
+        // An owner of another stream holds the member that this path is in.
+        let owners = tree.owner_records(&model.occurrences, position, None, |owner| {
+            record(owner)
+                .filter(|(owner_stream, _)| *owner_stream == stream)
+                .map(|(_, index)| index)
+        });
         let mut chain = vec![target];
-        let mut at = parents.get(&o.id);
-        let mut steps = 0;
-        while let Some(parent_id) = at {
-            steps += 1;
-            if steps > model.occurrences.len() {
-                break;
-            }
-            let Some(&parent_idx) = occ_index.get(parent_id.as_str()) else {
-                break;
-            };
-            let Some(parent_ref) = model.occurrences[parent_idx]
-                .native_ref
-                .as_ref()
-                .map(cadmpeg_ir::ids::Identity::as_str)
-            else {
-                break;
-            };
-            let Some(&(parent_stream, parent_rec)) = occ_records.get(parent_ref) else {
-                break;
-            };
-            if parent_stream != stream {
-                break;
-            }
-            chain.push(parent_rec);
-            at = parents.get(parent_id);
-        }
+        chain.extend(owners.records);
         chain.reverse();
         paths
             .entry((stream.to_owned(), chain))

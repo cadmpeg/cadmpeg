@@ -467,6 +467,22 @@ impl ExactProfiles {
         span: &std::ops::Range<usize>,
     ) -> Option<Vec<&crate::carchive::reader::WalkedEntity>> {
         use crate::carchive::reader::WalkedEntity;
+        let edges = self.entities_in(lane, span)?;
+        let edge = |entity: &&WalkedEntity| match entity {
+            WalkedEntity::Edge(_) | WalkedEntity::Beside(_) => true,
+            WalkedEntity::Identity(hop) => hop.names_edge(),
+            _ => false,
+        };
+        edges.iter().all(edge).then_some(edges)
+    }
+
+    /// What the components in `span` of the lane `lane` name. `None` where the
+    /// walk did not read one of them, or stopped before the end of the span.
+    pub(crate) fn entities_in(
+        &self,
+        lane: &str,
+        span: &std::ops::Range<usize>,
+    ) -> Option<Vec<&crate::carchive::reader::WalkedEntity>> {
         if self.stopped_in(lane, span) {
             return None;
         }
@@ -475,13 +491,6 @@ impl ExactProfiles {
         let held = entities[first..].iter();
         held.take_while(|(end, _)| *end <= span.end)
             .map(|(_, entity)| entity.as_ref())
-            .map(|entity| {
-                entity.filter(|entity| match entity {
-                    WalkedEntity::Edge(_) | WalkedEntity::Beside(_) => true,
-                    WalkedEntity::Identity(hop) => hop.names_edge(),
-                    _ => false,
-                })
-            })
             .collect()
     }
 

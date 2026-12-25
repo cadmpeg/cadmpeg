@@ -10,6 +10,7 @@ use std::fmt::Display;
 use crate::history_records::{AsmBulletinBoard, AsmDeltaState, AsmEntityChange, AsmHistory};
 use crate::records::{
     act::{ActComponentLink, ActEntity},
+    entity_header::SegmentType,
     identity::RecordedValue,
     references::{DesignMaterialAssignment, LostEdgeReference},
     sketch_geometry::SketchCurveGeometry,
@@ -19,13 +20,13 @@ use cadmpeg_ir::codec::write::record_edits::{edited_records, EditedRecords, Unwr
 use cadmpeg_ir::document::{CadIr, Topology};
 use cadmpeg_ir::geometry::blends::BlendRadiusLaw;
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface};
-use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs};
+use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveMetadata, PcurveNurbs};
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::{
     Curve, ProceduralCurve, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface,
 };
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::topology::{Body, Coedge, Color, Edge, Face, Sense};
+use cadmpeg_ir::topology::{Body, Coedge, Color, Edge, Face, Point, Sense};
 use cadmpeg_ir::transform::Transform;
 
 use super::records::native_stream;
@@ -35,17 +36,6 @@ use crate::writer::generate::native_geometry::native_support_pcurve;
 use crate::writer::generate::pcurve_supports::PcurveSupports;
 use crate::writer::primitives::normalized_face_sense_to_native;
 use cadmpeg_asm::nurbs::reader::LEN_TO_MM;
-
-/// The base-type GUID text and its location, when the entry stores the field.
-fn located_base_guid(guid: &crate::records::entity_header::BaseTypeGuid) -> Option<(&str, u64)> {
-    match guid {
-        crate::records::entity_header::BaseTypeGuid::Absent => None,
-        crate::records::entity_header::BaseTypeGuid::EmptyRoot { offset } => Some(("", *offset)),
-        crate::records::entity_header::BaseTypeGuid::Guid { value, offset } => {
-            Some((value.as_str(), *offset))
-        }
-    }
-}
 
 /// Puts the value of `before` back at the location that `rest` states, where
 /// both sides store the field.
@@ -102,7 +92,7 @@ fn paired_by_id<'a, T, K: Ord, V>(
 /// record. `restore` puts the baseline's value back into each field that the
 /// patch writes; an edit of another field is refused with
 /// `changed_elsewhere`.
-fn edited<'a, T: Clone + PartialEq, K: Ord + Display>(
+pub(super) fn edited<'a, T: Clone + PartialEq, K: Ord + Display>(
     [baseline, target]: [&'a [T]; 2],
     key: impl Fn(&'a T) -> K,
     changed_ids: &str,
@@ -1244,51 +1234,25 @@ pub(super) struct DesignTypeEdit {
 pub(super) fn validate_design_type_edits(
     native: PatchNatives<'_>,
 ) -> Result<BTreeMap<String, Vec<DesignTypeEdit>>, CodecError> {
-    let [baseline, target] = native.rows(|native| &native.design_types);
     let mut edits: BTreeMap<String, Vec<DesignTypeEdit>> = BTreeMap::new();
-    for (id, before, after) in paired_by_id(
-        baseline,
-        target,
-        |design_type| (design_type.id().as_str(), design_type),
+    for (id, before, after) in edited(
+        native.rows(|native| &native.design_types),
+        SegmentType::id,
         "F3D design-type regeneration requires the unchanged type-id set",
+        "F3D design-type edit changes fields outside its fixed type payload",
+        |rest, before| {
+            rest.restore_values(before);
+            Ok(())
+        },
     )? {
-        if before.type_guid_offset != after.type_guid_offset
-            || before.version_offset != after.version_offset
-            || before.module != after.module
-            || before.base_type_guid.offset() != after.base_type_guid.offset()
-        {
-            return Err(CodecError::NotImplemented(format!(
-                "F3D design-type edit changes fields outside its fixed type payload: {id}"
-            )));
-        }
-        let (before_entities, after_entities): (
-            &[crate::records::identity::Located<u64>],
-            &[crate::records::identity::Located<u64>],
-        ) = match (
+        let (Some(before_entities), Some(after_entities)) = (
             before.entities.located_rows(),
             after.entities.located_rows(),
-        ) {
-            (Some(before), Some(after)) => (before, after),
-            _ => {
-                return Err(CodecError::NotImplemented(format!(
-                    "F3D design type {id} must retain its entity-id cardinality"
-                )))
-            }
+        ) else {
+            return Err(CodecError::NotImplemented(format!(
+                "F3D design type {id} stores no entity-id locations"
+            )));
         };
-        if after_entities.len() != before_entities.len() {
-            return Err(CodecError::NotImplemented(format!(
-                "F3D design type {id} must retain its entity-id cardinality"
-            )));
-        }
-        if before_entities
-            .iter()
-            .map(|row| row.offset)
-            .ne(after_entities.iter().map(|row| row.offset))
-        {
-            return Err(CodecError::NotImplemented(format!(
-                "F3D design-type edit changes fields outside its fixed type payload: {id}"
-            )));
-        }
         let mut integers = after_entities
             .iter()
             .zip(before_entities)
@@ -1307,15 +1271,15 @@ pub(super) fn validate_design_type_edits(
             ));
         }
         if after.base_type_guid != before.base_type_guid {
-            let (before_base, _) = located_base_guid(&before.base_type_guid).ok_or_else(|| {
-                CodecError::NotImplemented(format!("cannot add F3D base type GUID: {id}"))
-            })?;
-            let (after_base, after_offset) =
-                located_base_guid(&after.base_type_guid).ok_or_else(|| {
-                    CodecError::NotImplemented(format!("cannot remove F3D base type GUID: {id}"))
-                })?;
+            let [before_base, after_base] = [before, after]
+                .map(|row| row.base_type_guid.value().map_or("", |guid| guid.as_str()));
             validate_fixed_design_string(id, before_base, after_base)?;
-            strings.push((after_offset, after_base.as_bytes().to_vec()));
+            strings.extend(
+                after
+                    .base_type_guid
+                    .offset()
+                    .map(|offset| (offset, after_base.as_bytes().to_vec())),
+            );
         }
         if integers.is_empty() && strings.is_empty() {
             continue;
@@ -2345,21 +2309,43 @@ pub(super) fn validate_coedge_sense_edits(
     Ok(edits)
 }
 
-pub(super) fn validate_curve_edits(
-    baseline: &[Curve],
-    target: &[Curve],
-) -> Result<std::collections::BTreeSet<String>, CodecError> {
-    let mut edited = std::collections::BTreeSet::new();
-    for (id, before, after) in paired_by_id(
-        baseline,
-        target,
-        |curve| (curve.id.as_str(), curve.geometry.solved()),
+/// The points that the edit moved.
+pub(super) fn edited_points<'a>(
+    baseline: &'a [Point],
+    target: &'a [Point],
+) -> Result<EditedRecords<'a, &'a str, Point>, CodecError> {
+    edited(
+        [baseline, target],
+        |point| point.id.as_str(),
+        "F3D point regeneration requires the unchanged point-id set",
+        "F3D point edit changes fields other than its position",
+        |rest, before| {
+            rest.set_position(before.position());
+            Ok(())
+        },
+    )
+}
+
+/// The curves whose solved geometry the edit changed.
+pub(super) fn validate_curve_edits<'a>(
+    baseline: &'a [Curve],
+    target: &'a [Curve],
+) -> Result<EditedRecords<'a, &'a str, Curve>, CodecError> {
+    let edits = edited(
+        [baseline, target],
+        |curve| curve.id.as_str(),
         "F3D curve regeneration requires the unchanged curve-id set",
-    )? {
-        if before == after {
-            continue;
-        }
-        edited.insert(id.to_owned());
+        "F3D curve edit changes fields other than its solved geometry",
+        |rest, before| {
+            if rest.geometry.procedural_construction() == before.geometry.procedural_construction()
+            {
+                rest.geometry.clone_from(&before.geometry);
+            }
+            Ok(())
+        },
+    )?;
+    for (id, before, after) in &edits {
+        let [before, after] = [before, after].map(|curve| curve.geometry.solved());
         // A curve-kind change is refused here, once, so the arms below decide
         // the edit on their own bodies and carry no policy in their order.
         if before.map(std::mem::discriminant) != after.map(std::mem::discriminant) {
@@ -2404,18 +2390,54 @@ pub(super) fn validate_curve_edits(
             }
         }
     }
-    Ok(edited)
+    Ok(edits)
+}
+
+/// Puts back the metadata that the patch writes, where both records store it.
+fn restore_pcurve_metadata(rest: &mut PcurveMetadata, before: &PcurveMetadata) {
+    fn restore<T: Copy>(rest: &mut Option<T>, before: Option<T>) {
+        if rest.is_some() && before.is_some() {
+            *rest = before;
+        }
+    }
+    match (rest, before) {
+        (PcurveMetadata::AsmInline { form: rest }, PcurveMetadata::AsmInline { form: before }) => {
+            rest.clone_from(before);
+        }
+        (PcurveMetadata::General { form: rest }, PcurveMetadata::General { form: before }) => {
+            restore(&mut rest.wrapper_reversed, before.wrapper_reversed);
+            restore(&mut rest.uv_offset, before.uv_offset);
+            let mut tolerance = rest.fit_tolerance();
+            restore(&mut tolerance, before.fit_tolerance());
+            rest.set_fit_tolerance(tolerance);
+        }
+        _ => {}
+    }
 }
 
 pub(super) fn validate_pcurve_edits(
     baseline_geometry: &Topology,
     target_geometry: &Topology,
 ) -> Result<BTreeMap<String, PcurveEdit>, CodecError> {
+    const CHANGED_IDS: &str = "F3D pcurve regeneration requires the unchanged pcurve-id set";
+    edited(
+        [&baseline_geometry.pcurves, &target_geometry.pcurves],
+        |pcurve| pcurve.id.as_str(),
+        CHANGED_IDS,
+        "F3D pcurve edit changes fixed cache structure",
+        |rest, before| {
+            rest.geometry.clone_from(&before.geometry);
+            restore_pcurve_metadata(&mut rest.metadata, &before.metadata);
+            Ok(())
+        },
+    )?;
+    // An edit of the support surface moves the native curve of a pcurve that
+    // is itself unchanged.
     let pairs = paired_by_id(
         &baseline_geometry.pcurves,
         &target_geometry.pcurves,
         |pcurve| (pcurve.id.as_str(), pcurve),
-        "F3D pcurve regeneration requires the unchanged pcurve-id set",
+        CHANGED_IDS,
     )?;
     let baseline_supports = PcurveSupports::new(baseline_geometry);
     let target_supports = PcurveSupports::new(target_geometry);
@@ -2439,13 +2461,7 @@ pub(super) fn validate_pcurve_edits(
                 "F3D regeneration does not support this pcurve edit: {id}"
             )));
         };
-        let contract_valid = before.wrapper_reversed().is_some()
-            == after.wrapper_reversed().is_some()
-            && before.native_tail_flags().is_some() == after.native_tail_flags().is_some()
-            && before.uv_offset().is_some() == after.uv_offset().is_some()
-            && before.parameter_range() == after.parameter_range()
-            && before.fit_tolerance().is_some() == after.fit_tolerance().is_some();
-        if !id.starts_with("f3d:brep:entity#") || !contract_valid {
+        if !id.starts_with("f3d:brep:entity#") {
             return Err(CodecError::NotImplemented(format!(
                 "F3D pcurve edit changes fixed cache structure: {id}"
             )));
@@ -2457,7 +2473,7 @@ pub(super) fn validate_pcurve_edits(
             .flatten();
         let support = target_supports.surface(&after.id)?.as_str().to_owned();
         let edit = match &before.metadata {
-            cadmpeg_ir::geometry::pcurve::PcurveMetadata::General { form: metadata }
+            PcurveMetadata::General { form: metadata }
                 if metadata.wrapper_reversed.is_none() && metadata.fit_tolerance().is_none() =>
             {
                 PcurveEdit::Ref {
@@ -2470,46 +2486,53 @@ pub(super) fn validate_pcurve_edits(
                         .map_or([0.0, 0.0], cadmpeg_ir::units::FiniteVector::get),
                 }
             }
-            cadmpeg_ir::geometry::pcurve::PcurveMetadata::AsmInline { .. }
-            | cadmpeg_ir::geometry::pcurve::PcurveMetadata::General { .. } => PcurveEdit::Inline {
-                support,
-                native_geometry: after_native,
-                periodic,
-                wrapper_reversed: (before.wrapper_reversed() != after.wrapper_reversed())
-                    .then_some(after.wrapper_reversed())
-                    .flatten(),
-                native_tail_flags: (before.native_tail_flags() != after.native_tail_flags())
-                    .then_some(after.native_tail_flags())
-                    .flatten(),
-                uv_offset: uv_offset.map(cadmpeg_ir::units::FiniteVector::get),
-                stored_uv_offset: after
-                    .uv_offset()
-                    .map_or([0.0, 0.0], cadmpeg_ir::units::FiniteVector::get),
-                fit_tolerance: (before.fit_tolerance() != after.fit_tolerance())
-                    .then_some(after.fit_tolerance())
-                    .flatten()
-                    .map(cadmpeg_ir::geometry::legacy_cache::FitTolerance::get),
-            },
+            PcurveMetadata::AsmInline { .. } | PcurveMetadata::General { .. } => {
+                PcurveEdit::Inline {
+                    support,
+                    native_geometry: after_native,
+                    periodic,
+                    wrapper_reversed: (before.wrapper_reversed() != after.wrapper_reversed())
+                        .then_some(after.wrapper_reversed())
+                        .flatten(),
+                    native_tail_flags: (before.native_tail_flags() != after.native_tail_flags())
+                        .then_some(after.native_tail_flags())
+                        .flatten(),
+                    uv_offset: uv_offset.map(cadmpeg_ir::units::FiniteVector::get),
+                    stored_uv_offset: after
+                        .uv_offset()
+                        .map_or([0.0, 0.0], cadmpeg_ir::units::FiniteVector::get),
+                    fit_tolerance: (before.fit_tolerance() != after.fit_tolerance())
+                        .then_some(after.fit_tolerance())
+                        .flatten()
+                        .map(cadmpeg_ir::geometry::legacy_cache::FitTolerance::get),
+                }
+            }
         };
         edits.insert(id.to_owned(), edit);
     }
     Ok(edits)
 }
 
-pub(super) fn validate_surface_edits(
-    baseline: &[Surface],
-    target: &[Surface],
-) -> Result<std::collections::BTreeSet<String>, CodecError> {
-    let mut edited = std::collections::BTreeSet::new();
-    for (id, before, after) in paired_by_id(
-        baseline,
-        target,
-        |surface| (surface.id.as_str(), surface.geometry.solved()),
+/// The surfaces whose solved geometry the edit changed.
+pub(super) fn validate_surface_edits<'a>(
+    baseline: &'a [Surface],
+    target: &'a [Surface],
+) -> Result<EditedRecords<'a, &'a str, Surface>, CodecError> {
+    let edits = edited(
+        [baseline, target],
+        |surface| surface.id.as_str(),
         "F3D surface regeneration requires the unchanged surface-id set",
-    )? {
-        if before == after {
-            continue;
-        }
+        "F3D surface edit changes fields other than its solved geometry",
+        |rest, before| {
+            if rest.geometry.procedural_construction() == before.geometry.procedural_construction()
+            {
+                rest.geometry.clone_from(&before.geometry);
+            }
+            Ok(())
+        },
+    )?;
+    for (id, before, after) in &edits {
+        let [before, after] = [before, after].map(|surface| surface.geometry.solved());
         // A surface-kind change is refused here, once, so the arms below decide
         // the edit on their own bodies and carry no policy in their order.
         if before.map(std::mem::discriminant) != after.map(std::mem::discriminant) {
@@ -2573,9 +2596,8 @@ pub(super) fn validate_surface_edits(
                 )));
             }
         }
-        edited.insert(id.to_owned());
     }
-    Ok(edited)
+    Ok(edits)
 }
 
 pub(super) fn validate_procedural_surface_edits(
@@ -3157,6 +3179,59 @@ mod tests {
     }
 
     #[test]
+    fn an_edit_outside_the_geometry_of_a_carrier_is_refused() {
+        let source = || {
+            Some(cadmpeg_ir::SourceObjectAssociation {
+                format: cadmpeg_ir::codec_id!("f3d"),
+                geometry_role: None,
+                object_id: cadmpeg_core::text::NonBlankString::new("edited").expect("nonblank"),
+                instance_path: Vec::new(),
+            })
+        };
+        let line = curve(
+            "f3d:brep:entity#7",
+            SolvedCurveGeometry::Line(
+                LineCurve::try_new(Point3::new(0.0, 0.0, 0.0), Vector3::new(1.0, 0.0, 0.0))
+                    .expect("finite origin and nonzero direction"),
+            ),
+        );
+        let mut ranged = line.clone();
+        ranged[0].parameter_range =
+            cadmpeg_ir::topology::IncreasingParameterInterval::new([0.0, 1.0]);
+        assert!(ranged[0].parameter_range.is_some());
+        let refused = "changes fields other than its solved geometry: f3d:brep:entity#7";
+        assert_refused(
+            validate_curve_edits(&line, &ranged),
+            "the record stores no range",
+            refused,
+        );
+
+        let cone = cone_surface(2.0, std::f64::consts::FRAC_PI_4);
+        let mut owned = cone.clone();
+        owned[0].source_object = source();
+        assert_refused(
+            validate_surface_edits(&cone, &owned),
+            "the patch writes no source object",
+            "changes fields other than its solved geometry: f3d:brep:entity#9",
+        );
+
+        let point = |source_object| {
+            let id = cadmpeg_ir::ids::PointId::mint("f3d:brep:entity#8").expect("identity grammar");
+            vec![cadmpeg_ir::topology::Point::new(
+                id,
+                cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
+                    .expect("finite position"),
+                source_object,
+            )]
+        };
+        assert_refused(
+            super::edited_points(&point(None), &point(source())),
+            "the patch writes no source object",
+            "changes fields other than its position: f3d:brep:entity#8",
+        );
+    }
+
+    #[test]
     fn a_nurbs_curve_edit_on_a_carrier_the_patcher_does_not_address_is_not_implemented() {
         let id = "f3d:brep:procedural_surface#7:profile";
         assert_refused(
@@ -3191,10 +3266,7 @@ mod tests {
         );
         let edited = validate_curve_edits(&baseline, &target)
             .expect("a negative baseline weight refuses no pole edit");
-        assert_eq!(
-            edited,
-            std::collections::BTreeSet::from(["f3d:brep:entity#7".to_owned()])
-        );
+        assert_eq!(edited, [("f3d:brep:entity#7", &baseline[0], &target[0])]);
     }
 
     #[test]
@@ -3223,15 +3295,11 @@ mod tests {
 
     #[test]
     fn a_radius_edit_on_a_cone_carrier_with_a_right_baseline_half_angle_is_admitted() {
-        let edited = validate_surface_edits(
-            &cone_surface(2.0, std::f64::consts::FRAC_PI_2),
-            &cone_surface(3.0, std::f64::consts::FRAC_PI_2),
-        )
-        .expect("a right baseline half angle refuses no radius edit");
-        assert_eq!(
-            edited,
-            std::collections::BTreeSet::from(["f3d:brep:entity#9".to_owned()])
-        );
+        let baseline = cone_surface(2.0, std::f64::consts::FRAC_PI_2);
+        let target = cone_surface(3.0, std::f64::consts::FRAC_PI_2);
+        let edited = validate_surface_edits(&baseline, &target)
+            .expect("a right baseline half angle refuses no radius edit");
+        assert_eq!(edited, [("f3d:brep:entity#9", &baseline[0], &target[0])]);
     }
 
     #[test]
@@ -3295,10 +3363,7 @@ mod tests {
         );
         let edited = validate_surface_edits(&baseline, &target)
             .expect("a negative baseline weight refuses no pole edit");
-        assert_eq!(
-            edited,
-            std::collections::BTreeSet::from(["f3d:brep:entity#9".to_owned()])
-        );
+        assert_eq!(edited, [("f3d:brep:entity#9", &baseline[0], &target[0])]);
     }
 
     fn assignment(physical_token: bool) -> DesignMaterialAssignment {

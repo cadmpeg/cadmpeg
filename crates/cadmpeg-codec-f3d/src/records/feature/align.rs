@@ -56,7 +56,3 @@ pub(crate) struct DesignAlignConstruction {
     pub(crate) matrix_scalars: Located<[FiniteReal; 16]>,
     pub(crate) scalar: Located<FiniteReal>,
 }
-
-rewrite_native_record!(DesignAlignConstruction, []; {record_index, byte_offset, paired_byte_offset, class_tag, paired_class_tag, marked_words, codes, matrix_scalars, scalar});
-rewrite_native_scalar!(DesignAlignForm);
-rewrite_native_record!(DesignAlignEnvelope, []; {form, first_reference, source_code, second_reference, construction, motion});

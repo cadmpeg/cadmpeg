@@ -1222,11 +1222,16 @@ impl<'a> Reduction<'a> {
         if geometry.edges.iter().all(|edge| edge.ends.is_some()) {
             return Ok(());
         }
-        let tolerance = self.ir.tolerances.linear.get();
+        let linear = self.ir.tolerances.linear;
         let curves = geometry
             .curves
             .iter()
             .map(|curve| (curve.id.as_str(), curve))
+            .collect::<HashMap<_, _>>();
+        let fits = geometry
+            .procedural_curves
+            .iter()
+            .filter_map(|row| Some((row.id.as_str(), row.cache_fit_tolerance()?.get())))
             .collect::<HashMap<_, _>>();
         let mut starts = Vec::new();
         let mut omitted = Vec::new();
@@ -1234,8 +1239,20 @@ impl<'a> Reduction<'a> {
             if edge.ends.is_some() {
                 continue;
             }
+            let fit = edge
+                .curve()
+                .and_then(|curve| curves.get(curve.as_str()))
+                .and_then(|curve| curve.geometry.procedural_construction())
+                .and_then(|construction| fits.get(construction.as_str()));
+            let allowance = binding_allowance(
+                linear,
+                &[
+                    edge.tolerance.map(cadmpeg_ir::scalar::PositiveLength::get),
+                    fit.copied(),
+                ],
+            );
             let start =
-                closed_curve_start(edge, &curves, tolerance, self.ctx)?.and_then(|position| {
+                closed_curve_start(edge, &curves, allowance, self.ctx)?.and_then(|position| {
                     let point = PointId::mint(format!("{}/start-point", edge.id))
                         .map_err(|error| error.to_string())?;
                     let vertex = VertexId::mint(format!("{}/start-vertex", edge.id))
@@ -2198,12 +2215,12 @@ impl<'a> Reduction<'a> {
 }
 
 /// The start of `edge`'s curve, where the curve closes over the edge's range
-/// (or its closed traversal) within `tolerance`, or why it has none. A
+/// (or its closed traversal) within `allowance`, or why it has none. A
 /// resource refusal of the evaluation is the outer error.
 fn closed_curve_start(
     edge: &cadmpeg_ir::topology::Edge,
     curves: &HashMap<&str, &cadmpeg_ir::geometry::Curve>,
-    tolerance: f64,
+    allowance: f64,
     ctx: &DecodeContext<'_>,
 ) -> Result<Result<FinitePoint3, String>, CodecError> {
     let Some(curve) = edge.curve() else {
@@ -2227,7 +2244,7 @@ fn closed_curve_start(
             "its curve {curve} does not evaluate at its ends"
         )));
     };
-    if gap > tolerance {
+    if gap > allowance {
         return Ok(Err(format!(
             "its curve {curve} does not close over the edge"
         )));
