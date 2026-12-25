@@ -5,9 +5,15 @@ use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
 
 use super::{DefiningRole, PlanarCurve};
 use crate::design::stated_relation::CurvePoint;
-use crate::eval::{finite_or_refusal, nurbs_pcurve_parameter_domain, nurbs_pcurve_uv};
+use crate::eval::{
+    finite_or_refusal, nurbs_pcurve_contains_point, nurbs_pcurve_parameter_domain, nurbs_pcurve_uv,
+};
+use crate::geometry::pcurve::evaluator::PcurveEvaluatorLanes;
 use crate::geometry::pcurve::PcurveNurbs;
+use crate::math::planar::ellipse;
+use crate::math::planar::segment::{angle_in_sweep, counterclockwise_sweep, point_chord_distance};
 use crate::math::{portable::Portable, Point2};
+use crate::scalar::{Angle, PositiveLength};
 use crate::units::FinitePoint2;
 
 impl PlanarCurve {
@@ -150,11 +156,66 @@ impl PlanarCurve {
         })
     }
 
+    /// Whether `point` lies within `tolerance` of the curve and of its bounds.
+    /// A curve without an end, a periodic spline, a parabola, a hyperbola and
+    /// a spatial curve have no answer here and give `false`.
+    #[must_use]
+    pub fn passes_through(&self, point: Point2, tolerance: f64) -> bool {
+        let gap = |other: Point2| (point.u - other.u).portable_hypot(point.v - other.v);
+        let in_range = |parameter: f64, [start, end]: [f64; 2], speed: f64| {
+            let end = start + counterclockwise_sweep(start, end);
+            angle_in_sweep(parameter, start, end, tolerance / speed)
+        };
+        match self {
+            Self::Point(position) => gap(position.get()) <= tolerance,
+            Self::Line { start, end } => {
+                point_chord_distance(point, (start.get(), end.get())) <= tolerance
+            }
+            Self::Circle { center, radius } => {
+                (gap(center.get()) - radius.get()).abs() <= tolerance
+            }
+            Self::Arc {
+                center,
+                radius,
+                start,
+                end,
+            } => {
+                (gap(center.get()) - radius.get()).abs() <= tolerance
+                    && in_range(
+                        (point.v - center.v).portable_atan2(point.u - center.u),
+                        [start.get(), end.get()],
+                        radius.get(),
+                    )
+            }
+            Self::Ellipse {
+                center,
+                major,
+                radii,
+                range,
+            } => {
+                let radii = radii.map(PositiveLength::get);
+                ellipse::parameter(point, center.get(), major.get(), radii, tolerance).is_some_and(
+                    |parameter| {
+                        range.is_none_or(|range| {
+                            let speed = ellipse::speed(radii, parameter);
+                            in_range(parameter, range.map(Angle::get), speed)
+                        })
+                    },
+                )
+            }
+            Self::Nurbs(spline) => spline.passes_through(point, tolerance),
+            Self::InfiniteLine { .. }
+            | Self::Parabola { .. }
+            | Self::Hyperbola { .. }
+            | Self::Spatial(_) => false,
+        }
+    }
+
     /// The end `index` of [`Self::ends`].
     fn end(&self, index: usize) -> Option<FinitePoint2> {
         let parameter = match self {
             Self::Line { start, end } => return Some([*start, *end][index]),
-            Self::Nurbs(spline) => return end_pole(spline, index),
+            Self::Nurbs(spline) => return spline.end_pole(index),
             Self::Arc { start, end, .. } => [start, end][index].get(),
             Self::Ellipse { range, .. } => (*range)?[index].get(),
             Self::Parabola { range, .. } | Self::Hyperbola { range, .. } => (*range)?[index].get(),
@@ -164,23 +225,23 @@ impl PlanarCurve {
     }
 }
 
-/// The first or the last pole of `spline`, where the spline is open and ends
-/// there: the knots at that end have the full multiplicity and no more.
-fn end_pole(spline: &PcurveNurbs, index: usize) -> Option<FinitePoint2> {
-    let knots = spline.knots().as_slice();
-    let poles = spline.pole_rows();
-    let (pole, outermost, domain, inner) = if index == 0 {
-        let degree = usize::try_from(spline.degree()).ok()?;
-        (0, knots.first(), degree, degree.checked_add(1)?)
-    } else {
-        let last = poles.count().checked_sub(1)?;
-        (last, knots.last(), poles.count(), last)
-    };
-    let clamped = outermost == knots.get(domain) && outermost != knots.get(inner);
-    if spline.periodic() || !clamped {
-        return None;
+impl PcurveNurbs {
+    /// [`PlanarCurve::passes_through`] for a spline.
+    #[must_use]
+    pub fn passes_through(&self, point: Point2, tolerance: f64) -> bool {
+        if self.periodic() {
+            return false;
+        }
+        let lanes = PcurveEvaluatorLanes::new(self.pole_rows());
+        nurbs_pcurve_contains_point(
+            self.degree(),
+            self.knots(),
+            lanes.points(),
+            lanes.weights(),
+            point,
+            tolerance,
+        ) == Some(true)
     }
-    poles.point_at(pole)
 }
 
 /// The point of `spline` at an end of its knot domain.

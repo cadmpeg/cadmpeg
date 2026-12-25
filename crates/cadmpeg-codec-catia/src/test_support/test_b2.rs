@@ -661,6 +661,11 @@ pub(crate) fn b2_torus_stream() -> Vec<u8> {
 }
 
 pub(crate) fn b2_sphere_stream() -> Vec<u8> {
+    b2_sphere_stream_with_chart_radius(5.0)
+}
+
+/// The sphere of radius 5 whose angles are stored times `chart_radius`.
+pub(crate) fn b2_sphere_stream_with_chart_radius(chart_radius: f64) -> Vec<u8> {
     let mut record = vec![0xb2, 0x03, 0x2a, 152, 0x05];
     let mut values = [0.0f64; 19];
     values[0..3].copy_from_slice(&[1.0, 2.0, 3.0]);
@@ -669,8 +674,8 @@ pub(crate) fn b2_sphere_stream() -> Vec<u8> {
     values[9..12].copy_from_slice(&[0.0, 0.0, 5.0]);
     values[12] = 5.0;
     values[13..17].copy_from_slice(&[-2.0, 4.0, -1.0, std::f64::consts::FRAC_PI_2]);
-    values[17] = values[12];
-    values[18] = values[12] * ((values[13] + values[14]) * 0.5 - std::f64::consts::PI);
+    values[17] = chart_radius;
+    values[18] = chart_radius * ((values[13] + values[14]) * 0.5 - std::f64::consts::PI);
     for value in values {
         record.extend_from_slice(&le_f64(value));
     }
