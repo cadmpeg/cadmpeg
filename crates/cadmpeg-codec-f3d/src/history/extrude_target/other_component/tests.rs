@@ -719,6 +719,7 @@ fn a_group_that_selects_in_another_occurrence_takes_no_target_of_the_own_one() {
         let (targets, losses) = crate::history::extrude_target::bind(
             &[extrusion(&scope, profile, travel)],
             &[sketch],
+            &HashMap::new(),
             &mut crate::history::extrude_target::Inputs {
                 groups: &groups,
                 places: &places,

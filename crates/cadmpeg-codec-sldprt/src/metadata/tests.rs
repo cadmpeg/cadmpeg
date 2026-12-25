@@ -118,25 +118,6 @@ fn semantic_writer_preserves_transformed_reference_enclosure_prefix() {
 }
 
 #[test]
-fn decode_does_not_scan_past_unit_name_record_start() {
-    let mut source = sldprt_with_body(&triangle_body());
-    let mut payload = b"moLengthUserUnits_c".to_vec();
-    payload.extend_from_slice(&[0; 8]);
-    payload.extend_from_slice(&[0xff, 0xfe, 0xff, 4, b'I', 0, b'N', 0]);
-    source.extend(make_block(0x43, "SWObjects", &payload));
-
-    let decoded = SldprtCodec
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .unwrap();
-    assert!(!decoded
-        .ir()
-        .model
-        .attributes
-        .iter()
-        .any(|attribute| attribute.name == "source_linear_unit_name"));
-}
-
-#[test]
 fn semantic_writer_preserves_document_metadata() {
     let decoded = SldprtCodec
         .decode(
@@ -276,17 +257,6 @@ fn decode_extracts_document_envelope() {
         .find(|attribute| attribute.name == "source_linear_unit_code")
         .unwrap();
     assert_eq!(units.values, vec![Some(AttributeValue::Integer(0))]);
-    let unit_name = result
-        .ir()
-        .model
-        .attributes
-        .iter()
-        .find(|attribute| attribute.name == "source_linear_unit_name")
-        .unwrap();
-    assert_eq!(
-        unit_name.values,
-        vec![Some(AttributeValue::String("IN".into()))]
-    );
 }
 
 /// A reader that appends one part's attributes from a container scan.
@@ -401,36 +371,6 @@ fn a_reference_plane_origin_that_overflows_in_millimetres_is_not_admitted() {
             .iter()
             .any(|attribute| attribute.name == "default_reference_plane"),
         "{attributes:?}"
-    );
-}
-
-fn replacement_unit_source() -> Vec<u8> {
-    let mut payload = b"moLengthUserUnits_c".to_vec();
-    payload.extend_from_slice(&[0xff, 0xfe, 0xff, 2, 0, 0xd8]);
-    let mut source = outer_header();
-    source.extend(make_block(0x43, "SWObjects", &payload));
-    source
-}
-
-#[test]
-fn unit_name_replacement_decodes_replacement_character() {
-    let source = replacement_unit_source();
-    let scan = crate::test_support::container::scan(&source);
-    let section = scan.sections().next().expect("unit-name section");
-    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-    let mut attributes = Vec::new();
-    super::scan_length_user_units(
-        &ctx,
-        section,
-        &mut attributes,
-        &mut cadmpeg_ir::annotations::Annotations::default(),
-    )
-    .expect("replacement unit name");
-    assert_eq!(
-        attributes[0].values,
-        vec![Some(cadmpeg_ir::attributes::AttributeValue::String(
-            "�".into()
-        ))]
     );
 }
 

@@ -3,9 +3,7 @@
 
 use crate::history::binding_histories::BindingHistories;
 use crate::history::face_operand_history::bind_face_operand_history_candidates;
-use crate::history::face_resolution::{
-    historical_brep_source, select_legacy_extrude_face_candidate, LegacyFaceResolution,
-};
+use crate::history::face_resolution::{select_legacy_extrude_face_candidate, LegacyFaceResolution};
 use crate::records::topology::body_recipe::AsmHistoricalEntityKind;
 use crate::records::topology::extrude_selection::DesignOperandRole;
 use crate::test_support::operand_group_frame;
@@ -511,15 +509,6 @@ fn an_external_thread_face_may_exceed_the_major_radius_before_the_resize() {
         Some((1, false))
     );
     assert_eq!(resolve(Some(true), &[3.0], &[0]), None);
-}
-
-#[test]
-fn historical_brep_source_qualifies_state_local_candidates() {
-    assert_eq!(
-        historical_brep_source("f3d:asset/Breps.BlobParts/BREP.example.smbh:asm-delta-state#42"),
-        Some("example.smbh")
-    );
-    assert_eq!(historical_brep_source("f3d:unqualified:state#42"), None);
 }
 
 #[test]

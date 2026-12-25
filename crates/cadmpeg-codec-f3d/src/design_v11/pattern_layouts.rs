@@ -65,7 +65,7 @@ pub(super) fn pattern(
 }
 
 /// The seeds of a rectangular pattern, a circular pattern or a mirror: the one group of a body role,
-/// else the group of role 0x10 that follows the first reference.
+/// else the one face seed group.
 pub(super) fn seeds(source: &mut Source<'_>) -> PatternSeeds {
     let groups = source.read.groups(source.scope);
     let sole = |roles: &[DesignOperandRole]| {
@@ -78,7 +78,11 @@ pub(super) fn seeds(source: &mut Source<'_>) -> PatternSeeds {
     let group = match sole(&[DesignOperandRole::BODIES_A, DesignOperandRole::BODIES_B]) {
         (group, true) => group.filter(|_| false),
         (None, false) => match sole(&[DesignOperandRole::ROLE_0X10]) {
-            (Some(group), false) if group.scope_reference_ordinal == 1 => Some(group),
+            (Some(group), false)
+                if crate::design::is_pattern_face_seed_group(&source.scope.kind(), group) =>
+            {
+                Some(group)
+            }
             _ => None,
         },
         (group, false) => group,
@@ -675,7 +679,11 @@ fn reflection(stored: &DesignMirrorConstruction, source: &mut Source<'_>) -> Mir
                     "the plane group of the mirror names the component that holds the work plane, and its placement is not read; the plane is read in the frame of the mirror's own component",
                 );
             }
-            (source.read.datum(plane), resolved)
+            let mut pick = source.read.datum(plane);
+            if let (Some(pick), Some(_)) = (&mut pick, elsewhere) {
+                pick.context = source.read.datum_context(plane, source.component);
+            }
+            (pick, resolved)
         }
         None => {
             let record = stored
@@ -692,7 +700,12 @@ fn reflection(stored: &DesignMirrorConstruction, source: &mut Source<'_>) -> Mir
                     );
                 }
             }
-            if let Some(plane) = &resolved {
+            let named = source
+                .read
+                .origin_plane_elsewhere(source.scope, record, source.component);
+            if let Some(named) = named {
+                pick = named;
+            } else if let Some(plane) = &resolved {
                 pick.witness = Some(Witness {
                     point: Some(plane.origin),
                     direction: Some(plane.normal),
