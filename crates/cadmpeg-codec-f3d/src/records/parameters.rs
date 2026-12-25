@@ -1057,7 +1057,7 @@ impl DesignParameterOwner {
                 | (100, Some(41), None)
                 | (107, Some(44), None)
                 | (100 | 101, Some(41), Some(0..=1))
-                | (99 | 103 | 104, Some(40), Some(0..=1))
+                | (99 | 100 | 103 | 104, Some(40), Some(0..=1))
                 | (107 | 108, Some(44), Some(0..=1))
         );
         let typed = matches!(
@@ -1070,7 +1070,7 @@ impl DesignParameterOwner {
                 | (300, Some(81), None)
                 | (307, Some(84), None)
                 | (300 | 301, Some(81), Some(0..=1))
-                | (299 | 303 | 304, Some(80), Some(0..=1))
+                | (299 | 300 | 303 | 304, Some(80), Some(0..=1))
                 | (307 | 308, Some(84), Some(0..=1))
         );
         let legacy = wire.local_ordinal == 0
