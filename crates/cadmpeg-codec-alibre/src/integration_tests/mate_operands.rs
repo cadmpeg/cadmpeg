@@ -15,11 +15,7 @@ use crate::loss::AlibreLossCode;
 
 const CONE: &[u8] = include_bytes!("../../../../corpus/alibre/cone.AD_PRT");
 
-/// The lateral face of the pin `P16a`, the first operand of the concentric
-/// mate of `M02b`.
 const PIN_WALL: &str = "[{512,0,1,0,3,LF,1}]";
-/// The datum Z axes of the pin and of the plate, the operands of the
-/// concentric mate of `M02a`.
 const PIN_AXIS: &str = "3922767D-C201-427B-AD5C-9C63204D57C0";
 const PLATE_AXIS: &str = "EFC680D6-9B81-4703-AD01-2D39AC346F21";
 
@@ -34,8 +30,6 @@ pub(super) fn document(bytes: &[u8]) -> String {
     guid.expect("a document GUID")
 }
 
-/// The number of joints, and the one loss of the constraints that state none,
-/// of the assembly `bytes`.
 fn refusal(bytes: &[u8], files: &Files, what: &str) -> (usize, String) {
     let result = decode_with(bytes, files);
     assert_valid(&result, what);
@@ -60,7 +54,6 @@ fn refusal(bytes: &[u8], files: &Files, what: &str) -> (usize, String) {
 
 #[test]
 fn a_mate_on_a_cone_states_no_joint_and_names_the_cone() {
-    // The cone part stands in for the pin, under the document GUID of the pin.
     let cone = swap(CONE, &document(CONE), &document(P16A));
     let files = Files::corpus().replacing("P16a.AD_PRT", cone);
     let assembly = swap(M02B, PIN_WALL, "[{512,0,1,0,5,LF,2}]");
@@ -75,7 +68,6 @@ fn a_mate_on_a_cone_states_no_joint_and_names_the_cone() {
 fn a_mate_on_an_edge_states_no_joint_and_names_the_edge() {
     let assembly = swap(M02B, PIN_WALL, "[{513,0,0[#0][#12]}]");
     let (joints, loss) = refusal(&assembly, &Files::corpus(), "edge");
-    // The other constraint of the insert keeps its joint.
     assert_eq!(joints, 1);
     assert!(loss.starts_with("1 of 2 constraint(s)"), "{loss}");
     assert!(loss.contains("names an edge of P16a"), "{loss}");
@@ -91,7 +83,6 @@ fn a_mate_on_a_fillet_face_states_no_joint_and_names_the_fillet_face() {
 
 #[test]
 fn a_concentric_mate_on_a_datum_that_is_no_axis_names_its_kind() {
-    // The origin point and an origin plane of the pin, for its Z axis.
     for (datum, words) in [
         (
             "76DB99F7-A2D4-4FF2-9868-E33FF2AE4CFA",

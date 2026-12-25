@@ -4,7 +4,6 @@ use super::{
 };
 use crate::carchive::reader::{Reader, Res, V};
 
-/// The rule for objects of `class`.
 pub(crate) fn rule(class: &str) -> Option<RuleFn> {
     if class.starts_with("moMate") && !class.ends_with("_c")
         || matches!(
@@ -690,8 +689,6 @@ pub(crate) fn rule(class: &str) -> Option<RuleFn> {
     })
 }
 
-/// The value of `first` at the reader's position, or, where `first` refuses
-/// the bytes, the value of `second` read from the same position.
 fn either(r: &mut Reader<'_>, first: RuleFn, second: RuleFn) -> Res<V> {
     match r.attempt(first)? {
         Ok(value) => Ok(value),

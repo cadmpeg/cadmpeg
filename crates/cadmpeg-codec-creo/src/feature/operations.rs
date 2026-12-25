@@ -8,7 +8,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::schema::SchemaClass;
 use crate::psb;
 
-/// Exact procedural recipe stored in a feature-state record.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum FeatureRecipe {
     /// Additive linear section sweep named `protextrude`.
@@ -21,7 +20,6 @@ pub(crate) enum FeatureRecipe {
     CutRevolve,
 }
 
-/// Geometry family selected by a procedural feature recipe.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum FeatureRecipeKind {
     /// Linear section sweep.
@@ -30,7 +28,6 @@ pub(crate) enum FeatureRecipeKind {
     Revolve,
 }
 
-/// Boolean effect selected by a procedural feature recipe.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum FeatureRecipeEffect {
     /// Material-adding operation.
@@ -40,7 +37,6 @@ pub(crate) enum FeatureRecipeEffect {
 }
 
 impl FeatureRecipe {
-    /// Exact stored recipe name without its NUL terminator.
     pub(crate) const fn name(self) -> &'static str {
         match self {
             Self::ProtrudeExtrude => "protextrude",
@@ -50,7 +46,6 @@ impl FeatureRecipe {
         }
     }
 
-    /// Section-sweep geometry family.
     pub(crate) const fn kind(self) -> FeatureRecipeKind {
         match self {
             Self::ProtrudeExtrude | Self::CutExtrude => FeatureRecipeKind::Extrude,
@@ -58,7 +53,6 @@ impl FeatureRecipe {
         }
     }
 
-    /// Boolean effect of the section sweep.
     pub(crate) const fn effect(self) -> FeatureRecipeEffect {
         match self {
             Self::ProtrudeExtrude | Self::ProtrudeRevolve => FeatureRecipeEffect::Protrude,
@@ -74,7 +68,6 @@ const FEATURE_RECIPES: &[(&[u8], FeatureRecipe)] = &[
     (b"cutrevolve\0", FeatureRecipe::CutRevolve),
 ];
 
-/// Stored identifier keyword, preserving `id` versus `ID`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum IdKeyword {
     /// Lowercase `id`.
@@ -100,7 +93,6 @@ impl IdKeyword {
     }
 }
 
-/// Source of a feature-operation display name.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum OperationName {
     /// Stored `<Kind> id <N>` display name.
@@ -140,7 +132,6 @@ impl OperationName {
     }
 }
 
-/// Operation-family kind named by a feature-state record.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum OperationKind {
     /// Family name taken from a stored display name.
@@ -171,19 +162,12 @@ impl OperationKind {
     }
 }
 
-/// DEPDB recipe prefix pairing a schema class with a parent feature.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct DepdbPrefix {
-    /// Root feature-definition schema class.
     pub(crate) schema: SchemaClass,
-    /// Previous or parent feature identifier.
     pub(crate) parent: u32,
 }
 
-/// Resolution of a feature's procedural recipe in one stored source state.
-///
-/// A source state that competes with another may still name the recipe it
-/// stored; that candidate is source evidence, not a resolution.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum RecipeState {
     /// No recipe is stored.
@@ -198,7 +182,6 @@ pub(crate) enum RecipeState {
 }
 
 impl RecipeState {
-    /// Resolved recipe available to geometry consumers.
     #[cfg(test)]
     pub(super) fn resolved(self) -> Option<FeatureRecipe> {
         match self {
@@ -207,7 +190,6 @@ impl RecipeState {
         }
     }
 
-    /// Stored recipe candidate retained for source records.
     pub(crate) fn candidate(self) -> Option<FeatureRecipe> {
         match self {
             Self::Resolved(recipe) => Some(recipe),
@@ -216,7 +198,6 @@ impl RecipeState {
         }
     }
 
-    /// Whether competing recipes prevent resolution.
     pub(crate) fn is_conflicting(self) -> bool {
         matches!(self, Self::Conflicting { .. })
     }
@@ -228,10 +209,6 @@ impl From<Option<FeatureRecipe>> for RecipeState {
     }
 }
 
-/// Resolution of a feature's procedural recipe across its stored states.
-///
-/// The projection selects one state per feature, so competing recipes leave
-/// no candidate to carry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum RecipeResolution {
     /// No recipe is stored.
@@ -243,7 +220,6 @@ pub(crate) enum RecipeResolution {
 }
 
 impl RecipeResolution {
-    /// Resolved recipe available to geometry consumers.
     pub(crate) fn resolved(self) -> Option<FeatureRecipe> {
         match self {
             Self::Resolved(recipe) => Some(recipe),
@@ -251,7 +227,6 @@ impl RecipeResolution {
         }
     }
 
-    /// Whether competing recipes prevent resolution.
     pub(crate) fn is_conflicting(self) -> bool {
         matches!(self, Self::Conflicting)
     }
@@ -274,43 +249,31 @@ impl From<RecipeState> for RecipeResolution {
 }
 
 mod sealed {
-    /// Closed set of procedural recipe forms.
     pub(crate) trait Sealed {}
 
     impl Sealed for super::RecipeState {}
     impl Sealed for super::RecipeResolution {}
 }
 
-/// Stored or resolved procedural recipe form.
 pub(crate) trait RecipeForm: sealed::Sealed {}
 
 impl RecipeForm for RecipeState {}
 impl RecipeForm for RecipeResolution {}
 
-/// One stored feature-state record, before current-state selection.
 pub(crate) type FeatureOperationState = FeatureOperation<RecipeState>;
 
-/// Feature-operation family named by a feature-state record.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FeatureOperation<R: RecipeForm = RecipeResolution> {
-    /// Numeric feature identifier following `id` in the stored name.
     pub(crate) feature_id: u32,
-    /// Operation-family kind.
     pub(crate) kind: OperationKind,
-    /// Display-name source.
     pub(crate) name: OperationName,
-    /// Procedural recipe resolution for this state.
     pub(crate) recipe: R,
-    /// Multiple stored display states prevent a unique current-state selection.
     pub(crate) display_state_conflict: bool,
-    /// DEPDB recipe prefix, when present.
     pub(crate) depdb: Option<DepdbPrefix>,
-    /// Byte offset of the operation name in the original stream.
     pub(crate) offset: usize,
 }
 
 impl FeatureOperationState {
-    /// Project one selected source state onto the current-state operation.
     fn project(&self) -> FeatureOperation {
         FeatureOperation {
             feature_id: self.feature_id,
@@ -343,16 +306,11 @@ impl<R: RecipeForm> FeatureOperation<R> {
     }
 }
 
-/// Feature name joined to its model feature identifier by `mdl_feat_ref_info_new`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FeatureReferenceName {
-    /// Numeric model feature identifier.
     pub(crate) feature_id: u32,
-    /// Exact stored feature-name bytes excluding the NUL terminator.
     pub(crate) name_bytes: Vec<u8>,
-    /// Reference-database object identifier.
     pub(crate) own_reference_id: u32,
-    /// Stored reference type.
     pub(crate) reference_type: u32,
     /// Byte offset of the `f7 0x71` entry header.
     pub(crate) offset: usize,
@@ -360,13 +318,11 @@ pub(crate) struct FeatureReferenceName {
 
 #[cfg(test)]
 impl FeatureReferenceName {
-    /// Stored name decoded with replacement for invalid UTF-8 sequences.
     pub(crate) fn name(&self) -> Cow<'_, str> {
         String::from_utf8_lossy(&self.name_bytes)
     }
 }
 
-/// Decode structurally closed feature-name entries from model reference data.
 pub(crate) fn reference_names(payload: &[u8]) -> Vec<FeatureReferenceName> {
     let mut names = Vec::new();
     let Some(last) = payload.len().checked_sub(2) else {
@@ -524,14 +480,10 @@ fn conflicting_recipe_features(bindings: &[(u32, FeatureRecipeBinding)]) -> BTre
     conflicting
 }
 
-/// Value ranges of `tm_sec`, `tm_min`, `tm_hour`, `tm_mday`, and `tm_mon`.
 const TIMESTAMP_FIELD_RANGES: [std::ops::RangeInclusive<u32>; 5] =
     [0..=60, 0..=59, 0..=23, 1..=31, 0..=11];
-/// Compact `tm_year` occupies one or two bytes.
 const TIMESTAMP_YEAR_MAX_BYTES: usize = 2;
 
-/// Whether a complete compact `modif_time` compound
-/// `e2 <tm_sec> <tm_min> <tm_hour> <tm_mday> <tm_mon> <tm_year>` ends at `end`.
 fn timestamp_ends_at(payload: &[u8], end: usize) -> bool {
     let shortest = 1 + TIMESTAMP_FIELD_RANGES.len() + 1;
     (shortest..shortest + TIMESTAMP_YEAR_MAX_BYTES).any(|length| {
@@ -552,9 +504,6 @@ fn timestamp_ends_at(payload: &[u8], end: usize) -> bool {
     })
 }
 
-/// Start of an `item_name` that follows its compact `modif_time` compound.
-/// `family_start` is the first byte of the backward family-byte run; only the
-/// compact `tm_year` can join that run.
 fn item_name_after_timestamp(
     payload: &[u8],
     family_start: usize,
@@ -707,7 +656,6 @@ pub(crate) fn operation_states(payload: &[u8]) -> Vec<FeatureOperationState> {
     result
 }
 
-/// Decode one unambiguous or consensus operation projection per feature identifier.
 pub(crate) fn operations(payload: &[u8]) -> Vec<FeatureOperation> {
     project_states(&operation_states(payload))
 }

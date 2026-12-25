@@ -98,8 +98,6 @@ fn edition_three_utf8_and_legacy_escape_fixtures_keep_the_same_text() {
 
 #[test]
 fn legacy_direct_single_byte_text_uses_cadir_iso_8859_1_salvage() {
-    // `0xE9` is outside the legacy direct repertoire; this pins the documented
-    // recovery path for malformed historical input.
     let mut source = b"ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION(('test'),'3;1');\nFILE_NAME('test','2026-07-14T00:00:00',('cadmpeg'),('cadmpeg'),'cadmpeg-step','','');\nFILE_SCHEMA(('AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF'));\nENDSEC;\nDATA;\n#1=PRODUCT('P\xE9','N','',());\nENDSEC;\nEND-ISO-10303-21;\n".to_vec();
     let decoded = decode_source(&mut source);
     let product = decoded

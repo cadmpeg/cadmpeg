@@ -24,7 +24,6 @@ use cadmpeg_ir::SourceObjectAssociation;
 use std::collections::BTreeMap;
 
 #[test]
-// These checked constructors must accept the explicit test fixtures.
 fn surface_coverage_separates_transferred_unique_rows_from_ambiguous_ids() {
     let row = |id, kind: crate::surface::SurfaceKind| surface_row(id, kind, 17, 0);
     let rows = vec![

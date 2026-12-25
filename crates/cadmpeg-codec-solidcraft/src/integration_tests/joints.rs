@@ -15,8 +15,6 @@ use cadmpeg_ir::CadIr;
 use crate::loss::SolidcraftLossCode;
 use crate::SolidcraftCodec;
 
-/// A leaf that the design places twice, with a pin placed inside the leaf, and
-/// one revolute joint from the pin, with `limits`.
 fn pinned_leaves(limits: &serde_json::Value) -> DecodeResult {
     let snap = json!({"type": "point", "point": [0.0, 0.0, 0.0]});
     let document = json!({
@@ -48,7 +46,6 @@ fn charges(result: &DecodeResult, code: SolidcraftLossCode) -> usize {
     cadmpeg_test_support::losses::charged_kind(&result.report().losses, &code.kind()).len()
 }
 
-/// The first joint of a document.
 fn first_joint(ir: &CadIr) -> &Joint {
     ir.design
         .features
@@ -128,8 +125,6 @@ fn a_joint_limit_that_is_no_range_is_charged() {
     }
 }
 
-/// `offset_xy`, `offset` and `angle` place the frame of `b` in the frame of
-/// `a`, with either sense of the two z axes.
 #[test]
 fn the_offset_of_a_joint_is_that_of_its_second_frame_from_the_first() {
     for flip in [false, true] {

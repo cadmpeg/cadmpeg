@@ -323,8 +323,6 @@ fn an_unchanged_corner_counts_every_generated_or_stored_attachment() {
     assert_eq!(attachment_count(&EdgeRead::Native(native.clone())), None);
 }
 
-/// The feature ids, the added count, the options, the operations, and the
-/// losses of a corner projection.
 type Projected = (
     Vec<String>,
     usize,
@@ -333,9 +331,6 @@ type Projected = (
     Vec<LossNote>,
 );
 
-/// Project corners at `records`. Each corner has its own flange over one plate
-/// and bend. With `bend_edges`, the plate and bend are active neutral history
-/// and the bend attaches that many edges.
 fn project_corners(
     records: &[u32],
     properties: &[PmDcFeatureProperty],
@@ -446,7 +441,6 @@ fn project_corners(
     (ids, added, options, operations, losses)
 }
 
-/// A paired bend that attaches `edges` generated edges.
 fn attached_bend(plate: cadmpeg_ir::design::ids::FeatureId, edges: usize) -> Operation {
     use crate::feature::operation::operands::{Bend, BendRelief, GeneratedEdge};
     use cadmpeg_core::text::NonBlankString;
@@ -477,8 +471,6 @@ fn attached_bend(plate: cadmpeg_ir::design::ids::FeatureId, edges: usize) -> Ope
     }))
 }
 
-/// The feature ids of native corners at `records`, and what their projection
-/// adds and charges.
 fn project_native(records: &[u32]) -> (Vec<String>, usize, Operations, Vec<LossNote>) {
     let (ids, added, options, operations, losses) = project_corners(
         records,
@@ -501,8 +493,6 @@ fn project_native(records: &[u32]) -> (Vec<String>, usize, Operations, Vec<LossN
     (ids, added, operations, losses)
 }
 
-/// Whether a corner of one or two attachment edges projects as unchanged, and
-/// the local codes of its losses.
 fn project_treatment(
     control: bool,
     relief: (i16, u16),
@@ -582,7 +572,6 @@ fn project_treatment(
     (corner, codes)
 }
 
-/// Control, relief form, and secondary form.
 type Treatment = (bool, (i16, u16), (i16, u16));
 
 const ASSUMED_TREATMENTS: [Treatment; 3] = [
@@ -630,8 +619,6 @@ fn an_incomplete_archive_stays_native() {
     }
 }
 
-/// The read controls of a corner that stays native have no statement, so the
-/// projection reports them.
 #[test]
 fn a_native_corner_reports_its_read_controls() {
     let (ids, added, operations, losses) = project_native(&[300]);
@@ -761,7 +748,6 @@ fn a_corner_cannot_use_another_plates_attachment_collection() {
     assert!(decode(&source, &plate, &properties).is_none());
 }
 
-/// The inputs of a separate Corner Seam that vary between the tests.
 struct Seam {
     form: (i16, u16),
     relief: (i16, u16),
@@ -770,8 +756,6 @@ struct Seam {
     producer: u64,
 }
 
-/// A seam of two edges of a preceding feature with a gap of 2.5 mm and a
-/// relief size of 4.5 mm.
 fn seam(form: (i16, u16), relief: (i16, u16)) -> Seam {
     let mut slots = vec![0; 20];
     for (slot, value) in [(0, 15), (3, 20), (5, 7), (12, 21), (13, 16)] {
@@ -787,7 +771,6 @@ fn seam(form: (i16, u16), relief: (i16, u16)) -> Seam {
 }
 
 impl Seam {
-    /// The seam reading of the projection, and its losses.
     fn project(self) -> (Option<SeamRead>, Vec<LossNote>) {
         use crate::design::ParameterValue;
         use crate::feature::node::NodeKind;

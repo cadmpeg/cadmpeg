@@ -48,7 +48,6 @@ fn a_connector_on_an_element_reads_its_resolved_frame() {
     let JointConnector::Frame(frame) = &mut on else {
         panic!("a frame connector")
     };
-    // The step is the offset from the element, which is not the frame.
     frame.inputs[0].role = None;
     frame.resolved = FrameValue::from_transform(&shifted(8.0));
     assert_eq!(on.component_frame(), Some((Some(&path), shifted(8.0))));
@@ -72,7 +71,6 @@ fn a_connector_that_names_no_component_has_no_component_frame() {
         resolved.clone(),
     ));
     assert_eq!(unnamed.component_frame(), None);
-    // With no inputs and no steps, the resolved frame is the definition.
     let world = JointConnector::Frame(Construction::new(Vec::new(), resolved));
     assert_eq!(world.component_frame(), Some((None, shifted(1.0))));
 }
@@ -123,7 +121,6 @@ fn the_sense_a_solver_keeps_follows_from_the_placed_frames() {
     }
 }
 
-/// A joint that leaves `motion`, on two components at their own frames.
 fn moving(motion: JointMotion, alignment: Option<Alignment>, angle: Option<Angle>) -> Joint {
     let on = |id: &str| {
         JointConnector::on_component(Some(path(&[id])), Anchor::Current, Transform::identity())
@@ -148,8 +145,6 @@ fn moving(motion: JointMotion, alignment: Option<Alignment>, angle: Option<Angle
     }
 }
 
-/// The placement of the second component that keeps the axes with a positive
-/// sign and reverses the others.
 fn turned(signs: [f64; 3]) -> impl Fn(&OccurrenceId) -> Option<Transform> {
     let [x, y, z] = signs;
     move |id| {
@@ -169,7 +164,6 @@ fn a_motion_shows_the_sense_on_an_axis_that_it_does_not_turn() {
         (JointMotion::Revolute { axis: z }, Some(true)),
         (JointMotion::Planar { axis: z }, Some(true)),
         (JointMotion::Revolute { axis: y }, Some(true)),
-        // The half turn about x is a position of these motions.
         (JointMotion::Revolute { axis: x }, None),
         (JointMotion::Ball, None),
         (
@@ -186,7 +180,6 @@ fn a_motion_shows_the_sense_on_an_axis_that_it_does_not_turn() {
         let stated = moving(motion.clone(), Some(Alignment::Aligned), None);
         assert_eq!(stated.opposed(&over), Some(false), "{motion:?}");
     }
-    // A motion about y turns the z axis, and leaves the y axis in its place.
     let about_y = moving(JointMotion::Revolute { axis: y }, None, None);
     assert_eq!(about_y.opposed(turned([-1.0, 1.0, -1.0])), Some(false));
 }
@@ -212,7 +205,6 @@ fn a_joint_that_turns_about_no_axis_keeps_the_half_turn_of_its_placement() {
         }
         assert!(!joint.half_turned(|_| None));
     }
-    // A stated sense, a stated angle, and a free rotation each leave none.
     let hinge = JointMotion::Revolute { axis: FrameAxis::Z };
     for joint in [
         rigid(Some(Alignment::Aligned), None),
@@ -223,7 +215,6 @@ fn a_joint_that_turns_about_no_axis_keeps_the_half_turn_of_its_placement() {
     }
 }
 
-/// The freedoms of `motion` as translations then rotations, each in x y z.
 fn left(motion: &JointMotion) -> [Option<bool>; 6] {
     DriveAxis::ALL.map(|freedom| motion.leaves(freedom))
 }
@@ -257,7 +248,6 @@ fn each_motion_leaves_the_freedoms_its_kind_names() {
 #[test]
 fn a_set_of_freedoms_that_no_motion_leaves_has_no_motion() {
     assert_eq!(JointMotion::leaving(|_| true), None);
-    // Two translations and the rotation about one of them.
     assert_eq!(
         JointMotion::leaving(|freedom| matches!(
             freedom,

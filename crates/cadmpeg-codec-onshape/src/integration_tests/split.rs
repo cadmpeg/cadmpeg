@@ -415,8 +415,6 @@ fn a_suppressed_profile_sketch_still_precedes_its_extrude() {
     }
 }
 
-/// The construction picks the direction `picked`. An opposite direction is a
-/// `Flip` step, and `resolved` is the value after it.
 fn assert_turned(construction: &Value, resolved: &Value, picked: [f64; 3], reversed: bool) {
     assert_eq!(construction["inputs"][0]["reversed"], Value::Null);
     let (after, sign) = if reversed {
@@ -1207,7 +1205,6 @@ fn split_default_plane_intersects_faces_and_checks_body_targets() {
     }
 }
 
-/// A face split by the standard plane `plane` with the stored side choices.
 fn keep_side_split(plane: &str, both: bool, front: bool) -> Vec<u8> {
     let tool = json!({"parameterId":"tool","queries":[{
         "btType":"BTMIndividualQuery-138",

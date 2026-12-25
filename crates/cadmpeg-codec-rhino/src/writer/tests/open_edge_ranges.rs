@@ -10,11 +10,8 @@ use cadmpeg_ir::CadIr;
 
 use super::{polygon_sheet, written};
 
-/// Distance within which a decoded parameter equals the expected one.
 const EPS_PARAMETER: f64 = 1e-9;
 
-/// Whether one edge of `ir` runs over `[3, 7]`, the range that the vertices
-/// (0, 0) and (4, 0) fix on a line through (-3, y) along +x.
 fn has_vertex_range(ir: &CadIr) -> bool {
     ir.geometry.edges.iter().any(|edge| {
         edge.param_range().is_some_and(|range| {
@@ -24,13 +21,10 @@ fn has_vertex_range(ir: &CadIr) -> bool {
     })
 }
 
-/// The square sheet with corners (0, 0) and (4, 4), its first edge on a line
-/// through `origin` along +x and stating no parameter range.
 fn unranged_first_edge(origin: Point3) -> (CadIr, CadIr) {
     unranged_first_edge_along(origin, Vector3::new(1.0, 0.0, 0.0))
 }
 
-/// [`unranged_first_edge`] with the line along `direction`.
 fn unranged_first_edge_along(origin: Point3, direction: Vector3) -> (CadIr, CadIr) {
     let ranged = polygon_sheet(&[
         Point3::new(0.0, 0.0, 0.0),
@@ -61,8 +55,6 @@ fn a_face_edge_on_an_arc_keeps_its_arc() {
     }
 }
 
-/// The two caps and the side of the cylinder have their circles at the vertex
-/// at the angle 0, with no range on them.
 #[test]
 fn a_closed_circle_edge_at_the_angle_zero_keeps_its_faces() {
     let ir = cadmpeg_test_support::solids::solid_cylinder();
@@ -103,8 +95,6 @@ fn a_line_edge_off_its_vertices_is_ranged_between_their_feet() {
     assert!(has_vertex_range(&decoded), "{:?}", decoded.geometry.edges);
 }
 
-/// The write raises the tolerance of each of the `vertices` by `distance`,
-/// reports no invalid record, and ranges the edge at its vertices.
 #[track_caller]
 fn assert_vertices_widened(ir: &CadIr, vertices: &[usize], distance: &str) {
     let (decoded, losses) = written(ir);
@@ -153,12 +143,8 @@ fn an_edge_against_its_line_is_written_with_its_ends_exchanged() {
         .is_ok());
 }
 
-/// Linear tolerance of the sheets that carry pcurves.
 const SHEET_TOLERANCE: f64 = 0.001;
 
-/// `ir` with a line pcurve on its coedge `index` over `range`, through
-/// `origin` along `direction` in the face plane, whose `(u, v)` is the model
-/// `(x, y)`.
 fn with_pcurve(
     mut ir: CadIr,
     index: usize,
@@ -198,21 +184,15 @@ fn with_pcurve(
     ir
 }
 
-/// `ir` with a line pcurve on its first coedge over `[3, 7]`, along +u
-/// through `(-3, v)`.
 fn with_first_pcurve(ir: CadIr, v: f64) -> CadIr {
     with_pcurve(ir, 0, [-3.0, v], [1.0, 0.0], [3.0, 7.0])
 }
 
-/// The square sheet whose first edge states no range, with a pcurve on that
-/// edge `v` off it.
 fn unranged_with_first_pcurve(v: f64) -> CadIr {
     let (_, ir) = unranged_first_edge(Point3::new(-3.0, 0.0, 0.0));
     with_first_pcurve(ir, v)
 }
 
-/// Whether `losses` leave out a face for a plane trim on `edge` beyond the
-/// trim tolerance.
 fn leaves_out_for_trim(losses: &[String], edge: &str) -> bool {
     losses.iter().any(|loss| {
         loss.contains("writer.record-omitted")
@@ -221,9 +201,6 @@ fn leaves_out_for_trim(losses: &[String], edge: &str) -> bool {
     })
 }
 
-/// A face that only the open-edge plan makes writable is written where its
-/// pcurve lies within the trim tolerance of its edge, and a pcurve that is not
-/// the exact projection of the edge is no finding there.
 #[test]
 fn a_ranged_face_with_a_pcurve_within_the_trim_tolerance_is_written() {
     let ir = unranged_with_first_pcurve(SHEET_TOLERANCE / 2.0);
@@ -235,9 +212,6 @@ fn a_ranged_face_with_a_pcurve_within_the_trim_tolerance_is_written() {
     );
 }
 
-/// A face that only the open-edge plan makes writable is left out, as it is
-/// without the plan, where its pcurve lies beyond the trim tolerance of its
-/// edge; the loss names the edge and the finding.
 #[test]
 fn a_ranged_face_with_a_pcurve_beyond_the_trim_tolerance_is_left_out() {
     for v in [2.0 * SHEET_TOLERANCE, 1.0] {
@@ -249,8 +223,6 @@ fn a_ranged_face_with_a_pcurve_beyond_the_trim_tolerance_is_left_out() {
     }
 }
 
-/// A left-out face is charged once, with its first trim beyond the trim
-/// tolerance, where several of its trims lie beyond it.
 #[test]
 fn a_ranged_face_with_two_far_pcurves_is_left_out_once() {
     let ir = with_pcurve(
@@ -273,8 +245,6 @@ fn a_ranged_face_with_two_far_pcurves_is_left_out_once() {
     );
 }
 
-/// A face whose edges state their ranges is written with the same pcurve
-/// far off its edge, with the pcurve finding of the Brep write.
 #[test]
 fn a_stated_range_face_with_a_pcurve_far_off_its_edge_is_written() {
     let (ranged, _) = unranged_first_edge(Point3::new(-3.0, 0.0, 0.0));
@@ -296,8 +266,6 @@ fn a_stated_range_face_with_a_pcurve_far_off_its_edge_is_written() {
     );
 }
 
-/// An edge that only left-out faces use stays unranged, so it raises no
-/// tolerance of a vertex that a written face shares.
 #[test]
 fn a_left_out_face_raises_no_vertex_tolerance_of_a_written_face() {
     let mut ir = super::adjacent_quad_sheet();
@@ -326,9 +294,6 @@ fn a_left_out_face_raises_no_vertex_tolerance_of_a_written_face() {
     );
 }
 
-/// Where leaving unranged the edges of a left-out face would leave unranged
-/// an edge of a written face, the plan keeps its ranges, so the written face
-/// keeps its edge.
 #[test]
 fn a_left_out_face_keeps_the_ranges_of_a_written_face() {
     use cadmpeg_ir::geometry::nurbs::NurbsCurve;

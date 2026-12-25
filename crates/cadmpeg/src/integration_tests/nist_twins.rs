@@ -12,9 +12,7 @@ use cadmpeg_measure::report::{BodyMeasures, MeasureReport, ShellRole};
 use cadmpeg_measure::value::{Quantity, Scalar};
 use cadmpeg_measure::{MeasureInput, MeasureOptions, Measurer, Selection, SurfaceKind};
 
-/// The same relative floor as `diff --geometry`, for document quantities.
 const DESIGN_RELATIVE_FLOOR: f64 = 1.0e-9;
-/// The same floor for sums of face areas within each surface family.
 const FAMILY_AREA_RELATIVE_FLOOR: f64 = 1.0e-9;
 
 struct Design {

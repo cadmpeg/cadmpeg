@@ -5,7 +5,6 @@ use crate::kernel_header::RefWidth;
 use crate::nurbs::reader::NUBS_MARKER;
 use crate::test_support::carrier::put_int;
 
-/// The little-endian `f64` at `offset` of a record.
 fn f64_at(bytes: &[u8], offset: usize) -> f64 {
     f64::from_le_bytes(bytes[offset..offset + 8].try_into().expect("f64 payload"))
 }
@@ -39,7 +38,6 @@ fn push_vector(out: &mut Vec<u8>, values: [f64; 3]) {
     }
 }
 
-/// A degree-1 two-pole 3D `nubs` curve block over `[0, 1]`.
 fn curve_block_with_endpoint(int_width: RefWidth, endpoint: [f64; 3]) -> Vec<u8> {
     let mut b = NUBS_MARKER.to_vec();
     put_int(&mut b, int_width, 0x04, 1); // degree
@@ -59,7 +57,6 @@ fn curve_block(int_width: RefWidth) -> Vec<u8> {
     curve_block_with_endpoint(int_width, [1.0, 2.0, 3.0])
 }
 
-/// A degree-1 2×2-pole `nubs` surface block over `[0, 1]²`.
 fn surface_block_with_x_offset(int_width: RefWidth, x_offset: f64) -> Vec<u8> {
     let mut b = NUBS_MARKER.to_vec();
     put_int(&mut b, int_width, 0x04, 1); // u degree
@@ -102,8 +99,6 @@ fn pcurve_block(int_width: RefWidth) -> Vec<u8> {
     b
 }
 
-/// A revision-gated exact curve with one plane support and one paired BS2
-/// pcurve in the shared cache-first context.
 fn exact_cache_first_curve(int_width: RefWidth) -> Vec<u8> {
     let mut bytes = vec![0x0f];
     push_ident(&mut bytes, "exact_int_cur");
@@ -112,7 +107,6 @@ fn exact_cache_first_curve(int_width: RefWidth) -> Vec<u8> {
     bytes.extend_from_slice(&curve_block(int_width));
     push_f64(&mut bytes, 0.0);
 
-    // Slot 1 is an inline plane support with one paired UV curve.
     push_ident(&mut bytes, "plane");
     push_position(&mut bytes, [0.0, 0.0, 0.0]);
     push_vector(&mut bytes, [0.0, 0.0, 1.0]);
@@ -120,7 +114,6 @@ fn exact_cache_first_curve(int_width: RefWidth) -> Vec<u8> {
     bytes.extend_from_slice(&[0x0b; 5]);
     push_ident(&mut bytes, "null_surface");
 
-    // Slot 1 has one paired UV curve; slot 2 has pcurve absence.
     bytes.extend_from_slice(&pcurve_block(int_width));
     push_ident(&mut bytes, "nullbs");
     bytes.extend_from_slice(&[0x0b; 2]);
@@ -129,7 +122,6 @@ fn exact_cache_first_curve(int_width: RefWidth) -> Vec<u8> {
     }
     put_int(&mut bytes, int_width, 0x04, 0);
 
-    // Exact-curve fields after the shared cache-first context.
     bytes.push(0x0a);
     push_f64(&mut bytes, 1.0);
     bytes.push(0x0a);
@@ -140,7 +132,6 @@ fn exact_cache_first_curve(int_width: RefWidth) -> Vec<u8> {
     bytes
 }
 
-/// Decodes the procedural curve record `bytes` against its own subtype table.
 #[track_caller]
 fn decode_curve_record(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
@@ -159,7 +150,6 @@ fn decode_curve_record(
     .expect("decode the procedural curve")
 }
 
-/// Asserts that the record `bytes` decodes to no procedural curve.
 #[track_caller]
 fn assert_no_procedural_curve(bytes: &[u8], int_width: RefWidth) {
     let asm_decode_arena = cadmpeg_core::decode::DecodeArena::new();
@@ -172,7 +162,6 @@ fn assert_no_procedural_curve(bytes: &[u8], int_width: RefWidth) {
     assert!(decode_curve_record(&asm_decode_ctx, bytes, int_width).is_none());
 }
 
-/// Decodes the procedural surface record `bytes` against its own subtype table.
 #[track_caller]
 fn decode_surface_record(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
@@ -191,7 +180,6 @@ fn decode_surface_record(
     .expect("decode the procedural surface")
 }
 
-/// Asserts that the record `bytes` decodes to no procedural surface.
 #[track_caller]
 fn assert_no_procedural_surface(bytes: &[u8], int_width: RefWidth) {
     let asm_decode_arena = cadmpeg_core::decode::DecodeArena::new();
@@ -204,7 +192,6 @@ fn assert_no_procedural_surface(bytes: &[u8], int_width: RefWidth) {
     assert!(decode_surface_record(&asm_decode_ctx, bytes, int_width).is_none());
 }
 
-/// Whether `selector` gives a pcurve with its chart.
 #[track_caller]
 fn selects_pcurve(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
@@ -278,8 +265,6 @@ fn exact_curve_selector_uses_its_cache_first_support_slot() {
         .transpose()
         .expect("decode the selected pcurve with its chart")
         .unwrap_or_else(|| panic!("exact curve pcurve at width {int_width}"));
-        // A `forward_v` plane stores native lengths along `u_dir` and
-        // `normal × u_dir`.
         assert_eq!(
             pcurve.control_points()[1],
             cadmpeg_ir::math::Point2::new(10.0, 10.0)

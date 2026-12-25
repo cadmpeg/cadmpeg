@@ -14,7 +14,6 @@ fn at(u: f64, v: f64) -> FinitePoint2 {
     FinitePoint2::new(Point2::new(u, v)).expect("a finite point")
 }
 
-/// Lines through `points` in order, each drawn from one point to the next.
 fn polyline(points: &[[f64; 2]]) -> Vec<PlanarCurve> {
     points
         .windows(2)
@@ -22,7 +21,6 @@ fn polyline(points: &[[f64; 2]]) -> Vec<PlanarCurve> {
         .collect()
 }
 
-/// The side that Side1 takes, after a check that Side2 takes the other.
 fn side(curves: &[PlanarCurve]) -> Option<WallSide> {
     let [one, two] = wall_sides(&curves.iter().collect::<Vec<_>>())?;
     let other = match one {
@@ -54,8 +52,6 @@ fn side_one_lies_on_the_side_that_the_chord_closes() {
     }
 }
 
-/// The sign of the area that the chord closes decides the side where the
-/// net turn of the chain has the other sense.
 #[test]
 fn a_chain_that_crosses_its_chord_takes_the_side_of_its_signed_area() {
     for (points, expected) in [
@@ -106,7 +102,6 @@ fn a_chain_that_bounds_no_area_puts_side_one_on_its_left() {
     }
 }
 
-/// A later curve that runs against the chain counts in the chain's sense.
 #[test]
 fn a_curve_drawn_against_the_chain_follows_the_chain() {
     let curves = [
@@ -121,8 +116,6 @@ fn a_curve_drawn_against_the_chain_follows_the_chain() {
     assert_eq!(side(&curves), Some(WallSide::Right));
 }
 
-/// An arc adds the area between it and its chord. A chain of collinear
-/// chords bounds no area, and its arc then decides the side.
 #[test]
 fn an_arc_adds_its_segment_area() {
     let curves = [

@@ -24,7 +24,6 @@ use crate::records::topology::extrude_selection::DesignOperandRole;
 const PARTING_CONTROLS: &str = "the anchor controls are read as a pull direction, a parting tool and drafted faces, the draft does not state which side of the line a single angle drafts, and the other controls are native options";
 const FLIPPED_PARTING_CONTROLS: &str = "the anchor controls are read as a pull direction, a parting tool and drafted faces, the angles of the two sides are read with the flipped pull as those of a neutral plane, and the other controls are native options";
 
-/// The groups that fix a draft.
 enum Anchor<'a> {
     Neutral(Option<&'a DesignConstructionOperandGroup>),
     Parting {
@@ -134,10 +133,6 @@ pub(super) fn draft(
     }))
 }
 
-/// The groups that fix the draft. Two anchor groups, one of them a plane, are
-/// the pull plane and the parting tool of the legacy operand layout. A prologue
-/// that is not read does not say which of the two one group is, where the other
-/// can be a group that does not close.
 fn anchor<'a>(
     prologue_read: bool,
     controls: Option<&DesignDraftParting>,
@@ -194,7 +189,6 @@ fn plane_of(group: &DesignConstructionOperandGroup, source: &Source<'_>) -> Opti
     source.read.plane(source.scope, member.value)
 }
 
-/// The plane that the one member of `group` selects.
 pub(super) fn plane(
     group: Option<&DesignConstructionOperandGroup>,
     operand: &'static str,
@@ -205,7 +199,6 @@ pub(super) fn plane(
     Construction::new(vec![ConstructionInput::coincident(selection)], resolved)
 }
 
-/// The normal of `plane`.
 fn direction(plane: &Construction<kinds::Plane>, flipped: bool) -> Construction<kinds::Direction> {
     let normal = Construction::<kinds::Direction>::new(
         plane
@@ -234,9 +227,6 @@ fn angle(value: f64, record: u32, source: &Source<'_>) -> Option<Dimension<Slope
     Some(source.owned(angle, value, Quantity::ANGLE, record))
 }
 
-/// The angles of a draft about a plane or a fixed parting line. The first lane
-/// drafts the side that the plane normal points to. A flipped pull points to
-/// the other side.
 fn angles(
     stored: &DesignDraftOperation,
     two_sided: Option<DesignDraftTwoSided>,
@@ -267,7 +257,6 @@ fn angles(
     })
 }
 
-/// The stored controls of a parting draft whose meaning is not established.
 fn controls_of(
     stored: &DesignDraftOperation,
     controls: &DesignDraftParting,

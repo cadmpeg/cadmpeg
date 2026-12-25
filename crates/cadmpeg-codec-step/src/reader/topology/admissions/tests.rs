@@ -11,8 +11,6 @@ fn admissions(count: usize) -> Vec<PcurveAdmission> {
         .collect()
 }
 
-/// The warning names the first `PCURVE_UNPROVED_NOTE_EXEMPLARS` relations in
-/// decode order and gives the number of relations it does not name.
 #[test]
 fn admission_warning_names_the_bounded_exemplars_and_counts_the_rest() {
     let extra = 4;
@@ -51,7 +49,6 @@ fn admission_warning_names_the_bounded_exemplars_and_counts_the_rest() {
     );
 }
 
-/// A count at the exemplar bound names every relation and counts no remainder.
 #[test]
 fn admission_warning_at_the_exemplar_bound_names_every_relation() {
     let note = { pcurve_admission_note(&admissions(PCURVE_UNPROVED_NOTE_EXEMPLARS)) }
@@ -75,7 +72,6 @@ fn admission_warning_at_the_exemplar_bound_names_every_relation() {
     );
 }
 
-/// A document with no admitted relation reports no admission warning.
 #[test]
 fn no_admitted_relation_reports_no_admission_warning() {
     assert!(pcurve_admission_note(&[]).is_none());

@@ -42,8 +42,6 @@ fn record(kind: &str, native: &str, before: Option<u32>, key: Option<i64>) -> Fe
     }
 }
 
-// Selection of the bodies to hold.
-
 #[test]
 fn a_split_takes_the_state_before_and_a_base_the_state_after() {
     let records = [
@@ -105,8 +103,6 @@ fn a_stated_result_key_marks_the_sole_body_request_as_stated() {
         .iter()
         .map(|want| (want.record, want.role, want.key, want.stated))
         .collect::<Vec<_>>();
-    // Both features hold the sole body of their state; only the feature whose
-    // own record states the key marks the request as stated.
     assert_eq!(
         found,
         [(0, Role::Result, 9, true), (1, Role::Result, 9, false)]
@@ -132,7 +128,6 @@ fn requests_over_the_cap_are_counted_as_bounded() {
     );
 }
 
-/// The history bodies that `built` gives up, by identity.
 fn given_up(built: &Built) -> Vec<(&str, Unbuilt)> {
     built
         .unbuilt
@@ -140,8 +135,6 @@ fn given_up(built: &Built) -> Vec<(&str, Unbuilt)> {
         .map(|(id, why, _)| (id.as_str(), *why))
         .collect()
 }
-
-// The check of one body of a decoded state.
 
 fn cube() -> cadmpeg_ir::document::Topology {
     cadmpeg_ir::examples::unit_cube().expect("cube").geometry
@@ -233,8 +226,6 @@ fn an_edge_that_joins_one_coedge_is_not_closed() {
     assert_eq!(measure_cube(&geometry), Err(Unbuilt::NotClosed(Open::Edge)));
 }
 
-/// Move the second coedge of the first edge to a new free edge, so the first
-/// coedge is alone on its edge, and return the first coedge's index.
 fn alone_on_first_edge(geometry: &mut cadmpeg_ir::document::Topology) -> usize {
     let edge = geometry.edges[0].id.clone();
     let members = geometry
@@ -256,7 +247,6 @@ fn alone_on_first_edge(geometry: &mut cadmpeg_ir::document::Topology) -> usize {
     members[0]
 }
 
-/// Collapse the first edge to one point at its start vertex.
 fn collapse_first_edge(geometry: &mut cadmpeg_ir::document::Topology) {
     let start = geometry.edges[0].ends.as_ref().expect("ends").start.clone();
     geometry.edges[0].ends = Some(cadmpeg_ir::topology::EdgeEnds {
@@ -265,7 +255,6 @@ fn collapse_first_edge(geometry: &mut cadmpeg_ir::document::Topology) {
     });
 }
 
-/// Put a solved carrier on the first edge.
 fn carrier_on_first_edge(
     geometry: &mut cadmpeg_ir::document::Topology,
     name: &str,
@@ -458,7 +447,6 @@ fn build_with_budget(
 }
 
 fn split(key: i64) -> FeatureHistoryState {
-    // The state after the Split is the head, ordinal 1; the state before is 0.
     let mut state = record(SPLIT_TAG, "split", Some(0), Some(key));
     state.state_after = Some(StateRef {
         ordinal: 1,
@@ -487,7 +475,6 @@ fn the_state_before_a_split_gives_the_consumed_body() {
         assert_eq!(body.id.as_str(), "inventor:history-body:nest#h0000");
         assert_eq!(body.feature.as_str(), "inventor:model:feature#split");
         assert_eq!(body.role, Role::Split);
-        // The decode keeps the whole state that holds the body.
         let ordinals: Vec<_> = built.states.keys().copied().collect();
         assert_eq!(ordinals, [0], "{width:?}");
         let state = &built.states[&0].geometry;

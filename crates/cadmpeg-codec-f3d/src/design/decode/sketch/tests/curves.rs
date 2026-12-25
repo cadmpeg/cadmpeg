@@ -118,10 +118,8 @@ pub(super) fn curve_record_head(class_tag: &str, record_index: u32, primary_id: 
     bytes
 }
 
-/// The twelve values of an arc payload that decodes as a circular arc.
 const ARC_VALUES: [f64; 12] = [0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 1.0, 0.0, 1.0];
 
-/// A curve record whose primary id is `index`.
 fn curve_record(index: u32) -> Vec<u8> {
     let mut bytes = curve_record_head("256", index, u64::from(index));
     for value in [
@@ -138,8 +136,6 @@ type DecodedCurves = (
     Vec<crate::design::decode::record::GivenUpFrame>,
 );
 
-/// Decodes the curve records of one type at `records`, given as entity ids and
-/// record offsets, in a segment whose sketch-curve base type has `base_version`.
 pub(super) fn decode_curve_records(
     bytes: &[u8],
     (guid, version, module): (&str, u32, &str),
@@ -177,14 +173,11 @@ pub(super) fn decode_curve_records(
     (curves, losses, given_up)
 }
 
-/// The type row of the sketch-curve base type at `version`.
 fn curve_base_row(version: u32) -> crate::records::entity_header::SegmentTypeData {
     let (guid, module) = crate::design::decode::sketch::SKETCH_CURVE_BASE_TYPE;
     crate::design::test_support::design_type(guid, None, version, module, Vec::new())
 }
 
-/// Decodes two curve records stored back to back under the entity ids
-/// `first` and `second`.
 fn decode_two_curves(bytes: &[u8], sibling_start: usize, ids: [u64; 2]) -> DecodedCurves {
     decode_two_curves_in_version(bytes, sibling_start, ids, 9)
 }
@@ -239,9 +232,6 @@ fn inline_typed_slot(record_index: u32, guid: &str) -> Vec<u8> {
     bytes
 }
 
-/// Encodes point-reference slots, the versioned base-member head, a counted
-/// reference list, and the 22-byte display tail. A fixed curve has the display
-/// colour of the fixed state.
 fn curve_members_bytes(
     version: u32,
     slots: &[u32],
@@ -368,8 +358,6 @@ fn a_fixed_line_tail_states_fixed_only_after_a_unit_auxiliary_normal() {
         .starts_with(&format!("1 sketch curve(s) in {scope} store")));
 }
 
-/// The curve and the losses of a circular curve record with the point slots
-/// `slots` and the fixed byte `fixed`, in the layout of `version`.
 #[track_caller]
 fn decode_circular(version: u32, slots: &[u32], fixed: u8) -> (SketchCurveIdentity, Vec<LossNote>) {
     let mut bytes = curve_record_head("256", 41, 41);
@@ -444,8 +432,6 @@ fn a_fixed_byte_with_another_display_colour_keeps_its_assumed_loss() {
     }
 }
 
-/// Appends curve record 42 to the damaged first record and requires that only
-/// the sibling decodes and that the first frame is given up.
 #[track_caller]
 fn assert_first_curve_given_up(mut bytes: Vec<u8>, first_id: u64) {
     let sibling_start = bytes.len();
@@ -1156,8 +1142,6 @@ fn ellipse_radius_overflow_is_malformed() {
     assert!(error.to_string().contains("byte 17"));
 }
 
-/// The curves and loss codes that one ellipse record decodes to, with `tail`
-/// after its thirteen analytic values.
 fn decode_ellipse_record(
     tail: &[u8],
 ) -> (
@@ -1167,7 +1151,6 @@ fn decode_ellipse_record(
     decode_ellipse_record_in(EllipseForm::Fixed, tail)
 }
 
-/// The property and payload form of an ellipse record.
 #[derive(Clone, Copy, PartialEq)]
 enum EllipseForm {
     Fixed,

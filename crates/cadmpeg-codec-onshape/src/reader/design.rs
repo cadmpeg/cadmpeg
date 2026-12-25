@@ -44,7 +44,6 @@ mod options;
 pub(super) mod parameters;
 mod sketches;
 
-/// What the reader reads of a feature record.
 #[derive(Debug)]
 pub(super) enum Read {
     Refused,
@@ -55,7 +54,6 @@ pub(super) enum Read {
     Stated,
 }
 
-/// The loss of a feature whose history form is refused.
 #[derive(Debug)]
 pub(super) struct Legacy {
     pub(super) note: LossNote,
@@ -64,7 +62,6 @@ pub(super) struct Legacy {
 }
 
 impl Legacy {
-    /// Whether the loss names the cause `cause`.
     fn covers(&self, cause: &Cause) -> bool {
         self.cause == *cause && !matches!(cause, Cause::Other | Cause::Form)
     }
@@ -82,17 +79,13 @@ impl DependencyIdentities {
     }
 }
 
-/// One feature record, with its quantities evaluated in the preceding
-/// variable environment.
 #[derive(Debug)]
 pub(super) struct Source<'a> {
     pub(super) id: String,
     pub(super) name: String,
     pub(super) record: &'a Value,
     ordinal: usize,
-    /// The suppression the record states.
     pub(super) suppressed: Option<bool>,
-    /// The final bodies the record of the feature makes.
     pub(super) outputs: Vec<BodyId>,
     pub(super) read: Read,
     pub(super) usage: ParameterUsage<'a>,
@@ -104,17 +97,14 @@ pub(super) struct Source<'a> {
     pub(super) derived: Option<super::derived::Captured>,
 }
 
-/// The feature records of a Part Studio, in history order.
 #[derive(Debug, Default)]
 pub(super) struct Sources<'a> {
     pub(super) features: Vec<Source<'a>>,
-    /// The variable assignments without an id, by their position.
     pub(super) unidentified: Vec<(usize, &'a Value)>,
     /// Variable names that take no readable binding at a given timeline slot.
     pub(super) unbound_variables: BTreeMap<String, Option<usize>>,
     /// The row of each variable the captured local variable table names once.
     pub(super) variable_rows: BTreeMap<String, usize>,
-    /// External Variable Studios registered for `RefTarget::External`.
     pub(super) external_variable_studios: Vec<super::variables::ExternalVariableStudio>,
 }
 
@@ -213,7 +203,6 @@ impl<'a> Source<'a> {
             )
     }
 
-    /// Whether `operation` states the control that its history form refuses.
     fn states(&self, operation: &FeatureOperation, control: Control) -> bool {
         use cadmpeg_ir::design::ops::shared::{Limit, Span};
         match (control, operation) {
@@ -245,7 +234,6 @@ impl<'a> Source<'a> {
         }
     }
 
-    /// The stored parameters that no design field states.
     fn unread(&self) -> NativeOptions {
         options::stored(
             super::rows(self.record, "parameters")
@@ -259,7 +247,6 @@ impl<'a> Source<'a> {
         )
     }
 
-    /// The stored parameters.
     fn stored(&self) -> NativeOptions {
         options::stored(super::rows(self.record, "parameters").unwrap_or_default())
     }
@@ -616,14 +603,6 @@ fn note(notes: &mut Vec<LossNote>, code: OnshapeLossCode, subject: &str, detail:
     notes.push(code.note(format!("{detail}; subject: {subject}")));
 }
 
-/// Project the design layer of the Part Studio `ir` from its feature records
-/// `sources` and their `history`, with `bar` its rollback bar. The
-/// result names the thin extrudes whose design feature fell back to their
-/// family, with the reason.
-///
-/// # Errors
-///
-/// A resource refusal, or a design record the IR refuses.
 pub(super) fn project<'a>(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
@@ -653,7 +632,6 @@ pub(super) fn project<'a>(
             &format!("{reason}; the design states the constraint native"),
         );
     }
-    // The STEP export states the root definition, or none.
     let part_studio = cadmpeg_ir::ids::ProductDefinitionId::compose(
         &cadmpeg_ir::identity_namespace!("onshape", "model", "product-definition"),
         cadmpeg_ir::identity_key!("part-studio"),
@@ -1089,8 +1067,6 @@ fn name_bodies(ir: &mut CadIr, sources: &Sources<'_>, current: usize) {
     ir.design.names = entries.into();
 }
 
-/// State the Part Studio's timeline and scope over its design features, and
-/// give the number of members before the rollback bar.
 fn install_scope(
     ir: &mut CadIr,
     bar: &RollbackBar,
@@ -1103,8 +1079,6 @@ fn install_scope(
         .iter()
         .map(|feature| Member::Feature(feature.id.clone()))
         .collect();
-    // The bar stands before the first kept member at or after the stored
-    // rollback feature. The current state is the state before the bar.
     let barred = bar.0.iter().find_map(|native| {
         let member = id("feature", native);
         ir.design

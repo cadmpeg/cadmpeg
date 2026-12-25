@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 
-/// A complete bicubic interpolation grid: points, ordered parameters,
-/// boundary derivatives and corner mixed derivatives that agree in length.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct InterpolationGrid {
     points: Vec<[f64; 3]>,
@@ -17,8 +15,6 @@ fn finite_vectors(vectors: &[[f64; 3]]) -> bool {
 }
 
 impl InterpolationGrid {
-    /// Admits a complete finite grid with increasing parameters and matching
-    /// point and boundary-derivative counts.
     pub(crate) fn try_new(
         points: Vec<[f64; 3]>,
         u_parameters: Vec<f64>,
@@ -57,7 +53,6 @@ impl InterpolationGrid {
         }))
     }
 
-    /// Selects boundary derivatives from a complete finite source grid.
     pub(crate) fn from_full_tangent_grid(
         points: Vec<[f64; 3]>,
         u_parameters: Vec<f64>,
@@ -116,32 +111,26 @@ impl InterpolationGrid {
         )
     }
 
-    /// Interpolation points in u-major order.
     pub(crate) fn points(&self) -> &[[f64; 3]] {
         &self.points
     }
 
-    /// Ordered parameters in the first direction.
     pub(crate) fn u_parameters(&self) -> &[f64] {
         &self.u_parameters
     }
 
-    /// Ordered parameters in the second direction.
     pub(crate) fn v_parameters(&self) -> &[f64] {
         &self.v_parameters
     }
 
-    /// Lower-u and upper-u boundary derivatives.
     pub(crate) fn u_derivatives(&self) -> &[[f64; 3]] {
         &self.u_derivatives
     }
 
-    /// Lower-v and upper-v boundary derivatives.
     pub(crate) fn v_derivatives(&self) -> &[[f64; 3]] {
         &self.v_derivatives
     }
 
-    /// Mixed derivatives at the four corners.
     pub(crate) fn mixed_derivatives(&self) -> &[[f64; 3]; 4] {
         &self.mixed_derivatives
     }

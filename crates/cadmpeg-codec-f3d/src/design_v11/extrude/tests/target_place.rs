@@ -3,20 +3,14 @@
 use super::*;
 use crate::records::feature::owner::DesignScopeOwner;
 
-/// The code that charges a target offset whose direction is open.
 const CHARGE: F3dLossCode = F3dLossCode::FeatureExtrudeTargetOffsetAssumed;
-/// The code that charges the direction to a target.
 const DIRECTION: F3dLossCode = F3dLossCode::FeatureExtrudeTargetDirectionAssumed;
 
-/// An extrusion of the sketch on the xy plane to `offset` mm past the face at
-/// z = 8 mm with the outward normal +Z.
 fn past_face(form: Form, offset: f64) -> Document {
     let document = over_face(form, UP, false).groups([end(1, 120, 121)]);
     length(document, "Side1Offset", offset)
 }
 
-/// The face and the face with its offset lie ahead of the start, or the offset
-/// and the direction are charged. An offset past the start turns the direction.
 #[test]
 fn an_offset_target_that_ends_behind_the_start_is_charged() {
     for (offset, charge, back) in [
@@ -45,8 +39,6 @@ fn an_offset_target_that_ends_behind_the_start_is_charged() {
     assert!(!past_face(form, 0.0).stated().noted(CHARGE));
 }
 
-/// The frame of a construction plane of another component is not the frame of
-/// the profile.
 #[test]
 fn a_target_plane_of_another_component_does_not_lie_ahead() {
     for other in [false, true] {
@@ -76,7 +68,6 @@ fn a_target_plane_of_another_component_does_not_lie_ahead() {
     }
 }
 
-/// A start past the face turns the direction.
 #[test]
 fn a_target_lies_ahead_of_the_offset_profile_plane() {
     let form = Form {
@@ -97,8 +88,6 @@ fn a_target_lies_ahead_of_the_offset_profile_plane() {
     assert!(past_face(form, 2.0).stated().noted(CHARGE));
 }
 
-/// The second side is measured against the first. A signed distance with a
-/// stored reversal leaves the direction of both unknown.
 #[test]
 fn the_second_side_measures_its_target_against_the_first() {
     for (reversed, distance, charge) in
@@ -116,7 +105,6 @@ fn the_second_side_measures_its_target_against_the_first() {
     }
 }
 
-/// A start face at z = 8 mm, moved to z = 10 mm by its offset.
 #[test]
 fn a_start_offset_without_a_stated_direction_is_charged() {
     let inclined = Vector3::new(0.8, 0.0, 0.6);

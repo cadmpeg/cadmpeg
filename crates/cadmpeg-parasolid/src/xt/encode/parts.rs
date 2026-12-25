@@ -34,25 +34,17 @@ use cadmpeg_ir::products::{
 };
 use cadmpeg_ir::transform::Transform;
 
-/// Largest deviation of a placement from the scaled rotation that a TRANSFORM
-/// states ([`Transform::scaled_rigid`]).
 const EPS_SCALED_ROTATION: f64 = 1.0e-9;
-/// The deepest occurrence path the structure states.
 const MAXIMUM_DEPTH: usize = 1024;
 
-/// One TRANSFORM placement: `scale · rotation · p + translation`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct Placement {
-    /// Row-major linear part before the scale.
     pub(super) rotation: [f64; 9],
-    /// Translation in document length units.
     pub(super) translation: [f64; 3],
-    /// Uniform scale.
     pub(super) scale: f64,
 }
 
 impl Placement {
-    /// The exact bit pattern that keys shared ASSEMBLY records.
     fn bits(&self) -> [u64; 13] {
         let mut bits = [0; 13];
         for (slot, value) in bits.iter_mut().zip(
@@ -67,7 +59,6 @@ impl Placement {
     }
 }
 
-/// The part one INSTANCE places.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum PartTarget {
     /// A model body.
@@ -76,19 +67,14 @@ pub(super) enum PartTarget {
     Assembly(usize),
 }
 
-/// One INSTANCE record.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct InstancePart {
-    /// The placed part.
     pub(super) part: PartTarget,
-    /// The TRANSFORM placement; `None` states the identity by a null pointer.
     pub(super) placement: Option<Placement>,
 }
 
-/// One ASSEMBLY record and its INSTANCE chain in order.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub(super) struct AssemblyPart {
-    /// INSTANCEs of the `sub_instance` chain.
     pub(super) instances: Vec<InstancePart>,
 }
 
@@ -141,8 +127,6 @@ pub struct AssumedOccurrence {
 /// The ASSEMBLY, INSTANCE, and TRANSFORM records of the model's occurrences.
 #[derive(Debug, Clone, Default)]
 pub struct PartStructure {
-    /// ASSEMBLY records in stream order. Every assembly an INSTANCE places
-    /// precedes the assembly that holds the INSTANCE.
     pub(super) assemblies: Vec<AssemblyPart>,
     /// Occurrences the structure does not state.
     pub omitted: Vec<OmittedOccurrence>,
@@ -158,7 +142,6 @@ impl PartStructure {
     }
 }
 
-/// The prototype identity that keys shared ASSEMBLY records.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 enum PrototypeKey {
     /// A product definition of the model.
@@ -169,10 +152,8 @@ enum PrototypeKey {
     Occurrence(OccurrenceId),
 }
 
-/// The key of one shared ASSEMBLY: its prototype and its INSTANCE chain.
 type AssemblyKey = (PrototypeKey, Vec<(PartTarget, Option<[u64; 13]>)>);
 
-/// The traversal state of one structure.
 struct Planner<'a> {
     definitions: BTreeMap<&'a ProductDefinitionId, &'a ProductDefinition>,
     occurrences: BTreeMap<&'a OccurrenceId, &'a Occurrence>,
@@ -257,8 +238,6 @@ impl<'a> Planner<'a> {
         }
     }
 
-    /// Charges each held-body occurrence one of whose BODYs another INSTANCE
-    /// places too.
     fn charge_shared_bodies(&mut self) {
         let mut uses: BTreeMap<&BodyId, usize> = BTreeMap::new();
         for instance in self.out.assemblies.iter().flat_map(|row| &row.instances) {
@@ -281,9 +260,6 @@ impl<'a> Planner<'a> {
         self.out.assumed.extend(shared);
     }
 
-    /// The INSTANCEs of one ASSEMBLY: the held bodies by a null TRANSFORM,
-    /// then the child INSTANCEs, a child BODY at the identity by an identity
-    /// TRANSFORM.
     fn held_chain(
         &mut self,
         occurrence: &Occurrence,
@@ -312,8 +288,6 @@ impl<'a> Planner<'a> {
             .collect()
     }
 
-    /// The prototype key and written bodies of one occurrence, or the
-    /// omission. An external or unresolved prototype has no bodies.
     fn definition(
         &mut self,
         occurrence: &Occurrence,
@@ -440,7 +414,6 @@ impl<'a> Planner<'a> {
         Some(PartTarget::Assembly(self.shared_assembly(prototype, chain)))
     }
 
-    /// The index of the shared ASSEMBLY of one prototype and chain.
     fn shared_assembly(&mut self, prototype: PrototypeKey, chain: Vec<InstancePart>) -> usize {
         let key = (
             prototype,
@@ -467,7 +440,6 @@ impl<'a> Planner<'a> {
         self.out.assemblies.len() - 1
     }
 
-    /// States one root occurrence and its subtree.
     fn root(&mut self, occurrence: &'a Occurrence) {
         self.visited.insert(&occurrence.id);
         let mut path = vec![occurrence];
@@ -519,7 +491,6 @@ impl<'a> Planner<'a> {
     }
 }
 
-/// The identity placement stated by a TRANSFORM record.
 const IDENTITY_PLACEMENT: Placement = Placement {
     rotation: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0],
     translation: [0.0; 3],

@@ -308,7 +308,6 @@ fn sheet_root_salvages_independent_shells() {
         "{:#?}",
         decoded.report().losses
     );
-    // The shell is given up alone, with the carrier that did not resolve.
     let shells = decoded
         .report()
         .losses
@@ -393,9 +392,6 @@ fn curve_bounded_surface_boundaries_take_the_winding_of_their_role() {
     assert_valid(result.ir());
 }
 
-/// The disc fixture as a ring: the radius 5 boundary `#10` and the radius 2
-/// boundary `#16`, listed hole first, on `support`, with no outer boundary
-/// curve and no implicit outer boundary.
 fn unflagged_ring(support: &str, extra: &str) -> cadmpeg_ir::codec::DecodeResult {
     let mut source = include_str!("../../../../tests/fixtures/ap242_geometric_set.p21").replace(
         "#11=CURVE_BOUNDED_SURFACE('disc',#8,(#10),.F.);",
@@ -413,9 +409,6 @@ fn unflagged_ring(support: &str, extra: &str) -> cadmpeg_ir::codec::DecodeResult
 
 #[test]
 fn a_curve_bounded_surface_whose_boundary_does_not_close_is_a_partial_face() {
-    // The ring's hole `#16` is an open arc, so the face's stored boundary
-    // does not resolve. The support is a B-spline surface, whose own domain
-    // is finite: the face is partial still, since the source bounds it.
     let mut source = include_str!("../../../../tests/fixtures/ap242_geometric_set.p21").replace(
         "#11=CURVE_BOUNDED_SURFACE('disc',#8,(#10),.F.);",
         "#11=CURVE_BOUNDED_SURFACE('ring',#21,(#10,#16),.F.);",

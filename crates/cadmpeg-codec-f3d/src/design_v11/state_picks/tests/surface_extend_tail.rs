@@ -8,7 +8,6 @@ use cadmpeg_ir::design::options::NativeOptions;
 
 use super::*;
 
-/// Records stored and loaded again, as an archive reads those of a member.
 fn reloaded<T: serde::Serialize + serde::de::DeserializeOwned>(record: &T) -> T {
     json::from_value(json::to_value(record).unwrap()).unwrap()
 }
@@ -104,8 +103,6 @@ fn a_reloaded_extension_keeps_the_edge_of_the_tail() {
     }
 }
 
-/// The stored selection of a group with one edge of the tail alone does not
-/// change the edges and the assumptions of the other members.
 #[test]
 fn a_tail_edge_leaves_the_assumption_of_a_side_neighbor_to_its_member() {
     use super::super::{EntityKind, ExpectedKind, OperandSlots};

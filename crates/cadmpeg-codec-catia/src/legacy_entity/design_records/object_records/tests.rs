@@ -7,8 +7,6 @@ use super::{
 use crate::legacy_entity::RunStreams;
 use crate::test_support::test_legacy_run::Run;
 
-/// The object record of the second entity of a run, from the bytes that
-/// `write` appends after the catalog opener.
 fn read(version: u8, write: impl Fn(&mut Run)) -> Option<ObjectRecord<'static>> {
     let mut run = Run::in_form(version, false, &[]);
     run.typed_identity(1, &[0x81]).head("Pad", 10);
@@ -23,7 +21,6 @@ fn read(version: u8, write: impl Fn(&mut Run)) -> Option<ObjectRecord<'static>> 
     design.records.get(1)?.object.clone()
 }
 
-/// The references of field `Links` whose value is `value`.
 fn links(version: u8, value: &[u8]) -> Option<Vec<Reference<'static>>> {
     let object = read(version, |run| {
         run.raw(&[0x00, 0xfe, 0xfe])
@@ -52,7 +49,6 @@ fn a_field_stores_a_list_or_one_reference() {
     );
 }
 
-/// A list item of a late version stores an identity after the reference.
 #[test]
 fn a_late_version_stores_an_identity_after_each_item() {
     use Reference::Entity;
@@ -82,7 +78,6 @@ fn a_reference_can_store_a_document_or_an_identifier() {
     );
 }
 
-/// The texts of object records follow the texts of the run in one table.
 #[test]
 fn a_member_and_a_list_prefix_enter_the_string_table() {
     let object = read(19, |run| {
@@ -109,7 +104,6 @@ fn a_member_and_a_list_prefix_enter_the_string_table() {
     assert_eq!(object.references("Last"), Some(vec![Reference::Entity(7)]));
 }
 
-/// The slots stand in the order prototype, member, number, owner.
 #[test]
 fn the_first_byte_states_the_slots() {
     let object = read(19, |run| {
@@ -123,18 +117,14 @@ fn the_first_byte_states_the_slots() {
     assert_eq!(object.owner, Some(Reference::Entity(7)));
 }
 
-/// A list of any length can open an entity reference.
 #[test]
 fn a_record_that_does_not_close_states_nothing() {
     assert_eq!(links(19, &[0x80, 0xff, 0xff, 0xff, 0xff, 0x81, 0x85]), None);
 }
 
-/// Each reading of the fields before parallel lists reads the lists again, and
-/// all readings have a common bound.
 #[test]
 fn the_selectors_of_parallel_lists_are_charged() {
     const COUNT: u32 = 1 << 12;
-    // With these entries, the bytes 81 and 90 are a name and a reference.
     let texts = (10..99).map(|text| format!("N{text}")).collect::<Vec<_>>();
     let texts = texts.iter().map(String::as_str).collect::<Vec<_>>();
     let read = |ambiguous: usize, end: &[u8]| {
@@ -143,7 +133,6 @@ fn the_selectors_of_parallel_lists_are_charged() {
         run.typed_identity(2, &[0x81]).integer("Memo", 1);
         run.open_objects();
         run.raw(&[0x00, 0xfe, 0xfe]).name("Pad").raw(&[0xfe]);
-        // Two fields with an empty list, or three with one reference.
         run.raw(&[0x90, 0x81, 0x81, 0x90, 0x81, 0x81].repeat(ambiguous));
         run.raw(&[0x90, 0x7f, 0x81]);
         for _ in 0..2 {
@@ -165,11 +154,9 @@ fn the_selectors_of_parallel_lists_are_charged() {
     assert!((u64::from(2 * COUNT)..=limit).contains(&work), "{work}");
     let (stated, work, limit) = read(64, &[]);
     assert!(!stated);
-    // The reader reads the records for each of the two ends of a value.
     assert!(work <= 2 * limit, "{work} reads");
 }
 
-/// The value of field `Links` of a run whose version is 19.
 fn value(value: &[u8]) -> Option<Value<'static>> {
     let object = read(19, |run| {
         run.raw(&[0x00, 0xfe, 0xfe])
@@ -198,8 +185,6 @@ fn a_list_keeps_the_place_of_a_null_item() {
     );
 }
 
-/// The text of dimensions does not tell the number of items, and a list can
-/// have none.
 #[test]
 fn a_list_of_any_dimension_has_its_counted_items() {
     let two = Value::List(vec![Some(item(4)), Some(item(5))]);
@@ -208,7 +193,6 @@ fn a_list_of_any_dimension_has_its_counted_items() {
     assert_eq!(value(b"\x83\x81\x05\x31_2_\x85\x86"), Some(two));
 }
 
-/// A record of a location states its entity and its children by place.
 #[test]
 fn a_node_states_an_entity_and_its_children() {
     let mut run = Run::new(&[]);
@@ -247,7 +231,6 @@ fn a_node_states_an_entity_and_its_children() {
     );
 }
 
-/// The records before the first one that does not close keep their fields.
 #[test]
 fn a_record_after_an_unread_one_states_nothing() {
     let mut run = Run::new(&[]);
@@ -281,7 +264,6 @@ fn a_record_after_an_unread_one_states_nothing() {
     assert_eq!(stated, [false, true, false, false]);
 }
 
-/// The display properties of a run of two records, whose bytes are `write`.
 fn display(write: impl Fn(&mut Run)) -> Vec<Vec<DisplayProperty<'static>>> {
     let mut run = Run::new(&[]);
     run.identity(1).head("Pad", 10);

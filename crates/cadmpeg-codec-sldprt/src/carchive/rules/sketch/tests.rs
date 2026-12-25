@@ -15,9 +15,6 @@ use crate::test_support::cstring;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-/// A chain that carries offset profile data up to its profile object: one
-/// identifier, u32 `12`, u32 `0`, seven f64, u16 `2` and an
-/// `sgPGMProfileData_c` declaration.
 fn offset_chain() -> Vec<u8> {
     let mut bytes = Vec::new();
     put_u32(&mut bytes, 1);
@@ -48,12 +45,10 @@ fn empty_fourteen_byte_entries_precede_an_offset_chain() {
     }
 }
 
-/// Runs `check` on a reader over `bytes`.
 fn with_reader(bytes: &[u8], check: impl FnOnce(&mut Reader<'_>)) {
     read_with(bytes, None, check);
 }
 
-/// The bytes of a plane record up to its name, with `mark` before the name.
 fn plane_record_head(mark: u16) -> Vec<u8> {
     let mut bytes = Vec::new();
     put_u32(&mut bytes, 4);
@@ -78,8 +73,6 @@ fn a_named_plane_record_follows_a_reference_plane() {
     }
 }
 
-/// The bytes after an unnamed temporary axis's values: `lead` zero bytes, two f64 `0.5`, zero
-/// bytes up to 93 and the next object's declaration.
 fn temp_axis_halves(lead: usize, half: f64) -> Vec<u8> {
     let mut bytes = vec![0; lead];
     put_f64s(&mut bytes, &[half, half]);
@@ -121,8 +114,6 @@ fn a_named_plane_record_can_follow_a_null_pointer_or_a_converted_entity() {
     assert!(!super::bare_plane_owner(&object("moCompRefPlane_c")));
 }
 
-/// A converted face's handle tail: twelve zero bytes, sixteen further bytes and the three i32
-/// `-12345`.
 fn extent_face_tail() -> Vec<u8> {
     let mut bytes = vec![0; 12];
     bytes.push(0x6f);
@@ -194,8 +185,6 @@ fn an_in_context_plane_can_end_with_u32_one_before_the_next_object() {
     });
 }
 
-/// The tail of an in-context box plane: a second frame of `values` f64 after its flag byte, the
-/// trailer words with `kind`, `end`, and a declared object.
 fn context_frame_tail(values: usize, kind: u32, end: &[u8]) -> (Vec<u8>, usize) {
     let mut bytes = vec![0; 31];
     bytes.push(1);
@@ -423,9 +412,6 @@ fn a_profile_valued_handle_form_ends_after_ten_values() {
     });
 }
 
-/// The tail of a handle with a string: the u32, u16 `0`, a null pointer, the
-/// 20 bytes before the two i32 `-12345`, a zero u32, the version, 18 zero
-/// bytes and the entity name.
 fn named_handle_tail(version: u32) -> Vec<u8> {
     let mut bytes = vec![0; 4];
     bytes.extend_from_slice(&[0, 0]);
@@ -439,8 +425,6 @@ fn named_handle_tail(version: u32) -> Vec<u8> {
     bytes
 }
 
-/// Reads the tail at the start of `bytes`; returns its entity name and where
-/// the read ended.
 fn read_tail(bytes: &[u8]) -> Result<(Option<String>, usize), Stop> {
     read_with(bytes, Some(11000), |reader| {
         let tail = cseh_tail(reader, false)?;
@@ -452,8 +436,6 @@ fn read_tail(bytes: &[u8]) -> Result<(Option<String>, usize), Stop> {
     })
 }
 
-/// A handle tail whose named block holds two u32 in place of its two i32 `-12345`, `version` and
-/// `zeros` zero bytes before the name `e`.
 fn worded_handle_tail(version: u32, zeros: usize) -> Vec<u8> {
     let mut bytes = vec![0; 28];
     bytes.extend_from_slice(&[1, 0, 0, 0, 2, 0, 0, 0]);
@@ -464,7 +446,6 @@ fn worded_handle_tail(version: u32, zeros: usize) -> Vec<u8> {
     bytes
 }
 
-/// [`read_tail`] in a file of `swVersion` `file_version`.
 fn read_tail_at(bytes: &[u8], file_version: u32) -> Result<(Option<String>, usize), Stop> {
     read_with(bytes, Some(file_version), |reader| {
         let tail = cseh_tail(reader, false)?;
@@ -523,8 +504,6 @@ fn a_handle_tail_with_a_string_holds_a_version_from_3000_below_9000() {
     }
 }
 
-/// The tail of a handle with no string: the u32, u16 `0`, a null pointer, the 20 bytes before the two
-/// i32 `-12345`, a zero u32, the version, `zeros` zero bytes and an f64 that is not zero.
 fn handle_tail_before_data(version: u32, zeros: usize) -> Vec<u8> {
     let mut bytes = vec![0; 4];
     bytes.extend_from_slice(&[0, 0]);
@@ -562,8 +541,6 @@ fn a_handle_tail_with_a_string_and_a_version_below_3000_stops() {
     assert!(matches!(read_tail(&bytes), Err(Stop::Bad(_))));
 }
 
-/// The bytes of a relation with no operands in a file from 10000: eight zero bytes, i32 `-1`,
-/// `zeros` zero bytes, `flag`, the relation type, a u32, a u16 and u32 `0xfffe`.
 fn relation_bytes(zeros: usize, flag: &[u8]) -> Vec<u8> {
     let mut bytes = vec![0; 8];
     bytes.extend_from_slice(&[0xff; 4]);
@@ -589,8 +566,6 @@ fn relation_bytes_before_10000(third: u32) -> Vec<u8> {
     bytes
 }
 
-/// Reads one relation from `bytes` followed by `tail` and padding, in a file of `version`;
-/// returns where the read ended.
 fn read_relation_then(bytes: &[u8], tail: &[u8], version: u32) -> Result<usize, Stop> {
     let mut padded = bytes.to_vec();
     padded.extend_from_slice(tail);
@@ -603,12 +578,10 @@ fn read_relation_then(bytes: &[u8], tail: &[u8], version: u32) -> Result<usize, 
     })
 }
 
-/// Reads one relation from `bytes` followed by padding, in a file of `version`.
 fn read_relation(bytes: &[u8], version: u32) -> Result<usize, Stop> {
     read_relation_then(bytes, &[], version)
 }
 
-/// A handle of slot `slot` by its class tag (index 1).
 fn point_handle(slot: u16) -> Vec<u8> {
     let mut bytes = vec![0x01, 0x80];
     bytes.extend_from_slice(&slot.to_le_bytes());
@@ -664,7 +637,6 @@ fn a_relation_from_18000_writes_a_seventeen_byte_run() {
     assert_eq!(read_relation(&bytes, 18000), Ok(bytes.len()));
 }
 
-/// The 17-byte attribute record every sketch record starts with.
 fn attribute_record() -> Vec<u8> {
     let mut bytes = vec![0xff, 0xff, 0x1f, 0x00, 0x03];
     bytes.extend_from_slice(&[0xff; 8]);
@@ -672,8 +644,6 @@ fn attribute_record() -> Vec<u8> {
     bytes
 }
 
-/// A line record: the head, a null object pointer, `zeros` zero bytes, the endpoint indices,
-/// a u32, f64 `-1`, curve type `0` and the ending.
 fn line_bytes(zeros: usize, indices: [u16; 2]) -> Vec<u8> {
     let mut bytes = attribute_record();
     bytes.extend_from_slice(&2_u32.to_le_bytes());
@@ -699,7 +669,6 @@ fn line_bytes(zeros: usize, indices: [u16; 2]) -> Vec<u8> {
     bytes
 }
 
-/// Reads one line record from `bytes` followed by padding; returns where the read ended.
 fn read_line(bytes: &[u8], version: u32) -> Result<usize, Stop> {
     let mut padded = bytes.to_vec();
     padded.extend_from_slice(&[0; 64]);
@@ -751,8 +720,6 @@ fn an_open_selector_line_preserves_endpoint_cells_without_resolving_them() {
     }
 }
 
-/// A record head up to the f64 `1` at +48 whose object pointer is an `sgExtEnt_c` holding a
-/// null pointer.
 fn projected_head() -> Vec<u8> {
     let mut bytes = attribute_record();
     bytes.extend_from_slice(&1_u32.to_le_bytes());
@@ -769,7 +736,6 @@ fn projected_head() -> Vec<u8> {
     bytes
 }
 
-/// Runs the probe on `bytes` and returns its answer and the read position after it.
 fn probe_listed_point(bytes: &[u8]) -> (Result<bool, Stop>, usize) {
     let mut padded = bytes.to_vec();
     padded.extend_from_slice(&[0; 64]);
@@ -808,7 +774,6 @@ fn a_record_with_a_null_object_pointer_is_not_probed() {
     assert_eq!(probe_listed_point(&bytes), (Ok(false), 0));
 }
 
-/// The declaration of a class that follows a plane trailer.
 const NEXT_DECLARATION: &[u8] = b"\xff\xff\x01\x00\x08\x00sgSketch";
 
 /// A plane trailer for a block definition: the zero bytes, the kind byte, 12 more bytes, the u32,
@@ -825,7 +790,6 @@ fn block_definition_trailer(zeros: usize) -> Vec<u8> {
     bytes
 }
 
-/// Reads the plane trailer at the start of `bytes`; returns the result and the read position.
 fn read_plane_trailer(bytes: &[u8]) -> (Result<(), Stop>, usize) {
     let mut padded = bytes.to_vec();
     padded.extend_from_slice(&[0; 64]);
@@ -834,8 +798,6 @@ fn read_plane_trailer(bytes: &[u8]) -> (Result<(), Stop>, usize) {
     })
 }
 
-/// A short plane trailer: the zero bytes, the kind byte, i32 `-5`, u32 `0`, the identifier, the
-/// u32 after it and `rest`.
 fn short_plane_trailer(word: u32, rest: &[u8]) -> Vec<u8> {
     let mut bytes = vec![0, 0, 0, 4, 0, 0, 0];
     bytes.extend_from_slice(&(-5_i32).to_le_bytes());
@@ -846,8 +808,6 @@ fn short_plane_trailer(word: u32, rest: &[u8]) -> Vec<u8> {
     bytes
 }
 
-/// Reads the short plane trailer at the start of `bytes`; returns the result and the read
-/// position.
 fn read_short_plane_trailer(bytes: &[u8]) -> (Result<(), Stop>, usize) {
     read_with(bytes, Some(11000), |reader| {
         (planetrailer(reader, true), reader.p)
@@ -901,7 +861,6 @@ fn a_plane_trailer_holds_a_block_definition_identity_before_six_or_eight_zero_by
     }
 }
 
-/// A long plane trailer with `hops` first-list hops, then `end`.
 fn long_trailer_ending(hops: &[u16], end: &[u8]) -> Vec<u8> {
     let mut bytes = vec![0, 0, 0];
     bytes.extend_from_slice(&3_u32.to_le_bytes());
@@ -918,8 +877,6 @@ fn long_trailer_ending(hops: &[u16], end: &[u8]) -> Vec<u8> {
     bytes
 }
 
-/// Reads an unpadded long plane trailer: the result, the read position and the layout assumptions
-/// the read recorded. The padded helper cannot see the end of the stream.
 fn read_unpadded_plane_trailer(bytes: &[u8]) -> (Result<(), Stop>, usize, Vec<String>) {
     read_with(bytes, Some(11000), |reader| {
         let read = planetrailer(reader, false);
@@ -991,8 +948,6 @@ fn a_plane_trailer_with_a_block_definition_identity_and_another_zero_run_stops()
     }
 }
 
-/// A `moUnitComponent_c` declaration and body as a file of `file_version` writes it, then the
-/// owner component's zero byte and a null entity pointer.
 fn unit_component(file_version: u32) -> Vec<u8> {
     let mut bytes = b"\xff\xff\x01\x00\x11\x00moUnitComponent_c".to_vec();
     bytes.extend_from_slice(&2_u16.to_le_bytes());
@@ -1021,8 +976,6 @@ fn external_edge(file_version: u32, zeros: usize, version: u32) -> Vec<u8> {
     bytes
 }
 
-/// Reads the reference at the start of `bytes` in a file of `swVersion` `version`; returns the name of
-/// the external entity and where the read ended.
 fn read_external_edge(bytes: &[u8], version: u32) -> Result<(Option<String>, usize), Stop> {
     read_with(bytes, Some(version), |reader| {
         let value = sketchextref(reader)?;
@@ -1086,7 +1039,6 @@ fn external_vertex(file_version: u32, near: usize, version: u32, tail_zeros: usi
     bytes
 }
 
-/// The name of the vertex that `sketchextref` reads at the start of `bytes` and where the read ended.
 fn read_external_vertex(bytes: &[u8], version: u32) -> Result<(Option<String>, usize), Stop> {
     read_with(bytes, Some(version), |reader| {
         let value = sketchextref(reader)?;
@@ -1138,7 +1090,6 @@ fn a_vertex_with_a_name_reads_ten_zero_bytes_after_the_version_only_before_9000(
     assert!(!named(&external_vertex(7000, 4, 7000, 9), 7000));
 }
 
-/// [`external_vertex`] with two other u32 in place of its two i32 `-12345`.
 fn external_vertex_with_words(file_version: u32, version: u32, tail_zeros: usize) -> Vec<u8> {
     let mut bytes = external_vertex(file_version, 4, version, tail_zeros);
     let at = bytes
@@ -1200,8 +1151,6 @@ fn a_vertex_handle_block_with_a_version_below_4400_or_a_short_zero_run_is_not_re
     }
 }
 
-/// Four zero bytes, `lead` zero bytes, the 76 bytes of a settings block (its head `01 00 01 00`)
-/// and an empty `CString`.
 fn zero_word_then_settings_block(lead: usize) -> Vec<u8> {
     let mut bytes = vec![0; 4 + lead];
     bytes.extend([1, 0, 1, 0]);
@@ -1210,7 +1159,6 @@ fn zero_word_then_settings_block(lead: usize) -> Vec<u8> {
     bytes
 }
 
-/// Whether the zero word of the settings block lies behind position `at` of `bytes`.
 fn zeros_behind_at(bytes: &[u8], at: usize) -> bool {
     read_with(bytes, Some(11000), |reader| {
         reader.p = at;
@@ -1256,8 +1204,6 @@ fn a_zero_word_behind_the_reader_needs_four_zero_bytes_there() {
     assert!(!zeros_behind_at(&short, 2));
 }
 
-/// A temporary axis whose context pointer is null: the entry, `00 00 01 00`, the null pointer, a zero
-/// u32, an identifier, twelve zero bytes, `block`, seven f64, `scalar_zeros` zero bytes and a name.
 fn temp_axis(block: &[u8], scalar_zeros: usize) -> Vec<u8> {
     let mut bytes = vec![0, 0];
     bytes.extend_from_slice(&[0, 0, 1, 0]);
@@ -1274,8 +1220,6 @@ fn temp_axis(block: &[u8], scalar_zeros: usize) -> Vec<u8> {
     bytes
 }
 
-/// The block of a temporary axis that holds two handle words: the words, a zero u32, a stream address
-/// and `zeros` zero bytes.
 fn handle_pair_block(address: u32, zeros: usize) -> Vec<u8> {
     let mut bytes = M12345[..8].to_vec();
     bytes.extend_from_slice(&[0; 4]);
@@ -1284,8 +1228,6 @@ fn handle_pair_block(address: u32, zeros: usize) -> Vec<u8> {
     bytes
 }
 
-/// The block of a temporary axis that holds three handle words: the words, a zero u32 and twenty zero
-/// bytes.
 fn handle_triple_block() -> Vec<u8> {
     let mut bytes = M12345.to_vec();
     bytes.extend_from_slice(&[0; 4]);
@@ -1293,8 +1235,6 @@ fn handle_triple_block() -> Vec<u8> {
     bytes
 }
 
-/// Reads the temporary axis at the start of `bytes` in a file of `swVersion` `version`; returns where the
-/// read ended.
 fn read_temp_axis(bytes: &[u8], version: u32) -> Result<usize, Stop> {
     read_with(bytes, Some(version), |reader| {
         tempaxis(reader)?;
@@ -1341,8 +1281,6 @@ fn a_temporary_axis_tail_below_9000_can_be_eight_zero_bytes() {
     }
 }
 
-/// Eight zero bytes, an axis through (`point_x`, 0.5, 0) with a scalar and the unit direction
-/// (0, 0, 1), seven zero bytes and the name `n`, read by [`tempaxis_tail`] at 7000, 8000 and 9000.
 fn a_temporary_axis_tail_of_eight_zero_bytes_reads_with(point_x: f64) {
     let mut bytes = vec![0; 8];
     put_f64s(&mut bytes, &[point_x, 0.5, 0.0, 1.5, 0.0, 0.0, 1.0]);
@@ -1379,7 +1317,6 @@ fn a_temporary_axis_with_no_name_ends_at_the_next_object() {
     bytes.extend_from_slice(&[0xff, 0xff, 1, 0, 14, 0]);
     bytes.extend_from_slice(b"moDisplayDim_c");
     assert_eq!(read_temp_axis(&bytes, 20000), Ok(next));
-    // Without an object after the zero bytes, the name is required.
     bytes.truncate(next);
     bytes.resize(next + 16, 0);
     assert!(read_temp_axis(&bytes, 20000).is_err());
@@ -1446,8 +1383,6 @@ fn a_temporary_axis_with_two_handle_words_and_no_zero_u32_stops() {
     assert!(matches!(read_temp_axis(&bytes, 9000), Err(Stop::Bad(_))));
 }
 
-/// A plane trailer that a `moContourChooser_c` follows: the zero bytes, the kind byte, 12 more bytes, the u16 `1` and
-/// the chooser (a declaration, u16 `0` and a box count of `0`), then `after`.
 fn chooser_trailer(after: &[u8]) -> Vec<u8> {
     let mut bytes = vec![0, 0, 0, 4, 0, 0, 0];
     bytes.extend_from_slice(&[0; 12]);
@@ -1458,7 +1393,6 @@ fn chooser_trailer(after: &[u8]) -> Vec<u8> {
     bytes
 }
 
-/// A class declaration that opens the next object.
 const NEXT_OBJECT: &[u8] = b"\xff\xff\x01\x00\x0d\x00moExtrusion_c";
 
 #[test]
@@ -1500,7 +1434,6 @@ fn a_plane_trailer_with_a_chooser_and_no_object_or_zero_bytes_after_its_hops_sto
     assert!(matches!(read_plane_trailer(&bytes).0, Err(Stop::Bad(_))));
 }
 
-/// A point handle's tail up to and including its point.
 fn point_handle_tail() -> Vec<u8> {
     let mut bytes = vec![0; 4];
     bytes.extend_from_slice(&[1, 0]);
@@ -1515,8 +1448,6 @@ fn point_handle_tail() -> Vec<u8> {
     bytes
 }
 
-/// Reads the point handle tail at the start of `bytes` and asserts a point of three values and
-/// that the read stops at `end`.
 #[track_caller]
 fn assert_point_handle_tail(bytes: &[u8], end: usize) {
     read_with(bytes, Some(18000), |reader| {
@@ -1529,7 +1460,6 @@ fn assert_point_handle_tail(bytes: &[u8], end: usize) {
     });
 }
 
-/// A point handle's tail can end, after the point, with u32 `0` before the next object.
 #[test]
 fn a_point_handle_tail_can_end_with_a_zero_word() {
     let mut bytes = point_handle_tail();
@@ -1539,7 +1469,6 @@ fn a_point_handle_tail_can_end_with_a_zero_word() {
     assert_point_handle_tail(&bytes, end);
 }
 
-/// Reads the end of a dimension tail at the start of `bytes` under the class map `known`.
 fn tail_handle_end_of(bytes: &[u8], known: &[(u32, &str)]) -> Option<usize> {
     let known = known
         .iter()
@@ -1550,8 +1479,6 @@ fn tail_handle_end_of(bytes: &[u8], known: &[(u32, &str)]) -> Option<usize> {
     })
 }
 
-/// A dimension tail's three u16 and u16 `0`, then `handle`, the handle's ten bytes and `zeros`
-/// zero bytes.
 fn tail_with_handle(handle: &[u8], zeros: usize) -> Vec<u8> {
     let mut bytes = vec![1, 0, 1, 0, 1, 0, 0, 0];
     bytes.extend_from_slice(handle);
@@ -1590,7 +1517,6 @@ fn a_dimension_tail_with_another_object_after_its_words_has_no_handle_end() {
     assert_eq!(tail_handle_end_of(&bytes, &known), None);
 }
 
-/// A point handle's tail can end, after the point, with zero bytes up to the stream's end.
 #[test]
 fn a_point_handle_tail_can_end_with_zero_bytes_at_the_stream_end() {
     let mut bytes = point_handle_tail();
@@ -1626,8 +1552,6 @@ mod before_8000;
 mod handle_ends;
 mod plane_value_tail;
 
-/// A handle tail whose context component is followed by twelve zero bytes,
-/// i32 `-1` and a point (three f64) ends at the next object.
 #[test]
 fn a_handle_tail_context_component_can_end_with_a_point() {
     let mut bytes = vec![0; 4];
@@ -1649,9 +1573,6 @@ fn a_handle_tail_context_component_can_end_with_a_point() {
     });
 }
 
-/// The standard tail after a context component (twelve zero bytes, i32 `-1`,
-/// u16 `0`, a null or back-reference pointer and the entity name) is not a
-/// point: the walk keeps the pointer and the name.
 #[test]
 fn a_handle_tail_context_component_with_a_named_pointer_is_not_a_point() {
     for pointer in [[0, 0], [1, 0]] {
@@ -1724,7 +1645,6 @@ fn a_component_profile_can_end_with_an_identifier_before_the_next_object() {
     with_reader(&ending(12, &values), |r| {
         assert_eq!(super::comp_profile_id_end(r, 0), None);
     });
-    // i32 `-7` and u32 `0` read as a denormal f64: words, not values.
     values[..4].copy_from_slice(&(-7_i32).to_le_bytes());
     with_reader(&ending(12, &values), |r| {
         assert_eq!(super::comp_profile_id_end(r, 0), None);
@@ -1773,8 +1693,6 @@ fn a_point_handle_in_a_framed_block_ends_at_its_point() {
     });
 }
 
-/// A `moCompProfile_c` body up to its handle block's version: a declared unit component, the
-/// feature number, a time stamp, three i32 `-12345`, u32 `0` and the version; then `ending`.
 fn comp_profile(ending: &[u8]) -> Vec<u8> {
     let mut bytes = declaration("moUnitComponent_c");
     bytes.extend_from_slice(&[2, 0, 0, 0]);
@@ -1790,7 +1708,6 @@ fn comp_profile(ending: &[u8]) -> Vec<u8> {
     bytes
 }
 
-/// Reads a component profile from `bytes`; returns its value and where the read ended.
 fn read_comp_profile(bytes: &[u8]) -> (V, usize) {
     read_with(bytes, Some(19000), |reader| {
         let value = super::compprofile(reader).expect("component profile");
@@ -1798,7 +1715,6 @@ fn read_comp_profile(bytes: &[u8]) -> (V, usize) {
     })
 }
 
-/// Twelve zero bytes, i32 `-1` and the identifier `0x12c5`.
 fn id_lead() -> Vec<u8> {
     let mut bytes = vec![0; 12];
     bytes.extend_from_slice(&[0xff; 4]);
@@ -1859,8 +1775,6 @@ fn a_cylinder_record_follows_a_backed_up_cylinder() {
     });
 }
 
-/// A cylinder face's line record: the head with a `mo3DCylinderBackedUpData_c` as its pointer, u32
-/// `4`, seven zero bytes, f64 `1`, eight zero bytes, the seven f64 `cylinder` and u32 `0`.
 fn cylinder_record(cylinder: [f64; 7]) -> Vec<u8> {
     let mut bytes = attribute_record();
     bytes.extend_from_slice(&2_u32.to_le_bytes());

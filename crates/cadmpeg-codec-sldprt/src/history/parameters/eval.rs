@@ -10,7 +10,6 @@ use cadmpeg_ir::design::expr::{AddOp, MulOp};
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length};
 use std::borrow::Cow;
 
-/// The text of a parameter, read once for each evaluation over it.
 pub(super) enum Equation<'a> {
     Literal(ParameterValue),
     Tree(Tree<'a, Cow<'a, str>>),
@@ -18,7 +17,6 @@ pub(super) enum Equation<'a> {
 }
 
 impl<'a> Equation<'a> {
-    /// The equation that `text` states, after an optional `=`.
     pub(super) fn read(text: &'a str) -> Self {
         let text = text.trim_start();
         let text = text.strip_prefix('=').unwrap_or(text);
@@ -29,7 +27,6 @@ impl<'a> Equation<'a> {
             .map_or(Self::Unread, Self::Tree)
     }
 
-    /// The value, where it has one, with `read` as the values of its names.
     pub(super) fn value<'v>(
         &self,
         ctx: &DecodeContext<'_>,
@@ -190,8 +187,6 @@ fn compare_integer_real(integer: i64, real: f64) -> Option<std::cmp::Ordering> {
         return None;
     }
     let Some(truncated) = truncate_f64_to_i64(real) else {
-        // The truncation lies outside the `i64` range: below it for a negative
-        // real, above it for a non-negative one.
         return Some(if real < 0.0 {
             std::cmp::Ordering::Greater
         } else {
@@ -348,8 +343,6 @@ fn integer_power_real(base: i64, exponent: i64) -> Option<f64> {
 }
 
 impl Function {
-    /// The value of the function for `arguments`, where their number and
-    /// their kinds are those that it takes.
     pub(super) fn apply(self, arguments: Vec<ParameterValue>) -> Option<ParameterValue> {
         if let Self::Iif = self {
             let [condition, when_true, when_false]: [ParameterValue; 3] =
@@ -452,7 +445,6 @@ fn parameter_numeric_value(value: &ParameterValue) -> Option<f64> {
     }
 }
 
-/// Convert a discrete integer to a native scalar without changing its value.
 pub(crate) fn exact_integer_f64(value: i64) -> Option<f64> {
     f64_from_i64(value)
 }

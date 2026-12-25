@@ -78,7 +78,6 @@ fn as_ref(index: usize) -> i64 {
 
 #[test]
 fn faces_sharing_one_loop_walk_and_list_its_ring_once() {
-    // Walking the ring once per face would take 2^24 steps.
     const FACES: usize = 1 << 12;
     const COEDGES: usize = 1 << 12;
     let shared = FACES;
@@ -224,7 +223,6 @@ fn a_face_chain_lists_only_the_faces_its_shell_owns() {
 
 #[test]
 fn shells_sharing_one_subshell_face_chain_list_it_once_in_linear_time() {
-    // Walking the shared tree once per shell would list 2^24 faces.
     const SHELLS: usize = 1 << 12;
     const SUBSHELLS: usize = 1 << 12;
     const FACES: usize = 1 << 12;
@@ -233,7 +231,6 @@ fn shells_sharing_one_subshell_face_chain_list_it_once_in_linear_time() {
     let mut records = (0..SHELLS)
         .map(|shell| ref_record(shell, "shell", &[-1, -1, -1, -1, as_ref(first_subshell)]))
         .collect::<Vec<_>>();
-    // Every subshell is a child of shell 0 and points at the same face chain.
     records.extend((0..SUBSHELLS).map(|offset| {
         let subshell = first_subshell + offset;
         let next = if offset + 1 < SUBSHELLS {
@@ -311,7 +308,6 @@ fn nested_subshells_list_every_face_once() {
 
 #[test]
 fn deep_subshell_chains_resolve_their_shell_in_linear_time() {
-    // Walking upward once per subshell would take 2^31 steps.
     const DEPTH: usize = 1 << 16;
     let mut records = vec![ref_record(0, "shell", &[-1; 8])];
     records.extend(
@@ -351,7 +347,6 @@ fn wire_record(index: usize, next: i64, first_coedge: i64, owner: i64) -> Record
     record
 }
 
-/// A ring of coedges from `first`, the `i`th naming edge `edges[i]`.
 fn coedge_ring(first: usize, owner: usize, edges: &[usize]) -> Vec<Record> {
     (0..edges.len())
         .map(|offset| {
@@ -404,8 +399,6 @@ fn wire_edge_count(members: &WireMembers) -> usize {
 
 #[test]
 fn shells_sharing_one_wire_chain_list_it_once_in_linear_time() {
-    // Walking the shared chain once per shell and the ring once per wire would
-    // take 2^40 steps; scanning the edge list per coedge would take 2^31.
     const SHELLS: usize = 1 << 12;
     const WIRES: usize = 1 << 12;
     const EDGES: usize = 1 << 16;
@@ -421,7 +414,6 @@ fn shells_sharing_one_wire_chain_list_it_once_in_linear_time() {
             )
         })
         .collect::<Vec<_>>();
-    // Every wire is owned by shell 0 and starts at the same coedge ring.
     records.extend((0..WIRES).map(|offset| {
         let next = if offset + 1 < WIRES {
             as_ref(first_wire + offset + 1)
@@ -620,9 +612,6 @@ fn is_nurbs(geometry: &SurfaceGeometry) -> bool {
     )
 }
 
-/// A face whose spline is only `{ref N}` takes definition `N` of the carrier
-/// stream. The same index in a slot-reordered live table, or in a live table
-/// that dropped the definition's record, names a different scope.
 #[test]
 fn a_subset_resolves_a_subtype_ref_against_the_stream_table() {
     let asm_decode_arena = cadmpeg_core::decode::DecodeArena::new();
@@ -1011,7 +1000,6 @@ fn referenced_solved_surface_keeps_a_typed_face_carrier() {
     }
 }
 
-/// The pcurve of record `pcurve` that a walk of `faces` decodes.
 fn walked_pcurve(
     records: &[Record],
     faces: &[i64],
@@ -1062,9 +1050,6 @@ fn walked_pcurve(
 
 #[test]
 fn a_pcurve_reached_from_two_faces_takes_the_chart_of_the_later_face() {
-    // Faces 0 and 1 each hold one loop of one coedge; both coedges use
-    // pcurve 6. Face 1 lies on a plane whose native lengths are twice the
-    // neutral ones, so the two faces give the pcurve different poles.
     let (pcurve, plane) = (6, 7);
     let face = |index: usize, surface: i64| {
         let lp = i64::try_from(index).expect("test value fits") + 2;
@@ -1278,8 +1263,6 @@ fn two_face_shared_edge_walk(
     p1_cm: [f64; 3],
     range: [f64; 2],
 ) -> (AsmBrep, Carriers, Reachable) {
-    // 0/1: faces, 2/3: loops, 4/5: coedges, 6: edge, 7: curve, 8/9: s0/s1,
-    // 10/11: v0/p0, 12/13: v1/p1.
     let [v0, p0] = vertex_and_point(10, 11, 6, p0_cm);
     let [v1, p1] = vertex_and_point(12, 13, 6, p1_cm);
     let records = [
@@ -1370,7 +1353,6 @@ fn cacheless_plane_cylinder_intcurve_recovers_exact_circle_ellipse_and_line() {
     .unwrap();
     let adm: cadmpeg_ir::eval::admission::EvaluationAdmission<'_, '_> = (&ctx).into();
 
-    // Perpendicular plane z=2 ∩ unit-Z cylinder r=1 -> exact quarter circle (in mm: r=10, z=20).
     let (out, carriers, reach) = two_face_shared_edge_walk(
         plane_record(8, [0.0, 0.0, 2.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]),
         cylinder_record(9, [0.0, 0.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]),
@@ -1393,7 +1375,6 @@ fn cacheless_plane_cylinder_intcurve_recovers_exact_circle_ellipse_and_line() {
     let s = std::f64::consts::FRAC_1_SQRT_2 * 10.0;
     assert!((mid.x - s).abs() < 1e-6 && (mid.y - s).abs() < 1e-6 && (mid.z - 20.0).abs() < 1e-6);
 
-    // Oblique plane (normal=(0, 1, 1)/sqrt(2) through origin) ∩ unit-Z cylinder r=1 -> exact ellipse z=-y.
     let inv_sqrt2 = std::f64::consts::FRAC_1_SQRT_2;
     let (out, carriers, reach) = two_face_shared_edge_walk(
         plane_record(
@@ -1420,7 +1401,6 @@ fn cacheless_plane_cylinder_intcurve_recovers_exact_circle_ellipse_and_line() {
             .get();
     assert!((mid.x - s).abs() < 1e-6 && (mid.y - s).abs() < 1e-6 && (mid.z + s).abs() < 1e-6);
 
-    // Parallel plane x=0 ∩ unit-Z cylinder r=1 -> exact line along (0, 1, z).
     let (out, carriers, reach) = two_face_shared_edge_walk(
         plane_record(8, [0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]),
         cylinder_record(9, [0.0, 0.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]),
@@ -1443,8 +1423,6 @@ fn cacheless_plane_cylinder_intcurve_recovers_exact_circle_ellipse_and_line() {
 
 #[test]
 fn cacheless_par_int_cur_on_analytic_cylinder_recovers_exact_isoline() {
-    // Partial domain isoline (0..pi/2 < full domain, so `par_int_cur_isoline` ignores it,
-    // and cacheless recovery Strategy 1A extracts the exact arc on the cylinder).
     let curve = record(
         7,
         "intcurve-curve",
@@ -1478,8 +1456,6 @@ fn cacheless_par_int_cur_on_analytic_cylinder_recovers_exact_isoline() {
             Token::False,
             Token::False,
             Token::Ident("null_surface".into()),
-            // Linear pcurve in native cylindrical chart (u, v) = (axial_cm, azimuth):
-            // axial_cm constant 2.0 (20.0 mm), azimuth from 0 to pi/2.
             Token::Ident("nubs".into()),
             Token::Long(1),
             Token::Enum(0),
@@ -1522,7 +1498,6 @@ fn cacheless_par_int_cur_on_analytic_cylinder_recovers_exact_isoline() {
 
 #[test]
 fn cacheless_two_cylinder_intcurve_fits_approximation_and_names_edge() {
-    // x^2 + y^2 = 1 and y^2 + z^2 = 4 intersect smoothly from (1, 0, 2) to (0, 1, sqrt(3)).
     let (out, carriers, reach) = two_face_shared_edge_walk(
         cylinder_record(8, [0.0, 0.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]),
         cylinder_record(9, [0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 2.0, 0.0]),
@@ -1561,7 +1536,6 @@ fn cacheless_two_cylinder_intcurve_fits_approximation_and_names_edge() {
 
 #[test]
 fn unrecoverable_cacheless_intcurve_records_edge_identity() {
-    // Two parallel identical planes have no curve intersection -> unrecoverable.
     let (out, _carriers, reach) = two_face_shared_edge_walk(
         plane_record(8, [0.0, 0.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]),
         plane_record(9, [0.0, 0.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]),

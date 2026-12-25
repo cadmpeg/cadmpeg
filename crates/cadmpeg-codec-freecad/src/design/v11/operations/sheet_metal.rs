@@ -34,15 +34,10 @@ use super::{
     Transform,
 };
 
-/// The distance in millimetres below which two ends of profile curves are one
-/// corner.
 const CORNER_TOLERANCE: f64 = 1.0e-6;
 
-/// The most curves a base wall profile has here.
 const PROFILE_CURVE_LIMIT: usize = 512;
 
-/// The contour flange of `read`, and whether a stored operand is not in it.
-/// `None`, with a loss that names the cause, where the wall stays native.
 pub(super) fn base_wall(
     read: &ReadBaseWall,
     stating: &Stating<'_>,
@@ -62,8 +57,6 @@ pub(super) fn base_wall(
     }
 }
 
-/// The bend or the refold of `read`, and whether a stored operand is not in it. `None`, with
-/// a loss that names the cause, where the fold stays native.
 pub(super) fn fold(
     read: &ReadFold,
     stating: &Stating<'_>,
@@ -220,8 +213,6 @@ fn bend(read: &ReadFold, stating: &Stating<'_>) -> Result<FeatureOperation, &'st
     Ok(sheet_metal(kind, Some(allowance)))
 }
 
-/// The refold of `read`. The wall holds the sizes of the bend, so those of the
-/// fold, which are equal to them, are native options.
 fn refold(
     read: &ReadFold,
     stating: &Stating<'_>,
@@ -284,7 +275,6 @@ fn sheet_metal(kind: SheetMetalKind, allowance: Option<BendAllowance>) -> Featur
     }))
 }
 
-/// The stored sketch `id`, which the design holds, and its frame.
 fn placed_sketch<'a>(
     id: &SketchId,
     stating: &Stating<'a>,
@@ -302,7 +292,6 @@ fn placed_sketch<'a>(
     Ok((sketch, frame))
 }
 
-/// The curves of `sketch` that are no construction geometry and no points.
 fn profile_curves(sketch: &StoredSketch) -> Result<Vec<(&ReadEntity, &PlanarCurve)>, &'static str> {
     let curves = sketch
         .entities
@@ -318,7 +307,6 @@ fn profile_curves(sketch: &StoredSketch) -> Result<Vec<(&ReadEntity, &PlanarCurv
     Ok(curves)
 }
 
-/// Whether the curves with these ends form one chain with two free ends.
 fn is_open_chain(curves: &[[Point2; 2]]) -> bool {
     let mut corners = PointGrid::new(CORNER_TOLERANCE);
     let joints = curves
@@ -328,7 +316,6 @@ fn is_open_chain(curves: &[[Point2; 2]]) -> bool {
     matches!(chains(&joints)[..], [Chain::Open(_)])
 }
 
-/// The one body the feature stores, in the space of its sketch.
 fn result(stating: &Stating<'_>) -> Result<Sheet, &'static str> {
     if stating.placement() != Some(Transform::identity()) {
         return Err("its own placement moves it from its sketch");
